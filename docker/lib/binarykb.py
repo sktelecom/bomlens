@@ -112,6 +112,26 @@ def elf_sections(data):
     return [(name_at(s[0]),) + s[1:] for s in secs]
 
 
+# Sections only a kernel image or module has. An unpacker names a decompressed kernel after the compression
+# (gzip.uncompressed), so the file name alone does not say what it is.
+KERNEL_SECTIONS = (b'__ksymtab_strings', b'.modinfo')
+# The banner of a kernel unpacked to raw code, which has no ELF header (read only with FW_BINKB_NONELF).
+KERNEL_BANNER = re.compile(rb'Linux version \d+\.\d+\.\d+[^\n\0]{0,64} \([^\n\0]{1,128}@')
+
+
+def is_kernel_file(data, path=''):
+    """True for a kernel image or module, by its name, its ELF sections or, without an ELF header, its banner."""
+    if KERNEL_FILE.search(os.path.basename(path)):
+        return True
+    try:
+        secs = elf_sections(data)
+    except (ValueError, IndexError):
+        return False
+    if secs is None:
+        return data[:4] != b'\x7fELF' and KERNEL_BANNER.search(data) is not None
+    return any(s[0] in KERNEL_SECTIONS for s in secs)
+
+
 def string_bytes(data):
     """The bytes strings are read from: .rodata*, .data and .modinfo of an ELF file, else the whole file."""
     try:
@@ -564,14 +584,13 @@ class KnowledgeBase:
             hits[n][0] += 1; hits[n][1] += self.table_size[name]
         return dict(hits)
 
-    def detected(self, hits, tables, path=''):
+    def detected(self, hits, tables, kernel_file=False):
         """Names of the components reported for one file under the rule stored in the database.
         A kernel image or module reports only kernel-only components: drivers spell many messages and
         counter names through macros, so the sources do not carry them as literals and they cannot be
         put in the background, while a user-space project that shares the driver code (DPDK with the
         Intel and Broadcom drivers) has them as literals and would be credited with the kernel module."""
         r = self.rule
-        kernel_file = bool(KERNEL_FILE.search(os.path.basename(path)))
         out = {n for n, h in hits.items() if h['unique'] >= r['unique'] and h['score'] >= r['score']}
         out.update(n for n, (cnt, size) in tables.items() if cnt >= r['table_count'] and size >= r['table_bytes'])
         return {n for n in out if (n in self.kernel_only) == kernel_file}

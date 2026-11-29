@@ -564,7 +564,8 @@ echo "== a cap the warning tells you to raise can actually be raised =="
 # 38,000 files, where the version-string pass covered barely half of them.
 for v in FW_VERSTR_MAX_FILES FW_VERSTR_MAX_BYTES FW_ELF_MAX_FILES \
          FW_KERNEL_MAX_FILES FW_KERNEL_MAX_BYTES FW_KERNEL_MAX_VERSIONS \
-         FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS; do
+         FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS \
+         FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST; do
     if grep -q -- "-e $v=" "$ROOT_DIR/scripts/scan-sbom.sh"; then
         pass "$v reaches the container"
     else

@@ -11,7 +11,7 @@ description: 네트워크 장비 펌웨어 바이너리(.bin, squashfs 등)를 �
 펌웨어는 운영체제와 라이브러리 수십 개가 통째로 압축·밀봉된 파일입니다. 그래서 펌웨어 파일을 그대로 일반 스캔에 넣으면 거의 검출하지 못하고 빈 SBOM이 나옵니다. 펌웨어 분석은 먼저 압축을 풀어 내용물을 꺼낸 뒤 구성요소를 식별합니다.
 
 1. 언팩(unblob, 폴백으로 `unsquashfs`·`7z`·`binwalk`)으로 펌웨어를 풀어 rootfs를 추출합니다.
-2. `syft`로 패키지 매니저(opkg, dpkg, apk, rpm)가 설치한 구성요소를 식별합니다. 컨테이너 이미지 저장소, 자체 패키지 데이터베이스를 가진 또 하나의 파일시스템, Python `site-packages` 같은 인터프리터 라이브러리 묶음도 함께 식별합니다([방식](../concepts/pipeline-by-input.ko.md#이미지-안의-추가-파일시스템)). rootfs만 읽으려면 `FW_EXTRA_ROOTS=false`로 둡니다.
+2. `syft`로 패키지 매니저(opkg, dpkg, apk, rpm)가 설치한 구성요소를 식별합니다. 컨테이너 이미지 저장소, 자체 패키지 데이터베이스를 가진 또 하나의 파일시스템, Python `site-packages` 같은 인터프리터 라이브러리 묶음도 함께 식별합니다([방식](../concepts/pipeline-by-input.ko.md#이미지-안의-추가-파일시스템)). `--binary-kb`를 쓰면 지식 베이스는 압축을 푼 트리의 나머지도 읽습니다([자세히](../concepts/pipeline-by-input.ko.md#바이너리-지식-베이스)). 두 경우 모두 rootfs만 읽으려면 `FW_EXTRA_ROOTS=false`로 둡니다.
 3. `cve-bin-tool`의 시그니처 검사기로 stripped 정적 바이너리(busybox, openssl, dropbear 등)를 식별하고 CPE를 붙입니다.
 4. 두 결과를 하나의 SBOM으로 병합한 뒤, 일반 스캔과 동일한 후처리(라이선스, CVE, 서명)를 거칩니다. 패키지 PURL이 없는 컴포넌트의 CVE는 이미지에 들어 있는 NVD CPE 인덱스에서 찾습니다([CVE 대조 방식](#cve-대조-방식) 참고).
 

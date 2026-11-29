@@ -229,6 +229,33 @@ if [ "$(jq -r '[.[].name] | sort | join(",")' <<<"$kmod")" = "beta" ]; then
     pass "a kernel module still reports a kernel-only component"
 else fail "a kernel-only component was not reported in a kernel module" "$kmod"; fi
 
+# A decompressed kernel is named after its compression, so only its sections tell it is a kernel.
+python3 - "$TMP" <<'PY'
+import os, struct, sys
+tmp = sys.argv[1]
+body = open(f'{tmp}/root-release-1.1/usr/bin/prog', 'rb').read()
+def elf(extra):   # ELF64 little-endian with .rodata, one more section and the section names
+    names = b'\0.rodata\0' + extra + b'\0.shstrtab\0'
+    off = 64; at_names = off + len(body); shoff = at_names + len(names)
+    head = bytearray(64); head[:6] = b'\x7fELF\x02\x01'
+    struct.pack_into('<Q', head, 0x28, shoff); struct.pack_into('<HHH', head, 0x3a, 64, 4, 3)
+    def sh(name, typ, o, size): return struct.pack('<IIQQQQIIQQ', name, typ, 0, 0, o, size, 0, 0, 1, 0)
+    n_extra = 9; n_str = n_extra + len(extra) + 1
+    return bytes(head) + body + names + sh(0, 0, 0, 0) + sh(1, 1, off, len(body)) + sh(n_extra, 1, off, 0) + sh(n_str, 3, at_names, len(names))
+for root, extra in (('kimg', b'__ksymtab_strings'), ('kuser', b'.comment')):
+    os.makedirs(f'{tmp}/root-{root}/boot')
+    open(f'{tmp}/root-{root}/boot/gzip.uncompressed', 'wb').write(elf(extra))
+PY
+out="$(ident kuser)"; out2="$(ident kimg)"
+if [ "$(jq -r '[.[].name] | join(",")' <<<"$out")" = "alpha" ] && [ "$(jq 'length' <<<"$out2")" = "0" ]; then
+    pass "a kernel image under another name is told by its sections and not credited to a user-space component"
+else fail "the kernel image was not told from a program" "$out $out2"; fi
+mkdir -p "$TMP/root-krawbanner/boot"
+{ printf 'Linux version 5.10.177 (builder@host) #1 SMP\0'; cat "$TMP/root-release-1.1/usr/bin/prog"; } > "$TMP/root-krawbanner/boot/gzip.uncompressed"
+if [ "$(ident krawbanner | jq 'length')" = "0" ]; then
+    pass "a kernel unpacked to raw code is told by its banner"
+else fail "a raw kernel was credited to a user-space component"; fi
+
 # ---- review decisions -------------------------------------------------------------------
 sha="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$TMP/root-release-1.1/usr/bin/prog")"
 dec() { printf '%s' "$1" > "$TMP/dec.json"; ident release-1.1 FW_BINARY_KB_DECISIONS="$TMP/dec.json"; }
@@ -427,11 +454,141 @@ if [ "$(jq 'length' <<<"$out")" = "1" ] && [ "$(jq -r '.[0].properties[] | selec
     pass "a table found in a background file is dropped from the signatures"
 else fail "the background table was kept" "$out2 $(grep -c background "$TMP/tab2.err")"; fi
 
+# ---- trees beside the rootfs --------------------------------------------------------------------
+# One extraction with the rootfs and a second tree: the same path with other content, the same content
+# under another path, and the twin directory the carve pass writes.
+EX="$TMP/extract"; RFS="$EX/a.squashfs.extracted"
+mkdir -p "$RFS/usr/bin" "$EX/a.squashfs_extract/usr/bin" "$EX/b.tar_extract/usr/bin" "$EX/c.tar_extract/opt"
+cp "$TMP/root-nothing/usr/bin/prog" "$RFS/usr/bin/prog"
+cp "$TMP/root-nothing/usr/bin/prog" "$EX/a.squashfs_extract/usr/bin/prog"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$EX/b.tar_extract/usr/bin/prog"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$EX/c.tar_extract/opt/copy"
+trees() { env FW_BINKB_NONELF=true "$@" python3 "$LIB/identify-binary-kb.py" "$RFS" "$KB" "$EX" 2>"$TMP/trees.err"; }
+out="$(env FW_BINKB_NONELF=true python3 "$LIB/identify-binary-kb.py" "$RFS" "$KB" 2>/dev/null)"
+if [ "$(jq 'length' <<<"$out")" = "0" ]; then
+    pass "without a second tree argument only the rootfs is read"
+else fail "a file outside the rootfs was read" "$out"; fi
+out="$(trees)"
+if [ "$(jq -r '.[] | select(.name == "alpha") | .version' <<<"$out")" = "1.1" ]; then
+    pass "a component only in a tree beside the rootfs is found, though the rootfs holds the same path"
+else fail "the tree beside the rootfs was not read" "$out"; fi
+if [ "$(jq -r '.[] | select(.name == "alpha") | [.evidence.occurrences[].location] | join(",")' <<<"$out")" = "b.tar_extract/usr/bin/prog,opt/copy" ] \
+   && [ "$(prop "$out" bomlens:linkage)" = "embedded" ]; then
+    pass "one content under two paths lists both"
+else fail "the paths of one content were not both listed" "$out"; fi
+if grep -q '^\[binary-kb\] 2 file(s) read' "$TMP/trees.err"; then
+    pass "the rootfs, its twin directory and repeated content are each analysed once"
+else fail "a content was analysed twice" "$(cat "$TMP/trees.err")"; fi
+cp "$TMP/root-release-1.1/usr/bin/prog" "$RFS/usr/bin/prog"
+cp "$TMP/root-newest/usr/bin/prog" "$EX/b.tar_extract/usr/bin/prog"
+out="$(trees FW_BINKB_TRUST_NEWEST=true)"
+if [ "$(jq -r '[.[] | select(.name == "alpha") | .version] | sort | join(",")' <<<"$out")" = "1.1,1.2" ]; then
+    pass "two releases at one path in two trees are two components"
+else fail "one release hid the other" "$out"; fi
+if [ "$(jq -r '[.[] | select(.name == "alpha" and .version == "1.2") | .evidence.occurrences[].location] | join(",")' <<<"$out")" = "b.tar_extract/usr/bin/prog" ]; then
+    pass "other content at a path the rootfs holds is named by its whole path in the extraction"
+else fail "two different files were reported under one name" "$out"; fi
+out="$(trees FW_BINKB_MAX_FILES=1)"
+if [ "$(jq -r '[.[] | select(.name == "alpha") | .version] | join(",")' <<<"$out")" = "1.1" ] && grep -q 'stopped at 1 distinct files' "$TMP/trees.err"; then
+    pass "the rootfs is read first, so the file cap leaves out the trees beside it"
+else fail "the cap dropped the rootfs file" "$out $(cat "$TMP/trees.err")"; fi
+
+# The rootfs one level below its extraction directory, with the twin the carve pass writes, and links
+# that point back into it.
+DEEP="$TMP/deep"
+mkdir -p "$DEEP/fw_extract/0.squashfs_extract/squashfs-root/usr/bin" "$DEEP/fw.extracted/squashfs-root/usr/bin" "$DEEP/z_extract"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$DEEP/fw_extract/0.squashfs_extract/squashfs-root/usr/bin/prog"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$DEEP/fw.extracted/squashfs-root/usr/bin/prog"
+ln -s "$DEEP/fw_extract/0.squashfs_extract/squashfs-root" "$DEEP/z_extract/dirlink"
+ln -s "$DEEP/fw_extract/0.squashfs_extract/squashfs-root/usr/bin/prog" "$DEEP/z_extract/filelink"
+out="$(env FW_BINKB_NONELF=true python3 "$LIB/identify-binary-kb.py" "$DEEP/fw_extract/0.squashfs_extract/squashfs-root" "$KB" "$DEEP" 2>/dev/null)"
+if [ "$(jq -r '.[] | select(.name == "alpha") | [.evidence.occurrences[].location] | join(",")' <<<"$out")" = "usr/bin/prog" ]; then
+    pass "a rootfs below its extraction directory is not listed again from its twin or through links"
+else fail "the rootfs was listed twice" "$out"; fi
+out="$(env FW_BINKB_NONELF=true python3 "$LIB/identify-binary-kb.py" "$TMP/root-release-1.1" "$KB" "$TMP/root-release-1.1/." 2>/dev/null)"
+if python3 - "$LIB" "$TMP/root-release-1.1" <<'PY'
+import importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location('ident', f'{sys.argv[1]}/identify-binary-kb.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+sys.exit(0 if len(list(m.walk(sys.argv[2], sys.argv[2] + '/.'))) == len(list(m.walk(sys.argv[2], None))) else 1)
+PY
+then pass "a rootfs that is the whole extraction is walked once"
+else fail "the whole extraction was walked twice"; fi
+if [ "$(jq 'length' <<<"$out")" = "1" ]; then
+    pass "and its result is the same"
+else fail "the result changed when the rootfs is the whole extraction" "$out"; fi
+CAP="$TMP/capcopy"; mkdir -p "$CAP/a_extract/rootfs/usr/bin" "$CAP/b_extract"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$CAP/a_extract/rootfs/usr/bin/prog"
+cp "$TMP/root-newest/usr/bin/prog" "$CAP/b_extract/aaa"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$CAP/b_extract/zzz"
+out="$(env FW_BINKB_NONELF=true FW_BINKB_MAX_FILES=1 python3 "$LIB/identify-binary-kb.py" "$CAP/a_extract/rootfs" "$KB" "$CAP" 2>/dev/null)"
+if [ "$(jq -r '.[] | select(.name == "alpha") | [.evidence.occurrences[].location] | join(",")' <<<"$out")" = "usr/bin/prog,zzz" ]; then
+    pass "after the cap, a copy of an analysed content is still listed"
+else fail "the cap dropped a copy of an analysed file" "$out"; fi
+
+# Each system tree is judged on its own: a stronger file of another release beside the rootfs neither
+# takes over what the rootfs says nor puts its version on the rootfs files.
+MT="$TMP/systems"; MTR="$MT/a_extract/rootfs"
+mkdir -p "$MTR/usr/lib" "$MT/b_extract/usr/bin" "$MT/c_extract/usr/bin"
+cp "$TMP/root-newest/usr/bin/prog" "$MTR/usr/lib/libalpha.so.1"          # newest in the base: no version
+cp "$TMP/root-release-1.1/usr/bin/prog" "$MT/b_extract/usr/bin/other"    # names 1.1
+mt() { env FW_BINKB_NONELF=true python3 "$LIB/identify-binary-kb.py" "$MTR" "$KB" "$@" 2>/dev/null; }
+alone="$(mt)"; out="$(mt "$MT")"
+view() { jq -r '[.[] | select(.name == "alpha") | "\(.version // "none"):\([.evidence.occurrences[].location] | join("+"))"] | sort | join(" ")' <<<"$1"; }
+if [ "$(view "$alone")" = "none:usr/lib/libalpha.so.1" ] && [ "$(view "$out")" = "1.1:usr/bin/other none:usr/lib/libalpha.so.1" ]; then
+    pass "another release beside the rootfs is a result of its own and leaves the rootfs result as it was"
+else fail "the tree beside the rootfs changed the rootfs result" "$(view "$alone") | $(view "$out")"; fi
+cp "$TMP/root-only-core/usr/bin/prog" "$MT/c_extract/usr/bin/core"       # allows 1.0, 1.1, 1.2
+out="$(mt "$MT")"
+if [ "$(jq '[.[] | select(.name == "alpha")] | length' <<<"$out")" = "2" ] \
+   && [ "$(jq '[.[] | select(.name == "alpha") | .evidence.occurrences[]] | length' <<<"$out")" -ge 3 ]; then
+    pass "a file in a third tree that allows a release already found adds only its path"
+else fail "a compatible file made a result of its own or was lost" "$(view "$out")"; fi
+if python3 - "$LIB" <<'PY'
+import importlib.util, itertools, sys
+sys.path.insert(0, sys.argv[1])
+spec = importlib.util.spec_from_file_location('ident', f'{sys.argv[1]}/identify-binary-kb.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def f(name, cands, resolved=None, rank=10, outside=True):
+    return {"file": name, "sha256": name, "cands": cands, "resolved": resolved, "rank": (rank, 0), "outside": outside}
+def view(per):
+    return sorted((v or '-', tuple(sorted(x['file'] for x in files))) for v, files, _ in m.results_of(per))
+ok = True
+# a file is never listed under a release it does not allow
+per = [f('r', ['3.0.13'], '3.0.13', outside=False), f('a', ['3.0.12', '3.0.13'], rank=30), f('b', ['3.5.8', '3.5.9'], rank=5)]
+ok &= view(per) == [('-', ('b',)), ('3.0.13', ('a', 'r'))]
+# the names of the files beside the rootfs do not change the outcome
+for names in itertools.permutations('xy'):
+    per = [f(names[0], ['1.1', '1.2'], rank=30), f(names[1], ['1.1'], '1.1')]
+    ok &= [(v, len(fs)) for v, fs, _ in m.results_of(per)] == [('1.1', 2)]
+# lists that overlap are one result, however many files beside the rootfs there are
+per = [f(f'p{i:02}', ['2.0', f'2.{i + 1}'], rank=100 - i) for i in range(60)]
+ok &= len(m.results_of(per)) == 1
+# a rootfs result keeps its files and its evidence
+per = [f('r', ['1.2'], outside=False, rank=1), f('o', ['1.1'], '1.1', rank=99)]
+ok &= view(per) == [('-', ('r',)), ('1.1', ('o',))]
+sys.exit(0 if ok else 1)
+PY
+then pass "files beside the rootfs go only under releases they allow, in any order, without one result per tree"
+else fail "files beside the rootfs were placed wrongly"; fi
+rm "$MT/c_extract/usr/bin/core"
+cp "$TMP/root-only-core/usr/bin/prog" "$MTR/usr/lib/libalpha.so.1"
+cp "$TMP/root-newest/usr/bin/prog" "$MT/b_extract/usr/bin/other"
+out="$(mt "$MT")"
+if [ "$(jq '[.[] | select(.name == "alpha") | ."bom-ref"] | length == (unique | length)' <<<"$out")" = "true" ]; then
+    pass "two results of one name keep different bom-refs"
+else fail "bom-refs collide" "$out"; fi
+
 # ---- wiring -------------------------------------------------------------------------------------
 if grep -q 'identify-binary-kb.py' "$LIB/scan-firmware.sh" && grep -q -- '--slurpfile g "\$BINKB_COMPS"' "$LIB/scan-firmware.sh" \
    && grep -q '\$a\[0\] + \$b\[0\] + \$c\[0\] + \$d\[0\] + \$f\[0\] + \$e\[0\] + \$g\[0\]' "$LIB/scan-firmware.sh"; then
     pass "scan-firmware.sh runs the pass and merges its result last (that it is never the base is checked on the merge below)"
 else fail "the pass is not wired into the merge in scan-firmware.sh"; fi
+if grep -q 'identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more"' "$LIB/scan-firmware.sh" \
+   && grep -q 'binkb_more="$EXTRACT"' "$LIB/scan-firmware.sh" && grep -q 'FW_EXTRA_ROOTS:-true}" != "false" \] || binkb_more=""' "$LIB/scan-firmware.sh"; then
+    pass "scan-firmware.sh hands the whole extraction to the pass unless FW_EXTRA_ROOTS=false"
+else fail "the pass is not given the extraction tree"; fi
 if grep -q 'FW_BINARY_KB' "$LIB/scan-firmware.sh" && grep -q -- '-e FW_BINARY_KB=' "$ROOT_DIR/scripts/scan-sbom.sh"; then
     pass "scan-sbom.sh forwards --binary-kb to the container"
 else fail "--binary-kb is not forwarded"; fi
@@ -567,6 +724,67 @@ mout="$(jq -n --slurpfile a "$TMP/m-a.json" --slurpfile b "$TMP/m-e.json" --slur
 if [ "$(jq -r '[.[] | "\(.name)@\(.version // "none")"] | join(",")' <<<"$mout")" = "openssl@none,openssl@1.1.1,zlib@1.2.11" ]; then
     pass "the merge keeps a presence-only record that names other releases and drops one that repeats a version"
 else fail "the merge handled presence-only records wrongly" "$mout"; fi
+
+kbrec() { printf '{"name":"openssl","type":"library","bom-ref":"%s","properties":[{"name":"bomlens:identifiedBy","value":"binary-kb"},{"name":"bomlens:evidenceGrade","value":"presence-only"},{"name":"bomlens:versionCandidates","value":"%s"}]}' "$1" "$2"; }
+echo "[$(kbrec one 3.0.1),$(kbrec two 3.5.0)]" > "$TMP/m-g.json"
+mout="$(jq -n --slurpfile a "$TMP/m-e.json" --slurpfile b "$TMP/m-e.json" --slurpfile c "$TMP/m-e.json" --slurpfile d "$TMP/m-e.json" \
+    --slurpfile e "$TMP/m-e.json" --slurpfile f "$TMP/m-e.json" --slurpfile g "$TMP/m-g.json" -f "$TMP/merge.jq" 2>&1)"
+echo '[{"name":"openssl","type":"library","bom-ref":"elf","properties":[{"name":"bomlens:evidenceGrade","value":"presence-only"}]}]' > "$TMP/m-c.json"
+echo "[$(kbrec one 3.0.1)]" > "$TMP/m-g.json"
+mone="$(jq -n --slurpfile a "$TMP/m-e.json" --slurpfile b "$TMP/m-e.json" --slurpfile c "$TMP/m-c.json" --slurpfile d "$TMP/m-e.json" \
+    --slurpfile e "$TMP/m-e.json" --slurpfile f "$TMP/m-e.json" --slurpfile g "$TMP/m-g.json" -f "$TMP/merge.jq" 2>&1)"
+if [ "$(jq '[.[] | [.properties[] | select(.name == "bomlens:versionCandidates")] | length] == [1, 1]' <<<"$mout")" = "true" ] \
+   && [ "$(jq 'length' <<<"$mone")" = "1" ]; then
+    pass "the merge keeps two copies with different release lists apart and still joins one with the ELF record"
+else fail "the merge joined two copies or split one" "$mout $mone"; fi
+
+# The rootfs copy has no version and allows 1.1; another tree's copy is 1.1. The rootfs record stays.
+printf '[%s,{"name":"openssl","version":"1.1","type":"library","bom-ref":"kb11","properties":[{"name":"bomlens:identifiedBy","value":"binary-kb"}]}]' "$(kbrec root 1.1,1.2)" > "$TMP/m-g.json"
+mkeep="$(jq -n --slurpfile a "$TMP/m-e.json" --slurpfile b "$TMP/m-e.json" --slurpfile c "$TMP/m-e.json" --slurpfile d "$TMP/m-e.json" \
+    --slurpfile e "$TMP/m-e.json" --slurpfile f "$TMP/m-e.json" --slurpfile g "$TMP/m-g.json" -f "$TMP/merge.jq" 2>&1)"
+echo "[$(kbrec one 3.0.1),$(kbrec two 3.5.0)]" > "$TMP/m-g.json"
+mthree="$(jq -n --slurpfile a "$TMP/m-e.json" --slurpfile b "$TMP/m-e.json" --slurpfile c "$TMP/m-c.json" --slurpfile d "$TMP/m-e.json" \
+    --slurpfile e "$TMP/m-e.json" --slurpfile f "$TMP/m-e.json" --slurpfile g "$TMP/m-g.json" -f "$TMP/merge.jq" 2>&1)"
+if [ "$(jq 'length' <<<"$mkeep")" = "2" ] && [ "$(jq 'length' <<<"$mthree")" = "2" ]; then
+    pass "a versioned result of the base does not drop its own result without a version, and an ELF record adds no third copy"
+else fail "the merge dropped a copy or added one" "$mkeep $mthree"; fi
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[%s,%s]}' "$(kbrec one 3.0.1,3.0.2)" "$(kbrec two 3.5.0)" > "$TMP/cv3.json"
+printf 'name,version\nopenssl,3.5.0\n' > "$TMP/cv3.csv"
+python3 "$LIB/component-versions.py" --no-template "$TMP/cv3.json" "$TMP/cvp3" "$TMP/cv3.csv" >/dev/null 2>&1
+if [ "$(jq -r '[.components[] | .version // "none"] | join(",")' "$TMP/cv3.json")" = "none,3.5.0" ]; then
+    pass "a declared version goes to the copy whose releases hold it"
+else fail "the declared version went to the wrong copies" "$(cat "$TMP/cv3.json")"; fi
+printf 'name,version\nopenssl,9.9\n' > "$TMP/cv3.csv"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[%s,%s]}' "$(kbrec one 3.0.1,3.0.2)" "$(kbrec two 3.5.0)" > "$TMP/cv4.json"
+python3 "$LIB/component-versions.py" --no-template "$TMP/cv4.json" "$TMP/cvp4" "$TMP/cv3.csv" >"$TMP/cv4.log" 2>&1
+if [ "$(jq -r '[.components[] | .version // "none"] | join(",")' "$TMP/cv4.json")" = "none,none" ] && grep -q 'none lists 9.9' "$TMP/cv4.log"; then
+    pass "a declared version no copy lists is not written to all of them, and the log says so"
+else fail "a version no copy lists was written or not reported" "$(cat "$TMP/cv4.json" "$TMP/cv4.log")"; fi
+
+printf 'name,version,reason\nopenssl,3.5.0,\nopenssl,3.0.2,\n' > "$TMP/cv5.csv"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[%s,%s]}' "$(kbrec one 3.0.1,3.0.2)" "$(kbrec two 3.5.0)" > "$TMP/cv5.json"
+python3 "$LIB/component-versions.py" --no-template "$TMP/cv5.json" "$TMP/cvp5" "$TMP/cv5.csv" >/dev/null 2>&1
+if [ "$(jq -r '[.components[] | .version // "none"] | join(",")' "$TMP/cv5.json")" = "3.0.2,3.5.0" ]; then
+    pass "a name found as two copies takes one version for each"
+else fail "the two copies could not both be given a version" "$(cat "$TMP/cv5.json")"; fi
+printf 'name,version,reason\nopenssl,3.5.0,\nopenssl,,version-unknown\n' > "$TMP/cv6.csv"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[%s,%s]}' "$(kbrec one 3.0.1,3.0.2)" "$(kbrec two 3.5.0)" > "$TMP/cv6.json"
+python3 "$LIB/component-versions.py" --no-template "$TMP/cv6.json" "$TMP/cvp6" "$TMP/cv6.csv" >/dev/null 2>&1
+if [ "$(jq -r '[.components[] | "\(.version // "none"):\([.properties[] | select(.name == "bomlens:versionReason") | .value] | join(""))"] | join(",")' "$TMP/cv6.json")" = "none:version-unknown,3.5.0:" ]; then
+    pass "the copy left without a version takes the reason"
+else fail "the reason did not reach the other copy" "$(cat "$TMP/cv6.json")"; fi
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[%s,%s,{"type":"library","name":"openssl","version":"3.0.13"}]}' "$(kbrec one 3.0.12,3.0.13)" "$(kbrec two 3.5.8,3.5.9)" > "$TMP/cv8.json"
+printf 'name,version\nopenssl,3.5.8\nopenssl,3.0.13\n' > "$TMP/cv8.csv"
+python3 "$LIB/component-versions.py" --no-template "$TMP/cv8.json" "$TMP/cvp8" "$TMP/cv8.csv" >"$TMP/cv8.log" 2>&1
+if [ "$(jq -r '[.components[] | .version] | join(",")' "$TMP/cv8.json")" = "3.0.13,3.5.8,3.0.13" ] && ! grep -q 'the scan read' "$TMP/cv8.log"; then
+    pass "a version the scan read that one of the rows declares is not reported as a mismatch"
+else fail "a declared version was reported as a mismatch" "$(cat "$TMP/cv8.log")"; fi
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[%s]}' "$(kbrec one 3.0.1,3.0.2)" > "$TMP/cv7.json"
+printf 'name,version\nopenssl,3.0.1\nopenssl,3.0.2\n' > "$TMP/cv7.csv"
+python3 "$LIB/component-versions.py" --no-template "$TMP/cv7.json" "$TMP/cvp7" "$TMP/cv7.csv" >"$TMP/cv7.log" 2>&1; rc=$?
+if [ "$rc" = "3" ] && grep -q 'is given two versions' "$TMP/cv7.log"; then
+    pass "two versions for a name found once are still refused"
+else fail "two versions for a single record were accepted" "$rc $(cat "$TMP/cv7.log")"; fi
 
 # ---- the base holds no source text -----------------------------------------------------------
 # Literals are kept as a hash and a length, tables as one window, a length and a hash, so a base
