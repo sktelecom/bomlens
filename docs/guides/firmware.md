@@ -12,7 +12,7 @@ Firmware is a single file that packs and seals an operating system and dozens of
 
 1. Unpack the firmware (unblob, falling back to `unsquashfs`, `7z`, then `binwalk`) to extract the rootfs.
 2. Use `syft` to identify components installed by a package manager (opkg, dpkg, apk, rpm).
-   A container image store, a second filesystem with its own package database, and an interpreter's library set such as a Python `site-packages` are cataloged too ([how](../concepts/pipeline-by-input.md#extra-filesystems-in-an-image)). Set `FW_EXTRA_ROOTS=false` to read only the rootfs.
+   A container image store, a second filesystem with its own package database, and an interpreter's library set such as a Python `site-packages` are cataloged too ([how](../concepts/pipeline-by-input.md#extra-filesystems-in-an-image)). With `--binary-kb`, the knowledge base also reads the rest of the extraction ([details](../concepts/pipeline-by-input.md#binary-knowledge-base)). Set `FW_EXTRA_ROOTS=false` to read only the rootfs in both.
 3. Use the signature checkers of `cve-bin-tool` to identify stripped static binaries (busybox, openssl, dropbear, and so on) and give them a CPE.
 4. Merge the two results into one SBOM, then run the same post-processing as a normal scan (licenses, CVEs, signing). CVEs of components with no package PURL come from the NVD CPE index in the image (see [How CVEs are matched](#how-cves-are-matched)).
 

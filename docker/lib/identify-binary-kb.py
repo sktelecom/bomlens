@@ -4,7 +4,13 @@
 # Licensed under the Apache License, Version 2.0.
 """Identify open-source components in the binaries of a root filesystem from a binary knowledge base.
 
-Usage: identify-binary-kb.py <rootfs> [kb.sqlite3 | kb-directory] > components.json
+Usage: identify-binary-kb.py <rootfs> [kb.sqlite3 | kb-directory [more-tree]] > components.json
+
+With `more-tree` (the whole extraction of a firmware image), the rootfs is read first and then
+everything else under that tree: an image can carry a second system tree, a container store or a
+driver archive beside the rootfs, and a component linked into a program there has no other record.
+A file is reported by its path inside its tree; when another tree already holds other content at that
+path, by its path inside `more-tree`.
 
 The knowledge base is built from the sources of each release (see binarykb.py), so this finds
 components that left no version string and no package record behind: a library linked into a
@@ -43,6 +49,30 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binarykb  # noqa: E402
 
+def walk(root, more):
+    """(path, path inside its tree, path inside `more` or None for a file of root) of every file under
+    root, then of every file under more outside root.
+
+    The order decides which files fall under the cap, so the rootfs comes first."""
+    skip = os.path.realpath(root)
+    if more and os.path.realpath(more) == skip:
+        more = None   # the rootfs is the whole extraction: there is nothing else to read
+    for top in (root, more):
+        if not top:
+            continue
+        for dirpath, dirnames, filenames in os.walk(top):
+            if top != root:
+                dirnames[:] = [d for d in dirnames if os.path.realpath(os.path.join(dirpath, d)) != skip]
+                if os.path.realpath(dirpath) == skip:
+                    dirnames[:] = []
+                    continue
+            dirnames.sort()   # the order decides which files fall under the cap and which copy of a file is listed first
+            for fn in sorted(filenames):
+                p = os.path.join(dirpath, fn)
+                full = os.path.relpath(p, top)
+                yield p, MARKER.sub("", full, count=1), (None if top == root else full)
+
+
 # unblob names each nesting level `<something>_extract/`, and the carve pass adds
 # `<image>.extracted/`. The same rootfs lands under both, so one file is seen twice.
 MARKER = re.compile(r".*(?:_extract/|\.extracted/)")
@@ -67,7 +97,7 @@ def cap(name, default):
     return value if value > 0 else default
 
 
-MAX_FILES = cap("FW_BINKB_MAX_FILES", 20000)
+MAX_FILES = cap("FW_BINKB_MAX_FILES", 50000)
 MAX_BYTES = cap("FW_BINKB_MAX_BYTES", 64 * 1024 * 1024)
 
 
@@ -96,6 +126,62 @@ def is_own_file(component, rel):
             if re.match(re.escape(stem) + r"(?:$|[.\-_0-9])", base):
                 return True
     return False
+
+
+def split_by_version(per):
+    """[(version or None, files)] for the files of one component in the rootfs.
+
+    One result per name, unless the files disagree on the version: a library of one release next to a
+    program that carries another release is two components, and one of them must not hide the other.
+    A file that could not name a single version joins the groups whose version it still allows. When the
+    strongest file of all allows none of the named versions, the files that allow none of them are one
+    more component: a weaker copy that names its release must not hide the main copy of another release.
+    Weaker disagreeing files are left as they were, since files of one package often disagree a little."""
+    versions = sorted({x["resolved"] for x in per if x["resolved"]})
+    rest = [x for x in per if not x["resolved"] and x["cands"] and not any(v in x["cands"] for v in versions)]
+    apart = bool(versions) and bool(rest) and max(per, key=lambda x: x["rank"]) in rest
+    if len(versions) < 2 and not apart:
+        return [(versions[0] if versions else None, per)]
+    out = [(v, [x for x in per if x["resolved"] == v or (not x["resolved"] and v in x["cands"])]) for v in versions]
+    if apart:   # files found by tables alone name no version and stay with the strongest copy
+        out.append((None, rest + [x for x in per if not x["cands"]]))
+    return out
+
+
+def candidates(per):
+    """The releases the strongest file of a result without a version allows."""
+    return set(max(per, key=lambda x: x["rank"])["cands"])
+
+
+def results_of(per):
+    """[(version or None, files, the files the evidence is taken from)] for one component.
+
+    The rootfs is judged first and on its own, so what is read beside it never changes its versions.
+    Beside it there can be many systems (a second filesystem, container layers) that ship different
+    releases, so each of those files is placed on its own, and only under a release it allows: it adds
+    its path to the result of the release it names, or to every result whose release it allows, or to a
+    result without a version whose releases overlap its own. Otherwise it is a result of its own.
+    Files that name a release come first and stronger files before weaker ones, so the outcome does not
+    depend on what the directories are called."""
+    rootfs = [x for x in per if not x["outside"]]
+    out = [[v, list(files), list(files)] for v, files in split_by_version(rootfs)] if rootfs else []
+    beside = sorted((x for x in per if x["outside"]),
+                    key=lambda x: (not x["resolved"], not x["cands"], -x["rank"][0], -x["rank"][1], x["sha256"], x["file"]))
+    for x in beside:
+        v = x["resolved"]
+        if v:
+            same = [r for r in out if r[0] == v]
+        elif x["cands"]:
+            same = [r for r in out if r[0] in x["cands"]] \
+                or [r for r in out if r[0] is None and candidates(r[2]) & set(x["cands"])][:1]
+        else:   # found by tables alone: no release to disagree on, so it goes with the first result
+            same = out[:1]
+        if same:
+            for r in same:
+                r[1].append(x)
+        else:
+            out.append([v, [x], [x]])
+    return out
 
 
 def locate(arg):
@@ -132,6 +218,7 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     root = sys.argv[1]
+    more = sys.argv[3] if len(sys.argv) > 3 and os.path.isdir(sys.argv[3]) else None
     db_path = locate(sys.argv[2] if len(sys.argv) > 2 else os.environ.get("FW_BINARY_KB", ""))
     if not db_path or not os.path.isdir(root):
         print("[]")
@@ -154,31 +241,45 @@ def main():
 
     # component -> best result and the files it was found in
     found = {}
-    seen, scanned, capped, unreadable, damaged = set(), 0, False, 0, False
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames.sort()   # the order decides which files fall under the cap and which copy of a file is kept
-        for fn in sorted(filenames):
-            p = os.path.join(dirpath, fn)
-            if os.path.islink(p) or not os.path.isfile(p):
+    # The same file lands in more than one extraction directory, so a path with the same content is read
+    # once. One content under several paths is listed under each and analysed once; the cap counts contents.
+    seen, results, scanned, capped, unreadable, damaged = set(), {}, 0, False, 0, False
+    shown = {}   # reported path -> the content first reported under it
+    sizes = set()   # sizes of the contents analysed: past the cap only a file of such a size can be a copy
+    # Where the rootfs sits below its extraction directory. The twin directory holds it at the same place.
+    below = MARKER.sub("", os.path.relpath(os.path.abspath(root), os.path.abspath(more)), count=1) if more else "."
+    prefix = "" if below.startswith(".") else below + "/"
+    for p, rel, full in walk(root, more):
+        if os.path.islink(p) or not os.path.isfile(p):
+            continue
+        try:
+            size = os.path.getsize(p)
+            if size > MAX_BYTES or size < 64 or (capped and size not in sizes):
                 continue
-            rel = MARKER.sub("", os.path.relpath(p, root), count=1)
-            if rel in seen:
-                continue
-            seen.add(rel)
-            try:
-                if os.path.getsize(p) > MAX_BYTES or os.path.getsize(p) < 64:
+            with open(p, "rb") as fh:
+                head = fh.read(4)
+                if head != b"\x7fELF" and not include_other:
                     continue
-                with open(p, "rb") as fh:
-                    head = fh.read(4)
-                    if head != b"\x7fELF" and not include_other:
-                        continue
-                    data = head + fh.read()
-            except OSError:
-                continue
+                data = head + fh.read()
+        except OSError:
+            continue
+        sha = hashlib.sha256(data).hexdigest()
+        if (rel, sha) in seen or (full and prefix and rel.startswith(prefix) and (rel[len(prefix):], sha) in seen):
+            continue
+        seen.add((rel, sha))
+        # Two trees can hold one path with different contents; the later one is named by its whole path.
+        where = full if full and shown.get(rel, sha) != sha else rel
+        shown.setdefault(where, sha)
+        # What is reported depends on the content and on whether the file is a kernel image or module.
+        kernel = binarykb.is_kernel_file(data, rel)
+        key = (sha, kernel)
+        if key not in results:
             if scanned >= MAX_FILES:
                 capped = True
-                break
+                continue   # a copy of a content already analysed is still listed
             scanned += 1
+            sizes.add(len(data))
+            results[key] = []
             try:
                 hits, tables = kb.scan_bytes(data, rel)
             except sqlite3.DatabaseError as exc:   # the base itself is damaged: every later file would fail the same way
@@ -187,49 +288,34 @@ def main():
                 break
             except (ValueError, IndexError, OverflowError, MemoryError) as exc:
                 unreadable += 1
-                print(f"[binary-kb] WARN: cannot read {rel} ({exc})", file=sys.stderr)
+                print(f"[binary-kb] WARN: cannot read {where} ({exc})", file=sys.stderr)
                 continue
-            for name in kb.detected(hits, tables, rel):
+            for name in kb.detected(hits, tables, kernel):
                 h = hits.get(name)
                 by_strings = bool(h) and h["unique"] >= kb.rule["unique"] and h["score"] >= kb.rule["score"]
-                e = found.setdefault(name, {"per": []})
-                sha = hashlib.sha256(data).hexdigest()
                 cands = h["versions"] if by_strings else []
                 resolved = cands[0] if len(cands) == 1 and (trust_newest or not h["latest"]) else None
-                e["per"].append({"file": rel, "sha256": sha, "rank": (h["score"] if by_strings else 0, tables.get(name, [0, 0])[1]),
-                                 "hit": h if by_strings else None, "tables": tables.get(name), "resolved": resolved, "cands": cands})
-        if capped or damaged:
-            break
+                results[key].append((name, {"rank": (h["score"] if by_strings else 0, tables.get(name, [0, 0])[1]),
+                                            "hit": h if by_strings else None, "tables": tables.get(name),
+                                            "resolved": resolved, "cands": cands}))
+        for name, r in results[key]:
+            found.setdefault(name, {"per": []})["per"].append(dict(r, file=where, sha256=sha, outside=bool(full)))
     if capped:
-        print(f"[binary-kb] WARN: stopped at {MAX_FILES} files; raise FW_BINKB_MAX_FILES to cover the rest.", file=sys.stderr)
+        print(f"[binary-kb] WARN: stopped at {MAX_FILES} distinct files; raise FW_BINKB_MAX_FILES to cover the rest.", file=sys.stderr)
 
-    def group(per, version=None):
+    def group(per, own, version):
         files = [(x["file"], x["sha256"]) for x in per]
         # A version group takes its evidence from a file that named that version, so the result keeps it.
-        best = max([x for x in per if version and x["resolved"] == version] or per, key=lambda x: x["rank"])
+        # `own` are the files of the tree the result was first judged in.
+        best = max([x for x in own if version and x["resolved"] == version] or own, key=lambda x: x["rank"])
         return {"files": files, "best": {"hit": best["hit"], "tables": best["tables"], "file": best["file"], "sha256": best["sha256"]}}
 
-    # One result per name, unless the files disagree on the version: a library of one release next to a
-    # program that carries another release is two components, and one of them must not hide the other.
-    # A file that could not name a single version joins the groups whose version it still allows. When the
-    # strongest file of all allows none of the named versions, the files that allow none of them are one
-    # more component: a weaker copy that names its release must not hide the main copy of another release.
-    # Weaker disagreeing files are left as they were, since files of one package often disagree a little.
     entries = []
     for name in sorted(found):
-        per = found[name]["per"]
-        versions = sorted({x["resolved"] for x in per if x["resolved"]})
-        rest = [x for x in per if not x["resolved"] and x["cands"] and not any(v in x["cands"] for v in versions)]
-        apart = bool(versions) and bool(rest) and max(per, key=lambda x: x["rank"]) in rest
-        if len(versions) < 2 and not apart:
-            entries.append((name, group(per)))
-            continue
-        for v in versions:
-            entries.append((name, group([x for x in per if x["resolved"] == v or (not x["resolved"] and v in x["cands"])], v)))
-        if apart:   # files found by tables alone name no version and stay with the strongest copy
-            entries.append((name, group(rest + [x for x in per if not x["cands"]])))
+        for version, per, own in results_of(found[name]["per"]):
+            entries.append((name, group(per, own, version)))
 
-    components, dropped = [], 0
+    components, dropped, refs = [], 0, {}
     for name, e in entries:
         b = e["best"]; hit = b["hit"]
         props = [{"name": "bomlens:identifiedBy", "value": "binary-kb"},
@@ -254,7 +340,7 @@ def main():
                 # Several releases fit, or the one that fits is the newest the base has. In the second
                 # case the shipped version can be newer, and a version nobody read would be matched
                 # against vulnerabilities that a newer release has already fixed.
-                props.append({"name": "bomlens:versionCandidates", "value": ",".join(cands[:50])})
+                props.append({"name": "bomlens:versionCandidates", "value": ",".join(cands)})
                 props.append({"name": "bomlens:versionRange", "value": f"{cands[0]}..{cands[-1]}" if len(cands) > 1 else f"{cands[0]} or later"})
                 if hit["latest"]:
                     props.append({"name": "bomlens:versionMayBeNewer", "value": "true"})
@@ -290,13 +376,18 @@ def main():
             if verdict.get("reviewer"):
                 props.append({"name": "bomlens:reviewer", "value": str(verdict["reviewer"])})
 
-        hosts = sorted({f for f, _ in e["files"] if not is_own_file(name, f)})
+        paths = list(dict.fromkeys(f for f, _ in e["files"]))   # two trees can hold one path
+        hosts = sorted(f for f in paths if not is_own_file(name, f))
         if hosts:
             # The component's code was found inside other files: a static link or a copied source file.
-            props.append({"name": "bomlens:linkage", "value": "embedded" if len(hosts) == len(e["files"]) else "own-file-and-embedded"})
+            props.append({"name": "bomlens:linkage", "value": "embedded" if len(hosts) == len(paths) else "own-file-and-embedded"})
             props.append({"name": "bomlens:embeddedIn", "value": ",".join(hosts[:MAX_EVIDENCE_FILES])})
-        occurrences = [{"location": f} for f, _ in e["files"][:MAX_EVIDENCE_FILES]]
-        comp = {"bom-ref": f"binary-kb:{name}@{version or 'unversioned'}", "type": "library", "name": name,
+        occurrences = [{"location": f} for f in paths[:MAX_EVIDENCE_FILES]]
+        ref = f"binary-kb:{name}@{version or 'unversioned'}"
+        refs[ref] = refs.get(ref, 0) + 1
+        if refs[ref] > 1:   # two releases that could not be named
+            ref += f"#{refs[ref]}"
+        comp = {"bom-ref": ref, "type": "library", "name": name,
                 "properties": props, "evidence": {"occurrences": occurrences}}
         if version:
             comp["version"] = version

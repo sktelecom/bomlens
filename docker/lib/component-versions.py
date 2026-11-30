@@ -61,7 +61,10 @@
 # UTF-8 text, has a row that is not two or three fields, has a name or version
 # outside a conservative character set (no path separators, no '..', no spaces
 # or control characters), has a reason that is not one of REASONS, or gives one
-# name two different versions or two different reasons. Exit code 3
+# name two different versions or two different reasons. The one exception is a
+# name the scan reports as several binary knowledge base copies without a
+# version: it may be given one version per copy, each going to the copy whose
+# release list holds it, and a reason for the copies left without one. Exit code 3
 # means the file was refused and the SBOM was not changed.
 import csv
 import io
@@ -95,12 +98,15 @@ def valid_name(name):
     return bool(NAME_RE.match(name)) and ".." not in name
 
 
-def read_versions(path):
+def read_versions(path, copied=frozenset(), more=None):
     """{lower-cased name: (name as written, version, reason)} from the file, or Refused.
 
     One of version and reason is empty: a row that gives both keeps the version
     and drops the reason (main() warns about each one dropped, from the list
     returned beside the dict). A reason is read case-insensitively.
+
+    A name in `copied` may have several versions: they are collected in more[name] as
+    {"versions": [...], "reason": str}.
     """
     try:
         size = os.path.getsize(path)
@@ -155,6 +161,18 @@ def read_versions(path):
             if version and reason:
                 ignored.append((name, reason))
                 reason = ""
+            if key in copied and more is not None:
+                entry = more.setdefault(key, {"versions": [], "reason": ""})
+                if version and version not in entry["versions"]:
+                    entry["versions"].append(version)
+                if reason:
+                    if entry["reason"] and entry["reason"] != reason:
+                        raise Refused(f"line {line}: {name} is given two reasons, {entry['reason']} and {reason}")
+                    entry["reason"] = reason
+                had = out.get(key)
+                if had is None or (version and not had[1]):
+                    out[key] = (name, version, "" if version else reason)
+                continue
             if key in out:
                 _, had_version, had_reason = out[key]
                 if had_version and version and had_version != version:
@@ -202,12 +220,45 @@ def has_version(c):
     return isinstance(v, str) and v.strip() != "" and not placeholder_version(c)
 
 
-def apply(doc, versions):
+def kb_copies(doc):
+    """{lower-cased name: components} for the names the binary knowledge base reports as two or more
+    copies without a version, each with its own list of releases."""
+    found = {}
+    for c in doc.get("components") or []:
+        if is_package(c) and not has_version(c) and prop(c, "bomlens:identifiedBy") == "binary-kb" \
+                and prop(c, "bomlens:versionCandidates"):
+            found.setdefault((c.get("name") or "").strip().lower(), []).append(c)
+    return {k: v for k, v in found.items() if len(v) > 1}
+
+
+def row_for_copy(c, name, entry):
+    """The (name, version, reason) one copy takes: the declared version its list holds, else the reason."""
+    listed = prop(c, "bomlens:versionCandidates").split(",")
+    held = [v for v in entry["versions"] if v in listed]
+    if len(held) == 1:
+        return name, held[0], ""
+    if held:
+        print(f"[component-versions] WARN: {name}: one copy lists {' and '.join(held)}; it was given neither",
+              file=sys.stderr)
+        return None
+    return (name, "", entry["reason"]) if entry["reason"] else None
+
+
+def apply(doc, versions, more=None):
     comps = doc.setdefault("components", [])
     if not isinstance(comps, list):
         comps = doc["components"] = []
     seen = set()
     filled, kept, added, explained, unexplainable = [], [], [], [], []
+    more = more or {}
+    copies = kb_copies(doc)
+    of_copy = {id(c): key for key, found in copies.items() for c in found}
+    for key, entry in sorted(more.items()):
+        listed = [v for c in copies.get(key, ()) for v in prop(c, "bomlens:versionCandidates").split(",")]
+        for v in entry["versions"]:
+            if v not in listed:
+                print(f"[component-versions] WARN: {versions[key][0]} was found as {len(copies.get(key, ()))} copies with "
+                      f"different releases, and none lists {v}; no copy was given that version", file=sys.stderr)
     for c in comps:
         if not is_package(c):
             continue
@@ -215,7 +266,12 @@ def apply(doc, versions):
         if key not in versions:
             continue
         seen.add(key)
-        _, version, reason = versions[key]
+        row = versions[key]
+        if id(c) in of_copy and key in more:
+            row = row_for_copy(c, row[0], more[key])
+            if row is None:
+                continue
+        _, version, reason = row
         if not version:
             if has_version(c):
                 unexplainable.append((c.get("name"), reason, f"the scan read version {c['version']}"))
@@ -227,7 +283,8 @@ def apply(doc, versions):
             explained.append((c.get("name"), reason))
             continue
         if has_version(c):
-            if c["version"] != version:
+            declared = more[key]["versions"] if key in more else [version]
+            if c["version"] not in declared:
                 kept.append((c.get("name"), c["version"], version))
             continue
         replaced = c.get("version") if placeholder_version(c) and _EVR_PREFIX.match(c["version"]) else None
@@ -315,8 +372,9 @@ def main(argv):
         return 0
     rc = 0
     if len(argv) == 4:
+        more = {}
         try:
-            versions, ignored = read_versions(argv[3])
+            versions, ignored = read_versions(argv[3], set(kb_copies(doc)), more)
         except Refused as why:
             print(f"[component-versions] ERROR: the --component-versions file was refused: {why}.", file=sys.stderr)
             print("[component-versions]   Fix it and run the scan again. The format is CSV:"
@@ -328,7 +386,7 @@ def main(argv):
             print(f"[component-versions] WARN: {name}: the file gives a version, so the reason"
                   f" {reason} is ignored.", file=sys.stderr)
         if versions:
-            filled, kept, added, explained, unexplainable = apply(doc, versions)
+            filled, kept, added, explained, unexplainable = apply(doc, versions, more)
             tmp = sbom_path + ".versions.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(doc, f, ensure_ascii=False)

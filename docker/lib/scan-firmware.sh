@@ -569,7 +569,8 @@ fi
 
 # ③.1 The same cataloger over the filesystems found beside the rootfs.
 #
-# Only the package cataloger runs here, not the binary passes below. Two reasons,
+# Only the package cataloger runs here, not the binary passes below (the one
+# exception is the opt-in binary knowledge base, ③.72). Two reasons,
 # both measured on the SONiC image. The layer trees are Debian package
 # installations, so the package databases already carry every version the
 # signature and structural passes would go looking for. And the package pass over
@@ -790,11 +791,18 @@ fi
 # --binary-kb names a knowledge base; the base is a SQLite file, opened read-only.
 # It fills gaps and never overrides: a record that already carries a version wins
 # in the merge below.
+#
+# It reads the rootfs first and then the rest of the extraction: a program built
+# from a component can sit in a second system tree or in a container layer beside
+# the rootfs, where no package record names what was linked into it.
+# FW_EXTRA_ROOTS=false keeps it to the rootfs.
 BINKB_COMPS="$WORK/binkb-comps.json"
 echo '[]' > "$BINKB_COMPS"
 if [ -n "${FW_BINARY_KB:-}" ] && command -v python3 >/dev/null 2>&1; then
     echo "[firmware] identifying components with the binary knowledge base..."
-    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" > "$WORK/binkb-out.json" \
+    binkb_more="$EXTRACT"
+    [ "${FW_EXTRA_ROOTS:-true}" != "false" ] || binkb_more=""
+    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more" > "$WORK/binkb-out.json" \
         || echo '[]' > "$WORK/binkb-out.json"
     if [ -s "$WORK/binkb-out.json" ] && jq -e 'type == "array"' "$WORK/binkb-out.json" >/dev/null 2>&1; then
         cp "$WORK/binkb-out.json" "$BINKB_COMPS"
@@ -994,11 +1002,17 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     | ([$with_presence[] | select(presence_only | not) | select((.version // "") != "")
         | {f: ((.name // "") | name_form), v: .version}]
        | group_by(.f) | map({key: .[0].f, value: map(.v)}) | from_entries) as $known
+    # A knowledge-base record without a version is compared with what the other
+    # passes read, never with the base itself: its results without a version are
+    # copies found in other files than those of its versioned results.
+    | ([$with_presence[] | select((presence_only or from_binary_kb) | not) | select((.version // "") != "")
+        | {f: ((.name // "") | name_form), v: .version}]
+       | group_by(.f) | map({key: .[0].f, value: map(.v)}) | from_entries) as $known_elsewhere
     | ([$with_presence[] | select(presence_only | not) | (.name // "") | name_form]
        | unique) as $versioned
     | def other_release:
         ([.properties[]? | select(.name == "bomlens:versionCandidates") | .value | split(",")[]]) as $c
-        | ($known[((.name // "") | name_form)] // []) as $k
+        | ((if from_binary_kb then $known_elsewhere else $known end)[((.name // "") | name_form)] // []) as $k
         | ($c | length) > 0 and all($c[]; . as $x | ($k | index($x)) == null);
       [$with_presence[]
        | select((presence_only and (((.name // "") | name_form) | IN($versioned[])) and (other_release | not)) | not)]
@@ -1007,8 +1021,25 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
        | group_by([((.name // "") | ascii_downcase), (.version // ""),
                    (.type // ""), (.purl // "")])
        | map(.[0])) as $keep
-    | ([$all[] | select(mergeable)]
-       | group_by([((.name // "") | ascii_downcase), (.version // "")])
+    # The knowledge base can report one name twice without a version, with lists
+    # of releases that differ: two copies. Merged, one record would carry both
+    # lists and both sets of evidence, so such names are grouped by their list.
+    | def kb_list:
+        if (.version // "") == "" and from_binary_kb
+        then ([.properties[]? | select(.name == "bomlens:versionCandidates") | .value] | first // "")
+        else "" end;
+      ([$all[] | select(mergeable) | select(kb_list != "")
+        | {n: ((.name // "") | ascii_downcase), c: kb_list}]
+       | group_by(.n)
+       | map({key: .[0].n, value: (map(.c) | unique)} | select((.value | length) > 1))
+       | from_entries) as $two_copies
+    # Any other record of such a name without a version joins the first list.
+    | def copy_key:
+        $two_copies[(.name // "") | ascii_downcase] as $lists
+        | if $lists == null or (.version // "") != "" then ""
+          else (kb_list | if . == "" then $lists[0] else . end) end;
+      ([$all[] | select(mergeable)]
+       | group_by([((.name // "") | ascii_downcase), (.version // ""), copy_key])
        | map(if length == 1
                 or (([.[] | select(synthesized_purl | not) | .purl // empty]
                      | unique | length) > 1)
