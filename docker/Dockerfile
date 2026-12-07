@@ -455,7 +455,8 @@ RUN if [ "$SBOM_FIRMWARE" = "true" ]; then \
 # enrich-maven-cpe attaches, recovering the NVD-only maven CVEs Trivy misses.
 # `grype db update` caches the DB under GRYPE_DB_CACHE_DIR at build time so the
 # image needs no network at scan time; auto-update is disabled at runtime. The
-# build FAILS if the DB is not valid, so a broken cache cannot ship a silent 0-CVE
+# build FAILS if the DB is not valid or a non-root user cannot read it (grype
+# creates the folder 0700), so a broken cache cannot ship a silent 0-CVE
 # deep-cve image. grype refuses a DB built more than 5 days ago: scan-nvd-cpe.py
 # updates one older than BOMLENS_GRYPE_DB_MAX_AGE_DAYS (7) days before the match,
 # or reads it as it is (offline) and reports the step as degraded.
@@ -477,6 +478,8 @@ RUN if [ "$SBOM_DEEP_CVE" = "true" ]; then \
       GRYPE_DB_AUTO_UPDATE=true grype db update; \
       grype db status; \
       grype db status -o json | grep -q '"valid": *true' || { echo "[build] ERROR: grype DB not valid; deep-cve build aborted."; exit 1; }; \
+      chmod -R a+rX "$GRYPE_DB_CACHE_DIR"; \
+      setpriv --reuid=65534 --regid=65534 --clear-groups sh -c 'for f in "$GRYPE_DB_CACHE_DIR"/*/vulnerability.db; do test -r "$f" || exit 1; done' || { echo "[build] ERROR: grype DB not readable by a non-root user; deep-cve build aborted."; exit 1; }; \
     else \
       echo "[build] deep-cve tools skipped (SBOM_DEEP_CVE=false)"; \
     fi
