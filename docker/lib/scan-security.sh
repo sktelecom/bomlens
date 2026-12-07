@@ -49,31 +49,38 @@ echo "[security] running Trivy SBOM scan..."
 # Trivy's stderr goes to a file of this run's own: a shared /tmp/trivy.err let
 # two scans at once read each other's errors and pick the wrong retry.
 TRIVY_ERR=$(mktemp)
-# Trivy's view of the SBOM. Syft names the Red Hat operating system `rhel` and
-# writes SUSE Linux Enterprise packages as `pkg:rpm/sles/...`, and Trivy reads
-# neither: the OS packages of such an image got no vulnerabilities at all. Trivy's
-# input copy calls the OS `redhat` and those packages `pkg:rpm/suse/...`; the
-# delivered SBOM keeps syft's names, and the SLES purls in Trivy's result are
-# written back below so that they match the SBOM's components.
+# Trivy's view of the SBOM. Syft names some operating systems and their rpm purls
+# differently from Trivy, which then matches no OS package at all: Red Hat is
+# `rhel` (the OS name only), SUSE Linux Enterprise `sles` (the purls only), and
+# Oracle Linux, AlmaLinux and Amazon Linux `ol`, `almalinux` and `amzn` (both).
+# Trivy's input copy uses its names; the delivered SBOM keeps syft's, and the
+# purls in Trivy's result are written back below so that they match the SBOM.
 SBOM_TRIVY="$SBOM"
-sles_rewritten=""
+purls_renamed='[]'
 trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"' EXIT
+OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
+PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 if command -v jq >/dev/null 2>&1 \
-   && jq -e '[.components[]? | select((.type == "operating-system" and ((.name // "") | ascii_downcase) == "rhel")
-                                      or ((.purl // "") | startswith("pkg:rpm/sles/")))] | length > 0' "$SBOM" >/dev/null 2>&1; then
+   && jq -e --argjson os "$OS_NAMES" --argjson ns "$PURL_NAMES" '
+        any(.components[]?;
+            (.type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null))
+            or (((.purl // "") | capture("^pkg:rpm/(?<n>[^/]+)/") | $ns[.n]) != null))' "$SBOM" >/dev/null 2>&1; then
     trivy_view="$(mktemp)"
-    if jq '
-        ([.components[]? | (.purl // "") | select(startswith("pkg:rpm/suse/"))] | length == 0) as $no_suse
-        | .components |= map(
-            if .type == "operating-system" and ((.name // "") | ascii_downcase) == "rhel" then .name = "redhat"
-            elif $no_suse and ((.purl // "") | startswith("pkg:rpm/sles/")) then .purl |= sub("^pkg:rpm/sles/"; "pkg:rpm/suse/")
+    # A namespace is renamed only when the SBOM does not already use Trivy's
+    # name, so that writing the result back cannot rename a purl of the SBOM's own.
+    renamed="$(jq -c --argjson ns "$PURL_NAMES" '
+        [.components[]?.purl // "" | capture("^pkg:rpm/(?<n>[^/]+)/").n] as $used
+        | [$ns | to_entries[] | select((.key as $k | $used | index($k)) and (.value as $v | $used | index($v) | not))]' "$SBOM" 2>/dev/null)" || renamed='[]'
+    if jq --argjson os "$OS_NAMES" --argjson renamed "${renamed:-[]}" '
+        .components |= map(
+            if .type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null)
+            then .name = $os[.name | ascii_downcase]
+            elif .purl then reduce $renamed[] as $r (.; .purl |= sub("^pkg:rpm/" + $r.key + "/"; "pkg:rpm/" + $r.value + "/"))
             else . end)
        ' "$SBOM" > "$trivy_view" 2>/dev/null; then
         SBOM_TRIVY="$trivy_view"
-        if grep -q '"pkg:rpm/suse/' "$trivy_view" && ! grep -q '"pkg:rpm/suse/' "$SBOM"; then
-            sles_rewritten=1
-        fi
-        echo "[security] gave Trivy the Red Hat and SUSE names it reads for the OS packages (delivered SBOM unchanged)."
+        purls_renamed="${renamed:-[]}"
+        echo "[security] gave Trivy the distribution names it reads for the OS packages (delivered SBOM unchanged)."
     else
         rm -f "$trivy_view"
     fi
@@ -191,11 +198,13 @@ if ! jq -e 'has("Results")' "$JSON" >/dev/null 2>&1; then
     if jq '. + {Results: []}' "$JSON" > "$tmp_r" 2>/dev/null; then mv "$tmp_r" "$JSON"; else echo '{"Results":[]}' > "$JSON"; rm -f "$tmp_r"; fi
 fi
 
-# The SLES purls Trivy reports are the ones it was given; write back the SBOM's own.
-if [ -n "$sles_rewritten" ]; then
+# The renamed purls Trivy reports are the ones it was given; write back the SBOM's own.
+if [ "$purls_renamed" != '[]' ]; then
     tmp_s="$(mktemp)"
-    if jq '(.Results[]?.Vulnerabilities[]?.PkgIdentifier.PURL | strings) |= sub("^pkg:rpm/suse/"; "pkg:rpm/sles/")
-           | (.Results[]?.Packages[]?.Identifier.PURL | strings) |= sub("^pkg:rpm/suse/"; "pkg:rpm/sles/")' "$JSON" > "$tmp_s" 2>/dev/null; then
+    if jq --argjson renamed "$purls_renamed" '
+           def own: reduce $renamed[] as $r (.; sub("^pkg:rpm/" + $r.value + "/"; "pkg:rpm/" + $r.key + "/"));
+           (.Results[]?.Vulnerabilities[]?.PkgIdentifier.PURL | strings) |= own
+           | (.Results[]?.Packages[]?.Identifier.PURL | strings) |= own' "$JSON" > "$tmp_s" 2>/dev/null; then
         mv "$tmp_s" "$JSON"
     else
         rm -f "$tmp_s"

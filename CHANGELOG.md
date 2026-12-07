@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A container image built on Oracle Linux, AlmaLinux or Amazon Linux now gets its OS package vulnerabilities. Syft names these systems and their packages `ol`, `almalinux` and `amzn`, which Trivy does not read; Trivy's input copy uses its own names and the SBOM keeps syft's.
 - In a `yarn.lock` project, only the packages `package.json` declares are direct dependencies of the project. Every locked package was listed as one.
 - A yarn, pnpm or bun project no longer loses packages that its production dependencies use, along with their vulnerabilities. A package needed only by the locked version of its parent was dropped as a development dependency.
 - The deep CVE match finds the NVD records of `libthrift` (filed as `apache:thrift`) and of the Spring Cloud Config, Function, Gateway and Netflix artifacts. Spring Cloud artifacts are no longer matched against Spring Framework CVEs.
