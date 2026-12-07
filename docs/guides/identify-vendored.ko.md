@@ -79,6 +79,8 @@ SCANOSS_API_KEY=your-key \
 
 ## 일치 결과 검토하기
 
+아래의 `SCANOSS_` 설정은 Linux와 macOS의 `scan-sbom.sh --identify-vendored`와 `identify-vendored.sh` 직접 실행에서 동작합니다. 웹 UI와 `scan-sbom.bat`은 이 설정을 전달하지 않습니다. 부분 일치를 켜면 파일 해시 외에 줄 단위 지문도 서버로 전송됩니다. 소스 원문은 보내지 않습니다.
+
 `docker/lib/snippet-review.py`는 일치 결과 원본을 검토 대기열로 바꿉니다. 스캔의 원본 결과를 남기려면 `SCANOSS_RAW_OUT=<파일>`을 지정한 뒤 다음처럼 실행합니다.
 
 ```bash

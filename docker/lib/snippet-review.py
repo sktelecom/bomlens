@@ -183,6 +183,24 @@ def local_keys(root, f):
     return hashlib.sha256(data).hexdigest(), hashlib.sha256(region.encode()).hexdigest()
 
 
+MAX_ORIGIN_FILE = 4 << 20
+
+
+def release_key(v):
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|[A-Za-z]+", v)]
+
+
+def fitting_versions(files):
+    """{version: files} for the releases that hold every file's match, in release order; {} when no file
+    names one, None when the files name releases that do not meet."""
+    sets = [set(f["candidates"] or ([f["version"]] if f["version"] else [])) for f in files]
+    sets = [x for x in sets if x]
+    if not sets:
+        return {}
+    both = set.intersection(*sets)
+    return {v: len(sets) for v in sorted(both, key=release_key)} if both else None
+
+
 def groups_of(raw, root=None, origin=None, budget=None):
     """Group the matches of a raw scan by source component and judge each group.
 
@@ -259,6 +277,7 @@ def groups_of(raw, root=None, origin=None, budget=None):
     out = []
     for nk, g in by.items():
         files = [f for f in g["files"] if id(f) not in contested]
+        versions = fitting_versions(files)
         key = g["purls"].most_common(1)[0][0] if g["purls"] else nk
         small = [f for f in files if f["id"] == "snippet" and line_count(f["lines"], 0) < MIN_LINES]
         big = [f for f in files if f["id"] == "snippet" and (line_count(f["lines"], 0) >= BIG_LINES or
@@ -269,7 +288,7 @@ def groups_of(raw, root=None, origin=None, budget=None):
             reasons.append("partial")
         if not g["licenses"] and any(f["id"] == "file" for f in files):
             reasons.append("license")
-        if len(g["versions"]) > 1:
+        if versions is None:      # no one release holds every file
             reasons.append("versions")
         if license_class(g["licenses"]) in ("strong", "weak"):
             reasons.append("copyleft")     # a match that carries a copyleft obligation is never settled without a person
@@ -277,7 +296,7 @@ def groups_of(raw, root=None, origin=None, budget=None):
             continue    # every file of this source is in a contest; the contests carry the decision
         tier = "decide" if reasons else ("auto" if all(f["id"] == "file" for f in files) else "reference")
         item = {"kind": "group", "key": key, "name": g["name"], "name_key": nk, "purl": key if key.startswith("pkg:") else "",
-                "versions": dict(g["versions"].most_common()), "licenses": sorted(g["licenses"]), "urls": sorted(g["urls"])[:3],
+                "versions": versions if versions else dict(g["versions"].most_common()), "licenses": sorted(g["licenses"]), "urls": sorted(g["urls"])[:3],
                 "tier": tier, "reasons": reasons, "best": max((f["matched"] for f in files), default=0), "files": files, "small": len(small),
                 "class": license_class(g["licenses"])}
         if root:
@@ -359,7 +378,7 @@ def origin_view(folder, files, budget):
                     if not m.isfile() or len(parts) < 2:
                         continue
                     paths.append(parts[1])
-                    if parts[1] in need:
+                    if parts[1] in need and m.size <= MAX_ORIGIN_FILE:
                         t = budget.take(tf.extractfile(m).read().decode("utf8", "replace"))
                         if t is not None:
                             texts[f"{key}:{parts[1]}"] = t
@@ -783,7 +802,7 @@ def component_of(item, review):
              {"name": "bomlens:scanoss:purl", "value": item["key"] if item["key"].startswith("pkg:") else ""},
              {"name": "bomlens:evidenceGrade", "value": "reviewed-match"}, {"name": "bomlens:review", "value": review}]
     if len(vers) > 1:   # no version rather than one picked among several: the candidates are listed
-        props.append({"name": "bomlens:versionCandidates", "value": ",".join(sorted(vers))})
+        props.append({"name": "bomlens:versionCandidates", "value": ",".join(sorted(vers, key=release_key))})
     c = {"type": "library", "name": item["name"], "version": next(iter(vers)) if len(vers) == 1 else "", "purl": item["purl"] or None,
          "licenses": [{"license": {"name": n}} for n in item.get("licenses") or []],
          "properties": [p for p in props if p["value"]]}
@@ -864,7 +883,7 @@ def cmd_apply(args):
             kept.append(component_of(g, f"add: {d.get('reason', '')}"))
     for nk in chosen_names - seen:
         f = next(f for c in items if c["kind"] == "contest" for f in c["files"] if f["name_key"] == nk)
-        item = groups.get(nk) or {"key": f["purl"] or nk, "name": f["component"] or nk, "purl": f["purl"], "versions": {f["version"]: 1} if f["version"] else {},
+        item = groups.get(nk) or {"key": f["purl"] or nk, "name": f["component"] or nk, "purl": f["purl"], "versions": fitting_versions([f]) or {},
                                   "licenses": f["licenses"], "files": [f], "best": f["matched"]}
         comp = component_of(item, "origin: chosen in review")
         comp["properties"].extend({"name": "bomlens:alsoMatched", "value": a} for a in also.get(nk, []))

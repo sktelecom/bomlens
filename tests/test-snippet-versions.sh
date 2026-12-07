@@ -52,6 +52,42 @@ if [ "$(jq -r '.[0] | has("version")' <<<"$out")" = "false" ] \
     pass "an accepted component with several fitting releases lists them and has no version"
 else fail "candidates did not reach the component" "$out"; fi
 
+# ---- review tiers and odd input -------------------------------------------------------------
+py() { python3 - "$LIB" <<'PY'
+import importlib.util, sys
+def load(n, f):
+    s = importlib.util.spec_from_file_location(n, f'{sys.argv[1]}/{f}'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+sr, sv = load('sr', 'snippet-review.py'), load('sv', 'snippet-versions.py')
+def m(c): return [{'id': 'snippet', 'matched': '90%', 'lines': '1-60', 'component': 'lib', 'version': c[0], 'version_candidates': c}]
+def g(*cands): return sr.groups_of({f'{i}.c': m(c) for i, c in enumerate(cands)})[0]
+one, two, apart = g(['2.0', '10.0']), g(['1.0', '2.0'], ['2.0', '3.0']), g(['1.0'], ['3.0'])
+print('versions' in one['reasons'], list(one['versions']), list(two['versions']), 'versions' in apart['reasons'])
+print(sv.parse_ranges('\u00b2-5,1-3,2-4,x', 9))
+PY
+}
+out="$(py)"
+[ "$(sed -n 1p <<<"$out")" = "False ['2.0', '10.0'] ['2.0'] True" ] && pass "several releases for one file are not a disagreement; files narrow each other; releases that never meet are asked about" || fail "tiers" "$out"
+[ "$(sed -n 2p <<<"$out")" = "[1, 2, 3, 4]" ] && pass "odd line ranges are ignored and repeated ones counted once" || fail "ranges" "$out"
+
+# ---- the scan script ------------------------------------------------------------------------
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/scanoss-py" <<'MOCK'
+#!/bin/bash
+printf '%s\n' "$*" > "$ARGS_OUT"
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
+cp "$RAW_FIXTURE" "$out"
+MOCK
+chmod +x "$TMP/bin/scanoss-py"
+jq 'del(."../kb.csv") | ."middle.c"[0] |= del(.version_candidates)' "$TMP/raw.json" > "$TMP/fixture.json"
+scan() { env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" RAW_FIXTURE="$TMP/fixture.json" SCANOSS_RAW_OUT="$TMP/kept.json" "$@" bash "$LIB/identify-vendored.sh" "$TMP/tree" "$TMP/vend.json" 1.0 >/dev/null 2>&1; }
+scan SCANOSS_VERSION_INDEX="$IDX"
+grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq '."middle.c"[0] | has("version_candidates")' "$TMP/kept.json")" = "false" ] \
+    && pass "partial matching is off unless asked, and the index is then not applied" || fail "default scan" "$(cat "$TMP/args")"
+scan SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX="$IDX"
+! grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq -c '."middle.c"[0].version_candidates' "$TMP/kept.json")" = '["1.0","2.0"]' ] \
+    && pass "with partial matching the kept result carries the candidates" || fail "snippet scan" "$(cat "$TMP/kept.json" 2>/dev/null)"
+
 echo
 echo "snippet versions: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

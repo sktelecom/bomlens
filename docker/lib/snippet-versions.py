@@ -9,7 +9,8 @@ the matched lines again and keeps the releases whose file of that path holds the
 
 Usage:
   snippet-versions.py build --kb kb.csv --out index.sqlite3
-      kb.csv   lines `component,version,tarball`, in release order per component
+      kb.csv   lines `component,version,tarball`, in release order per component; a relative tarball
+               path is read from the current directory
   snippet-versions.py resolve index.sqlite3 scanned-file component kb-path lines
       lines    the matched lines of the scanned file, as the engine writes them: `6-45` or `1-5,8-20`
   snippet-versions.py annotate index.sqlite3 raw.json source-root
@@ -17,7 +18,7 @@ Usage:
 
 The index holds a hash per source line, no source text.
 """
-import argparse, collections, hashlib, json, os, re, sqlite3, sys, tarfile
+import argparse, collections, hashlib, json, os, re, sqlite3, sys, tarfile, urllib.parse
 
 SRC_EXT = ('.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh')
 MIN_LINE = 8          # shorter lines (braces, `else`) say nothing about a release
@@ -40,7 +41,10 @@ def line_hashes(data):
 def build(args):
     if os.path.exists(args.out):
         sys.exit(f'{args.out} already exists')
-    con = sqlite3.connect(args.out)
+    part = args.out + '.part'      # renamed when complete, so a failed build leaves nothing to mistake for an index
+    if os.path.exists(part):
+        os.remove(part)
+    con = sqlite3.connect(part)
     con.executescript('CREATE TABLE release(component TEXT, idx INTEGER, version TEXT, PRIMARY KEY(component, idx));'
                       'CREATE TABLE variant(component TEXT, path TEXT, digest BLOB, lines BLOB, releases TEXT,'
                       ' PRIMARY KEY(component, path, digest));')
@@ -68,25 +72,27 @@ def build(args):
                         con.execute('INSERT INTO variant VALUES (?,?,?,?,?)',
                                     (component, path, digest, b''.join(sorted(set(line_hashes(data)))), str(idx)))
     con.commit(); con.close()
+    os.rename(part, args.out)
 
 
 def parse_ranges(text, limit):
-    out = []
-    for part in str(text).split(','):
-        a, _, b = part.partition('-')
-        if a.isdigit():
-            out.extend(range(int(a), min(int(b) if b.isdigit() else int(a), limit) + 1))
-    return out
+    out = set()
+    number = re.compile(r'[0-9]{1,9}')
+    for part in str(text).split(',')[:1000]:
+        a, _, b = part.strip().partition('-')
+        if number.fullmatch(a):
+            out.update(range(max(int(a), 1), min(int(b) if number.fullmatch(b) else int(a), limit) + 1))
+    return sorted(out)
 
 
 class Index:
     def __init__(self, path):
-        self.con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+        self.con = sqlite3.connect(f'file:{urllib.parse.quote(os.path.abspath(path))}?mode=ro', uri=True)
 
     def resolve(self, data, component, path, lines):
         """{versions, share, lines} for the matched lines of `data`, or None when the index cannot tell."""
         all_lines = data.split(b'\n')
-        region = set(line_hashes(b'\n'.join(all_lines[n - 1] for n in parse_ranges(lines, len(all_lines)) if n > 0)))
+        region = set(line_hashes(b'\n'.join(all_lines[n - 1] for n in parse_ranges(lines, len(all_lines)))))
         if len(region) < MIN_REGION:
             return None
         best = collections.Counter()      # release index -> most region lines one of its files holds
