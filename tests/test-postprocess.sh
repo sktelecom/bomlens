@@ -4907,6 +4907,19 @@ printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"propertie
 [ "$(bash "$LIB/assess-completeness.sh" "$NDO/cmp.json" "$NDO/cmp")" = unreliable ] \
     && pass "a declared-only result is graded unreliable" || fail "grade: $(jq -r .grade "$NDO/cmp_completeness.json" 2>/dev/null)"
 
+echo "== subproject-edges: a scope filter keeps the links through a sub-project =="
+if command -v node >/dev/null 2>&1; then
+    SPE="$WORK/spe"; mkdir -p "$SPE"
+    sed -n "/<<'NFILTER_JS'$/,/^NFILTER_JS$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$SPE/f.js"
+    printf '%s' '{"metadata":{"component":{"bom-ref":"root","components":[{"bom-ref":"sub"}]}},"components":[{"bom-ref":"e","name":"express","version":"4","purl":"pkg:npm/express@4"},{"bom-ref":"r","name":"requests","purl":"pkg:pypi/requests@2"}],"dependencies":[{"ref":"root","dependsOn":["e","sub"]},{"ref":"sub","dependsOn":["r"]}]}' > "$SPE/bom.json"
+    echo 'express@4' > "$SPE/set"
+    node "$SPE/f.js" "$SPE/bom.json" "$SPE/set" 2>/dev/null
+    spe=$(jq -r '[.dependencies[] | .ref + ">" + (.dependsOn | join(","))] | join(" ")' "$SPE/bom.json")
+    [ "$spe" = "root>e,sub sub>r" ] && pass "root to sub-project to package survives the npm filter" || fail "graph: $spe"
+else
+    echo "  SKIP: node is not installed"
+fi
+
 echo "== maven-manifest-fallback: cdxgen reading pom.xml itself is recorded as a failed step =="
 MMF="$WORK/mmf"; mkdir -p "$MMF"
 { echo 'log() { :; }'; echo 'mark_prep_failed() { echo "FAILED:$1"; }'

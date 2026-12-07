@@ -4614,6 +4614,8 @@ for (const c of bom.components) {
 const refOf = c => c['bom-ref'] || c.purl;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 if (Array.isArray(bom.dependencies)) {
   bom.dependencies = bom.dependencies
     .filter(d => keptRefs.has(d.ref))
@@ -4659,6 +4661,8 @@ bom.components = bom.components.filter(keep);
 const refOf = c => c['bom-ref'] || c.purl;
 const keptRefs = new Set(bom.components.map(refOf));
 if (rootRef) keptRefs.add(rootRef);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 if (Array.isArray(bom.dependencies)) {
   bom.dependencies = bom.dependencies
     .filter(d => keptRefs.has(d.ref))
@@ -4885,6 +4889,8 @@ if (droppedPurls.length === 0) process.exit(0);
 const mc = bom.metadata && bom.metadata.component;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -5067,6 +5073,8 @@ const mc = bom.metadata && bom.metadata.component;
 const refOf = c => c['bom-ref'] || c.purl;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 if (Array.isArray(bom.dependencies)) {
   bom.dependencies = bom.dependencies
     .filter(d => keptRefs.has(d.ref))
@@ -5916,6 +5924,8 @@ const before = bom.components.length;
 bom.components = bom.components.filter(c => !dropRefs.has(refOf(c)));
 const keptRefs = new Set(bom.components.map(refOf));
 if (mcRef) keptRefs.add(mcRef);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).filter(c => !dropRefs.has(c['bom-ref'] || c.purl)).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -6217,6 +6227,8 @@ if (droppedPurls.length === 0) process.exit(0);
 const mc = bom.metadata && bom.metadata.component;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -6481,6 +6493,8 @@ if (droppedPurls.length === 0) process.exit(0);
 const mc = bom.metadata && bom.metadata.component;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
