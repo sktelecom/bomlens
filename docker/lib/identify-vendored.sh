@@ -203,6 +203,13 @@ if [ ! -s "$COMPS_FILE" ] || ! jq -e 'type=="array"' "$COMPS_FILE" >/dev/null 2>
     echo '[]' > "$COMPS_FILE"; TRANSFORM_OK=0
 fi
 
+# A partial match names one file of the knowledge base, but the copied lines are usually in other releases
+# too. With a line index of the releases (snippet-versions.py build) every release that fits is listed.
+if [ -n "${SCANOSS_VERSION_INDEX:-}" ] && [ "${SCANOSS_SNIPPETS:-}" = "true" ]; then
+    python3 "$SCRIPT_DIR/snippet-versions.py" annotate "$SCANOSS_VERSION_INDEX" "$RAW" "$SRC" \
+        || echo "[vendored] WARN: could not read $SCANOSS_VERSION_INDEX; versions are as the engine gave them." >&2
+fi
+
 # Keep the raw match result for the review page when asked, and apply a review decisions file: code a
 # person decided is their own, a coincidence or already declared leaves the list, and every group that
 # still needs a decision is marked pending instead of being dropped.

@@ -104,6 +104,16 @@ A decision is keyed by the hash of the matched lines, so it survives a moved or 
 
 Partial copies only reach the SBOM through a decision: accepting one adds the component even though the scan's own list did not carry it. Snippet matching is off by default; set `SCANOSS_SNIPPETS=true` to ask for it. A long copy needs a decision even inside a large file (50 lines or more, or 11 lines and 40% of the file), and many small matches from one source count together.
 
+With your own knowledge base, a line index of the same releases narrows the version of a partial copy. The engine names one file and the releases that hold exactly that file; the index lists every release whose file of that path holds the most of the copied lines. It stores a hash per line and no source text.
+
+```bash
+# kb.csv: component,version,tarball, in release order per component, with the engine's component names
+python3 docker/lib/snippet-versions.py build --kb kb.csv --out versions.sqlite3
+SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX=versions.sqlite3 SCANOSS_RAW_OUT=raw.json bash docker/lib/identify-vendored.sh <source-dir> vendored.json 1.0
+```
+
+When more than one release fits, a component accepted from review has no version and lists them in `bomlens:versionCandidates`. A file renamed or moved between releases is not followed.
+
 ### What a real scan returns
 
 A scan against the public service names one best match per file, so a contest appears only when the scan returns several matches for the same lines. The best match is not always where the code was taken from. In a test with public zlib sources, the service named a downstream project, whose license text carries a GPL clause, for zlib's own `adler32.c` and `crc32.c`, and a fork for a file that joined zlib's two files. A whole-file match whose license carries a copyleft obligation is therefore never confirmed on its own: the page asks you to check that the source is where the code was taken from. The scan reports the hash of your file as `source_hash` and the hash of the matched file in the knowledge base as `file_hash`; the page keys decisions on your own file. Give `apply` the same source tree (`--root`) that built the page, or none at all; a decision also records the scan's own hash of your file, so both ways match.

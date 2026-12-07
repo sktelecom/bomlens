@@ -204,15 +204,16 @@ def groups_of(raw, root=None, origin=None, budget=None):
                                    "licenses": set(), "files": [], "urls": set()})
             if m.get("purl"):
                 g["purls"][m["purl"][0]] += 1
-            if m.get("version"):
-                g["versions"][m["version"]] += 1
+            cands = [v for v in m.get("version_candidates") or [] if isinstance(v, str)]
+            for v in cands or ([m["version"]] if m.get("version") else []):
+                g["versions"][v] += 1
             lic = [l.get("name") for l in m.get("licenses") or [] if isinstance(l, dict) and l.get("name")]
             g["licenses"].update(lic)
             if m.get("url"):
                 g["urls"].add(m["url"])
             f = {"path": path, "id": m["id"], "matched": percent(m.get("matched")), "lines": m.get("lines") or "all",
                  "oss_lines": m.get("oss_lines") or "", "hash": m.get("file_hash") or "", "source_hash": m.get("source_hash") or "",
-                 "version": m.get("version") or "", "origin_file": m.get("file") or "", "component": m.get("component") or "",
+                 "version": m.get("version") or "", "candidates": cands, "origin_file": m.get("file") or "", "component": m.get("component") or "",
                  "origin_tree": "", "name_key": nk, "licenses": lic, "class": license_class(lic),
                  "purl": (m.get("purl") or [""])[0]}
             f["file_hash"], f["rkey"] = local_keys(root, f)
@@ -617,7 +618,7 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
     ['#', T.source, T.versions, T.licenses, '%', T.lines].forEach(function (h) { hd.appendChild(el('th', { text: h })); }); tb.appendChild(hd);
     i.files.forEach(function (c, n) {
       var r = el('tr', n === sel ? { 'class': 'sel', 'aria-current': 'true' } : {});
-      [String(n + 1), c.purl || c.component, c.version, (c.licenses.join(', ') || T.unknown) + ' [' + c.class + ']', Math.round(c.matched) + '%', c.lines + (c.oss_lines ? ' → ' + c.oss_lines : '')].forEach(function (x) { r.appendChild(el('td', { text: x })); });
+      [String(n + 1), c.purl || c.component, (c.candidates || []).join(', ') || c.version, (c.licenses.join(', ') || T.unknown) + ' [' + c.class + ']', Math.round(c.matched) + '%', c.lines + (c.oss_lines ? ' → ' + c.oss_lines : '')].forEach(function (x) { r.appendChild(el('td', { text: x })); });
       r.addEventListener('click', function () { sel = n; region = 0; renderDetail(); }); tb.appendChild(r);
     });
     return tb;
@@ -781,7 +782,9 @@ def component_of(item, review):
              {"name": "bomlens:scanoss:match", "value": f"{int(item['best'])}%"},
              {"name": "bomlens:scanoss:purl", "value": item["key"] if item["key"].startswith("pkg:") else ""},
              {"name": "bomlens:evidenceGrade", "value": "reviewed-match"}, {"name": "bomlens:review", "value": review}]
-    c = {"type": "library", "name": item["name"], "version": next(iter(vers), ""), "purl": item["purl"] or None,
+    if len(vers) > 1:   # no version rather than one picked among several: the candidates are listed
+        props.append({"name": "bomlens:versionCandidates", "value": ",".join(sorted(vers))})
+    c = {"type": "library", "name": item["name"], "version": next(iter(vers)) if len(vers) == 1 else "", "purl": item["purl"] or None,
          "licenses": [{"license": {"name": n}} for n in item.get("licenses") or []],
          "properties": [p for p in props if p["value"]]}
     return {k: v for k, v in c.items() if v not in (None, "", [])}

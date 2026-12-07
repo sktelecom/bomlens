@@ -102,6 +102,16 @@ python3 docker/lib/snippet-review.py queue scan-raw.json --decisions snippet-dec
 
 부분 복사는 판정을 거쳐야만 SBOM에 들어갑니다. 수락하면 스캔의 자체 목록에 없었더라도 구성요소가 추가됩니다. 스니펫 일치는 기본으로 꺼져 있으며 `SCANOSS_SNIPPETS=true`로 켭니다. 큰 파일 안의 긴 복사도 판정 대상입니다(50줄 이상, 또는 11줄 이상이면서 파일의 40% 이상). 한 출처의 작은 일치가 여럿이면 합쳐서 셉니다.
 
+자체 지식 베이스를 쓸 때는 같은 릴리스들의 줄 색인으로 부분 복사의 버전을 좁힙니다. 엔진은 파일 하나와 그 파일이 그대로 든 릴리스를 알려 줍니다. 색인은 같은 경로의 파일 가운데 복사한 줄을 가장 많이 담은 릴리스를 모두 보여 줍니다. 색인에는 줄마다 해시만 있고 소스 원문은 없습니다.
+
+```bash
+# kb.csv: component,version,tarball. 구성요소마다 릴리스 순서로, 이름은 엔진과 같게 씁니다.
+python3 docker/lib/snippet-versions.py build --kb kb.csv --out versions.sqlite3
+SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX=versions.sqlite3 SCANOSS_RAW_OUT=raw.json bash docker/lib/identify-vendored.sh <source-dir> vendored.json 1.0
+```
+
+맞는 릴리스가 둘 이상이면, 검토에서 수락한 구성요소에는 버전을 쓰지 않고 `bomlens:versionCandidates`에 후보를 적습니다. 릴리스 사이에 이름이나 위치가 바뀐 파일은 따라가지 않습니다.
+
 ### 실제 스캔이 돌려주는 것
 
 공개 서비스로 스캔하면 파일마다 가장 가까운 일치 하나만 돌려주므로, 같은 줄에 대해 일치가 여러 개 돌아올 때만 경쟁이 나타납니다. 가장 가까운 일치가 코드를 가져온 출처와 같다는 보장은 없습니다. 공개 zlib 소스로 시험했을 때 서비스는 zlib 자체의 `adler32.c`와 `crc32.c`에 대해 GPL 조항이 섞인 라이선스를 가진 다운스트림 프로젝트를, zlib의 두 파일을 합친 파일에는 포크를 가리켰습니다. 그래서 복제 의무(copyleft)가 있는 라이선스의 파일 전체 일치는 그것만으로 확정하지 않고, 코드를 가져온 출처가 맞는지 확인하라고 화면이 묻습니다. 스캔은 우리 파일의 해시를 `source_hash`로, KB에서 일치한 파일의 해시를 `file_hash`로 알려 줍니다. 화면은 우리 파일을 기준으로 판정을 기록합니다. `apply`에는 화면을 만들 때 쓴 소스 폴더(`--root`)를 같이 주거나 아예 주지 마세요. 판정은 스캔이 알려 준 우리 파일의 해시도 함께 기록하므로 두 방식 모두 맞습니다.

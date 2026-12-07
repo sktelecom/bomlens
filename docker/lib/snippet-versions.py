@@ -12,6 +12,8 @@ Usage:
       kb.csv   lines `component,version,tarball`, in release order per component
   snippet-versions.py resolve index.sqlite3 scanned-file component kb-path lines
       lines    the matched lines of the scanned file, as the engine writes them: `6-45` or `1-5,8-20`
+  snippet-versions.py annotate index.sqlite3 raw.json source-root
+      add `version_candidates` to the partial matches of a raw scan result, in place
 
 The index holds a hash per source line, no source text.
 """
@@ -101,6 +103,30 @@ class Index:
                 'lines': len(region)}
 
 
+def annotate(index_path, raw_path, root):
+    """Add version_candidates to the partial matches the index can tell about; returns how many."""
+    index = Index(index_path)
+    with open(raw_path) as fh:
+        raw = json.load(fh)
+    base = os.path.realpath(root)
+    done = 0
+    for rel, matches in raw.items():
+        path = os.path.realpath(os.path.join(base, rel.lstrip('/')))
+        if not path.startswith(base + os.sep) or not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE:
+            continue
+        with open(path, 'rb') as fh:
+            data = fh.read()
+        for m in matches if isinstance(matches, list) else []:
+            if not isinstance(m, dict) or m.get('id') != 'snippet':
+                continue
+            got = index.resolve(data, str(m.get('component') or ''), str(m.get('file') or ''), m.get('lines') or '')
+            if got:
+                m['version_candidates'] = got['versions']; done += 1
+    with open(raw_path, 'w') as fh:
+        json.dump(raw, fh)
+    return done
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -108,9 +134,15 @@ def main():
     r = sub.add_parser('resolve')
     for name in ('index', 'file', 'component', 'path', 'lines'):
         r.add_argument(name)
+    n = sub.add_parser('annotate')
+    for name in ('index', 'raw', 'root'):
+        n.add_argument(name)
     args = ap.parse_args()
     if args.cmd == 'build':
         return build(args)
+    if args.cmd == 'annotate':
+        print(f'[snippet-versions] {annotate(args.index, args.raw, args.root)} partial match(es) given version candidates', file=sys.stderr)
+        return 0
     with open(args.file, 'rb') as fh:
         print(json.dumps(Index(args.index).resolve(fh.read(), args.component, args.path, args.lines)))
 

@@ -531,7 +531,9 @@ jobs:
       # decision needs its reason and goes stale when the matched files change, and nothing that
       # still needs a decision is dropped from the SBOM.
       - name: Source match review unit tests
-        run: bash tests/test-snippet-review.sh
+        run: |
+          bash tests/test-snippet-review.sh
+          bash tests/test-snippet-versions.sh
 
       # No Docker (docker itself is stubbed): guards SBOM_PULL/ensure_image_fresh.
       # `docker run` only auto-pulls a MISSING image, so a once-pulled :latest
