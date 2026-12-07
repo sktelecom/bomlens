@@ -45,7 +45,7 @@ python3 "$LIB/snippet-versions.py" annotate "$IDX" "$TMP/raw.json" "$TMP/tree" 2
 [ "$(jq '."../kb.csv"[0] | has("version_candidates")' "$TMP/raw.json")" = "false" ] && pass "a path outside the source tree is not read" || fail "a path outside the tree was read"
 echo '[]' > "$TMP/comps.json"
 printf '[{"component":"pkg:github/acme/lib","decision":"add","reason":"copied","reviewer":"a","files":[{"key":"x","alt":"abc:1-12"}]}]' > "$TMP/dec.json"
-jq '."middle.c"[0].source_hash = "abc"' "$TMP/raw.json" > "$TMP/raw2.json"
+jq 'del(."../kb.csv") | ."middle.c"[0].source_hash = "abc"' "$TMP/raw.json" > "$TMP/raw2.json"
 out="$(python3 "$LIB/snippet-review.py" apply "$TMP/comps.json" "$TMP/raw2.json" "$TMP/dec.json" 2>/dev/null)"
 if [ "$(jq -r '.[0] | has("version")' <<<"$out")" = "false" ] \
    && [ "$(jq -r '.[0].properties[] | select(.name == "bomlens:versionCandidates") | .value' <<<"$out")" = "1.0,2.0" ]; then
