@@ -65,7 +65,7 @@ A resolved graph includes the build and test tools. On a small Node.js app the d
 
 | Ecosystem | Kept | Removed | Keep everything with |
 |-----------|------|---------|----------------------|
-| Maven | `compile` and `runtime` scope | `test`, `provided`, `system` | `BOMLENS_MAVEN_FULL_GRAPH=1` |
+| Maven | `compile`, `runtime` and `system` scope | `test`, `provided` | `BOMLENS_MAVEN_FULL_GRAPH=1` (`provided` alone: `BOMLENS_MAVEN_INCLUDE_PROVIDED=1`) |
 | Gradle (Java) | The runtime classpath of each project | Test, compile-only and annotation processor dependencies | `BOMLENS_GRADLE_FULL_GRAPH=1` |
 | Android | The release runtime classpath, or the first flavored release variant when there is none | Test, lint and build tooling | `BOMLENS_ANDROID_FULL_GRAPH=1` |
 | Node.js (npm) | The production set, resolved with `npm install --omit=dev --package-lock-only` in a scratch copy | `devDependencies` and what only they need | `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1` or `BOMLENS_NODE_FULL_GRAPH=1` |
