@@ -221,6 +221,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `TRUSCA_REF` | — | `main` | ingest ref 라벨 |
 | `TRUSCA_RELEASE` | — | `PROJECT_VERSION` | ingest release 라벨 |
 | `BOMLENS_MAVEN_FULL_GRAPH` | — | — | Maven 소스 스캔: `1`로 설정하면 compile/runtime 스코프로 거르지 않고 전체 해석 그래프를 유지 |
+| `BOMLENS_MAVEN_INCLUDE_PROVIDED` | - | - | Maven 소스 스캔: `1`로 설정하면 `provided` 의존성과 그것이 끌어오는 의존성을 남기고 `bomlens:mavenScope` 속성으로 표시. `test`와 optional 의존성은 계속 제외 |
 | `BOMLENS_NODE_FULL_GRAPH` | - | - | Node.js 소스 스캔: `1`로 설정하면 production 전용 집합 대신 dev와 production을 합친 전체 그래프를 유지. `BOMLENS_INCLUDE_DEV_DEPENDENCIES` 중 Node.js 부분에 해당하며, 그 변수는 Node.js에서 같은 일을 하고 다른 생태계의 개발 의존성도 그대로 둠 |
 | `BOMLENS_NODE_INSTALLED_LOCK` | - | 켜짐 | Node.js 소스 스캔: `false`(또는 `0`)로 두면 npm이나 pnpm이 설치할 때 써 둔 lock 파일(`node_modules/.package-lock.json`, `node_modules/.pnpm/lock.yaml`)을 읽지 않음. 그 밖에는 `package.json`이 있고 그 폴더와 상위 폴더에 커밋한 lock 파일이 없는 폴더를 이 lock으로 스캔하며, lock 파일은 스캔하는 동안만 두었다가 지움([Node.js](ecosystems.ko.md#nodejs)) |
 | `BOMLENS_ANDROID_FULL_GRAPH` | - | - | Android 소스 스캔(Android SDK 이미지): `1`로 설정하면 release 런타임 클래스패스로 거르지 않고 빌드와 테스트 도구까지 포함한 전체 그래프를 유지 |
