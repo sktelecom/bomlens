@@ -18,7 +18,7 @@ Two kinds of evidence, both read out of the release sources rather than out of a
              orders so a signature built on one architecture is found on the other.
 
 A component is reported when its strings score at least `score` with at least `unique` strings
-only it has, or when at least `table_count` distinct tables totalling `table_bytes` bytes are found.
+only it has, both with and without the strings that are only a symbol name, or when at least `table_count` distinct tables totalling `table_bytes` bytes are found.
 
 Usage:
   binarykb.py build --kb kb.csv [--bg DIR]... [--ref refs.csv] [--ref-bg files.txt]
@@ -216,6 +216,11 @@ def _unescape(m):
 # macro, so it never appears as a literal in that package's own source, while every other package that
 # prints the name does carry it. Such names would be credited to whichever release spells them out.
 CONSTANT_NAME = re.compile(rb'^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}$')
+
+
+# A string that is only a symbol name (SSL_CTX_new, ENGINE_by_id) is also carried by a program that merely
+# calls the library or wraps it, so a component must reach the rule without such strings too.
+SYMBOL_NAME = re.compile(rb'[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\Z')
 
 
 def source_strings(tarball):
@@ -533,9 +538,10 @@ class KnowledgeBase:
                     out[by_key[k]] = int.from_bytes(m, 'big') if isinstance(m, bytes) else m
         return out
 
-    def identify(self, strings):
-        """{component name: {score, unique, versions, n, best, latest}} for the reported components found in the strings."""
-        owners = self.owners_of(strings)
+    @staticmethod
+    def _credit(owners):
+        """(score, unique, assigned) per component id: a string with one owner counts in full, a shared one
+        goes in part to the owner that leads so far."""
         score = collections.Counter(); unique = collections.Counter(); assigned = collections.defaultdict(list); shared = []
         for s, o in owners.items():
             if len(o) == 1:
@@ -545,6 +551,14 @@ class KnowledgeBase:
         for s, o in sorted(shared, key=lambda x: (len(x[1]), -len(x[0]), x[0])):
             p = max(o, key=lambda q: (score[q], -q))
             score[p] += len(s) / 5 ** (len(o) - 1); assigned[p].append(s)
+        return score, unique, assigned
+
+    def identify(self, strings):
+        """{component name: {score, unique, plain_score, plain_unique, versions, n, best, latest}} for the reported
+        components found in the strings. The plain_ figures leave out the strings that are only a symbol name."""
+        owners = self.owners_of(strings)
+        score, unique, assigned = self._credit(owners)
+        plain_score, plain_unique, _ = self._credit({s: o for s, o in owners.items() if not SYMBOL_NAME.match(s.strip())})
         result = {}
         for p in score:
             name, kind = self.comps[p]
@@ -558,7 +572,8 @@ class KnowledgeBase:
                         counts[b] += 1
             best = max(counts) if counts else 0
             cands = [vers[b] for b in range(len(vers)) if counts[b] == best] if best else []
-            result[name] = {'score': round(score[p], 1), 'unique': unique[p], 'versions': cands, 'n': len(assigned[p]), 'best': best,
+            result[name] = {'score': round(score[p], 1), 'unique': unique[p], 'plain_score': round(plain_score[p], 1),
+                            'plain_unique': plain_unique[p], 'versions': cands, 'n': len(assigned[p]), 'best': best,
                             # the candidates reach the newest release the database has: the shipped one may be newer
                             'latest': any(self._newest_of_series(vers, c) for c in cands),
                             # the longest strings that matched, as evidence a person can check against the file
@@ -585,13 +600,15 @@ class KnowledgeBase:
         return dict(hits)
 
     def detected(self, hits, tables, kernel_file=False):
-        """Names of the components reported for one file under the rule stored in the database.
+        """Names of the components reported for one file under the rule stored in the database; the string
+        thresholds hold both with and without the symbol names.
         A kernel image or module reports only kernel-only components: drivers spell many messages and
         counter names through macros, so the sources do not carry them as literals and they cannot be
         put in the background, while a user-space project that shares the driver code (DPDK with the
         Intel and Broadcom drivers) has them as literals and would be credited with the kernel module."""
         r = self.rule
-        out = {n for n, h in hits.items() if h['unique'] >= r['unique'] and h['score'] >= r['score']}
+        out = {n for n, h in hits.items()
+               if min(h['unique'], h['plain_unique']) >= r['unique'] and min(h['score'], h['plain_score']) >= r['score']}
         out.update(n for n, (cnt, size) in tables.items() if cnt >= r['table_count'] and size >= r['table_bytes'])
         return {n for n in out if (n in self.kernel_only) == kernel_file}
 

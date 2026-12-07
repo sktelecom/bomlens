@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Binary knowledge base identification reports a component from a file only when its strings reach the threshold both with and without the symbol names, so a program that only calls or wraps a library is no longer reported as carrying it.
+
 ### Added
 
 - `LICENSE_REGISTRY_EXCLUDE` names purl prefixes that the registry licence lookup (`--license-registry`) never asks about, such as in-house packages whose names should not leave the network. The engine runner takes it as a scan option.

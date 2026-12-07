@@ -580,6 +580,31 @@ if [ "$(jq '[.[] | select(.name == "alpha") | ."bom-ref"] | length == (unique | 
     pass "two results of one name keep different bom-refs"
 else fail "bom-refs collide" "$out"; fi
 
+# ---- symbol names -------------------------------------------------------------------------------
+mkdir -p "$TMP/sym/src" "$TMP/sym/kb" "$TMP/root-sym-caller/usr/bin" "$TMP/root-sym-copy/usr/bin"
+python3 - "$TMP/sym" "$TMP/root-sym-caller/usr/bin/prog" "$TMP/root-sym-copy/usr/bin/prog" <<'PY'
+import io, sys, tarfile
+w, caller, copy = sys.argv[1:4]
+names = [f'delta_context_function_number_{i}' for i in range(30)]
+text = [f'delta message number {i} for the knowledge base test' for i in range(30)]
+data = ('\n'.join(f'const char *s{i} = "{s}";' for i, s in enumerate(names + text)) + '\n').encode()
+with tarfile.open(f'{w}/src/delta-1.0.tar.gz', 'w:gz') as tf:
+    ti = tarfile.TarInfo('delta-1.0/d.c'); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+open(f'{w}/kb.csv', 'w').write(f'delta,1.0,{w}/src/delta-1.0.tar.gz\n')
+open(caller, 'wb').write(b'\0'.join(s.encode() for s in names) + b'\0' * 64)
+open(copy, 'wb').write(b'\0'.join(s.encode() for s in names + text) + b'\0' * 64)
+PY
+python3 "$LIB/binarykb.py" build --kb "$TMP/sym/kb.csv" --release test-sym --out "$TMP/sym/kb/kb.sqlite3" 2>"$TMP/sym.err"
+sym() { env FW_BINKB_NONELF=true python3 "$LIB/identify-binary-kb.py" "$TMP/root-sym-$1" "$TMP/sym/kb/kb.sqlite3" 2>/dev/null; }
+out="$(sym caller)"
+if [ "$(jq 'length' <<<"$out")" = "0" ]; then
+    pass "a program that holds only a library's symbol names is not reported as carrying it"
+else fail "symbol names alone were reported as a copy" "$out"; fi
+out="$(sym copy)"
+if [ "$(jq -r '[.[].name] | join(",")' <<<"$out")" = "delta" ]; then
+    pass "symbol names together with enough other text are still reported"
+else fail "a real copy was lost" "$out"; fi
+
 # ---- wiring -------------------------------------------------------------------------------------
 if grep -q 'identify-binary-kb.py' "$LIB/scan-firmware.sh" && grep -q -- '--slurpfile g "\$BINKB_COMPS"' "$LIB/scan-firmware.sh" \
    && grep -q '\$a\[0\] + \$b\[0\] + \$c\[0\] + \$d\[0\] + \$f\[0\] + \$e\[0\] + \$g\[0\]' "$LIB/scan-firmware.sh"; then
