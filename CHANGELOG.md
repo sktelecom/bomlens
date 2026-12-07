@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `pom.xml` or `package.json` in a subfolder whose dependencies cannot be resolved no longer yields a result that reads as complete. When cdxgen falls back to reading `pom.xml` itself, the step `maven-dependency-tree` is recorded as failed, and a `package.json` with no lock file and none of its dependencies resolved gets its declared dependencies listed, as one at the root already did.
+
 ### Added
 
 - `binarykb.py build` makes a knowledge base that holds strings and tables as hashes, records the source archives it was built from, and takes an optional download address and package URL in `kb.csv`. A component found with such a base carries the package URL when no other pass gave it one. BomLens v1.15.7 and earlier cannot read this format.

@@ -4882,10 +4882,20 @@ if command -v node >/dev/null 2>&1; then
     ndo_bom; ndo_run 1 >/dev/null
     jq -e 'any(.components[]; .purl == "pkg:npm/jest")' "$NDO/bom.json" >/dev/null \
         && pass "development dependencies are listed when asked for" || fail "jest missing with BOMLENS_INCLUDE_DEV_DEPENDENCIES=1"
-    printf '%s' '{"bomFormat":"CycloneDX","components":[{"name":"a","purl":"pkg:npm/a@1.0.0"}]}' > "$NDO/bom.json"
+    printf '%s' '{"bomFormat":"CycloneDX","components":[{"name":"express","purl":"pkg:npm/express@4.18.2"}]}' > "$NDO/bom.json"
     ndo_out=$(ndo_run)
     [ -z "$ndo_out" ] && [ "$(jq '.components | length' "$NDO/bom.json")" = 1 ] \
-        && pass "an SBOM with an npm package is left alone" || fail "a resolved SBOM was changed"
+        && pass "a project with a resolved dependency is left alone" || fail "a resolved SBOM was changed"
+    mkdir -p "$NDO/proj/frontend" "$NDO/proj/frontend2"
+    echo '{"name":"web","dependencies":{"lodash":"4.17.20"}}' > "$NDO/proj/frontend/package.json"
+    echo '{"name":"web2","dependencies":{"leftpad":"1.0.0"}}' > "$NDO/proj/frontend2/package.json"
+    : > "$NDO/proj/frontend2/yarn.lock"
+    printf '%s' '{"bomFormat":"CycloneDX","components":[{"name":"express","purl":"pkg:npm/express@4.18.2"}]}' > "$NDO/bom.json"
+    ndo_run >/dev/null
+    [ "$(jq -r '[.components[1:][] | .purl + " " + (.properties[0].value)] | join(",")' "$NDO/bom.json")" = "pkg:npm/lodash ./frontend/package.json" ] \
+        || [ "$(jq -r '[.components[1:][] | .purl + " " + (.properties[0].value)] | join(",")' "$NDO/bom.json")" = "pkg:npm/lodash frontend/package.json" ] \
+        && pass "an unresolved subfolder project is listed next to a resolved one; a locked one is not" || fail "subfolder: $(jq -c '[.components[].purl]' "$NDO/bom.json")"
+    rm -rf "$NDO/proj/frontend" "$NDO/proj/frontend2"
     ndo_bom; : > "$NDO/proj/package-lock.json"; ndo_out=$(ndo_run); rm -f "$NDO/proj/package-lock.json"
     [ -z "$ndo_out" ] && [ "$(jq '.components | length' "$NDO/bom.json")" = 0 ] \
         && pass "a project with a lock file is left alone" || fail "a locked project was changed"
@@ -4896,6 +4906,18 @@ fi
 printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"properties":[{"name":"bomlens:pipeline-step-failed","value":"npm-production-set"},{"name":"bomlens:resolution-hint","value":"npm-declared-only"}]},"components":[{"type":"library","name":"express","purl":"pkg:npm/express"}]}' > "$NDO/cmp.json"
 [ "$(bash "$LIB/assess-completeness.sh" "$NDO/cmp.json" "$NDO/cmp")" = unreliable ] \
     && pass "a declared-only result is graded unreliable" || fail "grade: $(jq -r .grade "$NDO/cmp_completeness.json" 2>/dev/null)"
+
+echo "== maven-manifest-fallback: cdxgen reading pom.xml itself is recorded as a failed step =="
+MMF="$WORK/mmf"; mkdir -p "$MMF"
+{ echo 'log() { :; }'; echo 'mark_prep_failed() { echo "FAILED:$1"; }'
+  sed -n '/^# --- maven manifest fallback ---$/,/^# --- end maven manifest fallback ---$/p' "$LIB/build-prep.sh"
+} > "$MMF/block.sh"
+echo '{"kind":"fallback","remediationId":"jvm.maven.manifest-fallback"}' > "$MMF/ledger"
+[ "$(CDXGEN_INTROSPECT_LEDGER="$MMF/ledger" sh "$MMF/block.sh")" = "FAILED:maven-dependency-tree" ] \
+    && pass "the fallback is recorded" || fail "fallback not recorded"
+: > "$MMF/ledger"
+[ -z "$(CDXGEN_INTROSPECT_LEDGER="$MMF/ledger" sh "$MMF/block.sh")" ] \
+    && pass "a clean run records nothing" || fail "recorded without a fallback"
 
 echo "== python-declared-only: the fallback scan keeps the Python dependencies a project declares =="
 PDO="$WORK/py-declared"; rm -rf "$PDO"; mkdir -p "$PDO/src"
