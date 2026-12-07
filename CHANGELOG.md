@@ -10,11 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A container image built on Oracle Linux, AlmaLinux or Amazon Linux now gets its OS package vulnerabilities. Syft names these systems and their packages `ol`, `almalinux` and `amzn`, which Trivy does not read; Trivy's input copy uses its own names and the SBOM keeps syft's.
+- In a `yarn.lock` project, only the packages `package.json` declares are direct dependencies of the project. Every locked package was listed as one.
+- A yarn, pnpm or bun project no longer loses packages that its production dependencies use, along with their vulnerabilities. A package needed only by the locked version of its parent was dropped as a development dependency.
+- The deep CVE match finds the NVD records of `libthrift` (filed as `apache:thrift`) and of the Spring Cloud Config, Function, Gateway and Netflix artifacts. Spring Cloud artifacts are no longer matched against Spring Framework CVEs.
+- A Maven `system` dependency, a jar the project carries and ships, is no longer left out with the `provided` ones.
+- The `bomlens-deep-cve` image can run as a non-root user. Its bundled grype database was readable by root only, so the deep CVE step failed with `permission denied` under a runner that sets a user.
 - A project with manifests of two ecosystems in one folder (such as `package.json` and `requirements.txt`) no longer leaves one of them cut off from the dependency graph. The scope filters kept only links between listed components and the root, which removed the sub-project cdxgen links the other ecosystem through.
 - A `pom.xml` or `package.json` in a subfolder whose dependencies cannot be resolved no longer yields a result that reads as complete. When cdxgen falls back to reading `pom.xml` itself, the step `maven-dependency-tree` is recorded as failed, and a `package.json` with no lock file and none of its dependencies resolved gets its declared dependencies listed, as one at the root already did.
 
 ### Added
 
+- The engine runner takes a `grype_db` volume, a grype database the deep CVE match reads in place of the image's own, for a network that cannot download one.
+- `BOMLENS_MAVEN_INCLUDE_PROVIDED=1` keeps Maven `provided` dependencies in the result, marked with the property `bomlens:mavenScope`.
 - `binarykb.py build` makes a knowledge base that holds strings and tables as hashes, records the source archives it was built from, and takes an optional download address and package URL in `kb.csv`. A component found with such a base carries the package URL when no other pass gave it one. BomLens v1.15.7 and earlier cannot read this format.
 - `LICENSE_REGISTRY_EXCLUDE` names purl prefixes that the registry licence lookup (`--license-registry`) never asks about, such as in-house packages whose names should not leave the network. The engine runner takes it as a scan option.
 - The engine runner passes the addresses where stage 1 asks registries for licences (`NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`) from `stage1_env`, so a scan on a network that reaches only a mirror can keep the licence lookup on.

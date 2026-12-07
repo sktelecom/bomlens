@@ -3,15 +3,16 @@
 """Source scan orchestration (orchestrator.run_source_scan) with a fake backend."""
 
 import os
+from pathlib import Path
 import unittest
 
 from _support import DEEP_LICENSE, ENGINE, FakeBackend, Workspace
 
-from bomlens_runner import backend as b
+from bomlens_runner import backend as b, orchestrator
 from bomlens_runner.errors import (ContainerStillRunning, EngineError, EngineWroteNoResult, ImageNotAllowed,
                                    PlanRejected, PolicyError, ScanCancelled)
 from bomlens_runner.orchestrator import STAGE1_LOG_NAME, is_loopback_proxy, project_token, run_source_scan
-from bomlens_runner.policy import SecretRef
+from bomlens_runner.policy import SecretRef, Volume
 
 
 class Base(unittest.TestCase):
@@ -166,6 +167,17 @@ class Env(Base):
         self.assertEqual(env["BOMLENS_IMAGE_REF"], ENGINE.split("@")[0])
         self.assertEqual(env["MODE"], "POSTPROCESS")
         self.assertEqual(env["GENERATE_SECURITY"], "true")
+
+    def test_grype_database_volume_is_mounted_for_the_deep_cve_match_only(self):
+        volume = Volume("pvc-grype", Path("/grype"))
+        scan = orchestrator._Scan.__new__(orchestrator._Scan)
+        scan.policy = self.ws.policy(grype_db=volume)
+        self.assertIsNone(scan.grype_mount())
+        scan.policy = self.ws.policy(grype_db=volume, deep_cve=True)
+        mount = scan.grype_mount()
+        self.assertEqual((mount.target, mount.volume, mount.read_only), ("/grype-db", "grype-db", True))
+        with self.assertRaises(PolicyError):
+            self.ws.policy(grype_db_subpath="../x")
 
     def test_plan_is_told_the_deep_license_stage2_image(self):
         self.backend.plan_override = lambda d: (d["stages"][1].update(image=DEEP_LICENSE.split("@")[0],

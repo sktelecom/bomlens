@@ -2629,6 +2629,16 @@ check_pkg() {  # name, expected primary cpe, expected alternates JSON
 }
 check_pkg httpclient5 "cpe:2.3:a:apache:httpclient5:5.6.3:*:*:*:*:*:*:*" \
     '["cpe:2.3:a:org.apache.httpcomponents.client5:httpclient5:5.6.3:*:*:*:*:maven:*:*", "cpe:2.3:a:org.apache.httpcomponents:httpclient5:5.6.3:*:*:*:*:maven:*:*"]'
+# Products NVD names differently from the coordinate.
+for mc_case in "org.apache.thrift libthrift apache:thrift" \
+    "org.springframework.cloud spring-cloud-config-client vmware:spring_cloud_config" \
+    "org.springframework.cloud spring-cloud-commons springframework:spring-cloud-commons"; do
+    read -r mc_g mc_a mc_want <<< "$mc_case"
+    printf '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"%s","version":"2.2.4","purl":"pkg:maven/%s/%s@2.2.4"}]}' "$mc_a" "$mc_g" "$mc_a" > "$WORK/mc-name.json"
+    python3 "$LIB/enrich-maven-cpe.py" "$WORK/mc-name.json" >/dev/null 2>&1
+    mc_got=$(jq -r '.components[0].cpe | split(":")[3:5] | join(":")' "$WORK/mc-name.json")
+    [ "$mc_got" = "$mc_want" ] && pass "$mc_a maps to $mc_want" || fail "$mc_a mapped to $mc_got"
+done
 # Only tomcat-embed-core is the Tomcat server (apache:tomcat); the other embed
 # artifacts fall back to the generic rule (product = artifactId).
 check_pkg tomcat-embed-el "cpe:2.3:a:apache:tomcat-embed-el:11.0.25:*:*:*:*:*:*:*" \
@@ -4846,6 +4856,29 @@ pr_specs=$(jq '[.components[] | select((.purl|startswith("pkg:pypi/")) and ((.pr
 pr_dangling=$(jq '[.dependencies[]? | (.ref, (.dependsOn[]?)) | select(test("pkg:pypi/(flask@2.0|requests@2.25)$"))] | length' "$WORK/pr.json")
 [ "$pr_dangling" = "0" ] && pass "dependency graph has no dangling refs to dropped components" || fail "$pr_dangling dangling dependency ref(s) remain"
 
+# shard: own unit
+echo "== yarn-direct: a yarn.lock project depends only on what package.json declares =="
+YDD="$WORK/yarndirect"; mkdir -p "$YDD/proj/sub"
+{ echo 'log() { echo "$1"; }'
+  sed -n '/^# --- yarn direct dependencies ---$/,/^# --- end yarn direct dependencies ---$/p' "$LIB/build-prep.sh"
+} > "$YDD/block.sh"
+echo '{"name":"app","dependencies":{"a":"^1.0.0"},"devDependencies":{"d":"2.0.0"}}' > "$YDD/proj/package.json"
+printf '# yarn lockfile v1\n\n"a@^1.0.0":\n  version "1.2.0"\n\n"b@^1.0.0":\n  version "1.0.0"\n\n"a@^0.1.0":\n  version "0.1.0"\n\nd@2.0.0:\n  version "2.0.0"\n' > "$YDD/proj/yarn.lock"
+cat > "$YDD/bom.json" <<'YDDEOF'
+{"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:npm/app@1.0.0"}},"dependencies":[
+ {"ref":"pkg:npm/app@1.0.0","dependsOn":["pkg:npm/a@1.2.0","pkg:npm/a@0.1.0","pkg:npm/b@1.0.0","pkg:npm/d@2.0.0","pkg:npm/orphan@1.0.0"]},
+ {"ref":"pkg:npm/a@1.2.0","dependsOn":["pkg:npm/b@1.0.0"]},
+ {"ref":"pkg:npm/b@1.0.0","dependsOn":["pkg:npm/a@0.1.0"]}]}
+YDDEOF
+if command -v node >/dev/null 2>&1; then
+    (cd "$YDD/proj" && OUT="$YDD/bom.json" rc=0 sh "$YDD/block.sh" >/dev/null)
+    ydd_got=$(jq -r '.dependencies[] | select(.ref == "pkg:npm/app@1.0.0") | .dependsOn | join(" ")' "$YDD/bom.json")
+    [ "$ydd_got" = "pkg:npm/a@1.2.0 pkg:npm/d@2.0.0 pkg:npm/orphan@1.0.0" ] \
+        && pass "declared versions and unreached packages stay; transitive links are removed" || fail "root depends on: $ydd_got"
+else
+    echo "  (node not available; skipped)"
+fi
+
 echo "== npm-declared-only: package.json's dependencies are listed when no npm package was resolved =="
 # The block of build-prep.sh between its markers, run on a project with no lock
 # file and an SBOM with no npm package.
@@ -4906,6 +4939,24 @@ fi
 printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"properties":[{"name":"bomlens:pipeline-step-failed","value":"npm-production-set"},{"name":"bomlens:resolution-hint","value":"npm-declared-only"}]},"components":[{"type":"library","name":"express","purl":"pkg:npm/express"}]}' > "$NDO/cmp.json"
 [ "$(bash "$LIB/assess-completeness.sh" "$NDO/cmp.json" "$NDO/cmp")" = unreliable ] \
     && pass "a declared-only result is graded unreliable" || fail "grade: $(jq -r .grade "$NDO/cmp_completeness.json" 2>/dev/null)"
+
+echo "== maven-system-provided: the shipped system jar stays; provided stays only when asked =="
+if command -v node >/dev/null 2>&1; then
+    MSP="$WORK/msp"; mkdir -p "$MSP"
+    sed -n "/<<'SFILTER_JS'$/,/^SFILTER_JS$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$MSP/f.js"
+    printf '%s' '<project><dependencies><!-- <dependency><groupId>g</groupId><artifactId>prov</artifactId><scope>system</scope></dependency> --><dependency><groupId>g</groupId><artifactId>sys</artifactId><scope>system</scope></dependency></dependencies></project>' > "$MSP/pom.xml"
+    msp_run() {
+        printf '%s' '{"components":[{"group":"g","name":"app","scope":"required","purl":"pkg:maven/g/app@1"},{"group":"g","name":"sys","scope":"excluded","purl":"pkg:maven/g/sys@1"},{"group":"g","name":"prov","scope":"excluded","purl":"pkg:maven/g/prov@1"},{"group":"g","name":"opt","scope":"optional","purl":"pkg:maven/g/opt@1"}]}' > "$MSP/bom.json"
+        (cd "$MSP" && node f.js bom.json pkg:maven/ any "$1" 2>/dev/null)
+        jq -r '[.components[] | .name + ":" + ([.properties[]?.value] | join(""))] | join(" ")' "$MSP/bom.json"
+    }
+    msp=$(msp_run "")
+    [ "$msp" = "app: sys:system" ] && pass "system stays, provided and optional are left out" || fail "default: $msp"
+    msp=$(msp_run 1)
+    [ "$msp" = "app: sys:system prov:provided" ] && pass "provided stays when asked, marked" || fail "include provided: $msp"
+else
+    echo "  SKIP: node is not installed"
+fi
 
 echo "== subproject-edges: a scope filter keeps the links through a sub-project =="
 if command -v node >/dev/null 2>&1; then
@@ -6491,6 +6542,24 @@ JSON
         [ "$names" = "@scope/pkg@1.0.0,lodash@4.17.20" ] \
             && pass "a by-name set keeps the lock's own versions (lodash 4.17.20, a scoped package) and drops the dev tree" \
             || fail "by-name filter left: $names"
+        # What a kept package reaches stays, though npm's newest release of its
+        # parent no longer uses it. The root's own links do not count.
+        cat > "$WORK/node-bom-reach.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"bom-ref":"root"}},
+ "components":[
+   {"name":"openai","version":"4.0.0","purl":"pkg:npm/openai@4.0.0","bom-ref":"openai"},
+   {"name":"qs","version":"6.13.0","purl":"pkg:npm/qs@6.13.0","bom-ref":"qs"},
+   {"name":"side","version":"1.0.0","purl":"pkg:npm/side@1.0.0","bom-ref":"side"},
+   {"name":"jest","version":"29.7.0","purl":"pkg:npm/jest@29.7.0","bom-ref":"jest"}],
+ "dependencies":[{"ref":"root","dependsOn":["openai","qs","side","jest"]},
+   {"ref":"openai","dependsOn":["qs"]},{"ref":"qs","dependsOn":["side"]}]}
+JSON
+        printf 'openai\n' > "$WORK/node-prod-reach.set"
+        node "$NFLT" "$WORK/node-bom-reach.json" "$WORK/node-prod-reach.set" 2>/dev/null
+        names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/node-bom-reach.json")
+        [ "$names" = "openai,qs,side" ] && jq -e '.dependencies[] | select(.ref=="openai") | .dependsOn == ["qs"]' "$WORK/node-bom-reach.json" >/dev/null \
+            && pass "a by-name set keeps what a kept package reaches" \
+            || fail "by-name reachability left: $names"
     else
         fail "could not extract NFILTER_JS from build-prep.sh"
     fi
