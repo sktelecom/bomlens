@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - In a `yarn.lock` project, only the packages `package.json` declares are direct dependencies of the project. Every locked package was listed as one.
+- A yarn, pnpm or bun project no longer loses packages that its production dependencies use, along with their vulnerabilities. A package needed only by the locked version of its parent was dropped as a development dependency.
 - The deep CVE match finds the NVD records of `libthrift` (filed as `apache:thrift`) and of the Spring Cloud Config, Function, Gateway and Netflix artifacts. Spring Cloud artifacts are no longer matched against Spring Framework CVEs.
 - A Maven `system` dependency, a jar the project carries and ships, is no longer left out with the `provided` ones.
 - The `bomlens-deep-cve` image can run as a non-root user. Its bundled grype database was readable by root only, so the deep CVE step failed with `permission denied` under a runner that sets a user.

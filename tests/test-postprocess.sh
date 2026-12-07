@@ -6534,6 +6534,24 @@ JSON
         [ "$names" = "@scope/pkg@1.0.0,lodash@4.17.20" ] \
             && pass "a by-name set keeps the lock's own versions (lodash 4.17.20, a scoped package) and drops the dev tree" \
             || fail "by-name filter left: $names"
+        # What a kept package reaches stays, though npm's newest release of its
+        # parent no longer uses it. The root's own links do not count.
+        cat > "$WORK/node-bom-reach.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"bom-ref":"root"}},
+ "components":[
+   {"name":"openai","version":"4.0.0","purl":"pkg:npm/openai@4.0.0","bom-ref":"openai"},
+   {"name":"qs","version":"6.13.0","purl":"pkg:npm/qs@6.13.0","bom-ref":"qs"},
+   {"name":"side","version":"1.0.0","purl":"pkg:npm/side@1.0.0","bom-ref":"side"},
+   {"name":"jest","version":"29.7.0","purl":"pkg:npm/jest@29.7.0","bom-ref":"jest"}],
+ "dependencies":[{"ref":"root","dependsOn":["openai","qs","side","jest"]},
+   {"ref":"openai","dependsOn":["qs"]},{"ref":"qs","dependsOn":["side"]}]}
+JSON
+        printf 'openai\n' > "$WORK/node-prod-reach.set"
+        node "$NFLT" "$WORK/node-bom-reach.json" "$WORK/node-prod-reach.set" 2>/dev/null
+        names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/node-bom-reach.json")
+        [ "$names" = "openai,qs,side" ] && jq -e '.dependencies[] | select(.ref=="openai") | .dependsOn == ["qs"]' "$WORK/node-bom-reach.json" >/dev/null \
+            && pass "a by-name set keeps what a kept package reaches" \
+            || fail "by-name reachability left: $names"
     else
         fail "could not extract NFILTER_JS from build-prep.sh"
     fi

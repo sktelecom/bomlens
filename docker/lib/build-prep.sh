@@ -4657,8 +4657,20 @@ const keep = c => {
   return byName ? prod.has(nameOf(c)) : prod.has(nameOf(c) + '@' + (c.version || ''));
 };
 const before = bom.components.length;
-bom.components = bom.components.filter(keep);
 const refOf = c => c['bom-ref'] || c.purl;
+const wanted = new Set(bom.components.filter(keep).map(refOf));
+// By name, npm's newest releases stand for the locked ones, and a package only
+// the locked version needs is not in the set. Keep what a kept package reaches.
+if (byName) {
+  const next = new Map((bom.dependencies || []).map(d => [d.ref, d.dependsOn || []]));
+  const queue = bom.components.filter(c => (c.purl || '').startsWith('pkg:npm/') && wanted.has(refOf(c))).map(refOf);
+  while (queue.length) {
+    for (const ref of next.get(queue.pop()) || []) {
+      if (!wanted.has(ref)) { wanted.add(ref); queue.push(ref); }
+    }
+  }
+}
+bom.components = bom.components.filter(c => wanted.has(refOf(c)));
 const keptRefs = new Set(bom.components.map(refOf));
 if (rootRef) keptRefs.add(rootRef);
 // The sub-projects of a mixed or multi-module tree are not in components.
