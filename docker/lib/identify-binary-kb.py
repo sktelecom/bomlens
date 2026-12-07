@@ -292,7 +292,7 @@ def main():
                 continue
             for name in kb.detected(hits, tables, kernel):
                 h = hits.get(name)
-                by_strings = bool(h) and h["unique"] >= kb.rule["unique"] and h["score"] >= kb.rule["score"]
+                by_strings = bool(h) and kb.strings_pass(h)
                 cands = h["versions"] if by_strings else []
                 resolved = cands[0] if len(cands) == 1 and (trust_newest or not h["latest"]) else None
                 results[key].append((name, {"rank": (h["score"] if by_strings else 0, tables.get(name, [0, 0])[1]),

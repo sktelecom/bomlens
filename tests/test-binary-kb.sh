@@ -601,7 +601,9 @@ if [ "$(jq 'length' <<<"$out")" = "0" ]; then
     pass "a program that holds only a library's symbol names is not reported as carrying it"
 else fail "symbol names alone were reported as a copy" "$out"; fi
 out="$(sym copy)"
-if [ "$(jq -r '[.[].name] | join(",")' <<<"$out")" = "delta" ]; then
+if [ "$(jq -r '[.[].name] | join(",")' <<<"$out")" = "delta" ] \
+   && [ "$(jq -r '.[0].properties[] | select(.name == "bomlens:kbScore") | .value | tonumber > 2000' <<<"$out")" = "true" ] \
+   && [ "$(jq -r '.[0].properties[] | select(.name == "bomlens:kbUniqueStrings") | .value' <<<"$out")" = "60" ]; then
     pass "symbol names together with enough other text are still reported"
 else fail "a real copy was lost" "$out"; fi
 

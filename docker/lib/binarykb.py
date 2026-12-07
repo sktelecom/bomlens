@@ -218,8 +218,8 @@ def _unescape(m):
 CONSTANT_NAME = re.compile(rb'^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+){2,}$')
 
 
-# A string that is only a symbol name (SSL_CTX_new, ENGINE_by_id) is also carried by a program that merely
-# calls the library or wraps it, so a component must reach the rule without such strings too.
+# A string that is only a symbol name (SSL_CTX_new, ENGINE_by_id) is also carried by a wrapper or by a program
+# that keeps a table of the names it loads, so a component must reach the rule without such strings too.
 SYMBOL_NAME = re.compile(rb'[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\Z')
 
 
@@ -599,6 +599,11 @@ class KnowledgeBase:
             hits[n][0] += 1; hits[n][1] += self.table_size[name]
         return dict(hits)
 
+    def strings_pass(self, h):
+        """True when one identify() entry meets the string thresholds, with and without the symbol names."""
+        r = self.rule
+        return min(h['unique'], h['plain_unique']) >= r['unique'] and min(h['score'], h['plain_score']) >= r['score']
+
     def detected(self, hits, tables, kernel_file=False):
         """Names of the components reported for one file under the rule stored in the database; the string
         thresholds hold both with and without the symbol names.
@@ -607,8 +612,7 @@ class KnowledgeBase:
         put in the background, while a user-space project that shares the driver code (DPDK with the
         Intel and Broadcom drivers) has them as literals and would be credited with the kernel module."""
         r = self.rule
-        out = {n for n, h in hits.items()
-               if min(h['unique'], h['plain_unique']) >= r['unique'] and min(h['score'], h['plain_score']) >= r['score']}
+        out = {n for n, h in hits.items() if self.strings_pass(h)}
         out.update(n for n, (cnt, size) in tables.items() if cnt >= r['table_count'] and size >= r['table_bytes'])
         return {n for n in out if (n in self.kernel_only) == kernel_file}
 

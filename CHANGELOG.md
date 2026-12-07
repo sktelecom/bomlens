@@ -7,14 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Binary knowledge base identification reports a component from a file only when its strings reach the threshold both with and without the symbol names, so a program that only calls or wraps a library is no longer reported as carrying it.
-
 ### Added
 
 - `LICENSE_REGISTRY_EXCLUDE` names purl prefixes that the registry licence lookup (`--license-registry`) never asks about, such as in-house packages whose names should not leave the network. The engine runner takes it as a scan option.
 - The engine runner passes the addresses where stage 1 asks registries for licences (`NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`) from `stage1_env`, so a scan on a network that reaches only a mirror can keep the licence lookup on.
+
+### Changed
+
+- Binary knowledge base identification reports a component from a file only when its strings reach the threshold both with and without the symbol names, so a wrapper or a table of function names is no longer reported as carrying it.
 
 ## [v1.15.7] - 2026-11-28
 
