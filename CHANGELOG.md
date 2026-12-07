@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A container image built on Oracle Linux, AlmaLinux or Amazon Linux now gets its OS package vulnerabilities. Syft names these systems and their packages `ol`, `almalinux` and `amzn`, which Trivy does not read; Trivy's input copy uses its own names and the SBOM keeps syft's.
 - A project with manifests of two ecosystems in one folder (such as `package.json` and `requirements.txt`) no longer leaves one of them cut off from the dependency graph. The scope filters kept only links between listed components and the root, which removed the sub-project cdxgen links the other ecosystem through.
 - A `pom.xml` or `package.json` in a subfolder whose dependencies cannot be resolved no longer yields a result that reads as complete. When cdxgen falls back to reading `pom.xml` itself, the step `maven-dependency-tree` is recorded as failed, and a `package.json` with no lock file and none of its dependencies resolved gets its declared dependencies listed, as one at the root already did.
 

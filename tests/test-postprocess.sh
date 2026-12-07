@@ -5334,6 +5334,14 @@ jq -e '[.components[].purl // empty] | index("pkg:rpm/redhat/bash@4.4.19-10.el8?
 [ "$(jq -r '.Results[0].Vulnerabilities[0].PkgIdentifier.PURL' "$OSN/r_security.json")" = "pkg:rpm/sles/libexpat1@2.7.1?arch=x86_64&distro=sles-15.7" ] \
     && pass "the finding carries the SBOM's own sles purl" || fail "finding purl: $(jq -r '.Results[0].Vulnerabilities[0].PkgIdentifier.PURL' "$OSN/r_security.json")"
 cmp -s "$OSN/bom.json" "$OSN/bom.orig.json" && pass "the delivered SBOM is unchanged" || fail "the delivered SBOM was changed"
+for osn_case in "ol oracle" "almalinux alma" "amzn amazon"; do
+    read -r osn_from osn_to <<< "$osn_case"
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"operating-system","name":"%s","version":"9"},{"type":"library","name":"bash","version":"5","purl":"pkg:rpm/%s/bash@5"}]}' "$osn_from" "$osn_from" > "$OSN/bom.json"
+    OSN_SEEN="$OSN/seen.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false \
+        bash "$LIB/scan-security.sh" "$OSN/bom.json" "$OSN/r" proj >/dev/null 2>&1 || fail "scan-security.sh failed on $osn_from"
+    [ "$(jq -r '[.components[0].name, .components[1].purl] | join(" ")' "$OSN/seen.json")" = "$osn_to pkg:rpm/$osn_to/bash@5" ] \
+        && pass "Trivy gets $osn_from as $osn_to" || fail "$osn_from: $(jq -c . "$OSN/seen.json")"
+done
 
 # shard: same unit as the section above
 echo "== sec-introduced-by: each finding names the direct dependency it arrives through =="
