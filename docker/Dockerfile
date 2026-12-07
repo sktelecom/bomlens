@@ -157,7 +157,7 @@ ENV BOMLENS_VERSION=${BOMLENS_VERSION}
 # Dependabot cannot see these ARG-pinned, curl/pip-installed tools. See
 # docs/internal/dependency-upgrade-policy.md.
 # renovate: datasource=github-releases depName=anchore/syft
-ARG SYFT_VERSION=v1.54.1
+ARG SYFT_VERSION=v1.57.2
 # renovate: datasource=github-releases depName=aquasecurity/trivy
 ARG TRIVY_VERSION=v0.75.0
 # renovate: datasource=github-releases depName=sigstore/cosign
