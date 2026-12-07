@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The deep CVE match finds the NVD records of `libthrift` (filed as `apache:thrift`) and of the Spring Cloud Config, Function, Gateway and Netflix artifacts. Spring Cloud artifacts are no longer matched against Spring Framework CVEs.
 - A Maven `system` dependency, a jar the project carries and ships, is no longer left out with the `provided` ones.
 - The `bomlens-deep-cve` image can run as a non-root user. Its bundled grype database was readable by root only, so the deep CVE step failed with `permission denied` under a runner that sets a user.
 - A project with manifests of two ecosystems in one folder (such as `package.json` and `requirements.txt`) no longer leaves one of them cut off from the dependency graph. The scope filters kept only links between listed components and the root, which removed the sub-project cdxgen links the other ecosystem through.

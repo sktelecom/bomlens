@@ -2629,6 +2629,16 @@ check_pkg() {  # name, expected primary cpe, expected alternates JSON
 }
 check_pkg httpclient5 "cpe:2.3:a:apache:httpclient5:5.6.3:*:*:*:*:*:*:*" \
     '["cpe:2.3:a:org.apache.httpcomponents.client5:httpclient5:5.6.3:*:*:*:*:maven:*:*", "cpe:2.3:a:org.apache.httpcomponents:httpclient5:5.6.3:*:*:*:*:maven:*:*"]'
+# Products NVD names differently from the coordinate.
+for mc_case in "org.apache.thrift libthrift apache:thrift" \
+    "org.springframework.cloud spring-cloud-config-client vmware:spring_cloud_config" \
+    "org.springframework.cloud spring-cloud-commons springframework:spring-cloud-commons"; do
+    read -r mc_g mc_a mc_want <<< "$mc_case"
+    printf '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"%s","version":"2.2.4","purl":"pkg:maven/%s/%s@2.2.4"}]}' "$mc_a" "$mc_g" "$mc_a" > "$WORK/mc-name.json"
+    python3 "$LIB/enrich-maven-cpe.py" "$WORK/mc-name.json" >/dev/null 2>&1
+    mc_got=$(jq -r '.components[0].cpe | split(":")[3:5] | join(":")' "$WORK/mc-name.json")
+    [ "$mc_got" = "$mc_want" ] && pass "$mc_a maps to $mc_want" || fail "$mc_a mapped to $mc_got"
+done
 # Only tomcat-embed-core is the Tomcat server (apache:tomcat); the other embed
 # artifacts fall back to the generic rule (product = artifactId).
 check_pkg tomcat-embed-el "cpe:2.3:a:apache:tomcat-embed-el:11.0.25:*:*:*:*:*:*:*" \
