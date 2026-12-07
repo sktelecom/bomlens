@@ -139,6 +139,7 @@ class KubernetesOptions:
     namespace: str
     workspace_claim: str
     trivy_db_claim: str | None = None
+    grype_db_claim: str | None = None
     service_account: str | None = None
     image_pull_secrets: tuple[str, ...] = ()
     node_selector: Mapping[str, str] = field(default_factory=dict)
@@ -194,14 +195,15 @@ def job_manifest(spec: b.ContainerSpec, opts: KubernetesOptions) -> dict:
             env.append({"name": name, "valueFrom": {"secretKeyRef": {"name": value.name, "key": value.key}}})
         else:
             env.append({"name": name, "value": value})
-    claims = {b.VOLUME_WORKSPACE: opts.workspace_claim, b.VOLUME_TRIVY_DB: opts.trivy_db_claim}
+    claims = {b.VOLUME_WORKSPACE: opts.workspace_claim, b.VOLUME_TRIVY_DB: opts.trivy_db_claim,
+              b.VOLUME_GRYPE_DB: opts.grype_db_claim}
     used = sorted({m.volume for m in spec.mounts})
     volumes, mounts = [], []
     for vol in used:
         if not claims.get(vol):
             raise EngineError(f"no claim is configured for the {vol} volume")
         volumes.append({"name": vol, "persistentVolumeClaim": {"claimName": claims[vol],
-                                                                "readOnly": vol == b.VOLUME_TRIVY_DB}})
+                                                                "readOnly": vol != b.VOLUME_WORKSPACE}})
     volumes.append({"name": "tmp", "emptyDir": {"sizeLimit": _quantity_bytes(spec.limits.tmp_bytes)}})
     mounts.append({"name": "tmp", "mountPath": "/tmp"})
     for m in spec.mounts:

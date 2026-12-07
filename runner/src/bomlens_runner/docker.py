@@ -54,6 +54,7 @@ class DockerOptions:
     volume_strategy: str = "named"
     workspace: str = ""          # volume name, or absolute host folder for "bind"
     trivy_db: str | None = None  # volume name, or absolute host folder for "bind"
+    grype_db: str | None = None  # the same, for the deep CVE match
     #: The network a container with egress joins, by name. Never the
     #: worker's own.
     egress_network: str | None = None
@@ -132,7 +133,7 @@ class DockerBackend:
             raise PolicyError("volume strategy must be named or bind")
         if not o.workspace:
             raise PolicyError("the Docker backend needs the workspace volume")
-        for value in (o.workspace, o.trivy_db):
+        for value in (o.workspace, o.trivy_db, o.grype_db):
             if value is None:
                 continue
             if o.volume_strategy == "named" and not _VOLUME_RE.fullmatch(value):
@@ -316,6 +317,8 @@ class DockerBackend:
             return self.opts.workspace
         if name == b.VOLUME_TRIVY_DB and self.opts.trivy_db:
             return self.opts.trivy_db
+        if name == b.VOLUME_GRYPE_DB and self.opts.grype_db:
+            return self.opts.grype_db
         raise EngineError(f"no Docker volume is configured for the {name} volume")
 
     @staticmethod
