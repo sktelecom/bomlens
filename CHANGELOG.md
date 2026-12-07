@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A review page for source matches (`snippet-review.py`) with a decisions file, partial matching on request (`SCANOSS_SNIPPETS=true`), and a line index of your own releases (`snippet-versions.py`, `SCANOSS_VERSION_INDEX`) that lists every release a copied fragment can come from.
+
 ## [v1.15.8] - 2026-12-08
 
 ### Fixed
