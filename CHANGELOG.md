@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `binarykb.py build` makes a knowledge base that holds strings and tables as hashes, records the source archives it was built from, and takes an optional download address and package URL in `kb.csv`. A component found with such a base carries the package URL when no other pass gave it one. BomLens v1.15.7 and earlier cannot read this format.
 - `LICENSE_REGISTRY_EXCLUDE` names purl prefixes that the registry licence lookup (`--license-registry`) never asks about, such as in-house packages whose names should not leave the network. The engine runner takes it as a scan option.
 - The engine runner passes the addresses where stage 1 asks registries for licences (`NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`) from `stage1_env`, so a scan on a network that reaches only a mirror can keep the licence lookup on.
 
 ### Changed
 
+- With `--binary-kb`, a firmware scan reads the ELF files of the whole extraction (a second system tree, container layers, driver archives) beside the rootfs. A component can then appear more than once, with different versions or candidate lists. `FW_EXTRA_ROOTS=false` reads the rootfs only. `scan-sbom.sh` now also passes `FW_BINKB_MAX_FILES`, `FW_BINKB_MAX_BYTES` and `FW_BINKB_TRUST_NEWEST` to the scan.
 - Binary knowledge base identification reports a component from a file only when its strings reach the threshold both with and without the symbol names, so a wrapper or a table of function names is no longer reported as carrying it.
 
 ## [v1.15.7] - 2026-11-28
