@@ -4856,6 +4856,29 @@ pr_specs=$(jq '[.components[] | select((.purl|startswith("pkg:pypi/")) and ((.pr
 pr_dangling=$(jq '[.dependencies[]? | (.ref, (.dependsOn[]?)) | select(test("pkg:pypi/(flask@2.0|requests@2.25)$"))] | length' "$WORK/pr.json")
 [ "$pr_dangling" = "0" ] && pass "dependency graph has no dangling refs to dropped components" || fail "$pr_dangling dangling dependency ref(s) remain"
 
+# shard: own unit
+echo "== yarn-direct: a yarn.lock project depends only on what package.json declares =="
+YDD="$WORK/yarndirect"; mkdir -p "$YDD/proj/sub"
+{ echo 'log() { echo "$1"; }'
+  sed -n '/^# --- yarn direct dependencies ---$/,/^# --- end yarn direct dependencies ---$/p' "$LIB/build-prep.sh"
+} > "$YDD/block.sh"
+echo '{"name":"app","dependencies":{"a":"^1.0.0"},"devDependencies":{"d":"2.0.0"}}' > "$YDD/proj/package.json"
+printf '# yarn lockfile v1\n\n"a@^1.0.0":\n  version "1.2.0"\n\n"b@^1.0.0":\n  version "1.0.0"\n\n"a@^0.1.0":\n  version "0.1.0"\n\nd@2.0.0:\n  version "2.0.0"\n' > "$YDD/proj/yarn.lock"
+cat > "$YDD/bom.json" <<'YDDEOF'
+{"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:npm/app@1.0.0"}},"dependencies":[
+ {"ref":"pkg:npm/app@1.0.0","dependsOn":["pkg:npm/a@1.2.0","pkg:npm/a@0.1.0","pkg:npm/b@1.0.0","pkg:npm/d@2.0.0","pkg:npm/orphan@1.0.0"]},
+ {"ref":"pkg:npm/a@1.2.0","dependsOn":["pkg:npm/b@1.0.0"]},
+ {"ref":"pkg:npm/b@1.0.0","dependsOn":["pkg:npm/a@0.1.0"]}]}
+YDDEOF
+if command -v node >/dev/null 2>&1; then
+    (cd "$YDD/proj" && OUT="$YDD/bom.json" rc=0 sh "$YDD/block.sh" >/dev/null)
+    ydd_got=$(jq -r '.dependencies[] | select(.ref == "pkg:npm/app@1.0.0") | .dependsOn | join(" ")' "$YDD/bom.json")
+    [ "$ydd_got" = "pkg:npm/a@1.2.0 pkg:npm/d@2.0.0 pkg:npm/orphan@1.0.0" ] \
+        && pass "declared versions and unreached packages stay; transitive links are removed" || fail "root depends on: $ydd_got"
+else
+    echo "  (node not available; skipped)"
+fi
+
 echo "== npm-declared-only: package.json's dependencies are listed when no npm package was resolved =="
 # The block of build-prep.sh between its markers, run on a project with no lock
 # file and an SBOM with no npm package.
