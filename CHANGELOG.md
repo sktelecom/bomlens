@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The engine runner takes a `grype_db` volume, a grype database the deep CVE match reads in place of the image's own, for a network that cannot download one.
 - `binarykb.py build` makes a knowledge base that holds strings and tables as hashes, records the source archives it was built from, and takes an optional download address and package URL in `kb.csv`. A component found with such a base carries the package URL when no other pass gave it one. BomLens v1.15.7 and earlier cannot read this format.
 - `LICENSE_REGISTRY_EXCLUDE` names purl prefixes that the registry licence lookup (`--license-registry`) never asks about, such as in-house packages whose names should not leave the network. The engine runner takes it as a scan option.
 - The engine runner passes the addresses where stage 1 asks registries for licences (`NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`) from `stage1_env`, so a scan on a network that reaches only a mirror can keep the licence lookup on.

@@ -124,7 +124,7 @@ RUNNER_OWNED = frozenset((
     "BOMLENS_IMAGE_REF", "BOMLENS_IMAGE_DIGEST", "BOMLENS_STAGE1_EXIT", "BOMLENS_STAGE1_OOM",
     "BOMLENS_STAGE1_LOG", "BOMLENS_STAGE1_REUSED", "BOMLENS_STAGE1_REASON", "BOMLENS_GUARD_ID",
     "BOMLENS_GUARD_RESTORE_ONLY", "TARGET_IMAGE", "UPLOAD_ENABLED", "DEEP_LICENSE", "DEEP_CVE",
-    "TRIVY_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
+    "TRIVY_CACHE_DIR", "GRYPE_DB_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
 ))
 # Names whose value is a credential. They are taken only as a SecretRef, so
 # the value is never written into a Job.
@@ -174,6 +174,9 @@ class RunnerPolicy:
     workspace: Volume
     trivy_db: Volume | None = None
     trivy_db_subpath: str = ""
+    # A grype database for the deep CVE match, in place of the image's own.
+    grype_db: Volume | None = None
+    grype_db_subpath: str = ""
     stage1_repositories: tuple[str, ...] = ()
     stage1_image_prefix: str | None = None
     limits: Limits = field(default_factory=Limits)
@@ -219,9 +222,9 @@ class RunnerPolicy:
         for cap in self.root_capabilities:
             if not re.fullmatch(r"[A-Z_]{2,32}", cap) or cap in ("SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "ALL"):
                 raise PolicyError("root capability is not allowed")
-        sub = self.trivy_db_subpath
-        if sub and (sub.startswith("/") or ".." in sub.split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+", sub)):
-            raise PolicyError("trivy database subpath is not valid")
+        for sub, what in ((self.trivy_db_subpath, "trivy"), (self.grype_db_subpath, "grype")):
+            if sub and (sub.startswith("/") or ".." in sub.split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+", sub)):
+                raise PolicyError(f"{what} database subpath is not valid")
         for key, value in self.labels.items():
             if not re.fullmatch(r"([a-z0-9.-]{1,253}/)?[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?", key):
                 raise PolicyError("label name is not valid")

@@ -36,12 +36,13 @@ SCAN_ID_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?")
 
 VOLUME_WORKSPACE = "workspace"
 VOLUME_TRIVY_DB = "trivy-db"
+VOLUME_GRYPE_DB = "grype-db"
 
 
 @dataclass(frozen=True)
 class MountSpec:
     target: str
-    volume: str          # VOLUME_WORKSPACE or VOLUME_TRIVY_DB
+    volume: str          # VOLUME_WORKSPACE, VOLUME_TRIVY_DB or VOLUME_GRYPE_DB
     subpath: str         # relative to the volume root, "" for the root
     read_only: bool
 

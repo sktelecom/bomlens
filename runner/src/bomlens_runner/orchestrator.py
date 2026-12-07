@@ -49,6 +49,7 @@ LINE_MAX = 64 * 1024
 LOG_BUDGET = 16 * 1024 * 1024
 PLAN_FILE_MAX = 4 * 1024 * 1024
 TRIVY_DB_TARGET = "/trivy-db"
+GRYPE_DB_TARGET = "/grype-db"
 EXTRA_CA_TARGET = "/bomlens-ca/extra.pem"
 EXIT_NOT_RUN = 127
 
@@ -301,6 +302,11 @@ class _Scan:
             return None
         return b.MountSpec(TRIVY_DB_TARGET, b.VOLUME_TRIVY_DB, self.policy.trivy_db_subpath, True)
 
+    def grype_mount(self) -> b.MountSpec | None:
+        if self.policy.grype_db is None or not self.policy.deep_cve:
+            return None
+        return b.MountSpec(GRYPE_DB_TARGET, b.VOLUME_GRYPE_DB, self.policy.grype_db_subpath, True)
+
     # Env --------------------------------------------------------------
     def trust_extra_ca(self, mounts: list, env: dict) -> None:
         """Mount the policy's extra CA bundle read-only into a container that
@@ -514,7 +520,10 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
             env2["BOMLENS_STAGE1_REASON"] = s1_reason
         if policy.trivy_db is not None:
             env2.update({"TRIVY_CACHE_DIR": TRIVY_DB_TARGET, **_TRIVY_OFFLINE})
-        mounts2 = [scan.ws(source, s2_src, True), scan.ws(out_dir, s2_out, False), scan.trivy_mount()]
+        if scan.grype_mount() is not None:
+            env2["GRYPE_DB_CACHE_DIR"] = GRYPE_DB_TARGET
+        mounts2 = [scan.ws(source, s2_src, True), scan.ws(out_dir, s2_out, False), scan.trivy_mount(),
+                   scan.grype_mount()]
         scan.trust_extra_ca(mounts2, env2)
         outcome, _, rec = scan.run_or_cancel(
             "postprocess", "engine-stage2", s2_image.run_ref, user=scan.nonroot_user, workdir=s2_out, env=env2,
