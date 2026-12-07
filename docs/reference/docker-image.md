@@ -221,6 +221,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `TRUSCA_REF` | — | `main` | Ingest ref label |
 | `TRUSCA_RELEASE` | — | `PROJECT_VERSION` | Ingest release label |
 | `BOMLENS_MAVEN_FULL_GRAPH` | — | — | Maven source scans: set `1` to keep the full resolved graph instead of filtering to compile/runtime scope |
+| `BOMLENS_MAVEN_INCLUDE_PROVIDED` | - | - | Maven source scans: set `1` to keep `provided` dependencies and what they bring in, marked with the property `bomlens:mavenScope`. `test` and optional ones stay out |
 | `BOMLENS_NODE_FULL_GRAPH` | - | - | Node.js source scans: set `1` to keep the full dev-plus-production graph instead of the production-only set. This is the Node.js part of `BOMLENS_INCLUDE_DEV_DEPENDENCIES`, which does the same for Node.js and also keeps the development dependencies of the other ecosystems |
 | `BOMLENS_NODE_INSTALLED_LOCK` | - | on | Node.js source scans: `false` (or `0`) leaves unread the lock file npm or pnpm wrote at install (`node_modules/.package-lock.json`, `node_modules/.pnpm/lock.yaml`). Otherwise a folder with a `package.json` and no committed lock file, in it or above it, is scanned with that lock in place of one, written for the scan only and removed afterwards ([Node.js](ecosystems.md#nodejs)) |
 | `BOMLENS_ANDROID_FULL_GRAPH` | - | - | Android source scans (Android SDK image): set `1` to keep the full graph, build and test tooling included, instead of filtering to the release runtime classpath |

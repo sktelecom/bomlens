@@ -5032,6 +5032,8 @@ GOSCOPE_JS
     rm -f "$_gscope_list" "$_gscope_one"
 fi
 
+# BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided dependencies, and
+# what they bring in, marked bomlens:mavenScope=provided.
 # Scope filter (Maven, PHP/Composer): cdxgen tags each component's resolved
 # scope itself (Maven: compile/runtime -> required, test -> optional,
 # provided/system -> excluded; Composer: require -> required, require-dev ->
@@ -5058,7 +5060,8 @@ run_scope_filter() {
     _sflt=$(mktemp).js
     cat > "$_sflt" <<'SFILTER_JS'
 const fs = require('fs');
-const [bomPath, purlPrefix, guard] = process.argv.slice(2);
+const path = require('path');
+const [bomPath, purlPrefix, guard, includeProvided] = process.argv.slice(2);
 let bom;
 try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
 if (!Array.isArray(bom.components)) process.exit(0);
@@ -5066,7 +5069,41 @@ const isTarget = c => (c.purl || '').startsWith(purlPrefix);
 const guardScopes = guard === 'any' ? ['required', 'optional', 'excluded'] : ['required'];
 const hasScopes = bom.components.some(c => isTarget(c) && guardScopes.includes(c.scope));
 if (!hasScopes) process.exit(0);   // scopes not populated (e.g. syft fallback): leave as-is
-const keep = c => !isTarget(c) || (c.scope !== 'optional' && c.scope !== 'excluded');
+// Maven: cdxgen writes "excluded" for both provided and system. A system
+// dependency is a jar the project carries and ships, and it has to be declared
+// as such in a pom.xml, so those are read here and kept.
+const system = new Set();
+const readPoms = (dir, depth) => {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      if (depth < 8 && !['.git', 'node_modules', 'target', 'src'].includes(e.name)) readPoms(path.join(dir, e.name), depth + 1);
+    } else if (e.name === 'pom.xml') {
+      let xml = '';
+      try { xml = fs.readFileSync(path.join(dir, e.name), 'utf8').replace(/<!--[\s\S]*?-->/g, ''); } catch (err) { continue; }
+      for (const block of xml.match(/<dependency>[\s\S]*?<\/dependency>/g) || []) {
+        const own = block.replace(/<exclusions>[\s\S]*?<\/exclusions>/g, '');
+        const value = tag => ((new RegExp('<' + tag + '>\\s*([^<]*?)\\s*</' + tag + '>').exec(own)) || [])[1];
+        if (value('scope') === 'system') system.add(value('groupId') + ':' + value('artifactId'));
+      }
+    }
+  }
+};
+const maven = purlPrefix === 'pkg:maven/';
+if (maven) readPoms('.', 0);
+const mark = (c, value) => {
+  c.properties = (c.properties || []).filter(p => p.name !== 'bomlens:mavenScope').concat({ name: 'bomlens:mavenScope', value });
+};
+if (maven) {
+  for (const c of bom.components) {
+    if (!isTarget(c) || c.scope !== 'excluded') continue;
+    if (system.has(c.group + ':' + c.name)) { c.scope = 'required'; mark(c, 'system'); }
+    else if (includeProvided) mark(c, 'provided');
+  }
+}
+const keep = c => !isTarget(c) || (c.scope !== 'optional'
+  && (c.scope !== 'excluded' || (maven && Boolean(includeProvided))));
 const before = bom.components.length;
 bom.components = bom.components.filter(keep);
 const mc = bom.metadata && bom.metadata.component;
@@ -5085,7 +5122,9 @@ if (Array.isArray(bom.dependencies)) {
 fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
 process.stderr.write('[build-prep] ' + purlPrefix + ': kept ' + bom.components.length + ' of ' + before + ' components\n');
 SFILTER_JS
-    node "$_sflt" "$OUT" "$_sf_purl_prefix" "$_sf_guard" || log "$_sf_label: filter skipped (non-fatal)"
+    _sf_provided=""
+    if opted_out "${BOMLENS_MAVEN_INCLUDE_PROVIDED:-}"; then _sf_provided=1; fi
+    node "$_sflt" "$OUT" "$_sf_purl_prefix" "$_sf_guard" "$_sf_provided" || log "$_sf_label: filter skipped (non-fatal)"
     rm -f "$_sflt"
 }
 if [ -n "${MAVEN_SCOPE_FILTER:-}" ]; then

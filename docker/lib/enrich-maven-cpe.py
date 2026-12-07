@@ -154,6 +154,22 @@ MAVEN_CPE_MAP = {
         "tomcat-embed-core": ("apache", "tomcat"),
         "": None,
     },
+    # NVD files the Java library under apache:thrift, with the other language
+    # bindings; the rule would derive apache:libthrift, which has no records.
+    "org.apache.thrift": {
+        "libthrift": ("apache", "thrift"),
+        "": None,
+    },
+    # Spring Cloud projects are separate NVD products with their own version
+    # lines. Without this entry the org.springframework prefix would match
+    # their versions against Spring Framework's CVEs.
+    "org.springframework.cloud": {
+        "spring-cloud-config": ("vmware", "spring_cloud_config"),
+        "spring-cloud-function": ("vmware", "spring_cloud_function"),
+        "spring-cloud-gateway": ("vmware", "spring_cloud_gateway"),
+        "spring-cloud-netflix": ("vmware", "spring_cloud_netflix"),
+        "": None,
+    },
 }
 
 # Versions with a CPE-unsafe shape are left alone: a ':' (cpe field separator),

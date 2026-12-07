@@ -2629,6 +2629,16 @@ check_pkg() {  # name, expected primary cpe, expected alternates JSON
 }
 check_pkg httpclient5 "cpe:2.3:a:apache:httpclient5:5.6.3:*:*:*:*:*:*:*" \
     '["cpe:2.3:a:org.apache.httpcomponents.client5:httpclient5:5.6.3:*:*:*:*:maven:*:*", "cpe:2.3:a:org.apache.httpcomponents:httpclient5:5.6.3:*:*:*:*:maven:*:*"]'
+# Products NVD names differently from the coordinate.
+for mc_case in "org.apache.thrift libthrift apache:thrift" \
+    "org.springframework.cloud spring-cloud-config-client vmware:spring_cloud_config" \
+    "org.springframework.cloud spring-cloud-commons springframework:spring-cloud-commons"; do
+    read -r mc_g mc_a mc_want <<< "$mc_case"
+    printf '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"%s","version":"2.2.4","purl":"pkg:maven/%s/%s@2.2.4"}]}' "$mc_a" "$mc_g" "$mc_a" > "$WORK/mc-name.json"
+    python3 "$LIB/enrich-maven-cpe.py" "$WORK/mc-name.json" >/dev/null 2>&1
+    mc_got=$(jq -r '.components[0].cpe | split(":")[3:5] | join(":")' "$WORK/mc-name.json")
+    [ "$mc_got" = "$mc_want" ] && pass "$mc_a maps to $mc_want" || fail "$mc_a mapped to $mc_got"
+done
 # Only tomcat-embed-core is the Tomcat server (apache:tomcat); the other embed
 # artifacts fall back to the generic rule (product = artifactId).
 check_pkg tomcat-embed-el "cpe:2.3:a:apache:tomcat-embed-el:11.0.25:*:*:*:*:*:*:*" \
@@ -4906,6 +4916,24 @@ fi
 printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"properties":[{"name":"bomlens:pipeline-step-failed","value":"npm-production-set"},{"name":"bomlens:resolution-hint","value":"npm-declared-only"}]},"components":[{"type":"library","name":"express","purl":"pkg:npm/express"}]}' > "$NDO/cmp.json"
 [ "$(bash "$LIB/assess-completeness.sh" "$NDO/cmp.json" "$NDO/cmp")" = unreliable ] \
     && pass "a declared-only result is graded unreliable" || fail "grade: $(jq -r .grade "$NDO/cmp_completeness.json" 2>/dev/null)"
+
+echo "== maven-system-provided: the shipped system jar stays; provided stays only when asked =="
+if command -v node >/dev/null 2>&1; then
+    MSP="$WORK/msp"; mkdir -p "$MSP"
+    sed -n "/<<'SFILTER_JS'$/,/^SFILTER_JS$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$MSP/f.js"
+    printf '%s' '<project><dependencies><!-- <dependency><groupId>g</groupId><artifactId>prov</artifactId><scope>system</scope></dependency> --><dependency><groupId>g</groupId><artifactId>sys</artifactId><scope>system</scope></dependency></dependencies></project>' > "$MSP/pom.xml"
+    msp_run() {
+        printf '%s' '{"components":[{"group":"g","name":"app","scope":"required","purl":"pkg:maven/g/app@1"},{"group":"g","name":"sys","scope":"excluded","purl":"pkg:maven/g/sys@1"},{"group":"g","name":"prov","scope":"excluded","purl":"pkg:maven/g/prov@1"},{"group":"g","name":"opt","scope":"optional","purl":"pkg:maven/g/opt@1"}]}' > "$MSP/bom.json"
+        (cd "$MSP" && node f.js bom.json pkg:maven/ any "$1" 2>/dev/null)
+        jq -r '[.components[] | .name + ":" + ([.properties[]?.value] | join(""))] | join(" ")' "$MSP/bom.json"
+    }
+    msp=$(msp_run "")
+    [ "$msp" = "app: sys:system" ] && pass "system stays, provided and optional are left out" || fail "default: $msp"
+    msp=$(msp_run 1)
+    [ "$msp" = "app: sys:system prov:provided" ] && pass "provided stays when asked, marked" || fail "include provided: $msp"
+else
+    echo "  SKIP: node is not installed"
+fi
 
 echo "== subproject-edges: a scope filter keeps the links through a sub-project =="
 if command -v node >/dev/null 2>&1; then
