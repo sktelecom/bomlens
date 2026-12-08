@@ -2152,6 +2152,15 @@ def security_summary(run_id):
                         row["vexReceived"]["source"] = recv_source
                 if reach:
                     row["reachability"] = reach
+                # --deep-cve: an NVD CPE match whose affected version range was
+                # not checked against NVD (the report's dagger).
+                if v.get("bomlens:cpeVersionUnverified") is True:
+                    row["cpeVersionUnverified"] = True
+                # A CVE the GitHub advisory places in another language's package
+                # (the report's section sign). Listed and counted as reported.
+                other_lang = _other_language_of(v)
+                if other_lang:
+                    row["otherLanguage"] = other_lang
                 rows.append(row)
     sev["TOTAL"] = sum(sev.values())
     sev["vulnerabilities"] = vulns
@@ -2287,6 +2296,29 @@ def _reachability_of(v):
     detail = r.get("detail")
     if isinstance(detail, str) and detail:
         out["detail"] = detail[:MAX_REACH_DETAIL]
+    return out
+
+
+def _other_language_of(v):
+    """scan-security.sh's "bomlens:otherLanguage" {advisory, ecosystems, source,
+    checked} as the same keys, or None when it is absent or has no advisory id.
+    Strings are length-capped and the ecosystem list is bounded."""
+    o = v.get("bomlens:otherLanguage")
+    if not isinstance(o, dict):
+        return None
+    adv = o.get("advisory")
+    if not isinstance(adv, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", adv):
+        return None
+    out = {"advisory": adv}
+    eco = o.get("ecosystems")
+    if isinstance(eco, list):
+        eco = [e[:40] for e in eco if isinstance(e, str) and e][:10]
+        if eco:
+            out["ecosystems"] = eco
+    for k in ("source", "checked"):
+        val = o.get(k)
+        if isinstance(val, str) and val:
+            out[k] = val[:80]
     return out
 
 

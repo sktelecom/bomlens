@@ -267,6 +267,37 @@ test("the row labels: known exploited, reached, no fix and the vendor status", a
   await expect(rowOf(page, BARE.id)).toContainText("No fix yet");
 });
 
+test("version unverified and other-language implementation: a row label, explained in the panel", async ({ page }) => {
+  const marked: Vuln[] = [
+    {
+      ...OTHER,
+      cpeVersionUnverified: true,
+      otherLanguage: { advisory: "GHSA-jq7p-26h5-w78r", ecosystems: ["Go"], source: "GitHub Advisory Database", checked: "2026-12-08" },
+    },
+    BARE,
+  ];
+  await openVulns(page, "", { security: security(marked) });
+  const row = rowOf(page, OTHER.id);
+  await expect(row.getByTestId("vuln-cpe-unverified")).toHaveText("Version unverified");
+  await expect(row.getByTestId("vuln-other-language")).toHaveText("Other-language implementation");
+  await expect(rowOf(page, BARE.id).getByTestId("vuln-cpe-unverified")).toHaveCount(0);
+  await expect(rowOf(page, BARE.id).getByTestId("vuln-other-language")).toHaveCount(0);
+  // The explanation is text in the panel, reached with the keyboard from the title.
+  await openerOf(page, OTHER.id).focus();
+  await page.keyboard.press("Enter");
+  const notes = dialog(page).getByTestId("vuln-caveats");
+  await expect(notes.getByRole("heading", { name: "Notes on this match" })).toBeVisible();
+  await expect(notes).toContainText("the affected version range was not verified");
+  await expect(notes).toContainText("SECURITY_NVD_VERIFY=true");
+  await expect(notes).toContainText("Advisory GHSA-jq7p-26h5-w78r (ecosystems: Go). Checked against GitHub Advisory Database on 2026-12-08.");
+  await waitForSettled(dialog(page));
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  expect(axe.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+  await openerOf(page, BARE.id).click();
+  await expect(dialog(page).getByTestId("vuln-caveats")).toHaveCount(0);
+});
+
 for (const theme of ["light", "dark"] as const) {
   for (const lang of ["en", "ko"] as const) {
     test(`an open panel on a highlighted row passes axe: ${theme}/${lang}`, async ({ page }) => {
