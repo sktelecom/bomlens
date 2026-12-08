@@ -2622,6 +2622,39 @@ then
 else
     fail "reachability in the security summary is wrong (see assertion above)"
 fi
+echo "== version-unverified and other-language findings carry their marks =="
+# scan-security.sh keeps both kinds of finding and counts them; the summary
+# passes the two marks on to the table and changes no count.
+cat > "$OUT/cav_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2019-0210","Severity":"HIGH","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.9.3",
+   "PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.9.3"},"bomlens:cpeVersionUnverified":true,
+   "bomlens:otherLanguage":{"advisory":"GHSA-jq7p-26h5-w78r","ecosystems":["Go"],"source":"GitHub Advisory Database","checked":"2026-12-08"}},
+  {"VulnerabilityID":"CVE-2020-1","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2","bomlens:cpeVersionUnverified":"yes",
+   "bomlens:otherLanguage":{"advisory":"<script>","ecosystems":["Go"]}},
+  {"VulnerabilityID":"CVE-2020-2","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2"}
+]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+sm = server.security_summary("cav_1.0")
+assert sm["TOTAL"] == 3 and sm["HIGH"] == 1 and sm["LOW"] == 2, sm
+rows = {v["id"]: v for v in sm["vulnerabilities"]}
+marked = rows["CVE-2019-0210"]
+assert marked["cpeVersionUnverified"] is True, marked
+assert marked["otherLanguage"] == {"advisory": "GHSA-jq7p-26h5-w78r", "ecosystems": ["Go"],
+                                   "source": "GitHub Advisory Database", "checked": "2026-12-08"}, marked
+for rid in ("CVE-2020-1", "CVE-2020-2"):   # malformed or absent -> no mark
+    assert "cpeVersionUnverified" not in rows[rid] and "otherLanguage" not in rows[rid], rows[rid]
+PY
+then
+    pass "cpeVersionUnverified and otherLanguage passed to the table rows; counts unchanged; malformed marks dropped"
+else
+    fail "version-unverified / other-language marks in the security summary are wrong"
+fi
+rm -f "$OUT"/cav_1.0_*
 rm -f "$OUT"/rch_1.0_* "$OUT"/rch0_1.0_*
 echo "== advisories with no CVE and CVE aliases (security_summary) =="
 # scan-security.sh moves a finding filed under a distribution advisory number with no CVE

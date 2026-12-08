@@ -340,6 +340,14 @@ export interface VulnItem {
    *  scan did not judge it. A `not_affected` finding is listed in the summary's
    *  `notReachable`, never among the counted `vulnerabilities`. */
   reachability?: Reachability;
+  /** --deep-cve: an NVD CPE match whose affected version range was not
+   *  verified against NVD (SECURITY_NVD_VERIFY off), so it may be a false
+   *  positive from a loosely recorded range. Absent otherwise. */
+  cpeVersionUnverified?: boolean;
+  /** The GitHub advisory for this CVE names only another language's package of
+   *  the same library (NVD files every implementation under one product). The
+   *  finding is listed and counted as reported. Absent otherwise. */
+  otherLanguage?: OtherLanguage;
   /** The direct dependencies that bring this component in (at most three,
    *  nearest first), from the SBOM's dependency graph. Absent when the walk
    *  could not connect the component; `SecuritySummary.introducedByState` says
@@ -362,6 +370,15 @@ export interface Reachability {
   state: "exploitable" | "not_affected";
   justification?: string;
   detail?: string;
+}
+
+/** scan-security.sh's "bomlens:otherLanguage": the GitHub advisory, the
+ *  ecosystems it names, where that came from and when it was checked. */
+export interface OtherLanguage {
+  advisory: string;
+  ecosystems?: string[];
+  source?: string;
+  checked?: string;
 }
 
 /** A supplier's own judgement of one CVE against one component, in the same
