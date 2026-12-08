@@ -89,6 +89,16 @@ class Index:
     def __init__(self, path):
         self.con = sqlite3.connect(f'file:{urllib.parse.quote(os.path.abspath(path))}?mode=ro', uri=True)
 
+    def variants(self, component, path):
+        """The files of that path. An engine may keep the archive's top folder (`name-1.2/lib/a.c`),
+        which the index leaves out."""
+        query = 'SELECT lines, releases FROM variant WHERE component=? AND path=?'
+        rows = self.con.execute(query, (component, path)).fetchall()
+        top, _, rest = path.partition('/')
+        if not rows and rest and any(c.isdigit() for c in top):
+            rows = self.con.execute(query, (component, rest)).fetchall()
+        return rows
+
     def resolve(self, data, component, path, lines):
         """{versions, share, lines} for the matched lines of `data`, or None when the index cannot tell."""
         all_lines = data.split(b'\n')
@@ -96,8 +106,7 @@ class Index:
         if len(region) < MIN_REGION:
             return None
         best = collections.Counter()      # release index -> most region lines one of its files holds
-        for blob, releases in self.con.execute('SELECT lines, releases FROM variant WHERE component=? AND path=?',
-                                               (component, path)):
+        for blob, releases in self.variants(component, path):
             n = len(region & {blob[i:i + 8] for i in range(0, len(blob), 8)})
             for r in releases.split(','):
                 best[int(r)] = max(best[int(r)], n)

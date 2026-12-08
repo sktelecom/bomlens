@@ -39,6 +39,10 @@ res() { python3 "$LIB/snippet-versions.py" resolve "$IDX" "$TMP/tree/$1" lib src
 [ "$(res other.c 1-10)" = 'null' ] && pass "lines the file does not hold give no answer" || fail "unrelated lines were resolved" "$(res other.c 1-10)"
 [ "$(res middle.c 1-2)" = 'null' ] && pass "too few lines give no answer" || fail "two lines were resolved"
 
+pre() { python3 "$LIB/snippet-versions.py" resolve "$IDX" "$TMP/tree/middle.c" lib "$1" 1-12 | jq -c '.versions // null'; }
+[ "$(pre lib-2.0/src/a.c)" = '["1.0","2.0"]' ] && pass "a path that keeps the archive's top folder is found" || fail "top folder path" "$(pre lib-2.0/src/a.c)"
+[ "$(pre other/src/a.c)" = 'null' ] && pass "another folder is not stripped from the path" || fail "a plain folder was stripped"
+
 printf '%s' '{"middle.c":[{"id":"snippet","matched":"90%","lines":"1-12","component":"lib","version":"2.0","file":"src/a.c","purl":["pkg:github/acme/lib"]}],"../kb.csv":[{"id":"snippet","lines":"1-3","component":"lib","file":"src/a.c"}]}' > "$TMP/raw.json"
 python3 "$LIB/snippet-versions.py" annotate "$IDX" "$TMP/raw.json" "$TMP/tree" 2>/dev/null
 [ "$(jq -c '."middle.c"[0].version_candidates' "$TMP/raw.json")" = '["1.0","2.0"]' ] && pass "a raw scan result gets the candidates" || fail "annotate" "$(cat "$TMP/raw.json")"
