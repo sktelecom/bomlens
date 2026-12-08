@@ -19,6 +19,7 @@ import { AiSummaryCard } from "./AiSummaryCard";
 import { AiUsageCard } from "./AiUsageCard";
 import { AttentionBox } from "./overview/Attention";
 import { ComparisonBox } from "./overview/Comparison";
+import { MatchReview } from "./overview/MatchReview";
 import { FailureBanner, OverviewNotices } from "./overview/Notices";
 import { builtWith, buildToolWhyKey } from "@/lib/buildTool";
 import { LicensePanel, RiskyBox, SeverityPanel } from "./overview/Risk";
@@ -124,6 +125,7 @@ export function Overview({
       <div className="bl-ov">
         <div className="bl-ov-col">
           {ai && <AiSummaryCard result={result} scanId={scanId} />}
+          <MatchReview key={scanId} result={result} scanId={scanId} />
           <AttentionBox result={result} scanId={scanId} generatedAt={generatedAt} />
           {result.yoctoVex && <YoctoVexNote vex={result.yoctoVex} />}
           <ComparisonBox result={result} scanId={scanId} recent={recent} />

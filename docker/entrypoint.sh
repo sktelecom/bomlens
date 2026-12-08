@@ -224,6 +224,7 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _security_cvebintool.json _security_grype.json _security_yocto.json
     _security_govulndb.json _security_trivy.json _component-versions.template.csv
     _reachability.cdx.json _bom.refused.json _completeness.json
+    _vendored_raw.json _vendored_review.html _vendored_review.ko.html _bom.reviewed.json
 )
 # Only a caller that knows about this cleanup runs it at all. An old
 # scan-sbom.sh or server.py (built before this existed) sends neither signal
@@ -1972,6 +1973,11 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
     VEND_SBOM="${OUT_PREFIX}_vendored.cdx.json"
     _vend_started="$(er_now)"
     _vend_status=failed
+    # The web UI asks to keep the match result, for its review page and the decisions upload.
+    if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ]; then
+        export SCANOSS_RAW_OUT="${OUT_PREFIX}_vendored_raw.json"
+        rm -f "$SCANOSS_RAW_OUT"
+    fi
     if bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
         _vend_status=ok
         VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)
@@ -1998,6 +2004,17 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
         fi
     fi
     er_record vendored "$_vend_status" "$([ "$_vend_status" = failed ] && echo failed)" "" "$_vend_started"
+    # The pages are written now, while the sources they quote are at hand.
+    if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ] && [ -s "${OUT_PREFIX}_vendored_raw.json" ]; then
+        if python3 "$LIBDIR/snippet-review.py" stamp "${OUT_PREFIX}_vendored_raw.json" --root "$VENDORED_SRC" \
+            && python3 "$LIBDIR/snippet-review.py" page "${OUT_PREFIX}_vendored_raw.json" --root "$VENDORED_SRC" --lang en > "${OUT_PREFIX}_vendored_review.html" \
+            && python3 "$LIBDIR/snippet-review.py" page "${OUT_PREFIX}_vendored_raw.json" --root "$VENDORED_SRC" --lang ko > "${OUT_PREFIX}_vendored_review.ko.html"; then
+            [ -z "${HOST_UID:-}" ] || chown "$HOST_UID:${HOST_GID:-$HOST_UID}" "${OUT_PREFIX}_vendored_review.html" "${OUT_PREFIX}_vendored_review.ko.html" 2>/dev/null || true
+        else
+            echo "[WARN] could not write the source match review page." >&2
+            rm -f "${OUT_PREFIX}_vendored_review.html" "${OUT_PREFIX}_vendored_review.ko.html"
+        fi
+    fi
 elif [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ]; then
     er_record vendored skipped no_input "no source tree at $VENDORED_SRC"
 elif [ "$SOURCE_SCAN" = "true" ]; then

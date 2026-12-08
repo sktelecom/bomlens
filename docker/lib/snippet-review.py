@@ -8,6 +8,8 @@ Usage:
   snippet-review.py page  <scan-raw.json> [--lang en|ko] [--root <source dir>] [--origin <release sources dir>] [--decisions file.json] > review.html
   snippet-review.py queue <scan-raw.json> [--decisions file.json]
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
+  snippet-review.py stamp <scan-raw.json> --root <source dir>
+  snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> > reviewed-bom.json
 
 <scan-raw.json> is the raw result of a match scan: an object keyed by file path whose values are lists of
 matches ({"id": "file" | "snippet" | "none", "matched": "87%", "lines": "10-52", "oss_lines": "100-142",
@@ -44,6 +46,7 @@ import os
 import re
 import sys
 import tarfile
+import urllib.parse
 
 MIN_LINES = 11       # a partial copy shorter than this is shown for information only
 MIN_PERCENT = 40.0   # ... unless it covers this share of the file
@@ -235,6 +238,8 @@ def groups_of(raw, root=None, origin=None, budget=None):
                  "origin_tree": "", "name_key": nk, "licenses": lic, "class": license_class(lic),
                  "purl": (m.get("purl") or [""])[0]}
             f["file_hash"], f["rkey"] = local_keys(root, f)
+            if not root and isinstance(m.get("bomlens_file_hash"), str) and isinstance(m.get("bomlens_region_key"), str):
+                f["file_hash"], f["rkey"] = m["bomlens_file_hash"], m["bomlens_region_key"]   # kept by `stamp`
             # The scan's own hash of the user's file (source_hash, an MD5) plus the lines: a second key that
             # needs no --root, so a decision made on a page built with --root still matches an apply without it.
             f["akey"] = f"{f['source_hash']}:{f['lines']}" if f["source_hash"] else ""
@@ -416,8 +421,20 @@ def covers(d, item):
     return all(alts) and sorted(alts) == sorted(str(p.get("alt", "")) for p in entries)
 
 
+def malformed(d):
+    """A field of the wrong type: the file was not written by the review page."""
+    if not isinstance(d, dict):
+        return True
+    if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as")):
+        return True
+    for k in ("files", "others"):
+        if k in d and not (isinstance(d[k], list) and all(isinstance(x, dict) and all(isinstance(v, str) for v in x.values()) for x in d[k])):
+            return True
+    return False
+
+
 def valid(d):
-    if not isinstance(d, dict) or d.get("decision") not in DECISIONS:
+    if malformed(d) or d.get("decision") not in DECISIONS:
         return False
     if d["decision"] == "origin":
         return bool(d.get("contest")) and bool(str(d.get("choice", "")).strip()) and bool(str(d.get("reason", "")).strip())
@@ -460,8 +477,8 @@ PAGE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
-:root { --bg:#fff; --panel:#f6f7f9; --line:#d9dce1; --text:#1d2127; --muted:#5a6270; --accent:#ea002c; --ok:#0b6b3a; --warn:#8a5300; --focus:#1a5fd0; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#14171c; --panel:#1c2027; --line:#2e343d; --text:#e8eaee; --muted:#9aa3b0; --accent:#ff5a72; --ok:#5fd394; --warn:#f0b35a; --focus:#7aa7ff; } }
+:root { --bg:#fff; --panel:#f6f7f9; --line:#d9dce1; --text:#1d2127; --muted:#5a6270; --accent:#1d4ed8; --ok:#0b6b3a; --warn:#8a5300; --focus:#1a5fd0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#14171c; --panel:#1c2027; --line:#2e343d; --text:#e8eaee; --muted:#9aa3b0; --accent:#3b6fe0; --ok:#5fd394; --warn:#f0b35a; --focus:#7aa7ff; } }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif; }
 header { padding:20px 24px 12px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
@@ -499,7 +516,7 @@ pre { background:var(--panel); border-radius:8px; padding:10px 12px; overflow:au
 .actions button.primary kbd { background:transparent; color:#fff; border-color:#ffffff88; }
 .form { margin:12px 0; padding:14px; border:1px solid var(--line); border-radius:12px; } .form label { display:block; margin:8px 0 3px; color:var(--muted); font-size:13px; }
 .form input, .form textarea { width:100%; font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
-.form .err { color:var(--accent); min-height:1.3em; font-size:13px; } .keys { color:var(--muted); font-size:13px; margin-top:24px; }
+.form .err { color:#c62828; min-height:1.3em; font-size:13px; } .keys { color:var(--muted); font-size:13px; margin-top:24px; }
 footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); border-top:1px solid var(--line); display:flex; gap:16px; align-items:center; }
 #left { color:var(--muted); font-size:13px; } details.fold summary { cursor:pointer; padding:6px 10px; color:var(--muted); }
 @media (max-width:760px) { main { grid-template-columns:1fr; } nav { border-right:0; border-bottom:1px solid var(--line); max-height:40vh; } }
@@ -516,7 +533,9 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
   var decisions = {}, history = [], cur = 0, form = null;
   try { decisions = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { decisions = {}; }
   items.forEach(function (i, n) { if (!decisions[n] && D.preset && D.preset[n]) decisions[n] = D.preset[n]; });
-  function save() { try { localStorage.setItem(key, JSON.stringify(decisions)); } catch (e) {} }
+  var kept = true, unsaved = false;   // a page opened without storage warns before it loses decisions
+  function save() { unsaved = true; try { localStorage.setItem(key, JSON.stringify(decisions)); } catch (e) { kept = false; } }
+  window.addEventListener('beforeunload', function (e) { if (!kept && unsaved) { e.preventDefault(); e.returnValue = ''; } });
   function el(tag, attrs, kids) { var n = document.createElement(tag); for (var k in (attrs || {})) { if (k === 'text') n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]); } (kids || []).forEach(function (c) { n.appendChild(c); }); return n; }
   function fmt(s, o) { return s.replace(/\{(\w+)\}/g, function (_, k) { return o[k]; }); }
   function need(i) { return i.tier === 'decide'; }
@@ -731,7 +750,7 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
   function exportFile() {
     var out = Object.keys(decisions).map(function (n) { return decisions[n]; });
     var blob = new Blob([JSON.stringify(out, null, 2) + '\n'], { type: 'application/json' });
-    var a = el('a', { href: URL.createObjectURL(blob), download: 'snippet-decisions.json' }); document.body.appendChild(a); a.click(); a.remove();
+    var a = el('a', { href: URL.createObjectURL(blob), download: 'snippet-decisions.json' }); document.body.appendChild(a); a.click(); a.remove(); unsaved = false;
   }
   document.getElementById('export').textContent = T.export; document.getElementById('export').addEventListener('click', exportFile);
   document.addEventListener('keydown', function (e) {
@@ -773,9 +792,9 @@ def cmd_page(args):
     items = groups_of(raw, args.root, args.origin, Budget(MAX_PAGE_TEXT))
     done = load_decisions(args.decisions)
     t = STRINGS[args.lang]
-    # '</' is escaped so the data can never close the script element it sits in.
+    # Every '<' is escaped: neither '</script' nor '<!--' in quoted source can change how the script element ends.
     ident = hashlib.sha256("|".join(sorted(i["key"] + ":" + ",".join(sorted(f["rkey"] for f in i["files"])) for i in items)).encode()).hexdigest()[:16]
-    data = json.dumps({"t": t, "id": ident, "items": items, "preset": [verdict_of(i, done) for i in items]}, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"t": t, "id": ident, "items": items, "preset": [verdict_of(i, done) for i in items]}, ensure_ascii=False).replace("<", "\\u003c")
     sys.stdout.write(PAGE.replace("__LANG__", args.lang).replace("__TITLE__", t["title"]).replace("__DATA__", data))
     print(f"[snippet-review] {len(items)} group(s), {sum(1 for i in items if i['tier'] == 'decide')} to decide.", file=sys.stderr)
     return 0
@@ -809,6 +828,125 @@ def component_of(item, review):
     return {k: v for k, v in c.items() if v not in (None, "", [])}
 
 
+def cmd_stamp(args):
+    """Write the content keys into the raw result while the sources are at hand, so that decisions made on
+    a page built with --root still match when they are applied after the sources are gone."""
+    raw = read_raw(args.raw)
+    if raw is None:
+        return 1
+    for path, matches in raw.items():
+        for m in matches if isinstance(matches, list) else []:
+            if isinstance(m, dict) and m.get("id") in ("file", "snippet"):
+                f = {"path": path, "lines": m.get("lines") or "all", "source_hash": m.get("source_hash") or "", "hash": m.get("file_hash") or ""}
+                m["bomlens_file_hash"], m["bomlens_region_key"] = local_keys(args.root, f)
+    with open(args.raw, "w") as fh:
+        json.dump(raw, fh)
+    return 0
+
+
+def refs_of(comps):
+    out = set()
+    for c in comps:
+        if isinstance(c, dict):
+            if c.get("bom-ref"):
+                out.add(c["bom-ref"])
+            out |= refs_of(c.get("components") or [])
+    return out
+
+
+def drop_refs(bom, gone):
+    """Take the references to removed components out of every part of the SBOM that names them."""
+    def keep(refs):
+        return [r for r in refs if r not in gone]
+    if "dependencies" in bom:
+        bom["dependencies"] = [d for d in bom["dependencies"] or [] if d.get("ref") not in gone]
+        for d in bom["dependencies"]:
+            for k in ("dependsOn", "provides"):
+                if d.get(k):
+                    d[k] = keep(d[k])
+    for comp in bom.get("compositions") or []:
+        for k in ("assemblies", "dependencies", "vulnerabilities"):
+            if comp.get(k):
+                comp[k] = keep(comp[k])
+    for a in bom.get("annotations") or []:
+        if a.get("subjects"):
+            a["subjects"] = keep(a["subjects"])
+    if "vulnerabilities" in bom:
+        left = []
+        for v in bom["vulnerabilities"] or []:
+            if v.get("affects"):
+                v["affects"] = [x for x in v["affects"] if x.get("ref") not in gone]
+                if not v["affects"]:
+                    continue
+            left.append(v)
+        bom["vulnerabilities"] = left
+
+
+def cmd_apply_bom(args):
+    """A copy of a finished SBOM with the decisions applied to the components the match scan added.
+    Prints the SBOM to stdout and one JSON summary line to stderr; 2 means no usable decision."""
+    try:
+        with open(args.bom) as fh:
+            bom = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print(f"[snippet-review] cannot read {args.bom}: {exc}", file=sys.stderr)
+        return 1
+    raw = read_raw(args.raw)
+    if raw is None or not isinstance(bom, dict):
+        return 1
+    try:
+        with open(args.decisions) as fh:
+            listed = json.load(fh)
+        if not isinstance(listed, list) or any(malformed(d) for d in listed):
+            return 3
+    except (OSError, ValueError, RecursionError):
+        return 3
+    done = load_decisions(args.decisions)
+    items = groups_of(raw)
+    matched = sum(1 for i in items if verdict_of(i, done))
+    if not matched:
+        print(json.dumps({"decisions": len(done), "matched": 0}), file=sys.stderr)
+        return 2
+
+    def from_match(c):
+        return any(p.get("name") == "bomlens:identifiedBy" and p.get("value") == "scanoss" for p in c.get("properties") or [])
+
+    comps = [c for c in bom.get("components") or [] if isinstance(c, dict)]
+    others = [c for c in comps if not from_match(c)]
+    declared = {str(c.get("name", "")).lower() for c in others}
+    reviewed, dropped, pending = review_components([c for c in comps if from_match(c)], items, done)
+    added = []
+    for c in reviewed:
+        if str(c.get("name", "")).lower() in declared:
+            continue        # the package manager already lists it
+        c.setdefault("bom-ref", c.get("purl") or f"vendored:{c.get('name')}")
+        added.append(c)
+    gone = refs_of(comps) - refs_of(others + added)
+    bom["components"] = others + added
+    drop_refs(bom, gone)
+    if isinstance(bom.get("version"), int):
+        bom["version"] += 1
+    print(json.dumps(bom, ensure_ascii=False, indent=2))
+    print(json.dumps({"decisions": len(done), "matched": matched, "leftOut": dropped, "pending": pending,
+                      "components": len(bom["components"])}), file=sys.stderr)
+    return 0
+
+
+def set_version(comp, version):
+    """Correct the version everywhere a vulnerability match reads it: the field, the CPE and the purl."""
+    comp["version"] = version
+    cpe = str(comp.get("cpe") or "")
+    parts = re.split(r"(?<!\\):", cpe)
+    if len(parts) > 5 and parts[:2] == ["cpe", "2.3"]:
+        parts[5] = re.sub(r"([^A-Za-z0-9._-])", r"\\\1", version)
+        comp["cpe"] = ":".join(parts)
+    purl = str(comp.get("purl") or "")
+    m = re.match(r"^([^?#]*)@[^@/?#]*([?#].*)?$", purl)
+    if m:
+        comp["purl"] = f"{m[1]}@{urllib.parse.quote(version, safe='.-_+~')}{m[2] or ''}"
+    comp["properties"] = [p for p in comp.get("properties") or [] if p.get("name") != "bomlens:versionCandidates"]
+
+
 def cmd_apply(args):
     try:
         comps = json.load(open(args.components))
@@ -816,9 +954,15 @@ def cmd_apply(args):
         print(f"[snippet-review] cannot read {args.components}: {exc}", file=sys.stderr)
         return 1
     raw = read_raw(args.raw) or {}
-    items = groups_of(raw, args.root)
+    kept, dropped, pending = review_components(comps, groups_of(raw, args.root), load_decisions(args.decisions))
+    print(json.dumps(kept, ensure_ascii=False))
+    print(f"[snippet-review] {len(kept)} component(s) kept, {dropped} left out by review, {pending} waiting for a decision.", file=sys.stderr)
+    return 0
+
+
+def review_components(comps, items, done):
+    """(components after the decisions, number left out, number still waiting)."""
     groups = {i["name_key"]: i for i in items if i["kind"] == "group"}
-    done = load_decisions(args.decisions)
     chosen_names, rejected, support, also, pending_contest = set(), set(), collections.Counter(), collections.defaultdict(list), set()
     for c in (i for i in items if i["kind"] == "contest"):
         v = verdict_of(c, done)
@@ -862,7 +1006,7 @@ def cmd_apply(args):
         comp["properties"] = list(comp.get("properties") or [])
         if d:
             if d["decision"] == "version":
-                comp["version"] = str(d["version"]).strip()
+                set_version(comp, d["version"].strip())
                 comp["properties"].append({"name": "bomlens:versionBasis", "value": "review"})
             comp["properties"].append({"name": "bomlens:review", "value": f"{d['decision']}: {d.get('reason', '')}".strip()})
         elif g and g["tier"] == "decide":
@@ -888,9 +1032,7 @@ def cmd_apply(args):
         comp = component_of(item, "origin: chosen in review")
         comp["properties"].extend({"name": "bomlens:alsoMatched", "value": a} for a in also.get(nk, []))
         kept.append(comp)
-    print(json.dumps(kept, ensure_ascii=False))
-    print(f"[snippet-review] {len(kept)} component(s) kept, {dropped} left out by review, {pending} waiting for a decision.", file=sys.stderr)
-    return 0
+    return kept, dropped, pending
 
 
 def main(argv=None):
@@ -900,6 +1042,8 @@ def main(argv=None):
     p.add_argument("--root"); p.add_argument("--origin"); p.add_argument("--decisions"); p.set_defaults(fn=cmd_page)
     q = sub.add_parser("queue"); q.add_argument("raw"); q.add_argument("--decisions"); q.set_defaults(fn=cmd_queue)
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
+    s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
+    b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.set_defaults(fn=cmd_apply_bom)
     args = ap.parse_args(argv)
     return args.fn(args)
 

@@ -1551,11 +1551,18 @@ if [ "$UI_MODE" = "true" ]; then
     # starts see the same file through --volumes-from.
     UI_CA_FLAGS=()
     [ -z "$EXTRA_CA_HOST" ] || UI_CA_FLAGS=(--mount "$(extra_ca_mount_arg)" -e "BOMLENS_EXTRA_CA_CERTS=$EXTRA_CA_TARGET")
+    # SCANOSS_VERSION_INDEX: the line index partial matches are looked up in.
+    UI_INDEX_FLAGS=()
+    if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
+        [ -f "$SCANOSS_VERSION_INDEX" ] || { log_error "SCANOSS_VERSION_INDEX: file not found: $SCANOSS_VERSION_INDEX"; exit 1; }
+        _idx="$(cd "$(dirname "$SCANOSS_VERSION_INDEX")" && pwd)/$(basename "$SCANOSS_VERSION_INDEX")"
+        UI_INDEX_FLAGS=(-v "$(hostpath "$_idx"):/vendored-in/versions.sqlite3:ro" -e SCANOSS_VERSION_INDEX=/vendored-in/versions.sqlite3)
+    fi
     ensure_image_fresh "$POSTPROCESS_IMAGE"
     exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
         -v "$(hostpath "$UI_BASE")":/src -v "$(hostpath "$UI_OUT")":/host-output \
         "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
-        "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" \
+        "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" "${UI_INDEX_FLAGS[@]}" \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -e MODE=UI -e UI_PORT=8080 -e BOMLENS_HOST_UI_PORT="$UI_PORT" -e SBOM_UI_HOST_DIR="$(hostpath "$UI_BASE")" -e SBOM_UI_OUTPUT_HOST_DIR="$(hostpath "$UI_OUT")" \
         -e SBOM_UI_SCAN_ROOTS="$SCAN_ROOTS" -e EXTERNAL_LOOKUP="$EXTERNAL_LOOKUP" \

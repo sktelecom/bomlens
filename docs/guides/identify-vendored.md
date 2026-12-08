@@ -81,7 +81,7 @@ Results are a best-effort estimate that benefits from human review. See the OSSK
 
 ## Reviewing the matches
 
-The `SCANOSS_` settings below work with `scan-sbom.sh --identify-vendored` and when `identify-vendored.sh` is run directly. The web UI does not pass them. They have not been tested on Windows. With partial matching on, line fingerprints are sent to the endpoint in addition to file hashes; the source text is not.
+The `SCANOSS_` settings below work with `scan-sbom.sh --identify-vendored` and when `identify-vendored.sh` is run directly. They have not been tested on Windows. The web UI has its own option, described below. With partial matching on, line fingerprints are sent to the endpoint in addition to file hashes; the source text is not.
 
 `docker/lib/snippet-review.py` turns the raw match result into a review queue. Set `SCANOSS_RAW_OUT=<file>` to keep the raw result of a scan, then:
 
@@ -119,3 +119,11 @@ When more than one release fits, a component accepted from review has no version
 ### What a real scan returns
 
 A scan against the public service names one best match per file, so a contest appears only when the scan returns several matches for the same lines. The best match is not always where the code was taken from. In a test with public zlib sources, the service named a downstream project, whose license text carries a GPL clause, for zlib's own `adler32.c` and `crc32.c`, and a fork for a file that joined zlib's two files. A whole-file match whose license carries a copyleft obligation is therefore never confirmed on its own: the page asks you to check that the source is where the code was taken from. The scan reports the hash of your file as `source_hash` and the hash of the matched file in the knowledge base as `file_hash`; the page keys decisions on your own file. Give `apply` the same source tree (`--root`) that built the page, or none at all; a decision also records the scan's own hash of your file, so both ways match.
+
+## Reviewing in the web UI
+
+On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". The result overview offers the review page when the scan matched anything. Decide there, download the decisions file, and apply it on the overview. This writes `{Project}_{Version}_bom.reviewed.json`; the scan's SBOM and reports are not rebuilt, and the copy is not signed.
+
+The review page quotes your source files. It is not part of the download bundle, and it cannot keep your progress after it is closed, so download the decisions file first.
+
+To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat` and the desktop app do not pass it.
