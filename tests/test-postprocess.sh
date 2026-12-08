@@ -5499,6 +5499,85 @@ grep -q "The OS packages were not checked" "$OSU/none_security.md" \
     || fail "the empty report does not say the OS packages were not checked"
 
 # shard: same unit as the section above
+echo "== sec-dup-purls: Trivy gets one entry per package and no unused graph, the report keeps every entry =="
+# A received SBOM can repeat a package once per binary it was found in; Trivy
+# keeps every entry and can run out of memory. Its input copy keeps one entry
+# per purl (and per aquasecurity:trivy:* property set), with the dependency
+# links of a dropped entry moved to the one kept.
+DUP="$WORK/duppurls"; mkdir -p "$DUP"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""; in=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) in="$1" ;; esac
+    shift
+done
+cp "$in" "$DUP_SEEN"
+echo '{"SchemaVersion":2,"Results":[{"Target":"","Class":"lang-pkgs","Vulnerabilities":[{"VulnerabilityID":"CVE-2022-41723","PkgName":"golang.org/x/net","InstalledVersion":"v0.0.1","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:golang/golang.org/x/net@v0.0.1","BOMRef":"g1"}}]}]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+cat > "$DUP/bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"application","name":"app","bom-ref":"root"}},
+ "components":[
+ {"type":"library","name":"golang.org/x/net","version":"v0.0.1","purl":"pkg:golang/golang.org/x/net@v0.0.1","bom-ref":"g1"},
+ {"type":"library","name":"tokio","version":"1.0.0","purl":"pkg:cargo/tokio@1.0.0","bom-ref":"t1"},
+ {"type":"library","name":"golang.org/x/net","version":"v0.0.1","purl":"pkg:golang/golang.org/x/net@v0.0.1","bom-ref":"g2","properties":[{"name":"syft:location:0:path","value":"/bin/b"}]},
+ {"type":"library","name":"tokio","version":"1.0.0","purl":"pkg:cargo/tokio@1.0.0","bom-ref":"t2"},
+ {"type":"library","name":"golang.org/x/net","version":"v0.0.1","purl":"pkg:golang/golang.org/x/net@v0.0.1","bom-ref":"g3","properties":[{"name":"aquasecurity:trivy:FilePath","value":"bin/c"}]},
+ {"type":"library","name":"noversion","bom-ref":"n1"}],
+ "dependencies":[{"ref":"root","dependsOn":["g1","t1"]},{"ref":"t2","dependsOn":["g2"]},{"ref":"g3","dependsOn":["t2"]}]}
+JSON
+cp "$DUP/bom.json" "$DUP/bom.orig.json"
+DUP_SEEN="$DUP/seen.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$DUP/bom.json" "$DUP/out" proj > "$DUP/log" 2>&1 \
+    || fail "scan-security.sh failed on an SBOM with repeated purls"
+[ "$(jq -c '[.components[]["bom-ref"]]' "$DUP/seen.json")" = '["g1","t1","g3","n1"]' ] \
+    && pass "Trivy gets the first entry of each package, and a different Trivy file path stays apart" \
+    || fail "Trivy's input entries: $(jq -c '[.components[]["bom-ref"]]' "$DUP/seen.json")"
+[ "$(jq -c '.dependencies | map({(.ref): .dependsOn}) | add' "$DUP/seen.json")" = '{"g3":["t1"],"root":["g1","t1"],"t1":["g1"]}' ] \
+    && pass "the dependency links of a dropped entry move to the entry kept" \
+    || fail "Trivy's input links: $(jq -c '.dependencies' "$DUP/seen.json")"
+cmp -s "$DUP/bom.json" "$DUP/bom.orig.json" \
+    && pass "the delivered SBOM is unchanged" || fail "the delivered SBOM was changed"
+grep -q "merged to 4 by purl" "$DUP/log" \
+    && pass "the log says the entries were merged for Trivy" || fail "no merge line in the log"
+[ "$(jq '[.Results[].Vulnerabilities[]?] | length' "$DUP/out_security.json")" = "1" ] \
+    && pass "the finding is reported once, as Trivy reports it" || fail "finding count changed"
+[ "$(jq -r '.UncheckedComponents.Components[0].Name // ""' "$DUP/out_security.json")" = "noversion" ] \
+    && pass "the unchecked components still come from the full SBOM" \
+    || fail "UncheckedComponents: $(jq -c '.UncheckedComponents' "$DUP/out_security.json")"
+# With no aquasecurity:trivy:* property Trivy does not use the dependency
+# graph, so its copy has none; the delivered SBOM keeps it.
+jq '.components = [.components[] | select(.["bom-ref"] | IN("g1","t1","n1","g2","t2"))]' \
+    "$DUP/bom.orig.json" > "$DUP/noprops.json"
+cp "$DUP/noprops.json" "$DUP/noprops.orig.json"
+DUP_SEEN="$DUP/seen-noprops.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$DUP/noprops.json" "$DUP/noprops" proj > "$DUP/log-noprops" 2>&1 \
+    || fail "scan-security.sh failed on an SBOM with no Trivy properties"
+jq -e 'has("dependencies") | not' "$DUP/seen-noprops.json" >/dev/null 2>&1 \
+    && pass "with no Trivy property, Trivy gets no dependency graph" \
+    || fail "Trivy still got the dependency graph: $(jq -c '.dependencies' "$DUP/seen-noprops.json")"
+[ "$(jq -c '[.components[]["bom-ref"]]' "$DUP/seen-noprops.json")" = '["g1","t1","n1"]' ] \
+    && pass "and one entry per package" || fail "Trivy's input entries: $(jq -c '[.components[]["bom-ref"]]' "$DUP/seen-noprops.json")"
+cmp -s "$DUP/noprops.json" "$DUP/noprops.orig.json" \
+    && pass "the delivered SBOM keeps its dependency graph" || fail "the delivered SBOM was changed"
+[ "$(jq '[.Results[].Vulnerabilities[]?] | length' "$DUP/noprops_security.json")" = "1" ] \
+    && [ "$(jq -r '.IntroducedBy.State // ""' "$DUP/noprops_security.json")" = "ok" ] \
+    && pass "introduced-by still reads the graph of the delivered SBOM" \
+    || fail "introduced-by lost the graph: $(jq -c '.IntroducedBy' "$DUP/noprops_security.json")"
+# An SBOM with no repeated purl and no dependency graph is handed to Trivy as it is.
+jq '.components = [.components[] | select(.["bom-ref"] | IN("g1","t1","n1"))] | del(.dependencies)' \
+    "$DUP/bom.orig.json" > "$DUP/single.json"
+DUP_SEEN="$DUP/seen-single.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$DUP/single.json" "$DUP/single" proj > "$DUP/log-single" 2>&1 \
+    || fail "scan-security.sh failed on an SBOM with no repeated purl"
+cmp -s "$DUP/seen-single.json" "$DUP/single.json" \
+    && pass "an SBOM with nothing to merge or drop reaches Trivy unchanged" \
+    || fail "an SBOM with nothing to merge or drop was rewritten for Trivy"
+
+# shard: same unit as the section above
 echo "== sec-os-names: Trivy gets the Red Hat and SUSE names it reads, the SBOM keeps syft's =="
 # Syft names the Red Hat OS `rhel` and SLES packages `pkg:rpm/sles/...`; Trivy reads
 # neither and reported no OS vulnerability for such images. Trivy's input copy says

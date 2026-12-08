@@ -57,7 +57,8 @@ TRIVY_ERR=$(mktemp)
 # purls in Trivy's result are written back below so that they match the SBOM.
 SBOM_TRIVY="$SBOM"
 purls_renamed='[]'
-trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"' EXIT
+TRIVY_VIEW_DIR=""
+trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"; [ -z "$TRIVY_VIEW_DIR" ] || rmdir "$TRIVY_VIEW_DIR" 2>/dev/null; true' EXIT
 OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 if command -v jq >/dev/null 2>&1 \
@@ -83,6 +84,77 @@ if command -v jq >/dev/null 2>&1 \
         echo "[security] gave Trivy the distribution names it reads for the OS packages (delivered SBOM unchanged)."
     else
         rm -f "$trivy_view"
+    fi
+fi
+
+# Trivy's input copy is also made lighter, in two ways that leave the finding
+# rows as they are. The delivered SBOM, and the steps below that read it
+# (introduced-by, unchecked components), keep every entry and every link.
+#
+# A received SBOM can list the same package many times (one entry per binary or
+# path it was found in). Trivy reports a package's findings once per package
+# however many entries carry it, but it reads and keeps every entry. Entries are
+# merged when the purl, the type and the aquasecurity:trivy:* properties (which
+# decide the target a finding is reported under) are the same, and the
+# dependency links of a dropped entry move to the one kept.
+#
+# Trivy reads the dependency graph only to group packages under the application
+# components of an SBOM Trivy wrote itself, which carry aquasecurity:trivy:*
+# properties; on a large graph with cycles and many parents it can run out of
+# memory doing so. Nothing here reads a relationship or a path from Trivy's
+# result, so when no component carries such a property the copy has no
+# dependencies. When one does, the graph is kept, since the grouping decides
+# which findings Trivy reports.
+#
+# The copy keeps the SBOM's file name, which Trivy writes into the target of
+# OS package findings.
+if command -v jq >/dev/null 2>&1; then
+    _tv_merge=false; _tv_nodeps=false
+    jq -e '[.components[]? | .purl // empty | select(. != "")] | length != (unique | length)' "$SBOM_TRIVY" >/dev/null 2>&1 \
+        && _tv_merge=true
+    jq -e '((.dependencies // []) | length) > 0
+           and ([ .components[]? | recurse(.components[]?) | (.properties // [])[]?
+                  | select((.name // "") | tostring | startswith("aquasecurity:trivy:")) ] | length) == 0' \
+        "$SBOM_TRIVY" >/dev/null 2>&1 && _tv_nodeps=true
+    if [ "$_tv_merge" = true ] || [ "$_tv_nodeps" = true ]; then
+        TRIVY_VIEW_DIR="$(mktemp -d)"
+        trivy_light="$TRIVY_VIEW_DIR/$(basename "$SBOM")"
+        if jq --argjson merge "$_tv_merge" --argjson nodeps "$_tv_nodeps" '
+            def mkey: [(.purl // ""), (.type // ""),
+                       ([(.properties // [])[]? | select((.name // "") | tostring | startswith("aquasecurity:trivy:"))]
+                        | sort_by(.name, .value))] | tojson;
+            def mergeable: (.purl // "") != "" and (((.components // []) | length) == 0);
+            (if $merge then
+                .components as $cs
+                | ([ $cs | to_entries[] | select(.value | mergeable) | {i: .key, k: (.value | mkey)} ]
+                   | group_by(.k) | map(select(length > 1))) as $groups
+                | ([ $groups[] | .[1:][] | {key: (.i | tostring), value: true} ] | from_entries) as $drop
+                | ([ $groups[] | ($cs[.[0].i]["bom-ref"]) as $keep | .[1:][]
+                     | $cs[.i]["bom-ref"] | select(type == "string") | {key: ., value: $keep} ] | from_entries) as $to
+                | def remap: . as $x | if ($x | type) == "string" and ($to | has($x)) then $to[$x] else $x end;
+                  .components = [ $cs | to_entries[] | select($drop[.key | tostring] | not) | .value ]
+                | if (.dependencies | type) == "array" and ($nodeps | not) then
+                      .dependencies = ([ .dependencies[]
+                          | .ref |= remap
+                          | .dependsOn = [ (.dependsOn // [])[] | remap ] ]
+                        | map(select(.ref != null))
+                        | group_by(.ref)
+                        | map(.[0].ref as $r
+                              | {ref: $r, dependsOn: ([ .[].dependsOn[] | select(. != null and . != $r) ] | unique)}))
+                  else . end
+             else . end)
+            | if $nodeps then del(.dependencies) else . end
+            ' "$SBOM_TRIVY" > "$trivy_light" 2>/dev/null; then
+            if [ "$_tv_merge" = true ]; then
+                echo "[security] gave Trivy one entry per package: $(jq '[.components[]?] | length' "$SBOM_TRIVY" 2>/dev/null || echo "?") components merged to $(jq '[.components[]?] | length' "$trivy_light" 2>/dev/null || echo "?") by purl (delivered SBOM unchanged)."
+            fi
+            [ "$_tv_nodeps" = false ] || echo "[security] gave Trivy the components without the dependency graph, which it does not use for this SBOM (delivered SBOM unchanged)."
+            [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"
+            SBOM_TRIVY="$trivy_light"
+        else
+            rm -f "$trivy_light"; rmdir "$TRIVY_VIEW_DIR" 2>/dev/null || true; TRIVY_VIEW_DIR=""
+            echo "[security] WARN: could not prepare a lighter copy of the SBOM for Trivy; scanning it as it is." >&2
+        fi
     fi
 fi
 # --exit-code 0: report-only (never fail the scan pipeline on findings).
@@ -197,7 +269,7 @@ if [ -z "$trivy_ok" ] && command -v jq >/dev/null 2>&1 \
         def strip: if (.components | type) == "array"
                    then .components = [ .components[] | select(ospkg | not) | strip ] else . end;
         strip' "$trivy_in" > "$no_os_in" 2>/dev/null; then
-        OS_SKIPPED_N=$(jq '[ .components[]? | recurse(.components[]?) | select((.purl // "") | test("^pkg:(rpm|deb|apk)/")) ] | length' "$trivy_in" 2>/dev/null || echo 0)
+        OS_SKIPPED_N=$(jq '[ .components[]? | recurse(.components[]?) | select((.purl // "") | test("^pkg:(rpm|deb|apk)/")) ] | length' "$SBOM" 2>/dev/null || echo 0)
         if trivy sbom --quiet --format json --output "$JSON" --exit-code 0 "$no_os_in" 2>>"$TRIVY_ERR"; then
             tmp_os="$(mktemp)"
             if jq --arg msg "$os_err" --argjson n "${OS_SKIPPED_N:-0}" '
