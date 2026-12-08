@@ -3838,7 +3838,9 @@ for (const d of bom.dependencies) for (const r of d.dependsOn || []) linked.add(
 const rel = f => { const p = path.isAbsolute(f) ? path.relative(src, f) : path.normalize(f); return p.replace(/^\.\//, ''); };
 const fromRootPom = c => {
   const files = (c.properties || []).filter(p => p.name === 'internal:SrcFile' || p.name === 'SrcFile').map(p => String(p.value));
-  for (const i of ((c.evidence || {}).identity || [])) if (i && i.field === 'purl' && i.concludedValue) files.push(String(i.concludedValue));
+  for (const i of [].concat((c.evidence || {}).identity || [])) {
+    for (const m of [].concat((i && i.methods) || [])) if (m && m.technique === 'manifest-analysis' && m.value) files.push(String(m.value));
+  }
   return files.some(f => rel(f) === 'pom.xml');
 };
 const add = bom.components
@@ -3853,7 +3855,7 @@ process.stdout.write(String(root.dependsOn.length));
 MAVEN_DECLARED_JS
 ) || _mdl_n=""
     rm -f "$OUT.maven-declared.tmp"
-    [ -z "$_mdl_n" ] || log "maven: linked the $_mdl_n dependencies written in pom.xml to the project root (Maven could not build the dependency tree)"
+    [ -z "$_mdl_n" ] || log "maven: linked the $_mdl_n dependencies written in pom.xml to the project root, which had none"
 fi
 # --- end maven declared links ---
 # The node registry probe found the registry down and cdxgen's install ran

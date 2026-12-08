@@ -4890,7 +4890,7 @@ cat > "$MDL/bom.json" <<'MDLEOF'
 {"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:maven/com.example/svc@1.0.0?type=jar"}},
  "components":[
   {"bom-ref":"pkg:maven/org.example/a@1.0?type=jar","purl":"pkg:maven/org.example/a@1.0?type=jar","properties":[{"name":"internal:SrcFile","value":"/app/pom.xml"}]},
-  {"bom-ref":"pkg:maven/org.example/b@2.0?type=jar","purl":"pkg:maven/org.example/b@2.0?type=jar","evidence":{"identity":[{"field":"purl","concludedValue":"pom.xml"}]}},
+  {"bom-ref":"pkg:maven/org.example/b@2.0?type=jar","purl":"pkg:maven/org.example/b@2.0?type=jar","evidence":{"identity":[{"field":"purl","methods":[{"technique":"manifest-analysis","value":"pom.xml"}]}]}},
   {"bom-ref":"pkg:maven/org.example/m@3.0?type=jar","purl":"pkg:maven/org.example/m@3.0?type=jar","properties":[{"name":"internal:SrcFile","value":"/app/module/pom.xml"}]}],
  "dependencies":[{"ref":"pkg:maven/com.example/svc@1.0.0?type=jar","dependsOn":[]}]}
 MDLEOF
