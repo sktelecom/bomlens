@@ -36,7 +36,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 | `failed` | the run exited with a non-zero code (`reason` is `exit_code`) |
 | `cancelled` | the run was stopped by a signal (exit code 130 or 143) |
 
-A failed vulnerability scan never yields `succeeded`. Trivy writes an empty result with a `ScanError` when its database cannot be read; the manifest reports that as `scan-security` `failed`, with Trivy's message in `detail`, so "no vulnerabilities" and "the scan did not run" stay apart.
+A failed vulnerability scan never yields `succeeded`. Trivy writes an empty result with a `ScanError` when its database cannot be read; the manifest reports that as `scan-security` `failed`, with Trivy's message in `detail`, so "no vulnerabilities" and "the scan did not run" stay apart. When Trivy cannot match only the operating-system packages (for a Red Hat release its database has no CPE entry for), the other components are scanned without them: `Results` holds their findings and `ScanError` has `Scope: "os-packages"` and the number of OS packages not checked. The step is still `failed`, because the OS packages were not checked.
 
 ## Steps
 

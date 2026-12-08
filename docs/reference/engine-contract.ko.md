@@ -36,7 +36,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `failed` | 0이 아닌 종료 코드로 끝남(`reason`은 `exit_code`) |
 | `cancelled` | 시그널로 중단됨(종료 코드 130 또는 143) |
 
-취약점 스캔이 실패하면 `succeeded`가 되지 않습니다. Trivy는 데이터베이스를 읽지 못하면 빈 결과에 `ScanError`를 붙여 씁니다. 매니페스트는 이를 `scan-security`의 `failed`로 적고 Trivy의 메시지를 `detail`에 남기므로, "취약점 0건"과 "스캔이 돌지 않음"이 구분됩니다.
+취약점 스캔이 실패하면 `succeeded`가 되지 않습니다. Trivy는 데이터베이스를 읽지 못하면 빈 결과에 `ScanError`를 붙여 씁니다. 매니페스트는 이를 `scan-security`의 `failed`로 적고 Trivy의 메시지를 `detail`에 남기므로, "취약점 0건"과 "스캔이 돌지 않음"이 구분됩니다. Trivy가 운영체제 패키지만 대조하지 못하면(데이터베이스에 CPE 항목이 없는 Red Hat 릴리스 등) 그 패키지를 빼고 나머지 구성요소를 검사합니다. 이때 `Results`에는 나머지 구성요소의 결과가 들어가고, `ScanError`에는 `Scope: "os-packages"`와 검사하지 않은 운영체제 패키지 수가 기록됩니다. 운영체제 패키지를 검사하지 않았으므로 단계는 그대로 `failed`입니다.
 
 ## 단계
 

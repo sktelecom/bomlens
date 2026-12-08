@@ -2179,6 +2179,10 @@ def security_summary(run_id):
     err = data.get("ScanError")
     if isinstance(err, dict) and err.get("Message"):
         sev["scanError"] = str(err["Message"])[:400]
+        # Only the OS packages went unchecked (Trivy could not match them);
+        # the findings cover the other components.
+        if err.get("Scope") == "os-packages":
+            sev["scanErrorScope"] = "os-packages"
     # How many judgements are on file for this scan, whether or not their CVE
     # is still among the findings (the sidecar outlives a re-scan): the UI
     # offers the VEX export on this count, not on the rows in view.

@@ -5418,6 +5418,87 @@ PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false \
     && pass "findings intact on a successful run" || fail "findings lost on a successful run"
 
 # shard: same unit as the section above
+echo "== sec-os-unchecked: Trivy cannot match the OS packages, the rest still gets a result =="
+# Trivy fails the whole scan when it has no Red Hat CPE entry for the release or
+# content set ("unable to find CPE indices"). The stub reproduces Trivy's error
+# for any input with an rpm purl and reports one npm finding otherwise.
+OSU="$WORK/osunchecked"; mkdir -p "$OSU"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""; in=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) in="$1" ;; esac
+    shift
+done
+cp "$in" "$OSU_SEEN"
+if grep -q 'pkg:rpm/' "$in"; then
+    echo "2026-12-08T00:00:00Z	FATAL	Fatal error	run error: sbom scan error: scan error: scan failed: scan failed: failed to detect vulnerabilities: unable to scan OS packages: failed vulnerability detection of OS packages: failed detection: redhat vulnerability detection error: failed to get Red Hat advisories: unable to find CPE indices. See https://github.com/aquasecurity/trivy-db/issues/435 for details" >&2
+    exit 1
+fi
+echo '{"SchemaVersion":2,"Results":[{"Target":"Node.js","Class":"lang-pkgs","Vulnerabilities":[{"VulnerabilityID":"CVE-2020-8203","PkgName":"lodash","InstalledVersion":"4.17.15","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:npm/lodash@4.17.15"}}]}]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+cat > "$OSU/bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
+ {"type":"operating-system","name":"redhat","version":"10.0","bom-ref":"os"},
+ {"type":"library","name":"openssl-libs","version":"3.2.2","purl":"pkg:rpm/redhat/openssl-libs@3.2.2?arch=x86_64&distro=redhat-10.0","bom-ref":"r1"},
+ {"type":"library","name":"bash","version":"5.2","purl":"pkg:rpm/redhat/bash@5.2?arch=x86_64&distro=redhat-10.0","bom-ref":"r2"},
+ {"type":"library","name":"lodash","version":"4.17.15","purl":"pkg:npm/lodash@4.17.15","bom-ref":"n1"}]}
+JSON
+OSU_SEEN="$OSU/seen.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$OSU/bom.json" "$OSU/out" proj >/dev/null 2>&1 \
+    || fail "scan-security.sh exited non-zero when the OS packages could not be matched"
+[ "$(jq -r '.ScanError.Scope // "ABSENT"' "$OSU/out_security.json")" = "os-packages" ] \
+    && pass "ScanError says only the OS packages went unchecked" \
+    || fail "ScanError.Scope is not os-packages: $(jq -c '.ScanError' "$OSU/out_security.json")"
+[ "$(jq -r '.ScanError.NotChecked // 0' "$OSU/out_security.json")" = "2" ] \
+    && pass "ScanError counts the OS packages not checked" || fail "ScanError.NotChecked is not 2"
+case "$(jq -r '.ScanError.Message // ""' "$OSU/out_security.json")" in
+    *"not checked"*"unable to find CPE indices"*) pass "ScanError.Message says what was not checked and why" ;;
+    *) fail "ScanError.Message does not name the unchecked OS packages and Trivy's reason" ;;
+esac
+[ "$(jq -r '[.Results[].Vulnerabilities[]?.VulnerabilityID] | join(" ")' "$OSU/out_security.json")" = "CVE-2020-8203" ] \
+    && pass "the other components' findings are kept" || fail "the npm finding is missing"
+jq -e '[.components[] | select(.type == "operating-system" or ((.purl // "") | startswith("pkg:rpm/")))] | length == 0' "$OSU/seen.json" >/dev/null 2>&1 \
+    && pass "the retry gives Trivy no OS packages and no OS component" \
+    || fail "the retry still handed Trivy OS packages"
+grep -q "Operating-system packages were not checked" "$OSU/out_security.md" \
+    && pass "markdown report says the OS packages were not checked" \
+    || fail "markdown report does not say the OS packages were not checked"
+grep -q "Operating-system packages were not checked" "$OSU/out_security.html" \
+    && pass "html report says the OS packages were not checked" \
+    || fail "html report does not say the OS packages were not checked"
+grep -q "Partial" "$OSU/out_security.md" \
+    && pass "the completeness verdict is partial" || fail "the completeness verdict is not partial"
+# With no other finding, the report must still not read as clean.
+sed -i.bak 's#pkg:npm/lodash@4.17.15#pkg:npm/lodash@4.17.21#' "$OSU/bom.json"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""; in=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) in="$1" ;; esac
+    shift
+done
+if grep -q 'pkg:rpm/' "$in"; then
+    echo "2026-12-08T00:00:00Z	FATAL	Fatal error	run error: failed detection: redhat vulnerability detection error: failed to get Red Hat advisories: unable to find CPE indices" >&2
+    exit 1
+fi
+echo '{"SchemaVersion":2,"Results":[]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$OSU/bom.json" "$OSU/none" proj >/dev/null 2>&1 \
+    || fail "scan-security.sh exited non-zero when the OS packages could not be matched (no findings)"
+grep -q "No known vulnerabilities found" "$OSU/none_security.md" \
+    && fail "a report that left the OS packages unchecked claims a clean result" \
+    || pass "no finding with the OS packages unchecked is not called clean"
+grep -q "The OS packages were not checked" "$OSU/none_security.md" \
+    && pass "the empty report says the OS packages were not checked" \
+    || fail "the empty report does not say the OS packages were not checked"
+
+# shard: same unit as the section above
 echo "== sec-os-names: Trivy gets the Red Hat and SUSE names it reads, the SBOM keeps syft's =="
 # Syft names the Red Hat OS `rhel` and SLES packages `pkg:rpm/sles/...`; Trivy reads
 # neither and reported no OS vulnerability for such images. Trivy's input copy says

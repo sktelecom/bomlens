@@ -426,6 +426,9 @@ export type SecuritySummary = Record<Severity, number> & {
   /** Engine failure message when the scan did not complete (scan-security.sh
    *  ScanError). Present => the counts above understate the real exposure. */
   scanError?: string;
+  /** "os-packages" when only the operating-system packages went unchecked
+   *  (Trivy could not match them): the findings cover the other components. */
+  scanErrorScope?: "os-packages";
   /** Why no finding names the direct dependency behind it: "no-graph" (the SBOM
    *  has no dependency edges) or "too-large" (the trace was skipped); "ok" and
    *  "error" are also possible. Absent when the report predates the trace. */

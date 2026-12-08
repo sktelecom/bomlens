@@ -33,6 +33,16 @@ test.describe("empty and error states", () => {
     await expect(box).toContainText("trivy: DB download failed");
   });
 
+  test("OS packages left unchecked with nothing else found is not a clean result", async ({ page }) => {
+    await openVulns(page, "", {
+      security: empty({ scanError: "Operating-system packages (3) were not checked", scanErrorScope: "os-packages" }),
+    });
+    const box = page.getByTestId("engine-failed");
+    await expect(box).toContainText("Operating-system packages were not checked for vulnerabilities.");
+    await expect(box).toContainText("Operating-system packages (3) were not checked");
+    await expect(page.getByTestId("no-vulnerabilities")).toHaveCount(0);
+  });
+
   test("nothing found is a clean result, with the way to the checked components", async ({ page }) => {
     await openVulns(page, "", { security: empty() });
     await expect(page.getByTestId("no-vulnerabilities")).toContainText("No vulnerabilities found");
@@ -133,6 +143,13 @@ test.describe("empty and error states", () => {
     await openVulns(page, "", { security: security(VULNS, { scanError: "trivy exited 2" }) });
     await expect(page.getByText("The security scanner reported an error; these results may be incomplete.")).toBeVisible();
     await expect(page.getByText("trivy exited 2")).toBeVisible();
+    await expect(openerOf(page, "CVE-2024-4001")).toBeVisible();
+  });
+
+  test("OS packages left unchecked: the list is there, with a banner saying so", async ({ page }) => {
+    await openVulns(page, "", { security: security(VULNS, { scanError: "os skipped", scanErrorScope: "os-packages" }) });
+    await expect(page.getByText("Operating-system packages were not checked for vulnerabilities.")).toBeVisible();
+    await expect(page.getByText("os skipped")).toBeVisible();
     await expect(openerOf(page, "CVE-2024-4001")).toBeVisible();
   });
 

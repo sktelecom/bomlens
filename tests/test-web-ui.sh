@@ -2494,6 +2494,9 @@ JSON
 cat > "$OUT/sok_1.0_security.json" <<'JSON'
 {"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}]}]}
 JSON
+cat > "$OUT/sos_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}]}],"ScanError":{"Engine":"Trivy","Scope":"os-packages","NotChecked":3,"Message":"Operating-system packages (3) were not checked for vulnerabilities"}}
+JSON
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
@@ -2503,13 +2506,17 @@ assert s["TOTAL"] == 0, s
 assert "invalid specification version" in s["scanError"], s
 ok = server.security_summary("sok_1.0")
 assert "scanError" not in ok, ok
+assert "scanErrorScope" not in s and "scanErrorScope" not in ok, (s, ok)
+part = server.security_summary("sos_1.0")
+assert part["TOTAL"] == 1 and "not checked" in part["scanError"], part
+assert part["scanErrorScope"] == "os-packages", part
 PY
 then
-    pass "scanError surfaced on failure, absent on a clean report"
+    pass "scanError surfaced on failure, absent on a clean report, scoped when only OS packages went unchecked"
 else
     fail "scanError exposure is wrong"
 fi
-rm -f "$OUT"/serr_1.0_* "$OUT"/sok_1.0_*
+rm -f "$OUT"/serr_1.0_* "$OUT"/sok_1.0_* "$OUT"/sos_1.0_*
 
 echo "== uncheckedComponents exposure (security_summary) =="
 # scan-security.sh records components no vulnerability check could reach as
