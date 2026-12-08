@@ -113,11 +113,21 @@ SNIPPET_ARG="--skip-snippets"
 SENT="file hashes"
 [ -n "$SNIPPET_ARG" ] || SENT="file hashes and line fingerprints"
 echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..."
+# scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
+printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
+SCAN_OK=true
 # shellcheck disable=SC2086
-if ! scanoss-py scan "$SRC" --all-hidden ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+scanoss-py scan "$SRC" --all-hidden ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
-        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >/dev/null 2>&1; then
+        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
+for f in bad_request-*.txt; do
+    if [ -f "$f" ] && ! grep -qxF -- "$f" "$WORK/dumps-before"; then rm -f -- "$f"; fi
+done
+if [ "$SCAN_OK" = "false" ]; then
     echo "[vendored] WARN: SCANOSS scan failed (no network / rate limit / bad endpoint); no vendored components." >&2
+    REASON="$(grep -iE 'error|warning|http|capacity|limit|denied|timed? ?out' "$WORK/scanoss.log" | tail -n 1 || true)"
+    [ -n "${SCANOSS_API_KEY:-}" ] && REASON="${REASON//"$SCANOSS_API_KEY"/***}"
+    [ -z "$REASON" ] || echo "[vendored] WARN: scanoss-py said: ${REASON:0:300}" >&2
     write_empty "unavailable"
     exit 0
 fi

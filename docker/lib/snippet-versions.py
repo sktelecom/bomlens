@@ -49,7 +49,7 @@ def build(args):
                       'CREATE TABLE variant(component TEXT, path TEXT, digest BLOB, lines BLOB, releases TEXT,'
                       ' PRIMARY KEY(component, path, digest));')
     count = collections.Counter()
-    with open(args.kb) as fh:
+    with open(args.kb, encoding='utf-8-sig') as fh:
         for row in fh:
             if not row.strip() or row.startswith('#'):
                 continue
@@ -122,7 +122,7 @@ class Index:
 def annotate(index_path, raw_path, root):
     """Add version_candidates to the partial matches the index can tell about; returns how many."""
     index = Index(index_path)
-    with open(raw_path) as fh:
+    with open(raw_path, encoding='utf-8-sig') as fh:
         raw = json.load(fh)
     base = os.path.realpath(root)
     done = 0
@@ -138,12 +138,14 @@ def annotate(index_path, raw_path, root):
             got = index.resolve(data, str(m.get('component') or ''), str(m.get('file') or ''), m.get('lines') or '')
             if got:
                 m['version_candidates'] = got['versions']; done += 1
-    with open(raw_path, 'w') as fh:
+    with open(raw_path, 'w', encoding='utf-8') as fh:
         json.dump(raw, fh)
     return done
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):   # the page declares utf-8 whatever the console's code page is
+        stream.reconfigure(encoding='utf-8', errors='replace')
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
     b = sub.add_parser('build'); b.add_argument('--kb', required=True); b.add_argument('--out', required=True)

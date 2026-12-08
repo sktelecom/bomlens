@@ -91,6 +91,16 @@ grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq '."middle.c"[0] | has("versi
 scan SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX="$IDX"
 ! grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq -c '."middle.c"[0].version_candidates' "$TMP/kept.json")" = '["1.0","2.0"]' ] \
     && pass "with partial matching the kept result carries the candidates" || fail "snippet scan" "$(cat "$TMP/kept.json" 2>/dev/null)"
+cat > "$TMP/bin/scanoss-py" <<'MOCK'
+#!/bin/bash
+echo fingerprints > bad_request-1.txt
+echo "ERROR: HTTP 504 OSSKB is at capacity, key $SCANOSS_API_KEY"
+exit 1
+MOCK
+mkdir -p "$TMP/cwd"; echo old > "$TMP/cwd/bad_request-old.txt"; touch -t 200001010000 "$TMP/cwd/bad_request-old.txt"
+log="$(cd "$TMP/cwd" && env PATH="$TMP/bin:$PATH" SCANOSS_API_KEY=sekret bash "$LIB/identify-vendored.sh" "$TMP/tree" "$TMP/vend.json" 1.0 2>&1)"
+grep -q 'HTTP 504' <<<"$log" && ! grep -q sekret <<<"$log" && [ "$(ls "$TMP/cwd")" = "bad_request-old.txt" ] \
+    && pass "a failed scan names the cause without the key and leaves no request dump" || fail "failed scan" "$log"
 
 echo
 echo "snippet versions: $PASS passed, $FAIL failed"
