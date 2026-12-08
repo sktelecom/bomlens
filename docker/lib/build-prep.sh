@@ -3814,6 +3814,48 @@ if grep -q 'jvm\.maven\.manifest-fallback' "${CDXGEN_INTROSPECT_LEDGER:-/dev/nul
     mark_prep_failed maven-dependency-tree
 fi
 # --- end maven manifest fallback ---
+# --- maven declared links ---
+# When Maven could not read the project (a parent POM it cannot find, for
+# one), cdxgen lists the dependencies written in the root pom.xml with no link
+# from the project root. Those components are linked from the root here, so
+# they read as direct dependencies. Only when the root is a Maven component
+# that depends on nothing, and only components read from the root pom.xml that
+# nothing else links to. Their own dependencies stay unknown (no entry added).
+if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && [ -f pom.xml ] && command -v node >/dev/null 2>&1; then
+    _mdl_n=$(node - "$OUT" "$SRC" <<'MAVEN_DECLARED_JS'
+const fs = require('fs');
+const path = require('path');
+const [outPath, src] = process.argv.slice(2);
+let bom;
+try { bom = JSON.parse(fs.readFileSync(outPath, 'utf8')); } catch (e) { process.exit(0); }
+const rootRef = bom.metadata && bom.metadata.component && bom.metadata.component['bom-ref'];
+if (!rootRef || !/^pkg:maven\//.test(rootRef) || !Array.isArray(bom.components)) process.exit(0);
+bom.dependencies = Array.isArray(bom.dependencies) ? bom.dependencies : [];
+let root = bom.dependencies.find(d => d.ref === rootRef);
+if (root && Array.isArray(root.dependsOn) && root.dependsOn.length > 0) process.exit(0);
+const linked = new Set();
+for (const d of bom.dependencies) for (const r of d.dependsOn || []) linked.add(r);
+const rel = f => { const p = path.isAbsolute(f) ? path.relative(src, f) : path.normalize(f); return p.replace(/^\.\//, ''); };
+const fromRootPom = c => {
+  const files = (c.properties || []).filter(p => p.name === 'internal:SrcFile' || p.name === 'SrcFile').map(p => String(p.value));
+  for (const i of ((c.evidence || {}).identity || [])) if (i && i.field === 'purl' && i.concludedValue) files.push(String(i.concludedValue));
+  return files.some(f => rel(f) === 'pom.xml');
+};
+const add = bom.components
+  .filter(c => /^pkg:maven\//.test(c.purl || '') && c['bom-ref'] && c['bom-ref'] !== rootRef && !linked.has(c['bom-ref']) && fromRootPom(c))
+  .map(c => c['bom-ref']);
+if (!add.length) process.exit(0);
+if (!root) { root = { ref: rootRef, dependsOn: [] }; bom.dependencies.push(root); }
+root.dependsOn = [...new Set(add)].sort();
+fs.writeFileSync(outPath + '.maven-declared.tmp', JSON.stringify(bom, null, 2));
+fs.renameSync(outPath + '.maven-declared.tmp', outPath);
+process.stdout.write(String(root.dependsOn.length));
+MAVEN_DECLARED_JS
+) || _mdl_n=""
+    rm -f "$OUT.maven-declared.tmp"
+    [ -z "$_mdl_n" ] || log "maven: linked the $_mdl_n dependencies written in pom.xml to the project root (Maven could not build the dependency tree)"
+fi
+# --- end maven declared links ---
 # The node registry probe found the registry down and cdxgen's install ran
 # offline. A lock file at the root now (there was none) means that install
 # resolved every dependency from the cache, so the registry was not needed.
