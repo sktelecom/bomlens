@@ -325,6 +325,38 @@ for engine in cvebintool grype yocto govulndb; do
     fi
 done
 
+# --- Advisories for another language's implementation ---------------------------
+#
+# NVD files some libraries under one product for all their language
+# implementations (apache:thrift for every Thrift binding), so a CPE match on the
+# Java library also returns CVEs that the GitHub Advisory Database places in the
+# Go, npm, PyPI or Rust package only. other-language-cves.json lists those, by
+# package purl and CVE, with the advisory and its ecosystems. Each finding it
+# names carries "bomlens:otherLanguage" in _security.json and a mark in the
+# reports. Nothing is removed, and severities and counts stay as they are.
+OTHER_LANG_MAP="$SCRIPT_DIR/other-language-cves.json"
+if [ -f "$OTHER_LANG_MAP" ] && jq -e '.Results' "$JSON" >/dev/null 2>&1; then
+    tmp_ol="$(mktemp)"
+    if jq --slurpfile ol "$OTHER_LANG_MAP" '
+        ($ol[0].components // {}) as $map
+        | ($ol[0].checked // "") as $checked
+        | def base: (. // "") | tostring | sub("[?#].*$"; "") | sub("@[^@/]*$"; "");
+        .Results = [ (.Results // [])[]
+          | if (.Vulnerabilities | type) == "array" then
+              .Vulnerabilities = [ .Vulnerabilities[]
+                | ($map[((.PkgIdentifier // {}).PURL | base)] // {})[.VulnerabilityID // ""] as $e
+                | if $e then . + {"bomlens:otherLanguage": {advisory: $e.advisory, ecosystems: $e.ecosystems,
+                      source: "GitHub Advisory Database", checked: $checked}} else . end ]
+            else . end ]' "$JSON" > "$tmp_ol" 2>/dev/null; then
+        mv "$tmp_ol" "$JSON"
+        OL_N=$(jq '[.Results[]?.Vulnerabilities[]? | select(has("bomlens:otherLanguage"))] | length' "$JSON" 2>/dev/null || echo 0)
+        [ "${OL_N:-0}" -gt 0 ] && echo "[security] marked ${OL_N} finding(s) whose GitHub advisory names only another language's package (other-language-cves.json)."
+    else
+        rm -f "$tmp_ol"
+        echo "[security] WARN: could not read other-language-cves.json; no finding is marked." >&2
+    fi
+fi
+
 # --- Go reachability (--reachability) ------------------------------------------
 #
 # The step before this one (reachability.sh) wrote govulncheck's judgements as a
@@ -457,6 +489,9 @@ FINDINGS=$(jq -r '
       # (SECURITY_NVD_VERIFY off / NVD unreachable). Surfaced so the reader sees
       # which findings may be loose-version false positives.
       unverified: (.["bomlens:cpeVersionUnverified"] // false),
+      # other-language-cves.json: the GitHub advisory names only a package of
+      # another language ({advisory, ecosystems}, null when not listed).
+      other_lang: (.["bomlens:otherLanguage"] // null),
       # --reachability: govulncheck judgement (null when there is none).
       reach: ((.["bomlens:reachability"] // {}).state // null),
       reach_detail: ((.["bomlens:reachability"] // {}).detail // ""),
@@ -728,7 +763,7 @@ fi
             " | \(if .kev then "⚠️ KEV" else "" end)" +
             " | \(.cvss // "")" +
             " | \(if .epss then ((.epss*1000|floor)/1000|tostring) else "" end)" +
-            " | \(.id)\(if .unverified then " †" else "" end)\(if .reach == "exploitable" then " ‡" else "" end) | \(.pkg)\(if .buildTool then " (build tool)" else "" end) | \(.version) | \(.fixed) |" +
+            " | \(.id)\(if .unverified then " †" else "" end)\(if .reach == "exploitable" then " ‡" else "" end)\(if .other_lang then " §" else "" end) | \(.pkg)\(if .buildTool then " (build tool)" else "" end) | \(.version) | \(.fixed) |" +
             (if $intro then " \(.introducedBy | map((.name + (if .version != "" then " " + .version else "" end) + (if .direct then " (direct)" else "" end)) | cell) | join(", ")) |" else "" end)'
         # Footnote only when at least one finding is version-unverified.
         if echo "$FINDINGS" | jq -e 'any(.[]; .unverified)' >/dev/null 2>&1; then
@@ -738,6 +773,10 @@ fi
         if [ "${REACHED_N:-0}" -gt 0 ]; then
             echo ""
             echo "‡ Reached: govulncheck found a call path to the affected Go code (source) or the affected symbol in the executable (binary)."
+        fi
+        if echo "$FINDINGS" | jq -e 'any(.[]; .other_lang)' >/dev/null 2>&1; then
+            echo ""
+            echo "§ Another language's implementation: NVD files this CVE under a product shared by all of the library's language implementations, and the GitHub advisory names only the package of another language. It is listed and counted as reported: $(echo "$FINDINGS" | jq -r '[ .[] | select(.other_lang) | "\(.id) (\(.other_lang.advisory), \(.other_lang.ecosystems | join(", ")))" ] | unique | join("; ")')."
         fi
     elif [ -n "$SCAN_ERR" ]; then
         echo "_Scan failed — no results were produced._"
@@ -930,12 +969,12 @@ HTMLHEAD
         # head instead of a line of abbreviations above the table.
         [ "$ENRICHED" = "true" ] && echo "<p class=\"legend\"><span><b>KEV</b> $(sec_s legend_kev 'CISA known-exploited')</span><span><b>EPSS</b> $(sec_s legend_epss 'exploit probability (FIRST.org)')</span><span><b>$(sec_s legend_order_h 'Order')</b> $(sec_s legend_order 'KEV first, then severity, then EPSS')</span></p>"
         echo "<div class=\"table-scroll\"><table aria-labelledby=\"${REPORT_BOX_ID}\"><thead><tr><th>${TH_SEV}</th><th>${TH_KEV}</th><th class=\"num\">${TH_CVSS}</th><th class=\"num\">${TH_EPSS}</th><th>${TH_CVE}</th><th>${TH_PKGI}</th><th>${TH_FIXED}</th>$([ "$INTRO_ANY" = "true" ] && printf '<th>%s</th>' "$TH_INTRO")<th>${TH_TITLE}</th></tr></thead><tbody>"
-        echo "$FINDINGS" | jq -r --argjson intro "$INTRO_ANY" --arg btlabel "$(sec_s build_tool_label 'build tool')" --arg dlabel "$(sec_s direct_label 'direct')" --arg nofix "$NO_FIX" --arg cpeu "$(sec_s cpe_unverified_title 'CPE-matched; NVD version range not verified')" "$(report_jq_defs)"'.[] |
+        echo "$FINDINGS" | jq -r --argjson intro "$INTRO_ANY" --arg btlabel "$(sec_s build_tool_label 'build tool')" --arg dlabel "$(sec_s direct_label 'direct')" --arg nofix "$NO_FIX" --arg cpeu "$(sec_s cpe_unverified_title 'CPE-matched; NVD version range not verified')" --arg olt "$(sec_s other_language_title 'Another language'"'"'s implementation, per GitHub advisory')" "$(report_jq_defs)"'.[] |
             "<tr><td class=\"sev\">" + (.severity|sevlbl) + "</td>" +
             "<td>" + (if .kev then "<span class=\"kevbadge\">KEV</span>" else "" end) + "</td>" +
             "<td class=\"num\">" + ((.cvss // "" )|tostring|@html) + "</td>" +
             "<td class=\"num\">" + (if .epss then ((.epss*1000|floor)/1000|tostring) else "" end) + "</td>" +
-            "<td class=\"id\">" + (.id|strv|@html) + (if .unverified then " <span title=\"" + ($cpeu|@html) + "\">&dagger;</span>" else "" end) + (if .reach == "exploitable" then " <span title=\"" + (.reach_detail|@html) + "\">&Dagger;</span>" else "" end) + "</td>" +
+            "<td class=\"id\">" + (.id|strv|@html) + (if .unverified then " <span title=\"" + ($cpeu|@html) + "\">&dagger;</span>" else "" end) + (if .reach == "exploitable" then " <span title=\"" + (.reach_detail|@html) + "\">&Dagger;</span>" else "" end) + (if .other_lang then " <span title=\"" + (($olt + " " + .other_lang.advisory + " (" + (.other_lang.ecosystems | join(", ")) + ")")|@html) + "\">&sect;</span>" else "" end) + "</td>" +
             "<td class=\"pkgc\">" + (.version as $v | .purl as $u | .pkg | pkgcoordp($v; $u)) + (if .buildTool then " <span class=\"legend\">(" + ($btlabel | @html) + ")</span>" else "" end) + "</td>" +
             "<td class=\"fix\">" + (.fixed|fixlist($nofix)) + "</td>" +
             (if $intro then "<td class=\"grow\">" + (.introducedBy | map(((.name + (if .version != "" then " " + .version else "" end)) | strv | @html) + (if .direct then " <span class=\"legend\">(" + ($dlabel | @html) + ")</span>" else "" end)) | join(", ")) + "</td>" else "" end) +
@@ -947,6 +986,9 @@ HTMLHEAD
         fi
         if [ "${REACHED_N:-0}" -gt 0 ]; then
             FOOT="${FOOT}<span>&Dagger; $(sec_s foot_reached 'Reached: govulncheck found a call path to the affected Go code (source) or the affected symbol in the executable (binary).')</span>"
+        fi
+        if echo "$FINDINGS" | jq -e 'any(.[]; .other_lang)' >/dev/null 2>&1; then
+            FOOT="${FOOT}<span>&sect; $(sec_s foot_other_language 'Another language'"'"'s implementation: NVD files this CVE under a product shared by all of the library'"'"'s language implementations, and the GitHub advisory lists only the package of another language. It is listed and counted as reported.') $(echo "$FINDINGS" | jq -r '[ .[] | select(.other_lang) | "\(.id) (\(.other_lang.advisory), \(.other_lang.ecosystems | join(", ")))" ] | unique | join("; ") | @html')</span>"
         fi
         [ -n "$FOOT" ] && echo "<p class=\"legend\">${FOOT}</p>"
         echo "</div>"
