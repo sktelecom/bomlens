@@ -1342,6 +1342,45 @@ done
     || fail "nested verdicts: $(spdx_verdict '(MIT OR GPL-2.0-only) AND BSD-3-Clause') $(spdx_verdict 'GPL-3.0-only AND (MIT OR BSD-2-Clause)') $(spdx_verdict '(GPL-3.0-only AND MIT) OR Apache-2.0')"
 
 # shard: same unit as the section above
+echo "== SPDX expressions: many ANDed OR groups are evaluated without expanding them =="
+# 40 groups of "(X OR Y)" joined by AND expand to 2^40 alternatives. The class and
+# the conflict verdict must come from the expression tree instead, in about the
+# time a short expression takes, and must match what the full expansion would give.
+# shellcheck disable=SC2059 # the group pattern is the format on purpose
+big_groups() { local i out=""; for i in $(seq 0 $(($1 - 1))); do out="$out${out:+ AND }$(printf "$2" "$i" "$i")"; done; printf '%s' "$out"; }
+big_same="$(big_groups 40 '(MIT OR Apache-2.0)')"
+big_distinct="$(big_groups 40 '(LicenseRef-a%d OR LicenseRef-b%d)')"
+big_bsd="$(big_groups 40 '(BSD-3-Clause OR LicenseRef-c%d-%d)')"
+big_gpl="$big_bsd AND (GPL-2.0-only OR LGPL-2.1-only)"
+mkdir -p "$WORK/bigexpr"
+jq -n --arg s "$big_same" --arg d "$big_distinct" --arg b "$big_bsd" --arg g "$big_gpl" '
+  def c($n; $e): {type:"library", name:$n, version:"1.0.0", purl:("pkg:generic/" + $n + "@1.0.0"), licenses:[{expression:$e}]};
+  {bomFormat:"CycloneDX", specVersion:"1.6", version:1,
+   metadata:{component:{type:"application", name:"p", version:"1", licenses:[{license:{id:"Apache-2.0"}}]}},
+   components:[c("same"; $s), c("distinct"; $d), c("bsd"; $b), c("gpl"; $g)]}' > "$WORK/bigexpr/bom.json"
+bash "$LIB/normalize-sbom.sh" "$WORK/bigexpr/bom.json" >/dev/null 2>&1 &
+big_pid=$!
+big_n=0
+while kill -0 "$big_pid" 2>/dev/null && [ "$big_n" -lt 600 ]; do sleep 0.1; big_n=$((big_n + 1)); done
+if kill -0 "$big_pid" 2>/dev/null; then
+    kill -KILL "$big_pid" 2>/dev/null; wait "$big_pid" 2>/dev/null
+    fail "normalize-sbom.sh did not finish within 60s on 40 ANDed OR groups"
+else
+    wait "$big_pid" 2>/dev/null
+    big_prop() { jq -r --arg n "$1" --arg p "$2" '[.components[] | select(.name == $n) | .properties[]? | select(.name == $p) | .value] | first // "none"' "$WORK/bigexpr/bom.json"; }
+    big_got="$(for n in same distinct bsd gpl; do printf '%s:%s/%s ' "$n" "$(big_prop "$n" bomlens:licenseClass)" "$(big_prop "$n" bomlens:licenseConflict)"; done)"
+    # same: every alternative is permissive. distinct and bsd: LicenseRef terms are
+    # unknown, but bsd can pick BSD-3-Clause in every group. gpl: the last group
+    # forces a copyleft term, and the worst one sets the class.
+    [ "$big_got" = "same:permissive/compatible distinct:uncategorized/unknown bsd:uncategorized/compatible gpl:strong-copyleft/conditional " ] \
+        && pass "40 ANDed OR groups get the exact class and verdict in ${big_n}00 ms or less" \
+        || fail "40 ANDed OR groups: $big_got"
+fi
+[ "$(spdx_dnf_of "$big_distinct")" = '[]' ] && [ "$(spdx_dnf_of "$(big_groups 6 '(A%d OR B%d)')" | jq length)" = 64 ] \
+    && pass "the expansion stops above 64 alternatives and is unchanged up to that size" \
+    || fail "expansion cap: 40 groups $(spdx_dnf_of "$big_distinct" | head -c 80), 6 groups $(spdx_dnf_of "$(big_groups 6 '(A%d OR B%d)')" | jq length)"
+
+# shard: same unit as the section above
 echo "== license-conflict drift guard: the jq parser and licenses.ts share one grammar =="
 # Same contract as the license-class guard above: the SPDX operator patterns and
 # the exception test are hand-mirrored, so extract both sides and diff them.

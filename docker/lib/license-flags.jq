@@ -60,40 +60,73 @@ def class_rank: {"network-copyleft": 5, "strong-copyleft": 4, "weak-copyleft": 3
 # MIRROR of parseSpdxExpression in licenses.ts. A term is ONE token (an id,
 # optionally `<id> WITH <exception>`), so prose that merely contains the word "or"
 # ("GNU General Public License v2 or later") does not parse and the callers fall
-# back to what they did before. The result is disjunctive normal form, the same
-# shape parse_license_expr returns: a list of OR alternatives, each a list of AND
+# back to what they did before.
+#
+# spdx_tree parses into a tree: a term is a string, an operator is
+# {op: "and"|"or", a: [operand, ...]}. It is linear in the length of the
+# expression. A stray parenthesis or an operator in the wrong place gives null.
+#
+# spdx_dnf turns the tree into disjunctive normal form, the same shape
+# parse_license_expr returns: a list of OR alternatives, each a list of AND
 # terms. Distributing AND over OR is exact for the two combinators used on it
 # (best of the alternatives, worst of the terms), so nesting needs no new
-# evaluation rule. More than 64 alternatives, a stray parenthesis or an operator
-# in the wrong place gives [] ("could not be parsed").
+# evaluation rule. The expansion grows exponentially with the number of ANDed
+# OR groups, so it stops as soon as it would pass 64 alternatives and gives []
+# instead. Every step only grows the list, so stopping early gives the same
+# answer as expanding fully and checking at the end. Callers that need an
+# answer above that size read the tree directly (tree_leaves, tree_verdict).
 # ---------------------------------------------------------------------------
-def spdx_dnf_or($t; $start):
+def spdx_dnf_cap: 64;
+
+def spdx_tree_or($t; $start):
   def prim($i):
     ($t[$i] // "") as $x
     | if $x == "(" then
-        spdx_dnf_or($t; $i + 1) as $r
+        spdx_tree_or($t; $i + 1) as $r
         | if ($t[$r.i] // "") == ")" then {n: $r.n, i: ($r.i + 1)} else error("unbalanced") end
       elif $x == "" or ($x | test("^(and|or|\\))$"; "i")) then error("syntax")
       elif (($t[$i + 1] // "") | ascii_upcase) == "WITH" then
         (($t[$i + 2] // "") as $e
          | if $e == "" or ($e | test("^(and|or|[()])$"; "i")) then error("syntax")
-           else {n: [[($x + " WITH " + $e)]], i: ($i + 3)} end)
-      else {n: [[$x]], i: ($i + 1)} end;
+           else {n: ($x + " WITH " + $e), i: ($i + 3)} end)
+      else {n: $x, i: ($i + 1)} end;
   def andp($i):
-    prim($i)
+    prim($i) | {a: [.n], i}
     | until((($t[.i] // "") | ascii_upcase) != "AND";
-            prim(.i + 1) as $r | {n: [.n[] as $a | $r.n[] as $b | $a + $b], i: $r.i});
-  andp($start)
+            prim(.i + 1) as $r | {a: (.a + [$r.n]), i: $r.i})
+    | if (.a | length) == 1 then {n: .a[0], i} else {n: {op: "and", a}, i} end;
+  andp($start) | {a: [.n], i}
   | until((($t[.i] // "") | ascii_upcase) != "OR";
-          andp(.i + 1) as $r | {n: (.n + $r.n), i: $r.i});
+          andp(.i + 1) as $r | {a: (.a + [$r.n]), i: $r.i})
+  | if (.a | length) == 1 then {n: .a[0], i} else {n: {op: "or", a}, i} end;
+
+def spdx_tree($s):
+  ((($s // "") | gsub("\\("; " ( ") | gsub("\\)"; " ) ")) | [splits("\\s+")] | map(select(. != ""))) as $t
+  | if ($t | length) == 0 then null
+    else
+      (try spdx_tree_or($t; 0) catch null)
+      | if . == null or .i != ($t | length) then null else .n end
+    end;
+
+# Every term of a tree, in order (duplicates kept).
+def tree_leaves:
+  if type == "string" then . else .a[] | tree_leaves end;
+
+# DNF of a tree, or an error once it would pass spdx_dnf_cap alternatives.
+def tree_dnf:
+  if type == "string" then [[.]]
+  elif .op == "or" then
+    reduce (.a[] | tree_dnf) as $r ([];
+      if (length + ($r | length)) > spdx_dnf_cap then error("too-many") else . + $r end)
+  else
+    reduce (.a[] | tree_dnf) as $r ([[]];
+      if (length * ($r | length)) > spdx_dnf_cap then error("too-many")
+      else [.[] as $x | $r[] as $y | $x + $y] end)
+  end;
 
 def spdx_dnf($s):
-  ((($s // "") | gsub("\\("; " ( ") | gsub("\\)"; " ) ")) | [splits("\\s+")] | map(select(. != ""))) as $t
-  | if ($t | length) == 0 then []
-    else
-      (try spdx_dnf_or($t; 0) catch null)
-      | if . == null or .i != ($t | length) or (.n | length) > 64 then [] else .n end
-    end;
+  spdx_tree($s) as $tree
+  | if $tree == null then [] else (try ($tree | tree_dnf) catch []) end;
 
 # Classify ONE license id/name/expression. Order matters: AGPL and LGPL are
 # matched before the bare GPL test so they don't fall to strong-copyleft, and a
@@ -118,7 +151,7 @@ def spdx_dnf($s):
 def license_class($s):
   (($s // "") | sub("^\\s+"; "") | sub("\\s+$"; "")) as $id
   | (if (([$id | scan("/")] | length) == 1 and ($id | test("://") | not)) then ($id | sub("\\s*/\\s*"; " OR ")) else $id end) as $x
-  | (if ($x | test("\\s(and|or)\\s|[()]"; "i")) then spdx_dnf($x) | flatten | unique else [] end) as $terms
+  | (if ($x | test("\\s(and|or)\\s|[()]"; "i")) then spdx_tree($x) | [select(. != null) | tree_leaves] | unique else [] end) as $terms
   | if ($terms | length) > 1 or (($terms | length) == 1 and $terms[0] != $id) then
       # An SPDX expression: the strength of the worst term. The label is a warning, so
       # it never takes the most permissive branch of an OR (the verdict does that).
@@ -215,7 +248,9 @@ def component_license_class:
 # Scope: flat expressions are split on OR and then on AND (AND binds tighter, per
 # the SPDX spec). A parenthesised expression goes through spdx_dnf (above), which
 # parses the nesting strictly and returns the same shape; one it cannot parse
-# yields no terms and the caller records "unknown" rather than guessing.
+# yields no terms and the caller records "unknown" rather than guessing. One
+# that parses but has more than spdx_dnf_cap alternatives also yields no terms
+# here; expr_verdict then evaluates its tree instead.
 #
 # Shape: [[term, …], …] — a list of OR alternatives, each a list of AND terms.
 #   "MIT OR Apache-2.0"      -> [["MIT"], ["Apache-2.0"]]
@@ -292,9 +327,20 @@ def term_verdict($term; $outbound; $compat):
 # Verdict for one license string (which may be an SPDX expression) against the
 # outbound license. Returns null when the string yields no parseable terms, so
 # the caller can fall back to "unknown".
+#
+# An expression too large to expand (see spdx_dnf) is evaluated on its tree with
+# the same rules: AND takes the worst verdict of its operands, OR the best. On a
+# total order that gives the same verdict as the expanded form.
+def tree_verdict($outbound; $compat):
+  if type == "string" then term_verdict(.; $outbound; $compat)
+  elif .op == "and" then [.a[] | tree_verdict($outbound; $compat)] | max_by(verdict_rank[.verdict])
+  else [.a[] | tree_verdict($outbound; $compat)] | min_by(verdict_rank[.verdict]) end;
+
 def expr_verdict($s; $outbound; $compat):
   (parse_license_expr($s)) as $groups
-  | if ($groups | length) == 0 then null
+  | if ($groups | length) == 0 then
+      (if (($s // "") | test("[()]")) then spdx_tree($s) else null end) as $tree
+      | if $tree == null then null else $tree | tree_verdict($outbound; $compat) end
     else
       $groups
       | map( map(term_verdict(.; $outbound; $compat)) | max_by(verdict_rank[.verdict]) )
