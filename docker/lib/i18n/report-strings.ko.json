@@ -353,6 +353,8 @@
   "security.foot_unverified": "NVD와 CPE로 대조했지만 버전 범위는 확인하지 못했습니다(deep-cve). 느슨한 버전 대조로 생긴 오탐을 빼려면 네트워크와 <code>NVD_API_KEY</code>를 갖추고 <code>SECURITY_NVD_VERIFY=true</code>로 설정하세요.",
   "security.foot_reached": "도달함: govulncheck가 영향받는 Go 코드까지 이어지는 호출 경로(소스)나 실행 파일 안의 영향받는 심볼(바이너리)을 찾았습니다.",
   "security.none_failed": "스캔에 실패해 결과가 없습니다.",
+  "security.none_os_unchecked": "운영체제 패키지를 뺀 나머지 구성요소에서는 취약점이 발견되지 않았습니다. 운영체제 패키지는 검사하지 않았습니다.",
+  "security.os_unchecked": "<b>운영체제 패키지를 검사하지 않았습니다.</b> Trivy가 이 SBOM의 운영체제 패키지 %s개를 데이터베이스와 대조하지 못해, 이 패키지를 빼고 나머지 구성요소만 검사했습니다. 아래 결과에는 운영체제 패키지가 빠져 있으므로 이 보고서는 대상의 실제 노출 정도를 보여 주지 않습니다.",
   "security.none_unchecked": "확인한 컴포넌트에서는 취약점이 나오지 않았습니다. 컴포넌트 %s개는 확인하지 못했고, 목록은 아래에 있습니다.",
   "security.none_unreached": "도달하는 취약점은 없습니다. 도달하지 않는 발견 %s건은 아래에 있습니다.",
   "security.none": "알려진 취약점이 없습니다.",

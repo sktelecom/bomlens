@@ -124,7 +124,6 @@ for _attempt in 1 2; do
     trivy_in="$next"
     trivy_in_tmp="$next"
 done
-[ -n "$trivy_in_tmp" ] && rm -f "$trivy_in_tmp"
 
 if [ -z "$trivy_ok" ] && grep -qi "multiple types of OS packages" "$TRIVY_ERR" && command -v jq >/dev/null 2>&1; then
     # Trivy's SBOM decoder refuses a CycloneDX document whose OS packages span more
@@ -179,6 +178,43 @@ if [ -z "$trivy_ok" ] && grep -qi "multiple types of OS packages" "$TRIVY_ERR" &
         rm -f "${split_outs[@]}"
     fi
 fi
+
+# Trivy fails the whole scan, every purl type included, when it cannot match the
+# OS packages: for Red Hat, a release or content set its database has no CPE
+# entry for ("unable to find CPE indices", aquasecurity/trivy-db#435). Scan again
+# without the OS packages and the operating-system component, so the other
+# components still get a result, and record in ScanError (Scope "os-packages")
+# that the OS packages were not checked. A finding list from this pass is never
+# a clean result: every consumer of ScanError treats it as incomplete.
+OS_SKIPPED_N=0
+if [ -z "$trivy_ok" ] && command -v jq >/dev/null 2>&1 \
+   && grep -qi "unable to scan OS packages\|failed vulnerability detection of OS packages\|unable to find CPE indices" "$TRIVY_ERR"; then
+    os_err=$(tr -d '\000\r' < "$TRIVY_ERR" | grep -v '^[[:space:]]*$' | tail -n 1 \
+        | sed 's/^.*failed detection: //' | cut -c1-300)
+    no_os_in="$(mktemp)"
+    if jq '
+        def ospkg: ((.purl // "") | test("^pkg:(rpm|deb|apk)/")) or (.type == "operating-system");
+        def strip: if (.components | type) == "array"
+                   then .components = [ .components[] | select(ospkg | not) | strip ] else . end;
+        strip' "$trivy_in" > "$no_os_in" 2>/dev/null; then
+        OS_SKIPPED_N=$(jq '[ .components[]? | recurse(.components[]?) | select((.purl // "") | test("^pkg:(rpm|deb|apk)/")) ] | length' "$trivy_in" 2>/dev/null || echo 0)
+        if trivy sbom --quiet --format json --output "$JSON" --exit-code 0 "$no_os_in" 2>>"$TRIVY_ERR"; then
+            tmp_os="$(mktemp)"
+            if jq --arg msg "$os_err" --argjson n "${OS_SKIPPED_N:-0}" '
+                    . + {ScanError: {Engine: "Trivy", Scope: "os-packages", NotChecked: $n,
+                         Message: ("Operating-system packages (" + ($n | tostring) + ") were not checked for vulnerabilities; the other components were. Trivy: " + $msg)}}' \
+                    "$JSON" > "$tmp_os" 2>/dev/null; then
+                mv "$tmp_os" "$JSON"
+                trivy_ok=1
+                echo "[security] WARN: Trivy could not match the operating-system packages; re-ran without them. ${OS_SKIPPED_N} OS package(s) were NOT checked for vulnerabilities (delivered SBOM unchanged)." >&2
+            else
+                rm -f "$tmp_os"
+            fi
+        fi
+    fi
+    rm -f "$no_os_in"
+fi
+[ -n "$trivy_in_tmp" ] && rm -f "$trivy_in_tmp"
 if [ -z "$trivy_ok" ]; then
     echo "[security] WARN: Trivy scan failed:" >&2
     cat "$TRIVY_ERR" >&2
@@ -581,6 +617,9 @@ fi
 # Failure marker written above (survives the sidecar merge, which keeps every
 # non-Results key). Non-empty => the Trivy findings are missing, not zero.
 SCAN_ERR=$(jq -r '.ScanError.Message // empty' "$JSON" 2>/dev/null)
+# "os-packages": only the OS packages were left unchecked (see the fallback
+# above); the other components have a result.
+SCAN_SCOPE=$(jq -r '.ScanError.Scope // empty' "$JSON" 2>/dev/null)
 
 # --- Components no check could reach -------------------------------------------
 #
@@ -598,7 +637,7 @@ SCAN_ERR=$(jq -r '.ScanError.Message // empty' "$JSON" 2>/dev/null)
 # shared with match-cpe-index.sh. Not computed when the scan itself failed: the
 # failure note already says nothing was checked.
 UNCHECKED='[]'
-if [ -z "$SCAN_ERR" ] && [ -f "$SCRIPT_DIR/vuln-coverage.jq" ]; then
+if { [ -z "$SCAN_ERR" ] || [ "$SCAN_SCOPE" = "os-packages" ]; } && [ -f "$SCRIPT_DIR/vuln-coverage.jq" ]; then
     _cpe_matched=false
     if [ "${BOMLENS_CPE_INDEX_MATCHED:-false}" = "true" ]; then
         _cpe_matched=true
@@ -700,7 +739,12 @@ fi
     echo "|---:|---:|---:|---:|---:|---:|"
     echo "| ${C} | ${H} | ${M} | ${L} | ${U} | ${TOTAL} |"
     echo ""
-    if [ -n "$SCAN_ERR" ]; then
+    if [ "$SCAN_SCOPE" = "os-packages" ]; then
+        echo "> **Operating-system packages were not checked.** Trivy could not match the ${OS_SKIPPED_N} OS package(s) of this SBOM against its database, so they were left out and the other components were checked without them. The findings below do not cover the OS packages, so this report does not reflect the target's actual exposure."
+        echo ">"
+        echo "> Error: \`${SCAN_ERR}\`"
+        echo ""
+    elif [ -n "$SCAN_ERR" ]; then
         echo "> The vulnerability scan did not complete, so this report does not reflect the target's actual exposure."
         echo ">"
         echo "> Error: \`${SCAN_ERR}\`"
@@ -778,6 +822,8 @@ fi
             echo ""
             echo "§ Another language's implementation: NVD files this CVE under a product shared by all of the library's language implementations, and the GitHub advisory names only the package of another language. It is listed and counted as reported: $(echo "$FINDINGS" | jq -r '[ .[] | select(.other_lang) | "\(.id) (\(.other_lang.advisory), \(.other_lang.ecosystems | join(", ")))" ] | unique | join("; ")')."
         fi
+    elif [ "$SCAN_SCOPE" = "os-packages" ]; then
+        echo "_No vulnerability was found in the components other than the operating-system packages. The OS packages were not checked._"
     elif [ -n "$SCAN_ERR" ]; then
         echo "_Scan failed — no results were produced._"
     elif [ "${UNCHECKED_N:-0}" -gt 0 ]; then
@@ -933,7 +979,10 @@ HTMLHEAD
         "$(esc "$(report_type_label "${MODE:-}")")" "$(report_time_html "$GEN_AT")" "$SEC_COMP" "$ENGINE_HTML"
     # Everything the counts below leave out, in one notice above them.
     NOTES=""
-    if [ -n "$SCAN_ERR" ]; then
+    if [ "$SCAN_SCOPE" = "os-packages" ]; then
+        ERR_HTML=$(printf '%s' "$SCAN_ERR" | jq -Rr '@html')
+        NOTES="${NOTES}<p>$(sec_s os_unchecked '<b>Operating-system packages were not checked.</b> Trivy could not match the %s OS package(s) of this SBOM against its database, so they were left out and the other components were checked without them. The findings below do not cover the OS packages, so this report does not reflect the target'"'"'s actual exposure.' "$(report_num "$OS_SKIPPED_N")")<br><code>${ERR_HTML}</code></p>"
+    elif [ -n "$SCAN_ERR" ]; then
         ERR_HTML=$(printf '%s' "$SCAN_ERR" | jq -Rr '@html')
         NOTES="${NOTES}<p>$(sec_s scan_failed '<b>Scan failed.</b> The vulnerability scan did not complete, so this report does not reflect the target'"'"'s actual exposure.')<br><code>${ERR_HTML}</code></p>"
     fi
@@ -997,7 +1046,9 @@ HTMLHEAD
         report_sev_labels "$C" "$H" "$M" "$L" "$U"
         [ "$ENRICHED" = "true" ] && { report_lbl "lbl-danger" "$KEV_COUNT" "KEV"; echo; }
         echo "</div>"
-        if [ -n "$SCAN_ERR" ]; then
+        if [ "$SCAN_SCOPE" = "os-packages" ]; then
+            echo "<p>$(sec_s none_os_unchecked 'No vulnerability was found in the components other than the operating-system packages. The OS packages were not checked.')</p>"
+        elif [ -n "$SCAN_ERR" ]; then
             echo "<p>$(sec_s none_failed 'Scan failed &mdash; no results were produced.')</p>"
         elif [ "${UNCHECKED_N:-0}" -gt 0 ]; then
             echo "<p>$(sec_s none_unchecked 'No vulnerability was found in the components that were checked. %s component(s) could not be checked; they are listed below.' "$(report_num "$UNCHECKED_N")")</p>"
