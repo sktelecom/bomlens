@@ -336,7 +336,8 @@ export function OverviewNotices({ result }: { result: DoneEvent }) {
 
   if (result.scanoss?.status === "unavailable")
     notices.push({ id: "scanossUnavailable", variant: "warning", title: t("result.scanossUnavailableTitle"), testId: "scanoss-unavailable", body: t("result.scanossUnavailableBody") });
-  if (result.scanoss?.status === "no-match")
+  // Matches waiting on the review page are not "nothing found".
+  if (result.scanoss?.status === "no-match" && !result.scanoss.review)
     notices.push({ id: "scanossNoMatch", variant: "info", title: t("result.scanossNoMatchTitle"), testId: "scanoss-no-match", body: t("result.scanossNoMatchBody") });
 
   if (notices.length === 0) return null;

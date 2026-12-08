@@ -232,6 +232,17 @@ else fail "the original file, its tree or the region is missing"; fi
 python3 "$TOOL" page "$TMP/raw.json" > "$TMP/page-noorigin.html" 2>/dev/null
 grep -q 'orig 200' "$TMP/page-noorigin.html" && fail "original lines appeared without --origin" || pass "without --origin no original text is shown, only the address and line numbers"
 
+# ---- keys kept for an apply without the sources ---------------------------------------
+mkdir -p "$TMP/st"; seq 1 80 | sed 's/^/line of code /' > "$TMP/st/a.c"
+echo '{"a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"y","version":"1","purl":["pkg:x/y"],"licenses":[]},{"id":"snippet","matched":"80%","lines":"10-60","component":"z","version":"2","purl":["pkg:x/z"],"licenses":[]}]}' > "$TMP/st.json"
+cid() { python3 "$TOOL" queue "$1" 2>/dev/null | grep -o '^contest:[0-9a-f]*'; }
+before=$(cid "$TMP/st.json")
+python3 "$TOOL" stamp "$TMP/st.json" --root "$TMP/st"
+after=$(cid "$TMP/st.json")
+page=$(python3 "$TOOL" page "$TMP/st.json" --root "$TMP/st" 2>/dev/null | grep -o 'contest:[0-9a-f]*' | head -1)
+[ -n "$after" ] && [ "$after" = "$page" ] && [ "$before" != "$after" ] \
+    && pass "after stamp, an apply without the sources sees the same items as the page" || fail "stamped keys" "$before $after $page"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

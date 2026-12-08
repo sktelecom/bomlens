@@ -783,6 +783,8 @@ export interface ScanConfig {
   spdx?: boolean;
   deepLicense: boolean;
   identifyVendored: boolean;
+  /** Also ask for partial matches (line fingerprints are sent). */
+  matchPartial?: boolean;
   /** Look up the Hugging Face models the code references (--resolve-models).
    *  Absent on scans that did not record it. */
   resolveModels?: boolean;
@@ -876,7 +878,12 @@ export interface DoneEvent {
   spdx3?: Spdx3Summary | null;
   /** SCANOSS vendored-ID outcome, present only when vendored ID ran.
    *  status: "unavailable" (search blocked) | "no-match" | "matched". */
-  scanoss?: { status: string | null; count: number } | null;
+  scanoss?: {
+    status: string | null;
+    count: number;
+    /** Review page file names, when the scan kept its partial match result. */
+    review?: { en?: string; ko?: string };
+  } | null;
   /** The settings this scan ran with, for the "Re-scan" action. Absent on
    *  older payloads / history that predate the field. */
   scanConfig?: ScanConfig;
@@ -1007,6 +1014,8 @@ export interface ScanParams {
   security: boolean;
   deepLicense: boolean;
   identifyVendored: boolean;
+  /** Also ask for partial matches (line fingerprints are sent). */
+  matchPartial?: boolean;
   /** Look up the Hugging Face models the code references (--resolve-models).
    *  Absent on scans that did not record it. */
   resolveModels?: boolean;
@@ -1871,6 +1880,28 @@ export async function importVex(scanId: string, text: string): Promise<VexImport
   }
 }
 
+export type MatchDecisionsOutcome =
+  | { ok: true; file: string; matched: number; leftOut: number; pending: number }
+  | { ok: false; status: number };
+
+/** Apply a source match decisions file (its text) to a finished scan: the server
+ *  writes a reviewed copy of the SBOM. Resolves to the outcome, never throws. */
+export async function applyMatchDecisions(scanId: string, text: string): Promise<MatchDecisionsOutcome> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  try {
+    const res = await fetch(`/match-decisions?id=${encodeURIComponent(scanId)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: text,
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    const j = await res.json();
+    return { ok: true, file: String(j.file), matched: Number(j.matched), leftOut: Number(j.leftOut), pending: Number(j.pending) };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
 /**
  * Export the judgements recorded for a scan as a CycloneDX VEX document, built
  * on the server from the saved judgements and rebuilt on every call (they keep
@@ -2188,6 +2219,7 @@ export function startScan(params: ScanParams, handlers: ScanHandlers): EventSour
     security: String(params.security),
     deep_license: String(params.deepLicense),
     identify_vendored: String(params.identifyVendored),
+    match_partial: String(params.matchPartial ?? false),
     resolve_models: String(params.resolveModels ?? false),
     byte_stable: String(params.byteStable),
     analyze_cpe_index: String(params.analyzeCpeIndex ?? false),

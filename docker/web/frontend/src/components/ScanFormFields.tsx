@@ -621,6 +621,8 @@ export function ScanOptions({ state }: { state: ScanFormState }) {
     deepLicense,
     setDeepLicense,
     identifyVendored,
+    matchPartial,
+    setMatchPartial,
     setIdentifyVendored,
     resolveModels,
     setResolveModels,
@@ -669,6 +671,16 @@ export function ScanOptions({ state }: { state: ScanFormState }) {
             disabled={busy}
             external
           />
+          {identifyVendored && (
+            <Toggle
+              labelKey="matchPartial"
+              checked={matchPartial}
+              onChange={setMatchPartial}
+              disabled={busy}
+              external
+              wide
+            />
+          )}
           {identifyVendored && (
             <FormControl id="scanossToken" disabled={busy} className="bl-span2">
               <FormControl.Label>{t("options.scanossTokenLabel")}</FormControl.Label>

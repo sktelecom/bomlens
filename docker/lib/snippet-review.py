@@ -8,6 +8,8 @@ Usage:
   snippet-review.py page  <scan-raw.json> [--lang en|ko] [--root <source dir>] [--origin <release sources dir>] [--decisions file.json] > review.html
   snippet-review.py queue <scan-raw.json> [--decisions file.json]
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
+  snippet-review.py stamp <scan-raw.json> --root <source dir>
+  snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> > reviewed-bom.json
 
 <scan-raw.json> is the raw result of a match scan: an object keyed by file path whose values are lists of
 matches ({"id": "file" | "snippet" | "none", "matched": "87%", "lines": "10-52", "oss_lines": "100-142",
@@ -235,6 +237,8 @@ def groups_of(raw, root=None, origin=None, budget=None):
                  "origin_tree": "", "name_key": nk, "licenses": lic, "class": license_class(lic),
                  "purl": (m.get("purl") or [""])[0]}
             f["file_hash"], f["rkey"] = local_keys(root, f)
+            if not root and isinstance(m.get("bomlens_file_hash"), str) and isinstance(m.get("bomlens_region_key"), str):
+                f["file_hash"], f["rkey"] = m["bomlens_file_hash"], m["bomlens_region_key"]   # kept by `stamp`
             # The scan's own hash of the user's file (source_hash, an MD5) plus the lines: a second key that
             # needs no --root, so a decision made on a page built with --root still matches an apply without it.
             f["akey"] = f"{f['source_hash']}:{f['lines']}" if f["source_hash"] else ""
@@ -516,7 +520,9 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
   var decisions = {}, history = [], cur = 0, form = null;
   try { decisions = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { decisions = {}; }
   items.forEach(function (i, n) { if (!decisions[n] && D.preset && D.preset[n]) decisions[n] = D.preset[n]; });
-  function save() { try { localStorage.setItem(key, JSON.stringify(decisions)); } catch (e) {} }
+  var kept = true, unsaved = false;   // a page opened without storage warns before it loses decisions
+  function save() { unsaved = true; try { localStorage.setItem(key, JSON.stringify(decisions)); } catch (e) { kept = false; } }
+  window.addEventListener('beforeunload', function (e) { if (!kept && unsaved) { e.preventDefault(); e.returnValue = ''; } });
   function el(tag, attrs, kids) { var n = document.createElement(tag); for (var k in (attrs || {})) { if (k === 'text') n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]); } (kids || []).forEach(function (c) { n.appendChild(c); }); return n; }
   function fmt(s, o) { return s.replace(/\{(\w+)\}/g, function (_, k) { return o[k]; }); }
   function need(i) { return i.tier === 'decide'; }
@@ -731,7 +737,7 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
   function exportFile() {
     var out = Object.keys(decisions).map(function (n) { return decisions[n]; });
     var blob = new Blob([JSON.stringify(out, null, 2) + '\n'], { type: 'application/json' });
-    var a = el('a', { href: URL.createObjectURL(blob), download: 'snippet-decisions.json' }); document.body.appendChild(a); a.click(); a.remove();
+    var a = el('a', { href: URL.createObjectURL(blob), download: 'snippet-decisions.json' }); document.body.appendChild(a); a.click(); a.remove(); unsaved = false;
   }
   document.getElementById('export').textContent = T.export; document.getElementById('export').addEventListener('click', exportFile);
   document.addEventListener('keydown', function (e) {
@@ -809,6 +815,70 @@ def component_of(item, review):
     return {k: v for k, v in c.items() if v not in (None, "", [])}
 
 
+def cmd_stamp(args):
+    """Write the content keys into the raw result while the sources are at hand, so that decisions made on
+    a page built with --root still match when they are applied after the sources are gone."""
+    raw = read_raw(args.raw)
+    if raw is None:
+        return 1
+    for path, matches in raw.items():
+        for m in matches if isinstance(matches, list) else []:
+            if isinstance(m, dict) and m.get("id") in ("file", "snippet"):
+                f = {"path": path, "lines": m.get("lines") or "all", "source_hash": m.get("source_hash") or "", "hash": m.get("file_hash") or ""}
+                m["bomlens_file_hash"], m["bomlens_region_key"] = local_keys(args.root, f)
+    with open(args.raw, "w") as fh:
+        json.dump(raw, fh)
+    return 0
+
+
+def cmd_apply_bom(args):
+    """A copy of a finished SBOM with the decisions applied to the components the match scan added.
+    Prints the SBOM to stdout and one JSON summary line to stderr; 2 means no usable decision."""
+    try:
+        with open(args.bom) as fh:
+            bom = json.load(fh)
+    except (OSError, ValueError) as exc:
+        print(f"[snippet-review] cannot read {args.bom}: {exc}", file=sys.stderr)
+        return 1
+    raw = read_raw(args.raw)
+    if raw is None or not isinstance(bom, dict):
+        return 1
+    done = load_decisions(args.decisions)
+    items = groups_of(raw)
+    matched = sum(1 for i in items if verdict_of(i, done))
+    if not matched:
+        print(json.dumps({"decisions": len(done), "matched": 0}), file=sys.stderr)
+        return 2
+
+    def from_match(c):
+        return any(p.get("name") == "bomlens:identifiedBy" and p.get("value") == "scanoss" for p in c.get("properties") or [])
+
+    comps = [c for c in bom.get("components") or [] if isinstance(c, dict)]
+    others = [c for c in comps if not from_match(c)]
+    declared = {str(c.get("name", "")).lower() for c in others}
+    reviewed, dropped, pending = review_components([c for c in comps if from_match(c)], items, done)
+    added = []
+    for c in reviewed:
+        if str(c.get("name", "")).lower() in declared:
+            continue        # the package manager already lists it
+        c.setdefault("bom-ref", c.get("purl") or f"vendored:{c.get('name')}")
+        added.append(c)
+    gone = {c.get("bom-ref") for c in comps} - {c.get("bom-ref") for c in others + added} - {None}
+    bom["components"] = others + added
+    deps = [d for d in bom.get("dependencies") or [] if isinstance(d, dict) and d.get("ref") not in gone]
+    for d in deps:
+        if d.get("dependsOn"):
+            d["dependsOn"] = [r for r in d["dependsOn"] if r not in gone]
+    if "dependencies" in bom:
+        bom["dependencies"] = deps
+    if isinstance(bom.get("version"), int):
+        bom["version"] += 1
+    print(json.dumps(bom, ensure_ascii=False, indent=2))
+    print(json.dumps({"decisions": len(done), "matched": matched, "leftOut": dropped, "pending": pending,
+                      "components": len(bom["components"])}), file=sys.stderr)
+    return 0
+
+
 def cmd_apply(args):
     try:
         comps = json.load(open(args.components))
@@ -816,9 +886,15 @@ def cmd_apply(args):
         print(f"[snippet-review] cannot read {args.components}: {exc}", file=sys.stderr)
         return 1
     raw = read_raw(args.raw) or {}
-    items = groups_of(raw, args.root)
+    kept, dropped, pending = review_components(comps, groups_of(raw, args.root), load_decisions(args.decisions))
+    print(json.dumps(kept, ensure_ascii=False))
+    print(f"[snippet-review] {len(kept)} component(s) kept, {dropped} left out by review, {pending} waiting for a decision.", file=sys.stderr)
+    return 0
+
+
+def review_components(comps, items, done):
+    """(components after the decisions, number left out, number still waiting)."""
     groups = {i["name_key"]: i for i in items if i["kind"] == "group"}
-    done = load_decisions(args.decisions)
     chosen_names, rejected, support, also, pending_contest = set(), set(), collections.Counter(), collections.defaultdict(list), set()
     for c in (i for i in items if i["kind"] == "contest"):
         v = verdict_of(c, done)
@@ -888,9 +964,7 @@ def cmd_apply(args):
         comp = component_of(item, "origin: chosen in review")
         comp["properties"].extend({"name": "bomlens:alsoMatched", "value": a} for a in also.get(nk, []))
         kept.append(comp)
-    print(json.dumps(kept, ensure_ascii=False))
-    print(f"[snippet-review] {len(kept)} component(s) kept, {dropped} left out by review, {pending} waiting for a decision.", file=sys.stderr)
-    return 0
+    return kept, dropped, pending
 
 
 def main(argv=None):
@@ -900,6 +974,8 @@ def main(argv=None):
     p.add_argument("--root"); p.add_argument("--origin"); p.add_argument("--decisions"); p.set_defaults(fn=cmd_page)
     q = sub.add_parser("queue"); q.add_argument("raw"); q.add_argument("--decisions"); q.set_defaults(fn=cmd_queue)
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
+    s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
+    b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.set_defaults(fn=cmd_apply_bom)
     args = ap.parse_args(argv)
     return args.fn(args)
 
