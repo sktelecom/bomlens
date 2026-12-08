@@ -58,10 +58,11 @@ def build(args):
             con.execute('INSERT INTO release VALUES (?,?,?)', (component, idx, version))
             with tarfile.open(tarball) as tf:
                 for m in tf:
-                    if not m.isfile() or m.size > MAX_FILE or not m.name.lower().endswith(SRC_EXT) or '/' not in m.name:
+                    name = m.name[2:] if m.name.startswith('./') else m.name
+                    if not m.isfile() or m.size > MAX_FILE or not name.lower().endswith(SRC_EXT) or '/' not in name:
                         continue
                     data = tf.extractfile(m).read()
-                    path = m.name.split('/', 1)[1]
+                    path = name.split('/', 1)[1]
                     digest = hashlib.sha256(data).digest()[:16]
                     old = con.execute('SELECT releases FROM variant WHERE component=? AND path=? AND digest=?',
                                       (component, path, digest)).fetchone()
@@ -95,7 +96,7 @@ class Index:
         query = 'SELECT lines, releases FROM variant WHERE component=? AND path=?'
         rows = self.con.execute(query, (component, path)).fetchall()
         top, _, rest = path.partition('/')
-        if not rows and rest and any(c.isdigit() for c in top):
+        if not rows and rest and re.search(r'[-_]v?[0-9]', top):      # `lib-6/` is a release folder, `ipv6/` is not
             rows = self.con.execute(query, (component, rest)).fetchall()
         return rows
 
