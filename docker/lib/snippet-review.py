@@ -346,7 +346,7 @@ def ours_view(root, files, budget):
         if not p.startswith(base + os.sep) or not os.path.isfile(p):   # a path outside the tree is never read
             continue
         try:
-            with open(p, "r", errors="replace") as fh:
+            with open(p, "r", encoding="utf-8", errors="replace") as fh:
                 t = budget.take(fh.read())
         except OSError:
             continue
@@ -450,7 +450,7 @@ def load_decisions(path):
     if not path or not os.path.isfile(path):
         return []
     try:
-        raw = json.load(open(path))
+        raw = json.load(open(path, encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         print(f"[snippet-review] WARN: cannot read {path} ({exc}); ignoring it", file=sys.stderr)
         return []
@@ -778,7 +778,7 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
 
 def read_raw(path):
     try:
-        raw = json.load(open(path))
+        raw = json.load(open(path, encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         print(f"[snippet-review] cannot read {path}: {exc}", file=sys.stderr)
         return None
@@ -839,7 +839,7 @@ def cmd_stamp(args):
             if isinstance(m, dict) and m.get("id") in ("file", "snippet"):
                 f = {"path": path, "lines": m.get("lines") or "all", "source_hash": m.get("source_hash") or "", "hash": m.get("file_hash") or ""}
                 m["bomlens_file_hash"], m["bomlens_region_key"] = local_keys(args.root, f)
-    with open(args.raw, "w") as fh:
+    with open(args.raw, "w", encoding="utf-8") as fh:
         json.dump(raw, fh)
     return 0
 
@@ -886,7 +886,7 @@ def cmd_apply_bom(args):
     """A copy of a finished SBOM with the decisions applied to the components the match scan added.
     Prints the SBOM to stdout and one JSON summary line to stderr; 2 means no usable decision."""
     try:
-        with open(args.bom) as fh:
+        with open(args.bom, encoding="utf-8-sig") as fh:
             bom = json.load(fh)
     except (OSError, ValueError) as exc:
         print(f"[snippet-review] cannot read {args.bom}: {exc}", file=sys.stderr)
@@ -895,7 +895,7 @@ def cmd_apply_bom(args):
     if raw is None or not isinstance(bom, dict):
         return 1
     try:
-        with open(args.decisions) as fh:
+        with open(args.decisions, encoding="utf-8-sig") as fh:
             listed = json.load(fh)
         if not isinstance(listed, list) or any(malformed(d) for d in listed):
             return 3
@@ -949,7 +949,7 @@ def set_version(comp, version):
 
 def cmd_apply(args):
     try:
-        comps = json.load(open(args.components))
+        comps = json.load(open(args.components, encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         print(f"[snippet-review] cannot read {args.components}: {exc}", file=sys.stderr)
         return 1
@@ -1036,6 +1036,8 @@ def review_components(comps, items, done):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):   # the page declares utf-8 whatever the console's code page is
+        stream.reconfigure(encoding='utf-8', errors='replace')
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("page"); p.add_argument("raw"); p.add_argument("--lang", choices=sorted(STRINGS), default="en")

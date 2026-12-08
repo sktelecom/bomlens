@@ -81,7 +81,7 @@ Results are a best-effort estimate that benefits from human review. See the OSSK
 
 ## Reviewing the matches
 
-The `SCANOSS_` settings below work with `scan-sbom.sh --identify-vendored` and when `identify-vendored.sh` is run directly. They have not been tested on Windows. The web UI has its own option, described below. With partial matching on, line fingerprints are sent to the endpoint in addition to file hashes; the source text is not.
+The `SCANOSS_` settings below work with `scan-sbom.sh --identify-vendored` and when `identify-vendored.sh` is run directly. On Windows they were checked with `scan-sbom.bat` and the web UI against a stand-in endpoint, not the real service. The web UI has its own option, described below. With partial matching on, line fingerprints are sent to the endpoint in addition to file hashes; the source text is not.
 
 `docker/lib/snippet-review.py` turns the raw match result into a review queue. Set `SCANOSS_RAW_OUT=<file>` to keep the raw result of a scan, then:
 

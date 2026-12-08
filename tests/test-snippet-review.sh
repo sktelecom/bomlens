@@ -266,6 +266,10 @@ done
 [ "$bad" = 0 ] && pass "a decisions file with fields of the wrong type is refused" || fail "malformed decisions not refused"
 echo '{"x.c":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],"component":"<!-- <script>","version":"1","licenses":[]}]}' > "$TMP/cm.json"
 python3 "$TOOL" page "$TMP/cm.json" 2>/dev/null | grep -q '<!-- <script' && fail "a comment opener reaches the script element" || pass "no '<' of the data reaches the script element"
+mkdir -p "$TMP/ko"; printf '/* 한글 주석 */\nint x;\n' > "$TMP/ko/x.c"
+env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 PYTHONIOENCODING=cp949 python3 "$TOOL" page "$TMP/cm.json" --root "$TMP/ko" --lang ko > "$TMP/ko.html" 2>/dev/null \
+    && python3 -c 'import sys; sys.exit("한글 주석" not in open(sys.argv[1], encoding="utf-8").read())' "$TMP/ko.html" \
+    && pass "the page is utf-8 under a non-utf-8 locale" || fail "locale encoding leaks into the page"
 
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
