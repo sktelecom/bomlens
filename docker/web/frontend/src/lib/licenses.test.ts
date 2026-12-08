@@ -8,6 +8,7 @@ import {
   componentConflict,
   conflictGroups,
   conflictReasonGroups,
+  expressionVerdict,
   isCopyleft,
   licenseNeedsDecision,
   hasOutboundLicenseField,
@@ -294,6 +295,34 @@ describe("parseLicenseExpression", () => {
 
   it("is empty for an empty string", () => {
     expect(parseLicenseExpression("")).toEqual([]);
+  });
+});
+
+describe("an SPDX expression with many ANDed OR groups", () => {
+  // MIRROR of the 40-group case in tests/test-postprocess.sh. 2^40 alternatives
+  // cannot be expanded, so the tier and the verdict come from the tree.
+  const groups = (n: number, f: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => f(i)).join(" AND ");
+  const same = groups(40, () => "(MIT OR Apache-2.0)");
+  const distinct = groups(40, (i) => `(LicenseRef-a${i} OR LicenseRef-b${i})`);
+  const bsd = groups(40, (i) => `(BSD-3-Clause OR LicenseRef-c${i}-${i})`);
+  const gpl = `${bsd} AND (GPL-2.0-only OR LGPL-2.1-only)`;
+
+  it("stops expanding above 64 alternatives and is unchanged up to that size", () => {
+    expect(parseLicenseExpression(distinct)).toEqual([]);
+    expect(parseLicenseExpression(groups(6, (i) => `(A${i} OR B${i})`))).toHaveLength(64);
+  });
+
+  it("gets the exact tier and verdict from the tree", () => {
+    expect([same, distinct, bsd, gpl].map(licenseRiskTier)).toEqual([
+      "permissive",
+      "uncategorized",
+      "uncategorized",
+      "strong-copyleft",
+    ]);
+    expect(
+      [same, distinct, bsd, gpl].map((e) => expressionVerdict(e, "MIT", RULES)?.verdict),
+    ).toEqual(["compatible", "unknown", "compatible", "conditional"]);
   });
 });
 

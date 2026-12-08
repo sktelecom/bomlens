@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A license expression with many ANDed `(A OR B)` groups, such as the one some Linux distributions give `kernel-headers`, no longer makes license classification take exponential time and memory. Above 64 alternatives the class and the conflict verdict now come from the expression tree, with the result the full expansion would give, instead of from the unparsed string. The web UI does the same.
 - When Maven cannot read a project (a parent POM it cannot find, for one), the dependencies written in the root `pom.xml` are now direct dependencies of the project. They had no link from the project root.
 
 ## [v1.15.8] - 2026-12-08
