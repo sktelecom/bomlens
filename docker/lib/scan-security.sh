@@ -98,28 +98,32 @@ fi
 # decide the target a finding is reported under) are the same, and the
 # dependency links of a dropped entry move to the one kept.
 #
-# Trivy reads the dependency graph only to group packages under the application
-# components of an SBOM Trivy wrote itself, which carry aquasecurity:trivy:*
-# properties; on a large graph with cycles and many parents it can run out of
-# memory doing so. Nothing here reads a relationship or a path from Trivy's
-# result, so when no component carries such a property the copy has no
-# dependencies. When one does, the graph is kept, since the grouping decides
-# which findings Trivy reports.
+# The dependency graph changes Trivy's findings in two ways only (measured with
+# Trivy 0.76): a package reachable from an operating-system component is read as
+# part of the OS, so a language package found that way gets no findings, and
+# packages are grouped under application components that carry
+# aquasecurity:trivy:Type (an SBOM Trivy wrote). Other aquasecurity:trivy:*
+# properties, such as the SrcName and SrcVersion this image writes on rpm
+# packages, do not change them. On a large graph with cycles and many parents
+# Trivy can run out of memory. Nothing here reads a relationship or a path from
+# Trivy's result, so when no component carries aquasecurity:trivy:Type the copy
+# keeps only what Trivy reads: each operating-system component linked directly
+# to every component reachable from it, and no other link.
 #
 # The copy keeps the SBOM's file name, which Trivy writes into the target of
 # OS package findings.
 if command -v jq >/dev/null 2>&1; then
-    _tv_merge=false; _tv_nodeps=false
+    _tv_merge=false; _tv_flat=false
     jq -e '[.components[]? | .purl // empty | select(. != "")] | length != (unique | length)' "$SBOM_TRIVY" >/dev/null 2>&1 \
         && _tv_merge=true
     jq -e '((.dependencies // []) | length) > 0
-           and ([ .components[]? | recurse(.components[]?) | (.properties // [])[]?
-                  | select((.name // "") | tostring | startswith("aquasecurity:trivy:")) ] | length) == 0' \
-        "$SBOM_TRIVY" >/dev/null 2>&1 && _tv_nodeps=true
-    if [ "$_tv_merge" = true ] || [ "$_tv_nodeps" = true ]; then
+           and ([ (.metadata.component // empty), (.components[]? | recurse(.components[]?))
+                  | (.properties // [])[]? | select(.name == "aquasecurity:trivy:Type") ] | length) == 0' \
+        "$SBOM_TRIVY" >/dev/null 2>&1 && _tv_flat=true
+    if [ "$_tv_merge" = true ] || [ "$_tv_flat" = true ]; then
         TRIVY_VIEW_DIR="$(mktemp -d)"
         trivy_light="$TRIVY_VIEW_DIR/$(basename "$SBOM")"
-        if jq --argjson merge "$_tv_merge" --argjson nodeps "$_tv_nodeps" '
+        if jq --argjson merge "$_tv_merge" --argjson flat "$_tv_flat" '
             def mkey: [(.purl // ""), (.type // ""),
                        ([(.properties // [])[]? | select((.name // "") | tostring | startswith("aquasecurity:trivy:"))]
                         | sort_by(.name, .value))] | tojson;
@@ -133,7 +137,7 @@ if command -v jq >/dev/null 2>&1; then
                      | $cs[.i]["bom-ref"] | select(type == "string") | {key: ., value: $keep} ] | from_entries) as $to
                 | def remap: . as $x | if ($x | type) == "string" and ($to | has($x)) then $to[$x] else $x end;
                   .components = [ $cs | to_entries[] | select($drop[.key | tostring] | not) | .value ]
-                | if (.dependencies | type) == "array" and ($nodeps | not) then
+                | if (.dependencies | type) == "array" then
                       .dependencies = ([ .dependencies[]
                           | .ref |= remap
                           | .dependsOn = [ (.dependsOn // [])[] | remap ] ]
@@ -143,12 +147,28 @@ if command -v jq >/dev/null 2>&1; then
                               | {ref: $r, dependsOn: ([ .[].dependsOn[] | select(. != null and . != $r) ] | unique)}))
                   else . end
              else . end)
-            | if $nodeps then del(.dependencies) else . end
+            | if $flat then
+                  ([ .dependencies[]? | select(.ref | type == "string")
+                     | {key: .ref, value: [ (.dependsOn // [])[] | strings ]} ]
+                   | group_by(.key) | map({key: .[0].key, value: ([ .[].value[] ] | unique)})
+                   | from_entries) as $adj
+                  | ([ (.metadata.component // empty), (.components[]? | recurse(.components[]?))
+                       | select(.type == "operating-system") | .["bom-ref"] | strings ] | unique) as $oss
+                  | .dependencies = [ $oss[] as $o
+                      | {ref: $o, dependsOn: ({seen: {($o): true}, front: [$o]}
+                          | until((.front | length) == 0;
+                              .seen as $s
+                              | ([ .front[] as $f | ($adj[$f] // [])[] | select($s[.] | not) ] | unique) as $new
+                              | .front = $new
+                              | .seen += ([ $new[] | {(.): true} ] | add // {}))
+                          | .seen | keys | map(select(. != $o)))} ]
+                  | if (.dependencies | length) == 0 then del(.dependencies) else . end
+              else . end
             ' "$SBOM_TRIVY" > "$trivy_light" 2>/dev/null; then
             if [ "$_tv_merge" = true ]; then
                 echo "[security] gave Trivy one entry per package: $(jq '[.components[]?] | length' "$SBOM_TRIVY" 2>/dev/null || echo "?") components merged to $(jq '[.components[]?] | length' "$trivy_light" 2>/dev/null || echo "?") by purl (delivered SBOM unchanged)."
             fi
-            [ "$_tv_nodeps" = false ] || echo "[security] gave Trivy the components without the dependency graph, which it does not use for this SBOM (delivered SBOM unchanged)."
+            [ "$_tv_flat" = false ] || echo "[security] gave Trivy only the dependency links it reads for this SBOM: each operating-system component to what it reaches (delivered SBOM unchanged)."
             [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"
             SBOM_TRIVY="$trivy_light"
         else

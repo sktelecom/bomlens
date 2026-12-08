@@ -5499,11 +5499,13 @@ grep -q "The OS packages were not checked" "$OSU/none_security.md" \
     || fail "the empty report does not say the OS packages were not checked"
 
 # shard: same unit as the section above
-echo "== sec-dup-purls: Trivy gets one entry per package and no unused graph, the report keeps every entry =="
-# A received SBOM can repeat a package once per binary it was found in; Trivy
-# keeps every entry and can run out of memory. Its input copy keeps one entry
-# per purl (and per aquasecurity:trivy:* property set), with the dependency
-# links of a dropped entry moved to the one kept.
+echo "== sec-dup-purls: Trivy gets one entry per package and only the links it reads, the report keeps every entry =="
+# A received SBOM can repeat a package once per binary it was found in, and
+# carry a large dependency graph; Trivy can run out of memory on either. Its
+# input copy keeps one entry per purl (and per aquasecurity:trivy:* property
+# set), with the links of a dropped entry moved to the one kept. With no
+# aquasecurity:trivy:Type property the graph is cut to what Trivy reads: each
+# operating-system component linked to everything it reaches.
 DUP="$WORK/duppurls"; mkdir -p "$DUP"
 cat > "$FAKEBIN/trivy" <<'SH'
 #!/bin/sh
@@ -5525,7 +5527,7 @@ cat > "$DUP/bom.json" <<'JSON'
  {"type":"library","name":"tokio","version":"1.0.0","purl":"pkg:cargo/tokio@1.0.0","bom-ref":"t1"},
  {"type":"library","name":"golang.org/x/net","version":"v0.0.1","purl":"pkg:golang/golang.org/x/net@v0.0.1","bom-ref":"g2","properties":[{"name":"syft:location:0:path","value":"/bin/b"}]},
  {"type":"library","name":"tokio","version":"1.0.0","purl":"pkg:cargo/tokio@1.0.0","bom-ref":"t2"},
- {"type":"library","name":"golang.org/x/net","version":"v0.0.1","purl":"pkg:golang/golang.org/x/net@v0.0.1","bom-ref":"g3","properties":[{"name":"aquasecurity:trivy:FilePath","value":"bin/c"}]},
+ {"type":"library","name":"golang.org/x/net","version":"v0.0.1","purl":"pkg:golang/golang.org/x/net@v0.0.1","bom-ref":"g3","properties":[{"name":"aquasecurity:trivy:FilePath","value":"bin/c"},{"name":"aquasecurity:trivy:Type","value":"gobinary"}]},
  {"type":"library","name":"noversion","bom-ref":"n1"}],
  "dependencies":[{"ref":"root","dependsOn":["g1","t1"]},{"ref":"t2","dependsOn":["g2"]},{"ref":"g3","dependsOn":["t2"]}]}
 JSON
@@ -5548,8 +5550,8 @@ grep -q "merged to 4 by purl" "$DUP/log" \
 [ "$(jq -r '.UncheckedComponents.Components[0].Name // ""' "$DUP/out_security.json")" = "noversion" ] \
     && pass "the unchecked components still come from the full SBOM" \
     || fail "UncheckedComponents: $(jq -c '.UncheckedComponents' "$DUP/out_security.json")"
-# With no aquasecurity:trivy:* property Trivy does not use the dependency
-# graph, so its copy has none; the delivered SBOM keeps it.
+# With no aquasecurity:trivy:Type property and no operating-system component
+# Trivy reads no link, so its copy has none; the delivered SBOM keeps them.
 jq '.components = [.components[] | select(.["bom-ref"] | IN("g1","t1","n1","g2","t2"))]' \
     "$DUP/bom.orig.json" > "$DUP/noprops.json"
 cp "$DUP/noprops.json" "$DUP/noprops.orig.json"
@@ -5557,7 +5559,7 @@ DUP_SEEN="$DUP/seen-noprops.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BO
     bash "$LIB/scan-security.sh" "$DUP/noprops.json" "$DUP/noprops" proj > "$DUP/log-noprops" 2>&1 \
     || fail "scan-security.sh failed on an SBOM with no Trivy properties"
 jq -e 'has("dependencies") | not' "$DUP/seen-noprops.json" >/dev/null 2>&1 \
-    && pass "with no Trivy property, Trivy gets no dependency graph" \
+    && pass "with no Trivy Type property and no OS component, Trivy gets no dependency graph" \
     || fail "Trivy still got the dependency graph: $(jq -c '.dependencies' "$DUP/seen-noprops.json")"
 [ "$(jq -c '[.components[]["bom-ref"]]' "$DUP/seen-noprops.json")" = '["g1","t1","n1"]' ] \
     && pass "and one entry per package" || fail "Trivy's input entries: $(jq -c '[.components[]["bom-ref"]]' "$DUP/seen-noprops.json")"
@@ -5567,6 +5569,34 @@ cmp -s "$DUP/noprops.json" "$DUP/noprops.orig.json" \
     && [ "$(jq -r '.IntroducedBy.State // ""' "$DUP/noprops_security.json")" = "ok" ] \
     && pass "introduced-by still reads the graph of the delivered SBOM" \
     || fail "introduced-by lost the graph: $(jq -c '.IntroducedBy' "$DUP/noprops_security.json")"
+# rpm packages carrying the SrcName/SrcVersion/SrcRelease properties this
+# image writes, a cyclic graph, and a language package reachable from the OS
+# component: the Src* properties do not keep the graph, and Trivy gets the OS
+# component linked to every component it reaches (the npm package among them,
+# which Trivy reads as part of the OS either way), and no other link.
+cat > "$DUP/rpm.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"container","name":"img","bom-ref":"root"}},
+ "components":[
+ {"type":"operating-system","name":"redhat","version":"8.4","bom-ref":"os"},
+ {"type":"library","name":"curl","version":"7.61.1-18.el8","purl":"pkg:rpm/redhat/curl@7.61.1-18.el8?arch=x86_64&distro=redhat-8.4","bom-ref":"r1","properties":[{"name":"aquasecurity:trivy:SrcName","value":"curl"},{"name":"aquasecurity:trivy:SrcVersion","value":"7.61.1"},{"name":"aquasecurity:trivy:SrcRelease","value":"18.el8"}]},
+ {"type":"library","name":"curl","version":"7.61.1-18.el8","purl":"pkg:rpm/redhat/curl@7.61.1-18.el8?arch=x86_64&distro=redhat-8.4","bom-ref":"r1b","properties":[{"name":"aquasecurity:trivy:SrcName","value":"curl"},{"name":"aquasecurity:trivy:SrcVersion","value":"7.61.1"},{"name":"aquasecurity:trivy:SrcRelease","value":"18.el8"}]},
+ {"type":"library","name":"glibc","version":"2.28-151.el8","purl":"pkg:rpm/redhat/glibc@2.28-151.el8?arch=x86_64&distro=redhat-8.4","bom-ref":"r2","properties":[{"name":"aquasecurity:trivy:SrcName","value":"glibc"},{"name":"aquasecurity:trivy:SrcVersion","value":"2.28"},{"name":"aquasecurity:trivy:SrcRelease","value":"151.el8"}]},
+ {"type":"library","name":"lodash","version":"4.17.15","purl":"pkg:npm/lodash@4.17.15","bom-ref":"l1"},
+ {"type":"library","name":"tokio","version":"1.0.0","purl":"pkg:cargo/tokio@1.0.0","bom-ref":"t1"}],
+ "dependencies":[{"ref":"root","dependsOn":["os","t1"]},{"ref":"os","dependsOn":["r1","r1b"]},
+  {"ref":"r1","dependsOn":["r2"]},{"ref":"r2","dependsOn":["r1","l1"]},{"ref":"r1b","dependsOn":["r2"]},
+  {"ref":"t1","dependsOn":["t1"]}]}
+JSON
+DUP_SEEN="$DUP/seen-rpm.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$DUP/rpm.json" "$DUP/rpm" proj > "$DUP/log-rpm" 2>&1 \
+    || fail "scan-security.sh failed on an rpm SBOM with a cyclic graph"
+[ "$(jq -c '.dependencies' "$DUP/seen-rpm.json")" = '[{"ref":"os","dependsOn":["l1","r1","r2"]}]' ] \
+    && pass "the Src* properties do not keep the graph, and the OS component is linked to what it reaches" \
+    || fail "Trivy's input links: $(jq -c '.dependencies' "$DUP/seen-rpm.json")"
+[ "$(jq -c '[.components[]["bom-ref"]]' "$DUP/seen-rpm.json")" = '["os","r1","r2","l1","t1"]' ] \
+    && pass "the repeated rpm package is merged" \
+    || fail "Trivy's input entries: $(jq -c '[.components[]["bom-ref"]]' "$DUP/seen-rpm.json")"
 # An SBOM with no repeated purl and no dependency graph is handed to Trivy as it is.
 jq '.components = [.components[] | select(.["bom-ref"] | IN("g1","t1","n1"))] | del(.dependencies)' \
     "$DUP/bom.orig.json" > "$DUP/single.json"
