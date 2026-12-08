@@ -243,6 +243,30 @@ page=$(python3 "$TOOL" page "$TMP/st.json" --root "$TMP/st" 2>/dev/null | grep -
 [ -n "$after" ] && [ "$after" = "$page" ] && [ "$before" != "$after" ] \
     && pass "after stamp, an apply without the sources sees the same items as the page" || fail "stamped keys" "$before $after $page"
 
+# ---- apply-bom: references, corrected versions, malformed files, quoted markup ---------
+echo '{"a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"y","version":"1.0","purl":["pkg:x/y"],"licenses":[]}],"b.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"w","version":"1","purl":["pkg:x/w"],"licenses":[]}]}' > "$TMP/ab.json"
+cat > "$TMP/ab-bom.json" <<'JSON'
+{"version":1,"components":[
+ {"name":"y","version":"1.0","bom-ref":"y","cpe":"cpe:2.3:a:acme:y:1.0:*:*:*:*:*:*:*","purl":"pkg:x/y@1.0?a=b","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},
+ {"name":"w","bom-ref":"w","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"name":"keep","bom-ref":"k"}],
+ "dependencies":[{"ref":"k","dependsOn":["w","y"]},{"ref":"w"}],
+ "compositions":[{"aggregate":"complete","assemblies":["w","y"],"dependencies":["w","k"]}],
+ "vulnerabilities":[{"id":"A","affects":[{"ref":"w"}]},{"id":"B","affects":[{"ref":"w"},{"ref":"k"}]}]}
+JSON
+echo '[{"component":"pkg:x/y","decision":"version","version":"2.5"},{"component":"pkg:x/w","decision":"coincidence"}]' > "$TMP/ab-dec.json"
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-dec.json" > "$TMP/ab-out.json" 2>/dev/null
+[ "$(jq -c '[.compositions[0].assemblies, .compositions[0].dependencies, [.vulnerabilities[].id], .dependencies]' "$TMP/ab-out.json")" = '[["y"],["k"],["B"],[{"ref":"k","dependsOn":["y"]}]]' ] \
+    && pass "no reference to a removed component is left" || fail "dangling references" "$(cat "$TMP/ab-out.json")"
+[ "$(jq -r '.components[] | select(.name=="y") | .cpe + " " + .purl' "$TMP/ab-out.json")" = 'cpe:2.3:a:acme:y:2.5:*:*:*:*:*:*:* pkg:x/y@2.5?a=b' ] \
+    && pass "a corrected version reaches the CPE and the purl" || fail "old version left" "$(cat "$TMP/ab-out.json")"
+bad=0
+for d in '[{"component":"pkg:x/y","decision":"coincidence","files":5}]' '[{"contest":"c","decision":"origin","choice":["a"],"reason":"r"}]' '[1]'; do
+    echo "$d" > "$TMP/bad.json"; python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/bad.json" >/dev/null 2>&1; [ $? = 3 ] || bad=1
+done
+[ "$bad" = 0 ] && pass "a decisions file with fields of the wrong type is refused" || fail "malformed decisions not refused"
+echo '{"x.c":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],"component":"<!-- <script>","version":"1","licenses":[]}]}' > "$TMP/cm.json"
+python3 "$TOOL" page "$TMP/cm.json" 2>/dev/null | grep -q '<!-- <script' && fail "a comment opener reaches the script element" || pass "no '<' of the data reaches the script element"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

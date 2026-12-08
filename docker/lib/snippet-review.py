@@ -46,6 +46,7 @@ import os
 import re
 import sys
 import tarfile
+import urllib.parse
 
 MIN_LINES = 11       # a partial copy shorter than this is shown for information only
 MIN_PERCENT = 40.0   # ... unless it covers this share of the file
@@ -420,8 +421,20 @@ def covers(d, item):
     return all(alts) and sorted(alts) == sorted(str(p.get("alt", "")) for p in entries)
 
 
+def malformed(d):
+    """A field of the wrong type: the file was not written by the review page."""
+    if not isinstance(d, dict):
+        return True
+    if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as")):
+        return True
+    for k in ("files", "others"):
+        if k in d and not (isinstance(d[k], list) and all(isinstance(x, dict) and all(isinstance(v, str) for v in x.values()) for x in d[k])):
+            return True
+    return False
+
+
 def valid(d):
-    if not isinstance(d, dict) or d.get("decision") not in DECISIONS:
+    if malformed(d) or d.get("decision") not in DECISIONS:
         return False
     if d["decision"] == "origin":
         return bool(d.get("contest")) and bool(str(d.get("choice", "")).strip()) and bool(str(d.get("reason", "")).strip())
@@ -779,9 +792,9 @@ def cmd_page(args):
     items = groups_of(raw, args.root, args.origin, Budget(MAX_PAGE_TEXT))
     done = load_decisions(args.decisions)
     t = STRINGS[args.lang]
-    # '</' is escaped so the data can never close the script element it sits in.
+    # Every '<' is escaped: neither '</script' nor '<!--' in quoted source can change how the script element ends.
     ident = hashlib.sha256("|".join(sorted(i["key"] + ":" + ",".join(sorted(f["rkey"] for f in i["files"])) for i in items)).encode()).hexdigest()[:16]
-    data = json.dumps({"t": t, "id": ident, "items": items, "preset": [verdict_of(i, done) for i in items]}, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"t": t, "id": ident, "items": items, "preset": [verdict_of(i, done) for i in items]}, ensure_ascii=False).replace("<", "\\u003c")
     sys.stdout.write(PAGE.replace("__LANG__", args.lang).replace("__TITLE__", t["title"]).replace("__DATA__", data))
     print(f"[snippet-review] {len(items)} group(s), {sum(1 for i in items if i['tier'] == 'decide')} to decide.", file=sys.stderr)
     return 0
@@ -831,6 +844,44 @@ def cmd_stamp(args):
     return 0
 
 
+def refs_of(comps):
+    out = set()
+    for c in comps:
+        if isinstance(c, dict):
+            if c.get("bom-ref"):
+                out.add(c["bom-ref"])
+            out |= refs_of(c.get("components") or [])
+    return out
+
+
+def drop_refs(bom, gone):
+    """Take the references to removed components out of every part of the SBOM that names them."""
+    def keep(refs):
+        return [r for r in refs if r not in gone]
+    if "dependencies" in bom:
+        bom["dependencies"] = [d for d in bom["dependencies"] or [] if d.get("ref") not in gone]
+        for d in bom["dependencies"]:
+            for k in ("dependsOn", "provides"):
+                if d.get(k):
+                    d[k] = keep(d[k])
+    for comp in bom.get("compositions") or []:
+        for k in ("assemblies", "dependencies", "vulnerabilities"):
+            if comp.get(k):
+                comp[k] = keep(comp[k])
+    for a in bom.get("annotations") or []:
+        if a.get("subjects"):
+            a["subjects"] = keep(a["subjects"])
+    if "vulnerabilities" in bom:
+        left = []
+        for v in bom["vulnerabilities"] or []:
+            if v.get("affects"):
+                v["affects"] = [x for x in v["affects"] if x.get("ref") not in gone]
+                if not v["affects"]:
+                    continue
+            left.append(v)
+        bom["vulnerabilities"] = left
+
+
 def cmd_apply_bom(args):
     """A copy of a finished SBOM with the decisions applied to the components the match scan added.
     Prints the SBOM to stdout and one JSON summary line to stderr; 2 means no usable decision."""
@@ -843,6 +894,13 @@ def cmd_apply_bom(args):
     raw = read_raw(args.raw)
     if raw is None or not isinstance(bom, dict):
         return 1
+    try:
+        with open(args.decisions) as fh:
+            listed = json.load(fh)
+        if not isinstance(listed, list) or any(malformed(d) for d in listed):
+            return 3
+    except (OSError, ValueError, RecursionError):
+        return 3
     done = load_decisions(args.decisions)
     items = groups_of(raw)
     matched = sum(1 for i in items if verdict_of(i, done))
@@ -863,20 +921,30 @@ def cmd_apply_bom(args):
             continue        # the package manager already lists it
         c.setdefault("bom-ref", c.get("purl") or f"vendored:{c.get('name')}")
         added.append(c)
-    gone = {c.get("bom-ref") for c in comps} - {c.get("bom-ref") for c in others + added} - {None}
+    gone = refs_of(comps) - refs_of(others + added)
     bom["components"] = others + added
-    deps = [d for d in bom.get("dependencies") or [] if isinstance(d, dict) and d.get("ref") not in gone]
-    for d in deps:
-        if d.get("dependsOn"):
-            d["dependsOn"] = [r for r in d["dependsOn"] if r not in gone]
-    if "dependencies" in bom:
-        bom["dependencies"] = deps
+    drop_refs(bom, gone)
     if isinstance(bom.get("version"), int):
         bom["version"] += 1
     print(json.dumps(bom, ensure_ascii=False, indent=2))
     print(json.dumps({"decisions": len(done), "matched": matched, "leftOut": dropped, "pending": pending,
                       "components": len(bom["components"])}), file=sys.stderr)
     return 0
+
+
+def set_version(comp, version):
+    """Correct the version everywhere a vulnerability match reads it: the field, the CPE and the purl."""
+    comp["version"] = version
+    cpe = str(comp.get("cpe") or "")
+    parts = re.split(r"(?<!\\):", cpe)
+    if len(parts) > 5 and parts[:2] == ["cpe", "2.3"]:
+        parts[5] = re.sub(r"([^A-Za-z0-9._-])", r"\\\1", version)
+        comp["cpe"] = ":".join(parts)
+    purl = str(comp.get("purl") or "")
+    m = re.match(r"^([^?#]*)@[^@/?#]*([?#].*)?$", purl)
+    if m:
+        comp["purl"] = f"{m[1]}@{urllib.parse.quote(version, safe='.-_+~')}{m[2] or ''}"
+    comp["properties"] = [p for p in comp.get("properties") or [] if p.get("name") != "bomlens:versionCandidates"]
 
 
 def cmd_apply(args):
@@ -938,7 +1006,7 @@ def review_components(comps, items, done):
         comp["properties"] = list(comp.get("properties") or [])
         if d:
             if d["decision"] == "version":
-                comp["version"] = str(d["version"]).strip()
+                set_version(comp, d["version"].strip())
                 comp["properties"].append({"name": "bomlens:versionBasis", "value": "review"})
             comp["properties"].append({"name": "bomlens:review", "value": f"{d['decision']}: {d.get('reason', '')}".strip()})
         elif g and g["tier"] == "decide":

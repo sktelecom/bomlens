@@ -269,6 +269,10 @@
         "title": "SBOM (CycloneDX)",
         "desc": "정규화된 소프트웨어 구성 명세를 담은 CycloneDX JSON입니다. SPDX 2.3 사본이 필요하면 언제든 내보낼 수 있습니다."
       },
+      "reviewedSbom": {
+        "title": "검토를 반영한 SBOM",
+        "desc": "소스 일치 판정을 반영한 SBOM 사본입니다. 서명은 없습니다."
+      },
       "refusedSbom": {
         "title": "선언이 거부되어 남긴 SBOM",
         "desc": "선언 파일이 거부되기 전까지 스캔이 만든 SBOM입니다. 선언한 구성요소가 빠져 있으므로 제출할 SBOM이 아닙니다."

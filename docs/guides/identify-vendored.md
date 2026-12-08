@@ -126,4 +126,4 @@ On the new scan screen, turn on "Detect copied-in open source" and then "Also fi
 
 The review page quotes your source files. It is not part of the download bundle, and it cannot keep your progress after it is closed, so download the decisions file first.
 
-To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat` does not pass it.
+To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat` and the desktop app do not pass it.

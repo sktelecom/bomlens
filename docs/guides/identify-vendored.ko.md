@@ -124,4 +124,4 @@ SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX=versions.sqlite3 SCANOSS_RAW_OUT=raw
 
 검토 페이지에는 소스 파일 내용이 담깁니다. 일괄 내려받기에는 포함되지 않고, 페이지를 닫으면 진행 상태가 남지 않으니 판정 파일을 먼저 내려받으세요.
 
-부분 일치에 맞는 릴리스를 표시하려면 직접 만든 줄 색인을 지정해 웹 UI를 시작합니다. `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui` 형태입니다. `sbom-ui.bat`은 이 값을 전달하지 않습니다.
+부분 일치에 맞는 릴리스를 표시하려면 직접 만든 줄 색인을 지정해 웹 UI를 시작합니다. `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui` 형태입니다. `sbom-ui.bat`과 데스크톱 앱은 이 값을 전달하지 않습니다.

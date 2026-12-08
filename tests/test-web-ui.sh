@@ -8841,6 +8841,7 @@ echo '<!DOCTYPE html><p>review</p>' > "$MD/md_1.0_vendored_review.html"
 post_md() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "$1" "$BASE/match-decisions?id=${3:-md_1.0}"; }
 [ "$(post_md '[]' /dev/null '../../etc')" = "400" ] && pass "/match-decisions blocks a traversal scan id (400)" || fail "traversal id on /match-decisions"
 [ "$(post_md '{"a":1}')" = "400" ] && pass "/match-decisions refuses a document that is not a list (400)" || fail "non-list decisions"
+[ "$(post_md '[{"component":"pkg:github/openssl/openssl","decision":"coincidence","files":5}]')" = "400" ] && pass "/match-decisions answers 400 for fields of the wrong type" || fail "malformed fields"
 [ "$(post_md '[]' /dev/null nothing_1.0)" = "404" ] && pass "/match-decisions answers 404 for a scan with no match result" || fail "missing scan"
 [ "$(post_md '[{"component":"pkg:github/other/x","decision":"coincidence"}]')" = "422" ] && [ ! -e "$MD/md_1.0_bom.reviewed.json" ] \
     && pass "decisions that apply to nothing write no file (422)" || fail "unrelated decisions"

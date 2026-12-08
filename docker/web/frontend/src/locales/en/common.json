@@ -269,6 +269,10 @@
         "title": "SBOM (CycloneDX)",
         "desc": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 copy whenever you need one."
       },
+      "reviewedSbom": {
+        "title": "Reviewed SBOM",
+        "desc": "A copy of the SBOM with your source match decisions applied. Not signed."
+      },
       "refusedSbom": {
         "title": "SBOM kept after a refused declaration",
         "desc": "What the scan wrote before the declaration file was refused. The declared components are missing, so this is not the SBOM to submit."

@@ -8469,6 +8469,9 @@ class Handler(BaseHTTPRequestHandler):
                 r = subprocess.run([sys.executable, script, "apply-bom", bom, raw, src],
                                    stdout=fh, stderr=subprocess.PIPE, timeout=60)
             lines = r.stderr.decode("utf-8", "replace").strip().splitlines()
+            if r.returncode == 3:
+                self._send(400, json.dumps({"error": "not a decisions file"}))
+                return
             if r.returncode == 2:
                 self._send(422, json.dumps({"error": "no decision in this file applies to this scan"}))
                 return
