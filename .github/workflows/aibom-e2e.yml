@@ -82,9 +82,11 @@ jobs:
           test -f "$BOM"  || { echo "no SBOM produced"; exit 1; }
           test -f "$CONF" || { echo "no conformance report produced"; exit 1; }
 
+          # The model is the subject of its own SBOM (metadata.component); the
+          # selectors also read components[] for a document with several models.
           echo "=== model component: hashes + openness ==="
-          nhash=$(jq '[.components[]? | select(.type=="machine-learning-model") | .hashes[]? | select(.alg=="SHA-256")] | length' "$BOM")
-          nopen=$(jq '[.components[]? | select(.type=="machine-learning-model") | .properties[]? | select((.name//"")|startswith("openness:"))] | length' "$BOM")
+          nhash=$(jq '[(.metadata.component, .components[]?) | objects | select(.type=="machine-learning-model") | .hashes[]? | select(.alg=="SHA-256")] | length' "$BOM")
+          nopen=$(jq '[(.metadata.component, .components[]?) | objects | select(.type=="machine-learning-model") | .properties[]? | select((.name//"")|startswith("openness:"))] | length' "$BOM")
           echo "SHA-256 hashes: $nhash   openness props: $nopen"
           [ "$nhash" -ge 1 ] || { echo "FAIL: enrich added no SHA-256 hash from the HuggingFace LFS metadata"; exit 1; }
           [ "$nopen" -ge 1 ] || { echo "FAIL: enrich derived no openness properties"; exit 1; }
@@ -105,8 +107,8 @@ jobs:
           echo "=== file security: the real HuggingFace scan results reached the BOM ==="
           # Early warning for an upstream API change: the tree fields moving or
           # the security payload disappearing shows up here, not at a user.
-          scan=$(jq -r '[.components[]? | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:hf:scan:status") | .value] | first // ""' "$BOM")
-          fmts=$(jq -r '[.components[]? | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:weights:formats") | .value] | first // ""' "$BOM")
+          scan=$(jq -r '[(.metadata.component, .components[]?) | objects | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:hf:scan:status") | .value] | first // ""' "$BOM")
+          fmts=$(jq -r '[(.metadata.component, .components[]?) | objects | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:weights:formats") | .value] | first // ""' "$BOM")
           echo "scan status: $scan   weight formats: $fmts"
           case "$scan" in safe|queued) : ;; *) echo "FAIL: unexpected scan status '$scan' for a known-good model"; exit 1 ;; esac
           case "$fmts" in *safetensors*) : ;; *) echo "FAIL: weight formats missing safetensors"; exit 1 ;; esac
@@ -114,7 +116,7 @@ jobs:
           echo "=== risk assessment: verdicts stamped and profiled ==="
           PROF=out/aibom-e2e_1.0_ai-profile.json
           test -f "$PROF" || { echo "no AI profile produced"; exit 1; }
-          overall=$(jq -r '[.components[]? | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:assessment:overall") | .value] | first // ""' "$BOM")
+          overall=$(jq -r '[(.metadata.component, .components[]?) | objects | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:assessment:overall") | .value] | first // ""' "$BOM")
           nmodels=$(jq -r '.riskAssessment.models | length' "$PROF")
           echo "overall verdict: $overall   profiled models: $nmodels"
           [ -n "$overall" ] || { echo "FAIL: no assessment verdict stamped"; exit 1; }
