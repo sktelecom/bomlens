@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.9] - 2026-12-08
+
 ### Added
 
 - The web UI can ask for partial matches ("Also find partial matches"), open the source match review page, and apply its decisions file to a copy of the SBOM (`_bom.reviewed.json`). A line index is given with `SCANOSS_VERSION_INDEX` when the UI is started.
