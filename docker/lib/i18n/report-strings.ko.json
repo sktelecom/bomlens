@@ -372,5 +372,7 @@
   "risk.lc_incompatible": "충족 불가",
   "risk.lc_conditional": "배포 방식에 따라 달라짐",
   "risk.lc_unknown": "판정 불가",
-  "security.cpe_unverified_title": "CPE로 대조했지만 NVD 버전 범위는 확인하지 못함"
+  "security.cpe_unverified_title": "CPE로 대조했지만 NVD 버전 범위는 확인하지 못함",
+  "security.other_language_title": "GitHub 권고 기준 다른 언어 구현",
+  "security.foot_other_language": "다른 언어 구현: NVD는 이 CVE를 라이브러리의 모든 언어 구현이 함께 쓰는 제품으로 분류하지만, GitHub 권고는 다른 언어의 패키지만 지정합니다. 보고된 대로 목록과 건수에 포함합니다."
 }

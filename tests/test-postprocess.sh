@@ -5424,6 +5424,41 @@ for osn_case in "ol oracle" "almalinux alma" "amzn amazon"; do
 done
 
 # shard: same unit as the section above
+echo "== sec-other-language: a libthrift CVE the GitHub advisory places in another language is marked, not removed =="
+OLD="$WORK/otherlang"; mkdir -p "$OLD"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+    [ "$1" = "--output" ] && { out="$2"; shift; }
+    shift
+done
+echo '{"SchemaVersion":2,"Results":[{"Target":"sbom","Class":"lang-pkgs","Vulnerabilities":[
+ {"VulnerabilityID":"CVE-2026-41602","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.14.0","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar"}},
+ {"VulnerabilityID":"CVE-2026-43869","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.14.0","Severity":"MEDIUM","PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar"}},
+ {"VulnerabilityID":"CVE-2026-41602","PkgName":"github.com/apache/thrift","InstalledVersion":"0.14.0","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:golang/github.com/apache/thrift@v0.14.0"}}]}]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"libthrift","group":"org.apache.thrift","version":"0.14.0","purl":"pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar"}]}' > "$OLD/bom.json"
+PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$OLD/bom.json" "$OLD/r" proj >/dev/null 2>&1 || fail "scan-security.sh failed on the libthrift input"
+old_marked=$(jq -r '[.Results[].Vulnerabilities[] | select(has("bomlens:otherLanguage")) | "\(.VulnerabilityID) \(.PkgIdentifier.PURL) \(.["bomlens:otherLanguage"].advisory) \(.["bomlens:otherLanguage"].ecosystems | join(","))"] | join(";")' "$OLD/r_security.json")
+[ "$old_marked" = "CVE-2026-41602 pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar GHSA-wf45-q9ch-q8gh Go" ] \
+    && pass "only the libthrift finding the advisory places in Go is marked, with the advisory and its ecosystem" || fail "marked: '$old_marked'"
+[ "$(jq '[.Results[].Vulnerabilities[]] | length' "$OLD/r_security.json")" = "3" ] \
+    && pass "no finding is removed" || fail "findings: $(jq '[.Results[].Vulnerabilities[]] | length' "$OLD/r_security.json")"
+grep -q '| CVE-2026-41602 § | org.apache.thrift:libthrift |' "$OLD/r_security.md" && grep -q '^§ .*CVE-2026-41602 (GHSA-wf45-q9ch-q8gh, Go)' "$OLD/r_security.md" \
+    && ! grep -q '| CVE-2026-43869 §' "$OLD/r_security.md" \
+    && pass "the Markdown report marks the row and names the advisory" || fail "Markdown mark or footnote missing"
+grep -q 'GHSA-wf45-q9ch-q8gh (Go)">&sect;</span>' "$OLD/r_security.html" && grep -q '&sect; Another language' "$OLD/r_security.html" \
+    && pass "the HTML report marks the row and explains the mark" || fail "HTML mark or footnote missing"
+PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false REPORT_LANG=ko \
+    bash "$LIB/scan-security.sh" "$OLD/bom.json" "$OLD/ko" proj >/dev/null 2>&1
+grep -q '&sect; 다른 언어 구현' "$OLD/ko_security.html" \
+    && pass "the Korean HTML report explains the mark in Korean" || fail "Korean footnote missing"
+
+# shard: same unit as the section above
 echo "== sec-introduced-by: each finding names the direct dependency it arrives through =="
 IBDIR="$WORK/introby"; mkdir -p "$IBDIR"
 cat > "$FAKEBIN/trivy" <<'SH'

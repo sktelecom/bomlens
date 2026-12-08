@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A review page for source matches (`snippet-review.py`) with a decisions file, partial matching on request (`SCANOSS_SNIPPETS=true`), and a line index of your own releases (`snippet-versions.py`, `SCANOSS_VERSION_INDEX`) that lists every release a copied fragment can come from.
+- A `libthrift` finding whose GitHub advisory names only the Thrift library of another language (Go, npm, Python, Rust) is marked as another language's implementation in the security report and in `_security.json` (`bomlens:otherLanguage`, with the advisory). NVD files every Thrift binding as `apache:thrift`. The findings stay listed and counted.
 
 ### Fixed
 
