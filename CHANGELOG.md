@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A review page for source matches (`snippet-review.py`) with a decisions file, partial matching on request (`SCANOSS_SNIPPETS=true`), and a line index of your own releases (`snippet-versions.py`, `SCANOSS_VERSION_INDEX`) that lists every release a copied fragment can come from.
 
+### Fixed
+
+- When Maven cannot read a project (a parent POM it cannot find, for one), the dependencies written in the root `pom.xml` are now direct dependencies of the project. They had no link from the project root.
+
 ## [v1.15.8] - 2026-12-08
 
 ### Fixed

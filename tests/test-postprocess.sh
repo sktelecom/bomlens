@@ -4879,6 +4879,35 @@ else
     echo "  (node not available; skipped)"
 fi
 
+# shard: own unit
+echo "== maven-declared-links: pom.xml dependencies are linked to the root when Maven could not read the project =="
+MDL="$WORK/mavendeclared"; mkdir -p "$MDL/proj"
+{ echo 'log() { echo "$1"; }'
+  sed -n '/^# --- maven declared links ---$/,/^# --- end maven declared links ---$/p' "$LIB/build-prep.sh"
+} > "$MDL/block.sh"
+echo '<project/>' > "$MDL/proj/pom.xml"
+cat > "$MDL/bom.json" <<'MDLEOF'
+{"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:maven/com.example/svc@1.0.0?type=jar"}},
+ "components":[
+  {"bom-ref":"pkg:maven/org.example/a@1.0?type=jar","purl":"pkg:maven/org.example/a@1.0?type=jar","properties":[{"name":"internal:SrcFile","value":"/app/pom.xml"}]},
+  {"bom-ref":"pkg:maven/org.example/b@2.0?type=jar","purl":"pkg:maven/org.example/b@2.0?type=jar","evidence":{"identity":[{"field":"purl","methods":[{"technique":"manifest-analysis","value":"pom.xml"}]}]}},
+  {"bom-ref":"pkg:maven/org.example/m@3.0?type=jar","purl":"pkg:maven/org.example/m@3.0?type=jar","properties":[{"name":"internal:SrcFile","value":"/app/module/pom.xml"}]}],
+ "dependencies":[{"ref":"pkg:maven/com.example/svc@1.0.0?type=jar","dependsOn":[]}]}
+MDLEOF
+jq '.dependencies[0].dependsOn = ["pkg:maven/org.example/a@1.0?type=jar"]' "$MDL/bom.json" > "$MDL/linked.json"
+if command -v node >/dev/null 2>&1; then
+    (cd "$MDL/proj" && OUT="$MDL/bom.json" SRC=/app rc=0 sh "$MDL/block.sh" >/dev/null)
+    mdl_got=$(jq -r '.dependencies[] | select(.ref == "pkg:maven/com.example/svc@1.0.0?type=jar") | .dependsOn | join(" ")' "$MDL/bom.json")
+    [ "$mdl_got" = "pkg:maven/org.example/a@1.0?type=jar pkg:maven/org.example/b@2.0?type=jar" ] \
+        && pass "root pom.xml dependencies linked; a module's are not" || fail "root depends on: $mdl_got"
+    (cd "$MDL/proj" && OUT="$MDL/linked.json" SRC=/app rc=0 sh "$MDL/block.sh" >/dev/null)
+    mdl_kept=$(jq -r '.dependencies[0].dependsOn | join(" ")' "$MDL/linked.json")
+    [ "$mdl_kept" = "pkg:maven/org.example/a@1.0?type=jar" ] \
+        && pass "a root that already has links is left alone" || fail "root depends on: $mdl_kept"
+else
+    echo "  (node not available; skipped)"
+fi
+
 echo "== npm-declared-only: package.json's dependencies are listed when no npm package was resolved =="
 # The block of build-prep.sh between its markers, run on a project with no lock
 # file and an SBOM with no npm package.
