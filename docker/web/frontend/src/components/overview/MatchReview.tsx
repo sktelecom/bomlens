@@ -3,11 +3,11 @@
 import { useRef, useState } from "react";
 import { CodeSquareIcon, LinkExternalIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
-import { Button, LinkButton } from "@primer/react";
+import { Button, LinkButton, ProgressBar } from "@primer/react";
 
-import { applyMatchDecisions, fileUrl, type DoneEvent, type MatchDecisionsOutcome, type ResultFile } from "../../lib/api";
+import { applyMatchDecisions, fileUrl, type DoneEvent, type MatchDecisionsOutcome } from "../../lib/api";
 import { useFormatNumber } from "../../lib/format";
-import { pendingReasons, reviewedSbomName, reviewPage } from "../../lib/matchReview";
+import { pendingReasons, progress, reviewedSbomName, reviewPage } from "../../lib/matchReview";
 
 /** Whether the scan has sources waiting for a decision that a page can open. */
 export function hasPendingMatches(result: DoneEvent): boolean {
@@ -53,13 +53,13 @@ export function MatchReview({
   result,
   scanId,
   screen = false,
-  onResultsChange,
+  onResultPatch,
 }: {
   result: DoneEvent;
   scanId: string | null;
   screen?: boolean;
-  /** The reviewed SBOM was written, so the artifact list changed. */
-  onResultsChange?: (files: ResultFile[]) => void;
+  /** A decisions file was applied: the artifact list and the counts changed. */
+  onResultPatch?: (patch: Partial<DoneEvent>) => void;
 }) {
   const { t, i18n } = useTranslation();
   const fmt = useFormatNumber();
@@ -81,6 +81,7 @@ export function MatchReview({
   const counts = scanoss.counts;
   const showOpen = screen || !hasPendingMatches(result);
   const reviewed = reviewedSbomName(result);
+  const done = counts ? progress(counts) : null;
 
   const send = async (file: File) => {
     setBusy(true);
@@ -88,7 +89,12 @@ export function MatchReview({
     const next = await applyMatchDecisions(scanId, await file.text());
     setOutcome(next);
     setBusy(false);
-    if (next.ok && next.results) onResultsChange?.(next.results);
+    if (next.ok) {
+      onResultPatch?.({
+        ...(next.results && { results: next.results }),
+        ...(next.counts && { scanoss: { ...scanoss, counts: next.counts } }),
+      });
+    }
   };
 
   return (
@@ -96,6 +102,12 @@ export function MatchReview({
       <div className="bl-box-head"><h2 id="match-review-title">{t(screen ? "matchReview.screenTitle" : "matchReview.title")}</h2></div>
       <div className="bl-box-body bl-stack-8">
         <p className="bl-muted bl-small bl-flat">{t("matchReview.body")}</p>
+        {done && (
+          <div className="bl-stack-8" data-testid="match-progress">
+            <ProgressBar progress={(done.done / done.total) * 100} aria-label={t("matchReview.progressLabel")} />
+            <span className="bl-small">{t("matchReview.progress", { done: fmt(done.done), total: fmt(done.total) })}</span>
+          </div>
+        )}
         {counts && (
           <dl className="bl-match-tiers" data-testid="match-counts">
             {(["decide", "auto", "reference"] as const).map((tier) => (

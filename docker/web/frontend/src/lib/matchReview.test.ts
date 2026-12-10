@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DoneEvent } from "./api";
-import { pendingReasons, reviewedSbomName, reviewPage } from "./matchReview";
+import { pendingReasons, progress, reviewedSbomName, reviewPage } from "./matchReview";
 
 const result = (over: Partial<DoneEvent>): DoneEvent =>
   ({ ok: true, mode: "SOURCE", id: "a_1", results: [], sbom: null, security: null, conformance: null, ...over }) as DoneEvent;
@@ -31,8 +31,20 @@ describe("reviewPage", () => {
 describe("pendingReasons", () => {
   it("lists the reasons present, in a fixed order", () => {
     expect(
-      pendingReasons({ decide: 3, auto: 0, reference: 0, decided: 0, reasons: { copyleft: 1, contest: 2, partial: 0 } }),
+      pendingReasons({ decide: 3, auto: 0, reference: 0, decided: 0, total: 3, reasons: { copyleft: 1, contest: 2, partial: 0 } }),
     ).toEqual([["contest", 2], ["copyleft", 1]]);
+  });
+});
+
+describe("progress", () => {
+  const counts = { decide: 26, auto: 4, reference: 7, decided: 0, total: 38, reasons: {} };
+
+  it("says nothing before a decisions file is applied", () => {
+    expect(progress(counts)).toBeNull();
+  });
+
+  it("counts what was decided of what needed a decision", () => {
+    expect(progress({ ...counts, decided: 13 })).toEqual({ done: 12, total: 38 });
   });
 });
 

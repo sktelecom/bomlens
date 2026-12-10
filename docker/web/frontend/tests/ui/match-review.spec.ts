@@ -18,7 +18,7 @@ const DONE = {
     status: "matched",
     count: 3,
     review: { en: "demo_1.0_vendored_review.html", ko: "demo_1.0_vendored_review.ko.html" },
-    counts: { decide: 26, auto: 4, reference: 7, decided: 0, reasons: { partial: 20, contest: 6 } },
+    counts: { decide: 26, auto: 4, reference: 7, decided: 0, total: 26, reasons: { partial: 20, contest: 6 } },
   },
 };
 
@@ -70,6 +70,7 @@ test("applying a decisions file reports the result and keeps the reviewed SBOM l
         matched: 2,
         leftOut: 1,
         pending: 24,
+        counts: { decide: 24, auto: 4, reference: 7, decided: 2, total: 26, reasons: { partial: 18, contest: 6 } },
         results: [...DONE.results, { name: "demo_1.0_bom.reviewed.json", size: 10 }],
       }),
     }),
@@ -80,6 +81,10 @@ test("applying a decisions file reports the result and keeps the reviewed SBOM l
     .locator('input[type="file"]')
     .setInputFiles({ name: "d.json", mimeType: "application/json", buffer: Buffer.from("[]") });
   await expect(page.getByTestId("match-review").getByRole("status")).toContainText("Applied 2 decision(s)");
+  // The counts follow the applied file: the entry row, the box and the sidebar.
+  await expect(page.getByTestId("match-entry")).toContainText("24 source matches are waiting for a decision");
+  await expect(page.getByTestId("match-progress")).toContainText("2 of 26 decided");
+  await expect(page.getByTestId("nav-count-matches")).toHaveText("24");
   // The section of its own reads the refreshed result.
   await page.getByRole("link", { name: /Source match review/ }).click();
   await expect(page.getByTestId("match-reviewed").getByRole("link")).toHaveText("demo_1.0_bom.reviewed.json");
@@ -105,9 +110,20 @@ for (const theme of ["light", "dark"]) {
     await page.addInitScript((t) => localStorage.setItem("sbom.theme", t), theme);
     await open(page, DONE);
     await page.getByTestId("match-entry").waitFor();
+    await expect(page.getByTestId("match-progress")).toHaveCount(0);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await page.goto("/#/scan/demo_1.0/matches");
     await page.getByTestId("match-reasons").waitFor();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
+
+test("a finished review shows its progress and nothing waiting", async ({ page }) => {
+  const counts = { decide: 0, auto: 4, reference: 7, decided: 26, total: 26, reasons: {} };
+  await open(page, { ...DONE, scanoss: { ...DONE.scanoss, counts } });
+  await expect(page.getByTestId("match-progress")).toContainText("26 of 26 decided");
+  await expect(page.getByTestId("match-entry")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Open the review page" })).toBeVisible();
+  await expect(page.getByTestId("nav-count-matches")).toHaveText("0");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});

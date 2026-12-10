@@ -3525,32 +3525,59 @@ def _has_matches(path):
 _MATCH_COUNTS_CACHE = {}
 
 
+def _count_matches(raw, decisions=None):
+    """`snippet-review.py counts` (the same grouping as `queue`) as a dict, or
+    None when it cannot be computed."""
+    argv = [sys.executable, os.path.join(LIB_DIR, "snippet-review.py"), "counts", raw]
+    if decisions:
+        argv += ["--decisions", decisions]
+    try:
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if r.returncode != 0:
+            raise ValueError(r.stderr.decode("utf-8", "replace")[-500:])
+        return _as_counts(json.loads(r.stdout.decode("utf-8")))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as err:
+        sys.stderr.write("[ui] could not count the source matches in %s: %s\n" % (os.path.basename(raw), err))
+        return None
+
+
+def _as_counts(got):
+    """The numbers of a counts document and nothing else; raises when it is not one."""
+    counts = {k: int(got[k]) for k in ("decide", "auto", "reference", "decided", "total")}
+    counts["reasons"] = {str(k): int(v) for k, v in _as_dict(got.get("reasons")).items()}
+    return counts
+
+
 def match_counts(raw):
     """How many sources of a raw match result wait for a decision and how many the
-    review page settles or only lists (`snippet-review.py counts`, the same grouping
-    as `queue`). None when it cannot be computed; the review page still opens."""
+    review page settles or only lists, before any decision. None when it cannot be
+    computed; the review page still opens."""
     try:
         st = os.stat(raw)
         sig = (st.st_mtime_ns, st.st_size)
-        hit = _MATCH_COUNTS_CACHE.get(raw)
-        if hit and hit[0] == sig:
-            return hit[1]
     except OSError:
         return None
-    counts = None
-    try:
-        r = subprocess.run([sys.executable, os.path.join(LIB_DIR, "snippet-review.py"), "counts", raw],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-        if r.returncode != 0:
-            raise ValueError(r.stderr.decode("utf-8", "replace")[-500:])
-        got = json.loads(r.stdout.decode("utf-8"))
-        counts = {k: int(got[k]) for k in ("decide", "auto", "reference", "decided")}
-        counts["reasons"] = {str(k): int(v) for k, v in _as_dict(got.get("reasons")).items()}
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as err:
-        sys.stderr.write("[ui] could not count the source matches in %s: %s\n" % (os.path.basename(raw), err))
-        counts = None
+    hit = _MATCH_COUNTS_CACHE.get(raw)
+    if hit and hit[0] == sig:
+        return hit[1]
+    counts = _count_matches(raw)
     _MATCH_COUNTS_CACHE[raw] = (sig, counts)
     return counts
+
+
+def applied_match_counts(run_id, raw):
+    """The counts kept when a decisions file was last applied (POST
+    /match-decisions), unless the match result is newer than they are."""
+    p = run_file(run_id, "_match_counts.json")
+    if not p:
+        return None
+    try:
+        if os.stat(p).st_mtime_ns < os.stat(raw).st_mtime_ns:
+            return None
+        with open(p, "rb") as fh:
+            return _as_counts(_as_dict(json.load(fh)))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
 
 
 def scanoss_status(run_id):
@@ -3581,7 +3608,7 @@ def scanoss_status(run_id):
                 pages[lang] = os.path.basename(page)
         if pages:
             out["review"] = pages
-            counts = match_counts(raw)
+            counts = applied_match_counts(run_id, raw) or match_counts(raw)
             if counts:
                 out["counts"] = counts
     return out
@@ -8506,7 +8533,8 @@ class Handler(BaseHTTPRequestHandler):
     def _match_decisions(self, qs):
         """POST /match-decisions?id=<scan id>, the decisions file as the body:
         write `<prefix>_bom.reviewed.json`, a copy of the scan's SBOM with the
-        decisions applied. The SBOM and reports of the scan are left as they are."""
+        decisions applied, and `<prefix>_match_counts.json`, how many sources are
+        left. The SBOM and reports of the scan are left as they are."""
         rid = (qs.get("id") or [""])[0]
         if not scan_id_ok(rid):
             self._send(400, json.dumps({"error": "bad scan id"}))
@@ -8552,6 +8580,21 @@ class Handler(BaseHTTPRequestHandler):
                 raise OSError("\n".join(lines)[-500:])
             result = json.loads(lines[-1])
             os.replace(tmp, out)
+            # Only the numbers are kept, so the pages can say what is left;
+            # the decisions and their reasons are not. Internal to the UI: the
+            # name is not in ARTIFACT_SUFFIXES, so it is not listed or bundled.
+            counts = _count_matches(raw, src)
+            kept = bom[: -len("_bom.json")] + "_match_counts.json"
+            try:
+                if counts:
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        json.dump(counts, fh)
+                    os.replace(tmp, kept)
+                    result["counts"] = counts
+                elif os.path.exists(kept):
+                    os.remove(kept)
+            except OSError as err:
+                sys.stderr.write("[ui] could not keep the match counts for %s: %s\n" % (rid, err))
         except (OSError, ValueError, IndexError, subprocess.SubprocessError) as err:
             sys.stderr.write("[ui] match decisions failed for %s: %s\n" % (rid, err))
             self._send(500, json.dumps({"error": "could not apply the decisions"}))

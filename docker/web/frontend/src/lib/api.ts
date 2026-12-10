@@ -869,6 +869,8 @@ export interface MatchCounts {
   /** Small matches, listed for information only. */
   reference: number;
   decided: number;
+  /** How many needed a decision before any was made. */
+  total: number;
   /** Why the waiting ones wait; one source can have several reasons. */
   reasons: Record<string, number>;
 }
@@ -1917,7 +1919,7 @@ export async function importVex(scanId: string, text: string): Promise<VexImport
 }
 
 export type MatchDecisionsOutcome =
-  | { ok: true; file: string; matched: number; leftOut: number; pending: number; results?: ResultFile[] }
+  | { ok: true; file: string; matched: number; leftOut: number; pending: number; results?: ResultFile[]; counts?: MatchCounts }
   | { ok: false; status: number };
 
 /** Apply a source match decisions file (its text) to a finished scan: the server
@@ -1939,6 +1941,7 @@ export async function applyMatchDecisions(scanId: string, text: string): Promise
       leftOut: Number(j.leftOut),
       pending: Number(j.pending),
       results: Array.isArray(j.results) ? j.results : undefined,
+      counts: j.counts,
     };
   } catch {
     return { ok: false, status: 0 };

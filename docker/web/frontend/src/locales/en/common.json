@@ -24,6 +24,8 @@
     "noMatch": "No decision in this file applies to this scan.",
     "invalid": "This is not a decisions file from the review page.",
     "failed": "The decisions could not be applied.",
+    "progress": "{{done}} of {{total}} decided",
+    "progressLabel": "Match progress",
     "reviewedLabel": "Reviewed SBOM:",
     "reviewedNone": "not made yet",
     "none": "No source matches were found.",

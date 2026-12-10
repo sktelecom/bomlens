@@ -79,13 +79,13 @@ q="$(python3 "$TOOL" queue "$TMP/raw.json" 2>/dev/null | awk -F'\t' '{print $2}'
 # ---- counts ---------------------------------------------------------------------------
 c="$(python3 "$TOOL" counts "$TMP/raw.json" 2>/dev/null)"
 queued="$(python3 "$TOOL" queue "$TMP/raw.json" 2>/dev/null | wc -l | tr -d ' ')"
-[ "$(jq -r '.decide' <<<"$c")" = "$queued" ] && [ "$(jq -r '.decided' <<<"$c")" = "0" ] \
+[ "$(jq -r '.decide' <<<"$c")" = "$queued" ] && [ "$(jq -r '.decided' <<<"$c")" = "0" ] && [ "$(jq -r '.total' <<<"$c")" = "$queued" ] \
     && [ "$(jq -r '.auto' <<<"$c")" -ge 1 ] && [ "$(jq -r '.reference' <<<"$c")" -ge 1 ] \
     && [ "$(jq -r '.reasons.contest' <<<"$c")" = "2" ] && [ "$(jq -r '.reasons.license' <<<"$c")" = "1" ] \
     && pass "counts agree with the queue and break the waiting ones down by reason" || fail "unexpected counts" "$c (queue $queued)"
 printf '[{"component":"pkg:github/acme/libbar","decision":"coincidence"},{"component":"pkg:github/acme/libfoo","decision":"coincidence"}]' > "$TMP/dec-counts.json"
 d="$(python3 "$TOOL" counts "$TMP/raw.json" --decisions "$TMP/dec-counts.json" 2>/dev/null)"
-[ "$(jq -r '.decided' <<<"$d")" = "2" ] && [ "$(jq -r '.decide' <<<"$d")" = "$((queued - 1))" ] \
+[ "$(jq -r '.decided' <<<"$d")" = "2" ] && [ "$(jq -r '.decide' <<<"$d")" = "$((queued - 1))" ] && [ "$(jq -r '.total' <<<"$d")" = "$queued" ] \
     && [ "$(jq -r '.auto' <<<"$d")" = "$(($(jq -r '.auto' <<<"$c") - 1))" ] \
     && pass "a decided source is counted as decided and in no tier" || fail "unexpected counts with decisions" "$d"
 

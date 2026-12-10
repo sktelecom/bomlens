@@ -24,6 +24,8 @@
     "noMatch": "이 파일에는 이 스캔에 해당하는 판정이 없습니다.",
     "invalid": "검토 페이지에서 받은 판정 파일이 아닙니다.",
     "failed": "판정을 적용하지 못했습니다.",
+    "progress": "판정 필요 {{total}}건 중 {{done}}건 완료",
+    "progressLabel": "판정 진행",
     "reviewedLabel": "검토 반영 SBOM:",
     "reviewedNone": "아직 만들지 않음",
     "none": "일치한 소스가 없습니다.",

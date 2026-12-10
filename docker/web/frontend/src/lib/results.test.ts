@@ -122,7 +122,7 @@ describe("source match review", () => {
       status: "matched",
       count: 2,
       review: { en: "demo_1.0_vendored_review.html" },
-      counts: { decide: 0, auto: 2, reference: 0, decided: 0, reasons: {} },
+      counts: { decide: 0, auto: 2, reference: 0, decided: 0, total: 0, reasons: {} },
     },
   });
 

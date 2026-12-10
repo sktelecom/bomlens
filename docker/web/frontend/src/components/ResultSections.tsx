@@ -102,12 +102,12 @@ export function ResultSection({
           recent={recent}
           generatedAt={generatedAt}
           onReportProblem={onReportProblem}
-          onResultsChange={onResultsChange}
+          onResultPatch={onResultPatch}
         />
       );
 
     case "matches":
-      return <MatchReview key={scanId} result={result} scanId={scanId} screen onResultsChange={onResultsChange} />;
+      return <MatchReview key={scanId} result={result} scanId={scanId} screen onResultPatch={onResultPatch} />;
 
     case "components":
       return (
