@@ -17,6 +17,7 @@ import {
   exportVex,
   fetchSpdx3Map,
   importVex,
+  applyMatchDecisions,
   makeDeclarationTemplate,
   saveAiDeclaration,
   formSourceOf,
@@ -308,6 +309,17 @@ describe("network functions", () => {
     expect(await getCapabilities()).toEqual({ firmware: false, scanoss: false, docker: true });
   });
 
+  it("applyMatchDecisions posts the file and reports a refusal as an outcome", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ file: "p_bom.reviewed.json", matched: 1, leftOut: 1, pending: 0 }) })
+      .mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({}) });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await applyMatchDecisions("p 1", "[]")).toEqual({ ok: true, file: "p_bom.reviewed.json", matched: 1, leftOut: 1, pending: 0 });
+    expect(fetchMock.mock.calls[0][0]).toBe("/match-decisions?id=p%201");
+    expect(await applyMatchDecisions("p", "[]")).toEqual({ ok: false, status: 422 });
+  });
+
   it("importVex posts the document text and reports the outcome instead of throwing", async () => {
     const good = {
       imported: 1,
@@ -535,6 +547,12 @@ describe("startScan", () => {
     startScan({ ...PARAMS, gitRef: "v1.2.0" }, handlers());
     const qs = new URLSearchParams(FakeEventSource.last!.url.split("?")[1]);
     expect(qs.get("git_ref")).toBe("v1.2.0");
+  });
+
+  it("sends the partial match option", () => {
+    startScan({ ...PARAMS, identifyVendored: true, matchPartial: true }, handlers());
+    const qs = new URLSearchParams(FakeEventSource.last!.url.split("?")[1]);
+    expect(qs.get("match_partial")).toBe("true");
   });
 
   it("sends the Hugging Face model lookup option", () => {

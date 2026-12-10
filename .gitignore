@@ -27,6 +27,10 @@ bom.json
 *_security_epss.json
 *_completeness.json
 *_vendored.cdx.json
+*_vendored_raw.json
+*_vendored_review.html
+*_vendored_review.ko.html
+*_bom.reviewed.json
 *_modelica.cdx.json
 *_cocoapods.cdx.json
 *_conda.cdx.json

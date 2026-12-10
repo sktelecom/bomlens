@@ -13,7 +13,7 @@ import { ApiError, saveVexVerdict, VEX_STATES, type VexReceived, type VexState, 
 import { IS_STATIC_DEMO } from "@/lib/demo";
 import { useToast } from "@/lib/toast";
 
-import { FixedVersions, StatusLabels, VEX_VARIANT } from "./cells";
+import { FixedVersions, MatchCaveats, StatusLabels, VEX_VARIANT } from "./cells";
 import { vulnLinks, type VexFields } from "./vexFields";
 import { VEX_LABEL_KEY } from "./vulnStatus";
 
@@ -139,6 +139,7 @@ export function VulnPanel({
             </dd>
           </dl>
         </section>
+        <MatchCaveats vuln={v} />
         {v.description && (
           <section>
             <h3 className="bl-vp-h">{t("result.vulnDescription")}</h3>

@@ -9,7 +9,8 @@
 # files, so this is the run that exercises real project layouts.
 #
 # The corpus is tests/corpus/real-corpus.tsv (name, ecosystem, repository, tag,
-# commit, lockfile). Each repository is fetched at its pinned commit, scanned
+# commit, lockfile, expect). expect is "empty" for a repository that declares no
+# production dependency, so an empty result is the correct one; "-" otherwise. Each repository is fetched at its pinned commit, scanned
 # with `scan-sbom.sh --generate-only --fail-on empty-result`, and the source
 # tree is checked for changes afterwards.
 #
@@ -43,7 +44,8 @@
 #   undetermined  no quality result: the repository could not be fetched (network), or
 #                 the scan could not judge (exit 5; usually a scanner image older than
 #                 --fail-on, see FAIL_ON_ARGS)
-# Exit code: 1 when any repository is empty, failed or timed out, or changed its source
+# Exit code: 1 when any repository is empty (unless its expect column says so) or found
+# components where none are expected, failed or timed out, or changed its source
 # tree (build output that the repository ignores counts too); when license coverage
 # regressed (against BASELINE_FILE or a floor); or when nothing at all could be
 # measured. Otherwise 0. Without a running Docker engine the script skips (exit 0).
@@ -109,8 +111,8 @@ fetch_pinned() {  # fetch_pinned <url> <commit> <dir> <log>
 
 FAILED_ANY=0; SELECTED=0; MEASURED=0
 # The corpus is read on fd 3 so nothing a child process does with stdin can eat it.
-while IFS=$'\t' read -r -u 3 name eco url tag commit lock; do
-    lock="${lock%$'\r'}"
+while IFS=$'\t' read -r -u 3 name eco url tag commit lock expect; do
+    lock="${lock%$'\r'}"; expect="${expect%$'\r'}"
     case "$name" in ''|'#'*) continue ;; esac
     wanted "$name" "$eco" || continue
     SELECTED=$((SELECTED + 1))
@@ -179,10 +181,17 @@ while IFS=$'\t' read -r -u 3 name eco url tag commit lock; do
     elif [ "$rc" -ne 0 ] || [ -z "$bom_ok" ]; then status=failed
     else status=ok; fi
     case "$status" in undetermined) ;; *) MEASURED=$((MEASURED + 1)) ;; esac
-    case "$status" in ok|undetermined) ;; *) FAILED_ANY=1 ;; esac
+    note=""
+    if [ "$expect" = empty ]; then
+        case "$status" in
+            empty) note=" (expected: no production dependency)" ;;
+            ok) note=" (none expected: the repository declares no production dependency)"; FAILED_ANY=1 ;;
+        esac
+    fi
+    case "$status:$expect" in ok:*|undetermined:*|empty:empty) ;; *) FAILED_ANY=1 ;; esac
     [ "$clean" = yes ] || FAILED_ANY=1
 
-    echo "  $status: exit=$rc components=$comps purl=${purl}% license=${lic}% tree_clean=$clean (${secs}s)"
+    echo "  $status: exit=$rc components=$comps purl=${purl}% license=${lic}% tree_clean=$clean (${secs}s)$note"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$name" "$eco" "$lock" "$status" "$rc" "$comps" "$purl" "$lic" "$secs" "$clean" >> "$RESULTS"
 done 3< "$CORPUS_FILE"

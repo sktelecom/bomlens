@@ -7,10 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.9] - 2026-12-08
+
 ### Added
 
+- The web UI can ask for partial matches ("Also find partial matches"), open the source match review page, and apply its decisions file to a copy of the SBOM (`_bom.reviewed.json`). A line index is given with `SCANOSS_VERSION_INDEX` when the UI is started.
+- A review page for source matches (`snippet-review.py`) with a decisions file, partial matching on request (`SCANOSS_SNIPPETS=true`), and a line index of your own releases (`snippet-versions.py`, `SCANOSS_VERSION_INDEX`) that lists every release a copied fragment can come from.
+- A `libthrift` finding whose GitHub advisory names only the Thrift library of another language (Go, npm, Python, Rust) is marked as another language's implementation in the security report and in `_security.json` (`bomlens:otherLanguage`, with the advisory). NVD files every Thrift binding as `apache:thrift`. The findings stay listed and counted.
+- The web UI's vulnerability table labels the findings the security report marks as version unverified (`--deep-cve`) or as another language's implementation, and the detail panel explains each label.
+
+### Fixed
+
+- A license expression with many ANDed `(A OR B)` groups, such as the one some Linux distributions give `kernel-headers`, no longer makes license classification take exponential time and memory. Above 64 alternatives the class and the conflict verdict now come from the expression tree, with the result the full expansion would give, instead of from the unparsed string. The web UI does the same.
+- When Trivy cannot match an SBOM's operating-system packages (a Red Hat release or content set with no CPE entry in its database, "unable to find CPE indices"), the other components are now scanned without them instead of the whole security report failing. The report, `_security.json` (`ScanError` with `Scope: "os-packages"`) and the web UI say that the OS packages were not checked, and the result stays graded partial.
+- When Maven cannot read a project (a parent POM it cannot find, for one), the dependencies written in the root `pom.xml` are now direct dependencies of the project. They had no link from the project root.
+
+## [v1.15.8] - 2026-12-08
+
+### Fixed
+
+- A container image built on Oracle Linux, AlmaLinux or Amazon Linux now gets its OS package vulnerabilities. Syft names these systems and their packages `ol`, `almalinux` and `amzn`, which Trivy does not read; Trivy's input copy uses its own names and the SBOM keeps syft's.
+- In a `yarn.lock` project, only the packages `package.json` declares are direct dependencies of the project. Every locked package was listed as one.
+- A yarn, pnpm or bun project no longer loses packages that its production dependencies use, along with their vulnerabilities. A package needed only by the locked version of its parent was dropped as a development dependency.
+- The deep CVE match finds the NVD records of `libthrift` (filed as `apache:thrift`) and of the Spring Cloud Config, Function, Gateway and Netflix artifacts. Spring Cloud artifacts are no longer matched against Spring Framework CVEs.
+- A Maven `system` dependency, a jar the project carries and ships, is no longer left out with the `provided` ones.
+- The `bomlens-deep-cve` image can run as a non-root user. Its bundled grype database was readable by root only, so the deep CVE step failed with `permission denied` under a runner that sets a user.
+- A project with manifests of two ecosystems in one folder (such as `package.json` and `requirements.txt`) no longer leaves one of them cut off from the dependency graph. The scope filters kept only links between listed components and the root, which removed the sub-project cdxgen links the other ecosystem through.
+- A `pom.xml` or `package.json` in a subfolder whose dependencies cannot be resolved no longer yields a result that reads as complete. When cdxgen falls back to reading `pom.xml` itself, the step `maven-dependency-tree` is recorded as failed, and a `package.json` with no lock file and none of its dependencies resolved gets its declared dependencies listed, as one at the root already did.
+
+### Added
+
+- The engine runner takes a `grype_db` volume, a grype database the deep CVE match reads in place of the image's own, for a network that cannot download one.
+- `BOMLENS_MAVEN_INCLUDE_PROVIDED=1` keeps Maven `provided` dependencies in the result, marked with the property `bomlens:mavenScope`.
+- `binarykb.py build` makes a knowledge base that holds strings and tables as hashes, records the source archives it was built from, and takes an optional download address and package URL in `kb.csv`. A component found with such a base carries the package URL when no other pass gave it one. BomLens v1.15.7 and earlier cannot read this format.
 - `LICENSE_REGISTRY_EXCLUDE` names purl prefixes that the registry licence lookup (`--license-registry`) never asks about, such as in-house packages whose names should not leave the network. The engine runner takes it as a scan option.
 - The engine runner passes the addresses where stage 1 asks registries for licences (`NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`) from `stage1_env`, so a scan on a network that reaches only a mirror can keep the licence lookup on.
+
+### Changed
+
+- With `--binary-kb`, a firmware scan reads the ELF files of the whole extraction (a second system tree, container layers, driver archives) beside the rootfs. A component can then appear more than once, with different versions or candidate lists. `FW_EXTRA_ROOTS=false` reads the rootfs only. `scan-sbom.sh` now also passes `FW_BINKB_MAX_FILES`, `FW_BINKB_MAX_BYTES` and `FW_BINKB_TRUST_NEWEST` to the scan.
+- Binary knowledge base identification reports a component from a file only when its strings reach the threshold both with and without the symbol names, so a wrapper or a table of function names is no longer reported as carrying it.
 
 ## [v1.15.7] - 2026-11-28
 

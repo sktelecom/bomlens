@@ -294,6 +294,10 @@ ARTIFACT_SUFFIXES = (
     # what the Overview banner and the reports read, so it is listed and
     # downloaded with the rest of the scan.
     "_completeness.json",
+    # The SBOM with the source match decisions applied (POST /match-decisions).
+    # The match result and review pages beside it quote the sources, so they are
+    # not listed and not part of the download bundle.
+    "_bom.reviewed.json",
 )
 
 # Recent-scans sidebar shows the newest N; older scans stay on disk but are not
@@ -2148,6 +2152,15 @@ def security_summary(run_id):
                         row["vexReceived"]["source"] = recv_source
                 if reach:
                     row["reachability"] = reach
+                # --deep-cve: an NVD CPE match whose affected version range was
+                # not checked against NVD (the report's dagger).
+                if v.get("bomlens:cpeVersionUnverified") is True:
+                    row["cpeVersionUnverified"] = True
+                # A CVE the GitHub advisory places in another language's package
+                # (the report's section sign). Listed and counted as reported.
+                other_lang = _other_language_of(v)
+                if other_lang:
+                    row["otherLanguage"] = other_lang
                 rows.append(row)
     sev["TOTAL"] = sum(sev.values())
     sev["vulnerabilities"] = vulns
@@ -2166,6 +2179,10 @@ def security_summary(run_id):
     err = data.get("ScanError")
     if isinstance(err, dict) and err.get("Message"):
         sev["scanError"] = str(err["Message"])[:400]
+        # Only the OS packages went unchecked (Trivy could not match them);
+        # the findings cover the other components.
+        if err.get("Scope") == "os-packages":
+            sev["scanErrorScope"] = "os-packages"
     # How many judgements are on file for this scan, whether or not their CVE
     # is still among the findings (the sidecar outlives a re-scan): the UI
     # offers the VEX export on this count, not on the rows in view.
@@ -2286,6 +2303,29 @@ def _reachability_of(v):
     return out
 
 
+def _other_language_of(v):
+    """scan-security.sh's "bomlens:otherLanguage" {advisory, ecosystems, source,
+    checked} as the same keys, or None when it is absent or has no advisory id.
+    Strings are length-capped and the ecosystem list is bounded."""
+    o = v.get("bomlens:otherLanguage")
+    if not isinstance(o, dict):
+        return None
+    adv = o.get("advisory")
+    if not isinstance(adv, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", adv):
+        return None
+    out = {"advisory": adv}
+    eco = o.get("ecosystems")
+    if isinstance(eco, list):
+        eco = [e[:40] for e in eco if isinstance(e, str) and e][:10]
+        if eco:
+            out["ecosystems"] = eco
+    for k in ("source", "checked"):
+        val = o.get(k)
+        if isinstance(val, str) and val:
+            out[k] = val[:80]
+    return out
+
+
 def _unchecked_components(block):
     """Normalize _security.json's UncheckedComponents {Count, Components[{Name,
     Version, PURL, Reason}]} to (count, rows[{name, version, purl?, reason}]),
@@ -2383,6 +2423,9 @@ def _component_risk_index(run_id):
 VEX_STATES = ("affected", "not_affected", "fixed", "under_investigation")
 MAX_VEX_DETAIL = 2000  # chars; a short justification, not a report
 MAX_VEX_IMPORT_BYTES = 4 * 1024 * 1024  # a received VEX document, not a bulk feed
+MAX_MATCH_DECISIONS_BYTES = 2 * 1024 * 1024
+REVIEW_PAGE_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
+                   "script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
 # The publisher's declaration for the SPDX 3.0.1 AI document. The converter
 # refuses anything larger itself; this stops the read before it.
 MAX_AI_DECLARATION_BYTES = 1024 * 1024
@@ -3465,6 +3508,17 @@ def sbom_summary(run_id):
     return summary
 
 
+def _has_matches(path):
+    """True when a raw match result holds anything to review."""
+    try:
+        with open(path, "rb") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return any(m.get("id") in ("file", "snippet")
+               for matches in _as_dict(data).values() for m in _dicts(matches))
+
+
 def scanoss_status(run_id):
     """SCANOSS vendored-ID outcome for the UI, read from the vendored SBOM's
     metadata: 'unavailable' (search failed — rate limit / no network / no token),
@@ -3483,7 +3537,17 @@ def scanoss_status(run_id):
         (x.get("value") for x in props if x.get("name") == "bomlens:scanoss:status"),
         None,
     )
-    return {"status": status, "count": len(_as_list(data.get("components")))}
+    out = {"status": status, "count": len(_as_list(data.get("components")))}
+    raw = run_file(run_id, "_vendored_raw.json")
+    if raw and os.path.isfile(raw) and _has_matches(raw):
+        pages = {}
+        for lang, suffix in (("en", "_vendored_review.html"), ("ko", "_vendored_review.ko.html")):
+            page = run_file(run_id, suffix)
+            if page and os.path.isfile(page):
+                pages[lang] = os.path.basename(page)
+        if pages:
+            out["review"] = pages
+    return out
 
 
 def yocto_vex_summary(run_id):
@@ -4237,7 +4301,7 @@ def scan_detail(run_id):
 # user to read the text before pasting it.
 # --------------------------------------------------------------------------
 _DIAG_OPTION_KEYS = (
-    "notice", "security", "deepLicense", "identifyVendored", "resolveModels",
+    "notice", "security", "deepLicense", "identifyVendored", "matchPartial", "resolveModels",
     "byteStable", "deepCve", "reachability", "analyzeCpeIndex",
 )
 # Input kinds the server itself dispatches on. Anything else in a recorded scan
@@ -5797,6 +5861,13 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             args += ["-e", "DECLARED_COMPONENTS_SKIP=1"]
         if env.get("IDENTIFY_VENDORED") == "true":
             args += ["-e", "IDENTIFY_VENDORED=true"]
+            # The endpoint and the line index the server was started with, by name:
+            # the index file is shared by --volumes-from.
+            for _k in ("SCANOSS_API_URL", "SCANOSS_VERSION_INDEX"):
+                if os.environ.get(_k):
+                    args += ["-e", _k]
+            if env.get("SCANOSS_SNIPPETS") == "true":
+                args += ["-e", "SCANOSS_SNIPPETS=true", "-e", "BOMLENS_KEEP_MATCHES=true"]
         if env.get("SCANOSS_API_KEY"):
             args += ["-e", "SCANOSS_API_KEY"]
         # Hub lookup of the referenced models (opt-in). The token, when the
@@ -7337,12 +7408,14 @@ _GIT_CREDS = {}
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"  # close-terminated; fine for one SSE per scan
 
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", headers=()):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for key, value in headers:
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -7517,6 +7590,8 @@ class Handler(BaseHTTPRequestHandler):
             self._scan_cancel(urllib.parse.parse_qs(parsed.query))
         elif parsed.path == "/vex-verdict":
             self._vex_verdict_save(urllib.parse.parse_qs(parsed.query))
+        elif parsed.path == "/match-decisions":
+            self._match_decisions(urllib.parse.parse_qs(parsed.query))
         elif parsed.path == "/vex-import":
             self._vex_import(urllib.parse.parse_qs(parsed.query))
         elif parsed.path == "/ai-declaration":
@@ -8382,8 +8457,77 @@ class Handler(BaseHTTPRequestHandler):
             ctype = "application/json"
         else:
             ctype = "text/plain; charset=utf-8"
+        headers = ()
+        # The review page is built from what the match service returned and quotes
+        # the sources: it runs in its own origin, with no way to call this server.
+        if path.endswith(("_vendored_review.html", "_vendored_review.ko.html")):
+            headers = (("Content-Security-Policy", REVIEW_PAGE_CSP),
+                       ("X-Content-Type-Options", "nosniff"))
         with open(path, "rb") as f:
-            self._send(200, f.read(), ctype)
+            self._send(200, f.read(), ctype, headers)
+
+    def _match_decisions(self, qs):
+        """POST /match-decisions?id=<scan id>, the decisions file as the body:
+        write `<prefix>_bom.reviewed.json`, a copy of the scan's SBOM with the
+        decisions applied. The SBOM and reports of the scan are left as they are."""
+        rid = (qs.get("id") or [""])[0]
+        if not scan_id_ok(rid):
+            self._send(400, json.dumps({"error": "bad scan id"}))
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_MATCH_DECISIONS_BYTES:
+            self._send(413 if length > MAX_MATCH_DECISIONS_BYTES else 400,
+                       json.dumps({"error": "bad request size"}))
+            return
+        try:
+            body = self.rfile.read(length)
+            if not isinstance(json.loads(body.decode("utf-8-sig")), list):
+                raise ValueError("not a list")
+        except (OSError, ValueError, RecursionError):
+            self._send(400, json.dumps({"error": "not a decisions file"}))
+            return
+        bom = run_file(rid, "_bom.json")
+        raw = run_file(rid, "_vendored_raw.json")
+        if not (bom and os.path.isfile(bom) and raw and os.path.isfile(raw)):
+            self._send(404, json.dumps({"error": "this scan kept no match result"}))
+            return
+        script = os.path.join(LIB_DIR, "snippet-review.py")
+        out = bom[: -len("_bom.json")] + "_bom.reviewed.json"
+        token = secrets.token_hex(4)
+        src, tmp = "%s.%s.in" % (out, token), "%s.%s.tmp" % (out, token)
+        try:
+            with open(src, "wb") as fh:
+                fh.write(body.decode("utf-8-sig").encode("utf-8"))
+            with open(tmp, "wb") as fh:
+                r = subprocess.run([sys.executable, script, "apply-bom", bom, raw, src],
+                                   stdout=fh, stderr=subprocess.PIPE, timeout=60)
+            lines = r.stderr.decode("utf-8", "replace").strip().splitlines()
+            if r.returncode == 3:
+                self._send(400, json.dumps({"error": "not a decisions file"}))
+                return
+            if r.returncode == 2:
+                self._send(422, json.dumps({"error": "no decision in this file applies to this scan"}))
+                return
+            if r.returncode != 0:
+                raise OSError("\n".join(lines)[-500:])
+            result = json.loads(lines[-1])
+            os.replace(tmp, out)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as err:
+            sys.stderr.write("[ui] match decisions failed for %s: %s\n" % (rid, err))
+            self._send(500, json.dumps({"error": "could not apply the decisions"}))
+            return
+        finally:
+            for leftover in (src, tmp):
+                try:
+                    os.remove(leftover)
+                except OSError:
+                    pass
+        result["file"] = os.path.basename(out)
+        result["results"] = list_results(rid)
+        self._send(200, json.dumps(result))
 
     def _serve_scan(self, qs):
         """Re-open a past scan by id (its {prefix}). Traversal-safe."""
@@ -8939,6 +9083,7 @@ class Handler(BaseHTTPRequestHandler):
                 "security": g("security", "true") == "true",
                 "deepLicense": g("deep_license") == "true",
                 "identifyVendored": g("identify_vendored") == "true",
+                "matchPartial": g("identify_vendored") == "true" and g("match_partial") == "true",
                 # Ask the Hugging Face hub about the models the code references
                 # (source scans only; cleared below for any other mode).
                 "resolveModels": g("resolve_models") == "true",
@@ -9126,6 +9271,10 @@ class Handler(BaseHTTPRequestHandler):
             # Vendored-OSS identification (SCANOSS). SCANOSS_API_URL/KEY, if set in
             # the server's environment, pass through via env.copy() above.
             "IDENTIFY_VENDORED": "true" if g("identify_vendored") == "true" else "false",
+            # Partial matches (line fingerprints are sent to the match service),
+            # only with the option above; the result is kept for the review page.
+            "SCANOSS_SNIPPETS": "true" if (g("identify_vendored") == "true" and g("match_partial") == "true") else "false",
+            "BOMLENS_KEEP_MATCHES": "true" if (g("identify_vendored") == "true" and g("match_partial") == "true") else "false",
             # Hub lookup of the models a source scan references (resolve-models.py).
             # Dropped again for every mode but SOURCE once the mode is known.
             "MODEL_RESOLVE": "true" if g("resolve_models") == "true" else "false",

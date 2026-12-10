@@ -128,48 +128,50 @@ const PERMISSIVE = new Set([
   "UNICODE-DFS-2016",
 ]);
 
+/** A parsed SPDX expression: a term, or an operator over its operands. */
+export type SpdxTree = string | { op: "and" | "or"; a: SpdxTree[] };
+
+/** The most alternatives {@link parseSpdxExpression} expands to. */
+export const SPDX_DNF_CAP = 64;
+
 /**
  * Strict SPDX expression parser: parentheses, AND over OR, WITH.
  *
- * MIRROR of spdx_dnf in docker/lib/license-flags.jq. A term is ONE token (an id,
- * optionally `<id> WITH <exception>`), so prose that merely contains the word
- * "or" ("GNU General Public License v2 or later") does not parse and the callers
- * fall back to what they did before. The result is disjunctive normal form, the
- * shape parseLicenseExpression returns: OR alternatives, each a list of AND
- * terms. Distributing AND over OR is exact for the two combinators used on it
- * (best of the alternatives, worst of the terms). More than 64 alternatives, a
- * stray parenthesis or a misplaced operator gives `[]`.
+ * MIRROR of spdx_tree in docker/lib/license-flags.jq. A term is ONE token (an
+ * id, optionally `<id> WITH <exception>`), so prose that merely contains the
+ * word "or" ("GNU General Public License v2 or later") does not parse and the
+ * callers fall back to what they did before. Linear in the length of the
+ * expression; a stray parenthesis or a misplaced operator gives `null`.
  */
-export function parseSpdxExpression(s: string): string[][] {
+export function parseSpdxTree(s: string): SpdxTree | null {
   const t = (s ?? "")
     .replace(/\(/g, " ( ")
     .replace(/\)/g, " ) ")
     .split(/\s+/)
     .filter(Boolean);
-  if (t.length === 0) return [];
+  if (t.length === 0) return null;
   const isOp = (x: string | undefined, op: string) => (x ?? "").toUpperCase() === op;
   const fail = (): never => {
     throw new Error("syntax");
   };
   let i = 0;
-  const parseOr = (): string[][] => {
-    let alts = parseAnd();
+  const parseOr = (): SpdxTree => {
+    const a = [parseAnd()];
     while (isOp(t[i], "OR")) {
       i += 1;
-      alts = alts.concat(parseAnd());
+      a.push(parseAnd());
     }
-    return alts;
+    return a.length === 1 ? a[0] : { op: "or", a };
   };
-  const parseAnd = (): string[][] => {
-    let alts = parsePrim();
+  const parseAnd = (): SpdxTree => {
+    const a = [parsePrim()];
     while (isOp(t[i], "AND")) {
       i += 1;
-      const rhs = parsePrim();
-      alts = alts.flatMap((a) => rhs.map((b) => a.concat(b)));
+      a.push(parsePrim());
     }
-    return alts;
+    return a.length === 1 ? a[0] : { op: "and", a };
   };
-  const parsePrim = (): string[][] => {
+  const parsePrim = (): SpdxTree => {
     const x = t[i];
     if (x === "(") {
       i += 1;
@@ -183,16 +185,67 @@ export function parseSpdxExpression(s: string): string[][] {
       const e = t[i + 2];
       if (e === undefined || /^(and|or|[()])$/i.test(e)) fail();
       i += 3;
-      return [[`${x} WITH ${e}`]];
+      return `${x} WITH ${e}`;
     }
     i += 1;
-    return [[x]];
+    return x;
   };
   try {
-    const alts = parseOr();
-    return i === t.length && alts.length <= 64 ? alts : [];
+    const tree = parseOr();
+    return i === t.length ? tree : null;
   } catch {
-    return [];
+    return null;
+  }
+}
+
+/** Every term of a tree, in order (duplicates kept). */
+export function spdxTreeLeaves(tree: SpdxTree): string[] {
+  return typeof tree === "string" ? [tree] : tree.a.flatMap(spdxTreeLeaves);
+}
+
+class TooManyAlternatives extends Error {}
+
+function treeDnf(tree: SpdxTree): string[][] {
+  if (typeof tree === "string") return [[tree]];
+  if (tree.op === "or") {
+    let alts: string[][] = [];
+    for (const child of tree.a) {
+      const r = treeDnf(child);
+      if (alts.length + r.length > SPDX_DNF_CAP) throw new TooManyAlternatives();
+      alts = alts.concat(r);
+    }
+    return alts;
+  }
+  let alts: string[][] = [[]];
+  for (const child of tree.a) {
+    const r = treeDnf(child);
+    if (alts.length * r.length > SPDX_DNF_CAP) throw new TooManyAlternatives();
+    alts = alts.flatMap((x) => r.map((y) => x.concat(y)));
+  }
+  return alts;
+}
+
+/**
+ * An SPDX expression in disjunctive normal form, the shape
+ * parseLicenseExpression returns: OR alternatives, each a list of AND terms.
+ *
+ * MIRROR of spdx_dnf in docker/lib/license-flags.jq. Distributing AND over OR is
+ * exact for the two combinators used on it (best of the alternatives, worst of
+ * the terms). The expansion grows exponentially with the number of ANDed OR
+ * groups, so it stops as soon as it would pass {@link SPDX_DNF_CAP}
+ * alternatives and gives `[]`, as it does for a stray parenthesis or a misplaced
+ * operator. Every step only grows the list, so stopping early gives the same
+ * answer as expanding fully. Callers that need an answer above that size read
+ * the tree from {@link parseSpdxTree} instead.
+ */
+export function parseSpdxExpression(s: string): string[][] {
+  const tree = parseSpdxTree(s);
+  if (tree === null) return [];
+  try {
+    return treeDnf(tree);
+  } catch (e) {
+    if (e instanceof TooManyAlternatives) return [];
+    throw e;
   }
 }
 
@@ -220,7 +273,8 @@ export function licenseRiskTier(license: string): LicenseRiskTier {
   // verdict does that). A string that does not parse as one is read whole, as before.
   const x = slashIsOr(id) ? id.replace(/\s*\/\s*/, " OR ") : id;
   if (/\s(and|or)\s|[()]/i.test(x)) {
-    const terms = [...new Set(parseSpdxExpression(x).flat())];
+    const tree = parseSpdxTree(x);
+    const terms = [...new Set(tree === null ? [] : spdxTreeLeaves(tree))];
     if (terms.length > 1 || (terms.length === 1 && terms[0] !== id)) {
       return terms
         .map((term) => licenseRiskTier(term))
@@ -517,6 +571,16 @@ export function termVerdict(
   return result;
 }
 
+/** Verdict for a parsed expression tree. Mirrors tree_verdict in
+ *  docker/lib/license-flags.jq. */
+function treeVerdict(tree: SpdxTree, outbound: string, rules: CompatRules): ConflictResult {
+  if (typeof tree === "string") return termVerdict(tree, outbound, rules);
+  const vs = tree.a.map((child) => treeVerdict(child, outbound, rules));
+  return tree.op === "and"
+    ? vs.reduce((worst, v) => (CONFLICT_RANK[v.verdict] > CONFLICT_RANK[worst.verdict] ? v : worst))
+    : vs.reduce((best, v) => (CONFLICT_RANK[v.verdict] < CONFLICT_RANK[best.verdict] ? v : best));
+}
+
 /** Verdict for one license string, which may be an SPDX expression. `null`
  *  when nothing parseable came out of it. */
 export function expressionVerdict(
@@ -525,7 +589,13 @@ export function expressionVerdict(
   rules: CompatRules,
 ): ConflictResult | null {
   const groups = parseLicenseExpression(s);
-  if (groups.length === 0) return null;
+  if (groups.length === 0) {
+    // Too large to expand (see parseSpdxExpression): evaluate the tree with the
+    // same rules, AND the worst of its operands and OR the best. On a total
+    // order that gives the same verdict as the expanded form.
+    const tree = /[()]/.test(s ?? "") ? parseSpdxTree(s) : null;
+    return tree === null ? null : treeVerdict(tree, outbound, rules);
+  }
   const perGroup = groups.map((terms) =>
     terms
       .map((t) => termVerdict(t, outbound, rules))

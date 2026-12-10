@@ -230,3 +230,8 @@ describe("isSpdx3Check", () => {
     expect(isSpdx3Check("m_1.0_bom.spdx3.json")).toBe(false);
   });
 });
+
+it("keeps the reviewed SBOM on its own card", () => {
+  const out = groupArtifacts([{ name: "p_1_bom.json" }, { name: "p_1_bom.reviewed.json" }] as never);
+  expect(out.map((a) => a.key)).toEqual(["sbom", "reviewedSbom"]);
+});

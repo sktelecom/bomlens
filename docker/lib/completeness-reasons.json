@@ -40,8 +40,8 @@
     },
     "npm-declared-only": {
       "grade": "unreliable",
-      "en": "No npm package could be resolved, so the SBOM lists only the direct dependencies package.json declares, without versions. Their own dependencies are missing and none of them is checked for vulnerabilities.",
-      "ko": "npm 패키지를 하나도 해석하지 못해 SBOM에는 package.json에 선언된 직접 의존성만 버전 없이 들어 있습니다. 그 아래의 의존성은 빠졌고, 목록의 어느 항목도 취약점을 확인하지 않았습니다.",
+      "en": "The packages of at least one package.json could not be resolved, so for it the SBOM lists only the direct dependencies it declares, without versions. Their own dependencies are missing and none of them is checked for vulnerabilities.",
+      "ko": "하나 이상의 package.json에서 패키지를 해석하지 못해, 그 파일에 선언된 직접 의존성만 버전 없이 SBOM에 들어 있습니다. 그 아래의 의존성은 빠졌고, 목록의 어느 항목도 취약점을 확인하지 않았습니다.",
       "fixEn": "Fix the npm error named in the scan log (the registry must be reachable), or commit a lock file, then scan again.",
       "fixKo": "스캔 로그에 나온 npm 오류를 해결하거나(레지스트리에 접속할 수 있어야 합니다) 락 파일을 커밋한 뒤 다시 스캔하세요."
     },

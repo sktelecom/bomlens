@@ -72,12 +72,15 @@ def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOp
         raise PolicyError("the policy names no engine image")
     ws = doc.get("workspace") or {}
     trivy = doc.get("trivy_db")
+    grype = doc.get("grype_db")
     k8s = doc.get("kubernetes") or {}
     policy = RunnerPolicy(
         images=Images.parse(images["engine"], images.get("deep_license"), images.get("deep_cve")),
         workspace=Volume(ws.get("name", ""), Path(ws.get("local_root", "/"))),
         trivy_db=Volume(trivy["name"], Path(trivy.get("local_root", "/"))) if trivy else None,
         trivy_db_subpath=doc.get("trivy_db_subpath", ""),
+        grype_db=Volume(grype["name"], Path(grype.get("local_root", "/"))) if grype else None,
+        grype_db_subpath=doc.get("grype_db_subpath", ""),
         stage1_repositories=tuple(doc.get("stage1_repositories", ())),
         stage1_image_prefix=doc.get("stage1_image_prefix"),
         limits=Limits(**doc.get("limits", {})),
@@ -104,6 +107,8 @@ def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOp
     k8s.setdefault("workspace_claim", ws.get("name", ""))
     if trivy:
         k8s.setdefault("trivy_db_claim", trivy["name"])
+    if grype:
+        k8s.setdefault("grype_db_claim", grype["name"])
     if "namespace" not in k8s:
         try:
             k8s["namespace"] = KubeApi.in_cluster_namespace()

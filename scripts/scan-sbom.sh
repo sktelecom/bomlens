@@ -1551,11 +1551,18 @@ if [ "$UI_MODE" = "true" ]; then
     # starts see the same file through --volumes-from.
     UI_CA_FLAGS=()
     [ -z "$EXTRA_CA_HOST" ] || UI_CA_FLAGS=(--mount "$(extra_ca_mount_arg)" -e "BOMLENS_EXTRA_CA_CERTS=$EXTRA_CA_TARGET")
+    # SCANOSS_VERSION_INDEX: the line index partial matches are looked up in.
+    UI_INDEX_FLAGS=()
+    if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
+        [ -f "$SCANOSS_VERSION_INDEX" ] || { log_error "SCANOSS_VERSION_INDEX: file not found: $SCANOSS_VERSION_INDEX"; exit 1; }
+        _idx="$(cd "$(dirname "$SCANOSS_VERSION_INDEX")" && pwd)/$(basename "$SCANOSS_VERSION_INDEX")"
+        UI_INDEX_FLAGS=(-v "$(hostpath "$_idx"):/vendored-in/versions.sqlite3:ro" -e SCANOSS_VERSION_INDEX=/vendored-in/versions.sqlite3)
+    fi
     ensure_image_fresh "$POSTPROCESS_IMAGE"
     exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
         -v "$(hostpath "$UI_BASE")":/src -v "$(hostpath "$UI_OUT")":/host-output \
         "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
-        "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" \
+        "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" "${UI_INDEX_FLAGS[@]}" \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -e MODE=UI -e UI_PORT=8080 -e BOMLENS_HOST_UI_PORT="$UI_PORT" -e SBOM_UI_HOST_DIR="$(hostpath "$UI_BASE")" -e SBOM_UI_OUTPUT_HOST_DIR="$(hostpath "$UI_OUT")" \
         -e SBOM_UI_SCAN_ROOTS="$SCAN_ROOTS" -e EXTERNAL_LOOKUP="$EXTERNAL_LOOKUP" \
@@ -2299,6 +2306,25 @@ case "$CONFORMANCE_PROFILE" in
     *) log_warn "--conformance-profile '$CONFORMANCE_PROFILE' not supported (use default, skt-submission or bsi-tr-03183-2); defaulting to default."; CONFORMANCE_PROFILE="default" ;;
 esac
 
+# Source match review settings of --identify-vendored: the files named on the host are mounted.
+vendored_env() {
+    local d f
+    [ "$IDENTIFY_VENDORED" = "true" ] || return 0
+    printf ' -e SCANOSS_SNIPPETS=%q' "${SCANOSS_SNIPPETS:-}"
+    if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
+        d="$(cd "$(dirname "$SCANOSS_VERSION_INDEX")" && pwd)"; f="$(basename "$SCANOSS_VERSION_INDEX")"
+        printf ' -v %q:/vendored-in/versions.sqlite3:ro -e SCANOSS_VERSION_INDEX=/vendored-in/versions.sqlite3' "$(hostpath "$d/$f")"
+    fi
+    if [ -n "${SCANOSS_DECISIONS:-}" ]; then
+        d="$(cd "$(dirname "$SCANOSS_DECISIONS")" && pwd)"; f="$(basename "$SCANOSS_DECISIONS")"
+        printf ' -v %q:/vendored-in/decisions.json:ro -e SCANOSS_DECISIONS=/vendored-in/decisions.json' "$(hostpath "$d/$f")"
+    fi
+    if [ -n "${SCANOSS_RAW_OUT:-}" ]; then
+        d="$(cd "$(dirname "$SCANOSS_RAW_OUT")" && pwd)"; f="$(basename "$SCANOSS_RAW_OUT")"
+        printf ' -v %q:/vendored-out -e SCANOSS_RAW_OUT=/vendored-out/%q' "$(hostpath "$d")" "$f"
+    fi
+}
+
 # Common -e flags for the post-process image.
 # HOST_UID/HOST_GID let the (root) container chown artifacts back to the calling
 # user, so Linux hosts/CI runners can read them (macOS Docker maps UIDs already).
@@ -2316,6 +2342,7 @@ pp_env() {
         "${FW_BINKB_MAX_FILES:-}" "${FW_BINKB_MAX_BYTES:-}" "${FW_BINKB_TRUST_NEWEST:-}" \
         "${PURL_MIN_PCT:-}" "${LICENSE_MIN_PCT:-}" "${HASH_MIN_PCT:-}" "${FIELD_MIN_PCT:-}" "$CONFORMANCE_PROFILE" "${PURL_RESOLVE:-false}" "${LICENSE_REGISTRY:-false}" "$REACHABILITY" "$REACHABILITY_NONCE"
     printf ' -e CYCLONEDX_SPEC_VERSION=%s' "$CDX_SPEC_VERSION"
+    vendored_env
     # CocoaPods pods get their licence from the trunk podspecs in post-processing
     # (identify-cocoapods.sh), under the same switch as the language scan's lookup.
     printf ' -e FETCH_LICENSE=%s -e COCOAPODS_CDN_URL -e COCOAPODS_LICENSE_BUDGET' "${FETCH_LICENSE:-true}"
@@ -3205,6 +3232,12 @@ if [ -n "$BINARY_KB_PATH" ]; then
     if [ ! -f "$BINARY_KB_PATH" ] && [ ! -f "$BINARY_KB_PATH/kb.sqlite3" ]; then
         log_error "--binary-kb: no knowledge base at $BINARY_KB_PATH (pass the kb.sqlite3 file, or the folder that holds it)."; exit 1
     fi
+fi
+if [ "$IDENTIFY_VENDORED" = "true" ]; then
+    for f in "${SCANOSS_VERSION_INDEX:-}" "${SCANOSS_DECISIONS:-}"; do
+        [ -z "$f" ] || [ -f "$f" ] || { log_error "SCANOSS_VERSION_INDEX / SCANOSS_DECISIONS: file not found: $f"; exit 1; }
+    done
+    [ -z "${SCANOSS_RAW_OUT:-}" ] || [ -d "$(dirname "$SCANOSS_RAW_OUT")" ] || { log_error "SCANOSS_RAW_OUT: folder not found: $(dirname "$SCANOSS_RAW_OUT")"; exit 1; }
 fi
 if [ -n "$BINARY_KB_DECISIONS" ]; then
     if [ -z "$BINARY_KB_PATH" ]; then

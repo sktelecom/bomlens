@@ -21,7 +21,8 @@ export const VEX_VARIANT: Record<VexState, "success" | "attention" | "secondary"
 
 /**
  * The labels beside a vulnerability's title: known exploited, reached by the
- * code, no fix, the vendor's own status, the supplier's judgement and a received
+ * code, version unverified, another language's implementation, no fix, the
+ * vendor's own status, the supplier's judgement and a received
  * VEX statement. `everyStatus` also lists the "fixed" status, which the table
  * leaves out because the Fixed column already says it.
  */
@@ -50,6 +51,18 @@ export function StatusLabels({
         {t("result.reachedBadge")}
       </Label>,
     );
+  if (v.cpeVersionUnverified)
+    out.push(
+      <Label key="cpe-unverified" variant="secondary" title={t("result.cpeUnverifiedHint")} data-testid="vuln-cpe-unverified">
+        {t("result.cpeUnverifiedBadge")}
+      </Label>,
+    );
+  if (v.otherLanguage)
+    out.push(
+      <Label key="other-language" variant="secondary" title={t("result.otherLanguageHint")} data-testid="vuln-other-language">
+        {t("result.otherLanguageBadge")}
+      </Label>,
+    );
   if (!v.fixed)
     out.push(
       <Label key="nofix" variant="secondary">
@@ -75,6 +88,39 @@ export function StatusLabels({
       </Label>,
     );
   return <>{out}</>;
+}
+
+/**
+ * What the labels "Version unverified" and "Other-language implementation" mean
+ * for this finding, written out in the detail panel so the explanation does not
+ * depend on a tooltip. Nothing when the finding has neither.
+ */
+export function MatchCaveats({ vuln: v }: { vuln: Pick<VulnItem, "cpeVersionUnverified" | "otherLanguage"> }) {
+  const { t } = useTranslation();
+  const ol = v.otherLanguage;
+  if (!v.cpeVersionUnverified && !ol) return null;
+  return (
+    <section data-testid="vuln-caveats">
+      <h3 className="bl-vp-h">{t("result.vulnCaveatsTitle")}</h3>
+      {v.cpeVersionUnverified && (
+        <div className="bl-vp-caveat">
+          <Label variant="secondary">{t("result.cpeUnverifiedBadge")}</Label>
+          <p className="bl-muted bl-vp-p">{t("result.cpeUnverifiedHint")}</p>
+          <p className="bl-muted bl-small bl-vp-p">{t("result.cpeUnverifiedHow")}</p>
+        </div>
+      )}
+      {ol && (
+        <div className="bl-vp-caveat">
+          <Label variant="secondary">{t("result.otherLanguageBadge")}</Label>
+          <p className="bl-muted bl-vp-p">{t("result.otherLanguageHint")}</p>
+          <p className="bl-muted bl-small bl-vp-p">
+            {t("result.otherLanguageAdvisory", { advisory: ol.advisory, ecosystems: (ol.ecosystems ?? []).join(", ") || "-" })}
+            {ol.source && ol.checked ? ` ${t("result.otherLanguageChecked", { source: ol.source, date: ol.checked })}` : ""}
+          </p>
+        </div>
+      )}
+    </section>
+  );
 }
 
 /**

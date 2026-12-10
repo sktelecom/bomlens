@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a221a1-d022-773e-b190-f08989ee660c",
-  "CreatedAt": "2026-11-28T10:09:42.434476309Z",
+  "ReportID": "01a25606-367d-7e63-ad5d-3dd4331a0604",
+  "CreatedAt": "2026-12-08T14:19:37.469946483Z",
   "ArtifactName": "SpringBootDemo_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -1579,6 +1579,7 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2026-68494",
+            "https://advisory.echohq.com/cve/CVE-2026-68494",
             "https://github.com/FasterXML/jackson-core",
             "https://github.com/FasterXML/jackson-core/commit/050b429804dce2a7e08f0be1b0b4c3d040fdb9cd",
             "https://github.com/FasterXML/jackson-core/commit/4cdd529749da396cc7edf6d4a2aad41d47902641",
@@ -1907,6 +1908,7 @@
             "https://access.redhat.com/errata/RHSA-2026:66488",
             "https://access.redhat.com/errata/RHSA-2026:66545",
             "https://access.redhat.com/security/cve/CVE-2026-54513",
+            "https://advisory.echohq.com/cve/CVE-2026-54513",
             "https://bugzilla.redhat.com/2492010",
             "https://bugzilla.redhat.com/2492015",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2492010",
@@ -2302,6 +2304,7 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2026-54514",
+            "https://advisory.echohq.com/cve/CVE-2026-54514",
             "https://github.com/FasterXML/jackson-databind",
             "https://github.com/FasterXML/jackson-databind/commit/1f5a1037b1e9e05920e755cb35f198bcd46667e4",
             "https://github.com/FasterXML/jackson-databind/pull/5951",
@@ -8662,6 +8665,72 @@
           ]
         },
         {
+          "VulnerabilityID": "CVE-2026-59281",
+          "VendorIDs": [
+            "GHSA-549f-4rpc-3rw9"
+          ],
+          "PkgID": "org.springframework:spring-web:6.1.1",
+          "PkgName": "org.springframework:spring-web",
+          "PkgIdentifier": {
+            "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
+            "UID": "e5ae3494de8b510",
+            "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
+          },
+          "InstalledVersion": "6.1.1",
+          "FixedVersion": "7.0.9",
+          "Status": "fixed",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-59281",
+          "DataSource": {
+            "ID": "ghsa",
+            "Name": "GitHub Security Advisory Maven",
+            "URL": "https://github.com/advisories?query=type%3Areviewed+ecosystem%3Amaven"
+          },
+          "Fingerprint": "sha256:cbd2c868035838387c97dc9c147ef25f18910dd197e436cd235dffd1aba3059f",
+          "Title": "org.springframework/spring-webmvc: org.springframework/spring-webflux: Spring Framework: Cross-site Scripting in MVC and WebFlux applications",
+          "Description": "Spring MVC and WebFlux applications that obtain a data-binding Errors instance with HTML escaping enabled and then render field errors using the no-argument Errors.getFieldErrors() or Errors.getFieldError() accessors are vulnerable to arbitrary HTML/JavaScript code injection, potentially resulting in a reflected cross-site scripting (XSS) vulnerability.\nSpring Framework 7.0.0 - 7.0.8\nSpring Framework 6.2.0 - 6.2.19\nSpring Framework 6.1.0 - 6.1.28\nSpring Framework 6.0.0 - 6.0.30\nSpring Framework 5.3.0 - 5.3.49\nSpring Framework 5.2.25.RELEASE and earlier",
+          "Severity": "MEDIUM",
+          "CweIDs": [
+            "CWE-79"
+          ],
+          "VendorSeverity": {
+            "ghsa": 2,
+            "redhat": 2
+          },
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+              "V3Score": 6.1
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+              "V3Score": 5.4
+            }
+          },
+          "References": [
+            "https://access.redhat.com/security/cve/CVE-2026-59281",
+            "https://advisory.echohq.com/cve/CVE-2026-59281",
+            "https://github.com/spring-projects/spring-framework",
+            "https://github.com/spring-projects/spring-framework/commit/8cb1151375d2e22e14f3406e05f99fc333a618f7",
+            "https://github.com/spring-projects/spring-framework/commit/ac0f8be0d821d0a51f02b4ef504755ff35ccd464",
+            "https://github.com/spring-projects/spring-framework/issues/37055",
+            "https://github.com/spring-projects/spring-framework/releases/tag/v7.0.9",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-59281",
+            "https://spring.io/security/cve-2026-59281",
+            "https://www.cve.org/CVERecord?id=CVE-2026-59281"
+          ],
+          "PublishedDate": "2026-08-27T20:17:54.267Z",
+          "LastModifiedDate": "2026-09-02T16:58:12.5Z",
+          "introducedBy": [
+            {
+              "name": "spring-boot-starter-web",
+              "version": "3.2.0",
+              "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar",
+              "direct": false
+            }
+          ]
+        },
+        {
           "VulnerabilityID": "CVE-2026-47884",
           "VendorIDs": [
             "GHSA-pc63-qcmh-9cmg"
@@ -8712,6 +8781,7 @@
             "https://github.com/spring-projects/spring-framework/commit/692dbc9160de3b5de50ccedeee014716d0cedb7b",
             "https://nvd.nist.gov/vuln/detail/CVE-2026-47884",
             "https://spring.io/security/cve-2026-47884",
+            "https://ubuntu.com/security/notices/USN-9279-1",
             "https://www.cve.org/CVERecord?id=CVE-2026-47884"
           ],
           "PublishedDate": "2026-08-27T06:17:18.507Z",
