@@ -813,14 +813,14 @@ def cmd_queue(args):
     return 0
 
 
-def cmd_counts(args):
-    """The tier sizes of the queue as one JSON line. `decide` is what `queue` lists; an item that has a
-    decision is counted under `decided` only, whatever its tier. `total` is what needs a decision before
-    any is made, so `total - decide` of them are done."""
-    raw = read_raw(args.raw)
+def count_matches(raw_path, decisions=None):
+    """The tier sizes of the queue, or None when the raw result cannot be read. `decide` is what `queue`
+    lists; an item that has a decision is counted under `decided` only, whatever its tier. `total` is what
+    needs a decision before any is made, so `total - decide` of them are done. The web server calls this."""
+    raw = read_raw(raw_path)
     if raw is None:
-        return 1
-    done = load_decisions(args.decisions)
+        return None
+    done = load_decisions(decisions)
     out = {"decide": 0, "auto": 0, "reference": 0, "decided": 0, "total": 0}
     reasons = collections.Counter()
     for i in groups_of(raw):
@@ -832,6 +832,13 @@ def cmd_counts(args):
         if i["tier"] == "decide":
             reasons.update(i["reasons"])
     out["reasons"] = dict(reasons)
+    return out
+
+
+def cmd_counts(args):
+    out = count_matches(args.raw, args.decisions)
+    if out is None:
+        return 1
     print(json.dumps(out))
     return 0
 

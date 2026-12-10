@@ -32,6 +32,7 @@
 import glob
 import io
 import hashlib
+import importlib.util
 import json
 import os
 import queue
@@ -3533,20 +3534,34 @@ def _match_lock(key):
         return _MATCH_LOCKS.setdefault(key, threading.Lock())
 
 
+_MATCH_REVIEW = None
+
+
+def _match_review():
+    """docker/lib/snippet-review.py as a module, loaded on first use."""
+    global _MATCH_REVIEW
+    if _MATCH_REVIEW is None:
+        spec = importlib.util.spec_from_file_location(
+            "snippet_review", os.path.join(LIB_DIR, "snippet-review.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MATCH_REVIEW = module
+    return _MATCH_REVIEW
+
+
 def _count_matches(raw, decisions=None):
-    """`snippet-review.py counts` (the same grouping as `queue`) as (dict or None,
-    settled). settled is False for a failure that another try may not repeat (a
-    timeout, an OS error), so that it is not remembered."""
-    argv = [sys.executable, os.path.join(LIB_DIR, "snippet-review.py"), "counts", raw]
-    if decisions:
-        argv += ["--decisions", decisions]
+    """The review script's counts (the same grouping as `queue`) as (dict or None,
+    settled). settled is False for a failure that another try may not repeat (an
+    OS error), so that it is not remembered."""
     try:
-        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-        if r.returncode == 0:
-            return _as_counts(json.loads(r.stdout.decode("utf-8"))), True
-        err, settled = r.stderr.decode("utf-8", "replace")[-500:], True
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        got = _match_review().count_matches(raw, decisions)
+        if got is not None:
+            return _as_counts(got), True
+        err, settled = "unreadable match result", False
+    except OSError as exc:
         err, settled = exc, False
+    except Exception as exc:  # a result the script cannot group must not break the scan view
+        err, settled = exc, True
     sys.stderr.write("[ui] could not count the source matches in %s: %s\n" % (os.path.basename(raw), err))
     return None, settled
 
@@ -3563,7 +3578,7 @@ def match_counts(raw):
     review page settles or only lists, before any decision. None when it cannot be
     computed; the review page still opens."""
     # Held while counting: a second request for the same scan reads the cache
-    # instead of starting another subprocess.
+    # instead of counting it again.
     with _match_lock(raw):
         try:
             st = os.stat(raw)

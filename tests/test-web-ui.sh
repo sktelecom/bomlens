@@ -8951,40 +8951,41 @@ cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/results?id=md_1.0" | grep -q '_vendored_review\|_vendored_raw' \
     && fail "files that quote the sources are listed for download" || pass "the match result and pages are not listed for download"
 
-# A failed count: remembered only when the script itself refused, never started
+# A failed count: remembered only when the script itself refused, never run
 # twice at once, and never replaced after an apply by the numbers from before it.
 mkdir -p "$WORK/counts/c_1.0"
 cp "$MD/md_1.0_vendored_raw.json" "$WORK/counts/c_1.0/c_1.0_vendored_raw.json"
 if SBOM_OUTPUT_DIR="$WORK/counts" python3 -I - "$ROOT_DIR" 2>"$WORK/counts.log" <<'PY'
-import os, subprocess, sys, threading, time
+import os, sys, threading, time
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 run = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "c_1.0")
 raw = os.path.join(run, "c_1.0_vendored_raw.json")
-real, calls = subprocess.run, []
+review = server._match_review()
+real, calls = review.count_matches, []
 
 def slow(*a, **k):
     calls.append(1)
     time.sleep(0.2)
     return real(*a, **k)
 
-def timeout(*a, **k):
-    raise subprocess.TimeoutExpired(a[0], 60)
+def broken(*a, **k):
+    raise OSError("busy")
 
-server.subprocess.run = timeout
+review.count_matches = broken
 assert server.match_counts(raw) is None and raw not in server._MATCH_COUNTS_CACHE
-server.subprocess.run = slow
+review.count_matches = slow
 got = []
 threads = [threading.Thread(target=lambda: got.append(server.match_counts(raw))) for _ in range(4)]
 [t.start() for t in threads]
 [t.join() for t in threads]
 assert len(calls) == 1 and all(g and g["decide"] == 1 for g in got), (calls, got)
 
-server.subprocess.run = timeout
+review.count_matches = broken
 kept = os.path.join(run, "c_1.0_match_counts.json")
 assert server.keep_match_counts(raw, raw, kept, kept + ".tmp") is None
 assert server.applied_match_counts("c_1.0", raw) == (True, None)
-server.subprocess.run = real
+review.count_matches = real
 assert server.applied_match_counts("c_1.0", raw) == (True, None)
 PY
 then pass "a failed count is retried, run once at a time, and never shown as the numbers from before an apply"
