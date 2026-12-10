@@ -16,11 +16,11 @@
       "partial": "부분 복사",
       "versions": "버전 불일치",
       "license": "라이선스 미확인",
-      "copyleft": "카피레프트 확인"
+      "copyleft": "카피레프트 라이선스"
     },
     "open": "검토 페이지 열기",
     "upload": "판정 파일 적용",
-    "applied": "판정 {{matched}}건을 적용했습니다. 구성요소 {{leftOut}}개 제외, {{pending}}건 미판정. 검토를 반영한 SBOM:",
+    "applied": "판정 {{matched}}건을 적용했습니다. 컴포넌트 {{leftOut}}개를 제외했습니다.",
     "noMatch": "이 파일에는 이 스캔에 해당하는 판정이 없습니다.",
     "invalid": "검토 페이지에서 받은 판정 파일이 아닙니다.",
     "failed": "판정을 적용하지 못했습니다.",
@@ -28,8 +28,10 @@
     "progressLabel": "판정 진행",
     "reviewedLabel": "검토 반영 SBOM:",
     "reviewedNone": "아직 만들지 않음",
-    "none": "일치한 소스가 없습니다.",
-    "partialOff": "부분 일치 찾기는 꺼져 있었습니다."
+    "none": "일치한 소스가 없습니다. 복사한 코드가 없다는 뜻은 아니며, 데이터베이스에 없는 코드일 수 있습니다.",
+    "partialOff": "부분 일치 찾기는 꺼져 있었습니다.",
+    "stillToDecide": "남은 판정은 {{n}}건입니다.",
+    "replaces": "판정 파일을 새로 적용하면 이전에 적용한 내용을 대신합니다."
   },
   "appTitle": "BomLens",
   "subtitle": "단일 프로젝트의 SBOM · 고지문 · 보안 보고서를 한 번에",

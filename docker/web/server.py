@@ -3523,22 +3523,32 @@ def _has_matches(path):
 # often than its match result changes. A failure is remembered too, so a result
 # that cannot be counted is not tried again on every open.
 _MATCH_COUNTS_CACHE = {}
+_MATCH_LOCKS = {}
+_MATCH_LOCKS_GUARD = threading.Lock()
+
+
+def _match_lock(key):
+    """One lock per scan file, so requests for different scans do not wait."""
+    with _MATCH_LOCKS_GUARD:
+        return _MATCH_LOCKS.setdefault(key, threading.Lock())
 
 
 def _count_matches(raw, decisions=None):
-    """`snippet-review.py counts` (the same grouping as `queue`) as a dict, or
-    None when it cannot be computed."""
+    """`snippet-review.py counts` (the same grouping as `queue`) as (dict or None,
+    settled). settled is False for a failure that another try may not repeat (a
+    timeout, an OS error), so that it is not remembered."""
     argv = [sys.executable, os.path.join(LIB_DIR, "snippet-review.py"), "counts", raw]
     if decisions:
         argv += ["--decisions", decisions]
     try:
         r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
-        if r.returncode != 0:
-            raise ValueError(r.stderr.decode("utf-8", "replace")[-500:])
-        return _as_counts(json.loads(r.stdout.decode("utf-8")))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as err:
-        sys.stderr.write("[ui] could not count the source matches in %s: %s\n" % (os.path.basename(raw), err))
-        return None
+        if r.returncode == 0:
+            return _as_counts(json.loads(r.stdout.decode("utf-8"))), True
+        err, settled = r.stderr.decode("utf-8", "replace")[-500:], True
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        err, settled = exc, False
+    sys.stderr.write("[ui] could not count the source matches in %s: %s\n" % (os.path.basename(raw), err))
+    return None, settled
 
 
 def _as_counts(got):
@@ -3552,32 +3562,55 @@ def match_counts(raw):
     """How many sources of a raw match result wait for a decision and how many the
     review page settles or only lists, before any decision. None when it cannot be
     computed; the review page still opens."""
-    try:
-        st = os.stat(raw)
-        sig = (st.st_mtime_ns, st.st_size)
-    except OSError:
-        return None
-    hit = _MATCH_COUNTS_CACHE.get(raw)
-    if hit and hit[0] == sig:
-        return hit[1]
-    counts = _count_matches(raw)
-    _MATCH_COUNTS_CACHE[raw] = (sig, counts)
-    return counts
+    # Held while counting: a second request for the same scan reads the cache
+    # instead of starting another subprocess.
+    with _match_lock(raw):
+        try:
+            st = os.stat(raw)
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+        hit = _MATCH_COUNTS_CACHE.get(raw)
+        if hit and hit[0] == sig:
+            return hit[1]
+        counts, settled = _count_matches(raw)
+        if settled:
+            _MATCH_COUNTS_CACHE[raw] = (sig, counts)
+        return counts
 
 
 def applied_match_counts(run_id, raw):
-    """The counts kept when a decisions file was last applied (POST
-    /match-decisions), unless the match result is newer than they are."""
+    """(applied, counts) for the last decisions file applied (POST
+    /match-decisions). applied is False when none was, or the match result is
+    newer. Applied with no counts means they could not be computed: the numbers
+    from before any decision would be wrong, so none are shown."""
     p = run_file(run_id, "_match_counts.json")
     if not p:
-        return None
+        return False, None
     try:
         if os.stat(p).st_mtime_ns < os.stat(raw).st_mtime_ns:
-            return None
+            return False, None
+    except OSError:
+        return False, None
+    try:
         with open(p, "rb") as fh:
-            return _as_counts(_as_dict(json.load(fh)))
+            return True, _as_counts(_as_dict(json.load(fh)))
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
-        return None
+        return True, None
+
+
+def keep_match_counts(raw, decisions, kept, tmp):
+    """Write what is left after `decisions` to `kept` and return it. Only the
+    numbers are written, none of the decisions. When counting fails, an empty
+    document takes its place and None is returned."""
+    counts, _ = _count_matches(raw, decisions)
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(counts or {}, fh)
+        os.replace(tmp, kept)
+    except OSError as err:
+        sys.stderr.write("[ui] could not keep the match counts in %s: %s\n" % (os.path.basename(kept), err))
+    return counts
 
 
 def scanoss_status(run_id):
@@ -3608,7 +3641,9 @@ def scanoss_status(run_id):
                 pages[lang] = os.path.basename(page)
         if pages:
             out["review"] = pages
-            counts = applied_match_counts(run_id, raw) or match_counts(raw)
+            applied, counts = applied_match_counts(run_id, raw)
+            if not applied:
+                counts = match_counts(raw)
             if counts:
                 out["counts"] = counts
     return out
@@ -8563,51 +8598,44 @@ class Handler(BaseHTTPRequestHandler):
         out = bom[: -len("_bom.json")] + "_bom.reviewed.json"
         token = secrets.token_hex(4)
         src, tmp = "%s.%s.in" % (out, token), "%s.%s.tmp" % (out, token)
-        try:
-            with open(src, "wb") as fh:
-                fh.write(body.decode("utf-8-sig").encode("utf-8"))
-            with open(tmp, "wb") as fh:
-                r = subprocess.run([sys.executable, script, "apply-bom", bom, raw, src],
-                                   stdout=fh, stderr=subprocess.PIPE, timeout=60)
-            lines = r.stderr.decode("utf-8", "replace").strip().splitlines()
-            if r.returncode == 3:
-                self._send(400, json.dumps({"error": "not a decisions file"}))
-                return
-            if r.returncode == 2:
-                self._send(422, json.dumps({"error": "no decision in this file applies to this scan"}))
-                return
-            if r.returncode != 0:
-                raise OSError("\n".join(lines)[-500:])
-            result = json.loads(lines[-1])
-            os.replace(tmp, out)
-            # Only the numbers are kept, so the pages can say what is left;
-            # the decisions and their reasons are not. Internal to the UI: the
-            # name is not in ARTIFACT_SUFFIXES, so it is not listed or bundled.
-            counts = _count_matches(raw, src)
-            kept = bom[: -len("_bom.json")] + "_match_counts.json"
+        status, result = 500, {"error": "could not apply the decisions"}
+        # One apply at a time per scan, so the reviewed SBOM and the counts on
+        # disk always come from the same decisions file.
+        with _match_lock(out):
             try:
-                if counts:
-                    with open(tmp, "w", encoding="utf-8") as fh:
-                        json.dump(counts, fh)
-                    os.replace(tmp, kept)
-                    result["counts"] = counts
-                elif os.path.exists(kept):
-                    os.remove(kept)
-            except OSError as err:
-                sys.stderr.write("[ui] could not keep the match counts for %s: %s\n" % (rid, err))
-        except (OSError, ValueError, IndexError, subprocess.SubprocessError) as err:
-            sys.stderr.write("[ui] match decisions failed for %s: %s\n" % (rid, err))
-            self._send(500, json.dumps({"error": "could not apply the decisions"}))
-            return
-        finally:
-            for leftover in (src, tmp):
-                try:
-                    os.remove(leftover)
-                except OSError:
-                    pass
-        result["file"] = os.path.basename(out)
-        result["results"] = list_results(rid)
-        self._send(200, json.dumps(result))
+                with open(src, "wb") as fh:
+                    fh.write(body.decode("utf-8-sig").encode("utf-8"))
+                with open(tmp, "wb") as fh:
+                    r = subprocess.run([sys.executable, script, "apply-bom", bom, raw, src],
+                                       stdout=fh, stderr=subprocess.PIPE, timeout=60)
+                lines = r.stderr.decode("utf-8", "replace").strip().splitlines()
+                if r.returncode == 3:
+                    status, result = 400, {"error": "not a decisions file"}
+                elif r.returncode == 2:
+                    status, result = 422, {"error": "no decision in this file applies to this scan"}
+                elif r.returncode != 0:
+                    raise OSError("\n".join(lines)[-500:])
+                else:
+                    applied = json.loads(lines[-1])
+                    os.replace(tmp, out)
+                    # Internal to the UI: the name is not in ARTIFACT_SUFFIXES,
+                    # so it is not listed or bundled.
+                    counts = keep_match_counts(raw, src, bom[: -len("_bom.json")] + "_match_counts.json", tmp)
+                    if counts:
+                        applied["counts"] = counts
+                    applied["file"] = os.path.basename(out)
+                    status, result = 200, applied
+            except (OSError, ValueError, IndexError, subprocess.SubprocessError) as err:
+                sys.stderr.write("[ui] match decisions failed for %s: %s\n" % (rid, err))
+            finally:
+                for leftover in (src, tmp):
+                    try:
+                        os.remove(leftover)
+                    except OSError:
+                        pass
+        if status == 200:
+            result["results"] = list_results(rid)
+        self._send(status, json.dumps(result))
 
     def _serve_scan(self, qs):
         """Re-open a past scan by id (its {prefix}). Traversal-safe."""

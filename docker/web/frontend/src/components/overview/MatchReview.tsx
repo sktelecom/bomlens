@@ -23,7 +23,8 @@ export function MatchReviewEntry({ result, scanId }: { result: DoneEvent; scanId
   const page = reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
   if (!counts || !page || !scanId || !hasPendingMatches(result)) return null;
   return (
-    <div className="bl-ovrow bl-match-entry" data-testid="match-entry">
+    <ul className="bl-ovlist bl-match-entry" aria-label={t("matchReview.title")}>
+    <li className="bl-ovrow" data-testid="match-entry">
       <span className="bl-ovrow-icon" style={{ color: "var(--fgColor-attention)" }}>
         <CodeSquareIcon size={16} />
       </span>
@@ -37,8 +38,10 @@ export function MatchReviewEntry({ result, scanId }: { result: DoneEvent; scanId
       </span>
       <LinkButton variant="primary" size="small" href={fileUrl(scanId, page)} target="_blank" rel="noopener noreferrer" trailingVisual={LinkExternalIcon}>
         {t("matchReview.start")}
+        <span className="bl-visually-hidden">, {t("nav.opensNewTab")}</span>
       </LinkButton>
-    </div>
+    </li>
+    </ul>
   );
 }
 
@@ -90,9 +93,11 @@ export function MatchReview({
     setOutcome(next);
     setBusy(false);
     if (next.ok) {
+      // No counts in the answer means they could not be computed; the old ones
+      // no longer hold.
       onResultPatch?.({
         ...(next.results && { results: next.results }),
-        ...(next.counts && { scanoss: { ...scanoss, counts: next.counts } }),
+        scanoss: { ...scanoss, counts: next.counts },
       });
     }
   };
@@ -137,10 +142,12 @@ export function MatchReview({
               trailingVisual={LinkExternalIcon}
             >
               {t("matchReview.open")}
+              <span className="bl-visually-hidden">, {t("nav.opensNewTab")}</span>
             </LinkButton>
           )}
           <Button size="small" disabled={busy} onClick={() => input.current?.click()}>{t("matchReview.upload")}</Button>
         </p>
+        <p className="bl-muted bl-small bl-flat">{t("matchReview.replaces")}</p>
         <input
           ref={input}
           type="file"
@@ -157,7 +164,10 @@ export function MatchReview({
         <div role="status">
           {outcome?.ok === true && (
             <p className="bl-small">
-              {t("matchReview.applied", { matched: outcome.matched, leftOut: outcome.leftOut, pending: outcome.pending })}{" "}
+              {t("matchReview.applied", { matched: outcome.matched, leftOut: outcome.leftOut })}{" "}
+              {/* The same number as the entry row and the sidebar: sources, not components. */}
+              {outcome.counts && `${t("matchReview.stillToDecide", { n: fmt(outcome.counts.decide) })} `}
+              {t("matchReview.reviewedLabel")}{" "}
               <a href={fileUrl(scanId, outcome.file)} download={outcome.file}>{outcome.file}</a>
             </p>
           )}

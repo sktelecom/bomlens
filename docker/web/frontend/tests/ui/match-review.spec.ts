@@ -48,6 +48,9 @@ test("the Overview leads into the review with one primary button", async ({ page
   await expect(box.getByRole("link", { name: "Open the review page" })).toHaveCount(0);
   await expect(box.locator("button", { hasText: "Apply a decisions file" })).toBeVisible();
   await expect(box.getByTestId("match-reviewed")).toContainText("not made yet");
+  await expect(box).toContainText("A file you apply replaces the one applied before.");
+  await expect(page.getByRole("list", { name: "Source match review" }).getByRole("listitem")).toHaveCount(1);
+  await expect(entry.getByRole("link")).toHaveAccessibleName(/Start review ?, opens in a new tab/);
 });
 
 test("the sidebar item carries the pending count and opens its own section", async ({ page }) => {
@@ -69,7 +72,7 @@ test("applying a decisions file reports the result and keeps the reviewed SBOM l
         file: "demo_1.0_bom.reviewed.json",
         matched: 2,
         leftOut: 1,
-        pending: 24,
+        pending: 31,
         counts: { decide: 24, auto: 4, reference: 7, decided: 2, total: 26, reasons: { partial: 18, contest: 6 } },
         results: [...DONE.results, { name: "demo_1.0_bom.reviewed.json", size: 10 }],
       }),
@@ -80,10 +83,13 @@ test("applying a decisions file reports the result and keeps the reviewed SBOM l
     .getByTestId("match-review")
     .locator('input[type="file"]')
     .setInputFiles({ name: "d.json", mimeType: "application/json", buffer: Buffer.from("[]") });
-  await expect(page.getByTestId("match-review").getByRole("status")).toContainText("Applied 2 decision(s)");
+  const status = page.getByTestId("match-review").getByRole("status");
+  await expect(status).toContainText("Applied 2 decision(s)");
+  // One number for what is left: the sources, not the components.
+  await expect(status).toContainText("Source matches still to decide: 24.");
   // The counts follow the applied file: the entry row, the box and the sidebar.
   await expect(page.getByTestId("match-entry")).toContainText("24 source matches are waiting for a decision");
-  await expect(page.getByTestId("match-progress")).toContainText("2 of 26 decided");
+  await expect(page.getByTestId("match-progress")).toContainText("2 of 26 that needed a decision are decided");
   await expect(page.getByTestId("nav-count-matches")).toHaveText("24");
   // The section of its own reads the refreshed result.
   await page.getByRole("link", { name: /Source match review/ }).click();
@@ -121,9 +127,26 @@ for (const theme of ["light", "dark"]) {
 test("a finished review shows its progress and nothing waiting", async ({ page }) => {
   const counts = { decide: 0, auto: 4, reference: 7, decided: 26, total: 26, reasons: {} };
   await open(page, { ...DONE, scanoss: { ...DONE.scanoss, counts } });
-  await expect(page.getByTestId("match-progress")).toContainText("26 of 26 decided");
+  await expect(page.getByTestId("match-progress")).toContainText("26 of 26 that needed a decision are decided");
   await expect(page.getByTestId("match-entry")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Open the review page" })).toBeVisible();
   await expect(page.getByTestId("nav-count-matches")).toHaveText("0");
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("an apply the server could not count drops the numbers from before it", async ({ page }) => {
+  await page.route("**/match-decisions?**", (r) =>
+    r.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ file: "demo_1.0_bom.reviewed.json", matched: 2, leftOut: 1, pending: 24 }),
+    }),
+  );
+  await open(page, DONE);
+  await page
+    .getByTestId("match-review")
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "d.json", mimeType: "application/json", buffer: Buffer.from("[]") });
+  await expect(page.getByTestId("match-review").getByRole("status")).toContainText("Applied 2 decision(s)");
+  await expect(page.getByTestId("match-entry")).toHaveCount(0);
+  await expect(page.getByTestId("match-counts")).toHaveCount(0);
 });

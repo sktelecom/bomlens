@@ -270,7 +270,7 @@ test("notices of one kind share one banner, with the full text of each under Det
   // line of its own, outside the banners.
   await expect(page.getByTestId("version-pinning")).toBeVisible();
   await expect(page.getByTestId("merged-info")).toHaveCount(0);
-  await expect(page.getByTestId("scanoss-no-match")).toHaveText("No source matches were found.");
+  await expect(page.getByTestId("scanoss-no-match")).toContainText("No source matches were found. This does not prove there is no copied code");
 });
 
 test("the firmware scope notice says how much of the image was not opened", async ({ page }) => {
