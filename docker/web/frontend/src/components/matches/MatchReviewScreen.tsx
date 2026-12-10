@@ -10,7 +10,7 @@ import {
 } from "@primer/octicons-react";
 import { ActionList, ActionMenu, Button, LinkButton, ProgressBar, Spinner } from "@primer/react";
 import { Blankslate } from "@primer/react/experimental";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -49,6 +49,7 @@ import {
   repeatEntry,
   sameItem,
   saveReviewer,
+  shortcutKey,
   visibleItems,
 } from "@/lib/matches";
 import { newHash, type RouteQuery, scanHash } from "@/lib/route";
@@ -66,9 +67,10 @@ export const MATCH_ACTIONS_SLOT = "bl-match-actions";
 type Load = { status: "loading" } | { status: "none" } | { status: "error" } | { status: "ready"; data: MatchReviewData };
 
 type OpenDialog =
-  | { type: "decide"; kind: MatchDecisionKind; item: MatchItem }
-  /** The reviewer's name, then what was asked for. */
-  | { type: "name"; then?: MatchDecisionKind | "repeat" }
+  /** The item and, for a contest, the candidate as they were when it opened. */
+  | { type: "decide"; kind: MatchDecisionKind; item: MatchItem; candidate: number }
+  /** The reviewer's name, then what was asked for, of the item it was asked on. */
+  | { type: "name"; then?: MatchDecisionKind | "repeat"; item?: MatchItem; candidate?: number }
   | { type: "apply" }
   | { type: "help" };
 
@@ -110,7 +112,8 @@ export function MatchReviewScreen({
   query?: RouteQuery;
   /** Put a tab and an item in the address; `replace` keeps them out of history. */
   onNavigate: (item: string | undefined, tab: MatchState, replace: boolean) => void;
-  onResultPatch?: (patch: Partial<DoneEvent>) => void;
+  /** `scanId` names the scan the patch is for: an answer can arrive late. */
+  onResultPatch?: (patch: Partial<DoneEvent>, scanId?: string) => void;
   /** Shown for a scan that kept no data for this screen. */
   fallback: ReactNode;
 }) {
@@ -136,9 +139,19 @@ export function MatchReviewScreen({
   const searchRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // An answer from the server can arrive after the reader has left.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const reload = useCallback(async () => {
     const got = await loadMatchReview(scanId);
+    if (!alive.current) return;
     if (got.ok) setLoad({ status: "ready", data: got });
     else setLoad({ status: got.code === "no_review_data" ? "none" : "error" });
   }, [scanId]);
@@ -152,34 +165,54 @@ export function MatchReviewScreen({
   useEffect(() => {
     if (!data || !result.scanoss) return;
     if (JSON.stringify(result.scanoss.counts) === JSON.stringify(data.counts)) return;
-    onResultPatch?.({ scanoss: { ...result.scanoss, counts: data.counts } });
-  }, [data, result.scanoss, onResultPatch]);
+    onResultPatch?.({ scanoss: { ...result.scanoss, counts: data.counts } }, scanId);
+  }, [data, result.scanoss, onResultPatch, scanId]);
 
   useEffect(() => setSlot(document.getElementById(MATCH_ACTIONS_SLOT)), [load.status]);
 
   // The list and the detail fill what is left of the window, each scrolling.
+  // Anything above them that grows or goes changes the page's size.
+  const ready = Boolean(data?.items.length);
   useLayoutEffect(() => {
+    if (!ready) return;
     const fit = () => {
       const el = splitRef.current;
       if (!el) return;
       const top = el.getBoundingClientRect().top + window.scrollY;
-      el.style.height = `${Math.max(480, window.innerHeight - top - 16)}px`;
+      const height = `${Math.max(480, window.innerHeight - top - 16)}px`;
+      if (el.style.height !== height) el.style.height = height;
     };
     fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(document.body);
+    if (rootRef.current) observer.observe(rootRef.current);
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
-  });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [ready]);
 
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data]);
   const tab: MatchState =
     asTab(query?.tab) ?? items.find((i) => i.id === routeItem)?.state ?? defaultTab(items);
-  const visible = visibleItems(items, tab, { query: search, reasons }, sort);
+  const visible = useMemo(
+    () => visibleItems(items, tab, { query: search, reasons }, sort),
+    [items, tab, search, reasons, sort],
+  );
+  const fileCount = useMemo(() => new Set(items.flatMap((i) => i.files.map((f) => f.path))).size, [items]);
   const selected = visible.find((i) => i.id === routeItem) ?? visible[0] ?? null;
   const viewKey = selected ? `${selected.kind}:${selected.id}` : "";
   const view: DetailView = viewState.key === viewKey ? viewState : FRESH_VIEW;
   const patchView = (patch: Partial<DetailView>) => setView({ ...view, ...patch, key: viewKey });
 
   const go = (item: string | undefined, to: MatchState = tab) => onNavigate(item, to, true);
+
+  // Where the reader is, to tell whether they moved while a request was out.
+  const place = useRef("");
+  place.current = `${tab}:${viewKey}`;
+  const patchCounts = (counts: MatchReviewData["counts"]) =>
+    result.scanoss && onResultPatch?.({ scanoss: { ...result.scanoss, counts } }, scanId);
 
   const failed = (res: { status: number }, fallbackKey: string) => {
     if (res.status === 409) {
@@ -218,7 +251,10 @@ export function MatchReviewScreen({
     setBusy(true);
     setError(null);
     setNotice(null);
+    const from = place.current;
     const res = await saveMatchDecision(scanId, data.version, entry);
+    if (res.ok) patchCounts(res.counts);
+    if (!alive.current) return;
     setBusy(false);
     if (!res.ok) return failed(res, "save");
     const next = nextKey(visible, item);
@@ -226,43 +262,47 @@ export function MatchReviewScreen({
     setDialog(null);
     setJustSaved(true);
     setAnnouncement(t("matches.saved.one", { name: entryName(res.entry, items), what: decisionText(res.entry) }));
+    if (place.current !== from) return;
     setView({ ...FRESH_VIEW, key: "" });
     go(next);
   };
 
-  /** A decision taken on the selected item, under `who`. */
-  const run = (kind: MatchDecisionKind, who: string) => {
-    if (!selected) return;
+  /** A decision taken on `item`, under `who`. */
+  const run = (kind: MatchDecisionKind, who: string, item: MatchItem, candidate: number) => {
     // A decision is not replaced by a mark: just move on.
-    if (kind === "later" && selected.state === "decided") return go(nextKey(visible, selected));
-    if (isOneStep(kind, selected)) {
+    if (kind === "later" && item.state === "decided") return go(nextKey(visible, item));
+    if (isOneStep(kind, item)) {
       const fields = kind === "add" ? { reason: t("matches.addReason") } : {};
-      void submit(buildEntry(selected, kind, who, fields, view.file), selected);
+      void submit(buildEntry(item, kind, who, fields, candidate), item);
       return;
     }
     setError(null);
-    setDialog({ type: "decide", kind, item: selected });
+    setDialog({ type: "decide", kind, item, candidate });
   };
-  const repeat = (who: string) => {
-    const entry = selected && repeatEntry(selected, who);
-    if (entry && selected) void submit(entry, selected);
+  const repeat = (who: string, item: MatchItem) => {
+    const entry = repeatEntry(item, who);
+    if (entry) void submit(entry, item);
   };
   const decide = (kind: MatchDecisionKind) => {
-    if (busy) return;
-    if (!reviewer) setDialog({ type: "name", then: kind });
-    else run(kind, reviewer);
+    if (busy || !selected) return;
+    if (!reviewer) setDialog({ type: "name", then: kind, item: selected, candidate: view.file });
+    else run(kind, reviewer, selected, view.file);
   };
 
   const undo = async () => {
     if (!data?.decisions.length || busy) return;
     setBusy(true);
     setNotice(null);
+    const from = place.current;
     const res = await undoMatchDecision(scanId, data.version);
+    if (res.ok) patchCounts(res.counts);
+    if (!alive.current) return;
     setBusy(false);
     if (!res.ok) return failed(res, "save");
     merge(res, true);
     setJustSaved(false);
     setAnnouncement(t("matches.saved.undone", { name: entryName(res.entry, items) }));
+    if (place.current !== from) return;
     setView({ ...FRESH_VIEW, key: "" });
     if (res.item) {
       setSearch("");
@@ -274,6 +314,7 @@ export function MatchReviewScreen({
   const importFile = async (file: File) => {
     setNotice(null);
     const res = await importMatchDecisions(scanId, await file.text());
+    if (!alive.current) return;
     if (!res.ok) {
       const key = res.status === 422 ? "noMatch" : res.status === 400 || res.status === 413 ? "invalid" : "import";
       setNotice(t(`matches.error.${key}`));
@@ -300,18 +341,30 @@ export function MatchReviewScreen({
     setBusy(true);
     setError(null);
     const res = await applyMatchReview(scanId, data.version);
+    if (res.ok) {
+      const scanoss = result.scanoss && { ...result.scanoss, counts: res.counts };
+      onResultPatch?.({ results: res.results, scanoss }, scanId);
+    }
+    if (!alive.current) return;
     setBusy(false);
     if (!res.ok) return failed(res, res.code === "no_sbom" ? "noSbom" : "apply");
     setLoad({ status: "ready", data: { ...data, version: res.version, counts: res.counts, tabs: res.tabs, reviewed: res.reviewed } });
     setMade(res);
     setDialog(null);
     setNotice(null);
-    onResultPatch?.({ results: res.results, scanoss: result.scanoss && { ...result.scanoss, counts: res.counts } });
   };
 
   const onKey = (e: KeyboardEvent) => {
-    if (!data || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (!data || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.isComposing) return;
     const el = e.target instanceof Element ? e.target : null;
+    // The keys belong to this screen. With the focus in the navigation or the
+    // top bar they do nothing; on the screen's actions in the result header,
+    // only those that decide nothing work.
+    const root = rootRef.current;
+    // The page title counts as the screen: the app puts the focus there on arrival.
+    const inScreen =
+      !el || !root || root.contains(el) || el.contains(root) || el.matches(".bl-result-title");
+    if (!inScreen && !el.closest(`#${MATCH_ACTIONS_SLOT}`)) return;
     if (el?.closest("input:not([type=radio]), textarea, select, [contenteditable='true']")) return;
     // A dialog or a menu has the keyboard while it is open.
     if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
@@ -319,7 +372,7 @@ export function MatchReviewScreen({
       e.preventDefault();
       e.stopPropagation();
     };
-    const key = e.key;
+    const key = shortcutKey(e);
     if (key === "?") {
       take();
       setDialog({ type: "help" });
@@ -346,6 +399,7 @@ export function MatchReviewScreen({
       return;
     }
     if (key === "u") {
+      if (!inScreen) return;
       take();
       void undo();
       return;
@@ -375,6 +429,7 @@ export function MatchReviewScreen({
     // a candidate's radio button, where it would do nothing.
     const busyControl =
       !el?.closest('.bl-mr-item[aria-current="true"]') && el?.closest("button, a, summary, input:not([type=radio])");
+    if (!inScreen) return;
     if (contest && key === "Enter" && open && !busyControl) {
       take();
       decide("origin");
@@ -425,7 +480,6 @@ export function MatchReviewScreen({
   const reviewedFile = data.reviewed?.file ?? reviewedSbomName(result);
   const reviewedOut = sbom ? sbom.replace(/\.json$/, ".reviewed.json") : `${scanId}_bom.reviewed.json`;
   const progress = decidedProgress(data.counts);
-  const fileCount = new Set(data.items.flatMap((i) => i.files.map((f) => f.path))).size;
   const decidedCount = data.tabs.decided;
   const left = data.tabs.decide + data.tabs.recheck;
   const lastEntry = data.decisions[data.decisions.length - 1];
@@ -475,7 +529,7 @@ export function MatchReviewScreen({
   );
 
   return (
-    <div className="bl-mr" data-testid="match-screen">
+    <div className="bl-mr" data-testid="match-screen" ref={rootRef}>
       {slot ? createPortal(actions, slot) : null}
       <input
         ref={fileRef}
@@ -621,7 +675,9 @@ export function MatchReviewScreen({
                   view={view}
                   onView={patchView}
                   onDecide={decide}
-                  onRepeat={() => (reviewer ? repeat(reviewer) : setDialog({ type: "name", then: "repeat" }))}
+                  onRepeat={() =>
+                    reviewer ? repeat(reviewer, selected) : setDialog({ type: "name", then: "repeat", item: selected })
+                  }
                   onUndo={() => void undo()}
                   canUndo={Boolean(lastEntry && namesItem(lastEntry, selected))}
                   busy={busy}
@@ -663,12 +719,12 @@ export function MatchReviewScreen({
         <DecisionDialog
           kind={dialog.kind}
           item={dialog.item}
-          candidate={view.file}
+          candidate={dialog.candidate}
           reviewer={reviewer}
           error={error}
           busy={busy}
           onSave={(fields: DecisionFields) =>
-            void submit(buildEntry(dialog.item, dialog.kind, reviewer, fields, view.file), dialog.item)
+            void submit(buildEntry(dialog.item, dialog.kind, reviewer, fields, dialog.candidate), dialog.item)
           }
           onClose={() => setDialog(null)}
         />
@@ -681,8 +737,9 @@ export function MatchReviewScreen({
             if (!who) return;
             setReviewer(who);
             setDialog(null);
-            if (dialog.then === "repeat") repeat(who);
-            else if (dialog.then) run(dialog.then, who);
+            if (!dialog.then || !dialog.item) return;
+            if (dialog.then === "repeat") repeat(who, dialog.item);
+            else run(dialog.then, who, dialog.item, dialog.candidate ?? 0);
           }}
           onClose={() => setDialog(null)}
         />

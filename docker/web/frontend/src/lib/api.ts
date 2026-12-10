@@ -2140,6 +2140,14 @@ export async function loadMatchReview(
   return matchReviewRequest(matchReviewUrl("/match-review", scanId));
 }
 
+/** The numbers of a review without its items, for the Overview. */
+export async function loadMatchSummary(
+  scanId: string,
+): Promise<MatchReviewOutcome<MatchReviewSummary>> {
+  if (IS_STATIC_DEMO) return { ok: false, status: 404, error: "demo", code: "no_review_data" };
+  return matchReviewRequest(`${matchReviewUrl("/match-review", scanId)}&summary=1`);
+}
+
 /** The text of one file, by a textKey or originKey of the queue. Null when it
  *  cannot be read. */
 export async function loadMatchText(scanId: string, key: string): Promise<string | null> {

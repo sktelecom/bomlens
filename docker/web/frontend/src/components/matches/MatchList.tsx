@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CheckIcon, SearchIcon, SidebarCollapseIcon } from "@primer/octicons-react";
-import { ActionList, ActionMenu, IconButton, Label, TextInput } from "@primer/react";
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { ActionList, ActionMenu, Button, IconButton, Label, TextInput } from "@primer/react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { MatchItem, MatchState } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
-import { matchedAmount, type MatchSort, sameItem, versionSummary } from "@/lib/matches";
+import { LIST_PAGE, listLength, matchedAmount, type MatchSort, sameItem, versionSummary } from "@/lib/matches";
 import { scanHash } from "@/lib/route";
 
 import { ClassLabel, ReasonLabels, StateIcon, useDecisionText } from "./labels";
@@ -49,6 +49,13 @@ export function MatchList({
   const fmt = useFormatNumber();
   const decisionText = useDecisionText();
   const rows = useRef<HTMLUListElement>(null);
+
+  // A long list is drawn a page at a time; another list starts over.
+  const listKey = `${tab}|${sort}|${query}|${[...reasons].join()}`;
+  const [page, setPage] = useState({ key: listKey, asked: LIST_PAGE });
+  const at = selected ? items.findIndex((i) => sameItem(i, selected)) : -1;
+  const length = listLength(page.key === listKey ? page.asked : LIST_PAGE, at);
+  const shown = items.slice(0, length);
 
   // The chosen row stays in view when the keyboard moves it.
   useEffect(() => {
@@ -126,7 +133,7 @@ export function MatchList({
         </p>
       ) : null}
       <ul className="bl-mr-rows" ref={rows} data-testid="match-rows">
-        {items.map((item) => {
+        {shown.map((item) => {
           const amount = matchedAmount(item);
           const versions = versionSummary(item.versions);
           const current = selected !== null && sameItem(item, selected);
@@ -184,6 +191,13 @@ export function MatchList({
             </li>
           );
         })}
+        {items.length > shown.length && (
+          <li className="bl-mr-more">
+            <Button size="small" onClick={() => setPage({ key: listKey, asked: length + LIST_PAGE })}>
+              {t("matches.list.more", { n: fmt(items.length - shown.length) })}
+            </Button>
+          </li>
+        )}
       </ul>
       <div className="bl-mr-foot">{footer}</div>
     </section>

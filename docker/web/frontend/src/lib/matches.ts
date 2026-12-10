@@ -59,6 +59,15 @@ function ranges(spec: string): Array<[number, number]> {
  * ones. A contest's files are candidates for one path, so the largest counts.
  */
 export function matchedAmount(item: MatchItem): { whole: number; lines: number } {
+  // Sorting and every row ask again; an item is replaced, never changed.
+  let amount = AMOUNTS.get(item);
+  if (!amount) AMOUNTS.set(item, (amount = amountOf(item)));
+  return amount;
+}
+
+const AMOUNTS = new WeakMap<MatchItem, { whole: number; lines: number }>();
+
+function amountOf(item: MatchItem): { whole: number; lines: number } {
   const per = item.files.map((f) => specLines(f.lines));
   const lines = per.map((n) => n ?? 0);
   if (item.kind === "contest") {
@@ -100,6 +109,23 @@ export function versionSummary(versions: Record<string, number>): { first: strin
     .filter(Boolean)
     .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   return { first: names[0] ?? "", more: Math.max(0, names.length - 1) };
+}
+
+/**
+ * The key a shortcut reads. A letter is taken from the physical key, so it
+ * still works while a Korean (or other) input method is on.
+ */
+export function shortcutKey(e: { key: string; code: string; shiftKey: boolean }): string {
+  const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+  return letter && !e.shiftKey ? letter.toLowerCase() : e.key;
+}
+
+/** List rows drawn at a time. */
+export const LIST_PAGE = 200;
+
+/** How many rows to draw: what was asked for, and always the chosen one. */
+export function listLength(asked: number, selected: number): number {
+  return Math.max(asked, Math.ceil((selected + 1) / LIST_PAGE) * LIST_PAGE);
 }
 
 /** An address from the match service, only when it is a web address. */

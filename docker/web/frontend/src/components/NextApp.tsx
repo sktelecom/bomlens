@@ -788,6 +788,9 @@ export function NextApp() {
   const handleMatchNavigate = useCallback((item: string | undefined, tab: MatchState, replace: boolean) => {
     const id = loadedIdRef.current;
     if (!id) return;
+    // Only while that screen is the one open: replacing must not bring it back.
+    const here = parseHash(window.location.hash);
+    if (replace && !(here.kind === "scan" && here.id === id && here.section === "matches")) return;
     const next = scanHash(id, "matches", { tab }, item);
     if (!replace) {
       window.location.hash = next;
@@ -798,10 +801,10 @@ export function NextApp() {
     setSectionQuery({ tab });
   }, []);
   // A saved decision or a reviewed SBOM changes what every count reads from.
-  const handleResultPatch = useCallback(
-    (patch: Partial<DoneEvent>) => setResult((r) => (r ? { ...r, ...patch } : r)),
-    [],
-  );
+  const handleResultPatch = useCallback((patch: Partial<DoneEvent>, scanId?: string) => {
+    if (scanId && scanId !== loadedIdRef.current) return;
+    setResult((r) => (r ? { ...r, ...patch } : r));
+  }, []);
 
   const isHome = status === "idle";
   // When the open scan was made, from the scan list (the result payload itself

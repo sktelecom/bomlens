@@ -32,6 +32,7 @@
 .bl-mr-search { flex: 1; }
 .bl-mr-none { margin: 0; padding: var(--base-size-16); }
 .bl-mr-rows { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 0; }
+.bl-mr-more { padding: var(--base-size-8) var(--base-size-12); text-align: center; }
 .bl-mr-item { display: flex; gap: var(--base-size-8); padding: var(--base-size-8) var(--base-size-12); border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted); color: var(--fgColor-default); text-decoration: none; }
 .bl-mr-item:hover { background: var(--bgColor-muted); }
 .bl-mr-item[aria-current="true"] { background: var(--bgColor-accent-muted); box-shadow: inset 0 0 0 var(--borderWidth-thin) var(--borderColor-accent-muted); }
@@ -66,7 +67,8 @@
 .bl-mr-cmpbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--base-size-8); }
 .bl-mr-with-card { display: grid; grid-template-columns: minmax(0, 1fr) 18.75rem; gap: var(--base-size-12); align-items: start; }
 .bl-mr-card { margin: 0; }
-@media (max-width: 1279px) { .bl-mr-with-card { grid-template-columns: minmax(0, 1fr); } }
+/* Without room beside the code the card goes above it, where it is seen. */
+@media (max-width: 1279px) { .bl-mr-with-card { grid-template-columns: minmax(0, 1fr); } .bl-mr-with-card > .bl-mr-card { order: -1; } }
 .bl-mr-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--base-size-4) var(--base-size-12); margin: 0; font-size: var(--text-body-size-small); }
 .bl-mr-dl dt { color: var(--fgColor-muted); }
 .bl-mr-dl dd { margin: 0; overflow-wrap: anywhere; }

@@ -154,6 +154,8 @@ test("the reviewed SBOM is made from the saved decisions", async ({ page }) => {
   await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
   await expect(page.getByRole("dialog")).toContainText("Make at least one decision first.");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  // The focus went back to the action in the header, where no key decides.
+  await heading(page).click();
   await page.keyboard.press("a");
   await expect(page.getByTestId("match-last")).toContainText("zcodec");
   await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
@@ -241,3 +243,99 @@ for (const theme of ["light", "dark"]) {
     await check();
   });
 }
+
+/** A key as a browser reports it with a Korean input method on. */
+const hangul = (page: Page, key: string, code: string, isComposing = false) =>
+  page.evaluate(
+    (init) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true })),
+    { key, code, isComposing },
+  );
+
+test("letter shortcuts work with a Korean input method on", async ({ page }) => {
+  const server = await open(page);
+  await hangul(page, "ㅓ", "KeyJ");
+  await expect(heading(page)).toHaveText("libwidget");
+  await hangul(page, "ㅁ", "KeyA", true);
+  await hangul(page, "ㅁ", "KeyA");
+  await expect(heading(page)).toHaveText("zcodec");
+  expect(server.sent).toHaveLength(1);
+  expect(server.sent[0]).toMatchObject({ entry: { decision: "add", component: "pkg:github/example/libwidget" } });
+});
+
+test("keys pressed in the navigation or the top bar decide nothing", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
+  for (const place of [page.getByRole("link", { name: /Source match review/ }), page.getByRole("button", { name: "EN, English" })]) {
+    await place.focus();
+    for (const key of ["a", "l", "x", "u", "j"]) await page.keyboard.press(key);
+  }
+  await expect(heading(page)).toHaveText("zcodec");
+  // On the screen's own actions in the result header: moving, not deciding.
+  await page.getByRole("button", { name: "Decisions file", exact: true }).focus();
+  await page.keyboard.press("a");
+  await page.keyboard.press("k");
+  await expect(heading(page)).toHaveText("libwidget");
+  expect(server.sent).toHaveLength(0);
+});
+
+/** Hold the next saves until `release` is called. */
+async function holdSaves(page: Page) {
+  let release = () => {};
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(/\/match-review\/decisions\?/, async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  return release;
+}
+
+test("a save that ends after the reader moved on leaves them where they are", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const release = await holdSaves(page);
+  await page.keyboard.press("a");
+  await page.keyboard.press("k");
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  release();
+  await expect(page.getByTestId("match-last")).toContainText("libwidget");
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  expect(server.sent).toHaveLength(1);
+});
+
+test("a save that ends after the reader left the screen does not bring them back", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const release = await holdSaves(page);
+  await page.keyboard.press("a");
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(page.getByTestId("match-review")).toBeVisible();
+  release();
+  await expect.poll(() => server.sent.length).toBe(1);
+  // The counts still follow the saved decision.
+  await expect(page.getByTestId("match-progress")).toContainText("1 of 4");
+  await expect(page).toHaveURL(/#\/scan\/demo_1\.0$/);
+});
+
+test("a long list is drawn a page at a time", async ({ page }) => {
+  const many = Array.from({ length: 450 }, (_, i) => {
+    const name = `lib${String(i).padStart(3, "0")}`;
+    return { ...ITEMS[1], id: name, key: name, name };
+  });
+  await fakeReview(page, { items: many });
+  await page.goto(REVIEW);
+  await expect(page.getByTestId("match-detail")).toBeVisible();
+  await expect(rows(page)).toHaveCount(200);
+  await page.getByRole("button", { name: "Show more (250 left)" }).click();
+  await expect(rows(page)).toHaveCount(400);
+  // An address deeper in the list draws as far as its row.
+  await page.goto(`${REVIEW}/lib449`);
+  await expect(heading(page)).toHaveText("lib449");
+  await expect(rows(page)).toHaveCount(450);
+});
+
+test("the Overview asks for the numbers of the review only", async ({ page }) => {
+  await fakeReview(page);
+  const asked: string[] = [];
+  page.on("request", (r) => r.url().includes("/match-review") && asked.push(new URL(r.url()).search));
+  await page.goto("/#/scan/demo_1.0");
+  await expect(page.getByTestId("match-tabs")).toContainText("To decide");
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((q) => q.includes("summary=1"))).toBe(true);
+});

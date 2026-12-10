@@ -9098,6 +9098,10 @@ if sys.argv[3] == "main":
           and any(f["name"] == got["file"] for f in got["results"])
           and not [n for n in os.listdir(MR) if n.endswith(".tmp")], (code, got, reviewed))
     check("apply leaves the scan's SBOM as it was", len(json.load(open(os.path.join(MR, "mr_1.0_bom.json")))["components"]) == 2)
+    got = call(R, summary="1")[1]
+    check("summary=1 answers with the numbers only",
+          got["tabs"]["decided"] == 1 and got["version"] == v3 and got["reviewed"]["stale"] is False
+          and not {"items", "tree", "originTrees", "decisions"} & set(got), got)
     got = call(D, {"version": v3, "undo": True})[1]
     check("a decision after apply marks the reviewed SBOM as older", got["reviewed"]["stale"] is True, got)
     got = call(D, {"version": got["version"], "undo": True})[1]
@@ -9133,6 +9137,13 @@ if sys.argv[3] == "main":
     doc = call(R)[1]
     check("a file applied through /match-decisions shows up in the review",
           code == 200 and doc["tabs"]["decided"] == 1 and doc["reviewed"]["stale"] is False, (code, got, doc))
+    call(D, {"version": doc["version"], "undo": True})
+    os.remove(STORE)
+    twice = {"contest": contest["key"], "decision": "coincidence"}
+    code = call("/match-decisions", [twice, twice])[0]
+    doc = call(R)[1]
+    check("an entry repeated in the applied file does not mark the reviewed SBOM as older",
+          code == 200 and len(doc["decisions"]) == 1 and doc["reviewed"]["stale"] is False, (code, doc))
     call(D, {"version": doc["version"], "undo": True})
     call(D, {"version": 0, "entry": ok})
 elif sys.argv[3] == "changed":
@@ -9253,6 +9264,54 @@ echo '<!DOCTYPE html><p>review</p>' > "$ND/nd_1.0_vendored_review.html"
 python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$SK/sk_1.0_vendored_raw.json" --root "$WORK/mrsrc" --texts-out "$SK/sk_1.0_vendored_texts.json" > "$SK/sk_1.0_vendored_review.json"
 mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" shared 2>&1 || echo "no|the shared key checks stopped early|see above")
 mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" nodata 2>&1 || echo "no|the no-data checks stopped early|see above")
+
+# The review's parsed files: one slow read must not hold up another, a replaced
+# file is read again, and two groups of one key always get their own id.
+mkdir -p "$WORK/cache"
+if python3 -I - "$ROOT_DIR" "$WORK/cache" 2>"$WORK/cache.log" <<'PY'
+import builtins, json, os, sys, threading
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+slow, quick = (os.path.join(sys.argv[2], n) for n in ("slow.json", "quick.json"))
+for p in (slow, quick):
+    with open(p, "w") as fh:
+        fh.write('{"n": 1}')
+real_load, started, release, loads = json.load, threading.Event(), threading.Event(), []
+
+def load(fh):
+    loads.append(fh.name)
+    if fh.name == slow:
+        started.set()
+        assert release.wait(10)
+    return real_load(fh)
+
+server.json.load = load
+cache = server._JsonFileCache(4, 1 << 20)
+waiting = [threading.Thread(target=cache.get, args=(slow,)) for _ in range(3)]
+waiting[0].start()
+assert started.wait(10)
+[t.start() for t in waiting[1:]]
+other = threading.Thread(target=cache.get, args=(quick,))
+other.start()
+other.join(5)
+assert not other.is_alive(), "one file's read held up another"
+release.set()
+[t.join(10) for t in waiting]
+assert loads.count(slow) == 1 and loads.count(quick) == 1, loads
+
+stamp = os.stat(quick).st_mtime_ns
+with open(quick + ".new", "w") as fh:
+    fh.write('{"n": 2}')
+os.utime(quick + ".new", ns=(stamp, stamp))
+os.replace(quick + ".new", quick)   # same size and time, another file
+assert cache.get(quick) == {"n": 2}
+
+a = server.match_item_view({"kind": "group", "key": "pkg:x/a", "shared": True, "name": "one", "tier": "auto", "files": []}, [])
+b = server.match_item_view({"kind": "group", "key": "pkg:x/a", "shared": True, "tier": "auto", "files": [{"rkey": "r2", "akey": ""}]}, [])
+assert a["id"] == "pkg:x/a|one" and b["id"] == "pkg:x/a|r2", (a["id"], b["id"])
+PY
+then pass "the review's file cache reads side by side and reloads a replaced file, and shared keys keep their own id"
+else fail "review file cache or item id" "$(tail -5 "$WORK/cache.log")"; fi
 
 # A failed count: remembered only when the script itself refused, never run
 # twice at once, and never replaced after an apply by the numbers from before it.

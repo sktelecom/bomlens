@@ -90,7 +90,7 @@ export function ResultSection({
   onResultsChange?: (files: ResultFile[]) => void;
   /** A later action changed more of the result than its listing (saving an AI
    *  declaration also refreshes the SPDX 3.0.1 summary). */
-  onResultPatch?: (patch: Partial<DoneEvent>) => void;
+  onResultPatch?: (patch: Partial<DoneEvent>, scanId?: string) => void;
   /** Open the scan again with its settings (the top bar's re-scan). */
   onRescan?: () => void;
   /** Re-scan from the Licenses section with the outbound-license field in focus. */

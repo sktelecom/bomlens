@@ -13,6 +13,8 @@ import {
   defaultTab,
   entryName,
   isOneStep,
+  LIST_PAGE,
+  listLength,
   matchedAmount,
   missingFields,
   namesItem,
@@ -24,6 +26,7 @@ import {
   requiredFields,
   safeUrl,
   saveReviewer,
+  shortcutKey,
   specLines,
   textLines,
   versionSummary,
@@ -118,6 +121,33 @@ describe("list", () => {
     expect(nextKey(list, list[2])).toBe("a");
     expect(nextKey([list[0], later], list[0])).toBe("b");
     expect(nextKey([list[0]], list[0])).toBeUndefined();
+  });
+});
+
+describe("shortcutKey", () => {
+  const key = (k: string, code: string, shiftKey = false) => shortcutKey({ key: k, code, shiftKey });
+
+  it("reads a letter from the physical key, so an input method does not matter", () => {
+    expect(key("ㅁ", "KeyA")).toBe("a");
+    expect(key("ㅓ", "KeyJ")).toBe("j");
+    expect(key("A", "KeyA")).toBe("a");
+  });
+
+  it("keeps other keys, and a shifted letter, as typed", () => {
+    expect(key("A", "KeyA", true)).toBe("A");
+    expect(key("?", "Slash", true)).toBe("?");
+    expect(key("1", "Digit1")).toBe("1");
+    expect(key("Enter", "Enter")).toBe("Enter");
+    expect(key("j", "")).toBe("j");
+  });
+});
+
+describe("listLength", () => {
+  it("draws what was asked for and never hides the chosen row", () => {
+    expect(listLength(LIST_PAGE, -1)).toBe(LIST_PAGE);
+    expect(listLength(LIST_PAGE, LIST_PAGE - 1)).toBe(LIST_PAGE);
+    expect(listLength(LIST_PAGE, LIST_PAGE)).toBe(LIST_PAGE * 2);
+    expect(listLength(LIST_PAGE * 3, 5)).toBe(LIST_PAGE * 3);
   });
 });
 

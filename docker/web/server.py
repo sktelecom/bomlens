@@ -3751,38 +3751,64 @@ def merge_match_decisions(entries, new):
 
 
 class _JsonFileCache:
-    """JSON objects read from disk, kept while their file is unchanged: the most
-    recently used, up to `entries` files and `size` bytes of them (the newest is
-    always kept). One lock guards the whole cache."""
+    """JSON objects read from disk, kept while their file is unchanged, which
+    means the same inode, size and modification time in nanoseconds. Up to
+    `entries` files and `size` bytes of them on disk are kept, the most recently
+    used first (the newest is always kept). A file is read under a lock of its
+    own, so reading a large one does not hold up another."""
 
     def __init__(self, entries, size):
         self.entries, self.size = entries, size
-        self.lock = threading.Lock()
-        self.held = OrderedDict()  # path: ((mtime_ns, size), document)
+        self.lock = threading.Lock()   # guards held and reading, never held over a read
+        self.held = OrderedDict()      # path: (signature, document)
+        self.reading = {}              # path: the lock of the read under way
+
+    @staticmethod
+    def _signature(st):
+        return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+    def _kept(self, path):
+        sig = self._signature(os.stat(path))
+        with self.lock:
+            hit = self.held.get(path)
+            if not hit or hit[0] != sig:
+                return None
+            self.held.move_to_end(path)
+            return hit[1]
 
     def get(self, path):
-        with self.lock:
-            st = os.stat(path)
-            sig = (st.st_mtime_ns, st.st_size)
-            hit = self.held.get(path)
-            if hit and hit[0] == sig:
-                self.held.move_to_end(path)
-                return hit[1]
-            with open(path, "rb") as fh:
-                doc = json.load(fh)
-            if not isinstance(doc, dict):
-                raise ValueError("not an object")
-            self.held.pop(path, None)
-            self.held[path] = (sig, doc)
-            while len(self.held) > 1 and (len(self.held) > self.entries
-                                          or sum(v[0][1] for v in self.held.values()) > self.size):
-                self.held.popitem(last=False)
+        doc = self._kept(path)
+        if doc is not None:
             return doc
+        with self.lock:
+            gate = self.reading.setdefault(path, threading.Lock())
+        with gate:
+            try:
+                # another request may have read it while this one waited
+                doc = self._kept(path)
+                if doc is not None:
+                    return doc
+                with open(path, "rb") as fh:
+                    # of the file that is read, not of whatever has the name later
+                    sig = self._signature(os.fstat(fh.fileno()))
+                    doc = json.load(fh)
+                if not isinstance(doc, dict):
+                    raise ValueError("not an object")
+                with self.lock:
+                    self.held.pop(path, None)
+                    self.held[path] = (sig, doc)
+                    while len(self.held) > 1 and (len(self.held) > self.entries
+                                                  or sum(v[0][1] for v in self.held.values()) > self.size):
+                        self.held.popitem(last=False)
+                return doc
+            finally:
+                with self.lock:
+                    self.reading.pop(path, None)
 
 
 # The queues, and the texts, which can be large.
 _REVIEW_INDEXES = _JsonFileCache(4, 64 * 1024 * 1024)
-_REVIEW_TEXTS = _JsonFileCache(3, 192 * 1024 * 1024)
+_REVIEW_TEXTS = _JsonFileCache(2, 160 * 1024 * 1024)
 
 
 def match_review_files(run_id):
@@ -3809,7 +3835,9 @@ def match_item_view(item, done):
     # share a key
     ident = item.get("key")
     if item.get("shared"):
-        ident = "%s|%s" % (ident, item.get("name_key"))
+        own = (item.get("name_key") or item.get("name")
+               or next((f.get("rkey") for f in _dicts(item.get("files")) if f.get("rkey")), ""))
+        ident = "%s|%s" % (ident, own)
     return dict(item, id=ident, state=state, decision=decision, previous=previous)
 
 
@@ -8901,8 +8929,11 @@ class Handler(BaseHTTPRequestHandler):
                 entries, version = read_match_decisions(files["store"])
                 if merge_match_decisions(entries, new):
                     version = write_match_decisions(files["store"], entries)
-                # the reviewed SBOM came from the uploaded file alone
-                same = list(map(_decision_body, entries)) == list(map(_decision_body, new))
+                # the reviewed SBOM came from the uploaded file alone, where
+                # an entry repeated right after itself changes nothing
+                once = []
+                merge_match_decisions(once, new)
+                same = list(map(_decision_body, entries)) == list(map(_decision_body, once))
                 note_applied_version(files["raw"], version if same else None)
         except (OSError, ValueError, RecursionError) as err:
             sys.stderr.write("[ui] could not save the applied decisions of %s: %s\n" % (rid, err))
@@ -8949,7 +8980,8 @@ class Handler(BaseHTTPRequestHandler):
         self._review_send(500, {"error": "could not read or save the review"})
 
     def _match_review_get(self, qs):
-        """GET /match-review?id=<scan id>: the queue with the saved decisions."""
+        """GET /match-review?id=<scan id>: the queue with the saved decisions.
+        With summary=1, its numbers only: no items, tree or decisions."""
         found = self._review_files(qs)
         if not found:
             return
@@ -8960,10 +8992,12 @@ class Handler(BaseHTTPRequestHandler):
                 entries, version = read_match_decisions(files["store"])
             done = [d for d in entries if _match_review().valid(d)]
             items = _review_items(index)
-            doc = {"id": rid, "name": index.get("name") or "", "version": version,
-                   "items": [match_item_view(i, done) for i in items],
-                   "tree": _as_list(index.get("tree")), "originTrees": _as_dict(index.get("originTrees")),
-                   "decisions": done}
+            doc = {"id": rid, "version": version}
+            if (qs.get("summary") or [""])[0] != "1":
+                doc.update({"name": index.get("name") or "",
+                            "items": [match_item_view(i, done) for i in items],
+                            "tree": _as_list(index.get("tree")),
+                            "originTrees": _as_dict(index.get("originTrees")), "decisions": done})
             doc.update(match_review_summary(rid, files, items, done))
         except Exception as err:  # a damaged queue or decisions file must not drop the connection
             self._review_failed(rid, err)

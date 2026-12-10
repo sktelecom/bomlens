@@ -104,6 +104,7 @@
       "emptyTab": "Nothing in this list.",
       "versions": "{{v}} and {{n}} more",
       "whole": "Whole file",
+      "more": "Show more ({{n}} left)",
       "lines_one": "{{n}} line",
       "lines_other": "{{n}} lines",
       "files_one": "{{n}} file",
@@ -231,7 +232,7 @@
       "originFile": "Original file",
       "originLines": "Original lines",
       "openSource": "Open the source",
-      "originHint": "Check it at the source address with the original line numbers. In the command line, --origin with the release sources shows the original side by side.",
+      "originHint": "What you can do: open the source and check the original file at these lines. To see both side by side, download the release sources and build the review page on the command line with --origin from this scan's results folder (see the guide).",
       "omitted": {
         "ours": {
           "no_source": "The scan kept no copy of your source files.",
@@ -241,7 +242,7 @@
           "no_original": "This file could not be read."
         },
         "orig": {
-          "no_original": "A scan against a public service sends only file fingerprints, so the original text is not available.",
+          "no_original": "The web UI does not fetch original sources. A scan sends only file fingerprints, and the match service answers with names and line numbers, not text.",
           "no_source": "The scan kept no copy of the original.",
           "unreadable": "The original file could not be read.",
           "file_too_large": "The original file is over the 4 MB limit, so its content was not kept.",
@@ -273,7 +274,7 @@
       "ours": "Your source tree (matched files in bold)",
       "origin": "Source tree of the original",
       "originNamed": "Source tree of the original: {{name}}",
-      "none": "The original tree is available only for a scan given --origin."
+      "none": "The web UI has no original sources. The review page built on the command line with --origin shows their tree."
     },
     "history": {
       "empty": "No decision yet."

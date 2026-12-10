@@ -8,10 +8,10 @@ import { Button, LinkButton, ProgressBar } from "@primer/react";
 import {
   applyMatchDecisions,
   fileUrl,
-  loadMatchReview,
+  loadMatchSummary,
   type DoneEvent,
   type MatchDecisionsOutcome,
-  type MatchReviewData,
+  type MatchReviewSummary,
 } from "../../lib/api";
 import { decidedProgress, MATCH_TABS } from "../../lib/matches";
 import { scanHash } from "../../lib/route";
@@ -69,16 +69,16 @@ export function MatchReviewEntry({ result, scanId }: { result: DoneEvent; scanId
 function MatchSummaryBox({ result, scanId }: { result: DoneEvent; scanId: string }) {
   const { t } = useTranslation();
   const fmt = useFormatNumber();
-  const [review, setReview] = useState<MatchReviewData | null>(null);
+  const [review, setReview] = useState<MatchReviewSummary | null>(null);
   useEffect(() => {
     let off = false;
-    void loadMatchReview(scanId).then((got) => {
+    void loadMatchSummary(scanId).then((got) => {
       if (!off && got.ok) setReview(got);
     });
     return () => {
       off = true;
     };
-  }, [scanId]);
+  }, [scanId, result.scanoss?.counts]);
 
   const counts = review?.counts ?? result.scanoss?.counts;
   const done = counts ? decidedProgress(counts) : null;
