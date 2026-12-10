@@ -171,7 +171,10 @@ export interface FakeReview {
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
-export async function fakeReview(page: Page, { items = ITEMS }: { items?: Item[] } = {}): Promise<FakeReview> {
+export async function fakeReview(
+  page: Page,
+  { items = ITEMS, originTrees = {} }: { items?: Item[]; originTrees?: Record<string, string[]> } = {},
+): Promise<FakeReview> {
   const state: FakeReview = { sent: [], decisions: [] };
   let version = 0;
   let reviewed: null | { file: string; stale: boolean } = null;
@@ -237,7 +240,7 @@ export async function fakeReview(page: Page, { items = ITEMS }: { items?: Item[]
       name: "demo",
       items: items.map(now),
       tree: ["src/main.c", "src/net/checksum.c", "src/widget/widget.c", "src/widget/list.c", "src/widget/map.c"],
-      originTrees: {},
+      originTrees,
       decisions: state.decisions,
     }),
   );

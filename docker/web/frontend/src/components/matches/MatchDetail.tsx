@@ -17,10 +17,11 @@ import { decisionKinds, repeatEntry, safeUrl, versionSummary } from "@/lib/match
 
 import { ClassLabel, useDecisionText } from "./labels";
 import { MatchCompare } from "./MatchCompare";
-import { CandidateTable, FilesTab, HistoryTab, TreeTab } from "./MatchExtras";
+import { CandidateTable, FilesTab, HistoryTab } from "./MatchExtras";
 import { MatchTabs } from "./MatchTabs";
+import { TreePanel } from "./MatchTree";
 
-export type DetailTab = "compare" | "files" | "tree" | "history";
+export type DetailTab = "compare" | "files" | "history";
 
 /** What the reader is looking at inside one item; none of it is saved. */
 export interface DetailView {
@@ -106,7 +107,7 @@ export function MatchDetail({
   );
   const kinds = decisionKinds(item).filter((k) => !(decided && k === "later"));
 
-  const tabs: DetailTab[] = contest ? ["compare", "tree", "history"] : ["compare", "files", "tree", "history"];
+  const tabs: DetailTab[] = contest ? ["compare", "history"] : ["compare", "files", "history"];
   const tab = tabs.includes(view.tab) ? view.tab : "compare";
 
   return (
@@ -305,34 +306,35 @@ export function MatchDetail({
           }))}
         />
         {tab === "compare" && file && (
-          <MatchCompare
-            key={`${item.kind}:${item.id}:${index}`}
-            scanId={scanId}
-            file={file}
-            fileIndex={index}
-            fileCount={item.files.length}
-            onFile={
-              contest
-                ? undefined
-                : (delta) => onView({ file: (index + delta + item.files.length) % item.files.length, region: 0 })
-            }
-            preview={contest ? candidate : undefined}
-            region={view.region}
-            onRegion={(region) => onView({ region })}
-          />
+          <div className="bl-mr-work">
+            <TreePanel
+              item={item}
+              tree={data.tree}
+              originTrees={data.originTrees}
+              selected={index}
+              onOpen={(i) => onView({ file: i, region: 0 })}
+            />
+            <div className="bl-mr-work-main">
+              <MatchCompare
+                key={`${item.kind}:${item.id}:${index}`}
+                scanId={scanId}
+                file={file}
+                fileIndex={index}
+                fileCount={item.files.length}
+                onFile={
+                  contest
+                    ? undefined
+                    : (delta) => onView({ file: (index + delta + item.files.length) % item.files.length, region: 0 })
+                }
+                preview={contest ? candidate : undefined}
+                region={view.region}
+                onRegion={(region) => onView({ region })}
+              />
+            </div>
+          </div>
         )}
         {tab === "files" && (
           <FilesTab item={item} selected={index} onOpen={(i) => onView({ file: i, region: 0, tab: "compare" })} />
-        )}
-        {tab === "tree" && (
-          <TreeTab
-            key={`${item.kind}:${item.id}`}
-            item={item}
-            tree={data.tree}
-            originTrees={data.originTrees}
-            selected={index}
-            onOpen={(i) => onView({ file: i, region: 0, tab: "compare" })}
-          />
         )}
         {tab === "history" && <HistoryTab item={item} decisions={data.decisions} />}
       </div>

@@ -404,6 +404,25 @@ export function saveReviewer(name: string): string {
 
 // ---- source trees ----
 
+export const TREE_KEY = "bomlens.matchTree";
+
+/** The tree beside the code is open unless the reader closed it. */
+export function readTreeOpen(): boolean {
+  try {
+    return window.localStorage.getItem(TREE_KEY) !== "closed";
+  } catch {
+    return true;
+  }
+}
+
+export function saveTreeOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(TREE_KEY, open ? "open" : "closed");
+  } catch {
+    /* storage may be off; the choice holds until the item changes */
+  }
+}
+
 export interface TreeNode {
   name: string;
   path: string;
