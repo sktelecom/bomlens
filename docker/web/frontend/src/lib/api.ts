@@ -340,6 +340,14 @@ export interface VulnItem {
    *  scan did not judge it. A `not_affected` finding is listed in the summary's
    *  `notReachable`, never among the counted `vulnerabilities`. */
   reachability?: Reachability;
+  /** --deep-cve: an NVD CPE match whose affected version range was not
+   *  verified against NVD (SECURITY_NVD_VERIFY off), so it may be a false
+   *  positive from a loosely recorded range. Absent otherwise. */
+  cpeVersionUnverified?: boolean;
+  /** The GitHub advisory for this CVE names only another language's package of
+   *  the same library (NVD files every implementation under one product). The
+   *  finding is listed and counted as reported. Absent otherwise. */
+  otherLanguage?: OtherLanguage;
   /** The direct dependencies that bring this component in (at most three,
    *  nearest first), from the SBOM's dependency graph. Absent when the walk
    *  could not connect the component; `SecuritySummary.introducedByState` says
@@ -362,6 +370,15 @@ export interface Reachability {
   state: "exploitable" | "not_affected";
   justification?: string;
   detail?: string;
+}
+
+/** scan-security.sh's "bomlens:otherLanguage": the GitHub advisory, the
+ *  ecosystems it names, where that came from and when it was checked. */
+export interface OtherLanguage {
+  advisory: string;
+  ecosystems?: string[];
+  source?: string;
+  checked?: string;
 }
 
 /** A supplier's own judgement of one CVE against one component, in the same
@@ -409,6 +426,9 @@ export type SecuritySummary = Record<Severity, number> & {
   /** Engine failure message when the scan did not complete (scan-security.sh
    *  ScanError). Present => the counts above understate the real exposure. */
   scanError?: string;
+  /** "os-packages" when only the operating-system packages went unchecked
+   *  (Trivy could not match them): the findings cover the other components. */
+  scanErrorScope?: "os-packages";
   /** Why no finding names the direct dependency behind it: "no-graph" (the SBOM
    *  has no dependency edges) or "too-large" (the trace was skipped); "ok" and
    *  "error" are also possible. Absent when the report predates the trace. */
@@ -783,6 +803,8 @@ export interface ScanConfig {
   spdx?: boolean;
   deepLicense: boolean;
   identifyVendored: boolean;
+  /** Also ask for partial matches (line fingerprints are sent). */
+  matchPartial?: boolean;
   /** Look up the Hugging Face models the code references (--resolve-models).
    *  Absent on scans that did not record it. */
   resolveModels?: boolean;
@@ -876,7 +898,12 @@ export interface DoneEvent {
   spdx3?: Spdx3Summary | null;
   /** SCANOSS vendored-ID outcome, present only when vendored ID ran.
    *  status: "unavailable" (search blocked) | "no-match" | "matched". */
-  scanoss?: { status: string | null; count: number } | null;
+  scanoss?: {
+    status: string | null;
+    count: number;
+    /** Review page file names, when the scan kept its partial match result. */
+    review?: { en?: string; ko?: string };
+  } | null;
   /** The settings this scan ran with, for the "Re-scan" action. Absent on
    *  older payloads / history that predate the field. */
   scanConfig?: ScanConfig;
@@ -1007,6 +1034,8 @@ export interface ScanParams {
   security: boolean;
   deepLicense: boolean;
   identifyVendored: boolean;
+  /** Also ask for partial matches (line fingerprints are sent). */
+  matchPartial?: boolean;
   /** Look up the Hugging Face models the code references (--resolve-models).
    *  Absent on scans that did not record it. */
   resolveModels?: boolean;
@@ -1871,6 +1900,28 @@ export async function importVex(scanId: string, text: string): Promise<VexImport
   }
 }
 
+export type MatchDecisionsOutcome =
+  | { ok: true; file: string; matched: number; leftOut: number; pending: number }
+  | { ok: false; status: number };
+
+/** Apply a source match decisions file (its text) to a finished scan: the server
+ *  writes a reviewed copy of the SBOM. Resolves to the outcome, never throws. */
+export async function applyMatchDecisions(scanId: string, text: string): Promise<MatchDecisionsOutcome> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  try {
+    const res = await fetch(`/match-decisions?id=${encodeURIComponent(scanId)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: text,
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    const j = await res.json();
+    return { ok: true, file: String(j.file), matched: Number(j.matched), leftOut: Number(j.leftOut), pending: Number(j.pending) };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
 /**
  * Export the judgements recorded for a scan as a CycloneDX VEX document, built
  * on the server from the saved judgements and rebuilt on every call (they keep
@@ -2188,6 +2239,7 @@ export function startScan(params: ScanParams, handlers: ScanHandlers): EventSour
     security: String(params.security),
     deep_license: String(params.deepLicense),
     identify_vendored: String(params.identifyVendored),
+    match_partial: String(params.matchPartial ?? false),
     resolve_models: String(params.resolveModels ?? false),
     byte_stable: String(params.byteStable),
     analyze_cpe_index: String(params.analyzeCpeIndex ?? false),

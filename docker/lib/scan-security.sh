@@ -49,31 +49,38 @@ echo "[security] running Trivy SBOM scan..."
 # Trivy's stderr goes to a file of this run's own: a shared /tmp/trivy.err let
 # two scans at once read each other's errors and pick the wrong retry.
 TRIVY_ERR=$(mktemp)
-# Trivy's view of the SBOM. Syft names the Red Hat operating system `rhel` and
-# writes SUSE Linux Enterprise packages as `pkg:rpm/sles/...`, and Trivy reads
-# neither: the OS packages of such an image got no vulnerabilities at all. Trivy's
-# input copy calls the OS `redhat` and those packages `pkg:rpm/suse/...`; the
-# delivered SBOM keeps syft's names, and the SLES purls in Trivy's result are
-# written back below so that they match the SBOM's components.
+# Trivy's view of the SBOM. Syft names some operating systems and their rpm purls
+# differently from Trivy, which then matches no OS package at all: Red Hat is
+# `rhel` (the OS name only), SUSE Linux Enterprise `sles` (the purls only), and
+# Oracle Linux, AlmaLinux and Amazon Linux `ol`, `almalinux` and `amzn` (both).
+# Trivy's input copy uses its names; the delivered SBOM keeps syft's, and the
+# purls in Trivy's result are written back below so that they match the SBOM.
 SBOM_TRIVY="$SBOM"
-sles_rewritten=""
+purls_renamed='[]'
 trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"' EXIT
+OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
+PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 if command -v jq >/dev/null 2>&1 \
-   && jq -e '[.components[]? | select((.type == "operating-system" and ((.name // "") | ascii_downcase) == "rhel")
-                                      or ((.purl // "") | startswith("pkg:rpm/sles/")))] | length > 0' "$SBOM" >/dev/null 2>&1; then
+   && jq -e --argjson os "$OS_NAMES" --argjson ns "$PURL_NAMES" '
+        any(.components[]?;
+            (.type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null))
+            or (((.purl // "") | capture("^pkg:rpm/(?<n>[^/]+)/") | $ns[.n]) != null))' "$SBOM" >/dev/null 2>&1; then
     trivy_view="$(mktemp)"
-    if jq '
-        ([.components[]? | (.purl // "") | select(startswith("pkg:rpm/suse/"))] | length == 0) as $no_suse
-        | .components |= map(
-            if .type == "operating-system" and ((.name // "") | ascii_downcase) == "rhel" then .name = "redhat"
-            elif $no_suse and ((.purl // "") | startswith("pkg:rpm/sles/")) then .purl |= sub("^pkg:rpm/sles/"; "pkg:rpm/suse/")
+    # A namespace is renamed only when the SBOM does not already use Trivy's
+    # name, so that writing the result back cannot rename a purl of the SBOM's own.
+    renamed="$(jq -c --argjson ns "$PURL_NAMES" '
+        [.components[]?.purl // "" | capture("^pkg:rpm/(?<n>[^/]+)/").n] as $used
+        | [$ns | to_entries[] | select((.key as $k | $used | index($k)) and (.value as $v | $used | index($v) | not))]' "$SBOM" 2>/dev/null)" || renamed='[]'
+    if jq --argjson os "$OS_NAMES" --argjson renamed "${renamed:-[]}" '
+        .components |= map(
+            if .type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null)
+            then .name = $os[.name | ascii_downcase]
+            elif .purl then reduce $renamed[] as $r (.; .purl |= sub("^pkg:rpm/" + $r.key + "/"; "pkg:rpm/" + $r.value + "/"))
             else . end)
        ' "$SBOM" > "$trivy_view" 2>/dev/null; then
         SBOM_TRIVY="$trivy_view"
-        if grep -q '"pkg:rpm/suse/' "$trivy_view" && ! grep -q '"pkg:rpm/suse/' "$SBOM"; then
-            sles_rewritten=1
-        fi
-        echo "[security] gave Trivy the Red Hat and SUSE names it reads for the OS packages (delivered SBOM unchanged)."
+        purls_renamed="${renamed:-[]}"
+        echo "[security] gave Trivy the distribution names it reads for the OS packages (delivered SBOM unchanged)."
     else
         rm -f "$trivy_view"
     fi
@@ -117,7 +124,6 @@ for _attempt in 1 2; do
     trivy_in="$next"
     trivy_in_tmp="$next"
 done
-[ -n "$trivy_in_tmp" ] && rm -f "$trivy_in_tmp"
 
 if [ -z "$trivy_ok" ] && grep -qi "multiple types of OS packages" "$TRIVY_ERR" && command -v jq >/dev/null 2>&1; then
     # Trivy's SBOM decoder refuses a CycloneDX document whose OS packages span more
@@ -172,6 +178,43 @@ if [ -z "$trivy_ok" ] && grep -qi "multiple types of OS packages" "$TRIVY_ERR" &
         rm -f "${split_outs[@]}"
     fi
 fi
+
+# Trivy fails the whole scan, every purl type included, when it cannot match the
+# OS packages: for Red Hat, a release or content set its database has no CPE
+# entry for ("unable to find CPE indices", aquasecurity/trivy-db#435). Scan again
+# without the OS packages and the operating-system component, so the other
+# components still get a result, and record in ScanError (Scope "os-packages")
+# that the OS packages were not checked. A finding list from this pass is never
+# a clean result: every consumer of ScanError treats it as incomplete.
+OS_SKIPPED_N=0
+if [ -z "$trivy_ok" ] && command -v jq >/dev/null 2>&1 \
+   && grep -qi "unable to scan OS packages\|failed vulnerability detection of OS packages\|unable to find CPE indices" "$TRIVY_ERR"; then
+    os_err=$(tr -d '\000\r' < "$TRIVY_ERR" | grep -v '^[[:space:]]*$' | tail -n 1 \
+        | sed 's/^.*failed detection: //' | cut -c1-300)
+    no_os_in="$(mktemp)"
+    if jq '
+        def ospkg: ((.purl // "") | test("^pkg:(rpm|deb|apk)/")) or (.type == "operating-system");
+        def strip: if (.components | type) == "array"
+                   then .components = [ .components[] | select(ospkg | not) | strip ] else . end;
+        strip' "$trivy_in" > "$no_os_in" 2>/dev/null; then
+        OS_SKIPPED_N=$(jq '[ .components[]? | recurse(.components[]?) | select((.purl // "") | test("^pkg:(rpm|deb|apk)/")) ] | length' "$trivy_in" 2>/dev/null || echo 0)
+        if trivy sbom --quiet --format json --output "$JSON" --exit-code 0 "$no_os_in" 2>>"$TRIVY_ERR"; then
+            tmp_os="$(mktemp)"
+            if jq --arg msg "$os_err" --argjson n "${OS_SKIPPED_N:-0}" '
+                    . + {ScanError: {Engine: "Trivy", Scope: "os-packages", NotChecked: $n,
+                         Message: ("Operating-system packages (" + ($n | tostring) + ") were not checked for vulnerabilities; the other components were. Trivy: " + $msg)}}' \
+                    "$JSON" > "$tmp_os" 2>/dev/null; then
+                mv "$tmp_os" "$JSON"
+                trivy_ok=1
+                echo "[security] WARN: Trivy could not match the operating-system packages; re-ran without them. ${OS_SKIPPED_N} OS package(s) were NOT checked for vulnerabilities (delivered SBOM unchanged)." >&2
+            else
+                rm -f "$tmp_os"
+            fi
+        fi
+    fi
+    rm -f "$no_os_in"
+fi
+[ -n "$trivy_in_tmp" ] && rm -f "$trivy_in_tmp"
 if [ -z "$trivy_ok" ]; then
     echo "[security] WARN: Trivy scan failed:" >&2
     cat "$TRIVY_ERR" >&2
@@ -191,11 +234,13 @@ if ! jq -e 'has("Results")' "$JSON" >/dev/null 2>&1; then
     if jq '. + {Results: []}' "$JSON" > "$tmp_r" 2>/dev/null; then mv "$tmp_r" "$JSON"; else echo '{"Results":[]}' > "$JSON"; rm -f "$tmp_r"; fi
 fi
 
-# The SLES purls Trivy reports are the ones it was given; write back the SBOM's own.
-if [ -n "$sles_rewritten" ]; then
+# The renamed purls Trivy reports are the ones it was given; write back the SBOM's own.
+if [ "$purls_renamed" != '[]' ]; then
     tmp_s="$(mktemp)"
-    if jq '(.Results[]?.Vulnerabilities[]?.PkgIdentifier.PURL | strings) |= sub("^pkg:rpm/suse/"; "pkg:rpm/sles/")
-           | (.Results[]?.Packages[]?.Identifier.PURL | strings) |= sub("^pkg:rpm/suse/"; "pkg:rpm/sles/")' "$JSON" > "$tmp_s" 2>/dev/null; then
+    if jq --argjson renamed "$purls_renamed" '
+           def own: reduce $renamed[] as $r (.; sub("^pkg:rpm/" + $r.value + "/"; "pkg:rpm/" + $r.key + "/"));
+           (.Results[]?.Vulnerabilities[]?.PkgIdentifier.PURL | strings) |= own
+           | (.Results[]?.Packages[]?.Identifier.PURL | strings) |= own' "$JSON" > "$tmp_s" 2>/dev/null; then
         mv "$tmp_s" "$JSON"
     else
         rm -f "$tmp_s"
@@ -315,6 +360,38 @@ for engine in cvebintool grype yocto govulndb; do
         echo "[security] WARN: failed to merge ${engine} sidecar; reporting prior results only." >&2
     fi
 done
+
+# --- Advisories for another language's implementation ---------------------------
+#
+# NVD files some libraries under one product for all their language
+# implementations (apache:thrift for every Thrift binding), so a CPE match on the
+# Java library also returns CVEs that the GitHub Advisory Database places in the
+# Go, npm, PyPI or Rust package only. other-language-cves.json lists those, by
+# package purl and CVE, with the advisory and its ecosystems. Each finding it
+# names carries "bomlens:otherLanguage" in _security.json and a mark in the
+# reports. Nothing is removed, and severities and counts stay as they are.
+OTHER_LANG_MAP="$SCRIPT_DIR/other-language-cves.json"
+if [ -f "$OTHER_LANG_MAP" ] && jq -e '.Results' "$JSON" >/dev/null 2>&1; then
+    tmp_ol="$(mktemp)"
+    if jq --slurpfile ol "$OTHER_LANG_MAP" '
+        ($ol[0].components // {}) as $map
+        | ($ol[0].checked // "") as $checked
+        | def base: (. // "") | tostring | sub("[?#].*$"; "") | sub("@[^@/]*$"; "");
+        .Results = [ (.Results // [])[]
+          | if (.Vulnerabilities | type) == "array" then
+              .Vulnerabilities = [ .Vulnerabilities[]
+                | ($map[((.PkgIdentifier // {}).PURL | base)] // {})[.VulnerabilityID // ""] as $e
+                | if $e then . + {"bomlens:otherLanguage": {advisory: $e.advisory, ecosystems: $e.ecosystems,
+                      source: "GitHub Advisory Database", checked: $checked}} else . end ]
+            else . end ]' "$JSON" > "$tmp_ol" 2>/dev/null; then
+        mv "$tmp_ol" "$JSON"
+        OL_N=$(jq '[.Results[]?.Vulnerabilities[]? | select(has("bomlens:otherLanguage"))] | length' "$JSON" 2>/dev/null || echo 0)
+        [ "${OL_N:-0}" -gt 0 ] && echo "[security] marked ${OL_N} finding(s) whose GitHub advisory names only another language's package (other-language-cves.json)."
+    else
+        rm -f "$tmp_ol"
+        echo "[security] WARN: could not read other-language-cves.json; no finding is marked." >&2
+    fi
+fi
 
 # --- Go reachability (--reachability) ------------------------------------------
 #
@@ -448,6 +525,9 @@ FINDINGS=$(jq -r '
       # (SECURITY_NVD_VERIFY off / NVD unreachable). Surfaced so the reader sees
       # which findings may be loose-version false positives.
       unverified: (.["bomlens:cpeVersionUnverified"] // false),
+      # other-language-cves.json: the GitHub advisory names only a package of
+      # another language ({advisory, ecosystems}, null when not listed).
+      other_lang: (.["bomlens:otherLanguage"] // null),
       # --reachability: govulncheck judgement (null when there is none).
       reach: ((.["bomlens:reachability"] // {}).state // null),
       reach_detail: ((.["bomlens:reachability"] // {}).detail // ""),
@@ -537,6 +617,9 @@ fi
 # Failure marker written above (survives the sidecar merge, which keeps every
 # non-Results key). Non-empty => the Trivy findings are missing, not zero.
 SCAN_ERR=$(jq -r '.ScanError.Message // empty' "$JSON" 2>/dev/null)
+# "os-packages": only the OS packages were left unchecked (see the fallback
+# above); the other components have a result.
+SCAN_SCOPE=$(jq -r '.ScanError.Scope // empty' "$JSON" 2>/dev/null)
 
 # --- Components no check could reach -------------------------------------------
 #
@@ -554,7 +637,7 @@ SCAN_ERR=$(jq -r '.ScanError.Message // empty' "$JSON" 2>/dev/null)
 # shared with match-cpe-index.sh. Not computed when the scan itself failed: the
 # failure note already says nothing was checked.
 UNCHECKED='[]'
-if [ -z "$SCAN_ERR" ] && [ -f "$SCRIPT_DIR/vuln-coverage.jq" ]; then
+if { [ -z "$SCAN_ERR" ] || [ "$SCAN_SCOPE" = "os-packages" ]; } && [ -f "$SCRIPT_DIR/vuln-coverage.jq" ]; then
     _cpe_matched=false
     if [ "${BOMLENS_CPE_INDEX_MATCHED:-false}" = "true" ]; then
         _cpe_matched=true
@@ -656,7 +739,12 @@ fi
     echo "|---:|---:|---:|---:|---:|---:|"
     echo "| ${C} | ${H} | ${M} | ${L} | ${U} | ${TOTAL} |"
     echo ""
-    if [ -n "$SCAN_ERR" ]; then
+    if [ "$SCAN_SCOPE" = "os-packages" ]; then
+        echo "> **Operating-system packages were not checked.** Trivy could not match the ${OS_SKIPPED_N} OS package(s) of this SBOM against its database, so they were left out and the other components were checked without them. The findings below do not cover the OS packages, so this report does not reflect the target's actual exposure."
+        echo ">"
+        echo "> Error: \`${SCAN_ERR}\`"
+        echo ""
+    elif [ -n "$SCAN_ERR" ]; then
         echo "> The vulnerability scan did not complete, so this report does not reflect the target's actual exposure."
         echo ">"
         echo "> Error: \`${SCAN_ERR}\`"
@@ -719,7 +807,7 @@ fi
             " | \(if .kev then "⚠️ KEV" else "" end)" +
             " | \(.cvss // "")" +
             " | \(if .epss then ((.epss*1000|floor)/1000|tostring) else "" end)" +
-            " | \(.id)\(if .unverified then " †" else "" end)\(if .reach == "exploitable" then " ‡" else "" end) | \(.pkg)\(if .buildTool then " (build tool)" else "" end) | \(.version) | \(.fixed) |" +
+            " | \(.id)\(if .unverified then " †" else "" end)\(if .reach == "exploitable" then " ‡" else "" end)\(if .other_lang then " §" else "" end) | \(.pkg)\(if .buildTool then " (build tool)" else "" end) | \(.version) | \(.fixed) |" +
             (if $intro then " \(.introducedBy | map((.name + (if .version != "" then " " + .version else "" end) + (if .direct then " (direct)" else "" end)) | cell) | join(", ")) |" else "" end)'
         # Footnote only when at least one finding is version-unverified.
         if echo "$FINDINGS" | jq -e 'any(.[]; .unverified)' >/dev/null 2>&1; then
@@ -730,6 +818,12 @@ fi
             echo ""
             echo "‡ Reached: govulncheck found a call path to the affected Go code (source) or the affected symbol in the executable (binary)."
         fi
+        if echo "$FINDINGS" | jq -e 'any(.[]; .other_lang)' >/dev/null 2>&1; then
+            echo ""
+            echo "§ Another language's implementation: NVD files this CVE under a product shared by all of the library's language implementations, and the GitHub advisory names only the package of another language. It is listed and counted as reported: $(echo "$FINDINGS" | jq -r '[ .[] | select(.other_lang) | "\(.id) (\(.other_lang.advisory), \(.other_lang.ecosystems | join(", ")))" ] | unique | join("; ")')."
+        fi
+    elif [ "$SCAN_SCOPE" = "os-packages" ]; then
+        echo "_No vulnerability was found in the components other than the operating-system packages. The OS packages were not checked._"
     elif [ -n "$SCAN_ERR" ]; then
         echo "_Scan failed — no results were produced._"
     elif [ "${UNCHECKED_N:-0}" -gt 0 ]; then
@@ -885,7 +979,10 @@ HTMLHEAD
         "$(esc "$(report_type_label "${MODE:-}")")" "$(report_time_html "$GEN_AT")" "$SEC_COMP" "$ENGINE_HTML"
     # Everything the counts below leave out, in one notice above them.
     NOTES=""
-    if [ -n "$SCAN_ERR" ]; then
+    if [ "$SCAN_SCOPE" = "os-packages" ]; then
+        ERR_HTML=$(printf '%s' "$SCAN_ERR" | jq -Rr '@html')
+        NOTES="${NOTES}<p>$(sec_s os_unchecked '<b>Operating-system packages were not checked.</b> Trivy could not match the %s OS package(s) of this SBOM against its database, so they were left out and the other components were checked without them. The findings below do not cover the OS packages, so this report does not reflect the target'"'"'s actual exposure.' "$(report_num "$OS_SKIPPED_N")")<br><code>${ERR_HTML}</code></p>"
+    elif [ -n "$SCAN_ERR" ]; then
         ERR_HTML=$(printf '%s' "$SCAN_ERR" | jq -Rr '@html')
         NOTES="${NOTES}<p>$(sec_s scan_failed '<b>Scan failed.</b> The vulnerability scan did not complete, so this report does not reflect the target'"'"'s actual exposure.')<br><code>${ERR_HTML}</code></p>"
     fi
@@ -921,12 +1018,12 @@ HTMLHEAD
         # head instead of a line of abbreviations above the table.
         [ "$ENRICHED" = "true" ] && echo "<p class=\"legend\"><span><b>KEV</b> $(sec_s legend_kev 'CISA known-exploited')</span><span><b>EPSS</b> $(sec_s legend_epss 'exploit probability (FIRST.org)')</span><span><b>$(sec_s legend_order_h 'Order')</b> $(sec_s legend_order 'KEV first, then severity, then EPSS')</span></p>"
         echo "<div class=\"table-scroll\"><table aria-labelledby=\"${REPORT_BOX_ID}\"><thead><tr><th>${TH_SEV}</th><th>${TH_KEV}</th><th class=\"num\">${TH_CVSS}</th><th class=\"num\">${TH_EPSS}</th><th>${TH_CVE}</th><th>${TH_PKGI}</th><th>${TH_FIXED}</th>$([ "$INTRO_ANY" = "true" ] && printf '<th>%s</th>' "$TH_INTRO")<th>${TH_TITLE}</th></tr></thead><tbody>"
-        echo "$FINDINGS" | jq -r --argjson intro "$INTRO_ANY" --arg btlabel "$(sec_s build_tool_label 'build tool')" --arg dlabel "$(sec_s direct_label 'direct')" --arg nofix "$NO_FIX" --arg cpeu "$(sec_s cpe_unverified_title 'CPE-matched; NVD version range not verified')" "$(report_jq_defs)"'.[] |
+        echo "$FINDINGS" | jq -r --argjson intro "$INTRO_ANY" --arg btlabel "$(sec_s build_tool_label 'build tool')" --arg dlabel "$(sec_s direct_label 'direct')" --arg nofix "$NO_FIX" --arg cpeu "$(sec_s cpe_unverified_title 'CPE-matched; NVD version range not verified')" --arg olt "$(sec_s other_language_title 'Another language'"'"'s implementation, per GitHub advisory')" "$(report_jq_defs)"'.[] |
             "<tr><td class=\"sev\">" + (.severity|sevlbl) + "</td>" +
             "<td>" + (if .kev then "<span class=\"kevbadge\">KEV</span>" else "" end) + "</td>" +
             "<td class=\"num\">" + ((.cvss // "" )|tostring|@html) + "</td>" +
             "<td class=\"num\">" + (if .epss then ((.epss*1000|floor)/1000|tostring) else "" end) + "</td>" +
-            "<td class=\"id\">" + (.id|strv|@html) + (if .unverified then " <span title=\"" + ($cpeu|@html) + "\">&dagger;</span>" else "" end) + (if .reach == "exploitable" then " <span title=\"" + (.reach_detail|@html) + "\">&Dagger;</span>" else "" end) + "</td>" +
+            "<td class=\"id\">" + (.id|strv|@html) + (if .unverified then " <span title=\"" + ($cpeu|@html) + "\">&dagger;</span>" else "" end) + (if .reach == "exploitable" then " <span title=\"" + (.reach_detail|@html) + "\">&Dagger;</span>" else "" end) + (if .other_lang then " <span title=\"" + (($olt + " " + .other_lang.advisory + " (" + (.other_lang.ecosystems | join(", ")) + ")")|@html) + "\">&sect;</span>" else "" end) + "</td>" +
             "<td class=\"pkgc\">" + (.version as $v | .purl as $u | .pkg | pkgcoordp($v; $u)) + (if .buildTool then " <span class=\"legend\">(" + ($btlabel | @html) + ")</span>" else "" end) + "</td>" +
             "<td class=\"fix\">" + (.fixed|fixlist($nofix)) + "</td>" +
             (if $intro then "<td class=\"grow\">" + (.introducedBy | map(((.name + (if .version != "" then " " + .version else "" end)) | strv | @html) + (if .direct then " <span class=\"legend\">(" + ($dlabel | @html) + ")</span>" else "" end)) | join(", ")) + "</td>" else "" end) +
@@ -939,6 +1036,9 @@ HTMLHEAD
         if [ "${REACHED_N:-0}" -gt 0 ]; then
             FOOT="${FOOT}<span>&Dagger; $(sec_s foot_reached 'Reached: govulncheck found a call path to the affected Go code (source) or the affected symbol in the executable (binary).')</span>"
         fi
+        if echo "$FINDINGS" | jq -e 'any(.[]; .other_lang)' >/dev/null 2>&1; then
+            FOOT="${FOOT}<span>&sect; $(sec_s foot_other_language 'Another language'"'"'s implementation: NVD files this CVE under a product shared by all of the library'"'"'s language implementations, and the GitHub advisory lists only the package of another language. It is listed and counted as reported.') $(echo "$FINDINGS" | jq -r '[ .[] | select(.other_lang) | "\(.id) (\(.other_lang.advisory), \(.other_lang.ecosystems | join(", ")))" ] | unique | join("; ") | @html')</span>"
+        fi
         [ -n "$FOOT" ] && echo "<p class=\"legend\">${FOOT}</p>"
         echo "</div>"
     else
@@ -946,7 +1046,9 @@ HTMLHEAD
         report_sev_labels "$C" "$H" "$M" "$L" "$U"
         [ "$ENRICHED" = "true" ] && { report_lbl "lbl-danger" "$KEV_COUNT" "KEV"; echo; }
         echo "</div>"
-        if [ -n "$SCAN_ERR" ]; then
+        if [ "$SCAN_SCOPE" = "os-packages" ]; then
+            echo "<p>$(sec_s none_os_unchecked 'No vulnerability was found in the components other than the operating-system packages. The OS packages were not checked.')</p>"
+        elif [ -n "$SCAN_ERR" ]; then
             echo "<p>$(sec_s none_failed 'Scan failed &mdash; no results were produced.')</p>"
         elif [ "${UNCHECKED_N:-0}" -gt 0 ]; then
             echo "<p>$(sec_s none_unchecked 'No vulnerability was found in the components that were checked. %s component(s) could not be checked; they are listed below.' "$(report_num "$UNCHECKED_N")")</p>"

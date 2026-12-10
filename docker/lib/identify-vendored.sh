@@ -106,12 +106,28 @@ SKIP_ARGS+=(--skip-size 256)
 # component by default — so without this flag every uploaded/cloned source
 # fingerprints zero files and never matches. The SKIP_FOLDERS list below still
 # excludes .git/.gradle/etc., so this only re-includes the real source tree.
-echo "[vendored] SCANOSS: fingerprinting $SRC (file hashes only; source stays local)..."
+# Snippet matching is off by default: whole-file matches only. SCANOSS_SNIPPETS=true also asks for partial
+# matches, which the review page (snippet-review.py) shows; they never become components without a decision.
+SNIPPET_ARG="--skip-snippets"
+[ "${SCANOSS_SNIPPETS:-}" = "true" ] && SNIPPET_ARG=""
+SENT="file hashes"
+[ -n "$SNIPPET_ARG" ] || SENT="file hashes and line fingerprints"
+echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..."
+# scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
+printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
+SCAN_OK=true
 # shellcheck disable=SC2086
-if ! scanoss-py scan "$SRC" --all-hidden --skip-snippets "${SKIP_ARGS[@]}" --output "$RAW" \
+scanoss-py scan "$SRC" --all-hidden ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
-        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >/dev/null 2>&1; then
+        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
+for f in bad_request-*.txt; do
+    if [ -f "$f" ] && ! grep -qxF -- "$f" "$WORK/dumps-before"; then rm -f -- "$f"; fi
+done
+if [ "$SCAN_OK" = "false" ]; then
     echo "[vendored] WARN: SCANOSS scan failed (no network / rate limit / bad endpoint); no vendored components." >&2
+    REASON="$(grep -iE 'error|warning|http|capacity|limit|denied|timed? ?out' "$WORK/scanoss.log" | tail -n 1 || true)"
+    [ -n "${SCANOSS_API_KEY:-}" ] && REASON="${REASON//"$SCANOSS_API_KEY"/***}"
+    [ -z "$REASON" ] || echo "[vendored] WARN: scanoss-py said: ${REASON:0:300}" >&2
     write_empty "unavailable"
     exit 0
 fi
@@ -197,6 +213,32 @@ jq -c --argjson minfiles "$MIN_FILES" '
 # lands here, and reporting that as "no-match" would be a false all-clear.
 if [ ! -s "$COMPS_FILE" ] || ! jq -e 'type=="array"' "$COMPS_FILE" >/dev/null 2>&1; then
     echo '[]' > "$COMPS_FILE"; TRANSFORM_OK=0
+fi
+
+# A partial match names one file of the knowledge base, but the copied lines are usually in other releases
+# too. With a line index of the releases (snippet-versions.py build) every release that fits is listed.
+if [ -n "${SCANOSS_VERSION_INDEX:-}" ] && [ "${SCANOSS_SNIPPETS:-}" = "true" ]; then
+    python3 "$SCRIPT_DIR/snippet-versions.py" annotate "$SCANOSS_VERSION_INDEX" "$RAW" "$SRC" \
+        || echo "[vendored] WARN: could not read $SCANOSS_VERSION_INDEX; versions are as the engine gave them." >&2
+fi
+
+# Keep the raw match result for the review page when asked, and apply a review decisions file: code a
+# person decided is their own, a coincidence or already declared leaves the list, and every group that
+# still needs a decision is marked pending instead of being dropped.
+if [ -n "${SCANOSS_RAW_OUT:-}" ]; then
+    if cp "$RAW" "$SCANOSS_RAW_OUT" 2>/dev/null; then
+        [ -z "${HOST_UID:-}" ] || chown "$HOST_UID:${HOST_GID:-$HOST_UID}" "$SCANOSS_RAW_OUT" 2>/dev/null || true
+    else
+        echo "[vendored] WARN: could not write $SCANOSS_RAW_OUT" >&2
+    fi
+fi
+if [ -n "${SCANOSS_DECISIONS:-}" ] && [ -f "$SCANOSS_DECISIONS" ] && [ "$TRANSFORM_OK" = "1" ]; then
+    if python3 "$SCRIPT_DIR/snippet-review.py" apply "$COMPS_FILE" "$RAW" "$SCANOSS_DECISIONS" --root "$SRC" > "$WORK/reviewed.json" \
+            && jq -e 'type=="array"' "$WORK/reviewed.json" >/dev/null 2>&1; then
+        mv "$WORK/reviewed.json" "$COMPS_FILE"
+    else
+        echo "[vendored] WARN: could not apply $SCANOSS_DECISIONS; keeping every match." >&2
+    fi
 fi
 
 NCOMP=$(jq 'length' "$COMPS_FILE" 2>/dev/null || echo 0)

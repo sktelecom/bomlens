@@ -65,7 +65,7 @@ cdxgen이 프로젝트를 읽기 전에 `docker/lib/build-prep.sh`가 프로젝�
 
 | 생태계 | 남기는 것 | 빼는 것 | 전부 남기려면 |
 |--------|-----------|---------|---------------|
-| Maven | `compile`, `runtime` 범위 | `test`, `provided`, `system` | `BOMLENS_MAVEN_FULL_GRAPH=1` |
+| Maven | `compile`, `runtime`, `system` 범위 | `test`, `provided` | `BOMLENS_MAVEN_FULL_GRAPH=1`(`provided`만 남기려면 `BOMLENS_MAVEN_INCLUDE_PROVIDED=1`) |
 | Gradle(Java) | 각 프로젝트의 런타임 클래스패스 | 테스트, compileOnly, annotation processor 의존성 | `BOMLENS_GRADLE_FULL_GRAPH=1` |
 | Android | release 런타임 클래스패스, 없으면 알파벳순 첫 flavor의 release 변형 | 테스트, lint, 빌드 도구 | `BOMLENS_ANDROID_FULL_GRAPH=1` |
 | Node.js (npm) | 임시 사본에서 `npm install --omit=dev --package-lock-only`로 해석한 프로덕션 의존성 | `devDependencies`와 그것만 필요로 하는 것 | `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1` 또는 `BOMLENS_NODE_FULL_GRAPH=1` |

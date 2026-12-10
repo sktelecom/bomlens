@@ -22,7 +22,7 @@ For everyday use we recommend the [`scan-sbom.sh`](../reference/cli.md) script, 
 On an `arm64` host, do not force `linux/amd64` (`--platform linux/amd64` or `DOCKER_DEFAULT_PLATFORM=linux/amd64`): the image then runs under emulation, where syft in the firmware image can crash. A firmware scan tries a failed syft pass once more (not one that ran out of its time limit or was killed for memory), says in the log that it runs under emulation, and records `generate` as `degraded` in `bomlens-result.json` when the second try also fails.
 
 ```bash
-docker pull ghcr.io/sktelecom/bomlens:1.15.7   # a release tag; :latest is built from main
+docker pull ghcr.io/sktelecom/bomlens:1.15.9   # a release tag; :latest is built from main
 ```
 
 ## What is in the image
@@ -37,7 +37,7 @@ It is a lightweight image (based on python 3.12 slim) without language toolchain
 | jq | — | SBOM normalization and notice generation |
 | ScanCode Toolkit | 32.5.0 | Precise license detection (included only in opt-in builds) |
 | SCANOSS | 1.54.3 | Identifies open source copied into C/C++ source (`--identify-vendored`) |
-| docker CLI | 29.9.2 | Starts a sibling cdxgen container when the web UI runs a source scan |
+| docker CLI | 29.10.0 | Starts a sibling cdxgen container when the web UI runs a source scan |
 | cdxgen | 13.8.0 | Model pedigree enrichment (`bomlens-aibom` image only) |
 
 Tool versions are pinned with `ARG` in `docker/Dockerfile`.
@@ -221,6 +221,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `TRUSCA_REF` | — | `main` | Ingest ref label |
 | `TRUSCA_RELEASE` | — | `PROJECT_VERSION` | Ingest release label |
 | `BOMLENS_MAVEN_FULL_GRAPH` | — | — | Maven source scans: set `1` to keep the full resolved graph instead of filtering to compile/runtime scope |
+| `BOMLENS_MAVEN_INCLUDE_PROVIDED` | - | - | Maven source scans: set `1` to keep `provided` dependencies and what they bring in, marked with the property `bomlens:mavenScope`. `test` and optional ones stay out |
 | `BOMLENS_NODE_FULL_GRAPH` | - | - | Node.js source scans: set `1` to keep the full dev-plus-production graph instead of the production-only set. This is the Node.js part of `BOMLENS_INCLUDE_DEV_DEPENDENCIES`, which does the same for Node.js and also keeps the development dependencies of the other ecosystems |
 | `BOMLENS_NODE_INSTALLED_LOCK` | - | on | Node.js source scans: `false` (or `0`) leaves unread the lock file npm or pnpm wrote at install (`node_modules/.package-lock.json`, `node_modules/.pnpm/lock.yaml`). Otherwise a folder with a `package.json` and no committed lock file, in it or above it, is scanned with that lock in place of one, written for the scan only and removed afterwards ([Node.js](ecosystems.md#nodejs)) |
 | `BOMLENS_ANDROID_FULL_GRAPH` | - | - | Android source scans (Android SDK image): set `1` to keep the full graph, build and test tooling included, instead of filtering to the release runtime classpath |

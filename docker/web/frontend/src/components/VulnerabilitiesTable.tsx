@@ -309,7 +309,9 @@ export function VulnerabilitiesTable({
             <Blankslate.Visual>
               <ShieldIcon size={24} />
             </Blankslate.Visual>
-            <Blankslate.Heading as="h2">{t("result.securityScanFailed")}</Blankslate.Heading>
+            <Blankslate.Heading as="h2">
+              {t(security.scanErrorScope === "os-packages" ? "result.securityScanOsUnchecked" : "result.securityScanFailed")}
+            </Blankslate.Heading>
             <Blankslate.Description>
               <span className="bl-mono bl-breakall">{security.scanError}</span>
             </Blankslate.Description>
@@ -456,7 +458,7 @@ export function VulnerabilitiesTable({
         // engine failed: the list below is incomplete, not the full picture.
         <Banner
           variant="critical"
-          title={t("result.securityScanPartial")}
+          title={t(security.scanErrorScope === "os-packages" ? "result.securityScanOsUnchecked" : "result.securityScanPartial")}
           description={<span className="bl-mono bl-breakall">{security.scanError}</span>}
         />
       )}

@@ -62,6 +62,12 @@ const GROUPS: GroupSpec[] = [
     match: (n) => n.endsWith("_bom.json") || n.endsWith("_bom.spdx.json"),
   },
   {
+    // The copy with the source match decisions applied (POST /match-decisions).
+    key: "reviewedSbom",
+    rank: 1.05,
+    match: (n) => n.endsWith("_bom.reviewed.json"),
+  },
+  {
     // The SBOM written before a declaration file was refused, kept under its
     // own name so it is never taken for the result (entrypoint.sh).
     key: "refusedSbom",

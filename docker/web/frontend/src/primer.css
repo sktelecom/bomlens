@@ -1145,6 +1145,7 @@ a.bl-sevcell:focus-visible { outline: 2px solid var(--focus-outlineColor); outli
 .bl-vp-links { display: flex; flex-wrap: wrap; gap: var(--base-size-16); }
 .bl-vp-vexrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--base-size-8); margin-top: var(--base-size-8); }
 .bl-vp-note { margin-top: var(--base-size-8); }
+.bl-vp-caveat { margin-top: var(--base-size-8); }
 .bl-vp-facts { border-top: var(--borderWidth-thin) solid var(--borderColor-default); padding-top: var(--base-size-12); }
 .bl-vp-desc { margin: var(--base-size-4) 0 0; white-space: pre-line; line-height: 1.6; }
 .bl-vp-refs a { display: inline-flex; align-items: center; gap: var(--base-size-4); }

@@ -39,7 +39,7 @@ from bomlens_runner import Images, RunnerPolicy, Volume, run_source_scan
 from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
 
 policy = RunnerPolicy(
-    images=Images.parse("ghcr.io/sktelecom/bomlens:1.15.7@sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"),
+    images=Images.parse("ghcr.io/sktelecom/bomlens:1.15.9@sha256:2ee8effd926ddf5952610420cd68cd3d8cb1b63417746c750130dc594bf8fbd1"),
     workspace=Volume("pvc-workspace", Path("/workspace")),   # the claim, and where this process sees it
     trivy_db=Volume("pvc-trivy", Path("/trivy")),
     uid=1000, gid=1000,
@@ -73,6 +73,7 @@ The runner never reads its own environment for a container. Each value a contain
 |---|---|
 | `images` | the engine image and, when used, the `deep_license` and `deep_cve` images, each as `repository:tag@sha256:...`. `latest` and an image without a digest are refused |
 | `workspace`, `trivy_db` | the claim name and where this process sees it. Every path the runner mounts must be under `workspace.local_root` with no symbolic link in it |
+| `grype_db` | optional, with `deep_cve`: a volume holding a grype database, mounted read-only in stage 2 in place of the image's own, for a network that cannot download one. It is the folder `grype db update` writes (`GRYPE_DB_CACHE_DIR`), and must be readable by `uid` (`chmod -R a+rX`, since grype creates it for its owner only). `grype_db_subpath` names a folder inside it |
 | `stage1_repositories`, `stage1_image_prefix` | where the stage 1 image may come from (`ghcr.io/cdxgen/` by default). A mirror prefix replaces the default and is passed to `MODE=PLAN` as `CDXGEN_IMAGE_PREFIX` |
 | `limits`, `timeouts` | memory, CPU and `/tmp` size per container; the time limit of each container and of an image pull. Stage 1 installs Python requirements under `/tmp`, so a project that pulls large wheels (torch with its CUDA libraries) can need far more than the 8 GiB default `tmp_bytes`; past it, Kubernetes evicts stage 1 and the SBOM records `disk-space` |
 | `uid`, `gid` | the user the plan, stage 2 and image containers run as, and `HOST_UID`/`HOST_GID` for the files stage 1 writes. Give the runner's own user: the files it writes for the containers are readable by their owner only |
@@ -131,7 +132,7 @@ backend = DockerBackend(DockerOptions(
 | Option | Meaning |
 |---|---|
 | `volume_strategy` | `named` (default): the workspace and Trivy volumes are Docker volumes mounted by subpath, which needs Docker API 1.45 or later. `bind`: they are host folders (API 1.41 or later) |
-| `workspace`, `trivy_db` | the volume names, or the absolute host folders with `bind`. The policy's `workspace.local_root` is where the runner sees the same files |
+| `workspace`, `trivy_db`, `grype_db` | the volume names, or the absolute host folders with `bind`. The policy's `workspace.local_root` is where the runner sees the same files |
 | `egress_network` | the network a container with the `egress` label joins, by name (an id is refused). `host`, `none`, `bridge`, `refuse_networks` and the networks of the worker's own container are refused |
 | `worker_container` | the worker's container, to read its networks. By default the runner inspects its `HOSTNAME` when it runs in a container |
 | `instance_labels` | labels every container gets, and that scope the removal of an earlier attempt's containers to this installation |

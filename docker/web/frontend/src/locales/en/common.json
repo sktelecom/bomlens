@@ -1,4 +1,14 @@
 {
+  "matchReview": {
+    "title": "Source match review",
+    "body": "Decide the partial matches on the review page, then send back the decisions file it downloads. A copy of the SBOM with the decisions applied is written; the SBOM and reports of this scan stay as they are. Download your decisions before closing the page.",
+    "open": "Open the review page",
+    "upload": "Apply a decisions file",
+    "applied": "Applied {{matched}} decision(s): {{leftOut}} component(s) left out, {{pending}} still to decide. Reviewed SBOM:",
+    "noMatch": "No decision in this file applies to this scan.",
+    "invalid": "This is not a decisions file from the review page.",
+    "failed": "The decisions could not be applied."
+  },
   "appTitle": "BomLens",
   "subtitle": "SBOM, open-source notices and security reports for a single project, in one run",
   "retry": "Retry",
@@ -104,6 +114,8 @@
     "scanMethodHint": "Advanced analysis for source scanned without a package manager. If your project builds with one (Maven, npm, pip, Go modules…), the SBOM is already complete and these can stay off.",
     "identifyVendored": "Detect copied-in open source",
     "identifyVendoredHint": "Finds third-party open source copied into the source tree (mainly C/C++) with SCANOSS. Only file fingerprints, never the source, go to the OSSKB service.",
+    "matchPartial": "Also find partial matches",
+    "matchPartialHint": "Finds a few lines or a function copied into your own files. Line fingerprints of the source are then sent to the match service, in addition to file hashes.",
     "resolveModels": "Look up the AI models the code uses on Hugging Face",
     "resolveModelsHint": "Reads each referenced model's licence, weight files and base models from the hub. Uses the network; set HF_TOKEN for private models. For the model's full SBOM, scan the model itself.",
     "scanossTokenPlaceholder": "SCANOSS token (optional)",
@@ -237,6 +249,7 @@
     "noVulnsAction": "See the components that were checked",
     "securityScanFailed": "Security scan failed. No results were produced. The counts here do not reflect the target's actual exposure.",
     "securityScanPartial": "The security scanner reported an error; these results may be incomplete.",
+    "securityScanOsUnchecked": "Operating-system packages were not checked for vulnerabilities. The other components were checked; this is not a complete result.",
     "artifacts": "Generated artifacts",
     "artifactsEmpty": "No artifacts were generated.",
     "artifactCount": "{{count}} artifacts · {{size}}",
@@ -256,6 +269,10 @@
       "sbom": {
         "title": "SBOM (CycloneDX)",
         "desc": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 copy whenever you need one."
+      },
+      "reviewedSbom": {
+        "title": "Reviewed SBOM",
+        "desc": "A copy of the SBOM with your source match decisions applied. Not signed."
       },
       "refusedSbom": {
         "title": "SBOM kept after a refused declaration",
@@ -531,6 +548,14 @@
     "notReachableTile_other": "{{count}} not reachable",
     "reachedBadge": "Reached",
     "reachedHint": "govulncheck found a call path to the affected Go code (source) or the affected symbol in the executable (binary).",
+    "cpeUnverifiedBadge": "Version unverified",
+    "cpeUnverifiedHint": "Matched against NVD by CPE, but the affected version range was not verified. It may be a false positive from a loosely recorded range.",
+    "cpeUnverifiedHow": "To check each such match against the current NVD version range and drop the ones outside it, scan with SECURITY_NVD_VERIFY=true and an NVD_API_KEY (needs network access).",
+    "otherLanguageBadge": "Other-language implementation",
+    "otherLanguageHint": "The GitHub advisory for this CVE names only another language's package of this library. NVD files every language implementation under one product, so the CPE match returned it. It is listed and counted as reported.",
+    "otherLanguageAdvisory": "Advisory {{advisory}} (ecosystems: {{ecosystems}}).",
+    "otherLanguageChecked": "Checked against {{source}} on {{date}}.",
+    "vulnCaveatsTitle": "Notes on this match",
     "reachabilityJustification": {
       "codeNotPresent": "The affected package is not in the build",
       "codeNotReachable": "No affected function is reached",

@@ -1,4 +1,14 @@
 {
+  "matchReview": {
+    "title": "소스 일치 검토",
+    "body": "검토 페이지에서 부분 일치를 판정한 뒤, 내려받은 판정 파일을 올리세요. 판정을 반영한 SBOM 사본을 만듭니다. 이 스캔의 SBOM과 보고서는 그대로입니다. 페이지를 닫기 전에 판정 파일을 내려받으세요.",
+    "open": "검토 페이지 열기",
+    "upload": "판정 파일 적용",
+    "applied": "판정 {{matched}}건을 적용했습니다. 구성요소 {{leftOut}}개 제외, {{pending}}건 미판정. 검토를 반영한 SBOM:",
+    "noMatch": "이 파일에는 이 스캔에 해당하는 판정이 없습니다.",
+    "invalid": "검토 페이지에서 받은 판정 파일이 아닙니다.",
+    "failed": "판정을 적용하지 못했습니다."
+  },
   "appTitle": "BomLens",
   "subtitle": "단일 프로젝트의 SBOM · 고지문 · 보안 보고서를 한 번에",
   "retry": "다시 시도",
@@ -104,6 +114,8 @@
     "scanMethodHint": "패키지 매니저 없이 스캔하는 소스를 위한 고급 분석입니다. 프로젝트를 패키지 매니저(Maven, npm, pip, Go modules 등)로 빌드한다면 SBOM이 이미 충분하므로 꺼 둬도 됩니다.",
     "identifyVendored": "복사해 넣은 오픈소스 탐지",
     "identifyVendoredHint": "소스 트리에 직접 복사해 넣은 서드파티 오픈소스(주로 C/C++)를 SCANOSS로 찾아냅니다. 소스가 아니라 파일 지문만 OSSKB 서비스로 전송합니다.",
+    "matchPartial": "부분 일치도 찾기",
+    "matchPartialHint": "우리 파일에 복사해 넣은 몇 줄이나 함수까지 찾습니다. 이때 파일 해시 외에 소스의 줄 단위 지문도 일치 검색 서버로 전송됩니다.",
     "resolveModels": "코드가 쓰는 AI 모델을 Hugging Face에서 조회",
     "resolveModelsHint": "참조된 모델의 라이선스, 가중치 파일, 기반 모델을 허브에서 읽습니다. 네트워크를 사용하며, 비공개 모델은 HF_TOKEN이 필요합니다. 모델의 전체 SBOM은 모델 자체를 스캔해 만듭니다.",
     "scanossTokenPlaceholder": "SCANOSS 토큰 (선택)",
@@ -237,6 +249,7 @@
     "noVulnsAction": "검사한 구성요소 보기",
     "securityScanFailed": "보안 스캔이 실패해 결과가 생성되지 않았습니다. 여기 표시된 수치는 실제 취약점 노출을 반영하지 않습니다.",
     "securityScanPartial": "보안 스캐너가 오류를 보고했습니다. 아래 결과는 불완전할 수 있습니다.",
+    "securityScanOsUnchecked": "운영체제 패키지는 취약점을 검사하지 않았습니다. 나머지 구성요소만 검사했으므로 완전한 결과가 아닙니다.",
     "artifacts": "생성된 산출물",
     "artifactsEmpty": "생성된 산출물이 없습니다.",
     "artifactCount": "산출물 {{count}}개 · {{size}}",
@@ -256,6 +269,10 @@
       "sbom": {
         "title": "SBOM (CycloneDX)",
         "desc": "정규화된 소프트웨어 구성 명세를 담은 CycloneDX JSON입니다. SPDX 2.3 사본이 필요하면 언제든 내보낼 수 있습니다."
+      },
+      "reviewedSbom": {
+        "title": "검토를 반영한 SBOM",
+        "desc": "소스 일치 판정을 반영한 SBOM 사본입니다. 서명은 없습니다."
       },
       "refusedSbom": {
         "title": "선언이 거부되어 남긴 SBOM",
@@ -531,6 +548,14 @@
     "notReachableTile_other": "도달하지 않음 {{count}}건",
     "reachedBadge": "도달함",
     "reachedHint": "govulncheck가 영향받는 Go 코드로 가는 호출 경로(소스)나 실행 파일 안의 영향받는 심볼(바이너리)을 찾았습니다.",
+    "cpeUnverifiedBadge": "버전 미검증",
+    "cpeUnverifiedHint": "NVD에서 CPE로 대조했지만 영향받는 버전 범위는 확인하지 않았습니다. NVD에 버전 범위가 대략적으로 기록된 탓에 생긴 오탐일 수 있습니다.",
+    "cpeUnverifiedHow": "이런 결과를 NVD의 현재 버전 범위와 대조해 범위 밖 결과를 걸러내려면 SECURITY_NVD_VERIFY=true와 NVD_API_KEY를 설정해 스캔하세요(네트워크 필요).",
+    "otherLanguageBadge": "다른 언어 구현",
+    "otherLanguageHint": "이 CVE의 GitHub 권고는 이 라이브러리의 다른 언어 패키지만 지정합니다. NVD가 언어 구현을 모두 한 제품으로 분류해서 CPE 대조에 함께 나왔습니다. 보고된 그대로 목록과 집계에 포함합니다.",
+    "otherLanguageAdvisory": "권고 {{advisory}}(생태계: {{ecosystems}}).",
+    "otherLanguageChecked": "{{source}}에서 {{date}}에 확인했습니다.",
+    "vulnCaveatsTitle": "대조 결과 참고 사항",
     "reachabilityJustification": {
       "codeNotPresent": "영향받는 패키지가 빌드에 없음",
       "codeNotReachable": "영향받는 함수에 도달하지 않음",

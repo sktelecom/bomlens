@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a221a2-4c0f-719f-9d15-db3ff6aeaf64",
-  "CreatedAt": "2026-11-28T10:10:14.159107854Z",
+  "ReportID": "01a25606-dd22-709e-bf74-5441761a0079",
+  "CreatedAt": "2026-12-08T14:20:20.130043263Z",
   "ArtifactName": "NginxRuntimeImage_1.24-alpine_bom.json",
   "ArtifactType": "cyclonedx",
   "Metadata": {
@@ -1971,7 +1971,6 @@
             "http://seclists.org/fulldisclosure/2024/Jul/20",
             "http://www.openwall.com/lists/oss-security/2024/03/27/3",
             "https://access.redhat.com/errata/RHSA-2024:5529",
-            "https://access.redhat.com/errata/RHSA-2024:5654",
             "https://access.redhat.com/security/cve/CVE-2024-2398",
             "https://bugzilla.redhat.com/2270498",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2270498",
@@ -1983,7 +1982,7 @@
             "https://curl.se/docs/CVE-2024-2398.json",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-2398",
             "https://errata.almalinux.org/9/ALSA-2024-5529.html",
-            "https://errata.rockylinux.org/RLSA-2024:5654",
+            "https://errata.rockylinux.org/RLSA-2024:5529",
             "https://github.com/advisories/GHSA-mq8w-c2j9-rqxc",
             "https://hackerone.com/reports/2402845",
             "https://linux.oracle.com/cve/CVE-2024-2398.html",
@@ -4451,7 +4450,6 @@
             "http://seclists.org/fulldisclosure/2024/Jul/20",
             "http://www.openwall.com/lists/oss-security/2024/03/27/3",
             "https://access.redhat.com/errata/RHSA-2024:5529",
-            "https://access.redhat.com/errata/RHSA-2024:5654",
             "https://access.redhat.com/security/cve/CVE-2024-2398",
             "https://bugzilla.redhat.com/2270498",
             "https://bugzilla.redhat.com/show_bug.cgi?id=2270498",
@@ -4463,7 +4461,7 @@
             "https://curl.se/docs/CVE-2024-2398.json",
             "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-2398",
             "https://errata.almalinux.org/9/ALSA-2024-5529.html",
-            "https://errata.rockylinux.org/RLSA-2024:5654",
+            "https://errata.rockylinux.org/RLSA-2024:5529",
             "https://github.com/advisories/GHSA-mq8w-c2j9-rqxc",
             "https://hackerone.com/reports/2402845",
             "https://linux.oracle.com/cve/CVE-2024-2398.html",
@@ -7187,9 +7185,14 @@
             "CWE-787"
           ],
           "VendorSeverity": {
+            "julia": 3,
             "nvd": 3
           },
           "CVSS": {
+            "julia": {
+              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 7
+            },
             "nvd": {
               "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
               "V3Score": 7
@@ -7204,6 +7207,8 @@
             "http://www.openwall.com/lists/oss-security/2025/02/14/6",
             "https://git.musl-libc.org/cgit/musl/commit/?id=c47ad25ea3b484e10326f933e927c0bc8cded3da",
             "https://git.musl-libc.org/cgit/musl/commit/?id=e5adcd97b5196e29991b524237381a0202a60659",
+            "https://github.com/advisories/GHSA-xpv5-92cc-8f65",
+            "https://nvd.nist.gov/vuln/detail/CVE-2025-26519",
             "https://www.openwall.com/lists/oss-security/2025/02/13/2"
           ],
           "PublishedDate": "2025-02-14T04:15:09.05Z",
@@ -7244,9 +7249,14 @@
             "CWE-787"
           ],
           "VendorSeverity": {
+            "julia": 3,
             "nvd": 3
           },
           "CVSS": {
+            "julia": {
+              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 7
+            },
             "nvd": {
               "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
               "V3Score": 7
@@ -7261,6 +7271,8 @@
             "http://www.openwall.com/lists/oss-security/2025/02/14/6",
             "https://git.musl-libc.org/cgit/musl/commit/?id=c47ad25ea3b484e10326f933e927c0bc8cded3da",
             "https://git.musl-libc.org/cgit/musl/commit/?id=e5adcd97b5196e29991b524237381a0202a60659",
+            "https://github.com/advisories/GHSA-xpv5-92cc-8f65",
+            "https://nvd.nist.gov/vuln/detail/CVE-2025-26519",
             "https://www.openwall.com/lists/oss-security/2025/02/13/2"
           ],
           "PublishedDate": "2025-02-14T04:15:09.05Z",

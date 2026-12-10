@@ -103,6 +103,10 @@ _bom.refused.json       :: yes :: yes :: _bom\.refused\.json
 _govulncheck_stage1.json :: no :: yes :: skip
 _govulncheck_stage1.err :: no  :: yes :: skip
 _govulncheck_stage1.rc  :: no  :: yes :: skip
+_vendored_raw.json      :: no  :: yes :: _vendored_raw\.json
+_vendored_review.html   :: no  :: yes :: _vendored_review
+_vendored_review.ko.html :: no :: yes :: _vendored_review
+_bom.reviewed.json      :: yes :: yes :: _bom\.reviewed\.json
 _cdxgen.log             :: no  :: yes :: _cdxgen\.log
 _scan.log               :: no  :: yes :: _scan\.log
 "

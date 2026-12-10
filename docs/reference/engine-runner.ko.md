@@ -39,7 +39,7 @@ from bomlens_runner import Images, RunnerPolicy, Volume, run_source_scan
 from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
 
 policy = RunnerPolicy(
-    images=Images.parse("ghcr.io/sktelecom/bomlens:1.15.7@sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"),
+    images=Images.parse("ghcr.io/sktelecom/bomlens:1.15.9@sha256:2ee8effd926ddf5952610420cd68cd3d8cb1b63417746c750130dc594bf8fbd1"),
     workspace=Volume("pvc-workspace", Path("/workspace")),   # 클레임 이름과 이 프로세스에서 보이는 위치
     trivy_db=Volume("pvc-trivy", Path("/trivy")),
     uid=1000, gid=1000,
@@ -73,6 +73,7 @@ print(result.manifest.run_status, result.output_dir)
 |---|---|
 | `images` | 엔진 이미지와, 쓸 때는 `deep_license`, `deep_cve` 이미지. 각각 `repository:tag@sha256:...` 형식. `latest`와 다이제스트 없는 이미지는 거부합니다 |
 | `workspace`, `trivy_db` | 클레임 이름과 이 프로세스에서 보이는 위치. 실행기가 마운트하는 경로는 모두 `workspace.local_root` 아래에 있어야 하고 심볼릭 링크를 거치면 안 됩니다 |
+| `grype_db` | 선택 사항이며 `deep_cve`와 함께 씁니다. grype DB가 든 볼륨을 2단계에 읽기 전용으로 마운트해 이미지의 DB 대신 읽습니다. DB를 내려받을 수 없는 망에서 씁니다. `grype db update`가 만드는 폴더(`GRYPE_DB_CACHE_DIR`)이고 `uid`가 읽을 수 있어야 합니다(grype는 소유자 전용으로 만들므로 `chmod -R a+rX`). `grype_db_subpath`로 그 안의 폴더를 지정합니다 |
 | `stage1_repositories`, `stage1_image_prefix` | 1단계 이미지를 받을 수 있는 곳(기본값 `ghcr.io/cdxgen/`). 미러 접두어를 주면 기본값 대신 그 접두어만 허용하고, `MODE=PLAN`에 `CDXGEN_IMAGE_PREFIX`로 넘깁니다 |
 | `limits`, `timeouts` | 컨테이너별 메모리, CPU, `/tmp` 크기와, 컨테이너별 시간 제한 및 이미지 pull 시간 제한. 1단계는 Python 의존성을 `/tmp` 아래에 설치하므로, 큰 휠(CUDA 라이브러리를 포함한 torch 등)을 받는 프로젝트는 기본값 8 GiB인 `tmp_bytes`보다 훨씬 큰 공간이 필요할 수 있습니다. 이를 넘으면 Kubernetes가 1단계를 축출하고 SBOM에는 `disk-space`가 기록됩니다 |
 | `uid`, `gid` | 실행 계획, 2단계, 이미지 스캔 컨테이너를 실행할 사용자이자, 1단계가 쓴 파일의 소유자(`HOST_UID`/`HOST_GID`). 실행기 자신의 사용자를 주세요. 실행기가 컨테이너용으로 쓰는 파일은 소유자만 읽을 수 있습니다 |
@@ -148,7 +149,7 @@ backend = DockerBackend(DockerOptions(
 | 옵션 | 뜻 |
 |---|---|
 | `volume_strategy` | `named`(기본값): 작업 공간과 Trivy 볼륨이 subpath로 마운트하는 Docker 볼륨이며, Docker API 1.45 이상이 필요합니다. `bind`: 호스트 폴더입니다(API 1.41 이상) |
-| `workspace`, `trivy_db` | 볼륨 이름, `bind`이면 절대 경로의 호스트 폴더. 정책의 `workspace.local_root`는 실행기가 같은 파일을 보는 위치입니다 |
+| `workspace`, `trivy_db`, `grype_db` | 볼륨 이름, `bind`이면 절대 경로의 호스트 폴더. 정책의 `workspace.local_root`는 실행기가 같은 파일을 보는 위치입니다 |
 | `egress_network` | `egress` 라벨이 붙은 컨테이너가 붙는 네트워크의 이름(id는 거부). `host`, `none`, `bridge`, `refuse_networks`, 워커 자신의 컨테이너가 붙은 네트워크는 거부합니다 |
 | `worker_container` | 네트워크를 확인할 워커 자신의 컨테이너. 지정하지 않으면 컨테이너 안에서 돌 때 `HOSTNAME`으로 찾습니다 |
 | `instance_labels` | 모든 컨테이너에 붙이고, 이전 시도가 남긴 컨테이너를 지울 범위를 이 설치로 좁히는 라벨 |

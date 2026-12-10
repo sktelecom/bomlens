@@ -200,6 +200,9 @@ export function useScanForm({
   const [identifyVendored, setIdentifyVendored] = useState(
     () => initialConfig?.identifyVendored ?? false,
   );
+  const [matchPartial, setMatchPartial] = useState(
+    () => initialConfig?.matchPartial ?? false,
+  );
   const [resolveModels, setResolveModels] = useState(
     () => initialConfig?.resolveModels ?? false,
   );
@@ -730,6 +733,7 @@ export function useScanForm({
       security: isAiModel ? false : securityForced ? true : security,
       deepLicense: showDeepLicense ? deepLicense : false,
       identifyVendored: showVendored ? identifyVendored : false,
+      matchPartial: showVendored && identifyVendored && matchPartial,
       resolveModels: showResolveModels ? resolveModels : false,
       byteStable: showByteStable ? byteStable : false,
       analyzeCpeIndex: showAnalyzeCpeIndex ? analyzeCpeIndex : false,
@@ -789,6 +793,7 @@ export function useScanForm({
     file, setFile,
     deepLicense, setDeepLicense,
     identifyVendored, setIdentifyVendored,
+    matchPartial, setMatchPartial,
     resolveModels, setResolveModels, showResolveModels,
     deepCve, setDeepCve,
     reachability, setReachability,

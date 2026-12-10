@@ -86,7 +86,7 @@ Environment variables adjust the behavior.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SBOM_SCANNER_IMAGE` | The release tag in the release archive (`ghcr.io/sktelecom/bomlens:1.15.7` in v1.15.7); `ghcr.io/sktelecom/bomlens:latest`, built from `main`, in a repository checkout | Override the scanner image. In the archive, the `:latest` defaults in the rows below are the release tag as well |
+| `SBOM_SCANNER_IMAGE` | The release tag in the release archive (`ghcr.io/sktelecom/bomlens:1.15.9` in v1.15.9); `ghcr.io/sktelecom/bomlens:latest`, built from `main`, in a repository checkout | Override the scanner image. In the archive, the `:latest` defaults in the rows below are the release tag as well |
 | `SBOM_FIRMWARE_IMAGE` | Follows `SBOM_SCANNER_IMAGE` when it is a BomLens image name with a registry path and a tag of 1.13.2 or later, or a tag that is not a version (same registry path and tag: `.../bomlens:1.13.2` gives `.../bomlens-firmware:1.13.2`), else `ghcr.io/sktelecom/bomlens-firmware:latest` | Image used for firmware analysis |
 | `SBOM_AIBOM_IMAGE` | Follows `SBOM_SCANNER_IMAGE` when it is a BomLens image name with a registry path and a tag of 1.13.2 or later, or a tag that is not a version (same registry path and tag: `.../bomlens:1.13.2` gives `.../bomlens-aibom:1.13.2`), else `ghcr.io/sktelecom/bomlens-aibom:latest` | Image used for AI model (ML-BOM) generation |
 | `SBOM_DEEP_CVE_IMAGE` | Follows `SBOM_SCANNER_IMAGE` when it is a BomLens image name with a registry path and a tag of 1.13.2 or later, or a tag that is not a version (same registry path and tag: `.../bomlens:1.13.2` gives `.../bomlens-deep-cve:1.13.2`), else `ghcr.io/sktelecom/bomlens-deep-cve:latest` | Image used for `--deep-cve` (grype CPE matching), and by the same toggle in the web UI |
@@ -112,6 +112,10 @@ Environment variables adjust the behavior.
 | `SCANOSS_API_URL` | OSSKB free API | Endpoint for `--identify-vendored`. Point at a SCANOSS commercial or self-hosted endpoint for air-gapped or high-volume use |
 | `SCANOSS_API_KEY` | — | Credential for `SCANOSS_API_URL`, if the endpoint requires one |
 | `SCANOSS_MIN_FILES` | `2` | Minimum number of files that must match a library before it is reported, to drop one-off downstream-fork noise. Set `1` to keep every single-file match |
+| `SCANOSS_SNIPPETS` | — | `true` also asks `--identify-vendored` for partial matches; line fingerprints are then sent to the endpoint |
+| `SCANOSS_VERSION_INDEX` | — | Line index (`snippet-versions.py build`) that lists the releases a partial match fits |
+| `SCANOSS_RAW_OUT` | — | File to keep the raw match result in, for the review page |
+| `SCANOSS_DECISIONS` | — | Decisions file from the review page, applied to the result |
 | `GIT_TOKEN` | — | Token for cloning private git repositories |
 | `HF_TOKEN` | — | HuggingFace read token for `--model` and for the dataset metadata lookups during AI SBOM analysis. Required for a private or gated repository, which is how you review a model before publishing it. `HUGGING_FACE_HUB_TOKEN` is accepted as an alias |
 | `ENRICH_HF_SECURITY` | `true` | Read HuggingFace's own file-security scan results (ClamAV and picklescan, per file) for `--model` scans and record them in the ML-BOM. Metadata only, no file download. Set `false` to skip the lookup |

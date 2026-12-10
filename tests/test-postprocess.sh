@@ -1342,6 +1342,45 @@ done
     || fail "nested verdicts: $(spdx_verdict '(MIT OR GPL-2.0-only) AND BSD-3-Clause') $(spdx_verdict 'GPL-3.0-only AND (MIT OR BSD-2-Clause)') $(spdx_verdict '(GPL-3.0-only AND MIT) OR Apache-2.0')"
 
 # shard: same unit as the section above
+echo "== SPDX expressions: many ANDed OR groups are evaluated without expanding them =="
+# 40 groups of "(X OR Y)" joined by AND expand to 2^40 alternatives. The class and
+# the conflict verdict must come from the expression tree instead, in about the
+# time a short expression takes, and must match what the full expansion would give.
+# shellcheck disable=SC2059 # the group pattern is the format on purpose
+big_groups() { local i out=""; for i in $(seq 0 $(($1 - 1))); do out="$out${out:+ AND }$(printf "$2" "$i" "$i")"; done; printf '%s' "$out"; }
+big_same="$(big_groups 40 '(MIT OR Apache-2.0)')"
+big_distinct="$(big_groups 40 '(LicenseRef-a%d OR LicenseRef-b%d)')"
+big_bsd="$(big_groups 40 '(BSD-3-Clause OR LicenseRef-c%d-%d)')"
+big_gpl="$big_bsd AND (GPL-2.0-only OR LGPL-2.1-only)"
+mkdir -p "$WORK/bigexpr"
+jq -n --arg s "$big_same" --arg d "$big_distinct" --arg b "$big_bsd" --arg g "$big_gpl" '
+  def c($n; $e): {type:"library", name:$n, version:"1.0.0", purl:("pkg:generic/" + $n + "@1.0.0"), licenses:[{expression:$e}]};
+  {bomFormat:"CycloneDX", specVersion:"1.6", version:1,
+   metadata:{component:{type:"application", name:"p", version:"1", licenses:[{license:{id:"Apache-2.0"}}]}},
+   components:[c("same"; $s), c("distinct"; $d), c("bsd"; $b), c("gpl"; $g)]}' > "$WORK/bigexpr/bom.json"
+bash "$LIB/normalize-sbom.sh" "$WORK/bigexpr/bom.json" >/dev/null 2>&1 &
+big_pid=$!
+big_n=0
+while kill -0 "$big_pid" 2>/dev/null && [ "$big_n" -lt 600 ]; do sleep 0.1; big_n=$((big_n + 1)); done
+if kill -0 "$big_pid" 2>/dev/null; then
+    kill -KILL "$big_pid" 2>/dev/null; wait "$big_pid" 2>/dev/null
+    fail "normalize-sbom.sh did not finish within 60s on 40 ANDed OR groups"
+else
+    wait "$big_pid" 2>/dev/null
+    big_prop() { jq -r --arg n "$1" --arg p "$2" '[.components[] | select(.name == $n) | .properties[]? | select(.name == $p) | .value] | first // "none"' "$WORK/bigexpr/bom.json"; }
+    big_got="$(for n in same distinct bsd gpl; do printf '%s:%s/%s ' "$n" "$(big_prop "$n" bomlens:licenseClass)" "$(big_prop "$n" bomlens:licenseConflict)"; done)"
+    # same: every alternative is permissive. distinct and bsd: LicenseRef terms are
+    # unknown, but bsd can pick BSD-3-Clause in every group. gpl: the last group
+    # forces a copyleft term, and the worst one sets the class.
+    [ "$big_got" = "same:permissive/compatible distinct:uncategorized/unknown bsd:uncategorized/compatible gpl:strong-copyleft/conditional " ] \
+        && pass "40 ANDed OR groups get the exact class and verdict in ${big_n}00 ms or less" \
+        || fail "40 ANDed OR groups: $big_got"
+fi
+[ "$(spdx_dnf_of "$big_distinct")" = '[]' ] && [ "$(spdx_dnf_of "$(big_groups 6 '(A%d OR B%d)')" | jq length)" = 64 ] \
+    && pass "the expansion stops above 64 alternatives and is unchanged up to that size" \
+    || fail "expansion cap: 40 groups $(spdx_dnf_of "$big_distinct" | head -c 80), 6 groups $(spdx_dnf_of "$(big_groups 6 '(A%d OR B%d)')" | jq length)"
+
+# shard: same unit as the section above
 echo "== license-conflict drift guard: the jq parser and licenses.ts share one grammar =="
 # Same contract as the license-class guard above: the SPDX operator patterns and
 # the exception test are hand-mirrored, so extract both sides and diff them.
@@ -2629,6 +2668,16 @@ check_pkg() {  # name, expected primary cpe, expected alternates JSON
 }
 check_pkg httpclient5 "cpe:2.3:a:apache:httpclient5:5.6.3:*:*:*:*:*:*:*" \
     '["cpe:2.3:a:org.apache.httpcomponents.client5:httpclient5:5.6.3:*:*:*:*:maven:*:*", "cpe:2.3:a:org.apache.httpcomponents:httpclient5:5.6.3:*:*:*:*:maven:*:*"]'
+# Products NVD names differently from the coordinate.
+for mc_case in "org.apache.thrift libthrift apache:thrift" \
+    "org.springframework.cloud spring-cloud-config-client vmware:spring_cloud_config" \
+    "org.springframework.cloud spring-cloud-commons springframework:spring-cloud-commons"; do
+    read -r mc_g mc_a mc_want <<< "$mc_case"
+    printf '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"%s","version":"2.2.4","purl":"pkg:maven/%s/%s@2.2.4"}]}' "$mc_a" "$mc_g" "$mc_a" > "$WORK/mc-name.json"
+    python3 "$LIB/enrich-maven-cpe.py" "$WORK/mc-name.json" >/dev/null 2>&1
+    mc_got=$(jq -r '.components[0].cpe | split(":")[3:5] | join(":")' "$WORK/mc-name.json")
+    [ "$mc_got" = "$mc_want" ] && pass "$mc_a maps to $mc_want" || fail "$mc_a mapped to $mc_got"
+done
 # Only tomcat-embed-core is the Tomcat server (apache:tomcat); the other embed
 # artifacts fall back to the generic rule (product = artifactId).
 check_pkg tomcat-embed-el "cpe:2.3:a:apache:tomcat-embed-el:11.0.25:*:*:*:*:*:*:*" \
@@ -4846,6 +4895,58 @@ pr_specs=$(jq '[.components[] | select((.purl|startswith("pkg:pypi/")) and ((.pr
 pr_dangling=$(jq '[.dependencies[]? | (.ref, (.dependsOn[]?)) | select(test("pkg:pypi/(flask@2.0|requests@2.25)$"))] | length' "$WORK/pr.json")
 [ "$pr_dangling" = "0" ] && pass "dependency graph has no dangling refs to dropped components" || fail "$pr_dangling dangling dependency ref(s) remain"
 
+# shard: own unit
+echo "== yarn-direct: a yarn.lock project depends only on what package.json declares =="
+YDD="$WORK/yarndirect"; mkdir -p "$YDD/proj/sub"
+{ echo 'log() { echo "$1"; }'
+  sed -n '/^# --- yarn direct dependencies ---$/,/^# --- end yarn direct dependencies ---$/p' "$LIB/build-prep.sh"
+} > "$YDD/block.sh"
+echo '{"name":"app","dependencies":{"a":"^1.0.0"},"devDependencies":{"d":"2.0.0"}}' > "$YDD/proj/package.json"
+printf '# yarn lockfile v1\n\n"a@^1.0.0":\n  version "1.2.0"\n\n"b@^1.0.0":\n  version "1.0.0"\n\n"a@^0.1.0":\n  version "0.1.0"\n\nd@2.0.0:\n  version "2.0.0"\n' > "$YDD/proj/yarn.lock"
+cat > "$YDD/bom.json" <<'YDDEOF'
+{"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:npm/app@1.0.0"}},"dependencies":[
+ {"ref":"pkg:npm/app@1.0.0","dependsOn":["pkg:npm/a@1.2.0","pkg:npm/a@0.1.0","pkg:npm/b@1.0.0","pkg:npm/d@2.0.0","pkg:npm/orphan@1.0.0"]},
+ {"ref":"pkg:npm/a@1.2.0","dependsOn":["pkg:npm/b@1.0.0"]},
+ {"ref":"pkg:npm/b@1.0.0","dependsOn":["pkg:npm/a@0.1.0"]}]}
+YDDEOF
+if command -v node >/dev/null 2>&1; then
+    (cd "$YDD/proj" && OUT="$YDD/bom.json" rc=0 sh "$YDD/block.sh" >/dev/null)
+    ydd_got=$(jq -r '.dependencies[] | select(.ref == "pkg:npm/app@1.0.0") | .dependsOn | join(" ")' "$YDD/bom.json")
+    [ "$ydd_got" = "pkg:npm/a@1.2.0 pkg:npm/d@2.0.0 pkg:npm/orphan@1.0.0" ] \
+        && pass "declared versions and unreached packages stay; transitive links are removed" || fail "root depends on: $ydd_got"
+else
+    echo "  (node not available; skipped)"
+fi
+
+# shard: own unit
+echo "== maven-declared-links: pom.xml dependencies are linked to the root when Maven could not read the project =="
+MDL="$WORK/mavendeclared"; mkdir -p "$MDL/proj"
+{ echo 'log() { echo "$1"; }'
+  sed -n '/^# --- maven declared links ---$/,/^# --- end maven declared links ---$/p' "$LIB/build-prep.sh"
+} > "$MDL/block.sh"
+echo '<project/>' > "$MDL/proj/pom.xml"
+cat > "$MDL/bom.json" <<'MDLEOF'
+{"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:maven/com.example/svc@1.0.0?type=jar"}},
+ "components":[
+  {"bom-ref":"pkg:maven/org.example/a@1.0?type=jar","purl":"pkg:maven/org.example/a@1.0?type=jar","properties":[{"name":"internal:SrcFile","value":"/app/pom.xml"}]},
+  {"bom-ref":"pkg:maven/org.example/b@2.0?type=jar","purl":"pkg:maven/org.example/b@2.0?type=jar","evidence":{"identity":[{"field":"purl","methods":[{"technique":"manifest-analysis","value":"pom.xml"}]}]}},
+  {"bom-ref":"pkg:maven/org.example/m@3.0?type=jar","purl":"pkg:maven/org.example/m@3.0?type=jar","properties":[{"name":"internal:SrcFile","value":"/app/module/pom.xml"}]}],
+ "dependencies":[{"ref":"pkg:maven/com.example/svc@1.0.0?type=jar","dependsOn":[]}]}
+MDLEOF
+jq '.dependencies[0].dependsOn = ["pkg:maven/org.example/a@1.0?type=jar"]' "$MDL/bom.json" > "$MDL/linked.json"
+if command -v node >/dev/null 2>&1; then
+    (cd "$MDL/proj" && OUT="$MDL/bom.json" SRC=/app rc=0 sh "$MDL/block.sh" >/dev/null)
+    mdl_got=$(jq -r '.dependencies[] | select(.ref == "pkg:maven/com.example/svc@1.0.0?type=jar") | .dependsOn | join(" ")' "$MDL/bom.json")
+    [ "$mdl_got" = "pkg:maven/org.example/a@1.0?type=jar pkg:maven/org.example/b@2.0?type=jar" ] \
+        && pass "root pom.xml dependencies linked; a module's are not" || fail "root depends on: $mdl_got"
+    (cd "$MDL/proj" && OUT="$MDL/linked.json" SRC=/app rc=0 sh "$MDL/block.sh" >/dev/null)
+    mdl_kept=$(jq -r '.dependencies[0].dependsOn | join(" ")' "$MDL/linked.json")
+    [ "$mdl_kept" = "pkg:maven/org.example/a@1.0?type=jar" ] \
+        && pass "a root that already has links is left alone" || fail "root depends on: $mdl_kept"
+else
+    echo "  (node not available; skipped)"
+fi
+
 echo "== npm-declared-only: package.json's dependencies are listed when no npm package was resolved =="
 # The block of build-prep.sh between its markers, run on a project with no lock
 # file and an SBOM with no npm package.
@@ -4882,10 +4983,20 @@ if command -v node >/dev/null 2>&1; then
     ndo_bom; ndo_run 1 >/dev/null
     jq -e 'any(.components[]; .purl == "pkg:npm/jest")' "$NDO/bom.json" >/dev/null \
         && pass "development dependencies are listed when asked for" || fail "jest missing with BOMLENS_INCLUDE_DEV_DEPENDENCIES=1"
-    printf '%s' '{"bomFormat":"CycloneDX","components":[{"name":"a","purl":"pkg:npm/a@1.0.0"}]}' > "$NDO/bom.json"
+    printf '%s' '{"bomFormat":"CycloneDX","components":[{"name":"express","purl":"pkg:npm/express@4.18.2"}]}' > "$NDO/bom.json"
     ndo_out=$(ndo_run)
     [ -z "$ndo_out" ] && [ "$(jq '.components | length' "$NDO/bom.json")" = 1 ] \
-        && pass "an SBOM with an npm package is left alone" || fail "a resolved SBOM was changed"
+        && pass "a project with a resolved dependency is left alone" || fail "a resolved SBOM was changed"
+    mkdir -p "$NDO/proj/frontend" "$NDO/proj/frontend2"
+    echo '{"name":"web","dependencies":{"lodash":"4.17.20"}}' > "$NDO/proj/frontend/package.json"
+    echo '{"name":"web2","dependencies":{"leftpad":"1.0.0"}}' > "$NDO/proj/frontend2/package.json"
+    : > "$NDO/proj/frontend2/yarn.lock"
+    printf '%s' '{"bomFormat":"CycloneDX","components":[{"name":"express","purl":"pkg:npm/express@4.18.2"}]}' > "$NDO/bom.json"
+    ndo_run >/dev/null
+    [ "$(jq -r '[.components[1:][] | .purl + " " + (.properties[0].value)] | join(",")' "$NDO/bom.json")" = "pkg:npm/lodash ./frontend/package.json" ] \
+        || [ "$(jq -r '[.components[1:][] | .purl + " " + (.properties[0].value)] | join(",")' "$NDO/bom.json")" = "pkg:npm/lodash frontend/package.json" ] \
+        && pass "an unresolved subfolder project is listed next to a resolved one; a locked one is not" || fail "subfolder: $(jq -c '[.components[].purl]' "$NDO/bom.json")"
+    rm -rf "$NDO/proj/frontend" "$NDO/proj/frontend2"
     ndo_bom; : > "$NDO/proj/package-lock.json"; ndo_out=$(ndo_run); rm -f "$NDO/proj/package-lock.json"
     [ -z "$ndo_out" ] && [ "$(jq '.components | length' "$NDO/bom.json")" = 0 ] \
         && pass "a project with a lock file is left alone" || fail "a locked project was changed"
@@ -4896,6 +5007,49 @@ fi
 printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"properties":[{"name":"bomlens:pipeline-step-failed","value":"npm-production-set"},{"name":"bomlens:resolution-hint","value":"npm-declared-only"}]},"components":[{"type":"library","name":"express","purl":"pkg:npm/express"}]}' > "$NDO/cmp.json"
 [ "$(bash "$LIB/assess-completeness.sh" "$NDO/cmp.json" "$NDO/cmp")" = unreliable ] \
     && pass "a declared-only result is graded unreliable" || fail "grade: $(jq -r .grade "$NDO/cmp_completeness.json" 2>/dev/null)"
+
+echo "== maven-system-provided: the shipped system jar stays; provided stays only when asked =="
+if command -v node >/dev/null 2>&1; then
+    MSP="$WORK/msp"; mkdir -p "$MSP"
+    sed -n "/<<'SFILTER_JS'$/,/^SFILTER_JS$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$MSP/f.js"
+    printf '%s' '<project><dependencies><!-- <dependency><groupId>g</groupId><artifactId>prov</artifactId><scope>system</scope></dependency> --><dependency><groupId>g</groupId><artifactId>sys</artifactId><scope>system</scope></dependency></dependencies></project>' > "$MSP/pom.xml"
+    msp_run() {
+        printf '%s' '{"components":[{"group":"g","name":"app","scope":"required","purl":"pkg:maven/g/app@1"},{"group":"g","name":"sys","scope":"excluded","purl":"pkg:maven/g/sys@1"},{"group":"g","name":"prov","scope":"excluded","purl":"pkg:maven/g/prov@1"},{"group":"g","name":"opt","scope":"optional","purl":"pkg:maven/g/opt@1"}]}' > "$MSP/bom.json"
+        (cd "$MSP" && node f.js bom.json pkg:maven/ any "$1" 2>/dev/null)
+        jq -r '[.components[] | .name + ":" + ([.properties[]?.value] | join(""))] | join(" ")' "$MSP/bom.json"
+    }
+    msp=$(msp_run "")
+    [ "$msp" = "app: sys:system" ] && pass "system stays, provided and optional are left out" || fail "default: $msp"
+    msp=$(msp_run 1)
+    [ "$msp" = "app: sys:system prov:provided" ] && pass "provided stays when asked, marked" || fail "include provided: $msp"
+else
+    echo "  SKIP: node is not installed"
+fi
+
+echo "== subproject-edges: a scope filter keeps the links through a sub-project =="
+if command -v node >/dev/null 2>&1; then
+    SPE="$WORK/spe"; mkdir -p "$SPE"
+    sed -n "/<<'NFILTER_JS'$/,/^NFILTER_JS$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$SPE/f.js"
+    printf '%s' '{"metadata":{"component":{"bom-ref":"root","components":[{"bom-ref":"sub"}]}},"components":[{"bom-ref":"e","name":"express","version":"4","purl":"pkg:npm/express@4"},{"bom-ref":"r","name":"requests","purl":"pkg:pypi/requests@2"}],"dependencies":[{"ref":"root","dependsOn":["e","sub"]},{"ref":"sub","dependsOn":["r"]}]}' > "$SPE/bom.json"
+    echo 'express@4' > "$SPE/set"
+    node "$SPE/f.js" "$SPE/bom.json" "$SPE/set" 2>/dev/null
+    spe=$(jq -r '[.dependencies[] | .ref + ">" + (.dependsOn | join(","))] | join(" ")' "$SPE/bom.json")
+    [ "$spe" = "root>e,sub sub>r" ] && pass "root to sub-project to package survives the npm filter" || fail "graph: $spe"
+else
+    echo "  SKIP: node is not installed"
+fi
+
+echo "== maven-manifest-fallback: cdxgen reading pom.xml itself is recorded as a failed step =="
+MMF="$WORK/mmf"; mkdir -p "$MMF"
+{ echo 'log() { :; }'; echo 'mark_prep_failed() { echo "FAILED:$1"; }'
+  sed -n '/^# --- maven manifest fallback ---$/,/^# --- end maven manifest fallback ---$/p' "$LIB/build-prep.sh"
+} > "$MMF/block.sh"
+echo '{"kind":"fallback","remediationId":"jvm.maven.manifest-fallback"}' > "$MMF/ledger"
+[ "$(CDXGEN_INTROSPECT_LEDGER="$MMF/ledger" sh "$MMF/block.sh")" = "FAILED:maven-dependency-tree" ] \
+    && pass "the fallback is recorded" || fail "fallback not recorded"
+: > "$MMF/ledger"
+[ -z "$(CDXGEN_INTROSPECT_LEDGER="$MMF/ledger" sh "$MMF/block.sh")" ] \
+    && pass "a clean run records nothing" || fail "recorded without a fallback"
 
 echo "== python-declared-only: the fallback scan keeps the Python dependencies a project declares =="
 PDO="$WORK/py-declared"; rm -rf "$PDO"; mkdir -p "$PDO/src"
@@ -5264,6 +5418,87 @@ PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false \
     && pass "findings intact on a successful run" || fail "findings lost on a successful run"
 
 # shard: same unit as the section above
+echo "== sec-os-unchecked: Trivy cannot match the OS packages, the rest still gets a result =="
+# Trivy fails the whole scan when it has no Red Hat CPE entry for the release or
+# content set ("unable to find CPE indices"). The stub reproduces Trivy's error
+# for any input with an rpm purl and reports one npm finding otherwise.
+OSU="$WORK/osunchecked"; mkdir -p "$OSU"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""; in=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) in="$1" ;; esac
+    shift
+done
+cp "$in" "$OSU_SEEN"
+if grep -q 'pkg:rpm/' "$in"; then
+    echo "2026-12-08T00:00:00Z	FATAL	Fatal error	run error: sbom scan error: scan error: scan failed: scan failed: failed to detect vulnerabilities: unable to scan OS packages: failed vulnerability detection of OS packages: failed detection: redhat vulnerability detection error: failed to get Red Hat advisories: unable to find CPE indices. See https://github.com/aquasecurity/trivy-db/issues/435 for details" >&2
+    exit 1
+fi
+echo '{"SchemaVersion":2,"Results":[{"Target":"Node.js","Class":"lang-pkgs","Vulnerabilities":[{"VulnerabilityID":"CVE-2020-8203","PkgName":"lodash","InstalledVersion":"4.17.15","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:npm/lodash@4.17.15"}}]}]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+cat > "$OSU/bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
+ {"type":"operating-system","name":"redhat","version":"10.0","bom-ref":"os"},
+ {"type":"library","name":"openssl-libs","version":"3.2.2","purl":"pkg:rpm/redhat/openssl-libs@3.2.2?arch=x86_64&distro=redhat-10.0","bom-ref":"r1"},
+ {"type":"library","name":"bash","version":"5.2","purl":"pkg:rpm/redhat/bash@5.2?arch=x86_64&distro=redhat-10.0","bom-ref":"r2"},
+ {"type":"library","name":"lodash","version":"4.17.15","purl":"pkg:npm/lodash@4.17.15","bom-ref":"n1"}]}
+JSON
+OSU_SEEN="$OSU/seen.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$OSU/bom.json" "$OSU/out" proj >/dev/null 2>&1 \
+    || fail "scan-security.sh exited non-zero when the OS packages could not be matched"
+[ "$(jq -r '.ScanError.Scope // "ABSENT"' "$OSU/out_security.json")" = "os-packages" ] \
+    && pass "ScanError says only the OS packages went unchecked" \
+    || fail "ScanError.Scope is not os-packages: $(jq -c '.ScanError' "$OSU/out_security.json")"
+[ "$(jq -r '.ScanError.NotChecked // 0' "$OSU/out_security.json")" = "2" ] \
+    && pass "ScanError counts the OS packages not checked" || fail "ScanError.NotChecked is not 2"
+case "$(jq -r '.ScanError.Message // ""' "$OSU/out_security.json")" in
+    *"not checked"*"unable to find CPE indices"*) pass "ScanError.Message says what was not checked and why" ;;
+    *) fail "ScanError.Message does not name the unchecked OS packages and Trivy's reason" ;;
+esac
+[ "$(jq -r '[.Results[].Vulnerabilities[]?.VulnerabilityID] | join(" ")' "$OSU/out_security.json")" = "CVE-2020-8203" ] \
+    && pass "the other components' findings are kept" || fail "the npm finding is missing"
+jq -e '[.components[] | select(.type == "operating-system" or ((.purl // "") | startswith("pkg:rpm/")))] | length == 0' "$OSU/seen.json" >/dev/null 2>&1 \
+    && pass "the retry gives Trivy no OS packages and no OS component" \
+    || fail "the retry still handed Trivy OS packages"
+grep -q "Operating-system packages were not checked" "$OSU/out_security.md" \
+    && pass "markdown report says the OS packages were not checked" \
+    || fail "markdown report does not say the OS packages were not checked"
+grep -q "Operating-system packages were not checked" "$OSU/out_security.html" \
+    && pass "html report says the OS packages were not checked" \
+    || fail "html report does not say the OS packages were not checked"
+grep -q "Partial" "$OSU/out_security.md" \
+    && pass "the completeness verdict is partial" || fail "the completeness verdict is not partial"
+# With no other finding, the report must still not read as clean.
+sed -i.bak 's#pkg:npm/lodash@4.17.15#pkg:npm/lodash@4.17.21#' "$OSU/bom.json"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""; in=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) in="$1" ;; esac
+    shift
+done
+if grep -q 'pkg:rpm/' "$in"; then
+    echo "2026-12-08T00:00:00Z	FATAL	Fatal error	run error: failed detection: redhat vulnerability detection error: failed to get Red Hat advisories: unable to find CPE indices" >&2
+    exit 1
+fi
+echo '{"SchemaVersion":2,"Results":[]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false BOMLENS_GO_VULNDB=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$OSU/bom.json" "$OSU/none" proj >/dev/null 2>&1 \
+    || fail "scan-security.sh exited non-zero when the OS packages could not be matched (no findings)"
+grep -q "No known vulnerabilities found" "$OSU/none_security.md" \
+    && fail "a report that left the OS packages unchecked claims a clean result" \
+    || pass "no finding with the OS packages unchecked is not called clean"
+grep -q "The OS packages were not checked" "$OSU/none_security.md" \
+    && pass "the empty report says the OS packages were not checked" \
+    || fail "the empty report does not say the OS packages were not checked"
+
+# shard: same unit as the section above
 echo "== sec-os-names: Trivy gets the Red Hat and SUSE names it reads, the SBOM keeps syft's =="
 # Syft names the Red Hat OS `rhel` and SLES packages `pkg:rpm/sles/...`; Trivy reads
 # neither and reported no OS vulnerability for such images. Trivy's input copy says
@@ -5299,6 +5534,49 @@ jq -e '[.components[].purl // empty] | index("pkg:rpm/redhat/bash@4.4.19-10.el8?
 [ "$(jq -r '.Results[0].Vulnerabilities[0].PkgIdentifier.PURL' "$OSN/r_security.json")" = "pkg:rpm/sles/libexpat1@2.7.1?arch=x86_64&distro=sles-15.7" ] \
     && pass "the finding carries the SBOM's own sles purl" || fail "finding purl: $(jq -r '.Results[0].Vulnerabilities[0].PkgIdentifier.PURL' "$OSN/r_security.json")"
 cmp -s "$OSN/bom.json" "$OSN/bom.orig.json" && pass "the delivered SBOM is unchanged" || fail "the delivered SBOM was changed"
+for osn_case in "ol oracle" "almalinux alma" "amzn amazon"; do
+    read -r osn_from osn_to <<< "$osn_case"
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"operating-system","name":"%s","version":"9"},{"type":"library","name":"bash","version":"5","purl":"pkg:rpm/%s/bash@5"}]}' "$osn_from" "$osn_from" > "$OSN/bom.json"
+    OSN_SEEN="$OSN/seen.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false \
+        bash "$LIB/scan-security.sh" "$OSN/bom.json" "$OSN/r" proj >/dev/null 2>&1 || fail "scan-security.sh failed on $osn_from"
+    [ "$(jq -r '[.components[0].name, .components[1].purl] | join(" ")' "$OSN/seen.json")" = "$osn_to pkg:rpm/$osn_to/bash@5" ] \
+        && pass "Trivy gets $osn_from as $osn_to" || fail "$osn_from: $(jq -c . "$OSN/seen.json")"
+done
+
+# shard: same unit as the section above
+echo "== sec-other-language: a libthrift CVE the GitHub advisory places in another language is marked, not removed =="
+OLD="$WORK/otherlang"; mkdir -p "$OLD"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+    [ "$1" = "--output" ] && { out="$2"; shift; }
+    shift
+done
+echo '{"SchemaVersion":2,"Results":[{"Target":"sbom","Class":"lang-pkgs","Vulnerabilities":[
+ {"VulnerabilityID":"CVE-2026-41602","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.14.0","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar"}},
+ {"VulnerabilityID":"CVE-2026-43869","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.14.0","Severity":"MEDIUM","PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar"}},
+ {"VulnerabilityID":"CVE-2026-41602","PkgName":"github.com/apache/thrift","InstalledVersion":"0.14.0","Severity":"HIGH","PkgIdentifier":{"PURL":"pkg:golang/github.com/apache/thrift@v0.14.0"}}]}]}' > "$out"
+exit 0
+SH
+chmod +x "$FAKEBIN/trivy"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"libthrift","group":"org.apache.thrift","version":"0.14.0","purl":"pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar"}]}' > "$OLD/bom.json"
+PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false \
+    bash "$LIB/scan-security.sh" "$OLD/bom.json" "$OLD/r" proj >/dev/null 2>&1 || fail "scan-security.sh failed on the libthrift input"
+old_marked=$(jq -r '[.Results[].Vulnerabilities[] | select(has("bomlens:otherLanguage")) | "\(.VulnerabilityID) \(.PkgIdentifier.PURL) \(.["bomlens:otherLanguage"].advisory) \(.["bomlens:otherLanguage"].ecosystems | join(","))"] | join(";")' "$OLD/r_security.json")
+[ "$old_marked" = "CVE-2026-41602 pkg:maven/org.apache.thrift/libthrift@0.14.0?type=jar GHSA-wf45-q9ch-q8gh Go" ] \
+    && pass "only the libthrift finding the advisory places in Go is marked, with the advisory and its ecosystem" || fail "marked: '$old_marked'"
+[ "$(jq '[.Results[].Vulnerabilities[]] | length' "$OLD/r_security.json")" = "3" ] \
+    && pass "no finding is removed" || fail "findings: $(jq '[.Results[].Vulnerabilities[]] | length' "$OLD/r_security.json")"
+grep -q '| CVE-2026-41602 § | org.apache.thrift:libthrift |' "$OLD/r_security.md" && grep -q '^§ .*CVE-2026-41602 (GHSA-wf45-q9ch-q8gh, Go)' "$OLD/r_security.md" \
+    && ! grep -q '| CVE-2026-43869 §' "$OLD/r_security.md" \
+    && pass "the Markdown report marks the row and names the advisory" || fail "Markdown mark or footnote missing"
+grep -q 'GHSA-wf45-q9ch-q8gh (Go)">&sect;</span>' "$OLD/r_security.html" && grep -q '&sect; Another language' "$OLD/r_security.html" \
+    && pass "the HTML report marks the row and explains the mark" || fail "HTML mark or footnote missing"
+PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false REPORT_LANG=ko \
+    bash "$LIB/scan-security.sh" "$OLD/bom.json" "$OLD/ko" proj >/dev/null 2>&1
+grep -q '&sect; 다른 언어 구현' "$OLD/ko_security.html" \
+    && pass "the Korean HTML report explains the mark in Korean" || fail "Korean footnote missing"
 
 # shard: same unit as the section above
 echo "== sec-introduced-by: each finding names the direct dependency it arrives through =="
@@ -6448,6 +6726,24 @@ JSON
         [ "$names" = "@scope/pkg@1.0.0,lodash@4.17.20" ] \
             && pass "a by-name set keeps the lock's own versions (lodash 4.17.20, a scoped package) and drops the dev tree" \
             || fail "by-name filter left: $names"
+        # What a kept package reaches stays, though npm's newest release of its
+        # parent no longer uses it. The root's own links do not count.
+        cat > "$WORK/node-bom-reach.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"bom-ref":"root"}},
+ "components":[
+   {"name":"openai","version":"4.0.0","purl":"pkg:npm/openai@4.0.0","bom-ref":"openai"},
+   {"name":"qs","version":"6.13.0","purl":"pkg:npm/qs@6.13.0","bom-ref":"qs"},
+   {"name":"side","version":"1.0.0","purl":"pkg:npm/side@1.0.0","bom-ref":"side"},
+   {"name":"jest","version":"29.7.0","purl":"pkg:npm/jest@29.7.0","bom-ref":"jest"}],
+ "dependencies":[{"ref":"root","dependsOn":["openai","qs","side","jest"]},
+   {"ref":"openai","dependsOn":["qs"]},{"ref":"qs","dependsOn":["side"]}]}
+JSON
+        printf 'openai\n' > "$WORK/node-prod-reach.set"
+        node "$NFLT" "$WORK/node-bom-reach.json" "$WORK/node-prod-reach.set" 2>/dev/null
+        names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/node-bom-reach.json")
+        [ "$names" = "openai,qs,side" ] && jq -e '.dependencies[] | select(.ref=="openai") | .dependsOn == ["qs"]' "$WORK/node-bom-reach.json" >/dev/null \
+            && pass "a by-name set keeps what a kept package reaches" \
+            || fail "by-name reachability left: $names"
     else
         fail "could not extract NFILTER_JS from build-prep.sh"
     fi

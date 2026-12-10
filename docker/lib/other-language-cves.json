@@ -1,0 +1,16 @@
+{
+  "_comment": "CVEs that NVD files under a product shared by every language implementation of a library (cpe apache:thrift for all Thrift bindings), while the GitHub Advisory Database names only packages of other languages. Keyed by the purl of the package a finding is marked on (no version), then by CVE. An entry is added only when every GitHub advisory for the CVE names its packages and none of them is this one; a CVE with no GitHub advisory is not listed. The finding is marked, not removed. Checked against the GitHub Advisory Database on the date below.",
+  "checked": "2026-12-08",
+  "components": {
+    "pkg:maven/org.apache.thrift/libthrift": {
+      "CVE-2016-5397": {"advisory": "GHSA-r4m4-pmvw-m6j5", "ecosystems": ["Go"]},
+      "CVE-2019-0210": {"advisory": "GHSA-jq7p-26h5-w78r", "ecosystems": ["Go"]},
+      "CVE-2026-41602": {"advisory": "GHSA-wf45-q9ch-q8gh", "ecosystems": ["Go"]},
+      "CVE-2026-41608": {"advisory": "GHSA-6pjx-3pjc-mrj8", "ecosystems": ["PyPI"]},
+      "CVE-2026-41636": {"advisory": "GHSA-r67j-r569-jrwp", "ecosystems": ["npm"]},
+      "CVE-2026-43868": {"advisory": "GHSA-2f9f-gq7v-9h6m", "ecosystems": ["crates.io"]},
+      "CVE-2026-43870": {"advisory": "GHSA-526f-jxpj-jmg2", "ecosystems": ["npm"]},
+      "CVE-2026-66053": {"advisory": "GHSA-hwrj-9rr4-24xh", "ecosystems": ["PyPI"]}
+    }
+  }
+}

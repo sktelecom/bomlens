@@ -3787,6 +3787,11 @@ else
     exit 1
 fi
 log "cdxgen ($CDXGEN_WHERE)"
+# cdxgen records in this file each step it replaced with a weaker one (read
+# after the run, for the Maven fallback).
+if [ -z "${CDXGEN_INTROSPECT_LEDGER:-}" ]; then
+    CDXGEN_INTROSPECT_LEDGER=$(mktemp); export CDXGEN_INTROSPECT_LEDGER
+fi
 run_cdxgen "$@"
 rc=$?
 if [ "$rc" -eq 124 ] && [ -n "$CDXGEN_LOOKUP_LIMITED" ]; then
@@ -3800,6 +3805,59 @@ if [ "$rc" -eq 124 ] && [ -n "$CDXGEN_LOOKUP_LIMITED" ]; then
 elif [ "$rc" -eq 124 ]; then
     log "cdxgen: stopped after ${PREP_TIMEOUT_DEFAULT}s on a Swift tree (a dependency clone that does not finish is the usual cause); raise BOMLENS_PREP_TIMEOUT to wait longer"
 fi
+# --- maven manifest fallback ---
+# The Maven dependency tree failed and cdxgen read pom.xml itself, which lists
+# only the direct dependencies. This covers a pom.xml in any folder, where the
+# Maven checks above read the one at the root.
+if grep -q 'jvm\.maven\.manifest-fallback' "${CDXGEN_INTROSPECT_LEDGER:-/dev/null}" 2>/dev/null; then
+    log "maven: [WARN] the dependency tree could not be built for at least one pom.xml; only the dependencies written there are listed"
+    mark_prep_failed maven-dependency-tree
+fi
+# --- end maven manifest fallback ---
+# --- maven declared links ---
+# When Maven could not read the project (a parent POM it cannot find, for
+# one), cdxgen lists the dependencies written in the root pom.xml with no link
+# from the project root. Those components are linked from the root here, so
+# they read as direct dependencies. Only when the root is a Maven component
+# that depends on nothing, and only components read from the root pom.xml that
+# nothing else links to. Their own dependencies stay unknown (no entry added).
+if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && [ -f pom.xml ] && command -v node >/dev/null 2>&1; then
+    _mdl_n=$(node - "$OUT" "$SRC" <<'MAVEN_DECLARED_JS'
+const fs = require('fs');
+const path = require('path');
+const [outPath, src] = process.argv.slice(2);
+let bom;
+try { bom = JSON.parse(fs.readFileSync(outPath, 'utf8')); } catch (e) { process.exit(0); }
+const rootRef = bom.metadata && bom.metadata.component && bom.metadata.component['bom-ref'];
+if (!rootRef || !/^pkg:maven\//.test(rootRef) || !Array.isArray(bom.components)) process.exit(0);
+bom.dependencies = Array.isArray(bom.dependencies) ? bom.dependencies : [];
+let root = bom.dependencies.find(d => d.ref === rootRef);
+if (root && Array.isArray(root.dependsOn) && root.dependsOn.length > 0) process.exit(0);
+const linked = new Set();
+for (const d of bom.dependencies) for (const r of d.dependsOn || []) linked.add(r);
+const rel = f => { const p = path.isAbsolute(f) ? path.relative(src, f) : path.normalize(f); return p.replace(/^\.\//, ''); };
+const fromRootPom = c => {
+  const files = (c.properties || []).filter(p => p.name === 'internal:SrcFile' || p.name === 'SrcFile').map(p => String(p.value));
+  for (const i of [].concat((c.evidence || {}).identity || [])) {
+    for (const m of [].concat((i && i.methods) || [])) if (m && m.technique === 'manifest-analysis' && m.value) files.push(String(m.value));
+  }
+  return files.some(f => rel(f) === 'pom.xml');
+};
+const add = bom.components
+  .filter(c => /^pkg:maven\//.test(c.purl || '') && c['bom-ref'] && c['bom-ref'] !== rootRef && !linked.has(c['bom-ref']) && fromRootPom(c))
+  .map(c => c['bom-ref']);
+if (!add.length) process.exit(0);
+if (!root) { root = { ref: rootRef, dependsOn: [] }; bom.dependencies.push(root); }
+root.dependsOn = [...new Set(add)].sort();
+fs.writeFileSync(outPath + '.maven-declared.tmp', JSON.stringify(bom, null, 2));
+fs.renameSync(outPath + '.maven-declared.tmp', outPath);
+process.stdout.write(String(root.dependsOn.length));
+MAVEN_DECLARED_JS
+) || _mdl_n=""
+    rm -f "$OUT.maven-declared.tmp"
+    [ -z "$_mdl_n" ] || log "maven: linked the $_mdl_n dependencies written in pom.xml to the project root, which had none"
+fi
+# --- end maven declared links ---
 # The node registry probe found the registry down and cdxgen's install ran
 # offline. A lock file at the root now (there was none) means that install
 # resolved every dependency from the cache, so the registry was not needed.
@@ -4211,8 +4269,9 @@ GRADLE_PACKAGES_JS
 fi
 
 # --- node declared only ---
-# With no lock file, a failed `npm install` leaves an SBOM with no npm package
-# at all, although package.json says what the project depends on. Then the
+# With no lock file, a failed `npm install` leaves the SBOM without any package
+# of that project, although its package.json (at the root or in a subfolder)
+# says what it depends on. Then the
 # direct dependencies it declares are listed, with no version (a range is not
 # an installed version, and its lower bound would draw vulnerabilities the
 # project may not have), marked bomlens:evidenceGrade=declared-only, and linked
@@ -4221,60 +4280,80 @@ fi
 # what is used. Development dependencies are added only with
 # BOMLENS_INCLUDE_DEV_DEPENDENCIES. The step is recorded as failed, and the
 # hint npm-declared-only makes the result unreliable.
-if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && [ -f package.json ] && command -v node >/dev/null 2>&1 \
-   && [ ! -f package-lock.json ] && [ ! -f npm-shrinkwrap.json ] && [ ! -f yarn.lock ] \
-   && [ ! -f pnpm-lock.yaml ] && [ ! -f bun.lock ] && [ ! -f bun.lockb ]; then
+if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v node >/dev/null 2>&1; then
     _nd=$(mktemp).js
     cat > "$_nd" <<'NPM_DECLARED_JS'
 const fs = require('fs');
 const path = require('path');
-const [bomPath, includeDev] = process.argv.slice(2);
-let bom, pkg;
-try {
-  bom = JSON.parse(fs.readFileSync(bomPath, 'utf8'));
-  pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-} catch (e) { process.exit(0); }
-const isNpm = c => String((c && c.purl) || '').startsWith('pkg:npm/');
-const anyNpm = list => (list || []).some(c => isNpm(c) || anyNpm(c && c.components));
-if (anyNpm(bom.components)) process.exit(0);
-// Names of the packages inside the project, which a workspace refers to by name.
-const local = new Set();
-const walk = (dir, depth) => {
+const [bomPath, includeDev, skipDirs] = process.argv.slice(2);
+let bom;
+try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
+// Every package.json of the project, the root's first.
+const skip = new Set(['node_modules', 'vendor', ...String(skipDirs || '').split(' ').filter(Boolean)]);
+const LOCKS = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'];
+const projects = [];
+const local = new Set(); // names a workspace refers to by name
+const walk = (dir, depth, locked) => {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
-  for (const e of entries) {
-    if (e.isDirectory()) {
-      if (depth < 4 && e.name !== 'node_modules' && !e.name.startsWith('.')) walk(path.join(dir, e.name), depth + 1);
-    } else if (e.name === 'package.json' && depth > 0) {
-      try {
-        const n = JSON.parse(fs.readFileSync(path.join(dir, e.name), 'utf8')).name;
-        if (n) local.add(n);
-      } catch (err) { /* not a package */ }
-    }
+  const here = locked || entries.some(e => LOCKS.includes(e.name));
+  if (entries.some(e => e.name === 'package.json' && !e.isDirectory())) {
+    const file = path.join(dir, 'package.json');
+    try {
+      const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (depth > 0 && pkg.name) local.add(pkg.name);
+      // A lock file here or in a folder above lists the project's packages.
+      if (!here) projects.push({ file, pkg });
+    } catch (err) { /* not a package */ }
+  }
+  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (e.isDirectory() && depth < 8 && !skip.has(e.name) && !e.name.startsWith('.')) walk(path.join(dir, e.name), depth + 1, here);
   }
 };
-walk('.', 0);
+walk('.', 0, false);
+const resolved = new Set();
+const collect = list => {
+  for (const c of list || []) {
+    const m = /^pkg:npm\/([^?#]+)/.exec(String((c && c.purl) || ''));
+    if (m) {
+      const id = m[1].replace(/%40/gi, '@');
+      const at = id.lastIndexOf('@');
+      resolved.add((at > 0 ? id.slice(0, at) : id).toLowerCase());
+    }
+    collect(c && c.components);
+  }
+};
+collect(bom.components);
 const NAME = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i;
 const sections = ['dependencies', 'optionalDependencies'];
 if (includeDev) sections.push('devDependencies');
 const declared = new Map();
-for (const section of sections) {
-  for (const [key, value] of Object.entries(pkg[section] || {})) {
-    let name = key;
-    let spec = String(value);
-    // "alias": "npm:real-name@range" uses the package real-name.
-    const alias = /^npm:((?:@[^@/]+\/)?[^@]+)(?:@(.*))?$/.exec(spec);
-    if (alias) { name = alias[1]; spec = alias[2] || '*'; }
-    // A folder, workspace, repository or URL: not a registry package.
-    if (/[:/\\]/.test(spec)) continue;
-    if (!NAME.test(name) || local.has(name) || declared.has(name)) continue;
-    declared.set(name, spec);
+for (const { file, pkg } of projects) {
+  const own = [];
+  for (const section of sections) {
+    for (const [key, value] of Object.entries(pkg[section] || {})) {
+      let name = key;
+      let spec = String(value);
+      // "alias": "npm:real-name@range" uses the package real-name.
+      const alias = /^npm:((?:@[^@/]+\/)?[^@]+)(?:@(.*))?$/.exec(spec);
+      if (alias) { name = alias[1]; spec = alias[2] || '*'; }
+      // A folder, workspace, repository or URL: not a registry package.
+      if (/[:/\\]/.test(spec)) continue;
+      if (!NAME.test(name) || local.has(name)) continue;
+      own.push({ name, spec, section });
+    }
   }
+  // A project is unresolved when none of what it declares is in the SBOM. An
+  // SBOM that has npm packages is changed only for a project with a required
+  // dependency: optional or development ones alone can be left out on purpose.
+  if (own.some(d => resolved.has(d.name.toLowerCase()))) continue;
+  if (resolved.size && !own.some(d => d.section === 'dependencies')) continue;
+  for (const d of own) if (!declared.has(d.name)) declared.set(d.name, { spec: d.spec, file });
 }
 if (declared.size === 0) process.exit(0);
 bom.components = bom.components || [];
 const refs = [];
-for (const [name, spec] of [...declared].sort((a, b) => a[0].localeCompare(b[0]))) {
+for (const [name, { spec, file }] of [...declared].sort((a, b) => a[0].localeCompare(b[0]))) {
   const slash = name.startsWith('@') ? name.indexOf('/') : -1;
   const group = slash > 0 ? name.slice(0, slash) : '';
   const short = slash > 0 ? name.slice(slash + 1) : name;
@@ -4282,7 +4361,7 @@ for (const [name, spec] of [...declared].sort((a, b) => a[0].localeCompare(b[0])
   const comp = {
     type: 'library', name: short, purl, 'bom-ref': purl,
     properties: [
-      { name: 'internal:SrcFile', value: 'package.json' },
+      { name: 'internal:SrcFile', value: file },
       { name: 'bomlens:evidenceGrade', value: 'declared-only' },
       { name: 'bomlens:declaredRange', value: spec.slice(0, 100) },
     ],
@@ -4303,10 +4382,12 @@ process.stdout.write(String(refs.length));
 NPM_DECLARED_JS
     _nd_dev=""
     if opted_out "${BOMLENS_INCLUDE_DEV_DEPENDENCIES:-}"; then _nd_dev=1; fi
-    _nd_n=$(node "$_nd" "$OUT" "$_nd_dev" 2>/dev/null)
+    _nd_skip=""
+    [ -z "$EXCLUDE_NON_SHIPPED" ] || _nd_skip="$NON_SHIPPED_DIRS"
+    _nd_n=$(node "$_nd" "$OUT" "$_nd_dev" "$_nd_skip" 2>/dev/null)
     rm -f "$_nd"
     if [ -n "$_nd_n" ]; then
-        log "node: [WARN] no npm package was resolved; listing the $_nd_n direct dependencies package.json declares, without versions, so none of them is checked for vulnerabilities"
+        log "node: [WARN] no package of a package.json with no lock file was resolved; listing the $_nd_n direct dependencies declared there, without versions, so none of them is checked for vulnerabilities"
         mark_prep_failed npm-production-set
         prep_hint npm-declared-only
     fi
@@ -4577,6 +4658,8 @@ for (const c of bom.components) {
 const refOf = c => c['bom-ref'] || c.purl;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 if (Array.isArray(bom.dependencies)) {
   bom.dependencies = bom.dependencies
     .filter(d => keptRefs.has(d.ref))
@@ -4618,10 +4701,24 @@ const keep = c => {
   return byName ? prod.has(nameOf(c)) : prod.has(nameOf(c) + '@' + (c.version || ''));
 };
 const before = bom.components.length;
-bom.components = bom.components.filter(keep);
 const refOf = c => c['bom-ref'] || c.purl;
+const wanted = new Set(bom.components.filter(keep).map(refOf));
+// By name, npm's newest releases stand for the locked ones, and a package only
+// the locked version needs is not in the set. Keep what a kept package reaches.
+if (byName) {
+  const next = new Map((bom.dependencies || []).map(d => [d.ref, d.dependsOn || []]));
+  const queue = bom.components.filter(c => (c.purl || '').startsWith('pkg:npm/') && wanted.has(refOf(c))).map(refOf);
+  while (queue.length) {
+    for (const ref of next.get(queue.pop()) || []) {
+      if (!wanted.has(ref)) { wanted.add(ref); queue.push(ref); }
+    }
+  }
+}
+bom.components = bom.components.filter(c => wanted.has(refOf(c)));
 const keptRefs = new Set(bom.components.map(refOf));
 if (rootRef) keptRefs.add(rootRef);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 if (Array.isArray(bom.dependencies)) {
   bom.dependencies = bom.dependencies
     .filter(d => keptRefs.has(d.ref))
@@ -4848,6 +4945,8 @@ if (droppedPurls.length === 0) process.exit(0);
 const mc = bom.metadata && bom.metadata.component;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -4989,6 +5088,8 @@ GOSCOPE_JS
     rm -f "$_gscope_list" "$_gscope_one"
 fi
 
+# BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided dependencies, and
+# what they bring in, marked bomlens:mavenScope=provided.
 # Scope filter (Maven, PHP/Composer): cdxgen tags each component's resolved
 # scope itself (Maven: compile/runtime -> required, test -> optional,
 # provided/system -> excluded; Composer: require -> required, require-dev ->
@@ -5015,7 +5116,8 @@ run_scope_filter() {
     _sflt=$(mktemp).js
     cat > "$_sflt" <<'SFILTER_JS'
 const fs = require('fs');
-const [bomPath, purlPrefix, guard] = process.argv.slice(2);
+const path = require('path');
+const [bomPath, purlPrefix, guard, includeProvided] = process.argv.slice(2);
 let bom;
 try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
 if (!Array.isArray(bom.components)) process.exit(0);
@@ -5023,13 +5125,49 @@ const isTarget = c => (c.purl || '').startsWith(purlPrefix);
 const guardScopes = guard === 'any' ? ['required', 'optional', 'excluded'] : ['required'];
 const hasScopes = bom.components.some(c => isTarget(c) && guardScopes.includes(c.scope));
 if (!hasScopes) process.exit(0);   // scopes not populated (e.g. syft fallback): leave as-is
-const keep = c => !isTarget(c) || (c.scope !== 'optional' && c.scope !== 'excluded');
+// Maven: cdxgen writes "excluded" for both provided and system. A system
+// dependency is a jar the project carries and ships, and it has to be declared
+// as such in a pom.xml, so those are read here and kept.
+const system = new Set();
+const readPoms = (dir, depth) => {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      if (depth < 8 && !['.git', 'node_modules', 'target', 'src'].includes(e.name)) readPoms(path.join(dir, e.name), depth + 1);
+    } else if (e.name === 'pom.xml') {
+      let xml = '';
+      try { xml = fs.readFileSync(path.join(dir, e.name), 'utf8').replace(/<!--[\s\S]*?-->/g, ''); } catch (err) { continue; }
+      for (const block of xml.match(/<dependency>[\s\S]*?<\/dependency>/g) || []) {
+        const own = block.replace(/<exclusions>[\s\S]*?<\/exclusions>/g, '');
+        const value = tag => ((new RegExp('<' + tag + '>\\s*([^<]*?)\\s*</' + tag + '>').exec(own)) || [])[1];
+        if (value('scope') === 'system') system.add(value('groupId') + ':' + value('artifactId'));
+      }
+    }
+  }
+};
+const maven = purlPrefix === 'pkg:maven/';
+if (maven) readPoms('.', 0);
+const mark = (c, value) => {
+  c.properties = (c.properties || []).filter(p => p.name !== 'bomlens:mavenScope').concat({ name: 'bomlens:mavenScope', value });
+};
+if (maven) {
+  for (const c of bom.components) {
+    if (!isTarget(c) || c.scope !== 'excluded') continue;
+    if (system.has(c.group + ':' + c.name)) { c.scope = 'required'; mark(c, 'system'); }
+    else if (includeProvided) mark(c, 'provided');
+  }
+}
+const keep = c => !isTarget(c) || (c.scope !== 'optional'
+  && (c.scope !== 'excluded' || (maven && Boolean(includeProvided))));
 const before = bom.components.length;
 bom.components = bom.components.filter(keep);
 const mc = bom.metadata && bom.metadata.component;
 const refOf = c => c['bom-ref'] || c.purl;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 if (Array.isArray(bom.dependencies)) {
   bom.dependencies = bom.dependencies
     .filter(d => keptRefs.has(d.ref))
@@ -5040,7 +5178,9 @@ if (Array.isArray(bom.dependencies)) {
 fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
 process.stderr.write('[build-prep] ' + purlPrefix + ': kept ' + bom.components.length + ' of ' + before + ' components\n');
 SFILTER_JS
-    node "$_sflt" "$OUT" "$_sf_purl_prefix" "$_sf_guard" || log "$_sf_label: filter skipped (non-fatal)"
+    _sf_provided=""
+    if opted_out "${BOMLENS_MAVEN_INCLUDE_PROVIDED:-}"; then _sf_provided=1; fi
+    node "$_sflt" "$OUT" "$_sf_purl_prefix" "$_sf_guard" "$_sf_provided" || log "$_sf_label: filter skipped (non-fatal)"
     rm -f "$_sflt"
 }
 if [ -n "${MAVEN_SCOPE_FILTER:-}" ]; then
@@ -5879,6 +6019,8 @@ const before = bom.components.length;
 bom.components = bom.components.filter(c => !dropRefs.has(refOf(c)));
 const keptRefs = new Set(bom.components.map(refOf));
 if (mcRef) keptRefs.add(mcRef);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).filter(c => !dropRefs.has(c['bom-ref'] || c.purl)).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -6180,6 +6322,8 @@ if (droppedPurls.length === 0) process.exit(0);
 const mc = bom.metadata && bom.metadata.component;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -6444,6 +6588,8 @@ if (droppedPurls.length === 0) process.exit(0);
 const mc = bom.metadata && bom.metadata.component;
 const keptRefs = new Set(bom.components.map(refOf));
 if (mc) keptRefs.add(mc['bom-ref'] || mc.purl);
+// The sub-projects of a mixed or multi-module tree are not in components.
+(((bom.metadata && bom.metadata.component) || {}).components || []).forEach(c => keptRefs.add(c['bom-ref'] || c.purl));
 bom.dependencies = bom.dependencies
   .filter(d => keptRefs.has(d.ref))
   .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) }) : d);
@@ -6483,6 +6629,127 @@ PWMF_JS
         log "pnpm: could not resolve workspace tree; skipping workspace-member filter"
     fi
 fi
+
+# --- yarn direct dependencies ---
+# For a yarn.lock project cdxgen puts every locked package on the project's own
+# dependsOn, next to the parent to child links. Keep there only what its
+# package.json declares. A package that no other link reaches stays.
+if [ "$rc" -eq 0 ] && [ -s "$OUT" ] && command -v node >/dev/null 2>&1 \
+   && [ -n "$(find . -name yarn.lock -not -path '*/node_modules/*' -print 2>/dev/null | head -n 1)" ]; then
+    _yd=$(mktemp).js
+    cat > "$_yd" <<'YARN_DIRECT_JS'
+const fs = require('fs');
+const path = require('path');
+const bomPath = process.argv[2];
+let bom;
+try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
+const meta = (bom.metadata && bom.metadata.component) || {};
+const nameVersion = ref => {
+  const m = /^pkg:npm\/([^?#]+)/.exec(String(ref));
+  if (!m) return null;
+  const id = decodeURIComponent(m[1]);
+  const at = id.lastIndexOf('@');
+  return at > 0 ? { name: id.slice(0, at), version: id.slice(at + 1) } : { name: id, version: '' };
+};
+// "name@range" of each lock entry to its version (yarn 1 and later).
+const lockVersions = file => {
+  const map = new Map();
+  let keys = [];
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (line && !line.startsWith(' ') && !line.startsWith('#') && line.endsWith(':')) {
+      keys = line.slice(0, -1).split(',').map(k => k.trim().replace(/^"|"$/g, '').replace(/"/g, ''));
+    } else {
+      const v = /^ {2}version:? +"?([^"\s]+)"?/.exec(line);
+      if (v) { for (const k of keys) map.set(k.replace('@npm:', '@'), v[1]); keys = []; }
+    }
+  }
+  return map;
+};
+// The package.json files a yarn.lock here or above covers.
+const projects = [];
+const walk = (dir, depth, lock) => {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+  let here = lock;
+  if (entries.some(e => e.name === 'yarn.lock')) {
+    try { here = lockVersions(path.join(dir, 'yarn.lock')); } catch (e) { here = null; }
+  }
+  if (here && entries.some(e => e.name === 'package.json')) {
+    try { projects.push({ top: depth === 0, lock: here, pkg: JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) }); } catch (e) { /* not a package */ }
+  }
+  for (const e of entries) {
+    if (e.isDirectory() && depth < 8 && e.name !== 'node_modules' && !e.name.startsWith('.')) walk(path.join(dir, e.name), depth + 1, here);
+  }
+};
+walk('.', 0, null);
+const local = new Set(projects.map(p => p.pkg.name).filter(Boolean));
+const nodes = new Map((bom.dependencies || []).map(d => [d.ref, d]));
+const parents = [meta['bom-ref'], ...(meta.components || []).map(c => c && c['bom-ref'])].filter(r => r && nodes.has(r));
+const removed = [];
+for (const ref of parents) {
+  const own = nameVersion(ref);
+  if (!own) continue;
+  let found = projects.filter(p => p.pkg.name === own.name);
+  if (!found.length && ref === meta['bom-ref']) found = projects.filter(p => p.top);
+  if (found.length !== 1) continue;
+  const { pkg, lock } = found[0];
+  const declared = new Map(); // name -> locked versions, empty when unknown
+  for (const section of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const [key, value] of Object.entries(pkg[section] || {})) {
+      const alias = /^npm:((?:@[^@/]+\/)?[^@]+)(?:@(.*))?$/.exec(String(value));
+      const version = lock.get(key + '@' + String(value).replace(/^npm:(?![^@]*@)/, ''))
+        || (alias && lock.get(alias[1] + '@' + (alias[2] || '*')));
+      for (const name of [key, alias && alias[1]].filter(Boolean)) {
+        if (!declared.has(name)) declared.set(name, new Set());
+        if (version) declared.get(name).add(version);
+      }
+    }
+  }
+  const node = nodes.get(ref);
+  const kept = [];
+  for (const target of node.dependsOn || []) {
+    const t = nameVersion(target);
+    const versions = t && declared.get(t.name);
+    if (!t || local.has(t.name) || (versions && (!versions.size || versions.has(t.version)))) kept.push(target);
+    else removed.push({ node, target });
+  }
+  node.dependsOn = kept;
+}
+if (!removed.length) process.exit(0);
+// Put back a link whose target nothing else reaches, outermost first.
+const reached = () => {
+  const seen = new Set();
+  const queue = [meta['bom-ref'], ...parents].filter(Boolean);
+  while (queue.length) {
+    const ref = queue.pop();
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    for (const t of (nodes.get(ref) || {}).dependsOn || []) queue.push(t);
+  }
+  return seen;
+};
+let count = removed.length;
+for (;;) {
+  const seen = reached();
+  const lost = removed.filter(r => !seen.has(r.target));
+  if (!lost.length) break;
+  const set = new Set(lost.map(r => r.target));
+  const inner = new Set();
+  for (const r of set) for (const t of (nodes.get(r) || {}).dependsOn || []) if (t !== r) inner.add(t);
+  const back = lost.find(r => !inner.has(r.target)) || lost[0];
+  back.node.dependsOn.push(back.target);
+  count -= 1;
+}
+fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
+process.stdout.write(String(count));
+YARN_DIRECT_JS
+    _yd_n=$(node "$_yd" "$OUT" 2>/dev/null)
+    rm -f "$_yd"
+    if [ -n "$_yd_n" ]; then
+        log "yarn: kept as direct dependencies only what package.json declares ($_yd_n links removed from the project)"
+    fi
+fi
+# --- end yarn direct dependencies ---
 
 # Maven parent-POM license inheritance: a project commonly declares
 # <licenses> once, on a parent pom, and leaves the child silent about it,

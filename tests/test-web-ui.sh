@@ -2494,6 +2494,9 @@ JSON
 cat > "$OUT/sok_1.0_security.json" <<'JSON'
 {"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}]}]}
 JSON
+cat > "$OUT/sos_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[{"VulnerabilityID":"CVE-1","Severity":"LOW","PkgName":"libfoo","InstalledVersion":"1.0"}]}],"ScanError":{"Engine":"Trivy","Scope":"os-packages","NotChecked":3,"Message":"Operating-system packages (3) were not checked for vulnerabilities"}}
+JSON
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
@@ -2503,13 +2506,17 @@ assert s["TOTAL"] == 0, s
 assert "invalid specification version" in s["scanError"], s
 ok = server.security_summary("sok_1.0")
 assert "scanError" not in ok, ok
+assert "scanErrorScope" not in s and "scanErrorScope" not in ok, (s, ok)
+part = server.security_summary("sos_1.0")
+assert part["TOTAL"] == 1 and "not checked" in part["scanError"], part
+assert part["scanErrorScope"] == "os-packages", part
 PY
 then
-    pass "scanError surfaced on failure, absent on a clean report"
+    pass "scanError surfaced on failure, absent on a clean report, scoped when only OS packages went unchecked"
 else
     fail "scanError exposure is wrong"
 fi
-rm -f "$OUT"/serr_1.0_* "$OUT"/sok_1.0_*
+rm -f "$OUT"/serr_1.0_* "$OUT"/sok_1.0_* "$OUT"/sos_1.0_*
 
 echo "== uncheckedComponents exposure (security_summary) =="
 # scan-security.sh records components no vulnerability check could reach as
@@ -2622,6 +2629,39 @@ then
 else
     fail "reachability in the security summary is wrong (see assertion above)"
 fi
+echo "== version-unverified and other-language findings carry their marks =="
+# scan-security.sh keeps both kinds of finding and counts them; the summary
+# passes the two marks on to the table and changes no count.
+cat > "$OUT/cav_1.0_security.json" <<'JSON'
+{"Results":[{"Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2019-0210","Severity":"HIGH","PkgName":"org.apache.thrift:libthrift","InstalledVersion":"0.9.3",
+   "PkgIdentifier":{"PURL":"pkg:maven/org.apache.thrift/libthrift@0.9.3"},"bomlens:cpeVersionUnverified":true,
+   "bomlens:otherLanguage":{"advisory":"GHSA-jq7p-26h5-w78r","ecosystems":["Go"],"source":"GitHub Advisory Database","checked":"2026-12-08"}},
+  {"VulnerabilityID":"CVE-2020-1","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2","bomlens:cpeVersionUnverified":"yes",
+   "bomlens:otherLanguage":{"advisory":"<script>","ecosystems":["Go"]}},
+  {"VulnerabilityID":"CVE-2020-2","Severity":"LOW","PkgName":"zlib","InstalledVersion":"1.2"}
+]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+sm = server.security_summary("cav_1.0")
+assert sm["TOTAL"] == 3 and sm["HIGH"] == 1 and sm["LOW"] == 2, sm
+rows = {v["id"]: v for v in sm["vulnerabilities"]}
+marked = rows["CVE-2019-0210"]
+assert marked["cpeVersionUnverified"] is True, marked
+assert marked["otherLanguage"] == {"advisory": "GHSA-jq7p-26h5-w78r", "ecosystems": ["Go"],
+                                   "source": "GitHub Advisory Database", "checked": "2026-12-08"}, marked
+for rid in ("CVE-2020-1", "CVE-2020-2"):   # malformed or absent -> no mark
+    assert "cpeVersionUnverified" not in rows[rid] and "otherLanguage" not in rows[rid], rows[rid]
+PY
+then
+    pass "cpeVersionUnverified and otherLanguage passed to the table rows; counts unchanged; malformed marks dropped"
+else
+    fail "version-unverified / other-language marks in the security summary are wrong"
+fi
+rm -f "$OUT"/cav_1.0_*
 rm -f "$OUT"/rch_1.0_* "$OUT"/rch0_1.0_*
 echo "== advisories with no CVE and CVE aliases (security_summary) =="
 # scan-security.sh moves a finding filed under a distribution advisory number with no CVE
@@ -8826,6 +8866,50 @@ then
 else
     fail "display_path_of separators"
 fi
+
+# -- source match review: decisions upload and the review page (POST /match-decisions) --
+MD="$OUT/md_1.0"; mkdir -p "$MD"
+cat > "$MD/md_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+ {"type":"library","name":"openssl","version":"3.0.0","bom-ref":"v1","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},
+ {"type":"library","name":"lodash","version":"4.17.21","bom-ref":"n1"}],
+ "dependencies":[{"ref":"n1","dependsOn":["v1"]},{"ref":"v1"}]}
+JSON
+echo '{"components":[]}' > "$MD/md_1.0_vendored.cdx.json"
+echo '{"a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"openssl","version":"3.0.0","purl":["pkg:github/openssl/openssl"],"source_hash":"abc","licenses":[{"name":"Apache-2.0"}]}]}' > "$MD/md_1.0_vendored_raw.json"
+echo '<!DOCTYPE html><p>review</p>' > "$MD/md_1.0_vendored_review.html"
+post_md() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "$1" "$BASE/match-decisions?id=${3:-md_1.0}"; }
+[ "$(post_md '[]' /dev/null '../../etc')" = "400" ] && pass "/match-decisions blocks a traversal scan id (400)" || fail "traversal id on /match-decisions"
+[ "$(post_md '{"a":1}')" = "400" ] && pass "/match-decisions refuses a document that is not a list (400)" || fail "non-list decisions"
+[ "$(post_md '[{"component":"pkg:github/openssl/openssl","decision":"coincidence","files":5}]')" = "400" ] && pass "/match-decisions answers 400 for fields of the wrong type" || fail "malformed fields"
+[ "$(post_md '[]' /dev/null nothing_1.0)" = "404" ] && pass "/match-decisions answers 404 for a scan with no match result" || fail "missing scan"
+[ "$(post_md '[{"component":"pkg:github/other/x","decision":"coincidence"}]')" = "422" ] && [ ! -e "$MD/md_1.0_bom.reviewed.json" ] \
+    && pass "decisions that apply to nothing write no file (422)" || fail "unrelated decisions"
+code=$(post_md '[{"component":"pkg:github/openssl/openssl","decision":"coincidence"}]' "$WORK/md.json")
+if [ "$code" = "200" ] && python3 - "$MD" "$WORK/md.json" <<'PY'
+import json, os, sys
+d, r = sys.argv[1], json.load(open(sys.argv[2]))
+new = json.load(open(os.path.join(d, "md_1.0_bom.reviewed.json")))
+assert r["file"] == "md_1.0_bom.reviewed.json" and r["leftOut"] == 1, r
+assert [c["name"] for c in new["components"]] == ["lodash"], new
+assert new["dependencies"] == [{"ref": "n1", "dependsOn": []}] and new["version"] == 2, new
+assert len(json.load(open(os.path.join(d, "md_1.0_bom.json")))["components"]) == 2
+assert any(f["name"] == r["file"] for f in r["results"]), r["results"]
+assert not [n for n in os.listdir(d) if n.endswith((".in", ".tmp"))]
+PY
+then pass "decisions write a reviewed SBOM copy and leave the scan's SBOM as it was"
+else fail "apply decisions" "$code $(cat "$WORK/md.json" 2>/dev/null)"; fi
+hdr=$(curl -s -D - -o /dev/null "$BASE/file?id=md_1.0&name=md_1.0_vendored_review.html")
+echo "$hdr" | grep -qi '^content-security-policy: sandbox allow-scripts' && ! echo "$hdr" | grep -qi 'allow-same-origin' \
+    && pass "the review page is served sandboxed, outside the app's origin" || fail "review page headers" "$hdr"
+curl -fsS "$BASE/scan?id=md_1.0" | grep -q '"review": {"en": "md_1.0_vendored_review.html"}' \
+    && pass "the scan detail names the review page" || fail "scan detail has no review page"
+cp "$MD/md_1.0_vendored_raw.json" "$WORK/raw.keep"; echo '{"a.c":[{"id":"none"}]}' > "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | grep -q 'md_1.0_vendored_review' \
+    && fail "a result with no match offers a review" || pass "a result with no match offers no review"
+cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/results?id=md_1.0" | grep -q '_vendored_review\|_vendored_raw' \
+    && fail "files that quote the sources are listed for download" || pass "the match result and pages are not listed for download"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
