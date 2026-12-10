@@ -31,11 +31,12 @@ Each group lands in one of three tiers:
   reference  small partial matches (10 lines or fewer, or under 40%); shown, never asked for
 
 Decisions (a JSON list): {"component": <purl or name>, "decision": "add" | "ours" | "coincidence" |
-"declared" | "version", "reason": "...", "reviewer": "...", "version": "...", "declared_as": "...",
+"declared" | "version" | "later", "reason": "...", "reviewer": "...", "version": "...", "declared_as": "...",
 "files": [{"hash": "...", "lines": "..."}]}. `ours` needs a reason (where the code comes from), `version`
 needs a version and `declared` the name it is declared under. When `files` is given, the decision holds only
 while the group still matches exactly those file contents and regions; anything else goes back to the
-queue. `apply` drops what was decided to be ours, a coincidence or already declared, corrects versions, and
+queue. `later` only marks an item to come back to: `queue`, `apply` and `apply-bom` treat it as still
+waiting for a decision. `apply` drops what was decided to be ours, a coincidence or already declared, corrects versions, and
 marks every component still waiting for a decision with bomlens:review=pending, so an unreviewed match is
 never silently left out of the SBOM.
 """
@@ -55,45 +56,65 @@ BIG_LINES = 50       # ... or is this long, however large the file: a long copy 
 MAX_TEXT_CHARS = 400_000   # one file's text in the page
 MAX_PAGE_TEXT = 8_000_000  # all file text in the page
 MAX_TREE = 5000            # paths in one tree
-DECISIONS = ("add", "ours", "coincidence", "declared", "version", "origin")
+DECISIONS = ("add", "ours", "coincidence", "declared", "version", "origin", "later")
 CLASS_RANK = {"unknown": 0, "permissive": 1, "weak": 2, "strong": 3}
 
 STRINGS = {
     "en": {
-        "title": "Source match review", "progress": "To decide: {todo} of {need} left", "auto": "Confirmed by evidence ({n})",
-        "ref": "For information ({n})", "need": "Needs a decision", "decided": "Decided", "empty": "The scan found no matches.",
+        "title": "Source match review", "progress": "To decide: {todo} of {need} left", "empty": "The scan found no matches.",
+        "tab_todo": "To decide", "tab_done": "Decided", "tab_auto": "Auto-confirmed", "tab_ref": "Reference", "tabs": "Item lists",
+        "need": "Needs a decision", "search": "Search by name or file", "no_hit": "No item matches the search.", "tab_empty": "Nothing in this list.",
+        "all_done": "Nothing left to decide.", "back": "Back to BomLens", "help": "Keyboard shortcuts", "close": "Close",
         "add": "Third-party code, add to the SBOM", "ours": "Our own code", "coincidence": "Coincidence", "later": "Later",
         "declared": "Already declared under another name", "version": "Correct the version", "undo": "Undo", "export": "Download decisions",
         "reason": "Reason", "reviewer": "Reviewer", "source_ref": "Where the original code is (repository address or commit)",
         "declared_as": "Name it is declared under", "newver": "Version in use", "save": "Save", "cancel": "Cancel",
-        "why_partial": "Part of a file was copied from this source.", "why_split": "Several sources claim the same file.",
+        "why_partial": "Part of a file was copied from this source.",
         "why_license": "No license was found for this source.", "why_versions": "The files match different versions: {v}",
         "why_copyleft": "The license of this source carries a copyleft obligation. The scan names one best match per file and may point to a copy of the code in another project: confirm the source is the one the code was taken from.", "why_ok": "Whole files match one source with a known license.", "why_ref": "Small matches, listed for information only.",
         "source": "Source", "versions": "Versions", "licenses": "Licenses", "files": "Files", "best": "Best match", "unknown": "unknown",
-        "excerpt": "Your file", "original": "Original file", "tree_ours": "Your source tree (matched files in bold)", "tree_origin": "Source tree of the original", "region": "Matched region", "prev_region": "Previous region", "next_region": "Next region", "prev_file": "Previous file", "next_file": "Next file", "no_ours": "Give --root to show your own file.", "no_original": "The original is not available offline; use the source address.", "original_lines": "Original lines:", "lines": "lines", "keys": "Keys: 1 add, 2 our own code, 3 coincidence, 4 later, 5 declared elsewhere, 6 correct version, j/k move group, n/p region, [/] file, u undo",
-        "left": "{n} still undecided: the download lists only what you decided.",
+        "excerpt": "Your file", "original": "Original file", "tree_ours": "Your source tree (matched files in bold)", "tree_origin": "Source tree of the original", "region": "Matched region", "prev_region": "Previous region", "next_region": "Next region", "prev_file": "Previous file", "next_file": "Next file", "no_ours": "Give --root to show your own file.", "no_original": "The original is not available offline; use the source address.", "original_lines": "Original lines:", "lines": "lines",
+        "unread_ours": "This file could not be read from the source folder.",
+        "omitted_ours": "The content of this file was left out to keep the page within its size limit.",
+        "omitted_original": "The original file was left out to keep the page within its size limit.",
+        "cut": "only the first part is shown, because of the page size limit",
+        "left": "{n} still to decide. The download holds your decisions and the items marked later.",
         "need_reason": "A reason is required.", "need_name": "A name is required.", "need_version": "A version is required.",
-        "decision_add": "Added", "decision_ours": "Our own code", "decision_coincidence": "Coincidence", "decision_declared": "Declared elsewhere", "decision_version": "Version corrected",
+        "need_reviewer": "Enter your name. It is saved with the decision.",
+        "decision_add": "Added", "decision_ours": "Our own code", "decision_coincidence": "Coincidence", "decision_declared": "Declared elsewhere", "decision_version": "Version corrected", "decision_later": "Later",
         "add_reason": "Checked in the review page: the code is third-party",
-        "why_contest": "Several sources match the same lines of this file. Pick the one the code was taken from.", "why_differs": "The candidates carry different license obligations: the choice changes what you must do, so give the reason.", "contest_tag": "[same code]", "keys_contest": "Keys: 1-9 pick the source the code was taken from, o our own code, x coincidence, l later, n/p region, [/] candidate, j/k move, u undo", "candidates": "Candidates", "origin_is": "Taken from", "origin_reason": "Why this source (for example the header, the version, or where the supplier says it came from)", "decision_origin": "Origin chosen",
+        "why_contest": "Several sources match the same lines of this file. Pick the one the code was taken from.", "why_differs": "The candidates carry different license obligations: the choice changes what you must do, so give the reason.", "contest_tag": "same code", "candidates": "Candidates", "origin_is": "Taken from", "origin_reason": "Why this source (for example the header, the version, or where the supplier says it came from)", "decision_origin": "Origin chosen",
+        "key_move": "Next or previous item", "key_region": "Next or previous matched region", "key_file": "Previous or next file or candidate",
+        "key_pick": "Choose the source the code was taken from", "key_undo": "Undo", "key_save": "Save the open form", "key_cancel": "Close the open form",
+        "key_help": "Show this list", "keys_group": "One source", "keys_contest": "Several sources for one file", "keys_all": "Everywhere",
     },
     "ko": {
-        "title": "소스 일치 검토", "progress": "판정 필요 {need}건 중 {todo}건 남음", "auto": "근거로 확정됨 ({n}건)",
-        "ref": "참고 표시 ({n}건)", "need": "판정 필요", "decided": "판정함", "empty": "스캔에서 일치한 항목이 없습니다.",
+        "title": "소스 일치 검토", "progress": "판정 필요 {need}건 중 {todo}건 남음", "empty": "스캔에서 일치한 항목이 없습니다.",
+        "tab_todo": "판정 필요", "tab_done": "판정함", "tab_auto": "자동 확정", "tab_ref": "참고", "tabs": "항목 목록",
+        "need": "판정 필요", "search": "이름이나 파일로 찾기", "no_hit": "찾는 항목이 없습니다.", "tab_empty": "이 목록에는 항목이 없습니다.",
+        "all_done": "남은 판정이 없습니다.", "back": "BomLens로 돌아가기", "help": "단축키", "close": "닫기",
         "add": "외부 코드를 가져옴, SBOM에 추가", "ours": "원본은 우리 쪽", "coincidence": "우연한 일치", "later": "나중에",
         "declared": "이미 선언됨(이름이 다름)", "version": "버전 정정", "undo": "되돌리기", "export": "판정 파일 내려받기",
         "reason": "사유", "reviewer": "검토자", "source_ref": "원본이 있는 곳(저장소 주소나 커밋)",
         "declared_as": "선언된 이름", "newver": "사용 중인 버전", "save": "저장", "cancel": "취소",
-        "why_partial": "이 출처의 파일 일부를 가져온 것으로 보입니다.", "why_split": "같은 파일을 여러 출처가 가리킵니다.",
+        "why_partial": "이 출처의 파일 일부를 가져온 것으로 보입니다.",
         "why_license": "이 출처의 라이선스를 찾지 못했습니다.", "why_versions": "파일마다 맞는 버전이 다릅니다: {v}",
         "why_copyleft": "이 출처의 라이선스는 복제 의무(copyleft)를 담고 있습니다. 스캔은 파일마다 가장 가까운 일치 하나만 알려 주므로 같은 코드를 담은 다른 프로젝트를 가리킬 수 있습니다. 코드를 가져온 출처가 맞는지 확인하세요.", "why_ok": "파일 전체가 라이선스가 확인된 한 출처와 일치합니다.", "why_ref": "작은 일치이며 참고로만 보여 줍니다.",
         "source": "출처", "versions": "버전", "licenses": "라이선스", "files": "파일", "best": "가장 높은 일치", "unknown": "알 수 없음",
-        "excerpt": "우리 파일", "original": "원본 파일", "tree_ours": "우리 소스 트리(일치한 파일은 굵게)", "tree_origin": "원본의 소스 트리", "region": "일치 구간", "prev_region": "이전 구간", "next_region": "다음 구간", "prev_file": "이전 파일", "next_file": "다음 파일", "no_ours": "우리 파일을 보려면 --root를 지정하세요.", "no_original": "원본은 오프라인으로 볼 수 없습니다. 출처 주소를 확인하세요.", "original_lines": "원본 줄:", "lines": "줄", "keys": "단축키: 1 추가, 2 원본은 우리 쪽, 3 우연한 일치, 4 나중에, 5 다른 이름으로 선언됨, 6 버전 정정, j/k 묶음 이동, n/p 구간, [/] 파일, u 되돌리기",
-        "left": "아직 {n}건을 판정하지 않았습니다. 내려받는 파일에는 판정한 것만 들어갑니다.",
+        "excerpt": "우리 파일", "original": "원본 파일", "tree_ours": "우리 소스 트리(일치한 파일은 굵게)", "tree_origin": "원본의 소스 트리", "region": "일치 구간", "prev_region": "이전 구간", "next_region": "다음 구간", "prev_file": "이전 파일", "next_file": "다음 파일", "no_ours": "우리 파일을 보려면 --root를 지정하세요.", "no_original": "원본은 오프라인으로 볼 수 없습니다. 출처 주소를 확인하세요.", "original_lines": "원본 줄:", "lines": "줄",
+        "unread_ours": "소스 폴더에서 이 파일을 읽지 못했습니다.",
+        "omitted_ours": "페이지 크기 한도 때문에 이 파일의 내용은 싣지 않았습니다.",
+        "omitted_original": "페이지 크기 한도 때문에 원본 파일의 내용은 싣지 않았습니다.",
+        "cut": "페이지 크기 한도 때문에 앞부분만 보여 줍니다",
+        "left": "아직 {n}건을 판정하지 않았습니다. 내려받는 파일에는 판정한 것과 나중에로 표시한 것이 들어갑니다.",
         "need_reason": "사유가 필요합니다.", "need_name": "이름이 필요합니다.", "need_version": "버전이 필요합니다.",
-        "decision_add": "추가", "decision_ours": "원본은 우리 쪽", "decision_coincidence": "우연한 일치", "decision_declared": "다른 이름으로 선언됨", "decision_version": "버전 정정",
+        "need_reviewer": "검토자 이름을 입력하세요. 판정과 함께 저장합니다.",
+        "decision_add": "추가", "decision_ours": "원본은 우리 쪽", "decision_coincidence": "우연한 일치", "decision_declared": "다른 이름으로 선언됨", "decision_version": "버전 정정", "decision_later": "나중에",
         "add_reason": "검토 화면에서 외부 코드임을 확인함",
-        "why_contest": "같은 줄을 여러 출처가 가리킵니다. 이 코드를 가져온 출처를 고르세요.", "why_differs": "후보의 라이선스 의무가 서로 다릅니다. 무엇을 골랐는지에 따라 지켜야 할 의무가 달라지므로 사유를 적어야 합니다.", "contest_tag": "[같은 코드]", "keys_contest": "단축키: 1~9 코드를 가져온 출처 선택, o 원본은 우리 쪽, x 우연한 일치, l 나중에, n/p 구간, [/] 후보, j/k 이동, u 되돌리기", "candidates": "후보", "origin_is": "가져온 곳:", "origin_reason": "이 출처로 본 이유(예: 파일 머리말, 버전, 공급사가 밝힌 출처)", "decision_origin": "원본 출처 선택",
+        "why_contest": "같은 줄을 여러 출처가 가리킵니다. 이 코드를 가져온 출처를 고르세요.", "why_differs": "후보의 라이선스 의무가 서로 다릅니다. 무엇을 골랐는지에 따라 지켜야 할 의무가 달라지므로 사유를 적어야 합니다.", "contest_tag": "같은 코드", "candidates": "후보", "origin_is": "가져온 곳:", "origin_reason": "이 출처로 본 이유(예: 파일 머리말, 버전, 공급사가 밝힌 출처)", "decision_origin": "원본 출처 선택",
+        "key_move": "다음 항목, 이전 항목", "key_region": "다음 일치 구간, 이전 일치 구간", "key_file": "이전, 다음 파일 또는 후보",
+        "key_pick": "코드를 가져온 출처 선택", "key_undo": "되돌리기", "key_save": "열린 입력 칸 저장", "key_cancel": "열린 입력 칸 닫기",
+        "key_help": "이 목록 보기", "keys_group": "출처가 하나인 항목", "keys_contest": "한 파일에 출처가 여럿인 항목", "keys_all": "공통",
     },
 }
 
@@ -327,6 +348,16 @@ class Budget:
         self.left -= len(text)
         return text
 
+    def put(self, texts, omitted, cut, key, text):
+        """Carry one file in the page, and record when the size limit left it out or cut it short."""
+        kept = self.take(text)
+        if kept is None:
+            omitted.append(key)
+            return
+        texts[key] = kept
+        if len(kept) < len(text):
+            cut.append(key)
+
 
 def ours_view(root, files, budget):
     """The scanned source tree (paths) and the full text of each matched file, for the page's left side."""
@@ -341,19 +372,17 @@ def ours_view(root, files, budget):
                 tree.append(rel); seen.add(rel)
         if len(tree) >= MAX_TREE:
             break
-    texts = {}
+    texts, omitted, cut = {}, [], []
     for f in files:
         p = os.path.realpath(os.path.join(base, f["path"]))
         if not p.startswith(base + os.sep) or not os.path.isfile(p):   # a path outside the tree is never read
             continue
         try:
             with open(p, "r", encoding="utf-8", errors="replace") as fh:
-                t = budget.take(fh.read())
+                budget.put(texts, omitted, cut, f["path"], fh.read())
         except OSError:
             continue
-        if t is not None:
-            texts[f["path"]] = t
-    return {"tree": sorted(tree), "texts": texts}
+    return {"tree": sorted(tree), "texts": texts, "omitted": omitted, "cut": cut}
 
 
 def origin_view(folder, files, budget):
@@ -362,8 +391,8 @@ def origin_view(folder, files, budget):
     try:
         names = sorted(os.listdir(base))
     except OSError:
-        return {"trees": {}, "texts": {}}
-    trees, texts = {}, {}
+        return {"trees": {}, "texts": {}, "omitted": [], "cut": []}
+    trees, texts, omitted, cut = {}, {}, [], []
     wanted = collections.defaultdict(dict)       # tarball name -> {origin path: our path}
     for f in files:
         if not (f["origin_file"] and f["component"] and f["version"]):
@@ -384,14 +413,16 @@ def origin_view(folder, files, budget):
                     if not m.isfile() or len(parts) < 2:
                         continue
                     paths.append(parts[1])
-                    if parts[1] in need and m.size <= MAX_ORIGIN_FILE:
-                        t = budget.take(tf.extractfile(m).read().decode("utf8", "replace"))
-                        if t is not None:
-                            texts[f"{key}:{parts[1]}"] = t
+                    if parts[1] not in need:
+                        continue
+                    if m.size > MAX_ORIGIN_FILE:
+                        omitted.append(f"{key}:{parts[1]}")
+                    else:
+                        budget.put(texts, omitted, cut, f"{key}:{parts[1]}", tf.extractfile(m).read().decode("utf8", "replace"))
                 trees[key] = sorted(paths)[:MAX_TREE]
         except (tarfile.TarError, OSError):
             pass
-    return {"trees": trees, "texts": texts}
+    return {"trees": trees, "texts": texts, "omitted": omitted, "cut": cut}
 
 
 def covers(d, item):
@@ -437,6 +468,8 @@ def malformed(d):
 def valid(d):
     if malformed(d) or d.get("decision") not in DECISIONS:
         return False
+    if d["decision"] == "later":
+        return bool(d.get("contest") or d.get("component"))
     if d["decision"] == "origin":
         return bool(d.get("contest")) and bool(str(d.get("choice", "")).strip()) and bool(str(d.get("reason", "")).strip())
     if d.get("decision") in ("ours", "coincidence") and d.get("contest"):
@@ -464,11 +497,59 @@ def load_decisions(path):
     return good
 
 
-def verdict_of(item, decisions):
+def last_entry(item, decisions):
+    """The entry that holds for the item, including a `later` mark."""
     hits = [d for d in decisions if covers(d, item)]
-    if len({(d["decision"], d.get("choice", ""), d.get("version", "")) for d in hits}) > 1:
+    if len({(d["decision"], d.get("choice", ""), d.get("version", "")) for d in hits if d["decision"] != "later"}) > 1:
         print(f"[snippet-review] WARN: {item['key']} has conflicting decisions; the last one is used", file=sys.stderr)
     return hits[-1] if hits else None
+
+
+def verdict_of(item, decisions):
+    """The decision that holds for the item; None while it is still waiting, which includes `later`."""
+    d = last_entry(item, decisions)
+    return None if d and d["decision"] == "later" else d
+
+
+# Used only when the shared tokens file is not found: the values this page reads, as in that file.
+FALLBACK_TOKENS = """:root {
+  --background: 0 0% 100%; --foreground: 240 6% 10%; --muted: 210 29% 97%; --muted-foreground: 240 4% 44%;
+  --border: 240 5% 91%; --brand: 224.3 76.3% 48%; --brand-foreground: 0 0% 100%; --brand-strong: 224.3 76.3% 48%;
+  --brand-hover: 225.9 70.7% 40.2%; --ring: 224.3 76.3% 48%;
+  --role-danger-fg: 185 28 28; --role-attention-fg: 133 77 14; --role-attention-muted: 247 240 225; --role-attention-border: 231 202 142;
+  --role-success-fg: 6 95 70; --role-success-border: 147 224 198; --role-neutral-muted: 238 238 239; --role-neutral-border: 191 191 195;
+}
+.dark {
+  --background: 216 28% 7%; --foreground: 0 0% 98%; --muted: 214 25% 11%; --muted-foreground: 240 5% 65%;
+  --border: 240 4% 24%; --brand: 224.3 76.3% 48%; --brand-foreground: 0 0% 100%; --brand-strong: 213.1 93.9% 67.8%;
+  --brand-hover: 225.9 70.7% 40.2%; --ring: 213.1 93.9% 67.8%;
+  --role-danger-fg: 252 165 165; --role-attention-fg: 232 200 110; --role-attention-muted: 53 47 34; --role-attention-border: 105 90 46;
+  --role-success-fg: 110 231 183; --role-success-border: 37 108 84; --role-neutral-muted: 46 46 50; --role-neutral-border: 86 86 91;
+}
+"""
+
+
+def tokens_css():
+    """The app's design tokens, inlined so the page stays one offline file. The `.dark` block of the
+    shared file follows the reader's system setting here."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    css = ""
+    for path in (os.environ.get("BOMLENS_TOKENS_CSS"), os.path.join(here, "bomlens-tokens.css"),
+                 os.path.join(here, "..", "shared", "bomlens-tokens.css")):
+        if path and os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            # The text goes into a style element as it is, so a file with '<' could end it early.
+            if "<" not in text and "--brand:" in text and ".dark {" in text:
+                css = text
+                break
+    if not css:
+        print("[snippet-review] WARN: bomlens-tokens.css not found; the page uses its built-in colours.", file=sys.stderr)
+        css = FALLBACK_TOKENS
+    before, _, rest = re.sub(r"/\*.*?\*/", "", css, flags=re.S).partition(".dark {")
+    dark, _, after = rest.partition("}")      # the block holds only variables, so its first '}' ends it
+    light = f"{before.strip()}\n{after.strip()}".strip()
+    return f'{light}\n@media (prefers-color-scheme: dark) {{ :root:not([data-theme="light"]) {{ {dark.strip()} }} }}'
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -478,60 +559,83 @@ PAGE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>__TITLE__</title>
 <style>
-:root { --bg:#fff; --panel:#f6f7f9; --line:#d9dce1; --text:#1d2127; --muted:#5a6270; --accent:#1d4ed8; --ok:#0b6b3a; --warn:#8a5300; --focus:#1a5fd0; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#14171c; --panel:#1c2027; --line:#2e343d; --text:#e8eaee; --muted:#9aa3b0; --accent:#3b6fe0; --ok:#5fd394; --warn:#f0b35a; --focus:#7aa7ff; } }
-* { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,"Segoe UI","Noto Sans KR",sans-serif; }
-header { padding:20px 24px 12px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
-h1 { font-size:20px; margin:0; font-weight:650; } #progress { margin-left:auto; font-weight:600; }
-main { display:grid; grid-template-columns:minmax(220px,300px) minmax(0,1fr); min-height:calc(100vh - 140px); }
-nav { border-right:1px solid var(--line); padding:12px 8px; overflow:auto; }
-nav h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:14px 10px 6px; font-weight:600; }
-nav button { all:unset; display:block; width:calc(100% - 8px); margin:2px 4px; padding:8px 10px; border-radius:8px; cursor:pointer; box-sizing:border-box; }
-nav button:hover { background:var(--panel); } nav button[aria-current="true"] { background:var(--panel); outline:2px solid var(--line); }
-nav button:focus-visible, .actions button:focus-visible, #export:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline:3px solid var(--focus); outline-offset:1px; }
-nav .n { font-weight:600; } nav .s { display:block; font-size:13px; color:var(--muted); }
-.tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-left:6px; color:var(--muted); }
-.tag.done { color:var(--ok); border-color:var(--ok); } .tag.pending { color:var(--warn); border-color:var(--warn); }
-section#detail { padding:20px 24px 60px; min-width:0; } section#detail h2 { margin:0 0 4px; font-size:22px; }
-.why { max-width:100%; margin:6px 0 18px; padding:10px 14px; background:var(--panel); border-radius:10px; }
-dl { display:grid; grid-template-columns:max-content 1fr; gap:6px 18px; margin:0 0 16px; } dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
-code, .mono, pre { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; }
-table { border-collapse:collapse; width:100%; margin:6px 0 16px; } th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:600; font-size:13px; }
-div.pair { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; } .pane { min-width:0; } .cap { color:var(--muted); font-size:13px; margin:4px 0; } .pad { padding:10px; }
-.cmp { margin:8px 0 14px; } .trees { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; margin-bottom:10px; } .trees > div { min-width:0; }
-ul.tree, ul.tree ul { list-style:none; margin:0; padding-left:16px; } ul.tree { padding-left:0; max-height:200px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
-ul.tree summary { cursor:pointer; color:var(--muted); } ul.tree button.leaf { all:unset; cursor:pointer; padding:1px 6px; border-radius:6px; font:13px ui-monospace,Menlo,monospace; color:var(--muted); } ul.tree button.leaf.hit { color:var(--text); font-weight:600; }
-ul.tree button.leaf.sel { background:var(--panel); outline:2px solid var(--accent); } ul.tree button.leaf:disabled { cursor:default; } ul.tree button.leaf:focus-visible { outline:3px solid var(--focus); }
-.cands tr.sel td { background:var(--panel); font-weight:600; } .cands tr { cursor:pointer; } .cands td { overflow-wrap:anywhere; }
-.bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin:6px 0; } .navs button { font:inherit; padding:4px 10px; margin-left:6px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); cursor:pointer; }
-.navs kbd { font:12px ui-monospace,Menlo,monospace; border:1px solid var(--line); border-radius:4px; padding:0 5px; margin-right:5px; background:var(--panel); }
-.code { height:420px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:var(--panel); font:13px/19px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; } .code:focus-visible { outline:3px solid var(--focus); }
-.ln { display:flex; min-height:19px; white-space:pre; } .ln .no { flex:0 0 52px; text-align:right; padding-right:10px; color:var(--muted); user-select:none; } .ln.hit { background:rgba(234,0,44,.13); } .ln.hit .no { color:var(--accent); font-weight:700; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .ln.hit { background:rgba(255,90,114,.18); } }
-pre { background:var(--panel); border-radius:8px; padding:10px 12px; overflow:auto; max-height:320px; white-space:pre; margin:6px 0; }
-.actions { display:flex; flex-wrap:wrap; gap:10px; margin:20px 0 8px; }
-.actions button, #export, .form button { font:inherit; padding:9px 16px; border-radius:10px; border:1px solid var(--line); background:var(--bg); color:var(--text); cursor:pointer; }
-.actions button.primary, #export { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
-.actions kbd { font:12px ui-monospace,Menlo,monospace; border:1px solid var(--line); border-radius:4px; padding:0 5px; margin-right:6px; background:var(--panel); color:var(--text); }
-.actions button.primary kbd { background:transparent; color:#fff; border-color:#ffffff88; }
-.form { margin:12px 0; padding:14px; border:1px solid var(--line); border-radius:12px; } .form label { display:block; margin:8px 0 3px; color:var(--muted); font-size:13px; }
-.form input, .form textarea { width:100%; font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
-.form .err { color:#c62828; min-height:1.3em; font-size:13px; } .keys { color:var(--muted); font-size:13px; margin-top:24px; }
-footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); border-top:1px solid var(--line); display:flex; gap:16px; align-items:center; }
-#left { color:var(--muted); font-size:13px; } details.fold summary { cursor:pointer; padding:6px 10px; color:var(--muted); }
-@media (max-width:760px) { main { grid-template-columns:1fr; } nav { border-right:0; border-bottom:1px solid var(--line); max-height:40vh; } }
+__TOKENS__
+:root { color-scheme: light dark; --bg:hsl(var(--background)); --panel:hsl(var(--muted)); --line:hsl(var(--border)); --text:hsl(var(--foreground)); --dim:hsl(var(--muted-foreground));
+  --navy:hsl(var(--brand)); --navy-text:hsl(var(--brand-strong)); --navy-muted:hsl(var(--brand-strong) / .10); --navy-line:hsl(var(--brand-strong) / .45); --focus:hsl(var(--ring));
+  --sans:"Inter","Pretendard Variable",-apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif; --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); font:14px/1.5 var(--sans); }
+button, input, textarea { font:inherit; color:inherit; }
+:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
+header { flex:none; display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; padding:12px 24px; border-bottom:1px solid var(--line); }
+h1 { font-size:20px; line-height:1.3; margin:0; font-weight:600; }
+#scan { color:var(--dim); overflow-wrap:anywhere; }
+#back { color:var(--navy-text); text-decoration:none; font-size:12px; } #back:hover { text-decoration:underline; }
+.grow { margin-left:auto; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+#progress { font-size:12px; color:var(--dim); }
+.meter { width:160px; height:8px; border-radius:999px; background:rgb(var(--role-neutral-muted)); overflow:hidden; } .meter span { display:block; height:100%; background:var(--navy); }
+.btn { display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:3px 12px; border-radius:6px; border:1px solid var(--line); background:var(--panel); font-weight:500; cursor:pointer; }
+.btn:hover { border-color:rgb(var(--role-neutral-border)); }
+.btn.primary { background:var(--navy); border-color:var(--navy); color:hsl(var(--brand-foreground)); } .btn.primary:hover { background:hsl(var(--brand-hover)); }
+.btn.small { min-height:28px; padding:1px 10px; font-size:12px; }
+main { flex:1; min-height:0; display:grid; grid-template-columns:372px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.list { display:flex; flex-direction:column; min-height:0; border-right:1px solid var(--line); }
+.search { padding:10px 12px 0; } .search input { width:100%; height:32px; padding:3px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
+.tabs { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 4px; padding:4px 8px 0; border-bottom:1px solid var(--line); }
+.tabs button { all:unset; cursor:pointer; display:flex; align-items:center; gap:4px; padding:8px 0 7px; font-size:12px; border-bottom:2px solid transparent; margin-bottom:-1px; }
+.tabs button:hover { border-bottom-color:var(--line); } .tabs button[aria-selected="true"] { border-bottom-color:var(--navy-text); font-weight:600; }
+.tabs button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+.counter { min-width:18px; padding:0 5px; border-radius:999px; background:rgb(var(--role-neutral-muted)); font-size:12px; line-height:18px; text-align:center; font-weight:500; }
+#queue { flex:1; min-height:0; overflow:auto; }
+#queue button { all:unset; display:block; width:100%; box-sizing:border-box; padding:9px 12px; border-bottom:1px solid var(--line); cursor:pointer; overflow-wrap:anywhere; }
+#queue button:hover { background:var(--panel); } #queue button[aria-current="true"] { background:var(--navy-muted); box-shadow:inset 0 0 0 1px var(--navy-line); }
+#queue button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+#queue .n { font-weight:600; } #queue .s { display:block; font-size:12px; color:var(--dim); margin-top:2px; } #queue p { padding:12px; margin:0; color:var(--dim); }
+#left { flex:none; padding:8px 12px; border-top:1px solid var(--line); color:var(--dim); font-size:12px; }
+.tag { display:inline-block; font-size:12px; font-weight:500; line-height:18px; padding:0 7px; border-radius:999px; border:1px solid var(--line); margin-left:6px; color:var(--dim); white-space:nowrap; }
+.tag.done { color:rgb(var(--role-success-fg)); border-color:rgb(var(--role-success-border)); }
+.tag.pending, .tag.later { color:rgb(var(--role-attention-fg)); border-color:rgb(var(--role-attention-border)); } .tag.later { background:rgb(var(--role-attention-muted)); }
+section#detail { min-width:0; min-height:0; overflow:auto; padding:0 24px 40px; } section#detail h2 { margin:16px 0 4px; font-size:20px; font-weight:600; overflow-wrap:anywhere; }
+.meta { display:flex; flex-wrap:wrap; gap:2px 20px; margin:0 0 6px; font-size:12px; } .meta dt { display:inline; color:var(--dim); margin-right:6px; } .meta dd { display:inline; margin:0; overflow-wrap:anywhere; }
+.why { margin:6px 0 8px; padding:8px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); font-size:13px; }
+.decide { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); margin:0 -24px 12px; padding:10px 24px; max-height:70vh; overflow:auto; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.who { margin-left:auto; font-size:12px; color:var(--dim); }
+.status { margin:8px 0 0; font-size:12px; overflow-wrap:anywhere; } .status .tag { margin:0 8px 0 0; }
+code, .mono { font-family:var(--mono); font-size:12px; overflow-wrap:anywhere; }
+table { border-collapse:collapse; width:100%; } th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); font-size:13px; } th { color:var(--dim); font-weight:600; font-size:12px; }
+.scroll { max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:6px; margin:0 0 14px; } .scroll th { position:sticky; top:0; background:var(--panel); }
+div.pair { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; } .pane { min-width:0; } .cap { color:var(--dim); font-size:12px; margin:4px 0; overflow-wrap:anywhere; } .pad { padding:10px; }
+.cmp { margin:0 0 14px; } .trees { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; margin-top:12px; } .trees > div { min-width:0; }
+ul.tree, ul.tree ul { list-style:none; margin:0; padding-left:16px; } ul.tree { padding-left:0; max-height:200px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+ul.tree summary { cursor:pointer; color:var(--dim); } ul.tree button.leaf { all:unset; cursor:pointer; padding:1px 6px; border-radius:6px; font:12px var(--mono); color:var(--dim); } ul.tree button.leaf.hit { color:var(--text); font-weight:600; }
+ul.tree button.leaf.sel { background:var(--navy-muted); box-shadow:inset 0 0 0 1px var(--navy-line); } ul.tree button.leaf:disabled { cursor:default; } ul.tree button.leaf:focus-visible { outline:2px solid var(--focus); }
+.cands tr.sel td { background:var(--navy-muted); font-weight:600; } .cands tr { cursor:pointer; } .cands td { overflow-wrap:anywhere; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin:6px 0; } .navs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; }
+.code { height:max(300px, 52vh); overflow:auto; border:1px solid var(--line); border-radius:6px; font:12px/20px var(--mono); }
+.ln { display:flex; min-height:20px; white-space:pre; } .ln .no { flex:0 0 52px; text-align:right; padding-right:10px; margin-right:8px; color:var(--dim); user-select:none; }
+.ln.hit { background:var(--navy-muted); } .ln.hit .no { background:hsl(var(--brand-strong) / .18); color:var(--navy-text); font-weight:600; }
+.form { margin:10px 0 0; padding:12px 14px; border:1px solid var(--line); border-radius:6px; } .form label { display:block; margin:6px 0 3px; color:var(--dim); font-size:12px; }
+.form input, .form textarea { width:100%; padding:5px 10px; border-radius:6px; border:1px solid var(--line); background:var(--bg); }
+.form .err { color:rgb(var(--role-danger-fg)); min-height:1.3em; font-size:12px; margin:4px 0; }
+dialog { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:16px 20px; width:min(480px, 92vw); max-height:86vh; overflow:auto; }
+dialog::backdrop { background:rgba(0,0,0,.45); }
+dialog h2 { font-size:16px; margin:0 0 8px; } dialog h3 { font-size:12px; color:var(--dim); margin:12px 0 4px; }
+kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; padding:0 5px; background:var(--panel); white-space:nowrap; } dialog td:first-child { width:110px; }
+@media (max-width:760px) { body { height:auto; } main { display:block; } .list { border-right:0; border-bottom:1px solid var(--line); max-height:60vh; } div.pair, .trees { grid-template-columns:1fr; } .decide { position:static; max-height:none; } }
 </style>
 </head>
 <body>
-<header><h1>__TITLE__</h1><span id="progress" role="status" aria-live="polite"></span></header>
-<main><nav id="queue" aria-label="queue"></nav><section id="detail" tabindex="-1"></section></main>
-<footer><button id="export" type="button"></button><span id="left"></span></footer>
+<header><h1>__TITLE__</h1><span id="scan"></span><a id="back" hidden></a>
+<div class="grow"><span id="progress" role="status" aria-live="polite"></span><span class="meter" aria-hidden="true"><span id="meter"></span></span><button id="export" type="button" class="btn"></button><button id="helpbtn" type="button" class="btn" aria-keyshortcuts="?"></button></div></header>
+<main><aside class="list"><div class="search"><input id="search" type="search" autocomplete="off"></div><div class="tabs" id="tabs" role="tablist"></div><div id="queue" role="tabpanel"></div><div id="left"></div></aside><section id="detail" tabindex="-1"></section></main>
+<dialog id="help" aria-labelledby="help-title"></dialog>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 (function () {
   var D = JSON.parse(document.getElementById('data').textContent), T = D.t, items = D.items, key = 'bomlens-snippet-review:' + D.id, rkey = 'bomlens-snippet-review:reviewer';
-  var decisions = {}, history = [], cur = 0, form = null;
+  var decisions = {}, history = [], cur = 0, form = null, tab = 'todo', query = '', me = '';
   try { decisions = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { decisions = {}; }
   items.forEach(function (i, n) { if (!decisions[n] && D.preset && D.preset[n]) decisions[n] = D.preset[n]; });
   var kept = true, unsaved = false;   // a page opened without storage warns before it loses decisions
@@ -540,40 +644,68 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
   function el(tag, attrs, kids) { var n = document.createElement(tag); for (var k in (attrs || {})) { if (k === 'text') n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]); } (kids || []).forEach(function (c) { n.appendChild(c); }); return n; }
   function fmt(s, o) { return s.replace(/\{(\w+)\}/g, function (_, k) { return o[k]; }); }
   function need(i) { return i.tier === 'decide'; }
+  function decided(n) { return !!decisions[n] && decisions[n].decision !== 'later'; }
+  function waiting(n) { return need(items[n]) && !decided(n); }
+  var TABS = ['todo', 'done', 'auto', 'ref'];
+  function tabOf(n) { return decided(n) ? 'done' : (need(items[n]) ? 'todo' : (items[n].tier === 'auto' ? 'auto' : 'ref')); }
+  function matches(n) {
+    if (!query) return true;
+    var i = items[n];
+    return [i.name, i.purl].concat(i.files.map(function (f) { return f.path + ' ' + f.component; })).join('\n').toLowerCase().indexOf(query) >= 0;
+  }
+  function visible() { return items.map(function (_, n) { return n; }).filter(function (n) { return tabOf(n) === tab && matches(n); }); }
   function verText(i) { var v = Object.keys(i.versions); return v.length ? (v.length > 1 ? v[0] + ' +' + (v.length - 1) : v[0]) : ''; }
   function why(i) {
     if (i.kind === 'contest') return T.why_contest + (i.differs ? ' ' + T.why_differs : '');
     if (i.tier === 'reference') return T.why_ref;
     var out = [];
     if (i.reasons.indexOf('partial') >= 0) out.push(T.why_partial);
-    if (i.reasons.indexOf('split') >= 0) out.push(T.why_split);
     if (i.reasons.indexOf('license') >= 0) out.push(T.why_license);
     if (i.reasons.indexOf('versions') >= 0) out.push(fmt(T.why_versions, { v: Object.keys(i.versions).join(', ') }));
     if (i.reasons.indexOf('copyleft') >= 0) out.push(T.why_copyleft);
     return out.length ? out.join(' ') : T.why_ok;
   }
-  function todo() { return items.filter(function (i, n) { return need(i) && !decisions[n]; }).length; }
-  function render() {
-    var q = document.getElementById('queue'); q.textContent = '';
-    document.getElementById('progress').textContent = fmt(T.progress, { need: items.filter(need).length, todo: todo() });
-    var left = items.filter(function (i, n) { return need(i) && !decisions[n]; }).length;
-    document.getElementById('left').textContent = left ? fmt(T.left, { n: left }) : '';
-    q.appendChild(el('h2', { text: T.need }));
-    var autoD = el('details', { 'class': 'fold' }); autoD.appendChild(el('summary', { text: fmt(T.auto, { n: items.filter(function (i) { return i.tier === 'auto'; }).length }) }));
-    var refD = el('details', { 'class': 'fold' }); refD.appendChild(el('summary', { text: fmt(T.ref, { n: items.filter(function (i) { return i.tier === 'reference'; }).length }) }));
-    items.forEach(function (i, n) {
-      var done = decisions[n];
-      var b = el('button', { type: 'button', 'data-n': n }, [el('span', { 'class': 'n', text: (i.kind === 'contest' ? T.contest_tag + ' ' : '') + i.name + ' ' + verText(i) })]);
-      b.firstChild.appendChild(el('span', { 'class': 'tag ' + (done ? 'done' : (need(i) ? 'pending' : '')), text: done ? (T['decision_' + done.decision] || done.decision) : (need(i) ? T.need : '') }));
-      b.appendChild(el('span', { 'class': 's', text: i.kind === 'contest' ? i.files.length + ' ' + T.candidates.toLowerCase() : i.files.length + ' ' + T.files.toLowerCase() + ', ' + Math.round(i.best) + '%' }));
-      if (n === cur) b.setAttribute('aria-current', 'true');
-      b.addEventListener('click', function () { cur = n; sel = 0; region = 0; form = null; render(); });
-      (need(i) ? q : (i.tier === 'auto' ? autoD : refD)).appendChild(b);
-    });
-    q.appendChild(autoD); q.appendChild(refD);
-    renderDetail();
+  function show(n) { cur = n; sel = 0; region = 0; form = null; render(); }
+  function renderHeader() {
+    var all = items.filter(need).length, left = items.filter(function (_, n) { return waiting(n); }).length;
+    document.getElementById('progress').textContent = fmt(T.progress, { need: all, todo: left });
+    document.getElementById('meter').style.width = (all ? Math.round(100 * (all - left) / all) : 100) + '%';
+    var foot = document.getElementById('left'); foot.textContent = left ? fmt(T.left, { n: left }) : ''; foot.hidden = !left;
   }
-  function row(dl, k, v) { if (v === '' || v == null) return; dl.appendChild(el('dt', { text: k })); var dd = el('dd'); dd.appendChild(typeof v === 'string' ? document.createTextNode(v) : v); dl.appendChild(dd); }
+  function renderList() {
+    var bar = document.getElementById('tabs'), held = bar.contains(document.activeElement);
+    bar.textContent = '';
+    TABS.forEach(function (name) {
+      var count = items.filter(function (_, n) { return tabOf(n) === name; }).length;
+      var t = el('button', { type: 'button', role: 'tab', id: 'tab-' + name, 'aria-controls': 'queue', 'aria-selected': String(tab === name), tabindex: tab === name ? '0' : '-1' }, [el('span', { text: T['tab_' + name] }), el('span', { 'class': 'counter', text: String(count) })]);
+      t.addEventListener('click', function () { pickTab(name); });
+      bar.appendChild(t); if (held && tab === name) t.focus();
+    });
+    var q = document.getElementById('queue'), top = q.scrollTop, now = null, inList = q.contains(document.activeElement);
+    q.textContent = ''; q.setAttribute('aria-labelledby', 'tab-' + tab);
+    var shown = visible();
+    shown.forEach(function (n) {
+      var i = items[n], dec = decisions[n];
+      var title = el('span', { 'class': 'n', text: i.name + ' ' + verText(i) });
+      if (i.kind === 'contest') title.appendChild(el('span', { 'class': 'tag', text: T.contest_tag }));
+      if (dec) title.appendChild(el('span', { 'class': 'tag ' + (dec.decision === 'later' ? 'later' : 'done'), text: T['decision_' + dec.decision] || dec.decision }));
+      else if (need(i)) title.appendChild(el('span', { 'class': 'tag pending', text: T.need }));
+      var b = el('button', { type: 'button', 'data-n': n }, [title, el('span', { 'class': 's', text: i.kind === 'contest' ? i.files.length + ' ' + T.candidates.toLowerCase() : i.files.length + ' ' + T.files.toLowerCase() + ', ' + Math.round(i.best) + '%' })]);
+      if (n === cur) { b.setAttribute('aria-current', 'true'); now = b; }
+      b.addEventListener('click', function () { show(n); });
+      q.appendChild(b);
+    });
+    if (!shown.length && items.length) q.appendChild(el('p', { text: query ? T.no_hit : (tab === 'todo' ? T.all_done : T.tab_empty) }));
+    q.scrollTop = top;
+    if (now) {   // keep the current row in view without moving anything but the list
+      var r = now.getBoundingClientRect(), box = q.getBoundingClientRect();
+      if (r.top < box.top) q.scrollTop -= box.top - r.top; else if (r.bottom > box.bottom) q.scrollTop += r.bottom - box.bottom;
+      if (inList) now.focus({ preventScroll: true });   // the rows are rebuilt: keep the keyboard on the chosen one
+    }
+  }
+  function render() { renderHeader(); renderList(); renderDetail(); }
+  function pickTab(name) { tab = name; var v = visible(); show(v.length ? v[0] : -1); }
+  function meta(dl, k, v) { if (v === '' || v == null) return; dl.appendChild(el('div', {}, [el('dt', { text: k }), el('dd', { text: v })])); }
   var sel = 0, region = 0;
   function regions(spec, total) {
     if (!spec || spec === 'all') return [[1, total]];
@@ -599,8 +731,8 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
     Object.keys(root).sort(function (x, y) { var dx = !root[x].__f, dy = !root[y].__f; return dx === dy ? (x < y ? -1 : 1) : (dx ? -1 : 1); }).forEach(function (k) { top.appendChild(make(root[k], k)); });
     return top;
   }
-  function codePane(title, text, rs, id, missing) {
-    var wrap = el('div', { 'class': 'pane' }); wrap.appendChild(el('div', { 'class': 'cap', text: title }));
+  function codePane(title, text, rs, id, missing, cut) {
+    var wrap = el('div', { 'class': 'pane' }); wrap.appendChild(el('div', { 'class': 'cap', text: title + (cut ? ' (' + T.cut + ')' : '') }));
     var box = el('div', { 'class': 'code', id: id, tabindex: '0', role: 'region', 'aria-label': title });
     if (text == null) { box.appendChild(el('p', { 'class': 'cap pad', text: missing })); wrap.appendChild(box); return wrap; }
     var lines = text.split('\n'), frag = document.createDocumentFragment();
@@ -610,7 +742,7 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
     });
     box.appendChild(frag); wrap.appendChild(box); return wrap;
   }
-  function scrollTo(id, line) { var b = document.getElementById(id); if (b) b.scrollTop = Math.max(0, (line - 1) * 19 - 60); }
+  function scrollTo(id, line) { var b = document.getElementById(id); if (b) b.scrollTop = Math.max(0, (line - 1) * 20 - 60); }
   function compare(i) {
     var box = el('div', { 'class': 'cmp' });
     if (sel >= i.files.length) sel = 0;
@@ -627,23 +759,27 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
       var m2 = {}; i.files.forEach(function (x) { if (x.origin_tree === f.origin_tree && x.origin_file) m2[x.origin_file] = Math.round(x.matched) + '%'; });
       right.appendChild(buildTree(otree, m2, f.origin_file, function (p) { var k = i.files.findIndex(function (x) { return x.origin_tree === f.origin_tree && x.origin_file === p; }); if (k >= 0) { sel = k; region = 0; renderDetail(); } }));
     } else right.appendChild(el('p', { 'class': 'cap', text: T.no_original + (f.origin_file ? ' ' + f.origin_file : '') }));
-    trees.appendChild(left); trees.appendChild(right); box.appendChild(trees);
+    trees.appendChild(left); trees.appendChild(right);
     var myText = ot[f.path], theirText = ottexts[f.origin_tree + ':' + f.origin_file];
     var total = myText == null ? 1 : myText.split('\n').length, otot = theirText == null ? 1 : theirText.split('\n').length;
     var mr = regions(f.lines, total), orr = regions(f.oss_lines, otot);
     if (region >= mr.length) region = 0;
     var bar = el('div', { 'class': 'bar' });
     bar.appendChild(el('span', { 'class': 'mono', text: f.path + '  ' + Math.round(f.matched) + '%  ' + T.lines + ' ' + f.lines + (f.oss_lines ? ' → ' + f.oss_lines : '') }));
-    function nav(label, key, delta) { var b = el('button', { type: 'button' }, [el('kbd', { text: key }), document.createTextNode(label)]); b.addEventListener('click', function () { move(i, delta); }); return b; }
+    function nav(label, key, delta) { var b = button(label, key, 'btn small'); b.addEventListener('click', function () { move(i, delta); }); return b; }
     var nb = el('span', { 'class': 'navs' }); nb.appendChild(el('span', { text: T.region + ' ' + (region + 1) + '/' + mr.length + '  ' }));
     nb.appendChild(nav(T.prev_region, 'p', -1)); nb.appendChild(nav(T.next_region, 'n', 1));
-    var pf = el('button', { type: 'button' }, [el('kbd', { text: '[' }), document.createTextNode(T.prev_file)]); pf.addEventListener('click', function () { moveFile(i, -1); });
-    var nf = el('button', { type: 'button' }, [el('kbd', { text: ']' }), document.createTextNode(T.next_file)]); nf.addEventListener('click', function () { moveFile(i, 1); });
+    var pf = button(T.prev_file, '[', 'btn small'); pf.addEventListener('click', function () { moveFile(i, -1); });
+    var nf = button(T.next_file, ']', 'btn small'); nf.addEventListener('click', function () { moveFile(i, 1); });
     nb.appendChild(pf); nb.appendChild(nf); bar.appendChild(nb); box.appendChild(bar);
     var pair = el('div', { 'class': 'pair' });
-    pair.appendChild(codePane(T.excerpt + ': ' + f.path, myText == null ? null : myText, mr, 'code-mine', T.no_ours));
-    pair.appendChild(codePane(T.original + (f.origin_file ? ': ' + f.origin_file : ''), theirText == null ? null : theirText, orr, 'code-orig', T.no_original));
-    box.appendChild(pair);
+    var okey = f.origin_tree + ':' + f.origin_file;
+    function has(list, k) { return (list || []).indexOf(k) >= 0; }
+    var noMine = has(ours.omitted, f.path) ? T.omitted_ours : (i.ours ? T.unread_ours : T.no_ours);
+    var noTheirs = has(org.omitted, okey) ? T.omitted_original : T.no_original;
+    pair.appendChild(codePane(T.excerpt + ': ' + f.path, myText == null ? null : myText, mr, 'code-mine', noMine, has(ours.cut, f.path)));
+    pair.appendChild(codePane(T.original + (f.origin_file ? ': ' + f.origin_file : ''), theirText == null ? null : theirText, orr, 'code-orig', noTheirs, has(org.cut, okey)));
+    box.appendChild(pair); box.appendChild(trees);
     setTimeout(function () { scrollTo('code-mine', mr[region][0]); scrollTo('code-orig', (orr[region] || orr[0])[0]); }, 0);
     box._rs = { mr: mr, orr: orr }; cmpState = box._rs;
     return box;
@@ -652,6 +788,7 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
   function move(i, delta) { if (!cmpState) return; var n = cmpState.mr.length; region = (region + delta + n) % n; scrollTo('code-mine', cmpState.mr[region][0]); scrollTo('code-orig', (cmpState.orr[region] || cmpState.orr[0])[0]); renderBar(i); }
   function renderBar(i) { renderDetail(); }
   function moveFile(i, delta) { sel = (sel + delta + i.files.length) % i.files.length; region = 0; renderDetail(); }
+  function button(label, keys, cls) { var b = el('button', { type: 'button', 'class': cls || 'btn', text: label }); if (keys) { b.setAttribute('aria-keyshortcuts', keys); b.title = label + ' (' + keys + ')'; } return b; }
   function candidateTable(i) {
     var tb = el('table', { 'class': 'cands' }), hd = el('tr');
     ['#', T.source, T.versions, T.licenses, '%', T.lines].forEach(function (h) { hd.appendChild(el('th', { text: h })); }); tb.appendChild(hd);
@@ -660,115 +797,190 @@ footer { position:sticky; bottom:0; padding:12px 24px; background:var(--bg); bor
       [String(n + 1), c.purl || c.component, (c.candidates || []).join(', ') || c.version, (c.licenses.join(', ') || T.unknown) + ' [' + c.class + ']', Math.round(c.matched) + '%', c.lines + (c.oss_lines ? ' → ' + c.oss_lines : '')].forEach(function (x) { r.appendChild(el('td', { text: x })); });
       r.addEventListener('click', function () { sel = n; region = 0; renderDetail(); }); tb.appendChild(r);
     });
-    return tb;
+    return el('div', { 'class': 'scroll' }, [tb]);
+  }
+  function fileTable(i) {
+    var tb = el('table'), hd = el('tr'); [T.files + ' (' + i.files.length + ')', '%', T.lines].forEach(function (h) { hd.appendChild(el('th', { text: h })); }); tb.appendChild(hd);
+    i.files.forEach(function (f) { var r = el('tr'); [f.path, Math.round(f.matched) + '%', f.lines].forEach(function (c, k) { r.appendChild(el('td', { 'class': k === 0 ? 'mono' : '', text: String(c) })); }); tb.appendChild(r); });
+    return el('div', { 'class': 'scroll' }, [tb]);
   }
   function chooseOrigin(n) { if (n >= items[cur].files.length) return; sel = n; form = 'origin'; renderDetail(); }
-  function renderDetail() {
-    var d = document.getElementById('detail'); d.textContent = '';
-    if (!items.length) { d.appendChild(el('p', { text: T.empty })); return; }
-    var i = items[cur], dec = decisions[cur];
-    d.appendChild(el('h2', { text: i.name })); d.appendChild(el('div', { 'class': 'why', text: why(i) }));
-    if (i.kind !== 'contest') {
-    var dl = el('dl');
-    row(dl, T.source, i.purl || i.name); row(dl, T.versions, Object.keys(i.versions).map(function (v) { return v + ' (' + i.versions[v] + ')'; }).join(', '));
-    row(dl, T.licenses, i.licenses.length ? i.licenses.join(', ') : T.unknown); row(dl, T.best, Math.round(i.best) + '%');
-    if (i.urls.length) row(dl, 'URL', el('span', { 'class': 'mono', text: i.urls.join('  ') }));
-    if (dec) row(dl, T['decision_' + dec.decision] || dec.decision, (dec.reason || '') + (dec.choice ? ' (' + dec.choice + ')' : '') + (dec.version ? ' (' + dec.version + ')' : '') + (dec.declared_as ? ' (' + dec.declared_as + ')' : ''));
-    d.appendChild(dl);
-    var tb = el('table'), hd = el('tr'); [T.files, '%', T.lines].forEach(function (h) { hd.appendChild(el('th', { text: h })); }); tb.appendChild(hd);
-    i.files.slice(0, 200).forEach(function (f) { var r = el('tr'); [f.path, Math.round(f.matched) + '%', f.lines].forEach(function (c, k) { r.appendChild(el('td', { 'class': k === 0 ? 'mono' : '', text: String(c) })); }); tb.appendChild(r); });
-    d.appendChild(tb);
+  function decisionBar(i) {
+    var bar = el('div', { 'class': 'decide' }), act = el('div', { 'class': 'actions' });
+    function add(label, keys, cls, fn) { var b = button(label, keys, cls); b.addEventListener('click', fn); act.appendChild(b); }
+    if (i.kind === 'contest') {
+      i.files.slice(0, 9).forEach(function (c, n) { add(T.origin_is + ' ' + c.component + ' ' + c.version, String(n + 1), n === sel ? 'btn primary' : 'btn', function () { chooseOrigin(n); }); });
+      [['ours', 'o'], ['coincidence', 'x'], ['later', 'l']].forEach(function (a) { add(T[a[0]], a[1], 'btn', function () { act_(a[0]); }); });
+    } else {
+      [['add', '1'], ['ours', '2'], ['coincidence', '3'], ['later', '4'], ['declared', '5'], ['version', '6']].forEach(function (a) { add(T[a[0]], a[1], a[0] === 'add' ? 'btn primary' : 'btn', function () { act_(a[0]); }); });
     }
+    add(T.undo, 'u', 'btn', undo);
+    if (me) act.appendChild(el('span', { 'class': 'who', text: T.reviewer + ': ' + me }));
+    bar.appendChild(act);
+    var dec = decisions[cur];
+    if (dec) {
+      var parts = [dec.reason, dec.choice, dec.version, dec.declared_as, dec.reviewer ? T.reviewer + ': ' + dec.reviewer : ''].filter(Boolean);
+      bar.appendChild(el('p', { 'class': 'status' }, [el('span', { 'class': 'tag ' + (dec.decision === 'later' ? 'later' : 'done'), text: T['decision_' + dec.decision] || dec.decision }), document.createTextNode(parts.join(' · '))]));
+    }
+    if (form) bar.appendChild(renderForm());
+    return bar;
+  }
+  var lastShown = null, fileTables = {};   // the file list never changes, and can run to thousands of rows
+  function renderDetail() {
+    var d = document.getElementById('detail'), table = fileTables[cur], scrolled = table && table.isConnected ? table.scrollTop : 0;
+    d.textContent = ''; cmpState = null;
+    if (!items.length) { d.appendChild(el('p', { text: T.empty })); return; }
+    if (cur < 0) { d.appendChild(el('p', { 'class': 'cap', text: tab === 'todo' ? T.all_done : T.tab_empty })); return; }
+    var i = items[cur];
+    d.appendChild(el('h2', { text: i.name }));
+    if (i.kind !== 'contest') {
+      var dl = el('dl', { 'class': 'meta' });
+      meta(dl, T.source, i.purl || i.name); meta(dl, T.versions, Object.keys(i.versions).map(function (v) { return v + ' (' + i.versions[v] + ')'; }).join(', '));
+      meta(dl, T.licenses, i.licenses.length ? i.licenses.join(', ') : T.unknown); meta(dl, T.best, Math.round(i.best) + '%');
+      if (i.urls.length) meta(dl, 'URL', i.urls.join('  '));
+      d.appendChild(dl);
+    }
+    d.appendChild(el('div', { 'class': 'why', text: why(i) }));
+    d.appendChild(decisionBar(i));
     if (i.kind === 'contest') d.appendChild(candidateTable(i));
     d.appendChild(compare(i));
-    var act = el('div', { 'class': 'actions' });
-    if (i.kind === 'contest') {
-      i.files.slice(0, 9).forEach(function (c, n) {
-        var b = el('button', { type: 'button', 'class': n === sel ? 'primary' : '' }, [el('kbd', { text: String(n + 1) }), document.createTextNode(T.origin_is + ' ' + c.component + ' ' + c.version)]);
-        b.addEventListener('click', function () { chooseOrigin(n); }); act.appendChild(b);
-      });
-      [['ours', 'o'], ['coincidence', 'x'], ['later', 'l']].forEach(function (a) {
-        var b = el('button', { type: 'button' }, [el('kbd', { text: a[1] }), document.createTextNode(T[a[0]])]); b.addEventListener('click', function () { act_(a[0]); }); act.appendChild(b);
-      });
-    } else
-    [['add', 1, true], ['ours', 2], ['coincidence', 3], ['later', 4], ['declared', 5], ['version', 6]].forEach(function (a) {
-      var b = el('button', { type: 'button', 'class': a[2] ? 'primary' : '' }, [el('kbd', { text: String(a[1]) }), document.createTextNode(T[a[0]])]);
-      b.addEventListener('click', function () { act_(a[0]); }); act.appendChild(b);
-    });
-    var u = el('button', { type: 'button' }, [el('kbd', { text: 'u' }), document.createTextNode(T.undo)]); u.addEventListener('click', undo); act.appendChild(u);
-    d.appendChild(act);
-    if (form) d.appendChild(renderForm());
-    d.appendChild(el('p', { 'class': 'keys', text: i.kind === 'contest' ? T.keys_contest : T.keys }));
+    if (i.kind !== 'contest') { table = fileTables[cur] || (fileTables[cur] = fileTable(i)); d.appendChild(table); table.scrollTop = scrolled; }
+    if (lastShown !== cur) { d.scrollTop = 0; lastShown = cur; }
   }
   function renderForm() {
     var f = el('div', { 'class': 'form', role: 'group', 'aria-label': T[form] });
+    var brief = form === 'add' || form === 'later';   // these two only ask who is deciding
     if (form === 'declared') { f.appendChild(el('label', { 'for': 'f-name', text: T.declared_as })); f.appendChild(el('input', { id: 'f-name', type: 'text', autocomplete: 'off' })); }
     if (form === 'version') { f.appendChild(el('label', { 'for': 'f-ver', text: T.newver })); f.appendChild(el('input', { id: 'f-ver', type: 'text', autocomplete: 'off' })); }
-    f.appendChild(el('label', { 'for': 'f-reason', text: form === 'ours' ? T.source_ref : (form === 'origin' ? T.origin_reason : T.reason) })); f.appendChild(el('textarea', { id: 'f-reason', rows: '2' }));
-    f.appendChild(el('label', { 'for': 'f-who', text: T.reviewer })); var who = el('input', { id: 'f-who', type: 'text', autocomplete: 'name' });
-    try { who.value = localStorage.getItem(rkey) || ''; } catch (e) {}
+    if (!brief) { f.appendChild(el('label', { 'for': 'f-reason', text: form === 'ours' ? T.source_ref : (form === 'origin' ? T.origin_reason : T.reason) })); f.appendChild(el('textarea', { id: 'f-reason', rows: '2' })); }
+    f.appendChild(el('label', { 'for': 'f-who', text: brief ? T.need_reviewer : T.reviewer })); var who = el('input', { id: 'f-who', type: 'text', autocomplete: 'name' });
+    who.value = me;
+    if (brief) who.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.isComposing) { e.preventDefault(); commit(); } });
     f.appendChild(who); f.appendChild(el('div', { 'class': 'err', id: 'f-err', 'aria-live': 'assertive' }));
-    var ok = el('button', { type: 'button', text: T.save }); ok.addEventListener('click', commit);
-    var no = el('button', { type: 'button', text: T.cancel }); no.addEventListener('click', function () { form = null; renderDetail(); });
+    var ok = button(T.save, 'Control+Enter', 'btn'); ok.addEventListener('click', commit);
+    var no = button(T.cancel, 'Escape', 'btn'); no.addEventListener('click', function () { form = null; renderDetail(); });
     f.appendChild(ok); f.appendChild(document.createTextNode(' ')); f.appendChild(no);
-    setTimeout(function () { var x = document.getElementById(form === 'declared' ? 'f-name' : (form === 'version' ? 'f-ver' : 'f-reason')); if (x) x.focus(); }, 0);
+    setTimeout(function () { var x = document.getElementById(form === 'declared' ? 'f-name' : (form === 'version' ? 'f-ver' : (brief ? 'f-who' : 'f-reason'))); if (x) x.focus(); }, 0);
     return f;
   }
   function record(n, dec) { history.push({ n: n, prev: decisions[n] || null }); decisions[n] = dec; save(); }
-  function next() { for (var k = 1; k <= items.length; k++) { var m = (cur + k) % items.length; if (need(items[m]) && !decisions[m]) { cur = m; return; } } }
+  // The next item still waiting; one marked later comes round only when nothing else is left.
+  function next() {
+    var marked = -1;
+    for (var k = 1; k <= items.length; k++) {
+      var m = (cur + k) % items.length;
+      if (!waiting(m) || !matches(m)) continue;
+      if (!decisions[m]) { cur = m; tab = 'todo'; sel = 0; region = 0; return; }
+      if (marked < 0 && m !== cur) marked = m;
+    }
+    if (marked >= 0) { cur = marked; tab = 'todo'; sel = 0; region = 0; }
+  }
   function pinned(i) { return i.files.map(function (f) { return { key: f.rkey, alt: f.akey }; }); }
-  function who() { try { return localStorage.getItem(rkey) || ''; } catch (e) { return ''; } }
-  function make(i, kind, reason, extra) { var d = { component: i.key, decision: kind, reason: reason, reviewer: who(), files: pinned(i) }; for (var k in (extra || {})) if (extra[k]) d[k] = extra[k]; return d; }
+  function make(i, kind, reason, extra) {
+    var d = { decision: kind, reason: reason, reviewer: me, files: pinned(i) };
+    d[i.kind === 'contest' ? 'contest' : 'component'] = i.key;
+    for (var k in (extra || {})) if (extra[k]) d[k] = extra[k];
+    return d;
+  }
+  function finish(dec) { record(cur, dec); form = null; next(); render(); }
   function commit() {
-    var i = items[cur], reason = document.getElementById('f-reason').value.trim(), w = document.getElementById('f-who').value.trim(), err = document.getElementById('f-err');
+    var i = items[cur], r = document.getElementById('f-reason'), reason = r ? r.value.trim() : '', w = document.getElementById('f-who').value.trim(), err = document.getElementById('f-err');
     var nm = form === 'declared' ? document.getElementById('f-name').value.trim() : '', ver = form === 'version' ? document.getElementById('f-ver').value.trim() : '';
     if ((form === 'ours' || form === 'origin' || (form === 'coincidence' && i.files.length >= 5 && i.kind !== 'contest')) && !reason) { err.textContent = T.need_reason; return; }
     if (form === 'declared' && !nm) { err.textContent = T.need_name; return; }
     if (form === 'version' && !ver) { err.textContent = T.need_version; return; }
-    try { localStorage.setItem(rkey, w); } catch (e) {}
-    if (i.kind === 'contest') {
-      var d2 = { contest: i.key, decision: form, reason: reason, reviewer: w, files: pinned(i) };
-      if (form === 'origin') {
-        var win = i.files[sel], classes = { unknown: 0, permissive: 1, weak: 2, strong: 3 };
-        d2.choice = win.purl || win.name_key; d2.version = win.version; d2.component = d2.choice;
-        d2.others = i.files.filter(function (c, n) { return n !== sel; }).map(function (c) { return { purl: c.purl || c.name_key, version: c.version, license: c.licenses.join(', ') }; });
-        if (i.files.some(function (c) { return classes[c['class']] > classes[win['class']]; })) d2.needs_sample = true;
-      }
-      record(cur, d2); form = null; next(); render(); return;
-    }
-    record(cur, make(i, form, reason, { declared_as: nm, version: ver })); form = null; next(); render();
+    if (!w) { err.textContent = T.need_name; document.getElementById('f-who').focus(); return; }
+    me = w; try { localStorage.setItem(rkey, w); } catch (e) {}
+    if (form === 'origin') {
+      var win = i.files[sel], classes = { unknown: 0, permissive: 1, weak: 2, strong: 3 };
+      var d2 = make(i, form, reason);
+      d2.choice = win.purl || win.name_key; d2.version = win.version; d2.component = d2.choice;
+      d2.others = i.files.filter(function (c, n) { return n !== sel; }).map(function (c) { return { purl: c.purl || c.name_key, version: c.version, license: c.licenses.join(', ') }; });
+      if (i.files.some(function (c) { return classes[c['class']] > classes[win['class']]; })) d2.needs_sample = true;
+      finish(d2);
+    } else finish(make(i, form, form === 'add' ? T.add_reason : reason, { declared_as: nm, version: ver }));
   }
-  function commitNow() { var i = items[cur], d2 = { contest: i.key, decision: 'coincidence', reason: '', reviewer: who(), files: pinned(i) }; record(cur, d2); form = null; next(); render(); }
   function act_(a) {
-    if (!items.length) return;
-    var i = items[cur];
-    if (a === 'add' && i.kind !== 'contest') { record(cur, make(i, 'add', T.add_reason)); next(); render(); }
-    else if (a === 'later') { form = null; next(); render(); }
-    else if (a === 'coincidence' && i.kind === 'contest') { form = a; commitNow(); }
+    if (!items.length || cur < 0) return;
+    var i = items[cur], oneStep = a === 'add' || a === 'later' || (a === 'coincidence' && i.kind === 'contest');
+    if (a === 'later' && decided(cur)) { form = null; next(); render(); return; }   // a decision is not replaced by a mark
+    if (oneStep && me) finish(make(i, a, a === 'add' ? T.add_reason : ''));
     else { form = a; renderDetail(); }
   }
-  function undo() { var h = history.pop(); if (!h) return; if (h.prev) decisions[h.n] = h.prev; else delete decisions[h.n]; save(); cur = h.n; form = null; render(); }
+  function undo() {
+    var h = history.pop(); if (!h) return;
+    if (h.prev) decisions[h.n] = h.prev; else delete decisions[h.n];
+    save(); cur = h.n; tab = tabOf(cur); form = null; sel = 0; region = 0;
+    if (!matches(cur)) { query = ''; document.getElementById('search').value = ''; }
+    render();
+  }
   function exportFile() {
     var out = Object.keys(decisions).map(function (n) { return decisions[n]; });
     var blob = new Blob([JSON.stringify(out, null, 2) + '\n'], { type: 'application/json' });
     var a = el('a', { href: URL.createObjectURL(blob), download: 'snippet-decisions.json' }); document.body.appendChild(a); a.click(); a.remove(); unsaved = false;
   }
+  var help = document.getElementById('help');
+  function buildHelp() {
+    help.textContent = '';
+    help.appendChild(el('h2', { id: 'help-title', text: T.help }));
+    [['keys_group', [['1', T.add], ['2', T.ours], ['3', T.coincidence], ['4', T.later], ['5', T.declared], ['6', T.version]]],
+     ['keys_contest', [['1-9', T.key_pick], ['o', T.ours], ['x', T.coincidence], ['l', T.later]]],
+     ['keys_all', [['j k ↓ ↑', T.key_move], ['n p', T.key_region], ['[ ]', T.key_file], ['u', T.key_undo], ['Ctrl+Enter', T.key_save], ['Esc', T.key_cancel], ['?', T.key_help]]]].forEach(function (group) {
+      var tb = el('table');
+      group[1].forEach(function (row) { tb.appendChild(el('tr', {}, [el('td', {}, [el('kbd', { text: row[0] })]), el('td', { text: row[1] })])); });
+      help.appendChild(el('h3', { text: T[group[0]] })); help.appendChild(tb);
+    });
+    var shut = button(T.close, 'Escape', 'btn'); shut.addEventListener('click', function () { help.close(); });
+    help.appendChild(el('p', {}, [shut]));
+  }
+  function openHelp() { if (!help.open) help.showModal(); }
+  buildHelp();
   document.getElementById('export').textContent = T.export; document.getElementById('export').addEventListener('click', exportFile);
+  document.getElementById('helpbtn').textContent = T.help; document.getElementById('helpbtn').addEventListener('click', openHelp);
+  document.getElementById('tabs').setAttribute('aria-label', T.tabs);
+  document.getElementById('tabs').addEventListener('keydown', function (e) {
+    var step = e.key === 'ArrowRight' ? 1 : (e.key === 'ArrowLeft' ? -1 : 0);
+    if (!step) return;
+    e.preventDefault();
+    var name = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
+    pickTab(name); document.getElementById('tab-' + name).focus();
+  });
+  var search = document.getElementById('search'); search.placeholder = T.search; search.setAttribute('aria-label', T.search);
+  search.addEventListener('input', function () { query = search.value.trim().toLowerCase(); renderList(); });
+  document.getElementById('scan').textContent = D.name || ''; if (D.name) document.title = T.title + ' - ' + D.name;
+  // The link back exists only when the web UI serves the page; a file opened from disk has nowhere to go.
+  if (/^https?:$/.test(location.protocol) && location.pathname === '/file') {
+    var back = document.getElementById('back'), scan = new URLSearchParams(location.search).get('id');
+    back.href = scan ? '/#/scan/' + encodeURIComponent(scan) : '/'; back.textContent = T.back; back.hidden = false;
+  }
+  try { me = (localStorage.getItem(rkey) || '').trim(); } catch (e) {}
   document.addEventListener('keydown', function (e) {
     var tag = (e.target.tagName || '').toLowerCase();
+    if (help.open) return;
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && form) { commit(); return; }
     if (e.key === 'Escape' && form) { form = null; renderDetail(); return; }
-    if (tag === 'input' || tag === 'textarea' || e.ctrlKey || e.metaKey || e.altKey || !items.length) return;
+    if (tag === 'input' || tag === 'textarea' || e.ctrlKey || e.metaKey || e.altKey) return;
     var k = e.key;
-    if (k === 'j' || k === 'ArrowDown') { cur = (cur + 1) % items.length; sel = 0; region = 0; form = null; render(); e.preventDefault(); }
-    else if (k === 'k' || k === 'ArrowUp') { cur = (cur - 1 + items.length) % items.length; sel = 0; region = 0; form = null; render(); e.preventDefault(); }
-    else if (k === 'n') { move(items[cur], 1); } else if (k === 'p') { move(items[cur], -1); } else if (k === ']') { moveFile(items[cur], 1); } else if (k === '[') { moveFile(items[cur], -1); }
-    else if (items[cur].kind === 'contest' && /^[1-9]$/.test(k)) { chooseOrigin(parseInt(k, 10) - 1); e.preventDefault(); }
-    else if (items[cur].kind === 'contest' && k === 'o') { act_('ours'); e.preventDefault(); } else if (items[cur].kind === 'contest' && k === 'x') { act_('coincidence'); } else if (items[cur].kind === 'contest' && k === 'l') { act_('later'); }
-    else if (k === '1') act_('add'); else if (k === '2') { act_('ours'); e.preventDefault(); } else if (k === '3') { act_('coincidence'); e.preventDefault(); }
-    else if (k === '4') act_('later'); else if (k === '5') { act_('declared'); e.preventDefault(); } else if (k === '6') { act_('version'); e.preventDefault(); }
-    else if (k === 'u') undo();
+    // Up and down scroll a code pane or a tree that has the focus; on a tab they do nothing to the list.
+    if ((k === 'ArrowUp' || k === 'ArrowDown') && e.target.closest && e.target.closest('.code, #tabs, ul.tree')) return;
+    if (k === '?') { openHelp(); e.preventDefault(); return; }
+    if (!items.length) return;
+    if (k === 'j' || k === 'ArrowDown' || k === 'k' || k === 'ArrowUp') {
+      var v = visible(), step = k === 'j' || k === 'ArrowDown' ? 1 : -1, at = v.indexOf(cur);
+      if (v.length) show(v[at < 0 ? (step > 0 ? 0 : v.length - 1) : (at + step + v.length) % v.length]);
+      e.preventDefault(); return;
+    }
+    if (k === 'u') { undo(); return; }
+    if (cur < 0) return;
+    var contest = items[cur].kind === 'contest';
+    if (k === 'n') { move(items[cur], 1); } else if (k === 'p') { move(items[cur], -1); } else if (k === ']') { moveFile(items[cur], 1); } else if (k === '[') { moveFile(items[cur], -1); }
+    else if (contest && /^[1-9]$/.test(k)) { chooseOrigin(parseInt(k, 10) - 1); e.preventDefault(); }
+    else if (contest && k === 'o') { act_('ours'); e.preventDefault(); } else if (contest && k === 'x') { act_('coincidence'); e.preventDefault(); } else if (contest && k === 'l') { act_('later'); e.preventDefault(); }
+    else if (k === '1') { act_('add'); e.preventDefault(); } else if (k === '2') { act_('ours'); e.preventDefault(); } else if (k === '3') { act_('coincidence'); e.preventDefault(); }
+    else if (k === '4') { act_('later'); e.preventDefault(); } else if (k === '5') { act_('declared'); e.preventDefault(); } else if (k === '6') { act_('version'); e.preventDefault(); }
   });
+  var first = items.map(function (_, n) { return n; }).filter(function (n) { return waiting(n) && !decisions[n]; });
+  if (items.length) { cur = first.length ? first[0] : 0; tab = tabOf(cur); }
   render();
 })();
 </script>
@@ -795,8 +1007,11 @@ def cmd_page(args):
     t = STRINGS[args.lang]
     # Every '<' is escaped: neither '</script' nor '<!--' in quoted source can change how the script element ends.
     ident = hashlib.sha256("|".join(sorted(i["key"] + ":" + ",".join(sorted(f["rkey"] for f in i["files"])) for i in items)).encode()).hexdigest()[:16]
-    data = json.dumps({"t": t, "id": ident, "items": items, "preset": [verdict_of(i, done) for i in items]}, ensure_ascii=False).replace("<", "\\u003c")
-    sys.stdout.write(PAGE.replace("__LANG__", args.lang).replace("__TITLE__", t["title"]).replace("__DATA__", data))
+    base = os.path.basename(args.raw)
+    name = base[:-len("_vendored_raw.json")] if base.endswith("_vendored_raw.json") else ""
+    data = json.dumps({"t": t, "id": ident, "name": name, "items": items, "preset": [last_entry(i, done) for i in items]}, ensure_ascii=False).replace("<", "\\u003c")
+    page = PAGE.replace("__LANG__", args.lang).replace("__TITLE__", t["title"]).replace("__TOKENS__", tokens_css())
+    sys.stdout.write(page.replace("__DATA__", data))
     print(f"[snippet-review] {len(items)} group(s), {sum(1 for i in items if i['tier'] == 'decide')} to decide.", file=sys.stderr)
     return 0
 
@@ -932,11 +1147,15 @@ def cmd_apply_bom(args):
             return 3
     except (OSError, ValueError, RecursionError):
         return 3
-    done = load_decisions(args.decisions)
+    done = load_decisions(args.decisions)    # with the `later` marks: one that comes last undoes a decision
+    settled = sum(1 for d in done if d["decision"] != "later")
     items = groups_of(raw)
     matched = sum(1 for i in items if verdict_of(i, done))
     if not matched:
-        print(json.dumps({"decisions": len(done), "matched": 0}), file=sys.stderr)
+        if done and (not settled or any((last_entry(i, done) or {}).get("decision") == "later" for i in items)):
+            print("[snippet-review] only 'later' marks apply to this scan: those items are still waiting for a decision, "
+                  "so there is nothing to apply", file=sys.stderr)
+        print(json.dumps({"decisions": settled, "matched": 0}), file=sys.stderr)
         return 2
 
     def from_match(c):
@@ -958,7 +1177,7 @@ def cmd_apply_bom(args):
     if isinstance(bom.get("version"), int):
         bom["version"] += 1
     print(json.dumps(bom, ensure_ascii=False, indent=2))
-    print(json.dumps({"decisions": len(done), "matched": matched, "leftOut": dropped, "pending": pending,
+    print(json.dumps({"decisions": settled, "matched": matched, "leftOut": dropped, "pending": pending,
                       "components": len(bom["components"])}), file=sys.stderr)
     return 0
 

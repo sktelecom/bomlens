@@ -212,15 +212,6 @@ ha, ra = m.local_keys(tmp + "/ka", fa); hb, rb = m.local_keys(tmp + "/kb", fb)
 sys.exit(0 if ra == rb and ha != hb else 1)
 PY
 if grep -q "'bomlens-snippet-review:' + D.id" "$TOOL"; then pass "the page keeps its drafts per scan, so another scan's page does not show them"; else fail "the page storage key is not per scan"; fi
-mkdir -p "$TMP/rel2"; : > "$TMP/rel2/libx-1.2.10.tar.gz"; tar -czf "$TMP/rel2/libx-1.2.10.tar.gz" -C "$TMP/origin" libbar-3.0
-python3 - "$TOOL" "$TMP/rel2" <<'PY' && pass "a release named libx-1.2.10 is not taken for libx-1.2" || fail "the source release name matched across a version boundary"
-import importlib.util, sys
-s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
-f = {"origin_file": "lib/bar.c", "component": "libx", "version": "1.2", "path": "p", "origin_tree": ""}
-v = m.origin_view(sys.argv[2], [f], m.Budget(10**6))
-sys.exit(0 if not v["texts"] and not v["trees"] else 1)
-PY
-
 # ---- page -----------------------------------------------------------------------------
 mkdir -p "$TMP/src"; seq 1 80 | sed 's/^/line /' > "$TMP/src/c.c"
 python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" > "$TMP/page.html" 2>/dev/null
@@ -234,6 +225,72 @@ echo '{"x.c":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],
 python3 "$TOOL" page "$TMP/xss.json" 2>/dev/null | grep -c '</script><b>' | grep -qx 0 && pass "data that contains a closing script tag cannot break out of the page" || fail "unescaped data in the page"
 if grep -q "innerHTML" "$TOOL"; then fail "the page uses innerHTML"; else pass "the page builds its content without innerHTML"; fi
 
+# ---- "later" -----------------------------------------------------------------------------
+echo '[{"component":"pkg:github/acme/libbar","decision":"later","reviewer":"a","files":[{"key":"cc33:10-60"}]}]' > "$TMP/dec-later.json"
+python3 "$TOOL" queue "$TMP/raw.json" --decisions "$TMP/dec-later.json" 2>/dev/null | grep -q '^pkg:github/acme/libbar' \
+    && pass "an item marked later stays in the queue" || fail "later removed the item from the queue"
+out="$(python3 "$TOOL" apply "$TMP/comps.json" "$TMP/raw.json" "$TMP/dec-later.json" 2>"$TMP/later.err")"
+if [ "$(jq -r '[.[] | select(.name=="libbar") | .properties[] | select(.name=="bomlens:review") | .value] | join(",")' <<<"$out")" = "pending" ] && ! grep -q 'malformed' "$TMP/later.err"; then
+    pass "apply treats an item marked later as still pending"
+else fail "apply did not keep a later item pending" "$out"; fi
+echo '[{"component":"pkg:github/acme/libbar","decision":"add","reason":"checked"},{"component":"pkg:github/acme/libbar","decision":"later"}]' > "$TMP/dec-later2.json"
+out="$(python3 "$TOOL" apply "$TMP/comps.json" "$TMP/raw.json" "$TMP/dec-later2.json" 2>"$TMP/later.err")"
+if [ "$(jq -r '[.[] | select(.name=="libbar") | .properties[] | select(.name=="bomlens:review") | .value] | join(",")' <<<"$out")" = "pending" ] && ! grep -q 'conflicting' "$TMP/later.err"; then
+    pass "a later mark after a decision puts the item back to pending without a conflict warning"
+else fail "the later mark was not the last word" "$out"; fi
+echo "[{\"contest\":\"$ck\",\"decision\":\"later\",\"reviewer\":\"a\"}]" > "$TMP/dec-later3.json"
+out="$(python3 "$TOOL" apply "$TMP/comps2.json" "$TMP/raw.json" "$TMP/dec-later3.json" 2>/dev/null)"
+[ "$(jq '[.[] | select(.name=="two") | .properties[] | select(.name=="bomlens:contested" and .value=="pending")] | length' <<<"$out")" = "1" ] \
+    && pass "a contest marked later stays contested and pending" || fail "a later contest was settled" "$out"
+echo '{"version":1,"components":[{"name":"libbar","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/later-bom.json"
+python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/dec-later.json" >/dev/null 2>&1; [ $? = 2 ] \
+    && pass "a file holding only later marks writes no reviewed SBOM" || fail "later counted as a decision in apply-bom"
+# a later mark that follows a decision undoes it for apply-bom as it does for apply
+cat > "$TMP/two-bom.json" <<'JSON'
+{"version":1,"components":[{"name":"libbar","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"name":"nolic","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}
+JSON
+echo '[{"component":"pkg:github/acme/libbar","decision":"coincidence"},{"component":"pkg:github/acme/libbar","decision":"later"},{"component":"pkg:github/acme/nolic","decision":"add","reason":"checked"}]' > "$TMP/dec-undone.json"
+out="$(python3 "$TOOL" apply-bom "$TMP/two-bom.json" "$TMP/raw.json" "$TMP/dec-undone.json" 2>"$TMP/undone.err")"
+if [ "$(jq -r '[.components[] | select(.name=="libbar") | .properties[] | select(.name=="bomlens:review") | .value] | join(",")' <<<"$out")" = "pending" ] \
+   && [ "$(tail -1 "$TMP/undone.err" | jq -c '[.decisions, .matched, .leftOut]')" = "[2,1,0]" ]; then
+    pass "apply-bom keeps an item pending when a later mark follows its decision"
+else fail "apply-bom applied a decision that was set back to later" "$out $(cat "$TMP/undone.err")"; fi
+python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/dec-later2.json" >/dev/null 2>"$TMP/only.err"
+rc=$?
+if [ "$rc" = 2 ] && grep -q "only 'later' marks apply" "$TMP/only.err" && ! grep -q 'malformed' "$TMP/only.err" && tail -1 "$TMP/only.err" | jq -e '.matched == 0' >/dev/null; then
+    pass "apply-bom says when only later marks apply, and keeps its exit code"
+else fail "no message about later marks" "$rc $(cat "$TMP/only.err")"; fi
+python3 "$TOOL" page "$TMP/raw.json" --decisions "$TMP/dec-later.json" 2>/dev/null | grep -q '"decision": "later"' \
+    && pass "a later mark in the decisions file is shown on the page again" || fail "the page lost the later mark"
+
+# ---- page content --------------------------------------------------------------------------
+cp "$TMP/raw.json" "$TMP/Demo_1.0_vendored_raw.json"
+python3 "$TOOL" page "$TMP/Demo_1.0_vendored_raw.json" > "$TMP/named.html" 2>/dev/null
+grep -q '"name": "Demo_1.0"' "$TMP/named.html" && pass "the page names the scan it belongs to" || fail "the scan name is missing"
+grep -q -- '--role-attention-fg: 133 77 14' "$TMP/named.html" && grep -q 'prefers-color-scheme: dark' "$TMP/named.html" && ! grep -q '__TOKENS__' "$TMP/named.html" \
+    && pass "the app's colour tokens are inlined, light and dark" || fail "the tokens are not in the page"
+mkdir -p "$TMP/alone"; cp "$TOOL" "$TMP/alone/"
+python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" 2>"$TMP/alone.err" | grep -q -- '--brand:' && grep -q 'bomlens-tokens.css not found' "$TMP/alone.err" \
+    && pass "without the tokens file the page still has colours, and says so" || fail "no fallback colours" "$(cat "$TMP/alone.err")"
+printf ':root { --brand: 1 2%% 3%%; }\n.dark {\n  --brand: 4 5%% 6%%;\n}\n.appended { color: red; }\n' > "$TMP/tokens-more.css"
+BOMLENS_TOKENS_CSS="$TMP/tokens-more.css" python3 "$TOOL" page "$TMP/raw.json" > "$TMP/more.html" 2>/dev/null
+[ "$(awk '/\.appended/{a=NR} /prefers-color-scheme: dark/{d=NR} END{print (a && d && a<d) ? "yes" : "no"}' "$TMP/more.html")" = yes ] \
+    && grep -q 'prefers-color-scheme: dark) { :root:not(\[data-theme="light"\]) { --brand: 4 5% 6%; } }' "$TMP/more.html" \
+    && pass "rules after the dark block of a tokens file stay out of the dark media query" || fail "appended rules were nested into dark mode"
+printf ':root { --brand: 1 2%% 3%%; }\n.dark { --brand: 4 5%% 6%%; }\n</style><script>bad()</script>\n' > "$TMP/tokens-bad.css"
+BOMLENS_TOKENS_CSS="$TMP/tokens-bad.css" python3 "$TOOL" page "$TMP/raw.json" 2>/dev/null | grep -q 'bad()' \
+    && fail "a tokens file closed the style element" || pass "a tokens file with markup is not used"
+python3 - "$TOOL" "$TMP" <<'PY' && pass "a file left out by the page size budget is recorded as such, not as a missing --root" || fail "the omission is not recorded"
+import importlib.util, json, sys
+s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+raw = json.load(open(sys.argv[2] + "/raw.json"))
+full = {i["key"]: i for i in m.groups_of(raw, sys.argv[2], None, m.Budget(10**6))}["pkg:github/acme/libbar"]["ours"]
+none = {i["key"]: i for i in m.groups_of(raw, sys.argv[2], None, m.Budget(0))}["pkg:github/acme/libbar"]["ours"]
+m.MAX_TEXT_CHARS = 10
+cut = {i["key"]: i for i in m.groups_of(raw, sys.argv[2], None, m.Budget(10**6))}["pkg:github/acme/libbar"]["ours"]
+sys.exit(0 if full["omitted"] == [] and none["omitted"] == ["src/c.c"] and not none["texts"] and cut["cut"] == ["src/c.c"] else 1)
+PY
+
 # ---- original side --------------------------------------------------------------------
 mkdir -p "$TMP/origin/libbar-3.0/lib"; seq 1 300 | sed 's/^/orig /' > "$TMP/origin/libbar-3.0/lib/bar.c"
 tar -czf "$TMP/rel/libbar-3.0.tar.gz" -C "$TMP/origin" libbar-3.0 2>/dev/null || { mkdir -p "$TMP/rel"; tar -czf "$TMP/rel/libbar-3.0.tar.gz" -C "$TMP/origin" libbar-3.0; }
@@ -244,6 +301,15 @@ if grep -q 'orig 300' "$TMP/page-origin.html" && grep -q '"lib/bar.c"' "$TMP/pag
 else fail "the original file, its tree or the region is missing"; fi
 python3 "$TOOL" page "$TMP/raw.json" > "$TMP/page-noorigin.html" 2>/dev/null
 grep -q 'orig 200' "$TMP/page-noorigin.html" && fail "original lines appeared without --origin" || pass "without --origin no original text is shown, only the address and line numbers"
+
+mkdir -p "$TMP/rel2"; tar -czf "$TMP/rel2/libx-1.2.10.tar.gz" -C "$TMP/origin" libbar-3.0
+python3 - "$TOOL" "$TMP/rel2" <<'PY' && pass "a release named libx-1.2.10 is not taken for libx-1.2" || fail "the source release name matched across a version boundary"
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+f = {"origin_file": "lib/bar.c", "component": "libx", "version": "1.2", "path": "p", "origin_tree": ""}
+v = m.origin_view(sys.argv[2], [f], m.Budget(10**6))
+sys.exit(0 if not v["texts"] and not v["trees"] else 1)
+PY
 
 # ---- keys kept for an apply without the sources ---------------------------------------
 mkdir -p "$TMP/st"; seq 1 80 | sed 's/^/line of code /' > "$TMP/st/a.c"
