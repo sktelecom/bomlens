@@ -122,9 +122,16 @@ A scan against the public service names one best match per file, so a contest ap
 
 ## Reviewing in the web UI
 
-On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". When the scan matched anything, the result overview shows how many sources are waiting for a decision and why, and "Start review" opens the review screen. "Source match review" in the left menu opens the same screen, with a counter of the waiting sources.
+On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". When the scan matched anything, the result overview shows how many sources are waiting for a decision and why, and "Start review" ("Continue review" once a decision is saved) opens the review screen. "Source match review" in the left menu opens the same screen, with a counter of the waiting sources.
 
-The screen has five lists: to decide, check again, decided, confirmed by evidence and for information. Search by name or file, filter by reason and sort by matched lines, files or name. For the chosen item it shows why it needs a decision, the decision buttons, and tabs for the code comparison, the files, the source tree and the history. A file that several sources claim has a table of the candidates; keys `1` to `9` switch the comparison. A scan from the web UI sends only fingerprints, so the original text is not shown. The screen gives the source address, the original file name and line numbers instead.
+The screen has five lists: to decide, check again, decided, confirmed by evidence and for information. Search by name or file, filter by reason and sort by matched lines, files or name. For the chosen item it shows why it needs a decision, the decision buttons, and tabs for the code comparison, the files, the source tree and the history. A file that several sources claim has a table of the candidates; keys `1` to `9` switch the comparison, and `Enter` chooses the compared candidate as the origin, asking for the reason.
+
+For a scan from the web UI the code comparison shows your file only, not the original beside it. The web UI does not fetch original sources: the scan sends fingerprints, and the match service answers with names and line numbers. A card on the screen gives the source, the original file name, the original lines and a button that opens the source, so you can check those lines there. To compare side by side, download that release's sources and build the review page from the match result in the scan's results folder:
+
+```bash
+python3 docker/lib/snippet-review.py page <results folder>/{Project}_{Version}_vendored_raw.json \
+  --root <your source> --origin <release sources> > review.html
+```
 
 Each decision is saved in the results folder as soon as you make it. The reviewer name is asked once and kept in your browser. A decision that needs a reason or another value asks for it first. `u` takes back the last decision. A later scan written to the same folder keeps the saved decisions, and an item whose matched files changed moves to "Check again".
 
