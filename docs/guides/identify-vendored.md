@@ -122,7 +122,7 @@ A scan against the public service names one best match per file, so a contest ap
 
 ## Reviewing in the web UI
 
-On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". The result overview offers the review page when the scan matched anything. Decide there, download the decisions file, and apply it on the overview. This writes `{Project}_{Version}_bom.reviewed.json`; the scan's SBOM and reports are not rebuilt, and the copy is not signed.
+On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". When the scan matched anything, the result overview shows how many sources are waiting for a decision and why, and "Start review" opens the review page. The left menu has the same under "Source match review", with a counter of the waiting sources. That section opens the review page too, and shows how many sources are to decide, confirmed by evidence and listed for information. Decide on the review page, download the decisions file, and apply it on the overview or in that section. The counts describe the scan result, so they do not go down after you apply a file. This writes `{Project}_{Version}_bom.reviewed.json`; the scan's SBOM and reports are not rebuilt, and the copy is not signed.
 
 The review page quotes your source files. It is not part of the download bundle, and it cannot keep your progress after it is closed, so download the decisions file first.
 

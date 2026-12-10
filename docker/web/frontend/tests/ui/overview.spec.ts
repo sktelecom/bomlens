@@ -266,11 +266,11 @@ test("notices of one kind share one banner, with the full text of each under Det
   await expect(page.getByTestId("scan-warnings")).toContainText("first warning");
   await expect(page.getByTestId("scan-warnings")).not.toContainText("[WARN]");
 
-  const info = page.getByTestId("merged-info");
-  await expect(info).toBeVisible();
-  await info.getByText("Details", { exact: true }).click();
-  await expect(info).toContainText("Versions may differ from what you installed");
-  await expect(info).toContainText("No open source copied into the source was found");
+  // The one note left stands alone; a search that found nothing says so in one
+  // line of its own, outside the banners.
+  await expect(page.getByTestId("version-pinning")).toBeVisible();
+  await expect(page.getByTestId("merged-info")).toHaveCount(0);
+  await expect(page.getByTestId("scanoss-no-match")).toHaveText("No source matches were found.");
 });
 
 test("the firmware scope notice says how much of the image was not opened", async ({ page }) => {

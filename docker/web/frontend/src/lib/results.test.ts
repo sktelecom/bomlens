@@ -32,6 +32,7 @@ describe("deriveScanContext", () => {
       hasDependencies: false,
       hasSourceTree: false,
       hasInputSbom: false,
+      hasMatchReview: false,
       hasConformance: false,
     });
   });
@@ -112,6 +113,29 @@ describe("sourceTreeFileName", () => {
 
   it("carries the backend mode through", () => {
     expect(deriveScanContext(makeResult({ mode: "ANALYZE" })).mode).toBe("ANALYZE");
+  });
+});
+
+describe("source match review", () => {
+  const matched = makeResult({
+    scanoss: {
+      status: "matched",
+      count: 2,
+      review: { en: "demo_1.0_vendored_review.html" },
+      counts: { decide: 0, auto: 2, reference: 0, decided: 0, reasons: {} },
+    },
+  });
+
+  it("offers the section only to a scan that kept a review page", () => {
+    expect(deriveScanContext(matched).hasMatchReview).toBe(true);
+    const plain = makeResult({ scanoss: { status: "no-match", count: 0 } });
+    expect(deriveScanContext(plain).hasMatchReview).toBe(false);
+  });
+
+  it("counts what waits, and nothing when the server could not count", () => {
+    expect(sectionCounts(matched).matches).toBe(0);
+    const uncounted = makeResult({ scanoss: { status: "matched", count: 2, review: { en: "p.html" } } });
+    expect(sectionCounts(uncounted).matches).toBeUndefined();
   });
 });
 

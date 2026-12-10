@@ -1,39 +1,132 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 import { useRef, useState } from "react";
+import { CodeSquareIcon, LinkExternalIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@primer/react";
+import { Button, LinkButton } from "@primer/react";
 
-import { applyMatchDecisions, fileUrl, type DoneEvent, type MatchDecisionsOutcome } from "../../lib/api";
+import { applyMatchDecisions, fileUrl, type DoneEvent, type MatchDecisionsOutcome, type ResultFile } from "../../lib/api";
+import { useFormatNumber } from "../../lib/format";
+import { pendingReasons, reviewedSbomName, reviewPage } from "../../lib/matchReview";
 
-/** The source match review of a scan that kept its match result: open the review
- *  page, then send back the decisions file it downloads. */
-export function MatchReview({ result, scanId }: { result: DoneEvent; scanId: string | null }) {
+/** Whether the scan has sources waiting for a decision that a page can open. */
+export function hasPendingMatches(result: DoneEvent): boolean {
+  return Boolean(result.scanoss?.review) && (result.scanoss?.counts?.decide ?? 0) > 0;
+}
+
+/** The Overview's way into the review: how many sources wait, why, and the one
+ *  primary button of the screen. Renders nothing when nothing waits. */
+export function MatchReviewEntry({ result, scanId }: { result: DoneEvent; scanId: string | null }) {
   const { t, i18n } = useTranslation();
+  const fmt = useFormatNumber();
+  const counts = result.scanoss?.counts;
+  const page = reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
+  if (!counts || !page || !scanId || !hasPendingMatches(result)) return null;
+  return (
+    <div className="bl-ovrow bl-match-entry" data-testid="match-entry">
+      <span className="bl-ovrow-icon" style={{ color: "var(--fgColor-attention)" }}>
+        <CodeSquareIcon size={16} />
+      </span>
+      <span className="bl-ovrow-text">
+        <span>{t("matchReview.waiting", { count: counts.decide, n: fmt(counts.decide) })}</span>
+        <span className="bl-muted bl-small">
+          {pendingReasons(counts)
+            .map(([reason, n]) => `${t(`matchReview.reason.${reason}`)} ${fmt(n)}`)
+            .join(", ")}
+        </span>
+      </span>
+      <LinkButton variant="primary" size="small" href={fileUrl(scanId, page)} target="_blank" rel="noopener noreferrer" trailingVisual={LinkExternalIcon}>
+        {t("matchReview.start")}
+      </LinkButton>
+    </div>
+  );
+}
+
+/**
+ * The source match review of a scan that kept its match result: the sources per
+ * tier, the review page, and the way back for the decisions file it downloads.
+ * A scan whose search found nothing says so in one line. On the Overview the
+ * review page opens from the entry row while something waits; `screen` is the
+ * section of its own, where the box carries that button.
+ */
+export function MatchReview({
+  result,
+  scanId,
+  screen = false,
+  onResultsChange,
+}: {
+  result: DoneEvent;
+  scanId: string | null;
+  screen?: boolean;
+  /** The reviewed SBOM was written, so the artifact list changed. */
+  onResultsChange?: (files: ResultFile[]) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const fmt = useFormatNumber();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<MatchDecisionsOutcome | null>(null);
-  const pages = result.scanoss?.review;
-  if (!pages || !scanId) return null;
-  const page = (i18n.resolvedLanguage ?? i18n.language ?? "en").startsWith("ko")
-    ? (pages.ko ?? pages.en)
-    : (pages.en ?? pages.ko);
-  if (!page) return null;
+  const scanoss = result.scanoss;
+  if (!scanoss) return null;
+  if (!scanoss.review) {
+    return scanoss.status === "no-match" ? (
+      <p className="bl-muted bl-small bl-flat" data-testid="scanoss-no-match">
+        {t("matchReview.none")}
+        {result.scanConfig?.matchPartial === false && ` ${t("matchReview.partialOff")}`}
+      </p>
+    ) : null;
+  }
+  const page = reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
+  if (!page || !scanId) return null;
+  const counts = scanoss.counts;
+  const showOpen = screen || !hasPendingMatches(result);
+  const reviewed = reviewedSbomName(result);
 
   const send = async (file: File) => {
     setBusy(true);
     setOutcome(null);
-    setOutcome(await applyMatchDecisions(scanId, await file.text()));
+    const next = await applyMatchDecisions(scanId, await file.text());
+    setOutcome(next);
     setBusy(false);
+    if (next.ok && next.results) onResultsChange?.(next.results);
   };
 
   return (
     <section className="bl-box" data-testid="match-review" aria-labelledby="match-review-title">
-      <div className="bl-box-head"><h2 id="match-review-title">{t("matchReview.title")}</h2></div>
-      <div className="bl-box-body">
+      <div className="bl-box-head"><h2 id="match-review-title">{t(screen ? "matchReview.screenTitle" : "matchReview.title")}</h2></div>
+      <div className="bl-box-body bl-stack-8">
         <p className="bl-muted bl-small bl-flat">{t("matchReview.body")}</p>
-        <p className="bl-inline bl-wrap">
-          <a href={fileUrl(scanId, page)} target="_blank" rel="noopener noreferrer">{t("matchReview.open")}</a>
+        {counts && (
+          <dl className="bl-match-tiers" data-testid="match-counts">
+            {(["decide", "auto", "reference"] as const).map((tier) => (
+              <div key={tier}>
+                <dt>{t(`matchReview.tier.${tier}`)}</dt>
+                <dd data-testid={`match-count-${tier}`}>{fmt(counts[tier])}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {/* The entry row of the Overview names the reasons; this screen has none. */}
+        {screen && counts && counts.decide > 0 && (
+          <p className="bl-muted bl-small bl-flat" data-testid="match-reasons">
+            {pendingReasons(counts)
+              .map(([reason, n]) => `${t(`matchReview.reason.${reason}`)} ${fmt(n)}`)
+              .join(", ")}
+          </p>
+        )}
+        <p className="bl-inline bl-wrap bl-flat">
+          {showOpen && (
+            <LinkButton
+              variant={screen || !counts ? "primary" : "default"}
+              size="small"
+              href={fileUrl(scanId, page)}
+              target="_blank"
+              rel="noopener noreferrer"
+              trailingVisual={LinkExternalIcon}
+            >
+              {t("matchReview.open")}
+            </LinkButton>
+          )}
           <Button size="small" disabled={busy} onClick={() => input.current?.click()}>{t("matchReview.upload")}</Button>
         </p>
         <input
@@ -62,6 +155,16 @@ export function MatchReview({ result, scanId }: { result: DoneEvent; scanId: str
             </p>
           )}
         </div>
+        {outcome?.ok !== true && (
+          <p className="bl-muted bl-small bl-flat" data-testid="match-reviewed">
+            {t("matchReview.reviewedLabel")}{" "}
+            {reviewed ? (
+              <a href={fileUrl(scanId, reviewed)} download={reviewed}>{reviewed}</a>
+            ) : (
+              t("matchReview.reviewedNone")
+            )}
+          </p>
+        )}
       </div>
     </section>
   );

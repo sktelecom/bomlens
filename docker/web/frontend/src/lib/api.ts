@@ -859,6 +859,20 @@ export function errorCodeOf(e: { code?: string | null; errorCode?: string | null
   return e?.code || e?.errorCode || undefined;
 }
 
+/** What a source match scan left to review, counted per source (a component, or
+ *  one file that several sources claim). */
+export interface MatchCounts {
+  /** Waiting for a person's decision. */
+  decide: number;
+  /** Confirmed by evidence. */
+  auto: number;
+  /** Small matches, listed for information only. */
+  reference: number;
+  decided: number;
+  /** Why the waiting ones wait; one source can have several reasons. */
+  reasons: Record<string, number>;
+}
+
 export interface DoneEvent {
   ok: boolean;
   /** Machine-readable failure code, when the server has one
@@ -903,6 +917,8 @@ export interface DoneEvent {
     count: number;
     /** Review page file names, when the scan kept its partial match result. */
     review?: { en?: string; ko?: string };
+    /** Sources per review tier. Absent when the server could not count them. */
+    counts?: MatchCounts;
   } | null;
   /** The settings this scan ran with, for the "Re-scan" action. Absent on
    *  older payloads / history that predate the field. */
@@ -1901,7 +1917,7 @@ export async function importVex(scanId: string, text: string): Promise<VexImport
 }
 
 export type MatchDecisionsOutcome =
-  | { ok: true; file: string; matched: number; leftOut: number; pending: number }
+  | { ok: true; file: string; matched: number; leftOut: number; pending: number; results?: ResultFile[] }
   | { ok: false; status: number };
 
 /** Apply a source match decisions file (its text) to a finished scan: the server
@@ -1916,7 +1932,14 @@ export async function applyMatchDecisions(scanId: string, text: string): Promise
     });
     if (!res.ok) return { ok: false, status: res.status };
     const j = await res.json();
-    return { ok: true, file: String(j.file), matched: Number(j.matched), leftOut: Number(j.leftOut), pending: Number(j.pending) };
+    return {
+      ok: true,
+      file: String(j.file),
+      matched: Number(j.matched),
+      leftOut: Number(j.leftOut),
+      pending: Number(j.pending),
+      results: Array.isArray(j.results) ? j.results : undefined,
+    };
   } catch {
     return { ok: false, status: 0 };
   }

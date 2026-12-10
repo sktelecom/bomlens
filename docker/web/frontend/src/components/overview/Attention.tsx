@@ -21,6 +21,7 @@ import { formatDateTime, useFormatNumber } from "@/lib/format";
 import { type AttentionItem, firstChecks, overviewAttention, staleRows } from "@/lib/overview";
 import { scanHash } from "@/lib/route";
 
+import { hasPendingMatches, MatchReviewEntry } from "./MatchReview";
 import { OvRow } from "./parts";
 
 const FIRST_ICON = { knownExploited: FlameIcon, fixableSevere: ToolsIcon, requiredItems: ChecklistIcon } as const;
@@ -94,7 +95,8 @@ export function AttentionBox({
       href: to(row.target, row.query),
     })),
   ];
-  if (items.length === 0 && rows.length === 0) return null;
+  const matches = Boolean(scanId) && hasPendingMatches(result);
+  if (items.length === 0 && rows.length === 0 && !matches) return null;
 
   const asOf = generatedAt ? t("overview.firstChecks.asOf", { time: formatDateTime(generatedAt, i18n.language) }) : "";
   const onlyAttention = items.length === 0;
@@ -105,6 +107,7 @@ export function AttentionBox({
         <h2 id="ov-attn-title">{t(onlyAttention ? "overview.needsAttention" : "overview.firstChecks.title")}</h2>
         {!onlyAttention && <span className="bl-muted bl-small">{t("overview.firstChecks.note")}</span>}
       </div>
+      <MatchReviewEntry result={result} scanId={scanId} />
       {items.length > 0 && (
         <ol className="bl-ovlist">
           {items.map((item) => {

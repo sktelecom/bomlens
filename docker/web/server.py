@@ -3519,6 +3519,40 @@ def _has_matches(path):
                for matches in _as_dict(data).values() for m in _dicts(matches))
 
 
+# {raw result path: ((mtime_ns, size), counts or None)}. A scan is opened far more
+# often than its match result changes. A failure is remembered too, so a result
+# that cannot be counted is not tried again on every open.
+_MATCH_COUNTS_CACHE = {}
+
+
+def match_counts(raw):
+    """How many sources of a raw match result wait for a decision and how many the
+    review page settles or only lists (`snippet-review.py counts`, the same grouping
+    as `queue`). None when it cannot be computed; the review page still opens."""
+    try:
+        st = os.stat(raw)
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _MATCH_COUNTS_CACHE.get(raw)
+        if hit and hit[0] == sig:
+            return hit[1]
+    except OSError:
+        return None
+    counts = None
+    try:
+        r = subprocess.run([sys.executable, os.path.join(LIB_DIR, "snippet-review.py"), "counts", raw],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if r.returncode != 0:
+            raise ValueError(r.stderr.decode("utf-8", "replace")[-500:])
+        got = json.loads(r.stdout.decode("utf-8"))
+        counts = {k: int(got[k]) for k in ("decide", "auto", "reference", "decided")}
+        counts["reasons"] = {str(k): int(v) for k, v in _as_dict(got.get("reasons")).items()}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as err:
+        sys.stderr.write("[ui] could not count the source matches in %s: %s\n" % (os.path.basename(raw), err))
+        counts = None
+    _MATCH_COUNTS_CACHE[raw] = (sig, counts)
+    return counts
+
+
 def scanoss_status(run_id):
     """SCANOSS vendored-ID outcome for the UI, read from the vendored SBOM's
     metadata: 'unavailable' (search failed — rate limit / no network / no token),
@@ -3547,6 +3581,9 @@ def scanoss_status(run_id):
                 pages[lang] = os.path.basename(page)
         if pages:
             out["review"] = pages
+            counts = match_counts(raw)
+            if counts:
+                out["counts"] = counts
     return out
 
 

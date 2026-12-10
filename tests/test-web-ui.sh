@@ -8904,7 +8904,22 @@ echo "$hdr" | grep -qi '^content-security-policy: sandbox allow-scripts' && ! ec
     && pass "the review page is served sandboxed, outside the app's origin" || fail "review page headers" "$hdr"
 curl -fsS "$BASE/scan?id=md_1.0" | grep -q '"review": {"en": "md_1.0_vendored_review.html"}' \
     && pass "the scan detail names the review page" || fail "scan detail has no review page"
-cp "$MD/md_1.0_vendored_raw.json" "$WORK/raw.keep"; echo '{"a.c":[{"id":"none"}]}' > "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'reasons': {'partial': 1}}, c
+" 2>/dev/null \
+    && pass "the scan reports how many source matches wait for a decision, and why" || fail "scanoss counts"
+# A match result the review script cannot group still offers its review page.
+cp "$MD/md_1.0_vendored_raw.json" "$WORK/raw.keep"
+echo '{"a.c":[{"id":"snippet","component":"odd","purl":5}]}' > "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+s = json.load(sys.stdin)['scanoss']
+assert s['review'] == {'en': 'md_1.0_vendored_review.html'} and 'counts' not in s, s
+" 2>/dev/null \
+    && pass "when counting fails the counts are left out and the review page is still offered" || fail "scanoss counts failure"
+echo '{"a.c":[{"id":"none"}]}' > "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/scan?id=md_1.0" | grep -q 'md_1.0_vendored_review' \
     && fail "a result with no match offers a review" || pass "a result with no match offers no review"
 cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"

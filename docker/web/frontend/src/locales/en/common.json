@@ -1,13 +1,33 @@
 {
   "matchReview": {
     "title": "Source match review",
+    "screenTitle": "Matches and decisions",
     "body": "Decide the partial matches on the review page, then send back the decisions file it downloads. A copy of the SBOM with the decisions applied is written; the SBOM and reports of this scan stay as they are. Download your decisions before closing the page.",
+    "waiting_one": "{{n}} source match is waiting for a decision",
+    "waiting_other": "{{n}} source matches are waiting for a decision",
+    "start": "Start review",
+    "tier": {
+      "decide": "To decide",
+      "auto": "Confirmed by evidence",
+      "reference": "For information"
+    },
+    "reason": {
+      "contest": "Several sources",
+      "partial": "Partial copy",
+      "versions": "Versions differ",
+      "license": "No license found",
+      "copyleft": "Copyleft license"
+    },
     "open": "Open the review page",
     "upload": "Apply a decisions file",
     "applied": "Applied {{matched}} decision(s): {{leftOut}} component(s) left out, {{pending}} still to decide. Reviewed SBOM:",
     "noMatch": "No decision in this file applies to this scan.",
     "invalid": "This is not a decisions file from the review page.",
-    "failed": "The decisions could not be applied."
+    "failed": "The decisions could not be applied.",
+    "reviewedLabel": "Reviewed SBOM:",
+    "reviewedNone": "not made yet",
+    "none": "No source matches were found.",
+    "partialOff": "The search for partial matches was off."
   },
   "appTitle": "BomLens",
   "subtitle": "SBOM, open-source notices and security reports for a single project, in one run",
@@ -228,8 +248,6 @@
     "sbomGraphEmptyBody": "The transitive-dependency analyzer ran successfully, but the dependency relationships appear to have been lost in a later processing step. If a re-scan still comes up empty, please report it as a defect.",
     "scanossUnavailableTitle": "SCANOSS search didn't complete",
     "scanossUnavailableBody": "The OSSKB lookup was blocked (rate limit, no network, or no token). The free OSSKB endpoint is rate-limited for anonymous use. Add a SCANOSS token under Result quality and scan again to get results.",
-    "scanossNoMatchTitle": "No copied open source found",
-    "scanossNoMatchBody": "SCANOSS searched successfully but found no third-party open source copied directly into the source: either there is none, or the code isn't in OSSKB.",
     "vendoredBadge": "vendored",
     "vendoredBadgeHint": "Identified by SCANOSS as open source copied into the sources",
     "declaredFirstParty": "first-party",
@@ -725,6 +743,7 @@
     "components": "Components",
     "dependencies": "Dependencies",
     "sourceTree": "Source tree",
+    "matches": "Source match review",
     "vulnerabilities": "Vulnerabilities",
     "licenses": "Licenses",
     "conformance": "Conformance check",
@@ -1042,10 +1061,6 @@
       "scanossUnavailable": {
         "title": "Open source copied into the source may be missing",
         "short": "The search for copied-in open source did not complete."
-      },
-      "scanossNoMatch": {
-        "title": "No open source copied into the source was found",
-        "short": "No copied-in open source was found."
       },
       "unpinned": {
         "title": "Versions may differ from what you installed",

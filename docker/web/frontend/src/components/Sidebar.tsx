@@ -3,6 +3,7 @@
 
 import {
   ChecklistIcon,
+  CodeSquareIcon,
   CpuIcon,
   FileDirectoryIcon,
   FileIcon,
@@ -18,7 +19,7 @@ import {
   SidebarCollapseIcon,
   SidebarExpandIcon,
 } from "@primer/octicons-react";
-import { IconButton, NavList } from "@primer/react";
+import { CounterLabel, IconButton, NavList } from "@primer/react";
 import { SkeletonText } from "@primer/react/experimental";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,6 +63,7 @@ const SECTION_ICON: Record<SectionId, Icon> = {
   components: PackageIcon,
   dependencies: GitBranchIcon,
   sourceTree: FileDirectoryIcon,
+  matches: CodeSquareIcon,
   inputSbom: FileIcon,
   vulnerabilities: ShieldIcon,
   licenses: LawIcon,
@@ -224,6 +226,16 @@ export function Sidebar({
                   {count !== undefined && " "}
                   {count !== undefined && (
                     <NavList.TrailingVisual>
+                      {/* Work left to do, not a size: a counter, marked while
+                          anything waits. */}
+                      {s.id === "matches" ? (
+                        <CounterLabel
+                          className={count === 0 ? undefined : "bl-count-attention"}
+                          data-testid="nav-count-matches"
+                        >
+                          {typeof count === "number" ? fmt(count) : count}
+                        </CounterLabel>
+                      ) : (
                       <span className="bl-count" title={note} data-testid={`nav-count-${s.id}`}>
                         {typeof count === "number" ? (
                           fmt(count)
@@ -239,6 +251,7 @@ export function Sidebar({
                           count
                         )}
                       </span>
+                      )}
                     </NavList.TrailingVisual>
                   )}
                 </NavList.Item>

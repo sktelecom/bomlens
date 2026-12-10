@@ -17,6 +17,7 @@ const SOURCE_SCAN: ScanContext = {
   hasDependencies: true,
   hasSourceTree: false,
   hasInputSbom: false,
+  hasMatchReview: false,
   hasConformance: false,
 };
 const AI_SCAN: ScanContext = {
@@ -25,6 +26,7 @@ const AI_SCAN: ScanContext = {
   hasDependencies: true,
   hasSourceTree: true,
   hasInputSbom: true,
+  hasMatchReview: false,
   hasConformance: true,
 };
 // A supplier SBOM uploaded for review (ANALYZE) with no AI model: it produces a
@@ -35,6 +37,7 @@ const SUPPLIER_SBOM: ScanContext = {
   hasDependencies: true,
   hasSourceTree: false,
   hasInputSbom: true,
+  hasMatchReview: false,
   hasConformance: true,
 };
 // A plain source scan with a conformance report on its OWN generated SBOM —
@@ -46,6 +49,7 @@ const GENERATED_SBOM: ScanContext = {
   hasDependencies: true,
   hasSourceTree: true,
   hasInputSbom: false,
+  hasMatchReview: false,
   hasConformance: true,
 };
 // An AI SBOM BomLens generated itself (AIBOM/model-file/dataset) — no upload,
@@ -59,6 +63,7 @@ const GENERATED_AI_SBOM: ScanContext = {
   hasDependencies: false,
   hasSourceTree: false,
   hasInputSbom: false,
+  hasMatchReview: false,
   hasConformance: true,
 };
 
@@ -161,5 +166,13 @@ describe("visibleGroups — scan-type + data adaptation", () => {
     expect(JSON.stringify(NAV_GROUPS.map((g) => g.sections.length))).toBe(before);
     expect(visibleSectionIds(EMPTY_SCAN)[0]).toBe("overview");
     expect(visibleSectionIds(AI_SCAN)[0]).toBe("overview");
+  });
+});
+
+describe("source match review", () => {
+  it("sits under the source tree, for a scan with a match result only", () => {
+    const ids = visibleSectionIds({ ...GENERATED_SBOM, hasMatchReview: true });
+    expect(ids[ids.indexOf("sourceTree") + 1]).toBe("matches");
+    expect(visibleSectionIds(GENERATED_SBOM)).not.toContain("matches");
   });
 });

@@ -7,6 +7,7 @@
 Usage:
   snippet-review.py page  <scan-raw.json> [--lang en|ko] [--root <source dir>] [--origin <release sources dir>] [--decisions file.json] > review.html
   snippet-review.py queue <scan-raw.json> [--decisions file.json]
+  snippet-review.py counts <scan-raw.json> [--decisions file.json]
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
   snippet-review.py stamp <scan-raw.json> --root <source dir>
   snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> > reviewed-bom.json
@@ -812,6 +813,27 @@ def cmd_queue(args):
     return 0
 
 
+def cmd_counts(args):
+    """The tier sizes of the queue as one JSON line. `decide` is what `queue` lists; an item that has a
+    decision is counted under `decided` only, whatever its tier."""
+    raw = read_raw(args.raw)
+    if raw is None:
+        return 1
+    done = load_decisions(args.decisions)
+    out = {"decide": 0, "auto": 0, "reference": 0, "decided": 0}
+    reasons = collections.Counter()
+    for i in groups_of(raw):
+        if verdict_of(i, done):
+            out["decided"] += 1
+            continue
+        out[i["tier"]] += 1
+        if i["tier"] == "decide":
+            reasons.update(i["reasons"])
+    out["reasons"] = dict(reasons)
+    print(json.dumps(out))
+    return 0
+
+
 def component_of(item, review):
     """A component for a source a person accepted although the scan's own list did not carry it."""
     vers = item.get("versions") or {}
@@ -1043,6 +1065,7 @@ def main(argv=None):
     p = sub.add_parser("page"); p.add_argument("raw"); p.add_argument("--lang", choices=sorted(STRINGS), default="en")
     p.add_argument("--root"); p.add_argument("--origin"); p.add_argument("--decisions"); p.set_defaults(fn=cmd_page)
     q = sub.add_parser("queue"); q.add_argument("raw"); q.add_argument("--decisions"); q.set_defaults(fn=cmd_queue)
+    n = sub.add_parser("counts"); n.add_argument("raw"); n.add_argument("--decisions"); n.set_defaults(fn=cmd_counts)
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
     s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
     b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.set_defaults(fn=cmd_apply_bom)

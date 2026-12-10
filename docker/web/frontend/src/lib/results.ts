@@ -61,6 +61,7 @@ export function deriveScanContext(result: DoneEvent | null): ScanContext {
     hasDependencies: Boolean(sbomFileName(result)),
     hasSourceTree: Boolean(sourceTreeFileName(result)),
     hasInputSbom: Boolean(inputSbomFileName(result)),
+    hasMatchReview: Boolean(result.scanoss?.review),
     hasConformance: (result.conformance?.checks ?? []).length > 0,
   };
 }
@@ -136,6 +137,8 @@ export function sectionCounts(
     // it before the reader gets there. Same rule the dependency badge uses.
     vulnerabilities: result.security ? result.security.TOTAL : undefined,
     conformance: conformanceCount(result),
+    // What still waits for a decision; absent when the server could not count.
+    matches: result.scanoss?.counts?.decide,
     licenses: licenses.size > 0 ? licenses.size : undefined,
     artifacts: result.results.length,
     // The section is "Models & datasets" and shows both, so the badge counts
