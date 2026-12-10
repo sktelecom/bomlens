@@ -61,7 +61,7 @@ export function deriveScanContext(result: DoneEvent | null): ScanContext {
     hasDependencies: Boolean(sbomFileName(result)),
     hasSourceTree: Boolean(sourceTreeFileName(result)),
     hasInputSbom: Boolean(inputSbomFileName(result)),
-    hasMatchReview: Boolean(result.scanoss?.review),
+    hasMatchReview: Boolean(result.scanoss?.review || result.scanoss?.reviewData),
     hasConformance: (result.conformance?.checks ?? []).length > 0,
   };
 }

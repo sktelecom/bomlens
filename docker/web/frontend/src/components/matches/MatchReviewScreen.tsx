@@ -1,0 +1,700 @@
+// Copyright 2026 SK Telecom Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+  CheckCircleIcon,
+  CodeSquareIcon,
+  DownloadIcon,
+  PersonIcon,
+  UploadIcon,
+} from "@primer/octicons-react";
+import { ActionList, ActionMenu, Button, LinkButton, ProgressBar, Spinner } from "@primer/react";
+import { Blankslate } from "@primer/react/experimental";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
+
+import {
+  applyMatchReview,
+  type DoneEvent,
+  fileUrl,
+  importMatchDecisions,
+  loadMatchReview,
+  type MatchDecision,
+  type MatchDecisionKind,
+  type MatchDecisionSaved,
+  type MatchItem,
+  type MatchReviewData,
+  type MatchState,
+  saveMatchDecision,
+  undoMatchDecision,
+} from "@/lib/api";
+import { useFormatNumber } from "@/lib/format";
+import { reviewedSbomName, reviewPage } from "@/lib/matchReview";
+import {
+  asTab,
+  buildEntry,
+  decidedProgress,
+  type DecisionFields,
+  decisionKinds,
+  decisionsFile,
+  defaultTab,
+  entryName,
+  isOneStep,
+  MATCH_TABS,
+  type MatchSort,
+  namesItem,
+  nextKey,
+  readReviewer,
+  repeatEntry,
+  sameItem,
+  saveReviewer,
+  visibleItems,
+} from "@/lib/matches";
+import { newHash, type RouteQuery, scanHash } from "@/lib/route";
+
+import { useDecisionText } from "./labels";
+import { type DetailView, FRESH_VIEW, MatchDetail } from "./MatchDetail";
+import { ApplyDialog, DecisionDialog, HelpDialog, ReviewerDialog } from "./MatchDialogs";
+import { MatchList } from "./MatchList";
+import { MatchTabs } from "./MatchTabs";
+import "./matches.css";
+
+/** The result header puts the screen's actions into this element. */
+export const MATCH_ACTIONS_SLOT = "bl-match-actions";
+
+type Load = { status: "loading" } | { status: "none" } | { status: "error" } | { status: "ready"; data: MatchReviewData };
+
+type OpenDialog =
+  | { type: "decide"; kind: MatchDecisionKind; item: MatchItem }
+  /** The reviewer's name, then what was asked for. */
+  | { type: "name"; then?: MatchDecisionKind | "repeat" }
+  | { type: "apply" }
+  | { type: "help" };
+
+interface Made {
+  file: string;
+  matched: number;
+  leftOut: number;
+  pending: number;
+  components: number;
+}
+
+/** Keys the screen answers to that decide something. */
+const DECIDE_KEYS: Record<string, MatchDecisionKind> = {
+  a: "add",
+  o: "ours",
+  x: "coincidence",
+  l: "later",
+  d: "declared",
+  v: "version",
+};
+
+/**
+ * The review of a scan's source matches. The address names the tab and the item
+ * (`#/scan/<id>/matches/<item>?tab=…`), so back, forward and a shared link work;
+ * decisions are saved on the server as they are made.
+ */
+export function MatchReviewScreen({
+  result,
+  scanId,
+  item: routeItem,
+  query,
+  onNavigate,
+  onResultPatch,
+  fallback,
+}: {
+  result: DoneEvent;
+  scanId: string;
+  item?: string;
+  query?: RouteQuery;
+  /** Put a tab and an item in the address; `replace` keeps them out of history. */
+  onNavigate: (item: string | undefined, tab: MatchState, replace: boolean) => void;
+  onResultPatch?: (patch: Partial<DoneEvent>) => void;
+  /** Shown for a scan that kept no data for this screen. */
+  fallback: ReactNode;
+}) {
+  const { t, i18n } = useTranslation();
+  const fmt = useFormatNumber();
+  const decisionText = useDecisionText();
+  const [load, setLoad] = useState<Load>({ status: "loading" });
+  const [reviewer, setReviewer] = useState(readReviewer);
+  const [search, setSearch] = useState("");
+  const [reasons, setReasons] = useState<ReadonlySet<string>>(new Set());
+  const [sort, setSort] = useState<MatchSort>("lines");
+  const [listHidden, setListHidden] = useState(() => window.matchMedia("(max-width: 1023px)").matches);
+  const [viewState, setView] = useState<DetailView & { key: string }>({ ...FRESH_VIEW, key: "" });
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [made, setMade] = useState<Made | null>(null);
+  /** A decision was saved in this visit, so the list's foot names it. */
+  const [justSaved, setJustSaved] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+
+  const reload = useCallback(async () => {
+    const got = await loadMatchReview(scanId);
+    if (got.ok) setLoad({ status: "ready", data: got });
+    else setLoad({ status: got.code === "no_review_data" ? "none" : "error" });
+  }, [scanId]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const data = load.status === "ready" ? load.data : null;
+
+  // The sidebar counter and the Overview follow the saved decisions.
+  useEffect(() => {
+    if (!data || !result.scanoss) return;
+    if (JSON.stringify(result.scanoss.counts) === JSON.stringify(data.counts)) return;
+    onResultPatch?.({ scanoss: { ...result.scanoss, counts: data.counts } });
+  }, [data, result.scanoss, onResultPatch]);
+
+  useEffect(() => setSlot(document.getElementById(MATCH_ACTIONS_SLOT)), [load.status]);
+
+  // The list and the detail fill what is left of the window, each scrolling.
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = splitRef.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      el.style.height = `${Math.max(480, window.innerHeight - top - 16)}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
+
+  const items = data?.items ?? [];
+  const tab: MatchState =
+    asTab(query?.tab) ?? items.find((i) => i.key === routeItem)?.state ?? defaultTab(items);
+  const visible = visibleItems(items, tab, { query: search, reasons }, sort);
+  const selected = visible.find((i) => i.key === routeItem) ?? visible[0] ?? null;
+  const viewKey = selected ? `${selected.kind}:${selected.key}` : "";
+  const view: DetailView = viewState.key === viewKey ? viewState : FRESH_VIEW;
+  const patchView = (patch: Partial<DetailView>) => setView({ ...view, ...patch, key: viewKey });
+
+  const go = (item: string | undefined, to: MatchState = tab) => onNavigate(item, to, true);
+
+  const failed = (res: { status: number }, fallbackKey: string) => {
+    if (res.status === 409) {
+      setDialog(null);
+      setNotice(t("matches.error.conflict"));
+      void reload();
+      return;
+    }
+    const key =
+      res.status === 0 ? "network" : res.status === 413 ? "tooLarge" : res.status === 422 ? "noMatch" : fallbackKey;
+    const text = t(`matches.error.${key}`);
+    if (dialog) setError(text);
+    else setNotice(text);
+  };
+
+  const merge = (res: MatchDecisionSaved, undone: boolean) =>
+    setLoad((was) => {
+      if (was.status !== "ready") return was;
+      const d = was.data;
+      return {
+        status: "ready",
+        data: {
+          ...d,
+          version: res.version,
+          counts: res.counts,
+          tabs: res.tabs,
+          reviewed: res.reviewed,
+          items: res.item ? d.items.map((i) => (sameItem(i, res.item!) ? res.item! : i)) : d.items,
+          decisions: undone ? d.decisions.slice(0, -1) : [...d.decisions, res.entry],
+        },
+      };
+    });
+
+  const submit = async (entry: MatchDecision, item: MatchItem) => {
+    if (!data || busy) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const res = await saveMatchDecision(scanId, data.version, entry);
+    setBusy(false);
+    if (!res.ok) return failed(res, "save");
+    const next = nextKey(visible, item);
+    merge(res, false);
+    setDialog(null);
+    setJustSaved(true);
+    setAnnouncement(t("matches.saved.one", { name: entryName(res.entry, items), what: decisionText(res.entry) }));
+    setView({ ...FRESH_VIEW, key: "" });
+    go(next);
+  };
+
+  /** A decision taken on the selected item, under `who`. */
+  const run = (kind: MatchDecisionKind, who: string) => {
+    if (!selected) return;
+    // A decision is not replaced by a mark: just move on.
+    if (kind === "later" && selected.state === "decided") return go(nextKey(visible, selected));
+    if (isOneStep(kind, selected)) {
+      const fields = kind === "add" ? { reason: t("matches.addReason") } : {};
+      void submit(buildEntry(selected, kind, who, fields, view.file), selected);
+      return;
+    }
+    setError(null);
+    setDialog({ type: "decide", kind, item: selected });
+  };
+  const repeat = (who: string) => {
+    const entry = selected && repeatEntry(selected, who);
+    if (entry && selected) void submit(entry, selected);
+  };
+  const decide = (kind: MatchDecisionKind) => {
+    if (busy) return;
+    if (!reviewer) setDialog({ type: "name", then: kind });
+    else run(kind, reviewer);
+  };
+
+  const undo = async () => {
+    if (!data?.decisions.length || busy) return;
+    setBusy(true);
+    setNotice(null);
+    const res = await undoMatchDecision(scanId, data.version);
+    setBusy(false);
+    if (!res.ok) return failed(res, "save");
+    merge(res, true);
+    setJustSaved(false);
+    setAnnouncement(t("matches.saved.undone", { name: entryName(res.entry, items) }));
+    setView({ ...FRESH_VIEW, key: "" });
+    if (res.item) {
+      setSearch("");
+      setReasons(new Set());
+      go(res.item.key, res.item.state);
+    }
+  };
+
+  const importFile = async (file: File) => {
+    setNotice(null);
+    const res = await importMatchDecisions(scanId, await file.text());
+    if (!res.ok) {
+      const key = res.status === 422 ? "noMatch" : res.status === 400 || res.status === 413 ? "invalid" : "import";
+      setNotice(t(`matches.error.${key}`));
+      return;
+    }
+    setNotice(t("matches.imported", { added: fmt(res.added), skipped: fmt(res.skipped) }));
+    await reload();
+  };
+
+  const exportFile = () => {
+    if (!data) return;
+    const url = URL.createObjectURL(new Blob([decisionsFile(data.decisions)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "snippet-decisions.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const make = async () => {
+    if (!data || busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await applyMatchReview(scanId, data.version);
+    setBusy(false);
+    if (!res.ok) return failed(res, res.code === "no_sbom" ? "noSbom" : "apply");
+    setLoad({ status: "ready", data: { ...data, version: res.version, counts: res.counts, tabs: res.tabs, reviewed: res.reviewed } });
+    setMade(res);
+    setDialog(null);
+    setNotice(null);
+    onResultPatch?.({ results: res.results, scanoss: result.scanoss && { ...result.scanoss, counts: res.counts } });
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (!data || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const el = e.target instanceof Element ? e.target : null;
+    if (el?.closest("input:not([type=radio]), textarea, select, [contenteditable='true']")) return;
+    // A dialog or a menu has the keyboard while it is open.
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+    const take = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const key = e.key;
+    if (key === "?") {
+      take();
+      setDialog({ type: "help" });
+      return;
+    }
+    if (key === "/") {
+      take();
+      setListHidden(false);
+      window.setTimeout(() => searchRef.current?.focus(), 0);
+      return;
+    }
+    const inList = Boolean(el?.closest(".bl-mr-rows"));
+    if (key === "j" || key === "k" || (inList && (key === "ArrowDown" || key === "ArrowUp"))) {
+      take();
+      if (!visible.length) return;
+      const step = key === "j" || key === "ArrowDown" ? 1 : -1;
+      const at = selected ? visible.findIndex((i) => sameItem(i, selected)) : -1;
+      const to = visible[Math.max(0, Math.min(visible.length - 1, at + step))];
+      go(to.key);
+      // The keyboard stays on the row it moved to.
+      if (inList) {
+        window.setTimeout(() => splitRef.current?.querySelector<HTMLElement>('.bl-mr-item[aria-current="true"]')?.focus(), 0);
+      }
+      return;
+    }
+    if (key === "u") {
+      take();
+      void undo();
+      return;
+    }
+    if (!selected) return;
+    const contest = selected.kind === "contest";
+    if (key === "n" || key === "p") {
+      take();
+      patchView({ tab: "compare", region: view.region + (key === "n" ? 1 : -1) });
+      return;
+    }
+    if ((key === "[" || key === "]") && !contest) {
+      take();
+      const n = selected.files.length;
+      patchView({ tab: "compare", region: 0, file: (view.file + (key === "]" ? 1 : -1) + n) % n });
+      return;
+    }
+    const open = selected.state !== "decided" || view.changing;
+    if (contest && /^[1-9]$/.test(key)) {
+      if (Number(key) <= selected.files.length) {
+        take();
+        patchView({ file: Number(key) - 1, region: 0 });
+      }
+      return;
+    }
+    if (contest && key === "Enter" && open && !el?.closest("button, a, summary, input")) {
+      take();
+      decide("origin");
+      return;
+    }
+    const kind = DECIDE_KEYS[key];
+    if (kind && open && decisionKinds(selected).includes(kind)) {
+      take();
+      decide(kind);
+    }
+  };
+  const keyHandler = useRef(onKey);
+  keyHandler.current = onKey;
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => keyHandler.current(e);
+    // Before the shell's own "?" list, which sits further along the same event.
+    window.addEventListener("keydown", listen, true);
+    return () => window.removeEventListener("keydown", listen, true);
+  }, []);
+
+  if (load.status === "none") return <>{fallback}</>;
+  if (load.status === "loading") {
+    return (
+      <p className="bl-muted bl-inline" role="status">
+        <Spinner size="small" srText={null} /> {t("matches.loading")}
+      </p>
+    );
+  }
+  if (load.status === "error" || !data) {
+    return (
+      <div className="bl-mr-banner" role="alert">
+        <span>{t("matches.error.load")}</span>
+        <Button
+          size="small"
+          onClick={() => {
+            setLoad({ status: "loading" });
+            void reload();
+          }}
+        >
+          {t("retry")}
+        </Button>
+      </div>
+    );
+  }
+
+  const page = reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
+  const sbom = result.results.find((f) => f.name.endsWith("_bom.json"))?.name;
+  const reviewedFile = data.reviewed?.file ?? reviewedSbomName(result);
+  const reviewedOut = sbom ? sbom.replace(/\.json$/, ".reviewed.json") : `${scanId}_bom.reviewed.json`;
+  const progress = decidedProgress(data.counts);
+  const fileCount = new Set(data.items.flatMap((i) => i.files.map((f) => f.path))).size;
+  const decidedCount = data.tabs.decided;
+  const left = data.tabs.decide + data.tabs.recheck;
+  const lastEntry = data.decisions[data.decisions.length - 1];
+
+  const actions = (
+    <>
+      <Button variant="invisible" size="small" aria-keyshortcuts="?" onClick={() => setDialog({ type: "help" })}>
+        {t("matches.actions.shortcuts")}
+      </Button>
+      <ActionMenu>
+        <ActionMenu.Button size="small">{t("matches.actions.file")}</ActionMenu.Button>
+        <ActionMenu.Overlay width="medium" align="end">
+          <ActionList>
+            <ActionList.Item disabled={!data.decisions.length} onSelect={exportFile}>
+              <ActionList.LeadingVisual>
+                <DownloadIcon />
+              </ActionList.LeadingVisual>
+              {t("matches.actions.export")}
+              <ActionList.Description variant="block">{t("matches.actions.exportHint")}</ActionList.Description>
+            </ActionList.Item>
+            <ActionList.Item onSelect={() => fileRef.current?.click()}>
+              <ActionList.LeadingVisual>
+                <UploadIcon />
+              </ActionList.LeadingVisual>
+              {t("matches.actions.import")}
+              <ActionList.Description variant="block">{t("matches.actions.importHint")}</ActionList.Description>
+            </ActionList.Item>
+            {page && (
+              <>
+                <ActionList.Divider />
+                <ActionList.LinkItem href={fileUrl(scanId, page)} download={page}>
+                  <ActionList.LeadingVisual>
+                    <DownloadIcon />
+                  </ActionList.LeadingVisual>
+                  {t("matches.actions.offline")}
+                  <ActionList.Description variant="block">{t("matches.actions.offlineHint")}</ActionList.Description>
+                </ActionList.LinkItem>
+              </>
+            )}
+          </ActionList>
+        </ActionMenu.Overlay>
+      </ActionMenu>
+      <Button size="small" onClick={() => { setError(null); setDialog({ type: "apply" }); }}>
+        {t("matches.actions.make")}
+      </Button>
+    </>
+  );
+
+  return (
+    <div className="bl-mr" data-testid="match-screen">
+      {slot ? createPortal(actions, slot) : null}
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".json,application/json"
+        className="bl-visually-hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+        aria-label={t("matches.actions.import")}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importFile(file);
+        }}
+      />
+      <div className="bl-mr-summary">
+        <span className="bl-small bl-muted">
+          {t("matches.header.items", { count: data.items.length, n: fmt(data.items.length) })},{" "}
+          {t("matches.header.files", { count: fileCount, n: fmt(fileCount) })}
+        </span>
+        <span className="bl-mr-row bl-small">
+          <PersonIcon size={12} />
+          {reviewer ? t("matches.header.reviewer", { name: reviewer }) : t("matches.header.noReviewer")}
+          <Button size="small" variant="invisible" onClick={() => setDialog({ type: "name" })}>
+            {reviewer ? t("matches.header.change") : t("matches.header.set")}
+          </Button>
+        </span>
+        {progress && (
+          <span className="bl-mr-row bl-small" data-testid="match-screen-progress">
+            <span className="bl-mr-meter">
+              <ProgressBar progress={(progress.done / progress.total) * 100} aria-label={t("matchReview.progressLabel")} />
+            </span>
+            {t("matchReview.progress", { done: fmt(progress.done), total: fmt(progress.total) })}
+          </span>
+        )}
+        <span className="bl-small bl-muted">{t("matches.header.saved")}</span>
+        {reviewedFile && !made && (
+          <span className="bl-small" data-testid="match-reviewed">
+            {t("matchReview.reviewedLabel")}{" "}
+            <a href={fileUrl(scanId, reviewedFile)} download={reviewedFile}>{reviewedFile}</a>
+            {data.reviewed?.stale && ` (${t("matches.header.stale")})`}
+          </span>
+        )}
+      </div>
+
+      <div role="status">
+        {made && (
+          <div className="bl-mr-banner bl-mr-banner-success" data-testid="match-made">
+            <CheckCircleIcon size={16} />
+            <div className="bl-small">
+              <strong>{t("matches.made.title")}</strong>
+              <div>
+                {t("matches.made.body", {
+                  matched: fmt(made.matched),
+                  leftOut: fmt(made.leftOut),
+                  components: fmt(made.components),
+                  pending: fmt(made.pending),
+                })}{" "}
+                {data.reviewed?.stale && t("matches.header.stale")}
+              </div>
+            </div>
+            <LinkButton size="small" className="bl-mr-end" leadingVisual={DownloadIcon} href={fileUrl(scanId, made.file)} download={made.file}>
+              {t("matches.made.download", { file: made.file })}
+            </LinkButton>
+          </div>
+        )}
+        {notice && <p className="bl-mr-banner bl-small" data-testid="match-notice">{notice}</p>}
+      </div>
+      <div className="bl-visually-hidden" aria-live="polite">{announcement}</div>
+
+      {data.items.length === 0 ? (
+        <Blankslate>
+          <Blankslate.Visual>
+            <CodeSquareIcon size={24} />
+          </Blankslate.Visual>
+          <Blankslate.Heading as="h2">{t("matches.empty.noneTitle")}</Blankslate.Heading>
+          <Blankslate.Description>{t("matches.empty.noneBody")}</Blankslate.Description>
+          <LinkButton href={newHash()}>{t("matches.empty.newScan")}</LinkButton>
+        </Blankslate>
+      ) : (
+        <>
+          <MatchTabs
+            label={t("matches.tab.label")}
+            tabs={MATCH_TABS.map((id) => ({
+              id,
+              name: t(`matches.tab.${id}`),
+              count: fmt(data.tabs[id]),
+              attention: (id === "decide" || id === "recheck") && data.tabs[id] > 0,
+              current: tab === id,
+              href: scanHash(scanId, "matches", { tab: id }),
+            }))}
+          />
+          <div className={listHidden ? "bl-mr-split bl-mr-split-full" : "bl-mr-split"} ref={splitRef}>
+            {!listHidden && (
+              <MatchList
+                scanId={scanId}
+                tab={tab}
+                items={visible}
+                selected={selected}
+                query={search}
+                onQuery={setSearch}
+                reasons={reasons}
+                onToggleReason={(r) =>
+                  setReasons((was) => {
+                    const next = new Set(was);
+                    if (!next.delete(r)) next.add(r);
+                    return next;
+                  })
+                }
+                sort={sort}
+                onSort={setSort}
+                searchRef={searchRef}
+                onHide={() => setListHidden(true)}
+                footer={
+                  lastEntry ? (
+                    <>
+                      <span data-testid="match-last">
+                        {t(justSaved ? "matches.saved.just" : "matches.saved.last", {
+                          name: entryName(lastEntry, data.items),
+                          what: decisionText(lastEntry),
+                        })}
+                      </span>
+                      <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} aria-keyshortcuts="u" onClick={() => void undo()}>
+                        {t("matches.decide.undo")}
+                      </Button>
+                    </>
+                  ) : (
+                    <span>
+                      {t("matches.list.hint")} <kbd className="bl-kbd">j</kbd> <kbd className="bl-kbd">k</kbd>{" "}
+                      <kbd className="bl-kbd">?</kbd>
+                    </span>
+                  )
+                }
+              />
+            )}
+            <div className="bl-mr-detail">
+              {selected ? (
+                <MatchDetail
+                  key={viewKey}
+                  scanId={scanId}
+                  item={selected}
+                  data={data}
+                  view={view}
+                  onView={patchView}
+                  onDecide={decide}
+                  onRepeat={() => (reviewer ? repeat(reviewer) : setDialog({ type: "name", then: "repeat" }))}
+                  onUndo={() => void undo()}
+                  canUndo={Boolean(lastEntry && namesItem(lastEntry, selected))}
+                  busy={busy}
+                  onShowList={listHidden ? () => setListHidden(false) : undefined}
+                />
+              ) : (tab === "decide" || tab === "recheck") && left === 0 ? (
+                <Blankslate spacious>
+                  <Blankslate.Visual>
+                    <CheckCircleIcon size={24} />
+                  </Blankslate.Visual>
+                  <Blankslate.Heading as="h2">{t("matches.empty.doneTitle")}</Blankslate.Heading>
+                  <Blankslate.Description>
+                    {t("matches.empty.doneBody", { n: fmt(decidedCount) })}
+                  </Blankslate.Description>
+                  <Button variant="primary" onClick={() => { setError(null); setDialog({ type: "apply" }); }}>
+                    {t("matches.actions.make")}
+                  </Button>
+                </Blankslate>
+              ) : (
+                <>
+                  {listHidden && (
+                    <Button size="small" variant="invisible" onClick={() => setListHidden(false)}>
+                      {t("matches.list.show")}
+                    </Button>
+                  )}
+                  <Blankslate>
+                    <Blankslate.Heading as="h2">
+                      {search.trim() || reasons.size ? t("matches.list.noHit") : t("matches.list.emptyTab")}
+                    </Blankslate.Heading>
+                  </Blankslate>
+                </>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {dialog?.type === "decide" && (
+        <DecisionDialog
+          kind={dialog.kind}
+          item={dialog.item}
+          candidate={view.file}
+          reviewer={reviewer}
+          error={error}
+          busy={busy}
+          onSave={(fields: DecisionFields) =>
+            void submit(buildEntry(dialog.item, dialog.kind, reviewer, fields, view.file), dialog.item)
+          }
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.type === "name" && (
+        <ReviewerDialog
+          reviewer={reviewer}
+          onSave={(name) => {
+            const who = saveReviewer(name);
+            if (!who) return;
+            setReviewer(who);
+            setDialog(null);
+            if (dialog.then === "repeat") repeat(who);
+            else if (dialog.then) run(dialog.then, who);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.type === "apply" && (
+        <ApplyDialog
+          decided={decidedCount}
+          waiting={left}
+          file={reviewedOut}
+          error={error}
+          busy={busy}
+          onMake={() => void make()}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.type === "help" && <HelpDialog onClose={() => setDialog(null)} />}
+    </div>
+  );
+}

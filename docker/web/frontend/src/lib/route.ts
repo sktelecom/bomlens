@@ -14,6 +14,8 @@
  *   `#/scan/<id>`                 → a scan's Overview
  *   `#/scan/<id>/<section>`       → a scan's specific section
  *   `#/scan/<id>/<section>?…`     → that section with its filters applied
+ *   `#/scan/<id>/<section>/<item>` → one item of a section that has them (a
+ *                                    source match under review)
  *   `#/running/<id>`              → a scan still running: its progress, followed
  *                                   live, so a reload or another tab joins it
  *
@@ -38,7 +40,7 @@ export type Route =
   /** The External lookup screen. `query.q`, when present, is the term to
    *  prefill and look up immediately (a shared link or a GlobalSearch pick). */
   | { kind: "lookup"; query?: RouteQuery }
-  | { kind: "scan"; id: string; section: SectionId; query?: RouteQuery }
+  | { kind: "scan"; id: string; section: SectionId; item?: string; query?: RouteQuery }
   /** A running scan's progress screen, by run id. */
   | { kind: "running"; id: string };
 
@@ -72,7 +74,8 @@ export function parseHash(hash: string): Route {
     const id = safeDecode(parts[1]);
     if (id) {
       const section = (parts[2] ? safeDecode(parts[2]) : "") as SectionId;
-      const route: Route = { kind: "scan", id, section: section || DEFAULT_SECTION };
+      const item = parts[3] ? safeDecode(parts[3]) : "";
+      const route: Route = { kind: "scan", id, section: section || DEFAULT_SECTION, ...(item && { item }) };
       return query && Object.keys(query).length ? { ...route, query } : route;
     }
   }
@@ -91,7 +94,7 @@ export function buildHash(route: Route): string {
   const path = `#/scan/${encodeURIComponent(route.id)}`;
   const base =
     route.section && route.section !== DEFAULT_SECTION
-      ? `${path}/${encodeURIComponent(route.section)}`
+      ? `${path}/${encodeURIComponent(route.section)}${route.item ? `/${encodeURIComponent(route.item)}` : ""}`
       : path;
   const q = buildQuery(route.query);
   return q ? `${base}?${q}` : base;
@@ -101,8 +104,8 @@ export function buildHash(route: Route): string {
  * Hash for a scan's section (Overview when omitted) — for `<a href>` targets.
  * Pass `query` to link straight into a filtered view.
  */
-export function scanHash(id: string, section?: SectionId, query?: RouteQuery): string {
-  return buildHash({ kind: "scan", id, section: section ?? DEFAULT_SECTION, query });
+export function scanHash(id: string, section?: SectionId, query?: RouteQuery, item?: string): string {
+  return buildHash({ kind: "scan", id, section: section ?? DEFAULT_SECTION, item, query });
 }
 
 /** Parse a query string into a plain map, dropping empty values. */

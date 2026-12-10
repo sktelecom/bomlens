@@ -1,0 +1,231 @@
+// Copyright 2026 SK Telecom Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect, type Page } from "@playwright/test";
+
+import { fakeReview, ITEMS } from "./match-screen-fixtures";
+
+// The source match review in the app: the lists, the comparison, decisions and
+// the reviewed SBOM.
+const REVIEW = "/#/scan/demo_1.0/matches";
+
+async function open(page: Page, { reviewer = "Kim", hash = REVIEW } = {}) {
+  const server = await fakeReview(page);
+  if (reviewer) await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), reviewer);
+  await page.goto(hash);
+  await page.getByTestId("match-detail").waitFor();
+  return server;
+}
+
+const heading = (page: Page) => page.getByTestId("match-detail").getByRole("heading", { level: 2 });
+const rows = (page: Page) => page.getByTestId("match-rows").getByRole("link");
+
+test("the Overview leads to the screen, and the address names tab and item", async ({ page }) => {
+  await fakeReview(page);
+  await page.goto("/#/scan/demo_1.0");
+  await expect(page.getByTestId("match-tabs")).toContainText("To decide");
+  await page.getByTestId("match-entry").getByRole("link", { name: "Start review" }).click();
+  await expect(page).toHaveURL(/#\/scan\/demo_1\.0\/matches$/);
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  await expect(rows(page)).toHaveCount(3);
+  await rows(page).filter({ hasText: "zcodec" }).click();
+  await expect(page).toHaveURL(/matches\/pkg%3Agithub%2Fexample%2Fzcodec\?tab=decide$/);
+  await expect(heading(page)).toHaveText("zcodec");
+  await page.goBack();
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  await page.goForward();
+  await expect(heading(page)).toHaveText("zcodec");
+  // A tab of its own.
+  await page.getByRole("link", { name: /^Check again/ }).click();
+  await expect(heading(page)).toHaveText("strbuf");
+  await expect(page.getByTestId("match-previous")).toContainText("written in house");
+});
+
+test("search and reason narrow the list", async ({ page }) => {
+  await open(page);
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("zcod");
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("nothing-like-it");
+  await expect(page.getByTestId("match-list-empty")).toContainText("Nothing matches");
+});
+
+test("the comparison marks differing lines and keeps source text as text", async ({ page }) => {
+  await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const compare = page.getByTestId("match-compare");
+  await expect(compare).toContainText("long total = 0;");
+  await expect(compare).toContainText("<script>alert(1)</script>", { useInnerText: true });
+  await expect(compare).toContainText("Region 1");
+  await expect(compare).toContainText("2 of 14 lines differ");
+  await page.keyboard.press("]");
+  await expect(compare).toContainText("File 2 of 3");
+  await page.keyboard.press("[");
+  await expect(compare).toContainText("File 1 of 3");
+});
+
+test("adding is saved at once, moves on, and can be undone", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  await page.getByTestId("match-decision-bar").getByRole("button", { name: "Add as third-party code" }).click();
+  await expect(heading(page)).toHaveText("zcodec");
+  await expect(page.getByTestId("match-last")).toContainText("Just decided: libwidget");
+  await expect(page.getByTestId("match-screen-progress")).toContainText("1 of 4");
+  expect(server.sent[0]).toMatchObject({
+    version: 0,
+    entry: { decision: "add", component: "pkg:github/example/libwidget", reviewer: "Kim" },
+  });
+  expect((server.sent[0].entry as { reason: string }).reason).not.toBe("");
+
+  await page.keyboard.press("u");
+  await expect(heading(page)).toHaveText("libwidget");
+  expect(server.sent[1]).toEqual({ version: 1, undo: true });
+  expect(server.decisions).toHaveLength(0);
+});
+
+test("the reviewer is asked once and never saved empty", async ({ page }) => {
+  const server = await open(page, { reviewer: "" });
+  await rows(page).filter({ hasText: "zcodec" }).click();
+  await expect(heading(page)).toHaveText("zcodec");
+  await page.keyboard.press("a");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("Enter your name.");
+  expect(server.sent).toHaveLength(0);
+  await dialog.getByRole("textbox").fill("Park");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-last")).toContainText("zcodec");
+  expect(server.sent[0]).toMatchObject({ entry: { reviewer: "Park" } });
+  await page.keyboard.press("a");
+  await expect.poll(() => server.sent.length).toBe(2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a decision that needs a reason asks for it", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
+  await page.getByTestId("match-decision-bar").getByRole("button", { name: "Our own code" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("Give a reason.");
+  expect(server.sent).toHaveLength(0);
+  const reason = dialog.getByRole("textbox");
+  await reason.fill("internal repository");
+  // Letters typed here are text, not shortcuts.
+  await reason.press("a");
+  await reason.press("Control+Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(server.sent[0]).toMatchObject({ entry: { decision: "ours", reason: "internal repositorya" } });
+});
+
+test("a source with several candidates is chosen from a table with a reason", async ({ page }) => {
+  const server = await open(page);
+  const table = page.getByTestId("match-detail").getByRole("table").first();
+  await expect(table).toContainText("netsum");
+  await expect(table).toContainText("tinysum");
+  await expect(page.getByTestId("match-detail")).toContainText("different license obligations");
+  // The original of a web scan is not there: say why and where to look.
+  await expect(page.getByTestId("origin-missing")).toContainText("only file fingerprints");
+  await expect(page.getByTestId("origin-missing").getByRole("link")).toHaveAttribute("href", "https://example.test/netsum");
+  await page.keyboard.press("2");
+  await expect(page.getByTestId("match-decision-bar")).toContainText("tinysum");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("asks less of you");
+  await dialog.getByRole("textbox").fill("the file header names it");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(server.sent[0]).toMatchObject({
+    entry: { decision: "origin", contest: "contest:abc123", choice: "pkg:github/example/tinysum" },
+  });
+});
+
+test("the reviewed SBOM is made from the saved decisions", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
+  await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Make at least one decision first.");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("a");
+  await expect(page.getByTestId("match-last")).toContainText("zcodec");
+  await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
+  await expect(page.getByRole("dialog")).toContainText("demo_1.0_bom.reviewed.json");
+  await page.getByRole("dialog").getByRole("button", { name: "Make", exact: true }).click();
+  const made = page.getByTestId("match-made");
+  await expect(made).toContainText("Decisions applied: 1.");
+  await expect(made.getByRole("link")).toHaveAttribute("href", /demo_1\.0_bom\.reviewed\.json/);
+  expect(server.sent[1]).toEqual({ apply: { version: 1 } });
+});
+
+test("decisions can be taken out and loaded again, and the offline page is offered", async ({ page }) => {
+  const server = await open(page);
+  await page.getByRole("button", { name: "Decisions file", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /offline review page/ })).toHaveAttribute(
+    "href",
+    /demo_1\.0_vendored_review\.html/,
+  );
+  await page.keyboard.press("Escape");
+  await page.locator('[data-testid="match-screen"] input[type="file"]').setInputFiles({
+    name: "d.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify([{ decision: "add", component: ITEMS[2].key, reason: "r", reviewer: "Lee" }])),
+  });
+  await expect(page.getByTestId("match-notice")).toContainText("Decisions loaded: 1.");
+  await page.getByRole("button", { name: "Decisions file", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: /Download the decisions file/ }).click();
+  expect((await download).suggestedFilename()).toBe("snippet-decisions.json");
+  expect(server.sent).toHaveLength(1);
+});
+
+test("a decision made elsewhere reloads the list", async ({ page }) => {
+  await open(page);
+  await page.route(/\/match-review\/decisions\?/, (r) =>
+    r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "changed", version: 5 }) }),
+  );
+  await page.keyboard.press("x");
+  await expect(page.getByTestId("match-notice")).toContainText("changed elsewhere");
+});
+
+test("the ? key lists the shortcuts of this screen", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("?");
+  await expect(page.getByTestId("match-shortcuts")).toContainText("Next or previous matched region");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a scan that kept no review data shows the earlier screen", async ({ page }) => {
+  await fakeReview(page);
+  await page.route(/\/match-review\?id=/, (r) =>
+    r.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "no", code: "no_review_data" }) }),
+  );
+  await page.goto(REVIEW);
+  await expect(page.getByRole("link", { name: "Open the review page" })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`the review screen and its dialogs have no axe violations (${theme})`, async ({ page }) => {
+    // A dialog is measured once it is there, not while it fades in.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((t) => localStorage.setItem("sbom.theme", t), theme);
+    await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+    const check = async () => {
+      const found = (await new AxeBuilder({ page }).analyze()).violations;
+      expect(found.flatMap((v) => v.nodes.map((n) => `${v.id} ${n.target} ${n.any[0]?.message}`))).toEqual([]);
+    };
+    await page.getByTestId("match-compare").getByText("long total = 0;").waitFor();
+    await check();
+    for (const tab of ["Files", "Source tree", "History"]) {
+      await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
+      await check();
+    }
+    await rows(page).filter({ hasText: "checksum.c" }).click();
+    await page.getByTestId("origin-missing").waitFor();
+    await check();
+    await page.keyboard.press("o");
+    await page.getByRole("dialog").waitFor();
+    await check();
+    await page.keyboard.press("Escape");
+    await page.goto("/#/scan/demo_1.0");
+    await page.getByTestId("match-tabs").waitFor();
+    await check();
+  });
+}

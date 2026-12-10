@@ -133,3 +133,15 @@ describe("parseQuery with a key that names the prototype", () => {
     expect(parseQuery("a=1&b=&=c")).toEqual({ a: "1" });
   });
 });
+
+describe("an item of a section", () => {
+  it("round-trips a key with slashes through the address", () => {
+    const hash = scanHash("a_1", "matches", { tab: "decide" }, "pkg:github/o/a");
+    expect(hash).toBe("#/scan/a_1/matches/pkg%3Agithub%2Fo%2Fa?tab=decide");
+    expect(parseHash(hash)).toEqual({ kind: "scan", id: "a_1", section: "matches", item: "pkg:github/o/a", query: { tab: "decide" } });
+  });
+
+  it("is left out when there is none", () => {
+    expect(parseHash("#/scan/a_1/matches")).toEqual({ kind: "scan", id: "a_1", section: "matches" });
+  });
+});

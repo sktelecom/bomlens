@@ -1,17 +1,28 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CodeSquareIcon, LinkExternalIcon } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
 import { Button, LinkButton, ProgressBar } from "@primer/react";
 
-import { applyMatchDecisions, fileUrl, type DoneEvent, type MatchDecisionsOutcome } from "../../lib/api";
+import {
+  applyMatchDecisions,
+  fileUrl,
+  loadMatchReview,
+  type DoneEvent,
+  type MatchDecisionsOutcome,
+  type MatchReviewData,
+} from "../../lib/api";
+import { decidedProgress, MATCH_TABS } from "../../lib/matches";
+import { scanHash } from "../../lib/route";
+import "../matches/matches.css";
 import { useFormatNumber } from "../../lib/format";
 import { pendingReasons, progress, reviewedSbomName, reviewPage } from "../../lib/matchReview";
 
-/** Whether the scan has sources waiting for a decision that a page can open. */
+/** Whether the scan has sources waiting for a decision that can be opened. */
 export function hasPendingMatches(result: DoneEvent): boolean {
-  return Boolean(result.scanoss?.review) && (result.scanoss?.counts?.decide ?? 0) > 0;
+  const s = result.scanoss;
+  return Boolean(s?.review || s?.reviewData) && (s?.counts?.decide ?? 0) > 0;
 }
 
 /** The Overview's way into the review: how many sources wait, why, and the one
@@ -21,7 +32,9 @@ export function MatchReviewEntry({ result, scanId }: { result: DoneEvent; scanId
   const fmt = useFormatNumber();
   const counts = result.scanoss?.counts;
   const page = reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
-  if (!counts || !page || !scanId || !hasPendingMatches(result)) return null;
+  // In the app when the scan kept the data for it, else the page in a new tab.
+  const inApp = Boolean(result.scanoss?.reviewData);
+  if (!counts || !(inApp || page) || !scanId || !hasPendingMatches(result)) return null;
   return (
     <ul className="bl-ovlist bl-match-entry" aria-label={t("matchReview.title")}>
     <li className="bl-ovrow" data-testid="match-entry">
@@ -36,12 +49,82 @@ export function MatchReviewEntry({ result, scanId }: { result: DoneEvent; scanId
             .join(", ")}
         </span>
       </span>
-      <LinkButton variant="primary" size="small" href={fileUrl(scanId, page)} target="_blank" rel="noopener noreferrer" trailingVisual={LinkExternalIcon}>
-        {t("matchReview.start")}
-        <span className="bl-visually-hidden">, {t("nav.opensNewTab")}</span>
-      </LinkButton>
+      {inApp ? (
+        <LinkButton variant="primary" size="small" href={scanHash(scanId, "matches")}>
+          {t(counts.decided > 0 ? "matchReview.resume" : "matchReview.start")}
+        </LinkButton>
+      ) : (
+        <LinkButton variant="primary" size="small" href={fileUrl(scanId, page!)} target="_blank" rel="noopener noreferrer" trailingVisual={LinkExternalIcon}>
+          {t("matchReview.start")}
+          <span className="bl-visually-hidden">, {t("nav.opensNewTab")}</span>
+        </LinkButton>
+      )}
     </li>
     </ul>
+  );
+}
+
+/** The Overview's box of a scan reviewed in the app: progress, the count of
+ *  each tab as a way into it, and the reviewed SBOM. */
+function MatchSummaryBox({ result, scanId }: { result: DoneEvent; scanId: string }) {
+  const { t } = useTranslation();
+  const fmt = useFormatNumber();
+  const [review, setReview] = useState<MatchReviewData | null>(null);
+  useEffect(() => {
+    let off = false;
+    void loadMatchReview(scanId).then((got) => {
+      if (!off && got.ok) setReview(got);
+    });
+    return () => {
+      off = true;
+    };
+  }, [scanId]);
+
+  const counts = review?.counts ?? result.scanoss?.counts;
+  const done = counts ? decidedProgress(counts) : null;
+  const reviewed = review?.reviewed?.file ?? reviewedSbomName(result);
+
+  return (
+    <section className="bl-box" data-testid="match-review" aria-labelledby="match-review-title">
+      <div className="bl-box-head">
+        <h2 id="match-review-title">{t("matchReview.title")}</h2>
+        {!hasPendingMatches(result) && (
+          <span className="bl-box-head-end">
+            <LinkButton size="small" href={scanHash(scanId, "matches")}>{t("matchReview.openScreen")}</LinkButton>
+          </span>
+        )}
+      </div>
+      <div className="bl-box-body bl-stack-8">
+        <p className="bl-muted bl-small bl-flat">{t("matchReview.bodyInApp")}</p>
+        {done && (
+          <div className="bl-stack-8" data-testid="match-progress">
+            <ProgressBar progress={(done.done / done.total) * 100} aria-label={t("matchReview.progressLabel")} />
+            <span className="bl-small">{t("matchReview.progress", { done: fmt(done.done), total: fmt(done.total) })}</span>
+          </div>
+        )}
+        {review && (
+          <ul className="bl-mr-stats" data-testid="match-tabs">
+            {MATCH_TABS.map((tab) => (
+              <li key={tab}>
+                <a href={scanHash(scanId, "matches", { tab })}>
+                  <strong>{fmt(review.tabs[tab])}</strong>
+                  <span className="bl-small">{t(`matches.tab.${tab}`)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="bl-muted bl-small bl-flat" data-testid="match-reviewed">
+          {t("matchReview.reviewedLabel")}{" "}
+          {reviewed ? (
+            <a href={fileUrl(scanId, reviewed)} download={reviewed}>{reviewed}</a>
+          ) : (
+            t("matchReview.reviewedNone")
+          )}
+          {review?.reviewed?.stale && ` (${t("matches.header.stale")})`}
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -71,6 +154,9 @@ export function MatchReview({
   const [outcome, setOutcome] = useState<MatchDecisionsOutcome | null>(null);
   const scanoss = result.scanoss;
   if (!scanoss) return null;
+  // The Overview of a scan that can be reviewed in the app. Its own section is
+  // the review screen; this box shows there only for older scans.
+  if (!screen && scanoss.reviewData && scanId) return <MatchSummaryBox result={result} scanId={scanId} />;
   if (!scanoss.review) {
     return scanoss.status === "no-match" ? (
       <p className="bl-muted bl-small bl-flat" data-testid="scanoss-no-match">
