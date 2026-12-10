@@ -112,7 +112,7 @@ FROM cpe-index-${SBOM_CPE_INDEX} AS cpe-index
 # so a changed release cannot slip in under the same version. Go 1.27 builds it:
 # govulncheck type-checks the scanned source with the Go it was built with, so
 # it reads modules up to that Go version. BSD-3-Clause (THIRD_PARTY_LICENSES.md).
-FROM --platform=$BUILDPLATFORM golang:1.27.2-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d AS govulncheck
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS govulncheck
 ARG TARGETARCH
 # renovate: datasource=go depName=golang.org/x/vuln
 ARG GOVULNCHECK_VERSION=v1.8.0
