@@ -11,13 +11,16 @@ The components a declaration file adds to a source scan
 SHA-512 and SHA-256 of their build outputs, and a component with several
 build outputs holds them as nested "file" components. `syft convert` keeps
 neither: the packages it writes have no checksums, and nested components are
-not read at all. Without this step the SPDX file names the supplier's own
-programs but nothing that identifies the delivered bytes.
+not read at all (from 1.56.0 a nested file is written as a document-level
+entry of files[], apart from its component). Without this step the SPDX file
+names the supplier's own programs but nothing that identifies the delivered
+bytes.
 
 Each declared component's package gets the checksums of its one build output
 (SHA512, SHA256) and packageFileName. Each nested file becomes a package of
 its own (primaryPackagePurpose FILE, with its checksums and file name) that
-the declared component's package CONTAINS. A package is matched by purl, or
+the declared component's package CONTAINS, and the files[] entry syft wrote
+for it is removed. A package is matched by purl, or
 by name and version when the name and version are unique in the SPDX file;
 one that cannot be matched is left as it is, with a warning.
 """
@@ -73,6 +76,46 @@ def file_name(component):
     return names[0] if names else None
 
 
+def sum_set(sums):
+    return frozenset((s.get("algorithm"), s.get("checksumValue")) for s in sums or [] if isinstance(s, dict))
+
+
+def drop_converted_files(spdx, written, relationships):
+    """Remove the SPDX files syft wrote for the nested files written here.
+
+    syft convert from 1.56.0 reads a nested "file" component and writes it as
+    an entry of files[] that the document root CONTAINS. The same file is
+    already a FILE package here, held by its own component, so the files[]
+    entry would put it in the document twice. An entry is dropped when its
+    file name is one written here and its checksums are the same (or the
+    nested file had none); other files[] entries are kept."""
+    files = spdx.get("files")
+    if not isinstance(files, list) or not written:
+        return relationships
+    dropped = set()
+    kept = []
+    for entry in files:
+        if isinstance(entry, dict) and entry.get("SPDXID") and any(
+                entry.get("fileName") == name and (not sums or sum_set(entry.get("checksums")) == sums)
+                for name, sums in written):
+            dropped.add(entry["SPDXID"])
+        else:
+            kept.append(entry)
+    if not dropped:
+        return relationships
+    if kept:
+        spdx["files"] = kept
+    else:
+        spdx.pop("files", None)
+    for package in spdx.get("packages") or []:
+        if isinstance(package, dict) and isinstance(package.get("hasFiles"), list):
+            package["hasFiles"] = [i for i in package["hasFiles"] if i not in dropped]
+            if not package["hasFiles"]:
+                package.pop("hasFiles")
+    return [r for r in relationships
+            if not (isinstance(r, dict) and (r.get("spdxElementId") in dropped or r.get("relatedSpdxElement") in dropped))]
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
@@ -101,6 +144,7 @@ def main():
     if not isinstance(relationships, list):
         relationships = []
     changed = False
+    written = []
     for comp in declared:
         package = by_purl.get(comp.get("purl")) if comp.get("purl") else None
         package = package or by_nv.get((comp.get("name") or "", comp.get("version") or ""))
@@ -144,11 +188,13 @@ def main():
             if supplier:
                 child_package["supplier"] = "Organization: %s" % supplier
             packages.append(child_package)
+            written.append((child_package["name"], sum_set(child_package.get("checksums"))))
             relationships.append({"spdxElementId": package["SPDXID"], "relatedSpdxElement": ident,
                                   "relationshipType": "CONTAINS"})
             changed = True
     if not changed:
         return 0
+    relationships = drop_converted_files(spdx, written, relationships)
     spdx["relationships"] = relationships
     tmp = target + ".declared.tmp"
     try:

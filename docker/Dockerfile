@@ -157,7 +157,7 @@ ENV BOMLENS_VERSION=${BOMLENS_VERSION}
 # Dependabot cannot see these ARG-pinned, curl/pip-installed tools. See
 # docs/internal/dependency-upgrade-policy.md.
 # renovate: datasource=github-releases depName=anchore/syft
-ARG SYFT_VERSION=v1.54.1
+ARG SYFT_VERSION=v1.57.2
 # renovate: datasource=github-releases depName=aquasecurity/trivy
 ARG TRIVY_VERSION=v0.75.0
 # renovate: datasource=github-releases depName=sigstore/cosign
@@ -191,7 +191,7 @@ ARG TARGETARCH=amd64
 # docker CLI (client only) — lets the web UI source scan launch cdxgen language
 # images as sibling containers via the mounted host socket (transitive deps).
 # renovate: datasource=github-tags depName=docker/cli extractVersion=^v(?<version>.+)$
-ARG DOCKER_CLI_VERSION=29.9.2
+ARG DOCKER_CLI_VERSION=29.10.0
 
 # Firmware analysis (opt-in image `sbom-scanner-firmware`). The GPL analysis
 # tools are isolated here so the base image carries only permissively licensed
@@ -227,7 +227,7 @@ ARG SASQUATCH_VERSION=sasquatch-v4.5.1-6
 # (~1.8 GB), so it is kept out of the base image. Apache-2.0.
 ARG SBOM_DEEP_CVE=false
 # renovate: datasource=github-releases depName=anchore/grype
-ARG GRYPE_VERSION=v0.120.1
+ARG GRYPE_VERSION=v0.122.1
 
 # AI SBOM generation (opt-in image `bomlens-aibom`). owasp-aibom-generator is
 # Apache-2.0 and fetches HuggingFace model-card metadata over the network at scan
@@ -248,7 +248,7 @@ ARG CDXGEN_VERSION=13.8.0
 # cosign/docker above (this file's established pattern for external tools),
 # arch-mapped via uname -m.
 # renovate: datasource=github-releases depName=nodejs/node
-ARG NODE_VERSION=v24.22.2
+ARG NODE_VERSION=v24.22.3
 # npm as bundled with that Node release carries its own vulnerable copies of
 # tar, ip-address and brace-expansion, and npm stays in the image (it installs
 # cdxgen), so it is replaced by a pinned release with those fixed.

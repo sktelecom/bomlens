@@ -31,13 +31,13 @@ docker pull ghcr.io/sktelecom/bomlens:1.15.9   # 릴리스 태그. :latest는 ma
 
 | 도구 | 버전 | 역할 |
 |------|------|------|
-| syft | v1.54.1 | 이미지, 바이너리, 디렉터리 스캔 |
+| syft | v1.57.2 | 이미지, 바이너리, 디렉터리 스캔 |
 | Trivy | v0.75.0 | 취약점 보고서 |
 | cosign | v3.1.3 | SBOM 서명 |
 | jq | — | SBOM 정규화와 고지문 생성 |
 | ScanCode Toolkit | 32.5.0 | 정밀 라이선스 탐지 (opt-in 빌드에만 포함) |
 | SCANOSS | 1.54.3 | C/C++ 소스에 복사해 넣은 오픈소스 식별(`--identify-vendored`) |
-| docker CLI | 29.9.2 | 웹 UI가 소스 스캔에서 cdxgen 컨테이너를 sibling으로 띄울 때 사용 |
+| docker CLI | 29.10.0 | 웹 UI가 소스 스캔에서 cdxgen 컨테이너를 sibling으로 띄울 때 사용 |
 | cdxgen | 13.8.0 | 모델 계보 정보 보강(`bomlens-aibom` 이미지 전용) |
 
 도구 버전은 `docker/Dockerfile`의 `ARG`로 고정됩니다.
