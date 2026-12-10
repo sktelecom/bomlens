@@ -980,6 +980,10 @@ Environment:
   EXTERNAL_LOOKUP        With --ui: enable the web UI's CVE/package lookup
                          against OSV.dev (default: true; set false for
                          air-gapped runs)
+  BOMLENS_FETCH_ORIGINALS
+                         With --ui: let the source match review download the
+                         matched open source file (default: true; set false
+                         for offline or restricted sites)
 
 Architecture: source SBOM generation uses cdxgen's per-language images
 (on-demand); this tool orchestrates + post-processes.
@@ -1529,6 +1533,8 @@ if [ "$UI_MODE" = "true" ]; then
     # must reach server.py inside the UI container (it reads the env var
     # itself; a host-side default here would never be seen there).
     CANCEL_ENV_FLAGS=(-e BOMLENS_CANCEL_GRACE)
+    # Name-only: server.py reads it before it fetches a matched original file.
+    ORIGIN_ENV_FLAGS=(-e BOMLENS_FETCH_ORIGINALS)
     # The web UI's source scans pull the cdxgen images from the same mirror,
     # and follow SBOM_PULL when a Java rerun needs another image.
     CDXGEN_ENV_FLAGS=(-e CDXGEN_IMAGE_PREFIX -e CDXGEN_JAVA_IMAGE -e SBOM_PULL -e BOMLENS_OS_LICENSES)
@@ -1561,7 +1567,7 @@ if [ "$UI_MODE" = "true" ]; then
     ensure_image_fresh "$POSTPROCESS_IMAGE"
     exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
         -v "$(hostpath "$UI_BASE")":/src -v "$(hostpath "$UI_OUT")":/host-output \
-        "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
+        "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${ORIGIN_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
         "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" "${UI_INDEX_FLAGS[@]}" \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -e MODE=UI -e UI_PORT=8080 -e BOMLENS_HOST_UI_PORT="$UI_PORT" -e SBOM_UI_HOST_DIR="$(hostpath "$UI_BASE")" -e SBOM_UI_OUTPUT_HOST_DIR="$(hostpath "$UI_OUT")" \

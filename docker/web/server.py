@@ -2429,10 +2429,11 @@ MAX_MATCH_DECISIONS_BYTES = 2 * 1024 * 1024
 # them (`<prefix>_match_decisions.json`, also the largest file it imports).
 MAX_MATCH_DECISION_BYTES = 1024 * 1024
 MAX_MATCH_STORE_BYTES = 8 * 1024 * 1024
-# Files of the review that GET /file refuses: two quote the sources and one holds
-# what people wrote. They are read only through /match-review*, which checks
+# Files of the review that GET /file refuses: they quote the sources or matched
+# originals, or hold what people wrote. They are read only through /match-review*, which checks
 # where a request comes from.
-REVIEW_PRIVATE_FILES = ("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json")
+REVIEW_PRIVATE_FILES = ("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json",
+                        "_match_originals.json")
 REVIEW_PAGE_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
                    "script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
 # The publisher's declaration for the SPDX 3.0.1 AI document. The converter
@@ -3543,6 +3544,7 @@ def _match_lock(key):
 
 
 _MATCH_REVIEW = None
+_MATCH_ORIGIN = None
 
 
 def _match_review():
@@ -3555,6 +3557,27 @@ def _match_review():
         spec.loader.exec_module(module)
         _MATCH_REVIEW = module
     return _MATCH_REVIEW
+
+
+def _match_origin():
+    """docker/lib/match-origin.py as a module, loaded on first use."""
+    global _MATCH_ORIGIN
+    if _MATCH_ORIGIN is None:
+        spec = importlib.util.spec_from_file_location(
+            "match_origin", os.path.join(LIB_DIR, "match-origin.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MATCH_ORIGIN = module
+    return _MATCH_ORIGIN
+
+
+def _match_file_url(raw, match):
+    """The address of a match's original in the raw result; the queue the
+    browser reads does not carry it."""
+    for m in _dicts(raw.get(match.get("path"))):
+        if m.get("file_hash") == match.get("hash") and isinstance(m.get("file_url"), str):
+            return m["file_url"]
+    return None
 
 
 def _count_matches(raw, decisions=None):
@@ -7954,7 +7977,8 @@ class Handler(BaseHTTPRequestHandler):
             self._vex_verdict_save(urllib.parse.parse_qs(parsed.query))
         elif parsed.path == "/match-decisions":
             self._match_decisions(urllib.parse.parse_qs(parsed.query))
-        elif parsed.path in ("/match-review/decisions", "/match-review/import", "/match-review/apply"):
+        elif parsed.path in ("/match-review/decisions", "/match-review/import", "/match-review/apply",
+                             "/match-review/origin"):
             if not _fetch_site_ok(self.headers):
                 self._send(403, json.dumps({"error": "bad origin"}))
                 return
@@ -7963,6 +7987,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._match_review_decide(qs)
             elif parsed.path == "/match-review/import":
                 self._match_review_import(qs)
+            elif parsed.path == "/match-review/origin":
+                self._match_review_origin(qs)
             else:
                 self._match_review_apply(qs)
         elif parsed.path == "/vex-import":
@@ -9174,6 +9200,48 @@ class Handler(BaseHTTPRequestHandler):
             if os.path.exists(tmp):
                 os.remove(tmp)
         self._review_send(200, doc)
+
+    # ---- the matched original, fetched when asked for (match-origin.py) ----
+    def _match_review_origin(self, qs):
+        """POST /match-review/origin?id=<scan id> with {"item": <item id>,
+        "file": <position in item.files>}: the original file of one match. The
+        request names no address; they all come from the scan's match result."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        ok, body = self._review_body(4096)
+        if not ok:
+            return
+        body = _as_dict(body)
+        ident, position = body.get("item"), body.get("file")
+        if not isinstance(ident, str) or type(position) is not int or position < 0:
+            self._review_send(400, {"error": "an item and a file position are required"})
+            return
+        try:
+            items = _review_items(_REVIEW_INDEXES.get(files["index"]))
+            item = next((i for i in items if match_item_view(i, [])["id"] == ident), None)
+            listed = _dicts(item.get("files")) if item else []
+            cache = match_store_path(files["raw"], _match_origin().CACHE_SUFFIX)
+            if position >= len(listed) or not cache:
+                self._review_send(404, {"error": "no such file in this review", "code": "not_found"})
+                return
+            match = dict(listed[position])
+            match["file"] = match.get("origin_file")
+            match["file_url"] = _match_file_url(_REVIEW_INDEXES.get(files["raw"]), match)
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        try:
+            text, source, cached = _match_origin().original(match, cache)
+        except _match_origin().OriginError as err:
+            self._review_send(err.status, {"error": err.message, "code": err.code})
+            return
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        self._review_send(200, {"item": ident, "file": position, "text": text,
+                                "source": source, "cached": cached})
 
     def _serve_scan(self, qs):
         """Re-open a past scan by id (its {prefix}). Traversal-safe."""

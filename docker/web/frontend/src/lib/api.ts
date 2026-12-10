@@ -2158,6 +2158,41 @@ export async function loadMatchText(scanId: string, key: string): Promise<string
   return got.ok ? got.text : null;
 }
 
+/** Why the original of a match could not be fetched. */
+export type MatchOriginError =
+  | "disabled"
+  | "offline"
+  | "upstream"
+  | "not_found"
+  | "too_large"
+  | "hash_mismatch"
+  | "blocked";
+
+export interface MatchOrigin {
+  item: string;
+  file: number;
+  /** The original file, its content checked against the match result. */
+  text: string;
+  source: "file_url" | "archive" | "repository";
+  /** Read from the copy kept by an earlier request. */
+  cached: boolean;
+}
+
+/** Have the server fetch the original of one match: the item's `id` and the
+ *  file's position in `item.files`. On failure `code` is a MatchOriginError
+ *  (or "no_review_data") and `error` an English sentence. */
+export async function loadMatchOrigin(
+  scanId: string,
+  itemId: string,
+  file: number,
+): Promise<MatchReviewOutcome<MatchOrigin>> {
+  if (IS_STATIC_DEMO) return { ok: false, status: 403, error: "demo", code: "disabled" };
+  return matchReviewRequest(
+    matchReviewUrl("/match-review/origin", scanId),
+    JSON.stringify({ item: itemId, file }),
+  );
+}
+
 export type MatchDecisionSaved = MatchReviewSummary & {
   /** The saved (or, on undo, removed) entry. */
   entry: MatchDecision;

@@ -9313,6 +9313,284 @@ PY
 then pass "the review's file cache reads side by side and reloads a replaced file, and shared keys keep their own id"
 else fail "review file cache or item id" "$(tail -5 "$WORK/cache.log")"; fi
 
+# -- the matched original, fetched on demand (POST /match-review/origin) --
+# The stub is an HTTPS proxy on this machine that answers for every host itself,
+# and the server under test has DNS switched off: nothing leaves the machine.
+cat > "$WORK/origin.py" <<'PY'
+import hashlib, io, json, os, socket, ssl, subprocess, sys, tarfile, threading, time, urllib.error, urllib.parse, urllib.request, zipfile
+ROOT, WORK = sys.argv[1], sys.argv[2]
+OUT = os.path.join(WORK, "origin-out")
+RUN = os.path.join(OUT, "og_1.0")
+os.makedirs(RUN)
+
+def check(name, cond, detail=""):
+    print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]), flush=True)
+
+cnf, key, cert = (os.path.join(WORK, n) for n in ("tls.cnf", "tls.key", "tls.crt"))
+HOSTS = ("api.osskb.org", "files.example.test", "raw.githubusercontent.com")
+with open(cnf, "w") as fh:
+    fh.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=stub\n[ext]\n"
+             "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n"
+             "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+             "subjectAltName=%s\n" % ",".join("DNS:" + h for h in HOSTS))
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", cnf,
+                "-keyout", key, "-out", cert], check=True, capture_output=True)
+
+def body(name):
+    return ("// %s\nint %s(void) { return 1; }\n" % (name, name)).encode()
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+def tgz(members, link=None):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        for name, data in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        if link:
+            info = tarfile.TarInfo(link)
+            info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tf.addfile(info)
+    return out.getvalue()
+
+def zipped(members):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members:
+            zf.writestr(name, data)
+    return out.getvalue()
+
+ROUTES = {  # (host, path): (status, headers, body)
+    ("api.osskb.org", "/file_contents/direct"): (200, {}, body("direct")),
+    ("api.osskb.org", "/file_contents/denied"): (403, {}, b'{"error":"Endpoint access denied"}'),
+    ("files.example.test", "/dl/lib-1.0.tar.gz"): (200, {}, tgz([("lib-1.0/src/tar.c", body("tar"))], "lib-1.0/src/link.c")),
+    ("files.example.test", "/dl/lib-1.0.zip"): (200, {}, zipped([("lib-1.0/src/zip.c", body("zip"))])),
+    ("raw.githubusercontent.com", "/acme/repo/v1.0/src/repo.c"): (200, {}, body("repo")),
+    ("files.example.test", "/other"): (200, {}, b"something else\n"),
+    ("files.example.test", "/big"): (200, {"Content-Length": str(5 * 1024 * 1024)}, b""),
+    ("files.example.test", "/stream"): (200, {"Content-Length": None}, b"x" * (4 * 1024 * 1024 + 10)),
+    ("files.example.test", "/hop"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("files.example.test", "/dl/hop.c"): (200, {}, body("hop")),
+    ("files.example.test", "/inside"): (302, {"Location": "https://127.0.0.1/secret"}, b""),
+    ("files.example.test", "/plain"): (302, {"Location": "http://files.example.test/dl/hop.c"}, b""),
+    ("files.example.test", "/broken"): (500, {}, b""),
+}
+seen = []  # (host, path, key header)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(cert, key)
+
+def head(conn):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = conn.recv(1)
+        if not chunk:
+            return None
+        data += chunk
+    return data.decode("latin-1")
+
+def serve(conn):
+    try:
+        first = head(conn)
+        if not first or not first.startswith("CONNECT "):
+            return
+        host = first.split()[1].rsplit(":", 1)[0]
+        if host == "down.example.test":
+            conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        conn = tls.wrap_socket(conn, server_side=True)
+        lines = head(conn).split("\r\n")
+        path = lines[0].split()[1]
+        got = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        seen.append((host, path, got.get("x-api-key")))
+        status, headers, data = ROUTES.get((host, path), (404, {}, b""))
+        headers = dict({"Content-Length": str(len(data)), "Connection": "close"}, **headers)
+        reply = "HTTP/1.1 %d X\r\n%s\r\n" % (status, "".join("%s: %s\r\n" % h for h in headers.items() if h[1] is not None))
+        conn.sendall(reply.encode() + data)
+    except (OSError, ssl.SSLError, AttributeError, IndexError):
+        pass
+    finally:
+        conn.close()
+
+listener = socket.create_server(("127.0.0.1", 0))
+def accept():
+    while True:
+        conn = listener.accept()[0]
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+threading.Thread(target=accept, daemon=True).start()
+
+API, FILES = "https://api.osskb.org", "https://files.example.test"
+# name: (what is hashed, extra fields of the match)
+CASES = {
+    "direct": (body("direct"), {"file_url": API + "/file_contents/direct"}),
+    "tar": (body("tar"), {"file_url": API + "/file_contents/denied", "url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/tar.c"}),
+    "zip": (body("zip"), {"url": FILES + "/dl/lib-1.0.zip", "file": "src/zip.c"}),
+    "link": (b"root", {"url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/link.c"}),
+    "repo": (body("repo"), {"purl": ["pkg:github/acme/repo"], "url": "https://github.com/acme/repo", "file": "src/repo.c"}),
+    "wrong": (body("wrong"), {"file_url": FILES + "/other"}),
+    "big": (body("big"), {"file_url": FILES + "/big"}),
+    "stream": (body("stream"), {"file_url": FILES + "/stream"}),
+    "hop": (body("hop"), {"file_url": FILES + "/hop"}),
+    "inside": (body("inside"), {"file_url": FILES + "/inside"}),
+    "plain": (body("plain"), {"file_url": FILES + "/plain"}),
+    "private": (body("private"), {"file_url": "https://private.example.test/f"}),
+    "loopback": (body("loopback"), {"file_url": "https://127.0.0.1:443/f"}),
+    "mapped": (body("mapped"), {"file_url": "https://[::ffff:169.254.169.254]/f"}),
+    "spelled": (body("spelled"), {"file_url": "https://0x7f.1/f"}),
+    "scheme": (body("scheme"), {"file_url": "file:///etc/passwd"}),
+    "broken": (body("broken"), {"file_url": FILES + "/broken"}),
+    "down": (body("down"), {"file_url": "https://down.example.test/f"}),
+    "nowhere": (body("nowhere"), {}),
+}
+raw = {}
+for name, (data, extra) in CASES.items():
+    m = {"id": "file", "matched": "100%", "lines": "all", "component": name, "version": "1.0",
+         "purl": ["pkg:x/" + name], "licenses": [{"name": "MIT"}], "file_hash": md5(data)}
+    m.update(extra)
+    raw["src/%s.c" % name] = [m]
+base = os.path.join(RUN, "og_1.0")
+json.dump(raw, open(base + "_vendored_raw.json", "w"))
+open(base + "_bom.json", "w").write('{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}')
+with open(base + "_vendored_review.json", "w") as fh:
+    subprocess.run([sys.executable, os.path.join(ROOT, "docker/lib/snippet-review.py"), "index",
+                    base + "_vendored_raw.json", "--root", WORK], check=True, stdout=fh)
+
+WRAP = """
+import runpy, socket, sys
+real = socket.getaddrinfo
+def offline(host, *a, **k):
+    if host in (None, "", "127.0.0.1", "0.0.0.0", "localhost"):
+        return real(host, *a, **k)
+    if host == "private.example.test":
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 443))]
+    raise socket.gaierror("no DNS in this test")
+socket.getaddrinfo = offline
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+def start(**extra):
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
+           and not k.startswith(("SCANOSS_", "BOMLENS_")) and k != "EXTERNAL_LOOKUP"}
+    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert, SCANOSS_API_KEY="stub-key",
+               HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], **extra)
+    proc = subprocess.Popen([sys.executable, "-c", WRAP, os.path.join(ROOT, "docker/web/server.py")],
+                            env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(WORK, "origin.log"), "a"))
+    web = "http://127.0.0.1:%d" % port
+    for _ in range(100):
+        try:
+            opener.open(web + "/capabilities").read()
+            break
+        except OSError:
+            time.sleep(0.1)
+    return proc, web
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def call(web, path, data=None, headers=None):
+    req = urllib.request.Request(web + path, data=data, headers=headers or {}, method="GET" if data is None else "POST")
+    try:
+        with opener.open(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+def origin(web, name, position=0, headers=None, **more):
+    ident = raw["src/%s.c" % name][0]["purl"][0] if "src/%s.c" % name in raw else "pkg:x/" + name
+    payload = dict({"item": ident, "file": position}, **more)
+    code, data = call(web, "/match-review/origin?id=og_1.0", json.dumps(payload).encode(), headers)
+    return code, json.loads(data)
+
+proc, web = start()
+try:
+    code, got = origin(web, "direct")
+    check("the original comes from file_url, with the service key", code == 200 and got["source"] == "file_url"
+          and got["text"] == body("direct").decode() and got["cached"] is False
+          and seen == [("api.osskb.org", "/file_contents/direct", "stub-key")], (code, got, seen))
+    count = len(seen)
+    code, got = origin(web, "direct")
+    check("a second request reads the copy in the run folder", code == 200 and got["cached"] is True
+          and got["text"] == body("direct").decode() and len(seen) == count, (code, got))
+    del seen[:]
+    code, got = origin(web, "tar")
+    check("a refused file_url falls back to the release archive", code == 200 and got["source"] == "archive"
+          and got["text"] == body("tar").decode(), (code, got))
+    check("the service key goes to the service only",
+          [k for h, _, k in seen] == ["stub-key", None], seen)
+    code, got = origin(web, "zip")
+    check("a zip archive is read too", code == 200 and got["source"] == "archive", (code, got))
+    code, got = origin(web, "repo")
+    check("a GitHub component falls back to the file at the version tag",
+          code == 200 and got["source"] == "repository" and got["text"] == body("repo").decode(), (code, got))
+    code, got = origin(web, "hop")
+    check("a redirect to a public https address is followed", code == 200 and got["text"] == body("hop").decode(), (code, got))
+    for name, status, want in (("wrong", 422, "hash_mismatch"), ("big", 422, "too_large"), ("stream", 422, "too_large"),
+                               ("link", 404, "not_found"), ("nowhere", 404, "not_found"), ("broken", 502, "upstream"),
+                               ("down", 502, "offline"), ("inside", 422, "blocked"), ("plain", 422, "blocked"),
+                               ("private", 422, "blocked"), ("loopback", 422, "blocked"), ("mapped", 422, "blocked"),
+                               ("scheme", 422, "blocked"), ("spelled", 422, "blocked")):
+        code, got = origin(web, name)
+        check("%s: %d %s with a reason" % (name, status, want),
+              code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
+    del seen[:]
+    code, got = origin(web, "wrong", url=FILES + "/dl/hop.c", file_url=FILES + "/dl/hop.c")
+    check("an address in the request is not used", code == 422 and [p for _, p, _ in seen] == ["/other"], (code, got, seen))
+    codes = [origin(web, "nothing")[0], origin(web, "direct", 9)[0]]
+    check("an unknown item or file is 404", codes == [404, 404], codes)
+    codes = [origin(web, "direct", p)[0] for p in (-1, "0", True)]
+    codes.append(call(web, "/match-review/origin?id=og_1.0", b"{}")[0])
+    check("a request without an item and a file position is 400", codes == [400] * 4, codes)
+    codes = [origin(web, "direct", headers=h)[0] for h in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://evil.example"})]
+    check("another site and another origin are refused (403)", codes == [403, 403], codes)
+    codes = [call(web, "/file?id=og_1.0&name=og_1.0_match_originals.json")[0]]
+    listed = call(web, "/results?id=og_1.0")[1].decode()
+    bundle = zipfile.ZipFile(io.BytesIO(call(web, "/download-all?id=og_1.0")[1])).namelist()
+    check("the kept originals are not served, listed or bundled", codes == [404]
+          and os.path.isfile(base + "_match_originals.json")
+          and "_match_originals" not in listed + " ".join(bundle), (codes, listed, bundle))
+    code, data = call(web, "/match-review?id=og_1.0")
+    check("the queue the browser reads holds no file_url", code == 200 and b"file_contents" not in data, code)
+finally:
+    proc.terminate()
+    proc.wait()
+
+for name, env in (("BOMLENS_FETCH_ORIGINALS", {"BOMLENS_FETCH_ORIGINALS": "false"}),
+                  ("EXTERNAL_LOOKUP", {"EXTERNAL_LOOKUP": "false"})):
+    proc, web = start(**env)
+    try:
+        del seen[:]
+        code, got = origin(web, "zip" if name == "EXTERNAL_LOOKUP" else "repo")
+        kept = got.get("cached") is True
+        code2, got2 = origin(web, "nowhere")
+        check("%s=false fetches nothing; a kept copy is still shown" % name,
+              code == 200 and kept and code2 == 403 and got2["code"] == "disabled" and not seen, (code, got, code2, got2, seen))
+    finally:
+        proc.terminate()
+        proc.wait()
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("match_origin", os.path.join(ROOT, "docker/lib/match-origin.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+private = ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+           "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "2002:a00:1::", "64:ff9b::7f00:1", "not-an-address"]
+check("only public addresses pass", not any(map(mod.public_address, private))
+      and mod.public_address("8.8.8.8") and mod.public_address("2606:4700::1111"), [a for a in private if mod.public_address(a)])
+mod.MAX_UNPACKED = 1 << 20
+try:
+    mod.from_archive(tgz([("a/big", b"\0" * (2 << 20)), ("a/x.c", b"x")]), "a.tar.gz", "x.c", md5(b"x"))
+    result = "read"
+except mod.OriginError as err:
+    result = err.code
+check("an archive that expands over the limit is given up", result == "too_large", result)
+PY
+mr_report < <(python3 -I "$WORK/origin.py" "$ROOT_DIR" "$WORK" 2>"$WORK/origin.err" || echo "no|the original fetch checks stopped early|$(tail -3 "$WORK/origin.err" | tr '\n' ' ')")
+
 # A failed count: remembered only when the script itself refused, never run
 # twice at once, and never replaced after an apply by the numbers from before it.
 mkdir -p "$WORK/counts/c_1.0"

@@ -110,6 +110,7 @@ _vendored_review.json   :: no  :: yes :: _vendored_review\.json
 _vendored_texts.json    :: no  :: yes :: _vendored_texts\.json
 _match_decisions.json   :: no  :: yes :: _match_decisions\.json
 _match_applied.json     :: no  :: yes :: skip
+_match_originals.json   :: no  :: yes :: _match_originals\.json
 _bom.reviewed.json      :: yes :: yes :: _bom\.reviewed\.json
 _cdxgen.log             :: no  :: yes :: _cdxgen\.log
 _scan.log               :: no  :: yes :: _scan\.log

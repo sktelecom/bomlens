@@ -225,7 +225,7 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _security_govulndb.json _security_trivy.json _component-versions.template.csv
     _reachability.cdx.json _bom.refused.json _completeness.json
     _vendored_raw.json _vendored_review.html _vendored_review.ko.html _bom.reviewed.json
-    _vendored_review.json _vendored_texts.json _match_applied.json
+    _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
 )
 # Only a caller that knows about this cleanup runs it at all. An old
 # scan-sbom.sh or server.py (built before this existed) sends neither signal

@@ -747,6 +747,9 @@ export class UiContainer {
       // missing or always), by name only, as the CLI passes it.
       "-e",
       "SBOM_PULL",
+      // Switches off fetching matched original files; by name, as the CLI passes it.
+      "-e",
+      "BOMLENS_FETCH_ORIGINALS",
       this.image,
     ];
     const r = await run(dockerBin, args);
