@@ -137,6 +137,18 @@ test("a source with several candidates is chosen from a table with a reason", as
   });
 });
 
+test("Enter on the chosen row or a candidate opens the origin dialog", async ({ page }) => {
+  await open(page);
+  await rows(page).filter({ hasText: "checksum.c" }).click();
+  await page.keyboard.press("2");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("match-detail").getByRole("radio").first().check();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
 test("the reviewed SBOM is made from the saved decisions", async ({ page }) => {
   const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
   await page.getByRole("button", { name: "Make reviewed SBOM" }).click();

@@ -371,7 +371,11 @@ export function MatchReviewScreen({
       }
       return;
     }
-    if (contest && key === "Enter" && open && !el?.closest("button, a, summary, input")) {
+    // Enter belongs to the control it is on, except the row already chosen and
+    // a candidate's radio button, where it would do nothing.
+    const busyControl =
+      !el?.closest('.bl-mr-item[aria-current="true"]') && el?.closest("button, a, summary, input:not([type=radio])");
+    if (contest && key === "Enter" && open && !busyControl) {
       take();
       decide("origin");
       return;
@@ -530,7 +534,7 @@ export function MatchReviewScreen({
                   components: fmt(made.components),
                   pending: fmt(made.pending),
                 })}{" "}
-                {data.reviewed?.stale && t("matches.header.stale")}
+                {data.reviewed?.stale && `(${t("matches.header.stale")})`}
               </div>
             </div>
             <LinkButton size="small" className="bl-mr-end" leadingVisual={DownloadIcon} href={fileUrl(scanId, made.file)} download={made.file}>
