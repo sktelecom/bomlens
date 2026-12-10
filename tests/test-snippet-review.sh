@@ -245,6 +245,21 @@ out="$(python3 "$TOOL" apply "$TMP/comps2.json" "$TMP/raw.json" "$TMP/dec-later3
 echo '{"version":1,"components":[{"name":"libbar","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/later-bom.json"
 python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/dec-later.json" >/dev/null 2>&1; [ $? = 2 ] \
     && pass "a file holding only later marks writes no reviewed SBOM" || fail "later counted as a decision in apply-bom"
+# a later mark that follows a decision undoes it for apply-bom as it does for apply
+cat > "$TMP/two-bom.json" <<'JSON'
+{"version":1,"components":[{"name":"libbar","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"name":"nolic","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}
+JSON
+echo '[{"component":"pkg:github/acme/libbar","decision":"coincidence"},{"component":"pkg:github/acme/libbar","decision":"later"},{"component":"pkg:github/acme/nolic","decision":"add","reason":"checked"}]' > "$TMP/dec-undone.json"
+out="$(python3 "$TOOL" apply-bom "$TMP/two-bom.json" "$TMP/raw.json" "$TMP/dec-undone.json" 2>"$TMP/undone.err")"
+if [ "$(jq -r '[.components[] | select(.name=="libbar") | .properties[] | select(.name=="bomlens:review") | .value] | join(",")' <<<"$out")" = "pending" ] \
+   && [ "$(tail -1 "$TMP/undone.err" | jq -c '[.decisions, .matched, .leftOut]')" = "[2,1,0]" ]; then
+    pass "apply-bom keeps an item pending when a later mark follows its decision"
+else fail "apply-bom applied a decision that was set back to later" "$out $(cat "$TMP/undone.err")"; fi
+python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/dec-later2.json" >/dev/null 2>"$TMP/only.err"
+rc=$?
+if [ "$rc" = 2 ] && grep -q "only 'later' marks apply" "$TMP/only.err" && ! grep -q 'malformed' "$TMP/only.err" && tail -1 "$TMP/only.err" | jq -e '.matched == 0' >/dev/null; then
+    pass "apply-bom says when only later marks apply, and keeps its exit code"
+else fail "no message about later marks" "$rc $(cat "$TMP/only.err")"; fi
 python3 "$TOOL" page "$TMP/raw.json" --decisions "$TMP/dec-later.json" 2>/dev/null | grep -q '"decision": "later"' \
     && pass "a later mark in the decisions file is shown on the page again" || fail "the page lost the later mark"
 
@@ -257,6 +272,14 @@ grep -q -- '--role-attention-fg: 133 77 14' "$TMP/named.html" && grep -q 'prefer
 mkdir -p "$TMP/alone"; cp "$TOOL" "$TMP/alone/"
 python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" 2>"$TMP/alone.err" | grep -q -- '--brand:' && grep -q 'bomlens-tokens.css not found' "$TMP/alone.err" \
     && pass "without the tokens file the page still has colours, and says so" || fail "no fallback colours" "$(cat "$TMP/alone.err")"
+printf ':root { --brand: 1 2%% 3%%; }\n.dark {\n  --brand: 4 5%% 6%%;\n}\n.appended { color: red; }\n' > "$TMP/tokens-more.css"
+BOMLENS_TOKENS_CSS="$TMP/tokens-more.css" python3 "$TOOL" page "$TMP/raw.json" > "$TMP/more.html" 2>/dev/null
+[ "$(awk '/\.appended/{a=NR} /prefers-color-scheme: dark/{d=NR} END{print (a && d && a<d) ? "yes" : "no"}' "$TMP/more.html")" = yes ] \
+    && grep -q 'prefers-color-scheme: dark) { :root:not(\[data-theme="light"\]) { --brand: 4 5% 6%; } }' "$TMP/more.html" \
+    && pass "rules after the dark block of a tokens file stay out of the dark media query" || fail "appended rules were nested into dark mode"
+printf ':root { --brand: 1 2%% 3%%; }\n.dark { --brand: 4 5%% 6%%; }\n</style><script>bad()</script>\n' > "$TMP/tokens-bad.css"
+BOMLENS_TOKENS_CSS="$TMP/tokens-bad.css" python3 "$TOOL" page "$TMP/raw.json" 2>/dev/null | grep -q 'bad()' \
+    && fail "a tokens file closed the style element" || pass "a tokens file with markup is not used"
 python3 - "$TOOL" "$TMP" <<'PY' && pass "a file left out by the page size budget is recorded as such, not as a missing --root" || fail "the omission is not recorded"
 import importlib.util, json, sys
 s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)

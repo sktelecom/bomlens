@@ -538,15 +538,18 @@ def tokens_css():
                  os.path.join(here, "..", "shared", "bomlens-tokens.css")):
         if path and os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
-                css = fh.read()
-            if "--brand:" in css and ".dark {" in css:
+                text = fh.read()
+            # The text goes into a style element as it is, so a file with '<' could end it early.
+            if "<" not in text and "--brand:" in text and ".dark {" in text:
+                css = text
                 break
-            css = ""
     if not css:
         print("[snippet-review] WARN: bomlens-tokens.css not found; the page uses its built-in colours.", file=sys.stderr)
         css = FALLBACK_TOKENS
-    light, _, dark = re.sub(r"/\*.*?\*/", "", css, flags=re.S).partition(".dark {")
-    return f'{light.strip()}\n@media (prefers-color-scheme: dark) {{ :root:not([data-theme="light"]) {{{dark.strip()}\n}}'
+    before, _, rest = re.sub(r"/\*.*?\*/", "", css, flags=re.S).partition(".dark {")
+    dark, _, after = rest.partition("}")      # the block holds only variables, so its first '}' ends it
+    light = f"{before.strip()}\n{after.strip()}".strip()
+    return f'{light}\n@media (prefers-color-scheme: dark) {{ :root:not([data-theme="light"]) {{ {dark.strip()} }} }}'
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -584,11 +587,11 @@ main { flex:1; min-height:0; display:grid; grid-template-columns:372px minmax(0,
 .tabs button:hover { border-bottom-color:var(--line); } .tabs button[aria-selected="true"] { border-bottom-color:var(--navy-text); font-weight:600; }
 .tabs button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
 .counter { min-width:18px; padding:0 5px; border-radius:999px; background:rgb(var(--role-neutral-muted)); font-size:12px; line-height:18px; text-align:center; font-weight:500; }
-nav#queue { flex:1; min-height:0; overflow:auto; }
-nav#queue button { all:unset; display:block; width:100%; box-sizing:border-box; padding:9px 12px; border-bottom:1px solid var(--line); cursor:pointer; overflow-wrap:anywhere; }
-nav#queue button:hover { background:var(--panel); } nav#queue button[aria-current="true"] { background:var(--navy-muted); box-shadow:inset 0 0 0 1px var(--navy-line); }
-nav#queue button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
-nav .n { font-weight:600; } nav .s { display:block; font-size:12px; color:var(--dim); margin-top:2px; } nav p { padding:12px; margin:0; color:var(--dim); }
+#queue { flex:1; min-height:0; overflow:auto; }
+#queue button { all:unset; display:block; width:100%; box-sizing:border-box; padding:9px 12px; border-bottom:1px solid var(--line); cursor:pointer; overflow-wrap:anywhere; }
+#queue button:hover { background:var(--panel); } #queue button[aria-current="true"] { background:var(--navy-muted); box-shadow:inset 0 0 0 1px var(--navy-line); }
+#queue button:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+#queue .n { font-weight:600; } #queue .s { display:block; font-size:12px; color:var(--dim); margin-top:2px; } #queue p { padding:12px; margin:0; color:var(--dim); }
 #left { flex:none; padding:8px 12px; border-top:1px solid var(--line); color:var(--dim); font-size:12px; }
 .tag { display:inline-block; font-size:12px; font-weight:500; line-height:18px; padding:0 7px; border-radius:999px; border:1px solid var(--line); margin-left:6px; color:var(--dim); white-space:nowrap; }
 .tag.done { color:rgb(var(--role-success-fg)); border-color:rgb(var(--role-success-border)); }
@@ -626,7 +629,7 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
 <body>
 <header><h1>__TITLE__</h1><span id="scan"></span><a id="back" hidden></a>
 <div class="grow"><span id="progress" role="status" aria-live="polite"></span><span class="meter" aria-hidden="true"><span id="meter"></span></span><button id="export" type="button" class="btn"></button><button id="helpbtn" type="button" class="btn" aria-keyshortcuts="?"></button></div></header>
-<main><aside class="list"><div class="search"><input id="search" type="search" autocomplete="off"></div><div class="tabs" id="tabs" role="tablist"></div><nav id="queue" aria-label="queue"></nav><div id="left"></div></aside><section id="detail" tabindex="-1"></section></main>
+<main><aside class="list"><div class="search"><input id="search" type="search" autocomplete="off"></div><div class="tabs" id="tabs" role="tablist"></div><div id="queue" role="tabpanel"></div><div id="left"></div></aside><section id="detail" tabindex="-1"></section></main>
 <dialog id="help" aria-labelledby="help-title"></dialog>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -670,15 +673,16 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
     var foot = document.getElementById('left'); foot.textContent = left ? fmt(T.left, { n: left }) : ''; foot.hidden = !left;
   }
   function renderList() {
-    var bar = document.getElementById('tabs'), held = document.activeElement && document.activeElement.getAttribute('data-tab');
+    var bar = document.getElementById('tabs'), held = bar.contains(document.activeElement);
     bar.textContent = '';
     TABS.forEach(function (name) {
       var count = items.filter(function (_, n) { return tabOf(n) === name; }).length;
-      var t = el('button', { type: 'button', role: 'tab', 'data-tab': name, 'aria-selected': String(tab === name) }, [el('span', { text: T['tab_' + name] }), el('span', { 'class': 'counter', text: String(count) })]);
-      t.addEventListener('click', function () { tab = name; var v = visible(); show(v.length ? v[0] : -1); });
-      bar.appendChild(t); if (held === name) t.focus();
+      var t = el('button', { type: 'button', role: 'tab', id: 'tab-' + name, 'aria-controls': 'queue', 'aria-selected': String(tab === name), tabindex: tab === name ? '0' : '-1' }, [el('span', { text: T['tab_' + name] }), el('span', { 'class': 'counter', text: String(count) })]);
+      t.addEventListener('click', function () { pickTab(name); });
+      bar.appendChild(t); if (held && tab === name) t.focus();
     });
-    var q = document.getElementById('queue'), top = q.scrollTop, now = null; q.textContent = '';
+    var q = document.getElementById('queue'), top = q.scrollTop, now = null, inList = q.contains(document.activeElement);
+    q.textContent = ''; q.setAttribute('aria-labelledby', 'tab-' + tab);
     var shown = visible();
     shown.forEach(function (n) {
       var i = items[n], dec = decisions[n];
@@ -696,9 +700,11 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
     if (now) {   // keep the current row in view without moving anything but the list
       var r = now.getBoundingClientRect(), box = q.getBoundingClientRect();
       if (r.top < box.top) q.scrollTop -= box.top - r.top; else if (r.bottom > box.bottom) q.scrollTop += r.bottom - box.bottom;
+      if (inList) now.focus({ preventScroll: true });   // the rows are rebuilt: keep the keyboard on the chosen one
     }
   }
   function render() { renderHeader(); renderList(); renderDetail(); }
+  function pickTab(name) { tab = name; var v = visible(); show(v.length ? v[0] : -1); }
   function meta(dl, k, v) { if (v === '' || v == null) return; dl.appendChild(el('div', {}, [el('dt', { text: k }), el('dd', { text: v })])); }
   var sel = 0, region = 0;
   function regions(spec, total) {
@@ -819,9 +825,10 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
     if (form) bar.appendChild(renderForm());
     return bar;
   }
-  var lastShown = null;
+  var lastShown = null, fileTables = {};   // the file list never changes, and can run to thousands of rows
   function renderDetail() {
-    var d = document.getElementById('detail'); d.textContent = ''; cmpState = null;
+    var d = document.getElementById('detail'), table = fileTables[cur], scrolled = table && table.isConnected ? table.scrollTop : 0;
+    d.textContent = ''; cmpState = null;
     if (!items.length) { d.appendChild(el('p', { text: T.empty })); return; }
     if (cur < 0) { d.appendChild(el('p', { 'class': 'cap', text: tab === 'todo' ? T.all_done : T.tab_empty })); return; }
     var i = items[cur];
@@ -837,7 +844,7 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
     d.appendChild(decisionBar(i));
     if (i.kind === 'contest') d.appendChild(candidateTable(i));
     d.appendChild(compare(i));
-    if (i.kind !== 'contest') d.appendChild(fileTable(i));
+    if (i.kind !== 'contest') { table = fileTables[cur] || (fileTables[cur] = fileTable(i)); d.appendChild(table); table.scrollTop = scrolled; }
     if (lastShown !== cur) { d.scrollTop = 0; lastShown = cur; }
   }
   function renderForm() {
@@ -931,6 +938,13 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
   document.getElementById('export').textContent = T.export; document.getElementById('export').addEventListener('click', exportFile);
   document.getElementById('helpbtn').textContent = T.help; document.getElementById('helpbtn').addEventListener('click', openHelp);
   document.getElementById('tabs').setAttribute('aria-label', T.tabs);
+  document.getElementById('tabs').addEventListener('keydown', function (e) {
+    var step = e.key === 'ArrowRight' ? 1 : (e.key === 'ArrowLeft' ? -1 : 0);
+    if (!step) return;
+    e.preventDefault();
+    var name = TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length];
+    pickTab(name); document.getElementById('tab-' + name).focus();
+  });
   var search = document.getElementById('search'); search.placeholder = T.search; search.setAttribute('aria-label', T.search);
   search.addEventListener('input', function () { query = search.value.trim().toLowerCase(); renderList(); });
   document.getElementById('scan').textContent = D.name || ''; if (D.name) document.title = T.title + ' - ' + D.name;
@@ -947,6 +961,8 @@ kbd { font:11px var(--mono); border:1px solid var(--line); border-radius:4px; pa
     if (e.key === 'Escape' && form) { form = null; renderDetail(); return; }
     if (tag === 'input' || tag === 'textarea' || e.ctrlKey || e.metaKey || e.altKey) return;
     var k = e.key;
+    // Up and down scroll a code pane or a tree that has the focus; on a tab they do nothing to the list.
+    if ((k === 'ArrowUp' || k === 'ArrowDown') && e.target.closest && e.target.closest('.code, #tabs, ul.tree')) return;
     if (k === '?') { openHelp(); e.preventDefault(); return; }
     if (!items.length) return;
     if (k === 'j' || k === 'ArrowDown' || k === 'k' || k === 'ArrowUp') {
@@ -1131,11 +1147,15 @@ def cmd_apply_bom(args):
             return 3
     except (OSError, ValueError, RecursionError):
         return 3
-    done = [d for d in load_decisions(args.decisions) if d["decision"] != "later"]
+    done = load_decisions(args.decisions)    # with the `later` marks: one that comes last undoes a decision
+    settled = sum(1 for d in done if d["decision"] != "later")
     items = groups_of(raw)
     matched = sum(1 for i in items if verdict_of(i, done))
     if not matched:
-        print(json.dumps({"decisions": len(done), "matched": 0}), file=sys.stderr)
+        if done and (not settled or any((last_entry(i, done) or {}).get("decision") == "later" for i in items)):
+            print("[snippet-review] only 'later' marks apply to this scan: those items are still waiting for a decision, "
+                  "so there is nothing to apply", file=sys.stderr)
+        print(json.dumps({"decisions": settled, "matched": 0}), file=sys.stderr)
         return 2
 
     def from_match(c):
@@ -1157,7 +1177,7 @@ def cmd_apply_bom(args):
     if isinstance(bom.get("version"), int):
         bom["version"] += 1
     print(json.dumps(bom, ensure_ascii=False, indent=2))
-    print(json.dumps({"decisions": len(done), "matched": matched, "leftOut": dropped, "pending": pending,
+    print(json.dumps({"decisions": settled, "matched": matched, "leftOut": dropped, "pending": pending,
                       "components": len(bom["components"])}), file=sys.stderr)
     return 0
 

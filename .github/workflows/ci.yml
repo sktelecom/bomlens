@@ -742,7 +742,7 @@ jobs:
           }
 
           emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|scripts/scan-sbom\.sh|tests/test-web-e2e\.sh|\.github/workflows/heavy-e2e\.yml)'
-          emit frontend '^(docker/web/frontend/|docker/shared/|docker/entrypoint\.sh$|docker/lib/(build-prep|scan-firmware)\.sh$)'
+          emit frontend '^(docker/web/frontend/|docker/shared/|docker/entrypoint\.sh$|docker/lib/(build-prep|scan-firmware)\.sh$|docker/lib/snippet-review\.py$)'
           emit docs     '(\.md$|^docs/|^docs-site/|^\.github/markdown-link-check-config\.json$|^scripts/check-doc-ci-examples\.sh$)'
           emit examples '^examples/'
           emit desktop  '^(electron/|docker/web/server\.py$)'
