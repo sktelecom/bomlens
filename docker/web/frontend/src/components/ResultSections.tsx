@@ -24,6 +24,7 @@ import { ConformancePanel } from "./ConformancePanel";
 import { DependenciesPanel } from "./DependenciesPanel";
 import { InputSbomPanel } from "./InputSbomPanel";
 import { Licenses } from "./Licenses";
+import { MatchReview } from "./overview/MatchReview";
 import { ModelsDatasets } from "./ModelsDatasets";
 import { SourceTreePanel } from "./SourceTreePanel";
 import { VulnerabilitiesTable } from "./VulnerabilitiesTable";
@@ -101,8 +102,12 @@ export function ResultSection({
           recent={recent}
           generatedAt={generatedAt}
           onReportProblem={onReportProblem}
+          onResultPatch={onResultPatch}
         />
       );
+
+    case "matches":
+      return <MatchReview key={scanId} result={result} scanId={scanId} screen onResultPatch={onResultPatch} />;
 
     case "components":
       return (

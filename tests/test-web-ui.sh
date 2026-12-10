@@ -8885,6 +8885,14 @@ post_md() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-T
 [ "$(post_md '[]' /dev/null nothing_1.0)" = "404" ] && pass "/match-decisions answers 404 for a scan with no match result" || fail "missing scan"
 [ "$(post_md '[{"component":"pkg:github/other/x","decision":"coincidence"}]')" = "422" ] && [ ! -e "$MD/md_1.0_bom.reviewed.json" ] \
     && pass "decisions that apply to nothing write no file (422)" || fail "unrelated decisions"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'total': 1, 'reasons': {'partial': 1}}, c
+" 2>/dev/null \
+    && pass "the scan reports how many source matches wait for a decision, and why" || fail "scanoss counts"
+[ ! -e "$MD/md_1.0_match_counts.json" ] \
+    && pass "a refused or unrelated decisions file keeps no counts" || fail "counts kept without an applied file"
 code=$(post_md '[{"component":"pkg:github/openssl/openssl","decision":"coincidence"}]' "$WORK/md.json")
 if [ "$code" = "200" ] && python3 - "$MD" "$WORK/md.json" <<'PY'
 import json, os, sys
@@ -8904,12 +8912,84 @@ echo "$hdr" | grep -qi '^content-security-policy: sandbox allow-scripts' && ! ec
     && pass "the review page is served sandboxed, outside the app's origin" || fail "review page headers" "$hdr"
 curl -fsS "$BASE/scan?id=md_1.0" | grep -q '"review": {"en": "md_1.0_vendored_review.html"}' \
     && pass "the scan detail names the review page" || fail "scan detail has no review page"
-cp "$MD/md_1.0_vendored_raw.json" "$WORK/raw.keep"; echo '{"a.c":[{"id":"none"}]}' > "$MD/md_1.0_vendored_raw.json"
+python3 - "$MD" "$WORK/md.json" <<'PY' \
+    && pass "applying keeps the counts alone, with none of the decisions, and answers with them" || fail "kept counts"
+import json, os, sys
+kept = open(os.path.join(sys.argv[1], "md_1.0_match_counts.json")).read()
+want = {"decide": 0, "auto": 0, "reference": 0, "decided": 1, "total": 1, "reasons": {}}
+assert json.loads(kept) == want and json.load(open(sys.argv[2]))["counts"] == want, kept
+PY
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c['decide'] == 0 and c['decided'] == 1 and c['total'] == 1, c
+" 2>/dev/null \
+    && pass "after a decisions file is applied the scan reports what is left" || fail "scanoss counts after apply"
+{ curl -fsS "$BASE/results?id=md_1.0"; curl -fsS "$BASE/download-all?id=md_1.0" -o "$WORK/md.zip"; unzip -l "$WORK/md.zip"; } | grep -q '_match_counts' \
+    && fail "the kept counts are listed or bundled" || pass "the kept counts are not listed or bundled"
+# A match result newer than the kept counts is counted again.
+sleep 1; touch "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+c = json.load(sys.stdin)['scanoss']['counts']
+assert c['decide'] == 1 and c['decided'] == 0, c
+" 2>/dev/null \
+    && pass "counts older than the match result are not used" || fail "stale counts used"
+# A match result the review script cannot group still offers its review page.
+cp "$MD/md_1.0_vendored_raw.json" "$WORK/raw.keep"
+echo '{"a.c":[{"id":"snippet","component":"odd","purl":5}]}' > "$MD/md_1.0_vendored_raw.json"
+curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
+import sys, json
+s = json.load(sys.stdin)['scanoss']
+assert s['review'] == {'en': 'md_1.0_vendored_review.html'} and 'counts' not in s, s
+" 2>/dev/null \
+    && pass "when counting fails the counts are left out and the review page is still offered" || fail "scanoss counts failure"
+echo '{"a.c":[{"id":"none"}]}' > "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/scan?id=md_1.0" | grep -q 'md_1.0_vendored_review' \
     && fail "a result with no match offers a review" || pass "a result with no match offers no review"
 cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/results?id=md_1.0" | grep -q '_vendored_review\|_vendored_raw' \
     && fail "files that quote the sources are listed for download" || pass "the match result and pages are not listed for download"
+
+# A failed count: remembered only when the script itself refused, never run
+# twice at once, and never replaced after an apply by the numbers from before it.
+mkdir -p "$WORK/counts/c_1.0"
+cp "$MD/md_1.0_vendored_raw.json" "$WORK/counts/c_1.0/c_1.0_vendored_raw.json"
+if SBOM_OUTPUT_DIR="$WORK/counts" python3 -I - "$ROOT_DIR" 2>"$WORK/counts.log" <<'PY'
+import os, sys, threading, time
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+run = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "c_1.0")
+raw = os.path.join(run, "c_1.0_vendored_raw.json")
+review = server._match_review()
+real, calls = review.count_matches, []
+
+def slow(*a, **k):
+    calls.append(1)
+    time.sleep(0.2)
+    return real(*a, **k)
+
+def broken(*a, **k):
+    raise OSError("busy")
+
+review.count_matches = broken
+assert server.match_counts(raw) is None and raw not in server._MATCH_COUNTS_CACHE
+review.count_matches = slow
+got = []
+threads = [threading.Thread(target=lambda: got.append(server.match_counts(raw))) for _ in range(4)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+assert len(calls) == 1 and all(g and g["decide"] == 1 for g in got), (calls, got)
+
+review.count_matches = broken
+kept = os.path.join(run, "c_1.0_match_counts.json")
+assert server.keep_match_counts(raw, raw, kept, kept + ".tmp") is None
+assert server.applied_match_counts("c_1.0", raw) == (True, None)
+review.count_matches = real
+assert server.applied_match_counts("c_1.0", raw) == (True, None)
+PY
+then pass "a failed count is retried, run once at a time, and never shown as the numbers from before an apply"
+else fail "match count failure handling" "$(tail -5 "$WORK/counts.log")"; fi
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

@@ -16,6 +16,7 @@ export type SectionId =
   | "components"
   | "dependencies"
   | "sourceTree"
+  | "matches"
   | "inputSbom"
   | "vulnerabilities"
   | "licenses"
@@ -62,6 +63,8 @@ export interface ScanContext {
   hasSourceTree: boolean;
   /** The scan's input was an SBOM and its header summary was captured. */
   hasInputSbom: boolean;
+  /** The scan kept a source match result that can be reviewed. */
+  hasMatchReview: boolean;
   /**
    * An SBOM conformance report exists (ANALYZE produced format/G7 checks), so
    * the conformance section applies — regardless of AI content.
@@ -75,6 +78,7 @@ export const EMPTY_SCAN: ScanContext = {
   hasDependencies: false,
   hasSourceTree: false,
   hasInputSbom: false,
+  hasMatchReview: false,
   hasConformance: false,
 };
 
@@ -99,6 +103,13 @@ export const NAV_GROUPS: NavGroup[] = [
         id: "sourceTree",
         labelKey: "nav.sourceTree",
         requires: (c) => c.hasSourceTree,
+      },
+      // A decision here changes the component list, so it sits with the
+      // inventory rather than under compliance.
+      {
+        id: "matches",
+        labelKey: "nav.matches",
+        requires: (c) => c.hasMatchReview,
       },
       // The scanned input, when that input was itself an SBOM: what the
       // supplier sent, before the conversion to CycloneDX that everything else

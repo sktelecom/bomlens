@@ -409,6 +409,10 @@
   font-size: var(--text-body-size-small);
   color: var(--fgColor-muted);
 }
+.bl-count-attention.bl-count-attention {
+  background: var(--bgColor-attention-muted);
+  color: var(--fgColor-default);
+}
 
 .bl-main {
   position: relative;
@@ -928,6 +932,11 @@ a.bl-ovrow:focus-visible { outline: 2px solid var(--focus-outlineColor); outline
   font-weight: 600;
   color: var(--fgColor-muted);
 }
+/* Source match review: the sources per tier, side by side. */
+.bl-match-entry:not(:last-child) { border-bottom: var(--borderWidth-thin) solid var(--borderColor-muted); }
+.bl-match-tiers { display: flex; flex-wrap: wrap; gap: var(--base-size-8) var(--base-size-32); margin: 0; }
+.bl-match-tiers dt { font-size: var(--text-body-size-small); color: var(--fgColor-muted); }
+.bl-match-tiers dd { margin: 0; font-size: var(--text-title-size-medium); font-weight: 600; font-variant-numeric: tabular-nums; }
 .bl-box-head-end { margin-left: auto; display: inline-flex; align-items: center; gap: var(--base-size-4); font-size: var(--text-body-size-small); }
 .bl-ovtrend-up { color: var(--fgColor-severe); }
 .bl-ovtrend-down { color: var(--fgColor-success); }

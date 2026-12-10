@@ -102,6 +102,7 @@ export function Overview({
   recent = [],
   generatedAt,
   onReportProblem,
+  onResultPatch,
 }: {
   result: DoneEvent;
   /** The scan's id; section links resolve to `#/scan/<id>/<section>`. */
@@ -113,6 +114,8 @@ export function Overview({
   generatedAt?: number;
   /** Open the report-a-problem dialog (shown on a failed scan). */
   onReportProblem?: (trigger: HTMLElement) => void;
+  /** Applying match decisions changes the artifact list and the counts. */
+  onResultPatch?: (patch: Partial<DoneEvent>) => void;
 }) {
   const hasDeps = Boolean(sbomFileName(result));
   const ai = isAiScan(result);
@@ -125,8 +128,8 @@ export function Overview({
       <div className="bl-ov">
         <div className="bl-ov-col">
           {ai && <AiSummaryCard result={result} scanId={scanId} />}
-          <MatchReview key={scanId} result={result} scanId={scanId} />
           <AttentionBox result={result} scanId={scanId} generatedAt={generatedAt} />
+          <MatchReview key={scanId} result={result} scanId={scanId} onResultPatch={onResultPatch} />
           {result.yoctoVex && <YoctoVexNote vex={result.yoctoVex} />}
           <ComparisonBox result={result} scanId={scanId} recent={recent} />
           <RiskyBox result={result} scanId={scanId} />
