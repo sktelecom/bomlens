@@ -724,6 +724,12 @@ if command -v syft >/dev/null 2>&1; then
         = '[["out/bin/media-plugin.so","FILE",["SHA256","SHA512"],"media-plugin.so",false],["out/pkg/media-plugins.tar.gz","FILE",["SHA256","SHA512"],"media-plugins.tar.gz",false]]' ] \
         && pass "each file of a multi-file component is a FILE package with checksums that the component CONTAINS" \
         || fail "SPDX nested files" "$(jq -c '[.packages[] | {SPDXID, name, checksums}] , .relationships' "$WORK/multi.spdx.json")"
+    # syft convert from 1.56.0 also writes each nested file as an entry of
+    # files[]; the FILE package is the one place a file is written.
+    [ "$(jq -c '[.packages[] | select(.primaryPackagePurpose == "FILE") | .name] as $p
+               | [.files[]? | select(.fileName as $n | $p | index([$n])) | .fileName]' "$WORK/multi.spdx.json")" = '[]' ] \
+        && pass "a nested file is written once, as its FILE package, not again in files[]" \
+        || fail "SPDX nested file written twice" "$(jq -c '[.files[]? | {SPDXID, fileName}]' "$WORK/multi.spdx.json")"
     # SPDX 2.3 rules the export must keep: unique SPDXIDs, every relationship
     # end defined, and the fields a package requires.
     for f in ok multi; do

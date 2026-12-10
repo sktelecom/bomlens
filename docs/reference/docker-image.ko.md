@@ -31,7 +31,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.15.9   # 릴리스 태그. :latest는 ma
 
 | 도구 | 버전 | 역할 |
 |------|------|------|
-| syft | v1.54.1 | 이미지, 바이너리, 디렉터리 스캔 |
+| syft | v1.57.2 | 이미지, 바이너리, 디렉터리 스캔 |
 | Trivy | v0.75.0 | 취약점 보고서 |
 | cosign | v3.1.3 | SBOM 서명 |
 | jq | — | SBOM 정규화와 고지문 생성 |
