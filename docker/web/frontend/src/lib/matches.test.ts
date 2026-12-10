@@ -15,10 +15,12 @@ import {
   isOneStep,
   matchedAmount,
   missingFields,
+  namesItem,
   nextKey,
   pathTree,
   regionsOf,
   repeatEntry,
+  sameItem,
   requiredFields,
   safeUrl,
   saveReviewer,
@@ -36,6 +38,7 @@ const item = (over: Partial<MatchItem> = {}): MatchItem =>
   ({
     kind: "group",
     key: "a",
+    id: over.key ?? "a",
     name: "a",
     versions: { "1.0": 1 },
     reasons: [],
@@ -206,6 +209,7 @@ describe("decisions", () => {
       reviewer: "Kim",
       component: "a",
       version: "2.0",
+      files: [{ key: undefined, alt: undefined }],
     });
     expect(buildEntry(contest, "origin", "Kim", { reason: "header" }, 1)).toEqual({
       decision: "origin",
@@ -213,7 +217,21 @@ describe("decisions", () => {
       contest: "h1",
       reason: "header",
       choice: "soft",
+      files: [
+        { key: undefined, alt: undefined },
+        { key: undefined, alt: undefined },
+      ],
     });
+  });
+
+  it("tells two groups of one key apart by their files", () => {
+    const one = item({ id: "one", shared: true, files: [file({ rkey: "r1", akey: "" })] });
+    const two = item({ id: "two", shared: true, files: [file({ rkey: "r2", akey: "" })] });
+    const entry = buildEntry(two, "coincidence", "Kim");
+    expect([namesItem(entry, one), namesItem(entry, two)]).toEqual([false, true]);
+    expect(namesItem({ decision: "coincidence", component: "a" }, one)).toBe(true);
+    expect(sameItem(one, two)).toBe(false);
+    expect(nextKey([one, two], one)).toBe("two");
   });
 
   it("knows a weaker choice", () => {

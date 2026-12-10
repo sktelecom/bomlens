@@ -263,7 +263,7 @@ export function decisionKinds(item: MatchItem): MatchDecisionKind[] {
     : ["add", "ours", "coincidence", "declared", "version", "later"];
 }
 
-/** The entry to send. The server fills the files and, for an origin, the rest. */
+/** The entry to send, pinned to the item's files. The server fills the rest of an origin. */
 export function buildEntry(
   item: MatchItem,
   kind: MatchDecisionKind,
@@ -271,7 +271,11 @@ export function buildEntry(
   fields: DecisionFields = {},
   candidate = 0,
 ): MatchDecision {
-  const entry: MatchDecision = { decision: kind, reviewer: reviewer.trim() };
+  const entry: MatchDecision = {
+    decision: kind,
+    reviewer: reviewer.trim(),
+    files: item.files.map((f) => ({ key: f.rkey, alt: f.akey })),
+  };
   if (item.kind === "contest") entry.contest = item.key;
   else entry.component = item.key;
   const reason = fields.reason?.trim();
@@ -303,11 +307,15 @@ export function repeatEntry(item: MatchItem, reviewer: string): MatchDecision | 
 
 /** Whether a saved entry names the item. */
 export function namesItem(entry: MatchDecision, item: MatchItem): boolean {
-  return item.kind === "contest" ? entry.contest === item.key : !entry.contest && entry.component === item.key;
+  if (item.kind === "contest") return entry.contest === item.key;
+  if (entry.contest || entry.component !== item.key) return false;
+  // Another group has this key: the pinned files say which of the two it was.
+  if (!item.shared || !entry.files?.length) return true;
+  return entry.files.some((p) => item.files.some((f) => f.rkey === p.key || (f.akey !== "" && f.akey === p.alt)));
 }
 
 export function sameItem(a: MatchItem, b: MatchItem): boolean {
-  return a.kind === b.kind && a.key === b.key;
+  return a.kind === b.kind && a.id === b.id;
 }
 
 /** The name an entry is about, for the line that offers to undo it. */
@@ -329,7 +337,7 @@ export function isMarkedLater(item: MatchItem): boolean {
 export function nextKey(list: readonly MatchItem[], current: MatchItem): string | undefined {
   const at = list.findIndex((i) => sameItem(i, current));
   const rest = at < 0 ? list : [...list.slice(at + 1), ...list.slice(0, at).reverse()];
-  return (rest.find((i) => !isMarkedLater(i)) ?? rest[0])?.key;
+  return (rest.find((i) => !isMarkedLater(i)) ?? rest[0])?.id;
 }
 
 /** How many of the items that needed a decision have one. */

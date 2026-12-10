@@ -342,6 +342,25 @@ assert all("ours" not in i and "origin" not in i for i in index["items"])
 PY
 then pass "the index holds the queue without text, and the texts file holds each file under its key"
 else fail "index or texts" "$(head -c 600 "$TMP/index.json")"; fi
+python3 "$TOOL" index "$TMP/rv_1.0_vendored_raw.json" --root "$TMP/rv" --origin "$TMP/rel" --texts-out "$TMP/texts2.json" > "$TMP/index2.json" 2>/dev/null
+cmp -s "$TMP/index.json" "$TMP/index2.json" && cmp -s "$TMP/texts.json" "$TMP/texts2.json" \
+    && pass "--texts-out writes the same texts in the one pass" || fail "--texts-out differs from the two commands"
+
+# the scan step: nothing is written for the screen or the pages unless stamp succeeded
+WRITE="$ROOT_DIR/docker/lib/write-match-review.sh"
+mkdir -p "$TMP/scanout" "$TMP/stub"
+cp "$TMP/rv_1.0_vendored_raw.json" "$TMP/scanout/"
+out="$TMP/scanout/rv_1.0_vendored"
+bash "$WRITE" "$TMP/scanout/rv_1.0" "$TMP/rv" >/dev/null 2>&1
+[ -s "${out}_review.html" ] && [ -s "${out}_review.ko.html" ] && [ -s "${out}_review.json" ] && [ -s "${out}_texts.json" ] \
+    && grep -q bomlens_region_key "${out}_raw.json" \
+    && pass "the scan step writes the pages, the queue and the texts" || fail "the scan step wrote too little" "$(ls "$TMP/scanout")"
+cp "$WRITE" "$TMP/stub/"
+printf 'import sys\nsys.exit(1 if sys.argv[1] == "stamp" else 0)\n' > "$TMP/stub/snippet-review.py"
+bash "$TMP/stub/write-match-review.sh" "$TMP/scanout/rv_1.0" "$TMP/rv" >/dev/null 2>"$TMP/stub.err"
+rc=$?
+[ "$rc" = 0 ] && [ "$(ls "$TMP/scanout")" = "rv_1.0_vendored_raw.json" ] && grep -q WARN "$TMP/stub.err" \
+    && pass "when stamp fails nothing is written for the review, and the scan goes on" || fail "stamp failure" "$rc $(ls "$TMP/scanout")"
 python3 - "$TOOL" "$TMP" <<'PY' && pass "files over the per-file or total limit are left out, with the reason" || fail "text limits"
 import importlib.util, json, sys
 s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
@@ -375,6 +394,10 @@ assert t["recheck"] == 1 and t["decided"] == 0 and t["decide"] == t["total"], t
 assert m.clean_decision({"component": "a", "decision": "coincidence", "junk": 1}) == {"component": "a", "decision": "coincidence"}
 assert m.clean_decision({"component": "a", "decision": "ours", "reason": "r" * 2001}) is None
 assert m.clean_decision({"component": "a", "decision": "ours"}) is None and m.clean_decision(5) is None
+pinned = {"component": "a", "decision": "coincidence", "files": [{"key": "k", "alt": "", "x": "y"}], "others": [{"purl": "p", "x": "y"}]}
+assert m.clean_decision(pinned)["files"] == [{"key": "k", "alt": ""}] and m.clean_decision(pinned)["others"] == [{"purl": "p"}]
+assert m.item_state(bar, [old, later])[:2] == ("recheck", later)
+assert m.item_state(bar, [old, d, later])[0] == "decide"    # a newer decision replaced the old one
 PY
 
 # ---- keys kept for an apply without the sources ---------------------------------------

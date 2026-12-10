@@ -2044,6 +2044,10 @@ export interface MatchItem {
   kind: "group" | "contest";
   /** The `component` (group) or `contest` (contest) of a decision. */
   key: string;
+  /** This item's own identity, the `key` unless two groups share it. */
+  id: string;
+  /** Set when another group has the same `key`. */
+  shared?: boolean;
   /** Component name; the file path for a contest. */
   name: string;
   name_key?: string;
@@ -2152,6 +2156,8 @@ export type MatchDecisionSaved = MatchReviewSummary & {
   /** The item it belongs to, with its new state; null when an undone entry
    *  names no item of this scan. */
   item: MatchItem | null;
+  /** Every item the entry names, with its new state. */
+  items?: MatchItem[];
 };
 
 /** Append one decision. A 409 means the decisions changed elsewhere: reload. */

@@ -33,6 +33,7 @@ bom.json
 *_vendored_review.json
 *_vendored_texts.json
 *_match_decisions.json
+*_match_applied.json
 *_bom.reviewed.json
 *_modelica.cdx.json
 *_cocoapods.cdx.json

@@ -78,6 +78,7 @@ const file = (path: string, over: Record<string, unknown> = {}) => ({
 const group = (key: string, name: string, over: Record<string, unknown> = {}) => ({
   kind: "group",
   key,
+  id: key,
   name,
   name_key: name,
   purl: `pkg:github/example/${name}`,
@@ -116,6 +117,7 @@ export const ITEMS = [
     ...group("contest:abc123", "x"),
     kind: "contest",
     key: "contest:abc123",
+    id: "contest:abc123",
     name: "src/net/checksum.c",
     name_key: undefined,
     purl: "",

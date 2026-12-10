@@ -306,7 +306,7 @@ export function MatchDetail({
         />
         {tab === "compare" && file && (
           <MatchCompare
-            key={`${item.kind}:${item.key}:${index}`}
+            key={`${item.kind}:${item.id}:${index}`}
             scanId={scanId}
             file={file}
             fileIndex={index}
@@ -326,7 +326,7 @@ export function MatchDetail({
         )}
         {tab === "tree" && (
           <TreeTab
-            key={`${item.kind}:${item.key}`}
+            key={`${item.kind}:${item.id}`}
             item={item}
             tree={data.tree}
             originTrees={data.originTrees}

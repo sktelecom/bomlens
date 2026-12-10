@@ -172,10 +172,10 @@ export function MatchReviewScreen({
 
   const items = data?.items ?? [];
   const tab: MatchState =
-    asTab(query?.tab) ?? items.find((i) => i.key === routeItem)?.state ?? defaultTab(items);
+    asTab(query?.tab) ?? items.find((i) => i.id === routeItem)?.state ?? defaultTab(items);
   const visible = visibleItems(items, tab, { query: search, reasons }, sort);
-  const selected = visible.find((i) => i.key === routeItem) ?? visible[0] ?? null;
-  const viewKey = selected ? `${selected.kind}:${selected.key}` : "";
+  const selected = visible.find((i) => i.id === routeItem) ?? visible[0] ?? null;
+  const viewKey = selected ? `${selected.kind}:${selected.id}` : "";
   const view: DetailView = viewState.key === viewKey ? viewState : FRESH_VIEW;
   const patchView = (patch: Partial<DetailView>) => setView({ ...view, ...patch, key: viewKey });
 
@@ -207,7 +207,7 @@ export function MatchReviewScreen({
           counts: res.counts,
           tabs: res.tabs,
           reviewed: res.reviewed,
-          items: res.item ? d.items.map((i) => (sameItem(i, res.item!) ? res.item! : i)) : d.items,
+          items: d.items.map((i) => (res.items ?? (res.item ? [res.item] : [])).find((n) => sameItem(i, n)) ?? i),
           decisions: undone ? d.decisions.slice(0, -1) : [...d.decisions, res.entry],
         },
       };
@@ -267,7 +267,7 @@ export function MatchReviewScreen({
     if (res.item) {
       setSearch("");
       setReasons(new Set());
-      go(res.item.key, res.item.state);
+      go(res.item.id, res.item.state);
     }
   };
 
@@ -338,7 +338,7 @@ export function MatchReviewScreen({
       const step = key === "j" || key === "ArrowDown" ? 1 : -1;
       const at = selected ? visible.findIndex((i) => sameItem(i, selected)) : -1;
       const to = visible[Math.max(0, Math.min(visible.length - 1, at + step))];
-      go(to.key);
+      go(to.id);
       // The keyboard stays on the row it moved to.
       if (inList) {
         window.setTimeout(() => splitRef.current?.querySelector<HTMLElement>('.bl-mr-item[aria-current="true"]')?.focus(), 0);

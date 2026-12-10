@@ -8986,7 +8986,7 @@ mr_report() {  # reads "ok|name" and "no|name|detail" lines
     done
 }
 cat > "$WORK/mr.py" <<'PY'
-import json, os, sys, urllib.error, urllib.parse, urllib.request
+import json, os, sys, threading, urllib.error, urllib.parse, urllib.request
 BASE, OUT = sys.argv[1], sys.argv[2]
 MR = os.path.join(OUT, "mr_1.0")
 STORE = os.path.join(MR, "mr_1.0_match_decisions.json")
@@ -9144,6 +9144,92 @@ elif sys.argv[3] == "changed":
           and bar["previous"]["missingFiles"] == 0 and doc["tabs"]["recheck"] == 1 and doc["counts"]["recheck"] == 1, (code, bar))
     scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
     check("the scan detail counts it as waiting again", scan["counts"]["recheck"] == 1 and scan["counts"]["decided"] == 0, scan)
+    got = call(D, {"version": doc["version"], "entry": {"component": "pkg:x/libbar", "decision": "later"}})[1]
+    check("a later mark does not hide that an item needs another look",
+          got["item"]["state"] == "recheck" and got["item"]["decision"]["decision"] == "later"
+          and got["item"]["previous"]["decision"]["decision"] == "coincidence" and got["counts"]["recheck"] == 1, got)
+elif sys.argv[3] == "private":
+    base = BASE + "/file?id=mr_1.0&name="
+    def status(name):
+        try:
+            with urllib.request.urlopen(base + urllib.parse.quote(name)) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    names = ["mr_1.0_vendored_review.json", "mr_1.0_vendored_texts.json", "mr_1.0_match_decisions.json"]
+    codes = [status(n) for n in names + [n.upper() for n in names]]
+    check("GET /file serves neither the review data nor the saved decisions (404)",
+          codes == [404] * 6 and status("mr_1.0_bom.json") == 200, codes)
+
+    with open(STORE, "w") as fh:
+        json.dump([], fh)
+    entry = {"component": "pkg:x/libbar", "decision": "coincidence",
+             "files": [], "others": [{"purl": "p", "junk": "dropped"}]}
+    results = []
+    def post():
+        results.append(call(D, {"version": 0, "entry": entry})[:2])
+    def read():
+        key = item(call(R)[1], "pkg:x/libbar")["files"][0]["textKey"]
+        results.append(("read", call(R + "/text", key=key)[0]))
+    threads = [threading.Thread(target=f) for f in [post] * 12 + [read] * 6]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    posts = sorted(code for code, _ in results if code != "read")
+    check("of concurrent decisions on one version exactly one is saved",
+          posts == [200] + [409] * 11 and [c for k, c in results if k == "read"] == [200] * 6
+          and len(json.load(open(STORE))) == 1, (posts, results[-3:]))
+    saved = json.load(open(STORE))[0]
+    check("unknown fields inside files and others are not saved", saved["others"] == [{"purl": "p"}]
+          and sorted(saved["files"][0]) == ["alt", "key"], saved)
+
+    # a saved list just under the limit: one more decision does not fit
+    limit = 8 * 1024 * 1024
+    filler = {"component": "pkg:x/filler", "decision": "coincidence", "reason": "x" * 1900}
+    n = limit // len(json.dumps(filler) + ", ") - 1
+    body = json.dumps([filler] * n)
+    body = body[:-1] + " " * (limit - 100 - len(body)) + "]"
+    open(STORE, "w").write(body)
+    version = call(R)[1]["version"]
+    full = [call(D, {"version": version, "entry": {"component": "pkg:x/libbar", "decision": "coincidence"}})[0],
+            call(I, [{"component": "pkg:x/libbar", "decision": "coincidence", "reason": "r"}])[0]]
+    check("a full decisions file refuses more (413) and stays as it was",
+          full == [413, 413] and open(STORE).read() == body, full)
+    os.remove(STORE)
+elif sys.argv[3] == "shared":
+    kw = {"rid": "sk_1.0"}
+    store = os.path.join(OUT, "sk_1.0", "sk_1.0_match_decisions.json")
+    doc = call(R, **kw)[1]
+    a, b = sorted(doc["items"], key=lambda i: i["name_key"])
+    check("two groups of one purl keep their own id", a["key"] == b["key"] == "pkg:x/ssl" and a["id"] != b["id"], doc)
+    def pins(i):
+        return [{"key": f["rkey"], "alt": f["akey"]} for f in i["files"]]
+    ea = {"component": "pkg:x/ssl", "decision": "coincidence", "files": pins(a)}
+    eb = {"component": "pkg:x/ssl", "decision": "coincidence", "files": pins(b)}
+    first = call(D, {"version": 0, "entry": eb}, **kw)[1]
+    states = {i["id"]: i["state"] for i in first["items"]}
+    check("a decision pinned to one of them leaves the other waiting, not up for another look",
+          first["item"]["id"] == b["id"] and states == {a["id"]: "decide", b["id"]: "decided"}
+          and first["tabs"]["recheck"] == 0, first)
+    second = call(D, {"version": first["version"], "entry": ea}, **kw)[1]
+    again = call(I, [eb, ea], **kw)[1]
+    check("import does not take the other group's decision for a repeat or a change",
+          again["added"] == 0 and again["version"] == second["version"] and again["tabs"]["decided"] == 2, again)
+    undone = call(D, {"version": second["version"], "undo": True}, **kw)[1]
+    check("undo returns the group the removed decision was about",
+          undone["item"]["id"] == a["id"] and undone["item"]["state"] == "decide" and undone["tabs"]["decided"] == 1, undone)
+    undone = call(D, {"version": undone["version"], "undo": True}, **kw)[1]
+    check("and the other one after it", undone["item"]["id"] == b["id"] and undone["tabs"]["decided"] == 0, undone)
+elif sys.argv[3] == "nodata":
+    kw = {"rid": "nd_1.0"}
+    code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "coincidence"}], **kw)[0]
+    after = call("/scan", **kw)[1]["scanoss"]
+    check("without review data an applied file is not saved as decisions",
+          code == 200 and not os.path.exists(os.path.join(OUT, "nd_1.0", "nd_1.0_match_decisions.json"))
+          and after["counts"]["decided"] == 1 and "reviewData" not in after, (code, after))
+    code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "later"},
+                                     {"component": "pkg:x/other", "decision": "coincidence"}], **kw)[0]
+    after = call("/scan", **kw)[1]["scanoss"]
+    check("so a decision taken out of the file is no longer counted", code == 200 and after["counts"]["decided"] == 1, (code, after))
 PY
 mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" main 2>&1 || echo "no|the review checks stopped early|see above")
 seq 1 80 | sed 's/^/more bar /' > "$WORK/mrsrc/src/d.c"
@@ -9151,6 +9237,22 @@ sed 's#^{#{"src/d.c":[{"id":"snippet","matched":"70%","lines":"1-60","component"
     "$MR/mr_1.0_vendored_raw.json" > "$WORK/mr.raw" && cp "$WORK/mr.raw" "$MR/mr_1.0_vendored_raw.json"
 mr_data || fail "could not rewrite the review data"
 mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" changed 2>&1 || echo "no|the recheck checks stopped early|see above")
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" private 2>&1 || echo "no|the private file checks stopped early|see above")
+
+# two component names under one purl, and the same scan without review data
+SK="$OUT/sk_1.0"; ND="$OUT/nd_1.0"; mkdir -p "$SK" "$ND"
+for d in "$SK/sk_1.0" "$ND/nd_1.0"; do
+    echo '{"components":[]}' > "${d}_vendored.cdx.json"
+    echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"ssl-a","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"type":"library","name":"other","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "${d}_bom.json"
+done
+echo '{"src/a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-a","version":"1","purl":["pkg:x/ssl"],"licenses":[]}],
+ "src/c.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-b","version":"1","purl":["pkg:x/ssl"],"licenses":[]}]}' > "$SK/sk_1.0_vendored_raw.json"
+echo '{"src/a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-a","version":"1","purl":["pkg:x/ssl"],"licenses":[]}],
+ "src/c.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"other","version":"1","purl":["pkg:x/other"],"licenses":[]}]}' > "$ND/nd_1.0_vendored_raw.json"
+echo '<!DOCTYPE html><p>review</p>' > "$ND/nd_1.0_vendored_review.html"
+python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$SK/sk_1.0_vendored_raw.json" --root "$WORK/mrsrc" --texts-out "$SK/sk_1.0_vendored_texts.json" > "$SK/sk_1.0_vendored_review.json"
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" shared 2>&1 || echo "no|the shared key checks stopped early|see above")
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" nodata 2>&1 || echo "no|the no-data checks stopped early|see above")
 
 # A failed count: remembered only when the script itself refused, never run
 # twice at once, and never replaced after an apply by the numbers from before it.

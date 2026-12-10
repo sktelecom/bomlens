@@ -11,7 +11,7 @@ Usage:
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
   snippet-review.py stamp <scan-raw.json> --root <source dir>
   snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> > reviewed-bom.json
-  snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] > review.json
+  snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] [--texts-out texts.json] > review.json
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
 
 `index` and `texts` hold what the web app's review screen reads: the queue without any file text, and the
@@ -339,6 +339,10 @@ def groups_of(raw, root=None, origin=None, budget=None, views=True):
         if origin and views:
             item["origin"] = origin_view(origin, files, budget)
         out.append(item)
+    uses = collections.Counter(i["key"] for i in out)
+    for item in out:
+        if uses[item["key"]] > 1:    # two names, one purl: a decision's files tell them apart
+            item["shared"] = True
     out.extend(contests)
     out.sort(key=lambda i: ({"decide": 0, "auto": 1, "reference": 2}[i["tier"]], i["kind"] != "contest", -len(i["files"]), i["name"].lower()))
     return out
@@ -602,9 +606,11 @@ def clean_decision(d):
     out = {k: d[k] for k in (*TEXT_LIMITS, "files", "others") if k in d}
     if not valid(out) or any(len(out[k]) > n for k, n in TEXT_LIMITS.items() if k in out):
         return None
-    for k in ("files", "others"):
-        if k in out and (len(out[k]) > MAX_PINS or any(len(v) > 1000 for x in out[k] for v in x.values())):
-            return None
+    for k, fields in (("files", ("key", "alt")), ("others", ("purl", "version", "license"))):
+        if k in out:
+            if len(out[k]) > MAX_PINS or any(len(v) > 1000 for x in out[k] for v in x.values()):
+                return None
+            out[k] = [{f: x[f] for f in fields if f in x} for x in out[k]]
     if d.get("needs_sample") is True:
         out["needs_sample"] = True
     return out
@@ -615,6 +621,18 @@ def same_key(d, item):
     if item.get("kind") == "contest":
         return d.get("contest") == item["key"]
     return not d.get("contest") and d.get("component") == item["key"]
+
+
+def pinned_in(d, item):
+    """How many of the files a decision is pinned to the item still matches."""
+    keys, alts = {f["rkey"] for f in item["files"]}, {f["akey"] for f in item["files"] if f["akey"]}
+    return sum(1 for p in d.get("files") or [] if isinstance(p, dict) and (p.get("key") in keys or p.get("alt") in alts))
+
+
+def item_of(d, items):
+    """The item a decision is about: one it holds for, else the one it shares the most files with."""
+    named = [i for i in items if same_key(d, i)]
+    return next((i for i in named if covers(d, i)), max(named, key=lambda i: pinned_in(d, i), default=None))
 
 
 def complete_decision(d, item):
@@ -639,7 +657,13 @@ def complete_decision(d, item):
 def previous_decision(item, decisions):
     """The last decision made for this item that no longer holds, with what changed since, or None."""
     for d in reversed(decisions):
-        if d["decision"] != "later" and same_key(d, item) and not covers(d, item):
+        if d["decision"] == "later" or not same_key(d, item):
+            continue
+        if item.get("shared") and d.get("files") and not pinned_in(d, item):
+            continue    # it was made for the other item of this key
+        if covers(d, item):
+            break
+        else:
             pins = [p for p in d.get("files") or [] if isinstance(p, dict)]
             keys, alts = {p.get("key") for p in pins}, {p.get("alt") for p in pins if p.get("alt")}
             new = [f for f in item["files"] if f["rkey"] not in keys and f["akey"] not in alts]
@@ -655,7 +679,7 @@ def item_state(item, decisions):
     d = last_entry(item, decisions, quiet=True)
     if d and d["decision"] != "later":
         return "decided", d, None
-    previous = None if d else previous_decision(item, decisions)
+    previous = previous_decision(item, decisions)    # a `later` mark does not hide it
     return ("recheck" if previous else item["tier"]), d, previous
 
 
@@ -1268,6 +1292,9 @@ def write_review_data(args, which):
     if which == "index":
         base = os.path.basename(args.raw)
         index["name"] = base[:-len("_vendored_raw.json")] if base.endswith("_vendored_raw.json") else ""
+    if which == "index" and args.texts_out:    # both from one pass over the sources
+        with open(args.texts_out, "w", encoding="utf-8", errors="replace") as fh:
+            json.dump(texts, fh, ensure_ascii=False)
     json.dump(index if which == "index" else texts, sys.stdout, ensure_ascii=False)
     return 0
 
@@ -1515,6 +1542,8 @@ def main(argv=None):
     b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.set_defaults(fn=cmd_apply_bom)
     for name, fn in (("index", cmd_index), ("texts", cmd_texts)):
         r = sub.add_parser(name); r.add_argument("raw"); r.add_argument("--root"); r.add_argument("--origin"); r.set_defaults(fn=fn)
+        if name == "index":
+            r.add_argument("--texts-out")
     args = ap.parse_args(argv)
     return args.fn(args)
 

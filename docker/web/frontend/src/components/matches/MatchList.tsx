@@ -53,7 +53,7 @@ export function MatchList({
   // The chosen row stays in view when the keyboard moves it.
   useEffect(() => {
     rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [selected?.key]);
+  }, [selected?.id]);
 
   return (
     <section className="bl-mr-list" aria-label={t("matches.list.label")}>
@@ -131,10 +131,10 @@ export function MatchList({
           const versions = versionSummary(item.versions);
           const current = selected !== null && sameItem(item, selected);
           return (
-            <li key={`${item.kind}:${item.key}`}>
+            <li key={`${item.kind}:${item.id}`}>
               <a
                 className="bl-mr-item"
-                href={scanHash(scanId, "matches", { tab }, item.key)}
+                href={scanHash(scanId, "matches", { tab }, item.id)}
                 aria-current={current ? "true" : undefined}
               >
                 <StateIcon item={item} />
