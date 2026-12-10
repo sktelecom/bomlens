@@ -311,6 +311,72 @@ v = m.origin_view(sys.argv[2], [f], m.Budget(10**6))
 sys.exit(0 if not v["texts"] and not v["trees"] else 1)
 PY
 
+# ---- review data for the web app: index and texts --------------------------------------
+mkdir -p "$TMP/rv/src"
+seq 1 80 | sed 's/^/bar line /' > "$TMP/rv/src/c.c"
+seq 1 40 | sed 's/^/foo line /' > "$TMP/rv/src/a.c"
+printf 'outside\n' > "$TMP/outside.c"; ln -s "$TMP/outside.c" "$TMP/rv/src/link.c"
+cat > "$TMP/rv_1.0_vendored_raw.json" <<'JSON'
+{"src/a.c":[{"id":"file","matched":"100%","lines":"all","component":"libfoo","version":"1","purl":["pkg:x/libfoo"],"licenses":[{"name":"MIT"}]}],
+ "src/c.c":[{"id":"snippet","matched":"62%","lines":"10-60","oss_lines":"200-250","file":"lib/bar.c","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}],"url":"https://example.org/libbar"}],
+ "src/link.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"libbaz","version":"1","purl":["pkg:x/libbaz"],"licenses":[]}]}
+JSON
+python3 "$TOOL" index "$TMP/rv_1.0_vendored_raw.json" --root "$TMP/rv" --origin "$TMP/rel" > "$TMP/index.json" 2>/dev/null
+python3 "$TOOL" texts "$TMP/rv_1.0_vendored_raw.json" --root "$TMP/rv" --origin "$TMP/rel" > "$TMP/texts.json" 2>/dev/null
+if python3 - "$TMP" <<'PY'
+import json, sys
+index, texts = (json.load(open(sys.argv[1] + "/" + n)) for n in ("index.json", "texts.json"))
+files = {f["path"]: f for i in index["items"] for f in i["files"]}
+t = texts["texts"]
+c = files["src/c.c"]
+assert index["schema"] == 1 and index["name"] == "rv_1.0" and "src/a.c" in index["tree"]
+assert "bar line" not in json.dumps(index) and "orig " not in json.dumps(index)
+assert t[c["textKey"]].startswith("bar line 1\n") and c["textOmitted"] is None
+assert t[c["originKey"]].startswith("orig 1\n") and c["originOmitted"] is None
+assert c["origin_tree"] == "libbar-3.0" and "lib/bar.c" in index["originTrees"]["libbar-3.0"]
+assert c["url"] == "https://example.org/libbar" and c["rkey"] and "/" not in c["textKey"]
+assert files["src/a.c"]["originKey"] is None and files["src/a.c"]["originOmitted"] == "no_original"
+assert files["src/link.c"]["textKey"] is None and files["src/link.c"]["textOmitted"] == "unreadable"
+assert "outside" not in json.dumps(t)
+assert all("ours" not in i and "origin" not in i for i in index["items"])
+PY
+then pass "the index holds the queue without text, and the texts file holds each file under its key"
+else fail "index or texts" "$(head -c 600 "$TMP/index.json")"; fi
+python3 - "$TOOL" "$TMP" <<'PY' && pass "files over the per-file or total limit are left out, with the reason" || fail "text limits"
+import importlib.util, json, sys
+s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+raw = json.load(open(sys.argv[2] + "/rv_1.0_vendored_raw.json"))
+def reasons(**kw):
+    index, texts = m.review_data(raw, sys.argv[2] + "/rv", **kw)
+    got = {f["path"]: (f["textOmitted"], bool(f["textKey"])) for i in index["items"] for f in i["files"]}
+    return got, len(texts["texts"])
+small, n = reasons(max_file=500)
+assert small["src/a.c"] == (None, True) and small["src/c.c"] == ("file_too_large", False) and n == 1, small
+full, n = reasons(max_total=800)
+assert sorted(v[0] or "" for k, v in full.items() if k != "src/link.c") == ["", "total_limit"] and n == 1, full
+index, texts = m.review_data(raw)
+assert not texts["texts"] and all(f["textOmitted"] == "no_source" for i in index["items"] for f in i["files"])
+PY
+python3 - "$TOOL" "$TMP" <<'PY' && pass "states, previous decisions and the stored fields of a decision" || fail "review states"
+import importlib.util, json, sys
+s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+items = m.review_data(json.load(open(sys.argv[2] + "/rv_1.0_vendored_raw.json")), sys.argv[2] + "/rv")[0]["items"]
+bar = next(i for i in items if i["key"] == "pkg:x/libbar")
+d = m.complete_decision({"component": "pkg:x/libbar", "decision": "coincidence"}, bar)
+assert m.item_state(bar, [d]) == ("decided", d, None)
+later = m.complete_decision({"component": "pkg:x/libbar", "decision": "later"}, bar)
+assert m.item_state(bar, [d, later])[:2] == ("decide", later)
+old = dict(d, files=[{"key": "gone", "alt": ""}, {"key": "gone2", "alt": ""}])
+state, now, prev = m.item_state(bar, [old])
+assert state == "recheck" and now is None and prev["newFiles"] == ["src/c.c"] and prev["missingFiles"] == 2, prev
+assert m.item_state(bar, [dict(old, contest="contest:x")])[0] == "decide"
+t = m.tally(items, [old])
+assert t["recheck"] == 1 and t["decided"] == 0 and t["decide"] == t["total"], t
+assert m.clean_decision({"component": "a", "decision": "coincidence", "junk": 1}) == {"component": "a", "decision": "coincidence"}
+assert m.clean_decision({"component": "a", "decision": "ours", "reason": "r" * 2001}) is None
+assert m.clean_decision({"component": "a", "decision": "ours"}) is None and m.clean_decision(5) is None
+PY
+
 # ---- keys kept for an apply without the sources ---------------------------------------
 mkdir -p "$TMP/st"; seq 1 80 | sed 's/^/line of code /' > "$TMP/st/a.c"
 echo '{"a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"y","version":"1","purl":["pkg:x/y"],"licenses":[]},{"id":"snippet","matched":"80%","lines":"10-60","component":"z","version":"2","purl":["pkg:x/z"],"licenses":[]}]}' > "$TMP/st.json"
