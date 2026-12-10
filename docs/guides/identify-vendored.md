@@ -128,7 +128,15 @@ The screen has five lists: to decide, check again, decided, confirmed by evidenc
 
 Your source tree stays beside the code. It marks the item's matched files with their match share, highlights the file being compared, and a click on a matched file compares that file. The original release's tree is shown below it when the scan has one, which a web UI scan does not. You can hide the tree, and the browser remembers that.
 
-For a scan from the web UI the code comparison shows your file only, not the original beside it. The web UI does not fetch original sources: the scan sends fingerprints, and the match service answers with names and line numbers. A card on the screen gives the source, the original file name, the original lines and a button that opens the source, so you can check those lines there. To compare side by side, download that release's sources and build the review page from the match result in the scan's results folder:
+#### The original file beside yours
+
+A scan from the web UI sends only fingerprints, so the results folder holds no original file. When you open an item, the screen downloads the matched file and shows it beside yours, with the differing lines marked. It tries the address the match service gave, then the release archive of the component, then the file at the matched version in its GitHub repository, and shows a file only when its content is exactly the matched one.
+
+These outside servers learn which file you asked for: the match service (`api.osskb.org`, or the host of `SCANOSS_API_URL`, which also receives your `SCANOSS_API_KEY` if you set one), the server named in the component's address, and GitHub. Your own code is not sent. Only https addresses on the public internet are used, and `HTTPS_PROXY` and `NO_PROXY` apply. The downloaded file is kept in the results folder and is not part of the download bundle.
+
+When the original cannot be downloaded, the screen says why, offers "Try again", and gives the source address, the original file name and line numbers instead. The public OSSKB service refuses file downloads without a key, so there the original comes from the component's own addresses and is not available for every match. To switch downloading off, start the web UI with `BOMLENS_FETCH_ORIGINALS=false` (`EXTERNAL_LOOKUP=false` switches it off too).
+
+To compare side by side without downloading from the screen, get that release's sources yourself and build the review page from the match result in the scan's results folder:
 
 ```bash
 python3 docker/lib/snippet-review.py page <results folder>/{Project}_{Version}_vendored_raw.json \

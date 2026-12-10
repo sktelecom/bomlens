@@ -147,6 +147,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `TRUSCA_REF` | `main` | ingest ref 라벨 |
 | `TRUSCA_RELEASE` | `--version` 값 | ingest release 라벨 |
 | `EXTERNAL_LOOKUP` | `true` | `--ui`와 함께: 웹 UI의 CVE·패키지 조회 기능을 켠다. 필요할 때 osv.dev로 조회한다. 폐쇄망에서는 `false`로 끈다 |
+| `BOMLENS_FETCH_ORIGINALS` | `true` | `--ui`와 함께: 소스 일치 검토에서 우리 파일 옆에 보여 줄 오픈소스 원본 파일을 내려받는다. 항목을 열었을 때만 받는다. 요청은 일치 검색 서비스, 구성요소의 릴리스 압축 파일, GitHub 저장소로 가므로 해당 서버는 어떤 파일을 보고 있는지 알 수 있다. 우리 코드는 보내지 않는다. 오프라인이나 접속이 제한된 환경에서는 `false`로 끈다. `EXTERNAL_LOOKUP=false`로도 꺼진다 |
 | `SBOM_UPLOAD_TTL_HOURS` | `24` | `--ui`와 함께: 스캔을 시작하지 않은 업로드 파일(선택만 하고 방치된 업로드)을 보관하는 시간. 최소 1로 제한된다 |
 
 `sbom-scanner:local`처럼 레지스트리 경로가 없는 짧은 로컬 이름이나 1.13.2보다 낮은 버전 태그이면 이전 기본값을 씁니다. opt-in 이미지는 `ghcr.io/sktelecom/bomlens-<이름>:latest`, `--deep-license`는 `SBOM_SCANNER_IMAGE` 자체입니다.
