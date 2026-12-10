@@ -2425,6 +2425,10 @@ VEX_STATES = ("affected", "not_affected", "fixed", "under_investigation")
 MAX_VEX_DETAIL = 2000  # chars; a short justification, not a report
 MAX_VEX_IMPORT_BYTES = 4 * 1024 * 1024  # a received VEX document, not a bulk feed
 MAX_MATCH_DECISIONS_BYTES = 2 * 1024 * 1024
+# The in-app source match review: one decision's request, and the saved list of
+# them (`<prefix>_match_decisions.json`, also the largest file it imports).
+MAX_MATCH_DECISION_BYTES = 1024 * 1024
+MAX_MATCH_STORE_BYTES = 8 * 1024 * 1024
 REVIEW_PAGE_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
                    "script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
 # The publisher's declaration for the SPDX 3.0.1 AI document. The converter
@@ -3569,26 +3573,27 @@ def _count_matches(raw, decisions=None):
 def _as_counts(got):
     """The numbers of a counts document and nothing else; raises when it is not one."""
     counts = {k: int(got[k]) for k in ("decide", "auto", "reference", "decided", "total")}
+    counts["recheck"] = int(got.get("recheck", 0))
     counts["reasons"] = {str(k): int(v) for k, v in _as_dict(got.get("reasons")).items()}
     return counts
 
 
-def match_counts(raw):
+def match_counts(raw, decisions=None):
     """How many sources of a raw match result wait for a decision and how many the
-    review page settles or only lists, before any decision. None when it cannot be
-    computed; the review page still opens."""
+    review settles or only lists, after the decisions file when one is given.
+    None when it cannot be computed; the review still opens."""
     # Held while counting: a second request for the same scan reads the cache
     # instead of counting it again.
     with _match_lock(raw):
         try:
-            st = os.stat(raw)
-            sig = (st.st_mtime_ns, st.st_size)
+            sig = tuple((st.st_mtime_ns, st.st_size) for st in
+                        (os.stat(p) for p in (raw, decisions) if p))
         except OSError:
             return None
         hit = _MATCH_COUNTS_CACHE.get(raw)
         if hit and hit[0] == sig:
             return hit[1]
-        counts, settled = _count_matches(raw)
+        counts, settled = _count_matches(raw, decisions)
         if settled:
             _MATCH_COUNTS_CACHE[raw] = (sig, counts)
         return counts
@@ -3628,6 +3633,144 @@ def keep_match_counts(raw, decisions, kept, tmp):
     return counts
 
 
+# ---- in-app source match review ----
+# The scan writes `_vendored_review.json` (the queue) and `_vendored_texts.json`
+# (the file texts, by key). Decisions are saved beside them. None of the three is
+# in ARTIFACT_SUFFIXES, so none is listed or bundled.
+
+
+class MatchStoreFull(ValueError):
+    """The saved decisions would pass MAX_MATCH_STORE_BYTES."""
+
+
+def match_store_path(raw):
+    """Where the decisions of the scan with this raw match result are saved,
+    inside the folder that holds it; None when that would leave the folder."""
+    folder = os.path.dirname(raw)
+    name = os.path.basename(raw)[: -len("_vendored_raw.json")] + "_match_decisions.json"
+    path = os.path.realpath(os.path.join(folder, name))
+    if not path.startswith(os.path.realpath(folder) + os.sep):
+        return None
+    return path
+
+
+def read_match_decisions(path):
+    """(entries, version) of a saved decisions file; ([], 0) when there is none.
+    The version is a number taken from the content, so it changes with every
+    change. Raises ValueError or OSError on a file that cannot be used, which
+    must then not be overwritten."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(MAX_MATCH_STORE_BYTES + 1)
+    except FileNotFoundError:
+        return [], 0
+    if len(data) > MAX_MATCH_STORE_BYTES:
+        raise ValueError("the saved decisions are too large")
+    entries = json.loads(data.decode("utf-8-sig"))
+    if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+        raise ValueError("the saved decisions are not a list")
+    return entries, int(hashlib.sha256(data).hexdigest()[:12], 16) if entries else 0
+
+
+def write_match_decisions(path, entries):
+    """Replace the saved decisions in one step and return their new version."""
+    data = (json.dumps(entries, ensure_ascii=False, indent=1) + "\n").encode("utf-8", "replace")
+    if len(data) > MAX_MATCH_STORE_BYTES:
+        raise MatchStoreFull("too many saved decisions")
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return int(hashlib.sha256(data).hexdigest()[:12], 16) if entries else 0
+
+
+def merge_match_decisions(entries, new):
+    """`entries` with `new` appended in order, leaving out one that repeats what
+    already stands last for its item. Returns the number appended."""
+    def item(d):
+        return d.get("contest") or d.get("component")
+
+    def body(d):
+        return {k: v for k, v in d.items() if k != "at"}
+
+    last = {item(d): body(d) for d in entries}
+    added = 0
+    for d in new:
+        if last.get(item(d)) != body(d):
+            entries.append(d)
+            last[item(d)] = body(d)
+            added += 1
+    return added
+
+
+# {path: ((mtime_ns, size), document)}, a few recently used. One for the queues
+# and one for the texts, which can be large and so are kept for one scan only.
+_REVIEW_INDEX_CACHE = {}
+_REVIEW_TEXTS_CACHE = {}
+
+
+def _cached_json(cache, path, keep):
+    """A JSON object read from disk, remembered while the file is unchanged."""
+    with _match_lock(path):
+        st = os.stat(path)
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = cache.get(path)
+        if hit and hit[0] == sig:
+            return hit[1]
+        with open(path, "rb") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict):
+            raise ValueError("not an object")
+        while len(cache) >= keep:
+            cache.pop(next(iter(cache)), None)
+        cache[path] = (sig, doc)
+        return doc
+
+
+def match_review_files(run_id):
+    """The files of a scan's review: raw result, queue, texts and saved
+    decisions. None when the scan kept no review data."""
+    raw = run_file(run_id, "_vendored_raw.json")
+    index = run_file(run_id, "_vendored_review.json")
+    if not (raw and os.path.isfile(raw) and index and os.path.isfile(index)):
+        return None
+    store = match_store_path(raw)
+    if not store:
+        return None
+    return {"raw": raw, "index": index, "texts": run_file(run_id, "_vendored_texts.json"), "store": store}
+
+
+def _review_items(index):
+    return [i for i in _as_list(index.get("items")) if isinstance(i, dict)]
+
+
+def match_item_view(item, done):
+    """An item of the queue with its state, decision and previous decision."""
+    state, decision, previous = _match_review().item_state(item, done)
+    return dict(item, state=state, decision=decision, previous=previous)
+
+
+def match_review_summary(run_id, store, items, done):
+    """The numbers of the queue and whether a reviewed SBOM is there. tabs count
+    each item once, by its state; counts are the ones the scan detail reports."""
+    tabs = {k: 0 for k in ("decide", "recheck", "decided", "auto", "reference")}
+    for item in items:
+        tabs[_match_review().item_state(item, done)[0]] += 1
+    out = {"counts": _match_review().tally(items, done), "tabs": tabs, "reviewed": None}
+    path = run_file(run_id, "_bom.reviewed.json")
+    if path and os.path.isfile(path):
+        try:
+            stale = os.stat(store).st_mtime_ns > os.stat(path).st_mtime_ns
+        except OSError:
+            stale = False
+        out["reviewed"] = {"file": os.path.basename(path), "stale": stale}
+    return out
+
+
 def scanoss_status(run_id):
     """SCANOSS vendored-ID outcome for the UI, read from the vendored SBOM's
     metadata: 'unavailable' (search failed — rate limit / no network / no token),
@@ -3654,11 +3797,19 @@ def scanoss_status(run_id):
             page = run_file(run_id, suffix)
             if page and os.path.isfile(page):
                 pages[lang] = os.path.basename(page)
+        data = run_file(run_id, "_vendored_review.json")
+        if data and os.path.isfile(data):
+            out["reviewData"] = True
         if pages:
             out["review"] = pages
-            applied, counts = applied_match_counts(run_id, raw)
-            if not applied:
-                counts = match_counts(raw)
+        if pages or out.get("reviewData"):
+            store = match_store_path(raw)
+            if store and os.path.isfile(store):
+                counts = match_counts(raw, store)
+            else:
+                applied, counts = applied_match_counts(run_id, raw)
+                if not applied:
+                    counts = match_counts(raw)
             if counts:
                 out["counts"] = counts
     return out
@@ -7658,6 +7809,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, json.dumps({"error": "bad origin"}))
                 return
             self._scan_attach(urllib.parse.parse_qs(parsed.query))
+        elif path in ("/match-review", "/match-review/text"):
+            # They carry the scanned sources, so a page of another site gets nothing.
+            if not (_origin_allowed(self.headers.get("Origin")) and _fetch_site_ok(self.headers)):
+                self._send(403, json.dumps({"error": "bad origin"}))
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            if path == "/match-review":
+                self._match_review_get(qs)
+            else:
+                self._match_review_text(qs)
         elif path == "/android-sdk-status":
             self._android_sdk_status(urllib.parse.parse_qs(parsed.query))
         elif path == "/android-sdk-build-stream":
@@ -7706,6 +7867,17 @@ class Handler(BaseHTTPRequestHandler):
             self._vex_verdict_save(urllib.parse.parse_qs(parsed.query))
         elif parsed.path == "/match-decisions":
             self._match_decisions(urllib.parse.parse_qs(parsed.query))
+        elif parsed.path in ("/match-review/decisions", "/match-review/import", "/match-review/apply"):
+            if not _fetch_site_ok(self.headers):
+                self._send(403, json.dumps({"error": "bad origin"}))
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/match-review/decisions":
+                self._match_review_decide(qs)
+            elif parsed.path == "/match-review/import":
+                self._match_review_import(qs)
+            else:
+                self._match_review_apply(qs)
         elif parsed.path == "/vex-import":
             self._vex_import(urllib.parse.parse_qs(parsed.query))
         elif parsed.path == "/ai-declaration":
@@ -8649,8 +8821,259 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         pass
         if status == 200:
+            self._keep_applied_decisions(raw, out, body)
             result["results"] = list_results(rid)
         self._send(status, json.dumps(result))
+
+    def _keep_applied_decisions(self, raw, reviewed, body):
+        """Add a decisions file applied through /match-decisions to the saved
+        decisions, so the review screen and the counts agree with it."""
+        store = match_store_path(raw)
+        if not store:
+            return
+        try:
+            listed = json.loads(body.decode("utf-8-sig"))
+            new = [c for c in map(_match_review().clean_decision, listed) if c]
+            with _match_lock(store):
+                entries, _ = read_match_decisions(store)
+                first = not entries
+                if merge_match_decisions(entries, new):
+                    write_match_decisions(store, entries)
+                    if first:  # the reviewed SBOM came from exactly these
+                        os.utime(reviewed)
+        except (OSError, ValueError, RecursionError) as err:
+            sys.stderr.write("[ui] could not save the applied decisions of %s: %s\n" % (os.path.basename(raw), err))
+
+    # ---- in-app source match review ----
+    def _review_send(self, code, doc):
+        self._send(code, json.dumps(doc), headers=(("X-Content-Type-Options", "nosniff"),
+                                                   ("Cache-Control", "no-store")))
+
+    def _review_files(self, qs):
+        """The scan id and its review files, or None after answering 400 or 404."""
+        rid = (qs.get("id") or [""])[0]
+        if not scan_id_ok(rid):
+            self._review_send(400, {"error": "bad scan id"})
+            return None
+        files = match_review_files(rid)
+        if not files:
+            self._review_send(404, {"error": "this scan kept no review data", "code": "no_review_data"})
+            return None
+        return rid, files
+
+    def _review_body(self, limit, required=True):
+        """The request body as JSON: (True, value), or (False, None) after
+        answering 400 or 413."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length > limit:
+            self._review_send(413, {"error": "request too large"})
+        elif length == 0 and not required:
+            return True, None
+        elif length <= 0:
+            self._review_send(400, {"error": "bad request size"})
+        else:
+            try:
+                return True, json.loads(self.rfile.read(length).decode("utf-8-sig"))
+            except (OSError, ValueError, RecursionError):
+                self._review_send(400, {"error": "invalid JSON"})
+        return False, None
+
+    def _review_failed(self, rid, err):
+        sys.stderr.write("[ui] source match review failed for %s: %s\n" % (rid, err))
+        self._review_send(500, {"error": "could not read or save the review"})
+
+    def _match_review_get(self, qs):
+        """GET /match-review?id=<scan id>: the queue with the saved decisions."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        try:
+            index = _cached_json(_REVIEW_INDEX_CACHE, files["index"], 4)
+            with _match_lock(files["store"]):
+                entries, version = read_match_decisions(files["store"])
+            done = [d for d in entries if _match_review().valid(d)]
+            items = _review_items(index)
+            doc = {"id": rid, "name": index.get("name") or "", "version": version,
+                   "items": [match_item_view(i, done) for i in items],
+                   "tree": _as_list(index.get("tree")), "originTrees": _as_dict(index.get("originTrees")),
+                   "decisions": done}
+            doc.update(match_review_summary(rid, files["store"], items, done))
+        except Exception as err:  # a damaged queue or decisions file must not drop the connection
+            self._review_failed(rid, err)
+            return
+        self._review_send(200, doc)
+
+    def _match_review_text(self, qs):
+        """GET /match-review/text?id=<scan id>&key=<key>: one file's text. The
+        key is only looked up, among the keys the queue names; it is never made
+        into a path."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        key = (qs.get("key") or [""])[0]
+        try:
+            index = _cached_json(_REVIEW_INDEX_CACHE, files["index"], 4)
+            named = {f.get(k) for i in _review_items(index) for f in _dicts(i.get("files"))
+                     for k in ("textKey", "originKey")}
+            text = None
+            if key and key in named and files["texts"] and os.path.isfile(files["texts"]):
+                text = _as_dict(_cached_json(_REVIEW_TEXTS_CACHE, files["texts"], 1).get("texts")).get(key)
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        if not isinstance(text, str):
+            self._review_send(404, {"error": "no text under this key"})
+            return
+        self._review_send(200, {"key": key, "text": text})
+
+    def _match_review_decide(self, qs):
+        """POST /match-review/decisions?id=<scan id> with {"version", "entry"}
+        to append one decision, or {"version", "undo": true} to take the last
+        one back. 409 when the saved decisions are no longer at `version`."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        ok, body = self._review_body(MAX_MATCH_DECISION_BYTES)
+        if not ok:
+            return
+        body = _as_dict(body)
+        version, undo = body.get("version"), body.get("undo") is True
+        review = _match_review()
+        entry = None if undo else review.clean_decision(body.get("entry"))
+        if not isinstance(version, int) or isinstance(version, bool) or not (undo or entry):
+            self._review_send(400, {"error": "a version and either a complete decision or undo are required"})
+            return
+        try:
+            items = _review_items(_cached_json(_REVIEW_INDEX_CACHE, files["index"], 4))
+            with _match_lock(files["store"]):
+                entries, current = read_match_decisions(files["store"])
+                if version != current:
+                    self._review_send(409, {"error": "the decisions changed elsewhere", "version": current})
+                    return
+                if undo:
+                    if not entries:
+                        self._review_send(400, {"error": "there is no decision to undo"})
+                        return
+                    entry = entries.pop()
+                    item = next((i for i in items if review.same_key(entry, i)), None)
+                else:
+                    item = None
+                    for candidate in (i for i in items if review.same_key(entry, i)):
+                        full = review.complete_decision(entry, candidate)
+                        if review.covers(full, candidate):
+                            entry, item = full, candidate
+                            break
+                    if item is None:
+                        self._review_send(422, {"error": "the decision does not match any item of this scan"})
+                        return
+                    entry["at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    entries.append(entry)
+                version = write_match_decisions(files["store"], entries)
+            done = [d for d in entries if review.valid(d)]
+            doc = {"version": version, "entry": entry, "item": match_item_view(item, done) if item else None}
+            doc.update(match_review_summary(rid, files["store"], items, done))
+        except MatchStoreFull as err:
+            self._review_send(413, {"error": str(err)})
+            return
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        self._review_send(200, doc)
+
+    def _match_review_import(self, qs):
+        """POST /match-review/import?id=<scan id>, a decisions file as the body:
+        add its decisions to the saved ones."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        ok, body = self._review_body(MAX_MATCH_STORE_BYTES)
+        if not ok:
+            return
+        review = _match_review()
+        if not isinstance(body, list) or any(review.malformed(d) for d in body):
+            self._review_send(400, {"error": "not a decisions file"})
+            return
+        new = [c for c in map(review.clean_decision, body) if c]
+        try:
+            items = _review_items(_cached_json(_REVIEW_INDEX_CACHE, files["index"], 4))
+            # an entry for an item whose files changed counts: it is shown for another look
+            if not any(review.same_key(d, i) for d in new for i in items):
+                self._review_send(422, {"error": "no decision in this file applies to this scan"})
+                return
+            with _match_lock(files["store"]):
+                entries, version = read_match_decisions(files["store"])
+                added = merge_match_decisions(entries, new)
+                if added:
+                    version = write_match_decisions(files["store"], entries)
+            done = [d for d in entries if review.valid(d)]
+            doc = {"version": version, "added": added, "skipped": len(body) - len(new)}
+            doc.update(match_review_summary(rid, files["store"], items, done))
+        except MatchStoreFull as err:
+            self._review_send(413, {"error": str(err)})
+            return
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        self._review_send(200, doc)
+
+    def _match_review_apply(self, qs):
+        """POST /match-review/apply?id=<scan id>: write
+        `<prefix>_bom.reviewed.json`, the scan's SBOM with the saved decisions
+        applied. A `version` in the body is checked like on a decision."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        ok, body = self._review_body(4096, required=False)
+        if not ok:
+            return
+        bom = run_file(rid, "_bom.json")
+        if not (bom and os.path.isfile(bom)):
+            self._review_send(404, {"error": "this scan has no SBOM", "code": "no_sbom"})
+            return
+        review = _match_review()
+        out = bom[: -len("_bom.json")] + "_bom.reviewed.json"
+        tmp = "%s.%s.tmp" % (out, secrets.token_hex(4))
+        try:
+            items = _review_items(_cached_json(_REVIEW_INDEX_CACHE, files["index"], 4))
+            with _match_lock(files["store"]):
+                entries, version = read_match_decisions(files["store"])
+                expected = _as_dict(body).get("version")
+                if expected is not None and expected != version:
+                    self._review_send(409, {"error": "the decisions changed elsewhere", "version": version})
+                    return
+                done = [d for d in entries if review.valid(d)]
+                with open(bom, encoding="utf-8-sig") as fh:
+                    document = json.load(fh)
+                raw = review.read_raw(files["raw"])
+                if raw is None or not isinstance(document, dict):
+                    raise ValueError("unreadable SBOM or match result")
+                reviewed, applied = review.apply_to_bom(document, raw, done)
+                if reviewed is None:
+                    self._review_send(422, {"error": "no saved decision applies to this scan"})
+                    return
+                with _match_lock(out):
+                    with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
+                        json.dump(reviewed, fh, ensure_ascii=False, indent=2)
+                        fh.write("\n")
+                    os.replace(tmp, out)
+            doc = dict(applied, version=version, file=os.path.basename(out))
+            doc.update(match_review_summary(rid, files["store"], items, done))
+            doc["results"] = list_results(rid)
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        self._review_send(200, doc)
 
     def _serve_scan(self, qs):
         """Re-open a past scan by id (its {prefix}). Traversal-safe."""

@@ -8888,7 +8888,7 @@ post_md() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-T
 curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
 import sys, json
 c = json.load(sys.stdin)['scanoss']['counts']
-assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'total': 1, 'reasons': {'partial': 1}}, c
+assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'total': 1, 'recheck': 0, 'reasons': {'partial': 1}}, c
 " 2>/dev/null \
     && pass "the scan reports how many source matches wait for a decision, and why" || fail "scanoss counts"
 [ ! -e "$MD/md_1.0_match_counts.json" ] \
@@ -8916,7 +8916,7 @@ python3 - "$MD" "$WORK/md.json" <<'PY' \
     && pass "applying keeps the counts alone, with none of the decisions, and answers with them" || fail "kept counts"
 import json, os, sys
 kept = open(os.path.join(sys.argv[1], "md_1.0_match_counts.json")).read()
-want = {"decide": 0, "auto": 0, "reference": 0, "decided": 1, "total": 1, "reasons": {}}
+want = {"decide": 0, "auto": 0, "reference": 0, "decided": 1, "total": 1, "recheck": 0, "reasons": {}}
 assert json.loads(kept) == want and json.load(open(sys.argv[2]))["counts"] == want, kept
 PY
 curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
@@ -8927,7 +8927,9 @@ assert c['decide'] == 0 and c['decided'] == 1 and c['total'] == 1, c
     && pass "after a decisions file is applied the scan reports what is left" || fail "scanoss counts after apply"
 { curl -fsS "$BASE/results?id=md_1.0"; curl -fsS "$BASE/download-all?id=md_1.0" -o "$WORK/md.zip"; unzip -l "$WORK/md.zip"; } | grep -q '_match_counts' \
     && fail "the kept counts are listed or bundled" || pass "the kept counts are not listed or bundled"
-# A match result newer than the kept counts is counted again.
+# A match result newer than the kept counts is counted again. The saved
+# decisions would otherwise be counted, so they go first.
+rm -f "$MD/md_1.0_match_decisions.json"
 sleep 1; touch "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
 import sys, json
@@ -8950,6 +8952,205 @@ curl -fsS "$BASE/scan?id=md_1.0" | grep -q 'md_1.0_vendored_review' \
 cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/results?id=md_1.0" | grep -q '_vendored_review\|_vendored_raw' \
     && fail "files that quote the sources are listed for download" || pass "the match result and pages are not listed for download"
+
+# -- in-app source match review (GET and POST /match-review*) --
+MR="$OUT/mr_1.0"; mkdir -p "$MR" "$WORK/mrsrc/src"
+echo '{"components":[]}' > "$MR/mr_1.0_vendored.cdx.json"
+cat > "$MR/mr_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+ {"type":"library","name":"libbar","version":"3.0","bom-ref":"b","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},
+ {"type":"library","name":"keep","bom-ref":"k"}]}
+JSON
+seq 1 80 | sed 's/^/bar line /' > "$WORK/mrsrc/src/c.c"
+seq 1 40 | sed 's/^/foo line /' > "$WORK/mrsrc/src/a.c"
+seq 1 40 | sed 's/^/two sources /' > "$WORK/mrsrc/src/m.c"
+cat > "$MR/mr_1.0_vendored_raw.json" <<'JSON'
+{"src/a.c":[{"id":"file","matched":"100%","lines":"all","component":"libfoo","version":"1","purl":["pkg:x/libfoo"],"licenses":[{"name":"MIT"}]}],
+ "src/c.c":[{"id":"snippet","matched":"62%","lines":"10-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],
+ "src/m.c":[{"id":"snippet","matched":"90%","lines":"1-30","component":"permis","version":"1","purl":["pkg:x/permis"],"licenses":[{"name":"MIT"}]},
+            {"id":"snippet","matched":"85%","lines":"1-30","component":"strong","version":"2","purl":["pkg:x/strong"],"licenses":[{"name":"GPL-3.0-only"}]}]}
+JSON
+mr_data() {
+    python3 "$ROOT_DIR/docker/lib/snippet-review.py" stamp "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" > "$MR/mr_1.0_vendored_review.json" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" texts "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" > "$MR/mr_1.0_vendored_texts.json"
+}
+mr_data || fail "could not write the review data"
+mr_report() {  # reads "ok|name" and "no|name|detail" lines
+    local state name detail
+    while IFS='|' read -r state name detail; do
+        case "$state" in
+            ok) pass "$name" ;;
+            no) fail "$name" "$detail" ;;
+        esac
+    done
+}
+cat > "$WORK/mr.py" <<'PY'
+import json, os, sys, urllib.error, urllib.parse, urllib.request
+BASE, OUT = sys.argv[1], sys.argv[2]
+MR = os.path.join(OUT, "mr_1.0")
+STORE = os.path.join(MR, "mr_1.0_match_decisions.json")
+
+def call(path, body=None, headers=None, rid="mr_1.0", raw=None, **query):
+    url = "%s%s?%s" % (BASE, path, urllib.parse.urlencode(dict({"id": rid}, **query)))
+    data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+    post = path.split("/")[-1] in ("decisions", "import", "apply", "match-decisions")
+    req = urllib.request.Request(url, data=data if data is not None else (b"" if post else None),
+                                 headers=headers or {}, method="POST" if post else "GET")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read()), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}"), e.headers
+
+def check(name, cond, detail=""):
+    print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]))
+
+def item(doc, key):
+    return next(i for i in doc["items"] if i["key"] == key)
+
+R, D, I, A = "/match-review", "/match-review/decisions", "/match-review/import", "/match-review/apply"
+if sys.argv[3] == "main":
+    codes = [call(p, rid="../../etc")[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* refuses a traversal scan id (400)", codes == [400] * 5, codes)
+    codes = [call(p, rid="nothing_1.0")[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* answers 404 for a scan with no review data", codes == [404] * 5, codes)
+    codes = [call(p, headers={"Sec-Fetch-Site": "cross-site"})[0] for p in (R, R + "/text", D, I, A)]
+    codes += [call(p, headers={"Origin": "http://evil.example"})[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* refuses another site and another origin (403)", codes == [403] * 10, codes)
+
+    code, doc, hdr = call(R)
+    check("GET /match-review returns the queue with states, counts and no file text",
+          code == 200 and doc["version"] == 0 and doc["name"] == "mr_1.0" and doc["decisions"] == [] and doc["reviewed"] is None
+          and doc["tabs"] == {"decide": 2, "recheck": 0, "decided": 0, "auto": 1, "reference": 0}
+          and doc["counts"]["total"] == 2 and "src/a.c" in doc["tree"] and "bar line 1" not in json.dumps(doc)
+          and hdr["X-Content-Type-Options"] == "nosniff", (code, doc))
+    bar = item(doc, "pkg:x/libbar")
+    key = bar["files"][0]["textKey"]
+    code, got, hdr = call(R + "/text", key=key)
+    check("GET /match-review/text returns the text of a key the queue names",
+          code == 200 and got["text"].startswith("bar line 1\n") and hdr["Content-Type"] == "application/json"
+          and hdr["X-Content-Type-Options"] == "nosniff", (code, got))
+    codes = [call(R + "/text", key=k)[0] for k in ("0" * 24, "src/c.c", "../mr_1.0_bom.json", "/etc/passwd", "")]
+    check("GET /match-review/text takes no path and no unknown key (404)", codes == [404] * 5, codes)
+
+    ok = {"component": "pkg:x/libbar", "decision": "coincidence"}
+    bad = [call(D, {"version": 0, "entry": e})[0] for e in (
+        {"component": "pkg:x/libbar", "decision": "ours"},
+        {"component": "pkg:x/libbar", "decision": "nope"},
+        dict(ok, reason=5), dict(ok, reason="x" * 2001), dict(ok, files=[{"key": 1}]))]
+    bad += [call(D, b)[0] for b in ({"entry": ok}, {"version": "0", "entry": ok}, {"version": 0}, [])]
+    bad.append(call(D, raw=b"{nope")[0])
+    check("POST /match-review/decisions refuses an incomplete, mistyped or overlong decision (400)", bad == [400] * 10, bad)
+    code = call(D, raw=b"[", headers={"Content-Length": str(1024 * 1024 + 1)})[0]
+    check("POST /match-review/decisions refuses a request over the size limit (413)", code == 413, code)
+    codes = [call(D, {"version": 0, "entry": e})[0] for e in (
+        {"component": "pkg:x/nothing", "decision": "coincidence"},
+        dict(ok, files=[{"key": "other", "alt": ""}]))]
+    check("a decision that matches no item as it is now is refused (422)", codes == [422, 422], codes)
+    code, got, _ = call(D, {"version": 7, "entry": ok})
+    check("a stale version is refused with the current one (409)", code == 409 and got["version"] == 0, (code, got))
+    check("a refused decision saves nothing", not os.path.exists(STORE))
+
+    code, got, _ = call(D, {"version": 0, "entry": dict(ok, reviewer="kim", extra="dropped")})
+    v1 = got.get("version")
+    entry = got.get("entry", {})
+    check("a decision is saved with a time and the files it holds for",
+          code == 200 and v1 and entry["at"].endswith("Z") and entry["files"][0]["key"] == bar["files"][0]["rkey"]
+          and "extra" not in entry and got["item"]["state"] == "decided" and got["tabs"]["decided"] == 1
+          and got["counts"]["decide"] == 1, (code, got))
+    scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
+    check("the scan detail follows the saved decisions", scan["reviewData"] is True and scan["counts"]["decided"] == 1
+          and scan["counts"]["decide"] == 1, scan)
+    listed = [f["name"] for f in call("/results")[1]]
+    import io, zipfile
+    zipped = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(BASE + "/download-all?id=mr_1.0").read())).namelist()
+    check("the review data and the saved decisions are neither listed nor bundled",
+          "mr_1.0_bom.json" in zipped and not [n for n in listed + zipped
+          if n.endswith(("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json"))], (listed, zipped))
+
+    contest = next(i for i in call(R)[1]["items"] if i["kind"] == "contest")
+    code = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "origin", "choice": "pkg:x/none", "reason": "r"}})[0]
+    check("an origin that is not a candidate is refused (422)", code == 422, code)
+    code, got, _ = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "origin", "choice": "pkg:x/permis", "reason": "header"}})
+    e = got.get("entry", {})
+    check("choosing the origin of a contest fills in the rest of the decision",
+          code == 200 and e["component"] == "pkg:x/permis" and e["version"] == "1" and e["needs_sample"] is True
+          and [o["purl"] for o in e["others"]] == ["pkg:x/strong"] and got["tabs"]["decide"] == 0, (code, got))
+    v2 = got["version"]
+    code, got, _ = call(D, {"version": v2, "undo": True})
+    check("undo takes back the last decision and returns the item",
+          code == 200 and got["version"] == v1 and got["entry"]["decision"] == "origin" and got["item"]["state"] == "decide"
+          and got["tabs"]["decided"] == 1, (code, got))
+    code, got, _ = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "later"}})
+    check("a later mark is saved and the item still waits",
+          code == 200 and got["item"]["state"] == "decide" and got["item"]["decision"]["decision"] == "later", (code, got))
+    v3 = got["version"]
+
+    code = call(A, {"version": v1})[0]
+    check("apply refuses a stale version (409)", code == 409, code)
+    code, got, _ = call(A)
+    reviewed = json.load(open(os.path.join(MR, "mr_1.0_bom.reviewed.json"))) if code == 200 else {}
+    check("apply writes the reviewed SBOM from the saved decisions",
+          code == 200 and got["file"] == "mr_1.0_bom.reviewed.json" and got["leftOut"] == 1 and got["version"] == v3
+          and [c["name"] for c in reviewed["components"]][0] == "keep" and "libbar" not in [c["name"] for c in reviewed["components"]]
+          and got["reviewed"] == {"file": got["file"], "stale": False}
+          and any(f["name"] == got["file"] for f in got["results"])
+          and not [n for n in os.listdir(MR) if n.endswith(".tmp")], (code, got, reviewed))
+    check("apply leaves the scan's SBOM as it was", len(json.load(open(os.path.join(MR, "mr_1.0_bom.json")))["components"]) == 2)
+    got = call(D, {"version": v3, "undo": True})[1]
+    check("a decision after apply marks the reviewed SBOM as older", got["reviewed"]["stale"] is True, got)
+    got = call(D, {"version": got["version"], "undo": True})[1]
+    check("undoing every decision leaves version 0", got["version"] == 0 and got["tabs"]["decided"] == 0, got)
+    code = call(D, {"version": 0, "undo": True})[0]
+    check("undo with nothing saved is refused (400)", code == 400, code)
+    code = call(A)[0]
+    check("apply with no saved decision is refused (422)", code == 422, code)
+
+    codes = [call(I, b)[0] for b in ({"a": 1}, [dict(ok, files=5)])] + [call(I, raw=b"{nope")[0]]
+    check("import refuses what is not a decisions file (400)", codes == [400] * 3, codes)
+    code = call(I, raw=b"[", headers={"Content-Length": str(8 * 1024 * 1024 + 1)})[0]
+    check("import refuses a file over the size limit (413)", code == 413, code)
+    code = call(I, [{"component": "pkg:x/none", "decision": "coincidence"}])[0]
+    check("import refuses a file that names no item of this scan (422)", code == 422, code)
+    upload = [ok, {"component": "pkg:x/none", "decision": "coincidence"}, {"component": "pkg:x/libbar", "decision": "ours"}]
+    code, got, _ = call(I, upload)
+    again = call(I, upload)[1]
+    check("import adds the complete decisions once",
+          code == 200 and got["added"] == 2 and got["skipped"] == 1 and got["counts"]["decided"] == 1
+          and again["added"] == 0 and again["version"] == got["version"], (code, got, again))
+
+    keep = open(STORE, "rb").read()
+    open(STORE, "w").write("{damaged")
+    codes = [call(R)[0], call(D, {"version": 0, "entry": ok})[0], call(I, [ok])[0], call(A)[0]]
+    check("a damaged decisions file is reported and not overwritten",
+          codes == [500] * 4 and open(STORE).read() == "{damaged", codes)
+    open(STORE, "wb").write(keep)
+
+    # /match-decisions keeps working, and what it applies is saved too
+    os.remove(STORE)
+    code, got, _ = call("/match-decisions", [{"contest": contest["key"], "decision": "coincidence"}])
+    doc = call(R)[1]
+    check("a file applied through /match-decisions shows up in the review",
+          code == 200 and doc["tabs"]["decided"] == 1 and doc["reviewed"]["stale"] is False, (code, got, doc))
+    call(D, {"version": doc["version"], "undo": True})
+    call(D, {"version": 0, "entry": ok})
+elif sys.argv[3] == "changed":
+    code, doc, _ = call(R)
+    bar = item(doc, "pkg:x/libbar")
+    check("a decision whose files changed is shown for another look, with what changed",
+          code == 200 and bar["state"] == "recheck" and bar["decision"] is None
+          and bar["previous"]["decision"]["decision"] == "coincidence" and bar["previous"]["newFiles"] == ["src/d.c"]
+          and bar["previous"]["missingFiles"] == 0 and doc["tabs"]["recheck"] == 1 and doc["counts"]["recheck"] == 1, (code, bar))
+    scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
+    check("the scan detail counts it as waiting again", scan["counts"]["recheck"] == 1 and scan["counts"]["decided"] == 0, scan)
+PY
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" main 2>&1 || echo "no|the review checks stopped early|see above")
+seq 1 80 | sed 's/^/more bar /' > "$WORK/mrsrc/src/d.c"
+sed 's#^{#{"src/d.c":[{"id":"snippet","matched":"70%","lines":"1-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],#' \
+    "$MR/mr_1.0_vendored_raw.json" > "$WORK/mr.raw" && cp "$WORK/mr.raw" "$MR/mr_1.0_vendored_raw.json"
+mr_data || fail "could not rewrite the review data"
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" changed 2>&1 || echo "no|the recheck checks stopped early|see above")
 
 # A failed count: remembered only when the script itself refused, never run
 # twice at once, and never replaced after an apply by the numbers from before it.
