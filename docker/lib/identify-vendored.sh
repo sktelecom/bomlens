@@ -125,7 +125,22 @@ for f in bad_request-*.txt; do
 done
 if [ "$SCAN_OK" = "false" ]; then
     echo "[vendored] WARN: SCANOSS scan failed (no network / rate limit / bad endpoint); no vendored components." >&2
-    REASON="$(grep -iE 'error|warning|http|capacity|limit|denied|timed? ?out' "$WORK/scanoss.log" | tail -n 1 || true)"
+    # The client's last lines only say that it failed, so name the cause when the log shows one.
+    # Only the error that ended the scan counts: a retried request leaves warnings behind.
+    HTTP_CODE="$(grep '^ERROR:' "$WORK/scanoss.log" | grep -oE 'HTTP [45][0-9][0-9]' | tail -n 1 | grep -oE '[0-9]+$' || true)"
+    REASON=""
+    if grep -q 'CERTIFICATE_VERIFY_FAILED' "$WORK/scanoss.log"; then
+        echo "[vendored] WARN: the server certificate is not trusted. Behind a proxy that inspects HTTPS, set SBOM_EXTRA_CA_CERTS to its CA file and scan again." >&2
+    elif [[ "$HTTP_CODE" == 5* ]]; then
+        echo "[vendored] WARN: the match service is busy or unavailable (HTTP $HTTP_CODE). Scan again later." >&2
+    elif [ "$HTTP_CODE" = 429 ]; then
+        echo "[vendored] WARN: the match service request limit was reached (HTTP 429). Scan again later, or set SCANOSS_API_KEY." >&2
+    elif [ "$HTTP_CODE" = 401 ] || [ "$HTTP_CODE" = 403 ]; then
+        echo "[vendored] WARN: the match service refused the request (HTTP $HTTP_CODE). Check SCANOSS_API_KEY." >&2
+    else
+        REASON="$(grep -iE 'error|warning|http|capacity|limit|denied|timed? ?out' "$WORK/scanoss.log" |
+            grep -vE 'Scanning analysis ran into some trouble' | tail -n 1 || true)"
+    fi
     [ -n "${SCANOSS_API_KEY:-}" ] && REASON="${REASON//"$SCANOSS_API_KEY"/***}"
     [ -z "$REASON" ] || echo "[vendored] WARN: scanoss-py said: ${REASON:0:300}" >&2
     write_empty "unavailable"
