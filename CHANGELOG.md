@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.11] - 2026-12-11
+
+### Fixed
+
+- A firmware scan keeps each file's path inside the firmware. In v1.15.10 only the file name was left, and files with the same name could be merged into one entry.
+
 ## [v1.15.10] - 2026-12-11
 
 ### Added
