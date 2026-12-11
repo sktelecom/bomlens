@@ -193,6 +193,7 @@ export function TreePanel({
       {originPaths ? (
         <div className="bl-mr-treebox" ref={theirsBox} tabIndex={0} role="group" aria-label={t("matches.tree.origin")}>
           <Tree
+            key={file?.origin_tree}
             {...theirs}
             current={file?.origin_file ?? ""}
             onPick={(path) => {

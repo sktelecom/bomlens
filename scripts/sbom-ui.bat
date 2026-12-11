@@ -209,6 +209,8 @@ docker run --rm -it ^
     -e CDXGEN_JAVA_IMAGE ^
     -e SBOM_PULL ^
     -e BOMLENS_FETCH_ORIGINALS ^
+    -e SCANOSS_API_URL ^
+    -e SCANOSS_API_KEY ^
     "%DOCKER_IMAGE%"
 set "RC=%ERRORLEVEL%"
 

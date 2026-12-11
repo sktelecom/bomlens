@@ -16,7 +16,10 @@ and is accepted only when its MD5 equals `file_hash`.
 The addresses come from the match result, never from a caller of the web UI. Even so, only https on port 443
 to a public address is followed, on every redirect too, and the connection goes to the address that was
 checked. HTTPS_PROXY and NO_PROXY apply; a proxy resolves names itself, so behind one the check covers the
-literal address and whatever this machine can resolve.
+literal address and whatever this machine can resolve; a name it cannot resolve must be the match service or
+one of the known public hosts.
+
+One request has one deadline for everything it tries, and gives up early when its client has gone.
 """
 import base64
 import bz2
@@ -48,28 +51,121 @@ MAX_CACHE = 32 << 20          # all originals kept for one scan, as stored
 MAX_REDIRECTS = 5
 SOCKET_TIMEOUT = 15
 DEADLINE = 60                 # seconds for everything one request tries
+SLOT_WAIT = 20                # seconds a request waits for a download slot
 CACHE_SUFFIX = "_match_originals.json"
 DEFAULT_SERVICE_HOST = "api.osskb.org"
 # Names a proxy could resolve inside the network it serves.
-LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".corp", ".home.arpa")
+LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".corp", ".home", ".home.arpa",
+                  ".svc", ".cluster", ".consul", ".private")
+# What a proxy may be asked for when this machine cannot resolve the name itself.
+PUBLIC_HOSTS = frozenset((
+    "api.osskb.org", "github.com", "codeload.github.com", "raw.githubusercontent.com",
+    "objects.githubusercontent.com", "release-assets.githubusercontent.com", "gitlab.com",
+    "files.pythonhosted.org", "registry.npmjs.org", "repo1.maven.org", "repo.maven.apache.org",
+    "static.crates.io", "rubygems.org", "proxy.golang.org", "downloads.sourceforge.net"))
 ARCHIVES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip", ".jar", ".whl")
 STATUS = {"disabled": 403, "not_found": 404, "too_large": 422, "hash_mismatch": 422, "blocked": 422,
-          "offline": 502, "upstream": 502}
-# Which failure to report when several places were tried: the one that says most.
-RANK = ("hash_mismatch", "too_large", "upstream", "offline", "blocked", "not_found")
+          "offline": 502, "upstream": 502, "busy": 503}
+# Which failure to report when several places were tried, most useful first. "refused" is a host that denies
+# access (the public service does so for every file without a key), which says less than what else was found.
+RANK = ("hash_mismatch", "too_large", "offline", "upstream", "not_found", "refused", "blocked")
 _SLOTS = threading.BoundedSemaphore(2)   # downloads are held in memory
-_CACHE_LOCK = threading.Lock()
+_KEY_LOCKS = {}                          # cache file: [lock, requests using it]
+_KEY_LOCKS_GUARD = threading.Lock()
 
 
 class OriginError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, rank=None):
         super().__init__(message)
         self.code, self.message, self.status = code, message, STATUS[code]
+        self.rank = RANK.index(rank or code) if (rank or code) in RANK else len(RANK)
 
 
 def enabled(env=os.environ):
     """False when fetching is switched off; EXTERNAL_LOOKUP=false, the switch for a closed network, does too."""
     return all(env.get(k, "").strip().lower() != "false" for k in ("BOMLENS_FETCH_ORIGINALS", "EXTERNAL_LOOKUP"))
+
+
+# ---- time ----
+
+class Guard:
+    """The deadline of one request. A watcher thread shuts the sockets down when the time is up or the client
+    has gone, so that no read, handshake or header can outlast it, however slowly the bytes arrive."""
+
+    def __init__(self, seconds=None, gone=None):
+        self.end = time.monotonic() + (DEADLINE if seconds is None else seconds)
+        self.gone, self.stopped = gone or (lambda: False), ""
+        self._sockets, self._lock, self._done = [], threading.Lock(), threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._done.set()
+        self._thread.join()
+        for sock in self._sockets:
+            sock.close()
+
+    def _run(self):
+        while not self._done.wait(0.1):
+            if self._over():
+                break
+        else:
+            return
+        with self._lock:
+            for sock in self._sockets:
+                _shutdown(sock)
+
+    def _over(self):
+        if not self.stopped:
+            if time.monotonic() >= self.end:
+                self.stopped = "slow"
+            elif self.gone():
+                self.stopped = "gone"
+        return bool(self.stopped)
+
+    def left(self):
+        return max(self.end - time.monotonic(), 0.01)
+
+    def check(self):
+        if self._over():
+            raise OriginError("upstream", "the request was abandoned" if self.stopped == "gone"
+                              else "the original could not be fetched in time")
+
+    def watch(self, sock):
+        # a duplicate descriptor still reaches the connection after TLS has taken over the original
+        with self._lock:
+            copy = sock.dup()
+            self._sockets.append(copy)
+            if self.stopped:
+                _shutdown(copy)
+
+
+def _shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def resolve(host, guard):
+    """The addresses of a name, [] when it has none. A resolver that hangs is left behind at the deadline."""
+    found, done = [], threading.Event()
+
+    def look():
+        try:
+            found.extend(socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM))
+        except (OSError, UnicodeError):
+            pass
+        finally:
+            done.set()
+
+    threading.Thread(target=look, daemon=True).start()
+    while not done.wait(0.05):
+        guard.check()
+    return list(dict.fromkeys(a[4][0] for a in found))
 
 
 # ---- the network ----
@@ -98,7 +194,14 @@ def proxy_for(host):
     return parts if parts.hostname else None
 
 
-def check_url(url):
+def service_host(env):
+    try:
+        return urllib.parse.urlsplit(env.get("SCANOSS_API_URL") or "https://" + DEFAULT_SERVICE_HOST).hostname
+    except ValueError:
+        return None
+
+
+def check_url(url, guard, env=os.environ):
     """(host, path with query, addresses, proxy) of a URL that may be fetched. Raises OriginError."""
     refused = OriginError("blocked", "the address of the original is not a public https address")
     if not isinstance(url, str) or len(url) > 2048 or any(c <= " " or c >= "\x7f" for c in url):
@@ -114,19 +217,15 @@ def check_url(url):
     try:
         addresses = [str(ipaddress.ip_address(host))]
     except ValueError:
-        try:
-            found = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-            addresses = list(dict.fromkeys(a[4][0] for a in found))
-        except (OSError, UnicodeError):
-            addresses = []
+        addresses = resolve(host, guard)
     if any(not public_address(a) for a in addresses):
         raise refused
     if not addresses:
         if not proxy:
             raise OriginError("offline", "the host %s could not be resolved" % host)
         name = host.rstrip(".")
-        # a proxy resolves it: only an ordinary public name, never a number in another spelling
-        if not re.search(r"\.[a-z][a-z0-9-]+$", name) or name.endswith(LOCAL_SUFFIXES):
+        # the proxy would resolve it, so only names known to be public
+        if name.endswith(LOCAL_SUFFIXES) or (name not in PUBLIC_HOSTS and name != service_host(env)):
             raise refused
     path = parts.path or "/"
     if parts.query:
@@ -134,82 +233,89 @@ def check_url(url):
     return host, path, addresses, proxy
 
 
-class _Pinned(http.client.HTTPSConnection):
-    """Connects to an address that was checked, and verifies the certificate for the host name."""
+def _connection(host, addresses, proxy, guard):
+    """A connection to `host`: to an address that was checked, or through the proxy's tunnel. The certificate
+    is verified for the host name either way."""
+    context = ssl.create_default_context()
+    if proxy:
+        conn = http.client.HTTPSConnection(proxy.hostname, proxy.port or 80, context=context)
+        targets = [(proxy.hostname, proxy.port or 80)]
+        headers = {}
+        if proxy.username:
+            pair = "%s:%s" % (urllib.parse.unquote(proxy.username), urllib.parse.unquote(proxy.password or ""))
+            headers["Proxy-Authorization"] = "Basic " + base64.b64encode(pair.encode()).decode()
+        conn.set_tunnel(host, 443, headers)
+    else:
+        conn = http.client.HTTPSConnection(host, 443, context=context)
+        targets = [(address, 443) for address in addresses]
 
-    def __init__(self, host, addresses, context):
-        super().__init__(host, 443, context=context, timeout=SOCKET_TIMEOUT)
-        self._addresses, self._tls = addresses, context
-
-    def connect(self):
+    def connect(*_):
         error = OSError("no address")
-        for address in self._addresses:
+        for target in targets:
+            guard.check()
             try:
-                sock = socket.create_connection((address, 443), self.timeout)
-                break
+                sock = socket.create_connection(target, min(SOCKET_TIMEOUT, guard.left()))
             except OSError as err:
                 error = err
-        else:
-            raise error
-        self.sock = self._tls.wrap_socket(sock, server_hostname=self.host)
+                continue
+            guard.watch(sock)
+            return sock
+        raise error
 
-
-def _connection(host, addresses, proxy):
-    context = ssl.create_default_context()
-    if not proxy:
-        return _Pinned(host, addresses, context)
-    conn = http.client.HTTPSConnection(proxy.hostname, proxy.port or 80, context=context, timeout=SOCKET_TIMEOUT)
-    headers = {}
-    if proxy.username:
-        pair = "%s:%s" % (urllib.parse.unquote(proxy.username), urllib.parse.unquote(proxy.password or ""))
-        headers["Proxy-Authorization"] = "Basic " + base64.b64encode(pair.encode()).decode()
-    conn.set_tunnel(host, 443, headers)
+    conn._create_connection = connect   # http.client's own hook for opening the socket
     return conn
 
 
-def download(url, limit, deadline, headers=None):
+def download(url, limit, guard, headers=None, env=os.environ):
     """The body of `url`, at most `limit` bytes. `headers` (credentials) go to the first host only."""
     first = None
     for _ in range(MAX_REDIRECTS + 1):
-        host, path, addresses, proxy = check_url(url)
+        guard.check()
+        host, path, addresses, proxy = check_url(url, guard, env)
         first = first or host
         conn = None
         try:
-            conn = _connection(host, addresses, proxy)
+            conn = _connection(host, addresses, proxy, guard)
             send = {"User-Agent": "BomLens", "Accept-Encoding": "identity"}
             if headers and host == first:
                 send.update(headers)
             conn.request("GET", path, headers=send)
             reply = conn.getresponse()
             if reply.status in (301, 302, 303, 307, 308):
-                url = urllib.parse.urljoin(url, reply.getheader("Location") or "")
+                try:
+                    url = urllib.parse.urljoin(url, reply.getheader("Location") or "")
+                except ValueError:
+                    raise OriginError("blocked", "%s redirects to an address that cannot be used" % host) from None
                 continue
             if reply.status in (404, 410):
                 raise OriginError("not_found", "%s has no such file" % host)
             if reply.status != 200:
-                raise OriginError("upstream", "%s answered HTTP %d" % (host, reply.status))
+                raise OriginError("upstream", "%s answered HTTP %d" % (host, reply.status),
+                                  "refused" if reply.status in (401, 403) else None)
             length = reply.getheader("Content-Length")
             if length and length.isdigit() and int(length) > limit:
                 raise OriginError("too_large", "the download from %s is over the size limit" % host)
             chunks, size = [], 0
             while True:
-                chunk = reply.read(65536)
+                chunk = reply.read1(65536)
+                guard.check()   # a connection shut down at the deadline reads as ended
                 if not chunk:
                     break
                 size += len(chunk)
                 if size > limit:
                     raise OriginError("too_large", "the download from %s is over the size limit" % host)
-                if time.monotonic() > deadline:
-                    raise OriginError("upstream", "%s was too slow" % host)
                 chunks.append(chunk)
             if reply.length:   # the connection closed before the announced length
                 raise OriginError("upstream", "the download from %s was cut off" % host)
             return b"".join(chunks)
         except ssl.SSLError:
+            guard.check()
             raise OriginError("upstream", "the TLS certificate of %s could not be verified" % host) from None
         except http.client.HTTPException:
+            guard.check()
             raise OriginError("upstream", "%s did not answer properly" % host) from None
         except (OSError, ValueError):
+            guard.check()
             raise OriginError("offline", "%s could not be reached" % host) from None
         finally:
             if conn:
@@ -222,14 +328,16 @@ def download(url, limit, deadline, headers=None):
 class _Capped(io.RawIOBase):
     """A decompressed stream that stops at MAX_UNPACKED, headers included."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, guard=None):
         super().__init__()
-        self.stream, self.left = stream, MAX_UNPACKED
+        self.stream, self.left, self.guard = stream, MAX_UNPACKED, guard
 
     def readable(self):
         return True
 
     def read(self, size=-1):
+        if self.guard:
+            self.guard.check()
         data = self.stream.read(min(size if size >= 0 else self.left + 1, self.left + 1))
         self.left -= len(data)
         if self.left < 0:
@@ -243,7 +351,7 @@ def _names_file(member, wanted):
     return member == wanted or member.endswith("/" + wanted) or ("/" in wanted and member == wanted.split("/", 1)[1])
 
 
-def _members(data, name):
+def _members(data, name, guard=None):
     """(member name, size, reader) of each file in an archive held in memory."""
     if name.endswith((".zip", ".jar", ".whl")):
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -261,7 +369,7 @@ def _members(data, name):
         raw = bz2.BZ2File(raw)
     elif name.endswith((".tar.xz", ".txz")):
         raw = lzma.LZMAFile(raw)
-    with tarfile.open(fileobj=_Capped(raw), mode="r|") as tf:
+    with tarfile.open(fileobj=_Capped(raw, guard), mode="r|") as tf:
         for count, member in enumerate(tf):
             if count >= MAX_MEMBERS:
                 raise OriginError("too_large", "the release archive holds too many files")
@@ -269,11 +377,13 @@ def _members(data, name):
                 yield member.name, member.size, lambda m=member: tf.extractfile(m).read(MAX_FILE + 1)
 
 
-def from_archive(data, name, wanted, md5):
+def from_archive(data, name, wanted, md5, guard=None):
     """The content of the member that is `wanted` and has this MD5."""
     seen = too_large = False
     try:
-        for member, size, read in _members(data, name.lower()):
+        for member, size, read in _members(data, name.lower(), guard):
+            if guard:
+                guard.check()
             if not _names_file(member, wanted):
                 continue
             if size > MAX_FILE:
@@ -334,16 +444,27 @@ def _service_headers(url, env):
         return {}
     try:
         host = urllib.parse.urlsplit(url).hostname
-        service = urllib.parse.urlsplit(env.get("SCANOSS_API_URL") or "https://" + DEFAULT_SERVICE_HOST).hostname
-    except ValueError:
+    except (ValueError, TypeError, AttributeError):
         return {}
-    return {"x-api-key": key, "X-Session": key} if host and host == service else {}
+    return {"x-api-key": key, "X-Session": key} if host and host == service_host(env) else {}
 
 
-def fetch(match, env=os.environ):
+def _wait(acquire, seconds, gone):
+    """Whether `acquire` succeeded within `seconds` while the client was still there."""
+    end = time.monotonic() + seconds
+    while not gone():
+        if acquire(timeout=0.1):
+            return True
+        if time.monotonic() >= end:
+            break
+    return False
+
+
+def fetch(match, env=os.environ, gone=None):
     """(bytes, source) of the original of one match: a dict with hash, file, version, purl, url, file_url."""
     if not enabled(env):
         raise OriginError("disabled", "fetching original files is turned off on this server")
+    gone = gone or (lambda: False)
     md5 = str(match.get("hash") or "").lower()
     if not re.fullmatch(r"[0-9a-f]{32}", md5):
         raise OriginError("not_found", "the match result does not identify the original file")
@@ -351,8 +472,8 @@ def fetch(match, env=os.environ):
     wanted = "/".join(wanted) if wanted else ""
     failures = []
 
-    def plain(url, headers=None):
-        content = download(url, MAX_FILE, deadline, headers)
+    def plain(url, guard, headers=None):
+        content = download(url, MAX_FILE, guard, headers, env)
         if hashlib.md5(content, usedforsecurity=False).hexdigest() != md5:
             raise OriginError("hash_mismatch", "the downloaded file is not the matched one")
         return content
@@ -360,65 +481,105 @@ def fetch(match, env=os.environ):
     tries = []
     file_url = match.get("file_url")
     if file_url:
-        tries.append(("file_url", lambda: plain(file_url, _service_headers(file_url, env))))
+        tries.append(("file_url", lambda g: plain(file_url, g, _service_headers(file_url, env))))
     url = match.get("url")
     if url and wanted and isinstance(url, str):
-        name = urllib.parse.urlsplit(url).path if "[" not in url else ""
+        try:
+            name = urllib.parse.urlsplit(url).path
+        except ValueError:
+            name = ""
+            failures.append(OriginError("blocked", "the component's address cannot be used"))
         if name.lower().endswith(ARCHIVES):
-            tries.append(("archive", lambda: from_archive(
-                download(url, MAX_ARCHIVE, deadline), name, wanted, md5)))
+            tries.append(("archive", lambda g: from_archive(
+                download(url, MAX_ARCHIVE, g, env=env), name, wanted, md5, g)))
     for address in repository_urls(match.get("purl"), match.get("version"), match.get("file")):
-        tries.append(("repository", lambda address=address: plain(address)))
+        tries.append(("repository", lambda g, address=address: plain(address, g)))
 
-    with _SLOTS:
-        deadline = time.monotonic() + DEADLINE   # not counting the wait for a slot
-        for source, attempt in tries:
-            if time.monotonic() > deadline:
-                failures.append(OriginError("upstream", "the original could not be fetched in time"))
-                break
-            try:
-                return attempt(), source
-            except OriginError as err:
-                failures.append(err)
+    if tries:
+        if not _wait(_SLOTS.acquire, SLOT_WAIT, gone):
+            raise OriginError("busy", "other original files are still being fetched")
+        try:
+            with Guard(gone=gone) as guard:   # the wait for a slot is not counted
+                for source, attempt in tries:
+                    try:
+                        guard.check()
+                        return attempt(guard), source
+                    except OriginError as err:
+                        failures.append(err)
+                        if guard.stopped:
+                            break
+        finally:
+            _SLOTS.release()
     if not failures:
         raise OriginError("not_found", "the match result names no place to get the original from")
-    raise min(failures, key=lambda e: RANK.index(e.code))
+    raise min(failures, key=lambda e: e.rank)
 
 
 # ---- what one scan has already fetched ----
+# One file per original, named by its MD5, so a request reads only what it asks for.
 
-def _read_cache(path):
+def cache_file(cache, md5):
+    """The file that keeps the original with this MD5, beside `cache` (<prefix>_match_originals.json)."""
+    return "%s_%s%s" % (cache[:-len(CACHE_SUFFIX)], md5, CACHE_SUFFIX)
+
+
+def _read_kept(path):
     try:
         with open(path, "rb") as fh:
             doc = json.loads(fh.read(MAX_CACHE + 1))
-        texts = doc.get("texts")
-        return texts if isinstance(texts, dict) else {}
-    except (OSError, ValueError, AttributeError, RecursionError):
-        return {}
+        return (doc["text"], str(doc["source"])) if isinstance(doc["text"], str) else None
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return None
 
 
-def original(match, cache, env=os.environ):
-    """(text, source, cached) of the original of one match, kept in the file `cache` for the next time."""
+def _keep(cache, path, text, source):
+    data = json.dumps({"schema": 1, "source": source, "text": text}).encode()
+    folder, tail = os.path.dirname(path), os.path.basename(cache)[:-len(CACHE_SUFFIX)] + "_"
+    tmp = "%s.%s.tmp" % (path, secrets.token_hex(4))
+    try:
+        used = sum(e.stat().st_size for e in os.scandir(folder)
+                   if e.name.startswith(tail) and e.name.endswith(CACHE_SUFFIX))
+        if used + len(data) > MAX_CACHE:
+            return
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def original(match, cache, env=os.environ, gone=None):
+    """(text, source, cached) of the original of one match, kept beside `cache` for the next time. Requests for
+    the same content wait for the one that is downloading it."""
+    gone = gone or (lambda: False)
     md5 = str(match.get("hash") or "").lower()
-    with _CACHE_LOCK:
-        kept = _read_cache(cache).get(md5)
-    if isinstance(kept, dict) and isinstance(kept.get("text"), str):
-        return kept["text"], str(kept.get("source") or ""), True
-    content, source = fetch(match, env)
-    text = content.decode("utf-8", "replace")
-    with _CACHE_LOCK:
-        texts = _read_cache(cache)
-        texts[md5] = {"text": text, "source": source}
-        data = json.dumps({"schema": 1, "texts": texts}).encode()
-        if len(data) <= MAX_CACHE:
-            tmp = "%s.%s.tmp" % (cache, secrets.token_hex(4))
-            try:
-                with open(tmp, "wb") as fh:
-                    fh.write(data)
-                os.replace(tmp, cache)
-            except OSError:
-                pass
-            finally:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
-    return text, source, False
+    if not re.fullmatch(r"[0-9a-f]{32}", md5):
+        raise OriginError("not_found", "the match result does not identify the original file")
+    path = cache_file(cache, md5)
+    kept = _read_kept(path)
+    if kept:
+        return kept[0], kept[1], True
+    with _KEY_LOCKS_GUARD:
+        entry = _KEY_LOCKS.setdefault(path, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        if not _wait(entry[0].acquire, SLOT_WAIT + DEADLINE, gone):
+            raise OriginError("busy", "this original file is still being fetched")
+        try:
+            kept = _read_kept(path)
+            if kept:
+                return kept[0], kept[1], True
+            content, source = fetch(match, env, gone)
+            text = content.decode("utf-8", "replace")
+            _keep(cache, path, text, source)
+            return text, source, False
+        finally:
+            entry[0].release()
+    finally:
+        with _KEY_LOCKS_GUARD:
+            entry[1] -= 1
+            if not entry[1]:
+                _KEY_LOCKS.pop(path, None)

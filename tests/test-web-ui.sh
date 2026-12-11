@@ -9328,6 +9328,7 @@ def check(name, cond, detail=""):
 
 cnf, key, cert = (os.path.join(WORK, n) for n in ("tls.cnf", "tls.key", "tls.crt"))
 HOSTS = ("api.osskb.org", "files.example.test", "raw.githubusercontent.com")
+PUBLIC = "93.184.216.34"   # what the fake resolver answers; nothing ever connects to it
 with open(cnf, "w") as fh:
     fh.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=stub\n[ext]\n"
              "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n"
@@ -9376,6 +9377,7 @@ ROUTES = {  # (host, path): (status, headers, body)
     ("files.example.test", "/inside"): (302, {"Location": "https://127.0.0.1/secret"}, b""),
     ("files.example.test", "/plain"): (302, {"Location": "http://files.example.test/dl/hop.c"}, b""),
     ("files.example.test", "/broken"): (500, {}, b""),
+    ("api.osskb.org", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
 }
 seen = []  # (host, path, key header)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -9396,15 +9398,35 @@ def serve(conn):
         if not first or not first.startswith("CONNECT "):
             return
         host = first.split()[1].rsplit(":", 1)[0]
+        if host == "mute.example.test":      # the proxy never answers the CONNECT
+            time.sleep(30)
+            return
         if host == "down.example.test":
             conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             return
         conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-        conn = tls.wrap_socket(conn, server_side=True)
+        if host == "stall.example.test":     # the TLS handshake never happens
+            time.sleep(30)
+            return
+        answer(tls.wrap_socket(conn, server_side=True), host)
+    except (OSError, ssl.SSLError, AttributeError, IndexError):
+        pass
+    finally:
+        conn.close()
+
+def answer(conn, host):
+    try:
         lines = head(conn).split("\r\n")
         path = lines[0].split()[1]
         got = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
         seen.append((host, path, got.get("x-api-key")))
+        if path in ("/drip-head", "/drip-body"):   # one byte at a time, for much longer than allowed
+            start = b"HTTP/1.1 200 X\r\nX-Slow: " if path == "/drip-head" else b"HTTP/1.1 200 X\r\n\r\n"
+            conn.sendall(start)
+            for _ in range(200):
+                time.sleep(0.1)
+                conn.sendall(b"a")
+            return
         status, headers, data = ROUTES.get((host, path), (404, {}, b""))
         headers = dict({"Content-Length": str(len(data)), "Connection": "close"}, **headers)
         reply = "HTTP/1.1 %d X\r\n%s\r\n" % (status, "".join("%s: %s\r\n" % h for h in headers.items() if h[1] is not None))
@@ -9443,6 +9465,10 @@ CASES = {
     "broken": (body("broken"), {"file_url": FILES + "/broken"}),
     "down": (body("down"), {"file_url": "https://down.example.test/f"}),
     "nowhere": (body("nowhere"), {}),
+    "refused": (body("refused"), {"file_url": API + "/file_contents/denied"}),
+    "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
+                            "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
+    "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
 }
 raw = {}
 for name, (data, extra) in CASES.items():
@@ -9465,6 +9491,8 @@ def offline(host, *a, **k):
         return real(host, *a, **k)
     if host == "private.example.test":
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 443))]
+    if host in ("files.example.test", "down.example.test"):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
     raise socket.gaierror("no DNS in this test")
 socket.getaddrinfo = offline
 sys.argv = [sys.argv[1]]
@@ -9533,7 +9561,8 @@ try:
                                ("link", 404, "not_found"), ("nowhere", 404, "not_found"), ("broken", 502, "upstream"),
                                ("down", 502, "offline"), ("inside", 422, "blocked"), ("plain", 422, "blocked"),
                                ("private", 422, "blocked"), ("loopback", 422, "blocked"), ("mapped", 422, "blocked"),
-                               ("scheme", 422, "blocked"), ("spelled", 422, "blocked")):
+                               ("scheme", 422, "blocked"), ("spelled", 422, "blocked"),
+                               ("refused", 502, "upstream"), ("gone", 404, "not_found"), ("badurl", 422, "blocked")):
         code, got = origin(web, name)
         check("%s: %d %s with a reason" % (name, status, want),
               code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
@@ -9547,11 +9576,13 @@ try:
     check("a request without an item and a file position is 400", codes == [400] * 4, codes)
     codes = [origin(web, "direct", headers=h)[0] for h in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://evil.example"})]
     check("another site and another origin are refused (403)", codes == [403, 403], codes)
-    codes = [call(web, "/file?id=og_1.0&name=og_1.0_match_originals.json")[0]]
+    codes = []
     listed = call(web, "/results?id=og_1.0")[1].decode()
     bundle = zipfile.ZipFile(io.BytesIO(call(web, "/download-all?id=og_1.0")[1])).namelist()
-    check("the kept originals are not served, listed or bundled", codes == [404]
-          and os.path.isfile(base + "_match_originals.json")
+    kept = [n for n in os.listdir(RUN) if n.endswith("_match_originals.json")]
+    codes += [call(web, "/file?id=og_1.0&name=" + n)[0] for n in kept]
+    check("the kept originals are not served, listed or bundled", set(codes) == {404}
+          and "og_1.0_%s_match_originals.json" % md5(body("direct")) in kept
           and "_match_originals" not in listed + " ".join(bundle), (codes, listed, bundle))
     code, data = call(web, "/match-review?id=og_1.0")
     check("the queue the browser reads holds no file_url", code == 200 and b"file_contents" not in data, code)
@@ -9581,6 +9612,140 @@ private = ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.25
            "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "2002:a00:1::", "64:ff9b::7f00:1", "not-an-address"]
 check("only public addresses pass", not any(map(mod.public_address, private))
       and mod.public_address("8.8.8.8") and mod.public_address("2606:4700::1111"), [a for a in private if mod.public_address(a)])
+def result(fn):
+    try:
+        return fn()
+    except mod.OriginError as err:
+        return err.code
+
+# proxy: a name this machine cannot resolve goes to the proxy only when it is a known public host
+real_dns, real_connect = socket.getaddrinfo, socket.create_connection
+def no_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    raise socket.gaierror("no DNS in this test")
+def public_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 443))]
+socket.getaddrinfo = no_dns
+os.environ.update(HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], SSL_CERT_FILE=cert)
+for name in ("NO_PROXY", "no_proxy", "https_proxy"):
+    os.environ.pop(name, None)
+
+def passes(host, **env):
+    with mod.Guard() as guard:
+        return result(lambda: mod.check_url("https://%s/f" % host, guard, env) and "passed")
+
+inside = ["intranet", "db.svc", "api.ns.svc.cluster.local", "vault.service.consul", "build.corp", "unknown.example.com",
+          "metadata.google.internal"]
+outside = ["raw.githubusercontent.com", "github.com", "api.osskb.org", "registry.npmjs.org"]
+got = {h: passes(h) for h in inside + outside}
+got["own"] = passes("scan.example.com", SCANOSS_API_URL="https://scan.example.com/api")
+check("behind a proxy an unresolved name must be a known public host or the match service",
+      all(got[h] == "blocked" for h in inside) and all(got[h] == "passed" for h in outside + ["own"]), got)
+
+# a key must not follow a redirect away from the service
+socket.getaddrinfo = public_dns
+del seen[:]
+match = {"hash": md5(body("hop")), "file_url": API + "/file_contents/redirect"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key"})[0]
+check("the key goes to the service and not to where it redirects", data == body("hop")
+      and seen == [("api.osskb.org", "/file_contents/redirect", "stub-key"),
+                   ("files.example.test", "/dl/hop.c", None)], seen)
+
+# one deadline for the whole request, whatever is slow
+mod.DEADLINE = 1.5
+def timed(url, **more):
+    start = time.monotonic()
+    code = result(lambda: mod.fetch(dict({"hash": md5(b"x"), "file_url": url}, **more), {})[0])
+    return code, round(time.monotonic() - start, 1)
+for label, url in (("headers", FILES + "/drip-head"), ("body", FILES + "/drip-body"),
+                   ("handshake", "https://stall.example.test/f"), ("proxy CONNECT", "https://mute.example.test/f")):
+    if "example.test" in url and not url.startswith(FILES):
+        socket.getaddrinfo = public_dns
+    code, took = timed(url)
+    check("a slow %s is cut off at the deadline" % label, code == "upstream" and took < 4, (code, took))
+
+def hung_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    time.sleep(10)
+    raise socket.gaierror()
+socket.getaddrinfo = hung_dns
+code, took = timed(FILES + "/other")
+check("a resolver that hangs is cut off at the deadline", code == "upstream" and took < 4, (code, took))
+socket.getaddrinfo = public_dns
+
+# waiting for a slot is bounded, and nothing is done for a client that left
+mod.DEADLINE, mod.SLOT_WAIT = 30, 0.5
+mod._SLOTS.acquire(), mod._SLOTS.acquire()
+code, took = timed(FILES + "/other")
+check("waiting for a download slot is bounded", code == "busy" and took < 4, (code, took))
+del seen[:]
+mod.SLOT_WAIT = 30
+start = time.monotonic()
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": FILES + "/other"}, {},
+                                gone=lambda: time.monotonic() - start > 0.3))
+check("a request whose client left stops waiting for a slot", code == "busy"
+      and time.monotonic() - start < 4 and not seen, (code, seen))
+mod._SLOTS.release(), mod._SLOTS.release()
+start = time.monotonic()
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": FILES + "/drip-body"}, {},
+                                gone=lambda: time.monotonic() - start > 0.5))
+check("a download stops when its client leaves, and its slot is free again", code == "upstream"
+      and time.monotonic() - start < 4 and mod._SLOTS._value == 2, (code, mod._SLOTS._value))
+
+# the same content is downloaded once, however many ask at once
+cache_dir = os.path.join(WORK, "kept")
+os.makedirs(cache_dir)
+cache = os.path.join(cache_dir, "p_1" + mod.CACHE_SUFFIX)
+del seen[:]
+match = {"hash": md5(body("direct")), "file_url": API + "/file_contents/direct"}
+got = []
+threads = [threading.Thread(target=lambda: got.append(mod.original(match, cache, {}))) for _ in range(6)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+check("concurrent requests for one content share a single download", len(got) == 6 and len(seen) == 1
+      and [g[2] for g in got].count(False) == 1 and not mod._KEY_LOCKS
+      and os.listdir(cache_dir) == ["p_1_%s_match_originals.json" % match["hash"]], (len(seen), got[:2]))
+
+# without a proxy the connection goes to the address that was checked
+for name in ("HTTPS_PROXY",):
+    os.environ.pop(name, None)
+direct = socket.create_server(("127.0.0.1", 0))
+def direct_accept():
+    while True:
+        conn = direct.accept()[0]
+        try:
+            answer(tls.wrap_socket(conn, server_side=True), "files.example.test")
+        except (OSError, ssl.SSLError):
+            pass
+        conn.close()
+threading.Thread(target=direct_accept, daemon=True).start()
+dialled, asked = [], []
+def to_stub(address, *a, **k):
+    dialled.append(address)
+    return real_connect(("127.0.0.1", direct.getsockname()[1]), *a, **k)
+def counted_dns(host, *a, **k):
+    if host != "127.0.0.1":
+        asked.append(host)
+    return public_dns(host, *a, **k)
+socket.getaddrinfo, socket.create_connection = counted_dns, to_stub
+data = result(lambda: mod.fetch({"hash": md5(body("hop")), "file_url": FILES + "/dl/hop.c"}, {})[0])
+check("a direct connection dials the checked address and never resolves the name again", data == body("hop")
+      and dialled == [(PUBLIC, 443)] and asked == ["files.example.test"], (data, dialled, asked))
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": "https://other.example.test/f"}, {}))
+check("a certificate for another name is refused", code == "upstream", code)
+socket.getaddrinfo, socket.create_connection = real_dns, real_connect
+
+# bombs
+bomb = zipped([("a/x.c", b"\0" * (64 << 20))])
+check("a zip member far over the size limit is not unpacked",
+      len(bomb) < 1 << 20 and result(lambda: mod.from_archive(bomb, "a.zip", "x.c", md5(b"x"))) == "too_large", len(bomb))
+mod.MAX_MEMBERS = 1000
+many = zipped([("a/%d" % i, b"") for i in range(1001)])
+check("a zip with too many files is given up", result(lambda: mod.from_archive(many, "a.zip", "x.c", md5(b"x"))) == "too_large")
 mod.MAX_UNPACKED = 1 << 20
 try:
     mod.from_archive(tgz([("a/big", b"\0" * (2 << 20)), ("a/x.c", b"x")]), "a.tar.gz", "x.c", md5(b"x"))

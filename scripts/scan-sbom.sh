@@ -1535,6 +1535,9 @@ if [ "$UI_MODE" = "true" ]; then
     CANCEL_ENV_FLAGS=(-e BOMLENS_CANCEL_GRACE)
     # Name-only: server.py reads it before it fetches a matched original file.
     ORIGIN_ENV_FLAGS=(-e BOMLENS_FETCH_ORIGINALS)
+    # The match service's address and key, by name only so the key stays off the
+    # command line; docker skips one that is unset.
+    ORIGIN_ENV_FLAGS+=(-e SCANOSS_API_URL -e SCANOSS_API_KEY)
     # The web UI's source scans pull the cdxgen images from the same mirror,
     # and follow SBOM_PULL when a Java rerun needs another image.
     CDXGEN_ENV_FLAGS=(-e CDXGEN_IMAGE_PREFIX -e CDXGEN_JAVA_IMAGE -e SBOM_PULL -e BOMLENS_OS_LICENSES)

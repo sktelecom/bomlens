@@ -283,6 +283,8 @@ if [ -n "${BOMLENS_RUN_INPUT:-}" ] || [ "${BOMLENS_ARTIFACT_CLEANUP:-}" = "1" ];
                 _cleaned+=("$(basename "$_f")")
             fi
         done
+        # the review screen's fetched originals, one file per content hash
+        rm -f "$HOST_OUTPUT_DIR/${OUT_PREFIX}"_????????????????????????????????_match_originals.json
         if [ "${#_cleaned[@]}" -gt 0 ]; then
             echo "[INFO] cleaned ${#_cleaned[@]} stale artifact(s) from a previous scan of the same project/version: ${_cleaned[*]}"
         fi

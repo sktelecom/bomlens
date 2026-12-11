@@ -308,6 +308,8 @@ export function MatchDetail({
         {tab === "compare" && file && (
           <div className="bl-mr-work">
             <TreePanel
+              // folders opened for one item are not left open for the next
+              key={`${item.kind}:${item.id}`}
               item={item}
               tree={data.tree}
               originTrees={data.originTrees}

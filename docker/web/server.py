@@ -9232,9 +9232,13 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as err:
             self._review_failed(rid, err)
             return
+        # a client that left (the screen moved on) is not waited or downloaded for
+        gone = lambda: _peer_closed(self.connection)
         try:
-            text, source, cached = _match_origin().original(match, cache)
+            text, source, cached = _match_origin().original(match, cache, gone=gone)
         except _match_origin().OriginError as err:
+            if gone():
+                return
             self._review_send(err.status, {"error": err.message, "code": err.code})
             return
         except Exception as err:

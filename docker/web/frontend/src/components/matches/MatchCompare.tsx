@@ -27,20 +27,34 @@ const HIGHLIGHT_CHARS = 300_000;
 
 type Loaded = { lines: string[]; html: string[] | null };
 type TextState = Loaded | "loading" | { failed: string } | null;
-type Source = () => Promise<string | { failed: string }>;
+type Source = (signal: AbortSignal) => Promise<string | { failed: string }>;
+
+/** A fetch waits this long, so stepping through files does not request each one. */
+const FETCH_DELAY_MS = 250;
 
 async function storedText(scanId: string, key: string) {
   const text = await loadMatchText(scanId, key);
   return text === null ? { failed: "unreadable" } : text;
 }
 
-async function fetchedOriginal(scanId: string, itemId: string, file: number) {
-  const got = await loadMatchOrigin(scanId, itemId, file);
+/** Resolves after `ms`; never, when aborted first. */
+function pause(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => window.clearTimeout(timer));
+  });
+}
+
+async function fetchedOriginal(scanId: string, itemId: string, file: number, signal: AbortSignal) {
+  await pause(FETCH_DELAY_MS, signal);
+  const got = await loadMatchOrigin(scanId, itemId, file, signal);
   return got.ok ? got.text : { failed: got.code ?? "other" };
 }
 
 /** Why a fetch can fail, as the server names it; anything else reads "other". */
-const FETCH_ERRORS = ["disabled", "offline", "upstream", "not_found", "too_large", "hash_mismatch", "blocked"];
+const FETCH_ERRORS = ["disabled", "offline", "upstream", "not_found", "too_large", "hash_mismatch", "blocked", "busy"];
+/** Failures that asking again cannot change. */
+const FINAL_ERRORS = ["disabled", "too_large", "hash_mismatch", "blocked"];
 
 /** One text, highlighted when it has a grammar. null: there is nothing to read.
  *  A new `attempt` reads it again. */
@@ -52,8 +66,9 @@ function useMatchText(source: Source | null, path: string, attempt = 0): TextSta
       return;
     }
     let off = false;
+    const request = new AbortController();
     setState("loading");
-    void source().then((text) => {
+    void source(request.signal).then((text) => {
       if (off) return;
       if (typeof text !== "string") return setState(text);
       const lines = textLines(text);
@@ -66,6 +81,7 @@ function useMatchText(source: Source | null, path: string, attempt = 0): TextSta
     });
     return () => {
       off = true;
+      request.abort();
     };
   }, [source, path, attempt]);
   return state;
@@ -111,7 +127,10 @@ export function MatchCompare({
   const readOurs = useMemo(() => (textKey ? () => storedText(scanId, textKey) : null), [scanId, textKey]);
   // Without a stored original the server is asked to fetch it.
   const readOrig = useMemo(
-    () => (originKey ? () => storedText(scanId, originKey) : () => fetchedOriginal(scanId, itemId, fileIndex)),
+    () =>
+      originKey
+        ? () => storedText(scanId, originKey)
+        : (signal: AbortSignal) => fetchedOriginal(scanId, itemId, fileIndex, signal),
     [scanId, originKey, itemId, fileIndex],
   );
   const [attempt, setAttempt] = useState(0);
@@ -174,7 +193,7 @@ export function MatchCompare({
         <p className="bl-muted bl-small bl-flat" role="status">
           {reason}
         </p>
-        {failure !== "disabled" && (
+        {!FINAL_ERRORS.includes(failure ?? "") && (
           <p className="bl-flat">
             <Button size="small" leadingVisual={SyncIcon} onClick={retry}>
               {t("matches.compare.retry")}

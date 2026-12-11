@@ -2103,13 +2103,17 @@ export type MatchReviewOutcome<T> =
   /** status 0 is a network failure; version is set on a 409. */
   | { ok: false; status: number; error: string; code?: string; version?: number };
 
-async function matchReviewRequest<T>(url: string, body?: string): Promise<MatchReviewOutcome<T>> {
+async function matchReviewRequest<T>(
+  url: string,
+  body?: string,
+  signal?: AbortSignal,
+): Promise<MatchReviewOutcome<T>> {
   try {
     const res = await fetch(
       url,
       body === undefined
         ? undefined
-        : { method: "POST", headers: { "Content-Type": "application/json" }, body },
+        : { method: "POST", headers: { "Content-Type": "application/json" }, body, signal },
     );
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -2166,7 +2170,8 @@ export type MatchOriginError =
   | "not_found"
   | "too_large"
   | "hash_mismatch"
-  | "blocked";
+  | "blocked"
+  | "busy";
 
 export interface MatchOrigin {
   item: string;
@@ -2185,11 +2190,14 @@ export async function loadMatchOrigin(
   scanId: string,
   itemId: string,
   file: number,
+  /** Abort when the original is no longer wanted: the server then gives up. */
+  signal?: AbortSignal,
 ): Promise<MatchReviewOutcome<MatchOrigin>> {
   if (IS_STATIC_DEMO) return { ok: false, status: 403, error: "demo", code: "disabled" };
   return matchReviewRequest(
     matchReviewUrl("/match-review/origin", scanId),
     JSON.stringify({ item: itemId, file }),
+    signal,
   );
 }
 

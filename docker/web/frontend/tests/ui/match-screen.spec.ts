@@ -453,19 +453,23 @@ test("a stored original is not fetched again", async ({ page }) => {
 
 for (const [code, status, reason] of [
   ["offline", 502, "could not be reached"],
+  ["busy", 503, "still being downloaded"],
   ["upstream", 502, "refused the request or failed"],
   ["not_found", 404, "No known address holds this file."],
   ["too_large", 422, "over the size limit"],
   ["hash_mismatch", 422, "not the matched file"],
   ["blocked", 422, "not a public https address"],
 ] as const) {
-  test(`a fetch that fails with ${code} says why and can be tried again`, async ({ page }) => {
+  const final = ["too_large", "hash_mismatch", "blocked"].includes(code);
+  test(`a fetch that fails with ${code} says why${final ? "" : " and can be tried again"}`, async ({ page }) => {
     let fail = true;
     await fakeReview(page, { origin: (req) => (fail ? originError(code, status) : fetchedOrigin(req)) });
     await page.goto(REVIEW);
     const card = page.getByTestId("origin-missing");
     await expect(card).toContainText(reason);
     await expect(card).toContainText("src/widget.c");
+    // Asking again cannot change some answers.
+    if (final) return expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
     fail = false;
     await card.getByRole("button", { name: "Try again" }).click();
     await expect(card).toHaveCount(0);
@@ -473,6 +477,42 @@ for (const [code, status, reason] of [
     await expect(page.getByRole("region", { name: /^Comparison of/ })).toBeFocused();
   });
 }
+
+test("an original no longer wanted is not waited for, and passing files are not requested", async ({ page }) => {
+  const asked: number[] = [];
+  const aborted: number[] = [];
+  await fakeReview(page, {
+    origin: async (req) => {
+      asked.push(req.file);
+      if (req.file === 0) await new Promise(() => {});
+      return fetchedOrigin(req);
+    },
+  });
+  page.on("requestfailed", (r) => {
+    if (r.url().includes("/match-review/origin")) aborted.push(r.postDataJSON().file);
+  });
+  await page.goto(REVIEW);
+  await expect.poll(() => asked).toEqual([0]);
+  await page.keyboard.press("2");
+  await expect.poll(() => aborted).toEqual([0]);
+  await expect.poll(() => asked).toEqual([0, 1]);
+  // Back and forth faster than the debounce: only where the reader stops is asked.
+  await page.keyboard.press("1");
+  await page.keyboard.press("2");
+  await expect(page.getByTestId("origin-loading")).toHaveCount(0);
+  expect(asked).toEqual([0, 1, 1]);
+});
+
+test("folders opened for one item are closed again on the next", async ({ page }) => {
+  await fakeReview(page, { originTrees: { libwidget: ["src/widget.c", "docs/readme.md"] } });
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  const folder = page.getByTestId("match-tree").getByRole("button", { name: "docs/" }).first();
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("j");
+  await page.keyboard.press("k");
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+});
 
 test("with fetching switched off there is nothing to try again", async ({ page }) => {
   await fakeReview(page, { origin: () => originError("disabled", 403) });

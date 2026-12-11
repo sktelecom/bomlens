@@ -249,6 +249,7 @@
         "too_large": "The original file or its release archive is over the size limit.",
         "hash_mismatch": "A file was downloaded, but its content is not the matched file, so it is not shown.",
         "blocked": "The address of this file is not a public https address, so it was not requested.",
+        "busy": "Other original files are still being downloaded. Try again in a moment.",
         "other": "The original file could not be downloaded."
       }
     },
