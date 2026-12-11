@@ -43,7 +43,7 @@ if [ -z "$body" ]; then
 fi
 eval "$body"
 # comps_of reads the scan's work directory.
-WORK=/tmp/tmp.aBcD
+export WORK=/tmp/tmp.aBcD
 
 echo "== an identification that found nothing reports nothing =="
 
