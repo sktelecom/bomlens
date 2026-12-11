@@ -218,6 +218,25 @@ SCANOSS_RAW_FIXTURE="$WORK/cov.json" SCANOSS_MIN_FILES=1 PATH="$WORK/bin:$PATH" 
 n1=$(jq '[.components[]?]|length' "$WORK/cov1.json" 2>/dev/null)
 [ "$n1" = "4" ] && pass "SCANOSS_MIN_FILES=1 disables the filter (all 4 names kept)" || fail "min_files=1 produced $n1 components, expected 4"
 
+echo "== a failed scan names its cause =="
+mkdir -p "$WORK/failbin" "$WORK/failsrc"; echo 'int main(void){return 0;}' > "$WORK/failsrc/m.c"
+printf '%s\n' '#!/bin/bash' 'cat "$SCANOSS_FAIL_LOG"; exit 1' > "$WORK/failbin/scanoss-py"
+chmod +x "$WORK/failbin/scanoss-py"
+# fail_case <label> <log line> <expected text>
+fail_case() {
+    printf '%s\nError: Scanning analysis ran into some trouble. Not producing results file.\n' "$2" > "$WORK/fail.log"
+    out="$(SCANOSS_FAIL_LOG="$WORK/fail.log" PATH="$WORK/failbin:$PATH" \
+        bash "$LIB/identify-vendored.sh" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1)"
+    case "$out" in *"$3"*) pass "$1" ;; *) fail "$1: $out" ;; esac
+}
+fail_case "untrusted certificate names SBOM_EXTRA_CA_CERTS" "SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] x')" "set SBOM_EXTRA_CA_CERTS"
+fail_case "HTTP 504 reads as a busy service" "ERROR: The SCANOSS API returned the following error: HTTP 504, --" "busy or unavailable (HTTP 504)"
+fail_case "HTTP 429 reads as the request limit" "ERROR: The SCANOSS API returned the following error: HTTP 429, x" "request limit was reached"
+fail_case "HTTP 403 points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "Check SCANOSS_API_KEY"
+fail_case "a retried 504 does not hide a later error" "Warning: Error response code 504 (x). Retrying...
+ERROR: read timed out" "scanoss-py said: ERROR: read timed out"
+fail_case "another error is quoted, not the generic last line" "ERROR: name resolution failed" "scanoss-py said: ERROR: name resolution failed"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]
