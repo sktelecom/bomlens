@@ -871,6 +871,9 @@ export interface MatchCounts {
   decided: number;
   /** How many needed a decision before any was made. */
   total: number;
+  /** Of the waiting ones, how many were decided before the matched files
+   *  changed. Absent on older servers. */
+  recheck?: number;
   /** Why the waiting ones wait; one source can have several reasons. */
   reasons: Record<string, number>;
 }
@@ -919,6 +922,8 @@ export interface DoneEvent {
     count: number;
     /** Review page file names, when the scan kept its partial match result. */
     review?: { en?: string; ko?: string };
+    /** The scan kept the data the in-app review reads (loadMatchReview). */
+    reviewData?: boolean;
     /** Sources per review tier. Absent when the server could not count them. */
     counts?: MatchCounts;
   } | null;
@@ -1946,6 +1951,323 @@ export async function applyMatchDecisions(scanId: string, text: string): Promise
   } catch {
     return { ok: false, status: 0 };
   }
+}
+
+// ---- in-app source match review (/match-review*) ----
+
+export type MatchDecisionKind =
+  | "add"
+  | "ours"
+  | "coincidence"
+  | "declared"
+  | "version"
+  | "origin"
+  | "later";
+
+/** One saved decision, in the decisions file format. A group is named by
+ *  `component`, a contest by `contest`; an origin choice carries both. */
+export interface MatchDecision {
+  decision: MatchDecisionKind;
+  component?: string;
+  contest?: string;
+  /** The chosen candidate of a contest: its purl, or name_key without one. */
+  choice?: string;
+  /** Required for add, ours (group and contest) and origin. */
+  reason?: string;
+  reviewer?: string;
+  /** Required for the `version` decision. */
+  version?: string;
+  /** Required for the `declared` decision. */
+  declared_as?: string;
+  /** The files the decision holds for. The server fills it when left out. */
+  files?: { key: string; alt: string }[];
+  others?: { purl: string; version: string; license: string }[];
+  needs_sample?: boolean;
+  /** Set by the server when the decision is saved (UTC). */
+  at?: string;
+}
+
+export type MatchTextOmitted =
+  | "no_source"
+  | "unreadable"
+  | "file_too_large"
+  | "total_limit"
+  | "no_original";
+
+export type MatchLicenseClass = "unknown" | "permissive" | "weak" | "strong";
+
+/** One matched file of an item (for a contest, one candidate source). */
+export interface MatchFile {
+  path: string;
+  id: "file" | "snippet";
+  /** Percent of the file matched. */
+  matched: number;
+  /** Matched lines of the scanned file: "all" or "10-60,100-190". */
+  lines: string;
+  /** Matched lines of the original, as the match service gave them. */
+  oss_lines: string;
+  version: string;
+  candidates: string[];
+  origin_file: string;
+  /** Key into originTrees; "" without release sources. */
+  origin_tree: string;
+  component: string;
+  name_key: string;
+  purl: string;
+  /** From the match service: link it only when it is http or https. */
+  url: string;
+  licenses: string[];
+  class: MatchLicenseClass;
+  /** Content keys a decision pins (`files[].key` and `.alt`). */
+  rkey: string;
+  akey: string;
+  /** Keys for loadMatchText; null with the reason beside it. */
+  textKey: string | null;
+  textOmitted: MatchTextOmitted | null;
+  originKey: string | null;
+  originOmitted: MatchTextOmitted | null;
+}
+
+export type MatchTier = "decide" | "auto" | "reference";
+export type MatchState = MatchTier | "recheck" | "decided";
+
+export interface MatchPreviousDecision {
+  decision: MatchDecision;
+  /** Paths matched now that the decision did not cover. */
+  newFiles: string[];
+  /** How many files it covered that are no longer matched. */
+  missingFiles: number;
+}
+
+/** One source (`group`) or one file several sources claim (`contest`). */
+export interface MatchItem {
+  kind: "group" | "contest";
+  /** The `component` (group) or `contest` (contest) of a decision. */
+  key: string;
+  /** This item's own identity, the `key` unless two groups share it. */
+  id: string;
+  /** Set when another group has the same `key`. */
+  shared?: boolean;
+  /** Component name; the file path for a contest. */
+  name: string;
+  name_key?: string;
+  purl: string;
+  /** {version: files}; {} for a contest. */
+  versions: Record<string, number>;
+  licenses: string[];
+  urls: string[];
+  tier: MatchTier;
+  /** partial, license, versions, copyleft, contest. */
+  reasons: string[];
+  /** Highest percent matched. */
+  best: number;
+  /** Matches too short to count. */
+  small: number;
+  class?: MatchLicenseClass;
+  /** Contest only: the license classes of the candidates, and whether they differ. */
+  classes?: MatchLicenseClass[];
+  differs?: boolean;
+  files: MatchFile[];
+  state: MatchState;
+  /** The decision that stands, including a `later` mark (which leaves the item
+   *  in its tier). */
+  decision: MatchDecision | null;
+  /** Set when state is "recheck". */
+  previous: MatchPreviousDecision | null;
+}
+
+/** What every review response reports after reading or changing decisions. */
+export interface MatchReviewSummary {
+  /** Changes with every change of the saved decisions; 0 when there are none. */
+  version: number;
+  counts: MatchCounts;
+  /** Every item once, by state. */
+  tabs: Record<MatchState, number>;
+  /** The reviewed SBOM, and whether decisions changed after it was written. */
+  reviewed: { file: string; stale: boolean } | null;
+}
+
+export interface MatchReviewData extends MatchReviewSummary {
+  id: string;
+  name: string;
+  items: MatchItem[];
+  /** Paths of the scanned source tree (capped). */
+  tree: string[];
+  originTrees: Record<string, string[]>;
+  /** The saved decisions in the order made. */
+  decisions: MatchDecision[];
+}
+
+export type MatchReviewOutcome<T> =
+  | ({ ok: true } & T)
+  /** status 0 is a network failure; version is set on a 409. */
+  | { ok: false; status: number; error: string; code?: string; version?: number };
+
+async function matchReviewRequest<T>(
+  url: string,
+  body?: string,
+  signal?: AbortSignal,
+): Promise<MatchReviewOutcome<T>> {
+  try {
+    const res = await fetch(
+      url,
+      body === undefined
+        ? undefined
+        : { method: "POST", headers: { "Content-Type": "application/json" }, body, signal },
+    );
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: typeof j.error === "string" ? j.error : `failed (${res.status})`,
+        code: j.code,
+        version: j.version,
+      };
+    }
+    return { ok: true, ...j } as MatchReviewOutcome<T>;
+  } catch {
+    return { ok: false, status: 0, error: "network" };
+  }
+}
+
+function matchReviewUrl(path: string, scanId: string): string {
+  return `${path}?id=${encodeURIComponent(scanId)}`;
+}
+
+/** The review queue of a scan with the saved decisions. 404 with code
+ *  "no_review_data" for a scan that kept none (also every scan in the demo). */
+export async function loadMatchReview(
+  scanId: string,
+): Promise<MatchReviewOutcome<MatchReviewData>> {
+  if (IS_STATIC_DEMO) return { ok: false, status: 404, error: "demo", code: "no_review_data" };
+  return matchReviewRequest(matchReviewUrl("/match-review", scanId));
+}
+
+/** The numbers of a review without its items, for the Overview. */
+export async function loadMatchSummary(
+  scanId: string,
+): Promise<MatchReviewOutcome<MatchReviewSummary>> {
+  if (IS_STATIC_DEMO) return { ok: false, status: 404, error: "demo", code: "no_review_data" };
+  return matchReviewRequest(`${matchReviewUrl("/match-review", scanId)}&summary=1`);
+}
+
+/** The text of one file, by a textKey or originKey of the queue. Null when it
+ *  cannot be read. */
+export async function loadMatchText(scanId: string, key: string): Promise<string | null> {
+  if (IS_STATIC_DEMO) return null;
+  const got = await matchReviewRequest<{ text: string }>(
+    `${matchReviewUrl("/match-review/text", scanId)}&key=${encodeURIComponent(key)}`,
+  );
+  return got.ok ? got.text : null;
+}
+
+/** Why the original of a match could not be fetched. */
+export type MatchOriginError =
+  | "disabled"
+  | "offline"
+  | "upstream"
+  | "not_found"
+  | "too_large"
+  | "hash_mismatch"
+  | "blocked"
+  | "busy";
+
+export interface MatchOrigin {
+  item: string;
+  file: number;
+  /** The original file, its content checked against the match result. */
+  text: string;
+  source: "file_url" | "archive" | "repository";
+  /** Read from the copy kept by an earlier request. */
+  cached: boolean;
+}
+
+/** Have the server fetch the original of one match: the item's `id` and the
+ *  file's position in `item.files`. On failure `code` is a MatchOriginError
+ *  (or "no_review_data") and `error` an English sentence. */
+export async function loadMatchOrigin(
+  scanId: string,
+  itemId: string,
+  file: number,
+  /** Abort when the original is no longer wanted: the server then gives up. */
+  signal?: AbortSignal,
+): Promise<MatchReviewOutcome<MatchOrigin>> {
+  if (IS_STATIC_DEMO) return { ok: false, status: 403, error: "demo", code: "disabled" };
+  return matchReviewRequest(
+    matchReviewUrl("/match-review/origin", scanId),
+    JSON.stringify({ item: itemId, file }),
+    signal,
+  );
+}
+
+export type MatchDecisionSaved = MatchReviewSummary & {
+  /** The saved (or, on undo, removed) entry. */
+  entry: MatchDecision;
+  /** The item it belongs to, with its new state; null when an undone entry
+   *  names no item of this scan. */
+  item: MatchItem | null;
+  /** Every item the entry names, with its new state. */
+  items?: MatchItem[];
+};
+
+/** Append one decision. A 409 means the decisions changed elsewhere: reload. */
+export async function saveMatchDecision(
+  scanId: string,
+  version: number,
+  entry: MatchDecision,
+): Promise<MatchReviewOutcome<MatchDecisionSaved>> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  return matchReviewRequest(
+    matchReviewUrl("/match-review/decisions", scanId),
+    JSON.stringify({ version, entry }),
+  );
+}
+
+/** Take back the last saved decision. */
+export async function undoMatchDecision(
+  scanId: string,
+  version: number,
+): Promise<MatchReviewOutcome<MatchDecisionSaved>> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  return matchReviewRequest(
+    matchReviewUrl("/match-review/decisions", scanId),
+    JSON.stringify({ version, undo: true }),
+  );
+}
+
+/** Add the decisions of a decisions file (its text) to the saved ones. Reload
+ *  the review afterwards. */
+export async function importMatchDecisions(
+  scanId: string,
+  text: string,
+): Promise<MatchReviewOutcome<MatchReviewSummary & { added: number; skipped: number }>> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  return matchReviewRequest(matchReviewUrl("/match-review/import", scanId), text);
+}
+
+/** Write the reviewed SBOM from the saved decisions. */
+export async function applyMatchReview(
+  scanId: string,
+  version: number,
+): Promise<
+  MatchReviewOutcome<
+    MatchReviewSummary & {
+      file: string;
+      decisions: number;
+      matched: number;
+      leftOut: number;
+      pending: number;
+      components: number;
+      results: ResultFile[];
+    }
+  >
+> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  return matchReviewRequest(
+    matchReviewUrl("/match-review/apply", scanId),
+    JSON.stringify({ version }),
+  );
 }
 
 /**

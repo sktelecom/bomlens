@@ -55,6 +55,8 @@ interface AppShellProps {
   /** A scan is running or opening; the navigation shows placeholders for
    *  its sections. */
   loadingSections?: boolean;
+  /** The screen needs the width: the navigation starts as an icon strip. */
+  compactNav?: boolean;
   children: ReactNode;
 }
 
@@ -86,6 +88,7 @@ export function AppShell({
   lookupCurrent,
   onNewScan,
   loadingSections,
+  compactNav = false,
   children,
   version,
   onReportProblem,
@@ -95,7 +98,10 @@ export function AppShell({
   const narrow = useMediaQuery(COLLAPSE_QUERY);
   // `null` until the reader toggles; until then the viewport decides.
   const [manualCollapsed, setManualCollapsed] = useState<boolean | null>(null);
-  const collapsed = manualCollapsed ?? narrow;
+  // Opening it on such a screen holds for that visit only.
+  const [openedHere, setOpenedHere] = useState(false);
+  if (!compactNav && openedHere) setOpenedHere(false);
+  const collapsed = compactNav ? !openedHere : (manualCollapsed ?? narrow);
 
   return (
     <div className="bl-shell">
@@ -138,7 +144,7 @@ export function AppShell({
           activeScanId={activeScanId}
           counts={counts}
           collapsed={collapsed}
-          onToggleCollapsed={() => setManualCollapsed(!collapsed)}
+          onToggleCollapsed={() => (compactNav ? setOpenedHere(collapsed) : setManualCollapsed(!collapsed))}
           homeHref={homeHref}
           newHref={newHash()}
           onNewScan={onNewScan}

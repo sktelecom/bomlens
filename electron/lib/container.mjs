@@ -747,6 +747,14 @@ export class UiContainer {
       // missing or always), by name only, as the CLI passes it.
       "-e",
       "SBOM_PULL",
+      // Switches off fetching matched original files; by name, as the CLI passes it.
+      "-e",
+      "BOMLENS_FETCH_ORIGINALS",
+      // The match service's address and key, by name only, as the CLI passes them.
+      "-e",
+      "SCANOSS_API_URL",
+      "-e",
+      "SCANOSS_API_KEY",
       this.image,
     ];
     const r = await run(dockerBin, args);

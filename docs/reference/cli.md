@@ -147,6 +147,7 @@ Environment variables adjust the behavior.
 | `TRUSCA_REF` | `main` | Ingest ref label |
 | `TRUSCA_RELEASE` | `--version` value | Ingest release label |
 | `EXTERNAL_LOOKUP` | `true` | With `--ui`: enable the web UI's CVE/package lookup, which queries OSV.dev on demand. Set `false` for air-gapped runs |
+| `BOMLENS_FETCH_ORIGINALS` | `true` | With `--ui`: let the source match review download the matched open source file to show beside yours, only when an item is opened. The request goes to the match service, the component's release archive or its GitHub repository, so those hosts, and any host they redirect to, learn which file you are looking at; your code is not sent. Set `false` for offline or restricted sites. `EXTERNAL_LOOKUP=false` turns it off too |
 | `SBOM_UPLOAD_TTL_HOURS` | `24` | With `--ui`: how long an uploaded file is kept if no scan is ever started with it (a picked-then-abandoned upload). Clamped to at least 1 |
 
 A short local name with no registry path, such as `sbom-scanner:local`, and a version tag before 1.13.2 keep the earlier defaults: `ghcr.io/sktelecom/bomlens-<name>:latest` for the opt-in images, and `SBOM_SCANNER_IMAGE` itself for `--deep-license`.

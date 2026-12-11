@@ -20,6 +20,7 @@ import { ResultHeader } from "./ResultHeader";
 import { ResultSection } from "./ResultSections";
 import { CONFORMANCE_ACTIONS_SLOT } from "./ConformancePanel";
 import { VULN_ACTIONS_SLOT } from "./VulnerabilitiesTable";
+import { MATCH_ACTIONS_SLOT } from "./matches/MatchReviewScreen";
 import { ReportProblemDialog } from "./ReportProblemDialog";
 import { AndroidSdkDialog } from "./AndroidSdkDialog";
 import { ScanRunning } from "./ScanRunning";
@@ -38,6 +39,7 @@ import {
   startScan,
   type Capabilities,
   type DoneEvent,
+  type MatchState,
   type RecentScan,
   type ScanConfig,
   type ScanHandlers,
@@ -107,6 +109,7 @@ const WIDE_SECTIONS: ReadonlySet<SectionId> = new Set([
   "sourceTree",
   "vulnerabilities",
   "artifacts",
+  "matches",
 ]);
 
 /** Sections that keep a reading width below 2xl and take the whole content
@@ -230,6 +233,8 @@ export function NextApp() {
   // linkable and lets it survive a reload: the hash is the one source, and a
   // pick routed in from another section is just a hash with a query on it.
   const [sectionQuery, setSectionQuery] = useState<RouteQuery>({});
+  // The item of a section that has them (a source match under review).
+  const [sectionItem, setSectionItem] = useState<string | undefined>(undefined);
 
   // The scan id currently held in `result` — so the hash router can tell a
   // section change (no reload) from opening a different scan (reload).
@@ -431,6 +436,7 @@ export function NextApp() {
       return;
     }
     setSectionQuery(parsed.query ?? {});
+    setSectionItem(parsed.item);
     showScan(parsed.id, parsed.section);
   }, [status, enterHome, showScan]);
 
@@ -776,6 +782,30 @@ export function NextApp() {
     [],
   );
 
+  // The match review moved to another tab or item. A click is a navigation of
+  // its own; auto-advance and the keyboard replace the address, which fires no
+  // hashchange, so the state is set here too.
+  const handleMatchNavigate = useCallback((item: string | undefined, tab: MatchState, replace: boolean) => {
+    const id = loadedIdRef.current;
+    if (!id) return;
+    // Only while that screen is the one open: replacing must not bring it back.
+    const here = parseHash(window.location.hash);
+    if (replace && !(here.kind === "scan" && here.id === id && here.section === "matches")) return;
+    const next = scanHash(id, "matches", { tab }, item);
+    if (!replace) {
+      window.location.hash = next;
+      return;
+    }
+    window.history.replaceState(null, "", next);
+    setSectionItem(item);
+    setSectionQuery({ tab });
+  }, []);
+  // A saved decision or a reviewed SBOM changes what every count reads from.
+  const handleResultPatch = useCallback((patch: Partial<DoneEvent>, scanId?: string) => {
+    if (scanId && scanId !== loadedIdRef.current) return;
+    setResult((r) => (r ? { ...r, ...patch } : r));
+  }, []);
+
   const isHome = status === "idle";
   // When the open scan was made, from the scan list (the result payload itself
   // carries no timestamp). Absent until the list has the scan.
@@ -896,6 +926,8 @@ export function NextApp() {
       onLookup={lookupEnabled ? goToLookup : undefined}
       onNewScan={goToNewScan}
       loadingSections={Boolean(opening) || status === "running"}
+      // The two columns of code need the width; the reader can open it again.
+      compactNav={!opening && activeSection === "matches" && Boolean(result?.scanoss?.reviewData)}
       project={isHome && !result ? undefined : projectInfo}
       projectHref={loadedId && !opening ? scanHash(loadedId) : undefined}
       search={
@@ -1044,6 +1076,9 @@ export function NextApp() {
               ) : activeSection === "vulnerabilities" && result.security ? (
                 // The Vulnerabilities screen puts its file actions here.
                 <span id={VULN_ACTIONS_SLOT} className="bl-inline bl-wrap" />
+              ) : activeSection === "matches" && result.scanoss?.reviewData ? (
+                // The match review puts its actions here.
+                <span id={MATCH_ACTIONS_SLOT} className="bl-inline bl-wrap" />
               ) : activeSection === "conformance" && conformanceReports(result.results).length > 0 ? (
                 // The Conformance screen puts its report downloads here.
                 <span id={CONFORMANCE_ACTIONS_SLOT} className="bl-cf-actions" />
@@ -1066,7 +1101,9 @@ export function NextApp() {
               setResult((r) => (r ? { ...r, results: files } : r))
             }
             // Saving an AI declaration also refreshes the SPDX 3.0.1 summary.
-            onResultPatch={(patch) => setResult((r) => (r ? { ...r, ...patch } : r))}
+            onResultPatch={handleResultPatch}
+            item={sectionItem}
+            onMatchNavigate={handleMatchNavigate}
             // A service declared after the scan reaches the CycloneDX SBOM
             // only from a new scan; the SPDX 3.0.1 band offers the re-scan.
             onRescan={

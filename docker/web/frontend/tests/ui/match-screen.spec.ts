@@ -1,0 +1,523 @@
+// Copyright 2026 SK Telecom Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect, type Page } from "@playwright/test";
+
+import { fakeReview, ITEMS, fetchedOrigin, originError, type OriginRequest } from "./match-screen-fixtures";
+
+// The source match review in the app: the lists, the comparison, decisions and
+// the reviewed SBOM.
+const REVIEW = "/#/scan/demo_1.0/matches";
+
+async function open(page: Page, { reviewer = "Kim", hash = REVIEW } = {}) {
+  const server = await fakeReview(page);
+  if (reviewer) await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), reviewer);
+  await page.goto(hash);
+  await page.getByTestId("match-detail").waitFor();
+  return server;
+}
+
+const heading = (page: Page) => page.getByTestId("match-detail").getByRole("heading", { level: 2 });
+const rows = (page: Page) => page.getByTestId("match-rows").getByRole("link");
+
+test("the Overview leads to the screen, and the address names tab and item", async ({ page }) => {
+  await fakeReview(page);
+  await page.goto("/#/scan/demo_1.0");
+  await expect(page.getByTestId("match-tabs")).toContainText("To decide");
+  await page.getByTestId("match-entry").getByRole("link", { name: "Start review" }).click();
+  await expect(page).toHaveURL(/#\/scan\/demo_1\.0\/matches$/);
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  await expect(rows(page)).toHaveCount(3);
+  await rows(page).filter({ hasText: "zcodec" }).click();
+  await expect(page).toHaveURL(/matches\/pkg%3Agithub%2Fexample%2Fzcodec\?tab=decide$/);
+  await expect(heading(page)).toHaveText("zcodec");
+  await page.goBack();
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  await page.goForward();
+  await expect(heading(page)).toHaveText("zcodec");
+  // A tab of its own.
+  await page.getByRole("link", { name: /^Check again/ }).click();
+  await expect(heading(page)).toHaveText("strbuf");
+  await expect(page.getByTestId("match-previous")).toContainText("written in house");
+});
+
+test("search and reason narrow the list", async ({ page }) => {
+  await open(page);
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("zcod");
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("nothing-like-it");
+  await expect(page.getByTestId("match-list-empty")).toContainText("Nothing matches");
+});
+
+test("the comparison marks differing lines and keeps source text as text", async ({ page }) => {
+  await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const compare = page.getByTestId("match-compare");
+  await expect(compare).toContainText("long total = 0;");
+  await expect(compare).toContainText("<script>alert(1)</script>", { useInnerText: true });
+  await expect(compare).toContainText("Region 1");
+  await expect(compare).toContainText("2 of 14 lines differ");
+  await page.keyboard.press("]");
+  await expect(compare).toContainText("File 2 of 3");
+  await page.keyboard.press("[");
+  await expect(compare).toContainText("File 1 of 3");
+});
+
+test("adding is saved at once, moves on, and can be undone", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  await page.getByTestId("match-decision-bar").getByRole("button", { name: "Add as third-party code" }).click();
+  await expect(heading(page)).toHaveText("zcodec");
+  await expect(page.getByTestId("match-last")).toContainText("Just decided: libwidget");
+  await expect(page.getByTestId("match-screen-progress")).toContainText("1 of 4");
+  expect(server.sent[0]).toMatchObject({
+    version: 0,
+    entry: { decision: "add", component: "pkg:github/example/libwidget", reviewer: "Kim" },
+  });
+  expect((server.sent[0].entry as { reason: string }).reason).not.toBe("");
+
+  await page.keyboard.press("u");
+  await expect(heading(page)).toHaveText("libwidget");
+  expect(server.sent[1]).toEqual({ version: 1, undo: true });
+  expect(server.decisions).toHaveLength(0);
+});
+
+test("the reviewer is asked once and never saved empty", async ({ page }) => {
+  const server = await open(page, { reviewer: "" });
+  await rows(page).filter({ hasText: "zcodec" }).click();
+  await expect(heading(page)).toHaveText("zcodec");
+  await page.keyboard.press("a");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("Enter your name.");
+  expect(server.sent).toHaveLength(0);
+  await dialog.getByRole("textbox").fill("Park");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-last")).toContainText("zcodec");
+  expect(server.sent[0]).toMatchObject({ entry: { reviewer: "Park" } });
+  await page.keyboard.press("a");
+  await expect.poll(() => server.sent.length).toBe(2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a decision that needs a reason asks for it", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
+  await page.getByTestId("match-decision-bar").getByRole("button", { name: "Our own code" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("Give a reason.");
+  expect(server.sent).toHaveLength(0);
+  const reason = dialog.getByRole("textbox");
+  await reason.fill("internal repository");
+  // Letters typed here are text, not shortcuts.
+  await reason.press("a");
+  await reason.press("Control+Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(server.sent[0]).toMatchObject({ entry: { decision: "ours", reason: "internal repositorya" } });
+});
+
+test("a source with several candidates is chosen from a table with a reason", async ({ page }) => {
+  const server = await open(page);
+  const table = page.getByTestId("match-detail").getByRole("table").first();
+  await expect(table).toContainText("netsum");
+  await expect(table).toContainText("tinysum");
+  await expect(page.getByTestId("match-detail")).toContainText("different license obligations");
+  // The original could not be fetched: say why and where to look.
+  await expect(page.getByTestId("origin-missing")).toContainText("No known address holds this file.");
+  await expect(page.getByTestId("origin-missing").getByRole("link")).toHaveAttribute("href", "https://example.test/netsum");
+  await page.keyboard.press("2");
+  await expect(page.getByTestId("match-decision-bar")).toContainText("tinysum");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("asks less of you");
+  await dialog.getByRole("textbox").fill("the file header names it");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(server.sent[0]).toMatchObject({
+    entry: { decision: "origin", contest: "contest:abc123", choice: "pkg:github/example/tinysum" },
+  });
+});
+
+test("Enter on the chosen row or a candidate opens the origin dialog", async ({ page }) => {
+  await open(page);
+  await rows(page).filter({ hasText: "checksum.c" }).click();
+  await page.keyboard.press("2");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("match-detail").getByRole("radio").first().check();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("the reviewed SBOM is made from the saved decisions", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
+  await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Make at least one decision first.");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  // The focus went back to the action in the header, where no key decides.
+  await heading(page).click();
+  await page.keyboard.press("a");
+  await expect(page.getByTestId("match-last")).toContainText("zcodec");
+  await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
+  await expect(page.getByRole("dialog")).toContainText("demo_1.0_bom.reviewed.json");
+  await page.getByRole("dialog").getByRole("button", { name: "Make", exact: true }).click();
+  const made = page.getByTestId("match-made");
+  await expect(made).toContainText("Decisions applied: 1.");
+  await expect(made.getByRole("link")).toHaveAttribute("href", /demo_1\.0_bom\.reviewed\.json/);
+  expect(server.sent[1]).toEqual({ apply: { version: 1 } });
+});
+
+test("decisions can be taken out and loaded again, and the offline page is offered", async ({ page }) => {
+  const server = await open(page);
+  await page.getByRole("button", { name: "Decisions file", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /offline review page/ })).toHaveAttribute(
+    "href",
+    /demo_1\.0_vendored_review\.html/,
+  );
+  await page.keyboard.press("Escape");
+  await page.locator('[data-testid="match-screen"] input[type="file"]').setInputFiles({
+    name: "d.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify([{ decision: "add", component: ITEMS[2].key, reason: "r", reviewer: "Lee" }])),
+  });
+  await expect(page.getByTestId("match-notice")).toContainText("Decisions loaded: 1.");
+  await page.getByRole("button", { name: "Decisions file", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: /Download the decisions file/ }).click();
+  expect((await download).suggestedFilename()).toBe("snippet-decisions.json");
+  expect(server.sent).toHaveLength(1);
+});
+
+test("a decision made elsewhere reloads the list", async ({ page }) => {
+  await open(page);
+  await page.route(/\/match-review\/decisions\?/, (r) =>
+    r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "changed", version: 5 }) }),
+  );
+  await page.keyboard.press("x");
+  await expect(page.getByTestId("match-notice")).toContainText("changed elsewhere");
+});
+
+test("the ? key lists the shortcuts of this screen", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("?");
+  await expect(page.getByTestId("match-shortcuts")).toContainText("Next or previous matched region");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("a scan that kept no review data shows the earlier screen", async ({ page }) => {
+  await fakeReview(page);
+  await page.route(/\/match-review\?id=/, (r) =>
+    r.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "no", code: "no_review_data" }) }),
+  );
+  await page.goto(REVIEW);
+  await expect(page.getByRole("link", { name: "Open the review page" })).toBeVisible();
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`the review screen and its dialogs have no axe violations (${theme})`, async ({ page }) => {
+    // A dialog is measured once it is there, not while it fades in.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((t) => localStorage.setItem("sbom.theme", t), theme);
+    await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+    const check = async () => {
+      const found = (await new AxeBuilder({ page }).analyze()).violations;
+      expect(found.flatMap((v) => v.nodes.map((n) => `${v.id} ${n.target} ${n.any[0]?.message}`))).toEqual([]);
+    };
+    await page.getByTestId("match-compare").getByText("long total = 0;").waitFor();
+    await check();
+    for (const tab of ["Files", "History", "Compare"]) {
+      await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
+      await check();
+    }
+    await rows(page).filter({ hasText: "checksum.c" }).click();
+    await page.getByTestId("origin-missing").waitFor();
+    await check();
+    // The next candidate's original arrives, so the fetched side is measured too.
+    await page.route(/\/match-review\/origin\?/, (r) =>
+      r.fulfill({ contentType: "application/json", body: JSON.stringify(fetchedOrigin(r.request().postDataJSON()).body) }),
+    );
+    await page.keyboard.press("2");
+    await expect(page.getByTestId("match-compare")).toContainText("lines differ");
+    await check();
+    await page.keyboard.press("o");
+    await page.getByRole("dialog").waitFor();
+    await check();
+    await page.keyboard.press("Escape");
+    await page.goto("/#/scan/demo_1.0");
+    await page.getByTestId("match-tabs").waitFor();
+    await check();
+  });
+}
+
+/** A key as a browser reports it with a Korean input method on. */
+const hangul = (page: Page, key: string, code: string, isComposing = false) =>
+  page.evaluate(
+    (init) => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true })),
+    { key, code, isComposing },
+  );
+
+test("letter shortcuts work with a Korean input method on", async ({ page }) => {
+  const server = await open(page);
+  await hangul(page, "ㅓ", "KeyJ");
+  await expect(heading(page)).toHaveText("libwidget");
+  await hangul(page, "ㅁ", "KeyA", true);
+  await hangul(page, "ㅁ", "KeyA");
+  await expect(heading(page)).toHaveText("zcodec");
+  expect(server.sent).toHaveLength(1);
+  expect(server.sent[0]).toMatchObject({ entry: { decision: "add", component: "pkg:github/example/libwidget" } });
+});
+
+test("keys pressed in the navigation or the top bar decide nothing", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Fzcodec` });
+  for (const place of [page.getByRole("link", { name: /Source match review/ }), page.getByRole("button", { name: "EN, English" })]) {
+    await place.focus();
+    for (const key of ["a", "l", "x", "u", "j"]) await page.keyboard.press(key);
+  }
+  await expect(heading(page)).toHaveText("zcodec");
+  // On the screen's own actions in the result header: moving, not deciding.
+  await page.getByRole("button", { name: "Decisions file", exact: true }).focus();
+  await page.keyboard.press("a");
+  await page.keyboard.press("k");
+  await expect(heading(page)).toHaveText("libwidget");
+  expect(server.sent).toHaveLength(0);
+});
+
+/** Hold the next saves until `release` is called. */
+async function holdSaves(page: Page) {
+  let release = () => {};
+  const gate = new Promise<void>((done) => (release = done));
+  await page.route(/\/match-review\/decisions\?/, async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  return release;
+}
+
+test("a save that ends after the reader moved on leaves them where they are", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const release = await holdSaves(page);
+  await page.keyboard.press("a");
+  await page.keyboard.press("k");
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  release();
+  await expect(page.getByTestId("match-last")).toContainText("libwidget");
+  await expect(heading(page)).toHaveText("src/net/checksum.c");
+  expect(server.sent).toHaveLength(1);
+});
+
+test("a save that ends after the reader left the screen does not bring them back", async ({ page }) => {
+  const server = await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const release = await holdSaves(page);
+  await page.keyboard.press("a");
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(page.getByTestId("match-review")).toBeVisible();
+  release();
+  await expect.poll(() => server.sent.length).toBe(1);
+  // The counts still follow the saved decision.
+  await expect(page.getByTestId("match-progress")).toContainText("1 of 4");
+  await expect(page).toHaveURL(/#\/scan\/demo_1\.0$/);
+});
+
+test("a long list is drawn a page at a time", async ({ page }) => {
+  const many = Array.from({ length: 450 }, (_, i) => {
+    const name = `lib${String(i).padStart(3, "0")}`;
+    return { ...ITEMS[1], id: name, key: name, name };
+  });
+  await fakeReview(page, { items: many });
+  await page.goto(REVIEW);
+  await expect(page.getByTestId("match-detail")).toBeVisible();
+  await expect(rows(page)).toHaveCount(200);
+  await page.getByRole("button", { name: "Show more (250 left)" }).click();
+  await expect(rows(page)).toHaveCount(400);
+  // An address deeper in the list draws as far as its row.
+  await page.goto(`${REVIEW}/lib449`);
+  await expect(heading(page)).toHaveText("lib449");
+  await expect(rows(page)).toHaveCount(450);
+});
+
+test("the Overview asks for the numbers of the review only", async ({ page }) => {
+  await fakeReview(page);
+  const asked: string[] = [];
+  page.on("request", (r) => r.url().includes("/match-review") && asked.push(new URL(r.url()).search));
+  await page.goto("/#/scan/demo_1.0");
+  await expect(page.getByTestId("match-tabs")).toContainText("To decide");
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((q) => q.includes("summary=1"))).toBe(true);
+});
+
+test("the source tree stays beside the code and opens a matched file", async ({ page }) => {
+  await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const tree = page.getByTestId("match-tree");
+  const compare = page.getByTestId("match-compare");
+  const leaf = (name: string) => tree.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")}`) });
+  await expect(compare).toBeVisible();
+  await expect(leaf("widget.c")).toContainText("82%");
+  await expect(leaf("widget.c")).toHaveAttribute("aria-current", "true");
+  // Unmatched files are listed, with nothing to open.
+  await expect(tree.getByText("main.c")).toBeVisible();
+  await expect(leaf("main.c")).toHaveCount(0);
+  await leaf("list.c").click();
+  await expect(compare).toContainText("File 2 of 3");
+  await expect(leaf("list.c")).toHaveAttribute("aria-current", "true");
+  // A closed folder opens again when the compared file moves into it.
+  await tree.getByRole("button", { name: "widget/" }).click();
+  await expect(leaf("list.c")).toHaveCount(0);
+  await page.getByRole("heading", { level: 2 }).click();
+  await page.keyboard.press("]");
+  await expect(leaf("map.c")).toHaveAttribute("aria-current", "true");
+  await expect(tree).toContainText("No tree for the original.");
+});
+
+test("hiding the source tree is remembered", async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId("match-tree")).toBeVisible();
+  await page.getByRole("button", { name: "Hide source tree" }).click();
+  await expect(page.getByTestId("match-tree")).toHaveCount(0);
+  await rows(page).filter({ hasText: "zcodec" }).click();
+  await expect(heading(page)).toHaveText("zcodec");
+  await expect(page.getByTestId("match-tree")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show source tree" }).click();
+  await expect(page.getByTestId("match-tree")).toBeVisible();
+});
+
+test("choosing a file of the tree keeps the compared candidate", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("2");
+  await page.getByTestId("match-tree").getByRole("button", { name: /^checksum\.c/ }).click();
+  await expect(page.getByTestId("match-decision-bar")).toContainText("tinysum");
+});
+
+for (const [width, height] of [[1440, 900], [1280, 800]]) {
+  test(`the code keeps its room beside the tree at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+    const code = page.getByTestId("match-compare").getByRole("region");
+    const tree = (await page.getByTestId("match-tree").boundingBox())!;
+    const box = (await code.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(tree.x + tree.width);
+    expect(box.width).toBeGreaterThan(560);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test("an original release tree is shown under ours when the scan has one", async ({ page }) => {
+  await fakeReview(page, { originTrees: { libwidget: ["src/widget.c", "src/other.c"] } });
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  const tree = page.getByTestId("match-tree");
+  await expect(tree).toContainText("Original: libwidget");
+  await expect(tree).toContainText("other.c");
+});
+
+test("an item without a stored original has it fetched and compared", async ({ page }) => {
+  const asked: OriginRequest[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await fakeReview(page, {
+    origin: async (req) => {
+      asked.push(req);
+      if (req.file === 0) await held;
+      return fetchedOrigin(req);
+    },
+  });
+  await page.goto(REVIEW);
+  const compare = page.getByTestId("match-compare");
+  // Our file is readable while the original is on its way.
+  await expect(page.getByTestId("origin-loading")).toContainText("Downloading the original file");
+  await expect(compare).toContainText("int total = 0;");
+  await expect(page.getByTestId("origin-missing")).toHaveCount(0);
+  release();
+  await expect(page.getByTestId("origin-loading")).toHaveCount(0);
+  await expect(compare).toContainText("2 of 14 lines differ");
+  await expect(compare.locator("td.diff").first()).toBeVisible();
+  await expect(page.getByTestId("origin-missing")).toHaveCount(0);
+  // Another candidate is another file.
+  await page.keyboard.press("2");
+  await expect.poll(() => asked.map((a) => a.file)).toEqual([0, 1]);
+  expect(asked[1]).toEqual({ item: "contest:abc123", file: 1 });
+});
+
+test("a stored original is not fetched again", async ({ page }) => {
+  let asked = 0;
+  await fakeReview(page, {
+    origin: (req) => {
+      asked++;
+      return fetchedOrigin(req);
+    },
+  });
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  await expect(page.getByTestId("match-compare")).toContainText("2 of 14 lines differ");
+  expect(asked).toBe(0);
+});
+
+for (const [code, status, reason] of [
+  ["offline", 502, "could not be reached"],
+  ["busy", 503, "still being downloaded"],
+  ["upstream", 502, "refused the request or failed"],
+  ["not_found", 404, "No known address holds this file."],
+  ["too_large", 422, "over the size limit"],
+  ["hash_mismatch", 422, "not the matched file"],
+  ["blocked", 422, "not a public https address"],
+] as const) {
+  const final = ["too_large", "hash_mismatch", "blocked"].includes(code);
+  test(`a fetch that fails with ${code} says why${final ? "" : " and can be tried again"}`, async ({ page }) => {
+    let fail = true;
+    await fakeReview(page, { origin: (req) => (fail ? originError(code, status) : fetchedOrigin(req)) });
+    await page.goto(REVIEW);
+    const card = page.getByTestId("origin-missing");
+    await expect(card).toContainText(reason);
+    await expect(card).toContainText("src/widget.c");
+    // Asking again cannot change some answers.
+    if (final) return expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    fail = false;
+    await card.getByRole("button", { name: "Try again" }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByTestId("match-compare")).toContainText("2 of 14 lines differ");
+    await expect(page.getByRole("region", { name: /^Comparison of/ })).toBeFocused();
+  });
+}
+
+test("an original no longer wanted is not waited for, and passing files are not requested", async ({ page }) => {
+  const asked: number[] = [];
+  const aborted: number[] = [];
+  await fakeReview(page, {
+    origin: async (req) => {
+      asked.push(req.file);
+      if (req.file === 0) await new Promise(() => {});
+      return fetchedOrigin(req);
+    },
+  });
+  page.on("requestfailed", (r) => {
+    if (r.url().includes("/match-review/origin")) aborted.push(r.postDataJSON().file);
+  });
+  await page.goto(REVIEW);
+  await expect.poll(() => asked).toEqual([0]);
+  await page.keyboard.press("2");
+  await expect.poll(() => aborted).toEqual([0]);
+  await expect.poll(() => asked).toEqual([0, 1]);
+  // Back and forth faster than the debounce: only where the reader stops is asked.
+  await page.keyboard.press("1");
+  await page.keyboard.press("2");
+  await expect(page.getByTestId("origin-loading")).toHaveCount(0);
+  expect(asked).toEqual([0, 1, 1]);
+});
+
+test("folders opened for one item are closed again on the next", async ({ page }) => {
+  await fakeReview(page, { originTrees: { libwidget: ["src/widget.c", "docs/readme.md"] } });
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  const folder = page.getByTestId("match-tree").getByRole("button", { name: "docs/" }).first();
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("j");
+  await page.keyboard.press("k");
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+});
+
+test("with fetching switched off there is nothing to try again", async ({ page }) => {
+  await fakeReview(page, { origin: () => originError("disabled", 403) });
+  await page.goto(REVIEW);
+  const card = page.getByTestId("origin-missing");
+  await expect(card).toContainText("switched off");
+  await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});

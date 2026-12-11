@@ -1,0 +1,459 @@
+// Copyright 2026 SK Telecom Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The pure half of the in-app source match review: which items a tab lists, how
+ * two files line up, and what a decision must carry before it is saved. No DOM,
+ * so it is covered by matches.test.ts.
+ */
+import type {
+  MatchDecision,
+  MatchDecisionKind,
+  MatchFile,
+  MatchItem,
+  MatchLicenseClass,
+  MatchState,
+} from "./api";
+
+/** The tabs of the screen, in order. Each item is in exactly one. */
+export const MATCH_TABS: readonly MatchState[] = ["decide", "recheck", "decided", "auto", "reference"];
+
+export function asTab(value: string | undefined): MatchState | null {
+  return MATCH_TABS.find((t) => t === value) ?? null;
+}
+
+/** The tab to open when the address names none: where the work is. */
+export function defaultTab(items: readonly MatchItem[]): MatchState {
+  return (
+    (["decide", "recheck"] as const).find((tab) => items.some((i) => i.state === tab)) ?? "decide"
+  );
+}
+
+export type MatchSort = "lines" | "files" | "name";
+
+export interface MatchFilter {
+  query: string;
+  /** Reasons to keep; empty keeps all. An item matches when it has any of them. */
+  reasons: ReadonlySet<string>;
+}
+
+/** The lines a spec names, or null for a whole-file match. */
+export function specLines(spec: string): number | null {
+  if (!spec || spec === "all") return null;
+  return ranges(spec).reduce((n, [a, b]) => n + b - a + 1, 0);
+}
+
+function ranges(spec: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const part of spec.split(",")) {
+    const [a, b] = part.split("-");
+    const lo = Number.parseInt(a, 10);
+    const hi = Number.parseInt(b ?? a, 10);
+    if (lo > 0 && hi >= lo) out.push([lo, hi]);
+  }
+  return out;
+}
+
+/**
+ * How much of an item matched: whole files, or the matched lines of the partial
+ * ones. A contest's files are candidates for one path, so the largest counts.
+ */
+export function matchedAmount(item: MatchItem): { whole: number; lines: number } {
+  // Sorting and every row ask again; an item is replaced, never changed.
+  let amount = AMOUNTS.get(item);
+  if (!amount) AMOUNTS.set(item, (amount = amountOf(item)));
+  return amount;
+}
+
+const AMOUNTS = new WeakMap<MatchItem, { whole: number; lines: number }>();
+
+function amountOf(item: MatchItem): { whole: number; lines: number } {
+  const per = item.files.map((f) => specLines(f.lines));
+  const lines = per.map((n) => n ?? 0);
+  if (item.kind === "contest") {
+    return { whole: per.some((n) => n === null) ? 1 : 0, lines: Math.max(0, ...lines) };
+  }
+  return { whole: per.filter((n) => n === null).length, lines: lines.reduce((a, b) => a + b, 0) };
+}
+
+export function visibleItems(
+  items: readonly MatchItem[],
+  tab: MatchState,
+  filter: MatchFilter,
+  sort: MatchSort,
+): MatchItem[] {
+  const q = filter.query.trim().toLowerCase();
+  const out = items.filter(
+    (i) =>
+      i.state === tab &&
+      (filter.reasons.size === 0 || i.reasons.some((r) => filter.reasons.has(r))) &&
+      (!q ||
+        i.name.toLowerCase().includes(q) ||
+        i.files.some((f) => f.path.toLowerCase().includes(q))),
+  );
+  const byName = (a: MatchItem, b: MatchItem) => a.name.localeCompare(b.name);
+  return out.sort((a, b) => {
+    if (sort === "name") return byName(a, b);
+    if (sort === "files") return b.files.length - a.files.length || byName(a, b);
+    // One file that several sources claim comes first: nothing settles it but a person.
+    if ((a.kind === "contest") !== (b.kind === "contest")) return a.kind === "contest" ? -1 : 1;
+    const x = matchedAmount(a);
+    const y = matchedAmount(b);
+    return y.whole - x.whole || y.lines - x.lines || byName(a, b);
+  });
+}
+
+/** The versions of a group as one short label: the newest, and how many more. */
+export function versionSummary(versions: Record<string, number>): { first: string; more: number } {
+  const names = Object.keys(versions)
+    .filter(Boolean)
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  return { first: names[0] ?? "", more: Math.max(0, names.length - 1) };
+}
+
+/**
+ * The key a shortcut reads. A letter is taken from the physical key, so it
+ * still works while a Korean (or other) input method is on.
+ */
+export function shortcutKey(e: { key: string; code: string; shiftKey: boolean }): string {
+  const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+  return letter && !e.shiftKey ? letter.toLowerCase() : e.key;
+}
+
+/** List rows drawn at a time. */
+export const LIST_PAGE = 200;
+
+/** How many rows to draw: what was asked for, and always the chosen one. */
+export function listLength(asked: number, selected: number): number {
+  return Math.max(asked, Math.ceil((selected + 1) / LIST_PAGE) * LIST_PAGE);
+}
+
+/** An address from the match service, only when it is a web address. */
+export function safeUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- comparing two files ----
+
+/** The text of a file as lines, without the final empty one. */
+export function textLines(text: string): string[] {
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  return body ? body.split("\n").map((l) => l.replace(/\r$/, "")) : [];
+}
+
+/** The matched regions of a file of `total` lines; `all` and "" cover it. */
+export function regionsOf(spec: string, total: number): Array<[number, number]> {
+  const whole: Array<[number, number]> = total ? [[1, total]] : [];
+  if (!spec || spec === "all") return whole;
+  const out = ranges(spec)
+    .filter(([a]) => a <= total)
+    .map(([a, b]): [number, number] => [a, Math.min(b, total)]);
+  return out.length ? out : whole;
+}
+
+export type CompareRow =
+  /** a and b are 1-based line numbers; null pads the shorter side. `plain` is
+   *  outside every region, `hit` matched with nothing to compare against. */
+  | { kind: "line"; a: number | null; b: number | null; state: "plain" | "hit" | "same" | "diff" }
+  | { kind: "region"; index: number; a: [number, number] | null; b: [number, number] | null; lines: number; differing: number }
+  | { kind: "gap"; key: string; hiddenA: number; hiddenB: number };
+
+/** Unmatched lines kept on each side of a region when the rest is folded. */
+export const CONTEXT_LINES = 3;
+
+export interface CompareOptions {
+  oursSpec: string;
+  origSpec: string;
+  /** Show every line of both files. */
+  showAll?: boolean;
+  /** Folded stretches the reader opened, by `gap.key`. */
+  expanded?: ReadonlySet<string>;
+}
+
+/**
+ * Two files as one list of rows, with each matched region starting on the same
+ * row of both. `orig` is null when the original cannot be shown.
+ */
+export function compareRows(
+  ours: readonly string[],
+  orig: readonly string[] | null,
+  { oursSpec, origSpec, showAll = false, expanded }: CompareOptions,
+): CompareRow[] {
+  const mine = regionsOf(oursSpec, ours.length);
+  const theirs = orig ? regionsOf(origSpec, orig.length) : [];
+  const count = Math.max(mine.length, theirs.length);
+  const out: CompareRow[] = [];
+  const size = (r: [number, number] | undefined) => (r ? r[1] - r[0] + 1 : 0);
+
+  // Unmatched lines [fromA, toA] and [fromB, toB]; either may be empty.
+  const gap = (key: string, fromA: number, toA: number, fromB: number, toB: number) => {
+    const na = Math.max(0, toA - fromA + 1);
+    const nb = orig ? Math.max(0, toB - fromB + 1) : 0;
+    if (!na && !nb) return;
+    const row = (i: number, j: number) =>
+      out.push({ kind: "line", a: i >= 0 && i < na ? fromA + i : null, b: j >= 0 && j < nb ? fromB + j : null, state: "plain" });
+    const all = Math.max(na, nb);
+    const head = key === "pre" ? 0 : CONTEXT_LINES;
+    const tail = key === "post" ? 0 : CONTEXT_LINES;
+    if (showAll || expanded?.has(key) || all <= head + tail + 2) {
+      for (let k = 0; k < all; k++) row(k, k);
+      return;
+    }
+    for (let k = 0; k < head; k++) row(k, k);
+    out.push({ kind: "gap", key, hiddenA: Math.max(0, na - head - tail), hiddenB: Math.max(0, nb - head - tail) });
+    for (let k = tail; k > 0; k--) row(na - k, nb - k);
+  };
+
+  let endA = 0;
+  let endB = 0;
+  for (let k = 0; k < count; k++) {
+    const a = mine[k];
+    const b = theirs[k];
+    gap(k === 0 ? "pre" : `g${k}`, endA + 1, a ? a[0] - 1 : endA, endB + 1, b ? b[0] - 1 : endB);
+    const rows: CompareRow[] = [];
+    let differing = 0;
+    const length = Math.max(size(a), size(b));
+    for (let i = 0; i < length; i++) {
+      const na = i < size(a) ? a![0] + i : null;
+      const nb = i < size(b) ? b![0] + i : null;
+      let state: "hit" | "same" | "diff" = "hit";
+      if (orig) {
+        state = na !== null && nb !== null && ours[na - 1] === orig[nb - 1] ? "same" : "diff";
+        if (state === "diff") differing++;
+      }
+      rows.push({ kind: "line", a: na, b: nb, state });
+    }
+    out.push({ kind: "region", index: k, a: a ?? null, b: b ?? null, lines: length, differing });
+    for (const r of rows) out.push(r);
+    // A region that sits earlier in the original than the one before it leaves
+    // no lines between them to show.
+    if (a) endA = Math.max(endA, a[1]);
+    if (b) endB = Math.max(endB, b[1]);
+  }
+  gap("post", endA + 1, ours.length, endB + 1, orig?.length ?? 0);
+  return out;
+}
+
+// ---- decisions ----
+
+/** How a contest's candidate is named in a decision. */
+export function choiceOf(file: MatchFile): string {
+  return file.purl || file.name_key;
+}
+
+const CLASS_RANK: Record<MatchLicenseClass, number> = { unknown: 0, permissive: 1, weak: 2, strong: 3 };
+
+/** The chosen candidate asks less of the reader than another one does. */
+export function weakerChoice(item: MatchItem, index: number): boolean {
+  const chosen = item.files[index];
+  return Boolean(chosen) && item.files.some((f) => CLASS_RANK[f.class] > CLASS_RANK[chosen.class]);
+}
+
+/** A coincidence over this many files needs its reason. */
+export const REASON_FILES = 5;
+
+export interface DecisionFields {
+  reason?: string;
+  declaredAs?: string;
+  version?: string;
+}
+
+export type FieldName = keyof DecisionFields;
+
+/** Decisions that are saved at once, without a form. */
+export function isOneStep(kind: MatchDecisionKind, item: MatchItem): boolean {
+  return kind === "add" || kind === "later" || (kind === "coincidence" && item.kind === "contest");
+}
+
+export function requiredFields(kind: MatchDecisionKind, item: MatchItem): FieldName[] {
+  if (kind === "ours" || kind === "origin") return ["reason"];
+  if (kind === "declared") return ["declaredAs"];
+  if (kind === "version") return ["version"];
+  if (kind === "coincidence" && item.kind === "group" && item.files.length >= REASON_FILES) return ["reason"];
+  return [];
+}
+
+export function missingFields(kind: MatchDecisionKind, item: MatchItem, fields: DecisionFields): FieldName[] {
+  return requiredFields(kind, item).filter((name) => !fields[name]?.trim());
+}
+
+/** Which decisions apply to an item; the first is the primary one. */
+export function decisionKinds(item: MatchItem): MatchDecisionKind[] {
+  return item.kind === "contest"
+    ? ["origin", "ours", "coincidence", "later"]
+    : ["add", "ours", "coincidence", "declared", "version", "later"];
+}
+
+/** The entry to send, pinned to the item's files. The server fills the rest of an origin. */
+export function buildEntry(
+  item: MatchItem,
+  kind: MatchDecisionKind,
+  reviewer: string,
+  fields: DecisionFields = {},
+  candidate = 0,
+): MatchDecision {
+  const entry: MatchDecision = {
+    decision: kind,
+    reviewer: reviewer.trim(),
+    files: item.files.map((f) => ({ key: f.rkey, alt: f.akey })),
+  };
+  if (item.kind === "contest") entry.contest = item.key;
+  else entry.component = item.key;
+  const reason = fields.reason?.trim();
+  if (reason) entry.reason = reason;
+  if (kind === "declared") entry.declared_as = fields.declaredAs?.trim();
+  if (kind === "version") entry.version = fields.version?.trim();
+  if (kind === "origin" && item.files[candidate]) entry.choice = choiceOf(item.files[candidate]);
+  return entry;
+}
+
+/** The earlier decision of a changed item, ready to be saved again; null when
+ *  it can no longer be (the chosen source is gone). */
+export function repeatEntry(item: MatchItem, reviewer: string): MatchDecision | null {
+  const old = item.previous?.decision;
+  if (!old) return null;
+  const candidate = old.decision === "origin" ? item.files.findIndex((f) => choiceOf(f) === old.choice) : 0;
+  if (candidate < 0) return null;
+  const entry = buildEntry(
+    item,
+    old.decision,
+    reviewer,
+    { reason: old.reason, declaredAs: old.declared_as, version: old.version },
+    candidate,
+  );
+  return missingFields(old.decision, item, { reason: old.reason, declaredAs: old.declared_as, version: old.version }).length
+    ? null
+    : entry;
+}
+
+/** Whether a saved entry names the item. */
+export function namesItem(entry: MatchDecision, item: MatchItem): boolean {
+  if (item.kind === "contest") return entry.contest === item.key;
+  if (entry.contest || entry.component !== item.key) return false;
+  // Another group has this key: the pinned files say which of the two it was.
+  if (!item.shared || !entry.files?.length) return true;
+  return entry.files.some((p) => item.files.some((f) => f.rkey === p.key || (f.akey !== "" && f.akey === p.alt)));
+}
+
+export function sameItem(a: MatchItem, b: MatchItem): boolean {
+  return a.kind === b.kind && a.id === b.id;
+}
+
+/** The name an entry is about, for the line that offers to undo it. */
+export function entryName(entry: MatchDecision, items: readonly MatchItem[]): string {
+  const item = items.find((i) => namesItem(entry, i));
+  const name = item?.name ?? entry.component ?? entry.contest ?? "";
+  return item?.kind === "contest" ? (name.split("/").pop() ?? name) : name;
+}
+
+/** Marked later, and so still waiting. */
+export function isMarkedLater(item: MatchItem): boolean {
+  return item.decision?.decision === "later";
+}
+
+/**
+ * Where to go once the current item has been dealt with: the next one of the
+ * list as it was shown, preferring those not marked later, else the one before.
+ */
+export function nextKey(list: readonly MatchItem[], current: MatchItem): string | undefined {
+  const at = list.findIndex((i) => sameItem(i, current));
+  const rest = at < 0 ? list : [...list.slice(at + 1), ...list.slice(0, at).reverse()];
+  return (rest.find((i) => !isMarkedLater(i)) ?? rest[0])?.id;
+}
+
+/** How many of the items that needed a decision have one. */
+export function decidedProgress(counts: { decide: number; total: number }): { done: number; total: number } | null {
+  if (counts.total <= 0) return null;
+  return { done: Math.min(counts.total, Math.max(0, counts.total - counts.decide)), total: counts.total };
+}
+
+/** The decisions file offered for download, in the format the CLI takes. */
+export function decisionsFile(decisions: readonly MatchDecision[]): string {
+  return `${JSON.stringify(decisions, null, 2)}\n`;
+}
+
+// ---- reviewer ----
+
+export const REVIEWER_KEY = "bomlens.reviewer";
+
+export function readReviewer(): string {
+  try {
+    return (window.localStorage.getItem(REVIEWER_KEY) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** Keeps the name for next time; an empty one is never kept. */
+export function saveReviewer(name: string): string {
+  const clean = name.trim().slice(0, 200);
+  if (clean) {
+    try {
+      window.localStorage.setItem(REVIEWER_KEY, clean);
+    } catch {
+      /* storage may be off; the name still holds for this visit */
+    }
+  }
+  return clean;
+}
+
+// ---- source trees ----
+
+export const TREE_KEY = "bomlens.matchTree";
+
+/** The tree beside the code is open unless the reader closed it. */
+export function readTreeOpen(): boolean {
+  try {
+    return window.localStorage.getItem(TREE_KEY) !== "closed";
+  } catch {
+    return true;
+  }
+}
+
+export function saveTreeOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(TREE_KEY, open ? "open" : "closed");
+  } catch {
+    /* storage may be off; the choice holds until the item changes */
+  }
+}
+
+export interface TreeNode {
+  name: string;
+  path: string;
+  dir: boolean;
+  children: TreeNode[];
+}
+
+/** Paths as folders and files, folders first. */
+export function pathTree(paths: readonly string[]): TreeNode[] {
+  const root: TreeNode = { name: "", path: "", dir: true, children: [] };
+  const index = new Map<string, TreeNode>();
+  for (const path of paths) {
+    const parts = path.split("/").filter(Boolean);
+    let parent = root;
+    parts.forEach((name, i) => {
+      const at = parts.slice(0, i + 1).join("/");
+      const dir = i < parts.length - 1;
+      const key = `${dir ? "d" : "f"}:${at}`;
+      let node = index.get(key);
+      if (!node) {
+        node = { name, path: at, dir, children: [] };
+        index.set(key, node);
+        parent.children.push(node);
+      }
+      parent = node;
+    });
+  }
+  const sort = (nodes: TreeNode[]) => {
+    nodes.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+    nodes.forEach((n) => sort(n.children));
+  };
+  sort(root.children);
+  return root.children;
+}

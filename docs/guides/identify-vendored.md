@@ -69,7 +69,7 @@ SCANOSS_API_KEY=your-key \
 
 In the web UI and desktop app, you can supply only the token from the screen. If you hit the free OSSKB rate limit, turn on **Detect copied-in open source** and paste a token from scanoss.com into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
 
-The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) are set through CLI or container environment variables only; neither the web UI nor the desktop app exposes a field for them. In particular, the desktop app does not forward `SCANOSS_API_URL` into the container, so a commercial or self-hosted endpoint cannot be used from the desktop app today. `sbom-ui.bat` does not forward it either. If you need one, run `scan-sbom.sh` or `scan-sbom.bat` with the variable set.
+The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `scan-sbom.sh --ui`, `sbom-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
 
 Version precision is approximate. A file match reports the release where that file content first appeared, so different files of the same library can resolve to slightly different versions and a copied-in library may be reported a point release off. Treat the version (and any CVEs derived from it) as a starting point for review, not a final verdict.
 
@@ -122,8 +122,35 @@ A scan against the public service names one best match per file, so a contest ap
 
 ## Reviewing in the web UI
 
-On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". When the scan matched anything, the result overview shows how many sources are waiting for a decision and why, and "Start review" opens the review page. The left menu has the same under "Source match review", with a counter of the waiting sources. That section opens the review page too, and shows how many sources are to decide, confirmed by evidence and listed for information. Decide on the review page, download the decisions file, and apply it on the overview or in that section. This writes `{Project}_{Version}_bom.reviewed.json`; the scan's SBOM and reports are not rebuilt, and the copy is not signed. After you apply a file, the number left goes down and both places show how many of the matches that needed a decision are decided. A file you apply replaces the one applied before, so apply the file that holds all your decisions. A new match result starts again from zero. The server does not keep the decisions file, but the reviewed SBOM records the decision and its reason on each component it keeps (the `bomlens:review` property), so read the reasons before you share that file.
+On the new scan screen, turn on "Detect copied-in open source" and then "Also find partial matches". When the scan matched anything, the result overview shows how many sources are waiting for a decision and why, and "Start review" ("Continue review" once a decision is saved) opens the review screen. "Source match review" in the left menu opens the same screen, with a counter of the waiting sources.
 
-The review page quotes your source files. It is not part of the download bundle, and it cannot keep your progress after it is closed, so download the decisions file first.
+The screen has five lists: to decide, check again, decided, confirmed by evidence and for information. Search by name or file, filter by reason and sort by matched lines, files or name. For the chosen item it shows why it needs a decision, the decision buttons, and tabs for the code comparison, the files and the history. A file that several sources claim has a table of the candidates; keys `1` to `9` switch the comparison, and `Enter` chooses the compared candidate as the origin, asking for the reason.
+
+Your source tree stays beside the code. It marks the item's matched files with their match share, highlights the file being compared, and a click on a matched file compares that file. The original release's tree is shown below it when the scan has one, which a web UI scan does not. You can hide the tree, and the browser remembers that.
+
+#### The original file beside yours
+
+A scan from the web UI sends only fingerprints, so the results folder holds no original file. When you open an item, the screen downloads the matched file and shows it beside yours, with the differing lines marked. It tries the address the match service gave, then the release archive of the component, then the file at the matched version in its GitHub repository, and shows a file only when its content is exactly the matched one.
+
+These outside servers learn which file you asked for: the match service (`api.osskb.org`, or the host of `SCANOSS_API_URL`, which also receives your `SCANOSS_API_KEY` if you set one), the server named in the component's address, and GitHub, as well as any server one of these redirects to. The key goes only to the match service, never to a redirect target elsewhere. Your own code is not sent. Only https addresses on the public internet are used, and `HTTPS_PROXY` and `NO_PROXY` apply. The downloaded file is kept in the results folder and is not part of the download bundle.
+
+When the original cannot be downloaded, the screen says why, offers "Try again" where another attempt can succeed, and gives the source address, the original file name and line numbers instead. The public OSSKB service refuses file downloads without a key, so there the original comes from the component's own addresses and is not available for every match. To switch downloading off, start the web UI with `BOMLENS_FETCH_ORIGINALS=false` (`EXTERNAL_LOOKUP=false` switches it off too).
+
+To compare side by side without downloading from the screen, get that release's sources yourself and build the review page from the match result in the scan's results folder:
+
+```bash
+python3 docker/lib/snippet-review.py page <results folder>/{Project}_{Version}_vendored_raw.json \
+  --root <your source> --origin <release sources> > review.html
+```
+
+Each decision is saved in the results folder as soon as you make it. The reviewer name is asked once and kept in your browser. A decision that needs a reason or another value asks for it first. `u` takes back the last decision. A later scan written to the same folder keeps the saved decisions, and an item whose matched files changed moves to "Check again".
+
+Keys: `j` and `k` move in the list, `n` and `p` between matched regions, `[` and `]` between files. `a` adds third-party code, `o` marks your own code, `x` a coincidence, `l` later, `d` already declared under another name, `v` corrects the version. `/` goes to the search box and `?` lists the keys.
+
+"Make reviewed SBOM" writes `{Project}_{Version}_bom.reviewed.json` with the saved decisions applied. The scan's SBOM and reports are not rebuilt, and the copy is not signed. Items still waiting are marked pending. The reviewed SBOM records the decision and its reason on each component it keeps (the `bomlens:review` property), so read the reasons before you share that file.
+
+Under "Decisions file" you can download the decisions for the command line, load a decisions file made elsewhere (its entries are added to the saved ones), and download the offline review page described above. That page quotes your source files and cannot keep your progress after it is closed, so download its decisions file and load it here. Neither the page nor the source text kept for the comparison is part of the download bundle.
+
+A scan made with an earlier version has no data for the screen. It opens the review page in a new tab; apply the downloaded decisions file on the overview, where a file you apply replaces the one applied before.
 
 To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat` and the desktop app do not pass it.

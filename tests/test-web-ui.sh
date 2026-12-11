@@ -8888,7 +8888,7 @@ post_md() { curl -s -o "${2:-/dev/null}" -w '%{http_code}' -X POST -H "Content-T
 curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
 import sys, json
 c = json.load(sys.stdin)['scanoss']['counts']
-assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'total': 1, 'reasons': {'partial': 1}}, c
+assert c == {'decide': 1, 'auto': 0, 'reference': 0, 'decided': 0, 'total': 1, 'recheck': 0, 'reasons': {'partial': 1}}, c
 " 2>/dev/null \
     && pass "the scan reports how many source matches wait for a decision, and why" || fail "scanoss counts"
 [ ! -e "$MD/md_1.0_match_counts.json" ] \
@@ -8916,7 +8916,7 @@ python3 - "$MD" "$WORK/md.json" <<'PY' \
     && pass "applying keeps the counts alone, with none of the decisions, and answers with them" || fail "kept counts"
 import json, os, sys
 kept = open(os.path.join(sys.argv[1], "md_1.0_match_counts.json")).read()
-want = {"decide": 0, "auto": 0, "reference": 0, "decided": 1, "total": 1, "reasons": {}}
+want = {"decide": 0, "auto": 0, "reference": 0, "decided": 1, "total": 1, "recheck": 0, "reasons": {}}
 assert json.loads(kept) == want and json.load(open(sys.argv[2]))["counts"] == want, kept
 PY
 curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
@@ -8927,7 +8927,9 @@ assert c['decide'] == 0 and c['decided'] == 1 and c['total'] == 1, c
     && pass "after a decisions file is applied the scan reports what is left" || fail "scanoss counts after apply"
 { curl -fsS "$BASE/results?id=md_1.0"; curl -fsS "$BASE/download-all?id=md_1.0" -o "$WORK/md.zip"; unzip -l "$WORK/md.zip"; } | grep -q '_match_counts' \
     && fail "the kept counts are listed or bundled" || pass "the kept counts are not listed or bundled"
-# A match result newer than the kept counts is counted again.
+# A match result newer than the kept counts is counted again. The saved
+# decisions would otherwise be counted, so they go first.
+rm -f "$MD/md_1.0_match_decisions.json"
 sleep 1; touch "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/scan?id=md_1.0" | python3 -c "
 import sys, json
@@ -8950,6 +8952,809 @@ curl -fsS "$BASE/scan?id=md_1.0" | grep -q 'md_1.0_vendored_review' \
 cp "$WORK/raw.keep" "$MD/md_1.0_vendored_raw.json"
 curl -fsS "$BASE/results?id=md_1.0" | grep -q '_vendored_review\|_vendored_raw' \
     && fail "files that quote the sources are listed for download" || pass "the match result and pages are not listed for download"
+
+# -- in-app source match review (GET and POST /match-review*) --
+MR="$OUT/mr_1.0"; mkdir -p "$MR" "$WORK/mrsrc/src"
+echo '{"components":[]}' > "$MR/mr_1.0_vendored.cdx.json"
+cat > "$MR/mr_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+ {"type":"library","name":"libbar","version":"3.0","bom-ref":"b","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},
+ {"type":"library","name":"keep","bom-ref":"k"}]}
+JSON
+seq 1 80 | sed 's/^/bar line /' > "$WORK/mrsrc/src/c.c"
+seq 1 40 | sed 's/^/foo line /' > "$WORK/mrsrc/src/a.c"
+seq 1 40 | sed 's/^/two sources /' > "$WORK/mrsrc/src/m.c"
+cat > "$MR/mr_1.0_vendored_raw.json" <<'JSON'
+{"src/a.c":[{"id":"file","matched":"100%","lines":"all","component":"libfoo","version":"1","purl":["pkg:x/libfoo"],"licenses":[{"name":"MIT"}]}],
+ "src/c.c":[{"id":"snippet","matched":"62%","lines":"10-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],
+ "src/m.c":[{"id":"snippet","matched":"90%","lines":"1-30","component":"permis","version":"1","purl":["pkg:x/permis"],"licenses":[{"name":"MIT"}]},
+            {"id":"snippet","matched":"85%","lines":"1-30","component":"strong","version":"2","purl":["pkg:x/strong"],"licenses":[{"name":"GPL-3.0-only"}]}]}
+JSON
+mr_data() {
+    python3 "$ROOT_DIR/docker/lib/snippet-review.py" stamp "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" > "$MR/mr_1.0_vendored_review.json" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" texts "$MR/mr_1.0_vendored_raw.json" --root "$WORK/mrsrc" > "$MR/mr_1.0_vendored_texts.json"
+}
+mr_data || fail "could not write the review data"
+mr_report() {  # reads "ok|name" and "no|name|detail" lines
+    local state name detail
+    while IFS='|' read -r state name detail; do
+        case "$state" in
+            ok) pass "$name" ;;
+            no) fail "$name" "$detail" ;;
+        esac
+    done
+}
+cat > "$WORK/mr.py" <<'PY'
+import json, os, sys, threading, urllib.error, urllib.parse, urllib.request
+BASE, OUT = sys.argv[1], sys.argv[2]
+MR = os.path.join(OUT, "mr_1.0")
+STORE = os.path.join(MR, "mr_1.0_match_decisions.json")
+
+def call(path, body=None, headers=None, rid="mr_1.0", raw=None, **query):
+    url = "%s%s?%s" % (BASE, path, urllib.parse.urlencode(dict({"id": rid}, **query)))
+    data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+    post = path.split("/")[-1] in ("decisions", "import", "apply", "match-decisions")
+    req = urllib.request.Request(url, data=data if data is not None else (b"" if post else None),
+                                 headers=headers or {}, method="POST" if post else "GET")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read()), r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}"), e.headers
+
+def check(name, cond, detail=""):
+    print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]))
+
+def item(doc, key):
+    return next(i for i in doc["items"] if i["key"] == key)
+
+R, D, I, A = "/match-review", "/match-review/decisions", "/match-review/import", "/match-review/apply"
+if sys.argv[3] == "main":
+    codes = [call(p, rid="../../etc")[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* refuses a traversal scan id (400)", codes == [400] * 5, codes)
+    codes = [call(p, rid="nothing_1.0")[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* answers 404 for a scan with no review data", codes == [404] * 5, codes)
+    codes = [call(p, headers={"Sec-Fetch-Site": "cross-site"})[0] for p in (R, R + "/text", D, I, A)]
+    codes += [call(p, headers={"Origin": "http://evil.example"})[0] for p in (R, R + "/text", D, I, A)]
+    check("/match-review* refuses another site and another origin (403)", codes == [403] * 10, codes)
+
+    code, doc, hdr = call(R)
+    check("GET /match-review returns the queue with states, counts and no file text",
+          code == 200 and doc["version"] == 0 and doc["name"] == "mr_1.0" and doc["decisions"] == [] and doc["reviewed"] is None
+          and doc["tabs"] == {"decide": 2, "recheck": 0, "decided": 0, "auto": 1, "reference": 0}
+          and doc["counts"]["total"] == 2 and "src/a.c" in doc["tree"] and "bar line 1" not in json.dumps(doc)
+          and hdr["X-Content-Type-Options"] == "nosniff", (code, doc))
+    bar = item(doc, "pkg:x/libbar")
+    key = bar["files"][0]["textKey"]
+    code, got, hdr = call(R + "/text", key=key)
+    check("GET /match-review/text returns the text of a key the queue names",
+          code == 200 and got["text"].startswith("bar line 1\n") and hdr["Content-Type"] == "application/json"
+          and hdr["X-Content-Type-Options"] == "nosniff", (code, got))
+    codes = [call(R + "/text", key=k)[0] for k in ("0" * 24, "src/c.c", "../mr_1.0_bom.json", "/etc/passwd", "")]
+    check("GET /match-review/text takes no path and no unknown key (404)", codes == [404] * 5, codes)
+
+    ok = {"component": "pkg:x/libbar", "decision": "coincidence"}
+    bad = [call(D, {"version": 0, "entry": e})[0] for e in (
+        {"component": "pkg:x/libbar", "decision": "ours"},
+        {"component": "pkg:x/libbar", "decision": "nope"},
+        dict(ok, reason=5), dict(ok, reason="x" * 2001), dict(ok, files=[{"key": 1}]))]
+    bad += [call(D, b)[0] for b in ({"entry": ok}, {"version": "0", "entry": ok}, {"version": 0}, [])]
+    bad.append(call(D, raw=b"{nope")[0])
+    check("POST /match-review/decisions refuses an incomplete, mistyped or overlong decision (400)", bad == [400] * 10, bad)
+    code = call(D, raw=b"[", headers={"Content-Length": str(1024 * 1024 + 1)})[0]
+    check("POST /match-review/decisions refuses a request over the size limit (413)", code == 413, code)
+    codes = [call(D, {"version": 0, "entry": e})[0] for e in (
+        {"component": "pkg:x/nothing", "decision": "coincidence"},
+        dict(ok, files=[{"key": "other", "alt": ""}]))]
+    check("a decision that matches no item as it is now is refused (422)", codes == [422, 422], codes)
+    code, got, _ = call(D, {"version": 7, "entry": ok})
+    check("a stale version is refused with the current one (409)", code == 409 and got["version"] == 0, (code, got))
+    check("a refused decision saves nothing", not os.path.exists(STORE))
+
+    code, got, _ = call(D, {"version": 0, "entry": dict(ok, reviewer="kim", extra="dropped")})
+    v1 = got.get("version")
+    entry = got.get("entry", {})
+    check("a decision is saved with a time and the files it holds for",
+          code == 200 and v1 and entry["at"].endswith("Z") and entry["files"][0]["key"] == bar["files"][0]["rkey"]
+          and "extra" not in entry and got["item"]["state"] == "decided" and got["tabs"]["decided"] == 1
+          and got["counts"]["decide"] == 1, (code, got))
+    scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
+    check("the scan detail follows the saved decisions", scan["reviewData"] is True and scan["counts"]["decided"] == 1
+          and scan["counts"]["decide"] == 1, scan)
+    listed = [f["name"] for f in call("/results")[1]]
+    import io, zipfile
+    zipped = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(BASE + "/download-all?id=mr_1.0").read())).namelist()
+    check("the review data and the saved decisions are neither listed nor bundled",
+          "mr_1.0_bom.json" in zipped and not [n for n in listed + zipped
+          if n.endswith(("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json"))], (listed, zipped))
+
+    contest = next(i for i in call(R)[1]["items"] if i["kind"] == "contest")
+    code = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "origin", "choice": "pkg:x/none", "reason": "r"}})[0]
+    check("an origin that is not a candidate is refused (422)", code == 422, code)
+    code, got, _ = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "origin", "choice": "pkg:x/permis", "reason": "header"}})
+    e = got.get("entry", {})
+    check("choosing the origin of a contest fills in the rest of the decision",
+          code == 200 and e["component"] == "pkg:x/permis" and e["version"] == "1" and e["needs_sample"] is True
+          and [o["purl"] for o in e["others"]] == ["pkg:x/strong"] and got["tabs"]["decide"] == 0, (code, got))
+    v2 = got["version"]
+    code, got, _ = call(D, {"version": v2, "undo": True})
+    check("undo takes back the last decision and returns the item",
+          code == 200 and got["version"] == v1 and got["entry"]["decision"] == "origin" and got["item"]["state"] == "decide"
+          and got["tabs"]["decided"] == 1, (code, got))
+    code, got, _ = call(D, {"version": v1, "entry": {"contest": contest["key"], "decision": "later"}})
+    check("a later mark is saved and the item still waits",
+          code == 200 and got["item"]["state"] == "decide" and got["item"]["decision"]["decision"] == "later", (code, got))
+    v3 = got["version"]
+
+    code = call(A, {"version": v1})[0]
+    check("apply refuses a stale version (409)", code == 409, code)
+    code, got, _ = call(A)
+    reviewed = json.load(open(os.path.join(MR, "mr_1.0_bom.reviewed.json"))) if code == 200 else {}
+    check("apply writes the reviewed SBOM from the saved decisions",
+          code == 200 and got["file"] == "mr_1.0_bom.reviewed.json" and got["leftOut"] == 1 and got["version"] == v3
+          and [c["name"] for c in reviewed["components"]][0] == "keep" and "libbar" not in [c["name"] for c in reviewed["components"]]
+          and got["reviewed"] == {"file": got["file"], "stale": False}
+          and any(f["name"] == got["file"] for f in got["results"])
+          and not [n for n in os.listdir(MR) if n.endswith(".tmp")], (code, got, reviewed))
+    check("apply leaves the scan's SBOM as it was", len(json.load(open(os.path.join(MR, "mr_1.0_bom.json")))["components"]) == 2)
+    got = call(R, summary="1")[1]
+    check("summary=1 answers with the numbers only",
+          got["tabs"]["decided"] == 1 and got["version"] == v3 and got["reviewed"]["stale"] is False
+          and not {"items", "tree", "originTrees", "decisions"} & set(got), got)
+    got = call(D, {"version": v3, "undo": True})[1]
+    check("a decision after apply marks the reviewed SBOM as older", got["reviewed"]["stale"] is True, got)
+    got = call(D, {"version": got["version"], "undo": True})[1]
+    check("undoing every decision leaves version 0", got["version"] == 0 and got["tabs"]["decided"] == 0, got)
+    code = call(D, {"version": 0, "undo": True})[0]
+    check("undo with nothing saved is refused (400)", code == 400, code)
+    code = call(A)[0]
+    check("apply with no saved decision is refused (422)", code == 422, code)
+
+    codes = [call(I, b)[0] for b in ({"a": 1}, [dict(ok, files=5)])] + [call(I, raw=b"{nope")[0]]
+    check("import refuses what is not a decisions file (400)", codes == [400] * 3, codes)
+    code = call(I, raw=b"[", headers={"Content-Length": str(8 * 1024 * 1024 + 1)})[0]
+    check("import refuses a file over the size limit (413)", code == 413, code)
+    code = call(I, [{"component": "pkg:x/none", "decision": "coincidence"}])[0]
+    check("import refuses a file that names no item of this scan (422)", code == 422, code)
+    upload = [ok, {"component": "pkg:x/none", "decision": "coincidence"}, {"component": "pkg:x/libbar", "decision": "ours"}]
+    code, got, _ = call(I, upload)
+    again = call(I, upload)[1]
+    check("import adds the complete decisions once",
+          code == 200 and got["added"] == 2 and got["skipped"] == 1 and got["counts"]["decided"] == 1
+          and again["added"] == 0 and again["version"] == got["version"], (code, got, again))
+
+    keep = open(STORE, "rb").read()
+    open(STORE, "w").write("{damaged")
+    codes = [call(R)[0], call(D, {"version": 0, "entry": ok})[0], call(I, [ok])[0], call(A)[0]]
+    check("a damaged decisions file is reported and not overwritten",
+          codes == [500] * 4 and open(STORE).read() == "{damaged", codes)
+    open(STORE, "wb").write(keep)
+
+    # /match-decisions keeps working, and what it applies is saved too
+    os.remove(STORE)
+    code, got, _ = call("/match-decisions", [{"contest": contest["key"], "decision": "coincidence"}])
+    doc = call(R)[1]
+    check("a file applied through /match-decisions shows up in the review",
+          code == 200 and doc["tabs"]["decided"] == 1 and doc["reviewed"]["stale"] is False, (code, got, doc))
+    call(D, {"version": doc["version"], "undo": True})
+    os.remove(STORE)
+    twice = {"contest": contest["key"], "decision": "coincidence"}
+    code = call("/match-decisions", [twice, twice])[0]
+    doc = call(R)[1]
+    check("an entry repeated in the applied file does not mark the reviewed SBOM as older",
+          code == 200 and len(doc["decisions"]) == 1 and doc["reviewed"]["stale"] is False, (code, doc))
+    call(D, {"version": doc["version"], "undo": True})
+    call(D, {"version": 0, "entry": ok})
+elif sys.argv[3] == "changed":
+    code, doc, _ = call(R)
+    bar = item(doc, "pkg:x/libbar")
+    check("a decision whose files changed is shown for another look, with what changed",
+          code == 200 and bar["state"] == "recheck" and bar["decision"] is None
+          and bar["previous"]["decision"]["decision"] == "coincidence" and bar["previous"]["newFiles"] == ["src/d.c"]
+          and bar["previous"]["missingFiles"] == 0 and doc["tabs"]["recheck"] == 1 and doc["counts"]["recheck"] == 1, (code, bar))
+    scan = call("/scan", rid="mr_1.0")[1]["scanoss"]
+    check("the scan detail counts it as waiting again", scan["counts"]["recheck"] == 1 and scan["counts"]["decided"] == 0, scan)
+    got = call(D, {"version": doc["version"], "entry": {"component": "pkg:x/libbar", "decision": "later"}})[1]
+    check("a later mark does not hide that an item needs another look",
+          got["item"]["state"] == "recheck" and got["item"]["decision"]["decision"] == "later"
+          and got["item"]["previous"]["decision"]["decision"] == "coincidence" and got["counts"]["recheck"] == 1, got)
+elif sys.argv[3] == "private":
+    base = BASE + "/file?id=mr_1.0&name="
+    def status(name):
+        try:
+            with urllib.request.urlopen(base + urllib.parse.quote(name)) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    names = ["mr_1.0_vendored_review.json", "mr_1.0_vendored_texts.json", "mr_1.0_match_decisions.json"]
+    codes = [status(n) for n in names + [n.upper() for n in names]]
+    check("GET /file serves neither the review data nor the saved decisions (404)",
+          codes == [404] * 6 and status("mr_1.0_bom.json") == 200, codes)
+
+    with open(STORE, "w") as fh:
+        json.dump([], fh)
+    entry = {"component": "pkg:x/libbar", "decision": "coincidence",
+             "files": [], "others": [{"purl": "p", "junk": "dropped"}]}
+    results = []
+    def post():
+        results.append(call(D, {"version": 0, "entry": entry})[:2])
+    def read():
+        key = item(call(R)[1], "pkg:x/libbar")["files"][0]["textKey"]
+        results.append(("read", call(R + "/text", key=key)[0]))
+    threads = [threading.Thread(target=f) for f in [post] * 12 + [read] * 6]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    posts = sorted(code for code, _ in results if code != "read")
+    check("of concurrent decisions on one version exactly one is saved",
+          posts == [200] + [409] * 11 and [c for k, c in results if k == "read"] == [200] * 6
+          and len(json.load(open(STORE))) == 1, (posts, results[-3:]))
+    saved = json.load(open(STORE))[0]
+    check("unknown fields inside files and others are not saved", saved["others"] == [{"purl": "p"}]
+          and sorted(saved["files"][0]) == ["alt", "key"], saved)
+
+    # a saved list just under the limit: one more decision does not fit
+    limit = 8 * 1024 * 1024
+    filler = {"component": "pkg:x/filler", "decision": "coincidence", "reason": "x" * 1900}
+    n = limit // len(json.dumps(filler) + ", ") - 1
+    body = json.dumps([filler] * n)
+    body = body[:-1] + " " * (limit - 100 - len(body)) + "]"
+    open(STORE, "w").write(body)
+    version = call(R)[1]["version"]
+    full = [call(D, {"version": version, "entry": {"component": "pkg:x/libbar", "decision": "coincidence"}})[0],
+            call(I, [{"component": "pkg:x/libbar", "decision": "coincidence", "reason": "r"}])[0]]
+    check("a full decisions file refuses more (413) and stays as it was",
+          full == [413, 413] and open(STORE).read() == body, full)
+    os.remove(STORE)
+elif sys.argv[3] == "shared":
+    kw = {"rid": "sk_1.0"}
+    store = os.path.join(OUT, "sk_1.0", "sk_1.0_match_decisions.json")
+    doc = call(R, **kw)[1]
+    a, b = sorted(doc["items"], key=lambda i: i["name_key"])
+    check("two groups of one purl keep their own id", a["key"] == b["key"] == "pkg:x/ssl" and a["id"] != b["id"], doc)
+    def pins(i):
+        return [{"key": f["rkey"], "alt": f["akey"]} for f in i["files"]]
+    ea = {"component": "pkg:x/ssl", "decision": "coincidence", "files": pins(a)}
+    eb = {"component": "pkg:x/ssl", "decision": "coincidence", "files": pins(b)}
+    first = call(D, {"version": 0, "entry": eb}, **kw)[1]
+    states = {i["id"]: i["state"] for i in first["items"]}
+    check("a decision pinned to one of them leaves the other waiting, not up for another look",
+          first["item"]["id"] == b["id"] and states == {a["id"]: "decide", b["id"]: "decided"}
+          and first["tabs"]["recheck"] == 0, first)
+    second = call(D, {"version": first["version"], "entry": ea}, **kw)[1]
+    again = call(I, [eb, ea], **kw)[1]
+    check("import does not take the other group's decision for a repeat or a change",
+          again["added"] == 0 and again["version"] == second["version"] and again["tabs"]["decided"] == 2, again)
+    undone = call(D, {"version": second["version"], "undo": True}, **kw)[1]
+    check("undo returns the group the removed decision was about",
+          undone["item"]["id"] == a["id"] and undone["item"]["state"] == "decide" and undone["tabs"]["decided"] == 1, undone)
+    undone = call(D, {"version": undone["version"], "undo": True}, **kw)[1]
+    check("and the other one after it", undone["item"]["id"] == b["id"] and undone["tabs"]["decided"] == 0, undone)
+elif sys.argv[3] == "nodata":
+    kw = {"rid": "nd_1.0"}
+    code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "coincidence"}], **kw)[0]
+    after = call("/scan", **kw)[1]["scanoss"]
+    check("without review data an applied file is not saved as decisions",
+          code == 200 and not os.path.exists(os.path.join(OUT, "nd_1.0", "nd_1.0_match_decisions.json"))
+          and after["counts"]["decided"] == 1 and "reviewData" not in after, (code, after))
+    code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "later"},
+                                     {"component": "pkg:x/other", "decision": "coincidence"}], **kw)[0]
+    after = call("/scan", **kw)[1]["scanoss"]
+    check("so a decision taken out of the file is no longer counted", code == 200 and after["counts"]["decided"] == 1, (code, after))
+PY
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" main 2>&1 || echo "no|the review checks stopped early|see above")
+seq 1 80 | sed 's/^/more bar /' > "$WORK/mrsrc/src/d.c"
+sed 's#^{#{"src/d.c":[{"id":"snippet","matched":"70%","lines":"1-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],#' \
+    "$MR/mr_1.0_vendored_raw.json" > "$WORK/mr.raw" && cp "$WORK/mr.raw" "$MR/mr_1.0_vendored_raw.json"
+mr_data || fail "could not rewrite the review data"
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" changed 2>&1 || echo "no|the recheck checks stopped early|see above")
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" private 2>&1 || echo "no|the private file checks stopped early|see above")
+
+# two component names under one purl, and the same scan without review data
+SK="$OUT/sk_1.0"; ND="$OUT/nd_1.0"; mkdir -p "$SK" "$ND"
+for d in "$SK/sk_1.0" "$ND/nd_1.0"; do
+    echo '{"components":[]}' > "${d}_vendored.cdx.json"
+    echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"ssl-a","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"type":"library","name":"other","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "${d}_bom.json"
+done
+echo '{"src/a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-a","version":"1","purl":["pkg:x/ssl"],"licenses":[]}],
+ "src/c.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-b","version":"1","purl":["pkg:x/ssl"],"licenses":[]}]}' > "$SK/sk_1.0_vendored_raw.json"
+echo '{"src/a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"ssl-a","version":"1","purl":["pkg:x/ssl"],"licenses":[]}],
+ "src/c.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"other","version":"1","purl":["pkg:x/other"],"licenses":[]}]}' > "$ND/nd_1.0_vendored_raw.json"
+echo '<!DOCTYPE html><p>review</p>' > "$ND/nd_1.0_vendored_review.html"
+python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$SK/sk_1.0_vendored_raw.json" --root "$WORK/mrsrc" --texts-out "$SK/sk_1.0_vendored_texts.json" > "$SK/sk_1.0_vendored_review.json"
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" shared 2>&1 || echo "no|the shared key checks stopped early|see above")
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" nodata 2>&1 || echo "no|the no-data checks stopped early|see above")
+
+# The review's parsed files: one slow read must not hold up another, a replaced
+# file is read again, and two groups of one key always get their own id.
+mkdir -p "$WORK/cache"
+if python3 -I - "$ROOT_DIR" "$WORK/cache" 2>"$WORK/cache.log" <<'PY'
+import builtins, json, os, sys, threading
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+slow, quick = (os.path.join(sys.argv[2], n) for n in ("slow.json", "quick.json"))
+for p in (slow, quick):
+    with open(p, "w") as fh:
+        fh.write('{"n": 1}')
+real_load, started, release, loads = json.load, threading.Event(), threading.Event(), []
+
+def load(fh):
+    loads.append(fh.name)
+    if fh.name == slow:
+        started.set()
+        assert release.wait(10)
+    return real_load(fh)
+
+server.json.load = load
+cache = server._JsonFileCache(4, 1 << 20)
+waiting = [threading.Thread(target=cache.get, args=(slow,)) for _ in range(3)]
+waiting[0].start()
+assert started.wait(10)
+[t.start() for t in waiting[1:]]
+other = threading.Thread(target=cache.get, args=(quick,))
+other.start()
+other.join(5)
+assert not other.is_alive(), "one file's read held up another"
+release.set()
+[t.join(10) for t in waiting]
+assert loads.count(slow) == 1 and loads.count(quick) == 1, loads
+
+stamp = os.stat(quick).st_mtime_ns
+with open(quick + ".new", "w") as fh:
+    fh.write('{"n": 2}')
+os.utime(quick + ".new", ns=(stamp, stamp))
+os.replace(quick + ".new", quick)   # same size and time, another file
+assert cache.get(quick) == {"n": 2}
+
+a = server.match_item_view({"kind": "group", "key": "pkg:x/a", "shared": True, "name": "one", "tier": "auto", "files": []}, [])
+b = server.match_item_view({"kind": "group", "key": "pkg:x/a", "shared": True, "tier": "auto", "files": [{"rkey": "r2", "akey": ""}]}, [])
+assert a["id"] == "pkg:x/a|one" and b["id"] == "pkg:x/a|r2", (a["id"], b["id"])
+PY
+then pass "the review's file cache reads side by side and reloads a replaced file, and shared keys keep their own id"
+else fail "review file cache or item id" "$(tail -5 "$WORK/cache.log")"; fi
+
+# -- the matched original, fetched on demand (POST /match-review/origin) --
+# The stub is an HTTPS proxy on this machine that answers for every host itself,
+# and the server under test has DNS switched off: nothing leaves the machine.
+cat > "$WORK/origin.py" <<'PY'
+import hashlib, io, json, os, socket, ssl, subprocess, sys, tarfile, threading, time, urllib.error, urllib.parse, urllib.request, zipfile
+ROOT, WORK = sys.argv[1], sys.argv[2]
+OUT = os.path.join(WORK, "origin-out")
+RUN = os.path.join(OUT, "og_1.0")
+os.makedirs(RUN)
+
+def check(name, cond, detail=""):
+    print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]), flush=True)
+
+cnf, key, cert = (os.path.join(WORK, n) for n in ("tls.cnf", "tls.key", "tls.crt"))
+HOSTS = ("api.osskb.org", "files.example.test", "raw.githubusercontent.com")
+PUBLIC = "93.184.216.34"   # what the fake resolver answers; nothing ever connects to it
+with open(cnf, "w") as fh:
+    fh.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=stub\n[ext]\n"
+             "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\n"
+             "extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+             "subjectAltName=%s\n" % ",".join("DNS:" + h for h in HOSTS))
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", cnf,
+                "-keyout", key, "-out", cert], check=True, capture_output=True)
+
+def body(name):
+    return ("// %s\nint %s(void) { return 1; }\n" % (name, name)).encode()
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+def tgz(members, link=None):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        for name, data in members:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+        if link:
+            info = tarfile.TarInfo(link)
+            info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tf.addfile(info)
+    return out.getvalue()
+
+def zipped(members):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members:
+            zf.writestr(name, data)
+    return out.getvalue()
+
+ROUTES = {  # (host, path): (status, headers, body)
+    ("api.osskb.org", "/file_contents/direct"): (200, {}, body("direct")),
+    ("api.osskb.org", "/file_contents/denied"): (403, {}, b'{"error":"Endpoint access denied"}'),
+    ("files.example.test", "/dl/lib-1.0.tar.gz"): (200, {}, tgz([("lib-1.0/src/tar.c", body("tar"))], "lib-1.0/src/link.c")),
+    ("files.example.test", "/dl/lib-1.0.zip"): (200, {}, zipped([("lib-1.0/src/zip.c", body("zip"))])),
+    ("raw.githubusercontent.com", "/acme/repo/v1.0/src/repo.c"): (200, {}, body("repo")),
+    ("files.example.test", "/other"): (200, {}, b"something else\n"),
+    ("files.example.test", "/big"): (200, {"Content-Length": str(5 * 1024 * 1024)}, b""),
+    ("files.example.test", "/stream"): (200, {"Content-Length": None}, b"x" * (4 * 1024 * 1024 + 10)),
+    ("files.example.test", "/hop"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("files.example.test", "/dl/hop.c"): (200, {}, body("hop")),
+    ("files.example.test", "/inside"): (302, {"Location": "https://127.0.0.1/secret"}, b""),
+    ("files.example.test", "/plain"): (302, {"Location": "http://files.example.test/dl/hop.c"}, b""),
+    ("files.example.test", "/broken"): (500, {}, b""),
+    ("api.osskb.org", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+}
+seen = []  # (host, path, key header)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain(cert, key)
+
+def head(conn):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = conn.recv(1)
+        if not chunk:
+            return None
+        data += chunk
+    return data.decode("latin-1")
+
+def serve(conn):
+    try:
+        first = head(conn)
+        if not first or not first.startswith("CONNECT "):
+            return
+        host = first.split()[1].rsplit(":", 1)[0]
+        if host == "mute.example.test":      # the proxy never answers the CONNECT
+            time.sleep(30)
+            return
+        if host == "down.example.test":
+            conn.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        if host == "stall.example.test":     # the TLS handshake never happens
+            time.sleep(30)
+            return
+        answer(tls.wrap_socket(conn, server_side=True), host)
+    except (OSError, ssl.SSLError, AttributeError, IndexError):
+        pass
+    finally:
+        conn.close()
+
+def answer(conn, host):
+    try:
+        lines = head(conn).split("\r\n")
+        path = lines[0].split()[1]
+        got = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        seen.append((host, path, got.get("x-api-key")))
+        if path in ("/drip-head", "/drip-body"):   # one byte at a time, for much longer than allowed
+            start = b"HTTP/1.1 200 X\r\nX-Slow: " if path == "/drip-head" else b"HTTP/1.1 200 X\r\n\r\n"
+            conn.sendall(start)
+            for _ in range(200):
+                time.sleep(0.1)
+                conn.sendall(b"a")
+            return
+        status, headers, data = ROUTES.get((host, path), (404, {}, b""))
+        headers = dict({"Content-Length": str(len(data)), "Connection": "close"}, **headers)
+        reply = "HTTP/1.1 %d X\r\n%s\r\n" % (status, "".join("%s: %s\r\n" % h for h in headers.items() if h[1] is not None))
+        conn.sendall(reply.encode() + data)
+    except (OSError, ssl.SSLError, AttributeError, IndexError):
+        pass
+    finally:
+        conn.close()
+
+listener = socket.create_server(("127.0.0.1", 0))
+def accept():
+    while True:
+        conn = listener.accept()[0]
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+threading.Thread(target=accept, daemon=True).start()
+
+API, FILES = "https://api.osskb.org", "https://files.example.test"
+# name: (what is hashed, extra fields of the match)
+CASES = {
+    "direct": (body("direct"), {"file_url": API + "/file_contents/direct"}),
+    "tar": (body("tar"), {"file_url": API + "/file_contents/denied", "url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/tar.c"}),
+    "zip": (body("zip"), {"url": FILES + "/dl/lib-1.0.zip", "file": "src/zip.c"}),
+    "link": (b"root", {"url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/link.c"}),
+    "repo": (body("repo"), {"purl": ["pkg:github/acme/repo"], "url": "https://github.com/acme/repo", "file": "src/repo.c"}),
+    "wrong": (body("wrong"), {"file_url": FILES + "/other"}),
+    "big": (body("big"), {"file_url": FILES + "/big"}),
+    "stream": (body("stream"), {"file_url": FILES + "/stream"}),
+    "hop": (body("hop"), {"file_url": FILES + "/hop"}),
+    "inside": (body("inside"), {"file_url": FILES + "/inside"}),
+    "plain": (body("plain"), {"file_url": FILES + "/plain"}),
+    "private": (body("private"), {"file_url": "https://private.example.test/f"}),
+    "loopback": (body("loopback"), {"file_url": "https://127.0.0.1:443/f"}),
+    "mapped": (body("mapped"), {"file_url": "https://[::ffff:169.254.169.254]/f"}),
+    "spelled": (body("spelled"), {"file_url": "https://0x7f.1/f"}),
+    "scheme": (body("scheme"), {"file_url": "file:///etc/passwd"}),
+    "broken": (body("broken"), {"file_url": FILES + "/broken"}),
+    "down": (body("down"), {"file_url": "https://down.example.test/f"}),
+    "nowhere": (body("nowhere"), {}),
+    "refused": (body("refused"), {"file_url": API + "/file_contents/denied"}),
+    "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
+                            "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
+    "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
+}
+raw = {}
+for name, (data, extra) in CASES.items():
+    m = {"id": "file", "matched": "100%", "lines": "all", "component": name, "version": "1.0",
+         "purl": ["pkg:x/" + name], "licenses": [{"name": "MIT"}], "file_hash": md5(data)}
+    m.update(extra)
+    raw["src/%s.c" % name] = [m]
+base = os.path.join(RUN, "og_1.0")
+json.dump(raw, open(base + "_vendored_raw.json", "w"))
+open(base + "_bom.json", "w").write('{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}')
+with open(base + "_vendored_review.json", "w") as fh:
+    subprocess.run([sys.executable, os.path.join(ROOT, "docker/lib/snippet-review.py"), "index",
+                    base + "_vendored_raw.json", "--root", WORK], check=True, stdout=fh)
+
+WRAP = """
+import runpy, socket, sys
+real = socket.getaddrinfo
+def offline(host, *a, **k):
+    if host in (None, "", "127.0.0.1", "0.0.0.0", "localhost"):
+        return real(host, *a, **k)
+    if host == "private.example.test":
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.1.2.3", 443))]
+    if host in ("files.example.test", "down.example.test"):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+    raise socket.gaierror("no DNS in this test")
+socket.getaddrinfo = offline
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+def start(**extra):
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
+           and not k.startswith(("SCANOSS_", "BOMLENS_")) and k != "EXTERNAL_LOOKUP"}
+    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert, SCANOSS_API_KEY="stub-key",
+               HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], **extra)
+    proc = subprocess.Popen([sys.executable, "-c", WRAP, os.path.join(ROOT, "docker/web/server.py")],
+                            env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(WORK, "origin.log"), "a"))
+    web = "http://127.0.0.1:%d" % port
+    for _ in range(100):
+        try:
+            opener.open(web + "/capabilities").read()
+            break
+        except OSError:
+            time.sleep(0.1)
+    return proc, web
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def call(web, path, data=None, headers=None):
+    req = urllib.request.Request(web + path, data=data, headers=headers or {}, method="GET" if data is None else "POST")
+    try:
+        with opener.open(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+def origin(web, name, position=0, headers=None, **more):
+    ident = raw["src/%s.c" % name][0]["purl"][0] if "src/%s.c" % name in raw else "pkg:x/" + name
+    payload = dict({"item": ident, "file": position}, **more)
+    code, data = call(web, "/match-review/origin?id=og_1.0", json.dumps(payload).encode(), headers)
+    return code, json.loads(data)
+
+proc, web = start()
+try:
+    code, got = origin(web, "direct")
+    check("the original comes from file_url, with the service key", code == 200 and got["source"] == "file_url"
+          and got["text"] == body("direct").decode() and got["cached"] is False
+          and seen == [("api.osskb.org", "/file_contents/direct", "stub-key")], (code, got, seen))
+    count = len(seen)
+    code, got = origin(web, "direct")
+    check("a second request reads the copy in the run folder", code == 200 and got["cached"] is True
+          and got["text"] == body("direct").decode() and len(seen) == count, (code, got))
+    del seen[:]
+    code, got = origin(web, "tar")
+    check("a refused file_url falls back to the release archive", code == 200 and got["source"] == "archive"
+          and got["text"] == body("tar").decode(), (code, got))
+    check("the service key goes to the service only",
+          [k for h, _, k in seen] == ["stub-key", None], seen)
+    code, got = origin(web, "zip")
+    check("a zip archive is read too", code == 200 and got["source"] == "archive", (code, got))
+    code, got = origin(web, "repo")
+    check("a GitHub component falls back to the file at the version tag",
+          code == 200 and got["source"] == "repository" and got["text"] == body("repo").decode(), (code, got))
+    code, got = origin(web, "hop")
+    check("a redirect to a public https address is followed", code == 200 and got["text"] == body("hop").decode(), (code, got))
+    for name, status, want in (("wrong", 422, "hash_mismatch"), ("big", 422, "too_large"), ("stream", 422, "too_large"),
+                               ("link", 404, "not_found"), ("nowhere", 404, "not_found"), ("broken", 502, "upstream"),
+                               ("down", 502, "offline"), ("inside", 422, "blocked"), ("plain", 422, "blocked"),
+                               ("private", 422, "blocked"), ("loopback", 422, "blocked"), ("mapped", 422, "blocked"),
+                               ("scheme", 422, "blocked"), ("spelled", 422, "blocked"),
+                               ("refused", 502, "upstream"), ("gone", 404, "not_found"), ("badurl", 422, "blocked")):
+        code, got = origin(web, name)
+        check("%s: %d %s with a reason" % (name, status, want),
+              code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
+    del seen[:]
+    code, got = origin(web, "wrong", url=FILES + "/dl/hop.c", file_url=FILES + "/dl/hop.c")
+    check("an address in the request is not used", code == 422 and [p for _, p, _ in seen] == ["/other"], (code, got, seen))
+    codes = [origin(web, "nothing")[0], origin(web, "direct", 9)[0]]
+    check("an unknown item or file is 404", codes == [404, 404], codes)
+    codes = [origin(web, "direct", p)[0] for p in (-1, "0", True)]
+    codes.append(call(web, "/match-review/origin?id=og_1.0", b"{}")[0])
+    check("a request without an item and a file position is 400", codes == [400] * 4, codes)
+    codes = [origin(web, "direct", headers=h)[0] for h in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://evil.example"})]
+    check("another site and another origin are refused (403)", codes == [403, 403], codes)
+    codes = []
+    listed = call(web, "/results?id=og_1.0")[1].decode()
+    bundle = zipfile.ZipFile(io.BytesIO(call(web, "/download-all?id=og_1.0")[1])).namelist()
+    kept = [n for n in os.listdir(RUN) if n.endswith("_match_originals.json")]
+    codes += [call(web, "/file?id=og_1.0&name=" + n)[0] for n in kept]
+    check("the kept originals are not served, listed or bundled", set(codes) == {404}
+          and "og_1.0_%s_match_originals.json" % md5(body("direct")) in kept
+          and "_match_originals" not in listed + " ".join(bundle), (codes, listed, bundle))
+    code, data = call(web, "/match-review?id=og_1.0")
+    check("the queue the browser reads holds no file_url", code == 200 and b"file_contents" not in data, code)
+finally:
+    proc.terminate()
+    proc.wait()
+
+for name, env in (("BOMLENS_FETCH_ORIGINALS", {"BOMLENS_FETCH_ORIGINALS": "false"}),
+                  ("EXTERNAL_LOOKUP", {"EXTERNAL_LOOKUP": "false"})):
+    proc, web = start(**env)
+    try:
+        del seen[:]
+        code, got = origin(web, "zip" if name == "EXTERNAL_LOOKUP" else "repo")
+        kept = got.get("cached") is True
+        code2, got2 = origin(web, "nowhere")
+        check("%s=false fetches nothing; a kept copy is still shown" % name,
+              code == 200 and kept and code2 == 403 and got2["code"] == "disabled" and not seen, (code, got, code2, got2, seen))
+    finally:
+        proc.terminate()
+        proc.wait()
+
+import importlib.util
+spec = importlib.util.spec_from_file_location("match_origin", os.path.join(ROOT, "docker/lib/match-origin.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+private = ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+           "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "2002:a00:1::", "64:ff9b::7f00:1", "not-an-address"]
+check("only public addresses pass", not any(map(mod.public_address, private))
+      and mod.public_address("8.8.8.8") and mod.public_address("2606:4700::1111"), [a for a in private if mod.public_address(a)])
+def result(fn):
+    try:
+        return fn()
+    except mod.OriginError as err:
+        return err.code
+
+# proxy: a name this machine cannot resolve goes to the proxy only when it is a known public host
+real_dns, real_connect = socket.getaddrinfo, socket.create_connection
+def no_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    raise socket.gaierror("no DNS in this test")
+def public_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, 443))]
+socket.getaddrinfo = no_dns
+os.environ.update(HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], SSL_CERT_FILE=cert)
+for name in ("NO_PROXY", "no_proxy", "https_proxy"):
+    os.environ.pop(name, None)
+
+def passes(host, **env):
+    with mod.Guard() as guard:
+        return result(lambda: mod.check_url("https://%s/f" % host, guard, env) and "passed")
+
+inside = ["intranet", "db.svc", "api.ns.svc.cluster.local", "vault.service.consul", "build.corp", "unknown.example.com",
+          "metadata.google.internal"]
+outside = ["raw.githubusercontent.com", "github.com", "api.osskb.org", "registry.npmjs.org"]
+got = {h: passes(h) for h in inside + outside}
+got["own"] = passes("scan.example.com", SCANOSS_API_URL="https://scan.example.com/api")
+check("behind a proxy an unresolved name must be a known public host or the match service",
+      all(got[h] == "blocked" for h in inside) and all(got[h] == "passed" for h in outside + ["own"]), got)
+
+# a key must not follow a redirect away from the service
+socket.getaddrinfo = public_dns
+del seen[:]
+match = {"hash": md5(body("hop")), "file_url": API + "/file_contents/redirect"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key"})[0]
+check("the key goes to the service and not to where it redirects", data == body("hop")
+      and seen == [("api.osskb.org", "/file_contents/redirect", "stub-key"),
+                   ("files.example.test", "/dl/hop.c", None)], seen)
+
+# one deadline for the whole request, whatever is slow
+mod.DEADLINE = 1.5
+def timed(url, **more):
+    start = time.monotonic()
+    code = result(lambda: mod.fetch(dict({"hash": md5(b"x"), "file_url": url}, **more), {})[0])
+    return code, round(time.monotonic() - start, 1)
+for label, url in (("headers", FILES + "/drip-head"), ("body", FILES + "/drip-body"),
+                   ("handshake", "https://stall.example.test/f"), ("proxy CONNECT", "https://mute.example.test/f")):
+    if "example.test" in url and not url.startswith(FILES):
+        socket.getaddrinfo = public_dns
+    code, took = timed(url)
+    check("a slow %s is cut off at the deadline" % label, code == "upstream" and took < 4, (code, took))
+
+def hung_dns(host, *a, **k):
+    if host == "127.0.0.1":
+        return real_dns(host, *a, **k)
+    time.sleep(10)
+    raise socket.gaierror()
+socket.getaddrinfo = hung_dns
+code, took = timed(FILES + "/other")
+check("a resolver that hangs is cut off at the deadline", code == "upstream" and took < 4, (code, took))
+socket.getaddrinfo = public_dns
+
+# waiting for a slot is bounded, and nothing is done for a client that left
+mod.DEADLINE, mod.SLOT_WAIT = 30, 0.5
+mod._SLOTS.acquire(), mod._SLOTS.acquire()
+code, took = timed(FILES + "/other")
+check("waiting for a download slot is bounded", code == "busy" and took < 4, (code, took))
+del seen[:]
+mod.SLOT_WAIT = 30
+start = time.monotonic()
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": FILES + "/other"}, {},
+                                gone=lambda: time.monotonic() - start > 0.3))
+check("a request whose client left stops waiting for a slot", code == "busy"
+      and time.monotonic() - start < 4 and not seen, (code, seen))
+mod._SLOTS.release(), mod._SLOTS.release()
+start = time.monotonic()
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": FILES + "/drip-body"}, {},
+                                gone=lambda: time.monotonic() - start > 0.5))
+check("a download stops when its client leaves, and its slot is free again", code == "upstream"
+      and time.monotonic() - start < 4 and mod._SLOTS._value == 2, (code, mod._SLOTS._value))
+
+# the same content is downloaded once, however many ask at once
+cache_dir = os.path.join(WORK, "kept")
+os.makedirs(cache_dir)
+cache = os.path.join(cache_dir, "p_1" + mod.CACHE_SUFFIX)
+del seen[:]
+match = {"hash": md5(body("direct")), "file_url": API + "/file_contents/direct"}
+got = []
+threads = [threading.Thread(target=lambda: got.append(mod.original(match, cache, {}))) for _ in range(6)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+check("concurrent requests for one content share a single download", len(got) == 6 and len(seen) == 1
+      and [g[2] for g in got].count(False) == 1 and not mod._KEY_LOCKS
+      and os.listdir(cache_dir) == ["p_1_%s_match_originals.json" % match["hash"]], (len(seen), got[:2]))
+
+# without a proxy the connection goes to the address that was checked
+for name in ("HTTPS_PROXY",):
+    os.environ.pop(name, None)
+direct = socket.create_server(("127.0.0.1", 0))
+def direct_accept():
+    while True:
+        conn = direct.accept()[0]
+        try:
+            answer(tls.wrap_socket(conn, server_side=True), "files.example.test")
+        except (OSError, ssl.SSLError):
+            pass
+        conn.close()
+threading.Thread(target=direct_accept, daemon=True).start()
+dialled, asked = [], []
+def to_stub(address, *a, **k):
+    dialled.append(address)
+    return real_connect(("127.0.0.1", direct.getsockname()[1]), *a, **k)
+def counted_dns(host, *a, **k):
+    if host != "127.0.0.1":
+        asked.append(host)
+    return public_dns(host, *a, **k)
+socket.getaddrinfo, socket.create_connection = counted_dns, to_stub
+data = result(lambda: mod.fetch({"hash": md5(body("hop")), "file_url": FILES + "/dl/hop.c"}, {})[0])
+check("a direct connection dials the checked address and never resolves the name again", data == body("hop")
+      and dialled == [(PUBLIC, 443)] and asked == ["files.example.test"], (data, dialled, asked))
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": "https://other.example.test/f"}, {}))
+check("a certificate for another name is refused", code == "upstream", code)
+socket.getaddrinfo, socket.create_connection = real_dns, real_connect
+
+# bombs
+bomb = zipped([("a/x.c", b"\0" * (64 << 20))])
+check("a zip member far over the size limit is not unpacked",
+      len(bomb) < 1 << 20 and result(lambda: mod.from_archive(bomb, "a.zip", "x.c", md5(b"x"))) == "too_large", len(bomb))
+mod.MAX_MEMBERS = 1000
+many = zipped([("a/%d" % i, b"") for i in range(1001)])
+check("a zip with too many files is given up", result(lambda: mod.from_archive(many, "a.zip", "x.c", md5(b"x"))) == "too_large")
+mod.MAX_UNPACKED = 1 << 20
+try:
+    mod.from_archive(tgz([("a/big", b"\0" * (2 << 20)), ("a/x.c", b"x")]), "a.tar.gz", "x.c", md5(b"x"))
+    result = "read"
+except mod.OriginError as err:
+    result = err.code
+check("an archive that expands over the limit is given up", result == "too_large", result)
+PY
+mr_report < <(python3 -I "$WORK/origin.py" "$ROOT_DIR" "$WORK" 2>"$WORK/origin.err" || echo "no|the original fetch checks stopped early|$(tail -3 "$WORK/origin.err" | tr '\n' ' ')")
 
 # A failed count: remembered only when the script itself refused, never run
 # twice at once, and never replaced after an apply by the numbers from before it.

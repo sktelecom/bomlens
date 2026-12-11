@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { ShieldIcon } from "@primer/octicons-react";
 import { Blankslate } from "@primer/react/experimental";
-import type { DoneEvent, RecentScan, ResultFile, Severity } from "@/lib/api";
+import type { DoneEvent, MatchState, RecentScan, ResultFile, Severity } from "@/lib/api";
 import { hasOutboundLicenseField, type LicenseRiskTier } from "@/lib/licenses";
 import type { SectionId } from "@/lib/nav";
 import {
@@ -25,6 +25,7 @@ import { DependenciesPanel } from "./DependenciesPanel";
 import { InputSbomPanel } from "./InputSbomPanel";
 import { Licenses } from "./Licenses";
 import { MatchReview } from "./overview/MatchReview";
+import { MatchReviewScreen } from "./matches/MatchReviewScreen";
 import { ModelsDatasets } from "./ModelsDatasets";
 import { SourceTreePanel } from "./SourceTreePanel";
 import { VulnerabilitiesTable } from "./VulnerabilitiesTable";
@@ -48,7 +49,13 @@ export function ResultSection({
   onRescan,
   onRescanWithLicense,
   onReportProblem,
+  item,
+  onMatchNavigate,
 }: {
+  /** The item of a section that has them, from the address. */
+  item?: string;
+  /** The match review moved to another tab or item. */
+  onMatchNavigate?: (item: string | undefined, tab: MatchState, replace: boolean) => void;
   section: SectionId;
   result: DoneEvent;
   /** The scan's id, so Overview can link into sections via `#/scan/<id>/…`. */
@@ -83,7 +90,7 @@ export function ResultSection({
   onResultsChange?: (files: ResultFile[]) => void;
   /** A later action changed more of the result than its listing (saving an AI
    *  declaration also refreshes the SPDX 3.0.1 summary). */
-  onResultPatch?: (patch: Partial<DoneEvent>) => void;
+  onResultPatch?: (patch: Partial<DoneEvent>, scanId?: string) => void;
   /** Open the scan again with its settings (the top bar's re-scan). */
   onRescan?: () => void;
   /** Re-scan from the Licenses section with the outbound-license field in focus. */
@@ -106,8 +113,24 @@ export function ResultSection({
         />
       );
 
-    case "matches":
-      return <MatchReview key={scanId} result={result} scanId={scanId} screen onResultPatch={onResultPatch} />;
+    case "matches": {
+      // Scans made before the review data was kept have the review page only.
+      const page = <MatchReview key={scanId} result={result} scanId={scanId} screen onResultPatch={onResultPatch} />;
+      return result.scanoss?.reviewData && scanId && onMatchNavigate ? (
+        <MatchReviewScreen
+          key={scanId}
+          result={result}
+          scanId={scanId}
+          item={item}
+          query={query}
+          onNavigate={onMatchNavigate}
+          onResultPatch={onResultPatch}
+          fallback={page}
+        />
+      ) : (
+        page
+      );
+    }
 
     case "components":
       return (

@@ -31,7 +31,313 @@
     "none": "No source matches were found. This does not prove there is no copied code: it may not be in the database.",
     "partialOff": "The search for partial matches was off.",
     "stillToDecide": "Source matches still to decide: {{n}}.",
-    "replaces": "A file you apply replaces the one applied before."
+    "replaces": "A file you apply replaces the one applied before.",
+    "resume": "Continue review",
+    "openScreen": "Open the review",
+    "bodyInApp": "Decide the copied-in sources that could not be settled from evidence. Decisions are saved as you make them, and a copy of the SBOM with them applied is made from the review."
+  },
+  "matches": {
+    "loading": "Opening the review…",
+    "unknown": "unknown",
+    "addReason": "Checked in the review: the code is third-party",
+    "checkAgainByOther": "Needs a second check",
+    "tab": {
+      "label": "Item lists",
+      "decide": "To decide",
+      "recheck": "Check again",
+      "decided": "Decided",
+      "auto": "Confirmed by evidence",
+      "reference": "For information"
+    },
+    "state": {
+      "decide": "to decide",
+      "recheck": "check again",
+      "decided": "decided",
+      "later": "marked later",
+      "auto": "confirmed by evidence",
+      "reference": "for information"
+    },
+    "class": {
+      "strong": "Strong copyleft",
+      "weak": "Weak copyleft",
+      "permissive": "Permissive",
+      "unknown": "Class unknown"
+    },
+    "header": {
+      "items_one": "{{n}} item",
+      "items_other": "{{n}} items",
+      "files_one": "{{n}} file",
+      "files_other": "{{n}} files",
+      "reviewer": "Reviewer: {{name}}",
+      "noReviewer": "No reviewer name yet",
+      "change": "Change",
+      "set": "Enter name",
+      "saved": "Decisions are saved automatically",
+      "stale": "older than the latest decisions"
+    },
+    "actions": {
+      "shortcuts": "Shortcuts",
+      "file": "Decisions file",
+      "export": "Download the decisions file",
+      "exportHint": "To go on in the command line or on another computer",
+      "import": "Load a decisions file",
+      "importHint": "Adds decisions made elsewhere",
+      "offline": "Download the offline review page",
+      "offlineHint": "Works without the web UI. It holds your source text",
+      "make": "Make reviewed SBOM"
+    },
+    "list": {
+      "label": "Matches",
+      "search": "Search by name or file",
+      "hide": "Hide list",
+      "show": "Show list",
+      "reason": "Reason",
+      "sort": "Sort: {{by}}",
+      "sortLabel": "Sort",
+      "sortBy": {
+        "lines": "matched lines",
+        "files": "files",
+        "name": "name"
+      },
+      "count": "{{n}} shown",
+      "noHit": "Nothing matches the search or filter.",
+      "emptyTab": "Nothing in this list.",
+      "versions": "{{v}} and {{n}} more",
+      "whole": "Whole file",
+      "more": "Show more ({{n}} left)",
+      "lines_one": "{{n}} line",
+      "lines_other": "{{n}} lines",
+      "files_one": "{{n}} file",
+      "files_other": "{{n}} files",
+      "candidates_one": "{{n}} candidate",
+      "candidates_other": "{{n}} candidates",
+      "hint": "Move and help:"
+    },
+    "detail": {
+      "source": "Source",
+      "versions": "Versions",
+      "best": "Best match {{n}}%",
+      "views": "Views of this item",
+      "compare": "Compare",
+      "files": "Files",
+      "history": "History"
+    },
+    "why": {
+      "title": "Why it needs a decision",
+      "partial": "Part of a file was copied from this source.",
+      "license": "No license was found for this source.",
+      "versions": "The files match different versions: {{v}}.",
+      "copyleft": "The license carries a copyleft obligation. The scan names one best match per file and may point to a copy of the code in another project, so confirm that this is where the code was taken from.",
+      "contest": "The same lines match several sources. Pick the one the code was taken from. BomLens does not pick one by itself.",
+      "differs": "The candidates carry different license obligations, so give the reason for your choice.",
+      "auto": "Whole files match one source with a known license, so it was confirmed by evidence. You can still change it.",
+      "reference": "A small match, shown for information. It stays out of the SBOM unless you decide otherwise."
+    },
+    "previous": {
+      "title": "The earlier decision no longer applies",
+      "body": "{{who}} decided \"{{what}}\" on {{date}}. Since then the matched files changed: {{added}} newly matched, {{gone}} no longer matched.",
+      "see": "See changed files",
+      "repeat": "Apply the same decision again",
+      "missing_one": "{{n}} file of the earlier decision no longer matches.",
+      "missing_other": "{{n}} files of the earlier decision no longer match."
+    },
+    "decide": {
+      "add": "Add as third-party code",
+      "ours": "Our own code",
+      "coincidence": "Coincidence",
+      "later": "Later",
+      "declared": "Already declared under another name",
+      "version": "Correct the version",
+      "origin": "Taken from this source: {{name}}",
+      "more": "More",
+      "change": "Change decision",
+      "undo": "Undo",
+      "hint": {
+        "declared": "The SBOM already lists it under another name",
+        "version": "Set the version actually in use",
+        "later": "Skip to the next item"
+      }
+    },
+    "done": {
+      "add": "Added as third-party code",
+      "ours": "Our own code",
+      "coincidence": "Coincidence",
+      "declared": "Declared elsewhere",
+      "version": "Version corrected",
+      "origin": "Origin chosen",
+      "later": "Later"
+    },
+    "dialog": {
+      "title": "{{what}}: {{name}}",
+      "originTitle": "Taken from {{name}}",
+      "declaredAs": "Name it is declared under",
+      "declaredAsHint": "The component name already in the SBOM",
+      "version": "Version in use",
+      "versionHint": "Matched versions: {{v}}",
+      "ours": "Where the original code is",
+      "origin": "Why this source",
+      "reason": "Reason",
+      "optional": "optional",
+      "hint": {
+        "ours": "A repository address, a commit or an internal document",
+        "origin": "For example the file header, a version string, or where the supplier says it came from",
+        "coincidence": "A group of 5 files or more needs a reason"
+      },
+      "needName": "Give a name.",
+      "needVersion": "Give a version.",
+      "needReason": "Give a reason.",
+      "weaker": "This source asks less of you than another candidate. The decision will be marked for a second person to check.",
+      "reviewer": "Reviewer: {{name}}.",
+      "covers_one": "This decision covers {{n}} file. If its content changes, it returns to Check again.",
+      "covers_other": "This decision covers {{n}} files. If their content changes, it returns to Check again.",
+      "coversContest": "This decision covers the matched lines of this file. If they change, it is asked again.",
+      "save": "Save",
+      "cancel": "Cancel"
+    },
+    "reviewer": {
+      "title": "Reviewer name",
+      "label": "Your name",
+      "hint": "Saved with every decision and kept in this browser.",
+      "need": "Enter your name."
+    },
+    "saved": {
+      "one": "Saved: {{name}}, {{what}}",
+      "just": "Just decided: {{name}}, {{what}}",
+      "last": "Last decision: {{name}}, {{what}}",
+      "undone": "Undone: {{name}}"
+    },
+    "compare": {
+      "label": "Comparison of {{path}}",
+      "ours": "Your file",
+      "original": "Original",
+      "fileOf": "File {{i}} of {{n}}",
+      "prevFile": "Previous file",
+      "nextFile": "Next file",
+      "preview": "Comparing with the original of {{name}}",
+      "regionOf": "Region {{i}} of {{n}}",
+      "prevRegion": "Previous region",
+      "nextRegion": "Next region",
+      "showAll": "Show whole file",
+      "region": "Region {{i}}",
+      "regionOurs": "yours {{a}}, {{n}} lines",
+      "regionSame": "yours {{a}}, original {{b}}, all {{n}} lines identical",
+      "regionDiff": "yours {{a}}, original {{b}}, {{d}} of {{n}} lines differ",
+      "none": "none",
+      "differs": "differs",
+      "gap": "Show unmatched lines: yours {{a}}, original {{b}}",
+      "gapOurs": "Show {{a}} unmatched lines",
+      "more": "Show more rows ({{n}} left)",
+      "noOriginTitle": "The original file cannot be shown here",
+      "originFile": "Original file",
+      "originLines": "Original lines",
+      "openSource": "Open the source",
+      "originHint": "What you can do: open the source and check the original file at these lines. To see both side by side, download the release sources and build the review page on the command line with --origin from this scan's results folder (see the guide).",
+      "omitted": {
+        "no_source": "The scan kept no copy of your source files.",
+        "unreadable": "This file could not be read.",
+        "file_too_large": "This file is over the 4 MB limit, so its content was not kept.",
+        "total_limit": "The scan reached the 64 MB limit for file contents, so this one was not kept."
+      },
+      "fetching": "Downloading the original file",
+      "retry": "Try again",
+      "fetch": {
+        "stored": "The original file could not be read.",
+        "disabled": "Downloading original files is switched off (BOMLENS_FETCH_ORIGINALS or EXTERNAL_LOOKUP is false).",
+        "offline": "The server that holds the file could not be reached. Check the network connection of the computer running BomLens.",
+        "upstream": "The server that holds the file refused the request or failed.",
+        "not_found": "No known address holds this file.",
+        "too_large": "The original file or its release archive is over the size limit.",
+        "hash_mismatch": "A file was downloaded, but its content is not the matched file, so it is not shown.",
+        "blocked": "The address of this file is not a public https address, so it was not requested.",
+        "busy": "Other original files are still being downloaded. Try again in a moment.",
+        "other": "The original file could not be downloaded."
+      }
+    },
+    "candidates": {
+      "title": "Candidate sources",
+      "pick": "Compare",
+      "license": "License",
+      "class": "Class",
+      "lines": "Your lines / original lines",
+      "key": "Key",
+      "differ": "The candidates carry different license obligations."
+    },
+    "files": {
+      "path": "File",
+      "match": "Match",
+      "ourLines": "Your lines",
+      "originFile": "Original file",
+      "originLines": "Original lines",
+      "version": "Version",
+      "state": "State",
+      "newly": "Newly matched",
+      "more": "Show more files ({{n}} left)"
+    },
+    "tree": {
+      "title": "Source tree",
+      "show": "Show source tree",
+      "hide": "Hide source tree",
+      "ours": "Your source",
+      "origin": "Original release",
+      "originNamed": "Original: {{name}}",
+      "none": "No tree for the original."
+    },
+    "history": {
+      "empty": "No decision yet."
+    },
+    "apply": {
+      "title": "Make reviewed SBOM",
+      "body": "Writes a copy of the SBOM with your decisions applied. The SBOM and reports of this scan stay as they are, and the copy is not signed.",
+      "decided": "Decided items",
+      "waiting": "Items still to decide (marked pending)",
+      "file": "File",
+      "make": "Make",
+      "nothing": "Make at least one decision first."
+    },
+    "made": {
+      "title": "The reviewed SBOM is ready",
+      "body": "Decisions applied: {{matched}}. Components left out: {{leftOut}}. Pending: {{pending}}. Components in total: {{components}}.",
+      "download": "Download {{file}}"
+    },
+    "imported": "Decisions loaded: {{added}}. Incomplete ones skipped: {{skipped}}.",
+    "empty": {
+      "noneTitle": "This scan matched no source",
+      "noneBody": "No copied-in open source was found. By default only whole-file matches are searched. To find files that took part of another file, turn on partial matches in New scan and scan again.",
+      "newScan": "New scan",
+      "doneTitle": "Everything is decided",
+      "doneBody": "Items decided: {{n}}. Make the reviewed SBOM to use the decisions."
+    },
+    "keys": {
+      "title": "Review shortcuts",
+      "move": "Next or previous item",
+      "region": "Next or previous matched region",
+      "file": "Previous or next file",
+      "add": "Add as third-party code",
+      "ours": "Our own code",
+      "coincidence": "Coincidence",
+      "later": "Later",
+      "declared": "Already declared under another name",
+      "version": "Correct the version",
+      "pick": "Compare a candidate (several sources)",
+      "confirm": "Decide for the compared candidate",
+      "undo": "Undo the last decision",
+      "search": "Search the list",
+      "save": "Save the open form",
+      "close": "Close the open form",
+      "help": "This list"
+    },
+    "error": {
+      "load": "The review could not be loaded.",
+      "conflict": "The decisions changed elsewhere, so the list was loaded again. Check the item and decide again.",
+      "network": "The server could not be reached.",
+      "tooLarge": "Too many saved decisions.",
+      "noMatch": "No decision here applies to this scan.",
+      "save": "The decision could not be saved.",
+      "invalid": "This is not a decisions file from the review.",
+      "import": "The decisions file could not be loaded.",
+      "apply": "The reviewed SBOM could not be made.",
+      "noSbom": "This scan has no SBOM."
+    }
   },
   "appTitle": "BomLens",
   "subtitle": "SBOM, open-source notices and security reports for a single project, in one run",

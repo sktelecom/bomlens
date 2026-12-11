@@ -208,6 +208,9 @@ docker run --rm -it ^
     -e CDXGEN_IMAGE_PREFIX ^
     -e CDXGEN_JAVA_IMAGE ^
     -e SBOM_PULL ^
+    -e BOMLENS_FETCH_ORIGINALS ^
+    -e SCANOSS_API_URL ^
+    -e SCANOSS_API_KEY ^
     "%DOCKER_IMAGE%"
 set "RC=%ERRORLEVEL%"
 
@@ -415,7 +418,7 @@ set "V=%~2"
 if not defined K goto :eof
 REM Whitelist: never `set` an arbitrary name out of a text file.
 set "OK="
-for %%w in (SBOM_LANG UI_PORT UI_BIND_ADDRESS SBOM_SCANNER_IMAGE SBOM_OUTPUT_DIR SBOM_UI_MOUNT_DIR SBOM_PULL SBOM_IMAGE_TAR SBOM_EXTRA_CA_CERTS HTTP_PROXY HTTPS_PROXY NO_PROXY) do if /i "%K%"=="%%w" set "OK=1"
+for %%w in (SBOM_LANG UI_PORT UI_BIND_ADDRESS SBOM_SCANNER_IMAGE SBOM_OUTPUT_DIR SBOM_UI_MOUNT_DIR BOMLENS_FETCH_ORIGINALS SBOM_PULL SBOM_IMAGE_TAR SBOM_EXTRA_CA_CERTS HTTP_PROXY HTTPS_PROXY NO_PROXY) do if /i "%K%"=="%%w" set "OK=1"
 if not defined OK goto :eof
 REM A real environment variable always wins over the file.
 if defined %K% goto :eof

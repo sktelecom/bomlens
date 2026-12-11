@@ -31,7 +31,313 @@
     "none": "일치한 소스가 없습니다. 복사한 코드가 없다는 뜻은 아니며, 데이터베이스에 없는 코드일 수 있습니다.",
     "partialOff": "부분 일치 찾기는 꺼져 있었습니다.",
     "stillToDecide": "남은 판정은 {{n}}건입니다.",
-    "replaces": "판정 파일을 새로 적용하면 이전에 적용한 내용을 대신합니다."
+    "replaces": "판정 파일을 새로 적용하면 이전에 적용한 내용을 대신합니다.",
+    "resume": "검토 계속하기",
+    "openScreen": "검토 화면 열기",
+    "bodyInApp": "근거만으로 확정하지 못한 복사 소스를 판정합니다. 판정은 바로 저장되며, 검토 화면에서 판정을 반영한 SBOM 사본을 만듭니다."
+  },
+  "matches": {
+    "loading": "검토 화면을 여는 중…",
+    "unknown": "알 수 없음",
+    "addReason": "검토 화면에서 외부 코드임을 확인함",
+    "checkAgainByOther": "한 번 더 확인",
+    "tab": {
+      "label": "항목 목록",
+      "decide": "남은 판정",
+      "recheck": "다시 확인",
+      "decided": "판정함",
+      "auto": "자동 확정",
+      "reference": "참고용"
+    },
+    "state": {
+      "decide": "판정 필요",
+      "recheck": "다시 확인",
+      "decided": "판정함",
+      "later": "나중에로 표시함",
+      "auto": "자동 확정",
+      "reference": "참고용"
+    },
+    "class": {
+      "strong": "Strong copyleft",
+      "weak": "Weak copyleft",
+      "permissive": "Permissive",
+      "unknown": "분류 알 수 없음"
+    },
+    "header": {
+      "items_one": "항목 {{n}}개",
+      "items_other": "항목 {{n}}개",
+      "files_one": "파일 {{n}}개",
+      "files_other": "파일 {{n}}개",
+      "reviewer": "검토자: {{name}}",
+      "noReviewer": "검토자 이름 없음",
+      "change": "바꾸기",
+      "set": "이름 입력",
+      "saved": "판정은 자동으로 저장됩니다",
+      "stale": "최근 판정이 반영되지 않음"
+    },
+    "actions": {
+      "shortcuts": "단축키",
+      "file": "판정 파일",
+      "export": "판정 파일 내려받기",
+      "exportHint": "명령줄이나 다른 컴퓨터에서 이어서 판정할 때",
+      "import": "판정 파일 불러오기",
+      "importHint": "다른 곳에서 만든 판정을 더합니다",
+      "offline": "오프라인 검토 페이지 내려받기",
+      "offlineHint": "웹 UI 없이 판정합니다. 소스 내용이 들어 있습니다",
+      "make": "검토 반영 SBOM 만들기"
+    },
+    "list": {
+      "label": "일치 항목",
+      "search": "이름이나 파일로 찾기",
+      "hide": "목록 접기",
+      "show": "목록 펼치기",
+      "reason": "이유",
+      "sort": "정렬: {{by}}",
+      "sortLabel": "정렬",
+      "sortBy": {
+        "lines": "일치한 줄",
+        "files": "파일 수",
+        "name": "이름"
+      },
+      "count": "{{n}}개 표시",
+      "noHit": "찾는 조건에 맞는 항목이 없습니다.",
+      "emptyTab": "이 목록에는 항목이 없습니다.",
+      "versions": "{{v}} 외 {{n}}개",
+      "whole": "파일 전체",
+      "more": "더 보기 ({{n}}개 남음)",
+      "lines_one": "{{n}}줄",
+      "lines_other": "{{n}}줄",
+      "files_one": "파일 {{n}}개",
+      "files_other": "파일 {{n}}개",
+      "candidates_one": "후보 {{n}}개",
+      "candidates_other": "후보 {{n}}개",
+      "hint": "이동과 도움말:"
+    },
+    "detail": {
+      "source": "출처",
+      "versions": "버전",
+      "best": "가장 높은 일치 {{n}}%",
+      "views": "항목 보기 방식",
+      "compare": "코드 비교",
+      "files": "파일",
+      "history": "기록"
+    },
+    "why": {
+      "title": "판정이 필요한 이유",
+      "partial": "이 출처의 파일 일부를 가져온 것으로 보입니다.",
+      "license": "이 출처의 라이선스를 찾지 못했습니다.",
+      "versions": "파일마다 맞는 버전이 다릅니다: {{v}}.",
+      "copyleft": "라이선스에 카피레프트 의무가 있습니다. 스캔은 파일마다 가장 가까운 일치 하나만 알려 주므로 같은 코드를 담은 다른 프로젝트를 가리킬 수 있습니다. 코드를 실제로 가져온 출처가 맞는지 확인하세요.",
+      "contest": "같은 줄이 여러 출처와 일치합니다. 코드를 가져온 출처 하나를 고르세요. BomLens는 출처를 스스로 고르지 않습니다.",
+      "differs": "후보의 라이선스 의무가 서로 다릅니다. 그래서 고른 이유를 적어야 합니다.",
+      "auto": "파일 전체가 라이선스가 확인된 한 출처와 일치해 자동으로 확정했습니다. 판정을 바꿀 수 있습니다.",
+      "reference": "작은 일치라서 참고로만 보여 줍니다. 따로 판정하지 않으면 SBOM에 넣지 않습니다."
+    },
+    "previous": {
+      "title": "이전 판정이 더 이상 맞지 않습니다",
+      "body": "{{who}} 님이 {{date}}에 \"{{what}}\"(으)로 판정했습니다. 그 뒤 일치한 파일이 바뀌었습니다. 새로 일치 {{added}}개, 더 이상 일치하지 않음 {{gone}}개.",
+      "see": "바뀐 파일 보기",
+      "repeat": "같은 판정 다시 적용",
+      "missing_one": "이전 판정의 파일 {{n}}개는 더 이상 일치하지 않습니다.",
+      "missing_other": "이전 판정의 파일 {{n}}개는 더 이상 일치하지 않습니다."
+    },
+    "decide": {
+      "add": "외부 코드로 추가",
+      "ours": "우리 코드",
+      "coincidence": "우연한 일치",
+      "later": "나중에",
+      "declared": "이미 다른 이름으로 선언됨",
+      "version": "버전 정정",
+      "origin": "이 출처에서 가져옴: {{name}}",
+      "more": "더 보기",
+      "change": "판정 바꾸기",
+      "undo": "되돌리기",
+      "hint": {
+        "declared": "SBOM에 다른 이름으로 이미 있습니다",
+        "version": "실제로 쓰는 버전으로 고칩니다",
+        "later": "건너뛰고 다음 항목으로 갑니다"
+      }
+    },
+    "done": {
+      "add": "외부 코드로 추가함",
+      "ours": "우리 코드",
+      "coincidence": "우연한 일치",
+      "declared": "다른 이름으로 선언됨",
+      "version": "버전 정정함",
+      "origin": "출처 선택함",
+      "later": "나중에"
+    },
+    "dialog": {
+      "title": "{{what}}: {{name}}",
+      "originTitle": "{{name}}에서 가져옴",
+      "declaredAs": "선언된 이름",
+      "declaredAsHint": "SBOM에 이미 있는 컴포넌트 이름",
+      "version": "사용 중인 버전",
+      "versionHint": "일치한 버전: {{v}}",
+      "ours": "원본이 있는 곳",
+      "origin": "이 출처로 본 이유",
+      "reason": "사유",
+      "optional": "선택 사항",
+      "hint": {
+        "ours": "저장소 주소, 커밋, 사내 문서 위치 등",
+        "origin": "예: 파일 머리말, 버전 문자열, 공급사가 밝힌 출처",
+        "coincidence": "파일이 5개 이상인 묶음은 사유가 필요합니다"
+      },
+      "needName": "이름을 적어 주세요.",
+      "needVersion": "버전을 적어 주세요.",
+      "needReason": "사유를 적어 주세요.",
+      "weaker": "다른 후보보다 의무가 약한 출처를 골랐습니다. 다른 사람이 한 번 더 확인하도록 표시됩니다.",
+      "reviewer": "검토자: {{name}}.",
+      "covers_one": "이 판정은 파일 {{n}}개에 적용됩니다. 파일 내용이 바뀌면 다시 확인 목록으로 돌아옵니다.",
+      "covers_other": "이 판정은 파일 {{n}}개에 적용됩니다. 파일 내용이 바뀌면 다시 확인 목록으로 돌아옵니다.",
+      "coversContest": "이 판정은 이 파일의 일치한 줄에 적용됩니다. 그 줄이 바뀌면 다시 묻습니다.",
+      "save": "저장",
+      "cancel": "취소"
+    },
+    "reviewer": {
+      "title": "검토자 이름",
+      "label": "이름",
+      "hint": "모든 판정과 함께 저장하고, 이 브라우저에 기억합니다.",
+      "need": "이름을 입력하세요."
+    },
+    "saved": {
+      "one": "저장함: {{name}}, {{what}}",
+      "just": "방금 판정: {{name}}, {{what}}",
+      "last": "마지막 판정: {{name}}, {{what}}",
+      "undone": "되돌림: {{name}}"
+    },
+    "compare": {
+      "label": "{{path}} 비교",
+      "ours": "우리 파일",
+      "original": "원본",
+      "fileOf": "파일 {{i}}/{{n}}",
+      "prevFile": "이전 파일",
+      "nextFile": "다음 파일",
+      "preview": "{{name}}의 원본과 비교 중",
+      "regionOf": "구간 {{i}}/{{n}}",
+      "prevRegion": "이전 구간",
+      "nextRegion": "다음 구간",
+      "showAll": "전체 파일 보기",
+      "region": "구간 {{i}}",
+      "regionOurs": "우리 {{a}}, {{n}}줄",
+      "regionSame": "우리 {{a}}, 원본 {{b}}, {{n}}줄 모두 같음",
+      "regionDiff": "우리 {{a}}, 원본 {{b}}, {{n}}줄 중 {{d}}줄 다름",
+      "none": "없음",
+      "differs": "다름",
+      "gap": "일치하지 않는 줄 펼치기: 우리 {{a}}줄, 원본 {{b}}줄",
+      "gapOurs": "일치하지 않는 줄 {{a}}개 펼치기",
+      "more": "더 보기 ({{n}}줄 남음)",
+      "noOriginTitle": "원본 파일을 이 화면에서 볼 수 없습니다",
+      "originFile": "원본 파일",
+      "originLines": "원본 줄",
+      "openSource": "출처 열기",
+      "originHint": "할 수 있는 일: 출처를 열어 원본 파일의 해당 줄을 확인하세요. 나란히 보려면 릴리스 소스를 내려받고, 이 스캔의 결과 폴더를 대상으로 명령줄에서 --origin 을 지정해 검토 페이지를 만드세요(안내서 참고).",
+      "omitted": {
+        "no_source": "스캔이 우리 소스 파일의 사본을 남기지 않았습니다.",
+        "unreadable": "이 파일을 읽지 못했습니다.",
+        "file_too_large": "이 파일은 한도(4 MB)를 넘어 내용을 싣지 않았습니다.",
+        "total_limit": "파일 내용의 전체 한도(64 MB)에 닿아 이 파일은 싣지 않았습니다."
+      },
+      "fetching": "원본 파일을 내려받는 중",
+      "retry": "다시 시도",
+      "fetch": {
+        "stored": "원본 파일을 읽지 못했습니다.",
+        "disabled": "원본 파일 내려받기가 꺼져 있습니다(BOMLENS_FETCH_ORIGINALS 또는 EXTERNAL_LOOKUP이 false).",
+        "offline": "파일이 있는 서버에 접속하지 못했습니다. BomLens를 실행한 컴퓨터의 네트워크 연결을 확인하세요.",
+        "upstream": "파일이 있는 서버가 요청을 거절했거나 응답에 실패했습니다.",
+        "not_found": "알려진 주소 어디에도 이 파일이 없습니다.",
+        "too_large": "원본 파일이나 릴리스 압축 파일이 크기 한도를 넘습니다.",
+        "hash_mismatch": "파일을 내려받았지만 일치한 파일과 내용이 달라 보여 주지 않습니다.",
+        "blocked": "이 파일의 주소가 공개 https 주소가 아니어서 요청하지 않았습니다.",
+        "busy": "다른 원본 파일을 내려받는 중입니다. 잠시 뒤에 다시 시도하세요.",
+        "other": "원본 파일을 내려받지 못했습니다."
+      }
+    },
+    "candidates": {
+      "title": "출처 후보",
+      "pick": "비교",
+      "license": "라이선스",
+      "class": "분류",
+      "lines": "우리 줄 / 원본 줄",
+      "key": "단축키",
+      "differ": "후보의 라이선스 의무가 서로 다릅니다."
+    },
+    "files": {
+      "path": "파일",
+      "match": "일치",
+      "ourLines": "우리 줄",
+      "originFile": "원본 파일",
+      "originLines": "원본 줄",
+      "version": "버전",
+      "state": "상태",
+      "newly": "새로 일치",
+      "more": "파일 더 보기 ({{n}}개 남음)"
+    },
+    "tree": {
+      "title": "소스 트리",
+      "show": "소스 트리 보기",
+      "hide": "소스 트리 접기",
+      "ours": "우리 소스",
+      "origin": "원본 릴리스",
+      "originNamed": "원본: {{name}}",
+      "none": "원본 트리가 없습니다."
+    },
+    "history": {
+      "empty": "아직 판정 기록이 없습니다."
+    },
+    "apply": {
+      "title": "검토 반영 SBOM 만들기",
+      "body": "판정을 반영한 SBOM 사본을 만듭니다. 이 스캔의 SBOM과 보고서는 그대로 두며, 사본에는 서명하지 않습니다.",
+      "decided": "판정한 항목",
+      "waiting": "남은 항목(판정 대기로 표시)",
+      "file": "만들 파일",
+      "make": "만들기",
+      "nothing": "먼저 하나 이상 판정하세요."
+    },
+    "made": {
+      "title": "검토 반영 SBOM을 만들었습니다",
+      "body": "판정 {{matched}}건 반영, 컴포넌트 {{leftOut}}개 제외, {{pending}}개 판정 대기, 컴포넌트 총 {{components}}개.",
+      "download": "{{file}} 내려받기"
+    },
+    "imported": "판정 {{added}}건을 불러왔습니다. 불완전한 {{skipped}}건은 건너뛰었습니다.",
+    "empty": {
+      "noneTitle": "이 스캔에서 일치한 소스가 없습니다",
+      "noneBody": "복사해 넣은 오픈소스를 찾지 못했습니다. 기본 설정은 파일 전체 일치만 찾습니다. 파일 일부를 가져온 경우까지 보려면 새 스캔에서 부분 일치 찾기를 켜고 다시 스캔하세요.",
+      "newScan": "새 스캔",
+      "doneTitle": "판정할 항목을 모두 마쳤습니다",
+      "doneBody": "{{n}}건을 판정했습니다. 검토 반영 SBOM을 만들면 판정을 활용할 수 있습니다."
+    },
+    "keys": {
+      "title": "검토 단축키",
+      "move": "다음 항목, 이전 항목",
+      "region": "다음 일치 구간, 이전 일치 구간",
+      "file": "이전, 다음 파일",
+      "add": "외부 코드로 추가",
+      "ours": "우리 코드",
+      "coincidence": "우연한 일치",
+      "later": "나중에",
+      "declared": "이미 다른 이름으로 선언됨",
+      "version": "버전 정정",
+      "pick": "후보 비교(여러 출처 일치)",
+      "confirm": "비교 중인 후보로 판정",
+      "undo": "마지막 판정 되돌리기",
+      "search": "목록에서 찾기",
+      "save": "열린 입력 칸 저장",
+      "close": "열린 입력 칸 닫기",
+      "help": "이 목록"
+    },
+    "error": {
+      "load": "검토 화면을 불러오지 못했습니다.",
+      "conflict": "다른 곳에서 판정이 바뀌어 목록을 다시 불러왔습니다. 항목을 확인하고 다시 판정하세요.",
+      "network": "서버에 연결하지 못했습니다.",
+      "tooLarge": "저장된 판정이 너무 많습니다.",
+      "noMatch": "이 스캔에 해당하는 판정이 없습니다.",
+      "save": "판정을 저장하지 못했습니다.",
+      "invalid": "검토 화면에서 만든 판정 파일이 아닙니다.",
+      "import": "판정 파일을 불러오지 못했습니다.",
+      "apply": "검토 반영 SBOM을 만들지 못했습니다.",
+      "noSbom": "이 스캔에는 SBOM이 없습니다."
+    }
   },
   "appTitle": "BomLens",
   "subtitle": "단일 프로젝트의 SBOM · 고지문 · 보안 보고서를 한 번에",

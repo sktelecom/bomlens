@@ -106,6 +106,11 @@ _govulncheck_stage1.rc  :: no  :: yes :: skip
 _vendored_raw.json      :: no  :: yes :: _vendored_raw\.json
 _vendored_review.html   :: no  :: yes :: _vendored_review
 _vendored_review.ko.html :: no :: yes :: _vendored_review
+_vendored_review.json   :: no  :: yes :: _vendored_review\.json
+_vendored_texts.json    :: no  :: yes :: _vendored_texts\.json
+_match_decisions.json   :: no  :: yes :: _match_decisions\.json
+_match_applied.json     :: no  :: yes :: skip
+_match_originals.json   :: no  :: yes :: _match_originals\.json
 _bom.reviewed.json      :: yes :: yes :: _bom\.reviewed\.json
 _cdxgen.log             :: no  :: yes :: _cdxgen\.log
 _scan.log               :: no  :: yes :: _scan\.log
@@ -123,6 +128,9 @@ _scan.log               :: no  :: yes :: _scan\.log
 # fresh each run, which is exactly why the cleanup sweeps it first.
 # _ai-declaration.json is the same kind of file: what the model's publisher
 # declared (with --ai-declare or in the web UI), applied again on a re-scan.
+# _match_decisions.json too: what a person decided about the source matches in
+# the web UI. A re-scan keeps it; a decision whose files changed is shown for
+# another look instead of being applied.
 # The _govulncheck_stage1.* files are stage 1's hand-off to stage 2 for
 # --reachability (build-prep.sh writes them, reachability.sh reads and removes
 # them): swept at the start of stage 2, they would be gone before they are
@@ -135,6 +143,7 @@ CLEANUP_EXEMPT="
 _vex.json
 _vex_imported.json
 _ai-declaration.json
+_match_decisions.json
 _govulncheck_stage1.json
 _govulncheck_stage1.err
 _govulncheck_stage1.rc

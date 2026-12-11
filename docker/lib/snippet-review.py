@@ -11,6 +11,11 @@ Usage:
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
   snippet-review.py stamp <scan-raw.json> --root <source dir>
   snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> > reviewed-bom.json
+  snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] [--texts-out texts.json] > review.json
+  snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
+
+`index` and `texts` hold what the web app's review screen reads: the queue without any file text, and the
+file texts by key. Both quote or describe the scanned sources and are internal to the scan folder.
 
 <scan-raw.json> is the raw result of a match scan: an object keyed by file path whose values are lists of
 matches ({"id": "file" | "snippet" | "none", "matched": "87%", "lines": "10-52", "oss_lines": "100-142",
@@ -56,6 +61,8 @@ BIG_LINES = 50       # ... or is this long, however large the file: a long copy 
 MAX_TEXT_CHARS = 400_000   # one file's text in the page
 MAX_PAGE_TEXT = 8_000_000  # all file text in the page
 MAX_TREE = 5000            # paths in one tree
+MAX_REVIEW_FILE = 4 << 20  # one file's text kept for the web app's review screen
+MAX_REVIEW_TEXTS = 64 << 20  # all file text kept for it, in source bytes
 DECISIONS = ("add", "ours", "coincidence", "declared", "version", "origin", "later")
 CLASS_RANK = {"unknown": 0, "permissive": 1, "weak": 2, "strong": 3}
 
@@ -226,7 +233,7 @@ def fitting_versions(files):
     return {v: len(sets) for v in sorted(both, key=release_key)} if both else None
 
 
-def groups_of(raw, root=None, origin=None, budget=None):
+def groups_of(raw, root=None, origin=None, budget=None, views=True):
     """Group the matches of a raw scan by source component and judge each group.
 
     Returns groups and contests. A contest is one file whose matched lines overlap between two or more
@@ -258,6 +265,7 @@ def groups_of(raw, root=None, origin=None, budget=None):
                  "oss_lines": m.get("oss_lines") or "", "hash": m.get("file_hash") or "", "source_hash": m.get("source_hash") or "",
                  "version": m.get("version") or "", "candidates": cands, "origin_file": m.get("file") or "", "component": m.get("component") or "",
                  "origin_tree": "", "name_key": nk, "licenses": lic, "class": license_class(lic),
+                 "url": m.get("url") or "",
                  "purl": (m.get("purl") or [""])[0]}
             f["file_hash"], f["rkey"] = local_keys(root, f)
             if not root and isinstance(m.get("bomlens_file_hash"), str) and isinstance(m.get("bomlens_region_key"), str):
@@ -295,9 +303,9 @@ def groups_of(raw, root=None, origin=None, budget=None):
                  "tier": "decide", "reasons": ["contest"], "best": max(m["matched"] for m in members), "small": 0,
                  "files": sorted(members, key=lambda m: (-m["matched"], m["name_key"])), "classes": classes,
                  "differs": len(classes) > 1}
-            if root:
+            if root and views:
                 c["ours"] = ours_view(root, c["files"][:1], budget)
-            if origin:
+            if origin and views:
                 c["origin"] = origin_view(origin, c["files"], budget)
             contests.append(c)
 
@@ -326,11 +334,15 @@ def groups_of(raw, root=None, origin=None, budget=None):
                 "versions": versions if versions else dict(g["versions"].most_common()), "licenses": sorted(g["licenses"]), "urls": sorted(g["urls"])[:3],
                 "tier": tier, "reasons": reasons, "best": max((f["matched"] for f in files), default=0), "files": files, "small": len(small),
                 "class": license_class(g["licenses"])}
-        if root:
+        if root and views:
             item["ours"] = ours_view(root, files, budget)
-        if origin:
+        if origin and views:
             item["origin"] = origin_view(origin, files, budget)
         out.append(item)
+    uses = collections.Counter(i["key"] for i in out)
+    for item in out:
+        if uses[item["key"]] > 1:    # two names, one purl: a decision's files tell them apart
+            item["shared"] = True
     out.extend(contests)
     out.sort(key=lambda i: ({"decide": 0, "auto": 1, "reference": 2}[i["tier"]], i["kind"] != "contest", -len(i["files"]), i["name"].lower()))
     return out
@@ -359,10 +371,8 @@ class Budget:
             cut.append(key)
 
 
-def ours_view(root, files, budget):
-    """The scanned source tree (paths) and the full text of each matched file, for the page's left side."""
-    base = os.path.realpath(root)
-    matched = [f["path"] for f in files]
+def source_tree(base, matched):
+    """The paths of the scanned tree, the matched files first, capped at MAX_TREE and sorted."""
     tree, seen = list(dict.fromkeys(matched)), set(matched)
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
@@ -372,6 +382,33 @@ def ours_view(root, files, budget):
                 tree.append(rel); seen.add(rel)
         if len(tree) >= MAX_TREE:
             break
+    return sorted(tree)
+
+
+def release_name(tarball):
+    return re.sub(r"\.(tar(\.\w+)?|tgz)$", "", tarball)
+
+
+def release_tarballs(names, files):
+    """{tarball name: {origin path: our path}} for the matches whose release sources are among `names`;
+    sets each such match's origin_tree."""
+    wanted = collections.defaultdict(dict)
+    for f in files:
+        if not (f["origin_file"] and f["component"] and f["version"]):
+            continue
+        prefix = f"{f['component']}-{f['version']}".lower()
+        # the name must end right after the version (libfoo-1.2 is not libfoo-1.2.10)
+        name = next((n for n in names if re.match(re.escape(prefix) + r"([._-](src|source|orig|dfsg)[\w.+-]*)?\.(tar(\.\w+)?|tgz)$", n.lower())), None)
+        if name:
+            wanted[name][f["origin_file"]] = f["path"]
+            f["origin_tree"] = release_name(name)
+    return wanted
+
+
+def ours_view(root, files, budget):
+    """The scanned source tree (paths) and the full text of each matched file, for the page's left side."""
+    base = os.path.realpath(root)
+    tree = source_tree(base, [f["path"] for f in files])
     texts, omitted, cut = {}, [], []
     for f in files:
         p = os.path.realpath(os.path.join(base, f["path"]))
@@ -382,7 +419,7 @@ def ours_view(root, files, budget):
                 budget.put(texts, omitted, cut, f["path"], fh.read())
         except OSError:
             continue
-    return {"tree": sorted(tree), "texts": texts, "omitted": omitted, "cut": cut}
+    return {"tree": tree, "texts": texts, "omitted": omitted, "cut": cut}
 
 
 def origin_view(folder, files, budget):
@@ -393,18 +430,9 @@ def origin_view(folder, files, budget):
     except OSError:
         return {"trees": {}, "texts": {}, "omitted": [], "cut": []}
     trees, texts, omitted, cut = {}, {}, [], []
-    wanted = collections.defaultdict(dict)       # tarball name -> {origin path: our path}
-    for f in files:
-        if not (f["origin_file"] and f["component"] and f["version"]):
-            continue
-        prefix = f"{f['component']}-{f['version']}".lower()
-        # the name must end right after the version (libfoo-1.2 is not libfoo-1.2.10)
-        name = next((n for n in names if re.match(re.escape(prefix) + r"([._-](src|source|orig|dfsg)[\w.+-]*)?\.(tar(\.\w+)?|tgz)$", n.lower())), None)
-        if name:
-            wanted[name][f["origin_file"]] = f["path"]
-            f["origin_tree"] = re.sub(r"\.(tar(\.\w+)?|tgz)$", "", name)
+    wanted = release_tarballs(names, files)
     for name, need in wanted.items():
-        key = re.sub(r"\.(tar(\.\w+)?|tgz)$", "", name)
+        key = release_name(name)
         try:
             with tarfile.open(os.path.join(base, name)) as tf:
                 paths = []
@@ -423,6 +451,91 @@ def origin_view(folder, files, budget):
         except (tarfile.TarError, OSError):
             pass
     return {"trees": trees, "texts": texts, "omitted": omitted, "cut": cut}
+
+
+def text_key(side, ref):
+    """The key a file's text is stored under. It names an entry of the texts file, never a path to open."""
+    return hashlib.sha256(f"{side}:{ref}".encode("utf-8", "replace")).hexdigest()[:24]
+
+
+def review_data(raw, root=None, origin=None, max_file=MAX_REVIEW_FILE, max_total=MAX_REVIEW_TEXTS):
+    """(index, texts) for the web app's review screen. The index is the queue without any file text;
+    every match in it carries textKey and originKey (None when no text was kept) with the reason in
+    textOmitted and originOmitted: no_source, unreadable, file_too_large, total_limit or no_original.
+    Both come from this one function, so they always agree."""
+    items = groups_of(raw, root, views=False)
+    files = [f for i in items for f in i["files"]]
+    texts, reasons, left = {}, {}, [max_total]
+
+    def keep(key, size, read):
+        if key in texts or key in reasons:
+            return
+        if size > max_file:
+            reasons[key] = "file_too_large"
+        elif size > left[0]:
+            reasons[key] = "total_limit"
+        else:
+            data = read()
+            if data is None:
+                reasons[key] = "unreadable"
+            else:
+                left[0] -= size
+                texts[key] = data.decode("utf8", "replace")
+
+    base = os.path.realpath(root) if root else None
+    for f in files:
+        key = text_key("ours", f["path"])
+        f["textKey"], f["originKey"] = key, None
+        if base is None:
+            reasons[key] = "no_source"
+            continue
+        p = os.path.realpath(os.path.join(base, f["path"]))
+        if not p.startswith(base + os.sep) or not os.path.isfile(p):
+            reasons[key] = "unreadable"
+            continue
+        try:
+            size = os.path.getsize(p)
+        except OSError:
+            reasons[key] = "unreadable"
+            continue
+        keep(key, size, lambda f=f: read_local(base, f["path"]))
+
+    trees, origin_reasons = {}, {}
+    if origin:
+        folder = os.path.realpath(origin)
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            names = []
+        for name, need in release_tarballs(names, files).items():
+            tree = release_name(name)
+            try:
+                with tarfile.open(os.path.join(folder, name)) as tf:
+                    paths = []
+                    for m in tf:
+                        parts = m.name.split("/", 1)
+                        if not m.isfile() or len(parts) < 2:
+                            continue
+                        paths.append(parts[1])
+                        if parts[1] in need:
+                            key = text_key("origin", f"{tree}:{parts[1]}")
+                            origin_reasons[(tree, parts[1])] = key
+                            keep(key, m.size, lambda m=m: tf.extractfile(m).read())
+                    trees[tree] = sorted(paths)[:MAX_TREE]
+            except (tarfile.TarError, OSError):
+                pass
+
+    for f in files:
+        key = f["textKey"]
+        f["textOmitted"] = reasons.get(key)
+        if f["textOmitted"]:
+            f["textKey"] = None
+        key = origin_reasons.get((f["origin_tree"], f["origin_file"]))
+        f["originOmitted"] = reasons.get(key) if key else "no_original"
+        f["originKey"] = None if f["originOmitted"] else key
+    index = {"schema": 1, "items": items, "tree": source_tree(base, [f["path"] for f in files]) if base else [],
+             "originTrees": trees}
+    return index, {"schema": 1, "texts": texts}
 
 
 def covers(d, item):
@@ -457,7 +570,7 @@ def malformed(d):
     """A field of the wrong type: the file was not written by the review page."""
     if not isinstance(d, dict):
         return True
-    if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as")):
+    if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at")):
         return True
     for k in ("files", "others"):
         if k in d and not (isinstance(d[k], list) and all(isinstance(x, dict) and all(isinstance(v, str) for v in x.values()) for x in d[k])):
@@ -480,6 +593,116 @@ def valid(d):
     return not need or bool(str(d.get(need, "")).strip())
 
 
+# What a stored decision may carry, and how long each text may be.
+TEXT_LIMITS = {"component": 1000, "contest": 100, "choice": 1000, "decision": 20, "reason": 2000, "reviewer": 200,
+               "version": 200, "declared_as": 500, "at": 40}
+MAX_PINS = 20000
+
+
+def clean_decision(d):
+    """The known fields of a valid decision whose texts are within TEXT_LIMITS, else None."""
+    if not isinstance(d, dict):
+        return None
+    out = {k: d[k] for k in (*TEXT_LIMITS, "files", "others") if k in d}
+    if not valid(out) or any(len(out[k]) > n for k, n in TEXT_LIMITS.items() if k in out):
+        return None
+    for k, fields in (("files", ("key", "alt")), ("others", ("purl", "version", "license"))):
+        if k in out:
+            if len(out[k]) > MAX_PINS or any(len(v) > 1000 for x in out[k] for v in x.values()):
+                return None
+            out[k] = [{f: x[f] for f in fields if f in x} for x in out[k]]
+    if d.get("needs_sample") is True:
+        out["needs_sample"] = True
+    return out
+
+
+def same_key(d, item):
+    """True when a decision names this item, whether or not it still holds."""
+    if item.get("kind") == "contest":
+        return d.get("contest") == item["key"]
+    return not d.get("contest") and d.get("component") == item["key"]
+
+
+def pinned_in(d, item):
+    """How many of the files a decision is pinned to the item still matches."""
+    keys, alts = {f["rkey"] for f in item["files"]}, {f["akey"] for f in item["files"] if f["akey"]}
+    return sum(1 for p in d.get("files") or [] if isinstance(p, dict) and (p.get("key") in keys or p.get("alt") in alts))
+
+
+def item_of(d, items):
+    """The item a decision is about: one it holds for, else the one it shares the most files with."""
+    named = [i for i in items if same_key(d, i)]
+    return next((i for i in named if covers(d, i)), max(named, key=lambda i: pinned_in(d, i), default=None))
+
+
+def complete_decision(d, item):
+    """Fill what the item itself determines: the files the decision is pinned to and, for the origin of a
+    contest, the chosen candidate's version and the other candidates."""
+    d = dict(d)
+    if not d.get("files"):
+        d["files"] = [{"key": f["rkey"], "alt": f["akey"]} for f in item["files"]]
+    if d["decision"] == "origin" and item.get("kind") == "contest":
+        cands = {(f["purl"] or f["name_key"]): f for f in item["files"]}
+        win = cands.get(d.get("choice"))
+        if win:
+            d["component"], d["version"] = d["choice"], win["version"]
+            d["others"] = [{"purl": k, "version": f["version"], "license": ", ".join(f["licenses"])}
+                           for k, f in cands.items() if k != d["choice"]]
+            d.pop("needs_sample", None)
+            if any(CLASS_RANK[f["class"]] > CLASS_RANK[win["class"]] for f in cands.values()):
+                d["needs_sample"] = True
+    return d
+
+
+def previous_decision(item, decisions):
+    """The last decision made for this item that no longer holds, with what changed since, or None."""
+    for d in reversed(decisions):
+        if d["decision"] == "later" or not same_key(d, item):
+            continue
+        if item.get("shared") and d.get("files") and not pinned_in(d, item):
+            continue    # it was made for the other item of this key
+        if covers(d, item):
+            break
+        else:
+            pins = [p for p in d.get("files") or [] if isinstance(p, dict)]
+            keys, alts = {p.get("key") for p in pins}, {p.get("alt") for p in pins if p.get("alt")}
+            new = [f for f in item["files"] if f["rkey"] not in keys and f["akey"] not in alts]
+            # a file that is gone has no path in the decision, so only their number is known
+            return {"decision": d, "newFiles": [f["path"] for f in new],
+                    "missingFiles": max(0, len(pins) - (len(item["files"]) - len(new)))}
+    return None
+
+
+def item_state(item, decisions):
+    """(state, decision, previous). state is decided, recheck (decided before, but the matched files or
+    candidates changed), or the tier: decide, auto, reference. decision may be a `later` mark."""
+    d = last_entry(item, decisions, quiet=True)
+    if d and d["decision"] != "later":
+        return "decided", d, None
+    previous = previous_decision(item, decisions)    # a `later` mark does not hide it
+    return ("recheck" if previous else item["tier"]), d, previous
+
+
+def tally(items, done):
+    """The numbers of the queue. `decide`, `auto` and `reference` count the items with no decision that
+    holds, by tier, and `recheck` says how many of those were decided before the files changed. `total` is
+    what needs a decision before any is made."""
+    out = {"decide": 0, "auto": 0, "reference": 0, "decided": 0, "total": 0, "recheck": 0}
+    reasons = collections.Counter()
+    for i in items:
+        out["total"] += i["tier"] == "decide"
+        state = item_state(i, done)[0]
+        if state == "decided":
+            out["decided"] += 1
+            continue
+        out[i["tier"]] += 1
+        out["recheck"] += state == "recheck"
+        if i["tier"] == "decide":
+            reasons.update(i["reasons"])
+    out["reasons"] = dict(reasons)
+    return out
+
+
 def load_decisions(path):
     if not path or not os.path.isfile(path):
         return []
@@ -497,10 +720,10 @@ def load_decisions(path):
     return good
 
 
-def last_entry(item, decisions):
+def last_entry(item, decisions, quiet=False):
     """The entry that holds for the item, including a `later` mark."""
     hits = [d for d in decisions if covers(d, item)]
-    if len({(d["decision"], d.get("choice", ""), d.get("version", "")) for d in hits if d["decision"] != "later"}) > 1:
+    if not quiet and len({(d["decision"], d.get("choice", ""), d.get("version", "")) for d in hits if d["decision"] != "later"}) > 1:
         print(f"[snippet-review] WARN: {item['key']} has conflicting decisions; the last one is used", file=sys.stderr)
     return hits[-1] if hits else None
 
@@ -1029,25 +1252,12 @@ def cmd_queue(args):
 
 
 def count_matches(raw_path, decisions=None):
-    """The tier sizes of the queue, or None when the raw result cannot be read. `decide` is what `queue`
-    lists; an item that has a decision is counted under `decided` only, whatever its tier. `total` is what
-    needs a decision before any is made, so `total - decide` of them are done. The web server calls this."""
+    """The numbers of `tally` for a raw result and a decisions file, or None when the raw result cannot be
+    read. The web server calls this."""
     raw = read_raw(raw_path)
     if raw is None:
         return None
-    done = load_decisions(decisions)
-    out = {"decide": 0, "auto": 0, "reference": 0, "decided": 0, "total": 0}
-    reasons = collections.Counter()
-    for i in groups_of(raw):
-        out["total"] += i["tier"] == "decide"
-        if verdict_of(i, done):
-            out["decided"] += 1
-            continue
-        out[i["tier"]] += 1
-        if i["tier"] == "decide":
-            reasons.update(i["reasons"])
-    out["reasons"] = dict(reasons)
-    return out
+    return tally(groups_of(raw), load_decisions(decisions))
 
 
 def cmd_counts(args):
@@ -1072,6 +1282,29 @@ def component_of(item, review):
          "licenses": [{"license": {"name": n}} for n in item.get("licenses") or []],
          "properties": [p for p in props if p["value"]]}
     return {k: v for k, v in c.items() if v not in (None, "", [])}
+
+
+def write_review_data(args, which):
+    raw = read_raw(args.raw)
+    if raw is None:
+        return 1
+    index, texts = review_data(raw, args.root, args.origin)
+    if which == "index":
+        base = os.path.basename(args.raw)
+        index["name"] = base[:-len("_vendored_raw.json")] if base.endswith("_vendored_raw.json") else ""
+    if which == "index" and args.texts_out:    # both from one pass over the sources
+        with open(args.texts_out, "w", encoding="utf-8", errors="replace") as fh:
+            json.dump(texts, fh, ensure_ascii=False)
+    json.dump(index if which == "index" else texts, sys.stdout, ensure_ascii=False)
+    return 0
+
+
+def cmd_index(args):
+    return write_review_data(args, "index")
+
+
+def cmd_texts(args):
+    return write_review_data(args, "texts")
 
 
 def cmd_stamp(args):
@@ -1148,15 +1381,27 @@ def cmd_apply_bom(args):
     except (OSError, ValueError, RecursionError):
         return 3
     done = load_decisions(args.decisions)    # with the `later` marks: one that comes last undoes a decision
+    reviewed, summary = apply_to_bom(bom, raw, done)
+    if reviewed is None:
+        if summary.pop("later"):
+            print("[snippet-review] only 'later' marks apply to this scan: those items are still waiting for a decision, "
+                  "so there is nothing to apply", file=sys.stderr)
+        print(json.dumps(summary), file=sys.stderr)
+        return 2
+    print(json.dumps(reviewed, ensure_ascii=False, indent=2))
+    print(json.dumps(summary), file=sys.stderr)
+    return 0
+
+
+def apply_to_bom(bom, raw, done):
+    """(SBOM, summary) with the decisions applied to the components the match scan added; `bom` is
+    changed in place. (None, {decisions, matched: 0, later}) when no decision holds for this scan."""
     settled = sum(1 for d in done if d["decision"] != "later")
     items = groups_of(raw)
     matched = sum(1 for i in items if verdict_of(i, done))
     if not matched:
-        if done and (not settled or any((last_entry(i, done) or {}).get("decision") == "later" for i in items)):
-            print("[snippet-review] only 'later' marks apply to this scan: those items are still waiting for a decision, "
-                  "so there is nothing to apply", file=sys.stderr)
-        print(json.dumps({"decisions": settled, "matched": 0}), file=sys.stderr)
-        return 2
+        later = bool(done) and (not settled or any((last_entry(i, done) or {}).get("decision") == "later" for i in items))
+        return None, {"decisions": settled, "matched": 0, "later": later}
 
     def from_match(c):
         return any(p.get("name") == "bomlens:identifiedBy" and p.get("value") == "scanoss" for p in c.get("properties") or [])
@@ -1176,10 +1421,8 @@ def cmd_apply_bom(args):
     drop_refs(bom, gone)
     if isinstance(bom.get("version"), int):
         bom["version"] += 1
-    print(json.dumps(bom, ensure_ascii=False, indent=2))
-    print(json.dumps({"decisions": settled, "matched": matched, "leftOut": dropped, "pending": pending,
-                      "components": len(bom["components"])}), file=sys.stderr)
-    return 0
+    return bom, {"decisions": settled, "matched": matched, "leftOut": dropped, "pending": pending,
+                 "components": len(bom["components"])}
 
 
 def set_version(comp, version):
@@ -1297,6 +1540,10 @@ def main(argv=None):
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
     s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
     b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.set_defaults(fn=cmd_apply_bom)
+    for name, fn in (("index", cmd_index), ("texts", cmd_texts)):
+        r = sub.add_parser(name); r.add_argument("raw"); r.add_argument("--root"); r.add_argument("--origin"); r.set_defaults(fn=fn)
+        if name == "index":
+            r.add_argument("--texts-out")
     args = ap.parse_args(argv)
     return args.fn(args)
 
