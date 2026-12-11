@@ -164,7 +164,8 @@ suffixes_in_code=$(awk '/^ARTIFACT_SUFFIXES = \(/,/^\)/' "$SERVER" \
     | grep -v '^[[:space:]]*#' \
     | grep -oE '"_[A-Za-z0-9._-]+"' \
     | tr -d '"' \
-    | grep -E '^_[A-Za-z0-9._-]+$')
+    | grep -E '^_[A-Za-z0-9._-]+$' || true)
+[ -n "$suffixes_in_code" ] || { echo "ERROR: could not find the ARTIFACT_SUFFIXES tuple in $SERVER"; exit 2; }
 
 registry_suffixes=$(printf '%s\n' "$REGISTRY" | awk -F ' :: ' 'NF==4 {gsub(/ /,"",$1); print $1}')
 
@@ -195,7 +196,7 @@ while IFS= read -r line; do
         continue
     fi
 
-    in_code=$(printf '%s\n' "$suffixes_in_code" | grep -qFx "$suf" && echo yes || echo no)
+    in_code=$(grep -qFx "$suf" <<<"$suffixes_in_code" && echo yes || echo no)
     if [ "$web" != "$in_code" ]; then
         if [ "$web" = "yes" ]; then
             echo "FAIL: $suf should be in server.py's ARTIFACT_SUFFIXES (web UI results/download/delete) but is not."
@@ -220,7 +221,7 @@ done < <(printf '%s\n' "$REGISTRY")
 # that the registry has never heard of.
 while IFS= read -r suf; do
     [ -z "$suf" ] && continue
-    if ! printf '%s\n' "$registry_suffixes" | grep -qFx "$suf"; then
+    if ! grep -qFx "$suf" <<<"$registry_suffixes"; then
         echo "FAIL: server.py's ARTIFACT_SUFFIXES has '$suf', which is not in the REGISTRY here."
         echo "      Add a line for it in scripts/check-artifact-registry-sync.sh."
         fail=1
@@ -239,14 +240,14 @@ while IFS= read -r suf; do
     [ -z "$suf" ] && continue
     stem="${suf%.}"
     if [ "$stem" != "$suf" ]; then
-        if ! printf '%s\n' "$registry_suffixes" | grep -qF "$stem"; then
+        if ! grep -qF "$stem" <<<"$registry_suffixes"; then
             echo "FAIL: entrypoint.sh writes a '${stem}.<ext>' family the REGISTRY has no entry for."
             echo "      Add a line for it in scripts/check-artifact-registry-sync.sh."
             fail=1
         fi
         continue
     fi
-    if ! printf '%s\n' "$registry_suffixes" | grep -qFx "$suf"; then
+    if ! grep -qFx "$suf" <<<"$registry_suffixes"; then
         echo "FAIL: entrypoint.sh writes '$suf', which is not in the REGISTRY here."
         echo "      Add a line for it in scripts/check-artifact-registry-sync.sh."
         fail=1
@@ -262,24 +263,24 @@ cleanup_suffixes=$(awk '/^KNOWN_ARTIFACT_SUFFIXES=\(/,/^\)/' "$ENTRYPOINT" \
     | grep -v '^[[:space:]]*#' \
     | grep -v '^KNOWN_ARTIFACT_SUFFIXES=' \
     | grep -oE '_[A-Za-z0-9._-]+' \
-    | grep -E '^_[A-Za-z0-9._-]+$' | sort -u)
+    | grep -E '^_[A-Za-z0-9._-]+$' | sort -u || true)
 if [ -z "$cleanup_suffixes" ]; then
     echo "FAIL: could not find entrypoint.sh's KNOWN_ARTIFACT_SUFFIXES array (stale-artifact cleanup)."
     fail=1
 else
     while IFS= read -r suf; do
         [ -z "$suf" ] && continue
-        if printf '%s\n' "$CLEANUP_EXEMPT" | grep -qFx "$suf"; then
+        if grep -qFx "$suf" <<<"$CLEANUP_EXEMPT"; then
             continue
         fi
-        if ! printf '%s\n' "$cleanup_suffixes" | grep -qFx "$suf"; then
+        if ! grep -qFx "$suf" <<<"$cleanup_suffixes"; then
             echo "FAIL: $suf is in the REGISTRY but missing from entrypoint.sh's KNOWN_ARTIFACT_SUFFIXES, so a re-scan would not clean up a stale one."
             fail=1
         fi
     done < <(printf '%s\n' "$registry_suffixes")
     while IFS= read -r suf; do
         [ -z "$suf" ] && continue
-        if ! printf '%s\n' "$registry_suffixes" | grep -qFx "$suf"; then
+        if ! grep -qFx "$suf" <<<"$registry_suffixes"; then
             echo "FAIL: entrypoint.sh's KNOWN_ARTIFACT_SUFFIXES has '$suf', which is not in the REGISTRY here."
             echo "      Add a line for it in scripts/check-artifact-registry-sync.sh."
             fail=1
