@@ -863,6 +863,10 @@ fi
 # `<image>.extracted/`, so the text after the last of either marker is the path as
 # it exists inside the firmware — keep exactly that.
 #
+# syft names a file relative to the directory it scanned, with a leading slash
+# (`/usr/lib/os.py`), so only a path under this scan's work directory is a temp
+# path to reduce to its file name.
+#
 # Both markers have to be handled, not just unblob's. When only `_extract/` was
 # stripped, the same file appeared twice — once as `bin/openssl` and once as
 # `sqfs.img.extracted/bin/openssl` — because the dedupe key differed.
@@ -873,12 +877,12 @@ fi
 # reads as a result rather than as the empty answer it is. It carries no version,
 # no purl and no CPE, so nothing downstream can use it either. Drop it.
 comps_of() {
-    jq -c '[.components[]? | select((.name // "") != "")
+    jq -c --arg work "$WORK" '[.components[]? | select((.name // "") != "")
            | select((.name // "") | startswith("CVEBINTOOL-") | not)
            | .name |= (([splits("_extract/|[.]extracted/")] | last) as $tail
                        | if ($tail | length) > 0 and $tail != . then $tail
-                         elif startswith("/") then (split("/") | last)
-                         else . end)]' "$1" 2>/dev/null || echo '[]'
+                         elif startswith($work + "/") then (split("/") | last)
+                         else ltrimstr("/") end)]' "$1" 2>/dev/null || echo '[]'
 }
 comps_of "$PKG_SBOM" > "$WORK/pkg-comps.json"
 comps_of "$BIN_SBOM" > "$WORK/bin-comps.json"

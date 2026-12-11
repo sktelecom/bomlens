@@ -2909,29 +2909,34 @@ cat > "$WORK/fw-names.json" <<'JSON'
  {"name":"/usr/lib/libfoo.so.1","type":"file"},
  {"name":"busybox","version":"1.36.1","type":"library","purl":"pkg:deb/debian/busybox@1.36.1"},
  {"name":"CVEBINTOOL-zstd-uncompressed_extract","type":"application"},
- {"name":"","type":"file"}
+ {"name":"","type":"file"},
+ {"name":"/tmp/tmp.aBcD/loose.bin","type":"file"}
 ]}
 JSON
-# The same expression scan-firmware.sh's comps_of() applies.
-jq -c '[.components[]? | select((.name // "") != "")
-       | .name |= (if test("_extract/") then (split("_extract/") | last)
-                   elif startswith("/") then (split("/") | last)
-                   else . end)]' "$WORK/fw-names.json" > "$WORK/fw-names-out.json"
-
+WORK_INPUT="$WORK/fw-names.json"
+# The function itself, taken from scan-firmware.sh. WORK is that scan's temp
+# directory, /tmp/tmp.aBcD in the input above.
+(
+    eval "$(sed -n '/^comps_of() {/,/^}/p' "$LIB/scan-firmware.sh")"
+    WORK=/tmp/tmp.aBcD
+    comps_of "$WORK_INPUT"
+) > "$WORK/fw-names-out.json" 2>/dev/null
 leaked=$(jq '[.[] | select(.name | test("^/|/tmp/|_extract/"))] | length' "$WORK/fw-names-out.json")
 [ "$leaked" = "0" ] && pass "firmware names: no unpack/absolute path survives" || fail "firmware names: $leaked component(s) still carry a path"
 n1=$(jq -r '.[0].name' "$WORK/fw-names-out.json")
 [ "$n1" = "usr/bin/findmnt" ] && pass "firmware names: path inside the firmware is kept" || fail "firmware names: got '$n1', expected usr/bin/findmnt"
 n2=$(jq -r '.[1].name' "$WORK/fw-names-out.json")
-[ "$n2" = "libfoo.so.1" ] && pass "firmware names: a plain absolute path falls back to its basename" || fail "firmware names: got '$n2', expected libfoo.so.1"
+[ "$n2" = "usr/lib/libfoo.so.1" ] && pass "firmware names: a path relative to the scanned root is kept" || fail "firmware names: got '$n2', expected usr/lib/libfoo.so.1"
 # A package name must pass through untouched, or dedupe by name@version breaks.
 n3=$(jq -r '.[2].name' "$WORK/fw-names-out.json")
 [ "$n3" = "busybox" ] && pass "firmware names: package names are left alone" || fail "firmware names: package name became '$n3'"
-# The cve-bin-tool marker ends in _extract but has no trailing slash: not a path.
-n4=$(jq -r '.[3].name' "$WORK/fw-names-out.json")
-[ "$n4" = "CVEBINTOOL-zstd-uncompressed_extract" ] && pass "firmware names: a name merely ending in _extract is not truncated" || fail "firmware names: marker became '$n4'"
+# cve-bin-tool's placeholder for the directory it was pointed at is not a component.
+n4=$(jq '[.[] | select(.name | startswith("CVEBINTOOL"))] | length' "$WORK/fw-names-out.json")
+[ "$n4" = "0" ] && pass "firmware names: the cve-bin-tool placeholder is dropped" || fail "firmware names: $n4 placeholder(s) kept"
 cnt=$(jq 'length' "$WORK/fw-names-out.json")
 [ "$cnt" = "4" ] && pass "firmware names: the empty-name component is dropped" || fail "firmware names: kept $cnt components, expected 4"
+n5=$(jq -r '.[3].name' "$WORK/fw-names-out.json")
+[ "$n5" = "loose.bin" ] && pass "firmware names: a work directory path falls back to its basename" || fail "firmware names: got '$n5', expected loose.bin"
 
 echo "== D-4: validate-sbom.sh emits a conformance report for clean SPDX Tag-Value =="
 # grep -c exits 1 on zero matches, so the old `grep -cE … || echo 0` appended a
