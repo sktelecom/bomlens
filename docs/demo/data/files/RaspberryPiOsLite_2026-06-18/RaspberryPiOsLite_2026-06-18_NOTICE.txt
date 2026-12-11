@@ -1,7 +1,7 @@
 Third-party Open Source Licenses for RaspberryPiOsLite
-Generated: 2026-12-08T14:37:26Z
-Total components: 60123 · Distinct licenses: 397
-Counted: 2228 libraries, 632 OS packages, 1 operating system, 57262 files
+Generated: 2026-12-11T12:57:28Z
+Total components: 39263 · Distinct licenses: 398
+Counted: 2223 libraries, 632 OS packages, 1 operating system, 36407 files
 
 This product includes the following open source software.
 Each component lists its source/download location and copyright/attribution.
@@ -873,9 +873,10 @@ Components (121):
       Source: pkg:deb/debian/vim-tiny@9.1.1230-2?arch=arm64&distro=debian-13.5&epoch=2
 
 License: BSD-3-Clause
-Components (204):
+Components (208):
   - 7zip@25.01+dfsg-1~deb13u2
       Source: pkg:deb/debian/7zip@25.01%2Bdfsg-1~deb13u2?arch=arm64&distro=debian-13.5
+  - Catalogued files (4) — paths recorded by the scan, listed in the SBOM, not components
   - alsa-topology-conf@1.2.5.1-3
       Source: pkg:deb/debian/alsa-topology-conf@1.2.5.1-3?arch=all&distro=debian-13.5
   - alsa-ucm-conf@1.2.14-1
@@ -1280,6 +1281,10 @@ Components (204):
       Source: pkg:deb/debian/wpasupplicant@2.10-24?arch=arm64&distro=debian-13.5&epoch=2
   - zstd@1.5.7+dfsg-1
       Source: pkg:deb/debian/zstd@1.5.7%2Bdfsg-1?arch=arm64&distro=debian-13.5
+
+License: BSD-3-Clause OR GPL-2.0-only
+Components (1):
+  - Catalogued files (1) — paths recorded by the scan, listed in the SBOM, not components
 
 License: BSD-3-clause-with-weird-numbering
 Components (4):
@@ -2339,7 +2344,8 @@ Components (1):
       Source: pkg:deb/debian/kbd@2.7.1-2?arch=arm64&distro=debian-13.5
 
 License: GPL-2.0-only
-Components (300):
+Components (302):
+  - Catalogued files (2) — paths recorded by the scan, listed in the SBOM, not components
   - adduser@3.152
       Source: pkg:deb/debian/adduser@3.152?arch=all&distro=debian-13.5
   - alsa-utils@1.2.14-1+rpt1
@@ -2943,7 +2949,7 @@ Components (300):
 
 License: GPL-2.0-only OR GPL-3.0-only
 Components (1):
-  - dnsmasq
+  - Catalogued files (1) — paths recorded by the scan, listed in the SBOM, not components
 
 License: GPL-2.0-only-WITH-Linux-syscall-note
 Components (2):
@@ -3762,7 +3768,8 @@ Components (133):
       Source: pkg:deb/debian/xz-utils@5.8.1-1?arch=arm64&distro=debian-13.5
 
 License: GPL-3.0-or-later
-Components (119):
+Components (122):
+  - Catalogued files (3) — paths recorded by the scan, listed in the SBOM, not components
   - bash@5.2.37-2+b9
       Source: pkg:deb/debian/bash@5.2.37-2%2Bb9?arch=arm64&distro=debian-13.5
   - bsdextrautils@2.41-5
@@ -5554,7 +5561,8 @@ Components (2):
       Source: pkg:deb/debian/manpages@6.9.1-1?arch=all&distro=debian-13.5
 
 License: MIT
-Components (185):
+Components (187):
+  - Catalogued files (1) — paths recorded by the scan, listed in the SBOM, not components
   - apt-utils@3.0.3
       Source: pkg:deb/debian/apt-utils@3.0.3?arch=arm64&distro=debian-13.5
   - apt@3.0.3
@@ -5884,6 +5892,8 @@ Components (185):
       Source: pkg:deb/debian/rpi-eeprom@28.27-1?arch=all&distro=debian-13.5
   - rpi-update@20230904
       Source: pkg:deb/debian/rpi-update@20230904?arch=all&distro=debian-13.5
+  - setuptools@78.1.1
+      Source: https://pypi.org/project/setuptools/78.1.1/
   - smbus2@0.4.3
       Source: https://pypi.org/project/smbus2/0.4.3/
   - spidev@3.6
@@ -6119,8 +6129,8 @@ Components (4):
       Source: pkg:deb/debian/libboost-thread1.83.0@1.83.0-4.2?arch=arm64&distro=debian-13.5
 
 License: NOASSERTION
-Components (57351):
-  - Catalogued files (57262) — paths recorded by the scan, listed in the SBOM, not components
+Components (36476):
+  - Catalogued files (36392) — paths recorded by the scan, listed in the SBOM, not components
   - arrow@1.3.0
       Source: https://pypi.org/project/arrow/1.3.0/
   - blinker@1.9.0
@@ -6133,7 +6143,6 @@ Components (57351):
       Source: https://pkg.go.dev/connect.raspberrypi.com@v1.5.0-beta2.0.20260616142408-93ba838aad96
   - debian@13.5
       Source: https://www.debian.org/
-  - dhcpcd
   - github.com/aymanbagabas/go-osc52/v2@v2.0.1
       Source: https://pkg.go.dev/github.com/aymanbagabas/go-osc52/v2@v2.0.1
   - github.com/cenkalti/backoff/v5@v5.0.3
@@ -6251,8 +6260,6 @@ Components (57351):
       Source: https://pypi.org/project/jinja2/3.1.6/
   - libintl@0.23.1
       Source: https://repo1.maven.org/maven2/libintl/libintl/0.23.1/
-  - libnl
-  - libusb
   - linux_kernel@6.18.34
       Source: pkg:github/gregkh/linux@v6.18.34
   - markdown-it-py@3.0.0
@@ -6277,11 +6284,8 @@ Components (57351):
       Source: https://pypi.org/project/rpds-py/0.21.0/
   - rpi-keyboard-config@1.0
       Source: https://pypi.org/project/rpi-keyboard-config/1.0/
-  - setuptools@78.1.1
-      Source: https://pypi.org/project/setuptools/78.1.1/
   - urllib3@2.3.0
       Source: https://pypi.org/project/urllib3/2.3.0/
-  - xz
 
 License: NTP
 Components (2):
@@ -7905,7 +7909,8 @@ Components (5):
       Source: pkg:deb/debian/firmware-realtek@20250410-2%2Brpt1?arch=all&distro=debian-13.5&epoch=1
 
 License: blessing
-Components (1):
+Components (2):
+  - Catalogued files (1) — paths recorded by the scan, listed in the SBOM, not components
   - sqlite
 
 License: brg-endian
@@ -7914,7 +7919,8 @@ Components (1):
       Source: pkg:deb/debian/libqt6core6t64@6.8.2%2Bdfsg-9%2Bdeb13u2?arch=arm64&distro=debian-13.5
 
 License: bzip2-1.0.6
-Components (2):
+Components (3):
+  - Catalogued files (1) — paths recorded by the scan, listed in the SBOM, not components
   - libglib2.0-0t64@2.84.4-3~deb13u3
       Source: pkg:deb/debian/libglib2.0-0t64@2.84.4-3~deb13u3?arch=arm64&distro=debian-13.5
   - libglib2.0-data@2.84.4-3~deb13u3
@@ -7933,7 +7939,8 @@ Components (1):
       Source: pkg:deb/debian/sensible-utils@0.0.25?arch=all&distro=debian-13.5
 
 License: curl
-Components (6):
+Components (7):
+  - Catalogued files (1) — paths recorded by the scan, listed in the SBOM, not components
   - apt-utils@3.0.3
       Source: pkg:deb/debian/apt-utils@3.0.3?arch=arm64&distro=debian-13.5
   - apt@3.0.3

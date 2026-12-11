@@ -45877,7 +45877,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.15.9"
+        "name": "BomLens 1.15.10"
       }
     ],
     "component": {
@@ -45905,25 +45905,25 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-08T14:20:11Z",
+    "timestamp": "2026-12-11T12:42:31Z",
     "tools": {
       "components": [
         {
           "author": "anchore",
           "name": "syft",
           "type": "application",
-          "version": "1.54.1"
+          "version": "1.57.2"
         },
         {
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.15.9"
+          "version": "1.15.10"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:5a8c4037-ca55-4102-a03e-d1f572bc83fd",
+  "serialNumber": "urn:uuid:e9b6b764-a0d7-47a3-9627-b288b8fa5eca",
   "specVersion": "1.6",
   "version": 1,
   "compositions": [
