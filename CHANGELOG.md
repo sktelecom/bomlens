@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.10] - 2026-12-11
+
+### Added
+
+- A scan with vendored open source identification shows its source matches in the web UI: a "Source match review" section, and an entry on the overview with the number of items waiting for a decision.
+- That section reviews the matches inside the app. Your source tree stays beside the code, the original is shown side by side, decisions are saved as you make them and can be undone, a decisions file can be imported and exported, and the reviewed SBOM is made from the same screen.
+- The original file of a match is downloaded when the item is opened, and shown only when its hash matches the match result. `BOMLENS_FETCH_ORIGINALS=false` turns this off, as does `EXTERNAL_LOOKUP=false`.
+
+### Changed
+
+- The standalone source match review page uses the app's design, with search, tabs, decision buttons that stay in view and a "later" decision.
+
+### Fixed
+
+- `scan-sbom.sh --ui`, `sbom-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` to the web UI.
+- A failed source match lookup says why: an untrusted certificate, a busy service, the request limit or a refused key.
+
 ## [v1.15.9] - 2026-12-08
 
 ### Added
