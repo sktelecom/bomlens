@@ -613,6 +613,7 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
         esac
         echo "[firmware] syft: cataloging $extra_what beside the rootfs:" \
              "${extra_root#"$EXTRACT"/}"
+        printf '%s' "${extra_root#"$EXTRACT"/}" > "$WORK/extra/$extra_scanned.root"
         if ! catalog_packages "$extra_root" "$WORK/extra/$extra_scanned.cdx.json" firmware-extra-roots; then
             echo "[firmware] WARN: syft failed on ${extra_root#"$EXTRACT"/};" \
                  "its contents are not in the SBOM." >&2
@@ -863,6 +864,12 @@ fi
 # `<image>.extracted/`, so the text after the last of either marker is the path as
 # it exists inside the firmware — keep exactly that.
 #
+# syft names a file relative to the directory it scanned, with a leading slash
+# (`/usr/lib/os.py`), so only a path under this scan's work directory is a temp
+# path to reduce to its file name. A tree scanned beside the rootfs gets its own
+# directory put back in front, so that its /usr/lib/x stays apart from the
+# rootfs's.
+#
 # Both markers have to be handled, not just unblob's. When only `_extract/` was
 # stripped, the same file appeared twice — once as `bin/openssl` and once as
 # `sqfs.img.extracted/bin/openssl` — because the dedupe key differed.
@@ -873,12 +880,18 @@ fi
 # reads as a result rather than as the empty answer it is. It carries no version,
 # no purl and no CPE, so nothing downstream can use it either. Drop it.
 comps_of() {
-    jq -c '[.components[]? | select((.name // "") != "")
+    jq -c --arg work "$WORK" --arg real "$(cd "$WORK" 2>/dev/null && pwd -P)" --arg root "${2:-}" '
+        def tail_of: [splits("_extract/|[.]extracted/")] | last;
+        def under($d): $d != "" and startswith($d + "/");
+        ($root | if . == "" then "" else (. + "/" | tail_of) end) as $prefix
+        | [.components[]? | select((.name // "") != "")
            | select((.name // "") | startswith("CVEBINTOOL-") | not)
-           | .name |= (([splits("_extract/|[.]extracted/")] | last) as $tail
-                       | if ($tail | length) > 0 and $tail != . then $tail
-                         elif startswith("/") then (split("/") | last)
-                         else . end)]' "$1" 2>/dev/null || echo '[]'
+           | .name |= (tail_of as $tail
+                       | if $tail != . then $tail
+                         elif under($work) or under($real) then (split("/") | last)
+                         elif startswith("/") then $prefix + ltrimstr("/")
+                         else . end)
+           | select(.name != "")]' "$1" 2>/dev/null || echo '[]'
 }
 comps_of "$PKG_SBOM" > "$WORK/pkg-comps.json"
 comps_of "$BIN_SBOM" > "$WORK/bin-comps.json"
@@ -886,7 +899,7 @@ if [ "$extra_scanned" -gt 0 ] \
    && [ -n "$(find "$WORK/extra" -name '*.cdx.json' -print -quit 2>/dev/null)" ]; then
     for extra_out in "$WORK/extra"/*.cdx.json; do
         [ -f "$extra_out" ] || continue
-        comps_of "$extra_out"
+        comps_of "$extra_out" "$(cat "${extra_out%.cdx.json}.root" 2>/dev/null)"
     done | jq -s 'add // []' > "$EXTRA_COMPS"
 fi
 

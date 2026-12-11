@@ -42,6 +42,8 @@ if [ -z "$body" ]; then
     echo "[ERROR] could not lift comps_of out of scan-firmware.sh (was it renamed?)"; exit 1
 fi
 eval "$body"
+# comps_of reads the scan's work directory.
+export WORK=/tmp/tmp.aBcD
 
 echo "== an identification that found nothing reports nothing =="
 
