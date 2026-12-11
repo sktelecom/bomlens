@@ -39,7 +39,7 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 | `{Project}_{Version}_vendored_raw.json`, `_vendored_review.html`, `.ko.html` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 일치 결과와 검토 페이지. 스캔한 소스가 담기므로 일괄 내려받기에 들어가지 않음 |
 | `{Project}_{Version}_vendored_review.json`, `_vendored_texts.json` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 웹 UI가 읽는 검토 목록과 파일 본문. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
 | `{Project}_{Version}_match_decisions.json` | 웹 UI에서 소스 일치를 판정한 뒤 | 저장된 판정. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
-| `{Project}_{Version}_match_originals.json` | 웹 UI 검토 화면에서 원본 파일을 내려받은 뒤 | 내려받은 오픈소스 원본. 한 번만 받으려고 보관하며, 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
+| `{Project}_{Version}_{MD5}_match_originals.json` | 웹 UI 검토 화면에서 원본 파일을 내려받은 뒤 | 내려받은 오픈소스 원본. 한 번만 받으려고 보관하며, 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
 | `{Project}_{Version}_bom.reviewed.json` | 웹 UI 검토 화면에서 검토 반영 SBOM을 만든 뒤, 또는 검토 화면이 없는 스캔에 판정 파일을 적용한 뒤 | 소스 일치 판정을 반영한 SBOM 사본. 서명 없음 |
 | `{Project}_{Version}_security_trivy.json` | 보안보고서를 생성할 때, 다른 엔진(grype, cve-bin-tool, Yocto)이 결과를 더한 경우 | `_security.json`으로 병합하기 전에 따로 남긴 Trivy 자체 결과 |
 | `{Project}_{Version}_cdxgen.log` | CLI 소스 스캔에서 의존성 준비 단계가 실패한 경우(SBOM의 `bomlens:pipeline-step-failed`에 기록됨) | 원인을 찾을 수 있도록 남긴 1단계 로그(준비 단계와 cdxgen 출력). 진단용 파일이므로 배포하지 않습니다. URL에 든 자격 증명(`scheme://user:pass@`는 `scheme://***@`로 바뀜)과 Authorization, 토큰, 비밀번호, 시크릿, API 키 값은 가리지만 내부 호스트 이름은 그대로 남습니다. 같은 프로젝트와 버전을 다시 스캔하기 전에 지웁니다 |
