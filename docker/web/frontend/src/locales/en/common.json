@@ -233,20 +233,23 @@
       "openSource": "Open the source",
       "originHint": "What you can do: open the source and check the original file at these lines. To see both side by side, download the release sources and build the review page on the command line with --origin from this scan's results folder (see the guide).",
       "omitted": {
-        "ours": {
-          "no_source": "The scan kept no copy of your source files.",
-          "unreadable": "This file could not be read.",
-          "file_too_large": "This file is over the 4 MB limit, so its content was not kept.",
-          "total_limit": "The scan reached the 64 MB limit for file contents, so this one was not kept.",
-          "no_original": "This file could not be read."
-        },
-        "orig": {
-          "no_original": "The web UI does not fetch original sources. A scan sends only file fingerprints, and the match service answers with names and line numbers, not text.",
-          "no_source": "The scan kept no copy of the original.",
-          "unreadable": "The original file could not be read.",
-          "file_too_large": "The original file is over the 4 MB limit, so its content was not kept.",
-          "total_limit": "The scan reached the 64 MB limit for file contents, so the original was not kept."
-        }
+        "no_source": "The scan kept no copy of your source files.",
+        "unreadable": "This file could not be read.",
+        "file_too_large": "This file is over the 4 MB limit, so its content was not kept.",
+        "total_limit": "The scan reached the 64 MB limit for file contents, so this one was not kept."
+      },
+      "fetching": "Downloading the original file",
+      "retry": "Try again",
+      "fetch": {
+        "stored": "The original file could not be read.",
+        "disabled": "Downloading original files is switched off (BOMLENS_FETCH_ORIGINALS or EXTERNAL_LOOKUP is false).",
+        "offline": "The server that holds the file could not be reached. Check the network connection of the computer running BomLens.",
+        "upstream": "The server that holds the file refused the request or failed.",
+        "not_found": "No known address holds this file.",
+        "too_large": "The original file or its release archive is over the size limit.",
+        "hash_mismatch": "A file was downloaded, but its content is not the matched file, so it is not shown.",
+        "blocked": "The address of this file is not a public https address, so it was not requested.",
+        "other": "The original file could not be downloaded."
       }
     },
     "candidates": {

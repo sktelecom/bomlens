@@ -168,12 +168,34 @@ export interface FakeReview {
   decisions: Entry[];
 }
 
+export type OriginRequest = { item: string; file: number };
+export type OriginReply = { status?: number; body: Record<string, unknown> };
+
+/** The server's answer for a fetched original. */
+export const fetchedOrigin = (req: OriginRequest): OriginReply => ({
+  body: { ...req, text: ORIGINAL, source: "repository", cached: false },
+});
+
+/** The server's refusal to fetch one. */
+export const originError = (code: string, status: number): OriginReply => ({
+  status,
+  body: { error: `refused: ${code}`, code },
+});
+
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 
 export async function fakeReview(
   page: Page,
-  { items = ITEMS, originTrees = {} }: { items?: Item[]; originTrees?: Record<string, string[]> } = {},
+  {
+    items = ITEMS,
+    originTrees = {},
+    origin = () => originError("not_found", 404),
+  }: {
+    items?: Item[];
+    originTrees?: Record<string, string[]>;
+    origin?: (req: OriginRequest) => OriginReply | Promise<OriginReply>;
+  } = {},
 ): Promise<FakeReview> {
   const state: FakeReview = { sent: [], decisions: [] };
   let version = 0;
@@ -247,6 +269,10 @@ export async function fakeReview(
   await page.route(/\/match-review\/text\?/, (r) => {
     const key = new URL(r.request().url()).searchParams.get("key")!;
     return json(r, { key, text: key === "orig" ? ORIGINAL : OURS });
+  });
+  await page.route(/\/match-review\/origin\?/, async (r) => {
+    const reply = await origin(r.request().postDataJSON());
+    await json(r, reply.body, reply.status);
   });
   await page.route(/\/match-review\/decisions\?/, (r) => {
     const body = r.request().postDataJSON();

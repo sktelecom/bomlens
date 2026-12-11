@@ -7,13 +7,14 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   LinkExternalIcon,
+  SyncIcon,
   UnfoldIcon,
 } from "@primer/octicons-react";
 import { Button, IconButton, LinkButton, Spinner } from "@primer/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { loadMatchText, type MatchFile, type MatchTextOmitted } from "@/lib/api";
+import { loadMatchOrigin, loadMatchText, type MatchFile, type MatchTextOmitted } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
 import { languageForPath, splitHighlightedLines } from "@/lib/highlight";
 import { highlightSource } from "@/lib/highlight-runtime";
@@ -25,21 +26,36 @@ const ROWS = 3000;
 const HIGHLIGHT_CHARS = 300_000;
 
 type Loaded = { lines: string[]; html: string[] | null };
-type TextState = Loaded | "loading" | "failed" | null;
+type TextState = Loaded | "loading" | { failed: string } | null;
+type Source = () => Promise<string | { failed: string }>;
 
-/** One stored text, highlighted when it has a grammar. null: there is no key. */
-function useMatchText(scanId: string, key: string | null, path: string): TextState {
-  const [state, setState] = useState<TextState>(key ? "loading" : null);
+async function storedText(scanId: string, key: string) {
+  const text = await loadMatchText(scanId, key);
+  return text === null ? { failed: "unreadable" } : text;
+}
+
+async function fetchedOriginal(scanId: string, itemId: string, file: number) {
+  const got = await loadMatchOrigin(scanId, itemId, file);
+  return got.ok ? got.text : { failed: got.code ?? "other" };
+}
+
+/** Why a fetch can fail, as the server names it; anything else reads "other". */
+const FETCH_ERRORS = ["disabled", "offline", "upstream", "not_found", "too_large", "hash_mismatch", "blocked"];
+
+/** One text, highlighted when it has a grammar. null: there is nothing to read.
+ *  A new `attempt` reads it again. */
+function useMatchText(source: Source | null, path: string, attempt = 0): TextState {
+  const [state, setState] = useState<TextState>(source ? "loading" : null);
   useEffect(() => {
-    if (!key) {
+    if (!source) {
       setState(null);
       return;
     }
     let off = false;
     setState("loading");
-    void loadMatchText(scanId, key).then((text) => {
+    void source().then((text) => {
       if (off) return;
-      if (text === null) return setState("failed");
+      if (typeof text !== "string") return setState(text);
       const lines = textLines(text);
       setState({ lines, html: null });
       const language = languageForPath(path);
@@ -51,7 +67,7 @@ function useMatchText(scanId: string, key: string | null, path: string): TextSta
     return () => {
       off = true;
     };
-  }, [scanId, key, path]);
+  }, [source, path, attempt]);
   return state;
 }
 
@@ -68,6 +84,7 @@ function Code({ text, no, state }: { text: Loaded; no: number; state: string }) 
 
 export function MatchCompare({
   scanId,
+  itemId,
   file,
   fileIndex,
   fileCount,
@@ -77,6 +94,7 @@ export function MatchCompare({
   onRegion,
 }: {
   scanId: string;
+  itemId: string;
   file: MatchFile;
   fileIndex: number;
   fileCount: number;
@@ -89,16 +107,27 @@ export function MatchCompare({
 }) {
   const { t } = useTranslation();
   const fmt = useFormatNumber();
-  const ours = useMatchText(scanId, file.textKey, file.path);
-  const orig = useMatchText(scanId, file.originKey, file.origin_file || file.path);
+  const { textKey, originKey } = file;
+  const readOurs = useMemo(() => (textKey ? () => storedText(scanId, textKey) : null), [scanId, textKey]);
+  // Without a stored original the server is asked to fetch it.
+  const readOrig = useMemo(
+    () => (originKey ? () => storedText(scanId, originKey) : () => fetchedOriginal(scanId, itemId, fileIndex)),
+    [scanId, originKey, itemId, fileIndex],
+  );
+  const [attempt, setAttempt] = useState(0);
+  const ours = useMatchText(readOurs, file.path);
+  const orig = useMatchText(readOrig, file.origin_file || file.path, attempt);
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [limit, setLimit] = useState(ROWS);
   const scroller = useRef<HTMLDivElement>(null);
 
-  const mine = typeof ours === "object" ? ours : null;
-  const theirs = typeof orig === "object" ? orig : null;
-  const noOrigin = !file.originKey || orig === "failed";
+  const mine = typeof ours === "object" && ours && "lines" in ours ? ours : null;
+  const theirs = typeof orig === "object" && orig && "lines" in orig ? orig : null;
+  const failure = typeof orig === "object" && orig && "failed" in orig ? orig.failed : null;
+  const noOrigin = failure !== null;
+  const columns = noOrigin ? 3 : 6;
+  const paired = Boolean(theirs);
   const rows = useMemo(
     () =>
       mine
@@ -114,7 +143,7 @@ export function MatchCompare({
   const regions = rows.filter((r) => r.kind === "region").length || (mine ? regionsOf(file.lines, mine.lines.length).length : 0);
   // The keyboard counts past either end; the region wraps round.
   const at = regions ? ((region % regions) + regions) % regions : 0;
-  const ready = Boolean(mine) && (noOrigin || Boolean(theirs));
+  const ready = Boolean(mine);
   const regionRow = rows.findIndex((r) => r.kind === "region" && r.index === at);
   const shown = rows.slice(0, Math.max(limit, regionRow + ROWS / 10));
 
@@ -125,19 +154,33 @@ export function MatchCompare({
     const head = box?.querySelector<HTMLElement>("thead");
     const row = box?.querySelector<HTMLElement>(`[data-region="${at}"]`);
     if (box && row) box.scrollTop = row.offsetTop - (head?.offsetHeight ?? 0) - 4;
-  }, [ready, at, file.path, file.originKey]);
+  }, [ready, paired, at, file.path]);
 
-  const omitted = (side: "ours" | "orig", why: MatchTextOmitted | null) =>
-    t(`matches.compare.omitted.${side}.${why ?? "unreadable"}`);
+  const omitted = (why: MatchTextOmitted | null) => t(`matches.compare.omitted.${why ?? "unreadable"}`);
+  const reason = file.originKey
+    ? t("matches.compare.fetch.stored")
+    : t(`matches.compare.fetch.${FETCH_ERRORS.includes(failure ?? "") ? failure : "other"}`);
+  const retry = () => {
+    setAttempt((n) => n + 1);
+    // The button goes away with the card; keep the focus on the comparison.
+    scroller.current?.focus({ preventScroll: true });
+  };
   const range = (r: [number, number] | null) => (r ? `${r[0]}-${r[1]}` : t("matches.compare.none"));
 
   const originCard = noOrigin && (
     <aside className="bl-box bl-mr-card" data-testid="origin-missing">
       <div className="bl-box-body bl-stack-8">
         <h3 className="bl-mr-h3">{t("matches.compare.noOriginTitle")}</h3>
-        <p className="bl-muted bl-small bl-flat">
-          {orig === "failed" ? omitted("orig", "unreadable") : omitted("orig", file.originOmitted)}
+        <p className="bl-muted bl-small bl-flat" role="status">
+          {reason}
         </p>
+        {failure !== "disabled" && (
+          <p className="bl-flat">
+            <Button size="small" leadingVisual={SyncIcon} onClick={retry}>
+              {t("matches.compare.retry")}
+            </Button>
+          </p>
+        )}
         <dl className="bl-mr-dl">
           <dt>{t("matches.detail.source")}</dt>
           <dd className="bl-mono">{`${file.purl || file.component}${file.version ? `@${file.version}` : ""}`}</dd>
@@ -252,6 +295,12 @@ export function MatchCompare({
                       {file.origin_tree ? `${file.origin_tree}/` : ""}
                       {file.origin_file}
                     </span>
+                    {orig === "loading" && (
+                      <span className="bl-mr-row bl-muted" role="status" data-testid="origin-loading">
+                        <Spinner size="small" srText={null} />
+                        {t("matches.compare.fetching")}
+                      </span>
+                    )}
                   </th>
                 )}
               </tr>
@@ -259,19 +308,12 @@ export function MatchCompare({
             <tbody>
               {!mine && (
                 <tr>
-                  <td colSpan={noOrigin ? 3 : 6} className="bl-mr-note" data-testid="ours-missing">
+                  <td colSpan={columns} className="bl-mr-note" data-testid="ours-missing">
                     {ours === "loading" ? (
                       <Spinner size="small" srText={t("matches.loading")} />
                     ) : (
-                      omitted("ours", ours === "failed" ? "unreadable" : file.textOmitted)
+                      omitted(ours ? "unreadable" : file.textOmitted)
                     )}
-                  </td>
-                </tr>
-              )}
-              {mine && !noOrigin && !theirs && (
-                <tr>
-                  <td colSpan={6} className="bl-mr-note">
-                    <Spinner size="small" srText={t("matches.loading")} />
                   </td>
                 </tr>
               )}
@@ -280,10 +322,10 @@ export function MatchCompare({
                   if (row.kind === "region") {
                     return (
                       <tr key={i} data-region={row.index} className={row.index === at ? "bl-mr-region bl-mr-region-cur" : "bl-mr-region"}>
-                        <td colSpan={noOrigin ? 3 : 6}>
+                        <td colSpan={columns}>
                           <strong>{t("matches.compare.region", { i: fmt(row.index + 1) })}</strong>{" "}
                           <span className="bl-muted">
-                            {noOrigin
+                            {!paired
                               ? t("matches.compare.regionOurs", { a: range(row.a), n: fmt(row.lines) })
                               : row.differing
                                 ? t("matches.compare.regionDiff", { a: range(row.a), b: range(row.b), n: fmt(row.lines), d: fmt(row.differing) })
@@ -296,14 +338,14 @@ export function MatchCompare({
                   if (row.kind === "gap") {
                     return (
                       <tr key={i} className="bl-mr-gap">
-                        <td colSpan={noOrigin ? 3 : 6}>
+                        <td colSpan={columns}>
                           <Button
                             size="small"
                             variant="invisible"
                             leadingVisual={UnfoldIcon}
                             onClick={() => setExpanded((s) => new Set([...s, row.key]))}
                           >
-                            {noOrigin
+                            {!paired
                               ? t("matches.compare.gapOurs", { a: fmt(row.hiddenA) })
                               : t("matches.compare.gap", { a: fmt(row.hiddenA), b: fmt(row.hiddenB) })}
                           </Button>

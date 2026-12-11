@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, type Page } from "@playwright/test";
 
-import { fakeReview, ITEMS } from "./match-screen-fixtures";
+import { fakeReview, ITEMS, fetchedOrigin, originError, type OriginRequest } from "./match-screen-fixtures";
 
 // The source match review in the app: the lists, the comparison, decisions and
 // the reviewed SBOM.
@@ -121,8 +121,8 @@ test("a source with several candidates is chosen from a table with a reason", as
   await expect(table).toContainText("netsum");
   await expect(table).toContainText("tinysum");
   await expect(page.getByTestId("match-detail")).toContainText("different license obligations");
-  // The original of a web scan is not there: say why and where to look.
-  await expect(page.getByTestId("origin-missing")).toContainText("only file fingerprints");
+  // The original could not be fetched: say why and where to look.
+  await expect(page.getByTestId("origin-missing")).toContainText("No known address holds this file.");
   await expect(page.getByTestId("origin-missing").getByRole("link")).toHaveAttribute("href", "https://example.test/netsum");
   await page.keyboard.press("2");
   await expect(page.getByTestId("match-decision-bar")).toContainText("tinysum");
@@ -233,6 +233,13 @@ for (const theme of ["light", "dark"]) {
     }
     await rows(page).filter({ hasText: "checksum.c" }).click();
     await page.getByTestId("origin-missing").waitFor();
+    await check();
+    // The next candidate's original arrives, so the fetched side is measured too.
+    await page.route(/\/match-review\/origin\?/, (r) =>
+      r.fulfill({ contentType: "application/json", body: JSON.stringify(fetchedOrigin(r.request().postDataJSON()).body) }),
+    );
+    await page.keyboard.press("2");
+    await expect(page.getByTestId("match-compare")).toContainText("lines differ");
     await check();
     await page.keyboard.press("o");
     await page.getByRole("dialog").waitFor();
@@ -401,4 +408,76 @@ test("an original release tree is shown under ours when the scan has one", async
   const tree = page.getByTestId("match-tree");
   await expect(tree).toContainText("Original: libwidget");
   await expect(tree).toContainText("other.c");
+});
+
+test("an item without a stored original has it fetched and compared", async ({ page }) => {
+  const asked: OriginRequest[] = [];
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await fakeReview(page, {
+    origin: async (req) => {
+      asked.push(req);
+      if (req.file === 0) await held;
+      return fetchedOrigin(req);
+    },
+  });
+  await page.goto(REVIEW);
+  const compare = page.getByTestId("match-compare");
+  // Our file is readable while the original is on its way.
+  await expect(page.getByTestId("origin-loading")).toContainText("Downloading the original file");
+  await expect(compare).toContainText("int total = 0;");
+  await expect(page.getByTestId("origin-missing")).toHaveCount(0);
+  release();
+  await expect(page.getByTestId("origin-loading")).toHaveCount(0);
+  await expect(compare).toContainText("2 of 14 lines differ");
+  await expect(compare.locator("td.diff").first()).toBeVisible();
+  await expect(page.getByTestId("origin-missing")).toHaveCount(0);
+  // Another candidate is another file.
+  await page.keyboard.press("2");
+  await expect.poll(() => asked.map((a) => a.file)).toEqual([0, 1]);
+  expect(asked[1]).toEqual({ item: "contest:abc123", file: 1 });
+});
+
+test("a stored original is not fetched again", async ({ page }) => {
+  let asked = 0;
+  await fakeReview(page, {
+    origin: (req) => {
+      asked++;
+      return fetchedOrigin(req);
+    },
+  });
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  await expect(page.getByTestId("match-compare")).toContainText("2 of 14 lines differ");
+  expect(asked).toBe(0);
+});
+
+for (const [code, status, reason] of [
+  ["offline", 502, "could not be reached"],
+  ["upstream", 502, "refused the request or failed"],
+  ["not_found", 404, "No known address holds this file."],
+  ["too_large", 422, "over the size limit"],
+  ["hash_mismatch", 422, "not the matched file"],
+  ["blocked", 422, "not a public https address"],
+] as const) {
+  test(`a fetch that fails with ${code} says why and can be tried again`, async ({ page }) => {
+    let fail = true;
+    await fakeReview(page, { origin: (req) => (fail ? originError(code, status) : fetchedOrigin(req)) });
+    await page.goto(REVIEW);
+    const card = page.getByTestId("origin-missing");
+    await expect(card).toContainText(reason);
+    await expect(card).toContainText("src/widget.c");
+    fail = false;
+    await card.getByRole("button", { name: "Try again" }).click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByTestId("match-compare")).toContainText("2 of 14 lines differ");
+    await expect(page.getByRole("region", { name: /^Comparison of/ })).toBeFocused();
+  });
+}
+
+test("with fetching switched off there is nothing to try again", async ({ page }) => {
+  await fakeReview(page, { origin: () => originError("disabled", 403) });
+  await page.goto(REVIEW);
+  const card = page.getByTestId("origin-missing");
+  await expect(card).toContainText("switched off");
+  await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
 });

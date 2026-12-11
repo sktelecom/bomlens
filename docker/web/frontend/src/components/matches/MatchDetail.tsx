@@ -318,6 +318,7 @@ export function MatchDetail({
               <MatchCompare
                 key={`${item.kind}:${item.id}:${index}`}
                 scanId={scanId}
+                itemId={item.id}
                 file={file}
                 fileIndex={index}
                 fileCount={item.files.length}
