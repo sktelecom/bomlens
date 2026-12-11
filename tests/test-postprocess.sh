@@ -2933,6 +2933,13 @@ n3=$(jq -r '.[2].name' "$WORK/fw-names-out.json")
 # cve-bin-tool's placeholder for the directory it was pointed at is not a component.
 n4=$(jq '[.[] | select(.name | startswith("CVEBINTOOL"))] | length' "$WORK/fw-names-out.json")
 [ "$n4" = "0" ] && pass "firmware names: the cve-bin-tool placeholder is dropped" || fail "firmware names: $n4 placeholder(s) kept"
+# A tree scanned beside the rootfs keeps its directory, with the markers removed.
+n6=$(
+    eval "$(sed -n '/^comps_of() {/,/^}/p' "$LIB/scan-firmware.sh")"
+    WORK=/tmp/tmp.aBcD
+    comps_of "$WORK_INPUT" "fw.img_extract/part2" | jq -r '.[1].name'
+)
+[ "$n6" = "part2/usr/lib/libfoo.so.1" ] && pass "firmware names: a second filesystem stays apart from the rootfs" || fail "firmware names: got '$n6', expected part2/usr/lib/libfoo.so.1"
 cnt=$(jq 'length' "$WORK/fw-names-out.json")
 [ "$cnt" = "4" ] && pass "firmware names: the empty-name component is dropped" || fail "firmware names: kept $cnt components, expected 4"
 n5=$(jq -r '.[3].name' "$WORK/fw-names-out.json")
