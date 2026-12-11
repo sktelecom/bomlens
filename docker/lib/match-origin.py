@@ -479,7 +479,8 @@ def fetch(match, env=os.environ, gone=None):
         return content
 
     tries = []
-    file_url = match.get("file_url")
+    # The engine writes a single space when it knows no address.
+    file_url = str(match.get("file_url") or "").strip()
     if file_url:
         tries.append(("file_url", lambda g: plain(file_url, g, _service_headers(file_url, env))))
     url = match.get("url")

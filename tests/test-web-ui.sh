@@ -9739,6 +9739,9 @@ code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": "https://other.e
 check("a certificate for another name is refused", code == "upstream", code)
 socket.getaddrinfo, socket.create_connection = real_dns, real_connect
 
+code = result(lambda: mod.fetch({"hash": md5(b"x"), "file_url": " "}, {}))
+check("a blank file_url is no place to get the original from", code == "not_found", code)
+
 # bombs
 bomb = zipped([("a/x.c", b"\0" * (64 << 20))])
 check("a zip member far over the size limit is not unpacked",
