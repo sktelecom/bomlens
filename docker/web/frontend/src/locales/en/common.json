@@ -396,12 +396,15 @@
       "storageFull": "The storage this browser gives the page is full, so decisions made from now on are kept only until you close it. Download the decisions file before you close it."
     },
     "carry": {
-      "body": "Decisions from {{name}} can be carried over: {{usable}} still hold, {{recheck}} need another look.",
+      "body": "Decisions from {{name}} can be carried over: {{usable}} still hold.",
       "apply_one": "Carry over {{n}} decision",
       "apply_other": "Carry over {{n}} decisions",
       "dismiss": "Not now",
       "done_one": "Carried over {{n}} decision from {{version}}",
-      "done_other": "Carried over {{n}} decisions from {{version}}"
+      "done_other": "Carried over {{n}} decisions from {{version}}",
+      "bodyRecheck": "Decisions from {{name}} can be carried over: {{usable}} still hold. {{recheck}} need another look and stay where they are.",
+      "what": "carried over from {{version}}",
+      "sourceChanged": "The earlier scan to carry from has changed, so the offer was updated. Check it and try again."
     }
   },
   "appTitle": "BomLens",

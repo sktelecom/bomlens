@@ -163,7 +163,14 @@ Under "Decisions file" you can download the decisions for the command line, load
 
 ### Carrying decisions over from an earlier scan
 
-When you scan the next version of a project, the review starts with no decisions. If an earlier scan of the same project name has saved decisions, a line above the list says how many of them can be carried over: those that still hold, and those that need another look because the matched files changed. "Carry over" adds the ones that still hold to this scan's decisions. It does not carry the ones that need another look; they stay in "To decide" for a new decision. It never replaces an item you have already decided in this scan, and pressing it twice adds nothing the second time. A carried decision keeps its original reviewer and time, and its History tab says "Carried over from" the earlier scan. Nothing is carried unless you press the button, and "Not now" puts the line away for the rest of the browser session. The earlier scan is the most recent one with the same project name that is older than this one and has saved decisions; the screen reads only scans listed in the same results folder.
+When you scan the next version of a project, the review starts with no decisions. If an earlier scan of the same project name has saved decisions, a line above the list says how many of them can be carried over: those that still hold, and, when there are any, those that need another look because the matched files changed. "Carry over" adds the ones that still hold to this scan's decisions, each completed again against the sources as they are now.
+
+- Items that need another look are not carried. They stay where they are in this scan.
+- An item you have already decided or marked later in this scan is left as it is. Pressing the button twice adds nothing the second time.
+- A carried decision keeps its original reviewer and time, and its History tab says "Carried over from" the earlier scan. Right after a carry, "Undo all" in the foot of the list takes back exactly the carried decisions, as long as they are still the last ones saved.
+- Nothing is carried until you press the button. "Not now" puts the line away until you close that browser tab.
+
+The source is the most recent scan of the same project name that is older than this one and has saved decisions, by the time of its SBOM and then its id. It is searched among all scans in the results folder. Because each carry makes this scan hold decisions too, the next version takes from this one, so decisions are carried from version to version and you press the button once per new scan. The screen reads only scans the server lists in the same results folder.
 
 The offline review page has no carry-over, because it cannot see other scans. To bring decisions into it, load a decisions file with "Decisions file" instead.
 

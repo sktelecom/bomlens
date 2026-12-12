@@ -43,7 +43,7 @@ export interface MatchSource {
   apply(version: number): Promise<MatchApplied>;
   /** The web app only: decisions of an earlier scan of the same project. The offline page has none. */
   carryOffer?(): Promise<MatchReviewOutcome<MatchCarryOffer>>;
-  carry?(version: number): Promise<MatchCarried>;
+  carry?(version: number, from: string): Promise<MatchCarried>;
 }
 
 /** The web server's review of one scan: each call is the request the screen made before. */
@@ -58,6 +58,6 @@ export function appMatchSource(scanId: string): MatchSource {
     importDecisions: (text) => importMatchDecisions(scanId, text),
     apply: (version) => applyMatchReview(scanId, version),
     carryOffer: () => loadMatchCarry(scanId),
-    carry: (version) => carryMatchDecisions(scanId, version),
+    carry: (version, from) => carryMatchDecisions(scanId, version, from),
   };
 }

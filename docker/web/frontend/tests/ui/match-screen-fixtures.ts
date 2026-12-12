@@ -325,8 +325,10 @@ export async function fakeReview(
     const body = r.request().postDataJSON();
     state.carried.push(body);
     if (body.version !== version || !offer?.from) return json(r, { error: "changed", version }, 409);
+    if (body.from !== offer.from.id) return json(r, { error: "source", code: "carry_source_changed" }, 409);
+    const entries: Entry[] = [];
     for (let n = 0; n < offer.usable; n++) {
-      state.decisions.push({
+      entries.push({
         decision: "coincidence",
         component: `pkg:carried/${n}`,
         reviewer: "Lee",
@@ -334,11 +336,12 @@ export async function fakeReview(
         carried_from: offer.from.id,
       });
     }
+    state.decisions.push(...entries);
     version++;
     const from = offer.from;
     const added = offer.usable;
     offer = null;
-    return json(r, { ...summary(), added, from });
+    return json(r, { ...summary(), added, entries, from });
   });
   await page.route(/\/match-review\/import\?/, (r) => {
     const list = r.request().postDataJSON() as Entry[];

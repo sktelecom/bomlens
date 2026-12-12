@@ -3855,42 +3855,45 @@ def merge_match_decisions(entries, new):
 def match_carry_plan(review, items, previous_entries, current_done, source_id):
     """What the decisions of an earlier scan do for the items of this one:
     (usable, needs recheck, already decided, the entries to carry). An entry is
-    usable when it still covers an item that has no decision of its own here, by
-    the same rule the review screen uses. An item whose earlier decision no
-    longer covers it is counted for another look and carries nothing."""
+    usable when it still covers an item that has no entry of its own here (not
+    even a `later` mark), by the same rule the review screen uses. It is
+    completed again against the item as it is now. An item whose earlier decision
+    no longer covers it is counted for another look and carries nothing."""
     before = [c for c in map(review.clean_decision, previous_entries) if c]
     usable = recheck = decided = 0
-    picked = set()
+    picked = []   # (position of the earlier entry, the entry for this item)
     for item in items:
-        here = review.item_state(item, current_done)[0] == "decided"
+        here = review.last_entry(item, current_done, quiet=True)
         hit = review.last_entry(item, before, quiet=True)
         if hit is not None:
             if hit["decision"] == "later":
                 continue
-            if here:
-                decided += 1
+            if here is not None:
+                decided += here["decision"] != "later"
             else:
                 usable += 1
-                picked.add(id(hit))
-        elif not here and review.previous_decision(item, before):
+                full = dict(review.complete_decision(hit, item), carried_from=source_id)
+                picked.append((next(n for n, d in enumerate(before) if d is hit), full))
+        elif here is None and review.previous_decision(item, before):
             recheck += 1
-    carry = [dict(d, carried_from=source_id) for d in before if id(d) in picked]
-    return usable, recheck, decided, carry
+    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])]
 
 
 def match_carry_source(rid, review):
     """The scan an item of rid's review can take decisions from: the most recent
     earlier scan of the same project that saved decisions, as (scan row, saved
-    entries). None when there is none. Only scans list_scans() names are
-    looked at, never a path from the request."""
-    rows = list_scans()
+    entries). None when there is none. Earlier means before in (time, id) order,
+    so two scans from the same second are never each other's source. Only scans
+    the server lists (all of them, not just the recent ones) are looked at,
+    never a path from the request."""
+    rows = list_scans(limit=None)
     me = next((r for r in rows if r["id"] == rid), None)
     if not me or not me.get("project"):
         return None
-    for row in rows:   # newest first
-        if (row["id"] == rid or row.get("refused") or row.get("project") != me["project"]
-                or row["generatedAt"] > me["generatedAt"] or not scan_id_ok(row["id"])):
-            continue
+    mine = (me["generatedAt"], me["id"])
+    older = [r for r in rows if r["id"] != rid and not r.get("refused") and r.get("project") == me["project"]
+             and (r["generatedAt"], r["id"]) < mine and scan_id_ok(r["id"])]
+    for row in sorted(older, key=lambda r: (r["generatedAt"], r["id"]), reverse=True):
         files = match_review_files(row["id"])
         if not files:
             continue
@@ -4539,7 +4542,7 @@ def running_scans():
     return rows
 
 
-def list_scans():
+def list_scans(limit=RECENT_SCANS_CAP):
     """Past scans in OUTPUT_DIR, newest first. Each scan is a run folder
     OUTPUT_DIR/<run_id>/ holding one *_bom.json (the id is the folder name); the
     legacy flat OUTPUT_DIR/{prefix}_bom.json layout is still listed too (id is the
@@ -4714,7 +4717,7 @@ def list_scans():
     with _scans_cache_lock:
         for slot in [k for k in _scans_cache if k not in seen_slots]:
             del _scans_cache[slot]
-    return scans[:RECENT_SCANS_CAP]
+    return scans if limit is None else scans[:limit]
 
 
 def _public_scan_config(meta):
@@ -9212,6 +9215,8 @@ class Handler(BaseHTTPRequestHandler):
         version, undo = body.get("version"), body.get("undo") is True
         review = _match_review()
         entry = None if undo else review.clean_decision(body.get("entry"))
+        if entry:
+            entry.pop("carried_from", None)   # only the carry endpoint says where a decision came from
         if not isinstance(version, int) or isinstance(version, bool) or not (undo or entry):
             self._review_send(400, {"error": "a version and either a complete decision or undo are required"})
             return
@@ -9328,9 +9333,9 @@ class Handler(BaseHTTPRequestHandler):
         ok, body = self._review_body(4096)
         if not ok:
             return
-        version = _as_dict(body).get("version")
-        if not isinstance(version, int) or isinstance(version, bool):
-            self._review_send(400, {"error": "a version is required"})
+        version, shown = _as_dict(body).get("version"), _as_dict(body).get("from")
+        if not isinstance(version, int) or isinstance(version, bool) or not isinstance(shown, str):
+            self._review_send(400, {"error": "a version and the scan shown to carry from are required"})
             return
         review = _match_review()
         try:
@@ -9340,6 +9345,10 @@ class Handler(BaseHTTPRequestHandler):
                                         "code": "no_carry_source"})
                 return
             row, previous = source
+            if row["id"] != shown:
+                self._review_send(409, {"error": "the earlier scan to carry from has changed",
+                                        "code": "carry_source_changed"})
+                return
             items = _review_items(_REVIEW_INDEXES.get(files["index"]))
             with _match_lock(files["store"]):
                 entries, current = read_match_decisions(files["store"])
@@ -9348,11 +9357,13 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 _, _, _, carry = match_carry_plan(
                     review, items, previous, [d for d in entries if review.valid(d)], row["id"])
+                kept = len(entries)
                 added = merge_match_decisions(entries, carry)
                 if added:
                     current = write_match_decisions(files["store"], entries)
+                carried = entries[kept:]
             done = [d for d in entries if review.valid(d)]
-            doc = {"version": current, "added": added,
+            doc = {"version": current, "added": added, "entries": carried,
                    "from": {"id": row["id"], "project": row["project"], "version": row["version"]}}
             doc.update(match_review_summary(rid, files, items, done))
         except MatchStoreFull as err:

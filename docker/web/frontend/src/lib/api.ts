@@ -2278,15 +2278,23 @@ export async function loadMatchCarry(scanId: string): Promise<MatchReviewOutcome
 export async function carryMatchDecisions(
   scanId: string,
   version: number,
+  /** The id of the scan the offer named; the server refuses when it would now pick another. */
+  from: string,
 ): Promise<
   MatchReviewOutcome<
-    MatchReviewSummary & { version: number; added: number; from: { id: string; project: string; version: string } }
+    MatchReviewSummary & {
+      version: number;
+      added: number;
+      /** The entries added, in order, as saved. */
+      entries: MatchDecision[];
+      from: { id: string; project: string; version: string };
+    }
   >
 > {
   if (IS_STATIC_DEMO) demoWriteRefused();
   return matchReviewRequest(
     matchReviewUrl("/match-review/carry", scanId),
-    JSON.stringify({ version }),
+    JSON.stringify({ version, from }),
   );
 }
 

@@ -486,11 +486,6 @@ export function carryWorthOffering(offer: { from: unknown; usable: number } | nu
   return Boolean(offer && offer.from && offer.usable > 0);
 }
 
-/** Whether a decision was carried over from an earlier scan (and so is never part of a bulk Undo). */
-export function wasCarried(d: MatchDecision): boolean {
-  return typeof d.carried_from === "string" && d.carried_from !== "";
-}
-
 /** Whether a saved entry names the item. */
 export function namesItem(entry: MatchDecision, item: MatchItem): boolean {
   if (item.kind === "contest") return entry.contest === item.key;

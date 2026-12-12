@@ -937,12 +937,49 @@ test("decisions of an earlier scan are offered, carried over on a click and anno
   await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
   await page.goto(REVIEW);
   const banner = page.getByTestId("match-carry");
-  await expect(banner).toContainText("Decisions from demo 0.9 can be carried over: 3 still hold, 2 need another look.");
+  await expect(banner).toContainText("Decisions from demo 0.9 can be carried over: 3 still hold. 2 need another look and stay where they are.");
   await banner.getByRole("button", { name: "Carry over 3 decisions" }).click();
   await expect(banner).toHaveCount(0);
-  expect(server.carried).toEqual([{ version: 0 }]);
+  expect(server.carried).toEqual([{ version: 0, from: "demo_0.9" }]);
   expect(server.decisions).toHaveLength(3);
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 3 items: carried over from 0.9");
   await expect(page.locator("[aria-live=polite]").filter({ hasText: "Carried over 3 decisions from 0.9" })).toHaveCount(1);
+});
+
+test("Undo all takes back exactly the carried decisions", async ({ page }) => {
+  const server = await fakeReview(page, { carry: CARRY });
+  await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
+  await page.goto(REVIEW);
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  await page.getByRole("button", { name: "Undo all 3" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.decisions).toHaveLength(0);
+});
+
+test("a decision made after the carry ends Undo all", async ({ page }) => {
+  const server = await fakeReview(page, { carry: CARRY });
+  await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
+  await page.goto(REVIEW);
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  server.external({ decision: "coincidence", component: "pkg:someone/else", reviewer: "Park", at: "2026-12-12T09:00:00Z" });
+  await page.keyboard.press("x");
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.decisions.filter((d) => (d as { carried_from?: string }).carried_from)).toHaveLength(3);
+});
+
+test("a carry whose source changed says so and offers the new one", async ({ page }) => {
+  await fakeReview(page, { carry: CARRY });
+  await page.goto(REVIEW);
+  await page.route(/\/match-review\/carry\?/, (r) =>
+    r.request().method() === "GET"
+      ? r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...CARRY, from: { id: "demo_0.95", project: "demo", version: "0.95" } }) })
+      : r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "x", code: "carry_source_changed" }) }),
+  );
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-notice")).toContainText("earlier scan to carry from has changed");
+  await expect(page.getByTestId("match-carry")).toContainText("demo 0.95");
 });
 
 test("a carried decision says where it came from in the history", async ({ page }) => {

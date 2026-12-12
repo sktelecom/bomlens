@@ -212,9 +212,11 @@ export function MatchReviewScreen({
     const got = await source.carryOffer();
     if (alive.current) setCarryOffer(got.ok ? got : null);
   }, [source]);
+  // What an earlier scan can still give changes with every decision made here.
+  const savedVersion = load.status === "ready" ? load.data.version : null;
   useEffect(() => {
     void refreshCarry();
-  }, [refreshCarry]);
+  }, [refreshCarry, savedVersion]);
 
   const data = load.status === "ready" ? load.data : null;
   // Undo may take back only what the bulk saved: still the last entries, and nothing else.
@@ -604,25 +606,28 @@ export function MatchReviewScreen({
   };
 
   const carryOver = async () => {
-    if (!data || busy || !source.carry) return;
+    if (!data || busy || !source.carry || !carryOffer?.from) return;
     setNotice(null);
     setBusy(true);
     changes.current++;
-    const res = await source.carry(data.version);
+    const res = await source.carry(data.version, carryOffer.from.id);
     if (!alive.current) return;
     setBusy(false);
     setBulk(null);
     if (!res.ok) {
-      if (res.status === 409) setNotice(t("matches.error.conflict"));
+      if (res.code === "carry_source_changed") setNotice(t("matches.carry.sourceChanged"));
+      else if (res.status === 409) setNotice(t("matches.error.conflict"));
       else setNotice(errorText(res, "carry"));
       void reload();
       void refreshCarry();
       return;
     }
-    setAnnouncement(t("matches.carry.done", { count: res.added, n: fmt(res.added), version: res.from.version || res.from.project }));
+    const n = res.entries.length;
+    setAnnouncement(t("matches.carry.done", { count: n, n: fmt(n), version: res.from.version || res.from.project }));
     setCarryOffer(null);
-    await reload();
-    void refreshCarry();
+    // Undo all takes back these entries, and only while they are still the last ones saved.
+    if (n) await settleBulk(res.entries, t("matches.carry.what", { version: res.from.version || res.from.project }));
+    else await reload();
   };
 
   const dismissCarry = () => {
@@ -891,7 +896,7 @@ export function MatchReviewScreen({
         <div className="bl-mr-banner bl-mr-banner-info" data-testid="match-carry">
           <InfoIcon size={16} />
           <div className="bl-small">
-            {t("matches.carry.body", {
+            {t(carryOffer.needsRecheck > 0 ? "matches.carry.bodyRecheck" : "matches.carry.body", {
               name: [carryOffer.from.project, carryOffer.from.version].filter(Boolean).join(" "),
               usable: fmt(carryOffer.usable),
               recheck: fmt(carryOffer.needsRecheck),
