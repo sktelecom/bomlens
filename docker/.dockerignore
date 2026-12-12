@@ -3,6 +3,7 @@
 # build context or leak into the image.
 **/node_modules
 web/frontend/dist
+web/frontend/dist-offline
 **/__pycache__
 **/*.pyc
 **/*.pyo

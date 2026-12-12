@@ -10,7 +10,8 @@
 #   - a decision applies to the whole group, needs its reason, and goes stale when the matched files change
 #   - code a person called their own, a coincidence or already declared leaves the SBOM; every undecided
 #     group that needs a decision is marked pending instead of being dropped
-#   - the review page loads nothing from the network, escapes its data, and reads only files under --root
+#   - the offline review page is one file that loads nothing from the network, escapes its data, carries the
+#     web UI's review bundle, and reads only files under --root; without the bundle it fails clearly
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,6 +24,21 @@ fail() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL +
 for t in jq python3; do command -v "$t" >/dev/null 2>&1 || { echo "[ERROR] $t is required"; exit 1; }; done
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+
+# A stand-in for the review bundle (review.js, review.css) the page writes in, with text in it that would break
+# a page written carelessly. The real bundle is built by `npm run build:offline` and tested by the UI tests.
+mkdir -p "$TMP/bundle"
+printf '/* fake review.js: it would end its element </script> and open <!-- a comment */\nwindow.fakeReview = 1;\n' > "$TMP/bundle/review.js"
+printf 'body { color: red; } /* </style> */\n' > "$TMP/bundle/review.css"
+printf 'Notice with </script> in it\n' > "$TMP/bundle/third-party-licenses.txt"
+export BOMLENS_REVIEW_BUNDLE="$TMP/bundle"
+# The JSON a page carries for its script, as one document.
+pagedata() { python3 - "$1" <<'PY'
+import re, sys
+html = open(sys.argv[1], encoding="utf-8").read()
+print(re.search(r'<script type="application/json" id="bl-review-data">(.*?)</script>', html, re.S).group(1))
+PY
+}
 
 cat > "$TMP/raw.json" <<'JSON'
 {"src/a.c":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/libfoo"],"component":"libfoo","version":"1.2.0","licenses":[{"name":"MIT"}],"file_hash":"aa11"}],
@@ -211,19 +227,43 @@ fa = {"path": "x.c", "lines": "2-21", "hash": "", "source_hash": ""}; fb = {"pat
 ha, ra = m.local_keys(tmp + "/ka", fa); hb, rb = m.local_keys(tmp + "/kb", fb)
 sys.exit(0 if ra == rb and ha != hb else 1)
 PY
-if grep -q "'bomlens-snippet-review:' + D.id" "$TOOL"; then pass "the page keeps its drafts per scan, so another scan's page does not show them"; else fail "the page storage key is not per scan"; fi
 # ---- page -----------------------------------------------------------------------------
 mkdir -p "$TMP/src"; seq 1 80 | sed 's/^/line /' > "$TMP/src/c.c"
 python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" > "$TMP/page.html" 2>/dev/null
-if ! grep -q -E 'https?://[^"]*\.(js|css)|<link |src="http' "$TMP/page.html" && grep -q 'line 80' "$TMP/page.html" && grep -q 'line 1\\n' "$TMP/page.html"; then
-    pass "the page loads nothing from the network and carries the whole of the user's matched file"
+pagedata "$TMP/page.html" > "$TMP/page.json"
+if ! grep -q -E 'https?://[^"]*\.(js|css)|<link |src="http' "$TMP/page.html" && grep -q "default-src 'none'" "$TMP/page.html" \
+   && grep -q 'window.fakeReview' "$TMP/page.html" && grep -q 'color: red' "$TMP/page.html" \
+   && jq -e '[.texts[] | select(startswith("line 1\n") and endswith("line 80\n"))] | length == 1' "$TMP/page.json" >/dev/null; then
+    pass "the page is one file that loads nothing from the network and carries the whole of the user's matched file"
 else fail "the page references the network or lacks the file text"; fi
-if grep -q '"tree": \[[^]]*"src/c.c"' "$TMP/page.html"; then pass "the user's source tree is listed with the matched files in it"; else fail "the source tree is missing"; fi
+if [ "$(grep -o '</script' "$TMP/page.html" | wc -l)" -eq 4 ] && [ "$(grep -o '</style' "$TMP/page.html" | wc -l)" -eq 1 ] && ! grep -q '<!--' "$TMP/page.html"; then
+    pass "nothing in the bundle or the notices can end an element of the page early or open a comment"
+else fail "markup in the bundle reaches the page's elements"; fi
+jq -e '.index.tree | index("src/c.c") != null' "$TMP/page.json" >/dev/null && pass "the user's source tree is listed with the matched files in it" || fail "the source tree is missing"
 echo '{"../../etc/hosts":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],"component":"y","version":"1","licenses":[],"file_hash":"zz"}]}' > "$TMP/trav.json"
-python3 "$TOOL" page "$TMP/trav.json" --root "$TMP/src" 2>/dev/null | grep -q '"texts": {}' && pass "a path that leaves --root is never read" || fail "a path outside --root was read"
+python3 "$TOOL" page "$TMP/trav.json" --root "$TMP/src" 2>/dev/null > "$TMP/trav.html"
+[ "$(pagedata "$TMP/trav.html" | jq -c '.texts')" = '{}' ] && pass "a path that leaves --root is never read" || fail "a path outside --root was read"
 echo '{"x.c":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],"component":"</script><b>","version":"1","licenses":[],"file_hash":"q"}]}' > "$TMP/xss.json"
-python3 "$TOOL" page "$TMP/xss.json" 2>/dev/null | grep -c '</script><b>' | grep -qx 0 && pass "data that contains a closing script tag cannot break out of the page" || fail "unescaped data in the page"
-if grep -q "innerHTML" "$TOOL"; then fail "the page uses innerHTML"; else pass "the page builds its content without innerHTML"; fi
+python3 "$TOOL" page "$TMP/xss.json" 2>/dev/null > "$TMP/xss.html"
+if [ "$(grep -c '</script><b>' "$TMP/xss.html")" = 0 ] && [ "$(pagedata "$TMP/xss.html" | jq -r '.index.items[0].name')" = '</script><b>' ]; then
+    pass "data that contains a closing script tag cannot break out of the page, and still reads back whole"
+else fail "unescaped data in the page"; fi
+python3 "$TOOL" page "$TMP/xss.json" --lang ko 2>/dev/null | grep -q '<html lang="ko">' && pass "--lang ko writes the Korean page" || fail "no Korean page"
+[ "$(pagedata "$TMP/xss.html" | jq -r .lang)" = en ] && pass "the page says which language it speaks" || fail "no language in the page data"
+python3 "$TOOL" page "$TMP/raw.json" --lang fr >/dev/null 2>&1; [ $? = 2 ] && pass "a language the page is not built for is refused" || fail "--lang fr accepted"
+# the page's identity (the browser keeps its decisions under it): the same queue gives the same one, another scan another
+python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" 2>/dev/null > "$TMP/page-again.html"
+[ "$(jq -r .id "$TMP/page.json")" = "$(pagedata "$TMP/page-again.html" | jq -r .id)" ] && [ "$(jq -r .id "$TMP/page.json")" != "$(pagedata "$TMP/xss.html" | jq -r .id)" ] \
+    && pass "a page's identity follows its queue, so another scan's page does not show its decisions" || fail "page identity"
+# without the bundle the page is not written, and the message says where it comes from
+mkdir -p "$TMP/alone"; cp "$TOOL" "$TMP/alone/"
+env -u BOMLENS_REVIEW_BUNDLE python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" > "$TMP/alone.html" 2>"$TMP/alone.err"
+rc=$?
+[ "$rc" = 1 ] && [ ! -s "$TMP/alone.html" ] && grep -q 'npm run build:offline' "$TMP/alone.err" && grep -q 'BOMLENS_REVIEW_BUNDLE' "$TMP/alone.err" \
+    && pass "without the review bundle the page fails with a message that says how to get it" || fail "missing bundle" "$rc $(cat "$TMP/alone.err")"
+mkdir -p "$TMP/half"; cp "$TMP/bundle/review.js" "$TMP/half/"
+BOMLENS_REVIEW_BUNDLE="$TMP/half" python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" >/dev/null 2>&1; [ $? = 1 ] \
+    && pass "a bundle folder that lacks the stylesheet is not used" || fail "half a bundle was used"
 
 # ---- "later" -----------------------------------------------------------------------------
 echo '[{"component":"pkg:github/acme/libbar","decision":"later","reviewer":"a","files":[{"key":"cc33:10-60"}]}]' > "$TMP/dec-later.json"
@@ -260,35 +300,30 @@ rc=$?
 if [ "$rc" = 2 ] && grep -q "only 'later' marks apply" "$TMP/only.err" && ! grep -q 'malformed' "$TMP/only.err" && tail -1 "$TMP/only.err" | jq -e '.matched == 0' >/dev/null; then
     pass "apply-bom says when only later marks apply, and keeps its exit code"
 else fail "no message about later marks" "$rc $(cat "$TMP/only.err")"; fi
-python3 "$TOOL" page "$TMP/raw.json" --decisions "$TMP/dec-later.json" 2>/dev/null | grep -q '"decision": "later"' \
+python3 "$TOOL" page "$TMP/raw.json" --decisions "$TMP/dec-later.json" 2>/dev/null > "$TMP/later.html"
+pagedata "$TMP/later.html" | jq -e '.decisions[0].decision == "later"' >/dev/null \
     && pass "a later mark in the decisions file is shown on the page again" || fail "the page lost the later mark"
 
 # ---- page content --------------------------------------------------------------------------
 cp "$TMP/raw.json" "$TMP/Demo_1.0_vendored_raw.json"
 python3 "$TOOL" page "$TMP/Demo_1.0_vendored_raw.json" > "$TMP/named.html" 2>/dev/null
-grep -q '"name": "Demo_1.0"' "$TMP/named.html" && pass "the page names the scan it belongs to" || fail "the scan name is missing"
-grep -q -- '--role-attention-fg: 133 77 14' "$TMP/named.html" && grep -q 'prefers-color-scheme: dark' "$TMP/named.html" && ! grep -q '__TOKENS__' "$TMP/named.html" \
-    && pass "the app's colour tokens are inlined, light and dark" || fail "the tokens are not in the page"
-mkdir -p "$TMP/alone"; cp "$TOOL" "$TMP/alone/"
-python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" 2>"$TMP/alone.err" | grep -q -- '--brand:' && grep -q 'bomlens-tokens.css not found' "$TMP/alone.err" \
-    && pass "without the tokens file the page still has colours, and says so" || fail "no fallback colours" "$(cat "$TMP/alone.err")"
-printf ':root { --brand: 1 2%% 3%%; }\n.dark {\n  --brand: 4 5%% 6%%;\n}\n.appended { color: red; }\n' > "$TMP/tokens-more.css"
-BOMLENS_TOKENS_CSS="$TMP/tokens-more.css" python3 "$TOOL" page "$TMP/raw.json" > "$TMP/more.html" 2>/dev/null
-[ "$(awk '/\.appended/{a=NR} /prefers-color-scheme: dark/{d=NR} END{print (a && d && a<d) ? "yes" : "no"}' "$TMP/more.html")" = yes ] \
-    && grep -q 'prefers-color-scheme: dark) { :root:not(\[data-theme="light"\]) { --brand: 4 5% 6%; } }' "$TMP/more.html" \
-    && pass "rules after the dark block of a tokens file stay out of the dark media query" || fail "appended rules were nested into dark mode"
-printf ':root { --brand: 1 2%% 3%%; }\n.dark { --brand: 4 5%% 6%%; }\n</style><script>bad()</script>\n' > "$TMP/tokens-bad.css"
-BOMLENS_TOKENS_CSS="$TMP/tokens-bad.css" python3 "$TOOL" page "$TMP/raw.json" 2>/dev/null | grep -q 'bad()' \
-    && fail "a tokens file closed the style element" || pass "a tokens file with markup is not used"
-python3 - "$TOOL" "$TMP" <<'PY' && pass "a file left out by the page size budget is recorded as such, not as a missing --root" || fail "the omission is not recorded"
-import importlib.util, json, sys
+pagedata "$TMP/named.html" | jq -e '.index.name == "Demo_1.0"' >/dev/null && pass "the page names the scan it belongs to" || fail "the scan name is missing"
+grep -q 'fake review.js' "$TMP/named.html" && grep -q 'Notice with <\\/script> in it' "$TMP/named.html" \
+    && pass "the bundle and its third-party notices are inside the page" || fail "bundle or notices missing from the page"
+python3 - "$TOOL" "$TMP" <<'PY' && pass "a file over the page's per-file limit is recorded as left out, not as a missing --root" || fail "the omission is not recorded"
+import argparse, contextlib, importlib.util, io, json, sys
 s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
-raw = json.load(open(sys.argv[2] + "/raw.json"))
-full = {i["key"]: i for i in m.groups_of(raw, sys.argv[2], None, m.Budget(10**6))}["pkg:github/acme/libbar"]["ours"]
-none = {i["key"]: i for i in m.groups_of(raw, sys.argv[2], None, m.Budget(0))}["pkg:github/acme/libbar"]["ours"]
-m.MAX_TEXT_CHARS = 10
-cut = {i["key"]: i for i in m.groups_of(raw, sys.argv[2], None, m.Budget(10**6))}["pkg:github/acme/libbar"]["ours"]
-sys.exit(0 if full["omitted"] == [] and none["omitted"] == ["src/c.c"] and not none["texts"] and cut["cut"] == ["src/c.c"] else 1)
+def page_items(limit):
+    m.MAX_TEXT_CHARS = limit
+    out = io.StringIO()
+    args = argparse.Namespace(raw=sys.argv[2] + "/raw.json", lang="en", root=sys.argv[2], origin=None, decisions=None)
+    with contextlib.redirect_stdout(out):
+        assert m.cmd_page(args) == 0
+    html = out.getvalue()
+    data = json.loads(html.split('id="bl-review-data">')[1].split("</script>")[0])
+    return {f["path"]: f for i in data["index"]["items"] for f in i["files"]}
+whole, cut = page_items(10**6)["src/c.c"], page_items(10)["src/c.c"]
+sys.exit(0 if whole["textOmitted"] is None and whole["textKey"] and cut["textOmitted"] == "file_too_large" and cut["textKey"] is None else 1)
 PY
 
 # ---- original side --------------------------------------------------------------------
@@ -296,19 +331,18 @@ mkdir -p "$TMP/origin/libbar-3.0/lib"; seq 1 300 | sed 's/^/orig /' > "$TMP/orig
 tar -czf "$TMP/rel/libbar-3.0.tar.gz" -C "$TMP/origin" libbar-3.0 2>/dev/null || { mkdir -p "$TMP/rel"; tar -czf "$TMP/rel/libbar-3.0.tar.gz" -C "$TMP/origin" libbar-3.0; }
 sed 's#"oss_lines":"200-250"#"oss_lines":"200-250","file":"lib/bar.c"#' "$TMP/raw.json" > "$TMP/raw-origin.json"
 python3 "$TOOL" page "$TMP/raw-origin.json" --origin "$TMP/rel" > "$TMP/page-origin.html" 2>/dev/null
-if grep -q 'orig 300' "$TMP/page-origin.html" && grep -q '"lib/bar.c"' "$TMP/page-origin.html" && grep -q '"oss_lines": "200-250"' "$TMP/page-origin.html"; then
+if pagedata "$TMP/page-origin.html" | jq -e '([.texts[] | select(startswith("orig 1\n") and endswith("orig 300\n"))] | length == 1) and (.index.originTrees["libbar-3.0"] | index("lib/bar.c") != null) and ([.index.items[].files[] | select(.oss_lines == "200-250")] | length == 1)' >/dev/null; then
     pass "with the release sources the page carries the whole original file, its tree, and the matched region"
 else fail "the original file, its tree or the region is missing"; fi
 python3 "$TOOL" page "$TMP/raw.json" > "$TMP/page-noorigin.html" 2>/dev/null
-grep -q 'orig 200' "$TMP/page-noorigin.html" && fail "original lines appeared without --origin" || pass "without --origin no original text is shown, only the address and line numbers"
+pagedata "$TMP/page-noorigin.html" | jq -e '[.texts[] | select(startswith("orig "))] | length == 0' >/dev/null && pass "without --origin no original text is shown, only the address and line numbers" || fail "original lines appeared without --origin"
 
 mkdir -p "$TMP/rel2"; tar -czf "$TMP/rel2/libx-1.2.10.tar.gz" -C "$TMP/origin" libbar-3.0
 python3 - "$TOOL" "$TMP/rel2" <<'PY' && pass "a release named libx-1.2.10 is not taken for libx-1.2" || fail "the source release name matched across a version boundary"
-import importlib.util, sys
+import importlib.util, os, sys
 s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 f = {"origin_file": "lib/bar.c", "component": "libx", "version": "1.2", "path": "p", "origin_tree": ""}
-v = m.origin_view(sys.argv[2], [f], m.Budget(10**6))
-sys.exit(0 if not v["texts"] and not v["trees"] else 1)
+sys.exit(0 if not m.release_tarballs(sorted(os.listdir(sys.argv[2])), [f]) else 1)
 PY
 
 # ---- review data for the web app: index and texts --------------------------------------
@@ -361,6 +395,16 @@ bash "$TMP/stub/write-match-review.sh" "$TMP/scanout/rv_1.0" "$TMP/rv" >/dev/nul
 rc=$?
 [ "$rc" = 0 ] && [ "$(ls "$TMP/scanout")" = "rv_1.0_vendored_raw.json" ] && grep -q WARN "$TMP/stub.err" \
     && pass "when stamp fails nothing is written for the review, and the scan goes on" || fail "stamp failure" "$rc $(ls "$TMP/scanout")"
+# no review bundle: the pages are not written, the data of the web UI's screen is, and the scan goes on
+mkdir -p "$TMP/nobundle" "$TMP/noout"
+cp "$WRITE" "$TOOL" "$TMP/nobundle/"
+cp "$TMP/rv_1.0_vendored_raw.json" "$TMP/noout/"
+env -u BOMLENS_REVIEW_BUNDLE bash "$TMP/nobundle/write-match-review.sh" "$TMP/noout/rv_1.0" "$TMP/rv" >/dev/null 2>"$TMP/nobundle.err"
+rc=$?
+[ "$rc" = 0 ] && [ ! -e "$TMP/noout/rv_1.0_vendored_review.html" ] && [ ! -e "$TMP/noout/rv_1.0_vendored_review.ko.html" ] \
+    && [ -s "$TMP/noout/rv_1.0_vendored_review.json" ] && [ -s "$TMP/noout/rv_1.0_vendored_texts.json" ] && grep -q 'WARN.*offline source match review page' "$TMP/nobundle.err" \
+    && pass "without the review bundle the scan step warns, writes no page and still writes the data of the web UI's screen" \
+    || fail "scan step without the bundle" "$rc $(ls "$TMP/noout") $(cat "$TMP/nobundle.err")"
 python3 - "$TOOL" "$TMP" <<'PY' && pass "files over the per-file or total limit are left out, with the reason" || fail "text limits"
 import importlib.util, json, sys
 s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
@@ -407,7 +451,8 @@ cid() { python3 "$TOOL" queue "$1" 2>/dev/null | grep -o '^contest:[0-9a-f]*'; }
 before=$(cid "$TMP/st.json")
 python3 "$TOOL" stamp "$TMP/st.json" --root "$TMP/st"
 after=$(cid "$TMP/st.json")
-page=$(python3 "$TOOL" page "$TMP/st.json" --root "$TMP/st" 2>/dev/null | grep -o 'contest:[0-9a-f]*' | head -1)
+python3 "$TOOL" page "$TMP/st.json" --root "$TMP/st" 2>/dev/null > "$TMP/st.html"
+page=$(pagedata "$TMP/st.html" | jq -r '[.index.items[] | select(.kind == "contest") | .key][0]')
 [ -n "$after" ] && [ "$after" = "$page" ] && [ "$before" != "$after" ] \
     && pass "after stamp, an apply without the sources sees the same items as the page" || fail "stamped keys" "$before $after $page"
 
@@ -433,7 +478,9 @@ for d in '[{"component":"pkg:x/y","decision":"coincidence","files":5}]' '[{"cont
 done
 [ "$bad" = 0 ] && pass "a decisions file with fields of the wrong type is refused" || fail "malformed decisions not refused"
 echo '{"x.c":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],"component":"<!-- <script>","version":"1","licenses":[]}]}' > "$TMP/cm.json"
-python3 "$TOOL" page "$TMP/cm.json" 2>/dev/null | grep -q '<!-- <script' && fail "a comment opener reaches the script element" || pass "no '<' of the data reaches the script element"
+python3 "$TOOL" page "$TMP/cm.json" 2>/dev/null > "$TMP/cm.html"
+if grep -q '<!-- <script' "$TMP/cm.html"; then fail "a comment opener reaches the script element"
+else pagedata "$TMP/cm.html" | jq -e '.index.items[0].name == "<!-- <script>"' >/dev/null && pass "no '<' of the data reaches the script element, and the name reads back whole" || fail "the name did not survive"; fi
 mkdir -p "$TMP/ko"; printf '/* 한글 주석 */\nint x;\n' > "$TMP/ko/x.c"
 env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 PYTHONIOENCODING=cp949 python3 "$TOOL" page "$TMP/cm.json" --root "$TMP/ko" --lang ko > "$TMP/ko.html" 2>/dev/null \
     && python3 -c 'import sys; sys.exit("한글 주석" not in open(sys.argv[1], encoding="utf-8").read())' "$TMP/ko.html" \

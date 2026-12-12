@@ -579,6 +579,11 @@ LABEL com.sktelecom.sbom.firmware-tools="${SBOM_FIRMWARE}" \
 
 COPY entrypoint.sh /usr/local/bin/run-scan
 COPY lib/ /usr/local/lib/sbom/
+# The offline review page's script and stylesheet (the web UI's review screen,
+# built apart): `snippet-review.py page` writes them into one HTML file. The
+# build fails without them, so an image never writes scans without that page.
+COPY --from=web /web/dist-offline /usr/local/lib/sbom/review
+RUN test -s /usr/local/lib/sbom/review/review.js && test -s /usr/local/lib/sbom/review/review.css
 # Design tokens (generated from the web UI's index.css) that the HTML report
 # generators inline into every report. Kept beside the scripts, where
 # report-common.sh looks first; the build fails if it is missing or empty so an

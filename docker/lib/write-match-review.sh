@@ -5,8 +5,9 @@
 # write-match-review.sh <out prefix> <source dir>
 #
 # From <out prefix>_vendored_raw.json, while the sources are at hand, write the
-# review pages and the data of the web UI's review screen (the queue and the file
-# texts it quotes). All of them rest on the content keys `stamp` records in the
+# offline review pages (the web UI's review screen in one HTML file each, which
+# needs the review bundle the image carries) and the data of the web UI's review
+# screen (the queue and the file texts it quotes). All of them rest on the content keys `stamp` records in the
 # match result, so without it none is written: the screen would otherwise key its
 # items differently from the counts and the apply that run later without the
 # sources. Never fails the scan.
@@ -33,7 +34,7 @@ if python3 "$TOOL" page "$RAW" --root "$SRC" --lang en > "${PAGES[0]}" \
     && python3 "$TOOL" page "$RAW" --root "$SRC" --lang ko > "${PAGES[1]}"; then
     own "${PAGES[@]}"
 else
-    echo "[WARN] could not write the source match review page." >&2
+    echo "[WARN] could not write the offline source match review page; the review screen of the web UI is not affected." >&2
     rm -f "${PAGES[@]}"
 fi
 
