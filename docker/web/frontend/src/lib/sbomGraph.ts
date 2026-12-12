@@ -25,6 +25,7 @@ export interface RawComponent {
   purl?: string;
   type?: string;
   licenses?: unknown;
+  properties?: { name?: string; value?: string }[];
 }
 
 export interface RawSbom {
@@ -45,7 +46,8 @@ export interface GraphNode {
   direct: boolean;
   /** The document's own component: neither direct nor transitive, it is the
    *  thing that was scanned. Drawn as neither would say it is a dependency of
-   *  itself, and the legend has no colour that means that. */
+   *  itself, and the legend has no colour that means that. The scanned image,
+   *  binary or firmware under a product root (bomlens:scan-target) is one too. */
   root?: boolean;
   /** worst severity of this package's known vulnerabilities, if any. */
   vuln?: Severity;
@@ -99,6 +101,19 @@ function readLicenses(raw: unknown): string[] {
   return out;
 }
 
+/** The scanned image, binary or firmware of an IMAGE, BINARY or FIRMWARE scan:
+ *  the first component marked bomlens:scan-target=true (stamp-metadata.sh
+ *  --keep-target moves it under the product root). Same rule as the server's
+ *  `_scan_target`. */
+export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
+  return components.find(
+    (c) =>
+      !!c &&
+      Array.isArray(c.properties) &&
+      c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true"),
+  );
+}
+
 /** A component's stable key, matching how `dependencies[].ref` addresses it. */
 function refOf(c: RawComponent): string {
   return c["bom-ref"] || c.purl || `${c.group ? c.group + "/" : ""}${c.name}@${c.version}`;
@@ -120,11 +135,16 @@ export async function loadSbom(
 }
 
 export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
-  const components = Array.isArray(sbom.components) ? sbom.components : [];
+  const allComponents = Array.isArray(sbom.components) ? sbom.components : [];
+  // The scanned artifact is the thing scanned, not one of its own packages: it
+  // stays out of the component count and the flat list, as on the server.
+  const target = scanTargetOf(allComponents);
+  const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
+  const components = target ? allComponents.filter((c) => c !== target) : allComponents;
 
   // Index every component by both bom-ref and purl so dependency refs resolve.
   const byRef = new Map<string, RawComponent>();
-  for (const c of components) {
+  for (const c of allComponents) {
     if (c["bom-ref"]) byRef.set(c["bom-ref"], c);
     if (c.purl) byRef.set(c.purl, c);
   }
@@ -162,7 +182,7 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
     for (const t of targets) dependedOn.add(t);
   }
 
-  const hasDependencies = adjacency.size > 0 && Array.from(adjacency.values()).some((t) => t.length > 0);
+  let hasDependencies = adjacency.size > 0 && Array.from(adjacency.values()).some((t) => t.length > 0);
 
   // Roots = the metadata component's direct dependencies, or (when the root has
   // no dependency entry) every ref that nothing else depends on. The same set
@@ -176,10 +196,31 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
   // back to "refs nothing depends on" whenever the root yields no children.
   const rootChildren =
     metaRef && adjacency.has(metaRef) ? adjacency.get(metaRef)! : [];
-  const rootRefs =
+  let rootRefs =
     rootChildren.length > 0
       ? rootChildren
       : Array.from(adjacency.keys()).filter((ref) => !dependedOn.has(ref));
+  // An IMAGE, BINARY or FIRMWARE scan reads root -> scan target -> what the
+  // artifact holds. The target's children are the direct dependencies, one
+  // level below the root (the server's `_scope_index` applies the same rule).
+  if (hasDependencies && targetRef && rootRefs.length === 1 && rootRefs[0] === targetRef) {
+    rootRefs = adjacency.get(targetRef) ?? [];
+    // With no other edge, the target's list is the stamp's stand-in for a graph
+    // the scanner never wrote (every component nothing depends on): the SBOM is
+    // flat and has no scope to show.
+    const others = Array.from(adjacency.entries()).some(
+      ([ref, targets]) => targets.length > 0 && ref !== metaRef && ref !== targetRef,
+    );
+    if (!others) {
+      const compRefs = new Set<string>();
+      for (const c of components) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) compRefs.add(c["bom-ref"]);
+      const rootSet = new Set(rootRefs);
+      if (rootSet.size === compRefs.size && Array.from(rootSet).every((r) => compRefs.has(r))) {
+        hasDependencies = false;
+        rootRefs = [];
+      }
+    }
+  }
   const directRefs = new Set<string>(rootRefs);
 
   // ---- flat graph (nodes = all components, edges = dependsOn) ----
@@ -199,7 +240,7 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
       type: m.type,
       licenses: m.licenses,
       direct: directRefs.has(id),
-      root: metaRef ? id === metaRef : false,
+      root: (metaRef ? id === metaRef : false) || (targetRef ? id === targetRef : false),
       vuln: m.vuln,
     };
   });

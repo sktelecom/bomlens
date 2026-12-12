@@ -4,7 +4,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { Severity } from "./api";
-import { findFirstMatch, findPathToRef, parseSbomGraph, type RawSbom, type TreeNode } from "./sbomGraph";
+import {
+  findFirstMatch,
+  findPathToRef,
+  parseSbomGraph,
+  scanTargetOf,
+  type RawSbom,
+  type TreeNode,
+} from "./sbomGraph";
 
 // A small CycloneDX SBOM with a metadata root, a dependency graph and licenses.
 // app → libA → libB; app → libC. cdxgen sets bom-ref = purl, so each component
@@ -247,6 +254,102 @@ describe("the document's own component", () => {
     const dataset = g.nodes.find((n) => n.id === "dataset:one")!;
     expect(dataset.root).toBe(false);
     expect(dataset.direct).toBe(true);
+  });
+});
+
+// An IMAGE, BINARY or FIRMWARE scan after stamp-metadata.sh --keep-target:
+// the product root depends on the scanned artifact, which depends on what the
+// artifact holds.
+const TARGET_PROPS = [{ name: "bomlens:scan-target", value: "true" }];
+const MARKED: RawSbom = {
+  metadata: { component: { "bom-ref": "bomlens-root:shop@2.0", name: "shop", version: "2.0", type: "container" } },
+  components: [
+    { "bom-ref": "img", name: "alpine", version: "3.18", type: "container", properties: TARGET_PROPS },
+    { "bom-ref": "pkg:apk/musl@1.2", name: "musl", version: "1.2", type: "library" },
+    { "bom-ref": "pkg:apk/busybox@1.36", name: "busybox", version: "1.36", type: "library" },
+    { "bom-ref": "pkg:apk/zlib@1.3", name: "zlib", version: "1.3", type: "library" },
+  ],
+  dependencies: [
+    { ref: "bomlens-root:shop@2.0", dependsOn: ["img"] },
+    { ref: "img", dependsOn: ["pkg:apk/busybox@1.36", "pkg:apk/zlib@1.3"] },
+    { ref: "pkg:apk/busybox@1.36", dependsOn: ["pkg:apk/musl@1.2"] },
+    { ref: "pkg:apk/zlib@1.3", dependsOn: ["pkg:apk/musl@1.2"] },
+  ],
+};
+
+/** The panel's counts, as DependenciesPanel derives them. */
+function counts(g: ReturnType<typeof parseSbomGraph>) {
+  return {
+    direct: g.nodes.filter((n) => n.direct && !n.root).length,
+    transitive: g.nodes.filter((n) => !n.direct && !n.root).length,
+  };
+}
+
+describe("the scan target under a product root", () => {
+  it("finds the marked component", () => {
+    expect(scanTargetOf(MARKED.components!)?.name).toBe("alpine");
+    expect(scanTargetOf(BOM.components!)).toBeUndefined();
+  });
+
+  it("reads the target's children as the direct dependencies", () => {
+    const g = parseSbomGraph(MARKED);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.tree.map((n) => n.name)).toEqual(["busybox", "zlib"]);
+    expect(g.tree[0].depth).toBe(0);
+    expect(g.tree[0].children.map((c) => c.name)).toEqual(["musl"]);
+    // Two direct (busybox, zlib), one transitive (musl); neither the root nor
+    // the target counts, as the server's directCount/transitiveCount.
+    expect(counts(g)).toEqual({ direct: 2, transitive: 1 });
+    expect(g.nodes.find((n) => n.id === "img")).toMatchObject({ root: true, direct: false });
+  });
+
+  it("leaves the target out of the component count", () => {
+    expect(parseSbomGraph(MARKED).componentCount).toBe(3);
+  });
+
+  it("treats root -> target -> every component as no graph", () => {
+    // The stamp's stand-in when the scanner wrote no graph: the target depends
+    // on every component nothing depends on, and no other edge exists.
+    const flat: RawSbom = {
+      ...MARKED,
+      dependencies: [
+        { ref: "bomlens-root:shop@2.0", dependsOn: ["img"] },
+        { ref: "img", dependsOn: ["pkg:apk/musl@1.2", "pkg:apk/busybox@1.36", "pkg:apk/zlib@1.3"] },
+      ],
+    };
+    const g = parseSbomGraph(flat);
+    expect(g.hasDependencies).toBe(false);
+    expect(g.componentCount).toBe(3);
+    // The flat list holds the packages, not the scanned image.
+    expect(g.tree.map((n) => n.name)).toEqual(["musl", "busybox", "zlib"]);
+    expect(g.tree.every((n) => n.depth === 0 && n.children.length === 0)).toBe(true);
+    expect(g.nodes.some((n) => n.direct)).toBe(false);
+  });
+
+  it("keeps a graph when the target lists only some components", () => {
+    const partial: RawSbom = {
+      ...MARKED,
+      dependencies: [
+        { ref: "bomlens-root:shop@2.0", dependsOn: ["img"] },
+        { ref: "img", dependsOn: ["pkg:apk/busybox@1.36"] },
+      ],
+    };
+    const g = parseSbomGraph(partial);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.tree.map((n) => n.name)).toEqual(["busybox"]);
+  });
+
+  it("leaves an unmarked SBOM as before", () => {
+    // Same shape, no marker: the image is an ordinary component under the root.
+    const unmarked: RawSbom = {
+      ...MARKED,
+      components: MARKED.components!.map((c) => (c["bom-ref"] === "img" ? { ...c, properties: [] } : c)),
+    };
+    const g = parseSbomGraph(unmarked);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.componentCount).toBe(4);
+    expect(g.tree.map((n) => n.name)).toEqual(["alpine"]);
+    expect(counts(g)).toEqual({ direct: 1, transitive: 3 });
   });
 });
 
