@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.13] - 2026-12-12
+
+### Changed
+
+- Image, binary and firmware scans name the SBOM's top-level component after `--project` and `--version`, as source scans already did, so it matches the `{name}_{version}_bom.json` file name. The scanned image, binary or firmware is kept as the first entry of `components` with the property `bomlens:scan-target`. A container image there carries a `pkg:oci` purl with its digest, and a firmware file is written as type `file`. Tools that read the image name or digest from `metadata.component` should read it from that component instead. The web UI shows it next to the project name and leaves it out of component counts.
+- The Go standard library is written as `pkg:github/golang/go@go<version>` instead of `pkg:golang/stdlib@<version>`. Vulnerability matching is unchanged. The main module of a Go binary is first-party code: it is no longer listed as a component and is recorded in the top-level property `bomlens:go-main-module`.
+- A VEX written for the scanned image, binary or firmware by an earlier release, and VEX statements that name either Go standard library purl, are still accepted.
+- `--conformance-profile skt-submission` checks that the top-level component's name and version match the file name.
+
+### Fixed
+
+- The conformance check no longer fails the dependency-graph row for an SBOM with one package component, such as an image that holds a single jar.
+- Firmware scans read files in a fixed order when the file limit applies, so the same firmware gives the same components on every run.
+
 ## [v1.15.12] - 2026-12-12
 
 ### Added
