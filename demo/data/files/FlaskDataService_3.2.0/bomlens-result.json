@@ -1,0 +1,337 @@
+{
+  "contract": {
+    "name": "bomlens-engine",
+    "version": "1.4.0"
+  },
+  "engine": {
+    "version": "latest-0d4a106",
+    "image": null,
+    "image_digest": null
+  },
+  "input": {
+    "kind": "sbom",
+    "mode": "ANALYZE",
+    "target": null
+  },
+  "run": {
+    "status": "succeeded",
+    "reason": null,
+    "started_at": "2026-12-12T04:41:19Z",
+    "ended_at": "2026-12-12T04:41:29Z",
+    "exit_code": 0
+  },
+  "steps": [
+    {
+      "id": "conformance",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:19Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "describe-input",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "generate",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:19Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "counts": {
+        "components": 39
+      },
+      "stage": 2
+    },
+    {
+      "id": "normalize",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "license-registry",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-os-context",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-distro-supplier",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-maven-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-github-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:20Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-interpreter-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:20Z",
+      "ended_at": "2026-12-12T04:41:21Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-eol",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:21Z",
+      "ended_at": "2026-12-12T04:41:21Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-malicious",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:21Z",
+      "ended_at": "2026-12-12T04:41:21Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-staleness",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:21Z",
+      "ended_at": "2026-12-12T04:41:21Z",
+      "stage": 2
+    },
+    {
+      "id": "assess-ai-risk",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:21Z",
+      "ended_at": "2026-12-12T04:41:21Z",
+      "stage": 2
+    },
+    {
+      "id": "scan-security",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:21Z",
+      "ended_at": "2026-12-12T04:41:27Z",
+      "stage": 2
+    },
+    {
+      "id": "deep-cve",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:28Z",
+      "ended_at": "2026-12-12T04:41:28Z",
+      "stage": 2
+    },
+    {
+      "id": "go-vulndb",
+      "status": "skipped",
+      "reason": "no_input",
+      "detail": "no Go module (pkg:golang) in the SBOM",
+      "started_at": "2026-12-12T04:41:28Z",
+      "ended_at": "2026-12-12T04:41:28Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-notice",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:28Z",
+      "ended_at": "2026-12-12T04:41:28Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-risk-report",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:28Z",
+      "ended_at": "2026-12-12T04:41:28Z",
+      "stage": 2
+    },
+    {
+      "id": "sign",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-12T04:41:28Z",
+      "ended_at": "2026-12-12T04:41:28Z",
+      "stage": 2
+    }
+  ],
+  "tools": {
+    "cdxgen": "12.8.3",
+    "syft": "1.57.2",
+    "trivy": "0.75.0"
+  },
+  "engines": [
+    "trivy"
+  ],
+  "data_sources": {
+    "trivy_db": {
+      "schema_version": 2,
+      "updated_at": "2026-12-12T01:13:03.771656443Z",
+      "downloaded_at": "2026-12-12T04:41:27.091398018Z"
+    },
+    "go_vulndb": null
+  },
+  "outputs": [
+    {
+      "role": "sbom.cyclonedx",
+      "path": "FlaskDataService_3.2.0_bom.json",
+      "sha256": "2d3460e377ac2320dcfa46efae460bfbbbec8f2aa3348488e365235874cb2682",
+      "bytes": 416614
+    },
+    {
+      "role": "input-description",
+      "path": "FlaskDataService_3.2.0_input.json",
+      "sha256": "105f33ecc1c9e64ef96095cb07d81d499a3d0f74fc65fca6ef0ec0f5af04acd0",
+      "bytes": 468
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_completeness.json",
+      "sha256": "17fb9579fe5241dfdbb4b9a1f2ce60f6e964da7c050c34c15aaecd02bea4d675",
+      "bytes": 182
+    },
+    {
+      "role": "vulnerabilities.all",
+      "path": "FlaskDataService_3.2.0_security.json",
+      "sha256": "70ce766f684c29adab4c2da479c378ad9ec1d88e31cf674347591b60a7a2e1f1",
+      "bytes": 121519
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_security.md",
+      "sha256": "957c10c1e1397ba3c9e84a9317eecb6d96b0f597cd6cba7d6ece6288872c764d",
+      "bytes": 3383
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_security.html",
+      "sha256": "fcf8bbfddf274f67002e580487705cd0036f94178e8a6aa1947e6a7d14405b2d",
+      "bytes": 33975
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_security_epss.json",
+      "sha256": "4cb14a5688a21ecdfcfc2a5c1d5c03c54df3f7266c7d1fd8b2115583397e8314",
+      "bytes": 1662
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_NOTICE.txt",
+      "sha256": "8a422d4a63700e001abcf853b71762ec63db1011f95be7362eb1a998ccfc3a5d",
+      "bytes": 34174
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_NOTICE.html",
+      "sha256": "621e5138d6ea32aaa9c118296a73ee17c66f256e96b0b35e06258b78f61b597b",
+      "bytes": 59768
+    },
+    {
+      "role": "conformance",
+      "path": "FlaskDataService_3.2.0_conformance.json",
+      "sha256": "d2fc5e7656d4bf3c2a06eec9620e0ceebf8902bc2de7b6f3c40d526d86a41d24",
+      "bytes": 51726
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_conformance.md",
+      "sha256": "3d07117194c74a21be4ab04dab5c611281d908fbdc41f6d90c2f52cd9dafbe8c",
+      "bytes": 11384
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_conformance.html",
+      "sha256": "c6a12eef0e1e8c749f324bb194b464ccac721effb1d5f7a3452995496db5ced4",
+      "bytes": 45927
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_conformance.result",
+      "sha256": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+      "bytes": 4
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_summary.result",
+      "sha256": "1a758b861e416d32fd41f040be88e1bdc1f40b8ecfbf909b16f838971dcf894e",
+      "bytes": 61
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_risk-report.md",
+      "sha256": "1db9c48bba09525e0b7c5f30ca124665977bd30c57af0b9a44010b1b11b8da8e",
+      "bytes": 3665
+    },
+    {
+      "role": "other",
+      "path": "FlaskDataService_3.2.0_risk-report.html",
+      "sha256": "690d967d67e22b75614185dcbd86bdb473736559595c7d9a98e7c4a741b31b44",
+      "bytes": 31266
+    },
+    {
+      "role": "vulnerabilities.trivy",
+      "path": "FlaskDataService_3.2.0_security.json",
+      "sha256": "70ce766f684c29adab4c2da479c378ad9ec1d88e31cf674347591b60a7a2e1f1",
+      "bytes": 121519
+    }
+  ]
+}
