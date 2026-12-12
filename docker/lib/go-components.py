@@ -25,8 +25,11 @@ syft writes as UNKNOWN), or with the pseudo-version Go stamps from the commit.
 That module is the binary itself, not an open source component inside it. It
 is removed from components[], its dependency edges go to whatever depended on
 it, and its module path is recorded on the root component as
-bomlens:go-main-module. A main module is one whose module path syft names in
-syft:metadata:mainModule, or one whose version is "(devel)". Which of them are
+bomlens:go-main-module. A main module is one whose own
+syft:metadata:mainModule property names its own module path (syft writes on
+every module of a binary the main module of that binary, so a module that is
+the main module of one binary and a dependency of another is a main module
+only where it is listed as the first), or one whose version is "(devel)". Which of them are
 removed:
   - with --binary (a BINARY scan, where the binary is the delivered product):
     every main module, whatever its version;
@@ -40,6 +43,7 @@ Best-effort: a document it cannot read or write is left unchanged (exit 1).
 import json
 import re
 import sys
+from urllib.parse import unquote
 
 STDLIB = re.compile(r"^pkg:golang/stdlib@([^?#]+)", re.IGNORECASE)
 GO_PURL = re.compile(r"^pkg:golang/", re.IGNORECASE)
@@ -52,6 +56,11 @@ NO_VERSION = {"", "(devel)", "unknown"}
 # A pseudo-version of a module with no tag at all: v0.0.0-20260701150924-3c359d138227.
 UNTAGGED_PSEUDO = re.compile(r"^v0\.0\.0-(?:[0-9]+\.)?[0-9]{14}-[0-9a-f]{12}$")
 MAIN_PROP = "bomlens:go-main-module"
+
+
+def decode(value):
+    """A purl version as text: purl-spec percent-encodes it (go1.22.1%20X%3Aboringcrypto)."""
+    return unquote(value or "")
 
 
 def go_tag(version):
@@ -91,7 +100,7 @@ def rewrite_stdlib(bom):
         m = STDLIB.match(purl)
         if not m:
             continue
-        tag = go_tag(m.group(1))
+        tag = go_tag(decode(m.group(1)))
         if tag is None:
             continue
         new = "pkg:github/golang/go@" + tag
@@ -106,20 +115,13 @@ def rewrite_stdlib(bom):
     return count, renamed
 
 
-def main_module_paths(bom):
-    paths = set()
-    for comp in walk(bom.get("components")):
-        paths.update(v for v in props(comp, "syft:metadata:mainModule") if v)
-    return paths
-
-
 def module_path(comp):
     """The module path of a pkg:golang component: its purl less type and version."""
     body = comp.get("purl", "").split("?", 1)[0].split("#", 1)[0][len("pkg:golang/"):]
     return body.rsplit("@", 1)[0] if "@" in body else body
 
 
-def is_main_module(comp, mains, binary=False):
+def is_main_module(comp, binary=False):
     purl = comp.get("purl")
     if not isinstance(purl, str) or not GO_PURL.match(purl):
         return False
@@ -129,7 +131,8 @@ def is_main_module(comp, mains, binary=False):
     version = "" if version is None else str(version).strip()
     body = purl.split("?", 1)[0].split("#", 1)[0]
     purl_version = body.rsplit("@", 1)[1] if "@" in body else ""
-    named = (comp.get("name") or "") in mains or module_path(comp) in mains
+    mains = set(props(comp, "syft:metadata:mainModule"))
+    named = bool(mains) and ((comp.get("name") or "") in mains or module_path(comp) in mains)
     if named and binary:
         return True
     if version.lower() not in NO_VERSION or purl_version.lower() not in NO_VERSION:
@@ -139,13 +142,12 @@ def is_main_module(comp, mains, binary=False):
 
 
 def drop_main_modules(bom, binary=False):
-    mains = main_module_paths(bom)
     comps = bom.get("components")
     if not isinstance(comps, list):
         return []
     dropped, kept = [], []
     for comp in comps:
-        if isinstance(comp, dict) and is_main_module(comp, mains, binary):
+        if isinstance(comp, dict) and is_main_module(comp, binary):
             dropped.append(comp)
         else:
             kept.append(comp)
