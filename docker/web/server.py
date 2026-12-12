@@ -8413,6 +8413,7 @@ class Handler(BaseHTTPRequestHandler):
                     "error": "this VEX describes a different product",
                     "vexProduct": result.get("vexProduct"),
                     "scanProduct": result.get("scanProduct"),
+                    **({"reason": result["reason"][:300]} if isinstance(result.get("reason"), str) else {}),
                 }))
                 return
             if r.returncode != 0 or not os.path.isfile(tmp):

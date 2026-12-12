@@ -32,7 +32,9 @@ artifact as a component marked bomlens:scan-target under a root named after
 the product, and a VEX written for the artifact (the root of such an SBOM
 before that change, or a VEX of the image itself) names the artifact: one that
 matches the scan target is accepted too, and a ref to the scan target is a
-product-level statement. Below that, each statement must resolve to a component of
+product-level statement. Only when the SBOM holds exactly one scan target: a
+merge of several scans holds one per input, and a VEX for one of them is
+refused (with a reason) rather than applied to the whole product. Below that, each statement must resolve to a component of
 the scanned SBOM (by purl, else by name and version); the rest are counted as
 unmatched and left out. The Go standard library is matched in both forms,
 pkg:golang/stdlib@1.25.5 and pkg:github/golang/go@go1.25.5 (go-components.py
@@ -247,16 +249,26 @@ def run(argv):
         return 2
 
     scan_root, vex_root = product(bom), product(vex)
-    targets = scan_targets(bom)
+    # The scanned artifact stands for the product only when there is exactly
+    # one: a merge of several scans carries one target per input, and a VEX for
+    # one of them says nothing about the others, so it is not applied product-wide.
+    all_targets = scan_targets(bom)
+    targets = all_targets if len(all_targets) == 1 else []
     if scan_root and vex_root:
         matches_target = any(
             t and same_product(t, vex_root) for t in (product(bom, c) for c in targets))
         if not (same_product(scan_root, vex_root) or matches_target):
-            print(json.dumps({
+            refusal = {
                 "error": "target_mismatch",
                 "vexProduct": "%s %s" % (vex_root["name"], vex_root["version"]),
                 "scanProduct": "%s %s" % (scan_root["name"], scan_root["version"]),
-            }))
+            }
+            if len(all_targets) > 1 and any(
+                    t and same_product(t, vex_root) for t in (product(bom, c) for c in all_targets)):
+                refusal["reason"] = (
+                    "the VEX describes one of the %d scanned artifacts this merged SBOM holds; "
+                    "import it into that artifact's own scan" % len(all_targets))
+            print(json.dumps(refusal))
             return 3
 
     scan_by_ref, scan_purl, scan_nv = index_components(bom)

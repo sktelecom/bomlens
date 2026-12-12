@@ -3443,7 +3443,7 @@ if [ -n "${VEX_FILE:-}" ]; then
                 fi
                 ;;
             3)
-                echo "[WARN] --vex skipped: the document describes $(printf '%s' "$vex_json" | jq -r '.vexProduct'), but this scan is $(printf '%s' "$vex_json" | jq -r '.scanProduct'). Use the VEX for this product and version." >&2
+                echo "[WARN] --vex skipped: the document describes $(printf '%s' "$vex_json" | jq -r '.vexProduct'), but this scan is $(printf '%s' "$vex_json" | jq -r '.scanProduct')$(printf '%s' "$vex_json" | jq -r 'if (.reason // "") != "" then ": " + .reason else "" end'). Use the VEX for this product and version." >&2
                 ;;
             4)
                 echo "[WARN] --vex skipped: the document holds too many statements to import." >&2

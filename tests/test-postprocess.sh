@@ -14523,6 +14523,26 @@ iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" 
               and ([.statements[] | select(.cve == "CVE-2024-11")][0].scope == "product")' "$VEXDIR/img-out.json" >/dev/null \
     && pass "import-vex accepts a VEX of the scanned image and matches pkg:golang/stdlib to pkg:github/golang/go" \
     || fail "image VEX import (rc=$irc): $iv" "$(cat "$VEXDIR/img-out.json" 2>/dev/null)"
+# A merge of two image scans holds two scan targets. A VEX for one of them
+# says nothing about the other, so it is refused with a reason, not applied
+# product-wide; a product VEX with a ref to one target is not product scope.
+cat > "$VEXDIR/merge-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"application","name":"suite","version":"1","bom-ref":"suite"}},
+ "components":[{"type":"container","name":"alpine","version":"3.18","bom-ref":"a","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+               {"type":"container","name":"nginx","version":"1.27","bom-ref":"n","properties":[{"name":"bomlens:scan-target","value":"true"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/merge-out.json"); irc=$?
+[ "$irc" = "3" ] && [ ! -f "$VEXDIR/merge-out.json" ] && echo "$iv" | jq -e '.reason | test("one of the 2 scanned artifacts")' >/dev/null \
+    && pass "a VEX for one image of a merged SBOM is refused with a reason, not applied to the whole product" \
+    || fail "merge VEX (rc=$irc): $iv"
+cat > "$VEXDIR/merge-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"suite","version":"1"}},
+ "vulnerabilities":[{"id":"CVE-2024-12","analysis":{"state":"not_affected"},"affects":[{"ref":"a"}]}]}
+JSON
+python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/merge-vex.json" "$VEXDIR/merge-out2.json" >/dev/null; irc=$?
+[ "$irc" = "0" ] && jq -e '[.statements[] | select(.scope == "product")] | length == 0' "$VEXDIR/merge-out2.json" >/dev/null \
+    && pass "a ref to one of several scan targets does not become a product-level statement" \
+    || fail "merge ref (rc=$irc): $(cat "$VEXDIR/merge-out2.json" 2>/dev/null)"
 jq '.metadata.component.name = "busybox"' "$VEXDIR/img-vex.json" > "$VEXDIR/img-other.json"
 python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
 [ "$irc" = "3" ] && pass "a VEX for neither the product nor the scanned image is still refused" || fail "unrelated VEX returned $irc (expected 3)"
