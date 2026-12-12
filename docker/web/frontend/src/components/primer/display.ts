@@ -6,17 +6,21 @@
  * licence tier colour and the package coordinate. Pure data so the mapping is
  * unit tested; the components in this folder only render it.
  *
- * Every colour is a Primer variable (or an index.css token behind one), never a
- * literal. Low and unknown severities are neutral (`secondary`), so a Low
- * finding never reads as the navy accent.
+ * Every colour is a Primer variable or an index.css token, never a literal.
+ * Low is cyan (the --role-low tokens, shared with BomLens Portal), not blue, so
+ * a Low finding never reads as the navy accent. Unknown is neutral.
  */
 import type { LabelColorOptions } from "@primer/react";
+import type { CSSProperties } from "react";
 
 import { SEVERITY_SHAPE, TIER_SHAPE, type MarkerShape } from "@/components/ui/marker";
 import type { LicenseRiskTier } from "@/lib/licenses";
 import { severityTone } from "@/lib/severity";
 
-/** Primer Label variant per CVSS grade. Anything unmapped is neutral. */
+/**
+ * Primer Label variant per CVSS grade. Anything unmapped is neutral. Primer has
+ * no cyan variant, so Low is a neutral Label that severityLabelStyle colours.
+ */
 export const SEVERITY_LABEL_VARIANT: Readonly<Record<string, LabelColorOptions>> = {
   CRITICAL: "danger",
   HIGH: "severe",
@@ -35,12 +39,12 @@ export function severityShape(severity: string | null | undefined): MarkerShape 
   return SEVERITY_SHAPE[severityTone(severity)];
 }
 
-/** Bar and chart fill per grade. Low and unknown stay neutral. */
+/** Bar and chart fill per grade. Low is the cyan fill; unknown stays neutral. */
 export const SEVERITY_FILL: Readonly<Record<string, string>> = {
   CRITICAL: "var(--bgColor-danger-emphasis)",
   HIGH: "var(--bgColor-severe-emphasis)",
   MEDIUM: "var(--bgColor-attention-emphasis)",
-  LOW: "var(--display-gray-bgColor-emphasis)",
+  LOW: "rgb(var(--role-low-emphasis))",
   UNKNOWN: "var(--borderColor-default)",
   NONE: "var(--borderColor-default)",
 };
@@ -54,13 +58,27 @@ export const SEVERITY_FG: Readonly<Record<string, string>> = {
   CRITICAL: "var(--fgColor-danger)",
   HIGH: "var(--fgColor-severe)",
   MEDIUM: "var(--fgColor-attention)",
-  LOW: "var(--fgColor-muted)",
+  LOW: "rgb(var(--role-low-fg))",
   UNKNOWN: "var(--fgColor-muted)",
   NONE: "var(--fgColor-muted)",
 };
 
 export function severityFg(severity: string | null | undefined): string {
   return SEVERITY_FG[severity ?? ""] ?? SEVERITY_FG.UNKNOWN;
+}
+
+/**
+ * Inline colours a severity Label needs on top of its variant. A quiet Label
+ * (dense lists) is neutral with the grade's text colour, except Critical. A
+ * full Low Label takes the cyan text and outline that Primer's variants lack.
+ */
+export function severityLabelStyle(
+  severity: string | null | undefined,
+  quiet?: boolean,
+): CSSProperties | undefined {
+  if (quiet && severity !== "CRITICAL") return { color: severityFg(severity) };
+  if (severity === "LOW") return { color: severityFg("LOW"), borderColor: "rgb(var(--role-low-emphasis))" };
+  return undefined;
 }
 
 /** The i18n key of a grade's word (`severity.CRITICAL` ...). */

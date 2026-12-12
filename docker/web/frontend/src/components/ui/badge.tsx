@@ -36,7 +36,7 @@ const badgeVariants = cva(
         critical: "border-transparent bg-role-danger-muted text-role-danger-fg",
         high: "border-transparent bg-role-severe-muted text-role-severe-fg",
         medium: "border-transparent bg-role-attention-muted text-role-attention-fg",
-        low: "border-transparent bg-role-info-muted text-role-info-fg",
+        low: "border-transparent bg-role-low-muted text-role-low-fg",
         info: "border-transparent bg-role-neutral-muted text-role-neutral-fg",
         success: "border-transparent bg-role-success-muted text-role-success-fg",
         // Status caution, the same role as the warning banners.

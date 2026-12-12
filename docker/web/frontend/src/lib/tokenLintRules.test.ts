@@ -113,8 +113,10 @@ describe("role shade rule", () => {
   it("allows only -fg as a text colour", () => {
     expect(lint('className="text-role-danger-fg"')).toEqual([]);
     expect(lint('className="text-cat-weak-fg"')).toEqual([]);
+    expect(lint('className="text-role-low-fg"')).toEqual([]);
     for (const bad of [
       "text-role-info-emphasis", // token-lint-ignore
+      "text-role-low-emphasis", // token-lint-ignore
       "text-role-success-muted", // token-lint-ignore
       "text-role-neutral-border", // token-lint-ignore
       "text-cat-strong-emphasis", // token-lint-ignore

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which dependency view opens first, and the small unit conversion the canvas
- * needs to follow the font size tokens.
+ * Which dependency view opens first, and the small conversions the canvas
+ * needs to follow the font size and colour tokens.
  *
  * A node-link graph reads well for a few dozen packages and turns into a
  * tangle of overlapping dots past a few hundred. Above the threshold the tree
@@ -34,4 +34,14 @@ export function cssLengthToPx(value: string, rootFontPx = 16): number | null {
   if (!m) return null;
   const n = Number(m[1]);
   return m[2] === "rem" ? n * rootFontPx : n;
+}
+
+/**
+ * A colour token stored as RGB channels ("8 145 178", the index.css role form)
+ * as the comma-separated rgb() colour the canvas accepts. Returns "" for
+ * anything else so the caller can fall back.
+ */
+export function channelsToRgb(value: string): string {
+  const m = /^\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\s*$/.exec(value);
+  return m ? `rgb(${m[1]}, ${m[2]}, ${m[3]})` : "";
 }

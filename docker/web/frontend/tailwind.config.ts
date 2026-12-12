@@ -116,6 +116,7 @@ const config: Config = {
           danger: shadeSet("role-danger"),
           severe: shadeSet("role-severe"),
           attention: shadeSet("role-attention"),
+          low: shadeSet("role-low"),
           info: shadeSet("role-info"),
           success: shadeSet("role-success"),
           neutral: shadeSet("role-neutral"),

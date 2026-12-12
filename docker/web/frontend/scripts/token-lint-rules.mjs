@@ -52,7 +52,7 @@ export const RULES = [
   {
     name: "role or category shade other than -fg used as text colour",
     test: (line) =>
-      /\btext-(?:role-(?:danger|severe|attention|info|success|neutral)|cat-(?:permissive|weak|strong|network|review))-(?:muted|emphasis|border)\b/.test(
+      /\btext-(?:role-(?:danger|severe|attention|low|info|success|neutral)|cat-(?:permissive|weak|strong|network|review))-(?:muted|emphasis|border)\b/.test(
         line,
       ) && !/aria-hidden/.test(line),
   },

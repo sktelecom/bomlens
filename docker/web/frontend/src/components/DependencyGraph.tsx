@@ -18,7 +18,7 @@ import { useTranslation } from "react-i18next";
 
 import { SeverityLabel } from "@/components/primer";
 import { SEVERITY_ORDER, type Severity } from "@/lib/api";
-import { cssLengthToPx } from "@/lib/graphView";
+import { channelsToRgb, cssLengthToPx } from "@/lib/graphView";
 import type { GraphEdge, GraphNode } from "@/lib/sbomGraph";
 
 import { LicenseLabels } from "./dependencies/LicenseLabels";
@@ -72,7 +72,8 @@ function themeColors(el: Element) {
       CRITICAL: v("--fgColor-danger"),
       HIGH: v("--fgColor-severe"),
       MEDIUM: v("--fgColor-attention"),
-      LOW: v("--display-gray-fgColor") || v("--fgColor-muted"),
+      // Low is the cyan role token (channels, so converted for the canvas).
+      LOW: channelsToRgb(v("--role-low-fg")) || v("--fgColor-muted"),
       UNKNOWN: v("--fgColor-muted"),
     } as Record<Severity, string>,
   };

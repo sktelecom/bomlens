@@ -28,7 +28,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Marker } from "@/components/ui/marker";
-import { severityShape } from "@/components/primer/display";
+import { severityFg, severityShape } from "@/components/primer/display";
 import { demoInstallUrl, demoUrl, docsUrl, IS_STATIC_DEMO, releaseNotesUrl } from "@/lib/demo";
 import { ISSUE_FORM_URL } from "@/lib/diagnostics";
 import { type RecentScanLink } from "@/lib/nav";
@@ -232,15 +232,6 @@ function PathName({ project }: { project: ProjectName }) {
   );
 }
 
-/** Text colour of a severity's shape in the Recent menu. */
-const SEVERITY_FG: Record<NonNullable<RecentScanLink["topSeverity"]>, string> = {
-  CRITICAL: "var(--fgColor-danger)",
-  HIGH: "var(--fgColor-severe)",
-  MEDIUM: "var(--fgColor-attention)",
-  LOW: "var(--fgColor-muted)",
-  NONE: "var(--fgColor-muted)",
-};
-
 /**
  * Recent scans: each past scan with the shape and name of its worst severity
  * and a delete button (not in the demo), then a link to the full list.
@@ -286,7 +277,7 @@ function RecentMenu({
               aria-current={current ? "page" : undefined}
             >
               <ActionList.LeadingVisual>
-                <span aria-hidden style={{ display: "inline-flex", color: SEVERITY_FG[sev] }}>
+                <span aria-hidden style={{ display: "inline-flex", color: severityFg(sev) }}>
                   <Marker shape={severityShape(sev === "NONE" ? "UNKNOWN" : sev)} />
                 </span>
               </ActionList.LeadingVisual>
