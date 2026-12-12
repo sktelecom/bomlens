@@ -458,6 +458,7 @@ for prof in default skt-submission; do
         || fail "$prof transitive: $(jq -c '.checks[] | select(.id == "transitive") | {status, detail}' "$WORK/tr-jar-${prof}_conformance.json" "$WORK/tr-two-${prof}_conformance.json")"
 done
 
+# shard: same unit as the section above
 echo "== conformance: the top-level component names the file (skt-submission) =="
 # {name}_{version}_bom.json: compared the way BomLens writes the file name, so
 # "My App" 1.0 matches My_App_1.0_bom.json. A file name with no version-like
