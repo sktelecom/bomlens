@@ -324,7 +324,10 @@
     },
     "history": {
       "empty": "아직 판정 기록이 없습니다.",
-      "emptyBody": "이 항목에 내린 판정이 최근 것부터 여기에 나옵니다."
+      "emptyBody": "이 항목에 내린 판정이 최근 것부터 여기에 나옵니다.",
+      "current": "현재",
+      "replaced": "대체됨",
+      "needsSecondLook": "다시 확인 필요"
     },
     "apply": {
       "title": "검토 반영 SBOM 만들기",

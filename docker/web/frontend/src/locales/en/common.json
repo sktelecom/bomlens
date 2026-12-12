@@ -324,7 +324,10 @@
     },
     "history": {
       "empty": "No decision yet.",
-      "emptyBody": "Decisions made for this item are listed here, newest first."
+      "emptyBody": "Decisions made for this item are listed here, newest first.",
+      "current": "Current",
+      "replaced": "Replaced",
+      "needsSecondLook": "Needs a second look"
     },
     "apply": {
       "title": "Make reviewed SBOM",

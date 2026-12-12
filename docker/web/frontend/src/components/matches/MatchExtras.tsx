@@ -167,10 +167,14 @@ export function HistoryTab({ item, decisions }: { item: MatchItem; decisions: Ma
   return (
     <ol className="bl-mr-history">
       {entries.map((d, i) => (
-        <li key={i}>
+        <li key={i} className={i === 0 ? undefined : "bl-mr-history-old"} data-testid={i === 0 ? "match-history-current" : "match-history-old"}>
           <HistoryIcon size={16} />
           <div>
             <strong>{decisionText(d)}</strong>{" "}
+            <Label variant={i === 0 ? "accent" : "secondary"}>
+              {i === 0 ? t("matches.history.current") : t("matches.history.replaced")}
+            </Label>{" "}
+            {d.needs_sample && <Label variant="attention">{t("matches.history.needsSecondLook")}</Label>}{" "}
             <span className="bl-muted bl-small">
               {[d.reviewer, d.at ? formatDateTime(Date.parse(d.at) / 1000, i18n.language) : ""].filter(Boolean).join(", ")}
             </span>

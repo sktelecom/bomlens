@@ -145,6 +145,7 @@ button.bl-mr-leaf:hover { background: var(--bgColor-muted); }
 .bl-mr-history { list-style: none; margin: 0; padding: 0; }
 .bl-mr-history li { display: flex; gap: var(--base-size-8); padding: var(--base-size-8) 0; border-top: var(--borderWidth-thin) solid var(--borderColor-muted); overflow-wrap: anywhere; }
 .bl-mr-history li:first-child { border-top: 0; }
+.bl-mr-history-old strong { font-weight: var(--base-text-weight-normal, 400); }
 
 .bl-mr-keys { margin: 0; }
 .bl-mr-keys > div { display: flex; gap: var(--base-size-16); padding: var(--base-size-2) 0; }
