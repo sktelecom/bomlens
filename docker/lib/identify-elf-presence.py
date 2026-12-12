@@ -143,8 +143,10 @@ def is_elf(path):
 def find_elf_files(root):
     out = []
     capped = False
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for fn in filenames:
+    for dirpath, dirnames, filenames in os.walk(root):
+        # A fixed order, so the files left out past MAX_FILES are the same on every run.
+        dirnames.sort()
+        for fn in sorted(filenames):
             p = os.path.join(dirpath, fn)
             # A symlink to a library is the same file counted twice, and a
             # dangling one is not readable at all.
