@@ -3914,7 +3914,19 @@ echo "== IMAGE scan with the product root over the scanned image (bomlens:scan-t
 # --project/--version, the scanned image moves to components[0] marked
 # bomlens:scan-target=true, root -> image -> what the image holds. The image is
 # not one of its own packages, and its children are the direct dependencies.
-mkdir -p "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0"
+mkdir -p "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0" "$OUT/imgmerge_1.0"
+# A merge of an image and a binary scan carries both targets, and a library
+# marked as a target is not one (artifact types only, as validate-sbom.sh).
+cat > "$OUT/imgmerge_1.0/imgmerge_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"imgmerge","version":"1.0","type":"application","bom-ref":"srv"}},
+ "components":[
+   {"name":"nginx","version":"1.27","type":"container","bom-ref":"img","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"app","version":"2","type":"file","bom-ref":"bin","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"zlib","version":"1.3","type":"library","purl":"pkg:deb/debian/zlib@1.3","bom-ref":"z","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"libc6","version":"2.36","type":"library","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"c"}],
+ "dependencies":[{"ref":"srv","dependsOn":["img","bin"]},{"ref":"img","dependsOn":["z","c"]}]}
+JSON
 cat > "$OUT/img_1.0/img_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX",
  "metadata":{"component":{"name":"img","version":"1.0","type":"container","bom-ref":"bomlens-root:img@1.0"}},
@@ -3981,6 +3993,13 @@ assert not any("scope" in r for r in f["componentList"]), f["componentList"]
 assert f["scanTarget"] == {"name": "alpine", "version": "3.20", "type": "container"}, f["scanTarget"]
 assert scans["imgflat_1.0"]["components"] == 2, scans["imgflat_1.0"]
 
+m = server.sbom_summary("imgmerge_1.0")
+assert m["components"] == 2, m["components"]
+assert sorted(r["name"] for r in m["componentList"]) == ["libc6", "zlib"], m["componentList"]
+assert m["scanTarget"] is None, m["scanTarget"]
+assert scans["imgmerge_1.0"]["components"] == 2, scans["imgmerge_1.0"]
+assert server._diag_sbom_facts("imgmerge_1.0")[0] == 2
+
 # Without the marker (older scans, ANALYZE, MERGE) the document reads as before.
 o = server.sbom_summary("imgold_1.0")
 assert o["components"] == 2 and o["scanTarget"] is None, o
@@ -3992,7 +4011,7 @@ then
 else
     fail "IMAGE SBOM with a scan-target component summarized wrongly (see assertion above)"
 fi
-rm -rf "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0"
+rm -rf "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0" "$OUT/imgmerge_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
