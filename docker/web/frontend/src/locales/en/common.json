@@ -140,7 +140,11 @@
       "partial": "Saved {{done}} of {{total}}. {{why}} The rest stay selected and the list was loaded again.",
       "partialConflict": "Saved {{done}} of {{total}}. The decisions changed elsewhere, so the list was loaded again. The rest stay selected.",
       "undoConflict": "Undid {{done}} of {{total}}. The decisions changed elsewhere, so the list was loaded again.",
-      "undoFailed": "Undid {{done}} of {{total}}. {{why}} The list was loaded again."
+      "undoFailed": "Undid {{done}} of {{total}}. {{why}} The list was loaded again.",
+      "pickOf": "Select {{name}} ({{of}})",
+      "cancel": "Cancel",
+      "capped": "{{n}} are saved now. {{rest}} more stay selected for the next time.",
+      "cancelled": "Stopped after {{done}} of {{total}}. The rest stay selected."
     },
     "detail": {
       "source": "Source",
@@ -359,7 +363,8 @@
       "search": "Search the list",
       "save": "Save the open form",
       "close": "Close the open form",
-      "help": "This list"
+      "help": "This list",
+      "bulkNote": "The decision keys act on the open item, not on the ticked rows. Use the bar above the list to decide several."
     },
     "error": {
       "load": "The review could not be loaded.",

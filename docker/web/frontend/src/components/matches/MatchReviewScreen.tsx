@@ -38,6 +38,7 @@ import {
   type BulkKind,
   bulkPlan,
   buildEntry,
+  endsWithEntries,
   canSelectIn,
   decidedProgress,
   type DecisionFields,
@@ -153,7 +154,8 @@ export function MatchReviewScreen({
   const [ticked, setTicked] = useState<{ tab: MatchState; keys: ReadonlySet<string> }>({ tab: "decide", keys: new Set() });
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   /** The last bulk decision, for taking all of it back at once. */
-  const [bulk, setBulk] = useState<{ n: number; what: string } | null>(null);
+  const [bulk, setBulk] = useState<{ entries: MatchDecision[]; what: string } | null>(null);
+  const cancelBulk = useRef(false);
   const anchor = useRef<string | null>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -169,17 +171,21 @@ export function MatchReviewScreen({
     };
   }, []);
 
-  const reload = useCallback(async () => {
+  /** Loads again; answers with the saved decisions, or null when they could not be read. */
+  const reload = useCallback(async (): Promise<MatchDecision[] | null> => {
     const got = await loadMatchReview(scanId);
-    if (!alive.current) return;
+    if (!alive.current) return null;
     if (got.ok) setLoad({ status: "ready", data: got });
     else setLoad({ status: got.code === "no_review_data" ? "none" : "error" });
+    return got.ok ? got.decisions : null;
   }, [scanId]);
   useEffect(() => {
     void reload();
   }, [reload]);
 
   const data = load.status === "ready" ? load.data : null;
+  // Undo may take back only what the bulk saved: still the last entries, and nothing else.
+  const bulkLive = bulk && data && endsWithEntries(data.decisions, bulk.entries) ? bulk : null;
 
   // The sidebar counter and the Overview follow the saved decisions.
   useEffect(() => {
@@ -343,7 +349,7 @@ export function MatchReviewScreen({
   /** Takes back the last decision, or, after a bulk decision and unless `one`, all of it. */
   const undo = async (one = false) => {
     if (!data?.decisions.length || busy) return;
-    if (bulk && !one) return void undoBulk(bulk.n);
+    if (bulkLive && !one) return void undoBulk(bulkLive);
     setBusy(true);
     setNotice(null);
     const from = place.current;
@@ -353,7 +359,7 @@ export function MatchReviewScreen({
     setBusy(false);
     if (!res.ok) return failed(res, "save");
     merge(res, true);
-    if (bulk) setBulk(bulk.n > 1 ? { ...bulk, n: bulk.n - 1 } : null);
+    if (bulkLive) setBulk(bulkLive.entries.length > 1 ? { ...bulkLive, entries: bulkLive.entries.slice(0, -1) } : null);
     setJustSaved(false);
     setAnnouncement(t("matches.saved.undone", { name: entryName(res.entry, items) }));
     if (place.current !== from) return;
@@ -365,9 +371,26 @@ export function MatchReviewScreen({
     }
   };
 
-  /** Takes back exactly the last `n` decisions, newest first, each on the version the last one made. */
-  const undoBulk = async (n: number) => {
+  /** Where the focus goes once a bulk save or undo is over: the chosen row of the list. */
+  const focusRow = () =>
+    window.setTimeout(
+      () =>
+        (splitRef.current?.querySelector<HTMLElement>('.bl-mr-item[aria-current="true"]') ?? searchRef.current)?.focus(),
+      60,
+    );
+
+  /** Keeps a bulk for Undo only when the saved decisions, as the server now has them, still end with its entries. */
+  const settleBulk = async (entries: MatchDecision[], what: string) => {
+    const decisions = await reload();
+    if (!alive.current) return;
+    setBulk(decisions && endsWithEntries(decisions, entries) ? { entries, what } : null);
+  };
+
+  /** Takes back exactly the bulk's own decisions, newest first, each on the version the last one made. */
+  const undoBulk = async (b: { entries: MatchDecision[]; what: string }) => {
     if (!data || busy) return;
+    if (!endsWithEntries(data.decisions, b.entries)) return setBulk(null);
+    const n = b.entries.length;
     setBusy(true);
     setNotice(null);
     let version = data.version;
@@ -386,7 +409,6 @@ export function MatchReviewScreen({
     if (done.length) patchCounts(done[done.length - 1].counts);
     mergeAll(done, true);
     setBusy(false);
-    setBulk(null);
     setJustSaved(false);
     if (refused) {
       setNotice(
@@ -394,10 +416,15 @@ export function MatchReviewScreen({
           ? t("matches.bulk.undoConflict", { done: fmt(done.length), total: fmt(n) })
           : t("matches.bulk.undoFailed", { done: fmt(done.length), total: fmt(n), why: errorText(refused, "save") }),
       );
-      void reload();
+      const rest = b.entries.slice(0, n - done.length);
+      setBulk(null);
+      if (rest.length) void settleBulk(rest, b.what);
+      else void reload();
       return;
     }
+    setBulk(null);
     setAnnouncement(t("matches.bulk.undone", { count: n, n: fmt(n) }));
+    focusRow();
   };
 
   // ---- ticked rows and deciding them together ----
@@ -417,24 +444,33 @@ export function MatchReviewScreen({
     () => Object.fromEntries(BULK_KINDS.map((k) => [k, bulkPlan(tickedItems, k).eligible.length])) as Record<BulkKind, number>,
     [tickedItems],
   );
-  const setKeys = (next: Set<string>) => setTicked({ tab, keys: next });
+  /** Changes the ticks of this tab from what they are when the change is made. */
+  const changeKeys = (change: (was: Set<string>) => void) =>
+    setTicked((was) => {
+      const next = new Set(was.tab === tab ? was.keys : EMPTY_KEYS);
+      change(next);
+      return { tab, keys: next };
+    });
   const toggle = (item: MatchItem, shift: boolean) => {
-    const next = new Set(keys);
+    if (busy) return;
     const key = itemKey(item);
-    const on = !next.has(key);
-    const group = shift && anchor.current ? rangeBetween(visible, anchor.current, key) : [item];
-    for (const i of group) {
-      if (on) next.add(itemKey(i));
-      else next.delete(itemKey(i));
-    }
+    const from = anchor.current;
     anchor.current = key;
-    setKeys(next);
+    changeKeys((next) => {
+      const on = !next.has(key);
+      const group = shift && from ? rangeBetween(visible, from, key) : [item];
+      for (const i of group) {
+        if (on) next.add(itemKey(i));
+        else next.delete(itemKey(i));
+      }
+    });
   };
   const toggleAll = () => {
-    const next = new Set(keys);
-    if (visible.every((i) => next.has(itemKey(i)))) visible.forEach((i) => next.delete(itemKey(i)));
-    else visible.forEach((i) => next.add(itemKey(i)));
-    setKeys(next);
+    if (busy) return;
+    changeKeys((next) => {
+      if (visible.every((i) => next.has(itemKey(i)))) visible.forEach((i) => next.delete(itemKey(i)));
+      else visible.forEach((i) => next.add(itemKey(i)));
+    });
   };
   const askBulk = (kind: BulkKind) => {
     if (busy) return;
@@ -446,18 +482,25 @@ export function MatchReviewScreen({
   const applyBulk = async (kind: BulkKind, fields: DecisionFields) => {
     if (!data || busy || !reviewer) return;
     const plan = bulkPlan(tickedItems, kind);
-    const total = plan.eligible.length;
+    const total = plan.batch.length;
     if (!total) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     setBulk(null);
+    cancelBulk.current = false;
+    setDialog(null);
     setBulkProgress({ done: 0, total });
     let version = data.version;
     const done: MatchDecisionSaved[] = [];
     const saved = new Set<string>();
     let refused: { status: number } | null = null;
-    for (const item of plan.eligible) {
+    let stopped = false;
+    for (const item of plan.batch) {
+      if (cancelBulk.current) {
+        stopped = true;
+        break;
+      }
       const extra = kind === "add" ? { reason: t("matches.addReason") } : kind === "later" ? {} : fields;
       const res = await saveMatchDecision(scanId, version, buildEntry(item, kind, reviewer, extra));
       if (!alive.current) return;
@@ -475,26 +518,37 @@ export function MatchReviewScreen({
     setBusy(false);
     setBulkProgress(null);
     setDialog(null);
-    // What was saved leaves the choice; what was not stays ticked.
-    setKeys(new Set([...keys].filter((k) => refused && !saved.has(k))));
-    if (done.length) {
-      setBulk({ n: done.length, what: t(`matches.done.${kind}`) });
-      setJustSaved(true);
-    }
+    // What was saved leaves the choice. What was not stays ticked, and so does what a
+    // save of this size left over.
+    const more = new Set(plan.eligible.slice(total).map(itemKey));
+    setTicked((was) => ({
+      tab: was.tab,
+      keys: new Set([...was.keys].filter((k) => (refused || stopped ? !saved.has(k) : more.has(k)))),
+    }));
+    const entries = done.map((r) => r.entry);
+    const what = t(`matches.done.${kind}`);
+    setJustSaved(done.length > 0 && !refused);
     if (refused) {
       setNotice(
         refused.status === 409
           ? t("matches.bulk.partialConflict", { done: fmt(done.length), total: fmt(total) })
           : t("matches.bulk.partial", { done: fmt(done.length), total: fmt(total), why: errorText(refused, "save") }),
       );
-      void reload();
+      // The refused save may still have reached the server: Undo is offered only once the decisions are read again.
+      setBulk(null);
+      if (entries.length) void settleBulk(entries, what);
+      else void reload();
       return;
     }
-    setAnnouncement(t("matches.bulk.decided", { count: done.length, n: fmt(done.length) }));
+    if (entries.length) setBulk({ entries, what });
+    if (stopped) setNotice(t("matches.bulk.cancelled", { done: fmt(done.length), total: fmt(total) }));
+    else setAnnouncement(t("matches.bulk.decided", { count: done.length, n: fmt(done.length) }));
+    focusRow();
   };
 
   const importFile = async (file: File) => {
     setNotice(null);
+    setBulk(null);
     const res = await importMatchDecisions(scanId, await file.text());
     if (!alive.current) return;
     if (!res.ok) {
@@ -502,6 +556,7 @@ export function MatchReviewScreen({
       setNotice(t(`matches.error.${key}`));
       return;
     }
+    setBulk(null);
     setNotice(t("matches.imported", { added: fmt(res.added), skipped: fmt(res.skipped) }));
     await reload();
   };
@@ -600,6 +655,11 @@ export function MatchReviewScreen({
       return;
     }
     const open = selected.state !== "decided" || view.changing;
+    // On a tick box that is not the open item's own, the decision keys do nothing:
+    // they would decide the open item while the reader is working on another row.
+    const onTick = Boolean(el?.matches('input[type="checkbox"]'));
+    const ownTick = Boolean(el?.closest("li")?.querySelector('.bl-mr-item[aria-current="true"]'));
+    if (onTick && !ownTick && (DECIDE_KEYS[key] || key === "Enter")) return;
     if (contest && /^[1-9]$/.test(key)) {
       if (Number(key) <= selected.files.length) {
         take();
@@ -831,26 +891,41 @@ export function MatchReviewScreen({
                         checked: keys,
                         onToggle: toggle,
                         onToggleAll: toggleAll,
+                        busy,
                         bar: (
+                          <>
+                            <p
+                              className={bulkProgress ? "bl-mr-progress bl-small bl-flat" : "bl-mr-progress"}
+                              role="status"
+                              data-testid="match-bulk-progress"
+                            >
+                              {bulkProgress
+                                ? t("matches.bulk.progress", { done: fmt(bulkProgress.done), total: fmt(bulkProgress.total) })
+                                : ""}
+                            </p>
                           <BulkBar
                             count={tickedItems.length}
                             hidden={hiddenTicked}
                             differs={tickedItems.filter((i) => i.kind === "contest" && i.differs).length}
                             eligible={eligibleCounts}
                             busy={busy}
-                            progress={bulkProgress}
+                            saving={bulkProgress !== null}
+                            onCancel={() => {
+                              cancelBulk.current = true;
+                            }}
                             onDecide={askBulk}
-                            onClear={() => setKeys(new Set())}
+                            onClear={() => changeKeys((next) => next.clear())}
                           />
+                          </>
                         ),
                       }
                     : undefined
                 }
                 footer={
-                  bulk ? (
+                  bulkLive ? (
                     <>
                       <span data-testid="match-bulk-done">
-                        {t("matches.bulk.done", { count: bulk.n, n: fmt(bulk.n), what: bulk.what })}
+                        {t("matches.bulk.done", { count: bulkLive.entries.length, n: fmt(bulkLive.entries.length), what: bulkLive.what })}
                       </span>
                       <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} aria-keyshortcuts="u" onClick={() => void undo()}>
                         {t("matches.decide.undo")}

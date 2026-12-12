@@ -14,7 +14,8 @@ export function BulkBar({
   differs,
   eligible,
   busy,
-  progress,
+  saving,
+  onCancel,
   onDecide,
   onClear,
 }: {
@@ -26,7 +27,9 @@ export function BulkBar({
   /** How many of the ticked a decision can be taken on. */
   eligible: Record<BulkKind, number>;
   busy: boolean;
-  progress: { done: number; total: number } | null;
+  /** A save is running. */
+  saving: boolean;
+  onCancel: () => void;
   onDecide: (kind: BulkKind) => void;
   onClear: () => void;
 }) {
@@ -49,13 +52,13 @@ export function BulkBar({
           {t("matches.bulk.leftOut", { n: fmt(differs) })}
         </p>
       )}
-      {progress ? (
-        <p className="bl-small bl-flat" role="status" data-testid="match-bulk-progress">
-          {t("matches.bulk.progress", { done: fmt(progress.done), total: fmt(progress.total) })}
-        </p>
+      {saving ? (
+        <Button size="small" onClick={onCancel}>
+          {t("matches.bulk.cancel")}
+        </Button>
       ) : (
         <ActionMenu>
-          <ActionMenu.Button size="small" disabled={busy}>
+          <ActionMenu.Button size="small" disabled={busy || BULK_KINDS.every((k) => eligible[k] === 0)}>
             {t("matches.bulk.decide")}
           </ActionMenu.Button>
           <ActionMenu.Overlay width="auto" align="start">

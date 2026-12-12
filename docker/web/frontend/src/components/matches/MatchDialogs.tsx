@@ -157,7 +157,8 @@ export function BulkDialog({
   const area = useRef<HTMLTextAreaElement>(null);
   const [reason, setReason] = useState("");
   const [tried, setTried] = useState(false);
-  const n = plan.eligible.length;
+  const n = plan.batch.length;
+  const rest = plan.eligible.length - n;
   const title = t("matches.bulk.title", { what: t(`matches.decide.${kind}`), count: n, n: fmt(n) });
   const needReason = plan.reason === "required" && !reason.trim();
   const leftOut = plan.differs + plan.unsupported;
@@ -193,6 +194,11 @@ export function BulkDialog({
         }}
       >
         <p className="bl-small bl-flat">{t("matches.bulk.body", { count: n, n: fmt(n) })}</p>
+        {rest > 0 && (
+          <p className="bl-small bl-flat" data-testid="match-bulk-capped">
+            {t("matches.bulk.capped", { n: fmt(n), rest: fmt(rest) })}
+          </p>
+        )}
         {leftOut > 0 && (
           <p className="bl-small bl-flat" data-testid="match-bulk-dialog-left-out">
             {plan.differs > 0 && t("matches.bulk.leftOut", { n: fmt(plan.differs) })}
@@ -342,6 +348,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
   const title = t("matches.keys.title");
   return (
     <Dialog title={title} onClose={onClose} width="large" renderHeader={header(title, onClose)}>
+      <p className="bl-small bl-muted">{t("matches.keys.bulkNote")}</p>
       <dl className="bl-mr-keys" data-testid="match-shortcuts">
         {KEYS.map(([keys, id]) => (
           <div key={id}>

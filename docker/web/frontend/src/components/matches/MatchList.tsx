@@ -3,7 +3,7 @@
 
 import { CheckIcon, SearchIcon, SidebarCollapseIcon } from "@primer/octicons-react";
 import { ActionList, ActionMenu, Button, Checkbox, IconButton, Label, TextInput } from "@primer/react";
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { MatchItem, MatchState } from "@/lib/api";
@@ -51,6 +51,8 @@ export function MatchList({
     /** `shift` extends the choice from the row ticked last. */
     onToggle: (item: MatchItem, shift: boolean) => void;
     onToggleAll: () => void;
+    /** A save is running: the choice is not changed meanwhile. */
+    busy: boolean;
     bar: ReactNode;
   };
 }) {
@@ -65,6 +67,14 @@ export function MatchList({
   const at = selected ? items.findIndex((i) => sameItem(i, selected)) : -1;
   const length = listLength(page.key === listKey ? page.asked : LIST_PAGE, at);
   const shown = items.slice(0, length);
+
+  // Rows that share a name are told apart by where they come from.
+  const sameName = useMemo(() => {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const i of items) (seen.has(i.name) ? twice : seen).add(i.name);
+    return twice;
+  }, [items]);
 
   // The chosen row stays in view when the keyboard moves it.
   useEffect(() => {
@@ -143,6 +153,7 @@ export function MatchList({
             indeterminate={
               !items.every((i) => select.checked.has(itemKey(i))) && items.some((i) => select.checked.has(itemKey(i)))
             }
+            disabled={select.busy}
             onChange={select.onToggleAll}
             data-testid="match-select-all"
           />
@@ -166,7 +177,12 @@ export function MatchList({
                 <span className="bl-mr-check">
                   <Checkbox
                     checked={select.checked.has(itemKey(item))}
-                    aria-label={t("matches.bulk.pick", { name: item.name })}
+                    disabled={select.busy}
+                    aria-label={
+                      sameName.has(item.name)
+                        ? t("matches.bulk.pickOf", { name: item.name, of: item.purl || item.files[0]?.path || item.key })
+                        : t("matches.bulk.pick", { name: item.name })
+                    }
                     onChange={(e) => select.onToggle(item, Boolean((e.nativeEvent as MouseEvent).shiftKey))}
                   />
                 </span>

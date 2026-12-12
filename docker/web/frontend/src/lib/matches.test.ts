@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 import type { MatchFile, MatchItem } from "./api";
 import {
   asTab,
+  BULK_MAX,
   bulkPlan,
   canSelectIn,
+  endsWithEntries,
   isCopyleft,
   itemKey,
   rangeBetween,
@@ -66,6 +68,8 @@ const contest = item({
     file({ purl: "pkg:github/o/strong", class: "strong", lines: "1-10" }),
     file({ purl: "", name_key: "soft", class: "permissive", lines: "1-8" }),
   ],
+  classes: ["strong", "permissive"],
+  differs: true,
 });
 
 describe("tabs", () => {
@@ -363,8 +367,8 @@ describe("deciding several at once", () => {
   });
 
   it("leaves out a source whose candidates ask different things", () => {
-    const differing = { ...contest, differs: true } as MatchItem;
-    const same = { ...contest, key: "h2", id: "h2", differs: false } as MatchItem;
+    const differing = contest;
+    const same = { ...contest, key: "h2", id: "h2", classes: ["permissive"], differs: false } as MatchItem;
     const plan = bulkPlan([a, differing, same], "coincidence");
     expect(plan.eligible.map((i) => i.key)).toEqual(["a", "h2"]);
     expect(plan.differs).toBe(1);
@@ -372,7 +376,7 @@ describe("deciding several at once", () => {
 
   it("leaves out items in other states and items the decision does not exist for", () => {
     const done = item({ key: "e", state: "decided" });
-    const same = { ...contest, differs: false } as MatchItem;
+    const same = { ...contest, classes: ["permissive"], differs: false } as MatchItem;
     const plan = bulkPlan([a, done, same], "add");
     expect(plan.eligible.map((i) => i.key)).toEqual(["a"]);
     expect(plan.unsupported).toBe(1);
@@ -382,7 +386,7 @@ describe("deciding several at once", () => {
     const strong = item({ key: "s", class: "strong" });
     const weak = item({ key: "w", class: "weak" });
     const flagged = item({ key: "f", reasons: ["copyleft"] });
-    const mixed = { ...contest, differs: false, classes: ["strong", "permissive"] } as MatchItem;
+    const mixed = { ...contest, classes: ["strong"], differs: false } as MatchItem;
     expect([strong, weak, flagged, mixed, a].map(isCopyleft)).toEqual([true, true, true, true, false]);
     expect(bulkPlan([strong, weak, a], "coincidence").copyleft).toBe(2);
   });
@@ -393,5 +397,23 @@ describe("deciding several at once", () => {
     expect(bulkPlan([item({ files: [file(), file(), file(), file(), file()] })], "coincidence").reason).toBe("required");
     expect(bulkPlan([a], "later").reason).toBe("none");
     expect(bulkPlan([a], "add").reason).toBe("none");
+  });
+
+  it("saves at most BULK_MAX items at a time", () => {
+    const many = Array.from({ length: BULK_MAX + 5 }, (_, i) => item({ key: `k${i}` }));
+    const plan = bulkPlan(many, "later");
+    expect(plan.eligible).toHaveLength(BULK_MAX + 5);
+    expect(plan.batch).toHaveLength(BULK_MAX);
+  });
+
+  it("lets Undo take back only entries that are still the last ones saved", () => {
+    const e = (c: string) => ({ decision: "coincidence" as const, component: c, reviewer: "Kim", at: "t" });
+    const mine = [e("a"), e("b")];
+    expect(endsWithEntries([e("x"), ...mine], mine)).toBe(true);
+    expect(endsWithEntries([...mine, e("x")], mine)).toBe(false);
+    expect(endsWithEntries([e("b")], mine)).toBe(false);
+    expect(endsWithEntries(mine, [])).toBe(false);
+    // Key order does not matter.
+    expect(endsWithEntries([{ at: "t", reviewer: "Kim", component: "a", decision: "coincidence" }], [e("a")])).toBe(true);
   });
 });

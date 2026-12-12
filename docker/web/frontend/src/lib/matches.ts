@@ -416,9 +416,14 @@ export function isCopyleft(item: MatchItem): boolean {
   return item.reasons.includes("copyleft") || strict(item.class) || Boolean(item.classes?.some(strict));
 }
 
+/** Decisions saved by one bulk action at most; the rest stay ticked for the next. */
+export const BULK_MAX = 200;
+
 export interface BulkPlan {
-  /** What the decision will be taken on, in list order. */
+  /** What the decision fits, in list order. */
   eligible: MatchItem[];
+  /** The first BULK_MAX of them: what this save is taken on. */
+  batch: MatchItem[];
   /** Files several sources claim, whose licenses ask different things. */
   differs: number;
   /** Items the decision does not exist for (a contest cannot be "added"). */
@@ -443,11 +448,32 @@ export function bulkPlan(items: readonly MatchItem[], kind: BulkKind): BulkPlan 
   const needs = eligible.some((i) => requiredFields(kind, i).includes("reason"));
   return {
     eligible,
+    batch: eligible.slice(0, BULK_MAX),
     differs,
     unsupported,
     copyleft: eligible.filter(isCopyleft).length,
     reason: needs ? "required" : kind === "ours" || kind === "coincidence" ? "optional" : "none",
   };
+}
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stable(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** The saved decisions end with exactly these entries, in this order: what a bulk Undo may take back. */
+export function endsWithEntries(decisions: readonly MatchDecision[], entries: readonly MatchDecision[]): boolean {
+  if (!entries.length || entries.length > decisions.length) return false;
+  const tail = decisions.slice(decisions.length - entries.length);
+  return entries.every((e, i) => stable(e) === stable(tail[i]));
 }
 
 /** Whether a saved entry names the item. */
