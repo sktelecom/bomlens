@@ -197,6 +197,10 @@ fi
 # encoding is corrected, not the SBOM data.
 # shellcheck source=docker/lib/sbom-detect.sh
 . "$(dirname "$0")/sbom-detect.sh"
+# The file name as given, for the file-name row below: under --analyze it is
+# the name the supplier submitted, and for a scan it is the name BomLens wrote.
+# Read before the encoding step, which may hand back a temporary copy.
+SBOM_FILE_NAME="$(basename "$SBOM")"
 SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 
 # The AI usage a source scan records (bomlens:ai:usage: the models, AI services,
@@ -1762,6 +1766,52 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
 fi
 
 # --------------------------------------------------------
+# Submission profile: the top-level component names the file. The submission
+# guide asks that metadata.component carry the same name and version as the
+# {name}_{version}_bom.json file it is submitted in, which is how BomLens names
+# both from --project and --version. The file name is the one given to this
+# check: the input file under --analyze, the generated file otherwise. The two
+# are compared the way BomLens writes the file name (characters other than
+# letters, digits, '.' and '-' become '_'), so "My App" 1.0 matches
+# My_App_1.0_bom.json. A file name with no underscore-delimited version-like
+# segment (a digit between two underscores) does not follow the pattern, and the
+# row is not applicable there. CycloneDX only.
+# --------------------------------------------------------
+if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ]; then
+    if FILE_ROW=$(jq -c --arg file "$SBOM_FILE_NAME" '
+        def safe: gsub("[^A-Za-z0-9.-]"; "_") | gsub("_+"; "_") | ltrimstr("_") | rtrimstr("_");
+        def s: if . == null then "" else tostring end;
+        (.metadata.component // {}) as $top
+        | ($top.name | s) as $n | ($top.version | s) as $v
+        | ([ $file | capture("^(?<name>.+)_(?<version>[^_]*[0-9][^_]*)_[^_]*$")? ] | first) as $exp
+        | if $exp == null then
+            [{id: "file-name-identity", label: "Top-level component matches the file name ({name}_{version}_bom.json)",
+              label_ko: "최상위 구성요소와 파일 이름 일치 ({name}_{version}_bom.json)",
+              required: false, source: "na", naKind: "not-applicable", status: "warn",
+              detail: ("the file name " + $file + " does not follow {name}_{version}_bom.json"),
+              detail_ko: ("파일 이름이 {name}_{version}_bom.json 형식이 아닙니다: " + $file), missing: []}]
+          else
+            (($n != "" and $v != "")
+             and (($file | startswith(($n | safe) + "_" + ($v | safe) + "_"))
+                  or ($file | startswith($n + "_" + $v + "_")))) as $ok
+            | [{id: "file-name-identity", label: "Top-level component matches the file name ({name}_{version}_bom.json)",
+                label_ko: "최상위 구성요소와 파일 이름 일치 ({name}_{version}_bom.json)",
+                required: true, source: "auto", status: (if $ok then "pass" else "fail" end),
+                detail: (if $ok then ($file + " matches " + $n + "@" + $v)
+                         else ("expected name \"" + $exp.name + "\" and version \"" + $exp.version + "\" (from the file name " + $file
+                               + "), actual name \"" + $n + "\" and version \"" + $v + "\" (metadata.component)") end),
+                detail_ko: (if $ok then ($file + " 파일 이름과 " + $n + "@" + $v + " 일치")
+                            else ("기대값 이름 \"" + $exp.name + "\", 버전 \"" + $exp.version + "\"(파일 이름 " + $file
+                                  + "), 실제값 이름 \"" + $n + "\", 버전 \"" + $v + "\"(metadata.component)") end),
+                missing: []}]
+          end' "$SBOM" 2>/dev/null); then
+        CHECKS=$(printf '%s\n%s' "$CHECKS" "$FILE_ROW" | jq -cs 'add')
+    else
+        echo "[validate] WARN: could not compare the top-level component with the file name; that row is omitted." >&2
+    fi
+fi
+
+# --------------------------------------------------------
 # Remediation for the plain format rows. A mandatory row that fails (and the
 # advisory ones that warn) said what was wrong but not how to close it; the
 # supplier had to guess. Attached only where the row has no guide of its own, so
@@ -1777,6 +1827,8 @@ if GUIDED=$(printf '%s' "$CHECKS" | jq -c '
                      "metadata.timestamp(ISO 8601, 예: 2026-01-31T09:00:00Z)를 넣거나 최신 생성 도구로 SBOM을 다시 만듭니다."),
       "tools": g("Record the generating tool under metadata.tools (name and version), or regenerate the SBOM with a generator that writes it.";
                  "SBOM을 만든 도구를 metadata.tools(이름과 버전)에 적거나, 이를 기록하는 생성 도구로 다시 만듭니다."),
+      "file-name-identity": g("Make metadata.component.name and metadata.component.version the name and version in the file name ({name}_{version}_bom.json). With BomLens, scan again with --project and --version set to the product name and version: the file is named after them and the root component carries the same values. Do not rename the file by hand.";
+                              "metadata.component.name과 metadata.component.version을 파일 이름({name}_{version}_bom.json)의 이름, 버전과 같게 맞춥니다. BomLens에서는 --project와 --version에 제품 이름과 버전을 넣어 다시 스캔하면 파일 이름과 최상위 구성요소에 같은 값이 들어갑니다. 파일 이름을 직접 바꾸지 않습니다."),
       "top-component": g("Set metadata.component.name and metadata.component.version to the product name and release version the SBOM describes.";
                          "metadata.component.name과 metadata.component.version에 SBOM이 설명하는 제품 이름과 릴리스 버전을 넣습니다."),
       "name-version": g("Give every component a name and a version. A component whose version is unknown should be removed or its version looked up in the product build record; the affected components are named with this item.";
