@@ -1,5 +1,5 @@
 Third-party Open Source Licenses for BertBaseUncased
-Generated: 2026-12-08T14:20:32Z
+Generated: 2026-12-12T04:20:43Z
 Total components: 2 · Distinct licenses: 2
 
 This product includes the following open source software.

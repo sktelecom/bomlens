@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a25606-dd22-709e-bf74-5441761a0079",
-  "CreatedAt": "2026-12-08T14:20:20.130043263Z",
+  "ReportID": "01a2687b-374b-7b9b-b483-af0fd7c205c5",
+  "CreatedAt": "2026-12-12T04:20:35.275762308Z",
   "ArtifactName": "NginxRuntimeImage_1.24-alpine_bom.json",
   "ArtifactType": "cyclonedx",
   "Metadata": {
@@ -2503,7 +2503,7 @@
             "https://www.cve.org/CVERecord?id=CVE-2025-15467"
           ],
           "PublishedDate": "2026-01-27T16:16:14.257Z",
-          "LastModifiedDate": "2026-11-10T13:17:30.343Z",
+          "LastModifiedDate": "2026-12-08T13:18:02.55Z",
           "introducedBy": [
             {
               "name": "libcrypto3",
@@ -5407,7 +5407,7 @@
             "https://www.cve.org/CVERecord?id=CVE-2025-15467"
           ],
           "PublishedDate": "2026-01-27T16:16:14.257Z",
-          "LastModifiedDate": "2026-11-10T13:17:30.343Z",
+          "LastModifiedDate": "2026-12-08T13:18:02.55Z",
           "introducedBy": [
             {
               "name": "libssl3",

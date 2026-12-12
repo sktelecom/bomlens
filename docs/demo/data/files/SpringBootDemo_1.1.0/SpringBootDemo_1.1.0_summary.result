@@ -1,4 +1,8 @@
-components	71
-licensed	71
-licensePercent	100
+components	6
+licensed	0
+licensePercent	0
 purlPercent	100
+failedSteps	maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree
+completeness	partial
+completenessReasons	resolution-failed
+completenessFix	resolution-failed	The build tool reported: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. Look for the first error in the scan log. Typical causes are a dependency that cannot be downloaded (an internal repository or missing credentials) or a build tool that is not installed. Fix it and scan again.

@@ -21,15 +21,11 @@
       "type": "directory"
     },
     {
-      "path": "pom.xml",
-      "type": "file"
-    },
-    {
       "path": "src/.gitkeep",
       "type": "file"
     },
     {
-      "path": "src/main/.gitkeep",
+      "path": "src/main/java/com/.gitkeep",
       "type": "file"
     },
     {
@@ -41,11 +37,15 @@
       "type": "file"
     },
     {
-      "path": "src/main/java/com/.gitkeep",
+      "path": "src/main/java/.gitkeep",
       "type": "file"
     },
     {
-      "path": "src/main/java/.gitkeep",
+      "path": "src/main/.gitkeep",
+      "type": "file"
+    },
+    {
+      "path": "pom.xml",
       "type": "file"
     },
     {

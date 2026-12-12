@@ -1,0 +1,94 @@
+[build-prep] maven: could not fetch every dependency jar; 0 of 0 resolved jars are in the local repository, so some components will have no hashes (non-fatal)
+[build-prep]   [ERROR] Plugin org.apache.maven.plugins:maven-dependency-plugin:3.11.0 or one of its dependencies could not be resolved:
+[build-prep]   [ERROR] 	The following artifacts could not be resolved: org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[build-prep]   [ERROR] -> [Help 1]
+[build-prep]   [ERROR] 
+[build-prep]   [ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[build-prep] maven: a dependency could not be found or downloaded, so the SBOM may lack it and its transitive dependencies; check the repository address and credentials (settings.xml)
+[build-prep] cdxgen (/opt/cdxgen/bin/cdxgen.js)
+✔ Preparing environment  0.0s
+[INFO] Scanning for projects...
+[WARNING] Could not transfer metadata /.meta/prefixes.txt from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+Downloading from central: https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-maven-plugin/3.3.5/spring-boot-maven-plugin-3.3.5.pom
+[WARNING] Failed to retrieve plugin descriptor for org.springframework.boot:spring-boot-maven-plugin:3.3.5: Plugin org.springframework.boot:spring-boot-maven-plugin:3.3.5 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.springframework.boot:spring-boot-maven-plugin:pom:3.3.5 (absent): Could not transfer artifact org.springframework.boot:spring-boot-maven-plugin:pom:3.3.5 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-clean-plugin/3.5.0/maven-clean-plugin-3.5.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-clean-plugin:3.5.0: Plugin org.apache.maven.plugins:maven-clean-plugin:3.5.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-clean-plugin:pom:3.5.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-clean-plugin:pom:3.5.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-resources-plugin/3.5.0/maven-resources-plugin-3.5.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-resources-plugin:3.5.0: Plugin org.apache.maven.plugins:maven-resources-plugin:3.5.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-resources-plugin:pom:3.5.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-resources-plugin:pom:3.5.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-jar-plugin/3.5.1/maven-jar-plugin-3.5.1.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-jar-plugin:3.5.1: Plugin org.apache.maven.plugins:maven-jar-plugin:3.5.1 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-jar-plugin:pom:3.5.1 (absent): Could not transfer artifact org.apache.maven.plugins:maven-jar-plugin:pom:3.5.1 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-compiler-plugin/3.16.0/maven-compiler-plugin-3.16.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-compiler-plugin:3.16.0: Plugin org.apache.maven.plugins:maven-compiler-plugin:3.16.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-compiler-plugin:pom:3.16.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-compiler-plugin:pom:3.16.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-surefire-plugin/3.6.0/maven-surefire-plugin-3.6.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-surefire-plugin:3.6.0: Plugin org.apache.maven.plugins:maven-surefire-plugin:3.6.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-surefire-plugin:pom:3.6.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-surefire-plugin:pom:3.6.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-install-plugin/3.2.0/maven-install-plugin-3.2.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-install-plugin:3.2.0: Plugin org.apache.maven.plugins:maven-install-plugin:3.2.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-install-plugin:pom:3.2.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-install-plugin:pom:3.2.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-deploy-plugin/3.2.0/maven-deploy-plugin-3.2.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-deploy-plugin:3.2.0: Plugin org.apache.maven.plugins:maven-deploy-plugin:3.2.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-deploy-plugin:pom:3.2.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-deploy-plugin:pom:3.2.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-site-plugin/3.22.0/maven-site-plugin-3.22.0.pom
+[WARNING] Failed to retrieve plugin descriptor for org.apache.maven.plugins:maven-site-plugin:3.22.0: Plugin org.apache.maven.plugins:maven-site-plugin:3.22.0 or one of its dependencies could not be resolved:
+	The following artifacts could not be resolved: org.apache.maven.plugins:maven-site-plugin:pom:3.22.0 (absent): Could not transfer artifact org.apache.maven.plugins:maven-site-plugin:pom:3.22.0 from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+
+Downloading from central: https://repo.maven.apache.org/maven2/org/springframework/boot/maven-metadata.xml
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/plugins/maven-metadata.xml
+Downloading from central: https://repo.maven.apache.org/maven2/org/codehaus/mojo/maven-metadata.xml
+[WARNING] Could not transfer metadata org.springframework.boot/maven-metadata.xml from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[WARNING] Could not transfer metadata org.apache.maven.plugins/maven-metadata.xml from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[WARNING] Could not transfer metadata org.codehaus.mojo/maven-metadata.xml from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[WARNING] org.springframework.boot/maven-metadata.xml failed to transfer from https://repo.maven.apache.org/maven2 during a previous attempt. This failure was cached in the local repository and resolution will not be reattempted until the update interval of central has elapsed or updates are forced. Original error: Could not transfer metadata org.springframework.boot/maven-metadata.xml from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[WARNING] org.apache.maven.plugins/maven-metadata.xml failed to transfer from https://repo.maven.apache.org/maven2 during a previous attempt. This failure was cached in the local repository and resolution will not be reattempted until the update interval of central has elapsed or updates are forced. Original error: Could not transfer metadata org.apache.maven.plugins/maven-metadata.xml from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[WARNING] org.codehaus.mojo/maven-metadata.xml failed to transfer from https://repo.maven.apache.org/maven2 during a previous attempt. This failure was cached in the local repository and resolution will not be reattempted until the update interval of central has elapsed or updates are forced. Original error: Could not transfer metadata org.codehaus.mojo/maven-metadata.xml from/to central (https://repo.maven.apache.org/maven2): HTTP Status: 429
+[INFO] ------------------------------------------------------------------------
+[ERROR] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  05:31 min
+[INFO] Finished at: 2026-12-12T04:20:17Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] No plugin found for prefix 'dependency' in the current project and in the plugin groups [org.springframework.boot, org.apache.maven.plugins, org.codehaus.mojo] available from the repositories [local (/tmp/sbomhome/.m2/repository), central (https://repo.maven.apache.org/maven2)] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/NoPluginFoundForPrefixException
+
+Picked up JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
+
+The above build errors could be due to:
+
+1. Try building the project with 'mvn package -Dmaven.test.skip=true' using the correct version of Java and maven before invoking cdxgen.
+2. Private dependencies cannot be downloaded: Check if any additional arguments must be passed to maven and set them via MVN_ARGS environment variable.
+3. Check if all required environment variables including any maven profile arguments are passed correctly to this tool.
+
+Falling back to parsing pom.xml files. Only direct dependencies would get included!
+Multiple errors occurred while building this project with maven. The SBOM is therefore incomplete!
+repo1.maven.org answered HTTP 429 (rate limited), so cdxgen will not contact it for the next 10 minute(s) and Maven metadata comes from local caches only. Set MAVEN_CENTRAL_MIRROR=true to use Google's Maven Central mirror, or name a repository manager in MAVEN_CENTRAL_URL, to keep license enrichment working.
+  8 maven in /app
+✔ Scanning 1 path  8 components  1329.4s
+✔ Generating BOM  8 components  1329.4s
+✔ Post-processing BOM  0.0s
+✔ Validating BOM  valid (js)  0.0s
+[build-prep] maven: [WARN] the dependency tree could not be built for at least one pom.xml; only the dependencies written there are listed
+[build-prep] maven: linked the 8 dependencies written in pom.xml to the project root, which had none
+[build-prep] recorded 3 failed preprocessing step(s) on the SBOM: maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree
+[build-prep] maven: filtering SBOM to deployable scope
+[build-prep] pkg:maven/: kept 6 of 8 components
+[build-prep] maven: inheriting missing licenses from a parent POM
+[build-prep] ai-usage: nothing found (left out as not plausible: 0 model(s), 0 file(s), 0 service(s))
+[build-prep] non-shipped: left out 0 manifest file(s)

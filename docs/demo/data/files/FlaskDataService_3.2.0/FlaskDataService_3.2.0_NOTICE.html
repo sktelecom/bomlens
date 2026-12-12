@@ -55,6 +55,10 @@
   --role-attention-muted: 247 240 225;
   --role-attention-emphasis: 190 129 3;
   --role-attention-border: 231 202 142;
+  --role-low-fg: 21 94 117;
+  --role-low-muted: 225 242 246;
+  --role-low-emphasis: 8 145 178;
+  --role-low-border: 144 205 220;
   --role-info-fg: 29 78 216;
   --role-info-muted: 229 236 253;
   --role-info-emphasis: 37 99 235;
@@ -135,6 +139,10 @@
   --role-attention-muted: 53 47 34;
   --role-attention-emphasis: 205 170 70;
   --role-attention-border: 105 90 46;
+  --role-low-fg: 34 211 238;
+  --role-low-muted: 21 43 51;
+  --role-low-emphasis: 8 145 178;
+  --role-low-border: 17 79 95;
   --role-info-fg: 147 197 253;
   --role-info-muted: 36 47 63;
   --role-info-emphasis: 96 165 250;
@@ -242,7 +250,8 @@ p{margin:8px 0;}
 .lbl-severe,.lbl.sev-HIGH{color:rgb(var(--role-severe-fg));border-color:rgb(var(--role-severe-emphasis));}
 .lbl-attention,.lbl.sev-MEDIUM,.s-warn .lbl{color:rgb(var(--role-attention-fg));border-color:rgb(var(--role-attention-emphasis));}
 .lbl-success,.s-pass .lbl{color:rgb(var(--role-success-fg));border-color:rgb(var(--role-success-emphasis));}
-.lbl.sev-LOW,.lbl.sev-UNKNOWN,.s-na .lbl,.s-review .lbl{color:rgb(var(--role-neutral-fg));border-color:rgb(var(--role-neutral-border));}
+.lbl.sev-LOW{color:rgb(var(--role-low-fg));border-color:rgb(var(--role-low-emphasis));}
+.lbl.sev-UNKNOWN,.s-na .lbl,.s-review .lbl{color:rgb(var(--role-neutral-fg));border-color:rgb(var(--role-neutral-border));}
 .lbl-cat-network{color:rgb(var(--cat-network-fg));border-color:rgb(var(--cat-network-emphasis));}
 .lbl-cat-strong{color:rgb(var(--cat-strong-fg));border-color:rgb(var(--cat-strong-emphasis));}
 .lbl-cat-weak{color:rgb(var(--cat-weak-fg));border-color:rgb(var(--cat-weak-emphasis));}
@@ -372,7 +381,7 @@ details.fix .meta{font-size:var(--font-size-label);}
 <header class="topbar"><span class="brand"><svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect width="48" height="48" rx="11" fill="#1d4ed8"/><g fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="12"/><line x1="27.23" y1="19.28" x2="33.19" y2="31.71"/><line x1="29.7" y1="24.44" x2="21.92" y2="35.82"/><line x1="26.47" y1="29.16" x2="12.72" y2="28.1"/><line x1="20.77" y1="28.72" x2="14.81" y2="16.29"/><line x1="18.3" y1="23.56" x2="26.08" y2="12.18"/><line x1="21.53" y1="18.84" x2="35.28" y2="19.9"/></g></svg>BomLens</span><span class="sep" aria-hidden="true">/</span><span class="proj">FlaskDataService <span class="ver">3.2.0</span></span></header>
 <div class="page-head">
 <h1>Third-party open source notice</h1>
-<p class="desc"><span>FlaskDataService <span class="ver">3.2.0</span></span><span>Received SBOM</span><span><time datetime="2026-12-08T14:17:41Z">2026-12-08 14:17 UTC</time></span><span>39 components</span><span>9 licenses</span></p>
+<p class="desc"><span>FlaskDataService <span class="ver">3.2.0</span></span><span>Received SBOM</span><span><time datetime="2026-12-12T03:33:04Z">2026-12-12 03:33 UTC</time></span><span>39 components</span><span>9 licenses</span></p>
 </div>
 <div class="box"><div class="box-head"><h2>Licenses</h2><span class="counter">9</span></div>
 <ul class="rows toc"><li><a href="#lic-1">Apache-2.0</a><span class="counter">4</span></li><li><a href="#lic-2">Apache-2.0 OR BSD-2-Clause</a><span class="counter">1</span></li><li><a href="#lic-3">BSD License</a><span class="counter">1</span></li><li><a href="#lic-4">BSD-3-Clause</a><span class="counter">10</span></li><li><a href="#lic-5">Dual License</a><span class="counter">1</span></li><li><a href="#lic-6">MIT</a><span class="counter">20</span></li><li><a href="#lic-7">MIT AND PSF-2.0</a><span class="counter">1</span></li><li><a href="#lic-8">MPL-2.0</a><span class="counter">2</span></li><li><a href="#lic-9">PSF-2.0</a><span class="counter">1</span></li></ul>

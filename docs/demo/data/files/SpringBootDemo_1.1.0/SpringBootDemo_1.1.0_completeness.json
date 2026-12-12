@@ -1,11 +1,25 @@
 {
   "schemaVersion": 1,
-  "grade": "complete",
+  "grade": "partial",
   "gradeLabel": {
-    "en": "Complete",
-    "ko": "완전"
+    "en": "Partial",
+    "ko": "부분"
   },
-  "componentCount": 71,
-  "reasons": [],
+  "componentCount": 6,
+  "reasons": [
+    {
+      "code": "resolution-failed",
+      "grade": "partial",
+      "detail": "maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree",
+      "message": {
+        "en": "A step that resolves dependencies failed (maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree), so some dependencies may be missing or unresolved. The build tool reported: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0.",
+        "ko": "의존성을 해석하는 단계가 실패하여(maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree) 일부 의존성이 빠졌거나 해석되지 않았을 수 있습니다. 빌드 도구가 보고한 오류: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0."
+      },
+      "fix": {
+        "en": "The build tool reported: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. Look for the first error in the scan log. Typical causes are a dependency that cannot be downloaded (an internal repository or missing credentials) or a build tool that is not installed. Fix it and scan again.",
+        "ko": "빌드 도구가 보고한 오류: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. 스캔 로그에서 첫 번째 오류를 확인하세요. 내려받을 수 없는 의존성(사내 저장소, 인증 정보 누락)이나 설치되지 않은 빌드 도구가 흔한 원인입니다. 해결한 뒤 다시 스캔하세요."
+      }
+    }
+  ],
   "uncheckedEcosystems": []
 }

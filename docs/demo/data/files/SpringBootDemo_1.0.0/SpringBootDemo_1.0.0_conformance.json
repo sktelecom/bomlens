@@ -2,7 +2,7 @@
   "project": "SpringBootDemo",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-08T14:19:36Z",
+  "generatedAt": "2026-12-12T03:57:04Z",
   "profile": "default",
   "untraceableComponents": 0,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-08T14:19:28Z",
+      "detail": "2026-12-12T03:56:58Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-08T14:19:28Z"
+      "detail_ko": "2026-12-12T03:56:58Z"
     },
     {
       "id": "tools",
@@ -89,7 +89,7 @@
       "source": "auto",
       "naKind": "",
       "status": "pass",
-      "detail": "64/64",
+      "detail": "5/5",
       "missing": [],
       "regulations": [
         {
@@ -101,7 +101,7 @@
         }
       ],
       "label_ko": "구성요소 이름+버전 포함률 (100%)",
-      "detail_ko": "64/64"
+      "detail_ko": "5/5"
     },
     {
       "id": "purl",
@@ -110,7 +110,7 @@
       "source": "auto",
       "naKind": "",
       "status": "pass",
-      "detail": "100% (64/64)",
+      "detail": "100% (5/5)",
       "missing": [],
       "regulations": [
         {
@@ -122,7 +122,7 @@
         }
       ],
       "label_ko": "PURL 포함률 (90% 이상)",
-      "detail_ko": "100% (64/64)"
+      "detail_ko": "100% (5/5)"
     },
     {
       "id": "file-identifier",
@@ -203,9 +203,9 @@
       "required": true,
       "source": "auto",
       "naKind": "",
-      "detail_ko": "62 edge(s), graph completeness unknown (no positive evidence found, not a defect)",
+      "detail_ko": "5 edge(s), declared incomplete",
       "status": "pass",
-      "detail": "62 edge(s), graph completeness unknown (no positive evidence found, not a defect)",
+      "detail": "5 edge(s), declared incomplete",
       "missing": [],
       "regulations": [
         {
@@ -224,8 +224,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "pass",
-      "detail": "100% (64/64)",
+      "status": "warn",
+      "detail": "0% (0/5)",
       "missing": [],
       "regulations": [
         {
@@ -237,7 +237,7 @@
         }
       ],
       "label_ko": "라이선스 포함률 (80% 이상, 권장)",
-      "detail_ko": "100% (64/64)"
+      "detail_ko": "0% (0/5)"
     },
     {
       "id": "hash",
@@ -245,8 +245,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "pass",
-      "detail": "100% (64/64)",
+      "status": "warn",
+      "detail": "0% (0/5)",
       "missing": [],
       "regulations": [
         {
@@ -258,7 +258,7 @@
         }
       ],
       "label_ko": "해시 포함률 (50% 이상, 권장)",
-      "detail_ko": "100% (64/64)"
+      "detail_ko": "0% (0/5)"
     },
     {
       "id": "hash-algorithm",
@@ -266,8 +266,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "pass",
-      "detail": "100% (64/64)",
+      "status": "warn",
+      "detail": "0% (0/5)",
       "missing": [],
       "regulations": [
         {
@@ -279,7 +279,7 @@
         }
       ],
       "label_ko": "SHA-512 체크섬 포함률 (80% 이상, 권장)",
-      "detail_ko": "100% (64/64)"
+      "detail_ko": "0% (0/5)"
     },
     {
       "id": "component-creator",
@@ -287,8 +287,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "pass",
-      "detail": "84% (54/64)",
+      "status": "warn",
+      "detail": "0% (0/5)",
       "missing": [],
       "regulations": [
         {
@@ -300,7 +300,7 @@
         }
       ],
       "label_ko": "구성요소 작성자 포함률 (80% 이상, 권장)",
-      "detail_ko": "84% (54/64)"
+      "detail_ko": "0% (0/5)"
     },
     {
       "id": "component-filename",
@@ -309,7 +309,7 @@
       "source": "auto",
       "naKind": "",
       "status": "pass",
-      "detail": "100% (64/64)",
+      "detail": "100% (5/5)",
       "missing": [],
       "regulations": [
         {
@@ -321,7 +321,7 @@
         }
       ],
       "label_ko": "구성요소 파일명 포함률 (80% 이상, 권장)",
-      "detail_ko": "100% (64/64)"
+      "detail_ko": "100% (5/5)"
     },
     {
       "id": "artifact-uri",
@@ -329,8 +329,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "pass",
-      "detail": "89% (57/64)",
+      "status": "warn",
+      "detail": "0% (0/5)",
       "missing": [],
       "regulations": [
         {
@@ -342,7 +342,7 @@
         }
       ],
       "label_ko": "소스 또는 배포 URI 포함률 (80% 이상, 권장)",
-      "detail_ko": "89% (57/64)"
+      "detail_ko": "0% (0/5)"
     },
     {
       "id": "file-properties",
@@ -595,7 +595,7 @@
       "label_ko": "구성요소 이름",
       "required": false,
       "status": "pass",
-      "detail": "65/65 component(s)",
+      "detail": "6/6 component(s)",
       "missing": [],
       "evidence": [],
       "cluster": "cisa-component",
@@ -610,7 +610,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 65/65"
+      "detail_ko": "구성요소 6/6"
     },
     {
       "id": "cisa-component-version",
@@ -618,7 +618,7 @@
       "label_ko": "구성요소 버전",
       "required": false,
       "status": "pass",
-      "detail": "65/65 component(s)",
+      "detail": "6/6 component(s)",
       "missing": [],
       "evidence": [],
       "cluster": "cisa-component",
@@ -633,7 +633,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 65/65"
+      "detail_ko": "구성요소 6/6"
     },
     {
       "id": "cisa-component-producer",
@@ -641,19 +641,14 @@
       "label_ko": "구성요소 생산자",
       "required": false,
       "status": "warn",
-      "detail": "54/65 component(s)",
+      "detail": "0/6 component(s)",
       "missing": [
         "SpringBootDemo",
+        "jackson-databind",
         "h2",
-        "micrometer-commons",
-        "micrometer-observation",
-        "jandex",
-        "byte-buddy",
-        "tomcat-embed-core",
-        "tomcat-embed-el",
-        "tomcat-embed-websocket",
-        "aspectjweaver",
-        "snakeyaml"
+        "commons-lang3",
+        "spring-boot-starter-data-jpa",
+        "spring-boot-starter-web"
       ],
       "evidence": [],
       "cluster": "cisa-component",
@@ -672,7 +667,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 54/65"
+      "detail_ko": "구성요소 0/6"
     },
     {
       "id": "cisa-component-identifiers",
@@ -680,61 +675,16 @@
       "label_ko": "구성요소 식별자",
       "required": false,
       "status": "warn",
-      "detail": "64/65 component(s)",
+      "detail": "5/6 component(s)",
       "missing": [
         "SpringBootDemo"
       ],
       "evidence": [
-        "pkg:maven/ch.qos.logback/logback-classic@1.4.11?type=jar",
-        "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-        "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.16.0?type=jar",
-        "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar",
         "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-        "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jdk8@2.15.3?type=jar",
-        "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.15.3?type=jar",
-        "pkg:maven/com.fasterxml.jackson.module/jackson-module-parameter-names@2.15.3?type=jar",
-        "pkg:maven/com.fasterxml/classmate@1.5.1?type=jar",
         "pkg:maven/com.h2database/h2@2.2.224?type=jar",
-        "pkg:maven/com.sun.istack/istack-commons-runtime@4.1.1?type=jar",
-        "pkg:maven/com.zaxxer/HikariCP@5.0.1?type=jar",
-        "pkg:maven/io.micrometer/micrometer-commons@1.12.0?type=jar",
-        "pkg:maven/io.micrometer/micrometer-observation@1.12.0?type=jar",
-        "pkg:maven/io.smallrye/jandex@3.1.2?type=jar",
-        "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.2?type=jar",
-        "pkg:maven/jakarta.annotation/jakarta.annotation-api@2.1.1?type=jar",
-        "pkg:maven/jakarta.inject/jakarta.inject-api@2.0.1?type=jar",
-        "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.1.0?type=jar",
-        "pkg:maven/jakarta.transaction/jakarta.transaction-api@2.0.1?type=jar",
-        "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.1?type=jar",
-        "pkg:maven/net.bytebuddy/byte-buddy@1.14.7?type=jar",
-        "pkg:maven/org.antlr/antlr4-runtime@4.10.1?type=jar",
         "pkg:maven/org.apache.commons/commons-lang3@3.14.0?type=jar",
-        "pkg:maven/org.apache.logging.log4j/log4j-api@2.21.1?type=jar",
-        "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.21.1?type=jar",
-        "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-        "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@10.1.16?type=jar",
-        "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.16?type=jar",
-        "pkg:maven/org.aspectj/aspectjweaver@1.9.20.1?type=jar",
-        "pkg:maven/org.eclipse.angus/angus-activation@2.0.0?type=jar",
-        "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.2?type=jar",
-        "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.2?type=jar",
-        "pkg:maven/org.glassfish.jaxb/txw2@4.0.2?type=jar",
-        "pkg:maven/org.hibernate.common/hibernate-commons-annotations@6.0.6.Final?type=jar",
-        "pkg:maven/org.hibernate.orm/hibernate-core@6.3.1.Final?type=jar",
-        "pkg:maven/org.jboss.logging/jboss-logging@3.5.0.Final?type=jar",
-        "pkg:maven/org.slf4j/jul-to-slf4j@2.0.9?type=jar",
-        "pkg:maven/org.slf4j/slf4j-api@2.0.2?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter-aop@3.2.0?type=jar",
         "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter-json@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter-logging@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot-starter@3.2.0?type=jar",
-        "pkg:maven/org.springframework.boot/spring-boot@3.2.0?type=jar",
-        "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar"
+        "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar"
       ],
       "cluster": "cisa-component",
       "source": "auto",
@@ -748,16 +698,22 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 64/65"
+      "detail_ko": "구성요소 5/6"
     },
     {
       "id": "cisa-component-license",
       "label": "Component license",
       "label_ko": "구성요소 라이선스",
       "required": false,
-      "status": "pass",
-      "detail": "65/65 component(s)",
-      "missing": [],
+      "status": "warn",
+      "detail": "1/6 component(s)",
+      "missing": [
+        "jackson-databind",
+        "h2",
+        "commons-lang3",
+        "spring-boot-starter-data-jpa",
+        "spring-boot-starter-web"
+      ],
       "evidence": [],
       "cluster": "cisa-component",
       "source": "auto",
@@ -771,7 +727,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 65/65"
+      "detail_ko": "구성요소 1/6"
     },
     {
       "id": "cisa-component-hash-value",
@@ -779,9 +735,14 @@
       "label_ko": "구성요소 해시 값",
       "required": false,
       "status": "warn",
-      "detail": "64/65 component(s)",
+      "detail": "0/6 component(s)",
       "missing": [
-        "SpringBootDemo"
+        "SpringBootDemo",
+        "jackson-databind",
+        "h2",
+        "commons-lang3",
+        "spring-boot-starter-data-jpa",
+        "spring-boot-starter-web"
       ],
       "evidence": [],
       "cluster": "cisa-component",
@@ -800,7 +761,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 64/65"
+      "detail_ko": "구성요소 0/6"
     },
     {
       "id": "cisa-component-hash-algorithm",
@@ -808,7 +769,7 @@
       "label_ko": "구성요소 해시 알고리즘",
       "required": false,
       "status": "pass",
-      "detail": "65/65 component(s)",
+      "detail": "6/6 component(s)",
       "missing": [],
       "evidence": [],
       "cluster": "cisa-component",
@@ -823,7 +784,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 65/65"
+      "detail_ko": "구성요소 6/6"
     },
     {
       "id": "cisa-component-dependency-relationship",
@@ -1048,17 +1009,38 @@
       "regulations": [],
       "label_ko": "저장소에서 조회되는 PURL (권고)",
       "detail_ko": "저장소 조회를 실행하지 않음"
+    },
+    {
+      "id": "result-completeness",
+      "label": "Result completeness",
+      "label_ko": "결과 완전성",
+      "required": false,
+      "source": "auto",
+      "status": "warn",
+      "detail": "Partial: resolution-failed",
+      "detail_ko": "부분: resolution-failed",
+      "missing": [
+        "A step that resolves dependencies failed (maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree), so some dependencies may be missing or unresolved. The build tool reported: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. How to fix: The build tool reported: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. Look for the first error in the scan log. Typical causes are a dependency that cannot be downloaded (an internal repository or missing credentials) or a build tool that is not installed. Fix it and scan again."
+      ],
+      "missing_ko": [
+        "의존성을 해석하는 단계가 실패하여(maven-dependency-jars, maven-dependency-resolve, maven-dependency-tree) 일부 의존성이 빠졌거나 해석되지 않았을 수 있습니다. 빌드 도구가 보고한 오류: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. 해결 방법: 빌드 도구가 보고한 오류: Maven could not resolve org.apache.maven.plugins:maven-dependency-plugin:3.11.0, org.apache.maven.plugins:maven-dependency-plugin:pom:3.11.0. 스캔 로그에서 첫 번째 오류를 확인하세요. 내려받을 수 없는 의존성(사내 저장소, 인증 정보 누락)이나 설치되지 않은 빌드 도구가 흔한 원인입니다. 해결한 뒤 다시 스캔하세요."
+      ],
+      "regulations": []
     }
   ],
-  "pipelineStepsFailed": [],
+  "pipelineStepsFailed": [
+    "maven-dependency-jars",
+    "maven-dependency-resolve",
+    "maven-dependency-tree"
+  ],
   "pipelineStepsFailedMore": 0,
   "suggestions": [],
-  "softwareComponentCount": 64,
+  "softwareComponentCount": 5,
   "emptyResult": false,
   "licenseCoverage": {
-    "declared": 64,
-    "total": 64,
-    "pct": 100
+    "declared": 0,
+    "total": 5,
+    "pct": 0
   },
   "regulatoryCrosswalk": {
     "disclaimer": "BomLens does not certify or determine compliance with the EU AI Act, the Korean AI Framework Act, the EU Cyber Resilience Act, or any other regulation. This crosswalk covers only the documentation elements an SBOM can carry; obligations that an SBOM cannot express — bias and fairness assessment, risk management, human oversight — are out of its scope and must be met through separate documents. It makes documentation gaps visible so a person can prepare; interpreting it against a specific product's legal obligations is a person's job.",
@@ -1068,8 +1050,8 @@
         "title": "BSI TR-03183-2 — SBOM data fields (EU CRA)",
         "source": "Regulation (EU) 2024/2847 Annex I Part II(1); BSI TR-03183-2 v2.1.0 (2025-08-20)",
         "total": 14,
-        "present": 13,
-        "gap": 0,
+        "present": 8,
+        "gap": 5,
         "review": 1,
         "failed": 0,
         "elements": [
@@ -1088,7 +1070,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-08T14:19:28Z",
+            "detail": "2026-12-12T03:56:58Z",
             "refs": [
               "Section 5.2.1"
             ]
@@ -1118,7 +1100,7 @@
             "label": "Component name+version coverage (100%)",
             "status": "pass",
             "source": "auto",
-            "detail": "64/64",
+            "detail": "5/5",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1128,7 +1110,7 @@
             "label": "PURL coverage (>= 90%)",
             "status": "pass",
             "source": "auto",
-            "detail": "100% (64/64)",
+            "detail": "100% (5/5)",
             "refs": [
               "Section 5.2.4"
             ]
@@ -1138,7 +1120,7 @@
             "label": "Transitive dependencies (graph edges)",
             "status": "pass",
             "source": "auto",
-            "detail": "62 edge(s), graph completeness unknown (no positive evidence found, not a defect)",
+            "detail": "5 edge(s), declared incomplete",
             "refs": [
               "Section 5.1; 5.2.2"
             ]
@@ -1146,9 +1128,9 @@
           {
             "id": "license",
             "label": "License coverage (>= 80%, recommended)",
-            "status": "pass",
+            "status": "warn",
             "source": "auto",
-            "detail": "100% (64/64)",
+            "detail": "0% (0/5)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1156,9 +1138,9 @@
           {
             "id": "hash",
             "label": "Hash coverage (>= 50%, recommended)",
-            "status": "pass",
+            "status": "warn",
             "source": "auto",
-            "detail": "100% (64/64)",
+            "detail": "0% (0/5)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1166,9 +1148,9 @@
           {
             "id": "hash-algorithm",
             "label": "SHA-512 checksum coverage (>= 80%, recommended)",
-            "status": "pass",
+            "status": "warn",
             "source": "auto",
-            "detail": "100% (64/64)",
+            "detail": "0% (0/5)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1176,9 +1158,9 @@
           {
             "id": "component-creator",
             "label": "Component creator coverage (>= 80%, recommended)",
-            "status": "pass",
+            "status": "warn",
             "source": "auto",
-            "detail": "84% (54/64)",
+            "detail": "0% (0/5)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1188,7 +1170,7 @@
             "label": "Component filename coverage (>= 80%, recommended)",
             "status": "pass",
             "source": "auto",
-            "detail": "100% (64/64)",
+            "detail": "100% (5/5)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1196,9 +1178,9 @@
           {
             "id": "artifact-uri",
             "label": "Source or distribution URI coverage (>= 80%, recommended)",
-            "status": "pass",
+            "status": "warn",
             "source": "auto",
-            "detail": "89% (57/64)",
+            "detail": "0% (0/5)",
             "refs": [
               "Section 5.2.4"
             ]
@@ -1220,8 +1202,8 @@
         "title": "US SBOM minimum elements",
         "source": "\"2026 Minimum Elements for a Software Bill of Materials (SBOM)\" v2.1 (2026-07-29), authored by CISA, NSA and FBI with fifteen international partners including Germany's BSI, Japan's METI and Korea's KISA",
         "total": 23,
-        "present": 15,
-        "gap": 4,
+        "present": 14,
+        "gap": 5,
         "review": 4,
         "failed": 0,
         "elements": [
@@ -1320,7 +1302,7 @@
             "label": "Component name",
             "status": "pass",
             "source": "auto",
-            "detail": "65/65 component(s)",
+            "detail": "6/6 component(s)",
             "refs": [
               "Component Name"
             ]
@@ -1330,7 +1312,7 @@
             "label": "Component version",
             "status": "pass",
             "source": "auto",
-            "detail": "65/65 component(s)",
+            "detail": "6/6 component(s)",
             "refs": [
               "Component Version"
             ]
@@ -1340,7 +1322,7 @@
             "label": "Component producer",
             "status": "warn",
             "source": "auto",
-            "detail": "54/65 component(s)",
+            "detail": "0/6 component(s)",
             "refs": [
               "Component Producer"
             ]
@@ -1350,7 +1332,7 @@
             "label": "Component identifiers",
             "status": "warn",
             "source": "auto",
-            "detail": "64/65 component(s)",
+            "detail": "5/6 component(s)",
             "refs": [
               "Component Identifiers"
             ]
@@ -1358,9 +1340,9 @@
           {
             "id": "cisa-component-license",
             "label": "Component license",
-            "status": "pass",
+            "status": "warn",
             "source": "auto",
-            "detail": "65/65 component(s)",
+            "detail": "1/6 component(s)",
             "refs": [
               "Component License"
             ]
@@ -1370,7 +1352,7 @@
             "label": "Component hash value",
             "status": "warn",
             "source": "auto",
-            "detail": "64/65 component(s)",
+            "detail": "0/6 component(s)",
             "refs": [
               "Component Hash Value"
             ]
@@ -1380,7 +1362,7 @@
             "label": "Component hash algorithm",
             "status": "pass",
             "source": "auto",
-            "detail": "65/65 component(s)",
+            "detail": "6/6 component(s)",
             "refs": [
               "Component Hash Algorithm"
             ]
