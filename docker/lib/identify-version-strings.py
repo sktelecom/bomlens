@@ -113,8 +113,10 @@ def main():
     toolchain_skipped = 0
     seen, scanned, capped = set(), 0, False
 
-    for dirpath, _dirnames, filenames in os.walk(root):
-        for fn in filenames:
+    for dirpath, dirnames, filenames in os.walk(root):
+        # A fixed order, so the files left out past MAX_FILES are the same on every run.
+        dirnames.sort()
+        for fn in sorted(filenames):
             p = os.path.join(dirpath, fn)
             if os.path.islink(p) or not os.path.isfile(p):
                 continue

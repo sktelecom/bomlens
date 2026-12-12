@@ -643,6 +643,33 @@ if [ -d "$verstr_dir" ] && command -v python3 >/dev/null 2>&1 && command -v jq >
     else
         fail "libtheora lost its CPE or carries the wrong vendor" "$verstr_out"
     fi
+
+    # Past the file cap the files left out must be the same on every run. The
+    # walk is sorted, so with a cap of one the file in the first directory in
+    # name order is the one read, whichever directory was made first.
+    cap_root="$(mktemp -d)"
+    mkdir -p "$cap_root/z" "$cap_root/a"
+    cp "$verstr_dir/lookalikes.bin" "$cap_root/z/x.bin"
+    cp "$verstr_dir/codec-plugin.bin" "$cap_root/a/x.bin"
+    cap_out="$(FW_VERSTR_MAX_FILES=1 python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" \
+               "$cap_root" "$ROOT_DIR/docker/lib/version-string-map.json" 2>/dev/null)"
+    if printf '%s' "$cap_out" | jq -e 'any(.[]; .name == "libkate")' >/dev/null 2>&1; then
+        pass "the files read under the cap come in name order"
+    else
+        fail "the capped walk did not start with the first directory in name order" "$cap_out"
+    fi
+    # The same with the two trees swapped, so one of the two cases fails
+    # whichever way the filesystem lists the directories.
+    cp "$verstr_dir/codec-plugin.bin" "$cap_root/z/x.bin"
+    cp "$verstr_dir/lookalikes.bin" "$cap_root/a/x.bin"
+    cap_out="$(FW_VERSTR_MAX_FILES=1 python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" \
+               "$cap_root" "$ROOT_DIR/docker/lib/version-string-map.json" 2>/dev/null)"
+    if printf '%s' "$cap_out" | jq -e 'any(.[]; .name == "libkate") | not' >/dev/null 2>&1; then
+        pass "the capped walk leaves out the later directory, not the first one"
+    else
+        fail "the capped walk read a later directory before the first in name order" "$cap_out"
+    fi
+    rm -rf "$cap_root"
 fi
 
 # readelf had been arriving as another package's dependency. That is how a
