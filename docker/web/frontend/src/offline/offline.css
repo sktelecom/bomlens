@@ -1,0 +1,9 @@
+/*
+ * Copyright 2026 SK Telecom Co., Ltd.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The frame of the offline review page: a title and the screen's actions above the review screen. */
+.bl-off { max-width: 1600px; margin: 0 auto; padding: var(--base-size-16) var(--base-size-24); }
+.bl-off-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--base-size-8) var(--base-size-16); padding-bottom: var(--base-size-12); }
+.bl-off-title { margin: 0; font-size: var(--text-title-size-medium); font-weight: var(--base-text-weight-semibold); }

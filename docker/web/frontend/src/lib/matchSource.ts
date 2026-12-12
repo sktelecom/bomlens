@@ -1,0 +1,54 @@
+// Copyright 2026 SK Telecom Co., Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Where the review screen reads and writes. The app talks to the web server
+ * (`appMatchSource`); the offline review page keeps everything in the page and
+ * the browser's storage (`lib/matchLocal.ts`). The screen holds one of these
+ * instead of calling the server itself, so both run the same screen.
+ */
+import {
+  applyMatchReview,
+  importMatchDecisions,
+  loadMatchOrigin,
+  loadMatchReview,
+  loadMatchText,
+  type MatchDecision,
+  type MatchDecisionSaved,
+  type MatchOrigin,
+  type MatchReviewData,
+  type MatchReviewOutcome,
+  type MatchReviewSummary,
+  saveMatchDecision,
+  undoMatchDecision,
+} from "./api";
+
+export type MatchImported = MatchReviewSummary & { added: number; skipped: number };
+export type MatchApplied = Awaited<ReturnType<typeof applyMatchReview>>;
+
+export interface MatchSource {
+  /** The offline page: nothing is fetched, and no reviewed SBOM can be made here. */
+  readonly offline: boolean;
+  load(): Promise<MatchReviewOutcome<MatchReviewData>>;
+  /** The text under a textKey or originKey; null when it cannot be read. */
+  text(key: string): Promise<string | null>;
+  origin(itemId: string, file: number, signal?: AbortSignal): Promise<MatchReviewOutcome<MatchOrigin>>;
+  save(version: number, entry: MatchDecision): Promise<MatchReviewOutcome<MatchDecisionSaved>>;
+  undo(version: number): Promise<MatchReviewOutcome<MatchDecisionSaved>>;
+  importDecisions(text: string): Promise<MatchReviewOutcome<MatchImported>>;
+  apply(version: number): Promise<MatchApplied>;
+}
+
+/** The web server's review of one scan: each call is the request the screen made before. */
+export function appMatchSource(scanId: string): MatchSource {
+  return {
+    offline: false,
+    load: () => loadMatchReview(scanId),
+    text: (key) => loadMatchText(scanId, key),
+    origin: (itemId, file, signal) => loadMatchOrigin(scanId, itemId, file, signal),
+    save: (version, entry) => saveMatchDecision(scanId, version, entry),
+    undo: (version) => undoMatchDecision(scanId, version),
+    importDecisions: (text) => importMatchDecisions(scanId, text),
+    apply: (version) => applyMatchReview(scanId, version),
+  };
+}

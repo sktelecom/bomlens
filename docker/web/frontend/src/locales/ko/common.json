@@ -73,7 +73,8 @@
       "change": "바꾸기",
       "set": "이름 입력",
       "saved": "판정은 자동으로 저장됩니다",
-      "stale": "최근 판정이 반영되지 않음"
+      "stale": "최근 판정이 반영되지 않음",
+      "savedLocal": "판정은 이 브라우저에 저장됩니다"
     },
     "actions": {
       "shortcuts": "단축키",
@@ -228,7 +229,8 @@
       "covers_other": "이 판정은 파일 {{n}}개에 적용됩니다. 파일 내용이 바뀌면 다시 확인 목록으로 돌아옵니다.",
       "coversContest": "이 판정은 이 파일의 일치한 줄에 적용됩니다. 그 줄이 바뀌면 다시 묻습니다.",
       "save": "저장",
-      "cancel": "취소"
+      "cancel": "취소",
+      "close": "닫기"
     },
     "reviewer": {
       "title": "검토자 이름",
@@ -292,7 +294,8 @@
         "hash_mismatch": "파일을 내려받았지만 일치한 파일과 내용이 달라 보여 주지 않습니다.",
         "blocked": "이 파일의 주소가 공개 https 주소가 아니어서 요청하지 않았습니다.",
         "busy": "다른 원본 파일을 내려받는 중입니다. 잠시 뒤에 다시 시도하세요.",
-        "other": "원본 파일을 내려받지 못했습니다."
+        "other": "원본 파일을 내려받지 못했습니다.",
+        "page": "이 페이지는 파일을 내려받지 않습니다. 원본 파일이 필요하면 --origin을 지정해 페이지를 다시 만들거나 웹 UI에서 검토하세요."
       }
     },
     "candidates": {
@@ -336,7 +339,9 @@
       "waiting": "남은 항목(판정 대기로 표시)",
       "file": "만들 파일",
       "make": "만들기",
-      "nothing": "먼저 하나 이상 판정하세요."
+      "nothing": "먼저 하나 이상 판정하세요.",
+      "offlineBody": "이 페이지는 SBOM을 만들 수 없습니다. \"판정 파일\" 메뉴에서 판정 파일을 내려받은 뒤, BomLens 저장소에서 스캔 결과 폴더에 대해 아래 명령을 실행하세요.",
+      "offlineCommand": "python3 docker/lib/snippet-review.py apply-bom <프로젝트>_<버전>_bom.json <프로젝트>_<버전>_vendored_raw.json snippet-decisions.json > <프로젝트>_<버전>_bom.reviewed.json"
     },
     "made": {
       "title": "검토 반영 SBOM을 만들었습니다",
@@ -382,6 +387,10 @@
       "import": "판정 파일을 불러오지 못했습니다.",
       "apply": "검토 반영 SBOM을 만들지 못했습니다.",
       "noSbom": "이 스캔에는 SBOM이 없습니다."
+    },
+    "offline": {
+      "noStorage": "이 브라우저에서는 페이지가 판정을 저장할 수 없습니다. 닫기 전에 판정 파일을 내려받으세요.",
+      "scan": "스캔: {{name}}"
     }
   },
   "appTitle": "BomLens",
