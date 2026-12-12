@@ -75,7 +75,7 @@ export function ResultHeader({
         </PageHeader.Title>
       </PageHeader.TitleArea>
       <PageHeader.Description>
-        <div style={{ display: "flex", flexDirection: "column" }}>
+        <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
         <span
           data-testid="result-meta"
           style={{
@@ -114,7 +114,7 @@ export function ResultHeader({
               <span
                 data-testid="result-scan-target"
                 title={target}
-                style={{ maxWidth: "28rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                style={{ maxWidth: "min(28rem, 100%)", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
               >
                 {t("result.metaScanTarget", { target })}
               </span>
