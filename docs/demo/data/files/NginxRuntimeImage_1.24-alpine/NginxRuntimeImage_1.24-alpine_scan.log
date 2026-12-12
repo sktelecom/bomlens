@@ -5,10 +5,13 @@
 ==========================================
 [1/2] syft: Docker image nginx:1.24-alpine
 [1/2] image digest: sha256:77e5d4a6ad906c5d3793764085706577fa705b1dc6f244ea0241c4b5e2155385 (linux/amd64); later reads use nginx@sha256:77e5d4a6ad906c5d3793764085706577fa705b1dc6f244ea0241c4b5e2155385
+[image-purl] the image is written as pkg:oci/nginx@sha256%3A77e5d4a6ad906c5d3793764085706577fa705b1dc6f244ea0241c4b5e2155385?arch=amd64&repository_url=docker.io/library/nginx&tag=1.24-alpine
 [INFO] SBOM ready: NginxRuntimeImage_1.24-alpine_bom.json
 [os-licenses] 0 Debian package(s) from Trivy, 0 with a file hash cleaned
 [SUCCESS] copied: /host-output/NginxRuntimeImage_1.24-alpine_bom.json
-[docmeta] tool=BomLens@latest-0d4a106, lifecycle=post-build: NginxRuntimeImage_1.24-alpine_bom.json
+[stamp] the scanned artifact nginx@1.24-alpine is kept as a component the root depends on
+[stamp] metadata.component set to NginxRuntimeImage@1.24-alpine: NginxRuntimeImage_1.24-alpine_bom.json
+[docmeta] tool=BomLens@1.15.13, lifecycle=post-build: NginxRuntimeImage_1.24-alpine_bom.json
 [docmeta] no SBOM author declared: BomLens is recorded as the author (set SBOM_AUTHOR, --sbom-author or sbom_author in the config file to name the entity that generated this SBOM)
 [normalize] normalized: NginxRuntimeImage_1.24-alpine_bom.json (mode=sort-only)
 [cpe] set/normalized a whitelisted cpe:2.3 on 14 component(s) for CVE matching.
@@ -17,6 +20,7 @@
 [distro-supplier] filled supplier (Alpine) on 62 component(s).
 [eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-12.
 [malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-12).
+[validate] the scanned artifact (nginx) is what the SBOM describes, not measured as one of its components
 [validate] detected format: CycloneDX
 [validate] added the 2026 SBOM minimum-element checks
 [validate] CycloneDX -> result=pass (mandatory fails=0, warns=9, review=5, n/a=2, untraceable=0): NginxRuntimeImage_1.24-alpine_conformance.json, NginxRuntimeImage_1.24-alpine_conformance.md, NginxRuntimeImage_1.24-alpine_conformance.html
@@ -29,6 +33,7 @@
 [SUCCESS] copied: /host-output/NginxRuntimeImage_1.24-alpine_files.json
 [SUCCESS] copied: /host-output/NginxRuntimeImage_1.24-alpine_source.json
 [security] running Trivy SBOM scan...
+[security] gave Trivy the scanned artifact as the root and the Go standard library as pkg:golang/stdlib where present (delivered SBOM unchanged).
 [go-vulndb] no Go module (pkg:golang) in the SBOM; nothing to match.
 [security] enriching with EPSS + CISA KEV...
 [security] generated: NginxRuntimeImage_1.24-alpine_security.json, NginxRuntimeImage_1.24-alpine_security.md, NginxRuntimeImage_1.24-alpine_security.html (total=66, critical=2, high=11, kev=0, unchecked=0, advisories=0)

@@ -22,7 +22,7 @@
         "pkg:maven/com.example/sbom-example-app@1.0.0?type=jar"
       ],
       "text": "This Software Bill-of-Materials (SBOM) document was created on Saturday, December 12, 2026. The xBOM tools used are: mvn and cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'sbom-example-app' with version '1.0.0'. The package type in this SBOM is maven with 48 purl namespaces described under components. The components were identified from the source files: pom.xml.",
-      "timestamp": "2026-12-12T04:42:29Z"
+      "timestamp": "2026-12-12T15:31:59Z"
     }
   ],
   "bomFormat": "CycloneDX",
@@ -8696,7 +8696,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens latest-0d4a106"
+        "name": "BomLens 1.15.13"
       }
     ],
     "component": {
@@ -8751,7 +8751,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-12T04:42:29Z",
+    "timestamp": "2026-12-12T15:31:59Z",
     "tools": {
       "components": [
         {
@@ -8777,12 +8777,12 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "latest-0d4a106"
+          "version": "1.15.13"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:1e9c6560-9940-40ae-8fea-d821552b2728",
+  "serialNumber": "urn:uuid:1202be5f-7a9d-48be-9172-fc53dd68896f",
   "services": [],
   "specVersion": "1.6",
   "version": 1,

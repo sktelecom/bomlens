@@ -2,7 +2,7 @@
   "project": "FlaskDataService",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-12T04:41:19Z",
+  "generatedAt": "2026-12-12T15:30:58Z",
   "profile": "skt-submission",
   "untraceableComponents": 0,
   "checks": [
@@ -1073,6 +1073,19 @@
       },
       "regulations": [],
       "detail_ko": "upstream purl 없음 0개"
+    },
+    {
+      "id": "file-name-identity",
+      "label": "Top-level component matches the file name ({name}_{version}_bom.json)",
+      "label_ko": "최상위 구성요소와 파일 이름 일치 ({name}_{version}_bom.json)",
+      "required": false,
+      "source": "na",
+      "naKind": "not-applicable",
+      "status": "warn",
+      "detail": "the file name flask-data-service.cdx.json does not follow {name}_{version}_bom.json",
+      "detail_ko": "파일 이름이 {name}_{version}_bom.json 형식이 아닙니다: flask-data-service.cdx.json",
+      "missing": [],
+      "regulations": []
     }
   ],
   "pipelineStepsFailed": [],
