@@ -15164,7 +15164,8 @@ CONFORMANCE_PROFILE=skt-submission MODE=FIRMWARE bash "$LIB/validate-sbom.sh" "$
     || fail "unexplained: $(jq -c '[.result, (.checks[] | select(.id == "versions-needed" or .id == "name-version" or .id == "purl") | [.id, .status])]' "$WORK/skr2_conformance.json")"
 # Nothing is relaxed for a firmware SBOM that names no package (a file
 # inventory only), nor while a component has neither a version nor a reason,
-# even one that carries a purl.
+# even one that carries a purl. With no package there are no edges to ask for,
+# so the transitive row is not applicable; the package rows still fail.
 cat > "$WORK/skf.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-10-15T00:00:00Z","tools":{"components":[{"type":"application","name":"bomlens"}]},
  "component":{"type":"firmware","name":"fw","version":"1.0"}},
@@ -15172,7 +15173,7 @@ cat > "$WORK/skf.json" <<'JSON'
                {"type":"file","name":"bin/b","hashes":[{"alg":"SHA-256","content":"bb"}]}]}
 JSON
 CONFORMANCE_PROFILE=skt-submission MODE=FIRMWARE bash "$LIB/validate-sbom.sh" "$WORK/skf.json" "$WORK/skf" "skf" >/dev/null 2>&1
-[ "$(jq -c '[.result, (has("submissionJudgedAs")), (.checks[] | select(.id == "name-version" or .id == "purl" or .id == "transitive") | .status)]' "$WORK/skf_conformance.json")" = '["fail",false,"fail","fail","fail"]' ] \
+[ "$(jq -c '[.result, (has("submissionJudgedAs")), (.checks[] | select(.id == "name-version" or .id == "purl" or .id == "transitive") | .status)]' "$WORK/skf_conformance.json")" = '["fail",false,"fail","fail","warn"]' ] \
     && pass "a firmware SBOM listing only files is not relaxed" \
     || fail "file-only firmware SBOM: $(jq -c '[.result, (.checks[] | select(.id == "name-version" or .id == "purl" or .id == "transitive") | [.id, .status])]' "$WORK/skf_conformance.json")"
 jq '.components += [{"type":"library","name":"libfoo","purl":"pkg:generic/libfoo"}]' "$WORK/skr.json" > "$WORK/skp.json"
