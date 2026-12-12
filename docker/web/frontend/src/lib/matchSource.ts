@@ -9,11 +9,14 @@
  */
 import {
   applyMatchReview,
+  carryMatchDecisions,
   importMatchDecisions,
+  loadMatchCarry,
   loadMatchOrigin,
   loadMatchReview,
   loadMatchText,
   type MatchDecision,
+  type MatchCarryOffer,
   type MatchDecisionSaved,
   type MatchOrigin,
   type MatchReviewData,
@@ -24,6 +27,7 @@ import {
 } from "./api";
 
 export type MatchImported = MatchReviewSummary & { added: number; skipped: number };
+export type MatchCarried = Awaited<ReturnType<typeof carryMatchDecisions>>;
 export type MatchApplied = Awaited<ReturnType<typeof applyMatchReview>>;
 
 export interface MatchSource {
@@ -37,6 +41,9 @@ export interface MatchSource {
   undo(version: number): Promise<MatchReviewOutcome<MatchDecisionSaved>>;
   importDecisions(text: string): Promise<MatchReviewOutcome<MatchImported>>;
   apply(version: number): Promise<MatchApplied>;
+  /** The web app only: decisions of an earlier scan of the same project. The offline page has none. */
+  carryOffer?(): Promise<MatchReviewOutcome<MatchCarryOffer>>;
+  carry?(version: number, from: string): Promise<MatchCarried>;
 }
 
 /** The web server's review of one scan: each call is the request the screen made before. */
@@ -50,5 +57,7 @@ export function appMatchSource(scanId: string): MatchSource {
     undo: (version) => undoMatchDecision(scanId, version),
     importDecisions: (text) => importMatchDecisions(scanId, text),
     apply: (version) => applyMatchReview(scanId, version),
+    carryOffer: () => loadMatchCarry(scanId),
+    carry: (version, from) => carryMatchDecisions(scanId, version, from),
   };
 }

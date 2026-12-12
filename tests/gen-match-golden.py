@@ -127,6 +127,8 @@ def main():
         d(decision="coincidence", component="x", files=[{"key": "k", "alt": "", "x": "y"}], others=[{"purl": "p", "x": "y"}]),
         d(decision="coincidence", component="x", files=5), d(decision="coincidence", component="x", files=[{"key": 1}]),
         d(decision="coincidence", component="x", at="x" * 41), 5, None,
+        d(decision="coincidence", component="x", carried_from="proj_1.0"), d(decision="coincidence", component="x", carried_from=5),
+        d(decision="coincidence", component="x", carried_from="x" * 201),
     ]
     cleaned = [{"input": c, "clean": sr.clean_decision(c), "valid": sr.valid(c), "malformed": sr.malformed(c)} for c in cases]
 

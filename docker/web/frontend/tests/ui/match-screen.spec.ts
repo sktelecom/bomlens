@@ -4,7 +4,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, type Page } from "@playwright/test";
 
-import { fakeReview, ITEMS, fetchedOrigin, originError, type OriginRequest } from "./match-screen-fixtures";
+import { type CarryOffer, fakeReview, ITEMS, fetchedOrigin, originError, type OriginRequest } from "./match-screen-fixtures";
 
 // The source match review in the app: the lists, the comparison, decisions and
 // the reviewed SBOM.
@@ -924,3 +924,117 @@ test("an item that is back in Check again has no Current entry in its history", 
   await expect(page.getByTestId("match-history-old")).toContainText("written in house");
   await expect(page.getByTestId("match-history-old")).not.toContainText("Replaced");
 });
+
+const CARRY: CarryOffer = {
+  from: { id: "demo_0.9", project: "demo", version: "0.9" },
+  usable: 3,
+  needsRecheck: 2,
+  alreadyDecided: 0,
+};
+
+test("decisions of an earlier scan are offered, carried over on a click and announced", async ({ page }) => {
+  const server = await fakeReview(page, { carry: CARRY });
+  await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
+  await page.goto(REVIEW);
+  const banner = page.getByTestId("match-carry");
+  await expect(banner).toContainText("Decisions from demo 0.9 can be carried over: 3 still hold. 2 need another look and stay where they are.");
+  await banner.getByRole("button", { name: "Carry over 3 decisions" }).click();
+  await expect(banner).toHaveCount(0);
+  expect(server.carried).toEqual([{ version: 0, from: "demo_0.9" }]);
+  expect(server.decisions).toHaveLength(3);
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 3 items: carried over from 0.9");
+  await expect(page.locator("[aria-live=polite]").filter({ hasText: "Carried over 3 decisions from 0.9" })).toHaveCount(1);
+});
+
+test("Undo all takes back exactly the carried decisions", async ({ page }) => {
+  const server = await fakeReview(page, { carry: CARRY });
+  await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
+  await page.goto(REVIEW);
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  await page.getByRole("button", { name: "Undo all 3" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.decisions).toHaveLength(0);
+});
+
+test("a decision made after the carry ends Undo all", async ({ page }) => {
+  const server = await fakeReview(page, { carry: CARRY });
+  await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
+  await page.goto(REVIEW);
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  server.external({ decision: "coincidence", component: "pkg:someone/else", reviewer: "Park", at: "2026-12-12T09:00:00Z" });
+  await page.keyboard.press("x");
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.decisions.filter((d) => (d as { carried_from?: string }).carried_from)).toHaveLength(3);
+});
+
+test("a carry whose source changed says so and offers the new one", async ({ page }) => {
+  await fakeReview(page, { carry: CARRY });
+  await page.goto(REVIEW);
+  await page.route(/\/match-review\/carry\?/, (r) =>
+    r.request().method() === "GET"
+      ? r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...CARRY, from: { id: "demo_0.95", project: "demo", version: "0.95" } }) })
+      : r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "x", code: "carry_source_changed" }) }),
+  );
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-notice")).toContainText("earlier scan to carry from has changed");
+  await expect(page.getByTestId("match-carry")).toContainText("demo 0.95");
+});
+
+test("a carried decision says where it came from in the history", async ({ page }) => {
+  const server = await fakeReview(page);
+  server.external({
+    decision: "ours", component: "pkg:github/example/libwidget", reviewer: "Park", reason: "written in house",
+    at: "2026-11-01T09:00:00Z", carried_from: "demo_0.9",
+  });
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget?tab=decided`);
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByTestId("match-history-current")).toContainText("Carried over from demo_0.9");
+  await expect(page.getByTestId("match-history-current")).toContainText("Park");
+});
+
+test("the carry banner can be put away and stays away for the session", async ({ page }) => {
+  await fakeReview(page, { carry: CARRY });
+  await page.goto(REVIEW);
+  await page.getByTestId("match-carry").getByRole("button", { name: "Not now" }).click();
+  await expect(page.getByTestId("match-carry")).toHaveCount(0);
+  await page.reload();
+  await page.getByTestId("match-detail").waitFor();
+  await expect(page.getByTestId("match-carry")).toHaveCount(0);
+});
+
+for (const [name, offer] of [
+  ["there is no earlier scan", null],
+  ["nothing of the earlier scan still holds", { ...CARRY, usable: 0 }],
+] as const) {
+  test(`no carry banner when ${name}`, async ({ page }) => {
+    await fakeReview(page, { carry: offer });
+    await page.goto(REVIEW);
+    await page.getByTestId("match-detail").waitFor();
+    await expect(page.getByTestId("match-carry")).toHaveCount(0);
+  });
+}
+
+test("a carry that meets a change made elsewhere says so and reloads", async ({ page }) => {
+  await fakeReview(page, { carry: CARRY });
+  await page.goto(REVIEW);
+  await page.route(/\/match-review\/carry\?/, (r) =>
+    r.request().method() === "GET"
+      ? r.fulfill({ contentType: "application/json", body: JSON.stringify(CARRY) })
+      : r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "changed", version: 5 }) }),
+  );
+  await page.getByTestId("match-carry-apply").click();
+  await expect(page.getByTestId("match-notice")).toContainText("changed elsewhere");
+});
+
+for (const theme of ["light", "dark"]) {
+  test(`the carry banner has no axe violations (${theme})`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("sbom.theme", t), theme);
+    await fakeReview(page, { carry: CARRY });
+    await page.goto(REVIEW);
+    await page.getByTestId("match-carry").waitFor();
+    const found = (await new AxeBuilder({ page }).analyze()).violations;
+    expect(found.flatMap((v) => v.nodes.map((n) => `${v.id} ${n.target} ${n.any[0]?.message}`))).toEqual([]);
+  });
+}

@@ -330,7 +330,8 @@
       "emptyBody": "이 항목에 내린 판정이 최근 것부터 여기에 나옵니다.",
       "current": "현재",
       "replaced": "대체됨",
-      "needsSecondLook": "다시 확인 필요"
+      "needsSecondLook": "다시 확인 필요",
+      "carriedFrom": "{{from}}에서 이어받음"
     },
     "apply": {
       "title": "검토 반영 SBOM 만들기",
@@ -386,12 +387,24 @@
       "invalid": "검토 화면에서 만든 판정 파일이 아닙니다.",
       "import": "판정 파일을 불러오지 못했습니다.",
       "apply": "검토 반영 SBOM을 만들지 못했습니다.",
-      "noSbom": "이 스캔에는 SBOM이 없습니다."
+      "noSbom": "이 스캔에는 SBOM이 없습니다.",
+      "carry": "판정을 이어받지 못했습니다."
     },
     "offline": {
       "noStorage": "이 브라우저에서는 페이지가 판정을 저장할 수 없습니다. 닫기 전에 판정 파일을 내려받으세요.",
       "scan": "스캔: {{name}}",
       "storageFull": "이 브라우저가 페이지에 허용한 저장 공간이 가득 차서, 지금부터 내리는 판정은 페이지를 닫을 때까지만 보관됩니다. 닫기 전에 판정 파일을 내려받으세요."
+    },
+    "carry": {
+      "body": "{{name}}의 판정을 이어받을 수 있습니다. 그대로 유효한 것은 {{usable}}건입니다.",
+      "apply_one": "판정 {{n}}건 이어받기",
+      "apply_other": "판정 {{n}}건 이어받기",
+      "dismiss": "나중에",
+      "done_one": "{{version}}의 판정 {{n}}건을 이어받았습니다",
+      "done_other": "{{version}}의 판정 {{n}}건을 이어받았습니다",
+      "bodyRecheck": "{{name}}의 판정을 이어받을 수 있습니다. 그대로 유효한 것은 {{usable}}건이고, 다시 확인이 필요한 {{recheck}}건은 지금 있는 자리에 그대로 남습니다.",
+      "what": "{{version}}에서 이어받음",
+      "sourceChanged": "이어받을 이전 스캔이 바뀌어 안내를 새로 불러왔습니다. 내용을 확인하고 다시 시도하세요."
     }
   },
   "appTitle": "BomLens",

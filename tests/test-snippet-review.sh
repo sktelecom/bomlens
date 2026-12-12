@@ -469,6 +469,10 @@ assert m.clean_decision({"component": "a", "decision": "ours"}) is None and m.cl
 pinned = {"component": "a", "decision": "coincidence", "files": [{"key": "k", "alt": "", "x": "y"}], "others": [{"purl": "p", "x": "y"}]}
 assert m.clean_decision(pinned)["files"] == [{"key": "k", "alt": ""}] and m.clean_decision(pinned)["others"] == [{"purl": "p"}]
 assert m.item_state(bar, [old, later])[:2] == ("recheck", later)
+# where a carried decision came from survives cleaning, as text within its limit, with its reviewer and time
+carried = {"component": "a", "decision": "coincidence", "reviewer": "kim", "at": "2026-11-01T09:00:00Z", "carried_from": "proj_1.0"}
+assert m.clean_decision(carried) == carried and m.valid(carried) and not m.malformed(carried)
+assert m.clean_decision(dict(carried, carried_from="x" * 201)) is None and m.malformed(dict(carried, carried_from=5))
 assert m.item_state(bar, [old, d, later])[0] == "decide"    # a newer decision replaced the old one
 PY
 

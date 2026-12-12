@@ -118,6 +118,13 @@ describe("decisions", () => {
     expect(cleanDecision("text")).toBeNull();
   });
 
+  it("keeps where a carried decision came from, as text within its limit", () => {
+    const base = { decision: "coincidence", component: "pkg:a" };
+    expect(cleanDecision({ ...base, carried_from: "demo_0.9" })).toEqual({ ...base, carried_from: "demo_0.9" });
+    expect(cleanDecision({ ...base, carried_from: "x".repeat(201) })).toBeNull();
+    expect(cleanDecision({ ...base, carried_from: 5 })).toBeNull();
+  });
+
   it("holds for a group while its files are the pinned ones", () => {
     const pinned = { decision: "coincidence", component: "pkg:a", files: [{ key: "r:a1.c", alt: "a:a1.c" }, { key: "r:a2.c", alt: "a:a2.c" }] } as MatchDecision;
     expect(covers(pinned, A)).toBe(true);
@@ -186,6 +193,12 @@ describe("merge", () => {
 
 describe("the local source", () => {
   const make = (store = memory(), preset: unknown[] = []) => createLocalSource(index, { "t:a1.c": "int a;\n", "t:zz": "unlisted" }, store, preset);
+
+  it("has no carry-over, which needs the server's other scans", () => {
+    const source = make();
+    expect(source.carryOffer).toBeUndefined();
+    expect(source.carry).toBeUndefined();
+  });
 
   it("loads the queue with states, counts and no reviewed SBOM", async () => {
     const got = await make().load();

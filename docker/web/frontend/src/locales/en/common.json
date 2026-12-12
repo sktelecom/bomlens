@@ -330,7 +330,8 @@
       "emptyBody": "Decisions made for this item are listed here, newest first.",
       "current": "Current",
       "replaced": "Replaced",
-      "needsSecondLook": "Needs a second look"
+      "needsSecondLook": "Needs a second look",
+      "carriedFrom": "Carried over from {{from}}"
     },
     "apply": {
       "title": "Make reviewed SBOM",
@@ -386,12 +387,24 @@
       "invalid": "This is not a decisions file from the review.",
       "import": "The decisions file could not be loaded.",
       "apply": "The reviewed SBOM could not be made.",
-      "noSbom": "This scan has no SBOM."
+      "noSbom": "This scan has no SBOM.",
+      "carry": "The decisions could not be carried over."
     },
     "offline": {
       "noStorage": "This browser does not let the page keep your decisions. Download the decisions file before you close it.",
       "scan": "Scan: {{name}}",
       "storageFull": "The storage this browser gives the page is full, so decisions made from now on are kept only until you close it. Download the decisions file before you close it."
+    },
+    "carry": {
+      "body": "Decisions from {{name}} can be carried over: {{usable}} still hold.",
+      "apply_one": "Carry over {{n}} decision",
+      "apply_other": "Carry over {{n}} decisions",
+      "dismiss": "Not now",
+      "done_one": "Carried over {{n}} decision from {{version}}",
+      "done_other": "Carried over {{n}} decisions from {{version}}",
+      "bodyRecheck": "Decisions from {{name}} can be carried over: {{usable}} still hold. {{recheck}} need another look and stay where they are.",
+      "what": "carried over from {{version}}",
+      "sourceChanged": "The earlier scan to carry from has changed, so the offer was updated. Check it and try again."
     }
   },
   "appTitle": "BomLens",

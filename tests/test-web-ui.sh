@@ -9099,7 +9099,7 @@ STORE = os.path.join(MR, "mr_1.0_match_decisions.json")
 def call(path, body=None, headers=None, rid="mr_1.0", raw=None, **query):
     url = "%s%s?%s" % (BASE, path, urllib.parse.urlencode(dict({"id": rid}, **query)))
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-    post = path.split("/")[-1] in ("decisions", "import", "apply", "match-decisions")
+    post = path.split("/")[-1] in ("decisions", "import", "apply", "match-decisions") or data is not None
     req = urllib.request.Request(url, data=data if data is not None else (b"" if post else None),
                                  headers=headers or {}, method="POST" if post else "GET")
     try:
@@ -9335,6 +9335,134 @@ elif sys.argv[3] == "shared":
           undone["item"]["id"] == a["id"] and undone["item"]["state"] == "decide" and undone["tabs"]["decided"] == 1, undone)
     undone = call(D, {"version": undone["version"], "undo": True}, **kw)[1]
     check("and the other one after it", undone["item"]["id"] == b["id"] and undone["tabs"]["decided"] == 0, undone)
+elif sys.argv[3] == "carry":
+    C = "/match-review/carry"
+    def store(rid):
+        return os.path.join(OUT, rid, rid + "_match_decisions.json")
+    def pins(i):
+        return [{"key": f["rkey"], "alt": f["akey"]} for f in i["files"]]
+    old = call(R, rid="cy_1.0")[1]
+    libbar, contest = item(old, "pkg:x/libbar"), next(i for i in old["items"] if i["kind"] == "contest")
+    libfoo = item(old, "pkg:x/libfoo")
+    v = 0
+    for e in ({"component": "pkg:x/libbar", "decision": "coincidence", "reviewer": "kim", "files": pins(libbar)},
+              {"contest": contest["key"], "decision": "coincidence", "reviewer": "kim"},
+              {"component": "pkg:x/libfoo", "decision": "ours", "reason": "ours", "reviewer": "kim"},
+              {"component": "pkg:x/libfoo", "decision": "later"}):
+        code, got, _ = call(D, {"version": v, "entry": e}, rid="cy_1.0")
+        v = got.get("version")
+        assert code == 200, (code, got)
+    # the same project, a later scan, whose libbar has one more file: it needs another look
+    code, got, _ = call(C, rid="cy_2.0")
+    expect = {"id": "cy_1.0", "project": "carryproj", "version": "1.0"}
+    check("GET carry finds the latest earlier scan of the same project and splits what still holds",
+          code == 200 and got["from"] == expect and got["usable"] == 1 and got["needsRecheck"] == 1
+          and got["alreadyDecided"] == 0, (code, got))
+    check("a decision whose last word is a later mark is not counted as usable", got["usable"] == 1, got)
+    cur = call(R, rid="cy_2.0")[1]
+    stale = call(C, {"version": cur["version"] + 9, "from": "cy_1.0"}, rid="cy_2.0")
+    check("POST carry refuses a stale version (409) and saves nothing",
+          stale[0] == 409 and stale[1]["version"] == 0 and not os.path.exists(store("cy_2.0")), stale[:2])
+    codes = [call(C, b, rid="cy_2.0")[0] for b in ({}, {"version": "0", "from": "cy_1.0"}, {"version": True, "from": "cy_1.0"}, [], {"version": 0})]
+    codes.append(call(C, raw=b"{nope", rid="cy_2.0")[0])
+    check("POST carry needs an integer version and the scan shown (400)", codes == [400] * 6, codes)
+    code, got, _ = call(C, {"version": 0, "from": "cz_1.0"}, rid="cy_2.0")
+    check("POST carry refuses when the source is no longer the one shown (409, carry_source_changed)",
+          code == 409 and got.get("code") == "carry_source_changed" and not os.path.exists(store("cy_2.0")), (code, got))
+    code, got, _ = call(C, {"version": 0, "from": "cy_1.0"}, rid="cy_2.0")
+    saved = json.load(open(store("cy_2.0"))) if code == 200 else []
+    one = saved[0] if saved else {}
+    check("POST carry adds only the decisions that still hold, with where they came from",
+          code == 200 and got["added"] == 1 and len(saved) == 1 and one["contest"] == contest["key"]
+          and one["carried_from"] == "cy_1.0" and one["reviewer"] == "kim" and one["at"].endswith("Z")
+          and got["entries"] == saved
+          and got["from"] == expect and got["tabs"]["decided"] == 1 and got["tabs"]["decide"] == 1
+          and not [i for i in call(R, rid="cy_2.0")[1]["items"] if i["key"] == "pkg:x/libbar" and i["state"] == "decided"],
+          (code, got, saved))
+    doc = call(R, rid="cy_2.0")[1]
+    check("a carried decision is listed with its source in the review", doc["decisions"][0]["carried_from"] == "cy_1.0", doc)
+    code, again, _ = call(C, {"version": got["version"], "from": "cy_1.0"}, rid="cy_2.0")
+    code2, offer, _ = call(C, rid="cy_2.0")
+    check("carrying twice adds nothing the second time",
+          code == 200 and again["added"] == 0 and again["version"] == got["version"]
+          and len(json.load(open(store("cy_2.0")))) == 1 and offer["usable"] == 0 and offer["alreadyDecided"] == 1, (again, offer))
+    # an item decided here is not overwritten by an earlier decision
+    call(D, {"version": again["version"], "undo": True}, rid="cy_2.0")
+    fresh = call(R, rid="cy_2.0")[1]
+    call(D, {"version": fresh["version"], "entry": {"component": "pkg:x/libfoo", "decision": "coincidence", "reviewer": "park"}}, rid="cy_2.0")
+    offer = call(C, rid="cy_2.0")[1]
+    check("an item already decided in this scan is counted as such and not offered",
+          offer["usable"] == 1 and offer["alreadyDecided"] == 0 and offer["needsRecheck"] == 1, offer)
+    # a later mark made here is the reviewer's own word: a carry does not overwrite it
+    cur = call(R, rid="cy_2.0")[1]
+    call(D, {"version": cur["version"], "entry": {"contest": contest["key"], "decision": "later", "reviewer": "park"}}, rid="cy_2.0")
+    offer = call(C, rid="cy_2.0")[1]
+    cur = call(R, rid="cy_2.0")[1]
+    code, got, _ = call(C, {"version": cur["version"], "from": "cy_1.0"}, rid="cy_2.0")
+    check("an item marked later in this scan is not carried over",
+          offer["usable"] == 0 and code == 200 and got["added"] == 0 and got["entries"] == [], (offer, code, got))
+    call(D, {"version": got["version"], "undo": True}, rid="cy_2.0")
+    big = call(R, rid="cy_2.0")[1]
+    filler = {"component": "pkg:x/filler", "decision": "coincidence", "reason": "x" * 1900}
+    n = 8 * 1024 * 1024 // len(json.dumps(filler) + ", ") - 1
+    body = json.dumps([filler] * n)
+    body = body[:-1] + " " * (8 * 1024 * 1024 - 100 - len(body)) + "]"
+    keep = open(store("cy_2.0")).read()
+    open(store("cy_2.0"), "w").write(body)
+    version = call(R, rid="cy_2.0")[1]["version"]
+    code = call(C, {"version": version, "from": "cy_1.0"}, rid="cy_2.0")[0]
+    check("a full decisions file refuses a carry (413) and stays as it was", code == 413 and open(store("cy_2.0")).read() == body, code)
+    open(store("cy_2.0"), "w").write(keep)
+
+    check("a scan of another project is not offered", call(C, rid="cz_1.0")[1] == {"from": None},
+          call(C, rid="cz_1.0"))
+    check("a scan with no earlier scan of its project gets from null", call(C, rid="cl_1.0")[1] == {"from": None},
+          call(C, rid="cl_1.0"))
+    check("an earlier scan is not offered the decisions of a later one", call(C, rid="cy_1.0")[1] == {"from": None},
+          call(C, rid="cy_1.0"))
+    code, got, _ = call(C, {"version": 0, "from": "cy_1.0"}, rid="cl_1.0")
+    check("POST carry with no earlier scan is refused (404)", code == 404 and got.get("code") == "no_carry_source", (code, got))
+    codes = [call(C, rid=r)[0] for r in ("../../etc", "cy_1.0/../cy_2.0", "a%2Fb", "..", "cy_1.0\\x")]
+    codes += [call(C, {"version": 0, "from": "x"}, rid=r)[0] for r in ("../../etc", "cy_1.0/../cy_2.0", "..")]
+    # ".." is made of allowed characters and names no scan: it reads nothing (404), as on every other review endpoint
+    check("carry refuses a scan id with path characters (400) and reads nothing for a dot-only one",
+          codes == [400, 400, 400, 404, 400, 400, 400, 404], codes)
+    codes = [call(C, rid="nothing_1.0")[0], call(C, {"version": 0, "from": "x"}, rid="nothing_1.0")[0]]
+    check("carry answers 404 for a scan with no review data", codes == [404, 404], codes)
+    codes = [call(C, headers={"Sec-Fetch-Site": "cross-site"})[0], call(C, headers={"Origin": "http://evil.example"})[0],
+             call(C, {"version": 0, "from": "x"}, headers={"Sec-Fetch-Site": "cross-site"})[0]]
+    check("carry refuses another site and another origin (403)", codes == [403] * 3, codes)
+    # the request names a scan to read, never a path: another id in the query changes nothing
+    code, got, _ = call(C, rid="cy_2.0", source="cz_1.0", folder="/etc")
+    check("the carry source cannot be named in the request", got["from"]["id"] == "cy_1.0", got)
+elif sys.argv[3] == "carry2":
+    C = "/match-review/carry"
+    # two scans of one project from the same second: only the later id can take from the other
+    a, b = call(C, rid="cs_a1.0")[1], call(C, rid="cs_b1.0")[1]
+    check("two scans from the same second are not each other's source",
+          a == {"from": None} and b["from"]["id"] == "cs_a1.0", (a, b))
+    # more scans than the recent list holds: the source is still found
+    code, got, _ = call(C, rid="mn_99")
+    check("a source older than the recent-scan list is still found", code == 200 and got["from"]
+          and got["from"]["id"] == "mn_00" and got["usable"] == 1, (code, got))
+    # the normal decide endpoint never says a decision was carried over
+    doc = call(R, rid="cs_b1.0")[1]
+    item = next(i for i in doc["items"] if i["key"] == "pkg:x/libbar")
+    code, got, _ = call(D, {"version": doc["version"], "entry": {"component": "pkg:x/libbar", "decision": "coincidence",
+                      "carried_from": "cs_a1.0"}}, rid="cs_b1.0")
+    check("a decision saved through the decide endpoint carries no carried_from",
+          code == 200 and "carried_from" not in got["entry"] and "carried_from" not in call(R, rid="cs_b1.0")[1]["decisions"][0], (code, got))
+    code, got, _ = call(I, [{"component": "pkg:x/libfoo", "decision": "coincidence", "carried_from": "cs_a1.0"}], rid="cs_b1.0")
+    check("import keeps carried_from", code == 200 and call(R, rid="cs_b1.0")[1]["decisions"][-1].get("carried_from") == "cs_a1.0", (code, got))
+    # a carried origin decision is completed again against the candidates as they are now
+    code, got, _ = call(C, rid="og_n.0")
+    code2, done, _ = call(C, {"version": 0, "from": got["from"]["id"]}, rid="og_n.0") if got.get("from") else (0, {}, 0)
+    e = (done.get("entries") or [{}])[0]
+    check("a carried origin decision is completed against the current candidates",
+          code == 200 and code2 == 200 and e.get("component") == "pkg:x/permis" and e.get("version") == "1"
+          and [o["purl"] for o in e.get("others", [])] == ["pkg:x/strong"] and e.get("needs_sample") is True
+          and e.get("reviewer") == "kim" and e.get("at") == "2026-01-02T03:04:05Z" and e.get("carried_from") == "og_o.0",
+          (code, got, code2, done))
 elif sys.argv[3] == "nodata":
     kw = {"rid": "nd_1.0"}
     code = call("/match-decisions", [{"component": "pkg:x/ssl", "decision": "coincidence"}], **kw)[0]
@@ -9369,6 +9497,56 @@ echo '<!DOCTYPE html><p>review</p>' > "$ND/nd_1.0_vendored_review.html"
 python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$SK/sk_1.0_vendored_raw.json" --root "$WORK/mrsrc" --texts-out "$SK/sk_1.0_vendored_texts.json" > "$SK/sk_1.0_vendored_review.json"
 mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" shared 2>&1 || echo "no|the shared key checks stopped early|see above")
 mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" nodata 2>&1 || echo "no|the no-data checks stopped early|see above")
+
+# the same project scanned twice, another project, and a scan on its own: what an
+# earlier scan's decisions can do for a later one (GET and POST /match-review/carry)
+mk_carry() {  # <id> <project> <version> <seconds ago> <extra raw entry or empty>
+    local id="$1" dir="$OUT/$1"
+    mkdir -p "$dir"
+    echo '{"components":[]}' > "$dir/${id}_vendored.cdx.json"
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"%s","version":"%s"}},"components":[]}\n' "$2" "$3" > "$dir/${id}_bom.json"
+    echo "{$5\"src/a.c\":[{\"id\":\"file\",\"matched\":\"100%\",\"lines\":\"all\",\"component\":\"libfoo\",\"version\":\"1\",\"purl\":[\"pkg:x/libfoo\"],\"licenses\":[{\"name\":\"MIT\"}]}],
+ \"src/c.c\":[{\"id\":\"snippet\",\"matched\":\"62%\",\"lines\":\"10-60\",\"component\":\"libbar\",\"version\":\"3.0\",\"purl\":[\"pkg:x/libbar\"],\"licenses\":[{\"name\":\"GPL-2.0-only\"}]}],
+ \"src/m.c\":[{\"id\":\"snippet\",\"matched\":\"90%\",\"lines\":\"1-30\",\"component\":\"permis\",\"version\":\"1\",\"purl\":[\"pkg:x/permis\"],\"licenses\":[{\"name\":\"MIT\"}]},
+            {\"id\":\"snippet\",\"matched\":\"85%\",\"lines\":\"1-30\",\"component\":\"strong\",\"version\":\"2\",\"purl\":[\"pkg:x/strong\"],\"licenses\":[{\"name\":\"GPL-3.0-only\"}]}]}" > "$dir/${id}_vendored_raw.json"
+    python3 "$ROOT_DIR/docker/lib/snippet-review.py" stamp "$dir/${id}_vendored_raw.json" --root "$WORK/mrsrc" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" index "$dir/${id}_vendored_raw.json" --root "$WORK/mrsrc" > "$dir/${id}_vendored_review.json" \
+    && python3 "$ROOT_DIR/docker/lib/snippet-review.py" texts "$dir/${id}_vendored_raw.json" --root "$WORK/mrsrc" > "$dir/${id}_vendored_texts.json" \
+    || fail "could not write the review data of $id"
+    python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$dir/${id}_bom.json" "$4"
+}
+D_C='"src/d.c":[{"id":"snippet","matched":"70%","lines":"1-60","component":"libbar","version":"3.0","purl":["pkg:x/libbar"],"licenses":[{"name":"GPL-2.0-only"}]}],'
+mk_carry cy_1.0 carryproj 1.0 7200 ""
+mk_carry cy_2.0 carryproj 2.0 3600 "$D_C"
+mk_carry cz_1.0 otherproj 1.0 7200 ""
+mk_carry cl_1.0 loneproj 1.0 3600 ""
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" carry 2>&1 || echo "no|the carry checks stopped early|see above")
+# same second, more than the recent list, and an origin decision from stale data
+mk_carry cs_a1.0 sameproj 1.0 1800 ""
+mk_carry cs_b1.0 sameproj 1.0 1800 ""
+cp -p "$OUT/cs_a1.0/cs_a1.0_bom.json" "$WORK/stamp.ref" && touch -r "$WORK/stamp.ref" "$OUT/cs_b1.0/cs_b1.0_bom.json"
+echo '[{"component":"pkg:x/libfoo","decision":"coincidence","reviewer":"kim","at":"2026-01-02T03:04:05Z"}]' > "$OUT/cs_a1.0/cs_a1.0_match_decisions.json"
+mk_carry mn_00 manyproj 1.0 90000 ""
+echo '[{"component":"pkg:x/libfoo","decision":"coincidence","reviewer":"kim","at":"2026-01-02T03:04:05Z"}]' > "$OUT/mn_00/mn_00_match_decisions.json"
+for n in $(seq 1 22); do
+    f="$OUT/mn_$(printf %02d "$n")"; mkdir -p "$f"
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"manyproj","version":"1.%s"}},"components":[]}\n' "$n" > "$f/mn_$(printf %02d "$n")_bom.json"
+    python3 -c 'import os, sys, time; t = time.time() - 80000 + int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$f/mn_$(printf %02d "$n")_bom.json" "$n"
+done
+mk_carry mn_99 manyproj 2.0 100 ""
+# a stored origin decision whose candidates have since changed (an old version and no others)
+mk_carry og_o.0 origproj 1.0 7200 ""
+mk_carry og_n.0 origproj 2.0 3600 ""
+python3 - "$OUT" <<'PY'
+import json, sys
+raw = json.load(open(sys.argv[1] + "/og_o.0/og_o.0_vendored_review.json"))
+contest = next(i for i in raw["items"] if i["kind"] == "contest")
+json.dump([{"contest": contest["key"], "decision": "origin", "choice": "pkg:x/permis", "reason": "header", "reviewer": "kim",
+            "at": "2026-01-02T03:04:05Z", "version": "stale", "others": [{"purl": "pkg:x/strong", "version": "old", "license": "old"}], "component": "pkg:x/permis"}],
+          open(sys.argv[1] + "/og_o.0/og_o.0_match_decisions.json", "w"))
+PY
+mr_report < <(python3 -I "$WORK/mr.py" "$BASE" "$OUT" carry2 2>&1 || echo "no|the second carry checks stopped early|see above")
+rm -rf "$OUT"/cy_1.0 "$OUT"/cy_2.0 "$OUT"/cz_1.0 "$OUT"/cl_1.0 "$OUT"/cs_a1.0 "$OUT"/cs_b1.0 "$OUT"/mn_* "$OUT"/og_o.0 "$OUT"/og_n.0
 
 # The review's parsed files: one slow read must not hold up another, a replaced
 # file is read again, and two groups of one key always get their own id.

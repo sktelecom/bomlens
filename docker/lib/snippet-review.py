@@ -440,7 +440,7 @@ def malformed(d):
     """A field of the wrong type: the file was not written by the review page."""
     if not isinstance(d, dict):
         return True
-    if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at")):
+    if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at", "carried_from")):
         return True
     for k in ("files", "others"):
         if k in d and not (isinstance(d[k], list) and all(isinstance(x, dict) and all(isinstance(v, str) for v in x.values()) for x in d[k])):
@@ -465,7 +465,7 @@ def valid(d):
 
 # What a stored decision may carry, and how long each text may be.
 TEXT_LIMITS = {"component": 1000, "contest": 100, "choice": 1000, "decision": 20, "reason": 2000, "reviewer": 200,
-               "version": 200, "declared_as": 500, "at": 40}
+               "version": 200, "declared_as": 500, "at": 40, "carried_from": 200}
 MAX_PINS = 20000
 
 

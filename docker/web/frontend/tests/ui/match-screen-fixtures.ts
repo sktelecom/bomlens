@@ -168,6 +168,16 @@ export interface FakeReview {
   decisions: Entry[];
   /** A decision made by someone else, behind the screen's back. */
   external: (entry: Entry) => void;
+  /** Bodies of the requests that carry decisions over from an earlier scan. */
+  carried: Array<Record<string, unknown>>;
+}
+
+/** What GET /match-review/carry says; `from` null is no earlier scan. */
+export interface CarryOffer {
+  from: { id: string; project: string; version: string } | null;
+  usable: number;
+  needsRecheck: number;
+  alreadyDecided: number;
 }
 
 export type OriginRequest = { item: string; file: number };
@@ -195,6 +205,7 @@ export async function fakeReview(
     origin = () => originError("not_found", 404),
     texts = { ours: OURS, original: ORIGINAL },
     components = 0,
+    carry = null,
     tree = ["src/main.c", "src/net/checksum.c", "src/widget/widget.c", "src/widget/list.c", "src/widget/map.c"],
   }: {
     items?: Item[];
@@ -206,10 +217,13 @@ export async function fakeReview(
     tree?: string[];
     /** The component count the scan's header shows. */
     components?: number;
+    /** What an earlier scan of the project offers; none by default. */
+    carry?: CarryOffer | null;
   } = {},
 ): Promise<FakeReview> {
   const state: FakeReview = {
     sent: [],
+    carried: [],
     decisions: [],
     external: (entry) => {
       state.decisions.push(entry);
@@ -302,6 +316,32 @@ export async function fakeReview(
     if (reviewed) reviewed = { ...reviewed, stale: true };
     const item = items.find((i) => named(entry, i));
     return json(r, { ...summary(), entry, item: item ? now(item) : null });
+  });
+  let offer: CarryOffer | null = carry;
+  await page.route(/\/match-review\/carry\?/, (r) => {
+    if (r.request().method() === "GET") {
+      return json(r, offer ?? { from: null, usable: 0, needsRecheck: 0, alreadyDecided: 0 });
+    }
+    const body = r.request().postDataJSON();
+    state.carried.push(body);
+    if (body.version !== version || !offer?.from) return json(r, { error: "changed", version }, 409);
+    if (body.from !== offer.from.id) return json(r, { error: "source", code: "carry_source_changed" }, 409);
+    const entries: Entry[] = [];
+    for (let n = 0; n < offer.usable; n++) {
+      entries.push({
+        decision: "coincidence",
+        component: `pkg:carried/${n}`,
+        reviewer: "Lee",
+        at: "2026-11-01T09:00:00Z",
+        carried_from: offer.from.id,
+      });
+    }
+    state.decisions.push(...entries);
+    version++;
+    const from = offer.from;
+    const added = offer.usable;
+    offer = null;
+    return json(r, { ...summary(), added, entries, from });
   });
   await page.route(/\/match-review\/import\?/, (r) => {
     const list = r.request().postDataJSON() as Entry[];

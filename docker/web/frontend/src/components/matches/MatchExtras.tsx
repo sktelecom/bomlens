@@ -177,6 +177,7 @@ export function HistoryTab({ item, decisions }: { item: MatchItem; decisions: Ma
             {i === current && <Label variant="accent">{t("matches.history.current")}</Label>}
             {i !== current && standing && <Label variant="secondary">{t("matches.history.replaced")}</Label>}{" "}
             {d.needs_sample && <Label variant="attention">{t("matches.history.needsSecondLook")}</Label>}{" "}
+            {d.carried_from && <Label variant="secondary">{t("matches.history.carriedFrom", { from: d.carried_from })}</Label>}{" "}
             <span className="bl-muted bl-small">
               {[d.reviewer, d.at ? formatDateTime(Date.parse(d.at) / 1000, i18n.language) : ""].filter(Boolean).join(", ")}
             </span>
