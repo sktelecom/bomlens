@@ -207,7 +207,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 
 > 주의: `go.sum`이 있어야 정확한 버전 해시가 들어갑니다. `go mod tidy`를 먼저 실행한 뒤 시도하세요. 모듈을 require하는 `go.mod` 옆에 `go.sum`이 없으면 스캔할 때 버전을 새로 해석하므로 결과는 부분(사유 `lockfile-missing`)이 되고, 해결 방법에 `go mod tidy`가 나옵니다.
 
-> 주의: Go 표준 라이브러리는 `pkg:golang/stdlib@1.25.5`가 아니라 Go 저장소의 릴리스 태그인 `pkg:github/golang/go@go1.25.5`로 적습니다. 버전 없이 빌드한 Go 바이너리의 메인 모듈은 공급사 자체 코드이므로 컴포넌트로 싣지 않고 루트 컴포넌트의 `bomlens:go-main-module` 속성에 남깁니다([SBOM 구조](artifacts.ko.md#sbom-구조)).
+> 주의: Go 표준 라이브러리는 `pkg:golang/stdlib@1.25.5`가 아니라 Go 저장소의 릴리스 태그인 `pkg:github/golang/go@go1.25.5`로 적습니다. Go 바이너리의 메인 모듈은 바이너리 자체이므로 컴포넌트로 싣지 않고 루트 컴포넌트의 `bomlens:go-main-module` 속성에 남깁니다(이미지에서는 버전이 없거나 태그 없는 `v0.0.0-` 의사 버전일 때만)([SBOM 구조](artifacts.ko.md#sbom-구조)).
 
 ---
 
