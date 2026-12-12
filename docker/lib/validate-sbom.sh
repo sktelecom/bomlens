@@ -512,16 +512,23 @@ cdx_checks() {
         detail:(if (\$knowntypes|length)==0 then \"purl type list unavailable\"
                 else \"\(\$unk_type|length) undefined type(s)\" end),
         missing:(\$unk_type[0:\$cap])},
+       # Edges relate packages, so the packages are what is counted (\$pkg, the
+       # set PURL coverage measures): a document with at most one package has
+       # nothing to relate, however many file, data or operating-system
+       # components it also lists. An image holding one jar is a file
+       # component (the jar path) and one library, and is not missing a graph.
        {id:\"transitive\", label:\"Transitive dependencies (graph edges)\", required:true,
-        source:(if \$tot==0 then \"na\" else \"auto\" end),
-        naKind:(if \$tot==0 then \"not-applicable\" else \"\" end),
-        detail_ko:(if \$dep_edges==0 and \$tot>0 then \"의존 관계 간선이 0개입니다. 구성요소 \(\$tot)개가 있지만 서로의 관계가 기록되지 않았습니다(직접 의존성만 읽는 대체 경로로 만든 SBOM에서 흔합니다).\" else \"\" end),
-        status:(if \$dep_edges>0 then \"pass\" elif \$tot==0 then \"warn\" else \"fail\" end),
-        detail:((if \$dep_edges==0 and \$tot==0 then \"nothing to relate\"
-                 elif \$dep_edges==0 then \"0 edge(s): \(\$tot) components are listed but none is related to another (common in an SBOM made by a fallback that reads direct dependencies only)\"
+        source:(if \$ptot==0 and \$dep_edges==0 then \"na\" else \"auto\" end),
+        naKind:(if \$ptot==0 and \$dep_edges==0 then \"not-applicable\" else \"\" end),
+        detail_ko:(if \$dep_edges==0 and \$ptot>1 then \"의존 관계 간선이 0개입니다. 패키지 구성요소 \(\$ptot)개가 있지만 서로의 관계가 기록되지 않았습니다(직접 의존성만 읽는 대체 경로로 만든 SBOM에서 흔합니다).\"
+                   elif \$dep_edges==0 and \$ptot==1 then \"패키지 구성요소가 1개뿐이라 기록할 의존 관계가 없습니다\" else \"\" end),
+        status:(if \$dep_edges>0 then \"pass\" elif \$ptot==0 then \"warn\" elif \$ptot==1 then \"pass\" else \"fail\" end),
+        detail:((if \$dep_edges==0 and \$ptot==0 then \"nothing to relate\"
+                 elif \$dep_edges==0 and \$ptot==1 then \"0 edge(s): one package component, nothing to relate\"
+                 elif \$dep_edges==0 then \"0 edge(s): \(\$ptot) package components are listed but none is related to another (common in an SBOM made by a fallback that reads direct dependencies only)\"
                  else \"\(\$dep_edges) edge(s)\" end)
                 + (if \$agg==\"\" then \"\"
-                   elif \$agg==\"unknown\" and \$dep_edges==0 and \$tot>0 then \", graph completeness unknown\"
+                   elif \$agg==\"unknown\" and \$dep_edges==0 and \$ptot>1 then \", graph completeness unknown\"
                    elif \$agg==\"unknown\" then \", graph completeness unknown (no positive evidence found, not a defect)\"
                    else \", declared \(\$agg)\" end)), missing:[]},
        {id:\"license\", label:\"License coverage (>= \(\$licmin)%, recommended)\", required:false,
