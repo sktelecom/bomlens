@@ -947,6 +947,7 @@
     "partial": "일부 단계 실패",
     "metaScanType": "스캔 유형",
     "metaGenerated": "스캔 시각",
+    "metaScanTarget": "스캔 대상: {{target}}",
     "licenseShowAll": "라이선스 {{count}}개 모두 보기",
     "licenseShowLess": "줄여서 보기",
     "colVulnerability": "취약점",

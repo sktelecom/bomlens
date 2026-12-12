@@ -947,6 +947,7 @@
     "partial": "Some steps failed",
     "metaScanType": "Scan type",
     "metaGenerated": "Scan time",
+    "metaScanTarget": "Scanned: {{target}}",
     "licenseShowAll": "Show all {{count}} licenses",
     "licenseShowLess": "Show fewer",
     "colVulnerability": "Vulnerability",

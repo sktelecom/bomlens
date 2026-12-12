@@ -236,6 +236,10 @@ export interface SbomSummary {
   /** CycloneDX root component type (application/firmware/container/…) — drives
    *  the honest scan-kind subtitle, available on re-open (unlike the MODE). */
   componentType?: string | null;
+  /** The scanned image, binary or firmware of an IMAGE, BINARY or FIRMWARE
+   *  scan: the component marked bomlens:scan-target that sits under the
+   *  product root. Not counted as a component. Null or absent otherwise. */
+  scanTarget?: { name?: string; version?: string; type?: string; purl?: string } | null;
   /** Whether the scanned source pinned its versions ("pinned" | "unpinned").
    *  Absent for a tree that could not be judged, and for every non-source scan. */
   versionPinning?: string | null;
