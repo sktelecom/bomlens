@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 import { test, type Page } from "@playwright/test";
 
+import { fakeReview, ITEMS } from "./match-screen-fixtures";
+
 // `npm run test:ui` already excludes this file by tag (--grep-invert
 // "@capture|..."), but that only holds if every invocation remembers the
 // flag: a bare `playwright test` (no grep) still discovers and runs it,
@@ -494,6 +496,81 @@ for (const lang of ["en", "ko"] as Lang[]) {
     await table.waitFor({ state: "visible" });
     await killAnim(page);
     await table.screenshot({ path: `${IMAGES}/${withLang("web-ui-vendored-badge-en.png", lang)}` });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Source match review (the "Reviewing in the web UI" section of the vendored
+// guide). The API is the same stand-in the match-screen tests use.
+// ---------------------------------------------------------------------------
+
+const REVIEW = "/#/scan/demo_1.0/matches";
+const CHECKSUM = `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`;
+
+// A 1000-line C file: the matched regions are 20-120, 300-400 and 800-900 and
+// the original differs on a few lines inside each, so the comparison shows
+// changed lines, folded identical stretches and the section map.
+function reviewText(changed: boolean): string {
+  const diff = new Set([24, 25, 350, 852]);
+  return (
+    Array.from({ length: 1000 }, (_, i) => {
+      const n = i + 1;
+      if (changed && diff.has(n)) return `    total += table[${n % 16}] * ${n};`;
+      return `    total += table[${n % 16}] + ${n};`;
+    }).join("\n") + "\n"
+  );
+}
+
+const REGIONS = { lines: "20-120,300-400,800-900", oss_lines: "20-120,300-400,800-900" };
+
+// The review screen lays out in several passes (list, code rows, fold, map):
+// wait for fonts and the network to settle before the shot.
+async function settleReview(page: Page) {
+  await killAnim(page);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => document.fonts.ready);
+  // The list and the detail size themselves to the window from where they
+  // start; fit them again now that the text above has its final size.
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+  await settleMain(page);
+  await page.waitForTimeout(300);
+}
+
+for (const lang of ["en", "ko"] as Lang[]) {
+  const seedReview = async (page: Page, items = ITEMS) => {
+    await seedLang(page, lang);
+    await page.addInitScript(() => localStorage.setItem("bomlens.reviewer", "Kim"));
+    await fakeReview(page, {
+      items: items.map((i) =>
+        i.key === "pkg:github/example/libwidget"
+          ? { ...i, files: i.files.map((f) => ({ ...f, ...REGIONS })) }
+          : i,
+      ),
+      components: 214,
+      texts: { ours: reviewText(true), original: reviewText(false) },
+    });
+  };
+
+  test(`@capture match review comparison - ${lang}`, async ({ page }) => {
+    // Taller than the default window so the list, the decision bar and the
+    // start of the comparison fit in one image.
+    await page.setViewportSize({ width: 1280, height: 960 });
+    await seedReview(page);
+    await page.goto(CHECKSUM);
+    await page.getByTestId("match-compare").getByText("total += table").first().waitFor();
+    await settleReview(page);
+    await shootMain(page, `${IMAGES}/${withLang("web-ui-match-review-en.png", lang)}`);
+  });
+
+  test(`@capture match review bulk bar - ${lang}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 960 });
+    await seedReview(page);
+    await page.goto(CHECKSUM);
+    await page.getByTestId("match-compare").getByText("total += table").first().waitFor();
+    await page.getByRole("checkbox", { name: lang === "en" ? "Select all shown (3)" : "보이는 항목 모두 선택 (3)" }).check();
+    await page.getByTestId("match-bulk-bar").waitFor();
+    await settleReview(page);
+    await shootMain(page, `${IMAGES}/${withLang("web-ui-match-review-bulk-en.png", lang)}`);
   });
 }
 

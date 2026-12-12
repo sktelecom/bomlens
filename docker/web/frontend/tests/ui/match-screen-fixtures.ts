@@ -194,6 +194,7 @@ export async function fakeReview(
     originTrees = {},
     origin = () => originError("not_found", 404),
     texts = { ours: OURS, original: ORIGINAL },
+    components = 0,
     tree = ["src/main.c", "src/net/checksum.c", "src/widget/widget.c", "src/widget/list.c", "src/widget/map.c"],
   }: {
     items?: Item[];
@@ -203,6 +204,8 @@ export async function fakeReview(
     texts?: { ours: string; original: string };
     /** The paths of the scanned source tree. */
     tree?: string[];
+    /** The component count the scan's header shows. */
+    components?: number;
   } = {},
 ): Promise<FakeReview> {
   const state: FakeReview = {
@@ -260,7 +263,7 @@ export async function fakeReview(
       results: results(),
       security: null,
       conformance: null,
-      sbom: { components: 0, componentList: [] },
+      sbom: { components, componentList: [] },
       scanoss: {
         status: "matched",
         count: 6,
