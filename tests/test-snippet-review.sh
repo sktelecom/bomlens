@@ -26,9 +26,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # A stand-in for the review bundle (review.js, review.css) the page writes in, with text in it that would break
-# a page written carelessly. The real bundle is built by `npm run build:offline` and tested by the UI tests.
+# a page written carelessly. The real bundle is built by `npm run build` and tested by the UI tests.
 mkdir -p "$TMP/bundle"
-printf '/* fake review.js: it would end its element </script> and open <!-- a comment */\nwindow.fakeReview = 1;\n' > "$TMP/bundle/review.js"
+printf '/* fake review.js: it would end its element </script> and open <!-- a comment */\nwindow.fakeReview = 1;\nwindow.fakeRegex = /<!--/u; window.fakeString = "<!--"; window.fakeTemplate = `</script>`;\n' > "$TMP/bundle/review.js"
 printf 'body { color: red; } /* </style> */\n' > "$TMP/bundle/review.css"
 printf 'Notice with </script> in it\n' > "$TMP/bundle/third-party-licenses.txt"
 export BOMLENS_REVIEW_BUNDLE="$TMP/bundle"
@@ -259,11 +259,29 @@ python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" 2>/dev/null > "$TMP/page-agai
 mkdir -p "$TMP/alone"; cp "$TOOL" "$TMP/alone/"
 env -u BOMLENS_REVIEW_BUNDLE python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" > "$TMP/alone.html" 2>"$TMP/alone.err"
 rc=$?
-[ "$rc" = 1 ] && [ ! -s "$TMP/alone.html" ] && grep -q 'npm run build:offline' "$TMP/alone.err" && grep -q 'BOMLENS_REVIEW_BUNDLE' "$TMP/alone.err" \
+[ "$rc" = 1 ] && [ ! -s "$TMP/alone.html" ] && grep -q 'npm run build' "$TMP/alone.err" && grep -q 'BOMLENS_REVIEW_BUNDLE' "$TMP/alone.err" \
     && pass "without the review bundle the page fails with a message that says how to get it" || fail "missing bundle" "$rc $(cat "$TMP/alone.err")"
 mkdir -p "$TMP/half"; cp "$TMP/bundle/review.js" "$TMP/half/"
-BOMLENS_REVIEW_BUNDLE="$TMP/half" python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" >/dev/null 2>&1; [ $? = 1 ] \
-    && pass "a bundle folder that lacks the stylesheet is not used" || fail "half a bundle was used"
+BOMLENS_REVIEW_BUNDLE="$TMP/half" python3 "$TMP/alone/snippet-review.py" page "$TMP/raw.json" >/dev/null 2>"$TMP/half.err"
+rc=$?
+# a value that is set but wrong is an error, not a reason to look elsewhere (here the checkout's own build would do)
+[ "$rc" = 1 ] && grep -q 'BOMLENS_REVIEW_BUNDLE=.*half lacks review.css' "$TMP/half.err" \
+    && pass "a bundle folder that lacks the stylesheet is refused with the missing file named" || fail "half a bundle was used" "$rc $(cat "$TMP/half.err")"
+BOMLENS_REVIEW_BUNDLE="$TMP/nowhere" python3 "$TOOL" page "$TMP/raw.json" >/dev/null 2>"$TMP/nowhere.err"; [ $? = 1 ] && grep -q 'lacks review.js, review.css' "$TMP/nowhere.err" \
+    && pass "a bundle folder that does not exist is refused, not replaced by another" || fail "a wrong BOMLENS_REVIEW_BUNDLE was ignored"
+# the script of the page is still the bundle's script: it parses, and what was escaped reads back as it was
+if command -v node >/dev/null 2>&1; then
+    python3 - "$TMP/page.html" "$TMP/page-script.js" <<'PY'
+import re, sys
+html = open(sys.argv[1], encoding="utf-8").read()
+scripts = re.findall(r"<script>\n(.*?)\n</script>", html, re.S)
+open(sys.argv[2], "w", encoding="utf-8").write(scripts[-1])
+PY
+    if node --check "$TMP/page-script.js" 2>"$TMP/node.err" \
+       && node -e 'global.window = {}; require("vm").runInThisContext(require("fs").readFileSync(process.argv[1], "utf8")); const w = window; process.exit(w.fakeString === "<!--" && w.fakeRegex.test("<!--") && w.fakeTemplate === "</script>" ? 0 : 1)' "$TMP/page-script.js"; then
+        pass "the page's script parses and reads back its '<!--' and '</script>' as written, in a string, a template and a regular expression"
+    else fail "the escaped script is not the bundle's script" "$(cat "$TMP/node.err")"; fi
+else echo "  SKIP: node is not installed; the page's script was not parsed"; fi
 
 # ---- "later" -----------------------------------------------------------------------------
 echo '[{"component":"pkg:github/acme/libbar","decision":"later","reviewer":"a","files":[{"key":"cc33:10-60"}]}]' > "$TMP/dec-later.json"
@@ -395,6 +413,11 @@ bash "$TMP/stub/write-match-review.sh" "$TMP/scanout/rv_1.0" "$TMP/rv" >/dev/nul
 rc=$?
 [ "$rc" = 0 ] && [ "$(ls "$TMP/scanout")" = "rv_1.0_vendored_raw.json" ] && grep -q WARN "$TMP/stub.err" \
     && pass "when stamp fails nothing is written for the review, and the scan goes on" || fail "stamp failure" "$rc $(ls "$TMP/scanout")"
+# the golden file the UI's offline engine is tested against is what the Python side writes now
+python3 "$ROOT_DIR/tests/gen-match-golden.py" --out "$TMP/golden.json" \
+    && cmp -s "$TMP/golden.json" "$ROOT_DIR/docker/web/frontend/tests/fixtures/match-golden.json" \
+    && pass "the committed golden file of the offline page is what snippet-review.py gives now" \
+    || fail "match-golden.json is out of date: run python3 tests/gen-match-golden.py and commit it"
 # no review bundle: the pages are not written, the data of the web UI's screen is, and the scan goes on
 mkdir -p "$TMP/nobundle" "$TMP/noout"
 cp "$WRITE" "$TOOL" "$TMP/nobundle/"

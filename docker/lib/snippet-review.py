@@ -15,7 +15,7 @@ Usage:
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
 
 `page` writes one self-contained HTML file: the web UI's review screen (review.js and review.css, built by
-`npm run build:offline` in docker/web/frontend and carried by the scanner image; BOMLENS_REVIEW_BUNDLE names
+`npm run build` in docker/web/frontend and carried by the scanner image; BOMLENS_REVIEW_BUNDLE names
 another folder) with the queue and the file texts inside. Decisions are kept in the browser and downloaded
 as a decisions file. Without the bundle it fails and says where to find it.
 
@@ -63,15 +63,15 @@ import urllib.parse
 MIN_LINES = 11       # a partial copy shorter than this is shown for information only
 MIN_PERCENT = 40.0   # ... unless it covers this share of the file
 BIG_LINES = 50       # ... or is this long, however large the file: a long copy inside a big file still counts
-MAX_TEXT_CHARS = 400_000   # one file's text in the page
-MAX_PAGE_TEXT = 8_000_000  # all file text in the page
+MAX_TEXT_CHARS = 400_000   # the largest file (bytes of source) whose text the offline page carries
+MAX_PAGE_TEXT = 8_000_000  # all file text in the offline page, in bytes of source
 MAX_TREE = 5000            # paths in one tree
 MAX_REVIEW_FILE = 4 << 20  # one file's text kept for the web app's review screen
 MAX_REVIEW_TEXTS = 64 << 20  # all file text kept for it, in source bytes
 DECISIONS = ("add", "ours", "coincidence", "declared", "version", "origin", "later")
 CLASS_RANK = {"unknown": 0, "permissive": 1, "weak": 2, "strong": 3}
 
-# The page is the web UI's review screen, built to review.js and review.css (npm run build:offline in
+# The page is the web UI's review screen, built to review.js and review.css (npm run build in
 # docker/web/frontend; the image carries them in review/). It speaks the language it is built for.
 TITLES = {"en": "Source match review", "ko": "소스 일치 검토"}
 
@@ -607,16 +607,26 @@ def verdict_of(item, decisions):
 BUNDLE_FILES = ("review.js", "review.css")
 
 
+def missing_in(path):
+    """The bundle files a folder lacks."""
+    return [name for name in BUNDLE_FILES if not os.path.isfile(os.path.join(path, name))]
+
+
 def bundle_dir():
-    """The folder that holds the page's script and stylesheet, or None. BOMLENS_REVIEW_BUNDLE names it;
-    else the image's copy beside this script, a checkout's build, or the web UI's folder in the image."""
+    """(folder, problem): the folder that holds the page's script and stylesheet, else None and what is wrong.
+    BOMLENS_REVIEW_BUNDLE, when set, is the only place looked in, so a wrong value is never silently ignored;
+    else the image's copy beside this script, then a checkout's build (docker/web/frontend/dist-offline)."""
     here = os.path.dirname(os.path.abspath(__file__))
-    for path in (os.environ.get("BOMLENS_REVIEW_BUNDLE"), os.path.join(here, "review"),
-                 os.path.join(here, "..", "web", "frontend", "dist-offline"),
-                 os.path.join(here, "..", "sbom-web", "dist-offline")):
-        if path and all(os.path.isfile(os.path.join(path, name)) for name in BUNDLE_FILES):
-            return path
-    return None
+    given = os.environ.get("BOMLENS_REVIEW_BUNDLE")
+    if given:
+        lacking = missing_in(given)
+        if lacking:
+            return None, f"BOMLENS_REVIEW_BUNDLE={given} lacks {', '.join(lacking)}."
+        return given, None
+    for path in (os.path.join(here, "review"), os.path.join(here, "..", "web", "frontend", "dist-offline")):
+        if not missing_in(path):
+            return path, None
+    return None, "the review page's script and stylesheet (review.js, review.css) were not found."
 
 
 def read_text(path, name):
@@ -654,7 +664,8 @@ __NOTICES__
 def inline_safe(text, tag):
     """Text for a script or style element: nothing in it may end the element or open a comment."""
     text = re.sub(r"</(" + tag + ")", r"<\\/\1", text, flags=re.I)
-    return text.replace("<!--", "<\\!--") if tag == "script" else text
+    # \x21 is "!" in a string, a template and a regular expression alike, with or without the u and v flags
+    return text.replace("<!--", "<\\x21--") if tag == "script" else text
 
 
 
@@ -671,11 +682,11 @@ def cmd_page(args):
     raw = read_raw(args.raw)
     if raw is None:
         return 1
-    bundle = bundle_dir()
+    bundle, problem = bundle_dir()
     if bundle is None:
-        print("[snippet-review] the review page's script and stylesheet (review.js, review.css) were not found. "
-              "Build them with `npm run build:offline` in docker/web/frontend, or set BOMLENS_REVIEW_BUNDLE to the folder "
-              "that holds them. The scanner image carries them.", file=sys.stderr)
+        print(f"[snippet-review] {problem} Build them with `npm run build` in docker/web/frontend (the checkout's build is "
+              "found by itself), or set BOMLENS_REVIEW_BUNDLE to the folder that holds them. The scanner image carries them.",
+              file=sys.stderr)
         return 1
     index, texts = review_data(raw, args.root, args.origin, MAX_TEXT_CHARS, MAX_PAGE_TEXT)
     base = os.path.basename(args.raw)
@@ -691,7 +702,7 @@ def cmd_page(args):
     out = PAGE.replace("__LANG__", args.lang).replace("__TITLE__", TITLES[args.lang])
     # Filled last and by position, so text in one part can never be read as a marker of another.
     parts = {"__CSS__": inline_safe(read_text(bundle, "review.css"), "style"), "__DATA__": data,
-             "__JS__": inline_safe(read_text(bundle, "review.js"), "script"), "__NOTICES__": notice.replace("</", "<\\/")}
+             "__JS__": inline_safe(read_text(bundle, "review.js"), "script"), "__NOTICES__": notice.replace("</", "<\\/").replace("<!--", "<\\!--")}
     pieces = re.split("(" + "|".join(parts) + ")", out)
     sys.stdout.write("".join(parts.get(p, p) for p in pieces))
     print(f"[snippet-review] {len(items)} group(s), {sum(1 for i in items if i['tier'] == 'decide')} to decide.", file=sys.stderr)

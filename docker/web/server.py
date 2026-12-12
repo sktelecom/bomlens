@@ -2435,7 +2435,8 @@ MAX_MATCH_STORE_BYTES = 8 * 1024 * 1024
 REVIEW_PRIVATE_FILES = ("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json",
                         "_match_originals.json")
 REVIEW_PAGE_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
-                   "script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+                   "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; "
+                   "base-uri 'none'; form-action 'none'")
 # The publisher's declaration for the SPDX 3.0.1 AI document. The converter
 # refuses anything larger itself; this stops the read before it.
 MAX_AI_DECLARATION_BYTES = 1024 * 1024

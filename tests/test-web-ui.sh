@@ -8909,6 +8909,7 @@ then pass "decisions write a reviewed SBOM copy and leave the scan's SBOM as it 
 else fail "apply decisions" "$code $(cat "$WORK/md.json" 2>/dev/null)"; fi
 hdr=$(curl -s -D - -o /dev/null "$BASE/file?id=md_1.0&name=md_1.0_vendored_review.html")
 echo "$hdr" | grep -qi '^content-security-policy: sandbox allow-scripts' && ! echo "$hdr" | grep -qi 'allow-same-origin' \
+    && echo "$hdr" | grep -qi "img-src data:; font-src data:" && ! echo "$hdr" | grep -qi "connect-src\|img-src [^;]*http" \
     && pass "the review page is served sandboxed, outside the app's origin" || fail "review page headers" "$hdr"
 curl -fsS "$BASE/scan?id=md_1.0" | grep -q '"review": {"en": "md_1.0_vendored_review.html"}' \
     && pass "the scan detail names the review page" || fail "scan detail has no review page"
