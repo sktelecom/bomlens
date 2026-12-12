@@ -2,7 +2,7 @@
   "project": "RaspberryPiOsLite",
   "format": "CycloneDX",
   "result": "fail",
-  "generatedAt": "2026-12-08T14:36:09Z",
+  "generatedAt": "2026-12-12T04:59:24Z",
   "profile": "default",
   "untraceableComponents": 1904,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-08T14:20:54Z",
+      "detail": "2026-12-12T04:43:54Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-08T14:20:54Z"
+      "detail_ko": "2026-12-12T04:43:54Z"
     },
     {
       "id": "tools",
@@ -366,7 +366,7 @@
       "source": "auto",
       "naKind": "",
       "status": "warn",
-      "detail": "4% (2772/60123)",
+      "detail": "4% (2773/60123)",
       "missing": [],
       "regulations": [
         {
@@ -378,7 +378,7 @@
         }
       ],
       "label_ko": "라이선스 포함률 (80% 이상, 권장)",
-      "detail_ko": "4% (2772/60123)"
+      "detail_ko": "4% (2773/60123)"
     },
     {
       "id": "hash",
@@ -1004,7 +1004,7 @@
       "label_ko": "구성요소 라이선스",
       "required": false,
       "status": "warn",
-      "detail": "2772/60124 component(s)",
+      "detail": "2773/60124 component(s)",
       "missing": [
         "2026-06-18-raspios-trixie-arm64-lite.img.xz",
         "EGG-INFO/PKG-INFO",
@@ -1070,7 +1070,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 2772/60124"
+      "detail_ko": "구성요소 2773/60124"
     },
     {
       "id": "cisa-component-hash-value",
@@ -1404,7 +1404,7 @@
   "softwareComponentCount": 2860,
   "emptyResult": false,
   "licenseCoverage": {
-    "declared": 2772,
+    "declared": 2773,
     "total": 2860,
     "pct": 96
   },
@@ -1436,7 +1436,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-08T14:20:54Z",
+            "detail": "2026-12-12T04:43:54Z",
             "refs": [
               "Section 5.2.1"
             ]
@@ -1496,7 +1496,7 @@
             "label": "License coverage (>= 80%, recommended)",
             "status": "warn",
             "source": "auto",
-            "detail": "4% (2772/60123)",
+            "detail": "4% (2773/60123)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1708,7 +1708,7 @@
             "label": "Component license",
             "status": "warn",
             "source": "auto",
-            "detail": "2772/60124 component(s)",
+            "detail": "2773/60124 component(s)",
             "refs": [
               "Component License"
             ]
