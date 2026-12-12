@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.12] - 2026-12-12
+
+### Added
+
+- The source match review can decide several items at once. Tick items in the To decide or Check again list, then choose Coincidence, Our own code, Later or Add as third-party code. Multi-source items with different obligations are left out and counted, one save covers up to 200 items and can be cancelled, and Undo all takes back exactly the decisions it saved.
+- The History tab of a match marks the current decision, shows replaced decisions as such and flags the ones that need a second look.
+- `snippet-review.py apply-bom --out FILE` writes the reviewed SBOM only when it succeeds, so a failed run no longer leaves an empty file.
+
 ### Changed
 
+- The code comparison in the source match review is easier to read. Only differing lines are highlighted, identical stretches fold, a map beside the code jumps to each matched stretch, long lines wrap by default with sideways scrolling as an option, and the source tree has its own tab. The overview merges its two cards into one.
+- The offline review page that a scan writes is now the web UI's own review screen in one self-contained HTML file, so the two no longer differ. Decisions are kept in the browser, and the decisions file can still be downloaded and imported. Decisions made in the old offline page are not carried over.
 - Low severity is cyan (#0891b2) everywhere: the web UI's labels, bars and badges, the dependency graph, the Recent scans menu and the HTML reports. BomLens Portal uses the same colour. Low was grey on most screens and in the reports and blue on the badges, and the blue was hard to tell from the navy used for links and the primary button. Text uses a darker cyan in the light theme and a lighter one in the dark theme, so every Low label keeps at least 4.5:1 contrast.
 
 ## [v1.15.11] - 2026-12-11
