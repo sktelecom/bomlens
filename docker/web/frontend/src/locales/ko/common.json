@@ -340,8 +340,9 @@
       "file": "만들 파일",
       "make": "만들기",
       "nothing": "먼저 하나 이상 판정하세요.",
-      "offlineBody": "이 페이지는 SBOM을 만들 수 없습니다. \"판정 파일\" 메뉴에서 판정 파일을 내려받은 뒤, BomLens 저장소에서 스캔 결과 폴더에 대해 아래 명령을 실행하세요.",
-      "offlineCommand": "python3 docker/lib/snippet-review.py apply-bom <프로젝트>_<버전>_bom.json <프로젝트>_<버전>_vendored_raw.json snippet-decisions.json > <프로젝트>_<버전>_bom.reviewed.json"
+      "offlineBody": "이 페이지는 SBOM을 만들 수 없습니다. \"판정 파일\" 메뉴에서 판정 파일을 내려받아 스캔 결과 폴더(SBOM과 _vendored_raw.json 파일이 있는 폴더)에 snippet-decisions.json으로 저장하세요. 그런 다음 그 폴더에서 연 터미널에서 아래 명령을 실행합니다.",
+      "offlineCommand": "docker run --rm -v \"$PWD\":/work -w /work --entrypoint python3 ghcr.io/sktelecom/bomlens /usr/local/lib/sbom/snippet-review.py apply-bom {{name}}_bom.json {{name}}_vendored_raw.json snippet-decisions.json > {{name}}_bom.reviewed.json",
+      "offlineName": "<스캔 이름>"
     },
     "made": {
       "title": "검토 반영 SBOM을 만들었습니다",

@@ -1,0 +1,2349 @@
+{
+ "clean": [
+  {
+   "clean": {
+    "component": "pkg:x/a",
+    "decision": "add",
+    "reason": "r"
+   },
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "add",
+    "reason": "r"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "add"
+   },
+   "malformed": false,
+   "valid": false
+  },
+  {
+   "clean": {
+    "component": "pkg:x/a",
+    "decision": "coincidence",
+    "needs_sample": true
+   },
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "coincidence",
+    "junk": 1,
+    "needs_sample": true
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": {
+    "component": "pkg:x/a",
+    "decision": "coincidence"
+   },
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "coincidence",
+    "needs_sample": "yes"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": {
+    "component": "pkg:x/a",
+    "decision": "ours",
+    "reason": "𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳"
+   },
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "ours",
+    "reason": "𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "ours",
+    "reason": "𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳𝒳"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "version",
+    "version": " "
+   },
+   "malformed": false,
+   "valid": false
+  },
+  {
+   "clean": {
+    "component": "pkg:x/a",
+    "decision": "declared",
+    "declared_as": "b"
+   },
+   "input": {
+    "component": "pkg:x/a",
+    "decision": "declared",
+    "declared_as": "b"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": {
+    "choice": "p",
+    "contest": "c",
+    "decision": "origin",
+    "reason": "r"
+   },
+   "input": {
+    "choice": "p",
+    "contest": "c",
+    "decision": "origin",
+    "reason": "r"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "choice": "p",
+    "contest": "c",
+    "decision": "origin"
+   },
+   "malformed": false,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "choice": [
+     "p"
+    ],
+    "contest": "c",
+    "decision": "origin",
+    "reason": "r"
+   },
+   "malformed": true,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "contest": "c",
+    "decision": "ours"
+   },
+   "malformed": false,
+   "valid": false
+  },
+  {
+   "clean": {
+    "contest": "c",
+    "decision": "ours",
+    "reason": "r"
+   },
+   "input": {
+    "contest": "c",
+    "decision": "ours",
+    "reason": "r"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": {
+    "contest": "c",
+    "decision": "later"
+   },
+   "input": {
+    "contest": "c",
+    "decision": "later"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "decision": "later"
+   },
+   "malformed": false,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": "x",
+    "decision": "nope"
+   },
+   "malformed": false,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": 5,
+    "decision": "add",
+    "reason": "r"
+   },
+   "malformed": true,
+   "valid": false
+  },
+  {
+   "clean": {
+    "component": "x",
+    "decision": "coincidence",
+    "files": [
+     {
+      "alt": "",
+      "key": "k"
+     }
+    ],
+    "others": [
+     {
+      "purl": "p"
+     }
+    ]
+   },
+   "input": {
+    "component": "x",
+    "decision": "coincidence",
+    "files": [
+     {
+      "alt": "",
+      "key": "k",
+      "x": "y"
+     }
+    ],
+    "others": [
+     {
+      "purl": "p",
+      "x": "y"
+     }
+    ]
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": "x",
+    "decision": "coincidence",
+    "files": 5
+   },
+   "malformed": true,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "component": "x",
+    "decision": "coincidence",
+    "files": [
+     {
+      "key": 1
+     }
+    ]
+   },
+   "malformed": true,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "at": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "component": "x",
+    "decision": "coincidence"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": 5,
+   "malformed": true,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": null,
+   "malformed": true,
+   "valid": false
+  }
+ ],
+ "complete": [
+  {
+   "input": {
+    "component": "pkg:x/alpha",
+    "decision": "add",
+    "reason": "r"
+   },
+   "item": "pkg:x/alpha",
+   "output": {
+    "component": "pkg:x/alpha",
+    "decision": "add",
+    "files": [
+     {
+      "alt": "",
+      "key": "a1:1-30"
+     },
+     {
+      "alt": "",
+      "key": "a2:1-30"
+     }
+    ],
+    "reason": "r"
+   }
+  },
+  {
+   "input": {
+    "component": "pkg:x/alpha",
+    "decision": "add",
+    "files": [
+     {
+      "alt": "a",
+      "key": "k"
+     }
+    ],
+    "reason": "r"
+   },
+   "item": "pkg:x/alpha",
+   "output": {
+    "component": "pkg:x/alpha",
+    "decision": "add",
+    "files": [
+     {
+      "alt": "a",
+      "key": "k"
+     }
+    ],
+    "reason": "r"
+   }
+  },
+  {
+   "input": {
+    "choice": "pkg:x/free",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "reason": "r"
+   },
+   "item": "contest:5d26b6702556489302a01fff",
+   "output": {
+    "choice": "pkg:x/free",
+    "component": "pkg:x/free",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "files": [
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     },
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     }
+    ],
+    "needs_sample": true,
+    "others": [
+     {
+      "license": "LGPL-2.1-only",
+      "purl": "pkg:x/weak",
+      "version": "1"
+     }
+    ],
+    "reason": "r",
+    "version": "3"
+   }
+  },
+  {
+   "input": {
+    "choice": "pkg:x/weak",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "needs_sample": true,
+    "reason": "r"
+   },
+   "item": "contest:5d26b6702556489302a01fff",
+   "output": {
+    "choice": "pkg:x/weak",
+    "component": "pkg:x/weak",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "files": [
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     },
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     }
+    ],
+    "others": [
+     {
+      "license": "MIT",
+      "purl": "pkg:x/free",
+      "version": "3"
+     }
+    ],
+    "reason": "r",
+    "version": "1"
+   }
+  },
+  {
+   "input": {
+    "choice": "pkg:x/none",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "reason": "r"
+   },
+   "item": "contest:5d26b6702556489302a01fff",
+   "output": {
+    "choice": "pkg:x/none",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "files": [
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     },
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     }
+    ],
+    "reason": "r"
+   }
+  }
+ ],
+ "ids": [
+  "contest:5d26b6702556489302a01fff",
+  "pkg:x/alpha",
+  "pkg:x/beta",
+  "pkg:x/dup|dup-one",
+  "pkg:x/dup|dup-two",
+  "pkg:x/gamma"
+ ],
+ "itemOf": [
+  {
+   "decision": {
+    "component": "pkg:x/alpha",
+    "decision": "add",
+    "files": [
+     {
+      "alt": "",
+      "key": "a1:1-30"
+     },
+     {
+      "alt": "",
+      "key": "a2:1-30"
+     }
+    ],
+    "reason": "r",
+    "reviewer": "a"
+   },
+   "item": "pkg:x/alpha"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/beta",
+    "decision": "coincidence"
+   },
+   "item": "pkg:x/beta"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/alpha",
+    "decision": "coincidence",
+    "files": [
+     {
+      "alt": "",
+      "key": "a1:1-30"
+     }
+    ],
+    "reviewer": "a"
+   },
+   "item": "pkg:x/alpha"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/alpha",
+    "decision": "coincidence",
+    "files": [
+     {
+      "alt": "",
+      "key": "gone"
+     }
+    ],
+    "reviewer": "a"
+   },
+   "item": "pkg:x/alpha"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/alpha",
+    "decision": "later"
+   },
+   "item": "pkg:x/alpha"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/beta",
+    "decision": "later"
+   },
+   "item": "pkg:x/beta"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/alpha",
+    "decision": "version",
+    "files": [
+     {
+      "alt": "",
+      "key": "a1:1-30"
+     },
+     {
+      "alt": "",
+      "key": "a2:1-30"
+     }
+    ],
+    "version": "9"
+   },
+   "item": "pkg:x/alpha"
+  },
+  {
+   "decision": {
+    "choice": "pkg:x/free",
+    "component": "pkg:x/free",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "files": [
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     },
+     {
+      "alt": "",
+      "key": "m1:1-40"
+     }
+    ],
+    "needs_sample": true,
+    "others": [
+     {
+      "license": "LGPL-2.1-only",
+      "purl": "pkg:x/weak",
+      "version": "1"
+     }
+    ],
+    "reason": "header",
+    "version": "3"
+   },
+   "item": "contest:5d26b6702556489302a01fff"
+  },
+  {
+   "decision": {
+    "choice": "pkg:x/free",
+    "component": "pkg:x/free",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "others": [],
+    "reason": "x"
+   },
+   "item": "contest:5d26b6702556489302a01fff"
+  },
+  {
+   "decision": {
+    "choice": "pkg:x/none",
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "origin",
+    "reason": "x"
+   },
+   "item": "contest:5d26b6702556489302a01fff"
+  },
+  {
+   "decision": {
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "later"
+   },
+   "item": "contest:5d26b6702556489302a01fff"
+  },
+  {
+   "decision": {
+    "contest": "contest:5d26b6702556489302a01fff",
+    "decision": "coincidence"
+   },
+   "item": "contest:5d26b6702556489302a01fff"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/dup",
+    "decision": "coincidence",
+    "files": [
+     {
+      "alt": "",
+      "key": "n1:1-40"
+     }
+    ]
+   },
+   "item": "pkg:x/dup|dup-one"
+  },
+  {
+   "decision": {
+    "component": "pkg:x/beta",
+    "decision": "later"
+   },
+   "item": "pkg:x/beta"
+  }
+ ],
+ "items": [
+  {
+   "best": 80.0,
+   "classes": [
+    "permissive",
+    "weak"
+   ],
+   "differs": true,
+   "files": [
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "permissive",
+     "component": "free",
+     "file_hash": "m1",
+     "hash": "m1",
+     "id": "snippet",
+     "licenses": [
+      "MIT"
+     ],
+     "lines": "1-40",
+     "matched": 80.0,
+     "name_key": "free",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "1-30",
+     "path": "src/m.c",
+     "purl": "pkg:x/free",
+     "rkey": "m1:1-40",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "3"
+    },
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "weak",
+     "component": "weak",
+     "file_hash": "m1",
+     "hash": "m1",
+     "id": "snippet",
+     "licenses": [
+      "LGPL-2.1-only"
+     ],
+     "lines": "1-40",
+     "matched": 80.0,
+     "name_key": "weak",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "1-30",
+     "path": "src/m.c",
+     "purl": "pkg:x/weak",
+     "rkey": "m1:1-40",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "1"
+    }
+   ],
+   "key": "contest:5d26b6702556489302a01fff",
+   "kind": "contest",
+   "licenses": [],
+   "name": "src/m.c",
+   "purl": "",
+   "reasons": [
+    "contest"
+   ],
+   "small": 0,
+   "tier": "decide",
+   "urls": [],
+   "versions": {}
+  },
+  {
+   "best": 100.0,
+   "class": "unknown",
+   "files": [
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "unknown",
+     "component": "alpha",
+     "file_hash": "a1",
+     "hash": "a1",
+     "id": "file",
+     "licenses": [],
+     "lines": "1-30",
+     "matched": 100.0,
+     "name_key": "alpha",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "all",
+     "path": "src/a1.c",
+     "purl": "pkg:x/alpha",
+     "rkey": "a1:1-30",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "1.0"
+    },
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "unknown",
+     "component": "alpha",
+     "file_hash": "a2",
+     "hash": "a2",
+     "id": "file",
+     "licenses": [],
+     "lines": "1-30",
+     "matched": 100.0,
+     "name_key": "alpha",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "all",
+     "path": "src/a2.c",
+     "purl": "pkg:x/alpha",
+     "rkey": "a2:1-30",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "1.0"
+    }
+   ],
+   "key": "pkg:x/alpha",
+   "kind": "group",
+   "licenses": [],
+   "name": "alpha",
+   "name_key": "alpha",
+   "purl": "pkg:x/alpha",
+   "reasons": [
+    "license"
+   ],
+   "small": 0,
+   "tier": "decide",
+   "urls": [],
+   "versions": {
+    "1.0": 2
+   }
+  },
+  {
+   "best": 80.0,
+   "class": "permissive",
+   "files": [
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "permissive",
+     "component": "beta",
+     "file_hash": "b1",
+     "hash": "b1",
+     "id": "snippet",
+     "licenses": [
+      "MIT"
+     ],
+     "lines": "1-60",
+     "matched": 80.0,
+     "name_key": "beta",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "1-30",
+     "path": "src/b.c",
+     "purl": "pkg:x/beta",
+     "rkey": "b1:1-60",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "2.0"
+    }
+   ],
+   "key": "pkg:x/beta",
+   "kind": "group",
+   "licenses": [
+    "MIT"
+   ],
+   "name": "beta",
+   "name_key": "beta",
+   "purl": "pkg:x/beta",
+   "reasons": [
+    "partial"
+   ],
+   "small": 0,
+   "tier": "decide",
+   "urls": [],
+   "versions": {
+    "2.0": 1
+   }
+  },
+  {
+   "best": 80.0,
+   "class": "permissive",
+   "files": [
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "permissive",
+     "component": "dup-one",
+     "file_hash": "n1",
+     "hash": "n1",
+     "id": "snippet",
+     "licenses": [
+      "MIT"
+     ],
+     "lines": "1-40",
+     "matched": 80.0,
+     "name_key": "dup-one",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "1-30",
+     "path": "src/n.c",
+     "purl": "pkg:x/dup",
+     "rkey": "n1:1-40",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "1"
+    }
+   ],
+   "key": "pkg:x/dup",
+   "kind": "group",
+   "licenses": [
+    "MIT"
+   ],
+   "name": "dup-one",
+   "name_key": "dup-one",
+   "purl": "pkg:x/dup",
+   "reasons": [
+    "partial"
+   ],
+   "shared": true,
+   "small": 0,
+   "tier": "decide",
+   "urls": [],
+   "versions": {
+    "1": 1
+   }
+  },
+  {
+   "best": 80.0,
+   "class": "permissive",
+   "files": [
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "permissive",
+     "component": "dup-two",
+     "file_hash": "o1",
+     "hash": "o1",
+     "id": "snippet",
+     "licenses": [
+      "MIT"
+     ],
+     "lines": "1-40",
+     "matched": 80.0,
+     "name_key": "dup-two",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "1-30",
+     "path": "src/o.c",
+     "purl": "pkg:x/dup",
+     "rkey": "o1:1-40",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "1"
+    }
+   ],
+   "key": "pkg:x/dup",
+   "kind": "group",
+   "licenses": [
+    "MIT"
+   ],
+   "name": "dup-two",
+   "name_key": "dup-two",
+   "purl": "pkg:x/dup",
+   "reasons": [
+    "partial"
+   ],
+   "shared": true,
+   "small": 0,
+   "tier": "decide",
+   "urls": [],
+   "versions": {
+    "1": 1
+   }
+  },
+  {
+   "best": 100.0,
+   "class": "permissive",
+   "files": [
+    {
+     "akey": "",
+     "candidates": [],
+     "class": "permissive",
+     "component": "gamma",
+     "file_hash": "c1",
+     "hash": "c1",
+     "id": "file",
+     "licenses": [
+      "MIT"
+     ],
+     "lines": "1-40",
+     "matched": 100.0,
+     "name_key": "gamma",
+     "originKey": null,
+     "originOmitted": "no_original",
+     "origin_file": "",
+     "origin_tree": "",
+     "oss_lines": "all",
+     "path": "src/c.c",
+     "purl": "pkg:x/gamma",
+     "rkey": "c1:1-40",
+     "source_hash": "",
+     "textKey": null,
+     "textOmitted": "no_source",
+     "url": "",
+     "version": "1"
+    }
+   ],
+   "key": "pkg:x/gamma",
+   "kind": "group",
+   "licenses": [
+    "MIT"
+   ],
+   "name": "gamma",
+   "name_key": "gamma",
+   "purl": "pkg:x/gamma",
+   "reasons": [],
+   "small": 0,
+   "tier": "auto",
+   "urls": [],
+   "versions": {
+    "1": 1
+   }
+  }
+ ],
+ "merges": [
+  {
+   "added": 1,
+   "entries": [],
+   "fresh": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ],
+   "merged": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ]
+  },
+  {
+   "added": 0,
+   "entries": [
+    {
+     "at": "t1",
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ],
+   "fresh": [
+    {
+     "at": "t2",
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ],
+   "merged": [
+    {
+     "at": "t1",
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ]
+  },
+  {
+   "added": 1,
+   "entries": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ],
+   "fresh": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "coincidence"
+    }
+   ],
+   "merged": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "later"
+    },
+    {
+     "component": "pkg:x/beta",
+     "decision": "coincidence"
+    }
+   ]
+  },
+  {
+   "added": 1,
+   "entries": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      },
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ]
+    }
+   ],
+   "fresh": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence"
+    }
+   ],
+   "merged": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      },
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ]
+    },
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence"
+    }
+   ]
+  },
+  {
+   "added": 1,
+   "entries": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      }
+     ]
+    }
+   ],
+   "fresh": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ]
+    }
+   ],
+   "merged": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      }
+     ]
+    },
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "added": 1,
+   "entries": [
+    {
+     "contest": "contest:1",
+     "decision": "later"
+    }
+   ],
+   "fresh": [
+    {
+     "contest": "contest:1",
+     "decision": "coincidence"
+    },
+    {
+     "contest": "contest:1",
+     "decision": "coincidence"
+    }
+   ],
+   "merged": [
+    {
+     "contest": "contest:1",
+     "decision": "later"
+    },
+    {
+     "contest": "contest:1",
+     "decision": "coincidence"
+    }
+   ]
+  }
+ ],
+ "scenarios": [
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [],
+   "name": "none",
+   "tabs": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "reasons": {
+     "contest": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "add",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      },
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ],
+     "reason": "r",
+     "reviewer": "a"
+    }
+   ],
+   "name": "add whole group",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": {
+      "component": "pkg:x/alpha",
+      "decision": "add",
+      "files": [
+       {
+        "alt": "",
+        "key": "a1:1-30"
+       },
+       {
+        "alt": "",
+        "key": "a2:1-30"
+       }
+      ],
+      "reason": "r",
+      "reviewer": "a"
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 2
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "coincidence"
+    }
+   ],
+   "name": "unpinned decision",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": {
+      "component": "pkg:x/beta",
+      "decision": "coincidence"
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 1,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      }
+     ],
+     "reviewer": "a"
+    }
+   ],
+   "name": "pinned to fewer files",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 0,
+    "recheck": 1,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": {
+      "decision": {
+       "component": "pkg:x/alpha",
+       "decision": "coincidence",
+       "files": [
+        {
+         "alt": "",
+         "key": "a1:1-30"
+        }
+       ],
+       "reviewer": "a"
+      },
+      "missingFiles": 0,
+      "newFiles": [
+       "src/a2.c"
+      ]
+     },
+     "state": "recheck"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 1,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "gone"
+      }
+     ],
+     "reviewer": "a"
+    }
+   ],
+   "name": "pinned to files that are gone",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 0,
+    "recheck": 1,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": {
+      "decision": {
+       "component": "pkg:x/alpha",
+       "decision": "coincidence",
+       "files": [
+        {
+         "alt": "",
+         "key": "gone"
+        }
+       ],
+       "reviewer": "a"
+      },
+      "missingFiles": 1,
+      "newFiles": [
+       "src/a1.c",
+       "src/a2.c"
+      ]
+     },
+     "state": "recheck"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "ours",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      },
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ],
+     "reason": "r"
+    },
+    {
+     "component": "pkg:x/alpha",
+     "decision": "later"
+    }
+   ],
+   "name": "later after a decision",
+   "tabs": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": {
+      "component": "pkg:x/alpha",
+      "decision": "later"
+     },
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ],
+   "name": "later alone",
+   "tabs": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": {
+      "component": "pkg:x/beta",
+      "decision": "later"
+     },
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "reasons": {
+     "contest": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "gone"
+      }
+     ],
+     "reviewer": "a"
+    },
+    {
+     "component": "pkg:x/alpha",
+     "decision": "version",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      },
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ],
+     "version": "9"
+    }
+   ],
+   "name": "decision after a stale one",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": {
+      "component": "pkg:x/alpha",
+      "decision": "version",
+      "files": [
+       {
+        "alt": "",
+        "key": "a1:1-30"
+       },
+       {
+        "alt": "",
+        "key": "a2:1-30"
+       }
+      ],
+      "version": "9"
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "reasons": {
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "choice": "pkg:x/free",
+     "component": "pkg:x/free",
+     "contest": "contest:5d26b6702556489302a01fff",
+     "decision": "origin",
+     "files": [
+      {
+       "alt": "",
+       "key": "m1:1-40"
+      },
+      {
+       "alt": "",
+       "key": "m1:1-40"
+      }
+     ],
+     "needs_sample": true,
+     "others": [
+      {
+       "license": "LGPL-2.1-only",
+       "purl": "pkg:x/weak",
+       "version": "1"
+      }
+     ],
+     "reason": "header",
+     "version": "3"
+    }
+   ],
+   "name": "contest origin",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": {
+      "choice": "pkg:x/free",
+      "component": "pkg:x/free",
+      "contest": "contest:5d26b6702556489302a01fff",
+      "decision": "origin",
+      "files": [
+       {
+        "alt": "",
+        "key": "m1:1-40"
+       },
+       {
+        "alt": "",
+        "key": "m1:1-40"
+       }
+      ],
+      "needs_sample": true,
+      "others": [
+       {
+        "license": "LGPL-2.1-only",
+        "purl": "pkg:x/weak",
+        "version": "1"
+       }
+      ],
+      "reason": "header",
+      "version": "3"
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 1,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "choice": "pkg:x/free",
+     "component": "pkg:x/free",
+     "contest": "contest:5d26b6702556489302a01fff",
+     "decision": "origin",
+     "others": [],
+     "reason": "x"
+    }
+   ],
+   "name": "contest origin that forgot a candidate",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 0,
+    "recheck": 1,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": {
+      "decision": {
+       "choice": "pkg:x/free",
+       "component": "pkg:x/free",
+       "contest": "contest:5d26b6702556489302a01fff",
+       "decision": "origin",
+       "others": [],
+       "reason": "x"
+      },
+      "missingFiles": 0,
+      "newFiles": [
+       "src/m.c",
+       "src/m.c"
+      ]
+     },
+     "state": "recheck"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 1,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "choice": "pkg:x/none",
+     "contest": "contest:5d26b6702556489302a01fff",
+     "decision": "origin",
+     "reason": "x"
+    }
+   ],
+   "name": "contest origin of a source that is gone",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 0,
+    "recheck": 1,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": {
+      "decision": {
+       "choice": "pkg:x/none",
+       "contest": "contest:5d26b6702556489302a01fff",
+       "decision": "origin",
+       "reason": "x"
+      },
+      "missingFiles": 0,
+      "newFiles": [
+       "src/m.c",
+       "src/m.c"
+      ]
+     },
+     "state": "recheck"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "contest": "contest:5d26b6702556489302a01fff",
+     "decision": "later"
+    }
+   ],
+   "name": "contest later",
+   "tabs": {
+    "auto": 1,
+    "decide": 5,
+    "decided": 0,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": {
+      "contest": "contest:5d26b6702556489302a01fff",
+      "decision": "later"
+     },
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "reasons": {
+     "license": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "contest": "contest:5d26b6702556489302a01fff",
+     "decision": "coincidence"
+    }
+   ],
+   "name": "contest coincidence",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": {
+      "contest": "contest:5d26b6702556489302a01fff",
+      "decision": "coincidence"
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "reasons": {
+     "contest": 1,
+     "license": 1,
+     "partial": 2
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/dup",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "n1:1-40"
+      }
+     ]
+    }
+   ],
+   "name": "shared keys, one pinned",
+   "tabs": {
+    "auto": 1,
+    "decide": 4,
+    "decided": 1,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/beta": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": {
+      "component": "pkg:x/dup",
+      "decision": "coincidence",
+      "files": [
+       {
+        "alt": "",
+        "key": "n1:1-40"
+       }
+      ]
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": null,
+     "previous": null,
+     "state": "auto"
+    }
+   }
+  },
+  {
+   "counts": {
+    "auto": 0,
+    "decide": 4,
+    "decided": 2,
+    "reasons": {
+     "contest": 1,
+     "partial": 3
+    },
+    "recheck": 0,
+    "reference": 0,
+    "total": 5
+   },
+   "decisions": [
+    {
+     "component": "pkg:x/alpha",
+     "decision": "add",
+     "files": [
+      {
+       "alt": "",
+       "key": "a1:1-30"
+      },
+      {
+       "alt": "",
+       "key": "a2:1-30"
+      }
+     ],
+     "reason": "r"
+    },
+    {
+     "component": "pkg:x/gamma",
+     "decision": "coincidence",
+     "files": [
+      {
+       "alt": "",
+       "key": "c1:1-40"
+      }
+     ]
+    },
+    {
+     "component": "pkg:x/beta",
+     "decision": "later"
+    }
+   ],
+   "name": "several items",
+   "tabs": {
+    "auto": 0,
+    "decide": 4,
+    "decided": 2,
+    "recheck": 0,
+    "reference": 0
+   },
+   "views": {
+    "contest:5d26b6702556489302a01fff": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/alpha": {
+     "decision": {
+      "component": "pkg:x/alpha",
+      "decision": "add",
+      "files": [
+       {
+        "alt": "",
+        "key": "a1:1-30"
+       },
+       {
+        "alt": "",
+        "key": "a2:1-30"
+       }
+      ],
+      "reason": "r"
+     },
+     "previous": null,
+     "state": "decided"
+    },
+    "pkg:x/beta": {
+     "decision": {
+      "component": "pkg:x/beta",
+      "decision": "later"
+     },
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-one": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/dup|dup-two": {
+     "decision": null,
+     "previous": null,
+     "state": "decide"
+    },
+    "pkg:x/gamma": {
+     "decision": {
+      "component": "pkg:x/gamma",
+      "decision": "coincidence",
+      "files": [
+       {
+        "alt": "",
+        "key": "c1:1-40"
+       }
+      ]
+     },
+     "previous": null,
+     "state": "decided"
+    }
+   }
+  }
+ ]
+}

@@ -1057,6 +1057,7 @@ export function MatchReviewScreen({
       {dialog?.type === "apply" && (
         <ApplyDialog
           offline={source.offline}
+          scanName={data.name}
           decided={decidedCount}
           waiting={left}
           file={reviewedOut}

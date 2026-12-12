@@ -60,6 +60,8 @@ const MAX_IMPORT_CHARS = 8_000_000;
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === "string" ? v : "");
+/** Length in code points, as Python counts: a character outside the BMP is one, not two. */
+const size = (v: unknown) => [...text(v)].length;
 const sameList = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
 
 /** Whether a decision still holds for the group or contest as it is now. */
@@ -112,14 +114,14 @@ export function cleanDecision(d: unknown): MatchDecision | null {
   const out: Rec = {};
   for (const k of [...Object.keys(TEXT_LIMITS), "files", "others"]) if (k in d) out[k] = d[k];
   if (!valid(out as unknown)) return null;
-  for (const [k, n] of Object.entries(TEXT_LIMITS)) if (k in out && text(out[k]).length > n) return null;
+  for (const [k, n] of Object.entries(TEXT_LIMITS)) if (k in out && size(out[k]) > n) return null;
   for (const [k, fields] of [
     ["files", ["key", "alt"]],
     ["others", ["purl", "version", "license"]],
   ] as const) {
     if (!(k in out)) continue;
     const list = out[k] as Rec[];
-    if (list.length > MAX_PINS || list.some((x) => Object.values(x).some((v) => text(v).length > 1000))) return null;
+    if (list.length > MAX_PINS || list.some((x) => Object.values(x).some((v) => size(v) > 1000))) return null;
     out[k] = list.map((x) => Object.fromEntries(fields.filter((f) => f in x).map((f) => [f, x[f]])));
   }
   if (d.needs_sample === true) out.needs_sample = true;

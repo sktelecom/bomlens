@@ -469,6 +469,11 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** Whether two saved entries are the same one: the same fields and values. */
+export function sameEntry(a: MatchDecision, b: MatchDecision): boolean {
+  return stable(a) === stable(b);
+}
+
 /** The saved decisions end with exactly these entries, in this order: what a bulk Undo may take back. */
 export function endsWithEntries(decisions: readonly MatchDecision[], entries: readonly MatchDecision[]): boolean {
   if (!entries.length || entries.length > decisions.length) return false;

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { MatchDecision } from "@/lib/api";
 
-import { browserStore, reviewStoreKey } from "./store";
+import { browserStore, reviewStoreKey, storageWorks } from "./store";
 
 const entry = { decision: "later", component: "pkg:a" } as MatchDecision;
 
@@ -41,5 +41,38 @@ describe("browserStore", () => {
     const storage = fake();
     storage.setItem(reviewStoreKey("abc"), "{not json");
     expect(browserStore("abc", storage).read()).toBeNull();
+  });
+
+  it("keeps every decision in memory once a write fails, and reads from memory from then on", () => {
+    const data = new Map<string, string>();
+    let writes = 0;
+    const storage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (++writes > 2) throw new DOMException("full", "QuotaExceededError");
+        data.set(k, v);
+      },
+    };
+    const refused = vi.fn();
+    const store = browserStore("abc", storage, refused);
+    const list: MatchDecision[] = [];
+    const results = [1, 2, 3, 4].map((n) => {
+      list.push({ decision: "later", component: `pkg:${n}` } as MatchDecision);
+      const ok = store.write([...list]);
+      return [ok, (store.read() as MatchDecision[]).length];
+    });
+    expect(results).toEqual([[true, 1], [true, 2], [false, 3], [false, 4]]);
+    expect(refused).toHaveBeenCalledTimes(2);
+    // The stored copy is stale (two entries); the page must not go back to it.
+    expect(JSON.parse(data.get(reviewStoreKey("abc"))!)).toHaveLength(2);
+  });
+});
+
+describe("storageWorks", () => {
+  it("is true when an entry can be written and removed, false otherwise", () => {
+    const ok = { setItem: () => {}, removeItem: () => {} };
+    expect(storageWorks(ok)).toBe(true);
+    expect(storageWorks(null)).toBe(false);
+    expect(storageWorks({ setItem: () => { throw new Error("denied"); }, removeItem: () => {} })).toBe(false);
   });
 });

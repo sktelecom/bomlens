@@ -144,7 +144,10 @@ test("the page cannot make the reviewed SBOM and says how to do it on the comman
   await open(page);
   await page.getByRole("button", { name: "Make reviewed SBOM" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByTestId("match-apply-offline")).toContainText("snippet-review.py apply-bom");
+  const instruction = dialog.getByTestId("match-apply-offline");
+  await expect(instruction).toContainText("results folder");
+  await expect(instruction).toContainText("apply-bom Demo_1.0_bom.json Demo_1.0_vendored_raw.json snippet-decisions.json > Demo_1.0_bom.reviewed.json");
+  await expect(instruction).toContainText("docker run");
   await expect(dialog.getByRole("button", { name: "Make", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).last().click();
   await expect(dialog).toHaveCount(0);
@@ -193,6 +196,69 @@ test("a browser that refuses storage keeps the decisions for the visit and warns
   await expect(page.getByTestId("match-last")).toContainText("alpha");
   await page.getByRole("link", { name: /^Decided/ }).click();
   await expect(rows(page)).toHaveCount(1);
+});
+
+test("a full browser store keeps every decision for the visit and the downloaded file has them all", async ({ page }) => {
+  await page.addInitScript(() => {
+    let writes = 0;
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith("bomlens.matchReview.") && ++writes > 2) throw new DOMException("full", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+  });
+  await open(page);
+  await expect(page.getByTestId("offline-no-storage")).toHaveCount(0);
+  for (const name of ["alpha", "beta", "gamma"]) {
+    await expect(heading(page)).toHaveText(name);
+    await page.keyboard.press("a");
+  }
+  // The third write was refused: the banner says so, and nothing was dropped.
+  await expect(page.getByTestId("offline-no-storage")).toBeVisible();
+  await page.getByRole("link", { name: /^Decided/ }).click();
+  await expect(rows(page)).toHaveCount(3);
+  await page.getByRole("button", { name: "Decisions file", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: /Download the decisions file/ }).click();
+  const saved = JSON.parse(readFileSync((await (await download).path())!, "utf-8"));
+  expect(saved.map((d: { component: string }) => d.component)).toEqual([
+    "pkg:github/acme/alpha", "pkg:github/acme/beta", "pkg:github/acme/gamma",
+  ]);
+  // Undo reads the same memory, not the two entries the browser kept.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("link", { name: /^Decided/ })).toContainText("2");
+});
+
+test("a browser that keeps nothing is told when the page opens", async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("denied", "SecurityError"); };
+  });
+  await open(page, "en", { reviewer: "" });
+  await expect(page.getByTestId("offline-no-storage")).toBeVisible();
+});
+
+test("served by the web server's policy, the page still draws its checkboxes", async ({ page }) => {
+  // The header the server sends with a review page: read from the server's source so the two cannot drift.
+  const source = readFileSync(new URL("../../../server.py", import.meta.url).pathname, "utf-8");
+  const literal = source.match(/REVIEW_PAGE_CSP = \(([\s\S]*?)\)\n/)![1];
+  const csp = [...literal.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+  expect(csp).toContain("sandbox");
+  await page.route("**/served-review", (r) =>
+    r.fulfill({ contentType: "text/html; charset=utf-8", headers: { "Content-Security-Policy": csp }, body: readFileSync(pages.en, "utf-8") }),
+  );
+  await page.addInitScript(() => {
+    (window as unknown as { blocked: string[] }).blocked = [];
+    document.addEventListener("securitypolicyviolation", (e) => (window as unknown as { blocked: string[] }).blocked.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+  await page.goto("/served-review");
+  await page.getByTestId("match-detail").waitFor();
+  const box = page.getByRole("checkbox", { name: "Select alpha", exact: true });
+  await box.check();
+  await expect(box).toBeChecked();
+  // The tick of a checked box is an image; a policy without img-src data: would refuse it.
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { blocked: string[] }).blocked)).toEqual([]);
+  await page.screenshot({ path: process.env.SERVED_SHOT || undefined, clip: { x: 0, y: 150, width: 400, height: 250 } });
 });
 
 for (const scheme of ["light", "dark"] as const) {

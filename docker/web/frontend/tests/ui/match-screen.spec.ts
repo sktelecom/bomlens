@@ -903,3 +903,24 @@ test("the history marks the newest entry Current and reads the older ones as rep
   await expect(old).toContainText("Replaced");
   await expect(old).toContainText("Needs a second look");
 });
+
+test("an item that is back in Check again has no Current entry in its history", async ({ page }) => {
+  await fakeReview(page);
+  const strbuf = ITEMS.find((i) => i.key === "pkg:github/example/strbuf")!;
+  const old = strbuf.previous!.decision;
+  const tabs = { decide: 2, recheck: 1, decided: 0, auto: 1, reference: 1 };
+  await page.route(/\/match-review\?id=/, (r) =>
+    r.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "demo_1.0", name: "demo", version: 1, items: ITEMS, tree: [], originTrees: {}, decisions: [old], tabs, reviewed: null,
+        counts: { decide: 2, auto: 1, reference: 1, decided: 0, total: 3, recheck: 1, reasons: {} },
+      }),
+    }),
+  );
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Fstrbuf?tab=recheck`);
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByTestId("match-history-current")).toHaveCount(0);
+  await expect(page.getByTestId("match-history-old")).toContainText("written in house");
+  await expect(page.getByTestId("match-history-old")).not.toContainText("Replaced");
+});

@@ -278,6 +278,7 @@ export function ReviewerDialog({
 
 export function ApplyDialog({
   offline = false,
+  scanName = "",
   decided,
   waiting,
   file,
@@ -288,6 +289,8 @@ export function ApplyDialog({
 }: {
   /** The offline page cannot write the SBOM: it says how to do it on the command line. */
   offline?: boolean;
+  /** The scan's name, `<name>_bom.json` being its SBOM; the offline page names the files by it. */
+  scanName?: string;
   decided: number;
   waiting: number;
   file: string;
@@ -318,7 +321,7 @@ export function ApplyDialog({
         {offline ? (
           <div className="bl-stack-8" data-testid="match-apply-offline">
             <p className="bl-small bl-flat">{t("matches.apply.offlineBody")}</p>
-            <pre className="bl-mono bl-small bl-mr-cmd">{t("matches.apply.offlineCommand")}</pre>
+            <pre className="bl-mono bl-small bl-mr-cmd">{t("matches.apply.offlineCommand", { name: scanName || t("matches.apply.offlineName") })}</pre>
           </div>
         ) : (
           <p className="bl-small bl-flat">{t("matches.apply.body")}</p>
