@@ -225,6 +225,39 @@ jq -e '([.components[].name] == ["example.com/tool", "stdlib", "stdlib", "github
     && pass "a version-less main module is dropped and its edges go to the root; a tagged main module stays; stdlib release and pre-release forms become golang/go tags, a purl bom-ref follows the purl" \
     || fail "binary shape: $(jq -c '{c: [.components[] | {name, purl, ref: .["bom-ref"]}], d: .dependencies, r: .metadata.component.properties}' "$WORK/gc-bin.json")"
 
+# The main module built from a commit carries a pseudo-version. One of a
+# module that was never tagged (v0.0.0-...) is dropped in every mode; in a
+# BINARY scan (--binary) the binary is the product, so its main module goes
+# whatever its version, while an image keeps a tagged open source program.
+cat > "$WORK/gc-pseudo.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6",
+ "metadata": {"component": {"type": "file", "name": "p", "version": "1", "bom-ref": "root"}},
+ "components": [
+  {"type": "library", "name": "scab-binary-go", "version": "v0.0.0-20260701150924-3c359d138227",
+   "purl": "pkg:golang/scab-binary-go@v0.0.0-20260701150924-3c359d138227", "bom-ref": "main",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "scab-binary-go"}]},
+  {"type": "library", "name": "github.com/prometheus/prometheus", "version": "v0.300.1",
+   "purl": "pkg:golang/github.com/prometheus/prometheus@v0.300.1", "bom-ref": "prom",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "github.com/prometheus/prometheus"}]},
+  {"type": "library", "name": "github.com/google/uuid", "version": "v1.6.0", "purl": "pkg:golang/github.com/google/uuid@v1.6.0", "bom-ref": "uuid",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "scab-binary-go"}]}],
+ "dependencies": [{"ref": "root", "dependsOn": ["main", "prom"]},
+                  {"ref": "main", "dependsOn": ["uuid"]}]}
+JSON
+cp "$WORK/gc-pseudo.json" "$WORK/gc-pseudo-bin.json"
+python3 "$LIB/go-components.py" "$WORK/gc-pseudo.json" > /dev/null 2>&1
+jq -e '([.components[].name] == ["github.com/prometheus/prometheus", "github.com/google/uuid"])
+       and (.dependencies == [{ref: "root", dependsOn: ["uuid", "prom"]}])
+       and ([.metadata.component.properties[] | select(.name == "bomlens:go-main-module") | .value] == ["scab-binary-go"])' "$WORK/gc-pseudo.json" >/dev/null \
+    && pass "an untagged pseudo-version main module is dropped and its children reattached; a tagged main module in an image stays" \
+    || fail "pseudo-version: $(jq -c '{c: [.components[].name], d: .dependencies, r: .metadata.component.properties}' "$WORK/gc-pseudo.json")"
+python3 "$LIB/go-components.py" --binary "$WORK/gc-pseudo-bin.json" > /dev/null 2>&1
+jq -e '([.components[].name] == ["github.com/google/uuid"])
+       and (.dependencies == [{ref: "root", dependsOn: ["uuid"]}])
+       and ([.metadata.component.properties[] | select(.name == "bomlens:go-main-module") | .value] == ["scab-binary-go", "github.com/prometheus/prometheus"])' "$WORK/gc-pseudo-bin.json" >/dev/null \
+    && pass "--binary drops every main module syft names, whatever its version" \
+    || fail "--binary: $(jq -c '{c: [.components[].name], d: .dependencies, r: .metadata.component.properties}' "$WORK/gc-pseudo-bin.json")"
+
 echo "== scan-go-vulndb.py: an old database =="
 # A fresh export (dated now) to download, and the fixture zip as the stale
 # bundled snapshot. file:// URLs stand in for vuln.go.dev.

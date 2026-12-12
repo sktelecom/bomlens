@@ -4,7 +4,7 @@
 # Licensed under the Apache License, Version 2.0.
 """Write the Go components of a generated SBOM in their delivered form.
 
-Usage: go-components.py <sbom.json>   (CycloneDX JSON, edited in place)
+Usage: go-components.py [--binary] <sbom.json>   (CycloneDX JSON, edited in place)
 
 Two changes, both on what syft and cdxgen write for Go:
 
@@ -21,13 +21,19 @@ and scan-go-vulndb.py and assess-reachability.py read both forms.
 
 The main module of a Go binary. syft lists the module a binary was built from
 as a library, with no version when the build recorded none ("(devel)", which
-syft writes as UNKNOWN). That module is the supplier's own code, not an open
-source component, and a version-less entry for it fails the name and version
-checks of a submission. It is removed from components[], its dependency edges
-go to whatever depended on it, and its module path is recorded on the root
-component as bomlens:go-main-module. A main module is one syft names in
-syft:metadata:mainModule, or one whose version is "(devel)". A module with a
-real version (a tagged or pseudo-version build) is kept.
+syft writes as UNKNOWN), or with the pseudo-version Go stamps from the commit.
+That module is the binary itself, not an open source component inside it. It
+is removed from components[], its dependency edges go to whatever depended on
+it, and its module path is recorded on the root component as
+bomlens:go-main-module. A main module is one whose module path syft names in
+syft:metadata:mainModule, or one whose version is "(devel)". Which of them are
+removed:
+  - with --binary (a BINARY scan, where the binary is the delivered product):
+    every main module, whatever its version;
+  - otherwise (an image, root filesystem or firmware, which also carries open
+    source Go programs such as a tagged release of a monitoring agent): a main
+    module with no version, or with a v0.0.0- pseudo-version (a module that was
+    never tagged). A main module with a tagged version is kept.
 
 Best-effort: a document it cannot read or write is left unchanged (exit 1).
 """
@@ -43,6 +49,8 @@ GO_PURL = re.compile(r"^pkg:golang/", re.IGNORECASE)
 RELEASE = re.compile(r"^(?:go|v)?([0-9]+\.[0-9]+(?:\.[0-9]+)?)((?:alpha|beta|rc)[0-9]+)?$")
 SEMVER_PRE = re.compile(r"^(?:go|v)?([0-9]+\.[0-9]+)(?:\.0)?-(alpha|beta|rc)\.?([0-9]+)$")
 NO_VERSION = {"", "(devel)", "unknown"}
+# A pseudo-version of a module with no tag at all: v0.0.0-20260701150924-3c359d138227.
+UNTAGGED_PSEUDO = re.compile(r"^v0\.0\.0-(?:[0-9]+\.)?[0-9]{14}-[0-9a-f]{12}$")
 MAIN_PROP = "bomlens:go-main-module"
 
 
@@ -105,7 +113,13 @@ def main_module_paths(bom):
     return paths
 
 
-def is_main_module(comp, mains):
+def module_path(comp):
+    """The module path of a pkg:golang component: its purl less type and version."""
+    body = comp.get("purl", "").split("?", 1)[0].split("#", 1)[0][len("pkg:golang/"):]
+    return body.rsplit("@", 1)[0] if "@" in body else body
+
+
+def is_main_module(comp, mains, binary=False):
     purl = comp.get("purl")
     if not isinstance(purl, str) or not GO_PURL.match(purl):
         return False
@@ -113,22 +127,25 @@ def is_main_module(comp, mains):
         return False
     version = comp.get("version")
     version = "" if version is None else str(version).strip()
-    if version.lower() not in NO_VERSION:
-        return False
     body = purl.split("?", 1)[0].split("#", 1)[0]
-    if "@" in body and body.rsplit("@", 1)[1].lower() not in NO_VERSION:
-        return False
-    return (comp.get("name") or "") in mains or version == "(devel)"
+    purl_version = body.rsplit("@", 1)[1] if "@" in body else ""
+    named = (comp.get("name") or "") in mains or module_path(comp) in mains
+    if named and binary:
+        return True
+    if version.lower() not in NO_VERSION or purl_version.lower() not in NO_VERSION:
+        untagged = UNTAGGED_PSEUDO.match(version) or UNTAGGED_PSEUDO.match(purl_version)
+        return bool(named and untagged)
+    return named or version == "(devel)"
 
 
-def drop_main_modules(bom):
+def drop_main_modules(bom, binary=False):
     mains = main_module_paths(bom)
     comps = bom.get("components")
     if not isinstance(comps, list):
         return []
     dropped, kept = [], []
     for comp in comps:
-        if isinstance(comp, dict) and is_main_module(comp, mains):
+        if isinstance(comp, dict) and is_main_module(comp, mains, binary):
             dropped.append(comp)
         else:
             kept.append(comp)
@@ -161,7 +178,7 @@ def drop_main_modules(bom):
         bom["dependencies"] = out
     paths = []
     for c in dropped:
-        path = c.get("name") or c.get("purl", "").split("?", 1)[0][len("pkg:golang/"):].split("@", 1)[0]
+        path = module_path(c) or c.get("name")
         if path and path not in paths:
             paths.append(path)
     root = (bom.get("metadata") or {}).get("component")
@@ -185,10 +202,14 @@ def rename_refs(bom, renamed):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print("usage: go-components.py <sbom.json>", file=sys.stderr)
+    args = argv[1:]
+    binary = bool(args) and args[0] == "--binary"
+    if binary:
+        args = args[1:]
+    if len(args) != 1:
+        print("usage: go-components.py [--binary] <sbom.json>", file=sys.stderr)
         return 2
-    path = argv[1]
+    path = args[0]
     try:
         with open(path, encoding="utf-8") as f:
             bom = json.load(f)
@@ -199,7 +220,7 @@ def main(argv):
         return 1
     count, renamed = rewrite_stdlib(bom)
     rename_refs(bom, renamed)
-    paths = drop_main_modules(bom)
+    paths = drop_main_modules(bom, binary)
     if not count and not paths:
         return 0
     try:

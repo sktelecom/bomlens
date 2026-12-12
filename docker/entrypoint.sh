@@ -2322,15 +2322,18 @@ esac
 
 # The Go components in their delivered form (go-components.py): the standard
 # library as pkg:github/golang/go@go<release> instead of pkg:golang/stdlib, and
-# the version-less main module of a Go binary moved from components[] to the
-# root's bomlens:go-main-module. Every mode that generates the SBOM; a received
+# the main module of a Go binary moved from components[] to the root's
+# bomlens:go-main-module (in a BINARY scan whatever its version, since the
+# binary is the product; elsewhere only an untagged one). Every mode that generates the SBOM; a received
 # one (ANALYZE) and a merge of SBOMs (MERGE) are left as they are. Before
 # component-versions, so the main module is not asked a version for, and
 # before normalize and the conformance check.
 case "$SCAN_MODE" in
     SOURCE|POSTPROCESS|IMAGE|BINARY|ROOTFS|FIRMWARE)
         if jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/"; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
-            if ! python3 "$LIBDIR/go-components.py" "$OUTPUT_FILE"; then
+            _go_args=()
+            [ "$SCAN_MODE" = BINARY ] && _go_args=(--binary)
+            if ! python3 "$LIBDIR/go-components.py" "${_go_args[@]}" "$OUTPUT_FILE"; then
                 echo "[WARN] the Go components could not be rewritten; the standard library keeps pkg:golang/stdlib and a Go binary's main module stays listed." >&2
                 mark_pipeline_warning "$OUTPUT_FILE" go-components
             fi
