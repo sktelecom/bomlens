@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a26890-0412-70c5-879d-580971163f98",
-  "CreatedAt": "2026-12-12T04:43:18.418051771Z",
+  "ReportID": "01a26a7d-f9e4-79a8-bb82-eb95146b4f79",
+  "CreatedAt": "2026-12-12T13:42:50.59663446Z",
   "ArtifactName": "NginxRuntimeImage_1.24-alpine_bom.json",
   "ArtifactType": "cyclonedx",
   "Metadata": {

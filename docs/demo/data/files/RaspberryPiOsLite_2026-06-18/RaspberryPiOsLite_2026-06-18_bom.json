@@ -13627,155 +13627,11 @@
       "type": "library"
     },
     {
-      "bom-ref": "version-string:net-tools@1.33",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "usr/share/doc/net-tools/TODO"
-          }
-        ]
-      },
-      "name": "net-tools",
-      "properties": [
-        {
-          "name": "bomlens:identifiedBy",
-          "value": "version-string"
-        },
-        {
-          "name": "bomlens:versionEvidence",
-          "value": "net-tools 1.33"
-        },
-        {
-          "name": "bomlens:cpeUnmapped",
-          "value": "true"
-        },
-        {
-          "name": "bomlens:licenseClass",
-          "value": "uncategorized"
-        },
-        {
-          "name": "bomlens:purlSource",
-          "value": "upstream-map"
-        }
-      ],
-      "type": "library",
-      "version": "1.33",
-      "purl": "pkg:github/ecki/net-tools@v1.33"
-    },
-    {
-      "bom-ref": "version-string:net-tools@1.51",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "usr/share/locale/fr/LC_MESSAGES/net-tools.mo"
-          }
-        ]
-      },
-      "name": "net-tools",
-      "properties": [
-        {
-          "name": "bomlens:identifiedBy",
-          "value": "version-string"
-        },
-        {
-          "name": "bomlens:versionEvidence",
-          "value": "net-tools 1.51"
-        },
-        {
-          "name": "bomlens:cpeUnmapped",
-          "value": "true"
-        },
-        {
-          "name": "bomlens:licenseClass",
-          "value": "uncategorized"
-        },
-        {
-          "name": "bomlens:purlSource",
-          "value": "upstream-map"
-        }
-      ],
-      "type": "library",
-      "version": "1.51",
-      "purl": "pkg:github/ecki/net-tools@v1.51"
-    },
-    {
-      "bom-ref": "version-string:net-tools@1.54",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "usr/share/locale/pt_BR/LC_MESSAGES/net-tools.mo"
-          }
-        ]
-      },
-      "name": "net-tools",
-      "properties": [
-        {
-          "name": "bomlens:identifiedBy",
-          "value": "version-string"
-        },
-        {
-          "name": "bomlens:versionEvidence",
-          "value": "net-tools 1.54"
-        },
-        {
-          "name": "bomlens:cpeUnmapped",
-          "value": "true"
-        },
-        {
-          "name": "bomlens:licenseClass",
-          "value": "uncategorized"
-        },
-        {
-          "name": "bomlens:purlSource",
-          "value": "upstream-map"
-        }
-      ],
-      "type": "library",
-      "version": "1.54",
-      "purl": "pkg:github/ecki/net-tools@v1.54"
-    },
-    {
-      "bom-ref": "version-string:net-tools@1.58",
-      "evidence": {
-        "occurrences": [
-          {
-            "location": "usr/share/locale/et/LC_MESSAGES/net-tools.mo"
-          }
-        ]
-      },
-      "name": "net-tools",
-      "properties": [
-        {
-          "name": "bomlens:identifiedBy",
-          "value": "version-string"
-        },
-        {
-          "name": "bomlens:versionEvidence",
-          "value": "net-tools 1.58"
-        },
-        {
-          "name": "bomlens:cpeUnmapped",
-          "value": "true"
-        },
-        {
-          "name": "bomlens:licenseClass",
-          "value": "uncategorized"
-        },
-        {
-          "name": "bomlens:purlSource",
-          "value": "upstream-map"
-        }
-      ],
-      "type": "library",
-      "version": "1.58",
-      "purl": "pkg:github/ecki/net-tools@v1.58"
-    },
-    {
       "bom-ref": "version-string:net-tools@2.10",
       "evidence": {
         "occurrences": [
           {
-            "location": "usr/share/doc/net-tools/README"
+            "location": "usr/sbin/plipconfig"
           }
         ]
       },
@@ -1555578,7 +1555434,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.15.11"
+        "name": "BomLens 1.15.12"
       }
     ],
     "component": {
@@ -1555612,7 +1555468,7 @@
         "value": "FIRMWARE"
       }
     ],
-    "timestamp": "2026-12-12T04:43:54Z",
+    "timestamp": "2026-12-12T13:43:32Z",
     "tools": {
       "components": [
         {
@@ -1555634,7 +1555490,7 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.15.11"
+          "version": "1.15.12"
         }
       ]
     }
