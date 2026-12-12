@@ -3909,6 +3909,91 @@ else
 fi
 rm -f "$OUT"/dep_1.0_*
 
+echo "== IMAGE scan with the product root over the scanned image (bomlens:scan-target) =="
+# stamp-metadata.sh --keep-target: metadata.component is the product root from
+# --project/--version, the scanned image moves to components[0] marked
+# bomlens:scan-target=true, root -> image -> what the image holds. The image is
+# not one of its own packages, and its children are the direct dependencies.
+mkdir -p "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0"
+cat > "$OUT/img_1.0/img_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"img","version":"1.0","type":"container","bom-ref":"bomlens-root:img@1.0"}},
+ "components":[
+   {"name":"nginx","version":"1.27","type":"container","bom-ref":"pkg:oci/nginx@sha256%3Aabc",
+    "purl":"pkg:oci/nginx@sha256%3Aabc","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"openssl","version":"3.0","type":"library","purl":"pkg:deb/debian/openssl@3.0","bom-ref":"pkg:deb/debian/openssl@3.0"},
+   {"name":"libc6","version":"2.36","type":"library","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"pkg:deb/debian/libc6@2.36"}],
+ "dependencies":[
+   {"ref":"bomlens-root:img@1.0","dependsOn":["pkg:oci/nginx@sha256%3Aabc"]},
+   {"ref":"pkg:oci/nginx@sha256%3Aabc","dependsOn":["pkg:deb/debian/openssl@3.0"]},
+   {"ref":"pkg:deb/debian/openssl@3.0","dependsOn":["pkg:deb/debian/libc6@2.36"]}]}
+JSON
+# Flat image SBOM: the scanner wrote no graph, so the stamp made the image
+# depend on every component; that is no graph to classify, as before the move.
+cat > "$OUT/imgflat_1.0/imgflat_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"imgflat","version":"1.0","type":"container","bom-ref":"bomlens-root:imgflat@1.0"}},
+ "components":[
+   {"name":"alpine","version":"3.20","type":"container","bom-ref":"alpine:3.20",
+    "properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"name":"musl","version":"1.2","type":"library","purl":"pkg:apk/alpine/musl@1.2","bom-ref":"pkg:apk/alpine/musl@1.2"},
+   {"name":"zlib","version":"1.3","type":"library","purl":"pkg:apk/alpine/zlib@1.3","bom-ref":"pkg:apk/alpine/zlib@1.3"}],
+ "dependencies":[
+   {"ref":"bomlens-root:imgflat@1.0","dependsOn":["alpine:3.20"]},
+   {"ref":"alpine:3.20","dependsOn":["pkg:apk/alpine/musl@1.2","pkg:apk/alpine/zlib@1.3"]}]}
+JSON
+# The same image scanned before the move (no marker): the root is the image.
+cat > "$OUT/imgold_1.0/imgold_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"imgold","version":"1.0","type":"container","bom-ref":"pkg:oci/nginx@sha256%3Aabc"}},
+ "components":[
+   {"name":"openssl","version":"3.0","type":"library","purl":"pkg:deb/debian/openssl@3.0","bom-ref":"pkg:deb/debian/openssl@3.0"},
+   {"name":"libc6","version":"2.36","type":"library","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"pkg:deb/debian/libc6@2.36"}],
+ "dependencies":[
+   {"ref":"pkg:oci/nginx@sha256%3Aabc","dependsOn":["pkg:deb/debian/openssl@3.0"]},
+   {"ref":"pkg:deb/debian/openssl@3.0","dependsOn":["pkg:deb/debian/libc6@2.36"]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("img_1.0")
+assert s["components"] == 2, s["components"]
+names = sorted(r["name"] for r in s["componentList"])
+assert names == ["libc6", "openssl"], names
+assert s["directCount"] == 1 and s["transitiveCount"] == 1, s
+rows = {r["name"]: r for r in s["componentList"]}
+assert rows["openssl"]["scope"] == "direct", rows["openssl"]
+assert rows["libc6"]["scope"] == "transitive", rows["libc6"]
+assert s["componentType"] == "container", s["componentType"]
+assert s["scanTarget"] == {"name": "nginx", "version": "1.27", "type": "container",
+                           "purl": "pkg:oci/nginx@sha256%3Aabc"}, s["scanTarget"]
+scans = {r["id"]: r for r in server.list_scans()}
+row = scans["img_1.0"]
+assert row["project"] == "img" and row["version"] == "1.0", row
+assert row["components"] == 2 and row["componentType"] == "container", row
+assert server._diag_sbom_facts("img_1.0")[0] == 2
+
+f = server.sbom_summary("imgflat_1.0")
+assert f["components"] == 2, f
+assert f["directCount"] == 0 and f["transitiveCount"] == 0, f
+assert not any("scope" in r for r in f["componentList"]), f["componentList"]
+assert f["scanTarget"] == {"name": "alpine", "version": "3.20", "type": "container"}, f["scanTarget"]
+assert scans["imgflat_1.0"]["components"] == 2, scans["imgflat_1.0"]
+
+# Without the marker (older scans, ANALYZE, MERGE) the document reads as before.
+o = server.sbom_summary("imgold_1.0")
+assert o["components"] == 2 and o["scanTarget"] is None, o
+assert o["directCount"] == 1 and o["transitiveCount"] == 1, o
+assert scans["imgold_1.0"]["components"] == 2, scans["imgold_1.0"]
+PY
+then
+    pass "scan target kept out of counts and rows, its children direct, flat image SBOM unscoped, scanTarget reported"
+else
+    fail "IMAGE SBOM with a scan-target component summarized wrongly (see assertion above)"
+fi
+rm -rf "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0"
+
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
 # sidecar in its run folder, surfaced as `scanConfig` on the done event and on a

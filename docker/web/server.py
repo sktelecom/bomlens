@@ -2704,11 +2704,34 @@ def _scope_index(data):
         roots = adjacency[meta_ref]
     else:
         roots = [r for r in adjacency if r not in depended_on]
+
+    # An IMAGE, BINARY or FIRMWARE scan keeps the scanned artifact under the
+    # product root (stamp-metadata.sh --keep-target): root -> target -> what
+    # the artifact holds. The target is the thing scanned, so its children are
+    # the direct dependencies, one level below the root.
+    target = _scan_target(data)
+    target_ref = target.get("bom-ref") if target else None
+    if target_ref and roots == [target_ref]:
+        roots = adjacency.get(target_ref, [])
+        # With no other edge, the target's list is the stamp's stand-in for a
+        # graph the scanner never wrote (every component nothing depends on),
+        # so the SBOM is as flat as before the move and has no scope to show.
+        others = [r for r, t in adjacency.items() if t and r not in (meta_ref, target_ref)]
+        if not others:
+            comp_refs = {
+                c.get("bom-ref")
+                for c in _dicts(data.get("components"))
+                if isinstance(c.get("bom-ref"), str) and c.get("bom-ref") != target_ref
+            }
+            if set(roots) == comp_refs:
+                return {}, False
     direct = set(roots)
 
     refs = set(adjacency)
     for targets in adjacency.values():
         refs.update(targets)
+    if target_ref:
+        refs.discard(target_ref)
     # The root component is not a dependency of itself. It is in `refs` only
     # because it keys the graph. A software scan never showed this: its root
     # lives in metadata, not components[], so nothing matched the stray entry.
@@ -2781,6 +2804,39 @@ def _is_ai_usage(c):
     return isinstance(c, dict) and any(
         p.get("name") == "bomlens:ai:usage" for p in _dicts(c.get("properties"))
     )
+
+
+def _scan_target(data):
+    """The scanned image, binary or firmware of an IMAGE, BINARY or FIRMWARE
+    scan, or None. stamp-metadata.sh --keep-target moves that artifact from
+    metadata.component into components[] (marked bomlens:scan-target=true) and
+    names the root after --project/--version. It is the thing scanned, not a
+    package inside it, so it stays out of every package count. Only the first
+    marked component counts: the stamp writes exactly one."""
+    return next(
+        (
+            c
+            for c in _dicts(_as_dict(data).get("components"))
+            if any(
+                p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+                for p in _dicts(c.get("properties"))
+            )
+        ),
+        None,
+    )
+
+
+def _scan_target_info(target):
+    """The scan target's identity for the UI ({name, version, type, purl}, empty
+    fields dropped), or None when the SBOM has no scan target."""
+    if not isinstance(target, dict):
+        return None
+    info = {
+        k: target.get(k)[:300]
+        for k in ("name", "version", "type", "purl")
+        if isinstance(target.get(k), str) and target.get(k)
+    }
+    return info or None
 
 
 _AI_WEIGHT_FORMAT_RE = re.compile(r"^[a-z0-9]{1,12}$")
@@ -2985,6 +3041,11 @@ def sbom_summary(run_id):
     # as components: every count, KPI and row here is about packages, and a
     # source scan that calls a hosted model must not read as an AI model scan.
     comps = [c for c in comps if not _is_ai_usage(c)]
+    # The scanned image, binary or firmware is not one of its own packages:
+    # it is reported apart as scanTarget, not counted or listed.
+    scan_target = _scan_target(data)
+    if scan_target is not None:
+        comps = [c for c in comps if c is not scan_target]
     risk_by_purl, risk_by_nv = _component_risk_index(run_id)
     scope_by_ref, has_deps = _scope_index(data)
     rows = []
@@ -3425,7 +3486,11 @@ def sbom_summary(run_id):
         "sbomOversizedBytes": oversized_bytes,
         # CycloneDX root component type — drives the honest scan-kind subtitle and
         # works on re-open too, where the scan MODE isn't stored.
-        "componentType": meta_comp.get("type"),
+        "componentType": meta_comp.get("type") or _as_dict(scan_target).get("type"),
+        # The scanned image, binary or firmware ({name, version, type, purl})
+        # when the root is a product named by --project/--version and the
+        # artifact sits under it (bomlens:scan-target). None otherwise.
+        "scanTarget": _scan_target_info(scan_target),
         # Whether the scanned tree pinned the versions this SBOM reports, from
         # detect-version-pinning.sh. "unpinned" means the resolver picked what was
         # newest at scan time, so the versions shown are a fresh install's answer
@@ -4480,6 +4545,11 @@ def list_scans():
         # scan; leave them out exactly as sbom_summary does.
         comp_count -= sum(1 for c in comps if _is_ai_usage(c))
         comps = [c for c in comps if not _is_ai_usage(c)]
+        # Nor is the scanned image, binary or firmware one of its own packages.
+        scan_target = _scan_target(data)
+        if scan_target is not None and not _is_ai_usage(scan_target):
+            comp_count -= 1
+            comps = [c for c in comps if c is not scan_target]
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -4513,7 +4583,7 @@ def list_scans():
             # CycloneDX root component type — lets the Recent list label the scan
             # honestly (application/firmware/container/operating-system/data),
             # straight from what the SBOM declares.
-            "componentType": meta.get("type"),
+            "componentType": meta.get("type") or _as_dict(scan_target).get("type"),
             # What the scan was actually pointed at, from the run-folder sidecar.
             # The root component type alone cannot tell an analyzed supplier SBOM
             # from a source scan: both end up as "application", so a submitted
@@ -4784,6 +4854,9 @@ def _diag_sbom_facts(run_id):
     count = len(_as_list(data.get("components")))
     # Same package count as sbom_summary: AI usage items are not components.
     count -= sum(1 for c in _dicts(data.get("components")) if _is_ai_usage(c))
+    scan_target = _scan_target(data)
+    if scan_target is not None and not _is_ai_usage(scan_target):
+        count -= 1
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):
