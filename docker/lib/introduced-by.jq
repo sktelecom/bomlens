@@ -19,15 +19,31 @@ def cap: 20000;
 | ([ .dependencies[]? | select((.ref // "") != "") ]) as $deps
 | (.metadata.component["bom-ref"] // "") as $root
 | ($deps | map({key: .ref, value: (.dependsOn // [])}) | from_entries) as $down
+# The scanned image, binary or firmware an IMAGE, BINARY or FIRMWARE scan keeps
+# under the product root (stamp-metadata.sh --keep-target; the same rule as
+# vuln-coverage.jq vc_scan_target, the server and the web UI).
+| ([ $comps[] | objects
+     | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+              and ((.type // "") | IN("container", "firmware", "file", "device", "platform")))
+     | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_target
 | (if $root != "" and ($down[$root] != null) then $down[$root]
    else
      # No usable root reference: what nothing depends on, among the nodes that
      # have edges, is the top, and its dependencies are the direct ones.
-     ([ $deps[].dependsOn[]? ] | unique) as $targets
-     | [ $deps[] | select(.ref as $r | ($targets | index($r)) == null) | .dependsOn[]? ] | unique
-   end) as $direct
+     ([ $deps[].dependsOn[]? ] | map({key: ., value: true}) | from_entries) as $targets
+     | [ $deps[] | select($targets[.ref] | not) | .dependsOn[]? ] | unique
+   end) as $top
+# root -> scan target -> what the artifact holds: the target's children are the
+# direct dependencies. When no other edge exists and the target's list is every
+# other component, it is the stamp's stand-in for a graph the scanner never
+# wrote: the SBOM is flat.
+| (if ($top | length) == 1 and $is_target[$top[0]] then $top[0] else "" end) as $t
+| (if $t != "" then ($down[$t] // []) else $top end) as $direct
+| ($t != "" and
+   ([ $deps[] | select(.ref != $root and .ref != $t and ((.dependsOn // []) | length) > 0) ] | length) == 0
+   and (($direct | unique) == ([ $comps[] | objects | .["bom-ref"] // empty | strings | select($is_target[.] | not) ] | unique))) as $flat
 | ([ $deps[] | .dependsOn[]? ] | length) as $edges
-| if $edges == 0 or ($direct | length) == 0 then {graph: false, skipped: "", map: {}}
+| if $edges == 0 or $flat or ($direct | length) == 0 then {graph: false, skipped: "", map: {}}
   elif ($comps | length) > cap then {graph: true, skipped: "too-large", map: {}}
   else
     ($deps | reduce .[] as $d ({}; reduce ($d.dependsOn // [])[] as $c (.; .[$c] += [$d.ref]))) as $up
@@ -45,7 +61,7 @@ def cap: 20000;
           | until((.front | length) == 0 or (.hits | length) >= $max;
               .seen as $seen
               | (.front | map($up[.] // []) | add // [] | unique
-                 | map(select(. != $root and ($seen[.] | not)))) as $next
+                 | map(select(. != $root and . != $t and ($seen[.] | not)))) as $next
               | .seen += ($next | map({key: ., value: true}) | from_entries)
               | .hits += ($next | map(select($isdirect[.])))
               | .front = ($next | map(select($isdirect[.] | not))))
