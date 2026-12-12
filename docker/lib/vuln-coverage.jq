@@ -25,8 +25,14 @@ def vc_scan_target:
 # bitbucket, git, sourceforge, gnu), an OpenWrt package (opkg), or a Yocto
 # recipe (yocto, written from 6.0). For these a CPE is the only identifier a
 # check can use.
+#
+# The Go standard library is the one repository purl that is checked:
+# go-components.py writes it as pkg:github/golang/go@go<release>, and
+# scan-security.sh gives it to Trivy as pkg:golang/stdlib, which Trivy matches.
+def vc_go_stdlib: (.purl // "") | test("^pkg:github/golang/go@go[0-9]");
 def vc_no_ecosystem_purl:
-  vc_purl_type | IN("", "generic", "github", "gitlab", "bitbucket", "git", "sourceforge", "gnu", "opkg", "yocto");
+  (vc_purl_type | IN("", "generic", "github", "gitlab", "bitbucket", "git", "sourceforge", "gnu", "opkg", "yocto"))
+  and (vc_go_stdlib | not);
 
 # Package ecosystems no advisory source Trivy reads is keyed on. A component
 # with one of these purl types is checked by nothing, whatever its version.

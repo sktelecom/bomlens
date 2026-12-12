@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# Copyright 2026 SK Telecom Co., Ltd.
+# SPDX-License-Identifier: Apache-2.0
+# Licensed under the Apache License, Version 2.0.
+"""Write the Go components of a generated SBOM in their delivered form.
+
+Usage: go-components.py <sbom.json>   (CycloneDX JSON, edited in place)
+
+Two changes, both on what syft and cdxgen write for Go:
+
+The Go standard library. The scanners write it as pkg:golang/stdlib@<version>,
+which is not a module anyone can fetch: "stdlib" has no module path, and the
+golang purl type requires a namespace. The standard library is the Go project
+itself, published on GitHub as golang/go and tagged go1.25.5 for release
+1.25.5, so it is written as pkg:github/golang/go@go1.25.5. The name stays
+"stdlib" and the version takes the same tag form. A version that is not a Go
+release (no digits in the release form) is left as it was. The vulnerability
+steps still match it as the standard library: scan-security.sh gives Trivy
+pkg:golang/stdlib@v1.25.5 and writes the purls it reports back in this form,
+and scan-go-vulndb.py and assess-reachability.py read both forms.
+
+The main module of a Go binary. syft lists the module a binary was built from
+as a library, with no version when the build recorded none ("(devel)", which
+syft writes as UNKNOWN). That module is the supplier's own code, not an open
+source component, and a version-less entry for it fails the name and version
+checks of a submission. It is removed from components[], its dependency edges
+go to whatever depended on it, and its module path is recorded on the root
+component as bomlens:go-main-module. A main module is one syft names in
+syft:metadata:mainModule, or one whose version is "(devel)". A module with a
+real version (a tagged or pseudo-version build) is kept.
+
+Best-effort: a document it cannot read or write is left unchanged (exit 1).
+"""
+import json
+import re
+import sys
+
+STDLIB = re.compile(r"^pkg:golang/stdlib@([^?#]+)", re.IGNORECASE)
+GO_PURL = re.compile(r"^pkg:golang/", re.IGNORECASE)
+# A Go release as the scanners write it: go1.25.5, v1.25.5, 1.25.5, 1.22,
+# go1.22rc1, or a semver pre-release 1.21.0-rc.2. What a build appends after a
+# space (X:boringcrypto) is dropped first.
+RELEASE = re.compile(r"^(?:go|v)?([0-9]+\.[0-9]+(?:\.[0-9]+)?)((?:alpha|beta|rc)[0-9]+)?$")
+SEMVER_PRE = re.compile(r"^(?:go|v)?([0-9]+\.[0-9]+)(?:\.0)?-(alpha|beta|rc)\.?([0-9]+)$")
+NO_VERSION = {"", "(devel)", "unknown"}
+MAIN_PROP = "bomlens:go-main-module"
+
+
+def go_tag(version):
+    """The golang/go release tag for a stdlib version (go1.25.5), or None."""
+    v = (version or "").strip().split(" ", 1)[0]
+    m = RELEASE.match(v)
+    if m:
+        return "go" + m.group(1) + (m.group(2) or "")
+    m = SEMVER_PRE.match(v)
+    if m:
+        return "go%s%s%s" % (m.group(1), m.group(2), m.group(3))
+    return None
+
+
+def walk(components):
+    for c in components or []:
+        if isinstance(c, dict):
+            yield c
+            yield from walk(c.get("components"))
+
+
+def props(comp, name):
+    return [p.get("value") for p in comp.get("properties") or []
+            if isinstance(p, dict) and p.get("name") == name and isinstance(p.get("value"), str)]
+
+
+def rewrite_stdlib(bom):
+    """Rewrite every stdlib purl; returns {old bom-ref: new bom-ref} for the
+    components whose bom-ref was the old purl (cdxgen's form)."""
+    renamed = {}
+    used = {c.get("bom-ref") for c in walk(bom.get("components")) if c.get("bom-ref")}
+    count = 0
+    for comp in walk(bom.get("components")):
+        purl = comp.get("purl")
+        if not isinstance(purl, str):
+            continue
+        m = STDLIB.match(purl)
+        if not m:
+            continue
+        tag = go_tag(m.group(1))
+        if tag is None:
+            continue
+        new = "pkg:github/golang/go@" + tag
+        comp["purl"] = new
+        comp["version"] = tag
+        count += 1
+        ref = comp.get("bom-ref")
+        if ref == purl and new not in used:
+            comp["bom-ref"] = new
+            used.add(new)
+            renamed[ref] = new
+    return count, renamed
+
+
+def main_module_paths(bom):
+    paths = set()
+    for comp in walk(bom.get("components")):
+        paths.update(v for v in props(comp, "syft:metadata:mainModule") if v)
+    return paths
+
+
+def is_main_module(comp, mains):
+    purl = comp.get("purl")
+    if not isinstance(purl, str) or not GO_PURL.match(purl):
+        return False
+    if comp.get("type") not in (None, "library", "application"):
+        return False
+    version = comp.get("version")
+    version = "" if version is None else str(version).strip()
+    if version.lower() not in NO_VERSION:
+        return False
+    body = purl.split("?", 1)[0].split("#", 1)[0]
+    if "@" in body and body.rsplit("@", 1)[1].lower() not in NO_VERSION:
+        return False
+    return (comp.get("name") or "") in mains or version == "(devel)"
+
+
+def drop_main_modules(bom):
+    mains = main_module_paths(bom)
+    comps = bom.get("components")
+    if not isinstance(comps, list):
+        return []
+    dropped, kept = [], []
+    for comp in comps:
+        if isinstance(comp, dict) and is_main_module(comp, mains):
+            dropped.append(comp)
+        else:
+            kept.append(comp)
+    if not dropped:
+        return []
+    bom["components"] = kept
+    gone = {c.get("bom-ref") for c in dropped if c.get("bom-ref")}
+    deps = bom.get("dependencies")
+    if isinstance(deps, list) and gone:
+        children = {}
+        for d in deps:
+            if isinstance(d, dict) and d.get("ref") in gone:
+                children.setdefault(d["ref"], []).extend(
+                    t for t in d.get("dependsOn") or [] if isinstance(t, str))
+        out = []
+        for d in deps:
+            if not isinstance(d, dict):
+                out.append(d)
+                continue
+            if d.get("ref") in gone:
+                continue
+            if isinstance(d.get("dependsOn"), list):
+                targets = []
+                for t in d["dependsOn"]:
+                    for x in (children.get(t, []) if t in gone else [t]):
+                        if x not in gone and x != d.get("ref") and x not in targets:
+                            targets.append(x)
+                d["dependsOn"] = targets
+            out.append(d)
+        bom["dependencies"] = out
+    paths = []
+    for c in dropped:
+        path = c.get("name") or c.get("purl", "").split("?", 1)[0][len("pkg:golang/"):].split("@", 1)[0]
+        if path and path not in paths:
+            paths.append(path)
+    root = (bom.get("metadata") or {}).get("component")
+    if isinstance(root, dict) and paths:
+        have = set(props(root, MAIN_PROP))
+        root["properties"] = list(root.get("properties") or []) + [
+            {"name": MAIN_PROP, "value": p} for p in paths if p not in have]
+    return paths
+
+
+def rename_refs(bom, renamed):
+    if not renamed:
+        return
+    for d in bom.get("dependencies") or []:
+        if not isinstance(d, dict):
+            continue
+        if d.get("ref") in renamed:
+            d["ref"] = renamed[d["ref"]]
+        if isinstance(d.get("dependsOn"), list):
+            d["dependsOn"] = [renamed.get(t, t) for t in d["dependsOn"]]
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: go-components.py <sbom.json>", file=sys.stderr)
+        return 2
+    path = argv[1]
+    try:
+        with open(path, encoding="utf-8") as f:
+            bom = json.load(f)
+    except (OSError, ValueError) as exc:
+        print("[go] cannot read %s: %s" % (path, exc), file=sys.stderr)
+        return 1
+    if not isinstance(bom, dict):
+        return 1
+    count, renamed = rewrite_stdlib(bom)
+    rename_refs(bom, renamed)
+    paths = drop_main_modules(bom)
+    if not count and not paths:
+        return 0
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(bom, f, ensure_ascii=False)
+    except OSError as exc:
+        print("[go] cannot write %s: %s" % (path, exc), file=sys.stderr)
+        return 1
+    if count:
+        print("[go] Go standard library written as pkg:github/golang/go (%d component(s))" % count)
+    if paths:
+        print("[go] main module of a Go binary recorded on the root, not listed as a component: %s"
+              % ", ".join(paths))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

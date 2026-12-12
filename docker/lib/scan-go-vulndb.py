@@ -42,6 +42,8 @@
 #
 # Matching:
 #   - a component is a Go module when its purl is pkg:golang/<module path>@<v>;
+#     pkg:github/golang/go@<go release> is the standard library (stdlib), the
+#     form go-components.py writes in a generated SBOM;
 #     the path is compared with affected[].package.name, ignoring case
 #   - a component whose path is one of affected[].ecosystem_specific.imports[]
 #     .path is a package of that module and is matched against the module's
@@ -402,18 +404,29 @@ def walk(components):
             yield from walk(c.get("components"))
 
 
-GO_PURL = re.compile(r"^pkg:golang/[^@]+@.", re.IGNORECASE)
+GO_PURL = re.compile(r"^(pkg:golang/[^@]+|pkg:github/golang/go)@.", re.IGNORECASE)
+# The standard library as go-components.py writes it in a generated SBOM: the
+# Go project on GitHub at its release tag (pkg:github/golang/go@go1.25.5). It
+# is the module the database calls "stdlib".
+GO_STDLIB_GITHUB = "pkg:github/golang/go@"
 
 
 def has_go_purl(comp):
-    """A pkg:golang purl with a version; entrypoint.sh makes the same test."""
+    """A pkg:golang purl with a version, or the standard library written as
+    pkg:github/golang/go; entrypoint.sh makes the same test."""
     return isinstance(comp.get("purl"), str) and bool(GO_PURL.match(comp["purl"]))
 
 
-def go_component(comp):
-    """(module path, version string, parsed version, purl) or None."""
-    purl = comp.get("purl")
-    if not isinstance(purl, str) or not purl.lower().startswith("pkg:golang/"):
+def go_purl_parts(purl):
+    """(module path, version) of a Go purl, or None. pkg:github/golang/go is
+    the standard library, module path "stdlib"."""
+    if not isinstance(purl, str):
+        return None
+    low = purl.lower()
+    if low.startswith(GO_STDLIB_GITHUB):
+        version = unquote(purl[len(GO_STDLIB_GITHUB):].split("#", 1)[0].split("?", 1)[0])
+        return ("stdlib", version) if version else None
+    if not low.startswith("pkg:golang/"):
         return None
     body = purl[len("pkg:golang/"):].split("#", 1)[0].split("?", 1)[0]
     if "@" not in body:
@@ -423,6 +436,16 @@ def go_component(comp):
     version = unquote(version)
     if not path or not version:
         return None
+    return path, version
+
+
+def go_component(comp):
+    """(module path, version string, parsed version, purl) or None."""
+    purl = comp.get("purl")
+    parts = go_purl_parts(purl)
+    if parts is None:
+        return None
+    path, version = parts
     parsed = parse_semver(module_version(path, version) or "")
     if parsed is None:
         return None
@@ -438,12 +461,9 @@ def component_key(path, version):
 
 def finding_keys(f):
     keys = set()
-    p = ((f.get("PkgIdentifier") or {}).get("PURL") or "")
-    if p.lower().startswith("pkg:golang/"):
-        body = p[len("pkg:golang/"):].split("#", 1)[0].split("?", 1)[0]
-        if "@" in body:
-            path, version = body.rsplit("@", 1)
-            keys.add(component_key("/".join(unquote(s) for s in path.split("/") if s), unquote(version)))
+    parts = go_purl_parts((f.get("PkgIdentifier") or {}).get("PURL") or "")
+    if parts is not None:
+        keys.add(component_key(*parts))
     if f.get("PkgName") and f.get("InstalledVersion"):
         keys.add(component_key(str(f["PkgName"]), str(f["InstalledVersion"])))
     return keys

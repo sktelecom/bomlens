@@ -38,7 +38,7 @@ if [ -z "$SBOM" ] || [ ! -f "$SBOM" ]; then
     echo '{"status": "failed", "detail": "SBOM not found"}'
     exit 2
 fi
-if ! jq -e '[.components[]? | recurse(.components[]?) | (.purl // "") | select(startswith("pkg:golang/"))] | length > 0' \
+if ! jq -e '[.components[]? | recurse(.components[]?) | (.purl // "") | select(startswith("pkg:golang/") or startswith("pkg:github/golang/go@"))] | length > 0' \
         "$SBOM" >/dev/null 2>&1; then
     rm -f "$STAGE1.json" "$STAGE1.err" "$STAGE1.rc"
     echo '{"status": "no_input", "detail": "the SBOM has no Go component"}'

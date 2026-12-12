@@ -85,16 +85,25 @@ if command -v jq >/dev/null 2>&1 \
         rm -f "$trivy_view"
     fi
 fi
-# An image, binary or firmware scan keeps the scanned artifact as a component
-# marked bomlens:scan-target, under a root named after the product
-# (stamp-metadata.sh --keep-target). Trivy is given the artifact as the root
-# again, as the scanner wrote it, so it reads the document as it always has
-# (Trivy's copy only).
+# Two more differences between the delivered SBOM and what Trivy reads, handled
+# the same way (Trivy's copy only, purls written back below):
+#   - An image, binary or firmware scan keeps the scanned artifact as a component
+#     marked bomlens:scan-target, under a root named after the product
+#     (stamp-metadata.sh --keep-target). Trivy is given the artifact as the root
+#     again, as the scanner wrote it, so it reads the document as it always has.
+#   - The Go standard library is written as pkg:github/golang/go@go1.25.5
+#     (go-components.py). Trivy matches it only as pkg:golang/stdlib@v1.25.5.
+stdlib_purls='[]'
 if command -v jq >/dev/null 2>&1 \
    && jq -e 'any(.components[]?; type == "object"
-                 and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+                 and (any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                      or ((.purl // "") | test("^pkg:github/golang/go@go[0-9]"))))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    stdlib_purls="$(jq -c '[ .components[]? | recurse(.components[]?) | .purl? | strings
+                             | select(test("^pkg:github/golang/go@go[0-9]"))
+                             | {own: ., trivy: ("pkg:golang/stdlib@v" + (sub("^pkg:github/golang/go@go"; "") | split("?")[0] | split("#")[0]))} ]
+                           | unique' "$SBOM_TRIVY" 2>/dev/null)" || stdlib_purls='[]'
     trivy_view2="$(mktemp)"
-    if jq '
+    if jq --argjson std "${stdlib_purls:-[]}" '
         def is_target: type == "object" and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
         ([ .components[]? | select(is_target) ] | first) as $t
         | (if $t == null then .
@@ -105,12 +114,15 @@ if command -v jq >/dev/null 2>&1 \
                 | (if (.dependencies | type) == "array"
                    then .dependencies = [ .dependencies[] | select((type == "object" and .ref == $root) | not) ]
                    else . end) end)
+        | ($std | map({key: .own, value: .trivy}) | from_entries) as $m
+        | (.. | objects | select(has("purl") and ((.purl | type) == "string") and ($m[.purl] != null))) |= (.purl = $m[.purl])
        ' "$SBOM_TRIVY" > "$trivy_view2" 2>/dev/null; then
         [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"
         SBOM_TRIVY="$trivy_view2"
-        echo "[security] gave Trivy the scanned artifact as the root (delivered SBOM unchanged)."
+        echo "[security] gave Trivy the scanned artifact as the root and the Go standard library as pkg:golang/stdlib (delivered SBOM unchanged)."
     else
         rm -f "$trivy_view2"
+        stdlib_purls='[]'
     fi
 fi
 # --exit-code 0: report-only (never fail the scan pipeline on findings).
@@ -272,6 +284,21 @@ if [ "$purls_renamed" != '[]' ]; then
         mv "$tmp_s" "$JSON"
     else
         rm -f "$tmp_s"
+    fi
+fi
+
+# The same for the Go standard library: Trivy reports the pkg:golang/stdlib
+# purl it was given; write back the SBOM's pkg:github/golang/go.
+if [ "$stdlib_purls" != '[]' ]; then
+    tmp_g="$(mktemp)"
+    if jq --argjson std "$stdlib_purls" '
+           ($std | map({key: .trivy, value: .own}) | from_entries) as $m
+           | def own: if $m[.] != null then $m[.] else . end;
+           (.Results[]?.Vulnerabilities[]?.PkgIdentifier.PURL | strings) |= own
+           | (.Results[]?.Packages[]?.Identifier.PURL | strings) |= own' "$JSON" > "$tmp_g" 2>/dev/null; then
+        mv "$tmp_g" "$JSON"
+    else
+        rm -f "$tmp_g"
     fi
 fi
 

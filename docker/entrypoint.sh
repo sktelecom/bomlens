@@ -2316,6 +2316,24 @@ case "$SCAN_MODE" in
         ;;
 esac
 
+# The Go components in their delivered form (go-components.py): the standard
+# library as pkg:github/golang/go@go<release> instead of pkg:golang/stdlib, and
+# the version-less main module of a Go binary moved from components[] to the
+# root's bomlens:go-main-module. Every mode that generates the SBOM; a received
+# one (ANALYZE) and a merge of SBOMs (MERGE) are left as they are. Before
+# component-versions, so the main module is not asked a version for, and
+# before normalize and the conformance check.
+case "$SCAN_MODE" in
+    SOURCE|POSTPROCESS|IMAGE|BINARY|ROOTFS|FIRMWARE)
+        if jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/"; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+            if ! python3 "$LIBDIR/go-components.py" "$OUTPUT_FILE"; then
+                echo "[WARN] the Go components could not be rewritten; the standard library keeps pkg:golang/stdlib and a Go binary's main module stays listed." >&2
+                mark_pipeline_warning "$OUTPUT_FILE" go-components
+            fi
+        fi
+        ;;
+esac
+
 # Components a declaration file lists: what a source scan cannot find, such as
 # the supplier's own build outputs and third-party parts added by hand. The
 # files come from --components (DECLARED_COMPONENTS_FILES, space-separated
@@ -3327,7 +3345,9 @@ if [ "${GENERATE_SECURITY:-false}" != "true" ] || [ "${BOMLENS_GO_VULNDB:-true}"
     er_record go-vulndb disabled
 elif [ "$_trivy_db_ready" != true ]; then
     er_record go-vulndb skipped no_input "the security scan did not run"
-elif ! jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/[^@]+@."; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+elif ! jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/[^@]+@."; "i") or test("^pkg:github/golang/go@go."; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+    # The standard library is written as pkg:github/golang/go (go-components.py)
+    # and is matched as stdlib all the same.
     er_record go-vulndb skipped no_input "no Go module (pkg:golang) in the SBOM"
 elif [ ! -e "$_gv_db" ]; then
     if [ -n "${BOMLENS_GO_VULNDB_PATH:-}" ]; then
