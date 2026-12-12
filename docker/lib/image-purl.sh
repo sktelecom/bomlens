@@ -23,9 +23,13 @@
 #                   reference itself names. No digest known (an archive, or an
 #                   image built locally that was never pushed): no version, and
 #                   the log says so. A digest is never derived from anything else.
-#   repository_url  the repository the reference names, with its registry
-#                   (docker.io/library/alpine for alpine). Not for an archive.
-#   tag             the tag the reference names, if any
+#   repository_url  the repository the reference names, with its registry.
+#                   Docker Hub is written one way however it was named
+#                   (alpine, docker.io/alpine, index.docker.io/library/alpine
+#                   and registry-1.docker.io/library/alpine all give
+#                   docker.io/library/alpine). Not for an archive.
+#   tag             the tag the reference names, if any. Not for an archive,
+#                   whose reference is a file path.
 #   arch            the architecture image-digest.sh read, if any
 #
 # Never fails the scan: anything it cannot read leaves the SBOM as it was.
@@ -52,14 +56,19 @@ if jq --arg ref "$REF" --argjson d "$DIGEST_JSON" '
         | (if $name | contains("@") then ($name | split("@")[1] | dig) else null end) as $refdig
         | ($name | split("@")[0]) as $noat
         | ($noat | split("/")) as $seg
-        | (if ($seg[-1] | contains(":")) then ($seg[-1] | split(":")[1]) else null end) as $tag
+        | (if $archive then null
+           elif ($seg[-1] | contains(":")) then ($seg[-1] | split(":")[1]) else null end) as $tag
         | (($seg[:-1] + [($seg[-1] | split(":")[0])]) | join("/")) as $repo
         # Docker Hub: a first segment with no dot, colon or "localhost" is a path,
-        # not a registry, and a single segment is an official image (library/).
+        # not a registry; its own host names all mean docker.io; and a single
+        # path segment there is an official image (library/).
         | (($repo | split("/")) as $p
-           | if ($p | length) > 1 and (($p[0] | test("[.:]")) or $p[0] == "localhost") then $repo
-             elif ($p | length) == 1 then "docker.io/library/" + $repo
-             else "docker.io/" + $repo end) as $repository
+           | (($p | length) > 1 and (($p[0] | test("[.:]")) or $p[0] == "localhost")) as $hosted
+           | (if $hosted then $p[0] else "docker.io" end) as $host
+           | (if $hosted then $p[1:] else $p end) as $path
+           | if ($host | ascii_downcase | IN("docker.io", "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com"))
+             then "docker.io/" + (if ($path | length) == 1 then "library/" else "" end) + ($path | join("/"))
+             else $repo end) as $repository
         | (if $archive then ($c.name // "" | tostring | split("/")[-1] | split(":")[0])
            else ($repository | split("/")[-1]) end | ascii_downcase) as $pname
         | (($d.digest | dig) // $refdig) as $digest
