@@ -204,7 +204,9 @@ if jq --argjson cmap "$CMAP" '
                  {name:"bomlens:cpeSource", value:"withheld-kernel-module"}])
      else . end)
     | (((.name // "") | ascii_downcase)) as $n
-    | ($cmap[$n]) as $m
+    # The scanned file itself, kept under the product root (bomlens:scan-target,
+    # stamp-metadata.sh --keep-target), is named after the file, not a project.
+    | (if any(.properties[]?; .name == "bomlens:scan-target" and .value == "true") then null else $cmap[$n] end) as $m
     | (purl_ecosystem) as $eco
     # (a)+(b) CPE enrichment for whitelisted names. deb/rpm/apk names use the
     # same format-specific revision strip as (d) below; anything else (firmware

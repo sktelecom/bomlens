@@ -273,6 +273,15 @@ if jq --arg lifecycle "$LIFECYCLE" \
     | (if $artifactsha != "" and (((.metadata.component.hashes // []) | length) == 0)
        then .metadata.component.hashes = [{alg: "SHA-256", content: $artifactsha}]
        else . end)
+    # A binary or firmware scan keeps the scanned file as a component under the
+    # product root (bomlens:scan-target, stamp-metadata.sh --keep-target); the
+    # hash is the identity of that file, so it carries the hash too.
+    | (if $artifactsha != "" and ((.components | type) == "array")
+       then .components |= map(if type == "object"
+                                  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                                  and (((.hashes // []) | length) == 0)
+                               then .hashes = [{alg: "SHA-256", content: $artifactsha}] else . end)
+       else . end)
     | (.metadata.properties) = (((.metadata.properties // [])
         | map(select((.name // "") != "bomlens:undeclared-fields"
                      and (.name // "") != "bomlens:sbom-author-source")))

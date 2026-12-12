@@ -226,10 +226,13 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # For an AI model or dataset scan the root is the model or dataset under
 # review, and its license is the one that matters most: a model with no
 # dependent datasets has no other component at all, and read as 0 licenses.
+# The scanned image, file or firmware an image, binary or firmware scan keeps
+# under the product root (bomlens:scan-target) is that project too.
 # shellcheck disable=SC2016
 LIC_SUBJECTS='((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
-               + [ .components[]? | select(any(.properties[]?; .name == "bomlens:ai:usage") | not) ])'
+               + [ .components[]? | select(any(.properties[]?; .name == "bomlens:ai:usage"
+                                                   or (.name == "bomlens:scan-target" and .value == "true")) | not) ])'
 LIC_CLASS='null'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
    && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then

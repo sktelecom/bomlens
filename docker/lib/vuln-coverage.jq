@@ -13,6 +13,13 @@
 def vc_purl_type:
   (.purl // "") | if startswith("pkg:") then (.[4:] | split("/")[0] | split("@")[0] | ascii_downcase) else "" end;
 
+# The scanned artifact an image, binary or firmware scan keeps as a component
+# under the product root (stamp-metadata.sh --keep-target). It is what was
+# scanned, not a part of it: its contents are the other components.
+def vc_scan_target:
+  any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+  and ((.type // "") | IN("container", "firmware", "file", "device", "platform"));
+
 # A purl no advisory source Trivy reads is keyed on: none at all, `pkg:generic`,
 # one that points at a source repository or project site (github, gitlab,
 # bitbucket, git, sourceforge, gnu), an OpenWrt package (opkg), or a Yocto
@@ -39,7 +46,8 @@ def vc_repository_purl:
 # match-cpe-index.sh). A purl a binary knowledge base wrote is not: it names
 # the package, and the component is offered only when its purl has no ecosystem.
 def vc_cpe_index_candidate:
-  vc_no_ecosystem_purl or any(.properties[]?; .name == "bomlens:purlSource" and .value != "binary-kb");
+  (vc_scan_target | not)
+  and (vc_no_ecosystem_purl or any(.properties[]?; .name == "bomlens:purlSource" and .value != "binary-kb"));
 
 # A component BomLens's own upstream table gave its repository purl
 # (upstream-purl.py writes bomlens:purlSource=upstream-map). The value is read,
@@ -96,7 +104,8 @@ def vc_trivy_os_names:
 
 # The components a vulnerability check is expected to cover.
 def vc_in_scope:
-  ((.type // "library") | IN("library", "application", "framework", "firmware", "operating-system"))
+  (vc_scan_target | not)
+  and ((.type // "library") | IN("library", "application", "framework", "firmware", "operating-system"))
   and ((.name // "") != "")
   and ((.type == "operating-system" and ((.name // "") | ascii_downcase | IN(vc_trivy_os_names[]))) | not);
 

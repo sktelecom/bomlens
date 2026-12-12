@@ -227,6 +227,41 @@ if jq -e '[(.components // [])[], (.services // [])[]]
     fi
 fi
 
+# An image, binary or firmware scan keeps the scanned artifact (the image with
+# its pkg:oci purl, the file, the firmware) as a component marked
+# bomlens:scan-target, under a root named after the product, and links it from
+# the root (stamp-metadata.sh --keep-target). It is what the SBOM describes,
+# the same subject metadata.component names, not a part found in it, so it is
+# not measured as one: the checks run on a copy without it and without the
+# edges that only connect it, which is the document the scanner wrote with the
+# product's name on its root. Only artifact types are set aside, so a library
+# cannot be taken out of the measurement by marking it.
+if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+              and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
+    SCAN_TARGET_FREE=$(mktemp)
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}"' EXIT
+    if jq --arg root "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM" 2>/dev/null)" '
+           def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                    and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+           ([ .components[]? | select(tgt) | .["bom-ref"] // empty ]) as $gone
+           | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
+           .components |= map(select(tgt | not))
+           | if (.dependencies | type) == "array" then
+               .dependencies |= [ .[] | if type == "object" then
+                                    select(.ref | kept)
+                                    | (if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end)
+                                    # The root entry that only named the artifact goes too.
+                                    | select(($root != "" and .ref == $root and (.dependsOn | type) == "array"
+                                              and (.dependsOn | length) == 0) | not)
+                                  else . end ]
+             else . end' "$SBOM" > "$SCAN_TARGET_FREE" 2>/dev/null; then
+        echo "[validate] the scanned artifact ($(jq -r '[.components[]? | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) is what the SBOM describes, not measured as one of its components"
+        SBOM="$SCAN_TARGET_FREE"
+    else
+        echo "[validate] WARN: could not set the scanned artifact aside; it is measured as a component" >&2
+    fi
+fi
+
 JSON="${OUT_PREFIX}_conformance.json"
 MD="${OUT_PREFIX}_conformance.md"
 HTML="${OUT_PREFIX}_conformance.html"

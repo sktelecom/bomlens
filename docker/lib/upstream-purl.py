@@ -267,6 +267,11 @@ def apply(doc, table):
     for c in comps:
         if not isinstance(c, dict) or c.get("type", "library") not in PACKAGE_TYPES:
             continue
+        # The scanned firmware file itself, kept under the product root
+        # (stamp-metadata.sh --keep-target), is not a package found in it.
+        if any(isinstance(p, dict) and p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+               for p in c.get("properties") or []):
+            continue
         old = c.get("purl") or ""
         if old and purl_type(old) not in replaceable:
             plans.append((c, old, None))

@@ -2244,11 +2244,21 @@ sync_artifacts
 # Stamp the BOM's root component with the caller's --project/--version. ROOTFS is
 # stamped too: syft names a `dir:` scan's root component after the scan path
 # (/target), which is meaningless and leaks the container mount path — the same
-# leak stamp-metadata.sh fixes for cdxgen. IMAGE/BINARY/FIRMWARE/ANALYZE/MERGE keep
-# their own meaningful root (an image/file basename, a supplier's own identifier we
-# must preserve, or — for MERGE — the project root merge-sbom.sh already wrote).
-# See stamp-metadata.sh for the rationale.
+# leak stamp-metadata.sh fixes for cdxgen. IMAGE/BINARY/FIRMWARE are stamped with
+# --keep-target: the scanned image, file or firmware the scanner wrote as the
+# root stays in components[] (purl, digest and hashes included) and the stamped
+# root depends on it. ANALYZE/MERGE keep their own root (a supplier's own
+# identifier we must preserve, or, for MERGE, the project root merge-sbom.sh
+# already wrote). See stamp-metadata.sh for the rationale.
 case "$SCAN_MODE" in
+    IMAGE|BINARY|FIRMWARE)
+        # Fail closed like the source stamp below: an SBOM whose root does not
+        # carry the product name is not delivered.
+        er_phase stamp-metadata
+        bash "$LIBDIR/stamp-metadata.sh" --keep-target "$OUTPUT_FILE" "$PROJECT_NAME" "$PROJECT_VERSION"
+        er_record stamp-metadata ok "" "" "$ER_PHASE_STARTED"
+        er_phase_end
+        ;;
     SOURCE|POSTPROCESS|ROOTFS)
         # Outbound licence: what the project itself ships under, which decides
         # whether the licence-conflict check runs at all. cdxgen fills this from

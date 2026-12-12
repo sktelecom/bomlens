@@ -85,6 +85,34 @@ if command -v jq >/dev/null 2>&1 \
         rm -f "$trivy_view"
     fi
 fi
+# An image, binary or firmware scan keeps the scanned artifact as a component
+# marked bomlens:scan-target, under a root named after the product
+# (stamp-metadata.sh --keep-target). Trivy is given the artifact as the root
+# again, as the scanner wrote it, so it reads the document as it always has
+# (Trivy's copy only).
+if command -v jq >/dev/null 2>&1 \
+   && jq -e 'any(.components[]?; type == "object"
+                 and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    trivy_view2="$(mktemp)"
+    if jq '
+        def is_target: type == "object" and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+        ([ .components[]? | select(is_target) ] | first) as $t
+        | (if $t == null then .
+           else (.metadata.component["bom-ref"] // "") as $root
+                | .metadata.component = ($t | .properties = [ .properties[]? | select(.name? != "bomlens:scan-target") ]
+                                           | if (.properties | length) == 0 then del(.properties) else . end)
+                | .components = [ .components[] | select(is_target | not) ]
+                | (if (.dependencies | type) == "array"
+                   then .dependencies = [ .dependencies[] | select((type == "object" and .ref == $root) | not) ]
+                   else . end) end)
+       ' "$SBOM_TRIVY" > "$trivy_view2" 2>/dev/null; then
+        [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"
+        SBOM_TRIVY="$trivy_view2"
+        echo "[security] gave Trivy the scanned artifact as the root (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_view2"
+    fi
+fi
 # --exit-code 0: report-only (never fail the scan pipeline on findings).
 trivy_ok=""
 trivy_in="$SBOM_TRIVY"
