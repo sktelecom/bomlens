@@ -110,6 +110,12 @@ if [ "$KEEP_TARGET" = true ]; then
         # Lookups are objects keyed by bom-ref, so the transform stays linear in
         # the size of the SBOM (an array index() per component is quadratic).
         def keyset: map(select(type == "string") | {key: ., value: true}) | from_entries;
+        # $base, or the first of $base#<sfx>, $base#<sfx>-2, ... that is not in use.
+        def free($base; $sfx; $used):
+          if ($used[$base] | not) then $base
+          else first(range(1; 100000)
+                     | ($base + "#" + $sfx + (if . == 1 then "" else "-" + tostring end))
+                     | select($used[.] | not)) end;
         if any(.components[]?; is_target) then
           # Stamped before: the root keeps its place. A new --project/--version
           # renames the root bom-ref this transform wrote, and the edges with it.
@@ -117,8 +123,8 @@ if [ "$KEEP_TARGET" = true ]; then
           | ("bomlens-root:" + $n + "@" + $v) as $want
           | ([ .components[]? | objects | .["bom-ref"] // empty ] + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $usedset
           | (if ($cur | type) == "string" and ($cur | startswith("bomlens-root:"))
-                and $cur != $want and $cur != ($want + "#root")
-             then (if $usedset[$want] then $want + "#root" else $want end) as $new
+                and $cur != $want and (($cur | startswith($want + "#root")) | not)
+             then free($want; "root"; $usedset) as $new
                   | .metadata.component["bom-ref"] = $new
                   | (if (.dependencies | type) == "array"
                      then .dependencies |= map(if type == "object" then
@@ -136,9 +142,9 @@ if [ "$KEEP_TARGET" = true ]; then
           | (($t["bom-ref"] // "") | tostring) as $old
           | (if $old != "" then $old
              else ("scan-target:" + (($t.name // "target") | tostring)) as $b
-                  | (if $used[$b] then $b + "#target" else $b end) end) as $tref
+                  | free($b; "target"; $used) end) as $tref
           | ("bomlens-root:" + $n + "@" + $v) as $rb
-          | (if $used[$rb] or $rb == $tref then $rb + "#root" else $rb end) as $rref
+          | free($rb; "root"; ($used + {($tref): true})) as $rref
           | ([ .dependencies[]? | objects | select(.ref == $tref) | .dependsOn[]? | strings ] | unique) as $olddeps
           | ([ .dependencies[]? | objects | .dependsOn[]? ] | keyset) as $dependedOn
           | (if ($olddeps | length) > 0 then $olddeps

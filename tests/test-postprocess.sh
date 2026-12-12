@@ -321,6 +321,19 @@ jq -e '.metadata.component["bom-ref"] == "bomlens-root:MyImage@3.0" and .metadat
        and ([.dependencies[].ref] | index("bomlens-root:MyImage@2.0") == null)' "$WORK/kt-img3.json" >/dev/null \
     && pass "a new --version on a stamped SBOM renames the root bom-ref and its edges" \
     || fail "restamp: $(jq -c '.metadata.component, .dependencies[0]' "$WORK/kt-img3.json")"
+# The fallback bom-refs never take one already in use: #root, #root-2, ...
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"app","version":"1"}},
+ "components":[{"bom-ref":"scan-target:app","name":"x"},{"bom-ref":"scan-target:app#target","name":"y"},
+               {"bom-ref":"bomlens-root:P@1","name":"z"},{"bom-ref":"bomlens-root:P@1#root","name":"w"},
+               {"bom-ref":"bomlens-root:P@2","name":"v"},{"bom-ref":"bomlens-root:P@2#root","name":"u"}]}' > "$WORK/kt-col.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-col.json" P 1 >/dev/null 2>&1
+ktc1=$(jq -c '[.metadata.component["bom-ref"], .components[0]["bom-ref"]]' "$WORK/kt-col.json")
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-col.json" P 2 >/dev/null 2>&1
+ktc2=$(jq -c '[.metadata.component["bom-ref"], .dependencies[0].ref]' "$WORK/kt-col.json")
+{ [ "$ktc1" = '["bomlens-root:P@1#root-2","scan-target:app#target-2"]' ] \
+  && [ "$ktc2" = '["bomlens-root:P@2#root-2","bomlens-root:P@2#root-2"]' ]; } \
+    && pass "a fallback bom-ref that is taken moves on to the next free suffix" \
+    || fail "bom-ref collisions: $ktc1 $ktc2"
 # --project app: an image scan used to take its root name from the image, so the
 # placeholder check that stops a source scan only warns here.
 printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"alpine","version":"3.18"}},"components":[]}' > "$WORK/kt-app.json"
