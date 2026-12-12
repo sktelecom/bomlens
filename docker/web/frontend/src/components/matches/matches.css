@@ -92,7 +92,7 @@
 .bl-mr-code th:not(:last-child) { border-right: var(--borderWidth-thin) solid var(--borderColor-default); }
 .bl-mr-code td { vertical-align: top; }
 .bl-mr-no { position: relative; padding: 0 var(--base-size-8) 0 1rem; text-align: right; color: var(--fgColor-muted); user-select: none; font-variant-numeric: tabular-nums; }
-.bl-mr-code td.bl-mr-cut { border-left: var(--borderWidth-thin) solid var(--borderColor-default); }
+.bl-mr-code tr > td:nth-child(2):not(:last-child) { border-right: var(--borderWidth-thin) solid var(--borderColor-default); }
 .bl-mr-mk { position: absolute; left: 0; width: 1rem; text-align: center; user-select: none; color: var(--fgColor-default); }
 .bl-mr-code td { height: 1.25rem; padding-block: 0; }
 .bl-mr-tx { white-space: pre; tab-size: 4; padding: 0 var(--base-size-8) 0 var(--base-size-4); }
