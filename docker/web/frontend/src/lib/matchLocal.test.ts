@@ -249,6 +249,23 @@ describe("the local source", () => {
     expect(second.tabs.decided).toBe(0);
   });
 
+  it("keeps an entry it cannot judge, as the server does, and leaves it out of the items", async () => {
+    const odd = { decision: "add", component: "pkg:b" }; // no reason: not valid
+    const store = memory([odd]);
+    const s = make(store);
+    const first = await s.load();
+    if (!first.ok) throw new Error("load");
+    expect(first.decisions).toEqual([]);
+    expect(first.tabs.decided).toBe(0);
+    const saved = await s.save(first.version, { decision: "coincidence", component: "pkg:a" });
+    if (!saved.ok) throw new Error("save");
+    expect(store.saved[0]).toHaveLength(2);
+    expect(store.saved[0][0]).toEqual(odd);
+    const undone = await s.undo(saved.version);
+    if (!undone.ok) throw new Error("undo");
+    expect(store.saved[1]).toEqual([odd]);
+  });
+
   it("imports a decisions file and says what it skipped", async () => {
     const s = make();
     const text = JSON.stringify([{ decision: "coincidence", component: "pkg:b" }, { decision: "add", component: "pkg:b" }]);

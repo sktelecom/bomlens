@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { MatchDecision } from "@/lib/api";
 
-import { browserStore, reviewStoreKey, storageWorks } from "./store";
+import { browserStore, reviewStoreKey, storageProblem } from "./store";
 
 const entry = { decision: "later", component: "pkg:a" } as MatchDecision;
 
@@ -68,11 +68,19 @@ describe("browserStore", () => {
   });
 });
 
-describe("storageWorks", () => {
-  it("is true when an entry can be written and removed, false otherwise", () => {
-    const ok = { setItem: () => {}, removeItem: () => {} };
-    expect(storageWorks(ok)).toBe(true);
-    expect(storageWorks(null)).toBe(false);
-    expect(storageWorks({ setItem: () => { throw new Error("denied"); }, removeItem: () => {} })).toBe(false);
+describe("storageProblem", () => {
+  it("is null when an entry can be written and removed, else says full or unavailable", () => {
+    expect(storageProblem({ setItem: () => {}, removeItem: () => {} })).toBeNull();
+    expect(storageProblem(null)).toBe("unavailable");
+    expect(storageProblem({ setItem: () => { throw new Error("denied"); }, removeItem: () => {} })).toBe("unavailable");
+    expect(storageProblem({ setItem: () => { throw new DOMException("full", "QuotaExceededError"); }, removeItem: () => {} })).toBe("full");
+  });
+
+  it("tells a full store from one that is not usable when a write fails", () => {
+    const seen: string[] = [];
+    browserStore("a", { getItem: () => null, setItem: () => { throw new DOMException("full", "QuotaExceededError"); } }, (p) => seen.push(p)).write([]);
+    browserStore("a", { getItem: () => null, setItem: () => { throw new DOMException("no", "SecurityError"); } }, (p) => seen.push(p)).write([]);
+    browserStore("a", null, (p) => seen.push(p)).write([]);
+    expect(seen).toEqual(["full", "unavailable", "unavailable"]);
   });
 });

@@ -340,8 +340,7 @@
       "file": "File",
       "make": "Make",
       "nothing": "Make at least one decision first.",
-      "offlineBody": "This page cannot write the SBOM. Download the decisions file from the Decisions file menu, and save it as snippet-decisions.json in the scan's results folder (the folder that holds the SBOM and the _vendored_raw.json file). Then run this in a terminal opened in that folder:",
-      "offlineCommand": "docker run --rm -v \"$PWD\":/work -w /work --entrypoint python3 ghcr.io/sktelecom/bomlens /usr/local/lib/sbom/snippet-review.py apply-bom {{name}}_bom.json {{name}}_vendored_raw.json snippet-decisions.json > {{name}}_bom.reviewed.json",
+      "offlineBody": "This page cannot write the SBOM. Download the decisions file from the Decisions file menu and save it as snippet-decisions.json in the scan's results folder (the folder that holds the SBOM and the _vendored_raw.json file). Then run the command for your shell in a terminal opened in that folder. It writes the reviewed SBOM there, and leaves an earlier one untouched if it fails.",
       "offlineName": "<scan>"
     },
     "made": {
@@ -391,7 +390,8 @@
     },
     "offline": {
       "noStorage": "This browser does not let the page keep your decisions. Download the decisions file before you close it.",
-      "scan": "Scan: {{name}}"
+      "scan": "Scan: {{name}}",
+      "storageFull": "The storage this browser gives the page is full, so decisions made from now on are kept only until you close it. Download the decisions file before you close it."
     }
   },
   "appTitle": "BomLens",

@@ -230,6 +230,11 @@ PY
 # ---- page -----------------------------------------------------------------------------
 mkdir -p "$TMP/src"; seq 1 80 | sed 's/^/line /' > "$TMP/src/c.c"
 python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" > "$TMP/page.html" 2>/dev/null
+grep -q "base-uri 'none'; form-action 'none'" "$TMP/page.html" && pass "the page policy forbids a base tag and form posts" || fail "page policy lacks base-uri/form-action"
+BOMLENS_VERSION=v1.15.11 python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" 2>/dev/null | grep -q 'ghcr.io/sktelecom/bomlens:1.15.11' \
+    && pass "the page names the release image that wrote it" || fail "image tag missing from the page"
+BOMLENS_VERSION=latest-abc python3 "$TOOL" page "$TMP/raw.json" --root "$TMP" 2>/dev/null | grep -q 'ghcr.io/sktelecom/bomlens:' \
+    && fail "a non-release version was pinned" || pass "a non-release build leaves the image untagged"
 pagedata "$TMP/page.html" > "$TMP/page.json"
 if ! grep -q -E 'https?://[^"]*\.(js|css)|<link |src="http' "$TMP/page.html" && grep -q "default-src 'none'" "$TMP/page.html" \
    && grep -q 'window.fakeReview' "$TMP/page.html" && grep -q 'color: red' "$TMP/page.html" \
@@ -495,6 +500,19 @@ python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-dec.json" >
     && pass "no reference to a removed component is left" || fail "dangling references" "$(cat "$TMP/ab-out.json")"
 [ "$(jq -r '.components[] | select(.name=="y") | .cpe + " " + .purl' "$TMP/ab-out.json")" = 'cpe:2.3:a:acme:y:2.5:*:*:*:*:*:*:* pkg:x/y@2.5?a=b' ] \
     && pass "a corrected version reaches the CPE and the purl" || fail "old version left" "$(cat "$TMP/ab-out.json")"
+# --out: written whole on success, never touched on failure, stdout mode unchanged
+echo "KEEP" > "$TMP/ab-keep.json"
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-nodec.json" --out "$TMP/ab-keep.json" >/dev/null 2>&1; rc=$?
+[ "$rc" != 0 ] && [ "$(cat "$TMP/ab-keep.json")" = KEEP ] && pass "--out leaves an earlier file as it was when the decisions cannot be read" || fail "--out clobbered on a failed read" "rc=$rc"
+echo '[{"component":"pkg:x/y","decision":"coincidence","files":5}]' > "$TMP/ab-badshape.json"
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-badshape.json" --out "$TMP/ab-keep.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 3 ] && [ "$(cat "$TMP/ab-keep.json")" = KEEP ] && pass "--out leaves an earlier file as it was on a malformed decisions file" || fail "--out clobbered on a malformed file" "rc=$rc"
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-dec.json" --out "$TMP/ab-file.json" > "$TMP/ab-stdout.txt" 2>/dev/null
+[ ! -s "$TMP/ab-stdout.txt" ] && jq -e . "$TMP/ab-file.json" >/dev/null && [ "$(jq -S . "$TMP/ab-file.json")" = "$(jq -S . "$TMP/ab-out.json")" ] \
+    && pass "--out writes the same SBOM to the file and nothing to stdout" || fail "--out output differs"
+[ -z "$(find "$TMP" -maxdepth 1 -name '*.tmp')" ] && pass "--out leaves no temporary file behind" || fail "temporary file left"
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-dec.json" --out "$TMP/no-such-dir/x.json" >/dev/null 2>"$TMP/ab-werr.txt"; rc=$?
+[ "$rc" = 1 ] && grep -q "cannot write" "$TMP/ab-werr.txt" && pass "--out says so when the file cannot be written" || fail "unwritable --out not reported" "rc=$rc"
 bad=0
 for d in '[{"component":"pkg:x/y","decision":"coincidence","files":5}]' '[{"contest":"c","decision":"origin","choice":["a"],"reason":"r"}]' '[1]'; do
     echo "$d" > "$TMP/bad.json"; python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/bad.json" >/dev/null 2>&1; [ $? = 3 ] || bad=1

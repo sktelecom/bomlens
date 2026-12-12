@@ -29,6 +29,8 @@ export type RawItem = Omit<MatchItem, "id" | "state" | "decision" | "previous">;
 
 export interface LocalIndex {
   name: string;
+  /** The scanner image that wrote the page. */
+  image?: string;
   items: RawItem[];
   tree: string[];
   originTrees: Record<string, string[]>;
@@ -260,14 +262,15 @@ const failure = (status: number, error: string, extra: Rec = {}) => ({ ok: false
 export function createLocalSource(index: LocalIndex, texts: Record<string, string>, store: LocalStore, preset: unknown[] = []): MatchSource {
   const items = index.items;
   const named = new Set(items.flatMap((i) => i.files.flatMap((f) => [f.textKey, f.originKey]).filter((k): k is string => Boolean(k))));
-  const fromStore = (raw: unknown, fallback: unknown[]) =>
-    (Array.isArray(raw) ? raw : fallback).filter(valid);
-  const current = (): MatchDecision[] => fromStore(store.read(), preset);
+  // What is kept is every entry, as the server keeps them; only judging an item leaves out the invalid ones.
+  const current = (): MatchDecision[] => (Array.isArray(store.read()) ? (store.read() as unknown[]) : preset).filter(isRec) as unknown as MatchDecision[];
+  const judged = (entries: MatchDecision[]) => entries.filter(valid);
 
-  const summary = (done: MatchDecision[]): MatchReviewSummary => {
+  const summary = (entries: MatchDecision[]): MatchReviewSummary => {
+    const done = judged(entries);
     const tabs: Record<MatchState, number> = { decide: 0, recheck: 0, decided: 0, auto: 0, reference: 0 };
     for (const i of items) tabs[itemState(i, done).state]++;
-    return { version: versionOf(done), counts: tally(items, done), tabs, reviewed: null };
+    return { version: versionOf(entries), counts: tally(items, done), tabs, reviewed: null };
   };
   const views = (done: MatchDecision[], of?: (i: RawItem) => boolean) => items.filter(of ?? (() => true)).map((i) => itemView(i, done));
   const refuse = <T>(r: ReturnType<typeof failure>): MatchReviewOutcome<T> => r;
@@ -275,8 +278,9 @@ export function createLocalSource(index: LocalIndex, texts: Record<string, strin
   return {
     offline: true,
     async load() {
-      const done = current();
-      return { ok: true, id: "offline", name: index.name, items: views(done), tree: index.tree, originTrees: index.originTrees, decisions: done, ...summary(done) };
+      const entries = current();
+      const done = judged(entries);
+      return { ok: true, id: "offline", name: index.name, image: index.image, items: views(done), tree: index.tree, originTrees: index.originTrees, decisions: done, ...summary(entries) };
     },
     async text(key) {
       return named.has(key) && typeof texts[key] === "string" ? texts[key] : null;
@@ -285,8 +289,8 @@ export function createLocalSource(index: LocalIndex, texts: Record<string, strin
       return failure(403, "this page does not download files", { code: "page" });
     },
     async save(version, entry) {
-      const done = current();
-      if (version !== versionOf(done)) return refuse(failure(409, "the decisions changed elsewhere", { version: versionOf(done) }));
+      const entries = current();
+      if (version !== versionOf(entries)) return refuse(failure(409, "the decisions changed elsewhere", { version: versionOf(entries) }));
       const clean = cleanDecision(entry);
       if (!clean) return refuse(failure(400, "a complete decision is required"));
       let found: { item: RawItem; full: MatchDecision } | null = null;
@@ -299,18 +303,20 @@ export function createLocalSource(index: LocalIndex, texts: Record<string, strin
       }
       if (!found) return refuse(failure(422, "the decision does not match any item of this scan"));
       const saved: MatchDecision = { ...found.full, at: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
-      done.push(saved);
-      store.write(done);
-      return { ok: true, ...summary(done), entry: saved, item: itemView(found.item, done), items: views(done, (i) => sameKey(saved, i)) };
+      entries.push(saved);
+      store.write(entries);
+      const done = judged(entries);
+      return { ok: true, ...summary(entries), entry: saved, item: itemView(found.item, done), items: views(done, (i) => sameKey(saved, i)) };
     },
     async undo(version) {
-      const done = current();
-      if (version !== versionOf(done)) return refuse(failure(409, "the decisions changed elsewhere", { version: versionOf(done) }));
-      const entry = done.pop();
+      const entries = current();
+      if (version !== versionOf(entries)) return refuse(failure(409, "the decisions changed elsewhere", { version: versionOf(entries) }));
+      const entry = entries.pop();
       if (!entry) return refuse(failure(400, "there is no decision to undo"));
-      store.write(done);
+      store.write(entries);
+      const done = judged(entries);
       const item = itemOf(entry, items);
-      return { ok: true, ...summary(done), entry, item: item ? itemView(item, done) : null, items: views(done, (i) => sameKey(entry, i)) };
+      return { ok: true, ...summary(entries), entry, item: item ? itemView(item, done) : null, items: views(done, (i) => sameKey(entry, i)) };
     },
     async importDecisions(raw): Promise<MatchReviewOutcome<MatchImported>> {
       if (raw.length > MAX_IMPORT_CHARS) return failure(413, "request too large");
@@ -323,10 +329,10 @@ export function createLocalSource(index: LocalIndex, texts: Record<string, strin
       if (!Array.isArray(list) || list.some(malformed)) return failure(400, "not a decisions file");
       const fresh = list.map(cleanDecision).filter((d): d is MatchDecision => d !== null);
       if (!items.some((i) => fresh.some((d) => sameKey(d, i)))) return failure(422, "no decision in this file applies to this scan");
-      const done = current();
-      const added = mergeDecisions(done, fresh);
-      if (added) store.write(done);
-      return { ok: true, added, skipped: list.length - fresh.length, ...summary(done) };
+      const entries = current();
+      const added = mergeDecisions(entries, fresh);
+      if (added) store.write(entries);
+      return { ok: true, added, skipped: list.length - fresh.length, ...summary(entries) };
     },
     async apply(): Promise<MatchApplied> {
       return failure(400, "this page cannot write the reviewed SBOM");

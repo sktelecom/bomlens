@@ -6,6 +6,16 @@ import type { LocalStore } from "@/lib/matchLocal";
 /** Where the offline page keeps its decisions: one entry per page, named by the page's identity. */
 export const reviewStoreKey = (ident: string) => `bomlens.matchReview.${ident}`;
 
+export type StorageProblem = "full" | "unavailable";
+
+/** Whether a failed write says the storage is full (the browser's quota) rather than not usable at all. */
+export function problemOf(error: unknown): StorageProblem {
+  const e = error as { name?: string; code?: number } | null;
+  return e && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED" || e.code === 22 || e.code === 1014)
+    ? "full"
+    : "unavailable";
+}
+
 /**
  * The decisions of one page in the browser's storage. A browser that refuses
  * storage (or a page opened where it is switched off) keeps them for the visit
@@ -14,7 +24,7 @@ export const reviewStoreKey = (ident: string) => `bomlens.matchReview.${ident}`;
 export function browserStore(
   ident: string,
   storage: Pick<Storage, "getItem" | "setItem"> | null,
-  onRefused: () => void = () => {},
+  onRefused: (problem: StorageProblem) => void = () => {},
 ): LocalStore {
   const key = reviewStoreKey(ident);
   let memory: unknown = null;
@@ -37,9 +47,9 @@ export function browserStore(
         if (!storage) throw new Error("no storage");
         storage.setItem(key, JSON.stringify(entries));
         return true;
-      } catch {
+      } catch (error) {
         refused = true;
-        onRefused();
+        onRefused(storage ? problemOf(error) : "unavailable");
         return false;
       }
     },
@@ -55,14 +65,14 @@ export function pageStorage(): Storage | null {
   }
 }
 
-/** Whether the browser lets the page keep anything: a probe that writes and removes one entry. */
-export function storageWorks(storage: Pick<Storage, "setItem" | "removeItem"> | null): boolean {
+/** What stops the browser from keeping anything: a probe that writes and removes one entry; null when it works. */
+export function storageProblem(storage: Pick<Storage, "setItem" | "removeItem"> | null): StorageProblem | null {
   try {
-    if (!storage) return false;
+    if (!storage) return "unavailable";
     storage.setItem("bomlens.probe", "1");
     storage.removeItem("bomlens.probe");
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (error) {
+    return problemOf(error);
   }
 }

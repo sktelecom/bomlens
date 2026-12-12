@@ -1058,6 +1058,7 @@ export function MatchReviewScreen({
         <ApplyDialog
           offline={source.offline}
           scanName={data.name}
+          image={data.image}
           decided={decidedCount}
           waiting={left}
           file={reviewedOut}

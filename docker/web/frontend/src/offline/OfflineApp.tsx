@@ -12,7 +12,7 @@ import { warnBeforeUnload } from "@/lib/unloadGuard";
 import { MATCH_ACTIONS_SLOT, MatchReviewScreen } from "@/components/matches/MatchReviewScreen";
 import { MatchSourceContext } from "@/components/matches/useMatchSource";
 
-import { browserStore, pageStorage, storageWorks } from "./store";
+import { browserStore, pageStorage, type StorageProblem, storageProblem } from "./store";
 import "./offline.css";
 
 /** What `snippet-review.py page` writes into the page. */
@@ -34,9 +34,9 @@ const SCAN = "review";
 export function OfflineApp({ data }: { data: OfflineData }) {
   const { t } = useTranslation();
   // A browser that keeps nothing is known at once, not when the first decision is lost.
-  const [refused, setRefused] = useState(() => !storageWorks(pageStorage()));
+  const [refused, setRefused] = useState<StorageProblem | null>(() => storageProblem(pageStorage()));
   const source = useMemo(
-    () => createLocalSource(data.index, data.texts, browserStore(data.id, pageStorage(), () => setRefused(true)), data.decisions),
+    () => createLocalSource(data.index, data.texts, browserStore(data.id, pageStorage(), (problem) => setRefused((was) => was ?? problem)), data.decisions),
     [data],
   );
   const [route, setRoute] = useState(() => parseHash(window.location.hash));
@@ -75,7 +75,7 @@ export function OfflineApp({ data }: { data: OfflineData }) {
         </header>
         {refused && (
           <p className="bl-mr-banner bl-small" role="alert" data-testid="offline-no-storage">
-            {t("matches.offline.noStorage")}
+            {t(refused === "full" ? "matches.offline.storageFull" : "matches.offline.noStorage")}
           </p>
         )}
         <main>

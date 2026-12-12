@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { DialogHeader } from "@/components/ShortcutsDialog";
 import type { MatchDecisionKind, MatchItem } from "@/lib/api";
+import { applyCommand, SHELLS } from "@/lib/matchCommand";
 import { useFormatNumber } from "@/lib/format";
 import { type BulkKind, type BulkPlan, type DecisionFields, missingFields, requiredFields, weakerChoice } from "@/lib/matches";
 
@@ -279,6 +280,7 @@ export function ReviewerDialog({
 export function ApplyDialog({
   offline = false,
   scanName = "",
+  image,
   decided,
   waiting,
   file,
@@ -291,6 +293,8 @@ export function ApplyDialog({
   offline?: boolean;
   /** The scan's name, `<name>_bom.json` being its SBOM; the offline page names the files by it. */
   scanName?: string;
+  /** The scanner image the page names in the command. */
+  image?: string;
   decided: number;
   waiting: number;
   file: string;
@@ -321,7 +325,14 @@ export function ApplyDialog({
         {offline ? (
           <div className="bl-stack-8" data-testid="match-apply-offline">
             <p className="bl-small bl-flat">{t("matches.apply.offlineBody")}</p>
-            <pre className="bl-mono bl-small bl-mr-cmd">{t("matches.apply.offlineCommand", { name: scanName || t("matches.apply.offlineName") })}</pre>
+            {SHELLS.map(({ id, label }) => (
+              <div key={id}>
+                <p className="bl-small bl-flat">{label}</p>
+                <pre className="bl-mono bl-small bl-mr-cmd">
+                  {applyCommand(id, scanName || t("matches.apply.offlineName"), image)}
+                </pre>
+              </div>
+            ))}
           </div>
         ) : (
           <p className="bl-small bl-flat">{t("matches.apply.body")}</p>

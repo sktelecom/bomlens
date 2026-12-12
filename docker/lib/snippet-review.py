@@ -10,7 +10,7 @@ Usage:
   snippet-review.py counts <scan-raw.json> [--decisions file.json]
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
   snippet-review.py stamp <scan-raw.json> --root <source dir>
-  snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> > reviewed-bom.json
+  snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> [--out reviewed-bom.json] > reviewed-bom.json
   snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] [--texts-out texts.json] > review.json
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
 
@@ -640,7 +640,7 @@ PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
 <title>__TITLE__</title>
 <script>if (window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");</script>
 <style>
@@ -678,6 +678,15 @@ def read_raw(path):
     return raw if isinstance(raw, dict) else None
 
 
+def scanner_image():
+    """The scanner image that wrote the page, tag included when it is a release (BOMLENS_VERSION is X.Y.Z or vX.Y.Z);
+    the page names it in the command it shows for applying decisions. Untagged otherwise."""
+    version = os.environ.get("BOMLENS_VERSION", "").strip()
+    version = version[1:] if version.startswith("v") else version
+    ok = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+    return "ghcr.io/sktelecom/bomlens" + (f":{version}" if ok else "")
+
+
 def cmd_page(args):
     raw = read_raw(args.raw)
     if raw is None:
@@ -691,6 +700,7 @@ def cmd_page(args):
     index, texts = review_data(raw, args.root, args.origin, MAX_TEXT_CHARS, MAX_PAGE_TEXT)
     base = os.path.basename(args.raw)
     index["name"] = base[:-len("_vendored_raw.json")] if base.endswith("_vendored_raw.json") else ""
+    index["image"] = scanner_image()
     items = index["items"]
     # What the page keeps its decisions under: the same queue gives the same page.
     ident = hashlib.sha256("|".join(sorted(i["key"] + ":" + ",".join(sorted(f["rkey"] for f in i["files"])) for i in items)).encode()).hexdigest()[:16]
@@ -858,7 +868,21 @@ def cmd_apply_bom(args):
                   "so there is nothing to apply", file=sys.stderr)
         print(json.dumps(summary), file=sys.stderr)
         return 2
-    print(json.dumps(reviewed, ensure_ascii=False, indent=2))
+    if args.out:
+        # Written whole or not at all: a failed run leaves an earlier file as it was, which a shell redirect would not.
+        tmp = f"{args.out}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(reviewed, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+            os.replace(tmp, args.out)
+        except OSError as exc:
+            print(f"[snippet-review] cannot write {args.out}: {exc}", file=sys.stderr)
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return 1
+    else:
+        print(json.dumps(reviewed, ensure_ascii=False, indent=2))
     print(json.dumps(summary), file=sys.stderr)
     return 0
 
@@ -1009,7 +1033,7 @@ def main(argv=None):
     n = sub.add_parser("counts"); n.add_argument("raw"); n.add_argument("--decisions"); n.set_defaults(fn=cmd_counts)
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
     s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
-    b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.set_defaults(fn=cmd_apply_bom)
+    b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.add_argument("--out"); b.set_defaults(fn=cmd_apply_bom)
     for name, fn in (("index", cmd_index), ("texts", cmd_texts)):
         r = sub.add_parser(name); r.add_argument("raw"); r.add_argument("--root"); r.add_argument("--origin"); r.set_defaults(fn=fn)
         if name == "index":

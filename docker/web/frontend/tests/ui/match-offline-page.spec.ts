@@ -146,8 +146,12 @@ test("the page cannot make the reviewed SBOM and says how to do it on the comman
   const dialog = page.getByRole("dialog");
   const instruction = dialog.getByTestId("match-apply-offline");
   await expect(instruction).toContainText("results folder");
-  await expect(instruction).toContainText("apply-bom Demo_1.0_bom.json Demo_1.0_vendored_raw.json snippet-decisions.json > Demo_1.0_bom.reviewed.json");
+  await expect(instruction).toContainText("apply-bom 'Demo_1.0_bom.json' 'Demo_1.0_vendored_raw.json' snippet-decisions.json --out 'Demo_1.0_bom.reviewed.json'");
   await expect(instruction).toContainText("docker run");
+  await expect(instruction).toContainText("MSYS_NO_PATHCONV=1 docker run");
+  await expect(instruction).toContainText('-v "${PWD}:/work"');
+  await expect(instruction).toContainText('-v "%cd%:/work"');
+  expect(await instruction.innerText()).not.toContain(">");
   await expect(dialog.getByRole("button", { name: "Make", exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).last().click();
   await expect(dialog).toHaveCount(0);
@@ -182,6 +186,8 @@ test("the page makes no request beyond its own file", async ({ page }) => {
   // The page's own policy refuses anything else.
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
   expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain("base-uri 'none'");
+  expect(policy).toContain("form-action 'none'");
 });
 
 test("a browser that refuses storage keeps the decisions for the visit and warns", async ({ page }) => {
@@ -193,6 +199,7 @@ test("a browser that refuses storage keeps the decisions for the visit and warns
   await page.getByRole("dialog").getByRole("textbox").fill("Kim");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("offline-no-storage")).toContainText("Download the decisions file before you close it.");
+  await expect(page.getByTestId("offline-no-storage")).toContainText("does not let the page keep");
   await expect(page.getByTestId("match-last")).toContainText("alpha");
   await page.getByRole("link", { name: /^Decided/ }).click();
   await expect(rows(page)).toHaveCount(1);
@@ -214,7 +221,7 @@ test("a full browser store keeps every decision for the visit and the downloaded
     await page.keyboard.press("a");
   }
   // The third write was refused: the banner says so, and nothing was dropped.
-  await expect(page.getByTestId("offline-no-storage")).toBeVisible();
+  await expect(page.getByTestId("offline-no-storage")).toContainText("is full");
   await page.getByRole("link", { name: /^Decided/ }).click();
   await expect(rows(page)).toHaveCount(3);
   await page.getByRole("button", { name: "Decisions file", exact: true }).click();
