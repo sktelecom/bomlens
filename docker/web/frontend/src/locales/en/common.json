@@ -144,7 +144,9 @@
       "pickOf": "Select {{name}} ({{of}})",
       "cancel": "Cancel",
       "capped": "{{n}} are saved now. {{rest}} more stay selected for the next time.",
-      "cancelled": "Stopped after {{done}} of {{total}}. The rest stay selected."
+      "cancelled": "Stopped after {{done}} of {{total}}. The rest stay selected.",
+      "undoAll_one": "Undo all {{n}}",
+      "undoAll_other": "Undo all {{n}}"
     },
     "detail": {
       "source": "Source",
@@ -359,7 +361,7 @@
       "version": "Correct the version",
       "pick": "Compare a candidate (several sources)",
       "confirm": "Decide for the compared candidate",
-      "undo": "Undo the last decision",
+      "undo": "Undo the last decision. After a bulk decision, Undo all in the list's foot takes back the whole bulk",
       "search": "Search the list",
       "save": "Save the open form",
       "close": "Close the open form",

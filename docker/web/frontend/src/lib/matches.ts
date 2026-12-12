@@ -428,7 +428,7 @@ export interface BulkPlan {
   differs: number;
   /** Items the decision does not exist for (a contest cannot be "added"). */
   unsupported: number;
-  /** Of the eligible, those under a copyleft license. */
+  /** Of the batch, those under a copyleft license. */
   copyleft: number;
   /** Whether the reason is left out, may be given, or must be given. */
   reason: "none" | "optional" | "required";
@@ -451,7 +451,7 @@ export function bulkPlan(items: readonly MatchItem[], kind: BulkKind): BulkPlan 
     batch: eligible.slice(0, BULK_MAX),
     differs,
     unsupported,
-    copyleft: eligible.filter(isCopyleft).length,
+    copyleft: eligible.slice(0, BULK_MAX).filter(isCopyleft).length,
     reason: needs ? "required" : kind === "ours" || kind === "coincidence" ? "optional" : "none",
   };
 }

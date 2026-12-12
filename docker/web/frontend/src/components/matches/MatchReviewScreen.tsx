@@ -29,22 +29,22 @@ import {
   saveMatchDecision,
   undoMatchDecision,
 } from "@/lib/api";
+import { IS_STATIC_DEMO } from "@/lib/demo";
 import { useFormatNumber } from "@/lib/format";
 import { reviewedSbomName, reviewPage } from "@/lib/matchReview";
-import { IS_STATIC_DEMO } from "@/lib/demo";
 import {
   asTab,
   BULK_KINDS,
   type BulkKind,
   bulkPlan,
   buildEntry,
-  endsWithEntries,
   canSelectIn,
   decidedProgress,
   type DecisionFields,
   decisionKinds,
   decisionsFile,
   defaultTab,
+  endsWithEntries,
   entryName,
   isOneStep,
   itemKey,
@@ -156,6 +156,9 @@ export function MatchReviewScreen({
   /** The last bulk decision, for taking all of it back at once. */
   const [bulk, setBulk] = useState<{ entries: MatchDecision[]; what: string } | null>(null);
   const cancelBulk = useRef(false);
+  /** Counts the changes made here, so a late answer of an earlier one is let go. */
+  const changes = useRef(0);
+  const [progressSaid, setProgressSaid] = useState("");
   const anchor = useRef<string | null>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -172,9 +175,9 @@ export function MatchReviewScreen({
   }, []);
 
   /** Loads again; answers with the saved decisions, or null when they could not be read. */
-  const reload = useCallback(async (): Promise<MatchDecision[] | null> => {
+  const reload = useCallback(async (stale?: () => boolean): Promise<MatchDecision[] | null> => {
     const got = await loadMatchReview(scanId);
-    if (!alive.current) return null;
+    if (!alive.current || stale?.()) return null;
     if (got.ok) setLoad({ status: "ready", data: got });
     else setLoad({ status: got.code === "no_review_data" ? "none" : "error" });
     return got.ok ? got.decisions : null;
@@ -304,6 +307,7 @@ export function MatchReviewScreen({
 
   const submit = async (entry: MatchDecision, item: MatchItem) => {
     if (!data || busy) return;
+    changes.current++;
     setBulk(null);
     setBusy(true);
     setError(null);
@@ -349,6 +353,7 @@ export function MatchReviewScreen({
   /** Takes back the last decision, or, after a bulk decision and unless `one`, all of it. */
   const undo = async (one = false) => {
     if (!data?.decisions.length || busy) return;
+    changes.current++;
     if (bulkLive && !one) return void undoBulk(bulkLive);
     setBusy(true);
     setNotice(null);
@@ -381,8 +386,9 @@ export function MatchReviewScreen({
 
   /** Keeps a bulk for Undo only when the saved decisions, as the server now has them, still end with its entries. */
   const settleBulk = async (entries: MatchDecision[], what: string) => {
-    const decisions = await reload();
-    if (!alive.current) return;
+    const mine = ++changes.current;
+    const decisions = await reload(() => changes.current !== mine);
+    if (!alive.current || changes.current !== mine) return;
     setBulk(decisions && endsWithEntries(decisions, entries) ? { entries, what } : null);
   };
 
@@ -390,6 +396,7 @@ export function MatchReviewScreen({
   const undoBulk = async (b: { entries: MatchDecision[]; what: string }) => {
     if (!data || busy) return;
     if (!endsWithEntries(data.decisions, b.entries)) return setBulk(null);
+    changes.current++;
     const n = b.entries.length;
     setBusy(true);
     setNotice(null);
@@ -488,9 +495,13 @@ export function MatchReviewScreen({
     setError(null);
     setNotice(null);
     setBulk(null);
+    changes.current++;
     cancelBulk.current = false;
     setDialog(null);
     setBulkProgress({ done: 0, total });
+    setProgressSaid("");
+    // The menu button is replaced by Cancel: the focus goes there.
+    window.setTimeout(() => splitRef.current?.querySelector<HTMLElement>('[data-testid="match-bulk-cancel"]')?.focus(), 50);
     let version = data.version;
     const done: MatchDecisionSaved[] = [];
     const saved = new Set<string>();
@@ -512,19 +523,20 @@ export function MatchReviewScreen({
       done.push(res);
       saved.add(itemKey(item));
       setBulkProgress({ done: done.length, total });
+      if (done.length % 25 === 0) {
+        setProgressSaid(t("matches.bulk.progress", { done: fmt(done.length), total: fmt(total) }));
+      }
     }
     if (done.length) patchCounts(done[done.length - 1].counts);
     mergeAll(done, false);
     setBusy(false);
     setBulkProgress(null);
+    setProgressSaid("");
     setDialog(null);
-    // What was saved leaves the choice. What was not stays ticked, and so does what a
-    // save of this size left over.
-    const more = new Set(plan.eligible.slice(total).map(itemKey));
-    setTicked((was) => ({
-      tab: was.tab,
-      keys: new Set([...was.keys].filter((k) => (refused || stopped ? !saved.has(k) : more.has(k)))),
-    }));
+    // What was saved leaves the choice. Whatever was not saved stays ticked: what a
+    // stopped or refused save did not reach, what this size of save left over, and
+    // what the decision does not apply to.
+    setTicked((was) => ({ tab: was.tab, keys: new Set([...was.keys].filter((k) => !saved.has(k))) }));
     const entries = done.map((r) => r.entry);
     const what = t(`matches.done.${kind}`);
     setJustSaved(done.length > 0 && !refused);
@@ -549,6 +561,7 @@ export function MatchReviewScreen({
   const importFile = async (file: File) => {
     setNotice(null);
     setBulk(null);
+    changes.current++;
     const res = await importMatchDecisions(scanId, await file.text());
     if (!alive.current) return;
     if (!res.ok) {
@@ -556,7 +569,6 @@ export function MatchReviewScreen({
       setNotice(t(`matches.error.${key}`));
       return;
     }
-    setBulk(null);
     setNotice(t("matches.imported", { added: fmt(res.added), skipped: fmt(res.skipped) }));
     await reload();
   };
@@ -638,7 +650,7 @@ export function MatchReviewScreen({
     if (key === "u") {
       if (!inScreen) return;
       take();
-      void undo();
+      void undo(true);
       return;
     }
     if (!selected) return;
@@ -894,28 +906,27 @@ export function MatchReviewScreen({
                         busy,
                         bar: (
                           <>
-                            <p
-                              className={bulkProgress ? "bl-mr-progress bl-small bl-flat" : "bl-mr-progress"}
-                              role="status"
-                              data-testid="match-bulk-progress"
-                            >
-                              {bulkProgress
-                                ? t("matches.bulk.progress", { done: fmt(bulkProgress.done), total: fmt(bulkProgress.total) })
-                                : ""}
-                            </p>
-                          <BulkBar
-                            count={tickedItems.length}
-                            hidden={hiddenTicked}
-                            differs={tickedItems.filter((i) => i.kind === "contest" && i.differs).length}
-                            eligible={eligibleCounts}
-                            busy={busy}
-                            saving={bulkProgress !== null}
-                            onCancel={() => {
-                              cancelBulk.current = true;
-                            }}
-                            onDecide={askBulk}
-                            onClear={() => changeKeys((next) => next.clear())}
-                          />
+                            <span className="bl-visually-hidden" role="status">
+                              {progressSaid}
+                            </span>
+                            {bulkProgress && (
+                              <p className="bl-mr-progress bl-small bl-flat" data-testid="match-bulk-progress">
+                                {t("matches.bulk.progress", { done: fmt(bulkProgress.done), total: fmt(bulkProgress.total) })}
+                              </p>
+                            )}
+                            <BulkBar
+                              count={tickedItems.length}
+                              hidden={hiddenTicked}
+                              differs={tickedItems.filter((i) => i.kind === "contest" && i.differs).length}
+                              eligible={eligibleCounts}
+                              busy={busy}
+                              saving={bulkProgress !== null}
+                              onCancel={() => {
+                                cancelBulk.current = true;
+                              }}
+                              onDecide={askBulk}
+                              onClear={() => changeKeys((next) => next.clear())}
+                            />
                           </>
                         ),
                       }
@@ -927,8 +938,8 @@ export function MatchReviewScreen({
                       <span data-testid="match-bulk-done">
                         {t("matches.bulk.done", { count: bulkLive.entries.length, n: fmt(bulkLive.entries.length), what: bulkLive.what })}
                       </span>
-                      <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} aria-keyshortcuts="u" onClick={() => void undo()}>
-                        {t("matches.decide.undo")}
+                      <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} onClick={() => void undo()}>
+                        {t("matches.bulk.undoAll", { count: bulkLive.entries.length, n: fmt(bulkLive.entries.length) })}
                       </Button>
                     </>
                   ) : lastEntry ? (

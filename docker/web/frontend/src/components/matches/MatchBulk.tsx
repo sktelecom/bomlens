@@ -53,7 +53,7 @@ export function BulkBar({
         </p>
       )}
       {saving ? (
-        <Button size="small" onClick={onCancel}>
+        <Button size="small" data-testid="match-bulk-cancel" onClick={onCancel}>
           {t("matches.bulk.cancel")}
         </Button>
       ) : (

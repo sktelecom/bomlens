@@ -656,6 +656,8 @@ test("a source with candidates that differ is left out and the bar says how many
   await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 6 items");
   await expect(page.locator('.bl-mr-item[aria-current="true"]')).toBeFocused();
   expect(server.sent).toHaveLength(6);
+  // The contest the decision left out stays ticked.
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("1 selected");
   expect(server.decisions.some((d) => d.contest)).toBe(false);
 });
 
@@ -737,7 +739,7 @@ test("a bulk undo that meets a change made elsewhere says how far it got", async
     }
     return route.fallback();
   });
-  await page.keyboard.press("u");
+  await page.getByTestId("match-bulk-done").locator("xpath=..").getByRole("button", { name: "Undo all 2" }).click();
   await expect(page.getByTestId("match-notice")).toContainText("Undid 1 of 2");
   expect(server.decisions).toHaveLength(1);
 });
@@ -829,12 +831,13 @@ test("Cancel stops the save between items and keeps the rest ticked", async ({ p
   await confirm(page).getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("match-bulk-progress")).toContainText("Saving 1 of 4");
   await expect(pick(page, "gen3")).toBeDisabled();
+  await expect(bar(page).getByRole("button", { name: "Cancel" })).toBeFocused();
   await bar(page).getByRole("button", { name: "Cancel" }).click();
   open();
   await expect(page.getByTestId("match-notice")).toContainText("Stopped after 2 of 4");
   expect(server.decisions).toHaveLength(2);
   await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("2 selected");
-  await expect(page.getByTestId("match-bulk-progress")).toHaveText("");
+  await expect(page.getByTestId("match-bulk-progress")).toHaveCount(0);
 });
 
 test("rows with the same name get different checkbox names", async ({ page }) => {
@@ -866,4 +869,17 @@ test("the bulk menu is off when nothing ticked fits any decision", async ({ page
   await expect(bar(page).getByRole("button", { name: "Decide selected" })).toBeDisabled();
   await pick(page, "gen1").click();
   await expect(bar(page).getByRole("button", { name: "Decide selected" })).toBeEnabled();
+});
+
+test("the u key undoes one decision even after a bulk, and the bulk keeps the rest", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen1").click();
+  await pick(page, "gen2").click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 2 items");
+  await page.keyboard.press("u");
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 1 item");
+  expect(server.sent.filter((b) => b.undo)).toHaveLength(1);
+  expect(server.decisions).toHaveLength(1);
 });
