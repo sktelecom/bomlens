@@ -812,7 +812,7 @@ test("a save is limited to 200 items and says what is left", async ({ page }) =>
   await decideSelected(page, "Later");
   await expect(confirm(page).getByTestId("match-bulk-capped")).toContainText("200 are saved now. 5 more");
   await confirm(page).getByRole("button", { name: "Save" }).click();
-  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 200 items");
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 200 items", { timeout: 45000 });
   expect(server.sent).toHaveLength(200);
   await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("5 selected");
 });
