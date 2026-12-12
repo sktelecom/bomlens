@@ -101,14 +101,14 @@ The report checks the SBOM's own fields row by row against the selected profile.
 | Row | Default profile | `skt-submission` |
 |-----|-----------------|------------------|
 | Spec version (CycloneDX v1.3–1.7, SPDX v2.2–2.3), timestamp, tool info | `fail` | `fail` |
-| Top-level component name and version | `fail`; a fixed name such as `.` or `/scan` is `warn` | `fail` |
+| Top-level component name and version | `fail`; a fixed name such as `.` or `/scan` is `warn` | `fail`, also when they differ from the file name `{name}_{version}_bom.json` |
 | Name and version coverage of package components (100%) | `fail` | `fail` |
 | PURL coverage | `fail` under 90% | `fail` under 100% |
 | PURL syntax, and the namespace a type requires (`pkg:maven/<groupId>/...`) | `fail` | `fail` |
 | `pkg:generic` | `warn` | `fail` |
 | PURL type defined by purl-spec | `warn` | `fail` |
 | OS package namespace names a distribution; version value is a version | `warn` | `fail` |
-| Transitive dependencies | `fail` | `fail` |
+| Transitive dependencies (two or more package components) | `fail` | `fail` |
 | Version needed (a version or the supplier's reason) | not checked | `fail` |
 | No upstream purl | not checked | `warn` |
 | License, hash and the other per-component fields; 2026 minimum elements | `warn` | `warn` |
