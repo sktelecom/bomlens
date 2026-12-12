@@ -166,6 +166,8 @@ export interface FakeReview {
   /** Bodies of the requests that save, undo, import or apply. */
   sent: Array<Record<string, unknown>>;
   decisions: Entry[];
+  /** A decision made by someone else, behind the screen's back. */
+  external: (entry: Entry) => void;
 }
 
 export type OriginRequest = { item: string; file: number };
@@ -203,7 +205,14 @@ export async function fakeReview(
     tree?: string[];
   } = {},
 ): Promise<FakeReview> {
-  const state: FakeReview = { sent: [], decisions: [] };
+  const state: FakeReview = {
+    sent: [],
+    decisions: [],
+    external: (entry) => {
+      state.decisions.push(entry);
+      version++;
+    },
+  };
   let version = 0;
   let reviewed: null | { file: string; stale: boolean } = null;
 

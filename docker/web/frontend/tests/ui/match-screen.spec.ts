@@ -245,6 +245,15 @@ for (const theme of ["light", "dark"]) {
     await page.getByRole("dialog").waitFor();
     await check();
     await page.keyboard.press("Escape");
+    // The bulk bar and its question.
+    await page.getByRole("checkbox", { name: /^Select / }).first().check();
+    await page.getByTestId("match-bulk-bar").waitFor();
+    await check();
+    await page.getByRole("button", { name: "Decide selected" }).click();
+    await page.getByRole("menuitem", { name: "Our own code" }).click();
+    await page.getByRole("dialog").waitFor();
+    await check();
+    await page.keyboard.press("Escape");
     await page.goto("/#/scan/demo_1.0");
     await page.getByTestId("match-tabs").waitFor();
     await check();
@@ -548,4 +557,329 @@ test("with fetching switched off there is nothing to try again", async ({ page }
   const card = page.getByTestId("origin-missing");
   await expect(card).toContainText("switched off");
   await expect(card.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
+// ---- deciding several at once ----
+
+const gen = (n: number) => ({
+  ...ITEMS[1],
+  key: `pkg:github/example/gen${n}`,
+  id: `pkg:github/example/gen${n}`,
+  name: `gen${n}`,
+  files: [{ ...ITEMS[1].files[0], path: `src/gen${n}/a.c`, rkey: `r:gen${n}`, akey: `a:gen${n}` }],
+});
+// A contest the bulk bar must leave out, a copyleft source, five plain ones and one to check again.
+const MANY = [ITEMS[0], ITEMS[2], gen(1), gen(2), gen(3), gen(4), gen(5), ITEMS[3]];
+
+async function openMany(page: Page) {
+  const server = await fakeReview(page, { items: MANY });
+  await page.addInitScript(() => localStorage.setItem("bomlens.reviewer", "Kim"));
+  await page.goto(REVIEW);
+  await page.getByTestId("match-detail").waitFor();
+  return server;
+}
+const pick = (page: Page, name: string) => page.getByRole("checkbox", { name: `Select ${name}`, exact: true });
+const bar = (page: Page) => page.getByTestId("match-bulk-bar");
+async function decideSelected(page: Page, what: string) {
+  await bar(page).getByRole("button", { name: "Decide selected" }).click();
+  await page.getByRole("menuitem", { name: what, exact: true }).click();
+}
+const confirm = (page: Page) => page.getByRole("dialog");
+
+test("a row can be ticked without moving the chosen row, and Shift extends the range", async ({ page }) => {
+  await openMany(page);
+  await expect(bar(page)).toHaveCount(0);
+  const before = await heading(page).textContent();
+  await pick(page, "gen1").click();
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("1 selected");
+  await expect(heading(page)).toHaveText(before!);
+  await pick(page, "gen4").click({ modifiers: ["Shift"] });
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("4 selected");
+  for (const n of [1, 2, 3, 4]) await expect(pick(page, `gen${n}`)).toBeChecked();
+  await expect(pick(page, "gen5")).not.toBeChecked();
+  // Shift on a ticked row unticks the range.
+  await pick(page, "gen2").click({ modifiers: ["Shift"] });
+  for (const n of [2, 3, 4]) await expect(pick(page, `gen${n}`)).not.toBeChecked();
+  await expect(pick(page, "gen1")).toBeChecked();
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("1 selected");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("the checkbox works from the keyboard and leaves j and k to move the rows", async ({ page }) => {
+  await openMany(page);
+  const box = pick(page, "gen2");
+  await box.focus();
+  await page.keyboard.press("Space");
+  await expect(box).toBeChecked();
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("1 selected");
+  const before = await heading(page).textContent();
+  await page.keyboard.press("j");
+  await expect(heading(page)).not.toHaveText(before!);
+  await page.keyboard.press("k");
+  await expect(heading(page)).toHaveText(before!);
+  await box.focus();
+  await page.keyboard.press("Space");
+  await expect(bar(page)).toHaveCount(0);
+});
+
+test("select all shown ticks the filtered rows, and a coincidence is saved once for each", async ({ page }) => {
+  const server = await openMany(page);
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("gen");
+  await page.getByTestId("match-select-all").check();
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("5 selected");
+  await decideSelected(page, "Coincidence");
+  const dialog = confirm(page);
+  await expect(dialog).toContainText("5 items");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 5 items: Coincidence");
+  // Every row of the search was decided, so the focus goes to the search box.
+  await expect(page.getByRole("textbox", { name: "Search by name or file" })).toBeFocused();
+  await expect(bar(page)).toHaveCount(0);
+  expect(server.sent.map((b) => b.version)).toEqual([0, 1, 2, 3, 4]);
+  expect(server.decisions.map((d) => d.component)).toEqual([1, 2, 3, 4, 5].map((n) => `pkg:github/example/gen${n}`));
+  expect(server.decisions.every((d) => d.decision === "coincidence" && d.reviewer === "Kim")).toBe(true);
+  await expect(page.getByTestId("match-screen-progress")).toContainText("of");
+});
+
+test("a source with candidates that differ is left out and the bar says how many", async ({ page }) => {
+  const server = await openMany(page);
+  await page.getByTestId("match-select-all").check();
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("7 selected");
+  await expect(bar(page).getByTestId("match-bulk-left-out")).toHaveText(
+    "1 left out: multiple sources with different obligations.",
+  );
+  await decideSelected(page, "Later");
+  const dialog = confirm(page);
+  await expect(dialog.getByTestId("match-bulk-dialog-left-out")).toContainText("1 left out");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 6 items");
+  await expect(page.locator('.bl-mr-item[aria-current="true"]')).toBeFocused();
+  expect(server.sent).toHaveLength(6);
+  // The contest the decision left out stays ticked.
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("1 selected");
+  expect(server.decisions.some((d) => d.contest)).toBe(false);
+});
+
+test("a copyleft item is counted in the question, and our code needs one reason for all", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "zcodec").click();
+  await pick(page, "gen1").click();
+  await decideSelected(page, "Our own code");
+  const dialog = confirm(page);
+  await expect(dialog.getByTestId("match-bulk-copyleft")).toContainText("1 of these items is under a copyleft license");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("Give a reason.");
+  expect(server.sent).toHaveLength(0);
+  await dialog.getByRole("textbox").fill("internal repo");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 2 items");
+  expect(server.decisions.map((d) => [d.decision, d.reason])).toEqual([
+    ["ours", "internal repo"],
+    ["ours", "internal repo"],
+  ]);
+});
+
+test("adding as third-party code takes the same reason as the single decision", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen1").click();
+  await decideSelected(page, "Add as third-party code");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  expect(server.decisions[0]).toMatchObject({ decision: "add", component: "pkg:github/example/gen1" });
+  expect(server.decisions[0].reason).toBeTruthy();
+});
+
+test("Undo takes back exactly the decisions of the bulk, newest first", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen1").click();
+  await pick(page, "gen3").click({ modifiers: ["Shift"] });
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 3 items");
+  await page.getByTestId("match-bulk-done").locator("xpath=..").getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.sent.slice(3)).toEqual([
+    { version: 3, undo: true },
+    { version: 4, undo: true },
+    { version: 5, undo: true },
+  ]);
+  expect(server.decisions).toHaveLength(0);
+  await expect(rows(page).filter({ hasText: "gen1" })).toHaveCount(1);
+});
+
+test("a save that fails stops, says how many were saved and keeps the rest selected", async ({ page }) => {
+  const server = await openMany(page);
+  let calls = 0;
+  await page.route(/\/match-review\/decisions\?/, (route) => {
+    if (++calls === 3) return route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"boom"}' });
+    return route.fallback();
+  });
+  for (const n of [1, 2, 3, 4]) await pick(page, `gen${n}`).click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-notice")).toContainText("Saved 2 of 4");
+  expect(server.decisions).toHaveLength(2);
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("2 selected");
+  await expect(pick(page, "gen3")).toBeChecked();
+  await expect(pick(page, "gen1")).toHaveCount(0);
+});
+
+test("a bulk undo that meets a change made elsewhere says how far it got", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen1").click();
+  await pick(page, "gen2").click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  let undos = 0;
+  await page.route(/\/match-review\/decisions\?/, (route) => {
+    if (route.request().postDataJSON().undo && ++undos === 2) {
+      return route.fulfill({ status: 409, contentType: "application/json", body: '{"error":"changed","version":9}' });
+    }
+    return route.fallback();
+  });
+  await page.getByTestId("match-bulk-done").locator("xpath=..").getByRole("button", { name: "Undo all 2" }).click();
+  await expect(page.getByTestId("match-notice")).toContainText("Undid 1 of 2");
+  expect(server.decisions).toHaveLength(1);
+});
+
+test("the choice is kept when a search hides rows, with their count, and ends with the tab", async ({ page }) => {
+  await openMany(page);
+  await pick(page, "gen1").click();
+  await pick(page, "gen2").click();
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("gen2");
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("2 selected");
+  await expect(bar(page).getByTestId("match-bulk-hidden")).toHaveText("(1 not shown)");
+  await page.getByRole("textbox", { name: "Search by name or file" }).fill("");
+  await expect(bar(page).getByTestId("match-bulk-hidden")).toHaveCount(0);
+  await page.getByRole("link", { name: /^Check again/ }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /^Select / }).first()).not.toBeChecked();
+  await page.getByRole("link", { name: /^To decide/ }).click();
+  await expect(bar(page)).toHaveCount(0);
+  await expect(pick(page, "gen1")).not.toBeChecked();
+});
+
+test("only lists that wait for a decision have checkboxes", async ({ page }) => {
+  await openMany(page);
+  await page.getByRole("link", { name: /^Confirmed by evidence/ }).click();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("a save refused after someone else decided leaves Undo with nothing of theirs to take back", async ({ page }) => {
+  const server = await openMany(page);
+  let calls = 0;
+  await page.route(/\/match-review\/decisions\?/, (route) => {
+    if (++calls === 2) server.external({ decision: "coincidence", component: "pkg:github/example/zcodec", reviewer: "Lee" });
+    return route.fallback();
+  });
+  for (const n of [1, 2, 3]) await pick(page, `gen${n}`).click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-notice")).toContainText("Saved 1 of 3");
+  await expect(page.getByTestId("match-last")).toContainText("Last decision");
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.decisions.map((d) => d.reviewer)).toEqual(["Kim", "Lee"]);
+  expect(server.sent.some((b) => b.undo)).toBe(false);
+});
+
+test("decisions loaded from a file end the bulk Undo", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen1").click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toBeVisible();
+  const list = [{ decision: "later", component: "pkg:github/example/gen2", reviewer: "Lee" }];
+  await page.locator('[data-testid="match-screen"] input[type="file"]').setInputFiles({
+    name: "d.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(list)),
+  });
+  await expect(page.getByTestId("match-notice")).toContainText("Decisions loaded");
+  await expect(page.getByTestId("match-bulk-done")).toHaveCount(0);
+  expect(server.sent.some((b) => b.undo)).toBe(false);
+});
+
+test("a save is limited to 200 items and says what is left", async ({ page }) => {
+  test.setTimeout(60000);
+  const many = Array.from({ length: 205 }, (_, i) => gen(1000 + i));
+  const server = await fakeReview(page, { items: many });
+  await page.addInitScript(() => localStorage.setItem("bomlens.reviewer", "Kim"));
+  await page.goto(REVIEW);
+  await page.getByTestId("match-select-all").check();
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("205 selected");
+  await decideSelected(page, "Later");
+  await expect(confirm(page).getByTestId("match-bulk-capped")).toContainText("200 are saved now. 5 more");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 200 items", { timeout: 45000 });
+  expect(server.sent).toHaveLength(200);
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("5 selected");
+});
+
+test("Cancel stops the save between items and keeps the rest ticked", async ({ page }) => {
+  const server = await openMany(page);
+  let open!: () => void;
+  const gate = new Promise<void>((r) => (open = r));
+  let calls = 0;
+  await page.route(/\/match-review\/decisions\?/, async (route) => {
+    if (++calls === 2) await gate;
+    return route.fallback();
+  });
+  for (const n of [1, 2, 3, 4]) await pick(page, `gen${n}`).click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-progress")).toContainText("Saving 1 of 4");
+  await expect(pick(page, "gen3")).toBeDisabled();
+  await expect(bar(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+  await bar(page).getByRole("button", { name: "Cancel" }).click();
+  open();
+  await expect(page.getByTestId("match-notice")).toContainText("Stopped after 2 of 4");
+  expect(server.decisions).toHaveLength(2);
+  await expect(bar(page).getByTestId("match-bulk-count")).toHaveText("2 selected");
+  await expect(page.getByTestId("match-bulk-progress")).toHaveCount(0);
+});
+
+test("rows with the same name get different checkbox names", async ({ page }) => {
+  const twin = { ...gen(1), key: "pkg:github/example/other", id: "pkg:github/example/other", purl: "pkg:github/other/gen1" };
+  const server = await fakeReview(page, { items: [gen(1), twin] });
+  await page.addInitScript(() => localStorage.setItem("bomlens.reviewer", "Kim"));
+  await page.goto(REVIEW);
+  await expect(page.getByRole("checkbox", { name: /^Select gen1 \(/ })).toHaveCount(2);
+  expect(server.sent).toHaveLength(0);
+});
+
+test("a decision key on another row's tick box does nothing, and on the open row's decides it", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen3").focus();
+  await page.keyboard.press("a");
+  expect(server.sent).toHaveLength(0);
+  const current = await heading(page).textContent();
+  await page.getByTestId("match-rows").getByRole("link", { name: /gen2/ }).click();
+  await expect(heading(page)).toHaveText("gen2");
+  await pick(page, "gen2").focus();
+  await page.keyboard.press("a");
+  await expect.poll(() => server.sent.length).toBe(1);
+  expect(current).not.toBeNull();
+});
+
+test("the bulk menu is off when nothing ticked fits any decision", async ({ page }) => {
+  await openMany(page);
+  await pick(page, "src/net/checksum.c").click();
+  await expect(bar(page).getByRole("button", { name: "Decide selected" })).toBeDisabled();
+  await pick(page, "gen1").click();
+  await expect(bar(page).getByRole("button", { name: "Decide selected" })).toBeEnabled();
+});
+
+test("the u key undoes one decision even after a bulk, and the bulk keeps the rest", async ({ page }) => {
+  const server = await openMany(page);
+  await pick(page, "gen1").click();
+  await pick(page, "gen2").click();
+  await decideSelected(page, "Coincidence");
+  await confirm(page).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 2 items");
+  await page.keyboard.press("u");
+  await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 1 item");
+  expect(server.sent.filter((b) => b.undo)).toHaveLength(1);
+  expect(server.decisions).toHaveLength(1);
 });
