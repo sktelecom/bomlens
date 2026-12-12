@@ -1860,14 +1860,23 @@ shash=$(jq -r '.checks[] | select(.id=="hash") | "\(.status)|\(.naKind // "")"' 
 snar=$(jq -r '[.checks[] | select((.naKind // "")=="not-applicable")] | length' "$WORK/solo_conformance.json")
 [ "$snar" -ge 8 ] && pass "every empty-denominator check is marked ($snar of them)" || fail "not-applicable count=$snar, expected at least 8"
 grep -q "해당 없음" "$WORK/solo_conformance.md" 2>/dev/null && fail "the English report should not carry the Korean label" || pass "the English report keeps its own wording"
-# With parts present and no edges, the check must still fail.
+# The graph check counts package components: a dataset alone is nothing to
+# relate, while two packages with no edges still fail.
 jq '{bomFormat, specVersion, version,
      metadata: (.metadata + {component: (.components[0])}),
      components: [{"type":"data","name":"org/ds","bom-ref":"dataset:org/ds"}],
+     dependencies: []}' "$FIX/aibom-owasp-1_7.json" > "$WORK/dsonly_bom.json"
+bash "$LIB/validate-sbom.sh" "$WORK/dsonly_bom.json" "$WORK/dsonly" "dsonly" >/dev/null 2>&1
+dtrans=$(jq -r '.checks[] | select(.id=="transitive") | "\(.status)|\(.naKind // "")"' "$WORK/dsonly_conformance.json")
+[ "$dtrans" = "warn|not-applicable" ] && pass "a dataset with no edges is not a graph gap" || fail "transitive='$dtrans', expected warn|not-applicable"
+jq '{bomFormat, specVersion, version,
+     metadata: (.metadata + {component: (.components[0])}),
+     components: [{"type":"library","name":"torch","version":"2.5.1","purl":"pkg:pypi/torch@2.5.1","bom-ref":"pkg:pypi/torch@2.5.1"},
+                  {"type":"library","name":"numpy","version":"2.1.0","purl":"pkg:pypi/numpy@2.1.0","bom-ref":"pkg:pypi/numpy@2.1.0"}],
      dependencies: []}' "$FIX/aibom-owasp-1_7.json" > "$WORK/parts_bom.json"
 bash "$LIB/validate-sbom.sh" "$WORK/parts_bom.json" "$WORK/parts" "parts" >/dev/null 2>&1
 ptrans=$(jq -r '.checks[] | select(.id=="transitive") | .status' "$WORK/parts_conformance.json")
-[ "$ptrans" = "fail" ] && pass "a document with parts and no edges still fails" || fail "transitive='$ptrans' with parts present, expected fail"
+[ "$ptrans" = "fail" ] && pass "a document with two packages and no edges still fails" || fail "transitive='$ptrans' with two packages, expected fail"
 
 echo "== performance metrics on a root model satisfy the KPI element =="
 # The registry subject reaches both places, but this one element spelled out its

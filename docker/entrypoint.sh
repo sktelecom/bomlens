@@ -1394,6 +1394,10 @@ case "$SCAN_MODE" in
                 fi ;;
         esac
         export ER_INPUT_IMAGE
+        # The image's own purl (pkg:oci, with the digest above when there is
+        # one): syft writes none, and the image stays in the SBOM as a component
+        # once stamp-metadata.sh puts the product root above it.
+        bash "$LIBDIR/image-purl.sh" "$OUTPUT_FILE" "$TARGET_IMAGE" "${ER_INPUT_IMAGE:-}" || true
         ;;
 
     BINARY)
@@ -2244,11 +2248,21 @@ sync_artifacts
 # Stamp the BOM's root component with the caller's --project/--version. ROOTFS is
 # stamped too: syft names a `dir:` scan's root component after the scan path
 # (/target), which is meaningless and leaks the container mount path — the same
-# leak stamp-metadata.sh fixes for cdxgen. IMAGE/BINARY/FIRMWARE/ANALYZE/MERGE keep
-# their own meaningful root (an image/file basename, a supplier's own identifier we
-# must preserve, or — for MERGE — the project root merge-sbom.sh already wrote).
-# See stamp-metadata.sh for the rationale.
+# leak stamp-metadata.sh fixes for cdxgen. IMAGE/BINARY/FIRMWARE are stamped with
+# --keep-target: the scanned image, file or firmware the scanner wrote as the
+# root stays in components[] (purl, digest and hashes included) and the stamped
+# root depends on it. ANALYZE/MERGE keep their own root (a supplier's own
+# identifier we must preserve, or, for MERGE, the project root merge-sbom.sh
+# already wrote). See stamp-metadata.sh for the rationale.
 case "$SCAN_MODE" in
+    IMAGE|BINARY|FIRMWARE)
+        # Fail closed like the source stamp below: an SBOM whose root does not
+        # carry the product name is not delivered.
+        er_phase stamp-metadata
+        bash "$LIBDIR/stamp-metadata.sh" --keep-target "$OUTPUT_FILE" "$PROJECT_NAME" "$PROJECT_VERSION"
+        er_record stamp-metadata ok "" "" "$ER_PHASE_STARTED"
+        er_phase_end
+        ;;
     SOURCE|POSTPROCESS|ROOTFS)
         # Outbound licence: what the project itself ships under, which decides
         # whether the licence-conflict check runs at all. cdxgen fills this from
@@ -2302,6 +2316,27 @@ case "$SCAN_MODE" in
             bash "$LIBDIR/stamp-yocto-root.sh" "$OUTPUT_FILE"
             er_record stamp-metadata ok "" "" "$ER_PHASE_STARTED"
             er_phase_end
+        fi
+        ;;
+esac
+
+# The Go components in their delivered form (go-components.py): the standard
+# library as pkg:github/golang/go@go<release> instead of pkg:golang/stdlib, and
+# the main module of a Go binary moved from components[] to the root's
+# bomlens:go-main-module (in a BINARY scan whatever its version, since the
+# binary is the product; elsewhere only an untagged one). Every mode that generates the SBOM; a received
+# one (ANALYZE) and a merge of SBOMs (MERGE) are left as they are. Before
+# component-versions, so the main module is not asked a version for, and
+# before normalize and the conformance check.
+case "$SCAN_MODE" in
+    SOURCE|POSTPROCESS|IMAGE|BINARY|ROOTFS|FIRMWARE)
+        if jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/"; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+            _go_args=()
+            [ "$SCAN_MODE" = BINARY ] && _go_args=(--binary)
+            if ! python3 "$LIBDIR/go-components.py" "${_go_args[@]}" "$OUTPUT_FILE"; then
+                echo "[WARN] the Go components could not be rewritten; the standard library keeps pkg:golang/stdlib and a Go binary's main module stays listed." >&2
+                mark_pipeline_warning "$OUTPUT_FILE" go-components
+            fi
         fi
         ;;
 esac
@@ -3317,7 +3352,9 @@ if [ "${GENERATE_SECURITY:-false}" != "true" ] || [ "${BOMLENS_GO_VULNDB:-true}"
     er_record go-vulndb disabled
 elif [ "$_trivy_db_ready" != true ]; then
     er_record go-vulndb skipped no_input "the security scan did not run"
-elif ! jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/[^@]+@."; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+elif ! jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/[^@]+@."; "i") or test("^pkg:github/golang/go@go."; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+    # The standard library is written as pkg:github/golang/go (go-components.py)
+    # and is matched as stdlib all the same.
     er_record go-vulndb skipped no_input "no Go module (pkg:golang) in the SBOM"
 elif [ ! -e "$_gv_db" ]; then
     if [ -n "${BOMLENS_GO_VULNDB_PATH:-}" ]; then
@@ -3406,7 +3443,7 @@ if [ -n "${VEX_FILE:-}" ]; then
                 fi
                 ;;
             3)
-                echo "[WARN] --vex skipped: the document describes $(printf '%s' "$vex_json" | jq -r '.vexProduct'), but this scan is $(printf '%s' "$vex_json" | jq -r '.scanProduct'). Use the VEX for this product and version." >&2
+                echo "[WARN] --vex skipped: the document describes $(printf '%s' "$vex_json" | jq -r '.vexProduct'), but this scan is $(printf '%s' "$vex_json" | jq -r '.scanProduct')$(printf '%s' "$vex_json" | jq -r 'if (.reason // "") != "" then ": " + .reason else "" end'). Use the VEX for this product and version." >&2
                 ;;
             4)
                 echo "[WARN] --vex skipped: the document holds too many statements to import." >&2

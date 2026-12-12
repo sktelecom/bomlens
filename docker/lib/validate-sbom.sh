@@ -197,6 +197,10 @@ fi
 # encoding is corrected, not the SBOM data.
 # shellcheck source=docker/lib/sbom-detect.sh
 . "$(dirname "$0")/sbom-detect.sh"
+# The file name as given, for the file-name row below: under --analyze it is
+# the name the supplier submitted, and for a scan it is the name BomLens wrote.
+# Read before the encoding step, which may hand back a temporary copy.
+SBOM_FILE_NAME="$(basename "$SBOM")"
 SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 
 # The AI usage a source scan records (bomlens:ai:usage: the models, AI services,
@@ -224,6 +228,41 @@ if jq -e '[(.components // [])[], (.services // [])[]]
         SBOM="$AI_USAGE_FREE"
     else
         echo "[validate] WARN: could not set the AI usage items aside; they are measured with the rest" >&2
+    fi
+fi
+
+# An image, binary or firmware scan keeps the scanned artifact (the image with
+# its pkg:oci purl, the file, the firmware) as a component marked
+# bomlens:scan-target, under a root named after the product, and links it from
+# the root (stamp-metadata.sh --keep-target). It is what the SBOM describes,
+# the same subject metadata.component names, not a part found in it, so it is
+# not measured as one: the checks run on a copy without it and without the
+# edges that only connect it, which is the document the scanner wrote with the
+# product's name on its root. Only artifact types are set aside, so a library
+# cannot be taken out of the measurement by marking it.
+if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+              and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
+    SCAN_TARGET_FREE=$(mktemp)
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}"' EXIT
+    if jq --arg root "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM" 2>/dev/null)" '
+           def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                    and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+           ([ .components[]? | select(tgt) | .["bom-ref"] // empty ]) as $gone
+           | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
+           .components |= map(select(tgt | not))
+           | if (.dependencies | type) == "array" then
+               .dependencies |= [ .[] | if type == "object" then
+                                    select(.ref | kept)
+                                    | (if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end)
+                                    # The root entry that only named the artifact goes too.
+                                    | select(($root != "" and .ref == $root and (.dependsOn | type) == "array"
+                                              and (.dependsOn | length) == 0) | not)
+                                  else . end ]
+             else . end' "$SBOM" > "$SCAN_TARGET_FREE" 2>/dev/null; then
+        echo "[validate] the scanned artifact ($(jq -r '[.components[]? | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) is what the SBOM describes, not measured as one of its components"
+        SBOM="$SCAN_TARGET_FREE"
+    else
+        echo "[validate] WARN: could not set the scanned artifact aside; it is measured as a component" >&2
     fi
 fi
 
@@ -512,16 +551,23 @@ cdx_checks() {
         detail:(if (\$knowntypes|length)==0 then \"purl type list unavailable\"
                 else \"\(\$unk_type|length) undefined type(s)\" end),
         missing:(\$unk_type[0:\$cap])},
+       # Edges relate packages, so the packages are what is counted (\$pkg, the
+       # set PURL coverage measures): a document with at most one package has
+       # nothing to relate, however many file, data or operating-system
+       # components it also lists. An image holding one jar is a file
+       # component (the jar path) and one library, and is not missing a graph.
        {id:\"transitive\", label:\"Transitive dependencies (graph edges)\", required:true,
-        source:(if \$tot==0 then \"na\" else \"auto\" end),
-        naKind:(if \$tot==0 then \"not-applicable\" else \"\" end),
-        detail_ko:(if \$dep_edges==0 and \$tot>0 then \"의존 관계 간선이 0개입니다. 구성요소 \(\$tot)개가 있지만 서로의 관계가 기록되지 않았습니다(직접 의존성만 읽는 대체 경로로 만든 SBOM에서 흔합니다).\" else \"\" end),
-        status:(if \$dep_edges>0 then \"pass\" elif \$tot==0 then \"warn\" else \"fail\" end),
-        detail:((if \$dep_edges==0 and \$tot==0 then \"nothing to relate\"
-                 elif \$dep_edges==0 then \"0 edge(s): \(\$tot) components are listed but none is related to another (common in an SBOM made by a fallback that reads direct dependencies only)\"
+        source:(if \$ptot==0 and \$dep_edges==0 then \"na\" else \"auto\" end),
+        naKind:(if \$ptot==0 and \$dep_edges==0 then \"not-applicable\" else \"\" end),
+        detail_ko:(if \$dep_edges==0 and \$ptot>1 then \"의존 관계 간선이 0개입니다. 패키지 구성요소 \(\$ptot)개가 있지만 서로의 관계가 기록되지 않았습니다(직접 의존성만 읽는 대체 경로로 만든 SBOM에서 흔합니다).\"
+                   elif \$dep_edges==0 and \$ptot==1 then \"패키지 구성요소가 1개뿐이라 기록할 의존 관계가 없습니다\" else \"\" end),
+        status:(if \$dep_edges>0 then \"pass\" elif \$ptot==0 then \"warn\" elif \$ptot==1 then \"pass\" else \"fail\" end),
+        detail:((if \$dep_edges==0 and \$ptot==0 then \"nothing to relate\"
+                 elif \$dep_edges==0 and \$ptot==1 then \"0 edge(s): one package component, nothing to relate\"
+                 elif \$dep_edges==0 then \"0 edge(s): \(\$ptot) package components are listed but none is related to another (common in an SBOM made by a fallback that reads direct dependencies only)\"
                  else \"\(\$dep_edges) edge(s)\" end)
                 + (if \$agg==\"\" then \"\"
-                   elif \$agg==\"unknown\" and \$dep_edges==0 and \$tot>0 then \", graph completeness unknown\"
+                   elif \$agg==\"unknown\" and \$dep_edges==0 and \$ptot>1 then \", graph completeness unknown\"
                    elif \$agg==\"unknown\" then \", graph completeness unknown (no positive evidence found, not a defect)\"
                    else \", declared \(\$agg)\" end)), missing:[]},
        {id:\"license\", label:\"License coverage (>= \(\$licmin)%, recommended)\", required:false,
@@ -1720,6 +1766,52 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
 fi
 
 # --------------------------------------------------------
+# Submission profile: the top-level component names the file. The submission
+# guide asks that metadata.component carry the same name and version as the
+# {name}_{version}_bom.json file it is submitted in, which is how BomLens names
+# both from --project and --version. The file name is the one given to this
+# check: the input file under --analyze, the generated file otherwise. The two
+# are compared the way BomLens writes the file name (characters other than
+# letters, digits, '.' and '-' become '_'), so "My App" 1.0 matches
+# My_App_1.0_bom.json. A file name with no underscore-delimited version-like
+# segment (a digit between two underscores) does not follow the pattern, and the
+# row is not applicable there. CycloneDX only.
+# --------------------------------------------------------
+if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ]; then
+    if FILE_ROW=$(jq -c --arg file "$SBOM_FILE_NAME" '
+        def safe: gsub("[^A-Za-z0-9.-]"; "_") | gsub("_+"; "_") | ltrimstr("_") | rtrimstr("_");
+        def s: if . == null then "" else tostring end;
+        (.metadata.component // {}) as $top
+        | ($top.name | s) as $n | ($top.version | s) as $v
+        | ([ $file | capture("^(?<name>.+)_(?<version>[^_]*[0-9][^_]*)_[^_]*$")? ] | first) as $exp
+        | if $exp == null then
+            [{id: "file-name-identity", label: "Top-level component matches the file name ({name}_{version}_bom.json)",
+              label_ko: "최상위 구성요소와 파일 이름 일치 ({name}_{version}_bom.json)",
+              required: false, source: "na", naKind: "not-applicable", status: "warn",
+              detail: ("the file name " + $file + " does not follow {name}_{version}_bom.json"),
+              detail_ko: ("파일 이름이 {name}_{version}_bom.json 형식이 아닙니다: " + $file), missing: []}]
+          else
+            (($n != "" and $v != "")
+             and (($file | startswith(($n | safe) + "_" + ($v | safe) + "_"))
+                  or ($file | startswith($n + "_" + $v + "_")))) as $ok
+            | [{id: "file-name-identity", label: "Top-level component matches the file name ({name}_{version}_bom.json)",
+                label_ko: "최상위 구성요소와 파일 이름 일치 ({name}_{version}_bom.json)",
+                required: true, source: "auto", status: (if $ok then "pass" else "fail" end),
+                detail: (if $ok then ($file + " matches " + $n + "@" + $v)
+                         else ("expected name \"" + $exp.name + "\" and version \"" + $exp.version + "\" (from the file name " + $file
+                               + "), actual name \"" + $n + "\" and version \"" + $v + "\" (metadata.component)") end),
+                detail_ko: (if $ok then ($file + " 파일 이름과 " + $n + "@" + $v + " 일치")
+                            else ("기대값 이름 \"" + $exp.name + "\", 버전 \"" + $exp.version + "\"(파일 이름 " + $file
+                                  + "), 실제값 이름 \"" + $n + "\", 버전 \"" + $v + "\"(metadata.component)") end),
+                missing: []}]
+          end' "$SBOM" 2>/dev/null); then
+        CHECKS=$(printf '%s\n%s' "$CHECKS" "$FILE_ROW" | jq -cs 'add')
+    else
+        echo "[validate] WARN: could not compare the top-level component with the file name; that row is omitted." >&2
+    fi
+fi
+
+# --------------------------------------------------------
 # Remediation for the plain format rows. A mandatory row that fails (and the
 # advisory ones that warn) said what was wrong but not how to close it; the
 # supplier had to guess. Attached only where the row has no guide of its own, so
@@ -1735,6 +1827,8 @@ if GUIDED=$(printf '%s' "$CHECKS" | jq -c '
                      "metadata.timestamp(ISO 8601, 예: 2026-01-31T09:00:00Z)를 넣거나 최신 생성 도구로 SBOM을 다시 만듭니다."),
       "tools": g("Record the generating tool under metadata.tools (name and version), or regenerate the SBOM with a generator that writes it.";
                  "SBOM을 만든 도구를 metadata.tools(이름과 버전)에 적거나, 이를 기록하는 생성 도구로 다시 만듭니다."),
+      "file-name-identity": g("Make metadata.component.name and metadata.component.version the name and version in the file name ({name}_{version}_bom.json). With BomLens, scan again with --project and --version set to the product name and version: the file is named after them and the root component carries the same values. Do not rename the file by hand.";
+                              "metadata.component.name과 metadata.component.version을 파일 이름({name}_{version}_bom.json)의 이름, 버전과 같게 맞춥니다. BomLens에서는 --project와 --version에 제품 이름과 버전을 넣어 다시 스캔하면 파일 이름과 최상위 구성요소에 같은 값이 들어갑니다. 파일 이름을 직접 바꾸지 않습니다."),
       "top-component": g("Set metadata.component.name and metadata.component.version to the product name and release version the SBOM describes.";
                          "metadata.component.name과 metadata.component.version에 SBOM이 설명하는 제품 이름과 릴리스 버전을 넣습니다."),
       "name-version": g("Give every component a name and a version. A component whose version is unknown should be removed or its version looked up in the product build record; the affected components are named with this item.";

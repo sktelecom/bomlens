@@ -248,6 +248,243 @@ else
     pass "stamp fails closed on invalid JSON (exit != 0)"
 fi
 
+echo "== keep-target: an image, binary or firmware root becomes a component under the product root =="
+# syft's shape for an image: the image as the root, with its pkg:oci purl and
+# digest, edges between packages and none from the root. After the stamp the
+# root carries --project/--version, the image is a component with everything it
+# had, the root depends on it, and it depends on every component nothing else
+# depended on, so the dependency tree reaches what it reached before.
+cat > "$WORK/kt-img.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+ "metadata": {"timestamp": "2026-01-01T00:00:00Z", "tools": {"components": [{"type": "application", "name": "syft", "version": "1"}]},
+   "component": {"bom-ref": "img-ref", "type": "container", "name": "alpine", "version": "3.18",
+     "purl": "pkg:oci/alpine@sha256%3Aabc?repository_url=index.docker.io%2Flibrary%2Falpine",
+     "hashes": [{"alg": "SHA-256", "content": "abc"}],
+     "properties": [{"name": "syft:image:labels", "value": "x"}, {"name": "bomlens:firmware:input-bytes", "value": "10"}]}},
+ "components": [
+   {"type": "library", "name": "a", "version": "1", "purl": "pkg:apk/alpine/a@1", "bom-ref": "a"},
+   {"type": "library", "name": "b", "version": "2", "purl": "pkg:apk/alpine/b@2", "bom-ref": "b"},
+   {"type": "library", "name": "c", "version": "3", "purl": "pkg:apk/alpine/c@3", "bom-ref": "c"},
+   {"type": "operating-system", "name": "alpine", "version": "3.18.4", "bom-ref": "os"}],
+ "dependencies": [{"ref": "a", "dependsOn": ["b"]}]}
+JSON
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-img.json" "MyImage" "2.0" > "$WORK/kt.log" 2>&1
+jq -e '.metadata.component == {type: "container", "bom-ref": "bomlens-root:MyImage@2.0", name: "MyImage", version: "2.0",
+                                properties: [{name: "bomlens:firmware:input-bytes", value: "10"}]}' "$WORK/kt-img.json" >/dev/null \
+    && pass "the root carries --project/--version, keeps the type and the bomlens:* properties, and has no purl" \
+    || fail "root: $(jq -c '.metadata.component' "$WORK/kt-img.json")"
+jq -e '[.components[] | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))]
+       | length == 1 and (.[0] | .["bom-ref"] == "img-ref" and .name == "alpine" and .version == "3.18" and .type == "container"
+         and .purl == "pkg:oci/alpine@sha256%3Aabc?repository_url=index.docker.io%2Flibrary%2Falpine"
+         and .hashes == [{"alg": "SHA-256", "content": "abc"}]
+         and ([.properties[].name] == ["syft:image:labels", "bomlens:firmware:input-bytes", "bomlens:scan-target"]))' "$WORK/kt-img.json" >/dev/null \
+    && pass "the image stays as a component with its name, version, type, purl, digest and properties" \
+    || fail "scan target: $(jq -c '.components[0]' "$WORK/kt-img.json")"
+jq -e '.dependencies == [{ref: "bomlens-root:MyImage@2.0", dependsOn: ["img-ref"]},
+                         {ref: "img-ref", dependsOn: ["a", "c", "os"]},
+                         {ref: "a", dependsOn: ["b"]}]' "$WORK/kt-img.json" >/dev/null \
+    && pass "the root depends on the image, the image on every component nothing else depends on" \
+    || fail "dependencies: $(jq -c '.dependencies' "$WORK/kt-img.json")"
+cp "$WORK/kt-img.json" "$WORK/kt-img2.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-img2.json" "MyImage" "2.0" >/dev/null 2>&1
+jq -e --slurpfile a "$WORK/kt-img.json" '. == $a[0]' "$WORK/kt-img2.json" >/dev/null \
+    && pass "stamping again does not nest the root a second time" \
+    || fail "second stamp changed the document: $(jq -c '.metadata.component, .dependencies' "$WORK/kt-img2.json")"
+# A binary the scanner could only describe, with no bom-ref: the kept file gets one.
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"app","version":"1.0"}},"components":[]}' > "$WORK/kt-bin.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-bin.json" "MyBin" "1.0" >/dev/null 2>&1
+jq -e '.components[0]["bom-ref"] == "scan-target:app" and .dependencies == [{ref: "bomlens-root:MyBin@1.0", dependsOn: ["scan-target:app"]}, {ref: "scan-target:app", dependsOn: []}]
+       and .metadata.component.name == "MyBin" and .metadata.component.type == "file"' "$WORK/kt-bin.json" >/dev/null \
+    && pass "a scan target with no bom-ref gets one, and the root depends on it" \
+    || fail "binary: $(jq -c '.' "$WORK/kt-bin.json")"
+# introduced-by.jq: the scan target's children are the direct dependencies,
+# and the stamp's flat stand-in (target -> every component, no other edge) is
+# no graph, as the server and the web UI read it.
+jq -c --argjson purls '["pkg:apk/alpine/b@2", "pkg:apk/alpine/c@3"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/kt-img.json" > "$WORK/kt-ib.json" 2>&1
+jq -e '.graph == true
+       and (.map["pkg:apk/alpine/b@2"] == [{name: "a", version: "1", purl: "pkg:apk/alpine/a@1", direct: false}])
+       and (.map["pkg:apk/alpine/c@3"] == [{name: "c", version: "3", purl: "pkg:apk/alpine/c@3", direct: true}])' "$WORK/kt-ib.json" >/dev/null \
+    && pass "introduced-by: a finding is introduced by the image's direct packages, not by the image" \
+    || fail "introduced-by with a scan target: $(cat "$WORK/kt-ib.json")"
+jq '.dependencies = [.dependencies[] | select(.ref != "a")]
+    | .dependencies |= map(if .ref == "img-ref" then .dependsOn = ["a", "b", "c", "os"] else . end)' "$WORK/kt-img.json" > "$WORK/kt-flat.json"
+jq -c --argjson purls '["pkg:apk/alpine/b@2"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/kt-flat.json" > "$WORK/kt-ibf.json" 2>&1
+jq -e '.graph == false and .map == {}' "$WORK/kt-ibf.json" >/dev/null \
+    && pass "introduced-by: a flat image SBOM under the product root reads as no graph" \
+    || fail "introduced-by flat: $(cat "$WORK/kt-ibf.json")"
+# A second stamp with a new version renames the root bom-ref this transform
+# wrote, and the edge from it.
+cp "$WORK/kt-img.json" "$WORK/kt-img3.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-img3.json" "MyImage" "3.0" >/dev/null 2>&1
+jq -e '.metadata.component["bom-ref"] == "bomlens-root:MyImage@3.0" and .metadata.component.version == "3.0"
+       and .dependencies[0] == {ref: "bomlens-root:MyImage@3.0", dependsOn: ["img-ref"]}
+       and ([.dependencies[].ref] | index("bomlens-root:MyImage@2.0") == null)' "$WORK/kt-img3.json" >/dev/null \
+    && pass "a new --version on a stamped SBOM renames the root bom-ref and its edges" \
+    || fail "restamp: $(jq -c '.metadata.component, .dependencies[0]' "$WORK/kt-img3.json")"
+# The fallback bom-refs never take one already in use: #root, #root-2, ...
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"app","version":"1"}},
+ "components":[{"bom-ref":"scan-target:app","name":"x"},{"bom-ref":"scan-target:app#target","name":"y"},
+               {"bom-ref":"bomlens-root:P@1","name":"z"},{"bom-ref":"bomlens-root:P@1#root","name":"w"},
+               {"bom-ref":"bomlens-root:P@2","name":"v"},{"bom-ref":"bomlens-root:P@2#root","name":"u"}]}' > "$WORK/kt-col.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-col.json" P 1 >/dev/null 2>&1
+ktc1=$(jq -c '[.metadata.component["bom-ref"], .components[0]["bom-ref"]]' "$WORK/kt-col.json")
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-col.json" P 2 >/dev/null 2>&1
+ktc2=$(jq -c '[.metadata.component["bom-ref"], .dependencies[0].ref]' "$WORK/kt-col.json")
+{ [ "$ktc1" = '["bomlens-root:P@1#root-2","scan-target:app#target-2"]' ] \
+  && [ "$ktc2" = '["bomlens-root:P@2#root-2","bomlens-root:P@2#root-2"]' ]; } \
+    && pass "a fallback bom-ref that is taken moves on to the next free suffix" \
+    || fail "bom-ref collisions: $ktc1 $ktc2"
+# --project app: an image scan used to take its root name from the image, so the
+# placeholder check that stops a source scan only warns here.
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"alpine","version":"3.18"}},"components":[]}' > "$WORK/kt-app.json"
+UPLOAD_ENABLED=true bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-app.json" "app" "1.0" > "$WORK/kt-app.log" 2>&1; ktrc=$?
+[ "$ktrc" = 0 ] && grep -q "WARN: the project name 'app'" "$WORK/kt-app.log" \
+    && pass "an image scan named app keeps running with a warning" || fail "image scan named app: rc=$ktrc $(cat "$WORK/kt-app.log")"
+# The file hash of a binary scan goes on the scanned file, not on the product root.
+printf 'binary' > "$WORK/kt-app.bin"
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"kt-app.bin","version":"1"}},"components":[]}' > "$WORK/kt-hash.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-hash.json" "MyBin" "1.0" >/dev/null 2>&1
+BOMLENS_VERSION=9.9.9 bash "$LIB/stamp-document-metadata.sh" "$WORK/kt-hash.json" BINARY "$WORK/kt-app.bin" >/dev/null 2>&1
+jq -e '(.metadata.component.hashes == null) and (.components[0].hashes | length == 1 and .[0].alg == "SHA-256")' "$WORK/kt-hash.json" >/dev/null \
+    && pass "the binary's SHA-256 is written on the scanned file only" \
+    || fail "artifact hash: $(jq -c '{root: .metadata.component.hashes, target: .components[0].hashes}' "$WORK/kt-hash.json")"
+# Linear in the size of the SBOM: 40,000 components with 20,000 edges.
+python3 - "$WORK/kt-big.json" <<'PY'
+import json, sys
+comps = [{"type": "library", "name": "p%d" % i, "version": "1", "purl": "pkg:npm/p%d@1" % i, "bom-ref": "r%d" % i} for i in range(40000)]
+deps = [{"ref": "r%d" % i, "dependsOn": ["r%d" % (i + 1)]} for i in range(0, 40000, 2)]
+json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {"type": "container", "name": "img", "version": "1", "bom-ref": "img"}},
+           "components": comps, "dependencies": deps}, open(sys.argv[1], "w"))
+PY
+ktt0=$(date +%s)
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-big.json" "Big" "1" >/dev/null 2>&1
+ktt=$(( $(date +%s) - ktt0 ))
+{ [ "$ktt" -le 8 ] && [ "$(jq '[.dependencies[] | select(.ref == "img")][0].dependsOn | length' "$WORK/kt-big.json")" = 20000 ]; } \
+    && pass "keep-target on 40,000 components takes ${ktt}s (the image depends on the 20,000 nothing else depends on)" \
+    || fail "keep-target on 40,000 components: ${ktt}s" "$(jq -c '[.dependencies[] | select(.ref == "img")][0].dependsOn | length' "$WORK/kt-big.json")"
+# A firmware scan: the scanned firmware file is the delivered file, so it is
+# kept as type file (with its name, hashes and properties); the root keeps
+# type firmware for the firmware labels and the scope.
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"firmware","name":"rootfs.squashfs","version":"1.0.0","bom-ref":"fw","hashes":[{"alg":"SHA-256","content":"ff"}],"properties":[{"name":"bomlens:firmware:scope","value":"x"}]}},"components":[{"type":"library","name":"busybox","version":"1.36.1","purl":"pkg:generic/busybox@1.36.1","bom-ref":"bb"}]}' > "$WORK/kt-fw.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-fw.json" "MyFw" "1.0.0" >/dev/null 2>&1
+jq -e '.metadata.component.type == "firmware" and .metadata.component.name == "MyFw"
+       and (.components[0] | .type == "file" and .name == "rootfs.squashfs" and .version == "1.0.0" and .["bom-ref"] == "fw"
+            and .hashes == [{"alg":"SHA-256","content":"ff"}]
+            and ([.properties[].name] == ["bomlens:firmware:scope", "bomlens:scan-target"]))' "$WORK/kt-fw.json" >/dev/null \
+    && pass "a firmware target is kept as type file under a firmware root" \
+    || fail "firmware: $(jq -c '{root: .metadata.component, target: .components[0]}' "$WORK/kt-fw.json")"
+# The image's own purl: pkg:oci per purl-spec, with the digest the scan
+# resolved, or the one the reference names; none invented when neither is known.
+img_purl() {  # <reference> <image-digest json> -> purl written
+    printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"rootfs.tar","version":"1"}},"components":[]}' > "$WORK/ip.json"
+    bash "$LIB/image-purl.sh" "$WORK/ip.json" "$1" "$2" >/dev/null 2>&1
+    jq -r '.metadata.component.purl // "none"' "$WORK/ip.json"
+}
+IPD="sha256:$(printf '%064d' 7)"
+ip1="$(img_purl alpine:3.18 '{"digest":"'"$IPD"'","platform":"linux/arm64/v8"}')"
+ip2="$(img_purl "gcr.io/distroless/base-debian12@$IPD" '{}')"
+ip3="$(img_purl ghcr.io/example/scab-log4shell:1.0 '{"digest":null}')"
+ip4="$(img_purl docker-archive:/target/rootfs.tar '{}')"
+{ [ "$ip1" = "pkg:oci/alpine@sha256%3A$(printf '%064d' 7)?arch=arm64&repository_url=docker.io/library/alpine&tag=3.18" ] \
+  && [ "$ip2" = "pkg:oci/base-debian12@sha256%3A$(printf '%064d' 7)?repository_url=gcr.io/distroless/base-debian12" ] \
+  && [ "$ip3" = "pkg:oci/scab-log4shell?repository_url=ghcr.io/example/scab-log4shell&tag=1.0" ] \
+  && [ "$ip4" = "pkg:oci/rootfs.tar" ]; } \
+    && pass "image-purl: pkg:oci with the resolved or referenced digest, repository_url and tag; no digest is invented" \
+    || fail "image-purl: $ip1 | $ip2 | $ip3 | $ip4"
+ip5="$(img_purl docker-archive:img.tar '{}')"
+ip6="$(img_purl docker.io/alpine:3.19 '{}')"
+ip7="$(img_purl index.docker.io/team/app:1 '{}')"
+ip8="$(img_purl registry-1.docker.io/library/nginx '{}')"
+{ [ "$ip5" = "pkg:oci/rootfs.tar" ] \
+  && [ "$ip6" = "pkg:oci/alpine?repository_url=docker.io/library/alpine&tag=3.19" ] \
+  && [ "$ip7" = "pkg:oci/app?repository_url=docker.io/team/app&tag=1" ] \
+  && [ "$ip8" = "pkg:oci/nginx?repository_url=docker.io/library/nginx" ]; } \
+    && pass "image-purl: an archive path is not read as a tag, and Docker Hub is written one way however it was named" \
+    || fail "image-purl: $ip5 | $ip6 | $ip7 | $ip8"
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"a","version":"1","purl":"pkg:oci/a@sha256%3Aabc"}},"components":[]}' > "$WORK/ip-keep.json"
+cp "$WORK/ip-keep.json" "$WORK/ip-keep0.json"
+bash "$LIB/image-purl.sh" "$WORK/ip-keep.json" alpine:3.18 '{}' >/dev/null 2>&1
+cmp -s "$WORK/ip-keep.json" "$WORK/ip-keep0.json" \
+    && pass "image-purl leaves a purl the scanner wrote" || fail "image-purl replaced an existing purl"
+# Who reads the document: the conformance check measures the packages, not the
+# scanned artifact; the NOTICE and the completeness count leave it out; the
+# vulnerability coverage does not expect a check on it.
+bash "$LIB/validate-sbom.sh" "$WORK/kt-img.json" "$WORK/kt-img" "MyImage" > "$WORK/kt-val.log" 2>&1
+jq -e '([.checks[] | select(.id == "purl")][0].detail == "100% (3/3)")
+       and ([.checks[] | select(.id == "transitive")][0] | .status == "pass" and (.detail | startswith("1 edge(s)")))
+       and ([.checks[] | select(.id == "top-component")][0].detail == "MyImage@2.0")' "$WORK/kt-img_conformance.json" >/dev/null \
+    && grep -qF "the scanned artifact (alpine) is what the SBOM describes" "$WORK/kt-val.log" \
+    && pass "conformance: the image is not counted as a package and its two added edges are not counted as a graph" \
+    || fail "conformance: $(jq -c '[.checks[] | select(.id == "purl" or .id == "transitive" or .id == "top-component") | {id, status, detail}]' "$WORK/kt-img_conformance.json")" "$(cat "$WORK/kt-val.log")"
+bash "$LIB/generate-notice.sh" "$WORK/kt-img.json" "$WORK/kt-notice" "MyImage" >/dev/null 2>&1
+{ [ -f "$WORK/kt-notice_NOTICE.txt" ] && ! grep -q 'alpine@3\.18 *$\|alpine@3\.18$' "$WORK/kt-notice_NOTICE.txt" \
+  && grep -q 'a@1' "$WORK/kt-notice_NOTICE.txt"; } \
+    && pass "the NOTICE lists the image's contents, not the image itself" \
+    || fail "notice: $(grep -n 'alpine' "$WORK/kt-notice_NOTICE.txt" 2>&1 | head -3)"
+jq '.components = [.components[] | select(any(.properties[]?; .name == "bomlens:scan-target"))] | .dependencies = []' "$WORK/kt-img.json" > "$WORK/kt-empty.json"
+bash "$LIB/assess-completeness.sh" "$WORK/kt-empty.json" "$WORK/kt-empty" >/dev/null 2>&1
+[ "$(jq -r '.componentCount' "$WORK/kt-empty_completeness.json")" = 0 ] \
+    && [ "$(jq -r '.reasons[0].code' "$WORK/kt-empty_completeness.json")" = "no-components" ] \
+    && pass "an image with nothing found in it still counts as having no components" \
+    || fail "completeness: $(cat "$WORK/kt-empty_completeness.json" 2>&1)"
+jq -n -e "$(cat "$LIB/vuln-coverage.jq")"' [{type: "firmware", name: "fw.bin", version: "1", properties: [{name: "bomlens:scan-target", value: "true"}]},
+                                            {type: "library", name: "stdlib", version: "go1.21.3", purl: "pkg:github/golang/go@go1.21.3"},
+                                            {type: "library", name: "x", version: "1", purl: "pkg:github/o/x@1"}]
+      | map(if vc_in_scope then (vc_unchecked_reason(false) // "checked") else "out-of-scope" end) == ["out-of-scope", "checked", "repository-purl"]' >/dev/null \
+    && pass "vulnerability coverage: the scan target is out of scope, the Go standard library on pkg:github/golang/go counts as checked" \
+    || fail "vuln-coverage: scan target or stdlib"
+
+echo "== conformance: transitive edges are a question for two packages or more =="
+# A container image holding one jar: the jar path (type file) and the library
+# read from it. Nothing to relate, so no failure; two libraries with no edge
+# still fail.
+cat > "$WORK/tr-jar.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+ "metadata": {"timestamp": "2026-01-01T00:00:00Z", "tools": {"components": [{"type": "application", "name": "syft", "version": "1"}]},
+   "component": {"type": "container", "name": "jarimg", "version": "1.0"}},
+ "components": [
+   {"type": "file", "name": "/app/log4j-core-2.14.1.jar", "hashes": [{"alg": "SHA-1", "content": "aa"}]},
+   {"type": "library", "name": "log4j-core", "group": "org.apache.logging.log4j", "version": "2.14.1",
+    "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}]}
+JSON
+jq '.components += [{type: "library", name: "slf4j-api", group: "org.slf4j", version: "1.7.36", purl: "pkg:maven/org.slf4j/slf4j-api@1.7.36"}]' "$WORK/tr-jar.json" > "$WORK/tr-two.json"
+for prof in default skt-submission; do
+    CONFORMANCE_PROFILE=$prof bash "$LIB/validate-sbom.sh" "$WORK/tr-jar.json" "$WORK/tr-jar-$prof" x >/dev/null 2>&1
+    CONFORMANCE_PROFILE=$prof bash "$LIB/validate-sbom.sh" "$WORK/tr-two.json" "$WORK/tr-two-$prof" x >/dev/null 2>&1
+    { [ "$(jq -r '.checks[] | select(.id == "transitive") | .status' "$WORK/tr-jar-${prof}_conformance.json")" = pass ] \
+      && [ "$(jq -r '.checks[] | select(.id == "transitive") | .status' "$WORK/tr-two-${prof}_conformance.json")" = fail ] \
+      && jq -e '.checks[] | select(.id == "transitive") | .detail | test("2 package components are listed")' "$WORK/tr-two-${prof}_conformance.json" >/dev/null; } \
+        && pass "$prof: one package component and a file pass the transitive row; two packages with no edge fail it" \
+        || fail "$prof transitive: $(jq -c '.checks[] | select(.id == "transitive") | {status, detail}' "$WORK/tr-jar-${prof}_conformance.json" "$WORK/tr-two-${prof}_conformance.json")"
+done
+
+# shard: same unit as the section above
+echo "== conformance: the top-level component names the file (skt-submission) =="
+# {name}_{version}_bom.json: compared the way BomLens writes the file name, so
+# "My App" 1.0 matches My_App_1.0_bom.json. A file name with no version-like
+# segment is not applicable; outside the submission profile the row is absent.
+mkdir -p "$WORK/fn"
+jq '.metadata.component = {type: "application", name: "My App", version: "1.0"}' "$WORK/tr-jar.json" > "$WORK/fn/My_App_1.0_bom.json"
+cp "$WORK/fn/My_App_1.0_bom.json" "$WORK/fn/Other_2.0_bom.json"
+cp "$WORK/fn/My_App_1.0_bom.json" "$WORK/fn/submission.json"
+for f in My_App_1.0_bom.json Other_2.0_bom.json submission.json; do
+    CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/fn/$f" "$WORK/fn/out-$f" x >/dev/null 2>&1
+done
+bash "$LIB/validate-sbom.sh" "$WORK/fn/Other_2.0_bom.json" "$WORK/fn/default" x >/dev/null 2>&1
+row() { jq -c '[.checks[] | select(.id == "file-name-identity")][0] // "absent" | if type == "object" then {status, required, source} else . end' "$1"; }
+{ [ "$(row "$WORK/fn/out-My_App_1.0_bom.json_conformance.json")" = '{"status":"pass","required":true,"source":"auto"}' ] \
+  && [ "$(row "$WORK/fn/out-Other_2.0_bom.json_conformance.json")" = '{"status":"fail","required":true,"source":"auto"}' ] \
+  && [ "$(row "$WORK/fn/out-submission.json_conformance.json")" = '{"status":"warn","required":false,"source":"na"}' ] \
+  && [ "$(row "$WORK/fn/default_conformance.json")" = '"absent"' ]; } \
+    && pass "the file-name row passes on a matching name, fails on another, is not applicable without a version segment, and is absent outside the submission profile" \
+    || fail "file-name row: $(for f in out-My_App_1.0_bom.json out-Other_2.0_bom.json out-submission.json default; do row "$WORK/fn/${f}_conformance.json"; done | tr '\n' ' ')"
+jq -e '[.checks[] | select(.id == "file-name-identity")][0]
+       | (.detail | contains("expected name \"Other\" and version \"2.0\"") and contains("actual name \"My App\" and version \"1.0\""))
+         and (.detail_ko | contains("기대값")) and (.reviewGuide.how_ko | contains("--project"))' "$WORK/fn/out-Other_2.0_bom.json_conformance.json" >/dev/null \
+    && [ "$(jq -r .result "$WORK/fn/out-Other_2.0_bom.json_conformance.json")" = fail ] \
+    && pass "a mismatch names the expected and actual values in both languages, says how to fix it, and fails the submission" \
+    || fail "mismatch detail: $(jq -c '[.checks[] | select(.id == "file-name-identity")][0]' "$WORK/fn/out-Other_2.0_bom.json_conformance.json")"
+
 echo "== document metadata: generation context, author, and the tool that produced the SBOM =="
 # The 2026 SBOM minimum elements ask an SBOM to say at which lifecycle phase it was
 # generated, who generated it, and with which tool at which version. None of the
@@ -2331,6 +2568,7 @@ cat > "$WORK/gh.json" <<'JSON'
  {"type":"library","name":"open5gs","version":"2.6.5","purl":"pkg:github/open5gs/open5gs@2.6.5"},
  {"type":"library","name":"go","version":"go1.24.2","purl":"pkg:github/golang/go@go1.24.2"},
  {"type":"library","name":"go-bare-version","version":"1.24.2","purl":"pkg:github/golang/go@1.24.2"},
+ {"type":"library","name":"stdlib","version":"go1.24.2","purl":"pkg:github/golang/go@go1.24.2"},
  {"type":"library","name":"cjson","version":"v1.7.16","purl":"pkg:github/davegamble/cjson@v1.7.16"},
  {"type":"library","name":"tor","version":"tor-0.2.4.8-alpha","purl":"pkg:github/torproject/tor@tor-0.2.4.8-alpha"},
  {"type":"library","name":"random-tool","version":"1.0.0","purl":"pkg:github/some-org/random-tool@1.0.0"},
@@ -2353,6 +2591,7 @@ gh_cpe_of() { jq -r --arg n "$1" '[.components[]|select(.name==$n)]|.[0].cpe // 
 [ "$(gh_cpe_of go)" = "cpe:2.3:a:golang:go:1.24.2:*:*:*:*:*:*:*" ] && pass "golang/go strips its \"go\" version-tag prefix before the cpe" || fail "go cpe='$(gh_cpe_of go)'"
 # (c3) the strip is conditional -- a version that never had the prefix is left as-is.
 [ "$(gh_cpe_of go-bare-version)" = "cpe:2.3:a:golang:go:1.24.2:*:*:*:*:*:*:*" ] && pass "golang/go with an already-bare version is untouched by the strip" || fail "go-bare-version cpe='$(gh_cpe_of go-bare-version)'"
+[ "$(gh_cpe_of stdlib)" = NONE ] && pass "the Go standard library (stdlib on pkg:github/golang/go) gets no cpe: Trivy and the Go database match it" || fail "stdlib cpe='$(gh_cpe_of stdlib)'"
 # (c4) curated map, no strip_prefix needed: davegamble/cjson keeps its "v" tag
 # prefix as-is (grype's comparator handles it fine, confirmed in F-1c4i).
 [ "$(gh_cpe_of cjson)" = "cpe:2.3:a:davegamble:cjson:v1.7.16:*:*:*:*:*:*:*" ] && pass "davegamble/cjson -> davegamble:cjson (curated, no strip needed)" || fail "cjson cpe='$(gh_cpe_of cjson)'"
@@ -14277,6 +14516,50 @@ python3 "$LIB/import-vex.py" "$VEXDIR/bom.json" "$VEXDIR/other.json" "$VEXDIR/ot
 echo '{"x":1}' > "$VEXDIR/notvex.json"
 python3 "$LIB/import-vex.py" "$VEXDIR/bom.json" "$VEXDIR/notvex.json" "$VEXDIR/n-out.json" >/dev/null; irc=$?
 [ "$irc" = "2" ] && pass "import-vex refuses a file that is not a VEX document (exit 2)" || fail "non-VEX file returned $irc (expected 2)"
+# A VEX an earlier BomLens exported for an image scan names the image, which is
+# now the bomlens:scan-target component under the product root: accepted, and
+# a ref to the image is a product-level statement. The Go standard library is
+# matched in both purl forms.
+cat > "$VEXDIR/img-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"container","name":"shop","version":"2.0","bom-ref":"bomlens-root:shop@2.0"}},
+ "components":[{"type":"container","name":"alpine","version":"3.18","bom-ref":"img","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+               {"type":"library","name":"stdlib","version":"go1.22.1","purl":"pkg:github/golang/go@go1.22.1","bom-ref":"std"}]}
+JSON
+cat > "$VEXDIR/img-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"container","name":"alpine","version":"3.18","bom-ref":"oldroot"}},
+ "components":[{"bom-ref":"s","name":"stdlib","version":"1.22.1","purl":"pkg:golang/stdlib@1.22.1"}],
+ "vulnerabilities":[{"id":"CVE-2024-10","analysis":{"state":"not_affected"},"affects":[{"ref":"s"}]},
+                    {"id":"CVE-2024-11","analysis":{"state":"resolved"},"affects":[{"ref":"oldroot"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/img-out.json"); irc=$?
+[ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[2,0,0]" ] \
+    && jq -e '([.statements[] | select(.cve == "CVE-2024-10")][0] | .purl == "pkg:github/golang/go@go1.22.1" and .state == "not_affected")
+              and ([.statements[] | select(.cve == "CVE-2024-11")][0].scope == "product")' "$VEXDIR/img-out.json" >/dev/null \
+    && pass "import-vex accepts a VEX of the scanned image and matches pkg:golang/stdlib to pkg:github/golang/go" \
+    || fail "image VEX import (rc=$irc): $iv" "$(cat "$VEXDIR/img-out.json" 2>/dev/null)"
+# A merge of two image scans holds two scan targets. A VEX for one of them
+# says nothing about the other, so it is refused with a reason, not applied
+# product-wide; a product VEX with a ref to one target is not product scope.
+cat > "$VEXDIR/merge-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"application","name":"suite","version":"1","bom-ref":"suite"}},
+ "components":[{"type":"container","name":"alpine","version":"3.18","bom-ref":"a","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+               {"type":"container","name":"nginx","version":"1.27","bom-ref":"n","properties":[{"name":"bomlens:scan-target","value":"true"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/merge-out.json"); irc=$?
+[ "$irc" = "3" ] && [ ! -f "$VEXDIR/merge-out.json" ] && echo "$iv" | jq -e '.reason | test("one of the 2 scanned artifacts")' >/dev/null \
+    && pass "a VEX for one image of a merged SBOM is refused with a reason, not applied to the whole product" \
+    || fail "merge VEX (rc=$irc): $iv"
+cat > "$VEXDIR/merge-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"suite","version":"1"}},
+ "vulnerabilities":[{"id":"CVE-2024-12","analysis":{"state":"not_affected"},"affects":[{"ref":"a"}]}]}
+JSON
+python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/merge-vex.json" "$VEXDIR/merge-out2.json" >/dev/null; irc=$?
+[ "$irc" = "0" ] && jq -e '[.statements[] | select(.scope == "product")] | length == 0' "$VEXDIR/merge-out2.json" >/dev/null \
+    && pass "a ref to one of several scan targets does not become a product-level statement" \
+    || fail "merge ref (rc=$irc): $(cat "$VEXDIR/merge-out2.json" 2>/dev/null)"
+jq '.metadata.component.name = "busybox"' "$VEXDIR/img-vex.json" > "$VEXDIR/img-other.json"
+python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
+[ "$irc" = "3" ] && pass "a VEX for neither the product nor the scanned image is still refused" || fail "unrelated VEX returned $irc (expected 3)"
 
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its
 # anchor comments (as the size-cap test above does) so this tracks the shipped
@@ -15037,7 +15320,8 @@ CONFORMANCE_PROFILE=skt-submission MODE=FIRMWARE bash "$LIB/validate-sbom.sh" "$
     || fail "unexplained: $(jq -c '[.result, (.checks[] | select(.id == "versions-needed" or .id == "name-version" or .id == "purl") | [.id, .status])]' "$WORK/skr2_conformance.json")"
 # Nothing is relaxed for a firmware SBOM that names no package (a file
 # inventory only), nor while a component has neither a version nor a reason,
-# even one that carries a purl.
+# even one that carries a purl. With no package there are no edges to ask for,
+# so the transitive row is not applicable; the package rows still fail.
 cat > "$WORK/skf.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-10-15T00:00:00Z","tools":{"components":[{"type":"application","name":"bomlens"}]},
  "component":{"type":"firmware","name":"fw","version":"1.0"}},
@@ -15045,7 +15329,7 @@ cat > "$WORK/skf.json" <<'JSON'
                {"type":"file","name":"bin/b","hashes":[{"alg":"SHA-256","content":"bb"}]}]}
 JSON
 CONFORMANCE_PROFILE=skt-submission MODE=FIRMWARE bash "$LIB/validate-sbom.sh" "$WORK/skf.json" "$WORK/skf" "skf" >/dev/null 2>&1
-[ "$(jq -c '[.result, (has("submissionJudgedAs")), (.checks[] | select(.id == "name-version" or .id == "purl" or .id == "transitive") | .status)]' "$WORK/skf_conformance.json")" = '["fail",false,"fail","fail","fail"]' ] \
+[ "$(jq -c '[.result, (has("submissionJudgedAs")), (.checks[] | select(.id == "name-version" or .id == "purl" or .id == "transitive") | .status)]' "$WORK/skf_conformance.json")" = '["fail",false,"fail","fail","warn"]' ] \
     && pass "a firmware SBOM listing only files is not relaxed" \
     || fail "file-only firmware SBOM: $(jq -c '[.result, (.checks[] | select(.id == "name-version" or .id == "purl" or .id == "transitive") | [.id, .status])]' "$WORK/skf_conformance.json")"
 jq '.components += [{"type":"library","name":"libfoo","purl":"pkg:generic/libfoo"}]' "$WORK/skr.json" > "$WORK/skp.json"

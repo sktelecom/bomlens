@@ -175,6 +175,112 @@ then pass "semver order: build metadata ignored, pre-releases and pseudo-version
 else fail "version order"
 fi
 
+echo "== go-components.py: the standard library as pkg:github/golang/go, a binary's main module on the root =="
+# The fixture SBOM as a scan delivers it: go-components.py rewrites stdlib and
+# drops the (devel) main module. The Go match still reads stdlib as stdlib, and
+# Trivy's finding on it (written back in the delivered form by scan-security.sh)
+# still counts as already reported.
+jq '.metadata = {component: {type: "application", name: "p", version: "1", "bom-ref": "root"}}' "$FIX/sbom.json" > "$WORK/gc.json"
+python3 "$LIB/go-components.py" "$WORK/gc.json" > "$WORK/gc.log" 2>&1
+jq -e '[.components[] | select(.name == "stdlib")][0] | .purl == "pkg:github/golang/go@go1.21.3" and .version == "go1.21.3"' "$WORK/gc.json" >/dev/null \
+    && jq -e '[.components[] | select(.name == "toolchain")][0] | .purl == "pkg:golang/toolchain@go1.21.3%20X:boringcrypto"' "$WORK/gc.json" >/dev/null \
+    && pass "stdlib go1.21.3 is written as pkg:github/golang/go@go1.21.3; the toolchain is left alone" \
+    || fail "stdlib: $(jq -c '[.components[] | select(.name == "stdlib" or .name == "toolchain") | {name, version, purl}]' "$WORK/gc.json")"
+jq -e '([.components[] | select(.name == "example.com/main")] | length == 0)
+       and ([.metadata.component.properties[]? | select(.name == "bomlens:go-main-module") | .value] == ["example.com/main"])' "$WORK/gc.json" >/dev/null \
+    && pass "the (devel) main module leaves components[] and is recorded on the root as bomlens:go-main-module" \
+    || fail "main module: $(jq -c '{root: .metadata.component, main: [.components[] | select(.name == "example.com/main")]}' "$WORK/gc.json")"
+jq '(.Results[].Vulnerabilities[] | select(.PkgName == "stdlib") | .PkgIdentifier.PURL) = "pkg:github/golang/go@go1.21.3"' \
+    "$FIX/trivy-report.json" > "$WORK/gc-trivy.json"
+python3 "$LIB/scan-go-vulndb.py" "$WORK/gc.json" "$WORK/gc" "$FIX/db" "$WORK/gc-trivy.json" > "$WORK/gc-vdb.log" 2>&1
+[ "$(summary "$WORK/gc_security_govulndb.json" 2>&1)" = "$EXPECTED" ] \
+    && jq -e '[.Results[].Vulnerabilities[] | select(.PkgName == "stdlib")][0].PkgIdentifier.PURL == "pkg:github/golang/go@go1.21.3"
+              and (.GoVulnDB.AlreadyReported == 2) and (.GoVulnDB.Components == 11)' "$WORK/gc_security_govulndb.json" >/dev/null \
+    && pass "the Go match reads pkg:github/golang/go as stdlib: the same findings, filed under the delivered purl, Trivy's stdlib CVE not repeated" \
+    || fail "go-vulndb on the rewritten SBOM" "$(summary "$WORK/gc_security_govulndb.json"; jq -c '.GoVulnDB' "$WORK/gc_security_govulndb.json"; cat "$WORK/gc-vdb.log")"
+# syft's shape for a Go binary: the main module with version UNKNOWN and no
+# version in its purl, named in syft:metadata:mainModule; a main module built
+# from a tag keeps its version and stays; cdxgen's bom-ref (the purl itself)
+# follows the purl, and the edges with it.
+cat > "$WORK/gc-bin.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6",
+ "metadata": {"component": {"type": "file", "name": "p", "version": "1", "bom-ref": "root"}},
+ "components": [
+  {"type": "library", "name": "example.com/app", "version": "UNKNOWN", "purl": "pkg:golang/example.com/app", "bom-ref": "main",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "example.com/app"}]},
+  {"type": "library", "name": "example.com/tool", "version": "v1.2.0", "purl": "pkg:golang/example.com/tool@v1.2.0", "bom-ref": "tool",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "example.com/tool"}]},
+  {"type": "library", "name": "stdlib", "version": "1.25.5", "purl": "pkg:golang/stdlib@1.25.5", "bom-ref": "pkg:golang/stdlib@1.25.5"},
+  {"type": "library", "name": "stdlib", "version": "v1.21.0-rc.2", "purl": "pkg:golang/stdlib@v1.21.0-rc.2", "bom-ref": "rc"},
+  {"type": "library", "name": "github.com/google/uuid", "version": "v1.6.0", "purl": "pkg:golang/github.com/google/uuid@v1.6.0", "bom-ref": "uuid"}],
+ "dependencies": [{"ref": "root", "dependsOn": ["main", "tool"]},
+                  {"ref": "main", "dependsOn": ["pkg:golang/stdlib@1.25.5", "uuid"]}]}
+JSON
+python3 "$LIB/go-components.py" "$WORK/gc-bin.json" > /dev/null 2>&1
+jq -e '([.components[].name] == ["example.com/tool", "stdlib", "stdlib", "github.com/google/uuid"])
+       and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:github/golang/go@go1.25.5", "pkg:github/golang/go@go1.21rc2"])
+       and ([.components[] | select(.name == "stdlib")][0]["bom-ref"] == "pkg:github/golang/go@go1.25.5")
+       and (.dependencies == [{ref: "root", dependsOn: ["pkg:github/golang/go@go1.25.5", "uuid", "tool"]}])
+       and ([.metadata.component.properties[] | select(.name == "bomlens:go-main-module") | .value] == ["example.com/app"])' "$WORK/gc-bin.json" >/dev/null \
+    && pass "a version-less main module is dropped and its edges go to the root; a tagged main module stays; stdlib release and pre-release forms become golang/go tags, a purl bom-ref follows the purl" \
+    || fail "binary shape: $(jq -c '{c: [.components[] | {name, purl, ref: .["bom-ref"]}], d: .dependencies, r: .metadata.component.properties}' "$WORK/gc-bin.json")"
+
+# The main module built from a commit carries a pseudo-version. One of a
+# module that was never tagged (v0.0.0-...) is dropped in every mode; in a
+# BINARY scan (--binary) the binary is the product, so its main module goes
+# whatever its version, while an image keeps a tagged open source program.
+cat > "$WORK/gc-pseudo.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6",
+ "metadata": {"component": {"type": "file", "name": "p", "version": "1", "bom-ref": "root"}},
+ "components": [
+  {"type": "library", "name": "scab-binary-go", "version": "v0.0.0-20260701150924-3c359d138227",
+   "purl": "pkg:golang/scab-binary-go@v0.0.0-20260701150924-3c359d138227", "bom-ref": "main",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "scab-binary-go"}]},
+  {"type": "library", "name": "github.com/prometheus/prometheus", "version": "v0.300.1",
+   "purl": "pkg:golang/github.com/prometheus/prometheus@v0.300.1", "bom-ref": "prom",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "github.com/prometheus/prometheus"}]},
+  {"type": "library", "name": "github.com/google/uuid", "version": "v1.6.0", "purl": "pkg:golang/github.com/google/uuid@v1.6.0", "bom-ref": "uuid",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "scab-binary-go"}]}],
+ "dependencies": [{"ref": "root", "dependsOn": ["main", "prom"]},
+                  {"ref": "main", "dependsOn": ["uuid"]}]}
+JSON
+cp "$WORK/gc-pseudo.json" "$WORK/gc-pseudo-bin.json"
+python3 "$LIB/go-components.py" "$WORK/gc-pseudo.json" > /dev/null 2>&1
+jq -e '([.components[].name] == ["github.com/prometheus/prometheus", "github.com/google/uuid"])
+       and (.dependencies == [{ref: "root", dependsOn: ["uuid", "prom"]}])
+       and ([.metadata.component.properties[] | select(.name == "bomlens:go-main-module") | .value] == ["scab-binary-go"])' "$WORK/gc-pseudo.json" >/dev/null \
+    && pass "an untagged pseudo-version main module is dropped and its children reattached; a tagged main module in an image stays" \
+    || fail "pseudo-version: $(jq -c '{c: [.components[].name], d: .dependencies, r: .metadata.component.properties}' "$WORK/gc-pseudo.json")"
+python3 "$LIB/go-components.py" --binary "$WORK/gc-pseudo-bin.json" > /dev/null 2>&1
+jq -e '([.components[].name] == ["github.com/google/uuid"])
+       and (.dependencies == [{ref: "root", dependsOn: ["uuid"]}])
+       and ([.metadata.component.properties[] | select(.name == "bomlens:go-main-module") | .value] == ["scab-binary-go", "github.com/prometheus/prometheus"])' "$WORK/gc-pseudo-bin.json" >/dev/null \
+    && pass "--binary drops every main module syft names, whatever its version" \
+    || fail "--binary: $(jq -c '{c: [.components[].name], d: .dependencies, r: .metadata.component.properties}' "$WORK/gc-pseudo-bin.json")"
+
+# The version as purl-spec encodes it (go1.22.1 X:boringcrypto) is decoded
+# and the build suffix dropped. A module that is the main module of one binary
+# and a dependency (pseudo-version) of another stays: only a component whose
+# own syft:metadata:mainModule names itself is a main module.
+cat > "$WORK/gc-per.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6",
+ "metadata": {"component": {"type": "container", "name": "p", "version": "1", "bom-ref": "root"}},
+ "components": [
+  {"type": "library", "name": "stdlib", "version": "go1.22.1 X:boringcrypto", "purl": "pkg:golang/stdlib@go1.22.1%20X%3Aboringcrypto", "bom-ref": "std"},
+  {"type": "library", "name": "example.com/a", "version": "v0.0.0-20260701150924-3c359d138227",
+   "purl": "pkg:golang/example.com/a@v0.0.0-20260701150924-3c359d138227", "bom-ref": "a-main",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "example.com/a"}]},
+  {"type": "library", "name": "example.com/a", "version": "v0.0.0-20260601000000-aaaaaaaaaaaa",
+   "purl": "pkg:golang/example.com/a@v0.0.0-20260601000000-aaaaaaaaaaaa", "bom-ref": "a-dep",
+   "properties": [{"name": "syft:metadata:mainModule", "value": "example.com/b"}]}],
+ "dependencies": [{"ref": "root", "dependsOn": ["a-main", "a-dep"]}]}
+JSON
+python3 "$LIB/go-components.py" "$WORK/gc-per.json" > /dev/null 2>&1
+jq -e '([.components[] | .["bom-ref"]] == ["std", "a-dep"])
+       and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:github/golang/go@go1.22.1"])' "$WORK/gc-per.json" >/dev/null \
+    && pass "a percent-encoded stdlib version is decoded; a dependency sharing a main module's path is kept" \
+    || fail "per-component: $(jq -c '[.components[] | {ref: .["bom-ref"], purl}]' "$WORK/gc-per.json")"
+
 echo "== scan-go-vulndb.py: an old database =="
 # A fresh export (dated now) to download, and the fixture zip as the stale
 # bundled snapshot. file:// URLs stand in for vuln.go.dev.
@@ -326,6 +432,86 @@ cp "$FIX/sbom.json" "$WORK/sec-off/demo_1.0_bom.json"
   && ! grep -qF "Go vulnerability database" "$WORK/sec-off/demo_1.0_security.md"; } \
     && pass "BOMLENS_GO_VULNDB=false: no match, an earlier sidecar is removed, the report is Trivy's alone" \
     || fail "disabled: $(ls "$WORK/sec-off")"
+
+echo "== scan-security.sh: Trivy reads the scanned artifact as the root and stdlib as pkg:golang/stdlib =="
+# The delivered form: an image's root named after the product, the image kept
+# as a bomlens:scan-target component, stdlib as pkg:github/golang/go. Trivy's
+# copy has the image back as the root and pkg:golang/stdlib@v1.21.3; what
+# Trivy reports on it comes back under the delivered purl.
+cat > "$WORK/bin/trivy-capture" <<EOF
+#!/bin/bash
+out=""; in=""
+while [ \$# -gt 0 ]; do case "\$1" in --output) out="\$2"; shift 2 ;; *) in="\$1"; shift ;; esac; done
+cp "\$in" "$WORK/trivy-input.json"
+cp "$FIX/trivy-report.json" "\$out"
+EOF
+mkdir -p "$WORK/bin2" "$WORK/sec-view"
+cp "$WORK/bin/trivy-capture" "$WORK/bin2/trivy"; chmod +x "$WORK/bin2/trivy"
+jq '.metadata.component = {type: "container", name: "demo", version: "1.0", "bom-ref": "bomlens-root:demo@1.0"}
+    | .components = [{type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
+                      properties: [{name: "bomlens:scan-target", value: "true"}]}] + .components
+    | .dependencies = [{ref: "bomlens-root:demo@1.0", dependsOn: ["img"]}]' "$WORK/gc.json" > "$WORK/sec-view/demo_1.0_bom.json"
+( cd "$WORK/sec-view" && PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
+    bash "$LIB/scan-security.sh" demo_1.0_bom.json "$WORK/sec-view/demo_1.0" demo ) > "$WORK/sec-view.log" 2>&1
+jq -e '(.metadata.component | .name == "alpine" and .purl == "pkg:oci/alpine@sha256%3Aabc" and (has("properties") | not))
+       and ([.components[] | select(.name == "alpine")] | length == 0)
+       and ([.dependencies[]? | select(.ref == "bomlens-root:demo@1.0")] | length == 0)
+       and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:golang/stdlib@v1.21.3"])' "$WORK/trivy-input.json" >/dev/null 2>&1 \
+    && pass "Trivy's copy: the image is the root again, stdlib is pkg:golang/stdlib@v1.21.3" \
+    || fail "Trivy input: $(jq -c '{root: .metadata.component, std: [.components[] | select(.name == "stdlib" or .name == "alpine")], deps: .dependencies}' "$WORK/trivy-input.json" 2>&1)" "$(tail -5 "$WORK/sec-view.log")"
+SV="$WORK/sec-view/demo_1.0_security.json"
+jq -e '([.Results[].Vulnerabilities[] | select(.VulnerabilityID == "CVE-2099-1009") | .PkgIdentifier.PURL] == ["pkg:github/golang/go@go1.21.3"])
+       and ([.Results[].Vulnerabilities[] | .PkgIdentifier.PURL | strings | select(startswith("pkg:golang/stdlib"))] | length == 0)
+       and ([.Results[].Vulnerabilities[]] | length == 10)' "$SV" >/dev/null 2>&1 \
+    && jq -e '.metadata.component.name == "demo" and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:github/golang/go@go1.21.3"])' "$WORK/sec-view/demo_1.0_bom.json" >/dev/null \
+    && pass "Trivy's stdlib finding is written back as pkg:github/golang/go@go1.21.3, matched once with the Go database; the delivered SBOM is unchanged" \
+    || fail "written back: $(jq -c '[.Results[].Vulnerabilities[] | [.PkgName, .VulnerabilityID, .PkgIdentifier.PURL]]' "$SV" 2>&1)"
+
+# A firmware scan keeps the firmware file as type file; Trivy's copy gets the
+# firmware type back from the root, as the scanner wrote it.
+mkdir -p "$WORK/sec-fw"
+jq '.metadata.component = {type: "firmware", name: "demo", version: "1.0", "bom-ref": "bomlens-root:demo@1.0"}
+    | .components = [{type: "file", name: "rootfs.squashfs", version: "1.0.0", "bom-ref": "fw",
+                      properties: [{name: "bomlens:scan-target", value: "true"}]}] + .components
+    | .dependencies = [{ref: "bomlens-root:demo@1.0", dependsOn: ["fw"]}]' "$WORK/gc.json" > "$WORK/sec-fw/demo_1.0_bom.json"
+( cd "$WORK/sec-fw" && PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
+    bash "$LIB/scan-security.sh" demo_1.0_bom.json "$WORK/sec-fw/demo_1.0" demo ) > "$WORK/sec-fw.log" 2>&1
+jq -e '.metadata.component | .type == "firmware" and .name == "rootfs.squashfs"' "$WORK/trivy-input.json" >/dev/null 2>&1 \
+    && pass "Trivy's copy of a firmware scan: the firmware file is the root again, of type firmware" \
+    || fail "firmware Trivy input: $(jq -c '.metadata.component' "$WORK/trivy-input.json" 2>&1)"
+
+# Two stdlib components whose purls differ only in a qualifier map to one
+# Trivy purl; Trivy names each by its bom-ref, so each finding gets its own
+# purl back. A pre-release is given to Trivy in semver form.
+mkdir -p "$WORK/sec-q" "$WORK/bin3"
+cat > "$WORK/trivy-q-report.json" <<'JSON'
+{"SchemaVersion":2,"Results":[{"Target":"x","Class":"lang-pkgs","Type":"gobinary","Vulnerabilities":[
+ {"VulnerabilityID":"CVE-2099-0001","PkgName":"stdlib","InstalledVersion":"v1.21.3","PkgIdentifier":{"PURL":"pkg:golang/stdlib@v1.21.3","BOMRef":"std-a"},"Severity":"HIGH"},
+ {"VulnerabilityID":"CVE-2099-0001","PkgName":"stdlib","InstalledVersion":"v1.21.3","PkgIdentifier":{"PURL":"pkg:golang/stdlib@v1.21.3","BOMRef":"std-b"},"Severity":"HIGH"}]}]}
+JSON
+cat > "$WORK/bin3/trivy" <<STUB
+#!/bin/bash
+out=""; in=""
+while [ \$# -gt 0 ]; do case "\$1" in --output) out="\$2"; shift 2 ;; *) in="\$1"; shift ;; esac; done
+cp "\$in" "$WORK/trivy-input-q.json"
+cp "$WORK/trivy-q-report.json" "\$out"
+STUB
+chmod +x "$WORK/bin3/trivy"
+cat > "$WORK/sec-q/q_1_bom.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {"type": "application", "name": "q", "version": "1", "bom-ref": "root"}},
+ "components": [
+  {"type": "library", "name": "stdlib", "version": "go1.21.3", "purl": "pkg:github/golang/go@go1.21.3?arch=amd64", "bom-ref": "std-a"},
+  {"type": "library", "name": "stdlib", "version": "go1.21.3", "purl": "pkg:github/golang/go@go1.21.3?arch=arm64", "bom-ref": "std-b"},
+  {"type": "library", "name": "stdlib", "version": "go1.21rc2", "purl": "pkg:github/golang/go@go1.21rc2", "bom-ref": "std-rc"}],
+ "dependencies": [{"ref": "root", "dependsOn": ["std-a", "std-b", "std-rc"]}]}
+JSON
+( cd "$WORK/sec-q" && PATH="$WORK/bin3:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB=false \
+    bash "$LIB/scan-security.sh" q_1_bom.json "$WORK/sec-q/q_1" q ) > "$WORK/sec-q.log" 2>&1
+jq -e '[.Results[].Vulnerabilities[] | .PkgIdentifier.PURL] == ["pkg:github/golang/go@go1.21.3?arch=amd64", "pkg:github/golang/go@go1.21.3?arch=arm64"]' \
+    "$WORK/sec-q/q_1_security.json" >/dev/null 2>&1 \
+    && jq -e '[.components[] | .purl] == ["pkg:golang/stdlib@v1.21.3", "pkg:golang/stdlib@v1.21.3", "pkg:golang/stdlib@v1.21.0-rc.2"]' "$WORK/trivy-input-q.json" >/dev/null 2>&1 \
+    && pass "each stdlib finding gets its own purl back by bom-ref; go1.21rc2 is given to Trivy as v1.21.0-rc.2" \
+    || fail "stdlib write-back: $(jq -c '[.Results[].Vulnerabilities[] | .PkgIdentifier.PURL]' "$WORK/sec-q/q_1_security.json" 2>&1) $(jq -c '[.components[].purl]' "$WORK/trivy-input-q.json" 2>&1)" "$(tail -5 "$WORK/sec-q.log")"
 
 echo "== entrypoint.sh: the go-vulndb step in bomlens-result.json =="
 if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then

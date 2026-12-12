@@ -207,6 +207,8 @@ Detected file: `go.mod` + `go.sum`
 
 > Note: `go.sum` is required for accurate version hashes. Run `go mod tidy` first, then try again. A `go.mod` that requires modules and has no `go.sum` beside it is resolved at scan time, so the result is partial with the reason `lockfile-missing`, and its fix names `go mod tidy`.
 
+> Note: the Go standard library is written as `pkg:github/golang/go@go1.25.5` (the Go repository at its release tag), not `pkg:golang/stdlib@1.25.5`. The main module of a Go binary is the binary itself: it is recorded on the root component as `bomlens:go-main-module` instead of being listed as a component (in an image, only when it has no version or an untagged `v0.0.0-` pseudo-version) ([SBOM structure](artifacts.md#sbom-structure)).
+
 ---
 
 ## Ruby

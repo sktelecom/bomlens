@@ -101,14 +101,14 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 | 행 | 기본 기준 | `skt-submission` |
 |----|-----------|------------------|
 | 스펙 버전(CycloneDX v1.3~1.7, SPDX v2.2~2.3), timestamp, 도구 정보 | `fail` | `fail` |
-| 최상위 컴포넌트 이름과 버전 | `fail`. `.`이나 `/scan` 같은 고정 이름은 `warn` | `fail` |
+| 최상위 컴포넌트 이름과 버전 | `fail`. `.`이나 `/scan` 같은 고정 이름은 `warn` | `fail`. 파일 이름 `{name}_{version}_bom.json`과 다를 때도 `fail` |
 | 패키지 컴포넌트의 name/version 포함률(100%) | `fail` | `fail` |
 | PURL 포함률 | 90% 미만이면 `fail` | 100% 미만이면 `fail` |
 | PURL 문법과 타입이 요구하는 네임스페이스(`pkg:maven/<groupId>/...`) | `fail` | `fail` |
 | `pkg:generic` | `warn` | `fail` |
 | purl-spec에 정의된 PURL 타입 | `warn` | `fail` |
 | OS 패키지 네임스페이스가 배포판인지, 버전 값이 버전인지 | `warn` | `fail` |
-| 추이적 의존성 | `fail` | `fail` |
+| 추이적 의존성(패키지 컴포넌트가 둘 이상일 때) | `fail` | `fail` |
 | 버전 보충 필요(버전이나 공급사 사유) | 검사하지 않음 | `fail` |
 | upstream purl 없음 | 검사하지 않음 | `warn` |
 | 라이선스, hash 등 컴포넌트별 필드, 2026년 최소 요소 | `warn` | `warn` |

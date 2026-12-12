@@ -51,8 +51,9 @@ as "may be directly or indirectly exploitable", which is what a call path
 question, not a tool's answer. `detail` gives the call path or the symbol.
 
 A statement is written only for a module and version that are a component of
-the SBOM (pkg:golang purl, module path compared as is, since Go module paths
-are case-sensitive, version without its `v`/`go` prefix), so a stdlib that
+the SBOM (pkg:golang purl, or pkg:github/golang/go for the standard library,
+module path compared as is, since Go module paths are case-sensitive, version
+without its `v`/`go` prefix), so a stdlib that
 govulncheck read from a different Go toolchain than the one the SBOM names is
 left without one. The SBOM is never modified. The vulnerability `id` is the
 advisory's CVE when it has one (what a Trivy finding carries), and its Go and
@@ -196,6 +197,10 @@ def norm_version(v):
     return v
 
 
+# The Go standard library in the delivered SBOM (go-components.py).
+GO_STDLIB_GITHUB = "pkg:github/golang/go@"
+
+
 def go_components(bom):
     """SBOM components with a pkg:golang purl, keyed by (module path, version).
     The path keeps its case: Go module paths are case-sensitive."""
@@ -209,9 +214,16 @@ def go_components(bom):
             continue
         comps.extend(c for c in (comp.get("components") or []) if isinstance(c, dict))
         purl = comp.get("purl")
-        if not isinstance(purl, str) or not purl.startswith("pkg:golang/"):
+        if not isinstance(purl, str):
             continue
-        body = purl[len("pkg:golang/"):].split("?", 1)[0].split("#", 1)[0]
+        if purl.startswith(GO_STDLIB_GITHUB):
+            # The standard library as go-components.py writes it: govulncheck
+            # calls it module "stdlib".
+            body = "stdlib@" + purl[len(GO_STDLIB_GITHUB):].split("?", 1)[0].split("#", 1)[0]
+        elif purl.startswith("pkg:golang/"):
+            body = purl[len("pkg:golang/"):].split("?", 1)[0].split("#", 1)[0]
+        else:
+            continue
         path, _, version = body.rpartition("@")
         if not path:
             continue

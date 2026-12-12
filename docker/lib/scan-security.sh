@@ -85,6 +85,65 @@ if command -v jq >/dev/null 2>&1 \
         rm -f "$trivy_view"
     fi
 fi
+# Two more differences between the delivered SBOM and what Trivy reads, handled
+# the same way (Trivy's copy only, purls written back below):
+#   - An image, binary or firmware scan keeps the scanned artifact as a component
+#     marked bomlens:scan-target, under a root named after the product
+#     (stamp-metadata.sh --keep-target). Trivy is given the artifact as the root
+#     again, as the scanner wrote it, so it reads the document as it always has.
+#   - The Go standard library is written as pkg:github/golang/go@go1.25.5
+#     (go-components.py). Trivy matches it only as pkg:golang/stdlib@v1.25.5,
+#     and compares a pre-release correctly only in semver form: go1.21rc2 is
+#     given as v1.21.0-rc.2 (v1.21rc2 reads as the 1.21.0 release).
+stdlib_purls='[]'
+if command -v jq >/dev/null 2>&1 \
+   && jq -e 'any(.components[]?; type == "object"
+                 and (any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                      or ((.purl // "") | test("^pkg:github/golang/go@go[0-9]"))))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    stdlib_purls="$(jq -c '
+        def semver: (capture("^go(?<maj>[0-9]+)\\.(?<min>[0-9]+)(\\.(?<pat>[0-9]+))?(?<pre>(alpha|beta|rc))?(?<n>[0-9]+)?$") // null) as $m
+          | if $m == null then sub("^go"; "")
+            else "\($m.maj).\($m.min).\($m.pat // "0")" + (if $m.pre then "-\($m.pre).\($m.n // "0")" else "" end) end;
+        [ .components[]? | recurse(.components[]?) | objects
+          | select((.purl // "") | strings | test("^pkg:github/golang/go@go[0-9]"))
+          | {own: .purl, ref: (.["bom-ref"] // ""),
+             trivy: ("pkg:golang/stdlib@v" + (.purl | sub("^pkg:github/golang/go@"; "") | split("?")[0] | split("#")[0] | semver))} ]
+        | unique' "$SBOM_TRIVY" 2>/dev/null)" || stdlib_purls='[]'
+    trivy_view2="$(mktemp)"
+    if jq --argjson std "${stdlib_purls:-[]}" '
+        def is_target: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                       and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+        # Only the single scan target the root depends on alone is put back as
+        # the root: a merge of several scans carries one target per input and
+        # is given to Trivy as it is.
+        ([ .components[]? | select(is_target) ]) as $ts
+        | (.metadata.component["bom-ref"] // "") as $r0
+        | (if ($ts | length) == 1
+              and ([ .dependencies[]? | objects | select(.ref == $r0) | .dependsOn ] | first) == [ $ts[0]["bom-ref"] ]
+           then $ts[0] else null end) as $t
+        | (if $t == null then .
+           else (.metadata.component["bom-ref"] // "") as $root
+                # The root kept the type the scanner wrote (a firmware target is
+                # stored as type file), so the type comes from the root.
+                | (.metadata.component.type // $t.type) as $rtype
+                | .metadata.component = ($t | .properties = [ .properties[]? | select(.name? != "bomlens:scan-target") ]
+                                           | if (.properties | length) == 0 then del(.properties) else . end
+                                           | if $rtype != null then .type = $rtype else . end)
+                | .components = [ .components[] | select(. != $t) ]
+                | (if (.dependencies | type) == "array"
+                   then .dependencies = [ .dependencies[] | select((type == "object" and .ref == $root) | not) ]
+                   else . end) end)
+        | ($std | map({key: .own, value: .trivy}) | from_entries) as $m
+        | (.. | objects | select(has("purl") and ((.purl | type) == "string") and ($m[.purl] != null))) |= (.purl = $m[.purl])
+       ' "$SBOM_TRIVY" > "$trivy_view2" 2>/dev/null; then
+        [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"
+        SBOM_TRIVY="$trivy_view2"
+        echo "[security] gave Trivy the scanned artifact as the root and the Go standard library as pkg:golang/stdlib where present (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_view2"
+        stdlib_purls='[]'
+    fi
+fi
 # --exit-code 0: report-only (never fail the scan pipeline on findings).
 trivy_ok=""
 trivy_in="$SBOM_TRIVY"
@@ -244,6 +303,25 @@ if [ "$purls_renamed" != '[]' ]; then
         mv "$tmp_s" "$JSON"
     else
         rm -f "$tmp_s"
+    fi
+fi
+
+# The same for the Go standard library: Trivy reports the pkg:golang/stdlib
+# purl it was given; write back the SBOM's pkg:github/golang/go. Trivy names
+# the component it matched by its bom-ref (BOMRef), which keeps apart two
+# components whose own purls differ only in qualifiers; the purl is the fallback.
+if [ "$stdlib_purls" != '[]' ]; then
+    tmp_g="$(mktemp)"
+    if jq --argjson std "$stdlib_purls" '
+           ($std | map({key: .trivy, value: .own}) | from_entries) as $m
+           | ($std | map(select(.ref != "") | {key: .ref, value: .own}) | from_entries) as $byref
+           | def own($id): if (($id.BOMRef // "") | type) == "string" and $byref[$id.BOMRef // ""] != null then $byref[$id.BOMRef]
+                           elif $m[$id.PURL] != null then $m[$id.PURL] else $id.PURL end;
+           (.Results[]?.Vulnerabilities[]?.PkgIdentifier | objects | select((.PURL | type) == "string")) |= (.PURL = own(.))
+           | (.Results[]?.Packages[]?.Identifier | objects | select((.PURL | type) == "string")) |= (.PURL = own(.))' "$JSON" > "$tmp_g" 2>/dev/null; then
+        mv "$tmp_g" "$JSON"
+    else
+        rm -f "$tmp_g"
     fi
 fi
 

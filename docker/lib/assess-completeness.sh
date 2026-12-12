@@ -125,7 +125,9 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
   def sentence: if test("[.!?]$") then . else . + "." end;
   def prop($n): [(.metadata.properties // [])[]? | select(type == "object" and .name == $n) | .value | select(type == "string" and length > 0)];
   ($reg[0]) as $R
-  | ([ .components[]? | recurse(.components[]?) ]) as $comps
+  # The scanned artifact an image, binary or firmware scan keeps under the
+  # product root (vc_scan_target) is not a component found in it.
+  | ([ .components[]? | recurse(.components[]?) | select(vc_scan_target | not) ]) as $comps
   | (prop("bomlens:sbom-empty-with-manifests") | first // null) as $empty
   | (prop("bomlens:sbom-empty-all-excluded") | first // null) as $allexcl
   | (prop("bomlens:sbom-tool-degraded") | first // null) as $degraded

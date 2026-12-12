@@ -193,7 +193,11 @@ def src($c):
 # So is the AI usage a source scan records (bomlens:ai:usage): a hosted model the
 # code calls, an MCP server or an instruction file is not software the product
 # ships, and has no licence for a notice to carry.
-FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage");'
+#
+# And so is the scanned artifact an image, binary or firmware scan keeps under
+# the product root (bomlens:scan-target, stamp-metadata.sh --keep-target): it
+# is the product being described, and its contents are listed one by one.
+FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"));'
 LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   def kmod_of($c):
     if any($c.properties[]?;

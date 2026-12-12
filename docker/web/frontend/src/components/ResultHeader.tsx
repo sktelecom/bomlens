@@ -29,6 +29,7 @@ export function ResultHeader({
   title,
   projectTitle = false,
   components,
+  scanTarget,
   extra,
   actions,
 }: {
@@ -45,6 +46,9 @@ export function ResultHeader({
   projectTitle?: boolean;
   /** Number of components in the SBOM; absent when the scan made none. */
   components?: number;
+  /** The scanned image, binary or firmware under the product root (IMAGE,
+   *  BINARY and FIRMWARE scans); absent or null otherwise. */
+  scanTarget?: { name?: string; version?: string } | null;
   /** More lines under the meta line (the Overview's input source and how it was read). */
   extra?: ReactNode;
   /** Buttons at the end of the title row. */
@@ -53,6 +57,7 @@ export function ResultHeader({
   const { t, i18n } = useTranslation();
   const when = generatedAt ? formatDateTime(generatedAt, i18n.language) : "";
   const asProject = projectTitle && Boolean(name);
+  const target = [scanTarget?.name, scanTarget?.version].filter(Boolean).join(" ");
   return (
     <PageHeader>
       <PageHeader.TitleArea>
@@ -103,6 +108,18 @@ export function ResultHeader({
           <span data-testid="result-kind" title={t("result.metaScanType")}>
             {kind}
           </span>
+          {target && (
+            <>
+              <Dot />
+              <span
+                data-testid="result-scan-target"
+                title={target}
+                style={{ maxWidth: "28rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {t("result.metaScanTarget", { target })}
+              </span>
+            </>
+          )}
           {when && (
             <>
               <Dot />

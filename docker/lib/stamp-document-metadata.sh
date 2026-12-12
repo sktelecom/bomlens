@@ -268,10 +268,24 @@ if jq --arg lifecycle "$LIFECYCLE" \
     | (if $supplier != null and ((.metadata.component | type) == "object")
        then .metadata.component.supplier = $supplier
        else . end)
+    # A binary or firmware scan keeps the scanned file as a component under the
+    # product root (bomlens:scan-target, stamp-metadata.sh --keep-target); the
+    # hash is the identity of that file, so it goes there and not on the
+    # product root. With no scan target the root is the file, as before.
+    | (any(.components[]?; type == "object"
+           and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+           and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) as $has_target
     # An existing hash is left alone: a scanner that already recorded one was
     # looking at the same artifact and may have used a different algorithm.
-    | (if $artifactsha != "" and (((.metadata.component.hashes // []) | length) == 0)
+    | (if $artifactsha != "" and ($has_target | not) and (((.metadata.component.hashes // []) | length) == 0)
        then .metadata.component.hashes = [{alg: "SHA-256", content: $artifactsha}]
+       else . end)
+    | (if $artifactsha != "" and ((.components | type) == "array")
+       then .components |= map(if type == "object"
+                                  and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                                  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                                  and (((.hashes // []) | length) == 0)
+                               then .hashes = [{alg: "SHA-256", content: $artifactsha}] else . end)
        else . end)
     | (.metadata.properties) = (((.metadata.properties // [])
         | map(select((.name // "") != "bomlens:undeclared-fields"
