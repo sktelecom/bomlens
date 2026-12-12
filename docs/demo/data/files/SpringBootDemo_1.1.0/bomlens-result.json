@@ -4,7 +4,7 @@
     "version": "1.4.0"
   },
   "engine": {
-    "version": "latest-0d4a106",
+    "version": "latest-6b865c6",
     "image": null,
     "image_digest": null
   },
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-12-12T04:43:00Z",
-    "ended_at": "2026-12-12T04:43:05Z",
+    "started_at": "2026-12-12T14:02:27Z",
+    "ended_at": "2026-12-12T14:02:31Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,8 +26,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:00Z",
-      "ended_at": "2026-12-12T04:43:00Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "counts": {
         "components": 71
       },
@@ -226,8 +226,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:00Z",
-      "ended_at": "2026-12-12T04:43:00Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -235,8 +235,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:00Z",
-      "ended_at": "2026-12-12T04:43:00Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -244,8 +244,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:00Z",
-      "ended_at": "2026-12-12T04:43:00Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -253,8 +253,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:00Z",
-      "ended_at": "2026-12-12T04:43:00Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -262,8 +262,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:00Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -271,8 +271,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -280,8 +280,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -289,8 +289,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -298,8 +298,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -307,8 +307,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:27Z",
       "stage": 2
     },
     {
@@ -316,8 +316,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:27Z",
+      "ended_at": "2026-12-12T14:02:28Z",
       "stage": 2
     },
     {
@@ -325,8 +325,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:28Z",
+      "ended_at": "2026-12-12T14:02:28Z",
       "stage": 2
     },
     {
@@ -334,8 +334,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:28Z",
+      "ended_at": "2026-12-12T14:02:28Z",
       "stage": 2
     },
     {
@@ -343,8 +343,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:28Z",
+      "ended_at": "2026-12-12T14:02:28Z",
       "stage": 2
     },
     {
@@ -352,8 +352,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:01Z",
+      "started_at": "2026-12-12T14:02:28Z",
+      "ended_at": "2026-12-12T14:02:28Z",
       "stage": 2
     },
     {
@@ -361,8 +361,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:01Z",
-      "ended_at": "2026-12-12T04:43:02Z",
+      "started_at": "2026-12-12T14:02:28Z",
+      "ended_at": "2026-12-12T14:02:29Z",
       "stage": 2
     },
     {
@@ -370,8 +370,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:02Z",
-      "ended_at": "2026-12-12T04:43:02Z",
+      "started_at": "2026-12-12T14:02:29Z",
+      "ended_at": "2026-12-12T14:02:29Z",
       "stage": 2
     },
     {
@@ -379,8 +379,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:02Z",
-      "ended_at": "2026-12-12T04:43:02Z",
+      "started_at": "2026-12-12T14:02:29Z",
+      "ended_at": "2026-12-12T14:02:29Z",
       "stage": 2
     },
     {
@@ -388,8 +388,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:02Z",
-      "ended_at": "2026-12-12T04:43:02Z",
+      "started_at": "2026-12-12T14:02:29Z",
+      "ended_at": "2026-12-12T14:02:29Z",
       "stage": 2
     },
     {
@@ -397,8 +397,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:02Z",
-      "ended_at": "2026-12-12T04:43:02Z",
+      "started_at": "2026-12-12T14:02:29Z",
+      "ended_at": "2026-12-12T14:02:29Z",
       "stage": 2
     },
     {
@@ -406,8 +406,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:02Z",
-      "ended_at": "2026-12-12T04:43:03Z",
+      "started_at": "2026-12-12T14:02:29Z",
+      "ended_at": "2026-12-12T14:02:30Z",
       "stage": 2
     },
     {
@@ -415,8 +415,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:03Z",
-      "ended_at": "2026-12-12T04:43:03Z",
+      "started_at": "2026-12-12T14:02:30Z",
+      "ended_at": "2026-12-12T14:02:30Z",
       "stage": 2
     },
     {
@@ -424,8 +424,8 @@
       "status": "skipped",
       "reason": "no_input",
       "detail": "no Go module (pkg:golang) in the SBOM",
-      "started_at": "2026-12-12T04:43:03Z",
-      "ended_at": "2026-12-12T04:43:03Z",
+      "started_at": "2026-12-12T14:02:30Z",
+      "ended_at": "2026-12-12T14:02:30Z",
       "stage": 2
     },
     {
@@ -433,8 +433,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:03Z",
-      "ended_at": "2026-12-12T04:43:04Z",
+      "started_at": "2026-12-12T14:02:30Z",
+      "ended_at": "2026-12-12T14:02:30Z",
       "stage": 2
     },
     {
@@ -442,8 +442,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:04Z",
-      "ended_at": "2026-12-12T04:43:04Z",
+      "started_at": "2026-12-12T14:02:30Z",
+      "ended_at": "2026-12-12T14:02:31Z",
       "stage": 2
     },
     {
@@ -451,8 +451,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T04:43:04Z",
-      "ended_at": "2026-12-12T04:43:04Z",
+      "started_at": "2026-12-12T14:02:31Z",
+      "ended_at": "2026-12-12T14:02:31Z",
       "stage": 2
     }
   ],
@@ -468,8 +468,8 @@
   "data_sources": {
     "trivy_db": {
       "schema_version": 2,
-      "updated_at": "2026-12-12T01:13:03.771656443Z",
-      "downloaded_at": "2026-12-12T04:41:27.091398018Z"
+      "updated_at": "2026-12-12T07:06:32.40115293Z",
+      "downloaded_at": "2026-12-12T14:00:42.436313599Z"
     },
     "go_vulndb": null
   },
@@ -477,7 +477,7 @@
     {
       "role": "sbom.cyclonedx",
       "path": "SpringBootDemo_1.1.0_bom.json",
-      "sha256": "68a499ee66e0299acb1af3fffa6067672ea933d495013082b493232200d7439a",
+      "sha256": "fe2865e74ef649e19d4316b9b7f1c23c2bbd5f000af3fe71421fc1585e9d74d6",
       "bytes": 286993
     },
     {
@@ -501,19 +501,19 @@
     {
       "role": "vulnerabilities.all",
       "path": "SpringBootDemo_1.1.0_security.json",
-      "sha256": "38618bd60a6aebe902c68ae4bdeac077b4a450a81bd65d59c0c970f86223e363",
+      "sha256": "447c5957518287ead521a5d65d891387d2fdb88e256c5dd1420f9f90c51e51e1",
       "bytes": 498584
     },
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_security.md",
-      "sha256": "b58c55525307d7fd8327da089b4caad750aab21c7a7d703a273dfac0c7d38f52",
+      "sha256": "56b04865c00379830c64c5b077e54f4e8ac8620709d5ededdd72e1d10185b191",
       "bytes": 14169
     },
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_security.html",
-      "sha256": "a5bcafcac3ffc57f837d151e774ceba737a8debd59b0f2416b42dd28ea43ac8c",
+      "sha256": "544ba757a63ae60f8089792a22c6abcaf717c8e58d61ad176329569c7ad9d266",
       "bytes": 89974
     },
     {
@@ -525,31 +525,31 @@
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_NOTICE.txt",
-      "sha256": "a11d5d4d061e7f91b98f74db5e09495c10fc4fd5399fd3e84abf0436fdc1df5a",
+      "sha256": "cf68f4890ded1d3d179c601f3bb17292df7ecb16bc1fb627cc28537042c25d07",
       "bytes": 116936
     },
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_NOTICE.html",
-      "sha256": "19e395a01005e85614e60614be4cac4096962675a1d595c9e2cf62ad1c251481",
+      "sha256": "335968f5b0e15985c11c6e4b16eab55a245b4e64866fbff7dbf82aaa17b16865",
       "bytes": 147379
     },
     {
       "role": "conformance",
       "path": "SpringBootDemo_1.1.0_conformance.json",
-      "sha256": "6c33a8b2115a9e6f5a44d82be886488bb798a4af54c6fff5a5fe56d85ff5db8a",
+      "sha256": "18a7c8b3fc0e74cd7278ee336aafc490c0d351bfd7282be9bb416e396d16b2dd",
       "bytes": 51314
     },
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_conformance.md",
-      "sha256": "bc2e52e78d5200d481ffefd2aa86e098589694b14da849a450c55cb3d69a6ad0",
+      "sha256": "083da211c597133c1e40ef24f23485e432f52fde9251164de77ecec6ba28565c",
       "bytes": 12771
     },
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_conformance.html",
-      "sha256": "2f103d134d8cbf1d960e84c2564d935cbc6ea75a5c7e3f9b248c2d0541e73c59",
+      "sha256": "ac6db1c42a6d5650ee1d8965418e6cd7add4fb83cd8caac4a7ffed6eab671606",
       "bytes": 48464
     },
     {
@@ -567,19 +567,19 @@
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_risk-report.md",
-      "sha256": "ff1b3e960fb127b9229b0116f632751b4cc313b746a6aa7024dcec641bba1650",
+      "sha256": "1ac428f492b350b1da10efb259b2dd25058303028c1c4405c65d136d8b74e2d7",
       "bytes": 12406
     },
     {
       "role": "other",
       "path": "SpringBootDemo_1.1.0_risk-report.html",
-      "sha256": "bc311910710d7a6a080f1029895a84df4d16de53816bac2db3a56576fffe5273",
+      "sha256": "0e499e3a3aa622e05d4115c29b45076fc28d10a74c4d207a1982e472a0b22433",
       "bytes": 71118
     },
     {
       "role": "vulnerabilities.trivy",
       "path": "SpringBootDemo_1.1.0_security.json",
-      "sha256": "38618bd60a6aebe902c68ae4bdeac077b4a450a81bd65d59c0c970f86223e363",
+      "sha256": "447c5957518287ead521a5d65d891387d2fdb88e256c5dd1420f9f90c51e51e1",
       "bytes": 498584
     }
   ]

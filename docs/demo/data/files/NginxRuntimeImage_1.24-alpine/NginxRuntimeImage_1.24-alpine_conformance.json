@@ -2,7 +2,7 @@
   "project": "NginxRuntimeImage",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-12T04:43:15Z",
+  "generatedAt": "2026-12-12T14:02:42Z",
   "profile": "default",
   "untraceableComponents": 0,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-12T04:43:09Z",
+      "detail": "2026-12-12T14:02:36Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-12T04:43:09Z"
+      "detail_ko": "2026-12-12T14:02:36Z"
     },
     {
       "id": "tools",
@@ -68,8 +68,8 @@
       "label": "Top-level component name+version",
       "required": true,
       "status": "pass",
-      "detail_ko": "nginx@1.24-alpine",
-      "detail": "nginx@1.24-alpine",
+      "detail_ko": "NginxRuntimeImage@1.24-alpine",
+      "detail": "NginxRuntimeImage@1.24-alpine",
       "missing": [],
       "regulations": [
         {
@@ -694,7 +694,7 @@
       "status": "warn",
       "detail": "62/1886 component(s)",
       "missing": [
-        "nginx",
+        "NginxRuntimeImage",
         "/bin/busybox",
         "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
         "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
@@ -772,7 +772,7 @@
       "status": "warn",
       "detail": "1884/1886 component(s)",
       "missing": [
-        "nginx",
+        "NginxRuntimeImage",
         "alpine"
       ],
       "evidence": [
@@ -849,7 +849,7 @@
       "status": "warn",
       "detail": "62/1886 component(s)",
       "missing": [
-        "nginx",
+        "NginxRuntimeImage",
         "/bin/busybox",
         "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
         "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-5243ef4b.rsa.pub",
@@ -923,7 +923,7 @@
       "status": "warn",
       "detail": "1822/1886 component(s)",
       "missing": [
-        "nginx",
+        "NginxRuntimeImage",
         "alpine",
         "alpine-baselayout-data",
         "alpine-baselayout",
@@ -1279,7 +1279,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-12T04:43:09Z",
+            "detail": "2026-12-12T14:02:36Z",
             "refs": [
               "Section 5.2.1"
             ]
@@ -1299,7 +1299,7 @@
             "label": "Top-level component name+version",
             "status": "pass",
             "source": null,
-            "detail": "nginx@1.24-alpine",
+            "detail": "NginxRuntimeImage@1.24-alpine",
             "refs": [
               "Section 5.1"
             ]

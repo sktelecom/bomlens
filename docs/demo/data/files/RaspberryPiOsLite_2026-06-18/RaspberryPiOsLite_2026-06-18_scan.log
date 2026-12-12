@@ -33,7 +33,7 @@
 [firmware] 17 of those are present with no version recovered. They cannot be matched against a vulnerability database — a clean vulnerability result does not cover them.
 [INFO] SBOM ready: RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
-[docmeta] tool=BomLens@1.15.11, lifecycle=post-build, sha256=acff736c…: RaspberryPiOsLite_2026-06-18_bom.json
+[docmeta] tool=BomLens@1.15.12, lifecycle=post-build, sha256=acff736c…: RaspberryPiOsLite_2026-06-18_bom.json
 [docmeta] no SBOM author declared: BomLens is recorded as the author (set SBOM_AUTHOR, --sbom-author or sbom_author in the config file to name the entity that generated this SBOM)
 [component-versions] 1787 component(s) still have no version: 6lowpan, 6pack, 9p, 9pnet, 9pnet_fd, a8293, act_csum, act_ctinfo, act_gact, act_mirred, act_nat, act_pedit, act_police, act_simple, act_skbedit, ad5398_vcm, ad714x, ad714x_i2c, ad714x_spi, ad799x, adiantum, ads7828, ads7846, adt7410, adt7x10, adutux, adv7180, adxl34x, adxl34x_i2c, adxl34x_spi (and 1757 more)
 [component-versions]   Fill in RaspberryPiOsLite_2026-06-18_component-versions.template.csv and pass it with --component-versions to add them.
@@ -60,7 +60,7 @@
 [go-vulndb] 53 Go module(s) checked against 4938 record(s) (database of 2026-12-11T21:51:05Z): 0 new finding(s), 51 already reported by another engine -> RaspberryPiOsLite_2026-06-18_security_govulndb.json
 [security] merged 1209 new cvebintool CVE(s) (of 1209; overlap deduped) from RaspberryPiOsLite_2026-06-18_security_cvebintool.json.
 [security] enriching with EPSS + CISA KEV...
-[security] generated: RaspberryPiOsLite_2026-06-18_security.json, RaspberryPiOsLite_2026-06-18_security.md, RaspberryPiOsLite_2026-06-18_security.html (total=10085, critical=42, high=1122, kev=5, unchecked=1926, advisories=10)
+[security] generated: RaspberryPiOsLite_2026-06-18_security.json, RaspberryPiOsLite_2026-06-18_security.md, RaspberryPiOsLite_2026-06-18_security.html (total=10085, critical=42, high=1119, kev=5, unchecked=1926, advisories=10)
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json
@@ -85,7 +85,7 @@
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_security_epss.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_NOTICE.txt
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_NOTICE.html
-[risk] generated: RaspberryPiOsLite_2026-06-18_risk-report.md, RaspberryPiOsLite_2026-06-18_risk-report.html (conformance=fail, vulns total=11294, crit=136, high=1692, copyleft=2276 strong/network + 33 weak, malicious=0)
+[risk] generated: RaspberryPiOsLite_2026-06-18_risk-report.md, RaspberryPiOsLite_2026-06-18_risk-report.html (conformance=fail, vulns total=11294, crit=136, high=1689, copyleft=2276 strong/network + 33 weak, malicious=0)
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json

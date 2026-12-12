@@ -1,101 +1,105 @@
 Unable to find image 'ghcr.io/sktelecom/bomlens:latest' locally
 latest: Pulling from sktelecom/bomlens
-20c617e38090: Pulling fs layer
-26c0e02605a0: Pulling fs layer
-b37c7fc99b6f: Pulling fs layer
-ef82534a22f1: Pulling fs layer
-0591c234c18f: Pulling fs layer
-9b015e9a3f3e: Pulling fs layer
-02ab677a9506: Pulling fs layer
-ab7dbe8f049b: Pulling fs layer
-93afbd3e1f8c: Pulling fs layer
-20cbcacdc395: Pulling fs layer
-812edd1cf86b: Pulling fs layer
-233fb44f2792: Pulling fs layer
-01d209413563: Pulling fs layer
-1964e209a3f7: Pulling fs layer
-baaece721220: Pulling fs layer
-2d12a7897d77: Pulling fs layer
-eef7f779f30c: Pulling fs layer
-b2a9f74268b0: Pulling fs layer
-1027d2052a13: Pulling fs layer
-74ea388ec41e: Pulling fs layer
+3525ce89c648: Pulling fs layer
+8bd3bc4d2152: Pulling fs layer
 4f4fb700ef54: Pulling fs layer
-16f4e6aa8527: Pulling fs layer
+6c9b4ad13212: Pulling fs layer
+6ebeb945caf1: Pulling fs layer
+5bb37642a4ab: Pulling fs layer
 4f4fb700ef54: Pulling fs layer
-998a8eef5d96: Pulling fs layer
-14c529168663: Pulling fs layer
-ed11024796ed: Pulling fs layer
-fee3276e2dc1: Pulling fs layer
+5740af07f7a5: Pulling fs layer
+938b761a05f4: Pulling fs layer
 4f4fb700ef54: Pulling fs layer
-cbc1ee112c15: Pulling fs layer
-c32e6cb7852e: Pulling fs layer
+37d6dca326f8: Pulling fs layer
+f9732bd39ac6: Pulling fs layer
+864a427d2220: Pulling fs layer
+91d86bde08cd: Pulling fs layer
+3315eaab2ee7: Pulling fs layer
+491eca2f5b07: Pulling fs layer
+a75968ede384: Pulling fs layer
+42b101bdaaea: Pulling fs layer
+d295f2720ce1: Pulling fs layer
+d8bd96f58b15: Pulling fs layer
+8a2eba279052: Pulling fs layer
+8e3fd3d7e73e: Pulling fs layer
+fd57b5413fcb: Pulling fs layer
+89ea63afb272: Pulling fs layer
 4f4fb700ef54: Pulling fs layer
-fdc470957629: Pulling fs layer
-8247c925c62b: Pulling fs layer
-4f4fb700ef54: Already exists
-0591c234c18f: Download complete
-20cbcacdc395: Download complete
-1027d2052a13: Download complete
-9b015e9a3f3e: Download complete
-812edd1cf86b: Download complete
-fdc470957629: Download complete
-b37c7fc99b6f: Download complete
-1964e209a3f7: Download complete
-74ea388ec41e: Download complete
-fee3276e2dc1: Download complete
-93afbd3e1f8c: Download complete
-01d209413563: Download complete
-16f4e6aa8527: Download complete
-ef82534a22f1: Download complete
-ab7dbe8f049b: Download complete
-8247c925c62b: Download complete
-ed11024796ed: Download complete
-c32e6cb7852e: Download complete
-20c617e38090: Download complete
-26c0e02605a0: Download complete
-2d12a7897d77: Download complete
+a34fdb5181b0: Pulling fs layer
+870dd0ee73c9: Pulling fs layer
+a1ef896997e8: Pulling fs layer
+d9f13bd36dda: Pulling fs layer
+dbb406266ab4: Pulling fs layer
+8b37d4bc7578: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+59f36c6b20d6: Pulling fs layer
+154e211025cd: Pulling fs layer
+5e9406fa429b: Pulling fs layer
 44136fa355b3: Already exists
-b2a9f74268b0: Download complete
-5aad2627146b: Download complete
-998a8eef5d96: Download complete
-233fb44f2792: Download complete
-cbc1ee112c15: Download complete
-14c529168663: Download complete
-02ab677a9506: Download complete
-baaece721220: Download complete
-eef7f779f30c: Download complete
-02ab677a9506: Pull complete
-93afbd3e1f8c: Pull complete
-233fb44f2792: Pull complete
-baaece721220: Pull complete
-eef7f779f30c: Pull complete
-74ea388ec41e: Pull complete
-16f4e6aa8527: Pull complete
-998a8eef5d96: Pull complete
-8247c925c62b: Pull complete
-ed11024796ed: Pull complete
-14c529168663: Pull complete
-fee3276e2dc1: Pull complete
-fdc470957629: Pull complete
-cbc1ee112c15: Pull complete
+4f4fb700ef54: Already exists
+d4002dd8b7e6: Download complete
+6ebeb945caf1: Download complete
+491eca2f5b07: Download complete
+3315eaab2ee7: Download complete
+8e3fd3d7e73e: Download complete
+6c9b4ad13212: Download complete
+59f36c6b20d6: Download complete
+3525ce89c648: Download complete
+fd57b5413fcb: Download complete
+8b37d4bc7578: Download complete
+154e211025cd: Download complete
+5bb37642a4ab: Download complete
+5740af07f7a5: Download complete
+f9732bd39ac6: Download complete
+d8bd96f58b15: Download complete
+42b101bdaaea: Download complete
+a34fdb5181b0: Download complete
+5e9406fa429b: Download complete
+dbb406266ab4: Download complete
+938b761a05f4: Download complete
+864a427d2220: Download complete
+d9f13bd36dda: Download complete
+d295f2720ce1: Download complete
+8bd3bc4d2152: Download complete
+89ea63afb272: Download complete
+37d6dca326f8: Download complete
+8a2eba279052: Download complete
+91d86bde08cd: Download complete
+870dd0ee73c9: Download complete
+a75968ede384: Download complete
+a1ef896997e8: Download complete
+37d6dca326f8: Pull complete
+89ea63afb272: Pull complete
+a1ef896997e8: Pull complete
+8a2eba279052: Pull complete
+91d86bde08cd: Pull complete
+8bd3bc4d2152: Pull complete
+dbb406266ab4: Pull complete
+8e3fd3d7e73e: Pull complete
+a75968ede384: Pull complete
+3315eaab2ee7: Pull complete
+fd57b5413fcb: Pull complete
+5bb37642a4ab: Pull complete
+a34fdb5181b0: Pull complete
+870dd0ee73c9: Pull complete
+59f36c6b20d6: Pull complete
+5e9406fa429b: Pull complete
+d9f13bd36dda: Pull complete
 4f4fb700ef54: Pull complete
-20cbcacdc395: Pull complete
-9b015e9a3f3e: Pull complete
-01d209413563: Pull complete
-20c617e38090: Pull complete
-1027d2052a13: Pull complete
-b37c7fc99b6f: Pull complete
-2d12a7897d77: Pull complete
-0591c234c18f: Pull complete
-812edd1cf86b: Pull complete
-1964e209a3f7: Pull complete
-ab7dbe8f049b: Pull complete
-c32e6cb7852e: Pull complete
-26c0e02605a0: Pull complete
-ef82534a22f1: Pull complete
-b2a9f74268b0: Pull complete
-Digest: sha256:967028b52be5be9bb0195043ae41c841efdef8db4ac9742e355cb84945a6ecb7
+6c9b4ad13212: Pull complete
+8b37d4bc7578: Pull complete
+154e211025cd: Pull complete
+42b101bdaaea: Pull complete
+6ebeb945caf1: Pull complete
+491eca2f5b07: Pull complete
+5740af07f7a5: Pull complete
+f9732bd39ac6: Pull complete
+d8bd96f58b15: Pull complete
+d295f2720ce1: Pull complete
+3525ce89c648: Pull complete
+938b761a05f4: Pull complete
+864a427d2220: Pull complete
+Digest: sha256:7754d9354237890fb97fc69fd1596674cb4e497221145d722b5917b3a34f3924
 Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 ==========================================
  BomLens (post-process)
@@ -105,7 +109,7 @@ Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 [1/2] Validating supplier SBOM (conformance, original input)...
 [validate] detected format: CycloneDX
 [validate] added the 2026 SBOM minimum-element checks
-[validate] CycloneDX -> result=pass (mandatory fails=0, warns=8, review=5, n/a=5, untraceable=0): FlaskDataService_3.2.0_conformance.json, FlaskDataService_3.2.0_conformance.md, FlaskDataService_3.2.0_conformance.html
+[validate] CycloneDX -> result=pass (mandatory fails=0, warns=8, review=5, n/a=6, untraceable=0): FlaskDataService_3.2.0_conformance.json, FlaskDataService_3.2.0_conformance.md, FlaskDataService_3.2.0_conformance.html
 [INFO] describe-input-sbom: input is CycloneDX 1.6 with 39 component(s).
 [1/2] Converting supplier SBOM to CycloneDX...
 [yocto-spdx] not a Yocto SPDX 3.x document; leaving it to syft.

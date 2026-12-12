@@ -171,6 +171,10 @@
     "epss": null,
     "kev": false
   },
+  "CVE-2026-122155": {
+    "epss": null,
+    "kev": false
+  },
   "CVE-2026-12064": {
     "epss": null,
     "kev": false
@@ -455,10 +459,6 @@
     "epss": null,
     "kev": false
   },
-  "CVE-2026-115791": {
-    "epss": null,
-    "kev": false
-  },
   "CVE-2026-11940": {
     "epss": null,
     "kev": false
@@ -552,6 +552,10 @@
     "kev": false
   },
   "CVE-2026-125628": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-126983": {
     "epss": null,
     "kev": false
   },
@@ -1315,10 +1319,6 @@
     "epss": null,
     "kev": false
   },
-  "CVE-2026-122155": {
-    "epss": null,
-    "kev": false
-  },
   "CVE-2026-66485": {
     "epss": null,
     "kev": false
@@ -1355,7 +1355,51 @@
     "epss": null,
     "kev": false
   },
+  "CVE-2026-111480": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111481": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111482": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111878": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111950": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111951": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111952": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-111954": {
+    "epss": null,
+    "kev": false
+  },
   "CVE-2026-11856": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-124333": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-124334": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-125700": {
     "epss": null,
     "kev": false
   },
@@ -1528,6 +1572,10 @@
     "kev": false
   },
   "CVE-2026-54371": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-145112": {
     "epss": null,
     "kev": false
   },
@@ -1787,6 +1835,10 @@
     "epss": null,
     "kev": false
   },
+  "CVE-2026-148636": {
+    "epss": null,
+    "kev": false
+  },
   "CVE-2026-15534": {
     "epss": null,
     "kev": false
@@ -1848,6 +1900,10 @@
     "kev": false
   },
   "CVE-2026-114583": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-115791": {
     "epss": null,
     "kev": false
   },
@@ -1924,6 +1980,10 @@
     "kev": false
   },
   "CVE-2026-105946": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-131915": {
     "epss": null,
     "kev": false
   },
@@ -2100,6 +2160,10 @@
     "kev": false
   },
   "CVE-2026-120378": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-120972": {
     "epss": null,
     "kev": false
   },
@@ -3651,6 +3715,10 @@
     "epss": null,
     "kev": false
   },
+  "CVE-2026-145817": {
+    "epss": null,
+    "kev": false
+  },
   "CVE-2026-53786": {
     "epss": null,
     "kev": false
@@ -3712,6 +3780,10 @@
     "kev": false
   },
   "CVE-2026-121479": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-149763": {
     "epss": null,
     "kev": false
   },
@@ -4847,10 +4919,6 @@
     "epss": null,
     "kev": false
   },
-  "CVE-2026-131915": {
-    "epss": null,
-    "kev": false
-  },
   "CVE-2026-129483": {
     "epss": null,
     "kev": false
@@ -5679,51 +5747,7 @@
     "epss": null,
     "kev": false
   },
-  "CVE-2026-111480": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111481": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111482": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111878": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111950": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111951": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111952": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-111954": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-124333": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-124334": {
-    "epss": null,
-    "kev": false
-  },
   "CVE-2026-124335": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-125700": {
     "epss": null,
     "kev": false
   },
@@ -5740,10 +5764,6 @@
     "kev": false
   },
   "TEMP-0000000-096B8D": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-145112": {
     "epss": null,
     "kev": false
   },
@@ -5807,10 +5827,6 @@
     "epss": null,
     "kev": false
   },
-  "CVE-2026-148636": {
-    "epss": null,
-    "kev": false
-  },
   "CVE-2026-147483": {
     "epss": null,
     "kev": false
@@ -5843,14 +5859,6 @@
     "epss": null,
     "kev": false
   },
-  "CVE-2026-120972": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-126983": {
-    "epss": null,
-    "kev": false
-  },
   "CVE-2026-145924": {
     "epss": null,
     "kev": false
@@ -5860,14 +5868,6 @@
     "kev": false
   },
   "CVE-2026-85495": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-145817": {
-    "epss": null,
-    "kev": false
-  },
-  "CVE-2026-149763": {
     "epss": null,
     "kev": false
   },
