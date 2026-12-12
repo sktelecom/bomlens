@@ -6,6 +6,11 @@ import { describe, expect, it } from "vitest";
 import type { MatchFile, MatchItem } from "./api";
 import {
   asTab,
+  bulkPlan,
+  canSelectIn,
+  isCopyleft,
+  itemKey,
+  rangeBetween,
   buildEntry,
   compareRows,
   regionSpans,
@@ -334,5 +339,59 @@ describe("pathTree", () => {
     const tree = pathTree(["z.c", "lib/b.c", "lib/a.c", "lib/a.c"]);
     expect(tree.map((n) => n.name)).toEqual(["lib", "z.c"]);
     expect(tree[0].children.map((n) => n.path)).toEqual(["lib/a.c", "lib/b.c"]);
+  });
+});
+
+describe("deciding several at once", () => {
+  const a = item({ key: "a" });
+  const b = item({ key: "b" });
+  const c = item({ key: "c" });
+  const d = item({ key: "d" });
+
+  it("lets only the tabs that wait for a decision be ticked", () => {
+    expect(["decide", "recheck"].map((t) => canSelectIn(t as never))).toEqual([true, true]);
+    expect(["decided", "auto", "reference"].some((t) => canSelectIn(t as never))).toBe(false);
+  });
+
+  it("takes the rows between two ticks, either way round", () => {
+    const list = [a, b, c, d];
+    expect(rangeBetween(list, itemKey(a), itemKey(c)).map((i) => i.key)).toEqual(["a", "b", "c"]);
+    expect(rangeBetween(list, itemKey(d), itemKey(b)).map((i) => i.key)).toEqual(["b", "c", "d"]);
+    // A row that is gone leaves the one clicked.
+    expect(rangeBetween(list, "group:zzz", itemKey(c)).map((i) => i.key)).toEqual(["c"]);
+    expect(rangeBetween(list, itemKey(a), "group:zzz")).toEqual([]);
+  });
+
+  it("leaves out a source whose candidates ask different things", () => {
+    const differing = { ...contest, differs: true } as MatchItem;
+    const same = { ...contest, key: "h2", id: "h2", differs: false } as MatchItem;
+    const plan = bulkPlan([a, differing, same], "coincidence");
+    expect(plan.eligible.map((i) => i.key)).toEqual(["a", "h2"]);
+    expect(plan.differs).toBe(1);
+  });
+
+  it("leaves out items in other states and items the decision does not exist for", () => {
+    const done = item({ key: "e", state: "decided" });
+    const same = { ...contest, differs: false } as MatchItem;
+    const plan = bulkPlan([a, done, same], "add");
+    expect(plan.eligible.map((i) => i.key)).toEqual(["a"]);
+    expect(plan.unsupported).toBe(1);
+  });
+
+  it("counts copyleft items among those it will decide", () => {
+    const strong = item({ key: "s", class: "strong" });
+    const weak = item({ key: "w", class: "weak" });
+    const flagged = item({ key: "f", reasons: ["copyleft"] });
+    const mixed = { ...contest, differs: false, classes: ["strong", "permissive"] } as MatchItem;
+    expect([strong, weak, flagged, mixed, a].map(isCopyleft)).toEqual([true, true, true, true, false]);
+    expect(bulkPlan([strong, weak, a], "coincidence").copyleft).toBe(2);
+  });
+
+  it("asks for a reason where one decision needs it", () => {
+    expect(bulkPlan([a], "ours").reason).toBe("required");
+    expect(bulkPlan([a], "coincidence").reason).toBe("optional");
+    expect(bulkPlan([item({ files: [file(), file(), file(), file(), file()] })], "coincidence").reason).toBe("required");
+    expect(bulkPlan([a], "later").reason).toBe("none");
+    expect(bulkPlan([a], "add").reason).toBe("none");
   });
 });

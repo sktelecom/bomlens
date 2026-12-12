@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CheckIcon, SearchIcon, SidebarCollapseIcon } from "@primer/octicons-react";
-import { ActionList, ActionMenu, Button, IconButton, Label, TextInput } from "@primer/react";
+import { ActionList, ActionMenu, Button, Checkbox, IconButton, Label, TextInput } from "@primer/react";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { MatchItem, MatchState } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
-import { LIST_PAGE, listLength, matchedAmount, type MatchSort, sameItem, versionSummary } from "@/lib/matches";
+import { itemKey, LIST_PAGE, listLength, matchedAmount, type MatchSort, sameItem, versionSummary } from "@/lib/matches";
 import { scanHash } from "@/lib/route";
 
 import { ClassLabel, ReasonLabels, StateIcon, useDecisionText } from "./labels";
@@ -30,6 +30,7 @@ export function MatchList({
   searchRef,
   onHide,
   footer,
+  select,
 }: {
   scanId: string;
   tab: MatchState;
@@ -44,6 +45,14 @@ export function MatchList({
   searchRef: RefObject<HTMLInputElement>;
   onHide: () => void;
   footer: ReactNode;
+  /** Ticking rows to decide several at once; absent where nothing can be decided. */
+  select?: {
+    checked: ReadonlySet<string>;
+    /** `shift` extends the choice from the row ticked last. */
+    onToggle: (item: MatchItem, shift: boolean) => void;
+    onToggleAll: () => void;
+    bar: ReactNode;
+  };
 }) {
   const { t } = useTranslation();
   const fmt = useFormatNumber();
@@ -127,6 +136,20 @@ export function MatchList({
           </span>
         </div>
       </div>
+      {select && items.length > 0 && (
+        <label className="bl-mr-all bl-small">
+          <Checkbox
+            checked={items.every((i) => select.checked.has(itemKey(i)))}
+            indeterminate={
+              !items.every((i) => select.checked.has(itemKey(i))) && items.some((i) => select.checked.has(itemKey(i)))
+            }
+            onChange={select.onToggleAll}
+            data-testid="match-select-all"
+          />
+          {t("matches.bulk.all", { n: fmt(items.length) })}
+        </label>
+      )}
+      {select?.bar}
       {items.length === 0 ? (
         <p className="bl-muted bl-small bl-mr-none" data-testid="match-list-empty">
           {query.trim() || reasons.size ? t("matches.list.noHit") : t("matches.list.emptyTab")}
@@ -138,7 +161,16 @@ export function MatchList({
           const versions = versionSummary(item.versions);
           const current = selected !== null && sameItem(item, selected);
           return (
-            <li key={`${item.kind}:${item.id}`}>
+            <li key={itemKey(item)} className={select ? "bl-mr-li" : undefined}>
+              {select && (
+                <span className="bl-mr-check">
+                  <Checkbox
+                    checked={select.checked.has(itemKey(item))}
+                    aria-label={t("matches.bulk.pick", { name: item.name })}
+                    onChange={(e) => select.onToggle(item, Boolean((e.nativeEvent as MouseEvent).shiftKey))}
+                  />
+                </span>
+              )}
               <a
                 className="bl-mr-item"
                 href={scanHash(scanId, "matches", { tab }, item.id)}

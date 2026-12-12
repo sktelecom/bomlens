@@ -385,6 +385,71 @@ export function repeatEntry(item: MatchItem, reviewer: string): MatchDecision | 
     : entry;
 }
 
+// ---- deciding several items at once ----
+
+/** The decisions the bulk bar offers. */
+export const BULK_KINDS = ["coincidence", "ours", "later", "add"] as const;
+export type BulkKind = (typeof BULK_KINDS)[number];
+
+/** Tabs whose items can be ticked: only those that still wait for a decision. */
+export function canSelectIn(tab: MatchState): boolean {
+  return tab === "decide" || tab === "recheck";
+}
+
+/** The key a ticked item is kept under. */
+export function itemKey(item: MatchItem): string {
+  return `${item.kind}:${item.id}`;
+}
+
+/** The items between two rows of a list, both included, whichever comes first. */
+export function rangeBetween(list: readonly MatchItem[], from: string, to: string): MatchItem[] {
+  const a = list.findIndex((i) => itemKey(i) === from);
+  const b = list.findIndex((i) => itemKey(i) === to);
+  if (b < 0) return [];
+  if (a < 0) return [list[b]];
+  return list.slice(Math.min(a, b), Math.max(a, b) + 1);
+}
+
+/** An item whose license, or one of its candidates', carries a copyleft obligation. */
+export function isCopyleft(item: MatchItem): boolean {
+  const strict = (c: MatchLicenseClass | undefined) => c === "strong" || c === "weak";
+  return item.reasons.includes("copyleft") || strict(item.class) || Boolean(item.classes?.some(strict));
+}
+
+export interface BulkPlan {
+  /** What the decision will be taken on, in list order. */
+  eligible: MatchItem[];
+  /** Files several sources claim, whose licenses ask different things. */
+  differs: number;
+  /** Items the decision does not exist for (a contest cannot be "added"). */
+  unsupported: number;
+  /** Of the eligible, those under a copyleft license. */
+  copyleft: number;
+  /** Whether the reason is left out, may be given, or must be given. */
+  reason: "none" | "optional" | "required";
+}
+
+/** Which of the ticked items a bulk decision is taken on, and which it leaves out. */
+export function bulkPlan(items: readonly MatchItem[], kind: BulkKind): BulkPlan {
+  const eligible: MatchItem[] = [];
+  let differs = 0;
+  let unsupported = 0;
+  for (const item of items) {
+    if (!canSelectIn(item.state)) continue;
+    if (item.kind === "contest" && item.differs) differs++;
+    else if (!decisionKinds(item).includes(kind)) unsupported++;
+    else eligible.push(item);
+  }
+  const needs = eligible.some((i) => requiredFields(kind, i).includes("reason"));
+  return {
+    eligible,
+    differs,
+    unsupported,
+    copyleft: eligible.filter(isCopyleft).length,
+    reason: needs ? "required" : kind === "ours" || kind === "coincidence" ? "optional" : "none",
+  };
+}
+
 /** Whether a saved entry names the item. */
 export function namesItem(entry: MatchDecision, item: MatchItem): boolean {
   if (item.kind === "contest") return entry.contest === item.key;

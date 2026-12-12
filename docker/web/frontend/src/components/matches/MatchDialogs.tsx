@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { DialogHeader } from "@/components/ShortcutsDialog";
 import type { MatchDecisionKind, MatchItem } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
-import { type DecisionFields, missingFields, requiredFields, weakerChoice } from "@/lib/matches";
+import { type BulkKind, type BulkPlan, type DecisionFields, missingFields, requiredFields, weakerChoice } from "@/lib/matches";
 
 function header(title: string, onClose: () => void) {
   return function Header({ dialogLabelId }: { dialogLabelId: string }) {
@@ -128,6 +128,97 @@ export function DecisionDialog({
             ? t("matches.dialog.coversContest")
             : t("matches.dialog.covers", { count: item.files.length, n: fmt(item.files.length) })}
         </p>
+        <div role="alert">{error && <p className="bl-danger bl-small bl-flat">{error}</p>}</div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The question before one decision is taken on several items: how many, what is left out, one reason for all. */
+export function BulkDialog({
+  kind,
+  plan,
+  reviewer,
+  error,
+  busy,
+  onSave,
+  onClose,
+}: {
+  kind: BulkKind;
+  plan: BulkPlan;
+  reviewer: string;
+  error: string | null;
+  busy: boolean;
+  onSave: (fields: DecisionFields) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const fmt = useFormatNumber();
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [reason, setReason] = useState("");
+  const [tried, setTried] = useState(false);
+  const n = plan.eligible.length;
+  const title = t("matches.bulk.title", { what: t(`matches.decide.${kind}`), count: n, n: fmt(n) });
+  const needReason = plan.reason === "required" && !reason.trim();
+  const leftOut = plan.differs + plan.unsupported;
+  const save = () => {
+    setTried(true);
+    if (!needReason && n > 0) onSave({ reason });
+  };
+  const reasonKey = kind === "ours" ? "ours" : "reason";
+  return (
+    <Dialog
+      title={title}
+      onClose={onClose}
+      width="large"
+      initialFocusRef={plan.reason === "none" ? undefined : area}
+      renderHeader={header(title, onClose)}
+      footerButtons={[
+        { content: t("matches.dialog.cancel"), onClick: onClose },
+        { content: t("matches.dialog.save"), buttonType: "primary", disabled: busy || n === 0, onClick: save },
+      ]}
+    >
+      <form
+        className="bl-stack-8"
+        data-testid="match-bulk-dialog"
+        onKeyDown={(e: KeyboardEvent) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            save();
+          }
+        }}
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <p className="bl-small bl-flat">{t("matches.bulk.body", { count: n, n: fmt(n) })}</p>
+        {leftOut > 0 && (
+          <p className="bl-small bl-flat" data-testid="match-bulk-dialog-left-out">
+            {plan.differs > 0 && t("matches.bulk.leftOut", { n: fmt(plan.differs) })}
+            {plan.differs > 0 && plan.unsupported > 0 && " "}
+            {plan.unsupported > 0 && t("matches.bulk.unsupported", { n: fmt(plan.unsupported) })}
+          </p>
+        )}
+        {plan.copyleft > 0 && (kind === "coincidence" || kind === "ours") && (
+          <p className="bl-mr-banner bl-small bl-flat" data-testid="match-bulk-copyleft">
+            {t("matches.bulk.copyleft", { count: plan.copyleft, n: fmt(plan.copyleft) })}
+          </p>
+        )}
+        {plan.reason !== "none" && (
+          <FormControl required={plan.reason === "required"}>
+            <FormControl.Label>
+              {t(`matches.dialog.${reasonKey}`)}
+              {plan.reason !== "required" && ` (${t("matches.dialog.optional")})`}
+            </FormControl.Label>
+            <Textarea ref={area} block rows={3} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
+            <FormControl.Caption>{t("matches.bulk.reasonHint")}</FormControl.Caption>
+            {tried && needReason && (
+              <FormControl.Validation variant="error">{t("matches.dialog.needReason")}</FormControl.Validation>
+            )}
+          </FormControl>
+        )}
+        <p className="bl-muted bl-small bl-flat">{t("matches.dialog.reviewer", { name: reviewer })}</p>
         <div role="alert">{error && <p className="bl-danger bl-small bl-flat">{error}</p>}</div>
       </form>
     </Dialog>

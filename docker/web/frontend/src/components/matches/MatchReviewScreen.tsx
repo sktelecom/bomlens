@@ -31,9 +31,14 @@ import {
 } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
 import { reviewedSbomName, reviewPage } from "@/lib/matchReview";
+import { IS_STATIC_DEMO } from "@/lib/demo";
 import {
   asTab,
+  BULK_KINDS,
+  type BulkKind,
+  bulkPlan,
   buildEntry,
+  canSelectIn,
   decidedProgress,
   type DecisionFields,
   decisionKinds,
@@ -41,10 +46,12 @@ import {
   defaultTab,
   entryName,
   isOneStep,
+  itemKey,
   MATCH_TABS,
   type MatchSort,
   namesItem,
   nextKey,
+  rangeBetween,
   readReviewer,
   repeatEntry,
   sameItem,
@@ -56,7 +63,8 @@ import { newHash, type RouteQuery, scanHash } from "@/lib/route";
 
 import { useDecisionText } from "./labels";
 import { type DetailView, FRESH_VIEW, MatchDetail } from "./MatchDetail";
-import { ApplyDialog, DecisionDialog, HelpDialog, ReviewerDialog } from "./MatchDialogs";
+import { BulkBar } from "./MatchBulk";
+import { ApplyDialog, BulkDialog, DecisionDialog, HelpDialog, ReviewerDialog } from "./MatchDialogs";
 import { MatchList } from "./MatchList";
 import { MatchTabs } from "./MatchTabs";
 import "./matches.css";
@@ -70,7 +78,9 @@ type OpenDialog =
   /** The item and, for a contest, the candidate as they were when it opened. */
   | { type: "decide"; kind: MatchDecisionKind; item: MatchItem; candidate: number }
   /** The reviewer's name, then what was asked for, of the item it was asked on. */
-  | { type: "name"; then?: MatchDecisionKind | "repeat"; item?: MatchItem; candidate?: number }
+  | { type: "name"; then?: MatchDecisionKind | "repeat"; item?: MatchItem; candidate?: number; bulk?: BulkKind }
+  /** One decision on every ticked item that it fits. */
+  | { type: "bulk"; kind: BulkKind }
   | { type: "apply" }
   | { type: "help" };
 
@@ -81,6 +91,8 @@ interface Made {
   pending: number;
   components: number;
 }
+
+const EMPTY_KEYS: ReadonlySet<string> = new Set();
 
 /** Keys the screen answers to that decide something. */
 const DECIDE_KEYS: Record<string, MatchDecisionKind> = {
@@ -137,6 +149,12 @@ export function MatchReviewScreen({
   /** A decision was saved in this visit, so the list's foot names it. */
   const [justSaved, setJustSaved] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  /** Ticked rows of one tab; another tab starts with none. */
+  const [ticked, setTicked] = useState<{ tab: MatchState; keys: ReadonlySet<string> }>({ tab: "decide", keys: new Set() });
+  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
+  /** The last bulk decision, for taking all of it back at once. */
+  const [bulk, setBulk] = useState<{ n: number; what: string } | null>(null);
+  const anchor = useRef<string | null>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -217,6 +235,13 @@ export function MatchReviewScreen({
   const patchCounts = (counts: MatchReviewData["counts"]) =>
     result.scanoss && onResultPatch?.({ scanoss: { ...result.scanoss, counts } }, scanId);
 
+  const errorText = (res: { status: number }, fallbackKey: string) =>
+    t(
+      `matches.error.${
+        res.status === 0 ? "network" : res.status === 413 ? "tooLarge" : res.status === 422 ? "noMatch" : fallbackKey
+      }`,
+    );
+
   const failed = (res: { status: number }, fallbackKey: string) => {
     if (res.status === 409) {
       setDialog(null);
@@ -224,9 +249,7 @@ export function MatchReviewScreen({
       void reload();
       return;
     }
-    const key =
-      res.status === 0 ? "network" : res.status === 413 ? "tooLarge" : res.status === 422 ? "noMatch" : fallbackKey;
-    const text = t(`matches.error.${key}`);
+    const text = errorText(res, fallbackKey);
     if (dialog) setError(text);
     else setNotice(text);
   };
@@ -249,8 +272,33 @@ export function MatchReviewScreen({
       };
     });
 
+  /** Several answers in a row, in the order they came, as one change of the data. */
+  const mergeAll = (list: MatchDecisionSaved[], undone: boolean) => {
+    if (!list.length) return;
+    const last = list[list.length - 1];
+    setLoad((was) => {
+      if (was.status !== "ready") return was;
+      const d = was.data;
+      const changed = new Map<string, MatchItem>();
+      for (const res of list) for (const n of res.items ?? (res.item ? [res.item] : [])) changed.set(itemKey(n), n);
+      return {
+        status: "ready",
+        data: {
+          ...d,
+          version: last.version,
+          counts: last.counts,
+          tabs: last.tabs,
+          reviewed: last.reviewed,
+          items: d.items.map((i) => changed.get(itemKey(i)) ?? i),
+          decisions: undone ? d.decisions.slice(0, d.decisions.length - list.length) : [...d.decisions, ...list.map((r) => r.entry)],
+        },
+      };
+    });
+  };
+
   const submit = async (entry: MatchDecision, item: MatchItem) => {
     if (!data || busy) return;
+    setBulk(null);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -292,8 +340,10 @@ export function MatchReviewScreen({
     else run(kind, reviewer, selected, view.file);
   };
 
-  const undo = async () => {
+  /** Takes back the last decision, or, after a bulk decision and unless `one`, all of it. */
+  const undo = async (one = false) => {
     if (!data?.decisions.length || busy) return;
+    if (bulk && !one) return void undoBulk(bulk.n);
     setBusy(true);
     setNotice(null);
     const from = place.current;
@@ -303,6 +353,7 @@ export function MatchReviewScreen({
     setBusy(false);
     if (!res.ok) return failed(res, "save");
     merge(res, true);
+    if (bulk) setBulk(bulk.n > 1 ? { ...bulk, n: bulk.n - 1 } : null);
     setJustSaved(false);
     setAnnouncement(t("matches.saved.undone", { name: entryName(res.entry, items) }));
     if (place.current !== from) return;
@@ -312,6 +363,134 @@ export function MatchReviewScreen({
       setReasons(new Set());
       go(res.item.id, res.item.state);
     }
+  };
+
+  /** Takes back exactly the last `n` decisions, newest first, each on the version the last one made. */
+  const undoBulk = async (n: number) => {
+    if (!data || busy) return;
+    setBusy(true);
+    setNotice(null);
+    let version = data.version;
+    const done: MatchDecisionSaved[] = [];
+    let refused: { status: number } | null = null;
+    for (let i = 0; i < n; i++) {
+      const res = await undoMatchDecision(scanId, version);
+      if (!alive.current) return;
+      if (!res.ok) {
+        refused = res;
+        break;
+      }
+      version = res.version;
+      done.push(res);
+    }
+    if (done.length) patchCounts(done[done.length - 1].counts);
+    mergeAll(done, true);
+    setBusy(false);
+    setBulk(null);
+    setJustSaved(false);
+    if (refused) {
+      setNotice(
+        refused.status === 409
+          ? t("matches.bulk.undoConflict", { done: fmt(done.length), total: fmt(n) })
+          : t("matches.bulk.undoFailed", { done: fmt(done.length), total: fmt(n), why: errorText(refused, "save") }),
+      );
+      void reload();
+      return;
+    }
+    setAnnouncement(t("matches.bulk.undone", { count: n, n: fmt(n) }));
+  };
+
+  // ---- ticked rows and deciding them together ----
+  const canSelect = canSelectIn(tab) && !IS_STATIC_DEMO;
+  // Another tab starts with nothing ticked, and coming back does not bring the choice back.
+  if (ticked.tab !== tab) setTicked({ tab, keys: EMPTY_KEYS });
+  const keys = ticked.tab === tab ? ticked.keys : EMPTY_KEYS;
+  const tickedItems = useMemo(
+    () => (keys.size ? items.filter((i) => i.state === tab && keys.has(itemKey(i))) : []),
+    [items, tab, keys],
+  );
+  const hiddenTicked = useMemo(() => {
+    const shown = new Set(visible.map(itemKey));
+    return tickedItems.filter((i) => !shown.has(itemKey(i))).length;
+  }, [tickedItems, visible]);
+  const eligibleCounts = useMemo(
+    () => Object.fromEntries(BULK_KINDS.map((k) => [k, bulkPlan(tickedItems, k).eligible.length])) as Record<BulkKind, number>,
+    [tickedItems],
+  );
+  const setKeys = (next: Set<string>) => setTicked({ tab, keys: next });
+  const toggle = (item: MatchItem, shift: boolean) => {
+    const next = new Set(keys);
+    const key = itemKey(item);
+    const on = !next.has(key);
+    const group = shift && anchor.current ? rangeBetween(visible, anchor.current, key) : [item];
+    for (const i of group) {
+      if (on) next.add(itemKey(i));
+      else next.delete(itemKey(i));
+    }
+    anchor.current = key;
+    setKeys(next);
+  };
+  const toggleAll = () => {
+    const next = new Set(keys);
+    if (visible.every((i) => next.has(itemKey(i)))) visible.forEach((i) => next.delete(itemKey(i)));
+    else visible.forEach((i) => next.add(itemKey(i)));
+    setKeys(next);
+  };
+  const askBulk = (kind: BulkKind) => {
+    if (busy) return;
+    setError(null);
+    setDialog(reviewer ? { type: "bulk", kind } : { type: "name", bulk: kind });
+  };
+
+  /** One save after another: each answer carries the version the next must name. */
+  const applyBulk = async (kind: BulkKind, fields: DecisionFields) => {
+    if (!data || busy || !reviewer) return;
+    const plan = bulkPlan(tickedItems, kind);
+    const total = plan.eligible.length;
+    if (!total) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setBulk(null);
+    setBulkProgress({ done: 0, total });
+    let version = data.version;
+    const done: MatchDecisionSaved[] = [];
+    const saved = new Set<string>();
+    let refused: { status: number } | null = null;
+    for (const item of plan.eligible) {
+      const extra = kind === "add" ? { reason: t("matches.addReason") } : kind === "later" ? {} : fields;
+      const res = await saveMatchDecision(scanId, version, buildEntry(item, kind, reviewer, extra));
+      if (!alive.current) return;
+      if (!res.ok) {
+        refused = res;
+        break;
+      }
+      version = res.version;
+      done.push(res);
+      saved.add(itemKey(item));
+      setBulkProgress({ done: done.length, total });
+    }
+    if (done.length) patchCounts(done[done.length - 1].counts);
+    mergeAll(done, false);
+    setBusy(false);
+    setBulkProgress(null);
+    setDialog(null);
+    // What was saved leaves the choice; what was not stays ticked.
+    setKeys(new Set([...keys].filter((k) => refused && !saved.has(k))));
+    if (done.length) {
+      setBulk({ n: done.length, what: t(`matches.done.${kind}`) });
+      setJustSaved(true);
+    }
+    if (refused) {
+      setNotice(
+        refused.status === 409
+          ? t("matches.bulk.partialConflict", { done: fmt(done.length), total: fmt(total) })
+          : t("matches.bulk.partial", { done: fmt(done.length), total: fmt(total), why: errorText(refused, "save") }),
+      );
+      void reload();
+      return;
+    }
+    setAnnouncement(t("matches.bulk.decided", { count: done.length, n: fmt(done.length) }));
   };
 
   const importFile = async (file: File) => {
@@ -368,7 +547,7 @@ export function MatchReviewScreen({
     const inScreen =
       !el || !root || root.contains(el) || el.contains(root) || el.matches(".bl-result-title");
     if (!inScreen && !el.closest(`#${MATCH_ACTIONS_SLOT}`)) return;
-    if (el?.closest("input:not([type=radio]), textarea, select, [contenteditable='true']")) return;
+    if (el?.closest("input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable='true']")) return;
     // A dialog or a menu has the keyboard while it is open.
     if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
     const take = () => {
@@ -646,8 +825,38 @@ export function MatchReviewScreen({
                 onSort={setSort}
                 searchRef={searchRef}
                 onHide={() => setListHidden(true)}
+                select={
+                  canSelect
+                    ? {
+                        checked: keys,
+                        onToggle: toggle,
+                        onToggleAll: toggleAll,
+                        bar: (
+                          <BulkBar
+                            count={tickedItems.length}
+                            hidden={hiddenTicked}
+                            differs={tickedItems.filter((i) => i.kind === "contest" && i.differs).length}
+                            eligible={eligibleCounts}
+                            busy={busy}
+                            progress={bulkProgress}
+                            onDecide={askBulk}
+                            onClear={() => setKeys(new Set())}
+                          />
+                        ),
+                      }
+                    : undefined
+                }
                 footer={
-                  lastEntry ? (
+                  bulk ? (
+                    <>
+                      <span data-testid="match-bulk-done">
+                        {t("matches.bulk.done", { count: bulk.n, n: fmt(bulk.n), what: bulk.what })}
+                      </span>
+                      <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} aria-keyshortcuts="u" onClick={() => void undo()}>
+                        {t("matches.decide.undo")}
+                      </Button>
+                    </>
+                  ) : lastEntry ? (
                     <>
                       <span data-testid="match-last">
                         {t(justSaved ? "matches.saved.just" : "matches.saved.last", {
@@ -655,7 +864,7 @@ export function MatchReviewScreen({
                           what: decisionText(lastEntry),
                         })}
                       </span>
-                      <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} aria-keyshortcuts="u" onClick={() => void undo()}>
+                      <Button size="small" variant="invisible" className="bl-mr-end" disabled={busy} aria-keyshortcuts="u" onClick={() => void undo(true)}>
                         {t("matches.decide.undo")}
                       </Button>
                     </>
@@ -681,7 +890,7 @@ export function MatchReviewScreen({
                   onRepeat={() =>
                     reviewer ? repeat(reviewer, selected) : setDialog({ type: "name", then: "repeat", item: selected })
                   }
-                  onUndo={() => void undo()}
+                  onUndo={() => void undo(true)}
                   canUndo={Boolean(lastEntry && namesItem(lastEntry, selected))}
                   busy={busy}
                   onShowList={listHidden ? () => setListHidden(false) : undefined}
@@ -734,6 +943,17 @@ export function MatchReviewScreen({
           onClose={() => setDialog(null)}
         />
       )}
+      {dialog?.type === "bulk" && (
+        <BulkDialog
+          kind={dialog.kind}
+          plan={bulkPlan(tickedItems, dialog.kind)}
+          reviewer={reviewer}
+          error={error}
+          busy={busy}
+          onSave={(fields) => void applyBulk(dialog.kind, fields)}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.type === "name" && (
         <ReviewerDialog
           reviewer={reviewer}
@@ -742,6 +962,7 @@ export function MatchReviewScreen({
             if (!who) return;
             setReviewer(who);
             setDialog(null);
+            if (dialog.bulk) return setDialog({ type: "bulk", kind: dialog.bulk });
             if (!dialog.then || !dialog.item) return;
             if (dialog.then === "repeat") repeat(who, dialog.item);
             else run(dialog.then, who, dialog.item, dialog.candidate ?? 0);
