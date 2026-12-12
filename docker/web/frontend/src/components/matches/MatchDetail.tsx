@@ -8,7 +8,8 @@ import {
   RepoForkedIcon,
   SidebarExpandIcon,
 } from "@primer/octicons-react";
-import { ActionList, ActionMenu, Button, Label } from "@primer/react";
+import { ActionList, ActionMenu, Button, Label, ProgressBar } from "@primer/react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { MatchDecisionKind, MatchItem, MatchReviewData } from "@/lib/api";
@@ -21,7 +22,7 @@ import { CandidateTable, FilesTab, HistoryTab } from "./MatchExtras";
 import { MatchTabs } from "./MatchTabs";
 import { TreePanel } from "./MatchTree";
 
-export type DetailTab = "compare" | "files" | "history";
+export type DetailTab = "compare" | "files" | "tree" | "history";
 
 /** What the reader is looking at inside one item; none of it is saved. */
 export interface DetailView {
@@ -31,9 +32,11 @@ export interface DetailView {
   region: number;
   /** A decided item shows the decision buttons again. */
   changing: boolean;
+  /** Counts the requests to see a region or a file; the comparison goes there. */
+  aim: number;
 }
 
-export const FRESH_VIEW: DetailView = { tab: "compare", file: 0, region: 0, changing: false };
+export const FRESH_VIEW: DetailView = { tab: "compare", file: 0, region: 0, changing: false, aim: 0 };
 
 const SHORTCUT: Partial<Record<MatchDecisionKind, string>> = {
   add: "a",
@@ -57,6 +60,8 @@ export function MatchDetail({
   canUndo,
   busy,
   onShowList,
+  wrap,
+  onWrap,
 }: {
   scanId: string;
   item: MatchItem;
@@ -71,6 +76,9 @@ export function MatchDetail({
   busy: boolean;
   /** Set while the list is hidden. */
   onShowList?: () => void;
+  /** Long lines of the comparison wrap; the screen keeps it from item to item. */
+  wrap: boolean;
+  onWrap: (wrap: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
   const fmt = useFormatNumber();
@@ -107,11 +115,29 @@ export function MatchDetail({
   );
   const kinds = decisionKinds(item).filter((k) => !(decided && k === "later"));
 
-  const tabs: DetailTab[] = contest ? ["compare", "history"] : ["compare", "files", "history"];
+  const tabs: DetailTab[] = contest ? ["compare", "tree", "history"] : ["compare", "files", "tree", "history"];
+  const tabsId = useId();
   const tab = tabs.includes(view.tab) ? view.tab : "compare";
+  // The comparison and the tree stay mounted once opened, hidden while another
+  // tab shows, so going back finds the texts, folds and folders as they were.
+  const [seen, setSeen] = useState<ReadonlySet<DetailTab>>(new Set([tab]));
+  if (!seen.has(tab)) setSeen(new Set([...seen, tab]));
+
+  // A request for a region or a file can come from the tree or the files tab, or
+  // from a key, and switches to the comparison; the focus was on something that is
+  // hidden now, so it goes to the code.
+  const article = useRef<HTMLElement>(null);
+  const aimed = useRef(view.aim);
+  useEffect(() => {
+    if (aimed.current === view.aim) return;
+    aimed.current = view.aim;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected && !active.closest("[hidden]")) return;
+    article.current?.querySelector<HTMLElement>('[data-testid="match-compare"] [role="region"]')?.focus({ preventScroll: true });
+  }, [view.aim]);
 
   return (
-    <article className="bl-mr-article" data-testid="match-detail">
+    <article className="bl-mr-article" data-testid="match-detail" ref={article}>
       <header className="bl-mr-pad">
         {onShowList && (
           <Button size="small" variant="invisible" leadingVisual={SidebarExpandIcon} onClick={onShowList}>
@@ -158,7 +184,12 @@ export function MatchDetail({
               ? t("matches.list.candidates", { count: item.files.length, n: fmt(item.files.length) })
               : t("matches.list.files", { count: item.files.length, n: fmt(item.files.length) })}
           </span>
-          <span>{t("matches.detail.best", { n: fmt(Math.round(item.best)) })}</span>
+          <span className="bl-mr-pctbar" data-testid="match-best">
+            <span aria-hidden="true">
+              <ProgressBar progress={Math.max(0, Math.min(100, item.best))} barSize="small" />
+            </span>
+            <span>{t("matches.detail.best", { n: fmt(Math.round(item.best)) })}</span>
+          </span>
           {item.urls.slice(0, 3).map((url) =>
             safeUrl(url) ? (
               <a key={url} className="bl-mr-url" href={safeUrl(url)!} target="_blank" rel="noopener noreferrer">
@@ -297,6 +328,7 @@ export function MatchDetail({
         <MatchTabs
           small
           label={t("matches.detail.views")}
+          idBase={tabsId}
           tabs={tabs.map((id) => ({
             id,
             name: t(`matches.detail.${id}`),
@@ -305,18 +337,9 @@ export function MatchDetail({
             onSelect: () => onView({ tab: id }),
           }))}
         />
-        {tab === "compare" && file && (
-          <div className="bl-mr-work">
-            <TreePanel
-              // folders opened for one item are not left open for the next
-              key={`${item.kind}:${item.id}`}
-              item={item}
-              tree={data.tree}
-              originTrees={data.originTrees}
-              selected={index}
-              onOpen={(i) => onView({ file: i, region: 0 })}
-            />
-            <div className="bl-mr-work-main">
+        <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-tab-${tab}`} className="bl-stack-8">
+          {seen.has("compare") && file && (
+            <div className="bl-mr-work-main" hidden={tab !== "compare"}>
               <MatchCompare
                 key={`${item.kind}:${item.id}:${index}`}
                 scanId={scanId}
@@ -332,14 +355,32 @@ export function MatchDetail({
                 preview={contest ? candidate : undefined}
                 region={view.region}
                 onRegion={(region) => onView({ region })}
+                wrap={wrap}
+                onWrap={onWrap}
+                active={tab === "compare"}
+                aim={view.aim}
               />
             </div>
-          </div>
-        )}
-        {tab === "files" && (
-          <FilesTab item={item} selected={index} onOpen={(i) => onView({ file: i, region: 0, tab: "compare" })} />
-        )}
-        {tab === "history" && <HistoryTab item={item} decisions={data.decisions} />}
+          )}
+          {tab === "files" && (
+            <FilesTab item={item} selected={index} onOpen={(i) => onView({ file: i, region: 0, tab: "compare" })} />
+          )}
+          {seen.has("tree") && file && (
+            <div hidden={tab !== "tree"}>
+              <TreePanel
+                // folders opened for one item are not left open for the next
+                key={`${item.kind}:${item.id}`}
+                item={item}
+                tree={data.tree}
+                originTrees={data.originTrees}
+                selected={index}
+                onOpen={(i) => onView({ file: i, region: 0, tab: "compare" })}
+                active={tab === "tree"}
+              />
+            </div>
+          )}
+          {tab === "history" && <HistoryTab item={item} decisions={data.decisions} />}
+        </div>
       </div>
     </article>
   );

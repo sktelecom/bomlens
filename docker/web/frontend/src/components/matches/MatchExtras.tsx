@@ -6,6 +6,7 @@ import {
   HistoryIcon,
 } from "@primer/octicons-react";
 import { Button, Label } from "@primer/react";
+import { Blankslate } from "@primer/react/experimental";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -152,7 +153,17 @@ export function HistoryTab({ item, decisions }: { item: MatchItem; decisions: Ma
   const { t, i18n } = useTranslation();
   const decisionText = useDecisionText();
   const entries = decisions.filter((d) => namesItem(d, item)).reverse();
-  if (!entries.length) return <p className="bl-muted bl-small">{t("matches.history.empty")}</p>;
+  if (!entries.length) {
+    return (
+      <Blankslate spacious={false} data-testid="match-history-empty">
+        <Blankslate.Visual>
+          <HistoryIcon size={24} />
+        </Blankslate.Visual>
+        <Blankslate.Heading as="h3">{t("matches.history.empty")}</Blankslate.Heading>
+        <Blankslate.Description>{t("matches.history.emptyBody")}</Blankslate.Description>
+      </Blankslate>
+    );
+  }
   return (
     <ol className="bl-mr-history">
       {entries.map((d, i) => (

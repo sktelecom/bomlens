@@ -227,8 +227,8 @@ for (const theme of ["light", "dark"]) {
     };
     await page.getByTestId("match-compare").getByText("long total = 0;").waitFor();
     await check();
-    for (const tab of ["Files", "History", "Compare"]) {
-      await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
+    for (const tab of ["Files", "Source tree", "History", "Compare"]) {
+      await page.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
       await check();
     }
     await rows(page).filter({ hasText: "checksum.c" }).click();
@@ -347,64 +347,91 @@ test("the Overview asks for the numbers of the review only", async ({ page }) =>
   expect(asked.every((q) => q.includes("summary=1"))).toBe(true);
 });
 
-test("the source tree stays beside the code and opens a matched file", async ({ page }) => {
+const treeTab = (page: Page) => page.getByRole("tab", { name: "Source tree" });
+
+test("the source tree has a tab of its own and opens a matched file", async ({ page }) => {
   await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  // Not beside the code any more.
+  await expect(page.getByTestId("match-compare")).toBeVisible();
+  await expect(page.getByTestId("match-tree")).toHaveCount(0);
+  await treeTab(page).click();
+  await expect(treeTab(page)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("match-compare")).toBeHidden();
   const tree = page.getByTestId("match-tree");
-  const compare = page.getByTestId("match-compare");
   const leaf = (name: string) => tree.getByRole("button", { name: new RegExp(`^${name.replace(".", "\\.")}`) });
-  await expect(compare).toBeVisible();
   await expect(leaf("widget.c")).toContainText("82%");
   await expect(leaf("widget.c")).toHaveAttribute("aria-current", "true");
   // Unmatched files are listed, with nothing to open.
   await expect(tree.getByText("main.c")).toBeVisible();
   await expect(leaf("main.c")).toHaveCount(0);
+  // Choosing a matched file opens its comparison.
   await leaf("list.c").click();
-  await expect(compare).toContainText("File 2 of 3");
+  await expect(page.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("match-compare")).toContainText("File 2 of 3");
+  await treeTab(page).click();
   await expect(leaf("list.c")).toHaveAttribute("aria-current", "true");
+  await expect(tree).toContainText("The source tree of the original release was not downloaded.");
   // A closed folder opens again when the compared file moves into it.
   await tree.getByRole("button", { name: "widget/" }).click();
   await expect(leaf("list.c")).toHaveCount(0);
+  // The tree stays mounted: a round trip through the comparison leaves the folder closed.
+  await page.getByRole("tab", { name: "Compare" }).click();
+  await expect(tree).toBeHidden();
+  await treeTab(page).click();
+  await expect(tree.getByRole("button", { name: "widget/" })).toHaveAttribute("aria-expanded", "false");
+  await expect(leaf("list.c")).toHaveCount(0);
+  // Only moving the compared file into it opens it again.
   await page.getByRole("heading", { level: 2 }).click();
   await page.keyboard.press("]");
+  await expect(page.getByTestId("match-compare")).toContainText("File 3 of 3");
+  await treeTab(page).click();
+  await expect(tree.getByRole("button", { name: "widget/" })).toHaveAttribute("aria-expanded", "true");
   await expect(leaf("map.c")).toHaveAttribute("aria-current", "true");
-  await expect(tree).toContainText("No tree for the original.");
-});
-
-test("hiding the source tree is remembered", async ({ page }) => {
-  await open(page);
-  await expect(page.getByTestId("match-tree")).toBeVisible();
-  await page.getByRole("button", { name: "Hide source tree" }).click();
-  await expect(page.getByTestId("match-tree")).toHaveCount(0);
-  await rows(page).filter({ hasText: "zcodec" }).click();
-  await expect(heading(page)).toHaveText("zcodec");
-  await expect(page.getByTestId("match-tree")).toHaveCount(0);
-  await page.getByRole("button", { name: "Show source tree" }).click();
-  await expect(page.getByTestId("match-tree")).toBeVisible();
 });
 
 test("choosing a file of the tree keeps the compared candidate", async ({ page }) => {
   await open(page);
   await page.keyboard.press("2");
+  await expect(page.getByTestId("match-compare")).toContainText("tinysum");
+  await treeTab(page).click();
   await page.getByTestId("match-tree").getByRole("button", { name: /^checksum\.c/ }).click();
+  await expect(page.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("match-decision-bar")).toContainText("tinysum");
+  await expect(page.getByTestId("match-compare")).toContainText("tinysum");
 });
 
-for (const [width, height] of [[1440, 900], [1280, 800]]) {
-  test(`the code keeps its room beside the tree at ${width}x${height}`, async ({ page }) => {
+test("the inner tabs are tabs: selected state, arrow keys and a panel", async ({ page }) => {
+  await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
+  const tabs = page.getByRole("tablist", { name: "Views of this item" });
+  await expect(tabs.getByRole("tab")).toHaveText([/^Compare/, /^Files/, /^Source tree/, /^History/]);
+  await expect(tabs.locator("[aria-pressed]")).toHaveCount(0);
+  const compare = tabs.getByRole("tab", { name: "Compare" });
+  await expect(compare).toHaveAttribute("aria-selected", "true");
+  await compare.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.getByRole("tab", { name: /^Files/ })).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.getByRole("tab", { name: /^Files/ })).toBeFocused();
+  await expect(page.getByRole("tabpanel")).toContainText("src/widget/list.c");
+  await page.keyboard.press("End");
+  await expect(tabs.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("match-history-empty")).toContainText("No decision yet.");
+});
+
+test("the compare tab keeps its room now the tree is gone", async ({ page }) => {
+  for (const [width, height] of [[1440, 900], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await open(page, { hash: `${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget` });
     const code = page.getByTestId("match-compare").getByRole("region");
-    const tree = (await page.getByTestId("match-tree").boundingBox())!;
     const box = (await code.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(tree.x + tree.width);
     expect(box.width).toBeGreaterThan(560);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  });
-}
+  }
+});
 
 test("an original release tree is shown under ours when the scan has one", async ({ page }) => {
   await fakeReview(page, { originTrees: { libwidget: ["src/widget.c", "src/other.c"] } });
   await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  await treeTab(page).click();
   const tree = page.getByTestId("match-tree");
   await expect(tree).toContainText("Original: libwidget");
   await expect(tree).toContainText("other.c");
@@ -506,6 +533,7 @@ test("an original no longer wanted is not waited for, and passing files are not 
 test("folders opened for one item are closed again on the next", async ({ page }) => {
   await fakeReview(page, { originTrees: { libwidget: ["src/widget.c", "docs/readme.md"] } });
   await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget`);
+  await treeTab(page).click();
   const folder = page.getByTestId("match-tree").getByRole("button", { name: "docs/" }).first();
   await folder.click();
   await expect(folder).toHaveAttribute("aria-expanded", "true");

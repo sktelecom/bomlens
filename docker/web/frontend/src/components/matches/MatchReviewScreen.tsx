@@ -125,6 +125,8 @@ export function MatchReviewScreen({
   const [search, setSearch] = useState("");
   const [reasons, setReasons] = useState<ReadonlySet<string>>(new Set());
   const [sort, setSort] = useState<MatchSort>("lines");
+  // Long code lines wrap unless the reader chose to scroll sideways, for the whole visit.
+  const [wrapLines, setWrapLines] = useState(true);
   const [listHidden, setListHidden] = useState(() => window.matchMedia("(max-width: 1023px)").matches);
   const [viewState, setView] = useState<DetailView & { key: string }>({ ...FRESH_VIEW, key: "" });
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -204,7 +206,8 @@ export function MatchReviewScreen({
   const selected = visible.find((i) => i.id === routeItem) ?? visible[0] ?? null;
   const viewKey = selected ? `${selected.kind}:${selected.id}` : "";
   const view: DetailView = viewState.key === viewKey ? viewState : FRESH_VIEW;
-  const patchView = (patch: Partial<DetailView>) => setView({ ...view, ...patch, key: viewKey });
+  const patchView = (patch: Partial<DetailView>) =>
+    setView({ ...view, ...patch, aim: "region" in patch || "file" in patch ? view.aim + 1 : view.aim, key: viewKey });
 
   const go = (item: string | undefined, to: MatchState = tab) => onNavigate(item, to, true);
 
@@ -682,6 +685,8 @@ export function MatchReviewScreen({
                   canUndo={Boolean(lastEntry && namesItem(lastEntry, selected))}
                   busy={busy}
                   onShowList={listHidden ? () => setListHidden(false) : undefined}
+                  wrap={wrapLines}
+                  onWrap={setWrapLines}
                 />
               ) : (tab === "decide" || tab === "recheck") && left === 0 ? (
                 <Blankslate spacious>

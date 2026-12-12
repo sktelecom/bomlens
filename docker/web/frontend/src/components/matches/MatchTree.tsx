@@ -1,20 +1,12 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  FileDirectoryIcon,
-  FileIcon,
-  SidebarCollapseIcon,
-  SidebarExpandIcon,
-} from "@primer/octicons-react";
-import { Button, IconButton } from "@primer/react";
+import { ChevronDownIcon, ChevronRightIcon, FileDirectoryIcon, FileIcon } from "@primer/octicons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { MatchItem } from "@/lib/api";
-import { pathTree, readTreeOpen, saveTreeOpen, type TreeNode } from "@/lib/matches";
+import { pathTree, type TreeNode } from "@/lib/matches";
 
 function Tree({
   nodes,
@@ -92,25 +84,51 @@ function folders(paths: Iterable<string>): Set<string> {
   return out;
 }
 
-/** Keeps the compared file in view without scrolling anything but its box. */
-function useShowCurrent(path: string, open: boolean) {
+/** Keeps the compared file in view without scrolling anything but its box. A box
+ *  hidden with its tab forgets where it was; when it comes back with the same
+ *  file compared, the reader's place is put back. */
+function useShowCurrent(path: string, active: boolean) {
   const box = useRef<HTMLDivElement>(null);
+  const saved = useRef<number | null>(null);
+  const seen = useRef<string | null>(null);
+  const hidden = useRef(!active);
   useEffect(() => {
     const el = box.current;
+    if (!el) return;
+    const onScroll = () => {
+      if (active) saved.current = el.scrollTop;
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [active]);
+  useEffect(() => {
+    if (!active) {
+      hidden.current = true;
+      return;
+    }
+    const el = box.current;
     const row = el?.querySelector<HTMLElement>('[aria-current="true"]');
-    if (!el || !row) return;
+    const back = hidden.current && seen.current === path && saved.current !== null;
+    hidden.current = false;
+    seen.current = path;
+    if (!el) return;
+    if (back) {
+      el.scrollTop = saved.current!;
+      return;
+    }
+    if (!row) return;
     const top = row.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     if (top < el.scrollTop || top + row.offsetHeight > el.scrollTop + el.clientHeight) {
       el.scrollTop = Math.max(0, top - el.clientHeight / 3);
     }
-  }, [path, open]);
+  }, [path, active]);
   return box;
 }
 
 /**
- * The source trees beside the code: ours with the item's matched files, and the
- * original release's when the scan has it. Whether it is open is the reader's
- * choice, kept in the browser.
+ * The source trees, in the tab of their own: ours with the item's matched
+ * files, and the original release's when the scan has it. Choosing a matched
+ * file opens its comparison.
  */
 export function TreePanel({
   item,
@@ -118,19 +136,17 @@ export function TreePanel({
   originTrees,
   selected,
   onOpen,
+  active = true,
 }: {
   item: MatchItem;
   tree: string[];
   originTrees: Record<string, string[]>;
   selected: number;
   onOpen: (index: number) => void;
+  /** False while another tab is shown; the tree stays mounted, so its open folders stay. */
+  active?: boolean;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(readTreeOpen);
-  const toggle = () => {
-    saveTreeOpen(!open);
-    setOpen(!open);
-  };
   const file = item.files[selected] ?? item.files[0];
   const originPaths = file ? originTrees[file.origin_tree] : undefined;
 
@@ -150,32 +166,13 @@ export function TreePanel({
     };
   }, [item, file?.origin_tree, originPaths]);
 
-  const oursBox = useShowCurrent(file?.path ?? "", open);
-  const theirsBox = useShowCurrent(file?.origin_file ?? "", open);
+  const oursBox = useShowCurrent(file?.path ?? "", active);
+  const theirsBox = useShowCurrent(file?.origin_file ?? "", active);
 
-  if (!open) {
-    return (
-      <div className="bl-mr-side-closed">
-        <Button size="small" leadingVisual={SidebarExpandIcon} aria-expanded={false} onClick={toggle}>
-          {t("matches.tree.show")}
-        </Button>
-      </div>
-    );
-  }
   return (
-    <aside className="bl-mr-side" aria-label={t("matches.tree.title")} data-testid="match-tree">
-      <div className="bl-mr-row">
-        <h3 className="bl-mr-h3">{t("matches.tree.ours")}</h3>
-        <IconButton
-          className="bl-mr-end"
-          size="small"
-          variant="invisible"
-          icon={SidebarCollapseIcon}
-          aria-label={t("matches.tree.hide")}
-          aria-expanded
-          onClick={toggle}
-        />
-      </div>
+    <div className="bl-mr-trees" aria-label={t("matches.tree.title")} role="group" data-testid="match-tree">
+      <div className="bl-mr-tree-col">
+      <h3 className="bl-mr-h3">{t("matches.tree.ours")}</h3>
       <div className="bl-mr-treebox" ref={oursBox} tabIndex={0} role="group" aria-label={t("matches.tree.ours")}>
         <Tree
           nodes={ours.nodes}
@@ -187,6 +184,8 @@ export function TreePanel({
           }
         />
       </div>
+      </div>
+      <div className="bl-mr-tree-col">
       <h3 className="bl-mr-h3">
         {file?.origin_tree ? t("matches.tree.originNamed", { name: file.origin_tree }) : t("matches.tree.origin")}
       </h3>
@@ -203,10 +202,12 @@ export function TreePanel({
           />
         </div>
       ) : (
-        <p className="bl-muted bl-small bl-flat">
-          {t("matches.tree.none")} {file?.origin_file && <span className="bl-mono">{file.origin_file}</span>}
-        </p>
+        <div className="bl-muted bl-small">
+          <p className="bl-flat">{t("matches.tree.none")}</p>
+          {file?.origin_file && <p className="bl-mono bl-flat">{file.origin_file}</p>}
+        </div>
       )}
-    </aside>
+      </div>
+    </div>
   );
 }

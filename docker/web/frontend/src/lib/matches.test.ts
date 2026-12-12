@@ -8,6 +8,7 @@ import {
   asTab,
   buildEntry,
   compareRows,
+  regionSpans,
   decidedProgress,
   decisionKinds,
   defaultTab,
@@ -196,6 +197,39 @@ describe("compareRows", () => {
     const open = compareRows(long, null, { oursSpec: "20-21", origSpec: "", expanded: new Set(["pre"]) });
     expect(open.filter((r) => r.kind === "gap")).toHaveLength(1);
     expect(compareRows(long, null, { oursSpec: "20-21", origSpec: "", showAll: true }).filter((r) => r.kind === "line")).toHaveLength(40);
+  });
+
+  it("folds long runs of identical lines inside a region and keeps the lines beside a difference", () => {
+    const text = Array.from({ length: 40 }, (_, i) => `l${i}`);
+    const other = text.map((l, i) => (i === 20 ? "changed" : l));
+    const rows = compareRows(text, other, { oursSpec: "all", origSpec: "all" });
+    const gaps = rows.filter((r) => r.kind === "gap");
+    expect(gaps).toEqual([
+      { kind: "gap", key: "r0:0", hiddenA: 14, hiddenB: 14 },
+      { kind: "gap", key: "r0:21", hiddenA: 13, hiddenB: 13 },
+    ]);
+    expect(rows.filter((r) => r.kind === "line" && r.state === "diff")).toHaveLength(1);
+    // Three lines stay on each side of the difference, and 40 in all can be shown again.
+    expect(rows.filter((r) => r.kind === "line")).toHaveLength(40 - 14 - 13);
+    const open = compareRows(text, other, { oursSpec: "all", origSpec: "all", expanded: new Set(["r0:0", "r0:21"]) });
+    expect(open.filter((r) => r.kind === "line")).toHaveLength(40);
+    expect(compareRows(text, other, { oursSpec: "all", origSpec: "all", showAll: true }).filter((r) => r.kind === "gap")).toHaveLength(0);
+  });
+
+  it("locates each region in the rows for the section map", () => {
+    const text = Array.from({ length: 40 }, (_, i) => `l${i}`);
+    const other = text.map((l, i) => (i === 20 ? "changed" : l));
+    const rows = compareRows(text, other, { oursSpec: "all", origSpec: "all" });
+    expect(regionSpans(rows)).toEqual([{ index: 0, from: 0, to: rows.length }]);
+    const two = compareRows(
+      Array.from({ length: 60 }, (_, i) => `x${i}`),
+      null,
+      { oursSpec: "10-12,40-42", origSpec: "" },
+    );
+    const spans = regionSpans(two);
+    expect(spans.map((s) => s.index)).toEqual([0, 1]);
+    expect(spans[0].to - spans[0].from).toBe(4);
+    expect(spans[0].to).toBeLessThan(spans[1].from);
   });
 
   it("clips regions to the file and covers it for all", () => {

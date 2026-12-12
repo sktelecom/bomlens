@@ -191,10 +191,16 @@ export async function fakeReview(
     items = ITEMS,
     originTrees = {},
     origin = () => originError("not_found", 404),
+    texts = { ours: OURS, original: ORIGINAL },
+    tree = ["src/main.c", "src/net/checksum.c", "src/widget/widget.c", "src/widget/list.c", "src/widget/map.c"],
   }: {
     items?: Item[];
     originTrees?: Record<string, string[]>;
     origin?: (req: OriginRequest) => OriginReply | Promise<OriginReply>;
+    /** The stored text of both sides; a long file shows folding and the map. */
+    texts?: { ours: string; original: string };
+    /** The paths of the scanned source tree. */
+    tree?: string[];
   } = {},
 ): Promise<FakeReview> {
   const state: FakeReview = { sent: [], decisions: [] };
@@ -261,14 +267,14 @@ export async function fakeReview(
       id: "demo_1.0",
       name: "demo",
       items: items.map(now),
-      tree: ["src/main.c", "src/net/checksum.c", "src/widget/widget.c", "src/widget/list.c", "src/widget/map.c"],
+      tree,
       originTrees,
       decisions: state.decisions,
     }),
   );
   await page.route(/\/match-review\/text\?/, (r) => {
     const key = new URL(r.request().url()).searchParams.get("key")!;
-    return json(r, { key, text: key === "orig" ? ORIGINAL : OURS });
+    return json(r, { key, text: key === "orig" ? texts.original : texts.ours });
   });
   await page.route(/\/match-review\/origin\?/, async (r) => {
     const reply = await origin(r.request().postDataJSON());
