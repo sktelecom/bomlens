@@ -1989,6 +1989,8 @@ export interface MatchDecision {
   needs_sample?: boolean;
   /** Set by the server when the decision is saved (UTC). */
   at?: string;
+  /** The scan whose saved decision this was carried over from. */
+  carried_from?: string;
 }
 
 export type MatchTextOmitted =
@@ -2250,6 +2252,42 @@ export async function importMatchDecisions(
 ): Promise<MatchReviewOutcome<MatchReviewSummary & { added: number; skipped: number }>> {
   if (IS_STATIC_DEMO) demoWriteRefused();
   return matchReviewRequest(matchReviewUrl("/match-review/import", scanId), text);
+}
+
+/** What the decisions of the most recent earlier scan of the same project
+ *  would do for this scan. `from` is null when there is no such scan. */
+export interface MatchCarryOffer {
+  from: { id: string; project: string; version: string } | null;
+  /** Items whose earlier decision still holds and that have none here. */
+  usable: number;
+  /** Items whose earlier decision no longer covers them (not carried). */
+  needsRecheck: number;
+  alreadyDecided: number;
+}
+
+/** The decisions that could be carried over; never offered in the static demo. */
+export async function loadMatchCarry(scanId: string): Promise<MatchReviewOutcome<MatchCarryOffer>> {
+  if (IS_STATIC_DEMO) {
+    return { ok: true, from: null, usable: 0, needsRecheck: 0, alreadyDecided: 0 };
+  }
+  return matchReviewRequest(matchReviewUrl("/match-review/carry", scanId));
+}
+
+/** Add the earlier scan's decisions that still hold. A 409 means the decisions
+ *  changed elsewhere: reload. */
+export async function carryMatchDecisions(
+  scanId: string,
+  version: number,
+): Promise<
+  MatchReviewOutcome<
+    MatchReviewSummary & { version: number; added: number; from: { id: string; project: string; version: string } }
+  >
+> {
+  if (IS_STATIC_DEMO) demoWriteRefused();
+  return matchReviewRequest(
+    matchReviewUrl("/match-review/carry", scanId),
+    JSON.stringify({ version }),
+  );
 }
 
 /** Write the reviewed SBOM from the saved decisions. */

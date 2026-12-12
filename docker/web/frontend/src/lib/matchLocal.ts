@@ -55,6 +55,7 @@ const TEXT_LIMITS: Record<string, number> = {
   version: 200,
   declared_as: 500,
   at: 40,
+  carried_from: 200,
 };
 const MAX_PINS = 20000;
 const MAX_IMPORT_CHARS = 8_000_000;
@@ -89,7 +90,7 @@ export function covers(d: MatchDecision, item: RawItem): boolean {
 /** A field of the wrong type: the file was not written by the review page. */
 export function malformed(d: unknown): boolean {
   if (!isRec(d)) return true;
-  if (["component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at"].some((k) => k in d && typeof d[k] !== "string")) {
+  if (["component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at", "carried_from"].some((k) => k in d && typeof d[k] !== "string")) {
     return true;
   }
   return ["files", "others"].some(

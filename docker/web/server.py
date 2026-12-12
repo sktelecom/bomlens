@@ -3852,6 +3852,58 @@ def merge_match_decisions(entries, new):
     return added
 
 
+def match_carry_plan(review, items, previous_entries, current_done, source_id):
+    """What the decisions of an earlier scan do for the items of this one:
+    (usable, needs recheck, already decided, the entries to carry). An entry is
+    usable when it still covers an item that has no decision of its own here, by
+    the same rule the review screen uses. An item whose earlier decision no
+    longer covers it is counted for another look and carries nothing."""
+    before = [c for c in map(review.clean_decision, previous_entries) if c]
+    usable = recheck = decided = 0
+    picked = set()
+    for item in items:
+        here = review.item_state(item, current_done)[0] == "decided"
+        hit = review.last_entry(item, before, quiet=True)
+        if hit is not None:
+            if hit["decision"] == "later":
+                continue
+            if here:
+                decided += 1
+            else:
+                usable += 1
+                picked.add(id(hit))
+        elif not here and review.previous_decision(item, before):
+            recheck += 1
+    carry = [dict(d, carried_from=source_id) for d in before if id(d) in picked]
+    return usable, recheck, decided, carry
+
+
+def match_carry_source(rid, review):
+    """The scan an item of rid's review can take decisions from: the most recent
+    earlier scan of the same project that saved decisions, as (scan row, saved
+    entries). None when there is none. Only scans list_scans() names are
+    looked at, never a path from the request."""
+    rows = list_scans()
+    me = next((r for r in rows if r["id"] == rid), None)
+    if not me or not me.get("project"):
+        return None
+    for row in rows:   # newest first
+        if (row["id"] == rid or row.get("refused") or row.get("project") != me["project"]
+                or row["generatedAt"] > me["generatedAt"] or not scan_id_ok(row["id"])):
+            continue
+        files = match_review_files(row["id"])
+        if not files:
+            continue
+        try:
+            with _match_lock(files["store"]):
+                entries, _ = read_match_decisions(files["store"])
+        except (OSError, ValueError, RecursionError):
+            continue
+        if any(review.valid(d) and d["decision"] != "later" for d in entries):
+            return row, entries
+    return None
+
+
 class _JsonFileCache:
     """JSON objects read from disk, kept while their file is unchanged, which
     means the same inode, size and modification time in nanoseconds. Up to
@@ -8005,7 +8057,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, json.dumps({"error": "bad origin"}))
                 return
             self._scan_attach(urllib.parse.parse_qs(parsed.query))
-        elif path in ("/match-review", "/match-review/text"):
+        elif path in ("/match-review", "/match-review/text", "/match-review/carry"):
             # They carry the scanned sources, so a page of another site gets nothing.
             if not (_origin_allowed(self.headers.get("Origin")) and _fetch_site_ok(self.headers)):
                 self._send(403, json.dumps({"error": "bad origin"}))
@@ -8013,6 +8065,8 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             if path == "/match-review":
                 self._match_review_get(qs)
+            elif path == "/match-review/carry":
+                self._match_review_carry_get(qs)
             else:
                 self._match_review_text(qs)
         elif path == "/android-sdk-status":
@@ -8064,7 +8118,7 @@ class Handler(BaseHTTPRequestHandler):
         elif parsed.path == "/match-decisions":
             self._match_decisions(urllib.parse.parse_qs(parsed.query))
         elif parsed.path in ("/match-review/decisions", "/match-review/import", "/match-review/apply",
-                             "/match-review/origin"):
+                             "/match-review/origin", "/match-review/carry"):
             if not _fetch_site_ok(self.headers):
                 self._send(403, json.dumps({"error": "bad origin"}))
                 return
@@ -8075,6 +8129,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._match_review_import(qs)
             elif parsed.path == "/match-review/origin":
                 self._match_review_origin(qs)
+            elif parsed.path == "/match-review/carry":
+                self._match_review_carry_post(qs)
             else:
                 self._match_review_apply(qs)
         elif parsed.path == "/vex-import":
@@ -9226,6 +9282,78 @@ class Handler(BaseHTTPRequestHandler):
                     version = write_match_decisions(files["store"], entries)
             done = [d for d in entries if review.valid(d)]
             doc = {"version": version, "added": added, "skipped": len(body) - len(new)}
+            doc.update(match_review_summary(rid, files, items, done))
+        except MatchStoreFull as err:
+            self._review_send(413, {"error": str(err)})
+            return
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        self._review_send(200, doc)
+
+    def _match_review_carry_get(self, qs):
+        """GET /match-review/carry?id=<scan id>: what the decisions of the most
+        recent earlier scan of the same project would do here, or {"from": null}."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        review = _match_review()
+        try:
+            source = match_carry_source(rid, review)
+            if not source:
+                self._review_send(200, {"from": None})
+                return
+            row, previous = source
+            items = _review_items(_REVIEW_INDEXES.get(files["index"]))
+            with _match_lock(files["store"]):
+                entries, _ = read_match_decisions(files["store"])
+            usable, recheck, decided, _ = match_carry_plan(
+                review, items, previous, [d for d in entries if review.valid(d)], row["id"])
+        except Exception as err:
+            self._review_failed(rid, err)
+            return
+        self._review_send(200, {"from": {"id": row["id"], "project": row["project"], "version": row["version"]},
+                                "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided})
+
+    def _match_review_carry_post(self, qs):
+        """POST /match-review/carry?id=<scan id> with {"version"}: add the
+        decisions of the earlier scan that still hold here, marked with where they
+        came from. The ones that need another look are left out. 409 when the
+        saved decisions are no longer at `version`."""
+        found = self._review_files(qs)
+        if not found:
+            return
+        rid, files = found
+        ok, body = self._review_body(4096)
+        if not ok:
+            return
+        version = _as_dict(body).get("version")
+        if not isinstance(version, int) or isinstance(version, bool):
+            self._review_send(400, {"error": "a version is required"})
+            return
+        review = _match_review()
+        try:
+            source = match_carry_source(rid, review)
+            if not source:
+                self._review_send(404, {"error": "no earlier scan of this project has saved decisions",
+                                        "code": "no_carry_source"})
+                return
+            row, previous = source
+            items = _review_items(_REVIEW_INDEXES.get(files["index"]))
+            with _match_lock(files["store"]):
+                entries, current = read_match_decisions(files["store"])
+                if version != current:
+                    self._review_send(409, {"error": "the decisions changed elsewhere", "version": current})
+                    return
+                _, _, _, carry = match_carry_plan(
+                    review, items, previous, [d for d in entries if review.valid(d)], row["id"])
+                added = merge_match_decisions(entries, carry)
+                if added:
+                    current = write_match_decisions(files["store"], entries)
+            done = [d for d in entries if review.valid(d)]
+            doc = {"version": current, "added": added,
+                   "from": {"id": row["id"], "project": row["project"], "version": row["version"]}}
             doc.update(match_review_summary(rid, files, items, done))
         except MatchStoreFull as err:
             self._review_send(413, {"error": str(err)})

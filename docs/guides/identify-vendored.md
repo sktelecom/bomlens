@@ -161,6 +161,12 @@ To decide several items at once, tick the box in front of their rows in "To deci
 
 Under "Decisions file" you can download the decisions for the command line, load a decisions file made elsewhere (its entries are added to the saved ones), and download the offline review page described above. That page quotes your source files. It keeps its decisions only in the browser that opened it from disk, so download its decisions file and load it here to bring them into the scan. Neither the page nor the source text kept for the comparison is part of the download bundle.
 
+### Carrying decisions over from an earlier scan
+
+When you scan the next version of a project, the review starts with no decisions. If an earlier scan of the same project name has saved decisions, a line above the list says how many of them can be carried over: those that still hold, and those that need another look because the matched files changed. "Carry over" adds the ones that still hold to this scan's decisions. It does not carry the ones that need another look; they stay in "To decide" for a new decision. It never replaces an item you have already decided in this scan, and pressing it twice adds nothing the second time. A carried decision keeps its original reviewer and time, and its History tab says "Carried over from" the earlier scan. Nothing is carried unless you press the button, and "Not now" puts the line away for the rest of the browser session. The earlier scan is the most recent one with the same project name that is older than this one and has saved decisions; the screen reads only scans listed in the same results folder.
+
+The offline review page has no carry-over, because it cannot see other scans. To bring decisions into it, load a decisions file with "Decisions file" instead.
+
 A scan made with an earlier version has no data for the screen. It opens the review page in a new tab; apply the downloaded decisions file on the overview, where a file you apply replaces the one applied before.
 
 To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat` and the desktop app do not pass it.

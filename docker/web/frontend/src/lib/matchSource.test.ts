@@ -23,6 +23,8 @@ describe("appMatchSource", () => {
     await source.origin("item", 2);
     await source.importDecisions("[]");
     await source.apply(5);
+    await source.carryOffer?.();
+    await source.carry?.(6);
     expect(calls.map(([url]) => url)).toEqual([
       "/match-review?id=scan%201",
       "/match-review/text?id=scan%201&key=k%2F1",
@@ -31,7 +33,11 @@ describe("appMatchSource", () => {
       "/match-review/origin?id=scan%201",
       "/match-review/import?id=scan%201",
       "/match-review/apply?id=scan%201",
+      "/match-review/carry?id=scan%201",
+      "/match-review/carry?id=scan%201",
     ]);
+    expect(calls[7][1]).toBeUndefined();
+    expect(JSON.parse(calls[8][1]!.body as string)).toEqual({ version: 6 });
     expect(JSON.parse(calls[2][1]!.body as string)).toEqual({ version: 3, undo: true });
     expect(JSON.parse(calls[3][1]!.body as string)).toEqual({ version: 4, entry: { decision: "later", component: "pkg:a" } });
     expect(JSON.parse(calls[4][1]!.body as string)).toEqual({ item: "item", file: 2 });

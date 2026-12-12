@@ -281,6 +281,40 @@
    "input": null,
    "malformed": true,
    "valid": false
+  },
+  {
+   "clean": {
+    "carried_from": "proj_1.0",
+    "component": "x",
+    "decision": "coincidence"
+   },
+   "input": {
+    "carried_from": "proj_1.0",
+    "component": "x",
+    "decision": "coincidence"
+   },
+   "malformed": false,
+   "valid": true
+  },
+  {
+   "clean": null,
+   "input": {
+    "carried_from": 5,
+    "component": "x",
+    "decision": "coincidence"
+   },
+   "malformed": true,
+   "valid": false
+  },
+  {
+   "clean": null,
+   "input": {
+    "carried_from": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "component": "x",
+    "decision": "coincidence"
+   },
+   "malformed": false,
+   "valid": true
   }
  ],
  "complete": [

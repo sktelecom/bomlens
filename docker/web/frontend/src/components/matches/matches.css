@@ -12,6 +12,7 @@
 .bl-mr-meter { display: inline-block; width: 12rem; }
 .bl-mr-row { display: flex; align-items: center; gap: var(--base-size-8); min-width: 0; }
 .bl-mr-wrap { flex-wrap: wrap; }
+.bl-mr-banner-info { background: var(--bgColor-accent-muted); border-color: var(--borderColor-accent-muted); margin-bottom: var(--base-size-8); align-items: center; }
 .bl-mr-end { margin-left: auto; }
 .bl-mr-pad { padding: var(--base-size-12) var(--base-size-16); }
 .bl-mr-h3 { margin: 0 0 var(--base-size-4); font-size: var(--text-body-size-medium); font-weight: 600; }

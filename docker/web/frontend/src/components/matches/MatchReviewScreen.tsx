@@ -5,6 +5,7 @@ import {
   CheckCircleIcon,
   CodeSquareIcon,
   DownloadIcon,
+  InfoIcon,
   PersonIcon,
   UploadIcon,
 } from "@primer/octicons-react";
@@ -17,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import {
   type DoneEvent,
   fileUrl,
+  type MatchCarryOffer,
   type MatchDecision,
   type MatchDecisionKind,
   type MatchDecisionSaved,
@@ -39,6 +41,7 @@ import {
   decisionKinds,
   decisionsFile,
   defaultTab,
+  carryWorthOffering,
   endsWithEntries,
   entryName,
   isOneStep,
@@ -68,6 +71,23 @@ import "./matches.css";
 
 /** The result header puts the screen's actions into this element. */
 export const MATCH_ACTIONS_SLOT = "bl-match-actions";
+
+/** The banner is put away for the rest of the browser session, per scan. */
+const carryKey = (scanId: string) => `bomlens.matchCarryDismissed.${scanId}`;
+function carryDismissed(scanId: string): boolean {
+  try {
+    return window.sessionStorage.getItem(carryKey(scanId)) === "1";
+  } catch {
+    return false;
+  }
+}
+function rememberCarryDismissed(scanId: string) {
+  try {
+    window.sessionStorage.setItem(carryKey(scanId), "1");
+  } catch {
+    /* the banner then comes back on the next visit */
+  }
+}
 
 type Load = { status: "loading" } | { status: "none" } | { status: "error" } | { status: "ready"; data: MatchReviewData };
 
@@ -147,6 +167,9 @@ export function MatchReviewScreen({
   /** A decision was saved in this visit, so the list's foot names it. */
   const [justSaved, setJustSaved] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  /** Decisions an earlier scan of the same project saved, when this source can carry them over. */
+  const [carryOffer, setCarryOffer] = useState<MatchCarryOffer | null>(null);
+  const [carryHidden, setCarryHidden] = useState(() => carryDismissed(scanId));
   /** Ticked rows of one tab; another tab starts with none. */
   const [ticked, setTicked] = useState<{ tab: MatchState; keys: ReadonlySet<string> }>({ tab: "decide", keys: new Set() });
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
@@ -182,6 +205,16 @@ export function MatchReviewScreen({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  /** Asks again what could be carried over; nothing is shown when the source has no such feature or it fails. */
+  const refreshCarry = useCallback(async () => {
+    if (!source.carryOffer || IS_STATIC_DEMO) return;
+    const got = await source.carryOffer();
+    if (alive.current) setCarryOffer(got.ok ? got : null);
+  }, [source]);
+  useEffect(() => {
+    void refreshCarry();
+  }, [refreshCarry]);
 
   const data = load.status === "ready" ? load.data : null;
   // Undo may take back only what the bulk saved: still the last entries, and nothing else.
@@ -570,6 +603,33 @@ export function MatchReviewScreen({
     await reload();
   };
 
+  const carryOver = async () => {
+    if (!data || busy || !source.carry) return;
+    setNotice(null);
+    setBusy(true);
+    changes.current++;
+    const res = await source.carry(data.version);
+    if (!alive.current) return;
+    setBusy(false);
+    setBulk(null);
+    if (!res.ok) {
+      if (res.status === 409) setNotice(t("matches.error.conflict"));
+      else setNotice(errorText(res, "carry"));
+      void reload();
+      void refreshCarry();
+      return;
+    }
+    setAnnouncement(t("matches.carry.done", { count: res.added, n: fmt(res.added), version: res.from.version || res.from.project }));
+    setCarryOffer(null);
+    await reload();
+    void refreshCarry();
+  };
+
+  const dismissCarry = () => {
+    rememberCarryDismissed(scanId);
+    setCarryHidden(true);
+  };
+
   const exportFile = () => {
     if (!data) return;
     const url = URL.createObjectURL(new Blob([decisionsFile(data.decisions)], { type: "application/json" }));
@@ -826,6 +886,27 @@ export function MatchReviewScreen({
           </span>
         )}
       </div>
+
+      {carryWorthOffering(carryOffer) && carryOffer?.from && !carryHidden && (
+        <div className="bl-mr-banner bl-mr-banner-info" data-testid="match-carry">
+          <InfoIcon size={16} />
+          <div className="bl-small">
+            {t("matches.carry.body", {
+              name: [carryOffer.from.project, carryOffer.from.version].filter(Boolean).join(" "),
+              usable: fmt(carryOffer.usable),
+              recheck: fmt(carryOffer.needsRecheck),
+            })}
+          </div>
+          <span className="bl-mr-end bl-mr-row">
+            <Button size="small" variant="primary" disabled={busy} onClick={() => void carryOver()} data-testid="match-carry-apply">
+              {t("matches.carry.apply", { count: carryOffer.usable, n: fmt(carryOffer.usable) })}
+            </Button>
+            <Button size="small" variant="invisible" onClick={dismissCarry} data-testid="match-carry-dismiss">
+              {t("matches.carry.dismiss")}
+            </Button>
+          </span>
+        </div>
+      )}
 
       <div role="status">
         {made && (

@@ -68,6 +68,11 @@ test("the page shows the queue of the scan with the matched file beside its tab 
   await expect(page.getByTestId("match-screen")).toContainText("Decisions are saved in this browser");
 });
 
+test("the offline page has no carry-over banner", async ({ page }) => {
+  await open(page);
+  await expect(page.getByTestId("match-carry")).toHaveCount(0);
+});
+
 test("a decision is kept in the browser and is still there after a reload", async ({ page }) => {
   await open(page);
   await page.getByTestId("match-decision-bar").getByRole("button", { name: "Add as third-party code" }).click();

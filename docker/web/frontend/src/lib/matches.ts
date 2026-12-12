@@ -481,6 +481,16 @@ export function endsWithEntries(decisions: readonly MatchDecision[], entries: re
   return entries.every((e, i) => stable(e) === stable(tail[i]));
 }
 
+/** Whether the carry-over banner is worth showing: an earlier scan with at least one decision that still holds. */
+export function carryWorthOffering(offer: { from: unknown; usable: number } | null | undefined): boolean {
+  return Boolean(offer && offer.from && offer.usable > 0);
+}
+
+/** Whether a decision was carried over from an earlier scan (and so is never part of a bulk Undo). */
+export function wasCarried(d: MatchDecision): boolean {
+  return typeof d.carried_from === "string" && d.carried_from !== "";
+}
+
 /** Whether a saved entry names the item. */
 export function namesItem(entry: MatchDecision, item: MatchItem): boolean {
   if (item.kind === "contest") return entry.contest === item.key;

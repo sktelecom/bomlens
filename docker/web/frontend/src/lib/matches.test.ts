@@ -9,6 +9,7 @@ import {
   BULK_MAX,
   bulkPlan,
   canSelectIn,
+  carryWorthOffering,
   endsWithEntries,
   isCopyleft,
   itemKey,
@@ -415,5 +416,23 @@ describe("deciding several at once", () => {
     expect(endsWithEntries(mine, [])).toBe(false);
     // Key order does not matter.
     expect(endsWithEntries([{ at: "t", reviewer: "Kim", component: "a", decision: "coincidence" }], [e("a")])).toBe(true);
+  });
+
+  it("never takes back an entry that was carried over, even one with the same text", () => {
+    const e = (c: string) => ({ decision: "coincidence" as const, component: c, reviewer: "Kim", at: "t" });
+    const mine = [e("a"), e("b")];
+    const carried = { ...e("b"), carried_from: "demo_0.9" };
+    // carried over after the bulk: the bulk is no longer the end
+    expect(endsWithEntries([...mine, carried], mine)).toBe(false);
+    // carried over in place of the bulk's last entry: it is not the bulk's own
+    expect(endsWithEntries([e("a"), carried], mine)).toBe(false);
+  });
+
+  it("offers a carry only when an earlier scan has something that still holds", () => {
+    const from = { id: "demo_0.9", project: "demo", version: "0.9" };
+    expect(carryWorthOffering({ from, usable: 2 })).toBe(true);
+    expect(carryWorthOffering({ from, usable: 0 })).toBe(false);
+    expect(carryWorthOffering({ from: null, usable: 2 })).toBe(false);
+    expect(carryWorthOffering(null)).toBe(false);
   });
 });
