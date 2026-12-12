@@ -2730,8 +2730,9 @@ def _scope_index(data):
     refs = set(adjacency)
     for targets in adjacency.values():
         refs.update(targets)
-    if target_ref:
-        refs.discard(target_ref)
+    for t in _scan_targets(data):
+        if isinstance(t.get("bom-ref"), str):
+            refs.discard(t["bom-ref"])
     # The root component is not a dependency of itself. It is in `refs` only
     # because it keys the graph. A software scan never showed this: its root
     # lives in metadata, not components[], so nothing matched the stray entry.
@@ -2806,24 +2807,35 @@ def _is_ai_usage(c):
     )
 
 
-def _scan_target(data):
-    """The scanned image, binary or firmware of an IMAGE, BINARY or FIRMWARE
-    scan, or None. stamp-metadata.sh --keep-target moves that artifact from
+_SCAN_TARGET_TYPES = ("container", "firmware", "file", "device", "platform")
+
+
+def _scan_targets(data):
+    """The scanned images, binaries or firmware of an IMAGE, BINARY or FIRMWARE
+    scan. stamp-metadata.sh --keep-target moves that artifact from
     metadata.component into components[] (marked bomlens:scan-target=true) and
     names the root after --project/--version. It is the thing scanned, not a
-    package inside it, so it stays out of every package count. Only the first
-    marked component counts: the stamp writes exactly one."""
-    return next(
-        (
-            c
-            for c in _dicts(_as_dict(data).get("components"))
-            if any(
-                p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
-                for p in _dicts(c.get("properties"))
-            )
-        ),
-        None,
-    )
+    package inside it, so it stays out of every package count. Only artifact
+    types count (the rule of validate-sbom.sh and vuln-coverage.jq), so a
+    package cannot be hidden by marking it. A scan writes one; a merge of
+    several scans carries one per input, and every one is left out."""
+    return [
+        c
+        for c in _dicts(_as_dict(data).get("components"))
+        if c.get("type") in _SCAN_TARGET_TYPES
+        and any(
+            p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+            for p in _dicts(c.get("properties"))
+        )
+    ]
+
+
+def _scan_target(data):
+    """The scan target when the SBOM holds exactly one (a scan), else None (no
+    target, or a merge with several, which has no single artifact to show or to
+    read the dependency scope through)."""
+    targets = _scan_targets(data)
+    return targets[0] if len(targets) == 1 else None
 
 
 def _scan_target_info(target):
@@ -3044,8 +3056,9 @@ def sbom_summary(run_id):
     # The scanned image, binary or firmware is not one of its own packages:
     # it is reported apart as scanTarget, not counted or listed.
     scan_target = _scan_target(data)
-    if scan_target is not None:
-        comps = [c for c in comps if c is not scan_target]
+    targets = _scan_targets(data)
+    if targets:
+        comps = [c for c in comps if not any(c is t for t in targets)]
     risk_by_purl, risk_by_nv = _component_risk_index(run_id)
     scope_by_ref, has_deps = _scope_index(data)
     rows = []
@@ -4547,9 +4560,10 @@ def list_scans():
         comps = [c for c in comps if not _is_ai_usage(c)]
         # Nor is the scanned image, binary or firmware one of its own packages.
         scan_target = _scan_target(data)
-        if scan_target is not None and not _is_ai_usage(scan_target):
-            comp_count -= 1
-            comps = [c for c in comps if c is not scan_target]
+        targets = [t for t in _scan_targets(data) if not _is_ai_usage(t)]
+        if targets:
+            comp_count -= len(targets)
+            comps = [c for c in comps if not any(c is t for t in targets)]
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -4854,9 +4868,7 @@ def _diag_sbom_facts(run_id):
     count = len(_as_list(data.get("components")))
     # Same package count as sbom_summary: AI usage items are not components.
     count -= sum(1 for c in _dicts(data.get("components")) if _is_ai_usage(c))
-    scan_target = _scan_target(data)
-    if scan_target is not None and not _is_ai_usage(scan_target):
-        count -= 1
+    count -= sum(1 for t in _scan_targets(data) if not _is_ai_usage(t))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):

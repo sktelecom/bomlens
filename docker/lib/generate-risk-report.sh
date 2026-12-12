@@ -231,8 +231,9 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # shellcheck disable=SC2016
 LIC_SUBJECTS='((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
-               + [ .components[]? | select(any(.properties[]?; .name == "bomlens:ai:usage"
-                                                   or (.name == "bomlens:scan-target" and .value == "true")) | not) ])'
+               + [ .components[]? | select((any(.properties[]?; .name == "bomlens:ai:usage")
+                                         or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) | not) ])'
 LIC_CLASS='null'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
    && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then

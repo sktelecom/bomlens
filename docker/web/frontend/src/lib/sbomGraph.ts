@@ -101,17 +101,29 @@ function readLicenses(raw: unknown): string[] {
   return out;
 }
 
-/** The scanned image, binary or firmware of an IMAGE, BINARY or FIRMWARE scan:
- *  the first component marked bomlens:scan-target=true (stamp-metadata.sh
- *  --keep-target moves it under the product root). Same rule as the server's
- *  `_scan_target`. */
-export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
-  return components.find(
+const SCAN_TARGET_TYPES = new Set(["container", "firmware", "file", "device", "platform"]);
+
+/** The scanned images, binaries or firmware of an IMAGE, BINARY or FIRMWARE
+ *  scan: the components of an artifact type marked bomlens:scan-target=true
+ *  (stamp-metadata.sh --keep-target moves the artifact under the product root).
+ *  A scan writes one; a merge of several scans carries one per input. Same rule
+ *  as the server's `_scan_targets`. */
+export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
+  return components.filter(
     (c) =>
       !!c &&
+      typeof c.type === "string" &&
+      SCAN_TARGET_TYPES.has(c.type) &&
       Array.isArray(c.properties) &&
       c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true"),
   );
+}
+
+/** The scan target when there is exactly one (a scan), else undefined (none, or
+ *  a merge with several). Same rule as the server's `_scan_target`. */
+export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
+  const targets = scanTargetsOf(components);
+  return targets.length === 1 ? targets[0] : undefined;
 }
 
 /** A component's stable key, matching how `dependencies[].ref` addresses it. */
@@ -138,9 +150,10 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
   const allComponents = Array.isArray(sbom.components) ? sbom.components : [];
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
-  const target = scanTargetOf(allComponents);
+  const targets = scanTargetsOf(allComponents);
+  const target = targets.length === 1 ? targets[0] : undefined;
   const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
-  const components = target ? allComponents.filter((c) => c !== target) : allComponents;
+  const components = targets.length ? allComponents.filter((c) => !targets.includes(c)) : allComponents;
 
   // Index every component by both bom-ref and purl so dependency refs resolve.
   const byRef = new Map<string, RawComponent>();

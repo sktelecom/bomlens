@@ -269,8 +269,9 @@ def apply(doc, table):
             continue
         # The scanned firmware file itself, kept under the product root
         # (stamp-metadata.sh --keep-target), is not a package found in it.
-        if any(isinstance(p, dict) and p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
-               for p in c.get("properties") or []):
+        if c.get("type") in ("container", "firmware", "file", "device", "platform") and any(
+                isinstance(p, dict) and p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+                for p in c.get("properties") or []):
             continue
         old = c.get("purl") or ""
         if old and purl_type(old) not in replaceable:

@@ -9,6 +9,7 @@ import {
   findPathToRef,
   parseSbomGraph,
   scanTargetOf,
+  scanTargetsOf,
   type RawSbom,
   type TreeNode,
 } from "./sbomGraph";
@@ -305,6 +306,32 @@ describe("the scan target under a product root", () => {
 
   it("leaves the target out of the component count", () => {
     expect(parseSbomGraph(MARKED).componentCount).toBe(3);
+  });
+
+  it("honours the marker on artifact types only", () => {
+    // A library cannot be taken out of the count by marking it.
+    const lib: RawSbom = {
+      ...MARKED,
+      components: MARKED.components!.map((c) =>
+        c["bom-ref"] === "pkg:apk/zlib@1.3" ? { ...c, properties: TARGET_PROPS } : c,
+      ),
+    };
+    expect(scanTargetsOf(lib.components!).map((c) => c.name)).toEqual(["alpine"]);
+    expect(parseSbomGraph(lib).componentCount).toBe(3);
+  });
+
+  it("leaves every target of a merge out, with no single target to read through", () => {
+    const merged: RawSbom = {
+      metadata: { component: { "bom-ref": "srv", name: "srv", version: "1", type: "application" } },
+      components: [
+        ...MARKED.components!,
+        { "bom-ref": "bin", name: "app", version: "1", type: "file", properties: TARGET_PROPS },
+      ],
+      dependencies: MARKED.dependencies,
+    };
+    expect(scanTargetsOf(merged.components!)).toHaveLength(2);
+    expect(scanTargetOf(merged.components!)).toBeUndefined();
+    expect(parseSbomGraph(merged).componentCount).toBe(3);
   });
 
   it("treats root -> target -> every component as no graph", () => {
