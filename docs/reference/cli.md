@@ -116,6 +116,7 @@ Environment variables adjust the behavior.
 | `SCANOSS_VERSION_INDEX` | — | Line index (`snippet-versions.py build`) that lists the releases a partial match fits |
 | `SCANOSS_RAW_OUT` | — | File to keep the raw match result in, for the review page |
 | `SCANOSS_DECISIONS` | — | Decisions file from the review page, applied to the result |
+| `BOMLENS_REVIEW_BUNDLE` | — | Folder holding `review.js` and `review.css`, the script and stylesheet `snippet-review.py page` writes into the offline review page. Needed only outside the scanner image, which carries them; build them with `npm run build` in `docker/web/frontend` |
 | `GIT_TOKEN` | — | Token for cloning private git repositories |
 | `HF_TOKEN` | — | HuggingFace read token for `--model` and for the dataset metadata lookups during AI SBOM analysis. Required for a private or gated repository, which is how you review a model before publishing it. `HUGGING_FACE_HUB_TOKEN` is accepted as an alias |
 | `ENRICH_HF_SECURITY` | `true` | Read HuggingFace's own file-security scan results (ClamAV and picklescan, per file) for `--model` scans and record them in the ML-BOM. Metadata only, no file download. Set `false` to skip the lookup |

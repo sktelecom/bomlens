@@ -116,6 +116,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `SCANOSS_VERSION_INDEX` | — | 부분 일치에 맞는 릴리스를 알려 주는 줄 색인(`snippet-versions.py build`) |
 | `SCANOSS_RAW_OUT` | — | 검토 화면에 쓸 원시 일치 결과를 저장할 파일 |
 | `SCANOSS_DECISIONS` | — | 검토 화면에서 받은 판정 파일. 결과에 적용합니다 |
+| `BOMLENS_REVIEW_BUNDLE` | — | `snippet-review.py page`가 오프라인 검토 페이지에 넣는 스크립트와 스타일시트(`review.js`, `review.css`)가 든 폴더. 이 파일들이 든 스캐너 이미지 밖에서 실행할 때만 필요하며, `docker/web/frontend`에서 `npm run build`로 만듭니다 |
 | `GIT_TOKEN` | — | 비공개 git 저장소 클론에 쓰는 토큰 |
 | `HF_TOKEN` | — | `--model`과 AI SBOM 분석의 데이터셋 메타데이터 조회에 쓰는 HuggingFace read 토큰. 비공개·게이트 저장소에 필요하며, 모델을 공개하기 전 검토할 때 쓴다. `HUGGING_FACE_HUB_TOKEN`도 별칭으로 받는다 |
 | `ENRICH_HF_SECURITY` | `true` | `--model` 스캔에서 HuggingFace가 자체 실행한 파일 보안 스캔 결과(파일별 ClamAV·picklescan)를 읽어 ML-BOM에 기록한다. 메타데이터만 읽고 파일은 내려받지 않는다. `false`면 조회를 건너뛴다 |
