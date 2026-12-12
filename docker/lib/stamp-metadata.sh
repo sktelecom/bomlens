@@ -105,26 +105,46 @@ fi
 if [ "$KEEP_TARGET" = true ]; then
     TMP="$(mktemp)"
     if jq --arg n "$NAME" --arg v "$VERSION" '
-        def is_target: type == "object" and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
-        if any(.components[]?; is_target) then .
+        def is_target: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                       and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+        # Lookups are objects keyed by bom-ref, so the transform stays linear in
+        # the size of the SBOM (an array index() per component is quadratic).
+        def keyset: map(select(type == "string") | {key: ., value: true}) | from_entries;
+        if any(.components[]?; is_target) then
+          # Stamped before: the root keeps its place. A new --project/--version
+          # renames the root bom-ref this transform wrote, and the edges with it.
+          (.metadata.component["bom-ref"] // "") as $cur
+          | ("bomlens-root:" + $n + "@" + $v) as $want
+          | ([ .components[]? | objects | .["bom-ref"] // empty ] + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $usedset
+          | (if ($cur | type) == "string" and ($cur | startswith("bomlens-root:"))
+                and $cur != $want and $cur != ($want + "#root")
+             then (if $usedset[$want] then $want + "#root" else $want end) as $new
+                  | .metadata.component["bom-ref"] = $new
+                  | (if (.dependencies | type) == "array"
+                     then .dependencies |= map(if type == "object" then
+                                                 (if .ref == $cur then .ref = $new else . end)
+                                                 | (if (.dependsOn | type) == "array" then .dependsOn |= map(if . == $cur then $new else . end) else . end)
+                                               else . end)
+                     else . end)
+             else . end)
         elif ((.metadata.component | type) != "object") then .
         else
           .metadata.component as $t
           | ([ .components[]? | objects | .["bom-ref"] // empty ]
-             + [ .dependencies[]? | objects | .ref // empty ]) as $used
+             + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $used
           # The scan target keeps its bom-ref, so every edge that named it still does.
           | (($t["bom-ref"] // "") | tostring) as $old
           | (if $old != "" then $old
              else ("scan-target:" + (($t.name // "target") | tostring)) as $b
-                  | (if ($used | index($b)) == null then $b else $b + "#target" end) end) as $tref
+                  | (if $used[$b] then $b + "#target" else $b end) end) as $tref
           | ("bomlens-root:" + $n + "@" + $v) as $rb
-          | (if (($used + [$tref]) | index($rb)) == null then $rb else $rb + "#root" end) as $rref
+          | (if $used[$rb] or $rb == $tref then $rb + "#root" else $rb end) as $rref
           | ([ .dependencies[]? | objects | select(.ref == $tref) | .dependsOn[]? | strings ] | unique) as $olddeps
-          | ([ .dependencies[]? | objects | .dependsOn[]? | strings ] | unique) as $dependedOn
+          | ([ .dependencies[]? | objects | .dependsOn[]? ] | keyset) as $dependedOn
           | (if ($olddeps | length) > 0 then $olddeps
              else [ .components[]? | objects | .["bom-ref"] // empty | strings
                     | select(. != $tref and . != $rref)
-                    | select(. as $r | ($dependedOn | index($r)) == null) ] | unique end) as $tdeps
+                    | select($dependedOn[.] | not) ] | unique end) as $tdeps
           | .components = ([ $t + {"bom-ref": $tref}
                                + (if $t.type == "firmware" then {type: "file"} else {} end)
                                + {
@@ -197,8 +217,11 @@ if [ "$ACTUAL" != "$NAME" ]; then
 fi
 case "$ACTUAL" in
     src|app)
-        if [ "${UPLOAD_ENABLED:-true}" = "false" ]; then
-            echo "[stamp] WARN: the project name '${ACTUAL}' is also the name scanners give a project they cannot name; an SBOM import platform may confuse it with others. Kept, since nothing is uploaded." >&2
+        # An image, binary or firmware scan (--keep-target) took its root name
+        # from the scanned artifact before the product root was added, and was
+        # never stopped by this check; it keeps running with a warning.
+        if [ "${UPLOAD_ENABLED:-true}" = "false" ] || [ "$KEEP_TARGET" = true ]; then
+            echo "[stamp] WARN: the project name '${ACTUAL}' is also the name scanners give a project they cannot name; an SBOM import platform may confuse it with others. Kept$( [ "${UPLOAD_ENABLED:-true}" = "false" ] && printf ', since nothing is uploaded'); pass a distinct --project to avoid it." >&2
         else
             echo "[stamp] ERROR: metadata.component.name is the generic placeholder '${ACTUAL}', which collides across submissions. Pass a distinct --project name." >&2
             exit 1
