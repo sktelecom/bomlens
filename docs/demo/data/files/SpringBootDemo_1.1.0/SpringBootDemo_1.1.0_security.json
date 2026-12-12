@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a25606-9c48-78ab-bc71-4a1df29ce298",
-  "CreatedAt": "2026-12-08T14:20:03.528570393Z",
+  "ReportID": "01a2688f-c757-70b7-b7ff-79379c48e58e",
+  "CreatedAt": "2026-12-12T04:43:02.871049039Z",
   "ArtifactName": "SpringBootDemo_1.1.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -1598,6 +1598,7 @@
             "amazon": 3,
             "ghsa": 3,
             "oracle-oval": 3,
+            "photon": 3,
             "redhat": 2,
             "rocky": 3
           },
@@ -1683,6 +1684,7 @@
             "amazon": 3,
             "ghsa": 3,
             "oracle-oval": 3,
+            "photon": 3,
             "redhat": 3,
             "rocky": 3,
             "ubuntu": 2
@@ -1833,6 +1835,7 @@
             "amazon": 3,
             "ghsa": 3,
             "oracle-oval": 3,
+            "photon": 3,
             "redhat": 3,
             "rocky": 3,
             "ubuntu": 2
@@ -1915,6 +1918,7 @@
             "amazon": 3,
             "ghsa": 3,
             "oracle-oval": 3,
+            "photon": 3,
             "redhat": 3,
             "rocky": 3,
             "ubuntu": 2
@@ -2026,6 +2030,7 @@
             "amazon": 3,
             "ghsa": 3,
             "oracle-oval": 3,
+            "photon": 3,
             "redhat": 3,
             "rocky": 3,
             "ubuntu": 2
@@ -2107,6 +2112,7 @@
           "VendorSeverity": {
             "amazon": 3,
             "ghsa": 3,
+            "photon": 3,
             "redhat": 3,
             "ubuntu": 2
           },
@@ -2181,6 +2187,7 @@
             "amazon": 3,
             "ghsa": 3,
             "oracle-oval": 3,
+            "photon": 3,
             "redhat": 3,
             "rocky": 3,
             "ubuntu": 2
@@ -8222,6 +8229,8 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2025-41234",
+            "https://advisory.echohq.com/cve/CVE-2025-41234",
+            "https://github.com/advisories/GHSA-6r3c-xf4w-jxjm",
             "https://github.com/spring-projects/spring-framework",
             "https://github.com/spring-projects/spring-framework/commit/f0e7b42704e6b33958f242d91bd690d6ef7ada9c",
             "https://github.com/spring-projects/spring-framework/commit/fd68ea6fcbf94fc1d38bfefd3692fe094652ab3d",

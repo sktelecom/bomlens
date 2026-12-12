@@ -1,6 +1,101 @@
 Unable to find image 'ghcr.io/sktelecom/bomlens:latest' locally
 latest: Pulling from sktelecom/bomlens
-Digest: sha256:2ee8effd926ddf5952610420cd68cd3d8cb1b63417746c750130dc594bf8fbd1
+20c617e38090: Pulling fs layer
+26c0e02605a0: Pulling fs layer
+b37c7fc99b6f: Pulling fs layer
+ef82534a22f1: Pulling fs layer
+0591c234c18f: Pulling fs layer
+9b015e9a3f3e: Pulling fs layer
+02ab677a9506: Pulling fs layer
+ab7dbe8f049b: Pulling fs layer
+93afbd3e1f8c: Pulling fs layer
+20cbcacdc395: Pulling fs layer
+812edd1cf86b: Pulling fs layer
+233fb44f2792: Pulling fs layer
+01d209413563: Pulling fs layer
+1964e209a3f7: Pulling fs layer
+baaece721220: Pulling fs layer
+2d12a7897d77: Pulling fs layer
+eef7f779f30c: Pulling fs layer
+b2a9f74268b0: Pulling fs layer
+1027d2052a13: Pulling fs layer
+74ea388ec41e: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+16f4e6aa8527: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+998a8eef5d96: Pulling fs layer
+14c529168663: Pulling fs layer
+ed11024796ed: Pulling fs layer
+fee3276e2dc1: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+cbc1ee112c15: Pulling fs layer
+c32e6cb7852e: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+fdc470957629: Pulling fs layer
+8247c925c62b: Pulling fs layer
+4f4fb700ef54: Already exists
+0591c234c18f: Download complete
+20cbcacdc395: Download complete
+1027d2052a13: Download complete
+9b015e9a3f3e: Download complete
+812edd1cf86b: Download complete
+fdc470957629: Download complete
+b37c7fc99b6f: Download complete
+1964e209a3f7: Download complete
+74ea388ec41e: Download complete
+fee3276e2dc1: Download complete
+93afbd3e1f8c: Download complete
+01d209413563: Download complete
+16f4e6aa8527: Download complete
+ef82534a22f1: Download complete
+ab7dbe8f049b: Download complete
+8247c925c62b: Download complete
+ed11024796ed: Download complete
+c32e6cb7852e: Download complete
+20c617e38090: Download complete
+26c0e02605a0: Download complete
+2d12a7897d77: Download complete
+44136fa355b3: Already exists
+b2a9f74268b0: Download complete
+5aad2627146b: Download complete
+998a8eef5d96: Download complete
+233fb44f2792: Download complete
+cbc1ee112c15: Download complete
+14c529168663: Download complete
+02ab677a9506: Download complete
+baaece721220: Download complete
+eef7f779f30c: Download complete
+02ab677a9506: Pull complete
+93afbd3e1f8c: Pull complete
+233fb44f2792: Pull complete
+baaece721220: Pull complete
+eef7f779f30c: Pull complete
+74ea388ec41e: Pull complete
+16f4e6aa8527: Pull complete
+998a8eef5d96: Pull complete
+8247c925c62b: Pull complete
+ed11024796ed: Pull complete
+14c529168663: Pull complete
+fee3276e2dc1: Pull complete
+fdc470957629: Pull complete
+cbc1ee112c15: Pull complete
+4f4fb700ef54: Pull complete
+20cbcacdc395: Pull complete
+9b015e9a3f3e: Pull complete
+01d209413563: Pull complete
+20c617e38090: Pull complete
+1027d2052a13: Pull complete
+b37c7fc99b6f: Pull complete
+2d12a7897d77: Pull complete
+0591c234c18f: Pull complete
+812edd1cf86b: Pull complete
+1964e209a3f7: Pull complete
+ab7dbe8f049b: Pull complete
+c32e6cb7852e: Pull complete
+26c0e02605a0: Pull complete
+ef82534a22f1: Pull complete
+b2a9f74268b0: Pull complete
+Digest: sha256:967028b52be5be9bb0195043ae41c841efdef8db4ac9742e355cb84945a6ecb7
 Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 ==========================================
  BomLens (post-process)
@@ -21,8 +116,8 @@ Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 [normalize] normalized: FlaskDataService_3.2.0_bom.json (mode=sort-only)
 [cpe] set/normalized a whitelisted cpe:2.3 on 0 component(s) for CVE matching.
 [cpe] filled a confirmed SPDX license on 0 previously license-null whitelisted component(s).
-[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-08.
-[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-08).
+[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-12.
+[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-12).
 [assess] no AI model or collected dataset component; skipping.
 [SUCCESS] copied: /host-output/FlaskDataService_3.2.0_bom.json
 [SUCCESS] copied: /host-output/FlaskDataService_3.2.0_input.json
