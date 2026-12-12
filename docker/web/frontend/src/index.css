@@ -138,15 +138,18 @@
     --duration-slow: 250ms;
     --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-    /* Colour roles. Six meanings, four shades each, one scheme for the whole UI:
+    /* Colour roles. Seven meanings, four shades each, one scheme for the whole UI:
      *   fg        the colour a label is written in (>= 4.5:1, AA, on its own
      *             muted surface, on the card and on the page; ratios below)
      *   muted     the pale opaque surface a badge or callout sits on
      *   emphasis  the saturated fill of a bar, dot or marker (not for text)
      *   border    the outline of a callout or chip
      * danger = critical, severe = high, attention = medium and caution,
-     * info = low and informational, success = resolved or passing, neutral =
-     * unknown or not applicable.
+     * low = low severity, info = informational, success = resolved or passing,
+     * neutral = unknown or not applicable.
+     *
+     * Low is cyan (#0891b2, the value BomLens Portal uses), not blue: a blue
+     * Low sat next to the navy accent and read as a link or the primary action.
      *
      * Channels ("234 88 12"), not colours, so rgb(var(--x) / <alpha>) composes
      * and DependencyGraph can convert them for the canvas. Keep that form.
@@ -173,6 +176,11 @@
     --role-attention-emphasis: 190 129 3; /* 3.3:1 on card, 3.2:1 on page, 3.0:1 on muted (fills, bars) */
     --role-attention-border: 231 202 142;
 
+    --role-low-fg: 21 94 117; /* #155e75; 6.3:1 on muted, 7.3:1 on card, 7.3:1 on page */
+    --role-low-muted: 225 242 246; /* emphasis at 12% over the card */
+    --role-low-emphasis: 8 145 178; /* #0891b2; 3.7:1 on card, 3.4:1 on the muted layer (fills, bars) */
+    --role-low-border: 144 205 220;
+
     --role-info-fg: 29 78 216; /* 5.7:1 on muted, 6.7:1 on card, 6.4:1 on page */
     --role-info-muted: 229 236 253; /* emphasis at 12% over the card */
     --role-info-emphasis: 37 99 235; /* 5.2:1 on card (fills, bars) */
@@ -198,7 +206,7 @@
      *   accent (--brand).
      * The three copyleft tiers used to sit 25 to 30 degrees apart (265, 290,
      * 320) and read as one purple; they are now 48 to 50 degrees apart. They
-     * stay off the alarm hues (red, orange, yellow) and the info blue, so a
+     * stay off the alarm hues (red, orange, yellow), the low cyan and the info blue, so a
      * licence row never reads as a finding, and the tier is also carried by a
      * marker shape and its name, so colour is never the only signal. Same four
      * shades and the same contrast rules as the roles. Ratios (WCAG relative
@@ -236,12 +244,12 @@
     --risk-critical: var(--role-danger-emphasis);
     --risk-high: var(--role-severe-emphasis);
     --risk-medium: var(--role-attention-emphasis);
-    --risk-low: var(--role-info-emphasis);
+    --risk-low: var(--role-low-emphasis);
     --risk-info: var(--role-neutral-emphasis);
     --risk-critical-fg: var(--role-danger-fg);
     --risk-high-fg: var(--role-severe-fg);
     --risk-medium-fg: var(--role-attention-fg);
-    --risk-low-fg: var(--role-info-fg);
+    --risk-low-fg: var(--role-low-fg);
     --risk-info-fg: var(--role-neutral-fg);
 
     --success: var(--role-success-fg);
@@ -338,6 +346,13 @@
     --role-attention-muted: 53 47 34; /* emphasis at 16% over the card */
     --role-attention-emphasis: 205 170 70; /* 8.0:1 on card */
     --role-attention-border: 105 90 46;
+
+    /* Low keeps the light-theme fill (#0891b2, as in BomLens Portal) and lifts
+     * only the label, to #22d3ee. */
+    --role-low-fg: 34 211 238; /* #22d3ee; 8.1:1 on muted, 10.5:1 on card, 10.5:1 on page */
+    --role-low-muted: 21 43 51; /* emphasis at 16% over the card */
+    --role-low-emphasis: 8 145 178; /* #0891b2; 5.1:1 on card, 4.7:1 on the muted layer */
+    --role-low-border: 17 79 95;
 
     --role-info-fg: 147 197 253; /* 7.5:1 on muted, 9.8:1 on card, 11.0:1 on page */
     --role-info-muted: 36 47 63; /* emphasis at 16% over the card */

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Low severity is cyan (#0891b2) everywhere: the web UI's labels, bars and badges, the dependency graph, the Recent scans menu and the HTML reports. BomLens Portal uses the same colour. Low was grey on most screens and in the reports and blue on the badges, and the blue was hard to tell from the navy used for links and the primary button. Text uses a darker cyan in the light theme and a lighter one in the dark theme, so every Low label keeps at least 4.5:1 contrast.
+
 ## [v1.15.11] - 2026-12-11
 
 ### Fixed

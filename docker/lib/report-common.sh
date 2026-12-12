@@ -81,7 +81,8 @@ report_tokens_css() {
   --role-danger-emphasis:220 38 38;--role-danger-border:239 157 157;--role-severe-fg:154 52 18;
   --role-severe-muted:252 235 226;--role-severe-emphasis:234 88 12;--role-severe-border:246 180 146;
   --role-attention-fg:133 77 14;--role-attention-muted:247 240 225;
-  --role-attention-emphasis:190 129 3;--role-attention-border:231 202 142;--role-info-fg:29 78 216;
+  --role-attention-emphasis:190 129 3;--role-attention-border:231 202 142;--role-low-fg:21 94 117;
+  --role-low-muted:225 242 246;--role-low-emphasis:8 145 178;--role-low-border:144 205 220;--role-info-fg:29 78 216;
   --role-info-muted:229 236 253;--role-info-emphasis:37 99 235;--role-info-border:157 185 246;
   --role-success-fg:6 95 70;--role-success-muted:226 243 238;--role-success-emphasis:10 155 110;
   --role-success-border:147 224 198;--role-neutral-fg:63 63 70;--role-neutral-muted:238 238 239;
@@ -104,7 +105,8 @@ report_tokens_css() {
   --role-danger-emphasis:248 113 113;--role-danger-border:125 64 66;--role-severe-fg:253 186 116;
   --role-severe-muted:60 44 32;--role-severe-emphasis:251 146 60;--role-severe-border:126 79 42;
   --role-attention-fg:232 200 110;--role-attention-muted:53 47 34;
-  --role-attention-emphasis:205 170 70;--role-attention-border:105 90 46;--role-info-fg:147 197 253;
+  --role-attention-emphasis:205 170 70;--role-attention-border:105 90 46;--role-low-fg:34 211 238;
+  --role-low-muted:21 43 51;--role-low-emphasis:8 145 178;--role-low-border:17 79 95;--role-info-fg:147 197 253;
   --role-info-muted:36 47 63;--role-info-emphasis:96 165 250;--role-info-border:56 87 127;
   --role-success-fg:110 231 183;--role-success-muted:28 54 47;--role-success-emphasis:52 211 153;
   --role-success-border:37 108 84;--role-neutral-fg:212 212 216;--role-neutral-muted:46 46 50;
@@ -205,7 +207,8 @@ p{margin:8px 0;}
 .lbl-severe,.lbl.sev-HIGH{color:rgb(var(--role-severe-fg));border-color:rgb(var(--role-severe-emphasis));}
 .lbl-attention,.lbl.sev-MEDIUM,.s-warn .lbl{color:rgb(var(--role-attention-fg));border-color:rgb(var(--role-attention-emphasis));}
 .lbl-success,.s-pass .lbl{color:rgb(var(--role-success-fg));border-color:rgb(var(--role-success-emphasis));}
-.lbl.sev-LOW,.lbl.sev-UNKNOWN,.s-na .lbl,.s-review .lbl{color:rgb(var(--role-neutral-fg));border-color:rgb(var(--role-neutral-border));}
+.lbl.sev-LOW{color:rgb(var(--role-low-fg));border-color:rgb(var(--role-low-emphasis));}
+.lbl.sev-UNKNOWN,.s-na .lbl,.s-review .lbl{color:rgb(var(--role-neutral-fg));border-color:rgb(var(--role-neutral-border));}
 .lbl-cat-network{color:rgb(var(--cat-network-fg));border-color:rgb(var(--cat-network-emphasis));}
 .lbl-cat-strong{color:rgb(var(--cat-strong-fg));border-color:rgb(var(--cat-strong-emphasis));}
 .lbl-cat-weak{color:rgb(var(--cat-weak-fg));border-color:rgb(var(--cat-weak-emphasis));}

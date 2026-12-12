@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Marker } from "@/components/ui/marker";
 import { formatNumber } from "@/lib/format";
 
-import { severityFg, severityLabelKey, severityLabelVariant, severityShape } from "./display";
+import { severityLabelKey, severityLabelStyle, severityLabelVariant, severityShape } from "./display";
 
 /**
  * A CVSS grade as a Primer Label: shape marker plus the word, never colour
@@ -31,7 +31,7 @@ export function SeverityLabel({
       variant={quiet && severity !== "CRITICAL" ? "secondary" : severityLabelVariant(severity)}
       size={size}
       data-severity={severity ?? "UNKNOWN"}
-      style={quiet && severity !== "CRITICAL" ? { color: severityFg(severity) } : undefined}
+      style={severityLabelStyle(severity, quiet)}
     >
       <Marker shape={severityShape(severity)} className="mr-1" />
       {t(severityLabelKey(severity))}

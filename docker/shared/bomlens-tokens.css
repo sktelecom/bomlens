@@ -52,6 +52,10 @@
   --role-attention-muted: 247 240 225;
   --role-attention-emphasis: 190 129 3;
   --role-attention-border: 231 202 142;
+  --role-low-fg: 21 94 117;
+  --role-low-muted: 225 242 246;
+  --role-low-emphasis: 8 145 178;
+  --role-low-border: 144 205 220;
   --role-info-fg: 29 78 216;
   --role-info-muted: 229 236 253;
   --role-info-emphasis: 37 99 235;
@@ -132,6 +136,10 @@
   --role-attention-muted: 53 47 34;
   --role-attention-emphasis: 205 170 70;
   --role-attention-border: 105 90 46;
+  --role-low-fg: 34 211 238;
+  --role-low-muted: 21 43 51;
+  --role-low-emphasis: 8 145 178;
+  --role-low-border: 17 79 95;
   --role-info-fg: 147 197 253;
   --role-info-muted: 36 47 63;
   --role-info-emphasis: 96 165 250;

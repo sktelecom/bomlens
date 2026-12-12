@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { cssLengthToPx, defaultDependencyView, GRAPH_TREE_THRESHOLD } from "./graphView";
+import { channelsToRgb, cssLengthToPx, defaultDependencyView, GRAPH_TREE_THRESHOLD } from "./graphView";
 
 describe("defaultDependencyView", () => {
   it("opens the graph up to the threshold and the tree above it", () => {
@@ -34,5 +34,19 @@ describe("cssLengthToPx", () => {
     expect(cssLengthToPx("")).toBeNull();
     expect(cssLengthToPx("calc(1rem + 2px)")).toBeNull();
     expect(cssLengthToPx("1em")).toBeNull();
+  });
+});
+
+describe("channelsToRgb", () => {
+  it("turns a channel token into a canvas colour", () => {
+    expect(channelsToRgb("8 145 178")).toBe("rgb(8, 145, 178)"); // token-lint-ignore
+    expect(channelsToRgb(" 34 211 238 ")).toBe("rgb(34, 211, 238)"); // token-lint-ignore
+  });
+
+  it("returns an empty string for anything else, so the caller falls back", () => {
+    expect(channelsToRgb("")).toBe("");
+    expect(channelsToRgb("#0891b2")).toBe(""); // token-lint-ignore
+    expect(channelsToRgb("rgb(8 145 178)")).toBe(""); // token-lint-ignore
+    expect(channelsToRgb("8 145")).toBe("");
   });
 });
