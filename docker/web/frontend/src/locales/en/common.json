@@ -73,7 +73,8 @@
       "change": "Change",
       "set": "Enter name",
       "saved": "Decisions are saved automatically",
-      "stale": "older than the latest decisions"
+      "stale": "older than the latest decisions",
+      "savedLocal": "Decisions are saved in this browser"
     },
     "actions": {
       "shortcuts": "Shortcuts",
@@ -228,7 +229,8 @@
       "covers_other": "This decision covers {{n}} files. If their content changes, it returns to Check again.",
       "coversContest": "This decision covers the matched lines of this file. If they change, it is asked again.",
       "save": "Save",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "close": "Close"
     },
     "reviewer": {
       "title": "Reviewer name",
@@ -292,7 +294,8 @@
         "hash_mismatch": "A file was downloaded, but its content is not the matched file, so it is not shown.",
         "blocked": "The address of this file is not a public https address, so it was not requested.",
         "busy": "Other original files are still being downloaded. Try again in a moment.",
-        "other": "The original file could not be downloaded."
+        "other": "The original file could not be downloaded.",
+        "page": "This page does not download files. Build it with --origin to hold the original files, or open the review in the web UI."
       }
     },
     "candidates": {
@@ -324,7 +327,10 @@
     },
     "history": {
       "empty": "No decision yet.",
-      "emptyBody": "Decisions made for this item are listed here, newest first."
+      "emptyBody": "Decisions made for this item are listed here, newest first.",
+      "current": "Current",
+      "replaced": "Replaced",
+      "needsSecondLook": "Needs a second look"
     },
     "apply": {
       "title": "Make reviewed SBOM",
@@ -333,7 +339,9 @@
       "waiting": "Items still to decide (marked pending)",
       "file": "File",
       "make": "Make",
-      "nothing": "Make at least one decision first."
+      "nothing": "Make at least one decision first.",
+      "offlineBody": "This page cannot write the SBOM. Download the decisions file from the Decisions file menu and save it as snippet-decisions.json in the scan's results folder (the folder that holds the SBOM and the _vendored_raw.json file). Then run the command for your shell in a terminal opened in that folder. It writes the reviewed SBOM there, and leaves an earlier one untouched if it fails.",
+      "offlineName": "<scan>"
     },
     "made": {
       "title": "The reviewed SBOM is ready",
@@ -379,6 +387,11 @@
       "import": "The decisions file could not be loaded.",
       "apply": "The reviewed SBOM could not be made.",
       "noSbom": "This scan has no SBOM."
+    },
+    "offline": {
+      "noStorage": "This browser does not let the page keep your decisions. Download the decisions file before you close it.",
+      "scan": "Scan: {{name}}",
+      "storageFull": "The storage this browser gives the page is full, so decisions made from now on are kept only until you close it. Download the decisions file before you close it."
     }
   },
   "appTitle": "BomLens",

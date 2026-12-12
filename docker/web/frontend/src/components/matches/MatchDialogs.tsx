@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { DialogHeader } from "@/components/ShortcutsDialog";
 import type { MatchDecisionKind, MatchItem } from "@/lib/api";
+import { applyCommand, SHELLS } from "@/lib/matchCommand";
 import { useFormatNumber } from "@/lib/format";
 import { type BulkKind, type BulkPlan, type DecisionFields, missingFields, requiredFields, weakerChoice } from "@/lib/matches";
 
@@ -277,6 +278,9 @@ export function ReviewerDialog({
 }
 
 export function ApplyDialog({
+  offline = false,
+  scanName = "",
+  image,
   decided,
   waiting,
   file,
@@ -285,6 +289,12 @@ export function ApplyDialog({
   onMake,
   onClose,
 }: {
+  /** The offline page cannot write the SBOM: it says how to do it on the command line. */
+  offline?: boolean;
+  /** The scan's name, `<name>_bom.json` being its SBOM; the offline page names the files by it. */
+  scanName?: string;
+  /** The scanner image the page names in the command. */
+  image?: string;
   decided: number;
   waiting: number;
   file: string;
@@ -302,22 +312,44 @@ export function ApplyDialog({
       onClose={onClose}
       width="large"
       renderHeader={header(title, onClose)}
-      footerButtons={[
-        { content: t("matches.dialog.cancel"), onClick: onClose },
-        { content: t("matches.apply.make"), buttonType: "primary", disabled: busy || decided === 0, onClick: onMake, autoFocus: true },
-      ]}
+      footerButtons={
+        offline
+          ? [{ content: t("matches.dialog.close"), buttonType: "primary", onClick: onClose, autoFocus: true }]
+          : [
+              { content: t("matches.dialog.cancel"), onClick: onClose },
+              { content: t("matches.apply.make"), buttonType: "primary", disabled: busy || decided === 0, onClick: onMake, autoFocus: true },
+            ]
+      }
     >
       <div className="bl-stack-8">
-        <p className="bl-small bl-flat">{t("matches.apply.body")}</p>
+        {offline ? (
+          <div className="bl-stack-8" data-testid="match-apply-offline">
+            <p className="bl-small bl-flat">{t("matches.apply.offlineBody")}</p>
+            {SHELLS.map(({ id, label }) => (
+              <div key={id}>
+                <p className="bl-small bl-flat">{label}</p>
+                <pre className="bl-mono bl-small bl-mr-cmd">
+                  {applyCommand(id, scanName || t("matches.apply.offlineName"), image)}
+                </pre>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="bl-small bl-flat">{t("matches.apply.body")}</p>
+        )}
         <dl className="bl-mr-dl">
           <dt>{t("matches.apply.decided")}</dt>
           <dd>{fmt(decided)}</dd>
           <dt>{t("matches.apply.waiting")}</dt>
           <dd>{fmt(waiting)}</dd>
-          <dt>{t("matches.apply.file")}</dt>
-          <dd className="bl-mono">{file}</dd>
+          {!offline && (
+            <>
+              <dt>{t("matches.apply.file")}</dt>
+              <dd className="bl-mono">{file}</dd>
+            </>
+          )}
         </dl>
-        {decided === 0 && <p className="bl-muted bl-small bl-flat">{t("matches.apply.nothing")}</p>}
+        {decided === 0 && !offline && <p className="bl-muted bl-small bl-flat">{t("matches.apply.nothing")}</p>}
         <div role="alert">{error && <p className="bl-danger bl-small bl-flat">{error}</p>}</div>
       </div>
     </Dialog>

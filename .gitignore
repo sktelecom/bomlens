@@ -130,6 +130,7 @@ target/
 
 # Build Artifacts
 dist/
+dist-offline/
 build/
 !electron/build/
 *.egg-info/

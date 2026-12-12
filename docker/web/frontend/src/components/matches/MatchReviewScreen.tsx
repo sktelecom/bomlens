@@ -15,19 +15,14 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  applyMatchReview,
   type DoneEvent,
   fileUrl,
-  importMatchDecisions,
-  loadMatchReview,
   type MatchDecision,
   type MatchDecisionKind,
   type MatchDecisionSaved,
   type MatchItem,
   type MatchReviewData,
   type MatchState,
-  saveMatchDecision,
-  undoMatchDecision,
 } from "@/lib/api";
 import { IS_STATIC_DEMO } from "@/lib/demo";
 import { useFormatNumber } from "@/lib/format";
@@ -68,6 +63,7 @@ import { BulkBar } from "./MatchBulk";
 import { ApplyDialog, BulkDialog, DecisionDialog, HelpDialog, ReviewerDialog } from "./MatchDialogs";
 import { MatchList } from "./MatchList";
 import { MatchTabs } from "./MatchTabs";
+import { useMatchSource } from "./useMatchSource";
 import "./matches.css";
 
 /** The result header puts the screen's actions into this element. */
@@ -133,6 +129,7 @@ export function MatchReviewScreen({
   const { t, i18n } = useTranslation();
   const fmt = useFormatNumber();
   const decisionText = useDecisionText();
+  const source = useMatchSource(scanId);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [reviewer, setReviewer] = useState(readReviewer);
   const [search, setSearch] = useState("");
@@ -176,12 +173,12 @@ export function MatchReviewScreen({
 
   /** Loads again; answers with the saved decisions, or null when they could not be read. */
   const reload = useCallback(async (stale?: () => boolean): Promise<MatchDecision[] | null> => {
-    const got = await loadMatchReview(scanId);
+    const got = await source.load();
     if (!alive.current || stale?.()) return null;
     if (got.ok) setLoad({ status: "ready", data: got });
     else setLoad({ status: got.code === "no_review_data" ? "none" : "error" });
     return got.ok ? got.decisions : null;
-  }, [scanId]);
+  }, [source]);
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -313,7 +310,7 @@ export function MatchReviewScreen({
     setError(null);
     setNotice(null);
     const from = place.current;
-    const res = await saveMatchDecision(scanId, data.version, entry);
+    const res = await source.save(data.version, entry);
     if (res.ok) patchCounts(res.counts);
     if (!alive.current) return;
     setBusy(false);
@@ -358,7 +355,7 @@ export function MatchReviewScreen({
     setBusy(true);
     setNotice(null);
     const from = place.current;
-    const res = await undoMatchDecision(scanId, data.version);
+    const res = await source.undo(data.version);
     if (res.ok) patchCounts(res.counts);
     if (!alive.current) return;
     setBusy(false);
@@ -404,7 +401,7 @@ export function MatchReviewScreen({
     const done: MatchDecisionSaved[] = [];
     let refused: { status: number } | null = null;
     for (let i = 0; i < n; i++) {
-      const res = await undoMatchDecision(scanId, version);
+      const res = await source.undo(version);
       if (!alive.current) return;
       if (!res.ok) {
         refused = res;
@@ -513,7 +510,7 @@ export function MatchReviewScreen({
         break;
       }
       const extra = kind === "add" ? { reason: t("matches.addReason") } : kind === "later" ? {} : fields;
-      const res = await saveMatchDecision(scanId, version, buildEntry(item, kind, reviewer, extra));
+      const res = await source.save(version, buildEntry(item, kind, reviewer, extra));
       if (!alive.current) return;
       if (!res.ok) {
         refused = res;
@@ -562,7 +559,7 @@ export function MatchReviewScreen({
     setNotice(null);
     setBulk(null);
     changes.current++;
-    const res = await importMatchDecisions(scanId, await file.text());
+    const res = await source.importDecisions(await file.text());
     if (!alive.current) return;
     if (!res.ok) {
       const key = res.status === 422 ? "noMatch" : res.status === 400 || res.status === 413 ? "invalid" : "import";
@@ -589,7 +586,7 @@ export function MatchReviewScreen({
     if (!data || busy) return;
     setBusy(true);
     setError(null);
-    const res = await applyMatchReview(scanId, data.version);
+    const res = await source.apply(data.version);
     if (res.ok) {
       const scanoss = result.scanoss && { ...result.scanoss, counts: res.counts };
       onResultPatch?.({ results: res.results, scanoss }, scanId);
@@ -729,9 +726,10 @@ export function MatchReviewScreen({
     );
   }
 
-  const page = reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
+  // The offline page is that page: it has nothing to offer for download, and no reviewed SBOM beside it.
+  const page = source.offline ? null : reviewPage(result, i18n.resolvedLanguage ?? i18n.language ?? "en");
   const sbom = result.results.find((f) => f.name.endsWith("_bom.json"))?.name;
-  const reviewedFile = data.reviewed?.file ?? reviewedSbomName(result);
+  const reviewedFile = source.offline ? null : (data.reviewed?.file ?? reviewedSbomName(result));
   const reviewedOut = sbom ? sbom.replace(/\.json$/, ".reviewed.json") : `${scanId}_bom.reviewed.json`;
   const progress = decidedProgress(data.counts);
   const decidedCount = data.tabs.decided;
@@ -819,7 +817,7 @@ export function MatchReviewScreen({
             {t("matchReview.progress", { done: fmt(progress.done), total: fmt(progress.total) })}
           </span>
         )}
-        <span className="bl-small bl-muted">{t("matches.header.saved")}</span>
+        <span className="bl-small bl-muted">{t(source.offline ? "matches.header.savedLocal" : "matches.header.saved")}</span>
         {reviewedFile && !made && (
           <span className="bl-small" data-testid="match-reviewed">
             {t("matchReview.reviewedLabel")}{" "}
@@ -1058,6 +1056,9 @@ export function MatchReviewScreen({
       )}
       {dialog?.type === "apply" && (
         <ApplyDialog
+          offline={source.offline}
+          scanName={data.name}
+          image={data.image}
           decided={decidedCount}
           waiting={left}
           file={reviewedOut}

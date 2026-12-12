@@ -883,3 +883,44 @@ test("the u key undoes one decision even after a bulk, and the bulk keeps the re
   expect(server.sent.filter((b) => b.undo)).toHaveLength(1);
   expect(server.decisions).toHaveLength(1);
 });
+
+test("the history marks the newest entry Current and reads the older ones as replaced", async ({ page }) => {
+  const server = await fakeReview(page);
+  const component = "pkg:github/example/libwidget";
+  server.external({ decision: "add", component, reviewer: "Kim", reason: "first look", at: "2026-12-10T09:00:00Z", needs_sample: "true" as never });
+  server.external({ decision: "ours", component, reviewer: "Park", reason: "written in house", at: "2026-12-11T09:00:00Z" });
+  await page.addInitScript((n) => localStorage.setItem("bomlens.reviewer", n), "Kim");
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Flibwidget?tab=decided`);
+  await page.getByRole("tab", { name: "History" }).click();
+  const current = page.getByTestId("match-history-current");
+  await expect(current).toHaveCount(1);
+  await expect(current).toContainText("Our own code");
+  await expect(current).toContainText("Current");
+  await expect(current).not.toContainText("Needs a second look");
+  const old = page.getByTestId("match-history-old");
+  await expect(old).toHaveCount(1);
+  await expect(old).toContainText("Added as third-party code");
+  await expect(old).toContainText("Replaced");
+  await expect(old).toContainText("Needs a second look");
+});
+
+test("an item that is back in Check again has no Current entry in its history", async ({ page }) => {
+  await fakeReview(page);
+  const strbuf = ITEMS.find((i) => i.key === "pkg:github/example/strbuf")!;
+  const old = strbuf.previous!.decision;
+  const tabs = { decide: 2, recheck: 1, decided: 0, auto: 1, reference: 1 };
+  await page.route(/\/match-review\?id=/, (r) =>
+    r.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "demo_1.0", name: "demo", version: 1, items: ITEMS, tree: [], originTrees: {}, decisions: [old], tabs, reviewed: null,
+        counts: { decide: 2, auto: 1, reference: 1, decided: 0, total: 3, recheck: 1, reasons: {} },
+      }),
+    }),
+  );
+  await page.goto(`${REVIEW}/pkg%3Agithub%2Fexample%2Fstrbuf?tab=recheck`);
+  await page.getByRole("tab", { name: "History" }).click();
+  await expect(page.getByTestId("match-history-current")).toHaveCount(0);
+  await expect(page.getByTestId("match-history-old")).toContainText("written in house");
+  await expect(page.getByTestId("match-history-old")).not.toContainText("Replaced");
+});

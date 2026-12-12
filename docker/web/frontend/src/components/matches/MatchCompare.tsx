@@ -14,11 +14,14 @@ import { Button, IconButton, LinkButton, SegmentedControl, Spinner } from "@prim
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { loadMatchOrigin, loadMatchText, type MatchFile, type MatchTextOmitted } from "@/lib/api";
+import type { MatchFile, MatchTextOmitted } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
 import { languageForPath, splitHighlightedLines } from "@/lib/highlight";
 import { highlightSource } from "@/lib/highlight-runtime";
 import { compareRows, regionSpans, regionsOf, safeUrl, textLines } from "@/lib/matches";
+import type { MatchSource } from "@/lib/matchSource";
+
+import { useMatchSource } from "./useMatchSource";
 
 /** Rows drawn before the reader asks for more: a long file must not stall. */
 const ROWS = 3000;
@@ -55,8 +58,8 @@ type Source = (signal: AbortSignal) => Promise<string | { failed: string }>;
 /** A fetch waits this long, so stepping through files does not request each one. */
 const FETCH_DELAY_MS = 250;
 
-async function storedText(scanId: string, key: string) {
-  const text = await loadMatchText(scanId, key);
+async function storedText(source: MatchSource, key: string) {
+  const text = await source.text(key);
   return text === null ? { failed: "unreadable" } : text;
 }
 
@@ -68,16 +71,17 @@ function pause(ms: number, signal: AbortSignal) {
   });
 }
 
-async function fetchedOriginal(scanId: string, itemId: string, file: number, signal: AbortSignal) {
-  await pause(FETCH_DELAY_MS, signal);
-  const got = await loadMatchOrigin(scanId, itemId, file, signal);
+async function fetchedOriginal(source: MatchSource, itemId: string, file: number, signal: AbortSignal) {
+  // The offline page has nothing to wait for: it answers at once.
+  if (!source.offline) await pause(FETCH_DELAY_MS, signal);
+  const got = await source.origin(itemId, file, signal);
   return got.ok ? got.text : { failed: got.code ?? "other" };
 }
 
 /** Why a fetch can fail, as the server names it; anything else reads "other". */
-const FETCH_ERRORS = ["disabled", "offline", "upstream", "not_found", "too_large", "hash_mismatch", "blocked", "busy"];
+const FETCH_ERRORS = ["page", "disabled", "offline", "upstream", "not_found", "too_large", "hash_mismatch", "blocked", "busy"];
 /** Failures that asking again cannot change. */
-const FINAL_ERRORS = ["disabled", "too_large", "hash_mismatch", "blocked"];
+const FINAL_ERRORS = ["page", "disabled", "too_large", "hash_mismatch", "blocked"];
 
 /** One text, highlighted when it has a grammar. null: there is nothing to read.
  *  A new `attempt` reads it again. */
@@ -207,14 +211,15 @@ export function MatchCompare({
   const { t } = useTranslation();
   const fmt = useFormatNumber();
   const { textKey, originKey } = file;
-  const readOurs = useMemo(() => (textKey ? () => storedText(scanId, textKey) : null), [scanId, textKey]);
+  const source = useMatchSource(scanId);
+  const readOurs = useMemo(() => (textKey ? () => storedText(source, textKey) : null), [source, textKey]);
   // Without a stored original the server is asked to fetch it.
   const readOrig = useMemo(
     () =>
       originKey
-        ? () => storedText(scanId, originKey)
-        : (signal: AbortSignal) => fetchedOriginal(scanId, itemId, fileIndex, signal),
-    [scanId, originKey, itemId, fileIndex],
+        ? () => storedText(source, originKey)
+        : (signal: AbortSignal) => fetchedOriginal(source, itemId, fileIndex, signal),
+    [source, originKey, itemId, fileIndex],
   );
   const [attempt, setAttempt] = useState(0);
   const ours = useMatchText(readOurs, file.path);

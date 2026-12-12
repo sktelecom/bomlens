@@ -2096,6 +2096,8 @@ export interface MatchReviewData extends MatchReviewSummary {
   originTrees: Record<string, string[]>;
   /** The saved decisions in the order made. */
   decisions: MatchDecision[];
+  /** Offline page only: the scanner image that wrote it, for the command it shows. */
+  image?: string;
 }
 
 export type MatchReviewOutcome<T> =
