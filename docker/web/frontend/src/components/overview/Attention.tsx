@@ -95,7 +95,9 @@ export function AttentionBox({
       href: to(row.target, row.query),
     })),
   ];
-  const matches = Boolean(scanId) && hasPendingMatches(result);
+  // A scan reviewed in the app has its entry in the review's own box, so the
+  // same count is not said twice.
+  const matches = Boolean(scanId) && hasPendingMatches(result) && !result.scanoss?.reviewData;
   if (items.length === 0 && rows.length === 0 && !matches) return null;
 
   const asOf = generatedAt ? t("overview.firstChecks.asOf", { time: formatDateTime(generatedAt, i18n.language) }) : "";

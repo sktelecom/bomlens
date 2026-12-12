@@ -21,8 +21,9 @@
 
 .bl-mr-tabs { border-bottom: var(--borderWidth-thin) solid var(--borderColor-default); }
 .bl-mr-tabs ul { display: flex; flex-wrap: wrap; gap: var(--base-size-8); list-style: none; margin: 0; padding: 0; }
+.bl-mr-tabs[role="tablist"] { display: flex; flex-wrap: wrap; gap: var(--base-size-8); }
 .bl-mr-tabs a, .bl-mr-tabs button { display: inline-flex; align-items: center; gap: var(--base-size-4); padding: var(--base-size-8); border: 0; border-bottom: var(--borderWidth-thicker) solid transparent; background: none; color: var(--fgColor-default); font: inherit; text-decoration: none; cursor: pointer; }
-.bl-mr-tabs a[aria-current="page"], .bl-mr-tabs button[aria-pressed="true"] { border-bottom-color: var(--underlineNav-borderColor-active); font-weight: 600; }
+.bl-mr-tabs a[aria-current="page"], .bl-mr-tabs button[aria-selected="true"] { border-bottom-color: var(--underlineNav-borderColor-active); font-weight: 600; }
 .bl-mr-tabs a:focus-visible, .bl-mr-tabs button:focus-visible { outline: 2px solid var(--focus-outlineColor); outline-offset: -2px; }
 
 .bl-mr-split { display: grid; grid-template-columns: 18.75rem minmax(0, 1fr); min-height: 0; border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); overflow: hidden; }
@@ -77,33 +78,51 @@
 
 .bl-mr-code { max-height: 70vh; overflow: auto; border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); font-family: var(--fontStack-monospace); font-size: 0.75rem; line-height: 1.25rem; }
 .bl-mr-code:focus-visible { outline: 2px solid var(--focus-outlineColor); outline-offset: -2px; }
-.bl-mr-code table { width: 100%; table-layout: fixed; border-collapse: collapse; }
-.bl-mr-col-no { width: 2.75rem; }
-.bl-mr-col-mk { width: 1rem; }
+.bl-mr-codewrap { position: relative; display: flex; align-items: stretch; gap: var(--base-size-4); min-width: 0; }
+.bl-mr-codewrap > .bl-mr-code { flex: 1; min-width: 0; }
+.bl-mr-code { overflow-anchor: none; }
+/* Long lines wrap by default, at spaces first, so all of the text is in view and
+ * rows grow as needed. Scrolling sideways is the other choice: one line a row at a
+ * fixed height, both sides as wide as the longest line (or half the box), and the
+ * box itself scrolls, by mouse or by the arrow keys when it has the focus. */
+.bl-mr-code table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.bl-mr-code:not(.bl-mr-wrapped) table { width: max(100%, calc(var(--bl-cols, 2) * (4.25rem + var(--bl-maxch, 0) * 1ch + 0.75rem))); }
+.bl-mr-col-no { width: 4.25rem; }
 .bl-mr-code th { position: sticky; top: 0; z-index: 2; padding: var(--base-size-4) var(--base-size-8); background: var(--bgColor-muted); border-bottom: var(--borderWidth-thin) solid var(--borderColor-default); font-family: var(--fontStack-sansSerif); font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 .bl-mr-code th:not(:last-child) { border-right: var(--borderWidth-thin) solid var(--borderColor-default); }
 .bl-mr-code td { vertical-align: top; }
-.bl-mr-no { padding-right: var(--base-size-8); text-align: right; color: var(--fgColor-muted); user-select: none; }
-.bl-mr-code td:has(+ td.bl-mr-cut) { border-right: var(--borderWidth-thin) solid var(--borderColor-default); }
-.bl-mr-mk { text-align: center; user-select: none; color: var(--fgColor-default); }
-.bl-mr-tx { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; padding-right: var(--base-size-8); }
-.bl-mr-code td.hit, .bl-mr-code td.same { background: var(--bgColor-accent-muted); }
+.bl-mr-no { position: relative; padding: 0 var(--base-size-8) 0 1rem; text-align: right; color: var(--fgColor-muted); user-select: none; font-variant-numeric: tabular-nums; }
+.bl-mr-code tr > td:nth-child(2):not(:last-child) { border-right: var(--borderWidth-thin) solid var(--borderColor-default); }
+.bl-mr-mk { position: absolute; left: 0; width: 1rem; text-align: center; user-select: none; color: var(--fgColor-default); }
+.bl-mr-code td { height: 1.25rem; padding-block: 0; }
+.bl-mr-tx { white-space: pre; tab-size: 4; padding: 0 var(--base-size-8) 0 var(--base-size-4); }
+.bl-mr-wrapped .bl-mr-tx { white-space: pre-wrap; overflow-wrap: break-word; }
+/* Matched lines keep the page background; only their number cell is tinted, and a
+ * line that differs is tinted all across. */
+.bl-mr-code td.bl-mr-no:is(.hit, .same) { background: var(--bgColor-accent-muted); }
 .bl-mr-code td.diff { background: var(--bgColor-attention-muted); }
 .bl-mr-code td.pad { background: var(--bgColor-muted); }
 .bl-mr-code td.bl-mr-no:is(.hit, .same, .diff) { color: var(--fgColor-default); }
 .bl-mr-region td, .bl-mr-gap td { padding: var(--base-size-2) var(--base-size-8); border-block: var(--borderWidth-thin) solid var(--borderColor-muted); background: var(--bgColor-default); font-family: var(--fontStack-sansSerif); }
 .bl-mr-gap td { background: var(--bgColor-muted); }
 .bl-mr-region-cur td { outline: var(--borderWidth-thin) solid var(--borderColor-accent-emphasis); outline-offset: -1px; }
+.bl-mr-icon { min-width: var(--base-size-24); min-height: var(--base-size-24); }
 .bl-mr-note { padding: var(--base-size-12); font-family: var(--fontStack-sansSerif); text-align: center; color: var(--fgColor-muted); }
 
-/* The trees stay beside the code while the detail scrolls. */
-.bl-mr-work { display: flex; align-items: flex-start; gap: var(--base-size-12); }
-.bl-mr-work:has(> .bl-mr-side-closed) { flex-direction: column; align-items: stretch; gap: var(--base-size-8); }
-.bl-mr-work-main { flex: 1; min-width: 0; container-type: inline-size; }
-.bl-mr-side { position: sticky; top: 3.25rem; display: flex; flex-direction: column; gap: var(--base-size-4); flex: none; width: 11.5rem; max-height: min(70vh, 32rem); }
-@media (min-width: 1600px) { .bl-mr-side { width: 16rem; } }
-.bl-mr-side .bl-mr-h3 { margin: 0; min-width: 0; font-size: var(--text-body-size-small); overflow-wrap: anywhere; }
-.bl-mr-treebox { flex: 0 1 auto; min-height: 6rem; overflow: auto; padding: var(--base-size-4); border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); }
+/* The section map: the whole file as a thin bar beside the scrollbar. */
+.bl-mr-map { position: relative; flex: none; width: var(--base-size-12); background: var(--bgColor-muted); border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); cursor: pointer; }
+.bl-mr-map-region { position: absolute; left: 0; right: 0; min-height: var(--base-size-4); background: var(--bgColor-accent-muted); border-block: var(--borderWidth-thin) solid var(--borderColor-accent-muted); }
+.bl-mr-map-cur { background: var(--bgColor-accent-emphasis); border-color: var(--borderColor-accent-emphasis); }
+
+.bl-mr-pctbar { display: inline-flex; align-items: center; gap: var(--base-size-8); }
+.bl-mr-pctbar > span:first-child { display: inline-block; width: 6rem; }
+
+/* The source trees have a tab of their own. */
+.bl-mr-work-main { min-width: 0; container-type: inline-size; }
+.bl-mr-trees { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--base-size-16); align-items: start; }
+.bl-mr-tree-col { display: flex; flex-direction: column; gap: var(--base-size-4); min-width: 0; }
+.bl-mr-tree-col .bl-mr-h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.bl-mr-treebox { min-height: 6rem; max-height: min(70vh, 32rem); overflow: auto; padding: var(--base-size-4); border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-medium); }
 .bl-mr-treebox:focus-visible { outline: 2px solid var(--focus-outlineColor); outline-offset: -2px; }
 .bl-mr-tree { list-style: none; margin: 0; padding: 0; font-size: var(--text-body-size-small); }
 .bl-mr-tree .bl-mr-tree { padding-left: var(--base-size-12); }
@@ -129,4 +148,6 @@ button.bl-mr-leaf:hover { background: var(--bgColor-muted); }
 .bl-mr-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: var(--base-size-8); list-style: none; margin: 0; padding: 0; }
 .bl-mr-stats a { display: block; color: var(--fgColor-default); text-decoration: none; }
 .bl-mr-stats a:hover span:last-child { text-decoration: underline; }
+/* A count of zero leads nowhere: plain muted text, not a link. */
+.bl-mr-stats-zero { display: block; color: var(--fgColor-muted); }
 .bl-mr-stats strong { display: block; font-size: var(--text-title-size-medium); font-variant-numeric: tabular-nums; }

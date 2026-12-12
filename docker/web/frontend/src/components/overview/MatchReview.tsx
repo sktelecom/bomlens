@@ -94,6 +94,8 @@ function MatchSummaryBox({ result, scanId }: { result: DoneEvent; scanId: string
           </span>
         )}
       </div>
+      {/* The way in, while something waits: one place says it. */}
+      <MatchReviewEntry result={result} scanId={scanId} />
       <div className="bl-box-body bl-stack-8">
         <p className="bl-muted bl-small bl-flat">{t("matchReview.bodyInApp")}</p>
         {done && (
@@ -106,10 +108,18 @@ function MatchSummaryBox({ result, scanId }: { result: DoneEvent; scanId: string
           <ul className="bl-mr-stats" data-testid="match-tabs">
             {MATCH_TABS.map((tab) => (
               <li key={tab}>
-                <a href={scanHash(scanId, "matches", { tab })}>
-                  <strong>{fmt(review.tabs[tab])}</strong>
-                  <span className="bl-small">{t(`matches.tab.${tab}`)}</span>
-                </a>
+                {review.tabs[tab] > 0 ? (
+                  <a href={scanHash(scanId, "matches", { tab })}>
+                    <strong>{fmt(review.tabs[tab])}</strong>
+                    <span className="bl-small">{t(`matches.tab.${tab}`)}</span>
+                  </a>
+                ) : (
+                  // Nothing there to open: plain text, not a link.
+                  <span className="bl-mr-stats-zero">
+                    <strong>{fmt(0)}</strong>
+                    <span className="bl-small">{t(`matches.tab.${tab}`)}</span>
+                  </span>
+                )}
               </li>
             ))}
           </ul>

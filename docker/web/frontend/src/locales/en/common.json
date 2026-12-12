@@ -120,6 +120,7 @@
       "views": "Views of this item",
       "compare": "Compare",
       "files": "Files",
+      "tree": "Source tree",
       "history": "History"
     },
     "why": {
@@ -226,6 +227,12 @@
       "differs": "differs",
       "gap": "Show unmatched lines: yours {{a}}, original {{b}}",
       "gapOurs": "Show {{a}} unmatched lines",
+      "gapSame_one": "Show {{n}} identical line",
+      "gapSame_other": "Show {{n}} identical lines",
+      "earlier": "Show earlier rows ({{n}} above)",
+      "wrapLabel": "Long lines",
+      "wrapOff": "Scroll sideways",
+      "wrapOn": "Wrap lines",
       "more": "Show more rows ({{n}} left)",
       "noOriginTitle": "The original file cannot be shown here",
       "originFile": "Original file",
@@ -275,15 +282,14 @@
     },
     "tree": {
       "title": "Source tree",
-      "show": "Show source tree",
-      "hide": "Hide source tree",
       "ours": "Your source",
       "origin": "Original release",
       "originNamed": "Original: {{name}}",
-      "none": "No tree for the original."
+      "none": "The source tree of the original release was not downloaded."
     },
     "history": {
-      "empty": "No decision yet."
+      "empty": "No decision yet.",
+      "emptyBody": "Decisions made for this item are listed here, newest first."
     },
     "apply": {
       "title": "Make reviewed SBOM",

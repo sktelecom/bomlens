@@ -120,6 +120,7 @@
       "views": "항목 보기 방식",
       "compare": "코드 비교",
       "files": "파일",
+      "tree": "소스 트리",
       "history": "기록"
     },
     "why": {
@@ -226,6 +227,12 @@
       "differs": "다름",
       "gap": "일치하지 않는 줄 펼치기: 우리 {{a}}줄, 원본 {{b}}줄",
       "gapOurs": "일치하지 않는 줄 {{a}}개 펼치기",
+      "gapSame_one": "같은 줄 {{n}}개 펼치기",
+      "gapSame_other": "같은 줄 {{n}}개 펼치기",
+      "earlier": "앞쪽 행 더 보기 (위에 {{n}}행)",
+      "wrapLabel": "긴 줄 표시",
+      "wrapOff": "가로 스크롤",
+      "wrapOn": "줄 바꿈",
       "more": "더 보기 ({{n}}줄 남음)",
       "noOriginTitle": "원본 파일을 이 화면에서 볼 수 없습니다",
       "originFile": "원본 파일",
@@ -275,15 +282,14 @@
     },
     "tree": {
       "title": "소스 트리",
-      "show": "소스 트리 보기",
-      "hide": "소스 트리 접기",
       "ours": "우리 소스",
       "origin": "원본 릴리스",
       "originNamed": "원본: {{name}}",
-      "none": "원본 트리가 없습니다."
+      "none": "원본 릴리스의 소스 트리를 받지 않았습니다."
     },
     "history": {
-      "empty": "아직 판정 기록이 없습니다."
+      "empty": "아직 판정 기록이 없습니다.",
+      "emptyBody": "이 항목에 내린 판정이 최근 것부터 여기에 나옵니다."
     },
     "apply": {
       "title": "검토 반영 SBOM 만들기",

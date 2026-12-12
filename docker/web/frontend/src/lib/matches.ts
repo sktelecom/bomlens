@@ -176,6 +176,60 @@ export interface CompareOptions {
 }
 
 /**
+ * Folds the long runs of identical lines inside one region, keeping
+ * CONTEXT_LINES at each end of a run (beside a differing line or a region
+ * edge). `prefix` keeps the keys of the folds unique across regions.
+ */
+function foldSame(rows: CompareRow[], prefix: string, showAll: boolean, expanded?: ReadonlySet<string>): CompareRow[] {
+  if (showAll) return rows;
+  const out: CompareRow[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const first = rows[i];
+    if (first.kind !== "line" || first.state !== "same") {
+      out.push(first);
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < rows.length) {
+      const r = rows[j];
+      if (r.kind !== "line" || r.state !== "same") break;
+      j++;
+    }
+    const key = `${prefix}:${i}`;
+    const hidden = j - i - 2 * CONTEXT_LINES;
+    if (hidden <= 2 || expanded?.has(key)) {
+      out.push(...rows.slice(i, j));
+    } else {
+      out.push(...rows.slice(i, i + CONTEXT_LINES));
+      out.push({ kind: "gap", key, hiddenA: hidden, hiddenB: hidden });
+      out.push(...rows.slice(j - CONTEXT_LINES, j));
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** Where each matched region lies in the row list, for the section map: the
+ *  header row up to (not including) the row after its last line. */
+export function regionSpans(rows: readonly CompareRow[]): Array<{ index: number; from: number; to: number }> {
+  const out: Array<{ index: number; from: number; to: number }> = [];
+  rows.forEach((row, i) => {
+    if (row.kind === "region") {
+      out.push({ index: row.index, from: i, to: i + 1 });
+      return;
+    }
+    const last = out[out.length - 1];
+    // Lines of a region, and the folds inside it, extend it; unmatched lines
+    // and the folds between regions end it.
+    const inside = row.kind === "line" ? row.state !== "plain" : /^r\d+:/.test(row.key);
+    if (last && last.to === i && inside) last.to = i + 1;
+  });
+  return out;
+}
+
+/**
  * Two files as one list of rows, with each matched region starting on the same
  * row of both. `orig` is null when the original cannot be shown.
  */
@@ -229,7 +283,7 @@ export function compareRows(
       rows.push({ kind: "line", a: na, b: nb, state });
     }
     out.push({ kind: "region", index: k, a: a ?? null, b: b ?? null, lines: length, differing });
-    for (const r of rows) out.push(r);
+    for (const r of foldSame(rows, `r${k}`, showAll, expanded)) out.push(r);
     // A region that sits earlier in the original than the one before it leaves
     // no lines between them to show.
     if (a) endA = Math.max(endA, a[1]);
@@ -403,25 +457,6 @@ export function saveReviewer(name: string): string {
 }
 
 // ---- source trees ----
-
-export const TREE_KEY = "bomlens.matchTree";
-
-/** The tree beside the code is open unless the reader closed it. */
-export function readTreeOpen(): boolean {
-  try {
-    return window.localStorage.getItem(TREE_KEY) !== "closed";
-  } catch {
-    return true;
-  }
-}
-
-export function saveTreeOpen(open: boolean): void {
-  try {
-    window.localStorage.setItem(TREE_KEY, open ? "open" : "closed");
-  } catch {
-    /* storage may be off; the choice holds until the item changes */
-  }
-}
 
 export interface TreeNode {
   name: string;
