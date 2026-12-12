@@ -130,6 +130,12 @@ def enrich(path):
             continue  # not a github-coordinate component
         if c.get("cpe"):
             continue  # a cpe is already present; never overwrite it
+        if c.get("name") == "stdlib" and purl.lower().startswith("pkg:github/golang/go@"):
+            # The Go standard library as go-components.py writes it. Trivy and
+            # the Go vulnerability database already match it; a CPE would make
+            # grype report the same CVEs again, plus Go toolchain CVEs filed
+            # against golang:go that are not in the library.
+            continue
         cpe = derive_cpe(purl)
         if not cpe:
             continue
