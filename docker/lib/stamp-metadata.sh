@@ -20,11 +20,14 @@
 # the mount path, the same problem described above.
 #
 # --keep-target is for IMAGE, BINARY and FIRMWARE. There the root the scanner
-# wrote is the scanned artifact itself (an image with its pkg:oci purl and
-# digest, a file named by its hash, a firmware file), and that identity is kept:
-# it moves, unchanged, into components[] with the property
+# wrote is the scanned artifact itself (an image, with the pkg:oci purl
+# image-purl.sh gives it; a file named by its hash; a firmware file), and that
+# identity is kept: it moves into components[] with the property
 # bomlens:scan-target=true, and the new root (the caller's --project/--version,
-# of the same type) depends on it. The scan target in turn depends on what the
+# of the same type) depends on it. The move changes one thing: a firmware
+# target is written as type file, since what was scanned is the delivered file
+# (a component of type firmware would need a purl it does not have); the root
+# keeps type firmware. The scan target in turn depends on what the
 # old root depended on or, when that was nothing, on every component nothing
 # else depends on, so the dependency tree still reaches everything it reached
 # before, one level down. The new root keeps the bomlens:* properties the
@@ -122,7 +125,9 @@ if [ "$KEEP_TARGET" = true ]; then
              else [ .components[]? | objects | .["bom-ref"] // empty | strings
                     | select(. != $tref and . != $rref)
                     | select(. as $r | ($dependedOn | index($r)) == null) ] | unique end) as $tdeps
-          | .components = ([ $t + {"bom-ref": $tref,
+          | .components = ([ $t + {"bom-ref": $tref}
+                               + (if $t.type == "firmware" then {type: "file"} else {} end)
+                               + {
                                    properties: ([ $t.properties[]? | select(.name? != "bomlens:scan-target") ]
                                                 + [{name: "bomlens:scan-target", value: "true"}])} ]
                            + (.components // []))

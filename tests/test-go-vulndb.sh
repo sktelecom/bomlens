@@ -411,6 +411,19 @@ jq -e '([.Results[].Vulnerabilities[] | select(.VulnerabilityID == "CVE-2099-100
     && pass "Trivy's stdlib finding is written back as pkg:github/golang/go@go1.21.3, matched once with the Go database; the delivered SBOM is unchanged" \
     || fail "written back: $(jq -c '[.Results[].Vulnerabilities[] | [.PkgName, .VulnerabilityID, .PkgIdentifier.PURL]]' "$SV" 2>&1)"
 
+# A firmware scan keeps the firmware file as type file; Trivy's copy gets the
+# firmware type back from the root, as the scanner wrote it.
+mkdir -p "$WORK/sec-fw"
+jq '.metadata.component = {type: "firmware", name: "demo", version: "1.0", "bom-ref": "bomlens-root:demo@1.0"}
+    | .components = [{type: "file", name: "rootfs.squashfs", version: "1.0.0", "bom-ref": "fw",
+                      properties: [{name: "bomlens:scan-target", value: "true"}]}] + .components
+    | .dependencies = [{ref: "bomlens-root:demo@1.0", dependsOn: ["fw"]}]' "$WORK/gc.json" > "$WORK/sec-fw/demo_1.0_bom.json"
+( cd "$WORK/sec-fw" && PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
+    bash "$LIB/scan-security.sh" demo_1.0_bom.json "$WORK/sec-fw/demo_1.0" demo ) > "$WORK/sec-fw.log" 2>&1
+jq -e '.metadata.component | .type == "firmware" and .name == "rootfs.squashfs"' "$WORK/trivy-input.json" >/dev/null 2>&1 \
+    && pass "Trivy's copy of a firmware scan: the firmware file is the root again, of type firmware" \
+    || fail "firmware Trivy input: $(jq -c '.metadata.component' "$WORK/trivy-input.json" 2>&1)"
+
 echo "== entrypoint.sh: the go-vulndb step in bomlens-result.json =="
 if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
     echo "  SKIP: entrypoint.sh needs bash 4 or later (this is $BASH_VERSION)"

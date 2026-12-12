@@ -297,6 +297,40 @@ jq -e '.components[0]["bom-ref"] == "scan-target:app" and .dependencies == [{ref
        and .metadata.component.name == "MyBin" and .metadata.component.type == "file"' "$WORK/kt-bin.json" >/dev/null \
     && pass "a scan target with no bom-ref gets one, and the root depends on it" \
     || fail "binary: $(jq -c '.' "$WORK/kt-bin.json")"
+# A firmware scan: the scanned firmware file is the delivered file, so it is
+# kept as type file (with its name, hashes and properties); the root keeps
+# type firmware for the firmware labels and the scope.
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"firmware","name":"rootfs.squashfs","version":"1.0.0","bom-ref":"fw","hashes":[{"alg":"SHA-256","content":"ff"}],"properties":[{"name":"bomlens:firmware:scope","value":"x"}]}},"components":[{"type":"library","name":"busybox","version":"1.36.1","purl":"pkg:generic/busybox@1.36.1","bom-ref":"bb"}]}' > "$WORK/kt-fw.json"
+bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-fw.json" "MyFw" "1.0.0" >/dev/null 2>&1
+jq -e '.metadata.component.type == "firmware" and .metadata.component.name == "MyFw"
+       and (.components[0] | .type == "file" and .name == "rootfs.squashfs" and .version == "1.0.0" and .["bom-ref"] == "fw"
+            and .hashes == [{"alg":"SHA-256","content":"ff"}]
+            and ([.properties[].name] == ["bomlens:firmware:scope", "bomlens:scan-target"]))' "$WORK/kt-fw.json" >/dev/null \
+    && pass "a firmware target is kept as type file under a firmware root" \
+    || fail "firmware: $(jq -c '{root: .metadata.component, target: .components[0]}' "$WORK/kt-fw.json")"
+# The image's own purl: pkg:oci per purl-spec, with the digest the scan
+# resolved, or the one the reference names; none invented when neither is known.
+img_purl() {  # <reference> <image-digest json> -> purl written
+    printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"rootfs.tar","version":"1"}},"components":[]}' > "$WORK/ip.json"
+    bash "$LIB/image-purl.sh" "$WORK/ip.json" "$1" "$2" >/dev/null 2>&1
+    jq -r '.metadata.component.purl // "none"' "$WORK/ip.json"
+}
+IPD="sha256:$(printf '%064d' 7)"
+ip1="$(img_purl alpine:3.18 '{"digest":"'"$IPD"'","platform":"linux/arm64/v8"}')"
+ip2="$(img_purl "gcr.io/distroless/base-debian12@$IPD" '{}')"
+ip3="$(img_purl ghcr.io/example/scab-log4shell:1.0 '{"digest":null}')"
+ip4="$(img_purl docker-archive:/target/rootfs.tar '{}')"
+{ [ "$ip1" = "pkg:oci/alpine@sha256%3A$(printf '%064d' 7)?arch=arm64&repository_url=docker.io/library/alpine&tag=3.18" ] \
+  && [ "$ip2" = "pkg:oci/base-debian12@sha256%3A$(printf '%064d' 7)?repository_url=gcr.io/distroless/base-debian12" ] \
+  && [ "$ip3" = "pkg:oci/scab-log4shell?repository_url=ghcr.io/example/scab-log4shell&tag=1.0" ] \
+  && [ "$ip4" = "pkg:oci/rootfs.tar" ]; } \
+    && pass "image-purl: pkg:oci with the resolved or referenced digest, repository_url and tag; no digest is invented" \
+    || fail "image-purl: $ip1 | $ip2 | $ip3 | $ip4"
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"a","version":"1","purl":"pkg:oci/a@sha256%3Aabc"}},"components":[]}' > "$WORK/ip-keep.json"
+cp "$WORK/ip-keep.json" "$WORK/ip-keep0.json"
+bash "$LIB/image-purl.sh" "$WORK/ip-keep.json" alpine:3.18 '{}' >/dev/null 2>&1
+cmp -s "$WORK/ip-keep.json" "$WORK/ip-keep0.json" \
+    && pass "image-purl leaves a purl the scanner wrote" || fail "image-purl replaced an existing purl"
 # Who reads the document: the conformance check measures the packages, not the
 # scanned artifact; the NOTICE and the completeness count leave it out; the
 # vulnerability coverage does not expect a check on it.

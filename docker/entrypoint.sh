@@ -1394,6 +1394,10 @@ case "$SCAN_MODE" in
                 fi ;;
         esac
         export ER_INPUT_IMAGE
+        # The image's own purl (pkg:oci, with the digest above when there is
+        # one): syft writes none, and the image stays in the SBOM as a component
+        # once stamp-metadata.sh puts the product root above it.
+        bash "$LIBDIR/image-purl.sh" "$OUTPUT_FILE" "$TARGET_IMAGE" "${ER_INPUT_IMAGE:-}" || true
         ;;
 
     BINARY)

@@ -108,8 +108,12 @@ if command -v jq >/dev/null 2>&1 \
         ([ .components[]? | select(is_target) ] | first) as $t
         | (if $t == null then .
            else (.metadata.component["bom-ref"] // "") as $root
+                # The root kept the type the scanner wrote (a firmware target is
+                # stored as type file), so the type comes from the root.
+                | (.metadata.component.type // $t.type) as $rtype
                 | .metadata.component = ($t | .properties = [ .properties[]? | select(.name? != "bomlens:scan-target") ]
-                                           | if (.properties | length) == 0 then del(.properties) else . end)
+                                           | if (.properties | length) == 0 then del(.properties) else . end
+                                           | if $rtype != null then .type = $rtype else . end)
                 | .components = [ .components[] | select(is_target | not) ]
                 | (if (.dependencies | type) == "array"
                    then .dependencies = [ .dependencies[] | select((type == "object" and .ref == $root) | not) ]
