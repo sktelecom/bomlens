@@ -17398,6 +17398,54 @@ af_got="$(jq -r '[.components[].purl|sub("pkg:maven/";"")]|sort|join(",")' "$AF/
     || fail "android filter: BOM and Multiplatform root" "$af_got"
 rm -rf "$AF"
 
+# Android release filter: a release classpath jar with no class file and no
+# resource the APK takes (empty, or Kotlin metadata only) is dropped; one with
+# a class, a resource, a META-INF/services entry, an AAR, or a listed file that
+# is not there stays.
+if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+    AE="$(mktemp -d)"
+    sed -n "/^    cat > \"\$_flt\" <<'FILTER_JS'\$/,/^FILTER_JS\$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$AE/flt.js"
+    sed -n '/^android_contentless_jars() {$/,/^}$/p' "$LIB/build-prep.sh" > "$AE/fn.sh"
+    python3 - "$AE/cache" <<'PY'
+import os, sys, zipfile
+root = sys.argv[1]
+os.makedirs(root, exist_ok=True)
+files = open(os.path.join(root, "files.tsv"), "w")
+def art(g, a, v, ext, entries):
+    d = os.path.join(root, g, a, v, "0123abcd")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, f"{a}-{v}.{ext}")
+    with zipfile.ZipFile(f, "w") as z:
+        for e in entries:
+            z.writestr(e, "" if e.endswith("/") else "x")
+    files.write(f"{g}:{a}:{v}\t{f}\n")
+art("g", "empty", "1", "jar", ["META-INF/", "META-INF/MANIFEST.MF", "META-INF/versions/9/module-info.class"])
+art("g", "meta", "1", "jar", ["META-INF/MANIFEST.MF", "META-INF/meta.kotlin_module", "kotlin/A.kotlin_metadata"])
+art("g", "svc", "1", "jar", ["META-INF/MANIFEST.MF", "META-INF/services/p.Spi"])
+art("g", "code", "1", "jar", ["META-INF/MANIFEST.MF", "p/A.class"])
+art("g", "res", "1", "jar", ["META-INF/MANIFEST.MF", "p/data.txt"])
+art("g", "lib", "1", "aar", ["AndroidManifest.xml", "res/values/values.xml"])
+files.write(f"g:absent:1\t{root}/g/absent/1/0123abcd/absent-1.jar\n")
+files.close()
+PY
+    printf 'g:empty:1\ng:meta:1\ng:svc:1\ng:code:1\ng:res:1\ng:lib:1\ng:absent:1\n' > "$AE/rel"
+    jq -n '{components:["empty","meta","svc","code","res","lib","absent"]
+      | map({type:"library",name:.,purl:("pkg:maven/g/"+.+"@1?type=jar")})}' > "$AE/bom.json"
+    (
+        # shellcheck disable=SC1091
+        . "$AE/fn.sh"
+        android_contentless_jars "$AE/cache/files.tsv" "$AE/empty"
+    )
+    node "$AE/flt.js" "$AE/bom.json" "$AE/rel" android "$AE/empty" >/dev/null 2>&1
+    ae_got="$(jq -r '[.components[].name]|join(",")' "$AE/bom.json" 2>/dev/null)"
+    [ "$ae_got" = "svc,code,res,lib,absent" ] \
+        && pass "android filter: an empty or Kotlin-metadata-only jar is dropped; classes, resources, services, an AAR and a missing file stay" \
+        || fail "android filter: contentless jars" "$ae_got (listed: $(tr '\n' ' ' < "$AE/empty" 2>/dev/null))"
+    rm -rf "$AE"
+else
+    echo "  SKIP: unzip, python3 or node unavailable"
+fi
+
 # A jar read as a component: its temporary path becomes the file's path and it
 # gets the file's hashes, unless the name is ambiguous or hashes exist.
 JH="$(mktemp -d)"; mkdir -p "$JH/lib" "$JH/a" "$JH/b"
