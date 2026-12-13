@@ -934,6 +934,24 @@ fi
 # go.mod = direct deps only). `go mod tidy` populates go.sum fully; fall back to
 # download if tidy can't run (e.g. no network to fix an inconsistent go.mod).
 #
+# Target platform of the Go build graph: cdxgen's `go list -deps` and the
+# scope step below read the packages GOOS and GOARCH compile in, and without
+# them the image's own platform (arm64 on an Apple silicon or Graviton host)
+# decides, so the same tree gave different modules on different hosts.
+# BOMLENS_GO_TARGET_PLATFORM=<goos>/<goarch> (default linux/amd64) names the
+# platform the product is built for; a value of another form is ignored.
+GO_TARGET_PLATFORM="linux/amd64"
+if command -v go >/dev/null 2>&1; then
+    if [ -n "${BOMLENS_GO_TARGET_PLATFORM:-}" ]; then
+        if printf '%s' "$BOMLENS_GO_TARGET_PLATFORM" | grep -Eq '^[a-z0-9]+/[a-z0-9]+$'; then
+            GO_TARGET_PLATFORM="$BOMLENS_GO_TARGET_PLATFORM"
+        else
+            echo "[build-prep] go: ignoring BOMLENS_GO_TARGET_PLATFORM: not of the form <goos>/<goarch> (e.g. linux/arm64); using linux/amd64." >&2
+        fi
+    fi
+    export GOOS="${GO_TARGET_PLATFORM%/*}" GOARCH="${GO_TARGET_PLATFORM#*/}"
+fi
+
 # The cdxgen Go image pins GOTOOLCHAIN=local, so a go.mod that asks for a newer
 # Go than the image carries fails every go command, cdxgen's `go list` included.
 # Exported (not per-command) so cdxgen, started later from this shell, inherits
@@ -5170,70 +5188,169 @@ fi
 
 # Go scope: cdxgen sets scope "optional" on every module go.mod marks
 # `// indirect` (it reads the flag as direct vs indirect, and keeps it in the
-# cdx:go:indirect property too). An indirect module is often compiled into the
-# program, and readers that leave out optional components (the NOTICE, a
-# vulnerability gate) then drop real dependencies. So the modules the build
-# uses are listed here with `go list -e -deps ./...`: the same ./... package
-# pattern cdxgen runs, so the list covers what cdxgen read and no more (default
-# flags, so the same readonly or vendor mode, and the same go.work), once per
-# go.mod as cdxgen's own search finds them, and a pkg:golang/ component with
-# scope optional that is in that list becomes required. -e keeps the modules
-# of the packages that did load when one package has an error. cdx:go:indirect
-# is left as it is. A module outside every list keeps optional. A module whose
-# `go list` fails or takes longer than _gscope_timeout seconds adds nothing to
-# the list; when none succeeds the SBOM is left untouched. When go-mod-tidy
-# failed (no route to the module proxy, most often), go.sum is incomplete and
-# what go list reads cannot be trusted, so nothing is changed. A replaced
-# module is listed under the module that replaces it, the name cdxgen gives the
-# component (a local replacement keeps the original path and has no version).
-# Up to _gscope_max modules are listed.
+# cdx:go:indirect property too), and when its own `go list -deps` fails it
+# reads go.mod and go.sum, which also name modules the program never compiles
+# in (test-only modules, unused packages, another operating system's code).
+# So the build graph is listed here with `go list -e -deps ./...` (the ./...
+# package pattern cdxgen runs, default flags, so the same readonly or vendor
+# mode and the same go.work), once per go.mod as cdxgen's own search finds
+# them, for the target platform GO_TARGET_PLATFORM (linux/amd64 unless
+# BOMLENS_GO_TARGET_PLATFORM names another; CGO_ENABLED 0 and 1) and for
+# whichever of linux/amd64, darwin/amd64 and windows/amd64 it is not. Then,
+# for each pkg:golang/ component:
+#   - in the target platform's build: scope optional becomes required
+#     (cdx:go:indirect is left as it is);
+#   - built only for one of the other platforms: scope excluded, with them in
+#     bomlens:go-build-platforms (kept, as the code is there for them);
+#   - in none of these builds (a module path no build compiles in): dropped
+#     and recorded in bomlens:excluded-components, as Maven test scope is.
+# -e keeps the modules of the packages that did load. A package that did not
+# load (a module that could not be downloaded, a go.sum entry missing after a
+# failed go-mod-tidy) says nothing of what it imports, so its module (the
+# longest module path of the build list it falls under) counts as built, and
+# every module path its module reaches in `go mod graph` is left as cdxgen
+# gave it. Nothing is excluded or dropped when that cannot be worked out (the
+# package belongs to no listed module or to a main module, go mod graph
+# failed), when a listing failed or timed out, when there are more than
+# _gscope_max go.mod files, or with BOMLENS_INCLUDE_DEV_DEPENDENCIES=1;
+# promotion to required still applies. A module whose path is in the build at
+# another version is left alone. A replaced module is listed under the module
+# that replaces it, the name cdxgen gives the component (a local replacement
+# keeps the original path and has no version, and is never dropped).
 _gscope_max=20
 _gscope_timeout=120
 _gscope_tidy_failed=""
 case " $PREP_FAILED " in *" go-mod-tidy "*) _gscope_tidy_failed=1 ;; esac
-if [ -n "$_gscope_tidy_failed" ] && grep -q '"pkg:golang/' "$OUT" 2>/dev/null; then
-    log "go: go-mod-tidy failed, so indirect modules keep the scope cdxgen gave them"
-elif [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v go >/dev/null 2>&1 \
+if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v go >/dev/null 2>&1 \
    && command -v node >/dev/null 2>&1 && grep -q '"pkg:golang/' "$OUT" 2>/dev/null; then
+    [ -z "$_gscope_tidy_failed" ] || log "go: go-mod-tidy failed; packages that do not load are traced through the module graph"
     set -- -name vendor -o -name node_modules -o -name build -o -name test-fixtures -o -name '.?*'
     if [ -n "$EXCLUDE_NON_SHIPPED" ]; then
         for _gscope_x in $NON_SHIPPED_DIRS; do set -- "$@" -o -name "$_gscope_x"; done
         for _gscope_x in $NON_SHIPPED_PATHS; do set -- "$@" -o -path "./$_gscope_x"; done
     fi
-    _gscope_mods=$(find . -type d \( "$@" \) ! -path . -prune -o -type f -name go.mod -print 2>/dev/null \
-        | sed 's|/go\.mod$||' | LC_ALL=C sort | head -n "$_gscope_max")
+    _gscope_all=$(find . -type d \( "$@" \) ! -path . -prune -o -type f -name go.mod -print 2>/dev/null \
+        | sed 's|/go\.mod$||' | LC_ALL=C sort)
     set --
+    _gscope_mods=$(printf '%s\n' "$_gscope_all" | head -n "$_gscope_max")
     _gscope_list=$(mktemp)
     _gscope_one=$(mktemp)
+    _gscope_dir=$(mktemp)
     _gscope_ok=0
-    _gscope_tmpl='{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{"\n"}}{{.Path}}@{{with .Replace}}{{if .Version}}{{"\n"}}{{.Path}}@{{.Version}}{{end}}{{end}}{{end}}{{end}}'
+    if [ "$(printf '%s\n' "$_gscope_all" | grep -c .)" -gt "$_gscope_max" ]; then
+        echo "X more than $_gscope_max go.mod files" >> "$_gscope_list"
+    fi
+    # One line per package: E <import path> "<error>" when it did not load,
+    # MAIN <path> for a main module, M <path>@<version> (and M <path>@ and the
+    # replacement's M <path>@<version>) for a dependency.
+    # The target platform with cgo off and on, then the other platforms a
+    # module may be built only for, each with cgo off.
+    _gscope_plats="$GO_TARGET_PLATFORM/0 $GO_TARGET_PLATFORM/1"
+    for _gscope_x in linux/amd64 darwin/amd64 windows/amd64; do
+        [ "$_gscope_x" = "$GO_TARGET_PLATFORM" ] || _gscope_plats="$_gscope_plats O:$_gscope_x/0"
+    done
+    _gscope_tmpl='{{if .Error}}E {{.ImportPath}} {{printf "%q" .Error.Err}}{{"\n"}}{{end}}{{with .Module}}{{if .Main}}MAIN {{.Path}}{{else}}M {{.Path}}@{{.Version}}{{"\n"}}M {{.Path}}@{{with .Replace}}{{if .Version}}{{"\n"}}M {{.Path}}@{{.Version}}{{end}}{{end}}{{end}}{{end}}'
     while IFS= read -r _gscope_d; do
         [ -n "$_gscope_d" ] || continue
-        run_supervised_timeout "$_gscope_timeout" sh -c 'cd "$1" && go list -e -deps -f "$2" ./... > "$3" 2>/dev/null' \
-            _ "$_gscope_d" "$_gscope_tmpl" "$_gscope_one"
-        _gscope_rc=$?
-        if [ "$_gscope_rc" -eq 0 ]; then
-            cat "$_gscope_one" >> "$_gscope_list"
-            _gscope_ok=$((_gscope_ok + 1))
-        else
-            log "go: could not list the build graph of $_gscope_d (go list -e -deps rc=$_gscope_rc); its indirect modules keep the scope cdxgen gave them"
+        _gscope_dok=1
+        : > "$_gscope_dir"
+        for _gscope_p in $_gscope_plats; do
+            _gscope_cgo=${_gscope_p##*/}; _gscope_pf=${_gscope_p%/*}
+            _gscope_tag="T"
+            case "$_gscope_pf" in O:*) _gscope_pf=${_gscope_pf#O:}; _gscope_tag="O $_gscope_pf" ;; esac
+            run_supervised_timeout "$_gscope_timeout" sh -c 'cd "$1" && GOOS="${2%/*}" GOARCH="${2#*/}" CGO_ENABLED="$3" go list -e -deps -f "$4" ./... > "$5" 2>/dev/null' \
+                _ "$_gscope_d" "$_gscope_pf" "$_gscope_cgo" "$_gscope_tmpl" "$_gscope_one"
+            _gscope_rc=$?
+            if [ "$_gscope_rc" -eq 0 ]; then
+                sed -e '/^[[:space:]]*$/d' -e "s|^|$_gscope_tag |" "$_gscope_one" >> "$_gscope_dir"
+            else
+                echo "X go list -e -deps failed in $_gscope_d for $_gscope_pf (rc=$_gscope_rc)" >> "$_gscope_list"
+                _gscope_dok=""
+                log "go: could not list the build graph of $_gscope_d for $_gscope_pf (go list -e -deps rc=$_gscope_rc); modules outside the build graph are kept"
+            fi
+        done
+        [ -z "$_gscope_dok" ] || _gscope_ok=$((_gscope_ok + 1))
+        cat "$_gscope_dir" >> "$_gscope_list"
+        # A package that did not load: the module list and the module graph
+        # tell which module it belongs to and what that module can reach.
+        if grep -q '^[TO].* E ' "$_gscope_dir" 2>/dev/null; then
+            if run_supervised_timeout "$_gscope_timeout" sh -c 'cd "$1" && go list -m -e -f "{{.Path}}@{{.Version}}" all > "$2" 2>/dev/null' _ "$_gscope_d" "$_gscope_one"; then
+                sed -e '/^[[:space:]]*$/d' -e 's|^|MOD |' "$_gscope_one" >> "$_gscope_list"
+            else
+                echo "X go list -m all failed in $_gscope_d" >> "$_gscope_list"
+            fi
+            if run_supervised_timeout "$_gscope_timeout" sh -c 'cd "$1" && go mod graph > "$2" 2>/dev/null' _ "$_gscope_d" "$_gscope_one"; then
+                sed -e '/^[[:space:]]*$/d' -e 's|^|G |' "$_gscope_one" >> "$_gscope_list"
+            else
+                echo "X go mod graph failed in $_gscope_d" >> "$_gscope_list"
+            fi
         fi
     done <<EOF
 $_gscope_mods
 EOF
     if [ "$_gscope_ok" -gt 0 ]; then
+        _gscope_drop=1
+        if opted_out "${BOMLENS_INCLUDE_DEV_DEPENDENCIES:-}"; then
+            _gscope_drop=""
+            log "go: modules outside the build graph kept (BOMLENS_INCLUDE_DEV_DEPENDENCIES)"
+        fi
         _gscope_js=$(mktemp)
         cat > "$_gscope_js" <<'GOSCOPE_JS'
 const fs = require('fs');
-const [bomPath, listPath] = process.argv.slice(2);
+const [bomPath, listPath, dropArg, targetArg] = process.argv.slice(2);
+const target = targetArg || 'linux/amd64';
 let bom;
 try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
 if (!Array.isArray(bom.components)) process.exit(0);
-// path@version, one per line, from `go list -deps`; a module path with no
-// version (a local replacement) ends in a bare @.
-const built = new Set(fs.readFileSync(listPath, 'utf8').split('\n')
-  .map(l => l.trim().toLowerCase()).filter(l => l.includes('@')));
-if (built.size === 0) process.exit(0);
+// The listing build-prep.sh wrote: T <line> for the target platform, O <os/arch>
+// <line> for another platform, where <line> is M <path>@<version>, MAIN
+// <path> or E <import path> "<error>"; MOD <path>@<version> (go list -m all),
+// G <from> <to> (go mod graph), X <why> when something could not be listed.
+// Module paths are compared in lower case, as purls are written.
+const built = new Set(), builtPaths = new Set(), mains = new Set(), mods = new Map();
+const other = new Map(), graph = new Map(), errored = [], blockers = [];
+const pathOf = k => k.slice(0, k.lastIndexOf('@'));
+for (const raw of fs.readFileSync(listPath, 'utf8').split('\n')) {
+  const l = raw.trim();
+  let m;
+  if (!l) continue;
+  if ((m = /^X (.*)$/.exec(l))) { blockers.push(m[1]); continue; }
+  if ((m = /^MOD (\S+)@(\S*)$/.exec(l))) { mods.set(m[1].toLowerCase(), m[2]); continue; }
+  if ((m = /^G (\S+) (\S+)$/.exec(l))) {
+    const from = m[1].split('@')[0].toLowerCase(), to = m[2].split('@')[0].toLowerCase();
+    if (!graph.has(from)) graph.set(from, new Set());
+    graph.get(from).add(to);
+    continue;
+  }
+  if (!(m = /^(T|O (\S+)) (.*)$/.exec(l))) continue;
+  const platform = m[2], rest = m[3];
+  if ((m = /^MAIN (\S+)$/.exec(rest))) { mains.add(m[1].toLowerCase()); continue; }
+  if ((m = /^E (\S+) (.*)$/.exec(rest))) {
+    // A package with no file for this platform is simply not in its build.
+    if (!/build constraints exclude all Go files/.test(m[2])) errored.push(m[1].toLowerCase());
+    continue;
+  }
+  if (!(m = /^M (\S+@\S*)$/.exec(rest))) continue;
+  const key = m[1].toLowerCase();
+  if (!platform) { built.add(key); builtPaths.add(pathOf(key)); continue; }
+  if (!other.has(key)) other.set(key, new Set());
+  other.get(key).add(platform);
+}
+// A package that did not load: its module is in the build, and what that
+// module reaches in the module graph may be too.
+const maybe = new Set();
+for (const imp of new Set(errored)) {
+  const owners = [...mods.keys(), ...mains].filter(p => imp === p || imp.startsWith(p + '/'));
+  if (owners.length === 0) { blockers.push('package ' + imp + ' did not load and no module of the build list provides it'); continue; }
+  const owner = owners.sort((a, b) => b.length - a.length)[0];
+  if (mains.has(owner)) { blockers.push('package ' + imp + ' of a main module did not load'); continue; }
+  if (mods.get(owner)) { built.add(owner + '@' + mods.get(owner).toLowerCase()); builtPaths.add(owner); }
+  owners.forEach(o => maybe.add(o));
+}
+const todo = [...maybe];
+while (todo.length) {
+  for (const next of graph.get(todo.pop()) || []) if (!maybe.has(next)) { maybe.add(next); todo.push(next); }
+}
 // pkg:golang/<path>@<version>[?qualifiers][#subpath], percent-encoded.
 function keyOf(purl) {
   const m = /^pkg:golang\/([^?#]+)/.exec(purl || '');
@@ -5245,27 +5362,76 @@ function keyOf(purl) {
   try { name = decodeURIComponent(name); version = decodeURIComponent(version); } catch (e) { return null; }
   return (name + '@' + version).toLowerCase();
 }
-let changed = 0;
-const visit = list => {
+const drop = dropArg === '1' && blockers.length === 0 && builtPaths.size > 0;
+let promoted = 0, excluded = 0;
+const dropped = new Set(), droppedPurls = [];
+const visit = (list, top) => {
   for (const c of list || []) {
-    if (c && c.scope === 'optional') {
-      const k = keyOf(c.purl);
-      if (k && built.has(k)) { c.scope = 'required'; changed++; }
+    if (!c) continue;
+    const k = keyOf(c.purl);
+    if (k) {
+      const p = pathOf(k), v = k.slice(p.length + 1);
+      if (built.has(k)) {
+        if (c.scope === 'optional') { c.scope = 'required'; promoted++; }
+      } else if (drop && top && v && p.includes('.') && !builtPaths.has(p) && !maybe.has(p) && !mains.has(p)) {
+        const platforms = [...(other.get(k) || [])].sort();
+        if (platforms.length) {
+          c.scope = 'excluded';
+          c.properties = (c.properties || []).filter(x => x.name !== 'bomlens:go-build-platforms')
+            .concat({ name: 'bomlens:go-build-platforms', value: platforms.join(',') });
+          excluded++;
+        } else {
+          dropped.add(c['bom-ref'] || c.purl);
+          droppedPurls.push(c.purl);
+        }
+      }
     }
-    if (c && Array.isArray(c.components)) visit(c.components);
+    if (Array.isArray(c.components)) visit(c.components, false);
   }
 };
-visit(bom.components);
-if (changed === 0) process.exit(0);
+visit(bom.components, true);
+if (dropArg === '1' && blockers.length) {
+  process.stderr.write('[build-prep] go: modules outside the build graph are kept, as the graph is not complete: ' + blockers[0] + '\n');
+}
+if (promoted === 0 && excluded === 0 && dropped.size === 0) process.exit(0);
+if (dropped.size) {
+  bom.components = bom.components.filter(c => !(c && dropped.has(c['bom-ref'] || c.purl)));
+  if (Array.isArray(bom.dependencies)) {
+    bom.dependencies = bom.dependencies
+      .filter(d => !dropped.has(d.ref))
+      .map(d => Array.isArray(d.dependsOn) ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => !dropped.has(r)) }) : d);
+  }
+  function mergeCapped(existing, additions, limit) {
+    let shown = [];
+    let priorTotal = 0;
+    if (existing) {
+      const m = /^(.*?)(?: \(\+(\d+) more\))?$/.exec(existing);
+      shown = m[1] ? m[1].split(', ').filter(Boolean) : [];
+      priorTotal = shown.length + (m[2] ? parseInt(m[2], 10) : 0);
+    }
+    const merged = shown.concat(additions);
+    const total = priorTotal + additions.length;
+    let val = merged.slice(0, limit).join(', ');
+    const hidden = total - Math.min(limit, merged.length);
+    if (hidden > 0) val += ' (+' + hidden + ' more)';
+    return val;
+  }
+  bom.metadata = bom.metadata || {};
+  const props = bom.metadata.properties || [];
+  const prior = (props.find(p => p.name === 'bomlens:excluded-components') || {}).value || null;
+  bom.metadata.properties = props.filter(p => p.name !== 'bomlens:excluded-components')
+    .concat([{ name: 'bomlens:excluded-components', value: mergeCapped(prior, droppedPurls, 50) }]);
+}
 fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
-process.stderr.write('[build-prep] go: ' + changed + ' indirect module(s) in the build graph marked required (cdx:go:indirect kept)\n');
+process.stderr.write('[build-prep] go: ' + promoted + ' indirect module(s) in the ' + target + ' build graph marked required (cdx:go:indirect kept), '
+  + excluded + ' built only for another platform marked excluded, ' + dropped.size + ' in no build dropped\n');
 GOSCOPE_JS
-        node "$_gscope_js" "$OUT" "$_gscope_list" || log "go: scope correction skipped (non-fatal)"
+        node "$_gscope_js" "$OUT" "$_gscope_list" "$_gscope_drop" "$GO_TARGET_PLATFORM" || log "go: scope correction skipped (non-fatal)"
         rm -f "$_gscope_js"
     elif [ -n "$_gscope_mods" ]; then
         log "go: no build graph could be listed; indirect modules keep scope optional"
     fi
-    rm -f "$_gscope_list" "$_gscope_one"
+    rm -f "$_gscope_list" "$_gscope_one" "$_gscope_dir"
 fi
 
 # BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided and system

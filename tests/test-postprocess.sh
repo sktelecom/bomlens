@@ -7254,12 +7254,16 @@ else
         || fail "filter turned on with no composer.json present" "got [$_t_nocomposer]"
 fi
 
-echo "== go-scope: indirect Go modules in the build graph become required =="
+echo "== go-scope: Go modules follow the target platform's build graph =="
 # Guards docker/lib/build-prep.sh's Go scope correction: cdxgen marks every
-# `// indirect` module scope optional, so the ones `go list -deps ./...` lists
-# are set to required, cdx:go:indirect is kept, and a module outside the list
-# keeps optional. Extract the real JS and shell block (no logic duplication)
-# and drive the block with a stand-in go.
+# `// indirect` module scope optional and, when its own go list fails, lists
+# what go.mod and go.sum name. The modules `go list -e -deps ./...` lists for
+# linux/amd64 become required (cdx:go:indirect kept), a module built only for
+# another platform becomes excluded with bomlens:go-build-platforms, and one
+# in no build is dropped and recorded in bomlens:excluded-components. A
+# package that did not load keeps what its module reaches in the module graph;
+# anything listed as unreadable (X) keeps everything. Extract the real JS and
+# shell block (no logic duplication) and drive the block with a stand-in go.
 if command -v node >/dev/null 2>&1; then
     PREP="$ROOT_DIR/docker/lib/build-prep.sh"
     GSJS="$WORK/go-scope.js"
@@ -7270,63 +7274,128 @@ if command -v node >/dev/null 2>&1; then
 {"bomFormat":"CycloneDX","specVersion":"1.6",
  "metadata":{"component":{"name":"example.com/demo","bom-ref":"root"}},
  "components":[
-   {"name":"cobra","version":"v1.8.0","purl":"pkg:golang/github.com/spf13/cobra@v1.8.0","scope":"required","properties":[{"name":"cdx:go:indirect","value":"false"}]},
+   {"name":"cobra","version":"v1.8.0","bom-ref":"pkg:golang/github.com/spf13/cobra@v1.8.0","purl":"pkg:golang/github.com/spf13/cobra@v1.8.0","scope":"required","properties":[{"name":"cdx:go:indirect","value":"false"}]},
    {"name":"pflag","version":"v1.0.5","purl":"pkg:golang/github.com/spf13/pflag@v1.0.5","scope":"optional","properties":[{"name":"cdx:go:indirect","value":"true"}]},
    {"name":"mousetrap","version":"v1.1.0","purl":"pkg:golang/github.com/inconshreveable/mousetrap@v1.1.0","scope":"optional","properties":[{"name":"cdx:go:indirect","value":"true"}]},
    {"name":"Azure","version":"v0.5.0","purl":"pkg:golang/github.com/Azure/go-ntlmssp@v0.5.0?type=module","scope":"optional"},
    {"name":"fork","version":"v2.0.0","purl":"pkg:golang/example.com/fork@v2.0.0","scope":"optional","properties":[{"name":"cdx:go:replaces","value":"example.com/orig@v1.0.0"}]},
    {"name":"local","purl":"pkg:golang/example.com/local","scope":"optional"},
+   {"name":"exp","version":"v0.0.0-20240604190554-fc45aab8b7f8","bom-ref":"pkg:golang/golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8","purl":"pkg:golang/golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8","scope":"optional"},
+   {"name":"oldsys","version":"v0.1.0","purl":"pkg:golang/golang.org/x/sys@v0.1.0","scope":"optional"},
+   {"name":"bluemonday","version":"v1.0.27","purl":"pkg:golang/github.com/microcosm-cc/bluemonday@v1.0.27","scope":"optional"},
+   {"name":"douceur","version":"v0.2.0","purl":"pkg:golang/github.com/aymerick/douceur@v0.2.0","scope":"optional"},
    {"name":"pyopt","version":"1.0","purl":"pkg:pypi/pyopt@1.0","scope":"optional"}
+ ],
+ "dependencies":[
+   {"ref":"root","dependsOn":["pkg:golang/github.com/spf13/cobra@v1.8.0","pkg:golang/golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8"]},
+   {"ref":"pkg:golang/golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8","dependsOn":[]}
  ]}
 JSON
+        cp "$WORK/go-scope-bom.json" "$WORK/go-scope-bom.base.json"
         cat > "$WORK/go-scope-list.txt" <<'LIST'
-github.com/spf13/cobra@v1.8.0
-github.com/spf13/cobra@
-github.com/spf13/pflag@v1.0.5
-github.com/spf13/pflag@
-github.com/azure/go-ntlmssp@v0.5.0
-
-example.com/orig@v1.0.0
-example.com/orig@
-example.com/fork@v2.0.0
-example.com/local@
+T MAIN example.com/demo
+T M github.com/spf13/cobra@v1.8.0
+T M github.com/spf13/cobra@
+T M github.com/spf13/pflag@v1.0.5
+T M github.com/spf13/pflag@
+T M github.com/azure/go-ntlmssp@v0.5.0
+T M golang.org/x/sys@v0.30.0
+T M example.com/orig@v1.0.0
+T M example.com/orig@
+T M example.com/fork@v2.0.0
+T M example.com/local@
+T M github.com/microcosm-cc/bluemonday@v1.0.27
+T M github.com/aymerick/douceur@v0.2.0
+O windows/amd64 MAIN example.com/demo
+O windows/amd64 M github.com/inconshreveable/mousetrap@v1.1.0
+O windows/amd64 E example.com/demo/unix "build constraints exclude all Go files in /app/unix"
 LIST
-        node "$GSJS" "$WORK/go-scope-bom.json" "$WORK/go-scope-list.txt" 2>/dev/null
-        _gs_scopes=$(jq -r '[.components[] | "\(.name)=\(.scope)"] | join(",")' "$WORK/go-scope-bom.json")
-        if [ "$_gs_scopes" = "cobra=required,pflag=required,mousetrap=optional,Azure=required,fork=required,local=required,pyopt=optional" ]; then
-            pass "listed indirect modules (replaced and local included) required; unlisted Go and non-Go optional kept"
+        _gs_js() {  # <list> <drop>
+            cp "$WORK/go-scope-bom.base.json" "$WORK/go-scope-bom.json"
+            node "$GSJS" "$WORK/go-scope-bom.json" "$1" "$2" 2>/dev/null
+            jq -r '[.components[] | "\(.name)=\(.scope)"] | join(",")' "$WORK/go-scope-bom.json"
+        }
+        _gs_scopes=$(_gs_js "$WORK/go-scope-list.txt" 1)
+        if [ "$_gs_scopes" = "cobra=required,pflag=required,mousetrap=excluded,Azure=required,fork=required,local=required,oldsys=optional,bluemonday=required,douceur=required,pyopt=optional" ]; then
+            pass "linux/amd64 modules required, windows-only excluded, unbuilt dropped, other version of a built path left alone"
         else
             fail "unexpected scopes after the Go scope correction" "$_gs_scopes"
         fi
-        if [ "$(jq -r '.components[] | select(.name=="pflag") | .properties[] | select(.name=="cdx:go:indirect") | .value' "$WORK/go-scope-bom.json")" = "true" ]; then
-            pass "cdx:go:indirect kept on a promoted module"
+        if [ "$(jq -r '.components[] | select(.name=="pflag") | .properties[] | select(.name=="cdx:go:indirect") | .value' "$WORK/go-scope-bom.json")" = "true" ] \
+           && [ "$(jq -r '.components[] | select(.name=="mousetrap") | .properties[] | select(.name=="bomlens:go-build-platforms") | .value' "$WORK/go-scope-bom.json")" = "windows/amd64" ]; then
+            pass "cdx:go:indirect kept on a promoted module; the excluded module names its platform"
         else
-            fail "cdx:go:indirect lost on pflag"
+            fail "cdx:go:indirect or bomlens:go-build-platforms not as expected"
         fi
+        if jq -e '([.metadata.properties[] | select(.name=="bomlens:excluded-components") | .value] == ["pkg:golang/golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8"])
+                  and ([.dependencies[] | .ref, .dependsOn[]] | index("pkg:golang/golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8") == null)' \
+               "$WORK/go-scope-bom.json" >/dev/null; then
+            pass "the dropped module is recorded and its dependency edges removed"
+        else
+            fail "dropped module not recorded or its edges kept"
+        fi
+        # A package that did not load: its module counts as built, and what that
+        # module reaches in the module graph is left as it was.
+        grep -v -e 'bluemonday' -e 'douceur' "$WORK/go-scope-list.txt" > "$WORK/go-scope-err.txt"
+        cat >> "$WORK/go-scope-err.txt" <<'LIST'
+T E github.com/microcosm-cc/bluemonday "read https://proxy.golang.org/...: stream error"
+MOD example.com/demo@
+MOD github.com/microcosm-cc/bluemonday@v1.0.27
+MOD github.com/aymerick/douceur@v0.2.0
+MOD golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8
+G example.com/demo github.com/microcosm-cc/bluemonday@v1.0.27
+G github.com/microcosm-cc/bluemonday@v1.0.27 github.com/aymerick/douceur@v0.2.0
+G example.com/demo golang.org/x/exp@v0.0.0-20240604190554-fc45aab8b7f8
+LIST
+        _gs_scopes=$(_gs_js "$WORK/go-scope-err.txt" 1)
+        if [ "$_gs_scopes" = "cobra=required,pflag=required,mousetrap=excluded,Azure=required,fork=required,local=required,oldsys=optional,bluemonday=required,douceur=optional,pyopt=optional" ]; then
+            pass "package that did not load: its module required, what it reaches kept as given, the rest still dropped"
+        else
+            fail "unexpected scopes with a package that did not load" "$_gs_scopes"
+        fi
+        # Nothing is excluded or dropped when the graph is not complete, or on opt-out.
+        { cat "$WORK/go-scope-list.txt"; echo "X go list -e -deps failed in ./sub for linux/amd64 (rc=1)"; } > "$WORK/go-scope-x.txt"
+        printf 'T E example.com/gone/pkg "no required module provides package"\n' | cat "$WORK/go-scope-list.txt" - > "$WORK/go-scope-orphan.txt"
+        _gs_keep="cobra=required,pflag=required,mousetrap=optional,Azure=required,fork=required,local=required,exp=optional,oldsys=optional,bluemonday=required,douceur=required,pyopt=optional"
+        for _gs_case in "go-scope-x.txt 1" "go-scope-orphan.txt 1" "go-scope-list.txt 0"; do
+            # shellcheck disable=SC2086  # two words on purpose
+            set -- $_gs_case
+            _gs_scopes=$(_gs_js "$WORK/$1" "$2")
+            if [ "$_gs_scopes" = "$_gs_keep" ]; then
+                pass "only promotion applies ($1, drop=$2)"
+            else
+                fail "modules excluded or dropped although they should be kept ($1, drop=$2)" "$_gs_scopes"
+            fi
+        done
+        set --
 
-        # The shell block: a stand-in go prints the list, or fails.
-        _gs_bin="$WORK/gs-bin"; mkdir -p "$_gs_bin"
+        # The shell block: a stand-in go prints the listing for $GOOS, or fails.
+        _gs_bin="$WORK/gs-bin"; mkdir -p "$_gs_bin" "$WORK/gs-lists"
+        sed -n 's/^T //p' "$WORK/go-scope-list.txt" > "$WORK/gs-lists/linux.txt"
+        sed -n 's/^O windows\/amd64 //p' "$WORK/go-scope-list.txt" > "$WORK/gs-lists/windows.txt"
+        : > "$WORK/gs-lists/darwin.txt"
         cat > "$_gs_bin/go" <<'STUB'
 #!/bin/sh
 [ "$GS_FAIL" = 1 ] && { echo "go: updates to go.mod needed" >&2; exit 1; }
-cat "$GS_LIST"
+case " $* " in *" -m "*|*" mod graph "*) exit 0 ;; esac
+cat "$GS_LISTS/$GOOS.txt"
 STUB
         chmod +x "$_gs_bin/go"
-        _gs_prelude='log() { echo "[build-prep] $*"; }; run_supervised_timeout() { shift; "$@"; }; PREP_TIMEOUT_DEFAULT=5; rc=0; EXCLUDE_NON_SHIPPED=1; NON_SHIPPED_DIRS="test testdata"; NON_SHIPPED_PATHS=".github/workflows"'
+        _gs_prelude='log() { echo "[build-prep] $*"; }; opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }; run_supervised_timeout() { shift; "$@"; }; PREP_TIMEOUT_DEFAULT=5; rc=0; EXCLUDE_NON_SHIPPED=1; NON_SHIPPED_DIRS="test testdata"; NON_SHIPPED_PATHS=".github/workflows"; GO_TARGET_PLATFORM="${GS_TARGET:-linux/amd64}"'
         _gs_run() {  # <fail>
             rm -rf "$WORK/gs-proj"; mkdir -p "$WORK/gs-proj"
             printf 'module example.com/demo\n' > "$WORK/gs-proj/go.mod"
             cp "$WORK/go-scope-bom.orig.json" "$WORK/gs-proj/bom.json"
-            ( cd "$WORK/gs-proj" && PATH="$_gs_bin:$PATH" GS_FAIL="$1" GS_LIST="$WORK/go-scope-list.txt" \
+            ( cd "$WORK/gs-proj" && PATH="$_gs_bin:$PATH" GS_FAIL="$1" GS_LISTS="$WORK/gs-lists" \
                 OUT="$WORK/gs-proj/bom.json" bash -c "$_gs_prelude; $_gs_block" ) 2>&1
         }
         jq '(.components[] | select(.purl | startswith("pkg:golang/")) | select(.name != "cobra")) .scope = "optional"' \
-            "$WORK/go-scope-bom.json" > "$WORK/go-scope-bom.orig.json"
+            "$WORK/go-scope-bom.base.json" > "$WORK/go-scope-bom.orig.json"
         _gs_run 0 >/dev/null
-        if [ "$(jq -r '.components[] | select(.name=="pflag") | .scope' "$WORK/gs-proj/bom.json")" = "required" ]; then
-            pass "build-prep block: go list succeeds, pflag promoted"
+        if [ "$(jq -r '[.components[] | select(.name=="pflag" or .name=="mousetrap" or .name=="exp") | "\(.name)=\(.scope)"] | join(",")' "$WORK/gs-proj/bom.json")" = "pflag=required,mousetrap=excluded" ]; then
+            pass "build-prep block: go list per platform, pflag promoted, mousetrap excluded, x/exp dropped"
         else
-            fail "build-prep block did not promote pflag"
+            fail "build-prep block did not apply the build graph" "$(jq -c '[.components[] | "\(.name)=\(.scope)"]' "$WORK/gs-proj/bom.json")"
         fi
         _gs_log=$(_gs_run 1)
         if cmp -s "$WORK/go-scope-bom.orig.json" "$WORK/gs-proj/bom.json"; then
@@ -7339,20 +7408,63 @@ STUB
             *) fail "go list failure not logged" "$_gs_log" ;;
         esac
         _gs_log=$(PREP_FAILED="go-mod-tidy" _gs_run 0)
-        if cmp -s "$WORK/go-scope-bom.orig.json" "$WORK/gs-proj/bom.json"; then
-            pass "build-prep block: go-mod-tidy failed, SBOM left untouched"
+        if [ "$(jq -r '.components[] | select(.name=="pflag") | .scope' "$WORK/gs-proj/bom.json")" = "required" ]; then
+            pass "build-prep block: go-mod-tidy failed, the build graph still applies"
         else
-            fail "build-prep block changed the SBOM although go-mod-tidy failed"
+            fail "build-prep block skipped the build graph after go-mod-tidy failed"
         fi
         case "$_gs_log" in
-            *"go-mod-tidy failed"*) pass "build-prep block: the skipped correction is logged" ;;
-            *) fail "skipped Go scope correction not logged" "$_gs_log" ;;
+            *"go-mod-tidy failed"*) pass "build-prep block: the failed go-mod-tidy is logged" ;;
+            *) fail "failed go-mod-tidy not logged" "$_gs_log" ;;
         esac
+        _gs_log=$(GS_TARGET=windows/amd64 _gs_run 0)
+        if [ "$(jq -r '[.components[] | select(.name=="mousetrap" or .name=="pflag") | "\(.name)=\(.scope)"] | join(",")' "$WORK/gs-proj/bom.json")" = "pflag=excluded,mousetrap=required" ] \
+           && [ "$(jq -r '.components[] | select(.name=="pflag") | .properties[] | select(.name=="bomlens:go-build-platforms") | .value' "$WORK/gs-proj/bom.json")" = "linux/amd64" ]; then
+            pass "build-prep block: a windows/amd64 target requires mousetrap and marks a linux-only module excluded"
+        else
+            fail "build-prep block did not follow the target platform" "$(jq -c '[.components[] | "\(.name)=\(.scope)"]' "$WORK/gs-proj/bom.json") $_gs_log"
+        fi
+        _gs_log=$(BOMLENS_INCLUDE_DEV_DEPENDENCIES=1 _gs_run 0)
+        if [ "$(jq -r '[.components[] | select(.name=="mousetrap" or .name=="exp") | .scope] | join(",")' "$WORK/gs-proj/bom.json")" = "optional,optional" ]; then
+            pass "build-prep block: BOMLENS_INCLUDE_DEV_DEPENDENCIES keeps modules outside the build graph"
+        else
+            fail "BOMLENS_INCLUDE_DEV_DEPENDENCIES did not keep modules outside the build graph" "$_gs_log"
+        fi
     else
         fail "could not extract the Go scope correction from build-prep.sh"
     fi
 else
     echo "  SKIP: node unavailable, skipping Go scope test"
+fi
+
+echo "== go-target-platform: cdxgen's Go build graph is read for one platform =="
+# Guards docker/lib/build-prep.sh: GOOS and GOARCH are exported for cdxgen
+# from BOMLENS_GO_TARGET_PLATFORM (default linux/amd64), so the host's own
+# architecture no longer decides which modules are listed; a value that is
+# not <goos>/<goarch> is ignored with a warning.
+_gtp_block=$(sed -n '/^# Target platform of the Go build graph/,/^fi$/p' "$ROOT_DIR/docker/lib/build-prep.sh")
+if [ -n "$_gtp_block" ]; then
+    _gtp_bin="$WORK/gtp-bin"; mkdir -p "$_gtp_bin"
+    printf '#!/bin/sh\nexit 0\n' > "$_gtp_bin/go"; chmod +x "$_gtp_bin/go"
+    _gtp_run() {  # [value]
+        env -u GOOS -u GOARCH PATH="$_gtp_bin:$PATH" BOMLENS_GO_TARGET_PLATFORM="${1:-}" \
+            bash -c "$_gtp_block"'; printf "%s %s %s" "$GO_TARGET_PLATFORM" "$GOOS" "$GOARCH"' 2>&1
+    }
+    _gtp_out=$(_gtp_run)
+    [ "$_gtp_out" = "linux/amd64 linux amd64" ] \
+        && pass "default target: GOOS=linux GOARCH=amd64 exported" \
+        || fail "default Go target platform not exported" "got [$_gtp_out]"
+    _gtp_out=$(_gtp_run linux/arm64)
+    [ "$_gtp_out" = "linux/arm64 linux arm64" ] \
+        && pass "BOMLENS_GO_TARGET_PLATFORM=linux/arm64 exported" \
+        || fail "BOMLENS_GO_TARGET_PLATFORM not applied" "got [$_gtp_out]"
+    _gtp_out=$(_gtp_run 'linux;rm')
+    case "$_gtp_out" in
+        *"ignoring BOMLENS_GO_TARGET_PLATFORM"*"linux/amd64 linux amd64") pass "a malformed value is ignored with a warning" ;;
+        *) fail "a malformed BOMLENS_GO_TARGET_PLATFORM was not ignored" "got [$_gtp_out]" ;;
+    esac
+else
+    fail "could not extract the Go target platform block from build-prep.sh"
 fi
 
 echo "== gradle-same-name: a subproject named like the root gets its dependencies task =="

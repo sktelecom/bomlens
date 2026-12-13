@@ -211,6 +211,8 @@ Detected file: `go.mod` + `go.sum`
 
 > Note: the Go standard library is written as `pkg:github/golang/go@go1.25.5` (the Go repository at its release tag), not `pkg:golang/stdlib@1.25.5`. The main module of a Go binary is the binary itself: it is recorded on the root component as `bomlens:go-main-module` instead of being listed as a component (in an image, only when it has no version or an untagged `v0.0.0-` pseudo-version) ([SBOM structure](artifacts.md#sbom-structure)).
 
+> Note: a source scan lists the modules that the build for one platform compiles in, `linux/amd64` by default, so a scan gives the same modules on every host. Set `BOMLENS_GO_TARGET_PLATFORM` (for example `linux/arm64` or `windows/amd64`) when the product is built for another platform ([Docker image environment variables](docker-image.md#environment-variables)). A module in that build has scope `required`. A module built only for `linux/amd64`, `darwin/amd64` or `windows/amd64` (the ones other than the target) has scope `excluded` and names those platforms in `bomlens:go-build-platforms`. A module that `go.mod` or `go.sum` names but that no build compiles in, such as a test-only module, is left out and recorded in `bomlens:excluded-components`. When a package cannot be loaded, for example because its module could not be downloaded, the modules it could reach keep the scope cdxgen gave them and nothing is left out if that cannot be worked out. Set `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1` to keep every module.
+
 ---
 
 ## Ruby
