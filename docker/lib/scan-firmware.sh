@@ -527,7 +527,11 @@ catalog_packages() {
     attempt=1
     while :; do
         rc=0
-        "${run[@]}" syft "dir:$dir" -o "cyclonedx-json@$CDX_SPEC_VERSION" > "$out" 2>"$err" || rc=$?
+        # The syft-json copy beside it keeps each package's file list, which the
+        # CycloneDX output drops; owned_files reads it (see ③.9).
+        rm -f "$out.syft.json"
+        "${run[@]}" syft "dir:$dir" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+            -o "syft-json=$out.syft.json" > "$out" 2>"$err" || rc=$?
         if [ "$rc" -eq 0 ]; then
             rm -f "$err"
             [ "$attempt" = 1 ] || echo "[firmware] syft: the second try succeeded." >&2
@@ -893,6 +897,104 @@ comps_of() {
                          else . end)
            | select(.name != "")]' "$1" 2>/dev/null || echo '[]'
 }
+
+# --------------------------------------------------------
+# ③.9 Files a package database already accounts for.
+# --------------------------------------------------------
+# Two passes report components from single files with no version: syft's kernel
+# module cataloger (one component per .ko) and identify-elf-presence.py (a
+# library proved present by its SONAME). On an image with a package database the
+# same files belong to an installed package that carries a name and a version,
+# so the file-level record says nothing the package does not: OpenWrt 25.12
+# ships each kernel module in its own kmod-* apk package and musl in `libc`, and
+# 71 versionless module components plus the library records were listed beside
+# the packages that own them. A component whose every file is owned by a package
+# is dropped. A kernel module no package owns keeps its place, with the kernel
+# version syft read from its vermagic as its version: an in-tree module is built
+# from that kernel release.
+
+# owned_files <syft-json> <root>: the paths, relative to <root> and without a
+# leading slash, that an installed package lists as its own. Read from syft's
+# package records (apk, dpkg, rpm, alpm and the rest keep a file list), and from
+# opkg's per-package `.list` files, which syft does not read.
+owned_files() {
+    local syft_json="$1" root="$2" d
+    {
+        if [ -s "$syft_json" ]; then
+            jq -r '.artifacts[]? | (.metadata.files // [])[]? | .path // empty' "$syft_json" 2>/dev/null || true
+        fi
+        for d in "$root/usr/lib/opkg/info" "$root/var/lib/opkg/info" "$root/lib/opkg/info"; do
+            [ -d "$d" ] || continue
+            find "$d" -maxdepth 1 -type f -name '*.list' -exec cat {} + 2>/dev/null || true
+        done
+    } | sed -e 's#^/*##' -e 's#[[:space:]]*$##' | awk 'NF' | sort -u
+}
+
+# owned_set <syft-json> <root> <out>: owned_files as a JSON object, path -> true.
+owned_set() {
+    owned_files "$1" "$2" | jq -R -s 'split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries' > "$3" 2>/dev/null \
+        || echo '{}' > "$3"
+}
+
+# settle_kernel_modules <cdx> <owned-set>: drop the kernel module components
+# whose .ko file a package owns; give the rest the kernel version and a purl
+# that carries it. In place; the file is left as it was if jq fails.
+settle_kernel_modules() {
+    local cdx="$1" owned="$2"
+    [ -s "$cdx" ] || return 0
+    jq --slurpfile o "$owned" '
+        ($o[0] // {}) as $owned
+        | def prop($n): first(.properties[]? | select(.name == $n) | .value) // null;
+          def kmod: prop("syft:package:type") == "linux-kernel-module";
+          def ko_path: (first(.properties[]? | select(.name | test("^syft:location:[0-9]+:path$")) | .value)
+                        // prop("syft:metadata:path") // "") | ltrimstr("/");
+        if (.components | type) != "array" then . else
+        .components |= map(
+            if kmod | not then .
+            elif (ko_path as $p | $p != "" and ($owned[$p] // false)) then empty
+            elif ((.version // "") == "") and ((prop("syft:metadata:kernelVersion") // "") | test("^[0-9]")) then
+                prop("syft:metadata:kernelVersion") as $kv
+                | .version = $kv
+                | if ((.purl // "") | test("^pkg:generic/[^@?#]+([?#].*)?$"))
+                  then .purl = ((.purl | capture("^(?<h>pkg:generic/[^@?#]+)(?<t>.*)$")) | .h + "@" + ($kv | @uri) + .t)
+                  else . end
+            else . end)
+        end' "$cdx" > "$cdx.tmp" 2>/dev/null && mv "$cdx.tmp" "$cdx" || rm -f "$cdx.tmp"
+}
+
+# drop_owned_presence <comps-json> <owned-set>: drop the presence-only
+# components (an array, identify-elf-presence.py's output) every file of which a
+# package owns. In place.
+drop_owned_presence() {
+    local comps="$1" owned="$2"
+    [ -s "$comps" ] || return 0
+    jq --slurpfile o "$owned" '
+        ($o[0] // {}) as $owned
+        | map(select(
+            ([.evidence.occurrences[]? | .location // empty | ltrimstr("/")]) as $files
+            | (($files | length) > 0 and all($files[]; $owned[.] // false)) | not))' \
+        "$comps" > "$comps.tmp" 2>/dev/null && mv "$comps.tmp" "$comps" || rm -f "$comps.tmp"
+}
+
+if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
+    owned_set "$PKG_SBOM.syft.json" "$ROOTFS" "$WORK/owned-rootfs.json"
+    n_before=$(jq '[.components[]? | select(any(.properties[]?; .name == "syft:package:type" and .value == "linux-kernel-module"))] | length' "$PKG_SBOM" 2>/dev/null || echo 0)
+    e_before=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
+    settle_kernel_modules "$PKG_SBOM" "$WORK/owned-rootfs.json"
+    drop_owned_presence "$ELF_COMPS" "$WORK/owned-rootfs.json"
+    n_after=$(jq '[.components[]? | select(any(.properties[]?; .name == "syft:package:type" and .value == "linux-kernel-module"))] | length' "$PKG_SBOM" 2>/dev/null || echo 0)
+    e_after=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
+    if [ "$n_before" != "$n_after" ] || [ "$e_before" != "$e_after" ]; then
+        echo "[firmware] left out $((n_before - n_after)) kernel module(s) and $((e_before - e_after)) presence-only library record(s) whose files an installed package owns; the package is listed instead."
+    fi
+    for extra_out in "$WORK/extra"/*.cdx.json; do
+        [ -f "$extra_out" ] || continue
+        extra_rel="$(cat "${extra_out%.cdx.json}.root" 2>/dev/null)"
+        owned_set "$extra_out.syft.json" "$EXTRACT/$extra_rel" "$extra_out.owned.json"
+        settle_kernel_modules "$extra_out" "$extra_out.owned.json"
+    done
+fi
+
 comps_of "$PKG_SBOM" > "$WORK/pkg-comps.json"
 comps_of "$BIN_SBOM" > "$WORK/bin-comps.json"
 if [ "$extra_scanned" -gt 0 ] \
