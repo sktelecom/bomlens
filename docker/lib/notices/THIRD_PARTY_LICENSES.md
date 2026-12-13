@@ -28,8 +28,31 @@ BomLens (Apache-2.0) keeps its own code in shell scripts and bundles several ope
 | owasp-aibom-generator | AI model SBOM generation (opt-in `SBOM_AIBOM`, separate image `bomlens-aibom`; calls the HuggingFace API) | Apache-2.0 | https://github.com/GenAI-Security-Project/aibom-generator |
 | picklescan | Pickle analysis for scanned AI model files — whether loading the weights would run code (always installed; pure Python, no network) | MIT | https://github.com/mmaitre314/picklescan |
 | jq | SBOM post-processing helper | MIT (some components BSD, ICU, or Lucent) | https://github.com/jqlang/jq |
+| Conan | Resolves the Conan dependency graph of a C/C++ source scan (`conan graph info`, recipes only; installed in its own environment at `/opt/conan`, see below) | MIT | https://github.com/conan-io/conan |
 
 Data: NVD, the vulnerability source, is public domain and requires attribution to "NIST/NVD".
+
+### Python packages installed with Conan
+
+Conan and its dependencies are installed at image-build time into their own virtual environment at `/opt/conan`, from `docker/conan-requirements.txt`. Every version there is pinned with its file hashes, so the table below is exactly what the image carries. Each package's license text stays in the image in its `*.dist-info/` directory under `/opt/conan/lib/python3.12/site-packages/`, and the SPDX texts are also at `/usr/local/lib/sbom/licenses/`.
+
+| Package | Version | License (SPDX) | Source |
+|---------|---------|----------------|--------|
+| conan | 2.34.0 | MIT | https://github.com/conan-io/conan |
+| certifi | 2026.11.20 | MPL-2.0 (shipped unmodified in source form) | https://github.com/certifi/python-certifi |
+| charset-normalizer | 3.5.3 | MIT | https://github.com/jawah/charset_normalizer |
+| colorama | 0.4.6 | BSD-3-Clause | https://github.com/tartley/colorama |
+| distro | 1.9.0 | Apache-2.0 | https://github.com/python-distro/distro |
+| fasteners | 0.20 | Apache-2.0 | https://github.com/harlowja/fasteners |
+| idna | 3.20 | BSD-3-Clause | https://github.com/kjd/idna |
+| Jinja2 | 3.1.6 | BSD-3-Clause | https://github.com/pallets/jinja |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe |
+| patch-ng | 1.19.1 | MIT | https://github.com/conan-io/python-patch-ng |
+| PyYAML | 6.0.4 | MIT | https://github.com/yaml/pyyaml |
+| requests | 2.34.2 | Apache-2.0 | https://github.com/psf/requests |
+| truststore | 0.10.5 | MIT | https://github.com/sethmlarson/truststore |
+| urllib3 | 2.8.0 | MIT | https://github.com/urllib3/urllib3 |
+| pip (the environment's own installer) | 25.0.1 (from the base image's Python) | MIT | https://github.com/pypa/pip |
 
 ### Bundled data snapshots
 

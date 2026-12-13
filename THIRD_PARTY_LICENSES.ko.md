@@ -27,8 +27,31 @@ BomLens(Apache-2.0)는 자체 코드를 셸 스크립트로 두고, SBOM 생성�
 | scanoss (scanoss.py) | vendored 오픈소스 식별(기본 포함, 끄려면 `SBOM_SCANOSS=false`) | MIT (동봉 데이터셋 `osadl-copyleft.json`은 CC-BY-4.0) | https://github.com/scanoss/scanoss.py |
 | owasp-aibom-generator | AI 모델 SBOM 생성(opt-in `SBOM_AIBOM`, 별도 이미지 `bomlens-aibom`; HuggingFace API 호출) | Apache-2.0 | https://github.com/GenAI-Security-Project/aibom-generator |
 | jq | SBOM 가공(헬퍼) | MIT (일부 컴포넌트 BSD/ICU/Lucent) | https://github.com/jqlang/jq |
+| Conan | C/C++ 소스 스캔에서 Conan 의존성 그래프 해석(`conan graph info`, recipe만 읽음. `/opt/conan`의 별도 환경에 설치, 아래 참조) | MIT | https://github.com/conan-io/conan |
 
 > 데이터: NVD(취약점 출처)는 public domain이며 "NIST/NVD" 출처 표시가 요구됩니다.
+
+### Conan과 함께 설치되는 파이썬 패키지
+
+Conan과 그 의존성은 이미지를 빌드할 때 `docker/conan-requirements.txt`를 기준으로 `/opt/conan`의 별도 가상 환경에 설치됩니다. 이 파일은 모든 버전을 파일 해시와 함께 고정하므로 아래 표가 이미지에 들어 있는 그대로입니다. 각 패키지의 라이선스 원문은 이미지 안 `/opt/conan/lib/python3.12/site-packages/`의 `*.dist-info/` 디렉터리에 남아 있고, SPDX 원문은 `/usr/local/lib/sbom/licenses/`에도 있습니다.
+
+| 패키지 | 버전 | 라이선스 (SPDX) | Source |
+|--------|------|------------------|--------|
+| conan | 2.34.0 | MIT | https://github.com/conan-io/conan |
+| certifi | 2026.11.20 | MPL-2.0 (수정 없이 소스 형태로 포함) | https://github.com/certifi/python-certifi |
+| charset-normalizer | 3.5.3 | MIT | https://github.com/jawah/charset_normalizer |
+| colorama | 0.4.6 | BSD-3-Clause | https://github.com/tartley/colorama |
+| distro | 1.9.0 | Apache-2.0 | https://github.com/python-distro/distro |
+| fasteners | 0.20 | Apache-2.0 | https://github.com/harlowja/fasteners |
+| idna | 3.20 | BSD-3-Clause | https://github.com/kjd/idna |
+| Jinja2 | 3.1.6 | BSD-3-Clause | https://github.com/pallets/jinja |
+| MarkupSafe | 3.0.4 | BSD-3-Clause | https://github.com/pallets/markupsafe |
+| patch-ng | 1.19.1 | MIT | https://github.com/conan-io/python-patch-ng |
+| PyYAML | 6.0.4 | MIT | https://github.com/yaml/pyyaml |
+| requests | 2.34.2 | Apache-2.0 | https://github.com/psf/requests |
+| truststore | 0.10.5 | MIT | https://github.com/sethmlarson/truststore |
+| urllib3 | 2.8.0 | MIT | https://github.com/urllib3/urllib3 |
+| pip (이 환경 자체의 설치 도구) | 25.0.1 (베이스 이미지 Python에 포함된 판) | MIT | https://github.com/pypa/pip |
 
 ### 동봉된 데이터 스냅샷
 
