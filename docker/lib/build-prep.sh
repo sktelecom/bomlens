@@ -1962,6 +1962,7 @@ fi
 # before its release runtime classpath was read: the same filter then keeps no
 # component a Gradle configuration gave (only the app's own modules).
 ANDROID_RELEASE_SET=""
+ANDROID_RELEASE_FILES=""
 ANDROID_RELEASE_UNRESOLVED=""
 GRADLE_RUNTIME_SET=""
 
@@ -2344,6 +2345,46 @@ if { [ -f build.gradle ] || [ -f build.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN"
         | sed -n 's/^\(Gradle [0-9][^ ]*\).*/\1/p' | head -1)
     log "gradle: ${GRADLEW_SH:+$GRADLEW_SH }$GRADLEW runs ${_gradle_v:-a Gradle whose version could not be read}"
 
+    # The files of the release runtime classpath, one "group:artifact:version
+    # <TAB> path" line each, in ANDROID_RELEASE_FILES, for the empty-jar check
+    # before the release-scope filter (android_contentless_jars). The
+    # dependencies task above reads POMs only, so the jars and AARs are
+    # resolved here, once per module, with an init script outside the tree.
+    # It runs without prep_step: a failure or a timeout only leaves the check
+    # out, and every component stays.
+    android_release_files() {
+        ANDROID_RELEASE_FILES=""
+        [ -n "$1" ] || return 0
+        _arf_init=$(mktemp).gradle
+        cat > "$_arf_init" <<'ARTIFACTS_GRADLE'
+allprojects { p ->
+  p.tasks.register('bomlensReleaseFiles') {
+    doLast {
+      def c = p.configurations.findByName(System.getProperty('bomlens.cfg'))
+      if (c == null) return
+      def sb = new StringBuilder()
+      c.incoming.artifactView { it.lenient(true) }.artifacts.each { a ->
+        def id = a.id.componentIdentifier
+        if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+          sb.append(id.group + ':' + id.module + ':' + id.version + '\t' + a.file + '\n')
+        }
+      }
+      new File(System.getProperty('bomlens.out')).append(sb.toString())
+    }
+  }
+}
+ARTIFACTS_GRADLE
+        _arf_out=$(mktemp)
+        printf '%s' "$1" | while read -r _arf_s _arf_cfg; do
+            [ -n "$_arf_cfg" ] || continue
+            run_supervised_timeout "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" --no-daemon ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain \
+                -I "$_arf_init" "-Dbomlens.cfg=$_arf_cfg" "-Dbomlens.out=$_arf_out" "${_arf_s}:bomlensReleaseFiles" >/dev/null 2>&1 \
+                || log "android: the release classpath files of ${_arf_s:-:} could not be listed; its jars are all kept"
+        done
+        rm -f "$_arf_init"
+        if [ -s "$_arf_out" ]; then ANDROID_RELEASE_FILES="$_arf_out"; else rm -f "$_arf_out"; fi
+    }
+
     # Android scope fix: cdxgen resolves EVERY Gradle configuration, so an AGP
     # project drags its build/test toolchain (androidTestUtil, Unified Test
     # Platform, lint, ddmlib, grpc/netty) into the SBOM as if it shipped in the
@@ -2368,6 +2409,7 @@ if { [ -f build.gradle ] || [ -f build.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN"
         # Their output goes to a file, not $(...): prep_step records the label
         # in this shell, which a command substitution's subshell would lose.
         _aout=$(mktemp); _atimeout=""; _afailed=""; _aunres=$(mktemp)
+        _arel_pairs=""
         prep_step android-release-classpath "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" --no-daemon ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain projects > "$_aout"
         case "$?" in 0) ;; 124) _atimeout=1 ;; *) _afailed=1 ;; esac
         _subs=$(sed -n "s/.*Project '\(:[A-Za-z0-9:._-]*\)'.*/\1/p" "$_aout")
@@ -2397,6 +2439,8 @@ if { [ -f build.gradle ] || [ -f build.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN"
                    || printf '%s\n' "$_cands" | head -1)
             [ -n "$_cfg" ] || continue
             log "android: ${_s:-:} -> --configuration $_cfg"
+            _arel_pairs="$_arel_pairs$_s $_cfg
+"
             # Extract that config's subtree as resolved group:artifact:version
             # (gradle_gav above).
             # Entries Gradle marks FAILED go to $_aunres.
@@ -2413,6 +2457,7 @@ if { [ -f build.gradle ] || [ -f build.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN"
             sort -u "$_relset" -o "$_relset"
             ANDROID_RELEASE_SET="$_relset"
             log "android: release runtime set = $(wc -l < "$_relset") components"
+            android_release_files "$_arel_pairs"
         else
             rm -f "$_relset"
             # No release configuration: not an Android app (a Java Gradle
@@ -4593,6 +4638,32 @@ fi
 # An Android app whose release runtime classpath could not be read
 # (ANDROID_RELEASE_UNRESOLVED) goes through it with an empty set: every
 # component a Gradle configuration gave is dropped.
+# A jar on the release classpath that holds nothing the app packaging takes
+# (no class file and no Java resource outside META-INF, except
+# META-INF/services; Kotlin .kotlin_metadata files are left out of an APK too)
+# puts nothing in the APK: kotlin-stdlib-jdk7 and -jdk8 from Kotlin 1.8 on are
+# empty, and kotlin-stdlib-common holds Kotlin metadata only. $1 holds
+# "group:artifact:version <TAB> path" lines (android_release_files); the
+# group:artifact:version of each such jar is written to the file named by $2.
+# An AAR, a file that is not there, or a jar unzip cannot list is kept.
+android_contentless_jars() {
+    : > "$2"
+    [ -n "$1" ] && [ -s "$1" ] || return 0
+    command -v unzip >/dev/null 2>&1 || return 0
+    _acj_tab=$(printf '\t')
+    while IFS="$_acj_tab" read -r _acj_gav _acj_jar; do
+        case "$_acj_jar" in *.jar) ;; *) continue ;; esac
+        [ -f "$_acj_jar" ] || continue
+        _acj_list=$(unzip -Z1 "$_acj_jar" 2>/dev/null) || continue
+        [ -n "$_acj_list" ] || continue
+        if ! printf '%s\n' "$_acj_list" | grep -v '/$' | grep -v '\.kotlin_metadata$' \
+                | grep -v '^META-INF/' | grep -q . \
+           && ! printf '%s\n' "$_acj_list" | grep -q '^META-INF/services/[^/][^/]*$'; then
+            printf '%s\n' "$_acj_gav" >> "$2"
+        fi
+    done < "$1"
+}
+
 _flt_set=""; _flt_label=""
 if [ -n "${ANDROID_RELEASE_SET:-}" ]; then
     _flt_set="$ANDROID_RELEASE_SET"; _flt_label=android
@@ -4613,7 +4684,10 @@ if [ "${rc:-1}" -eq 0 ] && [ -n "$_flt_set" ] && { [ -s "$_flt_set" ] || [ "$_fl
     _flt=$(mktemp).js
     cat > "$_flt" <<'FILTER_JS'
 const fs = require('fs');
-const [bomPath, relPath, label] = process.argv.slice(2);
+const [bomPath, relPath, label, emptyPath] = process.argv.slice(2);
+// Release classpath jars that put nothing in the APK (android_contentless_jars).
+const empty = new Set(emptyPath ? (() => { try { return fs.readFileSync(emptyPath, 'utf8').split('\n').filter(Boolean); } catch (e) { return []; } })() : []);
+const emptyDropped = [];
 const GRADLE_ORIGIN = new Set(['cdx:gradle:GradleRootPath', 'internal:GradleProfileName', 'GradleProfileName']);
 const fromGradle = c => (c.properties || []).some(p => GRADLE_ORIGIN.has(p.name));
 let bom;
@@ -4641,6 +4715,7 @@ const keep = c => {
     const [grp, art, ver] = g.split(':');
     if (/-bom$/.test(art)) return false;
     if (rel.has(grp + ':' + art + '-jvm:' + ver) || rel.has(grp + ':' + art + '-android:' + ver)) return false;
+    if (empty.has(g)) { emptyDropped.push(g); return false; }
   }
   return true;
 };
@@ -4670,11 +4745,18 @@ if (Array.isArray(bom.dependencies)) {
 fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
 process.stderr.write('[build-prep] ' + (label === 'android-unresolved' ? 'android' : (label || 'android')) + ': kept ' + bom.components.length + ' of ' + before + ' components'
   + (rescoped ? ', ' + rescoped + ' on the runtime classpath set to scope required' : '') + '\n');
+if (emptyDropped.length) process.stderr.write('[build-prep] android: left out ' + emptyDropped.length
+  + ' release classpath jar(s) with no class file or resource the APK takes: ' + [...new Set(emptyDropped)].sort().join(', ') + '\n');
 FILTER_JS
-    node "$_flt" "$OUT" "$_flt_set" "$_flt_label" || log "$_flt_label: filter skipped (non-fatal)"
-    rm -f "$_flt"
+    _flt_empty=""
+    if [ "$_flt_label" = android ]; then
+        _flt_empty=$(mktemp)
+        android_contentless_jars "${ANDROID_RELEASE_FILES:-}" "$_flt_empty"
+    fi
+    node "$_flt" "$OUT" "$_flt_set" "$_flt_label" "$_flt_empty" || log "$_flt_label: filter skipped (non-fatal)"
+    rm -f "$_flt" ${_flt_empty:+"$_flt_empty"}
 fi
-rm -f ${ANDROID_RELEASE_SET:+"$ANDROID_RELEASE_SET"} ${GRADLE_RUNTIME_SET:+"$GRADLE_RUNTIME_SET"}
+rm -f ${ANDROID_RELEASE_SET:+"$ANDROID_RELEASE_SET"} ${GRADLE_RUNTIME_SET:+"$GRADLE_RUNTIME_SET"} ${ANDROID_RELEASE_FILES:+"$ANDROID_RELEASE_FILES"}
 
 # Node production-scope filter: keep only npm components in the resolved production
 # set; drop the devDependencies tree cdxgen pulls in from package.json. Keep non-npm
@@ -5088,8 +5170,9 @@ GOSCOPE_JS
     rm -f "$_gscope_list" "$_gscope_one"
 fi
 
-# BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided dependencies, and
-# what they bring in, marked bomlens:mavenScope=provided.
+# BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided and system
+# dependencies, and what they bring in, marked bomlens:mavenScope=provided or
+# system.
 # Scope filter (Maven, PHP/Composer): cdxgen tags each component's resolved
 # scope itself (Maven: compile/runtime -> required, test -> optional,
 # provided/system -> excluded; Composer: require -> required, require-dev ->
@@ -5125,10 +5208,16 @@ const isTarget = c => (c.purl || '').startsWith(purlPrefix);
 const guardScopes = guard === 'any' ? ['required', 'optional', 'excluded'] : ['required'];
 const hasScopes = bom.components.some(c => isTarget(c) && guardScopes.includes(c.scope));
 if (!hasScopes) process.exit(0);   // scopes not populated (e.g. syft fallback): leave as-is
-// Maven: cdxgen writes "excluded" for both provided and system. A system
-// dependency is a jar the project carries and ships, and it has to be declared
-// as such in a pom.xml, so those are read here and kept.
+// Maven: cdxgen writes "excluded" for both provided and system. Maven leaves a
+// system dependency off the runtime classpath, so the war and ear plugins, the
+// assembly descriptors built on the runtime scope and Spring Boot's repackage
+// do not package it: like a provided one, the environment the artifact is
+// deployed to supplies it. The one packaging that takes it by a switch is
+// Spring Boot's repackage with <includeSystemScope>true</includeSystemScope>;
+// a POM that sets it keeps its system dependencies. They are read from the
+// pom.xml files here.
 const system = new Set();
+let systemShipped = false;
 const readPoms = (dir, depth) => {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
@@ -5138,6 +5227,7 @@ const readPoms = (dir, depth) => {
     } else if (e.name === 'pom.xml') {
       let xml = '';
       try { xml = fs.readFileSync(path.join(dir, e.name), 'utf8').replace(/<!--[\s\S]*?-->/g, ''); } catch (err) { continue; }
+      if (/<includeSystemScope>\s*true\s*<\/includeSystemScope>/.test(xml)) systemShipped = true;
       for (const block of xml.match(/<dependency>[\s\S]*?<\/dependency>/g) || []) {
         const own = block.replace(/<exclusions>[\s\S]*?<\/exclusions>/g, '');
         const value = tag => ((new RegExp('<' + tag + '>\\s*([^<]*?)\\s*</' + tag + '>').exec(own)) || [])[1];
@@ -5154,8 +5244,9 @@ const mark = (c, value) => {
 if (maven) {
   for (const c of bom.components) {
     if (!isTarget(c) || c.scope !== 'excluded') continue;
-    if (system.has(c.group + ':' + c.name)) { c.scope = 'required'; mark(c, 'system'); }
-    else if (includeProvided) mark(c, 'provided');
+    const isSystem = system.has(c.group + ':' + c.name);
+    if (isSystem && systemShipped) { c.scope = 'required'; mark(c, 'system'); }
+    else if (includeProvided) mark(c, isSystem ? 'system' : 'provided');
   }
 }
 const keep = c => !isTarget(c) || (c.scope !== 'optional'

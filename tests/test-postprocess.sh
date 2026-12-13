@@ -5275,20 +5275,23 @@ printf '%s' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"propertie
 [ "$(bash "$LIB/assess-completeness.sh" "$NDO/cmp.json" "$NDO/cmp")" = unreliable ] \
     && pass "a declared-only result is graded unreliable" || fail "grade: $(jq -r .grade "$NDO/cmp_completeness.json" 2>/dev/null)"
 
-echo "== maven-system-provided: the shipped system jar stays; provided stays only when asked =="
+echo "== maven-system-provided: system and provided stay only when asked or packaged by Spring Boot =="
 if command -v node >/dev/null 2>&1; then
     MSP="$WORK/msp"; mkdir -p "$MSP"
     sed -n "/<<'SFILTER_JS'$/,/^SFILTER_JS$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$MSP/f.js"
-    printf '%s' '<project><dependencies><!-- <dependency><groupId>g</groupId><artifactId>prov</artifactId><scope>system</scope></dependency> --><dependency><groupId>g</groupId><artifactId>sys</artifactId><scope>system</scope></dependency></dependencies></project>' > "$MSP/pom.xml"
+    msp_pom='<project><dependencies><!-- <dependency><groupId>g</groupId><artifactId>prov</artifactId><scope>system</scope></dependency> --><dependency><groupId>g</groupId><artifactId>sys</artifactId><scope>system</scope></dependency></dependencies>'
     msp_run() {
+        printf '%s' "$msp_pom$2</project>" > "$MSP/pom.xml"
         printf '%s' '{"components":[{"group":"g","name":"app","scope":"required","purl":"pkg:maven/g/app@1"},{"group":"g","name":"sys","scope":"excluded","purl":"pkg:maven/g/sys@1"},{"group":"g","name":"prov","scope":"excluded","purl":"pkg:maven/g/prov@1"},{"group":"g","name":"opt","scope":"optional","purl":"pkg:maven/g/opt@1"}]}' > "$MSP/bom.json"
         (cd "$MSP" && node f.js bom.json pkg:maven/ any "$1" 2>/dev/null)
         jq -r '[.components[] | .name + ":" + ([.properties[]?.value] | join(""))] | join(" ")' "$MSP/bom.json"
     }
-    msp=$(msp_run "")
-    [ "$msp" = "app: sys:system" ] && pass "system stays, provided and optional are left out" || fail "default: $msp"
-    msp=$(msp_run 1)
-    [ "$msp" = "app: sys:system prov:provided" ] && pass "provided stays when asked, marked" || fail "include provided: $msp"
+    msp=$(msp_run "" "")
+    [ "$msp" = "app:" ] && pass "system, provided and optional are left out" || fail "default: $msp"
+    msp=$(msp_run 1 "")
+    [ "$msp" = "app: sys:system prov:provided" ] && pass "system and provided stay when asked, marked" || fail "include provided: $msp"
+    msp=$(msp_run "" '<build><plugins><plugin><artifactId>spring-boot-maven-plugin</artifactId><configuration><includeSystemScope>true</includeSystemScope></configuration></plugin></plugins></build>')
+    [ "$msp" = "app: sys:system" ] && pass "system stays when Spring Boot repackage includes it" || fail "includeSystemScope: $msp"
 else
     echo "  SKIP: node is not installed"
 fi
@@ -17548,6 +17551,54 @@ af_got="$(jq -r '[.components[].purl|sub("pkg:maven/";"")]|sort|join(",")' "$AF/
     && pass "android filter: a BOM and a Multiplatform root are dropped, the -jvm modules and ordinary artifacts stay" \
     || fail "android filter: BOM and Multiplatform root" "$af_got"
 rm -rf "$AF"
+
+# Android release filter: a release classpath jar with no class file and no
+# resource the APK takes (empty, or Kotlin metadata only) is dropped; one with
+# a class, a resource, a META-INF/services entry, an AAR, or a listed file that
+# is not there stays.
+if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+    AE="$(mktemp -d)"
+    sed -n "/^    cat > \"\$_flt\" <<'FILTER_JS'\$/,/^FILTER_JS\$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$AE/flt.js"
+    sed -n '/^android_contentless_jars() {$/,/^}$/p' "$LIB/build-prep.sh" > "$AE/fn.sh"
+    python3 - "$AE/cache" <<'PY'
+import os, sys, zipfile
+root = sys.argv[1]
+os.makedirs(root, exist_ok=True)
+files = open(os.path.join(root, "files.tsv"), "w")
+def art(g, a, v, ext, entries):
+    d = os.path.join(root, g, a, v, "0123abcd")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, f"{a}-{v}.{ext}")
+    with zipfile.ZipFile(f, "w") as z:
+        for e in entries:
+            z.writestr(e, "" if e.endswith("/") else "x")
+    files.write(f"{g}:{a}:{v}\t{f}\n")
+art("g", "empty", "1", "jar", ["META-INF/", "META-INF/MANIFEST.MF", "META-INF/versions/9/module-info.class"])
+art("g", "meta", "1", "jar", ["META-INF/MANIFEST.MF", "META-INF/meta.kotlin_module", "kotlin/A.kotlin_metadata"])
+art("g", "svc", "1", "jar", ["META-INF/MANIFEST.MF", "META-INF/services/p.Spi"])
+art("g", "code", "1", "jar", ["META-INF/MANIFEST.MF", "p/A.class"])
+art("g", "res", "1", "jar", ["META-INF/MANIFEST.MF", "p/data.txt"])
+art("g", "lib", "1", "aar", ["AndroidManifest.xml", "res/values/values.xml"])
+files.write(f"g:absent:1\t{root}/g/absent/1/0123abcd/absent-1.jar\n")
+files.close()
+PY
+    printf 'g:empty:1\ng:meta:1\ng:svc:1\ng:code:1\ng:res:1\ng:lib:1\ng:absent:1\n' > "$AE/rel"
+    jq -n '{components:["empty","meta","svc","code","res","lib","absent"]
+      | map({type:"library",name:.,purl:("pkg:maven/g/"+.+"@1?type=jar")})}' > "$AE/bom.json"
+    (
+        # shellcheck disable=SC1091
+        . "$AE/fn.sh"
+        android_contentless_jars "$AE/cache/files.tsv" "$AE/empty"
+    )
+    node "$AE/flt.js" "$AE/bom.json" "$AE/rel" android "$AE/empty" >/dev/null 2>&1
+    ae_got="$(jq -r '[.components[].name]|join(",")' "$AE/bom.json" 2>/dev/null)"
+    [ "$ae_got" = "svc,code,res,lib,absent" ] \
+        && pass "android filter: an empty or Kotlin-metadata-only jar is dropped; classes, resources, services, an AAR and a missing file stay" \
+        || fail "android filter: contentless jars" "$ae_got (listed: $(tr '\n' ' ' < "$AE/empty" 2>/dev/null))"
+    rm -rf "$AE"
+else
+    echo "  SKIP: unzip, python3 or node unavailable"
+fi
 
 # A jar read as a component: its temporary path becomes the file's path and it
 # gets the file's hashes, unless the name is ambiguous or hashes exist.
