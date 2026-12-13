@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.14] - 2026-12-13
+
+### Added
+
+- C/C++ source scans with `conanfile.txt` resolve the dependency graph with the Conan 2 client in the image (`conan graph info`, which builds nothing), so packages that a recipe requires in turn are listed with their versions, licenses and dependency tree. Build tools and test requirements are left out. A committed `conan.lock` is read as it is.
+- `BOMLENS_GO_TARGET_PLATFORM` (`<goos>/<goarch>`, default `linux/amd64`) names the platform whose build decides which Go modules a source scan lists.
+- The review screen of the web UI offers to carry over the source match decisions of the most recent earlier scan of the same project that still hold for the current files. The carry can be undone as a whole.
+
+### Changed
+
+- Go source scans list the modules that the build for the target platform compiles in, so a scan gives the same modules on every host. Modules built only for another of `linux/amd64`, `darwin/amd64` and `windows/amd64` get scope `excluded` and the property `bomlens:go-build-platforms`; modules in no build are left out.
+- Maven `system` dependencies are left out, as Maven keeps them off the runtime classpath, unless Spring Boot's repackage sets `includeSystemScope`. `BOMLENS_MAVEN_INCLUDE_PROVIDED=1` keeps them with `provided` ones.
+- Android scans leave out release classpath jars with no class file and no resource for the APK, such as the empty `kotlin-stdlib-jdk7` and `kotlin-stdlib-jdk8`.
+
+### Fixed
+
+- Compressed firmware images such as `*.img.gz` are scanned in firmware mode.
+- OpenWrt apk packages in a firmware image are matched through the CPE index, and file-level components that a package already owns are dropped. Kernel modules that no package owns take the kernel version.
+- Ruby scans no longer list the Bundler that resolved a `Gemfile.lock` unless the project declares it.
+- Library and Lesser GPL v2 license names map to the matching `LGPL-2.0` or `LGPL-2.1` identifier, and every license of a PyPI package is kept when cdxgen folds them into one entry.
+- A long scan target in the result header of the web UI no longer widens a narrow screen.
+
 ## [v1.15.13] - 2026-12-12
 
 ### Changed
