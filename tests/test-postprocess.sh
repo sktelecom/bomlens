@@ -13039,6 +13039,68 @@ else
     echo "  SKIP: node not installed; Gemfile group reader not exercised"
 fi
 
+echo "== ruby: the Bundler that resolved the lock is not a component unless the project declares it =="
+PREP="$ROOT_DIR/docker/lib/build-prep.sh"
+if command -v node >/dev/null 2>&1; then
+    sed -n "/<<'BUNDLEDWITH_JS'/,/^BUNDLEDWITH_JS\$/p" "$PREP" | sed '1d;$d' > "$WORK/bundledwith.js"
+    bw_bom() {  # cdxgen's shape: bundler from BUNDLED WITH, hung under the project
+        cat > "$1" <<'EOF_BW'
+{"bomFormat":"CycloneDX","metadata":{"component":{"bom-ref":"pkg:gem/app@latest"}},
+ "components":[
+  {"bom-ref":"pkg:gem/bundler@4.0.24","purl":"pkg:gem/bundler@4.0.24","name":"bundler","version":"4.0.24",
+   "properties":[{"name":"cdx:gem:bundledWith","value":"true"},{"name":"internal:SrcFile","value":"Gemfile.lock"}]},
+  {"bom-ref":"pkg:gem/rack@3.0.8","purl":"pkg:gem/rack@3.0.8","name":"rack","version":"3.0.8"}],
+ "dependencies":[
+  {"ref":"pkg:gem/app@latest","dependsOn":["pkg:gem/bundler@4.0.24","pkg:gem/rack@3.0.8"]},
+  {"ref":"pkg:gem/rack@3.0.8","dependsOn":[]}]}
+EOF_BW
+    }
+    bw_purls() { jq -c '[.components[].purl]' "$1"; }
+    mkdir -p "$WORK/bw/plain" "$WORK/bw/declared" "$WORK/bw/gemspec" "$WORK/bw/lockdep"
+    printf 'source "https://rubygems.org"\ngem "rack", "3.0.8"\n' > "$WORK/bw/plain/Gemfile"
+    # Bundler 2.6 and later list the resolving Bundler under CHECKSUMS too.
+    printf 'GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (3.0.8)\n\nDEPENDENCIES\n  rack (= 3.0.8)\n\nCHECKSUMS\n  bundler (4.0.24) sha256=16ca\n  rack (3.0.8) sha256=9c2c\n\nBUNDLED WITH\n   4.0.24\n' > "$WORK/bw/plain/Gemfile.lock"
+    printf 'source "https://rubygems.org"\ngem "rack"\ngem "bundler", ">= 2"\n' > "$WORK/bw/declared/Gemfile"
+    printf 'Gem::Specification.new do |s|\n  s.add_runtime_dependency "bundler"\nend\n' > "$WORK/bw/gemspec/tool.gemspec"
+    printf 'GEM\n  specs:\n    rack (3.0.8)\n    tool (1.0)\n      bundler (>= 1.15)\n\nDEPENDENCIES\n  tool\n\nBUNDLED WITH\n   4.0.24\n' > "$WORK/bw/lockdep/Gemfile.lock"
+    for d in plain declared gemspec lockdep; do
+        bw_bom "$WORK/bw/$d.json"
+        ( cd "$WORK/bw/$d" && find . -type f > "$WORK/bw/$d.list" )
+        ( cd "$WORK/bw/$d" && node "$WORK/bundledwith.js" "$WORK/bw/$d.json" "$WORK/bw/$d.list" 2>/dev/null )
+    done
+    if [ "$(bw_purls "$WORK/bw/plain.json")" = '["pkg:gem/rack@3.0.8"]' ] \
+       && jq -e '([.dependencies[] | select(.ref=="pkg:gem/app@latest") | .dependsOn][0] == ["pkg:gem/rack@3.0.8"])
+                 and ([.metadata.properties[] | select(.name=="bomlens:excluded-components") | .value][0] == "pkg:gem/bundler@4.0.24")' \
+              "$WORK/bw/plain.json" >/dev/null 2>&1; then
+        pass "the BUNDLED WITH Bundler is dropped from the components and the graph, and recorded as excluded"
+    else
+        fail "BUNDLED WITH Bundler kept" "$(jq -c '[.components[].purl], .dependencies, .metadata' "$WORK/bw/plain.json" 2>&1)"
+    fi
+    _bw_kept=""
+    for d in declared gemspec lockdep; do
+        [ "$(bw_purls "$WORK/bw/$d.json")" = '["pkg:gem/bundler@4.0.24","pkg:gem/rack@3.0.8"]' ] || _bw_kept="$_bw_kept $d"
+    done
+    [ -z "$_bw_kept" ] \
+        && pass "Bundler stays when a Gemfile, a gemspec runtime dependency or a locked gem requires it" \
+        || fail "Bundler dropped although declared:$_bw_kept"
+    # A gem that requires it in the dependency graph keeps it too.
+    bw_bom "$WORK/bw/edge.json"
+    jq '.dependencies[1].dependsOn = ["pkg:gem/bundler@4.0.24"]' "$WORK/bw/edge.json" > "$WORK/bw/edge.tmp" && mv "$WORK/bw/edge.tmp" "$WORK/bw/edge.json"
+    ( cd "$WORK/bw/plain" && node "$WORK/bundledwith.js" "$WORK/bw/edge.json" "$WORK/bw/plain.list" 2>/dev/null )
+    [ "$(bw_purls "$WORK/bw/edge.json")" = '["pkg:gem/bundler@4.0.24","pkg:gem/rack@3.0.8"]' ] \
+        && pass "Bundler stays when another gem depends on it in the graph" \
+        || fail "Bundler dropped although a gem depends on it" "$(bw_purls "$WORK/bw/edge.json")"
+    # A gem named bundler without cdxgen's BUNDLED WITH marker is left alone.
+    bw_bom "$WORK/bw/nomark.json"
+    jq '.components[0].properties = []' "$WORK/bw/nomark.json" > "$WORK/bw/nomark.tmp" && mv "$WORK/bw/nomark.tmp" "$WORK/bw/nomark.json"
+    ( cd "$WORK/bw/plain" && node "$WORK/bundledwith.js" "$WORK/bw/nomark.json" "$WORK/bw/plain.list" 2>/dev/null )
+    [ "$(bw_purls "$WORK/bw/nomark.json")" = '["pkg:gem/bundler@4.0.24","pkg:gem/rack@3.0.8"]' ] \
+        && pass "a bundler component without the BUNDLED WITH marker is untouched" \
+        || fail "unmarked bundler dropped"
+else
+    echo "  SKIP: node not installed; Bundler resolver filter not exercised"
+fi
+
 echo "== maven non-deployed-module filter: skip resolution and dependency-graph reachability =="
 PREP="$ROOT_DIR/docker/lib/build-prep.sh"
 if command -v node >/dev/null 2>&1; then
