@@ -3,6 +3,10 @@
 
   "_comment_license": "Optional spdx_license per entry: the project's OFFICIAL license as an exact SPDX identifier (or a valid SPDX expression for dual/multi-license). enrich-cpe.sh fills CycloneDX licenses[] from this ONLY when the component has no license yet (syft leaves opkg/dpkg packages license-null). Accuracy is legal-grade: ONLY confirmed upstream licenses are listed, GPL '-only' vs '-or-later' is distinguished, and version-dependent or genuinely mixed packages (openssl, mbedtls, glibc, util-linux, ...) carry NO spdx_license on purpose (an empty license is safer than a wrong one).",
 
+  "_comment_license_since": "Optional spdx_license_since per entry: a list of {since, license} for a project whose license changed at a known release. The last entry whose since is at or below the component's version wins; below the first, spdx_license applies. With such a list, a component whose version cannot be compared as dotted numbers gets no license.",
+
+  "_comment_purl_types": "Optional purl_types per entry: the purl types the entry applies to (a component with no purl always qualifies). For a short name that other ecosystems also use for unrelated packages.",
+
   "busybox":        { "cpe_vendor": "busybox",                 "cpe_product": "busybox",        "spdx_license": "GPL-2.0-only" },
   "dnsmasq":        { "cpe_vendor": "thekelleys",              "cpe_product": "dnsmasq",        "spdx_license": "GPL-2.0-only OR GPL-3.0-only" },
   "dropbear":       { "cpe_vendor": "dropbear_ssh_project",    "cpe_product": "dropbear_ssh",   "spdx_license": "MIT" },
@@ -43,7 +47,11 @@
   "sqlite3":        { "cpe_vendor": "sqlite",                  "cpe_product": "sqlite",         "spdx_license": "blessing" },
   "libsqlite3":     { "cpe_vendor": "sqlite",                  "cpe_product": "sqlite",         "spdx_license": "blessing" },
 
-  "libpng":         { "cpe_vendor": "libpng",                  "cpe_product": "libpng",         "spdx_license": "Libpng" },
+  "libpng":         { "cpe_vendor": "libpng",                  "cpe_product": "libpng",         "spdx_license": "Libpng",
+                      "spdx_license_since": [ { "since": "1.6.36", "license": "libpng-2.0" } ] },
+  "fmt":            { "cpe_vendor": "fmt",                     "cpe_product": "fmt",            "spdx_license": "BSD-2-Clause",
+                      "spdx_license_since": [ { "since": "7.0.0", "license": "MIT" } ],
+                      "purl_types": [ "conan", "generic", "github" ] },
   "libjpeg":        { "cpe_vendor": "ijg",                     "cpe_product": "libjpeg",        "spdx_license": "IJG" },
   "libjpeg-turbo":  { "cpe_vendor": "libjpeg-turbo",          "cpe_product": "libjpeg-turbo" },
 

@@ -2020,6 +2020,37 @@ else
     fail "a second enrichment pass changed the SBOM"
 fi
 
+echo "== name-map license by version and by purl type =="
+cat > "$WORK/licver.json" <<'LVBOM'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "library", "name": "libpng", "version": "1.6.55", "purl": "pkg:conan/libpng@1.6.55" },
+  { "type": "library", "name": "libpng", "version": "1.6.36", "purl": "pkg:conan/libpng@1.6.36" },
+  { "type": "library", "name": "libpng", "version": "1.6.35", "purl": "pkg:conan/libpng@1.6.35" },
+  { "type": "library", "name": "libpng", "version": "1.2.59-r0" },
+  { "type": "library", "name": "libpng", "version": "git-abc" },
+  { "type": "library", "name": "fmt", "version": "11.2.0", "purl": "pkg:conan/fmt@11.2.0" },
+  { "type": "library", "name": "fmt", "version": "6.2.1", "purl": "pkg:conan/fmt@6.2.1" },
+  { "type": "library", "name": "fmt", "version": "1.0.0", "purl": "pkg:npm/fmt@1.0.0" }
+] }
+LVBOM
+bash "$LIB/enrich-cpe.sh" "$WORK/licver.json" >/dev/null 2>&1
+lv() { jq -c --arg n "$1" --arg v "$2" '[.components[] | select(.name==$n and .version==$v) | (.licenses // []) | map(.license.id)][0]' "$WORK/licver.json"; }
+[ "$(lv libpng 1.6.55)" = '["libpng-2.0"]' ] && [ "$(lv libpng 1.6.36)" = '["libpng-2.0"]' ] \
+    && pass "libpng from 1.6.36 takes the PNG Reference Library License version 2" \
+    || fail "libpng 1.6.55=$(lv libpng 1.6.55) 1.6.36=$(lv libpng 1.6.36)"
+[ "$(lv libpng 1.6.35)" = '["Libpng"]' ] && [ "$(lv libpng 1.2.59-r0)" = '["Libpng"]' ] \
+    && pass "libpng before 1.6.36 keeps the older libpng license" \
+    || fail "libpng 1.6.35=$(lv libpng 1.6.35) 1.2.59-r0=$(lv libpng 1.2.59-r0)"
+[ "$(lv libpng git-abc)" = '[]' ] \
+    && pass "a version that cannot be compared gets no version-dependent license" \
+    || fail "libpng git-abc=$(lv libpng git-abc)"
+[ "$(lv fmt 11.2.0)" = '["MIT"]' ] && [ "$(lv fmt 6.2.1)" = '["BSD-2-Clause"]' ] \
+    && pass "fmt is MIT from 7.0.0 and BSD-2-Clause before" \
+    || fail "fmt 11.2.0=$(lv fmt 11.2.0) 6.2.1=$(lv fmt 6.2.1)"
+[ "$(jq -c '.components[] | select(.purl=="pkg:npm/fmt@1.0.0") | [.licenses // "ABSENT", .cpe // "ABSENT"]' "$WORK/licver.json")" = '["ABSENT","ABSENT"]' ] \
+    && pass "an entry limited to some purl types leaves another ecosystem's package alone" \
+    || fail "npm fmt was enriched"
+
 echo "== F-1: firmware CPE enrichment (Plan 1) — whitelist + version normalization =="
 cp "$FIX/firmware-no-cpe.json" "$WORK/fw.json"
 bash "$LIB/enrich-cpe.sh" "$WORK/fw.json" >/dev/null 2>&1
@@ -11745,6 +11776,157 @@ CMETA
         || fail "no-list itoa=$(jq -c '.components[] | select(.name=="itoa") | .licenses' "$WORK/cargo-bom-nolist.json")"
 else
     echo "  SKIP: node or jq not available"
+fi
+
+echo "== conan: build and test requirements, recipe dependencies and CMake duplicates =="
+# cdxgen reads conanfile.txt line by line and the CMake files beside it by
+# find_package() name. build-prep.sh removes build and test requirements by
+# the conanfile.txt sections and the CMake duplicates; conan-graph.py (BomLens
+# image) then corrects the Conan packages from the resolved graph.
+if command -v node >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    sed -n "/cat > \"\$_cn_dir\/pass.js\" <<'CONAN_PASS'/,/^CONAN_PASS\$/p" "$LIB/build-prep.sh" \
+        | sed '1d;$d' > "$WORK/conan-pass.js"
+    [ -s "$WORK/conan-pass.js" ] \
+        && pass "conan pass script extracted from build-prep.sh" \
+        || fail "could not extract the conan pass from build-prep.sh"
+    cat > "$WORK/conanfile.txt" <<'CONANTXT'
+[requires]
+fmt/11.2.0
+libpng/1.6.55
+bzip2/1.0.8   # pinned
+
+[tool_requires]
+ninja/1.12.1
+
+[test_requires]
+gtest/1.15.0
+
+[generators]
+CMakeDeps
+CONANTXT
+    cat > "$WORK/conan-bom.json" <<'CONANBOM'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6",
+  "metadata": { "component": { "type": "application", "name": "app", "bom-ref": "pkg:generic/app", "purl": "pkg:generic/app" } },
+  "components": [
+  { "type": "library", "name": "fmt", "version": "11.2.0", "purl": "pkg:conan/fmt@11.2.0", "bom-ref": "pkg:conan/fmt@11.2.0", "scope": "required" },
+  { "type": "library", "name": "libpng", "version": "1.6.55", "purl": "pkg:conan/libpng@1.6.55", "bom-ref": "pkg:conan/libpng@1.6.55", "scope": "required" },
+  { "type": "library", "name": "bzip2", "version": "1.0.8", "purl": "pkg:conan/bzip2@1.0.8", "bom-ref": "pkg:conan/bzip2@1.0.8", "scope": "required",
+    "licenses": [ { "license": { "name": "Kept as found" } } ] },
+  { "type": "library", "name": "ninja", "version": "1.12.1", "purl": "pkg:conan/ninja@1.12.1", "bom-ref": "pkg:conan/ninja@1.12.1", "scope": "required" },
+  { "type": "library", "name": "gtest", "version": "1.15.0", "purl": "pkg:conan/gtest@1.15.0", "bom-ref": "pkg:conan/gtest@1.15.0", "scope": "required" },
+  { "type": "library", "name": "BZip2", "purl": "pkg:generic/BZip2", "bom-ref": "pkg:generic/BZip2",
+    "evidence": { "identity": [ { "field": "purl", "concludedValue": "Filename /app/CMakeLists.txt" } ] } },
+  { "type": "library", "name": "PNG", "purl": "pkg:generic/PNG", "bom-ref": "pkg:generic/PNG" },
+  { "type": "library", "name": "fmt", "purl": "pkg:generic/fmt", "bom-ref": "pkg:generic/fmt" },
+  { "type": "library", "name": "Threads", "purl": "pkg:generic/Threads", "bom-ref": "pkg:generic/Threads" },
+  { "type": "library", "name": "zlib", "version": "1.2.13", "purl": "pkg:generic/zlib@1.2.13", "bom-ref": "pkg:generic/zlib@1.2.13",
+    "evidence": { "identity": [ { "field": "purl", "concludedValue": "third_party/zlib/zlib.h" } ] } }
+  ],
+  "dependencies": [
+    { "ref": "pkg:generic/app", "dependsOn": [ "pkg:generic/PNG", "pkg:generic/fmt", "pkg:generic/BZip2" ] }
+  ] }
+CONANBOM
+    E='"run": false, "libs": true, "skip": false, "force": false, "headers": true, "visible": true'
+    cat > "$WORK/conan-graph.json" <<CONANGRAPH
+{ "graph": { "root": { "0": "None" }, "error": null, "nodes": {
+  "0": { "ref": "conanfile", "name": null, "version": null, "context": "host", "test": false, "dependencies": {
+      "1": { "ref": "fmt/11.2.0", "direct": true, "build": false, "test": false, $E },
+      "2": { "ref": "libpng/1.6.55", "direct": true, "build": false, "test": false, $E },
+      "3": { "ref": "zlib/1.3.1", "direct": false, "build": false, "test": false, $E },
+      "4": { "ref": "bzip2/1.0.8", "direct": true, "build": false, "test": false, $E },
+      "5": { "ref": "ninja/1.12.1", "direct": true, "build": true, "test": false, $E },
+      "6": { "ref": "gtest/1.15.0", "direct": true, "build": false, "test": true, $E } } },
+  "1": { "ref": "fmt/11.2.0#15c2", "name": "fmt", "version": "11.2.0", "user": null, "channel": null, "license": "MIT", "context": "host", "test": false, "dependencies": {} },
+  "2": { "ref": "libpng/1.6.55#f323", "name": "libpng", "version": "1.6.55", "user": null, "channel": null, "license": "libpng-2.0", "context": "host", "test": false,
+         "dependencies": { "3": { "ref": "zlib/1.3.1", "direct": true, "build": false, "test": false, $E } } },
+  "3": { "ref": "zlib/1.3.1#f51a", "name": "zlib", "version": "1.3.1", "user": null, "channel": null, "license": "Zlib", "homepage": "https://zlib.net", "description": "A Massively Spiffy Yet Delicately Unobtrusive Compression Library", "context": "host", "test": false, "dependencies": {} },
+  "4": { "ref": "bzip2/1.0.8#c470", "name": "bzip2", "version": "1.0.8", "user": null, "channel": null, "license": "bzip2-1.0.6", "context": "host", "test": false, "dependencies": {} },
+  "5": { "ref": "ninja/1.12.1#fd58", "name": "ninja", "version": "1.12.1", "user": null, "channel": null, "license": "Apache-2.0", "context": "build", "test": false, "dependencies": {} },
+  "6": { "ref": "gtest/1.15.0#aa11", "name": "gtest", "version": "1.15.0", "user": null, "channel": null, "license": "BSD-3-Clause", "context": "host", "test": true, "dependencies": {} }
+} } }
+CONANGRAPH
+    cp "$WORK/conan-bom.json" "$WORK/conan-nograph.json"
+    # Stage 1 (build-prep.sh) then the graph (conan-graph.py), as a scan runs them.
+    node "$WORK/conan-pass.js" "$WORK/conan-bom.json" "$WORK/conanfile.txt" 2>/dev/null
+    python3 "$LIB/conan-graph.py" --apply "$WORK/conan-bom.json" "$WORK/conan-graph.json" 2>"$WORK/conan.err"
+    cp_purls() { jq -c '[.components[].purl] | sort' "$1"; }
+    [ "$(cp_purls "$WORK/conan-bom.json")" = '["pkg:conan/bzip2@1.0.8","pkg:conan/fmt@11.2.0","pkg:conan/libpng@1.6.55","pkg:conan/zlib@1.3.1","pkg:generic/Threads","pkg:generic/zlib@1.2.13"]' ] \
+        && pass "graph: build and test packages and CMake duplicates go, a recipe dependency is added" \
+        || fail "graph: unexpected components" "$(cp_purls "$WORK/conan-bom.json")"
+    cl() { jq -c --arg p "$2" '.components[] | select(.purl==$p) | .licenses // "ABSENT"' "$1"; }
+    [ "$(cl "$WORK/conan-bom.json" pkg:conan/fmt@11.2.0)" = '[{"license":{"id":"MIT"}}]' ] \
+        && [ "$(cl "$WORK/conan-bom.json" pkg:conan/zlib@1.3.1)" = '[{"license":{"id":"Zlib"}}]' ] \
+        && pass "graph: a component with no license takes the one its recipe declares" \
+        || fail "graph: fmt=$(cl "$WORK/conan-bom.json" pkg:conan/fmt@11.2.0) zlib=$(cl "$WORK/conan-bom.json" pkg:conan/zlib@1.3.1)"
+    [ "$(cl "$WORK/conan-bom.json" pkg:conan/bzip2@1.0.8)" = '[{"license":{"name":"Kept as found"}}]' ] \
+        && pass "graph: a license the SBOM already has is never replaced" \
+        || fail "graph: bzip2=$(cl "$WORK/conan-bom.json" pkg:conan/bzip2@1.0.8)"
+    [ "$(jq -r '.components[] | select(.name=="zlib" and .purl=="pkg:conan/zlib@1.3.1") | [.scope, (.properties[] | select(.name=="bomlens:dependencySource") | .value), .externalReferences[0].url] | join(",")' "$WORK/conan-bom.json")" = "required,conan graph,https://zlib.net" ] \
+        && pass "graph: an added package is marked with where it came from" \
+        || fail "graph: zlib fields wrong" "$(jq -c '.components[] | select(.purl=="pkg:conan/zlib@1.3.1")' "$WORK/conan-bom.json")"
+    dep() { jq -c --arg r "$2" '[.dependencies[] | select(.ref==$r) | .dependsOn] | first | sort' "$1"; }
+    [ "$(dep "$WORK/conan-bom.json" pkg:generic/app)" = '["pkg:conan/bzip2@1.0.8","pkg:conan/fmt@11.2.0","pkg:conan/libpng@1.6.55"]' ] \
+        && [ "$(dep "$WORK/conan-bom.json" pkg:conan/libpng@1.6.55)" = '["pkg:conan/zlib@1.3.1"]' ] \
+        && pass "graph: the dependency tree follows the graph" \
+        || fail "graph: root=$(dep "$WORK/conan-bom.json" pkg:generic/app) libpng=$(dep "$WORK/conan-bom.json" pkg:conan/libpng@1.6.55)"
+    if jq -e '[.. | strings | select(test("ninja|gtest|pkg:generic/(PNG|fmt|BZip2)"))] | length == 0' "$WORK/conan-bom.json" >/dev/null; then
+        pass "graph: no reference to a removed component is left"
+    else
+        fail "graph: a removed component is still referenced"
+    fi
+    grep -q "added 1 package(s) the recipes require, removed 0 build or test requirement(s), filled 3 license(s) from the recipes" "$WORK/conan.err" \
+        && pass "graph: the pass reports what it changed" \
+        || fail "graph: unexpected log" "$(cat "$WORK/conan.err")"
+    cp "$WORK/conan-bom.json" "$WORK/conan-bom-1.json"
+    python3 "$LIB/conan-graph.py" --apply "$WORK/conan-bom.json" "$WORK/conan-graph.json" 2>/dev/null
+    node "$WORK/conan-pass.js" "$WORK/conan-bom.json" "$WORK/conanfile.txt" 2>"$WORK/conan2.err"
+    diff -q "$WORK/conan-bom-1.json" "$WORK/conan-bom.json" >/dev/null && [ ! -s "$WORK/conan2.err" ] \
+        && pass "graph: a second run changes nothing" \
+        || fail "graph: second run was not a no-op"
+    # The graph alone also removes build and test packages (a stage 1 that did not run).
+    cp "$WORK/conan-nograph.json" "$WORK/conan-graphonly.json"
+    python3 "$LIB/conan-graph.py" --apply "$WORK/conan-graphonly.json" "$WORK/conan-graph.json" 2>/dev/null
+    jq -e '[.components[].purl] | (index("pkg:conan/ninja@1.12.1") == null) and (index("pkg:conan/gtest@1.15.0") == null) and (index("pkg:conan/zlib@1.3.1") != null)' "$WORK/conan-graphonly.json" >/dev/null \
+        && pass "graph: build-context and test packages are removed by the graph itself" \
+        || fail "graph only: $(cp_purls "$WORK/conan-graphonly.json")"
+    # No graph (offline): the conanfile.txt sections decide.
+    node "$WORK/conan-pass.js" "$WORK/conan-nograph.json" "$WORK/conanfile.txt" 2>"$WORK/conan-ng.err"
+    grep -q "removed 2 build or test requirement(s), removed 3 CMake/Meson name(s) already listed as Conan packages" "$WORK/conan-ng.err" \
+        && pass "no graph: the pass reports what it removed" \
+        || fail "no graph: unexpected log" "$(cat "$WORK/conan-ng.err")"
+    [ "$(cp_purls "$WORK/conan-nograph.json")" = '["pkg:conan/bzip2@1.0.8","pkg:conan/fmt@11.2.0","pkg:conan/libpng@1.6.55","pkg:generic/Threads","pkg:generic/zlib@1.2.13"]' ] \
+        && pass "no graph: tool and test requirements and CMake duplicates go, the listed packages stay" \
+        || fail "no graph: unexpected components" "$(cp_purls "$WORK/conan-nograph.json")"
+    [ "$(dep "$WORK/conan-nograph.json" pkg:generic/app)" = '["pkg:conan/bzip2@1.0.8","pkg:conan/fmt@11.2.0","pkg:conan/libpng@1.6.55"]' ] \
+        && pass "no graph: an edge to a CMake duplicate moves to the Conan package" \
+        || fail "no graph: root=$(dep "$WORK/conan-nograph.json" pkg:generic/app)"
+    # Offline or no client: the graph step changes nothing and says why.
+    mkdir -p "$WORK/conan-src" "$WORK/conan-bin"
+    cp "$WORK/conanfile.txt" "$WORK/conan-src/conanfile.txt"
+    cp "$WORK/conan-nograph.json" "$WORK/conan-offline.json"
+    printf '#!/bin/sh\necho "ERROR: HTTPSConnectionPool(host=center2.conan.io): Max retries exceeded" >&2\nexit 1\n' > "$WORK/conan-bin/conan"
+    chmod +x "$WORK/conan-bin/conan"
+    PATH="$WORK/conan-bin:$PATH" python3 "$LIB/conan-graph.py" "$WORK/conan-src" "$WORK/conan-offline.json" 2>"$WORK/conan-off.err"
+    diff -q "$WORK/conan-nograph.json" "$WORK/conan-offline.json" >/dev/null \
+        && grep -q "could not resolve the dependency graph (offline, or the Conan remote is not reachable?)" "$WORK/conan-off.err" \
+        && grep -q "conan said: ERROR: HTTPSConnectionPool" "$WORK/conan-off.err" \
+        && pass "offline: a failed resolution leaves the SBOM as it was and logs the cause" \
+        || fail "offline: SBOM changed or no log" "$(cat "$WORK/conan-off.err")"
+    touch "$WORK/conan-src/conan.lock"
+    python3 "$LIB/conan-graph.py" "$WORK/conan-src" "$WORK/conan-offline.json" 2>"$WORK/conan-lock.err"
+    diff -q "$WORK/conan-nograph.json" "$WORK/conan-offline.json" >/dev/null && grep -q "conan.lock found" "$WORK/conan-lock.err" \
+        && pass "a committed conan.lock is left as cdxgen read it" \
+        || fail "conan.lock: $(cat "$WORK/conan-lock.err")"
+    # A package listed under both [requires] and [tool_requires] ships.
+    printf '[requires]\nninja/1.12.1\n[tool_requires]\nninja/1.12.1\n' > "$WORK/conanfile-both.txt"
+    jq '.components = [{ "type": "library", "name": "ninja", "version": "1.12.1", "purl": "pkg:conan/ninja@1.12.1", "bom-ref": "pkg:conan/ninja@1.12.1" }] | .dependencies = []' \
+        "$WORK/conan-bom.json" > "$WORK/conan-both.json"
+    node "$WORK/conan-pass.js" "$WORK/conan-both.json" "$WORK/conanfile-both.txt" 2>/dev/null
+    [ "$(cp_purls "$WORK/conan-both.json")" = '["pkg:conan/ninja@1.12.1"]' ] \
+        && pass "no graph: a package also under [requires] is kept" \
+        || fail "no graph: ninja under both sections was removed"
+else
+    echo "  SKIP: node, jq or python3 not available"
 fi
 
 echo "== NOTICE: a license name that is not an SPDX id is marked unverified =="

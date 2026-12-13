@@ -2145,6 +2145,21 @@ if [ "$SOURCE_SCAN" = "true" ] && [ -d "$MODELICA_SRC" ] \
 fi
 
 # ========================================================
+# Conan: the packages a recipe requires (libpng requires zlib) are not in
+# conanfile.txt, which is all cdxgen reads. conan-graph.py resolves the graph
+# with the conan client this image carries (recipes only, nothing is built)
+# and corrects the Conan packages from it: added dependencies, recipe
+# licenses, build and test requirements removed, the dependency tree. Offline
+# or with the remote unreachable it logs why and changes nothing.
+# ========================================================
+CONAN_SRC="${SOURCE_ROOT:-/src}"
+if [ "$SOURCE_SCAN" = "true" ] && [ -f "$CONAN_SRC/conanfile.txt" ] && [ -f "$OUTPUT_FILE" ] \
+   && command -v python3 >/dev/null 2>&1; then
+    python3 "$LIBDIR/conan-graph.py" "$CONAN_SRC" "$OUTPUT_FILE" \
+        || echo "[WARN] the Conan graph step failed; keeping the packages conanfile.txt lists." >&2
+fi
+
+# ========================================================
 # A source tree that declares dependencies (a manifest or lock file that lists
 # some, outside the non-shipped folders) yet ends with no component did not get
 # scanned the way it asked: a Poetry project with no lock file is the measured

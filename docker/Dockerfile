@@ -287,6 +287,20 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 # install with it; nothing above upgrades it.
 RUN python3 -m pip install --no-cache-dir --upgrade pip
 
+# Conan 2 client for the Conan dependency graph of a C/C++ source scan
+# (docker/lib/conan-graph.py runs `conan graph info`, which reads recipes only
+# and builds nothing). Its own virtual environment keeps its pins apart from
+# the other Python tools; every package is pinned with its file hashes and
+# installed from wheels only, so nothing is fetched unverified at build time
+# and nothing is installed at scan time.
+COPY conan-requirements.txt /tmp/conan-requirements.txt
+RUN python3 -m venv /opt/conan \
+    && /opt/conan/bin/pip install --no-cache-dir --require-hashes --only-binary=:all: \
+         -r /tmp/conan-requirements.txt \
+    && ln -s /opt/conan/bin/conan /usr/local/bin/conan \
+    && rm /tmp/conan-requirements.txt \
+    && conan --version
+
 # syft — image/binary/RootFS scanning (pinned)
 RUN curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
     | sh -s -- -b /usr/local/bin "${SYFT_VERSION}" \
