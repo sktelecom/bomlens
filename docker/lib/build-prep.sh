@@ -5088,8 +5088,9 @@ GOSCOPE_JS
     rm -f "$_gscope_list" "$_gscope_one"
 fi
 
-# BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided dependencies, and
-# what they bring in, marked bomlens:mavenScope=provided.
+# BOMLENS_MAVEN_INCLUDE_PROVIDED=1 keeps Maven's provided and system
+# dependencies, and what they bring in, marked bomlens:mavenScope=provided or
+# system.
 # Scope filter (Maven, PHP/Composer): cdxgen tags each component's resolved
 # scope itself (Maven: compile/runtime -> required, test -> optional,
 # provided/system -> excluded; Composer: require -> required, require-dev ->
@@ -5125,10 +5126,16 @@ const isTarget = c => (c.purl || '').startsWith(purlPrefix);
 const guardScopes = guard === 'any' ? ['required', 'optional', 'excluded'] : ['required'];
 const hasScopes = bom.components.some(c => isTarget(c) && guardScopes.includes(c.scope));
 if (!hasScopes) process.exit(0);   // scopes not populated (e.g. syft fallback): leave as-is
-// Maven: cdxgen writes "excluded" for both provided and system. A system
-// dependency is a jar the project carries and ships, and it has to be declared
-// as such in a pom.xml, so those are read here and kept.
+// Maven: cdxgen writes "excluded" for both provided and system. Maven leaves a
+// system dependency off the runtime classpath, so the war and ear plugins, the
+// assembly descriptors built on the runtime scope and Spring Boot's repackage
+// do not package it: like a provided one, the environment the artifact is
+// deployed to supplies it. The one packaging that takes it by a switch is
+// Spring Boot's repackage with <includeSystemScope>true</includeSystemScope>;
+// a POM that sets it keeps its system dependencies. They are read from the
+// pom.xml files here.
 const system = new Set();
+let systemShipped = false;
 const readPoms = (dir, depth) => {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
@@ -5138,6 +5145,7 @@ const readPoms = (dir, depth) => {
     } else if (e.name === 'pom.xml') {
       let xml = '';
       try { xml = fs.readFileSync(path.join(dir, e.name), 'utf8').replace(/<!--[\s\S]*?-->/g, ''); } catch (err) { continue; }
+      if (/<includeSystemScope>\s*true\s*<\/includeSystemScope>/.test(xml)) systemShipped = true;
       for (const block of xml.match(/<dependency>[\s\S]*?<\/dependency>/g) || []) {
         const own = block.replace(/<exclusions>[\s\S]*?<\/exclusions>/g, '');
         const value = tag => ((new RegExp('<' + tag + '>\\s*([^<]*?)\\s*</' + tag + '>').exec(own)) || [])[1];
@@ -5154,8 +5162,9 @@ const mark = (c, value) => {
 if (maven) {
   for (const c of bom.components) {
     if (!isTarget(c) || c.scope !== 'excluded') continue;
-    if (system.has(c.group + ':' + c.name)) { c.scope = 'required'; mark(c, 'system'); }
-    else if (includeProvided) mark(c, 'provided');
+    const isSystem = system.has(c.group + ':' + c.name);
+    if (isSystem && systemShipped) { c.scope = 'required'; mark(c, 'system'); }
+    else if (includeProvided) mark(c, isSystem ? 'system' : 'provided');
   }
 }
 const keep = c => !isTarget(c) || (c.scope !== 'optional'
