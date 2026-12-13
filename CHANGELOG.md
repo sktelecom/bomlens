@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `BOMLENS_ANDROID_R8=1` builds the minified release variant of an Android source scan with R8 and leaves out the release classpath libraries none of whose classes R8 keeps. They are recorded in `bomlens:excluded-components`. Off by default.
+
 ## [v1.15.14] - 2026-12-13
 
 ### Added
