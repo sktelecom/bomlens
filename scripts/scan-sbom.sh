@@ -2543,18 +2543,45 @@ is_model_file() {
 # .bix is a vendor firmware image container (in the one examined, a 64-byte
 # header, then a gzip kernel with its initramfs). `file` calls it "data", so only the extension
 # says what it is; unblob unpacks it through the gzip inside.
+#
+# A compressed image is firmware too (OpenWrt publishes its root filesystems as
+# *.img.gz): by name when what is left after the compression suffix is a
+# firmware name, and by content when the compressed stream starts with a
+# filesystem image. A .tar.gz is neither, so it is not taken.
 is_firmware() {
     local f="$1" lower magic
     lower=$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')
     case "$lower" in
         *.bin|*.img|*.squashfs|*.sqsh|*.ubi|*.ubifs|*.trx|*.chk|*.fw|*.rom|*.dlf|*.bix) return 0 ;;
+        *.bin.gz|*.img.gz|*.squashfs.gz|*.sqsh.gz|*.ubi.gz|*.ubifs.gz|*.ext4.gz|*.jffs2.gz) return 0 ;;
+        *.bin.xz|*.img.xz|*.squashfs.xz|*.sqsh.xz|*.ubi.xz|*.ubifs.xz|*.ext4.xz|*.jffs2.xz) return 0 ;;
+        *.img.bz2|*.img.zst|*.img.lzma) return 0 ;;
     esac
     if command -v file >/dev/null 2>&1; then
         magic=$(file -b "$f" 2>/dev/null)
         case "$magic" in
             *Squashfs*|*"UBI image"*|*"u-boot legacy uImage"*|*JFFS2*|*cramfs*|*"filesystem data"*) return 0 ;;
         esac
+        compressed_filesystem "$f" && return 0
     fi
+    return 1
+}
+
+# compressed_filesystem <file>: the file is one compressed stream (gzip, xz,
+# bzip2, lzma or zstd) whose content starts with a filesystem image. `file -z`
+# reads only the start of the stream, so this stays cheap on a large image.
+compressed_filesystem() {
+    local f="$1" magic
+    command -v file >/dev/null 2>&1 || return 1
+    magic=$(file -b "$f" 2>/dev/null)
+    case "$magic" in
+        "gzip compressed"*|"XZ compressed"*|"bzip2 compressed"*|"LZMA compressed"*|"Zstandard compressed"*) : ;;
+        *) return 1 ;;
+    esac
+    magic=$(file -b -z "$f" 2>/dev/null)
+    case "$magic" in
+        Squashfs*|"UBI image"*|*JFFS2*|*cramfs*|*"filesystem data"*) return 0 ;;
+    esac
     return 1
 }
 
@@ -2946,6 +2973,8 @@ release_folder_firmware_file() {
     case "$magic" in
         *Squashfs*|*"UBI image"*|*UBIfs*|*JFFS2*|*cramfs*|*"filesystem data"*) return 0 ;;
     esac
+    # A compressed filesystem image (an OpenWrt *.img.gz), by its content only.
+    compressed_filesystem "$f" && return 0
     return 1
 }
 

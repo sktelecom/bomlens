@@ -33,7 +33,7 @@ extract_fn() {
 }
 
 for fn in _is_rootfs_dir find_rootfs_dir nested_rootfs_hint has_package_db is_container_archive is_archive \
-          is_firmware has_source_manifest release_folder_candidates release_folder_firmware_file \
+          is_firmware compressed_filesystem has_source_manifest release_folder_candidates release_folder_firmware_file \
           release_folder_app_entry release_folder_vetoed release_folder_large_files; do
     body="$(extract_fn "$fn")"
     if [ -z "$body" ]; then
@@ -155,6 +155,32 @@ has_source_manifest "$WORK/gitrepo" && pass "a git checkout counts as source" \
 printf 'opaque\n' > "$WORK/dev-1.0.bix"
 is_firmware "$WORK/dev-1.0.bix" && pass ".bix is recognized as a firmware image" \
     || fail ".bix was not recognized as a firmware image"
+
+# A compressed root filesystem image (OpenWrt ships *.img.gz). By name when the
+# name under the compression suffix is a firmware name, by content when the
+# compressed stream starts with a filesystem image; a source tarball is neither.
+printf 'blob\n' | gzip -c > "$WORK/openwrt-x86-64-rootfs.img.gz"
+is_firmware "$WORK/openwrt-x86-64-rootfs.img.gz" && pass ".img.gz is recognized as a firmware image" \
+    || fail ".img.gz was not recognized as a firmware image"
+if command -v file >/dev/null 2>&1; then
+    # Enough of a squashfs 4.0 superblock for `file` to name it.
+    { printf 'hsqs\005\000\000\000\000\000\000\000\000\000\002\000\000\000\000\000\001\000\000\000\000\000\000\000\004\000'
+      head -c 4000 /dev/zero; } > "$WORK/sq.raw"
+    gzip -c "$WORK/sq.raw" > "$WORK/rootfs-part.gz"
+    is_firmware "$WORK/rootfs-part.gz" && pass "a gzip stream holding a squashfs is recognized by content" \
+        || fail "a gzip stream holding a squashfs was not recognized" "file -z: $(file -b -z "$WORK/rootfs-part.gz")"
+    mkdir -p "$WORK/gzrel"; cp "$WORK/rootfs-part.gz" "$WORK/gzrel/rootfs-part.gz"
+    release_folder_firmware_file "$WORK/gzrel/rootfs-part.gz" \
+        && pass "a compressed squashfs counts as a firmware file in a release folder" \
+        || fail "a compressed squashfs in a release folder was not counted"
+    mkdir -p "$WORK/tarsrc"; : > "$WORK/tarsrc/main.c"
+    tar -czf "$WORK/src-1.0.tar.gz" -C "$WORK" tarsrc
+    is_firmware "$WORK/src-1.0.tar.gz" && fail "a source .tar.gz was taken for firmware" \
+        || pass "a source .tar.gz is not taken for firmware"
+    printf 'just text\n' | gzip -c > "$WORK/notes.txt.gz"
+    is_firmware "$WORK/notes.txt.gz" && fail "a gzip of plain text was taken for firmware" \
+        || pass "a gzip of plain text is not taken for firmware"
+fi
 
 # The folder from a lab delivery: rootfs/, install/, a kernel and a .bix image.
 # The kernel is not a candidate, so the two left are listed.
