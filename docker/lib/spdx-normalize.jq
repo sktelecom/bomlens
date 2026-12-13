@@ -18,6 +18,16 @@ def normalize_base($s):
   elif ($n | test("(lesser|library) general public.*2 1")) then "LGPL-2.1-only"
   elif ($n | test("(lesser|library) general public.*3.*later")) then "LGPL-3.0-or-later"
   elif ($n | test("(lesser|library) general public.*3")) then "LGPL-3.0-only"
+  # A bare "v2" names a different license under each title: the Library GPL
+  # was version 2.0, and the Lesser GPL began at 2.1 (the PyPI classifier
+  # "GNU Lesser General Public License v2 or later (LGPLv2+)" says Lesser).
+  elif ($n | test("library general public.*(v2|version 2|2 0)\\b.*later")) then "LGPL-2.0-or-later"
+  elif ($n | test("library general public.*(v2|version 2|2 0)\\b")) then "LGPL-2.0-only"
+  elif ($n | test("lesser general public.*(v2|version 2)\\b.*later")) then "LGPL-2.1-or-later"
+  elif ($n | test("lesser general public.*(v2|version 2)\\b")) then "LGPL-2.1-only"
+  # Any other Lesser or Library GPL name stays as it is: it must not fall
+  # through to the GPL tests below and come out as the GPL.
+  elif ($n | test("(lesser|library) general public")) then $s
   elif ($n | test("general public.*2.*later")) then "GPL-2.0-or-later"
   elif ($n | test("general public.*2 0|general public.*v2")) then "GPL-2.0-only"
   elif ($n | test("general public.*3.*later")) then "GPL-3.0-or-later"
