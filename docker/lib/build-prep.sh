@@ -934,6 +934,24 @@ fi
 # go.mod = direct deps only). `go mod tidy` populates go.sum fully; fall back to
 # download if tidy can't run (e.g. no network to fix an inconsistent go.mod).
 #
+# Target platform of the Go build graph: cdxgen's `go list -deps` and the
+# scope step below read the packages GOOS and GOARCH compile in, and without
+# them the image's own platform (arm64 on an Apple silicon or Graviton host)
+# decides, so the same tree gave different modules on different hosts.
+# BOMLENS_GO_TARGET_PLATFORM=<goos>/<goarch> (default linux/amd64) names the
+# platform the product is built for; a value of another form is ignored.
+GO_TARGET_PLATFORM="linux/amd64"
+if command -v go >/dev/null 2>&1; then
+    if [ -n "${BOMLENS_GO_TARGET_PLATFORM:-}" ]; then
+        if printf '%s' "$BOMLENS_GO_TARGET_PLATFORM" | grep -Eq '^[a-z0-9]+/[a-z0-9]+$'; then
+            GO_TARGET_PLATFORM="$BOMLENS_GO_TARGET_PLATFORM"
+        else
+            echo "[build-prep] go: ignoring BOMLENS_GO_TARGET_PLATFORM: not of the form <goos>/<goarch> (e.g. linux/arm64); using linux/amd64." >&2
+        fi
+    fi
+    export GOOS="${GO_TARGET_PLATFORM%/*}" GOARCH="${GO_TARGET_PLATFORM#*/}"
+fi
+
 # The cdxgen Go image pins GOTOOLCHAIN=local, so a go.mod that asks for a newer
 # Go than the image carries fails every go command, cdxgen's `go list` included.
 # Exported (not per-command) so cdxgen, started later from this shell, inherits
@@ -4996,11 +5014,13 @@ fi
 # So the build graph is listed here with `go list -e -deps ./...` (the ./...
 # package pattern cdxgen runs, default flags, so the same readonly or vendor
 # mode and the same go.work), once per go.mod as cdxgen's own search finds
-# them, for the target platform linux/amd64 (CGO_ENABLED 0 and 1) and for
-# darwin/amd64 and windows/amd64. Then, for each pkg:golang/ component:
-#   - in the linux/amd64 build: scope optional becomes required
+# them, for the target platform GO_TARGET_PLATFORM (linux/amd64 unless
+# BOMLENS_GO_TARGET_PLATFORM names another; CGO_ENABLED 0 and 1) and for
+# whichever of linux/amd64, darwin/amd64 and windows/amd64 it is not. Then,
+# for each pkg:golang/ component:
+#   - in the target platform's build: scope optional becomes required
 #     (cdx:go:indirect is left as it is);
-#   - built only for darwin or windows: scope excluded, with the platforms in
+#   - built only for one of the other platforms: scope excluded, with them in
 #     bomlens:go-build-platforms (kept, as the code is there for them);
 #   - in none of these builds (a module path no build compiles in): dropped
 #     and recorded in bomlens:excluded-components, as Maven test scope is.
@@ -5043,24 +5063,30 @@ if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v go >/dev/null 2>&1 \
     # One line per package: E <import path> "<error>" when it did not load,
     # MAIN <path> for a main module, M <path>@<version> (and M <path>@ and the
     # replacement's M <path>@<version>) for a dependency.
+    # The target platform with cgo off and on, then the other platforms a
+    # module may be built only for, each with cgo off.
+    _gscope_plats="$GO_TARGET_PLATFORM/0 $GO_TARGET_PLATFORM/1"
+    for _gscope_x in linux/amd64 darwin/amd64 windows/amd64; do
+        [ "$_gscope_x" = "$GO_TARGET_PLATFORM" ] || _gscope_plats="$_gscope_plats O:$_gscope_x/0"
+    done
     _gscope_tmpl='{{if .Error}}E {{.ImportPath}} {{printf "%q" .Error.Err}}{{"\n"}}{{end}}{{with .Module}}{{if .Main}}MAIN {{.Path}}{{else}}M {{.Path}}@{{.Version}}{{"\n"}}M {{.Path}}@{{with .Replace}}{{if .Version}}{{"\n"}}M {{.Path}}@{{.Version}}{{end}}{{end}}{{end}}{{end}}'
     while IFS= read -r _gscope_d; do
         [ -n "$_gscope_d" ] || continue
         _gscope_dok=1
         : > "$_gscope_dir"
-        for _gscope_p in linux/amd64/0 linux/amd64/1 darwin/amd64/0 windows/amd64/0; do
-            _gscope_os=${_gscope_p%%/*}; _gscope_cgo=${_gscope_p##*/}
-            _gscope_tag="O $_gscope_os/amd64"
-            [ "$_gscope_os" != linux ] || _gscope_tag="T"
-            run_supervised_timeout "$_gscope_timeout" sh -c 'cd "$1" && GOOS="$2" GOARCH=amd64 CGO_ENABLED="$3" go list -e -deps -f "$4" ./... > "$5" 2>/dev/null' \
-                _ "$_gscope_d" "$_gscope_os" "$_gscope_cgo" "$_gscope_tmpl" "$_gscope_one"
+        for _gscope_p in $_gscope_plats; do
+            _gscope_cgo=${_gscope_p##*/}; _gscope_pf=${_gscope_p%/*}
+            _gscope_tag="T"
+            case "$_gscope_pf" in O:*) _gscope_pf=${_gscope_pf#O:}; _gscope_tag="O $_gscope_pf" ;; esac
+            run_supervised_timeout "$_gscope_timeout" sh -c 'cd "$1" && GOOS="${2%/*}" GOARCH="${2#*/}" CGO_ENABLED="$3" go list -e -deps -f "$4" ./... > "$5" 2>/dev/null' \
+                _ "$_gscope_d" "$_gscope_pf" "$_gscope_cgo" "$_gscope_tmpl" "$_gscope_one"
             _gscope_rc=$?
             if [ "$_gscope_rc" -eq 0 ]; then
                 sed -e '/^[[:space:]]*$/d' -e "s|^|$_gscope_tag |" "$_gscope_one" >> "$_gscope_dir"
             else
-                echo "X go list -e -deps failed in $_gscope_d for $_gscope_os/amd64 (rc=$_gscope_rc)" >> "$_gscope_list"
+                echo "X go list -e -deps failed in $_gscope_d for $_gscope_pf (rc=$_gscope_rc)" >> "$_gscope_list"
                 _gscope_dok=""
-                log "go: could not list the build graph of $_gscope_d for $_gscope_os/amd64 (go list -e -deps rc=$_gscope_rc); modules outside the build graph are kept"
+                log "go: could not list the build graph of $_gscope_d for $_gscope_pf (go list -e -deps rc=$_gscope_rc); modules outside the build graph are kept"
             fi
         done
         [ -z "$_gscope_dok" ] || _gscope_ok=$((_gscope_ok + 1))
@@ -5091,11 +5117,12 @@ EOF
         _gscope_js=$(mktemp)
         cat > "$_gscope_js" <<'GOSCOPE_JS'
 const fs = require('fs');
-const [bomPath, listPath, dropArg] = process.argv.slice(2);
+const [bomPath, listPath, dropArg, targetArg] = process.argv.slice(2);
+const target = targetArg || 'linux/amd64';
 let bom;
 try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
 if (!Array.isArray(bom.components)) process.exit(0);
-// The listing build-prep.sh wrote: T <line> for linux/amd64, O <os/arch>
+// The listing build-prep.sh wrote: T <line> for the target platform, O <os/arch>
 // <line> for another platform, where <line> is M <path>@<version>, MAIN
 // <path> or E <import path> "<error>"; MOD <path>@<version> (go list -m all),
 // G <from> <to> (go mod graph), X <why> when something could not be listed.
@@ -5216,10 +5243,10 @@ if (dropped.size) {
     .concat([{ name: 'bomlens:excluded-components', value: mergeCapped(prior, droppedPurls, 50) }]);
 }
 fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
-process.stderr.write('[build-prep] go: ' + promoted + ' indirect module(s) in the linux/amd64 build graph marked required (cdx:go:indirect kept), '
+process.stderr.write('[build-prep] go: ' + promoted + ' indirect module(s) in the ' + target + ' build graph marked required (cdx:go:indirect kept), '
   + excluded + ' built only for another platform marked excluded, ' + dropped.size + ' in no build dropped\n');
 GOSCOPE_JS
-        node "$_gscope_js" "$OUT" "$_gscope_list" "$_gscope_drop" || log "go: scope correction skipped (non-fatal)"
+        node "$_gscope_js" "$OUT" "$_gscope_list" "$_gscope_drop" "$GO_TARGET_PLATFORM" || log "go: scope correction skipped (non-fatal)"
         rm -f "$_gscope_js"
     elif [ -n "$_gscope_mods" ]; then
         log "go: no build graph could be listed; indirect modules keep scope optional"

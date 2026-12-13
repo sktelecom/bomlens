@@ -209,6 +209,8 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 
 > 주의: Go 표준 라이브러리는 `pkg:golang/stdlib@1.25.5`가 아니라 Go 저장소의 릴리스 태그인 `pkg:github/golang/go@go1.25.5`로 적습니다. Go 바이너리의 메인 모듈은 바이너리 자체이므로 컴포넌트로 싣지 않고 루트 컴포넌트의 `bomlens:go-main-module` 속성에 남깁니다(이미지에서는 버전이 없거나 태그 없는 `v0.0.0-` 의사 버전일 때만)([SBOM 구조](artifacts.ko.md#sbom-구조)).
 
+> 주의: 소스 스캔은 한 플랫폼(기본값 `linux/amd64`)으로 빌드할 때 컴파일되는 모듈을 싣습니다. 그래서 어느 호스트에서 스캔해도 같은 모듈이 나옵니다. 제품을 다른 플랫폼용으로 빌드한다면 `BOMLENS_GO_TARGET_PLATFORM`을 설정하세요(예: `linux/arm64`, `windows/amd64`)([Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)). 그 빌드에 들어가는 모듈은 scope가 `required`입니다. 대상이 아닌 `linux/amd64`, `darwin/amd64`, `windows/amd64` 빌드에만 들어가는 모듈은 scope가 `excluded`이고, 해당 플랫폼을 `bomlens:go-build-platforms` 속성에 적습니다. `go.mod`나 `go.sum`에 이름이 있지만 어느 빌드에도 컴파일되지 않는 모듈(테스트 전용 모듈 등)은 빼고 `bomlens:excluded-components`에 기록합니다. 모듈을 내려받지 못하는 등으로 불러오지 못한 패키지가 있으면, 그 패키지가 닿을 수 있는 모듈은 cdxgen이 준 scope를 그대로 두고, 그 범위를 알아낼 수 없으면 아무것도 빼지 않습니다. 모든 모듈을 그대로 두려면 `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`을 설정하세요.
+
 ---
 
 ## Ruby

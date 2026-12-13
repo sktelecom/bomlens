@@ -7194,7 +7194,7 @@ else
         || fail "filter turned on with no composer.json present" "got [$_t_nocomposer]"
 fi
 
-echo "== go-scope: Go modules follow the linux/amd64 build graph =="
+echo "== go-scope: Go modules follow the target platform's build graph =="
 # Guards docker/lib/build-prep.sh's Go scope correction: cdxgen marks every
 # `// indirect` module scope optional and, when its own go list fails, lists
 # what go.mod and go.sum name. The modules `go list -e -deps ./...` lists for
@@ -7321,7 +7321,7 @@ case " $* " in *" -m "*|*" mod graph "*) exit 0 ;; esac
 cat "$GS_LISTS/$GOOS.txt"
 STUB
         chmod +x "$_gs_bin/go"
-        _gs_prelude='log() { echo "[build-prep] $*"; }; opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }; run_supervised_timeout() { shift; "$@"; }; PREP_TIMEOUT_DEFAULT=5; rc=0; EXCLUDE_NON_SHIPPED=1; NON_SHIPPED_DIRS="test testdata"; NON_SHIPPED_PATHS=".github/workflows"'
+        _gs_prelude='log() { echo "[build-prep] $*"; }; opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }; run_supervised_timeout() { shift; "$@"; }; PREP_TIMEOUT_DEFAULT=5; rc=0; EXCLUDE_NON_SHIPPED=1; NON_SHIPPED_DIRS="test testdata"; NON_SHIPPED_PATHS=".github/workflows"; GO_TARGET_PLATFORM="${GS_TARGET:-linux/amd64}"'
         _gs_run() {  # <fail>
             rm -rf "$WORK/gs-proj"; mkdir -p "$WORK/gs-proj"
             printf 'module example.com/demo\n' > "$WORK/gs-proj/go.mod"
@@ -7357,6 +7357,13 @@ STUB
             *"go-mod-tidy failed"*) pass "build-prep block: the failed go-mod-tidy is logged" ;;
             *) fail "failed go-mod-tidy not logged" "$_gs_log" ;;
         esac
+        _gs_log=$(GS_TARGET=windows/amd64 _gs_run 0)
+        if [ "$(jq -r '[.components[] | select(.name=="mousetrap" or .name=="pflag") | "\(.name)=\(.scope)"] | join(",")' "$WORK/gs-proj/bom.json")" = "pflag=excluded,mousetrap=required" ] \
+           && [ "$(jq -r '.components[] | select(.name=="pflag") | .properties[] | select(.name=="bomlens:go-build-platforms") | .value' "$WORK/gs-proj/bom.json")" = "linux/amd64" ]; then
+            pass "build-prep block: a windows/amd64 target requires mousetrap and marks a linux-only module excluded"
+        else
+            fail "build-prep block did not follow the target platform" "$(jq -c '[.components[] | "\(.name)=\(.scope)"]' "$WORK/gs-proj/bom.json") $_gs_log"
+        fi
         _gs_log=$(BOMLENS_INCLUDE_DEV_DEPENDENCIES=1 _gs_run 0)
         if [ "$(jq -r '[.components[] | select(.name=="mousetrap" or .name=="exp") | .scope] | join(",")' "$WORK/gs-proj/bom.json")" = "optional,optional" ]; then
             pass "build-prep block: BOMLENS_INCLUDE_DEV_DEPENDENCIES keeps modules outside the build graph"
@@ -7368,6 +7375,36 @@ STUB
     fi
 else
     echo "  SKIP: node unavailable, skipping Go scope test"
+fi
+
+echo "== go-target-platform: cdxgen's Go build graph is read for one platform =="
+# Guards docker/lib/build-prep.sh: GOOS and GOARCH are exported for cdxgen
+# from BOMLENS_GO_TARGET_PLATFORM (default linux/amd64), so the host's own
+# architecture no longer decides which modules are listed; a value that is
+# not <goos>/<goarch> is ignored with a warning.
+_gtp_block=$(sed -n '/^# Target platform of the Go build graph/,/^fi$/p' "$ROOT_DIR/docker/lib/build-prep.sh")
+if [ -n "$_gtp_block" ]; then
+    _gtp_bin="$WORK/gtp-bin"; mkdir -p "$_gtp_bin"
+    printf '#!/bin/sh\nexit 0\n' > "$_gtp_bin/go"; chmod +x "$_gtp_bin/go"
+    _gtp_run() {  # [value]
+        env -u GOOS -u GOARCH PATH="$_gtp_bin:$PATH" BOMLENS_GO_TARGET_PLATFORM="${1:-}" \
+            bash -c "$_gtp_block"'; printf "%s %s %s" "$GO_TARGET_PLATFORM" "$GOOS" "$GOARCH"' 2>&1
+    }
+    _gtp_out=$(_gtp_run)
+    [ "$_gtp_out" = "linux/amd64 linux amd64" ] \
+        && pass "default target: GOOS=linux GOARCH=amd64 exported" \
+        || fail "default Go target platform not exported" "got [$_gtp_out]"
+    _gtp_out=$(_gtp_run linux/arm64)
+    [ "$_gtp_out" = "linux/arm64 linux arm64" ] \
+        && pass "BOMLENS_GO_TARGET_PLATFORM=linux/arm64 exported" \
+        || fail "BOMLENS_GO_TARGET_PLATFORM not applied" "got [$_gtp_out]"
+    _gtp_out=$(_gtp_run 'linux;rm')
+    case "$_gtp_out" in
+        *"ignoring BOMLENS_GO_TARGET_PLATFORM"*"linux/amd64 linux amd64") pass "a malformed value is ignored with a warning" ;;
+        *) fail "a malformed BOMLENS_GO_TARGET_PLATFORM was not ignored" "got [$_gtp_out]" ;;
+    esac
+else
+    fail "could not extract the Go target platform block from build-prep.sh"
 fi
 
 echo "== gradle-same-name: a subproject named like the root gets its dependencies task =="
