@@ -1177,8 +1177,8 @@ case "$SCAN_MODE" in
             echo "[WARN]   Dependencies that come from the Apple platform (UIKit, Foundation) or from Xcode project settings are not resolved here: this scan runs in a Linux container. They are missing from the result, not zero." >&2
         fi
         if [ "$_src_lang" = "cpp" ]; then
-            echo "[WARN] C/C++: dependencies are read from conanfile.txt, conan.lock and the package names in CMake files." >&2
-            echo "[WARN]   vcpkg.json and conanfile.py are not read; list their dependencies in sbom-declared.cdx.json at the project root." >&2
+            echo "[WARN] C/C++: dependencies are read from conanfile.txt (with the packages its recipes require, when Conan Center is reachable), conan.lock and the package names in CMake files." >&2
+            echo "[WARN]   Commit a conan.lock for a reproducible result. vcpkg.json and conanfile.py are not read; list their dependencies in sbom-declared.cdx.json at the project root." >&2
             echo "[WARN]   Raw CMake/Make sources yield a sparse SBOM; add --deep-license for 1st-party license headers." >&2
             echo "[WARN]   For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)." >&2
         fi
