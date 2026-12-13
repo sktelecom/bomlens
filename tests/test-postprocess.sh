@@ -18053,7 +18053,8 @@ GW
             gradle_what_went_wrong() { :; }
             PREP_FAILED=""
             prep_step() { _l="$1"; shift 2; "$@" 2>/dev/null; _r=$?; [ "$_r" -eq 0 ] || PREP_FAILED="$PREP_FAILED $_l"; return "$_r"; }
-            GRADLEW=./gradlew; GRADLEW_SH=""; GRADLE_OFFLINE_ARG=""; PREP_TIMEOUT_GRADLE=60
+            # shellcheck disable=SC2034  # read by android_r8_build from fn.sh
+            GRADLEW=./gradlew GRADLEW_SH="" GRADLE_OFFLINE_ARG="" PREP_TIMEOUT_GRADLE=60
             FAKE_R8="$1" FAKE_R8_MAP="$R8T/mapping.txt" FAKE_R8_ARGS="$R8T/args"
             export FAKE_R8 FAKE_R8_MAP FAKE_R8_ARGS
             android_r8_build ":app freeReleaseRuntimeClasspath
