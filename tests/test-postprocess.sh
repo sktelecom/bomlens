@@ -1044,6 +1044,22 @@ WITHEXC
 bash "$LIB/normalize-sbom.sh" "$WORK/with-exc.json" >/dev/null 2>&1
 with_expr=$(jq -r '.components[0].licenses[0].expression // "ABSENT"' "$WORK/with-exc.json")
 [ "$with_expr" = "Apache-2.0 WITH LLVM-exception" ] && pass "a WITH exception expression is not reduced to its base license" || fail "WITH expression='$with_expr'"
+# Lesser and Library GPL names never come out as the GPL. A bare "v2" is 2.1
+# under the Lesser title (the first Lesser GPL) and 2.0 under the Library title.
+lgpl_bad=""
+for pair in "GNU Lesser General Public License v2 or later (LGPLv2+)|LGPL-2.1-or-later" \
+            "GNU Lesser General Public License v2 (LGPLv2)|LGPL-2.1-only" \
+            "GNU Library General Public License v2 or later|LGPL-2.0-or-later" \
+            "GNU Library General Public License version 2|LGPL-2.0-only" \
+            "GNU Lesser General Public License v2.1 or later|LGPL-2.1-or-later" \
+            "GNU Lesser General Public License v3 (LGPLv3)|LGPL-3.0-only" \
+            "GNU Library or Lesser General Public License (LGPL)|GNU Library or Lesser General Public License (LGPL)" \
+            "GNU General Public License v2 or later (GPLv2+)|GPL-2.0-or-later" \
+            "GNU General Public License v2 (GPLv2)|GPL-2.0-only"; do
+    got=$(jq -n -r --arg s "${pair%|*}" 'include "spdx-normalize"; normalize($s)' -L "$LIB")
+    [ "$got" = "${pair##*|}" ] || lgpl_bad="$lgpl_bad [${pair%|*} -> $got]"
+done
+[ -z "$lgpl_bad" ] && pass "LGPL classifier names map to the LGPL id of the version they name" || fail "LGPL name mapping" "$lgpl_bad"
 
 echo "== license-text: CUSTOM entries with an embedded text are classified by clause wording =="
 # Regression for the benchmark-team report: cdxgen's Go resolver emits
@@ -11144,6 +11160,82 @@ LEADBOM
         || fail "no missing-evidence count logged" "$(cat "$WORK/settle-lead.err")"
 else
     echo "  SKIP: python3 venv not available"
+fi
+
+echo "== python: licenses cdxgen folded into one expression are re-read from the registry metadata =="
+# cdxgen keeps only the entry that reads like an expression when a PyPI
+# package's classifiers and License field give several: simplejson (MIT and
+# AFL classifiers) came out as AFL only. build-prep.sh re-reads the registry
+# answer and gives each license an entry of its own. Fixture answers stand in
+# for PyPI.
+if command -v python3 >/dev/null 2>&1; then
+    sed -n "/cat > \"\$_pyreg\" <<'PY_REGLIC'/,/^PY_REGLIC\$/p" "$LIB/build-prep.sh" \
+        | sed '1d;$d' > "$WORK/pyreg.py"
+    mkdir -p "$WORK/pyreg-answers"
+    cat > "$WORK/pyreg-answers/simplejson_3.19.2.json" <<'EOF_PYREG'
+{"info":{"license":"MIT License","license_expression":null,"classifiers":["License :: OSI Approved :: Academic Free License (AFL)","License :: OSI Approved :: MIT License","Programming Language :: Python"]}}
+EOF_PYREG
+    cat > "$WORK/pyreg-answers/chardet_5.2.0.json" <<'EOF_PYREG'
+{"info":{"license":"LGPL","license_expression":null,"classifiers":["License :: OSI Approved :: GNU Lesser General Public License v2 or later (LGPLv2+)"]}}
+EOF_PYREG
+    cat > "$WORK/pyreg-answers/clang_17.0.6.json" <<'EOF_PYREG'
+{"info":{"license":"Apache-2.0 with LLVM exception","license_expression":null,"classifiers":["License :: OSI Approved :: Apache Software License"]}}
+EOF_PYREG
+    cat > "$WORK/pyreg-answers/pep639_1.0.json" <<'EOF_PYREG'
+{"info":{"license":"MIT","license_expression":"MIT OR Apache-2.0","classifiers":["License :: OSI Approved :: MIT License"]}}
+EOF_PYREG
+    cat > "$WORK/pyreg.json" <<'EOF_PYREG'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "library", "name": "simplejson", "version": "3.19.2", "purl": "pkg:pypi/simplejson@3.19.2",
+    "licenses": [ { "expression": "Academic Free License (AFL)" } ] },
+  { "type": "library", "name": "chardet", "version": "5.2.0", "purl": "pkg:pypi/chardet@5.2.0",
+    "licenses": [ { "expression": "GNU Lesser General Public License v2 or later (LGPLv2+)" } ] },
+  { "type": "library", "name": "clang", "version": "17.0.6", "purl": "pkg:pypi/clang@17.0.6",
+    "licenses": [ { "expression": "Apache-2.0 with LLVM exception" } ] },
+  { "type": "library", "name": "pep639", "version": "1.0", "purl": "pkg:pypi/pep639@1.0",
+    "licenses": [ { "expression": "MIT License (MIT)" } ] },
+  { "type": "library", "name": "valid", "version": "1.0", "purl": "pkg:pypi/valid@1.0",
+    "licenses": [ { "expression": "MIT OR Apache-2.0" } ] },
+  { "type": "library", "name": "settled", "version": "1.0", "purl": "pkg:pypi/settled@1.0",
+    "licenses": [ { "expression": "Some License (X)" } ],
+    "properties": [ { "name": "bomlens:licenseSource", "value": "installed license text" } ] },
+  { "type": "library", "name": "nometa", "version": "1.0", "purl": "pkg:pypi/nometa@1.0",
+    "licenses": [ { "expression": "Other License (Y)" } ] },
+  { "type": "library", "name": "simplejson", "version": "3.19.2", "purl": "pkg:npm/simplejson@3.19.2",
+    "licenses": [ { "expression": "Academic Free License (AFL)" } ] }
+] }
+EOF_PYREG
+    python3 -I "$WORK/pyreg.py" "$WORK/pyreg.json" "$WORK/pyreg-answers" 2>"$WORK/pyreg.err"
+    pyreg_lic() { jq -c --arg p "$1" '[.components[] | select(.purl==$p) | .licenses[] | (.license.id // .license.name // .expression)]' "$WORK/pyreg.json"; }
+    [ "$(pyreg_lic pkg:pypi/simplejson@3.19.2)" = '["Academic Free License (AFL)","MIT License"]' ] \
+        && pass "every license the classifiers name gets an entry (simplejson keeps MIT beside AFL)" \
+        || fail "simplejson licenses=$(pyreg_lic pkg:pypi/simplejson@3.19.2)"
+    [ "$(pyreg_lic pkg:pypi/chardet@5.2.0)" = '["GNU Lesser General Public License v2 or later (LGPLv2+)"]' ] \
+        && pass "a License field the classifier already spells out (LGPL) is left out" \
+        || fail "chardet licenses=$(pyreg_lic pkg:pypi/chardet@5.2.0)"
+    [ "$(pyreg_lic pkg:pypi/clang@17.0.6)" = '["Apache-2.0 with LLVM exception"]' ] \
+        && pass "an unversioned classifier beside a versioned name of its family is left out" \
+        || fail "clang licenses=$(pyreg_lic pkg:pypi/clang@17.0.6)"
+    [ "$(pyreg_lic pkg:pypi/pep639@1.0)" = '["MIT OR Apache-2.0"]' ] \
+        && pass "a PEP 639 License-Expression is used as it is" \
+        || fail "pep639 licenses=$(pyreg_lic pkg:pypi/pep639@1.0)"
+    [ "$(pyreg_lic pkg:pypi/valid@1.0)" = '["MIT OR Apache-2.0"]' ] \
+        && [ "$(pyreg_lic pkg:pypi/settled@1.0)" = '["Some License (X)"]' ] \
+        && [ "$(pyreg_lic pkg:pypi/nometa@1.0)" = '["Other License (Y)"]' ] \
+        && [ "$(pyreg_lic pkg:npm/simplejson@3.19.2)" = '["Academic Free License (AFL)"]' ] \
+        && pass "a valid SPDX expression, an installed-evidence license, a package with no answer and a non-PyPI package are untouched" \
+        || fail "untouched components changed" "$(jq -c '[.components[] | {purl, licenses}]' "$WORK/pyreg.json")"
+    [ "$(jq -r '.components[] | select(.purl=="pkg:pypi/simplejson@3.19.2") | .properties[] | select(.name=="bomlens:licenseSource") | .value' "$WORK/pyreg.json")" = "registry metadata (PyPI)" ] \
+        && pass "a re-read license carries bomlens:licenseSource" \
+        || fail "simplejson licenseSource missing"
+    # And the next stage maps the classifier names to SPDX ids.
+    bash "$LIB/normalize-sbom.sh" "$WORK/pyreg.json" >/dev/null 2>&1
+    [ "$(pyreg_lic pkg:pypi/simplejson@3.19.2)" = '["Academic Free License (AFL)","MIT"]' ] \
+        && [ "$(pyreg_lic pkg:pypi/chardet@5.2.0)" = '["LGPL-2.1-or-later"]' ] \
+        && pass "normalize-sbom.sh maps the re-read names (MIT, LGPL-2.1-or-later)" \
+        || fail "normalized: simplejson=$(pyreg_lic pkg:pypi/simplejson@3.19.2) chardet=$(pyreg_lic pkg:pypi/chardet@5.2.0)"
+else
+    echo "  SKIP: python3 not available"
 fi
 
 echo "== copyright: statements read from the license files an installed package ships =="

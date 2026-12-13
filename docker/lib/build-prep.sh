@@ -7406,6 +7406,192 @@ PY_LIC
     rm -f "$_pylic"
 fi
 
+# Python licenses cdxgen folded into one expression. cdxgen collects a PyPI
+# package's trove classifiers and `License` field as a list, and when one entry
+# reads like an expression (a classifier name with parentheses, "Academic Free
+# License (AFL)", or with "or later") it keeps that entry alone as the
+# component's expression and drops the rest: simplejson, classified MIT and
+# AFL, came out as AFL only. A package the install above did not settle (no
+# installed distribution, as with a uv.lock or poetry.lock read without
+# installing) and whose only license is such a free-text expression is read
+# again from the same registry metadata, and each license it names becomes a
+# license entry of its own. A `License` field the classifiers already spell
+# out ("LGPL" beside "GNU Lesser General Public License v2 or later") adds
+# nothing and is left out; a PEP 639 License-Expression, when the registry has
+# one, is used as it is. Only runs with the registry lookup on (FETCH_LICENSE),
+# which is when cdxgen read these fields in the first place.
+if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v python3 >/dev/null 2>&1 \
+   && { [ "${FETCH_LICENSE:-}" = "true" ] || [ "${FETCH_LICENSE:-}" = "1" ]; } \
+   && grep -q '"pkg:pypi/' "$OUT" 2>/dev/null; then
+    _pyreg="$(mktemp).py"
+    cat > "$_pyreg" <<'PY_REGLIC'
+import json, os, re, sys, time, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+bom_path = sys.argv[1]
+# A folder of "<name>_<version>.json" PyPI answers instead of the network (tests).
+fixture_dir = sys.argv[2] if len(sys.argv) > 2 else ""
+PYPI_URL = os.environ.get("PYPI_URL") or "https://pypi.org/pypi/"
+if not PYPI_URL.endswith("/"):
+    PYPI_URL += "/"
+TIMEOUT, BUDGET, WORKERS = 10, 90, 6
+SOURCE = "registry metadata (PyPI)"
+
+try:
+    with open(bom_path, encoding="utf-8") as fh:
+        bom = json.load(fh)
+except Exception:
+    sys.exit(0)
+components = bom.get("components")
+if not isinstance(components, list):
+    sys.exit(0)
+
+OPERAND = re.compile(r"^[A-Za-z0-9.+-]+(:[A-Za-z0-9.+-]+)?$")
+
+
+def is_spdx_expression(text):
+    """True for a well-formed SPDX expression: operands and AND/OR/WITH alternate."""
+    tokens = re.findall(r"\(|\)|[^\s()]+", text or "")
+    if not tokens:
+        return False
+    depth, want_operand = 0, True
+    for tok in tokens:
+        if tok == "(":
+            if not want_operand:
+                return False
+            depth += 1
+        elif tok == ")":
+            if want_operand or depth == 0:
+                return False
+            depth -= 1
+        elif tok in ("AND", "OR", "WITH"):
+            if want_operand:
+                return False
+            want_operand = True
+        else:
+            if not want_operand or not OPERAND.match(tok):
+                return False
+            want_operand = False
+    return depth == 0 and not want_operand
+
+
+FAMILIES = (("agpl", r"affero|agpl"), ("lgpl", r"lesser|library general|lgpl"),
+            ("gpl", r"general public|gpl"), ("apache", r"apache"), ("mit", r"\bmit\b"),
+            ("bsd", r"bsd"), ("mpl", r"mozilla|\bmpl"), ("afl", r"academic free|\bafl"))
+
+
+def family(name):
+    low = (name or "").lower()
+    for fam, pattern in FAMILIES:
+        if re.search(pattern, low):
+            return fam
+    return None
+
+
+def compact(text):
+    return re.sub(r"[^a-z0-9]+", "", (text or "").lower())
+
+
+def has_prop(comp, name):
+    return any(p.get("name") == name for p in comp.get("properties") or [])
+
+
+def candidate(comp):
+    purl = str(comp.get("purl") or "")
+    if not purl.startswith("pkg:pypi/") or not comp.get("name") or not comp.get("version"):
+        return False
+    if has_prop(comp, "bomlens:licenseSource"):
+        return False                     # already settled on installed evidence
+    lic = comp.get("licenses")
+    if not isinstance(lic, list) or len(lic) != 1 or not isinstance(lic[0], dict):
+        return False
+    expr = lic[0].get("expression")
+    return isinstance(expr, str) and expr.strip() != "" and not is_spdx_expression(expr)
+
+
+def fetch(comp):
+    name, version = comp["name"], comp["version"]
+    if time.time() - start > BUDGET:
+        return None
+    if fixture_dir:
+        try:
+            with open(os.path.join(fixture_dir, "%s_%s.json" % (name, version)), encoding="utf-8") as fh:
+                return json.load(fh)
+        except Exception:
+            return None
+    url = PYPI_URL + urllib.parse.quote(name, safe="") + "/" + urllib.parse.quote(version, safe="") + "/json"
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "bomlens"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            return json.loads(resp.read(4_000_000).decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def rebuild(doc):
+    """License entries from PyPI metadata, or None when it names nothing usable."""
+    info = (doc or {}).get("info") or {}
+    expr = str(info.get("license_expression") or "").strip()
+    if expr and is_spdx_expression(expr):
+        if re.search(r"\s(AND|OR|WITH)\s", expr):
+            return [{"expression": expr}]
+        return [{"license": {"name": expr}}]
+    names = []
+    for c in info.get("classifiers") or []:
+        c = str(c)
+        if not c.startswith("License ::"):
+            continue
+        last = c.split("::")[-1].strip()
+        if last and last != "OSI Approved" and last not in names:
+            names.append(last)
+    declared = str(info.get("license") or "").strip()
+    if declared and "\n" not in declared and len(declared) <= 100 \
+            and declared.upper() not in ("UNKNOWN", "NONE"):
+        if is_spdx_expression(declared) and re.search(r"\s(AND|OR|WITH)\s", declared):
+            # A compound expression cannot sit beside other license entries,
+            # and it already says how they combine.
+            return [{"expression": declared}]
+        cd = compact(declared)
+        if cd and not any(cd in compact(n) for n in names) and declared not in names:
+            names.append(declared)
+    # A name without a version beside a versioned one of the same family ("Apache
+    # Software License" beside "Apache-2.0 with LLVM exception") says less, and
+    # is left out.
+    versioned = {family(n) for n in names if family(n) and re.search(r"\d", n)}
+    names = [n for n in names if re.search(r"\d", n) or family(n) not in versioned]
+    if not names:
+        return None
+    return [{"license": {"name": n}} for n in names]
+
+
+todo = [c for c in components if candidate(c)]
+if not todo:
+    sys.exit(0)
+# A lookup that starts after BUDGET seconds is not made, so the pass ends
+# within about BUDGET + TIMEOUT seconds however many packages it has.
+start = time.time()
+with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    answers = dict(enumerate(pool.map(fetch, todo)))
+changed = 0
+for i, comp in enumerate(todo):
+    entries = rebuild(answers.get(i))
+    if not entries or entries == comp.get("licenses"):
+        continue
+    comp["licenses"] = entries
+    props = [p for p in comp.get("properties") or [] if p.get("name") != "bomlens:licenseSource"]
+    props.append({"name": "bomlens:licenseSource", "value": SOURCE})
+    comp["properties"] = props
+    changed += 1
+if changed:
+    with open(bom_path, "w", encoding="utf-8") as fh:
+        json.dump(bom, fh, indent=2)
+sys.stderr.write("[build-prep] python: re-read %d of %d license(s) cdxgen folded into one expression from the registry metadata\n"
+                 % (changed, len(todo)))
+PY_REGLIC
+    python3 "$_pyreg" "$OUT" || log "python: registry license re-read skipped (non-fatal)"
+    rm -f "$_pyreg"
+fi
+
 # AI usage: the models, AI services, MCP servers and agent instruction files the
 # scanned code uses, from cdxgen's own `ai` and `mcp` analyses. The language pass
 # above never reports them (they are not packages), so a project that calls a
