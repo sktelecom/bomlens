@@ -2526,6 +2526,51 @@ EOF2
 grep -q 'unblob-summary.json' "$SCRIPT" && grep -q -- '--report "\$UNBLOB_REPORT"' "$SCRIPT" \
     && pass "the scan asks unblob for its report and reads the summary" || fail "scan-firmware.sh does not request --report"
 
+echo "== files a package database owns are not listed again =="
+for fn in owned_files owned_set settle_kernel_modules drop_owned_presence; do
+    body="$(awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" { inside = 1 } inside { print } inside && $0 == "}" { exit }' "$SCRIPT")"
+    if [ -z "$body" ]; then
+        fail "could not lift $fn out of scan-firmware.sh"; continue
+    fi
+    eval "$body"
+done
+OWN="$(mktemp -d)"
+# An apk package owning one module, an opkg package owning another (its .list
+# file), and a third module nothing owns.
+mkdir -p "$OWN/root/usr/lib/opkg/info"
+printf '/lib/modules/6.1.0/e1000.ko\n/usr/lib/libold.so.1\n' > "$OWN/root/usr/lib/opkg/info/kmod-e1000.list"
+cat > "$OWN/pkg.syft.json" <<'EOF2'
+{"artifacts":[{"name":"kmod-bnx2","type":"apk","metadata":{"files":[{"path":"/lib/modules"},{"path":"/lib/modules/6.1.0/bnx2.ko"}]}},
+              {"name":"libc","type":"apk","metadata":{"files":[{"path":"/lib/libc.so"}]}}]}
+EOF2
+kmod() {
+    printf '{"type":"library","name":"%s","purl":"pkg:generic/%s","bom-ref":"pkg:generic/%s?package-id=1","properties":[{"name":"syft:location:0:path","value":"/lib/modules/6.1.0/%s.ko"},{"name":"syft:metadata:kernelVersion","value":"6.1.0"},{"name":"syft:package:type","value":"linux-kernel-module"}]}' "$1" "$1" "$1" "$1"
+}
+printf '{"components":[%s,%s,%s,{"type":"library","name":"kmod-bnx2","version":"6.1.0-r1","purl":"pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"}]}' \
+    "$(kmod bnx2)" "$(kmod e1000)" "$(kmod oot)" > "$OWN/pkg.json"
+owned_set "$OWN/pkg.syft.json" "$OWN/root" "$OWN/owned.json"
+settle_kernel_modules "$OWN/pkg.json" "$OWN/owned.json"
+got=$(jq -c '[.components[] | [.name, .version, .purl]]' "$OWN/pkg.json")
+[ "$got" = '[["oot","6.1.0","pkg:generic/oot@6.1.0"],["kmod-bnx2","6.1.0-r1","pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"]]' ] \
+    && pass "kernel modules an apk or opkg package owns are dropped; an unowned one gets the kernel version and a versioned purl" \
+    || fail "kernel module settlement" "$got"
+printf '[{"name":"musl","evidence":{"occurrences":[{"location":"lib/libc.so"}]}},
+         {"name":"half","evidence":{"occurrences":[{"location":"usr/lib/libold.so.1"},{"location":"usr/lib/libnew.so.2"}]}},
+         {"name":"bare"}]' > "$OWN/elf.json"
+drop_owned_presence "$OWN/elf.json" "$OWN/owned.json"
+got=$(jq -c 'map(.name)' "$OWN/elf.json")
+[ "$got" = '["half","bare"]' ] \
+    && pass "a presence-only library is dropped only when a package owns every file it was found in" \
+    || fail "presence-only ownership" "$got"
+# No package database at all: nothing owned, nothing dropped (a bare busybox rootfs).
+owned_set "$OWN/none.syft.json" "$OWN/empty" "$OWN/none.json"
+printf '{"components":[%s]}' "$(kmod bnx2)" > "$OWN/bare.json"
+settle_kernel_modules "$OWN/bare.json" "$OWN/none.json"
+[ "$(jq -c '[.components[] | .version]' "$OWN/bare.json")" = '["6.1.0"]' ] \
+    && pass "with no package database every module stays, versioned" \
+    || fail "no package database" "$(cat "$OWN/bare.json")"
+rm -rf "$OWN"
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
