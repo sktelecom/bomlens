@@ -433,6 +433,16 @@ jq -n -e "$(cat "$LIB/vuln-coverage.jq")"' [{type: "firmware", name: "fw.bin", v
       | map(if vc_in_scope then (vc_unchecked_reason(false) // "checked") else "out-of-scope" end) == ["out-of-scope", "checked", "repository-purl"]' >/dev/null \
     && pass "vulnerability coverage: the scan target is out of scope, the Go standard library on pkg:github/golang/go counts as checked" \
     || fail "vuln-coverage: scan target or stdlib"
+# OpenWrt 25.12 packages are pkg:apk/openwrt/...: no apk advisory feed covers
+# them, so they go to the CPE index and are not counted as checked by purl.
+jq -n -e "$(cat "$LIB/vuln-coverage.jq")"' [{type: "library", name: "busybox", version: "1.37.0-r6", purl: "pkg:apk/openwrt/busybox@1.37.0-r6?arch=x86_64&distro=openwrt-25.12.6"},
+                                            {type: "library", name: "dnsmasq", version: "2.93-r1", purl: "pkg:apk/openwrt/dnsmasq@2.93-r1", cpe: "cpe:2.3:a:thekelleys:dnsmasq:2.93:*:*:*:*:*:*:*"},
+                                            {type: "library", name: "musl", version: "1.2.5-r9", purl: "pkg:apk/alpine/musl@1.2.5-r9?arch=x86_64&distro=alpine-3.21.3"},
+                                            {type: "library", name: "glibc", version: "2.40-r1", purl: "pkg:apk/wolfi/glibc@2.40-r1"}]
+      | (map(vc_cpe_index_candidate) == [true, true, false, false])
+        and (map(vc_unchecked_reason(true) // "checked") == ["no-identifier", "checked", "checked", "checked"])' >/dev/null \
+    && pass "vulnerability coverage: an OpenWrt apk package goes to the CPE index, an Alpine or Wolfi one stays with Trivy" \
+    || fail "vuln-coverage: apk namespace with no advisory feed"
 
 echo "== conformance: transitive edges are a question for two packages or more =="
 # A container image holding one jar: the jar path (type file) and the library

@@ -26,12 +26,25 @@ def vc_scan_target:
 # recipe (yocto, written from 6.0). For these a CPE is the only identifier a
 # check can use.
 #
+# An apk package counts here too when its namespace is a distribution with no
+# apk advisory feed. OpenWrt moved from opkg to apk in 25.12, and syft names
+# those packages pkg:apk/openwrt/...: Trivy has no OpenWrt advisories and skips
+# them without a word, so reading the purl as checked would report a clean
+# result nothing produced. They go to the CPE index, as the opkg ones do.
+#
 # The Go standard library is the one repository purl that is checked:
 # go-components.py writes it as pkg:github/golang/go@go<release>, and
 # scan-security.sh gives it to Trivy as pkg:golang/stdlib, which Trivy matches.
 def vc_go_stdlib: (.purl // "") | test("^pkg:github/golang/go@go[0-9]");
+def vc_apk_advisory_distros: ["alpine", "chainguard", "minimos", "wolfi"];
+def vc_apk_without_advisories:
+  vc_purl_type == "apk"
+  and ((.purl // "") | sub("[?#].*$"; "") | .[8:] | split("/")
+       | if length >= 2 then (.[0] | ascii_downcase) else "" end
+       | IN(vc_apk_advisory_distros[]) | not);
 def vc_no_ecosystem_purl:
-  (vc_purl_type | IN("", "generic", "github", "gitlab", "bitbucket", "git", "sourceforge", "gnu", "opkg", "yocto"))
+  ((vc_purl_type | IN("", "generic", "github", "gitlab", "bitbucket", "git", "sourceforge", "gnu", "opkg", "yocto"))
+   or vc_apk_without_advisories)
   and (vc_go_stdlib | not);
 
 # Package ecosystems no advisory source Trivy reads is keyed on. A component
