@@ -1502,6 +1502,7 @@
     "mavenDependencyJars": "Maven 의존성 jar 내려받기(구성요소 해시)",
     "mavenDependencyResolve": "Maven이 의존성을 찾거나 내려받지 못함(의존성 목록이 불완전할 수 있음)",
     "androidReleaseClasspath": "Android release classpath 해석",
+    "androidR8Build": "Android release R8 빌드",
     "swiftPackageResolve": "Swift 패키지 해석",
     "npmProductionSet": "npm 프로덕션 의존성 해석",
     "npmInstalledLock": "설치 때 생긴 npm lock 파일 읽기",

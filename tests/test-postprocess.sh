@@ -12519,7 +12519,7 @@ DETECT="$ROOT_DIR/docker/lib/source-detect.sh"
 # BOMLENS_PYTHON_VENV_READER, BOMLENS_CONDA_READER: the web UI path copies
 # the venv reader and identify-conda.py next to the prep file and sets their
 # paths itself.
-_read=$(grep -oE 'BOMLENS_[A-Z_]+:-' "$PREP" | sed 's/:-$//' | sort -u \
+_read=$(grep -oE 'BOMLENS_[A-Z0-9_]+:-' "$PREP" | sed 's/:-$//' | sort -u \
     | grep -vE '^BOMLENS_(GUARD_ID|GUARD_RESTORE_ONLY|GUARD_STATE_ROOT|UID_MAP|REACHABILITY|REACHABILITY_NONCE|GOVULNCHECK|EXTRA_CA_CERTS|EXTRA_CA_APPLIED|PYTHON_VENV_READER|CONDA_READER)$' | tr '\n' ' ')
 _listed=$(bash -c '. "$1"; printf "%s\n" $BUILD_PREP_ENV_NAMES' _ "$DETECT" | sort -u | tr '\n' ' ')
 [ -n "$_read" ] && [ "$_read" = "$_listed" ] \
@@ -17922,6 +17922,173 @@ jh_one="$(jq -r '.components[0]|(.properties[0].value)+" "+(.hashes[]|select(.al
     && pass "jar component: the file's path and hashes are added; an ambiguous name, kept hashes and a pom are left alone" \
     || fail "jar component hashes" "$(jq -c '.components' "$JH/bom.json")"
 rm -rf "$JH"
+
+echo "== android R8 scope: BOMLENS_ANDROID_R8 leaves out the libraries R8 keeps no class of =="
+# A fake mapping.txt and small jars and an AAR: a library with a class in the
+# mapping stays, one with none is dropped and recorded in
+# bomlens:excluded-components, one with no class (resources only) or a file
+# that is not there stays. android_r8_build: minification off and a build that
+# fails leave no mapping file, so every component stays.
+if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+    R8T="$(mktemp -d)"
+    sed -n "/^    cat > \"\$_flt\" <<'FILTER_JS'\$/,/^FILTER_JS\$/p" "$LIB/build-prep.sh" | sed '1d;$d' > "$R8T/flt.js"
+    {
+        sed -n '/^android_r8_kept_classes() {$/,/^}$/p' "$LIB/build-prep.sh"
+        sed -n '/^android_r8_classes() {$/,/^}$/p' "$LIB/build-prep.sh"
+        sed -n '/^android_r8_unshipped() {$/,/^}$/p' "$LIB/build-prep.sh"
+        sed -n '/^android_r8_build() {$/,/^}$/p' "$LIB/build-prep.sh"
+    } > "$R8T/fn.sh"
+    python3 - "$R8T/cache" <<'PY'
+import io, os, sys, zipfile
+root = sys.argv[1]
+os.makedirs(root, exist_ok=True)
+files = open(os.path.join(root, "files.tsv"), "w")
+def jar_bytes(entries):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for e in entries:
+            z.writestr(e, "x")
+    return b.getvalue()
+def art(a, ext, entries, inner=None):
+    d = os.path.join(root, "g", a, "1")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, f"{a}-1.{ext}")
+    with zipfile.ZipFile(f, "w") as z:
+        for e in entries:
+            z.writestr(e, "x")
+        for name, ents in (inner or {}).items():
+            z.writestr(name, jar_bytes(ents))
+    files.write(f"g:{a}:1\t{f}\n")
+art("kept", "jar", ["META-INF/MANIFEST.MF", "p/kept/A.class", "p/kept/B.class"])
+art("inner", "jar", ["p/inner/Outer.class", "p/inner/Outer$Inner.class"])
+art("mrjar", "jar", ["META-INF/versions/9/module-info.class", "META-INF/versions/11/p/mr/X.class"])
+art("gone", "jar", ["META-INF/MANIFEST.MF", "p/gone/A.class", "module-info.class"])
+art("annot", "jar", ["org/intellij/lang/annotations/Language.class"])
+art("aarkept", "aar", ["AndroidManifest.xml", "res/values/values.xml"], {"classes.jar": ["p/aar/Used.class"]})
+art("aarlib", "aar", ["AndroidManifest.xml"], {"classes.jar": [], "libs/extra.jar": ["p/aarlib/Used.class"]})
+art("aargone", "aar", ["AndroidManifest.xml"], {"classes.jar": ["p/aargone/Unused.class"]})
+art("aarres", "aar", ["AndroidManifest.xml", "res/values/values.xml"], {"classes.jar": []})
+files.write(f"g:absent:1\t{root}/g/absent/1/absent-1.jar\n")
+files.close()
+PY
+    cat > "$R8T/mapping.txt" <<'MAP'
+# compiler: R8
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+p.kept.A -> a.a:
+    int field -> a
+    void method() -> b
+p.inner.Outer$Inner -> a.b:
+p.mr.X -> a.c:
+p.aar.Used -> a.d:
+p.aarlib.Used -> a.e:
+    p.gone.A unused -> c
+com.example.app.Main -> com.example.app.Main:
+MAP
+    printf '%s\n' "$R8T/mapping.txt" "$R8T/missing.txt" > "$R8T/maps"
+    (
+        # shellcheck disable=SC1091
+        . "$R8T/fn.sh"
+        android_r8_kept_classes "$R8T/maps" "$R8T/kept"
+        android_r8_unshipped "$R8T/cache/files.tsv" "$R8T/kept" "$R8T/drop"
+    )
+    [ "$(tr '\n' ' ' < "$R8T/kept")" = 'com.example.app.Main p.aar.Used p.aarlib.Used p.inner.Outer$Inner p.kept.A p.mr.X ' ] \
+        && pass "android R8: the original class names are read from the mapping file" \
+        || fail "android R8: mapping classes" "$(tr '\n' ' ' < "$R8T/kept")"
+    [ "$(tr '\n' ' ' < "$R8T/drop")" = "g:aargone:1 g:annot:1 g:gone:1 " ] \
+        && pass "android R8: a jar or AAR with no kept class is listed; kept classes, AAR libs, resources only and a missing file are not" \
+        || fail "android R8: unshipped libraries" "$(tr '\n' ' ' < "$R8T/drop")"
+    printf 'g:%s:1\n' kept inner mrjar gone annot aarkept aarlib aargone aarres absent > "$R8T/rel"
+    r8_bom() {
+        jq -n '{metadata:{component:{"bom-ref":"app",purl:"pkg:maven/com.example/app@1"},
+                  properties:[{name:"bomlens:excluded-components",value:"pkg:npm/x@1"}]},
+          components:(["kept","inner","mrjar","gone","annot","aarkept","aarlib","aargone","aarres","absent"]
+            | map({type:"library",name:.,"bom-ref":("pkg:maven/g/"+.+"@1?type=jar"),purl:("pkg:maven/g/"+.+"@1?type=jar")})),
+          dependencies:[{ref:"app",dependsOn:["pkg:maven/g/kept@1?type=jar","pkg:maven/g/gone@1?type=jar"]},
+            {ref:"pkg:maven/g/gone@1?type=jar",dependsOn:["pkg:maven/g/annot@1?type=jar"]},
+            {ref:"pkg:maven/g/kept@1?type=jar",dependsOn:["pkg:maven/g/aargone@1?type=jar","pkg:maven/g/inner@1?type=jar"]}]}' > "$R8T/bom.json"
+    }
+    r8_bom
+    node "$R8T/flt.js" "$R8T/bom.json" "$R8T/rel" android "" "$R8T/drop" 2>"$R8T/err" >/dev/null
+    r8_got="$(jq -r '[.components[].name]|join(",")' "$R8T/bom.json" 2>/dev/null)"
+    r8_ex="$(jq -r '.metadata.properties[]|select(.name=="bomlens:excluded-components").value' "$R8T/bom.json" 2>/dev/null)"
+    r8_deps="$(jq -c '[.dependencies[]|[.ref,(.dependsOn|join(" "))]]' "$R8T/bom.json" 2>/dev/null)"
+    [ "$r8_got" = "kept,inner,mrjar,aarkept,aarlib,aarres,absent" ] \
+        && pass "android R8: the libraries R8 kept no class of are dropped" \
+        || fail "android R8: kept components" "$r8_got"
+    [ "$r8_ex" = "pkg:npm/x@1, pkg:maven/g/aargone@1?type=jar, pkg:maven/g/annot@1?type=jar, pkg:maven/g/gone@1?type=jar" ] \
+        && pass "android R8: the dropped libraries are added to bomlens:excluded-components" \
+        || fail "android R8: excluded-components" "$r8_ex"
+    [ "$r8_deps" = '[["app","pkg:maven/g/kept@1?type=jar"],["pkg:maven/g/kept@1?type=jar","pkg:maven/g/inner@1?type=jar"]]' ] \
+        && pass "android R8: the dependency graph keeps no reference to a dropped library" \
+        || fail "android R8: dependencies" "$r8_deps"
+    grep -q 'left out 3 release classpath libraries R8 kept no class of' "$R8T/err" \
+        && pass "android R8: the log names what R8 left out" || fail "android R8: log" "$(cat "$R8T/err")"
+    r8_bom
+    node "$R8T/flt.js" "$R8T/bom.json" "$R8T/rel" android "" "" >/dev/null 2>&1
+    [ "$(jq -r '[.components[].name]|join(",")' "$R8T/bom.json")" = "kept,inner,mrjar,gone,annot,aarkept,aarlib,aargone,aarres,absent" ] \
+        && [ "$(jq -r '.metadata.properties[]|select(.name=="bomlens:excluded-components").value' "$R8T/bom.json")" = "pkg:npm/x@1" ] \
+        && pass "android R8: without the R8 list every component stays" \
+        || fail "android R8: no list" "$(jq -c '[.components[].name]' "$R8T/bom.json")"
+
+    # android_r8_build with a fake Gradle: its arguments, then a status line
+    # per project (FAKE_R8: minified, off or fail).
+    mkdir -p "$R8T/proj"
+    cat > "$R8T/proj/gradlew" <<'GW'
+#!/bin/sh
+printf '%s\n' "$@" > "$FAKE_R8_ARGS"
+for a in "$@"; do case "$a" in -Dbomlens.out=*) out="${a#-Dbomlens.out=}" ;; esac; done
+case "$FAKE_R8" in
+    fail) echo "* What went wrong:" >&2; echo "Execution failed for task ':app:minifyFreeReleaseWithR8'." >&2; exit 1 ;;
+    off) printf ':app\tapp\tnot-minified\t\n:lib\tnot-app\tnot-minified\t\n' >> "$out" ;;
+    *) printf ':app\tapp\tminified\t%s\n:lib\tnot-app\tnot-minified\t\n' "$FAKE_R8_MAP" >> "$out" ;;
+esac
+GW
+    chmod +x "$R8T/proj/gradlew"
+    r8_build() {  # r8_build <mode>: prints the mapping list, then FAILED:<labels> and RC:<rc>
+        (
+            cd "$R8T/proj" || exit 1
+            # shellcheck disable=SC1091
+            . "$R8T/fn.sh"
+            log() { echo "[build-prep] $*" >&2; }
+            gradle_what_went_wrong() { :; }
+            PREP_FAILED=""
+            prep_step() { _l="$1"; shift 2; "$@" 2>/dev/null; _r=$?; [ "$_r" -eq 0 ] || PREP_FAILED="$PREP_FAILED $_l"; return "$_r"; }
+            # shellcheck disable=SC2034  # read by android_r8_build from fn.sh
+            GRADLEW=./gradlew GRADLEW_SH="" GRADLE_OFFLINE_ARG="" PREP_TIMEOUT_GRADLE=60
+            FAKE_R8="$1" FAKE_R8_MAP="$R8T/mapping.txt" FAKE_R8_ARGS="$R8T/args"
+            export FAKE_R8 FAKE_R8_MAP FAKE_R8_ARGS
+            android_r8_build ":app freeReleaseRuntimeClasspath
+:lib releaseRuntimeClasspath
+" "$R8T/maps.out" 2>"$R8T/build.err"
+            _rc=$?
+            cat "$R8T/maps.out"
+            echo "FAILED:$PREP_FAILED"
+            echo "RC:$_rc"
+        )
+    }
+    r8_out="$(r8_build minified)"
+    [ "$r8_out" = "$R8T/mapping.txt
+FAILED:
+RC:0" ] && pass "android R8: a minified application gives its mapping file" || fail "android R8: build minified" "$r8_out"
+    grep -qx -- '-Dbomlens.r8.variants=:app=freeRelease;:lib=release' "$R8T/args" \
+        && grep -qx ':app:bomlensR8' "$R8T/args" && grep -qx ':lib:bomlensR8' "$R8T/args" \
+        && grep -qx -- '--no-configuration-cache' "$R8T/args" \
+        && pass "android R8: Gradle gets each project's release variant and task" \
+        || fail "android R8: Gradle arguments" "$(tr '\n' ' ' < "$R8T/args")"
+    r8_out="$(r8_build off)"
+    [ "$r8_out" = "FAILED:
+RC:0" ] && grep -q 'not minified; every component is kept' "$R8T/build.err" \
+        && pass "android R8: minification off gives no mapping file, so every component stays" \
+        || fail "android R8: build off" "$r8_out $(cat "$R8T/build.err")"
+    r8_out="$(r8_build fail)"
+    [ "$r8_out" = "FAILED: android-r8-build
+RC:1" ] && grep -q '\[WARN\] the R8 build of the release variant failed' "$R8T/build.err" \
+        && pass "android R8: a failed build is recorded as android-r8-build and leaves no mapping file" \
+        || fail "android R8: build failure" "$r8_out $(cat "$R8T/build.err")"
+    rm -rf "$R8T"
+else
+    echo "  SKIP: unzip, python3 or node unavailable"
+fi
 
 # shard: closing summary
 echo ""

@@ -1502,6 +1502,7 @@
     "mavenDependencyJars": "Maven dependency jar download (component hashes)",
     "mavenDependencyResolve": "Maven could not find or download a dependency (the dependency list may be incomplete)",
     "androidReleaseClasspath": "Android release classpath resolution",
+    "androidR8Build": "Android release build with R8",
     "swiftPackageResolve": "Swift package resolution",
     "npmProductionSet": "npm production dependency resolution",
     "npmInstalledLock": "npm lock file written at install",

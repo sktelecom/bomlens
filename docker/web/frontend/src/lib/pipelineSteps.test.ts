@@ -55,6 +55,7 @@ describe("pipelineStepLabelKey", () => {
       "maven-dependency-jars",
       "maven-dependency-resolve",
       "android-release-classpath",
+      "android-r8-build",
       "swift-package-resolve",
       "npm-production-set",
       "pip-install",
