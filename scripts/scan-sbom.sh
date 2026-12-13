@@ -4321,8 +4321,9 @@ GRADLE_USER_CACHE_EOF
         # (mask_log_secrets); when masking fails the log is removed instead.
         # A gradle-packages failure is announced by stage 2 itself, so it is
         # not repeated here; the log path is still printed. license-fetch
-        # (the registry licence lookup was skipped) leaves no dependency out,
-        # so it gets one [INFO] line instead of the warning.
+        # (the registry licence lookup was skipped) and android-r8-build (the
+        # optional R8 check of BOMLENS_ANDROID_R8 did not run) leave no
+        # dependency out, so each gets one [INFO] line instead of the warning.
         if grep -q '"bomlens:pipeline-step-failed"' "$OUTPUT_HOST_DIR/$OUTPUT_FILE" 2>/dev/null; then
             _s1_kept="$OUTPUT_HOST_DIR/${SAFE_PROJECT}_${SAFE_VERSION}_cdxgen.log"
             _s1_steps=""
@@ -4331,7 +4332,7 @@ GRADLE_USER_CACHE_EOF
                 # which reports an unreadable SBOM the usual way.
                 _s1_steps="$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed") | .value | strings] | unique | join(", ")' "$OUTPUT_HOST_DIR/$OUTPUT_FILE" 2>/dev/null)" || _s1_steps=""
             fi
-            _s1_other="$(printf '%s\n' "$_s1_steps" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -vxE 'gradle-packages|license-fetch' | grep . | tr '\n' ',' | sed 's/,$//; s/,/, /g')" || _s1_other=""
+            _s1_other="$(printf '%s\n' "$_s1_steps" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -vxE 'gradle-packages|license-fetch|android-r8-build' | grep . | tr '\n' ',' | sed 's/,$//; s/,/, /g')" || _s1_other=""
             if mask_log_secrets "$STAGE1_LOG" "$_s1_kept"; then
                 rm -f "$STAGE1_LOG"
                 STAGE1_LOG="$_s1_kept"
@@ -4344,6 +4345,10 @@ GRADLE_USER_CACHE_EOF
             case ", $_s1_steps, " in
                 *", license-fetch, "*)
                     echo "[INFO] The registry license lookup was skipped; licenses come from lock files and package metadata." ;;
+            esac
+            case ", $_s1_steps, " in
+                *", android-r8-build, "*)
+                    echo "[INFO] The R8 build of the Android release variant did not finish, so the SBOM lists the release runtime classpath without the R8 check (BOMLENS_ANDROID_R8). The cause is in the cdxgen log." ;;
             esac
             if [ -n "$_s1_other" ] || [ -z "$_s1_steps" ]; then
                 log_warn "cdxgen finished, but a preprocessing step failed${_s1_other:+ ($_s1_other)}; the SBOM may lack dependencies. ${_s1_where}"

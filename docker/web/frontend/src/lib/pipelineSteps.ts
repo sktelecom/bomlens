@@ -50,6 +50,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "maven-dependency-jars": "pipelineSteps.mavenDependencyJars",
   "maven-dependency-resolve": "pipelineSteps.mavenDependencyResolve",
   "android-release-classpath": "pipelineSteps.androidReleaseClasspath",
+  "android-r8-build": "pipelineSteps.androidR8Build",
   "swift-package-resolve": "pipelineSteps.swiftPackageResolve",
   "npm-production-set": "pipelineSteps.npmProductionSet",
   "npm-installed-lock": "pipelineSteps.npmInstalledLock",

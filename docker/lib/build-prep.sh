@@ -1982,6 +1982,9 @@ fi
 ANDROID_RELEASE_SET=""
 ANDROID_RELEASE_FILES=""
 ANDROID_RELEASE_UNRESOLVED=""
+# ANDROID_RELEASE_PAIRS: the "<project path> <configuration>" lines the
+# release runtime set was read from, for the R8 step (BOMLENS_ANDROID_R8).
+ANDROID_RELEASE_PAIRS=""
 GRADLE_RUNTIME_SET=""
 
 # The tree holds an Android Gradle build: a build file that applies an Android
@@ -2476,6 +2479,7 @@ ARTIFACTS_GRADLE
             ANDROID_RELEASE_SET="$_relset"
             log "android: release runtime set = $(wc -l < "$_relset") components"
             android_release_files "$_arel_pairs"
+            ANDROID_RELEASE_PAIRS="$_arel_pairs"
         else
             rm -f "$_relset"
             # No release configuration: not an Android app (a Java Gradle
@@ -4555,6 +4559,173 @@ NPM_DECLARED_JS
 fi
 # --- end node declared only ---
 
+# --- android R8 ---
+# BOMLENS_ANDROID_R8=1 (off by default): R8 removes from a minified release
+# build the classes the app does not reach, so a library on the release
+# runtime classpath can put no code in the APK. After cdxgen, the release
+# variant the scan chose is built with R8 (an init script outside the tree
+# adds a task that runs the variant's R8 task; the source-tree guard removes
+# the build output), and the original class names in R8's mapping file are
+# compared with the classes of each jar and AAR on the release classpath. A
+# library none of whose classes R8 kept is left out by the release-scope
+# filter below and recorded in bomlens:excluded-components. A variant with
+# minification off, a build that fails or times out (recorded as the
+# android-r8-build step) or a missing mapping file leaves every component.
+
+# The original class names of the R8 mapping files listed in $1 (one path a
+# line), sorted, to the file $2: the lines that start with no white space,
+# "original.Name -> obfuscated:".
+android_r8_kept_classes() {
+    : > "$2"
+    while IFS= read -r _akc_map; do
+        [ -f "$_akc_map" ] || continue
+        sed -n 's/^\([^#[:space:]][^[:space:]]*\) -> [^[:space:]]*:$/\1/p' "$_akc_map" >> "$2"
+    done < "$1"
+    sort -u "$2" -o "$2"
+}
+
+# The classes of a jar ($1), or of the classes.jar and libs/*.jar of an AAR,
+# as dotted names, one a line (module-info left out). Nothing when unzip
+# cannot read it.
+android_r8_classes() {
+    case "$1" in
+        *.aar)
+            _arc_dir=$(mktemp -d) || return 0
+            unzip -q -o "$1" classes.jar 'libs/*.jar' -d "$_arc_dir" >/dev/null 2>&1
+            for _arc_jar in "$_arc_dir"/classes.jar "$_arc_dir"/libs/*.jar; do
+                [ -f "$_arc_jar" ] && unzip -Z1 "$_arc_jar" 2>/dev/null
+            done
+            rm -rf "$_arc_dir" ;;
+        *) unzip -Z1 "$1" 2>/dev/null ;;
+    esac | sed -n 's#^\(META-INF/versions/[0-9][0-9]*/\)\{0,1\}\(.*\)\.class$#\2#p' \
+         | grep -v 'module-info$' | tr '/' '.'
+}
+
+# The group:artifact:version of each release classpath jar or AAR ($1: the
+# "group:artifact:version <TAB> path" lines of android_release_files) that
+# holds a class and none of the classes listed in $2
+# (android_r8_kept_classes), sorted, to the file $3. One with no class (an
+# AAR of resources only), a file that is not there or one unzip cannot read
+# is kept.
+android_r8_unshipped() {
+    : > "$3"
+    [ -s "$1" ] && [ -s "$2" ] || return 0
+    command -v unzip >/dev/null 2>&1 || return 0
+    _aru_tab=$(printf '\t')
+    _aru_cls=$(mktemp)
+    while IFS="$_aru_tab" read -r _aru_gav _aru_file; do
+        [ -f "$_aru_file" ] || continue
+        android_r8_classes "$_aru_file" > "$_aru_cls"
+        [ -s "$_aru_cls" ] || continue
+        awk 'NR == FNR { k[$0] = 1; next } ($0 in k) { found = 1; exit } END { exit !found }' "$2" "$_aru_cls" \
+            || printf '%s\n' "$_aru_gav" >> "$3"
+    done < "$1"
+    rm -f "$_aru_cls"
+    sort -u "$3" -o "$3"
+}
+
+# Build the release variant of each project in $1 ("<project path>
+# <configuration>" lines, as ANDROID_RELEASE_PAIRS) with R8, and write the
+# mapping file of each Android application project to the file $2, one path a
+# line. A project without the Android application plugin is skipped. $2 stays
+# empty, so every component is kept, when an application's variant does not
+# minify (it has no R8 task) or R8 wrote no mapping file. Returns non-zero,
+# with the reason on stderr, when the build fails or times out.
+android_r8_build() {
+    : > "$2"
+    _arb_vars=""; _arb_tasks=""
+    while read -r _arb_s _arb_cfg; do
+        # The root project's line starts with the configuration.
+        if [ -z "$_arb_cfg" ]; then _arb_cfg="$_arb_s"; _arb_s=""; fi
+        case "$_arb_cfg" in *RuntimeClasspath) ;; *) continue ;; esac
+        _arb_vars="$_arb_vars${_arb_vars:+;}${_arb_s:-:}=${_arb_cfg%RuntimeClasspath}"
+        _arb_tasks="$_arb_tasks ${_arb_s}:bomlensR8"
+    done <<ARB_PAIRS
+$1
+ARB_PAIRS
+    [ -n "$_arb_tasks" ] || return 0
+    _arb_init=$(mktemp).gradle
+    cat > "$_arb_init" <<'R8_GRADLE'
+  def variants = [:]
+  (System.getProperty('bomlens.r8.variants') ?: '').split(';').each { e ->
+    def i = e.indexOf('=')
+    if (i > 0) variants[e.substring(0, i)] = e.substring(i + 1)
+  }
+  def outPath = System.getProperty('bomlens.out')
+  allprojects { p ->
+    def variant = variants[p.path]
+    if (variant == null) return
+    def r8Task = 'minify' + variant.substring(0, 1).toUpperCase() + variant.substring(1) + 'WithR8'
+    def isApp = { p.plugins.hasPlugin('com.android.application') }
+    p.tasks.register('bomlensR8') { t ->
+      t.dependsOn { isApp() && p.tasks.names.contains(r8Task) ? [p.tasks.named(r8Task)] : [] }
+      t.doLast {
+        def app = isApp()
+        def minified = app && p.tasks.names.contains(r8Task)
+        def f = p.layout.buildDirectory.file('outputs/mapping/' + variant + '/mapping.txt').get().asFile
+        new File(outPath).append(p.path + '\t' + (app ? 'app' : 'not-app') + '\t' + (minified ? 'minified' : 'not-minified')
+          + '\t' + (minified && f.isFile() ? f.path : '') + '\n')
+      }
+    }
+  }
+R8_GRADLE
+    _arb_out=$(mktemp)
+    # As for the runtime classpath run: no configuration cache, unless the
+    # build has Isolated Projects on.
+    _arb_cc="--no-configuration-cache"
+    grep -Eq '^[[:space:]]*org\.gradle\.(unsafe\.)?isolated-projects[[:space:]]*[=:][[:space:]]*true' gradle.properties 2>/dev/null && _arb_cc=""
+    log "android: building the release variant with R8 (BOMLENS_ANDROID_R8)"
+    # shellcheck disable=SC2086  # _arb_cc is one option or nothing; _arb_tasks are project paths
+    prep_step android-r8-build "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" --no-daemon ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain \
+        $_arb_cc -I "$_arb_init" "-Dbomlens.r8.variants=$_arb_vars" "-Dbomlens.out=$_arb_out" $_arb_tasks >/dev/null
+    _arb_rc=$?
+    rm -f "$_arb_init"
+    if [ "$_arb_rc" -ne 0 ]; then
+        if [ "$_arb_rc" -eq 124 ]; then _arb_why="timed out after ${PREP_TIMEOUT_GRADLE}s (BOMLENS_PREP_TIMEOUT)"; else _arb_why="failed (the error is above)"; fi
+        echo "[build-prep] android: [WARN] the R8 build of the release variant $_arb_why, so the SBOM lists the release runtime classpath without the R8 check (BOMLENS_ANDROID_R8)" >&2
+        rm -f "$_arb_out"
+        return 1
+    fi
+    # Lines: <project> <TAB> app|not-app <TAB> minified|not-minified <TAB> <mapping file, or nothing>
+    _arb_why=$(awk -F '\t' '
+        $2 == "app" && $3 != "minified" { print "the release variant of " $1 " is not minified"; exit }
+        $2 == "app" && $4 == "" { print "R8 wrote no mapping file for " $1; exit }' "$_arb_out")
+    if [ -n "$_arb_why" ]; then
+        log "android: $_arb_why; every component is kept (BOMLENS_ANDROID_R8)"
+    else
+        awk -F '\t' '$2 == "app" { print $4 }' "$_arb_out" > "$2"
+        [ -s "$2" ] || log "android: no Android application project to build with R8; every component is kept (BOMLENS_ANDROID_R8)"
+    fi
+    rm -f "$_arb_out"
+    return 0
+}
+
+# ANDROID_R8_DROP: the group:artifact:version of each release classpath
+# library R8 kept no class of, for the release-scope filter.
+ANDROID_R8_DROP=""
+if [ "${rc:-1}" -eq 0 ] && [ -n "${ANDROID_RELEASE_SET:-}" ] && [ -n "${ANDROID_RELEASE_PAIRS:-}" ] \
+   && opted_out "${BOMLENS_ANDROID_R8:-}"; then
+    if [ -z "${ANDROID_RELEASE_FILES:-}" ]; then
+        log "android: the release classpath files could not be listed; every component is kept (BOMLENS_ANDROID_R8)"
+    else
+        _r8_maps=$(mktemp)
+        if android_r8_build "$ANDROID_RELEASE_PAIRS" "$_r8_maps" && [ -s "$_r8_maps" ]; then
+            _r8_kept=$(mktemp)
+            android_r8_kept_classes "$_r8_maps" "$_r8_kept"
+            if [ -s "$_r8_kept" ]; then
+                ANDROID_R8_DROP=$(mktemp)
+                android_r8_unshipped "$ANDROID_RELEASE_FILES" "$_r8_kept" "$ANDROID_R8_DROP"
+                log "android: R8 kept $(wc -l < "$_r8_kept" | tr -d ' ') classes; $(wc -l < "$ANDROID_R8_DROP" | tr -d ' ') release classpath libraries have none of them"
+            else
+                log "android: the R8 mapping file lists no class; every component is kept (BOMLENS_ANDROID_R8)"
+            fi
+            rm -f "$_r8_kept"
+        fi
+        rm -f "$_r8_maps"
+    fi
+fi
+# --- end android R8 ---
+
 # Record each prep_step that failed or timed out (PREP_FAILED, space-separated
 # labels) on the SBOM, one bomlens:pipeline-step-failed property per label,
 # the same shape docker/lib/pipeline-step.sh's mark_pipeline_warning writes.
@@ -4800,10 +4971,14 @@ if [ "${rc:-1}" -eq 0 ] && [ -n "$_flt_set" ] && { [ -s "$_flt_set" ] || [ "$_fl
     _flt=$(mktemp).js
     cat > "$_flt" <<'FILTER_JS'
 const fs = require('fs');
-const [bomPath, relPath, label, emptyPath] = process.argv.slice(2);
+const [bomPath, relPath, label, emptyPath, r8Path] = process.argv.slice(2);
+const readList = f => (f ? (() => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean); } catch (e) { return []; } })() : []);
 // Release classpath jars that put nothing in the APK (android_contentless_jars).
-const empty = new Set(emptyPath ? (() => { try { return fs.readFileSync(emptyPath, 'utf8').split('\n').filter(Boolean); } catch (e) { return []; } })() : []);
+const empty = new Set(readList(emptyPath));
 const emptyDropped = [];
+// Release classpath libraries R8 kept no class of (BOMLENS_ANDROID_R8).
+const r8 = new Set(readList(r8Path));
+const r8Dropped = [];
 const GRADLE_ORIGIN = new Set(['cdx:gradle:GradleRootPath', 'internal:GradleProfileName', 'GradleProfileName']);
 const fromGradle = c => (c.properties || []).some(p => GRADLE_ORIGIN.has(p.name));
 let bom;
@@ -4832,6 +5007,7 @@ const keep = c => {
     if (/-bom$/.test(art)) return false;
     if (rel.has(grp + ':' + art + '-jvm:' + ver) || rel.has(grp + ':' + art + '-android:' + ver)) return false;
     if (empty.has(g)) { emptyDropped.push(g); return false; }
+    if (r8.has(g)) { r8Dropped.push(p); return false; }
   }
   return true;
 };
@@ -4858,20 +5034,48 @@ if (Array.isArray(bom.dependencies)) {
       ? Object.assign({}, d, { dependsOn: d.dependsOn.filter(r => keptRefs.has(r)) })
       : d);
 }
+if (r8Dropped.length) {
+  const mergeCapped = (existing, additions, limit) => {
+    let shown = [];
+    let priorTotal = 0;
+    if (existing) {
+      const m = /^(.*?)(?: \(\+(\d+) more\))?$/.exec(existing);
+      shown = m[1] ? m[1].split(', ').filter(Boolean) : [];
+      priorTotal = shown.length + (m[2] ? parseInt(m[2], 10) : 0);
+    }
+    const merged = shown.concat(additions);
+    const total = priorTotal + additions.length;
+    let val = merged.slice(0, limit).join(', ');
+    const hidden = total - Math.min(limit, merged.length);
+    if (hidden > 0) val += ' (+' + hidden + ' more)';
+    return val;
+  };
+  bom.metadata = bom.metadata || {};
+  const props = bom.metadata.properties || [];
+  const prior = (props.find(x => x.name === 'bomlens:excluded-components') || {}).value || null;
+  bom.metadata.properties = props.filter(x => x.name !== 'bomlens:excluded-components')
+    .concat([{ name: 'bomlens:excluded-components', value: mergeCapped(prior, [...new Set(r8Dropped)].sort(), 50) }]);
+}
 fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
 process.stderr.write('[build-prep] ' + (label === 'android-unresolved' ? 'android' : (label || 'android')) + ': kept ' + bom.components.length + ' of ' + before + ' components'
   + (rescoped ? ', ' + rescoped + ' on the runtime classpath set to scope required' : '') + '\n');
 if (emptyDropped.length) process.stderr.write('[build-prep] android: left out ' + emptyDropped.length
   + ' release classpath jar(s) with no class file or resource the APK takes: ' + [...new Set(emptyDropped)].sort().join(', ') + '\n');
+if (r8Dropped.length) process.stderr.write('[build-prep] android: left out ' + r8Dropped.length
+  + ' release classpath librar' + (r8Dropped.length === 1 ? 'y' : 'ies') + ' R8 kept no class of in the release build (BOMLENS_ANDROID_R8): '
+  + [...new Set(r8Dropped)].sort().join(', ') + '\n');
 FILTER_JS
     _flt_empty=""
     if [ "$_flt_label" = android ]; then
         _flt_empty=$(mktemp)
         android_contentless_jars "${ANDROID_RELEASE_FILES:-}" "$_flt_empty"
     fi
-    node "$_flt" "$OUT" "$_flt_set" "$_flt_label" "$_flt_empty" || log "$_flt_label: filter skipped (non-fatal)"
+    _flt_r8=""
+    [ "$_flt_label" != android ] || _flt_r8="${ANDROID_R8_DROP:-}"
+    node "$_flt" "$OUT" "$_flt_set" "$_flt_label" "$_flt_empty" "$_flt_r8" || log "$_flt_label: filter skipped (non-fatal)"
     rm -f "$_flt" ${_flt_empty:+"$_flt_empty"}
 fi
+rm -f ${ANDROID_R8_DROP:+"$ANDROID_R8_DROP"}
 rm -f ${ANDROID_RELEASE_SET:+"$ANDROID_RELEASE_SET"} ${GRADLE_RUNTIME_SET:+"$GRADLE_RUNTIME_SET"} ${ANDROID_RELEASE_FILES:+"$ANDROID_RELEASE_FILES"}
 
 # Node production-scope filter: keep only npm components in the resolved production
