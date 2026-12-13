@@ -340,6 +340,20 @@ dependencies:
 
 > 주의: 위 예시처럼 두 단계 구조만 인식합니다. `dependencies:`는 왼쪽 끝에 두고, 항목은 공백 2칸, `pip:` 아래 항목은 공백 4칸으로 들여써야 합니다. 들여쓰기 폭이 다르거나 한 줄 목록 형식이거나 탭이 들어간 파일은 일부만 읽지 않고 파일 전체를 건너뛰며, 이 경우 cdxgen의 Python 단계가 이전처럼 실행됩니다. 버전이 없거나 `>=1.0` 같은 범위만 적힌 항목은 특정 버전을 가리키지 않으므로 버전과 PURL 없이 기록하고 `bomlens:versionUnpinned` 속성을 붙입니다. `pip:` 아래의 editable 설치와 VCS 설치는 제외합니다.
 
+## C/C++ (Conan)
+
+```bash
+./scripts/scan-sbom.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
+```
+
+감지 파일: 스캔 대상 폴더 최상위의 `conanfile.txt`(또는 `conan.lock`)
+
+cdxgen은 `conanfile.txt`의 `[requires]`에 적힌 패키지를 읽습니다. 그 recipe가 다시 요구하는 패키지(libpng가 요구하는 zlib 등)는 여기에 적혀 있지 않으므로, BomLens가 이미지에 든 Conan 2 클라이언트로 의존성 그래프를 해석해(`conan graph info`, recipe만 읽고 빌드는 하지 않음) 그 패키지를 버전과 함께 추가합니다. 라이선스가 없는 컴포넌트에는 recipe에 선언된 라이선스를 채우고, 의존성 트리도 그래프를 따릅니다. 그래프는 Conan Center를 기준으로 해석하며, `CONAN_HOME`을 지정하면 그 안의 원격 저장소를 씁니다.
+
+빌드 도구(`[tool_requires]`, `[build_requires]`)와 테스트용 패키지(`[test_requires]`)는 배포물에 들어가지 않으므로 제외합니다. CMake 파일이 `find_package()`로 부르는 패키지 가운데 Conan이 이미 나열한 것은 `pkg:conan` 컴포넌트 하나로만 나옵니다.
+
+> 주의: recipe에 적힌 버전 범위(libpng의 `zlib/[>=1.2.11 <2]` 등)는 원격 저장소에서 범위에 맞는 최신 버전으로 해석되므로, 새 버전이 올라오면 결과가 달라질 수 있습니다. 결과를 재현하려면 `conan.lock`을 커밋하세요. 이 파일이 있으면 그대로 읽고 그래프를 다시 해석하지 않습니다. Conan Center에 접속할 수 없으면(오프라인이거나 프록시가 막는 경우) 스캔은 그 사유를 로그에 남기고, recipe가 요구하는 패키지 없이 `conanfile.txt`에 적힌 패키지만 남깁니다. `conanfile.py`와 vcpkg의 `vcpkg.json`은 읽지 않으므로, 여기에 선언된 의존성은 프로젝트 최상위 폴더의 `sbom-declared.cdx.json`에 적으세요.
+
 ---
 
 ## Docker 이미지 분석
@@ -378,6 +392,7 @@ Docker 이미지 분석은 프로젝트 루트에서 실행합니다.
 | Python | `requirements.txt` 또는 `pyproject.toml` + `poetry.lock` |
 | Go | `go.mod` + `go.sum` |
 | Conda | `environment.yml` 또는 `environment.yaml` (최상위 폴더) |
+| C/C++ (Conan) | `conanfile.txt` 또는 `conan.lock` (최상위 폴더) |
 | Rust | `Cargo.lock` |
 | Ruby | `Gemfile.lock` |
 | PHP | `composer.lock` |

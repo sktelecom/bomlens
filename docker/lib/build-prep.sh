@@ -4204,6 +4204,104 @@ CARGO_LIC
     rm -f "$_clmeta"
 fi
 
+# Conan. cdxgen reads conanfile.txt line by line: [tool_requires] (the Conan 2
+# name for build tools) is not told apart from [requires], so a build tool such
+# as ninja or cmake came through as a required component. The CMake files
+# beside it add an unversioned pkg:generic component for each find_package()
+# name, so fmt came through twice (pkg:conan/fmt@11.2.0 and pkg:generic/fmt).
+# Here a package listed only under [tool_requires], [build_requires] or
+# [test_requires] is removed, and an unversioned pkg:generic component read
+# from a CMake or Meson file is removed when a pkg:conan component has the same
+# name, compared without case or punctuation and with an optional "lib" prefix
+# (PNG and libpng, BZip2 and bzip2); edges to it move to the Conan package.
+# A dependency a recipe adds (libpng requires zlib) needs the Conan graph,
+# which the BomLens image resolves afterwards (conan-graph.py).
+if [ "${rc:-1}" -eq 0 ] && [ -f conanfile.txt ] && [ -f "$OUT" ] \
+   && command -v node >/dev/null 2>&1 && grep -q '"pkg:conan/' "$OUT" 2>/dev/null; then
+    _cn_dir=$(mktemp -d)
+    cat > "$_cn_dir/pass.js" <<'CONAN_PASS'
+const fs = require('fs');
+const [bomPath, conanfilePath] = process.argv.slice(2);
+let bom;
+try { bom = JSON.parse(fs.readFileSync(bomPath, 'utf8')); } catch (e) { process.exit(0); }
+if (!Array.isArray(bom.components)) process.exit(0);
+
+// pkg:conan/<name>@<version>?<qualifiers>: the name and version, decoded.
+function conanCoords(purl) {
+  const m = /^pkg:conan\/(?:[^@?#]*\/)?([^/@?#]+)@([^?#]+)/.exec(String(purl || ''));
+  if (!m) return null;
+  try { return { name: decodeURIComponent(m[1]), version: decodeURIComponent(m[2]) }; } catch (e) { return null; }
+}
+const key = (n, v) => String(n).toLowerCase() + '@' + String(v);
+const conanComps = () => bom.components.filter(c => conanCoords(c.purl));
+const removed = new Map();   // bom-ref -> bom-ref that replaces it ('' for none)
+
+// conanfile.txt sections: a package only under a build or test section goes.
+let text = '';
+try { text = fs.readFileSync(conanfilePath, 'utf8'); } catch (e) { /* none */ }
+let section = '';
+const req = new Set(), tool = new Set();
+for (const raw of text.split(/\r?\n/)) {
+  const line = raw.replace(/#.*$/, '').trim();
+  const h = /^\[([A-Za-z_]+)\]$/.exec(line);
+  if (h) { section = h[1].toLowerCase(); continue; }
+  const m = /^([^\s/@#:]+)\/([^\s@#:]+)/.exec(line);
+  if (!m) continue;
+  if (section === 'requires') req.add(key(m[1], m[2]));
+  else if (/^(tool_requires|build_requires|test_requires)$/.test(section)) tool.add(key(m[1], m[2]));
+}
+for (const c of conanComps()) {
+  const co = conanCoords(c.purl), k = key(co.name, co.version);
+  if (tool.has(k) && !req.has(k)) removed.set(c['bom-ref'] || c.purl, '');
+}
+bom.components = bom.components.filter(c => !removed.has(c['bom-ref'] || c.purl) || !conanCoords(c.purl));
+
+// The unversioned pkg:generic name a CMake or Meson file gave the same package.
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const conanByName = new Map();
+for (const c of conanComps()) {
+  const n = norm(conanCoords(c.purl).name);
+  if (!conanByName.has(n)) conanByName.set(n, c['bom-ref'] || c.purl);
+}
+const fromBuildFile = c => !c.version || [].concat((c.evidence && c.evidence.identity) || [])
+  .some(i => i && /(CMakeLists\.txt|\.cmake|meson\.build)$/.test(String(i.concludedValue || '')));
+let deduped = 0;
+bom.components = bom.components.filter(c => {
+  if (!/^pkg:generic\//.test(String(c.purl || '')) || !fromBuildFile(c)) return true;
+  const n = norm(c.name);
+  const hit = conanByName.get(n) || conanByName.get('lib' + n) || (n.startsWith('lib') ? conanByName.get(n.slice(3)) : undefined);
+  if (!hit) return true;
+  removed.set(c['bom-ref'] || c.purl, hit);
+  deduped++;
+  return false;
+});
+
+if (removed.size) {
+  const mapRef = r => removed.has(r) ? removed.get(r) : r;
+  if (Array.isArray(bom.dependencies)) {
+    const merged = new Map();
+    for (const d of bom.dependencies) {
+      const ref = mapRef(d.ref);
+      if (!ref) continue;
+      const list = (d.dependsOn || []).map(mapRef).filter(x => x && x !== ref);
+      merged.set(ref, [...new Set((merged.get(ref) || []).concat(list))]);
+    }
+    bom.dependencies = [...merged].map(([ref, dependsOn]) => ({ ref, dependsOn }));
+  }
+}
+const dropped = removed.size - deduped;
+if (removed.size) {
+  fs.writeFileSync(bomPath, JSON.stringify(bom, null, 2));
+  const parts = [];
+  if (dropped) parts.push('removed ' + dropped + ' build or test requirement(s)');
+  if (deduped) parts.push('removed ' + deduped + ' CMake/Meson name(s) already listed as Conan packages');
+  process.stderr.write('[build-prep] conan: ' + parts.join(', ') + '\n');
+}
+CONAN_PASS
+    node "$_cn_dir/pass.js" "$OUT" "$SRC/conanfile.txt" || log "conan: section pass skipped (non-fatal)"
+    rm -rf "$_cn_dir"
+fi
+
 # Gradle build with no Gradle-resolved package. A build file that declares
 # external dependencies (an implementation, api, compileOnly, runtimeOnly,
 # compile, runtime, annotationProcessor, kapt or ksp line that is not a

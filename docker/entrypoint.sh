@@ -1177,8 +1177,8 @@ case "$SCAN_MODE" in
             echo "[WARN]   Dependencies that come from the Apple platform (UIKit, Foundation) or from Xcode project settings are not resolved here: this scan runs in a Linux container. They are missing from the result, not zero." >&2
         fi
         if [ "$_src_lang" = "cpp" ]; then
-            echo "[WARN] C/C++: dependencies are read from conanfile.txt, conan.lock and the package names in CMake files." >&2
-            echo "[WARN]   vcpkg.json and conanfile.py are not read; list their dependencies in sbom-declared.cdx.json at the project root." >&2
+            echo "[WARN] C/C++: dependencies are read from conanfile.txt (with the packages its recipes require, when Conan Center is reachable), conan.lock and the package names in CMake files." >&2
+            echo "[WARN]   Commit a conan.lock for a reproducible result. vcpkg.json and conanfile.py are not read; list their dependencies in sbom-declared.cdx.json at the project root." >&2
             echo "[WARN]   Raw CMake/Make sources yield a sparse SBOM; add --deep-license for 1st-party license headers." >&2
             echo "[WARN]   For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)." >&2
         fi
@@ -2142,6 +2142,21 @@ if [ "$SOURCE_SCAN" = "true" ] && [ -d "$MODELICA_SRC" ] \
             fi
         fi
     fi
+fi
+
+# ========================================================
+# Conan: the packages a recipe requires (libpng requires zlib) are not in
+# conanfile.txt, which is all cdxgen reads. conan-graph.py resolves the graph
+# with the conan client this image carries (recipes only, nothing is built)
+# and corrects the Conan packages from it: added dependencies, recipe
+# licenses, build and test requirements removed, the dependency tree. Offline
+# or with the remote unreachable it logs why and changes nothing.
+# ========================================================
+CONAN_SRC="${SOURCE_ROOT:-/src}"
+if [ "$SOURCE_SCAN" = "true" ] && [ -f "$CONAN_SRC/conanfile.txt" ] && [ -f "$OUTPUT_FILE" ] \
+   && command -v python3 >/dev/null 2>&1; then
+    python3 "$LIBDIR/conan-graph.py" "$CONAN_SRC" "$OUTPUT_FILE" \
+        || echo "[WARN] the Conan graph step failed; keeping the packages conanfile.txt lists." >&2
 fi
 
 # ========================================================

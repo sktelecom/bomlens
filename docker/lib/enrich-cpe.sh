@@ -44,6 +44,10 @@
 #       AND only when the component has no license yet, we fill CycloneDX
 #       licenses[] from the curated SPDX id/expression. A pre-existing license
 #       (e.g. one syft did populate) is NEVER overwritten — syft is trusted.
+#       A project whose license changed at a known release (libpng 1.6.36, fmt
+#       7.0.0) lists the change in spdx_license_since; the version picks the
+#       license, and a version that is not dotted numbers gets none. An entry
+#       with purl_types applies only to those ecosystems (and to no purl).
 #
 #   (d) A deb/rpm/apk library's cpe VERSION still carries the distro revision even
 #       when the NAME is not in the whitelist. syft's deb/apk catalogers build the
@@ -164,6 +168,19 @@ if jq --argjson cmap "$CMAP" '
       ((.license.id // "") != "") or
       ((.license.name // "") != "") or
       ((.expression // "") != "")));
+  # Dotted-number version as a list of numbers, or null when it is not one.
+  def ver_nums(v): (v // "") | if test("^[0-9]+(\\.[0-9]+)*$") then [splits("\\.") | tonumber] else null end;
+  # The license for this version: spdx_license_since names the releases at
+  # which it changed (the last one at or below the version wins), spdx_license
+  # the one before. A version that cannot be compared gets none.
+  def license_for($m; $v):
+    if (($m.spdx_license_since // []) | length) == 0 then ($m.spdx_license // "")
+    else ver_nums($v) as $n
+      | if $n == null then ""
+        else ([ $m.spdx_license_since[] | select(ver_nums(.since) as $s | $s != null and $s <= $n) | .license ] | last)
+             // ($m.spdx_license // "")
+        end
+    end;
   def spdx_licenses($s):
     if ($s | test(" OR | AND "))
     then [ { expression: $s } ]
@@ -208,6 +225,10 @@ if jq --argjson cmap "$CMAP" '
     # stamp-metadata.sh --keep-target), is named after the file, not a project.
     | (if ((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true") then null else $cmap[$n] end) as $m
     | (purl_ecosystem) as $eco
+    # An entry limited to some purl types does not apply to a package of another
+    # ecosystem that shares the name.
+    | (if ($m != null) and (($m.purl_types // null) != null) and ($eco != "")
+          and (($m.purl_types | index($eco)) == null) then null else $m end) as $m
     # (a)+(b) CPE enrichment for whitelisted names. deb/rpm/apk names use the
     # same format-specific revision strip as (d) below; anything else (firmware
     # names with no purl, e.g. OpenWRT/Buildroot) keeps the original generic
@@ -249,9 +270,10 @@ if jq --argjson cmap "$CMAP" '
       else . end)
     # (c) License enrichment: only a whitelisted name with a confirmed spdx_license
     # AND no existing license. Idempotent via bomlens:licenseSource=name-map.
-    | (if ($m != null) and (($m.spdx_license // "") != "") and (has_license | not)
+    | (if ($m != null) then license_for($m; $uv) else "" end) as $lic
+    | (if ($lic != "") and (has_license | not)
       then
-        .licenses = spdx_licenses($m.spdx_license)
+        .licenses = spdx_licenses($lic)
         | .properties = (((.properties // []) | map(select(.name != "bomlens:licenseSource")))
             + [{name:"bomlens:licenseSource", value:"name-map"}])
       else . end)

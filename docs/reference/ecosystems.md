@@ -340,6 +340,20 @@ When the file is read successfully, BomLens turns off cdxgen's Python step for t
 
 > Note: only the two-level layout shown above is recognized, with `dependencies:` at the left edge, entries indented by two spaces and `pip:` items by four. A file that uses another layout (a different indent width, a flow-style list, a tab) is not partly read. It is skipped as a whole and cdxgen's Python step runs as before. An entry with no version or only a range such as `>=1.0` does not name a version, so it is recorded without a version or PURL and carries the property `bomlens:versionUnpinned`. Editable and VCS installs under `pip:` are left out.
 
+## C/C++ (Conan)
+
+```bash
+./scripts/scan-sbom.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
+```
+
+Detected files: `conanfile.txt` (or `conan.lock`) at the root of the scanned folder.
+
+cdxgen reads the packages listed in `conanfile.txt` under `[requires]`. A package its recipe requires in turn (libpng requires zlib) is not written there, so BomLens resolves the dependency graph with the Conan 2 client in the image (`conan graph info`, which reads the recipes and builds nothing) and adds those packages with their versions. A component with no license takes the one its recipe declares, and the dependency tree follows the graph. The graph is resolved against Conan Center, or against the remotes in your `CONAN_HOME` when you set one.
+
+Build tools (`[tool_requires]`, `[build_requires]`) and test requirements (`[test_requires]`) do not ship, so they are left out. A package that the CMake files name with `find_package()` and that Conan already lists appears once, as its `pkg:conan` component.
+
+> Note: a version range in a recipe (libpng asks for `zlib/[>=1.2.11 <2]`) resolves to the newest matching version on the remote, so the result can change when a new version is published. Commit a `conan.lock` for a reproducible result; when one is present it is read as it is and the graph is not resolved again. Without access to Conan Center (offline, or a proxy that blocks it) the scan logs why and keeps the packages `conanfile.txt` lists, without the ones their recipes require. `conanfile.py` and vcpkg's `vcpkg.json` are not read; list their dependencies in `sbom-declared.cdx.json` at the project root.
+
 ---
 
 ## Docker image analysis
@@ -378,6 +392,7 @@ If source analysis finds no dependencies, check for the lock file below.
 | Python | `requirements.txt` or `pyproject.toml` + `poetry.lock` |
 | Go | `go.mod` + `go.sum` |
 | Conda | `environment.yml` or `environment.yaml` (root folder) |
+| C/C++ (Conan) | `conanfile.txt` or `conan.lock` (root folder) |
 | Rust | `Cargo.lock` |
 | Ruby | `Gemfile.lock` |
 | PHP | `composer.lock` |
