@@ -1906,7 +1906,7 @@ warn_empty_sbom() {
     fi
 }
 _empty_check_after_vendored=false
-case "$SCAN_MODE" in
+case "${SCAN_MODE:-}" in
     SOURCE|POSTPROCESS)
         if [ "${IDENTIFY_VENDORED:-false}" = "true" ] && [ -d "${SOURCE_ROOT:-/src}" ]; then
             _empty_check_after_vendored=true
