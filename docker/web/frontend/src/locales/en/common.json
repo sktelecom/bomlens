@@ -402,6 +402,8 @@
       "dismiss": "Not now",
       "done_one": "Carried over {{n}} decision from {{version}}",
       "done_other": "Carried over {{n}} decisions from {{version}}",
+      "bodyNone": "Decisions from {{name}} cannot be carried over: the matched files of {{recheck}} items changed since, so they need another look here.",
+      "close": "Close",
       "bodyRecheck": "Decisions from {{name}} can be carried over: {{usable}} still hold. {{recheck}} need another look and stay where they are.",
       "what": "carried over from {{version}}",
       "sourceChanged": "The earlier scan to carry from has changed, so the offer was updated. Check it and try again."

@@ -41,6 +41,7 @@ import {
   decisionKinds,
   decisionsFile,
   defaultTab,
+  carryNoteWorth,
   carryWorthOffering,
   endsWithEntries,
   entryName,
@@ -623,10 +624,10 @@ export function MatchReviewScreen({
       return;
     }
     const n = res.entries.length;
-    setAnnouncement(t("matches.carry.done", { count: n, n: fmt(n), version: res.from.version || res.from.project }));
+    setAnnouncement(t("matches.carry.done", { count: n, n: fmt(n), version: res.from.id }));
     setCarryOffer(null);
     // Undo all takes back these entries, and only while they are still the last ones saved.
-    if (n) await settleBulk(res.entries, t("matches.carry.what", { version: res.from.version || res.from.project }));
+    if (n) await settleBulk(res.entries, t("matches.carry.what", { version: res.from.id }));
     else await reload();
   };
 
@@ -892,22 +893,27 @@ export function MatchReviewScreen({
         )}
       </div>
 
-      {carryWorthOffering(carryOffer) && carryOffer?.from && !carryHidden && (
+      {carryNoteWorth(carryOffer) && carryOffer?.from && !carryHidden && (
         <div className="bl-mr-banner bl-mr-banner-info" data-testid="match-carry">
           <InfoIcon size={16} />
           <div className="bl-small">
-            {t(carryOffer.needsRecheck > 0 ? "matches.carry.bodyRecheck" : "matches.carry.body", {
-              name: [carryOffer.from.project, carryOffer.from.version].filter(Boolean).join(" "),
-              usable: fmt(carryOffer.usable),
-              recheck: fmt(carryOffer.needsRecheck),
-            })}
+            {t(
+              carryOffer.usable === 0
+                ? "matches.carry.bodyNone"
+                : carryOffer.needsRecheck > 0
+                  ? "matches.carry.bodyRecheck"
+                  : "matches.carry.body",
+              { name: carryOffer.from.id, usable: fmt(carryOffer.usable), recheck: fmt(carryOffer.needsRecheck) },
+            )}
           </div>
           <span className="bl-mr-end bl-mr-row">
-            <Button size="small" variant="primary" disabled={busy} onClick={() => void carryOver()} data-testid="match-carry-apply">
-              {t("matches.carry.apply", { count: carryOffer.usable, n: fmt(carryOffer.usable) })}
-            </Button>
+            {carryWorthOffering(carryOffer) && (
+              <Button size="small" variant="primary" disabled={busy} onClick={() => void carryOver()} data-testid="match-carry-apply">
+                {t("matches.carry.apply", { count: carryOffer.usable, n: fmt(carryOffer.usable) })}
+              </Button>
+            )}
             <Button size="small" variant="invisible" onClick={dismissCarry} data-testid="match-carry-dismiss">
-              {t("matches.carry.dismiss")}
+              {t(carryWorthOffering(carryOffer) ? "matches.carry.dismiss" : "matches.carry.close")}
             </Button>
           </span>
         </div>
