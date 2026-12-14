@@ -12681,6 +12681,114 @@ if [ -n "${_eca_ok:-}" ]; then
             && pass "a trust store JAVA_TOOL_OPTIONS already names is extended (its password and type read), not replaced" \
             || fail "the existing trust store was not extended" "$_eca_own / $_eca_own_list"
         case "$_eca_own_ts" in /tmp/bomlens-ca.*/cacerts) rm -rf "${_eca_own_ts%/cacerts}" ;; esac
+        # A corporate bundle repeats public roots: a certificate the JDK store
+        # already holds (or one seen earlier in the bundle) is not imported
+        # again, and the rest keep the alias of their place in the bundle.
+        # Run once as is (one keytool import when openssl has -jdktrust) and
+        # once with an openssl that always fails (one keytool per certificate).
+        _eca_root="$("$_eca_jh/bin/keytool" -list -rfc -keystore "$_eca_jh/lib/security/cacerts" -storepass changeit 2>/dev/null \
+            | awk '/-----BEGIN CERTIFICATE-----/ { p = 1 } p { print } /-----END CERTIFICATE-----/ { exit }')" || _eca_root=""
+        printf '%s\n' "$_eca_root" > "$WORK/eca-root.pem"
+        cat "$WORK/eca-root.pem" "$WORK/eca-A.pem" "$WORK/eca-B.pem" "$WORK/eca-A.pem" > "$WORK/eca-dup.pem"
+        _eca_fob="$WORK/eca-no-openssl"; mkdir -p "$_eca_fob"
+        printf '#!/bin/sh\nexit 1\n' > "$_eca_fob/openssl"; chmod +x "$_eca_fob/openssl"
+        _eca_fpA="$(openssl x509 -in "$WORK/eca-A.pem" -noout -fingerprint -sha256 | sed 's/.*=//')"
+        _eca_fpB="$(openssl x509 -in "$WORK/eca-B.pem" -noout -fingerprint -sha256 | sed 's/.*=//')"
+        _eca_jdk_n="$("$_eca_jh/bin/keytool" -list -keystore "$_eca_jh/lib/security/cacerts" -storepass changeit 2>/dev/null | grep -c trustedCertEntry)" || _eca_jdk_n=0
+        for _eca_mode in as-is no-openssl; do
+            _eca_path="$PATH"; [ "$_eca_mode" = as-is ] || _eca_path="$_eca_fob:$PATH"
+            _eca_dup=$(env -u SSL_CERT_FILE -u NODE_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_APPLIED -u JAVA_TOOL_OPTIONS PATH="$_eca_path" \
+                JAVA_HOME="$_eca_jh" BOMLENS_EXTRA_CA_CERTS="$WORK/eca-dup.pem" sh -c '. "$1"; extra_ca_trust; echo "jto=${JAVA_TOOL_OPTIONS:-}"' _ "$ECA" 2>&1)
+            _eca_dup_ts="${_eca_dup#*-Djavax.net.ssl.trustStore=}"; _eca_dup_ts="${_eca_dup_ts%% *}"
+            _eca_dup_list="$("$_eca_jh/bin/keytool" -J-Duser.language=en -list -keystore "$_eca_dup_ts" -storetype JKS -storepass changeit 2>/dev/null)" || _eca_dup_list=""
+            { [ -n "$_eca_root" ] \
+              && printf '%s' "$_eca_dup" | grep -q 'Java trust store: yes, 2 already in it' \
+              && [ "$(printf '%s\n' "$_eca_dup_list" | grep -c '^bomlens-extra-ca-')" = 2 ] \
+              && printf '%s\n' "$_eca_dup_list" | grep -A1 '^bomlens-extra-ca-2,' | grep -q "$_eca_fpA" \
+              && printf '%s\n' "$_eca_dup_list" | grep -A1 '^bomlens-extra-ca-3,' | grep -q "$_eca_fpB" \
+              && [ "$(printf '%s\n' "$_eca_dup_list" | grep -c 'trustedCertEntry')" = $((_eca_jdk_n + 2)) ] \
+              && [ -z "$(find "${_eca_dup_ts%/cacerts}" -name 'cert-*.pem' -o -name 'todo.*' -o -name 'store.fp' -o -name 'cacerts.before')" ]; } \
+                && pass "extra CA ($_eca_mode): certificates the JDK store already holds are skipped, the new ones imported under their bundle place" \
+                || fail "extra CA ($_eca_mode): skipping known certificates went wrong" "$_eca_dup / $(printf '%s\n' "$_eca_dup_list" | grep -A1 '^bomlens')"
+            case "$_eca_dup_ts" in /tmp/bomlens-ca.*/cacerts) rm -rf "${_eca_dup_ts%/cacerts}" ;; esac
+        done
+        # Two CAs made by one tool share their first base64 line, and a line
+        # with trailing blanks once cut GNU base64 short there: both got the
+        # same fingerprint and the second was skipped. Both must be trusted.
+        # A second run over that store with another bundle must keep them.
+        _eca_okws=1
+        for _eca_cn in a b c; do
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/eca-ws-$_eca_cn.key" -out "$WORK/eca-ws-$_eca_cn.pem" \
+                -days 2 -set_serial 1 -subj "/CN=Corp CA $_eca_cn" >/dev/null 2>&1 || _eca_okws=""
+        done
+        if [ -n "$_eca_okws" ]; then
+            sed 's/$/  /' "$WORK/eca-ws-a.pem" > "$WORK/eca-ws-bundle.pem"
+            sed 's/$/\t/' "$WORK/eca-ws-b.pem" >> "$WORK/eca-ws-bundle.pem"
+            _eca_fp() { openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/.*=//'; }
+            _eca_fpa="$(_eca_fp "$WORK/eca-ws-a.pem")"; _eca_fpb="$(_eca_fp "$WORK/eca-ws-b.pem")"; _eca_fpc="$(_eca_fp "$WORK/eca-ws-c.pem")"
+            for _eca_mode in as-is no-openssl; do
+                _eca_path="$PATH"; [ "$_eca_mode" = as-is ] || _eca_path="$_eca_fob:$PATH"
+                _eca_r1=$(env -u SSL_CERT_FILE -u NODE_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_APPLIED -u JAVA_TOOL_OPTIONS PATH="$_eca_path" \
+                    JAVA_HOME="$_eca_jh" BOMLENS_EXTRA_CA_CERTS="$WORK/eca-ws-bundle.pem" sh -c '. "$1"; extra_ca_trust 2>/dev/null; printf "%s" "${JAVA_TOOL_OPTIONS:-}"' _ "$ECA")
+                _eca_ts1="${_eca_r1#*-Djavax.net.ssl.trustStore=}"; _eca_ts1="${_eca_ts1%% *}"
+                _eca_l1="$("$_eca_jh/bin/keytool" -J-Duser.language=en -list -keystore "$_eca_ts1" -storetype JKS -storepass changeit 2>/dev/null)" || _eca_l1=""
+                # Blanks are removed before keytool reads a certificate: JDK 8
+                # and 25 refuse a PEM line that ends in one, JDK 17 and 21 do not.
+                { printf '%s\n' "$_eca_l1" | grep -q "$_eca_fpa" && printf '%s\n' "$_eca_l1" | grep -q "$_eca_fpb" \
+                  && [ "$(printf '%s\n' "$_eca_l1" | grep -c 'trustedCertEntry')" = $((_eca_jdk_n + 2)) ] \
+                  && [ -s "${_eca_ts1%/cacerts}/extra.pem" ] && ! grep -q "[[:blank:]]$" "${_eca_ts1%/cacerts}/extra.pem"; } \
+                    && pass "extra CA ($_eca_mode): two similar CAs with trailing blanks are both trusted" \
+                    || fail "extra CA ($_eca_mode): a CA with trailing blanks was skipped" "$(printf '%s\n' "$_eca_l1" | grep -A1 '^bomlens')"
+                _eca_r2=$(env -u SSL_CERT_FILE -u NODE_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_APPLIED PATH="$_eca_path" \
+                    JAVA_HOME="$_eca_jh" JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$_eca_ts1 -Djavax.net.ssl.trustStorePassword=changeit -Djavax.net.ssl.trustStoreType=JKS" \
+                    BOMLENS_EXTRA_CA_CERTS="$WORK/eca-ws-c.pem" sh -c '. "$1"; extra_ca_trust 2>/dev/null; printf "%s" "${JAVA_TOOL_OPTIONS:-}"' _ "$ECA")
+                _eca_ts2="${_eca_r2#*-Djavax.net.ssl.trustStore=}"; _eca_ts2="${_eca_ts2%% *}"
+                _eca_l2="$("$_eca_jh/bin/keytool" -J-Duser.language=en -list -keystore "$_eca_ts2" -storetype JKS -storepass changeit 2>/dev/null)" || _eca_l2=""
+                { [ "$_eca_ts2" != "$_eca_ts1" ] \
+                  && printf '%s\n' "$_eca_l2" | grep -q "$_eca_fpa" && printf '%s\n' "$_eca_l2" | grep -q "$_eca_fpb" \
+                  && printf '%s\n' "$_eca_l2" | grep -q "$_eca_fpc" \
+                  && [ "$(printf '%s\n' "$_eca_l2" | grep -c 'trustedCertEntry')" = $((_eca_jdk_n + 3)) ]; } \
+                    && pass "extra CA ($_eca_mode): a second run with another bundle keeps the CAs of the first" \
+                    || fail "extra CA ($_eca_mode): the second run replaced an earlier CA" "$(printf '%s\n' "$_eca_l2" | grep -A1 '^bomlens')"
+                for _eca_t in "$_eca_ts1" "$_eca_ts2"; do
+                    case "$_eca_t" in /tmp/bomlens-ca.*/cacerts) rm -rf "${_eca_t%/cacerts}" ;; esac
+                done
+            done
+            # A one-call import that reports fewer entries than it was given:
+            # the store is put back as it was and each CA imported on its own.
+            # Only where openssl can write the Java trust attribute.
+            if openssl pkcs12 -help 2>&1 | grep -q jdktrust; then
+                _eca_fjk="$WORK/eca-short-jdk"; mkdir -p "$_eca_fjk/bin" "$_eca_fjk/lib/security"
+                ln -sf "$_eca_jh/lib/security/cacerts" "$_eca_fjk/lib/security/cacerts"
+                cat > "$_eca_fjk/bin/keytool" <<KT
+#!/bin/sh
+d=""
+for a in "\$@"; do case "\$a" in */todo.p12) d="\${a%/todo.p12}" ;; esac; done
+if [ -n "\$d" ]; then
+    "$_eca_jh/bin/keytool" -importcert -noprompt -alias should-be-gone -file "$WORK/eca-ws-c.pem" \
+        -keystore "\$d/cacerts" -storetype JKS -storepass changeit >/dev/null 2>&1
+    : > "$WORK/eca-short-called"
+    echo "Import command completed:  0 entries successfully imported, 2 entries failed or cancelled"
+    exit 0
+fi
+exec "$_eca_jh/bin/keytool" "\$@"
+KT
+                chmod +x "$_eca_fjk/bin/keytool"
+                _eca_r3=$(env -u SSL_CERT_FILE -u NODE_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_APPLIED -u JAVA_TOOL_OPTIONS \
+                    JAVA_HOME="$_eca_fjk" BOMLENS_EXTRA_CA_CERTS="$WORK/eca-ws-bundle.pem" sh -c '. "$1"; extra_ca_trust 2>/dev/null; printf "%s" "${JAVA_TOOL_OPTIONS:-}"' _ "$ECA")
+                _eca_ts3="${_eca_r3#*-Djavax.net.ssl.trustStore=}"; _eca_ts3="${_eca_ts3%% *}"
+                _eca_l3="$("$_eca_jh/bin/keytool" -J-Duser.language=en -list -keystore "$_eca_ts3" -storetype JKS -storepass changeit 2>/dev/null)" || _eca_l3=""
+                { [ -f "$WORK/eca-short-called" ] && ! printf '%s\n' "$_eca_l3" | grep -q '^should-be-gone,' \
+                  && printf '%s\n' "$_eca_l3" | grep -A1 '^bomlens-extra-ca-1,' | grep -q "$_eca_fpa" \
+                  && printf '%s\n' "$_eca_l3" | grep -A1 '^bomlens-extra-ca-2,' | grep -q "$_eca_fpb" \
+                  && [ "$(printf '%s\n' "$_eca_l3" | grep -c 'trustedCertEntry')" = $((_eca_jdk_n + 2)) ]; } \
+                    && pass "extra CA: a short one-call import is undone and each CA imported on its own" \
+                    || fail "extra CA: the short one-call import was not undone" "$(printf '%s\n' "$_eca_l3" | grep -A1 -e '^bomlens' -e '^should')"
+                case "$_eca_ts3" in /tmp/bomlens-ca.*/cacerts) rm -rf "${_eca_ts3%/cacerts}" ;; esac
+            else
+                echo "  SKIP: openssl here has no -jdktrust: the one-call import is not checked"
+            fi
+        fi
     else
         echo "  SKIP: no JDK with keytool here: the Java trust store is not checked"
     fi
