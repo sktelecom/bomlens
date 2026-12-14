@@ -17,6 +17,14 @@ export const SHELLS: ReadonlyArray<{ id: Shell; label: string }> = [
 ];
 
 const TOOL = "/usr/local/lib/sbom/snippet-review.py";
+// The results folder as each shell names it. Git Bash's $PWD is /c/..., which the Docker engine on
+// Windows does not read, so cygpath -m gives the C:/... form.
+const MOUNTS: Record<Shell, string> = {
+  posix: '"$PWD":/work',
+  gitbash: '"$(cygpath -m "$PWD")":/work',
+  powershell: '"${PWD}:/work"',
+  cmd: '"%cd%:/work"',
+};
 const IMAGE = "ghcr.io/sktelecom/bomlens";
 
 /** One word for the shell: quoted so a space or a quote in a scan name stays part of the name. */
@@ -28,7 +36,7 @@ export function quoteFor(shell: Shell, word: string): string {
 
 export function applyCommand(shell: Shell, name: string, image: string = IMAGE): string {
   const q = (w: string) => quoteFor(shell, w);
-  const mount = shell === "cmd" ? '"%cd%:/work"' : shell === "powershell" ? '"${PWD}:/work"' : '"$PWD":/work';
+  const mount = MOUNTS[shell];
   const run = [
     "docker run --rm",
     `-v ${mount}`,
@@ -44,5 +52,5 @@ export function applyCommand(shell: Shell, name: string, image: string = IMAGE):
     q(`${name}_bom.reviewed.json`),
   ].join(" ");
   // Git Bash turns /work and the tool's path into Windows paths unless told not to.
-  return shell === "gitbash" ? `MSYS_NO_PATHCONV=1 ${run}` : run;
+  return shell === "gitbash" ? `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' ${run}` : run;
 }

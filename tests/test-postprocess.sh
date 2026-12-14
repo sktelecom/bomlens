@@ -6876,13 +6876,15 @@ sed -n "/^# Warn (don't fail) when the SBOM has no components\./,/^# ===========
 NRH_SNIPPET_LINES="$(wc -l < "$WORK/nested-rootfs-warn.sh" | tr -d '[:space:]')"
 if [ ! -s "$WORK/nested-rootfs-warn.sh" ]; then
     fail "could not extract the 0-components diagnostic from entrypoint.sh (did its anchor comments move?)"
-elif [ -z "$NRH_SNIPPET_LINES" ] || [ "$NRH_SNIPPET_LINES" -gt 40 ]; then
-    fail "0-components diagnostic snippet is $NRH_SNIPPET_LINES lines (expected well under 40) -- the end anchor likely did not match" \
+elif [ -z "$NRH_SNIPPET_LINES" ] || [ "$NRH_SNIPPET_LINES" -gt 60 ]; then
+    fail "0-components diagnostic snippet is $NRH_SNIPPET_LINES lines (expected well under 60) -- the end anchor likely did not match" \
         "did the section-divider comment after it move?"
 elif grep -q '^[[:space:]]*exit\b' "$WORK/nested-rootfs-warn.sh"; then
     fail "0-components diagnostic snippet contains an exit statement -- refusing to source it into this test process" \
         "$(cat "$WORK/nested-rootfs-warn.sh")"
 else
+    # The snippet reads these to decide whether to wait for the copied-in source step.
+    unset SCAN_MODE IDENTIFY_VENDORED SOURCE_ROOT
     printf '{"components":[]}' > "$WORK/empty.json"
     printf '{"components":[{"type":"library","name":"x","version":"1"}]}' > "$WORK/nonempty.json"
 
@@ -6969,6 +6971,27 @@ else
         pass "a failed npm production set -> the generic warning only, no development-only note"
     else
         fail "the development-only note appeared although npm-production-set failed" "$NRH_LOG7"
+    fi
+    # A source scan that also identifies copied-in open source can still gain
+    # components, so the warning waits for that step instead of firing here.
+    # shellcheck disable=SC2034  # read by the sourced snippet
+    OUTPUT_FILE="$WORK/empty.json"
+    NRH_LOG8="$(SCAN_MODE=SOURCE IDENTIFY_VENDORED=true SOURCE_ROOT="$WORK" . "$WORK/nested-rootfs-warn.sh" 2>&1)"
+    NRH_LOG9="$(SCAN_MODE=SOURCE IDENTIFY_VENDORED=false SOURCE_ROOT="$WORK" . "$WORK/nested-rootfs-warn.sh" 2>&1)"
+    if [ -z "$NRH_LOG8" ] && printf '%s' "$NRH_LOG9" | grep -q "SBOM has 0 components"; then
+        pass "the 0-components warning waits for the copied-in source step when it runs"
+    else
+        fail "the 0-components warning fired before the copied-in source step" "on: $NRH_LOG8 / off: $NRH_LOG9"
+    fi
+    _ep="$ROOT_DIR/docker/entrypoint.sh"
+    # After the whole step: below its last branch (suggest-vendored.sh) and right after the fi that closes it.
+    _l_vend="$(grep -n 'suggest-vendored.sh" "$OUTPUT_FILE" "$VENDORED_SRC"' "$_ep" | head -n 1 | cut -d: -f1)"
+    _l_late="$(grep -n '\[ "$_empty_check_after_vendored" != "true" \] || warn_empty_sbom' "$_ep" | head -n 1 | cut -d: -f1)"
+    if [ -n "$_l_vend" ] && [ -n "$_l_late" ] && [ "$_l_late" -gt "$_l_vend" ] \
+        && [ "$(sed -n "$((_l_late - 1))p" "$_ep")" = "fi" ]; then
+        pass "the deferred 0-components warning runs after the copied-in source step"
+    else
+        fail "the deferred 0-components warning is not after identify-vendored.sh" "vendored=$_l_vend late=$_l_late"
     fi
 fi
 unset OUTPUT_FILE

@@ -3988,11 +3988,11 @@ if [ "$MODE" = "SOURCE" ]; then
             log_warn "C/C++: dependencies are read from conanfile.txt (with the packages its recipes require, when Conan Center is reachable), conan.lock and the package names in CMake files."
             log_warn "  Commit a conan.lock for a reproducible result. vcpkg.json and conanfile.py are not read; list their dependencies in sbom-declared.cdx.json at the project root."
             log_warn "  Raw CMake/Make sources yield a sparse SBOM; add --deep-license for 1st-party license headers."
-            log_warn "  For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)."
+            [ "$IDENTIFY_VENDORED" = "true" ] || log_warn "  For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)."
         fi
         if [ "$LANG_DET" = "unknown" ]; then
             log_warn "No package manifest detected; using cdxgen all-in-one (results may be sparse)."
-            log_warn "  If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)."
+            [ "$IDENTIFY_VENDORED" = "true" ] || log_warn "  If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)."
         fi
     fi
     # Before any build: show the first download, and stop at once when the

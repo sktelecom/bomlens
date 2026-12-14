@@ -19,7 +19,9 @@ describe("applyCommand", () => {
     expect(applyCommand("posix", "A")).toContain('-v "$PWD":/work');
     expect(applyCommand("powershell", "A")).toContain('-v "${PWD}:/work"');
     expect(applyCommand("cmd", "A")).toContain('-v "%cd%:/work"');
-    expect(applyCommand("gitbash", "A").startsWith("MSYS_NO_PATHCONV=1 docker run")).toBe(true);
+    expect(applyCommand("gitbash", "A").startsWith("MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run")).toBe(true);
+    // The host side in drive form, as the Docker engine on Windows reads it.
+    expect(applyCommand("gitbash", "A")).toContain('-v "$(cygpath -m "$PWD")":/work');
     expect(applyCommand("posix", "A").startsWith("docker run")).toBe(true);
   });
 

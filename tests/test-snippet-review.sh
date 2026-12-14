@@ -506,11 +506,13 @@ python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-dec.json" >
     && pass "a corrected version reaches the CPE and the purl" || fail "old version left" "$(cat "$TMP/ab-out.json")"
 # --out: written whole on success, never touched on failure, stdout mode unchanged
 echo "KEEP" > "$TMP/ab-keep.json"
-python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-nodec.json" --out "$TMP/ab-keep.json" >/dev/null 2>&1; rc=$?
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-nodec.json" --out "$TMP/ab-keep.json" >/dev/null 2>"$TMP/ab-nodec.err"; rc=$?
 [ "$rc" != 0 ] && [ "$(cat "$TMP/ab-keep.json")" = KEEP ] && pass "--out leaves an earlier file as it was when the decisions cannot be read" || fail "--out clobbered on a failed read" "rc=$rc"
+grep -q "cannot read .*ab-nodec.json" "$TMP/ab-nodec.err" && pass "apply-bom names a decisions file it cannot read" || fail "apply-bom failed without a word" "$(cat "$TMP/ab-nodec.err")"
 echo '[{"component":"pkg:x/y","decision":"coincidence","files":5}]' > "$TMP/ab-badshape.json"
-python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-badshape.json" --out "$TMP/ab-keep.json" >/dev/null 2>&1; rc=$?
+python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-badshape.json" --out "$TMP/ab-keep.json" >/dev/null 2>"$TMP/ab-badshape.err"; rc=$?
 [ "$rc" = 3 ] && [ "$(cat "$TMP/ab-keep.json")" = KEEP ] && pass "--out leaves an earlier file as it was on a malformed decisions file" || fail "--out clobbered on a malformed file" "rc=$rc"
+grep -q "ab-badshape.json is not a decisions file" "$TMP/ab-badshape.err" && pass "apply-bom says a malformed file is not a decisions file" || fail "apply-bom failed without a word on a malformed file" "$(cat "$TMP/ab-badshape.err")"
 python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/ab-dec.json" --out "$TMP/ab-file.json" > "$TMP/ab-stdout.txt" 2>/dev/null
 [ ! -s "$TMP/ab-stdout.txt" ] && jq -e . "$TMP/ab-file.json" >/dev/null && [ "$(jq -S . "$TMP/ab-file.json")" = "$(jq -S . "$TMP/ab-out.json")" ] \
     && pass "--out writes the same SBOM to the file and nothing to stdout" || fail "--out output differs"

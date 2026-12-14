@@ -153,7 +153,8 @@ test("the page cannot make the reviewed SBOM and says how to do it on the comman
   await expect(instruction).toContainText("results folder");
   await expect(instruction).toContainText("apply-bom 'Demo_1.0_bom.json' 'Demo_1.0_vendored_raw.json' snippet-decisions.json --out 'Demo_1.0_bom.reviewed.json'");
   await expect(instruction).toContainText("docker run");
-  await expect(instruction).toContainText("MSYS_NO_PATHCONV=1 docker run");
+  await expect(instruction).toContainText("MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run");
+  await expect(instruction).toContainText('-v "$(cygpath -m "$PWD")":/work');
   await expect(instruction).toContainText('-v "${PWD}:/work"');
   await expect(instruction).toContainText('-v "%cd%:/work"');
   expect(await instruction.innerText()).not.toContain(">");
