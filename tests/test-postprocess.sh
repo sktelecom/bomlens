@@ -6883,6 +6883,8 @@ elif grep -q '^[[:space:]]*exit\b' "$WORK/nested-rootfs-warn.sh"; then
     fail "0-components diagnostic snippet contains an exit statement -- refusing to source it into this test process" \
         "$(cat "$WORK/nested-rootfs-warn.sh")"
 else
+    # The snippet reads these to decide whether to wait for the copied-in source step.
+    unset SCAN_MODE IDENTIFY_VENDORED SOURCE_ROOT
     printf '{"components":[]}' > "$WORK/empty.json"
     printf '{"components":[{"type":"library","name":"x","version":"1"}]}' > "$WORK/nonempty.json"
 
@@ -6982,9 +6984,11 @@ else
         fail "the 0-components warning fired before the copied-in source step" "on: $NRH_LOG8 / off: $NRH_LOG9"
     fi
     _ep="$ROOT_DIR/docker/entrypoint.sh"
-    _l_vend="$(grep -n 'bash "$LIBDIR/identify-vendored.sh"' "$_ep" | head -n 1 | cut -d: -f1)"
+    # After the whole step: below its last branch (suggest-vendored.sh) and right after the fi that closes it.
+    _l_vend="$(grep -n 'suggest-vendored.sh" "$OUTPUT_FILE" "$VENDORED_SRC"' "$_ep" | head -n 1 | cut -d: -f1)"
     _l_late="$(grep -n '\[ "$_empty_check_after_vendored" != "true" \] || warn_empty_sbom' "$_ep" | head -n 1 | cut -d: -f1)"
-    if [ -n "$_l_vend" ] && [ -n "$_l_late" ] && [ "$_l_late" -gt "$_l_vend" ]; then
+    if [ -n "$_l_vend" ] && [ -n "$_l_late" ] && [ "$_l_late" -gt "$_l_vend" ] \
+        && [ "$(sed -n "$((_l_late - 1))p" "$_ep")" = "fi" ]; then
         pass "the deferred 0-components warning runs after the copied-in source step"
     else
         fail "the deferred 0-components warning is not after identify-vendored.sh" "vendored=$_l_vend late=$_l_late"
