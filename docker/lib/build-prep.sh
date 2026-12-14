@@ -753,8 +753,11 @@ extra_ca_trust() {
         return 0
     fi
     # The certificates only: a private key in the same file is left behind.
-    if ! awk '/-----BEGIN CERTIFICATE-----/ { p = 1 } p { print } /-----END CERTIFICATE-----/ { p = 0 }' "$_ec_src" \
-            | tr -d '\r' > "$_ec_dir/extra.pem"; then
+    # Blanks around each line are removed: keytool reads a PEM line with a
+    # trailing space or tab as an error in some JDKs (8 and 25 measured).
+    if ! tr -d '\r' < "$_ec_src" | awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+            /-----BEGIN CERTIFICATE-----/ { p = 1 } p { print } /-----END CERTIFICATE-----/ { p = 0 }' \
+            > "$_ec_dir/extra.pem"; then
         echo "[WARN] could not read the certificates in BOMLENS_EXTRA_CA_CERTS=$_ec_src, so no extra CA is trusted." >&2
         return 0
     fi

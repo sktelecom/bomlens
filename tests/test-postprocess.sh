@@ -12732,8 +12732,11 @@ if [ -n "${_eca_ok:-}" ]; then
                     JAVA_HOME="$_eca_jh" BOMLENS_EXTRA_CA_CERTS="$WORK/eca-ws-bundle.pem" sh -c '. "$1"; extra_ca_trust 2>/dev/null; printf "%s" "${JAVA_TOOL_OPTIONS:-}"' _ "$ECA")
                 _eca_ts1="${_eca_r1#*-Djavax.net.ssl.trustStore=}"; _eca_ts1="${_eca_ts1%% *}"
                 _eca_l1="$("$_eca_jh/bin/keytool" -J-Duser.language=en -list -keystore "$_eca_ts1" -storetype JKS -storepass changeit 2>/dev/null)" || _eca_l1=""
+                # Blanks are removed before keytool reads a certificate: JDK 8
+                # and 25 refuse a PEM line that ends in one, JDK 17 and 21 do not.
                 { printf '%s\n' "$_eca_l1" | grep -q "$_eca_fpa" && printf '%s\n' "$_eca_l1" | grep -q "$_eca_fpb" \
-                  && [ "$(printf '%s\n' "$_eca_l1" | grep -c 'trustedCertEntry')" = $((_eca_jdk_n + 2)) ]; } \
+                  && [ "$(printf '%s\n' "$_eca_l1" | grep -c 'trustedCertEntry')" = $((_eca_jdk_n + 2)) ] \
+                  && [ -s "${_eca_ts1%/cacerts}/extra.pem" ] && ! grep -q "[[:blank:]]$" "${_eca_ts1%/cacerts}/extra.pem"; } \
                     && pass "extra CA ($_eca_mode): two similar CAs with trailing blanks are both trusted" \
                     || fail "extra CA ($_eca_mode): a CA with trailing blanks was skipped" "$(printf '%s\n' "$_eca_l1" | grep -A1 '^bomlens')"
                 _eca_r2=$(env -u SSL_CERT_FILE -u NODE_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_APPLIED PATH="$_eca_path" \
