@@ -399,6 +399,30 @@ language_package_roots() {
         \( -name '*.dist-info' -o -name '*.egg-info' \) 2>/dev/null)
 }
 
+# rootfs_twin: unblob's own unpacking of the image the carve pass opened as the
+# rootfs (<image>.extracted): <image>_extract/, or the chunk unblob carved at
+# offset 0 (<image>_extract/0-<end>.<handler>_extract/). Printed only when it
+# can hold nothing the rootfs lacks: unblob unpacked no archive inside it (no
+# `*_extract` directory) and it has no more entries than the rootfs. It was
+# read again as a filesystem beside the rootfs, the same files twice. When
+# unblob did unpack an archive in it (OpenWrt 25.12 keeps its apk scripts in a
+# scripts.tar.gz), it is still read, for what that archive holds.
+rootfs_twin() {
+    local img d n_root n
+    case "$ROOTFS" in *.extracted) img="${ROOTFS%.extracted}" ;; *) return 0 ;; esac
+    n_root=$(find "$ROOTFS" 2>/dev/null | wc -l)
+    for d in "$img"_extract/0-*_extract "$img"_extract; do
+        [ -d "$d" ] || continue
+        [ -z "$(find "$d" -mindepth 1 -type d -name '*_extract' -print -quit 2>/dev/null)" ] || continue
+        n=$(find "$d" 2>/dev/null | wc -l)
+        [ "$n" -le "$n_root" ] || continue
+        printf '%s' "$d"
+        return 0
+    done
+}
+
+ROOTFS_TWIN="$(rootfs_twin)"
+
 # extra_scan_roots — trees to catalog besides ROOTFS, one "<path><TAB><kind>" per
 # line. The kind decides what is done with the result, so it travels with the path.
 extra_scan_roots() {
@@ -417,6 +441,9 @@ extra_scan_roots() {
         # is also what keeps this change from touching an image that keeps its
         # containers in the ordinary place.
         case "$root/" in "$ROOTFS"/*) continue ;; esac
+        if [ -n "${ROOTFS_TWIN:-}" ]; then
+            case "$root/" in "$ROOTFS_TWIN"/*) continue ;; esac
+        fi
         printf '%s\t%s\n' "$root" "$kind"
     done \
       | sort -u \
@@ -680,6 +707,32 @@ CVE_BIN_TOOL_DISABLE_SOURCES="${CVE_BIN_TOOL_DISABLE_SOURCES:-GAD,OSV}"
 disable_args=()
 if [ -n "$CVE_BIN_TOOL_DISABLE_SOURCES" ]; then disable_args=(-d "$CVE_BIN_TOOL_DISABLE_SOURCES"); fi
 
+# scanned_locations_only <cdx> <root>: keep only the evidence locations that lie
+# in <root>, written as the path inside the firmware. cve-bin-tool's location
+# is not the file it read: its find_product_location() looks the product name up
+# on the machine running it (its own Python path, /usr/lib, /usr/local/lib and
+# the like) and gives "NotFound" when nothing is there. So zstandard 1.3.6, read
+# out of an OpenWrt image's /usr/sbin/grub-bios-setup, was listed at this
+# image's own /usr/local/lib/python3.12/site-packages/zstandard. In place; the
+# file is left as it was if jq fails.
+scanned_locations_only() {
+    local cdx="$1" root="$2"
+    [ -s "$cdx" ] || return 0
+    jq --arg root "$root" --arg real "$(cd "$root" 2>/dev/null && pwd -P)" '
+        [$root, $real | select(. != "")] as $roots
+        | def inside: . as $l | any($roots[]; . as $r | $l | startswith($r + "/"));
+          def strip: . as $l | first($roots[] | . as $r | select($l | startswith($r + "/")) | $l | ltrimstr($r));
+        if (.components | type) != "array" then . else
+        .components |= map(
+            if (.evidence.occurrences | type) != "array" then .
+            else .evidence.occurrences |= map(select((.location | type) == "string" and (.location | inside))
+                                              | .location |= strip)
+                 | if (.evidence.occurrences | length) == 0 then del(.evidence.occurrences) else . end
+                 | if .evidence == {} then del(.evidence) else . end
+            end)
+        end' "$cdx" > "$cdx.tmp" 2>/dev/null && mv "$cdx.tmp" "$cdx" || rm -f "$cdx.tmp"
+}
+
 if command -v cve-bin-tool >/dev/null 2>&1; then
     echo "[firmware] cve-bin-tool: identifying binary components (signature checkers)..."
     # Required NVD attribution (the bundled index is derived from NVD data).
@@ -697,6 +750,8 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
     # NOTE: no --quiet. cve-bin-tool suppresses the --sbom-output file under --quiet
     # when it finds 0 CVEs, and against the stub DB it always finds 0; the verbose
     # table is dropped by the stdout redirect, but the SBOM is still written.
+    # Removed first, so a run that ends before writing it is reported below.
+    rm -f "$BIN_SBOM"
     env HOME="$CVE_HOME" cve-bin-tool --update=never "${disable_args[@]}" \
         --sbom-output "$BIN_SBOM" --sbom-type cyclonedx --sbom-format json \
         "$ROOTFS" >/dev/null 2>&1 || true
@@ -705,6 +760,7 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
         echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components." >&2
         echo '{"components":[]}' > "$BIN_SBOM"
     fi
+    scanned_locations_only "$BIN_SBOM" "$ROOTFS"
 else
     echo "[firmware] cve-bin-tool not installed; skipping binary identification (Phase 2)."
 fi
@@ -1277,7 +1333,7 @@ echo "[firmware] SBOM written: $OUTPUT (components=${NTOTAL}: packages=${NPKG}, 
 # much of it was already known from the rootfs. On the SONiC image the store
 # yields 8,357 records that reduce to 1,513 components the rootfs did not have.
 if [ "$extra_scanned" -gt 0 ]; then
-    echo "[firmware] ${extra_scanned} container image store(s) beside the rootfs were read" \
+    echo "[firmware] ${extra_scanned} tree(s) beside the rootfs were read" \
          "and contributed ${NEXTRA} record(s) before dedupe."
 fi
 if [ "${NPRESENCE:-0}" -gt 0 ]; then

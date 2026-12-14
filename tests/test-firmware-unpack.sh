@@ -2571,6 +2571,103 @@ settle_kernel_modules "$OWN/bare.json" "$OWN/none.json"
     || fail "no package database" "$(cat "$OWN/bare.json")"
 rm -rf "$OWN"
 
+echo "== a component's location is a path in the firmware, never one on the scanning machine =="
+
+# cve-bin-tool gives each component the place where a directory of the same name
+# sits on the machine running it (its own Python path, /usr/local/lib and the
+# like), or "NotFound". zstandard 1.3.6, read out of an OpenWrt image's GRUB
+# tool, was listed at the scanner image's own site-packages/zstandard.
+body="$(lift_fn scanned_locations_only)"
+if [ -z "$body" ]; then
+    fail "could not lift scanned_locations_only out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    LOC="$(mktemp -d)"
+    mkdir -p "$LOC/rootfs/usr/sbin"
+    cat > "$LOC/bin.json" <<JSON
+{"components":[
+ {"name":"zstandard","version":"1.3.6","evidence":{"occurrences":[{"location":"/usr/local/lib/python3.12/site-packages/zstandard"}]}},
+ {"name":"busybox","version":"1.37.0","evidence":{"occurrences":[{"location":"NotFound"}]}},
+ {"name":"grub2","version":"2.12","evidence":{"occurrences":[{"location":"$LOC/rootfs/usr/sbin/grub-bios-setup"},{"location":"/usr/lib/grub"}]}},
+ {"name":"CVEBINTOOL-rootfs","type":"application"}
+]}
+JSON
+    scanned_locations_only "$LOC/bin.json" "$LOC/rootfs"
+    got=$(jq -c '[.components[] | [.name, .version, ([.evidence.occurrences[]?.location])]]' "$LOC/bin.json")
+    want='[["zstandard","1.3.6",[]],["busybox","1.37.0",[]],["grub2","2.12",["/usr/sbin/grub-bios-setup"]],["CVEBINTOOL-rootfs",null,[]]]'
+    [ "$got" = "$want" ] \
+        && pass "a location outside the scanned tree is dropped, the component kept, and one inside it is made relative" \
+        || fail "cve-bin-tool locations" "$got"
+    [ "$(jq '[.components[] | select(has("evidence"))] | length' "$LOC/bin.json")" = 1 ] \
+        && pass "a component left with no location carries no empty evidence" \
+        || fail "empty evidence kept" "$(cat "$LOC/bin.json")"
+    grep -q 'scanned_locations_only "\$BIN_SBOM" "\$ROOTFS"' "$SCRIPT" \
+        && pass "cve-bin-tool's SBOM goes through the filter" \
+        || fail "scan-firmware.sh no longer filters cve-bin-tool's locations"
+    rm -rf "$LOC"
+fi
+
+echo "== unblob's copy of the rootfs is not read a second time =="
+
+# The carve pass opens a squashfs image (<image>.extracted) that unblob may also
+# have unpacked (<image>_extract/, or its chunk at offset 0). That second copy
+# was catalogued again as a filesystem beside the rootfs. It is skipped when it
+# can hold nothing the rootfs lacks, and read as before when unblob unpacked an
+# archive inside it.
+body="$(lift_fn rootfs_twin)
+$(lift_fn docker_data_dirs)
+$(lift_fn package_db_roots)
+$(lift_fn language_package_roots)
+$(lift_fn extra_scan_roots)"
+if ! printf '%s' "$body" | grep -q 'rootfs_twin()'; then
+    fail "could not lift rootfs_twin out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    TWIN="$(mktemp -d)"
+    make_fs() { mkdir -p "$1/etc" "$1/lib/apk/db" "$1/usr/bin"; : > "$1/etc/passwd"; : > "$1/lib/apk/db/installed"; : > "$1/usr/bin/x"; }
+    # shellcheck disable=SC2034
+    EXTRACT="$TWIN"
+    img="$TWIN/fw.img.gz_extract/gzip.uncompressed"
+    : > "$img"
+    make_fs "$img.extracted"
+    # shellcheck disable=SC2034
+    ROOTFS="$img.extracted"
+    for layout in chunk whole; do
+        rm -rf "${img:?}_extract"
+        if [ "$layout" = chunk ]; then
+            copy="${img}_extract/0-6098944.squashfs_v4_le_extract"
+            mkdir -p "${img}_extract"; : > "${img}_extract/6098944-109051904.padding"
+        else
+            copy="${img}_extract"
+        fi
+        make_fs "$copy"
+        mkdir -p "$copy/usr/lib/python3/site-packages/a-1.0.dist-info"
+        mkdir -p "$ROOTFS/usr/lib/python3/site-packages/a-1.0.dist-info"
+        ROOTFS_TWIN="$(rootfs_twin)"
+        [ "$ROOTFS_TWIN" = "$copy" ] && [ -z "$(extra_scan_roots)" ] \
+            && pass "unblob's copy ($layout layout) and the trees in it are not offered again" \
+            || fail "unblob's copy ($layout layout) is still read" "twin=${ROOTFS_TWIN:-none} roots=$(extra_scan_roots)"
+        mkdir -p "$copy/lib/apk/db/scripts.tar.gz_extract/gzip.uncompressed_extract"
+        ROOTFS_TWIN="$(rootfs_twin)"
+        [ -z "$ROOTFS_TWIN" ] && [ "$(extra_scan_roots | cut -f1)" = "$copy" ] \
+            && pass "a copy holding an archive unblob unpacked ($layout layout) is still read" \
+            || fail "a copy with an unpacked archive ($layout layout) was skipped" "twin=${ROOTFS_TWIN:-none}"
+    done
+    # More in unblob's copy than in the rootfs: read it.
+    rm -rf "${img:?}_extract"; cp -R "$ROOTFS" "${img}_extract"; : > "${img}_extract/usr/bin/only-here"
+    [ -z "$(rootfs_twin)" ] \
+        && pass "a copy with more entries than the rootfs is still read" \
+        || fail "a copy with more entries than the rootfs was skipped"
+    # A rootfs unblob opened itself has no twin.
+    # shellcheck disable=SC2034
+    ROOTFS="${img}_extract"
+    [ -z "$(rootfs_twin)" ] \
+        && pass "a rootfs that is not the carve pass's copy has no twin" \
+        || fail "a twin was found for unblob's own rootfs"
+    rm -rf "$TWIN"
+    ROOTFS_TWIN=""
+fi
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
