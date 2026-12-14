@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.16] - 2026-12-15
+
 ### Changed
 
 - A source scan that builds runs its two AI usage analyses (cdxgen `ai` and `mcp`) at the same time instead of one after the other, so the pass takes about as long as the slower of the two. Each keeps its own `BOMLENS_AI_USAGE_TIMEOUT`, and the SBOM and the failure reporting are unchanged.
