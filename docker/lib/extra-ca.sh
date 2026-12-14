@@ -130,13 +130,28 @@ extra_ca_trust() {
             awk -v d="$_ec_dir" '/-----BEGIN CERTIFICATE-----/ { n++; f = sprintf("%s/cert-%d.pem", d, n) }
                 f != "" { print > f } /-----END CERTIFICATE-----/ { if (f != "") close(f); f = "" }' "$_ec_dir/extra.pem" 2>/dev/null || true
             # A certificate the store already holds (a public root in a
-            # corporate bundle) is not imported again: the SHA-256
-            # fingerprints of the store come from one keytool call, those of
-            # the bundle from sha256sum (or openssl).
+            # corporate bundle) is not imported again. One keytool call lists
+            # the store: its aliases, and the SHA-256 fingerprints of its
+            # trusted certificates (not those in a private key's chain). The
+            # bundle's come from the DER, decoded by base64 (or by openssl); a
+            # certificate whose DER cannot be read for sure is imported.
             JAVA_TOOL_OPTIONS="" "$_ec_keytool" -J-Duser.language=en -list -v -keystore "$_ec_dir/cacerts" \
                     -storetype JKS -storepass changeit 2>/dev/null \
-                | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | tr -d ': \t\r' | tr 'ABCDEF' 'abcdef' \
-                > "$_ec_dir/store.fp" 2>/dev/null || : > "$_ec_dir/store.fp"
+                | tr -d '\r' | awk '
+                    /^Alias name: / { a = substr($0, 13); print "A " tolower(a); t = 0; next }
+                    /^Entry type: / { t = ($0 ~ /trustedCertEntry/); next }
+                    t && /^[[:space:]]*SHA256:/ {
+                        sub(/^[[:space:]]*SHA256:[[:space:]]*/, ""); gsub(/[:[:space:]]/, "")
+                        print "F " tolower($0); t = 0 }' > "$_ec_dir/store.list" 2>/dev/null || : > "$_ec_dir/store.list"
+            sed -n 's/^F //p' "$_ec_dir/store.list" > "$_ec_dir/store.fp" 2>/dev/null || : > "$_ec_dir/store.fp"
+            # Aliases the store does not use yet: keytool -importkeystore
+            # replaces an entry of the same name without a word, so a store
+            # that already holds bomlens-extra-ca-* (an earlier run, or the
+            # store JAVA_TOOL_OPTIONS names) gets the next free prefix.
+            _ec_pfx="bomlens-extra-ca-"; _ec_k=1
+            while grep -q -- "^A $_ec_pfx" "$_ec_dir/store.list" 2>/dev/null; do
+                _ec_k=$((_ec_k + 1)); _ec_pfx="bomlens-extra-ca-$_ec_k-"
+            done
             _ec_fptool=""
             if command -v sha256sum >/dev/null 2>&1 && command -v base64 >/dev/null 2>&1; then
                 _ec_fptool="sha256sum"
@@ -151,12 +166,20 @@ extra_ca_trust() {
                 _ec_f="$_ec_dir/cert-$_ec_i.pem"
                 _ec_fp=""
                 if [ "$_ec_fptool" = "sha256sum" ]; then
-                    _ec_fp="$(grep -v -- '-----' "$_ec_f" | base64 -d 2>/dev/null | sha256sum 2>/dev/null)" || _ec_fp=""
-                    _ec_fp="${_ec_fp%% *}"
+                    # Every blank removed first: GNU base64 stops at a
+                    # trailing space and hashes only what came before it.
+                    if grep -v -- '-----' "$_ec_f" | tr -d ' \t\r\n' | base64 -d > "$_ec_dir/cert.der" 2>/dev/null \
+                            && [ -s "$_ec_dir/cert.der" ]; then
+                        _ec_fp="$(sha256sum "$_ec_dir/cert.der" 2>/dev/null)" || _ec_fp=""
+                        _ec_fp="${_ec_fp%% *}"
+                    fi
+                    rm -f "$_ec_dir/cert.der"
                 elif [ "$_ec_fptool" = "openssl" ]; then
                     _ec_fp="$(openssl x509 -in "$_ec_f" -noout -fingerprint -sha256 2>/dev/null)" || _ec_fp=""
                     _ec_fp="$(printf '%s' "${_ec_fp#*=}" | tr -d ':' | tr 'ABCDEF' 'abcdef')"
                 fi
+                case "$_ec_fp" in *[!0-9a-f]*) _ec_fp="" ;; esac
+                [ "${#_ec_fp}" -eq 64 ] || _ec_fp=""
                 if [ -n "$_ec_fp" ] && grep -qx -- "$_ec_fp" "$_ec_dir/store.fp" 2>/dev/null; then
                     _ec_have=$((_ec_have + 1))
                     rm -f "$_ec_f"
@@ -165,7 +188,7 @@ extra_ca_trust() {
                 [ -z "$_ec_fp" ] || echo "$_ec_fp" >> "$_ec_dir/store.fp"
                 _ec_todo="$_ec_todo $_ec_i"
                 cat "$_ec_f" >> "$_ec_dir/todo.pem"
-                set -- "$@" -caname "bomlens-extra-ca-$_ec_i"
+                set -- "$@" -caname "$_ec_pfx$_ec_i"
             done
             # The rest in one keytool call, through a PKCS12 file whose
             # certificates OpenSSL 3.2 or later marks as trusted for Java
@@ -188,10 +211,10 @@ extra_ca_trust() {
                     mv -f "$_ec_dir/cacerts.before" "$_ec_dir/cacerts" 2>/dev/null || true
                 fi
             fi
-            rm -f "$_ec_dir/todo.pem" "$_ec_dir/todo.p12" "$_ec_dir/store.fp"
+            rm -f "$_ec_dir/todo.pem" "$_ec_dir/todo.p12" "$_ec_dir/store.fp" "$_ec_dir/store.list"
             for _ec_i in $_ec_todo; do
                 if JAVA_TOOL_OPTIONS="" "$_ec_keytool" -importcert -noprompt -trustcacerts \
-                        -alias "bomlens-extra-ca-$_ec_i" -file "$_ec_dir/cert-$_ec_i.pem" \
+                        -alias "$_ec_pfx$_ec_i" -file "$_ec_dir/cert-$_ec_i.pem" \
                         -keystore "$_ec_dir/cacerts" -storetype JKS -storepass changeit >/dev/null 2>&1; then
                     _ec_ok=$((_ec_ok + 1))
                 fi
