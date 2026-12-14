@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `BOMLENS_ANDROID_R8=1` builds the minified release variant of an Android source scan with R8 and leaves out the release classpath libraries none of whose classes R8 keeps. They are recorded in `bomlens:excluded-components`. Off by default.
 
+### Fixed
+
+- An extra CA bundle (`SBOM_EXTRA_CA_CERTS`) is added to the Java trust store in about a second instead of tens of seconds: certificates the store already holds are skipped, and the rest are imported with one `keytool` call when the image has OpenSSL 3.2 or later.
+
 ## [v1.15.14] - 2026-12-13
 
 ### Added
