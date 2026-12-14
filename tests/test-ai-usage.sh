@@ -321,6 +321,78 @@ bash "$LIB/validate-sbom.sh" "$WORK/verdict.json" "$WORK/c-res" x >/dev/null 2>&
 diff -q <(jq -S '.checks' "$WORK/c-main_conformance.json") <(jq -S '.checks' "$WORK/c-res_conformance.json") >/dev/null \
     && pass "the conformance checks still leave resolved models out (no G7 for a summary)" || fail "conformance changed with resolved models"
 
+echo "== the two cdxgen runs, at the same time (build-prep.sh) =="
+# The pass itself, cut out of build-prep.sh with the supervision helpers and
+# the TERM trap, driven with a stub cdxgen that writes the recorded output.
+PASS_DIR="$WORK/pass"; mkdir -p "$PASS_DIR/bin"
+awk '/^_cg_pid=""$/{f=1} /^# Time limits for the resolution steps/{f=0} f' "$LIB/build-prep.sh" > "$PASS_DIR/supervise.sh"
+awk '/^ai_usage_cdxgen\(\) \{/{f=1} f{print} f && /rm -rf "\$_au_dir"/{e=1} e && /^fi$/{exit}' "$LIB/build-prep.sh" > "$PASS_DIR/section.sh"
+grep "^trap 'signal_background_pass; .*' TERM$" "$LIB/build-prep.sh" > "$PASS_DIR/trap.sh"
+cat > "$PASS_DIR/bin/cdxgen" <<'EOF2'
+#!/bin/sh
+# Writes the recorded output for -t <type>; STUB_FAIL names a type that
+# fails, STUB_SLEEP keeps every run going that many seconds first.
+t=""; o=""
+while [ $# -gt 0 ]; do case "$1" in -t) t="$2"; shift 2 ;; -o) o="$2"; shift 2 ;; *) shift ;; esac; done
+echo "$$" >> "$STUB_PIDS"
+[ -z "${STUB_SLEEP:-}" ] || sleep "$STUB_SLEEP"
+[ "${STUB_FAIL:-}" != "$t" ] || { echo "stub: $t failed" >&2; exit 3; }
+cp "$STUB_REC/$t.json" "$o"
+EOF2
+chmod +x "$PASS_DIR/bin/cdxgen"
+cat > "$PASS_DIR/run.sh" <<'EOF2'
+log() { echo "[build-prep] $*"; }
+opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
+node_installed_lock_remove() { :; }; guard_restore() { :; }; gradle_settings_remove() { :; }
+SPEC=1.6; EXCLUDE_NON_SHIPPED=""; NON_SHIPPED_DIRS=""; NON_SHIPPED_PATHS=""; rc=0
+. "$PASS_DIR/supervise.sh"
+. "$PASS_DIR/trap.sh"
+. "$PASS_DIR/section.sh"
+EOF2
+pass_run() {  # pass_run <out-bom> [env...]: runs the pass on a copy of main.json
+    cp "$WORK/main.json" "$1"
+    local out="$1"; shift
+    env PATH="$PASS_DIR/bin:$PATH" STUB_REC="$WORK" STUB_PIDS="$PASS_DIR/pids" PASS_DIR="$PASS_DIR" \
+        SRC="$SRC" OUT="$out" "$@" sh "$PASS_DIR/run.sh" > "$out.log" 2>&1
+}
+[ -s "$PASS_DIR/supervise.sh" ] && [ -s "$PASS_DIR/section.sh" ] && [ -s "$PASS_DIR/trap.sh" ] \
+    && grep -q 'wait "\$_au_bg"' "$PASS_DIR/section.sh" && pass "the pass, its helpers and its TERM trap extracted from build-prep.sh" \
+    || fail "could not extract the AI usage pass from build-prep.sh"
+REF="$WORK/pass-ref.json"; cp "$WORK/main.json" "$REF"
+node "$WORK/merge.js" "$REF" "$SRC" "$WORK/ai.json" "$WORK/mcp.json" >/dev/null 2>&1
+: > "$PASS_DIR/pids"; pass_run "$PASS_DIR/ok.json"
+[ "$(wc -l < "$PASS_DIR/pids" | tr -d ' ')" = 2 ] && diff -q <(jq -S . "$REF") <(jq -S . "$PASS_DIR/ok.json") >/dev/null \
+    && ! grep -q 'pipeline-step-failed' "$PASS_DIR/ok.json" \
+    && pass "both runs merged: the same SBOM as merging the two outputs directly" || fail "merged SBOM differs" "$(cat "$PASS_DIR/ok.json.log")"
+for t in ai mcp; do
+    other=mcp; [ "$t" = ai ] || other=ai
+    pass_run "$PASS_DIR/fail-$t.json" STUB_FAIL="$t"
+    used=$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed") | .value] | join(",")' "$PASS_DIR/fail-$t.json")
+    grep -q "ai-usage: cdxgen -t $t did not finish (rc=3)" "$PASS_DIR/fail-$t.json.log" && grep -q "stub: $t failed" "$PASS_DIR/fail-$t.json.log" \
+        && ! grep -q "cdxgen -t $other did not finish" "$PASS_DIR/fail-$t.json.log" && [ "$used" = "ai-usage" ] \
+        && pass "the $t run failing: reported with its last lines, ai-usage recorded as failed" \
+        || fail "a failed $t run" "$(cat "$PASS_DIR/fail-$t.json.log"); steps: $used"
+done
+jq -e '[.services[]? | select(any(.properties[]?; .name == "bomlens:ai:usage" and .value == "mcp-server"))] | length == 3' "$PASS_DIR/fail-ai.json" >/dev/null \
+    && jq -e '[.components[]?, .services[]? | select(any(.properties[]?; .name == "bomlens:ai:usage" and .value == "model"))] | length == 0' "$PASS_DIR/fail-ai.json" >/dev/null \
+    && pass "with the ai run failed, the mcp run's findings are still merged" || fail "mcp findings lost when ai failed"
+# Stopped while both runs are going: the trap stops both, and nothing of the
+# pass is left running.
+: > "$PASS_DIR/pids"
+cp "$WORK/main.json" "$PASS_DIR/stop.json"
+env PATH="$PASS_DIR/bin:$PATH" STUB_REC="$WORK" STUB_PIDS="$PASS_DIR/pids" PASS_DIR="$PASS_DIR" STUB_SLEEP=30 \
+    SRC="$SRC" OUT="$PASS_DIR/stop.json" sh "$PASS_DIR/run.sh" > "$PASS_DIR/stop.log" 2>&1 &
+_sp=$!
+for _i in $(seq 1 100); do [ "$(wc -l < "$PASS_DIR/pids" | tr -d ' ')" = 2 ] && break; sleep 0.1; done
+_t0=$SECONDS
+kill -TERM "$_sp"; wait "$_sp"; _src=$?
+_left=""
+while read -r _p; do [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && _left="$_left $_p"; done < "$PASS_DIR/pids"
+[ "$_src" = 143 ] && [ -z "$_left" ] && [ $((SECONDS - _t0)) -lt 20 ] \
+    && pass "a TERM during the pass stops both runs and exits 143 ($((SECONDS - _t0))s), with no run left behind" \
+    || fail "stopping the pass: rc=$_src, still running:$_left, $((SECONDS - _t0))s" "$(cat "$PASS_DIR/stop.log")"
+for _p in $_left; do kill -KILL "$_p" 2>/dev/null; done
+
 echo "== wiring =="
 grep -q 'opted_out "${BOMLENS_NO_AI_USAGE:-}"' "$LIB/build-prep.sh" && pass "BOMLENS_NO_AI_USAGE turns the pass off" || fail "opt-out missing"
 grep -q 'BOMLENS_NO_AI_USAGE BOMLENS_AI_USAGE_TIMEOUT' "$LIB/source-detect.sh" && pass "both settings reach the cdxgen container" \

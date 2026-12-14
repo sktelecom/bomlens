@@ -406,11 +406,16 @@ stop_supervised() {
 }
 
 # The AI usage pass runs its mcp step in a background subshell (_au_bg) that
-# supervises its own cdxgen; a trap stops it there and waits for it to end.
+# supervises its own cdxgen. A trap asks it to stop first
+# (signal_background_pass), stops the foreground command (stop_supervised)
+# while it does, and then waits for it (wait_background_pass), so the two
+# shutdowns overlap.
 _au_bg=""
-stop_background_pass() {
+signal_background_pass() {
+    [ -z "$_au_bg" ] || kill -TERM "$_au_bg" 2>/dev/null
+}
+wait_background_pass() {
     [ -n "$_au_bg" ] || return 0
-    kill -TERM "$_au_bg" 2>/dev/null
     wait "$_au_bg" 2>/dev/null
     _au_bg=""
 }
@@ -963,9 +968,9 @@ guard_snapshot
 # gradle_settings_remove: the user's Gradle settings copied for this scan.
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
-trap 'stop_supervised; stop_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
-trap 'stop_supervised; stop_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
-trap 'stop_supervised; stop_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
+trap 'signal_background_pass; stop_supervised; wait_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
 
 # Non-shipped trees: manifests under test, fixture, example, benchmark and demo
 # folders, the GitHub Actions workflows and the Gradle wrapper jar are left out
@@ -8417,9 +8422,10 @@ elif [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v node >/dev/null 2>&1; t
     # $_au_dir, so the mcp run goes in the background while the ai run goes
     # on here. Each keeps its own time limit, and both are reported below in
     # the same order as when they ran one after the other.
+    # A background job of this script ignores SIGINT, so the subshell is
+    # stopped with TERM, which the traps below send it.
     (
         trap - EXIT
-        trap 'stop_supervised; exit 130' INT
         trap 'stop_supervised; exit 143' TERM
         _cg_pid=""; _cg_pgid=""
         ai_usage_cdxgen mcp "$_au_dir/mcp.json" >"$_au_dir/mcp.log" 2>&1

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A source scan that builds runs its two AI usage analyses (cdxgen `ai` and `mcp`) at the same time instead of one after the other, so the pass takes about as long as the slower of the two. Each keeps its own `BOMLENS_AI_USAGE_TIMEOUT`, and the SBOM and the failure reporting are unchanged.
+
 ### Fixed
 
 - An extra CA bundle (`SBOM_EXTRA_CA_CERTS`) is added to the Java trust store in about a second instead of tens of seconds: certificates the store already holds are skipped, and the rest are imported with one `keytool` call when the image has OpenSSL 3.2 or later.
