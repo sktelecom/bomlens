@@ -940,6 +940,9 @@ test("decisions of an earlier scan are offered, carried over on a click and anno
   await expect(banner).toContainText("Decisions from demo_0.9 can be carried over: 3 still hold. 2 need another look and stay where they are.");
   await banner.getByRole("button", { name: "Carry over 3 decisions" }).click();
   await expect(banner).toHaveCount(0);
+  await page.getByTestId("match-detail").waitFor();
+  await page.waitForTimeout(300);
+  await expect(banner).toHaveCount(0);
   expect(server.carried).toEqual([{ version: 0, from: "demo_0.9" }]);
   expect(server.decisions).toHaveLength(3);
   await expect(page.getByTestId("match-bulk-done")).toContainText("Decided 3 items: carried over from demo_0.9");
@@ -995,12 +998,12 @@ test("a carried decision says where it came from in the history", async ({ page 
 });
 
 test("earlier decisions that cannot be carried are explained, with nothing to apply", async ({ page }) => {
-  await fakeReview(page, { carry: { ...CARRY, usable: 0, needsRecheck: 4 } });
+  await fakeReview(page, { carry: { ...CARRY, usable: 0, needsRecheck: 1 } });
   await page.goto(REVIEW);
   const banner = page.getByTestId("match-carry");
-  await expect(banner).toContainText("Decisions from demo_0.9 cannot be carried over: the matched files of 4 items changed since");
+  await expect(banner).toContainText("Decisions from demo_0.9 cannot be carried over: the matched files of 1 item changed since");
   await expect(page.getByTestId("match-carry-apply")).toHaveCount(0);
-  await banner.getByRole("button", { name: "Close" }).click();
+  await banner.getByRole("button", { name: "Close note" }).click();
   await expect(banner).toHaveCount(0);
 });
 

@@ -340,7 +340,8 @@ export async function fakeReview(
     version++;
     const from = offer.from;
     const added = offer.usable;
-    offer = null;
+    // The server still counts the items it could not carry; they have no decision here.
+    offer = { ...offer, usable: 0 };
     return json(r, { ...summary(), added, entries, from });
   });
   await page.route(/\/match-review\/import\?/, (r) => {
