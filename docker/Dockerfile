@@ -505,9 +505,11 @@ RUN if [ "$SBOM_DEEP_CVE" = "true" ]; then \
 #       Next to it, version_map.db: the sqlite checker's map from SQLITE_SOURCE_ID
 #       to release, which cve-bin-tool otherwise downloads from sqlite.org every
 #       time it starts and, unable to, stops with no result. Fetched here with
-#       cve-bin-tool's own code, and its refresh date set to 2100-01-01 so the
-#       30-day refresh never runs: a scan reads this map with or without network.
-#       scan-firmware.sh copies it into each scan's cache. (~55 KB)
+#       cve-bin-tool's own code (bake-sqlite-version-map.py), and its refresh
+#       date set to 2100-01-01 so the 30-day refresh never runs: a scan reads this
+#       map with or without network. The map is as of the image build, so a SQLite
+#       release made later has no entry. scan-firmware.sh copies it into each
+#       scan's cache. (~55 KB)
 #   (2) cpe_match.sqlite, every image unless SBOM_CPE_INDEX=false, built and
 #       checked by the release gate in the cpe-index stage at the top of this
 #       file. A firmware build without it is refused: firmware scans depend on it.
@@ -517,6 +519,7 @@ COPY CVE-DATA-NOTICE.txt /opt/cve-bin-tool-home/CVE-DATA-NOTICE.txt
 COPY --from=cpe-index /out/ /opt/cve-bin-tool-home/
 # govulncheck (--reachability), built in the govulncheck stage above.
 COPY --from=govulncheck /out/govulncheck /usr/local/bin/govulncheck
+COPY bake-sqlite-version-map.py /tmp/bake-sqlite-version-map.py
 RUN set -e; \
     if [ "$SBOM_FIRMWARE" = "true" ]; then \
       if [ ! -s "$CVE_BIN_TOOL_HOME/cpe_match.sqlite" ]; then \
@@ -527,13 +530,14 @@ RUN set -e; \
       mkdir -p "$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool"; \
       HOME="$CVE_BIN_TOOL_HOME" python3 -c "import sqlite3, os; from cve_bin_tool.cvedb import CVEDB; CVEDB().init_database(); p=os.path.expanduser('~/.cache/cve-bin-tool/cve.db'); c=sqlite3.connect(p); c.execute(\"INSERT OR IGNORE INTO cve_severity VALUES (?,?,?,?,?,?,?,datetime('now'))\", ('CVE-0000-00000','UNKNOWN','stub row for cve-bin-tool EmptyCache check; not used for matching',0,3,'','STUB')); c.commit(); c.close()"; \
       echo "[build] baking the sqlite checker's version map (sqlite.org changes page) ..."; \
-      HOME="$CVE_BIN_TOOL_HOME" python3 -c "import sqlite3, os; from cve_bin_tool.checkers.sqlite import SqliteChecker; n=len(SqliteChecker.VERSION_MAP); assert n >= 100, f'sqlite version map has {n} rows; sqlite.org changes page not read'; p=os.path.expanduser('~/.cache/cve-bin-tool/version_map.db'); c=sqlite3.connect(p); c.execute('UPDATE latest_update_sqlite SET datestamp = 4102444800'); c.commit(); c.close(); print(f'[build] sqlite version map: {n} rows')"; \
+      HOME="$CVE_BIN_TOOL_HOME" python3 /tmp/bake-sqlite-version-map.py; \
     fi; \
     if [ -s "$CVE_BIN_TOOL_HOME/cpe_match.sqlite" ]; then \
       echo "[build] CPE index included ($(du -h "$CVE_BIN_TOOL_HOME/cpe_match.sqlite" | cut -f1))"; \
     else \
       echo "[build] CPE index skipped (SBOM_CPE_INDEX=false)"; \
-    fi
+    fi; \
+    rm -f /tmp/bake-sqlite-version-map.py
 
 # OWASP AIBOM Generator (opt-in: --build-arg SBOM_AIBOM=true). Generates an AI
 # SBOM (CycloneDX 1.7) for a HuggingFace model id; see scan-aibom.sh.

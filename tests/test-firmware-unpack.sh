@@ -2674,8 +2674,11 @@ fi
 echo
 echo "== cve-bin-tool runs from the version map baked into the image =="
 DOCKERFILE="$ROOT_DIR/docker/Dockerfile"
-if grep -q 'from cve_bin_tool.checkers.sqlite import SqliteChecker' "$DOCKERFILE" \
-   && grep -q "UPDATE latest_update_sqlite SET datestamp = 4102444800" "$DOCKERFILE"; then
+BAKE="$ROOT_DIR/docker/bake-sqlite-version-map.py"
+if grep -qF 'python3 /tmp/bake-sqlite-version-map.py' "$DOCKERFILE" \
+   && grep -qF 'from cve_bin_tool.checkers.sqlite import SqliteChecker' "$BAKE" \
+   && grep -qF 'UPDATE latest_update_sqlite SET datestamp = ?' "$BAKE" \
+   && grep -qF 'NO_REFRESH_UNTIL = 4102444800' "$BAKE"; then
     pass "the firmware image bakes the sqlite version map and holds off its refresh"
 else
     fail "the Dockerfile no longer bakes the sqlite version map, or lets it refresh online"
@@ -2687,6 +2690,47 @@ if grep -qF 'cp "$BUNDLED_VERSION_MAP" "$CVE_HOME/.cache/cve-bin-tool/version_ma
 else
     fail "scan-firmware.sh does not give cve-bin-tool the baked map, or lets it check PyPI"
 fi
+
+# The warning names why cve-bin-tool stopped. Its Rich log handler writes ERROR
+# lines to stdout and the traceback to stderr; both land in one log.
+echo
+echo "== the no-SBOM warning names cve-bin-tool's own error =="
+cause_fn="$(awk '
+    /^cbt_failure_cause\(\) \{/ { inside = 1 }
+    inside { print }
+    inside && $0 == "}" { exit }
+' "$SCRIPT")"
+eval "$cause_fn"
+CAUSE_DIR="$(mktemp -d)"
+cat > "$CAUSE_DIR/both.log" <<'EOF'
+[14:20:01] INFO     cve_bin_tool - Checkers loaded                       cli.py:812
+[14:20:02] ERROR    cve_bin_tool - An error occurred while fetching https://www.sqlite.org/changes.html: NameResolutionError   util.py:306
+╭───────────────────── Traceback (most recent call last) ─────────────────────╮
+│ /usr/local/lib/python3.12/site-packages/cve_bin_tool/checkers/sqlite.py:34   │
+│ ❱  34 │   lines = response.splitlines()                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+AttributeError: 'NoneType' object has no attribute 'splitlines'
+
+EOF
+got="$(cbt_failure_cause "$CAUSE_DIR/both.log")"
+[ "$got" = "ERROR cve_bin_tool - An error occurred while fetching https://www.sqlite.org/changes.html: NameResolutionError" ] \
+    && pass "the last ERROR line is named, without its time and source line" \
+    || fail "the ERROR line was not picked or not cleaned" "got: $got"
+sed '/ERROR/d' "$CAUSE_DIR/both.log" > "$CAUSE_DIR/trace.log"
+got="$(cbt_failure_cause "$CAUSE_DIR/trace.log")"
+[ "$got" = "AttributeError: 'NoneType' object has no attribute 'splitlines'" ] \
+    && pass "with no ERROR line, the exception the traceback ends with is named" \
+    || fail "the traceback's last line was not picked" "got: $got"
+printf '╭──────╮\n│ x │\n╰──────╯\n' > "$CAUSE_DIR/box.log"
+got="$(cbt_failure_cause "$CAUSE_DIR/box.log")"
+[ "$got" = "x" ] \
+    && pass "a line of box-drawing characters alone is skipped" \
+    || fail "box-drawing characters were left in the cause" "got: $got"
+: > "$CAUSE_DIR/empty.log"
+[ -z "$(cbt_failure_cause "$CAUSE_DIR/empty.log")" ] && [ -z "$(cbt_failure_cause "$CAUSE_DIR/missing.log")" ] \
+    && pass "an empty or missing log gives no cause" \
+    || fail "an empty or missing log gave a cause"
+rm -rf "$CAUSE_DIR"
 
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
