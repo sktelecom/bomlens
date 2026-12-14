@@ -701,6 +701,10 @@ echo '{"components":[]}' > "$BIN_SBOM"
 # there purely to satisfy that check; identification never reads CVE data from it.
 CVE_BIN_TOOL_HOME="${CVE_BIN_TOOL_HOME:-/opt/cve-bin-tool-home}"
 BUNDLED_DB="$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/cve.db"
+# The sqlite checker's version map, baked at image build (see the Dockerfile).
+# Without it cve-bin-tool downloads the map from sqlite.org at start-up and, with
+# no network or behind a proxy it does not trust, stops before scanning anything.
+BUNDLED_VERSION_MAP="$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/version_map.db"
 # GAD/OSV are cve-bin-tool data sources; disabling them keeps identification from
 # reaching out. Override with CVE_BIN_TOOL_DISABLE_SOURCES.
 CVE_BIN_TOOL_DISABLE_SOURCES="${CVE_BIN_TOOL_DISABLE_SOURCES:-GAD,OSV}"
@@ -733,6 +737,24 @@ scanned_locations_only() {
         end' "$cdx" > "$cdx.tmp" 2>/dev/null && mv "$cdx.tmp" "$cdx" || rm -f "$cdx.tmp"
 }
 
+# cbt_failure_cause <log>: one line from a cve-bin-tool run's log (stdout and
+# stderr together) that names why it stopped: the last ERROR or CRITICAL log
+# line, else the last non-empty line (the exception a traceback ends with).
+# Rich's box-drawing characters, its [hh:mm:ss] time and its trailing file:line
+# are removed and blanks collapsed; at most 300 characters.
+cbt_failure_cause() {
+    [ -s "$1" ] || return 0
+    awk '{
+        gsub(/│|┃|║|╭|╮|╰|╯|─|━|═|┏|┓|┗|┛|╷|╵|❱/, " ")
+        sub(/^[[:space:]]*\[[0-9:]+\]/, "")
+        sub(/[[:space:]]+[A-Za-z0-9_.-]+\.py:[0-9]+[[:space:]]*$/, "")
+        gsub(/[[:space:]]+/, " "); sub(/^ /, ""); sub(/ $/, "")
+        if ($0 == "") next
+        last = $0
+        if ($0 ~ /^(ERROR|CRITICAL) /) err = $0
+    } END { line = (err != "" ? err : last); print substr(line, 1, 300) }' "$1" 2>/dev/null || true
+}
+
 if command -v cve-bin-tool >/dev/null 2>&1; then
     echo "[firmware] cve-bin-tool: identifying binary components (signature checkers)..."
     # Required NVD attribution (the bundled index is derived from NVD data).
@@ -745,19 +767,30 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
     if [ -f "$BUNDLED_DB" ]; then
         ln -sf "$BUNDLED_DB" "$CVE_HOME/.cache/cve-bin-tool/cve.db"
     fi
+    # Copied, not linked: cve-bin-tool opens this one read-write on every start.
+    if [ -f "$BUNDLED_VERSION_MAP" ]; then
+        cp "$BUNDLED_VERSION_MAP" "$CVE_HOME/.cache/cve-bin-tool/version_map.db"
+    else
+        echo "[firmware] WARN: no bundled sqlite version map ($BUNDLED_VERSION_MAP); cve-bin-tool will download it from sqlite.org and stops without network." >&2
+    fi
 
-    # Identification only: emit the component SBOM; no CVE report, no network.
+    # Identification only: emit the component SBOM; no CVE report, no network
+    # (--disable-version-check: no PyPI lookup for a newer cve-bin-tool).
     # NOTE: no --quiet. cve-bin-tool suppresses the --sbom-output file under --quiet
     # when it finds 0 CVEs, and against the stub DB it always finds 0; the verbose
-    # table is dropped by the stdout redirect, but the SBOM is still written.
+    # table goes to a log in $WORK, and the SBOM is still written.
     # Removed first, so a run that ends before writing it is reported below.
+    # cve-bin-tool logs ERROR lines to stdout and a traceback to stderr, so both
+    # go to the log. COLUMNS keeps Rich from wrapping a log line over several.
     rm -f "$BIN_SBOM"
-    env HOME="$CVE_HOME" cve-bin-tool --update=never "${disable_args[@]}" \
+    CVE_BIN_TOOL_LOG="$WORK/cve-bin-tool.log"
+    env HOME="$CVE_HOME" COLUMNS=1000 cve-bin-tool --update=never --disable-version-check "${disable_args[@]}" \
         --sbom-output "$BIN_SBOM" --sbom-type cyclonedx --sbom-format json \
-        "$ROOTFS" >/dev/null 2>&1 || true
+        "$ROOTFS" >"$CVE_BIN_TOOL_LOG" 2>&1 || true
 
     if [ ! -s "$BIN_SBOM" ] || ! jq empty "$BIN_SBOM" >/dev/null 2>&1; then
-        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components." >&2
+        cbt_cause="$(cbt_failure_cause "$CVE_BIN_TOOL_LOG")"
+        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components.${cbt_cause:+ Last message: $cbt_cause}" >&2
         echo '{"components":[]}' > "$BIN_SBOM"
     fi
     scanned_locations_only "$BIN_SBOM" "$ROOTFS"

@@ -14,6 +14,7 @@ Firmware is a single file that packs and seals an operating system and dozens of
 2. Use `syft` to identify components installed by a package manager (opkg, dpkg, apk, rpm).
    A container image store, a second filesystem with its own package database, and an interpreter's library set such as a Python `site-packages` are cataloged too ([how](../concepts/pipeline-by-input.md#extra-filesystems-in-an-image)). With `--binary-kb`, the knowledge base also reads the rest of the extraction ([details](../concepts/pipeline-by-input.md#binary-knowledge-base)). Set `FW_EXTRA_ROOTS=false` to read only the rootfs in both.
 3. Use the signature checkers of `cve-bin-tool` to identify stripped static binaries (busybox, openssl, dropbear, and so on) and give them a CPE.
+   This step needs no network: the data the checkers read, such as the SQLite release list, is in the image as of the image build, so a scan with no network or behind a proxy identifies the same binaries. A SQLite release made after the image was built is not in that list, so its version can be reported as the SQLite source ID (a date and a hash) instead of a release number.
 4. Merge the two results into one SBOM, then run the same post-processing as a normal scan (licenses, CVEs, signing). CVEs of components with no package PURL come from the NVD CPE index in the image (see [How CVEs are matched](#how-cves-are-matched)).
 
 ## Preparing the firmware image
