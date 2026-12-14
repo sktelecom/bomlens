@@ -486,6 +486,12 @@ export function carryWorthOffering(offer: { from: unknown; usable: number } | nu
   return Boolean(offer && offer.from && offer.usable > 0);
 }
 
+/** Whether the offer has anything to tell the reviewer: decisions to carry, or earlier
+ *  decisions that cannot be carried and need another look here. */
+export function carryNoteWorth(offer: { from: unknown; usable: number; needsRecheck: number } | null | undefined): boolean {
+  return Boolean(offer && offer.from && (offer.usable > 0 || offer.needsRecheck > 0));
+}
+
 /** Whether a saved entry names the item. */
 export function namesItem(entry: MatchDecision, item: MatchItem): boolean {
   if (item.kind === "contest") return entry.contest === item.key;

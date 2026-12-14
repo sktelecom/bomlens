@@ -9,6 +9,7 @@ import {
   BULK_MAX,
   bulkPlan,
   canSelectIn,
+  carryNoteWorth,
   carryWorthOffering,
   endsWithEntries,
   isCopyleft,
@@ -434,5 +435,10 @@ describe("deciding several at once", () => {
     expect(carryWorthOffering({ from, usable: 0 })).toBe(false);
     expect(carryWorthOffering({ from: null, usable: 2 })).toBe(false);
     expect(carryWorthOffering(null)).toBe(false);
+    expect(carryNoteWorth({ from, usable: 0, needsRecheck: 2 })).toBe(true);
+    expect(carryNoteWorth({ from, usable: 2, needsRecheck: 0 })).toBe(true);
+    expect(carryNoteWorth({ from, usable: 0, needsRecheck: 0 })).toBe(false);
+    expect(carryNoteWorth({ from: null, usable: 0, needsRecheck: 3 })).toBe(false);
+    expect(carryNoteWorth(null)).toBe(false);
   });
 });
