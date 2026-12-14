@@ -405,6 +405,16 @@ stop_supervised() {
     _cg_pid=""; _cg_pgid=""
 }
 
+# The AI usage pass runs its mcp step in a background subshell (_au_bg) that
+# supervises its own cdxgen; a trap stops it there and waits for it to end.
+_au_bg=""
+stop_background_pass() {
+    [ -n "$_au_bg" ] || return 0
+    kill -TERM "$_au_bg" 2>/dev/null
+    wait "$_au_bg" 2>/dev/null
+    _au_bg=""
+}
+
 # Time limits for the resolution steps below, run through prep_step. A first
 # Gradle resolve (empty cache) can legitimately take well over 15 minutes, and
 # losing dependencies to a timeout is worse than a slow scan, so Gradle steps
@@ -953,9 +963,9 @@ guard_snapshot
 # gradle_settings_remove: the user's Gradle settings copied for this scan.
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
-trap 'stop_supervised; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
-trap 'stop_supervised; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
-trap 'stop_supervised; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
+trap 'stop_supervised; stop_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
+trap 'stop_supervised; stop_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
+trap 'stop_supervised; stop_background_pass; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
 
 # Non-shipped trees: manifests under test, fixture, example, benchmark and demo
 # folders, the GitHub Actions workflows and the Gradle wrapper jar are left out
@@ -8403,9 +8413,26 @@ if opted_out "${BOMLENS_NO_AI_USAGE:-}"; then
 elif [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v node >/dev/null 2>&1; then
     _au_dir=$(mktemp -d)
     _au_failed=""
+    # The two runs read the tree and write only their own files under
+    # $_au_dir, so the mcp run goes in the background while the ai run goes
+    # on here. Each keeps its own time limit, and both are reported below in
+    # the same order as when they ran one after the other.
+    (
+        trap - EXIT
+        trap 'stop_supervised; exit 130' INT
+        trap 'stop_supervised; exit 143' TERM
+        _cg_pid=""; _cg_pgid=""
+        ai_usage_cdxgen mcp "$_au_dir/mcp.json" >"$_au_dir/mcp.log" 2>&1
+        echo "$?" > "$_au_dir/mcp.rc"
+    ) &
+    _au_bg=$!
+    ai_usage_cdxgen ai "$_au_dir/ai.json" >"$_au_dir/ai.log" 2>&1
+    echo "$?" > "$_au_dir/ai.rc"
+    wait "$_au_bg"
+    _au_bg=""
     for _au_t in ai mcp; do
-        ai_usage_cdxgen "$_au_t" "$_au_dir/$_au_t.json" >"$_au_dir/$_au_t.log" 2>&1
-        _au_rc=$?
+        _au_rc=$(cat "$_au_dir/$_au_t.rc" 2>/dev/null)
+        case "$_au_rc" in ''|*[!0-9]*) _au_rc=1 ;; esac
         if [ "$_au_rc" -ne 0 ]; then
             log "ai-usage: cdxgen -t $_au_t did not finish (rc=$_au_rc); its findings are left out. Last lines:"
             tail -n 5 "$_au_dir/$_au_t.log" 2>/dev/null | sed 's/^/[build-prep]   /'
