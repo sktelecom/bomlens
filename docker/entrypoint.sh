@@ -1180,7 +1180,8 @@ case "$SCAN_MODE" in
             echo "[WARN] C/C++: dependencies are read from conanfile.txt (with the packages its recipes require, when Conan Center is reachable), conan.lock and the package names in CMake files." >&2
             echo "[WARN]   Commit a conan.lock for a reproducible result. vcpkg.json and conanfile.py are not read; list their dependencies in sbom-declared.cdx.json at the project root." >&2
             echo "[WARN]   Raw CMake/Make sources yield a sparse SBOM; add --deep-license for 1st-party license headers." >&2
-            echo "[WARN]   For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)." >&2
+            [ "${IDENTIFY_VENDORED:-false}" = "true" ] \
+                || echo "[WARN]   For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)." >&2
         fi
         if [ "$_src_lang" = "unknown" ]; then
             # The all-in-one image runs only where a sibling container can start;
@@ -1190,7 +1191,8 @@ case "$SCAN_MODE" in
             else
                 echo "[WARN] No package manifest detected (results may be sparse)." >&2
             fi
-            echo "[WARN]   If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)." >&2
+            [ "${IDENTIFY_VENDORED:-false}" = "true" ] \
+                || echo "[WARN]   If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)." >&2
         fi
         _static_why=""
         case "${DETECTION:-auto}" in
@@ -1872,34 +1874,45 @@ esac
 # Warn (don't fail) when the SBOM has no components. A genuine no-dependency
 # project can legitimately be empty, but more often this means the scan saw
 # nothing — a missing lockfile or an empty/unshared source mount.
-if command -v jq >/dev/null 2>&1; then
-    COMP_COUNT=$(jq '[.components[]?] | length' "$OUTPUT_FILE" 2>/dev/null || echo 0)
-    if [ "${COMP_COUNT:-0}" -eq 0 ]; then
-        echo "[WARN] SBOM has 0 components — the scan may have found nothing (missing lockfile or empty source)." >&2
-        # The npm production set was resolved, so the project declares no
-        # runtime dependencies; its development-only ones are left out.
-        if jq -e '(.metadata.properties // []) | any(.name == "bomlens:prep-step-applied" and .value == "npm-production-set") and (any(.name == "bomlens:pipeline-step-failed" and .value == "npm-production-set") | not)' "$OUTPUT_FILE" >/dev/null 2>&1; then
-            echo "       The lock file was read: this project has no runtime dependencies, and its development-only dependencies are left out."
-            echo "       Set BOMLENS_INCLUDE_DEV_DEPENDENCIES=1 to list them as well."
-        fi
-        # A directory --target that is not itself a root filesystem but
-        # has one a level or two below it (a delivery folder wrapping the
-        # actual rootfs) is a common way this ends up empty -- cdxgen has
-        # nothing to read there. scan-sbom.sh already found this on the host
-        # (nested_rootfs_hint) and names it here only now that the scan is
-        # confirmed empty, not on sight of the folder alone: a source repo
-        # that happens to hold a rootfs-shaped fixture, but still resolves
-        # real components, must never see this note. Validated the same way
-        # as BOMLENS_RUN_INPUT: an unexpected character degrades to no note,
-        # never to an unsafe value echoed verbatim.
-        if [ -n "${NESTED_ROOTFS_HINT:-}" ] \
-           && printf '%s' "$NESTED_ROOTFS_HINT" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._/ -]*$' \
-           && ! printf '%s' "$NESTED_ROOTFS_HINT" | grep -q '\.\.'; then
-            echo "       $NESTED_ROOTFS_HINT (inside the scanned folder) looks like a root filesystem."
-            echo "       If that folder is the actual delivery, re-run with --target pointed at it directly."
+# Run after the vendored-source step when that step runs, since it can add the components.
+warn_empty_sbom() {
+    if command -v jq >/dev/null 2>&1; then
+        COMP_COUNT=$(jq '[.components[]?] | length' "$OUTPUT_FILE" 2>/dev/null || echo 0)
+        if [ "${COMP_COUNT:-0}" -eq 0 ]; then
+            echo "[WARN] SBOM has 0 components — the scan may have found nothing (missing lockfile or empty source)." >&2
+            # The npm production set was resolved, so the project declares no
+            # runtime dependencies; its development-only ones are left out.
+            if jq -e '(.metadata.properties // []) | any(.name == "bomlens:prep-step-applied" and .value == "npm-production-set") and (any(.name == "bomlens:pipeline-step-failed" and .value == "npm-production-set") | not)' "$OUTPUT_FILE" >/dev/null 2>&1; then
+                echo "       The lock file was read: this project has no runtime dependencies, and its development-only dependencies are left out."
+                echo "       Set BOMLENS_INCLUDE_DEV_DEPENDENCIES=1 to list them as well."
+            fi
+            # A directory --target that is not itself a root filesystem but
+            # has one a level or two below it (a delivery folder wrapping the
+            # actual rootfs) is a common way this ends up empty -- cdxgen has
+            # nothing to read there. scan-sbom.sh already found this on the host
+            # (nested_rootfs_hint) and names it here only now that the scan is
+            # confirmed empty, not on sight of the folder alone: a source repo
+            # that happens to hold a rootfs-shaped fixture, but still resolves
+            # real components, must never see this note. Validated the same way
+            # as BOMLENS_RUN_INPUT: an unexpected character degrades to no note,
+            # never to an unsafe value echoed verbatim.
+            if [ -n "${NESTED_ROOTFS_HINT:-}" ] \
+               && printf '%s' "$NESTED_ROOTFS_HINT" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._/ -]*$' \
+               && ! printf '%s' "$NESTED_ROOTFS_HINT" | grep -q '\.\.'; then
+                echo "       $NESTED_ROOTFS_HINT (inside the scanned folder) looks like a root filesystem."
+                echo "       If that folder is the actual delivery, re-run with --target pointed at it directly."
+            fi
         fi
     fi
-fi
+}
+_empty_check_after_vendored=false
+case "$SCAN_MODE" in
+    SOURCE|POSTPROCESS)
+        if [ "${IDENTIFY_VENDORED:-false}" = "true" ] && [ -d "${SOURCE_ROOT:-/src}" ]; then
+            _empty_check_after_vendored=true
+        fi ;;
+esac
+[ "$_empty_check_after_vendored" = "true" ] || warn_empty_sbom
 
 # ========================================================
 # Source-tree enrichment (vendored OSS, CocoaPods) below only applies to a real
@@ -2023,6 +2036,7 @@ elif [ "$SOURCE_SCAN" = "true" ]; then
         run_optional_step suggest-vendored bash "$LIBDIR/suggest-vendored.sh" "$OUTPUT_FILE" "$VENDORED_SRC"
     fi
 fi
+[ "$_empty_check_after_vendored" != "true" ] || warn_empty_sbom
 
 # ========================================================
 # CocoaPods (iOS) — cdxgen's swift language image has no `pod` CLI, so a CocoaPods

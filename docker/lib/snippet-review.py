@@ -857,8 +857,10 @@ def cmd_apply_bom(args):
         with open(args.decisions, encoding="utf-8-sig") as fh:
             listed = json.load(fh)
         if not isinstance(listed, list) or any(malformed(d) for d in listed):
+            print(f"[snippet-review] {args.decisions} is not a decisions file of the review page", file=sys.stderr)
             return 3
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"[snippet-review] cannot read {args.decisions}: {exc}", file=sys.stderr)
         return 3
     done = load_decisions(args.decisions)    # with the `later` marks: one that comes last undoes a decision
     reviewed, summary = apply_to_bom(bom, raw, done)
