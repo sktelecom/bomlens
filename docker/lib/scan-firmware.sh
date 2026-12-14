@@ -701,6 +701,10 @@ echo '{"components":[]}' > "$BIN_SBOM"
 # there purely to satisfy that check; identification never reads CVE data from it.
 CVE_BIN_TOOL_HOME="${CVE_BIN_TOOL_HOME:-/opt/cve-bin-tool-home}"
 BUNDLED_DB="$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/cve.db"
+# The sqlite checker's version map, baked at image build (see the Dockerfile).
+# Without it cve-bin-tool downloads the map from sqlite.org at start-up and, with
+# no network or behind a proxy it does not trust, stops before scanning anything.
+BUNDLED_VERSION_MAP="$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool/version_map.db"
 # GAD/OSV are cve-bin-tool data sources; disabling them keeps identification from
 # reaching out. Override with CVE_BIN_TOOL_DISABLE_SOURCES.
 CVE_BIN_TOOL_DISABLE_SOURCES="${CVE_BIN_TOOL_DISABLE_SOURCES:-GAD,OSV}"
@@ -745,19 +749,29 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
     if [ -f "$BUNDLED_DB" ]; then
         ln -sf "$BUNDLED_DB" "$CVE_HOME/.cache/cve-bin-tool/cve.db"
     fi
+    # Copied, not linked: cve-bin-tool opens this one read-write on every start.
+    if [ -f "$BUNDLED_VERSION_MAP" ]; then
+        cp "$BUNDLED_VERSION_MAP" "$CVE_HOME/.cache/cve-bin-tool/version_map.db"
+    else
+        echo "[firmware] WARN: no bundled sqlite version map ($BUNDLED_VERSION_MAP); cve-bin-tool will download it from sqlite.org and stops without network." >&2
+    fi
 
-    # Identification only: emit the component SBOM; no CVE report, no network.
+    # Identification only: emit the component SBOM; no CVE report, no network
+    # (--disable-version-check: no PyPI lookup for a newer cve-bin-tool).
     # NOTE: no --quiet. cve-bin-tool suppresses the --sbom-output file under --quiet
     # when it finds 0 CVEs, and against the stub DB it always finds 0; the verbose
     # table is dropped by the stdout redirect, but the SBOM is still written.
     # Removed first, so a run that ends before writing it is reported below.
     rm -f "$BIN_SBOM"
-    env HOME="$CVE_HOME" cve-bin-tool --update=never "${disable_args[@]}" \
+    CVE_BIN_TOOL_LOG="$WORK/cve-bin-tool.log"
+    env HOME="$CVE_HOME" cve-bin-tool --update=never --disable-version-check "${disable_args[@]}" \
         --sbom-output "$BIN_SBOM" --sbom-type cyclonedx --sbom-format json \
-        "$ROOTFS" >/dev/null 2>&1 || true
+        "$ROOTFS" >/dev/null 2>"$CVE_BIN_TOOL_LOG" || true
 
     if [ ! -s "$BIN_SBOM" ] || ! jq empty "$BIN_SBOM" >/dev/null 2>&1; then
-        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components." >&2
+        # The last line cve-bin-tool wrote is the error it stopped on, if any.
+        cbt_cause="$(grep -v '^[[:space:]]*$' "$CVE_BIN_TOOL_LOG" 2>/dev/null | tail -n 1 | cut -c1-300)" || cbt_cause=""
+        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components.${cbt_cause:+ Last message: $cbt_cause}" >&2
         echo '{"components":[]}' > "$BIN_SBOM"
     fi
     scanned_locations_only "$BIN_SBOM" "$ROOTFS"

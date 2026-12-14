@@ -502,6 +502,12 @@ RUN if [ "$SBOM_DEEP_CVE" = "true" ]; then \
 #   (1) a tiny STUB cve.db, firmware image only: cve-bin-tool refuses to run on
 #       an empty cache (EmptyCache in cvedb.check_cve_entries), so we seed its
 #       schema with one sentinel row. Identification never reads CVE data from it. (~57 KB)
+#       Next to it, version_map.db: the sqlite checker's map from SQLITE_SOURCE_ID
+#       to release, which cve-bin-tool otherwise downloads from sqlite.org every
+#       time it starts and, unable to, stops with no result. Fetched here with
+#       cve-bin-tool's own code, and its refresh date set to 2100-01-01 so the
+#       30-day refresh never runs: a scan reads this map with or without network.
+#       scan-firmware.sh copies it into each scan's cache. (~55 KB)
 #   (2) cpe_match.sqlite, every image unless SBOM_CPE_INDEX=false, built and
 #       checked by the release gate in the cpe-index stage at the top of this
 #       file. A firmware build without it is refused: firmware scans depend on it.
@@ -520,6 +526,8 @@ RUN set -e; \
       echo "[build] seeding stub cve.db (cve-bin-tool EmptyCache guard) ..."; \
       mkdir -p "$CVE_BIN_TOOL_HOME/.cache/cve-bin-tool"; \
       HOME="$CVE_BIN_TOOL_HOME" python3 -c "import sqlite3, os; from cve_bin_tool.cvedb import CVEDB; CVEDB().init_database(); p=os.path.expanduser('~/.cache/cve-bin-tool/cve.db'); c=sqlite3.connect(p); c.execute(\"INSERT OR IGNORE INTO cve_severity VALUES (?,?,?,?,?,?,?,datetime('now'))\", ('CVE-0000-00000','UNKNOWN','stub row for cve-bin-tool EmptyCache check; not used for matching',0,3,'','STUB')); c.commit(); c.close()"; \
+      echo "[build] baking the sqlite checker's version map (sqlite.org changes page) ..."; \
+      HOME="$CVE_BIN_TOOL_HOME" python3 -c "import sqlite3, os; from cve_bin_tool.checkers.sqlite import SqliteChecker; n=len(SqliteChecker.VERSION_MAP); assert n >= 100, f'sqlite version map has {n} rows; sqlite.org changes page not read'; p=os.path.expanduser('~/.cache/cve-bin-tool/version_map.db'); c=sqlite3.connect(p); c.execute('UPDATE latest_update_sqlite SET datestamp = 4102444800'); c.commit(); c.close(); print(f'[build] sqlite version map: {n} rows')"; \
     fi; \
     if [ -s "$CVE_BIN_TOOL_HOME/cpe_match.sqlite" ]; then \
       echo "[build] CPE index included ($(du -h "$CVE_BIN_TOOL_HOME/cpe_match.sqlite" | cut -f1))"; \

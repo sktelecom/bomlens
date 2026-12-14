@@ -2668,6 +2668,26 @@ else
     ROOTFS_TWIN=""
 fi
 
+# cve-bin-tool's sqlite checker downloads a version map from sqlite.org when it
+# starts and, without network, stops before scanning anything. The image bakes
+# the map and the scan copies it in, so a scan never needs that download.
+echo
+echo "== cve-bin-tool runs from the version map baked into the image =="
+DOCKERFILE="$ROOT_DIR/docker/Dockerfile"
+if grep -q 'from cve_bin_tool.checkers.sqlite import SqliteChecker' "$DOCKERFILE" \
+   && grep -q "UPDATE latest_update_sqlite SET datestamp = 4102444800" "$DOCKERFILE"; then
+    pass "the firmware image bakes the sqlite version map and holds off its refresh"
+else
+    fail "the Dockerfile no longer bakes the sqlite version map, or lets it refresh online"
+fi
+# shellcheck disable=SC2016
+if grep -qF 'cp "$BUNDLED_VERSION_MAP" "$CVE_HOME/.cache/cve-bin-tool/version_map.db"' "$SCRIPT" \
+   && grep -qF 'cve-bin-tool --update=never --disable-version-check' "$SCRIPT"; then
+    pass "scan-firmware.sh copies the map into the scan's cache and skips the version check"
+else
+    fail "scan-firmware.sh does not give cve-bin-tool the baked map, or lets it check PyPI"
+fi
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An extra CA bundle (`SBOM_EXTRA_CA_CERTS`) is added to the Java trust store in about a second instead of tens of seconds: certificates the store already holds are skipped, and the rest are imported with one `keytool` call when the image has OpenSSL 3.2 or later.
 - Firmware components identified by binary signature no longer carry a location on the scanning machine, such as the scanner image's own Python packages, or `NotFound`. Only a path inside the firmware is kept.
 - A firmware root filesystem that unblob and the squashfs pass both unpack is catalogued once when unblob's copy holds nothing more.
-- A firmware scan warns when the binary signature pass ends without writing its result, instead of listing no binary components without a word.
+- A firmware scan warns when the binary signature pass ends without writing its result, instead of listing no binary components without a word. The warning now ends with the last message cve-bin-tool printed.
+- Firmware binary identification works with no network and behind a proxy that inspects HTTPS. The SQLite release list cve-bin-tool downloaded from sqlite.org at every start, and without which it identified nothing, is built into the firmware image, so a scan finds the same binary components online and offline.
 
 ## [v1.15.15] - 2026-12-14
 
