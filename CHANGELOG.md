@@ -7,9 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.15.15] - 2026-12-14
+
 ### Added
 
 - `BOMLENS_ANDROID_R8=1` builds the minified release variant of an Android source scan with R8 and leaves out the release classpath libraries none of whose classes R8 keeps. They are recorded in `bomlens:excluded-components`. Off by default.
+
+### Changed
+
+- When an earlier scan of the same project has decisions but none of them still holds, the source match review says how many need another look instead of showing nothing. The carry line, the carry message and the History tab name the earlier scan the same way, by its folder name.
+
+### Fixed
+
+- The Git Bash command of the offline review page passes the results folder in a form that Docker on Windows reads.
+- `apply-bom` says why it stopped when the decisions file cannot be read or has the wrong form.
+- A scan with copied open source identification turned on no longer tells you to turn it on, and the warning about a scan with no components comes after the identification step has added its own.
 
 ## [v1.15.14] - 2026-12-13
 
