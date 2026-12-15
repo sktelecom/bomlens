@@ -249,7 +249,7 @@ check "a report with no FAILED entry records nothing" "$(line "$o" FAILED)" ""
 # real Gradle block, as tests/test-postprocess.sh drives it.
 if command -v node >/dev/null 2>&1; then
     _blk=$(sed -n '/^# Gradle (java-gradle \/ Android)/,/^# A root Gradle build that did not reach/p' "$PREP" | sed '$d')
-    _hlp=$(sed -n '/^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p; /^gradle_wrapper_seed() {/,/^}/p; /^gradle_wrapper_offline() {/,/^}/p; /^gradle_wrapper_online() {/,/^}/p' "$PREP")
+    _hlp=$(sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p; /^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p; /^gradle_wrapper_seed() {/,/^}/p; /^gradle_wrapper_offline() {/,/^}/p; /^gradle_wrapper_online() {/,/^}/p' "$PREP")
     gb="$WORK/gbin"; mkdir -p "$gb"; printf '#!/bin/sh\nexit 0\n' > "$gb/gradle"; chmod +x "$gb/gradle"
     gp="$WORK/gproj"; mkdir -p "$gp"; : > "$gp/build.gradle"
     cat > "$gp/gradlew" <<'STUB'
@@ -291,13 +291,13 @@ echo "SET:$( [ -n "$GRADLE_RUNTIME_SET" ] && tr "\n" " " < "$GRADLE_RUNTIME_SET"
     check "no U line: not failed" "$(line "$o" FAILED)" ""
     o=$(run_block GW_REPORT="$FIX/unresolved" BOMLENS_GRADLE_FULL_GRAPH=1)
     check "BOMLENS_GRADLE_FULL_GRAPH=1, the plain dependencies report has FAILED entries: recorded as failed" "$(line "$o" FAILED)" "gradle-dependencies"
-    if grep -qx -- '--no-daemon dependencies' "$WORK/gcalls"; then
+    if grep -qx -- '--daemon dependencies' "$WORK/gcalls"; then
         pass "online, the plain dependencies run gets no --offline"
     else
         fail "plain dependencies call" "$(cat "$WORK/gcalls")"
     fi
     o=$(run_block GW_REPORT="$FIX/unresolved" BOMLENS_GRADLE_FULL_GRAPH=1 GRADLE_OFFLINE_ARG=--offline)
-    if grep -qx -- '--no-daemon --offline dependencies' "$WORK/gcalls"; then
+    if grep -qx -- '--daemon --offline dependencies' "$WORK/gcalls"; then
         pass "offline, build-prep's own Gradle run gets --offline"
     else
         fail "offline dependencies call" "$(cat "$WORK/gcalls")"

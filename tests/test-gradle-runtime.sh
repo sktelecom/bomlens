@@ -77,6 +77,7 @@ FUNCS="$WORK/funcs.sh"
     # CLI reads to rerun stage 1; only the time limit is left out.
     printf '%s\n' 'run_supervised_timeout() { shift; "$@"; }'
     sed -n '/^prep_step() {/,/^}/p' "$PREP"
+    sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p' "$PREP"
     sed -n '/^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p' "$PREP"
     # The init script's heredoc has lines starting with "}", so the function's
     # end is found by its last statement.

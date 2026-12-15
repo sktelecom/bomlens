@@ -121,7 +121,7 @@ check "another failure stays cdxgen-crash" "$(stage1_fail_reason false "$WORK/ot
 echo "== build-prep.sh: Isolated Projects =="
 PREP="$ROOT_DIR/docker/lib/build-prep.sh"
 block=$(sed -n '/^# Gradle (java-gradle \/ Android)/,/^# A root Gradle build that did not reach/p' "$PREP" | sed '$d')
-fns=$(sed -n '/^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p' "$PREP")
+fns=$(sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p; /^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p' "$PREP")
 if [ -z "$block" ] || [ -z "$fns" ]; then
     fail "could not extract the Gradle block of build-prep.sh"
 else
@@ -179,7 +179,7 @@ $report" ) 2>&1
 fi
 
 echo "== build-prep.sh: an Android build that fails before the release classpath =="
-afns=$(sed -n '/^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p;
+afns=$(sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p; /^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p;
     /^prep_cause() {/,/^}/p; /^prep_hint() {/,/^}/p; /^gradle_what_went_wrong() {/,/^}/p; /^gradle_error_cause() {/,/^}/p' "$PREP")
 GFIX="$ROOT_DIR/tests/fixtures/gradle-failure/androidx-missing.stderr.txt"
 if [ -z "$block" ] || [ -z "$afns" ] || [ ! -f "$GFIX" ]; then
