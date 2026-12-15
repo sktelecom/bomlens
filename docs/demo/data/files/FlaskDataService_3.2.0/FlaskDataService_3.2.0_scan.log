@@ -1,7 +1,3 @@
-Unable to find image 'ghcr.io/sktelecom/bomlens:latest' locally
-latest: Pulling from sktelecom/bomlens
-Digest: sha256:450c0b9fe5bc9b93d257ca4ca28c73449e722979d812b9059a5bc2161524085d
-Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 ==========================================
  BomLens (post-process)
  Mode: ANALYZE
@@ -21,8 +17,8 @@ Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 [normalize] normalized: FlaskDataService_3.2.0_bom.json (mode=sort-only)
 [cpe] set/normalized a whitelisted cpe:2.3 on 0 component(s) for CVE matching.
 [cpe] filled a confirmed SPDX license on 0 previously license-null whitelisted component(s).
-[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-12.
-[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-12).
+[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-14.
+[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-14).
 [assess] no AI model or collected dataset component; skipping.
 [SUCCESS] copied: /host-output/FlaskDataService_3.2.0_bom.json
 [SUCCESS] copied: /host-output/FlaskDataService_3.2.0_input.json

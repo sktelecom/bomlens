@@ -4,7 +4,7 @@
     "version": "1.4.0"
   },
   "engine": {
-    "version": "1.15.13",
+    "version": "1.15.16",
     "image": null,
     "image_digest": null
   },
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-12-12T15:32:40Z",
-    "ended_at": "2026-12-12T15:32:45Z",
+    "started_at": "2026-12-15T01:26:58Z",
+    "ended_at": "2026-12-15T01:27:04Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,8 +26,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:42Z",
-      "ended_at": "2026-12-12T15:32:43Z",
+      "started_at": "2026-12-15T01:27:00Z",
+      "ended_at": "2026-12-15T01:27:02Z",
       "stage": 2
     },
     {
@@ -35,8 +35,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:40Z",
-      "ended_at": "2026-12-12T15:32:43Z",
+      "started_at": "2026-12-15T01:26:58Z",
+      "ended_at": "2026-12-15T01:27:02Z",
       "counts": {
         "components": 2
       },
@@ -47,8 +47,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:43Z",
-      "ended_at": "2026-12-12T15:32:43Z",
+      "started_at": "2026-12-15T01:27:02Z",
+      "ended_at": "2026-12-15T01:27:02Z",
       "stage": 2
     },
     {
@@ -56,8 +56,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:43Z",
-      "ended_at": "2026-12-12T15:32:43Z",
+      "started_at": "2026-12-15T01:27:02Z",
+      "ended_at": "2026-12-15T01:27:02Z",
       "stage": 2
     },
     {
@@ -65,8 +65,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:43Z",
-      "ended_at": "2026-12-12T15:32:43Z",
+      "started_at": "2026-12-15T01:27:02Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -74,8 +74,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:43Z",
-      "ended_at": "2026-12-12T15:32:43Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -83,8 +83,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:43Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -92,8 +92,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:44Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -101,8 +101,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:44Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -110,8 +110,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:44Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -119,8 +119,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:44Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -128,8 +128,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:44Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
       "stage": 2
     },
     {
@@ -137,8 +137,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:32:44Z",
-      "ended_at": "2026-12-12T15:32:44Z",
+      "started_at": "2026-12-15T01:27:04Z",
+      "ended_at": "2026-12-15T01:27:04Z",
       "stage": 2
     }
   ],
@@ -155,7 +155,7 @@
     {
       "role": "sbom.cyclonedx",
       "path": "BertBaseUncased_1.0_bom.json",
-      "sha256": "73a9faf4e89666fe0ccb3132e4f7bf2f7f8a30392726d5d59d099628ac13ab99",
+      "sha256": "7b7d518bc4ecf9386f71237b7e53ca9d26faa0279b42ad1dd80952946533ea71",
       "bytes": 28537
     },
     {
@@ -167,31 +167,31 @@
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_NOTICE.txt",
-      "sha256": "1b2e3e8efd3cefab60ffdf3d0e4a9649ab4396f1bd4ece4552c8b5aa2d226689",
+      "sha256": "7b812454ac5ed31f0cb6dc288929f60bfc6cb3b70954f8e1b974d53252197fcd",
       "bytes": 682
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_NOTICE.html",
-      "sha256": "ad91f13f180c5523e27d62c5175053a7d6dfc2808c25a3574812c28542d729a8",
+      "sha256": "bf7d042130d536421ee72706384c71f0c5cd74fa404d22281e6b021deb9f42a5",
       "bytes": 20149
     },
     {
       "role": "conformance",
       "path": "BertBaseUncased_1.0_conformance.json",
-      "sha256": "6b05cd59a041be79e0c84db848556802652a5d081f562b16591bb2141fbc09ec",
+      "sha256": "64fc081a5a0328ece738411d9510779ba981918631c1d6354d703119accbf149",
       "bytes": 100840
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_conformance.md",
-      "sha256": "aa892df4220d08f8b189cf7290683cf59023610f53083e82d46098f212308f25",
+      "sha256": "feb36d7e9028e700fb453e0e745f4355ba9ab7b35da24fe02a2898e57a61527d",
       "bytes": 19192
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_conformance.html",
-      "sha256": "92bdfd47a281f50646aa087c259ebe777e132f4e7dfe9c0afe29507ea2b0e8c8",
+      "sha256": "aba762a0fb8efedf151d868107e3e2ec65a85e8884dea1b4e307f15c097d143e",
       "bytes": 69785
     },
     {
@@ -203,25 +203,25 @@
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_risk-report.md",
-      "sha256": "5d0d11ae8429f90096beaf3867b212ade3f4b0812779561dec409bde1bebed79",
+      "sha256": "f374beca9e5ed0f352129c7b6c5f84211483e19f902e65d52a78cdacc07c4a49",
       "bytes": 1996
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_risk-report.html",
-      "sha256": "c50c045c467dea9d81199f5c846e6cfc05c922c50a4148cc63569d1e1efd8c19",
+      "sha256": "029c95e8ba74b9ed35391af8c057294c074850953882544f2e5532a48f2b32c1",
       "bytes": 22937
     },
     {
       "role": "sbom.spdx3",
       "path": "BertBaseUncased_1.0_bom.spdx3.json",
-      "sha256": "56af45c8b3a4dfab8cca218ceaa3747e5e49a6a3f3102ca815d25d69f762ca16",
+      "sha256": "af1a51415b86d9feeedfa6cc908a19a6252fd8c1ffec7a120411f35e9ab0acff",
       "bytes": 18882
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_spdx3-check.json",
-      "sha256": "9f36206b41141d4f0c2b431d6d070956c1cf1c9f38508da2d6237a739e90ac77",
+      "sha256": "066a20eeb4c0ad06a301fe590d78953741603903029ca7e60c1c1b9809d9af21",
       "bytes": 13097
     },
     {
@@ -239,13 +239,13 @@
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_ai-profile.json",
-      "sha256": "6226bc1283a13a3307e322d436a46eee7b266f347588795dfa80c717b2eb8c7e",
+      "sha256": "a517cc8c192b82cfacb6c10a54441a4c41c2510656377e138e0aefbe08e19afd",
       "bytes": 28693
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_ai-profile.md",
-      "sha256": "7c45f7ea1997cd87e4cef12a4974598ee5833e1f6e0a389603486ede5a827f7a",
+      "sha256": "ccd9757b97ebeb605ac144558ad6023b0543d46ac23b6652c885389619ed946c",
       "bytes": 4009
     }
   ]
