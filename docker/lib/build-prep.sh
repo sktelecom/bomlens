@@ -438,10 +438,15 @@ GRADLE_DAEMON_DIR=""; GRADLE_DAEMON_SH=""; GRADLE_DAEMON_CMD=""; _gd_before=""
 
 # The process ids of the Gradle daemons running now, one per line. The class
 # name is matched through [.] so that grep's own command line does not match.
+# Globbing is turned on for the /proc pattern (a trap can fire inside a set -f
+# stretch) and put back as it was.
 gradle_daemon_pids() {
     [ -d /proc/self ] || return 0
+    case $- in *f*) _gdp_f=1; set +f ;; *) _gdp_f="" ;; esac
     grep -alsE 'launcher[.]daemon[.]bootstrap[.]GradleDaemon' /proc/[0-9]*/cmdline 2>/dev/null \
         | sed -n 's|^/proc/\([0-9]*\)/cmdline$|\1|p'
+    [ -z "$_gdp_f" ] || set -f
+    return 0
 }
 
 # The Gradle daemons started since gradle_daemon_begin (by these runs, by
@@ -463,22 +468,26 @@ gradle_daemon_begin() {
 # keeps writing to the tree while guard_restore puts it back: `gradle --stop`
 # with the Gradle that started it, for at most 5 seconds, then TERM and, after
 # 2 seconds, KILL for any daemon still there (another Gradle version, a
-# --stop that did not finish). Nothing runs when no daemon of ours is left
-# (cdxgen stops its own after its run). Safe to call more than once.
+# --stop that did not finish). With "now" (the traps) the --stop is left out
+# and TERM comes at once, so a cancel stays within its grace time. Nothing
+# runs when no daemon of ours is left (cdxgen stops its own after its run).
+# Safe to call more than once.
 gradle_daemon_stop() {
     [ -n "$GRADLE_DAEMON_CMD" ] || return 0
     _gds_left=$(gradle_daemon_ours)
     [ -n "$_gds_left" ] || return 0
-    ( cd "$GRADLE_DAEMON_DIR" 2>/dev/null \
-        && exec ${GRADLE_DAEMON_SH:+"$GRADLE_DAEMON_SH"} "$GRADLE_DAEMON_CMD" --stop ) >/dev/null 2>&1 &
-    _gds_pid=$!
-    _gds_n=0
-    while kill -0 "$_gds_pid" 2>/dev/null && [ "$_gds_n" -lt 25 ]; do
-        sleep 0.2; _gds_n=$((_gds_n + 1))
-    done
-    kill -KILL "$_gds_pid" 2>/dev/null
-    wait "$_gds_pid" 2>/dev/null
-    _gds_left=$(gradle_daemon_ours)
+    if [ "${1:-}" != now ]; then
+        ( cd "$GRADLE_DAEMON_DIR" 2>/dev/null \
+            && exec ${GRADLE_DAEMON_SH:+"$GRADLE_DAEMON_SH"} "$GRADLE_DAEMON_CMD" --stop ) >/dev/null 2>&1 &
+        _gds_pid=$!
+        _gds_n=0
+        while kill -0 "$_gds_pid" 2>/dev/null && [ "$_gds_n" -lt 25 ]; do
+            sleep 0.2; _gds_n=$((_gds_n + 1))
+        done
+        kill -KILL "$_gds_pid" 2>/dev/null
+        wait "$_gds_pid" 2>/dev/null
+        _gds_left=$(gradle_daemon_ours)
+    fi
     if [ -n "$_gds_left" ]; then
         # shellcheck disable=SC2086  # one process id per word
         kill -TERM $_gds_left 2>/dev/null
@@ -490,6 +499,14 @@ gradle_daemon_stop() {
         # shellcheck disable=SC2086  # one process id per word
         [ -z "$_gds_left" ] || kill -KILL $_gds_left 2>/dev/null
     fi
+    return 0
+}
+
+# After a Gradle step that ran out of time (rc 124): its client is stopped,
+# but the daemon may still be busy with the build, and the next run would
+# start a second one beside it.
+gradle_daemon_timed_out() {
+    [ "$1" -ne 124 ] || gradle_daemon_stop
     return 0
 }
 # --- end gradle daemon ---
@@ -1042,9 +1059,9 @@ guard_snapshot
 # gradle_settings_remove: the user's Gradle settings copied for this scan.
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
 
 # Non-shipped trees: manifests under test, fixture, example, benchmark and demo
 # folders, the GitHub Actions workflows and the Gradle wrapper jar are left out
@@ -2444,6 +2461,7 @@ GRADLE_INIT
     prep_step gradle-dependencies "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain \
         $_gr_cc --init-script "$_gr_init" "-Dbomlens.gradle.out=$_gr_out" bomlensRuntime >/dev/null 2>"$_gr_err"
     _gr_rc=$?
+    gradle_daemon_timed_out "$_gr_rc"
     if [ "$_gr_rc" -ne 0 ] && [ -n "$_gr_cc" ] && grep -q 'Configuration Cache cannot be disabled' "$_gr_err" 2>/dev/null; then
         cat "$_gr_err" >&2
         log "gradle: the build requires the configuration cache (Isolated Projects); running again without --no-configuration-cache"
@@ -2451,6 +2469,7 @@ GRADLE_INIT
         prep_step gradle-dependencies "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain \
             --init-script "$_gr_init" "-Dbomlens.gradle.out=$_gr_out" bomlensRuntime >/dev/null 2>"$_gr_err"
         _gr_rc=$?
+        gradle_daemon_timed_out "$_gr_rc"
     fi
     cat "$_gr_err" >&2
     if [ "$_gr_rc" -eq 0 ]; then
@@ -2496,8 +2515,10 @@ GRADLE_INIT
         log "gradle: no JDK matches the build's toolchain; the root project's dependencies would fail the same way (full graph)"
     elif [ "$_gr_rc" -ne 124 ]; then
         log "gradle: could not read every project's dependencies; resolving the root project only (full graph)"
-        prep_step gradle-dependencies "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} dependencies > "$_gr_dir/report.txt" \
-            && unmark_prep_failed gradle-dependencies
+        prep_step gradle-dependencies "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} dependencies > "$_gr_dir/report.txt"
+        _gr_rc=$?
+        gradle_daemon_timed_out "$_gr_rc"
+        [ "$_gr_rc" -ne 0 ] || unmark_prep_failed gradle-dependencies
         gradle_report_failed "$_gr_dir/report.txt" > "$_gr_dir/unresolved.txt"
         gradle_unresolved gradle-dependencies "$_gr_dir/unresolved.txt"
     fi
@@ -2574,8 +2595,10 @@ ARTIFACTS_GRADLE
         printf '%s' "$1" | while read -r _arf_s _arf_cfg; do
             [ -n "$_arf_cfg" ] || continue
             run_supervised_timeout "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain \
-                -I "$_arf_init" "-Dbomlens.cfg=$_arf_cfg" "-Dbomlens.out=$_arf_out" "${_arf_s}:bomlensReleaseFiles" >/dev/null 2>&1 \
-                || log "android: the release classpath files of ${_arf_s:-:} could not be listed; its jars are all kept"
+                -I "$_arf_init" "-Dbomlens.cfg=$_arf_cfg" "-Dbomlens.out=$_arf_out" "${_arf_s}:bomlensReleaseFiles" >/dev/null 2>&1
+            _arf_rc=$?
+            gradle_daemon_timed_out "$_arf_rc"
+            [ "$_arf_rc" -eq 0 ] || log "android: the release classpath files of ${_arf_s:-:} could not be listed; its jars are all kept"
         done
         rm -f "$_arf_init"
         if [ -s "$_arf_out" ]; then ANDROID_RELEASE_FILES="$_arf_out"; else rm -f "$_arf_out"; fi
@@ -2607,7 +2630,7 @@ ARTIFACTS_GRADLE
         _aout=$(mktemp); _atimeout=""; _afailed=""; _aunres=$(mktemp)
         _arel_pairs=""
         prep_step android-release-classpath "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain projects > "$_aout"
-        case "$?" in 0) ;; 124) _atimeout=1 ;; *) _afailed=1 ;; esac
+        case "$?" in 0) ;; 124) _atimeout=1; gradle_daemon_stop ;; *) _afailed=1 ;; esac
         _subs=$(sed -n "s/.*Project '\(:[A-Za-z0-9:._-]*\)'.*/\1/p" "$_aout")
         # A project path outside those characters cannot be passed on here;
         # its module would be missing from the set, so none is made.
@@ -2617,7 +2640,7 @@ ARTIFACTS_GRADLE
         for _s in $_subs ""; do
             [ -z "$_aodd" ] || break
             prep_step android-release-classpath "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} -q --console=plain "${_s}:dependencies" > "$_aout"
-            case "$?" in 0) ;; 124) _atimeout=1 ;; *) _afailed=1 ;; esac
+            case "$?" in 0) ;; 124) _atimeout=1; gradle_daemon_stop ;; *) _afailed=1 ;; esac
             _dep=$(cat "$_aout")
             [ -n "$_dep" ] || continue
             # Pick the deployable release runtime config for this module: prefer the
@@ -2686,6 +2709,7 @@ ARTIFACTS_GRADLE
         log "gradle dependencies"
         _gd_rep=$(mktemp); _gd_unres=$(mktemp)
         prep_step gradle-dependencies "$PREP_TIMEOUT_GRADLE" ${GRADLEW_SH:+"$GRADLEW_SH"} "$GRADLEW" "$GRADLE_DAEMON_ARG" ${GRADLE_OFFLINE_ARG:+"$GRADLE_OFFLINE_ARG"} dependencies > "$_gd_rep"
+        gradle_daemon_timed_out "$?"
         gradle_report_failed "$_gd_rep" > "$_gd_unres"
         gradle_unresolved gradle-dependencies "$_gd_unres"
         rm -f "$_gd_rep" "$_gd_unres"
@@ -4044,8 +4068,11 @@ fi
 # daemon too: cdxgen leaves it running (GRADLE_STOP_DAEMON=false, unless the
 # caller set GRADLE_STOP_DAEMON), and it is stopped after that build.
 _gd_keep_for_r8=""
+# Not when cdxgen runs the image's Gradle beside a wrapper (its daemon was
+# stopped after the Gradle steps above), since it would leave its own.
 if [ -n "$GRADLE_DAEMON_CMD" ] && [ -z "${GRADLE_STOP_DAEMON+x}" ] && [ -n "${ANDROID_RELEASE_SET:-}" ] \
-   && [ -n "${ANDROID_RELEASE_PAIRS:-}" ] && [ -n "${ANDROID_RELEASE_FILES:-}" ] && opted_out "${BOMLENS_ANDROID_R8:-}"; then
+   && [ -n "${ANDROID_RELEASE_PAIRS:-}" ] && [ -n "${ANDROID_RELEASE_FILES:-}" ] && opted_out "${BOMLENS_ANDROID_R8:-}" \
+   && { [ "${CDXGEN_JVM_TOOL_PINNED:-}" != true ] || [ "$GRADLEW" = gradle ]; }; then
     GRADLE_STOP_DAEMON=false; export GRADLE_STOP_DAEMON
     _gd_keep_for_r8=1
 fi
