@@ -94,6 +94,7 @@ jobs:
           docker pull "ghcr.io/sktelecom/bomlens-firmware:${tag}"  || docker pull ghcr.io/sktelecom/bomlens-firmware:latest
           {
             echo "IMAGE=ghcr.io/sktelecom/sbom-scanner:${tag}"
+            echo "SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/sbom-scanner:${tag}"
             docker image inspect "ghcr.io/sktelecom/bomlens-aibom:${tag}" >/dev/null 2>&1 \
               && echo "SBOM_AIBOM_IMAGE=ghcr.io/sktelecom/bomlens-aibom:${tag}" \
               || echo "SBOM_AIBOM_IMAGE=ghcr.io/sktelecom/bomlens-aibom:latest"
