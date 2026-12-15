@@ -4,7 +4,7 @@
     "version": "1.4.0"
   },
   "engine": {
-    "version": "1.15.13",
+    "version": "1.15.16",
     "image": null,
     "image_digest": null
   },
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-12-12T15:33:03Z",
-    "ended_at": "2026-12-12T15:46:15Z",
+    "started_at": "2026-12-15T01:27:29Z",
+    "ended_at": "2026-12-15T01:38:10Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,10 +26,10 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:33:03Z",
-      "ended_at": "2026-12-12T15:42:45Z",
+      "started_at": "2026-12-15T01:27:29Z",
+      "ended_at": "2026-12-15T01:35:20Z",
       "counts": {
-        "components": 60126
+        "components": 58467
       },
       "stage": 2
     },
@@ -38,8 +38,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:42:46Z",
-      "ended_at": "2026-12-12T15:42:49Z",
+      "started_at": "2026-12-15T01:35:21Z",
+      "ended_at": "2026-12-15T01:35:24Z",
       "stage": 2
     },
     {
@@ -47,8 +47,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:42:51Z",
-      "ended_at": "2026-12-12T15:42:52Z",
+      "started_at": "2026-12-15T01:35:25Z",
+      "ended_at": "2026-12-15T01:35:27Z",
       "stage": 2
     },
     {
@@ -56,8 +56,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:42:53Z",
-      "ended_at": "2026-12-12T15:42:54Z",
+      "started_at": "2026-12-15T01:35:27Z",
+      "ended_at": "2026-12-15T01:35:28Z",
       "stage": 2
     },
     {
@@ -65,8 +65,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:42:54Z",
-      "ended_at": "2026-12-12T15:44:29Z",
+      "started_at": "2026-12-15T01:35:28Z",
+      "ended_at": "2026-12-15T01:36:38Z",
       "stage": 2
     },
     {
@@ -74,8 +74,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:29Z",
-      "ended_at": "2026-12-12T15:44:29Z",
+      "started_at": "2026-12-15T01:36:38Z",
+      "ended_at": "2026-12-15T01:36:38Z",
       "stage": 2
     },
     {
@@ -83,8 +83,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:31Z",
-      "ended_at": "2026-12-12T15:44:38Z",
+      "started_at": "2026-12-15T01:36:39Z",
+      "ended_at": "2026-12-15T01:36:45Z",
       "stage": 2
     },
     {
@@ -92,8 +92,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:38Z",
-      "ended_at": "2026-12-12T15:44:40Z",
+      "started_at": "2026-12-15T01:36:45Z",
+      "ended_at": "2026-12-15T01:36:46Z",
       "stage": 2
     },
     {
@@ -101,8 +101,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:40Z",
-      "ended_at": "2026-12-12T15:44:40Z",
+      "started_at": "2026-12-15T01:36:46Z",
+      "ended_at": "2026-12-15T01:36:47Z",
       "stage": 2
     },
     {
@@ -110,8 +110,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:40Z",
-      "ended_at": "2026-12-12T15:44:41Z",
+      "started_at": "2026-12-15T01:36:47Z",
+      "ended_at": "2026-12-15T01:36:47Z",
       "stage": 2
     },
     {
@@ -119,8 +119,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:41Z",
-      "ended_at": "2026-12-12T15:44:42Z",
+      "started_at": "2026-12-15T01:36:48Z",
+      "ended_at": "2026-12-15T01:36:48Z",
       "stage": 2
     },
     {
@@ -128,8 +128,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:42Z",
-      "ended_at": "2026-12-12T15:44:42Z",
+      "started_at": "2026-12-15T01:36:48Z",
+      "ended_at": "2026-12-15T01:36:48Z",
       "stage": 2
     },
     {
@@ -137,8 +137,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:42Z",
-      "ended_at": "2026-12-12T15:44:42Z",
+      "started_at": "2026-12-15T01:36:48Z",
+      "ended_at": "2026-12-15T01:36:48Z",
       "stage": 2
     },
     {
@@ -146,8 +146,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:42Z",
-      "ended_at": "2026-12-12T15:44:46Z",
+      "started_at": "2026-12-15T01:36:48Z",
+      "ended_at": "2026-12-15T01:36:52Z",
       "stage": 2
     },
     {
@@ -155,8 +155,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:46Z",
-      "ended_at": "2026-12-12T15:44:50Z",
+      "started_at": "2026-12-15T01:36:52Z",
+      "ended_at": "2026-12-15T01:36:54Z",
       "stage": 2
     },
     {
@@ -164,8 +164,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:50Z",
-      "ended_at": "2026-12-12T15:44:50Z",
+      "started_at": "2026-12-15T01:36:54Z",
+      "ended_at": "2026-12-15T01:36:54Z",
       "stage": 2
     },
     {
@@ -173,8 +173,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:44:50Z",
-      "ended_at": "2026-12-12T15:45:09Z",
+      "started_at": "2026-12-15T01:36:55Z",
+      "ended_at": "2026-12-15T01:37:11Z",
       "stage": 2
     },
     {
@@ -182,10 +182,10 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:45:11Z",
-      "ended_at": "2026-12-12T15:45:16Z",
+      "started_at": "2026-12-15T01:37:13Z",
+      "ended_at": "2026-12-15T01:37:18Z",
       "counts": {
-        "offered": 59193,
+        "offered": 57534,
         "components": 1,
         "cves": 1209
       },
@@ -196,8 +196,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:45:16Z",
-      "ended_at": "2026-12-12T15:45:47Z",
+      "started_at": "2026-12-15T01:37:18Z",
+      "ended_at": "2026-12-15T01:37:45Z",
       "stage": 2
     },
     {
@@ -205,8 +205,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:45:48Z",
-      "ended_at": "2026-12-12T15:45:48Z",
+      "started_at": "2026-12-15T01:37:46Z",
+      "ended_at": "2026-12-15T01:37:46Z",
       "stage": 2
     },
     {
@@ -214,8 +214,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:45:49Z",
-      "ended_at": "2026-12-12T15:45:49Z",
+      "started_at": "2026-12-15T01:37:47Z",
+      "ended_at": "2026-12-15T01:37:47Z",
       "counts": {
         "components": 53,
         "findings": 0,
@@ -228,8 +228,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:45:49Z",
-      "ended_at": "2026-12-12T15:45:55Z",
+      "started_at": "2026-12-15T01:37:47Z",
+      "ended_at": "2026-12-15T01:37:52Z",
       "stage": 2
     },
     {
@@ -237,8 +237,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:45:56Z",
-      "ended_at": "2026-12-12T15:46:11Z",
+      "started_at": "2026-12-15T01:37:53Z",
+      "ended_at": "2026-12-15T01:38:05Z",
       "stage": 2
     },
     {
@@ -246,8 +246,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-12T15:46:11Z",
-      "ended_at": "2026-12-12T15:46:11Z",
+      "started_at": "2026-12-15T01:38:06Z",
+      "ended_at": "2026-12-15T01:38:06Z",
       "stage": 2
     }
   ],
@@ -265,8 +265,8 @@
   "data_sources": {
     "trivy_db": {
       "schema_version": 2,
-      "updated_at": "2026-12-12T13:08:19.956909782Z",
-      "downloaded_at": "2026-12-12T15:31:03.975050279Z"
+      "updated_at": "2026-12-14T19:30:08.290311424Z",
+      "downloaded_at": "2026-12-15T01:25:02.286803224Z"
     },
     "go_vulndb": {
       "updated_at": "2026-12-11T21:51:05Z"
@@ -276,92 +276,92 @@
     {
       "role": "sbom.cyclonedx",
       "path": "RaspberryPiOsLite_2026-06-18_bom.json",
-      "sha256": "8a7fafd8112e9d61afe171ba52640e430414de94637b5cd8693d34a30e714bca",
-      "bytes": 43784914
+      "sha256": "4e5b12c6fde00f7b3cdafcd624f5976020487b3eaae684f21d0620572a9b4b21",
+      "bytes": 37941616
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_component-versions.template.csv",
-      "sha256": "ed093dda8c3e02b8a30b10fd3ef9972111a50f39fd59f3ba85719e31ef60aeaf",
-      "bytes": 23918
+      "sha256": "ebb6a04378ea4b20c0a8164e2dc90a299581ccfa805e7592068494e94b928e78",
+      "bytes": 3933
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_files.json",
-      "sha256": "c3edbd82c01ac431b97ae3340c43da98a2301b5cd5116da17b1078ae88de0068",
-      "bytes": 2256022
+      "sha256": "ce53400d642e0635366966e81a22ee451181fe3342eb220b3859db95e6a5523d",
+      "bytes": 2263499
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_source.json",
-      "sha256": "cf7af66c50056245a2fb3742e1a41f8f1a86422553fea7fb36193f83cc506738",
-      "bytes": 8722178
+      "sha256": "4d7c0f2e78903a73d03fee7580505bdcb4268ae972d714e4ae94e75d8c2dcaa7",
+      "bytes": 8722142
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_completeness.json",
-      "sha256": "a8a8fc37830aa44b3f3189430d6e39f322a10393ad754e758fbdb4a5b5841bf4",
+      "sha256": "7530b1b82ab7ccc7fc9859a9264ab856d2f36da75cc5f4de3640a932ea4e751f",
       "bytes": 185
     },
     {
       "role": "vulnerabilities.all",
       "path": "RaspberryPiOsLite_2026-06-18_security.json",
-      "sha256": "ddcf8701674fdb09699ab9dc4f122a95e314e09180453dba1edc604ee0aa62a3",
-      "bytes": 38860312
+      "sha256": "ebfb5381fb50e86c3679ad055622bfc4b701d0d36f3df36237b7dd6b5a497f5b",
+      "bytes": 39425484
     },
     {
       "role": "vulnerabilities.trivy",
       "path": "RaspberryPiOsLite_2026-06-18_security_trivy.json",
-      "sha256": "e5b2995e59a7f6d46fb7dadd28540eceda13ff0c473934d01ae8c5ea0a6f94fc",
-      "bytes": 37770281
+      "sha256": "10500af41e0a40d81b10098c6e2819a1640e0bcab3d36dbdcd5f3e4764a6db62",
+      "bytes": 38573029
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_security.md",
-      "sha256": "661d200e39130ac76cc168a2f98ef0ad22b85459168ac784db8f8dd183c6d225",
-      "bytes": 951909
+      "sha256": "a7d41efd6b0e7386a0ffc117aef22b65466fd895138582617d9305ecceb3e93e",
+      "bytes": 950947
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_security.html",
-      "sha256": "f1026760132bff11e4b2f4d334744ee9fe188f4fe13759328da4df371ed704d9",
-      "bytes": 5850738
+      "sha256": "2795798c62f7e5d03ab695f84140ead884eb52846d269a11206aadea68cb79a7",
+      "bytes": 5846307
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_security_epss.json",
-      "sha256": "c91c29b61ea5de990a0ed37e9ecc9b60af5e4d0af4e568454153fc0054b24e83",
-      "bytes": 92041
+      "sha256": "8ca0dec29d52f98cc10291ffcce0c893cb29ee5e332346aa6eeda18cf331168d",
+      "bytes": 92293
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_NOTICE.txt",
-      "sha256": "314f7b672ef89224f563bd4b7502a57c19a6209d66de9dd229d382cbd42aad25",
-      "bytes": 710515
+      "sha256": "71a05c0e40df2e6f20ea62dd8d37ab9ca4499813bed918a8c83772e6739006ca",
+      "bytes": 710235
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_NOTICE.html",
-      "sha256": "c356e7c82e6d7d6b00ba412d1d89fbf8d2a422068e9baab61671c87a8520e303",
-      "bytes": 945420
+      "sha256": "4745ec42eb50e211c7ea7f4bfb0cedb413522e337841ae4cc45873f8abe4d0ca",
+      "bytes": 944640
     },
     {
       "role": "conformance",
       "path": "RaspberryPiOsLite_2026-06-18_conformance.json",
-      "sha256": "322c336f1bfb21ebd21ceb89faf265559f6f958a33e2c0b3f349468594c883f0",
-      "bytes": 62730
+      "sha256": "a89dfc0a6562c25ebc3eac26a1c15330a33f770f7c5b3b2cebea8187318d0228",
+      "bytes": 62487
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_conformance.md",
-      "sha256": "d83cf7329738a07bb869cbe9eb44b779639d4e8bc2dc80616bc84d9aa1936ed1",
-      "bytes": 20741
+      "sha256": "4451f148c45ca440780112f8a681d67d45309a2918d149548806a9882372642e",
+      "bytes": 20954
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_conformance.html",
-      "sha256": "7d8c2aa33e9fbf2ad0032439130a0accf5ed077b8cc2a4c8198c64eab19489ee",
-      "bytes": 60216
+      "sha256": "d7743faf81d9e57e152780b5de4583822849628a9af426477fe7c0a68e0555a2",
+      "bytes": 60325
     },
     {
       "role": "other",
@@ -372,20 +372,20 @@
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_summary.result",
-      "sha256": "e40ae7f9b629371d5f77a84067ca34689e4552c6c1a35b5be8e64176c8e0a45e",
-      "bytes": 192
+      "sha256": "50ae5603da9fb8bf49a27fc7aae2340ace520dce48ab6c08eed5a2ad4eaeaeb4",
+      "bytes": 191
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_risk-report.md",
-      "sha256": "4100be236b5594cd6ce1665f5d0644218197326c23faea2b1dbb3d59dcda5782",
-      "bytes": 967795
+      "sha256": "903ec39c977653bc1993c709f45c3f374bc6748537efdb1137bc4253a033ba4e",
+      "bytes": 966935
     },
     {
       "role": "other",
       "path": "RaspberryPiOsLite_2026-06-18_risk-report.html",
-      "sha256": "fa5923f796d86f2228235502f4bb90fc723e5591fc3dc4bdfbc22e06c003e86c",
-      "bytes": 4550034
+      "sha256": "e4e6f0543cae16a3113a2a141778eabba56b1392a797ebd4293d9e3c392d2f36",
+      "bytes": 4546143
     },
     {
       "role": "vulnerabilities.other",
@@ -396,7 +396,7 @@
     {
       "role": "vulnerabilities.other",
       "path": "RaspberryPiOsLite_2026-06-18_security_govulndb.json",
-      "sha256": "daa94872af5e9f71bedbd46db3059f5bab0d87144189d8972b4f3c0a6ab8ba8b",
+      "sha256": "c3bfe6e7b37dc3724baf3902f32dbc35ebaf89fec7c2a2bb768e165079250708",
       "bytes": 315
     }
   ]
