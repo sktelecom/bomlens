@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A Gradle or Android source scan starts the Gradle daemon once: the dependency resolution before cdxgen runs Gradle with a daemon, and cdxgen (and the `BOMLENS_ANDROID_R8` build) reuse it instead of starting Gradle again. The scan stops the daemon when it ends or is cancelled. The SBOM is unchanged.
+
 ## [v1.15.16] - 2026-12-15
 
 ### Changed

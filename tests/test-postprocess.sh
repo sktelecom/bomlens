@@ -8621,7 +8621,7 @@ if command -v node >/dev/null 2>&1; then
     PREP="$ROOT_DIR/docker/lib/build-prep.sh"
     GRFIX="$FIX/gradle-runtime"
     _grs_block=$(sed -n '/^# Gradle (java-gradle \/ Android)/,/^# A root Gradle build that did not reach/p' "$PREP" | sed '$d')
-    _grs_fns=$(sed -n '/^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p' "$PREP")
+    _grs_fns=$(sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p; /^mark_prep_failed() {/,/^}/p; /^unmark_prep_failed() {/,/^}/p; /^prep_step() {/,/^}/p; /^wrapper_shell() {/,/^}/p' "$PREP")
     _grs_js="$WORK/gradle-filter.js"
     sed -n "/<<'FILTER_JS'/,/^FILTER_JS\$/p" "$PREP" | sed '1d;$d' > "$_grs_js"
     if [ -n "$_grs_block" ] && [ -n "$_grs_fns" ] && [ -s "$_grs_js" ]; then
@@ -8687,6 +8687,17 @@ $_grs_report" ) 2>&1
         else
             fail "Gradle invoked other than once with the init script" "$(cat "$WORK/grs-calls")"
         fi
+        if grep -q -- '^--daemon ' "$WORK/grs-calls"; then
+            pass "the Gradle run uses a daemon, for cdxgen to reuse"
+        else
+            fail "no --daemon on the Gradle run" "$(cat "$WORK/grs-calls")"
+        fi
+        _grs_run GRADLE_USE_DAEMON=false >/dev/null
+        if grep -q -- '^--no-daemon ' "$WORK/grs-calls" && ! grep -q -- '^--daemon ' "$WORK/grs-calls"; then
+            pass "GRADLE_USE_DAEMON=false (cdxgen without a daemon): the run goes without one too"
+        else
+            fail "GRADLE_USE_DAEMON=false still started a daemon" "$(cat "$WORK/grs-calls")"
+        fi
 
         _o=$(GRS_NOEXEC=1 _grs_run)
         _grs_expect "a gradlew without the execute bit is still the wrapper that runs" "$_o" SET "$_grs_single"
@@ -8751,7 +8762,7 @@ $_grs_report" ) 2>&1
         _grs_expect "a configuration that could not be resolved: no set, full graph" "$_o" SET ""
         _o=$(_grs_run GRS_OLD=1)
         _grs_expect "a Gradle without --no-configuration-cache: no set" "$_o" SET ""
-        if grep -qx -- '--no-daemon dependencies' "$WORK/grs-calls"; then
+        if grep -qx -- '--daemon dependencies' "$WORK/grs-calls"; then
             pass "a Gradle without --no-configuration-cache: the root warm-up runs instead"
         else
             fail "no warm-up after a Gradle that refuses --no-configuration-cache" "$(cat "$WORK/grs-calls")"
@@ -8760,7 +8771,7 @@ $_grs_report" ) 2>&1
         _o=$(_grs_run GRS_RC=1)
         _grs_expect "the run fails: no set" "$_o" SET ""
         _grs_expect "the run fails: the root warm-up runs instead and the step is not left failed" "$_o" FAILED ""
-        if grep -qx -- '--no-daemon dependencies' "$WORK/grs-calls"; then
+        if grep -qx -- '--daemon dependencies' "$WORK/grs-calls"; then
             pass "the run fails: the plain root dependencies warm-up runs"
         else
             fail "warm-up not run after a failed read" "$(cat "$WORK/grs-calls")"
@@ -8779,7 +8790,7 @@ $_grs_report" ) 2>&1
         _o=$(_grs_run GRS_TOOLCHAIN=1)
         _grs_expect "a runtimeClasspath that fails for want of a toolchain JDK: no set, the step recorded as failed" "$_o" FAILED "gradle-dependencies"
         if printf '%s\n' "$_o" | grep -q '^\[build-prep\] gradle-dependencies: .*(java-toolchain-missing=13)$' \
-            && printf '%s\n' "$_o" | grep -q 'would fail the same way' && ! grep -qx -- '--no-daemon dependencies' "$WORK/grs-calls"; then
+            && printf '%s\n' "$_o" | grep -q 'would fail the same way' && ! grep -qx -- '--daemon dependencies' "$WORK/grs-calls"; then
             pass "the java-toolchain-missing marker is in the log (the CLI reruns stage 1 on it) and the root warm-up is not run"
         else
             fail "toolchain failure: marker or warm-up wrong" "$_o $(cat "$WORK/grs-calls")"
@@ -8802,7 +8813,7 @@ $_grs_report" ) 2>&1
 
         _o=$(_grs_run BOMLENS_GRADLE_FULL_GRAPH=1)
         _grs_expect "BOMLENS_GRADLE_FULL_GRAPH=1: no set" "$_o" SET ""
-        if grep -qx -- '--no-daemon dependencies' "$WORK/grs-calls"; then
+        if grep -qx -- '--daemon dependencies' "$WORK/grs-calls"; then
             pass "BOMLENS_GRADLE_FULL_GRAPH=1: the plain warm-up runs"
         else
             fail "opt-out did not run the plain warm-up" "$(cat "$WORK/grs-calls")"
@@ -8929,13 +8940,56 @@ GW2CDX
     else
         fail "gradle-dependencies recording" "$(jq -c '.metadata.properties' "$GW2/out/bom.json" 2>&1 | cut -c1-300)"
     fi
-    if [ "$(grep -c -- 'bomlensRuntime' "$GW2/calls")" = 1 ] && ! grep -qx -- '--no-daemon dependencies' "$GW2/calls"; then
+    if [ "$(grep -c -- 'bomlensRuntime' "$GW2/calls")" = 1 ] && ! grep -qx -- '--daemon dependencies' "$GW2/calls"; then
         pass "one Gradle run for the whole build, and no separate warm-up run"
     else
         fail "unexpected Gradle calls" "$(cat "$GW2/calls")"
     fi
 else
     echo "  SKIP: node unavailable, skipping the whole-script java-gradle test"
+fi
+
+echo "== gradle daemon: build-prep stops the Gradle daemons it started, and only those =="
+# Stand-in daemons are processes whose command line names Gradle's daemon
+# class; the stand-in gradlew records --stop and stops nothing, so the TERM
+# that follows is what ends the one started after gradle_daemon_begin.
+if [ -d /proc/self ]; then
+    GD="$WORK/gradle-daemon"; rm -rf "$GD"; mkdir -p "$GD/proj"
+    printf '#!/bin/sh\necho "$*" >> "$GD_CALLS"\n' > "$GD/proj/gradlew"; chmod +x "$GD/proj/gradlew"
+    sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p' "$LIB/build-prep.sh" > "$GD/fn.sh"
+    cat > "$GD/run.sh" <<'GDRUN'
+. "$1"
+fake() { sh -c 'trap "exit 0" TERM; while :; do sleep 1; done' org.gradle.launcher.daemon.bootstrap.GradleDaemon >/dev/null 2>&1 & echo $!; }
+GRADLEW=./gradlew; GRADLEW_SH=""
+old=$(fake)
+gradle_daemon_begin
+new=$(fake)
+sleep 0.3
+gradle_daemon_stop
+gradle_daemon_stop
+kill -0 "$old" 2>/dev/null && echo "OLD:alive" || echo "OLD:gone"
+kill -0 "$new" 2>/dev/null && echo "NEW:alive" || echo "NEW:gone"
+kill "$old" "$new" 2>/dev/null
+GDRUN
+    : > "$GD/calls"
+    _gd_o=$(cd "$GD/proj" && GD_CALLS="$GD/calls" sh "$GD/run.sh" "$GD/fn.sh" 2>&1)
+    if printf '%s\n' "$_gd_o" | grep -qx 'NEW:gone' && printf '%s\n' "$_gd_o" | grep -qx 'OLD:alive'; then
+        pass "a daemon started during the scan is stopped; one running before it is left alone"
+    else
+        fail "gradle_daemon_stop" "$_gd_o"
+    fi
+    [ "$(cat "$GD/calls")" = "--stop" ] \
+        && pass "gradle --stop runs once, with the Gradle that ran, and not again when nothing is left" \
+        || fail "--stop calls" "$(cat "$GD/calls")"
+    : > "$GD/calls"
+    _gd_o=$(cd "$GD/proj" && GD_CALLS="$GD/calls" GRADLE_USE_DAEMON=false sh "$GD/run.sh" "$GD/fn.sh" 2>&1)
+    if printf '%s\n' "$_gd_o" | grep -qx 'NEW:alive' && [ ! -s "$GD/calls" ]; then
+        pass "GRADLE_USE_DAEMON=false: no daemon is ours, nothing is stopped"
+    else
+        fail "GRADLE_USE_DAEMON=false stop" "$_gd_o; calls: $(cat "$GD/calls")"
+    fi
+else
+    echo "  SKIP: no /proc (the daemon stop reads it)"
 fi
 
 echo "== EOL: offline end-of-life flagging (enrich-eol.sh) — PURL whitelist + cycle lookup =="
@@ -10908,7 +10962,7 @@ printf '#!/bin/sh\necho "wrapper $*" >> "%s/calls"\ncase " $* " in *" --version 
 chmod 644 "$GW_ROOT/src/gradlew"
 env -u ANDROID_HOME PATH="$GW_ROOT/bin:$PATH" HOME="$GW_ROOT/home" GRADLE_USER_HOME="$GW_ROOT/gh" \
     sh "$LIB/build-prep.sh" "$GW_ROOT/src" "$GW_ROOT/out/bom.json" > "$GW_ROOT/log" 2>&1
-{ grep -q '^wrapper --no-daemon -q --console=plain --no-configuration-cache --init-script ' "$GW_ROOT/calls" 2>/dev/null && ! grep -q '^image ' "$GW_ROOT/calls"; } \
+{ grep -q '^wrapper --daemon -q --console=plain --no-configuration-cache --init-script ' "$GW_ROOT/calls" 2>/dev/null && ! grep -q '^image ' "$GW_ROOT/calls"; } \
     && pass "build-prep runs a non-executable gradlew through sh, not the image's Gradle" \
     || fail "non-executable gradlew: calls [$(tr '\n' ';' < "$GW_ROOT/calls" 2>/dev/null)]" "$(grep gradle "$GW_ROOT/log" | head -5)"
 grep -q '^\[build-prep\] gradle: sh ./gradlew runs Gradle 5.6.4$' "$GW_ROOT/log" \
@@ -18068,6 +18122,7 @@ if command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && com
         sed -n '/^android_r8_classes() {$/,/^}$/p' "$LIB/build-prep.sh"
         sed -n '/^android_r8_unshipped() {$/,/^}$/p' "$LIB/build-prep.sh"
         sed -n '/^android_r8_build() {$/,/^}$/p' "$LIB/build-prep.sh"
+        sed -n '/^# Gradle daemon\. The Gradle runs below/,/^# --- end gradle daemon ---$/p' "$LIB/build-prep.sh"
     } > "$R8T/fn.sh"
     python3 - "$R8T/cache" <<'PY'
 import io, os, sys, zipfile
