@@ -1,6 +1,116 @@
 Unable to find image 'ghcr.io/sktelecom/bomlens:latest' locally
 latest: Pulling from sktelecom/bomlens
-Digest: sha256:450c0b9fe5bc9b93d257ca4ca28c73449e722979d812b9059a5bc2161524085d
+03699701fa9b: Pulling fs layer
+ae93d28e4e8f: Pulling fs layer
+1140a881e769: Pulling fs layer
+28594aa90e3c: Pulling fs layer
+e0fc5a123bcb: Pulling fs layer
+739858be8c58: Pulling fs layer
+6d1f9ac373a2: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+c11cbe410ebb: Pulling fs layer
+8bf98b83b428: Pulling fs layer
+354f06f59291: Pulling fs layer
+0c75d6125dbc: Pulling fs layer
+7fb2eb905bbe: Pulling fs layer
+364ca493f6f1: Pulling fs layer
+0e3edc32e49e: Pulling fs layer
+f4c411acfb5c: Pulling fs layer
+f37e193fc819: Pulling fs layer
+7bc2024273d0: Pulling fs layer
+471cd728491f: Pulling fs layer
+7f203710a1e4: Pulling fs layer
+acbfe490e906: Pulling fs layer
+aa59e701b2e1: Pulling fs layer
+8598ade45fec: Pulling fs layer
+4f4942f47acd: Pulling fs layer
+89caedd38051: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+966021a193bb: Pulling fs layer
+403d1c9048ad: Pulling fs layer
+645ceeac4547: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+a41597ecfcd8: Pulling fs layer
+8bb453eb57bb: Pulling fs layer
+641e0fbed28d: Pulling fs layer
+1be40543cb47: Pulling fs layer
+6b485ac03854: Pulling fs layer
+8b4aeb5f8d71: Pulling fs layer
+87f2a5ca6143: Pulling fs layer
+4f4fb700ef54: Already exists
+44136fa355b3: Already exists
+a41597ecfcd8: Download complete
+7bc2024273d0: Download complete
+1140a881e769: Download complete
+6d1f9ac373a2: Download complete
+354f06f59291: Download complete
+0e3edc32e49e: Download complete
+95740c6d2f3f: Download complete
+aa59e701b2e1: Download complete
+403d1c9048ad: Download complete
+8bb453eb57bb: Download complete
+6b485ac03854: Download complete
+739858be8c58: Download complete
+471cd728491f: Download complete
+7f203710a1e4: Download complete
+28594aa90e3c: Download complete
+8b4aeb5f8d71: Download complete
+8598ade45fec: Download complete
+ae93d28e4e8f: Download complete
+c11cbe410ebb: Download complete
+8bf98b83b428: Download complete
+89caedd38051: Download complete
+4f4942f47acd: Download complete
+1be40543cb47: Download complete
+acbfe490e906: Download complete
+f4c411acfb5c: Download complete
+e0fc5a123bcb: Download complete
+7fb2eb905bbe: Download complete
+645ceeac4547: Download complete
+03699701fa9b: Download complete
+f37e193fc819: Download complete
+364ca493f6f1: Download complete
+87f2a5ca6143: Download complete
+0c75d6125dbc: Download complete
+641e0fbed28d: Download complete
+966021a193bb: Download complete
+f37e193fc819: Pull complete
+03699701fa9b: Pull complete
+471cd728491f: Pull complete
+acbfe490e906: Pull complete
+87f2a5ca6143: Pull complete
+966021a193bb: Pull complete
+641e0fbed28d: Pull complete
+7fb2eb905bbe: Pull complete
+739858be8c58: Pull complete
+c11cbe410ebb: Pull complete
+0e3edc32e49e: Pull complete
+28594aa90e3c: Pull complete
+0c75d6125dbc: Pull complete
+a41597ecfcd8: Pull complete
+354f06f59291: Pull complete
+364ca493f6f1: Pull complete
+6d1f9ac373a2: Pull complete
+e0fc5a123bcb: Pull complete
+7f203710a1e4: Pull complete
+8b4aeb5f8d71: Pull complete
+4f4fb700ef54: Pull complete
+8598ade45fec: Pull complete
+aa59e701b2e1: Pull complete
+89caedd38051: Pull complete
+4f4942f47acd: Pull complete
+403d1c9048ad: Pull complete
+8bb453eb57bb: Pull complete
+1be40543cb47: Pull complete
+ae93d28e4e8f: Pull complete
+1140a881e769: Pull complete
+6b485ac03854: Pull complete
+8bf98b83b428: Pull complete
+7bc2024273d0: Pull complete
+f4c411acfb5c: Pull complete
+645ceeac4547: Pull complete
+Digest: sha256:315f6b4b7880dcf1a969996caedaf1be7c402e243b02c3f626bc4e7a6ca6546e
 Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 ==========================================
  BomLens (post-process)
@@ -21,8 +131,8 @@ Status: Downloaded newer image for ghcr.io/sktelecom/bomlens:latest
 [normalize] normalized: FlaskDataService_3.2.0_bom.json (mode=sort-only)
 [cpe] set/normalized a whitelisted cpe:2.3 on 0 component(s) for CVE matching.
 [cpe] filled a confirmed SPDX license on 0 previously license-null whitelisted component(s).
-[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-12.
-[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-12).
+[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-14.
+[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-14).
 [assess] no AI model or collected dataset component; skipping.
 [SUCCESS] copied: /host-output/FlaskDataService_3.2.0_bom.json
 [SUCCESS] copied: /host-output/FlaskDataService_3.2.0_input.json
