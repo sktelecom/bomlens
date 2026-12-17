@@ -10,6 +10,8 @@
 
 The published schema does not carry the narrowed cardinalities the specification pages give for `ai_AIPackage` and `dataset_DatasetPackage` (for example `releaseTime` 1..1). The converter enforces those itself, and the test keeps them as constants.
 
+`bom-software-sample.json` is a small hand-written CycloneDX SBOM, and `syft-software-sample.spdx3.json` is what syft 1.57.2 writes for it with `syft convert -o spdx-json@3.0`. `tests/test-postprocess.sh` and the official validator run `docker/lib/spdx3-software.py` over the pair, so neither needs syft.
+
 The SHACL model is checked separately, by the official validator (`spdx3-validate`) in `tests/test-spdx3-official.sh`. It runs in the nightly workflow with the hash-pinned packages in `tests/spdx3-validate-requirements.txt`, so no PR job installs it.
 
 To regenerate after downloading the schema:

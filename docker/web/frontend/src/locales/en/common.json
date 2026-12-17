@@ -658,7 +658,7 @@
     "copied": "Link copied",
     "downloadStarted": "Download started",
     "signed": "Signed",
-    "spdxExport": "Export as SPDX 2.3",
+    "spdxExport": "Export as SPDX {{version}}",
     "spdxExporting": "Converting…",
     "spdxExportFailed": "Could not export SPDX. The CycloneDX SBOM is unaffected.",
     "kind": {
@@ -668,7 +668,9 @@
       },
       "sbom": {
         "title": "SBOM (CycloneDX)",
-        "desc": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 copy whenever you need one."
+        "desc": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 or 3.0.1 copy whenever you need one.",
+        "descSpdx23": "The normalized software bill of materials in CycloneDX JSON. Export an SPDX 2.3 copy whenever you need one.",
+        "descPlain": "The normalized software bill of materials in CycloneDX JSON."
       },
       "reviewedSbom": {
         "title": "Reviewed SBOM",

@@ -212,6 +212,7 @@ fi
 # a producer script starts writing a new one.
 KNOWN_ARTIFACT_SUFFIXES=(
     _bom.json _bom.json.sig _bom.spdx.json _bom.spdx.json.sig
+    _bom.spdx-3.0.json _bom.spdx-3.0.json.sig
     _NOTICE.txt _NOTICE.html _NOTICE.pdf
     _security.json _security.md _security.html
     _conformance.json _conformance.md _conformance.html _conformance.result _summary.result
@@ -3569,6 +3570,24 @@ if [ "${GENERATE_SPDX:-false}" = "true" ]; then
     fi
 fi
 
+# SPDX 3.0.1 export (opt-in, GENERATE_SPDX3_SBOM): the software SBOM in SPDX
+# 3.0.1, under its own name so it never collides with the AI document below. An
+# AI model or dataset scan has that document as its SPDX 3.0.1 output instead.
+SPDX3_SBOM_FILE="${OUT_PREFIX}_bom.spdx-3.0.json"
+if [ "${GENERATE_SPDX3_SBOM:-false}" = "true" ]; then
+    if [ "$AI_MODEL_SCAN" = "true" ]; then
+        echo "[INFO] SPDX 3.0.1: an AI scan writes the AI document (_bom.spdx3.json); no separate software export."
+    else
+        SPDX3_SBOM_ARGS=("$OUTPUT_FILE" "$SPDX3_SBOM_FILE")
+        [ "${BYTE_STABLE:-false}" = "true" ] && SPDX3_SBOM_ARGS+=(--stable)
+        if bash "$LIBDIR/convert-to-spdx3.sh" "${SPDX3_SBOM_ARGS[@]}"; then
+            ARTIFACTS+=("$SPDX3_SBOM_FILE")
+        else
+            echo "[WARN] SPDX 3.0.1 export failed; the CycloneDX SBOM and other artifacts are unaffected." >&2
+        fi
+    fi
+fi
+
 # SPDX 3.0.1 AI document (AI scans, on unless GENERATE_SPDX3=false): the
 # finished CycloneDX BOM written with the AI and Dataset profiles, plus a check
 # saying which fields came from the scan, which from the publisher's declaration,
@@ -3660,6 +3679,14 @@ if [ "${SIGN_SBOM:-false}" = "true" ]; then
                 ARTIFACTS+=("${SPDX_FILE}.sig")
             else
                 echo "[ERROR] cosign could not sign the SPDX SBOM." >&2; SIGN_FAILED=1
+            fi
+        fi
+        if [ -f "$SPDX3_SBOM_FILE" ]; then
+            if cosign sign-blob "${COSIGN_SIGN_FLAGS[@]}" --key "$COSIGN_KEY" \
+                   --output-signature "${SPDX3_SBOM_FILE}.sig" "$SPDX3_SBOM_FILE"; then
+                ARTIFACTS+=("${SPDX3_SBOM_FILE}.sig")
+            else
+                echo "[ERROR] cosign could not sign the SPDX 3.0.1 SBOM." >&2; SIGN_FAILED=1
             fi
         fi
         # A draft is signed too: the signature says this file came from this

@@ -55,6 +55,8 @@ _bom.json               :: yes :: yes :: _bom\.json
 _bom.json.sig           :: yes :: yes :: _bom\.json\.sig
 _bom.spdx.json          :: yes :: yes :: _bom\.spdx\.json
 _bom.spdx.json.sig      :: yes :: yes :: _bom\.spdx\.json\.sig
+_bom.spdx-3.0.json      :: yes :: yes :: _bom\.spdx-3\.0\.json
+_bom.spdx-3.0.json.sig  :: yes :: yes :: _bom\.spdx-3\.0\.json
 _NOTICE.txt             :: yes :: yes :: _NOTICE
 _NOTICE.html            :: yes :: yes :: _NOTICE
 _NOTICE.pdf             :: yes :: yes :: _NOTICE

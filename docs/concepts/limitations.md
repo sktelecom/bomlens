@@ -35,7 +35,7 @@ This page is the list of limits we know about. Read it before you rely on a resu
 
 ## Formats
 
-- Output is CycloneDX 1.6 (1.7 on request), with an SPDX export and an SPDX 3.0.1 AI document for AI models. Other formats are not written.
+- Output is CycloneDX 1.6 (1.7 on request), with an SPDX 2.3 or 3.0.1 export and an SPDX 3.0.1 AI document for AI models. Other formats are not written.
 - The conformance check measures an SBOM against the 2026 minimum elements and other profiles. It checks what an SBOM states, not whether the statements are true.
 
 Something here out of date, or a limit we missed? Please [open an issue](https://github.com/sktelecom/bomlens/issues).

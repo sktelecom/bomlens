@@ -8,7 +8,8 @@
 # (spdx3-validate: the SPDX 3.0.1 SHACL model and JSON schema). test-spdx3-ai.sh
 # checks the same documents against the JSON schema only; this adds the SHACL
 # constraints (classes, vocabularies, value types). Documents are made offline
-# from the test fixtures.
+# from the test fixtures. The software SBOM export (spdx3-software.py over a
+# committed syft output) is validated the same way.
 #
 # A document with an author must pass, even one the converter's check calls a
 # draft: the narrowed 1..1 counts of the specification pages are not in the
@@ -111,6 +112,12 @@ for f in aibom-owasp-1_7.json aibom-datasets-1_7.json; do
     convert "gen-${f%%.json}" "$ROOT_DIR/tests/fixtures/$f"
     draft "gen-${f%%.json}" "$f"
 done
+
+echo "== a software scan's export =="
+# The syft output fixture completed by spdx3-software.py (convert-to-spdx3.sh).
+cp "$FIX/syft-software-sample.spdx3.json" "$WORK/software_bom.spdx3.json"
+python3 -I "$LIB/spdx3-software.py" "$FIX/bom-software-sample.json" "$WORK/software_bom.spdx3.json" --stable
+complete software "the software SBOM export"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

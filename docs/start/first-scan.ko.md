@@ -68,7 +68,7 @@ GitHub 저장소를 클론 없이 스캔하려면 `--target` 대신 `--git "http
 | `{Project}_{Version}_NOTICE.{txt,html}` | 라이선스별로 묶은 오픈소스 고지문 |
 | `{Project}_{Version}_security.{json,md,html}` | Trivy 취약점 보고서 |
 | `{Project}_{Version}_risk-report.{md,html}` | 오픈소스 위험 보고서(기본 생성) |
-| `{Project}_{Version}_bom.spdx.json` | SBOM의 SPDX 2.3 사본(`--spdx`나 `--all`을 쓸 때) |
+| `{Project}_{Version}_bom.spdx.json`, `_bom.spdx-3.0.json` | SBOM의 SPDX 사본. 2.3은 `--spdx`나 `--all`, 3.0.1은 `--spdx3`를 쓸 때 |
 | `{Project}_{Version}_conformance.{json,md,html}` | 선택한 프로필 기준의 SBOM 적합성 검사 결과(참고용) |
 | `{Project}_{Version}_completeness.json` | 결과의 완전성([완전성 등급은 어떻게 읽나요?](#완전성-등급은-어떻게-읽나요)) |
 

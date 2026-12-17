@@ -1470,6 +1470,8 @@ export interface Capabilities {
   /** The results screen can convert a finished BOM to SPDX 2.3 (syft here, or a
    *  sibling scanner container). False hides the export action. */
   spdxExport?: boolean;
+  /** The same conversion to SPDX 3.0.1. False or absent hides that choice. */
+  spdx3Export?: boolean;
   /** The image carries the SPDX 3.0.1 AI converter, so the AI document, its
    *  check and the declaration screens are available. */
   spdx3?: boolean;
@@ -1668,9 +1670,11 @@ export function fileUrl(id: string | null | undefined, name: string): string {
   return `/file?${idPart}name=${encodeURIComponent(name)}`;
 }
 
+export type SpdxVersion = "2.3" | "3.0.1";
+
 /**
- * Export a finished scan's SBOM as SPDX 2.3 JSON (server-side conversion of the
- * CycloneDX BOM the scan already wrote). The scan form has no SPDX toggle — the
+ * Export a finished scan's SBOM as SPDX 2.3 or 3.0.1 JSON (server-side
+ * conversion of the CycloneDX BOM the scan already wrote). The scan form has no SPDX toggle — the
  * choice belongs here, after the results exist, so nobody has to re-scan for a
  * format. Idempotent: an already-converted scan returns its existing file.
  * Resolves to the new artifact's name plus the refreshed listing, or null on
@@ -1678,12 +1682,14 @@ export function fileUrl(id: string | null | undefined, name: string): string {
  */
 export async function exportSpdx(
   id: string,
+  version: SpdxVersion = "2.3",
 ): Promise<{ name: string; results: ResultFile[] } | null> {
   // The demo capture reports spdxExport: false, so the button never renders;
   // conversion needs the server. Null keeps the caller's failure path.
   if (IS_STATIC_DEMO) return null;
   try {
-    const res = await fetch(`/spdx-export?id=${encodeURIComponent(id)}`);
+    const query = version === "2.3" ? "" : `&version=${version}`;
+    const res = await fetch(`/spdx-export?id=${encodeURIComponent(id)}${query}`);
     if (!res.ok) return null;
     return (await res.json()) as { name: string; results: ResultFile[] };
   } catch {

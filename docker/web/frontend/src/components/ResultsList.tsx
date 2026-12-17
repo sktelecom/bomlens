@@ -27,6 +27,7 @@ import {
   absoluteFileUrl,
   exportSpdx,
   exportSpdx3,
+  type SpdxVersion,
   fileUrl,
   getCapabilities,
   saveAiDeclaration,
@@ -115,7 +116,7 @@ function triggerDownload(scanId: string, name: string) {
 }
 
 /**
- * Convert this scan's CycloneDX BOM to SPDX 2.3, then download it.
+ * Convert this scan's CycloneDX BOM to SPDX 2.3 or 3.0.1, then download it.
  *
  * SPDX is not a scan option: the BOM already exists, so the format choice
  * belongs here rather than in a toggle the user had to predict before scanning.
@@ -124,9 +125,11 @@ function triggerDownload(scanId: string, name: string) {
  */
 function SpdxExportButton({
   scanId,
+  version,
   onExported,
 }: {
   scanId: string | null;
+  version: SpdxVersion;
   onExported?: (files: ResultFile[]) => void;
 }) {
   const { t } = useTranslation();
@@ -136,7 +139,7 @@ function SpdxExportButton({
   const run = async () => {
     if (!scanId || pending) return;
     setPending(true);
-    const res = await exportSpdx(scanId);
+    const res = await exportSpdx(scanId, version);
     setPending(false);
     if (!res) {
       toast(t("result.spdxExportFailed"));
@@ -157,7 +160,7 @@ function SpdxExportButton({
       loading={pending}
       leadingVisual={pending ? undefined : ArrowSwitchIcon}
     >
-      {pending ? t("result.spdxExporting") : t("result.spdxExport")}
+      {pending ? t("result.spdxExporting") : t("result.spdxExport", { version })}
     </Button>
   );
 }
@@ -281,6 +284,8 @@ function ArtifactRow({
   scanId,
   onView,
   spdxAvailable,
+  spdx3ExportAvailable,
+  modelScan,
   onExported,
   spdx3Available,
   spdx3,
@@ -293,6 +298,10 @@ function ArtifactRow({
   onView: (name: string) => void;
   /** This image can convert to SPDX (syft here or a sibling scanner container). */
   spdxAvailable: boolean;
+  /** And to SPDX 3.0.1. */
+  spdx3ExportAvailable: boolean;
+  /** An AI model or dataset scan: its SPDX 3.0.1 output is the AI document. */
+  modelScan: boolean;
   onExported?: (files: ResultFile[]) => void;
   /** This server can write the SPDX 3.0.1 AI document and take a declaration. */
   spdx3Available: boolean;
@@ -311,6 +320,14 @@ function ArtifactRow({
   // declaration or this BomLens; otherwise the button would do nothing new.
   const behind = artifact.key === "spdx3" && spdx3?.upToDate === false;
   const view = preferredView(formats);
+  const offers3 = spdx3ExportAvailable && !modelScan;
+  // The SBOM row's sentence names only the copies this screen can make.
+  const descKey =
+    artifact.key !== "sbom" || (spdxAvailable && offers3)
+      ? artifact.descKey
+      : spdxAvailable && !IS_STATIC_DEMO
+        ? "result.kind.sbom.descSpdx23"
+        : "result.kind.sbom.descPlain";
   const onDownload = () => toast(t("result.downloadStarted"));
 
   const copyLink = async () => {
@@ -344,7 +361,7 @@ function ArtifactRow({
           )}
         </div>
         <p className="bl-art-desc">
-          {t(artifact.descKey)}
+          {t(descKey)}
           {artifact.key === "spdx3" && spdx3?.draft && (
             <> {t("result.kind.spdx3.draftNote", { count: spdx3.counts.missingRequired ?? 0 })}</>
           )}
@@ -363,7 +380,10 @@ function ArtifactRow({
             />
           )}
           {artifact.spdxExportable && spdxAvailable && (
-            <SpdxExportButton scanId={scanId} onExported={onExported} />
+            <SpdxExportButton scanId={scanId} version="2.3" onExported={onExported} />
+          )}
+          {artifact.spdx3Exportable && offers3 && (
+            <SpdxExportButton scanId={scanId} version="3.0.1" onExported={onExported} />
           )}
           {spdx3Available && behind && (
             <Spdx3ExportButton scanId={scanId} onPatch={onPatch} label={t("result.spdx3Rebuild")} icon={SyncIcon} />
@@ -402,6 +422,7 @@ export function ResultsList({
   scanId,
   onResultsChange,
   aiScan = false,
+  modelScan = false,
   uploadedSbom = false,
   spdx3,
   onResultPatch,
@@ -415,6 +436,8 @@ export function ResultsList({
   onResultsChange?: (files: ResultFile[]) => void;
   /** The scan describes an AI model or dataset, so it has an SPDX 3.0.1 document. */
   aiScan?: boolean;
+  /** The scan was of a model or dataset itself, so it has no software SPDX 3.0.1 export. */
+  modelScan?: boolean;
   /** The scan reviewed an uploaded SBOM. */
   uploadedSbom?: boolean;
   spdx3?: Spdx3Summary | null;
@@ -425,12 +448,14 @@ export function ResultsList({
   const [view, setView] = useState<string | null>(null);
   const [spdxAvailable, setSpdxAvailable] = useState(false);
   const [spdx3Available, setSpdx3Available] = useState(false);
+  const [spdx3ExportAvailable, setSpdx3ExportAvailable] = useState(false);
 
   useEffect(() => {
     let alive = true;
     getCapabilities().then((c) => {
       if (alive) setSpdxAvailable(c.spdxExport !== false);
       if (alive) setSpdx3Available(c.spdx3 === true && !IS_STATIC_DEMO);
+      if (alive) setSpdx3ExportAvailable(c.spdx3Export === true && !IS_STATIC_DEMO);
     });
     return () => {
       alive = false;
@@ -489,6 +514,8 @@ export function ResultsList({
             scanId={scanId}
             onView={setView}
             spdxAvailable={spdxAvailable}
+            spdx3ExportAvailable={spdx3ExportAvailable}
+            modelScan={modelScan}
             onExported={onResultsChange}
             spdx3Available={spdx3Available}
             spdx3={spdx3}

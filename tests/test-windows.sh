@@ -388,7 +388,7 @@ for flag in --project --version --target --git --branch --exclude --firmware --a
             --generate-only --notice --security --all --no-report --deep-license \
             --byte-stable --sign --output-dir --timestamp --ui \
             --license --sbom-author --supplier --model --model-file --usage --merge --merge-root \
-            --diff --trusca --upload-target --deep-cve --identify-vendored --verify-weights --spdx --lang \
+            --diff --trusca --upload-target --deep-cve --identify-vendored --verify-weights --spdx --spdx3 --lang \
             --conformance-profile --fail-on-conformance --fail-on --vex --ai-declare --no-spdx3 --as-source --component-versions --reachability; do
   if grep -q -- "$flag" <<<"$HELP"; then pass "help documents $flag"
   else fail "help documents $flag"; fi
@@ -1436,6 +1436,9 @@ DOCKER_STUB_ARGV_DUMP=1 HF_TOKEN='' HUGGING_FACE_HUB_TOKEN=hf_old_name_value \
 { in_log "<HF_TOKEN>" && ! in_log "hf_old_name_value"; } \
   && pass "a token under the older name is passed as HF_TOKEN, by name only" || { fail "older token name not passed"; cat "$LOG"; }
 
+d="$(new_proj spdx3_sbom)"; printf '{"name":"a"}' > "$d/package.json"
+DOCKER_STUB_ARGV_DUMP=1 scan_in "$d" --project S3S --version 1 --generate-only --spdx3
+in_log "<GENERATE_SPDX3_SBOM=true>" && pass "--spdx3 reaches the container" || { fail "--spdx3 not forwarded"; show; }
 d="$(new_proj no_spdx3)"
 DOCKER_STUB_ARGV_DUMP=1 scan_in "$d" --project MNS --version 1 --model owner/repo --generate-only --no-spdx3
 in_log "<GENERATE_SPDX3=false>" && pass "--no-spdx3 reaches the container" || { fail "--no-spdx3 not forwarded"; show; cat "$LOG"; }

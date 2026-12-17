@@ -8,6 +8,8 @@ bom.json
 *_bom.json.sig
 *_bom.spdx.json
 *_bom.spdx.json.sig
+*_bom.spdx-3.0.json
+*_bom.spdx-3.0.json.sig
 # Scan deliverables ({project}_{version}_...)
 *_NOTICE.txt
 *_NOTICE.html

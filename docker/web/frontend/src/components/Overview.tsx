@@ -167,6 +167,11 @@ export function ArtifactsSection({
       scanId={scanId}
       onResultsChange={onResultsChange}
       aiScan={isAiScan(result)}
+      modelScan={
+        result.scanConfig
+          ? ["ai-model", "model-upload", "ai-declare"].includes(result.scanConfig.source ?? "")
+          : isAiScan(result)
+      }
       uploadedSbom={result.scanConfig?.source === "sbom-upload"}
       spdx3={result.spdx3}
       onResultPatch={onResultPatch}

@@ -52,6 +52,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `--notice` | 오픈소스 위험 보고서 기본값에 딸려 켜짐 | 오픈소스 고지문(NOTICE, txt+html) 생성. 플래그 자체의 기본값은 꺼짐이며, 기본으로 켜진 오픈소스 위험 보고서가 이를 켠다. 그래서 끄려면 `--notice`를 빼는 게 아니라 `--no-report`를 써야 한다 |
 | `--security` | 오픈소스 위험 보고서 기본값에 딸려 켜짐 | Trivy 보안 보고서(json+md+html) 생성. CVSS, EPSS, CISA KEV 우선순위 신호 포함. `--notice`와 같은 구조로, `--no-report`가 꺼야 꺼지고 플래그만 빼서는 꺼지지 않는다 |
 | `--spdx` | false | 최종 CycloneDX 결과를 변환한 SPDX 2.3 JSON(`_bom.spdx.json`)을 함께 생성 |
+| `--spdx3` | false | SPDX 3.0.1 JSON-LD(`_bom.spdx-3.0.json`)를 함께 생성. AI 모델이나 데이터셋 스캔은 대신 [SPDX 3.0.1 AI 문서](../guides/ai-model.ko.md#spdx-301-ai-문서)를 만든다 |
 | `--spec-version <1.6\|1.7>` | `1.6` | SBOM의 CycloneDX 버전. `1.7`을 주면 cdxgen과 syft가 1.7로 쓰고, 1.4, 1.5, 1.6으로 만들어진 SBOM은 내보내기 전에 `$schema`까지 1.7로 표기를 바꾼다. 이 버전들은 1.7까지 필드가 더해지기만 했지만, 1.6부터는 property에 이름이 있어야 하므로 이름 없는 1.4, 1.5 property는 버전을 올릴 때 지운다. 1.3 이하인 SBOM은 버전을 그대로 두고, 기본값 `1.6`에서 1.4 SBOM도 버전을 그대로 두며 이때는 `metadata.lifecycles`(1.5 필드)를 넣지 않는다. NOTICE, 보안 리포트, 적합성 검사, 웹 UI는 두 버전을 모두 읽는다. AI 모델과 데이터셋 SBOM은 이 값과 관계없이 1.7이다. Dependency-Track은 4.14.4와 5.1.0부터 1.7을 읽으며, 이를 거부하는 오래된 서버나 버전을 알 수 없는 서버에는 1.6 사본을 보낸다([업로드](../guides/upload.ko.md#문제-해결) 참고). 다른 값을 주면 스캔이 멈춘다 |
 | `--all` | — | `--notice --security --spdx` |
 | `--no-report` | false | 오픈소스 위험 보고서(risk-report) 생략 (아래 참고) |
