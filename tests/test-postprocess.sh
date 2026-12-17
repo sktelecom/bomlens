@@ -3941,6 +3941,7 @@ else
     echo "  SKIP: jsonschema is not installed"
 fi
 
+# shard: same unit as the section above
 echo "== SPDX 2.3 export: component hashes are carried =="
 cat > "$WORK/hash23.spdx.json" <<'SPDXEOF'
 {"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[
@@ -3955,6 +3956,7 @@ jq -e '.packages[0].checksums == [{"algorithm":"SHA1","checksumValue":"2fd4e1c67
     && pass "the package of a component with a hash gets the checksum, others none" \
     || fail "hashes were not carried into SPDX 2.3"
 
+# shard: same unit as the section above
 echo "== SPDX 2.3 export: creating tools and namespace =="
 echo '{"spdxVersion":"SPDX-2.3","name":"app-1","documentNamespace":"https://anchore.com/x",
  "creationInfo":{"creators":["Organization: Anchore, Inc","Tool: gen-1"]}}' > "$WORK/creators23.spdx.json"
