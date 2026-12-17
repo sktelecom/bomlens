@@ -193,6 +193,27 @@ test("the SPDX button is not offered when this server cannot convert", async ({ 
   await expect(page.getByRole("button", { name: "Export as SPDX 2.3" })).toHaveCount(0);
 });
 
+test("the SBOM row offers SPDX 3.0.1 beside 2.3 and asks for that version", async ({ page }) => {
+  await stub(page, DONE, { spdx3Export: true });
+  let asked = "";
+  await page.route("**/spdx-export?**", (r) => {
+    asked = new URL(r.request().url()).searchParams.get("version") ?? "";
+    return r.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ name: "demo_1.0_bom.spdx-3.0.json", results: [...RESULTS, { name: "demo_1.0_bom.spdx-3.0.json", size: 4000 }] }),
+    });
+  });
+  await openScreen(page);
+  const sbom = page.getByTestId("artifact-sbom");
+  await expect(sbom.getByRole("button", { name: "Export as SPDX 2.3" })).toBeVisible();
+  const downloaded = page.waitForEvent("download");
+  await sbom.getByRole("button", { name: "Export as SPDX 3.0.1" }).click();
+  expect((await downloaded).suggestedFilename()).toBe("demo_1.0_bom.spdx-3.0.json");
+  expect(asked).toBe("3.0.1");
+  await expect(sbom.getByRole("link", { name: /^SPDX 3\.0\.1/ })).toBeVisible();
+  await expect(sbom.getByRole("button", { name: "Export as SPDX 3.0.1" })).toHaveCount(0);
+});
+
 const AI_DONE = {
   ...DONE,
   mode: "AIBOM",

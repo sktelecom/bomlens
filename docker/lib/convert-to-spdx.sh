@@ -81,6 +81,22 @@ if [ -f "$SPDX_CONTAINERS" ] && command -v python3 >/dev/null 2>&1; then
         || echo "[spdx] WARN: containers were not carried into the SPDX file." >&2
 fi
 
+# Every tool and the author from the CycloneDX file, in place of the converter's
+# own vendor and namespace (spdx_creators.py).
+SPDX_CREATORS="$LIB_DIR/spdx_creators.py"
+if [ -f "$SPDX_CREATORS" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$SPDX_CREATORS" "$INPUT" "$OUTPUT" \
+        || echo "[spdx] WARN: the creating tools were not recorded in the SPDX file." >&2
+fi
+
+# Component hashes, which syft convert drops. Before the declared components'
+# step, which sets the checksums of a component's own build output.
+SPDX_HASHES="$LIB_DIR/spdx-hashes.py"
+if [ -f "$SPDX_HASHES" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$SPDX_HASHES" "$INPUT" "$OUTPUT" \
+        || echo "[spdx] WARN: component hashes were not carried into the SPDX file." >&2
+fi
+
 # Declared components (a source scan's declaration file): the checksums of
 # their build outputs, and the files of one with several, which syft convert
 # drops. See spdx-declared.py.

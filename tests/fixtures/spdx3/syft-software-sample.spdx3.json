@@ -1,0 +1,521 @@
+{
+ "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+ "@graph": [
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "Anchore, Inc",
+   "spdxId": "SPDXRef:Organization-1",
+   "type": "Organization"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "-",
+   "spdxId": "SPDXRef:Tool-1",
+   "type": "Tool"
+  },
+  {
+   "@id": "_:CreationInfo-1",
+   "comment": "LicenseListVersion: 3.29",
+   "created": "2026-12-17T09:53:51Z",
+   "createdBy": [
+    "SPDXRef:Organization-1"
+   ],
+   "createdUsing": [
+    "SPDXRef:Tool-1"
+   ],
+   "specVersion": "3.0.1",
+   "type": "CreationInfo"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "externalIdentifier": [],
+   "name": "f",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageUrl": "pkg:npm/f@1",
+   "software_packageVersion": "1",
+   "software_sourceInfo": "acquired package info from installed node module manifest file: ",
+   "spdxId": "SPDXRef:Package-npm-f-f",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "spdxId": "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense",
+   "type": "expandedlicensing_IndividualLicensingInfo"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-f-f",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-1",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "externalIdentifier": [],
+   "name": "a",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageUrl": "pkg:npm/a@1",
+   "software_packageVersion": "1",
+   "software_sourceInfo": "acquired package info from installed node module manifest file: ",
+   "spdxId": "SPDXRef:Package-npm-a-a",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-a-a",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-2",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "c",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageVersion": "1",
+   "software_sourceInfo": "acquired package info from the following paths: ",
+   "spdxId": "SPDXRef:Package-UnknownPackage-c-c",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-UnknownPackage-c-c",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-3",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "MIT",
+   "simplelicensing_licenseText": "NOASSERTION",
+   "spdxId": "SPDXRef:ListedLicense-1",
+   "type": "expandedlicensing_ListedLicense"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-a-a",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-4",
+   "to": [
+    "SPDXRef:ListedLicense-1"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "MIT",
+   "simplelicensing_licenseText": "NOASSERTION",
+   "spdxId": "SPDXRef:ListedLicense-2",
+   "type": "expandedlicensing_ListedLicense"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "externalIdentifier": [],
+   "name": "b",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageUrl": "pkg:npm/b@1",
+   "software_packageVersion": "1",
+   "software_sourceInfo": "acquired package info from installed node module manifest file: ",
+   "spdxId": "SPDXRef:Package-npm-b-b",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "externalIdentifier": [],
+   "name": "Probe",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageUrl": "pkg:generic/Probe@2.0",
+   "software_packageVersion": "2.0",
+   "software_sourceInfo": "acquired package info from the following paths: ",
+   "spdxId": "SPDXRef:Package-UnknownPackage-Probe-root1",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-UnknownPackage-Probe-root1",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-5",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "unknown",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_primaryPurpose": "other",
+   "spdxId": "SPDXRef:DocumentRoot-Unknown-unknown",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:DocumentRoot-Unknown-unknown",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-6",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-UnknownPackage-Probe-root1",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-7",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "MIT",
+   "simplelicensing_licenseText": "NOASSERTION",
+   "spdxId": "SPDXRef:ListedLicense-3",
+   "type": "expandedlicensing_ListedLicense"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-b-b",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-8",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "Apache-2.0",
+   "simplelicensing_licenseText": "NOASSERTION",
+   "spdxId": "SPDXRef:ListedLicense-4",
+   "type": "expandedlicensing_ListedLicense"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "g.so",
+   "software_copyrightText": "NOASSERTION",
+   "software_fileKind": "file",
+   "software_primaryPurpose": "other",
+   "spdxId": "SPDXRef:File-g.so-843a5686eb904e4b",
+   "type": "software_File",
+   "verifiedUsing": [
+    {
+     "algorithm": "sha256",
+     "hashValue": "bb3e3df77a2f0c1b7b3b5a3e2a6b8c2f4a0f3f1a2d5c9e1f0b2a3c4d5e6f7a8b",
+     "type": "Hash"
+    }
+   ]
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:File-g.so-843a5686eb904e4b",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-9",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "expandedlicensing_member": [
+    "SPDXRef:ListedLicense-3",
+    "SPDXRef:ListedLicense-4"
+   ],
+   "spdxId": "SPDXRef:DisjunctiveLicenseSet-1",
+   "type": "expandedlicensing_DisjunctiveLicenseSet"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "externalIdentifier": [],
+   "name": "d",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageUrl": "pkg:npm/d@1",
+   "software_packageVersion": "1",
+   "software_sourceInfo": "acquired package info from installed node module manifest file: ",
+   "spdxId": "SPDXRef:Package-npm-d-d",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-d-d",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-10",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-f-f",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-11",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-UnknownPackage-c-c",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-12",
+   "to": [
+    "SPDXRef:DisjunctiveLicenseSet-1"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "externalIdentifier": [],
+   "name": "single",
+   "software_copyrightText": "NOASSERTION",
+   "software_downloadLocation": "NOASSERTION",
+   "software_packageUrl": "pkg:maven/x/single@1",
+   "software_packageVersion": "1",
+   "software_sourceInfo": "acquired package info from installed java archive: ",
+   "spdxId": "SPDXRef:Package-java-archive-single-s",
+   "type": "software_Package"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-java-archive-single-s",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-13",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-UnknownPackage-Probe-root1",
+   "relationshipType": "dependsOn",
+   "spdxId": "SPDXRef:Relationship-14",
+   "to": [
+    "SPDXRef:Package-npm-a-a",
+    "SPDXRef:Package-npm-b-b"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-a-a",
+   "relationshipType": "dependsOn",
+   "spdxId": "SPDXRef:Relationship-15",
+   "to": [
+    "SPDXRef:Package-UnknownPackage-c-c"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "Custom thing",
+   "simplelicensing_licenseText": "NOASSERTION",
+   "spdxId": "SPDXRef:LicenseRef-Custom-thing",
+   "type": "expandedlicensing_CustomLicense"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-d-d",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-16",
+   "to": [
+    "SPDXRef:LicenseRef-Custom-thing"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:File-g.so-843a5686eb904e4b",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-17",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-java-archive-single-s",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-18",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:Package-npm-b-b",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-19",
+   "to": [
+    "SPDXRef:ListedLicense-2"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:DocumentRoot-Unknown-unknown",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-20",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "f.so",
+   "software_copyrightText": "NOASSERTION",
+   "software_fileKind": "file",
+   "software_primaryPurpose": "other",
+   "spdxId": "SPDXRef:File-f.so-74896856dd86f988",
+   "type": "software_File",
+   "verifiedUsing": [
+    {
+     "algorithm": "sha256",
+     "hashValue": "aa3e3df77a2f0c1b7b3b5a3e2a6b8c2f4a0f3f1a2d5c9e1f0b2a3c4d5e6f7a8b",
+     "type": "Hash"
+    }
+   ]
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:File-f.so-74896856dd86f988",
+   "relationshipType": "hasConcludedLicense",
+   "spdxId": "SPDXRef:Relationship-21",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:DocumentRoot-Unknown-unknown",
+   "relationshipType": "contains",
+   "spdxId": "SPDXRef:Relationship-22",
+   "to": [
+    "SPDXRef:Package-UnknownPackage-Probe-root1",
+    "SPDXRef:Package-npm-a-a",
+    "SPDXRef:Package-npm-b-b",
+    "SPDXRef:Package-UnknownPackage-c-c",
+    "SPDXRef:Package-npm-d-d",
+    "SPDXRef:Package-npm-f-f",
+    "SPDXRef:Package-java-archive-single-s",
+    "SPDXRef:File-f.so-74896856dd86f988",
+    "SPDXRef:File-g.so-843a5686eb904e4b"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "from": "SPDXRef:File-f.so-74896856dd86f988",
+   "relationshipType": "hasDeclaredLicense",
+   "spdxId": "SPDXRef:Relationship-23",
+   "to": [
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+   ],
+   "type": "Relationship"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "element": [
+    "SPDXRef:Relationship-1",
+    "SPDXRef:Relationship-2",
+    "SPDXRef:Relationship-3",
+    "SPDXRef:Relationship-4",
+    "SPDXRef:ListedLicense-2",
+    "SPDXRef:Package-npm-b-b",
+    "SPDXRef:Relationship-5",
+    "SPDXRef:Relationship-6",
+    "SPDXRef:Relationship-7",
+    "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense",
+    "SPDXRef:ListedLicense-3",
+    "SPDXRef:Relationship-8",
+    "SPDXRef:ListedLicense-4",
+    "SPDXRef:Relationship-9",
+    "SPDXRef:Package-npm-f-f",
+    "SPDXRef:Organization-1",
+    "SPDXRef:File-g.so-843a5686eb904e4b",
+    "SPDXRef:DisjunctiveLicenseSet-1",
+    "SPDXRef:Relationship-10",
+    "SPDXRef:Relationship-11",
+    "SPDXRef:Relationship-12",
+    "SPDXRef:Package-UnknownPackage-c-c",
+    "SPDXRef:ListedLicense-1",
+    "SPDXRef:Relationship-13",
+    "SPDXRef:Relationship-14",
+    "SPDXRef:Package-java-archive-single-s",
+    "SPDXRef:Relationship-15",
+    "SPDXRef:LicenseRef-Custom-thing",
+    "SPDXRef:Package-npm-a-a",
+    "SPDXRef:Relationship-16",
+    "SPDXRef:Relationship-17",
+    "SPDXRef:Relationship-18",
+    "SPDXRef:Relationship-19",
+    "SPDXRef:Tool-1",
+    "SPDXRef:DocumentRoot-Unknown-unknown",
+    "SPDXRef:Relationship-20",
+    "SPDXRef:Relationship-21",
+    "SPDXRef:File-f.so-74896856dd86f988",
+    "SPDXRef:Relationship-22",
+    "SPDXRef:Relationship-23",
+    "SPDXRef:Package-npm-d-d",
+    "SPDXRef:Package-UnknownPackage-Probe-root1"
+   ],
+   "rootElement": [
+    "SPDXRef:DocumentRoot-Unknown-unknown"
+   ],
+   "spdxId": "SPDXRef:SBOM-1",
+   "type": "software_Sbom"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "name": "CC0-1.0",
+   "simplelicensing_licenseText": "NOASSERTION",
+   "spdxId": "SPDXRef:ListedLicense-5",
+   "type": "expandedlicensing_ListedLicense"
+  },
+  {
+   "creationInfo": "_:CreationInfo-1",
+   "dataLicense": "SPDXRef:ListedLicense-5",
+   "name": "unknown",
+   "namespaceMap": [
+    {
+     "namespace": "https://anchore.com/unknown-source-type/unknown-fb564f13-eda1-4899-9fe6-ca70453b3c29#",
+     "prefix": "SPDXRef",
+     "type": "NamespaceMap"
+    }
+   ],
+   "profileConformance": [
+    "core",
+    "software"
+   ],
+   "rootElement": [
+    "SPDXRef:SBOM-1"
+   ],
+   "spdxId": "https://anchore.com/unknown-source-type/unknown-fb564f13-eda1-4899-9fe6-ca70453b3c29#",
+   "type": "SpdxDocument"
+  }
+ ]
+}

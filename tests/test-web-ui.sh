@@ -1325,6 +1325,21 @@ else
     fail "/spdx-export idempotent case failed" "$spdx_body"
 fi
 
+echo '{"@graph":[]}' > "$OUT/spdxrun_1.0/spdxrun_1.0_bom.spdx-3.0.json"
+spdx3_body=$(curl -fsS "$BASE/spdx-export?id=spdxrun_1.0&version=3.0.1" 2>/dev/null)
+if echo "$spdx3_body" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+assert d['name'] == 'spdxrun_1.0_bom.spdx-3.0.json', d
+assert any(f['name'] == d['name'] for f in d['results']), d
+" 2>/dev/null; then
+    pass "/spdx-export?version=3.0.1 returns the software export under its own name"
+else
+    fail "/spdx-export?version=3.0.1 failed" "$spdx3_body"
+fi
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx-export?id=spdxrun_1.0&version=9")
+[ "$code" = "400" ] && pass "/spdx-export rejects an unknown version (400)" || fail "/spdx-export unknown version returned $code"
+
 echo "== SPDX 3.0.1 AI document and the publisher's declaration =="
 # The document is written from the finished CycloneDX BOM plus a declaration the
 # UI saves after the scan. A saved declaration is checked against the scan

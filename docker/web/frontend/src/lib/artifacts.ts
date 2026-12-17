@@ -17,7 +17,8 @@ import type { ResultFile } from "./api";
 
 export interface ArtifactFormat {
   /** Lowercase extension: "html" | "md" | "json" | "txt" | "sig", or a
-   *  pseudo-extension: "spdx" for the `.spdx.json` export, "spdx3" for the
+   *  pseudo-extension: "spdx" for the `.spdx.json` export, "spdx30" for the
+   *  `.spdx-3.0.json` one, "spdx3" for the
    *  SPDX 3.0.1 AI document, "template" for the empty AI declaration. */
   ext: string;
   /** Full filename (download/view target). */
@@ -39,6 +40,8 @@ export interface LogicalArtifact {
    *  (GET /spdx-export). False once the export ran — the file is then a normal
    *  download chip and a second button would be redundant. */
   spdxExportable?: boolean;
+  /** The same for SPDX 3.0.1 (`_bom.spdx-3.0.json`). */
+  spdx3Exportable?: boolean;
 }
 
 interface GroupSpec {
@@ -59,7 +62,7 @@ const GROUPS: GroupSpec[] = [
     rank: 1,
     // The SPDX export rides on the SBOM card as an extra format chip, whether the
     // CLI's --spdx wrote it during the scan or the user exported it from here.
-    match: (n) => n.endsWith("_bom.json") || n.endsWith("_bom.spdx.json"),
+    match: (n) => n.endsWith("_bom.json") || n.endsWith("_bom.spdx.json") || n.endsWith("_bom.spdx-3.0.json"),
   },
   {
     // The copy with the source match decisions applied (POST /match-decisions).
@@ -150,12 +153,14 @@ const GROUPS: GroupSpec[] = [
 ];
 
 // Preferred chip order within a card: rich/human formats first.
-const FORMAT_RANK: Record<string, number> = { spdx3: -1, html: 0, md: 1, txt: 2, csv: 2.5, json: 3, spdx: 4, cdx: 5, template: 6 };
+const FORMAT_RANK: Record<string, number> = { spdx3: -1, html: 0, md: 1, txt: 2, csv: 2.5, json: 3, spdx: 4, spdx30: 4.5, cdx: 5, template: 6 };
 
 function extOf(name: string): string {
   // The SPDX export is also .json; a distinct pseudo-extension keeps its chip
   // distinguishable from the CycloneDX one ("SPDX" vs "JSON").
   if (name.endsWith(".spdx.json")) return "spdx";
+  // "spdx30" is the software SBOM's 3.0.1 export; "spdx3" is the AI document.
+  if (name.endsWith(".spdx-3.0.json")) return "spdx30";
   if (name.endsWith(".spdx3.json")) return "spdx3";
   if (name.endsWith(".template.json")) return "template";
   // Same for the CycloneDX VEX export next to the plain judgements file.
@@ -170,7 +175,7 @@ function toFormat(f: ResultFile): ArtifactFormat {
     ext,
     name: f.name,
     size: f.size,
-    viewable: ext !== "sig" && ["html", "json", "txt", "csv", "md", "spdx", "cdx", "spdx3", "template"].includes(ext),
+    viewable: ext !== "sig" && ["html", "json", "txt", "csv", "md", "spdx", "spdx30", "cdx", "spdx3", "template"].includes(ext),
   };
 }
 
@@ -202,6 +207,8 @@ export function groupArtifacts(results: ResultFile[]): LogicalArtifact[] {
       signature: spec.key === "sbom" ? sig : spec.key === "spdx3" ? sig3 : undefined,
       spdxExportable:
         spec.key === "sbom" && !members.some((m) => m.name.endsWith(".spdx.json")),
+      spdx3Exportable:
+        spec.key === "sbom" && !members.some((m) => m.name.endsWith(".spdx-3.0.json")),
     });
   }
 
@@ -227,6 +234,6 @@ export function isSpdx3Check(name: string): boolean {
 
 /** Format label shown on a download chip (e.g. "HTML", "JSON"). */
 export function formatLabel(ext: string): string {
-  if (ext === "spdx3") return "SPDX 3.0.1";
+  if (ext === "spdx3" || ext === "spdx30") return "SPDX 3.0.1";
   return ext === "cdx" ? "CycloneDX" : ext.toUpperCase();
 }

@@ -658,7 +658,7 @@
     "copied": "링크를 복사했습니다",
     "downloadStarted": "다운로드를 시작했습니다",
     "signed": "서명됨",
-    "spdxExport": "SPDX 2.3으로 내보내기",
+    "spdxExport": "SPDX {{version}} 형식으로 내보내기",
     "spdxExporting": "변환 중…",
     "spdxExportFailed": "SPDX로 내보내지 못했습니다. CycloneDX SBOM은 그대로 사용할 수 있습니다.",
     "kind": {
@@ -668,7 +668,9 @@
       },
       "sbom": {
         "title": "SBOM (CycloneDX)",
-        "desc": "정규화된 소프트웨어 구성 명세를 담은 CycloneDX JSON입니다. SPDX 2.3 사본이 필요하면 언제든 내보낼 수 있습니다."
+        "desc": "정규화된 소프트웨어 구성 명세를 담은 CycloneDX JSON입니다. SPDX 2.3이나 3.0.1 사본이 필요하면 언제든 내보낼 수 있습니다.",
+        "descSpdx23": "정규화된 소프트웨어 구성 명세를 담은 CycloneDX JSON입니다. SPDX 2.3 사본이 필요하면 언제든 내보낼 수 있습니다.",
+        "descPlain": "정규화된 소프트웨어 구성 명세를 담은 CycloneDX JSON입니다."
       },
       "reviewedSbom": {
         "title": "검토를 반영한 SBOM",

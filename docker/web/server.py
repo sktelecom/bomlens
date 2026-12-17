@@ -236,6 +236,9 @@ ARTIFACT_SUFFIXES = (
     # --spdx during the scan or on demand from the UI (GET /spdx-export), plus its
     # cosign signature when the CLI signed it.
     "_bom.spdx.json", "_bom.spdx.json.sig",
+    # SPDX 3.0.1 export of a software scan (--spdx3, or GET
+    # /spdx-export?version=3.0.1). The AI document is _bom.spdx3.json, below.
+    "_bom.spdx-3.0.json", "_bom.spdx-3.0.json.sig",
     # Source file tree (ScanCode-shaped, structure-only). Emitted by the scanner
     # for source-having modes so the UI's source-tree view works without the
     # opt-in ScanCode deep-license scan; the frontend prefers _scancode (which
@@ -1761,6 +1764,19 @@ def spdx_convert_usable():
     launch the scanner image as a sibling to do it (docker CLI + host socket).
     Mirrors firmware_usable()/aibom_usable()."""
     return spdx_convert_capable() or (docker_cli_present() and docker_capable())
+
+
+def spdx3_convert_usable():
+    """The SPDX 3.0.1 export of a software scan: the same arrangements as SPDX
+    2.3, plus the helper script, which an older source tree does not have."""
+    return spdx_convert_usable() and os.path.isfile(os.path.join(LIB_DIR, "convert-to-spdx3.sh"))
+
+
+# The SPDX versions /spdx-export writes: version -> (pipeline helper, suffix).
+SPDX_EXPORTS = {
+    "2.3": ("convert-to-spdx.sh", "_bom.spdx.json"),
+    "3.0.1": ("convert-to-spdx3.sh", "_bom.spdx-3.0.json"),
+}
 
 
 def list_results(run_id=None):
@@ -6456,8 +6472,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                        on_deepcve_progress=on_deepcve_progress)
 
 
-def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log):
-    """Convert a finished CycloneDX BOM to SPDX 2.3 JSON, on demand.
+def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
+    """Convert a finished CycloneDX BOM to SPDX 2.3 or 3.0.1 JSON, on demand.
 
     The UI does not decide SPDX before a scan (the pipeline always writes
     CycloneDX); the user asks for the conversion from the results screen, so this
@@ -6481,9 +6497,10 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log):
         on_log("[ui] refusing to convert: path outside the output dir")
         return -1
     args = [bom_path, spdx_path] + (["--stable"] if stable else [])
+    script = SPDX_EXPORTS[version][0]
 
     if spdx_convert_capable():
-        return _stream_cmd(["bash", os.path.join(LIB_DIR, "convert-to-spdx.sh")] + args, on_log)
+        return _stream_cmd(["bash", os.path.join(LIB_DIR, script)] + args, on_log)
 
     if not (docker_cli_present() and docker_capable()):
         on_log("[ui] cannot export SPDX: no syft in this image and no docker socket")
@@ -6512,7 +6529,7 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log):
         "--volumes-from", self_cid,
         "-w", os.path.dirname(bom_path),
         "--entrypoint", "bash", image,
-        "/usr/local/lib/sbom/convert-to-spdx.sh",
+        "/usr/local/lib/sbom/" + script,
     ] + args, on_log)
 
 
@@ -7975,6 +7992,8 @@ class Handler(BaseHTTPRequestHandler):
                 # /spdx-export), not chosen before a scan, so the frontend gates
                 # the export button on this rather than on a scan-form toggle.
                 "spdxExport": spdx_convert_usable(),
+                # The SPDX 3.0.1 choice beside it, for a software scan.
+                "spdx3Export": spdx3_convert_usable(),
                 # The SPDX 3.0.1 AI document and its declaration screens.
                 "spdx3": spdx3_usable(),
                 # A model described from the declaration alone (new-scan tile).
@@ -8640,7 +8659,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), ctype)
 
     def _spdx_export(self, qs):
-        """Convert a finished scan's CycloneDX BOM to SPDX 2.3 JSON on demand.
+        """Convert a finished scan's CycloneDX BOM to SPDX on demand: 2.3, or
+        3.0.1 with ?version=3.0.1.
 
         SPDX is a format conversion of an artifact the scan already produced, so
         asking for it up front (as a scan option) only forced users to re-run a
@@ -8656,21 +8676,25 @@ class Handler(BaseHTTPRequestHandler):
         if not scan_id_ok(rid):
             self._send(400, json.dumps({"error": "invalid scan id"}))
             return
+        version = (qs.get("version") or ["2.3"])[0]
+        if version not in SPDX_EXPORTS:
+            self._send(400, json.dumps({"error": "unsupported SPDX version"}))
+            return
         bom = run_file(rid, "_bom.json")
         if not bom or not os.path.isfile(bom):
             self._send(404, json.dumps({"error": "no CycloneDX SBOM for this scan"}))
             return
-        spdx = bom[: -len("_bom.json")] + "_bom.spdx.json"
+        spdx = bom[: -len("_bom.json")] + SPDX_EXPORTS[version][1]
 
         if not os.path.isfile(spdx):
-            if not spdx_convert_usable():
+            if not (spdx_convert_usable() if version == "2.3" else spdx3_convert_usable()):
                 self._send(503, json.dumps({"error": "SPDX export is not available here"}))
                 return
             # Match the original scan's reproducibility setting so the converted
             # file is what a --byte-stable run would have written.
             stable = bool((scanmeta(rid) or {}).get("byteStable"))
             log = []
-            rc = convert_bom_to_spdx(bom, spdx, stable, log.append)
+            rc = convert_bom_to_spdx(bom, spdx, stable, log.append, version)
             if rc != 0 or not os.path.isfile(spdx):
                 sys.stderr.write("[ui] SPDX export failed for %s:\n%s\n" % (rid, "\n".join(log)))
                 self._send(500, json.dumps({"error": "SPDX conversion failed"}))

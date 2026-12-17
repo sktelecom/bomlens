@@ -3884,6 +3884,87 @@ else
     fail "a document that did not have this problem was rewritten"
 fi
 
+echo "== SPDX 3.0.1 software export: what syft leaves out is added =="
+# syft-software-sample.spdx3.json is syft 1.57.2's output for
+# bom-software-sample.json: a blank document root, no hashes, no container images.
+S3BOM="$FIX/spdx3/bom-software-sample.json"
+S3OUT="$WORK/software.spdx3.json"
+cp "$FIX/spdx3/syft-software-sample.spdx3.json" "$S3OUT"
+python3 "$LIB/spdx3-software.py" "$S3BOM" "$S3OUT" --stable 2>/dev/null \
+    && pass "the export is completed" || fail "spdx3-software.py failed"
+# s3 <jq filter> <label>: $n maps names to element ids.
+s3() {
+    if jq -e '."@graph" as $g | ($g | map(select(.name and .spdxId) | {(.name): .spdxId}) | add) as $n | '"$1" \
+        "$S3OUT" >/dev/null 2>&1; then pass "$2"; else fail "$2"; fi
+}
+s3 '[$g[] | select(.type=="SpdxDocument" or .type=="software_Sbom") | .name] == ["Probe-2.0","Probe-2.0"]' \
+    "the document and the SBOM carry the project name"
+s3 '($g[] | select(.type=="software_Sbom") | .rootElement) == [$n.Probe]
+    and ([$g[] | .name // empty | select(. == "unknown")] | length) == 0' "the project is the root, not a blank package"
+s3 '[$g[] | select(.from==$n["reg/img"] and .relationshipType=="contains") | .to] == [[$n.a]]' \
+    "a container image holds its members"
+s3 '($g[] | select(.spdxId==$n.a) | .verifiedUsing[0].algorithm) == "sha1"' "a component hash is carried"
+s3 '[$g[] | select(.from==$n.f and .relationshipType=="contains") | .to | length] == [2]
+    and ($g[] | select(.name=="libf.so") | .suppliedBy) == $n["Example Corp"]' \
+    "a declared component holds its files, with the supplier"
+s3 '[$g[] | select(.from==$n.single and .relationshipType=="hasDistributionArtifact") | .to] == [[$n["single.jar"]]]' \
+    "a single build output is carried with its file name"
+s3 '[$g[] | select(.relationshipType=="hasConcludedLicense") | .from] == [$n.b]' \
+    "only a licence CycloneDX marks concluded is concluded"
+s3 '($g[] | select(.type=="software_Sbom") | .element) as $e
+    | [$g[] | select(.spdxId and .type!="SpdxDocument" and .type!="software_Sbom") | .spdxId] as $ids
+    | ($e | sort) == ($ids | sort)' "the SBOM lists exactly the elements in the file"
+jq '.metadata.tools = {components:[{name:"gen",version:"1"},{name:"BomLens",version:"v9"}]}' \
+    "$S3BOM" > "$WORK/tools.cdx.json"
+cp "$FIX/spdx3/syft-software-sample.spdx3.json" "$WORK/tools.spdx3.json"
+python3 "$LIB/spdx3-software.py" "$WORK/tools.cdx.json" "$WORK/tools.spdx3.json" 2>/dev/null
+jq -e '."@graph" as $g
+    | ([$g[] | select(.type=="Tool") | .name] | sort) == ["BomLens-v9","gen-1"]
+    and ([$g[] | select(.type=="SoftwareAgent") | .name] == ["BomLens-v9"])
+    and ($g | tostring | test("Anchore|anchore.com") | not)' "$WORK/tools.spdx3.json" >/dev/null 2>&1 \
+    && pass "every tool is credited, and not the converter's vendor" \
+    || fail "the creating tools are not the ones the CycloneDX file records"
+cp "$FIX/spdx3/syft-software-sample.spdx3.json" "$WORK/software2.spdx3.json"
+# The converter numbers elements in a different order each run.
+jq '."@graph" |= (map(if .type=="Relationship" then .spdxId += "0" else . end) | reverse)' \
+    "$FIX/spdx3/syft-software-sample.spdx3.json" > "$WORK/software2.spdx3.json"
+python3 "$LIB/spdx3-software.py" "$S3BOM" "$WORK/software2.spdx3.json" --stable 2>/dev/null
+cmp -s "$S3OUT" "$WORK/software2.spdx3.json" \
+    && pass "--stable gives the same bytes whatever order and numbering syft used" \
+    || fail "--stable output depends on syft's numbering"
+if python3 -c 'import jsonschema' 2>/dev/null; then
+    python3 -c 'import json,sys,jsonschema; jsonschema.validate(json.load(open(sys.argv[1])), json.load(open(sys.argv[2])))' \
+        "$S3OUT" "$FIX/spdx3/spdx-json-schema.json" 2>/dev/null \
+        && pass "the export validates against the SPDX 3.0.1 JSON schema" \
+        || fail "the export does not validate against the SPDX 3.0.1 JSON schema"
+else
+    echo "  SKIP: jsonschema is not installed"
+fi
+
+echo "== SPDX 2.3 export: component hashes are carried =="
+cat > "$WORK/hash23.spdx.json" <<'SPDXEOF'
+{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[
+ {"SPDXID":"SPDXRef-a","name":"a","versionInfo":"1",
+  "externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:npm/a@1"}]},
+ {"SPDXID":"SPDXRef-b","name":"b","versionInfo":"1",
+  "externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:npm/b@1"}]}]}
+SPDXEOF
+python3 "$LIB/spdx-hashes.py" "$S3BOM" "$WORK/hash23.spdx.json" 2>/dev/null
+jq -e '.packages[0].checksums == [{"algorithm":"SHA1","checksumValue":"2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"}]
+       and (.packages[1] | has("checksums") | not)' "$WORK/hash23.spdx.json" >/dev/null 2>&1 \
+    && pass "the package of a component with a hash gets the checksum, others none" \
+    || fail "hashes were not carried into SPDX 2.3"
+
+echo "== SPDX 2.3 export: creating tools and namespace =="
+echo '{"spdxVersion":"SPDX-2.3","name":"app-1","documentNamespace":"https://anchore.com/x",
+ "creationInfo":{"creators":["Organization: Anchore, Inc","Tool: gen-1"]}}' > "$WORK/creators23.spdx.json"
+python3 "$LIB/spdx_creators.py" "$WORK/tools.cdx.json" "$WORK/creators23.spdx.json" 2>/dev/null
+jq -e '.creationInfo.creators == ["Tool: gen-1","Tool: BomLens-v9"]
+       and (.documentNamespace | startswith("https://github.com/sktelecom/bomlens/spdxdocs/app-1-"))' \
+    "$WORK/creators23.spdx.json" >/dev/null 2>&1 \
+    && pass "every tool is listed under a BomLens namespace" \
+    || fail "SPDX 2.3 creators or namespace are wrong"
+
 echo "== conformance: a PURL failure says when the components carry a CPE instead =="
 # The submission criteria require a PURL, so this stays a mandatory failure. What
 # it must not do is read as "unidentified components" when the components are

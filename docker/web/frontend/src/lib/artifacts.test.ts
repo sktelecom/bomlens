@@ -28,6 +28,15 @@ const RESULTS: ResultFile[] = [
 ];
 
 describe("groupArtifacts", () => {
+  it("keeps the software SPDX 3.0.1 export on the SBOM card, apart from the AI document", () => {
+    const groups = groupArtifacts([file(`${PREFIX}_bom.json`), file(`${PREFIX}_bom.spdx-3.0.json`)]);
+    expect(groups.map((g) => g.key)).toEqual(["sbom"]);
+    expect(groups[0].formats.map((f) => f.ext)).toEqual(["json", "spdx30"]);
+    expect(groups[0].spdx3Exportable).toBe(false);
+    expect(groups[0].spdxExportable).toBe(true);
+    expect(formatLabel("spdx30")).toBe("SPDX 3.0.1");
+  });
+
   it("groups files into logical artifacts ordered by rank", () => {
     const groups = groupArtifacts(RESULTS);
     expect(groups.map((g) => g.key)).toEqual([
