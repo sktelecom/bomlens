@@ -163,6 +163,11 @@ function Detail({
   const fmt = useFormatNumber();
   return (
     <div className="bl-comp-detailbody">
+      {/* Mounted with the detail, before the text arrives, so it is announced. */}
+      <span role="status" className="bl-visually-hidden">
+        {lookup?.state === "loading" ? t("result.sbomDetailLoading") : ""}
+        {lookup?.state === "error" ? t("result.sbomDetailFailed") : ""}
+      </span>
       <dl className="bl-comp-kv">
         {c.purl ? (
           <>

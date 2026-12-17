@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ComponentItem } from "./api";
-import { EMPTY_FILTERS, selectComponents } from "./components";
+import { applicableFilters, EMPTY_FILTERS, selectComponents } from "./components";
 import { fieldCoverage } from "./fieldCoverage";
 
 const item = (extra: Partial<ComponentItem> = {}): ComponentItem => ({
@@ -45,6 +45,12 @@ describe("fieldCoverage", () => {
     const old = [item({ supplier: undefined, hasHash: undefined })];
     expect(selectComponents(old, { ...EMPTY_FILTERS, noSupplier: true }, null)).toEqual([]);
     expect(selectComponents(old, { ...EMPTY_FILTERS, noHash: true }, null)).toEqual([]);
+  });
+
+  it("drops the supplier and hash filters on rows that cannot answer them", () => {
+    const f = { ...EMPTY_FILTERS, noSupplier: true, noHash: true, noVersion: true };
+    expect(applicableFilters(f, undefined)).toEqual({ ...EMPTY_FILTERS, noVersion: true });
+    expect(applicableFilters(f, true)).toBe(f);
   });
 
   it("sorts by the number of dependents", () => {

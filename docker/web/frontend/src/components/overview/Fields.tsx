@@ -1,6 +1,7 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DoneEvent } from "@/lib/api";
@@ -19,8 +20,9 @@ export function FieldsPanel({ result, scanId }: { result: DoneEvent; scanId: str
   const { t } = useTranslation();
   const fmt = useFormatNumber();
   const sbom = result.sbom;
-  const items = sbom?.componentList ?? [];
-  const rows = fieldCoverage(items, Boolean(sbom?.componentFields));
+  const list = sbom?.componentList;
+  const hasFields = Boolean(sbom?.componentFields);
+  const rows = useMemo(() => fieldCoverage(list ?? [], hasFields), [list, hasFields]);
   if (rows.length === 0) return null;
   const direct = sbom?.directCount ?? 0;
   const transitive = sbom?.transitiveCount ?? 0;
@@ -28,7 +30,7 @@ export function FieldsPanel({ result, scanId }: { result: DoneEvent; scanId: str
     <OvBox testId="component-data" title={t("overview.fields.title")}>
       {sbom?.truncated && (
         <p className="bl-muted bl-small bl-flat bl-box-body" data-testid="fields-basis">
-          {t("overview.fields.basis", { shown: fmt(items.length), total: fmt(sbom.components) })}
+          {t("overview.fields.basis", { shown: fmt(list?.length ?? 0), total: fmt(sbom.components) })}
         </p>
       )}
       <ul className="bl-ovlist">

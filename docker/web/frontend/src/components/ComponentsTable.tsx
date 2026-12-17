@@ -13,6 +13,7 @@ import type { ComponentItem } from "@/lib/api";
 import { indexSbom } from "@/lib/componentDetail";
 import {
   type ComponentFilters,
+  applicableFilters,
   type ComponentSortKey,
   EMPTY_FILTERS,
   matchesFilters,
@@ -22,7 +23,7 @@ import {
 import { componentCsvRows, csvFilename, downloadCsv, toCsv } from "@/lib/csv";
 import { licenseNeedsDecision } from "@/lib/licenses";
 import { buildQuery, parseQuery, type RouteQuery } from "@/lib/route";
-import { loadSbom } from "@/lib/sbomGraph";
+import { loadSbomCached } from "@/lib/sbomGraph";
 import { componentsFromQuery, componentsToQuery } from "@/lib/section-query";
 import type { Density } from "@/lib/tableDensity";
 import {
@@ -64,6 +65,7 @@ interface Props {
 }
 
 type Sort = { key: ComponentSortKey; dir: SortDir };
+type MissingFilter = "noLicense" | "noVersion" | "noPurl" | "noSupplier" | "noHash";
 
 /** Distinct, sorted, non-empty values. */
 function distinct(values: string[]): string[] {
@@ -146,23 +148,25 @@ export function ComponentsTable({
   // kept for the rows opened after it.
   const [lookup, setLookup] = useState<SbomLookup | undefined>(undefined);
   const wanted = openKey !== null && Boolean(sbomFile);
-  const loadedRef = useRef<string>("");
+  // What the lookup on screen was read for; a new result replaces `items`.
+  const loadedRef = useRef<{ items: ComponentItem[]; file: string } | null>(null);
   useEffect(() => {
-    const key = `${scanId ?? ""}/${sbomFile ?? ""}`;
-    if (!wanted || !sbomFile || loadedRef.current === key) return;
-    loadedRef.current = key;
+    const file = `${scanId ?? ""}/${sbomFile ?? ""}`;
+    if (!wanted || !sbomFile || (loadedRef.current?.items === items && loadedRef.current.file === file)) return;
+    const request = { items, file };
+    loadedRef.current = request;
     setLookup({ state: "loading" });
-    loadSbom(scanId, sbomFile)
+    loadSbomCached(scanId, sbomFile, items)
       .then((sbom) => {
-        if (loadedRef.current === key) setLookup({ state: "ready", index: indexSbom(sbom) });
+        if (loadedRef.current === request) setLookup({ state: "ready", index: indexSbom(sbom) });
       })
       .catch(() => {
-        if (loadedRef.current !== key) return;
+        if (loadedRef.current !== request) return;
         // Opening another row tries again.
-        loadedRef.current = "";
+        loadedRef.current = null;
         setLookup({ state: "error" });
       });
-  }, [wanted, openKey, scanId, sbomFile]);
+  }, [wanted, openKey, scanId, sbomFile, items]);
   // Only what the reader chose is stored. A column with one value says nothing per row, so Type
   // is also hidden at render time when every component has the same type, until the reader
   // shows it (remembered by a flag of its own, not by the hidden list).
@@ -213,7 +217,21 @@ export function ComponentsTable({
     };
   }, [available, effectiveHidden]);
 
-  const rows = useMemo(() => selectComponents(items, filters, sort), [items, filters, sort]);
+  const rows = useMemo(
+    () => selectComponents(items, applicableFilters(filters, componentFields), sort),
+    [items, filters, componentFields, sort],
+  );
+  /** How many rows lack each value: what each "no value" filter would list. */
+  const missingCounts = useMemo(() => {
+    const count = (id: MissingFilter) => items.filter((c) => matchesFilters(c, { ...EMPTY_FILTERS, [id]: true })).length;
+    return {
+      noLicense: count("noLicense"),
+      noVersion: count("noVersion"),
+      noPurl: count("noPurl"),
+      noSupplier: count("noSupplier"),
+      noHash: count("noHash"),
+    };
+  }, [items]);
 
   const onToggle = useCallback((key: string) => setOpenKey((k) => (k === key ? null : key)), []);
   const rowKey = (c: ComponentItem, i: number) => c.purl || `${c.name}-${i}`;
@@ -306,7 +324,7 @@ export function ComponentsTable({
     // "No value": offered when it would narrow the list (some lack it and some do
     // not), or while it is on, so a link from the Overview stays removable.
     ...missingFilters.map(([id, labelKey]) => {
-      const missing = items.filter((c) => matchesFilters(c, { ...EMPTY_FILTERS, [id]: true })).length;
+      const missing = missingCounts[id];
       return flag(id, t(labelKey), filters[id] || (missing > 0 && missing < items.length));
     }),
   ].filter(Boolean) as CheckItem[];

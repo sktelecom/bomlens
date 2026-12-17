@@ -785,6 +785,8 @@
     "dependentsNone": "No component lists it",
     "dependentsMore_one": "and {{count}} more",
     "dependentsMore_other": "and {{count}} more",
+    "dependentsRoot": "This is the root component of this SBOM",
+    "copyFailed": "Could not copy",
     "dependencyPathRoot": "Project",
     "dependencyPathNone": "The graph does not connect it to the project",
     "filterNoLicense": "No license",

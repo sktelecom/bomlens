@@ -80,6 +80,13 @@ function nameOf(c: ComponentItem): string {
   return `${c.group} ${c.name}`.trim();
 }
 
+/** The filters that can be applied to these rows. A summary without
+ *  SbomSummary.componentFields says nothing about suppliers or hashes, so a link
+ *  carrying those filters must not empty the list with nothing to clear. */
+export function applicableFilters(f: ComponentFilters, componentFields: boolean | undefined): ComponentFilters {
+  return componentFields ? f : { ...f, noSupplier: false, noHash: false };
+}
+
 /** Whether a component passes every active filter. */
 export function matchesFilters(c: ComponentItem, f: ComponentFilters): boolean {
   const needle = f.query.trim().toLowerCase();

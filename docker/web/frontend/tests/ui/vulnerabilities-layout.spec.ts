@@ -209,6 +209,35 @@ test("no page-level horizontal scroll at 1024, 1280 and 1440", async ({ page }) 
   }
 });
 
+// From 1280px the table has no scroll box of its own (the head sticks to the
+// window), so every column has to fit or its end is cut off.
+for (const lang of ["en", "ko"] as const) {
+  test(`with every optional column on, nothing is cut off from 1280 to 1440 (${lang})`, async ({ page }) => {
+    await page.addInitScript((l) => {
+      localStorage.setItem("sbom.lang", l);
+      localStorage.setItem("sbom.vulns.columns", JSON.stringify({ epss: true, nvd: true, introduced: true }));
+    }, lang);
+    const full = STRESS.map((v) => ({
+      ...v,
+      epss: 0.999,
+      nvdSeverity: "CRITICAL",
+      introducedBy: [{ name: "spring-boot-starter-actuator-autoconfigure", version: "3.1.0-SNAPSHOT" }],
+    })) as Vuln[];
+    for (const width of [1280, 1366, 1439, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await openVulns(page, "", { security: security(full) });
+      await expect(page.locator("main thead th")).toHaveCount(7);
+      const m = await page.locator(".bl-v-scroll").evaluate((e) => ({
+        cut: e.scrollWidth - e.clientWidth,
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }));
+      expect(m.cut, `${width}px`).toBeLessThanOrEqual(1);
+      expect(m.page, `${width}px`).toBe(0);
+      await page.unrouteAll();
+    }
+  });
+}
+
 test.describe("a list that was cut off", () => {
   test("says how many findings are listed of how many, once", async ({ page }) => {
     await openVulns(page, "", { security: { ...security(STRESS), TOTAL: 7686 } });

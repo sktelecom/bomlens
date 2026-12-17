@@ -785,6 +785,8 @@
     "dependentsNone": "이 컴포넌트를 사용한다고 기록한 컴포넌트가 없습니다",
     "dependentsMore_one": "외 {{count}}개",
     "dependentsMore_other": "외 {{count}}개",
+    "dependentsRoot": "이 SBOM의 최상위 컴포넌트입니다",
+    "copyFailed": "복사하지 못했습니다",
     "dependencyPathRoot": "프로젝트",
     "dependencyPathNone": "의존성 관계에서 프로젝트와 연결되지 않습니다",
     "filterNoLicense": "라이선스 없음",

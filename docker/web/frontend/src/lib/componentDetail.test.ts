@@ -72,7 +72,7 @@ describe("indexSbom place", () => {
     const b = index.place(item("b"));
     expect(names(b?.dependents)).toEqual(["a"]);
     expect(b?.direct).toBe(true);
-    expect(index.place(item("lone"))).toEqual({ dependents: [], direct: false, path: null });
+    expect(index.place(item("lone"))).toEqual({ root: false, dependents: [], direct: false, path: null });
   });
 
   it("ends on a cycle, including one no direct dependency reaches", () => {
@@ -88,6 +88,36 @@ describe("indexSbom place", () => {
     expect(names(index.place(item("b"))?.path)).toEqual(["a", "b"]);
     expect(names(index.place(item("a"))?.dependents)).toEqual(["b"]);
     expect(index.place(item("c"))?.path).toBeNull();
+  });
+
+  it("marks the SBOM's own component as the root", () => {
+    const model = { "bom-ref": "root", name: "model", version: "1", type: "machine-learning-model" };
+    const index = indexSbom({
+      metadata: { component: model },
+      components: [comp("a")],
+      dependencies: [{ ref: "root", dependsOn: ["r:a"] }],
+    });
+    const row = item("model", { ref: "root" });
+    expect(index.place(row)).toEqual({ root: true, dependents: [], direct: false, path: null });
+    expect(index.place(item("a"))?.root).toBe(false);
+  });
+
+  it("leaves every scanned artifact out of the dependents, as the server does", () => {
+    const target = (name: string) =>
+      comp(name, { type: "container", properties: [{ name: "bomlens:scan-target", value: "true" }] });
+    const index = indexSbom(
+      sbom(
+        [
+          { ref: "root", dependsOn: ["r:img1", "r:img2"] },
+          { ref: "r:img1", dependsOn: ["r:a"] },
+          { ref: "r:img2", dependsOn: ["r:a"] },
+          { ref: "r:b", dependsOn: ["r:a"] },
+        ],
+        [target("img1"), target("img2"), comp("a"), comp("b")],
+      ),
+    );
+    expect(names(index.place(item("a"))?.dependents)).toEqual(["b"]);
+    expect(names(index.place(item("a"))?.path)).toEqual(["img1", "a"]);
   });
 
   it("says nothing about position without a dependency graph", () => {

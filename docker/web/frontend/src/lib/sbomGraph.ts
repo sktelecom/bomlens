@@ -149,6 +149,25 @@ export async function loadSbom(
   return (await res.json()) as RawSbom;
 }
 
+const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();
+
+/** `loadSbom`, fetched and parsed once for all the screens showing one result.
+ *  `owner` is that result's component list: a reloaded or patched result brings a
+ *  new one, so a rewritten SBOM is read again, and the old copy is collected. */
+export function loadSbomCached(id: string | null | undefined, name: string, owner: object): Promise<RawSbom> {
+  let files = sbomCache.get(owner);
+  if (!files) sbomCache.set(owner, (files = new Map()));
+  const key = fileUrl(id, name);
+  let pending = files.get(key);
+  if (!pending) {
+    pending = loadSbom(id, name);
+    files.set(key, pending);
+    // A failure is not kept: the next request tries again.
+    pending.catch(() => files.delete(key));
+  }
+  return pending;
+}
+
 export function parseSbomGraph(
   sbom: RawSbom,
   vulnOf?: VulnLookup,

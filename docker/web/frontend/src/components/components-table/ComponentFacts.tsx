@@ -3,7 +3,7 @@
 
 import { CheckIcon, ChevronRightIcon, CopyIcon } from "@primer/octicons-react";
 import { IconButton, Link } from "@primer/react";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ComponentItem } from "@/lib/api";
@@ -20,27 +20,36 @@ const DEPENDENTS_SHOWN = 20;
  *  widening the table. */
 function Copyable({ value, label }: { value: string; label: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
   const copy = () => {
-    // Without clipboard access the value stays selectable by hand.
-    void navigator.clipboard?.writeText(value).then(
-      () => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 2000);
-      },
-      () => undefined,
+    const done = (ok: boolean) => {
+      setCopied(ok);
+      window.setTimeout(() => setCopied(null), 2000);
+    };
+    void navigator.clipboard.writeText(value).then(
+      () => done(true),
+      () => done(false),
     );
   };
   return (
     <span className="bl-comp-copy">
       <code className="bl-mono">{value}</code>
-      <IconButton
-        size="small"
-        variant="invisible"
-        icon={copied ? CheckIcon : CopyIcon}
-        aria-label={copied ? t("result.valueCopied") : t("result.copyValue", { name: label })}
-        onClick={copy}
-      />
+      {/* No button without clipboard access (an http address other than
+          localhost): the value stays selectable by hand. */}
+      {typeof navigator !== "undefined" && navigator.clipboard && (
+        <>
+          <IconButton
+            size="small"
+            variant="invisible"
+            icon={copied ? CheckIcon : CopyIcon}
+            aria-label={t("result.copyValue", { name: label })}
+            onClick={copy}
+          />
+          <span role="status" className={copied === false ? "bl-muted bl-small" : "bl-visually-hidden"}>
+            {copied === null ? "" : t(copied ? "result.valueCopied" : "result.copyFailed")}
+          </span>
+        </>
+      )}
     </span>
   );
 }
@@ -105,8 +114,9 @@ export function ComponentFactRows({ item, lookup }: { item: ComponentItem; looku
         <>
           <dt>{t("result.colHashes")}</dt>
           <dd data-testid="component-hashes">
-            {facts.hashes.map((h) => (
-              <div key={`${h.alg}-${h.content}`} className="bl-comp-hash">
+            {facts.hashes.map((h, i) => (
+              // The SBOM may repeat an entry, so the position is part of the key.
+              <div key={`${i}-${h.alg}-${h.content}`} className="bl-comp-hash">
                 <span className="bl-muted bl-small">{h.alg}</span>
                 <Copyable value={h.content} label={h.alg} />
               </div>
@@ -118,6 +128,13 @@ export function ComponentFactRows({ item, lookup }: { item: ComponentItem; looku
         <>
           <dt>{t("result.colDependents")}</dt>
           <dd className="bl-muted">{t("result.noDependencyGraph")}</dd>
+        </>
+      ) : place?.root ? (
+        <>
+          <dt>{t("result.colDependents")}</dt>
+          <dd className="bl-muted" data-testid="component-root">
+            {t("result.dependentsRoot")}
+          </dd>
         </>
       ) : place ? (
         <>
@@ -147,14 +164,15 @@ export function ComponentFactRows({ item, lookup }: { item: ComponentItem; looku
             {place.path ? (
               <ol className="bl-comp-path">
                 <li>{index.rootLabel || t("result.dependencyPathRoot")}</li>
-                {place.path.map((n, i) => (
-                  <Fragment key={n.id}>
-                    <li className="bl-mono">
+                {place.path.map((n, i) => {
+                  const last = i === place.path!.length - 1;
+                  return (
+                    <li key={n.id} className="bl-mono" aria-current={last ? "location" : undefined}>
                       <ChevronRightIcon size={12} className="bl-muted" />
-                      {i === place.path!.length - 1 ? <b>{nodeLabel(n)}</b> : nodeLabel(n)}
+                      {last ? <b>{nodeLabel(n)}</b> : nodeLabel(n)}
                     </li>
-                  </Fragment>
-                ))}
+                  );
+                })}
               </ol>
             ) : (
               <span className="bl-muted">{t("result.dependencyPathNone")}</span>

@@ -8,7 +8,7 @@
  * SBOM's own data; what it does not record stays empty.
  */
 import type { ComponentItem } from "./api";
-import { parseSbomGraph, refOf, type GraphNode, type RawComponent, type RawSbom } from "./sbomGraph";
+import { parseSbomGraph, refOf, scanTargetsOf, type GraphNode, type RawComponent, type RawSbom } from "./sbomGraph";
 
 export interface ComponentFacts {
   supplier?: { name: string; url?: string };
@@ -19,7 +19,11 @@ export interface ComponentFacts {
 }
 
 export interface DependencyPlace {
-  /** The components that depend on this one (the project itself left out). */
+  /** True when this is the SBOM's own component (metadata.component), which an
+   *  AI or dataset SBOM lists as a row: it has no dependents and no path. */
+  root: boolean;
+  /** The components that depend on this one (the project and the scanned
+   *  artifacts left out, as in the server's dependents count). */
   dependents: GraphNode[];
   /** True when the project depends on it directly. */
   direct: boolean;
@@ -100,6 +104,15 @@ export function indexSbom(sbom: RawSbom): SbomIndex {
     (children.get(source) ?? children.set(source, []).get(source)!).push(target);
   }
 
+  // The project and every scanned artifact are what was scanned, not components
+  // that depend on something (server.py's _dependent_counts applies the same
+  // rule; a merge of scans carries one artifact per input).
+  const scanned = new Set<string>();
+  const rootRefs = [root?.["bom-ref"], root?.purl];
+  for (const c of [root, ...scanTargetsOf(Array.isArray(sbom.components) ? sbom.components : [])]) {
+    for (const ref of [c?.["bom-ref"], c?.purl]) if (ref) scanned.add(ref);
+  }
+
   // Breadth first from the direct dependencies: each node is visited once, so a
   // cycle ends, and the chain it was first reached by is a shortest one.
   const cameFrom = new Map<string, string | null>();
@@ -123,11 +136,14 @@ export function indexSbom(sbom: RawSbom): SbomIndex {
     place: (item) => {
       const c = find(item);
       if (!graph.hasDependencies || !c) return null;
+      if (c === root || rootRefs.some((r) => r && (r === c["bom-ref"] || r === c.purl))) {
+        return { root: true, dependents: [], direct: false, path: null };
+      }
       // The graph may address it by bom-ref or by purl.
       const ids = [...new Set([refOf(c), c.purl].filter((v): v is string => Boolean(v)))];
       const dependents = [...new Set(ids.flatMap((id) => parents.get(id) ?? []))]
         .map((id) => nodes.get(id))
-        .filter((n): n is GraphNode => Boolean(n) && !n!.root);
+        .filter((n): n is GraphNode => Boolean(n) && !n!.root && !scanned.has(n!.id));
       const reached = ids.find((id) => cameFrom.has(id));
       let path: GraphNode[] | null = null;
       if (reached !== undefined) {
@@ -137,7 +153,7 @@ export function indexSbom(sbom: RawSbom): SbomIndex {
           if (node) path.unshift(node);
         }
       }
-      return { dependents, direct: ids.some((id) => nodes.get(id)?.direct), path };
+      return { root: false, dependents, direct: ids.some((id) => nodes.get(id)?.direct), path };
     },
   };
 }
