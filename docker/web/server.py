@@ -3035,6 +3035,40 @@ def _version_source(meta_props):
     return None
 
 
+def _dependent_counts(data):
+    """How many components depend on each ref, from CycloneDX dependencies[].
+    The root component and the scan target are what was scanned, not components
+    that depend on something, so their edges are not counted."""
+    skip = set()
+    meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
+    for c in [meta] + _scan_targets(data):
+        for key in (c.get("bom-ref"), c.get("purl")):
+            if isinstance(key, str) and key:
+                skip.add(key)
+    sources = {}
+    for d in _dicts(data.get("dependencies")):
+        source = d.get("ref")
+        if not isinstance(source, str) or source in skip:
+            continue
+        for target in _as_list(d.get("dependsOn")):
+            if isinstance(target, str) and target != source:
+                sources.setdefault(target, set()).add(source)
+    return sources
+
+
+def _supplier_name(c):
+    """CycloneDX component.supplier.name, or "" when the SBOM names none."""
+    name = _as_dict(c.get("supplier")).get("name")
+    return name.strip()[:200] if isinstance(name, str) else ""
+
+
+def _has_hash(c):
+    return any(
+        isinstance(h.get("content"), str) and h.get("content").strip()
+        for h in _dicts(c.get("hashes"))
+    )
+
+
 def sbom_summary(run_id):
     p = run_file(run_id, "_bom.json")
     if not p or not os.path.isfile(p):
@@ -3077,6 +3111,7 @@ def sbom_summary(run_id):
         comps = [c for c in comps if not any(c is t for t in targets)]
     risk_by_purl, risk_by_nv = _component_risk_index(run_id)
     scope_by_ref, has_deps = _scope_index(data)
+    dependents = _dependent_counts(data) if has_deps else {}
     rows = []
     for c in comps[:MAX_COMPONENT_ROWS]:
         # An untrusted (ANALYZE) SBOM may hold a scalar where a component object
@@ -3131,7 +3166,23 @@ def sbom_summary(run_id):
             "matchConfidence": match,
             "source": source,
             "copyright": c.get("copyright") or "",
+            # What the SBOM records about the component itself. The values (hashes,
+            # CPE) are read from the SBOM by the UI when a row is opened; these
+            # two only drive the "no supplier" and "no hash" filters.
+            "supplier": _supplier_name(c),
+            "hasHash": _has_hash(c),
         }
+        bom_ref = c.get("bom-ref")
+        if isinstance(bom_ref, str) and bom_ref:
+            row["ref"] = bom_ref
+
+        # How many components depend on this one. Omitted without a graph.
+        if has_deps:
+            users = set()
+            for key in (bom_ref, c.get("purl")):
+                if isinstance(key, str):
+                    users |= dependents.get(key, set())
+            row["dependents"] = len(users)
 
         # Scope: direct/transitive from the dependency graph (a component may be
         # addressed by bom-ref or purl). Omitted when the SBOM has no graph.
@@ -3501,6 +3552,9 @@ def sbom_summary(run_id):
     summary = {
         "components": len(comps),
         "componentList": rows,
+        # The rows carry supplier and hasHash. A summary saved without this (an
+        # older demo capture) cannot say a supplier or a hash is missing.
+        "componentFields": True,
         "truncated": len(comps) > MAX_COMPONENT_ROWS,
         "suggestIdentifyVendored": suggest,
         "sbomToolDegraded": degraded,

@@ -1,7 +1,7 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Severity } from "./api";
 import {
@@ -11,7 +11,7 @@ import {
   scanTargetOf,
   scanTargetsOf,
   type RawSbom,
-  type TreeNode,
+  type TreeNode, loadSbomCached
 } from "./sbomGraph";
 
 // A small CycloneDX SBOM with a metadata root, a dependency graph and licenses.
@@ -473,5 +473,23 @@ describe("findFirstMatch", () => {
   it("returns null when the predicate matches nothing", () => {
     const g = parseSbomGraph(BOM);
     expect(findFirstMatch(g.tree, (n) => n.name === "nope")).toBeNull();
+  });
+});
+
+describe("loadSbomCached", () => {
+  it("fetches once per result, again for a new one and after a failure", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ components: [] }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const owner: object[] = [];
+    await Promise.all([loadSbomCached("s", "a_bom.json", owner), loadSbomCached("s", "a_bom.json", owner)]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await loadSbomCached("s", "a_bom.json", []);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 500 } as never);
+    const other: object[] = [];
+    await expect(loadSbomCached("s", "a_bom.json", other)).rejects.toThrow("500");
+    await loadSbomCached("s", "a_bom.json", other);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    vi.unstubAllGlobals();
   });
 });

@@ -27,6 +27,13 @@ export interface ComponentFilters {
   /** Only components whose licence a person still has to decide: none declared,
    *  or a name that is not an identifier we can place. */
   licenseUnclear: boolean;
+  /** Only components the SBOM gives no value for: license, version, purl,
+   *  supplier or hash. */
+  noLicense: boolean;
+  noVersion: boolean;
+  noPurl: boolean;
+  noSupplier: boolean;
+  noHash: boolean;
 }
 
 export const EMPTY_FILTERS: ComponentFilters = {
@@ -39,9 +46,14 @@ export const EMPTY_FILTERS: ComponentFilters = {
   eolOnly: false,
   outdatedOnly: false,
   licenseUnclear: false,
+  noLicense: false,
+  noVersion: false,
+  noPurl: false,
+  noSupplier: false,
+  noHash: false,
 };
 
-export type ComponentSortKey = "name" | "version" | "type" | "scope" | "risk";
+export type ComponentSortKey = "name" | "version" | "type" | "scope" | "risk" | "dependents";
 export type SortDir = "asc" | "desc";
 
 const SEV_RANK: Record<Severity, number> = {
@@ -68,6 +80,13 @@ function nameOf(c: ComponentItem): string {
   return `${c.group} ${c.name}`.trim();
 }
 
+/** The filters that can be applied to these rows. A summary without
+ *  SbomSummary.componentFields says nothing about suppliers or hashes, so a link
+ *  carrying those filters must not empty the list with nothing to clear. */
+export function applicableFilters(f: ComponentFilters, componentFields: boolean | undefined): ComponentFilters {
+  return componentFields ? f : { ...f, noSupplier: false, noHash: false };
+}
+
 /** Whether a component passes every active filter. */
 export function matchesFilters(c: ComponentItem, f: ComponentFilters): boolean {
   const needle = f.query.trim().toLowerCase();
@@ -87,6 +106,13 @@ export function matchesFilters(c: ComponentItem, f: ComponentFilters): boolean {
   if (f.eolOnly && c.eol !== "true") return false;
   if (f.outdatedOnly && c.outdated !== "true") return false;
   if (f.licenseUnclear && !licenseNeedsDecision(c.licenses)) return false;
+  if (f.noLicense && c.licenses.length > 0) return false;
+  if (f.noVersion && c.version) return false;
+  if (f.noPurl && c.purl) return false;
+  // Compared with the exact value: a row without the field (an older summary) is
+  // not known to be missing it.
+  if (f.noSupplier && c.supplier !== "") return false;
+  if (f.noHash && c.hasHash !== false) return false;
   return true;
 }
 
@@ -101,7 +127,12 @@ export function hasActiveFilters(f: ComponentFilters): boolean {
       f.needsReview ||
       f.eolOnly ||
       f.outdatedOnly ||
-      f.licenseUnclear,
+      f.licenseUnclear ||
+      f.noLicense ||
+      f.noVersion ||
+      f.noPurl ||
+      f.noSupplier ||
+      f.noHash,
   );
 }
 
@@ -124,6 +155,12 @@ export function compareComponents(
     if (d !== 0) return factor * d;
     const c = (a.vulnCount ?? 0) - (b.vulnCount ?? 0);
     if (c !== 0) return factor * c;
+    return localeCompare(nameOf(a), nameOf(b));
+  }
+
+  if (key === "dependents") {
+    const d = (a.dependents ?? 0) - (b.dependents ?? 0);
+    if (d !== 0) return factor * d;
     return localeCompare(nameOf(a), nameOf(b));
   }
 

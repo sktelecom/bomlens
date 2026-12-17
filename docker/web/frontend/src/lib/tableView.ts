@@ -28,6 +28,7 @@ export const COMPONENT_COLUMNS: ColumnDef[] = [
   { id: "version", labelKey: "result.colVersion" },
   { id: "type", labelKey: "result.colType" },
   { id: "scope", labelKey: "result.colScope" },
+  { id: "dependents", labelKey: "result.colDependents" },
   { id: "risk", labelKey: "result.colRisk" },
   { id: "license", labelKey: "result.colLicense" },
 ];

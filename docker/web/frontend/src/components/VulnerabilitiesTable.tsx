@@ -380,7 +380,9 @@ export function VulnerabilitiesTable({
   const q = query.trim().toLowerCase();
   const filtering = Boolean(q || severityFilter || view !== "all");
   const compact = density === "compact";
-  const cols = ["auto", "auto", ...(showEpss ? ["auto"] : []), ...(showNvd ? ["auto"] : []), "minmax(360px, 1fr)", "minmax(96px, 168px)", ...(showIntroduced ? ["minmax(140px, 240px)"] : [])].join(" ");
+  // "max-content", not "auto": the cells have no minimum width of their own, so an auto
+  // column shrinks to nothing once the minimums of the later columns no longer fit.
+  const cols = ["max-content", "max-content", ...(showEpss ? ["max-content"] : []), ...(showNvd ? ["max-content"] : []), "minmax(356px, 1fr)", "minmax(96px, 168px)", ...(showIntroduced ? ["minmax(140px, 240px)"] : [])].join(" ");
   const truncated = items.length < security.TOTAL;
 
   const row = (v: VulnItem, inGroup: boolean) => {

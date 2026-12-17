@@ -33,6 +33,11 @@ describe("components query", () => {
       eolOnly: true,
       outdatedOnly: true,
       licenseUnclear: true,
+      noLicense: true,
+      noVersion: true,
+      noPurl: true,
+      noSupplier: true,
+      noHash: true,
     };
     const sort: ComponentSort = { key: "risk", dir: "desc" };
     const back = componentsFromQuery(componentsToQuery(filters, sort));

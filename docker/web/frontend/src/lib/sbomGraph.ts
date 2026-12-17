@@ -25,6 +25,9 @@ export interface RawComponent {
   purl?: string;
   type?: string;
   licenses?: unknown;
+  cpe?: unknown;
+  hashes?: unknown;
+  supplier?: unknown;
   properties?: { name?: string; value?: string }[];
 }
 
@@ -127,7 +130,7 @@ export function scanTargetOf(components: RawComponent[]): RawComponent | undefin
 }
 
 /** A component's stable key, matching how `dependencies[].ref` addresses it. */
-function refOf(c: RawComponent): string {
+export function refOf(c: RawComponent): string {
   return c["bom-ref"] || c.purl || `${c.group ? c.group + "/" : ""}${c.name}@${c.version}`;
 }
 
@@ -146,7 +149,31 @@ export async function loadSbom(
   return (await res.json()) as RawSbom;
 }
 
-export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
+const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();
+
+/** `loadSbom`, fetched and parsed once for all the screens showing one result.
+ *  `owner` is that result's component list: a reloaded or patched result brings a
+ *  new one, so a rewritten SBOM is read again, and the old copy is collected. */
+export function loadSbomCached(id: string | null | undefined, name: string, owner: object): Promise<RawSbom> {
+  let files = sbomCache.get(owner);
+  if (!files) sbomCache.set(owner, (files = new Map()));
+  const key = fileUrl(id, name);
+  let pending = files.get(key);
+  if (!pending) {
+    pending = loadSbom(id, name);
+    files.set(key, pending);
+    // A failure is not kept: the next request tries again.
+    pending.catch(() => files.delete(key));
+  }
+  return pending;
+}
+
+export function parseSbomGraph(
+  sbom: RawSbom,
+  vulnOf?: VulnLookup,
+  /** false leaves `tree` empty, for a caller that needs only nodes and edges. */
+  withTree = true,
+): SbomGraph {
   const allComponents = Array.isArray(sbom.components) ? sbom.components : [];
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
@@ -264,7 +291,9 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
 
   // ---- hierarchy tree ----
   let tree: TreeNode[];
-  if (!hasDependencies) {
+  if (!withTree) {
+    tree = [];
+  } else if (!hasDependencies) {
     // No dependency graph: flat list of components at depth 0.
     tree = components.map((c) => {
       const ref = refOf(c);

@@ -10,9 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.
+- The component detail in the web UI shows the supplier, hashes and CPE names the SBOM records, the components that depend on it, and the path to it from the project. Components can be sorted by the number of dependents and filtered to those with no license, version, purl, supplier or hash.
+- The web UI Overview shows the direct and transitive dependency counts and the share of components that have a license, version, purl, supplier and hash, each share linking to the components without it.
 
 ### Fixed
 
+- The web UI vulnerability table no longer collapses its Severity, CVSS and EPSS columns in a narrow window, and its header row no longer covers the first rows there.
+- A long value in a component's detail wraps inside the detail instead of widening the table.
 - SPDX exports keep component hashes.
 - SPDX exports list every tool that made the SBOM, including BomLens, and use a BomLens document namespace. They no longer name the converter's vendor as the creator.
 

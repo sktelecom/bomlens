@@ -1100,7 +1100,10 @@ a.bl-sevcell:focus-visible { outline: 2px solid var(--focus-outlineColor); outli
 .bl-v-scroll > [class*="ScrollableRegion"] { overflow: visible; }
 /* Below 1280px the table can be wider than the window: it scrolls sideways inside
  * its box (the head then stays with the table instead of the window). */
-@media (max-width: 1279px) { .bl-v-scroll { overflow-x: auto; } }
+/* The head sticks to that box there, so the 56px offset would push it down over the first rows. */
+@media (max-width: 1279px) { .bl-v-scroll { overflow-x: auto; } .bl-v-scroll thead { top: 0; } }
+/* Narrower cell padding on smaller windows, so the usual columns still fit one. */
+@media (max-width: 1439px) { .bl-v-table { --cell-padding-inline: var(--base-size-8); } .bl-v-table td, .bl-v-table th { padding-inline: var(--base-size-8) !important; } }
 .bl-v-table table { --table-font-size: var(--text-body-size-medium); }
 .bl-v-table td, .bl-v-table th { align-items: flex-start; min-width: 0; }
 .bl-v-table td[data-cell-align="end"], .bl-v-table th[data-cell-align="end"] { justify-content: flex-end; text-align: end; }

@@ -8,7 +8,7 @@ import type { ComponentItem } from "@/lib/api";
 import { severityFor, vulnSeverityIndex } from "@/lib/dependencies";
 import { defaultDependencyView, type DependencyView } from "@/lib/graphView";
 import type { RouteQuery } from "@/lib/route";
-import { loadSbom, parseSbomGraph, type SbomGraph } from "@/lib/sbomGraph";
+import { loadSbomCached, parseSbomGraph, type SbomGraph } from "@/lib/sbomGraph";
 import { dependenciesFromQuery } from "@/lib/section-query";
 
 import { DependencyGraph } from "./DependencyGraph";
@@ -16,6 +16,9 @@ import { DependencyTree } from "./DependencyTree";
 import { DepError, DepLoading } from "./dependencies/states";
 import { ViewSwitch } from "./dependencies/ViewSwitch";
 import "./dependencies/dependencies.css";
+
+/** One array for "none", so the effects keyed on the list do not rerun. */
+const NO_COMPONENTS: ComponentItem[] = [];
 
 /**
  * Fetches the raw `_bom.json` (when the section opens), parses the dependency
@@ -26,7 +29,7 @@ import "./dependencies/dependencies.css";
 export function DependenciesPanel({
   scanId,
   sbomFile,
-  components = [],
+  components = NO_COMPONENTS,
   query,
 }: {
   /** The scan's run_id, scoping the artifact fetch to its run folder. */
@@ -60,7 +63,7 @@ export function DependenciesPanel({
   useEffect(() => {
     let active = true;
     setState("loading");
-    void loadSbom(scanId, sbomFile)
+    void loadSbomCached(scanId, sbomFile, components)
       .then((sbom) => {
         if (!active) return;
         setGraph(parseSbomGraph(sbom, (n, v) => severityFor(vulnIndex, n, v)));
@@ -72,7 +75,7 @@ export function DependenciesPanel({
     return () => {
       active = false;
     };
-  }, [scanId, sbomFile, reloadKey, vulnIndex]);
+  }, [scanId, sbomFile, reloadKey, vulnIndex, components]);
 
   if (state === "loading") {
     return <DepLoading text={t("deps.loading")} />;

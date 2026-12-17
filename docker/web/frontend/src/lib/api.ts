@@ -111,6 +111,15 @@ export interface ComponentItem {
   source?: string;
   /** Copyright holder line, when the SBOM captured one. */
   copyright?: string;
+  /** The component's bom-ref, which the dependency graph addresses it by. */
+  ref?: string;
+  /** component.supplier.name, "" when the SBOM names none. Absent when the
+   *  summary predates the field (see SbomSummary.componentFields). */
+  supplier?: string;
+  /** Whether the SBOM records at least one hash for it. Absent as above. */
+  hasHash?: boolean;
+  /** How many components depend on it. Absent without a dependency graph. */
+  dependents?: number;
   /** End-of-life state from a bundled endoflife.date snapshot (enrich-eol.sh):
    *  "true" past upstream support, "false" still supported, "unknown" mapped but
    *  the cycle wasn't in the snapshot. Absent for unmapped components. */
@@ -178,6 +187,8 @@ export interface SbomSummary {
   componentList?: ComponentItem[];
   /** True when the SBOM has more components than the server returned. */
   truncated?: boolean;
+  /** The rows of componentList carry `supplier` and `hasHash`. */
+  componentFields?: boolean;
   /** The AI the scanned source uses (a source scan's ai-usage step). Absent
    *  when none was found. Not part of componentList, so it does not count
    *  toward an AI scan or the Models & datasets section. */
