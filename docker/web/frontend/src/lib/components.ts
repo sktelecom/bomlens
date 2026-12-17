@@ -28,7 +28,7 @@ export interface ComponentFilters {
    *  or a name that is not an identifier we can place. */
   licenseUnclear: boolean;
   /** Only components the SBOM gives no value for: license, version, purl,
-   *  supplier or hash. */
+   *  supplier or hash. File entries are never listed by these. */
   noLicense: boolean;
   noVersion: boolean;
   noPurl: boolean;
@@ -106,6 +106,9 @@ export function matchesFilters(c: ComponentItem, f: ComponentFilters): boolean {
   if (f.eolOnly && c.eol !== "true") return false;
   if (f.outdatedOnly && c.outdated !== "true") return false;
   if (f.licenseUnclear && !licenseNeedsDecision(c.licenses)) return false;
+  // A file entry is not a package: it is not missing a license, version, purl or
+  // supplier, so these filters and the Overview shares leave it out.
+  if (c.type === "file" && (f.noLicense || f.noVersion || f.noPurl || f.noSupplier || f.noHash)) return false;
   if (f.noLicense && c.licenses.length > 0) return false;
   if (f.noVersion && c.version) return false;
   if (f.noPurl && c.purl) return false;

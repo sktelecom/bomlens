@@ -98,6 +98,20 @@ case "$FORMAT" in
         if command -v syft >/dev/null 2>&1 && syft convert "$INPUT" -o "cyclonedx-json@$CDX_SPEC_VERSION=$OUTPUT" >/dev/null 2>&1 \
            && [ -s "$OUTPUT" ] && jq -e '.bomFormat=="CycloneDX"' "$OUTPUT" >/dev/null 2>&1; then
             echo "[convert] syft convert succeeded."
+            # A package with primaryPackagePurpose FILE is one file (as the SPDX
+            # export writes a file without a SHA-1); syft reads it as a library.
+            # One with a purl names a package and stays what syft made of it.
+            if [ "$FORMAT" = "SPDX-JSON" ] \
+               && jq -e 'any(.packages[]?; .primaryPackagePurpose == "FILE")' "$INPUT" >/dev/null 2>&1; then
+                jq --slurpfile src "$INPUT" '
+                    ([ $src[0].packages[]? | select(.primaryPackagePurpose == "FILE")
+                       | select(any(.externalRefs[]?; .referenceType == "purl") | not)
+                       | .SPDXID | ltrimstr("SPDXRef-") ]) as $files
+                    | .components |= map(if .["bom-ref"] as $ref | any($files[]; . == $ref)
+                                         then .type = "file" else . end)' "$OUTPUT" > "$OUTPUT.files.tmp" \
+                    && mv "$OUTPUT.files.tmp" "$OUTPUT"
+                rm -f "$OUTPUT.files.tmp"
+            fi
         elif [ "$FORMAT" = "SPDX-JSON" ]; then
             echo "[convert] WARN: syft convert unavailable/failed; using jq fallback (license-preserving)." >&2
             spdx_json_to_cdx

@@ -285,10 +285,10 @@ export function ComponentsTable({
   const cols = [
     "minmax(min(var(--bl-comp-name-min), 100%), 1fr)",
     // A long version wraps; every other column is as wide as its content, so a word is never split.
-    ...(shown.version ? ["minmax(6rem, max-content)"] : []),
+    ...(shown.version ? ["minmax(var(--bl-comp-version-min, 6rem), max-content)"] : []),
     ...(shown.type ? ["max-content"] : []),
     ...(shown.scope ? ["max-content"] : []),
-    ...(shown.dependents ? ["max-content"] : []),
+    ...(shown.dependents ? ["var(--bl-comp-dependents-width, max-content)"] : []),
     ...(shown.risk ? ["max-content"] : []),
     ...(shown.license ? ["max-content"] : []),
   ].join(" ");

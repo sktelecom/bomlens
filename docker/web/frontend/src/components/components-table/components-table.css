@@ -124,3 +124,17 @@
 .bl-comp-dependents { list-style: none; margin: 0; padding: 0; }
 .bl-comp-path { display: flex; flex-wrap: wrap; align-items: center; gap: var(--base-size-4); list-style: none; margin: 0; padding: 0; min-width: 0; }
 .bl-comp-path li { display: inline-flex; align-items: center; gap: var(--base-size-4); min-width: 0; overflow-wrap: anywhere; }
+
+/* A narrow table, such as a 1025px window with the sidebar open: the other columns give up
+ * room so that License, the last one, stays in view. The name wraps sooner, "Used by" takes two
+ * lines and a long version or license name takes less. */
+@container bl-comp (max-width: 919px) {
+  .bl-comp-scroll {
+    --bl-comp-name-min: 10rem;
+    --bl-comp-version-min: 5rem;
+    --bl-comp-dependents-width: 4.5rem;
+  }
+  .bl-comp-table thead th { white-space: normal; word-break: keep-all; }
+  .bl-comp-table tbody td:nth-child(2) .bl-comp-ver { max-width: 7rem; }
+  .bl-comp-liclabel { max-width: 6.5rem; }
+}

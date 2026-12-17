@@ -24,6 +24,7 @@ export function FieldsPanel({ result, scanId }: { result: DoneEvent; scanId: str
   const hasFields = Boolean(sbom?.componentFields);
   const rows = useMemo(() => fieldCoverage(list ?? [], hasFields), [list, hasFields]);
   if (rows.length === 0) return null;
+  const hasFiles = (list ?? []).some((c) => c.type === "file");
   const direct = sbom?.directCount ?? 0;
   const transitive = sbom?.transitiveCount ?? 0;
   return (
@@ -31,6 +32,11 @@ export function FieldsPanel({ result, scanId }: { result: DoneEvent; scanId: str
       {sbom?.truncated && (
         <p className="bl-muted bl-small bl-flat bl-box-body" data-testid="fields-basis">
           {t("overview.fields.basis", { shown: fmt(list?.length ?? 0), total: fmt(sbom.components) })}
+        </p>
+      )}
+      {hasFiles && (
+        <p className="bl-muted bl-small bl-flat bl-box-body" data-testid="fields-files">
+          {t("overview.fields.filesExcluded")}
         </p>
       )}
       <ul className="bl-ovlist">

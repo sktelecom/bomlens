@@ -11,6 +11,9 @@ so this adds it to the file it wrote:
 
   * the document and SBOM get the scanned project's name, and the SBOM's root
     element is the project instead of syft's blank wrapper package;
+  * every dependency edge whose two ends are in the file is written, those of
+    container images, firmware images and files included;
+  * the SHA-1 of zeros syft gives a file without a hash is removed;
   * container images and the distribution become packages, and the packages
     recorded as part of an image are related to it with `contains`;
   * component hashes become `verifiedUsing`;
@@ -35,6 +38,7 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import spdx_creators  # noqa: E402
+import spdx_dependencies  # noqa: E402
 ROOT_PREFIX = "SPDXRef:DocumentRoot-"
 NOASSERTION_LICENSE = "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
 PROP_IMAGE = "bomlens:container:image"
@@ -55,7 +59,7 @@ HEX = re.compile(r"^[0-9a-fA-F]+$")
 ID_UNSAFE = re.compile(r"[^A-Za-z0-9.-]")
 # Identifiers syft assigns in iteration order, which differs between runs.
 NUMBERED = re.compile(r"^SPDXRef:(Relationship|ListedLicense|DisjunctiveLicenseSet|"
-                      r"ConjunctiveLicenseSet|WithAdditionOperator|OrLaterOperator)-\d+$")
+                      r"ConjunctiveLicenseSet|WithAdditionOperator|OrLaterOperator|Person|Organization|ListedLicenseException)-\d+$")
 
 
 def props(component, name):
@@ -357,6 +361,50 @@ def correct_licenses(doc, cdx):
             element["relationshipType"] = "hasConcludedLicense"
 
 
+def drop_zero_hashes(doc):
+    """syft gives a file component without a hash a SHA-1 of zeros."""
+    for element in doc.of_type("software_File"):
+        if "verifiedUsing" not in element:
+            continue
+        element["verifiedUsing"] = [h for h in element["verifiedUsing"]
+                                    if not spdx_dependencies.is_zero(h.get("algorithm") or "",
+                                                                     h.get("hashValue") or "")]
+        if not element["verifiedUsing"]:
+            del element["verifiedUsing"]
+
+
+def add_dependencies(doc, cdx):
+    """The dependency edges syft leaves out (spdx_dependencies.py)."""
+    described = next(iter(root_ids(doc)), None)
+    ids = spdx_dependencies.match_packages(cdx, [
+        (p["spdxId"], p.get("software_packageUrl"), p.get("name"), p.get("software_packageVersion"))
+        for p in doc.of_type("software_Package")], described)
+    ids.update(spdx_dependencies.match_files(cdx, [
+        (f["spdxId"], f.get("name") or "",
+         {(h["algorithm"], h["hashValue"].lower()) for h in f.get("verifiedUsing", [])})
+        for f in doc.of_type("software_File")], ALGORITHMS))
+    have = {(e.get("from"), t) for e in doc.of_type("Relationship")
+            if e.get("relationshipType") == "dependsOn" for t in e.get("to", [])}
+    pairs, lost = spdx_dependencies.edges(cdx, ids)
+    missing = {}
+    for dependent, dependency in pairs:
+        if (dependent, dependency) not in have:
+            missing.setdefault(dependent, []).append(dependency)
+    by_dependent = {}
+    for element in doc.of_type("Relationship"):
+        if element.get("relationshipType") == "dependsOn":
+            by_dependent.setdefault(element.get("from"), element)
+    for dependent, dependencies in missing.items():
+        existing = by_dependent.get(dependent)
+        if existing:
+            existing["to"] = existing["to"] + dependencies
+        else:
+            doc.relate(dependent, "dependsOn", dependencies)
+    if lost:
+        print("[spdx3] WARN: %d dependency edge(s) name a component the SPDX file does not hold." % lost,
+              file=sys.stderr)
+
+
 def references(value, mapping):
     if isinstance(value, str):
         return mapping.get(value, value)
@@ -478,9 +526,11 @@ def main():
         with open(target, encoding="utf-8") as fh:
             doc = Document(json.load(fh))
         set_root(doc, cdx)
+        drop_zero_hashes(doc)
         add_containers(doc, cdx)
         add_hashes(doc, cdx)
         add_declared(doc, cdx)
+        add_dependencies(doc, cdx)
         correct_licenses(doc, cdx)
         set_creators(doc, cdx)
         data = finish(doc, stable)

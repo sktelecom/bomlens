@@ -1381,6 +1381,7 @@
       "hash": "Hash",
       "share": "{{percent}}% ({{have}} of {{total}})",
       "showMissing": "{{field}}: show the {{missing}} without it",
+      "filesExcluded": "File entries are not counted.",
       "basis": "Counted over the first {{shown}} of {{total}} components."
     },
     "needsAttention": "Needs attention",

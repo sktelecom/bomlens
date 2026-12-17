@@ -438,7 +438,8 @@ test.describe("states", () => {
 });
 
 for (const lang of ["en", "ko"] as const) {
-  for (const width of [1024, 1280, 1440]) {
+  // 1028px is the narrowest table: the sidebar is open beside it.
+  for (const width of [1024, 1028, 1280, 1440]) {
     test(`layout at ${width}px (${lang}): names whole, table as wide as the page, nothing scrolls inside, head sticks at 56px`, async ({ page }) => {
       const many = Array.from({ length: 80 }, (_, i) =>
         mk({
@@ -509,6 +510,9 @@ for (const lang of ["en", "ko"] as const) {
       expect(Math.abs(m.boxRight - m.barRight)).toBeLessThan(1.5);
       expect(m.squeezed, "no cell outside the name is squeezed, split or cut").toBe(0);
       expect(m.clipped, "no column is clipped at the table's edge").toBeLessThanOrEqual(1);
+
+      // A table of 880px or less is its own sideways scroll box, and the head sticks to that box.
+      if (width === 1028) return;
 
       // Scroll the page: the head stays 56px from the top.
       await page.mouse.move(400, 500);
