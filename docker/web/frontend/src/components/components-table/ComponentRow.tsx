@@ -14,11 +14,14 @@ import { useFormatNumber } from "@/lib/format";
 import { componentRiskTier, worstLicense } from "@/lib/licenses";
 import { scanHash } from "@/lib/route";
 
+import { ComponentFactRows, type SbomLookup } from "./ComponentFacts";
+
 /** Which optional columns the table is showing right now. */
 export interface ShownColumns {
   version: boolean;
   type: boolean;
   scope: boolean;
+  dependents: boolean;
   risk: boolean;
   license: boolean;
 }
@@ -36,6 +39,8 @@ export interface RowProps {
   /** When the End of life or Outdated filter is on, the second line leaves out the word the filter already says. */
   eolFilter: boolean;
   outdatedFilter: boolean;
+  /** The raw SBOM, passed to the open row only. */
+  lookup?: SbomLookup;
   onPickVulns?: (name: string) => void;
   onPickDependency?: (name: string, version?: string) => void;
 }
@@ -143,11 +148,13 @@ function SectionLink({
 
 function Detail({
   c,
+  lookup,
   scanId,
   onPickVulns,
   onPickDependency,
 }: {
   c: ComponentItem;
+  lookup?: SbomLookup;
   scanId?: string | null;
   onPickVulns?: (name: string) => void;
   onPickDependency?: (name: string, version?: string) => void;
@@ -163,6 +170,7 @@ function Detail({
             <dd className="bl-mono">{c.purl}</dd>
           </>
         ) : null}
+        <ComponentFactRows item={c} lookup={lookup} />
         {c.source ? (
           <>
             <dt>{t("result.colSource")}</dt>
@@ -252,6 +260,7 @@ function ComponentRowImpl({
   scanId,
   eolFilter,
   outdatedFilter,
+  lookup,
   onPickVulns,
   onPickDependency,
 }: RowProps) {
@@ -327,6 +336,11 @@ function ComponentRowImpl({
             )}
           </Table.Cell>
         )}
+        {shown.dependents && (
+          <Table.Cell>
+            <span className="bl-num bl-muted">{c.dependents ?? "-"}</span>
+          </Table.Cell>
+        )}
         {shown.risk && (
           <Table.Cell>
             {c.maxSeverity ? <SeverityLabel severity={c.maxSeverity} count={c.vulnCount || undefined} /> : <span className="bl-muted">-</span>}
@@ -367,7 +381,7 @@ function ComponentRowImpl({
       {isOpen && (
         <Table.Row id={detailId}>
           <Table.Cell className="bl-comp-detail">
-            <Detail c={c} scanId={scanId} onPickVulns={onPickVulns} onPickDependency={onPickDependency} />
+            <Detail c={c} lookup={lookup} scanId={scanId} onPickVulns={onPickVulns} onPickDependency={onPickDependency} />
           </Table.Cell>
         </Table.Row>
       )}

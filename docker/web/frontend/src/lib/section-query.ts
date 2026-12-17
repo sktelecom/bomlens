@@ -31,7 +31,7 @@ export type VulnSort = { key: VulnSortKey; dir: SortDir };
 /** The Vulnerabilities table opens worst-first; that ordering needs no query. */
 export const DEFAULT_VULN_SORT: VulnSort = { key: "severity", dir: "desc" };
 
-const COMPONENT_SORT_KEYS: ComponentSortKey[] = ["name", "version", "type", "scope", "risk"];
+const COMPONENT_SORT_KEYS: ComponentSortKey[] = ["name", "version", "type", "scope", "risk", "dependents"];
 const VULN_SORT_KEYS: VulnSortKey[] = ["severity", "cvss", "epss", "nvdSeverity"];
 
 /** Boolean filters travel as `1`; absent means off. */
@@ -42,6 +42,11 @@ const COMPONENT_FLAGS = {
   eol: "eolOnly",
   outdated: "outdatedOnly",
   licensecheck: "licenseUnclear",
+  nolicense: "noLicense",
+  noversion: "noVersion",
+  nopurl: "noPurl",
+  nosupplier: "noSupplier",
+  nohash: "noHash",
 } as const satisfies Record<string, keyof ComponentFilters>;
 
 function dirOf(v: string | undefined, fallback: SortDir): SortDir {

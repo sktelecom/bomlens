@@ -2080,6 +2080,43 @@ then
 else
     fail "Risk/Scope join produced wrong values (see assertion above)"
 fi
+echo "== component fields and dependents (sbom_summary) =="
+# Supplier, "has a hash" and the number of components depending on each row. The
+# root's own edges do not count, a cycle counts once per side, and a flat SBOM
+# has no dependents at all.
+cat > "$OUT/fields_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"bom-ref":"root","name":"fields","version":"1.0"}},
+ "components":[
+   {"bom-ref":"a","name":"a","version":"1","supplier":{"name":"Acme"},"hashes":[{"alg":"SHA-256","content":"ab"}]},
+   {"bom-ref":"b","name":"b","version":"1","supplier":"not-an-object","hashes":[{"alg":"MD5"}]},
+   {"name":"c","version":"1","purl":"pkg:npm/c@1","hashes":"x"}
+ ],
+ "dependencies":[
+   {"ref":"root","dependsOn":["a"]},
+   {"ref":"a","dependsOn":["b","pkg:npm/c@1","a"]},
+   {"ref":"b","dependsOn":["a","pkg:npm/c@1","pkg:npm/c@1"]}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("fields_1.0")
+assert s["componentFields"] is True, s
+rows = {r["name"]: r for r in s["componentList"]}
+assert (rows["a"]["supplier"], rows["a"]["hasHash"], rows["a"]["ref"]) == ("Acme", True, "a"), rows["a"]
+assert (rows["b"]["supplier"], rows["b"]["hasHash"]) == ("", False), rows["b"]
+assert rows["c"]["hasHash"] is False and "ref" not in rows["c"], rows["c"]
+assert [rows[n]["dependents"] for n in "abc"] == [1, 1, 2], rows
+flat = server.sbom_summary("flat_1.0")["componentList"][0]
+assert "dependents" not in flat, flat
+PY
+then
+    pass "rows carry supplier, hasHash and dependents (self-edge, root edge, flat SBOM)"
+else
+    fail "component fields or dependents are wrong (see assertion above)"
+fi
 echo "== EOL flag surfaced + counted (sbom_summary) =="
 # enrich-eol.sh writes bomlens:eol / bomlens:eol:date on mapped components.
 # sbom_summary must surface them per-row (eol/eolDate) and aggregate: eolCount =

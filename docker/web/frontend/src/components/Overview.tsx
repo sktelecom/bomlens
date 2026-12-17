@@ -19,6 +19,7 @@ import { AiSummaryCard } from "./AiSummaryCard";
 import { AiUsageCard } from "./AiUsageCard";
 import { AttentionBox } from "./overview/Attention";
 import { ComparisonBox } from "./overview/Comparison";
+import { FieldsPanel } from "./overview/Fields";
 import { MatchReview } from "./overview/MatchReview";
 import { FailureBanner, OverviewNotices } from "./overview/Notices";
 import { builtWith, buildToolWhyKey } from "@/lib/buildTool";
@@ -140,6 +141,7 @@ export function Overview({
         <div className="bl-ov-col">
           {result.security && <SeverityPanel security={result.security} scanId={scanId} completeness={result.completeness} />}
           <LicensePanel result={result} scanId={scanId} />
+          <FieldsPanel result={result} scanId={scanId} />
           <SectionsBox result={result} scanId={scanId} hasDeps={hasDeps} />
         </div>
       </div>

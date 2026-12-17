@@ -138,6 +138,8 @@ export function ResultSection({
           items={result.sbom?.componentList ?? []}
           total={result.sbom?.components ?? 0}
           truncated={result.sbom?.truncated}
+          componentFields={result.sbom?.componentFields}
+          sbomFile={sbomFileName(result)}
           scanId={scanId}
           query={query}
           onQueryChange={onQueryChange}

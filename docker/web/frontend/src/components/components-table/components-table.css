@@ -12,6 +12,12 @@
  */
 
 .bl-comp-gap { margin-top: var(--base-size-16); }
+.bl-comp { container: bl-comp / inline-size; --bl-comp-name-min: 20rem; }
+/* A smaller window gives the other columns room: a shorter name minimum and narrower padding. */
+@media (max-width: 1439px) {
+  .bl-comp { --bl-comp-name-min: 16rem; }
+  .bl-comp-table td, .bl-comp-table th { padding-inline: var(--base-size-8) !important; }
+}
 
 /* The search takes what the buttons leave, never less than a readable width. */
 .bl-comp-search { flex: 1 1 14rem; min-width: 14rem; max-width: 32rem; }
@@ -40,6 +46,13 @@
  * the sticky head works against the window. */
 .bl-comp-scroll > [class*="ScrollableRegion"] { overflow: visible; }
 
+/* When the columns still cannot fit, the table scrolls sideways inside its box instead of being
+ * cut. The head then sticks to that box, so it takes no offset. */
+@container bl-comp (max-width: 880px) {
+  .bl-comp-scroll { overflow-x: auto; }
+  .bl-comp-scroll thead { top: 0; }
+}
+
 .bl-comp-table table { --table-font-size: var(--text-body-size-medium); }
 .bl-comp-table td, .bl-comp-table th { align-items: flex-start; min-width: 0; }
 .bl-comp-table thead th { white-space: nowrap; }
@@ -47,7 +60,7 @@
  * A version is the one exception: a long build string wraps anywhere rather than overlapping its neighbour. */
 .bl-comp-table tbody td { white-space: nowrap; }
 .bl-comp-table tbody th { white-space: normal; overflow-wrap: break-word; word-break: normal; }
-.bl-comp-table tbody td:nth-child(2) .bl-comp-ver { white-space: normal; overflow-wrap: anywhere; }
+.bl-comp-table tbody td:nth-child(2) .bl-comp-ver { display: inline-block; max-width: 14rem; white-space: normal; overflow-wrap: anywhere; }
 .bl-comp-table td [class*="prc-Label-Label"] { overflow-wrap: normal; word-break: normal; white-space: nowrap; }
 .bl-comp-table td > div { min-width: 0; }
 .bl-comp-row { cursor: pointer; }
@@ -96,8 +109,18 @@
 
 /* The detail row spans every column. */
 .bl-comp-table .bl-comp-detail { grid-column: 1 / -1; display: block; background: var(--bgColor-muted); }
-.bl-comp-detailbody { padding: var(--base-size-4) var(--base-size-16) var(--base-size-8) var(--base-size-40); }
+/* It spans every column: without containment a long value in it would widen the columns. */
+.bl-comp-detailbody { contain: inline-size; width: 100%; max-width: 100cqw; position: sticky; left: 0; white-space: normal; padding: var(--base-size-4) var(--base-size-16) var(--base-size-8) var(--base-size-40); box-sizing: border-box; }
 .bl-comp-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--base-size-6) var(--base-size-16); margin: 0; font-size: var(--text-body-size-medium); }
 .bl-comp-kv dt { color: var(--fgColor-muted); font-weight: 600; }
 .bl-comp-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .bl-comp-licdd, .bl-comp-vulndd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--base-size-4) var(--base-size-12); }
+
+/* Values read from the SBOM: long ones wrap inside the detail row. */
+.bl-comp-copy { display: flex; align-items: center; gap: var(--base-size-4); min-width: 0; }
+.bl-comp-copy code { min-width: 0; overflow-wrap: anywhere; font-size: var(--text-body-size-small); }
+.bl-comp-copy button { flex: none; }
+.bl-comp-hash { display: grid; grid-template-columns: 5rem minmax(0, 1fr); align-items: center; gap: var(--base-size-8); }
+.bl-comp-dependents { list-style: none; margin: 0; padding: 0; }
+.bl-comp-path { display: flex; flex-wrap: wrap; align-items: center; gap: var(--base-size-4); list-style: none; margin: 0; padding: 0; min-width: 0; }
+.bl-comp-path li { display: inline-flex; align-items: center; gap: var(--base-size-4); min-width: 0; overflow-wrap: anywhere; }

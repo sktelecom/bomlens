@@ -10,15 +10,19 @@ import { useTranslation } from "react-i18next";
 import { ActiveFilters, FilterMenu, SortHeader } from "@/components/primer";
 import { useDensity } from "@/components/ui/density-toggle";
 import type { ComponentItem } from "@/lib/api";
+import { indexSbom } from "@/lib/componentDetail";
 import {
   type ComponentFilters,
   type ComponentSortKey,
+  EMPTY_FILTERS,
+  matchesFilters,
   selectComponents,
   type SortDir,
 } from "@/lib/components";
 import { componentCsvRows, csvFilename, downloadCsv, toCsv } from "@/lib/csv";
 import { licenseNeedsDecision } from "@/lib/licenses";
 import { buildQuery, parseQuery, type RouteQuery } from "@/lib/route";
+import { loadSbom } from "@/lib/sbomGraph";
 import { componentsFromQuery, componentsToQuery } from "@/lib/section-query";
 import type { Density } from "@/lib/tableDensity";
 import {
@@ -31,6 +35,7 @@ import {
 } from "@/lib/tableView";
 
 import { ChunkedBody } from "./components-table/ChunkedBody";
+import type { SbomLookup } from "./components-table/ComponentFacts";
 import { ComponentRow, type ShownColumns } from "./components-table/ComponentRow";
 import { type CheckItem, CheckMenu, ViewMenu } from "./components-table/menus";
 import "./components-table/components-table.css";
@@ -41,6 +46,10 @@ interface Props {
   truncated?: boolean;
   /** The scan's id, so an export says which scan it came from. */
   scanId?: string | null;
+  /** The `_bom.json` artifact, read when a row is opened. */
+  sbomFile?: string;
+  /** The rows say whether a supplier and a hash are recorded. */
+  componentFields?: boolean;
   /** Filter and sort state from the URL: what a shared link or a reload
    *  restores, and what a global-search term or a picked license arrives as. */
   query?: RouteQuery;
@@ -94,6 +103,8 @@ export function ComponentsTable({
   total,
   truncated,
   scanId,
+  sbomFile,
+  componentFields,
   query,
   onQueryChange,
   onPickVulns,
@@ -130,6 +141,28 @@ export function ComponentsTable({
 
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [density, setDensity] = useDensity();
+
+  // The raw SBOM can be large, so it is fetched only once a row is opened, and
+  // kept for the rows opened after it.
+  const [lookup, setLookup] = useState<SbomLookup | undefined>(undefined);
+  const wanted = openKey !== null && Boolean(sbomFile);
+  const loadedRef = useRef<string>("");
+  useEffect(() => {
+    const key = `${scanId ?? ""}/${sbomFile ?? ""}`;
+    if (!wanted || !sbomFile || loadedRef.current === key) return;
+    loadedRef.current = key;
+    setLookup({ state: "loading" });
+    loadSbom(scanId, sbomFile)
+      .then((sbom) => {
+        if (loadedRef.current === key) setLookup({ state: "ready", index: indexSbom(sbom) });
+      })
+      .catch(() => {
+        if (loadedRef.current !== key) return;
+        // Opening another row tries again.
+        loadedRef.current = "";
+        setLookup({ state: "error" });
+      });
+  }, [wanted, openKey, scanId, sbomFile]);
   // Only what the reader chose is stored. A column with one value says nothing per row, so Type
   // is also hidden at render time when every component has the same type, until the reader
   // shows it (remembered by a flag of its own, not by the hidden list).
@@ -156,6 +189,7 @@ export function ComponentsTable({
       eol: items.some((c) => c.eol === "true"),
       outdated: items.some((c) => c.outdated === "true"),
       licenseUnclear: items.some((c) => licenseNeedsDecision(c.licenses)),
+      dependents: items.some((c) => c.dependents !== undefined),
     }),
     [items],
   );
@@ -164,7 +198,7 @@ export function ComponentsTable({
   // reader has hidden. A column the scan has no data for is not offered, so the
   // menu never lists a column that would come up empty.
   const available: Record<string, boolean> = useMemo(
-    () => ({ version: true, type: true, scope: avail.scope, risk: avail.vulns, license: true }),
+    () => ({ version: true, type: true, scope: avail.scope, dependents: avail.dependents, risk: avail.vulns, license: true }),
     [avail],
   );
   const shown: ShownColumns = useMemo(() => {
@@ -173,6 +207,7 @@ export function ComponentsTable({
       version: shows("version"),
       type: shows("type"),
       scope: shows("scope"),
+      dependents: shows("dependents"),
       risk: shows("risk"),
       license: shows("license"),
     };
@@ -220,16 +255,22 @@ export function ComponentsTable({
   }
 
   const patch = (p: Partial<ComponentFilters>) => setFilters((f) => ({ ...f, ...p }));
+  // A count is read largest first, so its column starts there.
   const onSort = (key: ComponentSortKey) =>
-    setSort((s) => (s?.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
+    setSort((s) =>
+      s?.key === key
+        ? { key, dir: s.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: key === "dependents" ? "desc" : "asc" },
+    );
 
-  // The name keeps at least 20rem and takes whatever the others leave.
+  // The name keeps its minimum (components-table.css) and takes whatever the others leave.
   const cols = [
-    "minmax(min(20rem, 100%), 1fr)",
+    "minmax(min(var(--bl-comp-name-min), 100%), 1fr)",
     // A long version wraps; every other column is as wide as its content, so a word is never split.
-    ...(shown.version ? ["fit-content(14rem)"] : []),
+    ...(shown.version ? ["minmax(6rem, max-content)"] : []),
     ...(shown.type ? ["max-content"] : []),
     ...(shown.scope ? ["max-content"] : []),
+    ...(shown.dependents ? ["max-content"] : []),
     ...(shown.risk ? ["max-content"] : []),
     ...(shown.license ? ["max-content"] : []),
   ].join(" ");
@@ -241,6 +282,17 @@ export function ComponentsTable({
       checked: Boolean(filters[id]),
       onToggle: () => patch({ [id]: !filters[id] } as Partial<ComponentFilters>),
     };
+  const missingFilters = [
+    ["noLicense", "result.filterNoLicense"],
+    ["noVersion", "result.filterNoVersion"],
+    ["noPurl", "result.filterNoPurl"],
+    ...(componentFields
+      ? ([
+          ["noSupplier", "result.filterNoSupplier"],
+          ["noHash", "result.filterNoHash"],
+        ] as const)
+      : []),
+  ] as const;
   // The toggles, as one menu. Only the ones this scan has data for appear.
   const filterItems = [
     flag("hasVulns", t("result.filterHasVulns"), avail.vulns),
@@ -251,6 +303,12 @@ export function ComponentsTable({
     // Offered only when there is something to narrow to: on a tree whose licences
     // all resolved, the filter would return the whole table and say nothing.
     flag("licenseUnclear", t("result.filterLicenseUnclear"), avail.licenseUnclear),
+    // "No value": offered when it would narrow the list (some lack it and some do
+    // not), or while it is on, so a link from the Overview stays removable.
+    ...missingFilters.map(([id, labelKey]) => {
+      const missing = items.filter((c) => matchesFilters(c, { ...EMPTY_FILTERS, [id]: true })).length;
+      return flag(id, t(labelKey), filters[id] || (missing > 0 && missing < items.length));
+    }),
   ].filter(Boolean) as CheckItem[];
 
   const columnItems: CheckItem[] = COMPONENT_COLUMNS.filter((c) => available[c.id]).map((c) => ({
@@ -338,6 +396,11 @@ export function ComponentsTable({
             eolOnly: false,
             outdatedOnly: false,
             licenseUnclear: false,
+            noLicense: false,
+            noVersion: false,
+            noPurl: false,
+            noSupplier: false,
+            noHash: false,
           })
         }
         summary={
@@ -372,6 +435,7 @@ export function ComponentsTable({
                   {shown.version && sortHeader("version", t("result.colVersion"))}
                   {shown.type && sortHeader("type", t("result.colType"))}
                   {shown.scope && sortHeader("scope", t("result.colScope"))}
+                  {shown.dependents && sortHeader("dependents", t("result.colDependents"))}
                   {shown.risk && sortHeader("risk", t("result.colRisk"))}
                   {shown.license && <Table.Header>{t("result.colLicense")}</Table.Header>}
                 </Table.Row>
@@ -396,6 +460,7 @@ export function ComponentsTable({
                       scanId={scanId}
                       eolFilter={filters.eolOnly}
                       outdatedFilter={filters.outdatedOnly}
+                      lookup={openKey === key ? lookup : undefined}
                       onPickVulns={onPickVulns}
                       onPickDependency={onPickDependency}
                     />

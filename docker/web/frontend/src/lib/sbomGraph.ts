@@ -25,6 +25,9 @@ export interface RawComponent {
   purl?: string;
   type?: string;
   licenses?: unknown;
+  cpe?: unknown;
+  hashes?: unknown;
+  supplier?: unknown;
   properties?: { name?: string; value?: string }[];
 }
 
@@ -127,7 +130,7 @@ export function scanTargetOf(components: RawComponent[]): RawComponent | undefin
 }
 
 /** A component's stable key, matching how `dependencies[].ref` addresses it. */
-function refOf(c: RawComponent): string {
+export function refOf(c: RawComponent): string {
   return c["bom-ref"] || c.purl || `${c.group ? c.group + "/" : ""}${c.name}@${c.version}`;
 }
 
@@ -146,7 +149,12 @@ export async function loadSbom(
   return (await res.json()) as RawSbom;
 }
 
-export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
+export function parseSbomGraph(
+  sbom: RawSbom,
+  vulnOf?: VulnLookup,
+  /** false leaves `tree` empty, for a caller that needs only nodes and edges. */
+  withTree = true,
+): SbomGraph {
   const allComponents = Array.isArray(sbom.components) ? sbom.components : [];
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
@@ -264,7 +272,9 @@ export function parseSbomGraph(sbom: RawSbom, vulnOf?: VulnLookup): SbomGraph {
 
   // ---- hierarchy tree ----
   let tree: TreeNode[];
-  if (!hasDependencies) {
+  if (!withTree) {
+    tree = [];
+  } else if (!hasDependencies) {
     // No dependency graph: flat list of components at depth 0.
     tree = components.map((c) => {
       const ref = refOf(c);
