@@ -64,8 +64,9 @@ def main():
     for package in spdx.get("packages") or []:
         purl = next((r.get("referenceLocator") for r in package.get("externalRefs") or []
                      if r.get("referenceType") == "purl"), None)
-        found = sets.get(purl) if purl in sets else sets.get(
-            (package.get("name") or "", package.get("versionInfo") or ""))
+        # A package with a purl is matched by it alone: a component without one
+        # that shares its name and version may be something else.
+        found = sets.get(purl or (package.get("name") or "", package.get("versionInfo") or ""))
         if not found or len(found) != 1 or not next(iter(found)):
             continue
         package["checksums"] = [{"algorithm": a, "checksumValue": v}

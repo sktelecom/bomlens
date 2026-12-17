@@ -8685,6 +8685,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": "no CycloneDX SBOM for this scan"}))
             return
         spdx = bom[: -len("_bom.json")] + SPDX_EXPORTS[version][1]
+        source = (scanmeta(rid) or {}).get("source")
+        if version == "3.0.1" and source in ("ai-model", "model-upload", "ai-declare"):
+            self._send(400, json.dumps({"error": "an AI scan has its own SPDX 3.0.1 document"}))
+            return
 
         if not os.path.isfile(spdx):
             if not (spdx_convert_usable() if version == "2.3" else spdx3_convert_usable()):

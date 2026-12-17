@@ -1340,6 +1340,12 @@ fi
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx-export?id=spdxrun_1.0&version=9")
 [ "$code" = "400" ] && pass "/spdx-export rejects an unknown version (400)" || fail "/spdx-export unknown version returned $code"
 
+mkdir -p "$OUT/spdxai_1.0"
+echo '{"bomFormat":"CycloneDX"}' > "$OUT/spdxai_1.0/spdxai_1.0_bom.json"
+echo '{"source":"ai-model"}' > "$OUT/spdxai_1.0/$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import server;print(server.SCANMETA_NAME)' "$ROOT_DIR/docker/web")"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/spdx-export?id=spdxai_1.0&version=3.0.1")
+[ "$code" = "400" ] && pass "/spdx-export refuses the software 3.0.1 export for an AI scan (400)" || fail "/spdx-export AI scan returned $code"
+
 echo "== SPDX 3.0.1 AI document and the publisher's declaration =="
 # The document is written from the finished CycloneDX BOM plus a declaration the
 # UI saves after the scan. A saved declaration is checked against the scan

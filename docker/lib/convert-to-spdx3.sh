@@ -32,7 +32,7 @@ fi
 # Written under a temporary name: a half-made file must never be taken for the
 # finished export (the web UI returns an existing file as it is).
 PART="${OUTPUT}.part"
-trap 'rm -f "$PART"' EXIT
+trap 'rm -f "$PART" "$PART.tmp"' EXIT
 
 if ! SYFT_CHECK_FOR_APP_UPDATE=false syft convert "$INPUT" -o spdx-json@3.0="$PART" >/dev/null 2>&1; then
     echo "[spdx3] ERROR: syft convert to SPDX 3.0.1 failed for: $INPUT" >&2

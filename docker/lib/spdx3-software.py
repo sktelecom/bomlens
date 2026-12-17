@@ -192,7 +192,9 @@ def root_ids(doc):
 
 def add_containers(doc, cdx):
     components = list(walk(cdx.get("components")))
-    carried = [c for c in components if c.get("type") in ("container", "operating-system")]
+    # Top level only, as in the SPDX 2.3 export (spdx-containers.py).
+    carried = [c for c in cdx.get("components") or []
+               if isinstance(c, dict) and c.get("type") in ("container", "operating-system")]
     if not carried:
         return
     images, added = {}, []
@@ -251,6 +253,8 @@ def add_hashes(doc, cdx):
     skipped = 0
     for key, found in sets.items():
         packages = index.get(key, [])
+        if isinstance(key, tuple):
+            packages = [p for p in packages if not p.get("software_packageUrl")]
         if len(found) != 1:
             # The same package listed with different bytes: which SPDX package
             # is which cannot be told, so neither gets a checksum.

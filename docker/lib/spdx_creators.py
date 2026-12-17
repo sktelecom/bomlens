@@ -54,7 +54,7 @@ def main():
             cdx = json.load(fh)
         with open(target, encoding="utf-8") as fh:
             spdx = json.load(fh)
-        creators = ["Organization: %s%s" % (a["name"], " (%s)" % a["email"] if a.get("email") else "")
+        creators = ["Person: %s%s" % (a["name"], " (%s)" % a["email"] if a.get("email") else "")
                     for a in authors(cdx)]
         creators += ["Tool: %s%s" % (n, "-" + v if v else "") for n, v in tools(cdx)]
         if creators:
