@@ -75,13 +75,16 @@ def described_package(spdx):
 
 
 def is_blank(package):
-    """A wrapper syft invented and never filled in."""
+    """A wrapper syft invented and never filled in.
+
+    Depending on its version syft leaves the name empty or writes "unknown".
+    """
     if not isinstance(package, dict):
         return False
     identifier = package.get("SPDXID") or ""
     if not identifier.startswith(SYFT_ROOT_PREFIX):
         return False
-    return not (package.get("name") or "").strip()
+    return (package.get("name") or "").strip() in ("", "unknown")
 
 
 def cdx_root(cdx):

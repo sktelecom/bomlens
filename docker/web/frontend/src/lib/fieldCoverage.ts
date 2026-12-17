@@ -1,7 +1,7 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-/** How many of the listed components carry each identifying field. */
+/** How many of the listed components carry each identifying field. File entries are not counted. */
 import type { ComponentItem } from "./api";
 import { type ComponentFilters, EMPTY_FILTERS, matchesFilters } from "./components";
 
@@ -28,12 +28,13 @@ const FIELDS: { field: CoverageField; flag: keyof ComponentFilters; param: strin
 /** `hasFields` is SbomSummary.componentFields: without it supplier and hash are
  *  unknown, not missing, and are left out. */
 export function fieldCoverage(items: ComponentItem[], hasFields: boolean): FieldCoverage[] {
-  const total = items.length;
+  const packages = items.filter((c) => c.type !== "file");
+  const total = packages.length;
   if (total === 0) return [];
   return FIELDS.filter((f) => hasFields || !f.needsFields).map(({ field, flag, param }) => {
     // Counted with the table's own filter, so the list a row opens has that many.
     const filters = { ...EMPTY_FILTERS, [flag]: true };
-    const have = total - items.filter((c) => matchesFilters(c, filters)).length;
+    const have = total - packages.filter((c) => matchesFilters(c, filters)).length;
     return { field, have, total, percent: Math.floor((have / total) * 100), query: { [param]: "1" } };
   });
 }

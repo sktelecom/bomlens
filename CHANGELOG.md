@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI vulnerability table no longer collapses its Severity, CVSS and EPSS columns in a narrow window, and its header row no longer covers the first rows there.
 - A long value in a component's detail wraps inside the detail instead of widening the table.
 - SPDX exports keep component hashes.
+- SPDX 2.3 exports describe the project instead of a package named "unknown".
+- SPDX 2.3 and 3.0.1 exports write every dependency edge of the SBOM, including those of a container image, a firmware image and their files. A file without a hash no longer gets a SHA-1 of zeros, and a file without a SHA-1 is written to SPDX 2.3 as a package with the purpose `FILE`.
+- `--stable` SPDX 3.0.1 exports give the same bytes on every run when the SBOM names package authors or license exceptions.
+- The web UI Overview no longer counts file entries in the license, version, purl, supplier and hash shares, and the lists they open leave files out.
+- The web UI component list keeps the License column in view in a narrow window.
 - SPDX exports list every tool that made the SBOM, including BomLens, and use a BomLens document namespace. They no longer name the converter's vendor as the creator.
 
 ### Changed

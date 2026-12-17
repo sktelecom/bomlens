@@ -6,7 +6,7 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 
 생성된 SBOM은 CycloneDX 1.6 JSON 형식이고, `--spec-version 1.7`을 주면 1.7입니다. AI 모델과 데이터셋 SBOM은 항상 1.7입니다. 최종 CycloneDX SBOM을 변환한 SPDX 2.3 또는 SPDX 3.0.1 JSON 파일은 CLI 스캔에서 `--spdx`나 `--spdx3`로 만들거나, UI에서는 스캔이 끝난 뒤 결과 화면에서 내보냅니다. 두 경로 모두 같은 변환을 거치므로 결과 파일은 동일합니다. 이때도 정본은 CycloneDX이며, CycloneDX에만 있는 데이터(취약점, `bomlens:*` 속성, [선언한 AI 서비스](#선언한-ai-서비스)가 더하는 `services[]`)는 SPDX 파일로 옮겨지지 않습니다. AI 모델과 데이터셋 스캔은 AI와 Dataset 프로파일을 쓴 SPDX 3.0.1 문서(`_bom.spdx3.json`, 아래 표)를 만듭니다.
 
-두 SPDX 사본에는 같은 스캔 결과가 담깁니다. 문서의 루트인 프로젝트, 컴포넌트와 라이선스, 해시, 의존 관계, 펌웨어의 컨테이너 이미지와 그 안의 구성이 들어갑니다. SPDX 2.3은 라이선스를 declared로 기록합니다. SPDX 3.0.1은 CycloneDX가 "concluded"로 표시한 라이선스만 concluded로 기록하고, 나머지에는 판단 결과를 쓰지 않습니다. 선언한 컴포넌트의 빌드 산출물은 SPDX 3.0.1에서 그 패키지가 포함하는 파일이 됩니다.
+두 SPDX 사본에는 같은 스캔 결과가 담깁니다. 문서의 루트인 프로젝트, 컴포넌트와 라이선스, 해시, 의존 관계, 펌웨어의 컨테이너 이미지와 그 안의 구성이 들어갑니다. 이들 사이의 의존 관계는 모두 기록하고, 파일은 해시와 함께 담습니다. SPDX 2.3은 파일에 SHA-1을 요구하므로, SHA-1이 없는 파일은 `primaryPackagePurpose`가 `FILE`인 패키지로 기록합니다. SPDX 2.3은 라이선스를 declared로 기록합니다. SPDX 3.0.1은 CycloneDX가 "concluded"로 표시한 라이선스만 concluded로 기록하고, 나머지에는 판단 결과를 쓰지 않습니다. 선언한 컴포넌트의 빌드 산출물은 SPDX 3.0.1에서 그 패키지가 포함하는 파일이 됩니다.
 
 파일명은 `{Project}_{Version}_bom.json`입니다(예: `MyApp_1.0.0_bom.json`).
 

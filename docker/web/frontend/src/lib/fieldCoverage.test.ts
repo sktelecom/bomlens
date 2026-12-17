@@ -32,6 +32,16 @@ describe("fieldCoverage", () => {
     ]);
   });
 
+  it("leaves file entries out of the shares and of the lists they open", () => {
+    const mixed = [...items, item({ type: "file", licenses: [], version: "", purl: "", supplier: "", hasHash: false })];
+    expect(fieldCoverage(mixed, true)).toEqual(fieldCoverage(items, true));
+    for (const flag of ["noLicense", "noVersion", "noPurl", "noSupplier", "noHash"] as const) {
+      expect(selectComponents(mixed, { ...EMPTY_FILTERS, [flag]: true }, null)).toEqual([items[1]]);
+    }
+    // The list itself still holds them.
+    expect(selectComponents(mixed, EMPTY_FILTERS, null)).toHaveLength(4);
+  });
+
   it("leaves supplier and hash out when the rows do not say", () => {
     expect(fieldCoverage(items, false).map((r) => r.field)).toEqual(["license", "version", "purl"]);
     expect(fieldCoverage([], true)).toEqual([]);

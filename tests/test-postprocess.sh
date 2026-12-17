@@ -3874,6 +3874,32 @@ else
     fail "the wrapper was neither replaced nor filled in"
 fi
 
+# Current syft names the wrapper "unknown" instead of leaving it empty.
+cat > "$WORK/docroot-unk.spdx.json" <<'SPDXEOF'
+{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"app-1.0",
+ "packages":[
+  {"SPDXID":"SPDXRef-DocumentRoot-Unknown-unknown","name":"unknown"},
+  {"SPDXID":"SPDXRef-Package-app-pkg-pypi-app-1.0","name":"app","versionInfo":"1.0",
+   "externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:pypi/app@1.0"}]},
+  {"SPDXID":"SPDXRef-Package-dep","name":"dep","versionInfo":"2.0"}],
+ "relationships":[
+  {"spdxElementId":"SPDXRef-DOCUMENT","relatedSpdxElement":"SPDXRef-DocumentRoot-Unknown-unknown","relationshipType":"DESCRIBES"},
+  {"spdxElementId":"SPDXRef-DocumentRoot-Unknown-unknown","relatedSpdxElement":"SPDXRef-Package-app-pkg-pypi-app-1.0","relationshipType":"CONTAINS"},
+  {"spdxElementId":"SPDXRef-DocumentRoot-Unknown-unknown","relatedSpdxElement":"SPDXRef-Package-dep","relationshipType":"CONTAINS"}]}
+SPDXEOF
+jq '.dependencies = [{"ref":"pkg:pypi/app@1.0","dependsOn":["pkg:pypi/dep@2.0"]}]
+    | .components[0]["bom-ref"] = "pkg:pypi/dep@2.0"' "$WORK/docroot-in.cdx.json" > "$WORK/docroot-dep.cdx.json"
+python3 "$LIB/spdx-document-root.py" "$WORK/docroot-dep.cdx.json" "$WORK/docroot-unk.spdx.json" 2>/dev/null
+python3 "$LIB/spdx_dependencies.py" "$WORK/docroot-dep.cdx.json" "$WORK/docroot-unk.spdx.json" 2>/dev/null
+jq -e '([.packages[] | select(.name == "unknown")] == [])
+    and ([.relationships[] | "\(.spdxElementId) \(.relationshipType) \(.relatedSpdxElement)"] | sort)
+        == ["SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-app-pkg-pypi-app-1.0",
+            "SPDXRef-Package-app-pkg-pypi-app-1.0 CONTAINS SPDXRef-Package-dep",
+            "SPDXRef-Package-dep DEPENDENCY_OF SPDXRef-Package-app-pkg-pypi-app-1.0"]' \
+    "$WORK/docroot-unk.spdx.json" >/dev/null 2>&1 \
+    && pass "a wrapper named unknown gives way to the project, with its edges" \
+    || fail "the document still describes the wrapper named unknown"
+
 # A document whose root already has a name is not this bug, and is left alone.
 cp "$FIX/good-spdx.json" "$WORK/docroot-ok.spdx.json"
 before="$(jq -S . "$WORK/docroot-ok.spdx.json")"
@@ -3966,6 +3992,143 @@ jq -e '.creationInfo.creators == ["Tool: gen-1","Tool: BomLens-v9"]
     "$WORK/creators23.spdx.json" >/dev/null 2>&1 \
     && pass "every tool is listed under a BomLens namespace" \
     || fail "SPDX 2.3 creators or namespace are wrong"
+
+echo "== SPDX export: every dependency edge and file is carried =="
+# What syft writes for an image scan: packages ending in the component's
+# reference, files by path, and only the edges between libraries. The file with
+# no hash gets a SHA-1 of zeros from syft.
+cat > "$WORK/dep.cdx.json" <<'CDXEOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"p","version":"1","bom-ref":"root"}},
+ "components":[
+  {"type":"container","name":"img","version":"2","bom-ref":"img"},
+  {"type":"library","name":"dup","version":"1","purl":"pkg:npm/dup@1","bom-ref":"first"},
+  {"type":"library","name":"dup","version":"1","purl":"pkg:npm/dup@1","bom-ref":"second"},
+  {"type":"file","name":"/bin/sh","bom-ref":"sh",
+   "hashes":[{"alg":"SHA-1","content":"21de4f82fcd3998decc9d0bcad56a4978183dcca"}]},
+  {"type":"file","name":"fw.bin","bom-ref":"fw",
+   "hashes":[{"alg":"SHA-256","content":"9f13dddddf82f22c0c3083dba22cf37d40838323dc29c65f92e475431c4f73c0"}]},
+  {"type":"file","name":"/bare","bom-ref":"bare"}],
+ "dependencies":[
+  {"ref":"root","dependsOn":["img","fw"]},
+  {"ref":"img","dependsOn":["first","second","sh","bare","gone"]},
+  {"ref":"first","dependsOn":["second"]}]}
+CDXEOF
+cat > "$WORK/dep23.spdx.json" <<'SPDXEOF'
+{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"p-1",
+ "packages":[
+  {"SPDXID":"SPDXRef-DocumentRoot-Unknown-","name":"p","versionInfo":"1"},
+  {"SPDXID":"SPDXRef-Package-container-img-img","name":"img","versionInfo":"2"},
+  {"SPDXID":"SPDXRef-Package-npm-dup-first","name":"dup","versionInfo":"1"},
+  {"SPDXID":"SPDXRef-Package-npm-dup-second","name":"dup","versionInfo":"1"}],
+ "files":[
+  {"SPDXID":"SPDXRef-File-sh","fileName":"bin/sh","checksums":[{"algorithm":"SHA1","checksumValue":"21de4f82fcd3998decc9d0bcad56a4978183dcca"}]},
+  {"SPDXID":"SPDXRef-File-fw","fileName":"fw.bin","checksums":[{"algorithm":"SHA256","checksumValue":"9f13dddddf82f22c0c3083dba22cf37d40838323dc29c65f92e475431c4f73c0"}]},
+  {"SPDXID":"SPDXRef-File-bare","fileName":"bare","checksums":[{"algorithm":"SHA1","checksumValue":"0000000000000000000000000000000000000000"}]}],
+ "relationships":[
+  {"spdxElementId":"SPDXRef-DOCUMENT","relatedSpdxElement":"SPDXRef-DocumentRoot-Unknown-","relationshipType":"DESCRIBES"},
+  {"spdxElementId":"SPDXRef-Package-npm-dup-second","relatedSpdxElement":"SPDXRef-Package-npm-dup-first","relationshipType":"DEPENDENCY_OF"}]}
+SPDXEOF
+python3 "$LIB/spdx_dependencies.py" "$WORK/dep.cdx.json" "$WORK/dep23.spdx.json" 2>"$WORK/dep23.err"
+got=$(jq -r '[.relationships[] | select(.relationshipType=="DEPENDENCY_OF")
+    | "\(.relatedSpdxElement | sub("SPDXRef-(Package-|File-)?";""))>\(.spdxElementId | sub("SPDXRef-(Package-|File-)?";""))"]
+    | sort | join(" ")' "$WORK/dep23.spdx.json")
+want="DocumentRoot-Unknown->container-img-img DocumentRoot-Unknown->fw container-img-img>bare container-img-img>npm-dup-first container-img-img>npm-dup-second container-img-img>sh npm-dup-first>npm-dup-second"
+[ "$got" = "$want" ] && pass "every edge is written once, dependency first" || fail "SPDX 2.3 edges are wrong" "got: $got"
+grep -q '1 dependency edge' "$WORK/dep23.err" && pass "an edge to a component the file lacks is reported" \
+    || fail "the edge with a missing end was not reported"
+jq -e '([.files[].fileName] == ["bin/sh"])
+    and ([.packages[] | select(.primaryPackagePurpose=="FILE") | {n:.name, c:[.checksums[]?.algorithm]}]
+         == [{"n":"fw.bin","c":["SHA256"]},{"n":"bare","c":[]}])
+    and ([.. | strings | select(test("^0{40}$"))] == [])' "$WORK/dep23.spdx.json" >/dev/null \
+    && pass "a file without a SHA-1 becomes a FILE package, and no SHA-1 is made up" \
+    || fail "files without a SHA-1 are wrong"
+cp "$WORK/dep23.spdx.json" "$WORK/dep23.again.json"
+python3 "$LIB/spdx_dependencies.py" "$WORK/dep.cdx.json" "$WORK/dep23.again.json" 2>/dev/null
+[ "$(jq -S . "$WORK/dep23.spdx.json")" = "$(jq -S . "$WORK/dep23.again.json")" ] \
+    && pass "running it twice adds nothing" || fail "the second run changed the file"
+# A package takes its files' checksums only when it holds nothing but files.
+jq '.relationships += [
+      {"spdxElementId":"SPDXRef-DocumentRoot-Unknown-","relatedSpdxElement":"SPDXRef-File-fw","relationshipType":"CONTAINS"},
+      {"spdxElementId":"SPDXRef-DocumentRoot-Unknown-","relatedSpdxElement":"SPDXRef-Package-npm-dup-first","relationshipType":"CONTAINS"}]' \
+    "$WORK/dep23.spdx.json" > "$WORK/dep23.held.json"
+bash "$LIB/validate-sbom.sh" "$WORK/dep23.held.json" "$WORK/depheld" "supplier" >/dev/null 2>&1
+jq -e '[.checks[] | select(.id=="hash") | .detail | test("\\(0/4\\)")] == [true]' \
+    "$WORK/depheld_conformance.json" >/dev/null 2>&1 \
+    && pass "a root that also holds a FILE package is not counted as hashed" \
+    || fail "the FILE package's checksum was credited to the package holding it"
+# A package of one hashed regular file and one hashed FILE package is hashed.
+jq '.relationships += [
+      {"spdxElementId":"SPDXRef-Package-npm-dup-first","relatedSpdxElement":"SPDXRef-File-sh","relationshipType":"CONTAINS"},
+      {"spdxElementId":"SPDXRef-Package-npm-dup-first","relatedSpdxElement":"SPDXRef-File-fw","relationshipType":"CONTAINS"}]' \
+    "$WORK/dep23.spdx.json" > "$WORK/dep23.kids.json"
+bash "$LIB/validate-sbom.sh" "$WORK/dep23.kids.json" "$WORK/depkids" "supplier" >/dev/null 2>&1
+jq -e '[.checks[] | select(.id=="hash") | .detail | test("\\(1/4\\)")] == [true]' \
+    "$WORK/depkids_conformance.json" >/dev/null 2>&1 \
+    && pass "a package of hashed files, FILE packages or not, is counted as hashed" \
+    || fail "a hashed regular file was counted as unhashed"
+# A package whose listed files moved no longer claims to have analyzed them.
+jq -n '{"spdxVersion":"SPDX-2.3","packages":[{"SPDXID":"SPDXRef-Package-p","name":"p","filesAnalyzed":true,
+    "hasFiles":["SPDXRef-File-bare"],"packageVerificationCode":{"packageVerificationCodeValue":"x"},"licenseInfoFromFiles":["MIT"]}],
+  "files":[{"SPDXID":"SPDXRef-File-bare","fileName":"bare"}]}' > "$WORK/has.spdx.json"
+python3 "$LIB/spdx_dependencies.py" "$WORK/dep.cdx.json" "$WORK/has.spdx.json" 2>/dev/null
+jq -e '.packages[0] | .filesAnalyzed == false and (has("hasFiles") or has("packageVerificationCode") or has("licenseInfoFromFiles") | not)' \
+    "$WORK/has.spdx.json" >/dev/null \
+    && pass "a package left without its files drops the verification code" \
+    || fail "the package still claims the files it lost"
+# The same in SPDX 3.0.1.
+jq -n '{"@context":"https://spdx.org/rdf/3.0.1/spdx-context.jsonld","@graph":(
+  [{"type":"CreationInfo","@id":"_:c","created":"2026-01-01T00:00:00Z","createdBy":["SPDXRef:a"],"specVersion":"3.0.1"},
+   {"type":"SpdxDocument","spdxId":"https://x/d","creationInfo":"_:c","name":"d","namespaceMap":[]},
+   {"type":"software_Sbom","spdxId":"SPDXRef:sbom","creationInfo":"_:c","rootElement":["SPDXRef:DocumentRoot-Unknown-"]},
+   {"type":"software_Package","spdxId":"SPDXRef:DocumentRoot-Unknown-","name":"p","software_packageVersion":"1"},
+   {"type":"software_Package","spdxId":"SPDXRef:Package-npm-dup-first","name":"dup","software_packageVersion":"1"},
+   {"type":"software_Package","spdxId":"SPDXRef:Package-npm-dup-second","name":"dup","software_packageVersion":"1"},
+   {"type":"software_File","spdxId":"SPDXRef:File-sh","name":"bin/sh","verifiedUsing":[{"type":"Hash","algorithm":"sha1","hashValue":"21de4f82fcd3998decc9d0bcad56a4978183dcca"}]},
+   {"type":"software_File","spdxId":"SPDXRef:File-fw","name":"fw.bin","verifiedUsing":[{"type":"Hash","algorithm":"sha256","hashValue":"9f13dddddf82f22c0c3083dba22cf37d40838323dc29c65f92e475431c4f73c0"}]},
+   {"type":"software_File","spdxId":"SPDXRef:File-bare","name":"bare","verifiedUsing":[{"type":"Hash","algorithm":"sha1","hashValue":"0000000000000000000000000000000000000000"}]},
+   {"type":"Relationship","spdxId":"SPDXRef:Relationship-1","creationInfo":"_:c","from":"SPDXRef:Package-npm-dup-first","relationshipType":"dependsOn","to":["SPDXRef:Package-npm-dup-second"]}])}' \
+    > "$WORK/dep3.spdx3.json"
+python3 "$LIB/spdx3-software.py" "$WORK/dep.cdx.json" "$WORK/dep3.spdx3.json" --stable 2>/dev/null
+got=$(jq -r '[."@graph"[] | select(.relationshipType=="dependsOn") | .from as $f | .to[]
+    | "\($f | sub("SPDXRef:(Package-|File-)?";""))>\(sub("SPDXRef:(Package-|File-)?";""))"]
+    | sort | join(" ") | gsub("-img-img[^ >]*"; "-img-img")' "$WORK/dep3.spdx3.json")
+[ "$got" = "DocumentRoot-Unknown->container-img-img DocumentRoot-Unknown->fw container-img-img>bare container-img-img>npm-dup-first container-img-img>npm-dup-second container-img-img>sh npm-dup-first>npm-dup-second" ] \
+    && pass "SPDX 3.0.1 has the same edges, each once" || fail "SPDX 3.0.1 edges are wrong" "got: $got"
+jq -e '[.. | strings | select(test("^0{40}$"))] == []' "$WORK/dep3.spdx3.json" >/dev/null \
+    && pass "SPDX 3.0.1 carries no made-up SHA-1" || fail "the zero SHA-1 is still in the SPDX 3.0.1 file"
+
+# syft numbers people and license exceptions in an order that changes by run.
+for n in 1 2; do
+    jq --arg a "$n" --arg b "$((3 - n))" '."@graph" += [
+        {"type":"Person","spdxId":("SPDXRef:Person-" + $a),"creationInfo":"_:c","name":"A"},
+        {"type":"Person","spdxId":("SPDXRef:Person-" + $b),"creationInfo":"_:c","name":"B"},
+        {"type":"expandedlicensing_ListedLicenseException","spdxId":("SPDXRef:ListedLicenseException-" + $a),"creationInfo":"_:c","name":"E"}]' \
+        "$WORK/dep3.spdx3.json" > "$WORK/num$n.spdx3.json"
+    python3 "$LIB/spdx3-software.py" "$WORK/dep.cdx.json" "$WORK/num$n.spdx3.json" --stable 2>/dev/null
+done
+cmp -s "$WORK/num1.spdx3.json" "$WORK/num2.spdx3.json" \
+    && pass "--stable does not depend on how syft numbers people and exceptions" \
+    || fail "--stable output depends on syft's numbering of people"
+
+# shard: same unit as the section above
+echo "== SPDX export: a FILE package is one file when read back, not a library =="
+mkdir -p "$WORK/filebin"
+cat > "$WORK/filebin/syft" <<'STUB'
+#!/bin/sh
+for a in "$@"; do case "$a" in *=*) out="${a#*=}" ;; esac; done
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"fw.bin","bom-ref":"File-fw"},{"type":"library","name":"lib","bom-ref":"Package-lib"}]}' > "$out"
+STUB
+chmod +x "$WORK/filebin/syft"
+PATH="$WORK/filebin:$PATH" bash "$LIB/convert-to-cdx.sh" "$WORK/dep23.spdx.json" "$WORK/filepkg.cdx.json" >/dev/null 2>&1
+[ "$(jq -c '[.components[].type]' "$WORK/filepkg.cdx.json")" = '["file","library"]' ] \
+    && pass "the FILE package comes back as a file component" || fail "the FILE package was read as a library"
+jq '(.packages[] | select(.SPDXID=="SPDXRef-File-fw") | .externalRefs) =
+    [{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:generic/fw@1"}]' \
+    "$WORK/dep23.spdx.json" > "$WORK/filepurl.spdx.json"
+PATH="$WORK/filebin:$PATH" bash "$LIB/convert-to-cdx.sh" "$WORK/filepurl.spdx.json" "$WORK/filepurl.cdx.json" >/dev/null 2>&1
+[ "$(jq -c '[.components[].type]' "$WORK/filepurl.cdx.json")" = '["library","library"]' ] \
+    && pass "a FILE package with a purl stays a library" || fail "a package with a purl became a file"
 
 echo "== conformance: a PURL failure says when the components carry a CPE instead =="
 # The submission criteria require a PURL, so this stays a mandatory failure. What

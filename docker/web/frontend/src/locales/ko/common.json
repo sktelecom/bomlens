@@ -1381,6 +1381,7 @@
       "hash": "해시",
       "share": "{{percent}}% ({{total}}개 중 {{have}}개)",
       "showMissing": "{{field}}: 값이 없는 {{missing}}개 보기",
+      "filesExcluded": "파일 항목은 세지 않았습니다.",
       "basis": "전체 {{total}}개 중 앞의 {{shown}}개를 센 결과입니다."
     },
     "needsAttention": "주의 필요",

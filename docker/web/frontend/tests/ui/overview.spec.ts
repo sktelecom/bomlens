@@ -84,6 +84,16 @@ test("the Overview is two columns on a wide window and one column on a narrow on
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test("the coverage box says that file entries are not counted, only when there are some", async ({ page }) => {
+  const library = { name: "a", version: "1", type: "library", licenses: ["MIT"], purl: "pkg:npm/a@1" };
+  const file = { name: "bin/sh", version: "", type: "file", licenses: [] };
+  await open(page, { ...DONE, sbom: sbomWith({ components: 2, componentList: [library, file] }) });
+  await expect(page.getByTestId("fields-files")).toBeVisible();
+
+  await open(page, { ...DONE, id: "plain_1.0", sbom: sbomWith({ components: 1, componentList: [library] }) });
+  await expect(page.getByTestId("fields-files")).toHaveCount(0);
+});
+
 test("the title, the input source and the download button sit in the page header", async ({ page }) => {
   await open(page, {
     ...DONE,

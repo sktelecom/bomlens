@@ -1120,10 +1120,13 @@ spdx_json_checks() {
     # counted, and has checksums when every file it contains has them.
     ([.packages[]? | select((.primaryPackagePurpose // \"\") == \"FILE\")]) as \$fpk
     | ([.packages[]? | select((.primaryPackagePurpose // \"\") != \"FILE\")]) as \$p
-    | (reduce \$fpk[] as \$f ({}; .[\$f.SPDXID // \"\"] = (((\$f.checksums // []) | length) > 0))) as \$fsum
+    | (reduce (\$fpk + [.files[]?])[] as \$f ({}; .[\$f.SPDXID // \"\"] = (((\$f.checksums // []) | length) > 0))) as \$fsum
+    # Only a package that holds nothing but files takes their checksums: an
+    # image or the document root also contains a file or two among its packages.
     | (reduce (.relationships // [])[] as \$r ({};
-          if \$r.relationshipType == \"CONTAINS\" and (\$fsum | has(\$r.relatedSpdxElement // \"\"))
-          then .[\$r.spdxElementId // \"\"] = ((.[\$r.spdxElementId // \"\"] // []) + [\$fsum[\$r.relatedSpdxElement]])
+          if \$r.relationshipType == \"CONTAINS\"
+          then .[\$r.spdxElementId // \"\"] = ((.[\$r.spdxElementId // \"\"] // [])
+                 + [if \$fsum | has(\$r.relatedSpdxElement // \"\") then \$fsum[\$r.relatedSpdxElement] else false end])
           else . end)) as \$kids
     | (\$p|length) as \$tot
     | ([ .creationInfo.creators[]? | select(startswith(\"Tool:\")) ] | length) as \$tools
