@@ -2876,7 +2876,8 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("wheel/_vendor/vendor.txt", "packaging==20.4\n")
 WHEEL
-    printf '%s' '[{"name":"python","version":"3.9.1","cpe":"cpe:/a:python:python:3.9.1"}]' > "$RT_TREE/bin.json"
+    printf '%s' '[{"name":"python","version":"3.9.1","cpe":"cpe:/a:python:python:3.9.1",
+        "evidence":{"occurrences":[{"location":"usr/bin/python3.9"}]}}]' > "$RT_TREE/bin.json"
     printf '%s' '[{"name":"node","version":"18.2.0","purl":"pkg:generic/node@18.2.0"}]' > "$RT_TREE/pkg.json"
     rt_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" \
               "$RT_TREE" "$RT_TREE/pkg.json" "$RT_TREE/bin.json" 2>/dev/null)"
@@ -2887,9 +2888,12 @@ WHEEL
     else
         fail "a runtime was not read" "$rt_out"
     fi
-    printf '%s' "$rt_out" | jq -e 'any(.[]; .name == "node") | not' >/dev/null \
-        && pass "a runtime the package pass already versioned is not repeated" \
-        || fail "node was reported twice" "$rt_out"
+    rt_merged="$(jq -n --slurpfile a "$RT_TREE/pkg.json" --slurpfile b <(echo '[]') \
+        --slurpfile c <(echo '[]') --slurpfile d <(printf '%s' "$rt_out") \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
+    printf '%s' "$rt_merged" | jq -e '[.[] | select(.name == "node")] | length == 1' >/dev/null \
+        && pass "a runtime the package pass already versioned is listed once" \
+        || fail "node was reported twice" "$rt_merged"
     jq -e 'length == 0' "$RT_TREE/bin.json" >/dev/null \
         && pass "a signature's other patch level gives way to the version file" \
         || fail "the signature record stayed" "$(cat "$RT_TREE/bin.json")"
@@ -2900,6 +2904,80 @@ WHEEL
         fail "the vendor lists were not read" "$rt_out"
     fi
     rm -rf "$RT_TREE"
+fi
+
+echo "== version files are read inside the tree, per installation, with limits =="
+
+if command -v python3 >/dev/null 2>&1; then
+    EV_TREE="$(mktemp -d)"; EV_OUT="$(mktemp -d)"
+    ev_run() { python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$EV_TREE" "$@" 2>"$EV_OUT/err"; }
+    mkdir -p "$EV_TREE/usr/lib/python3.9" "$EV_TREE/usr/include" "$EV_OUT/python3.9" "$EV_TREE/usr/include/php/main"
+    : > "$EV_TREE/usr/lib/python3.9/os.py"
+    printf '#define PY_VERSION "3.9.7"\n' > "$EV_OUT/python3.9/patchlevel.h"
+    ln -s "$EV_OUT/python3.9" "$EV_TREE/usr/include/python3.9"
+    mkfifo "$EV_TREE/usr/include/php/main/php_version.h"
+    ev_out="$(ev_run)"
+    [ "$ev_out" = "[]" ] && pass "a linked include directory and a named pipe are not read" \
+        || fail "a file outside the tree or a pipe was read" "$ev_out"
+
+    rm "$EV_TREE/usr/include/python3.9" "$EV_TREE/usr/include/php/main/php_version.h"
+    cp -R "$EV_OUT/python3.9" "$EV_TREE/usr/include/python3.9"
+    printf '%s' '[{"name":"python","version":"3.9.18","purl":"pkg:generic/python@3.9.18",
+        "properties":[{"name":"syft:location:0:path","value":"/opt/py/bin/python3.9"}]},
+      {"name":"python","version":"3.9.2","cpe":"cpe:/a:python:python:3.9.2"}]' > "$EV_OUT/known.json"
+    ev_out="$(ev_run "$EV_OUT/known.json")"
+    { printf '%s' "$ev_out" | jq -e 'any(.[]; .version == "3.9.7")' >/dev/null \
+        && jq -e 'length == 2' "$EV_OUT/known.json" >/dev/null; } \
+        && pass "another installation's records and the version file both stay" \
+        || fail "a record of another installation was dropped" "$ev_out $(cat "$EV_OUT/known.json")"
+    jq '[.[0] | .properties[0].value = "/usr/bin/python3.9"]' "$EV_OUT/known.json" > "$EV_OUT/same.json"
+    ev_out="$(ev_run "$EV_OUT/same.json")"
+    printf '%s' "$ev_out" | jq -e 'length == 0' >/dev/null \
+        && pass "a package record of the same installation wins over the version file" \
+        || fail "one installation was reported twice" "$ev_out"
+
+    rm -rf "$EV_TREE/usr"
+    mkdir -p "$EV_TREE/p1_extract/usr/include/php/main" "$EV_TREE/p2_extract/usr/include/php/main"
+    printf '#define PHP_VERSION "8.1.1"\n' > "$EV_TREE/p1_extract/usr/include/php/main/php_version.h"
+    printf '#define PHP_VERSION "8.2.2"\n' > "$EV_TREE/p2_extract/usr/include/php/main/php_version.h"
+    ev_out="$(ev_run)"
+    printf '%s' "$ev_out" | jq -e '[.[].version] | sort == ["8.1.1", "8.2.2"]' >/dev/null \
+        && pass "the same inner path in two partitions is read twice" \
+        || fail "a second partition's version file was skipped" "$ev_out"
+
+    rm -rf "$EV_TREE"/*
+    python3 - "$EV_TREE" <<'WHEELS'
+import sys, zipfile
+root = sys.argv[1]
+with zipfile.ZipFile(f"{root}/old-1.0-py2-none-any.whl", "w") as z:
+    z.writestr("old/_vendor/__init__.py", "")
+    z.writestr("old/_vendor/six.py", "__version__ = '1.10.0'\n")
+    z.writestr("old/_vendor/requests/__init__.py", "from .__version__ import __version__\n")
+    z.writestr("old/_vendor/requests/__version__.py", "__version__ = '2.11.1'\n")
+    z.writestr("old/_vendor/mystery/__init__.py", "import os\n")
+    z.writestr("old/_vendor/appdirs-1.4.0.dist-info/METADATA", "Name: appdirs\nVersion: 1.4.0\n")
+with zipfile.ZipFile(f"{root}/many-1.0-py3-none-any.whl", "w") as z:
+    z.writestr("many/_vendor/vendor.txt", "toomany==1.0\n")
+    for i in range(10001):
+        z.writestr(f"many/{i}", "")
+with zipfile.ZipFile(f"{root}/bad-1.0-py3-none-any.whl", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("bad/_vendor/vendor.txt", "broken==1.0\n" * 200)
+data = bytearray(open(f"{root}/bad-1.0-py3-none-any.whl", "rb").read())
+start = 30 + len("bad/_vendor/vendor.txt")
+data[start:start + 8] = b"\xff" * 8
+open(f"{root}/bad-1.0-py3-none-any.whl", "wb").write(data)
+WHEELS
+    ev_out="$(ev_run)"
+    printf '%s' "$ev_out" | jq -e '[.[].purl] | sort ==
+        ["pkg:pypi/appdirs@1.4.0", "pkg:pypi/requests@2.11.1", "pkg:pypi/six@1.10.0"]' >/dev/null \
+        && pass "a wheel with no list is read from constants and dist-info" \
+        || fail "vendored versions were not read" "$ev_out"
+    grep -q 'mystery' "$EV_OUT/err" && pass "a package with no readable version is named in a warning" \
+        || fail "no warning for an unversioned package" "$(cat "$EV_OUT/err")"
+    grep -q 'many-1.0.*too many entries' "$EV_OUT/err" && grep -q 'bad-1.0.*skipped' "$EV_OUT/err" \
+        && pass "an oversized and a damaged wheel are skipped with a warning" \
+        || fail "a wheel limit or damage went unreported" "$(cat "$EV_OUT/err")"
+    rm -rf "$EV_TREE" "$EV_OUT"
 fi
 
 echo

@@ -140,7 +140,7 @@ When a kernel image's banner names the running release and modules of that relea
 
 A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem, carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
 
-Language runtimes are read from the files that state their release: the Java `release` file, Python's `patchlevel.h` or build string, `node_version.h`, Perl's library directory and `php_version.h`. The packages a wheel or package carries under `_vendor` are read from its `vendor.txt`.
+Language runtimes are read from the files that state their release: the Java `release` file, Python's `patchlevel.h` or build string, `node_version.h`, Perl's library directory and `php_version.h`. The packages a wheel or package carries under `_vendor` are read from its `vendor.txt`, or else from their dist-info metadata or version constants.
 
 ## License note
 
