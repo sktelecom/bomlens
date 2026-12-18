@@ -27,6 +27,7 @@ bounded reads (firmware_files.py). Wheels have entry and size limits.
 import json
 import os
 import re
+import struct
 import sys
 import zipfile
 
@@ -49,6 +50,7 @@ RUNTIME_NAMES = {
 MAX_LIST_BYTES = 1024 * 1024
 MAX_WHEEL_BYTES = 64 * 1024 * 1024
 MAX_WHEEL_ENTRIES = 10000
+MAX_DIRECTORY_BYTES = 2 * 1024 * 1024
 MAX_WHEEL_READ = 8 * 1024 * 1024
 MAX_ALL_WHEELS_READ = 64 * 1024 * 1024
 MAX_VENDOR_FILES = 5000
@@ -273,6 +275,31 @@ class OverLimit(Exception):
     pass
 
 
+def directory_size(handle, size):
+    """Check the end record before zipfile loads the central directory.
+
+    Returns the directory's size, read the way zipfile reads it.
+    """
+    handle.seek(max(0, size - (65535 + 22)))
+    tail = handle.read()
+    if tail[-22:-18] == b"PK\x05\x06" and tail[-2:] == b"\0\0":
+        at = len(tail) - 22
+    else:
+        at = tail.rfind(b"PK\x05\x06")
+    record = tail[at:at + 22] if at >= 0 else b""
+    if len(record) < 22:
+        raise zipfile.BadZipFile("no end record")
+    if tail[max(0, at - 20):at][:4] == b"PK\x06\x07":
+        raise OverLimit("it uses ZIP64 records")
+    entries, length = struct.unpack("<HL", record[10:16])
+    if entries > MAX_WHEEL_ENTRIES:
+        raise OverLimit("it has too many entries")
+    if length > MAX_DIRECTORY_BYTES:
+        raise OverLimit("its directory is too large")
+    handle.seek(0)
+    return length
+
+
 def wheel_vendor(root, rel, path, found, budget):
     """The `_vendor` directories inside one wheel. `budget` is shared by all."""
     handle = firmware_files.open_file(root, path)
@@ -281,10 +308,21 @@ def wheel_vendor(root, rel, path, found, budget):
     where = inside(rel)
     used = [0]
     packages = {}
+
+    def remaining():
+        return min(MAX_WHEEL_READ - used[0], MAX_ALL_WHEELS_READ - budget[0])
     try:
         with handle:
-            if os.fstat(handle.fileno()).st_size > MAX_WHEEL_BYTES:
+            size = os.fstat(handle.fileno()).st_size
+            if size > MAX_WHEEL_BYTES:
                 raise OverLimit("the file is too large")
+            if remaining() <= 0:
+                raise OverLimit("the unpacked size limit is reached")
+            length = directory_size(handle, size)
+            if length > remaining():
+                raise OverLimit("the unpacked size limit is reached")
+            used[0] += length
+            budget[0] += length
             with zipfile.ZipFile(handle) as wheel:
                 infos = wheel.infolist()
                 if len(infos) > MAX_WHEEL_ENTRIES:
@@ -296,11 +334,16 @@ def wheel_vendor(root, rel, path, found, budget):
                         dirs.setdefault(m.group(1), {})[m.group(2)] = info
 
                 def read(members, member):
-                    with wheel.open(members[member]) as stream:
-                        data = stream.read(MAX_LIST_BYTES + 1)
+                    info = members[member]
+                    if info.file_size > MAX_LIST_BYTES:
+                        return ""
+                    if info.file_size > remaining():
+                        raise OverLimit("the unpacked size limit is reached")
+                    with wheel.open(info) as stream:
+                        data = stream.read(min(MAX_LIST_BYTES, remaining()) + 1)
                     used[0] += len(data)
                     budget[0] += len(data)
-                    if used[0] > MAX_WHEEL_READ or budget[0] > MAX_ALL_WHEELS_READ:
+                    if remaining() < 0:
                         raise OverLimit("the unpacked size limit is reached")
                     return data.decode("latin-1") if len(data) <= MAX_LIST_BYTES else ""
 
@@ -360,12 +403,15 @@ def settle(runtimes, known_files):
                 if name not in RUNTIME_NAMES[kind] or not version \
                    or series(version) != series(comp["version"]):
                     continue
+                where = locations(c)
+                here = any(p.match(loc) for p in r["install"] for loc in where)
                 if base_version(kind, version) == base_version(kind, comp["version"]):
                     if kind == "openjdk":
-                        out.remove(r)  # one JVM, its build spelled two ways
+                        if here or not where:
+                            out.remove(r)  # one JVM, its build spelled two ways
                     else:
                         comp["name"] = c["name"]  # so that the merge joins them
-                elif any(p.match(loc) for p in r["install"] for loc in locations(c)):
+                elif here:
                     if signature_only(c):
                         replaced = True
                     else:
@@ -375,7 +421,14 @@ def settle(runtimes, known_files):
         if len(keep) != len(comps):
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(keep, fh, ensure_ascii=False)
-    return [r["component"] for r in out]
+    joined = {}
+    for r in out:
+        comp = r["component"]
+        first = joined.setdefault((comp["name"], comp["version"]), comp)
+        if first is not comp:
+            seen = first["evidence"]["occurrences"]
+            seen += [o for o in comp["evidence"]["occurrences"] if o not in seen]
+    return list(joined.values())
 
 
 def main():
@@ -390,11 +443,11 @@ def main():
             hit = reader(root, rel, path, name)
             if not hit:
                 continue
-            key = (hit["kind"], hit["component"]["version"])
+            # One entry per installation; they join by version after settle().
+            key = (hit["kind"], hit["component"]["version"], hit["install"][0].pattern)
             if key not in runtimes:
                 runtimes[key] = hit
                 continue
-            runtimes[key]["install"] += hit["install"]
             seen = runtimes[key]["component"]["evidence"]["occurrences"]
             seen += [o for o in hit["component"]["evidence"]["occurrences"] if o not in seen]
         if name == "_vendor" and firmware_files.is_dir(root, path):

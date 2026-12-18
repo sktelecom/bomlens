@@ -16,7 +16,8 @@ or the program itself belongs to another distribution of the product. The tool's
 
 `confidence`: a component a signature checker alone reported from a
 `name/version` token (string-only-identity-map.json), with no file of the
-product in the root filesystem, is marked low confidence in
+product in the root filesystem and no other kind of evidence beside the token,
+is marked low confidence in
 evidence.identity. Its CPE moves to bomlens:suppressedCpe, so no advisory is
 matched; FW_LOW_CONFIDENCE_CVE=true leaves the CPE where it was.
 """
@@ -144,18 +145,19 @@ LOW_CONFIDENCE = 0.3
 
 def scan_for_products(root, wanted):
     """The file names of the tree, and the (product, version) tokens found in a
-    file that also carries the product's own strings."""
+    file that also carries another kind of evidence of the product."""
     names, built_in = set(), set()
-    marked = [(n, [m.encode() for m in e.get("markers") or []],
+    marked = [(n, [re.compile(p.encode()) for p in (e.get("signatures") or {}).values()],
                re.compile(re.escape(n.encode()) + rb"/([0-9]+(?:\.[0-9]+)+)", re.I))
-              for n, e in wanted.items() if e.get("markers")]
+              for n, e in wanted.items()]
     for dirpath, _, filenames in os.walk(root):
         names.update(filenames)
-        for fn in filenames if marked else ():
+        for fn in filenames:
             blob = firmware_files.read_bytes(root, os.path.join(dirpath, fn), MAX_BYTES)
-            for name, markers, token in marked:
-                if any(m in blob for m in markers):
-                    built_in.update((name, v.decode()) for v in token.findall(blob))
+            for name, kinds, token in marked:
+                versions = token.findall(blob)
+                if versions and any(k.search(blob) for k in kinds):
+                    built_in.update((name, v.decode()) for v in versions)
     return names, built_in
 
 

@@ -3031,8 +3031,14 @@ if command -v python3 >/dev/null 2>&1; then
     printf '\177ELF\0X-Powered-By: PHP/8.2.0\0Zend Engine\0' > "$PH_TREE/usr/sbin/webd"
     [ "$(ph_run)" = "true" ] && pass "a program carrying the interpreter's own strings keeps it" \
         || fail "a built-in interpreter was marked low confidence"
-    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0' > "$PH_TREE/usr/sbin/webd"
-    [ "$(ph_run)" = "false" ] && pass "the header string alone is low confidence" \
+    for kind in 'PHP Warning:  %s' 'PHP Version %s' '/etc/php.ini' 'PHP_VERSION'; do
+        printf '\177ELF\0X-Powered-By: PHP/8.2.0\0%s\0' "$kind" > "$PH_TREE/usr/sbin/webd"
+        [ "$(ph_run)" = "true" ] && pass "a second kind of evidence ($kind) keeps it" \
+            || fail "two kinds of evidence were taken as one string" "$kind"
+    done
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0GET /a.php?PHP_AUTH_USER=%%s\0HACK_PHP_LOG_FORMAT\0' \
+        > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "false" ] && pass "a header string beside mentions of PHP URLs is low confidence" \
         || fail "a lone header string kept its CPE"
     mkdir -p "$PH_TREE/usr/include/php/main"
     printf '#define PHP_VERSION "8.2.0"\n' > "$PH_TREE/usr/include/php/main/php_version.h"
@@ -3046,6 +3052,56 @@ if command -v python3 >/dev/null 2>&1; then
         && pass "a header file of the same version keeps the component matched" \
         || fail "header evidence was lost" "$(cat "$PH_TREE/c.json")"
     rm -rf "$PH_TREE"
+fi
+
+echo "== installations are compared one by one, and wheels stay within a budget =="
+
+if command -v python3 >/dev/null 2>&1; then
+    IN_TREE="$(mktemp -d)"; IN_OUT="$(mktemp -d)"
+    for home in usr opt; do
+        mkdir -p "$IN_TREE/$home/lib/python3.9" "$IN_TREE/$home/include/python3.9"
+        : > "$IN_TREE/$home/lib/python3.9/os.py"
+        printf '#define PY_VERSION "3.9.7"\n' > "$IN_TREE/$home/include/python3.9/patchlevel.h"
+    done
+    printf '%s' '[{"name":"python","version":"3.9.18","purl":"pkg:generic/python@3.9.18",
+        "properties":[{"name":"syft:location:0:path","value":"/usr/bin/python3.9"}]}]' > "$IN_OUT/k.json"
+    in_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$IN_TREE" "$IN_OUT/k.json" 2>/dev/null)"
+    printf '%s' "$in_out" | jq -e 'length == 1 and .[0].version == "3.9.7"
+          and [.[0].evidence.occurrences[].location] == ["opt/include/python3.9/patchlevel.h"]' >/dev/null \
+        && pass "another installation's same release survives a package in this one" \
+        || fail "the second installation was dropped" "$in_out"
+
+    python3 - "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$IN_OUT" <<'BUDGET' > "$IN_OUT/result" 2>"$IN_OUT/err"
+import importlib.util, os, sys, zipfile
+spec = importlib.util.spec_from_file_location("r", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+root = sys.argv[2]
+with zipfile.ZipFile(f"{root}/a.whl", "w") as z:
+    z.writestr("a/_vendor/vendor.txt", "one==1.0\n")
+with zipfile.ZipFile(f"{root}/z.whl", "w") as z:
+    z.comment = b"x"
+    z.writestr("z/_vendor/vendor.txt", "two==1.0\n")
+    for i in range(10001):
+        z.writestr(f"z/{i}", "")
+opened = []
+real = zipfile.ZipFile.open
+zipfile.ZipFile.open = lambda self, *a, **k: opened.append(a) or real(self, *a, **k)
+found, budget = {}, [m.MAX_ALL_WHEELS_READ]
+m.wheel_vendor(root, "a.whl", f"{root}/a.whl", found, budget)
+print("spent", len(opened), len(found))
+init = zipfile.ZipFile.__init__
+loaded = []
+zipfile.ZipFile.__init__ = lambda self, *a, **k: loaded.append(1) or init(self, *a, **k)
+m.wheel_vendor(root, "z.whl", f"{root}/z.whl", found, [0])
+print("large", len(loaded), len(found))
+BUDGET
+    grep -qx 'spent 0 0' "$IN_OUT/result" \
+        && pass "with the budget spent, no further entry is read" \
+        || fail "an entry was read past the budget" "$(cat "$IN_OUT/result" "$IN_OUT/err")"
+    grep -qx 'large 0 0' "$IN_OUT/result" \
+        && pass "an oversized directory is refused before it is loaded" \
+        || fail "the central directory was loaded" "$(cat "$IN_OUT/result" "$IN_OUT/err")"
+    rm -rf "${IN_TREE:?}" "${IN_OUT:?}"
 fi
 
 echo
