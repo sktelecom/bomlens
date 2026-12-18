@@ -1094,6 +1094,16 @@ if [ "$extra_scanned" -gt 0 ] \
     done | jq -s 'add // []' > "$EXTRA_COMPS"
 fi
 
+# Runtimes that state their release in a file, and the packages a wheel carries
+# under _vendor. They join the version-string set for the merge.
+if command -v python3 >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/identify-embedded-runtimes.py" "$ROOTFS" \
+            "$WORK/pkg-comps.json" "$WORK/bin-comps.json" > "$WORK/embedded.json" \
+       && jq -s 'add // []' "$VERSTR_COMPS" "$WORK/embedded.json" > "$WORK/verstr-merged.json"; then
+        mv "$WORK/verstr-merged.json" "$VERSTR_COMPS"
+    fi
+fi
+
 # A product identified by the version of one of its tools takes the release its
 # other files state, before the merge compares versions.
 if command -v python3 >/dev/null 2>&1; then

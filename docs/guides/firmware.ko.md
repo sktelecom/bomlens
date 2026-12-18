@@ -138,6 +138,8 @@ Trivy는 컴포넌트를 패키지 PURL로 대조하며, 다른 스캔과 마찬
 
 HTTP 헤더의 `PHP/x.y.z`처럼 `name/version` 문자열 하나만 있고 rootfs에 해당 제품 파일이 없는 컴포넌트는 `evidence.identity`의 신뢰도를 낮게 적고 CVE를 대조하지 않습니다. CPE는 `bomlens:suppressedCpe`에 남습니다. 그래도 대조하려면 `FW_LOW_CONFIDENCE_CVE=true`를 줍니다.
 
+언어 런타임은 릴리스를 적어 둔 파일에서 읽습니다. Java `release` 파일, Python의 `patchlevel.h`나 빌드 문자열, `node_version.h`, Perl 라이브러리 디렉터리, `php_version.h`입니다. wheel이나 패키지가 `_vendor` 아래에 담은 패키지는 그 `vendor.txt`에서 읽습니다.
+
 ## 라이선스 주의
 
 펌웨어 이미지에는 GPL 도구(cve-bin-tool, sasquatch, unblob이 의존하는 일부 extractor)가 들어 있습니다. 셸 스크립트는 이 도구들을 별도 프로세스로 호출만 하므로 copyleft가 이 저장소의 코드로 전파되지는 않습니다. 다만 GPL 바이너리를 이미지에 담아 재배포하므로, 라이선스 텍스트 동봉과 소스 오퍼 의무는 그대로 적용됩니다. 상세 인벤토리는 [번들 도구 라이선스](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.ko.md)를 참고하세요. GPL 분석 도구는 이 펌웨어 이미지에만 들어갑니다. 다만 기본 이미지를 포함한 모든 이미지는 Debian 기반이라 GPL 시스템 패키지를 함께 담고 있으며, 그 소스 안내도 같은 문서에 있습니다.

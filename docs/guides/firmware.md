@@ -140,6 +140,8 @@ A kernel module built for another release than the running kernel's is listed as
 
 A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem, carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
 
+Language runtimes are read from the files that state their release: the Java `release` file, Python's `patchlevel.h` or build string, `node_version.h`, Perl's library directory and `php_version.h`. The packages a wheel or package carries under `_vendor` are read from its `vendor.txt`.
+
 ## License note
 
 The firmware image contains GPL tools (cve-bin-tool, sasquatch, and some extractors that unblob depends on). The shell scripts only invoke them as separate processes, so copyleft does not propagate into our code, but redistributing GPL binaries in an image carries the obligation to include the license texts and offer the source. For the full inventory, see [Bundled tool licenses](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md). The GPL analysis tools live only in this firmware image. Every image including the base one is Debian-based, though, so all of them also carry GPL system packages; source directions for those are in the same document.

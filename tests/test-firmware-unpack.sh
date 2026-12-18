@@ -2852,6 +2852,51 @@ if command -v python3 >/dev/null 2>&1; then
     rm -rf "$LC_TREE"
 fi
 
+echo "== runtimes and vendored packages are read from their own files =="
+
+if command -v python3 >/dev/null 2>&1; then
+    RT_TREE="$(mktemp -d)"
+    mkdir -p "$RT_TREE/usr/lib/python3.9/site-packages/tool/_vendor" "$RT_TREE/usr/include/python3.9" \
+             "$RT_TREE/usr/include/node" "$RT_TREE/usr/lib/perl5/5.30.1" "$RT_TREE/opt/jre/lib"
+    : > "$RT_TREE/usr/lib/python3.9/os.py"
+    printf '#define PY_VERSION "3.9.7"\n' > "$RT_TREE/usr/include/python3.9/patchlevel.h"
+    printf '#define NODE_MAJOR_VERSION 18\n#define NODE_MINOR_VERSION 2\n#define NODE_PATCH_VERSION 0\n' \
+        > "$RT_TREE/usr/include/node/node_version.h"
+    : > "$RT_TREE/usr/lib/perl5/5.30.1/strict.pm"
+    printf 'JAVA_VERSION="11.0.9"\n' > "$RT_TREE/opt/jre/release"
+    printf '# comment\nsix==1.15.0\n    msgpack==1.0.0\n' \
+        > "$RT_TREE/usr/lib/python3.9/site-packages/tool/_vendor/vendor.txt"
+    python3 - "$RT_TREE/usr/lib/wheel-1.0-py3-none-any.whl" <<'WHEEL'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("wheel/_vendor/vendor.txt", "packaging==20.4\n")
+WHEEL
+    printf '%s' '[{"name":"python","version":"3.9.1","cpe":"cpe:/a:python:python:3.9.1"}]' > "$RT_TREE/bin.json"
+    printf '%s' '[{"name":"node","version":"18.2.0","purl":"pkg:generic/node@18.2.0"}]' > "$RT_TREE/pkg.json"
+    rt_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" \
+              "$RT_TREE" "$RT_TREE/pkg.json" "$RT_TREE/bin.json" 2>/dev/null)"
+    if printf '%s' "$rt_out" | jq -e '
+          ([.[] | select(.name == "python" or .name == "perl" or .name == "openjdk") | .name + " " + .version] | sort)
+            == ["openjdk 11.0.9", "perl 5.30.1", "python 3.9.7"]' >/dev/null; then
+        pass "Python, Perl and Java releases come from their version files"
+    else
+        fail "a runtime was not read" "$rt_out"
+    fi
+    printf '%s' "$rt_out" | jq -e 'any(.[]; .name == "node") | not' >/dev/null \
+        && pass "a runtime the package pass already versioned is not repeated" \
+        || fail "node was reported twice" "$rt_out"
+    jq -e 'length == 0' "$RT_TREE/bin.json" >/dev/null \
+        && pass "a signature's other patch level gives way to the version file" \
+        || fail "the signature record stayed" "$(cat "$RT_TREE/bin.json")"
+    if printf '%s' "$rt_out" | jq -e '
+          [.[] | .purl // empty] | sort == ["pkg:pypi/msgpack@1.0.0", "pkg:pypi/packaging@20.4", "pkg:pypi/six@1.15.0"]' >/dev/null; then
+        pass "vendored packages are read from a directory and from inside a wheel"
+    else
+        fail "the vendor lists were not read" "$rt_out"
+    fi
+    rm -rf "$RT_TREE"
+fi
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
