@@ -33,7 +33,7 @@ examples/
 <!-- runnable -->
 ```bash
 # 1. SBOM 생성 (저장소 루트에서)
-./scripts/scan-sbom.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
+./scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
 
 # 2. 결과 확인
 jq '.components | length' NodeExample_1.0.0/NodeExample_1.0.0_bom.json
@@ -54,7 +54,7 @@ npm, Python(pip), Go, Rust(Cargo) 패키지는 소스 스캔이 설치된 패키
 ## Java (Maven)
 
 ```bash
-./scripts/scan-sbom.sh --project "JavaMavenExample" --version "1.0.0" --target examples/java-maven --generate-only
+./scripts/bomlens.sh --project "JavaMavenExample" --version "1.0.0" --target examples/java-maven --generate-only
 ```
 
 감지 파일: `pom.xml`
@@ -86,12 +86,12 @@ npm, Python(pip), Go, Rust(Cargo) 패키지는 소스 스캔이 설치된 패키
 
 > 참고: 최상위 폴더에 `pom.xml`과 `build.gradle`(또는 `build.gradle.kts`)이 함께 있으면 예전처럼 Gradle 프로젝트로 읽습니다. `pom.xml`만 읽으려면 `--build-tool maven`을 쓰고(Gradle 파일은 스캔에서 제외하며 Gradle 단계도 실행하지 않습니다), Gradle 파일만 읽으려면 `--build-tool gradle`을 씁니다. 스캔 로그에 읽는 도구가 출력되고, SBOM에는 `bomlens:build-tool-choice`로 도구가, `bomlens:build-tool-choice-why`로 이유가 남습니다. 같은 프로젝트라도 두 도구가 해석하는 의존성 집합은 다를 수 있으니 고르기 전에 개수를 비교해 보세요. 빌드 도구가 하나뿐인 폴더나 `pom.xml`이 하위 폴더에만 있는 경우에는 영향이 없습니다.
 
-사내 저장소나 미러는 본인의 Maven 설정으로 동작합니다. `~/.m2/settings.xml`과 `~/.m2/settings-security.xml`이 있으면 읽기 전용으로 스캔에 넘기고(컨테이너 안의 `/bomlens-settings/m2`), Gradle 파일인 `~/.gradle/gradle.properties`, `init.gradle`, `init.gradle.kts`, `init.d/`도 같습니다. CLI와 `--ui`, 데스크톱 앱은 이렇게 하지만 더블클릭하는 `sbom-ui.bat`은 하지 않으므로 그때는 데스크톱 앱이나 `scan-sbom.bat`을 씁니다. 미러 주소는 컨테이너 안에서 접속할 수 있어야 합니다. HTTPS를 다시 서명하는 프록시라면 `SBOM_EXTRA_CA_CERTS`가 필요합니다. [Maven으로 빌드하는 자바 프로젝트는 어떻게 스캔하나요?](../guides/java-maven.ko.md)를 보세요.
+사내 저장소나 미러는 본인의 Maven 설정으로 동작합니다. `~/.m2/settings.xml`과 `~/.m2/settings-security.xml`이 있으면 읽기 전용으로 스캔에 넘기고(컨테이너 안의 `/bomlens-settings/m2`), Gradle 파일인 `~/.gradle/gradle.properties`, `init.gradle`, `init.gradle.kts`, `init.d/`도 같습니다. CLI와 `--ui`, 데스크톱 앱은 이렇게 하지만 더블클릭하는 `bomlens-ui.bat`은 하지 않으므로 그때는 데스크톱 앱이나 `bomlens.bat`을 씁니다. 미러 주소는 컨테이너 안에서 접속할 수 있어야 합니다. HTTPS를 다시 서명하는 프록시라면 `SBOM_EXTRA_CA_CERTS`가 필요합니다. [Maven으로 빌드하는 자바 프로젝트는 어떻게 스캔하나요?](../guides/java-maven.ko.md)를 보세요.
 
 ## Java (Gradle)
 
 ```bash
-./scripts/scan-sbom.sh --project "JavaGradleExample" --version "1.0.0" --target examples/java-gradle --generate-only
+./scripts/bomlens.sh --project "JavaGradleExample" --version "1.0.0" --target examples/java-gradle --generate-only
 ```
 
 감지 파일: `build.gradle` 또는 `build.gradle.kts`
@@ -154,7 +154,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Node.js
 
 ```bash
-./scripts/scan-sbom.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
+./scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
 ```
 
 감지 파일: `package.json` + `package-lock.json` (또는 `yarn.lock`, `pnpm-lock.yaml`)
@@ -178,7 +178,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Python
 
 ```bash
-./scripts/scan-sbom.sh --project "PythonExample" --version "1.0.0" --target examples/python --generate-only
+./scripts/bomlens.sh --project "PythonExample" --version "1.0.0" --target examples/python --generate-only
 ```
 
 감지 파일: `requirements.txt` 또는 `pyproject.toml` + `poetry.lock`
@@ -202,7 +202,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Go
 
 ```bash
-./scripts/scan-sbom.sh --project "GoExample" --version "1.0.0" --target examples/go --generate-only
+./scripts/bomlens.sh --project "GoExample" --version "1.0.0" --target examples/go --generate-only
 ```
 
 감지 파일: `go.mod` + `go.sum`
@@ -218,7 +218,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Ruby
 
 ```bash
-./scripts/scan-sbom.sh --project "RubyExample" --version "1.0.0" --target examples/ruby --generate-only
+./scripts/bomlens.sh --project "RubyExample" --version "1.0.0" --target examples/ruby --generate-only
 ```
 
 감지 파일: `Gemfile.lock`
@@ -234,7 +234,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## PHP
 
 ```bash
-./scripts/scan-sbom.sh --project "PHPExample" --version "1.0.0" --target examples/php --generate-only
+./scripts/bomlens.sh --project "PHPExample" --version "1.0.0" --target examples/php --generate-only
 ```
 
 감지 파일: `composer.lock`
@@ -248,7 +248,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Rust
 
 ```bash
-./scripts/scan-sbom.sh --project "RustExample" --version "1.0.0" --target examples/rust --generate-only
+./scripts/bomlens.sh --project "RustExample" --version "1.0.0" --target examples/rust --generate-only
 ```
 
 감지 파일: `Cargo.lock`
@@ -266,7 +266,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## .NET
 
 ```bash
-./scripts/scan-sbom.sh --project "DotNetExample" --version "1.0.0" --target examples/dotnet --generate-only
+./scripts/bomlens.sh --project "DotNetExample" --version "1.0.0" --target examples/dotnet --generate-only
 ```
 
 감지 파일: 루트나 그 아래 세 단계 폴더까지의 `*.csproj`, `*.fsproj`, `*.sln`, `*.slnx`. `packages.lock.json`은 있으면 읽습니다
@@ -280,7 +280,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Swift / iOS
 
 ```bash
-./scripts/scan-sbom.sh --project "SwiftExample" --version "1.0.0" --target examples/swift --generate-only
+./scripts/bomlens.sh --project "SwiftExample" --version "1.0.0" --target examples/swift --generate-only
 ```
 
 감지 파일: Swift Package Manager는 `Package.swift` (+ `Package.resolved`), CocoaPods는 `Podfile.lock`.
@@ -305,7 +305,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ## Modelica
 
 ```bash
-./scripts/scan-sbom.sh --project "ModelicaExample" --version "1.0.0" --target examples/modelica --generate-only
+./scripts/bomlens.sh --project "ModelicaExample" --version "1.0.0" --target examples/modelica --generate-only
 ```
 
 감지 파일: `*.mo`
@@ -323,7 +323,7 @@ annotation(uses(Modelica(version="4.0.0"), Buildings(version="13.0.0")));
 ## Conda
 
 ```bash
-./scripts/scan-sbom.sh --project "CondaExample" --version "1.0.0" --target . --generate-only
+./scripts/bomlens.sh --project "CondaExample" --version "1.0.0" --target . --generate-only
 ```
 
 감지 파일: 스캔 대상 폴더 최상위의 `environment.yml` 또는 `environment.yaml`
@@ -345,7 +345,7 @@ dependencies:
 ## C/C++ (Conan)
 
 ```bash
-./scripts/scan-sbom.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
+./scripts/bomlens.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
 ```
 
 감지 파일: 스캔 대상 폴더 최상위의 `conanfile.txt`(또는 `conan.lock`)
@@ -364,14 +364,14 @@ Docker 이미지 분석은 프로젝트 루트에서 실행합니다.
 
 ```bash
 # 공개 이미지 분석
-./scripts/scan-sbom.sh \
+./scripts/bomlens.sh \
   --project "NginxSBOM" \
   --version "1.25" \
   --target "nginx:1.25-alpine" \
   --generate-only
 
 # Ubuntu 기반 이미지
-./scripts/scan-sbom.sh \
+./scripts/bomlens.sh \
   --project "UbuntuSBOM" \
   --version "22.04" \
   --target "ubuntu:22.04" \

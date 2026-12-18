@@ -22,7 +22,7 @@ OUT="${2:-$SRC/bom.json}"
 # 1.6 default: this file is bind-mounted alone into the cdxgen container
 # (isolated from the rest of docker/lib/), so it cannot source
 # docker/lib/cdx-version.sh -- kept in manual sync with CDX_SPEC_VERSION there.
-# Both real callers (docker/entrypoint.sh, scripts/scan-sbom.sh) pass it
+# Both real callers (docker/entrypoint.sh, scripts/bomlens.sh) pass it
 # explicitly as $3, so this default is a last resort, not the normal path.
 SPEC="${3:-1.6}"
 # Ensure HOME exists & is writable (maven/cargo/etc. caches) for any base user.
@@ -814,7 +814,7 @@ mark_prep_applied() {
 # Cleanup-only invocation (BOMLENS_GUARD_RESTORE_ONLY=1): a prior run recorded
 # its snapshot at /bomlens-state/$BOMLENS_GUARD_ID and never got to restore
 # it -- SIGKILL, OOM, a host crash, anything that skips the traps below. The
-# caller (scan-sbom.sh / entrypoint.sh) already confirmed that run's container
+# caller (bomlens.sh / entrypoint.sh) already confirmed that run's container
 # is gone before asking us to finish what it started; this reuses
 # guard_restore's own diff logic instead of reimplementing it host-side. No
 # resolvers, no cdxgen -- filesystem cleanup only, and fast.

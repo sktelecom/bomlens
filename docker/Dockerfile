@@ -4,7 +4,7 @@
 #
 # In the redesigned pipeline, SBOM GENERATION for
 # source code is delegated to cdxgen's official per-language images (pulled
-# on-demand by scripts/scan-sbom.sh). THIS image is the lightweight
+# on-demand by scripts/bomlens.sh). THIS image is the lightweight
 # post-processor + syft scanner; it carries NO language toolchains.
 #
 # Responsibilities:

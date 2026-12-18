@@ -33,7 +33,7 @@ That image is about 3.5 GB to download, larger than the base scanner image ([siz
 
 ### From the desktop app or the web UI
 
-Open the desktop app or the web UI (setup is in [First scan](../start/first-scan.md)). Where Docker is reachable the AI model or dataset tile is enabled, and the aibom image runs as a separate container fetched on the first scan, so that first run is slow to start. Where the Docker socket is unavailable, launch the UI from the aibom image itself (`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-aibom:<version> ./scripts/scan-sbom.sh --ui`, where `<version>` is your release without the leading `v`). On Windows, write that `SBOM_SCANNER_IMAGE=...` line in `bomlens.settings.txt` next to `sbom-ui.bat` ([Settings file](../start/troubleshooting.md#settings-file-no-command-line-needed)), since a double-clicked launcher does not see a variable typed in a command prompt. The UI then handles the scan in-process.
+Open the desktop app or the web UI (setup is in [First scan](../start/first-scan.md)). Where Docker is reachable the AI model or dataset tile is enabled, and the aibom image runs as a separate container fetched on the first scan, so that first run is slow to start. Where the Docker socket is unavailable, launch the UI from the aibom image itself (`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-aibom:<version> ./scripts/bomlens.sh --ui`, where `<version>` is your release without the leading `v`). On Windows, write that `SBOM_SCANNER_IMAGE=...` line in `bomlens.settings.txt` next to `bomlens-ui.bat` ([Settings file](../start/troubleshooting.md#settings-file-no-command-line-needed)), since a double-clicked launcher does not see a variable typed in a command prompt. The UI then handles the scan in-process.
 
 Choose **AI model or dataset** under the New scan source tiles, enter the HuggingFace model id as `org/model` (for example `google-bert/bert-base-uncased` or `Qwen/Qwen2.5-0.5B`, not a collection name or a full URL), and run.
 
@@ -42,7 +42,7 @@ Choose **AI model or dataset** under the New scan source tiles, enter the Huggin
 Pass the model id to `--model`:
 
 ```bash
-./scripts/scan-sbom.sh --project bert-base --version 1.0.0 \
+./scripts/bomlens.sh --project bert-base --version 1.0.0 \
   --model "google-bert/bert-base-uncased" --generate-only
 ```
 
@@ -53,7 +53,7 @@ Pass the model id to `--model`:
 A public model id resolves anonymously. A private repository, or a gated one you have been granted access to, needs a HuggingFace access token with read scope in `HF_TOKEN`:
 
 ```bash
-HF_TOKEN=hf_... ./scripts/scan-sbom.sh --project my-llm --version 0.9.0 \
+HF_TOKEN=hf_... ./scripts/bomlens.sh --project my-llm --version 0.9.0 \
   --model "my-org/my-llm" --generate-only
 ```
 
@@ -61,14 +61,14 @@ HF_TOKEN=hf_... ./scripts/scan-sbom.sh --project my-llm --version 0.9.0 \
 
 This is what lets you review a model before you publish it: push it to a private repository, generate the ML-BOM, close the gaps the conformance check report shows, and only then make the repository public. For a gated repository, the token's account also needs its access request approved — a token alone is not enough. The same token is what resolves the model's training datasets, so a model whose data sits in a private repository needs it too.
 
-The web UI reads the same variable from the environment that launched it, so start it with `HF_TOKEN=hf_... ./scripts/scan-sbom.sh --ui`. There is no token field in the interface: the server keeps no credentials, and a token sent over HTTP would linger in its logs.
+The web UI reads the same variable from the environment that launched it, so start it with `HF_TOKEN=hf_... ./scripts/bomlens.sh --ui`. There is no token field in the interface: the server keeps no credentials, and a token sent over HTTP would linger in its logs.
 
 ### Scanning a model file
 
 Everything above starts from a model id, which assumes the model is on HuggingFace. Often it is not: a supplier delivers the weights themselves, the model is an internal fine-tune, or the machine has no network at all. Point at the file:
 
 ```bash
-./scripts/scan-sbom.sh --project internal-llm --version 1.0.0 \
+./scripts/bomlens.sh --project internal-llm --version 1.0.0 \
   --model-file ./models/internal-llm-q4.gguf --generate-only
 ```
 
@@ -114,7 +114,7 @@ Two things, by construction. It has no model card, so the G7 checks that ask abo
 Research data is published where the paper put it, which for a great deal of science is a repository like Figshare rather than a model hub. Hand `--model` the item instead of a HuggingFace id:
 
 ```bash
-./scripts/scan-sbom.sh --project cell-imaging-data --version 1.0.0 \
+./scripts/bomlens.sh --project cell-imaging-data --version 1.0.0 \
   --model "https://figshare.com/articles/dataset/Title/33412285" \
   --usage product --generate-only
 ```
@@ -128,7 +128,7 @@ An institutional DOI that does not carry "figshare" (`10.25916/sut.33412285.v1`)
 A dataset on HuggingFace is scanned the same way, also in the base image with no account. Give it as `datasets/<owner>/<name>`, as `https://huggingface.co/datasets/<owner>/<name>` (anything after the name, such as `/tree/main`, is ignored), or as `hf:<owner>/<name>`. A bare `owner/name` stays a model id, because the hub uses the same form for both, so the prefix or the address is what marks a dataset:
 
 ```bash
-./scripts/scan-sbom.sh --project tulu --version 1.0 \
+./scripts/bomlens.sh --project tulu --version 1.0 \
   --model datasets/allenai/tulu-3-sft-mixture --generate-only
 ```
 
@@ -159,7 +159,7 @@ A scan can fill what it reads: the model's name, revision, download address, pub
 To fill them, edit the empty declaration the scan writes, `{Project}_{Version}_ai-declaration.template.json`, and scan again with it:
 
 ```bash
-./scripts/scan-sbom.sh --project my-llm --version 1.0 \
+./scripts/bomlens.sh --project my-llm --version 1.0 \
   --model "acme/support-adapter" --ai-declare my-llm_1.0_ai-declaration.template.json --generate-only
 ```
 
@@ -172,7 +172,7 @@ In the web UI there is no file to edit: **Models & datasets** shows the document
 A model being prepared for release has no repository or file to scan, so it can be described from the declaration alone: give `--ai-declare <file>` without `--model` or `--model-file`, or pick **Enter model information** on the web UI's New scan screen, which asks the same questions and starts the scan with the answers. It runs in the base image and passes `HF_TOKEN` when it is set.
 
 ```bash
-./scripts/scan-sbom.sh --project support-bot --version 1.0 \
+./scripts/bomlens.sh --project support-bot --version 1.0 \
   --ai-declare support-bot-declaration.json --generate-only
 ```
 
@@ -229,7 +229,7 @@ The report shows how to close a gap, not only that one exists. Every advisory el
 A concrete run helps read the rest. `FINAL-Bench/Aether-7B-5Attn` is a foundation model published on HuggingFace under Apache-2.0 with its weights, architecture, training data and training process all disclosed, so it shows what a well-documented card produces.
 
 ```bash
-./scripts/scan-sbom.sh --project Aether-7B-5Attn --version 1.0 \
+./scripts/bomlens.sh --project Aether-7B-5Attn --version 1.0 \
   --model "FINAL-Bench/Aether-7B-5Attn" --generate-only
 ```
 
@@ -302,7 +302,7 @@ A model's verdict is the worst across the axes that were assessed: file security
 The verdict can be tailored to how you will actually use the model. Pass `--usage` with one of `internal` (in-house review and research), `product` (shipping in a product or service), `redistribute` (fine-tuning and redistribution) or `outputs-only` (using only what the model generates), and only the license conditions that bind that scenario decide the verdict — a non-commercial model, for example, reads conditional for internal research but caution for product use. The report always states which scenario it judged for; without `--usage` every condition counts.
 
 ```bash
-./scripts/scan-sbom.sh --project my-llm --version 1.0 \
+./scripts/bomlens.sh --project my-llm --version 1.0 \
   --model "meta-llama/Llama-3.3-70B-Instruct" --usage product --generate-only
 ```
 

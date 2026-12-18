@@ -8,7 +8,7 @@
 # Keep shell scripts LF even on Windows checkouts. Git for Windows defaults to
 # core.autocrlf=true, which would otherwise rewrite *.sh with CRLF on clone; CRLF
 # in a script breaks `#!/bin/bash` and string comparisons under MSYS2/Git Bash,
-# and these .sh files are run on Windows via scripts\scan-sbom.bat (Git Bash).
+# and these .sh files are run on Windows via scripts\bomlens.bat (Git Bash).
 *.sh        text eol=lf
 build-prep  text eol=lf
 entrypoint  text eol=lf

@@ -10,7 +10,7 @@ BomLens runs on a Docker engine, which you install yourself ([Requirements](#req
 
 ## Start without the command line (recommended)
 
-Download the installer for your system, [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), and double-click it; the UI opens with no console window. On first run it checks Docker, pulls the scanner image ([size](#requirements)), and shows the UI in its own window (it listens on a random local port, so there is no fixed address to type in a browser). The app is unsigned for now, so Edge may hold the download back and Windows SmartScreen may warn when you open it. The [no-CLI quick start](../start/no-cli.md) shows each of those steps and how to update the app, and [Troubleshooting](troubleshooting.md) shows what to do on macOS. To scan your own project folder, pick the Choose folder tile and click Add folder… there; for a project that needs a company repository or proxy, see [Java (Maven)](../guides/java-maven.md) and [Company network](../guides/company-network.md). Prefer scripts over an installer? The `sbom-ui.bat` alternative is covered step by step in [Path B of the no-CLI quick start](../start/no-cli.md#path-b-zip-and-double-click-batch-file-alternative).
+Download the installer for your system, [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), and double-click it; the UI opens with no console window. On first run it checks Docker, pulls the scanner image ([size](#requirements)), and shows the UI in its own window (it listens on a random local port, so there is no fixed address to type in a browser). The app is unsigned for now, so Edge may hold the download back and Windows SmartScreen may warn when you open it. The [no-CLI quick start](../start/no-cli.md) shows each of those steps and how to update the app, and [Troubleshooting](troubleshooting.md) shows what to do on macOS. To scan your own project folder, pick the Choose folder tile and click Add folder… there; for a project that needs a company repository or proxy, see [Java (Maven)](../guides/java-maven.md) and [Company network](../guides/company-network.md). Prefer scripts over an installer? The `bomlens-ui.bat` alternative is covered step by step in [Path B of the no-CLI quick start](../start/no-cli.md#path-b-zip-and-double-click-batch-file-alternative).
 
 ![BomLens desktop app — the startup screen shows Docker checks, image download progress, and container startup](../images/desktop-startup-en.png)
 
@@ -21,13 +21,13 @@ No commands beyond launching it: run in the browser, scan, and download results.
 ```bash
 mkdir -p ~/bomlens && cd ~/bomlens
 curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
-cd ~/my-project && ~/bomlens/scripts/scan-sbom.sh --ui   # run from the folder to scan; opens http://localhost:8080
-#   Windows: unzip bomlens-cli-windows.zip and double-click scripts\sbom-ui.bat
+cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # run from the folder to scan; opens http://localhost:8080
+#   Windows: unzip bomlens-cli-windows.zip and double-click scripts\bomlens-ui.bat
 ```
 
-`bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two before the page loads: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and the browser tab it opens can show a connection error until the server is up. Reload the tab once the terminal prints `BomLens Web UI listening`.
+`bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two before the page loads: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and the browser tab it opens can show a connection error until the server is up. Reload the tab once the terminal prints `BomLens Web UI listening`. If an archive has no `bomlens` scripts, its release uses the former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`.
 
-Results go to `~/sbom-output` (change it with `--output-dir`): each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and names a free port to use, for example `UI_PORT=8081 ~/bomlens/scripts/scan-sbom.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `sbom-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
+Results go to `~/sbom-output` (change it with `--output-dir`): each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and names a free port to use, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `bomlens-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
 
 ![BomLens web UI — name a project, pick a scan target, and choose what to generate](../images/web-ui-en.png)
 
@@ -45,7 +45,7 @@ Advanced, for automation and CI. Run from the folder you extracted the archive i
 <!-- runnable -->
 ```bash
 # All deliverables for the bundled example project
-./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target examples/nodejs --all --generate-only
+./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target examples/nodejs --all --generate-only
 ```
 
 This produces a CycloneDX SBOM, an open-source notice, a security report, a risk report and an SPDX copy named `MyApp_1.0.0_…`, all in a `MyApp_1.0.0/` subfolder of the current directory.
@@ -126,7 +126,7 @@ Docker Desktop is simplest, but it needs a paid license above a certain organiza
 
 | Option | Notes |
 |--------|-------|
-| **WSL2 + docker-ce** (free) | Install docker-ce inside WSL2 Ubuntu and run `scan-sbom.sh` there. No `.bat`, no Windows named pipe, no path-conversion issues. **CLI only — does not work with the `.exe` installer flow above.** |
+| **WSL2 + docker-ce** (free) | Install docker-ce inside WSL2 Ubuntu and run `bomlens.sh` there. No `.bat`, no Windows named pipe, no path-conversion issues. **CLI only — does not work with the `.exe` installer flow above.** |
 | **Rancher Desktop** (free, GUI) | A drop-in GUI replacement for Docker Desktop with a `docker` CLI. Works with the `.bat` double-click and desktop-app flows. |
 | Docker Desktop | Easiest, but check licensing for organizational use. |
 
@@ -145,7 +145,7 @@ sudo apt-get update && curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"  # log out and back in to apply
 ```
 
-Download and extract `bomlens-cli.tar.gz` inside WSL as in [Web UI](#web-ui) and run `./scripts/scan-sbom.sh ...` as above. For the CLI on Windows without WSL2, install [Git for Windows](https://git-scm.com/download/win) (Git Bash) and use `scripts\scan-sbom.bat` from `bomlens-cli-windows.zip`.
+Download and extract `bomlens-cli.tar.gz` inside WSL as in [Web UI](#web-ui) and run `./scripts/bomlens.sh ...` as above. For the CLI on Windows without WSL2, install [Git for Windows](https://git-scm.com/download/win) (Git Bash) and use `scripts\bomlens.bat` from `bomlens-cli-windows.zip`.
 
 ## Can I stop a scan?
 

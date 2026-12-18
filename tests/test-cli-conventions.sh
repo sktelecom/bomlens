@@ -10,7 +10,7 @@
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 PASS=0
 FAIL=0
 
@@ -40,6 +40,16 @@ run_cli() {
         bash "$SCRIPT" "$@" >"$WORK/out" 2>"$WORK/err" )
     RC=$?
 }
+
+# --- the former name scan-sbom.sh: one notice on stderr, same arguments and status
+( cd "$WORK/cwd" && PATH="$WORK/bin:$PATH" SBOM_PULL=never HOME="$WORK/home" \
+    bash "$ROOT_DIR/scripts/scan-sbom.sh" --no-such-option >"$WORK/out" 2>"$WORK/err" ); RC=$?
+if [ "$RC" = 1 ] && [ "$(grep -c '^\[NOTICE\] scan-sbom.sh is now bomlens.sh' "$WORK/err")" = 1 ] \
+   && grep -q '^\[ERROR\] Unknown option: --no-such-option' "$WORK/err" && ! grep -q NOTICE "$WORK/out"; then
+    pass "scan-sbom.sh hands over to bomlens.sh with its arguments and exit status"
+else
+    fail "scan-sbom.sh wrapper" "rc=$RC err=$(head -c 300 "$WORK/err")"
+fi
 
 # --- decision 2: a path-shaped --target that does not exist
 # shellcheck disable=SC2088  # the tilde is meant literally: the script must see it unexpanded
@@ -103,7 +113,7 @@ s.bind(('127.0.0.1', $PORT)); s.listen(5); time.sleep(60)" &
     sleep 1
     UI_PORT="$PORT" run_cli --ui
     if [ "$RC" = 1 ] && grep -q "Port $PORT is already in use" "$WORK/err" \
-       && grep -q "UI_PORT=$((PORT + 1)) ./scripts/scan-sbom.sh --ui" "$WORK/err" \
+       && grep -q "UI_PORT=$((PORT + 1)) ./scripts/bomlens.sh --ui" "$WORK/err" \
        && ! grep -q 'http://localhost' "$WORK/out"; then
         pass "a busy UI port stops before the address is printed, with the way out"
     else
@@ -126,7 +136,7 @@ extract_fn() {
 . "$(dirname "$SCRIPT")/../docker/lib/source-detect.sh"
 for fn in log_warn log_error wait_with_progress docker_run_failure_code engine_stopped_during_scan remove_earlier_result windows_path_too_long; do
     body="$(extract_fn "$fn")"
-    if [ -z "$body" ]; then echo "[ERROR] could not lift $fn out of scan-sbom.sh (was it renamed?)"; exit 1; fi
+    if [ -z "$body" ]; then echo "[ERROR] could not lift $fn out of bomlens.sh (was it renamed?)"; exit 1; fi
     eval "$body"
 done
 

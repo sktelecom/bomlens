@@ -198,7 +198,7 @@ export function aiUsageModelDetail(it: AiUsageItem): AiUsageModelDetail | null {
     hubUrl: resolved === undefined ? undefined : safeHubUrl(it.hubUrl),
     resolution,
     modelSbom,
-    scanCommand: resolved === "huggingface" && !modelSbom && id ? `./scripts/scan-sbom.sh --model ${id}` : undefined,
+    scanCommand: resolved === "huggingface" && !modelSbom && id ? `./scripts/bomlens.sh --model ${id}` : undefined,
     hasDetail: false,
   };
   detail.hasDetail = Boolean(

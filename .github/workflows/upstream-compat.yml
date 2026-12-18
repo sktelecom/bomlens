@@ -66,11 +66,11 @@ jobs:
             echo "::group::$ex"
             # --detection build: an example with a lock file is otherwise read
             # statically, without cdxgen.
-            ( cd "examples/$ex" && ../../scripts/scan-sbom.sh \
+            ( cd "examples/$ex" && ../../scripts/bomlens.sh \
                 --project "${ex}-compat" --version "1.0.0" --generate-only --detection build ) || {
-              report="${report}- ❌ ${ex}: scan-sbom.sh failed (latest cdxgen)\n"
+              report="${report}- ❌ ${ex}: bomlens.sh failed (latest cdxgen)\n"
               failed=1; echo "::endgroup::"; continue; }
-            # scan-sbom.sh writes into a <project>_<version>/ subfolder, so
+            # bomlens.sh writes into a <project>_<version>/ subfolder, so
             # search recursively rather than only the example root.
             sbom=$(find "examples/$ex" -name '*_bom.json' 2>/dev/null | head -1)
             if [ -z "$sbom" ] || ! jq empty "$sbom" 2>/dev/null; then

@@ -111,9 +111,9 @@ cd /c/projects/bomlens && bash tests/test-windows.sh
 powershell -ExecutionPolicy Bypass -File C:\projects\bomlens\tests\test-bat-contract.ps1
 ```
 
-전자는 `scan-sbom.sh`의 오케스트레이션(인자 파싱, 언어 감지, 모드 라우팅, zip/git
+전자는 `bomlens.sh`의 오케스트레이션(인자 파싱, 언어 감지, 모드 라우팅, zip/git
 인제스천)을 스텁 docker로 검증한다. 후자는 진짜 `cmd.exe`로 `.bat` 3종
-(`scan-sbom` / `sbom-ui` / `check-setup`)을 실행해 Git Bash 탐색, 인자 전달, 설정
+(`bomlens` / `bomlens-ui` / `check-setup`)을 실행해 Git Bash 탐색, 인자 전달, 설정
 파일(`bomlens.settings.txt`), ko/en 메시지 테이블 정합성까지 7개 섹션을 본다.
 
 **통과 기준**: 둘 다 종료 코드 0, FAIL 0건.
@@ -152,7 +152,7 @@ powershell -ExecutionPolicy Bypass -File C:\projects\bomlens\tests\windows-verif
 ```
 
 `windows-smoke.ps1`이 5단계를 돈다 — ① 엔진 점검 ② 스캐너 이미지 풀 ③ `examples\nodejs`를
-`%USERPROFILE%` 아래로 복사해 `scan-sbom.bat --notice --generate-only` 실행 후
+`%USERPROFILE%` 아래로 복사해 `bomlens.bat --notice --generate-only` 실행 후
 `SmokeApp_0.0.1_NOTICE.txt` / `.html` 생성 확인 ④ UI 컨테이너 기동 →
 `http://localhost:8080` 200 + `capabilities.hostDir`가 `C:\` 형태인지 ⑤ 파일 공유 밖
 경로(`C:\Windows\Temp`) 함정 재현.
@@ -199,7 +199,7 @@ gh release download v1.10.0 --repo sktelecom/bomlens --pattern 'BomLens-Setup.ex
 ```
 
 **통과 기준**: exe 20MB 이상, 체크섬 일치, `bomlens-cli-windows.zip` 안에
-`scan-sbom.bat` / `scan-sbom.sh` / `sbom-ui.bat` / `check-setup.bat` 존재
+`bomlens.bat` / `bomlens.sh` / `bomlens-ui.bat` / `check-setup.bat` 존재
 (`Expand-Archive`로 확인).
 
 실측 기준선(v1.10.0, 2026-08-04): 저장소가 **공개**라 `gh` 로그인 없이 공개 URL로
@@ -305,7 +305,7 @@ cd electron && SBOM_CAPTURE=1 npx playwright test capture
 3. 앱에 실제 ZIP을 **드래그드롭** → 스캔 → NOTICE.html / txt 다운로드 버튼으로 내려받기
 4. (위 (a)/(b)로 이미 덮인다 — 스크린샷에서 문구가 어색하거나 잘리지 않았는지만 눈으로 본다)
 5. CLI 배포 경로 — `scripts\check-setup.bat` 더블클릭이 전 항목 `[O]`로 완주하는지,
-   `scripts\sbom-ui.bat` 더블클릭이 브라우저로 localhost:8080을 여는지, 결과가
+   `scripts\bomlens-ui.bat` 더블클릭이 브라우저로 localhost:8080을 여는지, 결과가
    `%USERPROFILE%\sbom-output\{Project}_{Version}\`에 떨어지는지
 6. **Docker 상태 전이 복구** (§5 갭 6을 메우는 수동 확인) — 앱을 켠 상태에서 Docker
    엔진을 내리고 오류 화면과 안내 문구가 뜨는지, 엔진을 다시 올린 뒤 "다시 확인"으로

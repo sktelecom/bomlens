@@ -24,11 +24,11 @@ This example demonstrates SBOM generation for a Node.js project using npm, an Ex
 
 ## Generate SBOM
 
-**Windows**: run `..\..\scripts\scan-sbom.bat` instead of `scan-sbom.sh` (Git Bash required). For no command line, double-click `scripts\sbom-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/nodejs
-../../scripts/scan-sbom.sh --project "NodeJsExpressExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "NodeJsExpressExample" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output

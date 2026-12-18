@@ -38,7 +38,7 @@ Open the desktop app or the web UI (setup is in [First scan](../start/first-scan
 Pass the firmware file you received to `--target` and add `--firmware`:
 
 ```bash
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware \
   --all --generate-only
 ```
@@ -67,7 +67,7 @@ Only projects in a closed table whose repository and tag spelling were checked a
 A component tagged `presence-only` has no version, so neither a CVE lookup nor a purl lookup can use it. Every firmware, root filesystem and binary scan lists those components on the console and writes them to `<Project>_<Version>_component-versions.template.csv` in the run's `<Project>_<Version>/` subfolder. Write the version shipped in the product after each name and pass the file back:
 
 ```bash
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware \
   --component-versions device-fw_1.0.0/device-fw_1.0.0_component-versions.template.csv --generate-only
 ```
@@ -101,7 +101,7 @@ It is opt-in and local. Nothing is downloaded and no database is shipped in the 
 python3 docker/lib/binarykb.py build --kb kb.csv --bg ./background-tarballs \
   --release my-kb-2026-11 --out kb/kb.sqlite3
 
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware --binary-kb ./kb --generate-only
 ```
 

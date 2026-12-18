@@ -15,7 +15,7 @@
 # limitations under the License.
 
 # ========================================================
-# SBOM Generator - Integration Test Script
+# BomLens - Integration Test Script
 # ========================================================
 
 set -e
@@ -24,7 +24,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 TEST_DIR="$SCRIPT_DIR/test-workspace"
 LOG_DIR="$TEST_DIR/logs"
-SCAN_SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCAN_SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 EXAMPLES_DIR="$ROOT_DIR/examples"
 
 # Debug mode (controlled by environment variable)
@@ -261,7 +261,7 @@ show_failure_log() {
 }
 
 echo "=========================================="
-echo " SBOM Generator - Integration Test"
+echo " BomLens - Integration Test"
 echo " Version: 1.0.0"
 echo "=========================================="
 
@@ -328,7 +328,7 @@ print_success "Docker check passed"
 
 # Script check
 if [ ! -f "$SCAN_SCRIPT" ]; then
-    print_error "scan-sbom.sh not found: $SCAN_SCRIPT"
+    print_error "bomlens.sh not found: $SCAN_SCRIPT"
     exit 1
 fi
 chmod +x "$SCAN_SCRIPT"
@@ -759,7 +759,7 @@ cd "$TEST_DIR" || true
 print_test "Test 9/15: RootFS directory analysis"
 
 # etc/ plus at least two of bin/sbin/usr/lib/var is what _is_rootfs_dir() looks
-# for (scan-sbom.sh): etc/ alone, or etc/ plus only one of those, still reads as
+# for (bomlens.sh): etc/ alone, or etc/ plus only one of those, still reads as
 # an ordinary source tree and is routed to SOURCE instead, which would stop
 # this test from exercising the ROOTFS (syft) path it is meant to cover.
 mkdir -p rootfs-test/etc rootfs-test/usr/bin rootfs-test/var

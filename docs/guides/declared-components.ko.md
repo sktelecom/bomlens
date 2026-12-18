@@ -132,7 +132,7 @@ description: 자체 실행 파일, 라이브러리, 펌웨어나 벤더가 준 �
 ## BSI TR-03183-2 기준 검사
 
 ```bash
-./scripts/scan-sbom.sh --project MediaBox --version 2.1.0 \
+./scripts/bomlens.sh --project MediaBox --version 2.1.0 \
   --conformance-profile bsi-tr-03183-2 --fail-on-conformance \
   --supplier "Example Corp <https://example.com>" \
   --sbom-author "Example Corp <sbom@example.com>" \
@@ -294,7 +294,7 @@ Yocto 빌드는 자체 SPDX 출력에 패키지를 기록하고, BomLens는 빌�
 ```
 
 ```bash
-./scripts/scan-sbom.sh --project MediaBox --version 2.1.0 \
+./scripts/bomlens.sh --project MediaBox --version 2.1.0 \
   --target build --components sbom-declared.cdx.json \
   --conformance-profile bsi-tr-03183-2
 ```

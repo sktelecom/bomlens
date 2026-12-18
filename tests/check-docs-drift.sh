@@ -10,7 +10,7 @@
 # against what the code actually defines. No Docker needed.
 #
 # Hard failures (exit 1):
-#   - a --flag used on a scan-sbom.sh/.bat command line that the script's option
+#   - a --flag used on a bomlens.sh/.bat command line that the script's option
 #     parser does not accept
 #   - an SBOM_* environment variable mentioned in the docs but defined nowhere in
 #     the code
@@ -21,7 +21,7 @@
 #     CDX_SPEC_VERSION constant restated in identify-model-file.py and
 #     scan-figshare.py, cross-checked against scan-aibom.sh's _1_7.json name)
 #   - a specVersion/cyclonedx-json@ literal anywhere under docker/lib/,
-#     docker/entrypoint.sh or scripts/scan-sbom.sh that does not read
+#     docker/entrypoint.sh or scripts/bomlens.sh that does not read
 #     CDX_SPEC_VERSION (the two AI/dataset 1.7 producers and the two
 #     deliberately-different call sites below are the only exceptions)
 #   - a version-pinned ghcr.io/sktelecom/*:x.y.z example for a release that was
@@ -35,7 +35,7 @@
 #   - a fixed release version (vX.Y.Z, bomlens:X.Y.Z) in docs/start/ or the
 #     release verification page
 # Warnings (non-fatal):
-#   - an English page and its .ko.md mirror passing different scan-sbom.sh flags
+#   - an English page and its .ko.md mirror passing different bomlens.sh flags
 #   - a pinned-tag example that is not the newest release (stale advice)
 #
 set -u
@@ -46,20 +46,20 @@ FAIL=0
 WARN=0
 
 # --- Authoritative definitions, extracted from the code ---------------------
-# scan-sbom.sh option parser: every `--flag)` / `--a|--b)` case label.
-CODE_FLAGS="$(grep -oE '^[[:space:]]*--[a-z|-]+\)' scripts/scan-sbom.sh \
+# bomlens.sh option parser: every `--flag)` / `--a|--b)` case label.
+CODE_FLAGS="$(grep -oE '^[[:space:]]*--[a-z|-]+\)' scripts/bomlens.sh \
     | grep -oE -- '--[a-z-]+' | sort -u)"
 # SBOM_* vars referenced by the CLI, the entrypoint, the lib scripts, the
 # Dockerfile build args, the web UI server/launchers (SBOM_OUTPUT_DIR lives
 # there, not in the CLI) and the desktop container wrapper.
 CODE_ENV="$(grep -rhoE 'SBOM_[A-Z0-9]+(_[A-Z0-9]+)*' \
-    scripts/scan-sbom.sh scripts/scan-sbom.bat scripts/sbom-ui.bat scripts/check-setup.bat \
+    scripts/bomlens.sh scripts/bomlens.bat scripts/bomlens-ui.bat scripts/check-setup.bat \
     scripts/bomlens.settings.example.txt docker/entrypoint.sh docker/lib/*.sh \
     docker/Dockerfile docker/web/server.py electron/lib/container.mjs 2>/dev/null \
     | sort -u)"
 # Published image names (the registry path stops before the :tag), plus the
 # legacy aliases the docs intentionally keep pointing users at (same digest,
-# former names — see the "legacy alias" comments in scripts/scan-sbom.sh).
+# former names — see the "legacy alias" comments in scripts/bomlens.sh).
 CODE_IMG="$(
     { grep -rhoE 'ghcr\.io/sktelecom/[a-z0-9._-]+' scripts docker .github 2>/dev/null
       printf '%s\n' ghcr.io/sktelecom/sbom-generator
@@ -88,12 +88,12 @@ join_cont() {
 }
 # Membership test against a newline-separated list.
 in_list() { printf '%s\n' "$2" | grep -qxF -- "$1"; }
-# Flags passed to scan-sbom.sh/.bat in a file. The command span is cut at the
+# Flags passed to bomlens.sh/.bat in a file. The command span is cut at the
 # first `|` (pipe) or backtick, so flags from a piped command or from prose that
-# merely mentions `--flag` after a closed `scan-sbom.sh` code span are ignored.
+# merely mentions `--flag` after a closed `bomlens.sh` code span are ignored.
 scan_flags() {
     join_cont "$1" \
-        | grep -oE 'scan-sbom\.(sh|bat)[^|`]*' \
+        | grep -oE 'bomlens\.(sh|bat)[^|`]*' \
         | grep -oE -- '--[a-z][a-z-]+' | sort -u
 }
 
@@ -102,7 +102,7 @@ for f in "${DOCS[@]}"; do
     while IFS= read -r flag; do
         [ -z "$flag" ] && continue
         if ! in_list "$flag" "$CODE_FLAGS"; then
-            echo "  DRIFT[flag]: $f passes '$flag' to scan-sbom.sh, which has no such option"
+            echo "  DRIFT[flag]: $f passes '$flag' to bomlens.sh, which has no such option"
             FAIL=$((FAIL + 1))
         fi
     done < <(scan_flags "$f")
@@ -132,7 +132,7 @@ for f in "${DOCS[@]}"; do
     ko="${f%.md}.ko.md"
     [ -f "$ko" ] || continue
     if [ "$(scan_flags "$f")" != "$(scan_flags "$ko")" ]; then
-        echo "  WARN[i18n]: $f and ${ko##*/} use different scan-sbom.sh flag sets"
+        echo "  WARN[i18n]: $f and ${ko##*/} use different bomlens.sh flag sets"
         WARN=$((WARN + 1))
     fi
 done
@@ -164,11 +164,11 @@ if [ -n "$art_base" ] && [ "$art_base" != "$art" ]; then
 fi
 
 # --- Check 6: Windows output folder -----------------------------------------
-# sbom-ui.bat writes results to a fixed folder; the no-CLI guide tells the user
+# bomlens-ui.bat writes results to a fixed folder; the no-CLI guide tells the user
 # where to look. They must agree.
-outdir_leaf="$(grep -oE 'OUTDIR=%USERPROFILE%\\[A-Za-z0-9_-]+' scripts/sbom-ui.bat 2>/dev/null | head -1 | sed 's#.*\\##')"
+outdir_leaf="$(grep -oE 'OUTDIR=%USERPROFILE%\\[A-Za-z0-9_-]+' scripts/bomlens-ui.bat 2>/dev/null | head -1 | sed 's#.*\\##')"
 if [ -n "$outdir_leaf" ] && [ -f docs/start/no-cli.md ] && ! grep -q "$outdir_leaf" docs/start/no-cli.md; then
-    printf '  DRIFT[output]: sbom-ui.bat writes to %%USERPROFILE%%\\%s, not mentioned in docs/start/no-cli.md\n' "$outdir_leaf"
+    printf '  DRIFT[output]: bomlens-ui.bat writes to %%USERPROFILE%%\\%s, not mentioned in docs/start/no-cli.md\n' "$outdir_leaf"
     FAIL=$((FAIL + 1))
 fi
 
@@ -347,7 +347,7 @@ fi
 # (Check 2 only covers SBOM_*), and each MODE's block must carry that mode's
 # required inputs (the entrypoint exits 1 without them).
 CODE_RUNENV="$(grep -rhoE '\b[A-Z][A-Z0-9_]{2,}\b' \
-    docker/entrypoint.sh docker/lib/*.sh docker/web/server.py scripts/scan-sbom.sh 2>/dev/null | sort -u)"
+    docker/entrypoint.sh docker/lib/*.sh docker/web/server.py scripts/bomlens.sh 2>/dev/null | sort -u)"
 MODE_REQS="
 IMAGE::TARGET_IMAGE
 BINARY::TARGET_FILE
@@ -488,7 +488,7 @@ NEG_RE='there is no|there are no|no such|does(n'"'"'t| not) exist|no longer exis
 
 # Pull path-shaped tokens out of a doc, split on whitespace: inline
 # `single-backtick spans` (a span can hold a whole command line like
-# `./scripts/scan-sbom.sh --ui`, so it's split into words) and the raw
+# `./scripts/bomlens.sh --ui`, so it's split into words) and the raw
 # contents of fenced code blocks (a directory tree, a runnable snippet, a
 # config sample) — both are "backtick-delimited" in the markdown sense, one
 # vs. three backticks. Plain prose outside both is out of scope: this check
@@ -576,14 +576,14 @@ for f in "${DOCS[@]}"; do
     fi
 done
 
-# --- Check 13: settings-file keys must be ones sbom-ui.bat reads ------------
-# sbom-ui.bat reads bomlens.settings.txt through an allow-list (:cfg_set) and
+# --- Check 13: settings-file keys must be ones bomlens-ui.bat reads ------------
+# bomlens-ui.bat reads bomlens.settings.txt through an allow-list (:cfg_set) and
 # ignores any other name without a message. A doc line that tells the reader to
 # put `NAME=value` in the settings file must therefore name an allowed key.
-SETTINGS_KEYS="$(grep -E '^for %%w in \(' scripts/sbom-ui.bat | head -1 \
+SETTINGS_KEYS="$(grep -E '^for %%w in \(' scripts/bomlens-ui.bat | head -1 \
     | sed -E 's/^for %%w in \(([^)]*)\).*/\1/')"
 if [ -z "$SETTINGS_KEYS" ]; then
-    echo "  DRIFT[settings-key]: could not read the settings allow-list from scripts/sbom-ui.bat"
+    echo "  DRIFT[settings-key]: could not read the settings allow-list from scripts/bomlens-ui.bat"
     FAIL=$((FAIL + 1))
 fi
 for f in "${DOCS[@]}"; do
@@ -594,7 +594,7 @@ for f in "${DOCS[@]}"; do
             key="${BASH_REMATCH[1]}"
             line="${line#*"${BASH_REMATCH[0]}"}"
             case " $SETTINGS_KEYS " in *" $key "*) continue ;; esac
-            echo "  DRIFT[settings-key]: $f:$ln puts '$key' in the settings file, which sbom-ui.bat does not read"
+            echo "  DRIFT[settings-key]: $f:$ln puts '$key' in the settings file, which bomlens-ui.bat does not read"
             FAIL=$((FAIL + 1))
         done
     done < <(grep -nE 'settings\.txt|settings-file|설정-파일|[Ss]ettings file (below|described)|아래 설정 파일' "$f" 2>/dev/null)
@@ -660,7 +660,7 @@ done
 echo ""
 [ "$WARN" -gt 0 ] && echo "${WARN} i18n warning(s) (non-fatal)"
 if [ "$FAIL" -eq 0 ]; then
-    echo "OK: docs reference no unknown scan-sbom.sh flags, SBOM_* vars, images or missing paths"
+    echo "OK: docs reference no unknown bomlens.sh flags, SBOM_* vars, images or missing paths"
 else
     echo "FAIL: ${FAIL} doc/tool drift(s) — fix the doc or the code so they agree"
     exit 1

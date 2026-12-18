@@ -167,8 +167,8 @@ A model the hub answers an error for is marked `unreadable` with the HTTP status
 The summary is not the model's own SBOM, which needs the model card and the checks `--model` runs. To get it and tie it to the source SBOM, scan the model and pass the file:
 
 ```bash
-./scripts/scan-sbom.sh --project my-llm --version 1.0 --model "meta-llama/Llama-3.1-8B-Instruct"
-./scripts/scan-sbom.sh --project my-app --version 1.0 --target ./my-app \
+./scripts/bomlens.sh --project my-llm --version 1.0 --model "meta-llama/Llama-3.1-8B-Instruct"
+./scripts/bomlens.sh --project my-app --version 1.0 --target ./my-app \
   --model-sbom my-llm_1.0/my-llm_1.0_bom.json
 ```
 

@@ -37,7 +37,7 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 ## 실행
 
 ```bash
-./scripts/scan-sbom.sh --project trelay --version 26.4.0 --target ./src \
+./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src \
   --identify-vendored --all --generate-only
 ```
 
@@ -64,12 +64,12 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
 SCANOSS_API_KEY=your-key \
-./scripts/scan-sbom.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
+./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
 웹 UI·데스크톱 앱에서는 토큰만 화면에서 넣을 수 있습니다. 무료 OSSKB 호출 한도에 걸리면 **복사해 넣은 오픈소스 탐지** 토글을 켤 때 아래에 나타나는 토큰칸에 scanoss.com에서 발급한 토큰을 넣고 다시 실행하세요. 토큰은 그 스캔에만 한 번 쓰이고 저장하거나 로그에 남지 않습니다.
 
-엔드포인트 주소(`SCANOSS_API_URL`)와 보고 임계값(`SCANOSS_MIN_FILES`)은 화면에 입력란이 없습니다. `scan-sbom.sh --ui`, `sbom-ui.bat`, 데스크톱 앱은 자기 환경 변수의 `SCANOSS_API_URL`과 `SCANOSS_API_KEY`를 이름만 지정해 웹 UI에 전달하므로 키가 명령줄에 나타나지 않습니다. 아이콘을 눌러 실행한 데스크톱 앱은 로그인 세션 전체에 설정한 변수만 읽습니다([사내 네트워크](company-network.ko.md) 참고). `SCANOSS_MIN_FILES`는 CLI 스캔이나 컨테이너에서 지정합니다.
+엔드포인트 주소(`SCANOSS_API_URL`)와 보고 임계값(`SCANOSS_MIN_FILES`)은 화면에 입력란이 없습니다. `bomlens.sh --ui`, `bomlens-ui.bat`, 데스크톱 앱은 자기 환경 변수의 `SCANOSS_API_URL`과 `SCANOSS_API_KEY`를 이름만 지정해 웹 UI에 전달하므로 키가 명령줄에 나타나지 않습니다. 아이콘을 눌러 실행한 데스크톱 앱은 로그인 세션 전체에 설정한 변수만 읽습니다([사내 네트워크](company-network.ko.md) 참고). `SCANOSS_MIN_FILES`는 CLI 스캔이나 컨테이너에서 지정합니다.
 
 버전은 근사값입니다. 파일 매칭은 그 파일 내용이 처음 등장한 릴리스를 버전으로 보고하므로, 같은 라이브러리라도 파일마다 버전이 조금씩 다르게 나오거나 실제보다 한 단계 어긋난 릴리스로 보고될 수 있습니다. 버전(과 그로부터 도출된 CVE)은 최종 판정이 아니라 검토의 출발점으로 삼으세요.
 
@@ -79,7 +79,7 @@ SCANOSS_API_KEY=your-key \
 
 ## 일치 결과 검토하기
 
-아래의 `SCANOSS_` 설정은 `scan-sbom.sh --identify-vendored`와 `identify-vendored.sh` 직접 실행에서 동작합니다. Windows에서는 실제 서비스가 아닌 대체 서버를 써서 `scan-sbom.bat`과 웹 UI로 확인했습니다. 웹 UI에는 아래의 별도 선택 항목이 있습니다. 부분 일치를 켜면 파일 해시 외에 줄 단위 지문도 서버로 전송됩니다. 소스 원문은 보내지 않습니다.
+아래의 `SCANOSS_` 설정은 `bomlens.sh --identify-vendored`와 `identify-vendored.sh` 직접 실행에서 동작합니다. Windows에서는 실제 서비스가 아닌 대체 서버를 써서 `bomlens.bat`과 웹 UI로 확인했습니다. 웹 UI에는 아래의 별도 선택 항목이 있습니다. 부분 일치를 켜면 파일 해시 외에 줄 단위 지문도 서버로 전송됩니다. 소스 원문은 보내지 않습니다.
 
 `docker/lib/snippet-review.py`는 일치 결과 원본을 검토 대기열로 바꿉니다. 스캔의 원본 결과를 남기려면 `SCANOSS_RAW_OUT=<파일>`을 지정한 뒤 다음처럼 실행합니다.
 
@@ -174,4 +174,4 @@ python3 docker/lib/snippet-review.py page <결과 폴더>/{Project}_{Version}_ve
 
 이전 버전으로 만든 스캔에는 이 화면에 필요한 데이터가 없습니다. 이때는 검토 페이지가 새 탭에서 열립니다. 내려받은 판정 파일은 개요에서 적용하며, 새로 적용한 파일이 이전에 적용한 파일을 대신합니다.
 
-부분 일치에 맞는 릴리스 목록을 보려면 직접 만든 줄 색인을 지정해 웹 UI를 시작합니다. `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat`과 데스크톱 앱은 이 값을 전달하지 않습니다.
+부분 일치에 맞는 릴리스 목록을 보려면 직접 만든 줄 색인을 지정해 웹 UI를 시작합니다. `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/bomlens.sh --ui`. `bomlens-ui.bat`과 데스크톱 앱은 이 값을 전달하지 않습니다.

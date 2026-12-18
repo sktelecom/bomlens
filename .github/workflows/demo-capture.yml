@@ -109,7 +109,7 @@ jobs:
       - name: Scan the supplier SBOM
         run: |
           set -euo pipefail
-          ./scripts/scan-sbom.sh \
+          ./scripts/bomlens.sh \
             --project "$FLASK_ID" --version "$FLASK_VER" \
             --analyze docs/demo/inputs/flask-data-service.cdx.json \
             --conformance-profile skt-submission \
@@ -120,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           cd examples/java-maven
-          "$GITHUB_WORKSPACE/scripts/scan-sbom.sh" \
+          "$GITHUB_WORKSPACE/scripts/bomlens.sh" \
             --project "$SPRING_ID" --version "$SPRING_VER" \
             --generate-only -o "$GITHUB_WORKSPACE/out"
 
@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           cd docs/demo/inputs/spring-boot-demo-1.1.0
-          "$GITHUB_WORKSPACE/scripts/scan-sbom.sh" \
+          "$GITHUB_WORKSPACE/scripts/bomlens.sh" \
             --project "$SPRING_ID" --version "$SPRING_VER_NEXT" \
             --generate-only -o "$GITHUB_WORKSPACE/out"
 
@@ -136,7 +136,7 @@ jobs:
       - name: Scan the container image
         run: |
           set -euo pipefail
-          ./scripts/scan-sbom.sh \
+          ./scripts/bomlens.sh \
             --project "$NGINX_ID" --version "$NGINX_VER" \
             --target "nginx:1.24-alpine" \
             --generate-only -o "$PWD/out"
@@ -145,7 +145,7 @@ jobs:
       - name: Scan the AI model
         run: |
           set -euo pipefail
-          ./scripts/scan-sbom.sh \
+          ./scripts/bomlens.sh \
             --project "$MODEL_ID" --version "$MODEL_VER" \
             --model "google-bert/bert-base-uncased" \
             --generate-only -o "$PWD/out"
@@ -173,7 +173,7 @@ jobs:
       - name: Scan the firmware
         run: |
           set -euo pipefail
-          ./scripts/scan-sbom.sh \
+          ./scripts/bomlens.sh \
             --project "$FW_ID" --version "$FW_VER" \
             --target "fw/${FW_FILE}" \
             --firmware --generate-only -o "$PWD/out"

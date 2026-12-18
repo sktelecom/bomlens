@@ -17,7 +17,7 @@
 #   - ELF files of every class and byte order are read, so firmware for MIPS and ARM works
 #   - a review decision without a reason, or one whose evidence hash no longer matches, is ignored
 #   - the base is opened read-only and a damaged or unknown base does not stop the scan
-#   - the pass is wired into scan-firmware.sh and the options into scan-sbom.sh
+#   - the pass is wired into scan-firmware.sh and the options into bomlens.sh
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -616,12 +616,12 @@ if grep -q 'identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more"' "$LI
    && grep -q 'binkb_more="$EXTRACT"' "$LIB/scan-firmware.sh" && grep -q 'FW_EXTRA_ROOTS:-true}" != "false" \] || binkb_more=""' "$LIB/scan-firmware.sh"; then
     pass "scan-firmware.sh hands the whole extraction to the pass unless FW_EXTRA_ROOTS=false"
 else fail "the pass is not given the extraction tree"; fi
-if grep -q 'FW_BINARY_KB' "$LIB/scan-firmware.sh" && grep -q -- '-e FW_BINARY_KB=' "$ROOT_DIR/scripts/scan-sbom.sh"; then
-    pass "scan-sbom.sh forwards --binary-kb to the container"
+if grep -q 'FW_BINARY_KB' "$LIB/scan-firmware.sh" && grep -q -- '-e FW_BINARY_KB=' "$ROOT_DIR/scripts/bomlens.sh"; then
+    pass "bomlens.sh forwards --binary-kb to the container"
 else fail "--binary-kb is not forwarded"; fi
-out="$("$ROOT_DIR/scripts/scan-sbom.sh" --project p --version 1 --target "$TMP" --firmware --binary-kb "$TMP/nope" --generate-only 2>&1 | tail -1)"
+out="$("$ROOT_DIR/scripts/bomlens.sh" --project p --version 1 --target "$TMP" --firmware --binary-kb "$TMP/nope" --generate-only 2>&1 | tail -1)"
 case "$out" in *"no knowledge base at"*) pass "--binary-kb with no base is refused up front";; *) fail "--binary-kb with no base was not refused" "$out";; esac
-out="$("$ROOT_DIR/scripts/scan-sbom.sh" --project p --version 1 --target "$TMP" --firmware --kb-decisions "$TMP/dec.json" --generate-only 2>&1 | tail -1)"
+out="$("$ROOT_DIR/scripts/bomlens.sh" --project p --version 1 --target "$TMP" --firmware --kb-decisions "$TMP/dec.json" --generate-only 2>&1 | tail -1)"
 case "$out" in *"needs --binary-kb"*) pass "--kb-decisions without --binary-kb is refused";; *) fail "--kb-decisions alone was not refused" "$out";; esac
 if grep -q 'def cap(name, default)' "$LIB/identify-binary-kb.py"; then
     pass "identify-binary-kb falls back when a cap arrives empty or malformed"

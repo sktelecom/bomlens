@@ -8,7 +8,7 @@
  * was scanned*: two runs both read "Source, 71 components" whether they came
  * from a folder on disk, a GitHub URL or an uploaded ZIP. The scan-config
  * sidecar records the answer (see `write_scanmeta` in server.py, and the
- * `--scan-meta` writer in scan-sbom.sh), and this turns it into something to
+ * `--scan-meta` writer in bomlens.sh), and this turns it into something to
  * print.
  *
  * Deliberately not derived from the SBOM. A CycloneDX document keeps almost

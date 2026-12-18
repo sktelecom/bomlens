@@ -22,7 +22,7 @@
 #   scripts/capture-demo-data.sh <scan-output-dir> [dest-dir]
 #
 #   <scan-output-dir>  A folder holding one sub-folder per finished scan, as
-#                      produced by `scan-sbom.sh -o <dir>`. Every run folder in
+#                      produced by `bomlens.sh -o <dir>`. Every run folder in
 #                      it is captured; move anything you do not want published
 #                      out of the way first.
 #   [dest-dir]         Where to write (default: docs/demo/data).
@@ -73,7 +73,7 @@ done
 if [ ${#RUNS[@]} -eq 0 ]; then
     echo "[ERROR] No finished scan runs found in $SRC" >&2
     echo "        Produce some first, e.g.:" >&2
-    echo "        scripts/scan-sbom.sh --project Demo --version 1.0.0 \\" >&2
+    echo "        scripts/bomlens.sh --project Demo --version 1.0.0 \\" >&2
     echo "            --target examples/java-maven --generate-only -o $SRC" >&2
     exit 1
 fi

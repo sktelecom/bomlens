@@ -4,7 +4,7 @@ description: Call the BomLens scanner Docker image directly with docker run, for
 
 # Use the Docker image directly
 
-For everyday use we recommend the [`scan-sbom.sh`](../reference/cli.md) script, which handles language detection, image selection, and volume mounts for you. This document explains how to call the image directly with `docker run` in environments where the script cannot live (CI runners, Kubernetes jobs, and so on).
+For everyday use we recommend the [`bomlens.sh`](../reference/cli.md) script, which handles language detection, image selection, and volume mounts for you. This document explains how to call the image directly with `docker run` in environments where the script cannot live (CI runners, Kubernetes jobs, and so on).
 
 ## Images and tags
 
@@ -65,7 +65,7 @@ The scanner image `ghcr.io/sktelecom/bomlens` takes about 1.4 GB on disk once un
 
 The Swift image and the opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`) are not in this table because no size is recorded for them. An AI model scan downloads about 3.5 GB ([AI model SBOM](../guides/ai-model.md)).
 
-Before it downloads an image, `scan-sbom.sh` prints the size and stops when the Docker engine has less free than that size plus 2 GB, naming the free space, the download size and how to clean up. The web UI only warns. `BOMLENS_SKIP_DISK_CHECK=1` skips the check. Free space that cannot be read gives a warning and the scan goes on. On macOS and Windows the engine runs in a VM whose disk is a file on the host, and some engines (Rancher Desktop, Docker Desktop on WSL 2) report the VM disk's maximum size, so the free space used is the smaller of the engine's value and the free space on the host disk that holds your home folder. `scripts/check-setup.sh` (and `check-setup.bat`) lists the BomLens images on the machine (and the scanner image `SBOM_SCANNER_IMAGE` names) with their sizes, their total and the engine's free space.
+Before it downloads an image, `bomlens.sh` prints the size and stops when the Docker engine has less free than that size plus 2 GB, naming the free space, the download size and how to clean up. The web UI only warns. `BOMLENS_SKIP_DISK_CHECK=1` skips the check. Free space that cannot be read gives a warning and the scan goes on. On macOS and Windows the engine runs in a VM whose disk is a file on the host, and some engines (Rancher Desktop, Docker Desktop on WSL 2) report the VM disk's maximum size, so the free space used is the smaller of the engine's value and the free space on the host disk that holds your home folder. `scripts/check-setup.sh` (and `check-setup.bat`) lists the BomLens images on the machine (and the scanner image `SBOM_SCANNER_IMAGE` names) with their sizes, their total and the engine's free space.
 
 ### How do I free the space?
 
@@ -94,7 +94,7 @@ On Git Bash (Windows), MSYS rewrites both `/var/run/docker.sock` and the
 container-side `/host-output` into Windows paths before Docker ever sees
 them, silently breaking both mounts. `MSYS_NO_PATHCONV` and
 `MSYS2_ARG_CONV_EXCL` below turn that rewriting off, and `cygpath -m`
-converts the host side back by hand instead (`scripts/scan-sbom.sh` uses the
+converts the host side back by hand instead (`scripts/bomlens.sh` uses the
 same pair for the same reason). WSL2, macOS and Linux shells don't rewrite
 paths and skip straight to the plain `docker run` line.
 
@@ -145,7 +145,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
   ghcr.io/sktelecom/bomlens:latest
 ```
 
-In direct runs, `SOURCE` mode reads a lock file that covers the whole tree (a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`, with no other manifest below the root) as it is, with no build and no Docker socket, and fills the licenses it lacks from the package registry; the SBOM records this as `bomlens:detection`. That is the form to use where there is no Docker to start a sibling container in, such as a CI job that runs this image as its job image. For any other tree, syft reads the package manifests inside the container, so it may only capture direct dependencies; if you need transitive dependencies there, use `scan-sbom.sh`, which routes to the per-language cdxgen images. Syft's manifest readers need a lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` for Node, and the equivalent for other ecosystems) to resolve any of a project's declared dependencies; without one, direct-run SOURCE mode has nothing to read and the scan fails with guidance rather than reporting an empty result as complete.
+In direct runs, `SOURCE` mode reads a lock file that covers the whole tree (a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`, with no other manifest below the root) as it is, with no build and no Docker socket, and fills the licenses it lacks from the package registry; the SBOM records this as `bomlens:detection`. That is the form to use where there is no Docker to start a sibling container in, such as a CI job that runs this image as its job image. For any other tree, syft reads the package manifests inside the container, so it may only capture direct dependencies; if you need transitive dependencies there, use `bomlens.sh`, which routes to the per-language cdxgen images. Syft's manifest readers need a lockfile (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` for Node, and the equivalent for other ecosystems) to resolve any of a project's declared dependencies; without one, direct-run SOURCE mode has nothing to read and the scan fails with guidance rather than reporting an empty result as complete.
 
 ### Notice and reports in one run
 

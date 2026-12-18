@@ -167,8 +167,8 @@ MCP 서버에 넘기는 환경 변수 값과 헤더(토큰 등), 프롬프트 �
 이 요약은 모델 자체의 SBOM이 아닙니다. 모델 카드와 `--model`이 실행하는 검사가 필요하기 때문입니다. 전체 SBOM을 만들어 소스 SBOM에 연결하려면 모델을 스캔한 뒤 그 파일을 넘깁니다.
 
 ```bash
-./scripts/scan-sbom.sh --project my-llm --version 1.0 --model "meta-llama/Llama-3.1-8B-Instruct"
-./scripts/scan-sbom.sh --project my-app --version 1.0 --target ./my-app \
+./scripts/bomlens.sh --project my-llm --version 1.0 --model "meta-llama/Llama-3.1-8B-Instruct"
+./scripts/bomlens.sh --project my-app --version 1.0 --target ./my-app \
   --model-sbom my-llm_1.0/my-llm_1.0_bom.json
 ```
 

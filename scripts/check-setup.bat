@@ -106,7 +106,7 @@ goto :check_share_step
 :android_missing
 call :say M_N_ANDROID
 REM Run from a clone or bundle that carries the image's Dockerfile: name that
-REM folder, as scan-sbom.sh does, rather than the copy on GitHub.
+REM folder, as bomlens.sh does, rather than the copy on GitHub.
 set "ANDROID_CTX=https://github.com/sktelecom/bomlens.git#main:docker/android"
 if exist "%~dp0..\docker\android\Dockerfile" for %%I in ("%~dp0..\docker\android") do set "ANDROID_CTX="%%~fI""
 echo   docker build --build-arg ANDROID_API=34 -t %ANDROID_IMAGE_PREFIX%34:latest %ANDROID_CTX%
@@ -140,7 +140,7 @@ call :sayval SCAN_DIR
 REM 4) Docker engine memory for Maven/Gradle builds. A hint only: an unreadable
 REM value is skipped. docker info prints bytes; the last six digits are dropped
 REM to get decimal megabytes, so set /a never sees a number past 32 bits. The
-REM line is 3.5 GiB (a 4 GiB engine reports about 3.8), as in scan-sbom.sh.
+REM line is 3.5 GiB (a 4 GiB engine reports about 3.8), as in bomlens.sh.
 :check_mem_step
 set "MEM_BYTES="
 for /f "delims=" %%m in ('docker info --format "{{.MemTotal}}" 2^>nul') do set "MEM_BYTES=%%m"
@@ -208,7 +208,7 @@ set "IMG_ANY=1"
 echo   %~2  %IMG_MB% MB
 goto :eof
 
-REM Free space is read with a short container, as scan-sbom.sh does. A value that
+REM Free space is read with a short container, as bomlens.sh does. A value that
 REM cannot be read is skipped, not a problem. 5000 MB is the smallest language
 REM image (2.9 GB) plus the 2 GB the CLI keeps free.
 :disk_free_step
@@ -224,7 +224,7 @@ set /a "FREE_MBN=%FREE_MB%" 2>nul
 REM The engine's VM disk is a file on the drive that holds the user profile, and
 REM Rancher Desktop and Docker Desktop on WSL 2 report the VM disk's maximum size,
 REM not what that drive still has. The smaller of the two is what a download can
-REM use, as in scan-sbom.sh.
+REM use, as in bomlens.sh.
 set "HOST_FREE_MB="
 if defined BOMLENS_FAKE_HOST_FREE_MB set "HOST_FREE_MB=%BOMLENS_FAKE_HOST_FREE_MB%"
 if not defined HOST_FREE_MB if not defined BOMLENS_FAKE_FREE_MB for /f "delims=" %%h in ('powershell -NoProfile -Command "[math]::Floor((Get-Item $env:USERPROFILE).PSDrive.Free / 1MB)" 2^>nul') do set "HOST_FREE_MB=%%h"
@@ -287,7 +287,7 @@ pause >nul
 endlocal & exit /b 1
 
 REM ==========================================================================
-REM Helpers (kept identical to sbom-ui.bat — see the comments there)
+REM Helpers (kept identical to bomlens-ui.bat — see the comments there)
 REM ==========================================================================
 :say
 setlocal EnableDelayedExpansion
@@ -299,7 +299,7 @@ setlocal EnableDelayedExpansion
 echo   !%~1!
 endlocal & goto :eof
 
-REM Snapshot the reserved ranges once — see the note in sbom-ui.bat: re-running
+REM Snapshot the reserved ranges once — see the note in bomlens-ui.bat: re-running
 REM netsh per candidate port cost about six seconds per check.
 :cache_ranges
 set "RANGE_FILE=%TEMP%\bomlens-ranges-%RANDOM%%RANDOM%.txt"
@@ -350,7 +350,7 @@ for %%w in (SBOM_LANG UI_PORT UI_BIND_ADDRESS SBOM_SCANNER_IMAGE SBOM_OUTPUT_DIR
 if not defined OK goto :eof
 if defined %K% goto :eof
 call :cfg_rtrim
-REM Reject a value carrying a shell metacharacter — see sbom-ui.bat's :cfg_set
+REM Reject a value carrying a shell metacharacter — see bomlens-ui.bat's :cfg_set
 REM for why (a whitelisted setting is read back later as a bare %VAR%, so an
 REM unfiltered "UI_PORT=1234 & <anything>" runs <anything> on expansion).
 set "BAD="
@@ -407,7 +407,7 @@ set "M_X_MEM=[X] The Docker engine has too little memory. A Maven or Gradle buil
 set "M_MEM_FIX=    Docker Desktop: Settings, Resources, Memory. With the WSL 2 backend or Rancher Desktop: set memory=4GB in .wslconfig in your user folder, then run wsl --shutdown."
 set "M_MEM_NOTE=    An engine set to 4 GB shows as about 3.8 GiB; this check passes from 3.5 GiB."
 set "M_X_PORT=[X] UI port is already in use or reserved:"
-set "M_PORT_FIX=    sbom-ui.bat will move to the next free port by itself. To pin a port, set UI_PORT in bomlens.settings.txt next to these scripts."
+set "M_PORT_FIX=    bomlens-ui.bat will move to the next free port by itself. To pin a port, set UI_PORT in bomlens.settings.txt next to these scripts."
 set "M_O_IMAGES=[-] BomLens images on this machine (size on disk):"
 set "M_O_TOTAL=[-] Total size of these images:"
 set "M_O_DISK=[O] Free disk space in the Docker engine:"
@@ -416,7 +416,7 @@ set "M_DISK_NEED=    A first scan downloads one language image of 3 to 16 GB (.N
 set "M_CLEAN=    Remove an image you no longer need: docker image rm IMAGE. All images no container uses: docker image prune -a"
 set "M_CLEAN2=    Space still short afterwards: compact the disk in Docker Desktop or Rancher Desktop (Settings)."
 set "M_N_LATEST=[-] An image tagged latest is also here, but this CLI uses the version tag above, so it is not used. This CLI is version:"
-set "M_ALL_GOOD=Result: everything is ready. You can run sbom-ui.bat"
+set "M_ALL_GOOD=Result: everything is ready. You can run bomlens-ui.bat"
 set "M_SOME_BAD=Result: please review the items marked [X] above."
 set "M_PROBLEMS=Items to review:"
 set "M_PRESS=Press any key to close this window."
@@ -449,7 +449,7 @@ set "M_X_MEM=[X] Docker 엔진 메모리가 부족합니다. Maven/Gradle 빌드
 set "M_MEM_FIX=    Docker Desktop: Settings, Resources, Memory. WSL 2 백엔드나 Rancher Desktop은 사용자 폴더의 .wslconfig 에 memory=4GB 를 적고 wsl --shutdown 을 실행하세요."
 set "M_MEM_NOTE=    4GB로 설정한 엔진은 약 3.8 GiB로 표시되며, 이 점검은 3.5 GiB부터 통과합니다."
 set "M_X_PORT=[X] UI 포트가 이미 사용 중이거나 예약되어 있습니다:"
-set "M_PORT_FIX=    sbom-ui.bat이 알아서 비어 있는 다음 포트로 옮깁니다. 포트를 고정하려면 스크립트 옆 bomlens.settings.txt에 UI_PORT를 지정하세요."
+set "M_PORT_FIX=    bomlens-ui.bat이 알아서 비어 있는 다음 포트로 옮깁니다. 포트를 고정하려면 스크립트 옆 bomlens.settings.txt에 UI_PORT를 지정하세요."
 set "M_O_IMAGES=[-] 이 컴퓨터의 BomLens 이미지(디스크 차지 크기):"
 set "M_O_TOTAL=[-] 이 이미지들의 합계:"
 set "M_O_DISK=[O] Docker 엔진의 디스크 여유 공간:"
@@ -458,7 +458,7 @@ set "M_DISK_NEED=    처음 스캔할 때 언어별 이미지 하나를 3~16GB �
 set "M_CLEAN=    필요 없는 이미지 삭제: docker image rm 이미지이름. 어느 컨테이너도 쓰지 않는 이미지 전체 삭제: docker image prune -a"
 set "M_CLEAN2=    지운 뒤에도 공간이 모자라면 Docker Desktop이나 Rancher Desktop의 Settings에서 디스크를 압축하세요."
 set "M_N_LATEST=[-] latest 태그 이미지도 있지만 이 명령줄 도구는 위의 버전 태그를 쓰므로 그 이미지는 쓰이지 않습니다. 이 도구의 버전:"
-set "M_ALL_GOOD=점검 결과: 모두 준비됐습니다. sbom-ui.bat 을 실행해도 좋습니다."
+set "M_ALL_GOOD=점검 결과: 모두 준비됐습니다. bomlens-ui.bat 을 실행해도 좋습니다."
 set "M_SOME_BAD=점검 결과: 위에서 [X] 표시된 항목을 확인하세요."
 set "M_PROBLEMS=확인할 항목 수:"
 set "M_PRESS=아무 키나 누르면 창이 닫힙니다."

@@ -19,7 +19,7 @@
 #SBOM_LANG=en
 
 # --- Web UI port / 웹 UI 포트 ----------------------------------------------
-# Default 8080. If it is busy or reserved, sbom-ui.bat moves to the next free
+# Default 8080. If it is busy or reserved, bomlens-ui.bat moves to the next free
 # port automatically, so set this only when you need a fixed one.
 # 기본값 8080. 사용 중이면 자동으로 다음 빈 포트로 옮기므로, 고정이 필요할 때만 지정하세요.
 #UI_PORT=8080

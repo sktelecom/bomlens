@@ -136,11 +136,11 @@ _scan.log               :: no  :: yes :: _scan\.log
 # The _govulncheck_stage1.* files are stage 1's hand-off to stage 2 for
 # --reachability (build-prep.sh writes them, reachability.sh reads and removes
 # them): swept at the start of stage 2, they would be gone before they are
-# read. scan-sbom.sh removes an earlier run's copies before stage 1 instead.
-# _cdxgen.log is the stage 1 log scan-sbom.sh keeps when a preprocessing step
-# failed; it is written before stage 2 starts, and scan-sbom.sh removes an
+# read. bomlens.sh removes an earlier run's copies before stage 1 instead.
+# _cdxgen.log is the stage 1 log bomlens.sh keeps when a preprocessing step
+# failed; it is written before stage 2 starts, and bomlens.sh removes an
 # earlier run's copy itself. _scan.log, the scan container's own output, is
-# written by scan-sbom.sh after that container ends, and removed the same way.
+# written by bomlens.sh after that container ends, and removed the same way.
 CLEANUP_EXEMPT="
 _vex.json
 _vex_imported.json

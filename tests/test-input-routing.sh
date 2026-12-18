@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Licensed under the Apache License, Version 2.0.
 #
-# test-input-routing.sh — No-Docker unit tests for how scan-sbom.sh decides what
+# test-input-routing.sh — No-Docker unit tests for how bomlens.sh decides what
 # an archive actually holds.
 #
 # The defect these guard: an archive was routed by extension alone, so a root
@@ -11,13 +11,13 @@
 # scanned as source. Neither has a manifest to read, so both reported nothing
 # while a binary scanner found dozens of components in the same bytes.
 #
-# The helpers are lifted out of scan-sbom.sh rather than re-implemented, so this
+# The helpers are lifted out of bomlens.sh rather than re-implemented, so this
 # tests the shipping code. Extraction is by function name, from the `name() {`
 # line to the first line that is exactly `}`.
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 PASS=0
 FAIL=0
 
@@ -37,7 +37,7 @@ for fn in _is_rootfs_dir find_rootfs_dir nested_rootfs_hint has_package_db is_co
           release_folder_app_entry release_folder_vetoed release_folder_large_files; do
     body="$(extract_fn "$fn")"
     if [ -z "$body" ]; then
-        echo "[ERROR] could not lift $fn out of scan-sbom.sh (was it renamed?)"; exit 1
+        echo "[ERROR] could not lift $fn out of bomlens.sh (was it renamed?)"; exit 1
     fi
     eval "$body"
 done
@@ -1107,7 +1107,7 @@ echo "== opt-in images follow SBOM_SCANNER_IMAGE =="
 for fn in _version_tag_before_1132 _scanner_image_parts optin_image_ref optin_image_note; do
     body="$(extract_fn "$fn")"
     if [ -z "$body" ]; then
-        echo "[ERROR] could not lift $fn out of scan-sbom.sh (was it renamed?)"; exit 1
+        echo "[ERROR] could not lift $fn out of bomlens.sh (was it renamed?)"; exit 1
     fi
     eval "$body"
 done
@@ -1207,7 +1207,7 @@ echo "== --exclude leaves the named paths out of the scanned copy =="
 
 for fn in add_scan_exclude copy_without_excluded; do
     body="$(extract_fn "$fn")"
-    [ -n "$body" ] || { echo "[ERROR] could not lift $fn out of scan-sbom.sh"; exit 1; }
+    [ -n "$body" ] || { echo "[ERROR] could not lift $fn out of bomlens.sh"; exit 1; }
     eval "$body"
 done
 

@@ -7,7 +7,7 @@
 #
 #   - build tool choice (BOMLENS_BUILD_TOOL) for a folder holding both pom.xml
 #     and build.gradle: the block in build-prep.sh, the SBOM property it writes,
-#     and the --build-tool option of scan-sbom.sh.
+#     and the --build-tool option of bomlens.sh.
 #   - license exceptions: "X OR <exception id>" and "... with <exception name>"
 #     become "X WITH <exception id>" in normalize-sbom.sh, and are not classified
 #     as strong copyleft or as a conflict.
@@ -77,11 +77,11 @@ check "other properties kept" "$(jq -r '.metadata.properties[] | select(.name=="
 node "$WORK/bt.js" "$WORK/bom.json" gradle "x"
 check "a second write replaces, not adds" "$(jq '[.metadata.properties[] | select(.name=="bomlens:build-tool-choice")] | length' "$WORK/bom.json")" "1"
 
-echo "== scan-sbom.sh --build-tool =="
-out=$(bash "$ROOT_DIR/scripts/scan-sbom.sh" --build-tool bogus 2>&1); rc=$?
+echo "== bomlens.sh --build-tool =="
+out=$(bash "$ROOT_DIR/scripts/bomlens.sh" --build-tool bogus 2>&1); rc=$?
 check "an unknown tool exits 1" "$rc" "1"
 case "$out" in *"--build-tool takes auto, maven or gradle"*) pass "the message names the values" ;; *) fail "the message names the values" "$out" ;; esac
-case "$(bash "$ROOT_DIR/scripts/scan-sbom.sh" --help 2>&1)" in *"--build-tool <tool>"*) pass "--help lists --build-tool" ;; *) fail "--help lists --build-tool" ;; esac
+case "$(bash "$ROOT_DIR/scripts/bomlens.sh" --help 2>&1)" in *"--build-tool <tool>"*) pass "--help lists --build-tool" ;; *) fail "--help lists --build-tool" ;; esac
 
 echo "== Maven multi-module build: the jar fetch's errors =="
 # The jar fetch block of build-prep.sh, run with a stand-in mvn that prints

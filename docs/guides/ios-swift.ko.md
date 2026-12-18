@@ -20,7 +20,7 @@ BomLens는 프로젝트에 이미 있는 잠금 파일을 읽습니다. 그래�
 데스크톱 앱이나 웹 UI에서는 프로젝트 폴더를 추가하고 스캔을 실행합니다. 명령줄에서는 다음과 같이 실행합니다.
 
 ```bash
-./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./my-ios-app --generate-only
+./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target ./my-ios-app --generate-only
 ```
 
 스캔은 cdxgen 프로젝트의 Swift 이미지를 씁니다. 이 이미지의 크기는 BomLens에 기록되어 있지 않아 받기 전 크기 안내에 나오지 않습니다. 스캔 뒤 `scripts/check-setup.sh`를 실행하면 디스크에서 차지한 크기를 볼 수 있습니다.

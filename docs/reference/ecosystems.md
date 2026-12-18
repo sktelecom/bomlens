@@ -33,7 +33,7 @@ Every source-code example runs the same way from the repository root: point `--t
 <!-- runnable -->
 ```bash
 # 1. Generate the SBOM (from the repository root)
-./scripts/scan-sbom.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
+./scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
 
 # 2. Check the result
 jq '.components | length' NodeExample_1.0.0/NodeExample_1.0.0_bom.json
@@ -54,7 +54,7 @@ The sections below give the ready-to-paste command for each language.
 ## Java (Maven)
 
 ```bash
-./scripts/scan-sbom.sh --project "JavaMavenExample" --version "1.0.0" --target examples/java-maven --generate-only
+./scripts/bomlens.sh --project "JavaMavenExample" --version "1.0.0" --target examples/java-maven --generate-only
 ```
 
 Detected file: `pom.xml`
@@ -86,12 +86,12 @@ Detected file: `pom.xml`
 
 > Note: a folder that holds both `pom.xml` and `build.gradle` (or `build.gradle.kts`) at its root is read as a Gradle project by default, as before. Use `--build-tool maven` to read only `pom.xml` (the Gradle files are left out of the scan and no Gradle step runs), or `--build-tool gradle` to read only the Gradle files. The scan prints which tool it reads, and the SBOM records it in `bomlens:build-tool-choice` with the reason in `bomlens:build-tool-choice-why`. The two tools can resolve different dependency sets for the same project, so compare the counts before choosing. A folder with one build tool, or a `pom.xml` only in a subfolder, is not affected.
 
-A private repository or mirror works through your own Maven settings. `~/.m2/settings.xml` and `~/.m2/settings-security.xml` are passed into the scan read-only when they exist (at `/bomlens-settings/m2` inside the container), and the same goes for the Gradle files `~/.gradle/gradle.properties`, `init.gradle`, `init.gradle.kts` and `init.d/`. The CLI, `--ui` and the desktop app do this; the double-click `sbom-ui.bat` does not, so use the desktop app or `scan-sbom.bat` there. A mirror address has to be reachable from inside a container. A proxy that re-signs HTTPS needs `SBOM_EXTRA_CA_CERTS`. See [How do I scan a Java project that builds with Maven?](../guides/java-maven.md).
+A private repository or mirror works through your own Maven settings. `~/.m2/settings.xml` and `~/.m2/settings-security.xml` are passed into the scan read-only when they exist (at `/bomlens-settings/m2` inside the container), and the same goes for the Gradle files `~/.gradle/gradle.properties`, `init.gradle`, `init.gradle.kts` and `init.d/`. The CLI, `--ui` and the desktop app do this; the double-click `bomlens-ui.bat` does not, so use the desktop app or `bomlens.bat` there. A mirror address has to be reachable from inside a container. A proxy that re-signs HTTPS needs `SBOM_EXTRA_CA_CERTS`. See [How do I scan a Java project that builds with Maven?](../guides/java-maven.md).
 
 ## Java (Gradle)
 
 ```bash
-./scripts/scan-sbom.sh --project "JavaGradleExample" --version "1.0.0" --target examples/java-gradle --generate-only
+./scripts/bomlens.sh --project "JavaGradleExample" --version "1.0.0" --target examples/java-gradle --generate-only
 ```
 
 Detected file: `build.gradle` or `build.gradle.kts`
@@ -154,7 +154,7 @@ Where the Gradle build cannot run at all (no Docker, or the build failed), the f
 ## Node.js
 
 ```bash
-./scripts/scan-sbom.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
+./scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
 ```
 
 Detected file: `package.json` + `package-lock.json` (or `yarn.lock`, `pnpm-lock.yaml`)
@@ -178,7 +178,7 @@ Detected file: `package.json` + `package-lock.json` (or `yarn.lock`, `pnpm-lock.
 ## Python
 
 ```bash
-./scripts/scan-sbom.sh --project "PythonExample" --version "1.0.0" --target examples/python --generate-only
+./scripts/bomlens.sh --project "PythonExample" --version "1.0.0" --target examples/python --generate-only
 ```
 
 Detected file: `requirements.txt`, or `pyproject.toml` + `poetry.lock`
@@ -202,7 +202,7 @@ Detected file: `requirements.txt`, or `pyproject.toml` + `poetry.lock`
 ## Go
 
 ```bash
-./scripts/scan-sbom.sh --project "GoExample" --version "1.0.0" --target examples/go --generate-only
+./scripts/bomlens.sh --project "GoExample" --version "1.0.0" --target examples/go --generate-only
 ```
 
 Detected file: `go.mod` + `go.sum`
@@ -218,7 +218,7 @@ Detected file: `go.mod` + `go.sum`
 ## Ruby
 
 ```bash
-./scripts/scan-sbom.sh --project "RubyExample" --version "1.0.0" --target examples/ruby --generate-only
+./scripts/bomlens.sh --project "RubyExample" --version "1.0.0" --target examples/ruby --generate-only
 ```
 
 Detected file: `Gemfile.lock`
@@ -234,7 +234,7 @@ Detected file: `Gemfile.lock`
 ## PHP
 
 ```bash
-./scripts/scan-sbom.sh --project "PHPExample" --version "1.0.0" --target examples/php --generate-only
+./scripts/bomlens.sh --project "PHPExample" --version "1.0.0" --target examples/php --generate-only
 ```
 
 Detected file: `composer.lock`
@@ -248,7 +248,7 @@ Detected file: `composer.lock`
 ## Rust
 
 ```bash
-./scripts/scan-sbom.sh --project "RustExample" --version "1.0.0" --target examples/rust --generate-only
+./scripts/bomlens.sh --project "RustExample" --version "1.0.0" --target examples/rust --generate-only
 ```
 
 Detected file: `Cargo.lock`
@@ -266,7 +266,7 @@ Detected file: `Cargo.lock`
 ## .NET
 
 ```bash
-./scripts/scan-sbom.sh --project "DotNetExample" --version "1.0.0" --target examples/dotnet --generate-only
+./scripts/bomlens.sh --project "DotNetExample" --version "1.0.0" --target examples/dotnet --generate-only
 ```
 
 Detected files: `*.csproj`, `*.fsproj`, `*.sln` or `*.slnx`, at the root or in folders up to three levels below it. `packages.lock.json` is read when present
@@ -280,7 +280,7 @@ Detected files: `*.csproj`, `*.fsproj`, `*.sln` or `*.slnx`, at the root or in f
 ## Swift / iOS
 
 ```bash
-./scripts/scan-sbom.sh --project "SwiftExample" --version "1.0.0" --target examples/swift --generate-only
+./scripts/bomlens.sh --project "SwiftExample" --version "1.0.0" --target examples/swift --generate-only
 ```
 
 Detected files: `Package.swift` (+ `Package.resolved`) for Swift Package Manager, or `Podfile.lock` for CocoaPods.
@@ -305,7 +305,7 @@ Dependencies are read from the committed lockfiles, so include them in the scan:
 ## Modelica
 
 ```bash
-./scripts/scan-sbom.sh --project "ModelicaExample" --version "1.0.0" --target examples/modelica --generate-only
+./scripts/bomlens.sh --project "ModelicaExample" --version "1.0.0" --target examples/modelica --generate-only
 ```
 
 Detected files: `*.mo`
@@ -323,7 +323,7 @@ annotation(uses(Modelica(version="4.0.0"), Buildings(version="13.0.0")));
 ## Conda
 
 ```bash
-./scripts/scan-sbom.sh --project "CondaExample" --version "1.0.0" --target . --generate-only
+./scripts/bomlens.sh --project "CondaExample" --version "1.0.0" --target . --generate-only
 ```
 
 Detected files: `environment.yml` or `environment.yaml` at the root of the scanned folder.
@@ -345,7 +345,7 @@ When the file is read successfully, BomLens turns off cdxgen's Python step for t
 ## C/C++ (Conan)
 
 ```bash
-./scripts/scan-sbom.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
+./scripts/bomlens.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
 ```
 
 Detected files: `conanfile.txt` (or `conan.lock`) at the root of the scanned folder.
@@ -364,14 +364,14 @@ Run Docker image analysis from the project root.
 
 ```bash
 # Analyze a public image
-./scripts/scan-sbom.sh \
+./scripts/bomlens.sh \
   --project "NginxSBOM" \
   --version "1.25" \
   --target "nginx:1.25-alpine" \
   --generate-only
 
 # Ubuntu-based image
-./scripts/scan-sbom.sh \
+./scripts/bomlens.sh \
   --project "UbuntuSBOM" \
   --version "22.04" \
   --target "ubuntu:22.04" \

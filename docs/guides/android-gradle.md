@@ -14,19 +14,19 @@ An Android project needs one thing a plain Java project does not: an Android SDK
 
 ## How do I scan it?
 
-In the desktop app or the web UI, add the project folder and run the scan. When the SDK image is missing, a dialog explains why and links Google's terms. In the desktop app and the Windows launcher `sbom-ui.bat`, the dialog builds the image once if you accept. The web UI started with `scan-sbom.sh --ui` or with `docker run` cannot build it, so the dialog shows the `docker build` command to run yourself: it builds from the `docker/android` folder of your clone when there is one, and otherwise reads the recipe from GitHub at your release's tag, or at `main` when your copy does not report a release. Once the image is there, start the scan again from the New scan form.
+In the desktop app or the web UI, add the project folder and run the scan. When the SDK image is missing, a dialog explains why and links Google's terms. In the desktop app and the Windows launcher `bomlens-ui.bat`, the dialog builds the image once if you accept. The web UI started with `bomlens.sh --ui` or with `docker run` cannot build it, so the dialog shows the `docker build` command to run yourself: it builds from the `docker/android` folder of your clone when there is one, and otherwise reads the recipe from GitHub at your release's tag, or at `main` when your copy does not report a release. Once the image is there, start the scan again from the New scan form.
 
 On the command line, a scan with no SDK image stops before it starts and prints the `docker build` command, with the API level filled in. Run that command once, which means you accept [Google's SDK terms](https://developer.android.com/studio/terms), then scan again:
 
 ```bash
-./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./my-android-app --generate-only
+./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target ./my-android-app --generate-only
 ```
 
 The build recipe is `docker/android/Dockerfile`, which the CLI download and a clone of the repository both contain.
 
 ## What if my network inspects HTTPS?
 
-Building the SDK image downloads the Android command-line tools and platform from `dl.google.com`. A proxy that inspects HTTPS re-signs that traffic with a company CA, and the build does not trust it. `SBOM_EXTRA_CA_CERTS` does not help here: it applies to the scan containers, not to `docker build`. The build then stops with `curl: (60) SSL certificate problem`, or with `[build] ERROR: sdk-install: Android platform ... was not installed` and a `PKIX path building failed` line from `sdkmanager`. The dialog of the desktop app and `sbom-ui.bat` runs the same recipe, so it fails the same way. Build the image by hand with the CA in it:
+Building the SDK image downloads the Android command-line tools and platform from `dl.google.com`. A proxy that inspects HTTPS re-signs that traffic with a company CA, and the build does not trust it. `SBOM_EXTRA_CA_CERTS` does not help here: it applies to the scan containers, not to `docker build`. The build then stops with `curl: (60) SSL certificate problem`, or with `[build] ERROR: sdk-install: Android platform ... was not installed` and a `PKIX path building failed` line from `sdkmanager`. The dialog of the desktop app and `bomlens-ui.bat` runs the same recipe, so it fails the same way. Build the image by hand with the CA in it:
 
 1. Copy the recipe folder and put your company CA, as a PEM file named `company-ca.pem`, next to the Dockerfile:
 

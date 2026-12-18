@@ -63,9 +63,9 @@ BomLens는 소스 코드를 분석해 구성요소 목록([SBOM](../concepts/wha
    `bomlens-cli-windows.zip`을 내려받아 압축을 풉니다. 압축을 푼 폴더 안에 `scripts` 폴더가 보이면
    됩니다. (저장소 페이지의 초록색 Code 버튼으로도 ZIP을 받을 수 있지만, 그건 태그된 릴리스가 아니라
    개발 중인 최신 소스 스냅샷입니다.)
-3. **웹 UI 실행**. `scripts` 폴더의 `sbom-ui.bat`을 더블클릭합니다. 처음에는 검은 창에 아래와 같은
+3. **웹 UI 실행**. `scripts` 폴더의 `bomlens-ui.bat`을 더블클릭합니다. 처음에는 검은 창에 아래와 같은
    이미지 다운로드 안내가 나오고, 다 받으면 브라우저에
-   `http://localhost:8080`이 열립니다. 스캔 결과는 `C:\Users\사용자이름\sbom-output` 아래 `{Project}_{Version}\` 하위 폴더에 저장됩니다.
+   `http://localhost:8080`이 열립니다. 스캔 결과는 `C:\Users\사용자이름\sbom-output` 아래 `{Project}_{Version}\` 하위 폴더에 저장됩니다. 폴더에 그 파일이 없으면 옛 이름인 `sbom-ui.bat`을 실행하세요.
 
 ```text
 ===========================================
@@ -108,7 +108,7 @@ Docker 설치와 실행, 스캐너 이미지, Docker 엔진 메모리, 포트 �
 | 펌웨어 이미지 분석 | 펌웨어 업로드 | [펌웨어](../guides/firmware.ko.md) |
 | AI 모델의 SBOM 만들기 | AI 모델 또는 데이터셋 | [AI 모델 SBOM](../guides/ai-model.ko.md) |
 
-데스크톱 앱에서는 "폴더 선택" 타일에 폴더를 고르는 "폴더 추가…" 버튼이 있습니다. `sbom-ui.bat` 경로에서는 실행 전에 [설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요)에 `SBOM_UI_MOUNT_DIR=D:\my-project`처럼 그 폴더를 적으면 웹 UI가 접근할 수 있습니다(CLI로는 `--ui --mount <dir>`에 해당).
+데스크톱 앱에서는 "폴더 선택" 타일에 폴더를 고르는 "폴더 추가…" 버튼이 있습니다. `bomlens-ui.bat` 경로에서는 실행 전에 [설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요)에 `SBOM_UI_MOUNT_DIR=D:\my-project`처럼 그 폴더를 적으면 웹 UI가 접근할 수 있습니다(CLI로는 `--ui --mount <dir>`에 해당).
 
 ![스캔 결과 개요: 컴포넌트, 취약점, 라이선스 요약](../images/web-ui-scan.png)
 
