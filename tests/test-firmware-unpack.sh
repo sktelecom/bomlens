@@ -2957,7 +2957,7 @@ if command -v python3 >/dev/null 2>&1; then
         && pass "a package record of the same installation wins over the version file" \
         || fail "one installation was reported twice" "$ev_out"
 
-    rm -rf "$EV_TREE/usr"
+    rm -rf "${EV_TREE:?}/usr"
     mkdir -p "$EV_TREE/p1_extract/usr/include/php/main" "$EV_TREE/p2_extract/usr/include/php/main"
     printf '#define PHP_VERSION "8.1.1"\n' > "$EV_TREE/p1_extract/usr/include/php/main/php_version.h"
     printf '#define PHP_VERSION "8.2.2"\n' > "$EV_TREE/p2_extract/usr/include/php/main/php_version.h"
@@ -2966,7 +2966,7 @@ if command -v python3 >/dev/null 2>&1; then
         && pass "the same inner path in two partitions is read twice" \
         || fail "a second partition's version file was skipped" "$ev_out"
 
-    rm -rf "$EV_TREE"/*
+    rm -rf "${EV_TREE:?}"/*
     python3 - "$EV_TREE" <<'WHEELS'
 import sys, zipfile
 root = sys.argv[1]
