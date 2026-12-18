@@ -6,17 +6,20 @@
     "of the product itself in the root filesystem, or it is marked low",
     "confidence and is not matched against advisories.",
     "",
-    "`files` is a regular expression on a file name."
+    "`files` is a regular expression on a file name. `markers` are strings the",
+    "product's own code carries: a file holding the token and one of them",
+    "holds the product itself."
   ],
   "entries": [
-    { "name": "php", "files": "^(php[0-9.]*(-cgi|-cli|-fpm)?|libphp[0-9.]*\\.so.*|mod_php[0-9.]*\\.so)$" },
-    { "name": "perl", "files": "^(perl[0-9.]*|libperl\\.so.*)$" },
-    { "name": "git", "files": "^git(-remote-https?)?$" },
-    { "name": "exim", "files": "^exim[0-9]*$" },
-    { "name": "squid", "files": "^squid[0-9]*$" },
-    { "name": "lftp", "files": "^(lftp|liblftp.*\\.so.*)$" },
-    { "name": "axel", "files": "^axel$" },
-    { "name": "tinyproxy", "files": "^tinyproxy$" },
-    { "name": "thttpd", "files": "^thttpd$" }
+    { "name": "php", "files": "^(php[0-9.]*(-cgi|-cli|-fpm)?[0-9.]*|libphp[0-9.]*\\.so.*|mod_php[0-9.]*\\.so)$",
+      "markers": ["Zend Engine", "zend_compile", "zend_execute"] },
+    { "name": "perl", "files": "^(perl[0-9.]*|libperl\\.so.*)$", "markers": ["Perl_newSV", "perl_construct"] },
+    { "name": "git", "files": "^git(-remote-https?)?[0-9.]*$" },
+    { "name": "exim", "files": "^exim[0-9.]*$" },
+    { "name": "squid", "files": "^squid[0-9.]*$" },
+    { "name": "lftp", "files": "^(lftp[0-9.]*|liblftp.*\\.so.*)$" },
+    { "name": "axel", "files": "^axel[0-9.]*$" },
+    { "name": "tinyproxy", "files": "^tinyproxy[0-9.]*$" },
+    { "name": "thttpd", "files": "^thttpd[0-9.]*$" }
   ]
 }

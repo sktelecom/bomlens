@@ -10,8 +10,9 @@ Each component array is edited in place.
 
 `release`: A product listed in
 bundled-release-map.json that was identified by the version of one of its own
-tools takes the release version its other files state, in the component
-version, the CPE and the purl. The tool's version stays in bomlens:toolVersion.
+tools takes the release version the other files of the same installation state,
+in the component version, the CPE and the purl. Nothing changes where a source
+or the program itself belongs to another distribution of the product. The tool's version stays in bomlens:toolVersion.
 
 `confidence`: a component a signature checker alone reported from a
 `name/version` token (string-only-identity-map.json), with no file of the
@@ -27,6 +28,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRINTABLE = re.compile(rb"[\x20-\x7e\t]{2,}")
 MAX_BYTES = 64 * 1024 * 1024
+INSTALL_DIR = re.compile(r"/(?:s?bin|libexec|include|lib(?:64)?)/[^/]+(?:/[^/]+)?$")
+
+sys.path.insert(0, HERE)
+import firmware_files  # noqa: E402
 
 
 def load_entries(name):
@@ -44,35 +49,49 @@ def walk(root):
         dirnames.sort()
         for fn in sorted(filenames):
             path = os.path.join(dirpath, fn)
-            if not os.path.islink(path) and os.path.isfile(path):
+            if firmware_files.is_file(root, path):
                 yield os.path.relpath(path, root), path
 
 
-def strings_of(path):
-    try:
-        if os.path.getsize(path) > MAX_BYTES:
-            return ""
-        with open(path, "rb") as fh:
-            blob = fh.read()
-    except OSError:
-        return ""
+def strings_of(root, path):
+    blob = firmware_files.read_bytes(root, path, MAX_BYTES)
     return "\n".join(run.decode("ascii") for run in PRINTABLE.findall(blob))
 
 
+def prefix_of(rel):
+    """The installation a file belongs to: usr for usr/bin/x and usr/include/x."""
+    m = INSTALL_DIR.search("/" + rel)
+    return ("/" + rel)[:m.start()].strip("/") if m else None
+
+
 def find_releases(root, entries):
-    """name -> (release, file) for the entries whose sources agree on one."""
+    """(name, prefix) -> (release, file) where the sources of one installation
+    agree and none of them belongs to another distribution."""
     rules = [(e["name"], re.compile(s["path"]), re.compile(s["pattern"]))
              for e in entries for s in e["sources"]]
-    found = {}
+    others = {e["name"]: re.compile(e["otherDistribution"]) for e in entries
+              if e.get("otherDistribution")}
+    found, blocked = {}, set()
     for rel, path in walk(root):
         wanted = [(n, p) for n, where, p in rules if where.search(rel)]
         if not wanted:
             continue
-        text = strings_of(path)
+        text = strings_of(root, path)
         for name, pattern in wanted:
+            key = (name, prefix_of(rel))
+            if name in others and others[name].search(text):
+                blocked.add(key)
             for m in pattern.finditer(text):
-                found.setdefault(name, {}).setdefault(m.group(1), rel)
-    return {n: next(iter(v.items())) for n, v in found.items() if len(v) == 1}
+                found.setdefault(key, {}).setdefault(m.group(1), rel)
+    return {k: next(iter(v.items())) for k, v in found.items()
+            if len(v) == 1 and k not in blocked and k[1] is not None}
+
+
+def locations(comp):
+    out = [o.get("location", "") for o in (comp.get("evidence") or {}).get("occurrences") or []]
+    out += [p.get("value", "") for p in comp.get("properties") or []
+            if re.match(r"^syft:location:\d+:path$", str(p.get("name", "")))]
+    return [loc.lstrip("/") for loc in out if loc]
 
 
 def cpe_with_version(cpe, version):
@@ -84,15 +103,24 @@ def cpe_with_version(cpe, version):
     return ":".join(fields)
 
 
-def apply_release(comps, entries, releases):
-    tool = {e["name"]: re.compile(e["toolVersion"]) for e in entries}
+def apply_release(root, comps, entries, releases):
+    by_name = {e["name"]: e for e in entries}
     changed = 0
     for c in comps:
         name = c.get("name")
         old = c.get("version") or ""
-        if name not in releases or not tool[name].match(old):
+        entry = by_name.get(name)
+        if not entry or not re.match(entry["toolVersion"], old):
             continue
-        release, source = releases[name]
+        # Only the release of the installation the component was read from.
+        where = locations(c)
+        hits = {releases.get((name, prefix_of(loc))) for loc in where}
+        if len(hits) != 1 or None in hits:
+            continue
+        other = entry.get("otherDistribution")
+        if other and any(re.search(other, strings_of(root, os.path.join(root, loc))) for loc in where):
+            continue
+        release, source = hits.pop()
         if release == old:
             continue
         c["version"] = release
@@ -114,9 +142,21 @@ def apply_release(comps, entries, releases):
 LOW_CONFIDENCE = 0.3
 
 
-def file_names(root):
-    for _, _, filenames in os.walk(root):
-        yield from filenames
+def scan_for_products(root, wanted):
+    """The file names of the tree, and the (product, version) tokens found in a
+    file that also carries the product's own strings."""
+    names, built_in = set(), set()
+    marked = [(n, [m.encode() for m in e.get("markers") or []],
+               re.compile(re.escape(n.encode()) + rb"/([0-9]+(?:\.[0-9]+)+)", re.I))
+              for n, e in wanted.items() if e.get("markers")]
+    for dirpath, _, filenames in os.walk(root):
+        names.update(filenames)
+        for fn in filenames if marked else ():
+            blob = firmware_files.read_bytes(root, os.path.join(dirpath, fn), MAX_BYTES)
+            for name, markers, token in marked:
+                if any(m in blob for m in markers):
+                    built_in.update((name, v.decode()) for v in token.findall(blob))
+    return names, built_in
 
 
 def signature_only(comp):
@@ -126,13 +166,13 @@ def signature_only(comp):
         for p in comp.get("properties") or [])
 
 
-def apply_confidence(comps, entries, names, keep_cpe):
+def apply_confidence(comps, entries, names, built_in, keep_cpe):
     wanted = {e["name"]: re.compile(e["files"]) for e in entries}
     changed = 0
     for c in comps:
         rule = wanted.get(c.get("name"))
         if not rule or not c.get("version") or not signature_only(c) \
-           or any(rule.match(n) for n in names):
+           or (c["name"], c["version"]) in built_in or any(rule.match(n) for n in names):
             continue
         token = f"{c['name']}/{c['version']}"
         c.setdefault("evidence", {})["identity"] = [{
@@ -175,13 +215,24 @@ def main():
         entries = load_entries("bundled-release-map.json")
         releases = find_releases(root, entries)
         for path in files:
-            rewrite(path, lambda comps: apply_release(comps, entries, releases))
+            rewrite(path, lambda comps: apply_release(root, comps, entries, releases))
     else:
         entries = load_entries("string-only-identity-map.json")
-        names = set(file_names(root))
+        reported = set()
+
+        def note(comps):
+            reported.update(c.get("name") for c in comps if signature_only(c))
+            return 0
+
+        for path in files:
+            rewrite(path, note)
+        if not reported & {e["name"] for e in entries}:
+            return 0
+        names, built_in = scan_for_products(
+            root, {e["name"]: e for e in entries if e["name"] in reported})
         keep_cpe = os.environ.get("FW_LOW_CONFIDENCE_CVE", "").lower() == "true"
         for path in files:
-            rewrite(path, lambda comps: apply_confidence(comps, entries, names, keep_cpe))
+            rewrite(path, lambda comps: apply_confidence(comps, entries, names, built_in, keep_cpe))
     return 0
 
 

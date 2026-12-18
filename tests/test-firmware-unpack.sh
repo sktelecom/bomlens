@@ -2758,7 +2758,8 @@ if command -v python3 >/dev/null 2>&1; then
     mkdir -p "$REL_TREE/usr/bin"
     printf "#!/bin/sh\nversion='5.7.99'\n" > "$REL_TREE/usr/bin/mysql_config"
     jq -n '[{name:"mysql",version:"14.14",type:"application",purl:"pkg:generic/mysql@14.14",
-             cpe:"cpe:2.3:a:oracle:mysql:14.14:*:*:*:*:*:*:*"},
+             cpe:"cpe:2.3:a:oracle:mysql:14.14:*:*:*:*:*:*:*",
+             properties:[{name:"syft:location:0:path",value:"/usr/bin/mysql"}]},
             {name:"other",version:"14.14",cpe:"cpe:/a:x:other:14.14"}]' > "$REL_TREE/comps.json"
     python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
     if jq -e '.[0] | .version == "5.7.99" and .purl == "pkg:generic/mysql@5.7.99"
@@ -2774,11 +2775,24 @@ if command -v python3 >/dev/null 2>&1; then
         || fail "an unlisted product was changed"
     mkdir -p "$REL_TREE/usr/include/mysql"
     printf '#define MYSQL_SERVER_VERSION "8.0.1"\n' > "$REL_TREE/usr/include/mysql/mysql_version.h"
-    jq -n '[{name:"mysql",version:"14.14"}]' > "$REL_TREE/comps.json"
-    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
-    jq -e '.[0].version == "14.14"' "$REL_TREE/comps.json" >/dev/null \
+    rel_run() {
+        jq -n --arg p "$1" '[{name:"mysql",version:"14.14",evidence:{occurrences:[{location:$p}]}}]' > "$REL_TREE/comps.json"
+        python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+        jq -r '.[0].version' "$REL_TREE/comps.json"
+    }
+    [ "$(rel_run usr/bin/mysql)" = "14.14" ] \
         && pass "sources that disagree change nothing" \
         || fail "a release was picked from disagreeing sources" "$(cat "$REL_TREE/comps.json")"
+    rm "$REL_TREE/usr/include/mysql/mysql_version.h"
+    [ "$(rel_run opt/other/bin/mysql)" = "14.14" ] \
+        && pass "a program of another installation keeps its version" \
+        || fail "a release crossed installations" "$(cat "$REL_TREE/comps.json")"
+    for other in "10.6.1-MariaDB" "5.7.42-46"; do
+        printf "version='%s'\n" "$other" > "$REL_TREE/usr/bin/mysql_config"
+        [ "$(rel_run usr/bin/mysql)" = "14.14" ] \
+            && pass "a $other source changes nothing" \
+            || fail "another distribution's release was applied" "$other"
+    done
     rm -rf "$REL_TREE"
 fi
 
@@ -2978,6 +2992,41 @@ WHEELS
         && pass "an oversized and a damaged wheel are skipped with a warning" \
         || fail "a wheel limit or damage went unreported" "$(cat "$EV_OUT/err")"
     rm -rf "$EV_TREE" "$EV_OUT"
+fi
+
+echo "== only a lone name/version string is low confidence =="
+
+if command -v python3 >/dev/null 2>&1; then
+    PH_TREE="$(mktemp -d)"
+    mkdir -p "$PH_TREE/usr/sbin"
+    ph_run() {
+        printf '%s' '[{"name":"php","version":"8.2.0","cpe":"cpe:/a:php:php:8.2.0"}]' > "$PH_TREE/c.json"
+        python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$PH_TREE" "$PH_TREE/c.json" 2>/dev/null
+        jq -r '.[0] | has("cpe")' "$PH_TREE/c.json"
+    }
+    for bin in php-fpm8.2 php-cgi8.2 php8.2; do
+        : > "$PH_TREE/usr/sbin/$bin"
+        [ "$(ph_run)" = "true" ] && pass "$bin keeps the component matched" || fail "$bin was not recognised"
+        rm "$PH_TREE/usr/sbin/$bin"
+    done
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0Zend Engine\0' > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "true" ] && pass "a program carrying the interpreter's own strings keeps it" \
+        || fail "a built-in interpreter was marked low confidence"
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0' > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "false" ] && pass "the header string alone is low confidence" \
+        || fail "a lone header string kept its CPE"
+    mkdir -p "$PH_TREE/usr/include/php/main"
+    printf '#define PHP_VERSION "8.2.0"\n' > "$PH_TREE/usr/include/php/main/php_version.h"
+    printf '%s' '[{"name":"php","version":"8.2.0","type":"library","cpe":"cpe:/a:php:php:8.2.0"}]' > "$PH_TREE/b.json"
+    ph_hdr="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$PH_TREE" "$PH_TREE/b.json" 2>/dev/null)"
+    jq -n --slurpfile a <(echo '[]') --slurpfile b "$PH_TREE/b.json" \
+        --slurpfile c <(echo '[]') --slurpfile d <(printf '%s' "$ph_hdr") \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" > "$PH_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$PH_TREE" "$PH_TREE/c.json" 2>/dev/null
+    jq -e 'length == 1 and (.[0] | has("cpe"))' "$PH_TREE/c.json" >/dev/null \
+        && pass "a header file of the same version keeps the component matched" \
+        || fail "header evidence was lost" "$(cat "$PH_TREE/c.json")"
+    rm -rf "$PH_TREE"
 fi
 
 echo

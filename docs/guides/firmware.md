@@ -138,7 +138,7 @@ The scan prints "This product uses NVD data but is not endorsed or certified by 
 
 When a kernel image's banner names the running release and modules of that release are present, a module built for another release with no `lib/modules` directory of its own is listed as `linux_kernel` with `bomlens:kernelMatch=other-build` and is not matched. Without a kernel image, or when the banner and the modules disagree, every release is matched.
 
-A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem, carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
+A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem and none of the product's own strings beside it, carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
 
 Language runtimes are read from the files that state their release: the Java `release` file, Python's `patchlevel.h` or build string, `node_version.h`, Perl's library directory and `php_version.h`. The packages a wheel or package carries under `_vendor` are read from its `vendor.txt`, or else from their dist-info metadata or version constants.
 
