@@ -2840,6 +2840,18 @@ if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
         && pass "the version cap counts banner and module releases together" \
         || fail "the cap was applied per group" "$km_out"
+    mkdir -p "$KM_TREE/lib/modules/4.9.1"
+    for m in b c; do printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/$m.ko"; done
+    for m in a b c; do printf '\0vermagic=4.9.1 SMP\0' > "$KM_TREE/lib/modules/4.9.1/$m.ko"; done
+    printf '\0vermagic=6.1.2 SMP\0' > "$KM_TREE/usr/lib/extra/new.ko"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'length == 2 and .[0].version == "6.1.2"' >/dev/null \
+        && pass "releases with more modules do not push out the image's release" \
+        || fail "the image's release was dropped by the default cap" "$km_out"
+    km_out="$(FW_KERNEL_MAX_VERSIONS=1 km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
+        && pass "a cap of one keeps the image's release" \
+        || fail "the image's release was dropped by a cap of one" "$km_out"
     rm -rf "$KM_TREE/lib/modules"
     mkdir -p "$KM_TREE/outside/5.4.1" "$KM_TREE/root/lib"
     ln -s ../../outside "$KM_TREE/root/lib/modules"

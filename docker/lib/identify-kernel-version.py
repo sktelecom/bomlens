@@ -249,7 +249,7 @@ def select(candidates, rootfs_hint=None):
     another build only when a banner matches some module and this release has
     neither a banner nor a modules directory of its own. When banners and
     modules name different releases, both are reported and matched.
-    MAX_VERSIONS caps the total.
+    MAX_VERSIONS caps the total, banner releases first.
     """
     vermagic = [c for c in candidates if c[0] == "vermagic"]
     banner = [c for c in candidates if c[0] == "banner"]
@@ -259,17 +259,17 @@ def select(candidates, rootfs_hint=None):
     def pick(pool, other_build=False):
         return [(p, other_build) for p in choose(pool, rootfs_hint, limit=None)]
 
+    # Releases a banner names come first, so that the cap drops module-only
+    # releases before them. File counts rank releases within each group.
+    picked = pick([c for c in candidates if c[1] in built & booted]) \
+        + pick([c for c in banner if c[1] not in built])
+    modules = [c for c in vermagic if c[1] not in booted]
     if built & booted:
-        matched = (built & booted) | (built & module_dir_versions(rootfs_hint))
-        picked = pick([c for c in candidates if c[1] in matched]) \
-            + pick([c for c in banner if c[1] not in matched]) \
-            + pick([c for c in vermagic if c[1] not in matched | booted], True)
-    elif built and booted:
-        # One of each first, so that a low cap keeps a banner and a module.
-        images, modules = pick(banner), pick(vermagic)
-        picked = images[:1] + modules[:1] + images[1:] + modules[1:]
+        matched = module_dir_versions(rootfs_hint)
+        picked += pick([c for c in modules if c[1] in matched]) \
+            + pick([c for c in modules if c[1] not in matched], True)
     else:
-        picked = pick(candidates)
+        picked += pick(modules)
     report_dropped([p[0] for p, _ in picked[MAX_VERSIONS:]])
     return picked[:MAX_VERSIONS]
 
