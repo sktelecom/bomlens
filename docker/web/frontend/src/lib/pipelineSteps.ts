@@ -31,6 +31,8 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "enrich-staleness": "pipelineSteps.enrichStaleness",
   "declared-sources": "pipelineSteps.declaredSources",
   "declared-service": "pipelineSteps.declaredService",
+  "declared-links": "pipelineSteps.declaredLinks",
+  "delivered-files": "pipelineSteps.deliveredFiles",
   "assess-ai-risk": "pipelineSteps.assessAiRisk",
   "source-file-tree": "pipelineSteps.sourceFileTree",
   "source-snapshot": "pipelineSteps.sourceSnapshot",
@@ -70,6 +72,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "enrich-distro-supplier": "pipelineSteps.enrichDistroSupplier",
   "component-versions": "pipelineSteps.componentVersions",
   "upstream-purl": "pipelineSteps.upstreamPurl",
+  "vendored-upstream": "pipelineSteps.vendoredUpstream",
   "match-cpe": "pipelineSteps.matchCpe",
 };
 

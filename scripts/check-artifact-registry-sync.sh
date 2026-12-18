@@ -100,6 +100,7 @@ _spdx3-check.md         :: yes :: yes :: _spdx3-check
 _ai-declaration.json    :: yes :: yes :: _ai-declaration\.json
 _ai-declaration.template.json :: yes :: yes :: _ai-declaration\.template\.json
 _component-versions.template.csv :: yes :: yes :: _component-versions\.template\.csv
+_components.template.cdx.json :: yes :: yes :: _components\.template\.cdx\.json
 _reachability.cdx.json  :: yes :: yes :: _reachability\.cdx\.json
 _bom.refused.json       :: yes :: yes :: _bom\.refused\.json
 _govulncheck_stage1.json :: no :: yes :: skip

@@ -26,6 +26,10 @@ command -v jq >/dev/null 2>&1 || { echo "[ERROR] jq is required for merge unit t
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+# The sections below test the merge of separate SBOMs into a product (MERGE
+# mode), which keeps each layer's root. The merges a scan makes of its own
+# partial SBOMs leave it off; that is tested at the end.
+export MERGE_LAYER_ROOTS=true
 
 echo "== dedupe: overlapping layers, first layer wins =="
 # good-cyclonedx {express,lodash} + cdxgen-node-managed {lodash,express,axios}:
@@ -33,7 +37,7 @@ echo "== dedupe: overlapping layers, first layer wins =="
 out="$WORK/merged.json"
 bash "$MERGE" "$out" "server" "1.0" "$FIX/good-cyclonedx.json" "$FIX/cdxgen-node-managed.json" >/dev/null 2>&1
 ntotal=$(jq '.components | length' "$out" 2>/dev/null)
-[ "$ntotal" = "3" ] && pass "3 unique components from 2+3 inputs" || fail "expected 3 components, got $ntotal"
+[ "$ntotal" = "5" ] && pass "3 unique components from 2+3 inputs, plus the 2 layer roots" || fail "expected 5 components, got $ntotal"
 first_layer=$(jq -r '.components[] | select(.name=="express") | .properties[] | select(.name=="bomlens:layer") | .value' "$out")
 [ "$first_layer" = "supplier-app" ] && pass "shared component keeps the first layer's tag (supplier-app)" || fail "express layer='$first_layer', expected supplier-app"
 axios_layer=$(jq -r '.components[] | select(.name=="axios") | .properties[] | select(.name=="bomlens:layer") | .value' "$out")
@@ -74,7 +78,7 @@ cat > "$WORK/nopurl-b.json" <<'EOF'
 EOF
 bash "$MERGE" "$out" "server" "1.0" "$WORK/nopurl-a.json" "$WORK/nopurl-b.json" >/dev/null 2>&1
 n=$(jq '.components | length' "$out")
-[ "$n" = "3" ] && pass "zlib@1.3 deduped, zlib@1.2.11 kept apart (3 total)" || fail "expected 3, got $n"
+[ "$n" = "5" ] && pass "zlib@1.3 deduped, zlib@1.2.11 kept apart (3, plus 2 layer roots)" || fail "expected 5, got $n"
 
 echo "== malformed inputs: skipped with a warning; all-invalid aborts =="
 echo '{ not json' > "$WORK/broken.json"
@@ -84,7 +88,7 @@ if bash "$MERGE" "$out" "server" "1.0" "$FIX/good-cyclonedx.json" "$WORK/broken.
         && pass "invalid layer skipped with a warning, merge continues" \
         || fail "no skip warning emitted" "$(cat "$errlog")"
     n=$(jq '.components | length' "$out")
-    [ "$n" = "2" ] && pass "valid layer's components survive (2)" || fail "expected 2 components, got $n"
+    [ "$n" = "3" ] && pass "valid layer's components survive (2, plus its root)" || fail "expected 3 components, got $n"
 else
     fail "merge aborted although one input was valid"
 fi
@@ -97,6 +101,37 @@ if bash "$MERGE" "$out" "server" "1.0" "$FIX/good-cyclonedx.json" >/dev/null 2>&
     fail "fewer than 2 inputs must exit non-zero"
 else
     pass "fewer than 2 inputs exit non-zero"
+fi
+
+echo "== layer roots: kept as components, reached from the product, no dangling refs =="
+cat > "$WORK/os.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"dev-rootfs","version":"1","bom-ref":"rootfs-root"}},
+ "components":[{"type":"operating-system","name":"debian","version":"12","bom-ref":"os"},
+   {"type":"library","name":"libssl3","version":"3.0.22","purl":"pkg:deb/debian/libssl3@3.0.22?distro=debian-12","bom-ref":"ssl-a"}],
+ "dependencies":[{"ref":"rootfs-root","dependsOn":["os","ssl-a"]}]}
+EOF
+cat > "$WORK/app.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"dev-src","version":"3.2.1"}},
+ "components":[{"type":"application","name":"telcod","version":"3.2.1","bom-ref":"declared:telcod@3.2.1"},
+   {"type":"library","name":"libssl3","version":"3.0.22","purl":"pkg:deb/debian/libssl3@3.0.22?distro=debian-12","bom-ref":"ssl-b"}],
+ "dependencies":[{"ref":"dev-src@3.2.1","dependsOn":["declared:telcod@3.2.1"]},{"ref":"declared:telcod@3.2.1","dependsOn":["ssl-b","gone"]}]}
+EOF
+MERGE_ROOT_TYPE=device bash "$MERGE" "$out" "telco-gw" "1.0.0" "$WORK/os.json" "$WORK/app.json" > "$WORK/lr.log" 2>&1
+got=$(jq -c '[.metadata.component.type, .metadata.component["bom-ref"]]' "$out")
+[ "$got" = '["device","bomlens-root:telco-gw@1.0.0"]' ] && pass "the product root has the type asked for and a bom-ref" || fail "product root" "$got"
+got=$(jq -c '[.dependencies[] | select(.ref == "bomlens-root:telco-gw@1.0.0") | .dependsOn[]] | sort' "$out")
+[ "$got" = '["bomlens-layer:1:dev-src@3.2.1","rootfs-root"]' ] && pass "the product depends on each layer root, a ref-less root getting bomlens-layer:<i>:" || fail "product edges" "$got"
+got=$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot")) | .name] | sort' "$out")
+[ "$got" = '["dev-rootfs","dev-src"]' ] && pass "each layer root is a component marked bomlens:layerRoot" || fail "layer roots" "$got"
+got=$(jq -c '[.dependencies[] | select(.ref == "declared:telcod@3.2.1") | .dependsOn[]]' "$out")
+[ "$got" = '["ssl-a"]' ] && pass "an edge to a deduped component follows the kept one, an edge to nothing is dropped" || fail "remapped edges" "$got"
+dangling=$(jq '([.components[] | .. | objects | .["bom-ref"]? // empty] + [.metadata.component["bom-ref"]]) as $k
+    | [.dependencies[] | .ref, .dependsOn[]] | unique | map(select(. as $r | $k | index($r) | not)) | length' "$out")
+[ "$dangling" = "0" ] && pass "no dependency names a ref no component carries" || fail "dangling refs: $dangling"
+if MERGE_ROOT_TYPE=gadget bash "$MERGE" "$out" "x" "1" "$WORK/os.json" "$WORK/app.json" > /dev/null 2> "$WORK/rt.err"; then
+    fail "an unknown MERGE_ROOT_TYPE must be refused"
+else
+    grep -q "not a CycloneDX component type" "$WORK/rt.err" && pass "an unknown root type is refused" || fail "root type message" "$(cat "$WORK/rt.err")"
 fi
 
 echo "== MERGE_ROOT_FROM: ML-BOM keeps its spec and root, renamed to the caller =="
@@ -127,6 +162,26 @@ if MERGE_ROOT_FROM="$WORK/broken.json" bash "$MERGE" "$out" "server" "1.0" \
 else
     fail "merge failed on malformed MERGE_ROOT_FROM (should fall back)"
 fi
+
+echo "== a scan's own merge (no MERGE_LAYER_ROOTS): roots dropped, edges kept as they are =="
+cat > "$WORK/scan.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"application","name":"trelay","version":"1.0","bom-ref":"pkg:generic/trelay@1.0"}},
+ "components":[{"type":"library","name":"a","version":"1","purl":"pkg:generic/a@1","bom-ref":"pkg:generic/a@1"}],
+ "dependencies":[{"ref":"pkg:generic/trelay@1.0","dependsOn":["pkg:generic/a@1"]}]}
+EOF
+cat > "$WORK/vend.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"application","name":"vendored","version":"1.0"}},
+ "components":[{"type":"library","name":"zlib","version":"1.2.13","purl":"pkg:github/madler/zlib@v1.2.13","bom-ref":"pkg:github/madler/zlib@v1.2.13"}]}
+EOF
+env -u MERGE_LAYER_ROOTS bash "$MERGE" "$out" "trelay" "1.0" "$WORK/scan.json" "$WORK/vend.json" > "$WORK/own.log" 2>&1
+[ "$(jq '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot"))] | length' "$out")" = 0 ] \
+    && [ "$(jq '.components | length' "$out")" = 2 ] \
+    && pass "no layer root is added to a scan's own merge" || fail "own merge: $(jq -c '[.components[].name]' "$out")"
+[ "$(jq -c '[.dependencies[] | select(.ref == "pkg:generic/trelay@1.0") | .dependsOn[]]' "$out")" = '["pkg:generic/a@1"]' ] \
+    && [ "$(jq -r '.metadata.component["bom-ref"] // "none"' "$out")" = none ] \
+    && pass "the scan root's edges are kept for the root the scan restores" || fail "own merge edges: $(jq -c .dependencies "$out")"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

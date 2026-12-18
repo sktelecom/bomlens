@@ -1428,6 +1428,103 @@ else
     echo "  SKIP: CycloneDX CLI not available (set BOMLENS_CDX_SCHEMA=1 to download the pinned one)"
 fi
 
+echo "== a delivered root filesystem: links and the template of undeclared programs =="
+DF="$LIB/delivered-files.py"
+DR="$WORK/delivered/root"
+mkdir -p "$DR/usr/lib/aarch64-linux-gnu" "$DR/usr/sbin" "$DR/opt/vendor/lib" "$DR/etc" "$DR/usr/bin"
+ln -s usr/lib "$DR/lib"
+printf '/opt/vendor/lib\n' > "$DR/etc/ld.so.conf"
+# make_elf <path> <e_type 2|3> [soname] [needed...]: a 64-bit little-endian ELF
+# with one PT_LOAD and a PT_DYNAMIC holding the strings given.
+make_elf() {
+    python3 - "$@" <<'PY'
+import struct, sys
+path, etype, soname, needed = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+strs = b"\0"; off = {}
+for s in ([soname] if soname else []) + needed:
+    off[s] = len(strs); strs += s.encode() + b"\0"
+dyn = b""
+for n in needed: dyn += struct.pack("<qQ", 1, off[n])
+if soname: dyn += struct.pack("<qQ", 14, off[soname])
+str_at = 64 + 2 * 56
+dyn_at = str_at + len(strs)
+dyn += struct.pack("<qQ", 5, str_at) + struct.pack("<qQ", 10, len(strs)) + struct.pack("<qQ", 0, 0)
+ehdr = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + struct.pack("<HHIQQQIHHHHHH", etype, 183, 1, 0, 64, 0, 0, 64, 56, 2, 64, 0, 0)
+ph_load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, dyn_at + len(dyn), dyn_at + len(dyn), 0x1000)
+ph_dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_at, dyn_at, dyn_at, len(dyn), len(dyn), 8)
+open(path, "wb").write(ehdr + ph_load + ph_dyn + strs + dyn)
+PY
+}
+make_elf "$DR/usr/lib/aarch64-linux-gnu/libcrypto.so.3" 3 libcrypto.so.3
+make_elf "$DR/usr/lib/aarch64-linux-gnu/libc.so.6" 3 libc.so.6
+make_elf "$DR/opt/vendor/lib/libdiameter.so.2" 3 libdiameter.so.2 libc.so.6
+make_elf "$DR/usr/sbin/telcod" 3 "" libcrypto.so.3 libc.so.6 libdiameter.so.2 libmissing.so.1
+make_elf "$DR/usr/bin/helper" 2 "" libc.so.6
+make_elf "$DR/usr/bin/identified" 2 ""
+mkdir -p "$DR/boot/initrd.img_extract/usr/bin"
+make_elf "$DR/boot/initrd.img_extract/usr/bin/cat" 2 ""
+cat > "$WORK/delivered/syft.json" <<'EOF2'
+{"artifacts":[
+ {"name":"libssl3","version":"3.0.22-1","purl":"pkg:deb/debian/libssl3@3.0.22-1?arch=arm64","metadata":{"files":[{"path":"/lib/aarch64-linux-gnu/libcrypto.so.3"}]}},
+ {"name":"libc6","version":"2.36-9","purl":"pkg:deb/debian/libc6@2.36-9?arch=arm64","metadata":{"files":[{"path":"/lib/aarch64-linux-gnu/libc.so.6"}]}}]}
+EOF2
+cat > "$WORK/delivered/bom.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"dev","version":"1","bom-ref":"root"}},
+ "components":[
+  {"type":"library","name":"libssl3","version":"3.0.22-1","purl":"pkg:deb/debian/libssl3@3.0.22-1?arch=arm64","bom-ref":"pkg:deb/debian/libssl3@3.0.22-1?arch=arm64&package-id=1"},
+  {"type":"library","name":"libc6","version":"2.36-9","purl":"pkg:deb/debian/libc6@2.36-9?arch=arm64","bom-ref":"pkg:deb/debian/libc6@2.36-9?arch=arm64&package-id=2"},
+  {"type":"file","name":"/usr/lib/aarch64-linux-gnu/libc.so.6","bom-ref":"f1"},
+  {"type":"application","name":"busybox","version":"1.36.1","bom-ref":"bb","properties":[{"name":"syft:location:0:path","value":"/usr/bin/identified"}]},
+  {"type":"application","name":"telcod","version":"3.2.1","bom-ref":"declared:telcod@3.2.1","properties":[{"name":"bomlens:declared","value":"true"},{"name":"bomlens:origin","value":"first-party"},{"name":"bomlens:artifact","value":"usr/sbin/telcod"}]},
+  {"type":"library","name":"libdiameter","version":"3.2.1","bom-ref":"declared:libdiameter@3.2.1","properties":[{"name":"bomlens:declared","value":"true"},{"name":"bomlens:origin","value":"first-party"},{"name":"bomlens:artifact","value":"opt/vendor/lib/libdiameter.so.2"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["declared:telcod@3.2.1","declared:libdiameter@3.2.1"]}]}
+EOF2
+cp "$WORK/delivered/bom.json" "$WORK/delivered/link.json"
+python3 "$DF" link "$WORK/delivered/link.json" "$DR" "$WORK/delivered/syft.json" > "$WORK/delivered/link.out" 2> "$WORK/delivered/link.err"
+got=$(jq -c '[.dependencies[] | select(.ref | startswith("declared:")) | [.ref, (.dependsOn | sort)]] | sort' "$WORK/delivered/link.json")
+[ "$got" = '[["declared:libdiameter@3.2.1",["pkg:deb/debian/libc6@2.36-9?arch=arm64&package-id=2"]],["declared:telcod@3.2.1",["declared:libdiameter@3.2.1","pkg:deb/debian/libc6@2.36-9?arch=arm64&package-id=2","pkg:deb/debian/libssl3@3.0.22-1?arch=arm64&package-id=1"]]]' ] \
+    && pass "a declared program depends on the packages that own the libraries it loads (merged /usr, multiarch, ld.so.conf) and on a declared library" \
+    || fail "declared program links" "$got"
+grep -q "telcod needs libmissing.so.1 (not found in the root)" "$WORK/delivered/link.err" \
+    && pass "a library found nowhere is named, with what to do" \
+    || fail "missing library warning" "$(cat "$WORK/delivered/link.err")"
+python3 "$DF" link "$WORK/delivered/link.json" "$DR" "$WORK/delivered/syft.json" > /dev/null 2>&1
+[ "$(jq -c '[.dependencies[] | .dependsOn | length]' "$WORK/delivered/link.json")" = '[2,3,1]' ] \
+    && pass "linking twice adds nothing" || fail "link is not idempotent" "$(jq -c .dependencies "$WORK/delivered/link.json")"
+python3 "$DF" template "$WORK/delivered/bom.json" "$DR" "$WORK/delivered/t.cdx.json" "$WORK/delivered/syft.json" > "$WORK/delivered/t.out"
+got=$(jq -c '[.components[] | [.type, .name, ([.properties[] | select(.name == "bomlens:artifact") | .value] | first), ([.properties[] | select(.name == "bomlens:origin") | .value] | first)]]' "$WORK/delivered/t.cdx.json")
+[ "$got" = '[["application","helper","usr/bin/helper",""]]' ] && grep -q "1 program(s)" "$WORK/delivered/t.out" \
+    && pass "the template lists only the programs no package owns, no declaration names and no pass identified (not what the unpacker pulled out of a file), with the origin left empty" \
+    || fail "template of undeclared programs" "$got $(cat "$WORK/delivered/t.out")"
+P="$(new_project delivered-template)"
+cp "$WORK/delivered/t.cdx.json" "$WORK/delivered/unfilled.cdx.json"
+rc=0; python3 "$APPLY" "$(new_bom delivered-template)" "$DR" "$WORK/delivered/unfilled.cdx.json" > /dev/null 2> "$WORK/delivered/unfilled.err" || rc=$?
+[ "$rc" = 3 ] && grep -q "bomlens:origin" "$WORK/delivered/unfilled.err" \
+    && pass "a template passed back unfilled is refused for its empty origin" \
+    || fail "unfilled template" "rc=$rc $(cat "$WORK/delivered/unfilled.err")"
+jq '.components[0].properties[0].value = "first-party" | .components[0].supplier.name = "Example" | .components[0].version = "3.2.1"' \
+    "$WORK/delivered/t.cdx.json" > "$WORK/delivered/filled.cdx.json"
+B="$(new_bom delivered-filled)"
+python3 "$APPLY" "$B" "$DR" "$WORK/delivered/filled.cdx.json" > /dev/null 2>&1 \
+  && [ "$(jq -r '.components[] | select(.name == "helper") | [(.hashes | map(.alg) | sort | join(",")), ([.properties[] | select(.name == "bsi:component:filename") | .value] | first)] | join("|")' "$B")" = "SHA-256,SHA-512|helper" ] \
+    && pass "the filled template applies, with hashes read from the delivered file" \
+    || fail "filled template" "$(jq -c '.components[] | select(.name == "helper")' "$B")"
+rm -f "$WORK/delivered/none.cdx.json"
+python3 "$DF" template "$WORK/delivered/bom.json" "$WORK/delivered/emptyroot" "$WORK/delivered/none.cdx.json" > /dev/null 2>&1 || true
+mkdir -p "$WORK/delivered/emptyroot"
+python3 "$DF" template "$WORK/delivered/bom.json" "$WORK/delivered/emptyroot" "$WORK/delivered/none.cdx.json" > /dev/null
+[ ! -e "$WORK/delivered/none.cdx.json" ] && pass "nothing to list writes no template" || fail "an empty template was written"
+printf 'not an elf' > "$WORK/delivered/notelf"
+python3 -c "import importlib.util as u; s=u.spec_from_file_location('d','$DF'); m=u.module_from_spec(s); s.loader.exec_module(m); assert m.read_elf('$WORK/delivered/notelf') is None; open('$WORK/delivered/trunc','wb').write(b'\x7fELF\x02\x01\x01'+b'\xff'*40); m.read_elf('$WORK/delivered/trunc')" \
+    && pass "a file that is not ELF, or a truncated one, is read without an error" \
+    || fail "ELF reader on a damaged file"
+grep -q '"$MODE" != "ROOTFS" \] && \[ "$MODE" != "FIRMWARE" \] && \[ "$MODE" != "IMAGE" \]' "$SCRIPT" \
+  && grep -q 'ROOTFS|FIRMWARE|IMAGE) _dc_delivered=1' "$ENTRY" \
+  && grep -q 'delivered-files.py" link' "$ENTRY" && grep -q 'delivered-files.py" template' "$ENTRY" \
+  && grep -q 'FW_KEEP_ROOTFS="${DELIVERED_ROOT:-}" bash "$LIBDIR/scan-firmware.sh"' "$ENTRY" \
+    && pass "the CLI and the scan take --components for a root filesystem, firmware and image, then link and list" \
+    || fail "delivered filesystem wiring"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

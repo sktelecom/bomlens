@@ -26,7 +26,7 @@ Whichever file a component is written in, a `bomlens:artifact` path is relative 
 
 `--no-components` skips the file at the root, for a scan made before the build outputs it names exist. It cannot be combined with `--components`.
 
-Declaration files are read by source scans and by a Yocto build directory given as `--target` (see [A Yocto image](#a-yocto-image)); a firmware, image, binary or `--analyze` run stops with an error when given `--components`. The web UI has no `--components` option: put `sbom-declared.cdx.json` at the root of the folder you scan, a source tree or a Yocto build directory. Its **Read sbom-declared.cdx.json** switch under Result quality, on by default, is the UI's `--no-components`. When the file is refused, the failed scan lists the reasons and offers the `_bom.refused.json` to view or download, and in a finished scan the Components section marks each declared component with a "first-party" or "third-party" badge. See the [web UI reference](../reference/ui.md).
+Declaration files are read by source scans, by a Yocto build directory given as `--target` (see [A Yocto image](#a-yocto-image)), and by a root filesystem, firmware image or container image scan given `--components` (see [A delivered root filesystem](#a-delivered-root-filesystem)); a single binary or an `--analyze` run stops with an error when given `--components`. The web UI has no `--components` option: put `sbom-declared.cdx.json` at the root of the folder you scan, a source tree or a Yocto build directory. Its **Read sbom-declared.cdx.json** switch under Result quality, on by default, is the UI's `--no-components`. When the file is refused, the failed scan lists the reasons and offers the `_bom.refused.json` to view or download, and in a finished scan the Components section marks each declared component with a "first-party" or "third-party" badge. See the [web UI reference](../reference/ui.md).
 
 ## What does the file look like?
 
@@ -300,6 +300,54 @@ A Yocto build records its packages in its own SPDX output, which BomLens reads f
 ```
 
 Every package the image installs from that recipe, such as `media-daemon` and `media-daemon-cli`, gets the declared type, supplier, licence and origin, and keeps its own name, version, purl and CPE. The files the build recorded for each package are nested under it with their hashes (SHA-512 from Yocto 6.1). A version may be left out; one that differs from the build's is refused. On the command line a Yocto build directory has no default file, so `--components` is always given. The web UI, which cannot name a file, reads `sbom-declared.cdx.json` at the root of the build directory picked with the Choose folder tile. A multilib or SDK variant such as `lib32-media-daemon` is a recipe of its own and is declared separately. A recipe the image did not install, or a component added by name with the name of an installed package, is refused.
+
+### A delivered root filesystem
+
+A device or server delivered with a Linux distribution is scanned as it ships: its root filesystem folder or archive, its firmware image, or its container image. The scan reads the distribution's packages from the package database, but the supplier's own programs installed beside them belong to no package, and the scan cannot say whose they are. A declaration file names them, and `bomlens:artifact` gives each one's path inside the delivered filesystem, relative to its root:
+
+```json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [
+    {
+      "type": "application",
+      "name": "telcod",
+      "version": "3.2.1",
+      "supplier": { "name": "Example Telecom Systems", "url": ["https://example.com"] },
+      "licenses": [ { "license": { "name": "LicenseRef-Example-Proprietary" } } ],
+      "properties": [
+        { "name": "bomlens:origin", "value": "first-party" },
+        { "name": "bomlens:artifact", "value": "usr/sbin/telcod" }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "zlib",
+      "version": "1.2.13",
+      "purl": "pkg:github/madler/zlib@v1.2.13",
+      "supplier": { "name": "zlib project", "url": ["https://zlib.net"] },
+      "licenses": [ { "license": { "id": "Zlib" } } ],
+      "properties": [ { "name": "bomlens:origin", "value": "third-party" } ]
+    }
+  ],
+  "dependencies": [ { "ref": "declared:telcod@3.2.1", "dependsOn": ["declared:zlib@1.2.13"] } ]
+}
+```
+
+```bash
+./scripts/scan-sbom.sh --project telco-gw --version 1.0.0 \
+  --target ./rootfs --components ./sbom-declared.cdx.json \
+  --conformance-profile skt-submission --generate-only
+```
+
+The same file works with `--target firmware.bin --firmware`, where the path is inside the root filesystem the scan unpacked, and with a container image, which is unpacked for it (this needs the Docker socket). No default file is read from a delivered filesystem, so `--components` is always given.
+
+The hashes and file properties come from the delivered file, as in a source scan. A declared program that is an ELF executable or library also depends on what it loads: each library it needs (`DT_NEEDED`) is looked up as the dynamic loader would, through its `RUNPATH`, `/etc/ld.so.conf` and the standard and multiarch library folders, and the program depends on the package that owns that file, or on the declared component whose file it is. In the example `telcod` depends on `libssl3` and `libc6` from the distribution. A library that is in no package and no declaration is named in the log, so you can declare it. Open source compiled into a program, such as the zlib above, leaves no file of its own: declare it as a `third-party` component and add the dependency yourself.
+
+Every root filesystem, firmware and container image scan also lists the ELF programs and libraries that belong to no package, are not in a declaration and were not identified otherwise, in `{Project}_{Version}_components.template.cdx.json`. Each has `bomlens:artifact` filled in and `bomlens:origin` and the supplier left empty. Mark each one, fill in the supplier and a version for third-party ones, delete what you do not ship, and pass the file back with `--components`; an entry left empty is refused. The first 1,000 files are listed.
+
+Not offered in the web UI, which cannot name a declaration file for these scans.
 
 ## Using it in CI
 
