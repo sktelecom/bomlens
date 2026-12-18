@@ -347,7 +347,7 @@ Yocto 빌드는 자체 SPDX 출력에 패키지를 기록하고, BomLens는 빌�
 
 루트 파일시스템, 펌웨어, 컨테이너 이미지 스캔은 어느 패키지에도 속하지 않고, 선언에도 없고, 다른 방법으로도 식별되지 않은 ELF 프로그램과 라이브러리를 `{Project}_{Version}_components.template.cdx.json`에 적어 둡니다. 항목마다 `bomlens:artifact`는 채워져 있고 `bomlens:origin`과 공급사는 비어 있습니다. 각 항목을 표시하고, 공급사와 third-party 항목의 버전을 채우고, 납품하지 않는 파일은 지운 뒤 `--components`로 다시 넘깁니다. 비워 둔 항목은 거부됩니다. 처음 1,000개 파일까지 적습니다.
 
-웹 UI에서는 이 스캔에 선언 파일을 지정할 수 없어 지원하지 않습니다.
+웹 UI에서는 이 스캔에 선언 파일을 지정할 수 없어 지원하지 않습니다. 입력 선택부터 제출까지 장비 전체 흐름은 [리눅스 장비 SBOM 가이드](linux-device.ko.md)에 있습니다.
 
 ## CI에서 쓰기
 
@@ -355,4 +355,4 @@ Yocto 빌드는 자체 SPDX 출력에 패키지를 기록하고, BomLens는 빌�
 
 ---
 
-> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증](supplier-sbom.ko.md)
+> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증](supplier-sbom.ko.md) | [리눅스 장비 SBOM](linux-device.ko.md)

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A guide for suppliers of network equipment that runs a Linux distribution with their own daemons on top: which delivered form to scan, how to declare the programs and the open source inside them, and what to check before submitting ([Linux device SBOM guide](docs/guides/linux-device.md)).
 - `--merge-type <type>` sets the CycloneDX type of a merged product root, for example `device` or `firmware`.
 - `--components` works with root filesystem, firmware image and container image scans. A declaration names the supplier's own programs by their path in the delivered filesystem (for example `usr/sbin/telcod`). Hashes and file properties come from the delivered file, and a declared ELF program depends on the distribution packages that own the libraries it loads. One scan of the delivered system then gives the product SBOM, with the first-party exemption of the submission profile.
 - Root filesystem, firmware image and container image scans list the ELF programs and libraries that belong to no package and were not identified in `{Project}_{Version}_components.template.cdx.json`, a declaration file to fill in and pass back with `--components`.

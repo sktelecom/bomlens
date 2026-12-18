@@ -10,7 +10,7 @@ C/C++ 임베디드 소스를 스캔했는데 BomLens가 거의 아무것도 못 
 
 일반 스캔은 패키지 매니저(npm, Maven, pip, Go, Conan 등)를 읽어 프로젝트가 어떤 오픈소스를 쓰는지 파악합니다. C/C++ 임베디드 펌웨어에는 대개 패키지 매니저가 없고, 오픈소스가 소스 트리에 그대로 복사돼 있습니다. 예를 들어 `third_party/` 아래에 openssl·zlib·liblfds 사본이 들어가는 식인데, 이를 소스째 포함(vendored)이라고 합니다. cdxgen은 이런 파일의 이름을 알 수 없어, SBOM이 거의 비고 각 파일이 식별 안 된 `pkg:generic` 항목으로만 나옵니다.
 
-cdxgen이 이름을 알아내는 경우도 있습니다. `third_party/zlib-1.2.13`처럼 cdxgen이 아는 버전 헤더(`zlib.h`)가 든 라이브러리 폴더는 `cdx:vendored` 표시가 붙은 컴포넌트로 나옵니다. 다만 cdxgen은 이 컴포넌트에 폴더 이름(`zlib-1.2.13`)과 `pkg:generic` purl을 붙이고, 그 폴더가 CMake 하위 프로젝트이면 버전 없는 항목으로 한 번 더 적습니다. 소스 스캔은 이 두 가지를 바로잡습니다. 이름 끝의 버전을 떼고(`zlib`), 펌웨어 스캔과 같은 표로 상위 저장소 purl을 붙입니다(`pkg:github/madler/zlib@v1.2.13`, `bomlens:purlSource = upstream-map` 표시, 원래 이름과 purl은 `bomlens:originalName`, `bomlens:originalPurl`에 보관). 버전 없는 CMake 항목은 이 컴포넌트로 합칩니다. 표에 없는 프로젝트는 `pkg:generic` purl을 그대로 둡니다. `ENRICH_UPSTREAM_PURL=false`로 끌 수 있습니다.
+cdxgen이 이름을 알아내는 경우도 있습니다. `third_party/zlib-1.2.13`처럼 cdxgen이 아는 버전 헤더(`zlib.h`)가 든 라이브러리 폴더는 `cdx:vendored` 표시가 붙은 컴포넌트로 나옵니다. 다만 cdxgen은 이 컴포넌트에 폴더 이름(`zlib-1.2.13`)과 `pkg:generic` purl을 붙이고, 그 폴더가 CMake 하위 프로젝트이면 버전 없는 항목으로 한 번 더 적습니다. 소스 스캔은 이 두 가지를 바로잡습니다. 이름 끝의 버전을 떼고(`zlib`), 펌웨어 스캔과 같은 표로 상위 저장소 purl을 붙입니다(`pkg:github/madler/zlib@v1.2.13`, `bomlens:purlSource = upstream-map` 표시, 원래 이름과 purl은 `bomlens:originalName`, `bomlens:originalPurl`에 보관). 버전 없는 CMake 항목은 이 컴포넌트로 합칩니다. 표에 없는 프로젝트는 `pkg:generic` purl을 그대로 둡니다. `ENRICH_UPSTREAM_PURL=false`로 끌 수 있습니다. 프로그램을 리눅스 장비에 담아 납품한다면 여기서 찾은 결과를 장비 스캔의 선언 파일에 옮겨 적습니다([리눅스 장비 SBOM 가이드](linux-device.ko.md#소스와-빌드-산출물) 참고).
 
 이 상황이 되면 BomLens가 이 옵션을 권하는 한 줄 안내를 출력하고, 웹 UI도 스캔 후 같은 안내를 보여줍니다. 사용자가 직접 상황을 알아챌 필요는 없습니다.
 
