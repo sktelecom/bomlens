@@ -2438,9 +2438,11 @@ unset DECLARED_COMPONENTS_APPLIED
 # device ships. The files are those --components gives; a delivered filesystem
 # is not where a supplier keeps a sbom-declared.cdx.json. An image is unpacked
 # here for it (DELIVERED_ROOT), and the same copy serves the file views below.
+# An unpack that failed here is not tried again for the file views.
 if [ "$SCAN_MODE" = IMAGE ] && [ -z "${DELIVERED_ROOT:-}" ]; then
     DELIVERED_ROOT="$(bash "$LIBDIR/unpack-scan-target.sh" IMAGE "${IMAGE_READ_TARGET:-$TARGET_IMAGE}")"
     [ -n "$DELIVERED_ROOT" ] && [ -d "$DELIVERED_ROOT" ] || DELIVERED_ROOT=""
+    DELIVERED_UNPACK_TRIED=1
 fi
 _dc_mode="$SCAN_MODE"
 if [ "$SCAN_MODE" = ANALYZE ] && [ -n "${DECLARED_COMPONENTS_FILES:-}" ]; then
@@ -3127,8 +3129,8 @@ case "$SCAN_MODE" in
         # stdout is the directory (empty when it could not unpack); stderr is the
         # reason, and belongs in the scan log where the user reads it. An image
         # already unpacked for the declared components is not unpacked twice.
-        if [ "$SCAN_MODE" = IMAGE ] && [ -n "${DELIVERED_ROOT:-}" ] && [ -d "$DELIVERED_ROOT" ]; then
-            UNPACKED_DIR="$DELIVERED_ROOT"
+        if [ "$SCAN_MODE" = IMAGE ] && [ "${DELIVERED_UNPACK_TRIED:-}" = 1 ]; then
+            UNPACKED_DIR="${DELIVERED_ROOT:-}"
         else
             UNPACKED_DIR="$(bash "$LIBDIR/unpack-scan-target.sh" "$SCAN_MODE" "$UNPACK_TARGET")"
         fi
