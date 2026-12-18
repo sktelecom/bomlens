@@ -73,6 +73,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "component-versions": "pipelineSteps.componentVersions",
   "upstream-purl": "pipelineSteps.upstreamPurl",
   "java-fingerprint": "pipelineSteps.javaFingerprint",
+  "vendored-upstream": "pipelineSteps.vendoredUpstream",
   "match-cpe": "pipelineSteps.matchCpe",
 };
 

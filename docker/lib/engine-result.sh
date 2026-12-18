@@ -38,7 +38,7 @@ enrich-interpreter-cpe enrich-malicious enrich-maven-cpe enrich-os-context
 enrich-staleness generate-notice generate-risk-report java-fingerprint go-vulndb license-registry
 match-cpe model-security normalize os-licenses reachability resolve-models resolve-purl scan-security sign
 source-file-tree source-snapshot stamp-metadata suggest-vendored upstream-purl
-vendored verify-weights"
+vendored vendored-upstream verify-weights"
 
 # jq filter: whether a pipeline-step-failed label is a post-process step's ($pp
 # is ER_POSTPROCESS_STEPS).

@@ -18618,6 +18618,35 @@ else
     echo "  SKIP: unzip, python3 or node unavailable"
 fi
 
+echo "== vendored C/C++ open source: upstream name and purl, one component per folder =="
+cat > "$WORK/vend.cdx.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"name":"dev-src","version":"3.2.1","bom-ref":"root"}},
+ "components":[
+  {"type":"library","name":"zlib","purl":"pkg:generic/zlib","bom-ref":"pkg:generic/zlib","properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib-1.2.13"}]},
+  {"type":"library","name":"zlib-1.2.13","version":"1.2.13","purl":"pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13","bom-ref":"pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13",
+   "cpe":"cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/zlib-1.2.13"}]},
+  {"type":"library","name":"mylib-2.0","version":"2.0","purl":"pkg:generic/mylib-2.0@2.0","bom-ref":"my","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/mylib-2.0"}]},
+  {"type":"library","name":"other","purl":"pkg:generic/other","bom-ref":"other","properties":[{"name":"cdx:cmake:subprojectDir","value":"src/other"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["pkg:generic/zlib","other"]}]}
+EOF
+python3 "$LIB/vendored-upstream.py" "$WORK/vend.cdx.json" > "$WORK/vend.out"
+got=$(jq -c '[.components[] | [.name, .purl]]' "$WORK/vend.cdx.json")
+[ "$got" = '[["zlib","pkg:github/madler/zlib@v1.2.13"],["mylib","pkg:generic/mylib-2.0@2.0"],["other","pkg:generic/other"]]' ] \
+    && pass "a vendored library loses its folder's version suffix and gets its upstream purl; the unversioned CMake entry for the same folder is folded in; others are left alone" \
+    || fail "vendored upstream identity" "$got"
+[ "$(jq -c '.dependencies' "$WORK/vend.cdx.json")" = '[{"ref":"root","dependsOn":["pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13","other"]}]' ] \
+    && pass "an edge to the folded CMake entry moves to the vendored component" \
+    || fail "folded edges" "$(jq -c .dependencies "$WORK/vend.cdx.json")"
+[ "$(jq -r '.components[0].properties | map(select(.name | startswith("bomlens:"))) | map(.name + "=" + .value) | join(",")' "$WORK/vend.cdx.json")" \
+    = "bomlens:originalName=zlib-1.2.13,bomlens:originalPurl=pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13,bomlens:purlSource=upstream-map" ] \
+    && pass "the old name and purl are kept, and the new purl is marked upstream-map" \
+    || fail "vendored provenance properties" "$(jq -c '.components[0].properties' "$WORK/vend.cdx.json")"
+cp "$WORK/vend.cdx.json" "$WORK/vend2.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend2.cdx.json" > /dev/null
+cmp -s "$WORK/vend.cdx.json" "$WORK/vend2.cdx.json" && pass "a second run changes nothing" || fail "vendored-upstream is not idempotent"
+grep -q 'run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && pass "source scans run the vendored-upstream step" || fail "vendored-upstream is not wired into entrypoint.sh"
+
 # shard: closing summary
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
