@@ -12,9 +12,9 @@ SBOM은 의존성의 특정 시점 스냅샷이므로, 의존성이 바뀔 때�
 
 아래 예시는 `BOMLENS_VERSION`에 적은 릴리스의 명령줄 압축 파일을 받으므로, 실행할 때마다 같은 스크립트와 그 릴리스의 스캐너 이미지를 씁니다. 이미지는 첫 스캔이 받습니다. 새 [릴리스](https://github.com/sktelecom/bomlens/releases)로 옮길 때 이 값을 올립니다.
 
-## GitHub Actions
-
 v1.15.16까지의 릴리스는 스크립트 이름이 `scan-sbom.sh`입니다. `BOMLENS_VERSION`이 그 범위이면 이 페이지 예시의 `bomlens.sh` 자리에 `scan-sbom.sh`를 쓰세요.
+
+## GitHub Actions
 
 ```yaml
 name: SBOM

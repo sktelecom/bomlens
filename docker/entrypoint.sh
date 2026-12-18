@@ -229,11 +229,11 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
 )
 # Only a caller that knows about this cleanup runs it at all. An old
-# bomlens.sh or server.py (built before this existed) sends neither signal
+# CLI or server.py (built before this existed) sends neither signal
 # below, so its calls fall through to the pre-cleanup behavior (nothing
 # removed) instead of this new sweep mistaking ITS stage 1's just-written
 # $OUTPUT_FILE for a previous run's leftover -- that mistake is exactly what
-# broke a 2-stage CLI SOURCE scan started by an old bomlens.sh against a new
+# broke a 2-stage CLI SOURCE scan started by an old CLI against a new
 # image: BOMLENS_RUN_INPUT (below) only protects one filename, it does not
 # gate whether the sweep runs at all, so a caller that never sends it still
 # had everything else it just produced swept away.
