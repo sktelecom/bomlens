@@ -26,7 +26,7 @@ description: 자체 실행 파일, 라이브러리, 펌웨어나 벤더가 준 �
 
 `--no-components`는 루트의 파일을 읽지 않게 합니다. 파일이 가리키는 빌드 산출물이 아직 없을 때 하는 스캔에 씁니다. `--components`와 함께 쓸 수 없습니다.
 
-선언 파일은 소스 스캔과 `--target`으로 준 Yocto 빌드 디렉터리에서 읽습니다([Yocto 이미지](#yocto-이미지) 참고). 펌웨어, 이미지, 바이너리 스캔이나 `--analyze`에 `--components`를 주면 오류로 멈춥니다. 웹 UI에는 `--components` 옵션이 없으므로 스캔할 폴더(소스 트리 또는 Yocto 빌드 디렉터리)의 루트에 `sbom-declared.cdx.json`을 둡니다. 결과 품질의 **sbom-declared.cdx.json 읽기** 스위치는 기본으로 켜져 있으며, 끄면 `--no-components`와 같습니다. 파일이 거부되면 실패한 스캔 화면에 사유가 나오고 `_bom.refused.json`을 보거나 내려받을 수 있습니다. 끝난 스캔의 컴포넌트 섹션에서는 선언한 구성요소에 "자체 개발" 또는 "제3자" 배지가 붙습니다. [웹 UI 레퍼런스](../reference/ui.ko.md)를 참고하세요.
+선언 파일은 소스 스캔, `--target`으로 준 Yocto 빌드 디렉터리([Yocto 이미지](#yocto-이미지) 참고), 그리고 `--components`를 준 루트 파일시스템, 펌웨어 이미지, 컨테이너 이미지 스캔([납품하는 루트 파일시스템](#납품하는-루트-파일시스템) 참고)에서 읽습니다. 단일 바이너리 스캔이나 `--analyze`에 `--components`를 주면 오류로 멈춥니다. 웹 UI에는 `--components` 옵션이 없으므로 스캔할 폴더(소스 트리 또는 Yocto 빌드 디렉터리)의 루트에 `sbom-declared.cdx.json`을 둡니다. 결과 품질의 **sbom-declared.cdx.json 읽기** 스위치는 기본으로 켜져 있으며, 끄면 `--no-components`와 같습니다. 파일이 거부되면 실패한 스캔 화면에 사유가 나오고 `_bom.refused.json`을 보거나 내려받을 수 있습니다. 끝난 스캔의 컴포넌트 섹션에서는 선언한 구성요소에 "자체 개발" 또는 "제3자" 배지가 붙습니다. [웹 UI 레퍼런스](../reference/ui.ko.md)를 참고하세요.
 
 ## 파일 형식
 
@@ -301,10 +301,58 @@ Yocto 빌드는 자체 SPDX 출력에 패키지를 기록하고, BomLens는 빌�
 
 이미지가 그 레시피에서 설치한 패키지(예: `media-daemon`, `media-daemon-cli`)는 모두 선언한 유형, 공급자, 라이선스, 출처를 받고, 이름과 버전, purl, CPE는 그대로 둡니다. 빌드가 패키지마다 기록한 파일은 해시와 함께 그 패키지 아래에 들어갑니다(Yocto 6.1부터 SHA-512 포함). 버전은 생략해도 되며, 빌드와 다른 버전을 적으면 거부합니다. 명령줄에서는 Yocto 빌드 디렉터리에 기본 파일이 없으므로 `--components`를 항상 줍니다. 파일을 지정할 수 없는 웹 UI는 폴더 선택 타일로 고른 빌드 디렉터리 최상위의 `sbom-declared.cdx.json`을 읽습니다. `lib32-media-daemon` 같은 멀티립이나 SDK 변형은 별도 레시피이므로 따로 선언합니다. 이미지가 설치하지 않은 레시피나, 설치된 패키지와 같은 이름으로 이름만 적어 추가한 구성요소는 거부합니다.
 
+### 납품하는 루트 파일시스템
+
+리눅스 배포판과 함께 납품하는 장비나 서버는 납품하는 상태 그대로 스캔합니다. 루트 파일시스템 폴더나 압축 파일, 펌웨어 이미지, 컨테이너 이미지가 대상입니다. 스캔은 패키지 데이터베이스에서 배포판 패키지를 읽지만, 그 옆에 설치한 공급사 자체 프로그램은 어느 패키지에도 속하지 않아 누구의 것인지 알 수 없습니다. 선언 파일에 이 프로그램들을 적고, `bomlens:artifact`에는 납품 파일시스템의 루트를 기준으로 한 경로를 적습니다.
+
+```json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [
+    {
+      "type": "application",
+      "name": "telcod",
+      "version": "3.2.1",
+      "supplier": { "name": "Example Telecom Systems", "url": ["https://example.com"] },
+      "licenses": [ { "license": { "name": "LicenseRef-Example-Proprietary" } } ],
+      "properties": [
+        { "name": "bomlens:origin", "value": "first-party" },
+        { "name": "bomlens:artifact", "value": "usr/sbin/telcod" }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "zlib",
+      "version": "1.2.13",
+      "purl": "pkg:github/madler/zlib@v1.2.13",
+      "supplier": { "name": "zlib project", "url": ["https://zlib.net"] },
+      "licenses": [ { "license": { "id": "Zlib" } } ],
+      "properties": [ { "name": "bomlens:origin", "value": "third-party" } ]
+    }
+  ],
+  "dependencies": [ { "ref": "declared:telcod@3.2.1", "dependsOn": ["declared:zlib@1.2.13"] } ]
+}
+```
+
+```bash
+./scripts/scan-sbom.sh --project telco-gw --version 1.0.0 \
+  --target ./rootfs --components ./sbom-declared.cdx.json \
+  --conformance-profile skt-submission --generate-only
+```
+
+같은 파일을 `--target firmware.bin --firmware`에도 쓸 수 있습니다. 이때 경로는 스캔이 풀어 낸 루트 파일시스템 안의 경로입니다. 컨테이너 이미지도 스캔이 이미지를 풀어서 읽으며, Docker 소켓이 있어야 합니다. 납품 파일시스템에서는 기본 파일을 읽지 않으므로 `--components`를 항상 줍니다.
+
+해시와 파일 속성은 소스 스캔과 마찬가지로 납품 파일에서 읽습니다. 선언한 프로그램이 ELF 실행 파일이나 라이브러리이면, 그 프로그램이 불러오는 라이브러리와의 의존 관계도 기록합니다. 필요한 라이브러리(`DT_NEEDED`)를 동적 로더와 같은 순서(`RUNPATH`, `/etc/ld.so.conf`, 표준 라이브러리 폴더와 멀티아키텍처 폴더)로 찾고, 그 파일을 소유한 패키지나 그 파일을 선언한 구성요소에 의존한다고 적습니다. 위 예에서 `telcod`는 배포판의 `libssl3`과 `libc6`에 의존합니다. 어느 패키지에도, 선언에도 없는 라이브러리는 로그에 이름이 나오므로 선언에 추가하면 됩니다. 위의 zlib처럼 프로그램 안에 컴파일해 넣은 오픈소스는 따로 파일이 남지 않으므로 `third-party` 구성요소로 선언하고 의존 관계를 직접 적습니다.
+
+루트 파일시스템, 펌웨어, 컨테이너 이미지 스캔은 어느 패키지에도 속하지 않고, 선언에도 없고, 다른 방법으로도 식별되지 않은 ELF 프로그램과 라이브러리를 `{Project}_{Version}_components.template.cdx.json`에 적어 둡니다. 항목마다 `bomlens:artifact`는 채워져 있고 `bomlens:origin`과 공급사는 비어 있습니다. 각 항목을 표시하고, 공급사와 third-party 항목의 버전을 채우고, 납품하지 않는 파일은 지운 뒤 `--components`로 다시 넘깁니다. 비워 둔 항목은 거부됩니다. 처음 1,000개 파일까지 적습니다.
+
+웹 UI에서는 이 스캔에 선언 파일을 지정할 수 없어 지원하지 않습니다. 입력 선택부터 제출까지 장비 전체 흐름은 [리눅스 장비 SBOM 가이드](linux-device.ko.md)에 있습니다.
+
 ## CI에서 쓰기
 
 선언 파일은 그 파일이 가리키는 산출물을 만드는 빌드와 함께 저장소에 둡니다. CI 작업은 먼저 빌드하고 나서 스캔합니다. GitHub Actions 예시는 [CI에서 선언 구성요소 사용](ci-cd.ko.md#ci에서-선언-구성요소-사용)에 있습니다.
 
 ---
 
-> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증](supplier-sbom.ko.md)
+> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증](supplier-sbom.ko.md) | [리눅스 장비 SBOM](linux-device.ko.md)

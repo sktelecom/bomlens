@@ -1567,8 +1567,11 @@
     "enrichDistroSupplier": "OS package supplier enrichment",
     "declaredSources": "Dataset sources named in the AI declaration",
     "declaredService": "The service named in the AI declaration",
+    "declaredLinks": "The links from declared programs to the libraries they load",
+    "deliveredFiles": "The list of programs no package owns",
     "componentVersions": "supplied component version filling",
     "upstreamPurl": "upstream source repository purl addition",
+    "vendoredUpstream": "upstream name and purl of open source copied into C/C++ sources",
     "matchCpe": "NVD CPE index matching",
     "gradleWrapperJdk": "Gradle wrapper JDK selection"
   },

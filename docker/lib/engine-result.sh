@@ -31,13 +31,14 @@ ENGINE_RESULT_NAME="bomlens-result.json"
 # stage 1) carries that run's post-process labels. tests/test-engine-contract.sh
 # checks this list against entrypoint.sh.
 ER_POSTPROCESS_STEPS="assess-ai-risk cocoapods cocoapods-licenses component-versions conformance
-declared-components declared-service declared-sources deep-cve deep-license describe-input docmeta
+declared-components declared-links declared-service declared-sources deep-cve deep-license
+delivered-files describe-input docmeta
 enrich-aibom enrich-cpe enrich-distro-supplier enrich-eol enrich-github-cpe
 enrich-interpreter-cpe enrich-malicious enrich-maven-cpe enrich-os-context
 enrich-staleness generate-notice generate-risk-report go-vulndb license-registry
 match-cpe model-security normalize os-licenses reachability resolve-models resolve-purl scan-security sign
 source-file-tree source-snapshot stamp-metadata suggest-vendored upstream-purl
-vendored verify-weights"
+vendored vendored-upstream verify-weights"
 
 # jq filter: whether a pipeline-step-failed label is a post-process step's ($pp
 # is ER_POSTPROCESS_STEPS).

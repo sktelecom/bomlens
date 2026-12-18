@@ -149,4 +149,4 @@ Yocto SPDX 문서와 Yocto 빌드 디렉터리는 전용 파서로 읽습니다.
 
 ---
 
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [시나리오 가이드](../guides/by-input.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md) | [보고서 읽는 법](../concepts/reports-explained.ko.md)
+> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [시나리오 가이드](../guides/by-input.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md) | [보고서 읽는 법](../concepts/reports-explained.ko.md) | [리눅스 장비 SBOM](linux-device.ko.md)
