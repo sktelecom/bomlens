@@ -113,7 +113,9 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 이 명령은 `mms-relay-server_1.0.0/mms-relay-server_1.0.0_bom.json`을 만들고, `metadata.component`를 서버 제품으로 설정하며, 병합된 컴포넌트 집합 위에 고지문과 오픈소스 위험 보고서를 생성합니다. 각 컴포넌트에는 그 층을 스캔할 때 쓴 `--project` 값이 `bomlens:layer` 속성으로 남으므로 층별로 걸러 볼 수 있습니다(`jq '.components[] | select(.properties[]?.value == "mms-relay-os")'`).
 
-병합본은 각 층의 `dependencies` 그래프를 보존합니다(ref 기준으로 엣지를 합침). 따라서 전이 의존성 정보가 그대로 남아 적합성 검증의 전이 의존성 항목을 통과합니다. 생태계가 달라 `bom-ref` 충돌은 드물고, 같은 ref는 dependsOn 목록을 합칩니다.
+병합본은 각 층의 `dependencies` 그래프를 보존합니다(ref 기준으로 엣지를 합침). 따라서 전이 의존성 정보가 그대로 남아 적합성 검증의 전이 의존성 항목을 통과합니다. 각 층의 루트 컴포넌트는 `bomlens:layerRoot` 표시와 함께 병합본에 남고, 제품 루트(`bomlens-root:<Project>@<Version>`)가 모든 층의 루트에 의존하므로 제품에서 각 층까지 그래프가 이어집니다. 같은 패키지가 두 층에 있으면 빠진 쪽의 엣지를 남은 쪽으로 옮기고, 어느 층에도 없는 컴포넌트를 가리키는 엣지는 지웁니다. 생태계가 달라 `bom-ref` 충돌은 드물고, 같은 ref는 dependsOn 목록을 합칩니다. 제품이 애플리케이션이 아니라 장비라면 `--merge-type device`(또는 `firmware`, `operating-system`)를 붙입니다.
+
+병합본은 사용자가 넘긴 파일을 합친 것이므로, 제출 프로필이 자체 개발 구성요소를 PURL 항목에서 빼 주는 예외(같은 스캔에서 선언 파일로 추가한 구성요소에만 적용)는 병합본으로 이어지지 않습니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([납품하는 루트 파일시스템](declared-components.ko.md#납품하는-루트-파일시스템) 참고).
 
 ## 서버 SBOM이 불완전해지는 경우
 
