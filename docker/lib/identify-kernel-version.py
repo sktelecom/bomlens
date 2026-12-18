@@ -40,8 +40,8 @@ Two signatures, ranked by how directly each names the kernel it belongs to:
                         The kernel's own boot banner, embedded in the kernel
                         image itself.
 
-A module built for a release other than the running one (running_versions())
-is listed with no CPE, so no advisory is matched against it.
+A module built for a release other than the running one (select()) is listed
+with no CPE, so no advisory is matched against it.
 
 Both patterns are cve-bin-tool's (cve_bin_tool/checkers/linux_kernel.py), kept
 identical on purpose so a hit here means the same thing a hit there would have.
@@ -72,6 +72,9 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import firmware_files  # noqa: E402
 
 # cve-bin-tool: cve_bin_tool/checkers/linux_kernel.py, VERSION_PATTERNS[0].
 # No anchor needed: "vermagic=" itself is specific enough, and it appears
@@ -185,7 +188,8 @@ def choose(candidates, rootfs_hint=None):
     def modules_dir_hint(version):
         if not rootfs_hint:
             return 0
-        return 1 if os.path.isdir(os.path.join(rootfs_hint, "lib", "modules", version)) else 0
+        return 1 if firmware_files.is_dir(
+            rootfs_hint, os.path.join(rootfs_hint, "lib", "modules", version)) else 0
 
     def version_key(v):
         # Numeric-tuple comparison, not lexicographic ("4.9.0" must sort below
@@ -220,28 +224,40 @@ def choose(candidates, rootfs_hint=None):
 def module_dir_versions(rootfs_hint):
     """Kernel releases the rootfs keeps a modules directory for."""
     out = set()
+    if not rootfs_hint:
+        return out
     for base in ("lib/modules", "usr/lib/modules"):
-        try:
-            names = os.listdir(os.path.join(rootfs_hint or "", base)) if rootfs_hint else []
-        except OSError:
+        top = os.path.join(rootfs_hint, base)
+        if not firmware_files.is_dir(rootfs_hint, top):
             continue
-        for name in names:
+        for name in os.listdir(top):
             m = re.match(r"\d+\.\d+\.\d+", name)
-            if m:
+            if m and firmware_files.is_dir(rootfs_hint, os.path.join(top, name)):
                 out.add(m.group(0))
     return out
 
 
-def running_versions(candidates, rootfs_hint=None):
-    """The releases that are the running kernel's, or an empty set when the
-    image does not tell.
+def select(candidates, rootfs_hint=None):
+    """[(choose() tuple, other_build)] for the releases to report.
 
-    A banner in a kernel image that a module also names, else the release the
-    rootfs keeps its modules directory for.
+    A kernel image's banner names the running kernel. A module release counts as
+    another build only when a banner matches some module and this release has
+    neither a banner nor a modules directory of its own. When banners and
+    modules name different releases, both are reported and matched.
     """
-    vermagic = {c[1] for c in candidates if c[0] == "vermagic"}
-    banner = {c[1] for c in candidates if c[0] == "banner"}
-    return (banner & vermagic) or (module_dir_versions(rootfs_hint) & (vermagic | banner))
+    vermagic = [c for c in candidates if c[0] == "vermagic"]
+    banner = [c for c in candidates if c[0] == "banner"]
+    built = {c[1] for c in vermagic}
+    booted = {c[1] for c in banner}
+    if built & booted:
+        matched = (built & booted) | (built & module_dir_versions(rootfs_hint))
+        running = [c for c in candidates if c[1] in matched]
+        other = [c for c in vermagic if c[1] not in matched]
+        return [(p, False) for p in choose(running, rootfs_hint)] \
+            + [(p, True) for p in choose(other, rootfs_hint)]
+    if built and booted:
+        return [(p, False) for p in choose(vermagic, rootfs_hint) + choose(banner, rootfs_hint)]
+    return [(p, False) for p in choose(candidates, rootfs_hint)]
 
 
 def strip_extract_marker(path, root):
@@ -294,15 +310,7 @@ def main():
         print(f"[kernel-version] WARN: stopped after {scanned} file(s)/{total_bytes} byte(s); "
               f"raise FW_KERNEL_MAX_FILES/FW_KERNEL_MAX_BYTES to cover the rest.", file=sys.stderr)
 
-    running = running_versions(candidates, rootfs_hint)
-    if running:
-        picked = [(p, False) for p in
-                  choose([c for c in candidates if c[1] in running], rootfs_hint)]
-        picked += [(p, True) for p in
-                   choose([c for c in candidates
-                           if c[1] not in running and c[0] == "vermagic"], rootfs_hint)]
-    else:
-        picked = [(p, False) for p in choose(candidates, rootfs_hint)]
+    picked = select(candidates, rootfs_hint)
 
     components = []
     for (version, grade, file, evidence, support), other_build in picked:

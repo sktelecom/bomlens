@@ -2789,28 +2789,33 @@ if command -v python3 >/dev/null 2>&1; then
     mkdir -p "$KM_TREE/lib/modules/5.4.1" "$KM_TREE/usr/lib/extra"
     printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/a.ko"
     printf '\0vermagic=3.2.9 SMP\0' > "$KM_TREE/usr/lib/extra/old.ko"
-    km_out="$(python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null)"
-    if printf '%s' "$km_out" | jq -e '
-          any(.[]; .version == "5.4.1" and .cpe == "cpe:/a:linux:linux_kernel:5.4.1")
-          and any(.[]; .version == "3.2.9" and (has("cpe") | not)
-              and any(.properties[]; .name == "bomlens:kernelMatch"))' >/dev/null; then
-        pass "the modules directory picks the running kernel; the other has no CPE"
-    else
-        fail "the leftover module's release still carries a CPE, or the running one is missing" "$km_out"
-    fi
-    # With no modules directory and no banner nothing tells them apart.
-    mv "$KM_TREE/lib/modules/5.4.1" "$KM_TREE/usr/lib/extra/m"
-    km_out="$(python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null)"
+    km_run() { python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null; }
+    km_out="$(km_run)"
     printf '%s' "$km_out" | jq -e 'length == 2 and all(.[]; has("cpe"))' >/dev/null \
-        && pass "with no running kernel to go by, both keep their CPE" \
-        || fail "a release was excluded with nothing to decide on" "$km_out"
-    # A banner settles it, and reports the running kernel.
-    printf '\0Linux version 3.2.9 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
-    km_out="$(python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null)"
-    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "3.2.9" and has("cpe"))
-          and any(.[]; .version == "5.4.1" and (has("cpe") | not))' >/dev/null \
-        && pass "the kernel image's banner names the running kernel" \
-        || fail "the banner was not followed" "$km_out"
+        && pass "a modules directory alone excludes nothing" \
+        || fail "a release was excluded with no kernel image" "$km_out"
+    printf '\0Linux version 5.4.1 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "5.4.1" and has("cpe"))
+          and any(.[]; .version == "3.2.9" and (has("cpe") | not)
+              and any(.properties[]; .name == "bomlens:kernelMatch"))' >/dev/null \
+        && pass "the banner's release keeps its CPE; a module of another has none" \
+        || fail "the leftover module's release still carries a CPE" "$km_out"
+    printf '\0Linux version 6.1.2 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    rm "$KM_TREE/usr/lib/extra/old.ko"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e '([.[].version] | sort) == ["5.4.1", "6.1.2"] and all(.[]; has("cpe"))' >/dev/null \
+        && pass "a banner no module matches is kept beside the modules' release" \
+        || fail "the banner or the module release was dropped" "$km_out"
+    rm -rf "$KM_TREE/lib/modules"
+    mkdir -p "$KM_TREE/outside/5.4.1" "$KM_TREE/root/lib"
+    ln -s ../../outside "$KM_TREE/root/lib/modules"
+    km_dirs="$(python3 -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("k",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(len(m.module_dir_versions(sys.argv[2])))' "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE/root")"
+    [ "$km_dirs" = "0" ] && pass "a linked modules directory is not read" \
+        || fail "the modules directory lookup followed a link" "$km_dirs"
+    printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/usr/lib/extra/a.ko"
     # The other pass's CPE for the same release goes in the merge.
     km_merged="$(jq -n --slurpfile a <(echo '[]') \
         --slurpfile b <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","cpe":"cpe:/a:linux:linux_kernel:3.2.9"}]') \
