@@ -88,6 +88,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `normalize` | 라이선스, PURL, 중복 정규화 |
 | `enrich-cpe` | CPE 식별자 추가 |
 | `upstream-purl` | 펌웨어, 루트 파일시스템, 바이너리 스캔이나 Yocto 빌드의 기록에서 변환표로 upstream 소스 저장소 purl을 붙임. `ENRICH_UPSTREAM_PURL=false`이면 `disabled` |
+| `vendored-upstream` | cdxgen이 C/C++ 소스에 복사해 넣은 오픈소스를 찾은 소스 스캔에서, 이름 끝의 버전을 떼고 `upstream-purl`과 같은 표로 상위 저장소 purl을 붙이며, 같은 폴더를 가리키는 CMake 하위 프로젝트 항목을 하나로 합침 |
 | `enrich-os-context` | 운영체제 패키지의 배포판 기록 |
 | `enrich-distro-supplier` | 배포판을 운영체제 패키지의 공급자로 기록 |
 | `enrich-maven-cpe` | Maven 컴포넌트의 CPE 추가 |

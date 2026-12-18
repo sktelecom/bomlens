@@ -72,6 +72,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "enrich-distro-supplier": "pipelineSteps.enrichDistroSupplier",
   "component-versions": "pipelineSteps.componentVersions",
   "upstream-purl": "pipelineSteps.upstreamPurl",
+  "vendored-upstream": "pipelineSteps.vendoredUpstream",
   "match-cpe": "pipelineSteps.matchCpe",
 };
 

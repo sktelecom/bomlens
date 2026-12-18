@@ -2788,6 +2788,16 @@ case "$_upstream_mode" in
             er_record upstream-purl disabled
         fi
         ;;
+    SOURCE|POSTPROCESS)
+        # Open source copied into a C/C++ tree, which cdxgen reports by its
+        # folder name (zlib-1.2.13) under pkg:generic: the project's name and
+        # upstream purl from the same table, and one component per folder
+        # (vendored-upstream.py). Only components cdxgen marked vendored.
+        if [ "${ENRICH_UPSTREAM_PURL:-true}" != "false" ] \
+           && jq -e 'any(.components[]?; any(.properties[]?; .name == "cdx:vendored" and .value == "true"))' "$OUTPUT_FILE" >/dev/null 2>&1; then
+            run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py" "$OUTPUT_FILE"
+        fi
+        ;;
 esac
 
 # OS-context enrichment: a supplier SBOM can list every rpm/deb/apk package yet
