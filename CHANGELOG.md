@@ -9,12 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--components` works with root filesystem, firmware image and container image scans. A declaration names the supplier's own programs by their path in the delivered filesystem (for example `usr/sbin/telcod`). Hashes and file properties come from the delivered file, and a declared ELF program depends on the distribution packages that own the libraries it loads. One scan of the delivered system then gives the product SBOM, with the first-party exemption of the submission profile.
+- Root filesystem, firmware image and container image scans list the ELF programs and libraries that belong to no package and were not identified in `{Project}_{Version}_components.template.cdx.json`, a declaration file to fill in and pass back with `--components`.
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.
 - The component detail in the web UI shows the supplier, hashes and CPE names the SBOM records, the components that depend on it, and the path to it from the project. Components can be sorted by the number of dependents and filtered to those with no license, version, purl, supplier or hash.
 - The web UI Overview shows the direct and transitive dependency counts and the share of components that have a license, version, purl, supplier and hash, each share linking to the components without it.
 
 ### Fixed
 
+- The product of a root filesystem scan now depends on the operating system and the top-level packages. Before, its root reached no component of the SBOM.
+- A root filesystem or container image scan of a Debian or Ubuntu system no longer lists each kernel module of the distribution kernel package as its own unversioned `pkg:generic` component. A firmware scan of a merged-`/usr` system (where `/lib` links to `usr/lib`) no longer misses that the kernel package owns them. A module no package owns, such as a vendor driver, is still listed with the kernel version.
 - The web UI vulnerability table no longer collapses its Severity, CVSS and EPSS columns in a narrow window, and its header row no longer covers the first rows there.
 - A long value in a component's detail wraps inside the detail instead of widening the table.
 - SPDX exports keep component hashes.

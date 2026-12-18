@@ -223,7 +223,7 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _bom.spdx3.json _bom.spdx3.json.sig _spdx3-check.json _spdx3-check.md _ai-declaration.template.json
     _modelica.cdx.json _cocoapods.cdx.json _conda.cdx.json _version-catalog.cdx.json
     _security_cvebintool.json _security_grype.json _security_yocto.json
-    _security_govulndb.json _security_trivy.json _component-versions.template.csv
+    _security_govulndb.json _security_trivy.json _component-versions.template.csv _components.template.cdx.json
     _reachability.cdx.json _bom.refused.json _completeness.json
     _vendored_raw.json _vendored_review.html _vendored_review.ko.html _bom.reviewed.json
     _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
@@ -1328,6 +1328,10 @@ case "$SCAN_MODE" in
             IMAGE_SOURCE_TMPL=""; IMAGE_SOURCE_JSON=""
         fi
         _img_rc=0
+        # The declared components need each package's file list (see ROOTFS).
+        if [ -n "${DECLARED_COMPONENTS_FILES:-}" ]; then
+            DELIVERED_SYFT="$(mktemp 2>/dev/null)" && _img_extra+=(-o "syft-json=$DELIVERED_SYFT") || DELIVERED_SYFT=""
+        fi
         syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
             > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
         if [ "$_img_rc" -ne 0 ] && [ "${#_img_extra[@]}" -gt 0 ]; then
@@ -1364,6 +1368,12 @@ case "$SCAN_MODE" in
             exit 1
         fi
         rm -f "$IMAGE_SYFT_LOG"
+        # Kernel modules a package owns are listed once, as that package
+        # (package-owned.sh). No directory here: the SBOM's file components,
+        # which syft writes by their real path, say what a package owns.
+        # shellcheck source=docker/lib/package-owned.sh
+        . "$LIBDIR/package-owned.sh"
+        settle_scanned_modules "$OUTPUT_FILE" "" image
         # An archive with no repository tag is named by syft after its path in
         # this container (/target/<file>); name it after the file instead.
         case "$TARGET_IMAGE" in
@@ -1438,7 +1448,14 @@ EOF
         # cause (permission denied, unreadable path, ...) is otherwise invisible.
         # It must stay off stdout, which carries the SBOM JSON on success.
         ROOTFS_SYFT_LOG=$(mktemp)
-        if ! syft "dir:$TARGET_DIR" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+        # The declared components need each package's file list, to link a
+        # declared program to the packages whose libraries it loads.
+        DELIVERED_ROOT="$TARGET_DIR"
+        _rootfs_extra=()
+        if [ -n "${DECLARED_COMPONENTS_FILES:-}" ]; then
+            DELIVERED_SYFT="$(mktemp 2>/dev/null)" && _rootfs_extra=(-o "syft-json=$DELIVERED_SYFT") || DELIVERED_SYFT=""
+        fi
+        if ! syft "dir:$TARGET_DIR" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_rootfs_extra[@]}" \
                 --exclude './proc/**' --exclude './sys/**' \
                 --exclude './dev/**' --exclude './run/**' \
                 > "$OUTPUT_FILE" 2>"$ROOTFS_SYFT_LOG"; then
@@ -1448,6 +1465,11 @@ EOF
             exit 1
         fi
         rm -f "$ROOTFS_SYFT_LOG"
+        # Kernel modules a package owns are listed once, as that package
+        # (package-owned.sh).
+        # shellcheck source=docker/lib/package-owned.sh
+        . "$LIBDIR/package-owned.sh"
+        settle_scanned_modules "$OUTPUT_FILE" "$TARGET_DIR" rootfs
         ;;
 
     FIRMWARE)
@@ -1461,7 +1483,15 @@ EOF
         # binaries carry a CPE but no package purl, so Trivy alone matches
         # nothing; their CVEs come from match-cpe-index.sh, run below once every
         # CPE enrichment step has run.
-        bash "$LIBDIR/scan-firmware.sh" "$TARGET_FILE" "$OUTPUT_FILE" "$PROJECT_VERSION" "$OUT_PREFIX"
+        # The rootfs it picked is kept for the declared components and the
+        # template of undeclared programs (DELIVERED_ROOT, removed at the end).
+        DELIVERED_PARENT="$(mktemp -d 2>/dev/null)" || DELIVERED_PARENT=""
+        if [ -n "$DELIVERED_PARENT" ]; then
+            DELIVERED_ROOT="$DELIVERED_PARENT/rootfs"
+            DELIVERED_SYFT="$DELIVERED_ROOT.syft.json"
+        fi
+        FW_KEEP_ROOTFS="${DELIVERED_ROOT:-}" bash "$LIBDIR/scan-firmware.sh" "$TARGET_FILE" "$OUTPUT_FILE" "$PROJECT_VERSION" "$OUT_PREFIX"
+        [ -n "${DELIVERED_ROOT:-}" ] && [ -d "$DELIVERED_ROOT" ] || DELIVERED_ROOT=""
         ;;
 
     AIBOM)
@@ -2402,6 +2432,18 @@ esac
 # (YOCTO_FILES_LIST). A build directory whose records no Yocto reader could
 # read (the generic converter took it) is refused: there is nothing to declare on.
 unset DECLARED_COMPONENTS_APPLIED
+# A delivered root filesystem (ROOTFS, FIRMWARE, IMAGE) takes --components too:
+# a build output there names a file in the delivered filesystem (for example
+# usr/sbin/telcod), whose hashes and file properties are read from the file the
+# device ships. The files are those --components gives; a delivered filesystem
+# is not where a supplier keeps a sbom-declared.cdx.json. An image is unpacked
+# here for it (DELIVERED_ROOT), and the same copy serves the file views below.
+# An unpack that failed here is not tried again for the file views.
+if [ "$SCAN_MODE" = IMAGE ] && [ -z "${DELIVERED_ROOT:-}" ]; then
+    DELIVERED_ROOT="$(bash "$LIBDIR/unpack-scan-target.sh" IMAGE "${IMAGE_READ_TARGET:-$TARGET_IMAGE}")"
+    [ -n "$DELIVERED_ROOT" ] && [ -d "$DELIVERED_ROOT" ] || DELIVERED_ROOT=""
+    DELIVERED_UNPACK_TRIED=1
+fi
 _dc_mode="$SCAN_MODE"
 if [ "$SCAN_MODE" = ANALYZE ] && [ -n "${DECLARED_COMPONENTS_FILES:-}" ]; then
     if [ "$YOCTO_SBOM" = true ] && [ "$YOCTO_FROM_BUILD" = true ]; then
@@ -2413,9 +2455,22 @@ if [ "$SCAN_MODE" = ANALYZE ] && [ -n "${DECLARED_COMPONENTS_FILES:-}" ]; then
     fi
 fi
 case "$_dc_mode" in
-    SOURCE|POSTPROCESS|YOCTO)
+    ROOTFS|FIRMWARE|IMAGE)
+        if [ -n "${DECLARED_COMPONENTS_FILES:-}" ] && [ -z "${DELIVERED_ROOT:-}" ]; then
+            case "$_dc_mode" in
+                IMAGE) echo "[ERROR] --components: the image could not be unpacked to read the declared files (reason above). Scanning an image needs the Docker socket for this; or save it with docker save and scan the archive." >&2 ;;
+                *) echo "[ERROR] --components: the root filesystem to read the declared files from is not available (see the firmware messages above)." >&2 ;;
+            esac
+            exit 1
+        fi
+        ;;
+esac
+case "$_dc_mode" in
+    SOURCE|POSTPROCESS|YOCTO|ROOTFS|FIRMWARE|IMAGE)
         _dc_root="${SOURCE_ROOT:-/src}"
         _dc_yocto=0
+        _dc_delivered=0
+        case "$_dc_mode" in ROOTFS|FIRMWARE|IMAGE) _dc_delivered=1; _dc_root="${DELIVERED_ROOT:-/nonexistent}" ;; esac
         if [ "$_dc_mode" = YOCTO ]; then
             _dc_yocto=1
             # Not read for a default file or a build output here; the step only
@@ -2426,6 +2481,8 @@ case "$_dc_mode" in
         _dc_default=0
         if [ -n "${DECLARED_COMPONENTS_FILES:-}" ]; then
             read -r -a _dc_files <<< "$DECLARED_COMPONENTS_FILES"
+        elif [ "$_dc_delivered" = 1 ]; then
+            :
         elif [ "${DECLARED_COMPONENTS_SKIP:-}" = "1" ]; then
             [ -f "$_dc_root/sbom-declared.cdx.json" ] \
                 && echo "[INFO] --no-components: sbom-declared.cdx.json at the scan target root is not read."
@@ -2447,6 +2504,12 @@ case "$_dc_mode" in
                 er_record declared-components ok "" "" "$ER_PHASE_STARTED" "" "{\"components\":${_dc_count:-0}}"
                 er_phase_end
                 export DECLARED_COMPONENTS_APPLIED=1
+                # A declared program in a delivered filesystem depends on the
+                # packages whose libraries it loads (delivered-files.py link).
+                if [ "$_dc_delivered" = 1 ]; then
+                    run_optional_step declared-links python3 "$LIBDIR/delivered-files.py" link \
+                        "$OUTPUT_FILE" "$_dc_root" "${DELIVERED_SYFT:-}"
+                fi
             else
                 _dc_first="$(sed -n 's/^\[declared-components\] ERROR: //p' "$_dc_err" | head -n 1)"
                 er_record declared-components failed failed "${_dc_first:-the declaration could not be applied}" "$ER_PHASE_STARTED"
@@ -2471,7 +2534,49 @@ case "$_dc_mode" in
             fi
             rm -f "$_dc_err"
         fi
-        unset _dc_root _dc_files _dc_rc _dc_err _dc_count _dc_first _dc_default _dc_yocto
+        unset _dc_root _dc_files _dc_rc _dc_err _dc_count _dc_first _dc_default _dc_yocto _dc_delivered
+        ;;
+esac
+
+# A root filesystem scan's product depends on what syft found. syft writes the
+# packages' own dependencies but nothing from the scanned folder to them, so
+# the product reached no component of its own SBOM. Link it to the operating
+# system and to every package no other component depends on (file entries are
+# not dependencies). An image or firmware scan has the scanned target in
+# between and already reaches it.
+if [ "$SCAN_MODE" = ROOTFS ] && [ -s "$OUTPUT_FILE" ]; then
+    if jq '
+        (.metadata.component["bom-ref"] // ("bomlens-root:" + (.metadata.component.name // "rootfs") + "@" + (.metadata.component.version // ""))) as $root
+        | .metadata.component["bom-ref"] = $root
+        | ([.dependencies[]?.dependsOn[]?] | map({key: ., value: true}) | from_entries) as $has_parent
+        | [.components[]? | select(.type != "file") | .["bom-ref"] // empty | select(. != $root and (($has_parent[.] // false) | not))] as $tops
+        | if ($tops | length) == 0 then . else
+            .dependencies = (
+              (.dependencies // []) as $d
+              | if any($d[]; .ref == $root)
+                then $d | map(if .ref == $root then .dependsOn = (((.dependsOn // []) + $tops) | unique) else . end)
+                else $d + [{ref: $root, dependsOn: $tops}] end)
+          end' "$OUTPUT_FILE" > "$OUTPUT_FILE.rootlink.tmp" 2>/dev/null; then
+        mv "$OUTPUT_FILE.rootlink.tmp" "$OUTPUT_FILE"
+    else
+        rm -f "$OUTPUT_FILE.rootlink.tmp"
+        echo "[WARN] could not link the product to the packages of the root filesystem." >&2
+    fi
+fi
+
+# The programs and libraries in a delivered filesystem that no package owns,
+# no declaration names and no other pass identified: the supplier's own
+# software, as a rule, which the scan cannot attribute. They are written to
+# a declaration file with bomlens:origin left empty, for the supplier to mark
+# and pass back with --components (delivered-files.py template).
+case "$SCAN_MODE" in
+    ROOTFS|FIRMWARE|IMAGE)
+        if [ -n "${DELIVERED_ROOT:-}" ] && [ -d "$DELIVERED_ROOT" ]; then
+            rm -f "${OUT_PREFIX}_components.template.cdx.json"
+            run_optional_step delivered-files python3 "$LIBDIR/delivered-files.py" template \
+                "$OUTPUT_FILE" "$DELIVERED_ROOT" "${OUT_PREFIX}_components.template.cdx.json" "${DELIVERED_SYFT:-}"
+            [ -f "${OUT_PREFIX}_components.template.cdx.json" ] && ARTIFACTS+=("${OUT_PREFIX}_components.template.cdx.json")
+        fi
         ;;
 esac
 unset _dc_mode
@@ -3022,8 +3127,13 @@ case "$SCAN_MODE" in
         UNPACK_TARGET="${IMAGE_READ_TARGET:-$TARGET_IMAGE}"
         [ "$SCAN_MODE" = "BINARY" ] && UNPACK_TARGET="$TARGET_FILE"
         # stdout is the directory (empty when it could not unpack); stderr is the
-        # reason, and belongs in the scan log where the user reads it.
-        UNPACKED_DIR="$(bash "$LIBDIR/unpack-scan-target.sh" "$SCAN_MODE" "$UNPACK_TARGET")"
+        # reason, and belongs in the scan log where the user reads it. An image
+        # already unpacked for the declared components is not unpacked twice.
+        if [ "$SCAN_MODE" = IMAGE ] && [ "${DELIVERED_UNPACK_TRIED:-}" = 1 ]; then
+            UNPACKED_DIR="${DELIVERED_ROOT:-}"
+        else
+            UNPACKED_DIR="$(bash "$LIBDIR/unpack-scan-target.sh" "$SCAN_MODE" "$UNPACK_TARGET")"
+        fi
         SRC_TREE_DIR="$UNPACKED_DIR"
         ;;
 esac
@@ -3083,6 +3193,12 @@ fi
 # The unpacked copy of an image / build artifact has served its purpose once the
 # tree and the snapshot are written. It can be gigabytes, so it goes now rather
 # than at container exit.
+# The firmware rootfs kept for the declared components, and syft's package
+# records written for them (a ROOTFS target is the user's own folder and stays).
+if [ "$SCAN_MODE" = FIRMWARE ] && [ -n "${DELIVERED_PARENT:-}" ] && [ -d "$DELIVERED_PARENT" ]; then
+    rm -rf "$DELIVERED_PARENT"
+fi
+[ "$SCAN_MODE" != FIRMWARE ] && [ -n "${DELIVERED_SYFT:-}" ] && rm -f "$DELIVERED_SYFT"
 if [ -n "$UNPACKED_DIR" ] && [ -d "$UNPACKED_DIR" ]; then
     rm -rf "$UNPACKED_DIR"
 fi

@@ -602,6 +602,15 @@ Options:
                          declared separately). A recipe that installed no
                          package fails the scan. Not with --analyze: a
                          received SBOM is not changed.
+                         For a root filesystem, firmware image or container
+                         image: bomlens:artifact names a file in the delivered
+                         filesystem (for example usr/sbin/telcod), read from
+                         the root of the filesystem the scan found; a declared
+                         program also depends on the packages whose libraries
+                         it loads. No default file is read there. Programs no
+                         package owns are listed in
+                         <Project>_<Version>_components.template.cdx.json to
+                         mark and pass back.
   --no-components        For a source scan: do not read sbom-declared.cdx.json
                          at the scan target root (for a scan made before the
                          build outputs it names exist). Cannot be combined
@@ -3700,8 +3709,9 @@ fi
 if [ "${#COMPONENTS_FILES[@]}" -gt 0 ] && [ "$MODE" = "ANALYZE" ] && [ -z "$YOCTO_BUILD_DIR" ]; then
     log_error "--components cannot be used with --analyze: the SBOM passed there is received, and is not changed. For a Yocto build, point --target at the build directory instead."; exit 1
 fi
-if [ "${#COMPONENTS_FILES[@]}" -gt 0 ] && [ "$MODE" != "SOURCE" ] && [ "$MODE" != "ANALYZE" ]; then
-    log_error "--components applies to source scans and Yocto build directories only (this target is scanned as $MODE)."; exit 1
+if [ "${#COMPONENTS_FILES[@]}" -gt 0 ] && [ "$MODE" != "SOURCE" ] && [ "$MODE" != "ANALYZE" ] \
+   && [ "$MODE" != "ROOTFS" ] && [ "$MODE" != "FIRMWARE" ] && [ "$MODE" != "IMAGE" ]; then
+    log_error "--components applies to source scans, Yocto build directories, root filesystems, firmware images and container images (this target is scanned as $MODE)."; exit 1
 fi
 
 if { [ -n "$AI_DECLARE_FILE" ] || [ "$GENERATE_SPDX3" = "false" ]; } \
