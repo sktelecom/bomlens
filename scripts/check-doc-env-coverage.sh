@@ -13,7 +13,7 @@
 # variable to the tool without documenting it.
 #
 # The authoritative list of user-facing env vars is the "Environment:" block of
-# scripts/scan-sbom.sh --help. Every name there must appear in one of the user
+# scripts/bomlens.sh --help. Every name there must appear in one of the user
 # reference pages (docs/reference/cli.md or docs/reference/docker-image.md).
 # Adding a var to the help text but forgetting the docs therefore fails CI.
 #
@@ -24,7 +24,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HELP_SRC="$ROOT/scripts/scan-sbom.sh"
+HELP_SRC="$ROOT/scripts/bomlens.sh"
 DOCS=("$ROOT/docs/reference/cli.md" "$ROOT/docs/reference/docker-image.md")
 DOCS_KO=("$ROOT/docs/reference/cli.ko.md" "$ROOT/docs/reference/docker-image.ko.md")
 bt='`'
@@ -52,7 +52,7 @@ while IFS= read -r v; do
         if grep -qF "${bt}${v}${bt}" "$d"; then found=1; break; fi
     done
     if [ "$found" -eq 0 ]; then
-        echo "FAIL: env var '$v' is advertised in scan-sbom.sh --help but is documented in neither"
+        echo "FAIL: env var '$v' is advertised in bomlens.sh --help but is documented in neither"
         echo "      docs/reference/cli.md nor docs/reference/docker-image.md."
         echo "      Add a row/mention for ${bt}${v}${bt} to one of them."
         fail=1
@@ -64,7 +64,7 @@ while IFS= read -r v; do
         if grep -qF "${bt}${v}${bt}" "$d"; then found_ko=1; break; fi
     done
     if [ "$found_ko" -eq 0 ]; then
-        echo "FAIL: env var '$v' is advertised in scan-sbom.sh --help but is documented in neither"
+        echo "FAIL: env var '$v' is advertised in bomlens.sh --help but is documented in neither"
         echo "      docs/reference/cli.ko.md nor docs/reference/docker-image.ko.md."
         echo "      Add a row/mention for ${bt}${v}${bt} to one of them."
         fail=1
@@ -79,4 +79,4 @@ if [ "$fail" -ne 0 ]; then
     exit 1
 fi
 
-echo "OK: every user-facing environment variable in scan-sbom.sh --help is documented."
+echo "OK: every user-facing environment variable in bomlens.sh --help is documented."

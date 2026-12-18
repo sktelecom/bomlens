@@ -966,7 +966,7 @@ and_tag="$(sed -n 's/^FROM \${CDXGEN_IMAGE_PREFIX}cdxgen-temurin-java21:\([^@]*\
 [ -n "$and_tag" ] && [ "$and_tag" = "$(jq -r .tag "$ROOT_DIR/docker/lib/cdxgen-images.json")" ] \
     && pass "the Android SDK image's base is at CDXGEN_TAG ($and_tag)" \
     || fail "docker/android/Dockerfile base tag '$and_tag' is not CDXGEN_TAG $(jq -r .tag "$ROOT_DIR/docker/lib/cdxgen-images.json")"
-# Under the bash that runs scan-sbom.sh on macOS (3.2), the all-in-one name too.
+# Under the bash that runs bomlens.sh on macOS (3.2), the all-in-one name too.
 if [ -x /bin/bash ]; then
     [ "$(/bin/bash -c ". '$ROOT_DIR/docker/lib/source-detect.sh'; img_for_lang mixed" 2>&1)" = "ghcr.io/cdxgen/cdxgen:$(jq -r .tag "$ROOT_DIR/docker/lib/cdxgen-images.json")" ] \
         && [ "$(/bin/bash -c "CDXGEN_IMAGE_PREFIX=reg.example/m/; . '$ROOT_DIR/docker/lib/source-detect.sh'; img_for_lang mixed" 2>&1)" = "reg.example/m/cdxgen:$(jq -r .tag "$ROOT_DIR/docker/lib/cdxgen-images.json")" ] \
@@ -1209,7 +1209,7 @@ jq -e '(.stages[0].env_passthrough as $p | ["HTTPS_PROXY", "BOMLENS_EXTRA_CA_CER
     || fail "plan passthrough" "$(jq -c '[.stages[].env_passthrough]' "$P/bomlens-plan.json" 2>&1)"
 
 echo "== the CLI's stage 1 is the one the execution plan describes =="
-# scripts/scan-sbom.sh and make-plan.sh both build stage 1; this keeps them the
+# scripts/bomlens.sh and make-plan.sh both build stage 1; this keeps them the
 # same. A docker stub records the arguments the CLI really passes to its stage
 # 1 container, and they are compared with the plan for the same source:
 # image, user, entrypoint, arguments, the plan's environment and mount targets.
@@ -1245,7 +1245,7 @@ mkdir -p "$CMP/tmp"
 NODE_DIGEST="$(jq -r '.digests["ghcr.io/cdxgen/cdxgen-alpine-node24"]' "$ROOT_DIR/docker/lib/cdxgen-images.json")"
 ( cd "$CMP" && env PATH="$CMP/bin:$PATH" CLI_ARGV_LOG="$CMP/argv" HOME="$CMP/home" TMPDIR="$CMP/tmp" \
     STUB_REPO_DIGEST="ghcr.io/cdxgen/cdxgen-alpine-node24@$NODE_DIGEST" \
-    bash "$ROOT_DIR/scripts/scan-sbom.sh" --project demo --version 1.0 --target "$CLI_SRC" \
+    bash "$ROOT_DIR/scripts/bomlens.sh" --project demo --version 1.0 --target "$CLI_SRC" \
     --generate-only --output-dir "$CMP/out" ) > "$CMP/log" 2>&1
 P="$(plan_run cli-compare "$CLI_SRC")"
 if [ ! -s "$CMP/argv" ]; then
@@ -1302,13 +1302,13 @@ esac
     && pass "a stage 1 with no SBOM hands stage 2 its exit code, the reason and BOMLENS_INCLUDE_NON_SHIPPED" \
     || fail "stage 2 hand-off" "$(tr '\n' ' ' < "$CMP/argv.stage2" 2>&1)"
 # What stage 1 ran, for the input fingerprint: the image's RepoDigest and the
-# sha256 of the files the CLI mounted and of scan-sbom.sh itself.
+# sha256 of the files the CLI mounted and of bomlens.sh itself.
 want_s2=""
 for kv in "BOMLENS_STAGE1_DIGEST=$NODE_DIGEST" \
           "BOMLENS_STAGE1_PREP_SHA256=$(shasum -a 256 < "$ROOT_DIR/docker/lib/build-prep.sh" | cut -d' ' -f1)" \
           "BOMLENS_STAGE1_CONDA_SHA256=$(shasum -a 256 < "$ROOT_DIR/docker/lib/identify-conda.py" | cut -d' ' -f1)" \
           "BOMLENS_STAGE1_VENV_SHA256=$(shasum -a 256 < "$ROOT_DIR/docker/lib/read-python-venv.py" | cut -d' ' -f1)" \
-          "BOMLENS_STAGE1_CLI_SHA256=$(shasum -a 256 < "$ROOT_DIR/scripts/scan-sbom.sh" | cut -d' ' -f1)" \
+          "BOMLENS_STAGE1_CLI_SHA256=$(shasum -a 256 < "$ROOT_DIR/scripts/bomlens.sh" | cut -d' ' -f1)" \
           "BOMLENS_STAGE1_SPEC_VERSION=1.6"; do
     grep -qxF -- "$kv" "$CMP/argv.stage2" 2>/dev/null || want_s2="$want_s2 $kv"
 done
@@ -1319,7 +1319,7 @@ grep -q '^BOMLENS_FINGERPRINT_EXCLUDE=' "$CMP/argv.stage2" 2>/dev/null \
 CLI_IN="$WORK/cli-in-src"; mkdir -p "$CLI_IN"; cp "$CLI_SRC/package.json" "$CLI_IN/"; rm -f "$CMP/argv.stage2"
 ( cd "$CMP" && env PATH="$CMP/bin:$PATH" CLI_ARGV_LOG="$CMP/argv" HOME="$CMP/home" TMPDIR="$CMP/tmp" \
     STUB_REPO_DIGEST="ghcr.io/cdxgen/cdxgen-alpine-node24@$NODE_DIGEST" \
-    bash "$ROOT_DIR/scripts/scan-sbom.sh" --project demo --version 1.0 --target "$CLI_IN" \
+    bash "$ROOT_DIR/scripts/bomlens.sh" --project demo --version 1.0 --target "$CLI_IN" \
     --generate-only --output-dir "$CLI_IN/out" ) > "$CMP/log-in" 2>&1
 grep -qxF 'BOMLENS_FINGERPRINT_EXCLUDE=out/demo_1.0' "$CMP/argv.stage2" 2>/dev/null \
     && pass "an output folder inside the source is passed to stage 2 as BOMLENS_FINGERPRINT_EXCLUDE" \
@@ -1327,7 +1327,7 @@ grep -qxF 'BOMLENS_FINGERPRINT_EXCLUDE=out/demo_1.0' "$CMP/argv.stage2" 2>/dev/n
 rm -f "$CMP/argv.stage2"
 ( cd "$CMP" && env PATH="$CMP/bin:$PATH" CLI_ARGV_LOG="$CMP/argv" HOME="$CMP/home" TMPDIR="$CMP/tmp" SBOM_OUTPUT_FLAT=1 \
     STUB_REPO_DIGEST="ghcr.io/cdxgen/cdxgen-alpine-node24@$NODE_DIGEST" \
-    bash "$ROOT_DIR/scripts/scan-sbom.sh" --project demo --version 1.0 --target "$CLI_IN" \
+    bash "$ROOT_DIR/scripts/bomlens.sh" --project demo --version 1.0 --target "$CLI_IN" \
     --generate-only --output-dir "$CLI_IN" ) > "$CMP/log-flat" 2>&1
 grep -qxF 'BOMLENS_FINGERPRINT_EXCLUDE=.' "$CMP/argv.stage2" 2>/dev/null \
     && pass "a flat output into the source itself is passed to stage 2 as BOMLENS_FINGERPRINT_EXCLUDE=." \
@@ -1336,7 +1336,7 @@ grep -qxF 'BOMLENS_FINGERPRINT_EXCLUDE=.' "$CMP/argv.stage2" 2>/dev/null \
 # label: a clear error instead of stage 2 stopping on a missing SBOM.
 rm -f "$CMP/argv.stage2"
 ( cd "$CMP" && env PATH="$CMP/bin:$PATH" CLI_ARGV_LOG="$CMP/argv" HOME="$CMP/home" TMPDIR="$CMP/tmp" STUB_OLD_IMAGE=1 \
-    bash "$ROOT_DIR/scripts/scan-sbom.sh" --project demo --version 1.0 --target "$CLI_SRC" \
+    bash "$ROOT_DIR/scripts/bomlens.sh" --project demo --version 1.0 --target "$CLI_SRC" \
     --generate-only --output-dir "$CMP/out" ) > "$CMP/log-old" 2>&1
 old_rc=$?
 [ "$old_rc" -ne 0 ] && [ ! -e "$CMP/argv.stage2" ] \
@@ -1346,7 +1346,7 @@ old_rc=$?
 # The CLI refuses an image name starting with - before any container runs.
 rm -f "$CMP/argv.stage2"
 ( cd "$CMP" && env PATH="$CMP/bin:$PATH" CLI_ARGV_LOG="$CMP/argv" HOME="$CMP/home" TMPDIR="$CMP/tmp" \
-    bash "$ROOT_DIR/scripts/scan-sbom.sh" --project demo --version 1.0 --target "--output=/tmp/x:1" \
+    bash "$ROOT_DIR/scripts/bomlens.sh" --project demo --version 1.0 --target "--output=/tmp/x:1" \
     --generate-only --output-dir "$CMP/out-dash" ) > "$CMP/log-dash" 2>&1
 dash_rc=$?
 [ "$dash_rc" -ne 0 ] && grep -q "\-\-target '--output=/tmp/x:1' starts with '-'" "$CMP/log-dash" \
@@ -2198,12 +2198,12 @@ cli_env=(BOMLENS_STAGE1_DIGEST="$(jq -r '.stages[0].image_digest' "$PA/bomlens-p
     BOMLENS_STAGE1_PREP_SHA256="$(shasum -a 256 < "$ROOT_DIR/docker/lib/build-prep.sh" | cut -d' ' -f1)"
     BOMLENS_STAGE1_CONDA_SHA256="$(shasum -a 256 < "$ROOT_DIR/docker/lib/identify-conda.py" | cut -d' ' -f1)"
     BOMLENS_STAGE1_VENV_SHA256="$(shasum -a 256 < "$ROOT_DIR/docker/lib/read-python-venv.py" | cut -d' ' -f1)"
-    BOMLENS_STAGE1_CLI_SHA256="$(shasum -a 256 < "$ROOT_DIR/scripts/scan-sbom.sh" | cut -d' ' -f1)"
+    BOMLENS_STAGE1_CLI_SHA256="$(shasum -a 256 < "$ROOT_DIR/scripts/bomlens.sh" | cut -d' ' -f1)"
     BOMLENS_STAGE1_SPEC_VERSION=1.6 FETCH_LICENSE=true)
 D="$(new_run fp-cli)"
 run_engine "$D" "$ROOT_DIR/docker/lib" SOURCE_ROOT="$FPA" BOMLENS_STAGE1_EXIT=0 "${cli_env[@]}"
 g="$(jq -c '[.steps[] | select(.id == "generate")][0]' "$D/bomlens-result.json" 2>/dev/null)"
-[ "$(jq -c '[.input_fingerprint.reusable, .reused, ([.input_fingerprint.components[] | select(.kind == "engine") | .name] | sort)]' <<<"$g")" = '[true,false,["build-prep.sh","identify-conda.py","read-python-venv.py","scan-sbom.sh"]]' ] \
+[ "$(jq -c '[.input_fingerprint.reusable, .reused, ([.input_fingerprint.components[] | select(.kind == "engine") | .name] | sort)]' <<<"$g")" = '[true,false,["build-prep.sh","identify-conda.py","read-python-venv.py","bomlens.sh"]]' ] \
     && [ "$(jq -r '.input_fingerprint.components[] | select(.kind == "engine" and .name == "build-prep.sh") | .sha256' <<<"$g")" = "${cli_env[1]#*=}" ] \
     && pass "the CLI path records the files and image the CLI says stage 1 ran, and reused is false" \
     || fail "CLI path: $(jq -c '.input_fingerprint | [.reusable, .reasons, [.components[] | select(.kind != "file")]]' <<<"$g")" "$(tail -5 "$D.log")"
@@ -2458,7 +2458,7 @@ pp_used="$(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_r
     || fail "ER_POSTPROCESS_STEPS differs from entrypoint.sh" "$(diff <(printf '%s\n' "$pp_listed") <(printf '%s\n' "$pp_used"))"
 
 echo "== --spec-version 1.7: the delivered SBOM is CycloneDX 1.7 =="
-# CYCLONEDX_SPEC_VERSION is what scan-sbom.sh --spec-version sets. A 1.6 stage-1
+# CYCLONEDX_SPEC_VERSION is what bomlens.sh --spec-version sets. A 1.6 stage-1
 # document leaves as 1.7, and NOTICE, the security report and the conformance
 # check all read it; without the variable the same input stays 1.6.
 for sv in 1.6 1.7; do
@@ -2855,7 +2855,7 @@ else
               printf '%s\n' "$(source_lock_key "$p")"
           done )
     }
-    SL_CLI_KEYS="$(sl_keys "$ROOT_DIR/scripts/scan-sbom.sh")"
+    SL_CLI_KEYS="$(sl_keys "$ROOT_DIR/scripts/bomlens.sh")"
     SL_UI_KEYS="$(sl_keys "$ENTRY")"
     SL_WIN="$(printf '%s\n' "$SL_UI_KEYS" | sed -n 1,4p | sort -u | wc -l | tr -d ' ')"
     SL_ROOT="$(printf '%s\n' "$SL_UI_KEYS" | sed -n 5,6p | sort -u | wc -l | tr -d ' ')"

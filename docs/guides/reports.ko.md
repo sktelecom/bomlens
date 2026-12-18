@@ -16,8 +16,8 @@ UI를 실행하고 프로젝트 이름과 버전을 입력한 뒤 스캔 대상�
 
 ```bash
 cd /path/to/your-project
-/path/to/bomlens/scripts/scan-sbom.sh --ui     # http://localhost:8080 (포트 충돌 시 앞에 UI_PORT=9090을 붙임)
-#   Windows: scripts\sbom-ui.bat 더블클릭
+/path/to/bomlens/scripts/bomlens.sh --ui     # http://localhost:8080 (포트 충돌 시 앞에 UI_PORT=9090을 붙임)
+#   Windows: scripts\bomlens-ui.bat 더블클릭
 ```
 
 ### CLI
@@ -26,10 +26,10 @@ cd /path/to/your-project
 
 ```bash
 cd /path/to/your-project
-/path/to/bomlens/scripts/scan-sbom.sh --project MyApp --version 1.0.0 --all --generate-only
+/path/to/bomlens/scripts/bomlens.sh --project MyApp --version 1.0.0 --all --generate-only
 ```
 
-Windows에서는 `scripts\scan-sbom.bat`(Git Bash)를 쓰거나 WSL2에서 그대로 실행합니다. 설치는 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
+Windows에서는 `scripts\bomlens.bat`(Git Bash)를 쓰거나 WSL2에서 그대로 실행합니다. 설치는 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
 
 끝나면 `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html`과 `MyApp_1.0.0/MyApp_1.0.0_security.html`을 브라우저로 열어 결과를 바로 확인하세요. 실행 한 번의 산출물은 `MyApp_1.0.0/` 하위 폴더에 함께 생깁니다. 더 자세한 옵션은 아래를 참고하세요.
 
@@ -39,7 +39,7 @@ Windows에서는 `scripts\scan-sbom.bat`(Git Bash)를 쓰거나 WSL2에서 그�
 
 - Docker 엔진 20.10 이상. 무료로는 WSL2 + docker-ce나 Rancher Desktop을 쓰면 되고, Docker Desktop은 조직 사용 시 유료입니다.
 - 스캐너 이미지는 직접 받지 않아도 됩니다. 첫 스캔이 릴리스에 맞는 이미지를 받습니다.
-- 모든 예시는 스캔할 프로젝트 루트에서 실행합니다. `$SBOM`은 `scan-sbom.sh`의 경로이며, [입력 시나리오 가이드](by-input.ko.md#공통-준비)처럼 한 번 지정해 둡니다: `SBOM=/path/to/bomlens/scripts/scan-sbom.sh`.
+- 모든 예시는 스캔할 프로젝트 루트에서 실행합니다. `$SBOM`은 `bomlens.sh`의 경로이며, [입력 시나리오 가이드](by-input.ko.md#공통-준비)처럼 한 번 지정해 둡니다: `SBOM=/path/to/bomlens/scripts/bomlens.sh`.
 
 > 옵션 플래그는 `--generate-only`(로컬 저장)와 함께 쓰는 것을 권장합니다. 외부 시스템(Dependency-Track 서버나 TRUSCA) 자동 업로드를 함께 쓰려면 생략하세요. 대상은 `UPLOAD_TARGET`으로 고릅니다.
 

@@ -2167,11 +2167,11 @@ printf '%s' "$SUGGESTIONS" | jq -n --slurpfile suggestions /dev/stdin \
 + (if ($xwalk.frameworks | length) > 0 then { regulatoryCrosswalk: $xwalk } else {} end)
 ' > "$JSON"
 
-# Bare pass/fail sidecar for --fail-on-conformance (scripts/scan-sbom.sh): a
+# Bare pass/fail sidecar for --fail-on-conformance (scripts/bomlens.sh): a
 # single word, so the CLI can gate on it without requiring jq on the host.
 printf '%s' "$RESULT" > "${OUT_PREFIX}_conformance.result"
 
-# Closing-summary sidecar for the CLI (scripts/scan-sbom.sh), one "key<TAB>value"
+# Closing-summary sidecar for the CLI (scripts/bomlens.sh), one "key<TAB>value"
 # line per fact, so the host needs no jq. The counts are the SIGNAL measured
 # above, the same numbers as the conformance report's top-level fields; only the
 # purl share is counted here (CycloneDX only, "-" otherwise). Not written for an

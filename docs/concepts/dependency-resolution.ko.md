@@ -24,11 +24,11 @@ BomLens는 의존성 파일을 글자 그대로 읽는 데서 그치지 않습�
 
 ## 빌드 도구는 어디에 있나
 
-`bomlens` 이미지 자체에는 언어 도구 모음이 없고, BomLens가 그런 이미지를 따로 배포하지도 않습니다. [cdxgen](https://github.com/CycloneDX/cdxgen) 프로젝트가 `ghcr.io/cdxgen`에 언어마다 이미지를 하나씩 배포하며, 각 이미지에 빌드 도구가 들어 있습니다. Java는 JDK와 Maven, Gradle, 그 밖에는 Node.js와 npm, Python과 pip, Go, Cargo, Ruby와 Bundler, PHP와 Composer, .NET SDK, Swift입니다. 소스 스캔을 시작하면 `scan-sbom.sh`가 언어를 감지하고, 그 언어의 이미지를 BomLens가 고정한 태그로 내려받아 소스 폴더를 연결한 채 실행합니다. 이미지는 그 언어를 처음 스캔할 때 한 번 내려받고, 이후에는 Docker에 남아 있는 것을 다시 씁니다.
+`bomlens` 이미지 자체에는 언어 도구 모음이 없고, BomLens가 그런 이미지를 따로 배포하지도 않습니다. [cdxgen](https://github.com/CycloneDX/cdxgen) 프로젝트가 `ghcr.io/cdxgen`에 언어마다 이미지를 하나씩 배포하며, 각 이미지에 빌드 도구가 들어 있습니다. Java는 JDK와 Maven, Gradle, 그 밖에는 Node.js와 npm, Python과 pip, Go, Cargo, Ruby와 Bundler, PHP와 Composer, .NET SDK, Swift입니다. 소스 스캔을 시작하면 `bomlens.sh`가 언어를 감지하고, 그 언어의 이미지를 BomLens가 고정한 태그로 내려받아 소스 폴더를 연결한 채 실행합니다. 이미지는 그 언어를 처음 스캔할 때 한 번 내려받고, 이후에는 Docker에 남아 있는 것을 다시 씁니다.
 
-![cdxgen 프로젝트가 ghcr.io/cdxgen에 언어별 이미지를 배포하고, 스캔하는 컴퓨터에서는 scan-sbom.sh가 언어를 감지해 그 이미지를 내려받아 소스 폴더를 연결해 실행한 뒤 bomlens 이미지가 SBOM을 후처리한다. Android 이미지는 스캔하는 컴퓨터에서 빌드한다](../images/diagrams/resolution-image-source.ko.png)
+![cdxgen 프로젝트가 ghcr.io/cdxgen에 언어별 이미지를 배포하고, 스캔하는 컴퓨터에서는 bomlens.sh가 언어를 감지해 그 이미지를 내려받아 소스 폴더를 연결해 실행한 뒤 bomlens 이미지가 SBOM을 후처리한다. Android 이미지는 스캔하는 컴퓨터에서 빌드한다](../images/diagrams/resolution-image-source.ko.png)
 
-Android는 예외입니다. Android SDK는 재배포할 수 없으므로, 이미지를 사용하는 컴퓨터에서 프로젝트의 `compileSdk`에 맞춰 직접 빌드합니다. 이미지가 없으면 `scan-sbom.sh`가 빌드 명령을 안내합니다. `ghcr.io`에 접속할 수 없는 네트워크에서는 `CDXGEN_IMAGE_PREFIX`로 사내 레지스트리 미러를 지정할 수 있습니다([CLI 레퍼런스](../reference/cli.ko.md)). 이미지 목록은 [아키텍처](architecture.ko.md#소스-코드-modesource-cdxgen-언어-이미지)에 있습니다.
+Android는 예외입니다. Android SDK는 재배포할 수 없으므로, 이미지를 사용하는 컴퓨터에서 프로젝트의 `compileSdk`에 맞춰 직접 빌드합니다. 이미지가 없으면 `bomlens.sh`가 빌드 명령을 안내합니다. `ghcr.io`에 접속할 수 없는 네트워크에서는 `CDXGEN_IMAGE_PREFIX`로 사내 레지스트리 미러를 지정할 수 있습니다([CLI 레퍼런스](../reference/cli.ko.md)). 이미지 목록은 [아키텍처](architecture.ko.md#소스-코드-modesource-cdxgen-언어-이미지)에 있습니다.
 
 스캔하는 컴퓨터에는 Docker 말고 설치할 것이 없고, 결과가 그 컴퓨터에 설치된 도구 버전에 좌우되지도 않습니다.
 

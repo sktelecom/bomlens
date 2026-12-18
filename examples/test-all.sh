@@ -1,8 +1,8 @@
 #!/bin/bash
 
-# SBOM Generator - Examples Test Script
+# BomLens - Examples Test Script
 # 각 예제 디렉토리에 스캔 대상 매니페스트가 갖춰져 있는지 검증합니다.
-# 실제 SBOM 생성(scan-sbom.sh)은 Docker와 언어 이미지가 필요하므로
+# 실제 SBOM 생성(bomlens.sh)은 Docker와 언어 이미지가 필요하므로
 # tests/test-scan.sh에서 다루고, 여기서는 Docker 없이 빠르게 예제 구성을 확인합니다.
 
 set -e
@@ -19,11 +19,11 @@ YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
 echo "========================================"
-echo "  SBOM Generator - Examples Test Suite"
+echo "  BomLens - Examples Test Suite"
 echo "========================================"
 echo ""
 
-# 예제 디렉토리와 감지 매니페스트(scan-sbom.sh가 언어를 식별하는 파일) 매핑.
+# 예제 디렉토리와 감지 매니페스트(bomlens.sh가 언어를 식별하는 파일) 매핑.
 # 값은 공백으로 구분한 후보 목록이며, 하나라도 있으면 통과한다.
 # glob 패턴(*.csproj 등)은 그대로 두면 매칭 검사에서 확장된다.
 examples=(

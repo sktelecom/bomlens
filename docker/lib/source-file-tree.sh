@@ -8,7 +8,7 @@
 # Usage: source-file-tree.sh <source_dir> <out_file> [exclude_dir_name]
 #
 # exclude_dir_name is the run's own output subfolder name (e.g. "MyApp_1.0.0"),
-# passed only when the caller (scan-sbom.sh, via entrypoint.sh) has established
+# passed only when the caller (bomlens.sh, via entrypoint.sh) has established
 # that the output base sits inside the directory being scanned: a "current
 # folder" scan whose output base defaults to the folder being scanned. Without
 # this, that subfolder is a real child of SRC by the time this script runs

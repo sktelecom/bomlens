@@ -256,7 +256,7 @@ cdxgen은 Android SDK를 담은 이미지를 제공하지 않고 Android를 전�
 docker build --build-arg ANDROID_API=35 -t bomlens-android-sdk35 docker/android
 ```
 
-`scan-sbom.sh`는 프로젝트의 `compileSdk`를 찾고, 맞는 이미지가 없으면 위 명령을 안내합니다. 다른 곳에서 빌드한 이미지를 쓰려면 `ANDROID_IMAGE_PREFIX`로 지정합니다. 이 방침을 정하기 전인 v1.9.0까지 발행된 `ghcr.io/sktelecom/bomlens-android-sdk<API>` 이미지도 여기에 지정해 쓸 수 있습니다. 이미 나간 릴리스에서 스캔이 깨지지 않도록 그대로 두었을 뿐, 새로 올리지는 않습니다.
+`bomlens.sh`는 프로젝트의 `compileSdk`를 찾고, 맞는 이미지가 없으면 위 명령을 안내합니다. 다른 곳에서 빌드한 이미지를 쓰려면 `ANDROID_IMAGE_PREFIX`로 지정합니다. 이 방침을 정하기 전인 v1.9.0까지 발행된 `ghcr.io/sktelecom/bomlens-android-sdk<API>` 이미지도 여기에 지정해 쓸 수 있습니다. 이미 나간 릴리스에서 스캔이 깨지지 않도록 그대로 두었을 뿐, 새로 올리지는 않습니다.
 
 이 이미지에는 BomLens 코드가 들어 있지 않아 우리 Apache-2.0 허락의 대상이 아닙니다. 들어 있는 것은 다음과 같습니다.
 

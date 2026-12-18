@@ -14,7 +14,7 @@
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 PASS=0
 FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -34,7 +34,7 @@ extract_fn() { # <file> <function>
 
 # --- 1) bash 3.2: patterns it cannot parse or run, in the scripts a user runs
 echo "== bash 3.2 guards"
-USER_SCRIPTS="$ROOT_DIR/scripts/scan-sbom.sh $ROOT_DIR/scripts/check-setup.sh $ROOT_DIR/scripts/verify-release.sh"
+USER_SCRIPTS="$ROOT_DIR/scripts/bomlens.sh $ROOT_DIR/scripts/check-setup.sh $ROOT_DIR/scripts/verify-release.sh"
 # bash -n does not parse a command substitution until it runs, so a $(case ...)
 # inside a quoted string passes -n and fails at run time on 3.2. Look for it.
 if grep -nE '\$\([[:space:]]*case[[:space:]]' $USER_SCRIPTS >"$WORK/g1" 2>/dev/null \
@@ -266,7 +266,7 @@ MOCK
 chmod +x "$WORK/gbin/docker"
 mkdir -p "$WORK/rt" "$WORK/gout" "$WORK/ghome"
 printf '[package]\nname = "rtrep"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\n' > "$WORK/rt/Cargo.toml"
-# Where scan-sbom.sh keeps the guard state: LOCALAPPDATA under Git Bash,
+# Where bomlens.sh keeps the guard state: LOCALAPPDATA under Git Bash,
 # XDG_STATE_HOME elsewhere.
 GSTATE_HOME="$WORK/ghome/state"
 GSTATE_LAD="$GSTATE_HOME"
@@ -610,7 +610,7 @@ if grep -q 'check the log above for its warning' "$WORK/err"; then pass "output 
   || fail "container stage lines"
 # --ui started from a BomLens clone says the folder it would scan is BomLens itself.
 mkdir -p "$WORK/repo/scripts" "$WORK/repo/docker/web"
-: > "$WORK/repo/scripts/scan-sbom.sh"; : > "$WORK/repo/docker/web/server.py"
+: > "$WORK/repo/scripts/bomlens.sh"; : > "$WORK/repo/docker/web/server.py"
 ( cd "$WORK/repo" && PATH="$WORK/qbin:$PATH" HOME="$WORK/home" SBOM_PULL=never UI_PORT=18397 \
     bash "$SCRIPT" --ui -o "$WORK/uiout" >"$WORK/out" 2>"$WORK/err" ); RC=$?
 if grep -q 'The current folder is the BomLens repository' "$WORK/out" && grep -q '현재 폴더는 BomLens 저장소입니다' "$WORK/out" && [ "$RC" = 0 ]; then
@@ -624,7 +624,7 @@ if ! grep -q 'BomLens repository' "$WORK/out"; then pass "--ui from another fold
 # The release archive has scripts/, docker/lib/ and examples/nodejs/ but no
 # docker/web/: the same notice, naming the archive.
 mkdir -p "$WORK/archive/scripts" "$WORK/archive/docker/lib" "$WORK/archive/examples/nodejs"
-: > "$WORK/archive/scripts/scan-sbom.sh"; : > "$WORK/archive/docker/lib/source-detect.sh"
+: > "$WORK/archive/scripts/bomlens.sh"; : > "$WORK/archive/docker/lib/source-detect.sh"
 echo '{}' > "$WORK/archive/examples/nodejs/package.json"
 ( cd "$WORK/archive" && PATH="$WORK/qbin:$PATH" HOME="$WORK/home" SBOM_PULL=never UI_PORT=18397 \
     bash "$SCRIPT" --ui -o "$WORK/uiout" >"$WORK/out" 2>"$WORK/err" ); RC=$?
@@ -633,12 +633,12 @@ if grep -q 'The current folder is the extracted BomLens release archive' "$WORK/
 else
     fail "--ui release archive notice" "rc=$RC $(head -c 300 "$WORK/out") $(head -c 300 "$WORK/err")"
 fi
-# A user project that merely has its own scripts/scan-sbom.sh is not BomLens.
+# A user project that merely has its own scripts/bomlens.sh is not BomLens.
 mkdir -p "$WORK/userproj/scripts" "$WORK/userproj/examples/nodejs"
-: > "$WORK/userproj/scripts/scan-sbom.sh"; echo '{}' > "$WORK/userproj/examples/nodejs/package.json"
+: > "$WORK/userproj/scripts/bomlens.sh"; echo '{}' > "$WORK/userproj/examples/nodejs/package.json"
 ( cd "$WORK/userproj" && PATH="$WORK/qbin:$PATH" HOME="$WORK/home" SBOM_PULL=never UI_PORT=18397 \
     bash "$SCRIPT" --ui -o "$WORK/uiout" >"$WORK/out" 2>"$WORK/err" )
-if ! grep -q 'The current folder is' "$WORK/out"; then pass "--ui from a project with its own scripts/scan-sbom.sh does not"; else fail "--ui notice on a user project"; fi
+if ! grep -q 'The current folder is' "$WORK/out"; then pass "--ui from a project with its own scripts/bomlens.sh does not"; else fail "--ui notice on a user project"; fi
 
 echo ""
 echo "== summary: $PASS passed, $FAIL failed =="

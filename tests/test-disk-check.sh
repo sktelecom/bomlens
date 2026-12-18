@@ -11,7 +11,7 @@
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 PASS=0
 FAIL=0
 

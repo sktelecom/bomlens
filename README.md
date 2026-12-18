@@ -21,7 +21,7 @@ BomLens generates an [SBOM](https://sktelecom.github.io/bomlens/concepts/what-is
 | If you want to | Use |
 |---|---|
 | Scan with no commands, on Windows or macOS | The desktop app: [BomLens-Setup.exe](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) (one file for Apple Silicon and Intel Macs). It checks Docker, pulls the image and opens the UI. It is unsigned for now; the [no-CLI quick start](docs/start/no-cli.md) shows how to open it. The signing rules and the privacy policy are in the [code signing policy](docs/reference/code-signing-policy.md). |
-| Script scans or run them in CI | The command line, below. Linux has no desktop app, so use the web UI with `scan-sbom.sh --ui` |
+| Script scans or run them in CI | The command line, below. Linux has no desktop app, so use the web UI with `bomlens.sh --ui` |
 | See results before installing | The read-only [live demo](https://sktelecom.github.io/bomlens/demo/), with one finished scan of each kind |
 
 ## Quick start
@@ -31,13 +31,15 @@ Everything runs on a Docker engine (20.10+). On Windows the desktop app needs [R
 ```bash
 mkdir -p ~/bomlens && cd ~/bomlens
 curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
-./scripts/scan-sbom.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
+./scripts/bomlens.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
 
 # Web UI: run it from the folder you want to scan; it opens http://localhost:8080
-cd ~/my-project && ~/bomlens/scripts/scan-sbom.sh --ui
+cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui
 ```
 
-The archive works on Linux, macOS and WSL, and the first scan pulls the scanner image of that release. The scan writes its files to a `MyApp_1.0.0/` folder in the current directory. `--all` adds the notice, the security report and an SPDX copy to the SBOM, and [Artifacts](docs/reference/artifacts.md) says what each file is. In PowerShell a `.sh` file does not run and prints nothing, so download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) instead, unzip it and double-click `scripts\sbom-ui.bat` for the web UI, or run the same scan with `scripts\scan-sbom.bat` (needs Git for Windows). `sbom-ui.bat` does not pass your Maven or Gradle settings, so a project that needs a company repository is scanned with the desktop app or `scan-sbom.bat` ([Company network](docs/guides/company-network.md)).
+The archive works on Linux, macOS and WSL, and the first scan pulls the scanner image of that release. The scan writes its files to a `MyApp_1.0.0/` folder in the current directory. `--all` adds the notice, the security report and an SPDX copy to the SBOM, and [Artifacts](docs/reference/artifacts.md) says what each file is. In PowerShell a `.sh` file does not run and prints nothing, so download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) instead, unzip it and double-click `scripts\bomlens-ui.bat` for the web UI, or run the same scan with `scripts\bomlens.bat` (needs Git for Windows). `bomlens-ui.bat` does not pass your Maven or Gradle settings, so a project that needs a company repository is scanned with the desktop app or `bomlens.bat` ([Company network](docs/guides/company-network.md)).
+
+Releases up to v1.15.16 name the commands `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`. With one of those archives, type the old name.
 
 ## Documentation
 

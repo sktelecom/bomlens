@@ -11,7 +11,7 @@
 # The corpus is tests/corpus/real-corpus.tsv (name, ecosystem, repository, tag,
 # commit, lockfile, expect). expect is "empty" for a repository that declares no
 # production dependency, so an empty result is the correct one; "-" otherwise. Each repository is fetched at its pinned commit, scanned
-# with `scan-sbom.sh --generate-only --fail-on empty-result`, and the source
+# with `bomlens.sh --generate-only --fail-on empty-result`, and the source
 # tree is checked for changes afterwards.
 #
 # Usage:
@@ -23,7 +23,7 @@
 #                        it must be under the home directory for Colima)
 #   CORPUS_FILE          alternative corpus definition
 #   SCAN_TIMEOUT         seconds allowed per repository (default 900)
-#   SBOM_SCANNER_IMAGE   scanner image, passed through to scan-sbom.sh
+#   SBOM_SCANNER_IMAGE   scanner image, passed through to bomlens.sh
 #   BASELINE_FILE        results.tsv of an earlier run to compare with
 #   DROP_POINTS          an ecosystem whose mean license coverage fell this many points
 #                        against BASELINE_FILE fails the run (default 10)
@@ -53,7 +53,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-SCAN="$REPO/scripts/scan-sbom.sh"
+SCAN="$REPO/scripts/bomlens.sh"
 CORPUS_FILE="${CORPUS_FILE:-$SCRIPT_DIR/corpus/real-corpus.tsv}"
 WORK_DIR="${WORK_DIR:-$HOME/.cache/bomlens-real-corpus}"
 SCAN_TIMEOUT="${SCAN_TIMEOUT:-900}"

@@ -23,7 +23,7 @@
 #
 # Sourced by every bash script that either invokes syft/cdxgen with an
 # explicit spec-version flag or writes a CycloneDX document header of its own.
-# scripts/scan-sbom.sh (host-side, outside docker/lib/) sources this file too,
+# scripts/bomlens.sh (host-side, outside docker/lib/) sources this file too,
 # by relative path from $REPO_DIR, so the value it passes into the cdxgen
 # container's build-prep.sh matches what everything inside this image uses.
 # shellcheck disable=SC2034  # used by every script that sources this file

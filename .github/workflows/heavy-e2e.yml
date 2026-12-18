@@ -123,7 +123,7 @@ jobs:
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Grant script permissions
-        run: chmod +x scripts/scan-sbom.sh tests/test-e2e.sh tests/test-examples-e2e.sh
+        run: chmod +x scripts/bomlens.sh tests/test-e2e.sh tests/test-examples-e2e.sh
 
       # Tag as sbom-scanner:test — the default image name both scripts expect, so
       # they run with no extra env. base + scanoss covers analyze/source/image/

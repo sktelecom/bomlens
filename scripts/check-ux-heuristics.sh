@@ -16,7 +16,7 @@
 #   2. Setup parity   — check-setup.sh and check-setup.bat probe the same things,
 #                       so Windows and macOS/Linux users get the same guidance.
 #   3. Flag docs      — every flag the parser accepts is listed in --help, so no
-#                       behavior is hidden from `scan-sbom.sh --help`.
+#                       behavior is hidden from `bomlens.sh --help`.
 
 set -euo pipefail
 
@@ -34,7 +34,7 @@ note_ok()   { echo "  ✓ $1"; }
 #    launchers emit every translated line).
 #    A bare `exit 1` leaves the user staring at a dead terminal.
 # ----------------------------------------------------------------------------
-echo "1) No silent error exits (scan-sbom.sh + Windows wrappers)"
+echo "1) No silent error exits (bomlens.sh + Windows wrappers)"
 
 check_silent_exits() {
   local file="$1" exit_re="$2"
@@ -63,9 +63,9 @@ check_silent_exits() {
   [ "$bad" -eq 0 ] && note_ok "$file — every error exit explains itself"
 }
 
-check_silent_exits "scripts/scan-sbom.sh" 'exit[[:space:]]+1'
-check_silent_exits "scripts/scan-sbom.bat" 'exit /b 1'
-check_silent_exits "scripts/sbom-ui.bat" 'exit /b 1'
+check_silent_exits "scripts/bomlens.sh" 'exit[[:space:]]+1'
+check_silent_exits "scripts/bomlens.bat" 'exit /b 1'
+check_silent_exits "scripts/bomlens-ui.bat" 'exit /b 1'
 
 # ----------------------------------------------------------------------------
 # 2) Setup-check parity. Both check-setup scripts must probe the same four
@@ -130,12 +130,12 @@ fi
 # 3) Flag docs. Every option the argument parser handles must appear in the
 #    --help body, so `--help` is a complete contract.
 # ----------------------------------------------------------------------------
-echo "3) Every parsed flag appears in --help (scan-sbom.sh)"
-help_text="$(bash scripts/scan-sbom.sh --help 2>/dev/null || true)"
+echo "3) Every parsed flag appears in --help (bomlens.sh)"
+help_text="$(bash scripts/bomlens.sh --help 2>/dev/null || true)"
 # Parser cases look like:  --foo)  or  --foo|--bar)  at the start of a line.
 # Anchoring to the case branch avoids matching git options like --single-branch
 # that appear mid-command elsewhere in the script.
-parsed_flags="$(grep -oE '^[[:space:]]*--[a-z][a-z-]*(\|--[a-z][a-z-]*)*\)' scripts/scan-sbom.sh \
+parsed_flags="$(grep -oE '^[[:space:]]*--[a-z][a-z-]*(\|--[a-z][a-z-]*)*\)' scripts/bomlens.sh \
   | grep -oE -- '--[a-z][a-z-]+' | sort -u)"
 undocumented=""
 while IFS= read -r flag; do

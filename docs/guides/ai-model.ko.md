@@ -33,7 +33,7 @@ ML-BOM의 대상과 모델 카드 아래의 데이터셋을 읽는 범위는 [�
 
 ### 데스크톱 앱이나 웹 UI에서
 
-데스크톱 앱이나 웹 UI를 엽니다(설치는 [첫 스캔](../start/first-scan.ko.md) 참고). Docker에 접근할 수 있으면 AI 모델 또는 데이터셋 타일이 활성화되고, aibom 이미지는 첫 스캔에서 별도 컨테이너로 받아 실행합니다. 그래서 처음 한 번은 시작이 느립니다. Docker 소켓을 쓸 수 없는 환경에서는 aibom 이미지로 UI 자체를 띄웁니다(`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-aibom:<version> ./scripts/scan-sbom.sh --ui`, `<version>`은 앞의 `v`를 뺀 릴리스 번호). Windows에서는 더블클릭한 실행기가 명령 프롬프트에서 입력한 변수를 보지 못하므로, 그 `SBOM_SCANNER_IMAGE=...` 줄을 `sbom-ui.bat` 옆의 `bomlens.settings.txt`에 적습니다([설정 파일](../start/troubleshooting.ko.md#설정-파일-명령줄-불필요)). 이때는 별도 컨테이너 없이 UI 안에서 바로 처리합니다.
+데스크톱 앱이나 웹 UI를 엽니다(설치는 [첫 스캔](../start/first-scan.ko.md) 참고). Docker에 접근할 수 있으면 AI 모델 또는 데이터셋 타일이 활성화되고, aibom 이미지는 첫 스캔에서 별도 컨테이너로 받아 실행합니다. 그래서 처음 한 번은 시작이 느립니다. Docker 소켓을 쓸 수 없는 환경에서는 aibom 이미지로 UI 자체를 띄웁니다(`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-aibom:<version> ./scripts/bomlens.sh --ui`, `<version>`은 앞의 `v`를 뺀 릴리스 번호). Windows에서는 더블클릭한 실행기가 명령 프롬프트에서 입력한 변수를 보지 못하므로, 그 `SBOM_SCANNER_IMAGE=...` 줄을 `bomlens-ui.bat` 옆의 `bomlens.settings.txt`에 적습니다([설정 파일](../start/troubleshooting.ko.md#설정-파일-명령줄-불필요)). 이때는 별도 컨테이너 없이 UI 안에서 바로 처리합니다.
 
 새 스캔의 소스 타일에서 **AI 모델 또는 데이터셋**을 고르고, HuggingFace 모델 id를 `org/model` 형식으로 입력한 뒤(예: `google-bert/bert-base-uncased`, `Qwen/Qwen2.5-0.5B`. 컬렉션 이름이나 전체 URL은 안 됩니다) 스캔을 실행합니다.
 
@@ -42,7 +42,7 @@ ML-BOM의 대상과 모델 카드 아래의 데이터셋을 읽는 범위는 [�
 모델 id를 `--model`에 넘깁니다.
 
 ```bash
-./scripts/scan-sbom.sh --project bert-base --version 1.0.0 \
+./scripts/bomlens.sh --project bert-base --version 1.0.0 \
   --model "google-bert/bert-base-uncased" --generate-only
 ```
 
@@ -53,7 +53,7 @@ ML-BOM의 대상과 모델 카드 아래의 데이터셋을 읽는 범위는 [�
 공개 모델 id는 인증 없이 해석됩니다. 비공개 저장소나 접근 승인을 받은 게이트 저장소는 read 권한을 가진 HuggingFace 액세스 토큰을 `HF_TOKEN`에 넣어야 합니다.
 
 ```bash
-HF_TOKEN=hf_... ./scripts/scan-sbom.sh --project my-llm --version 0.9.0 \
+HF_TOKEN=hf_... ./scripts/bomlens.sh --project my-llm --version 0.9.0 \
   --model "my-org/my-llm" --generate-only
 ```
 
@@ -61,14 +61,14 @@ HF_TOKEN=hf_... ./scripts/scan-sbom.sh --project my-llm --version 0.9.0 \
 
 모델을 공개하기 전에 검토할 수 있는 방법이 여기에 있습니다. 비공개 저장소에 먼저 올려 ML-BOM을 만들고, 적합성 검사 보고서가 알려주는 공백을 메운 다음 저장소를 공개하면 됩니다. 게이트 저장소는 토큰만으로는 부족하고 해당 계정의 접근 요청이 승인되어 있어야 합니다. 모델의 학습 데이터셋을 조회할 때도 같은 토큰을 쓰므로, 데이터가 비공개 저장소에 있는 모델도 토큰이 필요합니다.
 
-웹 UI는 자신을 실행한 환경에서 같은 변수를 물려받으므로 `HF_TOKEN=hf_... ./scripts/scan-sbom.sh --ui` 형태로 시작하면 됩니다. 화면에는 토큰 입력란이 없습니다. 서버는 자격 증명을 보관하지 않으며, HTTP로 받은 토큰은 서버 로그에 남기 때문입니다.
+웹 UI는 자신을 실행한 환경에서 같은 변수를 물려받으므로 `HF_TOKEN=hf_... ./scripts/bomlens.sh --ui` 형태로 시작하면 됩니다. 화면에는 토큰 입력란이 없습니다. 서버는 자격 증명을 보관하지 않으며, HTTP로 받은 토큰은 서버 로그에 남기 때문입니다.
 
 ### 모델 파일 스캔
 
 여기까지는 모델 id에서 출발하며, 그 모델이 HuggingFace에 있다고 전제합니다. 그렇지 않은 경우가 많습니다. 공급사가 가중치 파일을 그대로 보내오거나, 사내에서 추가 학습한 모델이거나, 네트워크가 없는 환경일 수 있습니다. 이때는 파일을 직접 가리킵니다.
 
 ```bash
-./scripts/scan-sbom.sh --project internal-llm --version 1.0.0 \
+./scripts/bomlens.sh --project internal-llm --version 1.0.0 \
   --model-file ./models/internal-llm-q4.gguf --generate-only
 ```
 
@@ -114,7 +114,7 @@ pickle은 데이터 형식이 아닙니다. 불러오는 순간 스트림이 지
 연구 데이터는 논문이 올려 둔 곳에 있고, 여러 분야에서 그곳은 모델 허브가 아니라 Figshare 같은 저장소입니다. HuggingFace 모델 id 대신 `--model`에 해당 항목을 그대로 넣습니다.
 
 ```bash
-./scripts/scan-sbom.sh --project cell-imaging-data --version 1.0.0 \
+./scripts/bomlens.sh --project cell-imaging-data --version 1.0.0 \
   --model "https://figshare.com/articles/dataset/Title/33412285" \
   --usage product --generate-only
 ```
@@ -128,7 +128,7 @@ pickle은 데이터 형식이 아닙니다. 불러오는 순간 스트림이 지
 HuggingFace에 있는 데이터셋도 같은 방법으로 스캔하며, 역시 기본 이미지에서 계정 없이 처리합니다. `datasets/<owner>/<name>`, `https://huggingface.co/datasets/<owner>/<name>`(이름 뒤의 `/tree/main` 같은 부분은 무시), `hf:<owner>/<name>` 중 하나로 주면 됩니다. HuggingFace가 모델과 데이터셋에 같은 형식을 쓰므로 앞에 아무것도 붙이지 않은 `owner/name`은 모델 id로 읽습니다. 데이터셋이라는 것은 접두어나 주소로 구분합니다.
 
 ```bash
-./scripts/scan-sbom.sh --project tulu --version 1.0 \
+./scripts/bomlens.sh --project tulu --version 1.0 \
   --model datasets/allenai/tulu-3-sft-mixture --generate-only
 ```
 
@@ -159,7 +159,7 @@ HuggingFace에 있는 데이터셋도 같은 방법으로 스캔하며, 역시 �
 채우려면 스캔이 만든 빈 선언 양식 `{Project}_{Version}_ai-declaration.template.json`을 고쳐서 다시 스캔합니다.
 
 ```bash
-./scripts/scan-sbom.sh --project my-llm --version 1.0 \
+./scripts/bomlens.sh --project my-llm --version 1.0 \
   --model "acme/support-adapter" --ai-declare my-llm_1.0_ai-declaration.template.json --generate-only
 ```
 
@@ -172,7 +172,7 @@ HuggingFace에 있는 데이터셋도 같은 방법으로 스캔하며, 역시 �
 출시를 준비 중인 모델에는 스캔할 저장소나 파일이 없으므로, 선언만으로 기술할 수 있습니다. `--model`이나 `--model-file` 없이 `--ai-declare <파일>`만 주거나, 웹 UI 새 스캔 화면에서 **모델 정보 직접 입력**을 고릅니다. 이 타일은 같은 내용을 질문으로 묻고 그 답으로 스캔을 시작합니다. 스캔은 기본 이미지에서 실행되며, `HF_TOKEN`이 설정되어 있으면 넘깁니다.
 
 ```bash
-./scripts/scan-sbom.sh --project support-bot --version 1.0 \
+./scripts/bomlens.sh --project support-bot --version 1.0 \
   --ai-declare support-bot-declaration.json --generate-only
 ```
 
@@ -229,7 +229,7 @@ G7 블록의 머리에는 "N / 41 충족" 같은 수치가 옵니다. 분모는 
 한 번 돌려 보면 나머지를 읽기가 쉬워집니다. `FINAL-Bench/Aether-7B-5Attn`은 허깅페이스에 Apache-2.0으로 공개된 파운데이션 모델로, 가중치와 구조, 학습 데이터, 학습 과정을 모두 공개했습니다. 문서화가 충실한 모델 카드가 어떤 결과를 내는지 보여 주는 예입니다.
 
 ```bash
-./scripts/scan-sbom.sh --project Aether-7B-5Attn --version 1.0 \
+./scripts/bomlens.sh --project Aether-7B-5Attn --version 1.0 \
   --model "FINAL-Bench/Aether-7B-5Attn" --generate-only
 ```
 
@@ -302,7 +302,7 @@ AI 준수 개요에는 모델별 사용 가능성 판정도 담깁니다. 개발
 판정은 실제 사용 형태에 맞출 수 있습니다. `--usage`에 `internal`(내부 검토와 연구), `product`(제품이나 서비스 탑재), `redistribute`(파인튜닝 후 재배포), `outputs-only`(산출물만 이용) 중 하나를 주면, 그 사용 형태에 적용되는 라이선스 조건만으로 판정합니다. 예를 들어 비상업 라이선스 모델은 내부 연구용이면 조건부 사용, 제품 탑재면 주의로 갈립니다. 보고서에는 어떤 사용 형태 기준으로 판정했는지 항상 표시되며, `--usage`가 없으면 전체 조건 기준으로 판정합니다.
 
 ```bash
-./scripts/scan-sbom.sh --project my-llm --version 1.0 \
+./scripts/bomlens.sh --project my-llm --version 1.0 \
   --model "meta-llama/Llama-3.3-70B-Instruct" --usage product --generate-only
 ```
 

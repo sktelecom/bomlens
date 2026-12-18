@@ -19,7 +19,7 @@ Docker 컨테이너로 실행되며, 이 앱은 Docker 점검과 이미지 다�
    버전을 읽지 못하는 개발 실행에서만 `:latest`로 돌아간다. `SBOM_SCANNER_IMAGE`로 덮어쓸 수 있다.
    레이어 진행 요약과 실패 사유별 안내(프록시/DNS/인증/디스크/태그 없음)는
    `lib/pullprogress.mjs`가 만든다.
-3. `MODE=UI` 컨테이너를 띄운다. 마운트 구성은 `scripts/sbom-ui.bat`과 같다(엔진 소켓과
+3. `MODE=UI` 컨테이너를 띄운다. 마운트 구성은 `scripts/bomlens-ui.bat`과 같다(엔진 소켓과
    홈 디렉터리 아래 `sbom-output` 출력 폴더). 엔진 마운트는 Windows 명명 파이프가 아니라
    유닉스 소켓 `/var/run/docker.sock`을 쓴다 — Rancher Desktop이 명명 파이프를
    `invalid volume name`으로 거부하기 때문이다(`lib/container.mjs`의 `engineMount()` 참고).

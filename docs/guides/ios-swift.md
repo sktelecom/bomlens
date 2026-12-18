@@ -20,7 +20,7 @@ A folder that has no manifest at its top level but an Xcode project, `Package.sw
 In the desktop app or the web UI, add the project folder and run the scan. On the command line:
 
 ```bash
-./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./my-ios-app --generate-only
+./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target ./my-ios-app --generate-only
 ```
 
 The scan uses a Swift image from the cdxgen project. Its size is not recorded in BomLens, so the pre-download size note does not list it; run `scripts/check-setup.sh` afterwards to see what it took on disk.

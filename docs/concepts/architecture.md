@@ -8,7 +8,7 @@ This document describes the overall system structure of BomLens and explains whi
 
 For the per-input tool flow (source code with the ScanCode and SCANOSS options, firmware, a received SBOM, and an AI model), see [Pipeline by input type](pipeline-by-input.md).
 
-> This document reflects the 2-stage architecture as currently implemented. The Stage 1 routing in the source code (detect the language, then run the official cdxgen language image) is implemented and working in `scripts/scan-sbom.sh`.
+> This document reflects the 2-stage architecture as currently implemented. The Stage 1 routing in the source code (detect the language, then run the official cdxgen language image) is implemented and working in `scripts/bomlens.sh`.
 
 ## At a glance
 
@@ -19,7 +19,7 @@ BomLens is a 2-stage pipeline in which two kinds of Docker images work together.
 
 ![BomLens two-stage pipeline: per-language cdxgen images or syft build bom.json, and the bomlens image post-processes it](../images/diagrams/architecture-overview.png)
 
-The single entry point for orchestration is `scripts/scan-sbom.sh` (`scan-sbom.bat` on Windows); this is the only script users invoke.
+The single entry point for orchestration is `scripts/bomlens.sh` (`bomlens.bat` on Windows); this is the only script users invoke.
 
 ## Why two stages
 
@@ -65,12 +65,12 @@ The sequence from the user's invocation through post-processing:
 sequenceDiagram
     autonumber
     actor U as User
-    participant S as scan-sbom.sh
+    participant S as bomlens.sh
     participant D as Docker
     participant L as Stage 1 language image
     participant P as bomlens (run-scan)
 
-    U->>S: scan-sbom.sh --project App --version 1.0 --all
+    U->>S: bomlens.sh --project App --version 1.0 --all
     S->>S: Parse arguments, detect target type
     rect rgb(227,242,253)
     note over S,L: Stage 1: Generation
@@ -94,7 +94,7 @@ The generation tool depends on the target type.
 
 ### Source code (`MODE=SOURCE`): cdxgen language image
 
-`scan-sbom.sh` detects the project language with `detect_lang()`, picks the matching official cdxgen language image with `img_for_lang()`, pulls it, and runs `build-prep.sh` inside that image (`scripts/scan-sbom.sh`, with the detection in `docker/lib/source-detect.sh`). The lightweight post-processing image has no language toolchain, so generation is handled entirely by the language image.
+`bomlens.sh` detects the project language with `detect_lang()`, picks the matching official cdxgen language image with `img_for_lang()`, pulls it, and runs `build-prep.sh` inside that image (`scripts/bomlens.sh`, with the detection in `docker/lib/source-detect.sh`). The lightweight post-processing image has no language toolchain, so generation is handled entirely by the language image.
 
 The per-language cdxgen image mapping is as follows (`img_for_lang()` in `docker/lib/source-detect.sh`; the tag is pinned via `CDXGEN_TAG`). The images are published by the cdxgen project on `ghcr.io/cdxgen` and pulled on the first scan of each language; see [How dependencies are resolved](dependency-resolution.md#where-the-build-tools-come-from).
 
@@ -151,7 +151,7 @@ Step details:
 
 ## Branching by input type
 
-`scan-sbom.sh` determines the mode automatically from `--git`/`--analyze`/`--firmware` and the `--target` value.
+`bomlens.sh` determines the mode automatically from `--git`/`--analyze`/`--firmware` and the `--target` value.
 
 The checks run top to bottom; the first matching branch wins.
 
@@ -190,7 +190,7 @@ flowchart TD
 
 ## Flag-to-step mapping
 
-How CLI flags translate into environment variables and which steps they enable (`scan-sbom.sh` converts them and passes them to `entrypoint.sh`).
+How CLI flags translate into environment variables and which steps they enable (`bomlens.sh` converts them and passes them to `entrypoint.sh`).
 
 | Flag | Environment variable | Steps enabled |
 |--------|----------|-------------|
@@ -249,7 +249,7 @@ Add a helper script under `docker/lib/`, call it from the shared pipeline sectio
 - Reproducibility: tool versions are pinned via `ARG`; `--byte-stable` produces byte-identical output.
 - Standards compliance: conforms to the CycloneDX specification, 1.6 by default and 1.7 with `--spec-version 1.7`.
 - Robustness: post-processing steps are best-effort and do not abort the whole scan.
-- Single interface: every language and mode is invoked through the one `scan-sbom.sh`.
+- Single interface: every language and mode is invoked through the one `bomlens.sh`.
 
 ## Division of roles (TRUSCA)
 

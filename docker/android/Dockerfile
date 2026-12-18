@@ -7,7 +7,7 @@
 # "no transitive support" — so Android source (pre-build) cannot be delegated
 # to cdxgen. This image adds an Android SDK platform on top of cdxgen's java
 # image (which already has java21 + gradle + cdxgen), one compileSdk per image
-# for lightness. scan-sbom.sh detects compileSdk and picks the matching tag.
+# for lightness. bomlens.sh detects compileSdk and picks the matching tag.
 #
 # Build:  docker build --build-arg ANDROID_API=35 \
 #           -t ghcr.io/sktelecom/sbom-scanner-android-sdk35 docker/android
@@ -74,5 +74,5 @@ RUN yes | sdkmanager --licenses >/dev/null 2>&1 || true; \
       exit 1; \
     fi
 
-# cdxgen + gradle come from the base image; scan-sbom.sh mounts build-prep.sh
+# cdxgen + gradle come from the base image; bomlens.sh mounts build-prep.sh
 WORKDIR /app

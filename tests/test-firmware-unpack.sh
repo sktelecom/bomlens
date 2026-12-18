@@ -560,7 +560,7 @@ echo "== a cap the warning tells you to raise can actually be raised =="
 
 # Both identification passes bound how many files they read, and both say so when
 # they stop: "raise FW_VERSTR_MAX_FILES to cover the rest." That advice was false
-# — scan-sbom.sh forwarded the presentation caps to the container and not these
+# — bomlens.sh forwarded the presentation caps to the container and not these
 # two, so the variable a reader set on the command line never arrived and the pass
 # stopped in the same place as before. Measured on a switch OS image of some
 # 38,000 files, where the version-string pass covered barely half of them.
@@ -568,7 +568,7 @@ for v in FW_VERSTR_MAX_FILES FW_VERSTR_MAX_BYTES FW_ELF_MAX_FILES \
          FW_KERNEL_MAX_FILES FW_KERNEL_MAX_BYTES FW_KERNEL_MAX_VERSIONS \
          FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS \
          FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST; do
-    if grep -q -- "-e $v=" "$ROOT_DIR/scripts/scan-sbom.sh"; then
+    if grep -q -- "-e $v=" "$ROOT_DIR/scripts/bomlens.sh"; then
         pass "$v reaches the container"
     else
         fail "$v is never forwarded" \

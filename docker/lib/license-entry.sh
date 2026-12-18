@@ -4,7 +4,7 @@
 # Licensed under the Apache License, Version 2.0.
 #
 # license-entry.sh: the CycloneDX licenses[] entry for a licence given as text
-# (--license, PROJECT_LICENSE), shared by scan-sbom.sh (checked before a scan),
+# (--license, PROJECT_LICENSE), shared by bomlens.sh (checked before a scan),
 # entrypoint.sh (checked before the generator runs), stamp-metadata.sh and
 # stamp-yocto-root.sh, so none of them reads one differently.
 #

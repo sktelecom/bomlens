@@ -31,7 +31,7 @@ On Kirkstone the setting above cannot be used; that build writes SPDX 2.2, which
 Then point the scan at the build directory. You do not need to know where the build put the SBOM.
 
 ```bash
-./scripts/scan-sbom.sh --project my-image --version 1.0.0 \
+./scripts/bomlens.sh --project my-image --version 1.0.0 \
   --target ~/poky/build --generate-only
 ```
 
@@ -69,7 +69,7 @@ The build records every package it installed, your in-house recipes and a chip v
 ```
 
 ```bash
-./scripts/scan-sbom.sh --project my-image --version 1.0.0 \
+./scripts/bomlens.sh --project my-image --version 1.0.0 \
   --target ~/poky/build --components meta-example/sbom-declared.cdx.json
 ```
 

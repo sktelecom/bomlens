@@ -12,7 +12,7 @@
 # 40-minute docs-walkthrough run, so it has no test coverage of its own; this
 # function is the one piece cheap enough to lift out and drive against a
 # stubbed `docker` on PATH, the same technique test-image-refresh.sh uses for
-# scan-sbom.sh's functions.
+# bomlens.sh's functions.
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

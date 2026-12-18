@@ -22,7 +22,7 @@ export SBOM_OUTPUT_FLAT=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-SCAN="$REPO/scripts/scan-sbom.sh"
+SCAN="$REPO/scripts/bomlens.sh"
 LIB="$REPO/docker/lib"
 EXAMPLES="$REPO/examples"
 SCANNER_IMG="${SBOM_SCANNER_IMAGE:-sbom-scanner:test}"
@@ -1056,7 +1056,7 @@ else
     # path, entrypoint.sh's "else" branch) against a Node project with real
     # declared dependencies (tests/fixtures/node-no-lock) but no lockfile: syft
     # has nothing to read and resolves none of them. Runs the scanner image
-    # directly, not through scan-sbom.sh (which always has docker.sock), to
+    # directly, not through bomlens.sh (which always has docker.sock), to
     # exercise this exact branch with a real image rather than a stub. The
     # scan now fails with guidance instead of reporting a near-empty SBOM as
     # a successful, complete result when the fallback resolves none of the
@@ -1157,10 +1157,10 @@ else
             n=0
             while kill -0 "$scan_pid" 2>/dev/null && [ "$n" -lt 400 ]; do sleep 0.1; n=$((n + 1)); done
             if kill -0 "$scan_pid" 2>/dev/null; then
-                fail "interrupted scan-sbom.sh did not exit within 40s of SIGTERM"
+                fail "interrupted bomlens.sh did not exit within 40s of SIGTERM"
                 kill -KILL "$scan_pid" 2>/dev/null
             else
-                pass "interrupted scan-sbom.sh exited promptly"
+                pass "interrupted bomlens.sh exited promptly"
             fi
 
             # small grace: --rm's own removal can lag a moment behind `docker
@@ -1829,7 +1829,7 @@ fi
 # Group 8: ROOTFS mode E2E (real distribution root filesystems)
 # --------------------------------------------------------
 # The previous version of this group pointed --target at examples/nodejs,
-# which has no etc/, so _is_rootfs_dir (scripts/scan-sbom.sh) was false and
+# which has no etc/, so _is_rootfs_dir (scripts/bomlens.sh) was false and
 # the scan actually took the SOURCE branch -- "ROOTFS mode E2E" never
 # exercised ROOTFS mode. This version scans real exported root filesystems
 # instead, so syft's dir: cataloger, its distro-qualified purls, and the
@@ -2043,7 +2043,7 @@ else
     rootfs_nopkgdb_case
 
     # Archive input: the same real rootfs, packed as a .tar.gz instead of
-    # passed as a directory. find_rootfs_dir (scripts/scan-sbom.sh) must find
+    # passed as a directory. find_rootfs_dir (scripts/bomlens.sh) must find
     # it at the archive root and route to ROOTFS the same way; the two-level
     # nested-in-a-release-folder case is already covered at the shell-function
     # level by tests/test-input-routing.sh, so this only needs the flat case.

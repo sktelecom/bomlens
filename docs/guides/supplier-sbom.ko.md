@@ -71,7 +71,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 받은 SBOM 파일을 `--analyze`에 넘깁니다. 스캐너 이미지는 첫 스캔이 알아서 받습니다.
 
 ```bash
-./scripts/scan-sbom.sh --project supplier-app --version 2.0.0 \
+./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
   --analyze "./supplier-sbom.json" \
   --conformance-profile skt-submission \
   --generate-only

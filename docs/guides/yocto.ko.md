@@ -31,7 +31,7 @@ Kirkstone에서는 위 설정을 쓸 수 없습니다. 그 빌드는 SPDX 2.2를
 그다음 빌드 디렉터리를 그대로 스캔 대상으로 지정합니다. 빌드가 SBOM을 어디에 두었는지 알 필요가 없습니다.
 
 ```bash
-./scripts/scan-sbom.sh --project my-image --version 1.0.0 \
+./scripts/bomlens.sh --project my-image --version 1.0.0 \
   --target ~/poky/build --generate-only
 ```
 
@@ -69,7 +69,7 @@ Kirkstone에서는 위 설정을 쓸 수 없습니다. 그 빌드는 SPDX 2.2를
 ```
 
 ```bash
-./scripts/scan-sbom.sh --project my-image --version 1.0.0 \
+./scripts/bomlens.sh --project my-image --version 1.0.0 \
   --target ~/poky/build --components meta-example/sbom-declared.cdx.json
 ```
 

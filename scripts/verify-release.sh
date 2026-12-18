@@ -90,7 +90,7 @@ fi
 # than splitting one timeout three equal ways regardless of which image
 # actually needs it. A function, not inlined into the step 4 loop, so that
 # test can lift it out and drive it against a stubbed `docker` on PATH the
-# same way tests/test-image-refresh.sh does for scan-sbom.sh's own functions.
+# same way tests/test-image-refresh.sh does for bomlens.sh's own functions.
 check_secondary_image() {
     local img="$1" deadline="$2" retry_s="${3:-30}"
     local pulled=1

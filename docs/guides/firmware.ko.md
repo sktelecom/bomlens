@@ -37,7 +37,7 @@ CLI에서는 첫 `--firmware` 스캔이 스캐너 이미지와 같은 릴리스 
 받은 펌웨어 파일을 `--target`에 넘기고 `--firmware`를 붙입니다.
 
 ```bash
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware \
   --all --generate-only
 ```
@@ -66,7 +66,7 @@ syft의 패키지 식별 단계가 실패해도 스캔은 멈추지 않습니다
 `presence-only` 컴포넌트에는 버전이 없어 CVE 조회에도 purl 조회에도 쓸 수 없습니다. 펌웨어, 루트 파일시스템, 바이너리 스캔은 이런 컴포넌트를 콘솔에 보여 주고 실행 결과 하위 폴더 `<Project>_<Version>/`에 `<Project>_<Version>_component-versions.template.csv` 파일로 씁니다. 각 이름 뒤에 제품에 들어간 버전을 적고 그 파일을 다시 넘깁니다.
 
 ```bash
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware \
   --component-versions device-fw_1.0.0/device-fw_1.0.0_component-versions.template.csv --generate-only
 ```
@@ -99,7 +99,7 @@ libfoo,,version-unknown
 python3 docker/lib/binarykb.py build --kb kb.csv --bg ./background-tarballs \
   --release my-kb-2026-11 --out kb/kb.sqlite3
 
-./scripts/scan-sbom.sh --project device-fw --version 1.0.0 \
+./scripts/bomlens.sh --project device-fw --version 1.0.0 \
   --target "./device.bin" --firmware --binary-kb ./kb --generate-only
 ```
 

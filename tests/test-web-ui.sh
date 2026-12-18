@@ -32,7 +32,7 @@ cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$WORK"; }
 trap cleanup EXIT
 
 echo "== starting server.py standalone (SBOM_OUTPUT_DIR=$OUT, port $PORT) =="
-# An extra --mount scan target, as scan-sbom.sh --ui --mount would pass it:
+# An extra --mount scan target, as bomlens.sh --ui --mount would pass it:
 # "<container path>|<host path>" (one per line). A bogus second entry must be
 # dropped with a warning, not break startup.
 SCANROOT="$WORK/scanroot"; mkdir -p "$SCANROOT/etc"
@@ -1624,7 +1624,7 @@ else
     fail "safe_scan_dir extra-root boundary failed (see assertion above)"
 fi
 
-echo "== Yocto build directory detection (parity with scripts/scan-sbom.sh) =="
+echo "== Yocto build directory detection (parity with scripts/bomlens.sh) =="
 # The UI must read a Yocto build directory exactly as the CLI does, or the same
 # folder would be analyzed one way from a terminal and another from the browser.
 YFIX="$WORK/yocto-fixtures"
@@ -1733,7 +1733,7 @@ else
     fail "Yocto detection parity failed (see assertion above)"
 fi
 
-echo "== nested_rootfs_hint: mirrors scan-sbom.sh's shape check for the web UI's deep source scan =="
+echo "== nested_rootfs_hint: mirrors bomlens.sh's shape check for the web UI's deep source scan =="
 if python3 - "$ROOT_DIR" <<'PY'
 import os, sys, tempfile
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
@@ -1748,7 +1748,7 @@ with tempfile.TemporaryDirectory() as root:
     # Same four fixtures, same names and shapes, as
     # tests/test-input-routing.sh's "nested_rootfs_hint" section,
     # kept in sync deliberately (see the comment on nested_rootfs_hint in
-    # scripts/scan-sbom.sh and in this file's own nested_rootfs_hint).
+    # scripts/bomlens.sh and in this file's own nested_rootfs_hint).
 
     # A directory that is itself a rootfs (etc/ + 2 of bin/sbin/usr/lib/var)
     # gets no hint -- it has nothing to add there, this check exists only for
@@ -1781,7 +1781,7 @@ PY
 then
     pass "nested_rootfs_hint matches the CLI's shape check (self/wrapped/one-level/none)"
 else
-    fail "nested_rootfs_hint parity with scan-sbom.sh failed (see assertion above)"
+    fail "nested_rootfs_hint parity with bomlens.sh failed (see assertion above)"
 fi
 
 # A deep source scan copies and builds the folder the user chose (the added
@@ -4098,7 +4098,7 @@ cfg = {
     "target": "https://example.com/acme/widget.git",
     # What the Overview prints as the scan's provenance when `target` cannot say
     # it (an uploaded filename, a scanned folder). Part of the sidecar contract:
-    # scan-sbom.sh writes the same key for CLI runs.
+    # bomlens.sh writes the same key for CLI runs.
     "sourceLabel": "",
     "project": "cfg",
     "version": "2.0",
@@ -4773,7 +4773,7 @@ chmod +x "$WORK/bin/run-scan"
 # A Yocto build directory, offered to the stub server as a picked scan target.
 # Pointing the directory input at one must analyze the image SBOM the build
 # published instead of scanning the build tree — the same decision the CLI makes
-# (scripts/scan-sbom.sh), which is why the detection lives in both.
+# (scripts/bomlens.sh), which is why the detection lives in both.
 YOCTOROOT="$WORK/poky-build"
 mkdir -p "$YOCTOROOT/conf" "$YOCTOROOT/tmp/deploy/images/qemux86-64"
 echo 'BBLAYERS = "x"' > "$YOCTOROOT/conf/bblayers.conf"
@@ -5231,7 +5231,7 @@ fi
 
 echo "== opt-in image defaults follow SBOM_SCANNER_IMAGE (docker run -e MODE=UI) =="
 # A UI started directly with only SBOM_SCANNER_IMAGE resolves the same sibling
-# images as scan-sbom.sh --ui (optin_image_ref there); each SBOM_*_IMAGE wins.
+# images as bomlens.sh --ui (optin_image_ref there); each SBOM_*_IMAGE wins.
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import os, subprocess, sys
 web = os.path.join(sys.argv[1], "docker", "web")
@@ -5932,7 +5932,7 @@ else
 fi
 
 # The source folder's lock, shared with the command line (take_source_lock in
-# scripts/scan-sbom.sh): the server takes it on the user's own folder before it
+# scripts/bomlens.sh): the server takes it on the user's own folder before it
 # copies the folder, holds it until the scan ends, and tells the scanner so.
 echo "== source folder lock: taken before the copy, shared with the command line =="
 LK="$WORK/lk"; mkdir -p "$LK/state" "$LK/out" "$LK/added/rust" "$LK/log"
@@ -5970,7 +5970,7 @@ lk_shell_key() { # <script> <path>
       source_lock_key "$2" )
 }
 # The key the command line computes for this folder as Git Bash names it.
-LK_KEY="$(lk_shell_key "$ROOT_DIR/scripts/scan-sbom.sh" 'C:/Users/Dev/added/rust')"
+LK_KEY="$(lk_shell_key "$ROOT_DIR/scripts/bomlens.sh" 'C:/Users/Dev/added/rust')"
 LK_LOCK="$LK/state/$LK_KEY.lock"
 lk_scan() { # <version> -> SSE body in $LK/<version>.sse
     curl -sN "$LK_BASE/scan-stream?project=rust&version=$1&source=scan-target-src&target=$LK/added/rust" > "$LK/$1.sse" 2>/dev/null
@@ -5982,7 +5982,7 @@ lk_copies() { find "$LK/out/.srccopy" -mindepth 1 -maxdepth 1 2>/dev/null | wc -
 # a picked folder maps to the host path the command line would name.
 LK_ROWS=""
 for p in 'C:/Users/Dev/rt' 'C:\Users\Dev\rt' 'c:/users/dev/rt/' 'C:\Users\Dev\rt\' 'C:' 'C:/' '/home/u/rt' '/home/u/rt/' '/Users/Ünï/rt'; do
-    LK_ROWS="$LK_ROWS$p|$(lk_shell_key "$ROOT_DIR/scripts/scan-sbom.sh" "$p")|$(lk_shell_key "$ROOT_DIR/docker/entrypoint.sh" "$p")"$'\n'
+    LK_ROWS="$LK_ROWS$p|$(lk_shell_key "$ROOT_DIR/scripts/bomlens.sh" "$p")|$(lk_shell_key "$ROOT_DIR/docker/entrypoint.sh" "$p")"$'\n'
 done
 if python3 - "$ROOT_DIR" "$LK_ROWS" "$LK" <<'PY'
 import os, sys
@@ -6496,7 +6496,7 @@ fi
 # This path (the in-process scan) is a subprocess env var, not a docker-run
 # argv or a shell command line, so a legal entity name reaches it byte for
 # byte -- no comma/parens/ampersand stripping, matching --sbom-author on the
-# CLI (see stamp-document-metadata.sh's jq --arg, and scan-sbom.sh's own
+# CLI (see stamp-document-metadata.sh's jq --arg, and bomlens.sh's own
 # printf %q path, both verified end to end for the same two values below).
 rm -f "$WORK/stub-env"
 sse_events "project=auth3&version=1.0&source=current-dir&sbom_author=$(urlenc 'SK Telecom Co., Ltd.')" >/dev/null
@@ -6874,7 +6874,7 @@ assert server._env_flag_value("O'Reilly Media") == "O'Reilly Media", server._env
 # parentheses around them (a legal entity name may need those too, e.g. a
 # "(주)" prefix); the result is inert literal text, not two bytes short of a
 # shell command. This value is not a shell string anywhere it goes (see the
-# SBOM_AUTHOR forwarding tests above and scan-sbom.sh's own printf %q path),
+# SBOM_AUTHOR forwarding tests above and bomlens.sh's own printf %q path),
 # but the sanitizer keeps stripping $ and ` anyway as its own docstring's
 # defense-in-depth describes.
 mangled = server._env_flag_value("Evil $(touch /tmp/PWNED) `touch /tmp/PWNED2`")
@@ -6942,7 +6942,7 @@ fi
 
 echo "== a HuggingFace dataset in the AI-model field runs as DATASET here =="
 # A dataset id has the model id's owner/name form, so the address or the
-# "datasets/" prefix tells them apart, as in scan-sbom.sh. It needs neither
+# "datasets/" prefix tells them apart, as in bomlens.sh. It needs neither
 # Docker nor the AI image: this server has neither and the scan still starts.
 echo ok > "$STUB_MODE_FILE"
 for pair in "datasets%2Fallenai%2Ftulu-3-sft-mixture|hf:allenai/tulu-3-sft-mixture" \
@@ -7105,7 +7105,7 @@ else
     fail "bsi-tr-03183-2 conformance_profile" "$(cat "$WORK/stub-env")"
 fi
 # An unrecognized value is not a client error (unlike usage=): it warns and
-# falls back to the per-mode default, same rule scan-sbom.sh applies to an
+# falls back to the per-mode default, same rule bomlens.sh applies to an
 # unknown --conformance-profile.
 rm -f "$WORK/stub-env"
 events=$(sse_events "project=cp3&version=1.0&source=current-dir&conformance_profile=bogus")
@@ -8695,7 +8695,7 @@ import sys; sys.path.insert(0, '$ROOT_DIR/docker/web')
 import server; print(server.build_android_image(34, lambda l: None))" 2>&1)
 [ "$nc" = "(False, 'no-consent', '')" ] && pass "build_android_image refuses without recorded consent" || fail "no-consent" "$nc"
 # The host path of the launcher's recipe only feeds the command shown to the
-# user. scan-sbom.sh --ui passes it; a relative path or one with a control
+# user. bomlens.sh --ui passes it; a relative path or one with a control
 # character is dropped, and the status answer and the scan error both carry it.
 if SBOM_OUTPUT_DIR="$WORK/android-out" python3 -I - "$ROOT_DIR" <<'AHPY'
 import os, sys
@@ -8720,11 +8720,11 @@ then
 else
     fail "BOMLENS_ANDROID_HOST_BUILD_DIR is not validated or not reported"
 fi
-if grep -q 'BOMLENS_ANDROID_HOST_BUILD_DIR=$REPO_DIR/docker/android' "$ROOT_DIR/scripts/scan-sbom.sh" \
-   && grep -q '"${UI_ANDROID_FLAGS\[@\]}"' "$ROOT_DIR/scripts/scan-sbom.sh"; then
-    pass "scan-sbom.sh --ui passes the checkout's docker/android host path to the UI"
+if grep -q 'BOMLENS_ANDROID_HOST_BUILD_DIR=$REPO_DIR/docker/android' "$ROOT_DIR/scripts/bomlens.sh" \
+   && grep -q '"${UI_ANDROID_FLAGS\[@\]}"' "$ROOT_DIR/scripts/bomlens.sh"; then
+    pass "bomlens.sh --ui passes the checkout's docker/android host path to the UI"
 else
-    fail "scan-sbom.sh --ui does not pass BOMLENS_ANDROID_HOST_BUILD_DIR"
+    fail "bomlens.sh --ui does not pass BOMLENS_ANDROID_HOST_BUILD_DIR"
 fi
 
 echo ""
@@ -8939,12 +8939,12 @@ fi
 
 echo ""
 echo "== entrypoint SOURCE mode prints the CLI's iOS/Swift notes =="
-# The CLI prints the UIKit note in scan-sbom.sh, so a web UI scan (which runs the
+# The CLI prints the UIKit note in bomlens.sh, so a web UI scan (which runs the
 # entrypoint in SOURCE mode) never showed it. The entrypoint now prints the same
 # two sentences in its SOURCE branch only: a CLI run reaches it in POSTPROCESS
 # mode, so the CLI log does not get them twice.
 EP="$ROOT_DIR/docker/entrypoint.sh"
-CLI="$ROOT_DIR/scripts/scan-sbom.sh"
+CLI="$ROOT_DIR/scripts/bomlens.sh"
 src_branch=$(awk '/^    SOURCE\)$/{on=1} /^    POSTPROCESS\)$/{on=0} on' "$EP")
 cli_info=$(grep -o 'iOS/Swift: SPM (Package.resolved) and CocoaPods[^"]*' "$CLI" | head -n 1)
 cli_warn=$(grep -o 'Dependencies that come from the Apple platform (UIKit[^"]*' "$CLI" | head -n 1)
@@ -8968,7 +8968,7 @@ sw_lang=$(bash -c '. "$1"; detect_lang "$2"' _ "$ROOT_DIR/docker/lib/source-dete
 echo ""
 echo "== entrypoint SOURCE mode prints the CLI's C/C++ and no-manifest notes =="
 # The same move for the C/C++ note and the note for a folder with no package
-# manifest: every line scan-sbom.sh prints for LANG_DET cpp or unknown is in the
+# manifest: every line bomlens.sh prints for LANG_DET cpp or unknown is in the
 # entrypoint's SOURCE branch, and none of them in its POSTPROCESS branch.
 nt_missing=""
 for nt_lang in cpp unknown; do

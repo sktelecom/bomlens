@@ -4,7 +4,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 
 # 문제 해결
 
-[비개발자 빠른 시작](no-cli.ko.md)의 데스크톱 앱과 더블클릭 웹 UI(`sbom-ui.bat`)에서 생기는 문제의 조치 방법입니다. 사내 네트워크에서 생기는 문제는 [사내 네트워크](../guides/company-network.ko.md)에 있습니다.
+[비개발자 빠른 시작](no-cli.ko.md)의 데스크톱 앱과 더블클릭 웹 UI(`bomlens-ui.bat`)에서 생기는 문제의 조치 방법입니다. 사내 네트워크에서 생기는 문제는 [사내 네트워크](../guides/company-network.ko.md)에 있습니다.
 
 ## 막혔을 때
 
@@ -24,14 +24,14 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 - **브라우저가 자동으로 안 열려요**: 주소창에 `http://localhost:8080`을 직접 입력하세요.
   8080이 사용 중이면 런처가 비어 있는 다음 포트로 옮기고 그 주소를 출력하므로, 그 주소를 쓰세요.
   포트를 직접 정하려면 아래 설정 파일에 `UI_PORT=9090`을 넣으세요. 데스크톱 앱은 비어 있는 로컬 포트를
-  알아서 고르므로 바꿀 것이 없습니다. 터미널에서 `scan-sbom.sh --ui`를 실행할 때 포트가 사용 중이면
-  메시지와 함께 멈추고 쓸 수 있는 포트를 알려 줍니다. 예: `UI_PORT=8081 ./scripts/scan-sbom.sh --ui`.
+  알아서 고르므로 바꿀 것이 없습니다. 터미널에서 `bomlens.sh --ui`를 실행할 때 포트가 사용 중이면
+  메시지와 함께 멈추고 쓸 수 있는 포트를 알려 줍니다. 예: `UI_PORT=8081 ./scripts/bomlens.sh --ui`.
 - **디스크 공간이 부족하다는 메시지가 나와요**: Docker 엔진의 여유 공간이 받을 이미지 크기에 2GB를 더한
   값보다 적다는 뜻입니다. [디스크 공간은 어떻게 비우나요?](../reference/docker-image.ko.md#디스크-공간은-어떻게-비우나요)를 보거나,
   `BOMLENS_SKIP_DISK_CHECK=1`을 지정해 그대로 시도하세요.
 - **사내 저장소가 로그인을 요구해요**: 사내 저장소에서 내려받는 Maven이나 Gradle 프로젝트는 본인의
   `~/.m2/settings.xml`이나 `~/.gradle/gradle.properties`에 인증 정보가 있어야 합니다. 데스크톱 앱은 이 파일을
-  읽기 전용으로 스캔에 넘기지만, 더블클릭하는 `sbom-ui.bat`은 넘기지 않으므로 이런 프로젝트는 데스크톱 앱이나 `scan-sbom.bat`으로 스캔합니다.
+  읽기 전용으로 스캔에 넘기지만, 더블클릭하는 `bomlens-ui.bat`은 넘기지 않으므로 이런 프로젝트는 데스크톱 앱이나 `bomlens.bat`으로 스캔합니다.
   [자바(Maven) 프로젝트는 어떻게 스캔하나요?](../guides/java-maven.ko.md#사내-저장소도-되나요)를 보세요.
 - **사내 네트워크에서 "이미지 다운로드에 실패했습니다"가 떠요**: 이미지는 Docker 엔진이 내려받으므로
   엔진에 프록시를 설정해야 합니다. [Docker 엔진 자체의 프록시와 인증서는 어떻게 하나요?](../guides/company-network.ko.md#docker-엔진-자체의-프록시와-인증서는-어떻게-하나요)를 보세요.
@@ -77,8 +77,8 @@ codesign --force --deep -s - /Applications/BomLens.app
 
 ## 설정 파일 (명령줄 불필요)
 
-명령 프롬프트에서 설정한 환경변수는 `.bat`을 더블클릭할 때 적용되지 않습니다. 그래서 `sbom-ui.bat`과
-`check-setup.bat`은 텍스트 파일도 함께 읽습니다. `scan-sbom.bat`과 데스크톱 앱은 이 파일을 읽지 않습니다. `scripts\bomlens.settings.example.txt`를 같은 폴더에
+명령 프롬프트에서 설정한 환경변수는 `.bat`을 더블클릭할 때 적용되지 않습니다. 그래서 `bomlens-ui.bat`과
+`check-setup.bat`은 텍스트 파일도 함께 읽습니다. `bomlens.bat`과 데스크톱 앱은 이 파일을 읽지 않습니다. `scripts\bomlens.settings.example.txt`를 같은 폴더에
 `bomlens.settings.txt`로 복사한 뒤 필요한 줄의 주석을 해제하세요.
 
 ```

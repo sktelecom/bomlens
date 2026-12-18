@@ -25,20 +25,20 @@ description: GitHub URL, ZIP, 로컬 소스, 기존 SBOM, Yocto 빌드 디렉터
 
 > **Windows 사용자**: 아래 명령은 macOS/Linux 기준입니다. 다음 중 하나를 고르세요. 설치는 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
 >
-> - `./scripts/scan-sbom.sh`를 `scripts\scan-sbom.bat`로 바꿔 실행합니다 (Git Bash 필요).
+> - `./scripts/bomlens.sh`를 `scripts\bomlens.bat`로 바꿔 실행합니다 (Git Bash 필요).
 > - WSL2에서는 명령을 그대로 실행합니다.
-> - CLI 없이 쓰려면 `scripts\sbom-ui.bat`을 더블클릭합니다.
+> - CLI 없이 쓰려면 `scripts\bomlens-ui.bat`을 더블클릭합니다.
 
 ```bash
 # Docker 20.10+ 필요. 스캐너 이미지는 첫 스캔이 릴리스에 맞는 것을 받습니다.
 
 # 편의를 위해 스크립트 경로를 변수로 둡니다.
-SBOM=/path/to/bomlens/scripts/scan-sbom.sh
+SBOM=/path/to/bomlens/scripts/bomlens.sh
 ```
 
 ## 한눈에 보기
 
-아래 모든 명령의 `$SBOM`은 [공통 준비](#공통-준비)에서 정의한 스크립트 경로 변수입니다. 그 단계를 건너뛰었다면 `$SBOM` 자리에 `scan-sbom.sh`의 전체 경로를 그대로 넣으면 됩니다.
+아래 모든 명령의 `$SBOM`은 [공통 준비](#공통-준비)에서 정의한 스크립트 경로 변수입니다. 그 단계를 건너뛰었다면 `$SBOM` 자리에 `bomlens.sh`의 전체 경로를 그대로 넣으면 됩니다.
 
 | 입력 형태 | 모드 | 핵심 명령(요약) | 산출물 |
 |-----------|------|-----------------|--------|
