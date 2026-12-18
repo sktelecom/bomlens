@@ -26,6 +26,10 @@ command -v jq >/dev/null 2>&1 || { echo "[ERROR] jq is required for merge unit t
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+# The sections below test the merge of separate SBOMs into a product (MERGE
+# mode), which keeps each layer's root. The merges a scan makes of its own
+# partial SBOMs leave it off; that is tested at the end.
+export MERGE_LAYER_ROOTS=true
 
 echo "== dedupe: overlapping layers, first layer wins =="
 # good-cyclonedx {express,lodash} + cdxgen-node-managed {lodash,express,axios}:
@@ -158,6 +162,26 @@ if MERGE_ROOT_FROM="$WORK/broken.json" bash "$MERGE" "$out" "server" "1.0" \
 else
     fail "merge failed on malformed MERGE_ROOT_FROM (should fall back)"
 fi
+
+echo "== a scan's own merge (no MERGE_LAYER_ROOTS): roots dropped, edges kept as they are =="
+cat > "$WORK/scan.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"application","name":"trelay","version":"1.0","bom-ref":"pkg:generic/trelay@1.0"}},
+ "components":[{"type":"library","name":"a","version":"1","purl":"pkg:generic/a@1","bom-ref":"pkg:generic/a@1"}],
+ "dependencies":[{"ref":"pkg:generic/trelay@1.0","dependsOn":["pkg:generic/a@1"]}]}
+EOF
+cat > "$WORK/vend.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"application","name":"vendored","version":"1.0"}},
+ "components":[{"type":"library","name":"zlib","version":"1.2.13","purl":"pkg:github/madler/zlib@v1.2.13","bom-ref":"pkg:github/madler/zlib@v1.2.13"}]}
+EOF
+env -u MERGE_LAYER_ROOTS bash "$MERGE" "$out" "trelay" "1.0" "$WORK/scan.json" "$WORK/vend.json" > "$WORK/own.log" 2>&1
+[ "$(jq '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot"))] | length' "$out")" = 0 ] \
+    && [ "$(jq '.components | length' "$out")" = 2 ] \
+    && pass "no layer root is added to a scan's own merge" || fail "own merge: $(jq -c '[.components[].name]' "$out")"
+[ "$(jq -c '[.dependencies[] | select(.ref == "pkg:generic/trelay@1.0") | .dependsOn[]]' "$out")" = '["pkg:generic/a@1"]' ] \
+    && [ "$(jq -r '.metadata.component["bom-ref"] // "none"' "$out")" = none ] \
+    && pass "the scan root's edges are kept for the root the scan restores" || fail "own merge edges: $(jq -c .dependencies "$out")"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
