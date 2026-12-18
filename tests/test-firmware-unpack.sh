@@ -2736,18 +2736,25 @@ echo "== a self-built C library states its release in its name and its banner ==
 
 if command -v python3 >/dev/null 2>&1; then
     LIBC_TREE="$(mktemp -d)"
-    mkdir -p "$LIBC_TREE/lib" "$LIBC_TREE/opt/lib"
-    printf '\177ELF\0\0GNU C Library stable release version 2.27, by nobody.\0' > "$LIBC_TREE/lib/libc-2.27.so"
-    printf '\177ELF\0\0no banner here\0' > "$LIBC_TREE/opt/lib/libc-2.31.so"
+    mkdir -p "$LIBC_TREE/name" "$LIBC_TREE/banner" "$LIBC_TREE/other" \
+             "$LIBC_TREE/p1_extract/lib" "$LIBC_TREE/p2_extract/lib"
+    printf '\177ELF\0GNU C Library\0' > "$LIBC_TREE/name/libc-2.31.so"
+    printf '\177ELF\0GNU C Library (GNU libc) stable release version 2.27.\0' > "$LIBC_TREE/banner/libc.so.6"
+    printf '\177ELF\0nothing\0' > "$LIBC_TREE/other/libc.so.6"
+    printf '\177ELF\0musl libc (x86_64)\0Version 1.2.4\0' > "$LIBC_TREE/other/libc-1.2.so"
+    printf '\177ELF\0uClibc\0' > "$LIBC_TREE/other/libuClibc-1.0.1.so"
+    printf '\177ELF\0GNU C Library stable release version 2.17.\0' > "$LIBC_TREE/p1_extract/lib/libc.so.6"
+    printf '\177ELF\0GNU C Library stable release version 2.19.\0' > "$LIBC_TREE/p2_extract/lib/libc.so.6"
     libc_out="$(python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" "$LIBC_TREE" 2>/dev/null)"
-    for ver in 2.27 2.31; do
-        if printf '%s' "$libc_out" | jq -e --arg v "$ver" \
-            'any(.[]; .name == "glibc" and .version == $v and .cpe == ("cpe:2.3:a:gnu:glibc:" + $v + ":*:*:*:*:*:*:*"))' >/dev/null; then
-            pass "glibc $ver is identified with its CPE"
-        else
-            fail "glibc $ver was not identified" "$libc_out"
-        fi
-    done
+    if printf '%s' "$libc_out" | jq -e '
+          [.[] | select(.name == "glibc") | .version] | sort == ["2.17", "2.19", "2.27", "2.31"]' >/dev/null; then
+        pass "glibc is read from a GNU library's name or banner, in every partition"
+    else
+        fail "glibc releases are wrong" "$libc_out"
+    fi
+    printf '%s' "$libc_out" | jq -e 'all(.[] | select(.name == "glibc");
+          .cpe == ("cpe:2.3:a:gnu:glibc:" + .version + ":*:*:*:*:*:*:*"))' >/dev/null \
+        && pass "each glibc release carries its CPE" || fail "a glibc CPE is wrong" "$libc_out"
     rm -rf "$LIBC_TREE"
 fi
 

@@ -35,6 +35,7 @@ Two provenance rules follow from the same measurement:
 Every judgement records the string it came from and the file it was in, so the
 claim can be checked.
 """
+import hashlib
 import json
 import os
 import re
@@ -51,7 +52,7 @@ TOOLCHAIN = re.compile(
 )
 
 # unblob names each nesting level `<something>_extract/`, and the carve pass adds
-# `<image>.extracted/`. The same rootfs lands under both, so one file is seen twice.
+# `<image>.extracted/`. They are left out of the path reported.
 MARKER = re.compile(r".*(?:_extract/|\.extracted/)")
 
 # A firmware rootfs is attacker-supplied. Bound both the file count and the size of
@@ -91,6 +92,7 @@ def load_entries(path):
                 "re": re.compile(e["pattern"]),
                 # Optional: read the version from the file's own name too.
                 "file_re": re.compile(e["filePattern"]) if e.get("filePattern") else None,
+                "requires": e["fileRequires"].encode() if e.get("fileRequires") else b"",
                 "cpe": e.get("cpe"),
             })
         except (KeyError, re.error) as exc:
@@ -125,9 +127,6 @@ def main():
             if os.path.islink(p) or not os.path.isfile(p):
                 continue
             rel = MARKER.sub("", os.path.relpath(p, root), count=1)
-            if rel in seen:
-                continue
-            seen.add(rel)
             if scanned >= MAX_FILES:
                 capped = True
                 break
@@ -137,10 +136,16 @@ def main():
                 blob = open(p, "rb").read()
             except OSError:
                 continue
+            # The same file under two extraction prefixes is read once. Two
+            # partitions holding different files at one path are both read.
+            key = (rel, hashlib.sha256(blob).digest())
+            if key in seen:
+                continue
+            seen.add(key)
             scanned += 1
             for e in entries:
                 m = e["file_re"].match(fn) if e["file_re"] else None
-                if m and not TOOLCHAIN.search(rel):
+                if m and e["requires"] in blob and not TOOLCHAIN.search(rel):
                     found.setdefault((e["name"], m.group(1)), {
                         "file": rel, "evidence": fn, "cpe": e["cpe"]})
             for run in PRINTABLE.findall(blob):
