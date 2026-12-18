@@ -136,6 +136,12 @@ A component with no version, or with no package PURL and no CPE the index was as
 
 The scan prints "This product uses NVD data but is not endorsed or certified by the NVD.", and the image carries the data attribution in `/opt/cve-bin-tool-home/CVE-DATA-NOTICE.txt`. OSV (Open Source Vulnerabilities) advisories are not bundled, to keep share-alike data out of the redistributed image.
 
+When a kernel image's banner names the running release and modules of that release are present, a module built for another release with no `lib/modules` directory of its own is listed as `linux_kernel` with `bomlens:kernelMatch=other-build` and is not matched. Without a kernel image, or when the banner and the modules disagree, every release is matched. A release that only modules name carries `bomlens:kernelInferredFrom=module`. `FW_KERNEL_MAX_VERSIONS` (default 2) caps the releases reported.
+
+A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem and no other kind of evidence beside it (an error message, a configuration name, the engine's symbols), carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
+
+Language runtimes are read from the files that state their release: the Java `release` file, Python's `patchlevel.h` or build string, `node_version.h`, Perl's library directory and `php_version.h`. The packages a wheel or package carries under `_vendor` are read from its `vendor.txt`, or else from their dist-info metadata or version constants.
+
 ## License note
 
 The firmware image contains GPL tools (cve-bin-tool, sasquatch, and some extractors that unblob depends on). The shell scripts only invoke them as separate processes, so copyleft does not propagate into our code, but redistributing GPL binaries in an image carries the obligation to include the license texts and offer the source. For the full inventory, see [Bundled tool licenses](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md). The GPL analysis tools live only in this firmware image. Every image including the base one is Debian-based, though, so all of them also carry GPL system packages; source directions for those are in the same document.

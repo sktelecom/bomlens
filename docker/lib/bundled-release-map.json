@@ -1,0 +1,25 @@
+{
+  "_comment": [
+    "Products whose binary states the version of one of its own tools apart from",
+    "the release it was shipped with. Read by refine-firmware-identity.py.",
+    "",
+    "`toolVersion` matches the tool's version as identification reports it. Each",
+    "source names files (a regular expression on the path inside the root",
+    "filesystem) and a pattern, matched on the file's printable strings joined by",
+    "newlines, whose first group is the release. The release replaces the version",
+    "only when every source of the component's own installation agrees on it.",
+    "`otherDistribution` matches text that marks another distribution."
+  ],
+  "entries": [
+    {
+      "name": "mysql",
+      "toolVersion": "^1[0-5]\\.[0-9]+$",
+      "otherDistribution": "(?i)mariadb|percona|(?:version='|MYSQL_SERVER_VERSION\\s+\"|Distrib )\\d+\\.\\d+\\.\\d+-\\d",
+      "sources": [
+        { "path": "(^|/)mysql_config$", "pattern": "(?m)^version='(\\d+\\.\\d+\\.\\d+)" },
+        { "path": "(^|/)mysql_version\\.h$", "pattern": "MYSQL_SERVER_VERSION\\s+\"(\\d+\\.\\d+\\.\\d+)" },
+        { "path": "(^|/)mysql[a-z_]*$", "pattern": "Ver \\d+\\.\\d+ Distrib (\\d+\\.\\d+\\.\\d+)" }
+      ]
+    }
+  ]
+}

@@ -1094,6 +1094,23 @@ if [ "$extra_scanned" -gt 0 ] \
     done | jq -s 'add // []' > "$EXTRA_COMPS"
 fi
 
+# Runtimes that state their release in a file, and the packages a wheel carries
+# under _vendor. They join the version-string set for the merge.
+if command -v python3 >/dev/null 2>&1; then
+    if python3 "$SCRIPT_DIR/identify-embedded-runtimes.py" "$ROOTFS" \
+            "$WORK/pkg-comps.json" "$WORK/bin-comps.json" > "$WORK/embedded.json" \
+       && jq -s 'add // []' "$VERSTR_COMPS" "$WORK/embedded.json" > "$WORK/verstr-merged.json"; then
+        mv "$WORK/verstr-merged.json" "$VERSTR_COMPS"
+    fi
+fi
+
+# A product identified by the version of one of its tools takes the release its
+# other files state, before the merge compares versions.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/refine-firmware-identity.py" release "$ROOTFS" \
+        "$WORK/pkg-comps.json" "$WORK/bin-comps.json" || true
+fi
+
 # The two passes find the same component and describe it differently, so the
 # dedupe key cannot be the purl. syft's binary classifier reports
 # `openssl 1.0.2h` as type `application` with `pkg:generic/openssl@1.0.2h`;
@@ -1157,7 +1174,10 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
         + (if ($props  | length) > 0 then {properties: $props} else {} end)
         + (if ($lics   | length) > 0 then {licenses: $lics} else {} end)
         + (if ($occ    | length) > 0
-           then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end);
+           then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end)
+      # A kernel release that is not the running one keeps no CPE, whichever
+      # pass offered one.
+      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end;
 
     def mergeable: (.type // "library") as $t | $t == "library" or $t == "application";
 
@@ -1252,6 +1272,12 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     | ($keep + $merged)
     | sort_by(.purl // ((.name // "") + "@" + (.version // "")))
 ' > "$WORK/merged.json"
+
+# A component one `name/version` string alone stands for, with no file of the
+# product in the rootfs, is marked low confidence and keeps no CPE.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/refine-firmware-identity.py" confidence "$ROOTFS" "$WORK/merged.json" || true
+fi
 
 # --------------------------------------------------------
 # ④.6 CPE -> CVE matching is not done here. entrypoint.sh runs

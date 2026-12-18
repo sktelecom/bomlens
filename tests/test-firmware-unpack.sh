@@ -567,7 +567,7 @@ echo "== a cap the warning tells you to raise can actually be raised =="
 for v in FW_VERSTR_MAX_FILES FW_VERSTR_MAX_BYTES FW_ELF_MAX_FILES \
          FW_KERNEL_MAX_FILES FW_KERNEL_MAX_BYTES FW_KERNEL_MAX_VERSIONS \
          FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS \
-         FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST; do
+         FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST FW_LOW_CONFIDENCE_CVE; do
     if grep -q -- "-e $v=" "$ROOT_DIR/scripts/scan-sbom.sh"; then
         pass "$v reaches the container"
     else
@@ -876,10 +876,11 @@ PY
     fi
 
     if printf '%s' "$kernel_out" | jq -e \
-        '[.[] | select(.name == "linux_kernel")] | length == 1' >/dev/null 2>&1; then
-        pass "only the strongest-grade version is reported when a stronger one exists"
+        '([.[] | select(.name == "linux_kernel") | .version] | sort) == ["4.4.153", "5.10.177"]
+         and all(.[]; has("cpe"))' >/dev/null 2>&1; then
+        pass "a second image's banner is reported beside the matching release"
     else
-        fail "more than one kernel version was reported" "$kernel_out"
+        fail "a kernel image's release was lost" "$kernel_out"
     fi
 
     # cpe:/a:, not cpe:/o: -- firmware-cpe-match.py's parser only reads part
@@ -2731,6 +2732,389 @@ got="$(cbt_failure_cause "$CAUSE_DIR/box.log")"
     && pass "an empty or missing log gives no cause" \
     || fail "an empty or missing log gave a cause"
 rm -rf "$CAUSE_DIR"
+
+echo "== a self-built C library states its release in its name and its banner =="
+
+if command -v python3 >/dev/null 2>&1; then
+    LIBC_TREE="$(mktemp -d)"
+    mkdir -p "$LIBC_TREE/name" "$LIBC_TREE/banner" "$LIBC_TREE/other" \
+             "$LIBC_TREE/p1_extract/lib" "$LIBC_TREE/p2_extract/lib"
+    printf '\177ELF\0GNU C Library\0' > "$LIBC_TREE/name/libc-2.31.so"
+    printf '\177ELF\0GNU C Library (GNU libc) stable release version 2.27.\0' > "$LIBC_TREE/banner/libc.so.6"
+    printf '\177ELF\0nothing\0' > "$LIBC_TREE/other/libc.so.6"
+    printf '\177ELF\0musl libc (x86_64)\0Version 1.2.4\0' > "$LIBC_TREE/other/libc-1.2.so"
+    printf '\177ELF\0uClibc\0' > "$LIBC_TREE/other/libuClibc-1.0.1.so"
+    printf '\177ELF\0GNU C Library stable release version 2.17.\0' > "$LIBC_TREE/p1_extract/lib/libc.so.6"
+    printf '\177ELF\0GNU C Library stable release version 2.19.\0' > "$LIBC_TREE/p2_extract/lib/libc.so.6"
+    libc_out="$(python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" "$LIBC_TREE" 2>/dev/null)"
+    if printf '%s' "$libc_out" | jq -e '
+          [.[] | select(.name == "glibc") | .version] | sort == ["2.17", "2.19", "2.27", "2.31"]' >/dev/null; then
+        pass "glibc is read from a GNU library's name or banner, in every partition"
+    else
+        fail "glibc releases are wrong" "$libc_out"
+    fi
+    printf '%s' "$libc_out" | jq -e 'all(.[] | select(.name == "glibc");
+          .cpe == ("cpe:2.3:a:gnu:glibc:" + .version + ":*:*:*:*:*:*:*"))' >/dev/null \
+        && pass "each glibc release carries its CPE" || fail "a glibc CPE is wrong" "$libc_out"
+    rm -rf "$LIBC_TREE"
+fi
+
+echo "== a tool version is replaced by the release the image states =="
+
+if command -v python3 >/dev/null 2>&1; then
+    REL_TREE="$(mktemp -d)"
+    mkdir -p "$REL_TREE/usr/bin"
+    printf "#!/bin/sh\nversion='5.7.99'\n" > "$REL_TREE/usr/bin/mysql_config"
+    jq -n '[{name:"mysql",version:"14.14",type:"application",purl:"pkg:generic/mysql@14.14",
+             cpe:"cpe:2.3:a:oracle:mysql:14.14:*:*:*:*:*:*:*",
+             properties:[{name:"syft:location:0:path",value:"/usr/bin/mysql"}]},
+            {name:"other",version:"14.14",cpe:"cpe:/a:x:other:14.14"}]' > "$REL_TREE/comps.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+    if jq -e '.[0] | .version == "5.7.99" and .purl == "pkg:generic/mysql@5.7.99"
+               and .cpe == "cpe:2.3:a:oracle:mysql:5.7.99:*:*:*:*:*:*:*"
+               and any(.properties[]; .name == "bomlens:toolVersion" and .value == "14.14")' \
+        "$REL_TREE/comps.json" >/dev/null; then
+        pass "version, cpe and purl take the release"
+    else
+        fail "the release was not applied" "$(cat "$REL_TREE/comps.json")"
+    fi
+    jq -e '.[1].version == "14.14"' "$REL_TREE/comps.json" >/dev/null \
+        && pass "a product with no entry is left alone" \
+        || fail "an unlisted product was changed"
+    mkdir -p "$REL_TREE/usr/include/mysql"
+    printf '#define MYSQL_SERVER_VERSION "8.0.1"\n' > "$REL_TREE/usr/include/mysql/mysql_version.h"
+    rel_run() {
+        jq -n --arg p "$1" '[{name:"mysql",version:"14.14",evidence:{occurrences:[{location:$p}]}}]' > "$REL_TREE/comps.json"
+        python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+        jq -r '.[0].version' "$REL_TREE/comps.json"
+    }
+    [ "$(rel_run usr/bin/mysql)" = "14.14" ] \
+        && pass "sources that disagree change nothing" \
+        || fail "a release was picked from disagreeing sources" "$(cat "$REL_TREE/comps.json")"
+    rm "$REL_TREE/usr/include/mysql/mysql_version.h"
+    [ "$(rel_run opt/other/bin/mysql)" = "14.14" ] \
+        && pass "a program of another installation keeps its version" \
+        || fail "a release crossed installations" "$(cat "$REL_TREE/comps.json")"
+    for other in "10.6.1-MariaDB" "5.7.42-46"; do
+        printf "version='%s'\n" "$other" > "$REL_TREE/usr/bin/mysql_config"
+        [ "$(rel_run usr/bin/mysql)" = "14.14" ] \
+            && pass "a $other source changes nothing" \
+            || fail "another distribution's release was applied" "$other"
+    done
+    rm -rf "$REL_TREE"
+fi
+
+echo "== a module built for another kernel is listed but not matched =="
+
+if command -v python3 >/dev/null 2>&1; then
+    KM_TREE="$(mktemp -d)"
+    mkdir -p "$KM_TREE/lib/modules/5.4.1" "$KM_TREE/usr/lib/extra"
+    printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/a.ko"
+    printf '\0vermagic=3.2.9 SMP\0' > "$KM_TREE/usr/lib/extra/old.ko"
+    km_run() { python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null; }
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'length == 2 and all(.[]; has("cpe"))' >/dev/null \
+        && pass "a modules directory alone excludes nothing" \
+        || fail "a release was excluded with no kernel image" "$km_out"
+    printf '%s' "$km_out" | jq -e 'all(.[]; any(.properties[];
+          .name == "bomlens:kernelInferredFrom" and .value == "module"))' >/dev/null \
+        && pass "a release only modules name is marked as inferred from them" \
+        || fail "the module-inferred mark is missing" "$km_out"
+    printf '\0Linux version 5.4.1 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "5.4.1" and has("cpe"))
+          and any(.[]; .version == "3.2.9" and (has("cpe") | not)
+              and any(.properties[]; .name == "bomlens:kernelMatch"))' >/dev/null \
+        && pass "the banner's release keeps its CPE; a module of another has none" \
+        || fail "the leftover module's release still carries a CPE" "$km_out"
+    printf '\0Linux version 6.1.2 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    rm "$KM_TREE/usr/lib/extra/old.ko"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e '([.[].version] | sort) == ["5.4.1", "6.1.2"] and all(.[]; has("cpe"))' >/dev/null \
+        && pass "a banner no module matches is kept beside the modules' release" \
+        || fail "the banner or the module release was dropped" "$km_out"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "6.1.2"
+          and (any(.properties[]; .name == "bomlens:kernelInferredFrom") | not))' >/dev/null \
+        && pass "the image's release is not marked as inferred" || fail "a banner release was marked" "$km_out"
+    km_out="$(FW_KERNEL_MAX_VERSIONS=1 km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
+        && pass "the version cap counts banner and module releases together" \
+        || fail "the cap was applied per group" "$km_out"
+    mkdir -p "$KM_TREE/lib/modules/4.9.1"
+    for m in b c; do printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/$m.ko"; done
+    for m in a b c; do printf '\0vermagic=4.9.1 SMP\0' > "$KM_TREE/lib/modules/4.9.1/$m.ko"; done
+    printf '\0vermagic=6.1.2 SMP\0' > "$KM_TREE/usr/lib/extra/new.ko"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e 'length == 2 and .[0].version == "6.1.2"' >/dev/null \
+        && pass "releases with more modules do not push out the image's release" \
+        || fail "the image's release was dropped by the default cap" "$km_out"
+    km_out="$(FW_KERNEL_MAX_VERSIONS=1 km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
+        && pass "a cap of one keeps the image's release" \
+        || fail "the image's release was dropped by a cap of one" "$km_out"
+    rm -rf "$KM_TREE/lib/modules"
+    mkdir -p "$KM_TREE/outside/5.4.1" "$KM_TREE/root/lib"
+    ln -s ../../outside "$KM_TREE/root/lib/modules"
+    km_dirs="$(python3 -c 'import importlib.util,sys
+s=importlib.util.spec_from_file_location("k",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(len(m.module_dir_versions(sys.argv[2])))' "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE/root")"
+    [ "$km_dirs" = "0" ] && pass "a linked modules directory is not read" \
+        || fail "the modules directory lookup followed a link" "$km_dirs"
+    printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/usr/lib/extra/a.ko"
+    # The other pass's CPE for the same release goes in the merge.
+    km_merged="$(jq -n --slurpfile a <(echo '[]') \
+        --slurpfile b <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","cpe":"cpe:/a:linux:linux_kernel:3.2.9"}]') \
+        --slurpfile c <(echo '[]') \
+        --slurpfile d <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","properties":[{"name":"bomlens:kernelMatch","value":"other-build"}]}]') \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
+    printf '%s' "$km_merged" | jq -e 'length == 1 and (.[0] | has("cpe") | not)' >/dev/null \
+        && pass "the merged record of another build carries no CPE" \
+        || fail "the merge put a CPE back" "$km_merged"
+    rm -rf "$KM_TREE"
+fi
+
+echo "== a name/version string with no file of the product is low confidence =="
+
+if command -v python3 >/dev/null 2>&1; then
+    LC_TREE="$(mktemp -d)"
+    mkdir -p "$LC_TREE/usr/sbin"
+    : > "$LC_TREE/usr/sbin/webd"
+    sig='[{"name":"php","version":"5.0.0","cpe":"cpe:/a:php:php:5.0.0"}]'
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$LC_TREE" "$LC_TREE/c.json" 2>/dev/null
+    jq -e '.[0] | (has("cpe") | not) and .evidence.identity[0].confidence < 0.5
+           and any(.properties[]; .name == "bomlens:confidence" and .value == "low")
+           and any(.properties[]; .name == "bomlens:suppressedCpe")' "$LC_TREE/c.json" >/dev/null \
+        && pass "the component is marked low confidence and keeps no CPE" \
+        || fail "the header string still carries a CPE" "$(cat "$LC_TREE/c.json")"
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    FW_LOW_CONFIDENCE_CVE=true python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" \
+        confidence "$LC_TREE" "$LC_TREE/c.json" 2>/dev/null
+    jq -e '.[0] | has("cpe")' "$LC_TREE/c.json" >/dev/null \
+        && pass "FW_LOW_CONFIDENCE_CVE=true keeps the CPE" \
+        || fail "the opt-in did not keep the CPE"
+    : > "$LC_TREE/usr/sbin/php-cgi"
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$LC_TREE" "$LC_TREE/c.json"
+    jq -e '.[0] | has("cpe") and (has("evidence") | not)' "$LC_TREE/c.json" >/dev/null \
+        && pass "a file of the product leaves the component as it was" \
+        || fail "a corroborated component was marked" "$(cat "$LC_TREE/c.json")"
+    rm -rf "$LC_TREE"
+fi
+
+echo "== runtimes and vendored packages are read from their own files =="
+
+if command -v python3 >/dev/null 2>&1; then
+    RT_TREE="$(mktemp -d)"
+    mkdir -p "$RT_TREE/usr/lib/python3.9/site-packages/tool/_vendor" "$RT_TREE/usr/include/python3.9" \
+             "$RT_TREE/usr/include/node" "$RT_TREE/usr/lib/perl5/5.30.1" "$RT_TREE/opt/jre/lib"
+    : > "$RT_TREE/usr/lib/python3.9/os.py"
+    printf '#define PY_VERSION "3.9.7"\n' > "$RT_TREE/usr/include/python3.9/patchlevel.h"
+    printf '#define NODE_MAJOR_VERSION 18\n#define NODE_MINOR_VERSION 2\n#define NODE_PATCH_VERSION 0\n' \
+        > "$RT_TREE/usr/include/node/node_version.h"
+    : > "$RT_TREE/usr/lib/perl5/5.30.1/strict.pm"
+    printf 'JAVA_VERSION="11.0.9"\n' > "$RT_TREE/opt/jre/release"
+    printf '# comment\nsix==1.15.0\n    msgpack==1.0.0\n' \
+        > "$RT_TREE/usr/lib/python3.9/site-packages/tool/_vendor/vendor.txt"
+    python3 - "$RT_TREE/usr/lib/wheel-1.0-py3-none-any.whl" <<'WHEEL'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("wheel/_vendor/vendor.txt", "packaging==20.4\n")
+WHEEL
+    printf '%s' '[{"name":"python","version":"3.9.1","cpe":"cpe:/a:python:python:3.9.1",
+        "evidence":{"occurrences":[{"location":"usr/bin/python3.9"}]}}]' > "$RT_TREE/bin.json"
+    printf '%s' '[{"name":"node","version":"18.2.0","purl":"pkg:generic/node@18.2.0"}]' > "$RT_TREE/pkg.json"
+    rt_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" \
+              "$RT_TREE" "$RT_TREE/pkg.json" "$RT_TREE/bin.json" 2>/dev/null)"
+    if printf '%s' "$rt_out" | jq -e '
+          ([.[] | select(.name == "python" or .name == "perl" or .name == "openjdk") | .name + " " + .version] | sort)
+            == ["openjdk 11.0.9", "perl 5.30.1", "python 3.9.7"]' >/dev/null; then
+        pass "Python, Perl and Java releases come from their version files"
+    else
+        fail "a runtime was not read" "$rt_out"
+    fi
+    rt_merged="$(jq -n --slurpfile a "$RT_TREE/pkg.json" --slurpfile b <(echo '[]') \
+        --slurpfile c <(echo '[]') --slurpfile d <(printf '%s' "$rt_out") \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
+    printf '%s' "$rt_merged" | jq -e '[.[] | select(.name == "node")] | length == 1' >/dev/null \
+        && pass "a runtime the package pass already versioned is listed once" \
+        || fail "node was reported twice" "$rt_merged"
+    jq -e 'length == 0' "$RT_TREE/bin.json" >/dev/null \
+        && pass "a signature's other patch level gives way to the version file" \
+        || fail "the signature record stayed" "$(cat "$RT_TREE/bin.json")"
+    if printf '%s' "$rt_out" | jq -e '
+          [.[] | .purl // empty] | sort == ["pkg:pypi/msgpack@1.0.0", "pkg:pypi/packaging@20.4", "pkg:pypi/six@1.15.0"]' >/dev/null; then
+        pass "vendored packages are read from a directory and from inside a wheel"
+    else
+        fail "the vendor lists were not read" "$rt_out"
+    fi
+    rm -rf "$RT_TREE"
+fi
+
+echo "== version files are read inside the tree, per installation, with limits =="
+
+if command -v python3 >/dev/null 2>&1; then
+    EV_TREE="$(mktemp -d)"; EV_OUT="$(mktemp -d)"
+    ev_run() { python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$EV_TREE" "$@" 2>"$EV_OUT/err"; }
+    mkdir -p "$EV_TREE/usr/lib/python3.9" "$EV_TREE/usr/include" "$EV_OUT/python3.9" "$EV_TREE/usr/include/php/main"
+    : > "$EV_TREE/usr/lib/python3.9/os.py"
+    printf '#define PY_VERSION "3.9.7"\n' > "$EV_OUT/python3.9/patchlevel.h"
+    ln -s "$EV_OUT/python3.9" "$EV_TREE/usr/include/python3.9"
+    mkfifo "$EV_TREE/usr/include/php/main/php_version.h"
+    ev_out="$(ev_run)"
+    [ "$ev_out" = "[]" ] && pass "a linked include directory and a named pipe are not read" \
+        || fail "a file outside the tree or a pipe was read" "$ev_out"
+
+    rm "$EV_TREE/usr/include/python3.9" "$EV_TREE/usr/include/php/main/php_version.h"
+    cp -R "$EV_OUT/python3.9" "$EV_TREE/usr/include/python3.9"
+    printf '%s' '[{"name":"python","version":"3.9.18","purl":"pkg:generic/python@3.9.18",
+        "properties":[{"name":"syft:location:0:path","value":"/opt/py/bin/python3.9"}]},
+      {"name":"python","version":"3.9.2","cpe":"cpe:/a:python:python:3.9.2"}]' > "$EV_OUT/known.json"
+    ev_out="$(ev_run "$EV_OUT/known.json")"
+    { printf '%s' "$ev_out" | jq -e 'any(.[]; .version == "3.9.7")' >/dev/null \
+        && jq -e 'length == 2' "$EV_OUT/known.json" >/dev/null; } \
+        && pass "another installation's records and the version file both stay" \
+        || fail "a record of another installation was dropped" "$ev_out $(cat "$EV_OUT/known.json")"
+    jq '[.[0] | .properties[0].value = "/usr/bin/python3.9"]' "$EV_OUT/known.json" > "$EV_OUT/same.json"
+    ev_out="$(ev_run "$EV_OUT/same.json")"
+    printf '%s' "$ev_out" | jq -e 'length == 0' >/dev/null \
+        && pass "a package record of the same installation wins over the version file" \
+        || fail "one installation was reported twice" "$ev_out"
+
+    rm -rf "${EV_TREE:?}/usr"
+    mkdir -p "$EV_TREE/p1_extract/usr/include/php/main" "$EV_TREE/p2_extract/usr/include/php/main"
+    printf '#define PHP_VERSION "8.1.1"\n' > "$EV_TREE/p1_extract/usr/include/php/main/php_version.h"
+    printf '#define PHP_VERSION "8.2.2"\n' > "$EV_TREE/p2_extract/usr/include/php/main/php_version.h"
+    ev_out="$(ev_run)"
+    printf '%s' "$ev_out" | jq -e '[.[].version] | sort == ["8.1.1", "8.2.2"]' >/dev/null \
+        && pass "the same inner path in two partitions is read twice" \
+        || fail "a second partition's version file was skipped" "$ev_out"
+
+    rm -rf "${EV_TREE:?}"/*
+    python3 - "$EV_TREE" <<'WHEELS'
+import sys, zipfile
+root = sys.argv[1]
+with zipfile.ZipFile(f"{root}/old-1.0-py2-none-any.whl", "w") as z:
+    z.writestr("old/_vendor/__init__.py", "")
+    z.writestr("old/_vendor/six.py", "__version__ = '1.10.0'\n")
+    z.writestr("old/_vendor/requests/__init__.py", "from .__version__ import __version__\n")
+    z.writestr("old/_vendor/requests/__version__.py", "__version__ = '2.11.1'\n")
+    z.writestr("old/_vendor/mystery/__init__.py", "import os\n")
+    z.writestr("old/_vendor/appdirs-1.4.0.dist-info/METADATA", "Name: appdirs\nVersion: 1.4.0\n")
+with zipfile.ZipFile(f"{root}/many-1.0-py3-none-any.whl", "w") as z:
+    z.writestr("many/_vendor/vendor.txt", "toomany==1.0\n")
+    for i in range(10001):
+        z.writestr(f"many/{i}", "")
+with zipfile.ZipFile(f"{root}/bad-1.0-py3-none-any.whl", "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("bad/_vendor/vendor.txt", "broken==1.0\n" * 200)
+data = bytearray(open(f"{root}/bad-1.0-py3-none-any.whl", "rb").read())
+start = 30 + len("bad/_vendor/vendor.txt")
+data[start:start + 8] = b"\xff" * 8
+open(f"{root}/bad-1.0-py3-none-any.whl", "wb").write(data)
+WHEELS
+    ev_out="$(ev_run)"
+    printf '%s' "$ev_out" | jq -e '[.[].purl] | sort ==
+        ["pkg:pypi/appdirs@1.4.0", "pkg:pypi/requests@2.11.1", "pkg:pypi/six@1.10.0"]' >/dev/null \
+        && pass "a wheel with no list is read from constants and dist-info" \
+        || fail "vendored versions were not read" "$ev_out"
+    grep -q 'mystery' "$EV_OUT/err" && pass "a package with no readable version is named in a warning" \
+        || fail "no warning for an unversioned package" "$(cat "$EV_OUT/err")"
+    grep -q 'many-1.0.*too many entries' "$EV_OUT/err" && grep -q 'bad-1.0.*skipped' "$EV_OUT/err" \
+        && pass "an oversized and a damaged wheel are skipped with a warning" \
+        || fail "a wheel limit or damage went unreported" "$(cat "$EV_OUT/err")"
+    rm -rf "$EV_TREE" "$EV_OUT"
+fi
+
+echo "== only a lone name/version string is low confidence =="
+
+if command -v python3 >/dev/null 2>&1; then
+    PH_TREE="$(mktemp -d)"
+    mkdir -p "$PH_TREE/usr/sbin"
+    ph_run() {
+        printf '%s' '[{"name":"php","version":"8.2.0","cpe":"cpe:/a:php:php:8.2.0"}]' > "$PH_TREE/c.json"
+        python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$PH_TREE" "$PH_TREE/c.json" 2>/dev/null
+        jq -r '.[0] | has("cpe")' "$PH_TREE/c.json"
+    }
+    for bin in php-fpm8.2 php-cgi8.2 php8.2; do
+        : > "$PH_TREE/usr/sbin/$bin"
+        [ "$(ph_run)" = "true" ] && pass "$bin keeps the component matched" || fail "$bin was not recognised"
+        rm "$PH_TREE/usr/sbin/$bin"
+    done
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0Zend Engine\0' > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "true" ] && pass "a program carrying the interpreter's own strings keeps it" \
+        || fail "a built-in interpreter was marked low confidence"
+    for kind in 'PHP Warning:  %s' 'PHP Version %s' '/etc/php.ini' 'PHP_VERSION'; do
+        printf '\177ELF\0X-Powered-By: PHP/8.2.0\0%s\0' "$kind" > "$PH_TREE/usr/sbin/webd"
+        [ "$(ph_run)" = "true" ] && pass "a second kind of evidence ($kind) keeps it" \
+            || fail "two kinds of evidence were taken as one string" "$kind"
+    done
+    printf '\177ELF\0X-Powered-By: PHP/8.2.0\0GET /a.php?PHP_AUTH_USER=%%s\0HACK_PHP_LOG_FORMAT\0' \
+        > "$PH_TREE/usr/sbin/webd"
+    [ "$(ph_run)" = "false" ] && pass "a header string beside mentions of PHP URLs is low confidence" \
+        || fail "a lone header string kept its CPE"
+    mkdir -p "$PH_TREE/usr/include/php/main"
+    printf '#define PHP_VERSION "8.2.0"\n' > "$PH_TREE/usr/include/php/main/php_version.h"
+    printf '%s' '[{"name":"php","version":"8.2.0","type":"library","cpe":"cpe:/a:php:php:8.2.0"}]' > "$PH_TREE/b.json"
+    ph_hdr="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$PH_TREE" "$PH_TREE/b.json" 2>/dev/null)"
+    jq -n --slurpfile a <(echo '[]') --slurpfile b "$PH_TREE/b.json" \
+        --slurpfile c <(echo '[]') --slurpfile d <(printf '%s' "$ph_hdr") \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" > "$PH_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$PH_TREE" "$PH_TREE/c.json" 2>/dev/null
+    jq -e 'length == 1 and (.[0] | has("cpe"))' "$PH_TREE/c.json" >/dev/null \
+        && pass "a header file of the same version keeps the component matched" \
+        || fail "header evidence was lost" "$(cat "$PH_TREE/c.json")"
+    rm -rf "$PH_TREE"
+fi
+
+echo "== installations are compared one by one, and wheels stay within a budget =="
+
+if command -v python3 >/dev/null 2>&1; then
+    IN_TREE="$(mktemp -d)"; IN_OUT="$(mktemp -d)"
+    for home in usr opt; do
+        mkdir -p "$IN_TREE/$home/lib/python3.9" "$IN_TREE/$home/include/python3.9"
+        : > "$IN_TREE/$home/lib/python3.9/os.py"
+        printf '#define PY_VERSION "3.9.7"\n' > "$IN_TREE/$home/include/python3.9/patchlevel.h"
+    done
+    printf '%s' '[{"name":"python","version":"3.9.18","purl":"pkg:generic/python@3.9.18",
+        "properties":[{"name":"syft:location:0:path","value":"/usr/bin/python3.9"}]}]' > "$IN_OUT/k.json"
+    in_out="$(python3 "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$IN_TREE" "$IN_OUT/k.json" 2>/dev/null)"
+    printf '%s' "$in_out" | jq -e 'length == 1 and .[0].version == "3.9.7"
+          and [.[0].evidence.occurrences[].location] == ["opt/include/python3.9/patchlevel.h"]' >/dev/null \
+        && pass "another installation's same release survives a package in this one" \
+        || fail "the second installation was dropped" "$in_out"
+
+    python3 - "$ROOT_DIR/docker/lib/identify-embedded-runtimes.py" "$IN_OUT" <<'BUDGET' > "$IN_OUT/result" 2>"$IN_OUT/err"
+import importlib.util, os, sys, zipfile
+spec = importlib.util.spec_from_file_location("r", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+root = sys.argv[2]
+with zipfile.ZipFile(f"{root}/a.whl", "w") as z:
+    z.writestr("a/_vendor/vendor.txt", "one==1.0\n")
+with zipfile.ZipFile(f"{root}/z.whl", "w") as z:
+    z.comment = b"x"
+    z.writestr("z/_vendor/vendor.txt", "two==1.0\n")
+    for i in range(10001):
+        z.writestr(f"z/{i}", "")
+opened = []
+real = zipfile.ZipFile.open
+zipfile.ZipFile.open = lambda self, *a, **k: opened.append(a) or real(self, *a, **k)
+found, budget = {}, [m.MAX_ALL_WHEELS_READ]
+m.wheel_vendor(root, "a.whl", f"{root}/a.whl", found, budget)
+print("spent", len(opened), len(found))
+init = zipfile.ZipFile.__init__
+loaded = []
+zipfile.ZipFile.__init__ = lambda self, *a, **k: loaded.append(1) or init(self, *a, **k)
+m.wheel_vendor(root, "z.whl", f"{root}/z.whl", found, [0])
+print("large", len(loaded), len(found))
+BUDGET
+    grep -qx 'spent 0 0' "$IN_OUT/result" \
+        && pass "with the budget spent, no further entry is read" \
+        || fail "an entry was read past the budget" "$(cat "$IN_OUT/result" "$IN_OUT/err")"
+    grep -qx 'large 0 0' "$IN_OUT/result" \
+        && pass "an oversized directory is refused before it is loaded" \
+        || fail "the central directory was loaded" "$(cat "$IN_OUT/result" "$IN_OUT/err")"
+    rm -rf "${IN_TREE:?}" "${IN_OUT:?}"
+fi
 
 echo
 echo "== summary: $PASS passed, $FAIL failed =="

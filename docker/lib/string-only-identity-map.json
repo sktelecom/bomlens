@@ -1,0 +1,92 @@
+{
+  "_comment": [
+    "Products whose one signature is a `name/version` token, the form an HTTP",
+    "header or a user-agent string uses to name software a program only talks",
+    "about. Read by refine-firmware-identity.py: such a component needs a file",
+    "of the product itself in the root filesystem, or it is marked low",
+    "confidence and is not matched against advisories.",
+    "",
+    "`files` is a regular expression on a file name. `signatures` are further",
+    "kinds of evidence, each a regular expression on the product's own strings.",
+    "A file holding the token and any of them is more than one string. Mentions",
+    "such as a URL, a header name or a `PHP_AUTH_USER` parameter are not kinds."
+  ],
+  "entries": [
+    {
+      "name": "php",
+      "files": "^(php[0-9.]*(-cgi|-cli|-fpm)?[0-9.]*|libphp[0-9.]*\\.so.*|mod_php[0-9.]*\\.so)$",
+      "signatures": {
+        "error-log": "PHP (?:Warning|Fatal error|Notice|Parse error)",
+        "info-page": "PHP (?:Version|Credits)",
+        "configuration": "php\\.ini|include_path|allow_url_fopen|disable_functions",
+        "engine": "Zend Engine|zend_compile|zend_execute",
+        "builtin": "PHP_VERSION\\b|PHP_SAPI|phpversion"
+      }
+    },
+    {
+      "name": "perl",
+      "files": "^(perl[0-9.]*|libperl\\.so.*)$",
+      "signatures": {
+        "engine": "Perl_newSV|perl_construct",
+        "error-log": "in @INC",
+        "configuration": "PERL5LIB|PERL5OPT"
+      }
+    },
+    {
+      "name": "git",
+      "files": "^git(-remote-https?)?[0-9.]*$",
+      "signatures": {
+        "configuration": "GIT_DIR|GIT_WORK_TREE",
+        "usage": "usage: git "
+      }
+    },
+    {
+      "name": "exim",
+      "files": "^exim[0-9.]*$",
+      "signatures": {
+        "configuration": "exim\\.conf",
+        "usage": "Usage: exim"
+      }
+    },
+    {
+      "name": "squid",
+      "files": "^squid[0-9.]*$",
+      "signatures": {
+        "configuration": "squid\\.conf",
+        "usage": "Usage: squid"
+      }
+    },
+    {
+      "name": "lftp",
+      "files": "^(lftp[0-9.]*|liblftp.*\\.so.*)$",
+      "signatures": {
+        "configuration": "lftp\\.conf|LFTP_HOME",
+        "usage": "Usage: lftp"
+      }
+    },
+    {
+      "name": "axel",
+      "files": "^axel[0-9.]*$",
+      "signatures": {
+        "configuration": "axelrc",
+        "usage": "Usage: axel"
+      }
+    },
+    {
+      "name": "tinyproxy",
+      "files": "^tinyproxy[0-9.]*$",
+      "signatures": {
+        "configuration": "tinyproxy\\.conf",
+        "usage": "Usage: tinyproxy"
+      }
+    },
+    {
+      "name": "thttpd",
+      "files": "^thttpd[0-9.]*$",
+      "signatures": {
+        "configuration": "thttpd\\.conf",
+        "usage": "usage: +thttpd"
+      }
+    }
+  ]
+}

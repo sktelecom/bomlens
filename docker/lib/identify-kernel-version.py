@@ -40,6 +40,9 @@ Two signatures, ranked by how directly each names the kernel it belongs to:
                         The kernel's own boot banner, embedded in the kernel
                         image itself.
 
+A module built for a release other than the running one (select()) is listed
+with no CPE, so no advisory is matched against it.
+
 Both patterns are cve-bin-tool's (cve_bin_tool/checkers/linux_kernel.py), kept
 identical on purpose so a hit here means the same thing a hit there would have.
 One difference: cve-bin-tool applies its banner pattern to a string-extraction
@@ -69,6 +72,9 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import firmware_files  # noqa: E402
 
 # cve-bin-tool: cve_bin_tool/checkers/linux_kernel.py, VERSION_PATTERNS[0].
 # No anchor needed: "vermagic=" itself is specific enough, and it appears
@@ -153,10 +159,10 @@ def scan_file(path):
         return
 
 
-def choose(candidates, rootfs_hint=None):
+def choose(candidates, rootfs_hint=None, limit=MAX_VERSIONS):
     """candidates: iterable of (grade, version, file, evidence).
 
-    Returns up to MAX_VERSIONS (version, grade, file, evidence, support_count)
+    Returns up to `limit` (version, grade, file, evidence, support_count)
     tuples, deterministic regardless of the order candidates arrive in.
 
     Only the strongest grade present is considered: a vermagic hit anywhere
@@ -182,7 +188,8 @@ def choose(candidates, rootfs_hint=None):
     def modules_dir_hint(version):
         if not rootfs_hint:
             return 0
-        return 1 if os.path.isdir(os.path.join(rootfs_hint, "lib", "modules", version)) else 0
+        return 1 if firmware_files.is_dir(
+            rootfs_hint, os.path.join(rootfs_hint, "lib", "modules", version)) else 0
 
     def version_key(v):
         # Numeric-tuple comparison, not lexicographic ("4.9.0" must sort below
@@ -204,14 +211,67 @@ def choose(candidates, rootfs_hint=None):
     )
 
     out = []
-    for version, d in ranked[:MAX_VERSIONS]:
+    for version, d in ranked[:limit]:
         out.append((version, d["grade"], sorted(d["files"])[0], d["evidence"], len(d["files"])))
-    if len(ranked) > MAX_VERSIONS:
-        dropped = [v for v, _ in ranked[MAX_VERSIONS:]]
+    if limit is not None:
+        report_dropped([v for v, _ in ranked[limit:]])
+    return out
+
+
+def report_dropped(dropped):
+    if dropped:
         print(f"[kernel-version] {len(dropped)} additional kernel version candidate(s) "
               f"not reported (raise FW_KERNEL_MAX_VERSIONS to include them): "
               f"{', '.join(dropped)}", file=sys.stderr)
+
+
+def module_dir_versions(rootfs_hint):
+    """Kernel releases the rootfs keeps a modules directory for."""
+    out = set()
+    if not rootfs_hint:
+        return out
+    for base in ("lib/modules", "usr/lib/modules"):
+        top = os.path.join(rootfs_hint, base)
+        if not firmware_files.is_dir(rootfs_hint, top):
+            continue
+        for name in os.listdir(top):
+            m = re.match(r"\d+\.\d+\.\d+", name)
+            if m and firmware_files.is_dir(rootfs_hint, os.path.join(top, name)):
+                out.add(m.group(0))
     return out
+
+
+def select(candidates, rootfs_hint=None):
+    """[(choose() tuple, other_build)] for the releases to report.
+
+    A kernel image's banner names a running kernel, and every banner release is
+    reported, whether or not a module names it. A module release counts as
+    another build only when a banner matches some module and this release has
+    neither a banner nor a modules directory of its own. When banners and
+    modules name different releases, both are reported and matched.
+    MAX_VERSIONS caps the total, banner releases first.
+    """
+    vermagic = [c for c in candidates if c[0] == "vermagic"]
+    banner = [c for c in candidates if c[0] == "banner"]
+    built = {c[1] for c in vermagic}
+    booted = {c[1] for c in banner}
+
+    def pick(pool, other_build=False):
+        return [(p, other_build) for p in choose(pool, rootfs_hint, limit=None)]
+
+    # Releases a banner names come first, so that the cap drops module-only
+    # releases before them. File counts rank releases within each group.
+    picked = pick([c for c in candidates if c[1] in built & booted]) \
+        + pick([c for c in banner if c[1] not in built])
+    modules = [c for c in vermagic if c[1] not in booted]
+    if built & booted:
+        matched = module_dir_versions(rootfs_hint)
+        picked += pick([c for c in modules if c[1] in matched]) \
+            + pick([c for c in modules if c[1] not in matched], True)
+    else:
+        picked += pick(modules)
+    report_dropped([p[0] for p, _ in picked[MAX_VERSIONS:]])
+    return picked[:MAX_VERSIONS]
 
 
 def strip_extract_marker(path, root):
@@ -264,11 +324,12 @@ def main():
         print(f"[kernel-version] WARN: stopped after {scanned} file(s)/{total_bytes} byte(s); "
               f"raise FW_KERNEL_MAX_FILES/FW_KERNEL_MAX_BYTES to cover the rest.", file=sys.stderr)
 
-    picked = choose(candidates, rootfs_hint)
+    picked = select(candidates, rootfs_hint)
+    booted = {c[1] for c in candidates if c[0] == "banner"}
 
     components = []
-    for version, grade, file, evidence, support in picked:
-        components.append({
+    for (version, grade, file, evidence, support), other_build in picked:
+        comp = {
             "bom-ref": f"kernel-signature:linux_kernel@{version}",
             "type": "library",
             "name": "linux_kernel",
@@ -285,7 +346,19 @@ def main():
                 {"name": "bomlens:versionEvidence", "value": evidence},
             ],
             "evidence": {"occurrences": [{"location": file}]},
-        })
+        }
+        if not other_build and version not in booted:
+            # No kernel image names this release; a module does.
+            comp["properties"].append(
+                {"name": "bomlens:kernelInferredFrom", "value": "module"})
+        if other_build:
+            # Built for another kernel than the one running: listed, not matched.
+            del comp["cpe"]
+            comp["properties"] += [
+                {"name": "bomlens:kernelMatch", "value": "other-build"},
+                {"name": "bomlens:cpeUnmapped", "value": "true"},
+            ]
+        components.append(comp)
 
     print(json.dumps(components, ensure_ascii=False))
     print(f"[kernel-version] {scanned} file(s) read; "

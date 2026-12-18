@@ -25,6 +25,15 @@
 
   "entries": [
     {
+      "name": "glibc",
+      "pattern": "\\bGNU C Library [^\\r\\n]{0,80}?release version (\\d+\\.\\d+(?:\\.\\d+)?)",
+      "filePattern": "^libc-(\\d+\\.\\d+(?:\\.\\d+)?)\\.so$",
+      "fileRequires": "GNU C Library",
+      "cpe": "cpe:2.3:a:gnu:glibc:{version}:*:*:*:*:*:*:*",
+      "why": "The C library writes its release into its own banner, and installs itself as libc-<release>.so. The banner spells the variant in several ways (`GNU C Library stable release version 2.13`, `GNU C Library (GNU libc) stable release version 2.31`), which the checkers' parenthesised form does not all cover.",
+      "where": "a root filesystem built from source, lib/libc-<release>.so"
+    },
+    {
       "name": "net-tools",
       "pattern": "\\bnet-tools (\\d+\\.\\d+(?:\\.\\d+)?)\\b",
       "cpe": null,
