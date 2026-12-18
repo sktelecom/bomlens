@@ -13,7 +13,7 @@ The example used throughout is a gateway, `telco-gw 1.0.0`, built on Debian 12. 
 | Part | How it appears in the SBOM | Where it comes from |
 |------|----------------------------|---------------------|
 | The product | `metadata.component`, the root of the dependency graph | `--project` and `--version` |
-| Distribution packages | One component per package with a distribution purl, for example `pkg:deb/debian/libssl3@3.0.17-1~deb12u2?arch=arm64&distro=debian-12.15` | The package database in the delivered filesystem |
+| Distribution packages | One component per package with a distribution purl, for example `pkg:deb/debian/libssl3@3.0.22-1~deb12u2?arch=arm64&distro=debian-12.15` | The package database in the delivered filesystem |
 | Operating system | An `operating-system` component, for example `debian@12.15` | `/etc/os-release` |
 | Kernel | The kernel package (for example `linux-image-6.1.0-59-arm64`); modules the package installed are not listed again | The package database |
 | Your programs | `application` or `library` components marked `bomlens:origin = first-party`, with supplier, licence and SHA-512 of the delivered file | Your declaration file |

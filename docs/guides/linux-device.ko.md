@@ -13,7 +13,7 @@ description: 리눅스 배포판 위에 자체 데몬을 올린 네트워크 장
 | 구성 | SBOM에 나타나는 모습 | 출처 |
 |------|----------------------|------|
 | 제품 | `metadata.component`, 의존성 그래프의 루트 | `--project`와 `--version` |
-| 배포판 패키지 | 패키지마다 배포판 purl을 가진 구성요소 하나, 예: `pkg:deb/debian/libssl3@3.0.17-1~deb12u2?arch=arm64&distro=debian-12.15` | 납품 파일시스템의 패키지 데이터베이스 |
+| 배포판 패키지 | 패키지마다 배포판 purl을 가진 구성요소 하나, 예: `pkg:deb/debian/libssl3@3.0.22-1~deb12u2?arch=arm64&distro=debian-12.15` | 납품 파일시스템의 패키지 데이터베이스 |
 | 운영체제 | `operating-system` 구성요소, 예: `debian@12.15` | `/etc/os-release` |
 | 커널 | 커널 패키지(예: `linux-image-6.1.0-59-arm64`). 이 패키지가 설치한 모듈은 따로 다시 나열하지 않음 | 패키지 데이터베이스 |
 | 자체 프로그램 | `bomlens:origin = first-party` 표시가 붙은 `application` 또는 `library` 구성요소. 공급자, 라이선스, 납품 파일의 SHA-512 포함 | 선언 파일 |
