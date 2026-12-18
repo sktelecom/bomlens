@@ -1364,6 +1364,12 @@ case "$SCAN_MODE" in
             exit 1
         fi
         rm -f "$IMAGE_SYFT_LOG"
+        # Kernel modules a package owns are listed once, as that package
+        # (package-owned.sh). No directory here: the SBOM's file components,
+        # which syft writes by their real path, say what a package owns.
+        # shellcheck source=docker/lib/package-owned.sh
+        . "$LIBDIR/package-owned.sh"
+        settle_scanned_modules "$OUTPUT_FILE" "" image
         # An archive with no repository tag is named by syft after its path in
         # this container (/target/<file>); name it after the file instead.
         case "$TARGET_IMAGE" in
@@ -1448,6 +1454,11 @@ EOF
             exit 1
         fi
         rm -f "$ROOTFS_SYFT_LOG"
+        # Kernel modules a package owns are listed once, as that package
+        # (package-owned.sh).
+        # shellcheck source=docker/lib/package-owned.sh
+        . "$LIBDIR/package-owned.sh"
+        settle_scanned_modules "$OUTPUT_FILE" "$TARGET_DIR" rootfs
         ;;
 
     FIRMWARE)

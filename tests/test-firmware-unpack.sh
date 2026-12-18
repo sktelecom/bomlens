@@ -2528,13 +2528,11 @@ grep -q 'unblob-summary.json' "$SCRIPT" && grep -q -- '--report "\$UNBLOB_REPORT
     && pass "the scan asks unblob for its report and reads the summary" || fail "scan-firmware.sh does not request --report"
 
 echo "== files a package database owns are not listed again =="
-for fn in owned_files owned_set settle_kernel_modules drop_owned_presence; do
-    body="$(awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) \\{" { inside = 1 } inside { print } inside && $0 == "}" { exit }' "$SCRIPT")"
-    if [ -z "$body" ]; then
-        fail "could not lift $fn out of scan-firmware.sh"; continue
-    fi
-    eval "$body"
-done
+# shellcheck source=docker/lib/package-owned.sh
+. "$ROOT_DIR/docker/lib/package-owned.sh"
+grep -q '^\. "\$SCRIPT_DIR/package-owned.sh"' "$SCRIPT" \
+    && pass "scan-firmware.sh reads the ownership rules from package-owned.sh" \
+    || fail "scan-firmware.sh does not source package-owned.sh"
 OWN="$(mktemp -d)"
 # An apk package owning one module, an opkg package owning another (its .list
 # file), and a third module nothing owns.
@@ -2570,6 +2568,44 @@ settle_kernel_modules "$OWN/bare.json" "$OWN/none.json"
 [ "$(jq -c '[.components[] | .version]' "$OWN/bare.json")" = '["6.1.0"]' ] \
     && pass "with no package database every module stays, versioned" \
     || fail "no package database" "$(cat "$OWN/bare.json")"
+# A merged-/usr root (Debian 12): dpkg lists /lib/modules/..., the module is
+# read at /usr/lib/modules/... because /lib links to usr/lib.
+mkdir -p "$OWN/merged/usr/lib/modules/6.1.0"
+ln -s usr/lib "$OWN/merged/lib"
+cat > "$OWN/deb.syft.json" <<'EOF2'
+{"artifacts":[{"name":"linux-image-6.1.0","type":"deb","metadata":{"files":[{"path":"/lib/modules/6.1.0/kernel/e1000.ko"}]}}]}
+EOF2
+umod() {
+    printf '{"type":"library","name":"%s","purl":"pkg:generic/%s","bom-ref":"km-%s","properties":[{"name":"syft:location:0:path","value":"/usr/lib/modules/6.1.0/%s.ko"},{"name":"syft:metadata:kernelVersion","value":"6.1.0"},{"name":"syft:package:type","value":"linux-kernel-module"}]}' "$1" "$1" "$1" "$2"
+}
+printf '{"components":[%s,%s],"dependencies":[{"ref":"root","dependsOn":["km-e1000","km-vendor"]},{"ref":"km-e1000","dependsOn":[]}]}' \
+    "$(umod e1000 kernel/e1000)" "$(umod vendor extra/vendor)" > "$OWN/deb.json"
+owned_set "$OWN/deb.syft.json" "$OWN/merged" "$OWN/deb-owned.json"
+settle_kernel_modules "$OWN/deb.json" "$OWN/deb-owned.json"
+got=$(jq -c '[[.components[] | .name], .dependencies]' "$OWN/deb.json")
+[ "$got" = '[["vendor"],[{"ref":"root","dependsOn":["km-vendor"]}]]' ] \
+    && pass "on a merged-/usr root a module the package lists under /lib is owned at /usr/lib, and its graph entries go too" \
+    || fail "merged-/usr ownership" "$got"
+# Without the link the /usr form is not owned: a separate /usr/lib tree keeps its module.
+mkdir -p "$OWN/split/lib" "$OWN/split/usr/lib"
+owned_set "$OWN/deb.syft.json" "$OWN/split" "$OWN/split-owned.json"
+[ "$(jq -c 'keys' "$OWN/split-owned.json")" = '["lib/modules/6.1.0/kernel/e1000.ko"]' ] \
+    && pass "a root without a merged /usr owns only the listed path" \
+    || fail "split /usr ownership" "$(cat "$OWN/split-owned.json")"
+# A ROOTFS or IMAGE scan has no syft-json: the SBOM's own file components,
+# written by their real path, are the ownership record.
+printf '{"components":[%s,{"type":"file","name":"/usr/lib/modules/6.1.0/kernel/e1000.ko"}]}' "$(umod e1000 kernel/e1000)" > "$OWN/img.json"
+settle_scanned_modules "$OWN/img.json" "" image > "$OWN/img.log"
+[ "$(jq -c '[.components[] | .type]' "$OWN/img.json")" = '["file"]' ] && grep -q 'left out 1 kernel module' "$OWN/img.log" \
+    && pass "an image scan drops a module its own file components show a package owns, and says so" \
+    || fail "image scan module settlement" "$(cat "$OWN/img.json" "$OWN/img.log")"
+FW_DROP_OWNED=false settle_scanned_modules "$OWN/deb.json" "" image > "$OWN/off.log"
+[ ! -s "$OWN/off.log" ] && pass "FW_DROP_OWNED=false leaves a ROOTFS or IMAGE SBOM as syft wrote it" \
+    || fail "FW_DROP_OWNED=false" "$(cat "$OWN/off.log")"
+grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "\$TARGET_DIR" rootfs' "$ROOT_DIR/docker/entrypoint.sh" \
+    && grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "" image' "$ROOT_DIR/docker/entrypoint.sh" \
+    && pass "the ROOTFS and IMAGE scans settle kernel modules too" \
+    || fail "entrypoint.sh does not settle kernel modules in ROOTFS and IMAGE"
 rm -rf "$OWN"
 
 echo "== a component's location is a path in the firmware, never one on the scanning machine =="
