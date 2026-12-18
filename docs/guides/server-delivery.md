@@ -119,7 +119,7 @@ Besides components and `dependencies` (`provides` included), the merge carries `
 
 Add `--merge-type device` (or `firmware`, `operating-system`) when the product is an appliance rather than an application.
 
-A merged SBOM is a combination of files you pass in, so the submission profile's exemption of first-party components from the PURL rows, which holds only for components a declaration added in the same scan, does not carry over into it. When the product is a Linux device, scan the delivered root filesystem once with a declaration file instead (see [A delivered root filesystem](declared-components.md#a-delivered-root-filesystem)).
+A merged SBOM is a combination of files you pass in, so the submission profile's exemption of first-party components from the PURL rows, which holds only for components a declaration added in the same scan, does not carry over into it. When the product is a Linux device, scan the delivered root filesystem once with a declaration file instead (see the [Linux device SBOM guide](linux-device.md)).
 
 ## What makes a server SBOM incomplete
 

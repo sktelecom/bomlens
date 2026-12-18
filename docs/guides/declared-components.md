@@ -349,7 +349,7 @@ The hashes and file properties come from the delivered file, as in a source scan
 
 Every root filesystem, firmware and container image scan also lists the ELF programs and libraries that belong to no package, are not in a declaration and were not identified otherwise, in `{Project}_{Version}_components.template.cdx.json`. Each has `bomlens:artifact` filled in and `bomlens:origin` and the supplier left empty. Mark each one, fill in the supplier and a version for third-party ones, delete what you do not ship, and pass the file back with `--components`; an entry left empty is refused. The first 1,000 files are listed. The scan checks up to 200,000 files; the log says when there were more, or when the files could not be read.
 
-Not offered in the web UI, which cannot name a declaration file for these scans.
+Not offered in the web UI, which cannot name a declaration file for these scans. The whole flow for a device, from choosing the input to submitting, is in the [Linux device SBOM guide](linux-device.md).
 
 ## Using it in CI
 
@@ -357,4 +357,4 @@ The declaration file belongs in the repository, next to the build that produces 
 
 ---
 
-> **Related**: [CLI reference](../reference/cli.md) | [Artifacts](../reference/artifacts.md) | [Use in CI/CD](ci-cd.md) | [Supplier SBOM validation](supplier-sbom.md)
+> **Related**: [CLI reference](../reference/cli.md) | [Artifacts](../reference/artifacts.md) | [Use in CI/CD](ci-cd.md) | [Supplier SBOM validation](supplier-sbom.md) | [Linux device SBOM](linux-device.md)

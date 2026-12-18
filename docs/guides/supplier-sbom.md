@@ -149,4 +149,4 @@ Response tracking, exception approval, and history management are out of scope f
 
 ---
 
-> **Related**: [First scan](../start/first-scan.md) | [Scenarios guide](../guides/by-input.md) | [Notice and security guide](../guides/reports.md) | [What the reports mean](../concepts/reports-explained.md)
+> **Related**: [First scan](../start/first-scan.md) | [Scenarios guide](../guides/by-input.md) | [Notice and security guide](../guides/reports.md) | [What the reports mean](../concepts/reports-explained.md) | [Linux device SBOM](linux-device.md)

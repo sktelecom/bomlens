@@ -155,4 +155,4 @@ HTTP 헤더의 `PHP/x.y.z`처럼 `name/version` 문자열 하나만 있고 rootf
 
 ---
 
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [시나리오 가이드](../guides/by-input.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md)
+> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [시나리오 가이드](../guides/by-input.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md) | [리눅스 장비 SBOM](linux-device.ko.md)
