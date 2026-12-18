@@ -40,6 +40,9 @@ Two signatures, ranked by how directly each names the kernel it belongs to:
                         The kernel's own boot banner, embedded in the kernel
                         image itself.
 
+A module built for a release other than the running one (running_versions())
+is listed with no CPE, so no advisory is matched against it.
+
 Both patterns are cve-bin-tool's (cve_bin_tool/checkers/linux_kernel.py), kept
 identical on purpose so a hit here means the same thing a hit there would have.
 One difference: cve-bin-tool applies its banner pattern to a string-extraction
@@ -214,6 +217,33 @@ def choose(candidates, rootfs_hint=None):
     return out
 
 
+def module_dir_versions(rootfs_hint):
+    """Kernel releases the rootfs keeps a modules directory for."""
+    out = set()
+    for base in ("lib/modules", "usr/lib/modules"):
+        try:
+            names = os.listdir(os.path.join(rootfs_hint or "", base)) if rootfs_hint else []
+        except OSError:
+            continue
+        for name in names:
+            m = re.match(r"\d+\.\d+\.\d+", name)
+            if m:
+                out.add(m.group(0))
+    return out
+
+
+def running_versions(candidates, rootfs_hint=None):
+    """The releases that are the running kernel's, or an empty set when the
+    image does not tell.
+
+    A banner in a kernel image that a module also names, else the release the
+    rootfs keeps its modules directory for.
+    """
+    vermagic = {c[1] for c in candidates if c[0] == "vermagic"}
+    banner = {c[1] for c in candidates if c[0] == "banner"}
+    return (banner & vermagic) or (module_dir_versions(rootfs_hint) & (vermagic | banner))
+
+
 def strip_extract_marker(path, root):
     """Path as it exists inside the firmware, for display only -- never used
     as a dedupe key (see identify-version-strings.py's MARKER for why a path
@@ -264,11 +294,19 @@ def main():
         print(f"[kernel-version] WARN: stopped after {scanned} file(s)/{total_bytes} byte(s); "
               f"raise FW_KERNEL_MAX_FILES/FW_KERNEL_MAX_BYTES to cover the rest.", file=sys.stderr)
 
-    picked = choose(candidates, rootfs_hint)
+    running = running_versions(candidates, rootfs_hint)
+    if running:
+        picked = [(p, False) for p in
+                  choose([c for c in candidates if c[1] in running], rootfs_hint)]
+        picked += [(p, True) for p in
+                   choose([c for c in candidates
+                           if c[1] not in running and c[0] == "vermagic"], rootfs_hint)]
+    else:
+        picked = [(p, False) for p in choose(candidates, rootfs_hint)]
 
     components = []
-    for version, grade, file, evidence, support in picked:
-        components.append({
+    for (version, grade, file, evidence, support), other_build in picked:
+        comp = {
             "bom-ref": f"kernel-signature:linux_kernel@{version}",
             "type": "library",
             "name": "linux_kernel",
@@ -285,7 +323,15 @@ def main():
                 {"name": "bomlens:versionEvidence", "value": evidence},
             ],
             "evidence": {"occurrences": [{"location": file}]},
-        })
+        }
+        if other_build:
+            # Built for another kernel than the one running: listed, not matched.
+            del comp["cpe"]
+            comp["properties"] += [
+                {"name": "bomlens:kernelMatch", "value": "other-build"},
+                {"name": "bomlens:cpeUnmapped", "value": "true"},
+            ]
+        components.append(comp)
 
     print(json.dumps(components, ensure_ascii=False))
     print(f"[kernel-version] {scanned} file(s) read; "

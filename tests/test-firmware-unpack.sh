@@ -2782,6 +2782,47 @@ if command -v python3 >/dev/null 2>&1; then
     rm -rf "$REL_TREE"
 fi
 
+echo "== a module built for another kernel is listed but not matched =="
+
+if command -v python3 >/dev/null 2>&1; then
+    KM_TREE="$(mktemp -d)"
+    mkdir -p "$KM_TREE/lib/modules/5.4.1" "$KM_TREE/usr/lib/extra"
+    printf '\0vermagic=5.4.1 SMP\0' > "$KM_TREE/lib/modules/5.4.1/a.ko"
+    printf '\0vermagic=3.2.9 SMP\0' > "$KM_TREE/usr/lib/extra/old.ko"
+    km_out="$(python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null)"
+    if printf '%s' "$km_out" | jq -e '
+          any(.[]; .version == "5.4.1" and .cpe == "cpe:/a:linux:linux_kernel:5.4.1")
+          and any(.[]; .version == "3.2.9" and (has("cpe") | not)
+              and any(.properties[]; .name == "bomlens:kernelMatch"))' >/dev/null; then
+        pass "the modules directory picks the running kernel; the other has no CPE"
+    else
+        fail "the leftover module's release still carries a CPE, or the running one is missing" "$km_out"
+    fi
+    # With no modules directory and no banner nothing tells them apart.
+    mv "$KM_TREE/lib/modules/5.4.1" "$KM_TREE/usr/lib/extra/m"
+    km_out="$(python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null)"
+    printf '%s' "$km_out" | jq -e 'length == 2 and all(.[]; has("cpe"))' >/dev/null \
+        && pass "with no running kernel to go by, both keep their CPE" \
+        || fail "a release was excluded with nothing to decide on" "$km_out"
+    # A banner settles it, and reports the running kernel.
+    printf '\0Linux version 3.2.9 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    km_out="$(python3 "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$KM_TREE" "$KM_TREE" 2>/dev/null)"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "3.2.9" and has("cpe"))
+          and any(.[]; .version == "5.4.1" and (has("cpe") | not))' >/dev/null \
+        && pass "the kernel image's banner names the running kernel" \
+        || fail "the banner was not followed" "$km_out"
+    # The other pass's CPE for the same release goes in the merge.
+    km_merged="$(jq -n --slurpfile a <(echo '[]') \
+        --slurpfile b <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","cpe":"cpe:/a:linux:linux_kernel:3.2.9"}]') \
+        --slurpfile c <(echo '[]') \
+        --slurpfile d <(echo '[{"name":"linux_kernel","version":"3.2.9","type":"library","properties":[{"name":"bomlens:kernelMatch","value":"other-build"}]}]') \
+        --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
+    printf '%s' "$km_merged" | jq -e 'length == 1 and (.[0] | has("cpe") | not)' >/dev/null \
+        && pass "the merged record of another build carries no CPE" \
+        || fail "the merge put a CPE back" "$km_merged"
+    rm -rf "$KM_TREE"
+fi
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

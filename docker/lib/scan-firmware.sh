@@ -1164,7 +1164,10 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
         + (if ($props  | length) > 0 then {properties: $props} else {} end)
         + (if ($lics   | length) > 0 then {licenses: $lics} else {} end)
         + (if ($occ    | length) > 0
-           then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end);
+           then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end)
+      # A kernel release that is not the running one keeps no CPE, whichever
+      # pass offered one.
+      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end;
 
     def mergeable: (.type // "library") as $t | $t == "library" or $t == "application";
 
