@@ -376,6 +376,8 @@ copy_without_excluded() {
 }
 MERGE_FILES=()
 MERGE_ROOT=""
+# --merge-type <type>: the CycloneDX type of the merged product root.
+MERGE_TYPE=""
 DIFF_OLD=""; DIFF_NEW=""
 OUTPUT_BASE=""; TIMESTAMP="false"
 UI_MOUNTS=()
@@ -417,6 +419,7 @@ while [[ "$#" -gt 0 ]]; do
             done
             continue ;;   # we already consumed our args; skip the trailing shift
         --merge-root) MERGE_ROOT="$2"; shift ;;
+        --merge-type) MERGE_TYPE="$2"; shift ;;
         --diff)
             # Fixed 2-arg flag (not variadic like --merge): a drift comparison
             # always has exactly one older and one newer SBOM. Checked here,
@@ -698,6 +701,10 @@ Options:
                          stamp the root component with --project/--version. For
                          layered server delivery (OS rootfs + app + static-link).
                          Mutually exclusive with --target/--analyze/--git.
+  --merge-type <type>    With --merge: the CycloneDX type of the product root
+                         (default application), for example device or firmware
+                         for an appliance. Each layer's root stays in the
+                         merged SBOM and the product depends on it.
   --merge-root <file>    With --merge: keep THIS input's specVersion and root
                          component (e.g. an ML-BOM's 1.7 + modelCard) instead of
                          writing a fresh 1.6 root. Must be one of the --merge
@@ -3358,6 +3365,10 @@ if [ "${#MERGE_FILES[@]}" -gt 0 ]; then
     [ -z "$MODEL" ]       || { log_error "--merge is mutually exclusive with --model."; exit 1; }
     [ "$FORCE_FIRMWARE" != "true" ] || { log_error "--merge cannot be combined with --firmware."; exit 1; }
     [ "${#MERGE_FILES[@]}" -ge 2 ] || { log_error "--merge needs at least 2 SBOM files."; exit 1; }
+    case "$MERGE_TYPE" in
+        ""|application|framework|library|container|platform|operating-system|device|device-driver|firmware|file) ;;
+        *) log_error "--merge-type '$MERGE_TYPE' is not a CycloneDX component type (application, device, firmware, operating-system, container, platform, framework, library, device-driver, file)."; exit 1 ;;
+    esac
     if [ -n "$MERGE_ROOT" ]; then
         MR_OK=false
         MR_RESOLVED="$(cd "$(dirname "$MERGE_ROOT")" 2>/dev/null && pwd)/$(basename "$MERGE_ROOT")"
@@ -3372,6 +3383,8 @@ if [ "${#MERGE_FILES[@]}" -gt 0 ]; then
     MODE="MERGE"
 elif [ -n "$MERGE_ROOT" ]; then
     log_error "--merge-root only applies with --merge."; exit 1
+elif [ -n "$MERGE_TYPE" ]; then
+    log_error "--merge-type only applies with --merge."; exit 1
 elif [ "$INGEST_SOURCE" = "true" ]; then
     if [ "$INGEST_ROOTFS" = "true" ]; then
         # The archive held a root filesystem, not source. Point the ROOTFS path
@@ -4698,6 +4711,7 @@ else
                 [ -n "$MR_RESOLVED" ] && [ "$FD/$FN" = "$MR_RESOLVED" ] && ROOT_ENV=" -e MERGE_ROOT_FROM=\"/merge-in-$i/$FN\""
                 i=$((i + 1))
             done
+            [ -n "$MERGE_TYPE" ] && ROOT_ENV="$ROOT_ENV -e MERGE_ROOT_TYPE=$MERGE_TYPE"
             ENVV="-e MERGE_FILES=\"${MF_CONTAINER# }\"$ROOT_ENV" ;;
     esac
     # --deep-cve: swap the base image for the grype-bundled one so the security
