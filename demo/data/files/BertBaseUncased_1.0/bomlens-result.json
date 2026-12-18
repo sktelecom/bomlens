@@ -1,0 +1,252 @@
+{
+  "contract": {
+    "name": "bomlens-engine",
+    "version": "1.4.0"
+  },
+  "engine": {
+    "version": "1.15.16",
+    "image": null,
+    "image_digest": null
+  },
+  "input": {
+    "kind": "ai-model",
+    "mode": "AIBOM",
+    "target": null
+  },
+  "run": {
+    "status": "succeeded",
+    "reason": null,
+    "started_at": "2026-12-15T01:26:58Z",
+    "ended_at": "2026-12-15T01:27:04Z",
+    "exit_code": 0
+  },
+  "steps": [
+    {
+      "id": "enrich-aibom",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:00Z",
+      "ended_at": "2026-12-15T01:27:02Z",
+      "stage": 2
+    },
+    {
+      "id": "generate",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:26:58Z",
+      "ended_at": "2026-12-15T01:27:02Z",
+      "counts": {
+        "components": 2
+      },
+      "stage": 2
+    },
+    {
+      "id": "docmeta",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:02Z",
+      "ended_at": "2026-12-15T01:27:02Z",
+      "stage": 2
+    },
+    {
+      "id": "normalize",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:02Z",
+      "ended_at": "2026-12-15T01:27:02Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-malicious",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:02Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "assess-ai-risk",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "conformance",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "scan-security",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "deep-cve",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "go-vulndb",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-notice",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-risk-report",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:03Z",
+      "ended_at": "2026-12-15T01:27:03Z",
+      "stage": 2
+    },
+    {
+      "id": "sign",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2026-12-15T01:27:04Z",
+      "ended_at": "2026-12-15T01:27:04Z",
+      "stage": 2
+    }
+  ],
+  "tools": {
+    "owasp-aibom-generator": "1.0.2",
+    "syft": "1.57.2"
+  },
+  "engines": [],
+  "data_sources": {
+    "trivy_db": null,
+    "go_vulndb": null
+  },
+  "outputs": [
+    {
+      "role": "sbom.cyclonedx",
+      "path": "BertBaseUncased_1.0_bom.json",
+      "sha256": "7b7d518bc4ecf9386f71237b7e53ca9d26faa0279b42ad1dd80952946533ea71",
+      "bytes": 28537
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_completeness.json",
+      "sha256": "7221362873a2e476130f7fb6ff2f58b8c2e17a0227ab97bb3a699b5fa8615fa1",
+      "bytes": 181
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_NOTICE.txt",
+      "sha256": "7b812454ac5ed31f0cb6dc288929f60bfc6cb3b70954f8e1b974d53252197fcd",
+      "bytes": 682
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_NOTICE.html",
+      "sha256": "bf7d042130d536421ee72706384c71f0c5cd74fa404d22281e6b021deb9f42a5",
+      "bytes": 20149
+    },
+    {
+      "role": "conformance",
+      "path": "BertBaseUncased_1.0_conformance.json",
+      "sha256": "64fc081a5a0328ece738411d9510779ba981918631c1d6354d703119accbf149",
+      "bytes": 100840
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_conformance.md",
+      "sha256": "feb36d7e9028e700fb453e0e745f4355ba9ab7b35da24fe02a2898e57a61527d",
+      "bytes": 19192
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_conformance.html",
+      "sha256": "aba762a0fb8efedf151d868107e3e2ec65a85e8884dea1b4e307f15c097d143e",
+      "bytes": 69785
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_conformance.result",
+      "sha256": "d74ff0ee8da3b9806b18c877dbf29bbde50b5bd8e4dad7a3a725000feb82e8f1",
+      "bytes": 4
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_risk-report.md",
+      "sha256": "f374beca9e5ed0f352129c7b6c5f84211483e19f902e65d52a78cdacc07c4a49",
+      "bytes": 1996
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_risk-report.html",
+      "sha256": "029c95e8ba74b9ed35391af8c057294c074850953882544f2e5532a48f2b32c1",
+      "bytes": 22937
+    },
+    {
+      "role": "sbom.spdx3",
+      "path": "BertBaseUncased_1.0_bom.spdx3.json",
+      "sha256": "af1a51415b86d9feeedfa6cc908a19a6252fd8c1ffec7a120411f35e9ab0acff",
+      "bytes": 18882
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_spdx3-check.json",
+      "sha256": "066a20eeb4c0ad06a301fe590d78953741603903029ca7e60c1c1b9809d9af21",
+      "bytes": 13097
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_spdx3-check.md",
+      "sha256": "5763e4e4a84e3066604015fa1af95949e995ef8906f6a2215abf84d8f9bea1a5",
+      "bytes": 1149
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_ai-declaration.template.json",
+      "sha256": "a7cdb49186d1d44e9f958740be05923326b207f19aa0da743fb086a37d713436",
+      "bytes": 2001
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_ai-profile.json",
+      "sha256": "a517cc8c192b82cfacb6c10a54441a4c41c2510656377e138e0aefbe08e19afd",
+      "bytes": 28693
+    },
+    {
+      "role": "other",
+      "path": "BertBaseUncased_1.0_ai-profile.md",
+      "sha256": "ccd9757b97ebeb605ac144558ad6023b0543d46ac23b6652c885389619ed946c",
+      "bytes": 4009
+    }
+  ]
+}
