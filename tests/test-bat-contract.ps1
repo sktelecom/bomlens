@@ -239,6 +239,24 @@ try {
     }
 
     # -----------------------------------------------------------------------
+    # 3b) 옛 이름 sbom-ui.bat : 기존 바로가기가 bomlens-ui.bat 로 이어지는가
+    # -----------------------------------------------------------------------
+    Section '3b. sbom-ui.bat (옛 이름)'
+    $env:SBOM_OUTPUT_DIR = Join-Path $script:Work 'ui-old-out'
+    $env:UI_PORT = '18095'
+    $env:SBOM_SCANNER_IMAGE = 'ghcr.io/example/stub-image:test'
+    try {
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\sbom-ui.bat')
+        if ($r.ExitCode -eq 0 -and $r.Output -match 'now bomlens-ui\.bat' -and $r.StubLog -match 'MODE=UI') {
+            Pass '옛 이름이 안내를 내고 bomlens-ui.bat 로 UI 를 띄웠습니다.'
+        } else {
+            Failed "sbom-ui.bat 실패 (exit=$($r.ExitCode)):`n$($r.Output)"
+        }
+    } finally {
+        Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE -ErrorAction SilentlyContinue
+    }
+
+    # -----------------------------------------------------------------------
     # 4) check-setup.bat : 환경 점검이 pause 에 걸리지 않고 완주하는가
     #    단언은 ASCII 마커([O])와 종료 코드만 — chcp 65001 한국어 문구는
     #    리다이렉트 캡처 시 인코딩이 러너마다 달라 신뢰할 수 없다.

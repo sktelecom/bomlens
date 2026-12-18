@@ -12,9 +12,9 @@ To reduce load, split depth by trigger: on PRs generate the SBOM quickly (`--gen
 
 The examples download the command-line archive of the release named in `BOMLENS_VERSION`, so every run uses the same scripts and the scanner image of that release, which the scan pulls on its first run. Raise the value when you move to a newer [release](https://github.com/sktelecom/bomlens/releases).
 
-## GitHub Actions
-
 Releases up to v1.15.16 name the script `scan-sbom.sh`. While `BOMLENS_VERSION` is one of those, write `scan-sbom.sh` where the examples on this page say `bomlens.sh`.
+
+## GitHub Actions
 
 ```yaml
 name: SBOM

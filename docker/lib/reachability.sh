@@ -52,7 +52,7 @@ case "$MODE" in
     source)
         if [ ! -f "$STAGE1.rc" ]; then
             rm -f "$STAGE1.json" "$STAGE1.err"
-            echo '{"status": "no_input", "detail": "stage 1 did not run govulncheck (no go.mod in the source tree, no Go toolchain in its image, or an older bomlens.sh)"}'
+            echo '{"status": "no_input", "detail": "stage 1 did not run govulncheck (no go.mod in the source tree, no Go toolchain in its image, or an older CLI)"}'
             exit 11
         fi
         mv "$STAGE1.rc" "$work/runs"; mv "$STAGE1.err" "$work/err" 2>/dev/null || : > "$work/err"
