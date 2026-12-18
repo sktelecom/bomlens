@@ -2751,6 +2751,37 @@ if command -v python3 >/dev/null 2>&1; then
     rm -rf "$LIBC_TREE"
 fi
 
+echo "== a tool version is replaced by the release the image states =="
+
+if command -v python3 >/dev/null 2>&1; then
+    REL_TREE="$(mktemp -d)"
+    mkdir -p "$REL_TREE/usr/bin"
+    printf "#!/bin/sh\nversion='5.7.99'\n" > "$REL_TREE/usr/bin/mysql_config"
+    jq -n '[{name:"mysql",version:"14.14",type:"application",purl:"pkg:generic/mysql@14.14",
+             cpe:"cpe:2.3:a:oracle:mysql:14.14:*:*:*:*:*:*:*"},
+            {name:"other",version:"14.14",cpe:"cpe:/a:x:other:14.14"}]' > "$REL_TREE/comps.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+    if jq -e '.[0] | .version == "5.7.99" and .purl == "pkg:generic/mysql@5.7.99"
+               and .cpe == "cpe:2.3:a:oracle:mysql:5.7.99:*:*:*:*:*:*:*"
+               and any(.properties[]; .name == "bomlens:toolVersion" and .value == "14.14")' \
+        "$REL_TREE/comps.json" >/dev/null; then
+        pass "version, cpe and purl take the release"
+    else
+        fail "the release was not applied" "$(cat "$REL_TREE/comps.json")"
+    fi
+    jq -e '.[1].version == "14.14"' "$REL_TREE/comps.json" >/dev/null \
+        && pass "a product with no entry is left alone" \
+        || fail "an unlisted product was changed"
+    mkdir -p "$REL_TREE/usr/include/mysql"
+    printf '#define MYSQL_SERVER_VERSION "8.0.1"\n' > "$REL_TREE/usr/include/mysql/mysql_version.h"
+    jq -n '[{name:"mysql",version:"14.14"}]' > "$REL_TREE/comps.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" release "$REL_TREE" "$REL_TREE/comps.json"
+    jq -e '.[0].version == "14.14"' "$REL_TREE/comps.json" >/dev/null \
+        && pass "sources that disagree change nothing" \
+        || fail "a release was picked from disagreeing sources" "$(cat "$REL_TREE/comps.json")"
+    rm -rf "$REL_TREE"
+fi
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

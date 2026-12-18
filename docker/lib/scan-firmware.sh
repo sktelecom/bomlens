@@ -1094,6 +1094,13 @@ if [ "$extra_scanned" -gt 0 ] \
     done | jq -s 'add // []' > "$EXTRA_COMPS"
 fi
 
+# A product identified by the version of one of its tools takes the release its
+# other files state, before the merge compares versions.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/refine-firmware-identity.py" release "$ROOTFS" \
+        "$WORK/pkg-comps.json" "$WORK/bin-comps.json" || true
+fi
+
 # The two passes find the same component and describe it differently, so the
 # dedupe key cannot be the purl. syft's binary classifier reports
 # `openssl 1.0.2h` as type `application` with `pkg:generic/openssl@1.0.2h`;
