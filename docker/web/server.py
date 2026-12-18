@@ -287,6 +287,7 @@ ARTIFACT_SUFFIXES = (
     # the --component-versions CSV format with the versions left empty: the user
     # fills it and passes it back, so list/download it.
     "_component-versions.template.csv",
+    "_components.template.cdx.json",
     # govulncheck's judgement of each Go advisory (--reachability), a CycloneDX
     # VEX document. security_summary reads its result through _security.json.
     "_reachability.cdx.json",

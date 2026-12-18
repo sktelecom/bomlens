@@ -1372,3 +1372,20 @@ if [ "${NTOTAL:-0}" -eq 0 ]; then
         echo "[firmware]       and no binary matched a known version signature." >&2
     fi
 fi
+
+# --------------------------------------------------------
+# The root filesystem for the declaration step. entrypoint.sh reads the
+# supplier's declared programs (--components) from the files this scan picked
+# as the rootfs, and needs them after this script has ended, when its work
+# directory is gone. FW_KEEP_ROOTFS names a directory that does not exist yet:
+# the rootfs is moved there (same file system, so no copy), with syft's package
+# records beside it as <dir>.syft.json. entrypoint.sh removes both.
+# --------------------------------------------------------
+if [ -n "${FW_KEEP_ROOTFS:-}" ] && [ ! -e "$FW_KEEP_ROOTFS" ] && [ -d "$ROOTFS" ]; then
+    if mv "$ROOTFS" "$FW_KEEP_ROOTFS" 2>/dev/null; then
+        [ -s "$PKG_SBOM.syft.json" ] && cp "$PKG_SBOM.syft.json" "$FW_KEEP_ROOTFS.syft.json" 2>/dev/null
+        echo "[firmware] kept the root filesystem for the declared components"
+    else
+        echo "[firmware] WARN: could not keep the root filesystem for the declared components." >&2
+    fi
+fi
