@@ -2732,6 +2732,25 @@ got="$(cbt_failure_cause "$CAUSE_DIR/box.log")"
     || fail "an empty or missing log gave a cause"
 rm -rf "$CAUSE_DIR"
 
+echo "== a self-built C library states its release in its name and its banner =="
+
+if command -v python3 >/dev/null 2>&1; then
+    LIBC_TREE="$(mktemp -d)"
+    mkdir -p "$LIBC_TREE/lib" "$LIBC_TREE/opt/lib"
+    printf '\177ELF\0\0GNU C Library stable release version 2.27, by nobody.\0' > "$LIBC_TREE/lib/libc-2.27.so"
+    printf '\177ELF\0\0no banner here\0' > "$LIBC_TREE/opt/lib/libc-2.31.so"
+    libc_out="$(python3 "$ROOT_DIR/docker/lib/identify-version-strings.py" "$LIBC_TREE" 2>/dev/null)"
+    for ver in 2.27 2.31; do
+        if printf '%s' "$libc_out" | jq -e --arg v "$ver" \
+            'any(.[]; .name == "glibc" and .version == $v and .cpe == ("cpe:2.3:a:gnu:glibc:" + $v + ":*:*:*:*:*:*:*"))' >/dev/null; then
+            pass "glibc $ver is identified with its CPE"
+        else
+            fail "glibc $ver was not identified" "$libc_out"
+        fi
+    done
+    rm -rf "$LIBC_TREE"
+fi
+
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
