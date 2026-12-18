@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          ./scripts/scan-sbom.sh \
+          ./scripts/bomlens.sh \
             --project "${{ inputs.project }}" \
             --version "${{ inputs.version }}" \
             --target "fw/${FW_FILE}" \

@@ -16,8 +16,8 @@ Launch the UI, then enter a project name and version, pick a scan target, run, a
 
 ```bash
 cd /path/to/your-project
-/path/to/bomlens/scripts/scan-sbom.sh --ui     # opens http://localhost:8080 (port taken? put UI_PORT=9090 before it)
-#   Windows: double-click scripts\sbom-ui.bat
+/path/to/bomlens/scripts/bomlens.sh --ui     # opens http://localhost:8080 (port taken? put UI_PORT=9090 before it)
+#   Windows: double-click scripts\bomlens-ui.bat
 ```
 
 ### CLI
@@ -26,10 +26,10 @@ From the project folder you want to scan:
 
 ```bash
 cd /path/to/your-project
-/path/to/bomlens/scripts/scan-sbom.sh --project MyApp --version 1.0.0 --all --generate-only
+/path/to/bomlens/scripts/bomlens.sh --project MyApp --version 1.0.0 --all --generate-only
 ```
 
-On Windows, use `scripts\scan-sbom.bat` (Git Bash) or run as-is under WSL2. Installation is in [First scan](../start/first-scan.md).
+On Windows, use `scripts\bomlens.bat` (Git Bash) or run as-is under WSL2. Installation is in [First scan](../start/first-scan.md).
 
 When it finishes, open `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html` and `MyApp_1.0.0/MyApp_1.0.0_security.html` to check the results right away — each run's files land together in that `MyApp_1.0.0/` subfolder. See below for the detailed options.
 
@@ -39,7 +39,7 @@ When it finishes, open `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html` and `MyApp_1.0.0/My
 
 - Docker engine 20.10+ (free: WSL2 + docker-ce, or Rancher Desktop / Docker Desktop, which is paid for organizational use)
 - The scanner image needs no pull by hand: the first scan pulls the one of your release.
-- Run every example from the root of the project to scan. `$SBOM` is the path to `scan-sbom.sh`, set once as in the [input scenarios guide](by-input.md#common-setup): `SBOM=/path/to/bomlens/scripts/scan-sbom.sh`.
+- Run every example from the root of the project to scan. `$SBOM` is the path to `bomlens.sh`, set once as in the [input scenarios guide](by-input.md#common-setup): `SBOM=/path/to/bomlens/scripts/bomlens.sh`.
 
 > Output flags are best used together with `--generate-only` (save locally). Omit it to also auto-upload to an external system (a Dependency-Track server or TRUSCA); pick the target with `UPLOAD_TARGET`.
 

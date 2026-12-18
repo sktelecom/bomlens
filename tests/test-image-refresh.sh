@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Licensed under the Apache License, Version 2.0.
 #
-# test-image-refresh.sh — No-Docker unit tests for scan-sbom.sh's image
+# test-image-refresh.sh — No-Docker unit tests for bomlens.sh's image
 # freshness check (SBOM_PULL / ensure_image_fresh).
 #
 # The defect this guards: `docker run` only auto-pulls an image that is
@@ -13,13 +13,13 @@
 # docker/lib/scan-figshare.py, and a real scan failed with "python3: can't
 # open file scan-figshare.py" until someone thought to `docker pull` by hand.
 #
-# The functions are lifted out of scan-sbom.sh rather than re-implemented, so
+# The functions are lifted out of bomlens.sh rather than re-implemented, so
 # this tests the shipping code. `docker` itself is a stub script (no daemon,
 # no network), driven by files this test drops under $WORK before each case.
 set -u
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 PASS=0
 FAIL=0
 
@@ -37,7 +37,7 @@ extract_fn() {
 for fn in log_warn log_error ensure_image_fresh _refresh_image_quietly; do
     body="$(extract_fn "$fn")"
     if [ -z "$body" ]; then
-        echo "[ERROR] could not lift $fn out of scan-sbom.sh (was it renamed?)"; exit 1
+        echo "[ERROR] could not lift $fn out of bomlens.sh (was it renamed?)"; exit 1
     fi
     eval "$body"
 done

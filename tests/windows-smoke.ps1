@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Windows 자동 스모크 테스트 — SBOM Generator의 Windows 고유 위험을 헤드리스로 검증한다.
+    Windows 자동 스모크 테스트 — BomLens의 Windows 고유 위험을 헤드리스로 검증한다.
 
 .DESCRIPTION
     GUI(더블클릭과 브라우저 업로드)는 자동화하지 않는다. 대신 Windows에서만 깨지기 쉬운
@@ -64,10 +64,10 @@ Pass "이미지 준비됨: $Image"
 
 # ---------------------------------------------------------------------------
 # 3) CLI 스캔으로 명명 파이프 + 파일 공유 + 고지문 생성 검증
-#    scan-sbom.bat 는 Git Bash 를 통해 동작한다. 없으면 이 단계는 SKIP.
+#    bomlens.bat 는 Git Bash 를 통해 동작한다. 없으면 이 단계는 SKIP.
 # ---------------------------------------------------------------------------
 Section '3. CLI 스캔 e2e (명명 파이프 + 파일 공유 + NOTICE)'
-# scan-sbom.bat 는 스스로 Git bash 를 찾아 부른다(표준 PATH 의 bash 는 WSL 런처라
+# bomlens.bat 는 스스로 Git bash 를 찾아 부른다(표준 PATH 의 bash 는 WSL 런처라
 # 신뢰하지 않는다). 그래서 여기서 PATH 의 bash 유무로 건너뛰지 않고, .bat 을 직접 돌린 뒤
 # 출력으로 원인을 가른다. $bash 는 아래 섹션 5 가 쓰므로 정의만 유지한다.
 $bash = Get-Command bash -ErrorAction SilentlyContinue
@@ -80,7 +80,7 @@ if (-not (Test-Path $nodejsExample)) {
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     try {
         Copy-Item -Path (Join-Path $nodejsExample '*') -Destination $work -Recurse -Force
-        $bat = Join-Path $script:RepoRoot 'scripts\scan-sbom.bat'
+        $bat = Join-Path $script:RepoRoot 'scripts\bomlens.bat'
         Push-Location $work
         $batOut = ''
         try {
@@ -90,7 +90,7 @@ if (-not (Test-Path $nodejsExample)) {
         } finally {
             Pop-Location
         }
-        # scan-sbom.sh 는 각 실행을 <project>_<version>\ 하위 폴더에 쓴다
+        # bomlens.sh 는 각 실행을 <project>_<version>\ 하위 폴더에 쓴다
         # (SBOM_OUTPUT_FLAT=1 이면 평평하게). 루트가 아니라 그 하위를 본다.
         $runDir = Join-Path $work 'SmokeApp_0.0.1'
         $noticeTxt = Join-Path $runDir 'SmokeApp_0.0.1_NOTICE.txt'
@@ -99,10 +99,10 @@ if (-not (Test-Path $nodejsExample)) {
             Pass "고지문이 호스트 폴더에 생성됨: $runDir"
         } elseif ($batOut -match 'Git Bash not found') {
             # bash 해석 단계에서 멈춘 경우. 마운트/파일 공유 문제가 아니다.
-            Skip "Git bash 가 없어 scan-sbom.bat 진입점을 검증하지 못했습니다(PATH 의 bash 는 WSL). Git for Windows 설치 또는 SBOM_BASH 지정 후 다시 실행하세요."
+            Skip "Git bash 가 없어 bomlens.bat 진입점을 검증하지 못했습니다(PATH 의 bash 는 WSL). Git for Windows 설치 또는 SBOM_BASH 지정 후 다시 실행하세요."
         } else {
             # bash 는 정상 해석됐으나 스캔이 산출물을 못 냈다. 이제 파일 공유/마운트를 의심한다.
-            Failed "고지문이 나타나지 않았습니다. bash 해석은 정상이나 스캔이 산출물을 못 냈습니다(파일 공유/마운트/명명 파이프 의심): $work`n--- scan-sbom.bat 출력 ---`n$batOut"
+            Failed "고지문이 나타나지 않았습니다. bash 해석은 정상이나 스캔이 산출물을 못 냈습니다(파일 공유/마운트/명명 파이프 의심): $work`n--- bomlens.bat 출력 ---`n$batOut"
         }
     } finally {
         Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
@@ -180,7 +180,7 @@ if (-not $bash) {
         Copy-Item -Path (Join-Path $nodejsExample '*') -Destination $unshared -Recurse -Force
         Push-Location $unshared
         try {
-            $bat = Join-Path $script:RepoRoot 'scripts\scan-sbom.bat'
+            $bat = Join-Path $script:RepoRoot 'scripts\bomlens.bat'
             Invoke-Native { & $bat --project UnsharedApp --version 0.0.1 --notice --generate-only } | Out-Null
         } finally {
             Pop-Location
@@ -188,7 +188,7 @@ if (-not $bash) {
         if (Test-Path (Join-Path (Join-Path $unshared 'UnsharedApp_0.0.1') 'UnsharedApp_0.0.1_bom.json')) {
             Skip '이 경로가 파일 공유에 포함되어 함정이 재현되지 않았습니다. 환경에 따라 정상입니다.'
         } else {
-            Pass '공유 밖 경로에서는 산출물이 나타나지 않음을 확인(scan-sbom.sh가 이 경우를 오류로 잡음).'
+            Pass '공유 밖 경로에서는 산출물이 나타나지 않음을 확인(bomlens.sh가 이 경우를 오류로 잡음).'
         }
     } catch {
         Skip "음성 테스트를 수행하지 못했습니다: $($_.Exception.Message)"

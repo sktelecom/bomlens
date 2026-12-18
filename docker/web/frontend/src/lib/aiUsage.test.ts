@@ -154,7 +154,7 @@ describe("aiUsageModelDetail", () => {
     expect(d.pickleFiles).toBe(2);
     expect(d.verdict).toBe("caution");
     expect(d.hubUrl).toBe("https://huggingface.co/acme/x");
-    expect(d.scanCommand).toBe("./scripts/scan-sbom.sh --model acme/x");
+    expect(d.scanCommand).toBe("./scripts/bomlens.sh --model acme/x");
   });
 
   it("shows the link to a model SBOM instead of the command", () => {

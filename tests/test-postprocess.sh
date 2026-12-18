@@ -529,7 +529,7 @@ da=$(jq -rc '"\(.metadata.lifecycles[0].phase)|\(.metadata.authors[0].name)"' "$
     && pass "a named author carries no tool marker" || fail "named author marked as tool"
 # A saved default (sbom_author= in the config file) is read as data, and the
 # option and the variable win over it.
-sed -n '/^# A saved default for the SBOM author/,/^# Docker checks/p' "$ROOT_DIR/scripts/scan-sbom.sh" | sed '$d' | sed '$d' > "$WORK/cfgblock.sh"
+sed -n '/^# A saved default for the SBOM author/,/^# Docker checks/p' "$ROOT_DIR/scripts/bomlens.sh" | sed '$d' | sed '$d' > "$WORK/cfgblock.sh"
 printf 'other=1\nsbom_author = "Example Corp <sbom@example.com>"\n' > "$WORK/bomlens.cfg"
 ca=$(unset SBOM_AUTHOR; export BOMLENS_CONFIG="$WORK/bomlens.cfg"; . "$WORK/cfgblock.sh" >/dev/null; printf '%s' "$SBOM_AUTHOR")
 cb=$(SBOM_AUTHOR="From Env"; export BOMLENS_CONFIG="$WORK/bomlens.cfg"; . "$WORK/cfgblock.sh" >/dev/null; printf '%s' "$SBOM_AUTHOR")
@@ -656,10 +656,10 @@ done
     || fail "licence prefixes and suggestions" "$(lic_entry "licenseref-acme") / $(lic_entry "!!!")"
 
 # The CLI bundles (scripts/build-cli-bundles.sh: bomlens-cli-linux.tar.gz,
-# bomlens-cli-windows.zip) carry only the host-side files scan-sbom.sh uses.
+# bomlens-cli-windows.zip) carry only the host-side files bomlens.sh uses.
 # The --license check before a scan needs license-entry.sh and the id list;
 # laid out as the Linux bundle is, the helper reads MIT as an id, and
-# scan-sbom.sh only runs the check when both files are there (an older bundle
+# bomlens.sh only runs the check when both files are there (an older bundle
 # leaves it to the container).
 BUNDLER="$ROOT_DIR/scripts/build-cli-bundles.sh"
 cli_bundle_files() {  # <archive name>: the docker/lib files of that bundle
@@ -678,12 +678,12 @@ for a in bomlens-cli-linux.tar.gz bomlens-cli-windows.zip; do
     done
 done
 rm -rf "$WORK/cli-bundle"; mkdir -p "$WORK/cli-bundle/scripts" "$WORK/cli-bundle/docker/lib"
-cp "$ROOT_DIR/scripts/scan-sbom.sh" "$WORK/cli-bundle/scripts/"
+cp "$ROOT_DIR/scripts/bomlens.sh" "$WORK/cli-bundle/scripts/"
 for f in $(cli_bundle_files bomlens-cli-linux.tar.gz); do cp "$ROOT_DIR/$f" "$WORK/cli-bundle/$f"; done
 [ "$bundle_ok" = true ] \
   && [ "$(bash "$WORK/cli-bundle/docker/lib/license-entry.sh" MIT 2>&1)" = '{"license":{"id":"MIT","acknowledgement":"concluded"}}' ] \
-  && bash "$WORK/cli-bundle/scripts/scan-sbom.sh" --help >/dev/null 2>&1 \
-  && grep -qF '[ -f "$REPO_DIR/docker/lib/license-entry.sh" ] && [ -f "$REPO_DIR/docker/lib/cdx-spdx-ids.json" ]' "$ROOT_DIR/scripts/scan-sbom.sh" \
+  && bash "$WORK/cli-bundle/scripts/bomlens.sh" --help >/dev/null 2>&1 \
+  && grep -qF '[ -f "$REPO_DIR/docker/lib/license-entry.sh" ] && [ -f "$REPO_DIR/docker/lib/cdx-spdx-ids.json" ]' "$ROOT_DIR/scripts/bomlens.sh" \
     && pass "the CLI bundles carry the --license helper and its id list, MIT is an id when laid out as the Linux bundle, and the check is skipped without them" \
     || fail "CLI bundle --license files"
 
@@ -6978,7 +6978,7 @@ else
     HOST_OUTPUT_DIR="$CLEANDIR"
     # shellcheck disable=SC2034  # read by the sourced snippet
     OUT_PREFIX="proj_1.0"
-    # A current caller (scan-sbom.sh's single-container path, server.py) sends
+    # A current caller (bomlens.sh's single-container path, server.py) sends
     # this; see the BOMLENS_RUN_INPUT-gated cases below for the CLI SOURCE
     # 2-stage path's own signal.
     # shellcheck disable=SC2034  # read by the sourced snippet
@@ -7036,7 +7036,7 @@ else
     fi
     unset BOMLENS_ARTIFACT_CLEANUP
 
-    # BOMLENS_RUN_INPUT (scan-sbom.sh's stage 1 -> stage 2 handoff): stage 1
+    # BOMLENS_RUN_INPUT (bomlens.sh's stage 1 -> stage 2 handoff): stage 1
     # already wrote this run's own _bom.json before this
     # container started, so it must survive even though it matches a known
     # suffix -- unlike an actually-stale leftover of a different suffix,
@@ -7083,7 +7083,7 @@ else
     fi
     unset BOMLENS_RUN_INPUT
 
-    # Compatibility: an old scan-sbom.sh (built before this cleanup existed)
+    # Compatibility: an old bomlens.sh (built before this cleanup existed)
     # sends neither BOMLENS_RUN_INPUT nor BOMLENS_ARTIFACT_CLEANUP. Against a
     # new image, cleanup must not run at all -- the whole point being that
     # stage 1's just-written _bom.json (an old caller's own 2-stage SOURCE
@@ -8466,14 +8466,14 @@ fi
 # Every caller pins the repository to the standard layout under HOME=/tmp/sbomhome,
 # the one place cdxgen looks for the jars, and mounts the Maven cache there.
 _mh_bad=""
-for _f in scripts/scan-sbom.sh docker/entrypoint.sh docker/lib/make-plan.sh; do
+for _f in scripts/bomlens.sh docker/entrypoint.sh docker/lib/make-plan.sh; do
     grep -o 'maven\.repo\.local=[^ "\\]*' "$ROOT_DIR/$_f" | grep -vx 'maven\.repo\.local=/tmp/sbomhome/\.m2/repository' >/dev/null \
         && _mh_bad="$_mh_bad $_f"
     grep -q 'maven\.repo\.local=' "$ROOT_DIR/$_f" || _mh_bad="$_mh_bad $_f(none)"
     grep 'maven\.repo\.local=' "$ROOT_DIR/$_f" | grep -vq -- '-Duser\.home=/tmp/sbomhome ' && _mh_bad="$_mh_bad $_f(user.home)"
 done
 [ -z "$_mh_bad" ] \
-    && pass "scan-sbom.sh, entrypoint.sh and make-plan.sh use /tmp/sbomhome/.m2/repository and user.home /tmp/sbomhome" \
+    && pass "bomlens.sh, entrypoint.sh and make-plan.sh use /tmp/sbomhome/.m2/repository and user.home /tmp/sbomhome" \
     || fail "MAVEN_OPTS is not the /tmp/sbomhome one in:$_mh_bad"
 grep -q 'role: "cache-maven", target: "/tmp/sbomhome/.m2"' "$ROOT_DIR/docker/lib/make-plan.sh" \
     && grep -q 'role: "maven-settings", target: "/bomlens-settings/m2/settings.xml", mode: "ro"' "$ROOT_DIR/docker/lib/make-plan.sh" \
@@ -8589,8 +8589,8 @@ mkdir -p "$_ur/h5/.m2"; printf '<settings><localRepository>${env.M2}/repo</local
 { [ -z "$(_ur_list maven_user_repository "$_ur/h4")" ] && [ -z "$(_ur_list maven_user_repository "$_ur/h5")" ]; } \
     && pass "a <localRepository> holding \$ (spliced into an eval'd command) or another property is not mounted" \
     || fail "maven_user_repository took a path it should refuse"
-grep -q 'maven_user_repository)"' "$ROOT_DIR/scripts/scan-sbom.sh" \
-    && [ "$(grep -c ':$MAVEN_USER_REPOSITORY_TARGET:ro' "$ROOT_DIR/scripts/scan-sbom.sh")" = 2 ] \
+grep -q 'maven_user_repository)"' "$ROOT_DIR/scripts/bomlens.sh" \
+    && [ "$(grep -c ':$MAVEN_USER_REPOSITORY_TARGET:ro' "$ROOT_DIR/scripts/bomlens.sh")" = 2 ] \
     && grep -q 'role: "maven-repository", target: "/bomlens-settings/m2/repository", mode: "ro", optional: true' "$ROOT_DIR/docker/lib/make-plan.sh" \
     && grep -q '^BUILD_PREP_ENV_NAMES=".* BOMLENS_MAVEN_USER_REPOSITORY[ "]' "$ROOT_DIR/docker/lib/source-detect.sh" \
     && pass "the CLI scan and the web UI mount it read-only, the plan offers the maven-repository role, and the opt-out reaches stage 1" \
@@ -10206,7 +10206,7 @@ got=$(jq -r '.totals.skippedBudget' "$snap_dir/out/tiny_source.json" 2>/dev/null
 [ "${got:-0}" -gt 0 ] && pass "files left out are counted, not silently missing" \
     || fail "skippedBudget = '$got', expected > 0"
 
-# The caps arrive as `-e NAME=` whether or not the user set them (scan-sbom.sh
+# The caps arrive as `-e NAME=` whether or not the user set them (bomlens.sh
 # forwards them unconditionally), so an unset cap is an empty string, not an
 # absent variable. Parsing that as an integer would abort the capture; reading it
 # as zero would silently capture nothing. Both must fall back to the default.
@@ -10537,7 +10537,7 @@ else
 fi
 # The CLI and the web UI drop their record when the cdxgen container never
 # took a snapshot, and keep one that has it (an interrupted run).
-for _gs_script in "$ROOT_DIR/scripts/scan-sbom.sh" "$ROOT_DIR/docker/entrypoint.sh"; do
+for _gs_script in "$ROOT_DIR/scripts/bomlens.sh" "$ROOT_DIR/docker/entrypoint.sh"; do
     sed -n '/^drop_unused_guard_state() {/,/^}/p' "$_gs_script" > "$STALE/drop.sh"
     rm -rf "$STALE/hs"; mkdir -p "$STALE/hs/a" "$STALE/hs/b" "$STALE/hs/c"
     printf 'me\n' > "$STALE/hs/a/owner"
@@ -12953,10 +12953,10 @@ esac
 grep -q '"${prep_env\[@\]}"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "entrypoint.sh passes the build-prep options to the cdxgen container" \
     || fail "entrypoint.sh no longer passes the build-prep options"
-grep -q '"${PREP_ENV_FLAGS\[@\]}"' "$ROOT_DIR/scripts/scan-sbom.sh" \
-    && grep -q '^        \$PREP_ENV_ARGS \\$' "$ROOT_DIR/scripts/scan-sbom.sh" \
-    && pass "scan-sbom.sh passes the build-prep options on the --ui and stage-1 paths" \
-    || fail "scan-sbom.sh no longer passes the build-prep options on both paths"
+grep -q '"${PREP_ENV_FLAGS\[@\]}"' "$ROOT_DIR/scripts/bomlens.sh" \
+    && grep -q '^        \$PREP_ENV_ARGS \\$' "$ROOT_DIR/scripts/bomlens.sh" \
+    && pass "bomlens.sh passes the build-prep options on the --ui and stage-1 paths" \
+    || fail "bomlens.sh no longer passes the build-prep options on both paths"
 # Documented as "set 1": only 1 or true switch an option on.
 _opt=$(sed -n '/^opted_out() /p' "$PREP")
 _on=""; for v in 1 true 0 false ""; do bash -c "$_opt; opted_out \"\$1\"" _ "$v" && _on="${_on}[$v]"; done
@@ -13328,9 +13328,9 @@ bash -c '. "$1"; mark_sbom_registry_refused "$2"' _ "$DETECT" "$WORK/rf-mark-bar
 [ "$(jq -r '.metadata.properties[0].value' "$WORK/rf-mark-bare.json")" = registry-auth ] \
     && pass "mark_sbom_registry_refused adds metadata when the SBOM has none" || fail "mark_sbom_registry_refused on a bare SBOM" "$(cat "$WORK/rf-mark-bare.json")"
 # The CLI hands the finding to stage 2 under the name POSTPROCESS reads.
-{ grep -q -- '-e _BOMLENS_REGISTRY_REFUSED=registry-auth' "$ROOT_DIR/scripts/scan-sbom.sh" \
+{ grep -q -- '-e _BOMLENS_REGISTRY_REFUSED=registry-auth' "$ROOT_DIR/scripts/bomlens.sh" \
     && grep -q '_BOMLENS_REGISTRY_REFUSED:-}" != "registry-auth"' "$ROOT_DIR/docker/entrypoint.sh"; } \
-    && pass "the CLI passes _BOMLENS_REGISTRY_REFUSED and POSTPROCESS reads the same name" || fail "_BOMLENS_REGISTRY_REFUSED differs between scan-sbom.sh and entrypoint.sh"
+    && pass "the CLI passes _BOMLENS_REGISTRY_REFUSED and POSTPROCESS reads the same name" || fail "_BOMLENS_REGISTRY_REFUSED differs between bomlens.sh and entrypoint.sh"
 # The web UI's Java rerun removes the first run's log: the refusal it shows is
 # marked on the first SBOM before that, in the rerun branch.
 _rf_retry="$(sed -n '/^    if \[ -n "\$JAVA_RETRY_IMAGE" \]; then$/,/local first="" first_img/p' "$ROOT_DIR/docker/entrypoint.sh" | tail -n +2)"
@@ -15297,7 +15297,7 @@ JSON
         || fail "expected incomplete for bomlens:registry-refused" "$(mca_agg "$WORK/mca-source-registry-refused.json")"
 
     # The CLI's two-stage flow reads MODE=POSTPROCESS, not SOURCE: when stage 1
-    # (the cdxgen sibling container) crashes, scan-sbom.sh's own syft-fallback
+    # (the cdxgen sibling container) crashes, bomlens.sh's own syft-fallback
     # helper calls this same mark_sbom_degraded (with a "cdxgen-crash" reason,
     # one of several STAGE1_FAIL_REASON values) on the file POSTPROCESS then
     # reads -- mark_compositions_aggregate must declare that incomplete too.
@@ -17222,7 +17222,7 @@ fi
 
 echo ""
 echo "== sbom_has_components (decides the manifest-only fallback warning) =="
-eval "$(sed -n '/^sbom_has_components() {/,/^}/p' "$ROOT_DIR/scripts/scan-sbom.sh")"
+eval "$(sed -n '/^sbom_has_components() {/,/^}/p' "$ROOT_DIR/scripts/bomlens.sh")"
 SHC="$(mktemp -d)"
 printf '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"a","purl":"pkg:pypi/a@1"}]}\n' > "$SHC/full.json"
 printf '{"bomFormat":"CycloneDX","components":[]}\n' > "$SHC/empty.json"
@@ -17244,9 +17244,9 @@ rm -rf "$SHC" "$NOJQ"
 
 echo ""
 echo "== Trivy cache folder (default on, shared between scans) =="
-grep -q '^SBOM_TRIVY_CACHE="${SBOM_TRIVY_CACHE-$BOMLENS_CACHE_DIR/trivy}"$' "$ROOT_DIR/scripts/scan-sbom.sh" \
-    && pass "scan-sbom.sh defaults SBOM_TRIVY_CACHE to a folder under the BomLens cache, and an empty value turns it off" \
-    || fail "scan-sbom.sh does not default SBOM_TRIVY_CACHE (unset must mean the default, empty must mean off)"
+grep -q '^SBOM_TRIVY_CACHE="${SBOM_TRIVY_CACHE-$BOMLENS_CACHE_DIR/trivy}"$' "$ROOT_DIR/scripts/bomlens.sh" \
+    && pass "bomlens.sh defaults SBOM_TRIVY_CACHE to a folder under the BomLens cache, and an empty value turns it off" \
+    || fail "bomlens.sh does not default SBOM_TRIVY_CACHE (unset must mean the default, empty must mean off)"
 grep -q 'TRIVY_CACHE_BACKEND=memory' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "entrypoint.sh keeps Trivy's per-scan cache in memory when the shared cache folder is mounted" \
     || fail "entrypoint.sh does not set TRIVY_CACHE_BACKEND=memory for the shared cache folder"

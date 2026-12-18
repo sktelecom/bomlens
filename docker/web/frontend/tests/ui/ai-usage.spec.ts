@@ -97,7 +97,7 @@ test("a model looked up on Hugging Face shows its licence, weights, verdict and 
   await expect(card.getByText("Pickle weights: 1")).toBeVisible();
   await expect(card.getByText(/can run code when they are loaded/)).toBeVisible();
   await expect(card.getByText(/Base models: meta-llama\/Llama-3.1-8B/)).toBeVisible();
-  await expect(card.getByText("./scripts/scan-sbom.sh --model acme/chat-7b")).toBeVisible();
+  await expect(card.getByText("./scripts/bomlens.sh --model acme/chat-7b")).toBeVisible();
   const link = card.getByRole("link", { name: "View on Hugging Face" });
   await expect(link).toHaveAttribute("href", "https://huggingface.co/acme/chat-7b");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");

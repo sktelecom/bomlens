@@ -389,7 +389,7 @@ jobs:
   #
   # So the build stays in docker/android/Dockerfile and each user builds it
   # once, accepting Google's terms themselves the way they would installing
-  # Android Studio. scan-sbom.sh prints the command when the image is missing.
+  # Android Studio. bomlens.sh prints the command when the image is missing.
   # Images published before this decision are left in place: pulling one still
   # works, and withdrawing them would break scans on released versions.
   # ---------------------------------------------------------------
@@ -496,7 +496,7 @@ jobs:
       # produces a real result, not just that it builds: --load a single-arch
       # arm64 image from the same cache, check each firmware tool's real
       # entrypoint, then run an actual firmware scan through
-      # scripts/scan-sbom.sh against a minimal fixture (mirrors the fixture
+      # scripts/bomlens.sh against a minimal fixture (mirrors the fixture
       # tests/test-e2e.sh packs for this same job).
       - name: Smoke test arm64 image (emulated tool execution + a real scan)
         run: |
@@ -537,7 +537,7 @@ jobs:
           docker run --rm -v "$w":/w --entrypoint mksquashfs bomlens-firmware-arm64-smoke \
             /w/rootfs /w/fw.squashfs -noappend -no-progress
           ( cd "$w" && SBOM_FIRMWARE_IMAGE=bomlens-firmware-arm64-smoke \
-              bash "${{ github.workspace }}/scripts/scan-sbom.sh" \
+              bash "${{ github.workspace }}/scripts/bomlens.sh" \
               --project smoke --version 1.0 --target fw.squashfs --generate-only )
           bom="$w/smoke_1.0/smoke_1.0_bom.json"
           jq -e '.bomFormat=="CycloneDX" and .metadata.component.type=="firmware"' "$bom" >/dev/null
@@ -881,7 +881,7 @@ jobs:
           echo "::group::real deep-cve scan against examples/java-maven (arm64, emulated)"
           w="$(mktemp -d)"
           SBOM_DEEP_CVE_IMAGE=bomlens-deep-cve-arm64-smoke \
-            bash scripts/scan-sbom.sh --project smoke --version 1.0 \
+            bash scripts/bomlens.sh --project smoke --version 1.0 \
               --target examples/java-maven --deep-cve --generate-only \
               --output-dir "$w"
           sec="$w/smoke_1.0/smoke_1.0_security.json"
@@ -1140,4 +1140,4 @@ jobs:
           echo "- \`${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/bomlens-deep-cve\` (maven CPE matching against NVD via grype; ~1.8 GB DB)" >> $GITHUB_STEP_SUMMARY
           echo "- \`${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/bomlens-deep-license\` (scancode licence detection in the project's own files, for --deep-license)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Language SBOM generation uses cdxgen official images (pulled on-demand by scan-sbom.sh)." >> $GITHUB_STEP_SUMMARY
+          echo "Language SBOM generation uses cdxgen official images (pulled on-demand by bomlens.sh)." >> $GITHUB_STEP_SUMMARY

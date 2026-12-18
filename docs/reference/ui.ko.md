@@ -11,11 +11,11 @@ CLI 없이 브라우저에서 스캔합니다. UI 서버가 스캐너 이미지�
 **macOS / Linux:**
 ```bash
 cd ~/my-project       # UI가 "현재 폴더"로 스캔하는 폴더(아무 곳이나 가능)
-/path/to/bomlens/scripts/scan-sbom.sh --ui
+/path/to/bomlens/scripts/bomlens.sh --ui
 # → http://localhost:8080 자동 열림
 ```
 
-**Windows — 더블클릭(명령줄 없이):** 압축을 푼 폴더에서 `scripts\sbom-ui.bat`을 더블클릭하면 잠시 후 브라우저가 `http://localhost:8080`을 엽니다. Docker만 실행 중이면 되고, `sbom-ui.bat`은 Rancher Desktop이나 Docker Desktop에서 동작합니다(WSL2에서는 WSL 안에서 `scan-sbom.sh --ui`를 실행하세요).
+**Windows — 더블클릭(명령줄 없이):** 압축을 푼 폴더에서 `scripts\bomlens-ui.bat`을 더블클릭하면 잠시 후 브라우저가 `http://localhost:8080`을 엽니다. Docker만 실행 중이면 되고, `bomlens-ui.bat`은 Rancher Desktop이나 Docker Desktop에서 동작합니다(WSL2에서는 WSL 안에서 `bomlens.sh --ui`를 실행하세요).
 
 실행 위치는 "현재 폴더"로 스캔하는 폴더입니다. 산출물은 기본으로 `~/sbom-output`에, `--output-dir`을 주면 그 폴더에 저장되므로 스캔이 자기 결과를 읽는 일은 없습니다. GitHub URL, 업로드, Docker 이미지를 쓰면 실행 위치는 무관합니다. 스캔마다 `{Project}_{Version}/` 하위 폴더에 저장되며, 기본 베이스와 바꾸는 방법은 [산출물 위치](cli.ko.md#산출물-위치)를 참고하세요. 실행 위치의 하위 폴더는 폴더 선택 타일로 골라 현재 폴더와 같은 방식(의존성 해석 포함)으로 스캔할 수 있습니다.
 
@@ -70,7 +70,7 @@ cd ~/my-project       # UI가 "현재 폴더"로 스캔하는 폴더(아무 곳�
 
 소스 폴더에 `pom.xml`과 `build.gradle`(또는 `build.gradle.kts`)이 함께 있으면 **Maven과 Gradle 빌드 도구** 선택이 나타납니다. 항목은 자동, Maven, Gradle이고 CLI `--build-tool`에 해당합니다. 자동은 CLI와 같이 Gradle로 빌드하고, Maven을 고르면 `pom.xml`로 빌드합니다. 다른 폴더에서는 이 선택이 보이지 않습니다. 폴더 선택 타일로 고른 폴더도 의존성을 해석해 스캔하는 경우에는 같은 선택이 나타납니다. 스캔이 두 도구 중 하나를 골라야 했다면 개요에 사용한 도구와 이유를 화면 언어로 적습니다.
 
-`--ui`로 띄운 웹 UI와 데스크톱 앱도 CLI처럼 사용자의 Maven, Gradle 설정을 스캔에 전달합니다(더블클릭하는 `sbom-ui.bat`은 전달하지 않으므로, 이 설정이 필요한 프로젝트는 데스크톱 앱이나 `scan-sbom.bat`을 씁니다). 대상은 `~/.m2/settings.xml`, `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, `~/.gradle/init.gradle`, `~/.gradle/init.gradle.kts`, `~/.gradle/init.d` 폴더입니다. 있는 파일만 읽기 전용으로 붙이며 내용은 로그에 남기지 않습니다. 스캔 로그에는 settings.xml을 사용했다는 사실만 적습니다. `pom.xml`이나 `build.gradle`이 있는 폴더는 새 스캔 화면이 시작 전에 컨테이너 엔진 메모리가 약 3.5 GiB보다 적을 때(Maven과 Gradle 빌드에는 약 4 GB가 필요합니다)와 다른 스캔이 진행 중일 때 경고합니다. 폴더 선택 타일로 고른 폴더에도 같은 경고가 나옵니다. 컴퓨터 자체의 남은 메모리는 확인하지 않습니다. 새 스캔 화면은 다른 브라우저 탭에서 시작한 스캔을 포함해 지금 실행 중인 스캔을 보여 주고, 끝난 스캔은 목록에서 지웁니다.
+`--ui`로 띄운 웹 UI와 데스크톱 앱도 CLI처럼 사용자의 Maven, Gradle 설정을 스캔에 전달합니다(더블클릭하는 `bomlens-ui.bat`은 전달하지 않으므로, 이 설정이 필요한 프로젝트는 데스크톱 앱이나 `bomlens.bat`을 씁니다). 대상은 `~/.m2/settings.xml`, `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, `~/.gradle/init.gradle`, `~/.gradle/init.gradle.kts`, `~/.gradle/init.d` 폴더입니다. 있는 파일만 읽기 전용으로 붙이며 내용은 로그에 남기지 않습니다. 스캔 로그에는 settings.xml을 사용했다는 사실만 적습니다. `pom.xml`이나 `build.gradle`이 있는 폴더는 새 스캔 화면이 시작 전에 컨테이너 엔진 메모리가 약 3.5 GiB보다 적을 때(Maven과 Gradle 빌드에는 약 4 GB가 필요합니다)와 다른 스캔이 진행 중일 때 경고합니다. 폴더 선택 타일로 고른 폴더에도 같은 경고가 나옵니다. 컴퓨터 자체의 남은 메모리는 확인하지 않습니다. 새 스캔 화면은 다른 브라우저 탭에서 시작한 스캔을 포함해 지금 실행 중인 스캔을 보여 주고, 끝난 스캔은 목록에서 지웁니다.
 
 SBOM 분석에는 **CPE 색인과 대조** 토글이 있습니다(기본은 꺼짐, CLI `--analyze-cpe-index`에 해당). BomLens가 생성한 SBOM에서 `bomlens:purlSource=upstream-map` 속성이 붙은 구성요소를 번들 CPE 색인에도 대조합니다. 나머지 구성요소는 대조하지 않습니다.
 
@@ -267,12 +267,12 @@ BomLens는 WCAG(Web Content Accessibility Guidelines, 웹 콘텐츠 접근성 �
 
 **포트 변경 / 충돌 시:** 기본 포트(8080)를 다른 서비스가 쓰고 있으면 다른 포트를 지정합니다.
 ```bash
-UI_PORT=9090 ./scripts/scan-sbom.sh --ui      # http://localhost:9090
+UI_PORT=9090 ./scripts/bomlens.sh --ui      # http://localhost:9090
 ```
 
 **다른 기기에서 접속:** UI는 루프백 인터페이스에만 게시되어 실행한 기기에서만 응답합니다. 엔진 소켓을 통해 스캔을 실행하기 때문에 기본값으로는 네트워크에 열지 않습니다. 다른 기기에서 써야 한다면 바인드 주소를 지정하고 앞에 인증을 거치는 프록시를 두세요.
 ```bash
-UI_BIND_ADDRESS=0.0.0.0 ./scripts/scan-sbom.sh --ui
+UI_BIND_ADDRESS=0.0.0.0 ./scripts/bomlens.sh --ui
 ```
 
 > **참고:** UI가 쉬워도 Docker 엔진이 설치·실행되어 있어야 합니다(무료: WSL2 + docker-ce, 또는 Rancher Desktop). 런처가 Docker 미설치·중지를 감지해 설치 링크를 보여줍니다.

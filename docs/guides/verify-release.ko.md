@@ -80,7 +80,7 @@ cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```
 
-이렇게 꺼낸 SBOM은 BomLens로 다시 검토할 수 있습니다. `scan-sbom.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`
+이렇게 꺼낸 SBOM은 BomLens로 다시 검토할 수 있습니다. `bomlens.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`
 
 ## 프로젝트 자체의 SBOM
 

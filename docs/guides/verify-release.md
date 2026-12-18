@@ -80,7 +80,7 @@ cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```
 
-You can then run BomLens on its own image's SBOM: `scan-sbom.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`.
+You can then run BomLens on its own image's SBOM: `bomlens.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`.
 
 ## The project's own SBOM
 

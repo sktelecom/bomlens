@@ -6,7 +6,7 @@
 # test-gradle-user-cache.sh: No-Docker checks for the user's Gradle cache in a
 # source scan, and for Gradle dependency entries that did not resolve.
 #
-#   - gradle_user_cache_dirs (scripts/scan-sbom.sh) lists the Gradle cache and
+#   - gradle_user_cache_dirs (scripts/bomlens.sh) lists the Gradle cache and
 #     wrapper folders to mount: GRADLE_USER_HOME, a missing folder, the opt-out.
 #   - The gradle user cache section of docker/lib/build-prep.sh sets
 #     GRADLE_RO_DEP_CACHE, and adds --offline only when no repository the build
@@ -35,9 +35,9 @@ check() {  # <label> <got> <want>
     if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "got [$2], expected [$3]"; fi
 }
 
-echo "== gradle_user_cache_dirs (scan-sbom.sh) =="
+echo "== gradle_user_cache_dirs (bomlens.sh) =="
 _fn="$WORK/dirs.sh"
-sed -n '/^gradle_user_cache_dirs() {/,/^}/p' "$ROOT_DIR/scripts/scan-sbom.sh" > "$_fn"
+sed -n '/^gradle_user_cache_dirs() {/,/^}/p' "$ROOT_DIR/scripts/bomlens.sh" > "$_fn"
 if [ -s "$_fn" ]; then
     h="$WORK/home"; mkdir -p "$h/.gradle/caches/modules-2" "$h/.gradle/wrapper/dists"
     check "HOME/.gradle: the cache and the wrapper folder" \
@@ -55,7 +55,7 @@ if [ -s "$_fn" ]; then
     check "BOMLENS_GRADLE_USER_CACHE=false: nothing" \
         "$(env -u GRADLE_USER_HOME HOME="$h" BOMLENS_GRADLE_USER_CACHE=false bash -c '. "$1"; gradle_user_cache_dirs' _ "$_fn")" ""
 else
-    fail "could not extract gradle_user_cache_dirs from scan-sbom.sh"
+    fail "could not extract gradle_user_cache_dirs from bomlens.sh"
 fi
 
 echo "== build-prep.sh: the gradle user cache section =="

@@ -410,7 +410,7 @@ else
     skip "regression #1: scanoss-py not in this image (use a SBOM_SCANOSS=true build)"
 fi
 
-echo "== launcher: scan-sbom.sh --ui boots the UI without a TTY =="
+echo "== launcher: bomlens.sh --ui boots the UI without a TTY =="
 # The wrapper a user actually runs (README, docs/start/first-scan.md). No other
 # suite executed it: test-web-ui.sh talks to server.py directly and the cases
 # above boot the container by hand. Guards the conditional -it fix — with no
@@ -423,7 +423,7 @@ for opener in open xdg-open; do
     chmod +x "$WORK/stubbin/$opener"
 done
 ( cd "$SRC" && PATH="$WORK/stubbin:$PATH" SBOM_SCANNER_IMAGE="$IMAGE" UI_PORT="$LPORT" \
-    bash "$ROOT_DIR/scripts/scan-sbom.sh" --ui --output-dir "$WORK/launcher-out" ) \
+    bash "$ROOT_DIR/scripts/bomlens.sh" --ui --output-dir "$WORK/launcher-out" ) \
     > "$WORK/launcher.log" 2>&1 < /dev/null &
 LPID=$!
 lready=0
@@ -433,9 +433,9 @@ for _ in $(seq 1 60); do
     sleep 0.5
 done
 if [ "$lready" = 1 ]; then
-    pass "scan-sbom.sh --ui boots and binds UI_PORT=$LPORT with no TTY"
+    pass "bomlens.sh --ui boots and binds UI_PORT=$LPORT with no TTY"
 else
-    fail "scan-sbom.sh --ui did not answer on port $LPORT" \
+    fail "bomlens.sh --ui did not answer on port $LPORT" \
          "$(tail -8 "$WORK/launcher.log" 2>/dev/null)"
 fi
 if grep -q "http://localhost:${LPORT}" "$WORK/launcher.log"; then

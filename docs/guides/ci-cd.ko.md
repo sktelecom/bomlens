@@ -12,6 +12,8 @@ SBOM은 의존성의 특정 시점 스냅샷이므로, 의존성이 바뀔 때�
 
 아래 예시는 `BOMLENS_VERSION`에 적은 릴리스의 명령줄 압축 파일을 받으므로, 실행할 때마다 같은 스크립트와 그 릴리스의 스캐너 이미지를 씁니다. 이미지는 첫 스캔이 받습니다. 새 [릴리스](https://github.com/sktelecom/bomlens/releases)로 옮길 때 이 값을 올립니다.
 
+v1.15.16까지의 릴리스는 스크립트 이름이 `scan-sbom.sh`입니다. `BOMLENS_VERSION`이 그 범위이면 이 페이지 예시의 `bomlens.sh` 자리에 `scan-sbom.sh`를 쓰세요.
+
 ## GitHub Actions
 
 ```yaml
@@ -40,7 +42,7 @@ jobs:
           curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
       - name: Generate SBOM (lightweight)
         run: |
-          /tmp/bomlens/scripts/scan-sbom.sh \
+          /tmp/bomlens/scripts/bomlens.sh \
             --project "${{ github.event.repository.name }}" \
             --version "${{ github.sha }}" \
             --generate-only --no-report
@@ -61,7 +63,7 @@ jobs:
           curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
       - name: Generate SBOM + reports
         run: |
-          /tmp/bomlens/scripts/scan-sbom.sh \
+          /tmp/bomlens/scripts/bomlens.sh \
             --project "${{ github.event.repository.name }}" \
             --version "${{ github.sha }}" \
             --all --generate-only --fail-on-conformance \
@@ -105,7 +107,7 @@ generate-sbom:
     - mkdir -p /tmp/bomlens
     - curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
   script:
-    - /tmp/bomlens/scripts/scan-sbom.sh
+    - /tmp/bomlens/scripts/bomlens.sh
         --project "$CI_PROJECT_NAME"
         --version "$CI_COMMIT_SHA"
         --all --generate-only --fail-on-conformance
@@ -148,7 +150,7 @@ jobs:
           curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
       - name: Generate SBOM
         run: |
-          /tmp/bomlens/scripts/scan-sbom.sh \
+          /tmp/bomlens/scripts/bomlens.sh \
             --project "${{ github.event.repository.name }}" \
             --version "${GITHUB_REF_NAME#v}" \
             --components sbom-declared.cdx.json \
@@ -189,7 +191,7 @@ CI 러너는 이미지도 인증 정보도 없는 상태로 시작하므로, 개
 
 ## 러너에 Docker가 없을 때
 
-`scan-sbom.sh`는 컨테이너를 띄우므로 Docker 엔진이 필요합니다. 엔진이 없는 러너(쿠버네티스 러너, `docker:dind`를 쓰지 않는 GitLab 작업)에서는 위 예시를 쓸 수 없습니다. 이때는 스캐너 이미지를 작업 이미지로 그대로 씁니다. lock 파일이 트리 전체를 덮으면(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `gradle.lockfile` 중 하나이고 루트 아래 다른 매니페스트가 없을 때) 이미지 안의 소스 스캔은 Docker 소켓 없이 lock 파일을 그대로 읽고, 빠진 라이선스는 패키지 레지스트리에서 채웁니다. 그런 lock 파일이 없는 트리는 syft가 매니페스트를 읽어 직접 의존성만 나오므로(의존성을 선언했는데 lock 파일이 없는 Node 프로젝트는 안내와 함께 거부됩니다) lock 파일을 커밋하거나 Docker가 있는 러너를 쓰세요.
+`bomlens.sh`는 컨테이너를 띄우므로 Docker 엔진이 필요합니다. 엔진이 없는 러너(쿠버네티스 러너, `docker:dind`를 쓰지 않는 GitLab 작업)에서는 위 예시를 쓸 수 없습니다. 이때는 스캐너 이미지를 작업 이미지로 그대로 씁니다. lock 파일이 트리 전체를 덮으면(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `gradle.lockfile` 중 하나이고 루트 아래 다른 매니페스트가 없을 때) 이미지 안의 소스 스캔은 Docker 소켓 없이 lock 파일을 그대로 읽고, 빠진 라이선스는 패키지 레지스트리에서 채웁니다. 그런 lock 파일이 없는 트리는 syft가 매니페스트를 읽어 직접 의존성만 나오므로(의존성을 선언했는데 lock 파일이 없는 Node 프로젝트는 안내와 함께 거부됩니다) lock 파일을 커밋하거나 Docker가 있는 러너를 쓰세요.
 
 ```yaml
 stages: [security]

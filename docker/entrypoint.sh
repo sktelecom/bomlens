@@ -19,7 +19,7 @@ set -e
 # ========================================================
 # Post-processing entrypoint (2-stage architecture)
 #
-# Source-code SBOM generation (CLI) is done by scan-sbom.sh via cdxgen language
+# Source-code SBOM generation (CLI) is done by bomlens.sh via cdxgen language
 # images. THIS image (post-processor) handles:
 #   - UI          : local web UI
 #   - SOURCE      : syft dir scan of a source tree (web UI source/zip/git path)
@@ -189,7 +189,7 @@ if [ -n "${COMPONENT_VERSIONS_FILE:-}" ] && [ -f "$COMPONENT_VERSIONS_FILE" ]; t
 fi
 
 # Stale-artifact cleanup. A re-scan of the same project/version reuses this
-# folder (mkdir -p, never recreated: scan-sbom.sh and server.py's
+# folder (mkdir -p, never recreated: bomlens.sh and server.py's
 # claim_run_id both do this) and sync_artifacts below only ever copies, never
 # deletes, so a suffix this run's own mode/options do not produce would
 # otherwise survive from an earlier run here and be mistaken for this run's
@@ -229,28 +229,28 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
 )
 # Only a caller that knows about this cleanup runs it at all. An old
-# scan-sbom.sh or server.py (built before this existed) sends neither signal
+# CLI or server.py (built before this existed) sends neither signal
 # below, so its calls fall through to the pre-cleanup behavior (nothing
 # removed) instead of this new sweep mistaking ITS stage 1's just-written
 # $OUTPUT_FILE for a previous run's leftover -- that mistake is exactly what
-# broke a 2-stage CLI SOURCE scan started by an old scan-sbom.sh against a new
+# broke a 2-stage CLI SOURCE scan started by an old CLI against a new
 # image: BOMLENS_RUN_INPUT (below) only protects one filename, it does not
 # gate whether the sweep runs at all, so a caller that never sends it still
 # had everything else it just produced swept away.
 #
 # BOMLENS_RUN_INPUT itself is the signal for the 2-stage CLI SOURCE path (a
-# current scan-sbom.sh always sets it there, see below); every other path
+# current bomlens.sh always sets it there, see below); every other path
 # (single-container CLI modes, the web UI in-process and sibling-container
 # paths) has no stage-1 filename to name, so a current caller sends
 # BOMLENS_ARTIFACT_CLEANUP=1 instead.
 if [ -n "${BOMLENS_RUN_INPUT:-}" ] || [ "${BOMLENS_ARTIFACT_CLEANUP:-}" = "1" ]; then
     # A CLI SOURCE scan writes $OUTPUT_FILE in two containers: stage 1 (cdxgen,
-    # on the host) first, this one (POSTPROCESS) second. scan-sbom.sh removes any
+    # on the host) first, this one (POSTPROCESS) second. bomlens.sh removes any
     # leftover from an earlier run at this filename before stage 1 starts, so by
     # the time this runs, that same filename is either absent or is stage 1's own
     # fresh output for THIS run -- never a stale one. Deleting it here anyway
     # would be exactly the bug that pre-deletion exists to prevent, so
-    # scan-sbom.sh names it (BOMLENS_RUN_INPUT) and it is skipped below. Only a
+    # bomlens.sh names it (BOMLENS_RUN_INPUT) and it is skipped below. Only a
     # plain filename (no path separator, no leading dot) is honored; anything
     # else is ignored rather than trusted, since a malformed value here should
     # degrade to "skip nothing", not to a path escape.
@@ -270,7 +270,7 @@ if [ -n "${BOMLENS_RUN_INPUT:-}" ] || [ "${BOMLENS_ARTIFACT_CLEANUP:-}" = "1" ];
             [ -n "$_run_input" ] && [ "$(basename "$_f")" = "$_run_input" ] && continue
             # Stage 1 also leaves the conda sidecar (build-prep.sh parses
             # environment.yml there and drops cdxgen's python cataloger when it
-            # does); it is this run's input too, and scan-sbom.sh clears an old
+            # does); it is this run's input too, and bomlens.sh clears an old
             # one before stage 1 for the same reason as the SBOM itself.
             [ -n "$_run_input" ] && [ "$_suf" = "_conda.cdx.json" ] && continue
             # The licence scan ran before this container, in the deep-license
@@ -372,16 +372,16 @@ remove_reach_tools() {
     REACH_TOOLS_DIR=""
 }
 
-# Host-persistent guard state: mirrors scripts/scan-sbom.sh's
+# Host-persistent guard state: mirrors scripts/bomlens.sh's
 # setup_guard_state for the web UI's SOURCE scans. Whoever launched this
-# container (scan-sbom.sh --ui, the desktop app) mounts a host directory at
+# container (bomlens.sh --ui, the desktop app) mounts a host directory at
 # GUARD_STATE_DIR; --volumes-from "$self" below already carries that mount
 # into the cdxgen sibling, so only the env var needs adding there.
 #
 # Scope: only a stable, repeatedly-scanned host path. SOURCE_ROOT_HOST is
 # empty for a ZIP upload or git clone (a fresh temp dir every scan, so there
 # is no "next scan of the same tree" to hand a stale record to) — the same
-# scope scan-sbom.sh's CLI path uses.
+# scope bomlens.sh's CLI path uses.
 guard_hash() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum 2>/dev/null | awk '{print $1}'
@@ -406,7 +406,7 @@ GUARD_ID=""
 # Docker Desktop's Linux VM, Colima and GitHub Actions runners all enforce
 # it), so injecting it as `sh -c "$prep"` now fails with "argument list too
 # long" once the script crosses that line. GUARD_STATE_DIR is a host-
-# persistent directory both launch paths (scan-sbom.sh --ui, the desktop app)
+# persistent directory both launch paths (bomlens.sh --ui, the desktop app)
 # always mount into this container and carry to the sibling via
 # --volumes-from, so a file written here is visible to the sibling at the
 # same path -- the same trick --volumes-from already does for the scanned
@@ -445,7 +445,7 @@ setup_guard_state() {
             # scan of it is running: this is a container an earlier scan left
             # running when it was stopped outright. It still changes the
             # folder, so wait for it; when it ends it puts the folder back
-            # itself. The same as scripts/scan-sbom.sh.
+            # itself. The same as scripts/bomlens.sh.
             echo "[INFO] Another scan container is still working in this folder ($owner), one an earlier scan left running when it was stopped. This scan waits for it to end. To end it now: docker stop $owner"
             while [ -n "$ps_out" ]; do
                 sleep 2
@@ -497,7 +497,7 @@ setup_guard_state() {
 # this run's record when build-prep.sh never took its snapshot there (the
 # sibling did not start, or stopped before build-prep.sh ran). A finished run
 # removes the record itself; one stopped after the snapshot keeps it for the
-# next scan to finish. The same as scripts/scan-sbom.sh.
+# next scan to finish. The same as scripts/bomlens.sh.
 drop_unused_guard_state() {
     [ -n "$GUARD_ID" ] || return 0
     local d="$GUARD_STATE_DIR/$GUARD_ID"
@@ -508,7 +508,7 @@ drop_unused_guard_state() {
     GUARD_ID=""
 }
 
-# One scan at a time per source folder, the lock scripts/scan-sbom.sh takes for
+# One scan at a time per source folder, the lock scripts/bomlens.sh takes for
 # its own source scans (take_source_lock there), in the same place and format:
 # $GUARD_STATE_DIR/<key>.lock with the files pid and origin. A web UI scan
 # writes "container <this container's id>" as its origin; a command-line scan
@@ -521,7 +521,7 @@ drop_unused_guard_state() {
 # path is put in one form first, so the command line and the web UI find the
 # same lock for the same folder: backslashes become slashes, a Windows drive
 # path (C:/Users/...) is lower-cased (names are not case-sensitive there), and
-# a trailing slash is dropped. The same function is in scripts/scan-sbom.sh;
+# a trailing slash is dropped. The same function is in scripts/bomlens.sh;
 # keep the two in step.
 source_lock_key() {
     local p
@@ -821,7 +821,7 @@ generate_sbom_cdxgen() {
         # build-prep.sh is larger than the kernel's single-argument limit, so
         # it cannot be handed over as `sh -c`. Without the guard-state mount
         # there is no shared place to put it.
-        echo "[ERROR] the guard-state folder ($GUARD_STATE_DIR) is not mounted, so build-prep.sh cannot be handed to the cdxgen container. Start the web UI with scan-sbom.sh --ui or the desktop app, or mount a writable folder at $GUARD_STATE_DIR." >&2
+        echo "[ERROR] the guard-state folder ($GUARD_STATE_DIR) is not mounted, so build-prep.sh cannot be handed to the cdxgen container. Start the web UI with bomlens.sh --ui or the desktop app, or mount a writable folder at $GUARD_STATE_DIR." >&2
         false
       fi; echo $? > "$rcf" ) 2>&1 | tee "$logf" | mask_log_stream -u &
     local pipe_pid=$!
@@ -1116,7 +1116,7 @@ YOCTO_CPE_MATCH=false
 # The document came out of a Yocto build directory the user pointed at, not from
 # a supplier: the SBOM this scan writes is the one to submit, so it is the one
 # checked for conformance (below), not the build's own document. YOCTO_FROM_BUILD
-# is set by scan-sbom.sh and server.py when they found the document in the build.
+# is set by bomlens.sh and server.py when they found the document in the build.
 YOCTO_FROM_BUILD="${YOCTO_FROM_BUILD:-false}"
 [ -n "${YOCTO_BUILD_DIR:-}" ] && YOCTO_FROM_BUILD=true
 
@@ -1159,7 +1159,7 @@ case "$SCAN_MODE" in
         # Python environments as the cdxgen path (see NON_SHIPPED_DIRS and
         # python_venv_folders in source-detect.sh).
         read -ra SYFT_EXCLUDE <<< "$(non_shipped_syft_args "$SRC_ROOT")"
-        # Static detection first, as the CLI does (scan-sbom.sh --detection): a lock
+        # Static detection first, as the CLI does (bomlens.sh --detection): a lock
         # file that covers the whole tree is read as it is, with no language image
         # and no docker socket. This is also what lets the image run as a CI job
         # container, where there is no Docker to start a sibling in. DETECTION=build
@@ -1169,7 +1169,7 @@ case "$SCAN_MODE" in
         # Reading a large tree to choose the scan path can take a while; say so
         # first, so the log is not silent until the next step.
         echo "[INFO] Detecting the project type in $SRC_ROOT"
-        # The same iOS/Swift, C/C++ and no-manifest notes scan-sbom.sh prints for
+        # The same iOS/Swift, C/C++ and no-manifest notes bomlens.sh prints for
         # its own source scans (a CLI run reaches this container in POSTPROCESS
         # mode, so they are not printed twice). Keep the two in step.
         _src_lang="$(detect_lang "$SRC_ROOT")"
@@ -1503,7 +1503,7 @@ EOF
         # public item endpoint needs no account, so this is one stdlib script in the
         # base image: no generator, no opt-in image, and it works for whoever can
         # reach the API. It writes its own metadata.component, like AIBOM.
-        # A HuggingFace dataset (hf:<owner>/<name>, as scan-sbom.sh and the web
+        # A HuggingFace dataset (hf:<owner>/<name>, as bomlens.sh and the web
         # UI normalize it) is read the way a model scan reads each dataset its
         # card names, sources included, by the same module.
         if [ -z "$DATASET_REF" ]; then echo "[ERROR] DATASET_REF required for DATASET mode." >&2; exit 1; fi
@@ -1566,7 +1566,7 @@ EOF
         # Combine several already-generated CycloneDX SBOMs into one (e.g. a
         # server's OS rootfs layer + application layer + static-link layer).
         # MERGE_FILES is a space-separated list of container paths (read-only
-        # mounts set up by scan-sbom.sh). merge-sbom.sh writes its own root
+        # mounts set up by bomlens.sh). merge-sbom.sh writes its own root
         # component from PROJECT_NAME/VERSION, so no stamp pass is needed below.
         if [ -z "$MERGE_FILES" ]; then echo "[ERROR] MERGE_FILES required for MERGE mode." >&2; exit 1; fi
         echo "[1/2] Merging layered SBOMs -> $OUTPUT_FILE"
@@ -1577,7 +1577,7 @@ EOF
         ;;
 
     POSTPROCESS)
-        # SBOM was already generated by a cdxgen language image (scan-sbom.sh,
+        # SBOM was already generated by a cdxgen language image (bomlens.sh,
         # or a caller that ran stage 1 from the execution plan).
         echo "[1/2] Post-processing existing SBOM: $OUTPUT_FILE"
         # The input fingerprint of stage 1, for the result manifest's generate
@@ -1600,7 +1600,7 @@ EOF
                "$OUTPUT_FILE" >/dev/null 2>&1; then
             ER_STAGE1_DEGRADED=true
         fi
-        # Static detection (scan-sbom.sh --detection static, or auto when a lock
+        # Static detection (bomlens.sh --detection static, or auto when a lock
         # file covers the tree): the CLI skipped stage 1 and this step reads the
         # lock file itself. A failure ends the run, and the CLI then builds.
         if [ "${BOMLENS_DETECTION:-}" = "static" ] && [ ! -s "$OUTPUT_FILE" ]; then
@@ -1679,7 +1679,7 @@ EOF
         # no supplier document to validate or convert here — the build's own
         # records (the image package manifest, license.manifest, cve-check) are
         # read into the same CycloneDX the SPDX path produces, and the rest of the
-        # pipeline continues unchanged. Set by scan-sbom.sh / server.py only after
+        # pipeline continues unchanged. Set by bomlens.sh / server.py only after
         # they have established the folder is a build directory with no SBOM.
         # --components changes the SBOM, so it applies to the one this scan
         # generates from a Yocto build directory (YOCTO_FROM_BUILD) and never to
@@ -1890,7 +1890,7 @@ warn_empty_sbom() {
             # A directory --target that is not itself a root filesystem but
             # has one a level or two below it (a delivery folder wrapping the
             # actual rootfs) is a common way this ends up empty -- cdxgen has
-            # nothing to read there. scan-sbom.sh already found this on the host
+            # nothing to read there. bomlens.sh already found this on the host
             # (nested_rootfs_hint) and names it here only now that the scan is
             # confirmed empty, not on sight of the folder alone: a source repo
             # that happens to hold a rootfs-shaped fixture, but still resolves
@@ -2333,7 +2333,7 @@ case "$SCAN_MODE" in
     ANALYZE)
         # An SBOM read from a Yocto build directory the user pointed at is one
         # this scan generates, not one it received: YOCTO_FROM_BUILD is set by
-        # scan-sbom.sh and server.py only when they found the document (or the
+        # bomlens.sh and server.py only when they found the document (or the
         # manifests) in a build directory, and YOCTO_SBOM only when a Yocto
         # reader wrote the SBOM. Its image root gets a bom-ref, the --version
         # when the build wrote none, the --license as concluded, and an edge to
@@ -3040,7 +3040,7 @@ esac
 # child of SRC_TREE_DIR by the time this runs: earlier steps already wrote
 # into it. Two different launch shapes hit this, detected two different ways:
 #   - CLI, no --output-dir: OUTPUT_HOST_DIR ends up NESTED under SCAN_INPUT_DIR
-#     (a subfolder, not the same directory), so scan-sbom.sh knows both as
+#     (a subfolder, not the same directory), so bomlens.sh knows both as
 #     plain host strings and sets SRC_TREE_EXCLUDE itself when that is the case.
 #   - Web UI, Current folder target: /src and /host-output are two bind mounts
 #     of the IDENTICAL host directory (server.py launches with

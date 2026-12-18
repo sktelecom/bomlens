@@ -264,7 +264,7 @@ if [ "${BOMLENS_MATRIX_DOCKER:-}" = "1" ]; then
             else
                 cp -R "$FIX/$src/." "$T2/in/$name/"
             fi
-            ( cd "$T2/out" && SBOM_SCANNER_IMAGE="$IMG" bash "$ROOT_DIR/scripts/scan-sbom.sh" \
+            ( cd "$T2/out" && SBOM_SCANNER_IMAGE="$IMG" bash "$ROOT_DIR/scripts/bomlens.sh" \
                 --project "$name" --version 1 --target "$T2/in/$name" --all --generate-only ) \
                 > "$T2/$name.log" 2>&1 || true
             # An Android tree stops before any report when its SDK image is not
@@ -288,7 +288,7 @@ CASES
         # A received SBOM with no component, scanned with --analyze.
         mkdir -p "$T2/in/supplier-empty"
         printf '%s' "$EMPTY" > "$T2/in/supplier-empty/sbom.json"
-        ( cd "$T2/out" && SBOM_SCANNER_IMAGE="$IMG" bash "$ROOT_DIR/scripts/scan-sbom.sh" \
+        ( cd "$T2/out" && SBOM_SCANNER_IMAGE="$IMG" bash "$ROOT_DIR/scripts/bomlens.sh" \
             --project supplier-empty --version 1 --analyze "$T2/in/supplier-empty/sbom.json" --all --generate-only ) \
             > "$T2/supplier-empty.log" 2>&1 || true
         judge "supplier-empty_1" "$T2/out/supplier-empty_1" unreliable

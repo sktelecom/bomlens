@@ -18,7 +18,7 @@ The image combines two layers, and the SBOM covers both:
 
 ## Generate SBOM
 
-**Windows**: run `..\..\scripts\scan-sbom.bat` instead of `scan-sbom.sh` (Git Bash required). For no command line, double-click `scripts\sbom-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 Build the image first, since this example scans a built image rather than a source folder:
 
@@ -31,7 +31,7 @@ docker build -t sbom-example:latest .
 Then scan the image:
 
 ```bash
-../../scripts/scan-sbom.sh \
+../../scripts/bomlens.sh \
   --target "sbom-example:latest" \
   --project "DockerImageExample" \
   --version "1.0.0" \

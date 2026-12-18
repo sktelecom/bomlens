@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The commands are now `scripts/bomlens.sh`, `scripts/bomlens.bat` and `scripts/bomlens-ui.bat`. `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs the new script. The CLI archives carry both sets of names.
+- In `bomlens-result.json`, the engine component of the input fingerprint that names the command-line script is now `bomlens.sh`.
+
 ### Added
 
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.

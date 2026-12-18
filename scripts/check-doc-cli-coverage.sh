@@ -13,7 +13,7 @@
 # without documenting it.
 #
 # The authoritative list of user-facing flags is the "Options:" block of
-# scripts/scan-sbom.sh --help. Every flag there must appear in the options
+# scripts/bomlens.sh --help. Every flag there must appear in the options
 # reference (docs/reference/cli.md). Adding a flag to the help text but
 # forgetting the docs therefore fails CI.
 #
@@ -23,7 +23,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HELP_SRC="$ROOT/scripts/scan-sbom.sh"
+HELP_SRC="$ROOT/scripts/bomlens.sh"
 DOC="$ROOT/docs/reference/cli.md"
 DOC_KO="$ROOT/docs/reference/cli.ko.md"
 bt='`'
@@ -49,13 +49,13 @@ flags="$(awk '
 while IFS= read -r f; do
     [ -z "$f" ] && continue
     if ! grep -qE "^\| ${bt}${f}[ ${bt}]" "$DOC"; then
-        echo "FAIL: CLI flag '$f' is advertised in scan-sbom.sh --help but has no row"
+        echo "FAIL: CLI flag '$f' is advertised in bomlens.sh --help but has no row"
         echo "      in the options table of docs/reference/cli.md."
         echo "      Add a ${bt}${f}${bt} row to the table."
         fail=1
     fi
     if ! grep -qE "^\| ${bt}${f}[ ${bt}]" "$DOC_KO"; then
-        echo "FAIL: CLI flag '$f' is advertised in scan-sbom.sh --help but has no row"
+        echo "FAIL: CLI flag '$f' is advertised in bomlens.sh --help but has no row"
         echo "      in the options table of docs/reference/cli.ko.md."
         echo "      Add a ${bt}${f}${bt} row to the table."
         fail=1
@@ -70,4 +70,4 @@ if [ "$fail" -ne 0 ]; then
     exit 1
 fi
 
-echo "OK: every CLI flag in scan-sbom.sh --help is documented in docs/reference/cli.md."
+echo "OK: every CLI flag in bomlens.sh --help is documented in docs/reference/cli.md."

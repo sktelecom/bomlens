@@ -32,7 +32,7 @@
 #
 # Not carried over from the .bat: its settings file (bomlens.settings.txt) and
 # the Hyper-V/WSL reserved-port check exist for double-click Windows users;
-# scan-sbom.sh reads neither.
+# bomlens.sh reads neither.
 
 set -u
 
@@ -47,7 +47,7 @@ esac
 DOCKER_IMAGE="${SBOM_SCANNER_IMAGE:-ghcr.io/sktelecom/bomlens:$DEFAULT_IMAGE_TAG}"
 UI_PORT="${UI_PORT:-8080}"
 # Engine memory below this is a hint for Maven/Gradle builds (3.5 GiB; a 4 GiB
-# engine reports about 3.8 GiB), the same line as scan-sbom.sh's warning.
+# engine reports about 3.8 GiB), the same line as bomlens.sh's warning.
 MIN_ENGINE_MB=3584
 # The folder whose visibility inside the container is checked.
 # An absolute path: docker run -v reads a name that is not a path as a named
@@ -63,7 +63,7 @@ ANDROID_IMAGE_PREFIX="${ANDROID_IMAGE_PREFIX:-bomlens-android-sdk}"
 # free-disk line) and "<folder>:/probe:ro" a Windows path list (a false "cannot
 # see this folder"). The docker run calls below carry MSYS_NO_PATHCONV and
 # MSYS2_ARG_CONV_EXCL (ignored elsewhere), and a mount source goes in Windows
-# form (C:/Users/...), as scan-sbom.sh does. A folder is shown as C:\Users\...
+# form (C:/Users/...), as bomlens.sh does. A folder is shown as C:\Users\...
 case "$(uname -s 2>/dev/null)" in
     MINGW*|MSYS*|CYGWIN*)
         hostpath() { cygpath -m -- "$1" 2>/dev/null || printf '%s' "$1"; }
@@ -74,7 +74,7 @@ case "$(uname -s 2>/dev/null)" in
 esac
 SCAN_DIR_SHOWN="$(shownpath "$SCAN_DIR")"
 # Run from a clone or bundle that carries the Android SDK image's Dockerfile:
-# the build command names that folder, as scan-sbom.sh does, rather than the
+# the build command names that folder, as bomlens.sh does, rather than the
 # copy on GitHub.
 ANDROID_BUILD_CTX="https://github.com/sktelecom/bomlens.git#main:docker/android"
 _cs_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
@@ -248,7 +248,7 @@ else
     note "-  $M_S_SHARE $SCAN_DIR_SHOWN"
 fi
 
-# 4) Engine memory for Maven/Gradle builds. A hint, like the warning scan-sbom.sh
+# 4) Engine memory for Maven/Gradle builds. A hint, like the warning bomlens.sh
 # prints before such a build: an unreadable value is not a problem.
 mem_bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null)
 mem_bytes=${mem_bytes%%$'\r'*}
@@ -273,7 +273,7 @@ esac
 # 4b) Images BomLens has downloaded and the engine's free disk. A first scan of a
 # language downloads 3 to 16 GB; the sizes here are what the images take on disk
 # (docker image inspect), each image counted once however many tags it has.
-# Free space is read with a short container, as scan-sbom.sh does; an engine
+# Free space is read with a short container, as bomlens.sh does; an engine
 # whose value cannot be read is not a problem.
 img_total_mb=0; img_seen=" "; img_lines=""
 while IFS= read -r row; do
@@ -307,7 +307,7 @@ fi
 # On macOS and Windows the engine's VM disk is a file on the host disk that holds
 # the home folder, and the VM can report its maximum size rather than what the
 # host still has (Rancher Desktop and Docker Desktop on WSL 2). The smaller of
-# the two is what a download can use, as in scan-sbom.sh.
+# the two is what a download can use, as in bomlens.sh.
 host_free_mb=""
 if [ -n "${BOMLENS_FAKE_HOST_FREE_MB:-}" ]; then
     host_free_mb="$BOMLENS_FAKE_HOST_FREE_MB"

@@ -397,7 +397,7 @@ echo "== wiring =="
 grep -q 'opted_out "${BOMLENS_NO_AI_USAGE:-}"' "$LIB/build-prep.sh" && pass "BOMLENS_NO_AI_USAGE turns the pass off" || fail "opt-out missing"
 grep -q 'BOMLENS_NO_AI_USAGE BOMLENS_AI_USAGE_TIMEOUT' "$LIB/source-detect.sh" && pass "both settings reach the cdxgen container" \
     || fail "settings not in BUILD_PREP_ENV_NAMES"
-grep -q 'MODEL_RESOLVE=%s' "$ROOT_DIR/scripts/scan-sbom.sh" && grep -q 'resolve-models python3' "$ROOT_DIR/docker/entrypoint.sh" \
+grep -q 'MODEL_RESOLVE=%s' "$ROOT_DIR/scripts/bomlens.sh" && grep -q 'resolve-models python3' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "--resolve-models reaches the resolve-models step" || fail "resolve-models wiring missing"
 
 echo

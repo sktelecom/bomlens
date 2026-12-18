@@ -33,7 +33,7 @@ LIB="$ROOT_DIR/docker/lib"
 FIX="$ROOT_DIR/tests/fixtures/declared-components"
 APPLY="$LIB/apply-declared-components.py"
 ENTRY="$ROOT_DIR/docker/entrypoint.sh"
-SCRIPT="$ROOT_DIR/scripts/scan-sbom.sh"
+SCRIPT="$ROOT_DIR/scripts/bomlens.sh"
 PASS=0
 FAIL=0
 
@@ -915,7 +915,7 @@ rc="$(run_entry e7 "$P")"
     && pass "a default file that links out of the scan target is refused" \
     || fail "linked default file: exit $rc" "$(tail -5 "$WORK/e7.out.log")"
 
-echo "== scan-sbom.sh: --components files reach the container =="
+echo "== bomlens.sh: --components files reach the container =="
 extract_fn() {
     awk -v fn="$1" '
         $0 ~ "^" fn "\\(\\) \\{" { inside = 1 }
@@ -925,7 +925,7 @@ extract_fn() {
 }
 body="$(extract_fn components_run)"
 if [ -z "$body" ]; then
-    fail "could not lift components_run out of scan-sbom.sh"
+    fail "could not lift components_run out of bomlens.sh"
 else
     eval "$body"
     hostpath() { printf '%s' "$1"; }
@@ -967,7 +967,7 @@ check_line="$(grep -n '_bom.refused.json" \]; then' "$SCRIPT" | cut -d: -f1)"
     || fail "stale refused SBOM: rm at '$rm_line', stage 1 at '$stage1_line', check at '$check_line'"
 body="$(extract_fn exclude_run)"
 if [ -z "$body" ]; then
-    fail "could not lift exclude_run out of scan-sbom.sh"
+    fail "could not lift exclude_run out of bomlens.sh"
 else
     eval "$body"
     [ "$(SCAN_EXCLUDE_PATHS="" exclude_run)" = "" ] && [ "$(SCAN_EXCLUDE_PATHS="out/bin" exclude_run)" = " -e SCAN_EXCLUDE_PATHS" ] \
@@ -1322,19 +1322,19 @@ rc=0
 # that far).
 cli_out="$(bash "$SCRIPT" --project x --version 1 --analyze "$YFIX/spdx3-6x-image.json" --components "$YDECL" 2>&1)"; cli_rc=$?
 if printf '%s' "$cli_out" | grep -qF "Cannot reach the Docker engine"; then
-    echo "  SKIP: scan-sbom.sh --analyze with --components (no Docker engine)"
+    echo "  SKIP: bomlens.sh --analyze with --components (no Docker engine)"
 else
     [ "$cli_rc" = 1 ] && printf '%s' "$cli_out" | grep -qF "[ERROR] --components cannot be used with --analyze: the SBOM passed there is received, and is not changed." \
-        && pass "scan-sbom.sh refuses --components with --analyze" || fail "CLI --analyze with --components: exit $cli_rc" "$(printf '%s' "$cli_out" | tail -3)"
+        && pass "bomlens.sh refuses --components with --analyze" || fail "CLI --analyze with --components: exit $cli_rc" "$(printf '%s' "$cli_out" | tail -3)"
 fi
 # A --license CycloneDX has no field for is refused before the scan starts,
 # with the helper the container uses.
 cli_out="$(bash "$SCRIPT" --project x --version 1 --license "Proprietary" --target "$(new_project cli-lic)" 2>&1)"; cli_rc=$?
 if printf '%s' "$cli_out" | grep -qF "Cannot reach the Docker engine"; then
-    echo "  SKIP: scan-sbom.sh --license with free text (no Docker engine)"
+    echo "  SKIP: bomlens.sh --license with free text (no Docker engine)"
 else
     [ "$cli_rc" = 1 ] && printf '%s' "$cli_out" | grep -qF "[license] ERROR: the licence 'Proprietary' is not an SPDX license id" \
-        && pass "scan-sbom.sh refuses a free-text --license before scanning" || fail "CLI free-text --license: exit $cli_rc" "$(printf '%s' "$cli_out" | tail -3)"
+        && pass "bomlens.sh refuses a free-text --license before scanning" || fail "CLI free-text --license: exit $cli_rc" "$(printf '%s' "$cli_out" | tail -3)"
 fi
 # The image root of a Yocto build uses the same helper.
 yocto_read yroot 6x

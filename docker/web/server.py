@@ -66,7 +66,7 @@ SRC_DIR = "/src"
 UPLOAD_DIR = os.path.join(OUTPUT_DIR, ".uploads")  # uploaded files + extracted/cloned trees
 PORT = int(os.environ.get("UI_PORT", "8080"))
 # The BomLens image names: the scanner image, its legacy aliases and the opt-in
-# images themselves. Same list as scan-sbom.sh's _scanner_image_parts.
+# images themselves. Same list as bomlens.sh's _scanner_image_parts.
 _BOMLENS_IMAGE_NAMES = (
     "bomlens", "sbom-generator", "sbom-scanner",
     "bomlens-firmware", "bomlens-aibom", "bomlens-deep-cve", "bomlens-deep-license",
@@ -78,7 +78,7 @@ _VERSION_TAG = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?")
 def _version_tag_before_1132(tag):
     """True when the tag is a version (1.2.3, v1.2.3, 1.2.3-rc1) lower than
     1.13.2, compared number by number, a pre-release before its release; the
-    same as scan-sbom.sh's _version_tag_before_1132."""
+    same as bomlens.sh's _version_tag_before_1132."""
     m = _VERSION_TAG.fullmatch(tag)
     if not m:
         return False
@@ -88,9 +88,9 @@ def _version_tag_before_1132(tag):
 
 def optin_image_ref(suffix, scanner_image=None):
     """The default reference for an opt-in image (firmware, aibom, deep-cve,
-    deep-license), following SBOM_SCANNER_IMAGE the way scan-sbom.sh's
+    deep-license), following SBOM_SCANNER_IMAGE the way bomlens.sh's
     optin_image_ref does, so a UI started with `docker run -e MODE=UI` and only
-    SBOM_SCANNER_IMAGE resolves the same siblings as `scan-sbom.sh --ui`.
+    SBOM_SCANNER_IMAGE resolves the same siblings as `bomlens.sh --ui`.
 
     A BomLens image name under a registry path gives the same path with the
     same tag (.../bomlens:1.13.2 -> .../bomlens-firmware:1.13.2). A digest
@@ -125,7 +125,7 @@ AIBOM_IMAGE = os.environ.get("SBOM_AIBOM_IMAGE") or optin_image_ref("aibom")
 RUN_SCAN = os.environ.get("SBOM_RUN_SCAN", "/usr/local/bin/run-scan")
 # The scanner image, used ONLY to convert a finished BOM to SPDX in a sibling
 # container when this image has no syft of its own (the desktop app's base UI
-# image). Same default+override as scan-sbom.sh's POSTPROCESS_IMAGE.
+# image). Same default+override as bomlens.sh's POSTPROCESS_IMAGE.
 SCANNER_IMAGE = os.environ.get(
     "SBOM_SCANNER_IMAGE", "ghcr.io/sktelecom/bomlens:latest"
 )
@@ -344,7 +344,7 @@ def safe_name(s):
 
 # A HuggingFace dataset given to the AI-model field: its address or a
 # "datasets/" prefix tells it from a model id, which has the same owner/name
-# form. The same rule as scan-sbom.sh. Returns (prefix matched, normalized ref).
+# form. The same rule as bomlens.sh. Returns (prefix matched, normalized ref).
 _HF_DATASET_PREFIX = re.compile(r"^(?:hf:|(?:https?://)?(?:www\.)?huggingface\.co/datasets/|datasets/)", re.I)
 _HF_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?$")
 
@@ -483,7 +483,7 @@ def vex_sidecar_write_path(run_id):
     return safe_prefix_path(prefix, "_vex.json")
 
 
-# Extra read-only scan-target mounts from `scan-sbom.sh --ui --mount <dir>`
+# Extra read-only scan-target mounts from `bomlens.sh --ui --mount <dir>`
 # (or the Windows launcher's SBOM_UI_MOUNT_DIR). One "<container>|<host>" pair
 # per line: the container path joins the rootfs-dir allow-list below, the host
 # path is the label the UI shows the user. Server-env only — never derived
@@ -513,7 +513,7 @@ EXTRA_SCAN_ROOTS = _parse_scan_roots(os.environ.get("SBOM_UI_SCAN_ROOTS", ""))
 ALLOWED_SCAN_ROOTS = [SRC_DIR] + [r["path"] for r in EXTRA_SCAN_ROOTS]
 
 # Hostnames this server expects to be reached as. The Electron app addresses it
-# as 127.0.0.1 literally; `scan-sbom.sh --ui` binds the published port to
+# as 127.0.0.1 literally; `bomlens.sh --ui` binds the published port to
 # 127.0.0.1 but prints and opens http://localhost — both are legitimate. Loopback
 # binding alone does not stop DNS rebinding (a page at a domain that resolves to
 # 127.0.0.1 still reaches this port with an attacker-controlled Host), so every
@@ -1259,7 +1259,7 @@ def scan_source_label(source, target):
 # published under tmp/deploy/images/<machine>/. Recognize it and analyze that.
 #
 # This mirrors is_yocto_build_dir / yocto_spdx_candidates / yocto_pick_spdx in
-# scripts/scan-sbom.sh; the two must agree, or the same folder would be read one
+# scripts/bomlens.sh; the two must agree, or the same folder would be read one
 # way from the CLI and another from the UI. Rules, in the order they matter:
 #   - conf/bblayers.conf and tmp*/deploy/images are bitbake's own and stand
 #     alone, so a build that never emitted an SBOM is still recognized (and can
@@ -1357,7 +1357,7 @@ def scan_root_dir(d):
 
 
 def _is_rootfs_dir(d):
-    """Mirrors scripts/scan-sbom.sh's _is_rootfs_dir: etc/ plus at least two
+    """Mirrors scripts/bomlens.sh's _is_rootfs_dir: etc/ plus at least two
     of bin/sbin/usr/lib/var. Two, not one, so a source repo that happens to
     carry etc/ and lib/ (not unusual) is not mistaken for a root filesystem."""
     if not os.path.isdir(os.path.join(d, "etc")):
@@ -1367,7 +1367,7 @@ def _is_rootfs_dir(d):
 
 
 def nested_rootfs_hint(d):
-    """Mirrors scripts/scan-sbom.sh's nested_rootfs_hint: a
+    """Mirrors scripts/bomlens.sh's nested_rootfs_hint: a
     deep-source-scan folder that is not itself a root filesystem may still
     have one a level or two below it (a delivery folder wrapping the actual
     rootfs), which is why a scan of it can come back with 0 components.
@@ -5416,7 +5416,7 @@ def _host_display_join(host, rel):
 
 
 # One scan at a time per source folder, shared with the command line: the lock
-# scripts/scan-sbom.sh takes for its own source scans (take_source_lock there)
+# scripts/bomlens.sh takes for its own source scans (take_source_lock there)
 # and docker/entrypoint.sh takes for a SOURCE scan this server did not lock, in
 # the same place and format. GUARD/<key>.lock is a directory holding the files
 # pid and origin; this server writes its own process id and "container <this
@@ -5439,7 +5439,7 @@ _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrst
 
 def guard_state_dir():
     """The host-persistent guard-state folder the launcher mounted
-    (scan-sbom.sh --ui, the desktop app, sbom-ui.bat), or None when there is
+    (bomlens.sh --ui, the desktop app, bomlens-ui.bat), or None when there is
     none. BOMLENS_STATE_DIR points elsewhere for the contract tests."""
     override = os.environ.get("BOMLENS_STATE_DIR", "").strip()
     if override and os.path.isabs(override):
@@ -5449,7 +5449,7 @@ def guard_state_dir():
 
 def source_lock_key(host_path):
     """The key of a folder's lock, from its host path, exactly as
-    source_lock_key in scripts/scan-sbom.sh and docker/entrypoint.sh: the path
+    source_lock_key in scripts/bomlens.sh and docker/entrypoint.sh: the path
     in one form (backslashes become slashes, a Windows drive path is
     lower-cased in its ASCII letters, a trailing slash is dropped), then its
     SHA-256 in hex. Keep the three in step."""
@@ -5744,7 +5744,7 @@ def _env_flag_value(value):
     carries them ("SK Telecom Co., Ltd.", "(주)..."), none of them can split
     or extend the argv (still one list element, shell=False), and none of the
     downstream consumers re-parses this value as shell syntax (docker-run argv
-    here; jq --arg in stamp-document-metadata.sh; scan-sbom.sh's own --sbom-author
+    here; jq --arg in stamp-document-metadata.sh; bomlens.sh's own --sbom-author
     is verified end-to-end through its `eval "$DOCKER_MSYS"docker run ...
     $(printf ... %q ...)` path, which is exactly what %q exists to make safe)."""
     return re.sub(r"[^\w.+:/ @=&(),'-]", "", (value or ""))[:256]
@@ -5766,7 +5766,7 @@ def _one_line_field(value, limit):
     return re.sub(r"[\x00-\x1f\x7f]", " ", value or "").strip()[:limit]
 
 
-# Declared components (scripts/scan-sbom.sh --components / --no-components).
+# Declared components (scripts/bomlens.sh --components / --no-components).
 # A source scan reads sbom-declared.cdx.json at its own root (entrypoint.sh).
 # A Yocto build directory has no such default in the CLI, which takes the file
 # with --components; the web UI cannot name a host file, so it reads the file
@@ -6803,7 +6803,7 @@ def android_host_build_dir():
     """The host path of the launcher's own docker/android checkout, or ''.
 
     Only shown in the command the user can run by hand (the CLI prints the same
-    local path); this server never reads or builds from it. scan-sbom.sh --ui
+    local path); this server never reads or builds from it. bomlens.sh --ui
     passes it as BOMLENS_ANDROID_HOST_BUILD_DIR when its checkout holds the
     recipe. Accepted only as an absolute POSIX or Windows path with no control
     characters, so a stray value cannot inject text into the command."""
@@ -9973,7 +9973,7 @@ class Handler(BaseHTTPRequestHandler):
         # Conformance profile: "" means the caller did not choose one (the
         # per-mode default below applies). An unrecognized value is a client
         # bug, not a reason to fail the scan. Warn and fall back to "", the same
-        # rule scan-sbom.sh applies to an unknown --conformance-profile.
+        # rule bomlens.sh applies to an unknown --conformance-profile.
         conformance_profile = g("conformance_profile").strip()
         if conformance_profile and conformance_profile not in _CONFORMANCE_PROFILES:
             print(f"[WARN] conformance_profile '{conformance_profile}' not "
@@ -9991,7 +9991,7 @@ class Handler(BaseHTTPRequestHandler):
         if report_lang not in _REPORT_LANGS:
             report_lang = "en"
 
-        # Per-run output folder OUTPUT_DIR/<run_id>/ (matches scan-sbom.sh). The
+        # Per-run output folder OUTPUT_DIR/<run_id>/ (matches bomlens.sh). The
         # default run_id is the {prefix}; with ?timestamp=true the folder name
         # gets a _{YYYYMMDD-HHMMSS} suffix so repeat scans don't overwrite each
         # other. Files inside stay named by the {prefix} (entrypoint.sh uses
@@ -10884,7 +10884,7 @@ class Handler(BaseHTTPRequestHandler):
                 # One field takes both AI inputs a person is handed a link to: a
                 # HuggingFace model id, or a published research dataset on
                 # Figshare. Which path runs is decided by the reference, the same
-                # rule scan-sbom.sh applies, so the CLI and the UI never disagree
+                # rule bomlens.sh applies, so the CLI and the UI never disagree
                 # about what a given string means.
                 if not target:
                     fail("HuggingFace model id (owner/name) or Figshare item required"); return

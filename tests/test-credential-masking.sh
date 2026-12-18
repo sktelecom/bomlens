@@ -54,7 +54,7 @@ MASKER="$(sed -n '/^mask_log_stream() {/,/^}/p;/^mask_log_secrets() {/,/^}/p' "$
 if [ -z "$MASKER" ]; then
     fail "could not extract the log masker from source-detect.sh"
 else
-    # The kept cdxgen log copy (scan-sbom.sh keeps it only through mask_log_secrets).
+    # The kept cdxgen log copy (bomlens.sh keeps it only through mask_log_secrets).
     bash -c "$MASKER; mask_log_secrets '$WORK/fake.log' '$WORK/kept.log'" || fail "mask_log_secrets failed"
     check_clean "the kept cdxgen log copy" "$WORK/kept.log"
     # The live console of the web UI scan (entrypoint.sh: tee | mask_log_stream -u).
@@ -74,16 +74,16 @@ grep -q '| tee "\$logf" | mask_log_stream -u &' "$ROOT_DIR/docker/entrypoint.sh"
     && pass "entrypoint.sh sends the cdxgen sibling's output through the masker before the console" \
     || fail "entrypoint.sh no longer masks the cdxgen console stream"
 # Every write of the kept <prefix>_cdxgen.log goes through the masker.
-if [ "$(grep -c '_s1_kept' "$ROOT_DIR/scripts/scan-sbom.sh")" -gt 0 ] \
-   && ! grep -E '(>|cp|mv|tee)[^|]*_s1_kept' "$ROOT_DIR/scripts/scan-sbom.sh" | grep -vq 'mask_log_secrets\|rm -f'; then
-    pass "scan-sbom.sh writes the kept cdxgen log only through mask_log_secrets"
+if [ "$(grep -c '_s1_kept' "$ROOT_DIR/scripts/bomlens.sh")" -gt 0 ] \
+   && ! grep -E '(>|cp|mv|tee)[^|]*_s1_kept' "$ROOT_DIR/scripts/bomlens.sh" | grep -vq 'mask_log_secrets\|rm -f'; then
+    pass "bomlens.sh writes the kept cdxgen log only through mask_log_secrets"
 else
-    fail "scan-sbom.sh writes the kept cdxgen log some other way"
+    fail "bomlens.sh writes the kept cdxgen log some other way"
 fi
 
-grep -q 'mask_log_secrets "\$STAGE1_LOG" "\$STAGE1_LOG.masked"' "$ROOT_DIR/scripts/scan-sbom.sh" \
-    && pass "scan-sbom.sh masks the temp cdxgen log in place before it prints the path" \
-    || fail "scan-sbom.sh leaves the temp cdxgen log unmasked after a failed scan"
+grep -q 'mask_log_secrets "\$STAGE1_LOG" "\$STAGE1_LOG.masked"' "$ROOT_DIR/scripts/bomlens.sh" \
+    && pass "bomlens.sh masks the temp cdxgen log in place before it prints the path" \
+    || fail "bomlens.sh leaves the temp cdxgen log unmasked after a failed scan"
 
 # The SBOM: a URL in a lock file or a purl qualifier may carry a user and password.
 cat > "$WORK/sbom.json" <<'JSON'

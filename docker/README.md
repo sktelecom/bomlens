@@ -41,7 +41,7 @@ docker build --build-arg BOMLENS_VERSION="$(git describe --tags)" -t sbom-scanne
 
 ### Verifying the build
 
-Check with tools that are actually in the image. cdxgen is not in this image; for source scans, `scan-sbom.sh` pulls the per-language official cdxgen images separately when it needs one.
+Check with tools that are actually in the image. cdxgen is not in this image; for source scans, `bomlens.sh` pulls the per-language official cdxgen images separately when it needs one.
 
 ```bash
 # Check the image
@@ -172,7 +172,7 @@ Packages are Private by default. To change to Public:
 
 ### Dockerfile structure
 
-It is a two-stage build. No language toolchain goes into it: for source code, `scan-sbom.sh` delegates SBOM generation to the per-language official cdxgen images it pulls on demand, and this image handles post-processing and scanning.
+It is a two-stage build. No language toolchain goes into it: for source code, `bomlens.sh` delegates SBOM generation to the per-language official cdxgen images it pulls on demand, and this image handles post-processing and scanning.
 
 - Stage 1 (`node:26-alpine`): builds the web UI (React SPA). Node exists only in this stage; only the `dist/` build output is copied into the runtime image.
 - Stage 2 (`python:3.12-slim`): the runtime image. It carries syft (image/binary/RootFS scanning), Trivy (security reports), cosign (signing), the docker CLI (used when the web UI's source scan starts a sibling cdxgen container), and the entrypoint and post-processing scripts.

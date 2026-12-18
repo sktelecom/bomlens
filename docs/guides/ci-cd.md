@@ -12,6 +12,8 @@ To reduce load, split depth by trigger: on PRs generate the SBOM quickly (`--gen
 
 The examples download the command-line archive of the release named in `BOMLENS_VERSION`, so every run uses the same scripts and the scanner image of that release, which the scan pulls on its first run. Raise the value when you move to a newer [release](https://github.com/sktelecom/bomlens/releases).
 
+Releases up to v1.15.16 name the script `scan-sbom.sh`. While `BOMLENS_VERSION` is one of those, write `scan-sbom.sh` where the examples on this page say `bomlens.sh`.
+
 ## GitHub Actions
 
 ```yaml
@@ -40,7 +42,7 @@ jobs:
           curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
       - name: Generate SBOM (lightweight)
         run: |
-          /tmp/bomlens/scripts/scan-sbom.sh \
+          /tmp/bomlens/scripts/bomlens.sh \
             --project "${{ github.event.repository.name }}" \
             --version "${{ github.sha }}" \
             --generate-only --no-report
@@ -61,7 +63,7 @@ jobs:
           curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
       - name: Generate SBOM + reports
         run: |
-          /tmp/bomlens/scripts/scan-sbom.sh \
+          /tmp/bomlens/scripts/bomlens.sh \
             --project "${{ github.event.repository.name }}" \
             --version "${{ github.sha }}" \
             --all --generate-only --fail-on-conformance \
@@ -106,7 +108,7 @@ generate-sbom:
     - mkdir -p /tmp/bomlens
     - curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
   script:
-    - /tmp/bomlens/scripts/scan-sbom.sh
+    - /tmp/bomlens/scripts/bomlens.sh
         --project "$CI_PROJECT_NAME"
         --version "$CI_COMMIT_SHA"
         --all --generate-only --fail-on-conformance
@@ -149,7 +151,7 @@ jobs:
           curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
       - name: Generate SBOM
         run: |
-          /tmp/bomlens/scripts/scan-sbom.sh \
+          /tmp/bomlens/scripts/bomlens.sh \
             --project "${{ github.event.repository.name }}" \
             --version "${GITHUB_REF_NAME#v}" \
             --components sbom-declared.cdx.json \
@@ -190,7 +192,7 @@ A CI runner starts with no images and no credentials, so a few things that are a
 
 ## When the runner has no Docker
 
-`scan-sbom.sh` starts containers, so it needs a Docker engine: a runner without one (a Kubernetes runner, a GitLab job without `docker:dind`) cannot use the examples above. Run the scanner image itself as the job image instead. A source scan inside it needs no Docker socket when a lock file covers the whole tree (a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`, with no other manifest below the root): it reads the lock file as it is and fills the licenses it lacks from the package registry. A tree without such a lock file is read by syft from its manifests, which gives direct dependencies only (a Node project with none is refused with guidance), so commit a lock file or use a runner that has Docker.
+`bomlens.sh` starts containers, so it needs a Docker engine: a runner without one (a Kubernetes runner, a GitLab job without `docker:dind`) cannot use the examples above. Run the scanner image itself as the job image instead. A source scan inside it needs no Docker socket when a lock file covers the whole tree (a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`, with no other manifest below the root): it reads the lock file as it is and fills the licenses it lacks from the package registry. A tree without such a lock file is read by syft from its manifests, which gives direct dependencies only (a Node project with none is refused with guidance), so commit a lock file or use a runner that has Docker.
 
 ```yaml
 stages: [security]

@@ -87,7 +87,7 @@ test("defaultOutputDir honours SBOM_OUTPUT_DIR when set", () => {
   }
 });
 
-test("defaultGuardStateDir follows scan-sbom.sh's XDG_STATE_HOME rule on macOS/Linux", () => {
+test("defaultGuardStateDir follows bomlens.sh's XDG_STATE_HOME rule on macOS/Linux", () => {
   const home = "/Users/example";
   assert.equal(
     defaultGuardStateDir({ platform: "darwin", env: {}, home }),
@@ -99,7 +99,7 @@ test("defaultGuardStateDir follows scan-sbom.sh's XDG_STATE_HOME rule on macOS/L
   );
 });
 
-test("defaultGuardStateDir follows scan-sbom.sh's LOCALAPPDATA rule on Windows", () => {
+test("defaultGuardStateDir follows bomlens.sh's LOCALAPPDATA rule on Windows", () => {
   const home = "C:\\Users\\example";
   assert.equal(
     defaultGuardStateDir({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local" }, home }),
@@ -111,13 +111,13 @@ test("defaultGuardStateDir follows scan-sbom.sh's LOCALAPPDATA rule on Windows",
   );
 });
 
-// scan-sbom.sh's GUARD_STATE_DIR (the CLI) and this function must land on the
+// bomlens.sh's GUARD_STATE_DIR (the CLI) and this function must land on the
 // exact same host directory for a given platform+env, or a scan interrupted
 // from one launcher is never found by a rescan from the other -- the reason
-// this function exists at all. Mirrors scan-sbom.sh's own branch (both end in
+// this function exists at all. Mirrors bomlens.sh's own branch (both end in
 // .../bomlens/guard now; an earlier version of this file put Windows under an
 // extra .../bomlens/state/guard, which never matched the CLI's .../bomlens/guard).
-test("defaultGuardStateDir lands on the same host directory as scan-sbom.sh's CLI, per platform", () => {
+test("defaultGuardStateDir lands on the same host directory as bomlens.sh's CLI, per platform", () => {
   const cliGuardStateDir = ({ platform, env, home }) =>
     platform === "win32"
       ? path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "guard")
@@ -175,7 +175,7 @@ test("sibling images are pinned to the same version as the base image", () => {
   }
 });
 
-test("sibling images follow SBOM_SCANNER_IMAGE the way scan-sbom.sh does", () => {
+test("sibling images follow SBOM_SCANNER_IMAGE the way bomlens.sh does", () => {
   const v = { version: "1.13.3" };
   const d = `sha256:${"0".repeat(64)}`;
   assert.equal(optinImageRef("firmware", { scannerImage: null, ...v }), "ghcr.io/sktelecom/bomlens-firmware:1.13.3");
@@ -321,7 +321,7 @@ test("resolveDockerBin probes Homebrew and Rancher paths on macOS", () => {
 });
 
 test("scanMountArgs mounts each folder read-only and passes the roots env", () => {
-  // scan-sbom.sh --ui --mount와 같은 계약: /scan-targets/<이름>:ro 마운트 +
+  // bomlens.sh --ui --mount와 같은 계약: /scan-targets/<이름>:ro 마운트 +
   // SBOM_UI_SCAN_ROOTS("<컨테이너 경로>|<호스트 경로>" 줄 단위).
   const args = scanMountArgs(["/data/server-rootfs"]);
   assert.deepEqual(args, [
@@ -361,7 +361,7 @@ test("scanMountArgs keeps a Windows folder path intact in mount and env", () => 
 });
 
 test("scanMountArgs resolves a symlinked picked folder to its real path", () => {
-  // scan-sbom.sh --ui가 SBOM_UI_HOST_DIR을 pwd -P로 resolve하는 것과 같은 이유:
+  // bomlens.sh --ui가 SBOM_UI_HOST_DIR을 pwd -P로 resolve하는 것과 같은 이유:
   // CLI로 같은(심볼릭 링크 너머의) 폴더를 스캔했을 때와 같은 가드 상태 키가 나오려면
   // 여기서도 실제 경로를 써야 한다. 컨테이너 경로 쪽 이름은 사용자가 고른 원래
   // 표기(링크 이름)를 그대로 쓴다 — 바뀌는 건 host 쪽 경로뿐이다.
@@ -513,7 +513,7 @@ test("extraCaArgs refuses a missing file or one with no PEM certificate", () => 
 });
 
 test("start passes the source-scan image settings to the UI container by name", () => {
-  // scan-sbom.sh --ui와 같은 계약: 값 없이 이름만 넘겨 docker가 이 프로세스의
+  // bomlens.sh --ui와 같은 계약: 값 없이 이름만 넘겨 docker가 이 프로세스의
   // 환경에서 읽게 한다. SBOM_PULL은 Java 재실행 이미지를 받을지 정한다.
   const src = fs.readFileSync(new URL("../lib/container.mjs", import.meta.url), "utf8");
   for (const name of ["CDXGEN_IMAGE_PREFIX", "CDXGEN_JAVA_IMAGE", "SBOM_PULL"]) {

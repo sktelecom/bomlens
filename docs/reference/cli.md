@@ -9,14 +9,16 @@ Full options, analysis modes, CI/CD integration, and troubleshooting for BomLens
 ## Options reference
 
 ```bash
-./scripts/scan-sbom.sh [options]
+./scripts/bomlens.sh [options]
 ```
+
+The former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs `bomlens.sh`, `bomlens.bat` or `bomlens-ui.bat`. Releases up to v1.15.16 ship only the former names.
 
 > **Windows**: the commands here are for macOS/Linux. Pick one of the following. See [First scan](../start/first-scan.md) for installation.
 >
-> - Replace `./scripts/scan-sbom.sh` with `scripts\scan-sbom.bat` (needs Git Bash).
+> - Replace `./scripts/bomlens.sh` with `scripts\bomlens.bat` (needs Git Bash).
 > - Under WSL2, run the commands as-is.
-> - To work without a command line, double-click `scripts\sbom-ui.bat`, or download the desktop app.
+> - To work without a command line, double-click `scripts\bomlens-ui.bat`, or download the desktop app.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -94,16 +96,16 @@ Environment variables adjust the behavior.
 | `SBOM_GO_VULNDB` | — | A Go vulnerability database export on this host (`vulndb.zip` from https://vuln.go.dev/vulndb.zip, or that archive unpacked into a folder), mounted read-only and read in place of the image's snapshot. It is never replaced by a download; one older than `BOMLENS_GO_VULNDB_MAX_AGE_DAYS` is recorded as degraded |
 | `SBOM_DEEP_LICENSE_IMAGE` | Follows `SBOM_SCANNER_IMAGE` under the same condition; otherwise `SBOM_SCANNER_IMAGE` itself; when neither is set, `ghcr.io/sktelecom/bomlens-deep-license:latest` | Image a source scan's post-process step runs on with `--deep-license` (scancode) |
 | `SBOM_OUTPUT_FLAT` | — | Set to `1` to write artifacts flat in the output base, with no per-run subfolder (the pre-isolation layout, for CI that expects the old paths) |
-| `UI_PORT` | `8080` | With `--ui`: the port on this computer. When it is already in use, the run stops before printing the address and names a free one, for example `UI_PORT=8081 ./scripts/scan-sbom.sh --ui` |
+| `UI_PORT` | `8080` | With `--ui`: the port on this computer. When it is already in use, the run stops before printing the address and names a free one, for example `UI_PORT=8081 ./scripts/bomlens.sh --ui` |
 | `SBOM_OUTPUT_DIR` | `~/sbom-output` | Output base for the desktop app and web UI (the CLI uses `--output-dir` instead). Each scan still lands in a `{Project}_{Version}/` subfolder under it |
-| `SBOM_UI_MOUNT_DIR` | — | For the Windows launcher `sbom-ui.bat`, which takes no CLI arguments: one extra folder to expose to the web UI as a read-only Choose folder target (the double-click counterpart of `--ui --mount`). Use a path without `& ^ | < >` — the launcher rejects those rather than passing a mangled mount to Docker |
+| `SBOM_UI_MOUNT_DIR` | — | For the Windows launcher `bomlens-ui.bat`, which takes no CLI arguments: one extra folder to expose to the web UI as a read-only Choose folder target (the double-click counterpart of `--ui --mount`). Use a path without `& ^ | < >` — the launcher rejects those rather than passing a mangled mount to Docker |
 | `SBOM_LANG` | system locale | `en` or `ko`, for the Windows launchers and the desktop app. Anything that is not Korean gets English |
-| `SBOM_BASH` | auto-detected | For `scan-sbom.bat`: explicit path to Git Bash's `bash.exe` (e.g. `C:\Program Files\Git\bin\bash.exe`), when the launcher's own detection (deriving it from `git` on PATH) fails to find one that is not WSL's or a WindowsApps alias |
-| `CDXGEN_IMAGE_PREFIX` | `ghcr.io/cdxgen/` | Where the cdxgen images of a source scan are pulled from (the language images and the all-in-one image): everything before the image name. On a network with no route to ghcr.io, set it to a registry mirror that holds the same images, for example `registry.example/mirror/cdxgen/`; the names and tags stay the same. Passed on to the web UI's source scans (`--ui`, `sbom-ui.bat`, the desktop app), and taken by the Android SDK image's build as `--build-arg` (that build pins its base image by digest, so the mirror must be a pull-through cache or a copy of every platform) |
+| `SBOM_BASH` | auto-detected | For `bomlens.bat`: explicit path to Git Bash's `bash.exe` (e.g. `C:\Program Files\Git\bin\bash.exe`), when the launcher's own detection (deriving it from `git` on PATH) fails to find one that is not WSL's or a WindowsApps alias |
+| `CDXGEN_IMAGE_PREFIX` | `ghcr.io/cdxgen/` | Where the cdxgen images of a source scan are pulled from (the language images and the all-in-one image): everything before the image name. On a network with no route to ghcr.io, set it to a registry mirror that holds the same images, for example `registry.example/mirror/cdxgen/`; the names and tags stay the same. Passed on to the web UI's source scans (`--ui`, `bomlens-ui.bat`, the desktop app), and taken by the Android SDK image's build as `--build-arg` (that build pins its base image by digest, so the mirror must be a pull-through cache or a copy of every platform) |
 | `CDXGEN_JAVA_IMAGE` | - | The cdxgen image for a Java source scan, a full image reference (for example `registry.example/jdk22/cdxgen-java22:1`). A `ghcr.io/cdxgen/` name is pulled through `CDXGEN_IMAGE_PREFIX`, like the other cdxgen images. Unset, the image follows the Java toolchain the Gradle build declares and the Gradle version of its wrapper: one of `cdxgen-temurin-java8`, `cdxgen-java11`, `cdxgen-java17`, `cdxgen-temurin-java21`, `cdxgen-temurin-java24` and `cdxgen-temurin-java25`, with `cdxgen-temurin-java21` when the build declares neither, and a warning when no image fits both ([Java (Gradle)](ecosystems.md#java-gradle)). Setting it also turns off the rerun in the image whose JDK a failed Gradle toolchain asked for. Passed on to the web UI like `CDXGEN_IMAGE_PREFIX` |
-| `SBOM_PULL` | `missing` | Scanner image download policy, honored by both `scan-sbom.sh` and the Windows launcher. It is also passed to the web UI container (from `--ui`, the Windows launcher and the desktop app), where it decides whether the Java rerun image is pulled. `missing` (default) pulls only when the image is absent, and otherwise quietly checks the present image for a newer copy in the background (bounded and best-effort: a stalled or offline check gives up and the run proceeds with the local image either way). Only a moving tag such as `:latest` gets a newer copy; a release tag stays the same. `always` blocks and re-pulls every run, failing the run if the pull fails. `never` never touches the network, failing the run if the image is absent. An opt-in image that `--deep-cve` or `--deep-license` needs is pulled once when absent (once per run with `always`), with docker's progress shown and no time limit. With `always`, a pull that fails uses the copy already here; a scan that cannot get it at all, offline or with `never`, goes on without it and says so |
+| `SBOM_PULL` | `missing` | Scanner image download policy, honored by both `bomlens.sh` and the Windows launcher. It is also passed to the web UI container (from `--ui`, the Windows launcher and the desktop app), where it decides whether the Java rerun image is pulled. `missing` (default) pulls only when the image is absent, and otherwise quietly checks the present image for a newer copy in the background (bounded and best-effort: a stalled or offline check gives up and the run proceeds with the local image either way). Only a moving tag such as `:latest` gets a newer copy; a release tag stays the same. `always` blocks and re-pulls every run, failing the run if the pull fails. `never` never touches the network, failing the run if the image is absent. An opt-in image that `--deep-cve` or `--deep-license` needs is pulled once when absent (once per run with `always`), with docker's progress shown and no time limit. With `always`, a pull that fails uses the copy already here; a scan that cannot get it at all, offline or with `never`, goes on without it and says so |
 | `SBOM_IMAGE_TAR` | — | Path to an image tar from `docker save`. The Windows launcher loads it instead of pulling; a file named `bomlens-image.tar` next to the scripts is picked up automatically. Combined with `SBOM_PULL=never` this gives a fully offline install |
-| `BOMLENS_SKIP_DISK_CHECK` | unset | Set to `1` to skip the free-disk check. Before a first scan downloads an image, `scan-sbom.sh` prints the size it takes on disk (3 to 16 GB for a language image, 14.7 GB for .NET, 6.3 GB for the Android SDK image) and stops if the Docker engine has less free than that size plus 2 GB. In the web UI the same check only warns. A free-space value that cannot be read gives a warning, not a stop. The check lists nothing for an image whose size is not recorded |
+| `BOMLENS_SKIP_DISK_CHECK` | unset | Set to `1` to skip the free-disk check. Before a first scan downloads an image, `bomlens.sh` prints the size it takes on disk (3 to 16 GB for a language image, 14.7 GB for .NET, 6.3 GB for the Android SDK image) and stops if the Docker engine has less free than that size plus 2 GB. In the web UI the same check only warns. A free-space value that cannot be read gives a warning, not a stop. The check lists nothing for an image whose size is not recorded |
 | `BOMLENS_MAVEN_USER_REPOSITORY` | on | Set to `false` (or `0`) to leave your own Maven local repository out of source scans. By default the `<localRepository>` in `~/.m2/settings.xml`, else `~/.m2/repository`, is mounted read-only, for the CLI, `--ui` and the desktop app, when the folder exists. A Maven build reads it after BomLens's own repository (`-Dmaven.repo.local.tail`, Maven 3.9 or later) and never writes to it, and runs offline (`-o`) only when the repository it would download from does not answer ([Java (Maven)](ecosystems.md#java-maven)) |
 | `BOMLENS_GRADLE_USER_CACHE` | on | Set to `false` to leave your own Gradle folders out of source scans. By default the folder that holds `modules-2` (`caches` under `GRADLE_USER_HOME`, else `~/.gradle/caches`) and the wrapper distributions beside it (`wrapper/dists`) are mounted read-only, for the CLI, `--ui` and the desktop app, when they exist. A Gradle build reads the cache as Gradle's read-only dependency cache (`GRADLE_RO_DEP_CACHE`), and runs `--offline` only when none of its repositories answers ([Java (Gradle)](ecosystems.md#java-gradle)) |
 | `BOMLENS_PYTHON_VENV` | on | Set to `false` (or `0`) so a Python source scan does not read the project's installed virtual environment. By default, when the scanned folder has `.venv/`, `venv/` or one other top-level folder with a `pyvenv.cfg`, and the package index does not answer or `pip install` fails, the Python part of the SBOM comes from that environment's installed package metadata, read-only. The environment folder stays out of cdxgen's search either way ([Python](ecosystems.md#python)) |
@@ -156,7 +158,7 @@ A short local name with no registry path, such as `sbom-scanner:local`, and a ve
 
 When `SBOM_SCANNER_IMAGE` is pinned by digest only, the opt-in images use `:latest` in the CLI and the web UI and the app's own version in the desktop app; to pin them as well, set each `SBOM_*_IMAGE`.
 
-Source-scan resolver options such as `BOMLENS_MAVEN_FULL_GRAPH` are listed under [Docker image environment variables](docker-image.md#environment-variables). Set them in the shell that runs `scan-sbom.sh` and they reach dependency resolution the same way. To list development dependencies, set `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`: it covers every ecosystem, so `BOMLENS_NODE_FULL_GRAPH` and `BOMLENS_PHP_FULL_GRAPH` are needed only to keep one ecosystem's development dependencies and not the others'.
+Source-scan resolver options such as `BOMLENS_MAVEN_FULL_GRAPH` are listed under [Docker image environment variables](docker-image.md#environment-variables). Set them in the shell that runs `bomlens.sh` and they reach dependency resolution the same way. To list development dependencies, set `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`: it covers every ecosystem, so `BOMLENS_NODE_FULL_GRAPH` and `BOMLENS_PHP_FULL_GRAPH` are needed only to keep one ecosystem's development dependencies and not the others'.
 
 On Windows, environment variables set in a command prompt do not survive a
 double-click. The launchers therefore also read `UI_PORT`, `SBOM_LANG`,
@@ -206,7 +208,7 @@ Output flags are detailed in the [reports guide](../guides/reports.md); validati
 ```
 
 ```bash
-./scripts/scan-sbom.sh --project support-adapter --version 1.0 \
+./scripts/bomlens.sh --project support-adapter --version 1.0 \
   --model "acme/support-adapter" --ai-declare declaration.json --generate-only
 ```
 
@@ -216,7 +218,7 @@ The `service` and the model's input and output kinds, training compute and adver
 
 Each scan is isolated in its own `{Project}_{Version}/` subfolder, so the files from one run stay together and the CLI never litters the source tree it scans. That subfolder is created under a base directory:
 
-- **CLI** (`scan-sbom.sh`): the base is the directory you ran the command in. Override it with `--output-dir <dir>` (alias `-o`).
+- **CLI** (`bomlens.sh`): the base is the directory you ran the command in. Override it with `--output-dir <dir>` (alias `-o`).
 - **Desktop app and web UI**: the base is `~/sbom-output` (`C:\Users\<you>\sbom-output` on Windows). Override it with the `SBOM_OUTPUT_DIR` environment variable.
 
 For `--git` or archive ingestion the clone or extract happens in a temp directory that is cleaned up on exit, and only the output subfolder remains.
@@ -271,7 +273,7 @@ Override the scanner image with `SBOM_SCANNER_IMAGE`.
 
 ```bash
 SBOM_SCANNER_IMAGE="ghcr.io/sktelecom/bomlens:<version>" \
-  ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --generate-only
+  ./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --generate-only
 ```
 
 ## Troubleshooting

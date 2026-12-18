@@ -132,7 +132,7 @@ Such components are listed by name on the advisory row "First-party components i
 ## Checking the SBOM against BSI TR-03183-2
 
 ```bash
-./scripts/scan-sbom.sh --project MediaBox --version 2.1.0 \
+./scripts/bomlens.sh --project MediaBox --version 2.1.0 \
   --conformance-profile bsi-tr-03183-2 --fail-on-conformance \
   --supplier "Example Corp <https://example.com>" \
   --sbom-author "Example Corp <sbom@example.com>" \
@@ -294,7 +294,7 @@ A Yocto build records its packages in its own SPDX output, which BomLens reads f
 ```
 
 ```bash
-./scripts/scan-sbom.sh --project MediaBox --version 2.1.0 \
+./scripts/bomlens.sh --project MediaBox --version 2.1.0 \
   --target build --components sbom-declared.cdx.json \
   --conformance-profile bsi-tr-03183-2
 ```
