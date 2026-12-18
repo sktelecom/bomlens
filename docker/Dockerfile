@@ -46,7 +46,7 @@ RUN npm run build
 # the empty one, so the clone never runs (for a local build with no network
 # access to GitHub). A firmware build refuses false.
 
-FROM --platform=$BUILDPLATFORM python:3.12-slim@sha256:23b5dc88c7dd47fec3f960b51dc30d19df9875cfbfc60f3b62d3e5b88cbccf62 AS cpe-index-true
+FROM --platform=$BUILDPLATFORM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cpe-index-true
 # renovate: datasource=git-refs depName=fkie-cad/nvd-json-data-feeds
 ARG NVD_FEED_REPO="https://github.com/fkie-cad/nvd-json-data-feeds"
 ARG NVD_FEED_REF=
@@ -97,7 +97,7 @@ RUN set -e; \
     rm -f /tmp/smoke.json /tmp/smoke-kernel.json
 
 # SBOM_CPE_INDEX=false: an empty /out, so the runtime stage's COPY still works.
-FROM --platform=$BUILDPLATFORM python:3.12-slim@sha256:23b5dc88c7dd47fec3f960b51dc30d19df9875cfbfc60f3b62d3e5b88cbccf62 AS cpe-index-false
+FROM --platform=$BUILDPLATFORM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS cpe-index-false
 RUN mkdir -p /out
 
 # hadolint ignore=DL3006
@@ -130,7 +130,7 @@ RUN set -e; \
 # ---- Stage 2: post-process runtime ----
 # python 3.12: the base only needs stdlib (web server.py), but the opt-in scancode/
 # firmware tools (pinned) do not yet support newer Python, so we stay on 3.12.
-FROM python:3.12-slim@sha256:23b5dc88c7dd47fec3f960b51dc30d19df9875cfbfc60f3b62d3e5b88cbccf62
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 LABEL org.opencontainers.image.title="BomLens (post-process)"
 LABEL org.opencontainers.image.description="syft + Trivy + notice + signing + UI; SBOM generation delegated to cdxgen language images"
