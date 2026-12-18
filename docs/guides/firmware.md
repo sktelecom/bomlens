@@ -136,7 +136,7 @@ A component with no version, or with no package PURL and no CPE the index was as
 
 The scan prints "This product uses NVD data but is not endorsed or certified by the NVD.", and the image carries the data attribution in `/opt/cve-bin-tool-home/CVE-DATA-NOTICE.txt`. OSV (Open Source Vulnerabilities) advisories are not bundled, to keep share-alike data out of the redistributed image.
 
-When a kernel image's banner names the running release and modules of that release are present, a module built for another release with no `lib/modules` directory of its own is listed as `linux_kernel` with `bomlens:kernelMatch=other-build` and is not matched. Without a kernel image, or when the banner and the modules disagree, every release is matched.
+When a kernel image's banner names the running release and modules of that release are present, a module built for another release with no `lib/modules` directory of its own is listed as `linux_kernel` with `bomlens:kernelMatch=other-build` and is not matched. Without a kernel image, or when the banner and the modules disagree, every release is matched. A release that only modules name carries `bomlens:kernelInferredFrom=module`. `FW_KERNEL_MAX_VERSIONS` (default 2) caps the releases reported.
 
 A component that only a `name/version` string stands for, such as `PHP/x.y.z` in an HTTP header, with no file of the product in the root filesystem and none of the product's own strings beside it, carries a low confidence in `evidence.identity` and is not matched. Its CPE is kept in `bomlens:suppressedCpe`; set `FW_LOW_CONFIDENCE_CVE=true` to match it anyway.
 

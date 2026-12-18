@@ -134,7 +134,7 @@ Trivy는 컴포넌트를 패키지 PURL로 대조하며, 다른 스캔과 마찬
 
 스캔은 "This product uses NVD data but is not endorsed or certified by the NVD." 고지를 출력하고, 데이터 출처 고지는 이미지의 `/opt/cve-bin-tool-home/CVE-DATA-NOTICE.txt`에 들어 있습니다. OSV(Open Source Vulnerabilities) 권고는 재배포 이미지에 share-alike 데이터를 넣지 않으려고 번들하지 않습니다.
 
-커널 이미지의 배너에 적힌 릴리스가 실행 중인 커널이고 그 릴리스의 모듈이 있으면, 다른 릴리스용으로 빌드했고 자체 `lib/modules` 디렉터리가 없는 모듈은 `bomlens:kernelMatch=other-build`가 붙은 `linux_kernel`로 목록에 남기고 CVE는 대조하지 않습니다. 커널 이미지가 없거나 배너와 모듈의 릴리스가 서로 다르면 모든 릴리스를 대조합니다.
+커널 이미지의 배너에 적힌 릴리스가 실행 중인 커널이고 그 릴리스의 모듈이 있으면, 다른 릴리스용으로 빌드했고 자체 `lib/modules` 디렉터리가 없는 모듈은 `bomlens:kernelMatch=other-build`가 붙은 `linux_kernel`로 목록에 남기고 CVE는 대조하지 않습니다. 커널 이미지가 없거나 배너와 모듈의 릴리스가 서로 다르면 모든 릴리스를 대조합니다. 모듈에서만 확인한 릴리스에는 `bomlens:kernelInferredFrom=module`이 붙습니다. 보고하는 릴리스 수는 `FW_KERNEL_MAX_VERSIONS`(기본값 2)로 제한합니다.
 
 HTTP 헤더의 `PHP/x.y.z`처럼 `name/version` 문자열 하나만 있고 rootfs에 해당 제품 파일이 없고 같은 파일에 제품 고유 문자열도 없는 컴포넌트는 `evidence.identity`의 신뢰도를 낮게 적고 CVE를 대조하지 않습니다. CPE는 `bomlens:suppressedCpe`에 남습니다. 그래도 대조하려면 `FW_LOW_CONFIDENCE_CVE=true`를 줍니다.
 

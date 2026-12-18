@@ -876,10 +876,11 @@ PY
     fi
 
     if printf '%s' "$kernel_out" | jq -e \
-        '[.[] | select(.name == "linux_kernel")] | length == 1' >/dev/null 2>&1; then
-        pass "only the strongest-grade version is reported when a stronger one exists"
+        '([.[] | select(.name == "linux_kernel") | .version] | sort) == ["4.4.153", "5.10.177"]
+         and all(.[]; has("cpe"))' >/dev/null 2>&1; then
+        pass "a second image's banner is reported beside the matching release"
     else
-        fail "more than one kernel version was reported" "$kernel_out"
+        fail "a kernel image's release was lost" "$kernel_out"
     fi
 
     # cpe:/a:, not cpe:/o: -- firmware-cpe-match.py's parser only reads part
@@ -2815,6 +2816,10 @@ if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$km_out" | jq -e 'length == 2 and all(.[]; has("cpe"))' >/dev/null \
         && pass "a modules directory alone excludes nothing" \
         || fail "a release was excluded with no kernel image" "$km_out"
+    printf '%s' "$km_out" | jq -e 'all(.[]; any(.properties[];
+          .name == "bomlens:kernelInferredFrom" and .value == "module"))' >/dev/null \
+        && pass "a release only modules name is marked as inferred from them" \
+        || fail "the module-inferred mark is missing" "$km_out"
     printf '\0Linux version 5.4.1 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
     km_out="$(km_run)"
     printf '%s' "$km_out" | jq -e 'any(.[]; .version == "5.4.1" and has("cpe"))
@@ -2828,6 +2833,13 @@ if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$km_out" | jq -e '([.[].version] | sort) == ["5.4.1", "6.1.2"] and all(.[]; has("cpe"))' >/dev/null \
         && pass "a banner no module matches is kept beside the modules' release" \
         || fail "the banner or the module release was dropped" "$km_out"
+    printf '%s' "$km_out" | jq -e 'any(.[]; .version == "6.1.2"
+          and (any(.properties[]; .name == "bomlens:kernelInferredFrom") | not))' >/dev/null \
+        && pass "the image's release is not marked as inferred" || fail "a banner release was marked" "$km_out"
+    km_out="$(FW_KERNEL_MAX_VERSIONS=1 km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
+        && pass "the version cap counts banner and module releases together" \
+        || fail "the cap was applied per group" "$km_out"
     rm -rf "$KM_TREE/lib/modules"
     mkdir -p "$KM_TREE/outside/5.4.1" "$KM_TREE/root/lib"
     ln -s ../../outside "$KM_TREE/root/lib/modules"
