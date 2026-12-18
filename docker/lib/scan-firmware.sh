@@ -1263,6 +1263,12 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     | sort_by(.purl // ((.name // "") + "@" + (.version // "")))
 ' > "$WORK/merged.json"
 
+# A component one `name/version` string alone stands for, with no file of the
+# product in the rootfs, is marked low confidence and keeps no CPE.
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/refine-firmware-identity.py" confidence "$ROOTFS" "$WORK/merged.json" || true
+fi
+
 # --------------------------------------------------------
 # ④.6 CPE -> CVE matching is not done here. entrypoint.sh runs
 # match-cpe-index.sh over the final SBOM after enrich-cpe.sh and the other CPE

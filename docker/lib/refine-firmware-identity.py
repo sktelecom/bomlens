@@ -4,12 +4,20 @@
 # Licensed under the Apache License, Version 2.0.
 """Correct what the identification passes reported, using the files of the image.
 
-Usage: refine-firmware-identity.py release <rootfs> <components.json>...
+Usage: refine-firmware-identity.py release|confidence <rootfs> <components.json>...
 
-`release` edits each component array in place. A product listed in
+Each component array is edited in place.
+
+`release`: A product listed in
 bundled-release-map.json that was identified by the version of one of its own
 tools takes the release version its other files state, in the component
 version, the CPE and the purl. The tool's version stays in bomlens:toolVersion.
+
+`confidence`: a component a signature checker alone reported from a
+`name/version` token (string-only-identity-map.json), with no file of the
+product in the root filesystem, is marked low confidence in
+evidence.identity. Its CPE moves to bomlens:suppressedCpe, so no advisory is
+matched; FW_LOW_CONFIDENCE_CVE=true leaves the CPE where it was.
 """
 import json
 import os
@@ -103,6 +111,48 @@ def apply_release(comps, entries, releases):
     return changed
 
 
+LOW_CONFIDENCE = 0.3
+
+
+def file_names(root):
+    for _, _, filenames in os.walk(root):
+        yield from filenames
+
+
+def signature_only(comp):
+    """True when no pass other than a signature checker described it."""
+    return not comp.get("purl") and not any(
+        str(p.get("name", "")).startswith("syft:") or p.get("name") == "bomlens:identifiedBy"
+        for p in comp.get("properties") or [])
+
+
+def apply_confidence(comps, entries, names, keep_cpe):
+    wanted = {e["name"]: re.compile(e["files"]) for e in entries}
+    changed = 0
+    for c in comps:
+        rule = wanted.get(c.get("name"))
+        if not rule or not c.get("version") or not signature_only(c) \
+           or any(rule.match(n) for n in names):
+            continue
+        token = f"{c['name']}/{c['version']}"
+        c.setdefault("evidence", {})["identity"] = [{
+            "field": "name",
+            "confidence": LOW_CONFIDENCE,
+            "methods": [{"technique": "binary-analysis", "confidence": LOW_CONFIDENCE,
+                         "value": f"one version string ({token}); no file of the product"}],
+        }]
+        props = c.get("properties") or []
+        props.append({"name": "bomlens:confidence", "value": "low"})
+        if c.get("cpe") and not keep_cpe:
+            props += [{"name": "bomlens:suppressedCpe", "value": c.pop("cpe")},
+                      {"name": "bomlens:cpeUnmapped", "value": "true"}]
+        c["properties"] = props
+        changed += 1
+        print(f"[identity] {token}: one version string and no file of the product; "
+              f"marked low confidence.", file=sys.stderr)
+    return changed
+
+
 def rewrite(path, fn):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -115,14 +165,23 @@ def rewrite(path, fn):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] != "release":
+    if len(sys.argv) < 3 or sys.argv[1] not in ("release", "confidence"):
         print(__doc__, file=sys.stderr)
         return 2
-    root, files = sys.argv[2], sys.argv[3:]
-    entries = load_entries("bundled-release-map.json")
-    releases = find_releases(root, entries) if os.path.isdir(root) else {}
-    for path in files:
-        rewrite(path, lambda comps: apply_release(comps, entries, releases))
+    command, root, files = sys.argv[1], sys.argv[2], sys.argv[3:]
+    if not os.path.isdir(root):
+        return 0
+    if command == "release":
+        entries = load_entries("bundled-release-map.json")
+        releases = find_releases(root, entries)
+        for path in files:
+            rewrite(path, lambda comps: apply_release(comps, entries, releases))
+    else:
+        entries = load_entries("string-only-identity-map.json")
+        names = set(file_names(root))
+        keep_cpe = os.environ.get("FW_LOW_CONFIDENCE_CVE", "").lower() == "true"
+        for path in files:
+            rewrite(path, lambda comps: apply_confidence(comps, entries, names, keep_cpe))
     return 0
 
 

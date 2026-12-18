@@ -567,7 +567,7 @@ echo "== a cap the warning tells you to raise can actually be raised =="
 for v in FW_VERSTR_MAX_FILES FW_VERSTR_MAX_BYTES FW_ELF_MAX_FILES \
          FW_KERNEL_MAX_FILES FW_KERNEL_MAX_BYTES FW_KERNEL_MAX_VERSIONS \
          FW_EXTRA_ROOTS FW_MAX_EXTRA_ROOTS \
-         FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST; do
+         FW_BINKB_MAX_FILES FW_BINKB_MAX_BYTES FW_BINKB_TRUST_NEWEST FW_LOW_CONFIDENCE_CVE; do
     if grep -q -- "-e $v=" "$ROOT_DIR/scripts/scan-sbom.sh"; then
         pass "$v reaches the container"
     else
@@ -2821,6 +2821,35 @@ if command -v python3 >/dev/null 2>&1; then
         && pass "the merged record of another build carries no CPE" \
         || fail "the merge put a CPE back" "$km_merged"
     rm -rf "$KM_TREE"
+fi
+
+echo "== a name/version string with no file of the product is low confidence =="
+
+if command -v python3 >/dev/null 2>&1; then
+    LC_TREE="$(mktemp -d)"
+    mkdir -p "$LC_TREE/usr/sbin"
+    : > "$LC_TREE/usr/sbin/webd"
+    sig='[{"name":"php","version":"5.0.0","cpe":"cpe:/a:php:php:5.0.0"}]'
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$LC_TREE" "$LC_TREE/c.json" 2>/dev/null
+    jq -e '.[0] | (has("cpe") | not) and .evidence.identity[0].confidence < 0.5
+           and any(.properties[]; .name == "bomlens:confidence" and .value == "low")
+           and any(.properties[]; .name == "bomlens:suppressedCpe")' "$LC_TREE/c.json" >/dev/null \
+        && pass "the component is marked low confidence and keeps no CPE" \
+        || fail "the header string still carries a CPE" "$(cat "$LC_TREE/c.json")"
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    FW_LOW_CONFIDENCE_CVE=true python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" \
+        confidence "$LC_TREE" "$LC_TREE/c.json" 2>/dev/null
+    jq -e '.[0] | has("cpe")' "$LC_TREE/c.json" >/dev/null \
+        && pass "FW_LOW_CONFIDENCE_CVE=true keeps the CPE" \
+        || fail "the opt-in did not keep the CPE"
+    : > "$LC_TREE/usr/sbin/php-cgi"
+    printf '%s' "$sig" > "$LC_TREE/c.json"
+    python3 "$ROOT_DIR/docker/lib/refine-firmware-identity.py" confidence "$LC_TREE" "$LC_TREE/c.json"
+    jq -e '.[0] | has("cpe") and (has("evidence") | not)' "$LC_TREE/c.json" >/dev/null \
+        && pass "a file of the product leaves the component as it was" \
+        || fail "a corroborated component was marked" "$(cat "$LC_TREE/c.json")"
+    rm -rf "$LC_TREE"
 fi
 
 echo

@@ -134,6 +134,10 @@ Trivy는 컴포넌트를 패키지 PURL로 대조하며, 다른 스캔과 마찬
 
 스캔은 "This product uses NVD data but is not endorsed or certified by the NVD." 고지를 출력하고, 데이터 출처 고지는 이미지의 `/opt/cve-bin-tool-home/CVE-DATA-NOTICE.txt`에 들어 있습니다. OSV(Open Source Vulnerabilities) 권고는 재배포 이미지에 share-alike 데이터를 넣지 않으려고 번들하지 않습니다.
 
+실행 중인 커널과 다른 릴리스용으로 빌드한 커널 모듈은 `bomlens:kernelMatch=other-build`가 붙은 `linux_kernel`로 목록에 남기고 CVE는 대조하지 않습니다. 실행 중인 릴리스는 커널 이미지의 배너에 적힌 버전이며, 배너가 없으면 rootfs의 `lib/modules` 디렉터리 이름으로 판단합니다.
+
+HTTP 헤더의 `PHP/x.y.z`처럼 `name/version` 문자열 하나만 있고 rootfs에 해당 제품 파일이 없는 컴포넌트는 `evidence.identity`의 신뢰도를 낮게 적고 CVE를 대조하지 않습니다. CPE는 `bomlens:suppressedCpe`에 남습니다. 그래도 대조하려면 `FW_LOW_CONFIDENCE_CVE=true`를 줍니다.
+
 ## 라이선스 주의
 
 펌웨어 이미지에는 GPL 도구(cve-bin-tool, sasquatch, unblob이 의존하는 일부 extractor)가 들어 있습니다. 셸 스크립트는 이 도구들을 별도 프로세스로 호출만 하므로 copyleft가 이 저장소의 코드로 전파되지는 않습니다. 다만 GPL 바이너리를 이미지에 담아 재배포하므로, 라이선스 텍스트 동봉과 소스 오퍼 의무는 그대로 적용됩니다. 상세 인벤토리는 [번들 도구 라이선스](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.ko.md)를 참고하세요. GPL 분석 도구는 이 펌웨어 이미지에만 들어갑니다. 다만 기본 이미지를 포함한 모든 이미지는 Debian 기반이라 GPL 시스템 패키지를 함께 담고 있으며, 그 소스 안내도 같은 문서에 있습니다.

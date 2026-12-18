@@ -1,0 +1,22 @@
+{
+  "_comment": [
+    "Products whose one signature is a `name/version` token, the form an HTTP",
+    "header or a user-agent string uses to name software a program only talks",
+    "about. Read by refine-firmware-identity.py: such a component needs a file",
+    "of the product itself in the root filesystem, or it is marked low",
+    "confidence and is not matched against advisories.",
+    "",
+    "`files` is a regular expression on a file name."
+  ],
+  "entries": [
+    { "name": "php", "files": "^(php[0-9.]*(-cgi|-cli|-fpm)?|libphp[0-9.]*\\.so.*|mod_php[0-9.]*\\.so)$" },
+    { "name": "perl", "files": "^(perl[0-9.]*|libperl\\.so.*)$" },
+    { "name": "git", "files": "^git(-remote-https?)?$" },
+    { "name": "exim", "files": "^exim[0-9]*$" },
+    { "name": "squid", "files": "^squid[0-9]*$" },
+    { "name": "lftp", "files": "^(lftp|liblftp.*\\.so.*)$" },
+    { "name": "axel", "files": "^axel$" },
+    { "name": "tinyproxy", "files": "^tinyproxy$" },
+    { "name": "thttpd", "files": "^thttpd$" }
+  ]
+}
