@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `binarykb.py extract` reads release sources into a per-release cache, with `--jobs` for parallel reads, and `binarykb.py build --cache` builds the binary knowledge base from those entries, so sources can be processed in parts and deleted as they are read.
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.
 - The component detail in the web UI shows the supplier, hashes and CPE names the SBOM records, the components that depend on it, and the path to it from the project. Components can be sorted by the number of dependents and filtered to those with no license, version, purl, supplier or hash.
 - The web UI Overview shows the direct and transitive dependency counts and the share of components that have a license, version, purl, supplier and hash, each share linking to the components without it.
