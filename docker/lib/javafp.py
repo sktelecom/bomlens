@@ -709,11 +709,22 @@ def load_families(plan, cache):
     return fams
 
 
+# A cross-build suffix (Scala, native, Scala.js): it and everything after it is dropped.
+BUILD_SUFFIX = re.compile(r"_(?:2\.\d|3|native[\d.]|sjs\d)")
+VARIANT = re.compile(r"jdk\w+|debug|ext|lts8on|jakarta")
+
+
 def base_name(family):
     """artifactId without JDK, Scala and variant suffixes: only renamed or variant artifacts merge."""
     a = family.split(":")[-1]
-    return re.sub(r"(-(jdk\w+|debug|ext|lts8on|jakarta)|_(2\.\d+|3|native[\d.]+|sjs\d)[\w.\-]*)+$"
-                  r"|^org\.apache\.servicemix\.bundles\.", "", a)
+    a = a.removeprefix("org.apache.servicemix.bundles.")
+    m = BUILD_SUFFIX.search(a)
+    if m:
+        a = a[:m.start()]
+    parts = a.split("-")
+    while len(parts) > 1 and VARIANT.fullmatch(parts[-1]):
+        parts.pop()
+    return "-".join(parts)
 
 
 def relate(fams):
