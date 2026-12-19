@@ -128,7 +128,13 @@ def vc_in_scope:
   and ((.name // "") != "")
   and ((.type == "operating-system" and ((.name // "") | ascii_downcase | IN(vc_trivy_os_names[]))) | not);
 
+# A library found from class fingerprints only (javafp.py). Its versions are
+# candidates, so no vulnerability is matched against it.
+def vc_class_fingerprint:
+  any(.properties[]?; .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint");
+
 # Why no check could reach a component, or empty when one could.
+#   class-fingerprint  found from class fingerprints; candidates only, not matched
 #   no-version     there is no version to compare against an advisory
 #   no-identifier  no purl (or pkg:generic, opkg, yocto), and no CPE the index was asked about
 #   unsupported-ecosystem  a purl of a package ecosystem no advisory source covers (pkg:cocoapods)
@@ -145,6 +151,7 @@ def vc_cpe_asked($cpe_matched):
   else false end;
 def vc_unchecked_reason($cpe_matched; $yocto_checked):
   if ($yocto_checked and vc_yocto_component) then empty
+  elif vc_class_fingerprint then "class-fingerprint"
   elif (vc_usable_version | not) then "no-version"
   elif vc_unsupported_ecosystem then "unsupported-ecosystem"
   elif vc_no_ecosystem_purl and ((vc_cpe_asked($cpe_matched) and vc_app_cpe) | not) then (if vc_repository_purl then "repository-purl" else "no-identifier" end)

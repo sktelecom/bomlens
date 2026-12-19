@@ -244,6 +244,27 @@ A Node.js source scan that read the lock file npm or pnpm wrote at install, in p
 
 A source scan whose dependency analysis wrote an SBOM although the package registry refused the login for some downloads (HTTP 401 or 403) records `bomlens:registry-refused` with the value `registry-auth` on `metadata.properties`. Some dependencies may be missing, so `compositions[0].aggregate` is `incomplete`. The result completeness grade does not change for it, because the scan cannot tell whether a refusal found in the log left a dependency out. The web UI shows a notice on the Overview ([Company network](../guides/company-network.md)). When the dependency analysis failed outright, `bomlens:sbom-tool-degraded` records `registry-auth` instead.
 
+## Libraries found from class fingerprints
+
+With `BOMLENS_JAVA_FINGERPRINT_DB` set ([Java (Maven)](../guides/java-maven.md#can-it-find-libraries-in-jars-that-carry-no-metadata)), a library found in a jar, war or ear by its classes is added as a component with `bomlens:identifiedBy` set to `java-class-fingerprint`. Its versions are candidates and are not used for vulnerability matching: the security report lists such a component among those that could not be checked.
+
+`version` and the version in the `purl` are written only when exactly one (coordinate, version) candidate is left and there is no warning. Otherwise both are left out and the candidates are in the properties below. `evidence.identity` names the technique (`binary-analysis`) with a confidence, and `evidence.occurrences` lists the files.
+
+| Property | Meaning |
+|---|---|
+| `bomlens:versionCandidates` | candidate versions |
+| `bomlens:coordinateVersionCandidates` | the same candidates as `groupId:artifactId:version` |
+| `bomlens:coordinateCandidates` | every coordinate that matches, when there is more than one |
+| `bomlens:versionsHiddenFor` | coordinates whose versions are not listed because not all of their releases are in the database |
+| `bomlens:declaredVersion` | a version named by `pom.properties` or the file name that the candidates do not include |
+| `bomlens:javaFingerprintScore` | share of the classes only this library has that were found, for the best candidate (0 to 1) |
+| `bomlens:javaFingerprintMatchedClasses` | number of those classes |
+| `bomlens:javaFingerprintConflict` | share of the library's classes in the file that the best candidate does not have |
+| `bomlens:javaFingerprintSpec` | version of the fingerprint format |
+| `bomlens:javaFingerprintWarnings` | any of `low-name-confidence`, `mixture-possible`, `version-may-be-missing`, `version-hidden`, `declared-version-differs`, `differs-between-files` |
+
+The absence of a warning does not show that the shipped version is in the database.
+
 ## Dependency-graph completeness
 
 A generated SBOM carries a `compositions[0].aggregate` entry stating how complete its dependency graph is:

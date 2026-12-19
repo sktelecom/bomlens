@@ -385,6 +385,7 @@ if [ "$REPORT_LANG" = "ko" ]; then
     P_REASON_NO_ID=$(kstr risk.unchecked_no_identifier)
     P_REASON_REPO_PURL=$(kstr risk.unchecked_repository_purl)
     P_REASON_UNSUP=$(kstr risk.unchecked_unsupported_ecosystem)
+    P_REASON_FINGERPRINT=$(kstr risk.unchecked_class_fingerprint)
     P_VULN_NONE_CHECKED_MD=$(kstr risk.vuln_none_checked_md); P_VULN_NONE_CHECKED_HTML=$(kstr risk.vuln_none_checked_html)
     P_FW_SCOPE_H=$(kstr risk.fw_scope_h)
     P_FW_LABEL=$(kstr risk.fw_scope_label)
@@ -469,6 +470,7 @@ else
     P_REASON_NO_ID="no package purl and no matched CPE"
     P_REASON_REPO_PURL="repository purl (pkg:github, ...), which Trivy does not query"
     P_REASON_UNSUP="package ecosystem with no vulnerability data source (pkg:cocoapods)"
+    P_REASON_FINGERPRINT="found from class fingerprints only; versions are candidates"
     P_VULN_NONE_CHECKED_MD="_No vulnerability was found in the components that were checked. The components that could not be checked are listed above._"
     P_VULN_NONE_CHECKED_HTML="No vulnerability was found in the components that were checked. The components that could not be checked are listed above."
     P_FW_SCOPE_H="Firmware analysis scope"
@@ -618,9 +620,9 @@ P_VULN_NOTE_HTML="<div class=\"box\"><div class=\"box-head\"><p class=\"box-titl
         echo "${P_UNCHECKED_MD}"
         echo ""
         # shellcheck disable=SC2016
-        echo "$UNCHECKED_TOP" | jq -r --arg nv "$P_REASON_NO_VERSION" --arg ni "$P_REASON_NO_ID" --arg rp "$P_REASON_REPO_PURL" --arg us "$P_REASON_UNSUP" '.[] |
+        echo "$UNCHECKED_TOP" | jq -r --arg nv "$P_REASON_NO_VERSION" --arg ni "$P_REASON_NO_ID" --arg rp "$P_REASON_REPO_PURL" --arg us "$P_REASON_UNSUP" --arg cf "$P_REASON_FINGERPRINT" '.[] |
             "- `" + (.name | gsub("`"; "")) + "`" + (if .version != "" then " " + .version else "" end)
-            + " (" + (if .reason == "no-version" then $nv elif .reason == "no-identifier" then $ni elif .reason == "repository-purl" then $rp elif .reason == "unsupported-ecosystem" then $us else .reason end) + ")"'
+            + " (" + (if .reason == "no-version" then $nv elif .reason == "no-identifier" then $ni elif .reason == "repository-purl" then $rp elif .reason == "unsupported-ecosystem" then $us elif .reason == "class-fingerprint" then $cf else .reason end) + ")"'
         if [ "$UNCHECKED_N" -gt "$UNCHECKED_LIST_MAX" ]; then echo "- ${P_UNCHECKED_MORE}"; fi
         echo ""
     elif [ "${PRESENCE_ONLY:-0}" -gt 0 ]; then
@@ -805,9 +807,9 @@ HTMLHEAD
     fi
     if [ "${UNCHECKED_N:-0}" -gt 0 ]; then
         # shellcheck disable=SC2016
-        UNCHECKED_LI=$(echo "$UNCHECKED_TOP" | jq -r --arg nv "$P_REASON_NO_VERSION" --arg ni "$P_REASON_NO_ID" --arg rp "$P_REASON_REPO_PURL" --arg us "$P_REASON_UNSUP" '.[] |
+        UNCHECKED_LI=$(echo "$UNCHECKED_TOP" | jq -r --arg nv "$P_REASON_NO_VERSION" --arg ni "$P_REASON_NO_ID" --arg rp "$P_REASON_REPO_PURL" --arg us "$P_REASON_UNSUP" --arg cf "$P_REASON_FINGERPRINT" '.[] |
             "<li><code>" + (.name | @html) + "</code>" + (if .version != "" then " " + (.version | @html) else "" end)
-            + " (" + ((if .reason == "no-version" then $nv elif .reason == "no-identifier" then $ni elif .reason == "repository-purl" then $rp elif .reason == "unsupported-ecosystem" then $us else .reason end) | @html) + ")</li>"')
+            + " (" + ((if .reason == "no-version" then $nv elif .reason == "no-identifier" then $ni elif .reason == "repository-purl" then $rp elif .reason == "unsupported-ecosystem" then $us elif .reason == "class-fingerprint" then $cf else .reason end) | @html) + ")</li>"')
         if [ "$UNCHECKED_N" -gt "$UNCHECKED_LIST_MAX" ]; then UNCHECKED_LI="${UNCHECKED_LI}
 <li>$(esc "$P_UNCHECKED_MORE")</li>"; fi
         NOTES="${NOTES}<p>${P_UNCHECKED_HTML}</p><ul>

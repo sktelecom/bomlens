@@ -2338,6 +2338,16 @@ vendored_env() {
     fi
 }
 
+# BOMLENS_JAVA_FINGERPRINT_DB: the database of Java class fingerprints
+# (docker/lib/javafp.py), mounted read-only at a fixed container path.
+java_fingerprint_env() {
+    local d
+    [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] || return 0
+    d="$(cd "$(dirname "$BOMLENS_JAVA_FINGERPRINT_DB")" && pwd)"
+    printf ' -v %q:/java-fingerprint-in:ro -e BOMLENS_JAVA_FINGERPRINT_DB=/java-fingerprint-in/%q' \
+        "$(hostpath "$d")" "$(basename "$BOMLENS_JAVA_FINGERPRINT_DB")"
+}
+
 # Common -e flags for the post-process image.
 # HOST_UID/HOST_GID let the (root) container chown artifacts back to the calling
 # user, so Linux hosts/CI runners can read them (macOS Docker maps UIDs already).
@@ -2356,6 +2366,7 @@ pp_env() {
         "${PURL_MIN_PCT:-}" "${LICENSE_MIN_PCT:-}" "${HASH_MIN_PCT:-}" "${FIELD_MIN_PCT:-}" "$CONFORMANCE_PROFILE" "${PURL_RESOLVE:-false}" "${LICENSE_REGISTRY:-false}" "$REACHABILITY" "$REACHABILITY_NONCE"
     printf ' -e CYCLONEDX_SPEC_VERSION=%s' "$CDX_SPEC_VERSION"
     vendored_env
+    java_fingerprint_env
     # CocoaPods pods get their licence from the trunk podspecs in post-processing
     # (identify-cocoapods.sh), under the same switch as the language scan's lookup.
     printf ' -e FETCH_LICENSE=%s -e COCOAPODS_CDN_URL -e COCOAPODS_LICENSE_BUDGET' "${FETCH_LICENSE:-true}"
@@ -3274,6 +3285,9 @@ if [ -n "$BINARY_KB_PATH" ]; then
     if [ ! -f "$BINARY_KB_PATH" ] && [ ! -f "$BINARY_KB_PATH/kb.sqlite3" ]; then
         log_error "--binary-kb: no knowledge base at $BINARY_KB_PATH (pass the kb.sqlite3 file, or the folder that holds it)."; exit 1
     fi
+fi
+if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && [ ! -f "$BOMLENS_JAVA_FINGERPRINT_DB" ]; then
+    log_error "BOMLENS_JAVA_FINGERPRINT_DB: file not found: $BOMLENS_JAVA_FINGERPRINT_DB"; exit 1
 fi
 if [ "$IDENTIFY_VENDORED" = "true" ]; then
     for f in "${SCANOSS_VERSION_INDEX:-}" "${SCANOSS_DECISIONS:-}"; do

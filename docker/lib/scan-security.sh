@@ -55,29 +55,38 @@ TRIVY_ERR=$(mktemp)
 # Oracle Linux, AlmaLinux and Amazon Linux `ol`, `almalinux` and `amzn` (both).
 # Trivy's input copy uses its names; the delivered SBOM keeps syft's, and the
 # purls in Trivy's result are written back below so that they match the SBOM.
-SBOM_TRIVY="$SBOM"
+# The SBOM the matchers read: libraries found from class fingerprints only
+# (javafp.py) are candidates and are matched against nothing.
+SBOM_MATCH="$SBOM"
+if command -v jq >/dev/null 2>&1 \
+   && jq -e 'any(.components[]?.properties[]?; .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint")' "$SBOM" >/dev/null 2>&1; then
+    SBOM_MATCH="$(mktemp)"
+    jq '.components |= map(select(any(.properties[]?; .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint") | not))' \
+        "$SBOM" > "$SBOM_MATCH"
+fi
+SBOM_TRIVY="$SBOM_MATCH"
 purls_renamed='[]'
-trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"' EXIT
+trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"; [ "$SBOM_MATCH" = "$SBOM" ] || rm -f "$SBOM_MATCH"' EXIT
 OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 if command -v jq >/dev/null 2>&1 \
    && jq -e --argjson os "$OS_NAMES" --argjson ns "$PURL_NAMES" '
         any(.components[]?;
             (.type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null))
-            or (((.purl // "") | capture("^pkg:rpm/(?<n>[^/]+)/") | $ns[.n]) != null))' "$SBOM" >/dev/null 2>&1; then
+            or (((.purl // "") | capture("^pkg:rpm/(?<n>[^/]+)/") | $ns[.n]) != null))' "$SBOM_MATCH" >/dev/null 2>&1; then
     trivy_view="$(mktemp)"
     # A namespace is renamed only when the SBOM does not already use Trivy's
     # name, so that writing the result back cannot rename a purl of the SBOM's own.
     renamed="$(jq -c --argjson ns "$PURL_NAMES" '
         [.components[]?.purl // "" | capture("^pkg:rpm/(?<n>[^/]+)/").n] as $used
-        | [$ns | to_entries[] | select((.key as $k | $used | index($k)) and (.value as $v | $used | index($v) | not))]' "$SBOM" 2>/dev/null)" || renamed='[]'
+        | [$ns | to_entries[] | select((.key as $k | $used | index($k)) and (.value as $v | $used | index($v) | not))]' "$SBOM_MATCH" 2>/dev/null)" || renamed='[]'
     if jq --argjson os "$OS_NAMES" --argjson renamed "${renamed:-[]}" '
         .components |= map(
             if .type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null)
             then .name = $os[.name | ascii_downcase]
             elif .purl then reduce $renamed[] as $r (.; .purl |= sub("^pkg:rpm/" + $r.key + "/"; "pkg:rpm/" + $r.value + "/"))
             else . end)
-       ' "$SBOM" > "$trivy_view" 2>/dev/null; then
+       ' "$SBOM_MATCH" > "$trivy_view" 2>/dev/null; then
         SBOM_TRIVY="$trivy_view"
         purls_renamed="${renamed:-[]}"
         echo "[security] gave Trivy the distribution names it reads for the OS packages (delivered SBOM unchanged)."
@@ -136,7 +145,7 @@ if command -v jq >/dev/null 2>&1 \
         | ($std | map({key: .own, value: .trivy}) | from_entries) as $m
         | (.. | objects | select(has("purl") and ((.purl | type) == "string") and ($m[.purl] != null))) |= (.purl = $m[.purl])
        ' "$SBOM_TRIVY" > "$trivy_view2" 2>/dev/null; then
-        [ "$SBOM_TRIVY" = "$SBOM" ] || rm -f "$SBOM_TRIVY"
+        [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
         SBOM_TRIVY="$trivy_view2"
         echo "[security] gave Trivy the scanned artifact as the root and the Go standard library as pkg:golang/stdlib where present (delivered SBOM unchanged)."
     else
@@ -355,7 +364,7 @@ fi
 # shape. grype is only in the deep-cve image, so this is a no-op elsewhere; the
 # script also self-skips when grype is absent. Disable with DEEP_CVE=false.
 if command -v grype >/dev/null 2>&1 && [ "${DEEP_CVE:-true}" != "false" ]; then
-    python3 "$SCRIPT_DIR/scan-nvd-cpe.py" "$SBOM" "$OUT_PREFIX" \
+    python3 "$SCRIPT_DIR/scan-nvd-cpe.py" "$SBOM_MATCH" "$OUT_PREFIX" \
         || echo "[security] WARN: grype CPE (deep-cve) scan failed; reporting Trivy results only." >&2
 fi
 
@@ -382,7 +391,7 @@ if [ "${BOMLENS_GO_VULNDB:-true}" != "false" ] && [ -e "$GOVULNDB_DB" ] && [ -f 
         [ -f "${OUT_PREFIX}_security_${_gv_engine}.json" ] && _gv_reports+=("${OUT_PREFIX}_security_${_gv_engine}.json")
     done
     _gv_rc=0
-    python3 "$SCRIPT_DIR/scan-go-vulndb.py" "${_gv_flags[@]}" "$SBOM" "$OUT_PREFIX" "$GOVULNDB_DB" "${_gv_reports[@]}" || _gv_rc=$?
+    python3 "$SCRIPT_DIR/scan-go-vulndb.py" "${_gv_flags[@]}" "$SBOM_MATCH" "$OUT_PREFIX" "$GOVULNDB_DB" "${_gv_reports[@]}" || _gv_rc=$?
     case "$_gv_rc" in
         0|11) ;;
         *) rm -f "$GOVULNDB_SIDECAR"
@@ -944,7 +953,7 @@ fi
         echo "|-----------|---------|------|--------|"
         echo "$UNCHECKED" | jq -r --argjson max "$UNCHECKED_MAX" 'def cell: tostring | gsub("[|\n]"; " ");
             .[0:$max][] |
-            "| \(.Name | cell) | \(.Version | cell) | \(.PURL | cell) | \({"no-version": "no version", "no-identifier": "no package purl and no matched CPE", "repository-purl": "repository purl (pkg:github, ...), which Trivy does not query", "unsupported-ecosystem": "package ecosystem with no vulnerability data source (pkg:cocoapods)"}[.Reason] // .Reason) |"'
+            "| \(.Name | cell) | \(.Version | cell) | \(.PURL | cell) | \({"no-version": "no version", "no-identifier": "no package purl and no matched CPE", "repository-purl": "repository purl (pkg:github, ...), which Trivy does not query", "unsupported-ecosystem": "package ecosystem with no vulnerability data source (pkg:cocoapods)", "class-fingerprint": "found from class fingerprints only; versions are candidates"}[.Reason] // .Reason) |"'
         if [ "$UNCHECKED_N" -gt "$UNCHECKED_MAX" ]; then
             echo ""
             echo "… and $((UNCHECKED_N - UNCHECKED_MAX)) more, listed in \`UncheckedComponents\` in \`$(basename "$JSON")\`."
@@ -1042,6 +1051,7 @@ R_NOID="$(sec_s reason_no_identifier 'no package purl and no matched CPE')"
 R_REPO="$(sec_s reason_repository_purl 'repository purl (pkg:github, ...), which Trivy does not query')"
 TH_INTRO="$(sec_s th_introduced 'Introduced by')"
 R_UNSUP="$(sec_s reason_unsupported_ecosystem 'package ecosystem with no vulnerability data source (pkg:cocoapods)')"
+R_FINGERPRINT="$(sec_s reason_class_fingerprint 'found from class fingerprints only; versions are candidates')"
 {
     cat <<HTMLHEAD
 <!DOCTYPE html>
@@ -1157,10 +1167,10 @@ HTMLHEAD
         fi
         echo "</div>"
         echo "<div class=\"table-scroll\"><table aria-labelledby=\"${REPORT_BOX_ID}\"><thead><tr><th>${TH_COMP}</th><th>${TH_VER}</th><th>${TH_PURL}</th><th>${TH_REASON}</th></tr></thead><tbody>"
-        echo "$UNCHECKED" | jq -r --argjson max "$UNCHECKED_MAX" --arg nv "$R_NOVER" --arg ni "$R_NOID" --arg rp "$R_REPO" --arg us "$R_UNSUP" '.[0:$max][] |
+        echo "$UNCHECKED" | jq -r --argjson max "$UNCHECKED_MAX" --arg nv "$R_NOVER" --arg ni "$R_NOID" --arg rp "$R_REPO" --arg us "$R_UNSUP" --arg cf "$R_FINGERPRINT" '.[0:$max][] |
             "<tr><td class=\"grow\">" + (.Name|tostring|@html) + "</td><td class=\"ver\">" + (.Version|tostring|@html) + "</td>" +
             "<td class=\"purl\">" + (.PURL|tostring|@html) + "</td>" +
-            "<td>" + ({"no-version": $nv, "no-identifier": $ni, "repository-purl": $rp, "unsupported-ecosystem": $us}[.Reason] // .Reason | @html) + "</td></tr>"'
+            "<td>" + ({"no-version": $nv, "no-identifier": $ni, "repository-purl": $rp, "unsupported-ecosystem": $us, "class-fingerprint": $cf}[.Reason] // .Reason | @html) + "</td></tr>"'
         echo "</tbody></table></div>"
         if [ "$UNCHECKED_N" -gt "$UNCHECKED_MAX" ]; then
             echo "<p class=\"legend\">$(sec_s unchecked_more '&hellip; and %s more, listed in <code>UncheckedComponents</code> in <code>%s</code>.' "$(report_num "$((UNCHECKED_N - UNCHECKED_MAX))")" "$JSON_FILE_HTML")</p>"

@@ -244,6 +244,27 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 의존성 분석이 SBOM을 만들었지만 그동안 패키지 저장소가 일부 다운로드의 로그인을 거부했으면(HTTP 401 또는 403) 소스 스캔은 `metadata.properties`에 `bomlens:registry-refused`를 `registry-auth` 값으로 기록합니다. 일부 의존성이 빠졌을 수 있다는 뜻이므로 `compositions[0].aggregate`는 `incomplete`입니다. 결과 완전성 등급은 이 속성 때문에 바뀌지 않습니다. 로그에서 찾은 거부가 빠진 의존성으로 이어졌는지는 스캔이 확인할 수 없기 때문입니다. 웹 UI는 개요에 안내를 보입니다([사내 네트워크에서 스캔하기](../guides/company-network.ko.md)). 의존성 분석이 아예 실패한 경우는 이 속성 대신 `bomlens:sbom-tool-degraded`의 `registry-auth`로 기록됩니다.
 
+## 클래스 지문으로 찾은 라이브러리
+
+`BOMLENS_JAVA_FINGERPRINT_DB`를 지정하면([Java (Maven)](../guides/java-maven.ko.md#메타데이터가-없는-jar의-라이브러리도-찾을-수-있나요)), jar, war, ear에서 클래스로 찾은 라이브러리를 `bomlens:identifiedBy` 값이 `java-class-fingerprint`인 컴포넌트로 추가합니다. 버전은 후보이며 취약점 대조에 쓰지 않습니다. 보안 보고서는 이 컴포넌트를 확인하지 못한 컴포넌트에 올립니다.
+
+`version`과 `purl`의 버전은 (좌표, 버전) 후보가 정확히 하나이고 경고가 없을 때만 씁니다. 그 밖에는 둘 다 빼고 후보를 아래 속성에 적습니다. `evidence.identity`에는 방법(`binary-analysis`)과 신뢰도가, `evidence.occurrences`에는 파일이 들어갑니다.
+
+| 속성 | 뜻 |
+|---|---|
+| `bomlens:versionCandidates` | 후보 버전 |
+| `bomlens:coordinateVersionCandidates` | 같은 후보를 `groupId:artifactId:version` 형식으로 적은 것 |
+| `bomlens:coordinateCandidates` | 일치하는 좌표가 둘 이상일 때 그 좌표 전부 |
+| `bomlens:versionsHiddenFor` | 릴리스가 데이터베이스에 다 들어 있지 않아 버전을 적지 않은 좌표 |
+| `bomlens:declaredVersion` | `pom.properties`나 파일 이름의 버전 가운데 후보에 없는 것 |
+| `bomlens:javaFingerprintScore` | 가장 잘 맞는 후보에서, 이 라이브러리만 가진 클래스 중 찾은 비율(0에서 1) |
+| `bomlens:javaFingerprintMatchedClasses` | 그 클래스 수 |
+| `bomlens:javaFingerprintConflict` | 파일 안의 이 라이브러리 클래스 중 가장 잘 맞는 후보에 없는 것의 비율 |
+| `bomlens:javaFingerprintSpec` | 지문 형식의 버전 |
+| `bomlens:javaFingerprintWarnings` | `low-name-confidence`, `mixture-possible`, `version-may-be-missing`, `version-hidden`, `declared-version-differs`, `differs-between-files` 중 해당하는 것 |
+
+경고가 없다고 해서 실제 탑재한 버전이 데이터베이스에 있다는 뜻은 아닙니다.
+
 ## 의존성 그래프 완전성
 
 생성된 SBOM은 의존성 그래프가 얼마나 완전한지 나타내는 `compositions[0].aggregate` 항목을 담습니다.

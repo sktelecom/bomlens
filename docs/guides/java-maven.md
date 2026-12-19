@@ -28,6 +28,29 @@ Scan the top-level folder, the one whose `pom.xml` is the parent POM and lists t
 
 A module folder scanned on its own lacks its parent POM, which sits one folder up (Maven's default `<relativePath>` is `../pom.xml`). Unless a repository holds that parent, Maven cannot read the module, and the SBOM lists only the dependencies written in the module's `pom.xml`. The log says `pom.xml names the parent POM ... outside the scanned folder`, and the completeness result is partial with the fix: scan the top-level folder.
 
+## Can it find libraries in jars that carry no metadata?
+
+A jar that was renamed, repackaged into a war or copied without its `pom.properties` names nothing. With a database of class fingerprints, BomLens compares the classes in jar, war and ear files (including the jars nested inside them) with the classes of published releases and lists the libraries it finds. This is off by default, and no database is published: you build one from the libraries you want to look for.
+
+The result is candidate detection only. It says a library is present, gives the versions as a list of candidates, and no vulnerability is matched from it. A component carries a `version` only when exactly one candidate is left and nothing casts doubt on it. See [Artifacts](../reference/artifacts.md#libraries-found-from-class-fingerprints) for what is recorded.
+
+To build a database, list every release of each library in a tab-separated file with the header line `groupId`, `artifactId`, `version`, `released`, then run two steps:
+
+```bash
+python3 docker/lib/javafp.py fetch --releases releases.tsv --cache ./jfp-cache
+python3 docker/lib/javafp.py index --releases releases.tsv --cache ./jfp-cache --out java-fingerprints.db
+```
+
+`fetch` downloads each jar from Maven Central (change it with `--repository`), with four downloads at a time, and keeps the fingerprints in the cache, so a later run downloads only the releases you added. `--keep-jars` keeps the jars too. `index` writes the database. Versions are reported only for a library whose releases were all fetched.
+
+Then name the database in the scan:
+
+```bash
+BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./app.war --generate-only
+```
+
+It applies to source, root filesystem, binary and firmware scans from the command line. It is not read by scans started from the web UI. Libraries a `pom.properties` file or the rest of the SBOM already names are not added again.
+
 ## Does my private repository work?
 
 Yes, if the credentials are in your Maven settings. BomLens passes these files into the scan read-only, only the ones that exist, and never logs their contents:
