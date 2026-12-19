@@ -56,13 +56,23 @@ TRIVY_ERR=$(mktemp)
 # Trivy's input copy uses its names; the delivered SBOM keeps syft's, and the
 # purls in Trivy's result are written back below so that they match the SBOM.
 # The SBOM the matchers read: libraries found from class fingerprints only
-# (javafp.py) are candidates and are matched against nothing.
+# (javafp.py) are candidates and are matched against nothing, wherever they sit
+# in the component tree. When they cannot be taken out, no matcher runs. The
+# text test needs no jq, so a missing jq cannot let them through.
 SBOM_MATCH="$SBOM"
-if command -v jq >/dev/null 2>&1 \
-   && jq -e 'any(.components[]?.properties[]?; .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint")' "$SBOM" >/dev/null 2>&1; then
+MATCH_BLOCKED=""
+if grep -q 'java-class-fingerprint' "$SBOM"; then
     SBOM_MATCH="$(mktemp)"
-    jq '.components |= map(select(any(.properties[]?; .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint") | not))' \
-        "$SBOM" > "$SBOM_MATCH"
+    if ! jq "$(cat "$SCRIPT_DIR/vuln-coverage.jq")"'
+            def strip:
+              if (.components | type) == "array"
+              then .components |= [ .[] | select(vc_class_fingerprint | not) | strip ] else . end;
+            strip | if (.metadata.component | type) == "object" then .metadata.component |= strip else . end
+         ' "$SBOM" > "$SBOM_MATCH"; then
+        MATCH_BLOCKED="the class fingerprint candidates could not be taken out of the SBOM"
+        echo "[security] WARN: ${MATCH_BLOCKED}; no vulnerability matcher is run." >&2
+        echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$SBOM_MATCH"
+    fi
 fi
 SBOM_TRIVY="$SBOM_MATCH"
 purls_renamed='[]'
@@ -157,7 +167,9 @@ fi
 trivy_ok=""
 trivy_in="$SBOM_TRIVY"
 trivy_in_tmp=""
+[ -z "$MATCH_BLOCKED" ] || echo "$MATCH_BLOCKED" > "$TRIVY_ERR"
 for _attempt in 1 2; do
+    [ -z "$MATCH_BLOCKED" ] || break
     if trivy sbom --quiet --format json --output "$JSON" --exit-code 0 "$trivy_in" 2>"$TRIVY_ERR"; then
         trivy_ok=1
         break
@@ -363,7 +375,7 @@ fi
 # ${OUT_PREFIX}_security_grype.json sidecar in the same .Results[].Vulnerabilities[]
 # shape. grype is only in the deep-cve image, so this is a no-op elsewhere; the
 # script also self-skips when grype is absent. Disable with DEEP_CVE=false.
-if command -v grype >/dev/null 2>&1 && [ "${DEEP_CVE:-true}" != "false" ]; then
+if [ -z "$MATCH_BLOCKED" ] && command -v grype >/dev/null 2>&1 && [ "${DEEP_CVE:-true}" != "false" ]; then
     python3 "$SCRIPT_DIR/scan-nvd-cpe.py" "$SBOM_MATCH" "$OUT_PREFIX" \
         || echo "[security] WARN: grype CPE (deep-cve) scan failed; reporting Trivy results only." >&2
 fi
@@ -385,7 +397,7 @@ rm -f "$GOVULNDB_SIDECAR"
 GOVULNDB_DB="${BOMLENS_GO_VULNDB_PATH:-$SCRIPT_DIR/go-vulndb.zip}"
 _gv_flags=()
 [ -n "${BOMLENS_GO_VULNDB_PATH:-}" ] || _gv_flags=(--bundled)
-if [ "${BOMLENS_GO_VULNDB:-true}" != "false" ] && [ -e "$GOVULNDB_DB" ] && [ -f "$SCRIPT_DIR/scan-go-vulndb.py" ]; then
+if [ -z "$MATCH_BLOCKED" ] && [ "${BOMLENS_GO_VULNDB:-true}" != "false" ] && [ -e "$GOVULNDB_DB" ] && [ -f "$SCRIPT_DIR/scan-go-vulndb.py" ]; then
     _gv_reports=("$JSON")
     for _gv_engine in cvebintool grype; do
         [ -f "${OUT_PREFIX}_security_${_gv_engine}.json" ] && _gv_reports+=("${OUT_PREFIX}_security_${_gv_engine}.json")
@@ -748,10 +760,12 @@ if { [ -z "$SCAN_ERR" ] || [ "$SCAN_SCOPE" = "os-packages" ]; } && [ -f "$SCRIPT
         | [ (.components // [])[] | recurse(.components[]?)
           | select(vc_in_scope)
           | (.purl // "") as $p | (((.name // "") + "|" + vc_version) | ascii_downcase) as $n
-          | select((($p != "" and ($p | IN($found[]))) or ($n | IN($found[]))) | not)
+          # a candidate from class fingerprints was given to no matcher, so a
+          # finding with its name and version is another package
+          | select(vc_class_fingerprint or ((($p != "" and ($p | IN($found[]))) or ($n | IN($found[]))) | not))
           | . as $c | (vc_unchecked_reason($cm; $yc)) as $r
           | {Name: $c.name, Version: ($c.version // ""), PURL: ($c.purl // ""), Reason: $r} ]
-        | unique_by([.Name, .Version, .Reason])' "$SBOM" 2>/dev/null || echo '[]')
+        | unique_by([.Name, .Version, .Reason, (if .Reason == "class-fingerprint" then .PURL else "" end)])' "$SBOM" 2>/dev/null || echo '[]')
     rm -f "$_found"
     [ -n "$UNCHECKED" ] || UNCHECKED='[]'
     tmp_u="$(mktemp)"
