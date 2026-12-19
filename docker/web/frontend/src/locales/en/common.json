@@ -1570,6 +1570,7 @@
     "declaredService": "The service named in the AI declaration",
     "componentVersions": "supplied component version filling",
     "upstreamPurl": "upstream source repository purl addition",
+    "javaFingerprint": "Java library detection from class fingerprints",
     "matchCpe": "NVD CPE index matching",
     "gradleWrapperJdk": "Gradle wrapper JDK selection"
   },

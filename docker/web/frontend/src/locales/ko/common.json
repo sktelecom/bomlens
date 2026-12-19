@@ -1570,6 +1570,7 @@
     "declaredService": "AI 선언에 적은 서비스 기록",
     "componentVersions": "제공된 컴포넌트 버전 채우기",
     "upstreamPurl": "상위 소스 저장소 purl 추가",
+    "javaFingerprint": "클래스 지문으로 자바 라이브러리 탐지",
     "matchCpe": "NVD CPE 색인 대조",
     "gradleWrapperJdk": "Gradle 래퍼용 JDK 선택"
   },
