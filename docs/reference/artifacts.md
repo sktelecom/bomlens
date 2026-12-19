@@ -269,7 +269,7 @@ A file declares its coordinates in `pom.properties`, or in its manifest with `Im
 
 - A candidate that is none of the declared coordinates gets no `version` and is marked with low name confidence.
 - A declared library that is in the database, and whose classes are counted for another library, is reported as well.
-- The other library is left out only when every class it was found by belongs to the declared one.
+- The other library is left out only when one best-matching release of the declared one has every class it was found by.
 
 The absence of a warning does not show that the shipped version is in the database.
 

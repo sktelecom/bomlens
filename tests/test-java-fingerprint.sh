@@ -442,6 +442,34 @@ got, d = applied("named-present", SHARED + [pom_entry("org.acme", "plain", "1.0"
                  [{"name": "plain", "purl": "pkg:maven/org.acme/plain@1.0"}])
 check("a declared library the SBOM already has is not added again", got == [], d)
 
+got, d = applied("both-declared", SHARED + [pom_entry("org.acme", "plain", "1.0"),
+                                            pom_entry("org.acme", "holder", "3.0")])
+check("declared libraries the SBOM does not have are all added",
+      sorted(n for n, _ in got) == ["holder", "plain"], d)
+
+# classes that only two releases of the declared library have together do not remove the holder
+TSV2 = os.path.join(TMP, "releases2.tsv")
+CACHE2 = os.path.join(TMP, "cache2")
+shutil.copytree(CACHE, CACHE2)
+two = make_jar(library("com/shared/util", 16) + library("com/shared/more", 2))
+digest = hashlib.sha256(two).hexdigest()
+J.write_atomic(J.fp_path(CACHE2, digest),
+               gzip.compress(json.dumps(J.scan_jar(two)).encode()))
+J.write_atomic(J.status_path(CACHE2, "org.acme:plain", "2.0"),
+               json.dumps({"spec": J.SPEC, "status": "ok", "sha256": digest}).encode())
+open(TSV2, "w").write(open(tsv).read() + "org.acme\tplain\t2.0\t2021-01-01\t\t\t\n")
+DB3 = os.path.join(TMP, "two.db")
+r = cli("index", "--releases", TSV2, "--cache", CACHE2, "--out", DB3)
+first, db = db, J.DB(DB3) if r.returncode == 0 else db
+res = ask_jar(EXTRA + [pom_entry("org.acme", "plain", "1.0")])
+check("a holder stays when no single release of the declared library has all its classes",
+      sorted(c["family"] for c in res["candidates"]) == ["org.acme:holder", "org.acme:plain"]
+      and one(res, "org.acme:holder")["low_confidence_name"] and not res["suppressed"], res)
+got, d = applied("two-releases", EXTRA + [pom_entry("org.acme", "plain", "1.0")])
+check("that holder is added without a version",
+      sorted(n for n, _ in got) == ["holder", "plain"] and ("holder", None) in got, d)
+db = first
+
 # score boundaries, on a database small enough to set the numbers: one release with `own` keys of
 # which the jar holds `held`
 def scored(own, held):

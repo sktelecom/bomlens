@@ -1181,8 +1181,8 @@ class DB:
 
     def restore_declared(self, named, hit, uniq, done, keys):
         """A library the archive names, whose classes origin preference gave to another family, is
-        reported. Separately, a family the archive does not name is dropped when every class it
-        was matched by belongs to such a named library; one with any class of its own stays.
+        reported. Separately, a family the archive does not name is dropped when one best-matching
+        release of such a named library has every class it was matched by; otherwise it stays.
         Changes done. -> (restored family ids, suppressed entries)"""
         declared = sorted({self.coord_family[c] for c in named if c in self.coord_family})
         restored = set()
@@ -1204,13 +1204,25 @@ class DB:
             for c in res["candidates"]:
                 c["restored_score"], c["score"] = c["score"], None
             restored.add(f)
+        # the classes of each best-matching release of a named library, release by release
+        best = {}
+        for f in declared:
+            if f not in done:
+                continue
+            rows = hit[f]
+            take = {r for r, (fl, _) in rows.items() if fl & 1} if f in restored else uniq[f]
+            releases = self.versions(f)
+            tied = {(x["coord_id"], x["version"]) for x in self.evaluate(f, rows, take, keys)["candidates"]
+                    if self.coord[x["coord_id"]][0] in named}
+            best[f] = [{r for r, (_, bm) in rows.items() if bm >> i & 1}
+                       for i, v in enumerate(releases) if (v[0], v[1]) in tied]
         suppressed = []
         for g in sorted(done):
             if g in declared:
                 continue
             for f in declared:
                 rows = hit.get(f, {})
-                if f in done and uniq[g] and uniq[g] <= rows.keys() \
+                if uniq[g] and any(uniq[g] <= keys_of for keys_of in best.get(f, ())) \
                         and any(rows[r][0] & 4 for r in uniq[g]):
                     del done[g]
                     suppressed.append({"family": self.name[g], "removed_keys": len(uniq[g]), "own_keys": 0,
@@ -1438,10 +1450,9 @@ def apply(db, doc, root, unpacked_tree=False):
     found = defaultdict(list)
     for r in results:
         for res in r["candidates"]:
-            # a pom.properties speaks only for the archive that holds it; a library restored from
-            # its declaration is left out only when the SBOM has it
-            poms = {} if res.get("restored_score") is not None else r["poms"]
-            if any(c in coords or c in poms or c.split(":")[1].lower() in names for c in res["coords"]):
+            # only the SBOM leaves a library out: a declaration in the file does not show
+            # that an earlier step listed it
+            if any(c in coords or c.split(":")[1].lower() in names for c in res["coords"]):
                 continue
             found[res["coords"][0]].append((res, r["jar"]))
     comps.extend(component(c, found[c]) for c in sorted(found))

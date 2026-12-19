@@ -49,7 +49,7 @@ python3 docker/lib/javafp.py index --releases releases.tsv --cache ./jfp-cache -
 BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./app.war --generate-only
 ```
 
-명령줄에서 실행하는 소스, 루트 파일시스템, 바이너리, 펌웨어 스캔에 적용됩니다. 웹 UI에서 시작한 스캔은 읽지 않습니다. SBOM에 이미 있는 라이브러리(그룹과 아티팩트 이름으로 비교하고, 그룹이 없는 Java 컴포넌트는 이름으로 비교)나 같은 압축 파일의 `pom.properties`가 이름을 밝힌 라이브러리는 다시 추가하지 않습니다.
+명령줄에서 실행하는 소스, 루트 파일시스템, 바이너리, 펌웨어 스캔에 적용됩니다. 웹 UI에서 시작한 스캔은 읽지 않습니다. SBOM에 이미 있는 라이브러리(그룹과 아티팩트 이름으로 비교하고, 그룹이 없는 Java 컴포넌트는 이름으로 비교)는 다시 추가하지 않습니다.
 
 ## 사내 저장소도 되나요?
 
