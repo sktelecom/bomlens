@@ -10,7 +10,7 @@
 # to sanity-check it before installing a multi-gigabyte engine. This suite runs
 # in Git Bash (or any POSIX shell) with NO Docker daemon: it puts a stub `docker`
 # on PATH that records each invocation and fakes success, then drives the REAL
-# scripts/scan-sbom.sh. That exercises the host-side orchestration end to end —
+# scripts/bomlens.sh. That exercises the host-side orchestration end to end —
 # argument parsing, language detection, per-language image selection, target-mode
 # routing (source / image / binary / firmware / analyze), zip + git ingestion,
 # and the mutual-exclusivity guards — exactly as it runs on a user's machine.
@@ -31,7 +31,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${TEST_SHARD_SELF:-${BASH_SOURCE[0]}}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-SCAN="$REPO/scripts/scan-sbom.sh"
+SCAN="$REPO/scripts/bomlens.sh"
 VERBOSE="${VERBOSE:-false}"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sbom-win.XXXXXX")"
@@ -135,7 +135,7 @@ case "${1:-}" in
     # behind. DOCKER_STUB_EXITED_CLI_CONTAINERS models what that query finds;
     # unset/empty means the ordinary no-leftover case, same as this stub's
     # own silence for any other `docker ps` call (the name-lookup one
-    # elsewhere in scan-sbom.sh falls through here too, and must stay empty).
+    # elsewhere in bomlens.sh falls through here too, and must stay empty).
     has_label=0; has_exited=0
     for a in "$@"; do
       case "$a" in
@@ -197,7 +197,7 @@ case "${1:-}" in
           echo "[build-prep] gradle-dependencies: Gradle asked for a Java ${DOCKER_STUB_TOOLCHAIN_MISSING##* } toolchain, which this image does not have (java-toolchain-missing=${DOCKER_STUB_TOOLCHAIN_MISSING##* })" ;;
       esac
     fi
-    # The preflight probes (scan-sbom.sh preflight_scan_paths: /probe-in and
+    # The preflight probes (bomlens.sh preflight_scan_paths: /probe-in and
     # /probe-out; check-setup.sh: /probe). DOCKER_STUB_UNSHARED names a path
     # prefix the engine's VM does not share, as Colima does not share /tmp: a
     # folder under it is mounted as an empty one, so the probe sees nothing.
@@ -251,7 +251,7 @@ case "${1:-}" in
     [ -z "${DOCKER_STUB_RUN_OUTPUT:-}" ] || printf '%s\n' "$DOCKER_STUB_RUN_OUTPUT"
     # Drop the SBOM where the real container would: the host dir bind-mounted to
     # /host-output (post-process / single-shot) or /out (source stage 1) — i.e.
-    # the per-run subfolder scan-sbom.sh now creates. Falls back to cwd so the
+    # the per-run subfolder bomlens.sh now creates. Falls back to cwd so the
     # legacy flat layout (SBOM_OUTPUT_FLAT) still works.
     pn=""; pv=""; hostout=""; mode=""; diffout=""; prev=""
     for a in "$@"; do
@@ -341,7 +341,7 @@ for opener in open xdg-open; do
 done
 export PATH="$BIN:$PATH"
 
-# Run scan-sbom.sh in $dir with a fresh docker log. Sets globals OUT, LOG, RC.
+# Run bomlens.sh in $dir with a fresh docker log. Sets globals OUT, LOG, RC.
 N=0
 scan_in() {
   local dir="$1"; shift
@@ -642,12 +642,12 @@ in_log ":/bomlens-state" \
   && pass "web UI container mounts /bomlens-state" \
   || { fail "web UI container mounts /bomlens-state" "rc=$RC"; show; }
 
-# scan-sbom.sh's own GUARD_STATE_DIR branch (mirrored here so a test can both
+# bomlens.sh's own GUARD_STATE_DIR branch (mirrored here so a test can both
 # override it, portably, and know where to look/plant a record): Windows/MSYS
 # keys off LOCALAPPDATA, everywhere else it is XDG_STATE_HOME (or
 # $HOME/.local/state) -- both end in .../bomlens/guard, but a different env
 # var, so a test cannot just set XDG_STATE_HOME and assume it took effect.
-# $1 = the POSIX dir a test wants scan-sbom.sh to use as its guard-state root.
+# $1 = the POSIX dir a test wants bomlens.sh to use as its guard-state root.
 # Exports the right override var for this platform in the CALLING shell (no
 # $(...) here -- a subshell's export never reaches scan_in afterward) and sets
 # GUARD_OVERRIDE_DIR to the on-disk path (…/bomlens/guard) to plant a record
@@ -675,7 +675,7 @@ d_real="$(cd "$d" && pwd -P)"
 LINK="$WORK/ui-symlink-in.$N"
 ln -s "$d" "$LINK" 2>/dev/null
 if [ -L "$LINK" ]; then
-    # hostpath() in scan-sbom.sh runs the resolved path through `cygpath -m`
+    # hostpath() in bomlens.sh runs the resolved path through `cygpath -m`
     # before it reaches -v (Windows drive form, e.g. C:/Users/...), not the
     # POSIX form (/c/Users/...) pwd -P itself returns on Git Bash.
     if command -v cygpath >/dev/null 2>&1; then
@@ -1605,7 +1605,7 @@ scan_in "$d" --project RR --version 1 --target rfs --generate-only --reachabilit
 # --------------------------------------------------------
 section "Opt-in images follow SBOM_SCANNER_IMAGE"
 # --------------------------------------------------------
-# Each run sets the opt-in variables empty (the same as unset to scan-sbom.sh),
+# Each run sets the opt-in variables empty (the same as unset to bomlens.sh),
 # so a runner's own SBOM_*_IMAGE does not change what is checked.
 optin_scan() {
   SBOM_FIRMWARE_IMAGE="${OPT_FW:-}" SBOM_AIBOM_IMAGE="" SBOM_DEEP_CVE_IMAGE="${OPT_DC:-}" \
@@ -1881,7 +1881,7 @@ section "--sbom-author reaches the container verbatim (legal-entity names, shell
 # The web UI's server.py path checked ("SK Telecom Co., Ltd.", parens/ampersand)
 # is a subprocess env var, never shell syntax. The CLI path is different: it
 # goes through printf %q into an `eval "$DOCKER_MSYS"docker run ...
-# $(pp_env)...` command line (scripts/scan-sbom.sh), which only round-trips a
+# $(pp_env)...` command line (scripts/bomlens.sh), which only round-trips a
 # value correctly if %q's escaping actually gets re-parsed by that eval. Argv
 # dumped one bracketed element per line (DOCKER_STUB_ARGV_DUMP), not just
 # grepped as a substring of the joined `docker $*` line, so a value split
@@ -2013,7 +2013,7 @@ scan_in "$d" --project PB --version 1 --target app.out --generate-only \
 # --------------------------------------------------------
 section "--fail-on-conformance exit codes"
 # --------------------------------------------------------
-# Host-only logic (scan-sbom.sh reads validate-sbom.sh's bare pass/fail
+# Host-only logic (bomlens.sh reads validate-sbom.sh's bare pass/fail
 # sidecar itself), so the stub models it via DOCKER_STUB_CONFORMANCE_RESULT
 # rather than anything on the docker-run argv.
 d="$(new_proj foc_pass)"; printf 'ELFish\n' > "$d/app.out"
@@ -2343,8 +2343,8 @@ scan_in "$d" --project CaseCollide --version 1.0.0 --generate-only
 sane_outcome "package.json / Package.json in the same directory" "Language: node"
 
 # A5. Shell-metacharacter and space-bearing directory names. These must
-# reach scan-sbom.sh's OWN bash quoting correctly — a separate concern from
-# scan-sbom.bat's cmd delayed-expansion handling of '!', which
+# reach bomlens.sh's OWN bash quoting correctly — a separate concern from
+# bomlens.bat's cmd delayed-expansion handling of '!', which
 # test-bat-contract.ps1 already covers.
 for name in "has space" "a&b" "a(b)" "a!b" "café"; do
   d="$WORK/meta_$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_')"
@@ -2376,10 +2376,10 @@ fi
 # A7. Output-path length amplification: the INPUT path can be well within
 # any limit while the tool's own generated output path
 # (<dir>/<Project>_<Version>/<Project>_<Version>_bom.json) is not, because
-# nothing in scan-sbom.sh budgets for that expansion. Build a deep, long
+# nothing in bomlens.sh budgets for that expansion. Build a deep, long
 # tree under $WORK and pair it with a long --project/--version so the
 # constructed output path lands past Windows' classic 260-char MAX_PATH.
-# This only probes scan-sbom.sh's OWN bash-level path handling (mkdir/cd/
+# This only probes bomlens.sh's OWN bash-level path handling (mkdir/cd/
 # glob) — it says nothing about Docker Desktop's or cdxgen's own limits
 # when a real engine is involved; that needs windows-smoke.ps1 (real
 # engine) and is out of reach of this stub-docker harness.
@@ -2415,24 +2415,24 @@ chmod 644 "$d/package.json" 2>/dev/null
 # --------------------------------------------------------
 section "Windows wrappers (static checks)"
 # --------------------------------------------------------
-UI_BAT="$REPO/scripts/sbom-ui.bat"
-SCAN_BAT="$REPO/scripts/scan-sbom.bat"
+UI_BAT="$REPO/scripts/bomlens-ui.bat"
+SCAN_BAT="$REPO/scripts/bomlens.bat"
 CHECK_BAT="$REPO/scripts/check-setup.bat"
 CHECK_SH="$REPO/scripts/check-setup.sh"
-[ -f "$UI_BAT" ]   && pass "scripts/sbom-ui.bat present"   || fail "scripts/sbom-ui.bat present"
-[ -f "$SCAN_BAT" ] && pass "scripts/scan-sbom.bat present" || fail "scripts/scan-sbom.bat present"
+[ -f "$UI_BAT" ]   && pass "scripts/bomlens-ui.bat present"   || fail "scripts/bomlens-ui.bat present"
+[ -f "$SCAN_BAT" ] && pass "scripts/bomlens.bat present" || fail "scripts/bomlens.bat present"
 if [ -f "$UI_BAT" ]; then
-  grep -q "MODE=UI" "$UI_BAT"            && pass "sbom-ui.bat sets MODE=UI"               || fail "sbom-ui.bat sets MODE=UI"
+  grep -q "MODE=UI" "$UI_BAT"            && pass "bomlens-ui.bat sets MODE=UI"               || fail "bomlens-ui.bat sets MODE=UI"
   { grep -q 'set "GUARD_DIR=%LOCALAPPDATA%\\bomlens\\guard"' "$UI_BAT" && grep -q ':/bomlens-state"' "$UI_BAT" \
       && grep -q '%GUARD_V% ^' "$UI_BAT"; } \
-    && pass "sbom-ui.bat mounts the guard-state folder the CLI and the app use at /bomlens-state" \
-    || fail "sbom-ui.bat mounts the guard-state folder at /bomlens-state"
-  grep -qi "docker version" "$UI_BAT"    && pass "sbom-ui.bat preflight-checks docker"    || fail "sbom-ui.bat preflight-checks docker"
+    && pass "bomlens-ui.bat mounts the guard-state folder the CLI and the app use at /bomlens-state" \
+    || fail "bomlens-ui.bat mounts the guard-state folder at /bomlens-state"
+  grep -qi "docker version" "$UI_BAT"    && pass "bomlens-ui.bat preflight-checks docker"    || fail "bomlens-ui.bat preflight-checks docker"
   # New onboarding behaviors: artifacts go to a dedicated home-dir folder, and the
   # image is pre-pulled on first run so the user sees download progress.
-  grep -q "sbom-output" "$UI_BAT"        && pass "sbom-ui.bat isolates output to a dedicated sbom-output folder" || fail "sbom-ui.bat isolates output folder"
-  grep -qi "docker image inspect" "$UI_BAT"      && pass "sbom-ui.bat checks for the image before run" || fail "sbom-ui.bat checks for image"
-  grep -qi "docker pull" "$UI_BAT"               && pass "sbom-ui.bat pre-pulls the image on first run" || fail "sbom-ui.bat pre-pulls image"
+  grep -q "sbom-output" "$UI_BAT"        && pass "bomlens-ui.bat isolates output to a dedicated sbom-output folder" || fail "bomlens-ui.bat isolates output folder"
+  grep -qi "docker image inspect" "$UI_BAT"      && pass "bomlens-ui.bat checks for the image before run" || fail "bomlens-ui.bat checks for image"
+  grep -qi "docker pull" "$UI_BAT"               && pass "bomlens-ui.bat pre-pulls the image on first run" || fail "bomlens-ui.bat pre-pulls image"
   # SBOM_EXTRA_CA_CERTS: read from the settings file, made absolute (a bare
   # name would be a named volume), comma refused, bind-mounted with --mount.
   { grep -q 'SBOM_IMAGE_TAR SBOM_EXTRA_CA_CERTS HTTP_PROXY HTTPS_PROXY NO_PROXY) do' "$UI_BAT" \
@@ -2440,14 +2440,14 @@ if [ -f "$UI_BAT" ]; then
     && grep -qF 'if not "%SBOM_EXTRA_CA_CERTS:,=%"=="%SBOM_EXTRA_CA_CERTS%" set "BAD_CHAR=1"' "$UI_BAT" \
     && grep -qF -- '--mount "type=bind,source=%SBOM_EXTRA_CA_CERTS%,target=/bomlens-ca/extra.pem,readonly"' "$UI_BAT" \
     && grep -q '^    %CA_V% ^' "$UI_BAT" && ! grep -q ':/bomlens-ca/extra.pem:ro' "$UI_BAT"; } \
-    && pass "sbom-ui.bat bind-mounts SBOM_EXTRA_CA_CERTS by its absolute path, read-only, refusing a comma" \
-    || fail "sbom-ui.bat SBOM_EXTRA_CA_CERTS handling"
+    && pass "bomlens-ui.bat bind-mounts SBOM_EXTRA_CA_CERTS by its absolute path, read-only, refusing a comma" \
+    || fail "bomlens-ui.bat SBOM_EXTRA_CA_CERTS handling"
   # The message blocks stay key-for-key identical (both languages).
   _ui_en=$(tr -d '\r' < "$UI_BAT" | sed -n '/^:load_msgs$/,/^:msgs_ko$/p' | grep -o '^set "M_[A-Z0-9_]*' | sort)
   _ui_ko=$(tr -d '\r' < "$UI_BAT" | sed -n '/^:msgs_ko$/,$p' | grep -o '^set "M_[A-Z0-9_]*' | sort)
   { [ -n "$_ui_en" ] && [ "$_ui_en" = "$_ui_ko" ] && printf '%s\n' "$_ui_en" | grep -q M_ERR_CA_NOT_PEM; } \
-    && pass "sbom-ui.bat has the same message keys in English and Korean (CA errors included)" \
-    || fail "sbom-ui.bat message keys differ between English and Korean"
+    && pass "bomlens-ui.bat has the same message keys in English and Korean (CA errors included)" \
+    || fail "bomlens-ui.bat message keys differ between English and Korean"
   # The proxy reaches the UI container by name in both cases when set, a
   # loopback proxy left out (the run itself is checked in test-bat-contract.ps1).
   { grep -q '^    %PROXY_E% ^' "$UI_BAT" \
@@ -2455,22 +2455,22 @@ if [ -f "$UI_BAT" ]; then
     && grep -qF 'set "PROXY_E=%PROXY_E% -e HTTPS_PROXY -e https_proxy"' "$UI_BAT" \
     && grep -qF 'if defined NO_PROXY set "PROXY_E=%PROXY_E% -e NO_PROXY -e no_proxy"' "$UI_BAT" \
     && grep -qF 'if not "%PV:://127.=%"=="%PV%" set "PV_LOOP=1"' "$UI_BAT"; } \
-    && pass "sbom-ui.bat passes HTTP_PROXY, HTTPS_PROXY and NO_PROXY by name, a loopback proxy left out" \
-    || fail "sbom-ui.bat proxy forwarding"
+    && pass "bomlens-ui.bat passes HTTP_PROXY, HTTPS_PROXY and NO_PROXY by name, a loopback proxy left out" \
+    || fail "bomlens-ui.bat proxy forwarding"
   for n in CDXGEN_IMAGE_PREFIX CDXGEN_JAVA_IMAGE SBOM_PULL; do
-    grep -q -- "-e $n ^" "$UI_BAT" && pass "sbom-ui.bat passes $n to the UI container by name" || fail "sbom-ui.bat does not pass $n"
+    grep -q -- "-e $n ^" "$UI_BAT" && pass "bomlens-ui.bat passes $n to the UI container by name" || fail "bomlens-ui.bat does not pass $n"
   done
 fi
 if [ -f "$SCAN_BAT" ]; then
-  grep -q "scan-sbom.sh" "$SCAN_BAT"     && pass "scan-sbom.bat delegates to scan-sbom.sh" || fail "scan-sbom.bat delegates to scan-sbom.sh"
-  grep -qi "where bash" "$SCAN_BAT"      && pass "scan-sbom.bat checks for Git Bash"        || fail "scan-sbom.bat checks for Git Bash"
+  grep -q "bomlens.sh" "$SCAN_BAT"     && pass "bomlens.bat delegates to bomlens.sh" || fail "bomlens.bat delegates to bomlens.sh"
+  grep -qi "where bash" "$SCAN_BAT"      && pass "bomlens.bat checks for Git Bash"        || fail "bomlens.bat checks for Git Bash"
   # --fail-on-conformance's exit codes (2/3) are only useful to a CI author if
-  # scan-sbom.bat actually forwards scan-sbom.sh's real exit code instead of
+  # bomlens.bat actually forwards bomlens.sh's real exit code instead of
   # cmd's own (e.g. an "endlocal" alone always reports 0). No Windows/Wine here
   # to run it, so this is a static check for the two lines that make it work.
   { grep -qi "%ERRORLEVEL%" "$SCAN_BAT" && grep -qi "exit /b" "$SCAN_BAT"; } \
-    && pass "scan-sbom.bat forwards scan-sbom.sh's real exit code (ERRORLEVEL)" \
-    || fail "scan-sbom.bat exit code forwarding"
+    && pass "bomlens.bat forwards bomlens.sh's real exit code (ERRORLEVEL)" \
+    || fail "bomlens.bat exit code forwarding"
 fi
 # check-setup helper exists on both platforms and inspects the same prerequisites.
 [ -f "$CHECK_BAT" ] && pass "scripts/check-setup.bat present" || fail "scripts/check-setup.bat present"
@@ -2592,7 +2592,7 @@ if [ -f "$CHECK_BAT" ]; then
     && pass "check-setup.bat names the local docker/android folder when it is there" \
     || fail "check-setup.bat local Android build folder"
 fi
-# shownpath in scan-sbom.sh (Git Bash branch): the long form of a short (8.3)
+# shownpath in bomlens.sh (Git Bash branch): the long form of a short (8.3)
 # name when cygpath has -l, the plain Windows form when it does not.
 _sp_def=$(grep -m1 '^        shownpath() { cygpath -w -l' "$SCAN")
 if [ -n "$_sp_def" ]; then
@@ -2600,18 +2600,18 @@ if [ -n "$_sp_def" ]; then
   _sp_old=$( eval "cygpath() { case \"\$2\" in -l) return 1 ;; *) echo 'C:\\Users\\SKTELE~1\\AppData' ;; esac; }; $_sp_def"; shownpath /c/Users/SKTELE~1/AppData )
   _sp_none=$( eval "cygpath() { return 1; }; $_sp_def"; shownpath /c/x )
   { [ "$_sp_long" = 'C:\Users\sktelecom user\AppData' ] && [ "$_sp_old" = 'C:\Users\SKTELE~1\AppData' ] && [ "$_sp_none" = /c/x ]; } \
-    && pass "scan-sbom.sh shownpath gives the long Windows form, falling back to the plain form and to the path itself" \
-    || fail "scan-sbom.sh shownpath long form" "long=$_sp_long old=$_sp_old none=$_sp_none"
+    && pass "bomlens.sh shownpath gives the long Windows form, falling back to the plain form and to the path itself" \
+    || fail "bomlens.sh shownpath long form" "long=$_sp_long old=$_sp_old none=$_sp_none"
 else
-  fail "scan-sbom.sh shownpath long form" "no Git Bash shownpath definition with -l found"
+  fail "bomlens.sh shownpath long form" "no Git Bash shownpath definition with -l found"
 fi
 # The lock error and the closing summary print the result folder through
 # shownpath (C:\... on Windows), not the Git Bash form.
 { grep -qF 'already running into this folder: $(shownpath "$OUTPUT_HOST_DIR")' "$SCAN" \
   && grep -qF 'remove the leftover lock and run again: $(shownpath "$SCAN_LOCK_DIR")' "$SCAN" \
   && grep -qF 'echo "  Output dir: $(shownpath "$OUTPUT_HOST_DIR")"' "$SCAN"; } \
-  && pass "scan-sbom.sh prints the result folder and its lock through shownpath" \
-  || fail "scan-sbom.sh result folder paths through shownpath"
+  && pass "bomlens.sh prints the result folder and its lock through shownpath" \
+  || fail "bomlens.sh result folder paths through shownpath"
 
 # shard: closing summary
 # --------------------------------------------------------

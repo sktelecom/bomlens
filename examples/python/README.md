@@ -20,11 +20,11 @@ This example demonstrates SBOM generation for a Python project using pip, a Flas
 
 ## Generate SBOM
 
-**Windows**: run `..\..\scripts\scan-sbom.bat` instead of `scan-sbom.sh` (Git Bash required). For no command line, double-click `scripts\sbom-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
+**Windows**: run `..\..\scripts\bomlens.bat` instead of `bomlens.sh` (Git Bash required). For no command line, double-click `scripts\bomlens-ui.bat`; see [getting started](https://sktelecom.github.io/bomlens/start/first-scan/).
 
 ```bash
 cd examples/python
-../../scripts/scan-sbom.sh --project "PythonFlaskExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "PythonFlaskExample" --version "1.0.0" --generate-only
 ```
 
 ## Expected Output

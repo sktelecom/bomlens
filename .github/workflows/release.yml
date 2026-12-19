@@ -141,11 +141,11 @@ jobs:
             Download `BomLens-Setup.exe` (Windows) or `BomLens-Setup.dmg` (macOS) from the assets below. Unsigned for now; if Windows SmartScreen warns, choose "More info", then "Run anyway".
 
             #### Scripts (CLI)
-            Download `bomlens-cli.tar.gz` (Linux/macOS, the same file as `bomlens-cli-linux.tar.gz`) or `bomlens-cli-windows.zip` (Windows) from the assets below and extract it. The archive carries `scan-sbom.sh` together with the host-side files it needs (a single raw download of `scan-sbom.sh` will not run on its own).
+            Download `bomlens-cli.tar.gz` (Linux/macOS, the same file as `bomlens-cli-linux.tar.gz`) or `bomlens-cli-windows.zip` (Windows) from the assets below and extract it. The archive carries `bomlens.sh` together with the host-side files it needs (a single raw download of `bomlens.sh` will not run on its own).
             ```bash
             tar -xzf bomlens-cli.tar.gz
             ./scripts/check-setup.sh
-            ./scripts/scan-sbom.sh --help
+            ./scripts/bomlens.sh --help
             ```
             
             #### Docker Image
@@ -188,7 +188,7 @@ jobs:
           # bomlens-cli.tar.gz, and bomlens-cli-windows.zip). The script copies
           # the files to a staging folder and writes the release version into
           # the copies there: check-setup's version, and the default image tag
-          # of scan-sbom.sh and sbom-ui.bat. The checkout is not changed.
+          # of bomlens.sh and bomlens-ui.bat. The checkout is not changed.
           VERSION="${{ needs.create-release.outputs.version }}"
           bash scripts/build-cli-bundles.sh build "$VERSION" release-assets
 
@@ -200,8 +200,8 @@ jobs:
           # with the version it ships in; write that version in before packing.
           sed -i "s/@BOMLENS_VERSION@/${VERSION#v}/" scripts/check-setup.sh scripts/check-setup.bat
 
-          cp scripts/scan-sbom.sh release-assets/
-          chmod +x release-assets/scan-sbom.sh
+          cp scripts/bomlens.sh release-assets/
+          chmod +x release-assets/bomlens.sh
 
           # Examples
           # shellcheck disable=SC2086
@@ -264,7 +264,7 @@ jobs:
 
       - name: Verify the CLI bundles are self-sufficient
         # Unpacks each CLI bundle into a clean folder and checks that
-        # scan-sbom.sh --help runs, the license files and the paths the README's
+        # bomlens.sh --help runs, the license files and the paths the README's
         # first commands use (scripts/check-setup.sh, examples/nodejs) are
         # there, the zip has its README.txt, and every default image tag in
         # the unpacked scripts is this release's version.

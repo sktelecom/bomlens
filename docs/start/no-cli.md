@@ -50,7 +50,7 @@ If you prefer a script over the desktop app, this path works too.
 
 1. **Install a Docker engine**. Same as step 1 of Path A.
 2. **Download the tool**. On the [latest release page](https://github.com/sktelecom/bomlens/releases/latest), download `bomlens-cli-windows.zip` from the assets and unzip it. You should see a `scripts` folder inside the unzipped folder. (The green Code button on the repository page also gives you a ZIP, but that one is an unreleased snapshot of the current source, not a tagged release.)
-3. **Run the web UI**. Double-click `sbom-ui.bat` in the `scripts` folder. At first a black window shows the image download notice below, and once done a browser opens `http://localhost:8080`. Each scan's results are saved to a `{Project}_{Version}\` subfolder under `C:\Users\<your-name>\sbom-output`.
+3. **Run the web UI**. Double-click `bomlens-ui.bat` in the `scripts` folder. At first a black window shows the image download notice below, and once done a browser opens `http://localhost:8080`. Each scan's results are saved to a `{Project}_{Version}\` subfolder under `C:\Users\<your-name>\sbom-output`. If the folder has no such file, use `sbom-ui.bat`, its former name.
 
 ```text
 ===========================================
@@ -92,7 +92,7 @@ From here the desktop app and the web UI are the same. Enter the project name an
 | Analyze a firmware image | Firmware upload | [Firmware](../guides/firmware.md) |
 | Make an SBOM for an AI model | AI model or dataset | [AI model SBOM](../guides/ai-model.md) |
 
-In the desktop app, Choose folder has an Add folder… button that opens a folder picker. On the `sbom-ui.bat` path, put `SBOM_UI_MOUNT_DIR=D:\my-project` in the [settings file](troubleshooting.md#settings-file-no-command-line-needed) before running so the web UI can reach that folder (the CLI equivalent is `--ui --mount <dir>`).
+In the desktop app, Choose folder has an Add folder… button that opens a folder picker. On the `bomlens-ui.bat` path, put `SBOM_UI_MOUNT_DIR=D:\my-project` in the [settings file](troubleshooting.md#settings-file-no-command-line-needed) before running so the web UI can reach that folder (the CLI equivalent is `--ui --mount <dir>`).
 
 ![The scan result overview: components, vulnerabilities and licenses](../images/web-ui-scan-en.png)
 

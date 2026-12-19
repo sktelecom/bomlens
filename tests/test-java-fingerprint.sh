@@ -678,9 +678,9 @@ if grep -q 'javafp.py" apply "\$OUTPUT_FILE"' "$ROOT_DIR/docker/entrypoint.sh" \
    && grep -q 'javafp.py" apply --unpacked-tree' "$LIB/scan-firmware.sh"; then
     pass "source, root filesystem, binary and firmware scans run the step"
 else fail "a scan mode does not run the fingerprint step"; fi
-if grep -q 'java_fingerprint_env$' "$ROOT_DIR/scripts/scan-sbom.sh"; then
-    pass "scan-sbom.sh mounts the database"
-else fail "scan-sbom.sh does not hand the database to the container"; fi
+if grep -q 'java_fingerprint_env$' "$ROOT_DIR/scripts/bomlens.sh"; then
+    pass "bomlens.sh mounts the database"
+else fail "bomlens.sh does not hand the database to the container"; fi
 
 echo ""
 if [ "$FAIL" -gt 0 ]; then echo "FAILED: $FAIL"; exit 1; fi

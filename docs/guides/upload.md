@@ -19,7 +19,7 @@ To upload to TRUSCA, prepare three things.
 
 ```bash
 API_URL="https://<TRUSCA host>" API_KEY="tos_..." \
-  ./scripts/scan-sbom.sh \
+  ./scripts/bomlens.sh \
   --project "MyApp" --version "1.2.3" --all \
   --trusca "<project_id>"
 ```

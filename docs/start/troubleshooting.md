@@ -4,7 +4,7 @@ description: What to do when the desktop app or the double-click web UI does not
 
 # Troubleshooting
 
-Fixes for the desktop app and the double-click web UI (`sbom-ui.bat`) from the [no-CLI quick start](no-cli.md). Problems on a company network are covered in [Company network](../guides/company-network.md).
+Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from the [no-CLI quick start](no-cli.md). Problems on a company network are covered in [Company network](../guides/company-network.md).
 
 ## When you get stuck
 
@@ -14,9 +14,9 @@ Fixes for the desktop app and the double-click web UI (`sbom-ui.bat`) from the [
 - **It says "Docker is not installed"**: make sure Rancher Desktop is installed and running.
 - **It says "the Docker engine is not running"**: start Rancher Desktop, wait for the icon to settle, then run it again.
 - **The scan finished but there are no files in the results folder**: this can happen if the results folder is outside Docker's file-sharing scope. This tool saves to `sbom-output` under your home directory (`C:\Users\...`), which is usually safe. If you still don't see them, download them directly with the download buttons in the browser.
-- **The browser doesn't open automatically**: type `http://localhost:8080` into the address bar yourself. If port 8080 was busy the launcher moves to the next free port and prints the address it chose, so use that one. To fix the port yourself, put `UI_PORT=9090` in the settings file below. The desktop app picks a free local port on its own, so there is nothing to change. From a terminal, `scan-sbom.sh --ui` stops with a message when its port is busy and names a free one, for example `UI_PORT=8081 ./scripts/scan-sbom.sh --ui`.
+- **The browser doesn't open automatically**: type `http://localhost:8080` into the address bar yourself. If port 8080 was busy the launcher moves to the next free port and prints the address it chose, so use that one. To fix the port yourself, put `UI_PORT=9090` in the settings file below. The desktop app picks a free local port on its own, so there is nothing to change. From a terminal, `bomlens.sh --ui` stops with a message when its port is busy and names a free one, for example `UI_PORT=8081 ./scripts/bomlens.sh --ui`.
 - **A message says there is not enough free disk space**: the Docker engine has less free than the image to download plus 2 GB. See [How do I free the space?](../reference/docker-image.md#how-do-i-free-the-space), or set `BOMLENS_SKIP_DISK_CHECK=1` to try anyway.
-- **My company's repository needs a login**: a Maven or Gradle project that downloads from a private repository needs the credentials in your own `~/.m2/settings.xml` or `~/.gradle/gradle.properties`. The desktop app passes them into the scan read-only; the double-click `sbom-ui.bat` does not, so use the desktop app or `scan-sbom.bat` for such a project. See [How do I scan a Java project that builds with Maven?](../guides/java-maven.md#does-my-private-repository-work).
+- **My company's repository needs a login**: a Maven or Gradle project that downloads from a private repository needs the credentials in your own `~/.m2/settings.xml` or `~/.gradle/gradle.properties`. The desktop app passes them into the scan read-only; the double-click `bomlens-ui.bat` does not, so use the desktop app or `bomlens.bat` for such a project. See [How do I scan a Java project that builds with Maven?](../guides/java-maven.md#does-my-private-repository-work).
 - **"Image download failed" on a company network**: the Docker engine downloads the image, so it needs the proxy setting. See [What about the Docker engine's own proxy and CA?](../guides/company-network.md#what-about-the-docker-engines-own-proxy-and-ca).
 - **Scans fail with `certificate signed by unknown authority` or `PKIX path building failed`**: give BomLens your company CA as `SBOM_EXTRA_CA_CERTS`. See [How do I trust my company CA?](../guides/company-network.md#how-do-i-trust-my-company-ca).
 - **No usable network at all**: the launcher can install from a file instead of downloading. Ask for `bomlens-image.tar` and put it next to the `.bat` files, and it is used automatically, with no network and no command line. See "Settings file" below.
@@ -48,7 +48,7 @@ This step is only needed because the current macOS build is not yet signed and n
 
 ## Settings file (no command line needed)
 
-Environment variables you type in a command prompt do not apply when you double-click a `.bat`, so `sbom-ui.bat` and `check-setup.bat` also read a plain text file. `scan-sbom.bat` and the desktop app do not. Copy `scripts\bomlens.settings.example.txt` to `bomlens.settings.txt` in the same folder and uncomment what you need:
+Environment variables you type in a command prompt do not apply when you double-click a `.bat`, so `bomlens-ui.bat` and `check-setup.bat` also read a plain text file. `bomlens.bat` and the desktop app do not. Copy `scripts\bomlens.settings.example.txt` to `bomlens.settings.txt` in the same folder and uncomment what you need:
 
 ```
 SBOM_LANG=en

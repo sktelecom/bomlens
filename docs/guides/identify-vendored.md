@@ -37,7 +37,7 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 ## Run it
 
 ```bash
-./scripts/scan-sbom.sh --project trelay --version 26.4.0 --target ./src \
+./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src \
   --identify-vendored --all --generate-only
 ```
 
@@ -64,12 +64,12 @@ The default endpoint is the free OSSKB API, which is rate-limited and intended f
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
 SCANOSS_API_KEY=your-key \
-./scripts/scan-sbom.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
+./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
 In the web UI and desktop app, you can supply only the token from the screen. If you hit the free OSSKB rate limit, turn on **Detect copied-in open source** and paste a token from scanoss.com into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
 
-The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `scan-sbom.sh --ui`, `sbom-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
+The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
 
 Version precision is approximate. A file match reports the release where that file content first appeared, so different files of the same library can resolve to slightly different versions and a copied-in library may be reported a point release off. Treat the version (and any CVEs derived from it) as a starting point for review, not a final verdict.
 
@@ -81,7 +81,7 @@ Results are a best-effort estimate that benefits from human review. See the OSSK
 
 ## Reviewing the matches
 
-The `SCANOSS_` settings below work with `scan-sbom.sh --identify-vendored` and when `identify-vendored.sh` is run directly. On Windows they were checked with `scan-sbom.bat` and the web UI against a stand-in endpoint, not the real service. The web UI has its own option, described below. With partial matching on, line fingerprints are sent to the endpoint in addition to file hashes; the source text is not.
+The `SCANOSS_` settings below work with `bomlens.sh --identify-vendored` and when `identify-vendored.sh` is run directly. On Windows they were checked with `bomlens.bat` and the web UI against a stand-in endpoint, not the real service. The web UI has its own option, described below. With partial matching on, line fingerprints are sent to the endpoint in addition to file hashes; the source text is not.
 
 `docker/lib/snippet-review.py` turns the raw match result into a review queue. Set `SCANOSS_RAW_OUT=<file>` to keep the raw result of a scan, then:
 
@@ -176,4 +176,4 @@ The offline review page has no carry-over, because it cannot see other scans. To
 
 A scan made with an earlier version has no data for the screen. It opens the review page in a new tab; apply the downloaded decisions file on the overview, where a file you apply replaces the one applied before.
 
-To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/scan-sbom.sh --ui`. `sbom-ui.bat` and the desktop app do not pass it.
+To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/bomlens.sh --ui`. `bomlens-ui.bat` and the desktop app do not pass it.

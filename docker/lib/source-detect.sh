@@ -5,7 +5,7 @@
 #
 # source-detect.sh — shared language detection + cdxgen image selection.
 #
-# Sourced by BOTH scripts/scan-sbom.sh (host CLI) and docker/entrypoint.sh
+# Sourced by BOTH scripts/bomlens.sh (host CLI) and docker/entrypoint.sh
 # (web UI source scan inside the scanner image). Keeping the logic here means
 # the CLI and the UI pick the same cdxgen language image, so a source scan
 # resolves transitive dependencies identically on both paths.
@@ -29,7 +29,7 @@ CDXGEN_IMAGE_PREFIX="${CDXGEN_IMAGE_PREFIX:-ghcr.io/cdxgen/}"
 case "$CDXGEN_IMAGE_PREFIX" in */) ;; *) CDXGEN_IMAGE_PREFIX="$CDXGEN_IMAGE_PREFIX/" ;; esac
 # A local name, not a registry one: the Android SDK is not open source and its
 # terms bar redistributing it, so this image is built on the machine that uses
-# it rather than published. scan-sbom.sh prints the build command when it is
+# it rather than published. bomlens.sh prints the build command when it is
 # missing. Point this at a registry to use an image built elsewhere, including
 # the ones published before this changed (ghcr.io/sktelecom/bomlens-android-sdk).
 ANDROID_IMAGE_PREFIX="${ANDROID_IMAGE_PREFIX:-bomlens-android-sdk}"
@@ -41,7 +41,7 @@ ANDROID_API_DEFAULT="${ANDROID_API_DEFAULT:-34}"
 FETCH_LICENSE="${FETCH_LICENSE:-true}"
 
 # Source-scan options that build-prep.sh reads. build-prep runs inside the cdxgen
-# container, so every path that starts it (scan-sbom.sh stage 1, the web UI
+# container, so every path that starts it (bomlens.sh stage 1, the web UI
 # container, generate_sbom_cdxgen in entrypoint.sh) passes these on by name.
 # docker skips a name-only -e whose variable is unset.
 # The proxy variables reach the package managers cdxgen runs; passed on with
@@ -53,7 +53,7 @@ PROXY_ENV_NAMES="HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
 # (extra_ca_mount). The web UI container passes on the value it was given,
 # and its sibling containers see the file through --volumes-from.
 EXTRA_CA_ENV_NAMES="BOMLENS_EXTRA_CA_CERTS"
-# shellcheck disable=SC2034  # read by scan-sbom.sh
+# shellcheck disable=SC2034  # read by bomlens.sh
 EXTRA_CA_TARGET="/bomlens-ca/extra.pem"
 BUILD_PREP_ENV_NAMES="BOMLENS_KEEP_BUILD_OUTPUT BOMLENS_MAVEN_FULL_GRAPH BOMLENS_MAVEN_INCLUDE_PROVIDED BOMLENS_ANDROID_FULL_GRAPH BOMLENS_ANDROID_R8 BOMLENS_GRADLE_FULL_GRAPH BOMLENS_GRADLE_USER_CACHE BOMLENS_NODE_FULL_GRAPH BOMLENS_PHP_FULL_GRAPH BOMLENS_INCLUDE_NON_SHIPPED BOMLENS_INCLUDE_DEV_DEPENDENCIES BOMLENS_NO_COPYRIGHT BOMLENS_NO_CARGO_LICENSE BOMLENS_NO_AI_USAGE BOMLENS_AI_USAGE_TIMEOUT BOMLENS_PREP_TIMEOUT BOMLENS_LICENSE_PROBE_TIMEOUT BOMLENS_LICENSE_FETCH_TIMEOUT BOMLENS_BUILD_TOOL BOMLENS_MAVEN_USER_REPOSITORY BOMLENS_MAVEN_PROBE_TIMEOUT BOMLENS_PYTHON_VENV BOMLENS_NODE_INSTALLED_LOCK BOMLENS_GO_TARGET_PLATFORM"
 
@@ -122,7 +122,7 @@ mask_log_secrets() {
 }
 
 # Prints "-e NAME" for each name above. Names only, never values, so the output
-# is safe to splice into the eval'd docker command in scan-sbom.sh.
+# is safe to splice into the eval'd docker command in bomlens.sh.
 build_prep_env_args() {
     local n out=""
     for n in $BUILD_PREP_ENV_NAMES $(_passable_names $PROXY_ENV_NAMES) $EXTRA_CA_ENV_NAMES; do out="$out -e $n"; done
@@ -132,7 +132,7 @@ build_prep_env_args() {
 # Where stage 1 finds this machine's Maven local repository (the
 # maven-repository mount role), read-only. build-prep.sh has Maven read it
 # after BomLens's own repository (maven.repo.local.tail), and never writes it.
-# shellcheck disable=SC2034  # read by scan-sbom.sh
+# shellcheck disable=SC2034  # read by bomlens.sh
 MAVEN_USER_REPOSITORY_TARGET="/bomlens-settings/m2/repository"
 
 # maven_user_repository [home]: this user's Maven local repository, for the
@@ -973,7 +973,7 @@ mark_sbom_excluded() {
 # Mirrors the other bomlens:* metadata signals the server reads (survives
 # stamp/normalize like bomlens:suggest-identify-vendored does). Shared by
 # entrypoint.sh (web UI) and, through the MODE=SOURCE-FALLBACK entrypoint.sh
-# branch, scan-sbom.sh (CLI) -- both run this inside the scanner image, where
+# branch, bomlens.sh (CLI) -- both run this inside the scanner image, where
 # jq is guaranteed, rather than depending on a host jq.
 mark_sbom_degraded() {
     local file="$1" reason="$2" tmp
@@ -1725,7 +1725,7 @@ img_for_lang() {
 # A Java (Maven/Gradle) or Android build runs inside the engine and is killed
 # when the engine has too little memory; the scan then falls back to a
 # shallower, direct-dependencies-only result. Say so before the build starts.
-# Shared by the CLI (scan-sbom.sh) and the web UI's source scan (entrypoint.sh).
+# Shared by the CLI (bomlens.sh) and the web UI's source scan (entrypoint.sh).
 # `docker info` reports the engine's own memory (the VM behind Docker Desktop,
 # Rancher Desktop or Colima, the WSL 2 VM, or the whole host on native Linux),
 # not the host's. A best-effort hint: it never stops the scan, and a value that
@@ -1882,7 +1882,7 @@ android_sdk_image_missing() {
 # A first scan downloads an image of 3 to 16 GB (docker/lib/image-sizes.json),
 # and an engine whose disk is full used to fail after minutes of downloading.
 # image_size_note says what is about to be downloaded; disk_check_verdict
-# compares it with the free space the engine reports. The CLI (scan-sbom.sh)
+# compares it with the free space the engine reports. The CLI (bomlens.sh)
 # stops before downloading when the space is short, the web UI path
 # (entrypoint.sh) warns, and BOMLENS_SKIP_DISK_CHECK=1 turns both checks off.
 # ---------------------------------------------------------------------------
@@ -1922,7 +1922,7 @@ image_size_note() {
     echo "[INFO] $1 이미지는 내려받으면 디스크를 약 ${gb}GB 차지합니다."
 }
 
-# _engine_docker <args>: docker, through DOCKER_ENV where scan-sbom.sh defines it.
+# _engine_docker <args>: docker, through DOCKER_ENV where bomlens.sh defines it.
 _engine_docker() {
     if declare -p DOCKER_ENV >/dev/null 2>&1 && [ "${#DOCKER_ENV[@]}" -gt 0 ]; then
         "${DOCKER_ENV[@]}" docker "$@"

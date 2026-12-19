@@ -77,7 +77,7 @@ Success rate: 100.0%
 `test-scan.sh` has no flag to run just one of its 15 blocks. To check a single language or input type in isolation, run the scan directly against the fixture or example you care about:
 
 ```bash
-./scripts/scan-sbom.sh --project Test --version 1.0.0 --target examples/nodejs --generate-only
+./scripts/bomlens.sh --project Test --version 1.0.0 --target examples/nodejs --generate-only
 ```
 
 The standalone scripts, on the other hand, are already independent and can be run one at a time:
@@ -214,7 +214,7 @@ The standalone scripts are wired in as their own steps rather than being called 
 ### What to do when tests fail
 
 1. Rerun with `DEBUG_MODE=true` and review the detailed logs.
-2. Run `scan-sbom.sh` directly in the example directory of the failing language.
+2. Run `bomlens.sh` directly in the example directory of the failing language.
 3. Update the Docker image to the latest version: `docker pull ghcr.io/sktelecom/bomlens:latest`
 4. If the problem persists, report it on [GitHub Issues](https://github.com/sktelecom/bomlens/issues) with your environment details and logs.
 

@@ -18,7 +18,7 @@ on:
       - docker/lib/make-plan.sh
       - docker/lib/deep-license.sh
       - docker/lib/engine-result.sh
-      - scripts/scan-sbom.sh
+      - scripts/bomlens.sh
 
 permissions:
   contents: read
@@ -171,7 +171,7 @@ jobs:
             HANDBACK_GID="$(id -g)"
           fi
           SBOM_SCANNER_IMAGE=bomlens-overlay:check \
-            bash scripts/scan-sbom.sh --project rootless --version 1.0 \
+            bash scripts/bomlens.sh --project rootless --version 1.0 \
               --target "$src" --generate-only --output-dir "$out" || rc=$?
           echo "scan exit code: $rc"
           # A failed stage keeps its log in /tmp; show it.

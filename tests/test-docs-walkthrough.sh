@@ -14,7 +14,7 @@
 #
 #     <!-- runnable -->
 #     ```bash
-#     ./scripts/scan-sbom.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
+#     ./scripts/bomlens.sh --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
 #     ```
 #
 # Blocks without the marker (placeholder URLs, `--ui` server, OS install steps)
@@ -44,7 +44,7 @@ PUBLISHED_IMG="ghcr.io/sktelecom/bomlens:latest"
 #     prep-key    'root' = no prep, run from the repo root (the page's commands
 #                 reference repo-relative paths); anything else = a fresh workdir
 #                 under tests/test-workspace/docs/ plus that prep_page() case.
-#     image-kind  'test'      the page runs scan-sbom.sh, honoring $SCANNER_IMG
+#     image-kind  'test'      the page runs bomlens.sh, honoring $SCANNER_IMG
 #                 'published' the page's blocks name $PUBLISHED_IMG verbatim;
 #                             executed only when that exact tag is present.
 TARGETS=$(cat <<'EOF'
@@ -128,7 +128,7 @@ runnable_blocks() {
 prep_page() {
     case "$1" in
         by-input)
-            export SBOM="$ROOT/scripts/scan-sbom.sh"
+            export SBOM="$ROOT/scripts/bomlens.sh"
             # Scenario 2: "a team handed you the source as a ZIP". Three
             # fallbacks in order: zip, python3's zipfile module, and — for a
             # Windows dev box with neither on PATH (Git Bash ships no zip, and
@@ -151,7 +151,7 @@ prep_page() {
             cp "$ROOT/tests/fixtures/good-spdx.json" "$2/team4-sbom.json"
             ;;
         merge)
-            export SBOM="$ROOT/scripts/scan-sbom.sh"
+            export SBOM="$ROOT/scripts/bomlens.sh"
             # The page's Common setup block (not itself <!-- runnable -->, so the
             # harness never sees its `OUT=...` line) declares OUT as the shared
             # output directory every layer's --output-dir points at; inject it

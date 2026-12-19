@@ -11,11 +11,11 @@ Scan from a browser without the CLI. The UI server is built into the scanner ima
 **macOS / Linux:**
 ```bash
 cd ~/my-project       # the folder the UI scans as "Current folder" (anywhere is fine)
-/path/to/bomlens/scripts/scan-sbom.sh --ui
+/path/to/bomlens/scripts/bomlens.sh --ui
 # → opens http://localhost:8080 automatically
 ```
 
-**Windows — double-click (no command line):** in the unzipped folder, double-click `scripts\sbom-ui.bat` and a browser opens `http://localhost:8080` shortly after. Docker just needs to be running, and `sbom-ui.bat` works on Rancher Desktop or Docker Desktop (on WSL2, run `scan-sbom.sh --ui` inside WSL).
+**Windows — double-click (no command line):** in the unzipped folder, double-click `scripts\bomlens-ui.bat` and a browser opens `http://localhost:8080` shortly after. Docker just needs to be running, and `bomlens-ui.bat` works on Rancher Desktop or Docker Desktop (on WSL2, run `bomlens.sh --ui` inside WSL).
 
 The run location is what "Current folder" scans; results are saved to `~/sbom-output` by default, or to the folder you give with `--output-dir`, so a scan never reads its own results. If you use a GitHub URL, an upload, or a Docker image, the run location does not matter. Each scan is saved to its own `{Project}_{Version}/` subfolder; the base defaults and how to change them are in [Where outputs go](cli.md#where-outputs-go). A sub-folder of the run location can be picked with the Choose folder tile and is scanned like the current folder, with its dependencies resolved.
 
@@ -71,7 +71,7 @@ A **Reproducible output** toggle produces byte-identical SBOMs across runs (the 
 
 A source folder that holds both a `pom.xml` and a `build.gradle` (or `build.gradle.kts`) shows a **Build tool for Maven and Gradle files** choice with Auto, Maven and Gradle (CLI `--build-tool`). Auto builds with Gradle, as the CLI does, and Maven builds from `pom.xml` instead. The choice is hidden for any other folder. A folder you choose with the Choose folder tile is covered too when it is scanned with its dependencies resolved. When a scan had to pick one of the two, Overview names the tool it used and the reason, in the language of the screen.
 
-The web UI started with `--ui` and the desktop app give the scan your Maven and Gradle settings, as the CLI does (the double-click `sbom-ui.bat` does not, so use the desktop app or `scan-sbom.bat` for a project that needs them): `~/.m2/settings.xml`, `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, `~/.gradle/init.gradle`, `~/.gradle/init.gradle.kts` and the `~/.gradle/init.d` folder. Only files that exist are mounted, read-only, and their contents are never logged. The scan log notes that a settings.xml was used. For a folder with a `pom.xml` or `build.gradle`, the New scan form also warns before you start when the container engine has less than about 3.5 GiB of memory (a Maven or Gradle build needs about 4 GB), and when another scan is already running. A folder you choose with the Choose folder tile gets the same warning. Free memory on the computer itself is not checked. The New scan screen lists the scans running now, including one started in another browser tab, and drops each when it ends.
+The web UI started with `--ui` and the desktop app give the scan your Maven and Gradle settings, as the CLI does (the double-click `bomlens-ui.bat` does not, so use the desktop app or `bomlens.bat` for a project that needs them): `~/.m2/settings.xml`, `~/.m2/settings-security.xml`, `~/.gradle/gradle.properties`, `~/.gradle/init.gradle`, `~/.gradle/init.gradle.kts` and the `~/.gradle/init.d` folder. Only files that exist are mounted, read-only, and their contents are never logged. The scan log notes that a settings.xml was used. For a folder with a `pom.xml` or `build.gradle`, the New scan form also warns before you start when the container engine has less than about 3.5 GiB of memory (a Maven or Gradle build needs about 4 GB), and when another scan is already running. A folder you choose with the Choose folder tile gets the same warning. Free memory on the computer itself is not checked. The New scan screen lists the scans running now, including one started in another browser tab, and drops each when it ends.
 
 For SBOM analysis, a **Match against the CPE index** toggle (off by default; the UI equivalent of `--analyze-cpe-index`) also matches the components of an SBOM that BomLens generated, those carrying `bomlens:purlSource=upstream-map`, against the bundled CPE index. Other components are not matched.
 
@@ -268,12 +268,12 @@ What is not covered: automated checks find only a part of the WCAG criteria, and
 
 **Changing the port / on a conflict:** if the default port (8080) is taken by another service, specify a different port:
 ```bash
-UI_PORT=9090 ./scripts/scan-sbom.sh --ui      # http://localhost:9090
+UI_PORT=9090 ./scripts/bomlens.sh --ui      # http://localhost:9090
 ```
 
 **Reaching the UI from another machine:** the UI is published to the loopback interface, so it answers only on the machine that started it. It runs scans through the engine socket, which is why it is not offered to the network by default. If you do need it elsewhere, set the bind address and put an authenticating proxy in front of it:
 ```bash
-UI_BIND_ADDRESS=0.0.0.0 ./scripts/scan-sbom.sh --ui
+UI_BIND_ADDRESS=0.0.0.0 ./scripts/bomlens.sh --ui
 ```
 
 > **Note:** even though the UI is easy, a Docker engine must be installed and running (free: WSL2 + docker-ce, or Rancher Desktop). The launcher detects a missing or stopped Docker and shows the install link.

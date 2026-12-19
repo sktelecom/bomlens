@@ -74,7 +74,7 @@ jobs:
       
       - name: Grant script permissions
         run: |
-          chmod +x scripts/scan-sbom.sh
+          chmod +x scripts/bomlens.sh
           chmod +x tests/test-scan.sh
       
       - name: Run integration tests
@@ -262,7 +262,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Exercises scan-sbom.sh orchestration (arg parsing, language detection,
+      # Exercises bomlens.sh orchestration (arg parsing, language detection,
       # image selection, mode routing, zip/git ingestion) with a stub docker —
       # no daemon, no scanner image. On windows-latest this runs under the
       # runner's Git Bash (MSYS2), guarding the actual Windows CLI path.
@@ -747,7 +747,7 @@ jobs:
             fi
           }
 
-          emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|scripts/scan-sbom\.sh|tests/test-web-e2e\.sh|\.github/workflows/heavy-e2e\.yml)'
+          emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|scripts/bomlens\.sh|tests/test-web-e2e\.sh|\.github/workflows/heavy-e2e\.yml)'
           emit frontend '^(docker/web/frontend/|docker/shared/|docker/entrypoint\.sh$|docker/lib/(build-prep|scan-firmware)\.sh$|docker/lib/snippet-review\.py$)'
           emit docs     '(\.md$|^docs/|^docs-site/|^\.github/markdown-link-check-config\.json$|^scripts/check-doc-ci-examples\.sh$)'
           emit examples '^examples/'
@@ -1294,7 +1294,7 @@ jobs:
       - name: Check input-form documentation coverage
         run: bash scripts/check-doc-coverage.sh
 
-      # Code->docs gate: every user-facing env var in scan-sbom.sh --help must be
+      # Code->docs gate: every user-facing env var in bomlens.sh --help must be
       # documented in the reference pages (the reverse of check-docs-drift.sh).
       - name: Check environment-variable documentation coverage
         run: bash scripts/check-doc-env-coverage.sh

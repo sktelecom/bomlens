@@ -1,5 +1,5 @@
 {
-  "_comment": "Expected on-disk size (MB, after the layers are unpacked) of each image a scan can download, keyed by image name without registry, path or tag. image_size_mb and image_size_note in source-detect.sh read it, and so do the disk checks in scan-sbom.sh, entrypoint.sh and check-setup. Measured with the cdxgen tag in docker/lib/cdxgen-images.json; measure again when that tag changes (scripts/update-cdxgen-digests.sh reminds you). An image not listed here has no size note and no disk check.",
+  "_comment": "Expected on-disk size (MB, after the layers are unpacked) of each image a scan can download, keyed by image name without registry, path or tag. image_size_mb and image_size_note in source-detect.sh read it, and so do the disk checks in bomlens.sh, entrypoint.sh and check-setup. Measured with the cdxgen tag in docker/lib/cdxgen-images.json; measure again when that tag changes (scripts/update-cdxgen-digests.sh reminds you). An image not listed here has no size note and no disk check.",
   "sizes_mb": {
     "cdxgen": 16000,
     "cdxgen-temurin-java21": 5630,

@@ -16,7 +16,7 @@
 #     ok        the condition was judged and does not hold
 #     unjudged  there is not enough in this scan to judge it
 #
-# scripts/scan-sbom.sh reads that file and turns it into the exit code, so the
+# scripts/bomlens.sh reads that file and turns it into the exit code, so the
 # host needs no jq. The conditions are a closed list, on purpose: each one reads a
 # fact this scan already records, and a new one needs a reason written down.
 #

@@ -3,7 +3,7 @@
     Windows .bat 진입점 계약 테스트 — 스텁 docker로 실제 cmd.exe에서 .bat을 실행한다.
 
 .DESCRIPTION
-    tests/test-windows.sh 는 bash 계층(scan-sbom.sh 오케스트레이션)을 검증하지만,
+    tests/test-windows.sh 는 bash 계층(bomlens.sh 오케스트레이션)을 검증하지만,
     사용자가 실제로 실행하는 .bat 계층 — cmd.exe 파싱, Git Bash 탐색, PATHEXT 해석,
     cmd→bash 인자 전달 — 은 어디서도 실행되지 않았다. 이 테스트는 그 계층을
     Docker 데몬 없이 검증한다: 가짜 docker.exe 를 PATH 맨 앞에 놓고 .bat 3종을
@@ -14,8 +14,8 @@
     실제 docker 와 같은 동작은 실행 파일이어야 하며, 모든 Windows 에 있는
     .NET Framework csc.exe 로 실행 시점에 컴파일한다.
 
-    모든 케이스는 stdin 을 NUL 로 돌린다 — check-setup.bat / sbom-ui.bat 말미의
-    무조건 pause 가 CI 를 영구 블록하는 것을 막는다. sbom-ui.bat 의 브라우저 오픈은
+    모든 케이스는 stdin 을 NUL 로 돌린다 — check-setup.bat / bomlens-ui.bat 말미의
+    무조건 pause 가 CI 를 영구 블록하는 것을 막는다. bomlens-ui.bat 의 브라우저 오픈은
     cmd 내장 start 라 스텁할 수 없다(fire-and-forget 이고 종료 코드에 영향 없음).
 
     windows-smoke.ps1(실제 Docker 필요, 수동 전용)과 달리 이 테스트는 hosted
@@ -157,39 +157,55 @@ function Invoke-Bat {
 
 try {
     # -----------------------------------------------------------------------
-    # 1) scan-sbom.bat --help : Git Bash 탐색 + bash 위임 + 인자 전달
+    # 1) bomlens.bat --help : Git Bash 탐색 + bash 위임 + 인자 전달
     # -----------------------------------------------------------------------
-    Section '1. scan-sbom.bat --help'
-    $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\scan-sbom.bat') -BatArgs '--help'
-    if ($r.TimedOut) { Failed 'scan-sbom.bat --help 가 시간 안에 끝나지 않았습니다.' }
+    Section '1. bomlens.bat --help'
+    $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens.bat') -BatArgs '--help'
+    if ($r.TimedOut) { Failed 'bomlens.bat --help 가 시간 안에 끝나지 않았습니다.' }
     elseif ($r.ExitCode -eq 0 -and $r.Output -match '--project') {
         Pass 'Git Bash 를 찾아 위임하고 사용법(--project)을 출력했습니다.'
     } else {
-        Failed "scan-sbom.bat --help 실패 (exit=$($r.ExitCode)):`n$($r.Output)"
+        Failed "bomlens.bat --help 실패 (exit=$($r.ExitCode)):`n$($r.Output)"
     }
 
     # -----------------------------------------------------------------------
-    # 2) scan-sbom.bat 전 구간: cmd → Git Bash → scan-sbom.sh → (스텁) docker
+    # 1b) 옛 이름 scan-sbom.bat : 안내 한 줄을 내고 bomlens.bat 로 넘기며,
+    #     인자와 종료 코드가 그대로 유지되는가
     # -----------------------------------------------------------------------
-    Section '2. scan-sbom.bat --generate-only (전 구간)'
+    Section '1b. scan-sbom.bat (옛 이름)'
+    $old = Join-Path $script:RepoRoot 'scripts\scan-sbom.bat'
+    $r = Invoke-Bat -Bat $old -BatArgs '--help'
+    if ($r.ExitCode -eq 0 -and $r.Output -match 'now bomlens\.bat' -and $r.Output -match '--project') {
+        Pass '옛 이름이 안내를 내고 bomlens.bat 로 넘겼습니다.'
+    } else {
+        Failed "scan-sbom.bat --help 실패 (exit=$($r.ExitCode)):`n$($r.Output)"
+    }
+    $r = Invoke-Bat -Bat $old -BatArgs '--no-such-option'
+    if ($r.ExitCode -eq 1) { Pass '옛 이름으로도 실패 종료 코드 1 이 유지됩니다.' }
+    else { Failed "scan-sbom.bat 종료 코드가 1 이 아닙니다 (exit=$($r.ExitCode)):`n$($r.Output)" }
+
+    # -----------------------------------------------------------------------
+    # 2) bomlens.bat 전 구간: cmd → Git Bash → bomlens.sh → (스텁) docker
+    # -----------------------------------------------------------------------
+    Section '2. bomlens.bat --generate-only (전 구간)'
     $proj = Join-Path $script:Work 'proj'
     New-Item -ItemType Directory -Path $proj -Force | Out-Null
     Set-Content -Path (Join-Path $proj 'package.json') `
         -Value '{"name":"demo-app","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}' -Encoding ASCII
-    $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\scan-sbom.bat') `
+    $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens.bat') `
         -BatArgs '--project WinApp --version 0.0.1 --generate-only' -Cwd $proj
     $bom = Join-Path $proj 'WinApp_0.0.1\WinApp_0.0.1_bom.json'
-    if ($r.TimedOut) { Failed 'scan-sbom.bat 스캔이 시간 안에 끝나지 않았습니다.' }
+    if ($r.TimedOut) { Failed 'bomlens.bat 스캔이 시간 안에 끝나지 않았습니다.' }
     elseif ($r.ExitCode -eq 0 -and $r.Output -match 'Analysis (Complete|finished)' -and (Test-Path $bom)) {
         Pass "cmd → bash → docker 전 구간 완주, SBOM 이 호스트에 생성됨: $bom"
     } else {
-        Failed "scan-sbom.bat 스캔 실패 (exit=$($r.ExitCode), bom=$(Test-Path $bom)):`n$($r.Output)"
+        Failed "bomlens.bat 스캔 실패 (exit=$($r.ExitCode), bom=$(Test-Path $bom)):`n$($r.Output)"
     }
 
     # -----------------------------------------------------------------------
-    # 3) sbom-ui.bat : 더블클릭 UI 런처의 docker run 인자 계약
+    # 3) bomlens-ui.bat : 더블클릭 UI 런처의 docker run 인자 계약
     # -----------------------------------------------------------------------
-    Section '3. sbom-ui.bat (UI 런처 계약)'
+    Section '3. bomlens-ui.bat (UI 런처 계약)'
     $uiOut = Join-Path $script:Work 'ui-out'
     $env:SBOM_OUTPUT_DIR = $uiOut
     $env:UI_PORT = '18093'
@@ -199,9 +215,9 @@ try {
     $env:HTTPS_PROXY = 'http://127.0.0.1:3128'
     $env:NO_PROXY = 'localhost,.example.com'
     try {
-        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\sbom-ui.bat')
-        if ($r.TimedOut) { Failed 'sbom-ui.bat 이 시간 안에 끝나지 않았습니다.' }
-        elseif ($r.ExitCode -ne 0) { Failed "sbom-ui.bat 종료 코드 $($r.ExitCode):`n$($r.Output)" }
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
+        if ($r.TimedOut) { Failed 'bomlens-ui.bat 이 시간 안에 끝나지 않았습니다.' }
+        elseif ($r.ExitCode -ne 0) { Failed "bomlens-ui.bat 종료 코드 $($r.ExitCode):`n$($r.Output)" }
         else {
             $log = if ($r.StubLog) { $r.StubLog } else { '' }
             if ($log -match 'docker run ' -and $log -match '-p 127\.0\.0\.1:18093:8080' -and $log -match 'MODE=UI') {
@@ -220,6 +236,24 @@ try {
         }
     } finally {
         Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE, Env:HTTP_PROXY, Env:HTTPS_PROXY, Env:NO_PROXY -ErrorAction SilentlyContinue
+    }
+
+    # -----------------------------------------------------------------------
+    # 3b) 옛 이름 sbom-ui.bat : 기존 바로가기가 bomlens-ui.bat 로 이어지는가
+    # -----------------------------------------------------------------------
+    Section '3b. sbom-ui.bat (옛 이름)'
+    $env:SBOM_OUTPUT_DIR = Join-Path $script:Work 'ui-old-out'
+    $env:UI_PORT = '18095'
+    $env:SBOM_SCANNER_IMAGE = 'ghcr.io/example/stub-image:test'
+    try {
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\sbom-ui.bat')
+        if ($r.ExitCode -eq 0 -and $r.Output -match 'now bomlens-ui\.bat' -and $r.StubLog -match 'MODE=UI') {
+            Pass '옛 이름이 안내를 내고 bomlens-ui.bat 로 UI 를 띄웠습니다.'
+        } else {
+            Failed "sbom-ui.bat 실패 (exit=$($r.ExitCode)):`n$($r.Output)"
+        }
+    } finally {
+        Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE -ErrorAction SilentlyContinue
     }
 
     # -----------------------------------------------------------------------
@@ -313,7 +347,7 @@ try {
     )
     try {
         $env:SBOM_SCANNER_IMAGE = 'ghcr.io/example/stub-image:test'
-        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\sbom-ui.bat')
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
         if ($r.StubLog -match '-p 127\.0\.0\.1:18096:8080') {
             Pass '설정 파일의 UI_PORT 가 적용되었습니다.'
         } else {
@@ -322,7 +356,7 @@ try {
 
         # 같은 파일이 있는 상태에서 환경변수를 주면 환경변수가 이겨야 한다.
         $env:UI_PORT = '18097'
-        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\sbom-ui.bat')
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
         if ($r.StubLog -match '-p 127\.0\.0\.1:18097:8080') {
             Pass '실제 환경변수가 설정 파일을 덮어썼습니다.'
         } else {
@@ -337,7 +371,7 @@ try {
         Set-Content -Path $cfg -Encoding UTF8 -Value @(
             'UI_PORT=1234 & echo INJECTED'
         )
-        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\sbom-ui.bat')
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
         if ($r.Output -match 'INJECTED' -or $r.StubLog -match 'INJECTED') {
             Failed "settings.txt 의 '&' 뒤 명령이 실행되었습니다:`n$($r.Output)`n$($r.StubLog)"
         } elseif ($r.StubLog -match '-p 127\.0\.0\.1:8080:8080') {
@@ -356,7 +390,7 @@ try {
     #    두 블록이 따로 자라 한쪽만 갱신되는 드리프트를 막는 정적 검사다.
     # -----------------------------------------------------------------------
     Section '7. ko/en 메시지 테이블 정합성'
-    foreach ($name in @('sbom-ui.bat', 'check-setup.bat')) {
+    foreach ($name in @('bomlens-ui.bat', 'check-setup.bat')) {
         # -Encoding UTF8 은 필수다. .bat 은 BOM 없는 UTF-8 인데 PS5.1 의 Get-Content 는
         # 기본적으로 ANSI(cp949/cp932)로 읽어 한국어 줄이 깨지고, 그러면 정규식이 빗나가
         # ko 블록의 키가 통째로 사라진 것처럼 보인다.
@@ -379,16 +413,16 @@ try {
     # 8) PowerShell 5.1 vs 7 셸 문법 차이 — 문서의 Windows 예제가 두 쪽 모두에서
     #    되는지. `&&`는 cmd/pwsh7에서 명령 체이닝이지만 Windows PowerShell 5.1
     #    에서는 파싱 에러다(별도 프로세스가 아니라 같은 줄의 토큰으로 봄).
-    #    이 저장소 문서(docs/guides 등)가 `cd X && scripts\scan-sbom.bat ...`
+    #    이 저장소 문서(docs/guides 등)가 `cd X && scripts\bomlens.bat ...`
     #    형태를 쓰면 PS5.1 사용자에게는 그대로 깨진다.
     # -----------------------------------------------------------------------
     Section '8. PowerShell 5.1 vs 7 — `&&` 체이닝 차이'
     $pwsh7 = Get-Command pwsh -ErrorAction SilentlyContinue
-    $chainScript = "cd '$script:RepoRoot'; & '.\scripts\scan-sbom.bat' --help"
+    $chainScript = "cd '$script:RepoRoot'; & '.\scripts\bomlens.bat' --help"
     # PS5.1: `&&`를 그대로 쓰면 파싱 에러가 나야 한다(문서가 이 형태를 쓰면 안 됨을
     # 확인하는 회귀 가드). 세미콜론/개별 문 형태는 양쪽 다 되어야 한다.
     $ps51BadChain = & powershell.exe -NoProfile -Command `
-        "cd '$script:RepoRoot' && & '.\scripts\scan-sbom.bat' --help" 2>&1
+        "cd '$script:RepoRoot' && & '.\scripts\bomlens.bat' --help" 2>&1
     $ps51BadRc = $LASTEXITCODE
     if ($ps51BadRc -ne 0 -and "$ps51BadChain" -match "is not a valid statement separator") {
         Pass "Windows PowerShell 5.1: 문서에 있는 `cd X && ...` 형태는 실제로 파싱 에러다(문서가 이 형태를 쓰면 안 됨을 확인)."
@@ -404,7 +438,7 @@ try {
     }
     if ($pwsh7) {
         $ps7Chain = & pwsh -NoProfile -Command `
-            "cd '$script:RepoRoot'; & '.\scripts\scan-sbom.bat' --help" 2>&1
+            "cd '$script:RepoRoot'; & '.\scripts\bomlens.bat' --help" 2>&1
         $ps7Rc = $LASTEXITCODE
         if ($ps7Rc -eq 0 -and "$ps7Chain" -match '--project') {
             Pass 'PowerShell 7: 동일 스크립트 정상 동작(참고용 — 7은 && 도 됨).'
@@ -421,11 +455,11 @@ try {
     #    최종 "%BASH_EXE%" "%SCRIPT_SH%" %* 줄은 %* 로 전개된 사용자 값까지
     #    delayed-expansion 의 "!...!" 스캔 대상이 된다. --project "Weird!Name"
     #    처럼 '!' 가 한 개뿐이면 짝이 없어 cmd 가 그 '!' 를 통째로 삼켰다 —
-    #    scan-sbom.sh 자신의 새니타이저(`sed 's/[^a-zA-Z0-9._-]/_/g'`,
-    #    scan-sbom.sh:493)가 '!' 를 '_' 로 바꾸는 것과 달리, cmd 경로로 들어오면
+    #    bomlens.sh 자신의 새니타이저(`sed 's/[^a-zA-Z0-9._-]/_/g'`,
+    #    bomlens.sh:493)가 '!' 를 '_' 로 바꾸는 것과 달리, cmd 경로로 들어오면
     #    '!' 가 바뀌지도 않고 그냥 사라져 "WeirdName" 이 됐다(직접 bash 로 같은
     #    인자를 주면 "Weird_Name"). Fixed by dropping into a DisableDelayedExpansion
-    #    scope just for the forwarding line (scan-sbom.bat).
+    #    scope just for the forwarding line (bomlens.bat).
     #
     #    이 케이스는 cmd->bash 로 넘어간 원래 인자값 자체(스캔 배너가 그대로
     #    되찍는 "Weird!Name")만 확인한다 — 이 스텁 docker.exe 의 host-output
@@ -441,7 +475,7 @@ try {
     New-Item -ItemType Directory -Path $bangProj -Force | Out-Null
     Set-Content -Path (Join-Path $bangProj 'package.json') `
         -Value '{"name":"a","version":"1.0.0"}' -Encoding ASCII
-    $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\scan-sbom.bat') `
+    $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens.bat') `
         -BatArgs '--project "Weird!Name" --version 1.0.0 --generate-only' -Cwd $bangProj
     if ($r.TimedOut) {
         Failed "'!' 포함 프로젝트 이름이 시간 안에 끝나지 않았습니다."
@@ -454,7 +488,7 @@ try {
     }
 
     # -----------------------------------------------------------------------
-    # 10) 종료 코드 전파: scan-sbom.bat 실패 -> cmd %ERRORLEVEL% -> PowerShell
+    # 10) 종료 코드 전파: bomlens.bat 실패 -> cmd %ERRORLEVEL% -> PowerShell
     #     $LASTEXITCODE. 필수 인자 누락으로 확실히 실패시켜 0이 아닌 값이
     #     양쪽 셸에서 똑같이 보이는지 확인한다.
     # -----------------------------------------------------------------------
@@ -462,7 +496,7 @@ try {
     # cmd.exe's own process exit code IS the last command's exit code when
     # /c runs a single command (no chained "& exit /b" dance needed, which
     # would itself need delayed expansion just to read %errorlevel% mid-line).
-    $cmdRc = & cmd.exe /d /s /c "`"$script:RepoRoot\scripts\scan-sbom.bat`" --generate-only < NUL > NUL 2>&1" 2>&1
+    $cmdRc = & cmd.exe /d /s /c "`"$script:RepoRoot\scripts\bomlens.bat`" --generate-only < NUL > NUL 2>&1" 2>&1
     $cmdExit = $LASTEXITCODE
     if ($cmdExit -ne 0) {
         Pass "필수 인자 누락 시 cmd 에서 본 종료 코드가 0이 아닙니다 (=$cmdExit)."
@@ -470,10 +504,10 @@ try {
         Failed "필수 인자 누락인데 cmd 종료 코드가 0입니다."
     }
     # PowerShell has no native "<" input-redirection operator (reserved,
-    # unlike ">"), and scan-sbom.bat itself never blocks on stdin (only
-    # check-setup.bat/sbom-ui.bat's trailing `pause` do, guarded elsewhere),
+    # unlike ">"), and bomlens.bat itself never blocks on stdin (only
+    # check-setup.bat/bomlens-ui.bat's trailing `pause` do, guarded elsewhere),
     # so no stdin redirection is needed for this specific invocation.
-    & "$script:RepoRoot\scripts\scan-sbom.bat" --generate-only > $null 2>&1
+    & "$script:RepoRoot\scripts\bomlens.bat" --generate-only > $null 2>&1
     $psExit = $LASTEXITCODE
     if ($psExit -ne 0 -and $psExit -eq $cmdExit) {
         Pass "PowerShell `$LASTEXITCODE 도 동일하게 0이 아닌 값을 봅니다 (=$psExit, cmd와 일치)."

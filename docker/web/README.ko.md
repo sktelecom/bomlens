@@ -38,7 +38,7 @@ FIRMWARE(unblob 포함 이미지 한정), `ai-model`은 AIBOM(bomlens-aibom 이�
 
 ## 로컬 실행과 테스트
 
-- 소스 트리로 웹 UI 띄우기: 저장소 루트에서 `./scripts/scan-sbom.sh --ui` 실행.
+- 소스 트리로 웹 UI 띄우기: 저장소 루트에서 `./scripts/bomlens.sh --ui` 실행.
   최신 `server.py`와 새로 빌드한 프런트가 이미지 위에 마운트됩니다.
 - 계약 테스트(Docker 없이): `tests/test-web-ui.sh`가 `SBOM_RUN_SCAN`에 스텁 스캐너를
   꽂아 `/scan-stream` SSE 프로토콜과 JSON 계약을 검증합니다. 엔드포인트나 응답

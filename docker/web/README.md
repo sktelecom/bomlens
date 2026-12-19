@@ -41,7 +41,7 @@ serving guards against path traversal.
 
 ## Running and testing locally
 
-- To bring up the web UI from the source tree, run `./scripts/scan-sbom.sh --ui` from
+- To bring up the web UI from the source tree, run `./scripts/bomlens.sh --ui` from
   the repository root. The latest `server.py` and a freshly built frontend get
   mounted over the image.
 - Contract tests (no Docker needed): `tests/test-web-ui.sh` plugs a stub scanner into

@@ -245,11 +245,11 @@ probe_out="$(cd "$WORK" && PROBE_ARGS="$PROBE_ARGS" bash -c '
     eval "$(sed -n "/^log_error() {/,/^}/p; /^preflight_scan_paths() {/,/^}/p; /^scan_target_not_visible() {/,/^}/p" "$1")"
     preflight_scan_paths ghcr.io/cdxgen/cdxgen:test "$2" "$2/out"
     echo "PROBE_RC=$?"
-' _ "$ROOT_DIR/scripts/scan-sbom.sh" "$PROBE_IN" 2>&1)"
+' _ "$ROOT_DIR/scripts/bomlens.sh" "$PROBE_IN" 2>&1)"
 if printf '%s\n' "$probe_out" | grep -q '^PROBE_RC=0$' \
    && grep -qx -- '-u' "$PROBE_ARGS" 2>/dev/null \
    && [ "$(grep -A1 -x -- '-u' "$PROBE_ARGS" | tail -1)" = "0:0" ] \
-   && grep -q 'docker run -u 0:0 \\' "$ROOT_DIR/scripts/scan-sbom.sh"; then
+   && grep -q 'docker run -u 0:0 \\' "$ROOT_DIR/scripts/bomlens.sh"; then
     pass "the visibility probe passes -u 0:0, the user stage 1 runs as, so a 0700 folder is not refused"
 else
     fail "the visibility probe does not run as -u 0:0" "$probe_out | args: $(tr '\n' ' ' < "$PROBE_ARGS" 2>/dev/null)"

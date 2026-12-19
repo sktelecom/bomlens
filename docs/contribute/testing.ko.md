@@ -87,7 +87,7 @@ Success rate: 100.0%
 실행하세요.
 
 ```bash
-./scripts/scan-sbom.sh --project Test --version 1.0.0 --target examples/nodejs --generate-only
+./scripts/bomlens.sh --project Test --version 1.0.0 --target examples/nodejs --generate-only
 ```
 
 반면 독립 스크립트들은 이미 각자 따로 실행할 수 있습니다.
@@ -244,7 +244,7 @@ VERBOSE=true ./tests/test-android-scope.sh
 ### 테스트 실패 시 대응 절차
 
 1. `DEBUG_MODE=true` 로 재실행하여 상세 로그를 확인합니다.
-2. 실패한 언어의 예제 디렉터리에서 `scan-sbom.sh`를 직접 실행합니다.
+2. 실패한 언어의 예제 디렉터리에서 `bomlens.sh`를 직접 실행합니다.
 3. Docker 이미지를 최신 버전으로 업데이트합니다: `docker pull ghcr.io/sktelecom/bomlens:latest`
 4. 해결되지 않으면 [GitHub Issues](https://github.com/sktelecom/bomlens/issues)에 환경 정보와 로그를 첨부해 제보해 주세요.
 

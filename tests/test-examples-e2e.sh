@@ -4,7 +4,7 @@
 # Licensed under the Apache License, Version 2.0.
 #
 # test-examples-e2e.sh — scan every bundled example project exactly as a user
-# would (`scan-sbom.sh --all`), verifying that SBOM + notice + security artifacts
+# would (`bomlens.sh --all`), verifying that SBOM + notice + security artifacts
 # are produced and valid. This is the "real usage" environment check.
 #
 # Usage:
@@ -16,7 +16,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
-SCAN="$REPO/scripts/scan-sbom.sh"
+SCAN="$REPO/scripts/bomlens.sh"
 EXAMPLES="$REPO/examples"
 SCANNER_IMG="${SBOM_SCANNER_IMAGE:-sbom-scanner:test}"
 WORK_ROOT="$SCRIPT_DIR/test-workspace/examples-e2e"
@@ -55,7 +55,7 @@ for proj in "${PROJECTS[@]}"; do
         --project "$proj" --version "1.0" --all --generate-only ) > "$w/_scan.log" 2>&1
     rc=$?
 
-    # scan-sbom.sh writes each run into a per-run subfolder
+    # bomlens.sh writes each run into a per-run subfolder
     # <base>/<project>_<version>/ (SBOM_OUTPUT_FLAT=1 would restore the flat
     # layout). The base here is the work dir, so artifacts land under $w/<run>/.
     rd="$w/${proj}_1.0"

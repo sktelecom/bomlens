@@ -6,7 +6,7 @@
 // onot의 lib/sidecar.mjs가 PyInstaller 바이너리를 spawn하는 자리에서, 우리는 Docker로
 // `MODE=UI` 컨테이너를 띄운다. 우리 웹 UI 백엔드(docker/web/server.py)와 React SPA는 이미
 // 스캐너 이미지 안에 들어 있으므로, BrowserWindow는 이 컨테이너가 서빙하는 localhost를
-// 그대로 로드하면 된다. 마운트 구성은 scripts/sbom-ui.bat과 동일하다.
+// 그대로 로드하면 된다. 마운트 구성은 scripts/bomlens-ui.bat과 동일하다.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -75,7 +75,7 @@ export class ContainerError extends Error {
 // pinned to the app's own version for the same reason DEFAULT_IMAGE is: a sibling left
 // on `:latest` drifts away from the base image the app just launched.
 //
-// SBOM_SCANNER_IMAGE로 베이스 이미지를 바꾸면 형제도 그것을 따른다. scan-sbom.sh의
+// SBOM_SCANNER_IMAGE로 베이스 이미지를 바꾸면 형제도 그것을 따른다. bomlens.sh의
 // optin_image_ref와 같은 규칙이다. 레지스트리 경로(/)가 있는 BomLens 이미지 이름(bomlens,
 // 옛 별칭 sbom-generator, sbom-scanner, opt-in 이미지 자신)이면 같은 경로와 같은 태그의
 // bomlens-<suffix>를 쓴다. digest만 있으면 베이스 이미지 자신만 가리키므로 앱 버전 태그를
@@ -90,7 +90,7 @@ const BOMLENS_IMAGE_NAMES = [
 const VERSION_TAG = /^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$/;
 
 // 태그가 1.13.2보다 낮은 버전(1.2.3, v1.2.3, 1.2.3-rc1)인지. 숫자 단위로 비교하고,
-// 사전 배포판은 같은 번호의 정식판보다 낮다. scan-sbom.sh의 _version_tag_before_1132와 같다.
+// 사전 배포판은 같은 번호의 정식판보다 낮다. bomlens.sh의 _version_tag_before_1132와 같다.
 export function versionTagBefore1132(tag) {
   const m = VERSION_TAG.exec(tag);
   if (!m) return false;
@@ -120,7 +120,7 @@ export function optinImageRef(suffix, { scannerImage = process.env.SBOM_SCANNER_
   return imageRef(`bomlens-${suffix}`, { version });
 }
 
-// 빈 문자열은 지정하지 않은 것으로 본다(scan-sbom.sh의 ${VAR:-...}와 같다).
+// 빈 문자열은 지정하지 않은 것으로 본다(bomlens.sh의 ${VAR:-...}와 같다).
 export const FIRMWARE_IMAGE = process.env.SBOM_FIRMWARE_IMAGE || optinImageRef("firmware");
 export const AIBOM_IMAGE = process.env.SBOM_AIBOM_IMAGE || optinImageRef("aibom");
 export const DEEP_CVE_IMAGE = process.env.SBOM_DEEP_CVE_IMAGE || optinImageRef("deep-cve");
@@ -134,7 +134,7 @@ export function defaultOutputDir() {
 
 // 호스트에 영구히 남는 가드 상태 폴더. "디렉터리 경로" 스캔이 너무 거칠게 죽어
 // (강제 종료, OOM, 호스트 재부팅) entrypoint.sh의 정상 정리조차 돌지 못했을 때, 같은 폴더의
-// 다음 스캔이 이 폴더에 남은 기록으로 소스 트리에 남은 산출물을 마저 치운다. scan-sbom.sh의
+// 다음 스캔이 이 폴더에 남은 기록으로 소스 트리에 남은 산출물을 마저 치운다. bomlens.sh의
 // GUARD_STATE_DIR과 같은 규칙(XDG_STATE_HOME 우선, 없으면 홈 아래 .local/state; Windows는
 // LOCALAPPDATA 아래)을 순수 Node로 재현한다.
 export function defaultGuardStateDir({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
@@ -146,7 +146,7 @@ export function defaultGuardStateDir({ platform = process.platform, env = proces
   return path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "guard");
 }
 
-// outputDir을 pwd -P와 같은 뜻으로 resolve한다: scan-sbom.sh --ui가 SBOM_UI_HOST_DIR을
+// outputDir을 pwd -P와 같은 뜻으로 resolve한다: bomlens.sh --ui가 SBOM_UI_HOST_DIR을
 // resolve하는 것과 맞춰, 심볼릭 링크가 낀 폴더를 골라도 CLI로 같은 폴더를 스캔했을 때와
 // 같은 가드 상태 키가 나오게 한다. 아직 없는 폴더는 만들고(도커가 마운트 시 자동 생성하던
 // 것과 같은 효과), 만들거나 resolve하지 못하면 원래 문자열 그대로 최선 노력으로 진행한다
@@ -176,7 +176,7 @@ export function imageEnvArgs(images = {}) {
 
 // 프록시 설정(HTTP_PROXY, HTTPS_PROXY, NO_PROXY와 소문자 이름)을 이름만 docker run 인자로
 // 변환한다(순수). 값은 docker가 이 프로세스의 환경에서 읽으므로 인자에 남지 않는다.
-// scan-sbom.sh --ui, sbom-ui.bat과 같은 규칙: 이 기기의 루프백(127.x, localhost, [::1])을
+// bomlens.sh --ui, bomlens-ui.bat과 같은 규칙: 이 기기의 루프백(127.x, localhost, [::1])을
 // 가리키는 프록시는 컨테이너 안에서는 컨테이너 자신이므로 넘기지 않는다. server.py가
 // 받은 값을 스캔 컨테이너에 다시 넘긴다.
 export const PROXY_ENV_NAMES = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"];
@@ -193,7 +193,7 @@ export function proxyEnvArgs({ env = process.env } = {}) {
 }
 
 // TLS를 검사하는 프록시의 CA 번들(SBOM_EXTRA_CA_CERTS, PEM)을 docker run 인자로 변환한다.
-// scan-sbom.sh --ui와 같은 규칙: 읽기 전용으로 /bomlens-ca/extra.pem에 붙이고
+// bomlens.sh --ui와 같은 규칙: 읽기 전용으로 /bomlens-ca/extra.pem에 붙이고
 // BOMLENS_EXTRA_CA_CERTS로 그 경로를 알린다. UI 컨테이너가 띄우는 형제 컨테이너는
 // --volumes-from으로 같은 파일을 본다. 읽을 수 없거나 PEM 인증서가 없는 파일, 또는 경로에
 // 쉼표나 큰따옴표가 있어 --mount 값을 나눠 버리는 파일이면 시작하지 않고 그 경로와 함께
@@ -224,7 +224,7 @@ export function extraCaArgs({ env = process.env, readFile = (p) => fs.readFileSy
 }
 
 // 추가 스캔 대상 폴더(--ui --mount의 데스크톱판)를 docker run 인자로 변환한다(순수 —
-// 단위 테스트 가능). scan-sbom.sh와 같은 규칙: 폴더 이름을 안전한 문자로 정리해
+// 단위 테스트 가능). bomlens.sh와 같은 규칙: 폴더 이름을 안전한 문자로 정리해
 // /scan-targets/<이름>에 읽기 전용으로 붙이고, 겹치면 -2, -3을 덧붙인다. 서버에는
 // SBOM_UI_SCAN_ROOTS("<컨테이너 경로>|<호스트 경로>" 줄 단위)로 전달한다.
 export function scanMountArgs(dirs = []) {
@@ -243,7 +243,7 @@ export function scanMountArgs(dirs = []) {
     let unique = name;
     for (let n = 2; seen.has(unique); n += 1) unique = `${name}-${n}`;
     seen.add(unique);
-    // pwd -P와 같은 목적: scan-sbom.sh --ui가 SBOM_UI_HOST_DIR을 resolve하는 것과
+    // pwd -P와 같은 목적: bomlens.sh --ui가 SBOM_UI_HOST_DIR을 resolve하는 것과
     // 맞춰, 심볼릭 링크로 고른 폴더도 실제 경로로 가드 상태 키를 만든다. 존재하지
     // 않거나(테스트 픽스처) 권한 문제로 resolve가 안 되면 원래 표기를 그대로 쓴다
     // (최선 노력 — 마운트 자체는 여전히 되므로 스캔을 막을 이유가 아니다).
@@ -261,7 +261,7 @@ export function scanMountArgs(dirs = []) {
 }
 
 // 사용자의 Maven, Gradle 설정 파일을 UI 컨테이너에 읽기 전용으로 붙이는 docker run 인자(순수 —
-// 단위 테스트 가능). scan-sbom.sh의 경로 규칙과 같다: ~/.m2의 settings.xml과
+// 단위 테스트 가능). bomlens.sh의 경로 규칙과 같다: ~/.m2의 settings.xml과
 // settings-security.xml은 /bomlens-settings/m2/ 아래로, ~/.gradle의 gradle.properties,
 // init.gradle, init.gradle.kts와 init.d 폴더는 /bomlens-settings/gradle/ 아래로 붙인다.
 // 실제로 있는 것만 붙인다(없는 파일을 -v로 주면 엔진이 빈 폴더를 만든다). 파일 내용은 읽지
@@ -290,7 +290,7 @@ export function settingsMountArgs({
 }
 
 // 사용자의 Maven 로컬 저장소를 UI 컨테이너에 읽기 전용으로 붙이는 docker run 인자(순수,
-// 단위 테스트 가능). scan-sbom.sh의 maven_user_repository(source-detect.sh)와 같은 규칙이다.
+// 단위 테스트 가능). bomlens.sh의 maven_user_repository(source-detect.sh)와 같은 규칙이다.
 // ~/.m2/settings.xml의 <localRepository>(주석 밖, ${user.home}은 홈으로 바꾼다)가 있으면
 // 그 폴더를, 없으면 ~/.m2/repository를 쓴다. 다른 속성을 쓰거나 절대 경로가 아니면 추측하지
 // 않는다. 폴더가 실제로 있을 때만 붙이고, BOMLENS_MAVEN_USER_REPOSITORY가 false나 0이면
@@ -331,7 +331,7 @@ export function mavenRepositoryMountArgs({
 
 // 사용자의 Gradle 의존성 캐시(modules-2가 든 폴더, GRADLE_USER_HOME이 있으면 그 아래 caches,
 // 없으면 ~/.gradle/caches)와 래퍼 배포본 폴더(wrapper/dists)를 읽기 전용으로 붙이는 docker run
-// 인자(순수, 단위 테스트 가능). scan-sbom.sh의 gradle_user_cache_dirs와 같은 규칙이다. 있는 폴더만
+// 인자(순수, 단위 테스트 가능). bomlens.sh의 gradle_user_cache_dirs와 같은 규칙이다. 있는 폴더만
 // 붙이고, BOMLENS_GRADLE_USER_CACHE가 false 또는 0이면 아무것도 붙이지 않는다. 형제 cdxgen
 // 컨테이너는 --volumes-from으로 물려받고, build-prep.sh가 Gradle 빌드일 때만 읽는다.
 export const GRADLE_USER_CACHE_TARGET = "/bomlens-user-cache/gradle";
@@ -397,7 +397,7 @@ export function defaultAndroidBuildDir({ resourcesPath = process.resourcesPath, 
 // 호스트의 Docker 엔진을 컨테이너에 연결하는 마운트. UI 컨테이너가 언어별 cdxgen 이미지를
 // 띄우려면 호스트 엔진에 접근해야 한다. Windows 명명 파이프(\\.\pipe\docker_engine)는 Docker
 // Desktop만 특수처리하고 Rancher Desktop은 거부하므로(invalid volume name), 양쪽 모두 지원하고
-// 컨테이너 엔트리포인트가 실제로 요구하는 유닉스 소켓을 쓴다. (sbom-ui.bat과 동일하게 정렬)
+// 컨테이너 엔트리포인트가 실제로 요구하는 유닉스 소켓을 쓴다. (bomlens-ui.bat과 동일하게 정렬)
 function engineMount() {
   return "/var/run/docker.sock:/var/run/docker.sock";
 }

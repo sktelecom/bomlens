@@ -25,20 +25,20 @@ For any input form, adding `--all --generate-only` produces all four at once (th
 
 > **Windows**: the commands here are for macOS/Linux. Pick one of the following. See [First scan](../start/first-scan.md) for installation.
 >
-> - Replace `./scripts/scan-sbom.sh` with `scripts\scan-sbom.bat` (needs Git Bash).
+> - Replace `./scripts/bomlens.sh` with `scripts\bomlens.bat` (needs Git Bash).
 > - Under WSL2, run the commands as-is.
-> - To work without a command line, double-click `scripts\sbom-ui.bat`.
+> - To work without a command line, double-click `scripts\bomlens-ui.bat`.
 
 ```bash
 # Docker 20.10+ required. The first scan pulls the scanner image of your release.
 
 # For convenience, keep the script path in a variable.
-SBOM=/path/to/bomlens/scripts/scan-sbom.sh
+SBOM=/path/to/bomlens/scripts/bomlens.sh
 ```
 
 ## At a glance
 
-`$SBOM` in every command below is the script path variable from [Common setup](#common-setup) — if you skipped that step, put the full path to `scan-sbom.sh` in its place.
+`$SBOM` in every command below is the script path variable from [Common setup](#common-setup) — if you skipped that step, put the full path to `bomlens.sh` in its place.
 
 | Input form | Mode | Core command (summary) | Deliverables |
 |------------|------|------------------------|--------------|

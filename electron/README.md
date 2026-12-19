@@ -27,7 +27,7 @@ container.
    causes (proxy, DNS, auth, disk, missing tag) come from
    `lib/pullprogress.mjs`.
 3. It starts a `MODE=UI` container. The mount configuration matches
-   `scripts/sbom-ui.bat` (the engine socket and an `sbom-output` output
+   `scripts/bomlens-ui.bat` (the engine socket and an `sbom-output` output
    folder under the home directory). The engine mount uses the Unix socket
    `/var/run/docker.sock` rather than a Windows named pipe, because Rancher
    Desktop rejects named pipes with `invalid volume name` (see

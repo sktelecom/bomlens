@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The commands are now `scripts/bomlens.sh`, `scripts/bomlens.bat` and `scripts/bomlens-ui.bat`. `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs the new script. The CLI archives carry both sets of names.
+- In `bomlens-result.json`, the engine component of the input fingerprint that names the command-line script is now `bomlens.sh`.
+
 ### Added
 
 - `binarykb.py extract` reads release sources into a per-release cache, with `--jobs` for parallel reads, and `binarykb.py build --cache` builds the binary knowledge base from those entries, so sources can be processed in parts and deleted as they are read.

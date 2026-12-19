@@ -14,19 +14,19 @@ description: Gradle로 빌드하는 안드로이드 앱을 스캔합니다. 준�
 
 ## 어떻게 스캔하나요?
 
-데스크톱 앱이나 웹 UI에서는 프로젝트 폴더를 추가하고 스캔을 실행합니다. SDK 이미지가 없으면 이유를 설명하고 구글 약관 링크를 보여 주는 대화상자가 뜹니다. 데스크톱 앱과 Windows 실행 파일 `sbom-ui.bat`에서는 동의하면 대화상자가 이미지를 한 번 빌드합니다. `scan-sbom.sh --ui`나 `docker run`으로 띄운 웹 UI는 이미지를 직접 빌드할 수 없어서, 대화상자가 직접 실행할 `docker build` 명령을 보여 줍니다. 저장소를 복제해 쓰고 있으면 그 복제본의 `docker/android` 폴더에서 빌드하고, 그렇지 않으면 GitHub에서 사용 중인 릴리스의 태그로 빌드 파일을 읽습니다. 릴리스 버전을 알 수 없으면 `main` 브랜치를 읽습니다. 이미지가 생기면 새 스캔 화면에서 스캔을 다시 시작하세요.
+데스크톱 앱이나 웹 UI에서는 프로젝트 폴더를 추가하고 스캔을 실행합니다. SDK 이미지가 없으면 이유를 설명하고 구글 약관 링크를 보여 주는 대화상자가 뜹니다. 데스크톱 앱과 Windows 실행 파일 `bomlens-ui.bat`에서는 동의하면 대화상자가 이미지를 한 번 빌드합니다. `bomlens.sh --ui`나 `docker run`으로 띄운 웹 UI는 이미지를 직접 빌드할 수 없어서, 대화상자가 직접 실행할 `docker build` 명령을 보여 줍니다. 저장소를 복제해 쓰고 있으면 그 복제본의 `docker/android` 폴더에서 빌드하고, 그렇지 않으면 GitHub에서 사용 중인 릴리스의 태그로 빌드 파일을 읽습니다. 릴리스 버전을 알 수 없으면 `main` 브랜치를 읽습니다. 이미지가 생기면 새 스캔 화면에서 스캔을 다시 시작하세요.
 
 명령줄에서는 SDK 이미지가 없으면 스캔이 시작되기 전에 멈추고, API 레벨이 채워진 `docker build` 명령을 출력합니다. 그 명령을 한 번 실행하고(이것이 [구글 SDK 약관](https://developer.android.com/studio/terms)에 동의하는 것입니다) 스캔을 다시 실행하세요.
 
 ```bash
-./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./my-android-app --generate-only
+./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target ./my-android-app --generate-only
 ```
 
 빌드 레시피는 `docker/android/Dockerfile`이며, CLI 내려받기 파일과 저장소 클론에 모두 들어 있습니다.
 
 ## 사내망이 HTTPS를 검사하면 어떻게 하나요?
 
-SDK 이미지를 만들 때는 `dl.google.com`에서 안드로이드 명령줄 도구와 플랫폼을 내려받습니다. HTTPS를 검사하는 프록시는 이 통신을 회사 인증서(CA)로 다시 서명하는데, 이미지 빌드는 그 CA를 신뢰하지 않습니다. `SBOM_EXTRA_CA_CERTS`는 스캔 컨테이너에만 적용되고 `docker build`에는 적용되지 않으므로 여기서는 도움이 되지 않습니다. 빌드는 `curl: (60) SSL certificate problem`으로 멈추거나, `[build] ERROR: sdk-install: Android platform ... was not installed`와 함께 `sdkmanager`의 `PKIX path building failed` 줄을 출력하고 멈춥니다. 데스크톱 앱과 `sbom-ui.bat`의 대화상자도 같은 레시피를 실행하므로 똑같이 실패합니다. 이때는 CA를 넣어 이미지를 직접 빌드하세요.
+SDK 이미지를 만들 때는 `dl.google.com`에서 안드로이드 명령줄 도구와 플랫폼을 내려받습니다. HTTPS를 검사하는 프록시는 이 통신을 회사 인증서(CA)로 다시 서명하는데, 이미지 빌드는 그 CA를 신뢰하지 않습니다. `SBOM_EXTRA_CA_CERTS`는 스캔 컨테이너에만 적용되고 `docker build`에는 적용되지 않으므로 여기서는 도움이 되지 않습니다. 빌드는 `curl: (60) SSL certificate problem`으로 멈추거나, `[build] ERROR: sdk-install: Android platform ... was not installed`와 함께 `sdkmanager`의 `PKIX path building failed` 줄을 출력하고 멈춥니다. 데스크톱 앱과 `bomlens-ui.bat`의 대화상자도 같은 레시피를 실행하므로 똑같이 실패합니다. 이때는 CA를 넣어 이미지를 직접 빌드하세요.
 
 1. 레시피 폴더를 복사하고, 회사 CA를 `company-ca.pem` 이름의 PEM 파일로 Dockerfile 옆에 둡니다.
 

@@ -15,7 +15,7 @@ matched strings, the score, the files and their hash) and takes a decision from 
   1 confirm   2 exclude   3 correct the version   4 later      j/k or arrows move      u undo
 
 `exclude` and a version correction ask for a reason. The decisions are downloaded as a JSON list that
-`scan-sbom.sh --kb-decisions` reads; an entry carries the hash of the evidence file, so a file that
+`bomlens.sh --kb-decisions` reads; an entry carries the hash of the evidence file, so a file that
 changed goes back to review. The page needs no server and loads nothing from the network. Decisions
 are also kept in the browser's local storage while the page is open, so a closed tab loses nothing.
 """

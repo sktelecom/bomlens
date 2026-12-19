@@ -259,7 +259,7 @@ cdxgen publishes no Android-SDK-bearing image and marks Android as having no tra
 docker build --build-arg ANDROID_API=35 -t bomlens-android-sdk35 docker/android
 ```
 
-`scan-sbom.sh` detects the project's `compileSdk` and prints this command when the matching image is missing. `ANDROID_IMAGE_PREFIX` points it at an image built elsewhere — including the `ghcr.io/sktelecom/bomlens-android-sdk<API>` images published up to v1.9.0, before this was decided. Those are left in place so scans on released versions keep working; nothing new is pushed to them.
+`bomlens.sh` detects the project's `compileSdk` and prints this command when the matching image is missing. `ANDROID_IMAGE_PREFIX` points it at an image built elsewhere — including the `ghcr.io/sktelecom/bomlens-android-sdk<API>` images published up to v1.9.0, before this was decided. Those are left in place so scans on released versions keep working; nothing new is pushed to them.
 
 The image holds no BomLens code, so it is not covered by our Apache-2.0 grant. What it contains:
 

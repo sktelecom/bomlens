@@ -71,7 +71,7 @@ Prefer no command line? See the [no-CLI quick start](../start/no-cli.md) first. 
 Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by itself.
 
 ```bash
-./scripts/scan-sbom.sh --project supplier-app --version 2.0.0 \
+./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
   --analyze "./supplier-sbom.json" \
   --conformance-profile skt-submission \
   --generate-only

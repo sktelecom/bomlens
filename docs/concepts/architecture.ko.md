@@ -8,7 +8,7 @@ BomLens의 전체 시스템 구조와, 스캔 파이프라인에서 각 도구�
 
 입력 형태별 도구 흐름(ScanCode와 SCANOSS 옵션을 포함한 소스코드, 펌웨어, 받은 SBOM, AI 모델)은 [입력 형태별 파이프라인](pipeline-by-input.ko.md)을 참고하세요.
 
-> 이 문서는 현재 구현된 2단계(2-stage) 아키텍처를 기준으로 작성되었습니다. 소스 코드의 Stage 1 라우팅(언어 감지 후 cdxgen 공식 언어 이미지 실행)은 `scripts/scan-sbom.sh`에 구현되어 동작합니다.
+> 이 문서는 현재 구현된 2단계(2-stage) 아키텍처를 기준으로 작성되었습니다. 소스 코드의 Stage 1 라우팅(언어 감지 후 cdxgen 공식 언어 이미지 실행)은 `scripts/bomlens.sh`에 구현되어 동작합니다.
 
 ## 한눈에 보기
 
@@ -19,7 +19,7 @@ BomLens는 두 종류의 Docker 이미지가 협력하는 2단계 파이프라�
 
 ![BomLens 2단계 파이프라인: 언어별 cdxgen 이미지 또는 syft가 bom.json을 만들고 bomlens 이미지가 후처리한다](../images/diagrams/architecture-overview.ko.png)
 
-오케스트레이션의 단일 진입점은 `scripts/scan-sbom.sh`(Windows는 `scan-sbom.bat`)이며, 사용자는 이 스크립트 하나만 호출합니다.
+오케스트레이션의 단일 진입점은 `scripts/bomlens.sh`(Windows는 `bomlens.bat`)이며, 사용자는 이 스크립트 하나만 호출합니다.
 
 ## 왜 2단계인가
 
@@ -65,12 +65,12 @@ BomLens는 두 종류의 Docker 이미지가 협력하는 2단계 파이프라�
 sequenceDiagram
     autonumber
     actor U as 사용자
-    participant S as scan-sbom.sh
+    participant S as bomlens.sh
     participant D as Docker
     participant L as Stage1 언어 이미지
     participant P as bomlens (run-scan)
 
-    U->>S: scan-sbom.sh --project App --version 1.0 --all
+    U->>S: bomlens.sh --project App --version 1.0 --all
     S->>S: 인자 파싱 · 대상 타입 감지
     rect rgb(227,242,253)
     note over S,L: Stage 1: 생성
@@ -94,7 +94,7 @@ sequenceDiagram
 
 ### 소스 코드 (`MODE=SOURCE`): cdxgen 언어 이미지
 
-`scan-sbom.sh`가 `detect_lang()`으로 프로젝트 언어를 감지하고, `img_for_lang()`으로 해당 cdxgen 공식 언어 이미지를 골라 pull한 뒤, 그 이미지 안에서 `build-prep.sh`를 실행합니다(`scripts/scan-sbom.sh`, 언어 감지는 `docker/lib/source-detect.sh`). 후처리 경량 이미지에는 언어 toolchain이 없으므로, 생성은 전적으로 언어 이미지가 담당합니다.
+`bomlens.sh`가 `detect_lang()`으로 프로젝트 언어를 감지하고, `img_for_lang()`으로 해당 cdxgen 공식 언어 이미지를 골라 pull한 뒤, 그 이미지 안에서 `build-prep.sh`를 실행합니다(`scripts/bomlens.sh`, 언어 감지는 `docker/lib/source-detect.sh`). 후처리 경량 이미지에는 언어 toolchain이 없으므로, 생성은 전적으로 언어 이미지가 담당합니다.
 
 언어별 cdxgen 이미지 매핑은 다음과 같습니다 (`docker/lib/source-detect.sh`의 `img_for_lang()`, 태그는 `CDXGEN_TAG`로 고정). 이 이미지는 cdxgen 프로젝트가 `ghcr.io/cdxgen`에 배포하며, 각 언어를 처음 스캔할 때 내려받습니다. 자세한 내용은 [의존성을 해석하는 방식](dependency-resolution.ko.md#빌드-도구는-어디에-있나)에 있습니다.
 
@@ -151,7 +151,7 @@ sequenceDiagram
 
 ## 입력 타입별 분기
 
-`scan-sbom.sh`는 `--git`/`--analyze`/`--firmware`와 `--target` 값을 보고 모드를 자동 결정합니다.
+`bomlens.sh`는 `--git`/`--analyze`/`--firmware`와 `--target` 값을 보고 모드를 자동 결정합니다.
 
 위에서부터 순차로 판정합니다(먼저 맞는 분기 채택).
 
@@ -190,7 +190,7 @@ flowchart TD
 
 ## 플래그 ↔ 단계 매핑
 
-CLI 플래그가 어떤 환경변수로 변환되어 어느 단계를 켜는지 정리합니다 (`scan-sbom.sh`가 변환해 `entrypoint.sh`로 전달).
+CLI 플래그가 어떤 환경변수로 변환되어 어느 단계를 켜는지 정리합니다 (`bomlens.sh`가 변환해 `entrypoint.sh`로 전달).
 
 | 플래그 | 환경변수 | 켜지는 단계 |
 |--------|----------|-------------|
@@ -249,7 +249,7 @@ CLI 플래그가 어떤 환경변수로 변환되어 어느 단계를 켜는지 
 - 재현성: 도구 버전을 `ARG`로 고정, `--byte-stable`로 바이트 동일 출력.
 - 표준 준수: CycloneDX 스펙 준수. 기본은 1.6, `--spec-version 1.7`이면 1.7.
 - 견고성: 후처리 단계는 실패해도 전체 스캔을 중단시키지 않음.
-- 단일 인터페이스: 모든 언어·모드를 `scan-sbom.sh` 하나로 호출.
+- 단일 인터페이스: 모든 언어·모드를 `bomlens.sh` 하나로 호출.
 
 ## 역할 분담 (TRUSCA)
 

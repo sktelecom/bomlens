@@ -51,7 +51,7 @@ cd docker && docker build -t sbom-scanner:local .
 
 # 기본 동작 확인
 cd examples/nodejs
-../../scripts/scan-sbom.sh --project "NodeExample" --version "1.0.0" --generate-only
+../../scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --generate-only
 ```
 
 ## Pull Request 절차

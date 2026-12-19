@@ -21,7 +21,7 @@ One tool, BomLens, produces both layers; only the input changes. The requirement
 
 ## Common setup
 
-> **Windows**: the commands here are for macOS/Linux. See [First scan](../start/first-scan.md) for the `scan-sbom.bat` and WSL2 equivalents.
+> **Windows**: the commands here are for macOS/Linux. See [First scan](../start/first-scan.md) for the `bomlens.bat` and WSL2 equivalents.
 
 ```bash
 # Docker 20.10+ required. The first scan pulls the scanner image of your release.
@@ -29,7 +29,7 @@ One tool, BomLens, produces both layers; only the input changes. The requirement
 # Keep the script path in a variable, and send every layer's output to one
 # shared directory (each still lands in its own {project}_{version}/ subfolder
 # under it — see "Where outputs go" in the CLI reference).
-SBOM=/path/to/bomlens/scripts/scan-sbom.sh
+SBOM=/path/to/bomlens/scripts/bomlens.sh
 OUT=/path/to/server-sboms
 ```
 

@@ -7,7 +7,7 @@
 #
 # Usage: tests/test-deep-license-image.sh <deep-license-image> [<base-image>]
 #
-# Scans examples/nodejs with scripts/scan-sbom.sh and checks the result
+# Scans examples/nodejs with scripts/bomlens.sh and checks the result
 # manifest (bomlens-result.json) the way tests/test-engine-contract.sh does
 # for the scripts:
 #   - with --deep-license on the deep-license image: the deep-license step is
@@ -33,11 +33,11 @@ fail() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL +
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# scan <name> <image> [extra scan-sbom.sh flags...] - prints the manifest path.
+# scan <name> <image> [extra bomlens.sh flags...] - prints the manifest path.
 scan() {
     local name="$1" image="$2"; shift 2
     SBOM_SCANNER_IMAGE="$image" SBOM_DEEP_LICENSE_IMAGE="$image" \
-        bash "$ROOT_DIR/scripts/scan-sbom.sh" --project dl --version 1.0 \
+        bash "$ROOT_DIR/scripts/bomlens.sh" --project dl --version 1.0 \
         --target "$ROOT_DIR/examples/nodejs" --generate-only --output-dir "$WORK/$name" "$@" \
         > "$WORK/$name.log" 2>&1
     printf '%s' "$WORK/$name/dl_1.0/bomlens-result.json"
@@ -132,7 +132,7 @@ if [ -n "$BASE_IMAGE" ]; then
         || fail "deep-license is $(step_of "$M")" "$(tail -20 "$WORK/base-dl.log")"
     echo "== --deep-license when the scancode image cannot be pulled =="
     SBOM_SCANNER_IMAGE="$BASE_IMAGE" SBOM_DEEP_LICENSE_IMAGE="bomlens-test/no-such-image:0" \
-        bash "$ROOT_DIR/scripts/scan-sbom.sh" --project dl --version 1.0 \
+        bash "$ROOT_DIR/scripts/bomlens.sh" --project dl --version 1.0 \
         --target "$ROOT_DIR/examples/nodejs" --generate-only --output-dir "$WORK/nopull" --deep-license \
         > "$WORK/nopull.log" 2>&1
     rc=$?

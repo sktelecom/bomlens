@@ -9,14 +9,16 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 ## 옵션 레퍼런스
 
 ```bash
-./scripts/scan-sbom.sh [옵션]
+./scripts/bomlens.sh [옵션]
 ```
+
+옛 이름 `scan-sbom.sh`, `scan-sbom.bat`, `sbom-ui.bat`도 계속 동작합니다. 안내 한 줄을 출력한 뒤 각각 `bomlens.sh`, `bomlens.bat`, `bomlens-ui.bat`를 실행합니다. v1.15.16까지의 릴리스에는 옛 이름만 들어 있습니다.
 
 > **Windows 사용자**: 위 명령은 macOS/Linux 기준입니다. 다음 중 하나를 고르세요. 설치는 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
 >
-> - `./scripts/scan-sbom.sh`를 `scripts\scan-sbom.bat`로 바꿔 실행합니다 (Git Bash 필요).
+> - `./scripts/bomlens.sh`를 `scripts\bomlens.bat`로 바꿔 실행합니다 (Git Bash 필요).
 > - WSL2에서는 명령을 그대로 실행합니다.
-> - CLI 없이 쓰려면 `scripts\sbom-ui.bat`을 더블클릭하거나 데스크톱 앱을 내려받으세요.
+> - CLI 없이 쓰려면 `scripts\bomlens-ui.bat`을 더블클릭하거나 데스크톱 앱을 내려받으세요.
 
 | 옵션 | 기본값 | 설명 |
 |------|--------|------|
@@ -94,16 +96,16 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `SBOM_GO_VULNDB` | — | 이미지에 든 스냅숏 대신 읽을 이 호스트의 Go 취약점 데이터베이스 내보내기 파일(https://vuln.go.dev/vulndb.zip 의 `vulndb.zip` 또는 그 압축을 푼 폴더). 읽기 전용으로 마운트. 내려받은 데이터베이스로 바꾸지 않으며, `BOMLENS_GO_VULNDB_MAX_AGE_DAYS`보다 오래됐으면 열화로 기록 |
 | `SBOM_DEEP_LICENSE_IMAGE` | 같은 조건에서 `SBOM_SCANNER_IMAGE`를 따른다. 조건에 맞지 않으면 `SBOM_SCANNER_IMAGE` 자체, 둘 다 없으면 `ghcr.io/sktelecom/bomlens-deep-license:latest` | `--deep-license`(scancode)일 때 소스 스캔의 후처리 단계를 실행할 이미지 |
 | `SBOM_OUTPUT_FLAT` | — | `1`로 두면 실행별 하위 폴더 없이 산출물을 베이스에 평면으로 저장(격리 이전 배치, 옛 경로를 기대하는 CI용) |
-| `UI_PORT` | `8080` | `--ui`에서 이 컴퓨터가 쓰는 포트. 이미 사용 중이면 주소를 출력하기 전에 멈추고 쓸 수 있는 포트를 알려 줍니다. 예: `UI_PORT=8081 ./scripts/scan-sbom.sh --ui` |
+| `UI_PORT` | `8080` | `--ui`에서 이 컴퓨터가 쓰는 포트. 이미 사용 중이면 주소를 출력하기 전에 멈추고 쓸 수 있는 포트를 알려 줍니다. 예: `UI_PORT=8081 ./scripts/bomlens.sh --ui` |
 | `SBOM_OUTPUT_DIR` | `~/sbom-output` | 데스크톱 앱과 웹 UI의 산출물 베이스(CLI는 대신 `--output-dir` 사용). 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더에 저장 |
-| `SBOM_UI_MOUNT_DIR` | — | CLI 인자를 받지 않는 Windows 실행 파일 `sbom-ui.bat`용: 웹 UI의 폴더 선택 입력에 읽기 전용 대상으로 추가할 폴더 하나(`--ui --mount`의 더블클릭 대응). `& ^ | < >` 가 없는 경로를 쓸 것 — 런처는 이런 문자가 있으면 잘못된 마운트를 Docker에 넘기는 대신 거부한다 |
+| `SBOM_UI_MOUNT_DIR` | — | CLI 인자를 받지 않는 Windows 실행 파일 `bomlens-ui.bat`용: 웹 UI의 폴더 선택 입력에 읽기 전용 대상으로 추가할 폴더 하나(`--ui --mount`의 더블클릭 대응). `& ^ | < >` 가 없는 경로를 쓸 것 — 런처는 이런 문자가 있으면 잘못된 마운트를 Docker에 넘기는 대신 거부한다 |
 | `SBOM_LANG` | 시스템 로캘 | Windows 런처와 데스크톱 앱의 언어. `en` 또는 `ko`. 한국어가 아니면 영어로 표시된다 |
-| `SBOM_BASH` | 자동 감지 | `scan-sbom.bat`용: Git Bash의 `bash.exe` 경로를 직접 지정(예: `C:\Program Files\Git\bin\bash.exe`). 런처가 PATH의 git으로 자동 감지를 시도했으나 WSL이나 WindowsApps 별칭이 아닌 실제 Git Bash를 못 찾았을 때 쓴다 |
-| `CDXGEN_IMAGE_PREFIX` | `ghcr.io/cdxgen/` | 소스 스캔의 cdxgen 이미지(언어 이미지와 올인원 이미지)를 받아 오는 곳으로, 이미지 이름 앞부분 전체다. ghcr.io에 접속할 수 없는 네트워크에서는 같은 이미지를 둔 레지스트리 미러로 지정한다(예: `registry.example/mirror/cdxgen/`). 이미지 이름과 태그는 그대로다. 웹 UI의 소스 스캔(`--ui`, `sbom-ui.bat`, 데스크톱 앱)에도 전달하고, Android SDK 이미지를 빌드할 때는 `--build-arg`로 넘긴다(이 빌드는 기반 이미지를 다이제스트로 고정하므로, 미러는 pull-through 캐시이거나 모든 플랫폼을 복사한 것이어야 한다) |
+| `SBOM_BASH` | 자동 감지 | `bomlens.bat`용: Git Bash의 `bash.exe` 경로를 직접 지정(예: `C:\Program Files\Git\bin\bash.exe`). 런처가 PATH의 git으로 자동 감지를 시도했으나 WSL이나 WindowsApps 별칭이 아닌 실제 Git Bash를 못 찾았을 때 쓴다 |
+| `CDXGEN_IMAGE_PREFIX` | `ghcr.io/cdxgen/` | 소스 스캔의 cdxgen 이미지(언어 이미지와 올인원 이미지)를 받아 오는 곳으로, 이미지 이름 앞부분 전체다. ghcr.io에 접속할 수 없는 네트워크에서는 같은 이미지를 둔 레지스트리 미러로 지정한다(예: `registry.example/mirror/cdxgen/`). 이미지 이름과 태그는 그대로다. 웹 UI의 소스 스캔(`--ui`, `bomlens-ui.bat`, 데스크톱 앱)에도 전달하고, Android SDK 이미지를 빌드할 때는 `--build-arg`로 넘긴다(이 빌드는 기반 이미지를 다이제스트로 고정하므로, 미러는 pull-through 캐시이거나 모든 플랫폼을 복사한 것이어야 한다) |
 | `CDXGEN_JAVA_IMAGE` | - | Java 소스 스캔에 쓸 cdxgen 이미지로, 전체 이미지 참조로 지정한다(예: `registry.example/jdk22/cdxgen-java22:1`). `ghcr.io/cdxgen/` 이름은 다른 cdxgen 이미지처럼 `CDXGEN_IMAGE_PREFIX`를 거쳐 받는다. 지정하지 않으면 Gradle 빌드가 선언한 Java 툴체인과 래퍼의 Gradle 버전에 따라 `cdxgen-temurin-java8`, `cdxgen-java11`, `cdxgen-java17`, `cdxgen-temurin-java21`, `cdxgen-temurin-java24`, `cdxgen-temurin-java25` 중에서 고른다. 둘 다 없으면 `cdxgen-temurin-java21`이고, 둘을 함께 맞추는 이미지가 없으면 경고한다([Java (Gradle)](ecosystems.ko.md#java-gradle)). 지정하면 Gradle이 툴체인의 JDK를 찾지 못해 실패했을 때 그 JDK가 있는 이미지에서 다시 실행하는 동작도 꺼진다. `CDXGEN_IMAGE_PREFIX`처럼 웹 UI에도 전달한다 |
-| `SBOM_PULL` | `missing` | 스캐너 이미지 다운로드 정책. `scan-sbom.sh`와 Windows 런처 모두에 적용된다. 웹 UI 컨테이너에도 전달되어(`--ui`, Windows 런처, 데스크톱 앱) Java 재실행 이미지를 받을지 정한다. `missing`(기본)은 이미지가 없을 때만 받고, 이미 있으면 백그라운드에서 조용히 새 이미지가 있는지 확인한다(시간 상한을 두고 최선을 다하는 방식이라, 확인이 멎거나 오프라인이면 그냥 포기하고 로컬 이미지로 진행한다). 새 이미지가 생기는 것은 `:latest` 같은 이동 태그뿐이고, 릴리스 태그는 바뀌지 않는다. `always`는 매번 멈춰서 다시 받고, 실패하면 실행 자체를 중단한다. `never`는 네트워크를 전혀 쓰지 않고, 이미지가 없으면 실행을 중단한다. `--deep-cve`나 `--deep-license`에 필요한 opt-in 이미지는 없을 때 한 번 받는다(`always`는 실행마다 한 번). 받는 동안 docker 진행 상황을 보여 주고 시간 제한은 두지 않는다. `always`에서 받기에 실패하면 이미 있는 이미지를 쓰고, 오프라인이거나 `never`라서 이미지를 아예 구할 수 없으면 그 사실을 알리고 그 이미지 없이 스캔을 이어 간다 |
+| `SBOM_PULL` | `missing` | 스캐너 이미지 다운로드 정책. `bomlens.sh`와 Windows 런처 모두에 적용된다. 웹 UI 컨테이너에도 전달되어(`--ui`, Windows 런처, 데스크톱 앱) Java 재실행 이미지를 받을지 정한다. `missing`(기본)은 이미지가 없을 때만 받고, 이미 있으면 백그라운드에서 조용히 새 이미지가 있는지 확인한다(시간 상한을 두고 최선을 다하는 방식이라, 확인이 멎거나 오프라인이면 그냥 포기하고 로컬 이미지로 진행한다). 새 이미지가 생기는 것은 `:latest` 같은 이동 태그뿐이고, 릴리스 태그는 바뀌지 않는다. `always`는 매번 멈춰서 다시 받고, 실패하면 실행 자체를 중단한다. `never`는 네트워크를 전혀 쓰지 않고, 이미지가 없으면 실행을 중단한다. `--deep-cve`나 `--deep-license`에 필요한 opt-in 이미지는 없을 때 한 번 받는다(`always`는 실행마다 한 번). 받는 동안 docker 진행 상황을 보여 주고 시간 제한은 두지 않는다. `always`에서 받기에 실패하면 이미 있는 이미지를 쓰고, 오프라인이거나 `never`라서 이미지를 아예 구할 수 없으면 그 사실을 알리고 그 이미지 없이 스캔을 이어 간다 |
 | `SBOM_IMAGE_TAR` | — | `docker save`로 만든 이미지 tar 경로. Windows 런처가 pull 대신 이 파일을 불러온다. 스크립트 옆에 `bomlens-image.tar`가 있으면 자동으로 사용한다. `SBOM_PULL=never`와 함께 쓰면 완전 오프라인 설치가 된다 |
-| `BOMLENS_SKIP_DISK_CHECK` | 미지정 | `1`로 두면 디스크 여유 공간 점검을 건너뛴다. 처음 스캔할 때 이미지를 내려받기 전에 `scan-sbom.sh`가 이미지가 디스크에서 차지하는 크기(언어 이미지 3~16GB, .NET 14.7GB, 안드로이드 SDK 이미지 6.3GB)를 알리고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 내려받기 전에 멈춘다. 웹 UI에서는 같은 점검이 경고만 한다. 여유 공간을 읽지 못하면 멈추지 않고 경고만 한다. 크기가 기록되지 않은 이미지는 점검하지 않는다 |
+| `BOMLENS_SKIP_DISK_CHECK` | 미지정 | `1`로 두면 디스크 여유 공간 점검을 건너뛴다. 처음 스캔할 때 이미지를 내려받기 전에 `bomlens.sh`가 이미지가 디스크에서 차지하는 크기(언어 이미지 3~16GB, .NET 14.7GB, 안드로이드 SDK 이미지 6.3GB)를 알리고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 내려받기 전에 멈춘다. 웹 UI에서는 같은 점검이 경고만 한다. 여유 공간을 읽지 못하면 멈추지 않고 경고만 한다. 크기가 기록되지 않은 이미지는 점검하지 않는다 |
 | `BOMLENS_MAVEN_USER_REPOSITORY` | 켜짐 | `false`(또는 `0`)로 두면 소스 스캔에 사용자의 Maven 로컬 저장소를 붙이지 않는다. 기본으로는 `~/.m2/settings.xml`의 `<localRepository>`, 없으면 `~/.m2/repository`를, 폴더가 있을 때만 CLI, `--ui`, 데스크톱 앱에 읽기 전용으로 붙인다. Maven 빌드는 이 폴더를 BomLens 자체 저장소 다음에 읽고(`-Dmaven.repo.local.tail`, Maven 3.9 이상) 여기에 쓰지 않으며, 내려받을 저장소가 응답하지 않을 때만 오프라인(`-o`)으로 실행한다([Java (Maven)](ecosystems.ko.md#java-maven)) |
 | `BOMLENS_GRADLE_USER_CACHE` | 켜짐 | `false`로 두면 소스 스캔에 사용자의 Gradle 폴더를 붙이지 않는다. 기본으로는 `modules-2`가 든 폴더(`GRADLE_USER_HOME` 아래 `caches`, 없으면 `~/.gradle/caches`)와 그 옆의 래퍼 배포본 폴더(`wrapper/dists`)를, 있을 때만 CLI, `--ui`, 데스크톱 앱에 읽기 전용으로 붙인다. Gradle 빌드는 이 캐시를 Gradle의 읽기 전용 의존성 캐시(`GRADLE_RO_DEP_CACHE`)로 읽고, 빌드의 저장소가 하나도 응답하지 않을 때만 `--offline`으로 실행한다([Java (Gradle)](ecosystems.ko.md#java-gradle)) |
 | `BOMLENS_PYTHON_VENV` | 켜짐 | `false`(또는 `0`)로 두면 Python 소스 스캔이 프로젝트에 설치된 가상 환경을 읽지 않는다. 기본으로는 스캔 대상 폴더에 `.venv/`, `venv/`, 또는 `pyvenv.cfg`가 든 다른 최상위 폴더 하나가 있고 패키지 저장소가 응답하지 않거나 `pip install`이 실패하면, SBOM의 Python 부분을 그 환경에 설치된 패키지 메타데이터에서 읽기 전용으로 가져온다. 어느 쪽이든 환경 폴더는 cdxgen의 탐색에서 빠진다([Python](ecosystems.ko.md#python)) |
@@ -156,7 +158,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 
 `SBOM_SCANNER_IMAGE`를 digest로만 지정하면 opt-in 이미지는 CLI와 웹 UI에서 `:latest`를, 데스크톱 앱에서 앱 버전 태그를 씁니다. opt-in 이미지도 고정하려면 각 `SBOM_*_IMAGE`를 지정하세요.
 
-`BOMLENS_MAVEN_FULL_GRAPH` 같은 소스 스캔 의존성 해석 옵션은 [Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)에 정리돼 있습니다. `scan-sbom.sh`를 실행하는 셸에서 설정하면 같은 방식으로 의존성 해석에 적용됩니다. 개발 의존성을 목록에 넣으려면 `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`을 설정하세요. 모든 생태계에 적용되므로 `BOMLENS_NODE_FULL_GRAPH`와 `BOMLENS_PHP_FULL_GRAPH`는 한 생태계의 개발 의존성만 넣고 다른 생태계의 것은 뺄 때만 필요합니다.
+`BOMLENS_MAVEN_FULL_GRAPH` 같은 소스 스캔 의존성 해석 옵션은 [Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)에 정리돼 있습니다. `bomlens.sh`를 실행하는 셸에서 설정하면 같은 방식으로 의존성 해석에 적용됩니다. 개발 의존성을 목록에 넣으려면 `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`을 설정하세요. 모든 생태계에 적용되므로 `BOMLENS_NODE_FULL_GRAPH`와 `BOMLENS_PHP_FULL_GRAPH`는 한 생태계의 개발 의존성만 넣고 다른 생태계의 것은 뺄 때만 필요합니다.
 
 Windows에서는 명령 프롬프트에서 설정한 환경변수가 더블클릭 실행에는 적용되지 않습니다.
 그래서 런처는 `UI_PORT`, `SBOM_LANG`, `SBOM_PULL`, `SBOM_IMAGE_TAR`, `SBOM_SCANNER_IMAGE`,
@@ -205,7 +207,7 @@ Windows에서는 명령 프롬프트에서 설정한 환경변수가 더블클�
 ```
 
 ```bash
-./scripts/scan-sbom.sh --project support-adapter --version 1.0 \
+./scripts/bomlens.sh --project support-adapter --version 1.0 \
   --model "acme/support-adapter" --ai-declare declaration.json --generate-only
 ```
 
@@ -215,7 +217,7 @@ Windows에서는 명령 프롬프트에서 설정한 환경변수가 더블클�
 
 스캔마다 자체 `{Project}_{Version}/` 하위 폴더에 격리되므로, 한 번 실행에서 나온 파일이 한곳에 모이고 CLI가 스캔하는 소스 트리를 오염시키지 않습니다. 이 하위 폴더는 베이스 디렉터리 아래에 만들어집니다.
 
-- **CLI**(`scan-sbom.sh`): 베이스는 명령을 실행한 디렉터리입니다. `--output-dir <dir>`(별칭 `-o`)로 바꿉니다.
+- **CLI**(`bomlens.sh`): 베이스는 명령을 실행한 디렉터리입니다. `--output-dir <dir>`(별칭 `-o`)로 바꿉니다.
 - **데스크톱 앱과 웹 UI**: 베이스는 `~/sbom-output`(Windows는 `C:\Users\<사용자>\sbom-output`)입니다. `SBOM_OUTPUT_DIR` 환경변수로 바꿉니다.
 
 `--git`이나 아카이브 수집 시에도 클론과 해제는 종료할 때 정리되는 임시 디렉터리에서 이뤄지고, 출력 하위 폴더만 남습니다.
@@ -270,7 +272,7 @@ Docker가 컨테이너를 아예 실행하지 못하면(Docker 자체 종료 코
 
 ```bash
 SBOM_SCANNER_IMAGE="ghcr.io/sktelecom/bomlens:<version>" \
-  ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --generate-only
+  ./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --generate-only
 ```
 
 ## 트러블슈팅
