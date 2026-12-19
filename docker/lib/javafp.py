@@ -66,6 +66,7 @@ import re
 import sqlite3
 import statistics
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -616,7 +617,7 @@ def read_releases(path):
 
 def write_atomic(path, data):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.part"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.part"   # downloads of equal jars run side by side
     with open(tmp, "wb") as fh:
         fh.write(data)
     os.replace(tmp, path)

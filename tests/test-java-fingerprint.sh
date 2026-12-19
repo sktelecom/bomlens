@@ -181,6 +181,32 @@ J.MAX_NESTED_BYTES = old
 check("a nested archive over the limit is skipped and counted",
       names == ["app.war"] and errors == {"nested archive over limit": 1}, (names, errors))
 
+# equal jars fetched side by side write the same cache file
+together, errors = threading.Barrier(8), []
+real_replace = os.replace
+
+
+def held_replace(a, b):
+    together.wait(timeout=10)
+    real_replace(a, b)
+
+
+def write_once():
+    try:
+        J.write_atomic(os.path.join(TMP, "same", "file"), b"x")
+    except Exception as e:
+        errors.append(e)
+
+
+J.os.replace = held_replace
+writers = [threading.Thread(target=write_once) for _ in range(8)]
+for w in writers:
+    w.start()
+for w in writers:
+    w.join()
+J.os.replace = real_replace
+check("threads can write the same cache file", not errors and os.listdir(os.path.join(TMP, "same")) == ["file"], errors)
+
 # --------------------------------------------------------------------------- repository, index
 
 REPO, CACHE = os.path.join(TMP, "repo"), os.path.join(TMP, "cache")
