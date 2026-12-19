@@ -1013,6 +1013,61 @@ if [ "$(jq -r '.[] | select(.name == "alpha") | .purl // "none"' <<<"$bout")" = 
    && [ "$(grep -c 'WARN: the base gives alpha a purl that is not a package URL without a version; left out: pkg:generic/alpha?x=1' "$TMP/badstored.err")" = "1" ]; then
     pass "a malformed purl stored in a base is left out with one warning"
 else fail "a malformed stored purl was used or not warned about" "$(cat "$TMP/badstored.err")"; fi
+# ---- building from per-release caches ------------------------------------------------------
+# One-shot, from caches with one and with four jobs, and in two parts with an interruption: the same
+# inputs give the same database.
+P="$TMP/parts"; mkdir -p "$P"
+cp -R "$TMP/src" "$TMP/bg" "$P/"
+sed "s|$TMP/src|$P/src|" "$TMP/kb.csv" >"$P/kb.csv"
+kbhash() { python3 "$LIB/binarykb.py" info "$1" | jq -r .content_sha256; }
+bkb() { python3 "$LIB/binarykb.py" build --release parts --ref "$TMP/tabs.csv" --ref-bg "$TMP/bg.txt" "$@" 2>>"$P/build.err"; }
+bkb --kb "$P/kb.csv" --bg "$P/bg" --out "$P/one/kb.sqlite3"
+for j in 1 4; do
+    python3 "$LIB/binarykb.py" extract --cache "$P/c$j" --jobs "$j" --kb "$P/kb.csv" --bg "$P/bg" --ref "$TMP/tabs.csv" >"$P/c$j.tsv" 2>>"$P/build.err"
+    bkb --cache "$P/c$j" --jobs "$j" --kb "$P/kb.csv" --bg "$P/bg" --out "$P/j$j/kb.sqlite3"
+done
+want="$(kbhash "$P/one/kb.sqlite3")"
+if [ -n "$want" ] && [ "$(kbhash "$P/j1/kb.sqlite3")" = "$want" ] && [ "$(kbhash "$P/j4/kb.sqlite3")" = "$want" ] \
+   && cmp -s "$P/one/kb.sqlite3" "$P/j4/kb.sqlite3"; then
+    pass "a base built from caches with 1 or 4 jobs is the one-shot base"
+else fail "a cached build differs from the one-shot build" "$(tail -3 "$P/build.err")"; fi
+
+# Part 1 stops at a damaged download; the rerun keeps what was read, and its tarballs are then deleted.
+head -3 "$P/kb.csv" >"$P/part1.csv"; tail -n +4 "$P/kb.csv" >"$P/part2.csv"
+last="$(tail -1 "$P/part1.csv" | cut -d, -f3)"
+mv "$last" "$P/held"; head -c 100 "$P/held" >"$last"
+if ! python3 "$LIB/binarykb.py" extract --cache "$P/cache" --kb "$P/part1.csv" >/dev/null 2>"$P/cut.err" \
+   && grep -q "$(basename "$last")" "$P/cut.err" && [ "$(ls "$P/cache" | wc -l | tr -d ' ')" = 1 ]; then
+    pass "a damaged tarball stops the extraction and leaves no entry for it"
+else fail "a damaged tarball was accepted or lost the finished entries" "$(cat "$P/cut.err"; ls "$P/cache")"; fi
+mv "$P/held" "$last"
+python3 "$LIB/binarykb.py" extract --cache "$P/cache" --jobs 4 --kb "$P/part2.csv" --bg "$P/bg" --ref "$TMP/tabs.csv" >"$P/part2.tsv" 2>>"$P/build.err"
+python3 "$LIB/binarykb.py" extract --cache "$P/cache" --jobs 4 --kb "$P/part1.csv" >"$P/part1.tsv" 2>>"$P/build.err"
+python3 - "$P" <<'PY'
+import os, sys
+p = sys.argv[1]
+sha = {path: s for s, path in (l.rstrip('\n').split('\t') for n in ('part1.tsv', 'part2.tsv') for l in open(f'{p}/{n}'))}
+with open(f'{p}/cached.csv', 'w') as f:
+    for line in open(f'{p}/kb.csv'):
+        c, v, path = line.rstrip('\n').split(',')
+        f.write(f'{c},{v},{sha[path]}\n')
+with open(f'{p}/bg.list', 'w') as f:
+    for n in os.listdir(f'{p}/bg'):
+        f.write(f'{n},{sha[f"{p}/bg/{n}"]}\n')
+PY
+ref="$(cut -d, -f2 "$TMP/tabs.csv")"
+printf 'tabcomp,%s,%s\n' "$(grep -F "$ref" "$P/part2.tsv" | cut -f1)" "$(basename "$ref")" >"$P/refs.csv"
+rm -rf "$P/src" "$P/bg"
+python3 "$LIB/binarykb.py" build --release parts --cache "$P/cache" --kb "$P/cached.csv" --bg "$P/bg.list" \
+    --ref "$P/refs.csv" --ref-bg "$TMP/bg.txt" --out "$P/two/kb.sqlite3" 2>>"$P/build.err"
+if [ -n "$want" ] && [ "$(kbhash "$P/two/kb.sqlite3")" = "$want" ]; then
+    pass "a base built from caches made in two parts, with the sources deleted, is the one-shot base"
+else fail "the two-part build differs from the one-shot build" "$(tail -3 "$P/build.err")"; fi
+rm "$P"/cache/*.str
+if ! python3 "$LIB/binarykb.py" build --release parts --cache "$P/cache" --kb "$P/cached.csv" --out "$P/no.sqlite3" 2>"$P/no.err" \
+   && grep -q "no valid cache entry" "$P/no.err"; then
+    pass "a build that names a missing cache entry says so"
+else fail "a missing cache entry was not reported" "$(cat "$P/no.err")"; fi
 echo
 echo "binary knowledge base: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

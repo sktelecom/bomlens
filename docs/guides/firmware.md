@@ -105,6 +105,8 @@ python3 docker/lib/binarykb.py build --kb kb.csv --bg ./background-tarballs \
   --target "./device.bin" --firmware --binary-kb ./kb --generate-only
 ```
 
+When the sources do not fit on the disk at once, run `binarykb.py extract --cache DIR --jobs N --kb part.csv` on each part, delete its tarballs, and build with `--cache DIR`, writing `sha256:<hex>` (printed by `extract`) where a tarball path would go. The top of the file gives the forms of the background and reference lists.
+
 Put the tarballs of packages you do not want reported in the `--bg` folder, above all the neighbours of what you scan (the C library, the shell utilities, the router's own daemons); a base without them reports components that merely share code with them. A component gets a `version` only when exactly one release in the base fits. Otherwise the candidates are listed, no vulnerability is matched, and the component goes into the component-versions template above. The build options, the detection thresholds and every field a result carries are in [Pipeline by input type](../concepts/pipeline-by-input.md#binary-knowledge-base).
 
 A review page turns the results into a queue to decide. It is one HTML file that loads nothing from the network:
