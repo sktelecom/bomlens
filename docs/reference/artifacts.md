@@ -257,11 +257,14 @@ With `BOMLENS_JAVA_FINGERPRINT_DB` set ([Java (Maven)](../guides/java-maven.md#c
 | `bomlens:coordinateCandidates` | every coordinate that matches, when there is more than one |
 | `bomlens:versionsHiddenFor` | coordinates whose versions are not listed because not all of their releases are in the database |
 | `bomlens:declaredVersion` | a version named by `pom.properties` or the file name that the candidates do not include |
+| `bomlens:declaredCoordinate` | the coordinates the file declares in `pom.properties` or its manifest, when the candidate is none of them |
 | `bomlens:javaFingerprintScore` | share of the classes only this library has that were found, for the best candidate (0 to 1) |
 | `bomlens:javaFingerprintMatchedClasses` | number of those classes |
 | `bomlens:javaFingerprintConflict` | share of the library's classes in the file that the best candidate does not have |
 | `bomlens:javaFingerprintSpec` | version of the fingerprint format |
-| `bomlens:javaFingerprintWarnings` | any of `low-name-confidence`, `mixture-possible`, `version-may-be-missing`, `version-hidden`, `declared-version-differs`, `differs-between-files` |
+| `bomlens:javaFingerprintWarnings` | any of `low-name-confidence`, `mixture-possible`, `version-may-be-missing`, `version-hidden`, `declared-version-differs`, `declared-coordinate-differs`, `differs-between-files` |
+
+A file declares its coordinates in `pom.properties`, or in its manifest with `Implementation-Vendor-Id` and `Implementation-Title`. A candidate that is none of them gets no `version` and is marked with low name confidence. When the declared library is in the database and its classes are counted for another library that the file holds nothing else of, the declared library is reported and the other one is not.
 
 The absence of a warning does not show that the shipped version is in the database.
 

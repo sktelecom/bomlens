@@ -87,6 +87,7 @@ MAX_RESOLVE = 1_000_000          # constant resolutions per class
 MAX_INSTRUCTIONS = 1_000_000     # instructions per class
 MAX_EXPANDED = 64 << 20          # characters produced while resolving constants and tokens, per class
 MAX_DIRECTORY = 64 << 20         # central directory of one archive
+MAX_MANIFEST = 1 << 20
 # nested archives (war, ear, fat jar)
 MAX_DEPTH = 3
 MAX_NESTED = 5_000               # nested archives per file
@@ -447,6 +448,20 @@ def pom_properties(z, info):
     return (f"{g}:{a}", p.get("version", "").strip()) if g and a else None
 
 
+def manifest_coordinate(text):
+    """(coordinate, version) that the main section of a MANIFEST.MF declares, or None. Only
+    Implementation-Vendor-Id (groupId) with Implementation-Title (artifactId) counts."""
+    attrs = {}
+    for line in re.split(r"\r?\n\r?\n", text, maxsplit=1)[0].replace("\r\n ", "").replace("\n ", "").splitlines():
+        key, sep, value = line.partition(":")
+        if sep:
+            attrs[key.strip().lower()] = value.strip()
+    g, a = attrs.get("implementation-vendor-id", ""), attrs.get("implementation-title", "")
+    if "." in g and COORD_PART.match(g) and COORD_PART.match(a):
+        return f"{g}:{a}", attrs.get("implementation-version", "")
+    return None
+
+
 def open_archive(data):
     """ZipFile of an archive (bytes or path). The entry count is checked on the central directory
     first: ZipFile builds an object for every entry as soon as it is opened."""
@@ -470,8 +485,10 @@ def open_archive(data):
 def scan_jar(data):
     """data: archive bytes or path.
     -> {"spec", "classes": [[entry path, reloc, class name, ninsn, access]] (base layer, one per path),
-        "versioned": {layer: count}, "errors": {kind: count}, "poms": {coord: version}}"""
+        "versioned": {layer: count}, "errors": {kind: count}, "poms": {coord: version},
+        "manifest": {coord: version}}"""
     classes, seen, versioned, errors, poms, total = [], set(), {}, {}, {}, 0
+    manifest = {}
 
     def fail(kind):
         errors[kind] = errors.get(kind, 0) + 1
@@ -480,12 +497,17 @@ def scan_jar(data):
         archive = open_archive(data)
     except Bad as e:
         fail(str(e))
-        return {"spec": SPEC, "classes": classes, "versioned": versioned, "errors": errors, "poms": poms}
+        return {"spec": SPEC, "classes": classes, "versioned": versioned, "errors": errors, "poms": poms,
+                "manifest": manifest}
     with archive as z:
         for info in z.infolist():
             n = info.filename
             pom = n.startswith("META-INF/maven/") and n.endswith("/pom.properties")
-            if not pom:
+            mf = n == "META-INF/MANIFEST.MF"
+            if mf:
+                if info.file_size > MAX_MANIFEST:
+                    continue
+            elif not pom:
                 if not n.endswith(".class") or n.endswith(("module-info.class", "package-info.class")):
                     continue
                 if n.startswith("META-INF/versions/"):
@@ -512,6 +534,11 @@ def scan_jar(data):
                     if p:
                         poms[p[0]] = p[1]
                     continue
+                if mf:
+                    declared = manifest_coordinate(z.read(info).decode("utf-8", "replace"))
+                    if declared:
+                        manifest[declared[0]] = declared[1]
+                    continue
                 with z.open(info) as f:
                     b = f.read(MAX_CLASS + 1)
                 if len(b) > MAX_CLASS:
@@ -521,8 +548,9 @@ def scan_jar(data):
             except Bad as e:
                 fail(str(e))
             except Exception as e:
-                fail("pom" if pom else type(e).__name__)
-    return {"spec": SPEC, "classes": classes, "versioned": versioned, "errors": errors, "poms": poms}
+                fail("pom" if pom else "manifest" if mf else type(e).__name__)
+    return {"spec": SPEC, "classes": classes, "versioned": versioned, "errors": errors, "poms": poms,
+            "manifest": manifest}
 
 
 def walk_archive(data, label, errors, depth=0, used=None):
@@ -772,6 +800,12 @@ def load_families(plan, cache):
 # A cross-build suffix (Scala, native, Scala.js): it and everything after it is dropped.
 BUILD_SUFFIX = re.compile(r"_(?:2\.\d|3|native[\d.]|sjs\d)")
 VARIANT = re.compile(r"jdk\w+|debug|ext|lts8on|jakarta")
+
+
+def without_build(coord):
+    """coord without a cross-build suffix, which a manifest title usually leaves out."""
+    m = BUILD_SUFFIX.search(coord.split(":")[1])
+    return coord[:coord.index(":") + 1 + m.start()] if m else coord
 
 
 def base_name(family):
@@ -1089,7 +1123,7 @@ class DB:
         res["declared_version_differs"] = []
         return res
 
-    def query(self, classes, poms=None, filename=None):
+    def query(self, classes, poms=None, filename=None, manifest=None):
         """classes: [[entry path, reloc, class name, ninsn, access]] from scan_jar.
         -> {"candidates": [...], "declared": [...], "suppressed": [...]}"""
         keys, seen = [], set()
@@ -1112,8 +1146,10 @@ class DB:
                 # the threshold applies to the best single (coordinate, version), not the family union
                 if res and res["matched"] >= MIN_CLASSES and res["score"] >= MIN_SCORE:
                     done[f] = self.report(f, res)
+        poms, manifest = poms or {}, manifest or {}
+        named = set(poms) | set(manifest)
+        restored, suppressed = self.restore_declared(named, hit, uniq, done, keys)
         # families whose matched code was attributed to other families by origin preference
-        suppressed = []
         for f, rows in sorted(hit.items()):
             removed = [r for r, (fl, _) in rows.items() if fl & 4]
             if f not in done and len(removed) >= MIN_CLASSES:
@@ -1125,7 +1161,7 @@ class DB:
                                    "kept_by": sorted(((self.name[g], n) for g, n in kept.items()),
                                                      key=lambda x: (-x[1], x[0]))[:3]})
         suppressed.sort(key=lambda x: (-x["removed_keys"], x["family"]))
-        claims = self.declared(poms or {}, filename, hit, uniq, done, keys)
+        claims = self.declared(poms, manifest, filename, hit, uniq, done, keys, restored)
         # The code alone cannot tell an older release apart when a newer one explains every class,
         # so a disagreement with the artifact's own metadata is reported next to the candidates.
         for f, res in done.items():
@@ -1133,11 +1169,50 @@ class DB:
                 (d["coord"], d["version"], d["source"]) for d in claims
                 if self.coord_family.get(d["coord"]) == f and d["code"]
                 and not d["code"]["declared_version_among_best"]]
+            # the artifact names itself and this candidate is none of those names
+            own = set(res["coords"])
+            differs = bool(named) and not (named & own or set(manifest) & {without_build(c) for c in own})
+            res["declared_coordinate_differs"] = sorted(named) if differs else []
+            res["low_confidence_name"] = res["low_confidence_name"] or differs
         return {"candidates": list(done.values()), "declared": claims, "suppressed": suppressed}
 
-    def declared(self, poms, filename, hit, uniq, done, keys):
-        """Artifacts named by pom.properties or the file name, kept apart from what the code shows."""
+    def restore_declared(self, named, hit, uniq, done, keys):
+        """A library the archive names, whose classes origin preference gave to another family, is
+        kept, and that family is suppressed when it has fewer than MIN_CLASSES classes besides them.
+        Changes done. -> (restored family ids, suppressed entries)"""
+        restored, suppressed = set(), []
+        for f in sorted({self.coord_family[c] for c in named if c in self.coord_family}):
+            rows = hit.get(f, {})
+            removed = {r for r, (fl, _) in rows.items() if fl & 4}
+            holders = [g for g in sorted(done) if g != f and len(uniq[g] & removed) >= MIN_CLASSES
+                       and len(uniq[g] - rows.keys()) < MIN_CLASSES
+                       and not any(self.coord_family.get(c) == g for c in named)]
+            if not holders:
+                continue
+            if f not in done:
+                eligible = {r for r, (fl, _) in rows.items() if fl & 1}
+                res = self.evaluate(f, rows, eligible, keys)
+                if not res or res["matched"] < MIN_CLASSES:
+                    continue
+                # these classes are counted by no release, so the score is the share of the
+                # file's classes of this library that the best release has
+                res["score"] = res["matched"] / len(eligible)
+                for c in res["candidates"]:
+                    c["score"] = res["score"]
+                done[f] = self.report(f, res)
+                restored.add(f)
+            for g in holders:
+                n = len(uniq[g] & removed)
+                del done[g]
+                suppressed.append({"family": self.name[g], "removed_keys": n,
+                                   "own_keys": len(uniq[g] - rows.keys()), "kept_by": [(self.name[f], n)]})
+        return restored, suppressed
+
+    def declared(self, poms, manifest, filename, hit, uniq, done, keys, restored):
+        """Artifacts named by pom.properties, the manifest or the file name, kept apart from what
+        the code shows."""
         claims = [(c, v, "pom.properties") for c, v in sorted(poms.items())]
+        claims += [(c, v, "manifest") for c, v in sorted(manifest.items()) if c not in poms]
         if filename:
             m = re.match(r"(.+?)-(\d[\w.\-]*?)(?:-(?:sources|jar-with-dependencies|all|shaded))?\.[jwe]ar$",
                          os.path.basename(filename))
@@ -1151,7 +1226,7 @@ class DB:
             if f is not None and f in hit:
                 rows = hit[f]
                 eligible = {r for r, (fl, _) in rows.items() if fl & 1}
-                res = self.evaluate(f, rows, uniq[f] if f in done else eligible, keys)
+                res = self.evaluate(f, rows, uniq[f] if f in done and f not in restored else eligible, keys)
                 if res:
                     best = res.get("candidates", [])
                     x["code"] = {"reported": f in done, "eligible_keys_matched": len(eligible),
@@ -1181,8 +1256,9 @@ def scan_file(db, path, cache=None, label=None):
             try:
                 s = scan_jar(blob)
             except Exception as e:  # not a zip file, or a damaged one
-                s = {"classes": [], "versioned": {}, "errors": {type(e).__name__: 1}, "poms": {}}
-            r = db.query(s["classes"], s["poms"], inner) if s["classes"] or s["poms"] \
+                s = {"classes": [], "versioned": {}, "errors": {type(e).__name__: 1}, "poms": {},
+                     "manifest": {}}
+            r = db.query(s["classes"], s["poms"], inner, s["manifest"]) if s["classes"] or s["poms"] \
                 else {"candidates": [], "declared": [], "suppressed": []}
             cache[key] = dict(r, classes=len(s["classes"]), errors=s["errors"], poms=s["poms"],
                               versioned_classes=s["versioned"])
@@ -1264,7 +1340,8 @@ def warnings_of(res):
     for key, word in (("low_confidence_name", "low-name-confidence"), ("mixture_possible", "mixture-possible"),
                       ("version_may_be_missing", "version-may-be-missing"),
                       ("versions_hidden_for", "version-hidden"),
-                      ("declared_version_differs", "declared-version-differs")):
+                      ("declared_version_differs", "declared-version-differs"),
+                      ("declared_coordinate_differs", "declared-coordinate-differs")):
         if res[key]:
             w.append(word)
     return w
@@ -1300,6 +1377,9 @@ def component(coord, found):
     declared = sorted({f"{c}:{v} ({s})" for r in results for c, v, s in r["declared_version_differs"]})
     if declared:
         props.append(("bomlens:declaredVersion", listed(declared)))
+    other = sorted({c for r in results for c in r["declared_coordinate_differs"]})
+    if other:
+        props.append(("bomlens:declaredCoordinate", listed(other)))
     if warnings:
         props.append(("bomlens:javaFingerprintWarnings", ",".join(warnings)))
     paths = list(dict.fromkeys(p for _, p in found))

@@ -257,11 +257,14 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `bomlens:coordinateCandidates` | 일치하는 좌표가 둘 이상일 때 그 좌표 전부 |
 | `bomlens:versionsHiddenFor` | 릴리스가 데이터베이스에 다 들어 있지 않아 버전을 적지 않은 좌표 |
 | `bomlens:declaredVersion` | `pom.properties`나 파일 이름의 버전 가운데 후보에 없는 것 |
+| `bomlens:declaredCoordinate` | 후보가 파일이 `pom.properties`나 매니페스트에서 밝힌 좌표가 아닐 때, 그 좌표 |
 | `bomlens:javaFingerprintScore` | 가장 잘 맞는 후보에서, 이 라이브러리만 가진 클래스 중 찾은 비율(0에서 1) |
 | `bomlens:javaFingerprintMatchedClasses` | 그 클래스 수 |
 | `bomlens:javaFingerprintConflict` | 파일 안의 이 라이브러리 클래스 중 가장 잘 맞는 후보에 없는 것의 비율 |
 | `bomlens:javaFingerprintSpec` | 지문 형식의 버전 |
-| `bomlens:javaFingerprintWarnings` | `low-name-confidence`, `mixture-possible`, `version-may-be-missing`, `version-hidden`, `declared-version-differs`, `differs-between-files` 중 해당하는 것 |
+| `bomlens:javaFingerprintWarnings` | `low-name-confidence`, `mixture-possible`, `version-may-be-missing`, `version-hidden`, `declared-version-differs`, `declared-coordinate-differs`, `differs-between-files` 중 해당하는 것 |
+
+파일은 `pom.properties`, 또는 매니페스트의 `Implementation-Vendor-Id`와 `Implementation-Title`로 자기 좌표를 밝힙니다. 그 좌표가 아닌 후보에는 `version`을 쓰지 않고 이름 신뢰도를 낮음으로 표시합니다. 밝힌 라이브러리가 데이터베이스에 있고 그 클래스가 다른 라이브러리의 것으로 계산됐는데 파일에 그 다른 라이브러리의 클래스가 더 없으면, 밝힌 라이브러리를 보고하고 다른 라이브러리는 보고하지 않습니다.
 
 경고가 없다고 해서 실제 탑재한 버전이 데이터베이스에 있다는 뜻은 아닙니다.
 

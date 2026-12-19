@@ -190,7 +190,9 @@ releases = [("org.acme", "lib", "1.0", LIB_1), ("org.acme", "lib", "1.1", LIB_2)
             ("org.acme", "one", "2.0", library("org/acme/one", 20)),
             ("org.acme", "part", "1.0", library("org/acme/part", 20)),
             ("org.apache.servicemix.bundles", "bundle-of-one", "2.0",
-             library("org/acme/one", 20))]
+             library("org/acme/one", 20)),
+            ("org.acme", "plain", "1.0", library("com/shared/util", 20)),
+            ("org.acme", "holder", "3.0", library("com/shared/util", 20) + library("com/shared/more", 2))]
 for g, a, v, entries in releases:
     d = os.path.join(REPO, *g.split("."), a, v)
     os.makedirs(d)
@@ -199,7 +201,7 @@ tsv = os.path.join(TMP, "releases.tsv")
 with open(tsv, "w") as fh:
     fh.write("groupId\tartifactId\tversion\treleased\tfamily\torigin\tindex\n")
     for g, a, v, _ in releases:
-        fh.write(f"{g}\t{a}\t{v}\t2020-01-01\t\t\t\n")
+        fh.write(f"{g}\t{a}\t{v}\t2020-01-01\t\t{'yes' if a == 'holder' else ''}\t\n")
     fh.write("org.acme\tpart\t0.9\t2019-01-01\t\t\tno\n")   # exists, not fetched
     fh.write("org.acme\tone\t1.9\t2019-01-01\t\t\t\n")      # no jar in the repository
 
@@ -223,12 +225,12 @@ def cli(*args, seed="0"):
 
 r = cli("fetch", "--releases", tsv, "--cache", CACHE, "--repository", url)
 check("releases are fetched and a missing jar is recorded",
-      r.returncode == 0 and json.loads(r.stdout) == {"ok": 5, "no-jar": 1, "failed": 0, "releases": 6},
+      r.returncode == 0 and json.loads(r.stdout) == {"ok": 7, "no-jar": 1, "failed": 0, "releases": 8},
       r.stdout + r.stderr)
 server.shutdown()
 server.server_close()
 r = cli("fetch", "--releases", tsv, "--cache", CACHE, "--repository", url)
-check("a second run reads the cache only", r.returncode == 0 and json.loads(r.stdout)["ok"] == 5, r.stdout + r.stderr)
+check("a second run reads the cache only", r.returncode == 0 and json.loads(r.stdout)["ok"] == 7, r.stdout + r.stderr)
 
 DB1, DB2 = os.path.join(TMP, "a.db"), os.path.join(TMP, "b.db")
 r1 = cli("index", "--releases", tsv, "--cache", CACHE, "--out", DB1, seed="1")
@@ -324,6 +326,63 @@ for word in ("no-jar", "failed"):
           and not [f for f in os.listdir(TMP) if f.endswith(".part")], r.stderr)
 check("coordinates cannot share a cache path",
       J.status_path("c", "a__b:c", "1") != J.status_path("c", "a:b__c", "1"))
+
+# the file names a library whose classes are counted for another one
+SHARED = library("com/shared/util", 20)
+
+
+def ask_jar(entries):
+    s = J.scan_jar(make_jar(entries))
+    return db.query(s["classes"], s["poms"], "x.jar", s["manifest"])
+
+
+def pom_entry(g, a, v):
+    return (f"META-INF/maven/{g}/{a}/pom.properties", f"groupId={g}\nartifactId={a}\nversion={v}\n".encode())
+
+
+res = ask_jar(SHARED)
+check("without a declaration the holder of the classes is the candidate",
+      [c["family"] for c in res["candidates"]] == ["org.acme:holder"], res)
+res = ask_jar(SHARED + [pom_entry("org.acme", "plain", "1.0")])
+x = one(res, "org.acme:plain")
+check("the declared library is kept and the holder is suppressed",
+      [c["family"] for c in res["candidates"]] == ["org.acme:plain"] and x["versions"] == [("org.acme:plain", "1.0")]
+      and not x["declared_coordinate_differs"]
+      and any(y["family"] == "org.acme:holder" and y["kept_by"][0][0] == "org.acme:plain" for y in res["suppressed"]),
+      res)
+mf = ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nImplementation-Vendor-Id: org.acme\r\n"
+      b"Implementation-Title: pl\r\n ain\r\n\r\nName: x\r\n")
+res = ask_jar(SHARED + [mf])
+check("a manifest declaration counts",
+      [c["family"] for c in res["candidates"]] == ["org.acme:plain"]
+      and [d["source"] for d in res["declared"]] == ["manifest"], res)
+x = one(ask_jar(SHARED + library("com/shared/more", 2) + library("org/acme/one", 20)
+                + [pom_entry("org.acme", "one", "2.0")]), "org.acme:holder")
+check("a candidate the file does not name is marked",
+      x and x["declared_coordinate_differs"] == ["org.acme:one"] and x["low_confidence_name"], x)
+
+check("a cross-build suffix a manifest title leaves out is not another name",
+      J.without_build("co.fs2:fs2-io_2.12") == "co.fs2:fs2-io" and J.without_build("org.acme:lib") == "org.acme:lib")
+
+other_name = os.path.join(TMP, "other-name")
+os.makedirs(other_name)
+open(os.path.join(other_name, "app.war"), "wb").write(make_jar(
+    [("WEB-INF/lib/a.jar", make_jar(LIB_2 + [pom_entry("com.other", "thing", "9")]))]))
+d = {"components": []}
+J.apply(db, d, other_name)
+pp = {p["name"]: p["value"] for c in d["components"] for p in c["properties"]}
+check("a component the file does not name has no version",
+      [c["name"] for c in d["components"]] == ["lib"] and "version" not in d["components"][0]
+      and d["components"][0]["purl"] == "pkg:maven/org.acme/lib"
+      and "declared-coordinate-differs" in pp["bomlens:javaFingerprintWarnings"]
+      and "low-name-confidence" in pp["bomlens:javaFingerprintWarnings"]
+      and pp["bomlens:declaredCoordinate"] == "com.other:thing", d)
+named_tree = os.path.join(TMP, "named-tree")
+os.makedirs(named_tree)
+open(os.path.join(named_tree, "p.jar"), "wb").write(make_jar(SHARED + [pom_entry("org.acme", "plain", "1.0")]))
+d = {"components": []}
+J.apply(db, d, named_tree)
+check("no component is added for the holder of a declared library", d["components"] == [], d)
 
 # score boundaries, on a database small enough to set the numbers: one release with `own` keys of
 # which the jar holds `held`
