@@ -9,7 +9,7 @@
  */
 import type { SecuritySummary, UncheckedComponent, UncheckedReason } from "./api";
 
-export const UNCHECKED_REASONS: UncheckedReason[] = ["no-version", "no-identifier", "repository-purl", "unknown"];
+export const UNCHECKED_REASONS: UncheckedReason[] = ["no-version", "no-identifier", "repository-purl", "class-fingerprint", "unknown"];
 
 export interface UncheckedSummary {
   /** Components not checked; may exceed `rows.length` (the server caps rows). */
@@ -22,7 +22,9 @@ export interface UncheckedSummary {
 }
 
 function normReason(r: unknown): UncheckedReason {
-  return r === "no-version" || r === "no-identifier" || r === "repository-purl" ? r : "unknown";
+  return r === "no-version" || r === "no-identifier" || r === "repository-purl" || r === "class-fingerprint"
+    ? r
+    : "unknown";
 }
 
 /** The unchecked components of a security summary, or null when there are none. */
@@ -49,5 +51,7 @@ export function uncheckedReasonKey(reason: UncheckedReason): string {
       ? "result.uncheckedReason.noIdentifier"
       : reason === "repository-purl"
         ? "result.uncheckedReason.repositoryPurl"
+        : reason === "class-fingerprint"
+          ? "result.uncheckedReason.classFingerprint"
         : "result.uncheckedReason.unknown";
 }

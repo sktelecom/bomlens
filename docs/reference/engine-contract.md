@@ -86,6 +86,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `normalize` | normalize licences, PURLs and duplicates |
 | `enrich-cpe` | add CPE identifiers |
 | `upstream-purl` | a firmware, root filesystem or binary scan, or the records of a Yocto build: set the upstream source repository purl from the mapping table; `disabled` with `ENRICH_UPSTREAM_PURL=false` |
+| `java-fingerprint` | a source, root filesystem or binary scan with `BOMLENS_JAVA_FINGERPRINT_DB` set: add the libraries found from class fingerprints |
 | `enrich-os-context` | record the operating system packages' distribution |
 | `enrich-distro-supplier` | record the distribution as the OS packages' supplier |
 | `enrich-maven-cpe` | add CPEs for Maven components |

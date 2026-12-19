@@ -2485,6 +2485,22 @@ case "$SCAN_MODE" in
         ;;
 esac
 
+# Java libraries found by class fingerprints (opt-in, needs a fingerprint
+# database): candidates for the jars whose library nothing else named. A
+# firmware scan runs this inside scan-firmware.sh, where the unpacked tree is.
+if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ]; then
+    _jf_root=""
+    case "$SCAN_MODE" in
+        SOURCE|POSTPROCESS) _jf_root="${SOURCE_ROOT:-/src}" ;;
+        ROOTFS) _jf_root="${TARGET_DIR:-}" ;;
+        BINARY) _jf_root="${TARGET_FILE:-}" ;;
+    esac
+    if [ -n "$_jf_root" ] && [ -e "$_jf_root" ]; then
+        run_optional_step java-fingerprint python3 "$LIBDIR/javafp.py" apply "$OUTPUT_FILE" "$_jf_root"
+    fi
+    unset _jf_root
+fi
+
 # ========================================================
 # Record who generated this SBOM, with what, and at which lifecycle phase — the
 # document-level fields the 2026 SBOM minimum elements ask every SBOM to carry.

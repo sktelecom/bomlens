@@ -527,6 +527,12 @@ jobs:
       - name: Binary knowledge base unit tests
         run: bash tests/test-binary-kb.sh
 
+      # No Docker: class fingerprints of jars written by the test, the database
+      # built from them, the reader's rules, and that no vulnerability matcher
+      # is given what they find.
+      - name: Java class fingerprint unit tests
+        run: bash tests/test-java-fingerprint.sh
+
       # No Docker: guards the source match review. Matches are grouped by source and tiered, a
       # decision needs its reason and goes stale when the matched files change, and nothing that
       # still needs a decision is dropped from the SBOM.

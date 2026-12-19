@@ -28,6 +28,29 @@ Windows의 PowerShell이나 명령 프롬프트에서는 `scripts\scan-sbom.bat 
 
 모듈 폴더만 따로 스캔하면 한 단계 위 폴더에 있는 부모 POM이 빠집니다(Maven의 기본 `<relativePath>`는 `../pom.xml`입니다). 저장소에 그 부모 POM이 없으면 Maven이 모듈을 읽지 못해, SBOM에는 그 모듈의 `pom.xml`에 직접 적힌 의존성만 담깁니다. 로그에는 `pom.xml names the parent POM ... outside the scanned folder`가 적히고, 완전성 결과는 partial이며 해결 방법으로 최상위 폴더를 스캔하라고 안내합니다.
 
+## 메타데이터가 없는 jar의 라이브러리도 찾을 수 있나요?
+
+이름을 바꾸었거나, war 안에 다시 묶었거나, `pom.properties` 없이 복사한 jar는 스스로 아무것도 알려 주지 않습니다. 클래스 지문 데이터베이스가 있으면 BomLens는 jar, war, ear 파일(안에 든 jar 포함)의 클래스를 공개된 릴리스의 클래스와 비교해 찾은 라이브러리를 나열합니다. 기본값은 꺼짐이며, 배포하는 데이터베이스는 없습니다. 찾고 싶은 라이브러리로 직접 만들어야 합니다.
+
+결과는 후보 탐지일 뿐입니다. 라이브러리가 들어 있다는 것을 알려 주고 버전은 후보 목록으로 보여 주며, 이 결과로는 취약점을 대조하지 않습니다. 후보가 정확히 하나이고 의심할 근거가 없을 때만 컴포넌트에 `version`이 들어갑니다. 무엇이 기록되는지는 [산출물](../reference/artifacts.ko.md#클래스-지문으로-찾은-라이브러리)을 참고하세요.
+
+데이터베이스를 만들려면 `groupId`, `artifactId`, `version`, `released`를 머리글로 둔 탭 구분 파일에 라이브러리마다 모든 릴리스를 적고, 두 단계를 실행합니다.
+
+```bash
+python3 docker/lib/javafp.py fetch --releases releases.tsv --cache ./jfp-cache
+python3 docker/lib/javafp.py index --releases releases.tsv --cache ./jfp-cache --out java-fingerprints.db
+```
+
+`fetch`는 Maven Central에서 jar를 동시에 네 개씩 내려받아(`--repository`로 바꿀 수 있습니다) 지문을 캐시에 저장합니다. 다음에 실행하면 새로 추가한 릴리스만 내려받습니다. `--keep-jars`를 주면 jar도 남깁니다. `index`는 데이터베이스를 씁니다. 버전은 모든 릴리스를 받은 라이브러리만 보고합니다.
+
+그런 다음 스캔에 데이터베이스를 지정합니다.
+
+```bash
+BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./app.war --generate-only
+```
+
+명령줄에서 실행하는 소스, 루트 파일시스템, 바이너리, 펌웨어 스캔에 적용됩니다. 웹 UI에서 시작한 스캔은 읽지 않습니다. SBOM에 이미 있는 라이브러리(그룹과 아티팩트 이름으로 비교하고, 그룹이 없는 Java 컴포넌트는 이름으로 비교)는 다시 추가하지 않습니다.
+
 ## 사내 저장소도 되나요?
 
 본인의 Maven 설정에 인증 정보가 있으면 됩니다. BomLens는 아래 파일 중 있는 것만 읽기 전용으로 스캔에 넘기고, 내용은 로그에 남기지 않습니다.
