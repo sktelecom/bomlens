@@ -57,21 +57,35 @@ TRIVY_ERR=$(mktemp)
 # purls in Trivy's result are written back below so that they match the SBOM.
 # The SBOM the matchers read: libraries found from class fingerprints only
 # (javafp.py) are candidates and are matched against nothing, wherever they sit
-# in the component tree. When they cannot be taken out, no matcher runs. The
-# text test needs no jq, so a missing jq cannot let them through.
+# in the document. The parsed document decides, and each matcher's input is
+# checked again right before it runs: a matcher whose input still holds one, or
+# cannot be read, is not run.
 SBOM_MATCH="$SBOM"
 MATCH_BLOCKED=""
-if grep -q 'java-class-fingerprint' "$SBOM"; then
+no_candidates() {
+    jq -es "$(cat "$SCRIPT_DIR/vuln-coverage.jq")"'
+        [ .[] | .. | objects | select(vc_class_fingerprint) ] | length == 0' "$1" >/dev/null 2>&1
+}
+match_allowed() {
+    [ -z "$MATCH_BLOCKED" ] || return 1
+    no_candidates "$1" && return 0
+    MATCH_BLOCKED="the class fingerprint candidates could not be taken out of the SBOM"
+    echo "[security] WARN: ${MATCH_BLOCKED}; no vulnerability matcher is run on it." >&2
+    return 1
+}
+if ! no_candidates "$SBOM"; then
     SBOM_MATCH="$(mktemp)"
     if ! jq "$(cat "$SCRIPT_DIR/vuln-coverage.jq")"'
             def strip:
-              if (.components | type) == "array"
-              then .components |= [ .[] | select(vc_class_fingerprint | not) | strip ] else . end;
-            strip | if (.metadata.component | type) == "object" then .metadata.component |= strip else . end
-         ' "$SBOM" > "$SBOM_MATCH"; then
+              walk(if type == "array"
+                   then map(select((type == "object" and vc_class_fingerprint) | not)) else . end)
+              | if (.metadata.component? | type) == "object" and (.metadata.component | vc_class_fingerprint)
+                then del(.metadata.component) else . end;
+            strip
+         ' "$SBOM" > "$SBOM_MATCH" 2>/dev/null; then
+        echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$SBOM_MATCH"
         MATCH_BLOCKED="the class fingerprint candidates could not be taken out of the SBOM"
         echo "[security] WARN: ${MATCH_BLOCKED}; no vulnerability matcher is run." >&2
-        echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$SBOM_MATCH"
     fi
 fi
 SBOM_TRIVY="$SBOM_MATCH"
@@ -167,9 +181,8 @@ fi
 trivy_ok=""
 trivy_in="$SBOM_TRIVY"
 trivy_in_tmp=""
-[ -z "$MATCH_BLOCKED" ] || echo "$MATCH_BLOCKED" > "$TRIVY_ERR"
 for _attempt in 1 2; do
-    [ -z "$MATCH_BLOCKED" ] || break
+    match_allowed "$trivy_in" || { echo "$MATCH_BLOCKED" > "$TRIVY_ERR"; break; }
     if trivy sbom --quiet --format json --output "$JSON" --exit-code 0 "$trivy_in" 2>"$TRIVY_ERR"; then
         trivy_ok=1
         break
@@ -375,7 +388,7 @@ fi
 # ${OUT_PREFIX}_security_grype.json sidecar in the same .Results[].Vulnerabilities[]
 # shape. grype is only in the deep-cve image, so this is a no-op elsewhere; the
 # script also self-skips when grype is absent. Disable with DEEP_CVE=false.
-if [ -z "$MATCH_BLOCKED" ] && command -v grype >/dev/null 2>&1 && [ "${DEEP_CVE:-true}" != "false" ]; then
+if command -v grype >/dev/null 2>&1 && [ "${DEEP_CVE:-true}" != "false" ] && match_allowed "$SBOM_MATCH"; then
     python3 "$SCRIPT_DIR/scan-nvd-cpe.py" "$SBOM_MATCH" "$OUT_PREFIX" \
         || echo "[security] WARN: grype CPE (deep-cve) scan failed; reporting Trivy results only." >&2
 fi
@@ -397,7 +410,7 @@ rm -f "$GOVULNDB_SIDECAR"
 GOVULNDB_DB="${BOMLENS_GO_VULNDB_PATH:-$SCRIPT_DIR/go-vulndb.zip}"
 _gv_flags=()
 [ -n "${BOMLENS_GO_VULNDB_PATH:-}" ] || _gv_flags=(--bundled)
-if [ -z "$MATCH_BLOCKED" ] && [ "${BOMLENS_GO_VULNDB:-true}" != "false" ] && [ -e "$GOVULNDB_DB" ] && [ -f "$SCRIPT_DIR/scan-go-vulndb.py" ]; then
+if [ "${BOMLENS_GO_VULNDB:-true}" != "false" ] && [ -e "$GOVULNDB_DB" ] && [ -f "$SCRIPT_DIR/scan-go-vulndb.py" ] && match_allowed "$SBOM_MATCH"; then
     _gv_reports=("$JSON")
     for _gv_engine in cvebintool grype; do
         [ -f "${OUT_PREFIX}_security_${_gv_engine}.json" ] && _gv_reports+=("${OUT_PREFIX}_security_${_gv_engine}.json")

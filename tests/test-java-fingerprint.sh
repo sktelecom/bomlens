@@ -386,6 +386,24 @@ x = one(ask_jar(SHARED + library("com/shared/more", 2) + library("org/acme/one",
                 + [pom_entry("org.acme", "one", "2.0")]), "org.acme:holder")
 check("a candidate the file does not name is marked",
       x and x["declared_coordinate_differs"] == ["org.acme:one"] and x["low_confidence_name"], x)
+EXTRA = SHARED + library("com/shared/more", 2)
+res = ask_jar(EXTRA + [pom_entry("org.acme", "plain", "1.0")])
+check("a holder with two classes of its own stays beside the declared library",
+      sorted(c["family"] for c in res["candidates"]) == ["org.acme:holder", "org.acme:plain"]
+      and one(res, "org.acme:holder")["low_confidence_name"] and not res["suppressed"], res)
+res = ask_jar(SHARED + [pom_entry("org.acme", "plain", "1.0"), pom_entry("org.acme", "holder", "3.0")])
+check("two declared libraries are each decided on their own",
+      sorted(c["family"] for c in res["candidates"]) == ["org.acme:holder", "org.acme:plain"]
+      and not any(c["declared_coordinate_differs"] for c in res["candidates"]), res)
+x = one(ask_jar(SHARED[:10] + [pom_entry("org.acme", "plain", "1.0")]), "org.acme:plain")
+check("the score of a restored library is kept apart from the per-version score",
+      x and x["score"] is None and x["restored_score"] == 1.0, x)
+res = ask_jar(SHARED + [mf])
+check("a manifest without a version is not a version mismatch",
+      not res["candidates"][0]["declared_version_differs"], res)
+x = one(ask_jar(LIB_2), "org.acme:lib")
+check("a file that declares nothing is not marked",
+      x and not x["declared_coordinate_differs"] and not x["low_confidence_name"], x)
 
 check("a cross-build suffix a manifest title leaves out is not another name",
       J.without_build("co.fs2:fs2-io_2.12") == "co.fs2:fs2-io" and J.without_build("org.acme:lib") == "org.acme:lib")
@@ -403,12 +421,26 @@ check("a component the file does not name has no version",
       and "declared-coordinate-differs" in pp["bomlens:javaFingerprintWarnings"]
       and "low-name-confidence" in pp["bomlens:javaFingerprintWarnings"]
       and pp["bomlens:declaredCoordinate"] == "com.other:thing", d)
-named_tree = os.path.join(TMP, "named-tree")
-os.makedirs(named_tree)
-open(os.path.join(named_tree, "p.jar"), "wb").write(make_jar(SHARED + [pom_entry("org.acme", "plain", "1.0")]))
-d = {"components": []}
-J.apply(db, d, named_tree)
-check("no component is added for the holder of a declared library", d["components"] == [], d)
+def applied(name, entries, components=()):
+    d = os.path.join(TMP, name)
+    os.makedirs(d)
+    open(os.path.join(d, "p.jar"), "wb").write(make_jar(entries))
+    doc = {"components": list(components)}
+    J.apply(db, doc, d)
+    return [(c["name"], c.get("version")) for c in doc["components"][len(components):]], doc
+
+
+got, d = applied("named-tree", SHARED + [pom_entry("org.acme", "plain", "1.0")])
+pp = {p["name"]: p["value"] for c in d["components"] for p in c["properties"]}
+check("the declared library is added and the holder is not",
+      got == [("plain", "1.0")] and pp.get("bomlens:javaFingerprintDeclaredScore") == "1.0"
+      and "bomlens:javaFingerprintScore" not in pp, d)
+got, d = applied("named-extra", EXTRA + [pom_entry("org.acme", "plain", "1.0")])
+check("a holder with classes of its own is added without a version",
+      got == [("holder", None), ("plain", "1.0")], d)
+got, d = applied("named-present", SHARED + [pom_entry("org.acme", "plain", "1.0")],
+                 [{"name": "plain", "purl": "pkg:maven/org.acme/plain@1.0"}])
+check("a declared library the SBOM already has is not added again", got == [], d)
 
 # score boundaries, on a database small enough to set the numbers: one release with `own` keys of
 # which the jar holds `held`
@@ -566,6 +598,22 @@ SH
        && grep -q 'lib.*[Cc]lass fingerprint' "$TMP/out/demo_risk-report.md"; then
         pass "the risk report lists the candidates as not checked"
     else fail "the risk report does not list the candidates" "$(tail -20 "$TMP/risk.log"; grep -i fingerprint "$TMP/out/"*.md)"; fi
+    # The mark written with a JSON escape, on the root component and on a nested one.
+    cat > "$TMP/out/demo_bom.json" <<'J'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"application","name":"root","version":"1",
+   "properties":[{"name":"bomlens:identifiedBy","value":"java-class-finger\u0070rint"}]}},
+ "components":[{"type":"application","name":"app","version":"1","components":[
+   {"type":"library","name":"deep","properties":[{"name":"bomlens:identifiedBy","value":"java-class-finger\u0070rint"}]}]}]}
+J
+    rm -f "$TMP/trivy-input.json" "$TMP/grype-input.json"
+    run_security
+    if [ -s "$TMP/trivy-input.json" ] && [ "$(jq "$leaked" "$TMP/trivy-input.json")" = 0 ] \
+       && [ -s "$TMP/grype-input.json" ] && [ "$(jq "$leaked" "$TMP/grype-input.json")" = 0 ] \
+       && jq -e '.metadata.component == null' "$TMP/trivy-input.json" >/dev/null; then
+        pass "an escaped mark and a marked root component are taken out"
+    else fail "a marked component reached a matcher" "$(cat "$TMP/trivy-input.json" 2>&1)"; fi
+    cp "$TMP/applied.json" "$TMP/out/demo_bom.json"
     # A filter that fails must leave the matchers unrun.
     REAL_JQ="$(command -v jq)"
     cat > "$TMP/bin/jq" <<SH

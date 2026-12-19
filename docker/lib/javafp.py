@@ -1153,7 +1153,8 @@ class DB:
         # families whose matched code was attributed to other families by origin preference
         for f, rows in sorted(hit.items()):
             removed = [r for r, (fl, _) in rows.items() if fl & 4]
-            if f not in done and len(removed) >= MIN_CLASSES:
+            if f not in done and len(removed) >= MIN_CLASSES \
+                    and not any(x["family"] == self.name[f] for x in suppressed):
                 kept = defaultdict(int)
                 for r in removed:
                     for g in holders.get(r, ()):
@@ -1168,9 +1169,10 @@ class DB:
         for f, res in done.items():
             res["declared_version_differs"] = [
                 (d["coord"], d["version"], d["source"]) for d in claims
-                if self.coord_family.get(d["coord"]) == f and d["code"]
+                if d["version"] and self.coord_family.get(d["coord"]) == f and d["code"]
                 and not d["code"]["declared_version_among_best"]]
-            # the artifact names itself and this candidate is none of those names
+            # The artifact names itself and this candidate is none of those names. An archive
+            # that declares no coordinate is not marked: a candidate with no warning keeps its version.
             own = set(res["coords"])
             differs = bool(named) and not (named & own or set(manifest) & {without_build(c) for c in own})
             res["declared_coordinate_differs"] = sorted(named) if differs else []
@@ -1179,34 +1181,41 @@ class DB:
 
     def restore_declared(self, named, hit, uniq, done, keys):
         """A library the archive names, whose classes origin preference gave to another family, is
-        kept, and that family is suppressed when it has fewer than MIN_CLASSES classes besides them.
+        reported. Separately, a family the archive does not name is dropped when every class it
+        was matched by belongs to such a named library; one with any class of its own stays.
         Changes done. -> (restored family ids, suppressed entries)"""
-        restored, suppressed = set(), []
-        for f in sorted({self.coord_family[c] for c in named if c in self.coord_family}):
+        declared = sorted({self.coord_family[c] for c in named if c in self.coord_family})
+        restored = set()
+        for f in declared:
             rows = hit.get(f, {})
-            removed = {r for r, (fl, _) in rows.items() if fl & 4}
-            holders = [g for g in sorted(done) if g != f and len(uniq[g] & removed) >= MIN_CLASSES
-                       and len(uniq[g] - rows.keys()) < MIN_CLASSES
-                       and not any(self.coord_family.get(c) == g for c in named)]
-            if not holders:
+            if f in done or sum(1 for fl, _ in rows.values() if fl & 4) < MIN_CLASSES:
                 continue
-            if f not in done:
-                eligible = {r for r, (fl, _) in rows.items() if fl & 1}
-                res = self.evaluate(f, rows, eligible, keys)
-                if not res or res["matched"] < MIN_CLASSES:
-                    continue
-                # these classes are counted by no release, so the score is the share of the
-                # file's classes of this library that the best release has
-                res["score"] = res["matched"] / len(eligible)
-                for c in res["candidates"]:
-                    c["score"] = res["score"]
-                done[f] = self.report(f, res)
-                restored.add(f)
-            for g in holders:
-                n = len(uniq[g] & removed)
-                del done[g]
-                suppressed.append({"family": self.name[g], "removed_keys": n,
-                                   "own_keys": len(uniq[g] - rows.keys()), "kept_by": [(self.name[f], n)]})
+            eligible = {r for r, (fl, _) in rows.items() if fl & 1}
+            res = self.evaluate(f, rows, eligible, keys)
+            if not res or res["matched"] < MIN_CLASSES:
+                continue
+            # no release counts these classes as its own, so this is not the per-version score:
+            # it is the share of the file's classes of this library that the best release has
+            res["score"] = res["matched"] / len(eligible)
+            for c in res["candidates"]:
+                c["score"] = res["score"]
+            res = done[f] = self.report(f, res)
+            res["restored_score"], res["score"] = res["score"], None
+            for c in res["candidates"]:
+                c["restored_score"], c["score"] = c["score"], None
+            restored.add(f)
+        suppressed = []
+        for g in sorted(done):
+            if g in declared:
+                continue
+            for f in declared:
+                rows = hit.get(f, {})
+                if f in done and uniq[g] and uniq[g] <= rows.keys() \
+                        and any(rows[r][0] & 4 for r in uniq[g]):
+                    del done[g]
+                    suppressed.append({"family": self.name[g], "removed_keys": len(uniq[g]), "own_keys": 0,
+                                       "kept_by": [(self.name[f], len(uniq[g]))]})
+                    break
         return restored, suppressed
 
     def declared(self, poms, manifest, filename, hit, uniq, done, keys, restored):
@@ -1358,15 +1367,23 @@ def component(coord, found):
     if len({tuple(tuple(v) for v in r["versions"]) for r in results}) > 1:
         warnings.append("differs-between-files")
     version = versions[0][1] if len(versions) == 1 and len(coords) == 1 and not warnings else None
-    score = round(min(1.0, max(r["score"] for r in results)), 2)
+    def best(key):
+        found_scores = [r[key] for r in results if r.get(key) is not None]
+        return round(min(1.0, max(found_scores)), 2) if found_scores else None
+
+    score, restored_score = best("score"), best("restored_score")
+    confidence = score if score is not None else restored_score
 
     def listed(items):
         return ",".join(items[:MAX_PROPERTY_ITEMS])
 
     props = [("bomlens:identifiedBy", IDENTIFIED_BY), ("bomlens:javaFingerprintSpec", SPEC),
-             ("bomlens:javaFingerprintScore", str(score)),
              ("bomlens:javaFingerprintMatchedClasses", str(max(r["matched"] for r in results))),
              ("bomlens:javaFingerprintConflict", str(round(max(r["conflict"] for r in results), 3)))]
+    for name, value in (("bomlens:javaFingerprintScore", score),
+                        ("bomlens:javaFingerprintDeclaredScore", restored_score)):
+        if value is not None:
+            props.append((name, str(value)))
     if versions:
         props.append(("bomlens:versionCandidates", listed(list(dict.fromkeys(v for _, v in versions)))))
         props.append(("bomlens:coordinateVersionCandidates", listed([f"{c}:{v}" for c, v in versions])))
@@ -1389,8 +1406,8 @@ def component(coord, found):
         purl += "@" + urllib.parse.quote(version, safe=".-_")
     comp = {"bom-ref": f"{IDENTIFIED_BY}:{coord}", "type": "library", "group": g, "name": a, "purl": purl,
             "properties": [{"name": n, "value": v} for n, v in props],
-            "evidence": {"identity": [{"field": "purl", "confidence": score, "methods": [
-                {"technique": "binary-analysis", "confidence": score, "value": "class fingerprints"}]}],
+            "evidence": {"identity": [{"field": "purl", "confidence": confidence, "methods": [
+                {"technique": "binary-analysis", "confidence": confidence, "value": "class fingerprints"}]}],
                 "occurrences": [{"location": p} for p in paths[:MAX_OCCURRENCES]]}}
     if version:
         comp["version"] = version
@@ -1421,8 +1438,10 @@ def apply(db, doc, root, unpacked_tree=False):
     found = defaultdict(list)
     for r in results:
         for res in r["candidates"]:
-            # a pom.properties speaks only for the archive that holds it
-            if any(c in coords or c in r["poms"] or c.split(":")[1].lower() in names for c in res["coords"]):
+            # a pom.properties speaks only for the archive that holds it; a library restored from
+            # its declaration is left out only when the SBOM has it
+            poms = {} if res.get("restored_score") is not None else r["poms"]
+            if any(c in coords or c in poms or c.split(":")[1].lower() in names for c in res["coords"]):
                 continue
             found[res["coords"][0]].append((res, r["jar"]))
     comps.extend(component(c, found[c]) for c in sorted(found))

@@ -12,7 +12,7 @@
 # A library found from class fingerprints only (javafp.py). Its versions are
 # candidates, so no vulnerability is matched against it.
 def vc_class_fingerprint:
-  any(.properties[]?; .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint");
+  any(.properties[]?; type == "object" and .name == "bomlens:identifiedBy" and .value == "java-class-fingerprint");
 
 # The purl type, lower-cased; "" when there is no purl.
 def vc_purl_type:
