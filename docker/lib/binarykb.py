@@ -59,6 +59,8 @@ disk can so be downloaded, extracted and deleted in parts, then built in one run
 The same inputs give the same database bytes with or without a cache, whatever `--jobs` is and in
 whatever order the parts were extracted. Releases are ordered by component, version and SHA-256,
 `--bg` sources by their names and then their files by name, and references by component and file name.
+The names of the `--bg` directories or LIST files are therefore part of the input: they set the order of
+the background groups, so number them (01.list, 02.list) to keep that order.
 `build` without `--cache` keeps the entries next to the output while it runs, and the output replaces
 an older database only when it is complete.
 
@@ -76,6 +78,7 @@ import hashlib
 import itertools
 import json
 import os
+import pathlib
 import re
 import sqlite3
 import struct
@@ -179,9 +182,14 @@ def string_bytes(data):
     return b'\0'.join(parts), True
 
 
-def rodata_objects(path):
-    """(symbol name, bytes) of every large read-only data object of an ELF file that has a .symtab."""
-    data = open(path, 'rb').read()
+def rodata_objects(source):
+    """(symbol name, bytes) of every large read-only data object of an ELF file (a path or an open binary
+    file) that has a .symtab."""
+    if isinstance(source, (str, os.PathLike)):
+        with open(source, 'rb') as f:
+            data = f.read()
+    else:
+        data = source.read()
     h = elf_header(data)
     try:
         secs = elf_sections(data) if h else None
@@ -253,10 +261,12 @@ SYMBOL_NAME = re.compile(rb'[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\Z')
 
 
 def source_strings(tarball):
-    """Printable runs of every C string literal (adjacent literals joined, as the compiler does)."""
+    """Printable runs of every C string literal (adjacent literals joined, as the compiler does) of a tarball,
+    given as a path or an open binary file."""
     out = set()
     total = 0
-    with tarfile.open(tarball) as tf:
+    by_path = isinstance(tarball, (str, os.PathLike))
+    with tarfile.open(tarball) if by_path else tarfile.open(fileobj=tarball) as tf:
         for count, m in enumerate(tf, 1):
             total += m.size if m.isfile() else 0
             if count > MAX_MEMBERS or total > MAX_UNPACKED_BYTES:
@@ -364,11 +374,11 @@ def purl_version(version):
     return urllib.parse.quote(version, safe='')
 
 
-def file_sha256(path):
+def file_sha256(f):
+    """SHA-256 of what is left to read of an open binary file."""
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for b in iter(lambda: f.read(1 << 20), b''):
-            h.update(b)
+    for b in iter(lambda: f.read(1 << 20), b''):
+        h.update(b)
     return h.hexdigest()
 
 
@@ -496,21 +506,25 @@ def extract_one(job):
     expected, path = split_input(spec)
     try:
         if path and os.path.isfile(path):
-            sha = file_sha256(path)
-            if expected and sha != expected:
-                raise CacheError(f'{path}: SHA-256 is {sha}, the list says {expected}; not read')
+            # Hashed and read through one handle: a file put at this path meanwhile is not the one read.
+            with open(path, 'rb') as source:
+                sha = file_sha256(source)
+                if expected and sha != expected:
+                    raise CacheError(f'{path}: SHA-256 is {sha}, the list says {expected}; not read')
+                data = read_entry(cache, sha, kind)
+                if data is None:
+                    source.seek(0)
+                    write_entry(cache, sha, kind, pack_strings(source_strings(source)) if kind == 'str'
+                                else pack_tables(rodata_objects(source)))
+                    data = read_entry(cache, sha, kind)
+                    if data is None:
+                        raise CacheError(f'the cache entry for sha256:{sha} does not read back')
         elif expected:
-            sha, path = expected, None
+            sha, data = expected, read_entry(cache, expected, kind)
+            if data is None:
+                raise CacheError(f'no valid cache entry for sha256:{sha} in {cache}')
         else:
             raise CacheError(f'tarball not found: {spec}')
-        data = read_entry(cache, sha, kind)
-        if data is None:
-            if path is None:
-                raise CacheError(f'no valid cache entry for sha256:{sha} in {cache}')
-            write_entry(cache, sha, kind, pack_strings(source_strings(path)) if kind == 'str' else pack_tables(rodata_objects(path)))
-            data = read_entry(cache, sha, kind)
-            if data is None:
-                raise CacheError(f'the cache entry for sha256:{sha} does not read back')
     except (OSError, EOFError, ValueError, IndexError, tarfile.TarError) as why:
         raise CacheError(f'{spec}: {why}')
     return sha, (entry_counts(data)[-1] if kind == 'str' else len(unpack_tables(data)))
@@ -797,7 +811,7 @@ class KnowledgeBase:
 
     def __init__(self, path):
         self.path = path
-        self.con = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+        self.con = sqlite3.connect(pathlib.Path(path).absolute().as_uri() + '?mode=ro', uri=True)
         self.meta = {k: json.loads(v) for k, v in self.con.execute('SELECT key, value FROM meta')}
         self.schema = self.meta.get('schema')
         if self.schema not in READABLE_SCHEMAS:

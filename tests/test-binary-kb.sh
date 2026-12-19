@@ -1197,6 +1197,35 @@ sys.exit(0 if ok else 1)
 PY
 then pass "a reference name loses its directories and a tarball past a bound is refused"
 else fail "a directory stayed in a reference name or a bound was not applied"; fi
+# An --out path holding the characters a SQLite URI gives a meaning to.
+odd="$E/test#1?x%41/kb.sqlite3"
+if python3 "$LIB/binarykb.py" build --release parts --kb "$TMP/kb.csv" --out "$odd" 2>"$E/odd.err" \
+   && [ "$(python3 "$LIB/binarykb.py" info "$odd" | jq -r .release)" = "parts" ]; then
+    pass "a base is built and read at a path holding # ? and %"
+else fail "a path holding # ? or % broke the build" "$(tail -3 "$E/odd.err")"; fi
+
+# A source replaced after its hash was taken does not end up under that hash.
+if python3 - "$LIB" "$TMP" "$E/swap" <<'PY'
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1]); import binarykb as b
+tmp, work = sys.argv[2:4]
+os.makedirs(work + '/c/v%d' % b.CACHE_FORMAT)
+src = work + '/a.tar.gz'
+shutil.copy(tmp + '/src/alpha-1.0.tar.gz', src)
+want = b.pack_strings(b.source_strings(src))[1]
+real = b.file_sha256
+def then_replace(f):
+    sha = real(f)
+    shutil.copy(tmp + '/src/alpha-1.1.tar.gz', work + '/b')
+    os.replace(work + '/b', src)
+    return sha
+b.file_sha256 = then_replace
+sha, _ = b.extract_one((work + '/c', 'str', src))
+sys.exit(0 if b.read_entry(work + '/c', sha, 'str')[b.BODY_AT['str']:] == want else 1)
+PY
+then pass "a source replaced between hashing and reading is not cached under the old hash"
+else fail "the replaced source was cached under the old hash"; fi
+
 echo
 echo "binary knowledge base: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
