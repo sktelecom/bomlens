@@ -46,7 +46,7 @@ python3 docker/lib/javafp.py index --releases releases.tsv --cache ./jfp-cache -
 Then name the database in the scan:
 
 ```bash
-BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./app.war --generate-only
+BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target ./app.war --generate-only
 ```
 
 It applies to source, root filesystem, binary and firmware scans from the command line. It is not read by scans started from the web UI. A library is not added again when the SBOM already names it (by group and artifact name, or by name alone for a Java component with no group).
