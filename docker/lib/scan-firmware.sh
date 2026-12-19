@@ -1381,6 +1381,14 @@ jq -n \
 }
 + (if ($deps[0] | length) > 0 then {dependencies: $deps[0]} else {} end)' > "$OUTPUT"
 
+# Java libraries found by class fingerprints (opt-in, needs a fingerprint
+# database). Added to the finished SBOM, so what the passes above named from
+# pom.properties or manifests is left out.
+if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree "$OUTPUT" "$EXTRACT" \
+        || mark_pipeline_warning "$OUTPUT" java-fingerprint
+fi
+
 # Record each syft pass that failed, now that the SBOM exists.
 for _failed in $SYFT_FAILED; do
     mark_pipeline_warning "$OUTPUT" "$_failed"

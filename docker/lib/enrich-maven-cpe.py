@@ -410,6 +410,9 @@ def enrich(path):
         purl = c.get("purl", "")
         if not purl.startswith("pkg:maven/"):
             continue  # not maven
+        if any(p.get("name") == "bomlens:identifiedBy" and p.get("value") == "java-class-fingerprint"
+               for p in c.get("properties") or []):
+            continue  # a candidate from class fingerprints is matched against nothing
         parsed = _parse_maven(purl)
         if not parsed:
             continue
