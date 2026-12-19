@@ -49,7 +49,7 @@ Then name the database in the scan:
 BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/scan-sbom.sh --project "MyApp" --version "1.0.0" --target ./app.war --generate-only
 ```
 
-It applies to source, root filesystem, binary and firmware scans from the command line. It is not read by scans started from the web UI. Libraries a `pom.properties` file or the rest of the SBOM already names are not added again.
+It applies to source, root filesystem, binary and firmware scans from the command line. It is not read by scans started from the web UI. A library is not added again when the SBOM already names it (by group and artifact name, or by name alone for a Java component with no group) or when a `pom.properties` in the same archive names it.
 
 ## Does my private repository work?
 

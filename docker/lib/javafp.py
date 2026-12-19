@@ -20,6 +20,10 @@ Usage:
 leaving out the ones the SBOM or a jar's pom.properties already names. The database is the one
 given with --db, or BOMLENS_JAVA_FINGERPRINT_DB.
 
+Order in results: libraries by family name; tied releases by version, release date and coordinate
+(database order); `suppressed` by removed keys, most first, then name; `kept_by` by key count,
+most first, then name.
+
 The release list (TSV with a header line) has these columns:
   groupId, artifactId, version   the release
   released                       release date (YYYY-MM-DD), may be empty
@@ -80,6 +84,9 @@ MAX_ENTRIES = 200_000            # zip entries per jar
 MAX_CLASS = 8 << 20              # bytes per class file
 MAX_TOTAL = 1 << 30              # decompressed class bytes per jar
 MAX_RESOLVE = 1_000_000          # constant resolutions per class
+MAX_INSTRUCTIONS = 1_000_000     # instructions per class
+MAX_EXPANDED = 64 << 20          # characters produced while resolving constants and tokens, per class
+MAX_DIRECTORY = 64 << 20         # central directory of one archive
 # nested archives (war, ear, fat jar)
 MAX_DEPTH = 3
 MAX_NESTED = 5_000               # nested archives per file
@@ -138,6 +145,23 @@ def strip_desc(d):
 
 class Bad(ValueError):
     pass
+
+
+class Tokens(list):
+    """The token list of one class; `charge` counts every token against the expansion limit."""
+
+    def __init__(self, charge):
+        super().__init__()
+        self.charge = charge
+
+    def append(self, item):
+        self.charge(item)
+        super().append(item)
+
+    def __iadd__(self, items):
+        for item in items:
+            self.append(item)
+        return self
 
 
 def parse(d):
@@ -230,9 +254,18 @@ def parse(d):
         return s
 
     bsm_raw = []
-    budget = [MAX_RESOLVE]
+    budget = [MAX_RESOLVE, MAX_EXPANDED]
+
+    def charge(text):
+        budget[1] -= len(text) + 1
+        if budget[1] < 0:
+            raise Bad("too large when expanded")
+        return text
 
     def res(i, depth=0, stack=()):
+        return charge(resolve(i, depth, stack))
+
+    def resolve(i, depth, stack):
         """Resolved, package-independent text of a constant-pool entry."""
         budget[0] -= 1
         if budget[0] < 0:
@@ -301,7 +334,9 @@ def parse(d):
 
     fullname = cname(this)
     # interfaces are ordered by their package-free names, so relocation does not reorder them
-    tok = [str(access), res(this), res(sup)] + sorted(res(x) for x in ifaces)
+    tok = Tokens(charge)
+    tok += [str(access), res(this), res(sup)]
+    tok += sorted(res(x) for x in ifaces)
     ninsn = 0
     for f, nm, ds, a in members[0]:
         cv = next((res(u2(q)) for name, q, l in a if name == "ConstantValue"), "")
@@ -312,7 +347,8 @@ def parse(d):
             if name != "Code":
                 continue
             clen = u4(q + 4); s = q + 8
-            if s + clen > n_bytes:
+            # the code and its exception table lie inside the Code attribute
+            if l < 10 or clen > l - 10 or s + clen + 2 + 8 * u2(s + clen) > q + l:
                 raise Bad("code length")
             code = d[s:s + clen]
             ins, off = [], 0
@@ -365,6 +401,8 @@ def parse(d):
                     off += w
                 if off > clen:
                     raise Bad("instruction")
+                if ninsn + len(ins) >= MAX_INSTRUCTIONS:
+                    raise Bad("too many instructions")
                 ins.append((start, op, arg))
             pos = {o: k for k, (o, _, _) in enumerate(ins)}
             pos[clen] = len(ins)
@@ -403,12 +441,30 @@ def fingerprint(d):
 
 def pom_properties(z, info):
     """(coordinate, version) of one META-INF/maven/**/pom.properties, or None."""
-    if info.file_size > 65536:
-        return None
     p = dict(line.split("=", 1) for line in z.read(info).decode("utf-8", "replace").splitlines()
              if "=" in line and not line.startswith("#"))
     g, a = p.get("groupId", "").strip(), p.get("artifactId", "").strip()
     return (f"{g}:{a}", p.get("version", "").strip()) if g and a else None
+
+
+def open_archive(data):
+    """ZipFile of an archive (bytes or path). The entry count is checked on the central directory
+    first: ZipFile builds an object for every entry as soon as it is opened."""
+    fh = io.BytesIO(data) if isinstance(data, bytes) else open(data, "rb")
+    try:
+        end = zipfile._EndRecData(fh)
+        if end is not None:
+            size, location = end[zipfile._ECD_SIZE], end[zipfile._ECD_LOCATION]
+            if size > MAX_DIRECTORY:
+                raise Bad("too many entries")
+            start = max(0, location - size - 128)   # 128: the zip64 end records
+            fh.seek(start)
+            if fh.read(location - start).count(b"PK\x01\x02") > MAX_ENTRIES:
+                raise Bad("too many entries")
+    finally:
+        if not isinstance(data, bytes):
+            fh.close()
+    return zipfile.ZipFile(io.BytesIO(data) if isinstance(data, bytes) else data)
 
 
 def scan_jar(data):
@@ -420,48 +476,52 @@ def scan_jar(data):
     def fail(kind):
         errors[kind] = errors.get(kind, 0) + 1
 
-    with zipfile.ZipFile(io.BytesIO(data) if isinstance(data, bytes) else data) as z:
-        infos = z.infolist()
-        if len(infos) > MAX_ENTRIES:
-            fail("too many entries")
-            infos = infos[:MAX_ENTRIES]
-        for info in infos:
+    try:
+        archive = open_archive(data)
+    except Bad as e:
+        fail(str(e))
+        return {"spec": SPEC, "classes": classes, "versioned": versioned, "errors": errors, "poms": poms}
+    with archive as z:
+        for info in z.infolist():
             n = info.filename
-            if n.startswith("META-INF/maven/") and n.endswith("/pom.properties"):
-                try:
-                    p = pom_properties(z, info)
-                    if p:
-                        poms[p[0]] = p[1]
-                except Exception:
-                    fail("pom")
+            pom = n.startswith("META-INF/maven/") and n.endswith("/pom.properties")
+            if not pom:
+                if not n.endswith(".class") or n.endswith(("module-info.class", "package-info.class")):
+                    continue
+                if n.startswith("META-INF/versions/"):
+                    layer = n.split("/")[2]
+                    versioned[layer] = versioned.get(layer, 0) + 1
+                    continue
+                if n in seen:
+                    continue
+                seen.add(n)
+                if info.file_size > MAX_CLASS:
+                    fail("class too large")
+                    continue
+            elif info.file_size > 65536:
                 continue
-            if not n.endswith(".class") or n.endswith(("module-info.class", "package-info.class")):
-                continue
-            if n.startswith("META-INF/versions/"):
-                layer = n.split("/")[2]
-                versioned[layer] = versioned.get(layer, 0) + 1
-                continue
-            if n in seen:
-                continue
-            seen.add(n)
-            if info.file_size > MAX_CLASS:
-                fail("class too large")
-                continue
+            # charged before the read, so a read that fails counts too; a read never returns
+            # more than the declared size
             if total + info.file_size > MAX_TOTAL:
                 fail("jar too large")
                 continue
+            total += info.file_size
             try:
+                if pom:
+                    p = pom_properties(z, info)
+                    if p:
+                        poms[p[0]] = p[1]
+                    continue
                 with z.open(info) as f:
                     b = f.read(MAX_CLASS + 1)
                 if len(b) > MAX_CLASS:
                     fail("class too large")
                     continue
-                total += len(b)
                 classes.append([n, *fingerprint(b)])
             except Bad as e:
                 fail(str(e))
             except Exception as e:
-                fail(type(e).__name__)
+                fail("pom" if pom else type(e).__name__)
     return {"spec": SPEC, "classes": classes, "versioned": versioned, "errors": errors, "poms": poms}
 
 
@@ -473,17 +533,19 @@ def walk_archive(data, label, errors, depth=0, used=None):
     if depth >= MAX_DEPTH:
         return
     try:
-        z = zipfile.ZipFile(io.BytesIO(data))
-    except Exception:
+        z = open_archive(data)
+    except Exception:   # scan_jar records why the archive cannot be read
         return
     with z:
-        for info in z.infolist()[:MAX_ENTRIES]:
+        for info in z.infolist():
             if info.is_dir() or not info.filename.lower().endswith(ARCHIVES):
                 continue
             if used[0] >= MAX_NESTED or info.file_size > MAX_NESTED_BYTES \
                     or used[1] + info.file_size > MAX_NESTED_TOTAL:
                 errors["nested archive over limit"] = errors.get("nested archive over limit", 0) + 1
                 continue
+            used[0] += 1
+            used[1] += info.file_size   # charged before the read, so a read that fails counts too
             try:
                 with z.open(info) as f:
                     inner = f.read(MAX_NESTED_BYTES + 1)
@@ -493,8 +555,6 @@ def walk_archive(data, label, errors, depth=0, used=None):
             if len(inner) > MAX_NESTED_BYTES:
                 errors["nested archive over limit"] = errors.get("nested archive over limit", 0) + 1
                 continue
-            used[0] += 1
-            used[1] += len(inner)
             yield from walk_archive(inner, f"{label}!/{info.filename}", errors, depth + 1, used)
 
 
@@ -535,7 +595,7 @@ def write_atomic(path, data):
 
 
 def status_path(cache, coord, version):
-    return os.path.join(cache, "status", coord.replace(":", "__"), version + ".json")
+    return os.path.join(cache, "status", *coord.split(":"), version + ".json")
 
 
 def fp_path(cache, sha256):
@@ -587,7 +647,7 @@ def fetch_one(job, cache, repository, retries, keep_jars):
                                     or old.get("status") == "ok" and os.path.exists(fp_path(cache, old["sha256"]))):
         return old["status"]
     g, a = coord.split(":")
-    jar = os.path.join(cache, "jars", f"{g}__{a}", version + ".jar")
+    jar = os.path.join(cache, "jars", g, a, version + ".jar")
     st = {"spec": SPEC}
     try:
         if os.path.exists(jar):
@@ -682,9 +742,9 @@ def load_families(plan, cache):
         for c in coords:
             for v, date, fetch in plan[c]["releases"]:
                 st = read_status(cache, c, v) if fetch else {}
+                if st and st.get("spec") != SPEC:
+                    raise ValueError(f"fingerprint cache of spec {st.get('spec')}; this builder is {SPEC}")
                 if st.get("status") == "ok":
-                    if st.get("spec") != SPEC:
-                        raise ValueError(f"fingerprint cache of spec {st.get('spec')}; this builder is {SPEC}")
                     vs.append((c, v, date))
                     shas[c, v] = st["sha256"]
         vs.sort(key=lambda x: (version_key(x[1]), x[2], x[0]))
@@ -703,7 +763,7 @@ def load_families(plan, cache):
             per.append(len(classes))
         if rows:
             fams[f] = {"versions": vs, "rows": rows, "nclass": per, "moved": moved, "inplace": inplace,
-                       "names": names, "coords": coords, "pilot": any(plan[c]["family"] for c in coords),
+                       "names": names, "coords": coords, "named_family": any(plan[c]["family"] for c in coords),
                        "origin": any(plan[c]["origin"] for c in coords),
                        "repack": all(repackaged(c) for c in coords)}
     return fams
@@ -832,8 +892,19 @@ def attribute(fams, emb):
 
 
 def write_index(path, plan, cache, fams, owners):
-    if os.path.exists(path):
-        os.remove(path)
+    """Write the database beside path and rename it over path once it is complete."""
+    tmp = f"{path}.{os.getpid()}.part"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    try:
+        fill_index(tmp, plan, cache, fams, owners)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def fill_index(path, plan, cache, fams, owners):
     db = sqlite3.connect(path)
     db.executescript("""
       pragma page_size=4096; pragma journal_mode=off; pragma synchronous=off;
@@ -894,7 +965,7 @@ def build_index(releases, cache, out):
     emb = {named.get(k, k): {named.get(v, v) for v in vs} for k, vs in emb.items()}
     g_of = {f: named.get(group[f], group[f]) for f in fams}
     origin = {g_of[f] for f, x in fams.items()
-              if not x["repack"] and (x["pilot"] or (x["origin"] and len(emb.get(g_of[f], ())) < 3))}
+              if not x["repack"] and (x["named_family"] or (x["origin"] and len(emb.get(g_of[f], ())) < 3))}
     repack = {g_of[f] for f, x in fams.items() if x["repack"]} \
         - {g_of[f] for f, x in fams.items() if not x["repack"]}
     inplace, moved, names, coords = defaultdict(set), defaultdict(set), defaultdict(dict), defaultdict(list)
@@ -1002,6 +1073,10 @@ class DB:
                 hidden.append(coord)
         best = res.pop("candidates")
         res["family"] = self.name[f]
+        # the tied releases one by one, in database order; incomplete coordinates are left out
+        res["candidates"] = [{"coordinate": self.coord[x["coord_id"]][0], "version": x["version"],
+                              "matched": x["matched"], "score": x["score"], "conflict": x["conflict"],
+                              "extra_keys": x["extra_keys"]} for x in best if self.coord[x["coord_id"]][2]]
         res["coords"] = coords
         res["versions"] = versions
         res["versions_hidden_for"] = hidden
@@ -1156,7 +1231,8 @@ def find_archives(root):
 
 
 def identified(components):
-    """(coordinates, artifact names) the SBOM already names for Java."""
+    """(coordinates, artifact names) the SBOM already names. A component with a group is compared
+    as group:artifact; a name alone counts only for a Java component with no group."""
     coords, names, todo = set(), set(), list(components)
     while todo:
         c = todo.pop()
@@ -1164,15 +1240,22 @@ def identified(components):
             continue
         todo += c.get("components") or []
         purl = c.get("purl") or ""
+        group, name = c.get("group"), c.get("name")
         java = any(p.get("name") == "syft:package:type" and str(p.get("value", "")).startswith(("java", "jenkins"))
                    for p in c.get("properties") or [] if isinstance(p, dict))
         if purl.startswith("pkg:maven/"):
             parts = re.split(r"[@?#]", purl[len("pkg:maven/"):])[0].split("/")
             if len(parts) == 2:
                 coords.add(":".join(urllib.parse.unquote(x) for x in parts))
-                java = True
-        if java and c.get("name"):
-            names.add(str(c["name"]).lower())
+                continue
+            java = True
+        elif purl:
+            if not java:
+                continue
+        if group and name:
+            coords.add(f"{group}:{name}")
+        elif java and name:
+            names.add(str(name).lower())
     return coords, names
 
 
@@ -1254,12 +1337,11 @@ def apply(db, doc, root, unpacked_tree=False):
             failed += 1
             print(f"[javafp] WARN: cannot read {label} ({type(e).__name__})", file=sys.stderr)
     coords, names = identified(comps)
-    for r in results:
-        coords.update(r["poms"])
     found = defaultdict(list)
     for r in results:
         for res in r["candidates"]:
-            if any(c in coords or c.split(":")[1].lower() in names for c in res["coords"]):
+            # a pom.properties speaks only for the archive that holds it
+            if any(c in coords or c in r["poms"] or c.split(":")[1].lower() in names for c in res["coords"]):
                 continue
             found[res["coords"][0]].append((res, r["jar"]))
     comps.extend(component(c, found[c]) for c in sorted(found))

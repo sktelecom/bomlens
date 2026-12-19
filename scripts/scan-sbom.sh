@@ -2344,8 +2344,8 @@ java_fingerprint_env() {
     local d
     [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] || return 0
     d="$(cd "$(dirname "$BOMLENS_JAVA_FINGERPRINT_DB")" && pwd)"
-    printf ' -v %q:/java-fingerprint-in:ro -e BOMLENS_JAVA_FINGERPRINT_DB=/java-fingerprint-in/%q' \
-        "$(hostpath "$d")" "$(basename "$BOMLENS_JAVA_FINGERPRINT_DB")"
+    printf ' -v %q:/java-fingerprint-in/fingerprints.db:ro -e BOMLENS_JAVA_FINGERPRINT_DB=/java-fingerprint-in/fingerprints.db' \
+        "$(hostpath "$d/$(basename "$BOMLENS_JAVA_FINGERPRINT_DB")")"
 }
 
 # Common -e flags for the post-process image.
