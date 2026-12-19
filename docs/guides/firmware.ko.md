@@ -103,7 +103,7 @@ python3 docker/lib/binarykb.py build --kb kb.csv --bg ./background-tarballs \
   --target "./device.bin" --firmware --binary-kb ./kb --generate-only
 ```
 
-소스가 디스크에 한꺼번에 들어가지 않으면 나눠 받은 묶음마다 `binarykb.py extract --cache DIR --jobs N --kb part.csv`를 실행하고 그 tarball을 지운 다음, `--cache DIR`로 빌드합니다. 이때 tarball 경로 자리에는 `extract`가 출력한 `sha256:<hex>`를 적습니다. 배경 목록과 참조 목록의 형식은 파일 맨 위에 있습니다.
+소스가 디스크에 한꺼번에 들어가지 않으면 나눠 받은 묶음마다 `binarykb.py extract --cache DIR --jobs N --kb part.csv`를 실행하고 그 tarball을 지운 다음, `--cache DIR`로 빌드합니다. tarball 경로 자리에 `sha256:<hex>:<path>`를 적으면 해시가 다른 파일은 읽지 않고, 파일을 지운 뒤에는 캐시 항목을 쓰므로 같은 `kb.csv`를 두 단계에 그대로 씁니다. 배경 목록과 참조 목록의 형식은 파일 맨 위에 있습니다.
 
 `--bg` 폴더에는 보고하지 않을 패키지의 tarball, 특히 스캔 대상의 이웃(C 라이브러리, 셸 도구, 공유기의 자체 데몬)을 넣습니다. 이웃이 없는 베이스는 코드만 공유하는 다른 프로그램을 컴포넌트로 보고합니다. 베이스에서 맞는 릴리스가 정확히 하나일 때만 `version`을 씁니다. 그렇지 않으면 후보만 적고 취약점은 대조하지 않으며, 그 컴포넌트는 위의 버전 보충용 템플릿에 들어갑니다. 빌드 옵션, 판정 기준값, 결과에 붙는 모든 항목은 [입력 유형별 파이프라인](../concepts/pipeline-by-input.ko.md#바이너리-지식-베이스)에 있습니다.
 

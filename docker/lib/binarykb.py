@@ -41,16 +41,26 @@ Usage:
   binarykb.py info kb.sqlite3
 
 `extract` reads each release tarball, background tarball and reference ELF file once and writes what
-`build` needs from it to DIR, in a file named after the SHA-256 of the input. It prints one
-`sha256:<hex><TAB>path` line per input. A valid entry that is already there is kept, so an interrupted
-run can be repeated, and `--jobs` inputs are read at the same time. Once a release is extracted its
-tarball can be deleted: `build --cache DIR` takes `sha256:<hex>` wherever it takes a path, so
-  kb.csv     component,version,sha256:<hex>[,url[,purl]]
-  LIST       `tarball-file-name,sha256:<hex>` lines, given to --bg in place of a directory
-  refs.csv   component,sha256:<hex>,elf-file-name
-Sources too large for one disk can be downloaded, extracted and deleted in parts, then built in one
-run. The files of `--ref-bg` are read by `build` itself. The same inputs give the same database with
-or without a cache, whatever `--jobs` is and in whatever order the parts were extracted.
+`build` needs from it under DIR, in a file named after the SHA-256 of the input, in a subdirectory per
+cache format. It prints one `sha256:<hex><TAB>path` line per input; that output names local files and
+is a working file, not something to publish with a database. A valid entry that is already there is
+kept, so an interrupted run can be repeated; an entry that does not check out is read again from its
+source. `--jobs` inputs are read at the same time.
+
+Wherever kb.csv, LIST or refs.csv take a path they also take
+  sha256:<hex>:<path>   the file must have this SHA-256 or it is not read, so a cut-off download is
+                        never cached. Once it is deleted, the entry in DIR is used.
+  sha256:<hex>          the entry in DIR
+where LIST is a file of `tarball-file-name,path` lines given to --bg in place of a directory, and a
+reference without a path is written `component,sha256:<hex>,elf-file-name`. Sources too large for one
+disk can so be downloaded, extracted and deleted in parts, then built in one run. The files of
+`--ref-bg` are read by `build` itself. Lists are UTF-8.
+
+The same inputs give the same database bytes with or without a cache, whatever `--jobs` is and in
+whatever order the parts were extracted. Releases are ordered by component, version and SHA-256,
+`--bg` sources by their names and then their files by name, and references by component and file name.
+`build` without `--cache` keeps the entries next to the output while it runs, and the output replaces
+an older database only when it is complete.
 
 The database is SQLite, opened read-only, and holds no code and no text from the sources: a literal is
 kept as the first 8 bytes of its SHA-256 and its length, and a table as one 16-byte window, its length
@@ -80,6 +90,8 @@ STRING_KEY_BYTES = 8
 MIN_LEN = 6
 SRC_EXT = ('.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp')
 TABLE_MIN_SIZE, TABLE_KEY = 256, 16
+# What one tarball may hold. Far above any real release; past them the tarball is refused.
+MAX_MEMBERS, MAX_MEMBER_BYTES, MAX_UNPACKED_BYTES = 1_000_000, 256 << 20, 16 << 30
 DEFAULT_RULE = {'score': 300, 'unique': 10, 'table_count': 4, 'table_bytes': 4096}
 KERNEL_FILE = re.compile(r'(\.ko(\.[a-z0-9]+)?$|^(vmlinu|zImage|bzImage|uImage|Image)[^/]*$)')
 
@@ -243,10 +255,16 @@ SYMBOL_NAME = re.compile(rb'[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\Z')
 def source_strings(tarball):
     """Printable runs of every C string literal (adjacent literals joined, as the compiler does)."""
     out = set()
+    total = 0
     with tarfile.open(tarball) as tf:
-        for m in tf:
+        for count, m in enumerate(tf, 1):
+            total += m.size if m.isfile() else 0
+            if count > MAX_MEMBERS or total > MAX_UNPACKED_BYTES:
+                raise ValueError(f'more than {MAX_MEMBERS} members or {MAX_UNPACKED_BYTES} bytes unpacked')
             if not m.isfile() or not m.name.endswith(SRC_EXT):
                 continue
+            if m.size > MAX_MEMBER_BYTES:
+                raise ValueError(f'{m.name} is larger than {MAX_MEMBER_BYTES} bytes')
             data = tf.extractfile(m).read()
             for t in TOKEN.finditer(data):
                 if t.group(1) is None:
@@ -362,16 +380,18 @@ def mask_value(mask):
 
 # --------------------------------------------------------------------------- per-release cache
 
-# A string entry is the magic, 256 record counts (the running total for each first hash byte), the SHA-256
-# of the records and the records in byte order: key (8), length (4, big-endian) and 4 further bytes of the
-# SHA-256 that tell apart two literals with the same key and length. A table entry is the magic, the
-# SHA-256 of the body and, per table, two lengths, the symbol name and the bytes. The magic changes when
-# what is read out of a source changes, which makes older entries invalid.
-CACHE_MAGIC = {'str': b'BLKBSTR1', 'tbl': b'BLKBTBL1'}
+# An entry is a magic that names its kind, the SHA-256 of its source, for strings 256 record counts (the
+# running total for each first hash byte), the SHA-256 of all of that and the body, and the body. A string
+# record is key (8), length (4, big-endian) and 4 further bytes of the SHA-256 that tell apart two literals
+# with the same key and length; records are in byte order. A table body is, per table, two lengths, the
+# symbol name and the bytes. Raise CACHE_FORMAT when the layout or what is read out of a source changes.
+CACHE_FORMAT = 2
+CACHE_MAGIC = {'str': b'BLKBSTR2', 'tbl': b'BLKBTBL2'}
 RECORD_BYTES, PARTS = 16, 256
-RECORDS_PER_PASS = 16_000_000  # bounds the memory of a build, whatever the number of releases
-STR_HEAD = 8 + 4 * PARTS + 32
-CACHED_INPUT = re.compile(r'^sha256:([0-9a-f]{64})$')
+RECORDS_PER_RANGE = 16_000_000   # records a build holds at once; a single hash byte with more is its own range
+COUNTS_AT = 8 + 32
+BODY_AT = {'str': COUNTS_AT + 4 * PARTS + 32, 'tbl': COUNTS_AT + 32}
+INPUT_SPEC = re.compile(r'^sha256:([0-9a-fA-F]{64})(?::(.+))?$')
 
 
 class CacheError(Exception):
@@ -383,82 +403,122 @@ def string_record(s):
 
 
 def pack_strings(strings):
+    """(header fields, body) of a string entry."""
     records = sorted(map(string_record, strings))
     counts = [0] * PARTS
     for r in records:
         counts[r[0]] += 1
-    body = b''.join(records)
-    return struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)) + hashlib.sha256(body).digest() + body
+    return struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)), b''.join(records)
 
 
 def pack_tables(objects):
-    body = b''.join(struct.pack('<II', len(n), len(b)) + n + b for n, b in ((name.encode('latin-1'), blob) for name, blob in objects))
-    return hashlib.sha256(body).digest() + body
+    """(header fields, body) of a table entry."""
+    return b'', b''.join(struct.pack('<II', len(n), len(b)) + n + b for n, b in ((name.encode('latin-1'), blob) for name, blob in objects))
+
+
+def entry_counts(data):
+    return struct.unpack_from(f'<{PARTS}I', data, COUNTS_AT)
 
 
 def unpack_tables(data):
     """[(symbol name, bytes)] of a table entry."""
-    out, p = [], 8 + 32
+    out, p = [], BODY_AT['tbl']
     while p < len(data):
         n, size = struct.unpack_from('<II', data, p)
         p += 8
+        if p + n + size > len(data):
+            raise ValueError('table length past the end of the entry')
         out.append((data[p:p + n].decode('latin-1'), data[p + n:p + n + size]))
         p += n + size
     return out
 
 
 def cache_path(cache, sha, kind):
-    return os.path.join(cache, f'{sha}.{kind}')
+    return os.path.join(cache, f'v{CACHE_FORMAT}', f'{sha}.{kind}')
 
 
-def read_entry(path, kind):
-    """The bytes of a complete cache entry, or None."""
+def entry_digest(data, kind):
+    at = BODY_AT[kind]
+    h = hashlib.sha256(data[:at - 32])
+    h.update(memoryview(data)[at:])
+    return h.digest()
+
+
+def read_entry(cache, sha, kind):
+    """The bytes of the complete entry of this source, or None."""
     try:
-        with open(path, 'rb') as f:
+        with open(cache_path(cache, sha, kind), 'rb') as f:
             data = f.read()
     except FileNotFoundError:
         return None
-    head = STR_HEAD if kind == 'str' else 8 + 32
-    if len(data) < head or data[:8] != CACHE_MAGIC[kind]:
+    at = BODY_AT[kind]
+    if len(data) < at or data[:8] != CACHE_MAGIC[kind] or data[8:COUNTS_AT] != bytes.fromhex(sha):
         return None
-    if kind == 'str' and len(data) != head + RECORD_BYTES * struct.unpack_from('<I', data, 8 + 4 * (PARTS - 1))[0]:
+    if data[at - 32:at] != entry_digest(data, kind):
         return None
-    return data if hashlib.sha256(data[head:]).digest() == data[head - 32:head] else None
+    if kind == 'str':
+        counts = entry_counts(data)
+        if any(a > b for a, b in zip(counts, counts[1:])) or len(data) != at + RECORD_BYTES * counts[-1]:
+            return None
+    else:
+        try:
+            unpack_tables(data)
+        except (ValueError, struct.error):
+            return None
+    return data
 
 
-def write_entry(path, kind, payload):
+def write_entry(cache, sha, kind, packed):
     """Written under another name and renamed, so an entry is either complete or absent."""
+    path = cache_path(cache, sha, kind)
+    head = CACHE_MAGIC[kind] + bytes.fromhex(sha) + packed[0]
+    body = packed[1]
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
     try:
         with os.fdopen(fd, 'wb') as f:
-            f.write(CACHE_MAGIC[kind] + payload)
+            f.write(head + hashlib.sha256(head + body).digest())
+            f.write(body)
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
 
 
+def split_input(spec):
+    """(expected SHA-256 or None, path or None) of a path, `sha256:<hex>` or `sha256:<hex>:<path>`."""
+    m = INPUT_SPEC.match(spec)
+    return (m.group(1).lower(), m.group(2)) if m else (None, spec)
+
+
 def extract_one(job):
     """(sha256, number of strings or tables) of one input, reading it into the cache unless it is there."""
     cache, kind, spec = job
+    expected, path = split_input(spec)
     try:
-        cached = CACHED_INPUT.match(spec)
-        sha = cached.group(1) if cached else file_sha256(spec)
-        path = cache_path(cache, sha, kind)
-        data = read_entry(path, kind)
+        if path and os.path.isfile(path):
+            sha = file_sha256(path)
+            if expected and sha != expected:
+                raise CacheError(f'{path}: SHA-256 is {sha}, the list says {expected}; not read')
+        elif expected:
+            sha, path = expected, None
+        else:
+            raise CacheError(f'tarball not found: {spec}')
+        data = read_entry(cache, sha, kind)
         if data is None:
-            if cached:
-                raise CacheError(f'no valid cache entry for {spec} in {cache}')
-            write_entry(path, kind, pack_strings(source_strings(spec)) if kind == 'str' else pack_tables(rodata_objects(spec)))
-            data = read_entry(path, kind)
+            if path is None:
+                raise CacheError(f'no valid cache entry for sha256:{sha} in {cache}')
+            write_entry(cache, sha, kind, pack_strings(source_strings(path)) if kind == 'str' else pack_tables(rodata_objects(path)))
+            data = read_entry(cache, sha, kind)
+            if data is None:
+                raise CacheError(f'the cache entry for sha256:{sha} does not read back')
     except (OSError, EOFError, ValueError, IndexError, tarfile.TarError) as why:
         raise CacheError(f'{spec}: {why}')
-    return sha, (struct.unpack_from('<I', data, 8 + 4 * (PARTS - 1))[0] if kind == 'str' else len(unpack_tables(data)))
+    return sha, (entry_counts(data)[-1] if kind == 'str' else len(unpack_tables(data)))
 
 
 def prepare(cache, inputs, jobs):
-    """{(kind, path or sha256:<hex>): (sha256, count)} for the inputs, each read once, `jobs` at a time."""
-    os.makedirs(cache, exist_ok=True)
+    """{(kind, input spec): (sha256, count)} for the inputs, each read once, `jobs` at a time."""
+    os.makedirs(os.path.join(cache, f'v{CACHE_FORMAT}'), exist_ok=True)
     inputs = list(dict.fromkeys(inputs))
     work = [(cache, kind, spec) for kind, spec in inputs]
     if jobs <= 1:
@@ -469,15 +529,20 @@ def prepare(cache, inputs, jobs):
 
 # --------------------------------------------------------------------------- inputs
 
+def open_list(path):
+    return open(path, encoding='utf-8-sig')
+
+
 def check_input(spec, cached, where):
-    if not (cached and CACHED_INPUT.match(spec)) and not os.path.isfile(spec):
+    expected, path = split_input(spec)
+    if not (path and os.path.isfile(path)) and not (cached and expected):
         sys.exit(f'{where}: tarball not found: {spec}')
 
 
 def read_kb(path, cached):
-    """The rows of kb.csv in build order."""
+    """The rows of kb.csv."""
     rows = []
-    for n, line in enumerate(open(path), 1):
+    for n, line in enumerate(open_list(path), 1):
         if not line.strip() or line.startswith('#'):
             continue
         try:
@@ -486,35 +551,38 @@ def read_kb(path, cached):
             sys.exit(f'{path}:{n}: {why}')
         check_input(f[2], cached, f'{path}:{n}')
         rows.append(f)
-    rows.sort(key=lambda r: (r[0], version_key(r[1])))
     return rows
 
 
 def read_background(source, cached):
-    """[(tarball file name, path or sha256:<hex>)] of a --bg directory or list file, in file name order."""
+    """[(tarball file name, input spec)] of a --bg directory or list file, in file name order."""
     if os.path.isdir(source):
         return [(f, os.path.join(source, f)) for f in sorted(os.listdir(source))]
     out = []
-    for n, line in enumerate(open(source), 1):
+    for n, line in enumerate(open_list(source), 1):
         if not line.strip() or line.startswith('#'):
             continue
         name, _, spec = line.strip().partition(',')
         if not name or not spec:
-            sys.exit(f'{source}:{n}: expected tarball-file-name,sha256:<hex>')
+            sys.exit(f'{source}:{n}: expected tarball-file-name,path')
         check_input(spec, cached, f'{source}:{n}')
         out.append((name, spec))
     return sorted(out)
 
 
 def read_refs(path):
-    """[(component, path or sha256:<hex>, ELF file name)] of refs.csv."""
+    """[(component, input spec, ELF file name)] of refs.csv. The name, stored in the database, has no directories."""
     out = []
-    for line in (open(path) if path else []):
+    for line in (open_list(path) if path else []):
         if not line.strip():
             continue
         comp, rest = line.rstrip('\n').split(',', 1)
-        cached = re.match(r'^(sha256:[0-9a-f]{64}),(.+)$', rest)
-        out.append((comp,) + (cached.groups() if cached else (rest, os.path.basename(rest))))
+        named = re.match(r'^(sha256:[0-9a-fA-F]{64}),(.+)$', rest)
+        spec, name = named.groups() if named else (rest, split_input(rest)[1] or '')
+        name = re.split(r'[\\/]', name)[-1]
+        if not name:
+            sys.exit(f'{path}: {comp}: a reference without a path needs its file name: component,sha256:<hex>,name')
+        out.append((comp, spec, name))
     return out
 
 
@@ -531,86 +599,95 @@ def extract(args):
 
 # --------------------------------------------------------------------------- build
 
-def record_ranges(ends, shas):
-    """[(first, past the last) first hash byte] ranges of about RECORDS_PER_PASS records each."""
-    totals = [0] * PARTS
-    for sha in shas:
-        for part, end in enumerate(ends[sha]):
-            totals[part] += end
-    out, first, start = [], 0, 0
-    for part, end in enumerate(totals):
-        if end - start >= RECORDS_PER_PASS or part == PARTS - 1:
-            out.append((first, part + 1))
-            first, start = part + 1, end
+def record_ranges(counts):
+    """[(first, past the last) first hash byte] ranges of at most RECORDS_PER_RANGE records, given the number
+    per byte. A byte with more than that is a range of its own."""
+    out, first, size = [], 0, 0
+    for part, n in enumerate(counts):
+        if part > first and size + n > RECORDS_PER_RANGE:
+            out.append((first, part))
+            first, size = part, 0
+        size += n
+    out.append((first, len(counts)))
     return out
 
 
-def string_passes(cache, groups):
-    """Per range of first hash bytes, {record: [(component id, version mask)]} over the groups
-    [(component id, has versions, [sha256])]. Only one range is in memory at a time."""
+def read_range(cache, groups, ends, first, last):
+    """{record: [(component id, version mask)]} for the first hash bytes in [first, last) over the groups
+    [(component id, has versions, [sha256])]."""
+    records = {}
+    for cid, versioned, shas in groups:
+        masks = {}
+        for bit, sha in enumerate(shas):
+            a, b = ends[sha][first - 1] if first else 0, ends[sha][last - 1]
+            if a == b:
+                continue
+            with open(cache_path(cache, sha, 'str'), 'rb') as f:
+                f.seek(BODY_AT['str'] + RECORD_BYTES * a)
+                chunk = f.read(RECORD_BYTES * (b - a))
+            value = 1 << bit if versioned else 0
+            for i in range(0, len(chunk), RECORD_BYTES):
+                r = chunk[i:i + RECORD_BYTES]
+                masks[r] = masks.get(r, 0) | value
+        for r, mask in masks.items():
+            records.setdefault(r, []).append((cid, mask))
+    return records
+
+
+def insert_range(con, records):
+    """Fill str and strv with one range in key order; returns the number of distinct literals in it."""
+    # A row is keyed by the hash and the length together, so two literals whose hashes collide but whose
+    # lengths differ keep their own rows. Two of the same length would credit each other's owners;
+    # neither is kept.
+    keys = sorted(records)
+    clash = {b[:12] for a, b in zip(keys, keys[1:]) if a[:12] == b[:12]}
+    for k in sorted(clash):
+        print(f'string key collision, dropped: {k[:8].hex()} length {int.from_bytes(k[8:], "big")}', file=sys.stderr)
+    for r in keys:
+        if r[:12] in clash:
+            continue
+        h, n = r[:8], int.from_bytes(r[8:12], 'big')
+        owners = sorted(records[r])
+        # One literal at a time, so the order of the inserts, and with it the file, does not depend on the ranges.
+        con.execute('INSERT INTO str VALUES (?,?,?)', (h, n, ','.join(str(c) for c, _ in owners)))
+        con.executemany('INSERT INTO strv VALUES (?,?,?,?)', [(h, n, c, mask_value(m)) for c, m in owners if m])
+    return len(keys)
+
+
+def write_strings(con, cache, groups):
+    """Fill str and strv; returns the number of distinct literals."""
     ends = {}
     for _, _, shas in groups:
         for sha in shas:
             with open(cache_path(cache, sha, 'str'), 'rb') as f:
-                ends[sha] = struct.unpack(f'<{PARTS}I', f.read(8 + 4 * PARTS)[8:])
-    for first, last in record_ranges(ends, [sha for _, _, shas in groups for sha in shas]):
-        records = {}
-        for cid, versioned, shas in groups:
-            masks = {}
-            for bit, sha in enumerate(shas):
-                a, b = ends[sha][first - 1] if first else 0, ends[sha][last - 1]
-                if a == b:
-                    continue
-                with open(cache_path(cache, sha, 'str'), 'rb') as f:
-                    f.seek(STR_HEAD + RECORD_BYTES * a)
-                    chunk = f.read(RECORD_BYTES * (b - a))
-                value = 1 << bit if versioned else 0
-                for i in range(0, len(chunk), RECORD_BYTES):
-                    r = chunk[i:i + RECORD_BYTES]
-                    masks[r] = masks.get(r, 0) | value
-            for r, mask in masks.items():
-                records.setdefault(r, []).append((cid, mask))
-        yield records
-
-
-def write_strings(con, cache, groups):
-    """Fill str and strv in key order; returns the number of distinct literals."""
-    distinct = 0
-    for records in string_passes(cache, groups):
-        distinct += len(records)
-        # A row is keyed by the hash and the length together, so two literals whose hashes collide but whose
-        # lengths differ keep their own rows. Two of the same length would credit each other's owners;
-        # neither is kept.
-        keys = sorted(records)
-        clash = {b[:12] for a, b in zip(keys, keys[1:]) if a[:12] == b[:12]}
-        for k in sorted(clash):
-            print(f'string key collision, dropped: {k[:8].hex()} length {int.from_bytes(k[8:], "big")}', file=sys.stderr)
-        rows, vrows = [], []
-        for r in keys:
-            if r[:12] in clash:
-                continue
-            h, n = r[:8], int.from_bytes(r[8:12], 'big')
-            owners = sorted(records[r])
-            rows.append((h, n, ','.join(str(c) for c, _ in owners)))
-            vrows.extend((h, n, c, mask_value(m)) for c, m in owners if m)
-        con.executemany('INSERT INTO str VALUES (?,?,?)', rows)
-        con.executemany('INSERT INTO strv VALUES (?,?,?,?)', vrows)
-    return distinct
+                ends[sha] = entry_counts(f.read(BODY_AT['str']))
+    totals = [sum(column) for column in zip(*(ends[sha] for _, _, shas in groups for sha in shas))]
+    counts = [b - a for a, b in zip([0] + totals, totals)] if totals else [0] * PARTS
+    # The records of a range are released when insert_range returns, before the next range is read.
+    return sum(insert_range(con, read_range(cache, groups, ends, first, last)) for first, last in record_ranges(counts))
 
 
 def build(args):
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    if os.path.exists(args.out):
-        os.remove(args.out)
-    if args.cache:
-        assemble(args, args.cache)
-    else:
-        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(args.out))) as cache:
-            assemble(args, cache)
+    folder = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as work:
+        new = os.path.join(work, 'kb.sqlite3')
+        assemble(args, args.cache or os.path.join(work, 'cache'), new)
+        check_database(new)
+        os.replace(new, args.out)
 
 
-def assemble(args, cache):
-    """Write the database from the cache, reading into it first whatever it does not hold yet."""
+def check_database(path):
+    """Stop unless the file just written is a sound database that the reader opens."""
+    kb = KnowledgeBase(path)
+    result = kb.con.execute('PRAGMA quick_check').fetchone()[0]
+    kb.con.close()
+    if result != 'ok':
+        sys.exit(f'the database just written is damaged: {result}')
+
+
+def assemble(args, cache, out):
+    """Write the database to `out`, reading into the cache first whatever it does not hold yet."""
     rows = read_kb(args.kb, bool(args.cache))
     purls, sources = {}, []
     for comp, _, _, _, purl in rows:
@@ -622,7 +699,7 @@ def assemble(args, cache):
             sys.exit(f'{args.kb}: {comp} has two purls: {purls[comp]} and {purl}')
     components = {r[0] for r in rows}
     background = []
-    for source in args.bg or []:
+    for source in sorted(args.bg or [], key=lambda x: (os.path.basename(os.path.normpath(x)), x)):
         for name, spec in read_background(source, bool(args.cache)):
             base = re.split(r'-\d', name, maxsplit=1)[0]
             if base in components:
@@ -644,6 +721,8 @@ def assemble(args, cache):
             names[name] = len(names) + 1; kinds[name] = kind
         return names[name]
 
+    rows.sort(key=lambda r: (r[0], version_key(r[1]), r[1], done['str', r[2]][0], r[3]))
+    refs.sort(key=lambda r: (r[0], r[2], done['tbl', r[1]][0]))
     for comp, ver, tb, url, _ in rows:
         cid = comp_id(comp, 'kb')
         sha, count = done['str', tb]
@@ -663,7 +742,7 @@ def assemble(args, cache):
     # Table signatures from unstripped reference builds.
     tcomp, tname = collections.defaultdict(set), {}
     for comp, spec, filename in refs:
-        objs = unpack_tables(read_entry(cache_path(cache, done['tbl', spec][0], 'tbl'), 'tbl'))
+        objs = unpack_tables(read_entry(cache, done['tbl', spec][0], 'tbl'))
         if not objs:
             print(f'no tables (stripped or not an ELF file): {spec}', file=sys.stderr)
         for name, blob in objs:
@@ -679,7 +758,7 @@ def assemble(args, cache):
                 index[v[k:k + TABLE_KEY]].append(table_entry(v, k, c, tname[blob]))
         per[c] += 1
     dropped = collections.Counter()
-    for path in (l.strip() for l in open(args.ref_bg)) if args.ref_bg else []:
+    for path in (l.strip() for l in open_list(args.ref_bg)) if args.ref_bg else []:
         if not path:
             continue
         for name, c in tables_in(index, open(path, 'rb').read()).items():
@@ -690,7 +769,7 @@ def assemble(args, cache):
             dropped[c] += 1
             print(f'background {os.path.basename(path)}: {name}', file=sys.stderr)
 
-    con = sqlite3.connect(args.out)
+    con = sqlite3.connect(out)
     con.executescript(SCHEMA_SQL)
     rule = dict(DEFAULT_RULE)
     for k in rule:

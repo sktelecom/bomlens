@@ -1037,9 +1037,9 @@ head -3 "$P/kb.csv" >"$P/part1.csv"; tail -n +4 "$P/kb.csv" >"$P/part2.csv"
 last="$(tail -1 "$P/part1.csv" | cut -d, -f3)"
 mv "$last" "$P/held"; head -c 100 "$P/held" >"$last"
 if ! python3 "$LIB/binarykb.py" extract --cache "$P/cache" --kb "$P/part1.csv" >/dev/null 2>"$P/cut.err" \
-   && grep -q "$(basename "$last")" "$P/cut.err" && [ "$(ls "$P/cache" | wc -l | tr -d ' ')" = 1 ]; then
+   && grep -q "$(basename "$last")" "$P/cut.err" && [ "$(ls "$P"/cache/v*/ | wc -l | tr -d ' ')" = 2 ]; then
     pass "a damaged tarball stops the extraction and leaves no entry for it"
-else fail "a damaged tarball was accepted or lost the finished entries" "$(cat "$P/cut.err"; ls "$P/cache")"; fi
+else fail "a damaged tarball was accepted or lost the finished entries" "$(cat "$P/cut.err"; ls "$P"/cache/v*/)"; fi
 mv "$P/held" "$last"
 python3 "$LIB/binarykb.py" extract --cache "$P/cache" --jobs 4 --kb "$P/part2.csv" --bg "$P/bg" --ref "$TMP/tabs.csv" >"$P/part2.tsv" 2>>"$P/build.err"
 python3 "$LIB/binarykb.py" extract --cache "$P/cache" --jobs 4 --kb "$P/part1.csv" >"$P/part1.tsv" 2>>"$P/build.err"
@@ -1060,14 +1060,143 @@ printf 'tabcomp,%s,%s\n' "$(grep -F "$ref" "$P/part2.tsv" | cut -f1)" "$(basenam
 rm -rf "$P/src" "$P/bg"
 python3 "$LIB/binarykb.py" build --release parts --cache "$P/cache" --kb "$P/cached.csv" --bg "$P/bg.list" \
     --ref "$P/refs.csv" --ref-bg "$TMP/bg.txt" --out "$P/two/kb.sqlite3" 2>>"$P/build.err"
-if [ -n "$want" ] && [ "$(kbhash "$P/two/kb.sqlite3")" = "$want" ]; then
+if cmp -s "$P/one/kb.sqlite3" "$P/two/kb.sqlite3"; then
     pass "a base built from caches made in two parts, with the sources deleted, is the one-shot base"
 else fail "the two-part build differs from the one-shot build" "$(tail -3 "$P/build.err")"; fi
-rm "$P"/cache/*.str
+rm "$P"/cache/v*/*.str
 if ! python3 "$LIB/binarykb.py" build --release parts --cache "$P/cache" --kb "$P/cached.csv" --out "$P/no.sqlite3" 2>"$P/no.err" \
    && grep -q "no valid cache entry" "$P/no.err"; then
     pass "a build that names a missing cache entry says so"
 else fail "a missing cache entry was not reported" "$(cat "$P/no.err")"; fi
+# ---- cache entries that do not check out, and what a list expects -----------------------------
+E="$TMP/entries"; mkdir -p "$E"
+cp -R "$TMP/src" "$TMP/bg" "$E/"
+sed "s|$TMP/src|$E/src|" "$TMP/kb.csv" >"$E/kb.csv"
+ebuild() { python3 "$LIB/binarykb.py" build --release parts --ref "$TMP/tabs.csv" --ref-bg "$TMP/bg.txt" --bg "$E/bg" --cache "$E/c" "$@" 2>"$E/build.err"; }
+ebuild --kb "$E/kb.csv" --out "$E/first.sqlite3"
+if cmp -s "$P/one/kb.sqlite3" "$E/first.sqlite3"; then pass "a build into a new cache gives the one-shot file"
+else fail "a build into a new cache differs" "$(tail -3 "$E/build.err")"; fi
+
+stamp() { python3 -c 'import os,sys
+for f in sorted(os.listdir(sys.argv[1])): s=os.stat(sys.argv[1]+"/"+f); print(f, s.st_ino, s.st_mtime_ns)' "$E"/c/v*; }
+before="$(stamp)"
+ebuild --kb "$E/kb.csv" --out "$E/again.sqlite3"
+if [ -n "$before" ] && [ "$(stamp)" = "$before" ] && cmp -s "$P/one/kb.sqlite3" "$E/again.sqlite3"; then
+    pass "valid entries are reused, not written again"
+else fail "a rebuild rewrote its cache or differs"; fi
+
+sha_of() { python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+a="$(sha_of "$E/src/alpha-1.0.tar.gz")"; b="$(sha_of "$E/src/alpha-1.1.tar.gz")"
+cdir="$(echo "$E"/c/v*)"
+sed "s|,$E/src/alpha-1.0.tar.gz|,sha256:$a|; s|,$E/src/\(.*\)|,sha256:$(printf %064d 0):$E/src/\1|" "$E/kb.csv" >"$E/named.csv"
+spoil() {   # spoil copy|header: make the entry of alpha 1.0 wrong
+    if [ "$1" = copy ]; then cp "$cdir/$b.str" "$cdir/$a.str"
+    else python3 -c 'import sys; p=sys.argv[1]; d=bytearray(open(p,"rb").read()); d[43]^=1; open(p,"wb").write(d)' "$cdir/$a.str"; fi
+}
+for how in copy header; do
+    spoil "$how"
+    ebuild --kb "$E/kb.csv" --out "$E/$how.sqlite3"
+    if cmp -s "$P/one/kb.sqlite3" "$E/$how.sqlite3"; then pass "a wrong entry ($how) is read again from its source"
+    else fail "a wrong entry ($how) changed the base" "$(tail -3 "$E/build.err")"; fi
+    spoil "$how"
+    printf 'alpha,1.0,sha256:%s\n' "$a" >"$E/only.csv"
+    if ! ebuild --kb "$E/only.csv" --out "$E/$how.sqlite3" && grep -q "no valid cache entry for sha256:$a" "$E/build.err" \
+       && cmp -s "$P/one/kb.sqlite3" "$E/$how.sqlite3"; then
+        pass "a wrong entry ($how) without its source stops the build, names it and keeps the older base"
+    else fail "a wrong entry ($how) without its source was used" "$(tail -3 "$E/build.err")"; fi
+    ebuild --kb "$E/kb.csv" --out "$E/$how.sqlite3"
+done
+
+printf 'alpha,1.0,sha256:%s:%s\n' "$a" "$E/src/alpha-1.1.tar.gz" >"$E/other.csv"
+if ! python3 "$LIB/binarykb.py" extract --cache "$E/none" --kb "$E/other.csv" >/dev/null 2>"$E/other.err" \
+   && grep -q "the list says $a" "$E/other.err" && [ -z "$(ls "$E"/none/v*/)" ]; then
+    pass "a file that does not have the SHA-256 the list gives is not read"
+else fail "a file with another SHA-256 was accepted" "$(cat "$E/other.err")"; fi
+
+while IFS=, read -r c v path; do printf '%s,%s,sha256:%s:%s\n' "$c" "$v" "$(sha_of "$path")" "$path"; done <"$E/kb.csv" >"$E/both.csv"
+ebuild --kb "$E/both.csv" --out "$E/both.sqlite3"
+rm -rf "$E/src"
+ebuild --kb "$E/both.csv" --out "$E/gone.sqlite3"
+if cmp -s "$P/one/kb.sqlite3" "$E/both.sqlite3" && cmp -s "$P/one/kb.sqlite3" "$E/gone.sqlite3"; then
+    pass "one list with hashes and paths builds the same file before and after its tarballs are deleted"
+else fail "the list with hashes and paths differs" "$(tail -3 "$E/build.err")"; fi
+
+# A process killed while it writes an entry leaves no entry.
+if python3 - "$LIB" "$TMP/src/alpha-1.0.tar.gz" "$E/killed" <<'PY'
+import glob, os, signal, subprocess, sys
+lib, tb, cache = sys.argv[1:4]
+child = f"""
+import os, signal, sys
+sys.path.insert(0, {lib!r}); import binarykb as b
+real = os.fdopen
+def fdopen(fd, mode):
+    f = real(fd, mode); write = f.write
+    def cut(data):
+        write(data[:len(data) // 2]); f.flush(); os.kill(os.getpid(), signal.SIGKILL)
+    f.write = cut
+    return f
+os.fdopen = fdopen
+b.main(['extract', '--cache', {cache!r}, '--kb', sys.argv[1]])
+"""
+os.makedirs(cache)
+open(f'{cache}.csv', 'w').write(f'alpha,1.0,{tb}\n')
+r = subprocess.run([sys.executable, '-c', child, f'{cache}.csv'], capture_output=True)
+ok = r.returncode == -signal.SIGKILL and not glob.glob(f'{cache}/v*/*.str') and len(glob.glob(f'{cache}/v*/*.tmp')) == 1
+r = subprocess.run([sys.executable, f'{lib}/binarykb.py', 'extract', '--cache', cache, '--kb', f'{cache}.csv'], capture_output=True)
+sys.exit(0 if ok and r.returncode == 0 and len(glob.glob(f'{cache}/v*/*.str')) == 1 else 1)
+PY
+then pass "a process killed during a write leaves no entry, and the rerun writes it"
+else fail "a killed write left an entry or stopped the rerun"; fi
+
+# Several hash ranges: the same file, and no range above the limit.
+if python3 - "$LIB" "$E" "$TMP" <<'PY' 2>/dev/null
+import sys
+sys.path.insert(0, sys.argv[1]); import binarykb as b
+e, tmp = sys.argv[2:4]
+b.RECORDS_PER_RANGE = 20
+sizes, real = [], b.read_range
+def seen(cache, groups, ends, first, last):
+    sizes.append((sum(ends[s][last - 1] - (ends[s][first - 1] if first else 0) for _, _, shas in groups for s in shas), last - first))
+    return real(cache, groups, ends, first, last)
+b.read_range = seen
+b.main(['build', '--release', 'parts', '--ref', f'{tmp}/tabs.csv', '--ref-bg', f'{tmp}/bg.txt', '--bg', f'{e}/bg',
+        '--cache', f'{e}/c', '--kb', f'{e}/both.csv', '--out', f'{e}/ranges.sqlite3'])
+sys.exit(0 if len(sizes) > 5 and all(n <= 20 or width == 1 for n, width in sizes)
+         and b.record_ranges([30, 5, 5, 30]) == [(0, 1), (1, 3), (3, 4)] else 1)
+PY
+then
+    if cmp -s "$P/one/kb.sqlite3" "$E/ranges.sqlite3"; then pass "a build in many hash ranges gives the one-shot file"
+    else fail "a build in many hash ranges differs"; fi
+else fail "the hash ranges do not keep to their limit"; fi
+
+# Releases whose versions sort alike, and --bg sources given in either order.
+mkdir -p "$E/bg2"; cp "$TMP/src/beta-2.0.tar.gz" "$E/bg2/delta-1.0.tar.gz"
+printf 'alpha,1.0,%s\nalpha,1.00,%s\n' "$TMP/src/alpha-1.0.tar.gz" "$TMP/src/alpha-1.1.tar.gz" >"$E/tie.csv"
+sed '1!G;h;$!d' "$E/tie.csv" >"$E/eit.csv"
+python3 "$LIB/binarykb.py" build --release t --kb "$E/tie.csv" --bg "$E/bg" --bg "$E/bg2" --out "$E/tie1.sqlite3" 2>/dev/null
+python3 "$LIB/binarykb.py" build --release t --kb "$E/eit.csv" --bg "$E/bg2" --bg "$E/bg" --out "$E/tie2.sqlite3" 2>/dev/null
+if [ -f "$E/tie1.sqlite3" ] && cmp -s "$E/tie1.sqlite3" "$E/tie2.sqlite3"; then
+    pass "the order of rows that sort alike and of --bg sources does not change the file"
+else fail "the input order changed the base"; fi
+
+# Reference names keep no directories, and a tarball past the bounds is refused.
+if python3 - "$LIB" "$TMP" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1]); import binarykb as b
+tmp = sys.argv[2]
+open(f'{tmp}/r.csv', 'w').write('c,sha256:' + '0' * 64 + ',/a/b\\prog\n')
+ok = b.read_refs(f'{tmp}/r.csv')[0][2] == 'prog'
+for name, value in (('MAX_MEMBERS', 0), ('MAX_MEMBER_BYTES', 10), ('MAX_UNPACKED_BYTES', 10)):
+    kept = getattr(b, name); setattr(b, name, value)
+    try:
+        b.source_strings(f'{tmp}/src/alpha-1.0.tar.gz'); ok = False
+    except ValueError:
+        pass
+    setattr(b, name, kept)
+sys.exit(0 if ok else 1)
+PY
+then pass "a reference name loses its directories and a tarball past a bound is refused"
+else fail "a directory stayed in a reference name or a bound was not applied"; fi
 echo
 echo "binary knowledge base: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
