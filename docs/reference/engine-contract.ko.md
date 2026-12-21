@@ -89,8 +89,8 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `enrich-cpe` | CPE 식별자 추가 |
 | `upstream-purl` | 펌웨어, 루트 파일시스템, 바이너리 스캔이나 Yocto 빌드의 기록에서 변환표로 upstream 소스 저장소 purl을 붙임. `ENRICH_UPSTREAM_PURL=false`이면 `disabled` |
 | `java-fingerprint` | `BOMLENS_JAVA_FINGERPRINT_DB`를 지정한 소스, 루트 파일시스템, 바이너리 스캔에서 클래스 지문으로 찾은 라이브러리를 추가함 |
-| `vendored-subprojects` | 최상위에 `CMakeLists.txt`가 있는 소스 스캔에서, 복사해 넣은 오픈소스 가운데 cdxgen이 목록에 넣지 않은 것을 추가하고 `bomlens:source=cmake-subproject`로 표시 |
-| `vendored-upstream` | cdxgen이 C/C++ 소스에 복사해 넣은 오픈소스를 찾은 소스 스캔에서, 이름 끝의 버전을 떼고 `upstream-purl`과 같은 표로 상위 저장소 purl을 붙이며, 같은 폴더를 가리키는 CMake 하위 프로젝트 항목을 하나로 합침 |
+| `vendored-subprojects` | 최상위에 `CMakeLists.txt`가 있는 소스 스캔에서, 복사해 넣은 오픈소스 가운데 cdxgen이 목록에 넣지 않은 것을 추가하고 `bomlens:source=cmake-subproject`로 표시. `ENRICH_UPSTREAM_PURL=false`여도 실행함 |
+| `vendored-upstream` | cdxgen이 C/C++ 소스에 복사해 넣은 오픈소스를 찾은 소스 스캔에서, 이름 끝의 버전을 떼고 `upstream-purl`과 같은 표로 상위 저장소 purl을 붙이며, 같은 폴더를 가리키는 CMake 하위 프로젝트 항목과 같은 릴리스를 가리키는 다른 컴포넌트를 하나로 합침. `ENRICH_UPSTREAM_PURL=false`이면 실행하지 않음 |
 | `enrich-os-context` | 운영체제 패키지의 배포판 기록 |
 | `enrich-distro-supplier` | 배포판을 운영체제 패키지의 공급자로 기록 |
 | `enrich-maven-cpe` | Maven 컴포넌트의 CPE 추가 |

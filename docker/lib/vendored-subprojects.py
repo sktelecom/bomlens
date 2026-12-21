@@ -20,11 +20,17 @@ call, and one of these is true:
     and it lies under a folder for other projects' code (third_party/, external/
     and the like) or the name is in the upstream table (upstream-purl-map.json);
   - it lies under such a folder and its name is in the table (third_party/zlib).
-Anything else (libs/net, external/ourlib) is left out: nothing tells it from the
-project's own code.
+Its project() call must name the same project as the folder: the same name but
+for case, punctuation and a leading lib, the same project in the table, or a
+name its release is known to use (PROJECT_NAMES). Anything else (libs/net,
+external/ourlib, third_party/zlib-1.2.13 with project(InternalTool)) is left out:
+nothing tells it from the project's own code. A file that a symlink takes out of
+the source folder is not read, and a folder that cannot be read is left out
+alone.
 
 The version is the one in the folder name, else the one project() states. When
-the two differ, the component gets none. The component has the properties cdxgen
+the two differ, the component gets none. The same release copied into several
+folders is one component with each folder's path. The component has the properties cdxgen
 gives a copied library (cdx:vendored, cdx:vendored:path), so vendored-upstream.py
 sets its upstream purl, and bomlens:source = cmake-subproject.
 
@@ -36,9 +42,12 @@ import json
 import os
 import re
 import sys
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from cdx_refs import holders  # noqa: E402
+
 OTHERS_CODE = {"third_party", "third-party", "thirdparty", "3rdparty", "3rd_party", "3rd-party",
                "vendor", "vendored", "external", "extern"}
 # Package managers' and build trees; what they hold is reported by its own cataloger.
@@ -50,8 +59,25 @@ NON_SHIPPED = set("test tests spec fixtures testdata __tests__ e2e example examp
 SOURCES = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx")
 MAX_CMAKE = 256 * 1024
 VERSIONED = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9_.+-]*?)[-_]v?(?P<version>\d+(?:\.\d+)+[a-z]?(?:[-.]?(?:rc|beta|alpha|p)\d*)?)$")
-PROJECT = re.compile(r"^\s*project\s*\(\s*\"?([A-Za-z0-9_.+ -]+?)\"?(?:\s+([^)]*))?\)", re.I | re.M)
-STATED = re.compile(r"\bVERSION\s+\"?v?(\d+(?:\.\d+)+[a-z]?)\b", re.I)
+PROJECT = re.compile(r"^[ \t]*project\s*\(", re.I | re.M)
+# A quoted string on one line, a bracket comment's start, or a line comment's.
+COMMENT = re.compile(r'"[^"\n]*"|#(?:\[(=*)\[)?')
+ARGUMENT = re.compile(r'\s+|"((?:[^"\\]|\\.)*)"|([^\s()"]+)', re.S)
+VARIABLE = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
+STATED = re.compile(r"v?(\d+(?:\.\d+)+[a-z]?)", re.I)
+# project() names that differ from the name the project is released under, as
+# read in the CMakeLists.txt of each release: project() name -> release names.
+# Both as plain() writes them.
+PROJECT_NAMES = {
+    "absl": ("abseilcpp", "abseil"), "awscppsdk": ("awssdkcpp",), "awscppsdkall": ("awssdkcpp",),
+    "azureiotsdks": ("azureiotsdkc",), "backward": ("backwardcpp",), "boostasio": ("asio",),
+    "bulletphysics": ("bullet3", "bullet"), "capnprotoroot": ("capnproto",), "cpprestsdkroot": ("cpprestsdk",),
+    "eclipsepahoc": ("pahomqttc",), "eigen3": ("eigen",), "fastrtps": ("fastdds",),
+    "googletestdistribution": ("googletest", "gtest"), "httplib": ("cpphttplib",), "mbedtls": ("mbedcrypto",),
+    "nlohmannjson": ("json",), "openal": ("openalsoft",), "ressl": ("resslportable",),
+    "s2n": ("s2ntls",), "sdl2": ("sdl",), "srtp2": ("srtp",), "tbb": ("onetbb",), "usb10": ("usb", "usbcmake"),
+    "usrsctplib": ("usrsctp",), "utf8cpp": ("utfcpp",), "zeromq": ("zmq",), "zlib": ("zlibng",),
+}
 
 
 def load_table():
@@ -61,18 +87,77 @@ def load_table():
     return mod.load_table()[0]
 
 
+def inside(root, path):
+    """True for a regular file that no symlink takes out of root (a real path)."""
+    return os.path.isfile(path) and os.path.realpath(path).startswith(os.path.join(root, ""))
+
+
+def without_comments(text):
+    out, pos = [], 0
+    for m in iter(lambda: COMMENT.search(text, pos), None):
+        if m.group()[0] == '"':
+            out.append(text[pos:m.end()])
+            pos = m.end()
+            continue
+        out.append(text[pos:m.start()])
+        close = "\n" if m.group(1) is None else "]%s]" % m.group(1)
+        end = text.find(close, m.end())
+        if end < 0:
+            return "".join(out)
+        pos = end if close == "\n" else end + len(close)
+    return "".join(out) + text[pos:]
+
+
 def cmake_project(path):
-    """(name, version or "") of the file's project() call, or None."""
+    """(name, version or "") of the file's first project() call, or None when it
+    has none that can be read. The time taken grows with the file's size only."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            text = re.sub(r"#[^\n]*", "", fh.read(MAX_CMAKE))
+            text = without_comments(fh.read(MAX_CMAKE))
     except OSError:
         return None
-    m = PROJECT.search(text)
-    if not m:
+    call = PROJECT.search(text)
+    if not call:
         return None
-    v = STATED.search(m.group(2) or "")
-    return m.group(1).split()[0], v.group(1) if v else ""
+    args, pos = [], call.end()
+    while text[pos:pos + 1] != ")":
+        m = ARGUMENT.match(text, pos)
+        if not m:
+            return None
+        if m.lastindex:
+            args.append(m.group(m.lastindex))
+        pos = m.end()
+    name = args[0] if args else ""
+    var = VARIABLE.fullmatch(name)
+    if var:
+        m = re.search(r"^[ \t]*set\s*\(\s*%s\s+\"?([^\s\"()$]+)" % var.group(1), text, re.I | re.M)
+        name = m.group(1) if m else ""
+    if not plain(name) or "$" in name:
+        return None
+    v = STATED.fullmatch(args[args.index("VERSION", 1) + 1]) if "VERSION" in args[1:-1] else None
+    return name, v.group(1) if v else ""
+
+
+def plain(name):
+    """The name without case, punctuation and a leading lib."""
+    name = re.sub(r"[^a-z0-9]", "", name.lower())
+    return name[3:] if name.startswith("lib") and len(name) > 3 else name
+
+
+def project_key(name, table):
+    """The repository of a name in the upstream table, else its plain form."""
+    entries = table.get(name.lower()) or table.get(plain(name))
+    return entries[0]["purl"] if entries else plain(name)
+
+
+def same_project(folder, project, table):
+    return project_key(folder, table) == project_key(project, table) \
+        or plain(folder) in PROJECT_NAMES.get(plain(project), ())
+
+
+def plain_version(version):
+    """1.2 for v1.2 and 1.2.0."""
+    return re.sub(r"(?:\.0)+$", "", re.sub(r"^v(?=\d)", "", version.strip().lower()))
 
 
 def managed_vendor(parent, names):
@@ -94,7 +179,7 @@ def copied(rel, table):
 
 
 def find(root, table):
-    root = os.path.abspath(root)
+    root = os.path.realpath(root)
     skip = SKIP if os.environ.get("BOMLENS_INCLUDE_NON_SHIPPED", "").lower() in ("1", "true") else SKIP | NON_SHIPPED
     for cur, dirs, files in os.walk(root):
         rel = os.path.relpath(cur, root).replace(os.sep, "/")
@@ -106,28 +191,55 @@ def find(root, table):
         if rel == "." or "CMakeLists.txt" not in files:
             continue
         hit = copied(rel, table)
-        project = cmake_project(os.path.join(cur, "CMakeLists.txt")) if hit else None
-        if not project or not any(f.lower().endswith(SOURCES) for _, _, fs in os.walk(cur) for f in fs):
+        cmake = os.path.join(cur, "CMakeLists.txt")
+        project = cmake_project(cmake) if hit and inside(root, cmake) else None
+        if not project or not same_project(hit[0], project[0], table) \
+                or not any(f.lower().endswith(SOURCES) and inside(root, os.path.join(d, f))
+                           for d, _, fs in os.walk(cur) for f in fs):
+            continue
+        try:
+            rel.encode("utf-8")
+        except UnicodeEncodeError:  # a path JSON cannot hold
             continue
         dirs[:] = []  # what lies inside belongs to the copied project
         name, version = hit
         stated = project[1]
-        if version and stated and version != stated:
+        if version and stated and plain_version(version) != plain_version(stated):
             version = ""
         yield rel, name, version or ("" if hit[1] else stated)
 
 
-def covered(doc):
-    """The folders and (name, version) pairs the SBOM's components already list."""
+def text_of(value):
+    return value if isinstance(value, str) else ""
+
+
+def covered(doc, table):
+    """The folders and (project, version) pairs the SBOM's components already list."""
     paths, names = [], set()
-    for c in doc.get("components") or []:
-        if not isinstance(c, dict):
+    for c in doc["components"]:
+        if not isinstance(c, dict) or c.get("type") == "file":
             continue
-        names.add((str(c.get("name") or "").lower(), str(c.get("version") or "").lower()))
+        purl = re.match(r"pkg:(?:generic|github)/([^?#@]+)@([^?#]+)", text_of(c.get("purl")))
+        for name, version in [(text_of(c.get("name")), text_of(c.get("version")))] \
+                + ([(unquote(purl.group(1)), unquote(purl.group(2)))] if purl else []):
+            # A repository is named owner/name.
+            names.add((project_key(name.rsplit("/", 1)[-1], table), plain_version(version)))
         for p in c.get("properties") or []:
             if isinstance(p, dict) and p.get("name") in ("cdx:vendored:path", "cdx:cmake:sourceDir", "cdx:cmake:subprojectDir"):
-                paths.append(str(p.get("value") or "").strip("/"))
+                paths.append(text_of(p.get("value")).strip("/"))
     return [p for p in paths if p and p != "."], names
+
+
+def identity(spec, rel):
+    """evidence.identity as the document's CycloneDX version has it: absent before
+    1.5, one object in 1.5, a list from 1.6."""
+    minor = re.fullmatch(r"1\.(\d+)", spec) if isinstance(spec, str) else None
+    minor = int(minor.group(1)) if minor else 6
+    if minor < 5:
+        return {}
+    found = {"field": "name", "confidence": 0.4, "methods": [
+        {"technique": "filename", "confidence": 0.4, "value": rel + "/CMakeLists.txt"}]}
+    return {"evidence": {"identity": found if minor == 5 else [found]}}
 
 
 def main(argv):
@@ -139,30 +251,43 @@ def main(argv):
         return 0
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
-    paths, names = covered(doc)
-    added = []
-    for rel, name, version in find(src, load_table()):
-        if (name.lower(), version.lower()) in names \
+    if not isinstance(doc, dict) or not isinstance(doc.setdefault("components", []), list):
+        return 0
+    table = load_table()
+    paths, names = covered(doc, table)
+    refs = {c["bom-ref"] for c in holders(doc)}
+    added, by_release = [], {}
+    for rel, name, version in find(src, table):
+        release = (project_key(name, table), plain_version(version))
+        if release in names \
                 or any((rel + "/").startswith(p + "/") or (p + "/").startswith(rel + "/") for p in paths):
             continue
+        where = {"name": "cdx:vendored:path", "value": rel}
+        if version and release in by_release:
+            by_release[release]["properties"].append(where)
+            continue
         purl = "pkg:generic/%s%s#%s" % (quote(name, safe=""), "@" + quote(version, safe="") if version else "", quote(rel, safe="/"))
-        added.append({
-            "type": "library", "bom-ref": purl, "name": name, "version": version, "purl": purl,
-            "evidence": {"identity": [{"field": "name", "confidence": 0.4, "methods": [
-                {"technique": "filename", "confidence": 0.4, "value": rel + "/CMakeLists.txt"}]}]},
+        ref, n = purl, 1
+        while ref in refs:
+            n += 1
+            ref = "%s-%d" % (purl, n)
+        refs.add(ref)
+        by_release[release] = {
+            "type": "library", "bom-ref": ref, "name": name, "version": version, "purl": purl,
+            **identity(doc.get("specVersion"), rel),
             "properties": [{"name": "bomlens:source", "value": "cmake-subproject"},
-                           {"name": "cdx:vendored", "value": "true"},
-                           {"name": "cdx:vendored:path", "value": rel}]})
+                           {"name": "cdx:vendored", "value": "true"}, where]}
+        added.append(by_release[release])
     if not added:
         return 0
-    doc["components"] = (doc.get("components") or []) + added
+    doc["components"] += added
     tmp = path + ".subprojects.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, path)
     print("[vendored-subprojects] added %d project(s) copied into the CMake tree: %s"
-          % (len(added), ", ".join(c["properties"][2]["value"] for c in added)))
+          % (len(added), ", ".join(p["value"] for c in added for p in c["properties"][2:])))
     return 0
 
 

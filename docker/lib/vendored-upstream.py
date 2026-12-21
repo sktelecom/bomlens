@@ -29,7 +29,10 @@ For each vendored component this step:
     the vendored one when both name the same project. Its licenses, CPE,
     evidence, hashes, external references and properties go with it, and its
     dependency edges move. When the names, the versions (the one in a CPE or
-    purl included), the CPEs or the licenses disagree, both components stay.
+    purl included), the CPEs or the licenses disagree, both components stay;
+  - folds any other component for the same release of the same repository into
+    the vendored one, however that component spells its name, version or purl
+    (madler/zlib v1.2.13 and zlib 1.2.13), so that a package is listed once.
 
 The SBOM is changed in place. Prints what it changed.
 """
@@ -43,7 +46,7 @@ from urllib.parse import unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from cdx_refs import rewrite  # noqa: E402
+from cdx_refs import holders, rewrite  # noqa: E402
 
 
 def load_upstream():
@@ -192,21 +195,62 @@ def with_version(cpe, version):
     return ":".join(parts)
 
 
-def carry_over(extra, target):
-    """Put what the folded entry says into the component that stays."""
+def release_of(up, by_name, by_cpe, known, c):
+    """The upstream purl a component means, as the table spells it, or None.
+    known: the table's entries by repository purl."""
+    if not isinstance(c, dict) or c.get("type", "library") not in up.PACKAGE_TYPES:
+        return None
+    text = {k: c[k] if isinstance(c.get(k), str) else "" for k in ("name", "group", "version", "purl")}
+    repo, _, tag = text["purl"].split("?", 1)[0].split("#", 1)[0].partition("@")
+    repo, tag = repo.lower(), unquote(tag)
+    if repo and up.purl_type(repo) != "generic":
+        entries, version = known.get(repo, []), tag or text["version"]
+    else:
+        name = text["name"].lower()
+        full = name if "/" in name or not text["group"] else "%s/%s" % (text["group"].lower(), name)
+        version = text["version"] or tag
+        if "/" in full:
+            entries, name = known.get("pkg:github/" + full, []), full.rsplit("/", 1)[1]
+        else:
+            if name not in by_name and repo:
+                name = unquote(repo.rsplit("/", 1)[1])
+            entries = up.pick_entries(by_name, by_cpe, [name], c.get("cpe"))
+        if not cpe_agrees(up, by_name, by_cpe, name, c.get("cpe")):
+            return None
+    for e in entries:
+        built = up.build_tag(e, re.sub(r"^v(?=\d)", "", version.strip()))
+        if built:
+            return "%s@%s" % (e["purl"], built)
+    # The purl states the tag itself (curl-8_5_0).
+    return "%s@%s" % (repo, tag) if repo in known and tag else None
+
+
+def carry_over(extra, target, one_identity=False):
+    """Put what the folded entry says into the component that stays.
+    one_identity: evidence.identity is one object (CycloneDX 1.5)."""
     if isinstance(extra.get("cpe"), str) and not target.get("cpe"):
         target["cpe"] = with_version(extra["cpe"], target.get("version"))
-    elif isinstance(extra.get("cpe"), str) and extra["cpe"] != target["cpe"]:
+    elif isinstance(extra.get("cpe"), str) and cpes_agree(extra["cpe"], target["cpe"]):
         # The two agree, so a field only the entry states completes the CPE.
         mine, theirs = cpe_parts(target["cpe"]), cpe_parts(extra["cpe"])
         if mine and theirs and any(x == "*" != y for x, y in zip(mine, theirs)):
             target["cpe"] = "cpe:2.3:" + ":".join(y if x == "*" else x for x, y in zip(mine, theirs))
+    # An expression stands alone. What the entry says of the license beside it is
+    # what was seen in the files.
+    la, lb = as_list(extra.get("licenses")), as_list(target.get("licenses"))
+    if la and lb and la != lb and (has_expression(la) or has_expression(lb)):
+        extra = dict(extra, licenses=None)
+        if not (extra.get("evidence") or {}).get("licenses"):
+            extra["evidence"] = dict(extra.get("evidence") or {}, licenses=la)
     evidence = extra.get("evidence")
     if isinstance(evidence, dict) and evidence:
         have = target.setdefault("evidence", {})
         for key, value in evidence.items():
             if key not in have:
                 have[key] = value
+            elif (key == "identity" and one_identity) or (
+                    key == "licenses" and have[key] != value and (has_expression(have[key]) or has_expression(value))):
+                continue
             elif isinstance(have[key], list) or key == "identity":
                 merged = union(have[key], value)
                 have[key] = merged if isinstance(have[key], list) or len(merged) > 1 else have[key]
@@ -237,7 +281,9 @@ def main(argv):
             named.add(d.get("ref"))
             named.update(x for k in ("dependsOn", "provides") for x in as_list(d.get(k)) if isinstance(x, str))
 
-    renamed = repurled = folded = 0
+    refs = {c["bom-ref"] for c in holders(doc)}
+    one_identity = doc.get("specVersion") == "1.5"
+    renamed = repurled = folded = repeated = 0
     by_dir = {}
     for c in comps:
         if not is_vendored(c):
@@ -260,19 +306,31 @@ def main(argv):
                 if old:
                     props.append({"name": "bomlens:originalPurl", "value": old})
                     # An edge can name a component with no bom-ref by its purl.
-                    if not c.get("bom-ref") and old in named:
+                    if not c.get("bom-ref") and old in named and old not in refs:
                         c["bom-ref"] = old
+                        refs.add(old)
                 props.append({"name": "bomlens:purlSource", "value": up.PURL_SOURCE})
                 c["properties"] = props
                 c["purl"] = new
                 repurled += 1
-        d = norm_dir(prop(c, "cdx:vendored:path"))
-        if d:
-            by_dir.setdefault(d, []).append(c)
+        for p in c.get("properties") or []:
+            if isinstance(p, dict) and p.get("name") == "cdx:vendored:path" and norm_dir(p.get("value")):
+                by_dir.setdefault(norm_dir(p["value"]), []).append(c)
 
     # The unversioned CMake subproject entry for a project a vendored component
     # in the same folder already stands for.
     refmap = {}
+
+    def fold(c, target):
+        ref = c.get("bom-ref") or (c.get("purl") if c.get("purl") in named and c.get("purl") not in refs else None)
+        if ref and not target.get("bom-ref"):
+            if target.get("purl") in named:
+                refmap[target["purl"]] = ref
+            target["bom-ref"] = ref
+        elif ref and ref != target["bom-ref"]:
+            refmap[ref] = target["bom-ref"]
+        carry_over(c, target, one_identity)
+
     kept = []
     for c in comps:
         d = norm_dir(prop(c, "cdx:cmake:subprojectDir")) if isinstance(c, dict) else ""
@@ -280,17 +338,29 @@ def main(argv):
         if d and not is_vendored(c) and not (c.get("version") or "").strip():
             target = next((t for t in by_dir.get(d, []) if same_project(up, by_name, by_cpe, c, t)), None)
         if target is not None:
-            ref = c.get("bom-ref") or (c.get("purl") if c.get("purl") in named else None)
-            if ref and not target.get("bom-ref"):
-                if target.get("purl") in named:
-                    refmap[target["purl"]] = ref
-                target["bom-ref"] = ref
-            elif ref and ref != target["bom-ref"]:
-                refmap[ref] = target["bom-ref"]
-            carry_over(c, target)
+            fold(c, target)
             folded += 1
             continue
         kept.append(c)
+
+    # Another component for a release a vendored one stands for.
+    upstream, known = {}, {}
+    for entries in by_name.values():
+        for e in entries:
+            known.setdefault(e["purl"], []).append(e)
+    for c in kept:
+        if is_vendored(c) and prop(c, "bomlens:purlSource") == up.PURL_SOURCE:
+            upstream.setdefault(release_of(up, by_name, by_cpe, known, c), c)
+    upstream.pop(None, None)
+    if upstream:
+        comps, kept = kept, []
+        for c in comps:
+            target = upstream.get(release_of(up, by_name, by_cpe, known, c), c)
+            if target is c:
+                kept.append(c)
+            else:
+                fold(c, target)
+                repeated += 1
     doc["components"] = kept
     if refmap:
         deps = []
@@ -317,14 +387,15 @@ def main(argv):
         doc["dependencies"] = deps
         rewrite({k: v for k, v in doc.items() if k != "dependencies"}, lambda ref: refmap.get(ref, ref))
 
-    if renamed or repurled or folded:
+    if renamed or repurled or folded or repeated:
         tmp = path + ".vendored.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=2, ensure_ascii=False)
             fh.write("\n")
         os.replace(tmp, path)
         print("[vendored-upstream] %d vendored component(s) renamed, %d given their upstream purl, "
-              "%d duplicate CMake subproject entr(ies) folded in" % (renamed, repurled, folded))
+              "%d duplicate CMake subproject entr(ies) and %d repeated component(s) folded in"
+              % (renamed, repurled, folded, repeated))
     return 0
 
 
