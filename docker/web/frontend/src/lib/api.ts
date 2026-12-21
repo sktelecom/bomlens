@@ -183,7 +183,8 @@ export interface AiUsageItem {
 
 export interface SbomSummary {
   components: number;
-  /** Per-component detail rows (capped server-side; see `truncated`). */
+  /** Per-component detail rows. A long list comes cut (see `truncated`), file
+   *  entries last, until `withAllComponents` has read the rest. */
   componentList?: ComponentItem[];
   /** True when the SBOM has more components than the server returned. */
   truncated?: boolean;
@@ -2578,6 +2579,27 @@ export async function loadScan(id: string): Promise<DoneEvent | null> {
     return (await res.json()) as DoneEvent;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The result with every component of its SBOM (GET /components), when the server
+ * sent only the first ones (`sbom.truncated`). The result as it was on any
+ * failure, and in the static demo, which has no server to ask: the screens then
+ * say how many components they do not list.
+ */
+export async function withAllComponents(id: string, result: DoneEvent): Promise<DoneEvent> {
+  const sbom = result.sbom;
+  if (!sbom?.truncated || IS_STATIC_DEMO) return result;
+  try {
+    const res = await fetch(`/components?id=${encodeURIComponent(id)}`);
+    if (!res.ok) return result;
+    const all = (await res.json()) as Pick<SbomSummary, "components" | "componentList" | "truncated">;
+    // The SBOM was rewritten in between: the rest of the summary is another one's.
+    if (!Array.isArray(all.componentList) || all.components !== sbom.components) return result;
+    return { ...result, sbom: { ...sbom, componentList: all.componentList, truncated: all.truncated } };
+  } catch {
+    return result;
   }
 }
 

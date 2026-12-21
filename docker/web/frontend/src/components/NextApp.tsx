@@ -36,6 +36,7 @@ import {
   getCapabilities,
   listScans,
   loadScan,
+  withAllComponents,
   startScan,
   type Capabilities,
   type DoneEvent,
@@ -805,6 +806,24 @@ export function NextApp() {
     if (scanId && scanId !== loadedIdRef.current) return;
     setResult((r) => (r ? { ...r, ...patch } : r));
   }, []);
+
+  // A long component list arrives cut; the rest is read once the scan is on
+  // screen, so that every list, filter and count covers the whole SBOM.
+  const resultSbom = result?.sbom;
+  useEffect(() => {
+    const id = loadedIdRef.current;
+    if (!result || !id || !resultSbom?.truncated) return;
+    let cancelled = false;
+    void withAllComponents(id, result).then((full) => {
+      if (cancelled || full === result) return;
+      setResult((r) => (r && r.sbom === resultSbom ? { ...r, sbom: full.sbom } : r));
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Only the SBOM summary matters; other parts of the result change on their own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultSbom]);
 
   const isHome = status === "idle";
   // When the open scan was made, from the scan list (the result payload itself

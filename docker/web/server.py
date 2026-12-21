@@ -1857,6 +1857,8 @@ def scanmeta(run_id):
 # Row caps so a huge SBOM/scan can't bloat the SSE 'done' payload. The counts
 # (sbom.components, severity totals) stay exact; only the detail lists are capped.
 MAX_COMPONENT_ROWS = 2000
+# GET /components, which the UI asks for when a scan has more rows than that.
+MAX_ALL_COMPONENT_ROWS = 100000
 # Warning lines kept per scan. More than this and the screen stops being a
 # summary; the full log is still streamed while the scan runs.
 MAX_SCAN_WARNINGS = 12
@@ -3070,7 +3072,49 @@ def _has_hash(c):
     )
 
 
-def sbom_summary(run_id):
+# Component properties the UI counts or links to from another screen.
+_FLAGGED_PROPS = frozenset((
+    ("bomlens:malicious", "true"),
+    ("bomlens:eol", "true"),
+    ("bomlens:currency:outdated", "true"),
+    ("bomlens:declared", "true"),
+    ("bomlens:layer", "vendored"),
+))
+
+
+def _component_risk(c, risk_by_purl, risk_by_nv):
+    """The vulnerabilities of a component ({sev, count}), or None: the purl join,
+    else (name, version), one index only so that the count is not doubled."""
+    npurl = _norm_purl(c.get("purl"))
+    risk = risk_by_purl.get(npurl) if npurl else None
+    if risk is None:
+        risk = risk_by_nv.get(((c.get("name") or "").lower(), c.get("version") or ""))
+    return risk
+
+
+def _rows_first(comps, risk_by_purl, risk_by_nv):
+    """The order of a list too long to send whole. File entries go last: an image
+    or root file system SBOM can start with thousands of them. The components
+    another screen counts or links to (vulnerable, end of life, declared, AI
+    models) go first. Stable otherwise."""
+    def rank(c):
+        if not isinstance(c, dict) or c.get("type") == "file":
+            return 2
+        if (
+            c.get("type") in ("machine-learning-model", "data")
+            or _component_risk(c, risk_by_purl, risk_by_nv)
+            or any((p.get("name"), p.get("value")) in _FLAGGED_PROPS
+                   for p in _dicts(c.get("properties")) if isinstance(p.get("value"), str))
+        ):
+            return 0
+        return 1
+
+    return sorted(comps, key=rank)
+
+
+def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
+    """The SBOM as the result screens need it. Every count is over the whole SBOM;
+    componentList holds at most max_rows components."""
     p = run_file(run_id, "_bom.json")
     if not p or not os.path.isfile(p):
         return None
@@ -3114,7 +3158,11 @@ def sbom_summary(run_id):
     scope_by_ref, has_deps = _scope_index(data)
     dependents = _dependent_counts(data) if has_deps else {}
     rows = []
-    for c in comps[:MAX_COMPONENT_ROWS]:
+    # The same order whatever max_rows is, so that the short list is the start of
+    # the long one.
+    if len(comps) > MAX_COMPONENT_ROWS:
+        comps = _rows_first(comps, risk_by_purl, risk_by_nv)
+    for c in comps[:max_rows]:
         # An untrusted (ANALYZE) SBOM may hold a scalar where a component object
         # is expected — skip it rather than crash the whole summary.
         if not isinstance(c, dict):
@@ -3193,12 +3241,7 @@ def sbom_summary(run_id):
                 row["scope"] = scope
 
         # Risk: worst severity + count of vulnerabilities hitting this component.
-        # Prefer the purl join; fall back to (name, version). Use one index only
-        # so the count is not doubled.
-        npurl = _norm_purl(c.get("purl"))
-        risk = risk_by_purl.get(npurl) if npurl else None
-        if risk is None:
-            risk = risk_by_nv.get(((c.get("name") or "").lower(), c.get("version") or ""))
+        risk = _component_risk(c, risk_by_purl, risk_by_nv)
         if risk:
             row["maxSeverity"] = risk["sev"]
             row["vulnCount"] = risk["count"]
@@ -3543,10 +3586,7 @@ def sbom_summary(run_id):
         ):
             continue
         eol_count += 1
-        npurl = _norm_purl(c.get("purl"))
-        risk = risk_by_purl.get(npurl) if npurl else None
-        if risk is None:
-            risk = risk_by_nv.get(((c.get("name") or "").lower(), c.get("version") or ""))
+        risk = _component_risk(c, risk_by_purl, risk_by_nv)
         if risk and risk.get("count", 0) > 0:
             at_risk_count += 1
     meta_comp = _as_dict(_as_dict(data.get("metadata")).get("component"))
@@ -3556,7 +3596,7 @@ def sbom_summary(run_id):
         # The rows carry supplier and hasHash. A summary saved without this (an
         # older demo capture) cannot say a supplier or a hash is missing.
         "componentFields": True,
-        "truncated": len(comps) > MAX_COMPONENT_ROWS,
+        "truncated": len(comps) > max_rows,
         "suggestIdentifyVendored": suggest,
         "sbomToolDegraded": degraded,
         "registryRefused": registry_refused,
@@ -8115,6 +8155,8 @@ class Handler(BaseHTTPRequestHandler):
             _sweep_stale_uploads()
         elif path == "/scan":
             self._serve_scan(urllib.parse.parse_qs(parsed.query))
+        elif path == "/components":
+            self._serve_components(urllib.parse.parse_qs(parsed.query))
         elif path == "/diagnostics":
             self._serve_diagnostics(urllib.parse.parse_qs(parsed.query))
         elif path == "/scan-stream":
@@ -9567,6 +9609,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": "not found"}))
             return
         self._send(200, json.dumps(detail))
+
+    def _serve_components(self, qs):
+        """Every component row of a scan (up to MAX_ALL_COMPONENT_ROWS), for a
+        scan whose /scan answer holds only the first MAX_COMPONENT_ROWS."""
+        sid = (qs.get("id") or [""])[0]
+        if not scan_id_ok(sid):
+            self._send(400, json.dumps({"error": "invalid scan id"}))
+            return
+        summary = sbom_summary(sid, MAX_ALL_COMPONENT_ROWS)
+        if summary is None:
+            self._send(404, json.dumps({"error": "not found"}))
+            return
+        self._send(200, json.dumps({k: summary[k] for k in ("components", "componentList", "truncated")}))
 
     def _serve_diagnostics(self, qs):
         """Plain-text diagnostics summary for the Report-a-problem panel. Read

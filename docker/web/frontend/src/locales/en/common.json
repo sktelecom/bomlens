@@ -754,8 +754,9 @@
     "licenseMore": "+{{count}} more",
     "licenseRowHint": "Click a license for its components",
     "componentsCount": "{{shown}} of {{total}} components",
-    "truncated": "first {{count}} rows shown",
+    "truncated": "{{left}} of {{total}} components are not listed here. The SBOM file holds them all.",
     "noMatch": "No matching rows.",
+    "noMatchListed": "No match in the {{shown}} listed components",
     "licenseNone": "No license declared",
     "filterHasVulns": "Has vulnerabilities",
     "filterDirectOnly": "Direct only",
@@ -1016,7 +1017,7 @@
     "introducedTooLarge": "The SBOM is too large to trace each finding to the direct dependency behind it.",
     "buildToolTag": "(build tool)",
     "buildToolHint": "A build tool listed by the project's lock file (for example a Ruby gem of an iOS project). It does not ship in the app.",
-    "licenseClassBasis": "Counted over the first {{shown}} of {{total}} components."
+    "licenseClassBasis": "Counted over the {{shown}} listed of {{total}} components. The SBOM file holds them all."
   },
   "deps": {
     "loading": "Loading dependencies…",
@@ -1200,6 +1201,7 @@
   "search": {
     "placeholder": "Search components, CVEs…",
     "none": "No matches",
+    "noneListed": "No match in the listed components. {{left}} more are only in the SBOM file.",
     "components": "Components",
     "vulnerabilities": "Vulnerabilities",
     "lookupGroup": "External lookup",
@@ -1383,7 +1385,7 @@
       "share": "{{percent}}% ({{have}} of {{total}})",
       "showMissing": "{{field}}: show the {{missing}} without it",
       "filesExcluded": "File entries are not counted.",
-      "basis": "Counted over the first {{shown}} of {{total}} components."
+      "basis": "Counted over the {{shown}} listed of {{total}} components. The SBOM file holds them all."
     },
     "needsAttention": "Needs attention",
     "allClear": "Nothing needs attention",
@@ -1573,6 +1575,7 @@
     "componentVersions": "supplied component version filling",
     "upstreamPurl": "upstream source repository purl addition",
     "javaFingerprint": "Java library detection from class fingerprints",
+    "vendoredSubprojects": "open source copied into CMake sources",
     "vendoredUpstream": "upstream name and purl of open source copied into C/C++ sources",
     "matchCpe": "NVD CPE index matching",
     "gradleWrapperJdk": "Gradle wrapper JDK selection"

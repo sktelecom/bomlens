@@ -10140,6 +10140,38 @@ PY
 then pass "a failed count is retried, run once at a time, and never shown as the numbers from before an apply"
 else fail "match count failure handling" "$(tail -5 "$WORK/counts.log")"; fi
 
+# A scan with more components than /scan carries: file entries come first in such
+# an SBOM, and the packages must not be the ones left out.
+mkdir -p "$OUT/many_1.0"
+python3 - "$OUT/many_1.0" <<'PY'
+import json, sys
+files = [{"type": "file", "name": "/usr/share/f%d" % i} for i in range(2500)]
+libs = [{"type": "library", "name": "lib%d" % i, "version": "1.0", "purl": "pkg:deb/debian/lib%d@1.0" % i} for i in range(2100)]
+last = [{"type": "library", "name": "openssl", "version": "3.0.0", "purl": "pkg:deb/debian/openssl@3.0.0"},
+        {"type": "application", "name": "telcod", "version": "3.2.1",
+         "properties": [{"name": "bomlens:declared", "value": "true"}, {"name": "bomlens:origin", "value": "first-party"}]}]
+json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": files + libs + last},
+          open(sys.argv[1] + "/many_1.0_bom.json", "w"))
+json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-2024-1", "PkgName": "openssl", "InstalledVersion": "3.0.0",
+    "PkgIdentifier": {"PURL": "pkg:deb/debian/openssl@3.0.0"}, "Severity": "HIGH"}]}]},
+          open(sys.argv[1] + "/many_1.0_security.json", "w"))
+PY
+many=$(curl -fsS "$BASE/scan?id=many_1.0" 2>/dev/null | python3 -c "
+import json, sys
+s = json.load(sys.stdin)['sbom']; r = s['componentList']
+print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]))" 2>&1)
+[ "$many" = "4602 2000 True 0 ['openssl', 'telcod']" ] \
+    && pass "a cut component list holds no file while a package is left out, and starts with the vulnerable and declared ones" \
+    || fail "cut component list" "$many"
+many=$(curl -fsS "$BASE/components?id=many_1.0" 2>/dev/null | python3 -c "
+import json, sys
+s = json.load(sys.stdin); r = s['componentList']
+print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]), r[-1]['type'])" 2>&1)
+[ "$many" = "4602 4602 False 2500 ['openssl', 'telcod'] file" ] \
+    && pass "GET /components returns every component in the same order" || fail "GET /components" "$many"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=../etc") $(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=none_9.9")" = "400 404" ] \
+    && pass "GET /components refuses a bad id and an unknown scan" || fail "GET /components errors"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

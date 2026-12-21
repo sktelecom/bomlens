@@ -3,10 +3,10 @@
 
 import { ChevronRightIcon, HistoryIcon, TriangleDownIcon, TriangleUpIcon } from "@primer/octicons-react";
 import { Link, Spinner } from "@primer/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { loadScan, type DoneEvent, type RecentScan } from "@/lib/api";
+import { type DoneEvent, loadScan, type RecentScan, withAllComponents } from "@/lib/api";
 import { formatRelativeTime, scanComparison } from "@/lib/recent";
 import { scanHash } from "@/lib/route";
 import { type ComponentDiff, diffComponents, diffVulnerabilities, type VulnDiff } from "@/lib/scanDiff";
@@ -128,37 +128,50 @@ export function ComparisonBox({
 }) {
   const { t, i18n } = useTranslation();
   const comparison = scanId ? scanComparison(recent, scanId) : null;
-  const [changes, setChanges] = useState<{
-    components: ComponentDiff;
-    vulns: VulnDiff;
-    /** Either scan's component list was capped server-side, so the diff may
-     *  be missing rows outside what was actually shown. */
-    partial: boolean;
-  } | null>(null);
+  const [prev, setPrev] = useState<DoneEvent | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    setChanges(null);
+    setPrev(null);
     if (!comparison) return;
+    const id = comparison.prev.id;
     let cancelled = false;
     setLoading(true);
-    loadScan(comparison.prev.id).then((prev) => {
-      if (cancelled) return;
-      setLoading(false);
-      if (!prev) return;
-      setChanges({
-        components: diffComponents(prev.sbom?.componentList ?? [], result.sbom?.componentList ?? []),
-        vulns: diffVulnerabilities(prev.security?.vulnerabilities ?? [], result.security?.vulnerabilities ?? []),
-        partial: Boolean(prev.sbom?.truncated || result.sbom?.truncated),
+    void loadScan(id)
+      .then((done) => done && withAllComponents(id, done))
+      .then((done) => {
+        if (cancelled) return;
+        setLoading(false);
+        setPrev(done);
       });
-    });
     return () => {
       cancelled = true;
     };
-    // result and scanId change together (a new scan replaces both); comparison
-    // is derived from scanId + recent, so scanId is the one stable dependency.
+    // comparison is derived from scanId + recent, so scanId is the one stable
+    // dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanId, comparison?.prev.id]);
+
+  const changes = useMemo<{
+    components: ComponentDiff;
+    vulns: VulnDiff;
+    /** Either scan's component list is cut, so the diff may be missing
+     *  components outside what was actually listed. */
+    partial: boolean;
+  } | null>(() => {
+    if (!prev) return null;
+    const cut = [prev.sbom, result.sbom].filter((s) => s?.truncated).map((s) => s?.componentList?.length ?? 0);
+    // A cut list against a whole one would read as thousands of changes.
+    const listed = (r: DoneEvent) => {
+      const list = r.sbom?.componentList ?? [];
+      return cut.length ? list.slice(0, Math.min(...cut)) : list;
+    };
+    return {
+      components: diffComponents(listed(prev), listed(result)),
+      vulns: diffVulnerabilities(prev.security?.vulnerabilities ?? [], result.security?.vulnerabilities ?? []),
+      partial: cut.length > 0,
+    };
+  }, [prev, result]);
 
   if (!comparison || !scanId) return null;
 
