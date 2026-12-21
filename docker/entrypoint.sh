@@ -1938,6 +1938,16 @@ warn_empty_sbom() {
         fi
     fi
 }
+# Open source copied into a CMake project without a license file of its own:
+# cdxgen nests it under the scanned project, or writes nothing when it found
+# nothing else (vendored-subprojects.py). Before the empty check and the
+# enrichment below, which treat it as any other copied library.
+case "${SCAN_MODE:-}" in
+    SOURCE|POSTPROCESS)
+        if [ -f "${SOURCE_ROOT:-/src}/CMakeLists.txt" ]; then
+            run_optional_step vendored-subprojects python3 "$LIBDIR/vendored-subprojects.py" "$OUTPUT_FILE" "${SOURCE_ROOT:-/src}"
+        fi ;;
+esac
 _empty_check_after_vendored=false
 case "${SCAN_MODE:-}" in
     SOURCE|POSTPROCESS)

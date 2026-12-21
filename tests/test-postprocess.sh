@@ -18756,6 +18756,40 @@ got=$(jq -c '[(.annotations[0] | .subjects[0], .text, .annotator.individual.name
 grep -q 'run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "source scans run the vendored-upstream step" || fail "vendored-upstream is not wired into entrypoint.sh"
 
+echo "== C/C++ open source copied into a CMake project without a license file =="
+CMT="$WORK/cmtree"
+cm() { mkdir -p "$CMT/$1"; printf '%s\n' "$2" > "$CMT/$1/CMakeLists.txt"; [ -n "${3-x}" ] && echo 'int x;' > "$CMT/$1/x.c"; }
+cm . 'project(telcod VERSION 3.2.1 LANGUAGES C)'
+cm third_party/zlib-1.2.13 'project(zlib C)'
+cm third_party/zlib-1.2.13/contrib/minizip-1.1 'project(minizip C)'
+cm external/ourlib-kit/curl 'project(CURL VERSION 8.5.0 LANGUAGES C)'
+cm third_party/libfoo-2.1.0 'project(libfoo C)'
+cm third_party/bar-1.0.0 'project(bar VERSION 1.2.0)'
+cm libs/openssl-3.0.13 'project(openssl)'
+# Not told apart from the project's own code, or nothing to list.
+cm libs/net 'project(net C)'
+cm libs/util-1.0 'project(util VERSION 1.0)'
+cm libs/zlib 'project(zlib)'
+cm external/ourlib 'project(ourlib VERSION 2.0)'
+cm third_party/cmake-3.1 'project(headers)' ''
+cm third_party/noproject-1.0 'add_library(x x.c)'
+cm tests/third_party/zlib-1.2.11 'project(zlib)'
+cm build/third_party/zlib-1.2.12 'project(zlib)'; : > "$CMT/build/CMakeCache.txt"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/cmt.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmt.cdx.json" "$CMT" > /dev/null
+python3 "$LIB/vendored-upstream.py" "$WORK/cmt.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | [.name, .version, .purl]]' "$WORK/cmt.cdx.json")
+[ "$got" = '[["curl","8.5.0","pkg:github/curl/curl@curl-8_5_0"],["openssl","3.0.13","pkg:github/openssl/openssl@openssl-3.0.13"],["bar","","pkg:generic/bar#third_party/bar-1.0.0"],["libfoo","2.1.0","pkg:generic/libfoo@2.1.0#third_party/libfoo-2.1.0"],["zlib","1.2.13","pkg:github/madler/zlib@v1.2.13"]]' ] \
+    && pass "copied projects are listed with their upstream name; the project's own subprojects, test and build trees are not" \
+    || fail "copied CMake projects" "$got"
+cp "$WORK/cmt.cdx.json" "$WORK/cmt2.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmt2.cdx.json" "$CMT" > /dev/null
+cmp -s "$WORK/cmt.cdx.json" "$WORK/cmt2.cdx.json" && pass "a folder already listed is not listed again" || fail "vendored-subprojects is not idempotent"
+rm "$CMT/CMakeLists.txt"
+echo '{"components":[]}' > "$WORK/cmt3.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmt3.cdx.json" "$CMT" > /dev/null
+[ "$(jq '.components | length' "$WORK/cmt3.cdx.json")" = 0 ] && pass "a tree with no CMakeLists.txt at its root is left to cdxgen" || fail "no root CMakeLists.txt"
+
 # shard: closing summary
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
