@@ -1428,6 +1428,307 @@ else
     echo "  SKIP: CycloneDX CLI not available (set BOMLENS_CDX_SCHEMA=1 to download the pinned one)"
 fi
 
+echo "== a delivered root filesystem: links and the template of undeclared programs =="
+DF="$LIB/delivered-files.py"
+DR="$WORK/delivered/root"
+mkdir -p "$DR/usr/lib/aarch64-linux-gnu" "$DR/usr/sbin" "$DR/opt/vendor/lib" "$DR/etc" "$DR/usr/bin"
+ln -s usr/lib "$DR/lib"
+printf '/opt/vendor/lib\n' > "$DR/etc/ld.so.conf"
+# make_elf <path> <e_type 2|3> [soname] [needed...]: a 64-bit little-endian ELF
+# with one PT_LOAD and a PT_DYNAMIC holding the strings given.
+make_elf() {
+    python3 - "$@" <<'PY'
+import struct, sys
+path, etype, soname, needed = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
+strs = b"\0"; off = {}
+for s in ([soname] if soname else []) + needed:
+    off[s] = len(strs); strs += s.encode() + b"\0"
+dyn = b""
+for n in needed: dyn += struct.pack("<qQ", 1, off[n])
+if soname: dyn += struct.pack("<qQ", 14, off[soname])
+str_at = 64 + 2 * 56
+dyn_at = str_at + len(strs)
+dyn += struct.pack("<qQ", 5, str_at) + struct.pack("<qQ", 10, len(strs)) + struct.pack("<qQ", 0, 0)
+ehdr = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + struct.pack("<HHIQQQIHHHHHH", etype, 183, 1, 0, 64, 0, 0, 64, 56, 2, 64, 0, 0)
+ph_load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, dyn_at + len(dyn), dyn_at + len(dyn), 0x1000)
+ph_dyn = struct.pack("<IIQQQQQQ", 2, 6, dyn_at, dyn_at, dyn_at, len(dyn), len(dyn), 8)
+open(path, "wb").write(ehdr + ph_load + ph_dyn + strs + dyn)
+PY
+}
+make_elf "$DR/usr/lib/aarch64-linux-gnu/libcrypto.so.3" 3 libcrypto.so.3
+make_elf "$DR/usr/lib/aarch64-linux-gnu/libc.so.6" 3 libc.so.6
+make_elf "$DR/opt/vendor/lib/libdiameter.so.2" 3 libdiameter.so.2 libc.so.6
+make_elf "$DR/usr/sbin/telcod" 3 "" libcrypto.so.3 libc.so.6 libdiameter.so.2 libmissing.so.1
+make_elf "$DR/usr/bin/helper" 2 "" libc.so.6
+make_elf "$DR/usr/bin/identified" 2 ""
+mkdir -p "$DR/boot/initrd.img_extract/usr/bin"
+make_elf "$DR/boot/initrd.img_extract/usr/bin/cat" 2 ""
+cat > "$WORK/delivered/syft.json" <<'EOF2'
+{"artifacts":[
+ {"name":"libssl3","version":"3.0.22-1","purl":"pkg:deb/debian/libssl3@3.0.22-1?arch=arm64","metadata":{"files":[{"path":"/lib/aarch64-linux-gnu/libcrypto.so.3"}]}},
+ {"name":"libc6","version":"2.36-9","purl":"pkg:deb/debian/libc6@2.36-9?arch=arm64","metadata":{"files":[{"path":"/lib/aarch64-linux-gnu/libc.so.6"}]}}]}
+EOF2
+cat > "$WORK/delivered/bom.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"dev","version":"1","bom-ref":"root"}},
+ "components":[
+  {"type":"library","name":"libssl3","version":"3.0.22-1","purl":"pkg:deb/debian/libssl3@3.0.22-1?arch=arm64","bom-ref":"pkg:deb/debian/libssl3@3.0.22-1?arch=arm64&package-id=1"},
+  {"type":"library","name":"libc6","version":"2.36-9","purl":"pkg:deb/debian/libc6@2.36-9?arch=arm64","bom-ref":"pkg:deb/debian/libc6@2.36-9?arch=arm64&package-id=2"},
+  {"type":"file","name":"/usr/lib/aarch64-linux-gnu/libc.so.6","bom-ref":"f1"},
+  {"type":"application","name":"busybox","version":"1.36.1","bom-ref":"bb","properties":[{"name":"syft:location:0:path","value":"/usr/bin/identified"}]},
+  {"type":"application","name":"telcod","version":"3.2.1","bom-ref":"declared:telcod@3.2.1","properties":[{"name":"bomlens:declared","value":"true"},{"name":"bomlens:origin","value":"first-party"},{"name":"bomlens:artifact","value":"usr/sbin/telcod"}]},
+  {"type":"library","name":"libdiameter","version":"3.2.1","bom-ref":"declared:libdiameter@3.2.1","properties":[{"name":"bomlens:declared","value":"true"},{"name":"bomlens:origin","value":"first-party"},{"name":"bomlens:artifact","value":"opt/vendor/lib/libdiameter.so.2"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["declared:telcod@3.2.1","declared:libdiameter@3.2.1"]}]}
+EOF2
+cp "$WORK/delivered/bom.json" "$WORK/delivered/link.json"
+python3 "$DF" link "$WORK/delivered/link.json" "$DR" "$WORK/delivered/syft.json" > "$WORK/delivered/link.out" 2> "$WORK/delivered/link.err"
+got=$(jq -c '[.dependencies[] | select(.ref | startswith("declared:")) | [.ref, (.dependsOn | sort)]] | sort' "$WORK/delivered/link.json")
+[ "$got" = '[["declared:libdiameter@3.2.1",["pkg:deb/debian/libc6@2.36-9?arch=arm64&package-id=2"]],["declared:telcod@3.2.1",["declared:libdiameter@3.2.1","pkg:deb/debian/libc6@2.36-9?arch=arm64&package-id=2","pkg:deb/debian/libssl3@3.0.22-1?arch=arm64&package-id=1"]]]' ] \
+    && pass "a declared program depends on the packages that own the libraries it loads (merged /usr, multiarch, ld.so.conf) and on a declared library" \
+    || fail "declared program links" "$got"
+grep -q "telcod needs libmissing.so.1 (not found in the root)" "$WORK/delivered/link.err" \
+    && pass "a library found nowhere is named, with what to do" \
+    || fail "missing library warning" "$(cat "$WORK/delivered/link.err")"
+python3 "$DF" link "$WORK/delivered/link.json" "$DR" "$WORK/delivered/syft.json" > /dev/null 2>&1
+[ "$(jq -c '[.dependencies[] | .dependsOn | length]' "$WORK/delivered/link.json")" = '[2,3,1]' ] \
+    && pass "linking twice adds nothing" || fail "link is not idempotent" "$(jq -c .dependencies "$WORK/delivered/link.json")"
+python3 "$DF" template "$WORK/delivered/bom.json" "$DR" "$WORK/delivered/t.cdx.json" "$WORK/delivered/syft.json" > "$WORK/delivered/t.out"
+got=$(jq -c '[.components[] | [.type, .name, ([.properties[] | select(.name == "bomlens:artifact") | .value] | first), ([.properties[] | select(.name == "bomlens:origin") | .value] | first)]]' "$WORK/delivered/t.cdx.json")
+[ "$got" = '[["application","helper","usr/bin/helper",""]]' ] && grep -q "1 program(s)" "$WORK/delivered/t.out" \
+    && pass "the template lists only the programs no package owns, no declaration names and no pass identified (not what the unpacker pulled out of a file), with the origin left empty" \
+    || fail "template of undeclared programs" "$got $(cat "$WORK/delivered/t.out")"
+P="$(new_project delivered-template)"
+cp "$WORK/delivered/t.cdx.json" "$WORK/delivered/unfilled.cdx.json"
+rc=0; python3 "$APPLY" "$(new_bom delivered-template)" "$DR" "$WORK/delivered/unfilled.cdx.json" > /dev/null 2> "$WORK/delivered/unfilled.err" || rc=$?
+[ "$rc" = 3 ] && grep -q "bomlens:origin" "$WORK/delivered/unfilled.err" \
+    && pass "a template passed back unfilled is refused for its empty origin" \
+    || fail "unfilled template" "rc=$rc $(cat "$WORK/delivered/unfilled.err")"
+jq '.components[0].properties[0].value = "first-party" | .components[0].supplier.name = "Example" | .components[0].version = "3.2.1"' \
+    "$WORK/delivered/t.cdx.json" > "$WORK/delivered/filled.cdx.json"
+B="$(new_bom delivered-filled)"
+python3 "$APPLY" "$B" "$DR" "$WORK/delivered/filled.cdx.json" > /dev/null 2>&1 \
+  && [ "$(jq -r '.components[] | select(.name == "helper") | [(.hashes | map(.alg) | sort | join(",")), ([.properties[] | select(.name == "bsi:component:filename") | .value] | first)] | join("|")' "$B")" = "SHA-256,SHA-512|helper" ] \
+    && pass "the filled template applies, with hashes read from the delivered file" \
+    || fail "filled template" "$(jq -c '.components[] | select(.name == "helper")' "$B")"
+rm -f "$WORK/delivered/none.cdx.json"
+python3 "$DF" template "$WORK/delivered/bom.json" "$WORK/delivered/emptyroot" "$WORK/delivered/none.cdx.json" > /dev/null 2>&1 || true
+mkdir -p "$WORK/delivered/emptyroot"
+python3 "$DF" template "$WORK/delivered/bom.json" "$WORK/delivered/emptyroot" "$WORK/delivered/none.cdx.json" > /dev/null
+[ ! -e "$WORK/delivered/none.cdx.json" ] && pass "nothing to list writes no template" || fail "an empty template was written"
+printf 'not an elf' > "$WORK/delivered/notelf"
+python3 -c "import importlib.util as u; s=u.spec_from_file_location('d','$DF'); m=u.module_from_spec(s); s.loader.exec_module(m); assert m.read_elf('$WORK/delivered/notelf') is None; open('$WORK/delivered/trunc','wb').write(b'\x7fELF\x02\x01\x01'+b'\xff'*40); m.read_elf('$WORK/delivered/trunc')" \
+    && pass "a file that is not ELF, or a truncated one, is read without an error" \
+    || fail "ELF reader on a damaged file"
+# Opening a named pipe with no writer never returns, so a hung run is stopped here.
+within() { python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode)' "$@"; }
+if mkfifo "$DR/usr/sbin/pipe" "$DR/etc/pipe.conf" 2>/dev/null; then
+    printf 'include /etc/*.conf\n' >> "$DR/etc/ld.so.conf"
+    rm -f "$WORK/delivered/t.cdx.json"
+    cp "$WORK/delivered/bom.json" "$WORK/delivered/fifo.json"
+    within 60 python3 "$DF" template "$WORK/delivered/bom.json" "$DR" "$WORK/delivered/t.cdx.json" "$WORK/delivered/syft.json" > /dev/null 2>&1 \
+      && within 60 python3 "$DF" link "$WORK/delivered/fifo.json" "$DR" "$WORK/delivered/syft.json" > /dev/null 2>&1 \
+      && [ "$(jq -c '[.components[].name]' "$WORK/delivered/t.cdx.json")" = '["helper"]' ] \
+        && pass "a named pipe in the root is not opened" || fail "a named pipe in the root stops the scan"
+    rm -f "$DR/usr/sbin/pipe" "$DR/etc/pipe.conf"
+else
+    echo "  SKIP: mkfifo is not available here"
+fi
+# opkg's file lists: read inside the root only, for a package the SBOM lists.
+OR="$WORK/delivered/opkgroot"; mkdir -p "$OR/usr/lib/opkg/info" "$OR/usr/bin"
+make_elf "$OR/usr/bin/owned" 2 ""; make_elf "$OR/usr/bin/helper" 2 ""; make_elf "$OR/usr/bin/left" 2 ""
+printf '/usr/bin/helper\n' > "$WORK/delivered/outside.list"
+ln -s "$WORK/delivered/outside.list" "$OR/usr/lib/opkg/info/linked.list"
+printf '/usr/bin/owned\n' > "$OR/usr/lib/opkg/info/pkg.list"
+printf '/usr/bin/left\n' > "$OR/usr/lib/opkg/info/removed.list"
+printf '{"components":[{"type":"library","name":"linked","version":"1","purl":"pkg:opkg/linked@1","bom-ref":"l"},{"type":"library","name":"pkg","version":"1","purl":"pkg:opkg/pkg@1","bom-ref":"p"}]}' > "$WORK/delivered/opkg.json"
+python3 "$DF" template "$WORK/delivered/opkg.json" "$OR" "$WORK/delivered/opkg.t.json" > /dev/null
+got=$(jq -c '[.components[].name]' "$WORK/delivered/opkg.t.json")
+[ "$got" = '["helper","left"]' ] \
+    && pass "a file list linked to a path outside the root, or left by a package the SBOM does not list, owns nothing" \
+    || fail "opkg file lists" "$got"
+jq '.components[].purl |= sub("pkg:opkg/"; "pkg:deb/debian/")' "$WORK/delivered/opkg.json" > "$WORK/delivered/deb.json"
+printf '{"artifacts":[{"name":"gone","version":"1","metadata":{"files":[{"path":"/usr/bin/left"}]}}]}' > "$WORK/delivered/gone.syft.json"
+python3 "$DF" template "$WORK/delivered/deb.json" "$OR" "$WORK/delivered/deb.t.json" "$WORK/delivered/gone.syft.json" > /dev/null
+got=$(jq -c '[.components[].name]' "$WORK/delivered/deb.t.json")
+[ "$got" = '["helper","left","owned"]' ] \
+    && pass "a Debian package does not vouch for an opkg file list, nor a package record for a package the SBOM does not list" \
+    || fail "ownership by package type" "$got"
+# The library folders are listed inside the root, whatever /lib links to.
+mkdir -p "$WORK/delivered/linkroot" "$WORK/delivered/host/lib/zz-linux-gnu"
+ln -s "$WORK/delivered/host/lib" "$WORK/delivered/linkroot/lib"
+got=$(python3 -c "import importlib.util as u; s=u.spec_from_file_location('d','$DF'); m=u.module_from_spec(s); s.loader.exec_module(m); print('lib/zz-linux-gnu' in m.Root('$WORK/delivered/linkroot').library_dirs(), 'usr/lib/aarch64-linux-gnu' in m.Root('$DR').library_dirs())")
+[ "$got" = "False True" ] && pass "a library folder linked to a place outside the root is not listed" || fail "library folders" "$got"
+# Stopping at the file limit is said even when nothing was found before it.
+rm -f "$WORK/delivered/cap.json"
+got=$(DELIVERED_FILES_MAX=1 python3 "$DF" template "$WORK/delivered/opkg.json" "$OR" "$WORK/delivered/cap.json")
+case "$got" in
+    *"holds more than 1 files; only the first 1 were checked"*) pass "a root over the file limit is reported as partly checked" ;;
+    *) fail "file limit message" "$got" ;;
+esac
+# What a link leads to outside the root changes nothing, not even the file count.
+LR="$WORK/delivered/linkcount"; mkdir -p "$LR"
+make_elf "$LR/zprog" 2 ""
+ln -s "$WORK/delivered/host" "$LR/alink"
+got=$(DELIVERED_FILES_MAX=1 python3 "$DF" template "$WORK/delivered/opkg.json" "$LR" "$WORK/delivered/cap.json")
+case "$got" in
+    *"holds more than 1 files"*) pass "a link to a folder outside the root is counted as a link" ;;
+    *) fail "link to an outside folder" "$got" ;;
+esac
+# The product reaches a group of packages that only depend on each other.
+cat > "$WORK/delivered/tops.json" <<'EOF2'
+{"metadata":{"component":{"name":"dev","version":"1"}},
+ "components":[{"type":"library","name":"c","bom-ref":"c"},{"type":"library","name":"a","bom-ref":"a"},{"type":"library","name":"b","bom-ref":"b"},
+  {"type":"library","name":"top","bom-ref":"top"},{"type":"library","name":"self","bom-ref":"self"},{"type":"file","name":"/f","bom-ref":"f"}],
+ "dependencies":[{"ref":"a","dependsOn":["b"]},{"ref":"b","dependsOn":["a","c"]},{"ref":"self","dependsOn":["self"]}]}
+EOF2
+python3 "$DF" tops "$WORK/delivered/tops.json"
+got=$(jq -c '[.metadata.component["bom-ref"], (.dependencies[] | select(.ref == "bomlens-root:dev@1") | .dependsOn)]' "$WORK/delivered/tops.json")
+[ "$got" = '["bomlens-root:dev@1",["a","self","top"]]' ] || [ "$got" = '["bomlens-root:dev@1",["b","self","top"]]' ] \
+    && pass "the product depends on the top packages and on one of each group that depends only on itself" \
+    || fail "product links" "$got"
+cp "$WORK/delivered/tops.json" "$WORK/delivered/tops2.json"; python3 "$DF" tops "$WORK/delivered/tops2.json"
+cmp -s "$WORK/delivered/tops.json" "$WORK/delivered/tops2.json" && pass "linking the product twice changes nothing" || fail "tops is not idempotent"
+
+echo "== a saved image is unpacked without Docker =="
+mkdir -p "$WORK/image"
+python3 - "$WORK/image" <<'PY'
+import hashlib, io, json, os, sys, tarfile
+out = sys.argv[1]
+def layer(entries, mode="w"):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as t:
+        for name, kind, data in entries:
+            i = tarfile.TarInfo(name)
+            if kind == "f":
+                i.size = len(data); i.mode = 0o755; t.addfile(i, io.BytesIO(data)); continue
+            i.type = {"d": tarfile.DIRTYPE, "s": tarfile.SYMTYPE, "h": tarfile.LNKTYPE, "p": tarfile.FIFOTYPE}[kind]
+            i.linkname = data or ""; i.mode = 0o755; t.addfile(i)
+    return buf.getvalue()
+low = layer([("usr/lib", "d", ""), ("lib", "s", "usr/lib"), ("usr/sbin/telcod", "f", b"old"), ("etc/gone", "f", b"x"),
+             ("opt/a/old", "f", b"x"), ("escape", "s", "../../.."), ("abs", "s", out), ("pipe", "p", "")])
+top = layer([("usr/sbin/telcod", "f", b"new"), ("lib/libx.so", "f", b"lib"), ("etc/.wh.gone", "f", b""), ("opt/a/new", "f", b"y"),
+             ("opt/a/.wh..wh..opq", "f", b""), ("usr/sbin/hard", "h", "usr/sbin/telcod"),
+             ("escape/leak", "f", b"z"), ("abs/leak2", "f", b"z"), ("../leak3", "f", b"z")], "w:gz")
+def save(path, files):
+    with tarfile.open(path, "w") as t:
+        for name, data in files:
+            i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+save(out + "/gw.tar", [("a/layer.tar", low), ("b/layer.tar", top), ("manifest.json", json.dumps([{"Config": "c.json", "RepoTags": ["gw:1"], "Layers": ["a/layer.tar", "b/layer.tar"]}]).encode())])
+save(out + "/two.tar", [("a/layer.tar", low), ("manifest.json", json.dumps([{"Layers": ["a/layer.tar"]}] * 2).encode())])
+sha = lambda b: hashlib.sha256(b).hexdigest()
+man = json.dumps({"layers": [{"digest": "sha256:" + sha(low)}, {"digest": "sha256:" + sha(top)}]}).encode()
+idx = json.dumps({"manifests": [{"digest": "sha256:" + sha(man)}, {"digest": "sha256:0", "platform": {"os": "unknown"}}]}).encode()
+save(out + "/oci.tar", [("index.json", idx)] + [("blobs/sha256/" + sha(b), b) for b in (low, top, man)])
+# Whiteouts beside what their own layer writes, the marker first and last.
+base = layer([(d + "/x", "f", b"old") for d in "ab"] + [(d + "/dir/old", "f", b"old") for d in "ab"])
+same = layer([("a/.wh.x", "f", b""), ("a/x", "f", b"new"), ("a/.wh.dir", "f", b""), ("a/dir/new", "f", b"new"),
+              ("b/x", "f", b"new"), ("b/.wh.x", "f", b""), ("b/dir/new", "f", b"new"), ("b/.wh.dir", "f", b"")])
+man2 = json.dumps([{"Layers": ["1.tar", "2.tar"]}]).encode()
+save(out + "/white.tar", [("1.tar", base), ("2.tar", same), ("manifest.json", man2)])
+# Links that lead out of the image: one its own layer marks as removed, one with a second name.
+os.mkdir(out + "/outside")
+save(out + "/links.tar", [("1.tar", layer([("x", "s", "../outside"), (".wh.x", "f", b""), ("second", "h", "x"), ("kept", "f", b"k")])),
+                          ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
+save(out + "/many.tar", [("1.tar", layer([("f%d" % i, "f", b"") for i in range(20)] + [("l%d" % i, "s", "f0") for i in range(20)])),
+                         ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
+save(out + "/long.tar", [("1.tar", layer([("n" * (2 << 20), "f", b"")])), ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
+# Folders in place of an archive: a layer, the manifest or a parent folder linked out of it.
+for name in ("ok", "file", "parent"):
+    os.makedirs(out + "/dir-" + name + "/in")
+    open(out + "/dir-" + name + "/manifest.json", "w").write(json.dumps([{"Layers": ["in/layer"]}]))
+os.mkdir(out + "/away")
+for path in ("/away/layer", "/dir-ok/real"):
+    open(out + path, "wb").write(low)
+os.symlink("../real", out + "/dir-ok/in/layer")
+os.symlink("../../away/layer", out + "/dir-file/in/layer")
+os.rmdir(out + "/dir-parent/in")
+os.symlink("../away", out + "/dir-parent/in")
+PY
+UNPACK="$LIB/unpack-scan-target.sh"
+for kind in docker-archive:gw.tar oci-archive:oci.tar; do
+    U="$WORK/image/root-${kind%%:*}"
+    got=$(bash "$UNPACK" IMAGE "${kind%%:*}:$WORK/image/${kind#*:}" "$U" 2> "$WORK/image/err")
+    [ "$got" = "$U" ] && [ "$(cat "$U/usr/sbin/telcod" "$U/usr/lib/libx.so" "$U/opt/a/new" "$U/usr/sbin/hard" 2>/dev/null)" = "newlibynew" ] \
+        && [ -L "$U/lib" ] && [ ! -e "$U/etc/gone" ] && [ ! -e "$U/opt/a/old" ] && [ ! -e "$U/pipe" ] \
+        && pass "${kind%%:*}: the layers are applied in order, with removed files gone" \
+        || fail "${kind%%:*} unpack" "$got $(cat "$WORK/image/err")"
+    [ ! -e "$WORK/leak" ] && [ ! -e "$WORK/image/leak" ] && [ ! -e "$WORK/image/leak2" ] && [ ! -e "$WORK/image/leak3" ] && [ -f "$U/leak" ] \
+        && pass "${kind%%:*}: nothing is written outside the unpacked copy" \
+        || fail "${kind%%:*}: an entry left the unpacked copy"
+done
+got=$(bash "$UNPACK" IMAGE "docker-archive:$WORK/image/two.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "holds 2 images" "$WORK/image/err" \
+    && pass "an archive of several images is refused with the reason" || fail "several images" "$got $(cat "$WORK/image/err")"
+got=$(UNPACK_MAX_KB=0 bash "$UNPACK" IMAGE "docker-archive:$WORK/image/gw.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "over the size limit" "$WORK/image/err" \
+    && pass "an image over the size limit is refused" || fail "size limit" "$got $(cat "$WORK/image/err")"
+U="$WORK/image/white"
+bash "$UNPACK" IMAGE "docker-archive:$WORK/image/white.tar" "$U" > /dev/null 2>&1
+got=$(cd "$U" && for f in a/x a/dir/new b/x b/dir/new a/dir/old b/dir/old; do cat "$f" 2>/dev/null || printf -- -; done)
+[ "$got" = "newnewnewnew--" ] \
+    && pass "a whiteout removes what lower layers brought and keeps what its own layer writes, in either order" \
+    || fail "whiteout in its own layer" "$got"
+[ -z "$(find "$U" -mindepth 1 \( -perm -020 -o -perm -004 \) ! -type l)" ] \
+    && pass "the unpacked files are for the scanning user only" || fail "unpacked file permissions" "$(ls -lR "$U")"
+got=$(python3 - "$LIB/unpack-image-archive.py" "$WORK/image" 2>&1 <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("unpack", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+out = os.path.realpath(sys.argv[2])
+outside, real_stat, seen = os.stat(out + "/outside"), os.stat, []
+def watched(*args, **kwargs):
+    found = real_stat(*args, **kwargs)
+    if (found.st_dev, found.st_ino) == (outside.st_dev, outside.st_ino):
+        seen.append(args[0])
+    return found
+dest = out + "/links"
+os.mkdir(dest)
+os.stat = watched  # what os.path.isdir and the like call
+code = mod.main(["x", "docker-archive", out + "/links.tar", dest, "2097152"])
+os.stat = real_stat
+print(code, len(seen), sorted(os.listdir(dest)), os.path.islink(dest + "/second"))
+PY
+)
+[ "$got" = "0 0 ['kept', 'second', 'x'] True" ] \
+    && pass "a link in a layer is never followed to see what it leads to" || fail "links that lead out of the image" "$got"
+got=$(UNPACK_MAX_ENTRIES=30 bash "$UNPACK" IMAGE "docker-archive:$WORK/image/many.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "more than 30 entries" "$WORK/image/err" \
+    && pass "an image of many empty files and links is refused over the entry limit" || fail "entry limit" "$got $(cat "$WORK/image/err")"
+got=$(bash "$UNPACK" IMAGE "docker-archive:$WORK/image/long.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "header that is too large" "$WORK/image/err" \
+    && pass "an entry with an oversized header is refused before it is read" || fail "header limit" "$got $(cat "$WORK/image/err")"
+got=$(python3 - "$LIB/unpack-image-archive.py" "$WORK/image" 2>&1 <<'PY'
+import collections, importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("unpack", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+usage = collections.namedtuple("usage", "total used free")
+mod.shutil.disk_usage = lambda path: usage(1 << 30, 1 << 30, 1 << 20)
+dest = sys.argv[2] + "/full"
+os.mkdir(dest)
+print(mod.main(["x", "docker-archive", sys.argv[2] + "/gw.tar", dest, "2097152"]), os.listdir(dest))
+PY
+)
+case "$got" in
+    *"not enough free space"*"1 []") pass "free space is checked before anything is written" ;;
+    *) fail "free space check" "$got" ;;
+esac
+got=""
+for d in ok file parent; do
+    r=$(bash "$UNPACK" IMAGE "oci-dir:$WORK/image/dir-$d" "$WORK/image/from-$d" 2> "$WORK/image/err")
+    got="$got $d=$([ -n "$r" ] && [ -f "$r/usr/sbin/telcod" ] && echo read || echo refused)"
+done
+[ "$got" = " ok=read file=refused parent=refused" ] \
+    && pass "an image folder is read only inside itself: a layer or a folder linked out of it is refused" \
+    || fail "image folder links" "$got"
+grep -q '"$MODE" != "ROOTFS" \] && \[ "$MODE" != "FIRMWARE" \] && \[ "$MODE" != "IMAGE" \]' "$SCRIPT" \
+  && grep -q 'ROOTFS|FIRMWARE|IMAGE) _dc_delivered=1' "$ENTRY" \
+  && grep -q 'delivered-files.py" link' "$ENTRY" && grep -q 'delivered-files.py" template' "$ENTRY" \
+  && grep -q 'delivered-files.py" tops' "$ENTRY" \
+  && grep -q 'FW_KEEP_ROOTFS="${DELIVERED_ROOT:-}" bash "$LIBDIR/scan-firmware.sh"' "$ENTRY" \
+    && pass "the CLI and the scan take --components for a root filesystem, firmware and image, then link and list" \
+    || fail "delivered filesystem wiring"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

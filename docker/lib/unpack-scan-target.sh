@@ -7,7 +7,9 @@
 # no files on disk, so the file tree and the source snapshot can be built from it.
 #
 # Usage: unpack-scan-target.sh <IMAGE|BINARY> <target> [dest]
-#   IMAGE  <target> is a Docker image reference (needs the docker socket)
+#   IMAGE  <target> is a Docker image reference (needs the docker socket), or a
+#          saved image as docker-archive:, oci-archive: or oci-dir:<path>, which
+#          is read without Docker (unpack-image-archive.py)
 #   BINARY <target> is an archive file (jar/war/ear/zip/whl, or a tar family)
 #
 # Prints the directory it unpacked into on stdout, and nothing at all when it
@@ -60,8 +62,14 @@ give_up() {
     exit 0
 }
 
-case "$MODE" in
-    IMAGE)
+case "$MODE:$TARGET" in
+    IMAGE:docker-archive:*|IMAGE:oci-archive:*|IMAGE:oci-dir:*)
+        [ -e "${TARGET#*:}" ] || give_up "${TARGET#*:} not found; no copy of the image's files."
+        _run python3 "$(dirname "$0")/unpack-image-archive.py" "${TARGET%%:*}" "${TARGET#*:}" "$DEST" "$MAX_KB" \
+            || give_up "$(basename "$TARGET") could not be unpacked; no copy of the image's files."
+        ;;
+
+    IMAGE:*)
         command -v docker >/dev/null 2>&1 || give_up "no docker CLI; skipping the file view."
         # Ask the daemon rather than testing for /var/run/docker.sock: inside the
         # scanner that socket is mounted, but the same check run anywhere else
@@ -81,7 +89,7 @@ case "$MODE" in
         docker rm -f "$CID" >/dev/null 2>&1 || true
         ;;
 
-    BINARY)
+    BINARY:*)
         [ -f "$TARGET" ] || give_up "target file not found; skipping the file view."
         case "$(printf '%s' "$TARGET" | tr '[:upper:]' '[:lower:]')" in
             *.jar|*.war|*.ear|*.zip|*.whl|*.aar|*.nupkg)
