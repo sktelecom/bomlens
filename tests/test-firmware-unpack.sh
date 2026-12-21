@@ -495,6 +495,19 @@ else
     pass "the versioned entries keep their grade"
 fi
 
+# The signature checker calls dropbear by its CPE product name. A program of
+# another project, whatever its name starts with, is not a repeat.
+dropbear="$(jq -n --slurpfile a <(echo '[]') \
+    --slurpfile b <(echo '[{"type":"library","name":"dropbear_ssh","version":"2024.86"},{"type":"library","name":"libssh","version":"0.10.5"}]') \
+    --slurpfile c <(jq -n '[("dropbear", "ssh", "dropbear-extras", "libssh2") | {type: "library", name: ., properties: [{name: "bomlens:evidenceGrade", value: "presence-only"}]}]') \
+    --slurpfile d <(echo '[]') --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" \
+    | jq -r '[.[] | .name + "@" + (.version // "")] | sort | join(" ")')"
+if [ "$dropbear" = "dropbear-extras@ dropbear_ssh@2024.86 libssh2@ libssh@0.10.5" ]; then
+    pass "dropbear is listed once, with its version, and other names stay apart"
+else
+    fail "dropbear and dropbear_ssh in one image" "$dropbear"
+fi
+
 echo "== the ELF reader is wired in and its dependency is declared =="
 
 # A NEEDED entry with no library file behind it is a link-time name a vendor is

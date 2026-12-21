@@ -1136,8 +1136,10 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     #                   product `zstandard`. Seen on Extreme EXOS 33.6, where the
     #                   ELF pass read `zstd` from libzstd.so and the signature
     #                   checker reported `zstandard 1.5.2`.
+    #   dropbear/dropbear_ssh  cpe-name-map.json maps `dropbear` onto the product
+    #                   `dropbear_ssh`, the name the signature checker reports.
     def name_alias:
-      { "zstandard": "zstd" } as $alias | $alias[.] // .;
+      { "zstandard": "zstd", "dropbearssh": "dropbear" } as $alias | $alias[.] // .;
 
     def name_form:
       ((. // "") | ascii_downcase | gsub("[^a-z0-9]"; ""))
