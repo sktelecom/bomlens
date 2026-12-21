@@ -7,10 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- The commands are now `scripts/bomlens.sh`, `scripts/bomlens.bat` and `scripts/bomlens-ui.bat`. `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs the new script. The CLI archives carry both sets of names.
-- In `bomlens-result.json`, the engine component of the input fingerprint that names the command-line script is now `bomlens.sh`.
+## [v1.16.0] - 2026-12-21
 
 ### Added
 
@@ -22,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.
 - The component detail in the web UI shows the supplier, hashes and CPE names the SBOM records, the components that depend on it, and the path to it from the project. Components can be sorted by the number of dependents and filtered to those with no license, version, purl, supplier or hash.
 - The web UI Overview shows the direct and transitive dependency counts and the share of components that have a license, version, purl, supplier and hash, each share linking to the components without it.
+- Java libraries that carry no metadata (a renamed, repackaged or shaded jar) can be found by their classes in source, root filesystem, binary and firmware scans, including jars nested in a war or ear. The scan needs a database you build with `docker/lib/javafp.py` and name in `BOMLENS_JAVA_FINGERPRINT_DB`; without it nothing changes. Versions are candidates, and these components are not matched for vulnerabilities ([Java guide](docs/guides/java-maven.md#can-it-find-libraries-in-jars-that-carry-no-metadata)). The CLI archives carry `docker/lib/javafp.py`.
+- A firmware scan reads the glibc release from its file name and library banner, the releases of Java, Python, Node.js, Perl and PHP from their version files, and the packages under `_vendor` in Python packages and wheels.
+
+### Changed
+
+- The commands are now `scripts/bomlens.sh`, `scripts/bomlens.bat` and `scripts/bomlens-ui.bat`. `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs the new script. The CLI archives carry both sets of names.
+- In `bomlens-result.json`, the engine component of the input fingerprint that names the command-line script is now `bomlens.sh`.
+- A Gradle or Android source scan starts the Gradle daemon once: the dependency resolution before cdxgen runs Gradle with a daemon, and cdxgen (and the `BOMLENS_ANDROID_R8` build) reuse it instead of starting Gradle again. The scan stops the daemon when it ends or is cancelled. The SBOM is unchanged.
+- In a firmware scan, a component that only a `name/version` string stands for, with no file of the product in the root filesystem and no other kind of evidence, is marked low confidence in `evidence.identity` and is not matched for vulnerabilities. Its CPE is kept in `bomlens:suppressedCpe`. `FW_LOW_CONFIDENCE_CVE=true` matches it as before.
+- In a firmware scan, kernel modules built for another release than the running kernel are listed with `bomlens:kernelMatch=other-build` and are not matched for vulnerabilities.
 
 ### Fixed
 
@@ -38,10 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI Overview no longer counts file entries in the license, version, purl, supplier and hash shares, and the lists they open leave files out.
 - The web UI component list keeps the License column in view in a narrow window.
 - SPDX exports list every tool that made the SBOM, including BomLens, and use a BomLens document namespace. They no longer name the converter's vendor as the creator.
-
-### Changed
-
-- A Gradle or Android source scan starts the Gradle daemon once: the dependency resolution before cdxgen runs Gradle with a daemon, and cdxgen (and the `BOMLENS_ANDROID_R8` build) reuse it instead of starting Gradle again. The scan stops the daemon when it ends or is cancelled. The SBOM is unchanged.
+- A firmware scan gives a product identified by its bundled tool's version (for example a MySQL client) the release version that other files of the image state.
 
 ## [v1.15.16] - 2026-12-15
 
