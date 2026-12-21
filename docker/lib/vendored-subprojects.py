@@ -70,7 +70,8 @@ PROJECT = re.compile(r"^[ \t]*project\s*\(", re.I | re.M)
 COMMENT = re.compile(r'"[^"\n]*"|#(?:\[(=*)\[)?')
 ARGUMENT = re.compile(r'\s+|"((?:[^"\\]|\\.)*)"|([^\s()"]+)', re.S)
 VARIABLE = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
-SET = re.compile(r"^[ \t]*set\s*\(\s*([A-Za-z0-9_]+)\s+\"?([^\s\"()$]+)", re.I | re.M)
+# set() of a variable; no third group when it is not one plain word.
+SET = re.compile(r'^[ \t]*set\s*\(\s*([A-Za-z0-9_]+)(?:\s+("?)([^\s"()$;\\]+)\2\s*(?:\)|CACHE\s))?', re.I | re.M)
 STATED = re.compile(r"v?(\d+(?:\.\d+)+[a-z]?)", re.I)
 # project() names that differ from the name the project is released under, as
 # read in the CMakeLists.txt of each release: project() name -> release names.
@@ -137,9 +138,10 @@ def cmake_project(path):
     name = args[0] if args else ""
     if "$" in name:
         values = {}
-        for m in SET.finditer(text):
-            values.setdefault(m.group(1), m.group(2))
-        name = VARIABLE.sub(lambda m: values.get(m.group(1), m.group()), name)
+        for m in SET.finditer(text, 0, call.start()):
+            if values.setdefault(m.group(1), m.group(3)) != m.group(3):
+                values[m.group(1)] = None
+        name = VARIABLE.sub(lambda m: values.get(m.group(1)) or m.group(), name)
     if not plain(name) or "$" in name:
         return None
     v = STATED.fullmatch(args[args.index("VERSION", 1) + 1]) if "VERSION" in args[1:-1] else None

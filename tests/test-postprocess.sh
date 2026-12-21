@@ -18805,7 +18805,8 @@ cm third_party/gflags-2.2.2 'set (PACKAGE_NAME        "gflags")
 project (${PACKAGE_NAME} VERSION ${PACKAGE_VERSION} LANGUAGES CXX)'
 cm third_party/leveldb-1.23 'project(leveldb VERSION 1.23.0 LANGUAGES C CXX)'
 cm third_party/restinio-0.7.2 'set(LIB rest)
-project(${LIB}inio)'
+project(${LIB}inio)
+set(LIB test)'
 # Another project in a folder named like one, and calls that name nothing.
 cm libs/zlib-1.2.13 'project(InternalTool)'
 cm third_party/openssl 'project(crypto_wrapper VERSION 1.0)'
@@ -18813,6 +18814,14 @@ cm third_party/empty-1.0 'project( )'
 cm third_party/open-1.0 'project(open "'
 cm third_party/var-1.0 'project(${NAME})'
 cm third_party/varlib-1.0 'project(var${NAME})'
+cm third_party/restinio-0.6.1 'set(LIB rest)
+set(LIB test)
+project(${LIB}inio)'
+cm third_party/restinio-0.6.2 'project(${LIB}inio)
+set(LIB rest)'
+cm third_party/restinio-0.6.3 'set(LIB rest)
+set(LIB ${OTHER})
+project(${LIB}inio)'
 # Files a symlink takes out of the tree.
 mkdir -p "$WORK/outside/zlib-1.2.12"
 echo 'project(zlib VERSION 1.2.13)' | tee "$WORK/outside/CMakeLists.txt" > "$WORK/outside/zlib-1.2.12/CMakeLists.txt"
