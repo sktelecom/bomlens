@@ -6,7 +6,7 @@
  * "what changed since the last submission" is verifiable independently of
  * the Overview card that shows it.
  */
-import type { ComponentItem, VulnItem } from "./api";
+import type { ComponentItem, DoneEvent, VulnItem } from "./api";
 
 export interface ChangedComponent {
   name: string;
@@ -65,5 +65,26 @@ export function diffVulnerabilities(prev: VulnItem[], curr: VulnItem[]): VulnDif
   return {
     new: curr.filter((v) => !prevIds.has(v.id)),
     resolved: prev.filter((v) => !currIds.has(v.id)),
+  };
+}
+
+/**
+ * What changed between two scans. A part is null when either scan's list of it
+ * is cut: an item in one list only may as well be in the missing rows of the
+ * other, so nothing read as added, removed or updated would be known.
+ */
+export function compareScans(
+  prev: DoneEvent,
+  curr: DoneEvent,
+): { components: ComponentDiff | null; vulns: VulnDiff | null } {
+  const scans = [prev, curr];
+  const vulnsCut = scans.some((s) => s.security && s.security.TOTAL > (s.security.vulnerabilities?.length ?? 0));
+  return {
+    components: scans.some((s) => s.sbom?.truncated)
+      ? null
+      : diffComponents(prev.sbom?.componentList ?? [], curr.sbom?.componentList ?? []),
+    vulns: vulnsCut
+      ? null
+      : diffVulnerabilities(prev.security?.vulnerabilities ?? [], curr.security?.vulnerabilities ?? []),
   };
 }

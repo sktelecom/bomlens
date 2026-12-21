@@ -1920,13 +1920,37 @@ def _dicts(v):
     return [x for x in _as_list(v) if isinstance(x, dict)]
 
 
+_COMPONENT_TEXT = ("type", "name", "version", "group", "purl", "bom-ref", "copyright", "cpe")
+
+
+def _sound_components(data):
+    """The components of an SBOM the UI can count and list, written back into the
+    document so that every reader sees the same ones: objects only, their text
+    fields as text, their properties as name and value strings. An untrusted SBOM
+    may hold anything there."""
+    comps = _dicts(data.get("components"))
+    data["components"] = comps
+    root = _as_dict(_as_dict(data.get("metadata")).get("component"))
+    for c in [root] + comps:
+        for key in _COMPONENT_TEXT:
+            v = c.get(key)
+            if v is not None and not isinstance(v, str):
+                c[key] = str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else ""
+        props = c.get("properties")
+        if props:
+            sound = [p for p in _dicts(props) if isinstance(p.get("name"), str) and isinstance(p.get("value"), str)]
+            if len(sound) != len(props if isinstance(props, list) else ()):
+                c["properties"] = sound
+    return comps
+
+
 def _component_licenses(c):
     """SPDX ids / names / expressions for one CycloneDX component (notice parity)."""
     out = []
     for lic in _dicts(c.get("licenses")):
         node = _as_dict(lic.get("license"))
         val = node.get("id") or node.get("name") or lic.get("expression")
-        if val:
+        if val and isinstance(val, str):
             out.append(val)
     return out
 
@@ -3098,13 +3122,13 @@ def _rows_first(comps, risk_by_purl, risk_by_nv):
     another screen counts or links to (vulnerable, end of life, declared, AI
     models) go first. Stable otherwise."""
     def rank(c):
-        if not isinstance(c, dict) or c.get("type") == "file":
+        if c.get("type") == "file":
             return 2
         if (
             c.get("type") in ("machine-learning-model", "data")
             or _component_risk(c, risk_by_purl, risk_by_nv)
             or any((p.get("name"), p.get("value")) in _FLAGGED_PROPS
-                   for p in _dicts(c.get("properties")) if isinstance(p.get("value"), str))
+                   for p in _dicts(c.get("properties")))
         ):
             return 0
         return 1
@@ -3123,7 +3147,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return None
-    comps = _as_list(data.get("components"))
+    if not isinstance(data, dict):
+        return None
+    comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
     # model would otherwise be missing from every model-driven view — the Models
@@ -3163,10 +3189,6 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     if len(comps) > MAX_COMPONENT_ROWS:
         comps = _rows_first(comps, risk_by_purl, risk_by_nv)
     for c in comps[:max_rows]:
-        # An untrusted (ANALYZE) SBOM may hold a scalar where a component object
-        # is expected — skip it rather than crash the whole summary.
-        if not isinstance(c, dict):
-            continue
         props = _dicts(c.get("properties"))
         vendored = any(
             p.get("name") == "bomlens:layer" and p.get("value") == "vendored"
@@ -3706,6 +3728,49 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         if ai_usage_truncated:
             summary["aiUsageTruncated"] = True
     return summary
+
+
+def _stat_sig(path):
+    """(mtime_ns, size) for a file, or None. Full precision (unlike a
+    1-second-truncated mtime) so two writes inside the same second can't
+    produce a false cache hit."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+# {run id: (state of the files the list comes from, the GET /components answer)}.
+# Two scans at most, the open one and the one it is compared with: an answer can
+# take tens of megabytes.
+_ALL_COMPONENTS = OrderedDict()
+_ALL_COMPONENTS_MAX = 2
+_ALL_COMPONENTS_LOCK = threading.Lock()
+
+
+def all_components(run_id):
+    """Every component row of a scan (up to MAX_ALL_COMPONENT_ROWS) as JSON bytes,
+    or None without an SBOM. Kept until the SBOM or the security report changes."""
+    # Held while building: a second request for the scan waits and reads the
+    # answer, and two long lists are never built at once.
+    with _ALL_COMPONENTS_LOCK:
+        state = []
+        for suffix in ("_bom.json", "_security.json"):
+            path = run_file(run_id, suffix)
+            state.append((path, path and _stat_sig(path)))
+        hit = _ALL_COMPONENTS.pop(run_id, None)
+        if hit and hit[0] == state:
+            _ALL_COMPONENTS[run_id] = hit
+            return hit[1]
+        summary = sbom_summary(run_id, MAX_ALL_COMPONENT_ROWS)
+        if summary is None:
+            return None
+        body = json.dumps({k: summary[k] for k in ("components", "componentList", "truncated")}).encode("utf-8")
+        _ALL_COMPONENTS[run_id] = (state, body)
+        while len(_ALL_COMPONENTS) > _ALL_COMPONENTS_MAX:
+            _ALL_COMPONENTS.popitem(last=False)
+        return body
 
 
 def _has_matches(path):
@@ -4664,16 +4729,6 @@ def list_scans(limit=RECENT_SCANS_CAP):
     if not os.path.isdir(OUTPUT_DIR):
         return scans
 
-    def _stat_sig(path):
-        """(mtime_ns, size) for a file, or None. Full precision (unlike a
-        1-second-truncated mtime) so two writes inside the same second can't
-        produce a false cache hit."""
-        try:
-            st = os.stat(path)
-        except OSError:
-            return None
-        return (st.st_mtime_ns, st.st_size)
-
     def add_scan(run_id, bom_path):
         bom_sig = _stat_sig(bom_path)
         if bom_sig is None:
@@ -4714,12 +4769,12 @@ def list_scans(limit=RECENT_SCANS_CAP):
                 data = json.load(f)
         except (OSError, json.JSONDecodeError):
             return
-        # An untrusted (ANALYZE) SBOM can hold scalars in components[]; iterate the
-        # dict entries only so one poisoned scan folder can't crash the whole
-        # Recent list (list_scans walks every scan in OUTPUT_DIR). The count still
-        # reflects the full array length, to match sbom_summary's `components`.
-        comp_count = len(_as_list(data.get("components")))
-        comps = _dicts(data.get("components"))
+        # An untrusted (ANALYZE) SBOM can hold anything in components[]; read it as
+        # sbom_summary does, so that one poisoned scan folder can't crash the whole
+        # Recent list (list_scans walks every scan in OUTPUT_DIR) and the counts
+        # agree.
+        comps = _sound_components(data)
+        comp_count = len(comps)
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
         comp_count -= sum(1 for c in comps if _is_ai_usage(c))
@@ -5031,7 +5086,7 @@ def _diag_sbom_facts(run_id):
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return None
-    count = len(_as_list(data.get("components")))
+    count = len(_dicts(data.get("components")))
     # Same package count as sbom_summary: AI usage items are not components.
     count -= sum(1 for c in _dicts(data.get("components")) if _is_ai_usage(c))
     count -= sum(1 for t in _scan_targets(data) if not _is_ai_usage(t))
@@ -9617,11 +9672,11 @@ class Handler(BaseHTTPRequestHandler):
         if not scan_id_ok(sid):
             self._send(400, json.dumps({"error": "invalid scan id"}))
             return
-        summary = sbom_summary(sid, MAX_ALL_COMPONENT_ROWS)
-        if summary is None:
+        body = all_components(sid)
+        if body is None:
             self._send(404, json.dumps({"error": "not found"}))
             return
-        self._send(200, json.dumps({k: summary[k] for k in ("components", "componentList", "truncated")}))
+        self._send(200, body)
 
     def _serve_diagnostics(self, qs):
         """Plain-text diagnostics summary for the Report-a-problem panel. Read

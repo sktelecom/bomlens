@@ -2850,14 +2850,13 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
-# (a) scalar components are skipped; the one real component is summarized, and
-# the reported `components` count still reflects the full array length.
+# (a) scalar components are skipped, and neither counted nor listed.
 s = server.sbom_summary("evil_scal_1.0")
 assert s is not None, "summary crashed on scalar components"
 rows = {r["name"]: r for r in s["componentList"]}
 assert list(rows) == ["real"], rows          # scalars dropped, real kept
 assert rows["real"]["purl"] == "pkg:pypi/real@1.0", rows["real"]
-assert s["components"] == 4, s                # full array length preserved
+assert s["components"] == 1, s                # what is counted is what is listed
 
 # (b) scalar properties/licenses/externalReferences and a scalar metadata all
 # degrade to empty: the malformed component still yields a row, the well-formed
@@ -2878,7 +2877,7 @@ assert server.scan_detail("evil_scal_1.0")["ok"] is True
 # break the whole Recent list: it returns for both malformed scans.
 ids = {x["id"]: x for x in server.list_scans()}
 assert "evil_scal_1.0" in ids and "evil_field_1.0" in ids, ids
-assert ids["evil_scal_1.0"]["components"] == 4, ids["evil_scal_1.0"]
+assert ids["evil_scal_1.0"]["components"] == 1, ids["evil_scal_1.0"]
 assert ids["evil_field_1.0"]["project"] == "evil_field_1.0", ids["evil_field_1.0"]
 PY
 then
@@ -10168,9 +10167,70 @@ import json, sys
 s = json.load(sys.stdin); r = s['componentList']
 print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]), r[-1]['type'])" 2>&1)
 [ "$many" = "4602 4602 False 2500 ['openssl', 'telcod'] file" ] \
-    && pass "GET /components returns every component in the same order" || fail "GET /components" "$many"
+    && pass "GET /components returns every component" || fail "GET /components" "$many"
+many=$(python3 - "$BASE" <<'PY' 2>&1
+import json, sys, urllib.request
+get = lambda path: json.load(urllib.request.urlopen(sys.argv[1] + path))
+short, full = get("/scan?id=many_1.0")["sbom"]["componentList"], get("/components?id=many_1.0")["componentList"]
+print(short == full[:2000], [c["name"] for c in short[:4]])
+PY
+)
+[ "$many" = "True ['openssl', 'telcod', 'lib0', 'lib1']" ] \
+    && pass "the cut list is the start of the whole one, row by row" || fail "order of the two lists" "$many"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=../etc") $(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=none_9.9")" = "400 404" ] \
     && pass "GET /components refuses a bad id and an unknown scan" || fail "GET /components errors"
+
+# A long list with entries no component can be: what is counted, listed and
+# called truncated is the same set, whatever the malformed entry is.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/malformed.log" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+libs = [{"type": "library", "name": "lib%d" % i, "version": "1.0"} for i in range(2000)]
+def scan(name, extra):
+    os.makedirs(os.path.join(sys.argv[2], name), exist_ok=True)
+    path = os.path.join(sys.argv[2], name, name + "_bom.json")
+    json.dump({"bomFormat": "CycloneDX", "components": libs + extra}, open(path, "w"))
+    s, row = server.sbom_summary(name), next(x for x in server.list_scans() if x["id"] == name)
+    return s["components"], len(s["componentList"]), s["truncated"], row["components"]
+for bad in (42, "x", None, [], True):
+    assert scan("odd_1.0", [bad]) == (2000, 2000, False, 2000), bad
+for bad in ({"name": "x", "properties": [{"name": [], "value": "true"}]}, {"name": "x", "properties": [{"name": "bomlens:eol", "value": {}}]},
+            {"name": 7, "version": [], "purl": {}, "type": ["file"], "bom-ref": {}, "licenses": [{"license": {"id": []}}]}):
+    assert scan("odd_1.0", [bad]) == (2001, 2000, True, 2001), bad
+PY
+then pass "malformed components are not counted, listed or called truncated, and stop nothing"
+else fail "malformed components in a long list" "$(tail -3 "$WORK/malformed.log")"; fi
+rm -rf "$OUT/odd_1.0"
+
+# The whole list is built once per state of the files it comes from, for two
+# scans at most, also when requests for it come together.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/allcomp.log" <<'PY'
+import json, os, sys, threading
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+def write(name, n):
+    os.makedirs(os.path.join(sys.argv[2], name), exist_ok=True)
+    json.dump({"bomFormat": "CycloneDX", "components": [{"type": "library", "name": "l%d" % i} for i in range(n)]},
+              open(os.path.join(sys.argv[2], name, name + "_bom.json"), "w"))
+built, real = [], server.sbom_summary
+server.sbom_summary = lambda run_id, *a: built.append(run_id) or real(run_id, *a)
+for name in ("la_1.0", "lb_1.0", "lc_1.0"):
+    write(name, 3)
+threads = [threading.Thread(target=server.all_components, args=("la_1.0",)) for _ in range(6)]
+[t.start() for t in threads]; [t.join() for t in threads]
+assert built == ["la_1.0"], built
+write("la_1.0", 44)
+assert json.loads(server.all_components("la_1.0"))["components"] == 44
+json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-1", "PkgName": "l1", "Severity": "HIGH"}]}]},
+          open(os.path.join(sys.argv[2], "la_1.0", "la_1.0_security.json"), "w"))
+assert b'"vulnCount": 1' in server.all_components("la_1.0")
+server.all_components("lb_1.0"); server.all_components("lc_1.0")
+assert list(server._ALL_COMPONENTS) == ["lb_1.0", "lc_1.0"], list(server._ALL_COMPONENTS)
+PY
+then pass "the whole list is built once until the SBOM or the security report changes, and two are kept"
+else fail "whole component list reuse" "$(tail -3 "$WORK/allcomp.log")"; fi
+rm -rf "$OUT/la_1.0" "$OUT/lb_1.0" "$OUT/lc_1.0"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

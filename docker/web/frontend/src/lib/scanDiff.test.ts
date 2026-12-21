@@ -3,8 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { ComponentItem, VulnItem } from "./api";
-import { diffComponents, diffVulnerabilities } from "./scanDiff";
+import type { ComponentItem, DoneEvent, VulnItem } from "./api";
+import { compareScans, diffComponents, diffVulnerabilities } from "./scanDiff";
 
 function comp(over: Partial<ComponentItem> = {}): ComponentItem {
   return {
@@ -92,5 +92,35 @@ describe("diffVulnerabilities", () => {
     const d = diffVulnerabilities([vuln()], [vuln()]);
     expect(d.new).toEqual([]);
     expect(d.resolved).toEqual([]);
+  });
+});
+
+describe("compareScans", () => {
+  const scan = (components: ComponentItem[], truncated = false, vulns: VulnItem[] = [], total = vulns.length) =>
+    ({
+      sbom: { components: components.length, componentList: components, truncated },
+      security: { CRITICAL: total, HIGH: 0, MEDIUM: 0, LOW: 0, UNKNOWN: 0, TOTAL: total, vulnerabilities: vulns },
+    }) as unknown as DoneEvent;
+  const items = Array.from({ length: 5 }, (_, i) => comp({ name: `lib${i}` }));
+
+  it("compares two whole lists", () => {
+    const d = compareScans(scan(items.slice(1)), scan(items, false, [vuln()]));
+    expect(d.components?.added.map((c) => c.name)).toEqual(["lib0"]);
+    expect(d.vulns?.new.map((v) => v.id)).toEqual(["CVE-2024-0001"]);
+  });
+
+  // The same components, one of them past its end of life in this scan and so
+  // moved to the front: a cut list then holds others than the whole one's start.
+  it("reports no component change when either list is cut", () => {
+    const moved = [comp({ name: "lib4", eol: "true" }), ...items.slice(0, 4)];
+    expect(compareScans(scan(items.slice(0, 4), true), scan(moved)).components).toBeNull();
+    expect(compareScans(scan(moved), scan(items.slice(0, 4), true)).components).toBeNull();
+    expect(compareScans(scan(items.slice(0, 4), true), scan(moved.slice(0, 4), true)).components).toBeNull();
+  });
+
+  it("reports no vulnerability change when either list is shorter than its total", () => {
+    const d = compareScans(scan(items, false, [vuln()], 2), scan(items, false, [vuln({ id: "CVE-2024-0002" })]));
+    expect(d.vulns).toBeNull();
+    expect(d.components).toEqual({ added: [], removed: [], changed: [] });
   });
 });

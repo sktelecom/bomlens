@@ -2571,10 +2571,10 @@ export async function saveVexVerdict(
   return j.verdict;
 }
 
-/** Re-open a past scan by run_id; null if it is gone or invalid. */
-export async function loadScan(id: string): Promise<DoneEvent | null> {
+/** Re-open a past scan by run_id; null if it is gone or invalid, or `signal` stopped it. */
+export async function loadScan(id: string, signal?: AbortSignal): Promise<DoneEvent | null> {
   try {
-    const res = await fetch(apiUrl(`/scan?id=${encodeURIComponent(id)}`));
+    const res = await fetch(apiUrl(`/scan?id=${encodeURIComponent(id)}`), { signal });
     if (!res.ok) return null;
     return (await res.json()) as DoneEvent;
   } catch {
@@ -2588,11 +2588,11 @@ export async function loadScan(id: string): Promise<DoneEvent | null> {
  * failure, and in the static demo, which has no server to ask: the screens then
  * say how many components they do not list.
  */
-export async function withAllComponents(id: string, result: DoneEvent): Promise<DoneEvent> {
+export async function withAllComponents(id: string, result: DoneEvent, signal?: AbortSignal): Promise<DoneEvent> {
   const sbom = result.sbom;
   if (!sbom?.truncated || IS_STATIC_DEMO) return result;
   try {
-    const res = await fetch(`/components?id=${encodeURIComponent(id)}`);
+    const res = await fetch(`/components?id=${encodeURIComponent(id)}`, { signal });
     if (!res.ok) return result;
     const all = (await res.json()) as Pick<SbomSummary, "components" | "componentList" | "truncated">;
     // The SBOM was rewritten in between: the rest of the summary is another one's.

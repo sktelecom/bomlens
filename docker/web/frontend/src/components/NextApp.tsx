@@ -240,6 +240,8 @@ export function NextApp() {
   // The scan id currently held in `result` — so the hash router can tell a
   // section change (no reload) from opening a different scan (reload).
   const loadedIdRef = useRef<string | null>(null);
+  // Stops the request of the scan being opened.
+  const openAbortRef = useRef<AbortController | null>(null);
   // The id of an in-flight live scan (from the stream's `started` event), so
   // Cancel can name it and its `done` can set the URL.
   const runningIdRef = useRef<string | null>(null);
@@ -333,6 +335,7 @@ export function NextApp() {
       // Same scan already loaded → just switch the section (no reload, no flash).
       if (loadedIdRef.current === id) {
         // Back to the open scan while another was loading: that load is moot.
+        openAbortRef.current?.abort();
         setOpening(null);
         setActiveSection(section);
         return;
@@ -355,7 +358,12 @@ export function NextApp() {
           timer = window.setTimeout(r, LIST_WAIT_MS);
         }),
       ]).finally(() => window.clearTimeout(timer));
-      void Promise.all([loadScan(id), listedOrLate]).then(([done]) => {
+      // A scan opened while another is still on its way replaces it.
+      openAbortRef.current?.abort();
+      const abort = new AbortController();
+      openAbortRef.current = abort;
+      void Promise.all([loadScan(id, abort.signal), listedOrLate]).then(([done]) => {
+        if (abort.signal.aborted) return;
         setOpening((o) => (o === id ? null : o));
         // Navigated away meanwhile, to another screen or to another scan: a
         // late answer for this one must not cover what is now on screen.
@@ -813,14 +821,12 @@ export function NextApp() {
   useEffect(() => {
     const id = loadedIdRef.current;
     if (!result || !id || !resultSbom?.truncated) return;
-    let cancelled = false;
-    void withAllComponents(id, result).then((full) => {
-      if (cancelled || full === result) return;
+    const abort = new AbortController();
+    void withAllComponents(id, result, abort.signal).then((full) => {
+      if (abort.signal.aborted || full === result) return;
       setResult((r) => (r && r.sbom === resultSbom ? { ...r, sbom: full.sbom } : r));
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => abort.abort();
     // Only the SBOM summary matters; other parts of the result change on their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resultSbom]);

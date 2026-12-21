@@ -450,9 +450,12 @@ test("a long change list stops at eight rows and says how many more", async ({ p
   await expect(page.getByTestId("comp-diff-all-link")).toHaveAttribute("href", /#\/scan\/demo_1\.0\/components$/);
 });
 
-test("a component list cut on the server says the comparison is partial", async ({ page }) => {
+test("a component list cut on the server lists no component change", async ({ page }) => {
+  await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
   await open(page, { ...DONE, sbom: sbomWith({ truncated: true }) }, { others: [{ list: PREV_LIST, done: PREV }] });
-  await expect(page.getByTestId("comparison")).toContainText("Based on the components shown for each scan");
+  await expect(page.getByTestId("comparison")).toContainText("Component changes are not shown: the component list of one of the scans is incomplete.");
+  await expect(page.getByTestId("comp-change-summary")).toHaveCount(0);
+  await expect(page.getByTestId("vuln-change-summary")).toBeVisible();
 });
 
 test("there is no comparison for a project scanned once", async ({ page }) => {
