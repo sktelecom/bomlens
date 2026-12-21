@@ -18978,7 +18978,7 @@ def document():
         name = rnd.choice(some_of)
         ver = rnd.choice(VERSIONS[name])
         own, repo = "%s@%s" % (name, ver), "%s/%s" % (OWNER[name], {"expat": "libexpat"}.get(name, name))
-        kind = rnd.choice("copy copy copy cmake cmake tag short plain npm other url part".split())
+        kind = rnd.choice("copy copy copy cmake cmake tag short plain npm other url part cmaketag cmakeown copyown".split())
         c, props = {"name": name, "version": ver}, []
         if kind == "copy":
             d = "d%d/%s-%s" % (n, name, ver)
@@ -18991,6 +18991,15 @@ def document():
             own = folders.get(d, "own " + name)
             c = {"name": name, "purl": "pkg:generic/" + name}
             props = [("cdx:cmake:subprojectDir", d)]
+        elif kind == "copyown":
+            own = "own " + own
+            c["purl"] = "pkg:generic/other/%s@%s" % (name, ver)
+            props = [("cdx:vendored", "true"), ("cdx:vendored:path", "d%d/%s" % (n, name))]
+        elif kind in ("cmaketag", "cmakeown"):
+            c = {"name": name, "purl": "pkg:github/%s@%s" % (repo, TAG[name](ver))}
+            if kind == "cmakeown":
+                own, c["purl"] = "own " + own, "pkg:generic/other/%s@%s" % (name, ver)
+            props = [("cdx:cmake:subprojectDir", rnd.choice(list(folders) or ["own/" + name]))]
         elif kind == "tag":
             c.update(name=repo, purl="pkg:github/%s@%s" % (repo, TAG[name](ver)))
         elif kind == "short":
@@ -19073,11 +19082,36 @@ for i in range(600):
                 continue
             check(any(p == place and k == key and (ref is None or new.get(f, set()) & old[ref]) and any(new.get(x, set()) & old[r] for x in t)
                       for p, f, k, t in now), "%s lost %s" % (place, r))
-print(wrong[:3] if wrong else "ok" if folded > 400 else "only %d folded" % folded)
+print(wrong[:3] if wrong else "ok" if folded > 300 else "only %d folded" % folded)
 PY
 )
 [ "$got" = ok ] && pass "in 600 generated documents every reference still names the same package, once, and no package is lost" \
     || fail "generated documents" "$got"
+# D says it is another owner's or another release, in the folder of a copy that
+# is folded into A, or in A's own.
+got=$(python3 - "$LIB/vendored-upstream.py" "$WORK/owner.json" <<'PY'
+import json, subprocess, sys
+script, path = sys.argv[1:]
+def entry(ref, name, key, folder, **more):
+    props = [{"name": key, "value": folder}] + [{"name": "cdx:vendored", "value": "true"}] * (key == "cdx:vendored:path")
+    return {k: v for k, v in dict(type="library", name=name, properties=props, **{"bom-ref": ref}, **more).items() if v}
+out = []
+for order, name, ref, key, more in (
+        ("ABDC", "zlib-1.2.13", "B", "cdx:vendored:path", {"version": "1.2.13", "purl": "pkg:generic/other/zlib@1.2.13"}),
+        ("ADCB", "ZLIB", "", "cdx:cmake:subprojectDir", {"purl": "pkg:github/madler/zlib@v1.2.11"}),
+        ("CBDA", "ZLIB", "", "cdx:cmake:subprojectDir", {"purl": "pkg:generic/other/zlib@1.2.13"})):
+    for order, folder in ((order, "b"), ("AD", "a")):
+        comps = {"A": entry("A", "zlib", "cdx:vendored:path", "a", version="1.2.13"),
+                 "B": entry(ref, name, "cdx:vendored:path", "b", version="1.2.13", components=[{"type": "library", "name": "nested", "bom-ref": "N"}]),
+                 "C": entry("C", "zlib", "cdx:cmake:subprojectDir", "b"), "D": entry("D", "zlib", key, folder, **more)}
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [comps[x] for x in order]}, open(path, "w"))
+        subprocess.run([sys.executable, script, path], check=True, capture_output=True)
+        out.append([c["purl"] for c in json.load(open(path))["components"] if c.get("bom-ref") == "D"] == [more["purl"]])
+print(out)
+PY
+)
+[ "$got" = "[True, True, True, True, True, True]" ] \
+    && pass "an entry whose purl states another owner or release than the copy stays as it is" || fail "purls that contradict the copy" "$got"
 # Joining keeps a 1.5 document's one identity object, and an expression alone.
 cat > "$WORK/cme.cdx.json" <<'EOF'
 {"bomFormat":"CycloneDX","specVersion":"1.5","components":[

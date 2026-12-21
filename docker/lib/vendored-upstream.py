@@ -113,6 +113,18 @@ def has_expression(licenses):
     return any(isinstance(x, dict) and "expression" in x for x in as_list(licenses))
 
 
+def split_purl(purl):
+    """(type and path, version) of a purl, without qualifiers and subpath."""
+    base, _, version = re.split("[?#]", purl or "", maxsplit=1)[0].partition("@")
+    return base, unquote(version)
+
+
+def owned(purl):
+    """The owner and name a purl states, as owner/name, or "" without an owner."""
+    path = unquote(split_purl(purl)[0].partition("/")[2]).lower()
+    return path if "/" in path else ""
+
+
 def cpe_parts(cpe):
     """The fields of a CPE after "cpe:2.3:" or "cpe:/", 11 of them, or None."""
     if not isinstance(cpe, str):
@@ -180,9 +192,12 @@ def same_project(up, by_name, by_cpe, extra, target):
     if a and not b and up.purl_type(target.get("purl")) != "generic" \
             and not cpe_agrees(up, by_name, by_cpe, target.get("name") or "", extra.get("cpe")):
         return False
-    old = extra.get("purl") or ""
-    if old and up.purl_type(old) != "generic" \
-            and old.split("@")[0].split("?")[0] != (target.get("purl") or "").split("@")[0].split("?")[0]:
+    (old, tag), (new, its_tag) = split_purl(extra.get("purl")), split_purl(target.get("purl"))
+    if up.purl_type(old) == "generic":
+        if owned(old) not in ("", owned(new)):
+            return False
+    elif old and (old != new or tag not in ("", its_tag)
+                  and re.sub(r"^v(?=\d)", "", tag.lower()) not in stated_versions(target)):
         return False
     # A license expression stands alone in a component, so it cannot be joined
     # with a different license.
@@ -338,7 +353,7 @@ def main(argv):
         if version and name:
             new = up.resolve(by_name, by_cpe, name, version, c.get("cpe"))
             old = c.get("purl") or ""
-            if new and new != old and (not old or up.purl_type(old) == "generic") \
+            if new and new != old and (not old or up.purl_type(old) == "generic") and owned(old) in ("", owned(new)) \
                     and cpe_agrees(up, by_name, by_cpe, name, c.get("cpe")):
                 props = [p for p in (c.get("properties") or [])
                          if not (isinstance(p, dict) and p.get("name") in ("bomlens:purlSource", "bomlens:originalPurl"))]
