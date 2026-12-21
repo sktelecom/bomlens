@@ -38,12 +38,14 @@ tops      Make the product (metadata.component) depend on the components it
           of each group that only depends on itself in a circle. The SBOM is
           changed in place.
 
-Ownership is read from syft's package records (syft-json, when given), from
-opkg's .list files, and from the SBOM's own file components, which syft writes
-by their real path. On a merged-/usr root (/lib links to usr/lib) the /usr form
+Ownership is read from syft's package records (syft-json, when given) and the
+.list files syft does not read (package_lists.py), both only for packages the
+SBOM lists, and from the SBOM's own file components, which syft writes by
+their real path. On a merged-/usr root (/lib links to usr/lib) the /usr form
 of a listed path is owned too, as in package-owned.sh.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -51,13 +53,15 @@ import stat
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from package_lists import listed, open_regular, resolve  # noqa: E402
+
 ELF_MAGIC = b"\x7fELF"
 DT_NEEDED, DT_STRTAB, DT_STRSZ, DT_SONAME, DT_RPATH, DT_RUNPATH = 1, 5, 10, 14, 15, 29
 PT_LOAD, PT_DYNAMIC = 1, 2
 ET_EXEC, ET_DYN = 2, 3
 MAX_FILES = int(os.environ.get("DELIVERED_FILES_MAX", "200000"))
 MAX_TEMPLATE = int(os.environ.get("DELIVERED_TEMPLATE_MAX", "1000"))
-MAX_LINKS = 40
 MERGED_TOPS = ("lib", "bin", "sbin", "lib32", "lib64", "libx32")
 # Directories the dynamic loader searches when nothing else names one. The
 # multiarch directories (lib/<triplet>) are added from what the root holds.
@@ -72,21 +76,6 @@ def log(msg):
 def props(comp, name):
     return [p.get("value") for p in comp.get("properties") or []
             if isinstance(p, dict) and p.get("name") == name]
-
-
-def open_regular(path):
-    """Open a regular file for reading; OSError for anything else.
-
-    Opening a named pipe waits for a writer and opening a device can act on it,
-    so what the path is gets checked before the open, and again after it.
-    """
-    if not stat.S_ISREG(os.lstat(path).st_mode):
-        raise OSError("not a regular file")
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise OSError("not a regular file")
-    return os.fdopen(fd, "rb")
 
 
 # ---------------------------------------------------------------- ELF
@@ -186,43 +175,22 @@ class Root:
                 self.merged.add(top)
 
     def resolve(self, rel):
-        """The real path of rel (relative, no leading slash) inside the root, or None.
+        """The real path of rel (relative, no leading slash) inside the root, or None."""
+        return resolve(self.path, rel)
 
-        An absolute link target means the root's own /, as the device sees it.
-        A chain that leaves the root, loops or runs past MAX_LINKS is not followed.
-        """
-        parts = [p for p in rel.split("/") if p not in ("", ".")]
-        done = []
-        hops = 0
-        while parts:
-            part = parts.pop(0)
-            if part == "..":
-                if done:
-                    done.pop()
-                continue
-            cur = os.path.join(self.path, *done, part)
-            try:
-                st = os.lstat(cur)
-            except OSError:
-                return None
-            if stat.S_ISLNK(st.st_mode):
-                hops += 1
-                if hops > MAX_LINKS:
-                    return None
-                try:
-                    target = os.readlink(cur)
-                except OSError:
-                    return None
-                if target.startswith("/"):
-                    done = []
-                parts = [p for p in target.split("/") if p not in ("", ".")] + parts
-                continue
-            done.append(part)
-        return "/".join(done)
+    def names(self, rel):
+        """The entries of a directory, found inside the root."""
+        real = self.resolve(rel)
+        if real is None:
+            return []
+        try:
+            return sorted(os.listdir(os.path.join(self.path, real)))
+        except OSError:
+            return []
 
     def is_file(self, rel):
         try:
-            return stat.S_ISREG(os.stat(os.path.join(self.path, rel)).st_mode)
+            return stat.S_ISREG(os.lstat(os.path.join(self.path, rel)).st_mode)
         except OSError:
             return False
 
@@ -237,13 +205,9 @@ class Root:
     def library_dirs(self):
         dirs = list(DEFAULT_DIRS)
         for base in ("lib", "usr/lib"):
-            full = os.path.join(self.path, base)
-            try:
-                for name in sorted(os.listdir(full)):
-                    if re.match(r"^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+$", name) and os.path.isdir(os.path.join(full, name)):
-                        dirs.append(base + "/" + name)
-            except OSError:
-                pass
+            for name in self.names(base):
+                if re.match(r"^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+$", name):
+                    dirs.append(base + "/" + name)
         for conf in self.ld_conf_dirs():
             if conf not in dirs:
                 dirs.append(conf)
@@ -271,17 +235,8 @@ class Root:
                 if line.startswith("include "):
                     pattern = line[len("include "):].strip().lstrip("/")
                     d, _, glob = pattern.rpartition("/")
-                    rx = re.compile("^" + re.escape(glob).replace(r"\*", ".*") + "$")
-                    dreal = self.resolve(d)
-                    if dreal is None:
-                        continue
-                    try:
-                        names = sorted(os.listdir(os.path.join(self.path, dreal)))
-                    except OSError:
-                        continue
-                    for n in names:
-                        if rx.match(n):
-                            read(d + "/" + n, depth + 1)
+                    for n in fnmatch.filter(self.names(d), glob):
+                        read(d + "/" + n, depth + 1)
                 elif line.startswith("/"):
                     out.append(line.strip("/"))
         read("etc/ld.so.conf", 0)
@@ -301,6 +256,11 @@ def owned_paths(bom, root, syft_json):
             if who not in owned[a]:
                 owned[a].append(who)
 
+    # A record can outlive its package, so it counts only for one the SBOM lists.
+    packages = [c for c in bom.get("components") or [] if isinstance(c, dict) and c.get("type") != "file"]
+    names = {c["name"] for c in packages if isinstance(c.get("name"), str)}
+    purls = {x.split("?", 1)[0] for c in packages for x in [c.get("purl")] + props(c, "bomlens:originalPurl")
+             if isinstance(x, str)}
     if syft_json:
         try:
             with open(syft_json, encoding="utf-8") as fh:
@@ -311,33 +271,13 @@ def owned_paths(bom, root, syft_json):
             if not isinstance(art, dict):
                 continue
             who = (art.get("purl") or "", art.get("name") or "", art.get("version") or "")
+            if who[1] not in names and who[0].split("?", 1)[0] not in purls:
+                continue
             for f in ((art.get("metadata") or {}).get("files") or []):
                 if isinstance(f, dict) and isinstance(f.get("path"), str):
                     add(f["path"], who)
-    # A .list file can outlive its package, so it counts only for a package the
-    # SBOM lists. The directory and the file are both found inside the root.
-    installed = {c.get("name") for c in bom.get("components") or [] if isinstance(c, dict)}
-    for d in ("usr/lib/opkg/info", "var/lib/opkg/info", "lib/opkg/info"):
-        real_dir = root.resolve(d)
-        if real_dir is None:
-            continue
-        try:
-            names = sorted(os.listdir(os.path.join(root.path, real_dir)))
-        except OSError:
-            continue
-        for fn in names:
-            if not fn.endswith(".list") or fn[:-len(".list")] not in installed:
-                continue
-            who = ("", fn[:-len(".list")], "")
-            real = root.resolve(real_dir + "/" + fn)
-            if real is None:
-                continue
-            try:
-                with open_regular(os.path.join(root.path, real)) as fh:
-                    for line in fh:
-                        add(line.decode("utf-8", "replace").split("\t", 1)[0], who)
-            except OSError:
-                pass
+    for name, path in listed(root.path, bom):
+        add(path, ("", name, ""))
     # The SBOM's own file components carry no owner, only the fact of one.
     for c in bom.get("components") or []:
         if isinstance(c, dict) and c.get("type") == "file" and isinstance(c.get("name"), str):

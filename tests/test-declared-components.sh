@@ -1539,12 +1539,24 @@ printf '/usr/bin/helper\n' > "$WORK/delivered/outside.list"
 ln -s "$WORK/delivered/outside.list" "$OR/usr/lib/opkg/info/linked.list"
 printf '/usr/bin/owned\n' > "$OR/usr/lib/opkg/info/pkg.list"
 printf '/usr/bin/left\n' > "$OR/usr/lib/opkg/info/removed.list"
-printf '{"components":[{"type":"library","name":"linked","version":"1","bom-ref":"l"},{"type":"library","name":"pkg","version":"1","bom-ref":"p"}]}' > "$WORK/delivered/opkg.json"
+printf '{"components":[{"type":"library","name":"linked","version":"1","purl":"pkg:opkg/linked@1","bom-ref":"l"},{"type":"library","name":"pkg","version":"1","purl":"pkg:opkg/pkg@1","bom-ref":"p"}]}' > "$WORK/delivered/opkg.json"
 python3 "$DF" template "$WORK/delivered/opkg.json" "$OR" "$WORK/delivered/opkg.t.json" > /dev/null
 got=$(jq -c '[.components[].name]' "$WORK/delivered/opkg.t.json")
 [ "$got" = '["helper","left"]' ] \
     && pass "a file list linked to a path outside the root, or left by a package the SBOM does not list, owns nothing" \
     || fail "opkg file lists" "$got"
+jq '.components[].purl |= sub("pkg:opkg/"; "pkg:deb/debian/")' "$WORK/delivered/opkg.json" > "$WORK/delivered/deb.json"
+printf '{"artifacts":[{"name":"gone","version":"1","metadata":{"files":[{"path":"/usr/bin/left"}]}}]}' > "$WORK/delivered/gone.syft.json"
+python3 "$DF" template "$WORK/delivered/deb.json" "$OR" "$WORK/delivered/deb.t.json" "$WORK/delivered/gone.syft.json" > /dev/null
+got=$(jq -c '[.components[].name]' "$WORK/delivered/deb.t.json")
+[ "$got" = '["helper","left","owned"]' ] \
+    && pass "a Debian package does not vouch for an opkg file list, nor a package record for a package the SBOM does not list" \
+    || fail "ownership by package type" "$got"
+# The library folders are listed inside the root, whatever /lib links to.
+mkdir -p "$WORK/delivered/linkroot" "$WORK/delivered/host/lib/zz-linux-gnu"
+ln -s "$WORK/delivered/host/lib" "$WORK/delivered/linkroot/lib"
+got=$(python3 -c "import importlib.util as u; s=u.spec_from_file_location('d','$DF'); m=u.module_from_spec(s); s.loader.exec_module(m); print('lib/zz-linux-gnu' in m.Root('$WORK/delivered/linkroot').library_dirs(), 'usr/lib/aarch64-linux-gnu' in m.Root('$DR').library_dirs())")
+[ "$got" = "False True" ] && pass "a library folder linked to a place outside the root is not listed" || fail "library folders" "$got"
 # Stopping at the file limit is said even when nothing was found before it.
 rm -f "$WORK/delivered/cap.json"
 got=$(DELIVERED_FILES_MAX=1 python3 "$DF" template "$WORK/delivered/opkg.json" "$OR" "$WORK/delivered/cap.json")
@@ -1597,6 +1609,26 @@ sha = lambda b: hashlib.sha256(b).hexdigest()
 man = json.dumps({"layers": [{"digest": "sha256:" + sha(low)}, {"digest": "sha256:" + sha(top)}]}).encode()
 idx = json.dumps({"manifests": [{"digest": "sha256:" + sha(man)}, {"digest": "sha256:0", "platform": {"os": "unknown"}}]}).encode()
 save(out + "/oci.tar", [("index.json", idx)] + [("blobs/sha256/" + sha(b), b) for b in (low, top, man)])
+# Whiteouts beside what their own layer writes, the marker first and last.
+base = layer([(d + "/x", "f", b"old") for d in "ab"] + [(d + "/dir/old", "f", b"old") for d in "ab"])
+same = layer([("a/.wh.x", "f", b""), ("a/x", "f", b"new"), ("a/.wh.dir", "f", b""), ("a/dir/new", "f", b"new"),
+              ("b/x", "f", b"new"), ("b/.wh.x", "f", b""), ("b/dir/new", "f", b"new"), ("b/.wh.dir", "f", b"")])
+man2 = json.dumps([{"Layers": ["1.tar", "2.tar"]}]).encode()
+save(out + "/white.tar", [("1.tar", base), ("2.tar", same), ("manifest.json", man2)])
+save(out + "/many.tar", [("1.tar", layer([("f%d" % i, "f", b"") for i in range(20)] + [("l%d" % i, "s", "f0") for i in range(20)])),
+                         ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
+save(out + "/long.tar", [("1.tar", layer([("n" * (2 << 20), "f", b"")])), ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
+# Folders in place of an archive: a layer, the manifest or a parent folder linked out of it.
+for name in ("ok", "file", "parent"):
+    os.makedirs(out + "/dir-" + name + "/in")
+    open(out + "/dir-" + name + "/manifest.json", "w").write(json.dumps([{"Layers": ["in/layer"]}]))
+os.mkdir(out + "/away")
+for path in ("/away/layer", "/dir-ok/real"):
+    open(out + path, "wb").write(low)
+os.symlink("../real", out + "/dir-ok/in/layer")
+os.symlink("../../away/layer", out + "/dir-file/in/layer")
+os.rmdir(out + "/dir-parent/in")
+os.symlink("../away", out + "/dir-parent/in")
 PY
 UNPACK="$LIB/unpack-scan-target.sh"
 for kind in docker-archive:gw.tar oci-archive:oci.tar; do
@@ -1616,6 +1648,44 @@ got=$(bash "$UNPACK" IMAGE "docker-archive:$WORK/image/two.tar" 2> "$WORK/image/
 got=$(UNPACK_MAX_KB=0 bash "$UNPACK" IMAGE "docker-archive:$WORK/image/gw.tar" 2> "$WORK/image/err")
 [ -z "$got" ] && grep -q "over the size limit" "$WORK/image/err" \
     && pass "an image over the size limit is refused" || fail "size limit" "$got $(cat "$WORK/image/err")"
+U="$WORK/image/white"
+bash "$UNPACK" IMAGE "docker-archive:$WORK/image/white.tar" "$U" > /dev/null 2>&1
+got=$(cd "$U" && for f in a/x a/dir/new b/x b/dir/new a/dir/old b/dir/old; do cat "$f" 2>/dev/null || printf -- -; done)
+[ "$got" = "newnewnewnew--" ] \
+    && pass "a whiteout removes what lower layers brought and keeps what its own layer writes, in either order" \
+    || fail "whiteout in its own layer" "$got"
+[ -z "$(find "$U" -mindepth 1 \( -perm -020 -o -perm -004 \) ! -type l)" ] \
+    && pass "the unpacked files are for the scanning user only" || fail "unpacked file permissions" "$(ls -lR "$U")"
+got=$(UNPACK_MAX_ENTRIES=30 bash "$UNPACK" IMAGE "docker-archive:$WORK/image/many.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "more than 30 entries" "$WORK/image/err" \
+    && pass "an image of many empty files and links is refused over the entry limit" || fail "entry limit" "$got $(cat "$WORK/image/err")"
+got=$(bash "$UNPACK" IMAGE "docker-archive:$WORK/image/long.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "header that is too large" "$WORK/image/err" \
+    && pass "an entry with an oversized header is refused before it is read" || fail "header limit" "$got $(cat "$WORK/image/err")"
+got=$(python3 - "$LIB/unpack-image-archive.py" "$WORK/image" 2>&1 <<'PY'
+import collections, importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("unpack", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+usage = collections.namedtuple("usage", "total used free")
+mod.shutil.disk_usage = lambda path: usage(1 << 30, 1 << 30, 1 << 20)
+dest = sys.argv[2] + "/full"
+os.mkdir(dest)
+print(mod.main(["x", "docker-archive", sys.argv[2] + "/gw.tar", dest, "2097152"]), os.listdir(dest))
+PY
+)
+case "$got" in
+    *"not enough free space"*"1 []") pass "free space is checked before anything is written" ;;
+    *) fail "free space check" "$got" ;;
+esac
+got=""
+for d in ok file parent; do
+    r=$(bash "$UNPACK" IMAGE "oci-dir:$WORK/image/dir-$d" "$WORK/image/from-$d" 2> "$WORK/image/err")
+    got="$got $d=$([ -n "$r" ] && [ -f "$r/usr/sbin/telcod" ] && echo read || echo refused)"
+done
+[ "$got" = " ok=read file=refused parent=refused" ] \
+    && pass "an image folder is read only inside itself: a layer or a folder linked out of it is refused" \
+    || fail "image folder links" "$got"
 grep -q '"$MODE" != "ROOTFS" \] && \[ "$MODE" != "FIRMWARE" \] && \[ "$MODE" != "IMAGE" \]' "$SCRIPT" \
   && grep -q 'ROOTFS|FIRMWARE|IMAGE) _dc_delivered=1' "$ENTRY" \
   && grep -q 'delivered-files.py" link' "$ENTRY" && grep -q 'delivered-files.py" template' "$ENTRY" \

@@ -9,13 +9,17 @@ Usage: unpack-image-archive.py <docker-archive|oci-archive|oci-dir> <path> <dest
 An image saved with `docker save` (or in the OCI layout) is a tar of layer
 tars. The layers are applied in order, as a container runtime does: a later
 file replaces an earlier one, .wh.<name> removes <name>, and .wh..wh..opq
-empties its directory. No Docker daemon is needed.
+empties its directory. Both remove only what lower layers brought, wherever the
+marker stands in its own layer. No Docker daemon is needed.
 
 The archive is untrusted input. Every path is resolved inside <dest>, with a
 symbolic link followed as the image itself would see it, so no entry is written
-outside. Only directories, regular files, and symbolic and hard links are
-written; ownership, set-id bits and device nodes are not. An image larger than
-<max-KiB> is refused.
+outside, and the files of an OCI directory are found inside that directory the
+same way. Only directories, regular files, and symbolic and hard links are
+written; ownership, permissions other than "executable" and device nodes are
+not. The files of all layers together may take <max-KiB>, and an image may have
+UNPACK_MAX_ENTRIES entries (1,000,000). Both limits, and the free space, are
+checked before each entry is written.
 
 Prints the reason and exits 1 when the image cannot be read.
 """
@@ -27,21 +31,66 @@ import stat
 import sys
 import tarfile
 
-MAX_LINKS = 40
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from package_lists import MAX_LINKS, open_regular, resolve  # noqa: E402
+
 MAX_JSON = 16 << 20
+MAX_HEADER = 1 << 20    # a long name or an extended header, which tarfile reads whole
+MAX_PATH = 4096
+MAX_LAYERS = 1000
+MAX_ARCHIVE = 100000    # files of the saved archive: layers and their records
+MAX_ENTRIES = int(os.environ.get("UNPACK_MAX_ENTRIES") or 1000000)
+BLOCK = 4096            # what a file or directory takes at least
+KEEP_FREE = 64 << 20    # left for the rest of the scan
 
 
 class Refused(Exception):
     pass
 
 
+class Member(tarfile.TarInfo):
+    """A tar entry whose long name or extended header has a bounded size."""
+
+    def _proc_member(self, archive):
+        if self.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE,
+                         tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK) and self.size > MAX_HEADER:
+            raise Refused("an entry of the archive has a header that is too large")
+        return super()._proc_member(archive)
+
+
+def members(archive):
+    """The entries of a tar, one at a time and without keeping them."""
+    while True:
+        member = archive.next()
+        if member is None:
+            return
+        archive.members = []
+        if len(member.name) > MAX_PATH or len(member.linkname) > MAX_PATH:
+            raise Refused("an entry of the archive has a path that is too long")
+        yield member
+
+
 class Source:
     """The files of an archive or an OCI directory, by name."""
 
     def __init__(self, kind, path):
-        self.dir = path if kind == "oci-dir" else None
-        self.tar = None if self.dir else tarfile.open(path)
-        self.names = {} if self.dir else {self.norm(m.name): m for m in self.tar}
+        self.dir = os.path.realpath(path) if kind == "oci-dir" else None
+        self.names = {}
+        if self.dir:
+            return
+        if not os.path.isfile(path):
+            raise Refused("the image archive is not a regular file")
+        self.tar = tarfile.open(path, tarinfo=Member)
+        for member in members(self.tar):
+            if len(self.names) >= MAX_ARCHIVE:
+                raise Refused("the archive has more than %d entries" % MAX_ARCHIVE)
+            self.names[self.norm(member.name)] = member
+
+    def inside(self, name):
+        """The path of a regular file of an OCI directory, or None."""
+        real = resolve(self.dir, name)
+        path = os.path.join(self.dir, real) if real else ""
+        return path if path and stat.S_ISREG(os.lstat(path).st_mode) else None
 
     @staticmethod
     def norm(name):
@@ -52,10 +101,10 @@ class Source:
         if ".." in name.split("/"):
             raise Refused("the archive names a file outside itself")
         if self.dir:
-            path = os.path.join(self.dir, name)
-            if not os.path.isfile(path):
+            path = self.inside(name)
+            if path is None:
                 raise Refused("%s is not in the image" % name)
-            return open(path, "rb")
+            return open_regular(path)
         # Older docker save output links a layer another image shares.
         member = self.names.get(name)
         for _ in range(MAX_LINKS):
@@ -77,7 +126,7 @@ class Source:
         return json.loads(raw)
 
     def has(self, name):
-        return os.path.isfile(os.path.join(self.dir, name)) if self.dir else name in self.names
+        return self.inside(name) is not None if self.dir else name in self.names
 
 
 def blob(digest):
@@ -111,12 +160,32 @@ class Tree:
     def __init__(self, dest, limit):
         self.dest = os.path.realpath(dest)
         self.left = limit
+        self.entries = MAX_ENTRIES
+
+    def entry(self):
+        """Count one entry against the limit."""
+        self.entries -= 1
+        if self.entries < 0:
+            raise Refused("the image has more than %d entries" % MAX_ENTRIES)
+
+    def reserve(self, size):
+        """Take the space of a file or directory before it is written."""
+        size = max(-(-size // BLOCK), 1) * BLOCK
+        self.left -= size
+        if self.left < 0:
+            raise Refused("the image is over the size limit")
+        if size + KEEP_FREE > shutil.disk_usage(self.dest).free:
+            raise Refused("there is not enough free space for the files of the image")
+
+    def mkdir(self, path):
+        self.reserve(0)
+        os.mkdir(path, 0o700)
 
     def directory(self, parts, create):
         """The real path of a directory of the image, or None."""
-        todo, done, hops = [p for p in parts if p not in ("", ".")], [], 0
+        todo, done, hops = [p for p in reversed(parts) if p not in ("", ".")], [], 0
         while todo:
-            part = todo.pop(0)
+            part = todo.pop()
             if part == "..":
                 if done:
                     done.pop()
@@ -127,7 +196,7 @@ class Tree:
             except OSError:
                 if not create:
                     return None
-                os.mkdir(cur, 0o755)
+                self.mkdir(cur)
                 done.append(part)
                 continue
             if stat.S_ISLNK(mode):
@@ -137,13 +206,13 @@ class Tree:
                 target = os.readlink(cur)
                 if target.startswith("/"):
                     done = []
-                todo = [p for p in target.split("/") if p not in ("", ".")] + todo
+                todo.extend(p for p in reversed(target.split("/")) if p not in ("", "."))
                 continue
             if not stat.S_ISDIR(mode):
                 if not create:
                     return None
                 os.unlink(cur)
-                os.mkdir(cur, 0o755)
+                self.mkdir(cur)
             done.append(part)
         return os.path.join(self.dest, *done)
 
@@ -158,30 +227,35 @@ class Tree:
         else:
             os.unlink(path)
 
-    def hide(self, where, written):
-        """Remove what lower layers put in a directory this layer replaces."""
+    def hide(self, path, written):
+        """Remove what lower layers put at a path, and keep what this one wrote."""
+        if path not in written:
+            self.remove(path)
+        elif os.path.isdir(path) and not os.path.islink(path):
+            self.empty(path, written)
+
+    def empty(self, where, written):
         for name in os.listdir(where):
-            path = os.path.join(where, name)
-            if path not in written:
-                self.remove(path)
-            elif os.path.isdir(path) and not os.path.islink(path):
-                self.hide(path, written)
+            self.hide(os.path.join(where, name), written)
 
     def apply(self, layer):
-        written = set()  # an opaque marker hides lower layers, not this one
-        for member in layer:
+        written = set()  # a whiteout hides lower layers, not this one
+        for member in members(layer):
+            self.entry()
             parts = [p for p in member.name.split("/") if p not in ("", ".")]
             if not parts or ".." in parts:
                 continue
             name = parts.pop()
+            if any(p.startswith(".wh.") for p in parts):
+                continue  # AUFS's own records, not files of the image
             if name.startswith(".wh."):
                 where = self.directory(parts, False)
                 if where is None:
                     continue
                 if name == ".wh..wh..opq":
-                    self.hide(where, written)
+                    self.empty(where, written)
                 elif name[4:] not in ("", ".", ".."):
-                    self.remove(os.path.join(where, name[4:]))
+                    self.hide(os.path.join(where, name[4:]), written)
                 continue
             if not (member.isdir() or member.isfile() or member.issym() or member.islnk()):
                 continue
@@ -192,7 +266,7 @@ class Tree:
             if member.isdir():
                 if os.path.islink(path) or not os.path.isdir(path):
                     self.remove(path)
-                    os.mkdir(path, 0o755)
+                    self.mkdir(path)
             elif member.issym():
                 self.remove(path)
                 os.symlink(member.linkname, path)
@@ -205,13 +279,11 @@ class Tree:
                 self.remove(path)
                 os.link(old, path, follow_symlinks=False)
             else:
-                self.left -= member.size
-                if self.left < 0:
-                    raise Refused("the image is over the size limit")
+                self.reserve(member.size)
                 self.remove(path)
                 with layer.extractfile(member) as data, open(path, "xb") as out:
                     shutil.copyfileobj(data, out, 1 << 20)
-                os.chmod(path, 0o755 if member.mode & 0o111 else 0o644)
+                os.chmod(path, 0o700 if member.mode & 0o111 else 0o600)
             while path != self.dest and path not in written:
                 written.add(path)
                 path = os.path.dirname(path)
@@ -225,8 +297,11 @@ def main(argv):
     try:
         src = Source(kind, path)
         tree = Tree(dest, limit * 1024)
-        for name in layer_names(src, kind):
-            with src.open(name) as fh, tarfile.open(fileobj=fh) as layer:
+        layers = layer_names(src, kind)
+        if len(layers) > MAX_LAYERS:
+            raise Refused("the image has more than %d layers" % MAX_LAYERS)
+        for name in layers:
+            with src.open(name) as fh, tarfile.open(fileobj=fh, tarinfo=Member) as layer:
                 tree.apply(layer)
     except Refused as exc:
         print("[unpack] %s." % exc, file=sys.stderr)
