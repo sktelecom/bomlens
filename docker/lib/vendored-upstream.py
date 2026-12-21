@@ -28,8 +28,8 @@ For each vendored component this step:
   - folds the unversioned CMake subproject component for the same folder into
     the vendored one when both name the same project. Its licenses, CPE,
     evidence, hashes, external references and properties go with it, and its
-    dependency edges move. When the names, the CPEs or the licenses disagree,
-    both components stay.
+    dependency edges move. When the names, the versions (the one in a CPE or
+    purl included), the CPEs or the licenses disagree, both components stay.
 
 The SBOM is changed in place. Prints what it changed.
 """
@@ -39,8 +39,11 @@ import json
 import os
 import re
 import sys
+from urllib.parse import unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from cdx_refs import rewrite  # noqa: E402
 
 
 def load_upstream():
@@ -100,6 +103,41 @@ def has_expression(licenses):
     return any(isinstance(x, dict) and "expression" in x for x in as_list(licenses))
 
 
+def cpe_parts(cpe):
+    """The fields of a CPE after "cpe:2.3:" or "cpe:/", 11 of them, or None."""
+    if not isinstance(cpe, str):
+        return None
+    if cpe.startswith("cpe:/"):
+        parts = cpe[len("cpe:/"):].split(":")
+        parts = [x or "*" for x in parts]
+    elif cpe.startswith("cpe:2.3:"):
+        parts = re.split(r"(?<!\\):", cpe)[2:]
+    else:
+        return None
+    return parts + ["*"] * (11 - len(parts)) if len(parts) <= 11 else None
+
+
+def cpes_agree(a, b):
+    """True when no field of one CPE contradicts the same field of the other."""
+    pa, pb = cpe_parts(a), cpe_parts(b)
+    if pa is None or pb is None:
+        return a == b
+    return all(x.lower() == y.lower() or x in ("*", "-") or y in ("*", "-") for x, y in zip(pa, pb))
+
+
+def stated_versions(c):
+    """Every version a component states: its own, its CPE's and that of a
+    pkg:generic purl (elsewhere it can be a release tag, as in curl-8_0_1)."""
+    found = [c.get("version")]
+    purl = (c.get("purl") or "").split("?", 1)[0].split("#", 1)[0]
+    if purl.startswith("pkg:generic/") and "@" in purl.rsplit("/", 1)[-1]:
+        found.append(unquote(purl.rsplit("@", 1)[1]))
+    parts = cpe_parts(c.get("cpe"))
+    if parts and parts[3] not in ("*", "-"):
+        found.append(parts[3].replace("\\", ""))
+    return {re.sub(r"^v(?=\d)", "", v.strip().lower()) for v in found if isinstance(v, str) and v.strip()}
+
+
 def same_project(up, by_name, by_cpe, extra, target):
     """True when the CMake entry and the vendored component are one project and
     nothing the entry says contradicts the component."""
@@ -108,6 +146,11 @@ def same_project(up, by_name, by_cpe, extra, target):
     if (extra.get("name") or "").lower() not in names and not (mine and mine == theirs):
         return False
     if mine and theirs and mine != theirs:
+        return False
+    versions = stated_versions(extra)
+    if versions and len(versions | stated_versions(target)) > 1:
+        return False
+    if extra.get("cpe") and target.get("cpe") and not cpes_agree(extra["cpe"], target["cpe"]):
         return False
     a, b = up.cpe_vendor_product(extra.get("cpe")), up.cpe_vendor_product(target.get("cpe"))
     if a and b and a != b:
@@ -141,6 +184,11 @@ def carry_over(extra, target):
     """Put what the folded entry says into the component that stays."""
     if isinstance(extra.get("cpe"), str) and not target.get("cpe"):
         target["cpe"] = with_version(extra["cpe"], target.get("version"))
+    elif isinstance(extra.get("cpe"), str) and extra["cpe"] != target["cpe"]:
+        # The two agree, so a field only one of them states completes the other.
+        mine, theirs = cpe_parts(target["cpe"]), cpe_parts(extra["cpe"])
+        if mine and theirs:
+            target["cpe"] = "cpe:2.3:" + ":".join(y if x in ("*", "-") else x for x, y in zip(mine, theirs))
     evidence = extra.get("evidence")
     if isinstance(evidence, dict) and evidence:
         have = target.setdefault("evidence", {})
@@ -156,19 +204,6 @@ def carry_over(extra, target):
     for key, value in extra.items():
         if key not in ("bom-ref", "name", "version", "purl", "cpe", "type", "scope", "evidence") and key not in target:
             target[key] = value
-
-
-def rewrite_refs(node, refmap):
-    """Every bom-ref named by a part of the document other than the graph."""
-    if isinstance(node, dict):
-        return {k: rewrite_refs(v, refmap) for k, v in node.items()}
-    if isinstance(node, list):
-        out = []
-        for v in (rewrite_refs(x, refmap) for x in node):
-            if not (isinstance(v, str) and v in out):
-                out.append(v)
-        return out
-    return refmap.get(node, node) if isinstance(node, str) else node
 
 
 def main(argv):
@@ -268,9 +303,7 @@ def main(argv):
             merged[ref] = entry
             deps.append(entry)
         doc["dependencies"] = deps
-        for key in ("compositions", "annotations", "vulnerabilities"):
-            if doc.get(key):
-                doc[key] = rewrite_refs(doc[key], refmap)
+        rewrite({k: v for k, v in doc.items() if k != "dependencies"}, lambda ref: refmap.get(ref, ref))
 
     if renamed or repurled or folded:
         tmp = path + ".vendored.tmp"

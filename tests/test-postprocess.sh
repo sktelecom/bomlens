@@ -18686,6 +18686,32 @@ python3 "$LIB/vendored-upstream.py" "$WORK/vend6.cdx.json" > /dev/null
 [ "$(jq '[.components[] | select(.name == "zlib")] | length' "$WORK/vend6.cdx.json")" = 2 ] \
     && pass "entries whose licenses cannot stand in one component both stay" \
     || fail "license conflict" "$(jq -c .components "$WORK/vend6.cdx.json")"
+# A version stated anywhere in the CMake entry, its CPE and purl included, has
+# to be the copy's: another one means another copy.
+got=""
+for change in '.cpe = "cpe:2.3:a:zlib:zlib:9.9:*:*:*:*:*:*:*"' '.cpe = "cpe:/a:zlib:zlib:9.9"' '.purl = "pkg:generic/zlib@9.9"' \
+              '.cpe = "cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*"' '.purl = "pkg:generic/zlib@v1.2.13"'; do
+    jq ".components[0] |= ($change)" "$WORK/vend4.cdx.json" > "$WORK/vend7.cdx.json"
+    python3 "$LIB/vendored-upstream.py" "$WORK/vend7.cdx.json" > /dev/null
+    got="$got $(jq '[.components[] | select(.name == "zlib")] | length' "$WORK/vend7.cdx.json")"
+done
+[ "$got" = " 2 2 2 1 1" ] \
+    && pass "entries with different versions stay apart, a version in a CPE or purl included; with the same one they are joined" \
+    || fail "conflicting versions" "$got"
+jq '.components[2].cpe = "cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*" | .components[0].cpe = "cpe:2.3:a:zlib:zlib:*:rc1:*:*:*:*:*:*"' "$WORK/vend4.cdx.json" > "$WORK/vend8.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend8.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | select(.name == "zlib") | .cpe]' "$WORK/vend8.cdx.json")
+[ "$got" = '["cpe:2.3:a:zlib:zlib:1.2.13:rc1:*:*:*:*:*:*"]' ] \
+    && pass "a CPE field only the folded entry states is kept" || fail "joined CPE" "$got"
+# Only fields that hold a reference follow a folded entry.
+jq '.components[2]["bom-ref"] = "v" | .components[1] += {description: "cmake-zlib", evidence: {identity: [{field: "name", tools: ["cmake-zlib"]}]}}
+    | .annotations = [{subjects: ["cmake-zlib"], annotator: {individual: {name: "cmake-zlib"}}, timestamp: "2026-01-01T00:00:00Z", text: "cmake-zlib"}]
+    | .vulnerabilities = [{id: "cmake-zlib", affects: [{ref: "cmake-zlib"}]}]' "$WORK/vend4.cdx.json" > "$WORK/vend9.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend9.cdx.json" > /dev/null
+got=$(jq -c '[(.annotations[0] | .subjects[0], .text, .annotator.individual.name), (.vulnerabilities[0] | .id, .affects[0].ref),
+    (.components[] | select(.name == "minizip") | .description, .evidence.identity[0].tools[0])]' "$WORK/vend9.cdx.json")
+[ "$got" = '["v","cmake-zlib","cmake-zlib","cmake-zlib","v","cmake-zlib","v"]' ] \
+    && pass "references to a folded entry follow it, and text with the same words stays" || fail "reference fields" "$got"
 grep -q 'run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "source scans run the vendored-upstream step" || fail "vendored-upstream is not wired into entrypoint.sh"
 

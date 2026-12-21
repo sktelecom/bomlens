@@ -587,6 +587,7 @@ forwarded() {
     fi
 }
 forwarded FW_DROP_OWNED
+forwarded ENRICH_UPSTREAM_PURL
 
 # Those variables are forwarded as `-e NAME=` whether or not anyone set one, so an
 # unset cap arrives as an empty string. A bare int("") raises, which would abort

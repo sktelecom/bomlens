@@ -2394,9 +2394,10 @@ pp_env() {
         [ -z "$HF_TOKEN" ] || printf ' -e HF_TOKEN'
         [ -z "${HF_ENDPOINT:-}" ] || printf ' -e HF_ENDPOINT'
     fi
-    # Switches read by the scan itself: keep the kernel modules a package owns.
-    # By name, so one that is not set stays unset in the container.
-    printf ' -e FW_DROP_OWNED'
+    # Switches read by the scan itself: keep the kernel modules a package owns,
+    # and leave the purls of identified components alone. By name, so one that
+    # is not set stays unset in the container.
+    printf ' -e FW_DROP_OWNED -e ENRICH_UPSTREAM_PURL'
     # Proxy, Trivy database and EPSS/KEV settings, by name.
     printf ' %s' "$(stage2_network_env_args)"
     # Debian package licenses from Trivy (image/rootfs scans), on unless set false.
