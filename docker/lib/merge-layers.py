@@ -36,8 +36,10 @@ layer root is never joined: it stands for its layer. An edge to a ref nothing
 in the result carries is dropped.
 
 compositions keep what the inputs say about a component as long as they agree.
-Everything else, the product included, is stated as unknown in the first entry,
-because the merge itself knows nothing about completeness.
+What they disagree about, the product and every other component of the graph are
+stated as unknown in the first entry, because the merge itself knows nothing
+about completeness. A statement that names no component speaks of its whole
+input, not of the product, and is not carried.
 """
 
 import json
@@ -264,30 +266,38 @@ class Merge:
         return comps, deps, self.complete(moved, known, [d["ref"] for d in deps])
 
     def complete(self, moved, known, graph):
-        """The inputs' compositions, without what they disagree about."""
+        """The inputs' compositions, with what they disagree about as unknown."""
         said = {}
-        for x in self.compositions:
+        stated = [x for x in self.compositions if isinstance(x.get("aggregate"), str)]
+        for x in stated:
             rewrite(x, moved)
             for field in ("assemblies", "dependencies"):
                 x[field] = [r for r in x.get(field) or [] if isinstance(r, str) and r in known and r != self.product]
                 for r in x[field]:
-                    said.setdefault((field, r), set()).add(str(x.get("aggregate")))
+                    said.setdefault((field, r), set()).add(x["aggregate"])
         out = []
-        for x in self.compositions:
-            entry = {"aggregate": x.get("aggregate")}
+        for x in stated:
+            entry = {"aggregate": x["aggregate"]}
             for field in ("assemblies", "dependencies"):
                 refs = [r for r in x[field] if len(said[(field, r)]) == 1]
                 if refs:
                     entry[field] = refs
-            if not isinstance(entry["aggregate"], str) or len(entry) == 1 or entry in out:
+            if len(entry) == 1 or entry in out:
                 continue
             if text(x.get("bom-ref")):
                 entry["bom-ref"] = self.refs.take(x["bom-ref"], x["_index"], ())
             out.append(entry)
-        if not out:
+        if not said:
             return []
-        stated = {r for (field, r), values in said.items() if field == "dependencies" and len(values) == 1}
-        return [{"aggregate": "unknown", "dependencies": [r for r in graph if r not in stated] or [self.product]}] + out
+
+        def disputed(field):
+            return sorted(r for (f, r), values in said.items() if f == field and len(values) > 1)
+
+        silent = [r for r in graph if ("dependencies", r) not in said]
+        unknown = {"aggregate": "unknown", "dependencies": sorted(silent + disputed("dependencies")) or [self.product]}
+        if disputed("assemblies"):
+            unknown["assemblies"] = disputed("assemblies")
+        return [unknown] + out
 
 
 def main(argv):

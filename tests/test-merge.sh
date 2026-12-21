@@ -257,8 +257,14 @@ got=$(jq -c '[.dependencies[] | select(.ref == "s") | .provides], [.components[]
 [ "$got" = '[["aes","aes#bomlens-layer-1"]] [["svc",["aes#bomlens-layer-1"]]] ' ] \
     && pass "provides is kept, and a changed ref is followed in reference fields only" || fail "provides and references" "$got"
 got=$(jq -c '.compositions' "$out")
-[ "$got" = '[{"aggregate":"unknown","dependencies":["bomlens-root:prod@1","root","root#bomlens-layer-1","svc","svc#bomlens-layer-1"]},{"aggregate":"complete","dependencies":["s"]},{"aggregate":"incomplete","assemblies":["root#bomlens-layer-1"]}]' ] \
+[ "$got" = '[{"aggregate":"unknown","dependencies":["bomlens-root:prod@1","root","root#bomlens-layer-1","svc","svc#bomlens-layer-1","x"]},{"aggregate":"complete","dependencies":["s"]},{"aggregate":"incomplete","assemblies":["root#bomlens-layer-1"]}]' ] \
     && pass "compositions are kept where the inputs agree; the product and the rest are unknown" || fail "compositions" "$got"
+jq '.compositions = [{aggregate: "complete", assemblies: ["x"]}, {aggregate: "complete"}]' "$WORK/svc1.json" > "$WORK/comp1.json"
+jq '.compositions = [{aggregate: "incomplete", assemblies: ["x"]}]' "$WORK/svc2.json" > "$WORK/comp2.json"
+bash "$MERGE" "$out" "prod" "1" "$WORK/comp1.json" "$WORK/comp2.json" >/dev/null 2>&1
+got=$(jq -c '[.compositions[]? | [.aggregate, .assemblies]]' "$out")
+[ "$got" = '[["unknown",["x"]]]' ] \
+    && pass "a component the inputs state differently is unknown, also when nothing else is stated" || fail "disputed compositions" "$got"
 
 echo "== many components without a bom-ref =="
 python3 -c 'import json, sys

@@ -115,7 +115,7 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 병합본은 각 층의 `dependencies` 그래프를 보존합니다. 따라서 전이 의존성 정보가 그대로 남아 적합성 검증의 전이 의존성 항목을 통과합니다. 각 층의 루트 컴포넌트는 `bomlens:layerRoot` 표시와 함께 병합본에 남고, 제품 루트(`bomlens-root:<Project>@<Version>`)가 모든 층의 루트에 의존하므로 제품에서 각 층까지 그래프가 이어집니다. 같은 패키지가 두 층에 있으면 빠진 쪽의 엣지와 그 안에 든 하위 컴포넌트를 남은 쪽으로 옮기고, 어느 층에도 없는 컴포넌트를 가리키는 엣지는 지웁니다. 두 층이 서로 다른 컴포넌트에 같은 `bom-ref`를 쓰면 뒤에 넘긴 층의 ref를 새 값으로 바꾸고 그 층의 엣지도 함께 바꾸므로 층이 섞이지 않습니다.
 
-병합본에는 컴포넌트와 `dependencies`(`provides` 포함) 외에 `services`와 `compositions`도 들어갑니다. `compositions`에서 층끼리 내용이 다른 항목과 제품 자체는 `unknown`으로 적습니다. 층 SBOM의 나머지 항목인 `vulnerabilities`, `annotations`, `formulation`, `declarations`, `definitions`와 문서 자체의 메타데이터, 외부 참조, 서명은 옮기지 않습니다. 같은 패키지의 라이선스나 CPE 같은 다른 필드가 층마다 다르면 먼저 넘긴 층의 값이 남습니다. 이런 정보가 필요하면 층별 SBOM을 함께 보관하세요.
+병합본에는 컴포넌트와 `dependencies`(`provides` 포함) 외에 `services`와 `compositions`도 들어갑니다. `compositions`에서 층끼리 내용이 다른 항목과 제품 자체는 `unknown`으로 적습니다. 컴포넌트를 지정하지 않고 층 SBOM 문서 전체에 대해 적은 내용은 옮기지 않습니다. 층 SBOM의 나머지 항목인 `vulnerabilities`, `annotations`, `formulation`, `declarations`, `definitions`와 문서 자체의 메타데이터, 외부 참조, 서명은 옮기지 않습니다. 같은 패키지의 라이선스나 CPE 같은 다른 필드가 층마다 다르면 먼저 넘긴 층의 값이 남습니다. 이런 정보가 필요하면 층별 SBOM을 함께 보관하세요.
 
 제품이 애플리케이션이 아니라 장비라면 `--merge-type device`(또는 `firmware`, `operating-system`)를 붙입니다.
 
