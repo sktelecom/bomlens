@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Open source that cdxgen finds copied into a C/C++ source tree (for example `third_party/zlib-1.2.13`) is named after its project and gets its upstream repository purl (`pkg:github/madler/zlib@v1.2.13`) instead of the folder name and `pkg:generic`. The unversioned CMake subproject entry for the same project and folder is folded into it, with its license, CPE, evidence and dependencies.
 - A merged SBOM keeps each layer's root component, and its product root has a bom-ref and depends on every layer root. Inputs that use the same bom-ref for different components are kept apart. Services and compositions of the inputs are carried over. Before, the product reached no component, and edges from a layer root or a deduplicated package pointed at components that were not in the file.
 - The product of a root filesystem scan now depends on the operating system and the top-level packages. Before, its root reached no component of the SBOM.
 - A root filesystem or container image scan of a Debian or Ubuntu system no longer lists each kernel module of the distribution kernel package as its own unversioned `pkg:generic` component. A firmware scan of a merged-`/usr` system (where `/lib` links to `usr/lib`) no longer misses that the kernel package owns them. A module is left out only when a package listed in the SBOM owns every file it was found at; any other, such as a vendor driver, is still listed with the kernel version.

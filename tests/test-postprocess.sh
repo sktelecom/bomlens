@@ -18618,6 +18618,144 @@ else
     echo "  SKIP: unzip, python3 or node unavailable"
 fi
 
+echo "== vendored C/C++ open source: upstream name and purl, one component per folder =="
+cat > "$WORK/vend.cdx.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"name":"dev-src","version":"3.2.1","bom-ref":"root"}},
+ "components":[
+  {"type":"library","name":"zlib","purl":"pkg:generic/zlib","bom-ref":"pkg:generic/zlib","properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib-1.2.13"}]},
+  {"type":"library","name":"zlib-1.2.13","version":"1.2.13","purl":"pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13","bom-ref":"pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13",
+   "cpe":"cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/zlib-1.2.13"}]},
+  {"type":"library","name":"mylib-2.0","version":"2.0","purl":"pkg:generic/mylib-2.0@2.0","bom-ref":"my","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/mylib-2.0"}]},
+  {"type":"library","name":"other","purl":"pkg:generic/other","bom-ref":"other","properties":[{"name":"cdx:cmake:subprojectDir","value":"src/other"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["pkg:generic/zlib","other"]}]}
+EOF
+python3 "$LIB/vendored-upstream.py" "$WORK/vend.cdx.json" > "$WORK/vend.out"
+got=$(jq -c '[.components[] | [.name, .purl]]' "$WORK/vend.cdx.json")
+[ "$got" = '[["zlib","pkg:github/madler/zlib@v1.2.13"],["mylib","pkg:generic/mylib-2.0@2.0"],["other","pkg:generic/other"]]' ] \
+    && pass "a vendored library loses its folder's version suffix and gets its upstream purl; the unversioned CMake entry for the same folder is folded in; others are left alone" \
+    || fail "vendored upstream identity" "$got"
+[ "$(jq -c '.dependencies' "$WORK/vend.cdx.json")" = '[{"ref":"root","dependsOn":["pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13","other"]}]' ] \
+    && pass "an edge to the folded CMake entry moves to the vendored component" \
+    || fail "folded edges" "$(jq -c .dependencies "$WORK/vend.cdx.json")"
+[ "$(jq -r '.components[0].properties | map(select(.name | startswith("bomlens:"))) | map(.name + "=" + .value) | join(",")' "$WORK/vend.cdx.json")" \
+    = "bomlens:originalName=zlib-1.2.13,bomlens:originalPurl=pkg:generic/zlib-1.2.13@1.2.13#third_party/zlib-1.2.13,bomlens:purlSource=upstream-map" ] \
+    && pass "the old name and purl are kept, and the new purl is marked upstream-map" \
+    || fail "vendored provenance properties" "$(jq -c '.components[0].properties' "$WORK/vend.cdx.json")"
+cp "$WORK/vend.cdx.json" "$WORK/vend2.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend2.cdx.json" > /dev/null
+cmp -s "$WORK/vend.cdx.json" "$WORK/vend2.cdx.json" && pass "a second run changes nothing" || fail "vendored-upstream is not idempotent"
+# What the folded entry says is kept: license, CPE (with the version of the
+# copy), evidence, hashes and references; and a different project in the same
+# folder is not folded.
+cat > "$WORK/vend3.cdx.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"name":"dev-src","version":"3.2.1","bom-ref":"root"}},
+ "components":[
+  {"type":"library","name":"zlib","purl":"pkg:generic/zlib","bom-ref":"cmake-zlib","cpe":"cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*",
+   "licenses":[{"license":{"id":"Zlib"}}],"hashes":[{"alg":"SHA-256","content":"00"}],
+   "externalReferences":[{"type":"website","url":"https://zlib.net"}],
+   "evidence":{"occurrences":[{"location":"third_party/zlib/CMakeLists.txt"}]},
+   "properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib"}]},
+  {"type":"library","name":"minizip","purl":"pkg:generic/minizip","bom-ref":"mz","licenses":[{"license":{"id":"Zlib"}}],
+   "properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib"}]},
+  {"type":"library","name":"zlib-1.2.13","version":"1.2.13","purl":"pkg:generic/zlib-1.2.13@1.2.13",
+   "evidence":{"occurrences":[{"location":"third_party/zlib/zlib.h"}]},
+   "properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/zlib"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["cmake-zlib","mz"]},{"ref":"cmake-zlib","dependsOn":["mz"]}],
+ "compositions":[{"aggregate":"complete","assemblies":["cmake-zlib"]}]}
+EOF
+cp "$WORK/vend3.cdx.json" "$WORK/vend4.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend3.cdx.json" > /dev/null
+got=$(jq -c '.components[] | select(.name == "zlib") | [.version, .purl, .cpe, .licenses[0].license.id, .hashes[0].content, .externalReferences[0].url, [.evidence.occurrences[].location]]' "$WORK/vend3.cdx.json")
+[ "$got" = '["1.2.13","pkg:github/madler/zlib@v1.2.13","cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*","Zlib","00","https://zlib.net",["third_party/zlib/zlib.h","third_party/zlib/CMakeLists.txt"]]' ] \
+    && pass "the vendored component takes over the license, CPE, hashes, references and evidence of the entry folded into it" \
+    || fail "folded entry details" "$got"
+got=$(jq -c '(.components[] | select(.name == "zlib") | .["bom-ref"]) as $z | [[.components[].name], ([.dependencies[] | select(.ref == "root") | .dependsOn[]] == [$z, "mz"]), ([.dependencies[] | select(.ref == $z) | .dependsOn[]] == ["mz"]), (.compositions[0].assemblies == [$z])]' "$WORK/vend3.cdx.json")
+[ "$got" = '[["minizip","zlib"],true,true,true]' ] \
+    && pass "another project in the same folder stays, and edges reach a vendored component that had no bom-ref" \
+    || fail "folding by project" "$got"
+# A CPE of another vendor or product contradicts the table: no upstream purl,
+# and no folding of an entry that carries a different one.
+jq '.components[2].cpe = "cpe:2.3:a:example:custom:1.2.13:*:*:*:*:*:*:*"' "$WORK/vend4.cdx.json" > "$WORK/vend5.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend5.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | [.name, .purl, .cpe]]' "$WORK/vend5.cdx.json")
+[ "$got" = '[["zlib","pkg:generic/zlib","cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*"],["minizip","pkg:generic/minizip",null],["zlib","pkg:generic/zlib-1.2.13@1.2.13","cpe:2.3:a:example:custom:1.2.13:*:*:*:*:*:*:*"]]' ] \
+    && pass "a copy whose CPE names another product keeps its purl and is not joined with the known project" \
+    || fail "contradicting CPE" "$got"
+jq '.components[0].licenses = [{"expression":"Zlib OR MIT"}] | .components[2].licenses = [{"license":{"id":"Zlib"}}]' "$WORK/vend4.cdx.json" > "$WORK/vend6.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend6.cdx.json" > /dev/null
+[ "$(jq '[.components[] | select(.name == "zlib")] | length' "$WORK/vend6.cdx.json")" = 2 ] \
+    && pass "entries whose licenses cannot stand in one component both stay" \
+    || fail "license conflict" "$(jq -c .components "$WORK/vend6.cdx.json")"
+# A version stated anywhere in the CMake entry, its CPE and purl included, has
+# to be the copy's: another one means another copy.
+got=""
+for change in '.cpe = "cpe:2.3:a:zlib:zlib:9.9:*:*:*:*:*:*:*"' '.cpe = "cpe:/a:zlib:zlib:9.9"' '.purl = "pkg:generic/zlib@9.9"' \
+              '.cpe = "cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*"' '.purl = "pkg:generic/zlib@v1.2.13"'; do
+    jq ".components[0] |= ($change)" "$WORK/vend4.cdx.json" > "$WORK/vend7.cdx.json"
+    python3 "$LIB/vendored-upstream.py" "$WORK/vend7.cdx.json" > /dev/null
+    got="$got $(jq '[.components[] | select(.name == "zlib")] | length' "$WORK/vend7.cdx.json")"
+done
+[ "$got" = " 2 2 2 1 1" ] \
+    && pass "entries with different versions stay apart, a version in a CPE or purl included; with the same one they are joined" \
+    || fail "conflicting versions" "$got"
+jq '.components[2].cpe = "cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*" | .components[0].cpe = "cpe:2.3:a:zlib:zlib:*:rc1:*:*:*:*:*:*"' "$WORK/vend4.cdx.json" > "$WORK/vend8.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend8.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | select(.name == "zlib") | .cpe]' "$WORK/vend8.cdx.json")
+[ "$got" = '["cpe:2.3:a:zlib:zlib:1.2.13:rc1:*:*:*:*:*:*"]' ] \
+    && pass "a CPE field only the folded entry states is kept" || fail "joined CPE" "$got"
+# "-" (not applicable) is a stated value in every field; "*" (any) states none.
+got=$(python3 - "$LIB/vendored-upstream.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("v", sys.argv[1])
+v = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(v)
+base = ["a", "zlib", "zlib", "1.2.13"] + ["*"] * 7
+def cpe(at, value):
+    return "cpe:2.3:" + ":".join(base[:at] + [value] + base[at + 1:])
+wrong = []
+for at in range(11):
+    for one, two, agree in (("-", "x", False), ("x", "-", False), ("x", "y", False), ("-", "-", True), ("x", "X", True),
+                            ("*", "-", True), ("-", "*", True), ("*", "x", True), ("x", "*", True)):
+        if v.cpes_agree(cpe(at, one), cpe(at, two)) != agree:
+            wrong.append((at, one, two))
+        if agree:
+            kept = {"cpe": cpe(at, two)}
+            v.carry_over({"cpe": cpe(at, one)}, kept)
+            if kept["cpe"] != cpe(at, one if two == "*" else two):
+                wrong.append((at, one, two, kept["cpe"]))
+print(wrong)
+PY
+)
+[ "$got" = "[]" ] && pass "every CPE field: two stated values keep entries apart, and a stated one is never changed" || fail "CPE fields" "$got"
+got=""
+while read -r extra kept; do
+    jq --arg e "$extra" --arg k "$kept" '.components[0].cpe = $e | if $k == "" then . else .components[2].cpe = $k end' "$WORK/vend4.cdx.json" > "$WORK/vend10.cdx.json"
+    python3 "$LIB/vendored-upstream.py" "$WORK/vend10.cdx.json" > /dev/null
+    got="$got $(jq -r '[.components[] | select(.name == "zlib") | .cpe // "none"] | join(",")' "$WORK/vend10.cdx.json")"
+done <<'EOF'
+cpe:2.3:a:zlib:zlib:*:rc1:*:*:*:*:*:* cpe:2.3:a:zlib:zlib:1.2.13:-:*:*:*:*:*:*
+cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:* cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*
+cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:*
+cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:* cpe:/a:zlib:zlib:1.2.13:rc%2b1
+cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:* cpe:/a:zlib:zlib:1.2.13:-
+EOF
+want=" cpe:2.3:a:zlib:zlib:*:rc1:*:*:*:*:*:*,cpe:2.3:a:zlib:zlib:1.2.13:-:*:*:*:*:*:*"
+want="$want cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:*,cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:* cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:*,none"
+want="$want cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*,cpe:/a:zlib:zlib:1.2.13:rc%2b1 cpe:/a:zlib:zlib:1.2.13:-"
+[ "$got" = "$want" ] && pass "a CMake entry whose CPE contradicts the copy stays, and a CPE it adds nothing to stays as written" \
+    || fail "contradicting CPE fields" "$got"
+# Only fields that hold a reference follow a folded entry.
+jq '.components[2]["bom-ref"] = "v" | .components[1] += {description: "cmake-zlib", evidence: {identity: [{field: "name", tools: ["cmake-zlib"]}]}}
+    | .annotations = [{subjects: ["cmake-zlib"], annotator: {individual: {name: "cmake-zlib"}}, timestamp: "2026-01-01T00:00:00Z", text: "cmake-zlib"}]
+    | .vulnerabilities = [{id: "cmake-zlib", affects: [{ref: "cmake-zlib"}]}]' "$WORK/vend4.cdx.json" > "$WORK/vend9.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend9.cdx.json" > /dev/null
+got=$(jq -c '[(.annotations[0] | .subjects[0], .text, .annotator.individual.name), (.vulnerabilities[0] | .id, .affects[0].ref),
+    (.components[] | select(.name == "minizip") | .description, .evidence.identity[0].tools[0])]' "$WORK/vend9.cdx.json")
+[ "$got" = '["v","cmake-zlib","cmake-zlib","cmake-zlib","v","cmake-zlib","v"]' ] \
+    && pass "references to a folded entry follow it, and text with the same words stays" || fail "reference fields" "$got"
+grep -q 'run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && pass "source scans run the vendored-upstream step" || fail "vendored-upstream is not wired into entrypoint.sh"
+
 # shard: closing summary
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
