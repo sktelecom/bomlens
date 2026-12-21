@@ -18644,6 +18644,48 @@ got=$(jq -c '[.components[] | [.name, .purl]]' "$WORK/vend.cdx.json")
 cp "$WORK/vend.cdx.json" "$WORK/vend2.cdx.json"
 python3 "$LIB/vendored-upstream.py" "$WORK/vend2.cdx.json" > /dev/null
 cmp -s "$WORK/vend.cdx.json" "$WORK/vend2.cdx.json" && pass "a second run changes nothing" || fail "vendored-upstream is not idempotent"
+# What the folded entry says is kept: license, CPE (with the version of the
+# copy), evidence, hashes and references; and a different project in the same
+# folder is not folded.
+cat > "$WORK/vend3.cdx.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"name":"dev-src","version":"3.2.1","bom-ref":"root"}},
+ "components":[
+  {"type":"library","name":"zlib","purl":"pkg:generic/zlib","bom-ref":"cmake-zlib","cpe":"cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*",
+   "licenses":[{"license":{"id":"Zlib"}}],"hashes":[{"alg":"SHA-256","content":"00"}],
+   "externalReferences":[{"type":"website","url":"https://zlib.net"}],
+   "evidence":{"occurrences":[{"location":"third_party/zlib/CMakeLists.txt"}]},
+   "properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib"}]},
+  {"type":"library","name":"minizip","purl":"pkg:generic/minizip","bom-ref":"mz","licenses":[{"license":{"id":"Zlib"}}],
+   "properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib"}]},
+  {"type":"library","name":"zlib-1.2.13","version":"1.2.13","purl":"pkg:generic/zlib-1.2.13@1.2.13",
+   "evidence":{"occurrences":[{"location":"third_party/zlib/zlib.h"}]},
+   "properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/zlib"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["cmake-zlib","mz"]},{"ref":"cmake-zlib","dependsOn":["mz"]}],
+ "compositions":[{"aggregate":"complete","assemblies":["cmake-zlib"]}]}
+EOF
+cp "$WORK/vend3.cdx.json" "$WORK/vend4.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend3.cdx.json" > /dev/null
+got=$(jq -c '.components[] | select(.name == "zlib") | [.version, .purl, .cpe, .licenses[0].license.id, .hashes[0].content, .externalReferences[0].url, [.evidence.occurrences[].location]]' "$WORK/vend3.cdx.json")
+[ "$got" = '["1.2.13","pkg:github/madler/zlib@v1.2.13","cpe:2.3:a:zlib:zlib:1.2.13:*:*:*:*:*:*:*","Zlib","00","https://zlib.net",["third_party/zlib/zlib.h","third_party/zlib/CMakeLists.txt"]]' ] \
+    && pass "the vendored component takes over the license, CPE, hashes, references and evidence of the entry folded into it" \
+    || fail "folded entry details" "$got"
+got=$(jq -c '(.components[] | select(.name == "zlib") | .["bom-ref"]) as $z | [[.components[].name], ([.dependencies[] | select(.ref == "root") | .dependsOn[]] == [$z, "mz"]), ([.dependencies[] | select(.ref == $z) | .dependsOn[]] == ["mz"]), (.compositions[0].assemblies == [$z])]' "$WORK/vend3.cdx.json")
+[ "$got" = '[["minizip","zlib"],true,true,true]' ] \
+    && pass "another project in the same folder stays, and edges reach a vendored component that had no bom-ref" \
+    || fail "folding by project" "$got"
+# A CPE of another vendor or product contradicts the table: no upstream purl,
+# and no folding of an entry that carries a different one.
+jq '.components[2].cpe = "cpe:2.3:a:example:custom:1.2.13:*:*:*:*:*:*:*"' "$WORK/vend4.cdx.json" > "$WORK/vend5.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend5.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | [.name, .purl, .cpe]]' "$WORK/vend5.cdx.json")
+[ "$got" = '[["zlib","pkg:generic/zlib","cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*"],["minizip","pkg:generic/minizip",null],["zlib","pkg:generic/zlib-1.2.13@1.2.13","cpe:2.3:a:example:custom:1.2.13:*:*:*:*:*:*:*"]]' ] \
+    && pass "a copy whose CPE names another product keeps its purl and is not joined with the known project" \
+    || fail "contradicting CPE" "$got"
+jq '.components[0].licenses = [{"expression":"Zlib OR MIT"}] | .components[2].licenses = [{"license":{"id":"Zlib"}}]' "$WORK/vend4.cdx.json" > "$WORK/vend6.cdx.json"
+python3 "$LIB/vendored-upstream.py" "$WORK/vend6.cdx.json" > /dev/null
+[ "$(jq '[.components[] | select(.name == "zlib")] | length' "$WORK/vend6.cdx.json")" = 2 ] \
+    && pass "entries whose licenses cannot stand in one component both stay" \
+    || fail "license conflict" "$(jq -c .components "$WORK/vend6.cdx.json")"
 grep -q 'run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "source scans run the vendored-upstream step" || fail "vendored-upstream is not wired into entrypoint.sh"
 
