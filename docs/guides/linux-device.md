@@ -30,7 +30,7 @@ Scan what you deliver. The delivered filesystem holds the package database, so t
 |------------------|------------|-------|
 | A firmware image (`.bin`, `.img`, squashfs, UBI) | the image, with `--firmware` | Unpacked first, see the [firmware analysis guide](firmware.md) |
 | A root filesystem folder or a tar of it | the folder or the archive | Scanned as a root filesystem |
-| A container image | the image name or a saved image archive | Needs the Docker socket when you pass a declaration file |
+| A container image | the image name or a saved image archive | Given by name, it needs the Docker socket when you pass a declaration file; an archive made with `docker save` does not |
 | A running device or VM | a tar of its filesystem, made as shown below | Scanned as a root filesystem |
 | A Yocto build directory | the build directory | See the [Yocto build SBOM guide](yocto.md) |
 | The source tree and its build output | the source tree | For your own records, see [Source and build output](#source-and-build-output) |
@@ -54,6 +54,7 @@ The package database lists only what the distribution installed. Your daemons be
   "components": [
     {
       "type": "application",
+      "bom-ref": "declared:telcod@3.2.1",
       "name": "telcod",
       "version": "3.2.1",
       "supplier": { "name": "Example Telecom Systems", "url": ["https://example.com"] },
@@ -65,6 +66,7 @@ The package database lists only what the distribution installed. Your daemons be
     },
     {
       "type": "library",
+      "bom-ref": "declared:zlib@1.2.13",
       "name": "zlib",
       "version": "1.2.13",
       "purl": "pkg:github/madler/zlib@v1.2.13",
@@ -120,7 +122,7 @@ The log names what was done with your programs:
 
 **Packages and the operating system.** Each installed package gets a distribution purl with the release in its `distro` qualifier, and the distribution appears as an `operating-system` component. Vulnerabilities are matched against the distribution's own advisories through that context.
 
-**The kernel.** The kernel package is listed like any other package. The modules it installed under `/lib/modules` are its files, so they are not listed again as separate components; the log says how many were left out. A module that no package owns stays in the SBOM. Set `FW_DROP_OWNED=false` to keep them all. Details are in [Pipeline by input type](../concepts/pipeline-by-input.md#kernel-modules-a-package-owns).
+**The kernel.** The kernel package is listed like any other package. The modules it installed under `/lib/modules` are its files, so they are not listed again as separate components; the log says how many were left out. A module stays in the SBOM unless a package listed there owns every file it was found at. Set `FW_DROP_OWNED=false` to keep them all. Details are in [Pipeline by input type](../concepts/pipeline-by-input.md#kernel-modules-a-package-owns).
 
 **Your programs and what they load.** A declared program gets its SHA-512 and file properties from the delivered file. When it is an ELF executable or library, each library it needs (`DT_NEEDED`) is looked up the way the dynamic loader would, through its `RUNPATH`, `/etc/ld.so.conf` and the standard and multiarch library folders, and the program depends on the package that owns that file, or on the declared component whose file it is. In the example `telcod` depends on `libssl3` and `libc6` from Debian and on the declared zlib.
 
@@ -132,7 +134,7 @@ The log names what was done with your programs:
 
 ## Filling in the programs the scan could not place
 
-Every firmware, root filesystem and container image scan lists the ELF programs and libraries that belong to no package, are not in your declaration and were not identified otherwise, in `telco-gw_1.0.0/telco-gw_1.0.0_components.template.cdx.json`. Each entry has `bomlens:artifact` filled in and `bomlens:origin` and the supplier left empty. Mark each one `first-party` or `third-party`, fill in the supplier and a version for third-party ones, delete what you do not ship, and scan again with the filled file as a second `--components` beside your declaration (the option repeats). An entry left empty is refused. When the list is empty no template is written, which means every ELF file in the delivered filesystem is accounted for.
+Every firmware, root filesystem and container image scan lists the ELF programs and libraries that belong to no package, are not in your declaration and were not identified otherwise, in `telco-gw_1.0.0/telco-gw_1.0.0_components.template.cdx.json`. Each entry has `bomlens:artifact` filled in and `bomlens:origin` and the supplier left empty. Mark each one `first-party` or `third-party`, fill in the supplier and a version for third-party ones, delete what you do not ship, and scan again with the filled file as a second `--components` beside your declaration (the option repeats). An entry left empty is refused. When nothing is left to place, no template is written. Check the log before you read that as complete: it says so when the filesystem holds more than 200,000 files and only the first 200,000 were checked, when a folder could not be read, and when the image could not be unpacked at all.
 
 Components the scan found without a version, for example a binary identified only by name, are listed in `telco-gw_1.0.0_component-versions.template.csv`. Fill it in and pass it with `--component-versions` (see [Supplying the versions the scan could not read](firmware.md#supplying-the-versions-the-scan-could-not-read)).
 
@@ -161,6 +163,6 @@ When you have separate SBOMs instead, for example one per layer, `--merge` combi
 
 - Open source statically linked into a stripped binary is not found from the binary. Declare it, or identify it with a [binary knowledge base](firmware.md#identifying-components-with-a-binary-knowledge-base).
 - The files a package installed are listed as `file` components without hashes; the package component carries the identity.
-- A container image is unpacked for the declaration step only when the Docker socket is available to the scan.
+- A container image given by name is unpacked for the declaration step only when the Docker socket is available to the scan. A saved archive must hold one image, for one platform.
 - The web UI cannot take a declaration file for these scans; use the CLI.
 - Buildroot and OpenWrt images usually have no package database, or an opkg one; components are then identified from the binaries, with the limits in the [firmware analysis guide](firmware.md#limits).
