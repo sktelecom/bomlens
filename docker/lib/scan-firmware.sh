@@ -1139,12 +1139,11 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
     #   dropbear/dropbear_ssh  cpe-name-map.json maps `dropbear` onto the product
     #                   `dropbear_ssh`, the name the signature checker reports.
     def name_alias:
-      { "zstandard": "zstd", "dropbearssh": "dropbear" } as $alias | $alias[.] // .;
+      { "zstandard": "zstd", "dropbear_ssh": "dropbear" } as $alias | $alias[.] // .;
 
     def name_form:
-      ((. // "") | ascii_downcase | gsub("[^a-z0-9]"; ""))
-      | if startswith("lib") and (length > 3) then .[3:] else . end
-      | name_alias;
+      ((. // "") | ascii_downcase | name_alias | gsub("[^a-z0-9]"; ""))
+      | if startswith("lib") and (length > 3) then .[3:] else . end;
 
     # The extra roots come last so that a record from the rootfs stays the base of
     # a merged group: the rootfs is the filesystem the device actually boots, and
