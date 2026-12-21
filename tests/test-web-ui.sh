@@ -10203,8 +10203,9 @@ then pass "malformed components are not counted, listed or called truncated, and
 else fail "malformed components in a long list" "$(tail -3 "$WORK/malformed.log")"; fi
 rm -rf "$OUT/odd_1.0"
 
-# The whole list is built once per state of the files it comes from, for two
-# scans at most, also when requests for it come together.
+# The whole list is built once per state of the files it comes from, also when
+# requests for it come together. Two scans are kept, up to a number of bytes, and
+# the list of one scan does not wait for that of another.
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/allcomp.log" <<'PY'
 import json, os, sys, threading
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
@@ -10227,8 +10228,38 @@ json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-1", "PkgNam
 assert b'"vulnCount": 1' in server.all_components("la_1.0")
 server.all_components("lb_1.0"); server.all_components("lc_1.0")
 assert list(server._ALL_COMPONENTS) == ["lb_1.0", "lc_1.0"], list(server._ALL_COMPONENTS)
+# Another file of the same size and time in the SBOM's place.
+path = os.path.join(sys.argv[2], "lb_1.0", "lb_1.0_bom.json")
+st, text = os.stat(path), open(path).read()
+open(path + ".new", "w").write(text.replace('"l0"', '"m0"'))
+os.utime(path + ".new", ns=(st.st_atime_ns, st.st_mtime_ns))
+os.replace(path + ".new", path)
+assert b'"m0"' in server.all_components("lb_1.0")
+# Past the byte limit the older answer goes; one larger than the limit is not kept.
+sizes = {n: len(server.all_components(n)) for n in ("lb_1.0", "lc_1.0")}
+server._ALL_COMPONENTS_MAX_BYTES = sizes["lb_1.0"] + sizes["lc_1.0"] - 1
+server._ALL_COMPONENTS.clear()
+server.all_components("lb_1.0"); server.all_components("lc_1.0")
+assert list(server._ALL_COMPONENTS) == ["lc_1.0"], list(server._ALL_COMPONENTS)
+assert len(server.all_components("la_1.0")) > sizes["lb_1.0"] + sizes["lc_1.0"]
+assert "la_1.0" not in server._ALL_COMPONENTS
+# While one scan's list is being built, another's is answered.
+building, go_on = threading.Event(), threading.Event()
+def slow(run_id, *a):
+    if run_id == "la_1.0":
+        building.set()
+        go_on.wait(20)
+    return real(run_id, *a)
+server.sbom_summary = slow
+first = threading.Thread(target=server.all_components, args=("la_1.0",)); first.start()
+assert building.wait(10)
+other = threading.Thread(target=server.all_components, args=("lb_1.0",)); other.start()
+other.join(10)
+waited = other.is_alive()
+go_on.set(); first.join(); other.join()
+assert not waited, "one scan's list waits for another's"
 PY
-then pass "the whole list is built once until the SBOM or the security report changes, and two are kept"
+then pass "the whole list is built once until its files change or are replaced, two are kept within the byte limit, and scans do not wait for each other"
 else fail "whole component list reuse" "$(tail -3 "$WORK/allcomp.log")"; fi
 rm -rf "$OUT/la_1.0" "$OUT/lb_1.0" "$OUT/lc_1.0"
 

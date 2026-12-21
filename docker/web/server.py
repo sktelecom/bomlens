@@ -3742,34 +3742,46 @@ def _stat_sig(path):
 
 
 # {run id: (state of the files the list comes from, the GET /components answer)}.
-# Two scans at most, the open one and the one it is compared with: an answer can
-# take tens of megabytes.
+# Two scans, the open one and the one it is compared with, and no more bytes than
+# this between them: an answer that is larger alone is built for each request.
 _ALL_COMPONENTS = OrderedDict()
 _ALL_COMPONENTS_MAX = 2
+_ALL_COMPONENTS_MAX_BYTES = 64 * 1024 * 1024
 _ALL_COMPONENTS_LOCK = threading.Lock()
+
+
+def _file_state(path):
+    """What tells a file from another one put in its place, also one of the same
+    size and modification time, or None."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError):
+        return None
+    return (path, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def all_components(run_id):
     """Every component row of a scan (up to MAX_ALL_COMPONENT_ROWS) as JSON bytes,
     or None without an SBOM. Kept until the SBOM or the security report changes."""
-    # Held while building: a second request for the scan waits and reads the
-    # answer, and two long lists are never built at once.
-    with _ALL_COMPONENTS_LOCK:
-        state = []
-        for suffix in ("_bom.json", "_security.json"):
-            path = run_file(run_id, suffix)
-            state.append((path, path and _stat_sig(path)))
-        hit = _ALL_COMPONENTS.pop(run_id, None)
-        if hit and hit[0] == state:
-            _ALL_COMPONENTS[run_id] = hit
-            return hit[1]
+    # A second request for the same scan waits and reads the answer. One for
+    # another scan does not wait for it.
+    with _match_lock(("components", run_id)):
+        state = [_file_state(run_file(run_id, suffix)) for suffix in ("_bom.json", "_security.json")]
+        with _ALL_COMPONENTS_LOCK:
+            hit = _ALL_COMPONENTS.pop(run_id, None)
+            if hit and hit[0] == state:
+                _ALL_COMPONENTS[run_id] = hit
+                return hit[1]
         summary = sbom_summary(run_id, MAX_ALL_COMPONENT_ROWS)
         if summary is None:
             return None
         body = json.dumps({k: summary[k] for k in ("components", "componentList", "truncated")}).encode("utf-8")
-        _ALL_COMPONENTS[run_id] = (state, body)
-        while len(_ALL_COMPONENTS) > _ALL_COMPONENTS_MAX:
-            _ALL_COMPONENTS.popitem(last=False)
+        if len(body) <= _ALL_COMPONENTS_MAX_BYTES:
+            with _ALL_COMPONENTS_LOCK:
+                _ALL_COMPONENTS[run_id] = (state, body)
+                while len(_ALL_COMPONENTS) > _ALL_COMPONENTS_MAX \
+                        or sum(len(kept) for _, kept in _ALL_COMPONENTS.values()) > _ALL_COMPONENTS_MAX_BYTES:
+                    _ALL_COMPONENTS.popitem(last=False)
         return body
 
 
@@ -3793,7 +3805,8 @@ _MATCH_LOCKS_GUARD = threading.Lock()
 
 
 def _match_lock(key):
-    """One lock per scan file, so requests for different scans do not wait."""
+    """One lock per key (a scan file, a scan's component list), so requests for
+    different scans do not wait."""
     with _MATCH_LOCKS_GUARD:
         return _MATCH_LOCKS.setdefault(key, threading.Lock())
 

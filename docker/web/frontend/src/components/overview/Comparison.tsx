@@ -160,14 +160,20 @@ export function ComparisonBox({
   const prevName = `${comparison.prev.project} ${comparison.prev.version}`.trim();
   const cLink = (name: string) => scanHash(scanId, "components", { q: name });
 
-  const comps = changes?.components;
-  const vulns = changes?.vulns;
-  const added = comps && capList(comps.added);
-  const removed = comps && capList(comps.removed);
-  const changed = comps && capList(comps.changed);
-  const news = vulns && capList(vulns.new);
-  const resolved = vulns && capList(vulns.resolved);
-  const cut = changes && [...(comps ? [] : [t("overview.diffCutComponents")]), ...(vulns ? [] : [t("overview.diffCutVulns")])];
+  const compCut = changes?.components.cut;
+  const vulnCut = changes?.vulns.cut;
+  // With one list cut, one kind of change is known; with both, none.
+  const comps = compCut === "both" ? null : changes?.components.diff;
+  const vulns = vulnCut === "both" ? null : changes?.vulns.diff;
+  const added = capList(comps?.added ?? []);
+  const removed = capList(comps?.removed ?? []);
+  const changed = capList(comps?.changed ?? []);
+  const news = capList(vulns?.new ?? []);
+  const resolved = capList(vulns?.resolved ?? []);
+  const cut = [
+    ...(compCut ? [t(`overview.diffCutComponents.${compCut}`)] : []),
+    ...(vulnCut ? [t(`overview.diffCutVulns.${vulnCut}`)] : []),
+  ];
 
   return (
     <OvBox
@@ -206,16 +212,22 @@ export function ComparisonBox({
         <DiffSection
           testId="comp-change"
           label={t("overview.compChangeLabel")}
-          summary={t("overview.compChangeSummary", {
-            added: comps.added.length,
-            removed: comps.removed.length,
-            changed: comps.changed.length,
-          })}
+          summary={
+            compCut
+              ? t(compCut === "prev" ? "overview.countRemoved" : "overview.countNew", {
+                  n: (comps.removed ?? comps.added ?? []).length,
+                })
+              : t("overview.compChangeSummary", {
+                  added: comps.added?.length,
+                  removed: comps.removed?.length,
+                  changed: comps.changed?.length,
+                })
+          }
           groups={[
             {
               heading: t("overview.compAddedHeading"),
-              more: added!.more,
-              rows: added!.shown.map((c) => ({
+              more: added.more,
+              rows: added.shown.map((c) => ({
                 key: compLabel(c),
                 href: cLink(compLabel(c)),
                 main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
@@ -224,8 +236,8 @@ export function ComparisonBox({
             },
             {
               heading: t("overview.compRemovedHeading"),
-              more: removed!.more,
-              rows: removed!.shown.map((c) => ({
+              more: removed.more,
+              rows: removed.shown.map((c) => ({
                 key: compLabel(c),
                 href: cLink(compLabel(c)),
                 main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
@@ -234,8 +246,8 @@ export function ComparisonBox({
             },
             {
               heading: t("overview.compChangedHeading"),
-              more: changed!.more,
-              rows: changed!.shown.map((c) => ({
+              more: changed.more,
+              rows: changed.shown.map((c) => ({
                 key: compLabel(c),
                 href: cLink(compLabel(c)),
                 main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
@@ -250,15 +262,18 @@ export function ComparisonBox({
         <DiffSection
           testId="vuln-change"
           label={t("overview.vulnChangeLabel")}
-          summary={t("overview.vulnChangeSummary", {
-            added: vulns.new.length,
-            resolved: vulns.resolved.length,
-          })}
+          summary={
+            vulnCut
+              ? t(vulnCut === "prev" ? "overview.countResolved" : "overview.countNew", {
+                  n: (vulns.resolved ?? vulns.new ?? []).length,
+                })
+              : t("overview.vulnChangeSummary", { added: vulns.new?.length, resolved: vulns.resolved?.length })
+          }
           groups={[
             {
               heading: t("overview.vulnNewHeading"),
-              more: news!.more,
-              rows: news!.shown.map((v) => ({
+              more: news.more,
+              rows: news.shown.map((v) => ({
                 key: `${v.id}:${v.pkg}`,
                 href: scanHash(scanId, "vulnerabilities", { q: v.id }),
                 main: v.id,
@@ -267,10 +282,10 @@ export function ComparisonBox({
             },
             {
               heading: t("overview.vulnResolvedHeading"),
-              more: resolved!.more,
+              more: resolved.more,
               // A resolved CVE is gone from this scan, so its link opens it in
               // the previous scan, where the row still is.
-              rows: resolved!.shown.map((v) => ({
+              rows: resolved.shown.map((v) => ({
                 key: `${v.id}:${v.pkg}`,
                 href: scanHash(comparison.prev.id, "vulnerabilities", { q: v.id }),
                 main: v.id,
@@ -282,7 +297,7 @@ export function ComparisonBox({
           all={{ href: scanHash(scanId, "vulnerabilities"), label: t("overview.allVulnerabilities"), testId: "vuln-diff-all-link" }}
         />
       )}
-      {cut?.map((note) => (
+      {cut.map((note) => (
         <div
           key={note}
           className="bl-ovdiff-foot bl-muted"

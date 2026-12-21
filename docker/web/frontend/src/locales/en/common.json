@@ -1424,8 +1424,19 @@
     "allVulnerabilities": "All vulnerabilities",
     "diffMore": "{{count}} more",
     "diffLoading": "Computing changes…",
-    "diffCutComponents": "Component changes are not shown: the component list of one of the scans is incomplete.",
-    "diffCutVulns": "Vulnerability changes are not shown: the vulnerability list of one of the scans is incomplete.",
+    "countNew": "{{n}} new",
+    "countRemoved": "{{n}} removed",
+    "countResolved": "{{n}} resolved",
+    "diffCutComponents": {
+      "prev": "Only removed components are shown. The previous scan's component list is incomplete, so what was added or changed version is not known.",
+      "curr": "Only added components are shown. This scan's component list is incomplete, so what was removed or changed version is not known.",
+      "both": "Component changes are not shown: the component lists of both scans are incomplete."
+    },
+    "diffCutVulns": {
+      "prev": "Only resolved vulnerabilities are shown. The previous scan's vulnerability list is incomplete, so which ones are new is not known.",
+      "curr": "Only new vulnerabilities are shown. This scan's vulnerability list is incomplete, so which ones are resolved is not known.",
+      "both": "Vulnerability changes are not shown: the vulnerability lists of both scans are incomplete."
+    },
     "topRisk": "Highest risk components",
     "topRiskOf": "{{shown}} of {{total}} with vulnerabilities",
     "topRiskAll": "All components",

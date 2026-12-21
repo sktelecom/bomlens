@@ -105,22 +105,45 @@ describe("compareScans", () => {
 
   it("compares two whole lists", () => {
     const d = compareScans(scan(items.slice(1)), scan(items, false, [vuln()]));
-    expect(d.components?.added.map((c) => c.name)).toEqual(["lib0"]);
-    expect(d.vulns?.new.map((v) => v.id)).toEqual(["CVE-2024-0001"]);
+    expect(d.components).toEqual({ cut: null, diff: { added: [items[0]], removed: [], changed: [] } });
+    expect(d.vulns).toEqual({ cut: null, diff: { new: [vuln()], resolved: [] } });
   });
 
-  // The same components, one of them past its end of life in this scan and so
-  // moved to the front: a cut list then holds others than the whole one's start.
-  it("reports no component change when either list is cut", () => {
-    const moved = [comp({ name: "lib4", eol: "true" }), ...items.slice(0, 4)];
-    expect(compareScans(scan(items.slice(0, 4), true), scan(moved)).components).toBeNull();
-    expect(compareScans(scan(moved), scan(items.slice(0, 4), true)).components).toBeNull();
-    expect(compareScans(scan(items.slice(0, 4), true), scan(moved.slice(0, 4), true)).components).toBeNull();
+  // What a cut list holds depends on more than the scan: a component past its
+  // end of life moves to the front. So an item missing from it says nothing.
+  it("reports only what left a cut previous list", () => {
+    const d = compareScans(scan(items.slice(0, 4), true), scan([comp({ name: "lib0", version: "9" }), items[4]]));
+    expect(d.components.cut).toBe("prev");
+    expect(d.components.diff.removed?.map((c) => c.name)).toEqual(["lib1", "lib2", "lib3"]);
+    expect(d.components.diff.added).toBeNull();
+    expect(d.components.diff.changed).toBeNull();
   });
 
-  it("reports no vulnerability change when either list is shorter than its total", () => {
-    const d = compareScans(scan(items, false, [vuln()], 2), scan(items, false, [vuln({ id: "CVE-2024-0002" })]));
-    expect(d.vulns).toBeNull();
-    expect(d.components).toEqual({ added: [], removed: [], changed: [] });
+  it("reports only what is new in a cut current list", () => {
+    const d = compareScans(scan(items.slice(0, 3)), scan([comp({ name: "lib0", version: "9" }), items[4]], true));
+    expect(d.components.cut).toBe("curr");
+    expect(d.components.diff.added?.map((c) => c.name)).toEqual(["lib4"]);
+    expect(d.components.diff.removed).toBeNull();
+    expect(d.components.diff.changed).toBeNull();
+  });
+
+  it("reports nothing when both lists are cut", () => {
+    const one = [vuln()];
+    const d = compareScans(scan(items.slice(0, 2), true, one, 2), scan(items.slice(3), true, [], 2));
+    expect(d.components).toEqual({ cut: "both", diff: { added: null, removed: null, changed: null } });
+    expect(d.vulns).toEqual({ cut: "both", diff: { new: null, resolved: null } });
+  });
+
+  it("reports the known vulnerability change when one list is shorter than its total", () => {
+    const a = [vuln()];
+    const b = [vuln({ id: "CVE-2024-0002" })];
+    expect(compareScans(scan(items, false, a, 2), scan(items, false, b)).vulns).toEqual({
+      cut: "prev",
+      diff: { new: null, resolved: a },
+    });
+    expect(compareScans(scan(items, false, a), scan(items, false, b, 2)).vulns).toEqual({
+      cut: "curr",
+      diff: { new: b, resolved: null },
+    });
   });
 });
