@@ -378,7 +378,7 @@ jobs:
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
           # renovate: datasource=github-releases depName=sigstore/cosign
-          cosign-release: v2.6.5
+          cosign-release: v2.6.6
 
       - name: Sign the checksum file
         env:
