@@ -2,7 +2,7 @@
   "project": "NginxRuntimeImage",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-15T01:26:51Z",
+  "generatedAt": "2026-12-21T23:38:31Z",
   "profile": "default",
   "untraceableComponents": 0,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-15T01:26:47Z",
+      "detail": "2026-12-21T23:38:26Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-15T01:26:47Z"
+      "detail_ko": "2026-12-21T23:38:26Z"
     },
     {
       "id": "tools",
@@ -1279,7 +1279,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-15T01:26:47Z",
+            "detail": "2026-12-21T23:38:26Z",
             "refs": [
               "Section 5.2.1"
             ]
