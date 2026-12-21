@@ -1518,9 +1518,108 @@ printf 'not an elf' > "$WORK/delivered/notelf"
 python3 -c "import importlib.util as u; s=u.spec_from_file_location('d','$DF'); m=u.module_from_spec(s); s.loader.exec_module(m); assert m.read_elf('$WORK/delivered/notelf') is None; open('$WORK/delivered/trunc','wb').write(b'\x7fELF\x02\x01\x01'+b'\xff'*40); m.read_elf('$WORK/delivered/trunc')" \
     && pass "a file that is not ELF, or a truncated one, is read without an error" \
     || fail "ELF reader on a damaged file"
+# Opening a named pipe with no writer never returns, so a hung run is stopped here.
+within() { python3 -c 'import subprocess, sys; sys.exit(subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode)' "$@"; }
+if mkfifo "$DR/usr/sbin/pipe" "$DR/etc/pipe.conf" 2>/dev/null; then
+    printf 'include /etc/*.conf\n' >> "$DR/etc/ld.so.conf"
+    rm -f "$WORK/delivered/t.cdx.json"
+    cp "$WORK/delivered/bom.json" "$WORK/delivered/fifo.json"
+    within 60 python3 "$DF" template "$WORK/delivered/bom.json" "$DR" "$WORK/delivered/t.cdx.json" "$WORK/delivered/syft.json" > /dev/null 2>&1 \
+      && within 60 python3 "$DF" link "$WORK/delivered/fifo.json" "$DR" "$WORK/delivered/syft.json" > /dev/null 2>&1 \
+      && [ "$(jq -c '[.components[].name]' "$WORK/delivered/t.cdx.json")" = '["helper"]' ] \
+        && pass "a named pipe in the root is not opened" || fail "a named pipe in the root stops the scan"
+    rm -f "$DR/usr/sbin/pipe" "$DR/etc/pipe.conf"
+else
+    echo "  SKIP: mkfifo is not available here"
+fi
+# opkg's file lists: read inside the root only, for a package the SBOM lists.
+OR="$WORK/delivered/opkgroot"; mkdir -p "$OR/usr/lib/opkg/info" "$OR/usr/bin"
+make_elf "$OR/usr/bin/owned" 2 ""; make_elf "$OR/usr/bin/helper" 2 ""; make_elf "$OR/usr/bin/left" 2 ""
+printf '/usr/bin/helper\n' > "$WORK/delivered/outside.list"
+ln -s "$WORK/delivered/outside.list" "$OR/usr/lib/opkg/info/linked.list"
+printf '/usr/bin/owned\n' > "$OR/usr/lib/opkg/info/pkg.list"
+printf '/usr/bin/left\n' > "$OR/usr/lib/opkg/info/removed.list"
+printf '{"components":[{"type":"library","name":"linked","version":"1","bom-ref":"l"},{"type":"library","name":"pkg","version":"1","bom-ref":"p"}]}' > "$WORK/delivered/opkg.json"
+python3 "$DF" template "$WORK/delivered/opkg.json" "$OR" "$WORK/delivered/opkg.t.json" > /dev/null
+got=$(jq -c '[.components[].name]' "$WORK/delivered/opkg.t.json")
+[ "$got" = '["helper","left"]' ] \
+    && pass "a file list linked to a path outside the root, or left by a package the SBOM does not list, owns nothing" \
+    || fail "opkg file lists" "$got"
+# Stopping at the file limit is said even when nothing was found before it.
+rm -f "$WORK/delivered/cap.json"
+got=$(DELIVERED_FILES_MAX=1 python3 "$DF" template "$WORK/delivered/opkg.json" "$OR" "$WORK/delivered/cap.json")
+case "$got" in
+    *"holds more than 1 files; only the first 1 were checked"*) pass "a root over the file limit is reported as partly checked" ;;
+    *) fail "file limit message" "$got" ;;
+esac
+# The product reaches a group of packages that only depend on each other.
+cat > "$WORK/delivered/tops.json" <<'EOF2'
+{"metadata":{"component":{"name":"dev","version":"1"}},
+ "components":[{"type":"library","name":"c","bom-ref":"c"},{"type":"library","name":"a","bom-ref":"a"},{"type":"library","name":"b","bom-ref":"b"},
+  {"type":"library","name":"top","bom-ref":"top"},{"type":"library","name":"self","bom-ref":"self"},{"type":"file","name":"/f","bom-ref":"f"}],
+ "dependencies":[{"ref":"a","dependsOn":["b"]},{"ref":"b","dependsOn":["a","c"]},{"ref":"self","dependsOn":["self"]}]}
+EOF2
+python3 "$DF" tops "$WORK/delivered/tops.json"
+got=$(jq -c '[.metadata.component["bom-ref"], (.dependencies[] | select(.ref == "bomlens-root:dev@1") | .dependsOn)]' "$WORK/delivered/tops.json")
+[ "$got" = '["bomlens-root:dev@1",["a","self","top"]]' ] || [ "$got" = '["bomlens-root:dev@1",["b","self","top"]]' ] \
+    && pass "the product depends on the top packages and on one of each group that depends only on itself" \
+    || fail "product links" "$got"
+cp "$WORK/delivered/tops.json" "$WORK/delivered/tops2.json"; python3 "$DF" tops "$WORK/delivered/tops2.json"
+cmp -s "$WORK/delivered/tops.json" "$WORK/delivered/tops2.json" && pass "linking the product twice changes nothing" || fail "tops is not idempotent"
+
+echo "== a saved image is unpacked without Docker =="
+mkdir -p "$WORK/image"
+python3 - "$WORK/image" <<'PY'
+import hashlib, io, json, os, sys, tarfile
+out = sys.argv[1]
+def layer(entries, mode="w"):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as t:
+        for name, kind, data in entries:
+            i = tarfile.TarInfo(name)
+            if kind == "f":
+                i.size = len(data); i.mode = 0o755; t.addfile(i, io.BytesIO(data)); continue
+            i.type = {"d": tarfile.DIRTYPE, "s": tarfile.SYMTYPE, "h": tarfile.LNKTYPE, "p": tarfile.FIFOTYPE}[kind]
+            i.linkname = data or ""; i.mode = 0o755; t.addfile(i)
+    return buf.getvalue()
+low = layer([("usr/lib", "d", ""), ("lib", "s", "usr/lib"), ("usr/sbin/telcod", "f", b"old"), ("etc/gone", "f", b"x"),
+             ("opt/a/old", "f", b"x"), ("escape", "s", "../../.."), ("abs", "s", out), ("pipe", "p", "")])
+top = layer([("usr/sbin/telcod", "f", b"new"), ("lib/libx.so", "f", b"lib"), ("etc/.wh.gone", "f", b""), ("opt/a/new", "f", b"y"),
+             ("opt/a/.wh..wh..opq", "f", b""), ("usr/sbin/hard", "h", "usr/sbin/telcod"),
+             ("escape/leak", "f", b"z"), ("abs/leak2", "f", b"z"), ("../leak3", "f", b"z")], "w:gz")
+def save(path, files):
+    with tarfile.open(path, "w") as t:
+        for name, data in files:
+            i = tarfile.TarInfo(name); i.size = len(data); t.addfile(i, io.BytesIO(data))
+save(out + "/gw.tar", [("a/layer.tar", low), ("b/layer.tar", top), ("manifest.json", json.dumps([{"Config": "c.json", "RepoTags": ["gw:1"], "Layers": ["a/layer.tar", "b/layer.tar"]}]).encode())])
+save(out + "/two.tar", [("a/layer.tar", low), ("manifest.json", json.dumps([{"Layers": ["a/layer.tar"]}] * 2).encode())])
+sha = lambda b: hashlib.sha256(b).hexdigest()
+man = json.dumps({"layers": [{"digest": "sha256:" + sha(low)}, {"digest": "sha256:" + sha(top)}]}).encode()
+idx = json.dumps({"manifests": [{"digest": "sha256:" + sha(man)}, {"digest": "sha256:0", "platform": {"os": "unknown"}}]}).encode()
+save(out + "/oci.tar", [("index.json", idx)] + [("blobs/sha256/" + sha(b), b) for b in (low, top, man)])
+PY
+UNPACK="$LIB/unpack-scan-target.sh"
+for kind in docker-archive:gw.tar oci-archive:oci.tar; do
+    U="$WORK/image/root-${kind%%:*}"
+    got=$(bash "$UNPACK" IMAGE "${kind%%:*}:$WORK/image/${kind#*:}" "$U" 2> "$WORK/image/err")
+    [ "$got" = "$U" ] && [ "$(cat "$U/usr/sbin/telcod" "$U/usr/lib/libx.so" "$U/opt/a/new" "$U/usr/sbin/hard" 2>/dev/null)" = "newlibynew" ] \
+        && [ -L "$U/lib" ] && [ ! -e "$U/etc/gone" ] && [ ! -e "$U/opt/a/old" ] && [ ! -e "$U/pipe" ] \
+        && pass "${kind%%:*}: the layers are applied in order, with removed files gone" \
+        || fail "${kind%%:*} unpack" "$got $(cat "$WORK/image/err")"
+    [ ! -e "$WORK/leak" ] && [ ! -e "$WORK/image/leak" ] && [ ! -e "$WORK/image/leak2" ] && [ ! -e "$WORK/image/leak3" ] && [ -f "$U/leak" ] \
+        && pass "${kind%%:*}: nothing is written outside the unpacked copy" \
+        || fail "${kind%%:*}: an entry left the unpacked copy"
+done
+got=$(bash "$UNPACK" IMAGE "docker-archive:$WORK/image/two.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "holds 2 images" "$WORK/image/err" \
+    && pass "an archive of several images is refused with the reason" || fail "several images" "$got $(cat "$WORK/image/err")"
+got=$(UNPACK_MAX_KB=0 bash "$UNPACK" IMAGE "docker-archive:$WORK/image/gw.tar" 2> "$WORK/image/err")
+[ -z "$got" ] && grep -q "over the size limit" "$WORK/image/err" \
+    && pass "an image over the size limit is refused" || fail "size limit" "$got $(cat "$WORK/image/err")"
 grep -q '"$MODE" != "ROOTFS" \] && \[ "$MODE" != "FIRMWARE" \] && \[ "$MODE" != "IMAGE" \]' "$SCRIPT" \
   && grep -q 'ROOTFS|FIRMWARE|IMAGE) _dc_delivered=1' "$ENTRY" \
   && grep -q 'delivered-files.py" link' "$ENTRY" && grep -q 'delivered-files.py" template' "$ENTRY" \
+  && grep -q 'delivered-files.py" tops' "$ENTRY" \
   && grep -q 'FW_KEEP_ROOTFS="${DELIVERED_ROOT:-}" bash "$LIBDIR/scan-firmware.sh"' "$ENTRY" \
     && pass "the CLI and the scan take --components for a root filesystem, firmware and image, then link and list" \
     || fail "delivered filesystem wiring"

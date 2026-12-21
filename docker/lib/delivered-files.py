@@ -7,6 +7,7 @@
 Usage:
   delivered-files.py link <bom.json> <root> [syft.json]
   delivered-files.py template <bom.json> <root> <out.cdx.json> [syft.json]
+  delivered-files.py tops <bom.json>
 
 A root filesystem, a firmware image or a container image is scanned from the
 package database it carries, so the packages it lists are what the device
@@ -29,7 +30,13 @@ template  List the ELF programs and shared libraries in the root that no
           left empty, so the supplier marks each one and passes the file back
           with --components. A file left as written is refused, which is the
           point: there is no default origin. Nothing is written when there is
-          nothing to list. Prints how many it listed.
+          nothing to list. Prints how many it listed, and says so when it
+          stopped at the file limit or could not read a directory.
+
+tops      Make the product (metadata.component) depend on the components it
+          does not reach yet: every one no other component depends on, and one
+          of each group that only depends on itself in a circle. The SBOM is
+          changed in place.
 
 Ownership is read from syft's package records (syft-json, when given), from
 opkg's .list files, and from the SBOM's own file components, which syft writes
@@ -67,6 +74,21 @@ def props(comp, name):
             if isinstance(p, dict) and p.get("name") == name]
 
 
+def open_regular(path):
+    """Open a regular file for reading; OSError for anything else.
+
+    Opening a named pipe waits for a writer and opening a device can act on it,
+    so what the path is gets checked before the open, and again after it.
+    """
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise OSError("not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("not a regular file")
+    return os.fdopen(fd, "rb")
+
+
 # ---------------------------------------------------------------- ELF
 def read_elf(path):
     """{"type": e_type, "needed": [...], "runpath": [...], "soname": str|None}, or None.
@@ -75,7 +97,7 @@ def read_elf(path):
     so a damaged or hostile file costs a few reads and never a full parse.
     """
     try:
-        with open(path, "rb") as fh:
+        with open_regular(path) as fh:
             ident = fh.read(16)
             if len(ident) < 16 or ident[:4] != ELF_MAGIC:
                 return None
@@ -238,8 +260,8 @@ class Root:
             if not real or not self.is_file(real):
                 return
             try:
-                with open(os.path.join(self.path, real), encoding="utf-8", errors="replace") as fh:
-                    lines = fh.read(65536).splitlines()
+                with open_regular(os.path.join(self.path, real)) as fh:
+                    lines = fh.read(65536).decode("utf-8", "replace").splitlines()
             except OSError:
                 return
             for line in lines:
@@ -292,18 +314,28 @@ def owned_paths(bom, root, syft_json):
             for f in ((art.get("metadata") or {}).get("files") or []):
                 if isinstance(f, dict) and isinstance(f.get("path"), str):
                     add(f["path"], who)
+    # A .list file can outlive its package, so it counts only for a package the
+    # SBOM lists. The directory and the file are both found inside the root.
+    installed = {c.get("name") for c in bom.get("components") or [] if isinstance(c, dict)}
     for d in ("usr/lib/opkg/info", "var/lib/opkg/info", "lib/opkg/info"):
-        full = os.path.join(root.path, d)
-        if not os.path.isdir(full):
+        real_dir = root.resolve(d)
+        if real_dir is None:
             continue
-        for fn in sorted(os.listdir(full)):
-            if not fn.endswith(".list"):
+        try:
+            names = sorted(os.listdir(os.path.join(root.path, real_dir)))
+        except OSError:
+            continue
+        for fn in names:
+            if not fn.endswith(".list") or fn[:-len(".list")] not in installed:
                 continue
             who = ("", fn[:-len(".list")], "")
+            real = root.resolve(real_dir + "/" + fn)
+            if real is None:
+                continue
             try:
-                with open(os.path.join(full, fn), encoding="utf-8", errors="replace") as fh:
+                with open_regular(os.path.join(root.path, real)) as fh:
                     for line in fh:
-                        add(line.split("\t", 1)[0], who)
+                        add(line.decode("utf-8", "replace").split("\t", 1)[0], who)
             except OSError:
                 pass
     # The SBOM's own file components carry no owner, only the fact of one.
@@ -475,8 +507,8 @@ def cmd_template(bom_path, root_path, out_path, syft_json):
     owned = owned_paths(bom, root, syft_json)
     seen = identified_paths(bom)
     seen_real = {root.resolve(p) or p for p in seen}
-    found, total, capped = [], 0, False
-    for dirpath, dirnames, filenames in os.walk(root.path):
+    found, total, capped, unread = [], 0, False, []
+    for dirpath, dirnames, filenames in os.walk(root.path, onerror=unread.append):
         rel_dir = os.path.relpath(dirpath, root.path)
         rel_dir = "" if rel_dir == "." else rel_dir
         if rel_dir == "":
@@ -504,6 +536,11 @@ def cmd_template(bom_path, root_path, out_path, syft_json):
             found.append((rel, info))
         if capped:
             break
+    if capped:
+        print("[delivered-files] the root holds more than %d files; only the first %d were checked for programs "
+              "that belong to no package" % (MAX_FILES, MAX_FILES))
+    if unread:
+        print("[delivered-files] %d director(ies) could not be read, so the programs in them were not checked" % len(unread))
     if not found:
         return 0
     listed = found[:MAX_TEMPLATE]
@@ -536,8 +573,73 @@ def cmd_template(bom_path, root_path, out_path, syft_json):
           "they are listed in %s for you to mark%s"
           % (len(found), os.path.basename(out_path),
              " (the first %d; %d more not listed)" % (len(listed), more) if more else ""))
-    if capped:
-        print("[delivered-files] the root holds more than %d files; the list covers the first %d" % (MAX_FILES, MAX_FILES))
+    return 0
+
+
+# ---------------------------------------------------------------- tops
+def cmd_tops(bom_path):
+    with open(bom_path, encoding="utf-8") as fh:
+        bom = json.load(fh)
+    product = bom.setdefault("metadata", {}).setdefault("component", {})
+    root = product.get("bom-ref") or "bomlens-root:%s@%s" % (product.get("name") or "rootfs", product.get("version") or "")
+    product["bom-ref"] = root
+    refs = [c["bom-ref"] for c in bom.get("components") or []
+            if isinstance(c, dict) and c.get("type") != "file" and c.get("bom-ref") and c["bom-ref"] != root]
+    deps = bom.setdefault("dependencies", [])
+    edges = {}
+    for d in deps:
+        if isinstance(d, dict) and d.get("ref"):
+            edges.setdefault(d["ref"], []).extend(d.get("dependsOn") or [])
+    reached = set()
+
+    def reach(start):
+        """Mark what start reaches; its refs in the order they were finished."""
+        order, stack = [], []
+        if start not in reached:
+            reached.add(start)
+            stack.append((start, iter(edges.get(start, []))))
+        while stack:
+            node, rest = stack[-1]
+            nxt = next((x for x in rest if x not in reached), None)
+            if nxt is None:
+                stack.pop()
+                order.append(node)
+            else:
+                reached.add(nxt)
+                stack.append((nxt, iter(edges.get(nxt, []))))
+        return order
+
+    reach(root)
+    known = set(refs)
+    has_parent = {x for ref, on in edges.items() if ref in known for x in on if x != ref}
+    tops = [r for r in refs if r not in reached and r not in has_parent]
+    for r in tops:
+        reach(r)
+    # What is left is reached only from a circle. Taken from the last one
+    # finished back, the first unreached ref of the list is always in a circle
+    # nothing else leads to.
+    before = set(reached)
+    order = []
+    for r in refs:
+        order.extend(reach(r))
+    reached.clear()
+    reached.update(before)
+    for r in reversed(order):
+        if r in known and r not in reached:
+            tops.append(r)
+            reach(r)
+    if not tops:
+        return 0
+    entry = next((d for d in deps if isinstance(d, dict) and d.get("ref") == root), None)
+    if entry is None:
+        entry = {"ref": root}
+        deps.append(entry)
+    entry["dependsOn"] = sorted(set(entry.get("dependsOn") or []) | set(tops))
+    tmp = bom_path + ".tops.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(bom, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.replace(tmp, bom_path)
     return 0
 
 
@@ -546,8 +648,9 @@ def main(argv):
         return cmd_link(argv[2], argv[3], argv[4] if len(argv) > 4 else "")
     if len(argv) >= 5 and argv[1] == "template":
         return cmd_template(argv[2], argv[3], argv[4], argv[5] if len(argv) > 5 else "")
-    print(__doc__.strip().splitlines()[2], file=sys.stderr)
-    print(__doc__.strip().splitlines()[3], file=sys.stderr)
+    if len(argv) == 3 and argv[1] == "tops":
+        return cmd_tops(argv[2])
+    print("\n".join(__doc__.strip().splitlines()[2:6]), file=sys.stderr)
     return 1
 
 

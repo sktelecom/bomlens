@@ -2460,7 +2460,13 @@ case "$_dc_mode" in
     ROOTFS|FIRMWARE|IMAGE)
         if [ -n "${DECLARED_COMPONENTS_FILES:-}" ] && [ -z "${DELIVERED_ROOT:-}" ]; then
             case "$_dc_mode" in
-                IMAGE) echo "[ERROR] --components: the image could not be unpacked to read the declared files (reason above). Scanning an image needs the Docker socket for this; or save it with docker save and scan the archive." >&2 ;;
+                IMAGE)
+                    echo "[ERROR] --components: the image could not be unpacked to read the declared files (reason above)." >&2
+                    case "$TARGET_IMAGE" in
+                        docker-archive:*|oci-archive:*|oci-dir:*)
+                            echo "[ERROR] Unpack the image into a folder and scan that folder as a root filesystem, or save it again with docker save." >&2 ;;
+                        *)  echo "[ERROR] An image given by name needs the Docker socket for this. Without one, save the image with docker save and scan the archive." >&2 ;;
+                    esac ;;
                 *) echo "[ERROR] --components: the root filesystem to read the declared files from is not available (see the firmware messages above)." >&2 ;;
             esac
             exit 1
@@ -2544,26 +2550,11 @@ esac
 # packages' own dependencies but nothing from the scanned folder to them, so
 # the product reached no component of its own SBOM. Link it to the operating
 # system and to every package no other component depends on (file entries are
-# not dependencies). An image or firmware scan has the scanned target in
+# not dependencies), and to one of each group that depends only on itself. An image or firmware scan has the scanned target in
 # between and already reaches it.
 if [ "$SCAN_MODE" = ROOTFS ] && [ -s "$OUTPUT_FILE" ]; then
-    if jq '
-        (.metadata.component["bom-ref"] // ("bomlens-root:" + (.metadata.component.name // "rootfs") + "@" + (.metadata.component.version // ""))) as $root
-        | .metadata.component["bom-ref"] = $root
-        | ([.dependencies[]?.dependsOn[]?] | map({key: ., value: true}) | from_entries) as $has_parent
-        | [.components[]? | select(.type != "file") | .["bom-ref"] // empty | select(. != $root and (($has_parent[.] // false) | not))] as $tops
-        | if ($tops | length) == 0 then . else
-            .dependencies = (
-              (.dependencies // []) as $d
-              | if any($d[]; .ref == $root)
-                then $d | map(if .ref == $root then .dependsOn = (((.dependsOn // []) + $tops) | unique) else . end)
-                else $d + [{ref: $root, dependsOn: $tops}] end)
-          end' "$OUTPUT_FILE" > "$OUTPUT_FILE.rootlink.tmp" 2>/dev/null; then
-        mv "$OUTPUT_FILE.rootlink.tmp" "$OUTPUT_FILE"
-    else
-        rm -f "$OUTPUT_FILE.rootlink.tmp"
-        echo "[WARN] could not link the product to the packages of the root filesystem." >&2
-    fi
+    python3 "$LIBDIR/delivered-files.py" tops "$OUTPUT_FILE" \
+        || echo "[WARN] could not link the product to the packages of the root filesystem." >&2
 fi
 
 # The programs and libraries in a delivered filesystem that no package owns,
@@ -2578,6 +2569,8 @@ case "$SCAN_MODE" in
             run_optional_step delivered-files python3 "$LIBDIR/delivered-files.py" template \
                 "$OUTPUT_FILE" "$DELIVERED_ROOT" "${OUT_PREFIX}_components.template.cdx.json" "${DELIVERED_SYFT:-}"
             [ -f "${OUT_PREFIX}_components.template.cdx.json" ] && ARTIFACTS+=("${OUT_PREFIX}_components.template.cdx.json")
+        else
+            echo "[WARN] the delivered files could not be read (reason above), so programs that belong to no package were not checked and no component template is written." >&2
         fi
         ;;
 esac
