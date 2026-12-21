@@ -335,7 +335,7 @@ test("a section change starts the new section at its title, with focus on it", a
   expect((await title.boundingBox())!.y).toBeGreaterThanOrEqual(56);
 });
 
-test("a late answer for a scan left behind does not replace the scan now open", async ({ page }) => {
+test("the request for a scan left behind is stopped, and the scan now open stays", async ({ page }) => {
   await seedThemeLang(page, "light", "en");
   await stub(page, { scanDelay: 1500 });
   const OTHER = "flask_2.0";
@@ -348,14 +348,14 @@ test("a late answer for a scan left behind does not replace the scan now open", 
       body: JSON.stringify([LISTED, { ...LISTED, id: OTHER, project: "flask", version: "2.0" }]),
     }),
   );
-  const lateAnswer = page.waitForResponse((r) => r.url().includes(`scan?id=${ID}`));
+  const stopped = page.waitForEvent("requestfailed", (r) => r.url().includes(`scan?id=${ID}`));
   await page.goto(`/?ui=next#/scan/${ID}`);
   await expect(page.getByTestId("scan-opening")).toBeVisible();
   await page.evaluate((id) => (window.location.hash = `#/scan/${id}`), OTHER);
   await expect(page.locator("main h1")).toHaveText("flask 2.0");
-  // The first scan's answer arrives now; once the app has handled it (two
-  // frames after the response), the screen is still on flask.
-  await lateAnswer;
+  // The first scan's answer, still on its way, is no longer waited for; once the
+  // app has handled that (two frames later), the screen is still on flask.
+  expect((await stopped).failure()?.errorText).toBe("net::ERR_ABORTED");
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await expect(page.locator("main h1")).toHaveText("flask 2.0");
   await expect(page.getByTestId("topbar-path")).toHaveText("/flask 2.0");

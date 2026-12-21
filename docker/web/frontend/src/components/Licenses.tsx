@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 
 import { TIER_LABEL_KEY } from "@/components/primer";
 import type { ComponentItem } from "@/lib/api";
+import { useFormatNumber } from "@/lib/format";
 import { componentRiskTier, type LicenseRiskTier } from "@/lib/licenses";
 import { buildQuery, parseQuery, type RouteQuery } from "@/lib/route";
 import { licensesFromQuery, licensesToQuery } from "@/lib/section-query";
@@ -37,6 +38,7 @@ function badTierOf(query: RouteQuery | undefined): string {
  */
 export function Licenses({
   components,
+  total,
   query,
   onQueryChange,
   outboundLicense,
@@ -45,6 +47,8 @@ export function Licenses({
   rescanFieldAvailable = true,
 }: {
   components: ComponentItem[];
+  /** Components in the SBOM, set when `components` holds only some of them. */
+  total?: number;
   /** Tier filter as carried in the URL: a shared link, a reload, or a class
    *  routed in from an Overview classification-bar click. */
   query?: RouteQuery;
@@ -63,6 +67,7 @@ export function Licenses({
   rescanFieldAvailable?: boolean;
 }) {
   const { t } = useTranslation();
+  const fmt = useFormatNumber();
   const [tier, setTier] = useState<LicenseRiskTier | "">(() => licensesFromQuery(query).tier);
   const [badTier, setBadTier] = useState(() => badTierOf(query));
 
@@ -107,6 +112,11 @@ export function Licenses({
 
   return (
     <div className="bl-stack bl-lic">
+      {total !== undefined && (
+        <p className="bl-muted bl-small bl-flat" data-testid="licenses-basis">
+          {t("result.licenseClassBasis", { shown: fmt(components.length), total: fmt(total) })}
+        </p>
+      )}
       {!outboundLicense && <ConflictOff fieldAvailable={rescanFieldAvailable} onRescan={onRescanWithLicense} />}
       {badTier && (
         <Banner

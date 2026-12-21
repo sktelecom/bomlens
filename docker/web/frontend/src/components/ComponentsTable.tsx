@@ -21,6 +21,7 @@ import {
   type SortDir,
 } from "@/lib/components";
 import { componentCsvRows, csvFilename, downloadCsv, toCsv } from "@/lib/csv";
+import { useFormatNumber } from "@/lib/format";
 import { licenseNeedsDecision } from "@/lib/licenses";
 import { buildQuery, parseQuery, type RouteQuery } from "@/lib/route";
 import { loadSbomCached } from "@/lib/sbomGraph";
@@ -113,6 +114,7 @@ export function ComponentsTable({
   onPickDependency,
 }: Props) {
   const { t } = useTranslation();
+  const fmt = useFormatNumber();
   const [filters, setFilters] = useState<ComponentFilters>(() => componentsFromQuery(query).filters);
   const [sort, setSort] = useState<Sort | null>(() => componentsFromQuery(query).sort);
 
@@ -272,6 +274,8 @@ export function ComponentsTable({
     );
   }
 
+  // Said wherever the list is cut: a search or a filter covers the listed rows only.
+  const notListed = t("result.truncated", { left: fmt(total - items.length), total: fmt(total) });
   const patch = (p: Partial<ComponentFilters>) => setFilters((f) => ({ ...f, ...p }));
   // A count is read largest first, so its column starts there.
   const onSort = (key: ComponentSortKey) =>
@@ -425,7 +429,7 @@ export function ComponentsTable({
           chips.length > 0 || truncated ? (
             <>
               {t("result.componentsCount", { shown: rows.length, total })}
-              {truncated ? ` · ${t("result.truncated", { count: items.length })}` : ""}
+              {truncated ? ` · ${notListed}` : ""}
             </>
           ) : undefined
         }
@@ -436,7 +440,10 @@ export function ComponentsTable({
             <Blankslate.Visual>
               <SearchIcon size={24} />
             </Blankslate.Visual>
-            <Blankslate.Heading as="h2">{t("result.noMatch")}</Blankslate.Heading>
+            <Blankslate.Heading as="h2">
+              {truncated ? t("result.noMatchListed", { shown: fmt(items.length) }) : t("result.noMatch")}
+            </Blankslate.Heading>
+            {truncated && <Blankslate.Description>{notListed}</Blankslate.Description>}
           </Blankslate>
         </div>
       ) : (

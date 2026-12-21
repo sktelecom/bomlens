@@ -2850,14 +2850,13 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
-# (a) scalar components are skipped; the one real component is summarized, and
-# the reported `components` count still reflects the full array length.
+# (a) scalar components are skipped, and neither counted nor listed.
 s = server.sbom_summary("evil_scal_1.0")
 assert s is not None, "summary crashed on scalar components"
 rows = {r["name"]: r for r in s["componentList"]}
 assert list(rows) == ["real"], rows          # scalars dropped, real kept
 assert rows["real"]["purl"] == "pkg:pypi/real@1.0", rows["real"]
-assert s["components"] == 4, s                # full array length preserved
+assert s["components"] == 1, s                # what is counted is what is listed
 
 # (b) scalar properties/licenses/externalReferences and a scalar metadata all
 # degrade to empty: the malformed component still yields a row, the well-formed
@@ -2878,7 +2877,7 @@ assert server.scan_detail("evil_scal_1.0")["ok"] is True
 # break the whole Recent list: it returns for both malformed scans.
 ids = {x["id"]: x for x in server.list_scans()}
 assert "evil_scal_1.0" in ids and "evil_field_1.0" in ids, ids
-assert ids["evil_scal_1.0"]["components"] == 4, ids["evil_scal_1.0"]
+assert ids["evil_scal_1.0"]["components"] == 1, ids["evil_scal_1.0"]
 assert ids["evil_field_1.0"]["project"] == "evil_field_1.0", ids["evil_field_1.0"]
 PY
 then
@@ -10139,6 +10138,133 @@ assert server.applied_match_counts("c_1.0", raw) == (True, None)
 PY
 then pass "a failed count is retried, run once at a time, and never shown as the numbers from before an apply"
 else fail "match count failure handling" "$(tail -5 "$WORK/counts.log")"; fi
+
+# A scan with more components than /scan carries: file entries come first in such
+# an SBOM, and the packages must not be the ones left out.
+mkdir -p "$OUT/many_1.0"
+python3 - "$OUT/many_1.0" <<'PY'
+import json, sys
+files = [{"type": "file", "name": "/usr/share/f%d" % i} for i in range(2500)]
+libs = [{"type": "library", "name": "lib%d" % i, "version": "1.0", "purl": "pkg:deb/debian/lib%d@1.0" % i} for i in range(2100)]
+last = [{"type": "library", "name": "openssl", "version": "3.0.0", "purl": "pkg:deb/debian/openssl@3.0.0"},
+        {"type": "application", "name": "telcod", "version": "3.2.1",
+         "properties": [{"name": "bomlens:declared", "value": "true"}, {"name": "bomlens:origin", "value": "first-party"}]}]
+json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": files + libs + last},
+          open(sys.argv[1] + "/many_1.0_bom.json", "w"))
+json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-2024-1", "PkgName": "openssl", "InstalledVersion": "3.0.0",
+    "PkgIdentifier": {"PURL": "pkg:deb/debian/openssl@3.0.0"}, "Severity": "HIGH"}]}]},
+          open(sys.argv[1] + "/many_1.0_security.json", "w"))
+PY
+many=$(curl -fsS "$BASE/scan?id=many_1.0" 2>/dev/null | python3 -c "
+import json, sys
+s = json.load(sys.stdin)['sbom']; r = s['componentList']
+print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]))" 2>&1)
+[ "$many" = "4602 2000 True 0 ['openssl', 'telcod']" ] \
+    && pass "a cut component list holds no file while a package is left out, and starts with the vulnerable and declared ones" \
+    || fail "cut component list" "$many"
+many=$(curl -fsS "$BASE/components?id=many_1.0" 2>/dev/null | python3 -c "
+import json, sys
+s = json.load(sys.stdin); r = s['componentList']
+print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]), r[-1]['type'])" 2>&1)
+[ "$many" = "4602 4602 False 2500 ['openssl', 'telcod'] file" ] \
+    && pass "GET /components returns every component" || fail "GET /components" "$many"
+many=$(python3 - "$BASE" <<'PY' 2>&1
+import json, sys, urllib.request
+get = lambda path: json.load(urllib.request.urlopen(sys.argv[1] + path))
+short, full = get("/scan?id=many_1.0")["sbom"]["componentList"], get("/components?id=many_1.0")["componentList"]
+print(short == full[:2000], [c["name"] for c in short[:4]])
+PY
+)
+[ "$many" = "True ['openssl', 'telcod', 'lib0', 'lib1']" ] \
+    && pass "the cut list is the start of the whole one, row by row" || fail "order of the two lists" "$many"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=../etc") $(curl -s -o /dev/null -w '%{http_code}' "$BASE/components?id=none_9.9")" = "400 404" ] \
+    && pass "GET /components refuses a bad id and an unknown scan" || fail "GET /components errors"
+
+# A long list with entries no component can be: what is counted, listed and
+# called truncated is the same set, whatever the malformed entry is.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/malformed.log" <<'PY'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+libs = [{"type": "library", "name": "lib%d" % i, "version": "1.0"} for i in range(2000)]
+def scan(name, extra):
+    os.makedirs(os.path.join(sys.argv[2], name), exist_ok=True)
+    path = os.path.join(sys.argv[2], name, name + "_bom.json")
+    json.dump({"bomFormat": "CycloneDX", "components": libs + extra}, open(path, "w"))
+    s, row = server.sbom_summary(name), next(x for x in server.list_scans() if x["id"] == name)
+    return s["components"], len(s["componentList"]), s["truncated"], row["components"]
+for bad in (42, "x", None, [], True):
+    assert scan("odd_1.0", [bad]) == (2000, 2000, False, 2000), bad
+for bad in ({"name": "x", "properties": [{"name": [], "value": "true"}]}, {"name": "x", "properties": [{"name": "bomlens:eol", "value": {}}]},
+            {"name": 7, "version": [], "purl": {}, "type": ["file"], "bom-ref": {}, "licenses": [{"license": {"id": []}}]}):
+    assert scan("odd_1.0", [bad]) == (2001, 2000, True, 2001), bad
+PY
+then pass "malformed components are not counted, listed or called truncated, and stop nothing"
+else fail "malformed components in a long list" "$(tail -3 "$WORK/malformed.log")"; fi
+rm -rf "$OUT/odd_1.0"
+
+# The whole list is built once per state of the files it comes from, also when
+# requests for it come together. Two scans are kept, up to a number of bytes, and
+# the list of one scan does not wait for that of another.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT" 2>"$WORK/allcomp.log" <<'PY'
+import json, os, sys, threading
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+def write(name, n):
+    os.makedirs(os.path.join(sys.argv[2], name), exist_ok=True)
+    json.dump({"bomFormat": "CycloneDX", "components": [{"type": "library", "name": "l%d" % i} for i in range(n)]},
+              open(os.path.join(sys.argv[2], name, name + "_bom.json"), "w"))
+built, real = [], server.sbom_summary
+server.sbom_summary = lambda run_id, *a: built.append(run_id) or real(run_id, *a)
+for name in ("la_1.0", "lb_1.0", "lc_1.0"):
+    write(name, 3)
+threads = [threading.Thread(target=server.all_components, args=("la_1.0",)) for _ in range(6)]
+[t.start() for t in threads]; [t.join() for t in threads]
+assert built == ["la_1.0"], built
+write("la_1.0", 44)
+assert json.loads(server.all_components("la_1.0"))["components"] == 44
+json.dump({"Results": [{"Vulnerabilities": [{"VulnerabilityID": "CVE-1", "PkgName": "l1", "Severity": "HIGH"}]}]},
+          open(os.path.join(sys.argv[2], "la_1.0", "la_1.0_security.json"), "w"))
+assert b'"vulnCount": 1' in server.all_components("la_1.0")
+server.all_components("lb_1.0"); server.all_components("lc_1.0")
+assert list(server._ALL_COMPONENTS) == ["lb_1.0", "lc_1.0"], list(server._ALL_COMPONENTS)
+# Another file of the same size and time in the SBOM's place.
+path = os.path.join(sys.argv[2], "lb_1.0", "lb_1.0_bom.json")
+st, text = os.stat(path), open(path).read()
+open(path + ".new", "w").write(text.replace('"l0"', '"m0"'))
+os.utime(path + ".new", ns=(st.st_atime_ns, st.st_mtime_ns))
+os.replace(path + ".new", path)
+assert b'"m0"' in server.all_components("lb_1.0")
+# Past the byte limit the older answer goes; one larger than the limit is not kept.
+sizes = {n: len(server.all_components(n)) for n in ("lb_1.0", "lc_1.0")}
+server._ALL_COMPONENTS_MAX_BYTES = sizes["lb_1.0"] + sizes["lc_1.0"] - 1
+server._ALL_COMPONENTS.clear()
+server.all_components("lb_1.0"); server.all_components("lc_1.0")
+assert list(server._ALL_COMPONENTS) == ["lc_1.0"], list(server._ALL_COMPONENTS)
+assert len(server.all_components("la_1.0")) > sizes["lb_1.0"] + sizes["lc_1.0"]
+assert "la_1.0" not in server._ALL_COMPONENTS
+# While one scan's list is being built, another's is answered.
+building, go_on = threading.Event(), threading.Event()
+def slow(run_id, *a):
+    if run_id == "la_1.0":
+        building.set()
+        go_on.wait(20)
+    return real(run_id, *a)
+server.sbom_summary = slow
+first = threading.Thread(target=server.all_components, args=("la_1.0",)); first.start()
+assert building.wait(10)
+other = threading.Thread(target=server.all_components, args=("lb_1.0",)); other.start()
+other.join(10)
+waited = other.is_alive()
+go_on.set(); first.join(); other.join()
+assert not waited, "one scan's list waits for another's"
+for n in range(100):
+    assert server.all_components("none%d_1.0" % n) is None
+assert not server._MATCH_LOCKS, len(server._MATCH_LOCKS)
+PY
+then pass "the whole list is built once until its files change or are replaced, two are kept within the byte limit, scans do not wait for each other, and no lock stays behind"
+else fail "whole component list reuse" "$(tail -3 "$WORK/allcomp.log")"; fi
+rm -rf "$OUT/la_1.0" "$OUT/lb_1.0" "$OUT/lc_1.0"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

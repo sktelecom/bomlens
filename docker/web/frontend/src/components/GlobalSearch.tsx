@@ -7,6 +7,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DoneEvent } from "@/lib/api";
+import { useFormatNumber } from "@/lib/format";
 import { parseLookupInput } from "@/lib/lookup";
 import type { SectionId } from "@/lib/nav";
 import { isAppleKeyboard } from "@/lib/platform";
@@ -45,6 +46,7 @@ export function GlobalSearch({
   width: number;
 }) {
   const { t } = useTranslation();
+  const fmt = useFormatNumber();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -53,6 +55,8 @@ export function GlobalSearch({
   const baseId = useId();
 
   const { components, vulns, componentTotal, vulnTotal } = searchScan(result, query, GROUP_CAP);
+  // Components the server left out of a very long list: a miss does not cover them.
+  const left = result.sbom?.truncated ? result.sbom.components - (result.sbom.componentList?.length ?? 0) : 0;
   const hasResults = components.length > 0 || vulns.length > 0;
   const show = open && query.trim().length > 0;
   // Offered when the term looks like an advisory id (CVE/GHSA/…), since this
@@ -219,7 +223,11 @@ export function GlobalSearch({
           }}
         >
           {/* Said before the lookup row too, so the row reads as the next step. */}
-          {!hasResults && <p className="bl-searchpop-empty">{t("search.none")}</p>}
+          {!hasResults && (
+            <p className="bl-searchpop-empty">
+              {left > 0 ? t("search.noneListed", { left: fmt(left) }) : t("search.none")}
+            </p>
+          )}
           {components.length > 0 && (
             <div role="group" aria-labelledby={componentsHeadingId}>
               <div id={componentsHeadingId} className="bl-searchpop-group">
