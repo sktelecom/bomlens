@@ -4,7 +4,7 @@ description: Make an SBOM from a Yocto build directory with BomLens, from the SP
 
 # Yocto build SBOM guide
 
-How to make an SBOM from a Yocto build directory. Point the scan at the build directory and BomLens reads the image SBOM the build published, or the manifests a build without SPDX still writes. Your own recipes and vendor binaries can be declared in a file the scan applies to the image's packages.
+How to make an SBOM from a Yocto build directory. Point the scan at the build directory and BomLens reads the image SBOM the build published, or the manifests a build without SPDX still writes. Your own recipes and vendor binaries can be declared in a file the scan applies to the image's packages. For a device delivered as a firmware image or root filesystem rather than a build directory, see the [Linux device SBOM guide](linux-device.md).
 
 ## How a Yocto build is read
 
