@@ -440,6 +440,25 @@ def identified_paths(bom):
     return out
 
 
+def walk(top, unread):
+    """(directory, its directories, its other entries), top down, as os.walk
+    gives them, except that a link counts as a file and is never followed, not
+    even to see what it leads to. The caller may prune the directories."""
+    stack = [top]
+    while stack:
+        here = stack.pop()
+        dirs, files = [], []
+        try:
+            with os.scandir(here) as entries:
+                for e in entries:
+                    (dirs if e.is_dir(follow_symlinks=False) else files).append(e.name)
+        except OSError as exc:
+            unread.append(exc)
+            continue
+        yield here, dirs, files
+        stack.extend(os.path.join(here, d) for d in reversed(dirs))
+
+
 def cmd_template(bom_path, root_path, out_path, syft_json):
     with open(bom_path, encoding="utf-8") as fh:
         bom = json.load(fh)
@@ -448,7 +467,7 @@ def cmd_template(bom_path, root_path, out_path, syft_json):
     seen = identified_paths(bom)
     seen_real = {root.resolve(p) or p for p in seen}
     found, total, capped, unread = [], 0, False, []
-    for dirpath, dirnames, filenames in os.walk(root.path, onerror=unread.append):
+    for dirpath, dirnames, filenames in walk(root.path, unread):
         rel_dir = os.path.relpath(dirpath, root.path)
         rel_dir = "" if rel_dir == "." else rel_dir
         if rel_dir == "":

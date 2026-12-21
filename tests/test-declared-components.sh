@@ -1564,6 +1564,15 @@ case "$got" in
     *"holds more than 1 files; only the first 1 were checked"*) pass "a root over the file limit is reported as partly checked" ;;
     *) fail "file limit message" "$got" ;;
 esac
+# What a link leads to outside the root changes nothing, not even the file count.
+LR="$WORK/delivered/linkcount"; mkdir -p "$LR"
+make_elf "$LR/zprog" 2 ""
+ln -s "$WORK/delivered/host" "$LR/alink"
+got=$(DELIVERED_FILES_MAX=1 python3 "$DF" template "$WORK/delivered/opkg.json" "$LR" "$WORK/delivered/cap.json")
+case "$got" in
+    *"holds more than 1 files"*) pass "a link to a folder outside the root is counted as a link" ;;
+    *) fail "link to an outside folder" "$got" ;;
+esac
 # The product reaches a group of packages that only depend on each other.
 cat > "$WORK/delivered/tops.json" <<'EOF2'
 {"metadata":{"component":{"name":"dev","version":"1"}},
@@ -1615,6 +1624,10 @@ same = layer([("a/.wh.x", "f", b""), ("a/x", "f", b"new"), ("a/.wh.dir", "f", b"
               ("b/x", "f", b"new"), ("b/.wh.x", "f", b""), ("b/dir/new", "f", b"new"), ("b/.wh.dir", "f", b"")])
 man2 = json.dumps([{"Layers": ["1.tar", "2.tar"]}]).encode()
 save(out + "/white.tar", [("1.tar", base), ("2.tar", same), ("manifest.json", man2)])
+# Links that lead out of the image: one its own layer marks as removed, one with a second name.
+os.mkdir(out + "/outside")
+save(out + "/links.tar", [("1.tar", layer([("x", "s", "../outside"), (".wh.x", "f", b""), ("second", "h", "x"), ("kept", "f", b"k")])),
+                          ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
 save(out + "/many.tar", [("1.tar", layer([("f%d" % i, "f", b"") for i in range(20)] + [("l%d" % i, "s", "f0") for i in range(20)])),
                          ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
 save(out + "/long.tar", [("1.tar", layer([("n" * (2 << 20), "f", b"")])), ("manifest.json", json.dumps([{"Layers": ["1.tar"]}]).encode())])
@@ -1656,6 +1669,28 @@ got=$(cd "$U" && for f in a/x a/dir/new b/x b/dir/new a/dir/old b/dir/old; do ca
     || fail "whiteout in its own layer" "$got"
 [ -z "$(find "$U" -mindepth 1 \( -perm -020 -o -perm -004 \) ! -type l)" ] \
     && pass "the unpacked files are for the scanning user only" || fail "unpacked file permissions" "$(ls -lR "$U")"
+got=$(python3 - "$LIB/unpack-image-archive.py" "$WORK/image" 2>&1 <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("unpack", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+out = os.path.realpath(sys.argv[2])
+outside, real_stat, seen = os.stat(out + "/outside"), os.stat, []
+def watched(*args, **kwargs):
+    found = real_stat(*args, **kwargs)
+    if (found.st_dev, found.st_ino) == (outside.st_dev, outside.st_ino):
+        seen.append(args[0])
+    return found
+dest = out + "/links"
+os.mkdir(dest)
+os.stat = watched  # what os.path.isdir and the like call
+code = mod.main(["x", "docker-archive", out + "/links.tar", dest, "2097152"])
+os.stat = real_stat
+print(code, len(seen), sorted(os.listdir(dest)), os.path.islink(dest + "/second"))
+PY
+)
+[ "$got" = "0 0 ['kept', 'second', 'x'] True" ] \
+    && pass "a link in a layer is never followed to see what it leads to" || fail "links that lead out of the image" "$got"
 got=$(UNPACK_MAX_ENTRIES=30 bash "$UNPACK" IMAGE "docker-archive:$WORK/image/many.tar" 2> "$WORK/image/err")
 [ -z "$got" ] && grep -q "more than 30 entries" "$WORK/image/err" \
     && pass "an image of many empty files and links is refused over the entry limit" || fail "entry limit" "$got $(cat "$WORK/image/err")"

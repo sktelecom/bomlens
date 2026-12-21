@@ -217,6 +217,14 @@ class Tree:
         return os.path.join(self.dest, *done)
 
     @staticmethod
+    def is_dir(path):
+        """True for a directory itself; a link is not followed, wherever it leads."""
+        try:
+            return stat.S_ISDIR(os.lstat(path).st_mode)
+        except OSError:
+            return False
+
+    @staticmethod
     def remove(path):
         try:
             mode = os.lstat(path).st_mode
@@ -231,7 +239,7 @@ class Tree:
         """Remove what lower layers put at a path, and keep what this one wrote."""
         if path not in written:
             self.remove(path)
-        elif os.path.isdir(path) and not os.path.islink(path):
+        elif self.is_dir(path):
             self.empty(path, written)
 
     def empty(self, where, written):
@@ -264,7 +272,7 @@ class Tree:
                 continue
             path = os.path.join(where, name)
             if member.isdir():
-                if os.path.islink(path) or not os.path.isdir(path):
+                if not self.is_dir(path):
                     self.remove(path)
                     self.mkdir(path)
             elif member.issym():
@@ -274,7 +282,7 @@ class Tree:
                 source = [p for p in member.linkname.split("/") if p not in ("", ".")]
                 base = self.directory(source[:-1], False) if source and ".." not in source else None
                 old = os.path.join(base, source[-1]) if base else ""
-                if not old or old == path or not os.path.lexists(old) or os.path.isdir(old):
+                if not old or old == path or not os.path.lexists(old) or self.is_dir(old):
                     continue
                 self.remove(path)
                 os.link(old, path, follow_symlinks=False)
