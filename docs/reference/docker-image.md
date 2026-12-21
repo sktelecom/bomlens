@@ -22,7 +22,7 @@ For everyday use we recommend the [`bomlens.sh`](../reference/cli.md) script, wh
 On an `arm64` host, do not force `linux/amd64` (`--platform linux/amd64` or `DOCKER_DEFAULT_PLATFORM=linux/amd64`): the image then runs under emulation, where syft in the firmware image can crash. A firmware scan tries a failed syft pass once more (not one that ran out of its time limit or was killed for memory), says in the log that it runs under emulation, and records `generate` as `degraded` in `bomlens-result.json` when the second try also fails.
 
 ```bash
-docker pull ghcr.io/sktelecom/bomlens:1.15.16   # a release tag; :latest is built from main
+docker pull ghcr.io/sktelecom/bomlens:1.16.0   # a release tag; :latest is built from main
 ```
 
 ## What is in the image
@@ -193,6 +193,8 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_DEEP_LICENSE_ALL` | — | — | `DEEP_LICENSE`: set `1` to scan dependency, build and tool folders too (left out by default) |
 | `DETECTION` | — | `auto` | `SOURCE` mode only. `auto` reads a covering lock file statically and otherwise runs the build or syft path as before; `static` always reads statically; `build` never does (CLI `--detection`). Static detection fills missing licenses from the package registry, so `auto` builds under `BYTE_STABLE=true` or `FETCH_LICENSE=false` |
 | `REACHABILITY` | — | `false` | Judge with govulncheck whether each Go advisory's code is reached (CLI `--reachability`): on the executable in `BINARY` mode; in `SOURCE` and `POSTPROCESS`, from the govulncheck output stage 1 left (the CLI hands stage 1 the image's govulncheck) |
+| `GENERATE_SPDX` | — | `false` | Also export the SBOM as SPDX 2.3 JSON (CLI `--spdx`) |
+| `GENERATE_SPDX3_SBOM` | — | `false` | Also export a software SBOM as SPDX 3.0.1 JSON, `{Project}_{Version}_bom.spdx-3.0.json` (CLI `--spdx3`) |
 | `GENERATE_REPORT` | — | `false` | Generate the open-source risk report (off in direct runs, unlike the CLI default) |
 | `ENRICH_MAVEN_CPE` | — | `true` | Attach an NVD-matchable `cpe:2.3` to maven components (derived from the groupId) so a CPE-aware engine can reach their NVD-only CVEs; unmapped groups get no CPE (skipped for AI SBOMs) |
 | `ENRICH_GITHUB_CPE` | — | `true` | Attach an NVD-matchable `cpe:2.3` to a small, hand-verified set of `pkg:github/` components (source-repository-only coordinates, typical for large C/C++ projects with no package-manager ecosystem) so a CPE-aware engine can reach their NVD-only CVEs; anything not in the curated list gets no CPE (skipped for AI SBOMs) |
