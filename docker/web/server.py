@@ -51,6 +51,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict, deque
@@ -3800,7 +3801,7 @@ def _has_matches(path):
 # often than its match result changes. A failure is remembered too, so a result
 # that cannot be counted is not tried again on every open.
 _MATCH_COUNTS_CACHE = {}
-_MATCH_LOCKS = {}
+_MATCH_LOCKS = weakref.WeakValueDictionary()  # a lock goes when no request holds or awaits it
 _MATCH_LOCKS_GUARD = threading.Lock()
 
 

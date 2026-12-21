@@ -10258,8 +10258,11 @@ other.join(10)
 waited = other.is_alive()
 go_on.set(); first.join(); other.join()
 assert not waited, "one scan's list waits for another's"
+for n in range(100):
+    assert server.all_components("none%d_1.0" % n) is None
+assert not server._MATCH_LOCKS, len(server._MATCH_LOCKS)
 PY
-then pass "the whole list is built once until its files change or are replaced, two are kept within the byte limit, and scans do not wait for each other"
+then pass "the whole list is built once until its files change or are replaced, two are kept within the byte limit, scans do not wait for each other, and no lock stays behind"
 else fail "whole component list reuse" "$(tail -3 "$WORK/allcomp.log")"; fi
 rm -rf "$OUT/la_1.0" "$OUT/lb_1.0" "$OUT/lc_1.0"
 
