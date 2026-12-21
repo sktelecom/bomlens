@@ -576,6 +576,18 @@ for v in FW_VERSTR_MAX_FILES FW_VERSTR_MAX_BYTES FW_ELF_MAX_FILES \
     fi
 done
 
+# The documented switches are forwarded by name, so one that is not set stays
+# unset in the container and its default holds.
+ppenv="$(awk '/^pp_env\(\) \{/{on=1} on{print} on && /^}/{exit}' "$ROOT_DIR/scripts/bomlens.sh")"
+forwarded() {
+    if printf '%s\n' "$ppenv" | grep -qE -- "-e $1( |'|\$)"; then
+        pass "$1 reaches the container"
+    else
+        fail "$1 is documented but never forwarded"
+    fi
+}
+forwarded FW_DROP_OWNED
+
 # Those variables are forwarded as `-e NAME=` whether or not anyone set one, so an
 # unset cap arrives as an empty string. A bare int("") raises, which would abort
 # the pass on every scan rather than fall back to the default.
@@ -2612,19 +2624,59 @@ settle_scanned_modules "$OWN/stale.json" "$OWN/stale" rootfs "$OWN/deb.syft.json
 [ "$(jq -c '[.components[] | .name]' "$OWN/stale.json")" = '["e1000","vendor","/usr/lib/modules/6.1.0/kernel/e1000.ko","kept"]' ] && [ ! -s "$OWN/stale.log" ] \
     && pass "a module stays when the package that lists it is not in the SBOM" \
     || fail "stale ownership record" "$(cat "$OWN/stale.json" "$OWN/stale.log")"
-# Recorded at two places, owned at one of them: it stays.
-printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" \
+# Recorded at two places, owned at one of them: it stays. The same module at the
+# owned place alone goes, so the second place is what keeps it. The SBOM also
+# holds syft's file entry for the owned place, which changes nothing.
+printf '{"components":[%s,%s,%s,{"type":"file","name":"/usr/lib/modules/6.1.0/kernel/e1000.ko"}]}' \
+    "$(umod e1000 kernel/e1000)" "$(umod single kernel/e1000)" "$KIMG" \
     | jq -c '.components[0].properties += [{"name":"syft:location:1:path","value":"/opt/vendor/e1000.ko"}]' > "$OWN/two.json"
 settle_scanned_modules "$OWN/two.json" "" image "$OWN/img.syft.json" > /dev/null
-[ "$(jq -c '[.components[] | .name]' "$OWN/two.json")" = '["e1000","linux-image-6.1.0"]' ] \
-    && pass "a module found at a second place no package owns stays" \
+[ "$(jq -c '[.components[] | select(.type != "file") | .name]' "$OWN/two.json")" = '["e1000","linux-image-6.1.0"]' ] \
+    && pass "a module found at a second place no package owns stays; at the owned place alone it goes" \
     || fail "module with two locations" "$(cat "$OWN/two.json")"
 printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" > "$OWN/off.json"
-cp "$OWN/off.json" "$OWN/off.before.json"
+cp "$OWN/off.json" "$OWN/off.before.json"; cp "$OWN/off.json" "$OWN/on.json"
 FW_DROP_OWNED=false settle_scanned_modules "$OWN/off.json" "" image "$OWN/img.syft.json" > "$OWN/off.log"
+FW_DROP_OWNED=true settle_scanned_modules "$OWN/on.json" "" image "$OWN/img.syft.json" > /dev/null
 [ ! -s "$OWN/off.log" ] && cmp -s "$OWN/off.json" "$OWN/off.before.json" \
-    && pass "FW_DROP_OWNED=false leaves a ROOTFS or IMAGE SBOM as syft wrote it" \
-    || fail "FW_DROP_OWNED=false" "$(cat "$OWN/off.log")"
+    && [ "$(jq -c '[.components[] | .name]' "$OWN/on.json")" = '["linux-image-6.1.0"]' ] \
+    && pass "FW_DROP_OWNED=false leaves a ROOTFS or IMAGE SBOM as syft wrote it; with it on the same module goes" \
+    || fail "FW_DROP_OWNED=false" "$(cat "$OWN/off.log" "$OWN/off.json" "$OWN/on.json")"
+# A .list file counts only for a package of its own kind. syft reads opkg's
+# status file with its dpkg reader, so an opkg package has the type deb too and
+# is told apart by where it was read.
+pkgcomp() {  # pkgcomp <name> <status file> [purl]
+    jq -nc --arg n "$1" --arg s "$2" --arg p "${3:-}" '{type: "library", name: $n, version: "1", properties: [
+        {name: "syft:package:type", value: "deb"}, {name: "syft:location:0:path", value: $s}]}
+        + (if $p == "" then {} else {purl: $p} end)'
+}
+settled() {  # settled <root> <package component>: the kernel modules left
+    printf '{"components":[%s,%s]}' "$(umod vendor extra/vendor)" "$2" > "$OWN/kind.json"
+    settle_scanned_modules "$OWN/kind.json" "$1" rootfs "$OWN/none.syft.json" > /dev/null
+    jq -c '[.components[] | select(any(.properties[]?; .value == "linux-kernel-module")) | .name]' "$OWN/kind.json"
+}
+mkdir -p "$OWN/kind/usr/lib/opkg/info"
+printf '/usr/lib/modules/6.1.0/extra/vendor.ko\n' > "$OWN/kind/usr/lib/opkg/info/pkg.list"
+got="$(settled "$OWN/kind" "$(pkgcomp pkg /var/lib/dpkg/status 'pkg:deb/debian/pkg@1?arch=amd64')") $(settled "$OWN/kind" "$(pkgcomp pkg /usr/lib/opkg/status)")"
+[ "$got" = '["vendor"] []' ] \
+    && pass "an opkg file list needs an opkg package: a Debian package of the same name does not vouch for it" \
+    || fail "opkg list and package type" "$got"
+# Every part of the path is resolved inside the root, the folders as well.
+mkdir -p "$OWN/outside/info" "$OWN/linked/usr/lib" "$OWN/inside/usr/lib" "$OWN/inside/data/opkg/info"
+printf '/usr/lib/modules/6.1.0/extra/vendor.ko\n' | tee "$OWN/outside/info/pkg.list" > "$OWN/inside/data/opkg/info/pkg.list"
+ln -s "$OWN/outside" "$OWN/linked/usr/lib/opkg"
+ln -s /data/opkg "$OWN/inside/usr/lib/opkg"
+got="$(settled "$OWN/linked" "$(pkgcomp pkg /usr/lib/opkg/status)") $(settled "$OWN/inside" "$(pkgcomp pkg /usr/lib/opkg/status)")"
+[ "$got" = '["vendor"] []' ] \
+    && pass "a package folder linked to a place outside the root is not read; one linked to the root's own is" \
+    || fail "linked package folder" "$got"
+# dpkg writes no md5sums for a package built without them; its .list is used then.
+mkdir -p "$OWN/dpkg/var/lib/dpkg/info"
+printf '/.\n/usr\n/usr/lib/modules/6.1.0/extra/vendor.ko\n' > "$OWN/dpkg/var/lib/dpkg/info/pkg:amd64.list"
+got="$(settled "$OWN/dpkg" "$(pkgcomp pkg /var/lib/dpkg/status 'pkg:deb/debian/pkg@1?arch=amd64')") $(settled "$OWN/dpkg" "$(pkgcomp other /var/lib/dpkg/status 'pkg:deb/debian/other@1?arch=amd64')")"
+[ "$got" = '[] ["vendor"]' ] \
+    && pass "a dpkg package with a .list and no md5sums owns the files listed, when the SBOM has it" \
+    || fail "dpkg .list" "$got"
 grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "\$TARGET_DIR" rootfs "\$PACKAGE_SYFT_JSON"' "$ROOT_DIR/docker/entrypoint.sh" \
     && grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "" image "\$PACKAGE_SYFT_JSON"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "the ROOTFS and IMAGE scans settle kernel modules too" \

@@ -25,31 +25,30 @@
 #   - syft's syft-json output: the file list each package record carries (apk,
 #     dpkg, rpm, alpm and the rest keep one), and the "contains" relationship
 #     from a package to a file, which names the file by its real path;
-#   - opkg's per-package `.list` files, which syft does not read.
-# Either counts only when the package itself is in the SBOM being settled. A
-# file list outlives its package (a removed package leaves its .list behind),
-# and dropping a component on the word of a package the SBOM does not list
-# would lose the software altogether. A `file` component of the SBOM is not a
-# record of ownership: syft writes one for every file it read a component from.
+#   - the `.list` files syft does not read: opkg's, and dpkg's for a package
+#     with no `.md5sums` (package_lists.py).
+# Either counts only when the package itself is in the SBOM being settled, a
+# `.list` file only for a package of its own kind (an opkg list needs an opkg
+# package). A file list outlives its package (a removed package leaves its
+# .list behind), and dropping a component on the word of a package the SBOM
+# does not list would lose the software altogether. A `file` component of the
+# SBOM is not a record of ownership: syft writes one for every file it read a
+# component from.
 # A package database records the path the package installed to (/lib/modules/
 # on Debian 12), while the scan reads the file where it is (/usr/lib/modules/,
 # since /lib is a symbolic link to usr/lib). When the root's top-level lib, bin,
 # sbin, lib32, lib64 or libx32 is such a link, the /usr form of each listed path
 # is owned too.
 
+PACKAGE_OWNED_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # owned_files <syft-json> <root> <cdx>: the paths, relative to <root> and
 # without a leading slash, that a package listed in <cdx> owns. <syft-json> may
 # be empty or missing; <root> may be empty when no directory is at hand (an
 # image read by reference). Nothing is owned without <cdx>.
 owned_files() {
-    local syft_json="$1" root="$2" cdx="${3:-}" d top merged="" names
+    local syft_json="$1" root="$2" cdx="${3:-}" top merged=""
     [ -n "$cdx" ] && [ -s "$cdx" ] || return 0
-    names="$(mktemp 2>/dev/null)" || return 0
-    # The packages of a dpkg-format database (opkg's status file is one).
-    jq -r '.components[]?
-        | select(((.purl // "") | test("^pkg:(deb|opkg|openwrt)/"))
-                 or any(.properties[]?; .name == "syft:package:type" and (.value == "deb" or .value == "opkg")))
-        | .name // empty' "$cdx" > "$names" 2>/dev/null || : > "$names"
     if [ -n "$root" ] && [ -d "$root" ]; then
         for top in lib bin sbin lib32 lib64 libx32; do
             if [ -L "$root/$top" ]; then
@@ -78,21 +77,14 @@ owned_files() {
                   (.artifactRelationships[]? | select(.type == "contains" and ($ids[.parent] // false)) | $paths[.child] // empty)
             ' "$syft_json" 2>/dev/null || true
         fi
-        if [ -n "$root" ] && [ -s "$names" ]; then
-            for d in "$root/usr/lib/opkg/info" "$root/var/lib/opkg/info" "$root/lib/opkg/info"; do
-                [ -d "$d" ] || continue
-                find "$d" -maxdepth 1 -type f -name '*.list' -exec awk '
-                    FILENAME == ARGV[1] { listed[$0] = 1; next }
-                    FNR == 1 { pkg = FILENAME; sub(/^.*\//, "", pkg); sub(/\.list$/, "", pkg) }
-                    pkg in listed' "$names" {} + 2>/dev/null || true
-            done
+        if [ -n "$root" ] && [ -d "$root" ]; then
+            python3 "$PACKAGE_OWNED_DIR/package_lists.py" "$cdx" "$root" || true
         fi
     } | sed -e 's#^/*##' -e 's#[[:space:]]*$##' | awk 'NF' \
       | awk -v merged="$merged" '
             BEGIN { n = split(merged, m, " "); for (i = 1; i <= n; i++) top[m[i]] = 1 }
             { print; split($0, p, "/"); if (p[1] in top) print "usr/" $0 }' \
       | sort -u
-    rm -f "$names"
 }
 
 # owned_set <syft-json> <root> <out> <cdx>: owned_files as a JSON object,
@@ -103,8 +95,9 @@ owned_set() {
 }
 
 # settle_kernel_modules <cdx> <owned-set>: drop the kernel module components
-# whose .ko file a package owns at every recorded location; give the rest the kernel version and a purl
-# that carries it. In place; the file is left as it was if jq fails.
+# whose .ko file a package owns at every recorded location; give the rest the
+# kernel version and a purl that carries it. In place; the file is left as it
+# was if jq fails.
 settle_kernel_modules() {
     local cdx="$1" owned="$2"
     [ -s "$cdx" ] || return 0
