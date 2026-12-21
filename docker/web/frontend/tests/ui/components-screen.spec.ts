@@ -431,9 +431,41 @@ test.describe("states", () => {
     expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
   });
 
-  test("a truncated list says how many rows are shown", async ({ page }) => {
+  // The server sends the first rows of a long list; GET /components has them all.
+  const cut = { truncated: true, components: ITEMS.length + 1 };
+  const late = mk({ name: "telcod", version: "3.2.1", purl: "", licenses: ["BUSL-1.1"], declaredOrigin: "first-party" });
+
+  test("a cut list that cannot be completed says how many components it lacks", async ({ page }) => {
+    await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
     await open(page, scan(ITEMS, { truncated: true, components: 5000 }));
-    await expect(page.getByText("11 of 5,000 components · first 11 rows shown")).toBeVisible();
+    await expect(
+      page.getByText("11 of 5,000 components · 4,989 of 5,000 components are not listed here. The SBOM file holds them all."),
+    ).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search components" }).fill("telcod");
+    await expect(page.getByRole("heading", { name: "No match in the 11 listed components" })).toBeVisible();
+    await expect(page.getByText("No matching rows.")).toHaveCount(0);
+    await page.getByTestId("global-search").fill("telcod");
+    await expect(page.getByText("No match in the listed components. 4,989 more are only in the SBOM file.")).toBeVisible();
+    expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
+  });
+
+  test("the rest of a cut list is read, so search and filters cover the whole SBOM", async ({ page }) => {
+    await page.route("**/components?id=*", (r) =>
+      r.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ components: ITEMS.length + 1, componentList: [...ITEMS, late], truncated: false }),
+      }),
+    );
+    await open(page, scan(ITEMS, cut));
+    await page.getByRole("searchbox", { name: "Search components" }).fill("telcod");
+    await expect(table(page).getByRole("button", { name: "Show component details: telcod" })).toBeVisible();
+    await expect(page.getByText(/not listed here/)).toHaveCount(0);
+    await page.getByTestId("global-search").fill("telcod");
+    await expect(page.getByRole("option", { name: /telcod/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { window.location.hash = "#/scan/comp_1.0/licenses"; });
+    await expect(page.getByText("BUSL-1.1").first()).toBeVisible();
+    await expect(page.getByTestId("licenses-basis")).toHaveCount(0);
   });
 });
 

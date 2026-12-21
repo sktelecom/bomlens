@@ -51,6 +51,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict, deque
@@ -1857,6 +1858,8 @@ def scanmeta(run_id):
 # Row caps so a huge SBOM/scan can't bloat the SSE 'done' payload. The counts
 # (sbom.components, severity totals) stay exact; only the detail lists are capped.
 MAX_COMPONENT_ROWS = 2000
+# GET /components, which the UI asks for when a scan has more rows than that.
+MAX_ALL_COMPONENT_ROWS = 100000
 # Warning lines kept per scan. More than this and the screen stops being a
 # summary; the full log is still streamed while the scan runs.
 MAX_SCAN_WARNINGS = 12
@@ -1918,13 +1921,37 @@ def _dicts(v):
     return [x for x in _as_list(v) if isinstance(x, dict)]
 
 
+_COMPONENT_TEXT = ("type", "name", "version", "group", "purl", "bom-ref", "copyright", "cpe")
+
+
+def _sound_components(data):
+    """The components of an SBOM the UI can count and list, written back into the
+    document so that every reader sees the same ones: objects only, their text
+    fields as text, their properties as name and value strings. An untrusted SBOM
+    may hold anything there."""
+    comps = _dicts(data.get("components"))
+    data["components"] = comps
+    root = _as_dict(_as_dict(data.get("metadata")).get("component"))
+    for c in [root] + comps:
+        for key in _COMPONENT_TEXT:
+            v = c.get(key)
+            if v is not None and not isinstance(v, str):
+                c[key] = str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else ""
+        props = c.get("properties")
+        if props:
+            sound = [p for p in _dicts(props) if isinstance(p.get("name"), str) and isinstance(p.get("value"), str)]
+            if len(sound) != len(props if isinstance(props, list) else ()):
+                c["properties"] = sound
+    return comps
+
+
 def _component_licenses(c):
     """SPDX ids / names / expressions for one CycloneDX component (notice parity)."""
     out = []
     for lic in _dicts(c.get("licenses")):
         node = _as_dict(lic.get("license"))
         val = node.get("id") or node.get("name") or lic.get("expression")
-        if val:
+        if val and isinstance(val, str):
             out.append(val)
     return out
 
@@ -3070,7 +3097,49 @@ def _has_hash(c):
     )
 
 
-def sbom_summary(run_id):
+# Component properties the UI counts or links to from another screen.
+_FLAGGED_PROPS = frozenset((
+    ("bomlens:malicious", "true"),
+    ("bomlens:eol", "true"),
+    ("bomlens:currency:outdated", "true"),
+    ("bomlens:declared", "true"),
+    ("bomlens:layer", "vendored"),
+))
+
+
+def _component_risk(c, risk_by_purl, risk_by_nv):
+    """The vulnerabilities of a component ({sev, count}), or None: the purl join,
+    else (name, version), one index only so that the count is not doubled."""
+    npurl = _norm_purl(c.get("purl"))
+    risk = risk_by_purl.get(npurl) if npurl else None
+    if risk is None:
+        risk = risk_by_nv.get(((c.get("name") or "").lower(), c.get("version") or ""))
+    return risk
+
+
+def _rows_first(comps, risk_by_purl, risk_by_nv):
+    """The order of a list too long to send whole. File entries go last: an image
+    or root file system SBOM can start with thousands of them. The components
+    another screen counts or links to (vulnerable, end of life, declared, AI
+    models) go first. Stable otherwise."""
+    def rank(c):
+        if c.get("type") == "file":
+            return 2
+        if (
+            c.get("type") in ("machine-learning-model", "data")
+            or _component_risk(c, risk_by_purl, risk_by_nv)
+            or any((p.get("name"), p.get("value")) in _FLAGGED_PROPS
+                   for p in _dicts(c.get("properties")))
+        ):
+            return 0
+        return 1
+
+    return sorted(comps, key=rank)
+
+
+def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
+    """The SBOM as the result screens need it. Every count is over the whole SBOM;
+    componentList holds at most max_rows components."""
     p = run_file(run_id, "_bom.json")
     if not p or not os.path.isfile(p):
         return None
@@ -3079,7 +3148,9 @@ def sbom_summary(run_id):
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return None
-    comps = _as_list(data.get("components"))
+    if not isinstance(data, dict):
+        return None
+    comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
     # model would otherwise be missing from every model-driven view — the Models
@@ -3114,11 +3185,11 @@ def sbom_summary(run_id):
     scope_by_ref, has_deps = _scope_index(data)
     dependents = _dependent_counts(data) if has_deps else {}
     rows = []
-    for c in comps[:MAX_COMPONENT_ROWS]:
-        # An untrusted (ANALYZE) SBOM may hold a scalar where a component object
-        # is expected — skip it rather than crash the whole summary.
-        if not isinstance(c, dict):
-            continue
+    # The same order whatever max_rows is, so that the short list is the start of
+    # the long one.
+    if len(comps) > MAX_COMPONENT_ROWS:
+        comps = _rows_first(comps, risk_by_purl, risk_by_nv)
+    for c in comps[:max_rows]:
         props = _dicts(c.get("properties"))
         vendored = any(
             p.get("name") == "bomlens:layer" and p.get("value") == "vendored"
@@ -3193,12 +3264,7 @@ def sbom_summary(run_id):
                 row["scope"] = scope
 
         # Risk: worst severity + count of vulnerabilities hitting this component.
-        # Prefer the purl join; fall back to (name, version). Use one index only
-        # so the count is not doubled.
-        npurl = _norm_purl(c.get("purl"))
-        risk = risk_by_purl.get(npurl) if npurl else None
-        if risk is None:
-            risk = risk_by_nv.get(((c.get("name") or "").lower(), c.get("version") or ""))
+        risk = _component_risk(c, risk_by_purl, risk_by_nv)
         if risk:
             row["maxSeverity"] = risk["sev"]
             row["vulnCount"] = risk["count"]
@@ -3543,10 +3609,7 @@ def sbom_summary(run_id):
         ):
             continue
         eol_count += 1
-        npurl = _norm_purl(c.get("purl"))
-        risk = risk_by_purl.get(npurl) if npurl else None
-        if risk is None:
-            risk = risk_by_nv.get(((c.get("name") or "").lower(), c.get("version") or ""))
+        risk = _component_risk(c, risk_by_purl, risk_by_nv)
         if risk and risk.get("count", 0) > 0:
             at_risk_count += 1
     meta_comp = _as_dict(_as_dict(data.get("metadata")).get("component"))
@@ -3556,7 +3619,7 @@ def sbom_summary(run_id):
         # The rows carry supplier and hasHash. A summary saved without this (an
         # older demo capture) cannot say a supplier or a hash is missing.
         "componentFields": True,
-        "truncated": len(comps) > MAX_COMPONENT_ROWS,
+        "truncated": len(comps) > max_rows,
         "suggestIdentifyVendored": suggest,
         "sbomToolDegraded": degraded,
         "registryRefused": registry_refused,
@@ -3668,6 +3731,61 @@ def sbom_summary(run_id):
     return summary
 
 
+def _stat_sig(path):
+    """(mtime_ns, size) for a file, or None. Full precision (unlike a
+    1-second-truncated mtime) so two writes inside the same second can't
+    produce a false cache hit."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+# {run id: (state of the files the list comes from, the GET /components answer)}.
+# Two scans, the open one and the one it is compared with, and no more bytes than
+# this between them: an answer that is larger alone is built for each request.
+_ALL_COMPONENTS = OrderedDict()
+_ALL_COMPONENTS_MAX = 2
+_ALL_COMPONENTS_MAX_BYTES = 64 * 1024 * 1024
+_ALL_COMPONENTS_LOCK = threading.Lock()
+
+
+def _file_state(path):
+    """What tells a file from another one put in its place, also one of the same
+    size and modification time, or None."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError):
+        return None
+    return (path, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def all_components(run_id):
+    """Every component row of a scan (up to MAX_ALL_COMPONENT_ROWS) as JSON bytes,
+    or None without an SBOM. Kept until the SBOM or the security report changes."""
+    # A second request for the same scan waits and reads the answer. One for
+    # another scan does not wait for it.
+    with _match_lock(("components", run_id)):
+        state = [_file_state(run_file(run_id, suffix)) for suffix in ("_bom.json", "_security.json")]
+        with _ALL_COMPONENTS_LOCK:
+            hit = _ALL_COMPONENTS.pop(run_id, None)
+            if hit and hit[0] == state:
+                _ALL_COMPONENTS[run_id] = hit
+                return hit[1]
+        summary = sbom_summary(run_id, MAX_ALL_COMPONENT_ROWS)
+        if summary is None:
+            return None
+        body = json.dumps({k: summary[k] for k in ("components", "componentList", "truncated")}).encode("utf-8")
+        if len(body) <= _ALL_COMPONENTS_MAX_BYTES:
+            with _ALL_COMPONENTS_LOCK:
+                _ALL_COMPONENTS[run_id] = (state, body)
+                while len(_ALL_COMPONENTS) > _ALL_COMPONENTS_MAX \
+                        or sum(len(kept) for _, kept in _ALL_COMPONENTS.values()) > _ALL_COMPONENTS_MAX_BYTES:
+                    _ALL_COMPONENTS.popitem(last=False)
+        return body
+
+
 def _has_matches(path):
     """True when a raw match result holds anything to review."""
     try:
@@ -3683,12 +3801,13 @@ def _has_matches(path):
 # often than its match result changes. A failure is remembered too, so a result
 # that cannot be counted is not tried again on every open.
 _MATCH_COUNTS_CACHE = {}
-_MATCH_LOCKS = {}
+_MATCH_LOCKS = weakref.WeakValueDictionary()  # a lock goes when no request holds or awaits it
 _MATCH_LOCKS_GUARD = threading.Lock()
 
 
 def _match_lock(key):
-    """One lock per scan file, so requests for different scans do not wait."""
+    """One lock per key (a scan file, a scan's component list), so requests for
+    different scans do not wait."""
     with _MATCH_LOCKS_GUARD:
         return _MATCH_LOCKS.setdefault(key, threading.Lock())
 
@@ -4624,16 +4743,6 @@ def list_scans(limit=RECENT_SCANS_CAP):
     if not os.path.isdir(OUTPUT_DIR):
         return scans
 
-    def _stat_sig(path):
-        """(mtime_ns, size) for a file, or None. Full precision (unlike a
-        1-second-truncated mtime) so two writes inside the same second can't
-        produce a false cache hit."""
-        try:
-            st = os.stat(path)
-        except OSError:
-            return None
-        return (st.st_mtime_ns, st.st_size)
-
     def add_scan(run_id, bom_path):
         bom_sig = _stat_sig(bom_path)
         if bom_sig is None:
@@ -4674,12 +4783,12 @@ def list_scans(limit=RECENT_SCANS_CAP):
                 data = json.load(f)
         except (OSError, json.JSONDecodeError):
             return
-        # An untrusted (ANALYZE) SBOM can hold scalars in components[]; iterate the
-        # dict entries only so one poisoned scan folder can't crash the whole
-        # Recent list (list_scans walks every scan in OUTPUT_DIR). The count still
-        # reflects the full array length, to match sbom_summary's `components`.
-        comp_count = len(_as_list(data.get("components")))
-        comps = _dicts(data.get("components"))
+        # An untrusted (ANALYZE) SBOM can hold anything in components[]; read it as
+        # sbom_summary does, so that one poisoned scan folder can't crash the whole
+        # Recent list (list_scans walks every scan in OUTPUT_DIR) and the counts
+        # agree.
+        comps = _sound_components(data)
+        comp_count = len(comps)
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
         comp_count -= sum(1 for c in comps if _is_ai_usage(c))
@@ -4991,7 +5100,7 @@ def _diag_sbom_facts(run_id):
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return None
-    count = len(_as_list(data.get("components")))
+    count = len(_dicts(data.get("components")))
     # Same package count as sbom_summary: AI usage items are not components.
     count -= sum(1 for c in _dicts(data.get("components")) if _is_ai_usage(c))
     count -= sum(1 for t in _scan_targets(data) if not _is_ai_usage(t))
@@ -8115,6 +8224,8 @@ class Handler(BaseHTTPRequestHandler):
             _sweep_stale_uploads()
         elif path == "/scan":
             self._serve_scan(urllib.parse.parse_qs(parsed.query))
+        elif path == "/components":
+            self._serve_components(urllib.parse.parse_qs(parsed.query))
         elif path == "/diagnostics":
             self._serve_diagnostics(urllib.parse.parse_qs(parsed.query))
         elif path == "/scan-stream":
@@ -9567,6 +9678,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": "not found"}))
             return
         self._send(200, json.dumps(detail))
+
+    def _serve_components(self, qs):
+        """Every component row of a scan (up to MAX_ALL_COMPONENT_ROWS), for a
+        scan whose /scan answer holds only the first MAX_COMPONENT_ROWS."""
+        sid = (qs.get("id") or [""])[0]
+        if not scan_id_ok(sid):
+            self._send(400, json.dumps({"error": "invalid scan id"}))
+            return
+        body = all_components(sid)
+        if body is None:
+            self._send(404, json.dumps({"error": "not found"}))
+            return
+        self._send(200, body)
 
     def _serve_diagnostics(self, qs):
         """Plain-text diagnostics summary for the Report-a-problem panel. Read

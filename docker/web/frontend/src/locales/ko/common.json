@@ -754,8 +754,9 @@
     "licenseMore": "외 {{count}}개",
     "licenseRowHint": "라이선스를 클릭하면 컴포넌트가 열립니다",
     "componentsCount": "{{total}}개 중 {{shown}}개",
-    "truncated": "{{count}}행까지 표시",
+    "truncated": "컴포넌트 {{total}}개 중 {{left}}개는 이 목록에 없습니다. 전체 목록은 SBOM 파일에 있습니다.",
     "noMatch": "일치하는 항목이 없습니다.",
+    "noMatchListed": "목록에 있는 {{shown}}개 중에는 일치하는 항목이 없습니다",
     "licenseNone": "라이선스 미선언",
     "filterHasVulns": "취약점 있음",
     "filterDirectOnly": "직접 의존만",
@@ -1016,7 +1017,7 @@
     "introducedTooLarge": "SBOM이 너무 커서 취약점마다 어느 직접 의존성을 거쳐 들어왔는지 추적하지 않았습니다.",
     "buildToolTag": "(빌드 도구)",
     "buildToolHint": "프로젝트의 잠금 파일에 적힌 빌드 도구입니다(예: iOS 프로젝트의 Ruby gem). 앱에 포함되어 배포되지 않습니다.",
-    "licenseClassBasis": "컴포넌트 {{total}}개 중 처음 {{shown}}개 기준으로 센 값입니다."
+    "licenseClassBasis": "컴포넌트 {{total}}개 중 목록에 있는 {{shown}}개를 센 값입니다. 전체 목록은 SBOM 파일에 있습니다."
   },
   "deps": {
     "loading": "의존성을 불러오는 중…",
@@ -1200,6 +1201,7 @@
   "search": {
     "placeholder": "컴포넌트, CVE 검색…",
     "none": "일치 항목 없음",
+    "noneListed": "목록에 있는 컴포넌트에는 일치하는 항목이 없습니다. {{left}}개는 SBOM 파일에만 있습니다.",
     "components": "컴포넌트",
     "vulnerabilities": "취약점",
     "lookupGroup": "외부 조회",
@@ -1383,7 +1385,7 @@
       "share": "{{percent}}% ({{total}}개 중 {{have}}개)",
       "showMissing": "{{field}}: 값이 없는 {{missing}}개 보기",
       "filesExcluded": "파일 항목은 세지 않았습니다.",
-      "basis": "전체 {{total}}개 중 앞의 {{shown}}개를 센 결과입니다."
+      "basis": "컴포넌트 {{total}}개 중 목록에 있는 {{shown}}개를 센 값입니다. 전체 목록은 SBOM 파일에 있습니다."
     },
     "needsAttention": "주의 필요",
     "allClear": "주의할 항목이 없습니다",
@@ -1422,7 +1424,19 @@
     "allVulnerabilities": "전체 취약점",
     "diffMore": "{{count}}개 더",
     "diffLoading": "변경 사항을 계산하는 중…",
-    "diffPartial": "각 스캔에서 화면에 표시된 컴포넌트 목록만 기준으로 계산했습니다.",
+    "countNew": "신규 {{n}}",
+    "countRemoved": "제거 {{n}}",
+    "countResolved": "해소 {{n}}",
+    "diffCutComponents": {
+      "prev": "제거된 컴포넌트만 표시합니다. 이전 스캔의 컴포넌트 목록이 일부만 있어, 새로 추가되거나 버전이 바뀐 컴포넌트는 알 수 없습니다.",
+      "curr": "새로 추가된 컴포넌트만 표시합니다. 이번 스캔의 컴포넌트 목록이 일부만 있어, 제거되거나 버전이 바뀐 컴포넌트는 알 수 없습니다.",
+      "both": "두 스캔 모두 컴포넌트 목록이 일부만 있어 컴포넌트 변경은 표시하지 않습니다."
+    },
+    "diffCutVulns": {
+      "prev": "해소된 취약점만 표시합니다. 이전 스캔의 취약점 목록이 일부만 있어, 새로 생긴 취약점은 알 수 없습니다.",
+      "curr": "새로 생긴 취약점만 표시합니다. 이번 스캔의 취약점 목록이 일부만 있어, 해소된 취약점은 알 수 없습니다.",
+      "both": "두 스캔 모두 취약점 목록이 일부만 있어 취약점 변경은 표시하지 않습니다."
+    },
     "topRisk": "위험이 큰 컴포넌트",
     "topRiskOf": "취약점 있는 {{total}}개 중 {{shown}}개",
     "topRiskAll": "전체 컴포넌트",
@@ -1573,6 +1587,7 @@
     "componentVersions": "제공된 컴포넌트 버전 채우기",
     "upstreamPurl": "상위 소스 저장소 purl 추가",
     "javaFingerprint": "클래스 지문으로 자바 라이브러리 탐지",
+    "vendoredSubprojects": "CMake 소스에 복사해 넣은 오픈소스 찾기",
     "vendoredUpstream": "C/C++ 소스에 복사해 넣은 오픈소스의 원래 이름과 purl 추가",
     "matchCpe": "NVD CPE 색인 대조",
     "gradleWrapperJdk": "Gradle 래퍼용 JDK 선택"

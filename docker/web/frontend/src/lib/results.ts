@@ -139,7 +139,9 @@ export function sectionCounts(
     conformance: conformanceCount(result),
     // What still waits for a decision; absent when the server could not count.
     matches: result.scanoss?.counts?.decide,
-    licenses: licenses.size > 0 ? licenses.size : undefined,
+    // "at least" when the component list was cut.
+    licenses:
+      licenses.size === 0 ? undefined : result.sbom?.truncated ? `${fmt(licenses.size)}+` : licenses.size,
     artifacts: result.results.length,
     // The section is "Models & datasets" and shows both, so the badge counts
     // both. Counting only the models left a scan reading "1" beside a screen

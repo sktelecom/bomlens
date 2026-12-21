@@ -18756,6 +18756,376 @@ got=$(jq -c '[(.annotations[0] | .subjects[0], .text, .annotator.individual.name
 grep -q 'run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "source scans run the vendored-upstream step" || fail "vendored-upstream is not wired into entrypoint.sh"
 
+echo "== C/C++ open source copied into a CMake project without a license file =="
+CMT="$WORK/cmtree"
+cm() { mkdir -p "$CMT/$1"; printf '%s\n' "$2" > "$CMT/$1/CMakeLists.txt"; [ -n "${3-x}" ] && echo 'int x;' > "$CMT/$1/x.c"; }
+cm . 'project(telcod VERSION 3.2.1 LANGUAGES C)'
+cm third_party/zlib-1.2.13 'project(zlib C)'
+cm third_party/zlib-1.2.13/contrib/minizip-1.1 'project(minizip C)'
+cm external/ourlib-kit/curl 'project(CURL VERSION 8.5.0 LANGUAGES C)'
+cm third_party/libfoo-2.1.0 'project(libfoo C)'
+cm third_party/bar-1.0.0 'project(bar VERSION 1.2.0)'
+cm libs/openssl-3.0.13 'project(openssl)'
+# Not told apart from the project's own code, or nothing to list.
+cm libs/net 'project(net C)'
+cm libs/util-1.0 'project(util VERSION 1.0)'
+cm libs/zlib 'project(zlib)'
+cm external/ourlib 'project(ourlib VERSION 2.0)'
+cm third_party/cmake-3.1 'project(headers)' ''
+cm third_party/noproject-1.0 'add_library(x x.c)'
+cm tests/third_party/zlib-1.2.11 'project(zlib)'
+cm build/third_party/zlib-1.2.12 'project(zlib)'; : > "$CMT/build/CMakeCache.txt"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/cmt.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmt.cdx.json" "$CMT" > /dev/null
+python3 "$LIB/vendored-upstream.py" "$WORK/cmt.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | [.name, .version, .purl]]' "$WORK/cmt.cdx.json")
+[ "$got" = '[["curl","8.5.0","pkg:github/curl/curl@curl-8_5_0"],["openssl","3.0.13","pkg:github/openssl/openssl@openssl-3.0.13"],["bar","","pkg:generic/bar#third_party/bar-1.0.0"],["libfoo","2.1.0","pkg:generic/libfoo@2.1.0#third_party/libfoo-2.1.0"],["zlib","1.2.13","pkg:github/madler/zlib@v1.2.13"]]' ] \
+    && pass "copied projects are listed with their upstream name; the project's own subprojects, test and build trees are not" \
+    || fail "copied CMake projects" "$got"
+cp "$WORK/cmt.cdx.json" "$WORK/cmt2.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmt2.cdx.json" "$CMT" > /dev/null
+cmp -s "$WORK/cmt.cdx.json" "$WORK/cmt2.cdx.json" && pass "a folder already listed is not listed again" || fail "vendored-subprojects is not idempotent"
+rm "$CMT/CMakeLists.txt"
+echo '{"components":[]}' > "$WORK/cmt3.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmt3.cdx.json" "$CMT" > /dev/null
+[ "$(jq '.components | length' "$WORK/cmt3.cdx.json")" = 0 ] && pass "a tree with no CMakeLists.txt at its root is left to cdxgen" || fail "no root CMakeLists.txt"
+
+# shard: same unit as the section above
+echo "== copied CMake projects: what is not one, and what cannot be read =="
+rm -rf "$CMT"
+cm . 'project(telcod)'
+# The names released archives really use in project().
+cm third_party/mbedtls-3.5.2 'project("Mbed TLS" LANGUAGES C CXX)'
+cm third_party/libexpat-2.5.0 'project(expat VERSION 2.5.0 LANGUAGES C)'
+cm third_party/yaml-cpp-0.8.0 'project(YAML_CPP VERSION 0.8.0 LANGUAGES CXX)'
+cm third_party/googletest-1.14.0 'project(googletest-distribution)'
+cm third_party/json-3.11.3 '# project(other)
+project(nlohmann_json VERSION 3.11.3 LANGUAGES CXX)'
+cm third_party/gflags-2.2.2 'set (PACKAGE_NAME        "gflags")
+project (${PACKAGE_NAME} VERSION ${PACKAGE_VERSION} LANGUAGES CXX)'
+cm third_party/leveldb-1.23 'project(leveldb VERSION 1.23.0 LANGUAGES C CXX)'
+cm third_party/restinio-0.7.2 'set(LIB rest)
+project(${LIB}inio)
+set(LIB test)'
+# Another project in a folder named like one, and calls that name nothing.
+cm libs/zlib-1.2.13 'project(InternalTool)'
+cm third_party/openssl 'project(crypto_wrapper VERSION 1.0)'
+cm third_party/empty-1.0 'project( )'
+cm third_party/open-1.0 'project(open "'
+cm third_party/var-1.0 'project(${NAME})'
+cm third_party/varlib-1.0 'project(var${NAME})'
+cm third_party/restinio-0.6.1 'set(LIB rest)
+set(LIB test)
+project(${LIB}inio)'
+cm third_party/restinio-0.6.2 'project(${LIB}inio)
+set(LIB rest)'
+cm third_party/restinio-0.6.3 'set(LIB rest)
+set(LIB ${OTHER})
+project(${LIB}inio)'
+# Files a symlink takes out of the tree.
+mkdir -p "$WORK/outside/zlib-1.2.12"
+echo 'project(zlib VERSION 1.2.13)' | tee "$WORK/outside/CMakeLists.txt" > "$WORK/outside/zlib-1.2.12/CMakeLists.txt"
+echo 'int x;' | tee "$WORK/outside/x.c" > "$WORK/outside/zlib-1.2.12/x.c"
+mkdir -p "$CMT/third_party/zlib" "$CMT/third_party/curl-8.5.0"
+echo 'int x;' > "$CMT/third_party/zlib/a.c"
+ln -s "$WORK/outside/CMakeLists.txt" "$CMT/third_party/zlib/CMakeLists.txt"
+ln -s "$WORK/outside/zlib-1.2.12" "$CMT/third_party/zlib-1.2.12"
+echo 'project(CURL C)' > "$CMT/third_party/curl-8.5.0/CMakeLists.txt"
+ln -s "$WORK/outside/x.c" "$CMT/third_party/curl-8.5.0/x.c"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/cmn.cdx.json"
+python3 "$LIB/vendored-subprojects.py" "$WORK/cmn.cdx.json" "$CMT" > /dev/null 2>&1
+got=$(jq -r '[.components[] | .name + "@" + .version] | sort | join(" ")' "$WORK/cmn.cdx.json")
+case " $got " in *" mbedtls@3.5.2 "*) pass "a project() that names nothing leaves out its own folder only" ;; *) fail "unreadable project()" "$got" ;; esac
+[ "$got" = "gflags@2.2.2 googletest@1.14.0 json@3.11.3 leveldb@1.23 libexpat@2.5.0 mbedtls@3.5.2 restinio@0.7.2 yaml-cpp@0.8.0" ] \
+    && pass "a folder is listed under the project() name its release uses, not when project() names another project or a symlink leaves the tree" \
+    || fail "folder and project names" "$got"
+got=$(python3 - "$LIB/vendored-subprojects.py" "$WORK/slow" <<'PY'
+import json, os, subprocess, sys
+script, work = sys.argv[1:]
+os.makedirs(work + "/third_party/x-1.0")
+open(work + "/CMakeLists.txt", "w").write("project(x)")
+open(work + "/third_party/x-1.0/x.c", "w").write("int x;")
+slow = []
+for name, text in (("spaces", "project(x" + " " * 200000 + "!"), ("lines", "\n" * 250000), ("quotes", 'project("' + '\\"' * 120000),
+                   ("comments", "#[[" * 80000), ("words", "project(x" + " VERSION" * 30000), ("sets", "project(${X})\nset(" + " " * 240000)):
+    open(work + "/third_party/x-1.0/CMakeLists.txt", "w").write(text)
+    json.dump({"components": []}, open(work + "/bom.json", "w"))
+    try:
+        subprocess.run([sys.executable, script, work + "/bom.json", work], timeout=10, check=True, capture_output=True)
+    except subprocess.TimeoutExpired:
+        slow.append(name)
+    if json.load(open(work + "/bom.json"))["components"]:
+        slow.append(name + " listed")
+print(slow)
+PY
+)
+[ "$got" = "[]" ] && pass "a CMakeLists.txt made to be slow to parse is read in time" || fail "parsing time" "$got"
+
+# shard: same unit as the section above
+echo "== copied CMake projects: one entry per package, unique references, the document's own CycloneDX version =="
+rm -rf "$CMT"
+cm . 'project(telcod)'
+cm third_party/zlib-1.2.13 'project(zlib C)'
+cm external/zlib-1.2.13 'project(zlib C)'
+R="pkg:generic/zlib@1.2.13#external/zlib-1.2.13"
+got=""
+for spec in 1.4 1.5 1.6; do
+    jq -n --arg s "$spec" --arg r "$R" '{bomFormat: "CycloneDX", specVersion: $s, version: 1,
+        metadata: {component: {type: "application", name: "telcod", "bom-ref": $r,
+            components: [{type: "library", name: "nested", "bom-ref": ($r + "-2")}]}},
+        components: [{type: "library", name: "alien", "bom-ref": "alien"}]}' > "$WORK/cmr.cdx.json"
+    python3 "$LIB/vendored-subprojects.py" "$WORK/cmr.cdx.json" "$CMT" > /dev/null
+    got="$got $(jq -r '[.. | objects | .["bom-ref"] // empty] as $r | (.components[1].evidence.identity | type)
+        + "," + ($r | length | tostring) + "," + ($r | unique | length | tostring) + "," + (.components | length | tostring)' "$WORK/cmr.cdx.json")"
+done
+[ "$got" = " null,4,4,2 object,4,4,2 array,4,4,2" ] \
+    && pass "a reference in use anywhere is not used again, evidence.identity has the shape of the document's version, and one release in two folders is one entry" \
+    || fail "references and identity" "$got"
+[ "$(jq -c '[.components[1].properties[] | select(.name == "cdx:vendored:path") | .value]' "$WORK/cmr.cdx.json")" = '["external/zlib-1.2.13","third_party/zlib-1.2.13"]' ] \
+    && pass "the entry names every folder" || fail "folders of one release" "$(jq -c '.components[1]' "$WORK/cmr.cdx.json")"
+
+# The same package under other spellings, in the SBOM before the step or added
+# after it. $1: the component; $2: before or after.
+one_zlib() {
+    echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[],"dependencies":[]}' > "$WORK/cmd.cdx.json"
+    [ "$2" = after ] && python3 "$LIB/vendored-subprojects.py" "$WORK/cmd.cdx.json" "$CMT" > /dev/null
+    jq --argjson c "$1" '.components += [$c + {type: "library", "bom-ref": "old"}] | .dependencies = [{ref: "app", dependsOn: ["old"]}]' "$WORK/cmd.cdx.json" > "$WORK/cmd2.cdx.json"
+    [ "$2" = before ] && python3 "$LIB/vendored-subprojects.py" "$WORK/cmd2.cdx.json" "$CMT" > /dev/null
+    python3 "$LIB/vendored-upstream.py" "$WORK/cmd2.cdx.json" > /dev/null
+    jq -r '(.components | length | tostring) + ":" + (.components[0]["bom-ref"] as $r | .dependencies[0].dependsOn == [$r] | tostring)' "$WORK/cmd2.cdx.json"
+}
+got=""
+while read -r c; do
+    got="$got $(one_zlib "$c" before) $(one_zlib "$c" after)"
+done <<'EOF'
+{"name":"madler/zlib","version":"v1.2.13","purl":"pkg:github/madler/zlib@v1.2.13"}
+{"name":"madler/zlib","version":"v1.2.13"}
+{"name":"zlib","version":"1.2.13","purl":"pkg:github/madler/zlib@1.2.13"}
+{"name":"compression","version":"","purl":"pkg:github/madler/zlib@v1.2.13?type=source"}
+{"name":"alien","version":"1.2.13","purl":"pkg:generic/zlib@1.2.13"}
+{"group":"madler","name":"zlib","version":"1.2.13"}
+{"name":"libz","version":"1.2.13","licenses":[{"expression":"Zlib OR MIT"}]}
+EOF
+[ "$got" = "$(printf ' 1:true%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14)" ] \
+    && pass "a package already listed under another spelling is listed once, and its edges stay" || fail "one entry per package" "$got"
+got=""
+while read -r c; do got="$got $(one_zlib "$c" before) $(one_zlib "$c" after)"; done <<'EOF'
+{"name":"zlib","version":"1.2.11","purl":"pkg:github/madler/zlib@v1.2.11"}
+{"name":"zlib","version":"1.2.13","purl":"pkg:npm/zlib@1.2.13"}
+{"name":"other/zlib","version":"1.2.13"}
+{"name":"zlib","version":"1.2.13","cpe":"cpe:2.3:a:example:custom:1.2.13:*:*:*:*:*:*:*"}
+{"name":"zlib","version":"1.2.13","purl":"pkg:github/other/zlib@1.2.13"}
+{"name":"zlib","version":"1.2.13","purl":"pkg:generic/other/zlib@1.2.13"}
+{"name":"zlib","version":"1.2.13","purl":"pkg:generic/zlib@1.2.13?download_url=https://example.com/zlib.tar.gz"}
+{"name":"zlib","version":"1.2.13","purl":"pkg:generic/zlib@1.2.11"}
+{"name":"minizip","version":"1.2.13","purl":"pkg:github/madler/zlib@v1.2.13#contrib/minizip"}
+EOF
+[ "$(tr -d a-z: <<<"$got")" = "$(printf ' 2%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18)" ] \
+    && pass "another version, ecosystem, owner, source or CPE is another package, in the SBOM before the step or after it" \
+    || fail "packages joined by mistake" "$got"
+# What covers a folder: a component for that folder or for a library around it,
+# or the same package. Not one for a folder inside it, nor a namesake.
+rm -rf "$CMT"
+cm . 'project(telcod)'
+cm third_party/zlib-1.2 'project(zlib C)'
+cm external/zlib-1.2.0 'project(zlib C)'
+cm third_party/libfoo-2.1.0 'project(foo)'
+cm third_party/bar-1.2 'project(bar VERSION 1.2.0)'
+covers() {
+    jq -n --argjson c "$1" '{bomFormat: "CycloneDX", specVersion: "1.6", components: [$c]}' > "$WORK/cmc.cdx.json"
+    python3 "$LIB/vendored-subprojects.py" "$WORK/cmc.cdx.json" "$CMT" > /dev/null
+    jq -r '[.components[1:][] | .name + "@" + .version] | join(",")' "$WORK/cmc.cdx.json"
+}
+got="$(while read -r c; do covers "$c"; done <<'EOF'
+{"name":"x"}
+{"name":"libfoo","version":"2.1.0","purl":"pkg:generic/libfoo@2.1.0"}
+{"name":"libfoo","version":"2.1.0","purl":"pkg:npm/libfoo@2.1.0"}
+{"name":"foo","version":"2.1.0"}
+{"name":"zlib","purl":"pkg:generic/zlib","properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib-1.2"}]}
+{"name":"in","properties":[{"name":"cdx:vendored:path","value":"third_party/bar-1.2/in"}]}
+{"name":"kit","properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party"}]}
+{"name":"kit","properties":[{"name":"cdx:vendored:path","value":"third_party"}]}
+EOF
+)"
+all="zlib@1.2.0,bar@1.2,libfoo@2.1.0,zlib@1.2"
+[ "$got" = "$all
+zlib@1.2.0,bar@1.2,zlib@1.2
+$all
+$all
+zlib@1.2.0,bar@1.2,libfoo@2.1.0
+$all
+$all
+zlib@1.2.0" ] && pass "releases 1.2 and 1.2.0 are two, and only a component for the folder or the same package covers a copy" \
+    || fail "what covers a copied project" "$got"
+# Any mix of entries: what they are and what points at them come through. Every
+# component carries what it is in a property, which joining gathers in one place.
+got=$(python3 - "$LIB" "$WORK/mix.json" <<'PY'
+import contextlib, copy, importlib.util, io, json, random, sys
+lib, path = sys.argv[1:]
+sys.path.insert(0, lib)
+from cdx_refs import holders, rewrite
+spec = importlib.util.spec_from_file_location("v", lib + "/vendored-upstream.py")
+v = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(v)
+OWNER = {"zlib": "madler", "curl": "curl", "expat": "libexpat"}
+TAG = {"zlib": lambda x: "v" + x, "curl": lambda x: "curl-" + x.replace(".", "_"), "expat": lambda x: "R_" + x.replace(".", "_")}
+VERSIONS = {"zlib": ("1.2", "1.2.0", "1.2.13"), "curl": ("8.4.0", "8.5.0"), "expat": ("2.5.0", "2.6.0")}
+rnd = random.Random(1310)
+
+def document():
+    comps, folders, some_of = [], {}, rnd.sample(list(OWNER), rnd.randint(1, 2))
+    for n in range(rnd.randint(3, 9)):
+        name = rnd.choice(some_of)
+        ver = rnd.choice(VERSIONS[name])
+        own, repo = "%s@%s" % (name, ver), "%s/%s" % (OWNER[name], {"expat": "libexpat"}.get(name, name))
+        kind = rnd.choice("copy copy copy cmake cmake tag short plain npm other url part cmaketag cmakeown copyown".split())
+        c, props = {"name": name, "version": ver}, []
+        if kind == "copy":
+            d = "d%d/%s-%s" % (n, name, ver)
+            folders[d] = own
+            c.update(name="%s-%s" % (name, ver), purl="pkg:generic/%s-%s@%s#%s" % (name, ver, ver, d))
+            props = [("cdx:vendored", "true"), ("cdx:vendored:path", d)]
+        elif kind == "cmake":
+            mine = [d for d, x in folders.items() if x.startswith(name + "@")]
+            d = rnd.choice(mine) if mine else "own/" + name
+            own = folders.get(d, "own " + name)
+            c = {"name": name, "purl": "pkg:generic/" + name}
+            props = [("cdx:cmake:subprojectDir", d)]
+        elif kind == "copyown":
+            own = "own " + own
+            c["purl"] = "pkg:generic/other/%s@%s" % (name, ver)
+            props = [("cdx:vendored", "true"), ("cdx:vendored:path", "d%d/%s" % (n, name))]
+        elif kind in ("cmaketag", "cmakeown"):
+            c = {"name": name, "purl": "pkg:github/%s@%s" % (repo, TAG[name](ver))}
+            if kind == "cmakeown":
+                own, c["purl"] = "own " + own, "pkg:generic/other/%s@%s" % (name, ver)
+            props = [("cdx:cmake:subprojectDir", rnd.choice(list(folders) or ["own/" + name]))]
+        elif kind == "tag":
+            c.update(name=repo, purl="pkg:github/%s@%s" % (repo, TAG[name](ver)))
+        elif kind == "short":
+            c["purl"] = "pkg:github/%s@%s" % (repo, ver)
+        elif kind != "plain":
+            own = "%s %s" % (kind, own)
+            c["purl"] = {"npm": "pkg:npm/%s@%s", "other": "pkg:github/other/%s@%s", "url": "pkg:generic/%s@%s?vcs_url=x",
+                         "part": "pkg:github/" + OWNER[name] + "/%s@%s#part"}[kind] % (repo.split("/")[1] if kind == "part" else name, ver)
+        if rnd.random() < .7:
+            c["bom-ref"] = c["purl"] if "purl" in c and rnd.random() < .5 and all(c["purl"] != x.get("bom-ref") for x in comps) else "r%d" % n
+        if rnd.random() < .2:
+            c["components"] = [{"name": "in", "bom-ref": "in%d" % n, "properties": [{"name": "is", "value": "in%d" % n}]}]
+        for key in ("evidence", "pedigree"):
+            if rnd.random() < .2:
+                c[key] = {"licenses": [{"expression": "MIT", "bom-ref": "%s%d" % (key, n)}]} if key == "evidence" \
+                    else {"ancestors": [{"name": "a", "bom-ref": "%s%d" % (key, n)}]}
+        c["properties"] = [{"name": k, "value": x} for k, x in props + [("is", own)]]
+        comps.append(c)
+    rnd.shuffle(comps)
+    doc = {"bomFormat": "CycloneDX", "specVersion": rnd.choice(("1.5", "1.6")), "components": comps}
+    names = sorted({x["bom-ref"] for x in holders(doc)} | {x["purl"] for x in comps if "purl" in x})
+    some = lambda: rnd.sample(names, rnd.randint(1, min(4, len(names))))
+    if names:
+        doc["dependencies"] = [{"ref": r, "dependsOn": [x for x in some() if x != r], "provides": [x for x in some() if x != r]} for r in some()]
+        doc["vulnerabilities"] = [{"id": "CVE-1", "affects": [{"ref": r} for r in some()]}]
+        doc["compositions"] = [{"aggregate": "complete", "assemblies": some(), "dependencies": some()}]
+        doc["annotations"] = [{"subjects": some(), "text": "t"}]
+        rnd.choice(comps).setdefault("evidence", {})["identity"] = [{"field": "name", "tools": some()}]
+    return doc
+
+def is_(c):
+    return {p["value"] for p in c.get("properties", []) if p["name"] == "is"} or {c["bom-ref"]}
+
+def targets(doc):
+    """{reference: what the components it names are}"""
+    out = {c["bom-ref"]: is_(c) for c in holders(doc)}
+    for c in doc["components"]:
+        if c.get("purl") and all(c["purl"] != x["bom-ref"] for x in holders(doc)):
+            out[c["purl"]] = out.get(c["purl"], set()) | is_(c)
+    return out
+
+def places(doc):
+    """Every list of references, where it is and what it names."""
+    names, out = targets(doc), []
+    look = lambda refs: [names.get(r, set()) for r in refs]
+    for d in doc.get("dependencies", []):
+        out += [("dependencies", d["ref"], k, d[k]) for k in ("dependsOn", "provides")]
+    for x in doc.get("vulnerabilities", []):
+        out.append(("affects", None, "", [a["ref"] for a in x["affects"]]))
+    for x in doc.get("compositions", []):
+        out += [("compositions", None, k, x[k]) for k in ("assemblies", "dependencies")]
+    out += [("annotations", None, "", x["subjects"]) for x in doc.get("annotations", [])]
+    return names, out
+
+wrong, folded = [], 0
+def check(ok, what):
+    if not ok:
+        wrong.append((i, what))
+for i in range(600):
+    before = document()
+    json.dump(before, open(path, "w"))
+    with contextlib.redirect_stdout(io.StringIO()):
+        v.main(["", path])
+    after = json.load(open(path))
+    folded += len(before["components"]) - len(after["components"])
+    refs = [c["bom-ref"] for c in holders(after)]
+    check(len(refs) == len(set(refs)), "a bom-ref is repeated")
+    check({x for c in before["components"] for x in is_(c)} == {x for c in after["components"] for x in is_(c)}, "a package is gone")
+    check(all(len(is_(c)) < 2 for c in after["components"]), "two packages are one")
+    (old, was), (new, now) = places(before), places(after)
+    used = []
+    rewrite(copy.deepcopy(after), lambda r: used.append(r) or r)
+    check(all(r in new for r in used), "a reference names nothing")
+    for place, ref, key, items in now:
+        check(len(items) == len(set(items)), place + " repeats a reference")
+        check(ref not in items, "a component depends on itself")
+    for place, ref, key, items in was:
+        for r in items:
+            if ref is not None and old[ref] & old[r]:
+                continue
+            check(any(p == place and k == key and (ref is None or new.get(f, set()) & old[ref]) and any(new.get(x, set()) & old[r] for x in t)
+                      for p, f, k, t in now), "%s lost %s" % (place, r))
+print(wrong[:3] if wrong else "ok" if folded > 300 else "only %d folded" % folded)
+PY
+)
+[ "$got" = ok ] && pass "in 600 generated documents every reference still names the same package, once, and no package is lost" \
+    || fail "generated documents" "$got"
+# D says it is another owner's or another release, in the folder of a copy that
+# is folded into A, or in A's own.
+got=$(python3 - "$LIB/vendored-upstream.py" "$WORK/owner.json" <<'PY'
+import json, subprocess, sys
+script, path = sys.argv[1:]
+def entry(ref, name, key, folder, **more):
+    props = [{"name": key, "value": folder}] + [{"name": "cdx:vendored", "value": "true"}] * (key == "cdx:vendored:path")
+    return {k: v for k, v in dict(type="library", name=name, properties=props, **{"bom-ref": ref}, **more).items() if v}
+out = []
+for order, name, ref, key, more in (
+        ("ABDC", "zlib-1.2.13", "B", "cdx:vendored:path", {"version": "1.2.13", "purl": "pkg:generic/other/zlib@1.2.13"}),
+        ("ADCB", "ZLIB", "", "cdx:cmake:subprojectDir", {"purl": "pkg:github/madler/zlib@v1.2.11"}),
+        ("CBDA", "ZLIB", "", "cdx:cmake:subprojectDir", {"purl": "pkg:generic/other/zlib@1.2.13"})):
+    for order, folder in ((order, "b"), ("AD", "a")):
+        comps = {"A": entry("A", "zlib", "cdx:vendored:path", "a", version="1.2.13"),
+                 "B": entry(ref, name, "cdx:vendored:path", "b", version="1.2.13", components=[{"type": "library", "name": "nested", "bom-ref": "N"}]),
+                 "C": entry("C", "zlib", "cdx:cmake:subprojectDir", "b"), "D": entry("D", "zlib", key, folder, **more)}
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [comps[x] for x in order]}, open(path, "w"))
+        subprocess.run([sys.executable, script, path], check=True, capture_output=True)
+        out.append([c["purl"] for c in json.load(open(path))["components"] if c.get("bom-ref") == "D"] == [more["purl"]])
+print(out)
+PY
+)
+[ "$got" = "[True, True, True, True, True, True]" ] \
+    && pass "an entry whose purl states another owner or release than the copy stays as it is" || fail "purls that contradict the copy" "$got"
+# Joining keeps a 1.5 document's one identity object, and an expression alone.
+cat > "$WORK/cme.cdx.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.5","components":[
+ {"type":"library","name":"zlib","version":"1.2.13","bom-ref":"v","purl":"pkg:generic/zlib@1.2.13","licenses":[{"license":{"id":"Zlib"}}],
+  "evidence":{"identity":{"field":"name","confidence":0.4}},"properties":[{"name":"cdx:vendored","value":"true"}]},
+ {"type":"library","name":"zlib","version":"1.2.13","bom-ref":"o","purl":"pkg:github/madler/zlib@v1.2.13","licenses":[{"expression":"Zlib OR MIT"}],
+  "evidence":{"identity":{"field":"purl","confidence":0.9}}}]}
+EOF
+python3 "$LIB/vendored-upstream.py" "$WORK/cme.cdx.json" > /dev/null
+got=$(jq -c '[.components[] | .licenses, .evidence.identity.field, .evidence.licenses]' "$WORK/cme.cdx.json")
+[ "$got" = '[[{"license":{"id":"Zlib"}}],"name",[{"expression":"Zlib OR MIT"}]]' ] \
+    && pass "a joined entry stays valid: one identity object in CycloneDX 1.5, and a license expression apart from other licenses" \
+    || fail "joined entry shape" "$got"
+
 # shard: closing summary
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

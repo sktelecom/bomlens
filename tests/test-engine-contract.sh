@@ -2330,6 +2330,22 @@ UB2="$(new_run upstream-binary-off empty)"
     && pass "ENRICH_UPSTREAM_PURL=false leaves the purls alone and records the step as disabled" \
     || fail "upstream-purl off: $(jq -c '[.steps[] | select(.id == "upstream-purl")]' "$UB2/bomlens-result.json" 2>&1)"
 
+echo "== a library copied into a CMake project without a license file reaches the SBOM =="
+# What cdxgen writes for such a tree when nothing else is found: no component.
+D="$(new_run cmake-copy empty)"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[],"dependencies":[]}' > "$D/demo_1.0_bom.json"
+CMS="$WORK/cmake-copy-src"
+mkdir -p "$CMS/third_party/zlib-1.2.13" "$CMS/libs/net"
+echo 'project(telcod VERSION 3.2.1 LANGUAGES C)' > "$CMS/CMakeLists.txt"
+echo 'project(zlib C)' > "$CMS/third_party/zlib-1.2.13/CMakeLists.txt"
+echo 'project(net C)' > "$CMS/libs/net/CMakeLists.txt"
+echo 'int x;' | tee "$CMS/third_party/zlib-1.2.13/adler32.c" > "$CMS/libs/net/net.c"
+run_engine "$D" "$ROOT_DIR/docker/lib" SOURCE_ROOT="$CMS"
+[ "$(jq -c '[.components[] | [.name, .version, .purl]]' "$D/demo_1.0_bom.json" 2>/dev/null)" = '[["zlib","1.2.13","pkg:github/madler/zlib@v1.2.13"]]' ] \
+    && ! grep -q "SBOM has 0 components" "$D.log" \
+    && pass "the copy is in the final SBOM, the project's own subproject is not, and the scan is not called empty" \
+    || fail "copied CMake project: $(jq -c '.components' "$D/demo_1.0_bom.json" 2>&1)" "$(tail -5 "$D.log")"
+
 echo "== a step that failed during generation degrades generate =="
 # A firmware syft pass or a resolver in build-prep.sh that failed is recorded
 # only in the SBOM (bomlens:pipeline-step-failed); the run must not read
