@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A root filesystem or container image scan of a Debian or Ubuntu system no longer lists each kernel module of the distribution kernel package as its own unversioned `pkg:generic` component. A firmware scan of a merged-`/usr` system (where `/lib` links to `usr/lib`) no longer misses that the kernel package owns them. A module no package owns, such as a vendor driver, is still listed with the kernel version.
+- A root filesystem or container image scan of a Debian or Ubuntu system no longer lists each kernel module of the distribution kernel package as its own unversioned `pkg:generic` component. A firmware scan of a merged-`/usr` system (where `/lib` links to `usr/lib`) no longer misses that the kernel package owns them. A module is left out only when a package listed in the SBOM owns every file it was found at; any other, such as a vendor driver, is still listed with the kernel version.
 - The web UI vulnerability table no longer collapses its Severity, CVSS and EPSS columns in a narrow window, and its header row no longer covers the first rows there.
 - A long value in a component's detail wraps inside the detail instead of widening the table.
 - SPDX exports keep component hashes.

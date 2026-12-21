@@ -1327,6 +1327,8 @@ case "$SCAN_MODE" in
             rm -f ${IMAGE_SOURCE_TMPL:+"$IMAGE_SOURCE_TMPL"} ${IMAGE_SOURCE_JSON:+"$IMAGE_SOURCE_JSON"}
             IMAGE_SOURCE_TMPL=""; IMAGE_SOURCE_JSON=""
         fi
+        # Each package's file list, to tell which files a package owns.
+        PACKAGE_SYFT_JSON="$(mktemp 2>/dev/null)" && _img_extra+=(-o "syft-json=$PACKAGE_SYFT_JSON") || PACKAGE_SYFT_JSON=""
         _img_rc=0
         syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
             > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
@@ -1365,11 +1367,12 @@ case "$SCAN_MODE" in
         fi
         rm -f "$IMAGE_SYFT_LOG"
         # Kernel modules a package owns are listed once, as that package
-        # (package-owned.sh). No directory here: the SBOM's file components,
-        # which syft writes by their real path, say what a package owns.
+        # (package-owned.sh). No directory here: syft's records name each
+        # file a package owns by its real path.
         # shellcheck source=docker/lib/package-owned.sh
         . "$LIBDIR/package-owned.sh"
-        settle_scanned_modules "$OUTPUT_FILE" "" image
+        settle_scanned_modules "$OUTPUT_FILE" "" image "$PACKAGE_SYFT_JSON"
+        rm -f ${PACKAGE_SYFT_JSON:+"$PACKAGE_SYFT_JSON"}
         # An archive with no repository tag is named by syft after its path in
         # this container (/target/<file>); name it after the file instead.
         case "$TARGET_IMAGE" in
@@ -1444,10 +1447,18 @@ EOF
         # cause (permission denied, unreadable path, ...) is otherwise invisible.
         # It must stay off stdout, which carries the SBOM JSON on success.
         ROOTFS_SYFT_LOG=$(mktemp)
-        if ! syft "dir:$TARGET_DIR" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+        # Each package's file list, to tell which files a package owns. An
+        # extra: when it cannot be written, the scan is run once more without.
+        _rootfs_extra=()
+        PACKAGE_SYFT_JSON="$(mktemp 2>/dev/null)" && _rootfs_extra=(-o "syft-json=$PACKAGE_SYFT_JSON") || PACKAGE_SYFT_JSON=""
+        rootfs_syft() {
+            syft "dir:$TARGET_DIR" -o "cyclonedx-json@$CDX_SPEC_VERSION" "$@" \
                 --exclude './proc/**' --exclude './sys/**' \
                 --exclude './dev/**' --exclude './run/**' \
-                > "$OUTPUT_FILE" 2>"$ROOTFS_SYFT_LOG"; then
+                > "$OUTPUT_FILE" 2>"$ROOTFS_SYFT_LOG"
+        }
+        if ! rootfs_syft "${_rootfs_extra[@]}" \
+           && { [ "${#_rootfs_extra[@]}" -eq 0 ] || ! rootfs_syft; }; then
             echo "[ERROR] syft directory scan failed." >&2
             [ -s "$ROOTFS_SYFT_LOG" ] && cat "$ROOTFS_SYFT_LOG" >&2
             rm -f "$ROOTFS_SYFT_LOG"
@@ -1458,7 +1469,8 @@ EOF
         # (package-owned.sh).
         # shellcheck source=docker/lib/package-owned.sh
         . "$LIBDIR/package-owned.sh"
-        settle_scanned_modules "$OUTPUT_FILE" "$TARGET_DIR" rootfs
+        settle_scanned_modules "$OUTPUT_FILE" "$TARGET_DIR" rootfs "$PACKAGE_SYFT_JSON"
+        rm -f ${PACKAGE_SYFT_JSON:+"$PACKAGE_SYFT_JSON"}
         ;;
 
     FIRMWARE)

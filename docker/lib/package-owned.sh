@@ -21,25 +21,35 @@
 # vermagic as its version: an in-tree module is built from that kernel release,
 # and an out-of-tree one (a vendor's driver) is still listed for review.
 #
-# The owned paths come from three places:
-#   - syft's package records in its syft-json output (apk, dpkg, rpm, alpm and
-#     the rest keep a file list);
-#   - opkg's per-package `.list` files, which syft does not read;
-#   - the `file` components of the CycloneDX SBOM itself: syft lists the files
-#     a package owns there, by their real path. This is the only source in a
-#     ROOTFS or IMAGE scan, and the one that survives a merged-/usr layout.
+# Two records say which package owns a file:
+#   - syft's syft-json output: the file list each package record carries (apk,
+#     dpkg, rpm, alpm and the rest keep one), and the "contains" relationship
+#     from a package to a file, which names the file by its real path;
+#   - opkg's per-package `.list` files, which syft does not read.
+# Either counts only when the package itself is in the SBOM being settled. A
+# file list outlives its package (a removed package leaves its .list behind),
+# and dropping a component on the word of a package the SBOM does not list
+# would lose the software altogether. A `file` component of the SBOM is not a
+# record of ownership: syft writes one for every file it read a component from.
 # A package database records the path the package installed to (/lib/modules/
 # on Debian 12), while the scan reads the file where it is (/usr/lib/modules/,
 # since /lib is a symbolic link to usr/lib). When the root's top-level lib, bin,
 # sbin, lib32, lib64 or libx32 is such a link, the /usr form of each listed path
 # is owned too.
 
-# owned_files <syft-json> <root> [cdx]: the paths, relative to <root> and
-# without a leading slash, that an installed package lists as its own. Either
-# of <syft-json> and <cdx> may be empty or missing; <root> may be empty when no
-# directory is at hand (an image read by reference).
+# owned_files <syft-json> <root> <cdx>: the paths, relative to <root> and
+# without a leading slash, that a package listed in <cdx> owns. <syft-json> may
+# be empty or missing; <root> may be empty when no directory is at hand (an
+# image read by reference). Nothing is owned without <cdx>.
 owned_files() {
-    local syft_json="$1" root="$2" cdx="${3:-}" d top merged=""
+    local syft_json="$1" root="$2" cdx="${3:-}" d top merged="" names
+    [ -n "$cdx" ] && [ -s "$cdx" ] || return 0
+    names="$(mktemp 2>/dev/null)" || return 0
+    # The packages of a dpkg-format database (opkg's status file is one).
+    jq -r '.components[]?
+        | select(((.purl // "") | test("^pkg:(deb|opkg|openwrt)/"))
+                 or any(.properties[]?; .name == "syft:package:type" and (.value == "deb" or .value == "opkg")))
+        | .name // empty' "$cdx" > "$names" 2>/dev/null || : > "$names"
     if [ -n "$root" ] && [ -d "$root" ]; then
         for top in lib bin sbin lib32 lib64 libx32; do
             if [ -L "$root/$top" ]; then
@@ -51,15 +61,30 @@ owned_files() {
     fi
     {
         if [ -n "$syft_json" ] && [ -s "$syft_json" ]; then
-            jq -r '.artifacts[]? | (.metadata.files // [])[]? | .path // empty' "$syft_json" 2>/dev/null || true
+            jq -r --slurpfile c "$cdx" '
+                def nv: (.name // "") + "\u0000" + (.version // "");
+                def set(f): map(f | select(. != null and . != "") | {key: ., value: true}) | from_entries;
+                ([$c[0].components[]?
+                  | select(.type != "file" and .type != "operating-system")
+                  | select(any(.properties[]?; .name == "syft:package:type" and .value == "linux-kernel-module") | not)]) as $pkgs
+                | ($pkgs | set(.purl)) as $purls
+                | ($pkgs | set(nv)) as $nvs
+                | ([.artifacts[]?
+                    | select(.type != "linux-kernel-module")
+                    | select(if (.purl // "") != "" then $purls[.purl] // false else $nvs[nv] // false end)]) as $owners
+                | ($owners | set(.id)) as $ids
+                | ([.files[]? | select(.id != null) | {key: .id, value: (.location.path // "")}] | from_entries) as $paths
+                | ($owners[] | .metadata | objects | .files | arrays | .[] | objects | .path // empty),
+                  (.artifactRelationships[]? | select(.type == "contains" and ($ids[.parent] // false)) | $paths[.child] // empty)
+            ' "$syft_json" 2>/dev/null || true
         fi
-        if [ -n "$cdx" ] && [ -s "$cdx" ]; then
-            jq -r '.components[]? | select(.type == "file") | .name // empty' "$cdx" 2>/dev/null || true
-        fi
-        if [ -n "$root" ]; then
+        if [ -n "$root" ] && [ -s "$names" ]; then
             for d in "$root/usr/lib/opkg/info" "$root/var/lib/opkg/info" "$root/lib/opkg/info"; do
                 [ -d "$d" ] || continue
-                find "$d" -maxdepth 1 -type f -name '*.list' -exec cat {} + 2>/dev/null || true
+                find "$d" -maxdepth 1 -type f -name '*.list' -exec awk '
+                    FILENAME == ARGV[1] { listed[$0] = 1; next }
+                    FNR == 1 { pkg = FILENAME; sub(/^.*\//, "", pkg); sub(/\.list$/, "", pkg) }
+                    pkg in listed' "$names" {} + 2>/dev/null || true
             done
         fi
     } | sed -e 's#^/*##' -e 's#[[:space:]]*$##' | awk 'NF' \
@@ -67,9 +92,10 @@ owned_files() {
             BEGIN { n = split(merged, m, " "); for (i = 1; i <= n; i++) top[m[i]] = 1 }
             { print; split($0, p, "/"); if (p[1] in top) print "usr/" $0 }' \
       | sort -u
+    rm -f "$names"
 }
 
-# owned_set <syft-json> <root> <out> [cdx]: owned_files as a JSON object,
+# owned_set <syft-json> <root> <out> <cdx>: owned_files as a JSON object,
 # path -> true.
 owned_set() {
     owned_files "$1" "$2" "${4:-}" | jq -R -s 'split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries' > "$3" 2>/dev/null \
@@ -77,7 +103,7 @@ owned_set() {
 }
 
 # settle_kernel_modules <cdx> <owned-set>: drop the kernel module components
-# whose .ko file a package owns; give the rest the kernel version and a purl
+# whose .ko file a package owns at every recorded location; give the rest the kernel version and a purl
 # that carries it. In place; the file is left as it was if jq fails.
 settle_kernel_modules() {
     local cdx="$1" owned="$2"
@@ -86,14 +112,15 @@ settle_kernel_modules() {
         ($o[0] // {}) as $owned
         | def prop($n): first(.properties[]? | select(.name == $n) | .value) // null;
           def kmod: prop("syft:package:type") == "linux-kernel-module";
-          def ko_path: (first(.properties[]? | select(.name | test("^syft:location:[0-9]+:path$")) | .value)
-                        // prop("syft:metadata:path") // "") | ltrimstr("/");
+          def ko_paths: [.properties[]? | select(.name | test("^syft:location:[0-9]+:path$")) | .value // ""]
+                        | map(ltrimstr("/"));
+          def is_owned: ko_paths as $p | ($p | length) > 0 and all($p[]; $owned[.] // false);
         if (.components | type) != "array" then . else
-        ([.components[] | select(kmod and (ko_path as $p | $p != "" and ($owned[$p] // false))) | .["bom-ref"] // empty]) as $gone
+        ([.components[] | select(kmod and is_owned) | .["bom-ref"] // empty]) as $gone
         | .components |= map(
             if kmod | not then .
-            elif (ko_path as $p | $p != "" and ($owned[$p] // false)) then empty
-            elif ((.version // "") == "") and ((prop("syft:metadata:kernelVersion") // "") | test("^[0-9]")) then
+            elif is_owned then empty
+            elif ((.version // "") | . == "" or . == "UNKNOWN") and ((prop("syft:metadata:kernelVersion") // "") | test("^[0-9]")) then
                 prop("syft:metadata:kernelVersion") as $kv
                 | .version = $kv
                 | if ((.purl // "") | test("^pkg:generic/[^@?#]+([?#].*)?$"))
@@ -127,19 +154,19 @@ kernel_module_count() {
     jq '[.components[]? | select(any(.properties[]?; .name == "syft:package:type" and .value == "linux-kernel-module"))] | length' "$1" 2>/dev/null || echo 0
 }
 
-# settle_scanned_modules <cdx> <root> <label>: the ROOTFS and IMAGE form of the
-# firmware step above, for an SBOM syft wrote from a package database. <root>
-# is the scanned directory, or empty for an image read by reference (then the
-# SBOM's own file components are the only ownership record). Prints what it
-# left out. FW_DROP_OWNED=false turns it off, as for a firmware scan.
+# settle_scanned_modules <cdx> <root> <label> <syft-json>: the ROOTFS and IMAGE
+# form of the firmware step above, for an SBOM syft wrote from a package
+# database, with the package records it wrote beside it. <root> is the scanned
+# directory, or empty for an image read by reference. Prints what it left out.
+# FW_DROP_OWNED=false turns it off, as for a firmware scan.
 settle_scanned_modules() {
-    local cdx="$1" root="$2" label="$3" owned before after
+    local cdx="$1" root="$2" label="$3" syft_json="${4:-}" owned before after
     [ "${FW_DROP_OWNED:-true}" != "false" ] || return 0
     [ -s "$cdx" ] || return 0
     before=$(kernel_module_count "$cdx")
     [ "${before:-0}" -gt 0 ] || return 0
     owned="$(mktemp 2>/dev/null)" || return 0
-    owned_set "" "$root" "$owned" "$cdx"
+    owned_set "$syft_json" "$root" "$owned" "$cdx"
     settle_kernel_modules "$cdx" "$owned"
     rm -f "$owned"
     after=$(kernel_module_count "$cdx")

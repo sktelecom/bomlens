@@ -2539,18 +2539,18 @@ OWN="$(mktemp -d)"
 mkdir -p "$OWN/root/usr/lib/opkg/info"
 printf '/lib/modules/6.1.0/e1000.ko\n/usr/lib/libold.so.1\n' > "$OWN/root/usr/lib/opkg/info/kmod-e1000.list"
 cat > "$OWN/pkg.syft.json" <<'EOF2'
-{"artifacts":[{"name":"kmod-bnx2","type":"apk","metadata":{"files":[{"path":"/lib/modules"},{"path":"/lib/modules/6.1.0/bnx2.ko"}]}},
-              {"name":"libc","type":"apk","metadata":{"files":[{"path":"/lib/libc.so"}]}}]}
+{"artifacts":[{"name":"kmod-bnx2","version":"6.1.0-r1","type":"apk","purl":"pkg:apk/openwrt/kmod-bnx2@6.1.0-r1","metadata":{"files":[{"path":"/lib/modules"},{"path":"/lib/modules/6.1.0/bnx2.ko"}]}},
+              {"name":"libc","version":"1.2.5","type":"apk","metadata":{"files":[{"path":"/lib/libc.so"}]}}]}
 EOF2
 kmod() {
     printf '{"type":"library","name":"%s","purl":"pkg:generic/%s","bom-ref":"pkg:generic/%s?package-id=1","properties":[{"name":"syft:location:0:path","value":"/lib/modules/6.1.0/%s.ko"},{"name":"syft:metadata:kernelVersion","value":"6.1.0"},{"name":"syft:package:type","value":"linux-kernel-module"}]}' "$1" "$1" "$1" "$1"
 }
-printf '{"components":[%s,%s,%s,{"type":"library","name":"kmod-bnx2","version":"6.1.0-r1","purl":"pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"}]}' \
+printf '{"components":[%s,%s,%s,{"type":"library","name":"kmod-bnx2","version":"6.1.0-r1","purl":"pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"},{"type":"library","name":"libc","version":"1.2.5"},{"type":"library","name":"kmod-e1000","version":"6.1.0-1","purl":"pkg:opkg/kmod-e1000@6.1.0-1"}]}' \
     "$(kmod bnx2)" "$(kmod e1000)" "$(kmod oot)" > "$OWN/pkg.json"
-owned_set "$OWN/pkg.syft.json" "$OWN/root" "$OWN/owned.json"
+owned_set "$OWN/pkg.syft.json" "$OWN/root" "$OWN/owned.json" "$OWN/pkg.json"
 settle_kernel_modules "$OWN/pkg.json" "$OWN/owned.json"
 got=$(jq -c '[.components[] | [.name, .version, .purl]]' "$OWN/pkg.json")
-[ "$got" = '[["oot","6.1.0","pkg:generic/oot@6.1.0"],["kmod-bnx2","6.1.0-r1","pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"]]' ] \
+[ "$got" = '[["oot","6.1.0","pkg:generic/oot@6.1.0"],["kmod-bnx2","6.1.0-r1","pkg:apk/openwrt/kmod-bnx2@6.1.0-r1"],["libc","1.2.5",null],["kmod-e1000","6.1.0-1","pkg:opkg/kmod-e1000@6.1.0-1"]]' ] \
     && pass "kernel modules an apk or opkg package owns are dropped; an unowned one gets the kernel version and a versioned purl" \
     || fail "kernel module settlement" "$got"
 printf '[{"name":"musl","evidence":{"occurrences":[{"location":"lib/libc.so"}]}},
@@ -2562,8 +2562,8 @@ got=$(jq -c 'map(.name)' "$OWN/elf.json")
     && pass "a presence-only library is dropped only when a package owns every file it was found in" \
     || fail "presence-only ownership" "$got"
 # No package database at all: nothing owned, nothing dropped (a bare busybox rootfs).
-owned_set "$OWN/none.syft.json" "$OWN/empty" "$OWN/none.json"
 printf '{"components":[%s]}' "$(kmod bnx2)" > "$OWN/bare.json"
+owned_set "$OWN/none.syft.json" "$OWN/empty" "$OWN/none.json" "$OWN/bare.json"
 settle_kernel_modules "$OWN/bare.json" "$OWN/none.json"
 [ "$(jq -c '[.components[] | .version]' "$OWN/bare.json")" = '["6.1.0"]' ] \
     && pass "with no package database every module stays, versioned" \
@@ -2573,37 +2573,60 @@ settle_kernel_modules "$OWN/bare.json" "$OWN/none.json"
 mkdir -p "$OWN/merged/usr/lib/modules/6.1.0"
 ln -s usr/lib "$OWN/merged/lib"
 cat > "$OWN/deb.syft.json" <<'EOF2'
-{"artifacts":[{"name":"linux-image-6.1.0","type":"deb","metadata":{"files":[{"path":"/lib/modules/6.1.0/kernel/e1000.ko"}]}}]}
+{"artifacts":[{"id":"p1","name":"linux-image-6.1.0","version":"6.1.0-1","type":"deb","metadata":{"files":[{"path":"/lib/modules/6.1.0/kernel/e1000.ko"}]}}]}
 EOF2
 umod() {
     printf '{"type":"library","name":"%s","purl":"pkg:generic/%s","bom-ref":"km-%s","properties":[{"name":"syft:location:0:path","value":"/usr/lib/modules/6.1.0/%s.ko"},{"name":"syft:metadata:kernelVersion","value":"6.1.0"},{"name":"syft:package:type","value":"linux-kernel-module"}]}' "$1" "$1" "$1" "$2"
 }
-printf '{"components":[%s,%s],"dependencies":[{"ref":"root","dependsOn":["km-e1000","km-vendor"]},{"ref":"km-e1000","dependsOn":[]}]}' \
+KIMG='{"type":"library","name":"linux-image-6.1.0","version":"6.1.0-1","bom-ref":"kimg"}'
+printf '{"components":[%s,%s,'"$KIMG"'],"dependencies":[{"ref":"root","dependsOn":["km-e1000","km-vendor"]},{"ref":"km-e1000","dependsOn":[]}]}' \
     "$(umod e1000 kernel/e1000)" "$(umod vendor extra/vendor)" > "$OWN/deb.json"
-owned_set "$OWN/deb.syft.json" "$OWN/merged" "$OWN/deb-owned.json"
+owned_set "$OWN/deb.syft.json" "$OWN/merged" "$OWN/deb-owned.json" "$OWN/deb.json"
 settle_kernel_modules "$OWN/deb.json" "$OWN/deb-owned.json"
 got=$(jq -c '[[.components[] | .name], .dependencies]' "$OWN/deb.json")
-[ "$got" = '[["vendor"],[{"ref":"root","dependsOn":["km-vendor"]}]]' ] \
+[ "$got" = '[["vendor","linux-image-6.1.0"],[{"ref":"root","dependsOn":["km-vendor"]}]]' ] \
     && pass "on a merged-/usr root a module the package lists under /lib is owned at /usr/lib, and its graph entries go too" \
     || fail "merged-/usr ownership" "$got"
 # Without the link the /usr form is not owned: a separate /usr/lib tree keeps its module.
 mkdir -p "$OWN/split/lib" "$OWN/split/usr/lib"
-owned_set "$OWN/deb.syft.json" "$OWN/split" "$OWN/split-owned.json"
+owned_set "$OWN/deb.syft.json" "$OWN/split" "$OWN/split-owned.json" "$OWN/deb.json"
 [ "$(jq -c 'keys' "$OWN/split-owned.json")" = '["lib/modules/6.1.0/kernel/e1000.ko"]' ] \
     && pass "a root without a merged /usr owns only the listed path" \
     || fail "split /usr ownership" "$(cat "$OWN/split-owned.json")"
-# A ROOTFS or IMAGE scan has no syft-json: the SBOM's own file components,
-# written by their real path, are the ownership record.
-printf '{"components":[%s,{"type":"file","name":"/usr/lib/modules/6.1.0/kernel/e1000.ko"}]}' "$(umod e1000 kernel/e1000)" > "$OWN/img.json"
-settle_scanned_modules "$OWN/img.json" "" image > "$OWN/img.log"
-[ "$(jq -c '[.components[] | .type]' "$OWN/img.json")" = '["file"]' ] && grep -q 'left out 1 kernel module' "$OWN/img.log" \
-    && pass "an image scan drops a module its own file components show a package owns, and says so" \
+# A ROOTFS or IMAGE scan reads the package records syft wrote beside the SBOM.
+# With no directory at hand (an image), the "contains" relationship names the
+# file by its real path.
+printf '%s' '{"artifacts":[{"id":"p1","name":"linux-image-6.1.0","version":"6.1.0-1","type":"deb","metadata":{"files":[{"path":"/lib/modules/6.1.0/kernel/e1000.ko"}]}}],"files":[{"id":"f1","location":{"path":"/usr/lib/modules/6.1.0/kernel/e1000.ko"}}],"artifactRelationships":[{"parent":"p1","child":"f1","type":"contains"}]}' > "$OWN/img.syft.json"
+printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" > "$OWN/img.json"
+settle_scanned_modules "$OWN/img.json" "" image "$OWN/img.syft.json" > "$OWN/img.log"
+[ "$(jq -c '[.components[] | .name]' "$OWN/img.json")" = '["linux-image-6.1.0"]' ] && grep -q 'left out 1 kernel module' "$OWN/img.log" \
+    && pass "an image scan drops a module syft's package records own, and says so" \
     || fail "image scan module settlement" "$(cat "$OWN/img.json" "$OWN/img.log")"
-FW_DROP_OWNED=false settle_scanned_modules "$OWN/deb.json" "" image > "$OWN/off.log"
-[ ! -s "$OWN/off.log" ] && pass "FW_DROP_OWNED=false leaves a ROOTFS or IMAGE SBOM as syft wrote it" \
+# A package the SBOM does not list owns nothing: neither a .list file it left
+# behind nor syft's record of it. A file component is no owner either.
+mkdir -p "$OWN/stale/usr/lib/opkg/info"
+printf '/usr/lib/modules/6.1.0/extra/vendor.ko\n' > "$OWN/stale/usr/lib/opkg/info/stale.list"
+printf '{"components":[%s,%s,{"type":"file","name":"/usr/lib/modules/6.1.0/kernel/e1000.ko"},{"type":"library","name":"kept","version":"1","purl":"pkg:opkg/kept@1"}]}' \
+    "$(umod e1000 kernel/e1000)" "$(umod vendor extra/vendor)" > "$OWN/stale.json"
+settle_scanned_modules "$OWN/stale.json" "$OWN/stale" rootfs "$OWN/deb.syft.json" > "$OWN/stale.log"
+[ "$(jq -c '[.components[] | .name]' "$OWN/stale.json")" = '["e1000","vendor","/usr/lib/modules/6.1.0/kernel/e1000.ko","kept"]' ] && [ ! -s "$OWN/stale.log" ] \
+    && pass "a module stays when the package that lists it is not in the SBOM" \
+    || fail "stale ownership record" "$(cat "$OWN/stale.json" "$OWN/stale.log")"
+# Recorded at two places, owned at one of them: it stays.
+printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" \
+    | jq -c '.components[0].properties += [{"name":"syft:location:1:path","value":"/opt/vendor/e1000.ko"}]' > "$OWN/two.json"
+settle_scanned_modules "$OWN/two.json" "" image "$OWN/img.syft.json" > /dev/null
+[ "$(jq -c '[.components[] | .name]' "$OWN/two.json")" = '["e1000","linux-image-6.1.0"]' ] \
+    && pass "a module found at a second place no package owns stays" \
+    || fail "module with two locations" "$(cat "$OWN/two.json")"
+printf '{"components":[%s,%s]}' "$(umod e1000 kernel/e1000)" "$KIMG" > "$OWN/off.json"
+cp "$OWN/off.json" "$OWN/off.before.json"
+FW_DROP_OWNED=false settle_scanned_modules "$OWN/off.json" "" image "$OWN/img.syft.json" > "$OWN/off.log"
+[ ! -s "$OWN/off.log" ] && cmp -s "$OWN/off.json" "$OWN/off.before.json" \
+    && pass "FW_DROP_OWNED=false leaves a ROOTFS or IMAGE SBOM as syft wrote it" \
     || fail "FW_DROP_OWNED=false" "$(cat "$OWN/off.log")"
-grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "\$TARGET_DIR" rootfs' "$ROOT_DIR/docker/entrypoint.sh" \
-    && grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "" image' "$ROOT_DIR/docker/entrypoint.sh" \
+grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "\$TARGET_DIR" rootfs "\$PACKAGE_SYFT_JSON"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && grep -q 'settle_scanned_modules "\$OUTPUT_FILE" "" image "\$PACKAGE_SYFT_JSON"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "the ROOTFS and IMAGE scans settle kernel modules too" \
     || fail "entrypoint.sh does not settle kernel modules in ROOTFS and IMAGE"
 rm -rf "$OWN"
