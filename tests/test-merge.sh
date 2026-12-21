@@ -134,6 +134,84 @@ else
     grep -q "not a CycloneDX component type" "$WORK/rt.err" && pass "an unknown root type is refused" || fail "root type message" "$(cat "$WORK/rt.err")"
 fi
 
+echo "== bom-refs two inputs share are kept apart =="
+# reached <file>: every component name the product reaches, sorted.
+reached() {
+    jq -c '(.dependencies | map({key: .ref, value: .dependsOn}) | from_entries) as $d
+        | ([.components[] | recurse(.components[]?)] | map({key: .["bom-ref"], value: .name}) | from_entries) as $n
+        | {seen: [], todo: [.metadata.component["bom-ref"]]}
+        | until(.todo == []; .todo[0] as $r | .todo |= .[1:]
+            | if (.seen | index($r)) then . else .seen += [$r] | .todo += ($d[$r] // []) end)
+        | [.seen[1:][] | $n[.]] | sort' "$1"
+}
+unique_refs() {
+    jq -e '[.. | objects | .["bom-ref"]? // empty] | length == (unique | length)' "$1" >/dev/null
+}
+layer_doc() {  # layer_doc <root name> <root ref> <library name> <library ref>
+    printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"%s","version":"1","bom-ref":"%s"}},"components":[{"type":"library","name":"%s","version":"1","bom-ref":"%s"}],"dependencies":[{"ref":"%s","dependsOn":["%s"]}]}' \
+        "$1" "$2" "$3" "$4" "$2" "$4"
+}
+layer_doc a root liba lib > "$WORK/ra.json"
+layer_doc b root libb lib > "$WORK/rb.json"
+bash "$MERGE" "$out" "prod" "1" "$WORK/ra.json" "$WORK/rb.json" >/dev/null 2>&1
+{ [ "$(reached "$out")" = '["a","b","liba","libb"]' ] && unique_refs "$out" \
+    && [ "$(jq -c '[.dependencies[] | select(.ref == "root") | .dependsOn[]]' "$out")" = '["lib"]' ]; } \
+    && pass "two inputs that use the same refs keep both roots, both libraries and their own edges" \
+    || fail "shared refs" "$(jq -c '[.components[]["bom-ref"]], .dependencies' "$out")"
+layer_doc a root liba liba-ref > "$WORK/ra.json"
+layer_doc b liba-ref libb lib > "$WORK/rb.json"
+bash "$MERGE" "$out" "prod" "1" "$WORK/ra.json" "$WORK/rb.json" >/dev/null 2>&1
+{ [ "$(reached "$out")" = '["a","b","liba","libb"]' ] && unique_refs "$out"; } \
+    && pass "a root whose ref another input gives to a library is kept apart" \
+    || fail "root and library share a ref" "$(jq -c '[.components[]["bom-ref"]], .dependencies' "$out")"
+layer_doc a "bomlens-root:prod@1" liba lib > "$WORK/ra.json"
+bash "$MERGE" "$out" "prod" "1" "$WORK/ra.json" "$WORK/rb.json" >/dev/null 2>&1
+{ [ "$(reached "$out")" = '["a","b","liba","libb"]' ] && unique_refs "$out"; } \
+    && pass "no component keeps the ref of the product root" \
+    || fail "product ref taken" "$(jq -c '[.components[]["bom-ref"]], .dependencies' "$out")"
+
+echo "== a kept component without a bom-ref gets one =="
+cat > "$WORK/noref.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"a","version":"1","bom-ref":"ra"}},
+ "components":[{"type":"library","name":"shared","version":"1","purl":"pkg:generic/shared@1"}],
+ "dependencies":[{"ref":"ra","dependsOn":["pkg:generic/shared@1"]}]}
+EOF
+cat > "$WORK/withref.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"b","version":"1","bom-ref":"rb"}},
+ "components":[{"type":"library","name":"shared","version":"1","purl":"pkg:generic/shared@1","bom-ref":"other"},{"type":"library","name":"local","version":"1","bom-ref":"local"}],
+ "dependencies":[{"ref":"rb","dependsOn":["other"]},{"ref":"other","dependsOn":["local"]}]}
+EOF
+bash "$MERGE" "$out" "prod" "1" "$WORK/noref.json" "$WORK/withref.json" >/dev/null 2>&1
+{ [ "$(reached "$out")" = '["a","b","local","shared"]' ] \
+    && [ "$(jq '[.dependencies[] | select(.dependsOn | index("pkg:generic/shared@1"))] | length' "$out")" = 2 ]; } \
+    && pass "both roots reach the shared component and what it depends on" \
+    || fail "representative without a ref" "$(jq -c .dependencies "$out")"
+
+echo "== nested components and a merged SBOM merged again =="
+jq '.metadata.component.components = [{"type":"library","name":"inroot","version":"1","bom-ref":"nested"}]
+    | .components += [{"type":"library","name":"plain","version":"1","bom-ref":"plain","properties":[{"name":"bomlens:layerRoot","value":"false"}]}]' \
+    "$WORK/withref.json" > "$WORK/nested.json"
+bash "$MERGE" "$WORK/once.json" "prod" "1" "$WORK/noref.json" "$WORK/nested.json" >/dev/null 2>&1
+[ "$(reached "$WORK/once.json")" = '["a","b","inroot","local","shared"]' ] \
+    && pass "a component nested in a layer's root is listed and reached from it" \
+    || fail "nested in the root" "$(reached "$WORK/once.json")"
+got=$(jq -c '[.dependencies[] | select(.ref == "bomlens-root:prod@1") | .dependsOn[]]' "$WORK/once.json")
+[ "$got" = '["ra","rb"]' ] && pass "a layerRoot property with another value does not make a layer root" || fail "layerRoot false" "$got"
+layer_doc c rc libc lib > "$WORK/rc.json"
+bash "$MERGE" "$out" "suite" "1" "$WORK/once.json" "$WORK/rc.json" >/dev/null 2>&1
+got=$(jq -c '[.dependencies[] | select(.ref == "bomlens-root:suite@1") | .dependsOn[]]' "$out")
+{ [ "$got" = '["bomlens-root:prod@1","rc"]' ] && [ "$(reached "$out")" = '["a","b","c","inroot","libc","local","prod","shared"]' ]; } \
+    && pass "merging again links the product to its own inputs, not to the layers inside them" \
+    || fail "merge of a merge" "$got $(reached "$out")"
+jq '.components[0].components = [{"type":"library","name":"kid-a","version":"1","bom-ref":"ka"}]' "$WORK/withref.json" > "$WORK/kid1.json"
+jq '.components[0].components = [{"type":"library","name":"kid-a","version":"1","bom-ref":"k1"},{"type":"library","name":"kid-b","version":"1","bom-ref":"k2"}]
+    | .dependencies += [{"ref":"local","dependsOn":["k1","k2"]}]' "$WORK/withref.json" > "$WORK/kid2.json"
+bash "$MERGE" "$out" "prod" "1" "$WORK/kid1.json" "$WORK/kid2.json" >/dev/null 2>&1
+{ [ "$(jq -c '[.components[] | select(.name == "shared") | .components[].name]' "$out")" = '["kid-a","kid-b"]' ] \
+    && [ "$(jq -c '[.dependencies[] | select(.ref == "local") | .dependsOn[]] | sort' "$out")" = '["k2","ka"]' ]; } \
+    && pass "what is nested in a dropped duplicate moves to the kept component, edges included" \
+    || fail "nested in a duplicate" "$(jq -c '.components, .dependencies' "$out")"
+
 echo "== MERGE_ROOT_FROM: ML-BOM keeps its spec and root, renamed to the caller =="
 # The AI path merges an application SBOM into a 1.7 ML-BOM without downgrading
 # it to 1.6 or losing the model root; the generator's ephemeral job-id root name

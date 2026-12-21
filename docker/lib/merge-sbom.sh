@@ -28,7 +28,10 @@
 # product root depends on every layer root, so the merged graph reaches each
 # layer from the product and the layers' own edges from their roots still
 # point at something. A layer root without a bom-ref gets
-# bomlens-layer:<index>:<name>@<version>. When dedupe keeps one of two
+# bomlens-layer:<index>:<name>@<version>, and a component without one its purl.
+# A bom-ref two inputs both use (or the product's own) is changed in the later
+# input, with that input's edges, before the inputs are joined
+# (merge-layer.py). When dedupe keeps one of two
 # components with the same purl, the dropped one's bom-ref is rewritten to the
 # kept one's in every edge, and an edge to a ref no component carries is
 # dropped, so no dependency points at nothing. Without it (the merges a scan
@@ -112,6 +115,13 @@ if [ -n "$MERGE_ROOT_FROM" ] && [ -s "$MERGE_ROOT_FROM" ] && jq empty "$MERGE_RO
     fi
 fi
 
+# The product root's bom-ref, reserved with the refs nested in a preserved root:
+# no component of an input may take one of them.
+PRODUCT_REF=$(jq -r --arg n "$NAME" --arg v "$VERSION" '.["bom-ref"] // ("bomlens-root:" + $n + "@" + $v)' "$ROOT_META_FILE" 2>/dev/null)
+[ -n "$PRODUCT_REF" ] && [ "$PRODUCT_REF" != "null" ] || PRODUCT_REF="bomlens-root:$NAME@$VERSION"
+jq --arg product "$PRODUCT_REF" '[$product, (.components[]? | .. | objects | .["bom-ref"]? // empty)] | unique' \
+    "$ROOT_META_FILE" > "$WORK/used-refs.json"
+
 # Collect each input's components into a temp file, tagging each with its source
 # layer. Drop components without a real name (syft's empty "os:unknown" noise). A
 # malformed input is skipped with a warning rather than aborting the whole merge.
@@ -132,23 +142,19 @@ for f in "$@"; do
     # layer of itself.
     IS_BASE=false
     [ -n "$MERGE_ROOT_FROM" ] && [ "$f" -ef "$MERGE_ROOT_FROM" ] && [ "$(cat "$ROOT_META_FILE")" != "null" ] && IS_BASE=true
-    [ "$LAYER_ROOTS" = true ] || IS_BASE=true
-    jq -c --arg L "$LAYER" --arg i "$i" --argjson base "$IS_BASE" '
+    if [ "$LAYER_ROOTS" = true ]; then
+        python3 "$SCRIPT_DIR/merge-layer.py" "$f" "$LAYER" "$i" "$IS_BASE" "$PRODUCT_REF" "$WORK/used-refs.json" \
+            "$WORK/comps-$i.json" "$WORK/deps-$i.json" "$WORK/layer-root-$i.json"
+        valid=$((valid + 1))
+        i=$((i + 1))
+        continue
+    fi
+    jq -c --arg L "$LAYER" '
         def tag: .properties = ((.properties // []) + [{name: "bomlens:layer", value: $L}]);
-        ( if $base or ((.metadata.component | type) != "object") or ((.metadata.component.name // "") == "") then []
-          else [ .metadata.component
-                 | del(.components)
-                 | .["bom-ref"] = (.["bom-ref"] // ("bomlens-layer:" + $i + ":" + .name + "@" + (.version // "")))
-                 | tag
-                 | .properties += [{name: "bomlens:layerRoot", value: "true"}] ]
-          end )
-        + [ .components[]?
-            | select((.name // "") != "")
-            | tag ]' \
+        [ .components[]?
+          | select((.name // "") != "")
+          | tag ]' \
         "$f" > "$WORK/comps-$i.json"
-    # The layer root ref, for the product root to depend on.
-    jq -r '.[] | select(any(.properties[]?; .name == "bomlens:layerRoot")) | .["bom-ref"]' \
-        "$WORK/comps-$i.json" > "$WORK/root-$i.txt"
     # Keep each layer's dependency graph so the merged BOM retains transitive
     # edges (a mandatory SKT conformance check; dropping them fails it).
     jq -c '[ .dependencies[]? ]' "$f" > "$WORK/deps-$i.json"
@@ -170,20 +176,38 @@ fi
 # rewrites it later.
 # A layer root is never merged with another component: it stands for its
 # layer. The refs of the components dedupe drops are kept as a map to the
-# kept component's ref, for the edges below.
-jq -s "$(cat "$SCRIPT_DIR/os-purl-form.jq")"'
+# kept component's ref, for the edges below. What is nested in a dropped
+# component goes to the kept one, unless the kept one holds the same already.
+jq -s --argjson layered "$LAYER_ROOTS" "$(cat "$SCRIPT_DIR/os-purl-form.jq")"'
+    def key: if (.purl | type) == "string" then (.purl | os_purl_form(true))
+             else ((.name // "") + "@" + (.version // "")) end;
+    def is_root: any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true");
+    def inside: .components[]? | recurse(.components[]?);
     add
-    | group_by(if any(.properties[]?; .name == "bomlens:layerRoot") then ("layer-root:" + .["bom-ref"])
-               elif (.purl | type) == "string" then (.purl | os_purl_form(true))
-               else ((.name // "") + "@" + (.version // "")) end)
-    | { comps: map(.[0]),
-        refmap: ([ .[] | .[0]["bom-ref"] as $keep | .[1:][] | .["bom-ref"] // empty
-                   | select(. != $keep and $keep != null) | {key: ., value: $keep} ] | from_entries) }
+    | group_by(if is_root then ("layer-root:" + (.["bom-ref"] // key)) else key end)
+    | map(if ($layered | not) or length == 1 then {kept: .[0], dropped: .[1:], nested: {}} else
+            . as $g
+            | (reduce ($g[1:][] | .components[]?) as $c ($g[0];
+                 ($c | key) as $k
+                 | if any(.components[]?; key == $k) then . else .components = ((.components // []) + [$c]) end)) as $kept
+            | {kept: $kept, dropped: $g[1:],
+               nested: ([$kept | inside | select(.["bom-ref"] != null) | {key: key, value: .["bom-ref"]}] | reverse | from_entries)}
+          end)
+    | { comps: map(.kept),
+        refmap: ([ .[] | . as $m
+                   | ( .dropped[] | {key: .["bom-ref"], value: $m.kept["bom-ref"]} ),
+                     ( if ($m.nested | length) == 0 then empty else
+                         .dropped[] | inside | {key: .["bom-ref"], value: $m.nested[key]} end )
+                   | select(.key != null and .value != null and .key != .value) ] | from_entries) }
     | .comps |= sort_by(.purl // ((.name // "") + "@" + (.version // "")))
 ' "$WORK"/comps-*.json > "$WORK/merged-all.json"
 jq '.comps' "$WORK/merged-all.json" > "$WORK/merged.json"
 jq '.refmap' "$WORK/merged-all.json" > "$WORK/refmap.json"
-cat "$WORK"/root-*.txt 2>/dev/null | awk 'NF' | jq -R . | jq -s 'unique' > "$WORK/layer-roots.json"
+if [ "$LAYER_ROOTS" = true ]; then
+    jq -s 'add | unique' "$WORK"/layer-root-*.json > "$WORK/layer-roots.json"
+else
+    echo '[]' > "$WORK/layer-roots.json"
+fi
 
 NTOTAL=$(jq 'length' "$WORK/merged.json")
 
@@ -191,8 +215,6 @@ NTOTAL=$(jq 'length' "$WORK/merged.json")
 # keeps transitive-dependency information. bom-refs rarely collide across
 # ecosystems (pkg:rpm vs pkg:npm …); when the same ref appears in more than one
 # layer, its dependsOn lists are unioned. Entries with no edges are dropped.
-PRODUCT_REF=$(jq -r --arg n "$NAME" --arg v "$VERSION" '.["bom-ref"] // ("bomlens-root:" + $n + "@" + $v)' "$ROOT_META_FILE" 2>/dev/null)
-[ -n "$PRODUCT_REF" ] && [ "$PRODUCT_REF" != "null" ] || PRODUCT_REF="bomlens-root:$NAME@$VERSION"
 jq -s --slurpfile refmap "$WORK/refmap.json" --slurpfile comps "$WORK/merged.json" \
       --slurpfile roots "$WORK/layer-roots.json" --arg product "$PRODUCT_REF" --argjson layered "$LAYER_ROOTS" '
     if ($layered | not) then
