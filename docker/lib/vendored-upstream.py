@@ -33,15 +33,22 @@ For each vendored component this step:
   - folds any other component for the same release of the same repository into
     the vendored one, however that component spells its name, version or purl
     (madler/zlib v1.2.13 and zlib 1.2.13), so that a package is listed once.
+    One that states two releases, a part of the repository or another source
+    stays, and so does one whose nested references the joined entry cannot hold.
+
+Every reference to a folded entry, by bom-ref or by purl, moves to the component
+that stays.
 
 The SBOM is changed in place. Prints what it changed.
 """
 
+import copy
 import importlib.util
 import json
 import os
 import re
 import sys
+from collections import Counter
 from urllib.parse import unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -195,34 +202,49 @@ def with_version(cpe, version):
     return ":".join(parts)
 
 
+def known_repos(by_name):
+    """The table's entries by repository purl."""
+    known = {}
+    for entries in by_name.values():
+        for e in entries:
+            known.setdefault(e["purl"], []).append(e)
+    return known
+
+
 def release_of(up, by_name, by_cpe, known, c):
-    """The upstream purl a component means, as the table spells it, or None.
-    known: the table's entries by repository purl."""
+    """The upstream purl a component means, as the table spells it, or None: also
+    when what it states of its project or version does not agree."""
     if not isinstance(c, dict) or c.get("type", "library") not in up.PACKAGE_TYPES:
         return None
-    text = {k: c[k] if isinstance(c.get(k), str) else "" for k in ("name", "group", "version", "purl")}
-    repo, _, tag = text["purl"].split("?", 1)[0].split("#", 1)[0].partition("@")
-    repo, tag = repo.lower(), unquote(tag)
+    name, group, version, purl = (c[k].strip() if isinstance(c.get(k), str) else "" for k in ("name", "group", "version", "purl"))
+    base, _, subpath = purl.partition("#")
+    base, _, qualifiers = base.partition("?")
+    if "_url=" in qualifiers:  # fetched from the address it states
+        return None
+    repo, _, tag = base.partition("@")
+    repo, tag, name = repo.lower(), unquote(tag), name.lower()
     if repo and up.purl_type(repo) != "generic":
-        entries, version = known.get(repo, []), tag or text["version"]
-    else:
-        name = text["name"].lower()
-        full = name if "/" in name or not text["group"] else "%s/%s" % (text["group"].lower(), name)
-        version = text["version"] or tag
-        if "/" in full:
-            entries, name = known.get("pkg:github/" + full, []), full.rsplit("/", 1)[1]
-        else:
-            if name not in by_name and repo:
-                name = unquote(repo.rsplit("/", 1)[1])
-            entries = up.pick_entries(by_name, by_cpe, [name], c.get("cpe"))
-        if not cpe_agrees(up, by_name, by_cpe, name, c.get("cpe")):
+        if subpath:  # a part of the repository
             return None
-    for e in entries:
-        built = up.build_tag(e, re.sub(r"^v(?=\d)", "", version.strip()))
-        if built:
-            return "%s@%s" % (e["purl"], built)
-    # The purl states the tag itself (curl-8_5_0).
-    return "%s@%s" % (repo, tag) if repo in known and tag else None
+        entries = known.get(repo, [])
+    else:
+        full = name if "/" in name or not group else "%s/%s" % (group.lower(), name)
+        in_purl = unquote(repo.partition("/")[2])
+        if "/" in full or "/" in in_purl:
+            owned = {x for x in (full, in_purl) if "/" in x}
+            entries = known.get("pkg:github/" + owned.pop(), []) if len(owned) == 1 else []
+            name = name.rsplit("/", 1)[-1]
+        else:
+            found = [up.pick_entries(by_name, by_cpe, [n], c.get("cpe")) for n in (name, in_purl) if n in by_name]
+            entries = found[0] if found and all(x == found[0] for x in found) else []
+        if not cpe_agrees(up, by_name, by_cpe, name if name in by_name else in_purl.rsplit("/", 1)[-1], c.get("cpe")):
+            return None
+    releases = set()
+    for stated in (version, tag, cpe_version(c).replace("\\", "")):
+        if stated not in ("", "*", "-"):
+            built = (up.build_tag(e, re.sub(r"^v(?=\d)", "", stated)) for e in entries)
+            releases.add(next((x for x in built if x), stated))
+    return "%s@%s" % (entries[0]["purl"], releases.pop()) if entries and len(releases) == 1 else None
 
 
 def carry_over(extra, target, one_identity=False):
@@ -262,6 +284,15 @@ def carry_over(extra, target, one_identity=False):
             target[key] = value
 
 
+def joined(extra, target, one_identity):
+    """target with what extra says, or None when a reference inside one of them
+    would be lost."""
+    both = copy.deepcopy(target)
+    carry_over(extra, both, one_identity)
+    inside = {x["bom-ref"] for c in (extra, target) for x in holders(c) if x is not c}
+    return both if inside <= {x["bom-ref"] for x in holders(both)} else None
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
@@ -276,12 +307,20 @@ def main(argv):
     by_name, by_cpe, _ = up.load_table()
 
     named = set()
-    for d in doc.get("dependencies") or []:
-        if isinstance(d, dict):
-            named.add(d.get("ref"))
-            named.update(x for k in ("dependsOn", "provides") for x in as_list(d.get(k)) if isinstance(x, str))
+    rewrite(doc, lambda ref: named.add(ref) or ref)
+    uses = Counter(c["bom-ref"] for c in holders(doc))
+    refs = set(uses)
+    refmap = {}
 
-    refs = {c["bom-ref"] for c in holders(doc)}
+    def keep_purl(c, purl):
+        """An edge can name a component by its purl. Make the purl a reference to c."""
+        if purl in named and purl not in refs:
+            refs.add(purl)
+            if c.get("bom-ref"):
+                refmap[purl] = c["bom-ref"]
+            else:
+                c["bom-ref"] = purl
+
     one_identity = doc.get("specVersion") == "1.5"
     renamed = repurled = folded = repeated = 0
     by_dir = {}
@@ -305,10 +344,7 @@ def main(argv):
                          if not (isinstance(p, dict) and p.get("name") in ("bomlens:purlSource", "bomlens:originalPurl"))]
                 if old:
                     props.append({"name": "bomlens:originalPurl", "value": old})
-                    # An edge can name a component with no bom-ref by its purl.
-                    if not c.get("bom-ref") and old in named and old not in refs:
-                        c["bom-ref"] = old
-                        refs.add(old)
+                    keep_purl(c, old)
                 props.append({"name": "bomlens:purlSource", "value": up.PURL_SOURCE})
                 c["properties"] = props
                 c["purl"] = new
@@ -319,17 +355,19 @@ def main(argv):
 
     # The unversioned CMake subproject entry for a project a vendored component
     # in the same folder already stands for.
-    refmap = {}
-
     def fold(c, target):
-        ref = c.get("bom-ref") or (c.get("purl") if c.get("purl") in named and c.get("purl") not in refs else None)
-        if ref and not target.get("bom-ref"):
-            if target.get("purl") in named:
-                refmap[target["purl"]] = ref
-            target["bom-ref"] = ref
-        elif ref and ref != target["bom-ref"]:
-            refmap[ref] = target["bom-ref"]
-        carry_over(c, target, one_identity)
+        """True when target now stands for c."""
+        both = joined(c, target, one_identity) if uses[c.get("bom-ref")] < 2 else None
+        if both is None:
+            return False
+        target.clear()
+        target.update(both)
+        for x in (c, target):
+            keep_purl(x, x.get("purl"))
+        if c.get("bom-ref"):
+            if target.setdefault("bom-ref", c["bom-ref"]) != c["bom-ref"]:
+                refmap[c["bom-ref"]] = target["bom-ref"]
+        return True
 
     kept = []
     for c in comps:
@@ -337,17 +375,13 @@ def main(argv):
         target = None
         if d and not is_vendored(c) and not (c.get("version") or "").strip():
             target = next((t for t in by_dir.get(d, []) if same_project(up, by_name, by_cpe, c, t)), None)
-        if target is not None:
-            fold(c, target)
+        if target is not None and fold(c, target):
             folded += 1
             continue
         kept.append(c)
 
     # Another component for a release a vendored one stands for.
-    upstream, known = {}, {}
-    for entries in by_name.values():
-        for e in entries:
-            known.setdefault(e["purl"], []).append(e)
+    upstream, known = {}, known_repos(by_name)
     for c in kept:
         if is_vendored(c) and prop(c, "bomlens:purlSource") == up.PURL_SOURCE:
             upstream.setdefault(release_of(up, by_name, by_cpe, known, c), c)
@@ -356,25 +390,30 @@ def main(argv):
         comps, kept = kept, []
         for c in comps:
             target = upstream.get(release_of(up, by_name, by_cpe, known, c), c)
-            if target is c:
+            if target is c or not fold(c, target):
                 kept.append(c)
             else:
-                fold(c, target)
                 repeated += 1
     doc["components"] = kept
     if refmap:
+        def final(ref):
+            # A component can be folded into one that is folded in turn.
+            while ref in refmap:
+                ref = refmap[ref]
+            return ref
+
         deps = []
         merged = {}
         for d in doc.get("dependencies") or []:
             if not isinstance(d, dict):
                 continue
-            ref = refmap.get(d.get("ref"), d.get("ref"))
+            ref = final(d.get("ref"))
             entry = dict(d, ref=ref)
             for key in ("dependsOn", "provides"):
                 if key in d or key == "dependsOn":
                     entry[key] = []
                     for r in as_list(d.get(key)):
-                        r = refmap.get(r, r)
+                        r = final(r)
                         if r != ref and r not in entry[key]:
                             entry[key].append(r)
             if ref in merged:
@@ -385,7 +424,10 @@ def main(argv):
             merged[ref] = entry
             deps.append(entry)
         doc["dependencies"] = deps
-        rewrite({k: v for k, v in doc.items() if k != "dependencies"}, lambda ref: refmap.get(ref, ref))
+        rewrite({k: v for k, v in doc.items() if k != "dependencies"}, final)
+        for v in as_list(doc.get("vulnerabilities")):
+            if isinstance(v, dict) and isinstance(v.get("affects"), list):
+                v["affects"] = union([], v["affects"])
 
     if renamed or repurled or folded or repeated:
         tmp = path + ".vendored.tmp"

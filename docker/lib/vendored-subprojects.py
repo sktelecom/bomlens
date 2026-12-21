@@ -29,10 +29,16 @@ the source folder is not read, and a folder that cannot be read is left out
 alone.
 
 The version is the one in the folder name, else the one project() states. When
-the two differ, the component gets none. The same release copied into several
-folders is one component with each folder's path. The component has the properties cdxgen
-gives a copied library (cdx:vendored, cdx:vendored:path), so vendored-upstream.py
-sets its upstream purl, and bomlens:source = cmake-subproject.
+the two differ (1.2 and 1.2.0 do not), the component gets none. The same release
+copied into several folders is one component with each folder's path; two
+versions are one release only when the upstream table gives them one tag. The
+component has the properties cdxgen gives a copied library (cdx:vendored,
+cdx:vendored:path), so vendored-upstream.py sets its upstream purl, and
+bomlens:source = cmake-subproject.
+
+A folder is left out when the SBOM has a component for it or for a copied
+library around it, or one for the same release: of the same repository in the
+table, else of the same name and version without another ecosystem or owner.
 
 The SBOM is changed in place only when something is added.
 """
@@ -42,7 +48,7 @@ import json
 import os
 import re
 import sys
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -64,6 +70,7 @@ PROJECT = re.compile(r"^[ \t]*project\s*\(", re.I | re.M)
 COMMENT = re.compile(r'"[^"\n]*"|#(?:\[(=*)\[)?')
 ARGUMENT = re.compile(r'\s+|"((?:[^"\\]|\\.)*)"|([^\s()"]+)', re.S)
 VARIABLE = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
+SET = re.compile(r"^[ \t]*set\s*\(\s*([A-Za-z0-9_]+)\s+\"?([^\s\"()$]+)", re.I | re.M)
 STATED = re.compile(r"v?(\d+(?:\.\d+)+[a-z]?)", re.I)
 # project() names that differ from the name the project is released under, as
 # read in the CMakeLists.txt of each release: project() name -> release names.
@@ -80,11 +87,11 @@ PROJECT_NAMES = {
 }
 
 
-def load_table():
-    spec = importlib.util.spec_from_file_location("upstream_purl", os.path.join(HERE, "upstream-purl.py"))
+def load_vendored():
+    spec = importlib.util.spec_from_file_location("vendored_upstream", os.path.join(HERE, "vendored-upstream.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.load_table()[0]
+    return mod
 
 
 def inside(root, path):
@@ -128,10 +135,11 @@ def cmake_project(path):
             args.append(m.group(m.lastindex))
         pos = m.end()
     name = args[0] if args else ""
-    var = VARIABLE.fullmatch(name)
-    if var:
-        m = re.search(r"^[ \t]*set\s*\(\s*%s\s+\"?([^\s\"()$]+)" % var.group(1), text, re.I | re.M)
-        name = m.group(1) if m else ""
+    if "$" in name:
+        values = {}
+        for m in SET.finditer(text):
+            values.setdefault(m.group(1), m.group(2))
+        name = VARIABLE.sub(lambda m: values.get(m.group(1), m.group()), name)
     if not plain(name) or "$" in name:
         return None
     v = STATED.fullmatch(args[args.index("VERSION", 1) + 1]) if "VERSION" in args[1:-1] else None
@@ -213,21 +221,37 @@ def text_of(value):
     return value if isinstance(value, str) else ""
 
 
-def covered(doc, table):
-    """The folders and (project, version) pairs the SBOM's components already list."""
-    paths, names = [], set()
+def covered(doc):
+    """The folders the SBOM's components stand for, and those of copied libraries."""
+    folders, libraries = set(), set()
     for c in doc["components"]:
         if not isinstance(c, dict) or c.get("type") == "file":
             continue
-        purl = re.match(r"pkg:(?:generic|github)/([^?#@]+)@([^?#]+)", text_of(c.get("purl")))
-        for name, version in [(text_of(c.get("name")), text_of(c.get("version")))] \
-                + ([(unquote(purl.group(1)), unquote(purl.group(2)))] if purl else []):
-            # A repository is named owner/name.
-            names.add((project_key(name.rsplit("/", 1)[-1], table), plain_version(version)))
         for p in c.get("properties") or []:
             if isinstance(p, dict) and p.get("name") in ("cdx:vendored:path", "cdx:cmake:sourceDir", "cdx:cmake:subprojectDir"):
-                paths.append(text_of(p.get("value")).strip("/"))
-    return [p for p in paths if p and p != "."], names
+                (libraries if p["name"] == "cdx:vendored:path" else folders).add(text_of(p.get("value")).strip("/"))
+    return folders | libraries, libraries
+
+
+def release_key(vendored):
+    """A function giving what release a component is: the upstream purl, else name
+    and version, or None when its purl or group names another source."""
+    up = vendored.load_upstream()
+    by_name, by_cpe, _ = up.load_table()
+    known = vendored.known_repos(by_name)
+
+    def key(c):
+        release = vendored.release_of(up, by_name, by_cpe, known, c)
+        if release or not isinstance(c, dict) or c.get("type", "library") not in up.PACKAGE_TYPES:
+            return release
+        name, purl = text_of(c.get("name")).lower(), text_of(c.get("purl"))
+        if c.get("group") or "_url=" in purl or (purl and not re.match(r"pkg:generic/[^/?#]+(?:[?#]|$)", purl)) \
+                or (name in by_name and not vendored.cpe_agrees(up, by_name, by_cpe, name, c.get("cpe"))):
+            return None
+        versions = vendored.stated_versions(c) or {""}
+        return (name, versions.pop()) if len(versions) == 1 else None
+
+    return key, by_name
 
 
 def identity(spec, rel):
@@ -253,14 +277,14 @@ def main(argv):
         doc = json.load(fh)
     if not isinstance(doc, dict) or not isinstance(doc.setdefault("components", []), list):
         return 0
-    table = load_table()
-    paths, names = covered(doc, table)
+    release_of, table = release_key(load_vendored())
+    folders, libraries = covered(doc)
+    listed = {release_of(c) for c in doc["components"]}
     refs = {c["bom-ref"] for c in holders(doc)}
     added, by_release = [], {}
     for rel, name, version in find(src, table):
-        release = (project_key(name, table), plain_version(version))
-        if release in names \
-                or any((rel + "/").startswith(p + "/") or (p + "/").startswith(rel + "/") for p in paths):
+        release = release_of({"name": name, "version": version})
+        if release in listed or rel in folders or any(rel.startswith(p + "/") for p in libraries):
             continue
         where = {"name": "cdx:vendored:path", "value": rel}
         if version and release in by_release:
