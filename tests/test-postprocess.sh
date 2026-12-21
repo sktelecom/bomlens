@@ -18703,6 +18703,47 @@ python3 "$LIB/vendored-upstream.py" "$WORK/vend8.cdx.json" > /dev/null
 got=$(jq -c '[.components[] | select(.name == "zlib") | .cpe]' "$WORK/vend8.cdx.json")
 [ "$got" = '["cpe:2.3:a:zlib:zlib:1.2.13:rc1:*:*:*:*:*:*"]' ] \
     && pass "a CPE field only the folded entry states is kept" || fail "joined CPE" "$got"
+# "-" (not applicable) is a stated value in every field; "*" (any) states none.
+got=$(python3 - "$LIB/vendored-upstream.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("v", sys.argv[1])
+v = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(v)
+base = ["a", "zlib", "zlib", "1.2.13"] + ["*"] * 7
+def cpe(at, value):
+    return "cpe:2.3:" + ":".join(base[:at] + [value] + base[at + 1:])
+wrong = []
+for at in range(11):
+    for one, two, agree in (("-", "x", False), ("x", "-", False), ("x", "y", False), ("-", "-", True), ("x", "X", True),
+                            ("*", "-", True), ("-", "*", True), ("*", "x", True), ("x", "*", True)):
+        if v.cpes_agree(cpe(at, one), cpe(at, two)) != agree:
+            wrong.append((at, one, two))
+        if agree:
+            kept = {"cpe": cpe(at, two)}
+            v.carry_over({"cpe": cpe(at, one)}, kept)
+            if kept["cpe"] != cpe(at, one if two == "*" else two):
+                wrong.append((at, one, two, kept["cpe"]))
+print(wrong)
+PY
+)
+[ "$got" = "[]" ] && pass "every CPE field: two stated values keep entries apart, and a stated one is never changed" || fail "CPE fields" "$got"
+got=""
+while read -r extra kept; do
+    jq --arg e "$extra" --arg k "$kept" '.components[0].cpe = $e | if $k == "" then . else .components[2].cpe = $k end' "$WORK/vend4.cdx.json" > "$WORK/vend10.cdx.json"
+    python3 "$LIB/vendored-upstream.py" "$WORK/vend10.cdx.json" > /dev/null
+    got="$got $(jq -r '[.components[] | select(.name == "zlib") | .cpe // "none"] | join(",")' "$WORK/vend10.cdx.json")"
+done <<'EOF'
+cpe:2.3:a:zlib:zlib:*:rc1:*:*:*:*:*:* cpe:2.3:a:zlib:zlib:1.2.13:-:*:*:*:*:*:*
+cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:* cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*
+cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:*
+cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:* cpe:/a:zlib:zlib:1.2.13:rc%2b1
+cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:* cpe:/a:zlib:zlib:1.2.13:-
+EOF
+want=" cpe:2.3:a:zlib:zlib:*:rc1:*:*:*:*:*:*,cpe:2.3:a:zlib:zlib:1.2.13:-:*:*:*:*:*:*"
+want="$want cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:*,cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:* cpe:2.3:a:zlib:zlib:-:*:*:*:*:*:*:*,none"
+want="$want cpe:2.3:a:zlib:zlib:*:*:*:*:*:*:*:*,cpe:/a:zlib:zlib:1.2.13:rc%2b1 cpe:/a:zlib:zlib:1.2.13:-"
+[ "$got" = "$want" ] && pass "a CMake entry whose CPE contradicts the copy stays, and a CPE it adds nothing to stays as written" \
+    || fail "contradicting CPE fields" "$got"
 # Only fields that hold a reference follow a folded entry.
 jq '.components[2]["bom-ref"] = "v" | .components[1] += {description: "cmake-zlib", evidence: {identity: [{field: "name", tools: ["cmake-zlib"]}]}}
     | .annotations = [{subjects: ["cmake-zlib"], annotator: {individual: {name: "cmake-zlib"}}, timestamp: "2026-01-01T00:00:00Z", text: "cmake-zlib"}]

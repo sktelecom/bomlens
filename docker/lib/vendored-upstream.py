@@ -118,11 +118,21 @@ def cpe_parts(cpe):
 
 
 def cpes_agree(a, b):
-    """True when no field of one CPE contradicts the same field of the other."""
+    """True when no field of one CPE contradicts the same field of the other.
+
+    "*" (any) states nothing. "-" (not applicable) is a value like any other.
+    The encoded characters and packed fields of a cpe:/ name are not decoded,
+    so one that has them agrees only with itself.
+    """
     pa, pb = cpe_parts(a), cpe_parts(b)
-    if pa is None or pb is None:
+    if pa is None or pb is None or any(x.startswith("cpe:/") and re.search("[%~]", x) for x in (a, b)):
         return a == b
-    return all(x.lower() == y.lower() or x in ("*", "-") or y in ("*", "-") for x, y in zip(pa, pb))
+    return all(x.lower() == y.lower() or "*" in (x, y) for x, y in zip(pa, pb))
+
+
+def cpe_version(c):
+    """The version field of a component's CPE, "*" when it has none."""
+    return (cpe_parts(c.get("cpe")) or ["*"] * 4)[3]
 
 
 def stated_versions(c):
@@ -132,9 +142,8 @@ def stated_versions(c):
     purl = (c.get("purl") or "").split("?", 1)[0].split("#", 1)[0]
     if purl.startswith("pkg:generic/") and "@" in purl.rsplit("/", 1)[-1]:
         found.append(unquote(purl.rsplit("@", 1)[1]))
-    parts = cpe_parts(c.get("cpe"))
-    if parts and parts[3] not in ("*", "-"):
-        found.append(parts[3].replace("\\", ""))
+    if cpe_version(c) not in ("*", "-"):
+        found.append(cpe_version(c).replace("\\", ""))
     return {re.sub(r"^v(?=\d)", "", v.strip().lower()) for v in found if isinstance(v, str) and v.strip()}
 
 
@@ -149,6 +158,9 @@ def same_project(up, by_name, by_cpe, extra, target):
         return False
     versions = stated_versions(extra)
     if versions and len(versions | stated_versions(target)) > 1:
+        return False
+    # "-" says the project has no version, which a copy with one contradicts.
+    if cpe_version(extra) == "-" != cpe_version(target) and stated_versions(target):
         return False
     if extra.get("cpe") and target.get("cpe") and not cpes_agree(extra["cpe"], target["cpe"]):
         return False
@@ -174,7 +186,7 @@ def same_project(up, by_name, by_cpe, extra, target):
 def with_version(cpe, version):
     """A CPE 2.3 that states no version, with the vendored component's."""
     parts = re.split(r"(?<!\\):", cpe)
-    if len(parts) == 13 and parts[0] == "cpe" and parts[1] == "2.3" and parts[5] in ("*", "-") \
+    if len(parts) == 13 and parts[0] == "cpe" and parts[1] == "2.3" and parts[5] == "*" \
             and re.fullmatch(r"[A-Za-z0-9._]+", version or ""):
         parts[5] = version
     return ":".join(parts)
@@ -185,10 +197,10 @@ def carry_over(extra, target):
     if isinstance(extra.get("cpe"), str) and not target.get("cpe"):
         target["cpe"] = with_version(extra["cpe"], target.get("version"))
     elif isinstance(extra.get("cpe"), str) and extra["cpe"] != target["cpe"]:
-        # The two agree, so a field only one of them states completes the other.
+        # The two agree, so a field only the entry states completes the CPE.
         mine, theirs = cpe_parts(target["cpe"]), cpe_parts(extra["cpe"])
-        if mine and theirs:
-            target["cpe"] = "cpe:2.3:" + ":".join(y if x in ("*", "-") else x for x, y in zip(mine, theirs))
+        if mine and theirs and any(x == "*" != y for x, y in zip(mine, theirs)):
+            target["cpe"] = "cpe:2.3:" + ":".join(y if x == "*" else x for x, y in zip(mine, theirs))
     evidence = extra.get("evidence")
     if isinstance(evidence, dict) and evidence:
         have = target.setdefault("evidence", {})
