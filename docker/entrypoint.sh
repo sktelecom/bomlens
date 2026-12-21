@@ -1603,7 +1603,7 @@ EOF
         if [ -z "$MERGE_FILES" ]; then echo "[ERROR] MERGE_FILES required for MERGE mode." >&2; exit 1; fi
         echo "[1/2] Merging layered SBOMs -> $OUTPUT_FILE"
         # shellcheck disable=SC2086
-        if ! bash "$LIBDIR/merge-sbom.sh" "$OUTPUT_FILE" "$PROJECT_NAME" "$PROJECT_VERSION" $MERGE_FILES; then
+        if ! MERGE_LAYER_ROOTS=true bash "$LIBDIR/merge-sbom.sh" "$OUTPUT_FILE" "$PROJECT_NAME" "$PROJECT_VERSION" $MERGE_FILES; then
             echo "[ERROR] SBOM merge failed." >&2; exit 1
         fi
         ;;

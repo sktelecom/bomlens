@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `binarykb.py extract` reads release sources into a per-release cache, with `--jobs` for parallel reads, and `binarykb.py build --cache` builds the binary knowledge base from those entries, so sources can be processed in parts and deleted as they are read.
+- `--merge-type <type>` sets the CycloneDX type of a merged product root, for example `device` or `firmware`.
 - `--components` works with root filesystem, firmware image and container image scans. A declaration names the supplier's own programs by their path in the delivered filesystem (for example `usr/sbin/telcod`). Hashes and file properties come from the delivered file, and a declared ELF program depends on the distribution packages that own the libraries it loads. A container image saved with `docker save` needs no Docker socket for this. One scan of the delivered system then gives the product SBOM, with the first-party exemption of the submission profile.
 - Root filesystem, firmware image and container image scans list the ELF programs and libraries that belong to no package and were not identified in `{Project}_{Version}_components.template.cdx.json`, a declaration file to fill in and pass back with `--components`.
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.
@@ -23,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A merged SBOM keeps each layer's root component, and its product root has a bom-ref and depends on every layer root. Inputs that use the same bom-ref for different components are kept apart. Services and compositions of the inputs are carried over. Before, the product reached no component, and edges from a layer root or a deduplicated package pointed at components that were not in the file.
 - The product of a root filesystem scan now depends on the operating system and the top-level packages. Before, its root reached no component of the SBOM.
 - A root filesystem or container image scan of a Debian or Ubuntu system no longer lists each kernel module of the distribution kernel package as its own unversioned `pkg:generic` component. A firmware scan of a merged-`/usr` system (where `/lib` links to `usr/lib`) no longer misses that the kernel package owns them. A module is left out only when a package listed in the SBOM owns every file it was found at; any other, such as a vendor driver, is still listed with the kernel version.
 - The web UI vulnerability table no longer collapses its Severity, CVSS and EPSS columns in a narrow window, and its header row no longer covers the first rows there.
