@@ -1139,8 +1139,16 @@ def match_bucket(path, names, copies, same):
             if j not in best:
                 at[g[1]].append(j)
         for fpath, js in at.items():
-            for x, j in enumerate(js):
-                for o in js[x + 1:]:
+            if len(js) < 2:
+                continue
+            here = set(js)
+            for j in js:
+                # A match needs a shared literal under the cap, so only files holding one are compared.
+                partners = set()
+                for k in group[j][2]:
+                    if k not in capped:
+                        partners.update(o for o in holders[k] if o > j and o in here)
+                for o in sorted(partners):
                     pair = tuple(sorted((group[j][0], group[o][0])))
                     if pair[0] == pair[1] or fpath in same.get(pair, ()):
                         continue

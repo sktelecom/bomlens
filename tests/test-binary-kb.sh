@@ -1638,6 +1638,30 @@ def _():
     print(f'match_bucket peaks: {peaks}', file=sys.stderr)
     return peaks[256] < 6 * peaks[64]
 
+@check('files at one path are compared only with files that share a literal')
+def _():
+    compared = [0]
+    class Literals(frozenset):
+        def __and__(self, other):
+            compared[0] += 1
+            return frozenset.__and__(self, other)
+    counts = {}
+    b.frozenset = Literals
+    try:
+        for n in (10, 40):
+            p = f'{d}/apart-{n}'
+            bucket(p, [(c, v, b'src/f.c', [f'{c} {v} string {i} of its own' for i in range(3)]) for c in range(1, 21) for v in range(n)]
+                   + [(c, 0, b'src/f.c', S) for c in (1, 2)])
+            compared[0], same = 0, collections.defaultdict(set)
+            b.match_bucket(p, {c: f'c{c}' for c in range(1, 21)}, [], same)
+            counts[n] = compared[0]
+            if dict(same) != {(1, 2): {b'src/f.c'}}:
+                return False
+    finally:
+        del b.frozenset
+    print(f'match_bucket comparisons: {counts}', file=sys.stderr)
+    return counts[40] == counts[10] <= 4
+
 @check('literals over the posting cap are counted, also next to a literal of the file alone')
 def _():
     got = {}
