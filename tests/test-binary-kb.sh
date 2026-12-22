@@ -87,7 +87,7 @@ KB="$TMP/kb/kb.sqlite3"; mkdir -p "$TMP/kb"
 if python3 "$LIB/binarykb.py" build --kb "$TMP/kb.csv" --bg "$TMP/bg" --release test-1 --out "$KB" 2>"$TMP/build.err"; then
     pass "the knowledge base builds from release tarballs"
 else
-    fail "the knowledge base did not build" "$(tail -3 "$TMP/build.err")"
+    fail "the knowledge base did not build" "$(tail -8 "$TMP/build.err")"
 fi
 
 ident() {   # ident <root-name> [extra env...] -> JSON on stdout
@@ -1037,9 +1037,9 @@ head -3 "$P/kb.csv" >"$P/part1.csv"; tail -n +4 "$P/kb.csv" >"$P/part2.csv"
 last="$(tail -1 "$P/part1.csv" | cut -d, -f3)"
 mv "$last" "$P/held"; head -c 100 "$P/held" >"$last"
 if ! python3 "$LIB/binarykb.py" extract --cache "$P/cache" --kb "$P/part1.csv" >/dev/null 2>"$P/cut.err" \
-   && grep -q "$(basename "$last")" "$P/cut.err" && [ "$(ls "$P"/cache/v*/ | wc -l | tr -d ' ')" = 2 ]; then
+   && grep -q "$(basename "$last")" "$P/cut.err" && [ "$(ls "$P"/cache/v*/* | wc -l | tr -d ' ')" = 2 ]; then
     pass "a damaged tarball stops the extraction and leaves no entry for it"
-else fail "a damaged tarball was accepted or lost the finished entries" "$(cat "$P/cut.err"; ls "$P"/cache/v*/)"; fi
+else fail "a damaged tarball was accepted or lost the finished entries" "$(cat "$P/cut.err"; ls "$P"/cache/v*/*)"; fi
 mv "$P/held" "$last"
 python3 "$LIB/binarykb.py" extract --cache "$P/cache" --jobs 4 --kb "$P/part2.csv" --bg "$P/bg" --ref "$TMP/tabs.csv" >"$P/part2.tsv" 2>>"$P/build.err"
 python3 "$LIB/binarykb.py" extract --cache "$P/cache" --jobs 4 --kb "$P/part1.csv" >"$P/part1.tsv" 2>>"$P/build.err"
@@ -1078,7 +1078,8 @@ if cmp -s "$P/one/kb.sqlite3" "$E/first.sqlite3"; then pass "a build into a new 
 else fail "a build into a new cache differs" "$(tail -3 "$E/build.err")"; fi
 
 stamp() { python3 -c 'import os,sys
-for f in sorted(os.listdir(sys.argv[1])): s=os.stat(sys.argv[1]+"/"+f); print(f, s.st_ino, s.st_mtime_ns)' "$E"/c/v*; }
+for d in sys.argv[1:]:
+    for f in sorted(os.listdir(d)): s=os.stat(d+"/"+f); print(f, s.st_ino, s.st_mtime_ns)' "$E"/c/v*; }
 before="$(stamp)"
 ebuild --kb "$E/kb.csv" --out "$E/again.sqlite3"
 if [ -n "$before" ] && [ "$(stamp)" = "$before" ] && cmp -s "$P/one/kb.sqlite3" "$E/again.sqlite3"; then
@@ -1087,7 +1088,7 @@ else fail "a rebuild rewrote its cache or differs"; fi
 
 sha_of() { python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 a="$(sha_of "$E/src/alpha-1.0.tar.gz")"; b="$(sha_of "$E/src/alpha-1.1.tar.gz")"
-cdir="$(echo "$E"/c/v*)"
+cdir="$E/c/v3"
 sed "s|,$E/src/alpha-1.0.tar.gz|,sha256:$a|; s|,$E/src/\(.*\)|,sha256:$(printf %064d 0):$E/src/\1|" "$E/kb.csv" >"$E/named.csv"
 spoil() {   # spoil copy|header: make the entry of alpha 1.0 wrong
     if [ "$1" = copy ]; then cp "$cdir/$b.str" "$cdir/$a.str"
@@ -1109,7 +1110,7 @@ done
 
 printf 'alpha,1.0,sha256:%s:%s\n' "$a" "$E/src/alpha-1.1.tar.gz" >"$E/other.csv"
 if ! python3 "$LIB/binarykb.py" extract --cache "$E/none" --kb "$E/other.csv" >/dev/null 2>"$E/other.err" \
-   && grep -q "the list says $a" "$E/other.err" && [ -z "$(ls "$E"/none/v*/)" ]; then
+   && grep -q "the list says $a" "$E/other.err" && [ -z "$(ls "$E"/none/v*/* 2>/dev/null)" ]; then
     pass "a file that does not have the SHA-256 the list gives is not read"
 else fail "a file with another SHA-256 was accepted" "$(cat "$E/other.err")"; fi
 
@@ -1209,10 +1210,10 @@ if python3 - "$LIB" "$TMP" "$E/swap" <<'PY'
 import os, shutil, sys
 sys.path.insert(0, sys.argv[1]); import binarykb as b
 tmp, work = sys.argv[2:4]
-os.makedirs(work + '/c/v%d' % b.CACHE_FORMAT)
+os.makedirs(work + '/c/v%d' % b.CACHE_FORMATS['str'])
 src = work + '/a.tar.gz'
 shutil.copy(tmp + '/src/alpha-1.0.tar.gz', src)
-want = b.pack_strings(b.source_strings(src))[1]
+want = b.pack_release(src)[1]
 real = b.file_sha256
 def then_replace(f):
     sha = real(f)
@@ -1225,6 +1226,85 @@ sys.exit(0 if b.read_entry(work + '/c', sha, 'str')[b.BODY_AT['str']:] == want e
 PY
 then pass "a source replaced between hashing and reading is not cached under the old hash"
 else fail "the replaced source was cached under the old hash"; fi
+
+# A source file that is another component's file one or more folders deeper, or under a folder named after
+# it, is a copy: its strings count for that component. A copy of a background package and a vendor folder
+# are left out too. Files at the same path in two components (a fork) stay shared, two components with many
+# such files keep all they share, and a subfolder with its own license and build files stays the release's own.
+CP="$TMP/copies"; mkdir -p "$CP"
+if python3 - "$LIB" "$CP" <<'PY' 2>"$CP/test.err"
+import io, json, os, subprocess, sys, tarfile
+lib, d = sys.argv[1:3]
+sys.path.insert(0, lib); import binarykb as b
+def lits(prefix, n=40): return [f'{prefix} literal {i} of the copy rule test' for i in range(n)]
+def c_file(strings): return ('\n'.join(f'const char *s{i} = "{x}";' for i, x in enumerate(strings)) + '\n').encode()
+def tarball(name, files):
+    with tarfile.open(f'{d}/{name}.tar.gz', 'w:gz') as tf:
+        for path, data in files.items():
+            data = data if isinstance(data, bytes) else c_file(data)
+            ti = tarfile.TarInfo(f'{name}/{path}'); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+    return f'{d}/{name}.tar.gz'
+LIBZ, LIBX, APP, OTHER, TOOL, FORK, TREE = (lits(x) for x in ('libz', 'libz extra', 'app own', 'other project', 'app tool', 'fork', 'tree project'))
+NEAR = LIBZ[:5]
+FBTOOL = lits('fork tool')
+TREE10 = {f'core/fork{i}.c': FORK[4 * i:4 * i + 4] for i in range(10)}   # a source tree two forks share
+rows = [('libz', '1.0', tarball('libz-1.0', {'LICENSE': b'libz terms', 'inflate.c': LIBZ, 'src/x.c': LIBX})),
+        ('app', '1.0', tarball('app-1.0', {'LICENSE': b'app terms', 'app.c': APP + NEAR})),
+        ('app', '2.0', tarball('app-2.0', {
+            'LICENSE': b'app terms', 'app.c': APP, 'zlib/inflate.c': LIBZ, 'modules/libz/x.c': LIBX,
+            'deps/other/o.c': OTHER,
+            'tools/LICENSE': b'tool terms', 'tools/configure': b'#!/bin/sh', 'tools/t.c': TOOL,
+            'src/sd-copy/src/basic/u.c': TREE})),
+        ('fa', '1.0', tarball('fa-1.0', {**TREE10, 'apps/fb/tool.c': FBTOOL, 'fa.c': lits('fa')})),
+        ('fb', '1.0', tarball('fb-1.0', {**TREE10, 'apps/tool.c': FBTOOL, 'fb.c': lits('fb')}))]
+with open(f'{d}/kb.csv', 'w') as f:
+    f.writelines(f'{c},{v},{p}\n' for c, v, p in rows)
+os.makedirs(f'{d}/bg')
+os.replace(tarball('sd-1.0', {'src/basic/u.c': TREE}), f'{d}/bg/sd-1.0.tar.gz')
+def build(name, csv, *extra):
+    r = subprocess.run([sys.executable, f'{lib}/binarykb.py', 'build', '--kb', csv, '--bg', f'{d}/bg', '--release', 'copies',
+                        '--out', f'{d}/{name}/kb.sqlite3', *extra], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(r.stderr)
+    return b.KnowledgeBase(f'{d}/{name}/kb.sqlite3')
+kb = build('kb1', f'{d}/kb.csv', '--jobs', '1')
+kb3 = build('kb3', f'{d}/kb.csv', '--jobs', '3', '--cache', f'{d}/cache')
+name = lambda s: sorted(kb.comps[c][0] for c in kb.owners_of([s.encode()]).get(s.encode(), ()))
+# an entry of the format before, which has no files, is still read and taken as all its own
+legacy = b.split_input(open(f'{d}/kb.csv').read().splitlines()[2].split(',')[2])[1]
+sha = b.file_sha256(open(legacy, 'rb'))
+os.remove(b.cache_path(f'{d}/cache', sha, 'str'))
+strings = b.source_strings(legacy)
+recs = sorted(map(b.string_record, strings))
+counts = [0] * b.PARTS
+for r in recs:
+    counts[r[0]] += 1
+import itertools, struct
+b.write_entry(f'{d}/cache', sha, 'str2', (struct.pack(f'<{b.PARTS}I', *itertools.accumulate(counts)), b''.join(recs)))
+open(f'{d}/old.csv', 'w').write(open(f'{d}/kb.csv').read().replace(legacy, 'sha256:' + sha))
+old = build('old', f'{d}/old.csv', '--cache', f'{d}/cache')
+oname = lambda s: sorted(old.comps[c][0] for c in old.owners_of([s.encode()]).get(s.encode(), ()))
+checks = {
+    'a copied file belongs to its component': name(LIBZ[10]) == ['libz'],
+    'a file under a folder named after the component is a copy': name(LIBX[10]) == ['libz'],
+    'a string the carrier has in its own file stays shared': name(NEAR[0]) == ['app', 'libz'],
+    'the carrier keeps its own strings': name(APP[0]) == ['app'],
+    'a vendor folder is left out': name(OTHER[0]) == [],
+    'a subfolder with its own license and build files stays': name(TOOL[0]) == ['app'],
+    'a copy of a background package is left out': name(TREE[0]) == ['bg:sd'],
+    'files at the same path stay shared': name(FORK[0]) == ['fa', 'fb'],
+    'a fork keeps a file it moved under a folder named after the other': name(FBTOOL[0]) == ['fa', 'fb'],
+    'a file of the library reports the library only': sorted(kb.detected(kb.identify({x.encode() for x in LIBZ}), {})) == ['libz'],
+    'jobs and the cache do not change the base': b.content_hash(kb.con) == b.content_hash(kb3.con),
+    'an entry without files is read as all its own': oname(LIBZ[10]) == ['app', 'libz'] and oname(OTHER[0]) == ['app'],
+    'the top folder name does not change the entry': b.pack_release(tarball('libz-1.0', {'inflate.c': LIBZ, 'src/x.c': LIBX}))
+        == b.pack_release(tarball('libz-v1.0-mirror', {'inflate.c': LIBZ, 'src/x.c': LIBX})),
+}
+print(json.dumps(checks), file=sys.stderr)
+sys.exit(0 if all(checks.values()) else 1)
+PY
+then pass "copied files and folders count for their own project, files at the same path stay shared"
+else fail "the copy rules did not give copied strings to their project" "$(tail -2 "$CP/test.err")"; fi
 
 echo
 echo "binary knowledge base: $PASS passed, $FAIL failed"
