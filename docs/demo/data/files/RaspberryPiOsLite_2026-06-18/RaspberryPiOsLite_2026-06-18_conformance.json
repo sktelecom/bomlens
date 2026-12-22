@@ -2,7 +2,7 @@
   "project": "RaspberryPiOsLite",
   "format": "CycloneDX",
   "result": "fail",
-  "generatedAt": "2026-12-21T23:51:42Z",
+  "generatedAt": "2026-12-22T07:16:58Z",
   "profile": "default",
   "untraceableComponents": 511,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-21T23:39:13Z",
+      "detail": "2026-12-22T07:00:27Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-21T23:39:13Z"
+      "detail_ko": "2026-12-22T07:00:27Z"
     },
     {
       "id": "tools",
@@ -89,7 +89,7 @@
       "source": "auto",
       "naKind": "",
       "status": "fail",
-      "detail": "1456/1464",
+      "detail": "1453/1461",
       "missing": [
         "cli-32",
         "cli-64",
@@ -115,7 +115,7 @@
         }
       ],
       "label_ko": "구성요소 이름+버전 포함률 (100%)",
-      "detail_ko": "1456/1464"
+      "detail_ko": "1453/1461"
     },
     {
       "id": "purl",
@@ -124,7 +124,7 @@
       "source": "auto",
       "naKind": "",
       "status": "pass",
-      "detail": "99% (1456/1464); 8 identified by CPE instead",
+      "detail": "99% (1453/1461); 8 identified by CPE instead",
       "missing": [
         "cli-32",
         "cli-64",
@@ -145,7 +145,7 @@
         }
       ],
       "label_ko": "PURL 포함률 (90% 이상)",
-      "detail_ko": "99% (1456/1464); 8 identified by CPE instead"
+      "detail_ko": "99% (1453/1461); 8 identified by CPE instead"
     },
     {
       "id": "file-identifier",
@@ -306,7 +306,7 @@
       "source": "auto",
       "naKind": "",
       "status": "warn",
-      "detail": "2% (1372/58727)",
+      "detail": "2% (1372/58724)",
       "missing": [],
       "regulations": [
         {
@@ -318,7 +318,7 @@
         }
       ],
       "label_ko": "라이선스 포함률 (80% 이상, 권장)",
-      "detail_ko": "2% (1372/58727)"
+      "detail_ko": "2% (1372/58724)"
     },
     {
       "id": "hash",
@@ -327,7 +327,7 @@
       "source": "auto",
       "naKind": "",
       "status": "pass",
-      "detail": "97% (57270/58727)",
+      "detail": "97% (57270/58724)",
       "missing": [],
       "regulations": [
         {
@@ -339,7 +339,7 @@
         }
       ],
       "label_ko": "해시 포함률 (50% 이상, 권장)",
-      "detail_ko": "97% (57270/58727)"
+      "detail_ko": "97% (57270/58724)"
     },
     {
       "id": "hash-algorithm",
@@ -348,7 +348,7 @@
       "source": "auto",
       "naKind": "",
       "status": "warn",
-      "detail": "0% (0/58727)",
+      "detail": "0% (0/58724)",
       "missing": [],
       "regulations": [
         {
@@ -360,7 +360,7 @@
         }
       ],
       "label_ko": "SHA-512 체크섬 포함률 (80% 이상, 권장)",
-      "detail_ko": "0% (0/58727)"
+      "detail_ko": "0% (0/58724)"
     },
     {
       "id": "component-creator",
@@ -369,7 +369,7 @@
       "source": "auto",
       "naKind": "",
       "status": "warn",
-      "detail": "47% (700/1464)",
+      "detail": "47% (700/1461)",
       "missing": [],
       "regulations": [
         {
@@ -381,7 +381,7 @@
         }
       ],
       "label_ko": "구성요소 작성자 포함률 (80% 이상, 권장)",
-      "detail_ko": "47% (700/1464)"
+      "detail_ko": "47% (700/1461)"
     },
     {
       "id": "component-filename",
@@ -390,7 +390,7 @@
       "source": "auto",
       "naKind": "",
       "status": "warn",
-      "detail": "0% (9/1464)",
+      "detail": "0% (9/1461)",
       "missing": [],
       "regulations": [
         {
@@ -402,7 +402,7 @@
         }
       ],
       "label_ko": "구성요소 파일명 포함률 (80% 이상, 권장)",
-      "detail_ko": "0% (9/1464)"
+      "detail_ko": "0% (9/1461)"
     },
     {
       "id": "artifact-uri",
@@ -411,7 +411,7 @@
       "source": "auto",
       "naKind": "",
       "status": "warn",
-      "detail": "0% (0/1464)",
+      "detail": "0% (0/1461)",
       "missing": [],
       "regulations": [
         {
@@ -423,7 +423,7 @@
         }
       ],
       "label_ko": "소스 또는 배포 URI 포함률 (80% 이상, 권장)",
-      "detail_ko": "0% (0/1464)"
+      "detail_ko": "0% (0/1461)"
     },
     {
       "id": "file-properties",
@@ -676,7 +676,7 @@
       "label_ko": "구성요소 이름",
       "required": false,
       "status": "pass",
-      "detail": "58728/58728 component(s)",
+      "detail": "58725/58725 component(s)",
       "missing": [],
       "evidence": [],
       "cluster": "cisa-component",
@@ -691,7 +691,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 58728/58728"
+      "detail_ko": "구성요소 58725/58725"
     },
     {
       "id": "cisa-component-version",
@@ -699,7 +699,7 @@
       "label_ko": "구성요소 버전",
       "required": false,
       "status": "warn",
-      "detail": "1466/58728 component(s)",
+      "detail": "1463/58725 component(s)",
       "missing": [
         "EGG-INFO/PKG-INFO",
         "EGG-INFO/top_level.txt",
@@ -765,7 +765,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 1466/58728"
+      "detail_ko": "구성요소 1463/58725"
     },
     {
       "id": "cisa-component-producer",
@@ -773,7 +773,7 @@
       "label_ko": "구성요소 생산자",
       "required": false,
       "status": "warn",
-      "detail": "700/58728 component(s)",
+      "detail": "700/58725 component(s)",
       "missing": [
         "RaspberryPiOsLite",
         "EGG-INFO/PKG-INFO",
@@ -843,7 +843,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 700/58728"
+      "detail_ko": "구성요소 700/58725"
     },
     {
       "id": "cisa-component-identifiers",
@@ -851,7 +851,7 @@
       "label_ko": "구성요소 식별자",
       "required": false,
       "status": "warn",
-      "detail": "58726/58728 component(s)",
+      "detail": "58723/58725 component(s)",
       "missing": [
         "RaspberryPiOsLite",
         "debian"
@@ -920,7 +920,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 58726/58728"
+      "detail_ko": "구성요소 58723/58725"
     },
     {
       "id": "cisa-component-license",
@@ -928,7 +928,7 @@
       "label_ko": "구성요소 라이선스",
       "required": false,
       "status": "warn",
-      "detail": "1372/58728 component(s)",
+      "detail": "1372/58725 component(s)",
       "missing": [
         "RaspberryPiOsLite",
         "EGG-INFO/PKG-INFO",
@@ -994,7 +994,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 1372/58728"
+      "detail_ko": "구성요소 1372/58725"
     },
     {
       "id": "cisa-component-hash-value",
@@ -1002,14 +1002,11 @@
       "label_ko": "구성요소 해시 값",
       "required": false,
       "status": "warn",
-      "detail": "57270/58728 component(s)",
+      "detail": "57270/58725 component(s)",
       "missing": [
         "RaspberryPiOsLite",
         "debian",
-        "glibc",
         "linux_kernel",
-        "linux_kernel",
-        "net-tools",
         "7zip",
         "adduser",
         "alsa-topology-conf",
@@ -1053,7 +1050,10 @@
         "dash",
         "dbus-bin",
         "dbus-daemon",
-        "dbus-session-bus-common"
+        "dbus-session-bus-common",
+        "dbus-system-bus-common",
+        "dbus-user-session",
+        "dbus"
       ],
       "evidence": [],
       "cluster": "cisa-component",
@@ -1072,7 +1072,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 57270/58728"
+      "detail_ko": "구성요소 57270/58725"
     },
     {
       "id": "cisa-component-hash-algorithm",
@@ -1080,7 +1080,7 @@
       "label_ko": "구성요소 해시 알고리즘",
       "required": false,
       "status": "pass",
-      "detail": "58728/58728 component(s)",
+      "detail": "58725/58725 component(s)",
       "missing": [],
       "evidence": [],
       "cluster": "cisa-component",
@@ -1095,7 +1095,7 @@
           "short_ko": "CISA 2026"
         }
       ],
-      "detail_ko": "구성요소 58728/58728"
+      "detail_ko": "구성요소 58725/58725"
     },
     {
       "id": "cisa-component-dependency-relationship",
@@ -1325,11 +1325,11 @@
   "pipelineStepsFailed": [],
   "pipelineStepsFailedMore": 0,
   "suggestions": [],
-  "softwareComponentCount": 1464,
+  "softwareComponentCount": 1461,
   "emptyResult": false,
   "licenseCoverage": {
     "declared": 1372,
-    "total": 1464,
+    "total": 1461,
     "pct": 93
   },
   "regulatoryCrosswalk": {
@@ -1360,7 +1360,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-21T23:39:13Z",
+            "detail": "2026-12-22T07:00:27Z",
             "refs": [
               "Section 5.2.1"
             ]
@@ -1390,7 +1390,7 @@
             "label": "Component name+version coverage (100%)",
             "status": "fail",
             "source": "auto",
-            "detail": "1456/1464",
+            "detail": "1453/1461",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1400,7 +1400,7 @@
             "label": "PURL coverage (>= 90%)",
             "status": "pass",
             "source": "auto",
-            "detail": "99% (1456/1464); 8 identified by CPE instead",
+            "detail": "99% (1453/1461); 8 identified by CPE instead",
             "refs": [
               "Section 5.2.4"
             ]
@@ -1420,7 +1420,7 @@
             "label": "License coverage (>= 80%, recommended)",
             "status": "warn",
             "source": "auto",
-            "detail": "2% (1372/58727)",
+            "detail": "2% (1372/58724)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1430,7 +1430,7 @@
             "label": "Hash coverage (>= 50%, recommended)",
             "status": "pass",
             "source": "auto",
-            "detail": "97% (57270/58727)",
+            "detail": "97% (57270/58724)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1440,7 +1440,7 @@
             "label": "SHA-512 checksum coverage (>= 80%, recommended)",
             "status": "warn",
             "source": "auto",
-            "detail": "0% (0/58727)",
+            "detail": "0% (0/58724)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1450,7 +1450,7 @@
             "label": "Component creator coverage (>= 80%, recommended)",
             "status": "warn",
             "source": "auto",
-            "detail": "47% (700/1464)",
+            "detail": "47% (700/1461)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1460,7 +1460,7 @@
             "label": "Component filename coverage (>= 80%, recommended)",
             "status": "warn",
             "source": "auto",
-            "detail": "0% (9/1464)",
+            "detail": "0% (9/1461)",
             "refs": [
               "Section 5.2.2"
             ]
@@ -1470,7 +1470,7 @@
             "label": "Source or distribution URI coverage (>= 80%, recommended)",
             "status": "warn",
             "source": "auto",
-            "detail": "0% (0/1464)",
+            "detail": "0% (0/1461)",
             "refs": [
               "Section 5.2.4"
             ]
@@ -1592,7 +1592,7 @@
             "label": "Component name",
             "status": "pass",
             "source": "auto",
-            "detail": "58728/58728 component(s)",
+            "detail": "58725/58725 component(s)",
             "refs": [
               "Component Name"
             ]
@@ -1602,7 +1602,7 @@
             "label": "Component version",
             "status": "warn",
             "source": "auto",
-            "detail": "1466/58728 component(s)",
+            "detail": "1463/58725 component(s)",
             "refs": [
               "Component Version"
             ]
@@ -1612,7 +1612,7 @@
             "label": "Component producer",
             "status": "warn",
             "source": "auto",
-            "detail": "700/58728 component(s)",
+            "detail": "700/58725 component(s)",
             "refs": [
               "Component Producer"
             ]
@@ -1622,7 +1622,7 @@
             "label": "Component identifiers",
             "status": "warn",
             "source": "auto",
-            "detail": "58726/58728 component(s)",
+            "detail": "58723/58725 component(s)",
             "refs": [
               "Component Identifiers"
             ]
@@ -1632,7 +1632,7 @@
             "label": "Component license",
             "status": "warn",
             "source": "auto",
-            "detail": "1372/58728 component(s)",
+            "detail": "1372/58725 component(s)",
             "refs": [
               "Component License"
             ]
@@ -1642,7 +1642,7 @@
             "label": "Component hash value",
             "status": "warn",
             "source": "auto",
-            "detail": "57270/58728 component(s)",
+            "detail": "57270/58725 component(s)",
             "refs": [
               "Component Hash Value"
             ]
@@ -1652,7 +1652,7 @@
             "label": "Component hash algorithm",
             "status": "pass",
             "source": "auto",
-            "detail": "58728/58728 component(s)",
+            "detail": "58725/58725 component(s)",
             "refs": [
               "Component Hash Algorithm"
             ]
