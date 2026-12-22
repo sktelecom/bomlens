@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.16.1] - 2026-12-22
+
 ### Fixed
 
 - A firmware scan no longer reports a kernel release from a boot banner quoted in a document or a configuration archive. A banner counts only when it names the compiler that built the kernel, as every kernel banner does.
