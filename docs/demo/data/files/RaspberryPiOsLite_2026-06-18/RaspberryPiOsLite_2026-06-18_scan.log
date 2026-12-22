@@ -8,10 +8,11 @@
 [firmware] rootfs candidate: 2026-06-18-raspios-trixie-arm64-lite.img.xz_extract/xz.uncompressed_extract/545259520-2977955840.extfs_extract (relative to extract root)
 [INFO] source-file-tree: wrote 20000 entries to RaspberryPiOsLite_2026-06-18_files.json.
 [WARN] source-file-tree: truncated at 20000 entries (source tree larger than the cap); the file view is partial.
-[INFO] source-snapshot: captured 1938 file(s), 8191 KiB.
-[WARN] source-snapshot: 338 file(s) left out — the snapshot hit its size limit; the file view is partial.
-[INFO] source-snapshot: 1 file(s) shown only up to 256 KiB.
-[INFO] source-snapshot: credentials masked in 14 file(s).
+[INFO] source-snapshot: captured 1141 file(s), 8192 KiB.
+[WARN] source-snapshot: 1098 file(s) left out — the snapshot hit its size limit; the file view is partial.
+[INFO] source-snapshot: 14 file(s) shown only up to 256 KiB.
+[INFO] source-snapshot: credentials masked in 6 file(s).
+[INFO] source-snapshot: 37 binary file(s) listed without a preview.
 [firmware] syft: cataloging packages under rootfs...
 [firmware] cve-bin-tool: identifying binary components (signature checkers)...
 [firmware] This product uses NVD data but is not endorsed or certified by the NVD.
@@ -27,20 +28,21 @@
 [version-string] WARN: stopped at 20000 files; raise FW_VERSTR_MAX_FILES to cover the rest.
 [version-string] 20000 file(s) read; 2 component(s) identified by a version string.
 [firmware] reading the kernel version signature across the whole extraction...
-[kernel-version] 83036 file(s) read; 2 kernel version(s) identified.
+[kernel-version] 83036 file(s) read; 1 kernel version(s) identified.
 [firmware] left out 3791 kernel module(s) and 27 presence-only library record(s) whose files an installed package owns; the package is listed instead.
+[firmware] left out 2 version string record(s) that repeat an installed package of the same release; the package is listed instead.
 [embedded] WARN: usr/share/python-wheels/setuptools-78.1.1-py3-none-any.whl!setuptools/_vendor: no version could be read for vendored backports, jaraco; they are not listed.
 [embedded] WARN: setuptools/_vendor: no version could be read for vendored backports, jaraco; they are not listed.
 [embedded] 0 runtime(s) read from version files, 36 vendored Python package(s).
 [firmware] unblob report was too large or unreadable; coverage summary skipped.
-[firmware] SBOM written: RaspberryPiOsLite_2026-06-18_bom.json (components=58735: packages=59350, binaries=0)
+[firmware] SBOM written: RaspberryPiOsLite_2026-06-18_bom.json (components=58732: packages=59350, binaries=0)
 [firmware] kept the root filesystem for the declared components
 [INFO] SBOM ready: RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [stamp] the scanned artifact 2026-06-18-raspios-trixie-arm64-lite.img.xz@2026-06-18 is kept as a component the root depends on
 [stamp] metadata.component set to RaspberryPiOsLite@2026-06-18: RaspberryPiOsLite_2026-06-18_bom.json
 [go] Go standard library written as pkg:github/golang/go (1 component(s))
-[docmeta] tool=BomLens@1.16.0, lifecycle=post-build, sha256=acff736c…: RaspberryPiOsLite_2026-06-18_bom.json
+[docmeta] tool=BomLens@1.16.1, lifecycle=post-build, sha256=acff736c…: RaspberryPiOsLite_2026-06-18_bom.json
 [docmeta] no SBOM author declared: BomLens is recorded as the author (set SBOM_AUTHOR, --sbom-author or sbom_author in the config file to name the entity that generated this SBOM)
 [component-versions] 8 component(s) still have no version: cli, cli-32, cli-64, cli-arm64, gui, gui-32, gui-64, gui-arm64
 [component-versions]   Fill in RaspberryPiOsLite_2026-06-18_component-versions.template.csv and pass it with --component-versions to add them.
@@ -49,10 +51,10 @@
 [cpe] stripped the distro revision from 554 more deb/rpm/apk cpe(s) (vendor/product left as-is).
 [cpe] filled a confirmed SPDX license on 0 previously license-null whitelisted component(s).
 [cpe] withheld a name-derived cpe from 511 Linux kernel module(s); the module name is not a product and the kernel is reported separately.
-[upstream-purl] set the upstream repository purl on 4 component(s); 512 versioned component(s) with no usable purl were left as they are (not in the table, or a version form it does not cover).
+[upstream-purl] set the upstream repository purl on 1 component(s); 512 versioned component(s) with no usable purl were left as they are (not in the table, or a version form it does not cover).
 [distro-supplier] filled supplier (Debian) on 632 component(s).
-[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-21.
-[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-21).
+[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-22.
+[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-22).
 [validate] the scanned artifact (2026-06-18-raspios-trixie-arm64-lite.img.xz) is what the SBOM describes, not measured as one of its components
 [validate] detected format: CycloneDX
 [validate] added the 2026 SBOM minimum-element checks
@@ -62,14 +64,14 @@
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_source.json
 [cpe-index] This product uses NVD data but is not endorsed or certified by the NVD.
-[cpe-index] 57786 component(s) with no package purl offered; 4587 CVE(s) matched on 3 of them.
+[cpe-index] 57783 component(s) with no package purl offered; 1209 CVE(s) matched on 1 of them.
 [security] running Trivy SBOM scan...
 [security] gave Trivy the scanned artifact as the root and the Go standard library as pkg:golang/stdlib where present (delivered SBOM unchanged).
 [security] Trivy could not decode the SBOM's root component type; re-ran with it coerced to 'application' for Trivy input (delivered SBOM unchanged).
 [go-vulndb] 53 Go module(s) checked against 4976 record(s) (database of 2026-12-16T21:59:06Z): 0 new finding(s), 51 already reported by another engine -> RaspberryPiOsLite_2026-06-18_security_govulndb.json
-[security] merged 4587 new cvebintool CVE(s) (of 4587; overlap deduped) from RaspberryPiOsLite_2026-06-18_security_cvebintool.json.
+[security] merged 1209 new cvebintool CVE(s) (of 1209; overlap deduped) from RaspberryPiOsLite_2026-06-18_security_cvebintool.json.
 [security] enriching with EPSS + CISA KEV...
-[security] generated: RaspberryPiOsLite_2026-06-18_security.json, RaspberryPiOsLite_2026-06-18_security.md, RaspberryPiOsLite_2026-06-18_security.html (total=9135, critical=44, high=1069, kev=5, unchecked=520, advisories=10)
+[security] generated: RaspberryPiOsLite_2026-06-18_security.json, RaspberryPiOsLite_2026-06-18_security.md, RaspberryPiOsLite_2026-06-18_security.html (total=9118, critical=42, high=1062, kev=5, unchecked=519, advisories=10)
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json
@@ -81,7 +83,7 @@
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_security.html
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_security_epss.json
 [notice] PDF skipped: no PDF renderer in image (rebuild with --build-arg SBOM_PDF=true for weasyprint).
-[notice] generated: RaspberryPiOsLite_2026-06-18_NOTICE.txt, RaspberryPiOsLite_2026-06-18_NOTICE.html (395 licenses, 58727 components: 832 libraries, 632 OS packages, 1 operating system, 57262 files)
+[notice] generated: RaspberryPiOsLite_2026-06-18_NOTICE.txt, RaspberryPiOsLite_2026-06-18_NOTICE.html (395 licenses, 58724 components: 829 libraries, 632 OS packages, 1 operating system, 57262 files)
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json
@@ -94,7 +96,7 @@
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_security_epss.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_NOTICE.txt
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_NOTICE.html
-[risk] generated: RaspberryPiOsLite_2026-06-18_risk-report.md, RaspberryPiOsLite_2026-06-18_risk-report.html (conformance=fail, vulns total=13705, crit=195, high=2593, copyleft=882 strong/network + 33 weak, malicious=0)
+[risk] generated: RaspberryPiOsLite_2026-06-18_risk-report.md, RaspberryPiOsLite_2026-06-18_risk-report.html (conformance=fail, vulns total=10327, crit=136, high=1632, copyleft=882 strong/network + 33 weak, malicious=0)
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json

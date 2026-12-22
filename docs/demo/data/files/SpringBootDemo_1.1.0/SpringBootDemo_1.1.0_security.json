@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a29af8-63d2-77c5-96f6-918b1abff0d4",
-  "CreatedAt": "2026-12-21T23:38:19.474510874Z",
+  "ReportID": "01a29c8c-735a-746c-8e88-21a6905b95eb",
+  "CreatedAt": "2026-12-22T06:59:39.994291875Z",
   "ArtifactName": "SpringBootDemo_1.1.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -3051,6 +3051,86 @@
           ],
           "PublishedDate": "2025-03-10T17:15:35.067Z",
           "LastModifiedDate": "2026-06-17T08:59:39.593Z",
+          "introducedBy": [
+            {
+              "name": "spring-boot-starter-web",
+              "version": "3.3.5",
+              "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.3.5?type=jar",
+              "direct": false
+            }
+          ]
+        },
+        {
+          "VulnerabilityID": "CVE-2026-118028",
+          "VendorIDs": [
+            "GHSA-hjgg-fgrg-v37h"
+          ],
+          "PkgID": "org.apache.tomcat.embed:tomcat-embed-core:10.1.31",
+          "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
+          "PkgIdentifier": {
+            "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.31?type=jar",
+            "UID": "b1e8f347aa5fc13c",
+            "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.31?type=jar"
+          },
+          "InstalledVersion": "10.1.31",
+          "FixedVersion": "11.0.29, 10.1.62, 9.0.124",
+          "Status": "fixed",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-118028",
+          "DataSource": {
+            "ID": "ghsa",
+            "Name": "GitHub Security Advisory Maven",
+            "URL": "https://github.com/advisories?query=type%3Areviewed+ecosystem%3Amaven"
+          },
+          "Fingerprint": "sha256:c1392bb984eb98061efbf8c5b7c782bf7322c840a62eac9ac489a43c309e1733",
+          "Title": "tomcat: Apache Tomcat: RewriteValve [F]/[G]/[R] rule matches do not stop processing",
+          "Description": "Execution After Redirect (EAR) vulnerability in Apache Tomcat in RedirectValve affecting flags [F], [G] and [R].\n\n\n\nThis issue affects Apache Tomcat: from 11.0.0-M18 through 11.0.27, from 10.1.20 through 10.1.61, from 9.0.87 through 9.0.123.\n\n\n\nThe following versions were EOL at the time the CVE was created but are known to be affected: 8.5.100. Other unsupported versions may also be affected.\n\n\n\nUsers are recommended to upgrade to version 11.0.29, 10.1.62, 9.0.124, which fixes the issue.\nNote: Tomcat 11.0.28 was not released",
+          "Severity": "CRITICAL",
+          "CweIDs": [
+            "CWE-698"
+          ],
+          "VendorSeverity": {
+            "amazon": 3,
+            "bitnami": 4,
+            "ghsa": 4,
+            "redhat": 3,
+            "ubuntu": 2
+          },
+          "CVSS": {
+            "bitnami": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+              "V3Score": 9.1
+            },
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+              "V3Score": 9.1
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+              "V3Score": 9.1
+            }
+          },
+          "References": [
+            "https://access.redhat.com/security/cve/CVE-2026-118028",
+            "https://advisory.echohq.com/cve/CVE-2026-118028",
+            "https://github.com/advisories/GHSA-hjgg-fgrg-v37h",
+            "https://github.com/apache/tomcat",
+            "https://github.com/apache/tomcat/commit/3747d6c787cba377eafa580f8bff5482e9755fd2",
+            "https://github.com/apache/tomcat/commit/a51516e6b7121ade6cf212ecf20406a7cecfc54f",
+            "https://github.com/apache/tomcat/commit/b756a2b1683a78af316404970c56e7e68a29f321",
+            "https://lists.apache.org/thread.html/jkny14sj62px2hswp7fjk1s5889m5d5r",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-118028",
+            "https://tomcat.apache.org/security-10.html",
+            "https://tomcat.apache.org/security-10.html#Fixed_in_Apache_Tomcat_10.1.62",
+            "https://tomcat.apache.org/security-11.html",
+            "https://tomcat.apache.org/security-11.html#Fixed_in_Apache_Tomcat_11.0.29",
+            "https://tomcat.apache.org/security-9.html",
+            "https://tomcat.apache.org/security-9.html#Fixed_in_Apache_Tomcat_9.0.124",
+            "https://ubuntu.com/security/notices/USN-9816-1",
+            "https://www.cve.org/CVERecord?id=CVE-2026-118028"
+          ],
+          "PublishedDate": "2026-11-19T22:17:58.893Z",
+          "LastModifiedDate": "2026-11-20T19:18:36.96Z",
           "introducedBy": [
             {
               "name": "spring-boot-starter-web",

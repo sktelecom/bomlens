@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a29af6-e696-7ae8-bb19-a6906e0e68fb",
-  "CreatedAt": "2026-12-21T23:36:41.878716499Z",
+  "ReportID": "01a29c8a-f331-71f8-b24d-d2d344b00e7d",
+  "CreatedAt": "2026-12-22T06:58:01.649130459Z",
   "ArtifactName": "FlaskDataService_3.2.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
