@@ -50,7 +50,8 @@ source files with the literals each holds, and the paths and SHA-256 of license 
 Background releases take part as the projects a copy may come from, so a project that is not a
 component can still be found in a component's sources. A valid entry that is already there is
 kept, so an interrupted run can be repeated; an entry that does not check out is read again from its
-source. `--jobs` inputs are read at the same time.
+source, and one without a source to read it from stops the run. `build` reads the very entry that was
+checked. `--jobs` inputs are read at the same time.
 
 Wherever kb.csv, LIST or refs.csv take a path they also take
   sha256:<hex>:<path>   the file must have this SHA-256 or it is not read, so a cut-off download is
@@ -281,11 +282,21 @@ def literals(data):
     return out
 
 
+def member_path(name):
+    """A tarball member's path without `./` and empty steps. One that is absolute or goes up is refused."""
+    parts = [x for x in name.split('/') if x not in ('', '.')]
+    if name.startswith('/') or '..' in parts:
+        raise ValueError(f'{name}: an absolute member path or one that goes up')
+    return '/'.join(parts)
+
+
 def source_files(tarball):
     """([(member path, literals)], [(member path, SHA-256)]) of a tarball given as a path or an open binary file:
     the literals of each source file, and the license and build files by their content hash. Paths are bytes,
-    sorted; a member that occurs twice counts as its last copy, as when the tarball is unpacked."""
-    files, markers = {}, {}
+    sorted, without the folder every regular file of the tarball is under (`name-1.0/`), so two tarballs of
+    one release (an archive of a tag, a mirror) give the same paths. A member that occurs twice counts as its
+    last copy, as when the tarball is unpacked."""
+    files, markers, regular = {}, {}, set()
     total = 0
     by_path = isinstance(tarball, (str, os.PathLike))
     with tarfile.open(tarball) if by_path else tarfile.open(fileobj=tarball) as tf:
@@ -295,19 +306,22 @@ def source_files(tarball):
                 raise ValueError(f'more than {MAX_MEMBERS} members or {MAX_UNPACKED_BYTES} bytes unpacked')
             if not m.isfile():
                 continue
-            base = m.name.rsplit('/', 1)[-1]
-            src, mark = m.name.endswith(SRC_EXT), bool(LICENSE_FILE.match(base) or BUILD_FILE.match(base))
+            name = member_path(m.name)
+            path = name.encode('utf-8', 'surrogateescape')
+            regular.add(path)
+            base = name.rsplit('/', 1)[-1]
+            src, mark = name.endswith(SRC_EXT), bool(LICENSE_FILE.match(base) or BUILD_FILE.match(base))
             if not (src or mark):
                 continue
             if m.size > MAX_MEMBER_BYTES:
                 raise ValueError(f'{m.name} is larger than {MAX_MEMBER_BYTES} bytes')
             data = tf.extractfile(m).read()
-            path = m.name.encode('utf-8', 'surrogateescape')
             if mark:
                 markers[path] = hashlib.sha256(data).digest()
             if src:
                 files[path] = literals(data)
-    return sorted(files.items()), sorted(markers.items())
+    top = strip_top(regular)
+    return sorted((p[top:], x) for p, x in files.items()), sorted((p[top:], d) for p, d in markers.items())
 
 
 def source_strings(tarball):
@@ -425,13 +439,14 @@ def mask_value(mask):
 # running total for each first hash byte), the SHA-256 of all of that and the body, and the body. A string
 # record is key (8), length (4, big-endian) and 4 further bytes of the SHA-256 that tell apart two literals
 # with the same key and length; records are in byte order. After the records a string body lists the source
-# files (path without the folder all paths start with, then the positions of its literals among the records as increasing varint steps) and the
-# license and build files (path and SHA-256 of the content); it keeps no text of a file. A table body is, per
-# table, two lengths, the symbol name and the bytes. Raise a kind's format when its layout or what is read
-# out of a source changes. A string entry of the format before (str2: records only, no files) is still
-# read when there is no newer one; such a release is taken as all its own.
-CACHE_FORMATS = {'str': 3, 'tbl': 2, 'str2': 2}
-CACHE_MAGIC = {'str': b'BLKBSTR3', 'tbl': b'BLKBTBL2', 'str2': b'BLKBSTR2'}
+# files in path order (path as source_files gives it, then the positions of its literals among the records as
+# increasing varint steps) and the license and build files (path and SHA-256 of the content); it keeps no text
+# of a file. A table body is, per table, two lengths, the symbol name and the bytes. Raise a kind's format when
+# its layout or what is read out of a source changes: format 3 cut the top folder off by part of the files,
+# so its paths are read again. A string entry of format 2 (str2: records only, no files) is still read when
+# there is no current one; such a release is taken as all its own.
+CACHE_FORMATS = {'str': 4, 'tbl': 2, 'str2': 2}
+CACHE_MAGIC = {'str': b'BLKBSTR4', 'tbl': b'BLKBTBL2', 'str2': b'BLKBSTR2'}
 CACHE_SUFFIX = {'str': 'str', 'tbl': 'tbl', 'str2': 'str'}
 CACHE_FORMAT = CACHE_FORMATS['str']
 RECORD_BYTES, PARTS = 16, 256
@@ -457,6 +472,12 @@ def varint(n):
     return bytes(out)
 
 
+def entry_path_bytes(path):
+    if len(path) > 0xffff:
+        raise ValueError(f'{path[:80].decode("utf-8", "replace")}...: a path of {len(path)} bytes, more than an entry keeps (65535)')
+    return struct.pack('<H', len(path)) + path
+
+
 def pack_strings(strings, files=None, markers=()):
     """(header fields, body) of a string entry: the records of `strings`, then `files` [(path, literals)] and
     `markers` [(path, SHA-256)]. Without files the strings are kept as one file with no path."""
@@ -473,51 +494,91 @@ def pack_strings(strings, files=None, markers=()):
         steps, last = [], -1
         for i in sorted(at[record[x]] for x in lits):
             steps.append(varint(i - last - 1)); last = i
-        body += [struct.pack('<HI', len(path), len(steps)), path] + steps
+        size = entry_path_bytes(path)[:2]
+        body += [size + struct.pack('<I', len(steps)), path] + steps
     body.append(struct.pack('<I', len(markers)))
-    body += [struct.pack('<H', len(path)) + path + digest for path, digest in markers]
+    body += [entry_path_bytes(path) + digest for path, digest in markers]
     return struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)), b''.join(body)
 
 
 def pack_release(tarball):
-    """A string entry of a tarball. Paths are kept without the folder they all start with, so two tarballs of
-    one release (an archive of a tag, a mirror) give the same entry."""
+    """A string entry of a tarball."""
     files, markers = source_files(tarball)
-    top = strip_top([p for p, _ in files] + [p for p, _ in markers])
-    files, markers = [(p[top:], x) for p, x in files], [(p[top:], d) for p, d in markers]
     return pack_strings(set().union(*(x for _, x in files)), files, markers)
 
 
+def entry_path(data, p, end, size):
+    """(path, next position) of a path of `size` bytes at `p` of a string entry. A path is relative and does not
+    go up; the one file of an entry made without files has the empty path."""
+    if p + size > end:
+        raise ValueError('path past the end of the entry')
+    path = bytes(data[p:p + size])
+    if path and any(x in (b'', b'.', b'..') for x in path.split(b'/')):
+        raise ValueError('an absolute path or one that goes up in the entry')
+    return path, p + size
+
+
 def entry_files(data):
-    """([(path, [record positions])], {path: SHA-256}) of a string entry, or None for an entry of the format before."""
+    """([(path, [record positions])], {path: SHA-256}) of a string entry, or None for an entry of the format before.
+    Every count is checked against the bytes left before it is used, a position step is a varint of at most
+    5 bytes in its shortest form, and every record must belong to a file, so a damaged or crafted entry is
+    refused before it costs time or memory."""
     if data[:8] != CACHE_MAGIC['str']:
         return None
-    n_rec = entry_counts(data)[-1]
+    n_rec, end = entry_counts(data)[-1], len(data)
     p = BODY_AT['str'] + RECORD_BYTES * n_rec
+    if p + 4 > end:
+        raise ValueError('file count past the end of the entry')
     (n,) = struct.unpack_from('<I', data, p); p += 4
-    files = []
+    if n > (end - p) // 6:
+        raise ValueError('more files than the entry has bytes for')
+    files, held, last_path = [], bytearray(n_rec), None
     for _ in range(n):
-        size, k = struct.unpack_from('<HI', data, p); p += 6
-        path = data[p:p + size]; p += size
+        if p + 6 > end:
+            raise ValueError('file past the end of the entry')
+        size, k = struct.unpack_from('<HI', data, p)
+        path, p = entry_path(data, p + 6, end, size)
+        if last_path is not None and path <= last_path:
+            raise ValueError('file paths out of order in the entry')
+        last_path = path
+        if k > n_rec or k > end - p:
+            raise ValueError('more positions than the entry has records or bytes for')
         pos, last = [], -1
         for _ in range(k):
-            v = shift = 0
-            while True:
+            c = data[p] if p < end else -1
+            if c < 0:
+                raise ValueError('position past the end of the entry')
+            p += 1
+            v, shift = c & 0x7f, 7
+            while c >= 0x80:
+                if shift == 35 or p >= end:
+                    raise ValueError('position longer than 5 bytes or past the end of the entry')
                 c = data[p]; p += 1
+                if c == 0:
+                    raise ValueError('position not in its shortest form')
                 v |= (c & 0x7f) << shift; shift += 7
-                if c < 0x80:
-                    break
             last += v + 1
+            if last >= n_rec:
+                raise ValueError('position past the last record')
+            held[last] = 1
             pos.append(last)
-        if len(path) != size or (pos and pos[-1] >= n_rec):
-            raise ValueError('file past the end of the entry')
         files.append((path, pos))
+    if n_rec and held.count(0):
+        raise ValueError('a record that no file holds')
+    if p + 4 > end:
+        raise ValueError('marker count past the end of the entry')
     (n,) = struct.unpack_from('<I', data, p); p += 4
+    if n > (end - p) // 34:
+        raise ValueError('more markers than the entry has bytes for')
     markers = {}
     for _ in range(n):
-        (size,) = struct.unpack_from('<H', data, p); p += 2
-        markers[data[p:p + size]] = data[p + size:p + size + 32]; p += size + 32
-    if p != len(data):
+        if p + 2 > end:
+            raise ValueError('marker past the end of the entry')
+        path, p = entry_path(data, p + 2, end, struct.unpack_from('<H', data, p)[0])
+        if path in markers or p + 32 > end:
+            raise ValueError('a marker twice or past the end of the entry')
+        markers[path] = bytes(data[p:p + 32]); p += 32
+    if p != end:
         raise ValueError('bytes after the end of the entry')
     return files, markers
 
@@ -555,38 +616,40 @@ def entry_digest(data, kind):
     return h.digest()
 
 
-def read_entry(cache, sha, kind, older=True):
-    """The bytes of the complete entry of this source, or None. For strings, an entry of the format before is
-    read when there is no current one, unless `older` is false."""
-    if kind == 'str' and older:
-        return read_entry(cache, sha, 'str', False) or read_entry(cache, sha, 'str2')
+def read_entry(cache, sha, kind):
+    """The bytes of the complete entry of this source and kind, or None."""
+    return load_entry(cache_path(cache, sha, kind), sha, kind)
+
+
+def load_entry(path, sha, kind):
+    """The bytes of the entry at `path` if it is a complete entry of this source and kind, or None."""
     try:
-        with open(cache_path(cache, sha, kind), 'rb') as f:
+        with open(path, 'rb') as f:
             data = f.read()
     except FileNotFoundError:
         return None
+    return data if check_entry(data, sha, kind) is not None else None
+
+
+def check_entry(data, sha, kind):
+    """What the body holds if `data` is a complete entry of this source and kind, or None: for strings of
+    the current format (files, markers), of format 2 the record count, for tables [(name, bytes)]."""
     at = BODY_AT[kind]
     if len(data) < at or data[:8] != CACHE_MAGIC[kind] or data[8:COUNTS_AT] != bytes.fromhex(sha):
         return None
     if data[at - 32:at] != entry_digest(data, kind):
         return None
-    if kind in ('str', 'str2'):
+    try:
+        if kind == 'tbl':
+            return unpack_tables(data)
         counts = entry_counts(data)
         if any(a > b for a, b in zip(counts, counts[1:])):
             return None
-        if kind == 'str2' and len(data) != at + RECORD_BYTES * counts[-1]:
-            return None
-        if kind == 'str':
-            try:
-                entry_files(data)
-            except (ValueError, IndexError, struct.error):
-                return None
-    else:
-        try:
-            unpack_tables(data)
-        except (ValueError, struct.error):
-            return None
-    return data
+        if kind == 'str2':
+            return counts[-1] if len(data) == at + RECORD_BYTES * counts[-1] else None
+        return entry_files(data)
+    except (ValueError, struct.error):
+        return None
 
 
 def write_entry(cache, sha, kind, packed):
@@ -612,7 +675,8 @@ def split_input(spec):
 
 
 def extract_one(job):
-    """(sha256, number of strings or tables) of one input, reading it into the cache unless it is there."""
+    """(sha256, number of strings or tables, path of the entry) of one input, reading it into the cache unless
+    it is there. Build reads the entry at that path and no other."""
     cache, kind, spec = job
     expected, path = split_input(spec)
     try:
@@ -622,22 +686,26 @@ def extract_one(job):
                 sha = file_sha256(source)
                 if expected and sha != expected:
                     raise CacheError(f'{path}: SHA-256 is {sha}, the list says {expected}; not read')
-                data = read_entry(cache, sha, kind, older=False)
+                data = read_entry(cache, sha, kind)
                 if data is None:
                     source.seek(0)
                     write_entry(cache, sha, kind, pack_release(source) if kind == 'str' else pack_tables(rodata_objects(source)))
-                    data = read_entry(cache, sha, kind, older=False)
+                    data = read_entry(cache, sha, kind)
                     if data is None:
                         raise CacheError(f'the cache entry for sha256:{sha} does not read back')
         elif expected:
             sha, data = expected, read_entry(cache, expected, kind)
+            if data is None and os.path.exists(cache_path(cache, sha, kind)):
+                raise CacheError(f'the cache entry for sha256:{sha} in {cache} is damaged; extract it again from its source')
+            if data is None and kind == 'str':
+                kind, data = 'str2', read_entry(cache, expected, 'str2')
             if data is None:
                 raise CacheError(f'no valid cache entry for sha256:{sha} in {cache}')
         else:
             raise CacheError(f'tarball not found: {spec}')
     except (OSError, EOFError, ValueError, IndexError, tarfile.TarError) as why:
         raise CacheError(f'{spec}: {why}')
-    return sha, (entry_counts(data)[-1] if kind == 'str' else len(unpack_tables(data)))
+    return sha, (len(unpack_tables(data)) if kind == 'tbl' else entry_counts(data)[-1]), cache_path(cache, sha, kind)
 
 
 def prepare(cache, inputs, jobs):
@@ -717,7 +785,7 @@ def extract(args):
     inputs += [('str', spec) for source in args.bg or [] for _, spec in read_background(source, True)]
     inputs += [('tbl', spec) for _, spec, _ in read_refs(args.ref)]
     done = prepare(args.cache, inputs, args.jobs)
-    for (kind, spec), (sha, count) in done.items():
+    for (kind, spec), (sha, count, _) in done.items():
         print(f'sha256:{sha}\t{spec}')
         print(f'{os.path.basename(spec)}: {count} {"strings" if kind == "str" else "tables"}', file=sys.stderr)
 
@@ -737,17 +805,17 @@ def record_ranges(counts):
     return out
 
 
-def read_range(where, groups, ends, first, last):
+def read_range(groups, ends, first, last):
     """{record: [(component id, version mask)]} for the first hash bytes in [first, last) over the groups
-    [(component id, has versions, [sha256])]."""
+    [(component id, has versions, [entry path])]."""
     records = {}
-    for cid, versioned, shas in groups:
+    for cid, versioned, entries in groups:
         masks = {}
-        for bit, sha in enumerate(shas):
-            a, b = ends[sha][first - 1] if first else 0, ends[sha][last - 1]
+        for bit, entry in enumerate(entries):
+            a, b = ends[entry][first - 1] if first else 0, ends[entry][last - 1]
             if a == b:
                 continue
-            with open(where[sha], 'rb') as f:
+            with open(entry, 'rb') as f:
                 f.seek(BODY_AT['str'] + RECORD_BYTES * a)
                 chunk = f.read(RECORD_BYTES * (b - a))
             value = 1 << bit if versioned else 0
@@ -784,10 +852,11 @@ VENDOR_DIRS = frozenset(b'deps third_party third-party thirdparty 3rdparty vendo
 # Folder names a project uses for its own code; a match below one of them does not make the folder a copy.
 GENERIC_DIRS = frozenset(b'src source sources lib libs include inc common'.split())
 FILE_MIN_STRINGS = 3      # a source file with fewer literals is never matched with another
-FILE_SHARE = 0.5          # part of a file's literals that another component's file must have for a copy
-FOLDER_SHARE = 0.5        # part of a folder's files that must be copies for the whole folder to be one
-POSTING_CAP = 256         # a literal in more files of one name than this does not propose a match
-FORK_FILES = 10           # two components with this many matching files at the same path share a source tree
+FILE_SHARE = 0.5          # part of a file's literals that another file must have for the two to match
+FOLDER_SHARE = 0.5        # part of the literals of a folder's files that its copies give up for the whole folder to be a copy
+POSTING_CAP = 256         # a literal that files of one name have in more components than this proposes no match
+FORK_FILES = 10           # two components with this many matching files at the same path share a source tree,
+FORK_SHARE = 0.5          # and so do two with this part of the files of the smaller one's largest release
 MATCH_BUCKETS = 64
 
 
@@ -812,13 +881,16 @@ def under(path, folders):
     return any(path.startswith(f) for f in folders)
 
 
-def read_release_files(where, sha):
-    """(files [(path, positions)], markers, record keys) of a current entry, or None."""
-    with open(where[sha], 'rb') as f:
+def read_release_files(path, sha):
+    """(files [(path, positions)], markers, record keys) of the string entry at `path`, or None for an entry of
+    format 2, which has no files. The entry is checked again, as it is read again."""
+    with open(path, 'rb') as f:
         data = f.read()
-    got = entry_files(data)
-    if got is None:
+    if data[:8] == CACHE_MAGIC['str2']:
         return None
+    got = check_entry(data, sha, 'str')
+    if got is None:
+        raise CacheError(f'the cache entry {path} changed after it was checked; extract it again')
     files, markers = got
     at, n = BODY_AT['str'], entry_counts(data)[-1]
     keys = [data[at + RECORD_BYTES * i:at + RECORD_BYTES * i + 8] for i in range(n)]
@@ -826,94 +898,129 @@ def read_release_files(where, sha):
 
 
 def find_copies(where, groups, work, names):
-    """{(component id, version bit): (folders, files)} of what each release holds of other projects, and
-    the sha256 -> entry path to read each release's own records from.
+    """({(component id, version bit): (folders, [(file, copy folder, other component)])} of what each release
+    holds of other projects, {(component id, version bit): entry path} to read each release's own records from).
 
     A source file of one component is a copy of a file of another component or background package when the
     other's path is the end of its path below more folders (`mbedtls/library/ssl_tls.c` against
     `library/ssl_tls.c`), or it sits under a folder named after the other, and the other has at least
     FILE_SHARE of its literals. The path says which way the code went: a project keeps its own files where
-    its own release has them. Files at the same path in two components (a fork, a renamed project, two
-    projects of one source tree) are no copy either way, so their shared strings stay shared. A folder of
-    which FOLDER_SHARE of the files are copies, or one named as a vendor folder, is left out whole, whatever
-    project it holds. What a release holds of other projects is left out of its strings; a string it also
-    has in its own files stays. Releases of the format before, which have no files, are taken as all their own."""
-    kb = [(cid, bit, sha) for cid, versioned, shas in groups if versioned for bit, sha in enumerate(shas)]
-    background = [(cid, bit, sha) for cid, versioned, shas in groups if not versioned for bit, sha in enumerate(shas)]
-    kb_set = set(kb)
+    its own release has them. Two files that each are the other's copy by that rule are neither. Files at
+    the same path in two components (a fork, a renamed project, two projects of one source tree) are no copy
+    either way, so their shared strings stay shared. Two components with FORK_FILES such paths, or with
+    FORK_SHARE of the files of the smaller one, share a source tree and keep all they share, unless the paths
+    all sit in one folder not named in GENERIC_DIRS, which is a third project both copied. A copy gives up the
+    literals the file it copies has; a literal only the copy has (a local change, or code of its own next to
+    the copied lines) stays. A folder whose copies give up FOLDER_SHARE of the literals of all its files, or
+    one named as a vendor folder, is left out whole, whatever project it holds. Literals rather than files
+    are counted, so many small headers neither hide a copied library nor make a few copied files outweigh the
+    code of its own beside them. A literal a release has in a file it keeps stays. Every release is decided
+    on its own, also when two releases are read from one tarball. Releases of format 2, which have no files,
+    are taken as all their own."""
+    releases = [(cid, versioned, bit, sha) for cid, versioned, shas in groups for bit, sha in enumerate(shas)]
+    own = {(cid, bit): where[sha] for cid, _, bit, sha in releases}
     buckets = [open(os.path.join(work, f'match-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
-    found = {}
+    found, largest = {}, collections.Counter()
     try:
-        for cid, bit, sha in kb + background:
-            got = read_release_files(where, sha)
+        for cid, versioned, bit, sha in releases:
+            got = read_release_files(where[sha], sha)
             if got is None:
                 continue
-            files, markers, keys = got
+            files, _, keys = got
             folders = copy_folders(files)
-            if (cid, bit, sha) in kb_set:
+            if versioned:
                 found[cid, bit] = [folders, {}]
+            matchable = 0
             for no, (path, pos) in enumerate(files):
                 if len(pos) < FILE_MIN_STRINGS or under(path, folders):
                     continue
+                matchable += 1
                 base = path.rsplit(b'/', 1)[-1]
-                body = b''.join(keys[i] for i in pos)
+                body = sorted({keys[i] for i in pos})
                 buckets[hashlib.sha256(base).digest()[0] % MATCH_BUCKETS].write(
-                    struct.pack('<IIIHI', cid, bit, no, len(path), len(pos)) + path + body)
+                    struct.pack('<IIIHI', cid, bit, no, len(path), len(body)) + path + b''.join(body))
+            largest[cid] = max(largest[cid], matchable)
             del keys
     finally:
         for f in buckets:
             f.close()
-    candidates, pairs = {}, []
+    # A file's matches are all in the bucket of its name, so each bucket is reduced to its result at once.
+    copies, same, unmatched = [], collections.defaultdict(set), 0
     for i in range(MATCH_BUCKETS):
-        match_bucket(os.path.join(work, f'match-{i:02d}'), names, candidates, pairs)
-    # files that both copy a third project (zlib/ in two programs) do not make a shared source tree
-    same = collections.defaultdict(set)
-    for one, other, path in pairs:
-        if one not in candidates and other not in candidates:
-            same[one[0], other[0]].add(path)
-    forks = {pair for pair, paths in same.items() if len(paths) >= FORK_FILES}
-    for (cid, bit, no), cands in sorted(candidates.items()):
-        cands = [c for c in cands if (min(cid, c[1]), max(cid, c[1])) not in forks]
-        if (cid, bit) in found and cands:
-            _, ocid, root = min(cands)
-            found[cid, bit][1][no] = (root, ocid)
+        bucket = os.path.join(work, f'match-{i:02d}')
+        unmatched += match_bucket(bucket, names, copies, same)
+        os.remove(bucket)
+    if unmatched:
+        print(f'copies: {unmatched} files not matched: every literal of theirs is in files of their name in more '
+              f'than {POSTING_CAP} components', file=sys.stderr)
+    forks = {pair for pair, paths in same.items() if one_tree(paths, min(largest[pair[0]], largest[pair[1]]))}
     for a, b in sorted(forks):
         print(f'same source tree: {names[a]} and {names[b]} ({len(same[a, b])} files at the same path)', file=sys.stderr)
-    # files to leave out per release, with the folders of which most files are copies
-    out, own = {}, dict(where)
-    for (cid, bit, sha) in kb:
-        if (cid, bit) not in found:
+    for cid, members, options in copies:
+        options = [o for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
+        if not options:
             continue
-        folders, copies = found[cid, bit]
-        files, _, _ = read_release_files(where, sha)
+        _, ocid, root, _ = min(options, key=lambda o: (-o[0], o[1], o[2]))
+        mask = 0
+        for o in options:
+            mask |= o[3]
+        for bit, no in members:
+            if (cid, bit) in found:
+                found[cid, bit][1][no] = (root, ocid, mask)
+    out, sha_of = {}, {(cid, bit): sha for cid, _, bit, sha in releases}
+    for (cid, bit), (folders, copied) in sorted(found.items()):
+        sha = sha_of[cid, bit]
+        files, _, keys = read_release_files(where[sha], sha)
         roots = collections.defaultdict(set)
-        for no, (root, _) in copies.items():
+        for no, (root, _, _) in copied.items():
             if root.rstrip(b'/').rsplit(b'/', 1)[-1] not in GENERIC_DIRS:
                 roots[root].add(no)
+        gone = {}
+        for no, (_, _, mask) in copied.items():
+            bits = bin(mask)[:1:-1]
+            gone[no] = {k for j, k in enumerate(sorted({keys[i] for i in files[no][1]})) if j < len(bits) and bits[j] == '1'}
         for root, nos in sorted(roots.items()):
-            inside = [no for no, (p, pos) in enumerate(files) if p.startswith(root) and len(pos) >= FILE_MIN_STRINGS and not under(p, folders)]
-            if inside and len(nos) >= FOLDER_SHARE * len(inside):
+            inside = [no for no, (p, pos) in enumerate(files) if pos and p.startswith(root) and not under(p, folders)]
+            held = {keys[i] for no in inside for i in files[no][1]}
+            given = set().union(*(gone[no] for no in inside if no in nos))
+            if held and len(given) >= FOLDER_SHARE * len(held):
                 folders.add(root)
-        drop = {no for no, (p, _) in enumerate(files) if under(p, folders)} | set(copies)
-        out[cid, bit] = (sorted(folders), sorted(copies.items()))
-        if not drop:
+        keep = set()
+        for no, (p, pos) in enumerate(files):
+            if under(p, folders):
+                continue
+            if no in copied:
+                keep.update(i for i in pos if keys[i] not in gone[no])
+            else:
+                keep.update(pos)
+        out[cid, bit] = (sorted(folders), sorted((no, root, ocid) for no, (root, ocid, _) in copied.items()))
+        if len(keep) == len(keys):
             continue
-        keep = sorted({i for no, (_, pos) in enumerate(files) if no not in drop for i in pos})
-        own[sha] = os.path.join(work, f'{sha}.own')
         with open(where[sha], 'rb') as f:
             data = f.read()
         at = BODY_AT['str']
-        records = [data[at + RECORD_BYTES * i:at + RECORD_BYTES * (i + 1)] for i in keep]
+        records = [data[at + RECORD_BYTES * i:at + RECORD_BYTES * (i + 1)] for i in sorted(keep)]
         counts = [0] * PARTS
         for r in records:
             counts[r[0]] += 1
-        with open(own[sha], 'wb') as f:
+        own[cid, bit] = os.path.join(work, f'{cid}-{bit}.own')
+        with open(own[cid, bit], 'wb') as f:
             f.write(data[:COUNTS_AT] + struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)) + bytes(32) + b''.join(records))
-        whom = collections.Counter(names[y] for _, (_, y) in copies.items())
-        print(f'copies: {names[cid]} {bit}: {len(records)} of {entry_counts(data)[-1]} strings kept; folders '
-                  f'{b" ".join(sorted(folders)).decode("utf-8", "replace") or "-"}; files of '
-                  f'{", ".join(f"{k} {v}" for k, v in sorted(whom.items())) or "-"}', file=sys.stderr)
+        whom = collections.Counter(names[y] for _, y, _ in copied.values())
+        print(f'copies: {names[cid]} {bit}: {len(records)} of {len(keys)} strings kept; folders '
+              f'{b" ".join(sorted(folders)).decode("utf-8", "replace") or "-"}; files of '
+              f'{", ".join(f"{k} {v}" for k, v in sorted(whom.items())) or "-"}', file=sys.stderr)
     return out, own
+
+
+def one_tree(paths, smaller):
+    """Whether two components with matching files at these paths share a source tree; `smaller` is the number of
+    files the smaller one's largest release could match."""
+    if len(paths) < FORK_FILES and (len(paths) < FILE_MIN_STRINGS or len(paths) < FORK_SHARE * smaller):
+        return False
+    # files that all sit in one folder (zlib/ in two programs) are a project both copied, not one tree
+    common = itertools.takewhile(lambda parts: len(set(parts)) == 1, zip(*(p.split(b'/')[:-1] for p in paths)))
+    return all(parts[0].lower() in GENERIC_DIRS for parts in common)
 
 
 def named_after(path, name):
@@ -938,60 +1045,94 @@ def copy_root(path, other, name):
     return named_after(path, name)
 
 
-def match_bucket(path, names, candidates, pairs):
-    """Add to `candidates` {(component, bit, file): [(-shared, other component, copy folder)]} the files of one
-    bucket that are copies of a file of another component, and to `pairs` the matching files at the same
-    path in two components."""
-    entries = []
+def match_bucket(path, names, copies, same):
+    """Match the files of one bucket with the files of the same name in other components.
+
+    Files with the same component, path and literals (one file in many releases) are matched once. Adds to
+    `copies` [(component, [(version bit, file)], [(shared, other component, copy folder, mask)])] each file that
+    is a copy, with one option per component it may be a copy of; bit j of the mask is set when the other has
+    the j-th of the file's literal keys in byte order. Adds to `same` {(component, component): {path}} the
+    paths at which two components have matching files of which neither is a copy. Returns the number of
+    files none of whose literals could propose a match (see POSTING_CAP)."""
+    reps = collections.defaultdict(list)
     with open(path, 'rb') as f:
         data = f.read()
     p = 0
     while p < len(data):
         cid, bit, no, size, n = struct.unpack_from('<IIIHI', data, p); p += 18
         fpath = data[p:p + size]; p += size
-        keys = frozenset(data[p + 8 * i:p + 8 * i + 8] for i in range(n)); p += 8 * n
-        entries.append((fpath.rsplit(b'/', 1)[-1], fpath, cid, bit, no, keys))
+        reps[fpath.rsplit(b'/', 1)[-1], cid, fpath, data[p:p + 8 * n]].append((bit, no)); p += 8 * n
     del data
-    entries.sort(key=lambda e: (e[0], e[1], e[2], e[3], e[4]))
-    for base, group in itertools.groupby(entries, key=lambda e: e[0]):
-        group = list(group)
-        postings = collections.defaultdict(list)
-        for j, e in enumerate(group):
-            for k in e[5]:
-                postings[k].append(j)
-        for j, (_, fpath, cid, bit, no, keys) in enumerate(group):
+    unmatched = 0
+    for _, group in itertools.groupby(sorted(reps.items()), key=lambda e: e[0][0]):
+        group = [(cid, fpath, [keys[i:i + 8] for i in range(0, len(keys), 8)], members)
+                 for (_, cid, fpath, keys), members in group]
+        sets = [frozenset(g[2]) for g in group]
+        holders = collections.defaultdict(list)
+        for j, ks in enumerate(sets):
+            for k in ks:
+                holders[k].append(j)
+        spread = {k: len({group[j][0] for j in js}) for k, js in holders.items()}
+        edges, matched = [], []
+        for j, (cid, fpath, ks, members) in enumerate(group):
             seen = set()
-            for k in sorted(keys):
-                ps = postings[k]
-                if len(ps) <= POSTING_CAP:
-                    seen.update(ps)
+            for k in ks:
+                if spread[k] <= POSTING_CAP:
+                    seen.update(holders[k])
+            if not seen:
+                unmatched += len(members)
             for o in sorted(seen):
-                _, opath, ocid, obit, ono, okeys = group[o]
+                ocid, opath, oks, _ = group[o]
                 if ocid == cid:
                     continue
-                shared = len(keys & okeys)
-                if shared < FILE_MIN_STRINGS or shared < FILE_SHARE * len(keys):
+                shared = len(sets[j] & sets[o])
+                if shared < FILE_MIN_STRINGS:
                     continue
                 if opath == fpath:
-                    if cid < ocid:
-                        pairs.append(((cid, bit, no), (ocid, obit, ono), fpath))
+                    # Two files at the same path match when either has FILE_SHARE of its literals in the other,
+                    # so the answer is the same from both sides and whichever component sorts first.
+                    if j < o and shared >= FILE_SHARE * min(len(ks), len(oks)):
+                        matched.append((j, o))
                     continue
-                root = copy_root(fpath, opath, names[ocid].split(':')[-1])
-                if root is not None:
-                    candidates.setdefault((cid, bit, no), []).append((-shared, ocid, root))
+                # A copy keeps most of what it copied: the other file has FILE_SHARE of this file's literals.
+                if shared >= FILE_SHARE * len(ks):
+                    root = copy_root(fpath, opath, names[ocid].split(':')[-1])
+                    if root is not None:
+                        edges.append((j, o, shared, root))
+        # two files that each look like the copy of the other (a/f.c in z, z/f.c in a) say nothing about the way
+        linked = {(group[j][0], group[j][1], group[o][0], group[o][1]) for j, o, _, _ in edges}
+        best = collections.defaultdict(dict)
+        for j, o, shared, root in edges:
+            if (group[o][0], group[o][1], group[j][0], group[j][1]) in linked:
+                continue
+            mask = int(''.join('1' if k in sets[o] else '0' for k in reversed(group[j][2])), 2)
+            have = best[j].get(group[o][0])
+            if have is None:
+                best[j][group[o][0]] = (shared, root, mask)
+            else:
+                top = min((have[0], have[1]), (shared, root), key=lambda x: (-x[0], x[1]))
+                best[j][group[o][0]] = (top[0], top[1], have[2] | mask)
+        for j, options in sorted(best.items()):
+            copies.append((group[j][0], sorted(group[j][3]), sorted((sh, oc, root, mask) for oc, (sh, root, mask) in options.items())))
+        for j, o in matched:
+            if j not in best and o not in best:
+                a, b = sorted((group[j][0], group[o][0]))
+                same[a, b].add(group[j][1])
+    return unmatched
 
 
-def write_strings(con, where, groups):
-    """Fill str and strv; returns the number of distinct literals."""
+def write_strings(con, groups):
+    """Fill str and strv from the groups [(component id, has versions, [entry path])]; returns the number of
+    distinct literals."""
     ends = {}
-    for _, _, shas in groups:
-        for sha in shas:
-            with open(where[sha], 'rb') as f:
-                ends[sha] = entry_counts(f.read(BODY_AT['str']))
-    totals = [sum(column) for column in zip(*(ends[sha] for _, _, shas in groups for sha in shas))]
+    for _, _, entries in groups:
+        for entry in entries:
+            with open(entry, 'rb') as f:
+                ends[entry] = entry_counts(f.read(BODY_AT['str']))
+    totals = [sum(column) for column in zip(*(ends[e] for _, _, entries in groups for e in entries))]
     counts = [b - a for a, b in zip([0] + totals, totals)] if totals else [0] * PARTS
     # The records of a range are released when insert_range returns, before the next range is read.
-    return sum(insert_range(con, read_range(where, groups, ends, first, last)) for first, last in record_ranges(counts))
+    return sum(insert_range(con, read_range(groups, ends, first, last)) for first, last in record_ranges(counts))
 
 
 def build(args):
@@ -1052,7 +1193,7 @@ def assemble(args, cache, out):
     refs.sort(key=lambda r: (r[0], r[2], done['tbl', r[1]][0]))
     for comp, ver, tb, url, _ in rows:
         cid = comp_id(comp, 'kb')
-        sha, count = done['str', tb]
+        sha, count, _ = done['str', tb]
         sources.append((cid, ver, sha, url))
         versions[comp].append(ver)
         releases[cid].append(sha)
@@ -1061,7 +1202,7 @@ def assemble(args, cache, out):
     for base, spec in background:
         name = 'bg:' + base
         cid = comp_id(name, 'bg')
-        sha, count = done['str', spec]
+        sha, count, _ = done['str', spec]
         sources.append((cid, '', sha, ''))
         releases[cid].append(sha)
         print(f'{name}: {count} strings', file=sys.stderr)
@@ -1109,12 +1250,10 @@ def assemble(args, cache, out):
     con.executemany('INSERT INTO ver VALUES (?,?,?)', [(names[c], j, v) for c in sorted(versions) for j, v in enumerate(versions[c])])
     # Rows go in sorted, so the same inputs give the same file bytes whatever the hash seed or the machine.
     groups = [(cid, cid in versioned, shas) for cid, shas in releases.items()]
-    # prepare() checked the entries: a current one where it exists, else the one of the format before
-    where = {sha: next((p for p in (cache_path(cache, sha, 'str'), cache_path(cache, sha, 'str2')) if os.path.exists(p)))
-             for _, _, shas in groups for sha in shas}
+    where = {sha: entry for (kind, _), (sha, _, entry) in done.items() if kind == 'str'}
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as work:
         _, own = find_copies(where, groups, work, {i: n for n, i in names.items()})
-        distinct = write_strings(con, own, groups)
+        distinct = write_strings(con, [(cid, v, [own[cid, bit] for bit in range(len(shas))]) for cid, v, shas in groups])
     rows_t = sorted((key, k, c, name, n, digest) for key, ents in index.items() for n, digest, k, c, name in ents)
     for i, (key, k, c, name, n, digest) in enumerate(rows_t, 1):
         con.execute('INSERT INTO tbl VALUES (?,?,?,?,?,?,?)', (i, c, name, k, key, n, digest))

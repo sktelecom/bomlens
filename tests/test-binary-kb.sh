@@ -1088,7 +1088,7 @@ else fail "a rebuild rewrote its cache or differs"; fi
 
 sha_of() { python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
 a="$(sha_of "$E/src/alpha-1.0.tar.gz")"; b="$(sha_of "$E/src/alpha-1.1.tar.gz")"
-cdir="$E/c/v3"
+cdir="$E/c/v$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import binarykb; print(binarykb.CACHE_FORMATS["str"])' "$LIB")"
 sed "s|,$E/src/alpha-1.0.tar.gz|,sha256:$a|; s|,$E/src/\(.*\)|,sha256:$(printf %064d 0):$E/src/\1|" "$E/kb.csv" >"$E/named.csv"
 spoil() {   # spoil copy|header: make the entry of alpha 1.0 wrong
     if [ "$1" = copy ]; then cp "$cdir/$b.str" "$cdir/$a.str"
@@ -1101,7 +1101,7 @@ for how in copy header; do
     else fail "a wrong entry ($how) changed the base" "$(tail -3 "$E/build.err")"; fi
     spoil "$how"
     printf 'alpha,1.0,sha256:%s\n' "$a" >"$E/only.csv"
-    if ! ebuild --kb "$E/only.csv" --out "$E/$how.sqlite3" && grep -q "no valid cache entry for sha256:$a" "$E/build.err" \
+    if ! ebuild --kb "$E/only.csv" --out "$E/$how.sqlite3" && grep -q "sha256:$a" "$E/build.err" \
        && cmp -s "$P/one/kb.sqlite3" "$E/$how.sqlite3"; then
         pass "a wrong entry ($how) without its source stops the build, names it and keeps the older base"
     else fail "a wrong entry ($how) without its source was used" "$(tail -3 "$E/build.err")"; fi
@@ -1156,9 +1156,9 @@ sys.path.insert(0, sys.argv[1]); import binarykb as b
 e, tmp = sys.argv[2:4]
 b.RECORDS_PER_RANGE = 20
 sizes, real = [], b.read_range
-def seen(cache, groups, ends, first, last):
-    sizes.append((sum(ends[s][last - 1] - (ends[s][first - 1] if first else 0) for _, _, shas in groups for s in shas), last - first))
-    return real(cache, groups, ends, first, last)
+def seen(groups, ends, first, last):
+    sizes.append((sum(ends[s][last - 1] - (ends[s][first - 1] if first else 0) for _, _, entries in groups for s in entries), last - first))
+    return real(groups, ends, first, last)
 b.read_range = seen
 b.main(['build', '--release', 'parts', '--ref', f'{tmp}/tabs.csv', '--ref-bg', f'{tmp}/bg.txt', '--bg', f'{e}/bg',
         '--cache', f'{e}/c', '--kb', f'{e}/both.csv', '--out', f'{e}/ranges.sqlite3'])
@@ -1221,7 +1221,7 @@ def then_replace(f):
     os.replace(work + '/b', src)
     return sha
 b.file_sha256 = then_replace
-sha, _ = b.extract_one((work + '/c', 'str', src))
+sha = b.extract_one((work + '/c', 'str', src))[0]
 sys.exit(0 if b.read_entry(work + '/c', sha, 'str')[b.BODY_AT['str']:] == want else 1)
 PY
 then pass "a source replaced between hashing and reading is not cached under the old hash"
@@ -1238,16 +1238,17 @@ lib, d = sys.argv[1:3]
 sys.path.insert(0, lib); import binarykb as b
 def lits(prefix, n=40): return [f'{prefix} literal {i} of the copy rule test' for i in range(n)]
 def c_file(strings): return ('\n'.join(f'const char *s{i} = "{x}";' for i, x in enumerate(strings)) + '\n').encode()
-def tarball(name, files):
-    with tarfile.open(f'{d}/{name}.tar.gz', 'w:gz') as tf:
+def tarball(name, files, where=d):
+    os.makedirs(where, exist_ok=True)
+    with tarfile.open(f'{where}/{name}.tar.gz', 'w:gz') as tf:
         for path, data in files.items():
             data = data if isinstance(data, bytes) else c_file(data)
             ti = tarfile.TarInfo(f'{name}/{path}'); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
-    return f'{d}/{name}.tar.gz'
+    return f'{where}/{name}.tar.gz'
 LIBZ, LIBX, APP, OTHER, TOOL, FORK, TREE = (lits(x) for x in ('libz', 'libz extra', 'app own', 'other project', 'app tool', 'fork', 'tree project'))
 NEAR = LIBZ[:5]
 FBTOOL = lits('fork tool')
-TREE10 = {f'core/fork{i}.c': FORK[4 * i:4 * i + 4] for i in range(10)}   # a source tree two forks share
+TREE10 = {f'{("core", "net")[i % 2]}/fork{i}.c': FORK[4 * i:4 * i + 4] for i in range(10)}   # a source tree two forks share
 rows = [('libz', '1.0', tarball('libz-1.0', {'LICENSE': b'libz terms', 'inflate.c': LIBZ, 'src/x.c': LIBX})),
         ('app', '1.0', tarball('app-1.0', {'LICENSE': b'app terms', 'app.c': APP + NEAR})),
         ('app', '2.0', tarball('app-2.0', {
@@ -1297,14 +1298,284 @@ checks = {
     'a file of the library reports the library only': sorted(kb.detected(kb.identify({x.encode() for x in LIBZ}), {})) == ['libz'],
     'jobs and the cache do not change the base': b.content_hash(kb.con) == b.content_hash(kb3.con),
     'an entry without files is read as all its own': oname(LIBZ[10]) == ['app', 'libz'] and oname(OTHER[0]) == ['app'],
-    'the top folder name does not change the entry': b.pack_release(tarball('libz-1.0', {'inflate.c': LIBZ, 'src/x.c': LIBX}))
-        == b.pack_release(tarball('libz-v1.0-mirror', {'inflate.c': LIBZ, 'src/x.c': LIBX})),
+    'the top folder name does not change the entry': b.pack_release(tarball('libz-1.0', {'inflate.c': LIBZ, 'src/x.c': LIBX}, f'{d}/mirror'))
+        == b.pack_release(tarball('libz-v1.0-mirror', {'inflate.c': LIBZ, 'src/x.c': LIBX}, f'{d}/mirror')),
 }
 print(json.dumps(checks), file=sys.stderr)
 sys.exit(0 if all(checks.values()) else 1)
 PY
 then pass "copied files and folders count for their own project, files at the same path stay shared"
 else fail "the copy rules did not give copied strings to their project" "$(tail -2 "$CP/test.err")"; fi
+
+# The copy rules decide each release on its own and keep what is a release's own; entries are read with every
+# count and path checked; build reads exactly the entry extract checked.
+CF="$TMP/copy-cases"; mkdir -p "$CF"
+python3 - "$LIB" "$CF" >"$CF/results.tsv" 2>"$CF/test.err" <<'PY'
+import hashlib, io, itertools, os, struct, subprocess, sys, tarfile, time, tracemalloc
+lib, d = sys.argv[1:3]
+sys.path.insert(0, lib); import binarykb as b
+
+def lits(prefix, n=3): return [f'{prefix} literal {i} of the copy check' for i in range(n)]
+def c_file(strings): return ('\n'.join(f'const char *s{i} = "{x}";' for i, x in enumerate(strings)) + '\n').encode()
+def tarball(where, name, files, top=None):
+    os.makedirs(where, exist_ok=True)
+    top = name if top is None else top
+    with tarfile.open(f'{where}/{name}.tar.gz', 'w:gz') as tf:
+        for path, data in files.items():
+            data = data if isinstance(data, bytes) else c_file(data)
+            ti = tarfile.TarInfo(f'{top}/{path}' if top else path); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+    return f'{where}/{name}.tar.gz'
+def build(case, rows, bg=None, extra=()):
+    w = f'{d}/{case}'
+    os.makedirs(w, exist_ok=True)
+    with open(f'{w}/kb.csv', 'w') as f:
+        f.writelines(f'{c},{v},{p}\n' for c, v, p in rows)
+    args = [sys.executable, f'{lib}/binarykb.py', 'build', '--kb', f'{w}/kb.csv', '--release', case, '--out', f'{w}/kb.sqlite3', *extra]
+    if bg:
+        args += ['--bg', bg]
+    r = subprocess.run(args, capture_output=True, text=True)
+    return r, (b.KnowledgeBase(f'{w}/kb.sqlite3') if r.returncode == 0 else None)
+def owners(kb, s):
+    return sorted(kb.comps[c][0] for c in kb.owners_of([s.encode()]).get(s.encode(), ()))
+def versions(kb, comp, s):
+    cid = next(i for i, (n, _) in kb.comps.items() if n == comp)
+    m = kb._masks(cid, [s.encode()]).get(s.encode(), 0)
+    return [v for i, v in enumerate(kb.versions[cid]) if m >> i & 1]
+checks = {}
+def check(name):
+    def run(f):
+        try:
+            checks[name] = bool(f())
+        except Exception as why:
+            checks[name] = f'{type(why).__name__}: {why}'
+    return run
+
+S, U = lits('shared'), lits('own')
+TOPS = ('core', 'net', 'util')
+
+@check('a damaged current entry next to an older one stops the build cleanly')
+def _():
+    out = []
+    for case, damage in (('damaged-digest', 'digest'), ('damaged-short', 'short')):
+        cache = f'{d}/{case}/cache'
+        sha = 'ab' * 32
+        for f in set(b.CACHE_FORMATS.values()):
+            os.makedirs(f'{cache}/v{f}', exist_ok=True)
+        recs = sorted(map(b.string_record, {x.encode() for x in S}))
+        counts = [0] * b.PARTS
+        for r in recs:
+            counts[r[0]] += 1
+        b.write_entry(cache, sha, 'str2', (struct.pack(f'<{b.PARTS}I', *itertools.accumulate(counts)), b''.join(recs)))
+        b.write_entry(cache, sha, 'str', b.pack_strings(set()))
+        p = b.cache_path(cache, sha, 'str')
+        data = bytearray(open(p, 'rb').read())
+        if damage == 'digest':
+            at = b.BODY_AT['str'] - 32
+            data[at:at + 3] = b'bad'
+        else:
+            data = b'broken'
+        open(p, 'wb').write(data)
+        r, kb = build(case, [('one', '1.0', 'sha256:' + sha)], extra=('--cache', cache))
+        out.append(r.returncode != 0 and 'Traceback' not in r.stderr and 'sha256:' + sha in r.stderr
+                   and not os.path.exists(f'{d}/{case}/kb.sqlite3'))
+    return all(out)
+
+@check('releases of two components read from one tarball are filtered each on its own')
+def _():
+    w = f'{d}/shared-tar/src'
+    h = tarball(w, 'h', {'z/f.c': S})
+    r, kb = build('shared-tar', [('a', '1', h), ('z', '1', h), ('z', '2', tarball(w, 'z-2', {'f.c': S}))])
+    return owners(kb, S[0]) == ['z'] and versions(kb, 'z', S[0]) == ['1', '2']
+
+@check('two files that each look like the copy of the other both stay')
+def _():
+    w = f'{d}/mutual/src'
+    r, kb = build('mutual', [('a', '1', tarball(w, 'a-1', {'z/f.c': S, 'a.c': lits('a only')})),
+                             ('z', '1', tarball(w, 'z-1', {'a/f.c': S, 'z.c': lits('z only')}))])
+    return owners(kb, S[0]) == ['a', 'z']
+
+@check('a copy that shares a few strings keeps the strings of its own')
+def _():
+    w = f'{d}/partial/src'
+    tarball(f'{d}/partial/bg', 'pk-1.0', {'main.c': S})
+    r, kb = build('partial', [('a', '1', tarball(w, 'a-1', {'src/main.c': S + U, 'other/lib/f.c': lits('lib share') + lits('lib own')})),
+                              ('lib', '1', tarball(w, 'lib-1', {'src/f.c': lits('lib share')}))], bg=f'{d}/partial/bg')
+    return (owners(kb, S[0]) == ['bg:pk'] and owners(kb, U[0]) == ['a']
+            and owners(kb, lits('lib share')[0]) == ['lib'] and owners(kb, lits('lib own')[0]) == ['a'])
+
+@check('the top folder is taken off only when every file is under it')
+def _():
+    w = f'{d}/top'
+    files = lambda t: (lambda h, body: b.entry_files(b.CACHE_MAGIC['str'] + bytes(32) + h + bytes(32) + body))(*b.pack_release(t))[0]
+    one = files(tarball(w, 'readme', {'README': b'text', 'deps/a.c': S}, top=''))
+    dot = b.pack_release(tarball(w, 'dot', {'./pkg/src/a.c': S, './pkg/lib/b.c': U}, top=''))
+    plain = b.pack_release(tarball(w, 'plain', {'pkg/src/a.c': S, 'pkg/lib/b.c': U}, top=''))
+    other = b.pack_release(tarball(w, 'other', {'src/a.c': S, 'lib/b.c': U}, top='pkg-1.0'))
+    return [p for p, _ in one] == [b'deps/a.c'] and dot == plain == other
+
+@check('an entry of the format before the top folder fix is read again from its source')
+def _():
+    w = f'{d}/stale'
+    src = tarball(w, 'a-1', {'a.c': U})
+    sha = b.file_sha256(open(src, 'rb'))
+    os.makedirs(f'{w}/cache/v3', exist_ok=True)
+    head, body = b.pack_strings({x.encode() for x in S}, [(b'a.c', {x.encode() for x in S})])
+    head = b'BLKBSTR3' + bytes.fromhex(sha) + head
+    open(f'{w}/cache/v3/{sha}.str', 'wb').write(head + hashlib.sha256(head + body).digest() + body)
+    r, kb = build('stale', [('a', '1', src)], extra=('--cache', f'{w}/cache'))
+    return owners(kb, U[0]) == ['a'] and owners(kb, S[0]) == []
+
+def entry(cache, body_tail, n_rec=3):
+    recs = sorted(map(b.string_record, {x.encode() for x in S[:n_rec]}))
+    counts = [0] * b.PARTS
+    for r in recs:
+        counts[r[0]] += 1
+    sha = hashlib.sha256(body_tail).hexdigest()
+    b.write_entry(cache, sha, 'str', (struct.pack(f'<{b.PARTS}I', *itertools.accumulate(counts)), b''.join(recs) + body_tail))
+    t = time.monotonic()
+    got = b.read_entry(cache, sha, 'str')
+    return got, time.monotonic() - t
+def one_file(path, steps, markers=b'\0\0\0\0'):
+    return struct.pack('<I', 1) + struct.pack('<HI', len(path), 3 if steps is None else len(steps)) + path + (
+        b'\0\0\0' if steps is None else b''.join(steps)) + markers
+
+@check('an entry with a long, padded or out-of-range position is refused')
+def _():
+    cache = f'{d}/decode'
+    for f in set(b.CACHE_FORMATS.values()):
+        os.makedirs(f'{cache}/v{f}', exist_ok=True)
+    good, _ = entry(cache, one_file(b'a.c', [b'\0', b'\0', b'\0']))
+    padded, t1 = entry(cache, one_file(b'a.c', [b'\x80' * 10000 + b'\0', b'\0', b'\0']))
+    padded2, t2 = entry(cache, one_file(b'a.c', [b'\xff' * 40000 + b'\0', b'\0', b'\0']))
+    two, _ = entry(cache, one_file(b'a.c', [b'\x80\0', b'\0', b'\0']))
+    six, _ = entry(cache, one_file(b'a.c', [b'\x80\x80\x80\x80\x80\x01', b'\0', b'\0']))
+    big, _ = entry(cache, struct.pack('<I', 1) + struct.pack('<HI', 3, 0xffffffff) + b'a.c' + b'\0' * 3 + b'\0\0\0\0')
+    many, _ = entry(cache, struct.pack('<I', 0xffffffff) + b'\0\0\0\0')
+    none, _ = entry(cache, struct.pack('<I', 0) + b'\0\0\0\0')
+    return good is not None and padded is None and padded2 is None and t1 + t2 < 0.05 and two is None \
+        and six is None and big is None and many is None and none is None
+
+@check('an entry with an absolute path or one that goes up is refused, and a long path is reported')
+def _():
+    cache = f'{d}/paths'
+    for f in set(b.CACHE_FORMATS.values()):
+        os.makedirs(f'{cache}/v{f}', exist_ok=True)
+    ok = all(entry(cache, one_file(p, None))[0] is None for p in (b'../a.c', b'/a.c', b'x/../../a.c', b'x//a.c'))
+    ok = ok and entry(cache, one_file(b'\xffa.c', None))[0] is not None
+    for bad in ('../a.c', '/a.c', 'x/../../a.c'):
+        try:
+            b.source_files(tarball(f'{d}/paths', 'up', {bad: S}, top=''))
+            ok = False
+        except ValueError:
+            pass
+    try:
+        b.pack_strings({b'x' * 8}, [(b'a' * 65536, {b'x' * 8})])
+        return False
+    except ValueError as why:
+        return ok and 'path' in str(why)
+
+@check('a folder with one copy among files of its own stays')
+def _():
+    w = f'{d}/folder/src'
+    r, kb = build('folder', [('app', '1', tarball(w, 'app-1', {'tools/f.c': S, 'tools/own.c': U, 'tools/extra.c': ['the one string of extra.c'], 'app.c': lits('app')})),
+                             ('other', '1', tarball(w, 'other-1', {'f.c': S, 'o.c': lits('other')}))])
+    return owners(kb, S[0]) == ['other'] and owners(kb, U[0]) == ['app'] and owners(kb, 'the one string of extra.c') == ['app']
+
+@check('a copied folder with many small headers is still left out whole')
+def _():
+    w = f'{d}/headers/src'
+    LIB = lits('library code', 10)
+    heads = {f'extlib/h{i}.h': [f'header {i} string of the copied library'] for i in range(8)}
+    r, kb = build('headers', [('app', '1', tarball(w, 'app-1', {'extlib/a.c': LIB, **heads, 'app.c': lits('app')})),
+                              ('other', '1', tarball(w, 'other-1', {'a.c': LIB}))])
+    return owners(kb, LIB[0]) == ['other'] and owners(kb, 'header 3 string of the copied library') == [] and owners(kb, lits('app')[0]) == ['app']
+
+@check('two forks are one source tree whatever the order of their names')
+def _():
+    out = []
+    for small, case in (('aa', 'fork-1'), ('zz', 'fork-2')):
+        w = f'{d}/{case}/src'
+        tree = lambda grow: {f'{TOPS[i % 3]}/{i}.c': lits(f'core {i}') + (lits(f'core {i} more', 4) if grow else []) for i in range(10)}
+        T = lits('moved tool')
+        r, kb = build(case, [('aa', '1', tarball(w, 'aa-1', {**tree(small != 'aa'), 'zz/tool.c': T})),
+                             ('zz', '1', tarball(w, 'zz-1', {**tree(small != 'zz'), 'tool.c': T}))])
+        out.append(owners(kb, T[0]) == ['aa', 'zz'])
+    return all(out)
+
+@check('a small fork is one source tree, two projects that copied one third project are not')
+def _():
+    w = f'{d}/small-fork/src'
+    T = lits('moved tool')
+    tree = {f'{TOPS[i % 3]}/{i}.c': lits(f'small {i}') for i in range(9)}
+    r, kb = build('small-fork', [('aa', '1', tarball(w, 'aa-1', {**tree, 'zz/tool.c': T})), ('zz', '1', tarball(w, 'zz-1', {**tree, 'tool.c': T}))])
+    small = owners(kb, T[0]) == ['aa', 'zz']
+    w = f'{d}/third/src'
+    third = {f'shared/{i}.c': lits(f'third {i}') for i in range(10)}
+    r, kb = build('third', [('aa', '1', tarball(w, 'aa-1', {**third, 'zz/tool.c': T, 'aa.c': lits('aa')})),
+                            ('zz', '1', tarball(w, 'zz-1', {**third, 'tool.c': T, 'zz.c': lits('zz')}))])
+    return small and owners(kb, T[0]) == ['zz'] and owners(kb, lits('third 4')[0]) == ['aa', 'zz']
+
+@check('two files of one name in folders that say nothing about the way both stay')
+def _():
+    w = f'{d}/no-way/src'
+    r, kb = build('no-way', [('a', '1', tarball(w, 'a-1', {'code/f.c': S})), ('b', '1', tarball(w, 'b-1', {'src/f.c': S}))])
+    return owners(kb, S[0]) == ['a', 'b']
+
+@check('a file that matches more releases than the posting cap is still a copy')
+def _():
+    w = f'{d}/cap/src'
+    K = lits('capped')
+    rows = [('big', str(v), tarball(w, f'big-{v}', {'f.c': K, 'v.c': lits(f'big {v}')})) for v in range(b.POSTING_CAP + 1)]
+    rows.append(('app', '1', tarball(w, 'app-1', {'big/f.c': K, 'app.c': lits('app')})))
+    r, kb = build('cap', rows)
+    return owners(kb, K[0]) == ['big'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('same-path matches across many releases do not pile up in memory')
+def _():
+    w = f'{d}/mem'
+    os.makedirs(f'{w}/c', exist_ok=True)
+    rows = []
+    for c in ('a', 'z'):
+        for v in range(128):
+            rows.append((c, str(v), tarball(f'{w}/src', f'{c}-{v}', {f'{n}/f{n}.c': lits(f'file {n}') for n in 'wxyz'} | {f'{c}.c': lits(c + str(v))})))
+    with open(f'{w}/kb.csv', 'w') as f:
+        f.writelines(f'{c},{v},{p}\n' for c, v, p in rows)
+    done = b.prepare(f'{w}/c', [('str', p) for _, _, p in rows], 1)
+    names = {1: 'a', 2: 'z'}
+    groups = [(cid, True, [done['str', p][0] for c, _, p in rows if c == n]) for cid, n in names.items()]
+    where = {sha: b.cache_path(f'{w}/c', sha, 'str') for _, _, shas in groups for sha in shas}
+    work = f'{w}/work'; os.makedirs(work, exist_ok=True)
+    tracemalloc.start()
+    real = b.match_bucket
+    peak = []
+    def watched(*a, **k):
+        got = real(*a, **k)
+        peak.append(tracemalloc.get_traced_memory()[0])
+        return got
+    b.match_bucket = watched
+    try:
+        b.find_copies(where, groups, work, names)
+    finally:
+        b.match_bucket = real
+        tracemalloc.stop()
+    return max(peak) < 4 << 20
+
+@check('a release keeps a string it has in its own file next to the copy')
+def _():
+    w = f'{d}/near/src'
+    L, A, NEAR = lits('libz', 8), lits('app'), lits('libz', 8)[:2]
+    r, kb = build('near', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': L})),
+                           ('app', '1', tarball(w, 'app-1', {'app.c': A})),
+                           ('app', '2', tarball(w, 'app-2', {'app.c': A + NEAR, 'zlib/inflate.c': L}))])
+    return versions(kb, 'app', NEAR[0]) == ['2'] and versions(kb, 'app', L[5]) == [] and owners(kb, L[5]) == ['libz']
+
+for name, ok in checks.items():
+    print(f'{"PASS" if ok is True else "FAIL"}\t{name}\t{"" if ok is True else ok}')
+PY
+[ -s "$CF/results.tsv" ] || fail "the copy rule cases did not run" "$(tail -3 "$CF/test.err")"
+while IFS=$'\t' read -r verdict name detail; do
+    if [ "$verdict" = PASS ]; then pass "$name"; else fail "$name" "$detail"; fi
+done <"$CF/results.tsv"
 
 echo
 echo "binary knowledge base: $PASS passed, $FAIL failed"
