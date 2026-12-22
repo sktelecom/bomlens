@@ -59,6 +59,12 @@ is a kernel tree. Run over an entire firmware image, an unprefixed
 `<digit>.<digit>.<digit> ... #<n> <letter>` is not rare enough to trust, so the
 prefix is required here.
 
+A kernel's banner also names the compiler that built it (`(gcc ...)`,
+`(clang ...)`, or a cross compiler such as `mips-openwrt-linux-musl-gcc`), and
+every kernel since 1.3 writes one. A banner-shaped line without a compiler is a
+quotation of one, such as a boot log printed in a document or a configuration
+archive, and is not read.
+
 When the image carries more than one candidate (an A/B partition pair, a
 rescue kernel beside the main one), depth is not a valid tiebreaker the way it
 is for the rootfs: how many compression layers unblob had to peel to reach a
@@ -89,6 +95,9 @@ _BANNER_RE = re.compile(
     rb"(?:\A|[^\x20-\x7e])Linux version (\d+\.\d+\.\d+)"
     rb"[A-Za-z0-9 ,+@\-.()]* #\d+ [A-Za-z]"
 )
+
+# A real banner names its compiler (see module docstring).
+_COMPILER_RE = re.compile(rb"gcc|clang", re.I)
 
 # Cheap substring prefilter before the regex runs, so a chunk with neither
 # marker anywhere in it costs one `bytes.__contains__` scan (memchr-backed)
@@ -149,6 +158,8 @@ def scan_file(path):
                         yield "vermagic", m.group(1).decode("ascii"), \
                             buf[m.start():m.end()].decode("ascii", "replace")
                     for m in _BANNER_RE.finditer(buf):
+                        if not _COMPILER_RE.search(m.group(0)):
+                            continue
                         # The match includes the anchor byte before "Linux
                         # version" (a control byte, or nothing at \A) so the
                         # regex can require it; strip it back off for display.

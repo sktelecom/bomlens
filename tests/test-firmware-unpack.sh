@@ -2587,6 +2587,28 @@ got=$(jq -c 'map(.name)' "$OWN/elf.json")
 [ "$got" = '["half","bare"]' ] \
     && pass "a presence-only library is dropped only when a package owns every file it was found in" \
     || fail "presence-only ownership" "$got"
+# A version string that repeats an installed package of the same project and
+# release (glibc in libc6, net-tools in net-tools) is dropped. Another release,
+# another project's package, or a package of a similar release is kept.
+cat > "$OWN/deb.json" <<'EOF2'
+{"components":[{"type":"library","name":"libc6","version":"2.41-12+rpt1","purl":"pkg:deb/debian/libc6@2.41-12%2Brpt1","properties":[{"name":"syft:metadata:source","value":"glibc"}]},
+               {"type":"library","name":"net-tools","version":"1:2.10-1.3","purl":"pkg:deb/debian/net-tools@1:2.10-1.3"},
+               {"type":"library","name":"libavcodec61","version":"7:7.1.1-1","purl":"pkg:deb/debian/libavcodec61@7:7.1.1-1?upstream=ffmpeg"},
+               {"type":"library","name":"mediaplayer","version":"3.0","purl":"pkg:deb/debian/mediaplayer@3.0"},
+               {"type":"library","name":"orc","version":"0.4.400"},
+               {"type":"library","name":"hydra","version":"9.5","properties":[{"name":"bomlens:identifiedBy","value":"version-string"}]}]}
+EOF2
+vs() { printf '{"name":"%s","version":"%s","properties":[{"name":"bomlens:identifiedBy","value":"%s"}]}' "$1" "$2" "${3:-version-string}"; }
+printf '[%s,%s,%s,%s,%s,%s,%s,%s]' "$(vs glibc 2.41)" "$(vs net-tools 2.10)" "$(vs ffmpeg 7.1.1)" "$(vs glibc 2.17)" \
+    "$(vs ffmpeg 6.1)" "$(vs orc 0.4.40)" "$(vs hydra 9.5)" "$(vs linux_kernel 2.41 kernel-signature)" > "$OWN/vs.json"
+drop_known_versioned "$OWN/vs.json" "$OWN/deb.json"
+got=$(jq -c 'map(.name + "@" + .version)' "$OWN/vs.json")
+[ "$got" = '["glibc@2.17","ffmpeg@6.1","orc@0.4.40","hydra@9.5","linux_kernel@2.41"]' ] \
+    && pass "a version string is dropped only when an installed package of the same project has the same release" \
+    || fail "version string beside an installed package" "$got"
+grep -q 'drop_known_versioned "\$VERSTR_COMPS" "\$PKG_SBOM"' "$SCRIPT" \
+    && pass "the firmware scan drops version strings an installed package repeats" \
+    || fail "scan-firmware.sh does not call drop_known_versioned"
 # No package database at all: nothing owned, nothing dropped (a bare busybox rootfs).
 printf '{"components":[%s]}' "$(kmod bnx2)" > "$OWN/bare.json"
 owned_set "$OWN/none.syft.json" "$OWN/empty" "$OWN/none.json" "$OWN/bare.json"
@@ -2945,14 +2967,14 @@ if command -v python3 >/dev/null 2>&1; then
           .name == "bomlens:kernelInferredFrom" and .value == "module"))' >/dev/null \
         && pass "a release only modules name is marked as inferred from them" \
         || fail "the module-inferred mark is missing" "$km_out"
-    printf '\0Linux version 5.4.1 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    printf '\0Linux version 5.4.1 (a@b) (gcc 12) #1 Mon\0' > "$KM_TREE/vmlinux"
     km_out="$(km_run)"
     printf '%s' "$km_out" | jq -e 'any(.[]; .version == "5.4.1" and has("cpe"))
           and any(.[]; .version == "3.2.9" and (has("cpe") | not)
               and any(.properties[]; .name == "bomlens:kernelMatch"))' >/dev/null \
         && pass "the banner's release keeps its CPE; a module of another has none" \
         || fail "the leftover module's release still carries a CPE" "$km_out"
-    printf '\0Linux version 6.1.2 (a@b) #1 Mon\0' > "$KM_TREE/vmlinux"
+    printf '\0Linux version 6.1.2 (a@b) (gcc 12) #1 Mon\0' > "$KM_TREE/vmlinux"
     rm "$KM_TREE/usr/lib/extra/old.ko"
     km_out="$(km_run)"
     printf '%s' "$km_out" | jq -e '([.[].version] | sort) == ["5.4.1", "6.1.2"] and all(.[]; has("cpe"))' >/dev/null \
@@ -2977,6 +2999,14 @@ if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$km_out" | jq -e '[.[].version] == ["6.1.2"]' >/dev/null \
         && pass "a cap of one keeps the image's release" \
         || fail "the image's release was dropped by a cap of one" "$km_out"
+    # A boot log quoted in a document or a configuration archive has the banner's
+    # shape but names no compiler: it is not a kernel image.
+    printf 'hdr\0\0Linux version 1.0.9 (quinlan@phaze) #1 Sat May 14 01:51:54 EDT 1994\n' > "$KM_TREE/gzip.uncompressed"
+    km_out="$(km_run)"
+    printf '%s' "$km_out" | jq -e '[.[].version] | index("1.0.9") == null' >/dev/null \
+        && pass "a banner that names no compiler is not taken for a kernel" \
+        || fail "a quoted banner was reported as a kernel" "$km_out"
+    rm "$KM_TREE/gzip.uncompressed"
     rm -rf "$KM_TREE/lib/modules"
     mkdir -p "$KM_TREE/outside/5.4.1" "$KM_TREE/root/lib"
     ln -s ../../outside "$KM_TREE/root/lib/modules"
