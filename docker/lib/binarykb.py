@@ -515,6 +515,8 @@ def entry_path(data, p, end, size):
     path = bytes(data[p:p + size])
     if path and any(x in (b'', b'.', b'..') for x in path.split(b'/')):
         raise ValueError('an absolute path or one that goes up in the entry')
+    if b'\0' in path:
+        raise ValueError('a zero byte in a path of the entry')
     return path, p + size
 
 
@@ -643,13 +645,23 @@ def check_entry(data, sha, kind):
         if kind == 'tbl':
             return unpack_tables(data)
         counts = entry_counts(data)
-        if any(a > b for a, b in zip(counts, counts[1:])):
+        if any(a > b for a, b in zip(counts, counts[1:])) or not in_ranges(data, at, counts):
             return None
         if kind == 'str2':
             return counts[-1] if len(data) == at + RECORD_BYTES * counts[-1] else None
         return entry_files(data)
     except (ValueError, struct.error):
         return None
+
+
+def in_ranges(data, at, counts):
+    """Whether each record at `at` starts with the hash byte whose range of `counts` holds its position."""
+    firsts, a = data[at:at + RECORD_BYTES * counts[-1]:RECORD_BYTES], 0
+    for part, b in enumerate(counts):
+        if firsts[a:b].count(part) != b - a:
+            return False
+        a = b
+    return True
 
 
 def write_entry(cache, sha, kind, packed):
@@ -709,15 +721,27 @@ def extract_one(job):
 
 
 def prepare(cache, inputs, jobs):
-    """{(kind, input spec): (sha256, count)} for the inputs, each read once, `jobs` at a time."""
+    """{(kind, input spec): (sha256, count, entry path)} for the inputs, each read once, `jobs` at a time.
+    Inputs with a source are read first, so an entry they write or repair serves the inputs that give only
+    the SHA-256 of that source whatever the order of the list, and all inputs of one source read one entry."""
     for f in sorted(set(CACHE_FORMATS.values())):
         os.makedirs(os.path.join(cache, f'v{f}'), exist_ok=True)
     inputs = list(dict.fromkeys(inputs))
-    work = [(cache, kind, spec) for kind, spec in inputs]
-    if jobs <= 1:
-        return dict(zip(inputs, map(extract_one, work)))
-    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
-        return dict(zip(inputs, pool.map(extract_one, work)))
+    sourced = {x for x in inputs if (lambda path: path and os.path.isfile(path))(split_input(x[1])[1])}
+    done = {}
+    for part in ([x for x in inputs if x in sourced], [x for x in inputs if x not in sourced]):
+        work = [(cache, kind, spec) for kind, spec in part]
+        if jobs <= 1 or len(work) <= 1:
+            done.update(zip(part, map(extract_one, work)))
+        else:
+            with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+                done.update(zip(part, pool.map(extract_one, work)))
+    # A source read as format 2 by one input and as the current format by another is read as the current one.
+    entry = {}
+    for (kind, _), (sha, count, path) in done.items():
+        if kind == 'str' and (sha not in entry or path == cache_path(cache, sha, 'str')):
+            entry[sha] = (sha, count, path)
+    return {x: entry[done[x][0]] if x[0] == 'str' else done[x] for x in inputs}
 
 
 # --------------------------------------------------------------------------- inputs
@@ -945,14 +969,14 @@ def find_copies(where, groups, work, names):
         for f in buckets:
             f.close()
     # A file's matches are all in the bucket of its name, so each bucket is reduced to its result at once.
-    copies, same, unmatched = [], collections.defaultdict(set), 0
+    copies, same, capped = [], collections.defaultdict(set), [0, 0, 0]
     for i in range(MATCH_BUCKETS):
         bucket = os.path.join(work, f'match-{i:02d}')
-        unmatched += match_bucket(bucket, names, copies, same)
+        capped = [a + b for a, b in zip(capped, match_bucket(bucket, names, copies, same))]
         os.remove(bucket)
-    if unmatched:
-        print(f'copies: {unmatched} files not matched: every literal of theirs is in files of their name in more '
-              f'than {POSTING_CAP} components', file=sys.stderr)
+    if capped[0]:
+        print(f'copies: {capped[0]} literals are in files of their name in more than {POSTING_CAP} components and '
+              f'propose no match; {capped[1]} files hold one, {capped[2]} of them were compared with no other file', file=sys.stderr)
     forks = {pair for pair, paths in same.items() if one_tree(paths, min(largest[pair[0]], largest[pair[1]]))}
     for a, b in sorted(forks):
         print(f'same source tree: {names[a]} and {names[b]} ({len(same[a, b])} files at the same path)', file=sys.stderr)
@@ -973,7 +997,7 @@ def find_copies(where, groups, work, names):
         files, _, keys = read_release_files(where[sha], sha)
         roots = collections.defaultdict(set)
         for no, (root, _, _) in copied.items():
-            if root.rstrip(b'/').rsplit(b'/', 1)[-1] not in GENERIC_DIRS:
+            if root.rstrip(b'/').rsplit(b'/', 1)[-1].lower() not in GENERIC_DIRS:
                 roots[root].add(no)
         gone = {}
         for no, (_, _, mask) in copied.items():
@@ -1052,8 +1076,9 @@ def match_bucket(path, names, copies, same):
     `copies` [(component, [(version bit, file)], [(shared, other component, copy folder, mask)])] each file that
     is a copy, with one option per component it may be a copy of; bit j of the mask is set when the other has
     the j-th of the file's literal keys in byte order. Adds to `same` {(component, component): {path}} the
-    paths at which two components have matching files of which neither is a copy. Returns the number of
-    files none of whose literals could propose a match (see POSTING_CAP)."""
+    paths at which two components have matching files of which neither is a copy. Returns (literals in files
+    of the name in more than POSTING_CAP components, files that hold one, files of those compared with no
+    file of another component), as such a literal proposes no match."""
     reps = collections.defaultdict(list)
     with open(path, 'rb') as f:
         data = f.read()
@@ -1063,7 +1088,7 @@ def match_bucket(path, names, copies, same):
         fpath = data[p:p + size]; p += size
         reps[fpath.rsplit(b'/', 1)[-1], cid, fpath, data[p:p + 8 * n]].append((bit, no)); p += 8 * n
     del data
-    unmatched = 0
+    capped_keys = capped_files = alone = 0
     for _, group in itertools.groupby(sorted(reps.items()), key=lambda e: e[0][0]):
         group = [(cid, fpath, [keys[i:i + 8] for i in range(0, len(keys), 8)], members)
                  for (_, cid, fpath, keys), members in group]
@@ -1072,53 +1097,59 @@ def match_bucket(path, names, copies, same):
         for j, ks in enumerate(sets):
             for k in ks:
                 holders[k].append(j)
-        spread = {k: len({group[j][0] for j in js}) for k, js in holders.items()}
-        edges, matched = [], []
+        capped = {k for k, js in holders.items() if len({group[j][0] for j in js}) > POSTING_CAP}
+        capped_keys += len(capped)
+
+        def copy_of(j, o, shared):
+            """The copy folder if file j is a copy of file o: the other file has FILE_SHARE of this file's
+            literals and the path says this one is below the other. None for the same path."""
+            if group[j][1] == group[o][1] or shared < FILE_MIN_STRINGS or shared < FILE_SHARE * len(group[j][2]):
+                return None
+            return copy_root(group[j][1], group[o][1], names[group[o][0]].split(':')[-1])
+
+        best = collections.defaultdict(dict)
         for j, (cid, fpath, ks, members) in enumerate(group):
             seen = set()
             for k in ks:
-                if spread[k] <= POSTING_CAP:
+                if k not in capped:
                     seen.update(holders[k])
-            if not seen:
-                unmatched += len(members)
-            for o in sorted(seen):
-                ocid, opath, oks, _ = group[o]
-                if ocid == cid:
-                    continue
+            others = [o for o in sorted(seen) if group[o][0] != cid]
+            if not capped.isdisjoint(ks):
+                capped_files += len(members)
+                alone += 0 if others else len(members)
+            for o in others:
                 shared = len(sets[j] & sets[o])
-                if shared < FILE_MIN_STRINGS:
+                root = copy_of(j, o, shared)
+                # two files that each look like the copy of the other (a/f.c in z, z/f.c in a) say nothing about the way
+                if root is None or copy_of(o, j, shared) is not None:
                     continue
-                if opath == fpath:
-                    # Two files at the same path match when either has FILE_SHARE of its literals in the other,
-                    # so the answer is the same from both sides and whichever component sorts first.
-                    if j < o and shared >= FILE_SHARE * min(len(ks), len(oks)):
-                        matched.append((j, o))
-                    continue
-                # A copy keeps most of what it copied: the other file has FILE_SHARE of this file's literals.
-                if shared >= FILE_SHARE * len(ks):
-                    root = copy_root(fpath, opath, names[ocid].split(':')[-1])
-                    if root is not None:
-                        edges.append((j, o, shared, root))
-        # two files that each look like the copy of the other (a/f.c in z, z/f.c in a) say nothing about the way
-        linked = {(group[j][0], group[j][1], group[o][0], group[o][1]) for j, o, _, _ in edges}
-        best = collections.defaultdict(dict)
-        for j, o, shared, root in edges:
-            if (group[o][0], group[o][1], group[j][0], group[j][1]) in linked:
-                continue
-            mask = int(''.join('1' if k in sets[o] else '0' for k in reversed(group[j][2])), 2)
-            have = best[j].get(group[o][0])
-            if have is None:
-                best[j][group[o][0]] = (shared, root, mask)
-            else:
-                top = min((have[0], have[1]), (shared, root), key=lambda x: (-x[0], x[1]))
-                best[j][group[o][0]] = (top[0], top[1], have[2] | mask)
+                ocid = group[o][0]
+                mask = int(''.join('1' if k in sets[o] else '0' for k in reversed(ks)), 2)
+                have = best[j].get(ocid)
+                if have is None:
+                    best[j][ocid] = (shared, root, mask)
+                else:
+                    top = min((have[0], have[1]), (shared, root), key=lambda x: (-x[0], x[1]))
+                    best[j][ocid] = (top[0], top[1], have[2] | mask)
         for j, options in sorted(best.items()):
             copies.append((group[j][0], sorted(group[j][3]), sorted((sh, oc, root, mask) for oc, (sh, root, mask) in options.items())))
-        for j, o in matched:
-            if j not in best and o not in best:
-                a, b = sorted((group[j][0], group[o][0]))
-                same[a, b].add(group[j][1])
-    return unmatched
+        # Same-path matches are found once copies are known and kept per path, not per pair of files.
+        at = collections.defaultdict(list)
+        for j, g in enumerate(group):
+            if j not in best:
+                at[g[1]].append(j)
+        for fpath, js in at.items():
+            for x, j in enumerate(js):
+                for o in js[x + 1:]:
+                    pair = tuple(sorted((group[j][0], group[o][0])))
+                    if pair[0] == pair[1] or fpath in same.get(pair, ()):
+                        continue
+                    shared = sets[j] & sets[o]
+                    # Either file has FILE_SHARE of its literals in the other, so the answer is the same from both sides.
+                    if (len(shared) >= FILE_MIN_STRINGS and len(shared) >= FILE_SHARE * min(len(sets[j]), len(sets[o]))
+                            and not capped.issuperset(shared)):
+                        same[pair].add(fpath)
+    return capped_keys, capped_files, alone
 
 
 def write_strings(con, groups):

@@ -1311,7 +1311,7 @@ else fail "the copy rules did not give copied strings to their project" "$(tail 
 # count and path checked; build reads exactly the entry extract checked.
 CF="$TMP/copy-cases"; mkdir -p "$CF"
 python3 - "$LIB" "$CF" >"$CF/results.tsv" 2>"$CF/test.err" <<'PY'
-import hashlib, io, itertools, os, struct, subprocess, sys, tarfile, time, tracemalloc
+import collections, hashlib, io, itertools, os, struct, subprocess, sys, tarfile, time, tracemalloc
 lib, d = sys.argv[1:3]
 sys.path.insert(0, lib); import binarykb as b
 
@@ -1549,8 +1549,9 @@ def _():
     real = b.match_bucket
     peak = []
     def watched(*a, **k):
+        tracemalloc.reset_peak()
         got = real(*a, **k)
-        peak.append(tracemalloc.get_traced_memory()[0])
+        peak.append(tracemalloc.get_traced_memory())
         return got
     b.match_bucket = watched
     try:
@@ -1558,7 +1559,7 @@ def _():
     finally:
         b.match_bucket = real
         tracemalloc.stop()
-    return max(peak) < 4 << 20
+    return max(x for pair in peak for x in pair) < 4 << 20
 
 @check('a release keeps a string it has in its own file next to the copy')
 def _():
@@ -1568,6 +1569,99 @@ def _():
                            ('app', '1', tarball(w, 'app-1', {'app.c': A})),
                            ('app', '2', tarball(w, 'app-2', {'app.c': A + NEAR, 'zlib/inflate.c': L}))])
     return versions(kb, 'app', NEAR[0]) == ['2'] and versions(kb, 'app', L[5]) == [] and owners(kb, L[5]) == ['libz']
+
+@check('copies that go one way in one release and the other way in another are both copies')
+def _():
+    w = f'{d}/two-ways/src'
+    X, Y = lits('z more', 4), lits('a more', 4)
+    r, kb = build('two-ways', [('a', '1', tarball(w, 'a-1', {'z/f.c': S})), ('z', '1', tarball(w, 'z-1', {'a/f.c': S + X})),
+                               ('a', '2', tarball(w, 'a-2', {'z/f.c': U + Y})), ('z', '2', tarball(w, 'z-2', {'a/f.c': U}))])
+    return owners(kb, S[0]) == ['z'] and owners(kb, X[0]) == ['z'] and owners(kb, U[0]) == ['a'] and owners(kb, Y[0]) == ['a']
+
+def string_entry2(cache, sha, strings):
+    recs = sorted(map(b.string_record, {x.encode() for x in strings}))
+    counts = [0] * b.PARTS
+    for r in recs:
+        counts[r[0]] += 1
+    b.write_entry(cache, sha, 'str2', (struct.pack(f'<{b.PARTS}I', *itertools.accumulate(counts)), b''.join(recs)))
+
+@check('releases that share one tarball read one entry whatever the order of the list')
+def _():
+    w = f'{d}/one-sha'
+    h = tarball(f'{w}/src', 'h', {'vendor/f.c': S, 'main.c': U})
+    sha = b.file_sha256(open(h, 'rb'))
+    out = []
+    for broken in (True, False):
+        hashes = set()
+        for order, jobs in ((0, '1'), (1, '1'), (0, '2'), (1, '2')):
+            case = f'one-sha/{broken:d}{order}{jobs}'
+            cache = f'{d}/{case}/cache'
+            for f in set(b.CACHE_FORMATS.values()):
+                os.makedirs(f'{cache}/v{f}', exist_ok=True)
+            string_entry2(cache, sha, S + U)
+            if broken:
+                open(b.cache_path(cache, sha, 'str'), 'wb').write(b'broken')
+            rows = [('z', '1', 'sha256:' + sha), ('a', '1', f'sha256:{sha}:{h}')]
+            r, kb = build(case, rows[::-1] if order else rows, extra=('--cache', cache, '--jobs', jobs))
+            if r.returncode or owners(kb, S[0]) or owners(kb, U[0]) != ['a', 'z']:
+                return False
+            hashes.add(tuple(tuple(kb.con.execute(f'SELECT * FROM {t} ORDER BY 1, 2, 3')) for t in ('str', 'strv')))
+        out.append(len(hashes) == 1)
+    return all(out)
+
+@check('a folder named in GENERIC_DIRS is generic whatever its case')
+def _():
+    w = f'{d}/case/src'
+    r, kb = build('case', [('a', '1', tarball(w, 'a-1', {'Src/f.c': S + U, 'a.c': lits('a')})), ('z', '1', tarball(w, 'z-1', {'f.c': S}))])
+    return owners(kb, S[0]) == ['z'] and owners(kb, U[0]) == ['a']
+
+def bucket(path, files):
+    """A match bucket of `files` [(component, bit, path, [literal])]."""
+    with open(path, 'wb') as f:
+        for no, (cid, bit, fpath, strings) in enumerate(files):
+            body = sorted({b.string_key(x.encode()) for x in strings})
+            f.write(struct.pack('<IIIHI', cid, bit, no, len(fpath), len(body)) + fpath + b''.join(body))
+
+@check('matches of many releases with different content do not pile up in memory')
+def _():
+    peaks = {}
+    for n in (64, 256):
+        p = f'{d}/peak-{n}'
+        bucket(p, [(c, v, b'f.c', S + [f'{c} {v} string of its own']) for c in (1, 2) for v in range(n)])
+        copies, same = [], collections.defaultdict(set)
+        tracemalloc.start()
+        b.match_bucket(p, {1: 'a', 2: 'z'}, copies, same)
+        peaks[n] = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        if copies or dict(same) != {(1, 2): {b'f.c'}}:
+            return False
+    print(f'match_bucket peaks: {peaks}', file=sys.stderr)
+    return peaks[256] < 6 * peaks[64]
+
+@check('literals over the posting cap are counted, also next to a literal of the file alone')
+def _():
+    got = {}
+    for n in (b.POSTING_CAP, b.POSTING_CAP + 1):
+        p = f'{d}/capped-{n}'
+        bucket(p, [(c, 0, b'src/f.c' if c == 1 else b'f.c', S + [f'{c} string of its own']) for c in range(1, n + 1)])
+        copies = []
+        got[n] = (len(copies), b.match_bucket(p, {c: f'c{c}' for c in range(1, n + 1)}, copies, collections.defaultdict(set)), copies)
+        got[n] = (len(copies), got[n][1])
+    return got[b.POSTING_CAP] == (1, (0, 0, 0)) and got[b.POSTING_CAP + 1] == (0, (3, b.POSTING_CAP + 1, b.POSTING_CAP + 1))
+
+@check('an entry with a zero byte in a path or records outside their range is refused')
+def _():
+    cache = f'{d}/ranges'
+    for f in set(b.CACHE_FORMATS.values()):
+        os.makedirs(f'{cache}/v{f}', exist_ok=True)
+    nul = entry(cache, one_file(b'a\0.c', None))[0] is None
+    recs = sorted(map(b.string_record, {x.encode() for x in S}))
+    out = []
+    for kind, tail in (('str', one_file(b'a.c', [b'\0', b'\0', b'\0'])), ('str2', b'')):
+        sha = hashlib.sha256(kind.encode() + tail).hexdigest()
+        b.write_entry(cache, sha, kind, (struct.pack(f'<{b.PARTS}I', *([0] * (b.PARTS - 1) + [3])), b''.join(recs) + tail))
+        out.append(b.read_entry(cache, sha, kind) is None)
+    return nul and all(out)
 
 for name, ok in checks.items():
     print(f'{"PASS" if ok is True else "FAIL"}\t{name}\t{"" if ok is True else ok}')
