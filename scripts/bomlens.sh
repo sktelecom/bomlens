@@ -458,6 +458,7 @@ while [[ "$#" -gt 0 ]]; do
                 *) echo "[ERROR] --build-tool takes auto, maven or gradle (got '${2:-}')."; exit 1 ;;
             esac
             shift ;;
+        --maven-args) export BOMLENS_MAVEN_ARGS="${2:-}"; shift ;;
         --fail-on-conformance) FAIL_ON_CONFORMANCE="true" ;;
         # Repeatable. The list of conditions is closed (checked below), so a typo
         # fails here instead of quietly gating on nothing.
@@ -783,6 +784,11 @@ Options:
                          or gradle. The choice is recorded on the SBOM as
                          bomlens:build-tool-choice. BOMLENS_BUILD_TOOL=<tool> in
                          the environment does the same
+  --maven-args <args>    Extra Maven arguments for a Maven source scan, for example
+                         "-Pprod -Dfoo=bar" (profiles, -pl/-am, -D properties,
+                         -o, -U). Goals, settings and repository options are
+                         refused. BOMLENS_MAVEN_ARGS=<args> in the environment
+                         does the same
   --fail-on-conformance  Exit 2 if this scan's own conformance check report says
                          "fail" (exit 3 if no conformance check report was produced
                          for this scan). Not offered with --ui. See "Exit
@@ -1387,6 +1393,16 @@ gradle_user_cache_dirs() {
     if [ -d "$home/wrapper/dists" ]; then printf '%s|%s\n' "$home/wrapper/dists" /bomlens-user-cache/gradle-wrapper; fi
     return 0
 }
+
+# The value is checked before anything that needs Docker.
+if [ -n "${BOMLENS_MAVEN_ARGS:-}" ]; then
+    _mva_why="$(maven_args_problem "$BOMLENS_MAVEN_ARGS")"
+    if [ -n "$_mva_why" ]; then
+        log_error "--maven-args (BOMLENS_MAVEN_ARGS) was not accepted: $_mva_why."
+        log_error "  Give profiles and properties only, for example --maven-args \"-Pprod -Dfoo=bar\"."
+        exit 1
+    fi
+fi
 
 # ========================================================
 # Web UI mode

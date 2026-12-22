@@ -1052,6 +1052,36 @@ else
         skip "go-retract-after-replace fixture not found"
     fi
 
+    # 3g2: --maven-args. The fixture lists commons-lang3 and has a profile,
+    # extra, that adds commons-codec: without the profile only the first is in
+    # the SBOM, with -Pextra both are, and the log shows the arguments.
+    mvp="$REPO/tests/fixtures/maven-profile"
+    if [ -d "$mvp" ]; then
+        w0="$(run_source_scan "$mvp")"
+        w1="$(run_source_scan "$mvp" --maven-args "-Pextra")"
+        has() {  # <sbom> <artifact>
+            jq -e --arg n "$2" '[.components[]? | select(.name == $n)] | length > 0' "$1" >/dev/null 2>&1
+        }
+        if has "$w0/testapp_1.0_bom.json" commons-lang3 && ! has "$w0/testapp_1.0_bom.json" commons-codec; then
+            pass "maven profile: without -Pextra the SBOM lists commons-lang3 and not commons-codec"
+        else
+            fail "maven profile: without -Pextra the SBOM lists commons-lang3 and not commons-codec" "$(tail -5 "$w0/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w0"
+        fi
+        if has "$w1/testapp_1.0_bom.json" commons-lang3 && has "$w1/testapp_1.0_bom.json" commons-codec; then
+            pass "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec"
+        else
+            fail "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec" "$(tail -5 "$w1/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w1"
+        fi
+        if grep -q 'extra arguments from BOMLENS_MAVEN_ARGS: -Pextra' "$w1/testapp_1.0_cdxgen.log" 2>/dev/null; then
+            pass "maven profile: the cdxgen log names the extra arguments"
+        else
+            fail "maven profile: the cdxgen log names the extra arguments" "$(head -5 "$w1/testapp_1.0_cdxgen.log" 2>/dev/null)"
+        fi
+        rm -rf "$w0" "$w1"
+    else
+        skip "maven-profile fixture not found"
+    fi
+
     # 3h: the web UI's SOURCE mode without a docker.sock (its own no-cdxgen
     # path, entrypoint.sh's "else" branch) against a Node project with real
     # declared dependencies (tests/fixtures/node-no-lock) but no lockfile: syft

@@ -1257,6 +1257,74 @@ fi
 # goes in MAVEN_OPTS, which every Maven reads. A settings.xml in the
 # cache-maven folder applies when none is mounted. Gradle's are copied into
 # its user home, before the first Gradle run below.
+# Extra Maven arguments from the caller (BOMLENS_MAVEN_ARGS, for example
+# "-Pprod -Dskip.tests"), checked here as the CLI checks them before stage 1
+# (maven_args_problem in docker/lib/source-detect.sh; this file is mounted
+# alone, so it keeps its own copy, and tests/test-maven-build-env.sh checks the
+# two agree). They go in MVN_ARGS for cdxgen and MAVEN_ARGS for any other Maven
+# 3.9 or later, and on the command line of the jar fetch (MAVEN_USER_ARGS)
+# because a project's older mvnw ignores MAVEN_ARGS. The one Maven that runs
+# outside the project (maven_fetch_fallback) gets MAVEN_ARGS_NO_USER instead.
+# The value is split on spaces and never passed to a shell.
+maven_args_problem() {
+    _ma_a="${1:-}"; _ma_want=""; _ma_n=0
+    case "$_ma_a" in
+        *[!A-Za-z0-9\ _.,:=@/+!-]*)
+            echo "it holds a character that is not allowed (only letters, digits, space and _ . , : = @ / + ! - are; shell characters such as ; | & \$ \` quotes < > ( ) * ? are refused)"
+            return 0 ;;
+    esac
+    set -f
+    for _ma_t in $_ma_a; do
+        _ma_n=$((_ma_n + 1))
+        if [ -n "$_ma_want" ]; then
+            case "$_ma_t" in -*) set +f; echo "$_ma_want needs a value, not another option (argument $_ma_n)"; return 0 ;; esac
+            _ma_want=""; continue
+        fi
+        case "$_ma_t" in
+            -P|--activate-profiles) _ma_want="$_ma_t" ;;
+            -pl|--projects) _ma_want="$_ma_t" ;;
+            -P?*|--activate-profiles=?*|-pl?*|--projects=?*) ;;
+            -am|-amd|-N|-o|--offline|-U|-nsu) ;;
+            -s|-s?*|--settings*|-gs|-gs?*|--global-settings*|-t|-t?*|--toolchains*|-gt|-gt?*|--global-toolchains*|-f|-f?*|--file*|-l|-l?*|--log-file*)
+                set +f; echo "'${_ma_t%%=*}' is refused: the scan sets the Maven settings, toolchains, pom and log itself"; return 0 ;;
+            -D?*)
+                _ma_name="${_ma_t#-D}"; _ma_name="${_ma_name%%=*}"
+                case "$_ma_name" in
+                    '') set +f; echo "-D needs a property name (-D<name>[=<value>], argument $_ma_n)"; return 0 ;;
+                    *[!A-Za-z0-9_.-]*) set +f; echo "a -D property name has a character that is not allowed (-D<name>[=<value>], argument $_ma_n)"; return 0 ;;
+                    maven.repo.*|maven.home*|maven.multiModule*|maven.ext.*|maven.user.*|maven.installation.*|maven.project.*|settings.*|user.*|java.home*|java.io.tmpdir*)
+                        set +f; echo "'-D$_ma_name' is refused: it moves a folder the scan manages (the Maven local repository, settings or home)"; return 0 ;;
+                    mdep.*|cyclonedx.*|quarkus.dependency.sbom.*|quarkus.analytics.*|skip|includes|excludes|outputEncoding|outputFile|outputType|outputName|outputFormat|outputDirectory|outputAbsoluteArtifactFilename|appendOutput|artifact|schemaVersion|projectType|scope|verbose|tokens|sort|silent|includeScope|excludeScope|includeCompileScope|includeProvidedScope|includeRuntimeScope|includeSystemScope|includeTestScope|excludeTransitive|includeTypes|excludeTypes|includeClassifiers|excludeClassifiers|includeArtifactIds|excludeArtifactIds|includeGroupIds|excludeGroupIds|excludeTestProject|includeLicenseText|includeBomSerialNumber|skipNotDeployed)
+                        set +f; echo "'-D$_ma_name' is refused: it sets what the Maven goals the scan runs write, skip or include (output file and format, scopes, skip flags)"; return 0 ;;
+                esac ;;
+            -*) set +f; echo "'${_ma_t%%=*}' is not accepted (accepted: -P, -pl, -am, -amd, -N, -D<name>[=<value>], -o, -U, -nsu)"; return 0 ;;
+            *) set +f; echo "argument $_ma_n is not an option; goals and phases are not accepted (the scan runs its own goals)"; return 0 ;;
+        esac
+    done
+    set +f
+    [ -z "$_ma_want" ] || echo "$_ma_want needs a value"
+    return 0
+}
+MAVEN_USER_ARGS=""
+MAVEN_ARGS_NO_USER="${MAVEN_ARGS:-}"
+if [ -n "${BOMLENS_MAVEN_ARGS:-}" ]; then
+    _ma_why="$(maven_args_problem "$BOMLENS_MAVEN_ARGS")"
+    if [ -n "$_ma_why" ]; then
+        log "maven: WARN: BOMLENS_MAVEN_ARGS is refused and not used: $_ma_why"
+    else
+        MAVEN_USER_ARGS="$(set -f; echo $BOMLENS_MAVEN_ARGS)"
+        MAVEN_ARGS="${MAVEN_ARGS:+$MAVEN_ARGS }$MAVEN_USER_ARGS"
+        MVN_ARGS="${MVN_ARGS:+$MVN_ARGS }$MAVEN_USER_ARGS"
+        export MAVEN_ARGS MVN_ARGS
+        # A -D value can be a secret, so the log names the property alone.
+        _ma_shown=""
+        for _ma_t in $MAVEN_USER_ARGS; do
+            case "$_ma_t" in -D?*) _ma_t="${_ma_t%%=*}" ;; esac
+            _ma_shown="${_ma_shown:+$_ma_shown }$_ma_t"
+        done
+        log "maven: extra arguments from BOMLENS_MAVEN_ARGS: $_ma_shown (-D values are not logged)"
+    fi
+fi
 SETTINGS_ROOT="${PREP_SETTINGS_ROOT:-/bomlens-settings}"
 MAVEN_SETTINGS_ARGS=""
 if [ -f "$SETTINGS_ROOT/m2/settings.xml" ]; then
@@ -1504,8 +1572,8 @@ MAVEN_DUPLICATE_ERROR='^\[ERROR\].*dependenc[^ ]*\.dependency.*must be unique'
 maven_resolve_jars() {
     : > "$_mvn_list"
     _mvn_rc=0
-    # shellcheck disable=SC2086 # MAVEN_SETTINGS_ARGS is a list of options
-    run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" "$@" -q -B --fail-never $MAVEN_SETTINGS_ARGS \
+    # shellcheck disable=SC2086 # MAVEN_SETTINGS_ARGS and MAVEN_USER_ARGS are lists of options
+    run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" "$@" -q -B --fail-never $MAVEN_SETTINGS_ARGS $MAVEN_USER_ARGS \
         "$MAVEN_DEPENDENCY_PLUGIN:resolve" -DoutputFile="$_mvn_list" -DappendOutput=true \
         >"$_mvn_err" 2>&1 || _mvn_rc=$?
 }
@@ -1720,7 +1788,9 @@ maven_fetch_fallback() {
         _mf_pwd=$(pwd)
         if cd "$MAVEN_FALLBACK_DIR"; then
             # shellcheck disable=SC2086 # MAVEN_SETTINGS_ARGS is a list of options
-            run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" mvn -q -B ${_mf_offline:+-o} $MAVEN_SETTINGS_ARGS \
+            # The caller's -P or -pl names nothing outside the project, so MAVEN_ARGS
+            # goes without them here.
+            run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" env MAVEN_ARGS="$MAVEN_ARGS_NO_USER" mvn -q -B ${_mf_offline:+-o} $MAVEN_SETTINGS_ARGS \
                 "$MAVEN_DEPENDENCY_PLUGIN:copy" \
                 -Dartifact="org.apache.maven:apache-maven:$MAVEN_FALLBACK_VERSION:tar.gz:bin" \
                 -DoutputDirectory="$MAVEN_FALLBACK_DIR" >/dev/null 2>&1
