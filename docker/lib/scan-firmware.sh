@@ -999,12 +999,18 @@ if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
     owned_set "$PKG_SBOM.syft.json" "$ROOTFS" "$WORK/owned-rootfs.json" "$PKG_SBOM"
     n_before=$(kernel_module_count "$PKG_SBOM")
     e_before=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
+    v_before=$(jq 'length' "$VERSTR_COMPS" 2>/dev/null || echo 0)
     settle_kernel_modules "$PKG_SBOM" "$WORK/owned-rootfs.json"
     drop_owned_presence "$ELF_COMPS" "$WORK/owned-rootfs.json"
+    drop_known_versioned "$VERSTR_COMPS" "$PKG_SBOM"
     n_after=$(kernel_module_count "$PKG_SBOM")
     e_after=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
+    v_after=$(jq 'length' "$VERSTR_COMPS" 2>/dev/null || echo 0)
     if [ "$n_before" != "$n_after" ] || [ "$e_before" != "$e_after" ]; then
         echo "[firmware] left out $((n_before - n_after)) kernel module(s) and $((e_before - e_after)) presence-only library record(s) whose files an installed package owns; the package is listed instead."
+    fi
+    if [ "$v_before" != "$v_after" ]; then
+        echo "[firmware] left out $((v_before - v_after)) version string record(s) that repeat an installed package of the same release; the package is listed instead."
     fi
     for extra_out in "$WORK/extra"/*.cdx.json; do
         [ -f "$extra_out" ] || continue

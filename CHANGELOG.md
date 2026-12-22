@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A firmware scan no longer reports a kernel release from a boot banner quoted in a document or a configuration archive. A banner counts only when it names the compiler that built the kernel, as every kernel banner does.
+- A firmware scan no longer lists a component found by its version string a second time beside the installed package of the same project and release, for example glibc 2.41 beside `libc6` 2.41-12 or `net-tools` 2.10 beside `net-tools` 2.10-1.3. A copy of another release is still listed.
+
 ## [v1.16.0] - 2026-12-22
 
 ### Added

@@ -142,6 +142,37 @@ drop_owned_presence() {
         "$comps" > "$comps.tmp" 2>/dev/null && mv "$comps.tmp" "$comps" || rm -f "$comps.tmp"
 }
 
+# drop_known_versioned <comps-json> <cdx>: drop the components read from a
+# version string (identify-version-strings.py) that repeat an installed package
+# of <cdx>: the same project (the package's name, its source package
+# syft:metadata:source or its purl's upstream qualifier, compared without case,
+# a leading "lib" or punctuation) at the same upstream release (the package
+# version without its epoch is the string's version, or that followed by "-",
+# "+" or "~"). glibc 2.41 repeats libc6 2.41-12, net-tools 2.10 repeats
+# net-tools 2.10-1.3; glibc 2.17 in another directory is a second copy and is
+# kept. In place.
+drop_known_versioned() {
+    local comps="$1" cdx="$2"
+    [ -s "$comps" ] && [ -s "$cdx" ] || return 0
+    jq --slurpfile c "$cdx" '
+        def form: ascii_downcase | gsub("[^a-z0-9]"; "") | if startswith("lib") and length > 3 then .[3:] else . end;
+        def release: sub("^[0-9]+:"; "");
+        ([$c[0].components[]? | select(.type != "file" and .type != "operating-system")
+          | select(any(.properties[]?; .name == "bomlens:identifiedBy") | not)
+          | ((.version // "") | release) as $v
+          | select($v != "")
+          | (.name // empty,
+             (.properties[]? | select(.name == "syft:metadata:source") | .value // empty),
+             ((.purl // "") | capture("[?&]upstream=(?<u>[^&#@%]+)").u // empty))
+          | select(. != "") | {f: form, v: $v}]) as $installed
+        | map(select(
+            (any(.properties[]?; .name == "bomlens:identifiedBy" and .value == "version-string")
+             and (((.name // "") | form) as $n | (.version // "") as $s
+                  | $s != "" and any($installed[]; .f == $n
+                        and (.v == $s or (.v | startswith($s)) and (.v[($s | length):($s | length) + 1] | IN("-", "+", "~")))))) | not))' \
+        "$comps" > "$comps.tmp" 2>/dev/null && mv "$comps.tmp" "$comps" || rm -f "$comps.tmp"
+}
+
 # kernel_module_count <cdx>: how many kernel module components the SBOM lists.
 kernel_module_count() {
     jq '[.components[]? | select(any(.properties[]?; .name == "syft:package:type" and .value == "linux-kernel-module"))] | length' "$1" 2>/dev/null || echo 0
