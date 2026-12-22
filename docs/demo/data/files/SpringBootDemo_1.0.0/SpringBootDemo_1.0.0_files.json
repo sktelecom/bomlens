@@ -21,7 +21,7 @@
       "type": "directory"
     },
     {
-      "path": "pom.xml",
+      "path": "README.md",
       "type": "file"
     },
     {
@@ -33,7 +33,7 @@
       "type": "file"
     },
     {
-      "path": "src/main/java/com/example/.gitkeep",
+      "path": "src/main/java/com/.gitkeep",
       "type": "file"
     },
     {
@@ -41,7 +41,7 @@
       "type": "file"
     },
     {
-      "path": "src/main/java/com/.gitkeep",
+      "path": "src/main/java/com/example/.gitkeep",
       "type": "file"
     },
     {
@@ -49,7 +49,7 @@
       "type": "file"
     },
     {
-      "path": "README.md",
+      "path": "pom.xml",
       "type": "file"
     }
   ]
