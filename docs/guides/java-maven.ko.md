@@ -22,6 +22,39 @@ Windows의 PowerShell이나 명령 프롬프트에서는 `scripts\bomlens.bat --
 
 기본값은 Gradle 프로젝트로 읽는 것입니다. Maven으로 읽으려면 `--build-tool maven`(또는 `BOMLENS_BUILD_TOOL=maven`)을 쓰세요. 웹 UI와 데스크톱 앱에서는 두 파일이 모두 있는 폴더에서 새 스캔 화면에 빌드 도구 선택이 나타납니다. 스캔 로그에는 어떤 도구로 읽었는지가 적히고, SBOM에는 `bomlens:build-tool-choice`로 기록됩니다. 두 도구가 같은 프로젝트에서 서로 다른 의존성 집합을 해석할 수 있으니, 고르기 전에 구성요소 개수를 비교해 보세요.
 
+## Maven 프로파일이나 그 밖의 인자는 어떻게 넘기나요?
+
+`--maven-args`(또는 환경변수 `BOMLENS_MAVEN_ARGS`)로 넘깁니다.
+
+```bash
+./scripts/bomlens.sh --project MyApp --version 1.0.0 --maven-args "-Pprod -Dfoo=bar" --generate-only
+```
+
+넘긴 인자는 BomLens가 Maven에 붙이는 인자에 더해지고, cdxgen의 Maven 실행과 BomLens가 프로젝트 안에서 실행하는 Maven 단계에 전달됩니다. 새 Maven을 프로젝트 밖에서 내려받는 Maven 한 곳에는 전달하지 않습니다(그곳에서 `-pl`이나 `-P`는 가리킬 대상이 없습니다). 값에 비밀이 있을 수 있으므로 스캔 로그에는 `-D` 속성을 이름만 보여 줍니다. 의존성을 더하거나 빼는 프로파일은 SBOM에도 같은 차이를 만듭니다. 쓸 수 있는 인자는 `-P`(`--activate-profiles`), `-pl`(`--projects`), `-am`, `-amd`, `-N`, 값에 공백과 따옴표가 없는 `-D<이름>[=<값>]`, `-o`, `-U`, `-nsu`입니다.
+
+값에 다음이 들어 있으면 스캔을 시작하기 전에 멈추고, 고칠 부분을 메시지로 알려 줍니다.
+
+- `;`, `|`, `&`, `$`, 역따옴표, 따옴표, `<`, `>`, `*` 같은 셸 문자. 값은 셸을 거치지 않습니다.
+- 목표나 단계(`clean`, `install`), 또는 그 밖의 옵션
+- `-s`, `-gs`, `-t`, `-f`, `-l`. Maven의 설정, 툴체인, pom, 로그 파일은 스캔이 직접 정하기 때문입니다(사내 저장소는 아래의 설정 파일로 연결합니다).
+- 스캔이 관리하는 폴더를 옮기는 `-D` 이름: `maven.repo.local` 등 `maven.repo.*`, `maven.home`, `settings.*`, `user.*`
+- 스캔이 실행하는 Maven 목표의 출력, 건너뛰기, 포함 범위를 정하는 `-D` 이름: `mdep.*`, `cyclonedx.*`, `quarkus.dependency.sbom.*`, `quarkus.analytics.*`, `skip`, `includes`, `excludes`, `outputEncoding`, `outputFile`, `outputType`, `outputName`, `outputFormat`, `outputDirectory`, `outputAbsoluteArtifactFilename`, `appendOutput`, `artifact`, `schemaVersion`, `projectType`, `scope`, `verbose`, `tokens`, `sort`, `silent`, 범위 필터(`includeScope`, `excludeScope`, `include*Scope`, `excludeTransitive`), 포함과 제외 필터(유형, 분류자, artifact id, group id의 `include*`와 `exclude*`, `excludeTestProject`, `includeLicenseText`, `includeBomSerialNumber`, `skipNotDeployed`). cdxgen은 사용자의 인자를 자신의 인자 뒤에 붙이므로, 이 이름을 허용하면 의존성 목록이 다른 곳에 쓰이거나 만들어지지 않습니다. `-DskipTests`, `-Drevision=1.2` 같은 일반 프로젝트 속성은 쓸 수 있습니다.
+
+값은 스캔이 Docker를 찾기 전에 검사하므로, 엔진이 실행 중이 아니어도 이 메시지가 나옵니다. 메시지에는 `-D` 값을 출력하지 않습니다.
+
+## Maven 스캔은 어느 Java 버전을 쓰나요?
+
+대부분 Java 21 이미지를 씁니다. `java.version`, `maven.compiler.release`, `maven.compiler.source`, `maven.compiler.target`, 컴파일러 플러그인의 `<release>`, `<source>`, `<target>`은 코드를 컴파일할 Java 버전이고, Maven 자체가 실행되는 JDK가 아닙니다. 의존성 해석은 이 값 없이 실행되므로 Java 8용으로 컴파일하는 프로젝트도 Java 21에서 해석됩니다. Java 8 이미지로 바꾸면 Java 11 이상이 필요한 Maven 확장과 플러그인이 깨지고, 3.8~5.6 GB를 추가로 내려받아야 합니다. Gradle과 달리 Maven 빌드는 실패해도 다른 JDK에서 다시 실행하지 않습니다.
+
+최상위 `pom.xml`에서 읽은 값이 아래 두 경우에 해당하면 이미지를 바꿉니다.
+
+- 컴파일러 값이 21보다 큰 경우. 그 JDK 이상인 이미지 가운데 가장 작은 것을 씁니다. 25는 Java 25 이미지, 22는 Java 24 이미지입니다. 값이 여러 개면 가장 높은 값을 따릅니다.
+- 빌드가 요구하는 Java 버전을 Java 21이 만족하지 못하는 경우. Maven Enforcer 플러그인의 `<requireJavaVersion><version>`과 Maven Toolchains 플러그인의 `<jdk><version>`을 읽습니다. Enforcer에서 `17`처럼 버전만 적으면 최소 버전이라 21을 허용하고, `[17,18)`은 허용하지 않습니다. Toolchains에서 버전만 적으면 그 버전과 정확히 같아야 합니다. 둘 다 제외 경계와 합집합을 포함한 Maven 버전 범위(`[11,17),[21,)`)를 받습니다. 요구를 모두 허용하면서 컴파일러 값 이상인 이미지 가운데 21에 가장 가까운 것을 씁니다(같은 거리면 낮은 쪽). Enforcer는 이미지의 JDK를 그 버전의 최근 패치 릴리스(Java 17은 `17.0.99`)로 보므로, `(,17]`은 Java 17 이미지를 허용하지 않고 `(21,)`와 `[21.0.5,)`는 Java 21을 허용합니다. Toolchains 플러그인은 `toolchains.xml`에 적는 대로 버전 자체로 봅니다. `1.8`은 8로 읽습니다.
+
+이미지는 [Java (Gradle) 표](../reference/ecosystems.ko.md#java-gradle)에 있는 것입니다. Java 21이 아닌 이미지를 고르면 `[INFO]` 줄이 남습니다(예: `The Maven build (pom.xml) asks for Java [17,18); using the cdxgen Java 17 image.`). 맞는 이미지가 없거나 요구 값을 읽을 수 없으면 Java 21을 유지하고 `[INFO]` 한 줄로 알립니다. 같은 pom의 `${property}`는 값을 풀어 읽습니다. `CDXGEN_JAVA_IMAGE`는 그대로 우선합니다.
+
+읽는 파일은 최상위 `pom.xml` 하나입니다. 부모 POM, 모듈, 프로파일은 읽지 않습니다. Enforcer와 Toolchains 플러그인은 `<build><plugins>`에 있을 때만 읽고, `<pluginManagement>`에만 있는 플러그인은 실행되지 않으므로 읽지 않습니다. 컴파일러 값은 두 곳 모두에서 읽되 `maven-compiler-plugin`의 것만 씁니다. `pom.xml`과 `build.gradle`이 함께 있는 폴더는 Gradle로 읽으므로(위 참고) `--build-tool maven`을 고르지 않으면 pom을 보지 않습니다. 여러 모듈로 된 빌드는 최상위 pom에 요구 사항을 적거나 이미지를 직접 지정하세요. 같은 폴더의 Gradle 빌드가 Java 툴체인을 선언했다면 그것을 먼저 읽습니다.
+
 ## 여러 모듈로 된 빌드는 어떻게 스캔하나요?
 
 최상위 폴더를 스캔하세요. 부모 POM 역할을 하고 `<modules>`를 나열한 `pom.xml`이 있는 폴더입니다. 같은 빌드의 다른 모듈에 의존하는 모듈(예: `core`에 의존하는 `web`)은 빌드 안에서 읽으므로, `core`를 가진 저장소가 없어도 됩니다. 스캔은 모듈을 빌드하지 않으므로 로그에는 그 모듈의 jar를 받지 않았다는 안내가 남고, 결과는 그대로 complete 등급입니다.
