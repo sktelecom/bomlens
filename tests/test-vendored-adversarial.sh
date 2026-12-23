@@ -335,6 +335,113 @@ got="$(sent_to settarget SCANOSS_SCAN_URL=https://api.osskb.org SCANOSS_API_KEY=
 got="$(sent_to settarget SCANOSS_SCAN_URL=https://engine.example.test)"
 [ "$got" = "https://api.osskb.org none|suspended" ] && pass "SCANOSS_SCAN_URL is not used without a key either" || fail "SCANOSS_SCAN_URL alone: $got"
 
+echo "== the public OSSKB host is recognised however its address is written =="
+# The port is read as a number, as the SCANOSS client and match-origin.py read it.
+forms=""
+for u in "https://api.osskb.org:0443" "https://api.osskb.org:443/scan" "https://user:pw@api.osskb.org/" "api.osskb.org:0443"; do
+    forms="$forms$(sent_to settarget SCANOSS_API_URL="$u" SCANOSS_API_KEY=k);"
+done
+[ "$forms" = "https://api.osskb.org:0443 none|suspended;https://api.osskb.org:443/scan none|suspended;https://user:pw@api.osskb.org/ none|suspended;api.osskb.org:0443 none|suspended;" ] \
+    && pass "the public address with a zero-padded port, a path, user info or no scheme gets no key" || fail "public address forms: $forms"
+got="$(sent_to settarget SCANOSS_API_URL=https://api.osskb.org:8443 SCANOSS_API_KEY=k)"
+[ "$got" = "https://api.osskb.org:8443 k|other" ] && pass "another port on that name is another host and keeps the key" || fail "public name on another port: $got"
+fail_case "a retry warning naming api.osskb.org:0443 reads as the suspension" "Warning: Error response code 410 (x) from https://api.osskb.org:0443/scan/direct. Retrying...
+$BARE_410" "$SUSPENDED_TEXT"
+hosts="$(for u in "https://API.osskb.org:0443/x" "https://api.osskb.org:80" "http://api.osskb.org:80" "https://u:p@api.osskb.org./" \
+    "https://[2001:DB8::1]:443/x" "https://[2001:db8::1]:8443" "https://api.osskb.org:abc"; do
+    printf '%s;' "$(python3 "$LIB/scanoss_client.py" host "$u")"; done)"
+same="$(python3 - "$LIB" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("match_origin", sys.argv[1] + "/match-origin.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+import scanoss_client
+print(mod.host_of is scanoss_client.host_of)
+PY
+)"
+[ "$hosts" = "api.osskb.org;api.osskb.org:80;api.osskb.org;api.osskb.org;[2001:db8::1];[2001:db8::1]:8443;;" ] && [ "$same" = True ] \
+    && pass "the scan and the download of originals compare hosts with one parser" || fail "host parsing: $hosts ($same)"
+
+echo "== a redirect from the engine to another host carries no key =="
+# A Python scanoss-py runs through scanoss_client.py. These stand-ins for requests and the SCANOSS client
+# record which key headers a redirect keeps; requests itself strips only Authorization.
+mkdir -p "$WORK/fakepy/requests" "$WORK/fakepy/scanoss" "$WORK/pybin"
+cat > "$WORK/fakepy/requests/__init__.py" <<'PY'
+PY
+cat > "$WORK/fakepy/requests/sessions.py" <<'PY'
+import urllib.parse
+class Session:
+    def rebuild_auth(self, prepared_request, response):
+        pass
+    def should_strip_auth(self, old_url, new_url):
+        return urllib.parse.urlsplit(old_url).netloc != urllib.parse.urlsplit(new_url).netloc
+PY
+: > "$WORK/fakepy/scanoss/__init__.py"
+cat > "$WORK/fakepy/scanoss/cli.py" <<'PY'
+import os, sys, types
+from requests.sessions import Session
+def main():
+    seen = []
+    for to in ("https://api.osskb.org/scan/direct", "https://engine.example.test/v2/scan"):
+        request = types.SimpleNamespace(url=to, headers={"x-api-key": "k", "X-Session": "k", "User-Agent": "u"})
+        Session().rebuild_auth(request, types.SimpleNamespace(request=types.SimpleNamespace(url="https://engine.example.test/scan/direct")))
+        seen.append(",".join(sorted(request.headers)))
+    with open(os.environ["SCANOSS_SENT"], "w") as fh:
+        fh.write("|".join(seen) + "\n")
+    out = sys.argv[sys.argv.index("--output") + 1]
+    open(out, "w").write("{}")
+    return 0
+PY
+printf '%s\n' '#!/usr/bin/env python3' 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$WORK/pybin/scanoss-py"
+chmod +x "$WORK/pybin/scanoss-py"
+rm -f "$WORK/sent"
+env -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL SCANOSS_API_URL=https://engine.example.test/scan/direct SCANOSS_SENT="$WORK/sent" \
+    PYTHONPATH="$WORK/fakepy" PATH="$WORK/pybin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/py-out.json" "1.0" >/dev/null 2>&1
+got="$(cat "$WORK/sent" 2>/dev/null)"
+[ "$got" = "User-Agent|User-Agent,X-Session,x-api-key" ] \
+    && pass "the key headers are dropped on a redirect to another host and kept on the same host" || fail "redirect headers: ${got:-scanoss-py did not run}"
+
+# The same with the installed SCANOSS client and requests, when there is one (SCANOSS_TEST_PY names its Python):
+# the transport answers the first POST with 307 to the public host, the second with an empty result.
+SCAN_PY="${SCANOSS_TEST_PY:-}"
+if [ -n "$SCAN_PY" ] && "$SCAN_PY" -c 'import scanoss.scanossapi, requests' 2>/dev/null; then
+    mkdir -p "$WORK/realbin" "$WORK/realsite" "$WORK/realsrc"
+    printf '%s\n' "#!$SCAN_PY" 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$WORK/realbin/scanoss-py"
+    chmod +x "$WORK/realbin/scanoss-py"
+    cat > "$WORK/realsite/sitecustomize.py" <<'PY'
+import json, os
+import requests.adapters, requests.models
+def send(self, request, **kw):
+    with open(os.environ["SCANOSS_SENT"], "a") as fh:
+        fh.write(json.dumps([request.url, request.headers.get("x-api-key"), request.headers.get("X-Session")]) + "\n")
+    reply = requests.models.Response()
+    reply.request, reply.url, reply.headers["Content-Type"] = request, request.url, "application/json"
+    if request.url.endswith("/scan/direct") and "engine.example.test" in request.url:
+        reply.status_code, reply._content = 307, b""
+        reply.headers["Location"] = os.environ["REDIRECT_TO"]
+    else:
+        reply.status_code, reply._content = 200, b"{}"
+    return reply
+requests.adapters.HTTPAdapter.send = send
+PY
+    head -c 3000 /dev/zero | tr '\0' 'a' | fold -w 60 > "$WORK/realsrc/a.c"
+    real_redirect() {
+        rm -f "$WORK/sent"
+        (cd "$WORK" && env -u SCANOSS_SCAN_URL SCANOSS_API_URL=https://engine.example.test/scan/direct SCANOSS_API_KEY=dummy \
+            REDIRECT_TO="$1" SCANOSS_SENT="$WORK/sent" PYTHONPATH="$WORK/realsite" PATH="$WORK/realbin:$PATH" \
+            bash "$LIB/identify-vendored.sh" "$WORK/realsrc" "$WORK/real-out.json" "1.0" >/dev/null 2>&1)
+        tr -d '\n' < "$WORK/sent" 2>/dev/null
+    }
+    got="$(real_redirect https://api.osskb.org/scan/direct)"
+    [ "$got" = '["https://engine.example.test/scan/direct", "dummy", "dummy"]["https://api.osskb.org/scan/direct", null, null]' ] \
+        && pass "the SCANOSS client sends no key after a 307 to another host" || fail "real client, other host: $got"
+    got="$(real_redirect https://engine.example.test/v2/scan)"
+    [ "$got" = '["https://engine.example.test/scan/direct", "dummy", "dummy"]["https://engine.example.test/v2/scan", "dummy", "dummy"]' ] \
+        && pass "the SCANOSS client keeps the key after a 307 on the same host" || fail "real client, same host: $got"
+else
+    echo "  SKIP: no SCANOSS client to run with SCANOSS_TEST_PY; the redirect check above used stand-ins"
+fi
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

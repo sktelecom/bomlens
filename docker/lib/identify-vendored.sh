@@ -68,26 +68,10 @@ write_empty() {
     }' > "$OUTPUT"
 }
 
-# url_host <url or host>: the host in lower case without a trailing dot, with its port unless it is the
-# scheme's default (443 for https, 80 for http). A value without a scheme is read as https.
+# url_host <url or host>: the host as host_of() in scanoss_client.py gives it, the one match-origin.py uses:
+# lower case, no trailing dot, and the port, read as a number, only when it is not the scheme's default.
 url_host() {
-    local url="$1" scheme="https" host port
-    case "$url" in *://*) scheme="${url%%://*}"; url="${url#*://}" ;; esac
-    scheme="$(printf '%s' "$scheme" | tr '[:upper:]' '[:lower:]')"
-    host="${url%%[/?#]*}"
-    host="${host##*@}"
-    host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
-    port=""
-    case "$host" in
-        \[*\]:*) port="${host##*]:}"; host="${host%:*}" ;;
-        \[*) ;;
-        *:*) port="${host##*:}"; host="${host%:*}" ;;
-    esac
-    host="${host%.}"
-    if [ -n "$port" ] && ! { [ "$scheme" = https ] && [ "$port" = 443 ]; } && ! { [ "$scheme" = http ] && [ "$port" = 80 ]; }; then
-        host="$host:$port"
-    fi
-    printf '%s\n' "$host"
+    python3 "$SCRIPT_DIR/scanoss_client.py" host "$1"
 }
 
 if ! command -v scanoss-py >/dev/null 2>&1; then
@@ -152,10 +136,22 @@ if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.os
     fi
     SCAN_KEY=""
 fi
+# scanoss-py runs through scanoss_client.py with the Python it was installed for, so that a redirect to
+# another host gets no key headers. A scanoss-py that is not a Python program runs as it is.
+SCANOSS_RUN=(scanoss-py)
+SCANOSS_PY="$(sed -n '1s/^#![[:space:]]*//p' "$(command -v scanoss-py)" 2>/dev/null || true)"
+case "$SCANOSS_PY" in
+    *python*)
+        # shellcheck disable=SC2086
+        if $SCANOSS_PY -c 'import scanoss.cli' 2>/dev/null; then
+            # shellcheck disable=SC2206
+            SCANOSS_RUN=($SCANOSS_PY "$SCRIPT_DIR/scanoss_client.py" run)
+        fi ;;
+esac
 SCAN_OK=true
 # shellcheck disable=SC2086
 env -u SCANOSS_SCAN_URL -u SCANOSS_API_KEY \
-    scanoss-py scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+    "${SCANOSS_RUN[@]}" scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
         ${SCAN_KEY:+--key "$SCAN_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
 for f in bad_request-*.txt; do

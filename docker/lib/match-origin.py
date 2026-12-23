@@ -35,6 +35,7 @@ import re
 import secrets
 import socket
 import ssl
+import sys
 import tarfile
 import threading
 import time
@@ -42,6 +43,9 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from scanoss_client import host_of  # noqa: E402
 
 MAX_FILE = 4 << 20            # one original, as for the review's other texts
 MAX_ARCHIVE = 64 << 20        # a downloaded release archive
@@ -57,7 +61,8 @@ DEFAULT_SERVICE_HOST = "api.osskb.org"
 COMMERCIAL_SERVICE_HOST = "api.scanoss.com"
 # The public service answers HTTP 410 since it was suspended; a host set by SCANOSS_API_URL is not affected.
 SUSPENDED_MESSAGE = ("the public OSSKB service is suspended; scan again with SCANOSS_API_URL set for a self-hosted SCANOSS engine "
-                     "or SCANOSS_API_KEY for the SCANOSS commercial service")
+                     "or SCANOSS_API_KEY for the SCANOSS commercial service (if SCANOSS_API_URL names the public service, "
+                     "remove it before adding a key)")
 # Names a proxy could resolve inside the network it serves.
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".corp", ".home", ".home.arpa",
                   ".svc", ".cluster", ".consul", ".private")
@@ -197,21 +202,6 @@ def proxy_for(host):
         return None
     parts = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
     return parts if parts.hostname else None
-
-
-def host_of(url):
-    """The host of a URL in lower case without a trailing dot, with its port unless it is the scheme's default."""
-    try:
-        parts = urllib.parse.urlsplit(url if "://" in url else "https://" + url)
-        host, port = parts.hostname, parts.port
-    except (ValueError, TypeError, AttributeError):
-        return None
-    host = (host or "").rstrip(".")
-    if not host:
-        return None
-    if port is None or port == {"https": 443, "http": 80}.get(parts.scheme):
-        return host
-    return "%s:%d" % (host, port)
 
 
 def service_host(env):
