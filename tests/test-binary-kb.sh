@@ -1680,6 +1680,55 @@ def _():
         got.append(sorted(ocid for _, _, ocid in out[1, 0][1]))
     return got == [[2], [2]]
 
+K = {i: f'ring literal {i} of the copy check' for i in range(1, 6)}
+def ks(*n): return [K[i] for i in n]
+
+@check('a literal that paths naming each other around a ring would leave with no one stays on the ring')
+def _():
+    w = f'{d}/named-ring/src'
+    r, kb = build('named-ring', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                 ('alpha', '2', tarball(w, 'alpha-2', {'alpha.c': ks(1, 4, 5)})),
+                                 ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                 ('beta', '2', tarball(w, 'beta-2', {'alpha.c': ks(1, 2, 4)})),
+                                 ('gamma', '1', tarball(w, 'gamma-1', {'alpha_unit.c': ks(1, 2, 3)}))])
+    return (owners(kb, K[3]) == ['alpha', 'beta', 'gamma'] and versions(kb, 'alpha', K[3]) == ['1']
+            and versions(kb, 'beta', K[3]) == ['1'] and owners(kb, K[1]) == ['alpha', 'beta'] and owners(kb, K[2]) == ['beta'])
+
+@check('three components whose files name the next one keep what they share')
+def _():
+    w = f'{d}/named-ring-3/src'
+    r, kb = build('named-ring-3', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                   ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                   ('gamma', '1', tarball(w, 'gamma-1', {'alpha.c': ks(1, 2, 3)}))])
+    return all(owners(kb, K[i]) == ['alpha', 'beta', 'gamma'] for i in (1, 2, 3))
+
+@check('a ring of four keeps what it shares, and a component naming one on it still gives it up')
+def _():
+    w = f'{d}/named-ring-4/src'
+    r, kb = build('named-ring-4', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                   ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                   ('gamma', '1', tarball(w, 'gamma-1', {'delta.c': ks(1, 2, 3)})),
+                                   ('delta', '1', tarball(w, 'delta-1', {'alpha.c': ks(1, 2, 3)})),
+                                   ('omega', '1', tarball(w, 'omega-1', {'lib/alpha_all.c': ks(1, 2, 3), 'omega.c': lits('omega')}))])
+    return owners(kb, K[1]) == ['alpha', 'beta', 'delta', 'gamma'] and owners(kb, lits('omega')[0]) == ['omega']
+
+@check('a ring of names keeps a literal that a copy by file name gave to one on it')
+def _():
+    w = f'{d}/named-ring-copy/src'
+    r, kb = build('named-ring-copy', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                      ('app', '1', tarball(w, 'app-1', {'third/gamma.c': ks(1, 2, 3), 'app.c': lits('app')})),
+                                      ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                      ('gamma', '1', tarball(w, 'gamma-1', {'alpha.c': ks(1, 2, 3)}))])
+    return all(owners(kb, K[i]) == ['alpha', 'beta', 'gamma'] for i in (1, 2, 3))
+
+@check('names that end at a background package leave the literal with it')
+def _():
+    w = f'{d}/named-ring-bg'
+    tarball(f'{w}/bg', 'gamma-1.0', {'alpha.c': ks(1, 2, 3)})
+    r, kb = build('named-ring-bg', [('alpha', '1', tarball(f'{w}/src', 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                    ('beta', '1', tarball(f'{w}/src', 'beta-1', {'gamma.c': ks(1, 2, 3)}))], bg=f'{w}/bg')
+    return all(owners(kb, K[i]) == ['bg:gamma'] for i in (1, 2, 3))
+
 def string_entry2(cache, sha, strings):
     recs = sorted(map(b.string_record, {x.encode() for x in strings}))
     counts = [0] * b.PARTS

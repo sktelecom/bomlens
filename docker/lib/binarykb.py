@@ -1005,13 +1005,22 @@ def find_copies(where, groups, work, names):
     for cid, members, options in named_copies:
         if (options[0][1], cid) not in pairs:
             merged[cid, tuple(members)] += options
+    earlier = {r: set(copied) for r, (_, copied) in found.items()}
     # a match by file name comes first, so the one by the name of a folder or file only adds files
     take([(cid, list(members), options) for (cid, members), options in sorted(merged.items())], forks, found, True)
+    restore = ring_owners(releases, where, found, earlier,
+                          lambda cid, path: {o for n in named_parts(path) for o in by_name.get(n, ())} - {cid})
     out, sha_of = {}, {(cid, bit): sha for cid, _, bit, sha in releases}
     for (cid, bit), (folders, copied) in sorted(found.items()):
         sha = sha_of[cid, bit]
         files, _, keys = read_release_files(where[sha], sha)
+        if (cid, bit) in restore:
+            back = restore[cid, bit]
+            before = release_keep(files, keys, folders, {no: c for no, c in copied.items() if no in earlier[cid, bit]})[1]
         folders, keep = release_keep(files, keys, folders, copied)
+        if (cid, bit) in restore:
+            keep.update(i for i in before if keys[i] in back)
+            print(f'copies: {names[cid]} {bit}: {len(back)} strings kept on a ring of names', file=sys.stderr)
         out[cid, bit] = (sorted(folders), sorted((no, root, ocid) for no, (root, ocid, _) in copied.items()))
         if len(keep) == len(keys):
             continue
@@ -1051,6 +1060,12 @@ def take(copies, forks, found, after):
                     found[cid, bit][1][no] = (root, ocid, mask)
 
 
+def given_keys(files, keys, no, mask):
+    """The literal keys file `no` gives up by its mask."""
+    bits = bin(mask)[:1:-1]
+    return {k for j, k in enumerate(sorted({keys[i] for i in files[no][1]})) if j < len(bits) and bits[j] == '1'}
+
+
 def release_keep(files, keys, folders, copied):
     """(folders left out, positions of the records kept) of one release with its vendor folders and its copied
     files {file: (copy folder, other component, mask)}."""
@@ -1059,10 +1074,7 @@ def release_keep(files, keys, folders, copied):
     for no, (root, _, _) in copied.items():
         if root and root.rstrip(b'/').rsplit(b'/', 1)[-1].lower() not in GENERIC_DIRS:
             roots[root].add(no)
-    gone = {}
-    for no, (_, _, mask) in copied.items():
-        bits = bin(mask)[:1:-1]
-        gone[no] = {k for j, k in enumerate(sorted({keys[i] for i in files[no][1]})) if j < len(bits) and bits[j] == '1'}
+    gone = {no: given_keys(files, keys, no, mask) for no, (_, _, mask) in copied.items()}
     for root, nos in sorted(roots.items()):
         inside = [no for no, (p, pos) in enumerate(files) if pos and p.startswith(root) and not under(p, folders)]
         held = {keys[i] for no in inside for i in files[no][1]}
@@ -1078,6 +1090,81 @@ def release_keep(files, keys, folders, copied):
         else:
             keep.update(pos)
     return folders, keep
+
+
+def release_keys(path):
+    """The literal keys of the string entry at `path`, of either format."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    at = BODY_AT['str']
+    return {data[at + RECORD_BYTES * i:at + RECORD_BYTES * i + 8] for i in range(entry_counts(data)[-1])}
+
+
+def ring_owners(releases, where, found, earlier, named):
+    """{(component id, version bit): literal keys} to give back to releases so that every literal the rules
+    before the name rule leave with a component still has one after it.
+
+    A literal is lost only when every component that kept it gave it up by the name rule to another that kept
+    it, so the paths that name each other close a ring (a.c in b, b.c in c, c.c in a). Like two components whose
+    paths name each other, a ring says nothing about the way: every component on it keeps the literal, in each
+    release that kept it before the name rule. A component that only names one on the ring still gives it up.
+    `earlier` {(component id, version bit): files copied before the name rule}; `named(component, path)` the
+    components a path names."""
+    def before(files, keys, folders, copied, r):
+        return release_keep(files, keys, folders, {no: c for no, c in copied.items() if no in earlier[r]})[1]
+
+    givers = sorted(r for r, (_, copied) in found.items() if set(copied) - earlier[r])
+    sha_of = {(cid, bit): sha for cid, _, bit, sha in releases}
+    lost = set()
+    for r in givers:
+        files, _, keys = read_release_files(where[sha_of[r]], sha_of[r])
+        folders, copied = found[r]
+        kept = {keys[i] for i in release_keep(files, keys, folders, copied)[1]}
+        lost.update(keys[i] for i in before(files, keys, folders, copied, r) if keys[i] not in kept)
+        del files, keys, kept
+    for cid, _, bit, sha in releases:
+        if not lost:
+            return {}
+        if (cid, bit) in found:
+            files, _, keys = read_release_files(where[sha], sha)
+            if lost.isdisjoint(keys):
+                continue
+            lost.difference_update(keys[i] for i in release_keep(files, keys, *found[cid, bit])[1])
+            del files, keys
+        else:
+            lost.difference_update(release_keys(where[sha]))
+    if not lost:
+        return {}
+    holders, ways = collections.defaultdict(set), collections.defaultdict(lambda: collections.defaultdict(set))
+    for r in givers:
+        files, _, keys = read_release_files(where[sha_of[r]], sha_of[r])
+        folders, copied = found[r]
+        for i in before(files, keys, folders, copied, r):
+            if keys[i] in lost:
+                holders[keys[i]].add(r)
+        for no, (_, _, mask) in copied.items():
+            if no not in earlier[r]:
+                to = named(r[0], files[no][0])
+                for k in given_keys(files, keys, no, mask) & lost:
+                    ways[k][r[0]] |= to
+        del files, keys
+    out = collections.defaultdict(set)
+    for k in sorted(lost):
+        comps = {cid for cid, _ in holders[k]}
+        edges = {c: ways[k][c] & comps for c in comps}
+        ring = set()
+        for c in sorted(comps):
+            seen, todo = set(), list(edges[c])
+            while todo:
+                x = todo.pop()
+                if x not in seen:
+                    seen.add(x); todo.extend(edges[x])
+            if c in seen:
+                ring.add(c)
+        for r in holders[k]:
+            if r[0] in (ring or comps):
+                out[r].add(k)
+    return dict(out)
 
 
 def match_named(path, releases, where, found, forks, copies):
