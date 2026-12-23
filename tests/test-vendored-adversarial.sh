@@ -459,6 +459,15 @@ case "$out" in *"$WORK/none/python3, the Python the SCANOSS client is installed 
 [ "$st" = unavailable ] && [ "$said" = true ] && pass "a missing interpreter is named and the scan is unavailable" \
     || fail "missing interpreter: status=$st" "$out"
 
+echo "== the web UI does not start with a test-only setting =="
+mkdir -p "$WORK/uibin"
+printf '%s\n' '#!/bin/sh' 'printf "%s|%s\n" "$1" "${BOMLENS_TEST_SCANOSS_PYTHON-unset}"' > "$WORK/uibin/python3"
+chmod +x "$WORK/uibin/python3"
+out="$(env -u BOMLENS_EXTRA_CA_CERTS MODE=UI BOMLENS_LIBDIR="$LIB" BOMLENS_TEST_SCANOSS_PYTHON="$WORK/sentinel-python" \
+    PATH="$WORK/uibin:$PATH" bash "$ROOT_DIR/docker/entrypoint.sh" 2>&1 | tail -n 1)"
+[ "$out" = "/usr/local/lib/sbom-web/server.py|unset" ] \
+    && pass "MODE=UI starts the web server without BOMLENS_TEST_SCANOSS_PYTHON" || fail "MODE=UI: $out"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

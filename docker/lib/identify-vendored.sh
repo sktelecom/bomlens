@@ -143,15 +143,19 @@ SENT="file hashes"
 echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..."
 # scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
 printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
+# This check only chooses the message: scanoss_client.py itself keeps the key from any request to the public
+# service. The client ignores spaces around the address, so the check does too.
 PUBLIC_URL_SET=false
-if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.osskb.org" ]; then
+API_URL_TRIMMED="$(printf '%s' "${SCANOSS_API_URL:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+if [ -n "$API_URL_TRIMMED" ] && [ "$(url_host "$API_URL_TRIMMED")" = "api.osskb.org" ]; then
     PUBLIC_URL_SET=true
     if [ -n "$SCAN_KEY" ]; then
         echo "[vendored] WARN: SCANOSS_API_URL names the public OSSKB service, so SCANOSS_API_KEY is not sent. To use the SCANOSS commercial service with the key, remove SCANOSS_API_URL." >&2
     fi
     SCAN_KEY=""
 fi
-# scanoss-py runs through scanoss_client.py, so that a redirect to another host gets no key headers.
+# scanoss-py runs through scanoss_client.py, so that no request to the public service and no redirect to
+# another host gets the key headers.
 # The key is in that process's environment, where scanoss-py reads it, and not in its argument list.
 SCAN_OK=true
 # shellcheck disable=SC2086

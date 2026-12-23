@@ -41,6 +41,8 @@ scanoss_mock_requests() {
     cat > "$1/requests/sessions.py" <<'PY'
 import urllib.parse
 class Session:
+    def send(self, request, **kwargs):
+        return request
     def rebuild_auth(self, prepared_request, response):
         pass
     def should_strip_auth(self, old_url, new_url):

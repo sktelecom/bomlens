@@ -5,18 +5,21 @@
 """How BomLens addresses the SCANOSS service, shared by identify-vendored.sh and match-origin.py.
 
   scanoss_client.py host <url>     print the host of an address as host_of() gives it
-  scanoss_client.py run <args>     run scanoss-py <args> with the key in SCANOSS_API_KEY; a redirect to
-                                   another host gets no key headers
+  scanoss_client.py run <args>     run scanoss-py <args> with the key in SCANOSS_API_KEY; no request to the
+                                   public OSSKB service, and no redirect to another host, gets the key headers
 
 scanoss-py sends its key in the x-api-key and X-Session headers, and requests keeps such headers when it
-follows a redirect. `run` makes requests drop them whenever it would drop an Authorization header: on a
-redirect to another host or port, or from https to http.
+follows a redirect. `run` checks every request as it is sent, the first one and each redirect, by the host of
+the address requests is about to contact: a request to the public OSSKB service goes without the two headers.
+On a redirect it also drops them wherever requests drops an Authorization header: on a redirect to another
+host or port, or from https to http.
 """
 import os
 import sys
 import urllib.parse
 
 KEY_HEADERS = ("x-api-key", "X-Session")
+PUBLIC_HOST = "api.osskb.org"
 
 
 def host_of(url):
@@ -37,11 +40,29 @@ def host_of(url):
     return "%s:%d" % (host, port)
 
 
-def drop_key_on_redirect():
-    """Make every requests session remove the key headers where it removes Authorization on a redirect."""
+def may_carry_key(url):
+    """False for an address on the public OSSKB host, whatever its port, and for one whose host cannot be read."""
+    try:
+        host = urllib.parse.urlsplit(url).hostname
+    except (ValueError, TypeError, AttributeError):
+        return False
+    host = (host or "").rstrip(".")
+    return bool(host) and host != PUBLIC_HOST
+
+
+def guard_key_headers():
+    """Make every requests session send the key headers only where may_carry_key() allows it, and remove them
+    where it removes Authorization on a redirect."""
     from requests.sessions import Session
 
+    send = Session.send
     rebuild_auth = Session.rebuild_auth
+
+    def checked_send(self, request, **kwargs):
+        if not may_carry_key(request.url):
+            for name in KEY_HEADERS:
+                request.headers.pop(name, None)
+        return send(self, request, **kwargs)
 
     def rebuild(self, prepared_request, response):
         rebuild_auth(self, prepared_request, response)
@@ -49,6 +70,7 @@ def drop_key_on_redirect():
             for name in KEY_HEADERS:
                 prepared_request.headers.pop(name, None)
 
+    Session.send = checked_send
     Session.rebuild_auth = rebuild
 
 
@@ -57,7 +79,7 @@ def main(argv):
         print(host_of(argv[1]) or "")
         return 0
     if argv and argv[0] == "run":
-        drop_key_on_redirect()
+        guard_key_headers()
         from scanoss.cli import main as scanoss_main
         # scanoss-py has read SCANOSS_API_KEY on import; the processes it starts do not get it.
         os.environ.pop("SCANOSS_API_KEY", None)
