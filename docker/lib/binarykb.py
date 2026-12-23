@@ -38,7 +38,12 @@ Usage:
       --kernel-only NAME   report NAME only for kernel images and modules.
       copies.tsv tab-separated rows `component, path, original[, versions]` under a header line of those
                  names: files of a component that hold code of another component where no rule of
-                 find_copies can tell the way (declared_drop).
+                 find_copies can tell the way (declared_drop). Every row has a field for every column of the
+                 header, an empty one too. `path` is relative to the release's top folder; `*` matches any
+                 characters, also none, and `?` one character, both within one folder or file name, so neither
+                 matches `/` and `*/zlib.c` is a zlib.c one folder down. Other characters match themselves.
+                 `versions` is empty for every release, else bounds such as `>=1.2,<2` (>=, <=, >, <, =),
+                 each with a version, joined by commas.
       --rule-score N, --rule-unique N, --rule-table-count N, --rule-table-bytes N
                  the detection thresholds stored in the base (defaults 300, 10, 4, 4096). The right values
                  depend on the base: measure false positives on binaries that hold none of its components
@@ -809,28 +814,30 @@ def read_refs(path):
 
 
 DECLARED_HEADER = ('component', 'path', 'original', 'versions')
-VERSION_BOUND = re.compile(r'^(>=|<=|>|<|=)(\S+)$')
+VERSION_BOUND = re.compile(r'\s*(>=|<=|>|<|=)\s*([^\s<>=!,]+)\s*')
+# one UTF-8 character other than `/`
+DECLARED_CHAR = rb'(?:[\x00-\x2e\x30-\x7f]|[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3})'
 
 
 def declared_pattern(path):
-    """The regular expression of a declared path, relative to the release's top folder: `*` and `?` stand for
-    any characters, or one, within one folder or file name."""
+    """The regular expression of a declared path, relative to the release's top folder: `*` stands for any
+    characters and `?` for one, within one folder or file name."""
     parts = path.split('/')
-    if path.startswith('/') or any(p in ('', '.', '..') for p in parts) or re.search(r'[\\\0]', path):
-        raise ValueError(f'{path}: a path must be relative, with no empty, `.` or `..` step and no backslash')
-    return re.compile('/'.join(re.escape(p).replace(r'\*', '[^/]*').replace(r'\?', '[^/]') for p in parts).encode() + rb'\Z')
+    if path.startswith('/') or re.match(r'[A-Za-z]:', path) or any(p in ('', '.', '..') for p in parts) or re.search(r'[\\\0]', path):
+        raise ValueError(f'{path}: a path must be relative, with no drive letter, no empty, `.` or `..` step and no backslash')
+    def name(p):
+        return b''.join(rb'[^/]*' if c == '*' else DECLARED_CHAR if c == '?' else re.escape(c.encode()) for c in p)
+    return re.compile(b'/'.join(name(p) for p in parts) + rb'\Z')
 
 
 def declared_versions(text, versions):
     """The version bits of `versions` that a range `>=1.2,<2` holds; every one for an empty range."""
     bounds = []
-    for part in filter(None, (x.strip() for x in text.split(','))):
-        m = VERSION_BOUND.match(part.replace(' ', ''))
-        if not m:
-            raise ValueError(f'{text}: a version range is bounds like >=1.2,<2 separated by commas')
+    for part in text.split(',') if text.strip() else ():
+        m = VERSION_BOUND.fullmatch(part)
+        if not m or not version_key(m[2]):
+            raise ValueError(f'{text}: a version range is bounds like >=1.2,<2, each with a version, joined by commas')
         bounds.append((m[1], version_key(m[2])))
-    if text.strip() and not bounds:
-        raise ValueError(f'{text}: an empty version range')
     test = {'>=': operator.ge, '<=': operator.le, '>': operator.gt, '<': operator.lt, '=': operator.eq}
     return {bit for bit, v in enumerate(versions) if all(test[op](version_key(v), b) for op, b in bounds)}
 
@@ -842,7 +849,8 @@ def read_declared(path, names, versions):
     header = None
     for n, line in enumerate(open_list(path), 1):
         line = line.rstrip('\r\n')
-        if not line.strip() or line.startswith('#'):
+        # a line of tabs is a row with empty fields, not a blank line
+        if (not line.strip() and '\t' not in line) or line.startswith('#'):
             continue
         fields = line.split('\t')
         where = f'{path}:{n}'
@@ -851,8 +859,6 @@ def read_declared(path, names, versions):
                 sys.exit(f'{where}: the first line must be the header {chr(9).join(DECLARED_HEADER)} (tab-separated, versions optional)')
             header = fields
             continue
-        if len(fields) == 3 and len(header) == 4:
-            fields.append('')
         if len(fields) != len(header):
             sys.exit(f'{where}: expected {len(header)} tab-separated fields, found {len(fields)}')
         comp, fpath, orig = fields[:3]
@@ -1141,8 +1147,8 @@ def find_copies(where, groups, work, names, declared=None):
         if mine:
             given = declared_drop(files, keys, folders, copied, keep, held, mine)
             for row, nos, _ in mine:
-                t = tally.setdefault(row, [0, 0, 0])
-                t[0] += 1; t[1] += len(nos); t[2] += len(given[row])
+                t = tally.setdefault(row, [0, 0, 0, 0, 0])
+                t[0] += 1; t[1] += bool(nos); t[2] += len(nos); t[3] += bool(given[row]); t[4] += len(given[row])
                 keep -= given[row]
         if cid in owned:
             owned[cid].update(keys[i] for i in keep)
@@ -1165,11 +1171,11 @@ def find_copies(where, groups, work, names, declared=None):
               f'{", ".join(f"{k} {v}" for k, v in sorted(whom.items())) or "-"}', file=sys.stderr)
     for c in sorted(declared):
         for row, (comp, fpath, orig), _, _, bits in declared[c]:
-            releases_in, files_in, given = tally.get(row, (0, 0, 0))
+            checked, with_files, files_in, giving, given = tally.get(row, (0, 0, 0, 0, 0))
             if not files_in:
                 sys.exit(f'{row}: no file of the {len(bits)} releases of {comp} in its range has the path {fpath}')
-            print(f'declared copy {comp} {fpath} of {orig}: {given} strings given up in {releases_in} releases '
-                  f'({files_in} files)', file=sys.stderr)
+            print(f'declared copy {comp} {fpath} of {orig}: {given} strings given up in {giving} releases; '
+                  f'{files_in} files in {with_files} of {checked} releases checked', file=sys.stderr)
     return out, own
 
 

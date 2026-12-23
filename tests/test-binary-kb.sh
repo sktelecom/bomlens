@@ -1896,7 +1896,7 @@ def _():
     r, kb = build('declared', rows, extra=declared('declared', 'component\tpath\toriginal\tversions\napp\txzlib.c\tzz\t>=2\n'))
     return (owners(kb0, GZ[0]) == ['app', 'zz'] and owners(kb, GZ[0]) == ['app', 'zz'] and versions(kb, 'app', GZ[0]) == ['1', '3']
             and owners(kb, OWN[0]) == ['app'] and owners(kb, GZ[5]) == ['zz']
-            and 'declared copy app xzlib.c of zz: 4 strings given up in 2 releases (1 files)' in r.stderr)
+            and 'declared copy app xzlib.c of zz: 4 strings given up in 1 releases; 1 files in 1 of 2 releases checked' in r.stderr)
 
 @check('declared files give up together what they share, keep what another file holds, and a pattern stays in one folder')
 def _():
@@ -1908,7 +1908,7 @@ def _():
     r2, kb2 = build('declared-held-2', rows, extra=declared('declared-held-2', 'component\tpath\toriginal\n'
                                                             'app\tpppd/zlib.c\tzz\napp\tcommon/zlib.c\tzz\n'))
     return (all(owners(k, GZ[0]) == ['zz'] and owners(k, GZ[3]) == ['zz'] and owners(k, GZ[5]) == ['app', 'zz'] for k in (kb, kb2))
-            and 'declared copy app */zlib.c of zz: 5 strings given up in 1 releases (2 files)' in r.stderr
+            and 'declared copy app */zlib.c of zz: 5 strings given up in 1 releases; 2 files in 1 of 1 releases checked' in r.stderr
             and 'declared copy app pppd/zlib.c of zz: 5 strings given up' in r2.stderr
             and 'declared copy app common/zlib.c of zz: 2 strings given up' in r2.stderr)
 
@@ -1930,25 +1930,63 @@ def _():
     GZ = lits('gz read', 6)
     rows = [('zz', '1', tarball(w, 'zz-1', {'gzread.c': GZ})), ('app', '1', tarball(w, 'app-1', {'xzlib.c': GZ, 'sub/zlib.c': GZ}))]
     head = 'component\tpath\toriginal\tversions\n'
-    bad = {'is not a component': head + 'app\txzlib.c\tnone\n',
-           'nobody is not a component': head + 'nobody\txzlib.c\tzz\n',
-           'no empty, `.` or `..` step': head + 'app\tsub/../xzlib.c\tzz\n',
-           'a path must be relative': head + 'app\t/xzlib.c\tzz\n',
-           'declared twice': head + 'app\txzlib.c\tzz\napp\txzlib.c\tzz\t>=1\n',
-           'names itself': head + 'app\txzlib.c\tapp\n',
-           'go round in a ring': head + 'app\txzlib.c\tzz\nzz\tgzread.c\tapp\n',
-           'must be the header': 'app\txzlib.c\tzz\n',
-           'tab-separated fields': head + 'app\txzlib.c\n',
-           'bounds like': head + 'app\txzlib.c\tzz\tabout 1\n',
-           'no release of app': head + 'app\txzlib.c\tzz\t>=5\n',
-           'has the path other.c': head + 'app\tother.c\tzz\n'}
+    bad = [('is not a component', head + 'app\txzlib.c\tnone\t\n'),
+           ('nobody is not a component', head + 'nobody\txzlib.c\tzz\t\n'),
+           ('(empty) is not a component', head + '\t\t\t\n'),
+           ('(empty) is not a component', head + '\t\t\t\napp\txzlib.c\tzz\t\n'),
+           ('no empty, `.` or `..` step', head + 'app\tsub/../xzlib.c\tzz\t\n'),
+           ('a path must be relative', head + 'app\t/xzlib.c\tzz\t\n'),
+           ('a path must be relative', head + 'app\tC:/xzlib.c\tzz\t\n'),
+           ('declared twice', head + 'app\txzlib.c\tzz\t\napp\txzlib.c\tzz\t>=1\n'),
+           ('names itself', head + 'app\txzlib.c\tapp\t\n'),
+           ('go round in a ring', head + 'app\txzlib.c\tzz\t\nzz\tgzread.c\tapp\t\n'),
+           ('must be the header', 'app\txzlib.c\tzz\n'),
+           ('expected 4 tab-separated fields, found 2', head + 'app\txzlib.c\n'),
+           ('expected 4 tab-separated fields, found 3', head + 'app\txzlib.c\tzz\n'),
+           ('expected 3 tab-separated fields, found 4', 'component\tpath\toriginal\napp\txzlib.c\tzz\t\n'),
+           ('bounds like', head + 'app\txzlib.c\tzz\tabout 1\n'),
+           ('bounds like', head + 'app\txzlib.c\tzz\t>=\n'),
+           ('no release of app', head + 'app\txzlib.c\tzz\t>=5\n'),
+           ('has the path other.c', head + 'app\tother.c\tzz\t\n')]
     out = []
-    for i, (why, text) in enumerate(bad.items()):
+    for i, (why, text) in enumerate(bad):
         case = f'declared-bad-{i}'
         r, kb = build(case, rows, extra=declared(case, text))
         out.append(r.returncode != 0 and 'Traceback' not in r.stderr and 'copies.tsv:' in r.stderr and why in r.stderr
                    and not os.path.exists(f'{d}/{case}/kb.sqlite3'))
     return all(out)
+
+@check('a declared version range is bounds with a value each, joined by single commas')
+def _():
+    vs = ['1', '2', '3', '100', '2.0rc1']
+    good = {'': {0, 1, 2, 3, 4}, '>=2,<3': {1, 4}, ' >= 2 , < 3 ': {1, 4}, '=3': {2}, '>2': {2, 3, 4}, '<=2': {0, 1}}
+    bad = ['>=', '<', '=', '>=2 <3', '>=1,,<3', '>=1,', ',<3', ',', '>==2', '>=2<3', '>=.', '>=-', '2', '>=2 3', '!=2']
+    if any(b.declared_versions(t, vs) != want for t, want in good.items()):
+        return False
+    refused = 0
+    for t in bad:
+        try:
+            b.declared_versions(t, vs)
+        except ValueError:
+            refused += 1
+    return refused == len(bad)
+
+@check('a declared path takes * and ? within one name, ? for one character, and no drive letter')
+def _():
+    def hits(pattern, paths):
+        p = b.declared_pattern(pattern)
+        return [x for x in paths if p.match(x.encode())]
+    names = ['zlib.c', 'a/zlib.c', 'a/b/zlib.c', 'zlib.cc', '압축/zlib.c', '압/zlib.c', 'ab/zlib.c']
+    for path in ('C:/x.c', 'c:x.c', '/x.c', 'a//b.c', 'a\\b.c', './x.c', 'a/../b.c', ''):
+        try:
+            b.declared_pattern(path)
+            return False
+        except ValueError:
+            pass
+    return (hits('zlib.c', names) == ['zlib.c'] and hits('*', names) == ['zlib.c', 'zlib.cc']
+            and hits('*/zlib.c', names) == ['a/zlib.c', '압축/zlib.c', '압/zlib.c', 'ab/zlib.c']
+            and hits('?/zlib.c', names) == ['a/zlib.c', '압/zlib.c'] and hits('??/zlib.c', names) == ['압축/zlib.c', 'ab/zlib.c']
+            and hits('zlib.c?', names) == ['zlib.cc'] and hits('[ab]/zlib.c', names + ['[ab]/zlib.c']) == ['[ab]/zlib.c'])
 
 @check('literals over the posting cap are counted, also next to a literal of the file alone')
 def _():
