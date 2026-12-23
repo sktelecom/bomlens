@@ -1650,8 +1650,8 @@ def _():
     split = owners(kb, S[0]) == ['app', 'json'] and owners(kb, S[2]) == ['app', 'json']
     w = f'{d}/named-release-1/src'
     r, kb = build('named-release-1', [('app', '1', tarball(w, 'app-1', {'src/JSON_parser.c': S, 'app.c': lits('app')})),
-                                      ('json', '1', tarball(w, 'json-1', {'other.c': lits('json one')})),
-                                      ('json', '2', tarball(w, 'json-2', {'other.c': S}))])
+                                      ('json', '1', tarball(w, 'json-1', {'other.c': S})),
+                                      ('json', '2', tarball(w, 'json-2', {'other.c': S[:1] + lits('json two')}))])
     return split and owners(kb, S[0]) == ['json']
 
 @check('a file named after a component is a copy from 3 of 3 strings, not from 8 of 9 or 2 of 2')

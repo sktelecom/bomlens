@@ -1134,7 +1134,7 @@ def match_named(path, releases, where, found, forks, copies):
             for k in ks:
                 m = in_release.get(k, 0)
                 while m:
-                    per[m.bit_length() - 1] += 1
+                    per[(m & -m).bit_length() - 1] += 1
                     m &= m - 1
             close = [r for r, n in per.items() if n >= need]
             if not close:
