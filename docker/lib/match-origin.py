@@ -54,8 +54,9 @@ DEADLINE = 60                 # seconds for everything one request tries
 SLOT_WAIT = 20                # seconds a request waits for a download slot
 CACHE_SUFFIX = "_match_originals.json"
 DEFAULT_SERVICE_HOST = "api.osskb.org"
+COMMERCIAL_SERVICE_HOST = "api.scanoss.com"
 # The public service answers HTTP 410 since it was suspended; a host set by SCANOSS_API_URL is not affected.
-SUSPENDED_MESSAGE = ("the public OSSKB service is suspended; set SCANOSS_API_URL for a self-hosted SCANOSS engine "
+SUSPENDED_MESSAGE = ("the public OSSKB service is suspended; scan again with SCANOSS_API_URL set for a self-hosted SCANOSS engine "
                      "or SCANOSS_API_KEY for the SCANOSS commercial service")
 # Names a proxy could resolve inside the network it serves.
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".corp", ".home", ".home.arpa",
@@ -198,11 +199,28 @@ def proxy_for(host):
     return parts if parts.hostname else None
 
 
-def service_host(env):
+def host_of(url):
+    """The host of a URL in lower case without a trailing dot, with its port unless it is the scheme's default."""
     try:
-        return urllib.parse.urlsplit(env.get("SCANOSS_API_URL") or "https://" + DEFAULT_SERVICE_HOST).hostname
-    except ValueError:
+        parts = urllib.parse.urlsplit(url if "://" in url else "https://" + url)
+        host, port = parts.hostname, parts.port
+    except (ValueError, TypeError, AttributeError):
         return None
+    host = (host or "").rstrip(".")
+    if not host:
+        return None
+    if port is None or port == {"https": 443, "http": 80}.get(parts.scheme):
+        return host
+    return "%s:%d" % (host, port)
+
+
+def service_host(env):
+    """The host the scan sent fingerprints to, chosen as scanoss-py chooses it: SCANOSS_API_URL, then
+    SCANOSS_SCAN_URL, then the commercial service when a key is set, else the public service."""
+    url = env.get("SCANOSS_API_URL") or env.get("SCANOSS_SCAN_URL")
+    if not url:
+        url = COMMERCIAL_SERVICE_HOST if env.get("SCANOSS_API_KEY") else DEFAULT_SERVICE_HOST
+    return host_of(url)
 
 
 def check_url(url, guard, env=os.environ):
@@ -291,7 +309,7 @@ def download(url, limit, guard, headers=None, env=os.environ):
                 except ValueError:
                     raise OriginError("blocked", "%s redirects to an address that cannot be used" % host) from None
                 continue
-            if reply.status == 410 and host == DEFAULT_SERVICE_HOST:
+            if reply.status == 410 and host_of(host) == DEFAULT_SERVICE_HOST:
                 raise OriginError("suspended", SUSPENDED_MESSAGE)
             if reply.status in (404, 410):
                 raise OriginError("not_found", "%s has no such file" % host)
@@ -444,15 +462,14 @@ def repository_urls(purl, version, path):
 
 
 def _service_headers(url, env):
-    """The match service's key, only for an address on that service."""
+    """The key, only for an address on the host it belongs to, and never for the public service."""
     key = env.get("SCANOSS_API_KEY")
     if not key:
         return {}
-    try:
-        host = urllib.parse.urlsplit(url).hostname
-    except (ValueError, TypeError, AttributeError):
+    host = host_of(url)
+    if not host or host == DEFAULT_SERVICE_HOST or host != service_host(env):
         return {}
-    return {"x-api-key": key, "X-Session": key} if host and host == service_host(env) else {}
+    return {"x-api-key": key, "X-Session": key}
 
 
 def _wait(acquire, seconds, gone):

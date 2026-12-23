@@ -761,7 +761,8 @@ Options:
                          against the engine set by SCANOSS_API_URL, or the
                          SCANOSS commercial service when only SCANOSS_API_KEY
                          is set (the public OSSKB service, used when neither
-                         is set, is suspended; sends hashes, not source). See docs/guides/identify-vendored.md
+                         is set, is suspended; a scanoss.json in the target is
+                         not read; sends hashes, not source). See docs/guides/identify-vendored.md
   --verify-weights       With --model: download the repo's pickle-format weight
                          files (.bin/.pt/.pth/.ckpt — the ones that execute code
                          on load) and run the same local picklescan verification

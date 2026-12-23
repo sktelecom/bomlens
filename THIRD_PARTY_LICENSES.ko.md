@@ -124,13 +124,13 @@ OFL-1.1 전문은 위 Source의 각 저장소 `OFL.txt`에서 받을 수 있습�
 
 ### vendored 오픈소스 식별과 OSSKB API (opt-in)
 
-`--identify-vendored`는 클라이언트 `scanoss.py`(MIT)만 번들합니다. 이 클라이언트는 기본 빌드에 포함되며, 빼려면 `docker build --build-arg SBOM_SCANOSS=false`로 빌드합니다. SBOM 매칭을 수행하는 SCANOSS Engine(GPL-2.0)은 **포함하지 않으며**, `SCANOSS_API_URL`에 지정한 엔드포인트의 SCANOSS 엔진을 호출합니다. 이전에 기본값이던 공개 OSSKB API(`api.osskb.org`)는 Software Transparency Foundation이 재개 시점을 정하지 않고 중단했으므로, SCANOSS 상용 서비스나 자체 호스팅 엔진 같은 외부 엔드포인트를 지정해야 하며 필요하면 `SCANOSS_API_KEY`도 지정합니다. 그래서 firmware 이미지의 GPL 도구와 달리 base 이미지에 둘 수 있습니다(MIT). 동봉 데이터셋 `osadl-copyleft.json`은 코드가 아닌 CC-BY-4.0 데이터로, 출처 표기만 요구됩니다.
+`--identify-vendored`는 클라이언트 `scanoss.py`(MIT)만 번들합니다. 이 클라이언트는 기본 빌드에 포함되며, 빼려면 `docker build --build-arg SBOM_SCANOSS=false`로 빌드합니다. SBOM 매칭을 수행하는 SCANOSS Engine(GPL-2.0)은 **포함하지 않으며**, 클라이언트가 외부의 SCANOSS 엔진에 지문을 보냅니다. 그래서 firmware 이미지의 GPL 도구와 달리 base 이미지에 둘 수 있습니다(MIT). 지문을 받는 엔진은 이렇게 정해집니다. `SCANOSS_API_URL`을 지정하면 그 엔진, `SCANOSS_API_KEY`만 지정하면 SCANOSS 상용 서비스(`api.scanoss.com`), 둘 다 없으면 공개 OSSKB API(`api.osskb.org`)입니다. 공개 OSSKB API는 Software Transparency Foundation이 재개 시점을 정하지 않고 중단했으므로 이 경우 스캔은 아무것도 찾지 못합니다. 스캔 대상 폴더나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 이 파일로 엔진을 바꿀 수 없습니다. 동봉 데이터셋 `osadl-copyleft.json`은 코드가 아닌 CC-BY-4.0 데이터로, 출처 표기만 요구됩니다.
 
 공개 OSSKB API(운영: Software Transparency Foundation)는 현재 중단되어 있습니다. 재개되어 이용할 경우 다음 약관 제약이 적용됩니다.
 
 - 전송되는 것은 소스 코드가 아니라 **파일 지문(해시)**뿐입니다.
 - 반환 데이터는 **소프트웨어 식별 목적으로만** 사용할 수 있고, OSSKB 데이터를 **재배포·별도 DB로 캐싱하는 것은 금지**됩니다. BomLens는 스캔별 SBOM 컴포넌트로만 결과를 내보내므로 이 범위 안입니다.
-- 무료로 제공되며 품질을 보장하지 않고, 요청 빈도 제한이 있습니다. 구체적 한도 수치는 공개돼 있지 않고 약관상 재량 사항입니다(원문: "STF may limit the number or frequency of transactions per user through the OSSKB"). 스캔은 파일마다 지문을 조회하므로 큰 소스 트리를 반복해서 스캔하면 제한에 걸립니다. 한 번 식별해 보는 용도로 쓰시고, 대량으로 반복하거나 전사에서 운용하거나 외부 통신이 막힌 환경이라면 `SCANOSS_API_URL`과 `SCANOSS_API_KEY`로 SCANOSS 상용 서비스나 자체 호스팅 엔드포인트를 지정하세요.
+- 무료로 제공되며 품질을 보장하지 않고, 요청 빈도 제한이 있습니다. 구체적 한도 수치는 공개돼 있지 않고 약관상 재량 사항입니다(원문: "STF may limit the number or frequency of transactions per user through the OSSKB"). 스캔은 파일마다 지문을 조회하므로 큰 소스 트리를 반복해서 스캔하면 제한에 걸립니다. 한 번 식별해 보는 용도로 쓰세요. 대량으로 반복하거나 전사에서 운용할 때는 `SCANOSS_API_KEY`로 SCANOSS 상용 서비스를 쓰고, 외부 통신이 막힌 환경에서는 `SCANOSS_API_URL`로 자체 호스팅 엔진을 지정하세요(엔진이 요구하면 `SCANOSS_API_KEY`도 지정합니다).
 - 결과는 "사람 검토가 필요한 식별 힌트"로 제공됩니다(정확도 무보증).
 - 약관 원문: https://www.softwaretransparency.org/terms
 

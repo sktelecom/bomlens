@@ -9667,7 +9667,7 @@ def check(name, cond, detail=""):
     print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]), flush=True)
 
 cnf, key, cert = (os.path.join(WORK, n) for n in ("tls.cnf", "tls.key", "tls.crt"))
-HOSTS = ("api.osskb.org", "files.example.test", "raw.githubusercontent.com")
+HOSTS = ("api.osskb.org", "api.scanoss.com", "engine.example.test", "files.example.test", "raw.githubusercontent.com")
 PUBLIC = "93.184.216.34"   # what the fake resolver answers; nothing ever connects to it
 with open(cnf, "w") as fh:
     fh.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=stub\n[ext]\n"
@@ -9719,6 +9719,9 @@ ROUTES = {  # (host, path): (status, headers, body)
     ("files.example.test", "/plain"): (302, {"Location": "http://files.example.test/dl/hop.c"}, b""),
     ("files.example.test", "/broken"): (500, {}, b""),
     ("api.osskb.org", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("engine.example.test", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("api.scanoss.com", "/file_contents/direct"): (200, {}, body("direct")),
+    ("engine.example.test", "/file_contents/direct"): (200, {}, body("direct")),
 }
 seen = []  # (host, path, key header)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -9883,9 +9886,9 @@ def origin(web, name, position=0, headers=None, **more):
 proc, web = start()
 try:
     code, got = origin(web, "direct")
-    check("the original comes from file_url, with the service key", code == 200 and got["source"] == "file_url"
+    check("the original comes from file_url of the public service, which gets no key", code == 200 and got["source"] == "file_url"
           and got["text"] == body("direct").decode() and got["cached"] is False
-          and seen == [("api.osskb.org", "/file_contents/direct", "stub-key")], (code, got, seen))
+          and seen == [("api.osskb.org", "/file_contents/direct", None)], (code, got, seen))
     count = len(seen)
     code, got = origin(web, "direct")
     check("a second request reads the copy in the run folder", code == 200 and got["cached"] is True
@@ -9894,8 +9897,8 @@ try:
     code, got = origin(web, "tar")
     check("a refused file_url falls back to the release archive", code == 200 and got["source"] == "archive"
           and got["text"] == body("tar").decode(), (code, got))
-    check("the service key goes to the service only",
-          [k for h, _, k in seen] == ["stub-key", None], seen)
+    check("the key goes neither to the public service nor to the archive host",
+          [k for h, _, k in seen] == [None, None], seen)
     code, got = origin(web, "zip")
     check("a zip archive is read too", code == 200 and got["source"] == "archive", (code, got))
     code, got = origin(web, "repo")
@@ -9998,17 +10001,47 @@ inside = ["intranet", "db.svc", "api.ns.svc.cluster.local", "vault.service.consu
 outside = ["raw.githubusercontent.com", "github.com", "api.osskb.org", "registry.npmjs.org"]
 got = {h: passes(h) for h in inside + outside}
 got["own"] = passes("scan.example.com", SCANOSS_API_URL="https://scan.example.com/api")
+got["commercial"] = passes("api.scanoss.com", SCANOSS_API_KEY="k")
+got["commercial without a key"] = passes("api.scanoss.com")
 check("behind a proxy an unresolved name must be a known public host or the match service",
-      all(got[h] == "blocked" for h in inside) and all(got[h] == "passed" for h in outside + ["own"]), got)
+      all(got[h] == "blocked" for h in inside + ["commercial without a key"])
+      and all(got[h] == "passed" for h in outside + ["own", "commercial"]), got)
 
 # a key must not follow a redirect away from the service
 socket.getaddrinfo = public_dns
 del seen[:]
-match = {"hash": md5(body("hop")), "file_url": API + "/file_contents/redirect"}
-data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key"})[0]
+match = {"hash": md5(body("hop")), "file_url": "https://engine.example.test/file_contents/redirect"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key", "SCANOSS_API_URL": "https://engine.example.test"})[0]
 check("the key goes to the service and not to where it redirects", data == body("hop")
-      and seen == [("api.osskb.org", "/file_contents/redirect", "stub-key"),
+      and seen == [("engine.example.test", "/file_contents/redirect", "stub-key"),
                    ("files.example.test", "/dl/hop.c", None)], seen)
+
+# the key goes only to the host it belongs to, never to the public service
+def key_sent(host, env):
+    del seen[:]
+    result(lambda: mod.fetch({"hash": md5(body("direct")), "file_url": "https://%s/file_contents/direct" % host}, env))
+    return [k for h, _, k in seen if h == host]
+KEY = {"SCANOSS_API_KEY": "stub-key"}
+OWN = dict(KEY, SCANOSS_API_URL="https://Engine.Example.Test.:443/api")
+sent = {
+    "key alone, commercial host": key_sent("api.scanoss.com", KEY),
+    "key alone, public host": key_sent("api.osskb.org", KEY),
+    "own engine, its host": key_sent("engine.example.test", OWN),
+    "own engine, commercial host": key_sent("api.scanoss.com", OWN),
+    "own engine, public host": key_sent("api.osskb.org", OWN),
+    "public host set as the engine": key_sent("api.osskb.org", dict(KEY, SCANOSS_API_URL="https://api.osskb.org")),
+    "scan URL, its host": key_sent("engine.example.test", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
+    "scan URL, commercial host": key_sent("api.scanoss.com", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
+}
+check("the key is sent only to the host that scanned with it, never to the public service",
+      sent == {"key alone, commercial host": ["stub-key"], "key alone, public host": [None],
+               "own engine, its host": ["stub-key"], "own engine, commercial host": [None],
+               "own engine, public host": [None], "public host set as the engine": [None],
+               "scan URL, its host": ["stub-key"], "scan URL, commercial host": [None]}, sent)
+heads = {h: mod._service_headers("https://%s/f" % h, KEY) for h in ("api.scanoss.com", "API.SCANOSS.COM.", "api.scanoss.com:443", "api.scanoss.com:8443", "api.osskb.org")}
+check("the key host is compared without case, trailing dot or default port",
+      [bool(v) for v in heads.values()] == [True, True, True, False, False]
+      and heads["api.scanoss.com"] == {"x-api-key": "stub-key", "X-Session": "stub-key"}, heads)
 
 # one deadline for the whole request, whatever is slow
 mod.DEADLINE = 1.5

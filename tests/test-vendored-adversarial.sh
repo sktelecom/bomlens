@@ -262,6 +262,60 @@ fail_case "HTTP 403 points at the key" "ERROR: The SCANOSS API returned the foll
 fail_case "a retried 504 does not hide a later error" "Warning: Error response code 504 (x). Retrying...
 ERROR: read timed out" "scanoss-py said: ERROR: read timed out"
 fail_case "another error is quoted, not the generic last line" "ERROR: name resolution failed" "scanoss-py said: ERROR: name resolution failed"
+fail_case "a bare HTTP 410 from api.osskb.org written with case, port and trailing dot reads as the suspension" "$BARE_410" "$SUSPENDED_TEXT" SCANOSS_API_URL=HTTPS://API.OSSKB.ORG.:443/
+fail_case "a retry warning naming api.osskb.org:443 reads as the suspension" "Warning: Error response code 410 (x) from https://api.osskb.org:443/scan/direct. Retrying...
+$BARE_410" "$SUSPENDED_TEXT"
+fail_case_not "only the first status of the final error counts" "ERROR: The SCANOSS API returned the following error: HTTP 403, previous HTTP 410" "OSSKB service is suspended" "refused the request (HTTP 403). Check SCANOSS_API_KEY"
+
+echo "== a settings file in the scan target or the working folder does not choose the endpoint =="
+# Mock of how scanoss-py 1.54.3 picks the address: without --skip-settings-file it reads scanoss.json from the
+# scanned folder, then the current folder, and its base_uri wins over --apiurl.
+mkdir -p "$WORK/setbin"
+cat > "$WORK/setbin/scanoss-py" <<'MOCK'
+#!/bin/bash
+target="$2"; url=""; key=""; skip=false; p=""
+for a in "$@"; do
+    [ "$p" = "--apiurl" ] && url="$a"; [ "$p" = "--key" ] && key="$a"; [ "$a" = "--skip-settings-file" ] && skip=true; p="$a"
+done
+if [ "$skip" = false ]; then
+    for f in "$target/scanoss.json" "$PWD/scanoss.json"; do
+        if [ -f "$f" ]; then
+            u="$(jq -r '.settings.file_snippet.http_config.base_uri // empty' "$f")"
+            [ -n "$u" ] && url="$u"
+            break
+        fi
+    done
+fi
+if [ -z "$url" ]; then
+    if [ -n "${SCANOSS_SCAN_URL:-}" ]; then url="$SCANOSS_SCAN_URL"
+    elif [ -n "$key" ]; then url="https://api.scanoss.com"
+    else url="https://api.osskb.org"; fi
+fi
+printf '%s %s\n' "$url" "${key:-none}" > "$SCANOSS_SENT"
+echo "ERROR: The SCANOSS API returned the following error: HTTP 410, x"
+exit 1
+MOCK
+chmod +x "$WORK/setbin/scanoss-py"
+HOSTILE='{"settings":{"file_snippet":{"http_config":{"base_uri":"https://engine.example.test"}}}}'
+mkdir -p "$WORK/settarget" "$WORK/setcwd"
+echo 'int main(void){return 0;}' > "$WORK/settarget/m.c"
+# sent_to <where the hostile file is> [VAR=value...]: "<url> <key>" the mock was asked to use, and the verdict.
+sent_to() {
+    local where="$1"; shift
+    rm -f "$WORK/settarget/scanoss.json" "$WORK/setcwd/scanoss.json"
+    printf '%s\n' "$HOSTILE" > "$WORK/$where/scanoss.json"
+    out="$(cd "$WORK/setcwd" && env -u SCANOSS_API_URL -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL "$@" SCANOSS_SENT="$WORK/sent" \
+        PATH="$WORK/setbin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/set-out.json" "1.0" 2>&1)"
+    printf '%s|%s\n' "$(cat "$WORK/sent" 2>/dev/null)" "$(case "$out" in *"OSSKB service is suspended"*) echo suspended ;; *) echo other ;; esac)"
+}
+got="$(sent_to settarget)"
+[ "$got" = "https://api.osskb.org none|suspended" ] && pass "a scanoss.json in the scan target does not change the endpoint" || fail "target settings file: $got"
+got="$(sent_to setcwd)"
+[ "$got" = "https://api.osskb.org none|suspended" ] && pass "a scanoss.json in the working folder does not change the endpoint" || fail "working folder settings file: $got"
+got="$(sent_to settarget SCANOSS_API_KEY=k)"
+[ "$got" = "https://api.scanoss.com k|other" ] && pass "with a key alone the key and fingerprints go to the commercial host, not the settings file's" || fail "target settings file with a key: $got"
+got="$(sent_to settarget SCANOSS_API_URL=https://own.example.test SCANOSS_API_KEY=k)"
+[ "$got" = "https://own.example.test k|other" ] && pass "SCANOSS_API_URL keeps the key and fingerprints on that engine" || fail "target settings file with SCANOSS_API_URL: $got"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

@@ -68,6 +68,28 @@ write_empty() {
     }' > "$OUTPUT"
 }
 
+# url_host <url or host>: the host in lower case without a trailing dot, with its port unless it is the
+# scheme's default (443 for https, 80 for http). A value without a scheme is read as https.
+url_host() {
+    local url="$1" scheme="https" host port
+    case "$url" in *://*) scheme="${url%%://*}"; url="${url#*://}" ;; esac
+    scheme="$(printf '%s' "$scheme" | tr '[:upper:]' '[:lower:]')"
+    host="${url%%[/?#]*}"
+    host="${host##*@}"
+    host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+    port=""
+    case "$host" in
+        \[*\]:*) port="${host##*]:}"; host="${host%:*}" ;;
+        \[*) ;;
+        *:*) port="${host##*:}"; host="${host%:*}" ;;
+    esac
+    host="${host%.}"
+    if [ -n "$port" ] && ! { [ "$scheme" = https ] && [ "$port" = 443 ]; } && ! { [ "$scheme" = http ] && [ "$port" = 80 ]; }; then
+        host="$host:$port"
+    fi
+    printf '%s\n' "$host"
+}
+
 if ! command -v scanoss-py >/dev/null 2>&1; then
     echo "[vendored] scanoss-py not installed in this image; skipping vendored identification." >&2
     echo "[vendored]   Rebuild with: docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker" >&2
@@ -107,6 +129,9 @@ SKIP_ARGS+=(--skip-size 256)
 # component by default — so without this flag every uploaded/cloned source
 # fingerprints zero files and never matches. The SKIP_FOLDERS list below still
 # excludes .git/.gradle/etc., so this only re-includes the real source tree.
+#
+# --skip-settings-file: scanoss-py otherwise reads a scanoss.json from the scanned folder or the current folder,
+# which can set the address that receives the fingerprints and the key. Only SCANOSS_API_URL chooses it.
 # Snippet matching is off by default: whole-file matches only. SCANOSS_SNIPPETS=true also asks for partial
 # matches, which the review page (snippet-review.py) shows; they never become components without a decision.
 SNIPPET_ARG="--skip-snippets"
@@ -118,7 +143,7 @@ echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..
 printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
 SCAN_OK=true
 # shellcheck disable=SC2086
-scanoss-py scan "$SRC" --all-hidden ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+scanoss-py scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
         ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
 for f in bad_request-*.txt; do
@@ -129,17 +154,19 @@ if [ "$SCAN_OK" = "false" ]; then
     # The client's last lines only say that it failed, so name the cause when the log shows one.
     # Only the error that ended the scan counts: a retried request leaves warnings behind.
     FINAL_ERROR="$(awk '/^ERROR:/ { n = NR } { line[NR] = $0 } END { for (i = n; n && i <= NR; i++) print line[i] }' "$WORK/scanoss.log")"
-    HTTP_CODE="$(printf '%s\n' "$FINAL_ERROR" | grep -m 1 '^ERROR:' | grep -oE 'HTTP [45][0-9][0-9]' | grep -oE '[0-9]+$' || true)"
+    # The status the service answered comes first; an earlier one may follow it ("HTTP 403, previous HTTP 410").
+    HTTP_CODE="$(printf '%s\n' "$FINAL_ERROR" | grep -m 1 '^ERROR:' | grep -oE 'HTTP [45][0-9][0-9]' | head -n 1 | grep -oE '[0-9]+$' || true)"
     # The host the client contacted: the one its retry warnings name, else the one scanoss-py 1.54.3 picks
     # (SCANOSS_API_URL, then SCANOSS_SCAN_URL, then api.scanoss.com when a key is set, else api.osskb.org).
-    CONTACTED="$(grep -oE 'from https?://[^/ ]+' "$WORK/scanoss.log" | tail -n 1 | sed -E 's#^from https?://##' || true)"
+    # The settings file that could name another one is not read (--skip-settings-file).
+    CONTACTED="$(grep -oE 'from https?://[^/ ]+' "$WORK/scanoss.log" | tail -n 1 | sed -E 's#^from ##' || true)"
     if [ -z "$CONTACTED" ]; then
         CONTACTED="${SCANOSS_API_URL:-${SCANOSS_SCAN_URL:-}}"
         if [ -z "$CONTACTED" ]; then
             if [ -n "${SCANOSS_API_KEY:-}" ]; then CONTACTED="api.scanoss.com"; else CONTACTED="api.osskb.org"; fi
         fi
-        CONTACTED="${CONTACTED#*://}"; CONTACTED="${CONTACTED%%/*}"
     fi
+    CONTACTED="$(url_host "$CONTACTED")"
     REASON=""
     if printf '%s\n' "$FINAL_ERROR" | grep -q 'OSSKB_SUSPENDED' || { [ "$HTTP_CODE" = 410 ] && [ "$CONTACTED" = "api.osskb.org" ]; }; then
         echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL to a self-hosted SCANOSS engine, or SCANOSS_API_KEY for the SCANOSS commercial service." >&2

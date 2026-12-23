@@ -6,7 +6,7 @@ description: Identify open source copied (vendored) into C/C++ embedded source t
 
 Use this when you scan a C/C++ embedded source tree and BomLens finds almost nothing.
 
-The public OSSKB service that used to be the default is suspended, with no restart date. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host and the scan finds nothing. With a key, the SCANOSS commercial service is used. For a self-hosted engine, set `SCANOSS_API_URL`. See [Endpoint and limits](#endpoint-and-limits).
+The public OSSKB service is suspended, with no restart date. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host and the scan finds nothing. With only a key, the SCANOSS commercial service is used. For a self-hosted engine, set `SCANOSS_API_URL`. A `scanoss.json` settings file in the scanned source or the working folder is not read, so it cannot change the endpoint. See [Endpoint and limits](#endpoint-and-limits).
 
 ## When you need it
 
@@ -77,7 +77,7 @@ Only full-file matches become components. Partial (snippet) matches are noisy an
 
 ## Endpoint and limits
 
-The public OSSKB API that used to be the default has been suspended by the Software Transparency Foundation. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one:
+The public OSSKB API has been suspended by the Software Transparency Foundation. The endpoint is chosen from the environment only. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one. A `scanoss.json` settings file in the scanned folder or the working folder is not read, so the scanned source cannot change where the fingerprints and the key go:
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -156,7 +156,7 @@ The "Source tree" tab shows your source tree. It marks the item's matched files 
 
 A scan from the web UI sends only fingerprints, so the results folder holds no original file. When you open an item, the screen downloads the matched file and shows it beside yours, with the differing lines marked. It tries the address the match service gave, then the release archive of the component, then the file at the matched version in its GitHub repository, and shows a file only when its content is exactly the matched one.
 
-These outside servers learn which file you asked for: the match service (the host of `SCANOSS_API_URL`, which also receives your `SCANOSS_API_KEY` if you set one), the server named in the component's address, and GitHub, as well as any server one of these redirects to. The key goes only to the match service, never to a redirect target elsewhere. Your own code is not sent. Only https addresses on the public internet are used, and `HTTPS_PROXY` and `NO_PROXY` apply. The downloaded file is kept in the results folder and is not part of the download bundle.
+These outside servers learn which file you asked for: the match service named in the result, the server named in the component's address, and GitHub, as well as any server one of these redirects to. `SCANOSS_API_KEY` goes only to the host it belongs to: the host of `SCANOSS_API_URL`, or the SCANOSS commercial service when only the key is set. It is not sent to the public OSSKB service, to any other host, or to a redirect target. A result whose address points at the suspended public service cannot get its originals from there; scan again with an engine set. Your own code is not sent. Only https addresses on the public internet are used, and `HTTPS_PROXY` and `NO_PROXY` apply. The downloaded file is kept in the results folder and is not part of the download bundle.
 
 When the original cannot be downloaded, the screen says why, offers "Try again" where another attempt can succeed, and gives the source address, the original file name and line numbers instead. An engine may refuse file downloads without a key, and then the original comes from the component's own addresses and is not available for every match. To switch downloading off, start the web UI with `BOMLENS_FETCH_ORIGINALS=false` (`EXTERNAL_LOOKUP=false` switches it off too).
 

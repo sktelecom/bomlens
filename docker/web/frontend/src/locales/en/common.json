@@ -288,7 +288,7 @@
         "stored": "The original file could not be read.",
         "disabled": "Downloading original files is switched off (BOMLENS_FETCH_ORIGINALS or EXTERNAL_LOOKUP is false).",
         "offline": "The server that holds the file could not be reached. Check the network connection of the computer running BomLens.",
-        "suspended": "The public OSSKB service is suspended, so the original cannot be downloaded from it. Set SCANOSS_API_URL on the server for a self-hosted engine, or SCANOSS_API_KEY for the SCANOSS commercial service.",
+        "suspended": "The public OSSKB service is suspended, so the original cannot be downloaded from it. Scan again with SCANOSS_API_URL set on the server for a self-hosted engine, or with a SCANOSS token for the SCANOSS commercial service. The token is not sent to the public service.",
         "upstream": "The server that holds the file refused the request or failed.",
         "not_found": "No known address holds this file.",
         "too_large": "The original file or its release archive is over the size limit.",

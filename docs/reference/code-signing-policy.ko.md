@@ -35,7 +35,7 @@ BomLens는 사용자의 컴퓨터에서 실행됩니다. BomLens의 어떤 기�
 
 - `--license-registry`와 `STALENESS_ENRICH=true`는 컴포넌트의 생태계, 이름, 버전을 deps.dev에 보냅니다.
 - `--resolve-purl`은 제출한 SBOM에서 찾은 패키지 식별자를 확인하려고 deps.dev에 보냅니다. `PURL_RESOLVE_IGNORE`에 적은 네임스페이스는 제외합니다.
-- `--identify-vendored`는 C·C++ 소스 파일의 지문(해시)을 `SCANOSS_API_URL`에 지정한 SCANOSS 엔진에 보냅니다. 파일 자체는 보내지 않습니다. 이전 기본값이던 공개 OSSKB 서비스는 중단되었으므로 엔드포인트를 지정해야 합니다.
+- `--identify-vendored`는 C·C++ 소스 파일의 지문(해시)을 SCANOSS 엔진에 보냅니다. `SCANOSS_API_URL`을 지정하면 그 엔진, `SCANOSS_API_KEY`만 지정하면 SCANOSS 상용 서비스, 둘 다 없으면 공개 OSSKB 서비스로 보내며, 공개 OSSKB 서비스는 중단되었으므로 이 경우 아무것도 찾지 못합니다. 파일 자체는 보내지 않습니다. 스캔 대상 폴더나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 이 파일로 지문과 키를 받는 곳을 바꿀 수 없습니다.
 - `--model <owner/name>`과 `--resolve-models`는 Hugging Face 허브에서 모델 메타데이터를 읽고, Figshare 항목을 준 `--model`은 Figshare API에서 항목을 읽습니다. 웹 UI는 소스 스캔용으로 입력한 저장소 주소를 복제합니다.
 - `--upload-target`, `--trusca`와 웹 UI의 외부 전송 단계는 완성된 SBOM을 사용자가 `API_URL`로 지정한 Dependency-Track 또는 TRUSCA 서버로 보냅니다.
 - `--deep-cve`, `--deep-license` 같은 선택 이미지는 `ghcr.io`에서 내려받습니다. `SECURITY_NVD_VERIFY=true`는 NVD API도 조회합니다.

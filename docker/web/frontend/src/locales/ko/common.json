@@ -288,7 +288,7 @@
         "stored": "원본 파일을 읽지 못했습니다.",
         "disabled": "원본 파일 내려받기가 꺼져 있습니다(BOMLENS_FETCH_ORIGINALS 또는 EXTERNAL_LOOKUP이 false).",
         "offline": "파일이 있는 서버에 접속하지 못했습니다. BomLens를 실행한 컴퓨터의 네트워크 연결을 확인하세요.",
-        "suspended": "공개 OSSKB 서비스가 중단되어 원본 파일을 내려받을 수 없습니다. 자체 호스팅 엔진은 서버에 SCANOSS_API_URL로, SCANOSS 상용 서비스는 SCANOSS_API_KEY로 지정하세요.",
+        "suspended": "공개 OSSKB 서비스가 중단되어 원본 파일을 내려받을 수 없습니다. 자체 호스팅 엔진은 서버에 SCANOSS_API_URL로 지정하고, SCANOSS 상용 서비스는 SCANOSS 토큰을 넣어 다시 스캔하세요. 토큰은 공개 서비스로 보내지 않습니다.",
         "upstream": "파일이 있는 서버가 요청을 거절했거나 응답에 실패했습니다.",
         "not_found": "알려진 주소 어디에도 이 파일이 없습니다.",
         "too_large": "원본 파일이나 릴리스 압축 파일이 크기 한도를 넘습니다.",

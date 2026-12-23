@@ -6,7 +6,7 @@ description: 패키지 매니저가 없는 C/C++ 임베디드 소스에 소스�
 
 C/C++ 임베디드 소스를 스캔했는데 BomLens가 거의 아무것도 못 찾을 때 사용합니다.
 
-이전에 기본값이던 공개 OSSKB 서비스는 재개 시점 없이 중단되었습니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되며 스캔은 아무것도 찾지 못합니다. 키를 지정하면 SCANOSS 상용 서비스를 사용합니다. 자체 호스팅 엔진을 쓰려면 `SCANOSS_API_URL`을 지정하세요. [엔드포인트와 제한](#엔드포인트와-제한)을 참고하세요.
+공개 OSSKB 서비스는 재개 시점 없이 중단되었습니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되며 스캔은 아무것도 찾지 못합니다. 키만 지정하면 SCANOSS 상용 서비스를 사용합니다. 자체 호스팅 엔진을 쓰려면 `SCANOSS_API_URL`을 지정하세요. 스캔하는 소스나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 이 파일로 엔드포인트를 바꿀 수 없습니다. [엔드포인트와 제한](#엔드포인트와-제한)을 참고하세요.
 
 ## 언제 필요한가
 
@@ -77,7 +77,7 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 
 ## 엔드포인트와 제한
 
-이전에 기본값이던 공개 OSSKB API를 Software Transparency Foundation이 중단했습니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되고, 스캔은 아무것도 찾지 못하며 결과에 완료되지 않음으로 표시됩니다. `SCANOSS_API_KEY`만 지정하면 SCANOSS 클라이언트가 SCANOSS 상용 서비스(`api.scanoss.com`)를 사용합니다. 자체 호스팅 엔진이나 다른 엔드포인트를 쓰려면 `SCANOSS_API_URL`을 지정하고, 엔진이 요구하면 `SCANOSS_API_KEY`도 지정하세요.
+공개 OSSKB API는 Software Transparency Foundation이 중단했습니다. 엔드포인트는 환경 변수로만 정해집니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되고, 스캔은 아무것도 찾지 못하며 결과에 완료되지 않음으로 표시됩니다. `SCANOSS_API_KEY`만 지정하면 SCANOSS 클라이언트가 SCANOSS 상용 서비스(`api.scanoss.com`)를 사용합니다. 자체 호스팅 엔진이나 다른 엔드포인트를 쓰려면 `SCANOSS_API_URL`을 지정하고, 엔진이 요구하면 `SCANOSS_API_KEY`도 지정하세요. 스캔 대상 폴더나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 스캔하는 소스가 지문과 키를 받는 곳을 바꿀 수 없습니다.
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -154,7 +154,7 @@ SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX=versions.sqlite3 SCANOSS_RAW_OUT=raw
 
 웹 UI 스캔은 파일 지문만 보내므로 결과 폴더에 원본 파일이 없습니다. 항목을 열면 화면이 일치한 파일을 내려받아 우리 파일 옆에 보여 주고, 다른 줄을 표시합니다. 일치 검색 서비스가 알려 준 주소, 구성요소의 릴리스 압축 파일, GitHub 저장소의 해당 버전 파일 순서로 찾고, 내용이 일치한 파일과 정확히 같을 때만 보여 줍니다.
 
-이때 다음 외부 서버는 어떤 파일을 요청했는지 알게 됩니다. 일치 검색 서비스(`SCANOSS_API_URL`의 호스트이며, `SCANOSS_API_KEY`를 설정했다면 키도 함께 받습니다), 구성요소 주소의 서버, GitHub, 그리고 이 서버들이 다른 주소로 넘기는(redirect) 경우 그 서버입니다. 키는 일치 검색 서비스에만 보내며, 넘겨진 다른 서버에는 보내지 않습니다. 우리 코드는 보내지 않습니다. 공개 인터넷의 https 주소만 사용하고 `HTTPS_PROXY`와 `NO_PROXY`가 적용됩니다. 내려받은 파일은 결과 폴더에 보관하며 일괄 내려받기에는 들어가지 않습니다.
+이때 다음 외부 서버는 어떤 파일을 요청했는지 알게 됩니다. 결과에 적힌 일치 검색 서비스, 구성요소 주소의 서버, GitHub, 그리고 이 서버들이 다른 주소로 넘기는(redirect) 경우 그 서버입니다. `SCANOSS_API_KEY`는 그 키가 쓰이는 호스트에만 보냅니다. `SCANOSS_API_URL`의 호스트, 또는 키만 지정했다면 SCANOSS 상용 서비스입니다. 공개 OSSKB 서비스, 그 밖의 호스트, 넘겨진 서버에는 보내지 않습니다. 결과의 주소가 중단된 공개 서비스를 가리키면 그곳에서 원본을 받을 수 없으므로, 엔진을 지정해 다시 스캔하세요. 우리 코드는 보내지 않습니다. 공개 인터넷의 https 주소만 사용하고 `HTTPS_PROXY`와 `NO_PROXY`가 적용됩니다. 내려받은 파일은 결과 폴더에 보관하며 일괄 내려받기에는 들어가지 않습니다.
 
 원본을 내려받지 못하면 화면이 이유를 알려 주고 다시 해서 성공할 수 있는 경우에는 "다시 시도" 버튼과 함께 출처 주소, 원본 파일 이름, 줄 번호를 보여 줍니다. 엔진이 키 없이는 파일 내려받기를 거절할 수 있으며, 이 경우에는 구성요소의 주소에서 원본을 가져오며 모든 일치 항목에서 받을 수 있는 것은 아닙니다. 내려받기를 끄려면 `BOMLENS_FETCH_ORIGINALS=false`로 웹 UI를 실행하세요(`EXTERNAL_LOOKUP=false`로도 꺼집니다).
 
