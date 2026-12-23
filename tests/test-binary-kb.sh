@@ -1578,6 +1578,223 @@ def _():
                                ('a', '2', tarball(w, 'a-2', {'z/f.c': U + Y})), ('z', '2', tarball(w, 'z-2', {'a/f.c': U}))])
     return owners(kb, S[0]) == ['z'] and owners(kb, X[0]) == ['z'] and owners(kb, U[0]) == ['a'] and owners(kb, Y[0]) == ['a']
 
+@check('a file named after a component that joins several of its files is a copy, and its own string stays')
+def _():
+    w = f'{d}/joined/src'
+    INF, UT, OWN = lits('inflate', 6), lits('zutil', 3), ['the one string of the joined file']
+    r, kb = build('joined', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': INF, 'zutil.c': UT, 'libz.h': ['the version of libz']})),
+                             ('app', '1', tarball(w, 'app-1', {'lib/libz.c': INF + UT + OWN, 'lib/own.c': U, 'app.c': lits('app')}))])
+    return (owners(kb, INF[0]) == ['libz'] and owners(kb, UT[2]) == ['libz'] and owners(kb, OWN[0]) == ['app']
+            and owners(kb, U[0]) == ['app'])
+
+@check('a file with another name under a folder named after a component is a copy, and the folder is not left out')
+def _():
+    w = f'{d}/renamed/src'
+    INF = lits('inflate', 6)
+    r, kb = build('renamed', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': INF})),
+                              ('app', '1', tarball(w, 'app-1', {'ext/libz/inflate_all.c': INF, 'ext/libz/glue.c': ['the one string of glue.c'],
+                                                                'app.c': lits('app')}))])
+    return owners(kb, INF[0]) == ['libz'] and owners(kb, 'the one string of glue.c') == ['app'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('code of its own named after a component stays when it shares less than NAMED_SHARE')
+def _():
+    w = f'{d}/wrapper/src'
+    API, OWN = lits('libz api', 6), lits('wrapper own', 2)
+    r, kb = build('wrapper', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': API})),
+                              ('app', '1', tarball(w, 'app-1', {'io/libz.c': API + OWN, 'app.c': lits('app')}))])
+    return owners(kb, API[0]) == ['app', 'libz'] and owners(kb, OWN[0]) == ['app']
+
+@check('a file named after a component of the same source tree stays')
+def _():
+    w = f'{d}/named-fork/src'
+    tree = {f'{TOPS[i % 3]}/{i}.c': lits(f'core {i}') for i in range(10)}
+    T = lits('fork tool')
+    r, kb = build('named-fork', [('aa', '1', tarball(w, 'aa-1', {**tree, 'tools/zz.c': T})), ('zz', '1', tarball(w, 'zz-1', {**tree, 'zz_main.c': T}))])
+    return owners(kb, T[0]) == ['aa', 'zz']
+
+@check('two components whose paths name each other keep what they share')
+def _():
+    w = f'{d}/named-mutual/src'
+    r, kb = build('named-mutual', [('a', '1', tarball(w, 'a-1', {'z.c': S, 'a.c': lits('a only')})),
+                                   ('z', '1', tarball(w, 'z-1', {'a/g.c': S, 'z.c': lits('z only')}))])
+    return owners(kb, S[0]) == ['a', 'z']
+
+@check('a file named after a component keeps the strings that component gives up by the file name rule')
+def _():
+    w = f'{d}/named-given/src'
+    P = lits('json parse')
+    r, kb = build('named-given', [('app', '1', tarball(w, 'app-1', {'json.c': S, 'third/json_all.c': P, 'app.c': lits('app')})),
+                                  ('json', '1', tarball(w, 'json-1', {'sub/json.c': S, 'parse.c': P}))])
+    return owners(kb, S[0]) == ['app'] and owners(kb, P[0]) == ['json'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('a file named after a component keeps the strings that component gives up, whichever has the lower number')
+def _():
+    w = f'{d}/named-given-2/src'
+    r, kb = build('named-given-2', [('zz', '1', tarball(w, 'zz-1', {'aa.c': S, 'zz.c': lits('zz')})),
+                                    ('aa', '1', tarball(w, 'aa-1', {'sub/aa.c': S, 'aa.c': lits('aa')}))])
+    return owners(kb, S[0]) == ['zz'] and owners(kb, lits('aa')[0]) == ['aa']
+
+@check('a file at the same path in the component it is named after stays')
+def _():
+    w = f'{d}/named-same/src'
+    r, kb = build('named-same', [('app', '1', tarball(w, 'app-1', {'src/json.c': S, 'app.c': lits('app')})),
+                                 ('json', '1', tarball(w, 'json-1', {'src/json.c': S, 'src/parse.c': lits('json own')}))])
+    return owners(kb, S[0]) == ['app', 'json']
+
+@check('a file named after a component is a copy only when one release of it holds NAMED_SHARE')
+def _():
+    w = f'{d}/named-release/src'
+    r, kb = build('named-release', [('app', '1', tarball(w, 'app-1', {'src/JSON_parser.c': S, 'app.c': lits('app')})),
+                                    ('json', '1', tarball(w, 'json-1', {'other.c': S[:2] + lits('json one')})),
+                                    ('json', '2', tarball(w, 'json-2', {'other.c': S[2:] + lits('json two')}))])
+    split = owners(kb, S[0]) == ['app', 'json'] and owners(kb, S[2]) == ['app', 'json']
+    w = f'{d}/named-release-1/src'
+    r, kb = build('named-release-1', [('app', '1', tarball(w, 'app-1', {'src/JSON_parser.c': S, 'app.c': lits('app')})),
+                                      ('json', '1', tarball(w, 'json-1', {'other.c': S})),
+                                      ('json', '2', tarball(w, 'json-2', {'other.c': S[:1] + lits('json two')}))])
+    return split and owners(kb, S[0]) == ['json']
+
+@check('a file named after a component is a copy from 3 of 3 strings, not from 8 of 9 or 2 of 2')
+def _():
+    w = f'{d}/named-edge/src'
+    L8, L3, L2 = lits('edge eight', 8), lits('edge three', 3), lits('edge two', 2)
+    r, kb = build('named-edge', [('libz', '1', tarball(w, 'libz-1', {'a.c': L8, 'b.c': L3, 'c.c': L2})),
+                                 ('app8', '1', tarball(w, 'app8-1', {'lib/libz.c': L8 + ['the one string of app8'], 'app.c': lits('app8')})),
+                                 ('app3', '1', tarball(w, 'app3-1', {'lib/libz.c': L3, 'app.c': lits('app3')})),
+                                 ('app2', '1', tarball(w, 'app2-1', {'lib/libz.c': L2, 'app.c': lits('app2')}))])
+    return (owners(kb, L8[0]) == ['app8', 'libz'] and owners(kb, L3[0]) == ['libz'] and owners(kb, L2[0]) == ['app2', 'libz'])
+
+@check('components whose names are alike after the case fold are all compared, whatever their order')
+def _():
+    w = f'{d}/named-alike'
+    rows = [('app', tarball(f'{w}/src', 'app-1', {'json.c': S, 'app.c': lits('app')})),
+            ('json', tarball(f'{w}/src', 'json-1', {'foo.c': S})),
+            ('bg:JSON', tarball(f'{w}/bg', 'JSON-1', {'foo.c': U}))]
+    done = b.prepare(f'{w}/c', [('str', p) for _, p in rows], 1)
+    groups = [(cid, not n.startswith('bg:'), [done['str', p][0]]) for cid, (n, p) in enumerate(rows, 1)]
+    where = {shas[0]: b.cache_path(f'{w}/c', shas[0], 'str') for _, _, shas in groups}
+    got = []
+    for order in ((1, 2, 3), (1, 3, 2)):
+        work = f'{w}/work-{len(got)}'; os.makedirs(work, exist_ok=True)
+        out, _ = b.find_copies(where, groups, work, {c: rows[c - 1][0] for c in order})
+        got.append(sorted(ocid for _, _, ocid in out[1, 0][1]))
+    return got == [[2], [2]]
+
+K = {i: f'ring literal {i} of the copy check' for i in range(1, 6)}
+def ks(*n): return [K[i] for i in n]
+
+@check('a literal that paths naming each other around a ring would leave with no one stays on the ring')
+def _():
+    w = f'{d}/named-ring/src'
+    r, kb = build('named-ring', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                 ('alpha', '2', tarball(w, 'alpha-2', {'alpha.c': ks(1, 4, 5)})),
+                                 ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                 ('beta', '2', tarball(w, 'beta-2', {'alpha.c': ks(1, 2, 4)})),
+                                 ('gamma', '1', tarball(w, 'gamma-1', {'alpha_unit.c': ks(1, 2, 3)}))])
+    return (owners(kb, K[3]) == ['alpha', 'beta', 'gamma'] and versions(kb, 'alpha', K[3]) == ['1']
+            and versions(kb, 'beta', K[3]) == ['1'] and owners(kb, K[1]) == ['alpha', 'beta'] and owners(kb, K[2]) == ['beta'])
+
+@check('three components whose files name the next one keep what they share')
+def _():
+    w = f'{d}/named-ring-3/src'
+    r, kb = build('named-ring-3', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                   ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                   ('gamma', '1', tarball(w, 'gamma-1', {'alpha.c': ks(1, 2, 3)}))])
+    return all(owners(kb, K[i]) == ['alpha', 'beta', 'gamma'] for i in (1, 2, 3))
+
+@check('a ring of four keeps what it shares, and a component naming one on it still gives it up')
+def _():
+    w = f'{d}/named-ring-4/src'
+    r, kb = build('named-ring-4', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                   ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                   ('gamma', '1', tarball(w, 'gamma-1', {'delta.c': ks(1, 2, 3)})),
+                                   ('delta', '1', tarball(w, 'delta-1', {'alpha.c': ks(1, 2, 3)})),
+                                   ('omega', '1', tarball(w, 'omega-1', {'lib/alpha_all.c': ks(1, 2, 3), 'omega.c': lits('omega')}))])
+    return owners(kb, K[1]) == ['alpha', 'beta', 'delta', 'gamma'] and owners(kb, lits('omega')[0]) == ['omega']
+
+@check('a ring of names keeps a literal that a copy by file name gave to one on it')
+def _():
+    w = f'{d}/named-ring-copy/src'
+    r, kb = build('named-ring-copy', [('alpha', '1', tarball(w, 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                      ('app', '1', tarball(w, 'app-1', {'third/gamma.c': ks(1, 2, 3), 'app.c': lits('app')})),
+                                      ('beta', '1', tarball(w, 'beta-1', {'gamma.c': ks(1, 2, 3)})),
+                                      ('gamma', '1', tarball(w, 'gamma-1', {'alpha.c': ks(1, 2, 3)}))])
+    return all(owners(kb, K[i]) == ['alpha', 'beta', 'gamma'] for i in (1, 2, 3))
+
+@check('names that end at a background package leave the literal with it')
+def _():
+    w = f'{d}/named-ring-bg'
+    tarball(f'{w}/bg', 'gamma-1.0', {'alpha.c': ks(1, 2, 3)})
+    r, kb = build('named-ring-bg', [('alpha', '1', tarball(f'{w}/src', 'alpha-1', {'beta.c': ks(1, 2, 3)})),
+                                    ('beta', '1', tarball(f'{w}/src', 'beta-1', {'gamma.c': ks(1, 2, 3)}))], bg=f'{w}/bg')
+    return all(owners(kb, K[i]) == ['bg:gamma'] for i in (1, 2, 3))
+
+K10 = {i: f'ring literal {i} of the edge check' for i in range(1, 11)}
+def ks10(*n): return [K10[i] for i in n]
+
+def both_orders(case, rows, want):
+    """Whether `want(kb)` holds for the rows in their order and in reverse."""
+    w = f'{d}/{case}/src'
+    rows = [(c, v, tarball(w, f'{c}-{v}', files)) for c, v, files in rows]
+    return all(want(build(f'{case}-{o}', rr)[1]) for o, rr in (('fwd', rows), ('rev', rows[::-1])))
+
+def no_ring_for(*n):
+    return lambda kb: all(owners(kb, K[i]) == ['alpha', 'beta', 'gamma'] for i in n)
+
+@check('a path that names a component without the share of its literals makes no ring')
+def _():
+    return both_orders('ring-short-edge', [('alpha', '1', {'omega/beta.c': ks(1, 2, 3, 4, 5)}),
+                                           ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                           ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                           ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})], no_ring_for(1, 2, 3, 4, 5))
+
+@check('a path that names no component keeps a component naming one on the ring off it')
+def _():
+    return both_orders('ring-other-edge', [('alpha', '1', {'other/beta.c': ks(1, 2, 3, 4, 5)}),
+                                           ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                           ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                           ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})], no_ring_for(1, 2, 3, 4, 5))
+
+@check('a file naming one on a ring without the share of its literals keeps them')
+def _():
+    return both_orders('ring-short-into', [('alpha', '1', {'beta.c': ks(1, 2, 3, 4, 5)}),
+                                           ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                           ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                           ('omega', '1', {'alpha_unit.c': ks(1, 2, 3) + lits('omega', 4)})],
+                       lambda kb: all(owners(kb, K[i]) == ['omega'] for i in (1, 2, 3)) and no_ring_for(4, 5)(kb)
+                       and owners(kb, lits('omega', 4)[0]) == ['omega'])
+
+@check('a literal goes round a ring only by the components that keep it')
+def _():
+    # gamma's file matches delta by its first release, which lacks literal 10; delta has it only in a release
+    # whose copy goes back to alpha, so delta is off the ring for that literal
+    return both_orders('ring-per-literal', [('alpha', '1', {'beta.c': ks10(*range(1, 11))}),
+                                            ('beta', '1', {'gamma.c': ks10(*range(1, 11))}),
+                                            ('gamma', '1', {'delta/alpha.c': ks10(*range(1, 11))}),
+                                            ('delta', '1', {'delta.c': ks10(*range(1, 10))}),
+                                            ('delta', '2', {'alpha_y.c': ks10(1, 2, 10)})],
+                       lambda kb: owners(kb, K10[10]) == ['alpha', 'beta', 'gamma'] and owners(kb, K10[1]) == ['delta'])
+
+@check('two releases on a ring keep a literal also when one of them names a component off it')
+def _():
+    return both_orders('ring-two-releases', [('alpha', '1', {'beta.c': ks(1, 2, 3, 4, 5)}),
+                                             ('alpha', '2', {'omega/beta.c': ks(1, 2, 3, 4, 5)}),
+                                             ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                             ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                             ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})],
+                       lambda kb: no_ring_for(1, 2, 3, 4, 5)(kb) and versions(kb, 'alpha', K[1]) == ['1', '2'])
+
+@check('a release of a ring member that names only a component off it gives a literal up')
+def _():
+    # alpha 2 has too few of the literals of gamma's alpha.c to be on its way round; it names omega only
+    return both_orders('ring-release-off', [('alpha', '1', {'beta.c': ks10(*range(1, 11))}),
+                                            ('alpha', '2', {'omega.c': ks10(1, 2, 3)}),
+                                            ('beta', '1', {'gamma.c': ks10(*range(1, 11))}),
+                                            ('gamma', '1', {'alpha.c': ks10(*range(1, 11))}),
+                                            ('omega', '1', {'beta_unit.c': ks10(*range(1, 11))})],
+                       lambda kb: all(owners(kb, K10[i]) == ['alpha', 'beta', 'gamma'] for i in (1, 5))
+                       and versions(kb, 'alpha', K10[1]) == ['1'])
+
 def string_entry2(cache, sha, strings):
     recs = sorted(map(b.string_record, {x.encode() for x in strings}))
     counts = [0] * b.PARTS
