@@ -1115,24 +1115,27 @@ def ring_owners(releases, where, found, earlier, named):
 
     givers = sorted(r for r, (_, copied) in found.items() if set(copied) - earlier[r])
     sha_of = {(cid, bit): sha for cid, _, bit, sha in releases}
-    lost = set()
+    # every literal given up by name, a release that keeps it elsewhere included; those go below
+    lost, targets = set(), set()
     for r in givers:
         files, _, keys = read_release_files(where[sha_of[r]], sha_of[r])
-        folders, copied = found[r]
-        kept = {keys[i] for i in release_keep(files, keys, folders, copied)[1]}
-        lost.update(keys[i] for i in before(files, keys, folders, copied, r) if keys[i] not in kept)
-        del files, keys, kept
-    for cid, _, bit, sha in releases:
+        for no, (_, ocid, mask) in found[r][1].items():
+            if no not in earlier[r]:
+                lost.update(given_keys(files, keys, no, mask))
+                targets.add(ocid)
+        del files, keys
+    # the releases that took a literal mostly still keep it, so they go first and the loop ends early
+    for cid, _, bit, sha in sorted(releases, key=lambda x: (x[0] not in targets, x[0], x[2])):
         if not lost:
             return {}
-        if (cid, bit) in found:
+        held = release_keys(where[sha])
+        if lost.isdisjoint(held):
+            continue
+        if (cid, bit) in found and (found[cid, bit][0] or found[cid, bit][1]):
             files, _, keys = read_release_files(where[sha], sha)
-            if lost.isdisjoint(keys):
-                continue
-            lost.difference_update(keys[i] for i in release_keep(files, keys, *found[cid, bit])[1])
+            held = {keys[i] for i in release_keep(files, keys, *found[cid, bit])[1]}
             del files, keys
-        else:
-            lost.difference_update(release_keys(where[sha]))
+        lost.difference_update(held)
     if not lost:
         return {}
     holders, ways = collections.defaultdict(set), collections.defaultdict(lambda: collections.defaultdict(set))
