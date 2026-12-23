@@ -9720,6 +9720,8 @@ ROUTES = {  # (host, path): (status, headers, body)
     ("files.example.test", "/broken"): (500, {}, b""),
     ("api.osskb.org", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
     ("engine.example.test", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("engine.example.test", "/file_contents/moved"): (302, {"Location": "https://ENGINE.example.test:443/dl/hop.c"}, b""),
+    ("engine.example.test", "/dl/hop.c"): (200, {}, body("hop")),
     ("api.scanoss.com", "/file_contents/direct"): (200, {}, body("direct")),
     ("engine.example.test", "/file_contents/direct"): (200, {}, body("direct")),
 }
@@ -10015,6 +10017,12 @@ data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key", "SCANOSS_API_URL": "http
 check("the key goes to the service and not to where it redirects", data == body("hop")
       and seen == [("engine.example.test", "/file_contents/redirect", "stub-key"),
                    ("files.example.test", "/dl/hop.c", None)], seen)
+del seen[:]
+match = {"hash": md5(body("hop")), "file_url": "https://engine.example.test/file_contents/moved"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key", "SCANOSS_API_URL": "https://engine.example.test"})[0]
+check("the key follows a redirect that stays on the same host", data == body("hop")
+      and seen == [("engine.example.test", "/file_contents/moved", "stub-key"),
+                   ("engine.example.test", "/dl/hop.c", "stub-key")], seen)
 
 # the key goes only to the host it belongs to, never to the public service
 def key_sent(host, env):
@@ -10030,14 +10038,14 @@ sent = {
     "own engine, commercial host": key_sent("api.scanoss.com", OWN),
     "own engine, public host": key_sent("api.osskb.org", OWN),
     "public host set as the engine": key_sent("api.osskb.org", dict(KEY, SCANOSS_API_URL="https://api.osskb.org")),
-    "scan URL, its host": key_sent("engine.example.test", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
-    "scan URL, commercial host": key_sent("api.scanoss.com", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
+    "unused scan URL, its host": key_sent("engine.example.test", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
+    "unused scan URL, commercial host": key_sent("api.scanoss.com", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
 }
 check("the key is sent only to the host that scanned with it, never to the public service",
       sent == {"key alone, commercial host": ["stub-key"], "key alone, public host": [None],
                "own engine, its host": ["stub-key"], "own engine, commercial host": [None],
                "own engine, public host": [None], "public host set as the engine": [None],
-               "scan URL, its host": ["stub-key"], "scan URL, commercial host": [None]}, sent)
+               "unused scan URL, its host": [None], "unused scan URL, commercial host": ["stub-key"]}, sent)
 heads = {h: mod._service_headers("https://%s/f" % h, KEY) for h in ("api.scanoss.com", "API.SCANOSS.COM.", "api.scanoss.com:443", "api.scanoss.com:8443", "api.osskb.org")}
 check("the key host is compared without case, trailing dot or default port",
       [bool(v) for v in heads.values()] == [True, True, True, False, False]

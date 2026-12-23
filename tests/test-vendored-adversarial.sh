@@ -249,7 +249,7 @@ fail_case "an OSSKB_SUSPENDED body reads as the suspended OSSKB service" "ERROR:
 fail_case "a bare HTTP 410 from an explicit api.osskb.org endpoint reads as the suspended OSSKB service" "$BARE_410" "$SUSPENDED_TEXT" SCANOSS_API_URL=https://api.osskb.org
 fail_case_not "HTTP 410 from a set endpoint is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_API_URL=https://engine.example.test
 fail_case_not "HTTP 410 from the commercial host chosen by a key alone is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_API_KEY=k
-fail_case_not "HTTP 410 from the host named in SCANOSS_SCAN_URL is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_SCAN_URL=https://engine.example.test SCANOSS_API_KEY=k
+fail_case_not "HTTP 410 with an unused SCANOSS_SCAN_URL and a key comes from the commercial host" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_SCAN_URL=https://engine.example.test SCANOSS_API_KEY=k
 fail_case_not "a final 403 is not hidden by an earlier OSSKB_SUSPENDED retry" "Warning: Error response code 410 ({\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}) from https://engine.example.test/scan/direct. Retrying...
 ERROR: The SCANOSS API returned the following error: HTTP 403, x" "OSSKB service is suspended" "Check SCANOSS_API_KEY" SCANOSS_API_URL=https://engine.example.test
 fail_case_not "the host named in the retry warning decides, not the settings" "Warning: Error response code 410 (x) from https://engine.example.test/scan/direct. Retrying...
@@ -268,8 +268,10 @@ $BARE_410" "$SUSPENDED_TEXT"
 fail_case_not "only the first status of the final error counts" "ERROR: The SCANOSS API returned the following error: HTTP 403, previous HTTP 410" "OSSKB service is suspended" "refused the request (HTTP 403). Check SCANOSS_API_KEY"
 
 echo "== a settings file in the scan target or the working folder does not choose the endpoint =="
-# Mock of how scanoss-py 1.54.3 picks the address: without --skip-settings-file it reads scanoss.json from the
-# scanned folder, then the current folder, and its base_uri wins over --apiurl.
+# Mock of how scanoss-py 1.54.3 picks the address and the key (ScanossApi.__init__): without
+# --skip-settings-file it reads scanoss.json from the scanned folder, then the current folder, and its base_uri
+# wins over --apiurl; without --key it takes SCANOSS_API_KEY; without an address it takes SCANOSS_SCAN_URL, then
+# api.scanoss.com when it has a key, else api.osskb.org.
 mkdir -p "$WORK/setbin"
 cat > "$WORK/setbin/scanoss-py" <<'MOCK'
 #!/bin/bash
@@ -286,6 +288,7 @@ if [ "$skip" = false ]; then
         fi
     done
 fi
+key="${key:-${SCANOSS_API_KEY:-}}"
 if [ -z "$url" ]; then
     if [ -n "${SCANOSS_SCAN_URL:-}" ]; then url="$SCANOSS_SCAN_URL"
     elif [ -n "$key" ]; then url="https://api.scanoss.com"
@@ -306,6 +309,7 @@ sent_to() {
     printf '%s\n' "$HOSTILE" > "$WORK/$where/scanoss.json"
     out="$(cd "$WORK/setcwd" && env -u SCANOSS_API_URL -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL "$@" SCANOSS_SENT="$WORK/sent" \
         PATH="$WORK/setbin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/set-out.json" "1.0" 2>&1)"
+    printf '%s\n' "$out" > "$WORK/set-log"
     printf '%s|%s\n' "$(cat "$WORK/sent" 2>/dev/null)" "$(case "$out" in *"OSSKB service is suspended"*) echo suspended ;; *) echo other ;; esac)"
 }
 got="$(sent_to settarget)"
@@ -316,6 +320,20 @@ got="$(sent_to settarget SCANOSS_API_KEY=k)"
 [ "$got" = "https://api.scanoss.com k|other" ] && pass "with a key alone the key and fingerprints go to the commercial host, not the settings file's" || fail "target settings file with a key: $got"
 got="$(sent_to settarget SCANOSS_API_URL=https://own.example.test SCANOSS_API_KEY=k)"
 [ "$got" = "https://own.example.test k|other" ] && pass "SCANOSS_API_URL keeps the key and fingerprints on that engine" || fail "target settings file with SCANOSS_API_URL: $got"
+
+echo "== the key is not sent to the public OSSKB service =="
+got="$(sent_to settarget SCANOSS_API_URL=https://api.osskb.org SCANOSS_API_KEY=k)"
+[ "$got" = "https://api.osskb.org none|suspended" ] && pass "SCANOSS_API_URL naming the public service gets no key" || fail "public SCANOSS_API_URL with a key: $got"
+grep -q "SCANOSS_API_URL names the public OSSKB service, so SCANOSS_API_KEY is not sent. To use the SCANOSS commercial service with the key, remove SCANOSS_API_URL." "$WORK/set-log" \
+    && pass "a key with the public SCANOSS_API_URL says to remove the address" || fail "no advice to remove the public address: $(cat "$WORK/set-log")"
+grep -q "remove SCANOSS_API_URL (it names the public service) and set SCANOSS_API_KEY" "$WORK/set-log" \
+    && pass "the suspension message for the public SCANOSS_API_URL says to remove it" || fail "suspension message: $(cat "$WORK/set-log")"
+got="$(sent_to settarget SCANOSS_API_URL=HTTPS://API.OSSKB.ORG.:443/ SCANOSS_API_KEY=k)"
+[ "$got" = "HTTPS://API.OSSKB.ORG.:443/ none|suspended" ] && pass "the public address written with case, port and trailing dot gets no key" || fail "public SCANOSS_API_URL in another form: $got"
+got="$(sent_to settarget SCANOSS_SCAN_URL=https://api.osskb.org SCANOSS_API_KEY=k)"
+[ "$got" = "https://api.scanoss.com k|other" ] && pass "SCANOSS_SCAN_URL is not used: a key alone still goes to the commercial host" || fail "SCANOSS_SCAN_URL with a key: $got"
+got="$(sent_to settarget SCANOSS_SCAN_URL=https://engine.example.test)"
+[ "$got" = "https://api.osskb.org none|suspended" ] && pass "SCANOSS_SCAN_URL is not used without a key either" || fail "SCANOSS_SCAN_URL alone: $got"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

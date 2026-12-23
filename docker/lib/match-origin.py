@@ -215,9 +215,10 @@ def host_of(url):
 
 
 def service_host(env):
-    """The host the scan sent fingerprints to, chosen as scanoss-py chooses it: SCANOSS_API_URL, then
-    SCANOSS_SCAN_URL, then the commercial service when a key is set, else the public service."""
-    url = env.get("SCANOSS_API_URL") or env.get("SCANOSS_SCAN_URL")
+    """The host the scan sent fingerprints to, chosen as identify-vendored.sh has scanoss-py choose it:
+    SCANOSS_API_URL, then the commercial service when a key is set, else the public service. SCANOSS_SCAN_URL
+    is not used by the scan, so it is not used here either."""
+    url = env.get("SCANOSS_API_URL")
     if not url:
         url = COMMERCIAL_SERVICE_HOST if env.get("SCANOSS_API_KEY") else DEFAULT_SERVICE_HOST
     return host_of(url)

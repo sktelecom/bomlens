@@ -131,7 +131,9 @@ SKIP_ARGS+=(--skip-size 256)
 # excludes .git/.gradle/etc., so this only re-includes the real source tree.
 #
 # --skip-settings-file: scanoss-py otherwise reads a scanoss.json from the scanned folder or the current folder,
-# which can set the address that receives the fingerprints and the key. Only SCANOSS_API_URL chooses it.
+# which can set the address that receives the fingerprints and the key. Only SCANOSS_API_URL chooses it:
+# the client's own SCANOSS_SCAN_URL and SCANOSS_API_KEY variables are removed for the call, and the key is
+# passed only when SCANOSS_API_URL does not name the public OSSKB service.
 # Snippet matching is off by default: whole-file matches only. SCANOSS_SNIPPETS=true also asks for partial
 # matches, which the review page (snippet-review.py) shows; they never become components without a decision.
 SNIPPET_ARG="--skip-snippets"
@@ -141,11 +143,21 @@ SENT="file hashes"
 echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..."
 # scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
 printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
+SCAN_KEY="${SCANOSS_API_KEY:-}"
+PUBLIC_URL_SET=false
+if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.osskb.org" ]; then
+    PUBLIC_URL_SET=true
+    if [ -n "$SCAN_KEY" ]; then
+        echo "[vendored] WARN: SCANOSS_API_URL names the public OSSKB service, so SCANOSS_API_KEY is not sent. To use the SCANOSS commercial service with the key, remove SCANOSS_API_URL." >&2
+    fi
+    SCAN_KEY=""
+fi
 SCAN_OK=true
 # shellcheck disable=SC2086
-scanoss-py scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+env -u SCANOSS_SCAN_URL -u SCANOSS_API_KEY \
+    scanoss-py scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
-        ${SCANOSS_API_KEY:+--key "$SCANOSS_API_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
+        ${SCAN_KEY:+--key "$SCAN_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
 for f in bad_request-*.txt; do
     if [ -f "$f" ] && ! grep -qxF -- "$f" "$WORK/dumps-before"; then rm -f -- "$f"; fi
 done
@@ -157,19 +169,22 @@ if [ "$SCAN_OK" = "false" ]; then
     # The status the service answered comes first; an earlier one may follow it ("HTTP 403, previous HTTP 410").
     HTTP_CODE="$(printf '%s\n' "$FINAL_ERROR" | grep -m 1 '^ERROR:' | grep -oE 'HTTP [45][0-9][0-9]' | head -n 1 | grep -oE '[0-9]+$' || true)"
     # The host the client contacted: the one its retry warnings name, else the one scanoss-py 1.54.3 picks
-    # (SCANOSS_API_URL, then SCANOSS_SCAN_URL, then api.scanoss.com when a key is set, else api.osskb.org).
-    # The settings file that could name another one is not read (--skip-settings-file).
+    # from the call above (SCANOSS_API_URL, then api.scanoss.com when a key was passed, else api.osskb.org).
     CONTACTED="$(grep -oE 'from https?://[^/ ]+' "$WORK/scanoss.log" | tail -n 1 | sed -E 's#^from ##' || true)"
     if [ -z "$CONTACTED" ]; then
-        CONTACTED="${SCANOSS_API_URL:-${SCANOSS_SCAN_URL:-}}"
+        CONTACTED="${SCANOSS_API_URL:-}"
         if [ -z "$CONTACTED" ]; then
-            if [ -n "${SCANOSS_API_KEY:-}" ]; then CONTACTED="api.scanoss.com"; else CONTACTED="api.osskb.org"; fi
+            if [ -n "$SCAN_KEY" ]; then CONTACTED="api.scanoss.com"; else CONTACTED="api.osskb.org"; fi
         fi
     fi
     CONTACTED="$(url_host "$CONTACTED")"
     REASON=""
     if printf '%s\n' "$FINAL_ERROR" | grep -q 'OSSKB_SUSPENDED' || { [ "$HTTP_CODE" = 410 ] && [ "$CONTACTED" = "api.osskb.org" ]; }; then
-        echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL to a self-hosted SCANOSS engine, or SCANOSS_API_KEY for the SCANOSS commercial service." >&2
+        if [ "$PUBLIC_URL_SET" = true ]; then
+            echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL to a self-hosted SCANOSS engine, or remove SCANOSS_API_URL (it names the public service) and set SCANOSS_API_KEY for the SCANOSS commercial service." >&2
+        else
+            echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL to a self-hosted SCANOSS engine, or SCANOSS_API_KEY for the SCANOSS commercial service." >&2
+        fi
     elif grep -q 'CERTIFICATE_VERIFY_FAILED' "$WORK/scanoss.log"; then
         echo "[vendored] WARN: the server certificate is not trusted. Behind a proxy that inspects HTTPS, set SBOM_EXTRA_CA_CERTS to its CA file and scan again." >&2
     elif [[ "$HTTP_CODE" == 5* ]]; then
