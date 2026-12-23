@@ -1879,6 +1879,73 @@ def _():
     print(f'match_bucket comparisons: {counts}', file=sys.stderr)
     return counts[40] == counts[10] <= 4
 
+def declared(case, text):
+    os.makedirs(f'{d}/{case}', exist_ok=True)
+    open(f'{d}/{case}/copies.tsv', 'w').write(text)
+    return ('--declared-copies', f'{d}/{case}/copies.tsv')
+
+@check('a declared file gives up only the literals its original keeps, in the releases of its range')
+def _():
+    w = f'{d}/declared/src'
+    GZ, OWN = lits('gz read', 6), lits('xz own')
+    rows = [('zz', '1', tarball(w, 'zz-1', {'gzread.c': GZ, 'zz.c': lits('zz')})),
+            ('app', '1', tarball(w, 'app-1', {'xzlib.c': GZ[:4] + OWN, 'app.c': lits('app')})),
+            ('app', '2', tarball(w, 'app-2', {'xzlib.c': GZ[:4] + OWN, 'app.c': lits('app')})),
+            ('app', '3', tarball(w, 'app-3', {'io/xzlib.c': GZ[:4], 'app.c': lits('app')}))]
+    r0, kb0 = build('declared-none', rows)
+    r, kb = build('declared', rows, extra=declared('declared', 'component\tpath\toriginal\tversions\napp\txzlib.c\tzz\t>=2\n'))
+    return (owners(kb0, GZ[0]) == ['app', 'zz'] and owners(kb, GZ[0]) == ['app', 'zz'] and versions(kb, 'app', GZ[0]) == ['1', '3']
+            and owners(kb, OWN[0]) == ['app'] and owners(kb, GZ[5]) == ['zz']
+            and 'declared copy app xzlib.c of zz: 4 strings given up in 2 releases (1 files)' in r.stderr)
+
+@check('declared files give up together what they share, keep what another file holds, and a pattern stays in one folder')
+def _():
+    w = f'{d}/declared-held/src'
+    GZ = lits('gz read', 6)
+    rows = [('zz', '1', tarball(w, 'zz-1', {'gzread.c': GZ})),
+            ('app', '1', tarball(w, 'app-1', {'pppd/zlib.c': GZ, 'common/zlib.c': GZ[:2], 'deep/x/zlib.c': GZ[5:], 'app.c': lits('app')}))]
+    r, kb = build('declared-held', rows, extra=declared('declared-held', 'component\tpath\toriginal\napp\t*/zlib.c\tzz\n'))
+    return (owners(kb, GZ[0]) == ['zz'] and owners(kb, GZ[3]) == ['zz'] and owners(kb, GZ[5]) == ['app', 'zz']
+            and 'given up in 1 releases (2 files)' in r.stderr)
+
+@check('a declared file gives up nothing its original gave up, so no literal is left with no owner')
+def _():
+    w = f'{d}/declared-chain/src'
+    T = lits('chain', 6)
+    rows = [('base', '1', tarball(w, 'base-1', {'t.c': T})),
+            ('mid', '1', tarball(w, 'mid-1', {'m.c': T})),
+            ('app', '1', tarball(w, 'app-1', {'a.c': T, 'app.c': lits('app')}))]
+    r, kb = build('declared-chain', rows, extra=declared('declared-chain', 'component\tpath\toriginal\napp\ta.c\tmid\nmid\tm.c\tbase\n'))
+    rows_rev = list(reversed(rows))
+    r2, kb2 = build('declared-chain-2', rows_rev, extra=declared('declared-chain-2', 'component\tpath\toriginal\nmid\tm.c\tbase\napp\ta.c\tmid\n'))
+    return all(k is not None and owners(k, T[0]) == ['app', 'base'] for k in (kb, kb2))
+
+@check('a declared copy list with a mistake stops the build and says where')
+def _():
+    w = f'{d}/declared-bad/src'
+    GZ = lits('gz read', 6)
+    rows = [('zz', '1', tarball(w, 'zz-1', {'gzread.c': GZ})), ('app', '1', tarball(w, 'app-1', {'xzlib.c': GZ, 'sub/zlib.c': GZ}))]
+    head = 'component\tpath\toriginal\tversions\n'
+    bad = {'is not a component': head + 'app\txzlib.c\tnone\n',
+           'nobody is not a component': head + 'nobody\txzlib.c\tzz\n',
+           'no empty, `.` or `..` step': head + 'app\tsub/../xzlib.c\tzz\n',
+           'a path must be relative': head + 'app\t/xzlib.c\tzz\n',
+           'declared twice': head + 'app\txzlib.c\tzz\napp\txzlib.c\tzz\t>=1\n',
+           'names itself': head + 'app\txzlib.c\tapp\n',
+           'go round in a ring': head + 'app\txzlib.c\tzz\nzz\tgzread.c\tapp\n',
+           'must be the header': 'app\txzlib.c\tzz\n',
+           'tab-separated fields': head + 'app\txzlib.c\n',
+           'bounds like': head + 'app\txzlib.c\tzz\tabout 1\n',
+           'no release of app': head + 'app\txzlib.c\tzz\t>=5\n',
+           'has the path other.c': head + 'app\tother.c\tzz\n'}
+    out = []
+    for i, (why, text) in enumerate(bad.items()):
+        case = f'declared-bad-{i}'
+        r, kb = build(case, rows, extra=declared(case, text))
+        out.append(r.returncode != 0 and 'Traceback' not in r.stderr and 'copies.tsv:' in r.stderr and why in r.stderr
+                   and not os.path.exists(f'{d}/{case}/kb.sqlite3'))
+    return all(out)
+
 @check('literals over the posting cap are counted, also next to a literal of the file alone')
 def _():
     got = {}
