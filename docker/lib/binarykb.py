@@ -926,24 +926,24 @@ def find_copies(where, groups, work, names):
     """({(component id, version bit): (folders, [(file, copy folder, other component)])} of what each release
     holds of other projects, {(component id, version bit): entry path} to read each release's own records from).
 
-    A source file of one component is a copy of a file of another component or background package when the
-    other's path is the end of its path below more folders (`mbedtls/library/ssl_tls.c` against
-    `library/ssl_tls.c`), or it sits under a folder named after the other, and the other has at least
-    FILE_SHARE of its literals. A file whose path names another component, with no file of that name in it (zlib
-    joined into `lib/zlib.c`), is a copy when a release of that component keeps NAMED_SHARE of its literals by
-    the rules above (match_named). The path says which way the code went: a project keeps its own files where
-    its own release has them. Two files that each are the other's copy by that rule are neither. Files at the
-    same path in two components (a fork, a renamed project, two projects of one source tree) are no copy either
-    way, so their shared strings stay shared. Two components with FORK_FILES such paths, or with
-    FORK_SHARE of the files of the smaller one, share a source tree and keep all they share, unless the paths
-    all sit in one folder not named in GENERIC_DIRS, which is a third project both copied. A copy gives up the
-    literals the file it copies has; a literal only the copy has (a local change, or code of its own next to
-    the copied lines) stays. A folder whose copies give up FOLDER_SHARE of the literals of all its files, or
-    one named as a vendor folder, is left out whole, whatever project it holds. Literals rather than files
-    are counted, so many small headers neither hide a copied library nor make a few copied files outweigh the
-    code of its own beside them. A literal a release has in a file it keeps stays. Every release is decided
-    on its own, also when two releases are read from one tarball. Releases of format 2, which have no files,
-    are taken as all their own."""
+    A source file of one component is a copy of a file of another component or background package when the other's
+    path is the end of its path below more folders (`mbedtls/library/ssl_tls.c` against `library/ssl_tls.c`), or
+    it sits under a folder named after the other, and the other has at least FILE_SHARE of its literals. A file
+    whose path names another component, with no file of that name in it (zlib joined into `lib/zlib.c`), is a copy
+    when a release of that component keeps NAMED_SHARE of its literals by the rules above (match_named); a literal
+    that this would leave with none of the components that kept it stays with those whose paths name each other in
+    a ring (ring_owners). The path says which way the code went: a project keeps its own files where its own
+    release has them. Two files that each are the other's copy by that rule are neither. Files at the same path in
+    two components (a fork, a renamed project, two projects of one source tree) are no copy either way, so their
+    shared strings stay shared. Two components with FORK_FILES such paths, or with FORK_SHARE of the files of the
+    smaller one, share a source tree and keep all they share, unless the paths all sit in one folder not named in
+    GENERIC_DIRS, which is a third project both copied. A copy gives up the literals the file it copies has; a
+    literal only the copy has (a local change, or code of its own next to the copied lines) stays. A folder whose
+    copies give up FOLDER_SHARE of the literals of all its files, or one named as a vendor folder, is left out
+    whole, whatever project it holds. Literals rather than files are counted, so many small headers neither hide a
+    copied library nor make a few copied files outweigh the code of its own beside them. A literal a release has
+    in a file it keeps stays. Every release is decided on its own, also when two releases are read from one
+    tarball. Releases of format 2, which have no files, are taken as all their own."""
     releases = [(cid, versioned, bit, sha) for cid, versioned, shas in groups for bit, sha in enumerate(shas)]
     own = {(cid, bit): where[sha] for cid, _, bit, sha in releases}
     buckets = [open(os.path.join(work, f'match-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
