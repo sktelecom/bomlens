@@ -1905,8 +1905,12 @@ def _():
     rows = [('zz', '1', tarball(w, 'zz-1', {'gzread.c': GZ})),
             ('app', '1', tarball(w, 'app-1', {'pppd/zlib.c': GZ, 'common/zlib.c': GZ[:2], 'deep/x/zlib.c': GZ[5:], 'app.c': lits('app')}))]
     r, kb = build('declared-held', rows, extra=declared('declared-held', 'component\tpath\toriginal\napp\t*/zlib.c\tzz\n'))
-    return (owners(kb, GZ[0]) == ['zz'] and owners(kb, GZ[3]) == ['zz'] and owners(kb, GZ[5]) == ['app', 'zz']
-            and 'given up in 1 releases (2 files)' in r.stderr)
+    r2, kb2 = build('declared-held-2', rows, extra=declared('declared-held-2', 'component\tpath\toriginal\n'
+                                                            'app\tpppd/zlib.c\tzz\napp\tcommon/zlib.c\tzz\n'))
+    return (all(owners(k, GZ[0]) == ['zz'] and owners(k, GZ[3]) == ['zz'] and owners(k, GZ[5]) == ['app', 'zz'] for k in (kb, kb2))
+            and 'declared copy app */zlib.c of zz: 5 strings given up in 1 releases (2 files)' in r.stderr
+            and 'declared copy app pppd/zlib.c of zz: 5 strings given up' in r2.stderr
+            and 'declared copy app common/zlib.c of zz: 2 strings given up' in r2.stderr)
 
 @check('a declared file gives up nothing its original gave up, so no literal is left with no owner')
 def _():

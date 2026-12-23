@@ -1174,10 +1174,10 @@ def find_copies(where, groups, work, names, declared=None):
 
 
 def declared_drop(files, keys, folders, copied, keep, held, rows):
-    """{row: positions in `keep` it gives up} of one release and its declared rows [(row, files, literal keys the
-    original keeps)]. A declared file gives up the literals its original keeps; a literal stays when another file
-    the release keeps has it too, or a ring of names holds it (`held`). Each one given up is counted for the
-    first row whose file gives it up."""
+    """{row: positions in `keep` its files give up} of one release and its declared rows [(row, files, literal keys
+    the original keeps)]. A declared file gives up the literals its original keeps; a literal stays when another
+    file the release keeps has it too, or a ring of names holds it (`held`). A literal in the files of two rows
+    counts for both."""
     def kept(no):
         pos = files[no][1]
         if no not in copied:
@@ -1203,8 +1203,10 @@ def declared_drop(files, keys, folders, copied, keep, held, rows):
         if under(files[no][0], folders):
             continue
         for i in kept(no):
-            if i in keep and i not in held and not any(i in x for x in out.values()):
-                out[next(row for row, owned in gives[no] if keys[i] in owned)].add(i)
+            if i in keep and i not in held:
+                for row, owned in gives[no]:
+                    if keys[i] in owned:
+                        out[row].add(i)
     return out
 
 
