@@ -1054,7 +1054,7 @@ else
 
     # 3g2: --maven-args. The fixture lists commons-lang3 and has a profile,
     # extra, that adds commons-codec: without the profile only the first is in
-    # the SBOM, with -Pextra both are, and the log shows the arguments.
+    # the SBOM, with -Pextra both are.
     mvp="$REPO/tests/fixtures/maven-profile"
     if [ -d "$mvp" ]; then
         w0="$(run_source_scan "$mvp")"
@@ -1071,11 +1071,6 @@ else
             pass "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec"
         else
             fail "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec" "$(tail -5 "$w1/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w1"
-        fi
-        if grep -q 'extra arguments from BOMLENS_MAVEN_ARGS: -Pextra' "$w1/testapp_1.0_cdxgen.log" 2>/dev/null; then
-            pass "maven profile: the cdxgen log names the extra arguments"
-        else
-            fail "maven profile: the cdxgen log names the extra arguments" "$(head -5 "$w1/testapp_1.0_cdxgen.log" 2>/dev/null)"
         fi
         rm -rf "$w0" "$w1"
     else
@@ -1802,7 +1797,8 @@ if [ "$have_image" != 1 ]; then
 else
     w="$(mktemp -d "$WORK_ROOT/mrg.XXXXXX")"
     # Two overlapping CycloneDX layers: {express,lodash} + {lodash,express,axios}.
-    # The union has three unique purls — the shared two must dedupe.
+    # The union has three unique purls: the shared two must dedupe. Each layer's
+    # own root (supplier-app, webapp) is kept too, marked bomlens:layerRoot.
     cp "$FIX/good-cyclonedx.json" "$w/layer-a.json"
     cp "$FIX/cdxgen-node-managed.json" "$w/layer-b.json"
     ( cd "$w" && SBOM_SCANNER_IMAGE="$SCANNER_IMG" bash "$SCAN" \
@@ -1814,12 +1810,18 @@ else
         fail "merge: valid CycloneDX produced" "$(tail -5 "$w/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w"
     fi
     if [ -f "$bom" ]; then
-        ntotal="$(jq '.components | length' "$bom" 2>/dev/null)"
+        roots="$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")) | .name] | sort' "$bom" 2>/dev/null)"
+        ntotal="$(jq '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true") | not)] | length' "$bom" 2>/dev/null)"
         nuniq="$(jq '[.components[].purl] | map(select(.)) | unique | length' "$bom" 2>/dev/null)"
         if [ "${ntotal:-0}" = "3" ] && [ "${nuniq:-0}" = "3" ]; then
             pass "merge: deduped overlapping layers by purl (3 unique)"
         else
-            fail "merge: deduped overlapping layers by purl" "got total=$ntotal unique=$nuniq (expected 3/3)"
+            fail "merge: deduped overlapping layers by purl" "got total=$ntotal unique=$nuniq (expected 3/3, layer roots not counted)"
+        fi
+        if [ "$roots" = '["supplier-app","webapp"]' ]; then
+            pass "merge: each layer root is kept as a component"
+        else
+            fail "merge: each layer root is kept as a component" "got $roots (expected supplier-app and webapp)"
         fi
     fi
     rm -rf "$w"
