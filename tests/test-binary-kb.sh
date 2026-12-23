@@ -1619,6 +1619,67 @@ def _():
                                    ('z', '1', tarball(w, 'z-1', {'a/g.c': S, 'z.c': lits('z only')}))])
     return owners(kb, S[0]) == ['a', 'z']
 
+@check('a file named after a component keeps the strings that component gives up by the file name rule')
+def _():
+    w = f'{d}/named-given/src'
+    P = lits('json parse')
+    r, kb = build('named-given', [('app', '1', tarball(w, 'app-1', {'json.c': S, 'third/json_all.c': P, 'app.c': lits('app')})),
+                                  ('json', '1', tarball(w, 'json-1', {'sub/json.c': S, 'parse.c': P}))])
+    return owners(kb, S[0]) == ['app'] and owners(kb, P[0]) == ['json'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('a file named after a component keeps the strings that component gives up, whichever has the lower number')
+def _():
+    w = f'{d}/named-given-2/src'
+    r, kb = build('named-given-2', [('zz', '1', tarball(w, 'zz-1', {'aa.c': S, 'zz.c': lits('zz')})),
+                                    ('aa', '1', tarball(w, 'aa-1', {'sub/aa.c': S, 'aa.c': lits('aa')}))])
+    return owners(kb, S[0]) == ['zz'] and owners(kb, lits('aa')[0]) == ['aa']
+
+@check('a file at the same path in the component it is named after stays')
+def _():
+    w = f'{d}/named-same/src'
+    r, kb = build('named-same', [('app', '1', tarball(w, 'app-1', {'src/json.c': S, 'app.c': lits('app')})),
+                                 ('json', '1', tarball(w, 'json-1', {'src/json.c': S, 'src/parse.c': lits('json own')}))])
+    return owners(kb, S[0]) == ['app', 'json']
+
+@check('a file named after a component is a copy only when one release of it holds NAMED_SHARE')
+def _():
+    w = f'{d}/named-release/src'
+    r, kb = build('named-release', [('app', '1', tarball(w, 'app-1', {'src/JSON_parser.c': S, 'app.c': lits('app')})),
+                                    ('json', '1', tarball(w, 'json-1', {'other.c': S[:2] + lits('json one')})),
+                                    ('json', '2', tarball(w, 'json-2', {'other.c': S[2:] + lits('json two')}))])
+    split = owners(kb, S[0]) == ['app', 'json'] and owners(kb, S[2]) == ['app', 'json']
+    w = f'{d}/named-release-1/src'
+    r, kb = build('named-release-1', [('app', '1', tarball(w, 'app-1', {'src/JSON_parser.c': S, 'app.c': lits('app')})),
+                                      ('json', '1', tarball(w, 'json-1', {'other.c': lits('json one')})),
+                                      ('json', '2', tarball(w, 'json-2', {'other.c': S}))])
+    return split and owners(kb, S[0]) == ['json']
+
+@check('a file named after a component is a copy from 3 of 3 strings, not from 8 of 9 or 2 of 2')
+def _():
+    w = f'{d}/named-edge/src'
+    L8, L3, L2 = lits('edge eight', 8), lits('edge three', 3), lits('edge two', 2)
+    r, kb = build('named-edge', [('libz', '1', tarball(w, 'libz-1', {'a.c': L8, 'b.c': L3, 'c.c': L2})),
+                                 ('app8', '1', tarball(w, 'app8-1', {'lib/libz.c': L8 + ['the one string of app8'], 'app.c': lits('app8')})),
+                                 ('app3', '1', tarball(w, 'app3-1', {'lib/libz.c': L3, 'app.c': lits('app3')})),
+                                 ('app2', '1', tarball(w, 'app2-1', {'lib/libz.c': L2, 'app.c': lits('app2')}))])
+    return (owners(kb, L8[0]) == ['app8', 'libz'] and owners(kb, L3[0]) == ['libz'] and owners(kb, L2[0]) == ['app2', 'libz'])
+
+@check('components whose names are alike after the case fold are all compared, whatever their order')
+def _():
+    w = f'{d}/named-alike'
+    rows = [('app', tarball(f'{w}/src', 'app-1', {'json.c': S, 'app.c': lits('app')})),
+            ('json', tarball(f'{w}/src', 'json-1', {'foo.c': S})),
+            ('bg:JSON', tarball(f'{w}/bg', 'JSON-1', {'foo.c': U}))]
+    done = b.prepare(f'{w}/c', [('str', p) for _, p in rows], 1)
+    groups = [(cid, not n.startswith('bg:'), [done['str', p][0]]) for cid, (n, p) in enumerate(rows, 1)]
+    where = {shas[0]: b.cache_path(f'{w}/c', shas[0], 'str') for _, _, shas in groups}
+    got = []
+    for order in ((1, 2, 3), (1, 3, 2)):
+        work = f'{w}/work-{len(got)}'; os.makedirs(work, exist_ok=True)
+        out, _ = b.find_copies(where, groups, work, {c: rows[c - 1][0] for c in order})
+        got.append(sorted(ocid for _, _, ocid in out[1, 0][1]))
+    return got == [[2], [2]]
+
 def string_entry2(cache, sha, strings):
     recs = sorted(map(b.string_record, {x.encode() for x in strings}))
     counts = [0] * b.PARTS

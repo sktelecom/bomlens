@@ -930,10 +930,11 @@ def find_copies(where, groups, work, names):
     other's path is the end of its path below more folders (`mbedtls/library/ssl_tls.c` against
     `library/ssl_tls.c`), or it sits under a folder named after the other, and the other has at least
     FILE_SHARE of its literals. A file whose path names another component, with no file of that name in it (zlib
-    joined into `lib/zlib.c`), is a copy when that component has NAMED_SHARE of its literals (match_named).
-    The path says which way the code went: a project keeps its own files where its own release has them. Two
-    files that each are the other's copy by that rule are neither. Files at the same path in two components
-    (a fork, a renamed project, two projects of one source tree) are no copy either way, so their shared strings stay shared. Two components with FORK_FILES such paths, or with
+    joined into `lib/zlib.c`), is a copy when a release of that component keeps NAMED_SHARE of its literals by
+    the rules above (match_named). The path says which way the code went: a project keeps its own files where
+    its own release has them. Two files that each are the other's copy by that rule are neither. Files at the
+    same path in two components (a fork, a renamed project, two projects of one source tree) are no copy either
+    way, so their shared strings stay shared. Two components with FORK_FILES such paths, or with
     FORK_SHARE of the files of the smaller one, share a source tree and keep all they share, unless the paths
     all sit in one folder not named in GENERIC_DIRS, which is a third project both copied. A copy gives up the
     literals the file it copies has; a literal only the copy has (a local change, or code of its own next to
@@ -947,7 +948,9 @@ def find_copies(where, groups, work, names):
     own = {(cid, bit): where[sha] for cid, _, bit, sha in releases}
     buckets = [open(os.path.join(work, f'match-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
     named = [open(os.path.join(work, f'named-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
-    by_name = {names[c].split(':')[-1].lower().encode(): c for c in names}
+    by_name = collections.defaultdict(list)
+    for c in sorted(names):
+        by_name[names[c].split(':')[-1].lower().encode()].append(c)
     found, largest = {}, collections.Counter()
     try:
         for cid, versioned, bit, sha in releases:
@@ -968,7 +971,7 @@ def find_copies(where, groups, work, names):
                 buckets[hashlib.sha256(base).digest()[0] % MATCH_BUCKETS].write(
                     struct.pack('<IIIHI', cid, bit, no, len(path), len(body)) + path + b''.join(body))
                 if versioned:
-                    for ocid in sorted({by_name[n] for n in named_parts(path) if n in by_name} - {cid}):
+                    for ocid in sorted({o for n in named_parts(path) for o in by_name.get(n, ())} - {cid}):
                         named[ocid % MATCH_BUCKETS].write(struct.pack('<IIIIHI', ocid, cid, bit, no, len(path), len(body)) + path + b''.join(body))
             largest[cid] = max(largest[cid], matchable)
             del keys
@@ -987,13 +990,14 @@ def find_copies(where, groups, work, names):
     forks = {pair for pair, paths in same.items() if one_tree(paths, min(largest[pair[0]], largest[pair[1]]))}
     for a, b in sorted(forks):
         print(f'same source tree: {names[a]} and {names[b]} ({len(same[a, b])} files at the same path)', file=sys.stderr)
+    take(copies, forks, found, False)
     of_release = collections.defaultdict(list)
     for cid, _, bit, sha in releases:
-        of_release[cid].append(sha)
+        of_release[cid].append((bit, sha))
     named_copies = []
     for i in range(MATCH_BUCKETS):
         bucket = os.path.join(work, f'named-{i:02d}')
-        match_named(bucket, of_release, where, forks, named_copies)
+        match_named(bucket, of_release, where, found, forks, named_copies)
         os.remove(bucket)
     # two components whose paths each name the other (z/ in a, a.c in z) say nothing about the way
     pairs = {(cid, o[0][1]) for cid, _, o in named_copies}
@@ -1001,45 +1005,13 @@ def find_copies(where, groups, work, names):
     for cid, members, options in named_copies:
         if (options[0][1], cid) not in pairs:
             merged[cid, tuple(members)] += options
-    copies += [(cid, list(members), options) for (cid, members), options in sorted(merged.items())]
-    for cid, members, options in copies:
-        options = [o for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
-        if not options:
-            continue
-        _, ocid, root, _ = min(options, key=lambda o: (-o[0], o[1], o[2]))
-        mask = 0
-        for o in options:
-            mask |= o[3]
-        for bit, no in members:
-            if (cid, bit) in found:
-                # a match by file name comes first, so the one by the name of a folder or file only adds files
-                found[cid, bit][1].setdefault(no, (root, ocid, mask))
+    # a match by file name comes first, so the one by the name of a folder or file only adds files
+    take([(cid, list(members), options) for (cid, members), options in sorted(merged.items())], forks, found, True)
     out, sha_of = {}, {(cid, bit): sha for cid, _, bit, sha in releases}
     for (cid, bit), (folders, copied) in sorted(found.items()):
         sha = sha_of[cid, bit]
         files, _, keys = read_release_files(where[sha], sha)
-        roots = collections.defaultdict(set)
-        for no, (root, _, _) in copied.items():
-            if root and root.rstrip(b'/').rsplit(b'/', 1)[-1].lower() not in GENERIC_DIRS:
-                roots[root].add(no)
-        gone = {}
-        for no, (_, _, mask) in copied.items():
-            bits = bin(mask)[:1:-1]
-            gone[no] = {k for j, k in enumerate(sorted({keys[i] for i in files[no][1]})) if j < len(bits) and bits[j] == '1'}
-        for root, nos in sorted(roots.items()):
-            inside = [no for no, (p, pos) in enumerate(files) if pos and p.startswith(root) and not under(p, folders)]
-            held = {keys[i] for no in inside for i in files[no][1]}
-            given = set().union(*(gone[no] for no in inside if no in nos))
-            if held and len(given) >= FOLDER_SHARE * len(held):
-                folders.add(root)
-        keep = set()
-        for no, (p, pos) in enumerate(files):
-            if under(p, folders):
-                continue
-            if no in copied:
-                keep.update(i for i in pos if keys[i] not in gone[no])
-            else:
-                keep.update(pos)
+        folders, keep = release_keep(files, keys, folders, copied)
         out[cid, bit] = (sorted(folders), sorted((no, root, ocid) for no, (root, ocid, _) in copied.items()))
         if len(keep) == len(keys):
             continue
@@ -1060,15 +1032,67 @@ def find_copies(where, groups, work, names):
     return out, own
 
 
-def match_named(path, releases, where, forks, copies):
-    """Match the files of one bucket with all the literals of the component their path names.
+def take(copies, forks, found, after):
+    """Record in `found` the copies [(component, [(version bit, file)], options)] of match_bucket or match_named,
+    each as the copy of its best option; with `after`, a file already taken stays as it was."""
+    for cid, members, options in copies:
+        options = [o for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
+        if not options:
+            continue
+        _, ocid, root, _ = min(options, key=lambda o: (-o[0], o[1], o[2]))
+        mask = 0
+        for o in options:
+            mask |= o[3]
+        for bit, no in members:
+            if (cid, bit) in found:
+                if after:
+                    found[cid, bit][1].setdefault(no, (root, ocid, mask))
+                else:
+                    found[cid, bit][1][no] = (root, ocid, mask)
+
+
+def release_keep(files, keys, folders, copied):
+    """(folders left out, positions of the records kept) of one release with its vendor folders and its copied
+    files {file: (copy folder, other component, mask)}."""
+    folders = set(folders)
+    roots = collections.defaultdict(set)
+    for no, (root, _, _) in copied.items():
+        if root and root.rstrip(b'/').rsplit(b'/', 1)[-1].lower() not in GENERIC_DIRS:
+            roots[root].add(no)
+    gone = {}
+    for no, (_, _, mask) in copied.items():
+        bits = bin(mask)[:1:-1]
+        gone[no] = {k for j, k in enumerate(sorted({keys[i] for i in files[no][1]})) if j < len(bits) and bits[j] == '1'}
+    for root, nos in sorted(roots.items()):
+        inside = [no for no, (p, pos) in enumerate(files) if pos and p.startswith(root) and not under(p, folders)]
+        held = {keys[i] for no in inside for i in files[no][1]}
+        given = set().union(*(gone[no] for no in inside if no in nos))
+        if held and len(given) >= FOLDER_SHARE * len(held):
+            folders.add(root)
+    keep = set()
+    for no, (p, pos) in enumerate(files):
+        if under(p, folders):
+            continue
+        if no in copied:
+            keep.update(i for i in pos if keys[i] not in gone[no])
+        else:
+            keep.update(pos)
+    return folders, keep
+
+
+def match_named(path, releases, where, found, forks, copies):
+    """Match the files of one bucket with the literals of the component their path names.
 
     A file under a folder named after another component, or named after it itself (`lib/zlib.c` against zlib),
-    is a copy of that component when its releases together have NAMED_SHARE of the file's literals, also when no
+    is a copy of that component when one of its releases has NAMED_SHARE of the file's literals, also when no
     file of theirs has the same name: a library joined into one file, or files renamed or split. The name gives
     the way. Code of its own that only uses the component (`cups.c` of a printing tool) shares less, as its
-    messages and names are its own, so the share asked for is higher than for a file of the same name. Adds to
-    `copies` as match_bucket does, with the copy folder b'': a match by name alone leaves no folder out whole."""
+    messages and names are its own, so the share asked for is higher than for a file of the same name. Only the
+    literals a release keeps by the rules of match_bucket, as recorded in `found`, count, so a literal the other
+    gave up to this file stays here; a file at a path where the other has one of its literals is no copy.
+    `releases` {component: [(version bit, entry)]}. Adds to `copies` as match_bucket does, with the copy folder
+    b'' and in the mask the literals of every release that has the share: a match by name alone leaves no
+    folder out whole."""
     files = collections.defaultdict(list)
     with open(path, 'rb') as f:
         data = f.read()
@@ -1079,21 +1103,45 @@ def match_named(path, releases, where, forks, copies):
         files[ocid, cid, fpath, data[p:p + 8 * n]].append((bit, no)); p += 8 * n
     del data
     for ocid, group in itertools.groupby(sorted(files.items()), key=lambda e: e[0][0]):
-        group = [(key, members) for key, members in group if (min(key[1], ocid), max(key[1], ocid)) not in forks]
+        group = [(cid, fpath, [keys[i:i + 8] for i in range(0, len(keys), 8)], members)
+                 for (_, cid, fpath, keys), members in group if (min(cid, ocid), max(cid, ocid)) not in forks]
         if not group:
             continue
-        held = set()
-        for sha in releases[ocid]:
+        wanted = {k for _, _, ks, _ in group for k in ks}
+        at = {fpath for _, fpath, _, _ in group}
+        # bit r of in_release[k]: the r-th release of the other keeps literal k; at_path: literals it has at a path
+        in_release, at_path = collections.defaultdict(int), collections.defaultdict(set)
+        for r, (bit, sha) in enumerate(releases[ocid]):
             got = read_release_files(where[sha], sha)
-            if got is not None:
-                held.update(got[2])
-        for (_, cid, _, keys), members in group:
-            ks = [keys[i:i + 8] for i in range(0, len(keys), 8)]
-            shared = sum(1 for k in ks if k in held)
-            if shared < FILE_MIN_STRINGS or shared < NAMED_SHARE * len(ks):
+            if got is None:
                 continue
-            mask = int(''.join('1' if k in held else '0' for k in reversed(ks)), 2)
-            copies.append((cid, sorted(members), [(shared, ocid, b'', mask)]))
+            ofiles, _, okeys = got
+            for opath, pos in ofiles:
+                if opath in at:
+                    at_path[opath].update(okeys[i] for i in pos)
+            if (ocid, bit) in found:
+                kept = {okeys[i] for i in release_keep(ofiles, okeys, *found[ocid, bit])[1]}
+            else:
+                kept = okeys
+            for k in wanted.intersection(kept):
+                in_release[k] |= 1 << r
+            del got, ofiles, okeys, kept
+        for cid, fpath, ks, members in group:
+            need = max(FILE_MIN_STRINGS, NAMED_SHARE * len(ks))
+            if not at_path[fpath].isdisjoint(ks) or sum(1 for k in ks if in_release.get(k)) < need:
+                continue
+            per = collections.Counter()
+            for k in ks:
+                m = in_release.get(k, 0)
+                while m:
+                    per[m.bit_length() - 1] += 1
+                    m &= m - 1
+            close = [r for r, n in per.items() if n >= need]
+            if not close:
+                continue
+            these = sum(1 << r for r in close)
+            mask = int(''.join('1' if in_release.get(k, 0) & these else '0' for k in reversed(ks)), 2)
+            copies.append((cid, sorted(members), [(max(per[r] for r in close), ocid, b'', mask)]))
 
 
 def one_tree(paths, smaller):
