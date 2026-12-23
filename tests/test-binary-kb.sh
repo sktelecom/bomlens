@@ -1784,6 +1784,17 @@ def _():
                                              ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})],
                        lambda kb: no_ring_for(1, 2, 3, 4, 5)(kb) and versions(kb, 'alpha', K[1]) == ['1', '2'])
 
+@check('a release of a ring member that names only a component off it gives a literal up')
+def _():
+    # alpha 2 has too few of the literals of gamma's alpha.c to be on its way round; it names omega only
+    return both_orders('ring-release-off', [('alpha', '1', {'beta.c': ks10(*range(1, 11))}),
+                                            ('alpha', '2', {'omega.c': ks10(1, 2, 3)}),
+                                            ('beta', '1', {'gamma.c': ks10(*range(1, 11))}),
+                                            ('gamma', '1', {'alpha.c': ks10(*range(1, 11))}),
+                                            ('omega', '1', {'beta_unit.c': ks10(*range(1, 11))})],
+                       lambda kb: all(owners(kb, K10[i]) == ['alpha', 'beta', 'gamma'] for i in (1, 5))
+                       and versions(kb, 'alpha', K10[1]) == ['1'])
+
 def string_entry2(cache, sha, strings):
     recs = sorted(map(b.string_record, {x.encode() for x in strings}))
     counts = [0] * b.PARTS

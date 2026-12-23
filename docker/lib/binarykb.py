@@ -1008,10 +1008,10 @@ def find_copies(where, groups, work, names):
     earlier = {r: set(copied) for r, (_, copied) in found.items()}
     # a match by file name comes first, so the one by the name of a folder or file only adds files
     take([(cid, list(members), options) for (cid, members), options in sorted(merged.items())], forks, found, True)
-    # the component each option that passed took the file's literals for, with its own mask
+    # the releases each option that passed took the file's literals for, each with its own mask
     passed = collections.defaultdict(dict)
     for (cid, members), options in merged.items():
-        options = [(o[1], o[3]) for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
+        options = [(o[1], o[4]) for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
         for bit, no in members:
             if (cid, bit) in found and no not in earlier[cid, bit]:
                 passed[cid, bit][no] = options
@@ -1054,7 +1054,8 @@ def take(copies, forks, found, after):
         options = [o for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
         if not options:
             continue
-        _, ocid, root, _ = min(options, key=lambda o: (-o[0], o[1], o[2]))
+        best = min(options, key=lambda o: (-o[0], o[1], o[2]))
+        ocid, root = best[1], best[2]
         mask = 0
         for o in options:
             mask |= o[3]
@@ -1112,12 +1113,14 @@ def ring_owners(releases, where, found, earlier, passed):
 
     A literal is lost only when every component that kept it gave it up by the name rule to another that kept
     it, so the paths that name each other close a ring (a.c in b, b.c in c, c.c in a). Like two components whose
-    paths name each other, a ring says nothing about the way: every component on it keeps the literal, in each
-    release that kept it before the name rule. A component that only names one on the ring still gives it up, and
-    so does one whose path names a component on it that does not have the share of the file's literals.
+    paths name each other, a ring says nothing about the way: every release on it keeps the literal. A ring goes
+    from release to release: a file of one release leads to each release of the component its path names that
+    has the share of the file's literals and keeps the literal. A release that only names one on the ring still
+    gives it up, and so does one whose path names a component on it that does not have the share, also when
+    another release of its component is on the ring.
     `earlier` {(component id, version bit): files copied before the name rule}; `passed` {(component id, version
-    bit): {file: [(other component, mask)]}} every component a file copied by the name rule matched, with the
-    literals of the file that component keeps."""
+    bit): {file: [(other component, [(version bit, mask)])]}} every release a file copied by the name rule
+    matched, with the literals of the file that release keeps."""
     def before(files, keys, folders, copied, r):
         return release_keep(files, keys, folders, {no: c for no, c in copied.items() if no in earlier[r]})[1]
 
@@ -1154,26 +1157,26 @@ def ring_owners(releases, where, found, earlier, passed):
             if keys[i] in lost:
                 holders[keys[i]].add(r)
         for no, options in passed[r].items():
-            for ocid, mask in options:
-                for k in given_keys(files, keys, no, mask) & lost:
-                    ways[k][r[0]].add(ocid)
+            for ocid, each in options:
+                for bit, mask in each:
+                    for k in given_keys(files, keys, no, mask) & lost:
+                        ways[k][r].add((ocid, bit))
         del files, keys
     out = collections.defaultdict(set)
     for k in sorted(lost):
-        comps = {cid for cid, _ in holders[k]}
-        edges = {c: ways[k][c] & comps for c in comps}
+        nodes = holders[k]
+        edges = {r: ways[k][r] & nodes for r in nodes}
         ring = set()
-        for c in sorted(comps):
-            seen, todo = set(), list(edges[c])
+        for r in sorted(nodes):
+            seen, todo = set(), list(edges[r])
             while todo:
                 x = todo.pop()
                 if x not in seen:
                     seen.add(x); todo.extend(edges[x])
-            if c in seen:
-                ring.add(c)
-        for r in holders[k]:
-            if r[0] in (ring or comps):
-                out[r].add(k)
+            if r in seen:
+                ring.add(r)
+        for r in ring or nodes:
+            out[r].add(k)
     return dict(out)
 
 
@@ -1189,7 +1192,7 @@ def match_named(path, releases, where, found, forks, copies):
     gave up to this file stays here; a file at a path where the other has one of its literals is no copy.
     `releases` {component: [(version bit, entry)]}. Adds to `copies` as match_bucket does, with the copy folder
     b'' and in the mask the literals of every release that has the share: a match by name alone leaves no
-    folder out whole."""
+    folder out whole. Each option ends with [(version bit, mask)] of those releases one by one."""
     files = collections.defaultdict(list)
     with open(path, 'rb') as f:
         data = f.read()
@@ -1238,7 +1241,9 @@ def match_named(path, releases, where, found, forks, copies):
                 continue
             these = sum(1 << r for r in close)
             mask = int(''.join('1' if in_release.get(k, 0) & these else '0' for k in reversed(ks)), 2)
-            copies.append((cid, sorted(members), [(max(per[r] for r in close), ocid, b'', mask)]))
+            each = tuple((releases[ocid][r][0], int(''.join('1' if in_release.get(k, 0) >> r & 1 else '0' for k in reversed(ks)), 2))
+                         for r in sorted(close))
+            copies.append((cid, sorted(members), [(max(per[r] for r in close), ocid, b'', mask, each)]))
 
 
 def one_tree(paths, smaller):
