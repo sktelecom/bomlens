@@ -814,7 +814,7 @@ def read_refs(path):
 
 
 DECLARED_HEADER = ('component', 'path', 'original', 'versions')
-VERSION_BOUND = re.compile(r'\s*(>=|<=|>|<|=)\s*([^\s<>=!,]+)\s*')
+VERSION_BOUND = re.compile(r'\s*(>=|<=|>|<|=)\s*([^\s<>=,]+)\s*')
 # one UTF-8 character other than `/`
 DECLARED_CHAR = rb'(?:[\x00-\x2e\x30-\x7f]|[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3})'
 
