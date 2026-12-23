@@ -1578,6 +1578,47 @@ def _():
                                ('a', '2', tarball(w, 'a-2', {'z/f.c': U + Y})), ('z', '2', tarball(w, 'z-2', {'a/f.c': U}))])
     return owners(kb, S[0]) == ['z'] and owners(kb, X[0]) == ['z'] and owners(kb, U[0]) == ['a'] and owners(kb, Y[0]) == ['a']
 
+@check('a file named after a component that joins several of its files is a copy, and its own string stays')
+def _():
+    w = f'{d}/joined/src'
+    INF, UT, OWN = lits('inflate', 6), lits('zutil', 3), ['the one string of the joined file']
+    r, kb = build('joined', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': INF, 'zutil.c': UT, 'libz.h': ['the version of libz']})),
+                             ('app', '1', tarball(w, 'app-1', {'lib/libz.c': INF + UT + OWN, 'lib/own.c': U, 'app.c': lits('app')}))])
+    return (owners(kb, INF[0]) == ['libz'] and owners(kb, UT[2]) == ['libz'] and owners(kb, OWN[0]) == ['app']
+            and owners(kb, U[0]) == ['app'])
+
+@check('a file with another name under a folder named after a component is a copy, and the folder is not left out')
+def _():
+    w = f'{d}/renamed/src'
+    INF = lits('inflate', 6)
+    r, kb = build('renamed', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': INF})),
+                              ('app', '1', tarball(w, 'app-1', {'ext/libz/inflate_all.c': INF, 'ext/libz/glue.c': ['the one string of glue.c'],
+                                                                'app.c': lits('app')}))])
+    return owners(kb, INF[0]) == ['libz'] and owners(kb, 'the one string of glue.c') == ['app'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('code of its own named after a component stays when it shares less than NAMED_SHARE')
+def _():
+    w = f'{d}/wrapper/src'
+    API, OWN = lits('libz api', 6), lits('wrapper own', 2)
+    r, kb = build('wrapper', [('libz', '1', tarball(w, 'libz-1', {'inflate.c': API})),
+                              ('app', '1', tarball(w, 'app-1', {'io/libz.c': API + OWN, 'app.c': lits('app')}))])
+    return owners(kb, API[0]) == ['app', 'libz'] and owners(kb, OWN[0]) == ['app']
+
+@check('a file named after a component of the same source tree stays')
+def _():
+    w = f'{d}/named-fork/src'
+    tree = {f'{TOPS[i % 3]}/{i}.c': lits(f'core {i}') for i in range(10)}
+    T = lits('fork tool')
+    r, kb = build('named-fork', [('aa', '1', tarball(w, 'aa-1', {**tree, 'tools/zz.c': T})), ('zz', '1', tarball(w, 'zz-1', {**tree, 'zz_main.c': T}))])
+    return owners(kb, T[0]) == ['aa', 'zz']
+
+@check('two components whose paths name each other keep what they share')
+def _():
+    w = f'{d}/named-mutual/src'
+    r, kb = build('named-mutual', [('a', '1', tarball(w, 'a-1', {'z.c': S, 'a.c': lits('a only')})),
+                                   ('z', '1', tarball(w, 'z-1', {'a/g.c': S, 'z.c': lits('z only')}))])
+    return owners(kb, S[0]) == ['a', 'z']
+
 def string_entry2(cache, sha, strings):
     recs = sorted(map(b.string_record, {x.encode() for x in strings}))
     counts = [0] * b.PARTS

@@ -877,6 +877,7 @@ VENDOR_DIRS = frozenset(b'deps third_party third-party thirdparty 3rdparty vendo
 GENERIC_DIRS = frozenset(b'src source sources lib libs include inc common'.split())
 FILE_MIN_STRINGS = 3      # a source file with fewer literals is never matched with another
 FILE_SHARE = 0.5          # part of a file's literals that another file must have for the two to match
+NAMED_SHARE = 0.9         # part of a file's literals that the component its path names must have when no file of its name matches
 FOLDER_SHARE = 0.5        # part of the literals of a folder's files that its copies give up for the whole folder to be a copy
 POSTING_CAP = 256         # a literal that files of one name have in more components than this proposes no match
 FORK_FILES = 10           # two components with this many matching files at the same path share a source tree,
@@ -928,10 +929,11 @@ def find_copies(where, groups, work, names):
     A source file of one component is a copy of a file of another component or background package when the
     other's path is the end of its path below more folders (`mbedtls/library/ssl_tls.c` against
     `library/ssl_tls.c`), or it sits under a folder named after the other, and the other has at least
-    FILE_SHARE of its literals. The path says which way the code went: a project keeps its own files where
-    its own release has them. Two files that each are the other's copy by that rule are neither. Files at
-    the same path in two components (a fork, a renamed project, two projects of one source tree) are no copy
-    either way, so their shared strings stay shared. Two components with FORK_FILES such paths, or with
+    FILE_SHARE of its literals. A file whose path names another component, with no file of that name in it (zlib
+    joined into `lib/zlib.c`), is a copy when that component has NAMED_SHARE of its literals (match_named).
+    The path says which way the code went: a project keeps its own files where its own release has them. Two
+    files that each are the other's copy by that rule are neither. Files at the same path in two components
+    (a fork, a renamed project, two projects of one source tree) are no copy either way, so their shared strings stay shared. Two components with FORK_FILES such paths, or with
     FORK_SHARE of the files of the smaller one, share a source tree and keep all they share, unless the paths
     all sit in one folder not named in GENERIC_DIRS, which is a third project both copied. A copy gives up the
     literals the file it copies has; a literal only the copy has (a local change, or code of its own next to
@@ -944,6 +946,8 @@ def find_copies(where, groups, work, names):
     releases = [(cid, versioned, bit, sha) for cid, versioned, shas in groups for bit, sha in enumerate(shas)]
     own = {(cid, bit): where[sha] for cid, _, bit, sha in releases}
     buckets = [open(os.path.join(work, f'match-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
+    named = [open(os.path.join(work, f'named-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
+    by_name = {names[c].split(':')[-1].lower().encode(): c for c in names}
     found, largest = {}, collections.Counter()
     try:
         for cid, versioned, bit, sha in releases:
@@ -963,10 +967,13 @@ def find_copies(where, groups, work, names):
                 body = sorted({keys[i] for i in pos})
                 buckets[hashlib.sha256(base).digest()[0] % MATCH_BUCKETS].write(
                     struct.pack('<IIIHI', cid, bit, no, len(path), len(body)) + path + b''.join(body))
+                if versioned:
+                    for ocid in sorted({by_name[n] for n in named_parts(path) if n in by_name} - {cid}):
+                        named[ocid % MATCH_BUCKETS].write(struct.pack('<IIIIHI', ocid, cid, bit, no, len(path), len(body)) + path + b''.join(body))
             largest[cid] = max(largest[cid], matchable)
             del keys
     finally:
-        for f in buckets:
+        for f in buckets + named:
             f.close()
     # A file's matches are all in the bucket of its name, so each bucket is reduced to its result at once.
     copies, same, capped = [], collections.defaultdict(set), [0, 0, 0]
@@ -980,6 +987,21 @@ def find_copies(where, groups, work, names):
     forks = {pair for pair, paths in same.items() if one_tree(paths, min(largest[pair[0]], largest[pair[1]]))}
     for a, b in sorted(forks):
         print(f'same source tree: {names[a]} and {names[b]} ({len(same[a, b])} files at the same path)', file=sys.stderr)
+    of_release = collections.defaultdict(list)
+    for cid, _, bit, sha in releases:
+        of_release[cid].append(sha)
+    named_copies = []
+    for i in range(MATCH_BUCKETS):
+        bucket = os.path.join(work, f'named-{i:02d}')
+        match_named(bucket, of_release, where, forks, named_copies)
+        os.remove(bucket)
+    # two components whose paths each name the other (z/ in a, a.c in z) say nothing about the way
+    pairs = {(cid, o[0][1]) for cid, _, o in named_copies}
+    merged = collections.defaultdict(list)
+    for cid, members, options in named_copies:
+        if (options[0][1], cid) not in pairs:
+            merged[cid, tuple(members)] += options
+    copies += [(cid, list(members), options) for (cid, members), options in sorted(merged.items())]
     for cid, members, options in copies:
         options = [o for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
         if not options:
@@ -990,14 +1012,15 @@ def find_copies(where, groups, work, names):
             mask |= o[3]
         for bit, no in members:
             if (cid, bit) in found:
-                found[cid, bit][1][no] = (root, ocid, mask)
+                # a match by file name comes first, so the one by the name of a folder or file only adds files
+                found[cid, bit][1].setdefault(no, (root, ocid, mask))
     out, sha_of = {}, {(cid, bit): sha for cid, _, bit, sha in releases}
     for (cid, bit), (folders, copied) in sorted(found.items()):
         sha = sha_of[cid, bit]
         files, _, keys = read_release_files(where[sha], sha)
         roots = collections.defaultdict(set)
         for no, (root, _, _) in copied.items():
-            if root.rstrip(b'/').rsplit(b'/', 1)[-1].lower() not in GENERIC_DIRS:
+            if root and root.rstrip(b'/').rsplit(b'/', 1)[-1].lower() not in GENERIC_DIRS:
                 roots[root].add(no)
         gone = {}
         for no, (_, _, mask) in copied.items():
@@ -1037,6 +1060,42 @@ def find_copies(where, groups, work, names):
     return out, own
 
 
+def match_named(path, releases, where, forks, copies):
+    """Match the files of one bucket with all the literals of the component their path names.
+
+    A file under a folder named after another component, or named after it itself (`lib/zlib.c` against zlib),
+    is a copy of that component when its releases together have NAMED_SHARE of the file's literals, also when no
+    file of theirs has the same name: a library joined into one file, or files renamed or split. The name gives
+    the way. Code of its own that only uses the component (`cups.c` of a printing tool) shares less, as its
+    messages and names are its own, so the share asked for is higher than for a file of the same name. Adds to
+    `copies` as match_bucket does, with the copy folder b'': a match by name alone leaves no folder out whole."""
+    files = collections.defaultdict(list)
+    with open(path, 'rb') as f:
+        data = f.read()
+    p = 0
+    while p < len(data):
+        ocid, cid, bit, no, size, n = struct.unpack_from('<IIIIHI', data, p); p += 22
+        fpath = data[p:p + size]; p += size
+        files[ocid, cid, fpath, data[p:p + 8 * n]].append((bit, no)); p += 8 * n
+    del data
+    for ocid, group in itertools.groupby(sorted(files.items()), key=lambda e: e[0][0]):
+        group = [(key, members) for key, members in group if (min(key[1], ocid), max(key[1], ocid)) not in forks]
+        if not group:
+            continue
+        held = set()
+        for sha in releases[ocid]:
+            got = read_release_files(where[sha], sha)
+            if got is not None:
+                held.update(got[2])
+        for (_, cid, _, keys), members in group:
+            ks = [keys[i:i + 8] for i in range(0, len(keys), 8)]
+            shared = sum(1 for k in ks if k in held)
+            if shared < FILE_MIN_STRINGS or shared < NAMED_SHARE * len(ks):
+                continue
+            mask = int(''.join('1' if k in held else '0' for k in reversed(ks)), 2)
+            copies.append((cid, sorted(members), [(shared, ocid, b'', mask)]))
+
+
 def one_tree(paths, smaller):
     """Whether two components with matching files at these paths share a source tree; `smaller` is the number of
     files the smaller one's largest release could match."""
@@ -1045,6 +1104,14 @@ def one_tree(paths, smaller):
     # files that all sit in one folder (zlib/ in two programs) are a project both copied, not one tree
     common = itertools.takewhile(lambda parts: len(set(parts)) == 1, zip(*(p.split(b'/')[:-1] for p in paths)))
     return all(parts[0].lower() in GENERIC_DIRS for parts in common)
+
+
+def named_parts(path):
+    """The names a path gives to a project it may hold: every folder (`zlib/`, `expat-2.5.0/`) and the file name
+    without its extension (`zlib.c`), whole and up to each `-` or `_`, in lower case."""
+    parts = path.lower().split(b'/')
+    parts[-1] = parts[-1].rsplit(b'.', 1)[0]
+    return {part[:i] for part in parts for i in range(1, len(part) + 1) if i == len(part) or part[i:i + 1] in (b'-', b'_')}
 
 
 def named_after(path, name):
