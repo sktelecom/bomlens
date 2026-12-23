@@ -1802,7 +1802,8 @@ if [ "$have_image" != 1 ]; then
 else
     w="$(mktemp -d "$WORK_ROOT/mrg.XXXXXX")"
     # Two overlapping CycloneDX layers: {express,lodash} + {lodash,express,axios}.
-    # The union has three unique purls — the shared two must dedupe.
+    # The union has three unique purls: the shared two must dedupe. Each layer's
+    # own root (supplier-app, webapp) is kept too, marked bomlens:layerRoot.
     cp "$FIX/good-cyclonedx.json" "$w/layer-a.json"
     cp "$FIX/cdxgen-node-managed.json" "$w/layer-b.json"
     ( cd "$w" && SBOM_SCANNER_IMAGE="$SCANNER_IMG" bash "$SCAN" \
@@ -1814,12 +1815,18 @@ else
         fail "merge: valid CycloneDX produced" "$(tail -5 "$w/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w"
     fi
     if [ -f "$bom" ]; then
-        ntotal="$(jq '.components | length' "$bom" 2>/dev/null)"
+        roots="$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")) | .name] | sort' "$bom" 2>/dev/null)"
+        ntotal="$(jq '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true") | not)] | length' "$bom" 2>/dev/null)"
         nuniq="$(jq '[.components[].purl] | map(select(.)) | unique | length' "$bom" 2>/dev/null)"
         if [ "${ntotal:-0}" = "3" ] && [ "${nuniq:-0}" = "3" ]; then
             pass "merge: deduped overlapping layers by purl (3 unique)"
         else
-            fail "merge: deduped overlapping layers by purl" "got total=$ntotal unique=$nuniq (expected 3/3)"
+            fail "merge: deduped overlapping layers by purl" "got total=$ntotal unique=$nuniq (expected 3/3, layer roots not counted)"
+        fi
+        if [ "$roots" = '["supplier-app","webapp"]' ]; then
+            pass "merge: each layer root is kept as a component"
+        else
+            fail "merge: each layer root is kept as a component" "got $roots (expected supplier-app and webapp)"
         fi
     fi
     rm -rf "$w"
