@@ -10400,6 +10400,9 @@ class Handler(BaseHTTPRequestHandler):
             env.pop(_dc_name, None)
         # Set only when this scan took its folder's lock (hold_source_folder).
         env.pop(SOURCE_LOCK_ENV, None)
+        # Settings meant for tests never reach a scan.
+        for _test_name in [n for n in env if n.startswith("BOMLENS_TEST_")]:
+            env.pop(_test_name)
         env.update({
             # Tells this run's entrypoint.sh it may sweep known-suffix
             # leftovers of an earlier scan of the same project/version before

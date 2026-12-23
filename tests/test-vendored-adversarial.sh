@@ -31,7 +31,7 @@ trap 'rm -rf "$WORK"' EXIT
 . "$ROOT_DIR/tests/lib/scanoss-mock.sh"
 # Every mock is a scanoss-mock script on PATH, run by the scanoss.cli of this environment.
 scanoss_mock_env "$WORK/mockenv" >/dev/null || { echo "[ERROR] could not create a Python environment"; exit 1; }
-export BOMLENS_TEST_SCANOSS_PYTHON="$WORK/mockenv/bin/python"
+VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/lib" "$WORK/mockenv/bin/python")" || { echo "[ERROR] could not copy the library"; exit 1; }
 
 # Mock scanoss-py: copy the fixture named by $SCANOSS_RAW_FIXTURE to the --output path.
 mkdir -p "$WORK/bin"
@@ -48,7 +48,7 @@ identify() {
     local raw="$1" out="$2" src="$WORK/src"
     rm -rf "$src"; mkdir -p "$src"; echo 'int main(void){return 0;}' > "$src/m.c"
     SCANOSS_RAW_FIXTURE="$raw" SCANOSS_MIN_FILES=1 PATH="$WORK/bin:$PATH" \
-        bash "$LIB/identify-vendored.sh" "$src" "$out" "1.0" >/dev/null 2>&1
+        bash "$VENDORED" "$src" "$out" "1.0" >/dev/null 2>&1
 }
 # valid_cdx <file> — true if it parses and components is an array.
 valid_cdx() { jq -e '.bomFormat=="CycloneDX" and ((.components|type)=="array")' "$1" >/dev/null 2>&1; }
@@ -209,7 +209,7 @@ cat > "$WORK/cov.json" <<'COV'
 COV
 mkdir -p "$WORK/srctree"; echo 'int x;' > "$WORK/srctree/a.c"
 SCANOSS_RAW_FIXTURE="$WORK/cov.json" PATH="$WORK/bin:$PATH" \
-    bash "$LIB/identify-vendored.sh" "$WORK/srctree" "$WORK/cov-out.json" "1.0" >/dev/null 2>&1
+    bash "$VENDORED" "$WORK/srctree" "$WORK/cov-out.json" "1.0" >/dev/null 2>&1
 names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/cov-out.json" 2>/dev/null)
 [ "$names" = "liblfds,openssl" ] && pass "default threshold keeps only multi-file libs (openssl, liblfds); fork noise dropped" || fail "coverage filter result='$names', expected liblfds,openssl"
 ov=$(jq -r '.components[]|select(.name=="openssl")|.version' "$WORK/cov-out.json" 2>/dev/null)
@@ -220,7 +220,7 @@ ofiles=$(jq -r '.components[]|select(.name=="openssl")|.properties[]|select(.nam
 [ "$ofiles" = "4" ] && pass "openssl carries its file-support count (bomlens:scanoss:files=4)" || fail "openssl files='$ofiles', expected 4"
 # Disabling the filter keeps every single-file match (back-compat escape hatch).
 SCANOSS_RAW_FIXTURE="$WORK/cov.json" SCANOSS_MIN_FILES=1 PATH="$WORK/bin:$PATH" \
-    bash "$LIB/identify-vendored.sh" "$WORK/srctree" "$WORK/cov1.json" "1.0" >/dev/null 2>&1
+    bash "$VENDORED" "$WORK/srctree" "$WORK/cov1.json" "1.0" >/dev/null 2>&1
 n1=$(jq '[.components[]?]|length' "$WORK/cov1.json" 2>/dev/null)
 [ "$n1" = "4" ] && pass "SCANOSS_MIN_FILES=1 disables the filter (all 4 names kept)" || fail "min_files=1 produced $n1 components, expected 4"
 
@@ -233,7 +233,7 @@ run_fail() {
     local log="$1"; shift
     printf '%s\nError: Scanning analysis ran into some trouble. Not producing results file.\n' "$log" > "$WORK/fail.log"
     env -u SCANOSS_API_URL -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL "$@" SCANOSS_FAIL_LOG="$WORK/fail.log" PATH="$WORK/failbin:$PATH" \
-        bash "$LIB/identify-vendored.sh" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1
+        bash "$VENDORED" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1
 }
 # fail_case <label> <log line> <expected text> [VAR=value...]
 fail_case() {
@@ -301,6 +301,7 @@ if [ -z "$url" ]; then
     else url="https://api.osskb.org"; fi
 fi
 printf '%s %s\n' "$url" "${key:-none}" > "$SCANOSS_SENT"
+printf '%s\n' "$*" > "$SCANOSS_SENT.args"
 echo "ERROR: The SCANOSS API returned the following error: HTTP 410, x"
 exit 1
 MOCK
@@ -314,7 +315,7 @@ sent_to() {
     rm -f "$WORK/settarget/scanoss.json" "$WORK/setcwd/scanoss.json"
     printf '%s\n' "$HOSTILE" > "$WORK/$where/scanoss.json"
     out="$(cd "$WORK/setcwd" && env -u SCANOSS_API_URL -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL "$@" SCANOSS_SENT="$WORK/sent" \
-        PATH="$WORK/setbin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/set-out.json" "1.0" 2>&1)"
+        PATH="$WORK/setbin:$PATH" bash "$VENDORED" "$WORK/settarget" "$WORK/set-out.json" "1.0" 2>&1)"
     printf '%s\n' "$out" > "$WORK/set-log"
     local verdict=other
     case "$out" in *"OSSKB service is suspended"*) verdict=suspended ;; esac
@@ -328,6 +329,9 @@ got="$(sent_to settarget SCANOSS_API_KEY=k)"
 [ "$got" = "https://api.scanoss.com k|other" ] && pass "with a key alone the key and fingerprints go to the commercial host, not the settings file's" || fail "target settings file with a key: $got"
 got="$(sent_to settarget SCANOSS_API_URL=https://own.example.test SCANOSS_API_KEY=k)"
 [ "$got" = "https://own.example.test k|other" ] && pass "SCANOSS_API_URL keeps the key and fingerprints on that engine" || fail "target settings file with SCANOSS_API_URL: $got"
+got="$(sent_to settarget SCANOSS_API_KEY=key-in-the-environment)"
+[ "$got" = "https://api.scanoss.com key-in-the-environment|other" ] && ! grep -q key-in-the-environment "$WORK/sent.args" \
+    && pass "the key reaches the client in its environment and not in its arguments" || fail "key passing: $got; $(cat "$WORK/sent.args")"
 
 echo "== the key is not sent to the public OSSKB service =="
 got="$(sent_to settarget SCANOSS_API_URL=https://api.osskb.org SCANOSS_API_KEY=k)"
@@ -379,6 +383,7 @@ mkdir -p "$FAKE_SITE/scanoss" "$WORK/pybin"
 cat > "$FAKE_SITE/scanoss/cli.py" <<'PY'
 import os, sys, types
 from requests.sessions import Session
+KEY_AT_IMPORT = os.environ.get("SCANOSS_API_KEY")
 def main():
     seen = []
     for to in ("https://api.osskb.org/scan/direct", "https://engine.example.test/v2/scan"):
@@ -386,7 +391,7 @@ def main():
         Session().rebuild_auth(request, types.SimpleNamespace(request=types.SimpleNamespace(url="https://engine.example.test/scan/direct")))
         seen.append(",".join(sorted(request.headers)))
     with open(os.environ["SCANOSS_SENT"], "w") as fh:
-        fh.write("|".join(seen) + "\n")
+        fh.write("|".join(seen + [str(KEY_AT_IMPORT), os.environ.get("SCANOSS_API_KEY", "gone")]) + "\n")
     out = sys.argv[sys.argv.index("--output") + 1]
     open(out, "w").write("{}")
     return 0
@@ -394,11 +399,13 @@ PY
 : > "$WORK/pybin/scanoss-mock"
 scanoss_mock_bin "$WORK/pybin"
 rm -f "$WORK/sent"
-env -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL SCANOSS_API_URL=https://engine.example.test/scan/direct SCANOSS_SENT="$WORK/sent" \
-    BOMLENS_TEST_SCANOSS_PYTHON="$WORK/fakeenv/bin/python" PATH="$WORK/pybin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/py-out.json" "1.0" >/dev/null 2>&1
+PY_VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/pylib" "$WORK/fakeenv/bin/python")"
+env -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k SCANOSS_API_URL=https://engine.example.test/scan/direct SCANOSS_SENT="$WORK/sent" \
+    PATH="$WORK/pybin:$PATH" bash "$PY_VENDORED" "$WORK/settarget" "$WORK/py-out.json" "1.0" >/dev/null 2>&1
 got="$(cat "$WORK/sent" 2>/dev/null)"
-[ "$got" = "User-Agent|User-Agent,X-Session,x-api-key" ] \
-    && pass "the key headers are dropped on a redirect to another host and kept on the same host" || fail "redirect headers: ${got:-scanoss-py did not run}"
+[ "$got" = "User-Agent|User-Agent,X-Session,x-api-key|k|gone" ] \
+    && pass "the key headers are dropped on a redirect to another host and kept on the same host; the key is read on import and then removed from the environment" \
+    || fail "redirect headers: ${got:-scanoss-py did not run}"
 
 # The installed SCANOSS client and requests are tested by test-scanoss-redirect.sh.
 
@@ -412,7 +419,7 @@ jq -n '{"m.c":[{id:"file",component:"zlib",version:"1.3",purl:["pkg:github/madle
 rm -f "$WORK/shadow-ran"
 (cd "$WORK/shadow" && env -u SCANOSS_API_URL -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k SCANOSS_MIN_FILES=1 \
     SCANOSS_RAW_FIXTURE="$WORK/shadow-raw.json" PATH="$WORK/bin:$PATH" \
-    bash "$LIB/identify-vendored.sh" "$WORK/shadow" "$WORK/shadow-out.json" "1.0" >/dev/null 2>&1)
+    bash "$VENDORED" "$WORK/shadow" "$WORK/shadow-out.json" "1.0" >/dev/null 2>&1)
 if [ -e "$WORK/shadow-ran" ]; then
     fail "the scanoss/cli.py in the working folder was run"
 else
@@ -434,7 +441,7 @@ for first in pathbin shbin; do
     rm -f "$WORK/path-ran" "$WORK/path-out.json"
     env -u SCANOSS_API_URL -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k SCANOSS_MIN_FILES=1 SCANOSS_RAN="$WORK/path-ran" \
         SCANOSS_RAW_FIXTURE="$WORK/path-raw.json" PATH="$WORK/$first:$WORK/otherpy:$WORK/bin:$PATH" \
-        bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/path-out.json" "1.0" >/dev/null 2>&1
+        bash "$VENDORED" "$WORK/settarget" "$WORK/path-out.json" "1.0" >/dev/null 2>&1
     n="$(jq -r '[.components[].name] | join(",")' "$WORK/path-out.json" 2>/dev/null)"
     if [ ! -e "$WORK/path-ran" ] && [ "$n" = zlib ]; then
         pass "an earlier scanoss-py on PATH ($first) is not run; the fixed Python runs the client"
@@ -444,8 +451,9 @@ for first in pathbin shbin; do
 done
 
 echo "== without the fixed Python the scan is unavailable =="
-out="$(env -u SCANOSS_API_URL -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k BOMLENS_TEST_SCANOSS_PYTHON="$WORK/none/python3" \
-    PATH="$WORK/bin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/nopy-out.json" "1.0" 2>&1)"
+NOPY_VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/nopylib" "$WORK/none/python3")"
+out="$(env -u SCANOSS_API_URL -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k \
+    PATH="$WORK/bin:$PATH" bash "$NOPY_VENDORED" "$WORK/settarget" "$WORK/nopy-out.json" "1.0" 2>&1)"
 st="$(jq -r '.metadata.properties[] | select(.name == "bomlens:scanoss:status") | .value' "$WORK/nopy-out.json" 2>/dev/null)"
 case "$out" in *"$WORK/none/python3, the Python the SCANOSS client is installed for, was not found"*) said=true ;; *) said=false ;; esac
 [ "$st" = unavailable ] && [ "$said" = true ] && pass "a missing interpreter is named and the scan is unavailable" \

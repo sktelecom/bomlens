@@ -10013,6 +10013,30 @@ finally:
     proc.terminate()
     proc.wait()
 
+# a test-only setting in the server's environment reaches neither run-scan nor the separate containers' arguments
+env_out = os.path.join(WORK, "og-run-scan.env")
+stub = os.path.join(WORK, "env-run-scan")
+with open(stub, "w") as fh:
+    fh.write("#!/bin/sh\nenv > '%s'\n" % env_out)
+os.chmod(stub, 0o755)
+proc, web = start(key=None, SBOM_RUN_SCAN=stub, SBOM_UI_HOST_DIR=WORK, SBOM_DOCKER_SOCK=os.path.join(WORK, "no-such.sock"),
+                  BOMLENS_TEST_SCANOSS_PYTHON=os.path.join(WORK, "sentinel-python"))
+try:
+    scan_with()
+    with open(env_out) as fh:
+        names = [line.split("=", 1)[0] for line in fh]
+    passed = []
+    for rel in ("scripts/bomlens.sh", "electron/lib/container.mjs", "docker/web/server.py"):
+        with open(os.path.join(ROOT, rel)) as fh:
+            passed += [rel for line in fh if "BOMLENS_TEST_" in line and not line.lstrip().startswith("#")
+                       and 'startswith("BOMLENS_TEST_")' not in line]
+    check("a BOMLENS_TEST_ setting of the server does not reach run-scan or the separate containers",
+          "PROJECT_NAME" in names and not [n for n in names if n.startswith("BOMLENS_TEST_")] and not passed,
+          ([n for n in names if n.startswith("BOMLENS_")], passed))
+finally:
+    proc.terminate()
+    proc.wait()
+
 import importlib.util
 spec = importlib.util.spec_from_file_location("match_origin", os.path.join(ROOT, "docker/lib/match-origin.py"))
 mod = importlib.util.module_from_spec(spec)

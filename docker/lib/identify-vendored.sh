@@ -30,15 +30,16 @@
 #
 # The client runs with the image's Python, the one the Dockerfile installs scanoss into
 # (/usr/local/bin/python3), never with the interpreter a scanoss-py on PATH names.
-# BOMLENS_TEST_SCANOSS_PYTHON names another interpreter for tests only; the image does not set it.
 set -e
+# -I keeps the working folder (the scan target) and PYTHON* variables out of the module search path.
+SCANOSS_PYTHON=/usr/local/bin/python3
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=docker/lib/cdx-version.sh
 . "$SCRIPT_DIR/cdx-version.sh"
 
-# The key is passed only on the scanoss-py command line, as decided below. The client's own variables are
-# cleared before any Python runs, so that neither it nor anything it imports reads them.
+# The key reaches only the scanoss-py process, in its environment, as decided below. The client's own
+# variables are cleared before any Python runs, so that no other process reads them.
 GIVEN_KEY="${SCANOSS_API_KEY:-}"
 SCAN_KEY="$GIVEN_KEY"
 unset SCANOSS_API_KEY SCANOSS_SCAN_URL
@@ -94,8 +95,6 @@ if ! command -v jq >/dev/null 2>&1; then
     echo "[vendored] ERROR: jq not installed in this image." >&2
     exit 1
 fi
-# -I keeps the working folder (the scan target) and PYTHON* variables out of the module search path.
-SCANOSS_PYTHON="${BOMLENS_TEST_SCANOSS_PYTHON:-/usr/local/bin/python3}"
 if [ ! -x "$SCANOSS_PYTHON" ]; then
     echo "[vendored] WARN: $SCANOSS_PYTHON, the Python the SCANOSS client is installed for, was not found; no vendored components." >&2
     write_empty "unavailable"
@@ -134,7 +133,7 @@ SKIP_ARGS+=(--skip-size 256)
 # --skip-settings-file: scanoss-py otherwise reads a scanoss.json from the scanned folder or the current folder,
 # which can set the address that receives the fingerprints and the key. Only SCANOSS_API_URL chooses it:
 # the client's own SCANOSS_SCAN_URL and SCANOSS_API_KEY variables are cleared at the start, and the key is
-# passed only when SCANOSS_API_URL does not name the public OSSKB service.
+# given back only when SCANOSS_API_URL does not name the public OSSKB service.
 # Snippet matching is off by default: whole-file matches only. SCANOSS_SNIPPETS=true also asks for partial
 # matches, which the review page (snippet-review.py) shows; they never become components without a decision.
 SNIPPET_ARG="--skip-snippets"
@@ -153,11 +152,11 @@ if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.os
     SCAN_KEY=""
 fi
 # scanoss-py runs through scanoss_client.py, so that a redirect to another host gets no key headers.
+# The key is in that process's environment, where scanoss-py reads it, and not in its argument list.
 SCAN_OK=true
 # shellcheck disable=SC2086
-"$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
-        ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
-        ${SCAN_KEY:+--key "$SCAN_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
+SCANOSS_API_KEY="$SCAN_KEY" "$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+        ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
 for f in bad_request-*.txt; do
     if [ -f "$f" ] && ! grep -qxF -- "$f" "$WORK/dumps-before"; then rm -f -- "$f"; fi
 done

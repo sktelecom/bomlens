@@ -15,6 +15,11 @@
 # limitations under the License.
 
 set -e
+# Settings meant for tests never reach a scan.
+for _test_var in $(compgen -e); do
+    case "$_test_var" in BOMLENS_TEST_*) unset "$_test_var" ;; esac
+done
+unset _test_var
 
 # ========================================================
 # Post-processing entrypoint (2-stage architecture)

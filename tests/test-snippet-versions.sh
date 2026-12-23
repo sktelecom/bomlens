@@ -77,7 +77,7 @@ out="$(py)"
 # shellcheck source=tests/lib/scanoss-mock.sh
 . "$(dirname "$0")/lib/scanoss-mock.sh"
 scanoss_mock_env "$TMP/mockenv" >/dev/null
-export BOMLENS_TEST_SCANOSS_PYTHON="$TMP/mockenv/bin/python"
+VENDORED="$(scanoss_mock_lib "$LIB" "$TMP/vendored-lib" "$TMP/mockenv/bin/python")"
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
@@ -88,25 +88,35 @@ cp "$RAW_FIXTURE" "$out"
 MOCK
 scanoss_mock_bin "$TMP/bin"
 jq 'del(."../kb.csv") | ."middle.c"[0] |= del(.version_candidates)' "$TMP/raw.json" > "$TMP/fixture.json"
-scan() { env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" RAW_FIXTURE="$TMP/fixture.json" SCANOSS_RAW_OUT="$TMP/kept.json" "$@" bash "$LIB/identify-vendored.sh" "$TMP/tree" "$TMP/vend.json" 1.0 >/dev/null 2>&1; }
+scan() { env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" RAW_FIXTURE="$TMP/fixture.json" SCANOSS_RAW_OUT="$TMP/kept.json" "$@" bash "$VENDORED" "$TMP/tree" "$TMP/vend.json" 1.0 >/dev/null 2>&1; }
 scan SCANOSS_VERSION_INDEX="$IDX"
 grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq '."middle.c"[0] | has("version_candidates")' "$TMP/kept.json")" = "false" ] \
     && pass "partial matching is off unless asked, and the index is then not applied" || fail "default scan" "$(cat "$TMP/args")"
 scan SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX="$IDX"
 ! grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq -c '."middle.c"[0].version_candidates' "$TMP/kept.json")" = '["1.0","2.0"]' ] \
     && pass "with partial matching the kept result carries the candidates" || fail "snippet scan" "$(cat "$TMP/kept.json" 2>/dev/null)"
+# The error names the key, and only when the client has it.
 cat > "$TMP/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
-key=""; prev=""
-for a in "$@"; do [ "$prev" = "--key" ] && key="$a"; prev="$a"; done
+printf '%s\n' "$*" > "$ARGS_OUT"
+[ "${SCANOSS_API_KEY:-}" = sekret ] || { echo "ERROR: the client got no key"; exit 1; }
 echo fingerprints > bad_request-1.txt
-echo "ERROR: HTTP 504 OSSKB is at capacity, key $key"
+if [ "${MOCK_ERROR:-}" = generic ]; then
+    echo "ERROR: connection reset while sending key $SCANOSS_API_KEY"
+else
+    echo "ERROR: HTTP 504 OSSKB is at capacity, key $SCANOSS_API_KEY"
+fi
 exit 1
 MOCK
 mkdir -p "$TMP/cwd"; echo old > "$TMP/cwd/bad_request-old.txt"; touch -t 200001010000 "$TMP/cwd/bad_request-old.txt"
-log="$(cd "$TMP/cwd" && env PATH="$TMP/bin:$PATH" SCANOSS_API_KEY=sekret bash "$LIB/identify-vendored.sh" "$TMP/tree" "$TMP/vend.json" 1.0 2>&1)"
-grep -q 'HTTP 504' <<<"$log" && ! grep -q sekret <<<"$log" && [ "$(ls "$TMP/cwd")" = "bad_request-old.txt" ] \
+log="$(cd "$TMP/cwd" && env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" SCANOSS_API_KEY=sekret bash "$VENDORED" "$TMP/tree" "$TMP/vend.json" 1.0 2>&1)"
+grep -q 'busy or unavailable (HTTP 504)' <<<"$log" && ! grep -q sekret <<<"$log" && [ "$(ls "$TMP/cwd")" = "bad_request-old.txt" ] \
     && pass "a failed scan names the cause without the key and leaves no request dump" || fail "failed scan" "$log"
+log="$(cd "$TMP/cwd" && env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" MOCK_ERROR=generic SCANOSS_API_KEY=sekret bash "$VENDORED" "$TMP/tree" "$TMP/vend.json" 1.0 2>&1)"
+grep -qF 'scanoss-py said: ERROR: connection reset while sending key ***' <<<"$log" && ! grep -q sekret <<<"$log" \
+    && pass "an error without a status code is quoted with the key masked" || fail "generic error" "$log"
+grep -q -- '--output' "$TMP/args" && ! grep -q sekret "$TMP/args" \
+    && pass "the key reaches the client in its environment, not in its arguments" || fail "client arguments" "$(cat "$TMP/args")"
 
 echo
 echo "snippet versions: $PASS passed, $FAIL failed"

@@ -5,12 +5,13 @@
 #
 # test-scanoss-redirect.sh: identify-vendored.sh with the installed SCANOSS client and requests.
 #
-# Only the transport is replaced: it answers with redirects and records every request, so this needs no
-# network. The scan runs from inside the scan target, as in the image (/src), and the target holds a scanoss
-# package of its own. Each case asserts which requests carry the key headers.
+# The match service is a server on this machine that answers with redirects and records every request, so
+# this needs no network. 127.0.0.1 and localhost name that one server as two hosts. The scan runs from
+# inside the scan target, as in the image (/src), and the target holds a scanoss package of its own. Each
+# case asserts which requests carry the key headers.
 #
 #   SCANOSS_TEST_PY        the Python the SCANOSS client is installed for (default: /usr/local/bin/python3,
-#                          the one identify-vendored.sh uses in the image)
+#                          the one identify-vendored.sh uses in the image; that script then runs unchanged)
 #   SCANOSS_TEST_REQUIRED  true: a missing client is a failure, not a skip
 #   SBOM_LIB               the library under test (default: docker/lib of this checkout)
 set -u
@@ -23,8 +24,7 @@ pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); return 0; }
 
 SCAN_PY="${SCANOSS_TEST_PY:-/usr/local/bin/python3}"
-# shellcheck disable=SC2086
-if [ -z "$SCAN_PY" ] || ! $SCAN_PY -I -c 'import scanoss.scanossapi, requests' 2>/dev/null; then
+if [ -z "$SCAN_PY" ] || ! "$SCAN_PY" -I -c 'import scanoss.scanossapi, requests' 2>/dev/null; then
     if [ "${SCANOSS_TEST_REQUIRED:-}" = true ]; then
         echo "  FAIL: no SCANOSS client and requests for ${SCAN_PY:-any Python}"
         exit 1
@@ -34,61 +34,80 @@ if [ -z "$SCAN_PY" ] || ! $SCAN_PY -I -c 'import scanoss.scanossapi, requests' 2
 fi
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+SERVER_PID=""
+trap '[ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 
-# An environment of its own whose site-packages adds the client's and replaces the transport, so that the
-# client still runs with -I. identify-vendored.sh runs it through BOMLENS_TEST_SCANOSS_PYTHON; the scanoss-py
-# below only has to be on PATH.
-# shellcheck disable=SC2086
-$SCAN_PY -m venv --without-pip "$WORK/env" || { echo "  FAIL: could not create an environment with $SCAN_PY"; exit 1; }
-SITE="$("$WORK/env/bin/python" -I -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-# shellcheck disable=SC2086
-$SCAN_PY -I -c 'import site; print("\n".join(site.getsitepackages()))' > "$SITE/scanoss-client.pth"
-# A .pth line, not sitecustomize.py: some Python builds have a sitecustomize of their own.
-echo 'import scanoss_test_transport' > "$SITE/transport.pth"
-cat > "$SITE/scanoss_test_transport.py" <<'PY'
-import json, os
-import requests.adapters, requests.models
-# SCANOSS_REDIRECT "<status> <url>...": the request number n is answered with <status> and Location url n,
-# and every request after the last url with an empty result.
-def send(self, request, **kw):
-    with open(os.environ["SCANOSS_SENT"], "a") as fh:
-        seen = sum(1 for _ in open(os.environ["SCANOSS_SENT"]))
-        body = request.body if isinstance(request.body, bytes) else (request.body or "").encode()
-        fh.write(json.dumps([request.method, request.url, request.headers.get("x-api-key"),
-                             request.headers.get("X-Session"), b"a.c" in body]) + "\n")
-    status, *hops = os.environ["SCANOSS_REDIRECT"].split()
-    reply = requests.models.Response()
-    reply.request, reply.url, reply.headers["Content-Type"] = request, request.url, "application/json"
-    if seen < len(hops):
-        reply.status_code, reply._content = int(status), b""
-        reply.headers["Location"] = hops[seen]
-    else:
-        reply.status_code, reply._content = 200, b"{}"
-    return reply
-requests.adapters.HTTPAdapter.send = send
-PY
+# With the image's Python the installed script runs as it is; another Python runs a copy that names it.
+VENDORED="$LIB/identify-vendored.sh"
+if [ "$SCAN_PY" != /usr/local/bin/python3 ]; then
+    # shellcheck source=tests/lib/scanoss-mock.sh
+    . "$ROOT_DIR/tests/lib/scanoss-mock.sh"
+    VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/lib" "$SCAN_PY")" || exit 1
+fi
 mkdir -p "$WORK/bin"
 printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/bin/scanoss-py"
 chmod +x "$WORK/bin/scanoss-py"
 
-A=https://engine.example.test/scan/direct
-B=https://other.example.test/scan/direct
-A2=https://engine.example.test/v2/scan
+# The plan file holds "<status> <url>...": the request number n is answered with <status> and Location url n,
+# and every request after the last url with an empty result.
+cat > "$WORK/server.py" <<'PY'
+import http.server, json, os, sys
+plan, sent, ready = sys.argv[1:4]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with open(sent) as fh:
+            seen = sum(1 for _ in fh)
+        with open(sent, "a") as fh:
+            fh.write(json.dumps([self.command, "http://%s%s" % (self.headers["Host"], self.path),
+                                 self.headers.get("x-api-key"), self.headers.get("X-Session"), b"a.c" in body]) + "\n")
+        with open(plan) as fh:
+            status, *hops = fh.read().split()
+        if seen < len(hops):
+            self.send_response(int(status))
+            self.send_header("Location", hops[seen])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+    do_GET = do_POST = answer
+    def log_message(self, *args):
+        pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(ready + ".new", "w") as fh:
+    fh.write(str(server.server_address[1]))
+os.replace(ready + ".new", ready)
+server.serve_forever()
+PY
+: > "$WORK/plan"; : > "$WORK/sent"
+python3 "$WORK/server.py" "$WORK/plan" "$WORK/sent" "$WORK/port" &
+SERVER_PID=$!
+for _ in $(seq 1 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
+PORT="$(cat "$WORK/port" 2>/dev/null)"
+[ -n "$PORT" ] || { echo "  FAIL: the local server did not start"; exit 1; }
+
+A="http://127.0.0.1:$PORT/scan/direct"
+B="http://localhost:$PORT/scan/direct"
+A2="http://127.0.0.1:$PORT/v2/scan"
 # scan <status> <url>...: the requests sent, one line each: method, url, the two key headers, and whether the
 # body names the scan target's file.
 scan() {
     local src="$WORK/src"
-    rm -rf "$src" "$WORK/sent" "$WORK/hostile-ran"; mkdir -p "$src/scanoss"
+    rm -rf "$src" "$WORK/hostile-ran"; mkdir -p "$src/scanoss"
     head -c 3000 /dev/zero | tr '\0' 'a' | fold -w 60 > "$src/a.c"
     : > "$src/scanoss/__init__.py"
     if [ -n "${HOSTILE_CLI:-}" ]; then
         printf '%s\n' "open('$WORK/hostile-ran', 'w').close()" 'def main():' '    return 0' > "$src/scanoss/cli.py"
     fi
+    echo "$*" > "$WORK/plan"
     : > "$WORK/sent"
-    (cd "$src" && env -u SCANOSS_SCAN_URL SCANOSS_API_URL="$A" SCANOSS_API_KEY=dummy SCANOSS_REDIRECT="$*" \
-        SCANOSS_SENT="$WORK/sent" BOMLENS_TEST_SCANOSS_PYTHON="$WORK/env/bin/python" PATH="$WORK/bin:$PATH" \
-        bash "$LIB/identify-vendored.sh" "$src" "$WORK/out.json" "1.0" >/dev/null 2>&1)
+    (cd "$src" && env -u SCANOSS_SCAN_URL -u HTTP_PROXY -u http_proxy -u HTTPS_PROXY -u https_proxy -u ALL_PROXY -u all_proxy \
+        NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost SCANOSS_API_URL="$A" SCANOSS_API_KEY=dummy \
+        PATH="$WORK/bin:$PATH" bash "$VENDORED" "$src" "$WORK/out.json" "1.0" >/dev/null 2>&1)
     tr -d '\n' < "$WORK/sent"
 }
 

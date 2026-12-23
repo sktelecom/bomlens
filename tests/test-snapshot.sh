@@ -88,7 +88,7 @@ echo 'int main(void){return 0;}' > "$WORK/srctree/src/main.c"
 # shellcheck source=tests/lib/scanoss-mock.sh
 . "$ROOT_DIR/tests/lib/scanoss-mock.sh"
 scanoss_mock_env "$WORK/mockenv" >/dev/null
-export BOMLENS_TEST_SCANOSS_PYTHON="$WORK/mockenv/bin/python"
+VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/vendored-lib" "$WORK/mockenv/bin/python")"
 cat > "$WORK/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
 out=""; prev=""
@@ -98,7 +98,7 @@ exit 0
 MOCK
 scanoss_mock_bin "$WORK/bin"
 export SCANOSS_RAW_FIXTURE="$FIX/scanoss-raw.json"
-PATH="$WORK/bin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/srctree" "$WORK/vend.json" "26.4.0" >/dev/null 2>&1
+PATH="$WORK/bin:$PATH" bash "$VENDORED" "$WORK/srctree" "$WORK/vend.json" "26.4.0" >/dev/null 2>&1
 bash "$LIB/merge-sbom.sh" "$WORK/merged.json" "trelay" "26.4.0" \
     "$FIX/cdxgen-cpp-sparse.json" "$WORK/vend.json" >/dev/null 2>&1
 bash "$LIB/normalize-sbom.sh" "$WORK/merged.json" >/dev/null 2>&1

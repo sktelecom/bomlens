@@ -5,12 +5,14 @@
 """How BomLens addresses the SCANOSS service, shared by identify-vendored.sh and match-origin.py.
 
   scanoss_client.py host <url>     print the host of an address as host_of() gives it
-  scanoss_client.py run <args>     run scanoss-py <args>; a redirect to another host gets no key headers
+  scanoss_client.py run <args>     run scanoss-py <args> with the key in SCANOSS_API_KEY; a redirect to
+                                   another host gets no key headers
 
 scanoss-py sends its key in the x-api-key and X-Session headers, and requests keeps such headers when it
 follows a redirect. `run` makes requests drop them whenever it would drop an Authorization header: on a
 redirect to another host or port, or from https to http.
 """
+import os
 import sys
 import urllib.parse
 
@@ -57,6 +59,8 @@ def main(argv):
     if argv and argv[0] == "run":
         drop_key_on_redirect()
         from scanoss.cli import main as scanoss_main
+        # scanoss-py has read SCANOSS_API_KEY on import; the processes it starts do not get it.
+        os.environ.pop("SCANOSS_API_KEY", None)
         sys.argv = ["scanoss-py"] + argv[1:]
         return scanoss_main()
     sys.stderr.write(__doc__)
