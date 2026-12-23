@@ -1859,20 +1859,24 @@ else
 fi
 
 echo "== vendored: identify-vendored.sh promotes file matches, drops snippets =="
-# Mock scanoss-py (no network/image needed): write the raw SCANOSS fixture to the
+# Mock SCANOSS client (no network/image needed): write the raw SCANOSS fixture to the
 # tool's --output path so identify-vendored.sh's jq transform is exercised.
 mkdir -p "$WORK/bin" "$WORK/srctree/src"
 echo 'int main(void){return 0;}' > "$WORK/srctree/src/main.c"
-cat > "$WORK/bin/scanoss-py" <<'MOCK'
+# shellcheck source=tests/lib/scanoss-mock.sh
+. "$ROOT_DIR/tests/lib/scanoss-mock.sh"
+scanoss_mock_env "$WORK/mockenv-bin" >/dev/null
+VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/vendored-lib" "$WORK/mockenv-bin/bin/python")"
+cat > "$WORK/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
 [ -n "$out" ] && cp "$SCANOSS_RAW_FIXTURE" "$out"
 exit 0
 MOCK
-chmod +x "$WORK/bin/scanoss-py"
+scanoss_mock_bin "$WORK/bin"
 export SCANOSS_RAW_FIXTURE="$FIX/scanoss-raw.json"
-PATH="$WORK/bin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/srctree" "$WORK/vend.json" "26.4.0" >/dev/null 2>&1
+PATH="$WORK/bin:$PATH" bash "$VENDORED" "$WORK/srctree" "$WORK/vend.json" "26.4.0" >/dev/null 2>&1
 vn=$(jq '[.components[]?] | length' "$WORK/vend.json" 2>/dev/null || echo 0)
 [ "$vn" = "2" ] && pass "two full-file matches promoted (openssl, liblfds)" || fail "vendored components=$vn, expected 2"
 if jq -e '[.components[] | select(.name=="somelib")] | length == 0' "$WORK/vend.json" >/dev/null 2>&1; then
@@ -1955,16 +1959,20 @@ echo "== vendored: reconciliation prevents over-detection on a managed project =
 # a normal managed project does not balloon the SBOM or invent false CVEs.
 mkdir -p "$WORK/bin2" "$WORK/mtree/src"
 echo 'int main(void){return 0;}' > "$WORK/mtree/src/main.c"
-cat > "$WORK/bin2/scanoss-py" <<'MOCK'
+# shellcheck source=tests/lib/scanoss-mock.sh
+. "$ROOT_DIR/tests/lib/scanoss-mock.sh"
+scanoss_mock_env "$WORK/mockenv-bin2" >/dev/null
+VENDORED="$(scanoss_mock_lib "$LIB" "$WORK/vendored-lib2" "$WORK/mockenv-bin2/bin/python")"
+cat > "$WORK/bin2/scanoss-mock" <<'MOCK'
 #!/bin/bash
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
 [ -n "$out" ] && cp "$SCANOSS_RAW_FIXTURE" "$out"
 exit 0
 MOCK
-chmod +x "$WORK/bin2/scanoss-py"
+scanoss_mock_bin "$WORK/bin2"
 export SCANOSS_RAW_FIXTURE="$FIX/scanoss-raw-managed.json"
-PATH="$WORK/bin2:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/mtree" "$WORK/vend2.json" "1.0.0" >/dev/null 2>&1
+PATH="$WORK/bin2:$PATH" bash "$VENDORED" "$WORK/mtree" "$WORK/vend2.json" "1.0.0" >/dev/null 2>&1
 vraw=$(jq '[.components[]?]|length' "$WORK/vend2.json" 2>/dev/null || echo 0)
 [ "$vraw" = "2" ] && pass "SCANOSS produced 2 matches (lodash + liblfds)" || fail "expected 2 raw vendored matches, got $vraw"
 

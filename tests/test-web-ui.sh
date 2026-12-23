@@ -9667,7 +9667,7 @@ def check(name, cond, detail=""):
     print("ok|%s" % name if cond else "no|%s|%s" % (name, str(detail).replace("\n", " ")[:400]), flush=True)
 
 cnf, key, cert = (os.path.join(WORK, n) for n in ("tls.cnf", "tls.key", "tls.crt"))
-HOSTS = ("api.osskb.org", "files.example.test", "raw.githubusercontent.com")
+HOSTS = ("api.osskb.org", "api.scanoss.com", "engine.example.test", "files.example.test", "raw.githubusercontent.com")
 PUBLIC = "93.184.216.34"   # what the fake resolver answers; nothing ever connects to it
 with open(cnf, "w") as fh:
     fh.write("[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=stub\n[ext]\n"
@@ -9706,6 +9706,7 @@ def zipped(members):
 ROUTES = {  # (host, path): (status, headers, body)
     ("api.osskb.org", "/file_contents/direct"): (200, {}, body("direct")),
     ("api.osskb.org", "/file_contents/denied"): (403, {}, b'{"error":"Endpoint access denied"}'),
+    ("api.osskb.org", "/file_contents/suspended"): (410, {}, b'{"status":"error","error":{"code":"OSSKB_SUSPENDED"}}'),
     ("files.example.test", "/dl/lib-1.0.tar.gz"): (200, {}, tgz([("lib-1.0/src/tar.c", body("tar"))], "lib-1.0/src/link.c")),
     ("files.example.test", "/dl/lib-1.0.zip"): (200, {}, zipped([("lib-1.0/src/zip.c", body("zip"))])),
     ("raw.githubusercontent.com", "/acme/repo/v1.0/src/repo.c"): (200, {}, body("repo")),
@@ -9718,6 +9719,11 @@ ROUTES = {  # (host, path): (status, headers, body)
     ("files.example.test", "/plain"): (302, {"Location": "http://files.example.test/dl/hop.c"}, b""),
     ("files.example.test", "/broken"): (500, {}, b""),
     ("api.osskb.org", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("engine.example.test", "/file_contents/redirect"): (302, {"Location": "https://files.example.test/dl/hop.c"}, b""),
+    ("engine.example.test", "/file_contents/moved"): (302, {"Location": "https://ENGINE.example.test:443/dl/hop.c"}, b""),
+    ("engine.example.test", "/dl/hop.c"): (200, {}, body("hop")),
+    ("api.scanoss.com", "/file_contents/direct"): (200, {}, body("direct")),
+    ("engine.example.test", "/file_contents/direct"): (200, {}, body("direct")),
 }
 seen = []  # (host, path, key header)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -9760,6 +9766,11 @@ def answer(conn, host):
         path = lines[0].split()[1]
         got = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
         seen.append((host, path, got.get("x-api-key")))
+        if path == "/file_contents/needkey":   # a service that serves the content only with the right key
+            ok = got.get("x-api-key") == "ui-key" and got.get("x-session") == "ui-key"
+            data = body("needkey") if ok else b""
+            conn.sendall(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (200 if ok else 401, len(data)) + data)
+            return
         if path in ("/drip-head", "/drip-body"):   # one byte at a time, for much longer than allowed
             start = b"HTTP/1.1 200 X\r\nX-Slow: " if path == "/drip-head" else b"HTTP/1.1 200 X\r\n\r\n"
             conn.sendall(start)
@@ -9806,9 +9817,15 @@ CASES = {
     "down": (body("down"), {"file_url": "https://down.example.test/f"}),
     "nowhere": (body("nowhere"), {}),
     "refused": (body("refused"), {"file_url": API + "/file_contents/denied"}),
+    "suspended": (body("suspended"), {"file_url": API + "/file_contents/suspended"}),
+    "suspended_then_missing": (body("suspended_then_missing"), {"file_url": API + "/file_contents/suspended",
+                            "url": "http://files.example.test/a.tar.gz", "purl": ["pkg:github/acme/susp"], "file": "src/gone.c"}),
+    "suspended_then_found": (body("tar"), {"file_url": API + "/file_contents/suspended",
+                            "url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/tar.c"}),
     "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
                             "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
     "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
+    "needkey": (body("needkey"), {"file_url": "https://api.scanoss.com/file_contents/needkey"}),
 }
 raw = {}
 for name, (data, extra) in CASES.items():
@@ -9839,14 +9856,16 @@ sys.argv = [sys.argv[1]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
-def start(**extra):
+def start(key="stub-key", **extra):
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
            and not k.startswith(("SCANOSS_", "BOMLENS_")) and k != "EXTERNAL_LOOKUP"}
-    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert, SCANOSS_API_KEY="stub-key",
+    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert,
                HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], **extra)
+    if key:
+        env["SCANOSS_API_KEY"] = key
     proc = subprocess.Popen([sys.executable, "-c", WRAP, os.path.join(ROOT, "docker/web/server.py")],
                             env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(WORK, "origin.log"), "a"))
     web = "http://127.0.0.1:%d" % port
@@ -9877,9 +9896,9 @@ def origin(web, name, position=0, headers=None, **more):
 proc, web = start()
 try:
     code, got = origin(web, "direct")
-    check("the original comes from file_url, with the service key", code == 200 and got["source"] == "file_url"
+    check("the original comes from file_url of the public service, which gets no key", code == 200 and got["source"] == "file_url"
           and got["text"] == body("direct").decode() and got["cached"] is False
-          and seen == [("api.osskb.org", "/file_contents/direct", "stub-key")], (code, got, seen))
+          and seen == [("api.osskb.org", "/file_contents/direct", None)], (code, got, seen))
     count = len(seen)
     code, got = origin(web, "direct")
     check("a second request reads the copy in the run folder", code == 200 and got["cached"] is True
@@ -9888,8 +9907,8 @@ try:
     code, got = origin(web, "tar")
     check("a refused file_url falls back to the release archive", code == 200 and got["source"] == "archive"
           and got["text"] == body("tar").decode(), (code, got))
-    check("the service key goes to the service only",
-          [k for h, _, k in seen] == ["stub-key", None], seen)
+    check("the key goes neither to the public service nor to the archive host",
+          [k for h, _, k in seen] == [None, None], seen)
     code, got = origin(web, "zip")
     check("a zip archive is read too", code == 200 and got["source"] == "archive", (code, got))
     code, got = origin(web, "repo")
@@ -9906,6 +9925,16 @@ try:
         code, got = origin(web, name)
         check("%s: %d %s with a reason" % (name, status, want),
               code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
+    code, got = origin(web, "suspended")
+    check("the suspended public service is named with how to set an endpoint",
+          code == 502 and got.get("code") == "suspended" and "OSSKB service is suspended" in got.get("error", "")
+          and "SCANOSS_API_URL" in got.get("error", ""), (code, got))
+    code, got = origin(web, "suspended_then_missing")
+    check("a later 404 does not hide the suspended public service",
+          code == 502 and got.get("code") == "suspended", (code, got))
+    code, got = origin(web, "suspended_then_found")
+    check("an alternative download still wins over the suspended public service",
+          code == 200 and got.get("source") == "archive", (code, got))
     del seen[:]
     code, got = origin(web, "wrong", url=FILES + "/dl/hop.c", file_url=FILES + "/dl/hop.c")
     check("an address in the request is not used", code == 422 and [p for _, p, _ in seen] == ["/other"], (code, got, seen))
@@ -9943,6 +9972,70 @@ for name, env in (("BOMLENS_FETCH_ORIGINALS", {"BOMLENS_FETCH_ORIGINALS": "false
     finally:
         proc.terminate()
         proc.wait()
+
+# a SCANOSS token entered on the screen for a scan fetches that scan's originals, and is kept only in memory
+stub = os.path.join(WORK, "og-run-scan")
+with open(stub, "w") as fh:
+    fh.write("#!/bin/sh\nexit 0\n")
+os.chmod(stub, 0o755)
+proc, web = start(key=None, SBOM_RUN_SCAN=stub, SBOM_UI_HOST_DIR=WORK, SBOM_DOCKER_SOCK=os.path.join(WORK, "no-such.sock"))
+def scan_with(token=None):
+    query = "/scan-stream?project=og&version=1.0&source=current-dir&identify_vendored=true"
+    if token:
+        cred = json.loads(call(web, "/git-cred", json.dumps({"token": token}).encode(), {"Content-Type": "application/json"})[1])["credId"]
+        query += "&scanoss_cred=" + cred
+    call(web, query)
+def kept_needkey():
+    return [n for n in os.listdir(RUN) if md5(body("needkey")) in n]
+try:
+    del seen[:]
+    before = origin(web, "needkey")
+    scan_with("ui-key")
+    del seen[:]
+    code, got = origin(web, "needkey")
+    sent = list(seen)
+    del seen[:]
+    origin(web, "refused")
+    public = [k for h, _, k in seen if h == "api.osskb.org"]
+    stored = [n for d, _, names in os.walk(OUT) for n in names if b"ui-key" in open(os.path.join(d, n), "rb").read()]
+    check("the token entered for a scan fetches its originals from the host it scanned, and is not stored",
+          before[1].get("code") == "blocked" and code == 200 and got["text"] == body("needkey").decode()
+          and sent == [("api.scanoss.com", "/file_contents/needkey", "ui-key")] and public == [None] and not stored,
+          (before, code, got, sent, public, stored))
+    for n in kept_needkey():
+        os.remove(os.path.join(RUN, n))
+    scan_with()
+    del seen[:]
+    code, got = origin(web, "needkey")
+    check("a later scan of the same run without a token no longer has it", got.get("code") == "blocked" and not seen,
+          (code, got, seen))
+finally:
+    proc.terminate()
+    proc.wait()
+
+# a test-only setting in the server's environment reaches neither run-scan nor the separate containers' arguments
+env_out = os.path.join(WORK, "og-run-scan.env")
+stub = os.path.join(WORK, "env-run-scan")
+with open(stub, "w") as fh:
+    fh.write("#!/bin/sh\nenv > '%s'\n" % env_out)
+os.chmod(stub, 0o755)
+proc, web = start(key=None, SBOM_RUN_SCAN=stub, SBOM_UI_HOST_DIR=WORK, SBOM_DOCKER_SOCK=os.path.join(WORK, "no-such.sock"),
+                  BOMLENS_TEST_SCANOSS_PYTHON=os.path.join(WORK, "sentinel-python"))
+try:
+    scan_with()
+    with open(env_out) as fh:
+        names = [line.split("=", 1)[0] for line in fh]
+    passed = []
+    for rel in ("scripts/bomlens.sh", "electron/lib/container.mjs", "docker/web/server.py"):
+        with open(os.path.join(ROOT, rel)) as fh:
+            passed += [rel for line in fh if "BOMLENS_TEST_" in line and not line.lstrip().startswith("#")
+                       and 'startswith("BOMLENS_TEST_")' not in line]
+    check("a BOMLENS_TEST_ setting of the server does not reach run-scan or the separate containers",
+          "PROJECT_NAME" in names and not [n for n in names if n.startswith("BOMLENS_TEST_")] and not passed,
+          ([n for n in names if n.startswith("BOMLENS_")], passed))
+finally:
+    proc.terminate()
+    proc.wait()
 
 import importlib.util
 spec = importlib.util.spec_from_file_location("match_origin", os.path.join(ROOT, "docker/lib/match-origin.py"))
@@ -9982,17 +10075,53 @@ inside = ["intranet", "db.svc", "api.ns.svc.cluster.local", "vault.service.consu
 outside = ["raw.githubusercontent.com", "github.com", "api.osskb.org", "registry.npmjs.org"]
 got = {h: passes(h) for h in inside + outside}
 got["own"] = passes("scan.example.com", SCANOSS_API_URL="https://scan.example.com/api")
+got["commercial"] = passes("api.scanoss.com", SCANOSS_API_KEY="k")
+got["commercial without a key"] = passes("api.scanoss.com")
 check("behind a proxy an unresolved name must be a known public host or the match service",
-      all(got[h] == "blocked" for h in inside) and all(got[h] == "passed" for h in outside + ["own"]), got)
+      all(got[h] == "blocked" for h in inside + ["commercial without a key"])
+      and all(got[h] == "passed" for h in outside + ["own", "commercial"]), got)
 
 # a key must not follow a redirect away from the service
 socket.getaddrinfo = public_dns
 del seen[:]
-match = {"hash": md5(body("hop")), "file_url": API + "/file_contents/redirect"}
-data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key"})[0]
+match = {"hash": md5(body("hop")), "file_url": "https://engine.example.test/file_contents/redirect"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key", "SCANOSS_API_URL": "https://engine.example.test"})[0]
 check("the key goes to the service and not to where it redirects", data == body("hop")
-      and seen == [("api.osskb.org", "/file_contents/redirect", "stub-key"),
+      and seen == [("engine.example.test", "/file_contents/redirect", "stub-key"),
                    ("files.example.test", "/dl/hop.c", None)], seen)
+del seen[:]
+match = {"hash": md5(body("hop")), "file_url": "https://engine.example.test/file_contents/moved"}
+data = mod.fetch(match, {"SCANOSS_API_KEY": "stub-key", "SCANOSS_API_URL": "https://engine.example.test"})[0]
+check("the key follows a redirect that stays on the same host", data == body("hop")
+      and seen == [("engine.example.test", "/file_contents/moved", "stub-key"),
+                   ("engine.example.test", "/dl/hop.c", "stub-key")], seen)
+
+# the key goes only to the host it belongs to, never to the public service
+def key_sent(host, env):
+    del seen[:]
+    result(lambda: mod.fetch({"hash": md5(body("direct")), "file_url": "https://%s/file_contents/direct" % host}, env))
+    return [k for h, _, k in seen if h == host]
+KEY = {"SCANOSS_API_KEY": "stub-key"}
+OWN = dict(KEY, SCANOSS_API_URL="https://Engine.Example.Test.:443/api")
+sent = {
+    "key alone, commercial host": key_sent("api.scanoss.com", KEY),
+    "key alone, public host": key_sent("api.osskb.org", KEY),
+    "own engine, its host": key_sent("engine.example.test", OWN),
+    "own engine, commercial host": key_sent("api.scanoss.com", OWN),
+    "own engine, public host": key_sent("api.osskb.org", OWN),
+    "public host set as the engine": key_sent("api.osskb.org", dict(KEY, SCANOSS_API_URL="https://api.osskb.org")),
+    "unused scan URL, its host": key_sent("engine.example.test", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
+    "unused scan URL, commercial host": key_sent("api.scanoss.com", dict(KEY, SCANOSS_SCAN_URL="https://engine.example.test")),
+}
+check("the key is sent only to the host that scanned with it, never to the public service",
+      sent == {"key alone, commercial host": ["stub-key"], "key alone, public host": [None],
+               "own engine, its host": ["stub-key"], "own engine, commercial host": [None],
+               "own engine, public host": [None], "public host set as the engine": [None],
+               "unused scan URL, its host": [None], "unused scan URL, commercial host": ["stub-key"]}, sent)
+heads = {h: mod._service_headers("https://%s/f" % h, KEY) for h in ("api.scanoss.com", "API.SCANOSS.COM.", "api.scanoss.com:443", "api.scanoss.com:8443", "api.osskb.org")}
+check("the key host is compared without case, trailing dot or default port",
+      [bool(v) for v in heads.values()] == [True, True, True, False, False]
+      and heads["api.scanoss.com"] == {"x-api-key": "stub-key", "X-Session": "stub-key"}, heads)
 
 # one deadline for the whole request, whatever is slow
 mod.DEADLINE = 1.5
