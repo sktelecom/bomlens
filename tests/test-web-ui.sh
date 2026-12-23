@@ -9706,6 +9706,7 @@ def zipped(members):
 ROUTES = {  # (host, path): (status, headers, body)
     ("api.osskb.org", "/file_contents/direct"): (200, {}, body("direct")),
     ("api.osskb.org", "/file_contents/denied"): (403, {}, b'{"error":"Endpoint access denied"}'),
+    ("api.osskb.org", "/file_contents/suspended"): (410, {}, b'{"status":"error","error":{"code":"OSSKB_SUSPENDED"}}'),
     ("files.example.test", "/dl/lib-1.0.tar.gz"): (200, {}, tgz([("lib-1.0/src/tar.c", body("tar"))], "lib-1.0/src/link.c")),
     ("files.example.test", "/dl/lib-1.0.zip"): (200, {}, zipped([("lib-1.0/src/zip.c", body("zip"))])),
     ("raw.githubusercontent.com", "/acme/repo/v1.0/src/repo.c"): (200, {}, body("repo")),
@@ -9806,6 +9807,7 @@ CASES = {
     "down": (body("down"), {"file_url": "https://down.example.test/f"}),
     "nowhere": (body("nowhere"), {}),
     "refused": (body("refused"), {"file_url": API + "/file_contents/denied"}),
+    "suspended": (body("suspended"), {"file_url": API + "/file_contents/suspended"}),
     "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
                             "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
     "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
@@ -9906,6 +9908,10 @@ try:
         code, got = origin(web, name)
         check("%s: %d %s with a reason" % (name, status, want),
               code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
+    code, got = origin(web, "suspended")
+    check("the suspended public service is named with how to set an endpoint",
+          code == 502 and got.get("code") == "upstream" and "OSSKB service is suspended" in got.get("error", "")
+          and "SCANOSS_API_URL" in got.get("error", ""), (code, got))
     del seen[:]
     code, got = origin(web, "wrong", url=FILES + "/dl/hop.c", file_url=FILES + "/dl/hop.c")
     check("an address in the request is not used", code == 422 and [p for _, p, _ in seen] == ["/other"], (code, got, seen))

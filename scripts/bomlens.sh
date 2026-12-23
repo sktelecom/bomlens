@@ -758,8 +758,9 @@ Options:
                          the step is skipped.
   --identify-vendored    Identify open source copied (vendored) into C/C++ source
                          that has no package manager. Matches file fingerprints
-                         against the OSSKB service (opt-in image; sends hashes,
-                         not source). See docs/guides/identify-vendored.md
+                         against a SCANOSS engine set by SCANOSS_API_URL (the
+                         public OSSKB service is suspended; sends hashes, not
+                         source). See docs/guides/identify-vendored.md
   --verify-weights       With --model: download the repo's pickle-format weight
                          files (.bin/.pt/.pth/.ckpt — the ones that execute code
                          on load) and run the same local picklescan verification
@@ -992,8 +993,8 @@ Environment:
                          SYFT_REGISTRY_AUTH_PASSWORD (or _TOKEN, _AUTHORITY);
                          passed by name only
   SCANOSS_API_URL        Vendored-OSS endpoint for --identify-vendored
-                         (default: the free OSSKB API; set to a self-hosted
-                         SCANOSS endpoint for air-gapped or high-volume use)
+                         (the public OSSKB API is suspended, so set a
+                         commercial or self-hosted SCANOSS endpoint)
   SCANOSS_API_KEY        Credential for SCANOSS_API_URL (if the endpoint needs one)
   API_URL                Upload server base URL (DT server, or TRUSCA base)
   API_KEY                Upload credential (DT: X-Api-Key; TRUSCA: Bearer token)

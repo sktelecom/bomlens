@@ -10465,8 +10465,8 @@ class Handler(BaseHTTPRequestHandler):
         if usage:
             env["AI_USAGE_CONTEXT"] = usage
         # Optional SCANOSS token (single-use, stashed via POST /git-cred). Lets a
-        # web-UI user supply their own OSSKB key, since the free anonymous endpoint
-        # is heavily rate-limited. Overrides any key from the server environment.
+        # web-UI user supply the key of their own SCANOSS engine, since the public
+        # OSSKB service is suspended. Overrides any key from the server environment.
         scanoss_cred = g("scanoss_cred").strip()
         if scanoss_cred:
             tok = _GIT_CREDS.pop(scanoss_cred, None)

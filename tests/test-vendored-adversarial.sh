@@ -230,6 +230,12 @@ fail_case() {
     case "$out" in *"$3"*) pass "$1" ;; *) fail "$1: $out" ;; esac
 }
 fail_case "untrusted certificate names SBOM_EXTRA_CA_CERTS" "SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] x')" "set SBOM_EXTRA_CA_CERTS"
+fail_case "HTTP 410 on the default endpoint reads as the suspended OSSKB service" "ERROR: The SCANOSS API returned the following error: HTTP 410, x" "public OSSKB service is suspended. Set SCANOSS_API_URL"
+fail_case "an OSSKB_SUSPENDED body reads as the suspended OSSKB service" "ERROR: {\"status\":\"error\",\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}" "public OSSKB service is suspended. Set SCANOSS_API_URL"
+printf 'ERROR: The SCANOSS API returned the following error: HTTP 410, x\n' > "$WORK/fail.log"
+out="$(SCANOSS_API_URL=https://engine.example.test SCANOSS_FAIL_LOG="$WORK/fail.log" PATH="$WORK/failbin:$PATH" \
+    bash "$LIB/identify-vendored.sh" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1)"
+case "$out" in *"OSSKB service is suspended"*) fail "HTTP 410 from a set endpoint is not the suspension: $out" ;; *) pass "HTTP 410 from a set endpoint is not the suspension" ;; esac
 fail_case "HTTP 504 reads as a busy service" "ERROR: The SCANOSS API returned the following error: HTTP 504, --" "busy or unavailable (HTTP 504)"
 fail_case "HTTP 429 reads as the request limit" "ERROR: The SCANOSS API returned the following error: HTTP 429, x" "request limit was reached"
 fail_case "HTTP 403 points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "Check SCANOSS_API_KEY"

@@ -22,7 +22,8 @@
 #
 # Privacy: SCANOSS sends file FINGERPRINTS (hashes), not source code, to the
 # OSSKB API. Endpoint/credentials are overridable via SCANOSS_API_URL /
-# SCANOSS_API_KEY (default: the free api.osskb.org).
+# SCANOSS_API_KEY. The default, the free api.osskb.org, is suspended (it answers
+# HTTP 410), so an endpoint must be set to get matches.
 #
 # Best-effort: a missing tool, no network, or no match degrades to an empty
 # components array rather than aborting — the caller always gets a valid SBOM.
@@ -129,7 +130,9 @@ if [ "$SCAN_OK" = "false" ]; then
     # Only the error that ended the scan counts: a retried request leaves warnings behind.
     HTTP_CODE="$(grep '^ERROR:' "$WORK/scanoss.log" | grep -oE 'HTTP [45][0-9][0-9]' | tail -n 1 | grep -oE '[0-9]+$' || true)"
     REASON=""
-    if grep -q 'CERTIFICATE_VERIFY_FAILED' "$WORK/scanoss.log"; then
+    if grep -q 'OSSKB_SUSPENDED' "$WORK/scanoss.log" || { [ "$HTTP_CODE" = 410 ] && [ -z "${SCANOSS_API_URL:-}" ]; }; then
+        echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL (and SCANOSS_API_KEY) to a commercial or self-hosted SCANOSS engine." >&2
+    elif grep -q 'CERTIFICATE_VERIFY_FAILED' "$WORK/scanoss.log"; then
         echo "[vendored] WARN: the server certificate is not trusted. Behind a proxy that inspects HTTPS, set SBOM_EXTRA_CA_CERTS to its CA file and scan again." >&2
     elif [[ "$HTTP_CODE" == 5* ]]; then
         echo "[vendored] WARN: the match service is busy or unavailable (HTTP $HTTP_CODE). Scan again later." >&2

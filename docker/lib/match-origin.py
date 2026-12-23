@@ -54,6 +54,9 @@ DEADLINE = 60                 # seconds for everything one request tries
 SLOT_WAIT = 20                # seconds a request waits for a download slot
 CACHE_SUFFIX = "_match_originals.json"
 DEFAULT_SERVICE_HOST = "api.osskb.org"
+# The public service answers HTTP 410 since it was suspended; a host set by SCANOSS_API_URL is not affected.
+SUSPENDED_MESSAGE = ("the public OSSKB service is suspended; set SCANOSS_API_URL (and SCANOSS_API_KEY) "
+                     "to a commercial or self-hosted SCANOSS engine")
 # Names a proxy could resolve inside the network it serves.
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".corp", ".home", ".home.arpa",
                   ".svc", ".cluster", ".consul", ".private")
@@ -287,6 +290,8 @@ def download(url, limit, guard, headers=None, env=os.environ):
                 except ValueError:
                     raise OriginError("blocked", "%s redirects to an address that cannot be used" % host) from None
                 continue
+            if reply.status == 410 and host == DEFAULT_SERVICE_HOST:
+                raise OriginError("upstream", SUSPENDED_MESSAGE, "refused")
             if reply.status in (404, 410):
                 raise OriginError("not_found", "%s has no such file" % host)
             if reply.status != 200:

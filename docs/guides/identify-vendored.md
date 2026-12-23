@@ -6,6 +6,8 @@ description: Identify open source copied (vendored) into C/C++ embedded source t
 
 Use this when you scan a C/C++ embedded source tree and BomLens finds almost nothing.
 
+The public OSSKB service that used to be the default is suspended, with no restart date. Before you use `--identify-vendored`, set `SCANOSS_API_URL` (and `SCANOSS_API_KEY` if it needs one) to a SCANOSS commercial service or a self-hosted engine. See [Endpoint and limits](#endpoint-and-limits).
+
 ## When you need it
 
 A normal scan reads a package manager (npm, Maven, pip, Go, Conan, and so on) to learn what open source a project uses. C/C++ embedded firmware usually has no package manager: the open source is copied straight into the source tree (this is called *vendored* source — for example a copy of openssl, zlib, or liblfds under `third_party/`). cdxgen cannot name those files, so the SBOM comes back almost empty, with each file listed as an unidentified `pkg:generic` entry.
@@ -30,11 +32,11 @@ When that happens, BomLens prints a one-line hint suggesting this option, and th
 
 ![Result banner suggesting identify-vendored for a sparse C/C++ scan](../images/web-ui-vendored-banner-en.png)
 
-`--identify-vendored` matches the file fingerprints of your sources against the public OSSKB knowledge base and records each match as a real component (name, version, PURL), so the copied-in open source shows up in the SBOM — and, where the library has known CVEs, in the security report.
+`--identify-vendored` matches the file fingerprints of your sources against the knowledge base of a SCANOSS engine and records each match as a real component (name, version, PURL), so the copied-in open source shows up in the SBOM — and, where the library has known CVEs, in the security report.
 
 ## What is sent
 
-Only file **fingerprints** (hashes) are sent to the OSSKB service. Your source code never leaves the machine. The supplier can run this in their own environment before any contract.
+Only file **fingerprints** (hashes) are sent to the SCANOSS engine you set. Your source code never leaves the machine. The supplier can run this in their own environment before any contract.
 
 ## On a package-managed project
 
@@ -75,7 +77,7 @@ Only full-file matches become components. Partial (snippet) matches are noisy an
 
 ## Endpoint and limits
 
-The default endpoint is the free OSSKB API, which is rate-limited and intended for identification only. From the CLI, you can point at a SCANOSS commercial or self-hosted endpoint with environment variables for high-volume or air-gapped use:
+There is no working default endpoint. The public OSSKB API that used to be the default has been suspended by the Software Transparency Foundation, and without a set endpoint the scan finds nothing and the result is marked as not completed. Set a SCANOSS commercial or self-hosted endpoint with environment variables:
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -83,7 +85,7 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-In the web UI and desktop app, you can supply only the token from the screen. If you hit the free OSSKB rate limit, turn on **Detect copied-in open source** and paste a token from scanoss.com into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
+In the web UI and desktop app, you can supply only the token from the screen, so the endpoint must already be set in the environment of the web UI (see below). If your engine needs a token, turn on **Detect copied-in open source** and paste it into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
 
 The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
 
@@ -93,7 +95,7 @@ Attribution can also point at the wrong project. A file that many projects copy 
 
 Separately, scanning source that is itself published in a public repository will match that repository (your own first-party files can match your own public project) — this does not occur for the intended case of private supplier source.
 
-Results are a best-effort estimate that benefits from human review. See the OSSKB terms and license notes in [THIRD_PARTY_LICENSES.md](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md).
+Results are a best-effort estimate that benefits from human review. See the OSSKB terms and license notes (the public service is suspended) in [THIRD_PARTY_LICENSES.md](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md).
 
 ## Reviewing the matches
 
@@ -154,9 +156,9 @@ The "Source tree" tab shows your source tree. It marks the item's matched files 
 
 A scan from the web UI sends only fingerprints, so the results folder holds no original file. When you open an item, the screen downloads the matched file and shows it beside yours, with the differing lines marked. It tries the address the match service gave, then the release archive of the component, then the file at the matched version in its GitHub repository, and shows a file only when its content is exactly the matched one.
 
-These outside servers learn which file you asked for: the match service (`api.osskb.org`, or the host of `SCANOSS_API_URL`, which also receives your `SCANOSS_API_KEY` if you set one), the server named in the component's address, and GitHub, as well as any server one of these redirects to. The key goes only to the match service, never to a redirect target elsewhere. Your own code is not sent. Only https addresses on the public internet are used, and `HTTPS_PROXY` and `NO_PROXY` apply. The downloaded file is kept in the results folder and is not part of the download bundle.
+These outside servers learn which file you asked for: the match service (the host of `SCANOSS_API_URL`, which also receives your `SCANOSS_API_KEY` if you set one), the server named in the component's address, and GitHub, as well as any server one of these redirects to. The key goes only to the match service, never to a redirect target elsewhere. Your own code is not sent. Only https addresses on the public internet are used, and `HTTPS_PROXY` and `NO_PROXY` apply. The downloaded file is kept in the results folder and is not part of the download bundle.
 
-When the original cannot be downloaded, the screen says why, offers "Try again" where another attempt can succeed, and gives the source address, the original file name and line numbers instead. The public OSSKB service refuses file downloads without a key, so there the original comes from the component's own addresses and is not available for every match. To switch downloading off, start the web UI with `BOMLENS_FETCH_ORIGINALS=false` (`EXTERNAL_LOOKUP=false` switches it off too).
+When the original cannot be downloaded, the screen says why, offers "Try again" where another attempt can succeed, and gives the source address, the original file name and line numbers instead. An engine may refuse file downloads without a key, and then the original comes from the component's own addresses and is not available for every match. To switch downloading off, start the web UI with `BOMLENS_FETCH_ORIGINALS=false` (`EXTERNAL_LOOKUP=false` switches it off too).
 
 To compare side by side without downloading from the screen, get that release's sources yourself and build the review page from the match result in the scan's results folder:
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The public OSSKB scan service, the former default endpoint of `--identify-vendored`, has been suspended by the Software Transparency Foundation with no restart date, so `SCANOSS_API_URL` (and `SCANOSS_API_KEY` if needed) must be set to a SCANOSS commercial service or a self-hosted engine. When the service answers HTTP 410 or `OSSKB_SUSPENDED`, the scan now says so and how to set an endpoint, instead of one client log line, and the result stays marked as not completed. Downloading an original from the suspended service reports the same cause. The CLI help, the web UI texts and the guides no longer present the free service as the default.
+
 ## [v1.16.1] - 2026-12-22
 
 ### Fixed

@@ -125,9 +125,9 @@ The full OFL-1.1 text is available as `OFL.txt` in each repository listed under 
 
 ### Vendored open-source identification and the OSSKB API (opt-in)
 
-`--identify-vendored` bundles only the `scanoss.py` client (MIT). The client is part of the default build; to leave it out, build with `docker build --build-arg SBOM_SCANOSS=false`. The SCANOSS Engine (GPL-2.0) that performs the matching is **not** included — the hosted OSSKB API (`api.osskb.org`) is called instead. That is why, unlike the GPL tools in the firmware image, this can sit in the base image (MIT). The bundled `osadl-copyleft.json` dataset is CC-BY-4.0 data rather than code and requires attribution only.
+`--identify-vendored` bundles only the `scanoss.py` client (MIT). The client is part of the default build; to leave it out, build with `docker build --build-arg SBOM_SCANOSS=false`. The SCANOSS Engine (GPL-2.0) that performs the matching is **not** included — the SCANOSS engine at the endpoint set in `SCANOSS_API_URL` is called instead. The public OSSKB API (`api.osskb.org`) used to be the default, but the Software Transparency Foundation has suspended it with no restart date, so an external endpoint must be set: a commercial SCANOSS service or a self-hosted engine, with `SCANOSS_API_KEY` if it needs one. That is why, unlike the GPL tools in the firmware image, this can sit in the base image (MIT). The bundled `osadl-copyleft.json` dataset is CC-BY-4.0 data rather than code and requires attribution only.
 
-Using the OSSKB API (operated by the Software Transparency Foundation) comes with these terms:
+The public OSSKB API (operated by the Software Transparency Foundation) is suspended at present. If it resumes, using it comes with these terms:
 
 - What leaves the machine is **file fingerprints (hashes)**, not source code.
 - The returned data may be used **for software identification only**; redistributing OSSKB data or caching it into a separate database is **prohibited**. BomLens emits results only as SBOM components for that one scan, which stays within this scope.

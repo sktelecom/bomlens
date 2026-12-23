@@ -35,7 +35,7 @@ BomLens does contact other services, listed below. Where a request carries ident
 
 - `--license-registry` and `STALENESS_ENRICH=true` send the ecosystem, name and version of components to deps.dev.
 - `--resolve-purl` sends the package identifiers found in the SBOM you submitted for checking to deps.dev. Namespaces listed in `PURL_RESOLVE_IGNORE` are left out.
-- `--identify-vendored` sends file fingerprints (hashes) of C and C++ source files to the SCANOSS OSSKB service. The files themselves are not sent. `SCANOSS_API_URL` points to another endpoint.
+- `--identify-vendored` sends file fingerprints (hashes) of C and C++ source files to the SCANOSS engine at `SCANOSS_API_URL`. The files themselves are not sent. The public OSSKB service, the former default, is suspended, so the endpoint must be set.
 - `--model <owner/name>` and `--resolve-models` read model metadata from the Hugging Face hub, and `--model` with a Figshare item reads the item from the Figshare API. The web UI clones a repository address you enter for a source scan.
 - `--upload-target`, `--trusca` and the web UI upload step send the finished SBOM to the Dependency-Track or TRUSCA server whose address (`API_URL`) you give.
 - `--deep-cve`, `--deep-license` and the other opt-in images are pulled from `ghcr.io`. `SECURITY_NVD_VERIFY=true` also queries the NVD API.
