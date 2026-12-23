@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `binarykb.py build --declared-copies` reads a tab-separated list of files that hold code of another component where the copy rules cannot tell the way. Each listed file gives up only the strings the original component keeps, so no string is left without an owner, and the build log gives for each row the strings it removed, the releases that gave some up and the releases it checked. In a path, `*` and `?` match any characters and one character within one folder or file name. A list with an unknown component, a row without a field for every column of the header, a path that is absolute, starts with a drive letter or goes up, a version range with a bound that has no version or bounds not joined by single commas, a duplicate row, a component named as its own original or a row that matches no file stops the build.
+
 ### Changed
 
 - The public OSSKB scan service has been suspended by the Software Transparency Foundation with no restart date. `--identify-vendored` uses the engine named by `SCANOSS_API_URL`, else the SCANOSS commercial service when `SCANOSS_API_KEY` is set; with neither, the scan reports the suspension, says what to set, and is marked as not completed. `SCANOSS_SCAN_URL` and `scanoss.json` files are not used.
