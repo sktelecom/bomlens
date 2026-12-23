@@ -33,6 +33,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=docker/lib/cdx-version.sh
 . "$SCRIPT_DIR/cdx-version.sh"
 
+# The key is passed only on the scanoss-py command line, as decided below. The client's own variables are
+# cleared before any Python runs, so that neither it nor anything it imports reads them.
+GIVEN_KEY="${SCANOSS_API_KEY:-}"
+SCAN_KEY="$GIVEN_KEY"
+unset SCANOSS_API_KEY SCANOSS_SCAN_URL
+
 SRC="$1"
 OUTPUT="$2"
 VERSION="${3:-unknown}"
@@ -71,7 +77,7 @@ write_empty() {
 # url_host <url or host>: the host as host_of() in scanoss_client.py gives it, the one match-origin.py uses:
 # lower case, no trailing dot, and the port, read as a number, only when it is not the scheme's default.
 url_host() {
-    python3 "$SCRIPT_DIR/scanoss_client.py" host "$1"
+    python3 -I "$SCRIPT_DIR/scanoss_client.py" host "$1"
 }
 
 if ! command -v scanoss-py >/dev/null 2>&1; then
@@ -116,7 +122,7 @@ SKIP_ARGS+=(--skip-size 256)
 #
 # --skip-settings-file: scanoss-py otherwise reads a scanoss.json from the scanned folder or the current folder,
 # which can set the address that receives the fingerprints and the key. Only SCANOSS_API_URL chooses it:
-# the client's own SCANOSS_SCAN_URL and SCANOSS_API_KEY variables are removed for the call, and the key is
+# the client's own SCANOSS_SCAN_URL and SCANOSS_API_KEY variables are cleared at the start, and the key is
 # passed only when SCANOSS_API_URL does not name the public OSSKB service.
 # Snippet matching is off by default: whole-file matches only. SCANOSS_SNIPPETS=true also asks for partial
 # matches, which the review page (snippet-review.py) shows; they never become components without a decision.
@@ -127,7 +133,6 @@ SENT="file hashes"
 echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..."
 # scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
 printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
-SCAN_KEY="${SCANOSS_API_KEY:-}"
 PUBLIC_URL_SET=false
 if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.osskb.org" ]; then
     PUBLIC_URL_SET=true
@@ -136,22 +141,20 @@ if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.os
     fi
     SCAN_KEY=""
 fi
-# scanoss-py runs through scanoss_client.py with the Python it was installed for, so that a redirect to
-# another host gets no key headers. A scanoss-py that is not a Python program runs as it is.
-SCANOSS_RUN=(scanoss-py)
+# scanoss-py always runs through scanoss_client.py with the Python it was installed for, so that a redirect to
+# another host gets no key headers. -I keeps the working folder (the scan target) and PYTHON* variables out of
+# the module search path. A scanoss-py that is not a Python program cannot run this way and is not run at all.
 SCANOSS_PY="$(sed -n '1s/^#![[:space:]]*//p' "$(command -v scanoss-py)" 2>/dev/null || true)"
 case "$SCANOSS_PY" in
-    *python*)
-        # shellcheck disable=SC2086
-        if $SCANOSS_PY -c 'import scanoss.cli' 2>/dev/null; then
-            # shellcheck disable=SC2206
-            SCANOSS_RUN=($SCANOSS_PY "$SCRIPT_DIR/scanoss_client.py" run)
-        fi ;;
+    *python*) ;;
+    *)
+        echo "[vendored] WARN: scanoss-py is not a Python program, so it cannot run with the redirect protection; no vendored components." >&2
+        write_empty "unavailable"
+        exit 0 ;;
 esac
 SCAN_OK=true
 # shellcheck disable=SC2086
-env -u SCANOSS_SCAN_URL -u SCANOSS_API_KEY \
-    "${SCANOSS_RUN[@]}" scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+$SCANOSS_PY -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
         ${SCAN_KEY:+--key "$SCAN_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
 for f in bad_request-*.txt; do
@@ -193,7 +196,7 @@ if [ "$SCAN_OK" = "false" ]; then
         REASON="$(grep -iE 'error|warning|http|capacity|limit|denied|timed? ?out' "$WORK/scanoss.log" |
             grep -vE 'Scanning analysis ran into some trouble' | tail -n 1 || true)"
     fi
-    [ -n "${SCANOSS_API_KEY:-}" ] && REASON="${REASON//"$SCANOSS_API_KEY"/***}"
+    [ -n "$GIVEN_KEY" ] && REASON="${REASON//"$GIVEN_KEY"/***}"
     [ -z "$REASON" ] || echo "[vendored] WARN: scanoss-py said: ${REASON:0:300}" >&2
     write_empty "unavailable"
     exit 0

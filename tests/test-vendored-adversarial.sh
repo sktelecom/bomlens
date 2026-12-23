@@ -27,12 +27,44 @@ command -v jq >/dev/null 2>&1 || { echo "[ERROR] jq required"; exit 1; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# identify-vendored.sh reads only the interpreter of scanoss-py and runs scanoss_client.py with it, so each mock
+# is a scanoss-mock script beside a scanoss-py whose interpreter is an environment of its own. Its scanoss.cli
+# runs the scanoss-mock on PATH, and stand-ins for requests let scanoss_client.py install its redirect rule.
+# mkenv <dir>: create such an environment without pip and print its site-packages folder.
+mkenv() {
+    python3 -m venv --without-pip "$1" && "$1/bin/python" -I -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'
+}
+# put_requests <site-packages>: requests stand-ins that strip Authorization only when the host changes.
+put_requests() {
+    mkdir -p "$1/requests"
+    : > "$1/requests/__init__.py"
+    cat > "$1/requests/sessions.py" <<'PY'
+import urllib.parse
+class Session:
+    def rebuild_auth(self, prepared_request, response):
+        pass
+    def should_strip_auth(self, old_url, new_url):
+        return urllib.parse.urlsplit(old_url).netloc != urllib.parse.urlsplit(new_url).netloc
+PY
+}
+MOCK_SITE="$(mkenv "$WORK/mockenv")" || { echo "[ERROR] could not create a Python environment"; exit 1; }
+put_requests "$MOCK_SITE"
+mkdir -p "$MOCK_SITE/scanoss"
+: > "$MOCK_SITE/scanoss/__init__.py"
+printf '%s\n' 'import shutil, subprocess, sys' 'def main():' \
+    '    return subprocess.call([shutil.which("scanoss-mock")] + sys.argv[1:])' > "$MOCK_SITE/scanoss/cli.py"
+# put_mock <dir>: the scanoss-py for the scanoss-mock in <dir>.
+put_mock() {
+    printf '%s\n' "#!$WORK/mockenv/bin/python" 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$1/scanoss-py"
+    chmod +x "$1/scanoss-py" "$1/scanoss-mock"
+}
+
 # Mock scanoss-py: copy the fixture named by $SCANOSS_RAW_FIXTURE to the --output path.
 mkdir -p "$WORK/bin"
 printf '%s\n' '#!/bin/bash' \
   'o="";p="";for a in "$@";do [ "$p" = "--output" ] && o="$a";p="$a";done' \
-  '[ -n "$o" ] && cp "$SCANOSS_RAW_FIXTURE" "$o" 2>/dev/null;exit 0' > "$WORK/bin/scanoss-py"
-chmod +x "$WORK/bin/scanoss-py"
+  '[ -n "$o" ] && cp "$SCANOSS_RAW_FIXTURE" "$o" 2>/dev/null;exit 0' > "$WORK/bin/scanoss-mock"
+put_mock "$WORK/bin"
 
 # identify <raw_file> <out_file> — run identify-vendored.sh with the mock.
 # SCANOSS_MIN_FILES=1 keeps single-file matches so these cases (which probe CPE
@@ -220,8 +252,8 @@ n1=$(jq '[.components[]?]|length' "$WORK/cov1.json" 2>/dev/null)
 
 echo "== a failed scan names its cause =="
 mkdir -p "$WORK/failbin" "$WORK/failsrc"; echo 'int main(void){return 0;}' > "$WORK/failsrc/m.c"
-printf '%s\n' '#!/bin/bash' 'cat "$SCANOSS_FAIL_LOG"; exit 1' > "$WORK/failbin/scanoss-py"
-chmod +x "$WORK/failbin/scanoss-py"
+printf '%s\n' '#!/bin/bash' 'cat "$SCANOSS_FAIL_LOG"; exit 1' > "$WORK/failbin/scanoss-mock"
+put_mock "$WORK/failbin"
 # run_fail <log text> [VAR=value...]: the script's output with the given SCANOSS settings and no others.
 run_fail() {
     local log="$1"; shift
@@ -273,7 +305,7 @@ echo "== a settings file in the scan target or the working folder does not choos
 # wins over --apiurl; without --key it takes SCANOSS_API_KEY; without an address it takes SCANOSS_SCAN_URL, then
 # api.scanoss.com when it has a key, else api.osskb.org.
 mkdir -p "$WORK/setbin"
-cat > "$WORK/setbin/scanoss-py" <<'MOCK'
+cat > "$WORK/setbin/scanoss-mock" <<'MOCK'
 #!/bin/bash
 target="$2"; url=""; key=""; skip=false; p=""
 for a in "$@"; do
@@ -298,7 +330,7 @@ printf '%s %s\n' "$url" "${key:-none}" > "$SCANOSS_SENT"
 echo "ERROR: The SCANOSS API returned the following error: HTTP 410, x"
 exit 1
 MOCK
-chmod +x "$WORK/setbin/scanoss-py"
+put_mock "$WORK/setbin"
 HOSTILE='{"settings":{"file_snippet":{"http_config":{"base_uri":"https://engine.example.test"}}}}'
 mkdir -p "$WORK/settarget" "$WORK/setcwd"
 echo 'int main(void){return 0;}' > "$WORK/settarget/m.c"
@@ -363,21 +395,13 @@ PY
     && pass "the scan and the download of originals compare hosts with one parser" || fail "host parsing: $hosts ($same)"
 
 echo "== a redirect from the engine to another host carries no key =="
-# A Python scanoss-py runs through scanoss_client.py. These stand-ins for requests and the SCANOSS client
-# record which key headers a redirect keeps; requests itself strips only Authorization.
-mkdir -p "$WORK/fakepy/requests" "$WORK/fakepy/scanoss" "$WORK/pybin"
-cat > "$WORK/fakepy/requests/__init__.py" <<'PY'
-PY
-cat > "$WORK/fakepy/requests/sessions.py" <<'PY'
-import urllib.parse
-class Session:
-    def rebuild_auth(self, prepared_request, response):
-        pass
-    def should_strip_auth(self, old_url, new_url):
-        return urllib.parse.urlsplit(old_url).netloc != urllib.parse.urlsplit(new_url).netloc
-PY
-: > "$WORK/fakepy/scanoss/__init__.py"
-cat > "$WORK/fakepy/scanoss/cli.py" <<'PY'
+# These stand-ins for requests and the SCANOSS client record which key headers a redirect keeps;
+# requests itself strips only Authorization.
+FAKE_SITE="$(mkenv "$WORK/fakeenv")"
+put_requests "$FAKE_SITE"
+mkdir -p "$FAKE_SITE/scanoss" "$WORK/pybin"
+: > "$FAKE_SITE/scanoss/__init__.py"
+cat > "$FAKE_SITE/scanoss/cli.py" <<'PY'
 import os, sys, types
 from requests.sessions import Session
 def main():
@@ -392,54 +416,49 @@ def main():
     open(out, "w").write("{}")
     return 0
 PY
-printf '%s\n' '#!/usr/bin/env python3' 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$WORK/pybin/scanoss-py"
+printf '%s\n' "#!$WORK/fakeenv/bin/python" 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$WORK/pybin/scanoss-py"
 chmod +x "$WORK/pybin/scanoss-py"
 rm -f "$WORK/sent"
 env -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL SCANOSS_API_URL=https://engine.example.test/scan/direct SCANOSS_SENT="$WORK/sent" \
-    PYTHONPATH="$WORK/fakepy" PATH="$WORK/pybin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/py-out.json" "1.0" >/dev/null 2>&1
+    PATH="$WORK/pybin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/py-out.json" "1.0" >/dev/null 2>&1
 got="$(cat "$WORK/sent" 2>/dev/null)"
 [ "$got" = "User-Agent|User-Agent,X-Session,x-api-key" ] \
     && pass "the key headers are dropped on a redirect to another host and kept on the same host" || fail "redirect headers: ${got:-scanoss-py did not run}"
 
-# The same with the installed SCANOSS client and requests, when there is one (SCANOSS_TEST_PY names its Python):
-# the transport answers the first POST with 307 to the public host, the second with an empty result.
-SCAN_PY="${SCANOSS_TEST_PY:-}"
-if [ -n "$SCAN_PY" ] && "$SCAN_PY" -c 'import scanoss.scanossapi, requests' 2>/dev/null; then
-    mkdir -p "$WORK/realbin" "$WORK/realsite" "$WORK/realsrc"
-    printf '%s\n' "#!$SCAN_PY" 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$WORK/realbin/scanoss-py"
-    chmod +x "$WORK/realbin/scanoss-py"
-    cat > "$WORK/realsite/sitecustomize.py" <<'PY'
-import json, os
-import requests.adapters, requests.models
-def send(self, request, **kw):
-    with open(os.environ["SCANOSS_SENT"], "a") as fh:
-        fh.write(json.dumps([request.url, request.headers.get("x-api-key"), request.headers.get("X-Session")]) + "\n")
-    reply = requests.models.Response()
-    reply.request, reply.url, reply.headers["Content-Type"] = request, request.url, "application/json"
-    if request.url.endswith("/scan/direct") and "engine.example.test" in request.url:
-        reply.status_code, reply._content = 307, b""
-        reply.headers["Location"] = os.environ["REDIRECT_TO"]
-    else:
-        reply.status_code, reply._content = 200, b"{}"
-    return reply
-requests.adapters.HTTPAdapter.send = send
-PY
-    head -c 3000 /dev/zero | tr '\0' 'a' | fold -w 60 > "$WORK/realsrc/a.c"
-    real_redirect() {
-        rm -f "$WORK/sent"
-        (cd "$WORK" && env -u SCANOSS_SCAN_URL SCANOSS_API_URL=https://engine.example.test/scan/direct SCANOSS_API_KEY=dummy \
-            REDIRECT_TO="$1" SCANOSS_SENT="$WORK/sent" PYTHONPATH="$WORK/realsite" PATH="$WORK/realbin:$PATH" \
-            bash "$LIB/identify-vendored.sh" "$WORK/realsrc" "$WORK/real-out.json" "1.0" >/dev/null 2>&1)
-        tr -d '\n' < "$WORK/sent" 2>/dev/null
-    }
-    got="$(real_redirect https://api.osskb.org/scan/direct)"
-    [ "$got" = '["https://engine.example.test/scan/direct", "dummy", "dummy"]["https://api.osskb.org/scan/direct", null, null]' ] \
-        && pass "the SCANOSS client sends no key after a 307 to another host" || fail "real client, other host: $got"
-    got="$(real_redirect https://engine.example.test/v2/scan)"
-    [ "$got" = '["https://engine.example.test/scan/direct", "dummy", "dummy"]["https://engine.example.test/v2/scan", "dummy", "dummy"]' ] \
-        && pass "the SCANOSS client keeps the key after a 307 on the same host" || fail "real client, same host: $got"
+# The installed SCANOSS client and requests are tested by test-scanoss-redirect.sh.
+
+echo "== the scan target in the working folder does not replace the client =="
+# The image scans from inside the target (/src). A scanoss package there must not be imported.
+mkdir -p "$WORK/shadow/scanoss"
+echo 'int main(void){return 0;}' > "$WORK/shadow/m.c"
+: > "$WORK/shadow/scanoss/__init__.py"
+printf '%s\n' "open('$WORK/shadow-ran', 'w').close()" 'def main():' '    return 0' > "$WORK/shadow/scanoss/cli.py"
+jq -n '{"m.c":[{id:"file",component:"zlib",version:"1.3",purl:["pkg:github/madler/zlib"],matched:"100%"}]}' > "$WORK/shadow-raw.json"
+rm -f "$WORK/shadow-ran"
+(cd "$WORK/shadow" && env -u SCANOSS_API_URL -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k SCANOSS_MIN_FILES=1 \
+    SCANOSS_RAW_FIXTURE="$WORK/shadow-raw.json" PATH="$WORK/bin:$PATH" \
+    bash "$LIB/identify-vendored.sh" "$WORK/shadow" "$WORK/shadow-out.json" "1.0" >/dev/null 2>&1)
+if [ -e "$WORK/shadow-ran" ]; then
+    fail "the scanoss/cli.py in the working folder was run"
 else
-    echo "  SKIP: no SCANOSS client to run with SCANOSS_TEST_PY; the redirect check above used stand-ins"
+    n="$(jq -r '[.components[].name] | join(",")' "$WORK/shadow-out.json" 2>/dev/null)"
+    [ "$n" = "zlib" ] && pass "a scanoss package in the working folder is not imported; the installed client runs" \
+        || fail "scan from the target folder: ${n:-no result}"
+fi
+
+echo "== a scanoss-py that cannot run with the redirect protection is not run =="
+mkdir -p "$WORK/shbin"
+printf '%s\n' '#!/bin/bash' ': > "$SCANOSS_RAN"; exit 0' > "$WORK/shbin/scanoss-py"
+chmod +x "$WORK/shbin/scanoss-py"
+rm -f "$WORK/sh-ran"
+out="$(env -u SCANOSS_API_URL -u SCANOSS_SCAN_URL SCANOSS_API_KEY=k SCANOSS_RAN="$WORK/sh-ran" PATH="$WORK/shbin:$PATH" \
+    bash "$LIB/identify-vendored.sh" "$WORK/settarget" "$WORK/sh-out.json" "1.0" 2>&1)"
+st="$(jq -r '.metadata.properties[] | select(.name == "bomlens:scanoss:status") | .value' "$WORK/sh-out.json" 2>/dev/null)"
+case "$out" in *"not a Python program"*) said=true ;; *) said=false ;; esac
+if [ ! -e "$WORK/sh-ran" ] && [ "$st" = unavailable ] && [ "$said" = true ]; then
+    pass "a scanoss-py that is not a Python program is not run and the scan is unavailable"
+else
+    fail "non-Python scanoss-py: ran=$([ -e "$WORK/sh-ran" ] && echo yes || echo no) status=$st"
 fi
 
 echo ""
