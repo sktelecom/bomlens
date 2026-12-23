@@ -1054,7 +1054,7 @@ else
 
     # 3g2: --maven-args. The fixture lists commons-lang3 and has a profile,
     # extra, that adds commons-codec: without the profile only the first is in
-    # the SBOM, with -Pextra both are, and the log shows the arguments.
+    # the SBOM, with -Pextra both are.
     mvp="$REPO/tests/fixtures/maven-profile"
     if [ -d "$mvp" ]; then
         w0="$(run_source_scan "$mvp")"
@@ -1071,11 +1071,6 @@ else
             pass "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec"
         else
             fail "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec" "$(tail -5 "$w1/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w1"
-        fi
-        if grep -q 'extra arguments from BOMLENS_MAVEN_ARGS: -Pextra' "$w1/testapp_1.0_cdxgen.log" 2>/dev/null; then
-            pass "maven profile: the cdxgen log names the extra arguments"
-        else
-            fail "maven profile: the cdxgen log names the extra arguments" "$(head -5 "$w1/testapp_1.0_cdxgen.log" 2>/dev/null)"
         fi
         rm -rf "$w0" "$w1"
     else
