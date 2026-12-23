@@ -1555,6 +1555,7 @@
     "generateRiskReport": "risk report generation",
     "firmwarePackages": "firmware package extraction",
     "firmwareExtraRoots": "additional firmware root filesystem extraction",
+    "firmwareBinaries": "firmware binary identification",
     "cargoLockfile": "Cargo lock-file resolution",
     "goModTidy": "Go module resolution",
     "bundleLock": "Ruby Bundler lock resolution",
