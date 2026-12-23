@@ -9766,6 +9766,11 @@ def answer(conn, host):
         path = lines[0].split()[1]
         got = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
         seen.append((host, path, got.get("x-api-key")))
+        if path == "/file_contents/needkey":   # a service that serves the content only with the right key
+            ok = got.get("x-api-key") == "ui-key" and got.get("x-session") == "ui-key"
+            data = body("needkey") if ok else b""
+            conn.sendall(b"HTTP/1.1 %d X\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (200 if ok else 401, len(data)) + data)
+            return
         if path in ("/drip-head", "/drip-body"):   # one byte at a time, for much longer than allowed
             start = b"HTTP/1.1 200 X\r\nX-Slow: " if path == "/drip-head" else b"HTTP/1.1 200 X\r\n\r\n"
             conn.sendall(start)
@@ -9820,6 +9825,7 @@ CASES = {
     "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
                             "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
     "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
+    "needkey": (body("needkey"), {"file_url": "https://api.scanoss.com/file_contents/needkey"}),
 }
 raw = {}
 for name, (data, extra) in CASES.items():
@@ -9850,14 +9856,16 @@ sys.argv = [sys.argv[1]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
-def start(**extra):
+def start(key="stub-key", **extra):
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")
            and not k.startswith(("SCANOSS_", "BOMLENS_")) and k != "EXTERNAL_LOOKUP"}
-    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert, SCANOSS_API_KEY="stub-key",
+    env.update(SBOM_OUTPUT_DIR=OUT, UI_PORT=str(port), SSL_CERT_FILE=cert,
                HTTPS_PROXY="http://127.0.0.1:%d" % listener.getsockname()[1], **extra)
+    if key:
+        env["SCANOSS_API_KEY"] = key
     proc = subprocess.Popen([sys.executable, "-c", WRAP, os.path.join(ROOT, "docker/web/server.py")],
                             env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(WORK, "origin.log"), "a"))
     web = "http://127.0.0.1:%d" % port
@@ -9964,6 +9972,46 @@ for name, env in (("BOMLENS_FETCH_ORIGINALS", {"BOMLENS_FETCH_ORIGINALS": "false
     finally:
         proc.terminate()
         proc.wait()
+
+# a SCANOSS token entered on the screen for a scan fetches that scan's originals, and is kept only in memory
+stub = os.path.join(WORK, "og-run-scan")
+with open(stub, "w") as fh:
+    fh.write("#!/bin/sh\nexit 0\n")
+os.chmod(stub, 0o755)
+proc, web = start(key=None, SBOM_RUN_SCAN=stub, SBOM_UI_HOST_DIR=WORK, SBOM_DOCKER_SOCK=os.path.join(WORK, "no-such.sock"))
+def scan_with(token=None):
+    query = "/scan-stream?project=og&version=1.0&source=current-dir&identify_vendored=true"
+    if token:
+        cred = json.loads(call(web, "/git-cred", json.dumps({"token": token}).encode(), {"Content-Type": "application/json"})[1])["credId"]
+        query += "&scanoss_cred=" + cred
+    call(web, query)
+def kept_needkey():
+    return [n for n in os.listdir(RUN) if md5(body("needkey")) in n]
+try:
+    del seen[:]
+    before = origin(web, "needkey")
+    scan_with("ui-key")
+    del seen[:]
+    code, got = origin(web, "needkey")
+    sent = list(seen)
+    del seen[:]
+    origin(web, "refused")
+    public = [k for h, _, k in seen if h == "api.osskb.org"]
+    stored = [n for d, _, names in os.walk(OUT) for n in names if b"ui-key" in open(os.path.join(d, n), "rb").read()]
+    check("the token entered for a scan fetches its originals from the host it scanned, and is not stored",
+          before[1].get("code") == "blocked" and code == 200 and got["text"] == body("needkey").decode()
+          and sent == [("api.scanoss.com", "/file_contents/needkey", "ui-key")] and public == [None] and not stored,
+          (before, code, got, sent, public, stored))
+    for n in kept_needkey():
+        os.remove(os.path.join(RUN, n))
+    scan_with()
+    del seen[:]
+    code, got = origin(web, "needkey")
+    check("a later scan of the same run without a token no longer has it", got.get("code") == "blocked" and not seen,
+          (code, got, seen))
+finally:
+    proc.terminate()
+    proc.wait()
 
 import importlib.util
 spec = importlib.util.spec_from_file_location("match_origin", os.path.join(ROOT, "docker/lib/match-origin.py"))

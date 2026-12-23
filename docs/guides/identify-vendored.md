@@ -77,7 +77,7 @@ Only full-file matches become components. Partial (snippet) matches are noisy an
 
 ## Endpoint and limits
 
-The public OSSKB API has been suspended by the Software Transparency Foundation. The endpoint is chosen from the environment only. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one. A `scanoss.json` settings file in the scanned folder or the working folder is not read, so the scanned source cannot change where the fingerprints and the key go. `SCANOSS_SCAN_URL`, which the SCANOSS client also reads, is not used, by the scan or by the download of originals; set `SCANOSS_API_URL`. When `SCANOSS_API_URL` names the public OSSKB service, the key is not sent and the scan says so; to use the SCANOSS commercial service with the key, remove `SCANOSS_API_URL`:
+The public OSSKB API has been suspended by the Software Transparency Foundation. The endpoint is chosen from the environment only. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one:
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -85,7 +85,11 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-In the web UI and desktop app, you can supply only the token from the screen, so the endpoint, or the key for the commercial service, must already be set in the environment of the web UI (see below). If your engine needs a token, turn on **Detect copied-in open source** and paste it into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
+When `SCANOSS_API_URL` names the public OSSKB service, the key is not sent and the scan says so; to use the SCANOSS commercial service with the key, remove `SCANOSS_API_URL`. The host is compared without case, a trailing dot or the default port. When the engine redirects the scan to another host, the key is not sent there.
+
+A `scanoss.json` settings file in the scanned folder or the working folder is not read, so the scanned source cannot change where the fingerprints and the key go. `SCANOSS_SCAN_URL`, which the SCANOSS client also reads, is not used, by the scan or by the download of originals; set `SCANOSS_API_URL`.
+
+In the web UI and desktop app, only the token can be entered on the screen, so a self-hosted engine must already be set as `SCANOSS_API_URL` in the environment of the web UI (see below). A token alone is enough to scan with the SCANOSS commercial service. To use one, turn on **Detect copied-in open source**, paste the token into the field that appears below the toggle, and run again. The token is used for that scan and for downloading the originals of its matches, and goes only to the host the scan used. It is kept in the web UI's memory and never stored or logged. After the web UI restarts, or for a scan run without a token, downloads of originals use `SCANOSS_API_KEY` from the environment of the web UI, if it is set.
 
 The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
 

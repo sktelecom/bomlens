@@ -8101,6 +8101,26 @@ def _lookup_cache_put(key, value):
 # never travels in the scan-stream querystring (which could be logged/cached).
 _GIT_CREDS = {}
 
+# The SCANOSS token a web-UI user entered for a scan, by run id, kept in this
+# process only (never written to disk or into results). The originals of that
+# scan's matches are fetched with it; match-origin.py sends it only to the host
+# that scan used, never to the public OSSKB service.
+_SCAN_SCANOSS_KEYS = {}
+
+
+def keep_scan_scanoss_key(run_id, token):
+    """Remember the token of this run, or forget the one an earlier scan of it had."""
+    if token:
+        _SCAN_SCANOSS_KEYS[run_id] = token
+    else:
+        _SCAN_SCANOSS_KEYS.pop(run_id, None)
+
+
+def origin_env(run_id):
+    """The environment the originals of a run are fetched with: the server's, with the run's token if it had one."""
+    token = _SCAN_SCANOSS_KEYS.get(run_id)
+    return dict(os.environ, SCANOSS_API_KEY=token) if token else os.environ
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"  # close-terminated; fine for one SSE per scan
@@ -8472,6 +8492,7 @@ class Handler(BaseHTTPRequestHandler):
                     except OSError:
                         pass
         remove_cancelled_record(sid)
+        keep_scan_scanoss_key(sid, None)
         with _scans_cache_lock:
             # Keyed by (run_id, bom_path), so both layouts' slots for this id
             # are dropped (harmless if only one ever existed).
@@ -9655,7 +9676,7 @@ class Handler(BaseHTTPRequestHandler):
         # a client that left (the screen moved on) is not waited or downloaded for
         gone = lambda: _peer_closed(self.connection)
         try:
-            text, source, cached = _match_origin().original(match, cache, gone=gone)
+            text, source, cached = _match_origin().original(match, cache, env=origin_env(rid), gone=gone)
         except _match_origin().OriginError as err:
             if gone():
                 return
@@ -10465,13 +10486,14 @@ class Handler(BaseHTTPRequestHandler):
         if usage:
             env["AI_USAGE_CONTEXT"] = usage
         # Optional SCANOSS token (single-use, stashed via POST /git-cred). Lets a
-        # web-UI user supply the key of their own SCANOSS engine, since the public
-        # OSSKB service is suspended. Overrides any key from the server environment.
+        # web-UI user supply a SCANOSS key, since the public OSSKB service is
+        # suspended. Overrides any key from the server environment, for the scan
+        # and for downloading its originals (origin_env).
         scanoss_cred = g("scanoss_cred").strip()
-        if scanoss_cred:
-            tok = _GIT_CREDS.pop(scanoss_cred, None)
-            if tok:
-                env["SCANOSS_API_KEY"] = tok
+        tok = _GIT_CREDS.pop(scanoss_cred, None) if scanoss_cred else None
+        if tok:
+            env["SCANOSS_API_KEY"] = tok
+        keep_scan_scanoss_key(run_id, tok)
         # Optional upload: push the generated SBOM to Dependency-Track or TRUSCA.
         # The API token is a secret, so it arrives as a single-use credId (stashed
         # via POST /git-cred), never in the scan-stream query string — same as

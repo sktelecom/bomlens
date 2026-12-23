@@ -77,7 +77,7 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 
 ## 엔드포인트와 제한
 
-공개 OSSKB API는 Software Transparency Foundation이 중단했습니다. 엔드포인트는 환경 변수로만 정해집니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되고, 스캔은 아무것도 찾지 못하며 결과에 완료되지 않음으로 표시됩니다. `SCANOSS_API_KEY`만 지정하면 SCANOSS 클라이언트가 SCANOSS 상용 서비스(`api.scanoss.com`)를 사용합니다. 자체 호스팅 엔진이나 다른 엔드포인트를 쓰려면 `SCANOSS_API_URL`을 지정하고, 엔진이 요구하면 `SCANOSS_API_KEY`도 지정하세요. 스캔 대상 폴더나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 스캔하는 소스가 지문과 키를 받는 곳을 바꿀 수 없습니다. SCANOSS 클라이언트가 함께 읽는 `SCANOSS_SCAN_URL`은 스캔에도 원본 내려받기에도 쓰지 않으니 `SCANOSS_API_URL`을 지정하세요. `SCANOSS_API_URL`이 공개 OSSKB 서비스를 가리키면 키를 보내지 않고 스캔이 그 사실을 알립니다. 키로 SCANOSS 상용 서비스를 쓰려면 `SCANOSS_API_URL`을 지우세요.
+공개 OSSKB API는 Software Transparency Foundation이 중단했습니다. 엔드포인트는 환경 변수로만 정해집니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되고, 스캔은 아무것도 찾지 못하며 결과에 완료되지 않음으로 표시됩니다. `SCANOSS_API_KEY`만 지정하면 SCANOSS 클라이언트가 SCANOSS 상용 서비스(`api.scanoss.com`)를 사용합니다. 자체 호스팅 엔진이나 다른 엔드포인트를 쓰려면 `SCANOSS_API_URL`을 지정하고, 엔진이 요구하면 `SCANOSS_API_KEY`도 지정하세요.
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -85,7 +85,11 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-웹 UI·데스크톱 앱에서는 토큰만 화면에서 넣을 수 있으므로, 엔드포인트나 상용 서비스용 키는 웹 UI의 환경에 미리 지정해 두어야 합니다(아래 참고). 엔진이 토큰을 요구하면 **복사해 넣은 오픈소스 탐지** 토글을 켤 때 아래에 나타나는 토큰칸에 토큰을 넣고 다시 실행하세요. 토큰은 그 스캔에만 한 번 쓰이고 저장하거나 로그에 남지 않습니다.
+`SCANOSS_API_URL`이 공개 OSSKB 서비스를 가리키면 키를 보내지 않고 스캔이 그 사실을 알립니다. 키로 SCANOSS 상용 서비스를 쓰려면 `SCANOSS_API_URL`을 지우세요. 호스트는 대소문자, 끝의 점, 기본 포트를 구분하지 않고 비교합니다. 엔진이 스캔 요청을 다른 호스트로 넘기면(redirect) 그 호스트에는 키를 보내지 않습니다.
+
+스캔 대상 폴더나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 스캔하는 소스가 지문과 키를 받는 곳을 바꿀 수 없습니다. SCANOSS 클라이언트가 함께 읽는 `SCANOSS_SCAN_URL`은 스캔에도 원본 내려받기에도 쓰지 않으니 `SCANOSS_API_URL`을 지정하세요.
+
+웹 UI·데스크톱 앱에서는 화면에서 토큰만 넣을 수 있으므로, 자체 호스팅 엔진은 웹 UI의 환경에 `SCANOSS_API_URL`로 미리 지정해 두어야 합니다(아래 참고). SCANOSS 상용 서비스는 토큰만으로 스캔할 수 있습니다. **복사해 넣은 오픈소스 탐지** 토글을 켜면 아래에 나타나는 토큰칸에 토큰을 넣고 다시 실행하세요. 토큰은 그 스캔과 그 스캔에서 일치한 원본 파일을 내려받을 때 쓰이고, 스캔한 호스트에만 보냅니다. 웹 UI의 메모리에만 두며 저장하거나 로그에 남기지 않습니다. 웹 UI를 다시 시작한 뒤나 토큰 없이 다시 스캔한 결과에서는, 웹 UI의 환경에 `SCANOSS_API_KEY`가 있으면 그 키로 원본을 내려받습니다.
 
 엔드포인트 주소(`SCANOSS_API_URL`)와 보고 임계값(`SCANOSS_MIN_FILES`)은 화면에 입력란이 없습니다. `bomlens.sh --ui`, `bomlens-ui.bat`, 데스크톱 앱은 자기 환경 변수의 `SCANOSS_API_URL`과 `SCANOSS_API_KEY`를 이름만 지정해 웹 UI에 전달하므로 키가 명령줄에 나타나지 않습니다. 아이콘을 눌러 실행한 데스크톱 앱은 로그인 세션 전체에 설정한 변수만 읽습니다([사내 네트워크](company-network.ko.md) 참고). `SCANOSS_MIN_FILES`는 CLI 스캔이나 컨테이너에서 지정합니다.
 
