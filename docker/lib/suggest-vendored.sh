@@ -64,9 +64,9 @@ cat >&2 <<'EOF'
        found little. Open source is often copied (vendored) straight into such
        sources and a normal scan cannot see it. To identify it, re-run with:
            --identify-vendored
-       The public OSSKB service is suspended, so also set SCANOSS_API_URL (and
-       SCANOSS_API_KEY) to a commercial or self-hosted SCANOSS engine. Only file
-       fingerprints (hashes) are sent to it, and your source code stays local. See docs/guides/identify-vendored.md
+       The public OSSKB service is suspended: set SCANOSS_API_KEY for the SCANOSS
+       commercial service, or SCANOSS_API_URL for a self-hosted engine. Only file
+       fingerprints (hashes) are sent, and your source code stays local. See docs/guides/identify-vendored.md
 EOF
 
 # Record the suggestion on the SBOM so the web UI can show a matching banner.

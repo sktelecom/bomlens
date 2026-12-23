@@ -55,8 +55,8 @@ SLOT_WAIT = 20                # seconds a request waits for a download slot
 CACHE_SUFFIX = "_match_originals.json"
 DEFAULT_SERVICE_HOST = "api.osskb.org"
 # The public service answers HTTP 410 since it was suspended; a host set by SCANOSS_API_URL is not affected.
-SUSPENDED_MESSAGE = ("the public OSSKB service is suspended; set SCANOSS_API_URL (and SCANOSS_API_KEY) "
-                     "to a commercial or self-hosted SCANOSS engine")
+SUSPENDED_MESSAGE = ("the public OSSKB service is suspended; set SCANOSS_API_URL for a self-hosted SCANOSS engine "
+                     "or SCANOSS_API_KEY for the SCANOSS commercial service")
 # Names a proxy could resolve inside the network it serves.
 LOCAL_SUFFIXES = (".local", ".localhost", ".internal", ".intranet", ".lan", ".corp", ".home", ".home.arpa",
                   ".svc", ".cluster", ".consul", ".private")
@@ -68,10 +68,11 @@ PUBLIC_HOSTS = frozenset((
     "static.crates.io", "rubygems.org", "proxy.golang.org", "downloads.sourceforge.net"))
 ARCHIVES = (".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar", ".zip", ".jar", ".whl")
 STATUS = {"disabled": 403, "not_found": 404, "too_large": 422, "hash_mismatch": 422, "blocked": 422,
-          "offline": 502, "upstream": 502, "busy": 503}
+          "offline": 502, "suspended": 502, "upstream": 502, "busy": 503}
 # Which failure to report when several places were tried, most useful first. "refused" is a host that denies
 # access (the public service does so for every file without a key), which says less than what else was found.
-RANK = ("hash_mismatch", "too_large", "offline", "upstream", "not_found", "refused", "blocked")
+# "suspended" names a cause the user can act on, so a later 404 from another place does not hide it.
+RANK = ("hash_mismatch", "too_large", "offline", "suspended", "upstream", "not_found", "refused", "blocked")
 _SLOTS = threading.BoundedSemaphore(2)   # downloads are held in memory
 _KEY_LOCKS = {}                          # cache file: [lock, requests using it]
 _KEY_LOCKS_GUARD = threading.Lock()
@@ -291,7 +292,7 @@ def download(url, limit, guard, headers=None, env=os.environ):
                     raise OriginError("blocked", "%s redirects to an address that cannot be used" % host) from None
                 continue
             if reply.status == 410 and host == DEFAULT_SERVICE_HOST:
-                raise OriginError("upstream", SUSPENDED_MESSAGE, "refused")
+                raise OriginError("suspended", SUSPENDED_MESSAGE)
             if reply.status in (404, 410):
                 raise OriginError("not_found", "%s has no such file" % host)
             if reply.status != 200:

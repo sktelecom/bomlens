@@ -22,8 +22,8 @@
 #
 # Privacy: SCANOSS sends file FINGERPRINTS (hashes), not source code, to the
 # OSSKB API. Endpoint/credentials are overridable via SCANOSS_API_URL /
-# SCANOSS_API_KEY. The default, the free api.osskb.org, is suspended (it answers
-# HTTP 410), so an endpoint must be set to get matches.
+# SCANOSS_API_KEY. With neither set, the client still uses the free api.osskb.org,
+# which is suspended (it answers HTTP 410); with only a key it uses api.scanoss.com.
 #
 # Best-effort: a missing tool, no network, or no match degrades to an empty
 # components array rather than aborting — the caller always gets a valid SBOM.
@@ -128,10 +128,21 @@ if [ "$SCAN_OK" = "false" ]; then
     echo "[vendored] WARN: SCANOSS scan failed (no network / rate limit / bad endpoint); no vendored components." >&2
     # The client's last lines only say that it failed, so name the cause when the log shows one.
     # Only the error that ended the scan counts: a retried request leaves warnings behind.
-    HTTP_CODE="$(grep '^ERROR:' "$WORK/scanoss.log" | grep -oE 'HTTP [45][0-9][0-9]' | tail -n 1 | grep -oE '[0-9]+$' || true)"
+    FINAL_ERROR="$(awk '/^ERROR:/ { n = NR } { line[NR] = $0 } END { for (i = n; n && i <= NR; i++) print line[i] }' "$WORK/scanoss.log")"
+    HTTP_CODE="$(printf '%s\n' "$FINAL_ERROR" | grep -m 1 '^ERROR:' | grep -oE 'HTTP [45][0-9][0-9]' | grep -oE '[0-9]+$' || true)"
+    # The host the client contacted: the one its retry warnings name, else the one scanoss-py 1.54.3 picks
+    # (SCANOSS_API_URL, then SCANOSS_SCAN_URL, then api.scanoss.com when a key is set, else api.osskb.org).
+    CONTACTED="$(grep -oE 'from https?://[^/ ]+' "$WORK/scanoss.log" | tail -n 1 | sed -E 's#^from https?://##' || true)"
+    if [ -z "$CONTACTED" ]; then
+        CONTACTED="${SCANOSS_API_URL:-${SCANOSS_SCAN_URL:-}}"
+        if [ -z "$CONTACTED" ]; then
+            if [ -n "${SCANOSS_API_KEY:-}" ]; then CONTACTED="api.scanoss.com"; else CONTACTED="api.osskb.org"; fi
+        fi
+        CONTACTED="${CONTACTED#*://}"; CONTACTED="${CONTACTED%%/*}"
+    fi
     REASON=""
-    if grep -q 'OSSKB_SUSPENDED' "$WORK/scanoss.log" || { [ "$HTTP_CODE" = 410 ] && [ -z "${SCANOSS_API_URL:-}" ]; }; then
-        echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL (and SCANOSS_API_KEY) to a commercial or self-hosted SCANOSS engine." >&2
+    if printf '%s\n' "$FINAL_ERROR" | grep -q 'OSSKB_SUSPENDED' || { [ "$HTTP_CODE" = 410 ] && [ "$CONTACTED" = "api.osskb.org" ]; }; then
+        echo "[vendored] WARN: the public OSSKB service is suspended. Set SCANOSS_API_URL to a self-hosted SCANOSS engine, or SCANOSS_API_KEY for the SCANOSS commercial service." >&2
     elif grep -q 'CERTIFICATE_VERIFY_FAILED' "$WORK/scanoss.log"; then
         echo "[vendored] WARN: the server certificate is not trusted. Behind a proxy that inspects HTTPS, set SBOM_EXTRA_CA_CERTS to its CA file and scan again." >&2
     elif [[ "$HTTP_CODE" == 5* ]]; then

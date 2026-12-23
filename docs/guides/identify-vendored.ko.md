@@ -6,7 +6,7 @@ description: 패키지 매니저가 없는 C/C++ 임베디드 소스에 소스�
 
 C/C++ 임베디드 소스를 스캔했는데 BomLens가 거의 아무것도 못 찾을 때 사용합니다.
 
-이전에 기본값이던 공개 OSSKB 서비스는 재개 시점 없이 중단되었습니다. `--identify-vendored`를 쓰기 전에 `SCANOSS_API_URL`(필요하면 `SCANOSS_API_KEY`도)을 SCANOSS 상용 서비스나 자체 호스팅 엔진으로 지정하세요. [엔드포인트와 제한](#엔드포인트와-제한)을 참고하세요.
+이전에 기본값이던 공개 OSSKB 서비스는 재개 시점 없이 중단되었습니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되며 스캔은 아무것도 찾지 못합니다. 키를 지정하면 SCANOSS 상용 서비스를 사용합니다. 자체 호스팅 엔진을 쓰려면 `SCANOSS_API_URL`을 지정하세요. [엔드포인트와 제한](#엔드포인트와-제한)을 참고하세요.
 
 ## 언제 필요한가
 
@@ -77,7 +77,7 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 
 ## 엔드포인트와 제한
 
-동작하는 기본 엔드포인트는 없습니다. 이전에 기본값이던 공개 OSSKB API를 Software Transparency Foundation이 중단했으므로, 엔드포인트를 지정하지 않으면 스캔이 아무것도 찾지 못하고 결과에 완료되지 않음으로 표시됩니다. SCANOSS 상용 또는 자체 호스팅 엔드포인트를 환경변수로 지정하세요.
+이전에 기본값이던 공개 OSSKB API를 Software Transparency Foundation이 중단했습니다. `SCANOSS_API_KEY`와 `SCANOSS_API_URL`을 모두 지정하지 않으면 파일 지문은 여전히 그 공개 서버로 전송되고, 스캔은 아무것도 찾지 못하며 결과에 완료되지 않음으로 표시됩니다. `SCANOSS_API_KEY`만 지정하면 SCANOSS 클라이언트가 SCANOSS 상용 서비스(`api.scanoss.com`)를 사용합니다. 자체 호스팅 엔진이나 다른 엔드포인트를 쓰려면 `SCANOSS_API_URL`을 지정하고, 엔진이 요구하면 `SCANOSS_API_KEY`도 지정하세요.
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -85,7 +85,7 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-웹 UI·데스크톱 앱에서는 토큰만 화면에서 넣을 수 있으므로, 엔드포인트는 웹 UI의 환경에 미리 지정해 두어야 합니다(아래 참고). 엔진이 토큰을 요구하면 **복사해 넣은 오픈소스 탐지** 토글을 켤 때 아래에 나타나는 토큰칸에 토큰을 넣고 다시 실행하세요. 토큰은 그 스캔에만 한 번 쓰이고 저장하거나 로그에 남지 않습니다.
+웹 UI·데스크톱 앱에서는 토큰만 화면에서 넣을 수 있으므로, 엔드포인트나 상용 서비스용 키는 웹 UI의 환경에 미리 지정해 두어야 합니다(아래 참고). 엔진이 토큰을 요구하면 **복사해 넣은 오픈소스 탐지** 토글을 켤 때 아래에 나타나는 토큰칸에 토큰을 넣고 다시 실행하세요. 토큰은 그 스캔에만 한 번 쓰이고 저장하거나 로그에 남지 않습니다.
 
 엔드포인트 주소(`SCANOSS_API_URL`)와 보고 임계값(`SCANOSS_MIN_FILES`)은 화면에 입력란이 없습니다. `bomlens.sh --ui`, `bomlens-ui.bat`, 데스크톱 앱은 자기 환경 변수의 `SCANOSS_API_URL`과 `SCANOSS_API_KEY`를 이름만 지정해 웹 UI에 전달하므로 키가 명령줄에 나타나지 않습니다. 아이콘을 눌러 실행한 데스크톱 앱은 로그인 세션 전체에 설정한 변수만 읽습니다([사내 네트워크](company-network.ko.md) 참고). `SCANOSS_MIN_FILES`는 CLI 스캔이나 컨테이너에서 지정합니다.
 

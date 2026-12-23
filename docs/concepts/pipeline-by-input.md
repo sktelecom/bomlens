@@ -20,7 +20,7 @@ What the build tools do before cdxgen reads the project, and which images they c
 
 Two options apply to source scans only, and both are off by default.
 
-- **Identify vendored OSS** (`--identify-vendored`, [SCANOSS](https://github.com/scanoss/scanoss.py)) — for C/C++ and other code copied in without a package manager. The SCANOSS client fingerprints files and queries the SCANOSS engine set in `SCANOSS_API_URL` (the public OSSKB service is suspended), then BomLens reconciles the matches against what the package-manager scan already found and merges the rest into the SBOM.
+- **Identify vendored OSS** (`--identify-vendored`, [SCANOSS](https://github.com/scanoss/scanoss.py)) — for C/C++ and other code copied in without a package manager. The SCANOSS client fingerprints files and queries the SCANOSS engine set in `SCANOSS_API_URL`, or the SCANOSS commercial service when only a key is set (the public OSSKB service, used when neither is set, is suspended), then BomLens reconciles the matches against what the package-manager scan already found and merges the rest into the SBOM.
 - **Deep license detection** (`--deep-license`, [ScanCode Toolkit](https://github.com/aboutcode-org/scancode-toolkit)) — scans first-party source for license headers. It runs during post-processing and writes a separate `_scancode.json`.
 
 ![Source scan flow: language detection routes to a cdxgen image with a syft fallback, then optional SCANOSS before shared post-processing](../images/diagrams/pipeline-source.png)

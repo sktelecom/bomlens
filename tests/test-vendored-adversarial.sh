@@ -222,20 +222,40 @@ echo "== a failed scan names its cause =="
 mkdir -p "$WORK/failbin" "$WORK/failsrc"; echo 'int main(void){return 0;}' > "$WORK/failsrc/m.c"
 printf '%s\n' '#!/bin/bash' 'cat "$SCANOSS_FAIL_LOG"; exit 1' > "$WORK/failbin/scanoss-py"
 chmod +x "$WORK/failbin/scanoss-py"
-# fail_case <label> <log line> <expected text>
-fail_case() {
-    printf '%s\nError: Scanning analysis ran into some trouble. Not producing results file.\n' "$2" > "$WORK/fail.log"
-    out="$(SCANOSS_FAIL_LOG="$WORK/fail.log" PATH="$WORK/failbin:$PATH" \
-        bash "$LIB/identify-vendored.sh" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1)"
-    case "$out" in *"$3"*) pass "$1" ;; *) fail "$1: $out" ;; esac
+# run_fail <log text> [VAR=value...]: the script's output with the given SCANOSS settings and no others.
+run_fail() {
+    local log="$1"; shift
+    printf '%s\nError: Scanning analysis ran into some trouble. Not producing results file.\n' "$log" > "$WORK/fail.log"
+    env -u SCANOSS_API_URL -u SCANOSS_API_KEY -u SCANOSS_SCAN_URL "$@" SCANOSS_FAIL_LOG="$WORK/fail.log" PATH="$WORK/failbin:$PATH" \
+        bash "$LIB/identify-vendored.sh" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1
 }
+# fail_case <label> <log line> <expected text> [VAR=value...]
+fail_case() {
+    local label="$1" log="$2" want="$3"; shift 3
+    out="$(run_fail "$log" "$@")"
+    case "$out" in *"$want"*) pass "$label" ;; *) fail "$label: $out" ;; esac
+}
+# fail_case_not <label> <log line> <text that must not appear> <text that must appear> [VAR=value...]
+fail_case_not() {
+    local label="$1" log="$2" unwanted="$3" want="$4"; shift 4
+    out="$(run_fail "$log" "$@")"
+    case "$out" in *"$unwanted"*) fail "$label: $out" ;; *"$want"*) pass "$label" ;; *) fail "$label: $out" ;; esac
+}
+SUSPENDED_TEXT="public OSSKB service is suspended. Set SCANOSS_API_URL"
+BARE_410="ERROR: The SCANOSS API returned the following error: HTTP 410, x"
 fail_case "untrusted certificate names SBOM_EXTRA_CA_CERTS" "SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] x')" "set SBOM_EXTRA_CA_CERTS"
-fail_case "HTTP 410 on the default endpoint reads as the suspended OSSKB service" "ERROR: The SCANOSS API returned the following error: HTTP 410, x" "public OSSKB service is suspended. Set SCANOSS_API_URL"
-fail_case "an OSSKB_SUSPENDED body reads as the suspended OSSKB service" "ERROR: {\"status\":\"error\",\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}" "public OSSKB service is suspended. Set SCANOSS_API_URL"
-printf 'ERROR: The SCANOSS API returned the following error: HTTP 410, x\n' > "$WORK/fail.log"
-out="$(SCANOSS_API_URL=https://engine.example.test SCANOSS_FAIL_LOG="$WORK/fail.log" PATH="$WORK/failbin:$PATH" \
-    bash "$LIB/identify-vendored.sh" "$WORK/failsrc" "$WORK/fail-out.json" "1.0" 2>&1)"
-case "$out" in *"OSSKB service is suspended"*) fail "HTTP 410 from a set endpoint is not the suspension: $out" ;; *) pass "HTTP 410 from a set endpoint is not the suspension" ;; esac
+fail_case "HTTP 410 with no endpoint and no key reads as the suspended OSSKB service" "$BARE_410" "$SUSPENDED_TEXT"
+fail_case "an OSSKB_SUSPENDED body reads as the suspended OSSKB service" "ERROR: {\"status\":\"error\",\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}" "$SUSPENDED_TEXT"
+fail_case "a bare HTTP 410 from an explicit api.osskb.org endpoint reads as the suspended OSSKB service" "$BARE_410" "$SUSPENDED_TEXT" SCANOSS_API_URL=https://api.osskb.org
+fail_case_not "HTTP 410 from a set endpoint is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_API_URL=https://engine.example.test
+fail_case_not "HTTP 410 from the commercial host chosen by a key alone is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_API_KEY=k
+fail_case_not "HTTP 410 from the host named in SCANOSS_SCAN_URL is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_SCAN_URL=https://engine.example.test SCANOSS_API_KEY=k
+fail_case_not "a final 403 is not hidden by an earlier OSSKB_SUSPENDED retry" "Warning: Error response code 410 ({\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}) from https://engine.example.test/scan/direct. Retrying...
+ERROR: The SCANOSS API returned the following error: HTTP 403, x" "OSSKB service is suspended" "Check SCANOSS_API_KEY" SCANOSS_API_URL=https://engine.example.test
+fail_case_not "the host named in the retry warning decides, not the settings" "Warning: Error response code 410 (x) from https://engine.example.test/scan/direct. Retrying...
+$BARE_410" "OSSKB service is suspended" "HTTP 410"
+out="$(run_fail "$BARE_410" SCANOSS_API_URL=https://engine.example.test >/dev/null; jq -r '.metadata.properties[] | select(.name == "bomlens:scanoss:status") | .value' "$WORK/fail-out.json")"
+[ "$out" = "unavailable" ] && pass "a failed scan on a set endpoint stays marked unavailable" || fail "scan status after the failure: $out"
 fail_case "HTTP 504 reads as a busy service" "ERROR: The SCANOSS API returned the following error: HTTP 504, --" "busy or unavailable (HTTP 504)"
 fail_case "HTTP 429 reads as the request limit" "ERROR: The SCANOSS API returned the following error: HTTP 429, x" "request limit was reached"
 fail_case "HTTP 403 points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "Check SCANOSS_API_KEY"

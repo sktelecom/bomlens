@@ -6,7 +6,7 @@ description: Identify open source copied (vendored) into C/C++ embedded source t
 
 Use this when you scan a C/C++ embedded source tree and BomLens finds almost nothing.
 
-The public OSSKB service that used to be the default is suspended, with no restart date. Before you use `--identify-vendored`, set `SCANOSS_API_URL` (and `SCANOSS_API_KEY` if it needs one) to a SCANOSS commercial service or a self-hosted engine. See [Endpoint and limits](#endpoint-and-limits).
+The public OSSKB service that used to be the default is suspended, with no restart date. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host and the scan finds nothing. With a key, the SCANOSS commercial service is used. For a self-hosted engine, set `SCANOSS_API_URL`. See [Endpoint and limits](#endpoint-and-limits).
 
 ## When you need it
 
@@ -77,7 +77,7 @@ Only full-file matches become components. Partial (snippet) matches are noisy an
 
 ## Endpoint and limits
 
-There is no working default endpoint. The public OSSKB API that used to be the default has been suspended by the Software Transparency Foundation, and without a set endpoint the scan finds nothing and the result is marked as not completed. Set a SCANOSS commercial or self-hosted endpoint with environment variables:
+The public OSSKB API that used to be the default has been suspended by the Software Transparency Foundation. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one:
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \
@@ -85,7 +85,7 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-In the web UI and desktop app, you can supply only the token from the screen, so the endpoint must already be set in the environment of the web UI (see below). If your engine needs a token, turn on **Detect copied-in open source** and paste it into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
+In the web UI and desktop app, you can supply only the token from the screen, so the endpoint, or the key for the commercial service, must already be set in the environment of the web UI (see below). If your engine needs a token, turn on **Detect copied-in open source** and paste it into the field that appears below the toggle, then run again. The token is used once for that scan and is never stored or logged.
 
 The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
 

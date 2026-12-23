@@ -9808,6 +9808,10 @@ CASES = {
     "nowhere": (body("nowhere"), {}),
     "refused": (body("refused"), {"file_url": API + "/file_contents/denied"}),
     "suspended": (body("suspended"), {"file_url": API + "/file_contents/suspended"}),
+    "suspended_then_missing": (body("suspended_then_missing"), {"file_url": API + "/file_contents/suspended",
+                            "url": "http://files.example.test/a.tar.gz", "purl": ["pkg:github/acme/susp"], "file": "src/gone.c"}),
+    "suspended_then_found": (body("tar"), {"file_url": API + "/file_contents/suspended",
+                            "url": FILES + "/dl/lib-1.0.tar.gz", "file": "src/tar.c"}),
     "gone": (body("gone"), {"file_url": API + "/file_contents/denied", "url": "http://files.example.test/a.tar.gz",
                             "purl": ["pkg:github/acme/gone"], "file": "src/gone.c"}),
     "badurl": (body("badurl"), {"url": "https://[nope/a.tar.gz", "file": "src/badurl.c"}),
@@ -9910,8 +9914,14 @@ try:
               code == status and got.get("code") == want and got.get("error") and "text" not in got, (code, got))
     code, got = origin(web, "suspended")
     check("the suspended public service is named with how to set an endpoint",
-          code == 502 and got.get("code") == "upstream" and "OSSKB service is suspended" in got.get("error", "")
+          code == 502 and got.get("code") == "suspended" and "OSSKB service is suspended" in got.get("error", "")
           and "SCANOSS_API_URL" in got.get("error", ""), (code, got))
+    code, got = origin(web, "suspended_then_missing")
+    check("a later 404 does not hide the suspended public service",
+          code == 502 and got.get("code") == "suspended", (code, got))
+    code, got = origin(web, "suspended_then_found")
+    check("an alternative download still wins over the suspended public service",
+          code == 200 and got.get("source") == "archive", (code, got))
     del seen[:]
     code, got = origin(web, "wrong", url=FILES + "/dl/hop.c", file_url=FILES + "/dl/hop.c")
     check("an address in the request is not used", code == 422 and [p for _, p, _ in seen] == ["/other"], (code, got, seen))
