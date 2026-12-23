@@ -1729,6 +1729,61 @@ def _():
                                     ('beta', '1', tarball(f'{w}/src', 'beta-1', {'gamma.c': ks(1, 2, 3)}))], bg=f'{w}/bg')
     return all(owners(kb, K[i]) == ['bg:gamma'] for i in (1, 2, 3))
 
+K10 = {i: f'ring literal {i} of the edge check' for i in range(1, 11)}
+def ks10(*n): return [K10[i] for i in n]
+
+def both_orders(case, rows, want):
+    """Whether `want(kb)` holds for the rows in their order and in reverse."""
+    w = f'{d}/{case}/src'
+    rows = [(c, v, tarball(w, f'{c}-{v}', files)) for c, v, files in rows]
+    return all(want(build(f'{case}-{o}', rr)[1]) for o, rr in (('fwd', rows), ('rev', rows[::-1])))
+
+def no_ring_for(*n):
+    return lambda kb: all(owners(kb, K[i]) == ['alpha', 'beta', 'gamma'] for i in n)
+
+@check('a path that names a component without the share of its literals makes no ring')
+def _():
+    return both_orders('ring-short-edge', [('alpha', '1', {'omega/beta.c': ks(1, 2, 3, 4, 5)}),
+                                           ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                           ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                           ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})], no_ring_for(1, 2, 3, 4, 5))
+
+@check('a path that names no component keeps a component naming one on the ring off it')
+def _():
+    return both_orders('ring-other-edge', [('alpha', '1', {'other/beta.c': ks(1, 2, 3, 4, 5)}),
+                                           ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                           ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                           ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})], no_ring_for(1, 2, 3, 4, 5))
+
+@check('a file naming one on a ring without the share of its literals keeps them')
+def _():
+    return both_orders('ring-short-into', [('alpha', '1', {'beta.c': ks(1, 2, 3, 4, 5)}),
+                                           ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                           ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                           ('omega', '1', {'alpha_unit.c': ks(1, 2, 3) + lits('omega', 4)})],
+                       lambda kb: all(owners(kb, K[i]) == ['omega'] for i in (1, 2, 3)) and no_ring_for(4, 5)(kb)
+                       and owners(kb, lits('omega', 4)[0]) == ['omega'])
+
+@check('a literal goes round a ring only by the components that keep it')
+def _():
+    # gamma's file matches delta by its first release, which lacks literal 10; delta has it only in a release
+    # whose copy goes back to alpha, so delta is off the ring for that literal
+    return both_orders('ring-per-literal', [('alpha', '1', {'beta.c': ks10(*range(1, 11))}),
+                                            ('beta', '1', {'gamma.c': ks10(*range(1, 11))}),
+                                            ('gamma', '1', {'delta/alpha.c': ks10(*range(1, 11))}),
+                                            ('delta', '1', {'delta.c': ks10(*range(1, 10))}),
+                                            ('delta', '2', {'alpha_y.c': ks10(1, 2, 10)})],
+                       lambda kb: owners(kb, K10[10]) == ['alpha', 'beta', 'gamma'] and owners(kb, K10[1]) == ['delta'])
+
+@check('two releases on a ring keep a literal also when one of them names a component off it')
+def _():
+    return both_orders('ring-two-releases', [('alpha', '1', {'beta.c': ks(1, 2, 3, 4, 5)}),
+                                             ('alpha', '2', {'omega/beta.c': ks(1, 2, 3, 4, 5)}),
+                                             ('beta', '1', {'gamma.c': ks(1, 2, 3, 4, 5)}),
+                                             ('gamma', '1', {'alpha.c': ks(1, 2, 3, 4, 5)}),
+                                             ('omega', '1', {'alpha_unit.c': ks(1, 2, 3)})],
+                       lambda kb: no_ring_for(1, 2, 3, 4, 5)(kb) and versions(kb, 'alpha', K[1]) == ['1', '2'])
+
 def string_entry2(cache, sha, strings):
     recs = sorted(map(b.string_record, {x.encode() for x in strings}))
     counts = [0] * b.PARTS

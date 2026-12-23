@@ -1008,8 +1008,14 @@ def find_copies(where, groups, work, names):
     earlier = {r: set(copied) for r, (_, copied) in found.items()}
     # a match by file name comes first, so the one by the name of a folder or file only adds files
     take([(cid, list(members), options) for (cid, members), options in sorted(merged.items())], forks, found, True)
-    restore = ring_owners(releases, where, found, earlier,
-                          lambda cid, path: {o for n in named_parts(path) for o in by_name.get(n, ())} - {cid})
+    # the component each option that passed took the file's literals for, with its own mask
+    passed = collections.defaultdict(dict)
+    for (cid, members), options in merged.items():
+        options = [(o[1], o[3]) for o in options if (min(cid, o[1]), max(cid, o[1])) not in forks]
+        for bit, no in members:
+            if (cid, bit) in found and no not in earlier[cid, bit]:
+                passed[cid, bit][no] = options
+    restore = ring_owners(releases, where, found, earlier, passed)
     out, sha_of = {}, {(cid, bit): sha for cid, _, bit, sha in releases}
     for (cid, bit), (folders, copied) in sorted(found.items()):
         sha = sha_of[cid, bit]
@@ -1100,16 +1106,18 @@ def release_keys(path):
     return {data[at + RECORD_BYTES * i:at + RECORD_BYTES * i + 8] for i in range(entry_counts(data)[-1])}
 
 
-def ring_owners(releases, where, found, earlier, named):
+def ring_owners(releases, where, found, earlier, passed):
     """{(component id, version bit): literal keys} to give back to releases so that every literal the rules
     before the name rule leave with a component still has one after it.
 
     A literal is lost only when every component that kept it gave it up by the name rule to another that kept
     it, so the paths that name each other close a ring (a.c in b, b.c in c, c.c in a). Like two components whose
     paths name each other, a ring says nothing about the way: every component on it keeps the literal, in each
-    release that kept it before the name rule. A component that only names one on the ring still gives it up.
-    `earlier` {(component id, version bit): files copied before the name rule}; `named(component, path)` the
-    components a path names."""
+    release that kept it before the name rule. A component that only names one on the ring still gives it up, and
+    so does one whose path names a component on it that does not have the share of the file's literals.
+    `earlier` {(component id, version bit): files copied before the name rule}; `passed` {(component id, version
+    bit): {file: [(other component, mask)]}} every component a file copied by the name rule matched, with the
+    literals of the file that component keeps."""
     def before(files, keys, folders, copied, r):
         return release_keep(files, keys, folders, {no: c for no, c in copied.items() if no in earlier[r]})[1]
 
@@ -1145,11 +1153,10 @@ def ring_owners(releases, where, found, earlier, named):
         for i in before(files, keys, folders, copied, r):
             if keys[i] in lost:
                 holders[keys[i]].add(r)
-        for no, (_, _, mask) in copied.items():
-            if no not in earlier[r]:
-                to = named(r[0], files[no][0])
+        for no, options in passed[r].items():
+            for ocid, mask in options:
                 for k in given_keys(files, keys, no, mask) & lost:
-                    ways[k][r[0]] |= to
+                    ways[k][r[0]].add(ocid)
         del files, keys
     out = collections.defaultdict(set)
     for k in sorted(lost):
