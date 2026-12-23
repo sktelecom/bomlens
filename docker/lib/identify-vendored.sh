@@ -27,6 +27,10 @@
 #
 # Best-effort: a missing tool, no network, or no match degrades to an empty
 # components array rather than aborting — the caller always gets a valid SBOM.
+#
+# The client runs with the image's Python, the one the Dockerfile installs scanoss into
+# (/usr/local/bin/python3), never with the interpreter a scanoss-py on PATH names.
+# BOMLENS_TEST_SCANOSS_PYTHON names another interpreter for tests only; the image does not set it.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -77,7 +81,7 @@ write_empty() {
 # url_host <url or host>: the host as host_of() in scanoss_client.py gives it, the one match-origin.py uses:
 # lower case, no trailing dot, and the port, read as a number, only when it is not the scheme's default.
 url_host() {
-    python3 -I "$SCRIPT_DIR/scanoss_client.py" host "$1"
+    "$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" host "$1"
 }
 
 if ! command -v scanoss-py >/dev/null 2>&1; then
@@ -89,6 +93,13 @@ fi
 if ! command -v jq >/dev/null 2>&1; then
     echo "[vendored] ERROR: jq not installed in this image." >&2
     exit 1
+fi
+# -I keeps the working folder (the scan target) and PYTHON* variables out of the module search path.
+SCANOSS_PYTHON="${BOMLENS_TEST_SCANOSS_PYTHON:-/usr/local/bin/python3}"
+if [ ! -x "$SCANOSS_PYTHON" ]; then
+    echo "[vendored] WARN: $SCANOSS_PYTHON, the Python the SCANOSS client is installed for, was not found; no vendored components." >&2
+    write_empty "unavailable"
+    exit 0
 fi
 
 WORK="$(mktemp -d)"
@@ -141,20 +152,10 @@ if [ -n "${SCANOSS_API_URL:-}" ] && [ "$(url_host "$SCANOSS_API_URL")" = "api.os
     fi
     SCAN_KEY=""
 fi
-# scanoss-py always runs through scanoss_client.py with the Python it was installed for, so that a redirect to
-# another host gets no key headers. -I keeps the working folder (the scan target) and PYTHON* variables out of
-# the module search path. A scanoss-py that is not a Python program cannot run this way and is not run at all.
-SCANOSS_PY="$(sed -n '1s/^#![[:space:]]*//p' "$(command -v scanoss-py)" 2>/dev/null || true)"
-case "$SCANOSS_PY" in
-    *python*) ;;
-    *)
-        echo "[vendored] WARN: scanoss-py is not a Python program, so it cannot run with the redirect protection; no vendored components." >&2
-        write_empty "unavailable"
-        exit 0 ;;
-esac
+# scanoss-py runs through scanoss_client.py, so that a redirect to another host gets no key headers.
 SCAN_OK=true
 # shellcheck disable=SC2086
-$SCANOSS_PY -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+"$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} \
         ${SCAN_KEY:+--key "$SCAN_KEY"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
 for f in bad_request-*.txt; do

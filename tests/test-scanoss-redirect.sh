@@ -9,8 +9,8 @@
 # network. The scan runs from inside the scan target, as in the image (/src), and the target holds a scanoss
 # package of its own. Each case asserts which requests carry the key headers.
 #
-#   SCANOSS_TEST_PY        the Python the SCANOSS client is installed for (default: the interpreter of the
-#                          scanoss-py on PATH)
+#   SCANOSS_TEST_PY        the Python the SCANOSS client is installed for (default: /usr/local/bin/python3,
+#                          the one identify-vendored.sh uses in the image)
 #   SCANOSS_TEST_REQUIRED  true: a missing client is a failure, not a skip
 #   SBOM_LIB               the library under test (default: docker/lib of this checkout)
 set -u
@@ -22,10 +22,7 @@ FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); return 0; }
 
-SCAN_PY="${SCANOSS_TEST_PY:-}"
-if [ -z "$SCAN_PY" ] && command -v scanoss-py >/dev/null 2>&1; then
-    SCAN_PY="$(sed -n '1s/^#![[:space:]]*//p' "$(command -v scanoss-py)")"
-fi
+SCAN_PY="${SCANOSS_TEST_PY:-/usr/local/bin/python3}"
 # shellcheck disable=SC2086
 if [ -z "$SCAN_PY" ] || ! $SCAN_PY -I -c 'import scanoss.scanossapi, requests' 2>/dev/null; then
     if [ "${SCANOSS_TEST_REQUIRED:-}" = true ]; then
@@ -40,7 +37,8 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 # An environment of its own whose site-packages adds the client's and replaces the transport, so that the
-# client still runs with -I. The scanoss-py below is only read for its interpreter.
+# client still runs with -I. identify-vendored.sh runs it through BOMLENS_TEST_SCANOSS_PYTHON; the scanoss-py
+# below only has to be on PATH.
 # shellcheck disable=SC2086
 $SCAN_PY -m venv --without-pip "$WORK/env" || { echo "  FAIL: could not create an environment with $SCAN_PY"; exit 1; }
 SITE="$("$WORK/env/bin/python" -I -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
@@ -71,7 +69,7 @@ def send(self, request, **kw):
 requests.adapters.HTTPAdapter.send = send
 PY
 mkdir -p "$WORK/bin"
-printf '%s\n' "#!$WORK/env/bin/python" 'import sys' 'from scanoss.cli import main' 'sys.exit(main())' > "$WORK/bin/scanoss-py"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/bin/scanoss-py"
 chmod +x "$WORK/bin/scanoss-py"
 
 A=https://engine.example.test/scan/direct
@@ -89,7 +87,8 @@ scan() {
     fi
     : > "$WORK/sent"
     (cd "$src" && env -u SCANOSS_SCAN_URL SCANOSS_API_URL="$A" SCANOSS_API_KEY=dummy SCANOSS_REDIRECT="$*" \
-        SCANOSS_SENT="$WORK/sent" PATH="$WORK/bin:$PATH" bash "$LIB/identify-vendored.sh" "$src" "$WORK/out.json" "1.0" >/dev/null 2>&1)
+        SCANOSS_SENT="$WORK/sent" BOMLENS_TEST_SCANOSS_PYTHON="$WORK/env/bin/python" PATH="$WORK/bin:$PATH" \
+        bash "$LIB/identify-vendored.sh" "$src" "$WORK/out.json" "1.0" >/dev/null 2>&1)
     tr -d '\n' < "$WORK/sent"
 }
 

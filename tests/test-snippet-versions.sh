@@ -74,15 +74,19 @@ out="$(py)"
 [ "$(sed -n 2p <<<"$out")" = "[1, 2, 3, 4]" ] && pass "odd line ranges are ignored and repeated ones counted once" || fail "ranges" "$out"
 
 # ---- the scan script ------------------------------------------------------------------------
+# shellcheck source=tests/lib/scanoss-mock.sh
+. "$(dirname "$0")/lib/scanoss-mock.sh"
+scanoss_mock_env "$TMP/mockenv" >/dev/null
+export BOMLENS_TEST_SCANOSS_PYTHON="$TMP/mockenv/bin/python"
 mkdir -p "$TMP/bin"
-cat > "$TMP/bin/scanoss-py" <<'MOCK'
+cat > "$TMP/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
 printf '%s\n' "$*" > "$ARGS_OUT"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
 cp "$RAW_FIXTURE" "$out"
 MOCK
-chmod +x "$TMP/bin/scanoss-py"
+scanoss_mock_bin "$TMP/bin"
 jq 'del(."../kb.csv") | ."middle.c"[0] |= del(.version_candidates)' "$TMP/raw.json" > "$TMP/fixture.json"
 scan() { env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" RAW_FIXTURE="$TMP/fixture.json" SCANOSS_RAW_OUT="$TMP/kept.json" "$@" bash "$LIB/identify-vendored.sh" "$TMP/tree" "$TMP/vend.json" 1.0 >/dev/null 2>&1; }
 scan SCANOSS_VERSION_INDEX="$IDX"
@@ -91,10 +95,12 @@ grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq '."middle.c"[0] | has("versi
 scan SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX="$IDX"
 ! grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq -c '."middle.c"[0].version_candidates' "$TMP/kept.json")" = '["1.0","2.0"]' ] \
     && pass "with partial matching the kept result carries the candidates" || fail "snippet scan" "$(cat "$TMP/kept.json" 2>/dev/null)"
-cat > "$TMP/bin/scanoss-py" <<'MOCK'
+cat > "$TMP/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
+key=""; prev=""
+for a in "$@"; do [ "$prev" = "--key" ] && key="$a"; prev="$a"; done
 echo fingerprints > bad_request-1.txt
-echo "ERROR: HTTP 504 OSSKB is at capacity, key $SCANOSS_API_KEY"
+echo "ERROR: HTTP 504 OSSKB is at capacity, key $key"
 exit 1
 MOCK
 mkdir -p "$TMP/cwd"; echo old > "$TMP/cwd/bad_request-old.txt"; touch -t 200001010000 "$TMP/cwd/bad_request-old.txt"

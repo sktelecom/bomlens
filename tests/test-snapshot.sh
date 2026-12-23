@@ -82,17 +82,21 @@ bash "$LIB/normalize-sbom.sh" "$WORK/nul.json" >/dev/null 2>&1
 check_snapshot "normalize-null-components" "$WORK/nul.json"
 
 echo "== snapshot: vendored identify -> merge -> normalize (PURL->CPE chain) =="
-# Mock scanoss-py so no network/image is needed (mirrors test-postprocess.sh).
+# Mock SCANOSS client so no network/image is needed (mirrors test-postprocess.sh).
 mkdir -p "$WORK/bin" "$WORK/srctree/src"
 echo 'int main(void){return 0;}' > "$WORK/srctree/src/main.c"
-cat > "$WORK/bin/scanoss-py" <<'MOCK'
+# shellcheck source=tests/lib/scanoss-mock.sh
+. "$ROOT_DIR/tests/lib/scanoss-mock.sh"
+scanoss_mock_env "$WORK/mockenv" >/dev/null
+export BOMLENS_TEST_SCANOSS_PYTHON="$WORK/mockenv/bin/python"
+cat > "$WORK/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
 [ -n "$out" ] && cp "$SCANOSS_RAW_FIXTURE" "$out"
 exit 0
 MOCK
-chmod +x "$WORK/bin/scanoss-py"
+scanoss_mock_bin "$WORK/bin"
 export SCANOSS_RAW_FIXTURE="$FIX/scanoss-raw.json"
 PATH="$WORK/bin:$PATH" bash "$LIB/identify-vendored.sh" "$WORK/srctree" "$WORK/vend.json" "26.4.0" >/dev/null 2>&1
 bash "$LIB/merge-sbom.sh" "$WORK/merged.json" "trelay" "26.4.0" \
