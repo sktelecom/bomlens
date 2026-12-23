@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The public OSSKB scan service has been suspended by the Software Transparency Foundation with no restart date. `--identify-vendored` uses the engine named by `SCANOSS_API_URL`, else the SCANOSS commercial service when `SCANOSS_API_KEY` is set; with neither, the scan reports the suspension, says what to set, and is marked as not completed. `SCANOSS_SCAN_URL` and `scanoss.json` files are not used. The key is never sent to the public service, however its address is written, nor across a redirect to another host, and it is not put on the client's command line. Code in the scan target is never loaded by the client. Originals are downloaded under the same key rules, and a token entered in the web UI is used for that scan's originals and kept in memory only. The help, the web UI texts and the guides no longer present the free service as the default.
+- The public OSSKB scan service has been suspended by the Software Transparency Foundation with no restart date. `--identify-vendored` uses the engine named by `SCANOSS_API_URL`, else the SCANOSS commercial service when `SCANOSS_API_KEY` is set; with neither, the scan reports the suspension, says what to set, and is marked as not completed. `SCANOSS_SCAN_URL` and `scanoss.json` files are not used.
 
 ## [v1.16.1] - 2026-12-22
 

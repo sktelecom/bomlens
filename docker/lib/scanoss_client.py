@@ -5,6 +5,7 @@
 """How BomLens addresses the SCANOSS service, shared by identify-vendored.sh and match-origin.py.
 
   scanoss_client.py host <url>     print the host of an address as host_of() gives it
+  scanoss_client.py public <url>   print yes when requests would send the address to the public OSSKB host
   scanoss_client.py run <args>     run scanoss-py <args> with the key in SCANOSS_API_KEY; no request to the
                                    public OSSKB service, and no redirect to another host, gets the key headers
 
@@ -50,6 +51,24 @@ def may_carry_key(url):
     return bool(host) and host != PUBLIC_HOST
 
 
+def is_public(url):
+    """True when the address is on the public OSSKB host. It is read the way requests builds the request that is
+    sent (percent-encoding, case, spaces), or by urlsplit alone where requests is not installed."""
+    url = (url or "").strip()
+    try:
+        from requests import Request
+        url = Request("POST", url).prepare().url
+    except ImportError:
+        pass
+    except Exception:
+        return False
+    try:
+        host = urllib.parse.urlsplit(url if "://" in url else "https://" + url).hostname
+    except ValueError:
+        return False
+    return (host or "").rstrip(".") == PUBLIC_HOST
+
+
 def guard_key_headers():
     """Make every requests session send the key headers only where may_carry_key() allows it, and remove them
     where it removes Authorization on a redirect."""
@@ -77,6 +96,9 @@ def guard_key_headers():
 def main(argv):
     if len(argv) == 2 and argv[0] == "host":
         print(host_of(argv[1]) or "")
+        return 0
+    if len(argv) == 2 and argv[0] == "public":
+        print("yes" if is_public(argv[1]) else "no")
         return 0
     if argv and argv[0] == "run":
         guard_key_headers()

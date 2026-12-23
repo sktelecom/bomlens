@@ -179,6 +179,14 @@ if [ "$got" = '["POST", "https://api.osskb.org/scan/direct", null, null, true]' 
 else
     fail "public service address with a space: ${got:-no request}; $(grep -m1 'WARN' "$WORK/log")"
 fi
+for url in "https://api.osskb.org:8443" "https://api.osskb.org:0" "https://%61pi.osskb.org" "https://API.OSSKB.ORG" "https://api.osskb.org."; do
+    API_URL="$url" scan 200 >/dev/null
+    if grep -q 'SCANOSS_API_URL names the public OSSKB service, so SCANOSS_API_KEY is not sent' "$WORK/log"; then
+        pass "the advice to remove the address appears for \"$url\""
+    else
+        fail "no advice for \"$url\": $(grep -m1 'WARN' "$WORK/log")"
+    fi
+done
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

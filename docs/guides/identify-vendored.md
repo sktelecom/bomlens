@@ -85,7 +85,7 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-When `SCANOSS_API_URL` names the public OSSKB service, the key is not sent and the scan says so; to use the SCANOSS commercial service with the key, remove `SCANOSS_API_URL`. The host is compared without case, a trailing dot or the default port. When the engine redirects the scan to another host, the key is not sent there.
+The key is never sent to the public OSSKB host, whatever port, case, percent-encoding or trailing dot its address has. When the engine redirects the scan to another host, the key is not sent there either. Separately, when `SCANOSS_API_URL` names the public service, the scan tells you to remove that setting to use the SCANOSS commercial service with the key. That advice appears when the address reads as the public host the way the client reads it.
 
 A `scanoss.json` settings file in the scanned folder or the working folder is not read, so the scanned source cannot change where the fingerprints and the key go. `SCANOSS_SCAN_URL`, which the SCANOSS client also reads, is not used, by the scan or by the download of originals; set `SCANOSS_API_URL`.
 

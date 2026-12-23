@@ -85,7 +85,7 @@ SCANOSS_API_KEY=your-key \
 ./scripts/bomlens.sh --project trelay --version 26.4.0 --target ./src --identify-vendored --all --generate-only
 ```
 
-`SCANOSS_API_URL`이 공개 OSSKB 서비스를 가리키면 키를 보내지 않고 스캔이 그 사실을 알립니다. 키로 SCANOSS 상용 서비스를 쓰려면 `SCANOSS_API_URL`을 지우세요. 호스트는 대소문자, 끝의 점, 기본 포트를 구분하지 않고 비교합니다. 엔진이 스캔 요청을 다른 호스트로 넘기면(redirect) 그 호스트에는 키를 보내지 않습니다.
+키는 공개 OSSKB 호스트에 절대 보내지 않습니다. 주소의 포트, 대소문자, 퍼센트 인코딩, 끝의 점이 달라도 같습니다. 엔진이 스캔 요청을 다른 호스트로 넘겨도(redirect) 그 호스트에는 키를 보내지 않습니다. 이와 별개로 `SCANOSS_API_URL`이 공개 서비스를 가리키면, 키로 SCANOSS 상용 서비스를 쓰려면 이 설정을 지우라는 안내를 스캔이 보여 줍니다. 이 안내는 클라이언트가 읽는 방식으로 주소가 공개 호스트가 될 때 나타납니다.
 
 스캔 대상 폴더나 작업 폴더의 `scanoss.json` 설정 파일은 읽지 않으므로, 스캔하는 소스가 지문과 키를 받는 곳을 바꿀 수 없습니다. SCANOSS 클라이언트가 함께 읽는 `SCANOSS_SCAN_URL`은 스캔에도 원본 내려받기에도 쓰지 않으니 `SCANOSS_API_URL`을 지정하세요.
 

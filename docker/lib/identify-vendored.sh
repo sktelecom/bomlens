@@ -144,10 +144,10 @@ echo "[vendored] SCANOSS: fingerprinting $SRC ($SENT only; source stays local)..
 # scanoss-py leaves a rejected request (the fingerprints) in the current folder; only those of this run are removed.
 printf '%s\n' bad_request-*.txt > "$WORK/dumps-before"
 # This check only chooses the message: scanoss_client.py itself keeps the key from any request to the public
-# service. The client ignores spaces around the address, so the check does too.
+# service. It reads the address the way requests does: spaces, port, percent-encoding, case and a trailing dot.
 PUBLIC_URL_SET=false
 API_URL_TRIMMED="$(printf '%s' "${SCANOSS_API_URL:-}" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-if [ -n "$API_URL_TRIMMED" ] && [ "$(url_host "$API_URL_TRIMMED")" = "api.osskb.org" ]; then
+if [ -n "$API_URL_TRIMMED" ] && [ "$("$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" public "$API_URL_TRIMMED")" = "yes" ]; then
     PUBLIC_URL_SET=true
     if [ -n "$SCAN_KEY" ]; then
         echo "[vendored] WARN: SCANOSS_API_URL names the public OSSKB service, so SCANOSS_API_KEY is not sent. To use the SCANOSS commercial service with the key, remove SCANOSS_API_URL." >&2

@@ -356,7 +356,7 @@ done
 [ "$forms" = "https://api.osskb.org:0443 none|suspended;https://api.osskb.org:443/scan none|suspended;https://user:pw@api.osskb.org/ none|suspended;api.osskb.org:0443 none|suspended;" ] \
     && pass "the public address with a zero-padded port, a path, user info or no scheme gets no key" || fail "public address forms: $forms"
 got="$(sent_to settarget SCANOSS_API_URL=https://api.osskb.org:8443 SCANOSS_API_KEY=k)"
-[ "$got" = "https://api.osskb.org:8443 k|other" ] && pass "another port on that name is another host and keeps the key" || fail "public name on another port: $got"
+[ "$got" = "https://api.osskb.org:8443 none|other" ] && pass "the public name on another port gets no key" || fail "public name on another port: $got"
 fail_case "a retry warning naming api.osskb.org:0443 reads as the suspension" "Warning: Error response code 410 (x) from https://api.osskb.org:0443/scan/direct. Retrying...
 $BARE_410" "$SUSPENDED_TEXT"
 hosts="$(for u in "https://API.osskb.org:0443/x" "https://api.osskb.org:80" "http://api.osskb.org:80" "https://u:p@api.osskb.org./" \
