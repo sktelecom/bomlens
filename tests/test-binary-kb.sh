@@ -1285,6 +1285,7 @@ b.write_entry(f'{d}/cache', sha, 'str2', (struct.pack(f'<{b.PARTS}I', *itertools
 open(f'{d}/old.csv', 'w').write(open(f'{d}/kb.csv').read().replace(legacy, 'sha256:' + sha))
 old = build('old', f'{d}/old.csv', '--cache', f'{d}/cache')
 oname = lambda s: sorted(old.comps[c][0] for c in old.owners_of([s.encode()]).get(s.encode(), ()))
+COPIES = str(kb.con.execute("SELECT id FROM comp WHERE name = 'bg:copies'").fetchone()[0])
 checks = {
     'a copied file belongs to its component': name(LIBZ[10]) == ['libz'],
     'a file under a folder named after the component is a copy': name(LIBX[10]) == ['libz'],
@@ -1297,6 +1298,8 @@ checks = {
     'a fork keeps a file it moved under a folder named after the other': name(FBTOOL[0]) == ['fa', 'fb'],
     'a file of the library reports the library only': sorted(kb.detected(kb.identify({x.encode() for x in LIBZ}), {})) == ['libz'],
     'jobs and the cache do not change the base': b.content_hash(kb.con) == b.content_hash(kb3.con),
+    'bg:copies owns strings and never shares one': (lambda own: bool(own) and all(o == [COPIES] for o in own))(
+        [r[0].split(',') for r in kb.con.execute('SELECT owners FROM str') if COPIES in r[0].split(',')]),
     'every literal of the sources keeps an owner': all(name(x.decode()) for _, _, t in rows for x in b.source_strings(t)),
     'an entry without files is read as all its own': oname(LIBZ[10]) == ['app', 'libz'] and oname(OTHER[0]) == ['app'],
     'the top folder name does not change the entry': b.pack_release(tarball('libz-1.0', {'inflate.c': LIBZ, 'src/x.c': LIBX}, f'{d}/mirror'))
@@ -1855,6 +1858,12 @@ def _():
     w = f'{d}/copies-name'
     tarball(f'{w}/bg', 'copies-1.0', {'c.c': lits('background named copies')})
     r, kb = build('copies-name', [('app', '1', tarball(f'{w}/src', 'app-1', {'app.c': lits('app')}))], bg=f'{w}/bg')
+    return r.returncode != 0 and 'bg:copies' in r.stderr and 'Traceback' not in r.stderr
+
+@check('a component named like the owner of strings no one keeps stops the build')
+def _():
+    w = f'{d}/copies-kb-name'
+    r, kb = build('copies-kb-name', [('bg:copies', '1', tarball(f'{w}/src', 'copies-1', {'c.c': lits('component named copies')}))])
     return r.returncode != 0 and 'bg:copies' in r.stderr and 'Traceback' not in r.stderr
 
 @check('a folder named in GENERIC_DIRS is generic whatever its case')

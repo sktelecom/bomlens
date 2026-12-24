@@ -1654,6 +1654,8 @@ def assemble(args, cache, out):
         for r in rows:
             early[r[0]].append(r[1])
         read_declared(args.declared_copies, {c: (i, 'kb') for i, c in enumerate(sorted(components), 1)}, early)
+    if COPIES_OWNER in components:
+        sys.exit(f'a component is named {COPIES_OWNER}, the owner of literals no component keeps')
     background = []
     for source in sorted(args.bg or [], key=lambda x: (os.path.basename(os.path.normpath(x)), x)):
         for name, spec in read_background(source, bool(args.cache)):
