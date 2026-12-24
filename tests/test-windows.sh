@@ -1553,7 +1553,7 @@ d="$(new_proj reanalyze)"; earlier_result "$d"; seen="$WORK/seen.reanalyze"
 DOCKER_STUB_SWEEP=1 DOCKER_STUB_INPUT_SEEN="$seen" \
   scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
 { [ "$RC" -eq 0 ] && in_out "Mode: ANALYZE" && grep -q earlier-run "$seen" 2>/dev/null \
-  && grep -q '"stub"' "$d/myserver_1.0.0/myserver_1.0.0_bom.json" && ! in_log "$d/myserver_1.0.0:/input:ro" \
+  && grep -q '"stub"' "$d/myserver_1.0.0/myserver_1.0.0_bom.json" && ! in_log "$(host_form "$d")/myserver_1.0.0:/input:ro" \
   && no_copy_left "$d"; } \
   && pass "--analyze of the earlier SBOM at the same path reads it and writes the new one in its place" \
   || { fail "--analyze of the earlier SBOM at the same path" "rc=$RC"; show; }
@@ -1589,7 +1589,7 @@ fi
 # An input anywhere else is read where it is.
 d="$(new_proj reanalyze_elsewhere)"; printf '%s\n' "$MARK" > "$d/supplier.json"
 DOCKER_STUB_SWEEP=1 scan_in "$d" --analyze supplier.json --project myserver --version 1.0.0 --generate-only
-{ [ "$RC" -eq 0 ] && in_log "$d:/input:ro" && ! in_out "reading a copy" && grep -q earlier-run "$d/supplier.json"; } \
+{ [ "$RC" -eq 0 ] && in_log "$(host_form "$d"):/input:ro" && ! in_out "reading a copy" && grep -q earlier-run "$d/supplier.json"; } \
   && pass "an --analyze input outside the result folder is read in place" \
   || { fail "an --analyze input outside the result folder" "rc=$RC"; show; }
 
