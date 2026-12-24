@@ -2907,6 +2907,92 @@ else
     fi
 fi
 
+echo "== a killed stage 1 in a git work tree is finished by the names alone (guard-state, restore-only) =="
+# guard_snapshot with a guard-state folder, then no guard_restore (a SIGKILL).
+# The later BOMLENS_GUARD_RESTORE_ONLY=1 run, maybe days later, puts back the
+# resolver-owned names and does not compare git's lists: what the user made
+# since (a source file, an ignored .env, the next run's output folder) stays.
+if command -v git >/dev/null 2>&1; then
+    GK="$WORK/guard-git-kill"
+    rm -rf "$GK"; mkdir -p "$GK/src/gradle/wrapper" "$GK/src/docs" "$GK/state"
+    printf 'gradle/wrapper/*.jar\ndocs/generated/\n.env\n' > "$GK/src/.gitignore"
+    printf 'distributionUrl=x\n' > "$GK/src/gradle/wrapper/gradle-wrapper.properties"
+    printf '# docs\n' > "$GK/src/docs/index.md"
+    ( cd "$GK/src" && git init -q . && git add -A \
+        && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+    printf 'mine\n' > "$GK/src/notes.txt"
+    sed -n '/^GUARD_DIR=""/,/^# Supervised execution/p' "$ROOT_DIR/docker/lib/build-prep.sh" > "$GK/guard-funcs.sh"
+    # gk_stage1 ID RESTORE [VAR=value ...]: snapshot, what a build writes, then
+    # guard_restore when RESTORE is 1 (else stopped as by a kill).
+    gk_stage1() {
+        local id="$1" restore="$2"; shift 2
+        ( cd "$GK/src" && env "$@" SRC="$GK/src" OUT="$GK/src/demo_1.0_bom.json" BOMLENS_GUARD_ID="$id" \
+            BOMLENS_GUARD_STATE_ROOT="$GK/state" GK_RESTORE="$restore" sh -c '
+                log() { echo "[build-prep] $*"; }
+                opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
+                . "$1"
+                [ -z "${GK_MAX:-}" ] || GUARD_GIT_MAX_PATHS="$GK_MAX"
+                guard_snapshot
+                echo jar > gradle/wrapper/gradle-wrapper.jar
+                mkdir -p docs/generated; echo x > docs/generated/a.html
+                echo "# generated" > Cargo.lock
+                echo "{}" > demo_1.0_bom.json; echo "{}" > demo_1.0_conda.cdx.json
+                [ "$GK_RESTORE" != 1 ] || guard_restore' _ "$GK/guard-funcs.sh" )
+    }
+    gk_restore_only() {
+        BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID="$1" BOMLENS_GUARD_STATE_ROOT="$GK/state" \
+            sh "$ROOT_DIR/docker/lib/build-prep.sh" "$GK/src" 2>&1
+    }
+    gk_stage1 k1 0 > "$GK/s1.log" 2>&1
+    if [ -f "$GK/state/k1/git.before" ] && [ "$(cat "$GK/state/k1/names.version")" = 6 ]; then
+        pass "the snapshot in the guard-state folder has the git list and version 6"
+    else
+        fail "no git list in the guard-state snapshot" "$(ls "$GK/state/k1" 2>&1 | tr '\n' ' ')"
+    fi
+    # Made by the user after the killed run, before the next one.
+    printf 'mine\n' > "$GK/src/new_feature.py"; printf 'SECRET=1\n' > "$GK/src/.env"
+    mkdir -p "$GK/src/demo_1.1"; printf '{}\n' > "$GK/src/demo_1.1/demo_1.1_bom.json"
+    gk_restore_only k1 > "$GK/ro1.log"
+    if [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/new_feature.py" ] && [ -f "$GK/src/.env" ] \
+       && [ -f "$GK/src/demo_1.1/demo_1.1_bom.json" ] && [ -f "$GK/src/notes.txt" ] \
+       && [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GK/src/demo_1.0_bom.json" ] \
+       && [ ! -e "$GK/state/k1" ] && grep -q 'the git comparison is skipped' "$GK/ro1.log"; then
+        pass "restore-only puts back the names, skips the git comparison and keeps what was made after the snapshot"
+    else
+        fail "restore-only with a git list" "$(cd "$GK/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ') $(cat "$GK/ro1.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_* \
+        "$GK/src/new_feature.py" "$GK/src/.env" "$GK/src/demo_1.1"
+    # A normal run in the same tree removes the new ignored paths.
+    gk_stage1 k4 1 > "$GK/s4.log" 2>&1
+    if [ ! -e "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GK/src/docs/generated" ] \
+       && [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/demo_1.0_bom.json" ] && [ -f "$GK/src/notes.txt" ] \
+       && [ ! -e "$GK/state/k4" ]; then
+        pass "a run that ends normally removes the new ignored paths and keeps the in-tree SBOM"
+    else
+        fail "normal run with a git list" "$(cd "$GK/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    fi
+    rm -f "$GK/src"/demo_1.0_*
+    # Over the path limit the git pass is skipped and said, never widened.
+    gk_stage1 k2 1 GK_MAX=0 > "$GK/s2.log" 2>&1
+    if [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GK/src/notes.txt" ] \
+       && grep -q 'git could not list the files here' "$GK/s2.log"; then
+        pass "a git list over the limit skips the git pass and logs it"
+    else
+        fail "the path limit" "$(head -5 "$GK/s2.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_*
+    # BOMLENS_KEEP_BUILD_OUTPUT=1: no snapshot, nothing removed.
+    gk_stage1 k3 1 BOMLENS_KEEP_BUILD_OUTPUT=1 > "$GK/s3.log" 2>&1
+    if [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$GK/src/docs/generated" ] && [ ! -e "$GK/state/k3" ]; then
+        pass "BOMLENS_KEEP_BUILD_OUTPUT=1 leaves what stage 1 wrote in a git work tree"
+    else
+        fail "the guard opt-out in a git work tree" "$(head -5 "$GK/s3.log")"
+    fi
+else
+    echo "  (skip: no git here for the guard-state git-list checks)"
+fi
+
 echo "== every step label in entrypoint.sh is documented =="
 missing=""
 for id in $(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_record|er_phase) [a-z][a-z0-9-]+' | awk '{print $2}' | sort -u); do
