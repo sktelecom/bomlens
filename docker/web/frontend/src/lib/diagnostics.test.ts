@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { copyToClipboard, ISSUE_FORM_URL } from "./diagnostics";
+import { copyToClipboard, ISSUE_FORM_URL, REPOSITORY_URL } from "./diagnostics";
 
 describe("copyToClipboard", () => {
   it("writes the text and reports success", async () => {
@@ -34,6 +34,10 @@ describe("ISSUE_FORM_URL", () => {
 
   it("points at the bug-report form on the public repository", () => {
     expect(ISSUE_FORM_URL.startsWith("https://github.com/sktelecom/bomlens/issues/new?template=")).toBe(true);
+  });
+
+  it("belongs to the repository the help menu links to", () => {
+    expect(ISSUE_FORM_URL.startsWith(`${REPOSITORY_URL}/issues/`)).toBe(true);
   });
 
   it("names a form file that exists", () => {

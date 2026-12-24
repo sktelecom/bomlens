@@ -1173,6 +1173,7 @@
     "conformanceSplitTitle": "Mandatory checks passed, out of the mandatory checks measured",
     "lookupTitle": "External vulnerability lookup",
     "helpReport": "Report a problem",
+    "helpRepository": "GitHub repository",
     "depsSaid": "{{direct}} direct, {{transitive}} transitive",
     "confSaid": "{{passed}} of {{total}} mandatory checks passed",
     "opensNewTab": "opens in a new tab",

@@ -1173,6 +1173,7 @@
     "conformanceSplitTitle": "측정한 필수 검사 중 통과한 개수",
     "lookupTitle": "외부 취약점 조회",
     "helpReport": "문제 신고",
+    "helpRepository": "GitHub 저장소",
     "depsSaid": "직접 {{direct}}개, 전이 {{transitive}}개",
     "confSaid": "필수 검사 {{total}}건 중 {{passed}}건 통과",
     "opensNewTab": "새 탭에서 열림",
