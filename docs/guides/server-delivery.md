@@ -119,7 +119,7 @@ Besides components and `dependencies` (`provides` included), the merge carries `
 
 Add `--merge-type device` (or `firmware`, `operating-system`) when the product is an appliance rather than an application.
 
-A merged SBOM is a combination of files you pass in, so the submission profile's exemption of first-party components from the PURL rows, which holds only for components a declaration added in the same scan, does not carry over into it. When the product is a Linux device, scan the delivered root filesystem once with a declaration file instead (see the [Linux device SBOM guide](linux-device.md)).
+The submission profile exempts first-party and vendor components without a purl in a merged SBOM too, when they keep their `bomlens:origin`, supplier and SHA-512 ([When does a first-party component need no purl?](declared-components.md#when-does-a-first-party-component-need-no-purl)). The merged SBOM can still fail PURL coverage, because the entry that stands for each input SBOM (`bomlens:layerRoot`) is a component without a purl. When the product is a Linux device, scan the delivered root filesystem once with a declaration file instead (see the [Linux device SBOM guide](linux-device.md)).
 
 ## What makes a server SBOM incomplete
 

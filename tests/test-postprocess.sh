@@ -4955,22 +4955,79 @@ fp_run "$WORK/bsi.json" "$WORK/fpx"
   && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") != null' "$WORK/fpx_conformance.json" >/dev/null \
     && pass "skt-submission: first-party components the declaration step marked, with a supplier and SHA-512, need no purl and are listed by name; a third-party one needs one" \
     || fail "first-party exemption" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "no-generic" or .id == "upstream-purl" or .id == "first-party-exempt") | [.id, .status, .detail, .missing]]' "$WORK/fpx_conformance.json")"
-# The exemption is not granted on the SBOM's word alone: not without the
-# declaration step in this run, not under --analyze, not without its mark, not
+# In a scan the exemption is not granted on the SBOM's word alone: not without
+# the declaration step in this run, not without its mark, not
 # for a SHA-512 that is not 128 hex digits, not for a third-party component.
 bsi_run "$WORK/bsi.json" "$WORK/fpn1" skt-submission
-fp_run "$WORK/bsi.json" "$WORK/fpn2" skt-submission ANALYZE
+fp_run "$WORK/bsi.json" "$WORK/fpn2" default ANALYZE
 jq '(.components[] | select(.name == "fw-tool") | .properties) |= map(select(.name != "bomlens:declared"))
     | (.components[] | select(.name == "multi") | .components[0].hashes) = [{alg: "SHA-512", content: "00"}]
     | (.components[] | select(.name == "hal")) += {hashes: $h, purl: "pkg:generic/hal@4.2"}' --argjson h "$SHA512" \
     "$WORK/bsi.json" > "$WORK/fpx2.json"; fp_run "$WORK/fpx2.json" "$WORK/fpx2"
 [ "$(bsi_row "$WORK/fpn1" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
-  && [ "$(bsi_row "$WORK/fpn2" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
+  && [ "$(bsi_row "$WORK/fpn2" purl)" = "fail|true|multi;hal" ] \
   && ! jq -e 'any(.checks[]; .id == "first-party-exempt")' "$WORK/fpn1_conformance.json" "$WORK/fpn2_conformance.json" >/dev/null \
   && [ "$(bsi_row "$WORK/fpx2" no-generic)" = "fail|true|yocto-pkg;fw-tool;hal" ] \
   && [ "$(bsi_row "$WORK/fpx2" purl)" = "fail|true|multi" ] \
-    && pass "the exemption needs the declaration step in this scan, no --analyze, its mark, a 128-digit SHA-512 and a first-party component" \
-    || fail "first-party exemption limits" "$(bsi_row "$WORK/fpn1" no-generic) / $(bsi_row "$WORK/fpn2" no-generic) / $(bsi_row "$WORK/fpx2" no-generic) / $(bsi_row "$WORK/fpx2" purl)"
+    && pass "the exemption needs the declaration step in this scan (nor does the default profile grant it under --analyze), its mark, a 128-digit SHA-512 and a first-party component" \
+    || fail "first-party exemption limits" "$(bsi_row "$WORK/fpn1" no-generic) / $(bsi_row "$WORK/fpn2" purl) / $(bsi_row "$WORK/fpx2" no-generic) / $(bsi_row "$WORK/fpx2" purl)"
+# skt-submission, a received SBOM (--analyze) or a merge: judged by what it
+# states. A first-party component without a purl passes without the mark; one
+# with pkg:generic fails. A vendor component needs name, version, supplier and
+# SHA-512. Both are listed on advisory rows.
+jq '(.components[] | select(.name == "multi") | .properties) |= map(select(.name != "bomlens:declared"))
+    | (.components[] | select(.name == "hal")) |= (.hashes = $h | .properties |= map(select(.name != "bomlens:declared")))' --argjson h "$SHA512" \
+    "$WORK/bsi.json" > "$WORK/rcv.json"
+rcv_bad=""
+for rcv_mode in ANALYZE MERGE; do
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/rcv.json" "$WORK/rcv$rcv_mode" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/rcv$rcv_mode" purl)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" first-party-exempt)" = "warn|false|multi@1.0" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" vendor-component-exempt)" = "warn|false|hal@4.2" ]; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "skt-submission: a received or merged SBOM is judged by the origin, supplier and SHA-512 it states, and pkg:generic still fails" \
+    || fail "received exemption:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|generic|exempt")) | [.id, .status, .missing]' "$WORK/rcvANALYZE_conformance.json" 2>&1)"
+# Each missing fact, a purl of any kind and an unmarked origin keep a vendor component on the purl rows.
+rcv_bad=""
+while IFS='|' read -r rcv_name rcv_edit rcv_row; do
+    jq "(.components[] | select(.name == \"hal\")) |= ($rcv_edit)" "$WORK/rcv.json" > "$WORK/rcvx.json"
+    rm -f "$WORK/rcvx_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvx.json" "$WORK/rcvx" "supplier" >/dev/null 2>&1
+    { jq -e --arg id "$rcv_row" '.checks[] | select(.id == $id) | .status == "fail" and (.missing | index("hal") != null)' "$WORK/rcvx_conformance.json" >/dev/null \
+      && ! jq -e 'any(.checks[]; .id == "vendor-component-exempt")' "$WORK/rcvx_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_name"
+done <<'CASES'
+version|del(.version)|purl
+version-unknown|.version = "UNKNOWN"|purl
+version-object|.version = {}|purl
+supplier|del(.supplier)|purl
+supplier-blank|.supplier = {name: " ", url: [""]}|purl
+supplier-malformed|.supplier = {url: true}|purl
+hash|del(.hashes)|purl
+short-hash|.hashes = [{alg: "SHA-512", content: "00"}]|purl
+no-origin|.properties = []|purl
+generic|.purl = "pkg:generic/hal@4.2"|no-generic
+CASES
+[ -z "$rcv_bad" ] && pass "a vendor component missing a version, supplier, SHA-512 or origin, or carrying pkg:generic, still fails" \
+    || fail "vendor exemption too wide:$rcv_bad"
+# A numeric name does not stop the check, and a first-party component without its supplier or hash still needs a purl.
+rm -f "$WORK/rcvn_conformance.json" "$WORK/rcvf_conformance.json"
+jq '(.components[] | select(.name == "hal")).name = 5' "$WORK/rcv.json" > "$WORK/rcvn.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvn.json" "$WORK/rcvn" "supplier" >/dev/null 2>&1
+jq '.components += [(.components[] | select(.name == "multi") | del(.supplier) | .name = "nosup"), (.components[] | select(.name == "multi") | del(.components) | .name = "nohash")]' "$WORK/rcv.json" > "$WORK/rcvf.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvf.json" "$WORK/rcvf" "supplier" >/dev/null 2>&1
+{ [ "$(bsi_row "$WORK/rcvn" vendor-component-exempt)" = "warn|false|5@4.2" ] && [ "$(bsi_row "$WORK/rcvf" purl)" = "fail|true|nosup;nohash" ]; } \
+    && pass "a received first-party component without a supplier or SHA-512 needs a purl; a numeric name does not stop the check" \
+    || fail "received edge cases" "$(bsi_row "$WORK/rcvn" vendor-component-exempt 2>&1) / $(bsi_row "$WORK/rcvf" purl 2>&1)"
+# In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
+jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
+fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default
+REPORT_LANG=ko fp_run "$WORK/vx.json" "$WORK/vx4"
+{ [ "$(bsi_row "$WORK/vx1" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/vx1" vendor-component-exempt)" = "warn|false|hal@4.2" ] \
+  && [ "$(bsi_row "$WORK/vx2" purl)" = "fail|true|multi;hal" ] && [ "$(bsi_row "$WORK/vx3" purl)" = "fail|true|hal" ] \
+  && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 자체개발 구성요소 2개는 공급자와 SHA-512로 식별; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, SHA-512로 인정")' "$WORK/vx4_conformance.json" >/dev/null; } \
+    && pass "a scan accepts a declared vendor component with its facts under skt-submission only" \
+    || fail "vendor exemption in a scan" "$(bsi_row "$WORK/vx1" purl) / $(bsi_row "$WORK/vx2" purl) / $(bsi_row "$WORK/vx3" purl) / $(jq -c '.checks[] | select(.id == "purl") | .detail_ko' "$WORK/vx4_conformance.json")"
 # A mark or an origin given twice is not the one the declaration step writes.
 jq '(.components[] | select(.name == "fw-tool") | .properties) += [{name: "bomlens:declared", value: "true"}]
     | (.components[] | select(.name == "multi") | .properties) += [{name: "bomlens:origin", value: "first-party"}]' \

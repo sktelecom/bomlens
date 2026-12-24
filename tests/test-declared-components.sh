@@ -698,7 +698,7 @@ bsi-scanned-components=warn:zlib@1.3.1: creator, filename, SHA-512, file propert
 # skt-submission, in a scan where the declaration step ran: the two
 # first-party programs carry a supplier and SHA-512, so they need no purl and
 # are listed as exempted; the third-party HAL does. Without that step in the
-# scan (or under --analyze) nothing is exempted.
+# scan nothing is exempted (a received SBOM is covered in test-postprocess.sh).
 DECLARED_COMPONENTS_APPLIED=1 MODE=SOURCE CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/skt-ok" x >/dev/null 2>&1
 CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/skt-no" x >/dev/null 2>&1
 [ "$(jq -c '.checks[] | select(.id == "purl") | [.status, .missing]' "$WORK/skt-ok_conformance.json" 2>/dev/null)" = '["fail",["vendor-hal"]]' ] \
