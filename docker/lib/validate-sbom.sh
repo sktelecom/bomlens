@@ -322,6 +322,10 @@ PCT_DEF='def pct($n;$d): if $d==0 then 0 else (($n*100/$d)|floor) end;'
 #   - A third-party component from no public repository (a chip vendor's driver)
 #     is accepted without a purl when it states name, version, supplier and
 #     SHA-512, on a row of its own. One with any purl is judged by that purl.
+#   - The entry a merge keeps for each SBOM it combined (bomlens:layerRoot) names
+#     a layer, not a package. Without a purl it is left out too, on its own row.
+#   - A Yocto 5.x build records SHA-256 only, so for a vendor component in the
+#     SBOM of a Yocto build a SHA-256 does as well; the row says which.
 # FP_EXEMPT_MODE: scan | received | off.
 FP_EXEMPT_MODE=off
 VENDOR_EXEMPT_ON=false
@@ -333,30 +337,51 @@ fi
 if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FP_EXEMPT_MODE" != off ]; then
     VENDOR_EXEMPT_ON=true
 fi
-# shellcheck disable=SC2016  # jq source; $fpMode, $vendorOn and $k are jq variables.
-FP_EXEMPT_DEF='def fp_sha512: (.hashes // []) | if type == "array" then . else [] end
-        | any(type == "object" and .alg == "SHA-512" and ((.content // "") | type == "string" and test("^[0-9a-fA-F]{128}$")));
+VENDOR_SHA256_OK=false
+if [ "$VENDOR_EXEMPT_ON" = true ]; then
+    case "${MODE:-}" in
+        YOCTO) VENDOR_SHA256_OK=true ;;
+        ANALYZE) if jq -e '[(.metadata.properties // [])[]? | select(type == "object" and .name == "bomlens:scanMode") | .value] == ["YOCTO"]' "$SBOM" >/dev/null 2>&1; then
+                     VENDOR_SHA256_OK=true
+                 fi ;;
+    esac
+fi
+# shellcheck disable=SC2016  # jq source; $fpMode, $vendorOn, $vendor256 and $k are jq variables.
+FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then . else [] end
+        | any(type == "object" and .alg == $alg and ((.content // "") | type == "string" and test($re)));
+    def fp_sha512: fp_hash("SHA-512"; "^[0-9a-fA-F]{128}$");
+    # Its own hash, or that of every file under it.
+    def fp_hashed(f): f or ([ (.components // [])[]? | select(.type? == "file") ] as $k
+                            | ($k | length) > 0 and all($k[]; f));
     def fp_props($n): [ (.properties // []) | if type == "array" then .[] else empty end
                | select(type == "object" and .name == $n) | .value ];
     # A value that says something: not blank, and not a word for "no value".
     def fp_said: (type == "string" or type == "number")
         and (tostring | (test("[^\\s]") and (test("^\\s*(unknown|noassertion|n/a)\\s*$"; "i") | not)));
-    # The supplier and SHA-512 (its own, or that of every file under it).
-    def fp_identified: ((.supplier // {}) | if type == "object"
+    def fp_supplied: ((.supplier // {}) | if type == "object"
                           then (.name | fp_said) or (.url | if type == "array" then any(.[]; fp_said) else fp_said end)
-                          else false end)
-        and (fp_sha512 or ([ (.components // [])[]? | select(.type? == "file") ] as $k
-                           | ($k | length) > 0 and all($k[]; fp_sha512)));
+                          else false end);
     def first_party_exempt: $fpMode != "off"
         and fp_props("bomlens:origin") == ["first-party"]
         and (if $fpMode == "scan" then fp_props("bomlens:declared") == ["true"] else .purl == null end)
-        and fp_identified;
+        and fp_supplied and fp_hashed(fp_sha512);
     def vendor_exempt: $vendorOn
         and fp_props("bomlens:origin") == ["third-party"]
         and ($fpMode != "scan" or fp_props("bomlens:declared") == ["true"])
         and .purl == null
         and (.name | fp_said) and (.version | fp_said)
-        and fp_identified;'
+        and fp_supplied and (fp_hashed(fp_sha512)
+             or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$"))));
+    # Declared as a vendor component, with no purl, and short of a fact above.
+    def vendor_incomplete: $vendorOn and .purl == null
+        and (fp_props("bomlens:origin") | index("third-party")) != null and (vendor_exempt | not)
+        # A Yocto recipe whose files the build did not record (manifests only,
+        # or a package with no file) has no hash for the supplier to give.
+        and (($vendor256 and (fp_props("bomlens:yocto-recipe") | length) > 0
+              and (.name | fp_said) and (.version | fp_said) and fp_supplied
+              and (.hashes // []) == [] and ([ (.components // [])[]? | select(.type? == "file") ] == [])) | not);
+    def layer_root: $fpMode == "received" and .purl == null
+        and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
 # --------------------------------------------------------
 # Per-format check arrays. Each emits a JSON array of:
@@ -373,7 +398,7 @@ cdx_checks() {
        --argjson genericRequired "$GENERIC_REQUIRED" \
        --argjson typeRequired "$PURL_TYPE_REQUIRED" \
        --argjson purlRequired "$PURL_REQUIRED" \
-       --arg fpMode "$FP_EXEMPT_MODE" --argjson vendorOn "$VENDOR_EXEMPT_ON" \
+       --arg fpMode "$FP_EXEMPT_MODE" --argjson vendorOn "$VENDOR_EXEMPT_ON" --argjson vendor256 "$VENDOR_SHA256_OK" \
        --argjson knowntypes "$PURL_KNOWN_TYPES" \
        --arg okvers "${1:-$CYCLONEDX_SPEC_VERSIONS}" \
        --arg purlre "$PURL_SYNTAX_REGEX" \
@@ -430,10 +455,18 @@ cdx_checks() {
     | ([ \$pkg[] | select((.name==null) or (.version==null)) | (.name // .purl // \"(unnamed)\") ]) as \$miss_nv
     | ([ \$pkg[] | select(first_party_exempt) | (.name // \"(unnamed)\") + (if ((.version // \"\") | tostring) != \"\" then \"@\" + (.version | tostring) else \"\" end) ]) as \$fp_names
     | (\$fp_names | length) as \$fp_exempt
-    | ([ \$pkg[] | select(vendor_exempt) | (.name | tostring) + \"@\" + (.version | tostring) ]) as \$vx_names
+    | ([ \$pkg[] | select(vendor_exempt) | (.name | tostring) + \"@\" + (.version | tostring) + (if fp_hashed(fp_sha512) then \"\" else \" (SHA-256)\" end) ]) as \$vx_names
     | (\$vx_names | length) as \$vx_exempt
-    | (\$ptot - \$fp_exempt - \$vx_exempt) as \$purl_tot
-    | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
+    | ([ \$pkg[] | select(layer_root and ((first_party_exempt or vendor_exempt) | not)) | (.name // \"(unnamed)\") | tostring ]) as \$lr_names
+    | (\$lr_names | length) as \$lr_exempt
+    # A layer no package is tagged with, and that depends on none, came from an
+    # SBOM that listed none. (A package two layers share keeps the first tag.)
+    | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == []) | fp_props(\"bomlens:layer\")[] ]) as \$lr_full
+    | ([ .dependencies[]? | select(type == \"object\" and ((.dependsOn // []) != [])) | .ref ]) as \$lr_edges
+    | ([ \$pkg[] | select(layer_root) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
+         | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
+    | (\$ptot - \$fp_exempt - \$vx_exempt - \$lr_exempt) as \$purl_tot
+    | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
     # Packages that carry a CPE where they carry no PURL. The submission criteria
     # require a PURL, so this does not change the verdict. It reads as
     # unidentified components when the truth can be identified another way,
@@ -474,7 +507,7 @@ cdx_checks() {
     | (.metadata.component // {}) as \$top
     | (\$purl_tot - (\$miss_purl|length)) as \$purl_ok
     | ((if \$fp_exempt > 0 then \"; \(\$fp_exempt) first-party component(s) identified by supplier and SHA-512 instead\" else \"\" end)
-      + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and SHA-512\" else \"\" end)) as \$fp_note
+      + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and file hash\" else \"\" end)) as \$fp_note
     # Per-component fields named by the regulatory crosswalk (BSI TR-03183-2 /
     # NTIA). All advisory: they describe how well the SBOM would answer a
     # regulator, and never move the submission verdict. Measured over \$pkg for
@@ -659,7 +692,19 @@ cdx_checks() {
          [{id:\"vendor-component-exempt\", label:\"Vendor components identified by name, version, supplier and SHA-512 instead of a purl (advisory)\",
            label_ko:\"purl 대신 이름, 버전, 공급자, SHA-512로 식별한 벤더 구성요소 (권고)\", required:false,
            status:\"warn\", detail:\"\(\$vx_exempt) component(s) left out of the PURL rows; no advisory lookup is possible for them\",
-           detail_ko:\"PURL 항목에서 제외한 구성요소 \(\$vx_exempt)개, 취약점 자동 조회 불가\", missing:(\$vx_names[0:\$cap])}] end)" "$SBOM"
+           detail_ko:\"PURL 항목에서 제외한 구성요소 \(\$vx_exempt)개, 취약점 자동 조회 불가\", missing:(\$vx_names[0:\$cap])}] end)
+      # And for the entries of the layers of a merged SBOM.
+      + (if \$lr_exempt == 0 then [] else
+         [{id:\"layer-root-exempt\", label:\"Entries for the layers of a merged SBOM, not packages (advisory)\",
+           label_ko:\"패키지가 아닌 병합본의 층 항목 (권고)\", required:false,
+           status:\"warn\", detail:\"\(\$lr_exempt) layer(s) left out of the PURL rows\",
+           detail_ko:\"PURL 항목에서 제외한 층 \(\$lr_exempt)개\", missing:(\$lr_names[0:\$cap])}] end)
+      # A merge does not make an SBOM that lists nothing fit to submit.
+      + (if (\$lr_empty | length) == 0 then [] else
+         [{id:\"layer-empty\", label:\"Every merged SBOM lists a package\",
+           label_ko:\"병합한 SBOM마다 패키지가 있음\", required:true,
+           status:\"fail\", detail:\"\(\$lr_empty | length) merged SBOM(s) add no package: scan those layers again, or leave them out of the merge\",
+           detail_ko:\"병합한 SBOM \(\$lr_empty | length)개가 더한 패키지가 없음. 해당 층을 다시 스캔하거나 병합에서 제외\", missing:(\$lr_empty[0:\$cap])}] end)" "$SBOM"
 }
 
 # Registry-driven minimum-element checks. A registry is a declarative file listing
@@ -1754,7 +1799,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
     [ "${MODE:-}" = "ANALYZE" ] && _submit_analyze=true
     _submit_fwmode=false
     case "${MODE:-}" in FIRMWARE|ROOTFS|BINARY|YOCTO) _submit_fwmode=true ;; esac
-    if SUBMIT_ROWS=$(jq -c --argjson cap "$MISSING_CAP" --argjson analyze "$_submit_analyze" --arg fpMode "$FP_EXEMPT_MODE" --argjson vendorOn "$VENDOR_EXEMPT_ON" \
+    if SUBMIT_ROWS=$(jq -c --argjson cap "$MISSING_CAP" --argjson analyze "$_submit_analyze" --arg fpMode "$FP_EXEMPT_MODE" --argjson vendorOn "$VENDOR_EXEMPT_ON" --argjson vendor256 "$VENDOR_SHA256_OK" \
             --arg fwmode "$_submit_fwmode" --arg scanmode "${MODE:-}" \
             --arg tmpl "$(basename "$OUT_PREFIX")_component-versions.template.csv" '
         [ .components[]? | select(.type != "data" and .type != "file" and .type != "operating-system") ] as $pkg
@@ -1766,7 +1811,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
         [ $pkg[] | select(((.version // "") | tostring) == "") ] as $versionless
         | [ $versionless[] | select(reason == null) | (.name // "(unnamed)") ] as $nover
         | [ $versionless[] | select(reason != null) | {name: (.name // "(unnamed)"), reason: reason} ] as $explained
-        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt) | not)
+        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or vendor_incomplete or layer_root) | not)
                    | select(((.purl // "") == "") or ((.purl // "") | test("^pkg:(generic|opkg|openwrt|yocto)/"; "i")))
                    | ((.name // "(unnamed)") + "@" + (.version | tostring)) ] as $noup
         # What the generic rows would still fail on once the explained and the
@@ -1774,6 +1819,10 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
         | ([ $pkg[] | select((.name == null) or (.version == null)) | select(reason == null) ] | length) as $nv_block
         | ([ $pkg[] | select(.purl == null)
                     | select(((.version // "") | tostring) == "" and reason == null) ] | length) as $purl_block
+        # A vendor component the supplier declared is not something the scan
+        # found and could not name: its missing facts are for the supplier to
+        # fill in, so no scan mode excuses it.
+        | [ $pkg[] | select(vendor_incomplete) | (.name // "(unnamed)") | tostring ] as $vendor_block
         | ([ .components[]? | select((.purl // "") | startswith("pkg:generic"))
                             | select(((.type // "library") as $t | ["data", "file", "operating-system"] | index($t)) != null
                                      or (((.version // "") | tostring) == "" and reason == null)) ] | length) as $generic_block
@@ -1788,7 +1837,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
         # inventory only: the generic rows fail it for naming nothing), nor
         # while any component has neither a version nor a reason.
         | ($fw_as != "" and ($pkg | length) > 0 and ($nover | length) == 0) as $fw
-        | {excuse: {nv_block: $nv_block, purl_block: $purl_block, generic_block: $generic_block,
+        | {excuse: {nv_block: $nv_block, purl_block: $purl_block, vendor_block: ($vendor_block | length), vendor_names: $vendor_block[0:$cap], generic_block: $generic_block,
                     explained: ($explained | length), fw: $fw, mode: $fw_as},
            rows:
           [ {id: "versions-needed", label: "Version for every component (version needed)",
@@ -1902,9 +1951,9 @@ if GUIDED=$(printf '%s' "$CHECKS" | jq -c --argjson skt "$([ "$CONFORMANCE_PROFI
       "name-version": g("Give every component a name and a version. A component whose version is unknown should be removed or its version looked up in the product build record; the affected components are named with this item.";
                         "모든 구성요소에 이름과 버전을 넣습니다. 버전을 모르는 구성요소는 빼거나 제품 빌드 기록에서 버전을 찾아 채웁니다. 이 항목에 적힌 구성요소가 고칠 대상입니다."),
       "purl": g("Give every component a package URL (purl) that includes its version, for example pkg:maven/org.example/lib@1.2.3. The affected components named with this item have none."
-                + (if $skt then " A component from no public repository needs no purl when it carries bomlens:origin (first-party for your own, third-party for a vendor binary), a supplier and a SHA-512, and a vendor binary its version: declare it with --components and name its file in bomlens:artifact." else "" end);
+                + (if $skt then " A component from no public repository needs no purl when it carries bomlens:origin (first-party for your own, third-party for a vendor binary), a supplier and a SHA-512, and a vendor binary its version: declare it with --components and name its file in bomlens:artifact, or its recipe in bomlens:yocto-recipe for a Yocto image." else "" end);
                 "모든 구성요소에 버전이 포함된 패키지 URL(purl)을 넣습니다(예: pkg:maven/org.example/lib@1.2.3). 이 항목에 적힌 구성요소에 purl이 없습니다."
-                + (if $skt then " 공개 저장소에 없는 구성요소는 bomlens:origin(자체개발은 first-party, 벤더 바이너리는 third-party), 공급자, SHA-512가 있으면 purl이 없어도 됩니다. 벤더 바이너리는 버전도 있어야 합니다. --components로 선언하고 bomlens:artifact에 파일을 적습니다." else "" end)),
+                + (if $skt then " 공개 저장소에 없는 구성요소는 bomlens:origin(자체개발은 first-party, 벤더 바이너리는 third-party), 공급자, SHA-512가 있으면 purl이 없어도 됩니다. 벤더 바이너리는 버전도 있어야 합니다. --components로 선언하고 bomlens:artifact에 파일을 적습니다. Yocto 이미지는 bomlens:yocto-recipe에 레시피를 적습니다." else "" end)),
       "purl-syntax": g("Correct the package URLs named with this item to the purl format (pkg:type/namespace/name@version); the generator that wrote them usually has a purl option or needs an update.";
                        "이 항목에 적힌 패키지 URL을 purl 형식(pkg:type/namespace/name@version)으로 고칩니다. 생성 도구의 purl 옵션을 확인하거나 도구를 갱신합니다."),
       "purl-type": g("Use a purl type defined by the purl specification (maven, npm, pypi, golang and so on); a made-up type cannot be matched to a vulnerability database.";
@@ -2035,8 +2084,8 @@ if [ -f "$KO_CATALOG" ] && [ -f "$KO_REG" ]; then
                           else ldetail(.detail)
                                | sub("; (?<n>[0-9]+) first-party component\\(s\\) identified by supplier and SHA-512 instead(?<rest>;.*)?$";
                                      "; 자체개발 구성요소 \(.n)개는 공급자와 SHA-512로 식별\(.rest // "")")
-                               | sub("; (?<n>[0-9]+) vendor component\\(s\\) without a public repository accepted on name, version, supplier and SHA-512$";
-                                     "; 공개 저장소에 없는 벤더 구성요소 \(.n)개는 이름, 버전, 공급자, SHA-512로 인정") end))
+                               | sub("; (?<n>[0-9]+) vendor component\\(s\\) without a public repository accepted on name, version, supplier and file hash$";
+                                     "; 공개 저장소에 없는 벤더 구성요소 \(.n)개는 이름, 버전, 공급자, 파일 해시로 인정") end))
     ' 2>/dev/null); then
         CHECKS="$KO_JOINED"
     else
@@ -2059,6 +2108,10 @@ if [ -n "$SUBMIT_EXCUSE" ]; then
             elif .id == "name-version" and $x.nv_block == 0 then
               defer("\($x.explained) explained by the supplier, see the version-needed row";
                     "공급사 소명 \($x.explained)개, 버전 보충 필요 항목 참고")
+            elif .id == "purl" and $x.purl_block == 0 and $x.vendor_block > 0 then
+              .missing = $x.vendor_names
+              | .detail = ((.detail // "") + "; \($x.vendor_block) declared vendor component(s) without a purl lack a version, supplier or file hash")
+              | .detail_ko = ((.detail_ko // .detail // "") + "; 선언한 벤더 구성요소 \($x.vendor_block)개에 purl이 없고 버전, 공급자, 파일 해시 중 빠진 것이 있음")
             elif .id == "purl" and $x.purl_block == 0 then
               defer("the rest are listed on the version-needed and upstream-purl rows";
                     "나머지는 버전 보충 필요, upstream purl 없음 항목에 표시")

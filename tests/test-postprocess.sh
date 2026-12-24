@@ -4952,7 +4952,7 @@ fp_run "$WORK/bsi.json" "$WORK/fpx"
   && [ "$(bsi_row "$WORK/fpx" no-generic)" = "fail|true|yocto-pkg" ] \
   && [ "$(bsi_row "$WORK/fpx" first-party-exempt)" = "warn|false|fw-tool@1.0;multi@1.0" ] \
   && jq -e '.checks[] | select(.id == "purl") | .detail == "66% (2/3); 2 first-party component(s) identified by supplier and SHA-512 instead"' "$WORK/fpx_conformance.json" >/dev/null \
-  && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") != null' "$WORK/fpx_conformance.json" >/dev/null \
+  && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") == null and index("yocto-pkg@1.0") != null' "$WORK/fpx_conformance.json" >/dev/null \
     && pass "skt-submission: first-party components the declaration step marked, with a supplier and SHA-512, need no purl and are listed by name; a third-party one needs one" \
     || fail "first-party exemption" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "no-generic" or .id == "upstream-purl" or .id == "first-party-exempt") | [.id, .status, .detail, .missing]]' "$WORK/fpx_conformance.json")"
 # In a scan the exemption is not granted on the SBOM's word alone: not without
@@ -5019,13 +5019,81 @@ CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$W
 { [ "$(bsi_row "$WORK/rcvn" vendor-component-exempt)" = "warn|false|5@4.2" ] && [ "$(bsi_row "$WORK/rcvf" purl)" = "fail|true|nosup;nohash" ]; } \
     && pass "a received first-party component without a supplier or SHA-512 needs a purl; a numeric name does not stop the check" \
     || fail "received edge cases" "$(bsi_row "$WORK/rcvn" vendor-component-exempt 2>&1) / $(bsi_row "$WORK/rcvf" purl 2>&1)"
+# Firmware, root filesystem, binary and Yocto scans excuse what they found
+# themselves, not a declared vendor component short of a fact; the same for a
+# received SBOM one of them wrote.
+jq --argjson h "$SHA512" '.components = [(.components[] | select(.name == "lodash" or .name == "hal")), {type: "library", name: "found", version: "1.0"}]
+    | (.components[] | select(.name == "hal")).hashes = $h | .metadata.properties = [{name: "bomlens:scanMode", value: "ROOTFS"}]' "$WORK/bsi.json" > "$WORK/fwv.json"
+jq '(.components[] | select(.name == "hal")) |= del(.supplier)' "$WORK/fwv.json" > "$WORK/fwx.json"
+rcv_bad=""
+for rcv_mode in ROOTFS FIRMWARE BINARY YOCTO ANALYZE; do
+    rm -f "$WORK/fwv_conformance.json" "$WORK/fwx_conformance.json"
+    fp_run "$WORK/fwv.json" "$WORK/fwv" skt-submission "$rcv_mode"; fp_run "$WORK/fwx.json" "$WORK/fwx" skt-submission "$rcv_mode"
+    { jq -e '(.checks[] | select(.id == "purl") | .status == "warn") and any(.checks[]; .id == "vendor-component-exempt")
+             and (.checks[] | select(.id == "upstream-purl") | .missing == ["found@1.0"])' "$WORK/fwv_conformance.json" >/dev/null \
+      && jq -e '(.checks[] | select(.id == "purl") | .status == "fail" and .missing == ["hal"] and (.detail | test("1 declared vendor component")))
+             and (.checks[] | select(.id == "upstream-purl") | .missing == ["found@1.0"])' "$WORK/fwx_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "a declared vendor component without its supplier fails in every scan mode; one the scan found still warns" \
+    || fail "vendor component in relaxed scans:$rcv_bad" "$(jq -c '.checks[] | select(.id == "purl")' "$WORK/fwv_conformance.json" "$WORK/fwx_conformance.json" 2>&1)"
+# A declared Yocto recipe whose files the build did not record stays a warning; without its supplier it fails. A
+# layer mark does not hide an incomplete vendor component, and the count is not cut at the list's cap.
+jq '(.components[] | select(.name == "hal")) |= (del(.hashes) | .properties += [{name: "bomlens:yocto-recipe", value: "hal"}])' "$WORK/fwv.json" > "$WORK/yr.json"
+jq '(.components[] | select(.name == "hal")) |= del(.supplier)' "$WORK/yr.json" > "$WORK/yrx.json"
+jq '(.components[] | select(.name == "hal") | .properties) += [{name: "bomlens:layerRoot", value: "true"}]' "$WORK/fwx.json" > "$WORK/lrv.json"
+jq '(.components[] | select(.name == "hal")) as $x | .components += [range(59) as $i | $x | .name = "hal\($i)"]' "$WORK/fwx.json" > "$WORK/many.json"
+rm -f "$WORK"/{yr,yrx,yrr,lrv,many}_conformance.json
+fp_run "$WORK/yr.json" "$WORK/yr" skt-submission YOCTO; fp_run "$WORK/yrx.json" "$WORK/yrx" skt-submission YOCTO
+fp_run "$WORK/yr.json" "$WORK/yrr" skt-submission ROOTFS; fp_run "$WORK/lrv.json" "$WORK/lrv" skt-submission ANALYZE
+fp_run "$WORK/many.json" "$WORK/many" skt-submission ROOTFS
+{ [ "$(jq -r '.checks[] | select(.id == "purl") | .status' "$WORK/yr_conformance.json" "$WORK/yrx_conformance.json" "$WORK/yrr_conformance.json" "$WORK/lrv_conformance.json" | tr '\n' ' ')" = "warn fail fail fail " ] \
+  && jq -e '.checks[] | select(.id == "purl") | .detail | test("; 60 declared vendor")' "$WORK/many_conformance.json" >/dev/null; } \
+    && pass "only a Yocto recipe with no recorded file is excused its hash; a layer mark excuses nothing" \
+    || fail "vendor component edges" "$(for y in yr yrx yrr lrv many; do bsi_row "$WORK/$y" purl | cut -c1-80; done 2>&1 | tr '\n' ' ')"
+# SHA-256 stands in for a vendor component in the SBOM of a Yocto build only.
+jq --arg h "$(printf 'a%.0s' $(seq 64))" '(.components[] | select(.name == "hal")).hashes = [{alg: "SHA-256", content: $h}]' "$WORK/fwv.json" > "$WORK/y256.json"
+jq '.metadata.properties = [{name: "bomlens:scanMode", value: "YOCTO"}]' "$WORK/y256.json" > "$WORK/y256y.json"
+rm -f "$WORK"/y256[a-d]_conformance.json
+fp_run "$WORK/y256.json" "$WORK/y256a" skt-submission YOCTO; fp_run "$WORK/y256y.json" "$WORK/y256b" skt-submission ANALYZE
+fp_run "$WORK/y256.json" "$WORK/y256c" skt-submission ANALYZE; fp_run "$WORK/y256.json" "$WORK/y256d" skt-submission ROOTFS
+{ [ "$(bsi_row "$WORK/y256a" vendor-component-exempt)" = "warn|false|hal@4.2 (SHA-256)" ] && [ "$(bsi_row "$WORK/y256b" vendor-component-exempt)" = "warn|false|hal@4.2 (SHA-256)" ] \
+  && [ "$(bsi_row "$WORK/y256c" purl)" = "fail|true|hal" ] && [ "$(bsi_row "$WORK/y256d" purl)" = "fail|true|hal" ]; } \
+    && pass "a vendor component with only a SHA-256 is accepted in a Yocto build SBOM and nowhere else" \
+    || fail "SHA-256 vendor component" "$(for y in a b c d; do bsi_row "$WORK/y256$y" purl; done 2>&1 | tr '\n' ' ')"
+# A real merge: the entry of each layer has no purl. It is left out and listed
+# under skt-submission in the merge and on receipt, and nowhere else.
+jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay-a.json"
+jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
+    | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/lay_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+      && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+# Merging SBOMs that list nothing, or one that does with one that does not, does not make them pass; a layer whose
+# packages all came from another layer too is not empty.
+jq '.components = [] | .dependencies = [] | .metadata.component.name = "hollow"' "$WORK/bsi.json" > "$WORK/lay-0.json"
+jq '.metadata.component.name = "twin"' "$WORK/lay-a.json" > "$WORK/lay-c.json"
+for rcv_pair in "0 0 fail" "a 0 fail" "a c pass"; do
+    read -r rcv_x rcv_y rcv_want <<< "$rcv_pair"
+    MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/laye.json" prod 2.0 "$WORK/lay-$rcv_x.json" "$WORK/lay-$rcv_y.json" >/dev/null 2>&1
+    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
+    [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "pass" else .[0] end' "$WORK/laye_conformance.json" 2>&1)" = "$rcv_want" ] || rcv_bad="$rcv_bad empty:$rcv_x+$rcv_y"
+done
+rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layd" "supplier" >/dev/null 2>&1
+{ jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
+[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl under skt-submission and are listed" \
+    || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
 # In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
 jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
 fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default
 REPORT_LANG=ko fp_run "$WORK/vx.json" "$WORK/vx4"
 { [ "$(bsi_row "$WORK/vx1" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/vx1" vendor-component-exempt)" = "warn|false|hal@4.2" ] \
   && [ "$(bsi_row "$WORK/vx2" purl)" = "fail|true|multi;hal" ] && [ "$(bsi_row "$WORK/vx3" purl)" = "fail|true|hal" ] \
-  && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 자체개발 구성요소 2개는 공급자와 SHA-512로 식별; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, SHA-512로 인정")' "$WORK/vx4_conformance.json" >/dev/null; } \
+  && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 자체개발 구성요소 2개는 공급자와 SHA-512로 식별; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, 파일 해시로 인정")' "$WORK/vx4_conformance.json" >/dev/null; } \
     && pass "a scan accepts a declared vendor component with its facts under skt-submission only" \
     || fail "vendor exemption in a scan" "$(bsi_row "$WORK/vx1" purl) / $(bsi_row "$WORK/vx2" purl) / $(bsi_row "$WORK/vx3" purl) / $(jq -c '.checks[] | select(.id == "purl") | .detail_ko' "$WORK/vx4_conformance.json")"
 # A mark or an origin given twice is not the one the declaration step writes.

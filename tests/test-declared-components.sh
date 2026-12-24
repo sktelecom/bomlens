@@ -1268,7 +1268,8 @@ FR="$WORK/yerecv.out/ExampleImage_1.0_bom.json"
     || fail "received document: exit $rc" "$(jq -c .metadata "$FR" 2>&1; grep -E 'yocto-root|docmeta' "$WORK/yerecv.out.log")"
 # skt-submission: the first-party exemption from the PURL rows needs a
 # supplier and a SHA-512, which a 6.1 build gives every file; on 5.x the
-# in-house packages keep needing a purl, and the vendor's never get it.
+# in-house packages keep needing a purl, and the vendor's
+# is accepted on its SHA-256 there (a 6.1 build writes a purl for it).
 for shape in 5x 6x; do
     run_yocto "ys$shape" "$shape" DECLARED_COMPONENTS_FILES="$YDECL" CONFORMANCE_PROFILE=skt-submission >/dev/null
 done
@@ -1277,7 +1278,8 @@ YS5="$WORK/ys5x.out/ExampleImage_1.0_conformance.json"
 [ "$(jq -c '.checks[] | select(.id == "first-party-exempt") | .missing | sort' "$YS6" 2>/dev/null)" = '["media-daemon-cli@3.1.0","media-daemon@3.1.0"]' ] \
   && ! jq -e 'any(.checks[]; .id == "first-party-exempt")' "$YS5" >/dev/null \
   && jq -e '[.checks[] | select(.id == "purl") | .missing[]] | index("media-daemon") != null' "$YS5" >/dev/null \
-    && pass "skt-submission: 6.1 file SHA-512s exempt the in-house packages from the PURL rows; 5.x (SHA-256 only) leaves them needing a purl" \
+  && [ "$(jq -c '.checks[] | select(.id == "vendor-component-exempt") | .missing' "$YS5" 2>/dev/null)" = '["vendor-dsp-firmware@7.2 (SHA-256)"]' ] \
+    && pass "skt-submission: 6.1 file SHA-512s exempt the in-house packages from the PURL rows; 5.x (SHA-256 only) leaves them needing a purl, where the vendor package is accepted on its SHA-256" \
     || fail "submission exemption" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "first-party-exempt") | [.id, .missing]]' "$YS6" "$YS5" 2>&1)"
 
 printf '%s\n' '{"bomFormat": "CycloneDX", "components": [{"type": "application", "name": "x", "properties": [{"name": "bomlens:origin", "value": "first-party"}, {"name": "bomlens:yocto-recipe", "value": "no-such-recipe"}]}]}' > "$WORK/ymiss.cdx.json"
