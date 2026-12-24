@@ -1046,8 +1046,12 @@ comps_of() {
 . "$SCRIPT_DIR/package-owned.sh"
 
 : > "$WORK/owners-rootfs.tsv"
+# Who owns each file, also with FW_DROP_OWNED=false: the compiler rule of
+# settle-binary-findings.py keeps a finding in a file of gcc's or binutils'
+# own package, and never leaves a finding out for its owner.
+owner_names "$PKG_SBOM.syft.json" "$ROOTFS" "$PKG_SBOM" > "$WORK/owner-names.tsv"
 if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
-    owner_names "$PKG_SBOM.syft.json" "$ROOTFS" "$PKG_SBOM" > "$WORK/owners-rootfs.tsv"
+    cp "$WORK/owner-names.tsv" "$WORK/owners-rootfs.tsv"
     owned_set_of "$WORK/owners-rootfs.tsv" "$WORK/owned-rootfs.json"
     n_before=$(kernel_module_count "$PKG_SBOM")
     e_before=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
@@ -1077,12 +1081,13 @@ fi
 # crate's path or another release string explains, are left out.
 # settle-binary-findings.py says which and why. Without a package database (or
 # with FW_DROP_OWNED=false) the owners file is empty and no finding is left out
-# for being owned.
+# for being owned; owner-names.tsv is passed only to tell gcc's and binutils'
+# own files.
 # The step writes the SBOM only when it succeeds; if it fails, or is killed, the
 # findings stay as cve-bin-tool reported them and the step is recorded as failed.
 if [ "$CBT_FINISHED" = true ] && [ "${cbt_record_ok:-false}" = true ]; then
     if python3 "$SCRIPT_DIR/settle-binary-findings.py" "$BIN_SBOM" "$CBT_RECORD" \
-            "$WORK/owners-rootfs.tsv" "$PKG_SBOM" "$ROOTFS"; then
+            "$WORK/owners-rootfs.tsv" "$PKG_SBOM" "$ROOTFS" "$WORK/owner-names.tsv"; then
         CBT_SETTLED=true
     else
         rm -f "$BIN_SBOM.tmp"
@@ -1168,8 +1173,12 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
       | (([$first[] | select(.purl)] + $first) | .[0]) as $base
       | ([$g[] | select(from_binary_kb | not) | .purl // empty] | length > 0) as $other_purl
       | ($g | map(.hashes // []) | add | unique) as $hashes
+      # A gcc finding marked compiler-mark (settle-binary-findings.py) rests on
+      # the compiler mark alone; another record of it says more than that.
+      | (all($g[]; any(.properties[]?; .name == "bomlens:evidenceGrade" and .value == "compiler-mark"))) as $all_mark
       | ($g | map(.properties // []) | add | unique
-         | if $other_purl then map(select((.name == "bomlens:purlSource" and .value == "binary-kb") | not)) else . end) as $props
+         | if $other_purl then map(select((.name == "bomlens:purlSource" and .value == "binary-kb") | not)) else . end
+         | if $all_mark then . else map(select((.name == "bomlens:evidenceGrade" and .value == "compiler-mark") | not)) end) as $props
       | ($g | map(.licenses // []) | add | unique) as $lics
       | ($g | map(.evidence.occurrences // []) | add | unique) as $occ
       | $base
@@ -1183,7 +1192,11 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
            then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end)
       # A kernel release that is not the running one keeps no CPE, whichever
       # pass offered one.
-      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end;
+      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end
+      # The base keeps its own properties when the merged list is empty.
+      | if $all_mark or (.properties == null) then .
+        else .properties |= map(select((.name == "bomlens:evidenceGrade" and .value == "compiler-mark") | not))
+             | if (.properties | length) == 0 then del(.properties) else . end end;
 
     def mergeable: (.type // "library") as $t | $t == "library" or $t == "application";
 
