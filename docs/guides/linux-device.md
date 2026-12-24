@@ -157,7 +157,7 @@ Open `telco-gw_1.0.0/telco-gw_1.0.0_conformance.md`. With the declaration in the
 
 Scan the delivered filesystem once with your declaration. That one SBOM has the packages, the kernel, your programs, the open source inside them and the links between them.
 
-When you have separate SBOMs instead, for example one per layer, `--merge` combines them into one product SBOM; add `--merge-type device` for an appliance ([Optional: merge into one SBOM](server-delivery.md#optional-merge-into-one-sbom)). Under `skt-submission` your own programs need no purl in the merged SBOM either, as long as they keep their `bomlens:origin`, supplier and SHA-512 and have no purl. The merged SBOM can still fail PURL coverage, because the entry that stands for each input SBOM (`bomlens:layerRoot`) is a component without a purl.
+When you have separate SBOMs instead, for example one per layer, `--merge` combines them into one product SBOM; add `--merge-type device` for an appliance ([Optional: merge into one SBOM](server-delivery.md#optional-merge-into-one-sbom)). Under `skt-submission` your own programs need no purl in the merged SBOM either, as long as they keep their `bomlens:origin`, supplier and SHA-512 and have no purl. The entry that stands for each input SBOM (`bomlens:layerRoot`) needs no purl either.
 
 ## Limits
 
