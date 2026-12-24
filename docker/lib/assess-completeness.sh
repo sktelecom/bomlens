@@ -172,7 +172,9 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
   | ([
       (if ($comps | length) == 0 and ($empty == null) and ($allexcl == null) and ($model_root | not)
          then {code: (if $supplied then "no-components-supplied" else "no-components" end), detail: ""} else empty end),
-      (if $allexcl != null and $empty == null then {code: "only-excluded-dependencies", detail: ($allexcl | clean(200)), devOnly: ($allexcl | test(" devDependencies: "))} else empty end),
+      # Only while the SBOM is empty: the stamp is written before the declaration
+      # step, which may add the own components of the product (--components).
+      (if $allexcl != null and $empty == null and ($comps | length) == 0 then {code: "only-excluded-dependencies", detail: ($allexcl | clean(200)), devOnly: ($allexcl | test(" devDependencies: "))} else empty end),
       (if $empty != null then {code: (if $cpp_only then "unsupported-build-system" else "empty-with-manifests" end), detail: ($empty | clean(200))} else empty end),
       (if $degraded != null then {code: "tool-degraded", detail: ($degraded | clean(100)), hints: [$hints[] | $R.resolutionHints[.] | select(.reason == "tool-degraded")]} else empty end),
       (if ($failed | length) > 0 then {code: "resolution-failed", detail: ($failed | join(", ")), causes: $causes, hints: [$hints[] | $R.resolutionHints[.] | select(.reason == null)]} else empty end),
