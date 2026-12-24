@@ -170,6 +170,17 @@ def scan_file(path):
         return
 
 
+_LINKER_RE = re.compile(r"GNU ld (?:\([^)]*\) |version )?([0-9][0-9A-Za-z.]*)")
+
+
+def banner_linkers(path):
+    """The linker versions the kernel banners in one file name ("GNU ld (GNU
+    Binutils for Debian) 2.44" gives 2.44). Empty when the file has no banner
+    or its banner names no linker."""
+    return sorted({m.group(1).rstrip(".") for grade, _, text in scan_file(path) if grade == "banner"
+                   for m in _LINKER_RE.finditer(text)})
+
+
 def choose(candidates, rootfs_hint=None, limit=MAX_VERSIONS):
     """candidates: iterable of (grade, version, file, evidence).
 

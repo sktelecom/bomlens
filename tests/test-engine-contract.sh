@@ -2412,6 +2412,14 @@ run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FI
 [ "$(gen_line "$D")" = "succeeded_degraded degraded failed steps that failed: cargo-lockfile" ] \
     && pass "under emulation, a failed cargo-lockfile alone gets no emulation notice" \
     || fail "non-firmware label under emulation: $(gen_line "$D")"
+# The firmware binary identification is a step of generation as well, and not
+# a syft pass, so it gets no emulation notice either.
+D="$(new_run gen-step-failed-firmware-binaries)"
+add_props "$D/demo_1.0_bom.json" '[{"name":"bomlens:pipeline-step-failed","value":"firmware-binaries"}]'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$WORK/cpuinfo-arm"
+[ "$(gen_line "$D")" = "succeeded_degraded degraded failed steps that failed: firmware-binaries" ] \
+    && pass "a firmware binary identification that did not finish leaves generate degraded" \
+    || fail "firmware-binaries: $(gen_line "$D")"
 # On an armv7 host there is no linux/arm64 image to point to: the detail says
 # the image ran under emulation and nothing more.
 printf 'processor\t: 0\nmodel name\t: ARMv7 Processor rev 4 (v7l)\nCPU implementer\t: 0x41\nCPU architecture: 7\n' > "$WORK/cpuinfo-armv7"

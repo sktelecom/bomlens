@@ -42,11 +42,15 @@
 
 PACKAGE_OWNED_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# owned_files <syft-json> <root> <cdx>: the paths, relative to <root> and
-# without a leading slash, that a package listed in <cdx> owns. <syft-json> may
-# be empty or missing; <root> may be empty when no directory is at hand (an
-# image read by reference). Nothing is owned without <cdx>.
-owned_files() {
+# owner_names <syft-json> <root> <cdx>: one "<path>TAB<package>TAB<name>TAB<version>"
+# line for each file a package listed in <cdx> owns and each name that package
+# goes by: its own name, its source package (dpkg), its origin (apk, the last
+# part of a path) and the upstream qualifier of its purl. The version is the
+# package's own. The path is relative to <root>, without a leading
+# slash. <syft-json> may be empty or missing; <root> may be empty when no
+# directory is at hand (an image read by reference). Nothing is owned without
+# <cdx>.
+owner_names() {
     local syft_json="$1" root="$2" cdx="${3:-}" top merged=""
     [ -n "$cdx" ] && [ -s "$cdx" ] || return 0
     if [ -n "$root" ] && [ -d "$root" ]; then
@@ -62,7 +66,17 @@ owned_files() {
         if [ -n "$syft_json" ] && [ -s "$syft_json" ]; then
             jq -r --slurpfile c "$cdx" '
                 def nv: (.name // "") + "\u0000" + (.version // "");
+                # A field with a tab or a line break never enters the list.
+                def row: select(all(.[]; type == "string" and (test("[\t\n\r]") | not))) | join("\t");
                 def set(f): map(f | select(. != null and . != "") | {key: ., value: true}) | from_entries;
+                # An apk origin can be a path in the build tree (OpenWrt:
+                # feeds/base/utils/util-linux); its last part names the project.
+                def names: [.name, (.metadata | objects | .source, (.originPackage | strings | split("/") | last)),
+                            ((.purl // "") | capture("[?&]upstream=(?<u>[^&#@]+)").u // empty
+                             | gsub("%2[Ff]"; "/") | split("/") | last
+                             # rpm: the source package file, <name>-<version>-<release>.src.rpm
+                             | sub("-[^-]+-[^-]+\\.(no)?src\\.rpm$"; ""))]
+                           | map(strings | select(. != "")) | unique;
                 ([$c[0].components[]?
                   | select(.type != "file" and .type != "operating-system")
                   | select(any(.properties[]?; .name == "syft:package:type" and .value == "linux-kernel-module") | not)]) as $pkgs
@@ -71,20 +85,32 @@ owned_files() {
                 | ([.artifacts[]?
                     | select(.type != "linux-kernel-module")
                     | select(if (.purl // "") != "" then $purls[.purl] // false else $nvs[nv] // false end)]) as $owners
-                | ($owners | set(.id)) as $ids
+                | ($owners | map(select(.id | type == "string")
+                                 | {key: .id, value: (.name as $o | (.version // "") as $v | names | map([$o, ., $v]))})
+                   | from_entries) as $ids
                 | ([.files[]? | select(.id != null) | {key: .id, value: (.location.path // "")}] | from_entries) as $paths
-                | ($owners[] | .metadata | objects | .files | arrays | .[] | objects | .path // empty),
-                  (.artifactRelationships[]? | select(.type == "contains" and ($ids[.parent] // false)) | $paths[.child] // empty)
+                | ($owners[] | .name as $o | (.version // "") as $v | names as $n
+                   | .metadata | objects | .files | arrays | .[] | objects | .path // empty
+                   | . as $p | $n[] | [$p, $o, ., $v] | row),
+                  (.artifactRelationships[]? | select(.type == "contains" and ($ids[.parent] // false))
+                   | ($paths[.child] // empty) as $p | select($p != "") | $ids[.parent][] | [$p] + . | row)
             ' "$syft_json" 2>/dev/null || true
         fi
         if [ -n "$root" ] && [ -d "$root" ]; then
-            python3 "$PACKAGE_OWNED_DIR/package_lists.py" "$cdx" "$root" || true
+            python3 "$PACKAGE_OWNED_DIR/package_lists.py" --names "$cdx" "$root" || true
         fi
-    } | sed -e 's#^/*##' -e 's#[[:space:]]*$##' | awk 'NF' \
-      | awk -v merged="$merged" '
+    } | sed -e 's#^/*##' -e 's#[ \r]*$##' | awk -F'\t' 'NF == 4 && $1 != "" && $3 != ""' \
+      | awk -F'\t' -v OFS='\t' -v merged="$merged" '
             BEGIN { n = split(merged, m, " "); for (i = 1; i <= n; i++) top[m[i]] = 1 }
-            { print; split($0, p, "/"); if (p[1] in top) print "usr/" $0 }' \
+            { print; split($1, p, "/"); if (p[1] in top) print "usr/" $1, $2, $3, $4 }' \
       | sort -u
+}
+
+# owned_files <syft-json> <root> <cdx>: the paths, relative to <root> and
+# without a leading slash, that a package listed in <cdx> owns (owner_names
+# without the names).
+owned_files() {
+    owner_names "$@" | cut -f1 | sort -u
 }
 
 # owned_set <syft-json> <root> <out> <cdx>: owned_files as a JSON object,
@@ -92,6 +118,12 @@ owned_files() {
 owned_set() {
     owned_files "$1" "$2" "${4:-}" | jq -R -s 'split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries' > "$3" 2>/dev/null \
         || echo '{}' > "$3"
+}
+
+# owned_set_of <owners-tsv> <out>: the same object from owner_names' output.
+owned_set_of() {
+    cut -f1 "$1" 2>/dev/null | jq -R -s 'split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries' > "$2" 2>/dev/null \
+        || echo '{}' > "$2"
 }
 
 # settle_kernel_modules <cdx> <owned-set>: drop the kernel module components
