@@ -1784,8 +1784,260 @@ if ! take_scan_lock; then
     echo "        같은 이름(${PROJECT_NAME} ${PROJECT_VERSION})의 스캔이 이 폴더에서 이미 진행 중입니다. 끝난 뒤 다시 실행하거나, --version, -o <폴더>, --timestamp 중 하나로 결과 위치를 나눠 주세요." >&2
     exit 1
 fi
+# The physical path of a file, following symlinks. bitbake publishes each image
+# artifact twice (a timestamped file and an IMAGE_LINK_NAME symlink pointing at
+# it), and reporting those as two different SBOMs would invent a choice the user
+# does not have. Falls back to the path as given wherever it cannot resolve
+# (readlink is absent, a link is broken, a cycle), which is never worse than the
+# duplicate listing it replaces. Also tells where an input file really is
+# (protect_input below).
+resolve_file_path() {
+    local f="$1" d b t n=0
+    d=$(cd "$(dirname "$f")" 2>/dev/null && pwd -P) || { printf '%s' "$f"; return 0; }
+    b=$(basename "$f")
+    while [ -L "$d/$b" ] && [ "$n" -lt 16 ]; do
+        t=$(readlink "$d/$b" 2>/dev/null) || break
+        [ -n "$t" ] || break
+        case "$t" in
+            /*) d=$(cd "$(dirname "$t")" 2>/dev/null && pwd -P) || break ;;
+            *)  d=$(cd "$d/$(dirname "$t")" 2>/dev/null && pwd -P) || break ;;
+        esac
+        b=$(basename "$t")
+        n=$((n + 1))
+    done
+    printf '%s/%s' "$d" "$b"
+}
+
+# An input file this run reads (--analyze, --merge, --vex, --components,
+# --ai-declare, --model-sbom) can be the result of an earlier run at the same
+# --project/--version, in the folder this run writes to: re-checking a
+# generated SBOM, say. This script removes some of those names before the scan
+# (below), and the scan container removes every name a run produces as a stale
+# result when it starts (docker/entrypoint.sh), so such an input would be gone
+# before it is read. Each one is copied to a folder of this run's own first
+# and read from there. When the run ends, an input that is missing is put
+# back; when the run did not finish its results, an input it had already
+# written over is put back too, and what it wrote is moved aside. The folder
+# records where each copy came from, so a run that was killed outright leaves
+# the next run of the same --project/--version what it needs to put them back
+# (recover_leftover_inputs).
+PROTECTED_INPUT_DIR=""
+PROTECTED_INPUT_PATH=""
+PROTECTED_COUNT=0
+# Set once this run's SBOM is on disk (after the check that it reached the
+# host); until then the run counts as not finished for restore_protected_inputs.
+RUN_RESULT_WRITTEN=0
+RESTORE_PATH=(); RESTORE_FROM=(); RESTORE_KIND=(); RESTORE_LINK=()
+OUTPUT_HOST_DIR_REAL="$(cd "$OUTPUT_HOST_DIR" && pwd -P)"
+PROTECTED_DIR_PATTERN=".bomlens-input.${RUN_NAME}."
+lowercase() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+# Whether a physical path is a name this run may remove: in the result folder
+# and starting with this run's prefix. Compared without case, as on the
+# case-insensitive file systems of Windows and macOS, where removing one
+# spelling removes the other.
+in_removal_scope() {
+    local d n
+    d="$(lowercase "$(dirname "$1")")"; n="$(lowercase "$(basename "$1")")"
+    [ "$d" = "$(lowercase "$OUTPUT_HOST_DIR_REAL")" ] || return 1
+    case "$n" in "$(lowercase "${SAFE_PROJECT}_${SAFE_VERSION}_")"*) return 0 ;; esac
+    return 1
+}
+# Where a file this run wrote over an input goes when the run did not finish:
+# x_bom.json becomes x_bom.json.incomplete, a name no scan reads, so one
+# pattern (*.incomplete) finds every such file, whatever its extension.
+incomplete_name() { printf '%s.incomplete' "$1"; }
+# <path> <new path>: the result manifest of this run (bomlens-result.json)
+# lists a file it wrote at <path>; after the file is moved, name the new place.
+# Only a manifest written during this run, that is, after the copies were made
+# (their folder's run record), is changed; one an earlier run left is not.
+# Rewritten in place, so it keeps its owner and mode. Needs jq on the host;
+# without it the entry keeps the old name.
+manifest_rename_output() {
+    local m="$OUTPUT_HOST_DIR/bomlens-result.json" tmp
+    [ -f "$m" ] && command -v jq >/dev/null 2>&1 || return 0
+    [ -n "${PROTECTED_INPUT_DIR:-}" ] && [ "$m" -nt "$PROTECTED_INPUT_DIR/run" ] || return 0
+    tmp="$(mktemp 2>/dev/null)" || return 0
+    if jq --arg from "$(basename "$1")" --arg to "$(basename "$2")" \
+          'if (.outputs | type) == "array" then .outputs |= map(if .path == $from then .path = $to else . end) else . end' \
+          "$m" > "$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+        cat "$tmp" > "$m" 2>/dev/null || true
+    fi
+    rm -f -- "$tmp"
+}
+# <slot> <path> <copy> <file|link> [link text]: one place to put back, kept in
+# this run's lists and written into the slot for a later run.
+add_restore() {
+    local i=${#RESTORE_PATH[@]} r
+    RESTORE_PATH[i]="$2"; RESTORE_FROM[i]="$3"; RESTORE_KIND[i]="$4"; RESTORE_LINK[i]="${5:-}"
+    r="$1/r$i"
+    printf '%s' "$2" > "$r.path" && printf '%s' "$4" > "$r.kind" && printf '%s' "${5:-}" > "$r.link"
+}
+# <file>: sets PROTECTED_INPUT_PATH to the path to read it from, the copy when
+# it is at risk and the path as given otherwise.
+protect_input() {
+    local f="$1" given real copy slot
+    PROTECTED_INPUT_PATH="$f"
+    [ -n "$f" ] && [ -f "$f" ] || return 0
+    given="$(cd "$(dirname "$f")" 2>/dev/null && pwd -P)/$(basename "$f")"
+    real="$(resolve_file_path "$f")"
+    in_removal_scope "$given" || in_removal_scope "$real" || return 0
+    if [ -z "$PROTECTED_INPUT_DIR" ]; then
+        PROTECTED_INPUT_DIR="$(mktemp -d "$OUTPUT_HOST_DIR/${PROTECTED_DIR_PATTERN}XXXXXX" 2>/dev/null)" || PROTECTED_INPUT_DIR=""
+        if [ -z "$PROTECTED_INPUT_DIR" ] || ! printf '%s' "$RUN_NAME" > "$PROTECTED_INPUT_DIR/run" 2>/dev/null; then
+            log_error "Cannot make a folder in $(shownpath "$OUTPUT_HOST_DIR") for a copy of $(shownpath "$given")."
+            echo "        This run replaces the results of an earlier run at the same --project and --version, and this input is one of them. Make room in that folder, or give this run another folder with -o <folder>." >&2
+            exit 1
+        fi
+    fi
+    slot="$PROTECTED_INPUT_DIR/$PROTECTED_COUNT"
+    PROTECTED_COUNT=$((PROTECTED_COUNT + 1))
+    copy="$slot/data/$(basename "$f")"
+    if ! mkdir -p "$slot/data" 2>/dev/null || ! cp -p "$f" "$copy" 2>/dev/null \
+       || { in_removal_scope "$given" && [ -L "$given" ] && ! add_restore "$slot" "$given" "$copy" link "$(readlink "$given")"; } \
+       || { in_removal_scope "$given" && [ ! -L "$given" ] && ! add_restore "$slot" "$given" "$copy" file; } \
+       || { [ "$real" != "$given" ] && in_removal_scope "$real" && ! add_restore "$slot" "$real" "$copy" file; }; then
+        log_error "Cannot copy $(shownpath "$given") before this run replaces the results of an earlier run at the same --project and --version."
+        echo "        Nothing was removed. Make room in $(shownpath "$OUTPUT_HOST_DIR"), or give this run another folder with -o <folder>." >&2
+        exit 1
+    fi
+    echo "[INFO] $(basename "$given") is in this run's result folder under a name this run replaces; reading a copy of it."
+    PROTECTED_INPUT_PATH="$copy"
+}
+# Puts the inputs protect_input copied back where they were, then removes the
+# copies; a copy whose original could not be put back stays. Runs on every
+# exit (and before this script runs itself again), at most once; nothing in it
+# may fail the exit under set -e.
+restore_protected_inputs() {
+    local i=0 n p from aside keep=0 finished=0
+    [ -n "${PROTECTED_INPUT_DIR:-}" ] || return 0
+    [ "${RUN_RESULT_WRITTEN:-0}" = 1 ] && finished=1
+    n=${#RESTORE_PATH[@]}
+    while [ "$i" -lt "$n" ]; do
+        p="${RESTORE_PATH[i]}"; from="${RESTORE_FROM[i]}"
+        aside=""
+        if [ "${RESTORE_KIND[i]}" = link ]; then
+            if [ -L "$p" ] && [ "$(readlink "$p" 2>/dev/null)" = "${RESTORE_LINK[i]}" ]; then
+                i=$((i + 1)); continue
+            fi
+            if [ -e "$p" ] || [ -L "$p" ]; then
+                if [ "$finished" = 1 ]; then i=$((i + 1)); continue; fi
+                aside="$(incomplete_name "$p")"
+                if mv -f -- "$p" "$aside" 2>/dev/null; then manifest_rename_output "$p" "$aside"; else aside="-"; fi
+            fi
+            if [ "$aside" != "-" ] && ln -s "${RESTORE_LINK[i]}" "$p" 2>/dev/null; then :; else
+                log_warn "Could not put back the link $(shownpath "$p") (to ${RESTORE_LINK[i]})."
+                i=$((i + 1)); continue
+            fi
+        elif [ ! -e "$p" ]; then
+            if ! cp -p "$from" "$p" 2>/dev/null; then
+                log_warn "Could not put back $(shownpath "$p"); the earlier file stays at $(shownpath "$from")."
+                keep=1; i=$((i + 1)); continue
+            fi
+        elif [ "$finished" = 0 ] && ! cmp -s "$from" "$p" 2>/dev/null; then
+            aside="$(incomplete_name "$p")"
+            if ! mv -f -- "$p" "$aside" 2>/dev/null || ! cp -p "$from" "$p" 2>/dev/null; then
+                log_warn "Could not put back $(shownpath "$p"); the earlier file stays at $(shownpath "$from")."
+                keep=1; i=$((i + 1)); continue
+            fi
+            manifest_rename_output "$p" "$aside"
+        else
+            i=$((i + 1)); continue
+        fi
+        if [ -n "$aside" ]; then
+            log_warn "This run did not finish: $(shownpath "$p") is the earlier file again, and what this run wrote there is kept as $(shownpath "$aside")."
+        elif [ "$finished" = 1 ]; then
+            echo "[INFO] Put back $(shownpath "$p"): the earlier file this run read, which it does not write again. It is not a result of this run."
+        else
+            echo "[INFO] Put back $(shownpath "$p"), which this run read and did not finish replacing."
+        fi
+        i=$((i + 1))
+    done
+    [ "$keep" = 1 ] || rm -rf -- "$PROTECTED_INPUT_DIR" 2>/dev/null || true
+    PROTECTED_INPUT_DIR=""
+}
+# Copies a run of this --project/--version left in this folder when it was
+# killed before restore_protected_inputs ran (kill -9, a power cut). This run
+# holds the scan lock for that name, so no scan that owns one is running. A
+# copy whose original place is empty goes back; one whose original has
+# changed since stays, with a warning, as there is no telling which is wanted.
+recover_leftover_inputs() {
+    local dir slot r p kind link copy left tail
+    for dir in "$OUTPUT_HOST_DIR/$PROTECTED_DIR_PATTERN"*; do
+        [ -d "$dir" ] || continue
+        # Only this name's own folders: the mktemp suffix holds no dot, so
+        # p_1.0 does not take p_1.0.1's, and the folder says whose it is.
+        tail="${dir##*/}"; tail="${tail#"$PROTECTED_DIR_PATTERN"}"
+        case "$tail" in ''|*[!A-Za-z0-9]*) continue ;; esac
+        [ "$(cat "$dir/run" 2>/dev/null)" = "$RUN_NAME" ] || continue
+        for slot in "$dir"/*; do
+            [ -d "$slot" ] || continue
+            copy=""
+            for copy in "$slot"/data/*; do break; done
+            left=0
+            for r in "$slot"/r*.path; do
+                [ -f "$r" ] || continue
+                p="$(cat "$r" 2>/dev/null)"; kind="$(cat "${r%.path}.kind" 2>/dev/null)"; link="$(cat "${r%.path}.link" 2>/dev/null)"
+                [ -n "$p" ] || continue
+                # A record that does not name one of this run's own result
+                # names is not followed.
+                if ! in_removal_scope "$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)/$(basename "$p")"; then
+                    left=1
+                    log_warn "$(shownpath "$slot") names $(shownpath "$p"), which is not a result of ${PROJECT_NAME} ${PROJECT_VERSION} in this folder; it is left as it is."
+                    continue
+                fi
+                if [ "$kind" = link ]; then
+                    if [ -L "$p" ] && [ "$(readlink "$p" 2>/dev/null)" = "$link" ]; then continue; fi
+                    if [ ! -e "$p" ] && [ ! -L "$p" ] && ln -s "$link" "$p" 2>/dev/null; then
+                        echo "[INFO] Put back the link $(shownpath "$p"), left by a scan of ${PROJECT_NAME} ${PROJECT_VERSION} that was stopped before it could."
+                        continue
+                    fi
+                elif [ -f "$copy" ]; then
+                    if [ -e "$p" ] && cmp -s "$copy" "$p" 2>/dev/null; then continue; fi
+                    if [ ! -e "$p" ] && cp -p "$copy" "$p" 2>/dev/null; then
+                        echo "[INFO] Put back $(shownpath "$p"), left by a scan of ${PROJECT_NAME} ${PROJECT_VERSION} that was stopped before it could."
+                        continue
+                    fi
+                fi
+                left=1
+                log_warn "A scan of ${PROJECT_NAME} ${PROJECT_VERSION} was stopped before it could put back $(shownpath "$p"), which has changed since. The earlier file is kept in $(shownpath "$slot"); remove $(shownpath "$dir") when you no longer need it."
+            done
+            [ "$left" = 1 ] || rm -rf -- "$slot" 2>/dev/null || true
+        done
+        # Gone once nothing but its own record is left in it.
+        left=0
+        for slot in "$dir"/* "$dir"/.[!.]*; do
+            [ -e "$slot" ] || [ -L "$slot" ] || continue
+            [ "${slot##*/}" = run ] || left=1
+        done
+        [ "$left" = 1 ] || rm -rf -- "$dir" 2>/dev/null || true
+    done
+}
 # Until the full cleanup below is in place, an exit still frees the lock.
-trap release_scan_lock EXIT
+trap 'restore_protected_inputs; release_scan_lock' EXIT
+recover_leftover_inputs
+
+# Copy any input at risk (see protect_input) before the first removal below.
+# --merge-root names one of the --merge inputs and is matched to it by path,
+# so it follows that input to its copy. The names the user gave are kept for
+# the checks and messages below, and label the declared components.
+COMPONENTS_FILES_GIVEN=("${COMPONENTS_FILES[@]}")
+MERGE_FILES_GIVEN=("${MERGE_FILES[@]}")
+MR_REAL=""; [ -z "$MERGE_ROOT" ] || MR_REAL="$(resolve_file_path "$MERGE_ROOT")"
+protect_input "$ANALYZE_SBOM"; ANALYZE_SBOM="$PROTECTED_INPUT_PATH"
+protect_input "$VEX_FILE"; VEX_FILE="$PROTECTED_INPUT_PATH"
+protect_input "$AI_DECLARE_FILE"; AI_DECLARE_FILE="$PROTECTED_INPUT_PATH"
+for _pi in "${!MERGE_FILES[@]}"; do
+    _pi_real="$(resolve_file_path "${MERGE_FILES[_pi]}")"
+    protect_input "${MERGE_FILES[_pi]}"
+    if [ -n "$MR_REAL" ] && [ "$_pi_real" = "$MR_REAL" ] && [ "$PROTECTED_INPUT_PATH" != "${MERGE_FILES[_pi]}" ]; then
+        MERGE_ROOT="$PROTECTED_INPUT_PATH"
+    fi
+    MERGE_FILES[_pi]="$PROTECTED_INPUT_PATH"
+done
+for _pi in "${!COMPONENTS_FILES[@]}"; do protect_input "${COMPONENTS_FILES[_pi]}"; COMPONENTS_FILES[_pi]="$PROTECTED_INPUT_PATH"; done
+for _pi in "${!MODEL_SBOM_FILES[@]}"; do protect_input "${MODEL_SBOM_FILES[_pi]}"; MODEL_SBOM_FILES[_pi]="$PROTECTED_INPUT_PATH"; done
+unset _pi _pi_real MR_REAL
+
 UPLOAD_VAR="true"; [ "$GENERATE_ONLY" = "true" ] && UPLOAD_VAR="false"
 # No API key and no upload server named (API_URL, --trusca): there is nothing to
 # upload to, and the upload would fail on the missing key after the scan. Skip it.
@@ -1848,6 +2100,13 @@ remove_earlier_result "${OUTPUT_HOST_DIR}/${OUTPUT_FILE%_bom.json}_conda.cdx.jso
 remove_earlier_result "${OUTPUT_HOST_DIR}/${OUTPUT_FILE%_bom.json}_bom.refused.json"
 # Likewise the unprocessed copy a failed post-processing left (see stage 2 below).
 remove_earlier_result "${OUTPUT_HOST_DIR}/${OUTPUT_FILE%_bom.json}_bom.unprocessed.json"
+# And what an earlier run that did not finish had written over one of its
+# inputs (restore_protected_inputs). An input of this run with such a name was
+# copied above and is put back when this run ends.
+for _inc in "${OUTPUT_HOST_DIR}/${SAFE_PROJECT}_${SAFE_VERSION}_"*.incomplete; do
+    if [ -f "$_inc" ] || [ -L "$_inc" ]; then remove_earlier_result "$_inc"; fi
+done
+unset _inc
 
 # docker run answers 125 (the engine refused the run), 126 (the command in the
 # image could not be run) and 127 (not found) for failures that are Docker's own,
@@ -2040,8 +2299,9 @@ engine_stopped_during_scan() {
 cleanup() {
     local d _rc=$?
     stop_progress_ticker 2>/dev/null || true
-    # RUNNING_CONTAINER_NAME is set only while stage 1 (SOURCE mode) is
-    # waiting on its cdxgen container, so a Ctrl+C or `kill` reaching this
+    # RUNNING_CONTAINER_NAME is set only while a scan container runs (stage 1
+    # and its licence scan, stage 2, or the one container of another mode;
+    # this paragraph tells stage 1's case), so a Ctrl+C or `kill` reaching this
     # script here still stops that container instead of leaving it to run
     # unsupervised (measured -- neither one nor two Ctrl+Cs
     # stopped it on their own, and a foreground `docker run` gives this
@@ -2054,6 +2314,8 @@ cleanup() {
         "${DOCKER_ENV[@]}" docker rm -f "$RUNNING_CONTAINER_NAME" >/dev/null 2>&1 || true
         RUNNING_CONTAINER_NAME=""
     fi
+    # Once no container can write to the result folder any more.
+    restore_protected_inputs
     for d in "${CLEANUP_DIRS[@]}"; do
         [ -n "$d" ] || continue
         rm -rf -- "$d" 2>/dev/null || true
@@ -2788,29 +3050,6 @@ is_spdx2_doc() {
     LC_ALL=C grep -qE '"spdxVersion"[[:space:]]*:[[:space:]]*"SPDX-2' "$1" 2>/dev/null
 }
 
-# The physical path of a file, following symlinks. bitbake publishes each image
-# artifact twice — a timestamped file and an IMAGE_LINK_NAME symlink pointing at
-# it — and reporting those as two different SBOMs would invent a choice the user
-# does not have. Falls back to the path as given wherever it cannot resolve
-# (readlink is absent, a link is broken, a cycle), which is never worse than the
-# duplicate listing it replaces.
-resolve_file_path() {
-    local f="$1" d b t n=0
-    d=$(cd "$(dirname "$f")" 2>/dev/null && pwd -P) || { printf '%s' "$f"; return 0; }
-    b=$(basename "$f")
-    while [ -L "$d/$b" ] && [ "$n" -lt 16 ]; do
-        t=$(readlink "$d/$b" 2>/dev/null) || break
-        [ -n "$t" ] || break
-        case "$t" in
-            /*) d=$(cd "$(dirname "$t")" 2>/dev/null && pwd -P) || break ;;
-            *)  d=$(cd "$d/$(dirname "$t")" 2>/dev/null && pwd -P) || break ;;
-        esac
-        b=$(basename "$t")
-        n=$((n + 1))
-    done
-    printf '%s/%s' "$d" "$b"
-}
-
 # The image package manifest a build wrote, when it produced no SPDX document.
 # `<image>.manifest` lists every installed package; image_license.manifest sits
 # beside it and describes the image recipe rather than its contents, so it is not
@@ -3352,7 +3591,8 @@ if [ "$NO_COMPONENTS" = "true" ] && [ "${#COMPONENTS_FILES[@]}" -gt 0 ]; then
 fi
 if [ "${#COMPONENTS_FILES[@]}" -gt 0 ]; then
     DECLARED_COMPONENTS_LABELS=""
-    for _cf in "${COMPONENTS_FILES[@]}"; do
+    for _ci in "${!COMPONENTS_FILES[@]}"; do
+        _cf="${COMPONENTS_FILES_GIVEN[_ci]}"
         if [ -z "$_cf" ]; then
             log_error "--components requires a file, e.g. --components sbom-declared.cdx.json"; exit 1
         fi
@@ -3362,7 +3602,7 @@ if [ "${#COMPONENTS_FILES[@]}" -gt 0 ]; then
         fi
         # The container checks every component; refusing an oversized file
         # here saves starting the scan for it.
-        if [ "$(wc -c < "$_cf" | tr -d ' ')" -gt 4194304 ]; then
+        if [ "$(wc -c < "${COMPONENTS_FILES[_ci]}" | tr -d ' ')" -gt 4194304 ]; then
             log_error "--components: $_cf is larger than 4 MiB."; exit 1
         fi
         # One name per line, in the order of the files (see components_run).
@@ -3370,7 +3610,7 @@ if [ "${#COMPONENTS_FILES[@]}" -gt 0 ]; then
 }$(printf '%s' "$_cf" | tr '\n\r' '  ')"
     done
     export DECLARED_COMPONENTS_LABELS
-    unset _cf
+    unset _cf _ci
 fi
 
 if [ -n "$GIT_URL" ]; then
@@ -3416,9 +3656,13 @@ if [ "${#MERGE_FILES[@]}" -gt 0 ]; then
         done
         [ "$MR_OK" = "true" ] || { log_error "--merge-root must be one of the --merge input files."; exit 1; }
     fi
-    for mf in "${MERGE_FILES[@]}"; do
-        is_sbom_file "$mf" || { log_error "not a CycloneDX SBOM (or unsafe path): $mf"; exit 1; }
+    # The name as given is held to the same rule as the file read (a copy when
+    # protect_input made one).
+    for _mi in "${!MERGE_FILES[@]}"; do
+        case "${MERGE_FILES_GIVEN[_mi]}" in -*|*..*) log_error "not a CycloneDX SBOM (or unsafe path): ${MERGE_FILES_GIVEN[_mi]}"; exit 1 ;; esac
+        is_sbom_file "${MERGE_FILES[_mi]}" || { log_error "not a CycloneDX SBOM (or unsafe path): ${MERGE_FILES_GIVEN[_mi]}"; exit 1; }
     done
+    unset _mi
     MODE="MERGE"
 elif [ -n "$MERGE_ROOT" ]; then
     log_error "--merge-root only applies with --merge."; exit 1
@@ -3960,6 +4204,11 @@ echo "=========================================="
 SRC_TREE_EXCLUDE=""
 case "$OUTPUT_HOST_DIR" in
     "$SCAN_INPUT_DIR"/*) SRC_TREE_EXCLUDE="$RUN_NAME" ;;
+    # A flat output into the scanned folder itself: the folder of the input
+    # copies (protect_input) is not source either. The container's own check
+    # would name this run's prefix when nothing is set here, so that stays.
+    "$SCAN_INPUT_DIR")
+        [ -z "$PROTECTED_INPUT_DIR" ] || SRC_TREE_EXCLUDE="${SAFE_PROJECT}_${SAFE_VERSION} ${PROTECTED_INPUT_DIR##*/}" ;;
 esac
 
 # A second scan of this same folder waits here for the first (take_source_lock),
@@ -4542,7 +4791,9 @@ GRADLE_USER_CACHE_EOF
         rm -f "$OUTPUT_HOST_DIR/$_dl_out"
         # Folders left out of the licence scan: the run's output folder, as
         # the post-process step leaves it out, and its own name when it sits
-        # inside the scanned tree under another name (--timestamp).
+        # inside the scanned tree under another name (--timestamp). The folder
+        # of the input copies, in a flat output into the scanned folder, comes
+        # with SRC_TREE_EXCLUDE.
         _dl_exclude="${SRC_TREE_EXCLUDE:-} ${OUTPUT_FILE%_bom.json}"
         case "$OUTPUT_HOST_DIR" in
             "$SCAN_INPUT_DIR"/*) [ "${OUTPUT_HOST_DIR##*/}" = "${OUTPUT_FILE%_bom.json}" ] || _dl_exclude="$_dl_exclude ${OUTPUT_HOST_DIR##*/}" ;;
@@ -4616,13 +4867,18 @@ EOF
     # Quiet, the step lines are hidden: a line a minute says it is still going.
     if container_output_quiet; then start_progress_ticker "post-processing"; fi
     HIDE_CONTAINER_STAGES=1
+    # Named, so a Ctrl+C or a signal that ends this script stops it in
+    # cleanup() before an input it read is put back (restore_protected_inputs).
+    RUNNING_CONTAINER_NAME="bomlens-scan-$$-$RANDOM"
     # shellcheck disable=SC2046
     eval run_container_logged "\"$SCAN_LOG_TMP\"" "$DOCKER_MSYS"docker run --rm \
+        --name "\"$RUNNING_CONTAINER_NAME\"" --label bomlens.scan=cli \
         -v "\"$(hostpath "$SCAN_INPUT_DIR")\"":/src -v "\"$(hostpath "$OUTPUT_HOST_DIR")\"":/host-output \
         -w /host-output \
         --add-host=host.docker.internal:host-gateway \
         -e MODE=POSTPROCESS -e BOMLENS_RUN_INPUT="$OUTPUT_FILE" -e NESTED_ROOTFS_HINT="\"$NESTED_ROOTFS_HINT\"" -e BOMLENS_DEEP_LICENSE_FALLBACK="\"${DEEP_LICENSE_FALLBACK_FROM:-}\"" -e BOMLENS_DEEP_CVE_FALLBACK="\"${DEEP_CVE_FALLBACK_FROM:-}\"" -e BOMLENS_INCLUDE_NON_SHIPPED${STAGE1_FALLBACK_ENV}${STAGE1_FINGERPRINT_ENV}${PP_ENV} $(pp_env)$(cosign_run)$(vex_run)$(declare_run)$(components_run)$(exclude_run)$(model_sbom_run)$(gate_run) \
         "\"$PP_IMAGE\"" || _pp_rc=$?
+    RUNNING_CONTAINER_NAME=""
     HIDE_CONTAINER_STAGES=0
     stop_progress_ticker
     keep_scan_log "$SCAN_LOG_TMP" "$_pp_rc"
@@ -4635,6 +4891,8 @@ EOF
         if [ "$DETECTION_USED" = static ] && [ ! -s "$OUTPUT_HOST_DIR/$OUTPUT_FILE" ]; then
             if [ "$DETECTION" = auto ]; then
                 log_warn "Static detection could not read the lock file; scanning again with a build."
+                # The rerun reads the inputs from where the user named them.
+                restore_protected_inputs
                 exec "$0" "${ORIG_ARGS[@]}" --detection build
             fi
             log_error "Static detection failed. Scan again with --detection build."
@@ -4788,11 +5046,15 @@ else
         start_progress_ticker "$MODE scan"
     fi
     SCAN_LOG_TMP="$(mktemp)"
+    # Named for the same reason as stage 2 of a source scan (see there).
+    RUNNING_CONTAINER_NAME="bomlens-scan-$$-$RANDOM"
     # shellcheck disable=SC2046
     eval run_container_logged "\"$SCAN_LOG_TMP\"" "$DOCKER_MSYS"docker run --rm $VOL \
+        --name "\"$RUNNING_CONTAINER_NAME\"" --label bomlens.scan=cli \
         --add-host=host.docker.internal:host-gateway \
         -e MODE="$MODE" -e BOMLENS_ARTIFACT_CLEANUP=1 $ENVV $(pp_env)$(cosign_run)$(vex_run)$(declare_run)$(component_versions_run)$(binary_kb_run)$(components_run)$(gate_run) \
         "\"$RUN_IMAGE\"" || _run_rc=$?
+    RUNNING_CONTAINER_NAME=""
     stop_progress_ticker
     keep_scan_log "$SCAN_LOG_TMP" "$_run_rc"
     if [ "$_run_rc" -ne 0 ]; then
@@ -4815,6 +5077,8 @@ if [ ! -f "$OUTPUT_HOST_DIR/$OUTPUT_FILE" ]; then
     echo "  Run from a shared path (e.g. under your home directory) and retry." >&2
     exit 1
 fi
+# This run's results are on disk: an input it wrote over stays replaced.
+RUN_RESULT_WRITTEN=1
 
 # Where the summary's warnings send the reader for details: the lines above,
 # or, when a quiet run hid them, the scan log that has them.
