@@ -1290,7 +1290,7 @@ checks = {
     'a file under a folder named after the component is a copy': name(LIBX[10]) == ['libz'],
     'a string the carrier has in its own file stays shared': name(NEAR[0]) == ['app', 'libz'],
     'the carrier keeps its own strings': name(APP[0]) == ['app'],
-    'a vendor folder is left out': name(OTHER[0]) == [],
+    'a vendor folder is left out, its strings no other project has stay': name(OTHER[0]) == ['app'],
     'a subfolder with its own license and build files stays': name(TOOL[0]) == ['app'],
     'a copy of a background package is left out': name(TREE[0]) == ['bg:sd'],
     'files at the same path stay shared': name(FORK[0]) == ['fa', 'fb'],
@@ -1481,14 +1481,27 @@ def _():
                              ('other', '1', tarball(w, 'other-1', {'f.c': S, 'o.c': lits('other')}))])
     return owners(kb, S[0]) == ['other'] and owners(kb, U[0]) == ['app'] and owners(kb, 'the one string of extra.c') == ['app']
 
-@check('a copied folder with many small headers is still left out whole')
+@check('a copied folder with many small headers is left out, its strings the original lacks stay')
 def _():
     w = f'{d}/headers/src'
     LIB = lits('library code', 10)
     heads = {f'extlib/h{i}.h': [f'header {i} string of the copied library'] for i in range(8)}
     r, kb = build('headers', [('app', '1', tarball(w, 'app-1', {'extlib/a.c': LIB, **heads, 'app.c': lits('app')})),
                               ('other', '1', tarball(w, 'other-1', {'a.c': LIB}))])
-    return owners(kb, LIB[0]) == ['other'] and owners(kb, 'header 3 string of the copied library') == [] and owners(kb, lits('app')[0]) == ['app']
+    return owners(kb, LIB[0]) == ['other'] and owners(kb, 'header 3 string of the copied library') == ['app'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('a folder left out as a copy gives up only the strings its original has')
+def _():
+    w = f'{d}/folder-original'
+    SD = {f'src/basic/f{i}.c': lits(f'systemd file {i}', 6) for i in range(4)}
+    tarball(f'{w}/bg', 'systemd-1.0', SD)
+    ADAPT, LIBC = lits('adapter of the copied folder', 4), lits('libc call in the copied folder', 4)
+    nm = {f'src/libsd-core/{p}': x for p, x in SD.items()}
+    nm.update({'src/libsd-core/adapt.c': ADAPT, 'src/libsd-core/glue.c': LIBC, 'src/main.c': lits('nm')})
+    r, kb = build('folder-original', [('nm', '1', tarball(f'{w}/src', 'nm-1', nm)),
+                                      ('libc', '1', tarball(f'{w}/src', 'libc-1', {'call.c': LIBC}))], bg=f'{w}/bg')
+    return (owners(kb, SD['src/basic/f2.c'][0]) == ['bg:systemd'] and owners(kb, ADAPT[0]) == ['nm']
+            and owners(kb, LIBC[0]) == ['libc', 'nm'] and owners(kb, lits('nm')[0]) == ['nm'])
 
 @check('two forks are one source tree whatever the order of their names')
 def _():
@@ -1820,11 +1833,19 @@ def _():
                 open(b.cache_path(cache, sha, 'str'), 'wb').write(b'broken')
             rows = [('z', '1', 'sha256:' + sha), ('a', '1', f'sha256:{sha}:{h}')]
             r, kb = build(case, rows[::-1] if order else rows, extra=('--cache', cache, '--jobs', jobs))
-            if r.returncode or owners(kb, S[0]) or owners(kb, U[0]) != ['a', 'z']:
+            if r.returncode or owners(kb, S[0]) != ['a', 'z'] or owners(kb, U[0]) != ['a', 'z']:
                 return False
             hashes.add(tuple(tuple(kb.con.execute(f'SELECT * FROM {t} ORDER BY 1, 2, 3')) for t in ('str', 'strv')))
         out.append(len(hashes) == 1)
     return all(out)
+
+@check('a literal every holder gave up goes back to the rings its ways end on')
+def _():
+    a, z, c, v = (1, 0), (2, 0), (3, 0), (4, 0)
+    ring = b.ring_ends([(a, {2}), (z, {1}), (c, {1})])
+    chain = b.ring_ends([(a, {2}), (z, {3}), (c, {2})])
+    anywhere = b.ring_ends([(a, {0}), (z, {0}), (v, {1})])
+    return ring == [a, z] and chain == [z, c] and anywhere == [a, z, v]
 
 @check('a folder named in GENERIC_DIRS is generic whatever its case')
 def _():
