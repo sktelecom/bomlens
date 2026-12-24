@@ -3009,7 +3009,7 @@ fi
 # submission format check ANALYZE already runs on a supplied SBOM, so a scan's
 # own output can be self-checked before submission instead of requiring a
 # separate --analyze pass. Best-effort (exit 0); the resulting _conformance.*
-# files are collected by the [ -f ] guard in the risk-report block below.
+# files are collected by the [ -f ] guard before the risk report below.
 case "$SCAN_MODE" in
     SOURCE|POSTPROCESS|ROOTFS|IMAGE|BINARY|FIRMWARE|MERGE) CONFORMANCE_GEN_MODE=true ;;
     *) CONFORMANCE_GEN_MODE=false ;;
@@ -3066,8 +3066,8 @@ refresh_conformance() {
     # it read; the result's own verdict is the final SBOM's.
     assess_result_completeness
 }
-# --no-report skips the block that collects the conformance sidecars below, but the
-# CLI's closing summary still needs its facts on the host.
+# --no-report skips the risk-report block below, which collects the summary
+# facts, but the CLI's closing summary still needs them on the host.
 if [ "${GENERATE_REPORT:-false}" != "true" ] && [ -f "${OUT_PREFIX}_summary.result" ]; then
     ARTIFACTS+=("${OUT_PREFIX}_summary.result")
 fi
@@ -3650,6 +3650,15 @@ if [ -n "${FAIL_ON:-}" ]; then
     sync_artifacts
 fi
 
+# The conformance check report is delivered whenever the check ran, also with
+# --no-report, which skips only the risk report.
+# "result" is the bare pass/fail sidecar --fail-on-conformance reads; it
+# never appears in server.py's ARTIFACT_SUFFIXES (not human-facing), only
+# in ARTIFACTS here so it actually reaches HOST_OUTPUT_DIR.
+for ext in json md html result; do
+    [ -f "${OUT_PREFIX}_conformance.${ext}" ] && ARTIFACTS+=("${OUT_PREFIX}_conformance.${ext}")
+done
+
 # Risk report (오픈소스위험분석보고서): always for ANALYZE, and for every other
 # mode when GENERATE_REPORT=true (the CLI/UI default, opt-out via --no-report).
 # It re-aggregates the notice + security artifacts already produced above.
@@ -3662,12 +3671,6 @@ fi
 # invalidate that signature (the .sig would no longer verify against the
 # now-different file).
 if [ "$SCAN_MODE" = "ANALYZE" ] || [ "${GENERATE_REPORT:-false}" = "true" ]; then
-    # "result" is the bare pass/fail sidecar --fail-on-conformance reads; it
-    # never appears in server.py's ARTIFACT_SUFFIXES (not human-facing), only
-    # in ARTIFACTS here so it actually reaches HOST_OUTPUT_DIR.
-    for ext in json md html result; do
-        [ -f "${OUT_PREFIX}_conformance.${ext}" ] && ARTIFACTS+=("${OUT_PREFIX}_conformance.${ext}")
-    done
     # Facts for the CLI's closing summary (written by validate-sbom.sh; not
     # human-facing, so it is not in server.py's ARTIFACT_SUFFIXES either).
     [ -f "${OUT_PREFIX}_summary.result" ] && ARTIFACTS+=("${OUT_PREFIX}_summary.result")

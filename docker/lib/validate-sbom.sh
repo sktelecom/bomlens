@@ -1616,26 +1616,52 @@ fi
 # not complete, so a complete one carries no extra row. An unreliable result is a
 # mandatory failure (the document cannot stand as the SBOM of what was scanned);
 # a partial one is a warning that lists what is missing and how to fix it.
+# Under the submission profile a result with no component fails as well, though
+# its grade stays partial: there is nothing in it to submit, and a received SBOM
+# like it already fails (no-components-supplied).
 # --------------------------------------------------------
 if [ "$FORMAT" = "CycloneDX" ]; then
     report_completeness_load "$SBOM" "$OUT_PREFIX"
     if report_completeness_incomplete; then
-        if COMPLETENESS_ROW=$(jq -c '
+        if COMPLETENESS_ROW=$(jq -c --arg profile "$CONFORMANCE_PROFILE" '
             . as $c
+            | ($c.grade == "unreliable"
+               or ($profile == "skt-submission"
+                   and any($c.reasons[]; .code == "no-components" or .code == "only-excluded-dependencies"))) as $blocks
             | [{id: "result-completeness",
                 label: "Result completeness",
                 label_ko: "결과 완전성",
-                required: ($c.grade == "unreliable"),
+                required: $blocks,
                 source: "auto",
-                status: (if $c.grade == "unreliable" then "fail" else "warn" end),
+                status: (if $blocks then "fail" else "warn" end),
                 detail: "\($c.gradeLabel.en): \($c.reasons | map(.code) | join(", "))",
                 detail_ko: "\($c.gradeLabel.ko): \($c.reasons | map(.code) | join(", "))",
-                missing: ($c.reasons | map("\(.message.en) How to fix: \(.fix.en)")),
-                missing_ko: ($c.reasons | map("\(.message.ko) 해결 방법: \(.fix.ko)"))}]' "$COMPLETENESS_FILE" 2>/dev/null); then
+                missing: (($c.reasons | map("\(.message.en) How to fix: \(.fix.en)"))
+                          + (if $blocks and $c.grade != "unreliable" then ["An SBOM with no component cannot be submitted. If the product really uses no open source, scan its source, root filesystem or image again with your own program declared through --components."] else [] end)),
+                missing_ko: (($c.reasons | map("\(.message.ko) 해결 방법: \(.fix.ko)"))
+                          + (if $blocks and $c.grade != "unreliable" then ["컴포넌트가 없는 SBOM은 제출할 수 없습니다. 오픈소스를 쓰지 않는 제품이면 자체 프로그램을 --components로 선언하고 소스, 루트 파일시스템, 이미지 중 하나를 다시 스캔하세요."] else [] end))}]' "$COMPLETENESS_FILE" 2>/dev/null); then
             CHECKS=$(printf '%s\n%s' "$CHECKS" "$COMPLETENESS_ROW" | jq -cs 'add')
         else
             echo "[validate] WARN: could not read $COMPLETENESS_FILE; the completeness row is omitted." >&2
         fi
+    fi
+# The completeness verdict reads CycloneDX. An SPDX JSON document that lists no
+# package at all is judged here with the same words: received, or under the
+# submission profile, it fails. (Tag-Value fails its package rows already.)
+elif [ "$FORMAT" = "SPDX-JSON" ] \
+    && { [ "${BOMLENS_SBOM_SUPPLIED:-}" = "true" ] || [ "$CONFORMANCE_PROFILE" = "skt-submission" ]; } \
+    && jq -e '((.packages // []) | length) == 0' "$SBOM" >/dev/null 2>&1; then
+    if COMPLETENESS_ROW=$(jq -c '
+        .reasons["no-components-supplied"] as $r
+        | [{id: "result-completeness", label: "Result completeness", label_ko: "결과 완전성",
+            required: true, source: "auto", status: "fail",
+            detail: "\(.grades.unreliable.en): no-components-supplied",
+            detail_ko: "\(.grades.unreliable.ko): no-components-supplied",
+            missing: ["\($r.en) How to fix: \($r.fixEn)"],
+            missing_ko: ["\($r.ko) 해결 방법: \($r.fixKo)"]}]' "$(dirname "$0")/completeness-reasons.json" 2>/dev/null); then
+        CHECKS=$(printf '%s\n%s' "$CHECKS" "$COMPLETENESS_ROW" | jq -cs 'add')
+    else
+        echo "[validate] WARN: could not read completeness-reasons.json; the completeness row is omitted." >&2
     fi
 fi
 

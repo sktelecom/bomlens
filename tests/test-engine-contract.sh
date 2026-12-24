@@ -2290,6 +2290,21 @@ printf 'name,version,reason\nncurses,5.7,\nlibxml2,,version-unknown\n' > "$WORK/
     && [ "$(jq -r '.metadata.properties[]? | select(.name == "bomlens:scanMode") | .value' "$UB/demo_1.0_bom.json" 2>/dev/null)" = BINARY ] \
     && pass "a reason from the file reaches the SBOM and the version-needed row; the SBOM states its scan mode" \
     || fail "reason: $(jq -c '.components[] | select(.name == "libxml2")' "$UB/demo_1.0_bom.json" 2>&1)"
+# With no risk report asked for, the conformance report is delivered anyway.
+ub_missing=""
+# The run works in the output folder, so a separate one shows what is copied.
+UN="$(new_run upstream-binary-noreport empty)"
+mkdir -p "$UN/out"
+( cd "$UN" && env PATH="$WORK/bin-syft:$WORK/bin:$PATH" MODE=BINARY TARGET_FILE="$WORK/upstream-fw.bin" \
+    PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$UN/out" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
+    UPLOAD_ENABLED=false GENERATE_SECURITY=false GENERATE_REPORT=false SECURITY_ENRICH=false \
+    ENRICH_EOL=false ENRICH_MALICIOUS=false bash "$ENTRY" ) > "$UN.log" 2>&1
+for ub_ext in json md html result; do
+    [ -s "$UN/out/demo_1.0_conformance.$ub_ext" ] || ub_missing="$ub_missing $ub_ext"
+done
+[ -z "$ub_missing" ] && [ ! -e "$UN/out/demo_1.0_risk-report.md" ] \
+    && pass "without a risk report the conformance report still reaches the output folder" \
+    || fail "conformance files missing without a risk report:$ub_missing" "$(tail -5 "$UN.log")"
 # The template filled in place and passed back is the supplier's record: the
 # run reads it, and neither sweeps nor rewrites it.
 printf '# filled\nname,version\n3c59x,\nlibxml2,2.9.14\n' > "$UB/demo_1.0_component-versions.template.csv"

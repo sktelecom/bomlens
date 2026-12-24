@@ -5378,6 +5378,28 @@ ce=$(jq -r '"\(.result)/\(.checks[]|select(.id=="name-version")|.naKind // "-")/
     && jq -e '.checks[] | select(.id == "result-completeness" and .required == false and .status == "warn")' "$WORK/ce_conformance.json" >/dev/null \
     && pass "an SBOM with no components at all is neither uncovered nor credited; it conforms with a completeness warning" \
     || fail "empty SBOM: result/name-version/purl = $ce, expected pass/not-applicable/not-applicable plus a warning row"
+# Under the submission profile there is nothing to submit: the row fails, and the
+# grade stays partial. The same for a result emptied because every declared
+# dependency is excluded.
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.json" "$WORK/ces-skt" "supplier" >/dev/null 2>&1
+jq '.metadata.properties = [{name:"bomlens:sbom-empty-all-excluded", value:"package.json devDependencies: 3"}]' "$WORK/conf-empty.json" > "$WORK/conf-empty-excl.json"
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty-excl.json" "$WORK/cex-skt" "supplier" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/conf-empty-excl.json" "$WORK/cex" "supplier" >/dev/null 2>&1
+# The stamp outlives the declaration step: with the own program declared, the SBOM is not empty.
+jq '.components = [{type:"application", name:"own-app", version:"1.0", purl:"pkg:npm/own-app@1.0"}]' "$WORK/conf-empty-excl.json" > "$WORK/conf-excl-decl.json"
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-excl-decl.json" "$WORK/cexd" "supplier" >/dev/null 2>&1
+{ [ "$(jq -r .grade "$WORK/cexd_completeness.json")" = "complete" ] \
+    && ! jq -e '.checks[] | select(.id == "result-completeness")' "$WORK/cexd_conformance.json" >/dev/null; } \
+    && jq -e '.checks[] | select(.id == "result-completeness") | (.missing | last | test("--components")) and (.missing_ko | last | test("--components"))' "$WORK/cex-skt_conformance.json" >/dev/null \
+    && pass "a declared own program clears the empty-result failure, and the failing row says how" \
+    || fail "declared component after an all-excluded result: $(jq -c . "$WORK/cexd_completeness.json" 2>&1 | head -c 300)"
+ce_row='[.result, (.checks[] | select(.id == "result-completeness") | .required, .status, .detail)] | join("|")'
+{ [ "$(jq -r "$ce_row" "$WORK/ces-skt_conformance.json")" = "fail|true|fail|Partial: no-components" ] \
+    && [ "$(cat "$WORK/ces-skt_conformance.result")" = "fail" ] \
+    && [ "$(jq -r "$ce_row" "$WORK/cex-skt_conformance.json")" = "fail|true|fail|Partial: only-excluded-dependencies" ] \
+    && [ "$(jq -r "$ce_row" "$WORK/cex_conformance.json")" = "pass|false|warn|Partial: only-excluded-dependencies" ]; } \
+    && pass "a scan that found no component fails under skt-submission and only warns by default" \
+    || fail "empty scan under skt-submission: $(jq -r "$ce_row" "$WORK/ces-skt_conformance.json" "$WORK/cex-skt_conformance.json" "$WORK/cex_conformance.json" 2>&1 | tr '\n' ' ')"
 # A supplier's SBOM with no component is a mandatory failure (the --analyze conformance
 # call sets BOMLENS_SBOM_SUPPLIED because it reads the input before conversion; the
 # converted document carries bomlens:sbom-supplied).
@@ -5388,6 +5410,16 @@ BOMLENS_SBOM_SUPPLIED=true MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/conf
     && jq -e '.reasons[0] | (.message.en | length > 0) and (.fix.ko | length > 0)' "$WORK/cea_completeness.json" >/dev/null; } \
     && pass "a supplier SBOM with no components fails the conformance check with its reason and fix" \
     || fail "supplier SBOM with no components did not fail as expected"
+# The same for an SPDX JSON document with no package; unasked, it stays not-applicable.
+jq '.packages = [] | .files = [] | .relationships = []' "$FIX/good-spdx.json" > "$WORK/conf-empty.spdx.json"
+BOMLENS_SBOM_SUPPLIED=true MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx" "supplier" >/dev/null 2>&1
+CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx-skt" "supplier" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx-def" "supplier" >/dev/null 2>&1
+{ [ "$(jq -r .result "$WORK/csx_conformance.json")" = "fail" ] && [ "$(jq -r .result "$WORK/csx-skt_conformance.json")" = "fail" ] \
+    && jq -e '.checks[] | select(.id == "result-completeness") | .required and .status == "fail" and .detail == "Unreliable: no-components-supplied" and .detail_ko == "신뢰 불가: no-components-supplied" and (.missing[0] | test("lists no component"))' "$WORK/csx_conformance.json" >/dev/null \
+    && [ "$(jq -r .result "$WORK/csx-def_conformance.json")" = "pass" ]; } \
+    && pass "a received or submitted SPDX JSON document with no package fails" \
+    || fail "empty SPDX JSON: $(jq -r .result "$WORK/csx_conformance.json" "$WORK/csx-skt_conformance.json" "$WORK/csx-def_conformance.json" 2>&1 | tr '\n' ' ')"
 jq '.metadata.properties = [{name:"bomlens:sbom-supplied", value:"true"}]' "$WORK/conf-empty.json" > "$WORK/conf-empty-sup.json"
 bash "$LIB/assess-completeness.sh" "$WORK/conf-empty-sup.json" "$WORK/ces" >/dev/null 2>&1
 [ "$(jq -r '.grade + " " + .reasons[0].code' "$WORK/ces_completeness.json")" = "unreliable no-components-supplied" ] \
