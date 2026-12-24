@@ -1052,6 +1052,31 @@ else
         skip "go-retract-after-replace fixture not found"
     fi
 
+    # 3g2: --maven-args. The fixture lists commons-lang3 and has a profile,
+    # extra, that adds commons-codec: without the profile only the first is in
+    # the SBOM, with -Pextra both are.
+    mvp="$REPO/tests/fixtures/maven-profile"
+    if [ -d "$mvp" ]; then
+        w0="$(run_source_scan "$mvp")"
+        w1="$(run_source_scan "$mvp" --maven-args "-Pextra")"
+        has() {  # <sbom> <artifact>
+            jq -e --arg n "$2" '[.components[]? | select(.name == $n)] | length > 0' "$1" >/dev/null 2>&1
+        }
+        if has "$w0/testapp_1.0_bom.json" commons-lang3 && ! has "$w0/testapp_1.0_bom.json" commons-codec; then
+            pass "maven profile: without -Pextra the SBOM lists commons-lang3 and not commons-codec"
+        else
+            fail "maven profile: without -Pextra the SBOM lists commons-lang3 and not commons-codec" "$(tail -5 "$w0/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w0"
+        fi
+        if has "$w1/testapp_1.0_bom.json" commons-lang3 && has "$w1/testapp_1.0_bom.json" commons-codec; then
+            pass "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec"
+        else
+            fail "maven profile: with --maven-args -Pextra the SBOM lists commons-lang3 and commons-codec" "$(tail -5 "$w1/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w1"
+        fi
+        rm -rf "$w0" "$w1"
+    else
+        skip "maven-profile fixture not found"
+    fi
+
     # 3h: the web UI's SOURCE mode without a docker.sock (its own no-cdxgen
     # path, entrypoint.sh's "else" branch) against a Node project with real
     # declared dependencies (tests/fixtures/node-no-lock) but no lockfile: syft
@@ -1772,7 +1797,8 @@ if [ "$have_image" != 1 ]; then
 else
     w="$(mktemp -d "$WORK_ROOT/mrg.XXXXXX")"
     # Two overlapping CycloneDX layers: {express,lodash} + {lodash,express,axios}.
-    # The union has three unique purls — the shared two must dedupe.
+    # The union has three unique purls: the shared two must dedupe. Each layer's
+    # own root (supplier-app, webapp) is kept too, marked bomlens:layerRoot.
     cp "$FIX/good-cyclonedx.json" "$w/layer-a.json"
     cp "$FIX/cdxgen-node-managed.json" "$w/layer-b.json"
     ( cd "$w" && SBOM_SCANNER_IMAGE="$SCANNER_IMG" bash "$SCAN" \
@@ -1784,12 +1810,18 @@ else
         fail "merge: valid CycloneDX produced" "$(tail -5 "$w/_scan.log" 2>/dev/null)"; show_log_if_verbose "$w"
     fi
     if [ -f "$bom" ]; then
-        ntotal="$(jq '.components | length' "$bom" 2>/dev/null)"
+        roots="$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")) | .name] | sort' "$bom" 2>/dev/null)"
+        ntotal="$(jq '[.components[] | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true") | not)] | length' "$bom" 2>/dev/null)"
         nuniq="$(jq '[.components[].purl] | map(select(.)) | unique | length' "$bom" 2>/dev/null)"
         if [ "${ntotal:-0}" = "3" ] && [ "${nuniq:-0}" = "3" ]; then
             pass "merge: deduped overlapping layers by purl (3 unique)"
         else
-            fail "merge: deduped overlapping layers by purl" "got total=$ntotal unique=$nuniq (expected 3/3)"
+            fail "merge: deduped overlapping layers by purl" "got total=$ntotal unique=$nuniq (expected 3/3, layer roots not counted)"
+        fi
+        if [ "$roots" = '["supplier-app","webapp"]' ]; then
+            pass "merge: each layer root is kept as a component"
+        else
+            fail "merge: each layer root is kept as a component" "got $roots (expected supplier-app and webapp)"
         fi
     fi
     rm -rf "$w"

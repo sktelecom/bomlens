@@ -143,7 +143,7 @@ sequenceDiagram
 | ③ | 고지문 | `generate-notice.sh` (jq) | `--notice` / `--all` | `_NOTICE.txt`, `_NOTICE.html` |
 | ④ | 보안 보고서 | `scan-security.sh` (Trivy) | `--security` / `--all` | `_security.{json,md,html}` |
 | ⑤ | 서명 | `cosign sign-blob` | `--sign` + `COSIGN_KEY` | `bom.json.sig` |
-| ⑥ | 오픈소스 위험 보고서 | `generate-risk-report.sh` | 기본 (`--no-report`로 생략) | `_risk-report.{md,html}` (+ ANALYZE면 `_conformance.*`) |
+| ⑥ | 오픈소스 위험 보고서 | `generate-risk-report.sh` | 기본 (`--no-report`로 생략) | `_risk-report.{md,html}` |
 | ⑦ | 호스트 복사 | `cp` | 항상 | `HOST_OUTPUT_DIR`로 복사 |
 | ⑧ | 업로드 | `curl` | 기본 (`--generate-only`이면 생략) | Dependency-Track 서버 또는 TRUSCA 네이티브 ingest로 업로드 (`UPLOAD_TARGET`로 선택) |
 

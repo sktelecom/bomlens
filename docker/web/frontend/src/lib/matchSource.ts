@@ -61,3 +61,13 @@ export function appMatchSource(scanId: string): MatchSource {
     carry: (version, from) => carryMatchDecisions(scanId, version, from),
   };
 }
+
+/** Why an original file could not be fetched, as the server names it; anything else reads "other". */
+export const ORIGIN_FAILURES = [
+  "page", "disabled", "offline", "suspended", "upstream", "not_found", "too_large", "hash_mismatch", "blocked", "busy",
+];
+
+/** The text key that tells the reader why the original could not be fetched. */
+export function originFailureKey(failure: string | null | undefined): string {
+  return `matches.compare.fetch.${ORIGIN_FAILURES.includes(failure ?? "") ? failure : "other"}`;
+}

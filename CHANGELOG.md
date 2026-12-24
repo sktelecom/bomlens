@@ -7,10 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `binarykb.py build --declared-copies` reads a tab-separated list of files that hold code of another component where the copy rules cannot tell the way. Each listed file gives up only the strings the original component keeps, so no string is left without an owner, and the build log gives for each row the strings it removed, the releases that gave some up and the releases it checked. In a path, `*` and `?` match any characters and one character within one folder or file name. A list with an unknown component, a row without a field for every column of the header, a path that is absolute, starts with a drive letter or goes up, a version range with a bound that has no version or bounds not joined by single commas, a duplicate row, a component named as its own original or a row that matches no file stops the build.
+- The Help menu in the web UI and in the desktop app links to the GitHub repository.
+- A conformance check of an SBOM given to `--analyze` now notes which declared first-party components it counts as missing a purl, though they are exempt only in the run that generated the SBOM. The note is in the report, the supplier message and the JSON (`declaredFirstPartyNotExempt`, the count only); the result is unchanged.
+
 ### Changed
 
-- The commands are now `scripts/bomlens.sh`, `scripts/bomlens.bat` and `scripts/bomlens-ui.bat`. `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs the new script. The CLI archives carry both sets of names.
-- In `bomlens-result.json`, the engine component of the input fingerprint that names the command-line script is now `bomlens.sh`.
+- `binarykb.py build` no longer leaves a string without an owner. A string that the copy rules take from every component that has it, such as one of a vendor folder or of a folder copied from a background package, is kept under `bg:copies`, a background owner that is never reported and has no string another owner has, so it changes no score. The build log counts these strings, and a background package named `copies` or a component named `bg:copies` stops the build.
+- The public OSSKB scan service has been suspended by the Software Transparency Foundation with no restart date. `--identify-vendored` uses the engine named by `SCANOSS_API_URL`, else the SCANOSS commercial service when `SCANOSS_API_KEY` is set; with neither, the scan reports the suspension, says what to set, and is marked as not completed. `SCANOSS_SCAN_URL` and `scanoss.json` files are not used.
+- A firmware scan identifies binaries with cve-bin-tool's signature checkers only, at the cve-bin-tool release it was checked against; its language parsers are turned off, and a file a checker cannot read is skipped with a warning that names it. Each binary finding is decided file by file: a file is accounted for when an installed package of the same project and release owns it (only where the packages are matched against their distribution's own vulnerability data, for a release within its security support that both `os-release` and the package purls name), or when it is a manual, a Rust crate path, libjpeg-turbo's libjpeg 6b, a program syft lists as `stdlib` of the same Go release, or a kernel image whose banner names that binutils release as its linker. A finding is left out when every file is accounted for; otherwise it lists only the remaining files, as paths inside the firmware, and carries `bomlens:insidePackage` when packages of another project own them. A file unpacked from an archive no package owns, such as an initramfs, counts as the installed file with the same bytes. When binary identification does not finish (including a cve-bin-tool exit code other than 0 or 1), or its findings cannot be checked against the installed packages, the SBOM records `bomlens:pipeline-step-failed = firmware-binaries` ([firmware guide](docs/guides/firmware.md#reading-the-results)).
+- Under `skt-submission`, an SBOM checked with `--analyze` or combined with `--merge` no longer fails for a `first-party` component without a purl when it has a supplier and a SHA-512, as in the scan that declared it. The component is listed on an advisory row.
+- Under `skt-submission`, a `third-party` component from no public repository, such as a chip vendor's driver, is accepted without a purl when it has a name, a version, a supplier and a SHA-512, and is listed on an advisory row. A component with `pkg:generic` still fails.
+- Under `skt-submission`, a declared vendor component without a purl that lacks its version, supplier or SHA-512 fails in firmware, root filesystem, binary and Yocto scans too, where it used to be a warning. Components those scans find themselves still warn. In the SBOM of a Yocto build a SHA-256 is accepted for a vendor component, because Yocto 5.x records no SHA-512.
+- Under `skt-submission`, the entry `--merge` keeps for each SBOM it combined no longer fails PURL coverage. The entries are listed on an advisory row, and a layer whose SBOM listed no package fails.
+
+### Fixed
+
+- With `--conformance-profile skt-submission`, a scan that found no component fails the conformance check. It used to pass with a warning, for example when the scanned folder was not the project's. The default profile still warns. A received SPDX JSON document with no package, which also passed, now fails under every profile, as a CycloneDX one does.
+- `--no-report` no longer drops the conformance check report from container image, root filesystem, binary, firmware, AI model, dataset and merge scans. Only the risk report is skipped, as documented, and `--fail-on-conformance` works together with it.
+- A source scan of a git work tree no longer leaves files that the build wrote outside the lock files and build folders BomLens already put back, such as a `gradle/wrapper/gradle-wrapper.jar` the Gradle wrapper downloaded or a generated `docs/generated/` folder. A path that git ignores after the scan and did not know before is removed; what was there before, files git tracked and the SBOM are kept, and a new untracked file git does not ignore is kept and named in a warning. Cleaning up after a scan that was stopped still uses the file names alone. `BOMLENS_KEEP_BUILD_OUTPUT=1` still keeps everything.
+- `--analyze` no longer deletes the SBOM it is given when that SBOM is the result of an earlier scan with the same `--project` and `--version` in the same output folder, as in `--analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0`. The scan reads a copy and writes its SBOM at the same path. When the scan stops before its SBOM is written, including by Ctrl+C, the earlier SBOM is put back, and a file the scan had already written there is kept as `{Project}_{Version}_bom.json.incomplete`. When a scan was killed outright, the next scan with the same `--project` and `--version` puts the earlier file back. The same holds for `--merge`, `--vex`, `--components`, `--ai-declare` and `--model-sbom` files in that folder.
+- A components template or AI declaration template filled in where the scan wrote it and passed back with `--components` or `--ai-declare` is no longer removed or written over by the scan. The programs a filled-in components template still does not account for are listed in `{Project}_{Version}_components.remaining.cdx.json`, which is kept in the same way when it is filled in and passed back. A scan that finds a base model or dataset a filled-in declaration does not list says so in a warning.
+
+## [v1.16.1] - 2026-12-22
+
+### Fixed
+
+- A firmware scan no longer reports a kernel release from a boot banner quoted in a document or a configuration archive. A banner counts only when it names the compiler that built the kernel, as every kernel banner does.
+- A firmware scan no longer lists a component found by its version string a second time beside the installed package of the same project and release, for example glibc 2.41 beside `libc6` 2.41-12 or `net-tools` 2.10 beside `net-tools` 2.10-1.3. A copy of another release is still listed.
+
+## [v1.16.0] - 2026-12-22
 
 ### Added
 
@@ -22,10 +50,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A software scan can be exported as SPDX 3.0.1 JSON, from the results screen or with `--spdx3`. The file is `{Project}_{Version}_bom.spdx-3.0.json`.
 - The component detail in the web UI shows the supplier, hashes and CPE names the SBOM records, the components that depend on it, and the path to it from the project. Components can be sorted by the number of dependents and filtered to those with no license, version, purl, supplier or hash.
 - The web UI Overview shows the direct and transitive dependency counts and the share of components that have a license, version, purl, supplier and hash, each share linking to the components without it.
+- Java libraries that carry no metadata (a renamed, repackaged or shaded jar) can be found by their classes in source, root filesystem, binary and firmware scans, including jars nested in a war or ear. The scan needs a database you build with `docker/lib/javafp.py` and name in `BOMLENS_JAVA_FINGERPRINT_DB`; without it nothing changes. Versions are candidates, and these components are not matched for vulnerabilities ([Java guide](docs/guides/java-maven.md#can-it-find-libraries-in-jars-that-carry-no-metadata)). The CLI archives carry `docker/lib/javafp.py`.
+- A firmware scan reads the glibc release from its file name and library banner, the releases of Java, Python, Node.js, Perl and PHP from their version files, and the packages under `_vendor` in Python packages and wheels.
+
+### Changed
+
+- The commands are now `scripts/bomlens.sh`, `scripts/bomlens.bat` and `scripts/bomlens-ui.bat`. `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: each prints a one-line notice and runs the new script. The CLI archives carry both sets of names.
+- In `bomlens-result.json`, the engine component of the input fingerprint that names the command-line script is now `bomlens.sh`.
+- A Gradle or Android source scan starts the Gradle daemon once: the dependency resolution before cdxgen runs Gradle with a daemon, and cdxgen (and the `BOMLENS_ANDROID_R8` build) reuse it instead of starting Gradle again. The scan stops the daemon when it ends or is cancelled. The SBOM is unchanged.
+- In a firmware scan, a component that only a `name/version` string stands for, with no file of the product in the root filesystem and no other kind of evidence, is marked low confidence in `evidence.identity` and is not matched for vulnerabilities. Its CPE is kept in `bomlens:suppressedCpe`. `FW_LOW_CONFIDENCE_CVE=true` matches it as before.
+- In a firmware scan, kernel modules built for another release than the running kernel are listed with `bomlens:kernelMatch=other-build` and are not matched for vulnerabilities.
 
 ### Fixed
 
-- Open source that cdxgen finds copied into a C/C++ source tree (for example `third_party/zlib-1.2.13`) is named after its project and gets its upstream repository purl (`pkg:github/madler/zlib@v1.2.13`) instead of the folder name and `pkg:generic`. The unversioned CMake subproject entry for the same project and folder is folded into it, with its license, CPE, evidence and dependencies.
+- Open source that cdxgen finds copied into a C/C++ source tree (for example `third_party/zlib-1.2.13`) is named after its project and gets its upstream repository purl (`pkg:github/madler/zlib@v1.2.13`) instead of the folder name and `pkg:generic`. The unversioned CMake subproject entry for the same project and folder is folded into it, with its license, CPE, evidence and dependencies, and so is any other component for the same release of the same repository.
+- A project copied into a CMake source tree without a license file of its own (for example `third_party/zlib-1.2.13`) is listed. The folder needs C/C++ files, a versioned or known open source name in a place such as `third_party/`, and a `CMakeLists.txt` whose `project()` names the same project ([conditions](docs/guides/identify-vendored.md)). Other subfolders are left out as the project's own code.
+- The web UI shows every component of a scan with more than 2,000 components (up to 100,000), so search, filters, sorting, the license classification and the comparison with the previous scan cover the whole SBOM. Packages come before file entries while the rest of the list loads, and when part of the list is missing the screen says how many components are not listed. When the component or vulnerability list of one scan is incomplete, the comparison shows only the changes that are certain and says what is not known.
+- Malformed entries in the `components` of a received SBOM are not counted in the web UI, which lists only what it can read.
+- A firmware scan no longer lists Dropbear twice, once without a version, when it finds both the program file and the version in the binary.
 - A merged SBOM keeps each layer's root component, and its product root has a bom-ref and depends on every layer root. Inputs that use the same bom-ref for different components are kept apart. Services and compositions of the inputs are carried over. Before, the product reached no component, and edges from a layer root or a deduplicated package pointed at components that were not in the file.
 - The product of a root filesystem scan now depends on the operating system and the top-level packages. Before, its root reached no component of the SBOM.
 - A root filesystem or container image scan of a Debian or Ubuntu system no longer lists each kernel module of the distribution kernel package as its own unversioned `pkg:generic` component. A firmware scan of a merged-`/usr` system (where `/lib` links to `usr/lib`) no longer misses that the kernel package owns them. A module is left out only when a package listed in the SBOM owns every file it was found at; any other, such as a vendor driver, is still listed with the kernel version.
@@ -38,10 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web UI Overview no longer counts file entries in the license, version, purl, supplier and hash shares, and the lists they open leave files out.
 - The web UI component list keeps the License column in view in a narrow window.
 - SPDX exports list every tool that made the SBOM, including BomLens, and use a BomLens document namespace. They no longer name the converter's vendor as the creator.
-
-### Changed
-
-- A Gradle or Android source scan starts the Gradle daemon once: the dependency resolution before cdxgen runs Gradle with a daemon, and cdxgen (and the `BOMLENS_ANDROID_R8` build) reuse it instead of starting Gradle again. The scan stops the daemon when it ends or is cancelled. The SBOM is unchanged.
+- A firmware scan gives a product identified by its bundled tool's version (for example a MySQL client) the release version that other files of the image state.
 
 ## [v1.15.16] - 2026-12-15
 

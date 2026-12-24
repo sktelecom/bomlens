@@ -190,6 +190,7 @@ export function ResultSection({
       return (
         <Licenses
           components={result.sbom?.componentList ?? []}
+          total={result.sbom?.truncated ? result.sbom.components : undefined}
           query={query}
           onQueryChange={onQueryChange}
           outboundLicense={result.sbom?.outboundLicense}

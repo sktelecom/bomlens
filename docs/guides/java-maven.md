@@ -22,6 +22,39 @@ The first Java scan downloads a Java image of about 3.8 to 5.6 GB (see [Disk use
 
 By default such a folder is read as a Gradle project. To read it with Maven, use `--build-tool maven` (or `BOMLENS_BUILD_TOOL=maven`). In the web UI and the desktop app, a folder with both files shows a Build tool choice on the New scan form. The scan log names the tool it used, and the SBOM records it in `bomlens:build-tool-choice`. The two tools can resolve different sets of dependencies, so compare the component counts before you pick one.
 
+## How do I activate a Maven profile or pass other Maven arguments?
+
+Give them with `--maven-args` (or `BOMLENS_MAVEN_ARGS` in the environment):
+
+```bash
+./scripts/bomlens.sh --project MyApp --version 1.0.0 --maven-args "-Pprod -Dfoo=bar" --generate-only
+```
+
+The arguments are added to the ones BomLens passes to Maven itself and reach cdxgen's Maven runs and the Maven steps BomLens runs in the project. The one Maven that downloads a newer Maven outside the project does not get them (a `-pl` or `-P` names nothing there). The scan log shows each `-D` property by name only, because a value can be a secret. A profile that adds or removes dependencies changes the SBOM the same way. These are accepted: `-P` (`--activate-profiles`), `-pl` (`--projects`), `-am`, `-amd`, `-N`, `-D<name>[=<value>]` without a space or quote in the value, `-o`, `-U` and `-nsu`.
+
+The scan stops before it starts, with a message that names the part to fix, when the value holds:
+
+- a shell character such as `;`, `|`, `&`, `$`, a backtick, a quote, `<`, `>` or `*`. The value never goes through a shell;
+- a goal or phase (`clean`, `install`) or any other option;
+- `-s`, `-gs`, `-t`, `-f` or `-l`, because the scan sets Maven's settings, toolchains, pom and log itself (private repositories go through your settings file, see below);
+- a `-D` name that moves a folder the scan manages: `maven.repo.local` and the other `maven.repo.*` names, `maven.home`, `settings.*` and `user.*`;
+- a `-D` name that sets what the goals the scan runs write, skip or include: `mdep.*`, `cyclonedx.*`, `quarkus.dependency.sbom.*`, `quarkus.analytics.*`, `skip`, `includes`, `excludes`, `outputEncoding`, `outputFile`, `outputType`, `outputName`, `outputFormat`, `outputDirectory`, `outputAbsoluteArtifactFilename`, `appendOutput`, `artifact`, `schemaVersion`, `projectType`, `scope`, `verbose`, `tokens`, `sort`, `silent`, the scope filters (`includeScope`, `excludeScope`, `include*Scope`, `excludeTransitive`) and the include and exclude filters (`include*` and `exclude*` for types, classifiers, artifact ids and group ids, `excludeTestProject`, `includeLicenseText`, `includeBomSerialNumber`, `skipNotDeployed`). cdxgen puts your arguments after its own, so these would send the dependency list elsewhere or skip it. Ordinary project properties such as `-DskipTests` and `-Drevision=1.2` are accepted.
+
+The value is checked before the scan looks for Docker, so the message appears even when no engine is running. A message never prints a `-D` value.
+
+## Which Java version does a Maven scan use?
+
+The Java 21 image, almost always. `java.version`, `maven.compiler.release`, `maven.compiler.source`, `maven.compiler.target` and a compiler plugin's `<release>`, `<source>` and `<target>` name the Java version the code is compiled for, not the JDK Maven itself runs on. Dependency resolution runs without them, so a project that compiles for Java 8 resolves on Java 21. A Java 8 image would break the Maven extensions and plugins that need Java 11 or later, and it is another download of 3.8 to 5.6 GB. A Maven build is not run again on another JDK if it fails, as a Gradle build is.
+
+The image changes in two cases, both read from the root `pom.xml`:
+
+- A compiler value above 21. The scan takes the smallest image with that JDK or a newer one: 25 gives the Java 25 image, 22 gives Java 24. The highest value counts.
+- A Java version the build requires that Java 21 does not satisfy. These are the `<requireJavaVersion><version>` of the Maven Enforcer plugin (a bare version such as `17` is a minimum, so it admits 21; `[17,18)` does not) and the `<jdk><version>` of the Maven Toolchains plugin (a bare version means exactly that version). Both accept Maven version ranges, with exclusive bounds and unions (`[11,17),[21,)`). The scan takes an image whose JDK every such requirement admits and that is not below the compiler values, the one closest to 21 (the lower one on a tie). For the Enforcer an image JDK counts as a recent patch release of its version (`17.0.99` for Java 17), so `(,17]` does not admit the Java 17 image, while `(21,)` and `[21.0.5,)` admit Java 21. For the Toolchains plugin it counts as the version itself, as `toolchains.xml` lists it. `1.8` reads as 8.
+
+The images are the ones in the [Java (Gradle) table](../reference/ecosystems.md#java-gradle). A scan that moves off Java 21 prints an `[INFO]` line, such as `The Maven build (pom.xml) asks for Java [17,18); using the cdxgen Java 17 image.` When no image fits, or a requirement cannot be read, the scan stays on Java 21 and says so in one `[INFO]` line. `${property}` values of the same pom are resolved. `CDXGEN_JAVA_IMAGE` still wins.
+
+Only the root `pom.xml` is read: not its parent POM, its modules or its profiles. The Enforcer and Toolchains plugins count only when they are in `<build><plugins>`; a plugin that is only in `<pluginManagement>` is not active. The compiler values count from both places, and only for the `maven-compiler-plugin`. A folder with both `pom.xml` and `build.gradle` is read as Gradle (see above), so its pom is not consulted unless you choose `--build-tool maven`. In a multi-module build, put the requirement in the root pom or name the image yourself. A Java toolchain declared by a Gradle build in the same folder is read first.
+
 ## How do I scan a multi-module build?
 
 Scan the top-level folder, the one whose `pom.xml` is the parent POM and lists the `<modules>`. A module that depends on another module of the same build (`web` on `core`, say) is read from the build itself, so the scan needs no repository that holds `core`. The scan does not build the modules, so the log notes that it did not fetch the jars of those modules, and the result is still graded complete.

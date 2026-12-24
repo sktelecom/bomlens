@@ -113,7 +113,7 @@ The report checks the SBOM's own fields row by row against the selected profile.
 | No upstream purl | not checked | `warn` |
 | License, hash and the other per-component fields; 2026 minimum elements | `warn` | `warn` |
 
-Firmware, root filesystem, binary and Yocto build scans under `skt-submission` relax some rows to `warn`. That rule, the first-party exemption, `--resolve-purl`, the suggested fixes and what the check does not cover are in the [artifacts reference](../reference/artifacts.md#conformance-check-report).
+Firmware, root filesystem, binary and Yocto build scans under `skt-submission` relax some rows to `warn`. That rule, the first-party and vendor component exemptions, `--resolve-purl`, the suggested fixes and what the check does not cover are in the [artifacts reference](../reference/artifacts.md#conformance-check-report).
 
 ## Reading the risk report
 

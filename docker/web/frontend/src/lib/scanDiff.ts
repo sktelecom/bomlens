@@ -6,7 +6,7 @@
  * "what changed since the last submission" is verifiable independently of
  * the Overview card that shows it.
  */
-import type { ComponentItem, VulnItem } from "./api";
+import type { ComponentItem, DoneEvent, VulnItem } from "./api";
 
 export interface ChangedComponent {
   name: string;
@@ -65,5 +65,53 @@ export function diffVulnerabilities(prev: VulnItem[], curr: VulnItem[]): VulnDif
   return {
     new: curr.filter((v) => !prevIds.has(v.id)),
     resolved: prev.filter((v) => !currIds.has(v.id)),
+  };
+}
+
+/** A scan whose list is cut. */
+export type CutList = "prev" | "curr" | "both" | null;
+
+export interface PartDiff<T> {
+  cut: CutList;
+  /** Null when unknown. */
+  diff: { [K in keyof T]: T[K] | null };
+}
+
+function cutOf(prev: boolean, curr: boolean): CutList {
+  return prev && curr ? "both" : prev ? "prev" : curr ? "curr" : null;
+}
+
+/**
+ * What changed between two scans. When one scan's list is cut, only one thing is
+ * known: an item seen in it that the whole list of the other does not have. An
+ * item of the whole list may be in the missing rows, and so may another version
+ * of a component. When both are cut, nothing is known.
+ */
+export function compareScans(
+  prev: DoneEvent,
+  curr: DoneEvent,
+): { components: PartDiff<ComponentDiff>; vulns: PartDiff<VulnDiff> } {
+  const vulnsCut = (s: DoneEvent) => !!s.security && s.security.TOTAL > (s.security.vulnerabilities?.length ?? 0);
+  const cComp = cutOf(!!prev.sbom?.truncated, !!curr.sbom?.truncated);
+  const cVuln = cutOf(vulnsCut(prev), vulnsCut(curr));
+  const comps = diffComponents(prev.sbom?.componentList ?? [], curr.sbom?.componentList ?? []);
+  const vulns = diffVulnerabilities(prev.security?.vulnerabilities ?? [], curr.security?.vulnerabilities ?? []);
+  const known = (cut: CutList, onlyCut: CutList) => !cut || cut === onlyCut;
+  return {
+    components: {
+      cut: cComp,
+      diff: {
+        added: known(cComp, "curr") ? comps.added : null,
+        removed: known(cComp, "prev") ? comps.removed : null,
+        changed: cComp ? null : comps.changed,
+      },
+    },
+    vulns: {
+      cut: cVuln,
+      diff: {
+        new: known(cVuln, "curr") ? vulns.new : null,
+        resolved: known(cVuln, "prev") ? vulns.resolved : null,
+      },
+    },
   };
 }

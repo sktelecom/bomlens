@@ -65,6 +65,14 @@ fetch="${FETCH_LICENSE:-true}"
 gotoolchain="${GOTOOLCHAIN:-}"
 case "$gotoolchain" in *[!A-Za-z0-9.+_-]*) gotoolchain="" ;; esac
 
+if [ -n "${BOMLENS_MAVEN_ARGS:-}" ]; then
+    _mva_why="$(maven_args_problem "$BOMLENS_MAVEN_ARGS")"
+    if [ -n "$_mva_why" ]; then
+        echo "[plan] BOMLENS_MAVEN_ARGS was not accepted: $_mva_why" >&2
+        exit 1
+    fi
+fi
+
 lang="$(detect_lang "$SRC")"
 status="ok"; reason=""; detail=""
 image=""; digest=""

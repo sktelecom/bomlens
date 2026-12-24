@@ -4,9 +4,11 @@
 # Licensed under the Apache License, Version 2.0.
 """The files a package database of a root filesystem lists, read from its .list files.
 
-Usage: package_lists.py <cdx.json> <root>
+Usage: package_lists.py [--names] <cdx.json> <root>
 
-Prints the path of every file listed for a package <cdx.json> holds:
+Prints the path of every file listed for a package <cdx.json> holds (with
+--names, "<path>TAB<package>TAB<package>TAB<version>", a line for each version
+<cdx.json> gives the package):
   - opkg's <name>.list, which syft does not read;
   - dpkg's <name>.list, when the package has no .md5sums, the file syft reads.
 A list counts only for a package of its own kind: a list outlives its package,
@@ -92,7 +94,7 @@ def package_kind(comp):
 
 def installed(bom):
     """{"opkg": {name: architectures}, "dpkg": {...}} of the packages a SBOM holds."""
-    out = {"opkg": {}, "dpkg": {}}
+    out = {"opkg": {}, "dpkg": {}, "version": {}}
     for c in bom.get("components") or []:
         if not isinstance(c, dict) or not isinstance(c.get("name"), str):
             continue
@@ -100,6 +102,7 @@ def installed(bom):
         if kind:
             arch = re.search(r"[?&]arch=([^&#]+)", c.get("purl") or "")
             out[kind].setdefault(c["name"], set()).add(arch.group(1) if arch else "")
+            out["version"].setdefault(c["name"], set()).add(str(c.get("version") or ""))
     return out
 
 
@@ -143,14 +146,24 @@ def listed(root, bom):
 
 
 def main(argv):
+    names = len(argv) > 1 and argv[1] == "--names"
+    if names:
+        argv = argv[:1] + argv[2:]
     if len(argv) != 3:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     with open(argv[1], encoding="utf-8") as fh:
         bom = json.load(fh)
     out = sys.stdout.buffer
-    for _, path in listed(os.path.realpath(argv[2]), bom if isinstance(bom, dict) else {}):
-        out.write(path.encode("utf-8", "replace") + b"\n")
+    bom = bom if isinstance(bom, dict) else {}
+    versions_of = installed(bom)["version"]
+    for name, path in listed(os.path.realpath(argv[2]), bom):
+        versions = sorted(versions_of.get(name) or {""})
+        if names and any(c in f for f in (path, name, *versions) for c in "\t\n\r"):
+            continue  # a field with a tab or a line break never enters the list
+        lines = [path + "\t" + name + "\t" + name + "\t" + v for v in versions] if names else [path]
+        for line in lines:
+            out.write(line.encode("utf-8", "replace") + b"\n")
     return 0
 
 

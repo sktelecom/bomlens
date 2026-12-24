@@ -3,13 +3,13 @@
 
 import { ChevronRightIcon, HistoryIcon, TriangleDownIcon, TriangleUpIcon } from "@primer/octicons-react";
 import { Link, Spinner } from "@primer/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { loadScan, type DoneEvent, type RecentScan } from "@/lib/api";
+import { type DoneEvent, loadScan, type RecentScan, withAllComponents } from "@/lib/api";
 import { formatRelativeTime, scanComparison } from "@/lib/recent";
 import { scanHash } from "@/lib/route";
-import { type ComponentDiff, diffComponents, diffVulnerabilities, type VulnDiff } from "@/lib/scanDiff";
+import { compareScans } from "@/lib/scanDiff";
 import { PackageCoordinate, splitPackage } from "@/components/primer";
 
 import { OvBox } from "./parts";
@@ -128,37 +128,29 @@ export function ComparisonBox({
 }) {
   const { t, i18n } = useTranslation();
   const comparison = scanId ? scanComparison(recent, scanId) : null;
-  const [changes, setChanges] = useState<{
-    components: ComponentDiff;
-    vulns: VulnDiff;
-    /** Either scan's component list was capped server-side, so the diff may
-     *  be missing rows outside what was actually shown. */
-    partial: boolean;
-  } | null>(null);
+  const [prev, setPrev] = useState<DoneEvent | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    setChanges(null);
+    setPrev(null);
     if (!comparison) return;
-    let cancelled = false;
+    const id = comparison.prev.id;
+    const abort = new AbortController();
     setLoading(true);
-    loadScan(comparison.prev.id).then((prev) => {
-      if (cancelled) return;
-      setLoading(false);
-      if (!prev) return;
-      setChanges({
-        components: diffComponents(prev.sbom?.componentList ?? [], result.sbom?.componentList ?? []),
-        vulns: diffVulnerabilities(prev.security?.vulnerabilities ?? [], result.security?.vulnerabilities ?? []),
-        partial: Boolean(prev.sbom?.truncated || result.sbom?.truncated),
+    void loadScan(id, abort.signal)
+      .then((done) => done && withAllComponents(id, done, abort.signal))
+      .then((done) => {
+        if (abort.signal.aborted) return;
+        setLoading(false);
+        setPrev(done);
       });
-    });
-    return () => {
-      cancelled = true;
-    };
-    // result and scanId change together (a new scan replaces both); comparison
-    // is derived from scanId + recent, so scanId is the one stable dependency.
+    return () => abort.abort();
+    // comparison is derived from scanId + recent, so scanId is the one stable
+    // dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanId, comparison?.prev.id]);
+
+  const changes = useMemo(() => prev && compareScans(prev, result), [prev, result]);
 
   if (!comparison || !scanId) return null;
 
@@ -168,11 +160,20 @@ export function ComparisonBox({
   const prevName = `${comparison.prev.project} ${comparison.prev.version}`.trim();
   const cLink = (name: string) => scanHash(scanId, "components", { q: name });
 
-  const added = changes && capList(changes.components.added);
-  const removed = changes && capList(changes.components.removed);
-  const changed = changes && capList(changes.components.changed);
-  const news = changes && capList(changes.vulns.new);
-  const resolved = changes && capList(changes.vulns.resolved);
+  const compCut = changes?.components.cut;
+  const vulnCut = changes?.vulns.cut;
+  // With one list cut, one kind of change is known; with both, none.
+  const comps = compCut === "both" ? null : changes?.components.diff;
+  const vulns = vulnCut === "both" ? null : changes?.vulns.diff;
+  const added = capList(comps?.added ?? []);
+  const removed = capList(comps?.removed ?? []);
+  const changed = capList(comps?.changed ?? []);
+  const news = capList(vulns?.new ?? []);
+  const resolved = capList(vulns?.resolved ?? []);
+  const cut = [
+    ...(compCut ? [t(`overview.diffCutComponents.${compCut}`)] : []),
+    ...(vulnCut ? [t(`overview.diffCutVulns.${vulnCut}`)] : []),
+  ];
 
   return (
     <OvBox
@@ -207,91 +208,104 @@ export function ComparisonBox({
         </>
       }
     >
-      {changes && (
-        <>
-          <DiffSection
-            testId="comp-change"
-            label={t("overview.compChangeLabel")}
-            summary={t("overview.compChangeSummary", {
-              added: changes.components.added.length,
-              removed: changes.components.removed.length,
-              changed: changes.components.changed.length,
-            })}
-            groups={[
-              {
-                heading: t("overview.compAddedHeading"),
-                more: added!.more,
-                rows: added!.shown.map((c) => ({
-                  key: compLabel(c),
-                  href: cLink(compLabel(c)),
-                  main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
-                  aside: c.version,
-                })),
-              },
-              {
-                heading: t("overview.compRemovedHeading"),
-                more: removed!.more,
-                rows: removed!.shown.map((c) => ({
-                  key: compLabel(c),
-                  href: cLink(compLabel(c)),
-                  main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
-                  aside: c.version,
-                })),
-              },
-              {
-                heading: t("overview.compChangedHeading"),
-                more: changed!.more,
-                rows: changed!.shown.map((c) => ({
-                  key: compLabel(c),
-                  href: cLink(compLabel(c)),
-                  main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
-                  aside: t("overview.compChangedSuffix", { from: c.from, to: c.to }),
-                })),
-              },
-            ]}
-            all={{ href: scanHash(scanId, "components"), label: t("overview.topRiskAll"), testId: "comp-diff-all-link" }}
-          />
-          <DiffSection
-            testId="vuln-change"
-            label={t("overview.vulnChangeLabel")}
-            summary={t("overview.vulnChangeSummary", {
-              added: changes.vulns.new.length,
-              resolved: changes.vulns.resolved.length,
-            })}
-            groups={[
-              {
-                heading: t("overview.vulnNewHeading"),
-                more: news!.more,
-                rows: news!.shown.map((v) => ({
-                  key: `${v.id}:${v.pkg}`,
-                  href: scanHash(scanId, "vulnerabilities", { q: v.id }),
-                  main: v.id,
-                  aside: <PackageCoordinate {...splitPackage(v.pkg)} />,
-                })),
-              },
-              {
-                heading: t("overview.vulnResolvedHeading"),
-                more: resolved!.more,
-                // A resolved CVE is gone from this scan, so its link opens it in
-                // the previous scan, where the row still is.
-                rows: resolved!.shown.map((v) => ({
-                  key: `${v.id}:${v.pkg}`,
-                  href: scanHash(comparison.prev.id, "vulnerabilities", { q: v.id }),
-                  main: v.id,
-                  aside: <PackageCoordinate {...splitPackage(v.pkg)} />,
-                  note: t("overview.prevScanLink", { scan: prevName }),
-                })),
-              },
-            ]}
-            all={{ href: scanHash(scanId, "vulnerabilities"), label: t("overview.allVulnerabilities"), testId: "vuln-diff-all-link" }}
-          />
-        </>
+      {comps && (
+        <DiffSection
+          testId="comp-change"
+          label={t("overview.compChangeLabel")}
+          summary={
+            compCut
+              ? t(compCut === "prev" ? "overview.countRemoved" : "overview.countNew", {
+                  n: (comps.removed ?? comps.added ?? []).length,
+                })
+              : t("overview.compChangeSummary", {
+                  added: comps.added?.length,
+                  removed: comps.removed?.length,
+                  changed: comps.changed?.length,
+                })
+          }
+          groups={[
+            {
+              heading: t("overview.compAddedHeading"),
+              more: added.more,
+              rows: added.shown.map((c) => ({
+                key: compLabel(c),
+                href: cLink(compLabel(c)),
+                main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
+                aside: c.version,
+              })),
+            },
+            {
+              heading: t("overview.compRemovedHeading"),
+              more: removed.more,
+              rows: removed.shown.map((c) => ({
+                key: compLabel(c),
+                href: cLink(compLabel(c)),
+                main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
+                aside: c.version,
+              })),
+            },
+            {
+              heading: t("overview.compChangedHeading"),
+              more: changed.more,
+              rows: changed.shown.map((c) => ({
+                key: compLabel(c),
+                href: cLink(compLabel(c)),
+                main: <PackageCoordinate group={c.group || undefined} name={c.name} />,
+                aside: t("overview.compChangedSuffix", { from: c.from, to: c.to }),
+              })),
+            },
+          ]}
+          all={{ href: scanHash(scanId, "components"), label: t("overview.topRiskAll"), testId: "comp-diff-all-link" }}
+        />
       )}
-      {changes?.partial && (
-        <div className="bl-ovdiff-foot bl-muted" style={{ borderTop: "var(--borderWidth-thin) solid var(--borderColor-muted)" }}>
-          {t("overview.diffPartial")}
+      {vulns && (
+        <DiffSection
+          testId="vuln-change"
+          label={t("overview.vulnChangeLabel")}
+          summary={
+            vulnCut
+              ? t(vulnCut === "prev" ? "overview.countResolved" : "overview.countNew", {
+                  n: (vulns.resolved ?? vulns.new ?? []).length,
+                })
+              : t("overview.vulnChangeSummary", { added: vulns.new?.length, resolved: vulns.resolved?.length })
+          }
+          groups={[
+            {
+              heading: t("overview.vulnNewHeading"),
+              more: news.more,
+              rows: news.shown.map((v) => ({
+                key: `${v.id}:${v.pkg}`,
+                href: scanHash(scanId, "vulnerabilities", { q: v.id }),
+                main: v.id,
+                aside: <PackageCoordinate {...splitPackage(v.pkg)} />,
+              })),
+            },
+            {
+              heading: t("overview.vulnResolvedHeading"),
+              more: resolved.more,
+              // A resolved CVE is gone from this scan, so its link opens it in
+              // the previous scan, where the row still is.
+              rows: resolved.shown.map((v) => ({
+                key: `${v.id}:${v.pkg}`,
+                href: scanHash(comparison.prev.id, "vulnerabilities", { q: v.id }),
+                main: v.id,
+                aside: <PackageCoordinate {...splitPackage(v.pkg)} />,
+                note: t("overview.prevScanLink", { scan: prevName }),
+              })),
+            },
+          ]}
+          all={{ href: scanHash(scanId, "vulnerabilities"), label: t("overview.allVulnerabilities"), testId: "vuln-diff-all-link" }}
+        />
+      )}
+      {cut.map((note) => (
+        <div
+          key={note}
+          className="bl-ovdiff-foot bl-muted"
+          style={{ borderTop: "var(--borderWidth-thin) solid var(--borderColor-muted)" }}
+        >
+          {note}
         </div>
-      )}
+      ))}
     </OvBox>
   );
 }

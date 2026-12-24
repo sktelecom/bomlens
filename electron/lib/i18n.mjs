@@ -66,6 +66,7 @@ const MAIN = {
       "더 이상 쓰지 않는 폴더를 목록에서 제거한 뒤 다시 추가하세요.",
     helpMenu: "도움말",
     reportProblem: "문제 신고",
+    repository: "GitHub 저장소",
   },
   en: {
     dockerChecking: "Checking Docker status...",
@@ -105,6 +106,7 @@ const MAIN = {
       "Remove a folder you no longer use from the list, then add it again.",
     helpMenu: "Help",
     reportProblem: "Report a problem",
+    repository: "GitHub repository",
   },
 };
 

@@ -143,7 +143,7 @@ Step details:
 | ③ | Notice | `generate-notice.sh` (jq) | `--notice` / `--all` | `_NOTICE.txt`, `_NOTICE.html` |
 | ④ | Security report | `scan-security.sh` (Trivy) | `--security` / `--all` | `_security.{json,md,html}` |
 | ⑤ | Signing | `cosign sign-blob` | `--sign` and `COSIGN_KEY` | `bom.json.sig` |
-| ⑥ | Risk report | `generate-risk-report.sh` | Default (skip with `--no-report`) | `_risk-report.{md,html}` (plus `_conformance.*` in ANALYZE mode) |
+| ⑥ | Risk report | `generate-risk-report.sh` | Default (skip with `--no-report`) | `_risk-report.{md,html}` |
 | ⑦ | Copy to host | `cp` | Always | Copied to `HOST_OUTPUT_DIR` |
 | ⑧ | Upload | `curl` | Default (skipped with `--generate-only`) | Upload to a Dependency-Track server or TRUSCA's native ingest (select with `UPLOAD_TARGET`) |
 

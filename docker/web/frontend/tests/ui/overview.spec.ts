@@ -408,6 +408,7 @@ const PREV: Scan = {
     ],
   },
 };
+const CUT_PREV: Scan = { ...PREV, sbom: { ...(PREV.sbom as object), truncated: true } };
 const PREV_LIST = { id: "demo_0.9", project: "demo", version: "0.9", components: 2, maxSeverity: "LOW", isAiScan: false, generatedAt: 1000 };
 
 test("the comparison names the previous scan, the severity trend and a loading state", async ({ page }) => {
@@ -450,9 +451,29 @@ test("a long change list stops at eight rows and says how many more", async ({ p
   await expect(page.getByTestId("comp-diff-all-link")).toHaveAttribute("href", /#\/scan\/demo_1\.0\/components$/);
 });
 
-test("a component list cut on the server says the comparison is partial", async ({ page }) => {
+test("with this scan's component list cut, only added components are shown", async ({ page }) => {
+  await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
   await open(page, { ...DONE, sbom: sbomWith({ truncated: true }) }, { others: [{ list: PREV_LIST, done: PREV }] });
-  await expect(page.getByTestId("comparison")).toContainText("Based on the components shown for each scan");
+  await expect(page.getByTestId("comp-change-summary")).toHaveText("2 new");
+  await expect(page.getByTestId("comparison")).toContainText("Only added components are shown. This scan's component list is incomplete");
+  await expect(page.getByTestId("vuln-change-summary")).toContainText("resolved");
+});
+
+test("with the previous component list cut, only removed components are shown", async ({ page }) => {
+  await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
+  await open(page, DONE, { others: [{ list: PREV_LIST, done: CUT_PREV }] });
+  await expect(page.getByTestId("comp-change-summary")).toHaveText("1 removed");
+  await expect(page.getByTestId("comparison")).toContainText("Only removed components are shown. The previous scan's component list is incomplete");
+});
+
+test("no component change is shown when both lists are cut", async ({ page }) => {
+  await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
+  await open(page, { ...DONE, sbom: sbomWith({ truncated: true }) }, {
+    others: [{ list: PREV_LIST, done: CUT_PREV }],
+  });
+  await expect(page.getByTestId("comparison")).toContainText("Component changes are not shown: the component lists of both scans are incomplete.");
+  await expect(page.getByTestId("comp-change-summary")).toHaveCount(0);
+  await expect(page.getByTestId("vuln-change-summary")).toBeVisible();
 });
 
 test("there is no comparison for a project scanned once", async ({ page }) => {

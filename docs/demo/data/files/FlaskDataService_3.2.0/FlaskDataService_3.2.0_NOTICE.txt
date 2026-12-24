@@ -1,5 +1,5 @@
 Third-party Open Source Licenses for FlaskDataService
-Generated: 2026-12-15T01:25:05Z
+Generated: 2026-12-22T06:58:04Z
 Total components: 39 · Distinct licenses: 9
 
 This product includes the following open source software.

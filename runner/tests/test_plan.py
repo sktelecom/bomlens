@@ -217,6 +217,15 @@ class Dropped(unittest.TestCase):
         self.assertNotIn("AWS_SECRET_ACCESS_KEY", plan.stage(1).env_passthrough)
         self.assertEqual(set(plan.dropped_env), {"LD_PRELOAD", "AWS_SECRET_ACCESS_KEY"})
 
+    def test_maven_args_is_a_name_stage_1_may_ask_for(self):
+        doc = copy.deepcopy(fixture())
+        stage(doc, 1)["env_passthrough"].append("BOMLENS_MAVEN_ARGS")
+        stage(doc, 2)["env_passthrough"].append("BOMLENS_MAVEN_ARGS")
+        plan = parse_plan(doc)
+        self.assertIn("BOMLENS_MAVEN_ARGS", plan.stage(1).env_passthrough)
+        self.assertIn("BOMLENS_MAVEN_ARGS", plan.stage(2).env_passthrough)
+        self.assertNotIn("BOMLENS_MAVEN_ARGS", plan.dropped_env)
+
     def test_fields_the_plan_cannot_ask_for_are_never_read(self):
         doc = copy.deepcopy(fixture())
         stage(doc, 1).update(privileged=True, devices=["/dev/kvm"], cap_add=["SYS_ADMIN"],

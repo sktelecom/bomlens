@@ -1571,6 +1571,150 @@ D="$WORK/osl-off"; mkdir -p "$D"; osl_run "$D" BOMLENS_OS_LICENSES=false
     && pass "BOMLENS_OS_LICENSES=false: no Trivy, the hashes are still dropped, the step is disabled" \
     || fail "off: trivy run $([ -e "$D/trivy-argv" ] && echo yes || echo no), libc6 $(lic "$D" libc6)" "$(osl_step "$D")"
 
+echo "== a components or declaration template passed back filled in =="
+# The template a delivered-filesystem scan writes, filled in where it was
+# written and passed back with --components (the CLI hands the container a
+# copy): the sweep and the run leave it as it is, the programs still unlisted
+# go to _components.remaining.cdx.json, and the result manifest matches what
+# is on disk. delivered-files.py and apply-declared-components.py are stubbed.
+CTLIB="$WORK/lib-ct"; rm -rf "$CTLIB"; cp -R "$ROOT_DIR/docker/lib" "$CTLIB"
+cat > "$CTLIB/delivered-files.py" <<'STUB'
+import json, os, sys
+if len(sys.argv) > 4 and sys.argv[1] == "template":
+    if os.environ.get("CT_STUB_FAIL"):
+        sys.exit(1)
+    with open(sys.argv[4], "w") as fh:
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"name": "still-unlisted"}]}, fh)
+STUB
+printf 'import sys\nsys.exit(0)\n' > "$CTLIB/apply-declared-components.py"
+# As the CLI runs it: the container works in another folder (/src) and its
+# files are copied to the output folder afterwards, so a fresh one each run.
+ct_run() {  # ct_run <output dir> [VAR=value ...]
+    local d="$1" c; shift
+    c="$(mktemp -d "$WORK/ct-cwd.XXXXXX")"
+    ( cd "$c" && env PATH="$OSL/bin:$WORK/bin:$PATH" MODE=ROOTFS TARGET_DIR="$OSL/rootfs" OSL_TRIVY_ARGV="$d/trivy-argv" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$CTLIB" BOMLENS_ARTIFACT_CLEANUP=1 \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        "$@" bash "$ENTRY" ) > "$d.log" 2>&1
+    rm -rf "$c"
+}
+ct_sha() { jq -r --arg p "$2" '.outputs[] | select(.path == $p) | .sha256' "$1/bomlens-result.json" 2>/dev/null; }
+ct_disk() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+D="$WORK/ct-filled"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"telcod","properties":[{"name":"bomlens:origin","value":"first-party"}]}]}\n' \
+    > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-filled.in.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-filled.in.json"
+cmp -s "$WORK/ct-filled.in.json" "$D/demo_1.0_components.template.cdx.json" \
+    && jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.remaining.cdx.json" >/dev/null 2>&1 \
+    && [ "$(ct_sha "$D" demo_1.0_components.template.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.template.cdx.json")" ] \
+    && [ "$(ct_sha "$D" demo_1.0_components.remaining.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.remaining.cdx.json")" ] \
+    && pass "a filled-in components template passed back is kept, the programs still unlisted go to _components.remaining.cdx.json, and the manifest matches both files" \
+    || fail "components template passed back: $(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)" "$(jq -c '[.outputs[] | select(.path | test("components"))]' "$D/bomlens-result.json" 2>&1)"
+# Three runs: the template written, filled in and passed back (the remaining
+# list written), then only the filled-in remaining list passed back. Both
+# filled files stay as they are, and the new list is not written over either.
+D="$WORK/ct-three"; mkdir -p "$D"
+ct_run "$D"
+ct_first=$(jq -r '.components[0].name' "$D/demo_1.0_components.template.cdx.json" 2>/dev/null)
+ct_fill() { jq -c --arg o "$2" '.components |= map(.properties = [{"name":"bomlens:origin","value":$o}])' "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+ct_fill "$D/demo_1.0_components.template.cdx.json" first-party; cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-three.t.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-three.t.json"
+ct_second=$([ -f "$D/demo_1.0_components.remaining.cdx.json" ] && echo yes)
+ct_fill "$D/demo_1.0_components.remaining.cdx.json" third-party; cp "$D/demo_1.0_components.remaining.cdx.json" "$WORK/ct-three.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-three.r.json"
+{ [ "$ct_first" = still-unlisted ] && [ "$ct_second" = yes ] \
+    && cmp -s "$WORK/ct-three.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && cmp -s "$WORK/ct-three.r.json" "$D/demo_1.0_components.remaining.cdx.json" \
+    && grep -q "demo_1.0_components.remaining.cdx.json was passed back with --components and demo_1.0_components.template.cdx.json is filled in too" "$D.log" \
+    && [ "$(ct_sha "$D" demo_1.0_components.template.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.template.cdx.json")" ]; } \
+    && pass "with only the filled-in remaining list passed back, the filled-in template is neither swept nor written over, and a warning names both" \
+    || fail "three runs of a components template" "first=$ct_first second=$ct_second $(grep WARN "$D.log" | tail -3)"
+# The remaining list passed back while the template beside it is still
+# unfilled: the new list goes to the template name.
+D="$WORK/ct-unfilled"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"r","properties":[{"name":"bomlens:origin","value":"third-party"}]}]}\n' > "$D/demo_1.0_components.remaining.cdx.json"
+cp "$D/demo_1.0_components.remaining.cdx.json" "$WORK/ct-unfilled.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-unfilled.r.json"
+cmp -s "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json" \
+    && jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.template.cdx.json" >/dev/null 2>&1 \
+    && pass "the remaining list passed back is kept, and the new list replaces an unfilled template" \
+    || fail "remaining list passed back beside an unfilled template" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# A supplier name (or a version) filled in counts as filled in, origin or not.
+D="$WORK/ct-supplier"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","supplier":{"name":"Acme"},"properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-supplier.t.json"
+cp "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json"; cp "$WORK/ct-unfilled.r.json" "$WORK/ct-supplier.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-supplier.r.json"
+cmp -s "$WORK/ct-supplier.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && grep -q "demo_1.0_components.template.cdx.json is filled in too" "$D.log" \
+    && pass "a template with only a supplier name filled in is not written over" \
+    || fail "template with a supplier name" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# The step that lists the programs fails: the unfilled template there was stays.
+D="$WORK/ct-stepfail"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-stepfail.t.json"
+cp "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json"; cp "$WORK/ct-unfilled.r.json" "$WORK/ct-stepfail.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-stepfail.r.json" CT_STUB_FAIL=1
+cmp -s "$WORK/ct-stepfail.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && [ "$(jq -r '[.steps[] | select(.id == "delivered-files")][0].status' "$D/bomlens-result.json" 2>/dev/null)" = failed ] \
+    && pass "when the step that lists the programs fails, the unfilled template there was is left as it was" \
+    || fail "failed delivered-files step" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# A file of another name passed with --components: the template is written
+# afresh and an earlier remaining list is swept.
+D="$WORK/ct-filled"
+cp "$WORK/ct-filled.in.json" "$WORK/ct-other.in.json"; printf '\n' >> "$WORK/ct-other.in.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-other.in.json"
+jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.template.cdx.json" >/dev/null 2>&1 \
+    && [ ! -e "$D/demo_1.0_components.remaining.cdx.json" ] \
+    && pass "another --components file: the template is written again and an earlier remaining list is removed" \
+    || fail "another --components file" "$(ls "$D")"
+
+# The declaration template of an AI scan, filled in where it was written: the
+# run reads it and neither sweeps nor writes over it.
+ad_run() {  # ad_run <dir> <declaration> [hub folder]: in another folder, as the CLI runs it
+    local c; c="$(mktemp -d "$WORK/ad-cwd.XXXXXX")"
+    ( cd "$c" && env PATH="$WORK/bin:$PATH" MODE=AIDECLARE PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$1" \
+        BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" BOMLENS_ARTIFACT_CLEANUP=1 BOMLENS_HF_API_BASE="file://${3:-$WORK/no-hub}" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        AI_DECLARATION_FILE="$2" bash "$ENTRY" ) > "$1.log" 2>&1
+    rm -rf "$c"
+}
+D="$WORK/ad-filled"; mkdir -p "$D"
+ad_run "$D" "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json"
+if [ -s "$D/demo_1.0_ai-declaration.template.json" ]; then
+    cp "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json" "$D/demo_1.0_ai-declaration.template.json"
+    cp "$D/demo_1.0_ai-declaration.template.json" "$WORK/ad-filled.in.json"
+    ad_run "$D" "$WORK/ad-filled.in.json"
+    cmp -s "$WORK/ad-filled.in.json" "$D/demo_1.0_ai-declaration.template.json" \
+        && [ "$(ct_sha "$D" demo_1.0_ai-declaration.template.json)" = "$(ct_disk "$D/demo_1.0_ai-declaration.template.json")" ] \
+        && pass "a filled-in declaration template passed back is kept as written, and the manifest matches it" \
+        || fail "declaration template passed back" "$(tail -5 "$D.log")"
+    # Base models and datasets this scan finds that the kept file lacks are
+    # named: a local hub gives org/base-instruct a base model and org/open-ds
+    # a source dataset the declaration does not list.
+    AH="$WORK/ad-hub"; mkdir -p "$AH/models/org" "$AH/datasets/org"
+    echo '{"id":"org/base-instruct","cardData":{"license":"llama3.1","base_model":"org/base"}}' > "$AH/models/org/base-instruct.json"
+    echo '{"id":"org/base","cardData":{"license":"apache-2.0"}}' > "$AH/models/org/base.json"
+    for ad_ds in "open-ds|cc-by-4.0|[\"extended|org/upstream\"]" "upstream|cc-by-nc-4.0|[\"original\"]" "pii-ds|cc-by-4.0|[]"; do
+        jq -n --arg id "org/${ad_ds%%|*}" --arg lic "$(printf '%s' "$ad_ds" | cut -d'|' -f2)" --argjson src "${ad_ds#*|*|}" \
+            '{id:$id, sha:"5eed5eed00000000", private:false, gated:false, siblings:[], cardData:({license:$lic} + (if ($src|length)>0 then {source_datasets:$src} else {} end))}' \
+            > "$AH/datasets/org/${ad_ds%%|*}.json"
+    done
+    D="$WORK/ad-short"; mkdir -p "$D"
+    jq '.datasets |= map(select(.ref != "huggingface:org/upstream"))' "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json" \
+        > "$D/demo_1.0_ai-declaration.template.json"
+    cp "$D/demo_1.0_ai-declaration.template.json" "$WORK/ad-short.in.json"
+    ad_run "$D" "$WORK/ad-short.in.json" "$AH"
+    cmp -s "$WORK/ad-short.in.json" "$D/demo_1.0_ai-declaration.template.json" \
+        && grep -q "does not list: huggingface:org/upstream, org/base\." "$D.log" \
+        && pass "a kept declaration that lacks a base model and a dataset the scan found stays as written, and a warning names both" \
+        || fail "declaration lacking what the scan found" "$(grep WARN "$D.log" | tail -3)"
+else
+    fail "an AIDECLARE run wrote no declaration template" "$(tail -5 "$D.log")"
+fi
+
 echo "== IMAGE mode pins the later reads to the digest syft read =="
 # syft writes its source record through a template output; the stub copies a
 # recorded one (tests/fixtures/syft-source-*.json, from a real registry and a
@@ -2290,6 +2434,21 @@ printf 'name,version,reason\nncurses,5.7,\nlibxml2,,version-unknown\n' > "$WORK/
     && [ "$(jq -r '.metadata.properties[]? | select(.name == "bomlens:scanMode") | .value' "$UB/demo_1.0_bom.json" 2>/dev/null)" = BINARY ] \
     && pass "a reason from the file reaches the SBOM and the version-needed row; the SBOM states its scan mode" \
     || fail "reason: $(jq -c '.components[] | select(.name == "libxml2")' "$UB/demo_1.0_bom.json" 2>&1)"
+# With no risk report asked for, the conformance report is delivered anyway.
+ub_missing=""
+# The run works in the output folder, so a separate one shows what is copied.
+UN="$(new_run upstream-binary-noreport empty)"
+mkdir -p "$UN/out"
+( cd "$UN" && env PATH="$WORK/bin-syft:$WORK/bin:$PATH" MODE=BINARY TARGET_FILE="$WORK/upstream-fw.bin" \
+    PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$UN/out" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
+    UPLOAD_ENABLED=false GENERATE_SECURITY=false GENERATE_REPORT=false SECURITY_ENRICH=false \
+    ENRICH_EOL=false ENRICH_MALICIOUS=false bash "$ENTRY" ) > "$UN.log" 2>&1
+for ub_ext in json md html result; do
+    [ -s "$UN/out/demo_1.0_conformance.$ub_ext" ] || ub_missing="$ub_missing $ub_ext"
+done
+[ -z "$ub_missing" ] && [ ! -e "$UN/out/demo_1.0_risk-report.md" ] \
+    && pass "without a risk report the conformance report still reaches the output folder" \
+    || fail "conformance files missing without a risk report:$ub_missing" "$(tail -5 "$UN.log")"
 # The template filled in place and passed back is the supplier's record: the
 # run reads it, and neither sweeps nor rewrites it.
 printf '# filled\nname,version\n3c59x,\nlibxml2,2.9.14\n' > "$UB/demo_1.0_component-versions.template.csv"
@@ -2329,6 +2488,22 @@ UB2="$(new_run upstream-binary-off empty)"
     && ! jq -e 'any(.components[]; (.purl // "") | startswith("pkg:github/"))' "$UB2/demo_1.0_bom.json" >/dev/null \
     && pass "ENRICH_UPSTREAM_PURL=false leaves the purls alone and records the step as disabled" \
     || fail "upstream-purl off: $(jq -c '[.steps[] | select(.id == "upstream-purl")]' "$UB2/bomlens-result.json" 2>&1)"
+
+echo "== a library copied into a CMake project without a license file reaches the SBOM =="
+# What cdxgen writes for such a tree when nothing else is found: no component.
+D="$(new_run cmake-copy empty)"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[],"dependencies":[]}' > "$D/demo_1.0_bom.json"
+CMS="$WORK/cmake-copy-src"
+mkdir -p "$CMS/third_party/zlib-1.2.13" "$CMS/libs/net"
+echo 'project(telcod VERSION 3.2.1 LANGUAGES C)' > "$CMS/CMakeLists.txt"
+echo 'project(zlib C)' > "$CMS/third_party/zlib-1.2.13/CMakeLists.txt"
+echo 'project(net C)' > "$CMS/libs/net/CMakeLists.txt"
+echo 'int x;' | tee "$CMS/third_party/zlib-1.2.13/adler32.c" > "$CMS/libs/net/net.c"
+run_engine "$D" "$ROOT_DIR/docker/lib" SOURCE_ROOT="$CMS"
+[ "$(jq -c '[.components[] | [.name, .version, .purl]]' "$D/demo_1.0_bom.json" 2>/dev/null)" = '[["zlib","1.2.13","pkg:github/madler/zlib@v1.2.13"]]' ] \
+    && ! grep -q "SBOM has 0 components" "$D.log" \
+    && pass "the copy is in the final SBOM, the project's own subproject is not, and the scan is not called empty" \
+    || fail "copied CMake project: $(jq -c '.components' "$D/demo_1.0_bom.json" 2>&1)" "$(tail -5 "$D.log")"
 
 echo "== a step that failed during generation degrades generate =="
 # A firmware syft pass or a resolver in build-prep.sh that failed is recorded
@@ -2396,6 +2571,14 @@ run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FI
 [ "$(gen_line "$D")" = "succeeded_degraded degraded failed steps that failed: cargo-lockfile" ] \
     && pass "under emulation, a failed cargo-lockfile alone gets no emulation notice" \
     || fail "non-firmware label under emulation: $(gen_line "$D")"
+# The firmware binary identification is a step of generation as well, and not
+# a syft pass, so it gets no emulation notice either.
+D="$(new_run gen-step-failed-firmware-binaries)"
+add_props "$D/demo_1.0_bom.json" '[{"name":"bomlens:pipeline-step-failed","value":"firmware-binaries"}]'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$WORK/cpuinfo-arm"
+[ "$(gen_line "$D")" = "succeeded_degraded degraded failed steps that failed: firmware-binaries" ] \
+    && pass "a firmware binary identification that did not finish leaves generate degraded" \
+    || fail "firmware-binaries: $(gen_line "$D")"
 # On an armv7 host there is no linux/arm64 image to point to: the detail says
 # the image ran under emulation and nothing more.
 printf 'processor\t: 0\nmodel name\t: ARMv7 Processor rev 4 (v7l)\nCPU implementer\t: 0x41\nCPU architecture: 7\n' > "$WORK/cpuinfo-armv7"
@@ -2866,6 +3049,92 @@ else
     else
         fail "lock keys differ" "cli=$(printf '%s' "$SL_CLI_KEYS" | tr '\n' ' ' | head -c 200) ui=$(printf '%s' "$SL_UI_KEYS" | tr '\n' ' ' | head -c 200)"
     fi
+fi
+
+echo "== a killed stage 1 in a git work tree is finished by the names alone (guard-state, restore-only) =="
+# guard_snapshot with a guard-state folder, then no guard_restore (a SIGKILL).
+# The later BOMLENS_GUARD_RESTORE_ONLY=1 run, maybe days later, puts back the
+# resolver-owned names and does not compare git's lists: what the user made
+# since (a source file, an ignored .env, the next run's output folder) stays.
+if command -v git >/dev/null 2>&1; then
+    GK="$WORK/guard-git-kill"
+    rm -rf "$GK"; mkdir -p "$GK/src/gradle/wrapper" "$GK/src/docs" "$GK/state"
+    printf 'gradle/wrapper/*.jar\ndocs/generated/\n.env\n' > "$GK/src/.gitignore"
+    printf 'distributionUrl=x\n' > "$GK/src/gradle/wrapper/gradle-wrapper.properties"
+    printf '# docs\n' > "$GK/src/docs/index.md"
+    ( cd "$GK/src" && git init -q . && git add -A \
+        && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+    printf 'mine\n' > "$GK/src/notes.txt"
+    sed -n '/^GUARD_DIR=""/,/^# Supervised execution/p' "$ROOT_DIR/docker/lib/build-prep.sh" > "$GK/guard-funcs.sh"
+    # gk_stage1 ID RESTORE [VAR=value ...]: snapshot, what a build writes, then
+    # guard_restore when RESTORE is 1 (else stopped as by a kill).
+    gk_stage1() {
+        local id="$1" restore="$2"; shift 2
+        ( cd "$GK/src" && env "$@" SRC="$GK/src" OUT="$GK/src/demo_1.0_bom.json" BOMLENS_GUARD_ID="$id" \
+            BOMLENS_GUARD_STATE_ROOT="$GK/state" GK_RESTORE="$restore" sh -c '
+                log() { echo "[build-prep] $*"; }
+                opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
+                . "$1"
+                [ -z "${GK_MAX:-}" ] || GUARD_GIT_MAX_PATHS="$GK_MAX"
+                guard_snapshot
+                echo jar > gradle/wrapper/gradle-wrapper.jar
+                mkdir -p docs/generated; echo x > docs/generated/a.html
+                echo "# generated" > Cargo.lock
+                echo "{}" > demo_1.0_bom.json; echo "{}" > demo_1.0_conda.cdx.json
+                [ "$GK_RESTORE" != 1 ] || guard_restore' _ "$GK/guard-funcs.sh" )
+    }
+    gk_restore_only() {
+        BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID="$1" BOMLENS_GUARD_STATE_ROOT="$GK/state" \
+            sh "$ROOT_DIR/docker/lib/build-prep.sh" "$GK/src" 2>&1
+    }
+    gk_stage1 k1 0 > "$GK/s1.log" 2>&1
+    if [ -f "$GK/state/k1/git.before" ] && [ "$(cat "$GK/state/k1/names.version")" = 6 ]; then
+        pass "the snapshot in the guard-state folder has the git list and version 6"
+    else
+        fail "no git list in the guard-state snapshot" "$(ls "$GK/state/k1" 2>&1 | tr '\n' ' ')"
+    fi
+    # Made by the user after the killed run, before the next one.
+    printf 'mine\n' > "$GK/src/new_feature.py"; printf 'SECRET=1\n' > "$GK/src/.env"
+    mkdir -p "$GK/src/demo_1.1"; printf '{}\n' > "$GK/src/demo_1.1/demo_1.1_bom.json"
+    gk_restore_only k1 > "$GK/ro1.log"
+    if [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/new_feature.py" ] && [ -f "$GK/src/.env" ] \
+       && [ -f "$GK/src/demo_1.1/demo_1.1_bom.json" ] && [ -f "$GK/src/notes.txt" ] \
+       && [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GK/src/demo_1.0_bom.json" ] \
+       && [ ! -e "$GK/state/k1" ] && grep -q 'the git comparison is skipped' "$GK/ro1.log"; then
+        pass "restore-only puts back the names, skips the git comparison and keeps what was made after the snapshot"
+    else
+        fail "restore-only with a git list" "$(cd "$GK/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ') $(cat "$GK/ro1.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_* \
+        "$GK/src/new_feature.py" "$GK/src/.env" "$GK/src/demo_1.1"
+    # A normal run in the same tree removes the new ignored paths.
+    gk_stage1 k4 1 > "$GK/s4.log" 2>&1
+    if [ ! -e "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GK/src/docs/generated" ] \
+       && [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/demo_1.0_bom.json" ] && [ -f "$GK/src/notes.txt" ] \
+       && [ ! -e "$GK/state/k4" ]; then
+        pass "a run that ends normally removes the new ignored paths and keeps the in-tree SBOM"
+    else
+        fail "normal run with a git list" "$(cd "$GK/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    fi
+    rm -f "$GK/src"/demo_1.0_*
+    # Over the path limit the git pass is skipped and said, never widened.
+    gk_stage1 k2 1 GK_MAX=0 > "$GK/s2.log" 2>&1
+    if [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GK/src/notes.txt" ] \
+       && grep -q 'git could not list the files here' "$GK/s2.log"; then
+        pass "a git list over the limit skips the git pass and logs it"
+    else
+        fail "the path limit" "$(head -5 "$GK/s2.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_*
+    # BOMLENS_KEEP_BUILD_OUTPUT=1: no snapshot, nothing removed.
+    gk_stage1 k3 1 BOMLENS_KEEP_BUILD_OUTPUT=1 > "$GK/s3.log" 2>&1
+    if [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$GK/src/docs/generated" ] && [ ! -e "$GK/state/k3" ]; then
+        pass "BOMLENS_KEEP_BUILD_OUTPUT=1 leaves what stage 1 wrote in a git work tree"
+    else
+        fail "the guard opt-out in a git work tree" "$(head -5 "$GK/s3.log")"
+    fi
+else
+    echo "  (skip: no git here for the guard-state git-list checks)"
 fi
 
 echo "== every step label in entrypoint.sh is documented =="

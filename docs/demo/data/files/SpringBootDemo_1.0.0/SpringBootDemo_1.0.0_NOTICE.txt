@@ -1,5 +1,5 @@
 Third-party Open Source Licenses for SpringBootDemo
-Generated: 2026-12-15T01:26:22Z
+Generated: 2026-12-22T06:59:20Z
 Total components: 64 · Distinct licenses: 10
 
 This product includes the following open source software.

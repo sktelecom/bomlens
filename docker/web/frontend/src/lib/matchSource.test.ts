@@ -1,9 +1,12 @@
 // Copyright 2026 SK Telecom Co., Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { appMatchSource } from "./matchSource";
+import { appMatchSource, originFailureKey } from "./matchSource";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -43,5 +46,28 @@ describe("appMatchSource", () => {
     expect(JSON.parse(calls[4][1]!.body as string)).toEqual({ item: "item", file: 2 });
     expect(calls[5][1]!.body).toBe("[]");
     expect(JSON.parse(calls[6][1]!.body as string)).toEqual({ version: 5 });
+  });
+});
+
+describe("originFailureKey", () => {
+  const load = (lng: string) =>
+    JSON.parse(readFileSync(join(process.cwd(), "src", "locales", lng, "common.json"), "utf8"));
+  const text = (lng: string, key: string) =>
+    key.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], load(lng));
+
+  it("names the suspended public service with its own text in both languages", () => {
+    const key = originFailureKey("suspended");
+    expect(key).toBe("matches.compare.fetch.suspended");
+    expect(text("en", key)).toContain("OSSKB service is suspended");
+    expect(text("ko", key)).toContain("OSSKB 서비스가 중단");
+    for (const lng of ["en", "ko"]) {
+      expect(text(lng, key)).toContain("SCANOSS_API_URL");
+      expect(text(lng, key)).not.toBe(text(lng, originFailureKey("upstream")));
+    }
+  });
+
+  it("reads an unknown failure as other", () => {
+    expect(originFailureKey("surprise")).toBe("matches.compare.fetch.other");
+    expect(originFailureKey(null)).toBe("matches.compare.fetch.other");
   });
 });

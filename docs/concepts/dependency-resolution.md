@@ -53,7 +53,7 @@ Before cdxgen reads the project, `docker/lib/build-prep.sh` prepares it. A commi
 | Swift | `swift package resolve`; CocoaPods is read from `Podfile.lock` | No `Package.resolved` |
 | .NET | cdxgen reads the project with the .NET SDK in its image; a committed `packages.lock.json` pins the versions | Every scan |
 
-These steps write into the scanned folder (a new `Cargo.lock`, a rewritten `go.mod`, a `vendor/` or `build/` folder). BomLens takes a snapshot first and puts the folder back afterwards, so the scan leaves no changes behind. Set `BOMLENS_KEEP_BUILD_OUTPUT=1` to keep what the resolution produced.
+These steps write into the scanned folder (a new `Cargo.lock`, a rewritten `go.mod`, a `vendor/` or `build/` folder). BomLens takes a snapshot first and puts the folder back afterwards, so the scan leaves no changes behind. When the folder is a git work tree, a file or folder that git ignores after the scan and did not know before is removed too (a downloaded `gradle/wrapper/gradle-wrapper.jar`, a folder of generated documentation); what was there before, files git tracked and the SBOM are kept, and a new untracked file git does not ignore is kept and named in a warning. Cleaning up after a scan that was stopped uses the file names alone. Set `BOMLENS_KEEP_BUILD_OUTPUT=1` to keep what the resolution produced.
 
 Every step that ran, or was satisfied by a committed lock file, is recorded in the SBOM, and a step that failed is recorded separately. Together they decide whether the SBOM marks its dependency graph as complete or incomplete; see [Dependency-graph completeness](../reference/artifacts.md#dependency-graph-completeness).
 

@@ -42,6 +42,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "generate-risk-report": "pipelineSteps.generateRiskReport",
   "firmware-packages": "pipelineSteps.firmwarePackages",
   "firmware-extra-roots": "pipelineSteps.firmwareExtraRoots",
+  "firmware-binaries": "pipelineSteps.firmwareBinaries",
   "cargo-lockfile": "pipelineSteps.cargoLockfile",
   "go-mod-tidy": "pipelineSteps.goModTidy",
   "bundle-lock": "pipelineSteps.bundleLock",
@@ -73,6 +74,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "component-versions": "pipelineSteps.componentVersions",
   "upstream-purl": "pipelineSteps.upstreamPurl",
   "java-fingerprint": "pipelineSteps.javaFingerprint",
+  "vendored-subprojects": "pipelineSteps.vendoredSubprojects",
   "vendored-upstream": "pipelineSteps.vendoredUpstream",
   "match-cpe": "pipelineSteps.matchCpe",
 };

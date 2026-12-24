@@ -88,6 +88,13 @@ jobs:
             type=gha,scope=web-e2e-cpe-index
             type=gha,scope=cpe-index
 
+      # The image's scanoss-py interpreter and library with a transport that answers with redirects.
+      # A missing client fails here instead of skipping.
+      - name: SCANOSS key headers on redirects (image client)
+        run: >-
+          docker run --rm --entrypoint bash -e SCANOSS_TEST_REQUIRED=true -e SBOM_LIB=/usr/local/lib/sbom
+          -v "$PWD/tests:/tests:ro" bomlens-e2e:ci /tests/test-scanoss-redirect.sh
+
       # Only the CPE index stage is written to the cache (its own scope, about
       # 180 MB), so the much larger image layers do not fill the repository's
       # cache quota. The stage is already in this builder from the step above,

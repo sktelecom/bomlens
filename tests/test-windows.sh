@@ -270,6 +270,46 @@ case "${1:-}" in
       esac
       prev="$a"
     done
+    # DOCKER_STUB_SWEEP=1 models entrypoint.sh's stale-artifact cleanup of
+    # /host-output (a few of the names it removes), which runs before the
+    # container reads its inputs; DOCKER_STUB_EMPTY_DECLARATION=1 then writes
+    # the empty declaration template an AI scan leaves. As entrypoint.sh does,
+    # a declaration template passed back as the --ai-declare file is neither
+    # swept nor written over. DOCKER_STUB_INPUT_SEEN (a path) keeps what the
+    # container read: the --analyze SBOM, and the --vex, --ai-declare and first
+    # --model-sbom files as <path>.vex, <path>.declare and <path>.model.
+    if [ -n "$pn" ] && [ -n "$pv" ]; then
+      sw_dest="${hostout:-.}"
+      sw_pre="$(printf '%s_%s' "$pn" "$pv" | sed 's/[^a-zA-Z0-9.-]/_/g' | sed 's/__*/_/g' | sed 's/^_//; s/_$//')"
+      sw_in=""; sw_name=""; sw_vex=""; sw_decl=""; sw_model=""; sw_prev=""
+      for a in "$@"; do
+        case "$sw_prev" in
+          -v) case "$a" in
+                *:/input:ro) sw_in="${a%:/input:ro}" ;;
+                *:/vex-in/vex.json:ro) sw_vex="${a%:/vex-in/vex.json:ro}" ;;
+                *:/declare-in/declaration.json:ro) sw_decl="${a%:/declare-in/declaration.json:ro}" ;;
+                *:/model-sbom-in/0.cdx.json:ro) sw_model="${a%:/model-sbom-in/0.cdx.json:ro}" ;;
+              esac ;;
+        esac
+        case "$a" in ANALYZE_SBOM=/input/*) sw_name="${a#ANALYZE_SBOM=/input/}" ;; esac
+        sw_prev="$a"
+      done
+      sw_decl_kept=0
+      [ -z "$sw_decl" ] || ! cmp -s "$sw_decl" "$sw_dest/${sw_pre}_ai-declaration.template.json" || sw_decl_kept=1
+      if [ "${DOCKER_STUB_SWEEP:-0}" = 1 ] && case "$*" in *BOMLENS_ARTIFACT_CLEANUP=1*|*BOMLENS_RUN_INPUT=*) true ;; *) false ;; esac; then
+        for sw_suf in _bom.json _bom.spdx.json _vex.cdx.json _ai-declaration.template.json; do
+          [ "$sw_decl_kept" = 1 ] && [ "$sw_suf" = _ai-declaration.template.json ] && continue
+          rm -f "$sw_dest/$sw_pre$sw_suf"
+        done
+      fi
+      [ "${DOCKER_STUB_EMPTY_DECLARATION:-0}" != 1 ] || [ "$sw_decl_kept" = 1 ] || printf '{}\n' > "$sw_dest/${sw_pre}_ai-declaration.template.json"
+      if [ -n "${DOCKER_STUB_INPUT_SEEN:-}" ]; then
+        [ -z "$sw_in" ] || [ -z "$sw_name" ] || cp "$sw_in/$sw_name" "$DOCKER_STUB_INPUT_SEEN" 2>/dev/null
+        [ -z "$sw_vex" ] || cp "$sw_vex" "$DOCKER_STUB_INPUT_SEEN.vex" 2>/dev/null
+        [ -z "$sw_decl" ] || cp "$sw_decl" "$DOCKER_STUB_INPUT_SEEN.declare" 2>/dev/null
+        [ -z "$sw_model" ] || cp "$sw_model" "$DOCKER_STUB_INPUT_SEEN.model" 2>/dev/null
+      fi
+    fi
     # DOCKER_STUB_NOWRITE=1 models a container that ran and reported success but
     # whose /host-output mount never reached the host (folder outside Docker
     # Desktop file sharing / Colima's home-only mount) — nothing lands on disk.
@@ -321,6 +361,14 @@ case "${1:-}" in
         printf '%b' "$DOCKER_STUB_VERSIONS_TEMPLATE" > "$dest/${spn}_${spv}_component-versions.template.csv"
       fi
     fi
+    # DOCKER_STUB_MANIFEST=1: the result manifest lists the SBOM it wrote.
+    if [ "${DOCKER_STUB_MANIFEST:-0}" = 1 ] && [ -n "$pn" ] && [ -n "${dest:-}" ]; then
+      printf '{"outputs":[{"path":"%s_%s_bom.json"}]}\n' "$spn" "$spv" > "$dest/bomlens-result.json"
+      chmod 640 "$dest/bomlens-result.json" 2>/dev/null
+    fi
+    # DOCKER_STUB_RUN_EXIT: a container that wrote its files and then failed
+    # with this exit code (a step that broke after the SBOM was written).
+    [ -z "${DOCKER_STUB_RUN_EXIT:-}" ] || [ -z "$pn" ] || exit "$DOCKER_STUB_RUN_EXIT"
     # MODE=DIFF carries no PROJECT_NAME/VERSION at all — it names its own
     # output file (DIFF_OUT_NAME) instead, so it needs its own stub write.
     if [ "$mode" = "DIFF" ] && [ -n "$diffout" ] && [ "${DOCKER_STUB_NOWRITE:-0}" != "1" ]; then
@@ -1489,6 +1537,240 @@ printf '%s' "$CDX" > "$d/b.json"
 scan_in "$d" --project MergedR --version 1.0.0 --merge a.json b.json --merge-root a.json --generate-only
 { in_out "Mode: MERGE" && [ "$RC" -eq 0 ]; } \
   && pass "--merge-root naming one of the --merge inputs succeeds" || { fail "--merge-root valid input"; show; }
+
+# --------------------------------------------------------
+section "Inputs that are an earlier result in the result folder"
+# --------------------------------------------------------
+# Re-checking a generated SBOM with the same --project/--version writes to the
+# folder it sits in, under its own name: this script and the container's
+# stale-artifact cleanup (DOCKER_STUB_SWEEP) both remove that name.
+MARK='{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"type":"application","name":"earlier-run","version":"1.0.0"}},"components":[]}'
+earlier_result() {  # <dir>: an earlier run's SBOM in <dir>/myserver_1.0.0/
+  mkdir -p "$1/myserver_1.0.0"; printf '%s\n' "$MARK" > "$1/myserver_1.0.0/myserver_1.0.0_bom.json"
+}
+no_copy_left() { [ -z "$(find "$1" -name '.bomlens-input.*' -print 2>/dev/null)" ]; }
+d="$(new_proj reanalyze)"; earlier_result "$d"; seen="$WORK/seen.reanalyze"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_INPUT_SEEN="$seen" \
+  scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && in_out "Mode: ANALYZE" && grep -q earlier-run "$seen" 2>/dev/null \
+  && grep -q '"stub"' "$d/myserver_1.0.0/myserver_1.0.0_bom.json" && ! in_log "$(host_form "$d")/myserver_1.0.0:/input:ro" \
+  && no_copy_left "$d"; } \
+  && pass "--analyze of the earlier SBOM at the same path reads it and writes the new one in its place" \
+  || { fail "--analyze of the earlier SBOM at the same path" "rc=$RC"; show; }
+
+d="$(new_proj reanalyze_fail)"; earlier_result "$d"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_NOWRITE=1 \
+  scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -ne 0 ] && grep -q earlier-run "$d/myserver_1.0.0/myserver_1.0.0_bom.json" 2>/dev/null \
+  && in_out "Put back" && no_copy_left "$d"; } \
+  && pass "a failed --analyze run puts the earlier SBOM it read back" \
+  || { fail "a failed --analyze run lost the earlier SBOM" "rc=$RC"; show; }
+
+# Another spelling of the same file: a relative path from another folder with
+# -o, and a symlink elsewhere that points at it.
+d="$(new_proj reanalyze_rel)"; earlier_result "$d"; mkdir -p "$d/sub"; seen="$WORK/seen.reanalyze_rel"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_INPUT_SEEN="$seen" \
+  scan_in "$d/sub" --analyze ../myserver_1.0.0/./myserver_1.0.0_bom.json -o .. --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && grep -q earlier-run "$seen" 2>/dev/null && no_copy_left "$d"; } \
+  && pass "a relative path with -o to the same file is read from a copy" \
+  || { fail "a relative path with -o to the same file" "rc=$RC"; show; }
+d="$(new_proj reanalyze_link)"; earlier_result "$d"; seen="$WORK/seen.reanalyze_link"
+if ln -s "$d/myserver_1.0.0/myserver_1.0.0_bom.json" "$d/link.json" 2>/dev/null && [ -L "$d/link.json" ]; then
+  DOCKER_STUB_SWEEP=1 DOCKER_STUB_NOWRITE=1 DOCKER_STUB_INPUT_SEEN="$seen" \
+    scan_in "$d" --analyze link.json --project myserver --version 1.0.0 --generate-only
+  { [ "$RC" -ne 0 ] && grep -q earlier-run "$seen" 2>/dev/null \
+    && grep -q earlier-run "$d/myserver_1.0.0/myserver_1.0.0_bom.json" 2>/dev/null && no_copy_left "$d"; } \
+    && pass "a symlink to the earlier SBOM is read from a copy, and the file is put back after a failed run" \
+    || { fail "a symlink to the earlier SBOM" "rc=$RC"; show; }
+else
+  skip "symlinks are not available here"
+fi
+
+# An input anywhere else is read where it is.
+d="$(new_proj reanalyze_elsewhere)"; printf '%s\n' "$MARK" > "$d/supplier.json"
+DOCKER_STUB_SWEEP=1 scan_in "$d" --analyze supplier.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && in_log "$(host_form "$d"):/input:ro" && ! in_out "reading a copy" && grep -q earlier-run "$d/supplier.json"; } \
+  && pass "an --analyze input outside the result folder is read in place" \
+  || { fail "an --analyze input outside the result folder" "rc=$RC"; show; }
+
+# A VEX the web UI exported beside the SBOM, which the scan does not write again.
+d="$(new_proj reanalyze_vex)"; earlier_result "$d"; seen="$WORK/seen.reanalyze_vex"
+printf '%s\n' "$MARK" > "$d/supplier.json"
+printf '{"bomFormat":"CycloneDX","vulnerabilities":[{"id":"CVE-0000-0001"}]}\n' > "$d/myserver_1.0.0/myserver_1.0.0_vex.cdx.json"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_INPUT_SEEN="$seen" \
+  scan_in "$d" --analyze supplier.json --vex myserver_1.0.0/myserver_1.0.0_vex.cdx.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && grep -q CVE-0000-0001 "$seen.vex" 2>/dev/null \
+  && grep -q CVE-0000-0001 "$d/myserver_1.0.0/myserver_1.0.0_vex.cdx.json" 2>/dev/null && no_copy_left "$d" \
+  && in_out "the earlier file this run read" && in_out "It is not a result of this run"; } \
+  && pass "a --vex file in the result folder is read, put back after the run, and the log says it is the earlier file" \
+  || { fail "a --vex file in the result folder" "rc=$RC"; show; }
+
+# A declaration filled in where the template was written: the container
+# neither sweeps nor writes over it, and the run reads it from a copy.
+d="$(new_proj redeclare)"; mkdir -p "$d/decl_1"; seen="$WORK/seen.redeclare"
+printf '{"model":{"name":"filled"}}\n' > "$d/decl_1/decl_1_ai-declaration.template.json"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_EMPTY_DECLARATION=1 DOCKER_STUB_INPUT_SEEN="$seen" HF_TOKEN='' HUGGING_FACE_HUB_TOKEN='' \
+  scan_in "$d" --project decl --version 1 --generate-only --ai-declare decl_1/decl_1_ai-declaration.template.json
+{ [ "$RC" -eq 0 ] && grep -q filled "$seen.declare" 2>/dev/null \
+  && grep -q filled "$d/decl_1/decl_1_ai-declaration.template.json" 2>/dev/null && ! in_out "Put back" && no_copy_left "$d"; } \
+  && pass "a filled-in declaration template is read and stays as written" \
+  || { fail "a filled-in declaration template" "rc=$RC"; show; }
+
+# --merge with the earlier SBOM as one input and as the root.
+d="$(new_proj remerge)"; earlier_result "$d"; printf '%s' "$CDX" > "$d/b.json"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_ARGV_DUMP=1 \
+  scan_in "$d" --project myserver --version 1.0.0 --merge myserver_1.0.0/myserver_1.0.0_bom.json b.json \
+    --merge-root myserver_1.0.0/myserver_1.0.0_bom.json --generate-only
+{ [ "$RC" -eq 0 ] && in_out "Mode: MERGE" && in_log "MERGE_ROOT_FROM=/merge-in-0/myserver_1.0.0_bom.json" && no_copy_left "$d"; } \
+  && pass "--merge of the earlier SBOM at the same path, also as --merge-root, runs" \
+  || { fail "--merge of the earlier SBOM at the same path" "rc=$RC"; show; }
+
+# The run wrote over the input and then failed: the earlier file is put back
+# and what the run wrote is kept aside under a name no scan reads.
+d="$(new_proj reanalyze_partial)"; earlier_result "$d"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_RUN_EXIT=1 DOCKER_STUB_MANIFEST=1 \
+  scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -ne 0 ] && grep -q earlier-run "$d/myserver_1.0.0/myserver_1.0.0_bom.json" 2>/dev/null \
+  && grep -q '"stub"' "$d/myserver_1.0.0/myserver_1.0.0_bom.json.incomplete" 2>/dev/null \
+  && in_out "This run did not finish" && in_out "myserver_1.0.0_bom.json.incomplete" && no_copy_left "$d" \
+  && { ! command -v jq >/dev/null 2>&1 \
+       || { [ "$(jq -c '[.outputs[].path]' "$d/myserver_1.0.0/bomlens-result.json" 2>/dev/null)" = '["myserver_1.0.0_bom.json.incomplete"]' ] \
+            && { is_windows_bash || [ "$(ls -l "$d/myserver_1.0.0/bomlens-result.json" | cut -c1-10)" = "-rw-r-----" ]; }; }; }; } \
+  && pass "a run that failed after writing over the input puts the earlier SBOM back and keeps its own as _bom.json.incomplete" \
+  || { fail "a run that failed after writing over the input" "rc=$RC"; show; }
+# The next run removes it, as it removes the other results of an earlier run.
+DOCKER_STUB_SWEEP=1 \
+  scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && [ ! -e "$d/myserver_1.0.0/myserver_1.0.0_bom.json.incomplete" ] \
+  && grep -q '"stub"' "$d/myserver_1.0.0/myserver_1.0.0_bom.json"; } \
+  && pass "the next run removes the _bom.json.incomplete an earlier run left" \
+  || { fail "the next run left _bom.json.incomplete" "rc=$RC"; show; }
+# A result manifest an earlier run left (this run's container wrote none) is not changed.
+d="$(new_proj reanalyze_oldmanifest)"; earlier_result "$d"
+printf '{"outputs":[{"path":"myserver_1.0.0_bom.json"}]}\n' > "$d/myserver_1.0.0/bomlens-result.json"
+cp "$d/myserver_1.0.0/bomlens-result.json" "$WORK/oldmanifest.json"
+touch -t 200001010000 "$d/myserver_1.0.0/bomlens-result.json"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_RUN_EXIT=1 \
+  scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -ne 0 ] && [ -f "$d/myserver_1.0.0/myserver_1.0.0_bom.json.incomplete" ] \
+  && cmp -s "$WORK/oldmanifest.json" "$d/myserver_1.0.0/bomlens-result.json"; } \
+  && pass "a result manifest an earlier run left is not rewritten" \
+  || { fail "an earlier run's result manifest was rewritten" "rc=$RC"; show; }
+
+# A symlink in the result folder under the SBOM's name: the file it points to
+# is never touched, and the link is back after a failed run.
+d="$(new_proj reanalyze_inlink)"; mkdir -p "$d/myserver_1.0.0"; printf '%s\n' "$MARK" > "$d/supplier.json"
+if ln -s ../supplier.json "$d/myserver_1.0.0/myserver_1.0.0_bom.json" 2>/dev/null && [ -L "$d/myserver_1.0.0/myserver_1.0.0_bom.json" ]; then
+  seen="$WORK/seen.reanalyze_inlink"
+  DOCKER_STUB_SWEEP=1 DOCKER_STUB_NOWRITE=1 DOCKER_STUB_INPUT_SEEN="$seen" \
+    scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+  { [ "$RC" -ne 0 ] && grep -q earlier-run "$seen" 2>/dev/null && [ -L "$d/myserver_1.0.0/myserver_1.0.0_bom.json" ] \
+    && [ "$(readlink "$d/myserver_1.0.0/myserver_1.0.0_bom.json")" = ../supplier.json ] \
+    && grep -q earlier-run "$d/supplier.json" && no_copy_left "$d"; } \
+    && pass "a symlink in the result folder is read through, and put back as a link after a failed run" \
+    || { fail "a symlink in the result folder" "rc=$RC"; show; }
+  DOCKER_STUB_SWEEP=1 scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+  { [ "$RC" -eq 0 ] && [ ! -L "$d/myserver_1.0.0/myserver_1.0.0_bom.json" ] \
+    && grep -q '"stub"' "$d/myserver_1.0.0/myserver_1.0.0_bom.json" && grep -q earlier-run "$d/supplier.json"; } \
+    && pass "after a run that finished, the new SBOM takes the link's place and the file it pointed to is unchanged" \
+    || { fail "a symlink in the result folder, finished run" "rc=$RC"; show; }
+else
+  skip "symlinks are not available here"
+fi
+
+# A copy that cannot be made stops the run before anything is removed.
+d="$(new_proj reanalyze_nocopy)"; earlier_result "$d"
+chmod 000 "$d/myserver_1.0.0/myserver_1.0.0_bom.json"
+if ! cat "$d/myserver_1.0.0/myserver_1.0.0_bom.json" >/dev/null 2>&1; then
+  scan_in "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+  chmod 644 "$d/myserver_1.0.0/myserver_1.0.0_bom.json"
+  { [ "$RC" -ne 0 ] && in_out "Cannot copy" && in_out "Nothing was removed" \
+    && grep -q earlier-run "$d/myserver_1.0.0/myserver_1.0.0_bom.json" && ! in_log "MODE=ANALYZE" && no_copy_left "$d"; } \
+    && pass "an input that cannot be copied stops the run with the reason, and stays where it is" \
+    || { fail "an input that cannot be copied" "rc=$RC"; show; }
+else
+  chmod 644 "$d/myserver_1.0.0/myserver_1.0.0_bom.json"
+  skip "an unreadable file cannot be made here (running as root, or no permissions)"
+fi
+
+# --merge refuses a name with .. as given, even when it is read from a copy.
+d="$(new_proj remerge_dots)"; earlier_result "$d"; printf '%s' "$CDX" > "$d/b.json"; mkdir -p "$d/sub"
+scan_in "$d" --project myserver --version 1.0.0 --merge sub/../myserver_1.0.0/myserver_1.0.0_bom.json b.json --generate-only
+{ [ "$RC" -ne 0 ] && in_out "not a CycloneDX SBOM (or unsafe path): sub/../myserver_1.0.0/myserver_1.0.0_bom.json" \
+  && grep -q earlier-run "$d/myserver_1.0.0/myserver_1.0.0_bom.json" && no_copy_left "$d"; } \
+  && pass "--merge checks and names the input as given, and the input is back after the refusal" \
+  || { fail "--merge with .. in the name given" "rc=$RC"; show; }
+
+# --model-sbom with an SBOM of the same name, from a source scan.
+d="$(new_proj remodel)"; earlier_result "$d"; printf '{"name":"x","version":"1.0.0"}\n' > "$d/package.json"; seen="$WORK/seen.remodel"
+DOCKER_STUB_SWEEP=1 DOCKER_STUB_INPUT_SEEN="$seen" \
+  scan_in "$d" --project myserver --version 1.0.0 --target . --generate-only --model-sbom myserver_1.0.0/myserver_1.0.0_bom.json
+{ [ "$RC" -eq 0 ] && grep -q earlier-run "$seen.model" 2>/dev/null && no_copy_left "$d"; } \
+  && pass "--model-sbom with the earlier SBOM at the same path is read from a copy" \
+  || { fail "--model-sbom with the earlier SBOM at the same path" "rc=$RC"; show; }
+
+# Ctrl+C, and a run killed outright: the input is back at once, or on the next
+# run of the same --project/--version.
+signal_scan() {  # <signal> <dir> args...: started with job control, stopped once the container runs
+  local sig="$1" dir="$2"; shift 2
+  N=$((N+1)); LOG="$WORK/docker.$N.log"; : > "$LOG"; OUT="$WORK/out.$N"
+  rm -f "$LOG.running" "$LOG.stopped"
+  set -m
+  ( cd "$dir" && DOCKER_STUB_HANG="MODE=ANALYZE" DOCKER_STUB_LOG="$LOG" exec bash "$SCAN" "$@" ) > "$OUT" 2>&1 &
+  local pid=$!
+  set +m
+  for _i in $(seq 1 100); do [ -f "$LOG.running" ] && break; sleep 0.1; done
+  if [ "$sig" = KILL ]; then kill -KILL "$pid" 2>/dev/null; kill -KILL -- "-$pid" 2>/dev/null; else kill -"$sig" -- "-$pid" 2>/dev/null; fi
+  wait "$pid" 2>/dev/null; RC=$?
+}
+d="$(new_proj reanalyze_int)"; earlier_result "$d"
+signal_scan INT "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" = 130 ] && grep -q earlier-run "$d/myserver_1.0.0/myserver_1.0.0_bom.json" 2>/dev/null && no_copy_left "$d"; } \
+  && pass "Ctrl+C during the run puts the earlier SBOM back" \
+  || { fail "Ctrl+C during the run" "rc=$RC"; show; }
+d="$(new_proj reanalyze_kill)"; earlier_result "$d"
+signal_scan KILL "$d" --analyze myserver_1.0.0/myserver_1.0.0_bom.json --project myserver --version 1.0.0 --generate-only
+if [ ! -e "$d/myserver_1.0.0/myserver_1.0.0_bom.json" ] && ! no_copy_left "$d"; then
+  printf '%s\n' "$MARK" > "$d/supplier.json"
+  scan_in "$d" --analyze supplier.json --project myserver --version 1.0.0 --generate-only
+  { [ "$RC" -eq 0 ] && in_out "that was stopped before it could" && no_copy_left "$d" \
+    && [ -f "$d/myserver_1.0.0/myserver_1.0.0_bom.json" ]; } \
+    && pass "a run killed outright leaves its copy, and the next run of the same name puts it back first" \
+    || { fail "the next run after a killed one" "rc=$RC"; show; }
+else
+  fail "a killed run did not leave the state this case needs" "rc=$RC $(ls -A "$d/myserver_1.0.0" 2>&1 | tr '\n' ' ')"; show
+fi
+# A leftover whose original has changed since stays, with a warning.
+d="$(new_proj reanalyze_leftover)"; earlier_result "$d"
+lo="$d/myserver_1.0.0/.bomlens-input.myserver_1.0.0.abc123/0"; mkdir -p "$lo/data"
+printf 'myserver_1.0.0' > "${lo%/0}/run"
+printf '{"older":true}\n' > "$lo/data/myserver_1.0.0_bom.json"
+printf '%s' "$d/myserver_1.0.0/myserver_1.0.0_bom.json" > "$lo/r0.path"; printf 'file' > "$lo/r0.kind"; : > "$lo/r0.link"
+printf '%s\n' "$MARK" > "$d/supplier.json"
+scan_in "$d" --analyze supplier.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && in_out "which has changed since" && [ -f "$lo/data/myserver_1.0.0_bom.json" ]; } \
+  && pass "a leftover copy whose original has changed since is kept, with a warning" \
+  || { fail "a leftover copy whose original has changed" "rc=$RC"; show; }
+# In a flat output folder shared by several versions, only this name's own
+# folders are taken: not another version's (p_1.0 against p_1.0.1), not one
+# whose record names another run, and no record that points outside this
+# run's own result names.
+d="$(new_proj reanalyze_flat)"; printf '%s\n' "$MARK" > "$d/supplier.json"
+leftover() {  # <dir name> <run record> <original path>
+  local lo="$d/$1/0"; mkdir -p "$lo/data"; printf '%s' "$2" > "$d/$1/run"
+  printf '%s\n' "$MARK" > "$lo/data/$(basename "$3")"
+  printf '%s' "$3" > "$lo/r0.path"; printf 'file' > "$lo/r0.kind"; : > "$lo/r0.link"
+}
+leftover .bomlens-input.myserver_1.0.0.1.Ab3dEf myserver_1.0.0.1 "$d/myserver_1.0.0.1_bom.json"
+leftover .bomlens-input.myserver_1.0.0.Zz9Yy8 someone_else "$d/myserver_1.0.0_bom.json"
+leftover .bomlens-input.myserver_1.0.0.Qq1Ww2 myserver_1.0.0 "$d/supplier-copy.json"
+SBOM_OUTPUT_FLAT=1 scan_in "$d" --analyze supplier.json --project myserver --version 1.0.0 --generate-only
+{ [ "$RC" -eq 0 ] && [ -d "$d/.bomlens-input.myserver_1.0.0.1.Ab3dEf/0" ] && [ ! -e "$d/myserver_1.0.0.1_bom.json" ] \
+  && [ -d "$d/.bomlens-input.myserver_1.0.0.Zz9Yy8/0" ] \
+  && [ -d "$d/.bomlens-input.myserver_1.0.0.Qq1Ww2/0" ] && [ ! -e "$d/supplier-copy.json" ] \
+  && in_out "which is not a result of myserver 1.0.0 in this folder"; } \
+  && pass "a leftover of another version, another run or another path is left alone" \
+  || { fail "leftovers of others in a flat output folder" "rc=$RC $(ls -A "$d" | tr '\n' ' ')"; show; }
 
 # --------------------------------------------------------
 section "Model diff mode (--diff)"
