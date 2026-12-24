@@ -112,6 +112,16 @@ test("the menu offers getting started, shortcuts and what changed", async ({ pag
   );
 });
 
+test("the menu links the GitHub repository in a new tab", async ({ page }) => {
+  await open(page, "1.10.5");
+  await page.getByTestId("help-menu").click();
+  const repository = page.getByTestId("help-repository");
+  await expect(repository).toContainText("GitHub repository");
+  await expect(repository).toHaveAttribute("href", "https://github.com/sktelecom/bomlens");
+  await expect(repository).toHaveAttribute("target", "_blank");
+  await expect(repository).toHaveAttribute("rel", /noopener/);
+});
+
 test("a build with no version stamp links the release list", async ({ page }) => {
   await open(page, "");
   await page.getByTestId("help-menu").click();
