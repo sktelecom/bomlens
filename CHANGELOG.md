@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With `--conformance-profile skt-submission`, a scan that found no component fails the conformance check. It used to pass with a warning, for example when the scanned folder was not the project's. The default profile still warns. A received SPDX JSON document with no package, which also passed, now fails under every profile, as a CycloneDX one does.
 - `--no-report` no longer drops the conformance check report from container image, root filesystem, binary, firmware, AI model, dataset and merge scans. Only the risk report is skipped, as documented, and `--fail-on-conformance` works together with it.
+- A source scan of a git work tree no longer leaves files that the build wrote outside the lock files and build folders BomLens already put back, such as a `gradle/wrapper/gradle-wrapper.jar` the Gradle wrapper downloaded or a generated `docs/generated/` folder. A path that git ignores after the scan and did not know before is removed; what was there before, files git tracked and the SBOM are kept, and a new untracked file git does not ignore is kept and named in a warning. Cleaning up after a scan that was stopped still uses the file names alone. `BOMLENS_KEEP_BUILD_OUTPUT=1` still keeps everything.
 
 ## [v1.16.1] - 2026-12-22
 

@@ -108,12 +108,13 @@ if [ "$BUILD_TOOL_CHOSEN" != maven ]; then gradle_dot_root_settings .; fi
 # So we snapshot the resolver-owned files before the run and put the tree back
 # afterwards: snapshotted files are restored byte for byte, and files or build
 # directories that were NOT there before are removed (composer's vendor/ and
-# dotnet's obj/ and bin/ included). Nothing outside these names is considered,
-# and nothing that already existed is deleted, so a committed lockfile or a
-# pre-existing build/ is never lost. The names in play are versioned and recorded
-# with the snapshot (names.version): a snapshot written by an older script never
-# listed vendor/obj/bin or composer.json, so finishing it must not treat the
-# user's own ones as new.
+# dotnet's obj/ and bin/ included). Outside a git work tree nothing beyond these
+# names is considered; in one, the ignored paths git lists are compared as well
+# (see guard_git_list). Nothing that already existed is deleted, so a committed
+# lockfile or a pre-existing build/ is never lost. The names in play are
+# versioned and recorded with the snapshot (names.version): a snapshot written
+# by an older script never listed vendor/obj/bin or composer.json, so finishing
+# it must not treat the user's own ones as new.
 # BOMLENS_KEEP_BUILD_OUTPUT=1 opts out (leave the resolved tree in place, e.g.
 # to inspect what a resolution produced).
 # ---------------------------------------------------------------------------
@@ -131,8 +132,100 @@ GUARD_STATE_ROOT="${BOMLENS_GUARD_STATE_ROOT:-/bomlens-state}"
 # directories (left by a Python source install), 5 adds requirements.txt
 # (written for a Poetry project with no lock). guard_paths takes the
 # version to list, so a snapshot is always compared with the names it was written
-# under.
-GUARD_NAMES_VERSION=5
+# under. 6 lists the names of 5 and adds the git list below (git.before).
+GUARD_NAMES_VERSION=6
+
+# Git list (version 6): build tasks also write outside the names above (a
+# gradlew that downloads gradle/wrapper/gradle-wrapper.jar, a task that fills
+# docs/generated/). In a git work tree the snapshot records every path git
+# knows here: tracked, untracked and ignored (git.before). After stage 1, a path
+# git lists as ignored that git.before does not hold is removed (guard_restore).
+# A new path that is untracked but not ignored is only reported: it can be a
+# source file the user saved during a long scan. git collapses a folder whose
+# content is all untracked or all ignored into one "dir/" entry, so a large
+# node_modules/ or build/ is one line, and a folder that was listed before keeps
+# whatever stage 1 added to it. Lines are git's own quoting
+# (core.quotePath=false: only a name with a control character, a double quote
+# or a backslash is quoted), so every line is one path; a quoted one is
+# compared but never removed. When a list is longer than GUARD_GIT_MAX_PATHS
+# (GUARD_GIT_MAX_TRACKED for the tracked one), or git fails or takes longer than
+# GUARD_GIT_TIMEOUT seconds, the pass is skipped for this run. The restore-only
+# mode (an earlier run's snapshot, finished maybe days later) never uses it:
+# what the user made since then would read as new.
+GUARD_GIT_MAX_PATHS=20000
+GUARD_GIT_MAX_TRACKED=300000
+GUARD_GIT_TIMEOUT=60
+guard_git() {  # guard_git ARGS: git on the scanned tree, bounded in time
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$GUARD_GIT_TIMEOUT" git -c safe.directory='*' -c core.quotePath=false \
+            -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+    else
+        git -c safe.directory='*' -c core.quotePath=false \
+            -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+    fi
+}
+# guard_git_list FILE untracked|ignored|tracked [FILE...]: the paths of the
+# kinds named, here, sorted into FILE. Fails (and leaves no FILE) when git
+# fails, times out or a list is over its limit.
+guard_git_list() {
+    _gl_f="$1"; shift
+    rm -f "$_gl_f" "$_gl_f.tmp" "$_gl_f.one"
+    : > "$_gl_f.tmp" 2>/dev/null || return 1
+    for _gl_k in "$@"; do
+        _gl_max="$GUARD_GIT_MAX_PATHS"
+        case "$_gl_k" in
+            untracked) guard_git ls-files --others --exclude-standard --directory > "$_gl_f.one" 2>/dev/null ;;
+            ignored) guard_git ls-files --others --ignored --exclude-standard --directory > "$_gl_f.one" 2>/dev/null ;;
+            tracked) _gl_max="$GUARD_GIT_MAX_TRACKED"; guard_git ls-files > "$_gl_f.one" 2>/dev/null ;;
+            *) false ;;
+        esac || { rm -f "$_gl_f.tmp" "$_gl_f.one"; return 1; }
+        if [ "$(wc -l < "$_gl_f.one")" -gt "$_gl_max" ]; then
+            rm -f "$_gl_f.tmp" "$_gl_f.one"; return 1
+        fi
+        cat "$_gl_f.one" >> "$_gl_f.tmp"
+    done
+    rm -f "$_gl_f.one"
+    LC_ALL=C sort -u "$_gl_f.tmp" > "$_gl_f" 2>/dev/null || { rm -f "$_gl_f" "$_gl_f.tmp"; return 1; }
+    rm -f "$_gl_f.tmp"
+}
+# guard_git_names FILE: the first five lines of FILE, comma-separated, and how
+# many more.
+guard_git_names() {
+    _gn_n=$(wc -l < "$1" | tr -d ' ')
+    _gn_s=$(head -n 5 "$1" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')
+    [ "$_gn_n" -le 5 ] || _gn_s="$_gn_s and $((_gn_n - 5)) more"
+    printf '%s' "$_gn_s"
+}
+# guard_git_new BEFORE AFTER: the AFTER lines that are new. A line is not new
+# when the same path, a folder above it, or a path below it is in BEFORE (a
+# folder git lists whole now and listed file by file before stays).
+guard_git_new() {
+    awk -v before="$1" '
+        function key(p) { sub(/\/+$/, "", p); return p }
+        FILENAME == before {
+            k = key($0); if (k == "") next
+            seen[k] = 1
+            while ((i = match(k, /\/[^\/]*$/)) > 0) { k = substr(k, 1, i - 1); under[k] = 1 }
+            next
+        }
+        {
+            k = key($0); if (k == "" || k == ".") next
+            if ((k in seen) || (k in under)) next
+            a = k; old = 0
+            while ((i = match(a, /\/[^\/]*$/)) > 0) { a = substr(a, 1, i - 1); if (a in seen) { old = 1; break } }
+            if (!old) print k
+        }' "$1" "$2"
+}
+# guard_git_keep PATH OUTREL: true for a path the git pass must leave: the SBOM
+# (OUTREL, relative to the tree), a folder that holds it, or a file of the same
+# run named after it (<prefix>_conda.cdx.json, <bom>.tmp).
+guard_git_keep() {
+    [ -n "$2" ] || return 1
+    case "$2" in "$1"|"$1"/*) return 0 ;; esac
+    case "$1" in "${2%_bom.json}"_*|"$2".*) return 0 ;; esac
+    return 1
+}
+
 guard_paths() {  # guard_paths f|d [version]
     _gv="${2:-$GUARD_NAMES_VERSION}"
     if [ "$1" = "f" ]; then
@@ -189,6 +282,22 @@ guard_snapshot() {
         mkdir -p "$GUARD_DIR/tree/$(dirname "$_f")" 2>/dev/null
         cp -p "$_f" "$GUARD_DIR/tree/$_f" 2>/dev/null
     done < "$GUARD_DIR/files.before"
+    # The git list, and the SBOM path it must leave (the restore-only mode has
+    # no SBOM path of its own). Skipped for version 5 and below, and when this
+    # is not a git work tree or git cannot list it in time.
+    rm -f "$GUARD_DIR/git.before" "$GUARD_DIR/git.out" 2>/dev/null
+    if [ "$GUARD_NAMES_VERSION" -ge 6 ] && command -v git >/dev/null 2>&1 \
+       && [ "$(git -c safe.directory='*' rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+        if guard_git_list "$GUARD_DIR/git.before" tracked untracked ignored; then
+            printf '%s\n' "$OUT" > "$GUARD_DIR/git.out" 2>/dev/null
+        else
+            log "source-tree guard: git could not list the files here (failed, took over ${GUARD_GIT_TIMEOUT}s or a list over its limit); only resolver-owned files and build folders are put back"
+        fi
+    elif [ "$GUARD_NAMES_VERSION" -ge 6 ] && { [ -e .git ] || [ -L .git ]; }; then
+        # A worktree or submodule checkout: its .git file names a folder that
+        # is not in this container.
+        log "source-tree guard: .git is here but git cannot read it (a worktree or submodule whose git folder is not mounted, or no git in this image); only resolver-owned files and build folders are put back"
+    fi
     # Written last: the restore-only mode below finishes a snapshot only when
     # this file is there, so a run stopped while the lists were being written
     # leaves nothing it would act on.
@@ -271,8 +380,64 @@ guard_restore() {
         _p=$(dirname "$_d")
         [ "$_p" != "." ] && rmdir -p "$_p" 2>/dev/null
     done < "$_g/dirs.after"
-    [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] \
-        && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed)"
+    # The git list (version 6, see guard_git_list): what git lists as ignored
+    # now and did not know before is removed; what is untracked and new is only
+    # reported. Only a snapshot that has git.before is compared, so one written
+    # by an older script, or one taken outside a work tree, is finished with the
+    # names above alone, as is every snapshot in the restore-only mode.
+    _gdel=""; _gquoted=0
+    if [ -f "$_g/git.before" ] && [ "$_gnv" -ge 6 ] && [ "${GUARD_RESTORE_ONLY_RUN:-0}" = 1 ]; then
+        log "source-tree guard: finishing an earlier run's snapshot; the git comparison is skipped, only resolver-owned files and build folders were put back"
+    elif [ -f "$_g/git.before" ] && [ "$_gnv" -ge 6 ] && [ "$_g_git" = 1 ]; then
+        if guard_git_list "$_g/git.ignored" ignored && guard_git_list "$_g/git.untracked" untracked; then
+            _gdel=0
+            _src_real=$(pwd -P)
+            _gout=$(cat "$_g/git.out" 2>/dev/null); [ -n "$_gout" ] || _gout="$OUT"
+            case "$_gout" in
+                "$SRC"/*) _gout="${_gout#"$SRC"/}" ;;
+                "$_src_real"/*) _gout="${_gout#"$_src_real"/}" ;;
+                *) _gout="" ;;
+            esac
+            guard_git_new "$_g/git.before" "$_g/git.ignored" > "$_g/git.new" 2>/dev/null
+            : > "$_g/git.removed"
+            while IFS= read -r _p; do
+                case "$_p" in
+                    '"'*) _gquoted=$((_gquoted + 1)); continue ;;
+                    ''|.|..|/*|../*|*/..|*/../*|./*|*/./*) continue ;;
+                esac
+                guard_git_keep "$_p" "$_gout" && continue
+                case "$_g" in "$SRC/$_p"|"$SRC/$_p"/*|"$_src_real/$_p"|"$_src_real/$_p"/*) continue ;; esac
+                [ -e "./$_p" ] || [ -L "./$_p" ] || continue
+                guard_git_tracked "$_p" && continue
+                # The folder that holds it must be inside the tree (no link
+                # out of it on the way).
+                _gpar=$(cd "./$(dirname "./$_p")" 2>/dev/null && pwd -P) || continue
+                case "$_gpar" in "$_src_real"|"$_src_real"/*) ;; *) continue ;; esac
+                if rm -rf -- "./$_p" 2>/dev/null; then
+                    _gdel=$((_gdel + 1))
+                    printf '%s\n' "$_p" >> "$_g/git.removed"
+                fi
+            done < "$_g/git.new"
+            # New and untracked, not ignored: possibly the user's own work.
+            guard_git_new "$_g/git.before" "$_g/git.untracked" \
+                | while IFS= read -r _p; do guard_git_keep "$_p" "$_gout" || printf '%s\n' "$_p"; done \
+                > "$_g/git.kept" 2>/dev/null
+        else
+            log "source-tree guard: git could not list the files after the scan (failed, took over ${GUARD_GIT_TIMEOUT}s or a list over its limit); only resolver-owned files and build folders were put back"
+        fi
+    fi
+    if [ -n "$_gdel" ]; then
+        [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] || [ "$_gdel" -gt 0 ] \
+            && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed, $_gdel other new path(s) removed)"
+        [ "$_gdel" -eq 0 ] || log "new ignored paths removed: $(guard_git_names "$_g/git.removed")"
+        [ "$_gquoted" -eq 0 ] || log "WARN: $_gquoted new ignored path(s) whose names git quotes were left in place"
+        if [ -s "$_g/git.kept" ]; then
+            log "WARN: $(wc -l < "$_g/git.kept" | tr -d ' ') new untracked path(s) appeared during the scan and were left in place (not ignored by git, so possibly your own): $(guard_git_names "$_g/git.kept")"
+        fi
+    else
+        [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] \
+            && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed)"
+    fi
     rm -rf "$_g"
     return 0
 }
@@ -827,6 +992,7 @@ if opted_out "${BOMLENS_GUARD_RESTORE_ONLY:-}"; then
         GUARD_DIR="$GUARD_STATE_ROOT/$BOMLENS_GUARD_ID"
         if [ -f "$GUARD_DIR/files.before" ] && [ -f "$GUARD_DIR/dirs.before" ] \
            && [ -f "$GUARD_DIR/names.version" ]; then
+            GUARD_RESTORE_ONLY_RUN=1
             guard_restore
         else
             log "no complete source-tree snapshot for this folder; removing the record without touching the tree"

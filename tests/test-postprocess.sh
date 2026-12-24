@@ -10575,6 +10575,153 @@ if command -v git >/dev/null 2>&1; then
 else
     echo "  (skip: no git here for the tracked-file check)"
 fi
+
+# shard: same unit as the section above
+echo "== source-tree guard: in a git work tree, new ignored paths are removed =="
+# Build tasks write outside the resolver-owned names: Kafka's gradlew downloads
+# gradle/wrapper/gradle-wrapper.jar and its build fills docs/generated/, both
+# ignored by its .gitignore. In a git work tree stage 1 compares git's lists
+# before and after and removes what is new and ignored; what is new and only
+# untracked is reported and kept.
+if command -v git >/dev/null 2>&1; then
+    GG="$WORK/guard-git"
+    gg_tree() {  # gg_tree DIR [nogit]: the tree before the scan
+        rm -rf "$1"; mkdir -p "$1/gradle/wrapper" "$1/docs" "$1/cache-dir" "$1/my notes"
+        printf 'module example.com/gg\n\ngo 1.24\n' > "$1/go.mod"
+        printf 'package main\n' > "$1/main.go"
+        printf 'distributionUrl=x\n' > "$1/gradle/wrapper/gradle-wrapper.properties"
+        printf '# docs\n' > "$1/docs/index.md"
+        printf 'gradle/wrapper/*.jar\ndocs/generated/\ncache-dir/\n*.log\n.env\n' > "$1/.gitignore"
+        if [ "${2:-}" != nogit ]; then
+            ( cd "$1" && git init -q . && git add -A \
+                && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+        fi
+        printf 'old\n' > "$1/cache-dir/old.bin"
+        printf 'mine\n' > "$1/notes.txt"
+        printf 'mine\n' > "$1/my notes/keep.txt"
+    }
+    mkdir -p "$GG/bin"
+    cp "$GUARD_ROOT/bin/go" "$GG/bin/go"
+    cat > "$GG/bin/cdxgen" <<'STUB'
+#!/bin/sh
+mkdir -p docs/generated/api
+echo jar > gradle/wrapper/gradle-wrapper.jar
+echo new > docs/generated/api/index.html
+echo new > cache-dir/new.bin
+echo new > "new report.log"
+echo new > -leading.log
+echo mine > new_feature.py
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo '{"bomFormat":"CycloneDX","components":[]}' > "$out"
+[ -n "$out" ] && echo '{}' > "${out%_bom.json}_conda.cdx.json"
+exit 0
+STUB
+    chmod +x "$GG/bin/go" "$GG/bin/cdxgen"
+    gg_tree "$GG/src"
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/src" "$GG/src/demo_1.0_bom.json" > "$GG/run.log" 2>&1
+    [ ! -e "$GG/src/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GG/src/docs/generated" ] \
+        && [ -f "$GG/src/gradle/wrapper/gradle-wrapper.properties" ] && [ -f "$GG/src/docs/index.md" ] \
+        && pass "an ignored file in a folder the names do not cover and a new ignored folder are removed" \
+        || fail "stage 1 output outside the guarded names was left" "$(cd "$GG/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    [ -d "$GG/src/cache-dir" ] && [ -f "$GG/src/cache-dir/old.bin" ] \
+        && pass "an ignored folder that existed before keeps its old file when stage 1 adds one" \
+        || fail "a pre-existing ignored folder was removed" "$(ls -la "$GG/src/cache-dir" 2>&1 | tr '\n' ' ')"
+    [ -f "$GG/src/notes.txt" ] && [ -f "$GG/src/my notes/keep.txt" ] \
+        && pass "untracked files the user had, one in a folder with a space, are kept" \
+        || fail "the git pass removed a file the user had" "$(cd "$GG/src" && ls -la | tr '\n' ' ')"
+    [ ! -e "$GG/src/new report.log" ] && [ ! -e "$GG/src/-leading.log" ] \
+        && pass "new ignored files named with a space or a leading dash are removed" \
+        || fail "a new ignored file with a space or a leading dash was left" "$(cd "$GG/src" && ls -la | tr '\n' ' ')"
+    [ -f "$GG/src/new_feature.py" ] \
+        && grep -q 'WARN: 1 new untracked path(s) appeared during the scan and were left in place.*: new_feature.py$' "$GG/run.log" \
+        && pass "a new untracked file that git does not ignore is kept and named in a WARN" \
+        || fail "a new untracked file was removed or not reported" "$(grep 'untracked path' "$GG/run.log")"
+    [ -s "$GG/src/demo_1.0_bom.json" ] && [ -f "$GG/src/demo_1.0_conda.cdx.json" ] \
+        && pass "the SBOM written inside the tree and its conda sidecar are kept" \
+        || fail "the git pass removed the SBOM or its sidecar"
+    [ ! -e "$GG/src/go.sum" ] && [ -z "$(cd "$GG/src" && git status --porcelain 2>/dev/null | grep -v 'demo_1.0_\|notes\|new_feature.py')" ] \
+        && pass "git status shows only what was there before, the SBOM and the user's new file" \
+        || fail "the tree differs from before" "$(cd "$GG/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    grep -q 'source tree restored (1 file(s) put back, 1 build artifact(s) removed, 4 other new path(s) removed)' "$GG/run.log" \
+        && pass "the summary line counts the paths the git pass removed" \
+        || fail "summary line" "$(grep 'source tree restored\|new ignored paths removed' "$GG/run.log")"
+    # A tree without git: the names alone, as before.
+    gg_tree "$GG/plain" nogit
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/plain" "$GG/plain-bom.json" > "$GG/plain.log" 2>&1
+    [ -f "$GG/plain/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$GG/plain/docs/generated" ] && [ ! -e "$GG/plain/go.sum" ] \
+        && ! grep -q 'other new path\|source-tree guard: ' "$GG/plain.log" \
+        && pass "a tree without git is put back by the names alone" \
+        || fail "a tree without git was handled differently" "$(grep 'source tree' "$GG/plain.log")"
+    # A .git file whose git folder is not here (a worktree): said once.
+    gg_tree "$GG/wt" nogit
+    printf 'gitdir: /nonexistent/.git/worktrees/wt\n' > "$GG/wt/.git"
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/wt" "$GG/wt-bom.json" > "$GG/wt.log" 2>&1
+    [ "$(grep -c 'source-tree guard: .git is here but git cannot read it' "$GG/wt.log")" = 1 ] \
+        && [ -f "$GG/wt/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GG/wt/go.sum" ] \
+        && pass "a .git file git cannot follow turns the git pass off with one line" \
+        || fail "the unreadable .git case" "$(grep 'source-tree guard' "$GG/wt.log")"
+    # Restore-only (an earlier run's snapshot, finished later): the names alone,
+    # for a version 5 snapshot and for a version 6 one with its git list.
+    gg_tree "$GG/ro"
+    mkdir -p "$GG/state/old"; : > "$GG/state/old/files.before"; : > "$GG/state/old/dirs.before"; : > "$GG/state/old/git.before"
+    echo 5 > "$GG/state/old/names.version"
+    echo jar > "$GG/ro/gradle/wrapper/gradle-wrapper.jar"
+    BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID=old BOMLENS_GUARD_STATE_ROOT="$GG/state" \
+        sh "$LIB/build-prep.sh" "$GG/ro" >/dev/null 2>&1
+    [ -f "$GG/ro/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GG/ro/notes.txt" ] && [ ! -e "$GG/state/old" ] \
+        && pass "restore-only finishes a version 5 snapshot with the names alone" \
+        || fail "a version 5 snapshot was compared with the git list" "$(cd "$GG/ro" && ls -la | tr '\n' ' ')"
+    mkdir -p "$GG/state/new"; : > "$GG/state/new/files.before"; : > "$GG/state/new/dirs.before"
+    ( cd "$GG/ro" && git ls-files && git -c core.quotePath=false ls-files --others --exclude-standard --directory \
+        && git -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory ) \
+        | grep -v 'gradle-wrapper.jar' | LC_ALL=C sort -u > "$GG/state/new/git.before"
+    echo 6 > "$GG/state/new/names.version"
+    mkdir -p "$GG/ro/docs/generated" "$GG/ro/p_1.1"; echo x > "$GG/ro/docs/generated/a.html"
+    echo mine > "$GG/ro/new_feature.py"; echo SECRET=1 > "$GG/ro/.env"; echo '{}' > "$GG/ro/p_1.1/p_1.1_bom.json"
+    printf 'x\n' > "$GG/ro/go.sum"
+    BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID=new BOMLENS_GUARD_STATE_ROOT="$GG/state" \
+        sh "$LIB/build-prep.sh" "$GG/ro" > "$GG/ro.log" 2>&1
+    [ -f "$GG/ro/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GG/ro/docs/generated/a.html" ] \
+        && [ -f "$GG/ro/new_feature.py" ] && [ -f "$GG/ro/.env" ] && [ -f "$GG/ro/p_1.1/p_1.1_bom.json" ] \
+        && [ ! -e "$GG/ro/go.sum" ] && [ ! -e "$GG/state/new" ] \
+        && grep -q 'the git comparison is skipped' "$GG/ro.log" \
+        && pass "restore-only finishes a version 6 snapshot with the names alone and keeps what was made since" \
+        || fail "restore-only used the git list" "$(cd "$GG/ro" && git status --porcelain --ignored 2>&1 | tr '\n' ' ') $(grep 'source' "$GG/ro.log")"
+    # guard_snapshot and guard_restore on their own, with git used in between.
+    sed -n '/^GUARD_DIR=""/,/^# Supervised execution/p' "$LIB/build-prep.sh" > "$GG/guard-funcs.sh"
+    gg_run() {  # gg_run DIR 'commands during the scan'
+        ( cd "$1" && SRC="$1" OUT="$GG/none_bom.json" sh -c '
+            log() { echo "[build-prep] $*"; }; opted_out() { return 1; }; . "$1"
+            guard_snapshot; eval "$2"; guard_restore' _ "$GG/guard-funcs.sh" "$2" ) 2>&1
+    }
+    # A path git tracked at the snapshot is kept even when it is ignored and
+    # untracked afterwards (git add, then git reset or git rm --cached).
+    gg_tree "$GG/idx"
+    ( cd "$GG/idx" && echo mine > new.py && git add new.py && echo mine > kept.log && git add -f kept.log )
+    gg_run "$GG/idx" 'git reset -q -- new.py; git rm -q --cached kept.log' > "$GG/idx.log"
+    [ -f "$GG/idx/new.py" ] && [ -f "$GG/idx/kept.log" ] \
+        && pass "paths tracked at the snapshot and untracked during the scan are kept" \
+        || fail "a path tracked at the snapshot was removed" "$(cat "$GG/idx.log")"
+    # A quoted name is left; a new link to a folder outside goes, the folder stays.
+    gg_tree "$GG/q"; mkdir -p "$GG/outside"; echo keep > "$GG/outside/target.txt"
+    gg_run "$GG/q" 'printf x > "we\"ird.log"; ln -s "'"$GG/outside"'" link.log; ln -s "'"$GG/outside/target.txt"'" file.log' > "$GG/q.log"
+    [ -f "$GG/q/we\"ird.log" ] && grep -q 'WARN: 1 new ignored path(s) whose names git quotes were left in place' "$GG/q.log" \
+        && pass "a new ignored path whose name git quotes is left and counted" \
+        || fail "the quoted name" "$(cat "$GG/q.log"; ls "$GG/q")"
+    [ ! -e "$GG/q/link.log" ] && [ ! -L "$GG/q/link.log" ] && [ ! -L "$GG/q/file.log" ] \
+        && [ -f "$GG/outside/target.txt" ] \
+        && pass "a new link that points outside the tree is removed and its target is kept" \
+        || fail "the outside link" "$(ls -la "$GG/q" "$GG/outside")"
+    # guard_git_new: a folder git now lists whole, with a path below it listed
+    # before, is not new; neither is a path below a folder listed before.
+    printf 'a/b/c\nd/\n' > "$GG/gn.before"; printf 'a/\nd/e.log\nf/\n' > "$GG/gn.after"
+    [ "$(sh -c '. "$1"; guard_git_new "$2" "$3"' _ "$GG/guard-funcs.sh" "$GG/gn.before" "$GG/gn.after")" = "f" ] \
+        && pass "guard_git_new keeps a folder with a path listed below it and a path below a listed folder" \
+        || fail "guard_git_new" "$(sh -c '. "$1"; guard_git_new "$2" "$3"' _ "$GG/guard-funcs.sh" "$GG/gn.before" "$GG/gn.after")"
+else
+    echo "  (skip: no git here for the git-list checks)"
+fi
 # The CLI and the web UI drop their record when the cdxgen container never
 # took a snapshot, and keep one that has it (an interrupted run).
 for _gs_script in "$ROOT_DIR/scripts/bomlens.sh" "$ROOT_DIR/docker/entrypoint.sh"; do

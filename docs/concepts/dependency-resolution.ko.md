@@ -53,7 +53,7 @@ cdxgen이 프로젝트를 읽기 전에 `docker/lib/build-prep.sh`가 프로젝�
 | Swift | `swift package resolve`. CocoaPods는 `Podfile.lock`에서 읽습니다 | `Package.resolved`가 없을 때 |
 | .NET | cdxgen이 이미지 안의 .NET SDK로 프로젝트를 읽습니다. `packages.lock.json`을 커밋하면 버전이 고정됩니다 | 매번 |
 
-이 단계들은 스캔 대상 폴더에 파일을 씁니다. 새 `Cargo.lock`이 생기거나, `go.mod`가 바뀌거나, `vendor/`나 `build/` 폴더가 생깁니다. BomLens는 실행 전에 스냅샷을 떠 두었다가 끝나면 폴더를 원래대로 되돌리므로, 스캔이 소스에 변경을 남기지 않습니다. 해석 결과를 남겨 두려면 `BOMLENS_KEEP_BUILD_OUTPUT=1`을 설정하세요.
+이 단계들은 스캔 대상 폴더에 파일을 씁니다. 새 `Cargo.lock`이 생기거나, `go.mod`가 바뀌거나, `vendor/`나 `build/` 폴더가 생깁니다. BomLens는 실행 전에 스냅샷을 떠 두었다가 끝나면 폴더를 원래대로 되돌리므로, 스캔이 소스에 변경을 남기지 않습니다. 폴더가 git 작업 트리이면, 스캔하는 동안 새로 생긴 파일과 폴더 가운데 git이 무시하는 것도 지웁니다(내려받은 `gradle/wrapper/gradle-wrapper.jar`, 빌드가 만든 문서 폴더 등). 스캔 전부터 있던 것, git이 추적하던 파일, SBOM은 남깁니다. git이 무시하지 않는 새 미추적 파일은 남기고 경고에 이름을 적습니다. 중단된 스캔의 뒷정리는 파일 이름 목록만으로 합니다. 해석 결과를 남겨 두려면 `BOMLENS_KEEP_BUILD_OUTPUT=1`을 설정하세요.
 
 실행한 단계와 커밋된 lock 파일로 대신한 단계는 SBOM에 기록되고, 실패한 단계는 따로 기록됩니다. 이 두 기록으로 SBOM이 자신의 의존성 그래프를 완전(complete)과 불완전(incomplete) 중 어느 쪽으로 표시할지 정합니다. [의존성 그래프 완전성](../reference/artifacts.ko.md#의존성-그래프-완전성)을 참고하세요.
 
