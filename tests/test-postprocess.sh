@@ -4952,25 +4952,150 @@ fp_run "$WORK/bsi.json" "$WORK/fpx"
   && [ "$(bsi_row "$WORK/fpx" no-generic)" = "fail|true|yocto-pkg" ] \
   && [ "$(bsi_row "$WORK/fpx" first-party-exempt)" = "warn|false|fw-tool@1.0;multi@1.0" ] \
   && jq -e '.checks[] | select(.id == "purl") | .detail == "66% (2/3); 2 first-party component(s) identified by supplier and SHA-512 instead"' "$WORK/fpx_conformance.json" >/dev/null \
-  && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") != null' "$WORK/fpx_conformance.json" >/dev/null \
+  && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") == null and index("yocto-pkg@1.0") != null' "$WORK/fpx_conformance.json" >/dev/null \
     && pass "skt-submission: first-party components the declaration step marked, with a supplier and SHA-512, need no purl and are listed by name; a third-party one needs one" \
     || fail "first-party exemption" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "no-generic" or .id == "upstream-purl" or .id == "first-party-exempt") | [.id, .status, .detail, .missing]]' "$WORK/fpx_conformance.json")"
-# The exemption is not granted on the SBOM's word alone: not without the
-# declaration step in this run, not under --analyze, not without its mark, not
+# In a scan the exemption is not granted on the SBOM's word alone: not without
+# the declaration step in this run, not without its mark, not
 # for a SHA-512 that is not 128 hex digits, not for a third-party component.
 bsi_run "$WORK/bsi.json" "$WORK/fpn1" skt-submission
-fp_run "$WORK/bsi.json" "$WORK/fpn2" skt-submission ANALYZE
+fp_run "$WORK/bsi.json" "$WORK/fpn2" default ANALYZE
 jq '(.components[] | select(.name == "fw-tool") | .properties) |= map(select(.name != "bomlens:declared"))
     | (.components[] | select(.name == "multi") | .components[0].hashes) = [{alg: "SHA-512", content: "00"}]
     | (.components[] | select(.name == "hal")) += {hashes: $h, purl: "pkg:generic/hal@4.2"}' --argjson h "$SHA512" \
     "$WORK/bsi.json" > "$WORK/fpx2.json"; fp_run "$WORK/fpx2.json" "$WORK/fpx2"
 [ "$(bsi_row "$WORK/fpn1" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
-  && [ "$(bsi_row "$WORK/fpn2" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
+  && [ "$(bsi_row "$WORK/fpn2" purl)" = "fail|true|multi;hal" ] \
   && ! jq -e 'any(.checks[]; .id == "first-party-exempt")' "$WORK/fpn1_conformance.json" "$WORK/fpn2_conformance.json" >/dev/null \
   && [ "$(bsi_row "$WORK/fpx2" no-generic)" = "fail|true|yocto-pkg;fw-tool;hal" ] \
   && [ "$(bsi_row "$WORK/fpx2" purl)" = "fail|true|multi" ] \
-    && pass "the exemption needs the declaration step in this scan, no --analyze, its mark, a 128-digit SHA-512 and a first-party component" \
-    || fail "first-party exemption limits" "$(bsi_row "$WORK/fpn1" no-generic) / $(bsi_row "$WORK/fpn2" no-generic) / $(bsi_row "$WORK/fpx2" no-generic) / $(bsi_row "$WORK/fpx2" purl)"
+    && pass "the exemption needs the declaration step in this scan (nor does the default profile grant it under --analyze), its mark, a 128-digit SHA-512 and a first-party component" \
+    || fail "first-party exemption limits" "$(bsi_row "$WORK/fpn1" no-generic) / $(bsi_row "$WORK/fpn2" purl) / $(bsi_row "$WORK/fpx2" no-generic) / $(bsi_row "$WORK/fpx2" purl)"
+# skt-submission, a received SBOM (--analyze) or a merge: judged by what it
+# states. A first-party component without a purl passes without the mark; one
+# with pkg:generic fails. A vendor component needs name, version, supplier and
+# SHA-512. Both are listed on advisory rows.
+jq '(.components[] | select(.name == "multi") | .properties) |= map(select(.name != "bomlens:declared"))
+    | (.components[] | select(.name == "hal")) |= (.hashes = $h | .properties |= map(select(.name != "bomlens:declared")))' --argjson h "$SHA512" \
+    "$WORK/bsi.json" > "$WORK/rcv.json"
+rcv_bad=""
+for rcv_mode in ANALYZE MERGE; do
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/rcv.json" "$WORK/rcv$rcv_mode" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/rcv$rcv_mode" purl)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" first-party-exempt)" = "warn|false|multi@1.0" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" vendor-component-exempt)" = "warn|false|hal@4.2" ]; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "skt-submission: a received or merged SBOM is judged by the origin, supplier and SHA-512 it states, and pkg:generic still fails" \
+    || fail "received exemption:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|generic|exempt")) | [.id, .status, .missing]' "$WORK/rcvANALYZE_conformance.json" 2>&1)"
+# Each missing fact, a purl of any kind and an unmarked origin keep a vendor component on the purl rows.
+rcv_bad=""
+while IFS='|' read -r rcv_name rcv_edit rcv_row; do
+    jq "(.components[] | select(.name == \"hal\")) |= ($rcv_edit)" "$WORK/rcv.json" > "$WORK/rcvx.json"
+    rm -f "$WORK/rcvx_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvx.json" "$WORK/rcvx" "supplier" >/dev/null 2>&1
+    { jq -e --arg id "$rcv_row" '.checks[] | select(.id == $id) | .status == "fail" and (.missing | index("hal") != null)' "$WORK/rcvx_conformance.json" >/dev/null \
+      && ! jq -e 'any(.checks[]; .id == "vendor-component-exempt")' "$WORK/rcvx_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_name"
+done <<'CASES'
+version|del(.version)|purl
+version-unknown|.version = "UNKNOWN"|purl
+version-object|.version = {}|purl
+supplier|del(.supplier)|purl
+supplier-blank|.supplier = {name: " ", url: [""]}|purl
+supplier-malformed|.supplier = {url: true}|purl
+hash|del(.hashes)|purl
+short-hash|.hashes = [{alg: "SHA-512", content: "00"}]|purl
+no-origin|.properties = []|purl
+generic|.purl = "pkg:generic/hal@4.2"|no-generic
+CASES
+[ -z "$rcv_bad" ] && pass "a vendor component missing a version, supplier, SHA-512 or origin, or carrying pkg:generic, still fails" \
+    || fail "vendor exemption too wide:$rcv_bad"
+# A numeric name does not stop the check, and a first-party component without its supplier or hash still needs a purl.
+rm -f "$WORK/rcvn_conformance.json" "$WORK/rcvf_conformance.json"
+jq '(.components[] | select(.name == "hal")).name = 5' "$WORK/rcv.json" > "$WORK/rcvn.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvn.json" "$WORK/rcvn" "supplier" >/dev/null 2>&1
+jq '.components += [(.components[] | select(.name == "multi") | del(.supplier) | .name = "nosup"), (.components[] | select(.name == "multi") | del(.components) | .name = "nohash")]' "$WORK/rcv.json" > "$WORK/rcvf.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvf.json" "$WORK/rcvf" "supplier" >/dev/null 2>&1
+{ [ "$(bsi_row "$WORK/rcvn" vendor-component-exempt)" = "warn|false|5@4.2" ] && [ "$(bsi_row "$WORK/rcvf" purl)" = "fail|true|nosup;nohash" ]; } \
+    && pass "a received first-party component without a supplier or SHA-512 needs a purl; a numeric name does not stop the check" \
+    || fail "received edge cases" "$(bsi_row "$WORK/rcvn" vendor-component-exempt 2>&1) / $(bsi_row "$WORK/rcvf" purl 2>&1)"
+# Firmware, root filesystem, binary and Yocto scans excuse what they found
+# themselves, not a declared vendor component short of a fact; the same for a
+# received SBOM one of them wrote.
+jq --argjson h "$SHA512" '.components = [(.components[] | select(.name == "lodash" or .name == "hal")), {type: "library", name: "found", version: "1.0"}]
+    | (.components[] | select(.name == "hal")).hashes = $h | .metadata.properties = [{name: "bomlens:scanMode", value: "ROOTFS"}]' "$WORK/bsi.json" > "$WORK/fwv.json"
+jq '(.components[] | select(.name == "hal")) |= del(.supplier)' "$WORK/fwv.json" > "$WORK/fwx.json"
+rcv_bad=""
+for rcv_mode in ROOTFS FIRMWARE BINARY YOCTO ANALYZE; do
+    rm -f "$WORK/fwv_conformance.json" "$WORK/fwx_conformance.json"
+    fp_run "$WORK/fwv.json" "$WORK/fwv" skt-submission "$rcv_mode"; fp_run "$WORK/fwx.json" "$WORK/fwx" skt-submission "$rcv_mode"
+    { jq -e '(.checks[] | select(.id == "purl") | .status == "warn") and any(.checks[]; .id == "vendor-component-exempt")
+             and (.checks[] | select(.id == "upstream-purl") | .missing == ["found@1.0"])' "$WORK/fwv_conformance.json" >/dev/null \
+      && jq -e '(.checks[] | select(.id == "purl") | .status == "fail" and .missing == ["hal"] and (.detail | test("1 declared vendor component")))
+             and (.checks[] | select(.id == "upstream-purl") | .missing == ["found@1.0"])' "$WORK/fwx_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "a declared vendor component without its supplier fails in every scan mode; one the scan found still warns" \
+    || fail "vendor component in relaxed scans:$rcv_bad" "$(jq -c '.checks[] | select(.id == "purl")' "$WORK/fwv_conformance.json" "$WORK/fwx_conformance.json" 2>&1)"
+# A declared Yocto recipe whose files the build did not record stays a warning; without its supplier it fails. A
+# layer mark does not hide an incomplete vendor component, and the count is not cut at the list's cap.
+jq '(.components[] | select(.name == "hal")) |= (del(.hashes) | .properties += [{name: "bomlens:yocto-recipe", value: "hal"}])' "$WORK/fwv.json" > "$WORK/yr.json"
+jq '(.components[] | select(.name == "hal")) |= del(.supplier)' "$WORK/yr.json" > "$WORK/yrx.json"
+jq '(.components[] | select(.name == "hal") | .properties) += [{name: "bomlens:layerRoot", value: "true"}]' "$WORK/fwx.json" > "$WORK/lrv.json"
+jq '(.components[] | select(.name == "hal")) as $x | .components += [range(59) as $i | $x | .name = "hal\($i)"]' "$WORK/fwx.json" > "$WORK/many.json"
+rm -f "$WORK"/{yr,yrx,yrr,lrv,many}_conformance.json
+fp_run "$WORK/yr.json" "$WORK/yr" skt-submission YOCTO; fp_run "$WORK/yrx.json" "$WORK/yrx" skt-submission YOCTO
+fp_run "$WORK/yr.json" "$WORK/yrr" skt-submission ROOTFS; fp_run "$WORK/lrv.json" "$WORK/lrv" skt-submission ANALYZE
+fp_run "$WORK/many.json" "$WORK/many" skt-submission ROOTFS
+{ [ "$(jq -r '.checks[] | select(.id == "purl") | .status' "$WORK/yr_conformance.json" "$WORK/yrx_conformance.json" "$WORK/yrr_conformance.json" "$WORK/lrv_conformance.json" | tr '\n' ' ')" = "warn fail fail fail " ] \
+  && jq -e '.checks[] | select(.id == "purl") | .detail | test("; 60 declared vendor")' "$WORK/many_conformance.json" >/dev/null; } \
+    && pass "only a Yocto recipe with no recorded file is excused its hash; a layer mark excuses nothing" \
+    || fail "vendor component edges" "$(for y in yr yrx yrr lrv many; do bsi_row "$WORK/$y" purl | cut -c1-80; done 2>&1 | tr '\n' ' ')"
+# SHA-256 stands in for a vendor component in the SBOM of a Yocto build only.
+jq --arg h "$(printf 'a%.0s' $(seq 64))" '(.components[] | select(.name == "hal")).hashes = [{alg: "SHA-256", content: $h}]' "$WORK/fwv.json" > "$WORK/y256.json"
+jq '.metadata.properties = [{name: "bomlens:scanMode", value: "YOCTO"}]' "$WORK/y256.json" > "$WORK/y256y.json"
+rm -f "$WORK"/y256[a-d]_conformance.json
+fp_run "$WORK/y256.json" "$WORK/y256a" skt-submission YOCTO; fp_run "$WORK/y256y.json" "$WORK/y256b" skt-submission ANALYZE
+fp_run "$WORK/y256.json" "$WORK/y256c" skt-submission ANALYZE; fp_run "$WORK/y256.json" "$WORK/y256d" skt-submission ROOTFS
+{ [ "$(bsi_row "$WORK/y256a" vendor-component-exempt)" = "warn|false|hal@4.2 (SHA-256)" ] && [ "$(bsi_row "$WORK/y256b" vendor-component-exempt)" = "warn|false|hal@4.2 (SHA-256)" ] \
+  && [ "$(bsi_row "$WORK/y256c" purl)" = "fail|true|hal" ] && [ "$(bsi_row "$WORK/y256d" purl)" = "fail|true|hal" ]; } \
+    && pass "a vendor component with only a SHA-256 is accepted in a Yocto build SBOM and nowhere else" \
+    || fail "SHA-256 vendor component" "$(for y in a b c d; do bsi_row "$WORK/y256$y" purl; done 2>&1 | tr '\n' ' ')"
+# A real merge: the entry of each layer has no purl. It is left out and listed
+# under skt-submission in the merge and on receipt, and nowhere else.
+jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay-a.json"
+jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
+    | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/lay_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+      && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+# Merging SBOMs that list nothing, or one that does with one that does not, does not make them pass; a layer whose
+# packages all came from another layer too is not empty.
+jq '.components = [] | .dependencies = [] | .metadata.component.name = "hollow"' "$WORK/bsi.json" > "$WORK/lay-0.json"
+jq '.metadata.component.name = "twin"' "$WORK/lay-a.json" > "$WORK/lay-c.json"
+for rcv_pair in "0 0 fail" "a 0 fail" "a c pass"; do
+    read -r rcv_x rcv_y rcv_want <<< "$rcv_pair"
+    MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/laye.json" prod 2.0 "$WORK/lay-$rcv_x.json" "$WORK/lay-$rcv_y.json" >/dev/null 2>&1
+    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
+    [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "pass" else .[0] end' "$WORK/laye_conformance.json" 2>&1)" = "$rcv_want" ] || rcv_bad="$rcv_bad empty:$rcv_x+$rcv_y"
+done
+rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layd" "supplier" >/dev/null 2>&1
+{ jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
+[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl under skt-submission and are listed" \
+    || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
+# In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
+jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
+fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default
+REPORT_LANG=ko fp_run "$WORK/vx.json" "$WORK/vx4"
+{ [ "$(bsi_row "$WORK/vx1" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/vx1" vendor-component-exempt)" = "warn|false|hal@4.2" ] \
+  && [ "$(bsi_row "$WORK/vx2" purl)" = "fail|true|multi;hal" ] && [ "$(bsi_row "$WORK/vx3" purl)" = "fail|true|hal" ] \
+  && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 자체개발 구성요소 2개는 공급자와 SHA-512로 식별; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, 파일 해시로 인정")' "$WORK/vx4_conformance.json" >/dev/null; } \
+    && pass "a scan accepts a declared vendor component with its facts under skt-submission only" \
+    || fail "vendor exemption in a scan" "$(bsi_row "$WORK/vx1" purl) / $(bsi_row "$WORK/vx2" purl) / $(bsi_row "$WORK/vx3" purl) / $(jq -c '.checks[] | select(.id == "purl") | .detail_ko' "$WORK/vx4_conformance.json")"
 # A mark or an origin given twice is not the one the declaration step writes.
 jq '(.components[] | select(.name == "fw-tool") | .properties) += [{name: "bomlens:declared", value: "true"}]
     | (.components[] | select(.name == "multi") | .properties) += [{name: "bomlens:origin", value: "first-party"}]' \
@@ -5378,6 +5503,28 @@ ce=$(jq -r '"\(.result)/\(.checks[]|select(.id=="name-version")|.naKind // "-")/
     && jq -e '.checks[] | select(.id == "result-completeness" and .required == false and .status == "warn")' "$WORK/ce_conformance.json" >/dev/null \
     && pass "an SBOM with no components at all is neither uncovered nor credited; it conforms with a completeness warning" \
     || fail "empty SBOM: result/name-version/purl = $ce, expected pass/not-applicable/not-applicable plus a warning row"
+# Under the submission profile there is nothing to submit: the row fails, and the
+# grade stays partial. The same for a result emptied because every declared
+# dependency is excluded.
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.json" "$WORK/ces-skt" "supplier" >/dev/null 2>&1
+jq '.metadata.properties = [{name:"bomlens:sbom-empty-all-excluded", value:"package.json devDependencies: 3"}]' "$WORK/conf-empty.json" > "$WORK/conf-empty-excl.json"
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty-excl.json" "$WORK/cex-skt" "supplier" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/conf-empty-excl.json" "$WORK/cex" "supplier" >/dev/null 2>&1
+# The stamp outlives the declaration step: with the own program declared, the SBOM is not empty.
+jq '.components = [{type:"application", name:"own-app", version:"1.0", purl:"pkg:npm/own-app@1.0"}]' "$WORK/conf-empty-excl.json" > "$WORK/conf-excl-decl.json"
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-excl-decl.json" "$WORK/cexd" "supplier" >/dev/null 2>&1
+{ [ "$(jq -r .grade "$WORK/cexd_completeness.json")" = "complete" ] \
+    && ! jq -e '.checks[] | select(.id == "result-completeness")' "$WORK/cexd_conformance.json" >/dev/null; } \
+    && jq -e '.checks[] | select(.id == "result-completeness") | (.missing | last | test("--components")) and (.missing_ko | last | test("--components"))' "$WORK/cex-skt_conformance.json" >/dev/null \
+    && pass "a declared own program clears the empty-result failure, and the failing row says how" \
+    || fail "declared component after an all-excluded result: $(jq -c . "$WORK/cexd_completeness.json" 2>&1 | head -c 300)"
+ce_row='[.result, (.checks[] | select(.id == "result-completeness") | .required, .status, .detail)] | join("|")'
+{ [ "$(jq -r "$ce_row" "$WORK/ces-skt_conformance.json")" = "fail|true|fail|Partial: no-components" ] \
+    && [ "$(cat "$WORK/ces-skt_conformance.result")" = "fail" ] \
+    && [ "$(jq -r "$ce_row" "$WORK/cex-skt_conformance.json")" = "fail|true|fail|Partial: only-excluded-dependencies" ] \
+    && [ "$(jq -r "$ce_row" "$WORK/cex_conformance.json")" = "pass|false|warn|Partial: only-excluded-dependencies" ]; } \
+    && pass "a scan that found no component fails under skt-submission and only warns by default" \
+    || fail "empty scan under skt-submission: $(jq -r "$ce_row" "$WORK/ces-skt_conformance.json" "$WORK/cex-skt_conformance.json" "$WORK/cex_conformance.json" 2>&1 | tr '\n' ' ')"
 # A supplier's SBOM with no component is a mandatory failure (the --analyze conformance
 # call sets BOMLENS_SBOM_SUPPLIED because it reads the input before conversion; the
 # converted document carries bomlens:sbom-supplied).
@@ -5388,6 +5535,16 @@ BOMLENS_SBOM_SUPPLIED=true MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/conf
     && jq -e '.reasons[0] | (.message.en | length > 0) and (.fix.ko | length > 0)' "$WORK/cea_completeness.json" >/dev/null; } \
     && pass "a supplier SBOM with no components fails the conformance check with its reason and fix" \
     || fail "supplier SBOM with no components did not fail as expected"
+# The same for an SPDX JSON document with no package; unasked, it stays not-applicable.
+jq '.packages = [] | .files = [] | .relationships = []' "$FIX/good-spdx.json" > "$WORK/conf-empty.spdx.json"
+BOMLENS_SBOM_SUPPLIED=true MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx" "supplier" >/dev/null 2>&1
+CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx-skt" "supplier" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx-def" "supplier" >/dev/null 2>&1
+{ [ "$(jq -r .result "$WORK/csx_conformance.json")" = "fail" ] && [ "$(jq -r .result "$WORK/csx-skt_conformance.json")" = "fail" ] \
+    && jq -e '.checks[] | select(.id == "result-completeness") | .required and .status == "fail" and .detail == "Unreliable: no-components-supplied" and .detail_ko == "신뢰 불가: no-components-supplied" and (.missing[0] | test("lists no component"))' "$WORK/csx_conformance.json" >/dev/null \
+    && [ "$(jq -r .result "$WORK/csx-def_conformance.json")" = "pass" ]; } \
+    && pass "a received or submitted SPDX JSON document with no package fails" \
+    || fail "empty SPDX JSON: $(jq -r .result "$WORK/csx_conformance.json" "$WORK/csx-skt_conformance.json" "$WORK/csx-def_conformance.json" 2>&1 | tr '\n' ' ')"
 jq '.metadata.properties = [{name:"bomlens:sbom-supplied", value:"true"}]' "$WORK/conf-empty.json" > "$WORK/conf-empty-sup.json"
 bash "$LIB/assess-completeness.sh" "$WORK/conf-empty-sup.json" "$WORK/ces" >/dev/null 2>&1
 [ "$(jq -r '.grade + " " + .reasons[0].code' "$WORK/ces_completeness.json")" = "unreliable no-components-supplied" ] \
@@ -10542,6 +10699,153 @@ if command -v git >/dev/null 2>&1; then
         || fail "an untracked new Cargo.lock was kept"
 else
     echo "  (skip: no git here for the tracked-file check)"
+fi
+
+# shard: same unit as the section above
+echo "== source-tree guard: in a git work tree, new ignored paths are removed =="
+# Build tasks write outside the resolver-owned names: Kafka's gradlew downloads
+# gradle/wrapper/gradle-wrapper.jar and its build fills docs/generated/, both
+# ignored by its .gitignore. In a git work tree stage 1 compares git's lists
+# before and after and removes what is new and ignored; what is new and only
+# untracked is reported and kept.
+if command -v git >/dev/null 2>&1; then
+    GG="$WORK/guard-git"
+    gg_tree() {  # gg_tree DIR [nogit]: the tree before the scan
+        rm -rf "$1"; mkdir -p "$1/gradle/wrapper" "$1/docs" "$1/cache-dir" "$1/my notes"
+        printf 'module example.com/gg\n\ngo 1.24\n' > "$1/go.mod"
+        printf 'package main\n' > "$1/main.go"
+        printf 'distributionUrl=x\n' > "$1/gradle/wrapper/gradle-wrapper.properties"
+        printf '# docs\n' > "$1/docs/index.md"
+        printf 'gradle/wrapper/*.jar\ndocs/generated/\ncache-dir/\n*.log\n.env\n' > "$1/.gitignore"
+        if [ "${2:-}" != nogit ]; then
+            ( cd "$1" && git init -q . && git add -A \
+                && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+        fi
+        printf 'old\n' > "$1/cache-dir/old.bin"
+        printf 'mine\n' > "$1/notes.txt"
+        printf 'mine\n' > "$1/my notes/keep.txt"
+    }
+    mkdir -p "$GG/bin"
+    cp "$GUARD_ROOT/bin/go" "$GG/bin/go"
+    cat > "$GG/bin/cdxgen" <<'STUB'
+#!/bin/sh
+mkdir -p docs/generated/api
+echo jar > gradle/wrapper/gradle-wrapper.jar
+echo new > docs/generated/api/index.html
+echo new > cache-dir/new.bin
+echo new > "new report.log"
+echo new > -leading.log
+echo mine > new_feature.py
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo '{"bomFormat":"CycloneDX","components":[]}' > "$out"
+[ -n "$out" ] && echo '{}' > "${out%_bom.json}_conda.cdx.json"
+exit 0
+STUB
+    chmod +x "$GG/bin/go" "$GG/bin/cdxgen"
+    gg_tree "$GG/src"
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/src" "$GG/src/demo_1.0_bom.json" > "$GG/run.log" 2>&1
+    [ ! -e "$GG/src/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GG/src/docs/generated" ] \
+        && [ -f "$GG/src/gradle/wrapper/gradle-wrapper.properties" ] && [ -f "$GG/src/docs/index.md" ] \
+        && pass "an ignored file in a folder the names do not cover and a new ignored folder are removed" \
+        || fail "stage 1 output outside the guarded names was left" "$(cd "$GG/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    [ -d "$GG/src/cache-dir" ] && [ -f "$GG/src/cache-dir/old.bin" ] \
+        && pass "an ignored folder that existed before keeps its old file when stage 1 adds one" \
+        || fail "a pre-existing ignored folder was removed" "$(ls -la "$GG/src/cache-dir" 2>&1 | tr '\n' ' ')"
+    [ -f "$GG/src/notes.txt" ] && [ -f "$GG/src/my notes/keep.txt" ] \
+        && pass "untracked files the user had, one in a folder with a space, are kept" \
+        || fail "the git pass removed a file the user had" "$(cd "$GG/src" && ls -la | tr '\n' ' ')"
+    [ ! -e "$GG/src/new report.log" ] && [ ! -e "$GG/src/-leading.log" ] \
+        && pass "new ignored files named with a space or a leading dash are removed" \
+        || fail "a new ignored file with a space or a leading dash was left" "$(cd "$GG/src" && ls -la | tr '\n' ' ')"
+    [ -f "$GG/src/new_feature.py" ] \
+        && grep -q 'WARN: 1 new untracked path(s) appeared during the scan and were left in place.*: new_feature.py$' "$GG/run.log" \
+        && pass "a new untracked file that git does not ignore is kept and named in a WARN" \
+        || fail "a new untracked file was removed or not reported" "$(grep 'untracked path' "$GG/run.log")"
+    [ -s "$GG/src/demo_1.0_bom.json" ] && [ -f "$GG/src/demo_1.0_conda.cdx.json" ] \
+        && pass "the SBOM written inside the tree and its conda sidecar are kept" \
+        || fail "the git pass removed the SBOM or its sidecar"
+    [ ! -e "$GG/src/go.sum" ] && [ -z "$(cd "$GG/src" && git status --porcelain 2>/dev/null | grep -v 'demo_1.0_\|notes\|new_feature.py')" ] \
+        && pass "git status shows only what was there before, the SBOM and the user's new file" \
+        || fail "the tree differs from before" "$(cd "$GG/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    grep -q 'source tree restored (1 file(s) put back, 1 build artifact(s) removed, 4 other new path(s) removed)' "$GG/run.log" \
+        && pass "the summary line counts the paths the git pass removed" \
+        || fail "summary line" "$(grep 'source tree restored\|new ignored paths removed' "$GG/run.log")"
+    # A tree without git: the names alone, as before.
+    gg_tree "$GG/plain" nogit
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/plain" "$GG/plain-bom.json" > "$GG/plain.log" 2>&1
+    [ -f "$GG/plain/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$GG/plain/docs/generated" ] && [ ! -e "$GG/plain/go.sum" ] \
+        && ! grep -q 'other new path\|source-tree guard: ' "$GG/plain.log" \
+        && pass "a tree without git is put back by the names alone" \
+        || fail "a tree without git was handled differently" "$(grep 'source tree' "$GG/plain.log")"
+    # A .git file whose git folder is not here (a worktree): said once.
+    gg_tree "$GG/wt" nogit
+    printf 'gitdir: /nonexistent/.git/worktrees/wt\n' > "$GG/wt/.git"
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/wt" "$GG/wt-bom.json" > "$GG/wt.log" 2>&1
+    [ "$(grep -c 'source-tree guard: .git is here but git cannot read it' "$GG/wt.log")" = 1 ] \
+        && [ -f "$GG/wt/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GG/wt/go.sum" ] \
+        && pass "a .git file git cannot follow turns the git pass off with one line" \
+        || fail "the unreadable .git case" "$(grep 'source-tree guard' "$GG/wt.log")"
+    # Restore-only (an earlier run's snapshot, finished later): the names alone,
+    # for a version 5 snapshot and for a version 6 one with its git list.
+    gg_tree "$GG/ro"
+    mkdir -p "$GG/state/old"; : > "$GG/state/old/files.before"; : > "$GG/state/old/dirs.before"; : > "$GG/state/old/git.before"
+    echo 5 > "$GG/state/old/names.version"
+    echo jar > "$GG/ro/gradle/wrapper/gradle-wrapper.jar"
+    BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID=old BOMLENS_GUARD_STATE_ROOT="$GG/state" \
+        sh "$LIB/build-prep.sh" "$GG/ro" >/dev/null 2>&1
+    [ -f "$GG/ro/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GG/ro/notes.txt" ] && [ ! -e "$GG/state/old" ] \
+        && pass "restore-only finishes a version 5 snapshot with the names alone" \
+        || fail "a version 5 snapshot was compared with the git list" "$(cd "$GG/ro" && ls -la | tr '\n' ' ')"
+    mkdir -p "$GG/state/new"; : > "$GG/state/new/files.before"; : > "$GG/state/new/dirs.before"
+    ( cd "$GG/ro" && git ls-files && git -c core.quotePath=false ls-files --others --exclude-standard --directory \
+        && git -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory ) \
+        | grep -v 'gradle-wrapper.jar' | LC_ALL=C sort -u > "$GG/state/new/git.before"
+    echo 6 > "$GG/state/new/names.version"
+    mkdir -p "$GG/ro/docs/generated" "$GG/ro/p_1.1"; echo x > "$GG/ro/docs/generated/a.html"
+    echo mine > "$GG/ro/new_feature.py"; echo SECRET=1 > "$GG/ro/.env"; echo '{}' > "$GG/ro/p_1.1/p_1.1_bom.json"
+    printf 'x\n' > "$GG/ro/go.sum"
+    BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID=new BOMLENS_GUARD_STATE_ROOT="$GG/state" \
+        sh "$LIB/build-prep.sh" "$GG/ro" > "$GG/ro.log" 2>&1
+    [ -f "$GG/ro/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GG/ro/docs/generated/a.html" ] \
+        && [ -f "$GG/ro/new_feature.py" ] && [ -f "$GG/ro/.env" ] && [ -f "$GG/ro/p_1.1/p_1.1_bom.json" ] \
+        && [ ! -e "$GG/ro/go.sum" ] && [ ! -e "$GG/state/new" ] \
+        && grep -q 'the git comparison is skipped' "$GG/ro.log" \
+        && pass "restore-only finishes a version 6 snapshot with the names alone and keeps what was made since" \
+        || fail "restore-only used the git list" "$(cd "$GG/ro" && git status --porcelain --ignored 2>&1 | tr '\n' ' ') $(grep 'source' "$GG/ro.log")"
+    # guard_snapshot and guard_restore on their own, with git used in between.
+    sed -n '/^GUARD_DIR=""/,/^# Supervised execution/p' "$LIB/build-prep.sh" > "$GG/guard-funcs.sh"
+    gg_run() {  # gg_run DIR 'commands during the scan'
+        ( cd "$1" && SRC="$1" OUT="$GG/none_bom.json" sh -c '
+            log() { echo "[build-prep] $*"; }; opted_out() { return 1; }; . "$1"
+            guard_snapshot; eval "$2"; guard_restore' _ "$GG/guard-funcs.sh" "$2" ) 2>&1
+    }
+    # A path git tracked at the snapshot is kept even when it is ignored and
+    # untracked afterwards (git add, then git reset or git rm --cached).
+    gg_tree "$GG/idx"
+    ( cd "$GG/idx" && echo mine > new.py && git add new.py && echo mine > kept.log && git add -f kept.log )
+    gg_run "$GG/idx" 'git reset -q -- new.py; git rm -q --cached kept.log' > "$GG/idx.log"
+    [ -f "$GG/idx/new.py" ] && [ -f "$GG/idx/kept.log" ] \
+        && pass "paths tracked at the snapshot and untracked during the scan are kept" \
+        || fail "a path tracked at the snapshot was removed" "$(cat "$GG/idx.log")"
+    # A quoted name is left; a new link to a folder outside goes, the folder stays.
+    gg_tree "$GG/q"; mkdir -p "$GG/outside"; echo keep > "$GG/outside/target.txt"
+    gg_run "$GG/q" 'printf x > "we\"ird.log"; ln -s "'"$GG/outside"'" link.log; ln -s "'"$GG/outside/target.txt"'" file.log' > "$GG/q.log"
+    [ -f "$GG/q/we\"ird.log" ] && grep -q 'WARN: 1 new ignored path(s) whose names git quotes were left in place' "$GG/q.log" \
+        && pass "a new ignored path whose name git quotes is left and counted" \
+        || fail "the quoted name" "$(cat "$GG/q.log"; ls "$GG/q")"
+    [ ! -e "$GG/q/link.log" ] && [ ! -L "$GG/q/link.log" ] && [ ! -L "$GG/q/file.log" ] \
+        && [ -f "$GG/outside/target.txt" ] \
+        && pass "a new link that points outside the tree is removed and its target is kept" \
+        || fail "the outside link" "$(ls -la "$GG/q" "$GG/outside")"
+    # guard_git_new: a folder git now lists whole, with a path below it listed
+    # before, is not new; neither is a path below a folder listed before.
+    printf 'a/b/c\nd/\n' > "$GG/gn.before"; printf 'a/\nd/e.log\nf/\n' > "$GG/gn.after"
+    [ "$(sh -c '. "$1"; guard_git_new "$2" "$3"' _ "$GG/guard-funcs.sh" "$GG/gn.before" "$GG/gn.after")" = "f" ] \
+        && pass "guard_git_new keeps a folder with a path listed below it and a path below a listed folder" \
+        || fail "guard_git_new" "$(sh -c '. "$1"; guard_git_new "$2" "$3"' _ "$GG/guard-funcs.sh" "$GG/gn.before" "$GG/gn.after")"
+else
+    echo "  (skip: no git here for the git-list checks)"
 fi
 # The CLI and the web UI drop their record when the cdxgen container never
 # took a snapshot, and keep one that has it (an interrupted run).

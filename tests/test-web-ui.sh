@@ -2790,6 +2790,20 @@ else
     fail "_component-versions.template.csv missing from ARTIFACT_SUFFIXES"
 fi
 
+echo "== components remaining list is a listed artifact, an incomplete leftover is not =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert "fw_1.0_components.remaining.cdx.json".endswith(server.ARTIFACT_SUFFIXES)
+assert not "fw_1.0_bom.json.incomplete".endswith(server.ARTIFACT_SUFFIXES)
+PY
+then
+    pass "_components.remaining.cdx.json is listed and _bom.json.incomplete is not"
+else
+    fail "_components.remaining.cdx.json or _bom.json.incomplete listed wrongly in ARTIFACT_SUFFIXES"
+fi
+
 echo "== purl attached to vulnerability rows (security_summary) =="
 # Two different components (different ecosystems) can share a name and
 # installed version by coincidence. Without the purl on each row, a consumer

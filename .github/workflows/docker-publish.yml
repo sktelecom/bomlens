@@ -779,11 +779,11 @@ jobs:
     needs: build-cpe-index
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     # `grype db update` downloads a ~1.8 GB DB at build time, once per
-    # platform. Measured multi-arch build time: ~23 min. Plus ~2 min for the
-    # arm64 tool/scan smoke test below and the re-pulls (syft attest, Trivy
-    # scan) against a ~0.7 GB compressed image. 60 min is roughly double the
-    # observed worst case.
-    timeout-minutes: 60
+    # platform. Measured over the last releases: the multi-arch build takes 21
+    # to 40 min, the arm64 tool/scan smoke test below 11 to 18, and the re-pulls
+    # (syft attest, Trivy scan) of a ~0.7 GB compressed image a few more. 90 min
+    # leaves room above the slowest of each together.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write

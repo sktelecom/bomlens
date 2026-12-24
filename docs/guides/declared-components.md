@@ -127,7 +127,14 @@ Your own build outputs are not published to a package repository, so they have n
 - it has a SHA-512, which BomLens computes from its `bomlens:artifact` file (or every one of its nested files has one)
 - it was added by the declaration file in this same scan
 
-Such components are listed by name on the advisory row "First-party components identified by supplier and SHA-512 instead of a purl". A `third-party` component still needs a purl, and nothing is exempted when an SBOM is checked with `--analyze`, even one that marks components `first-party`. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
+Such components are listed by name on the advisory row "First-party components identified by supplier and SHA-512 instead of a purl".
+
+Under `skt-submission` two more rules apply, the same ones SK Telecom uses when it receives the SBOM:
+
+- An SBOM checked with `--analyze`, or combined with `--merge`, is judged by what it states. A `first-party` component with a supplier and a SHA-512 needs no purl there either. It must have no purl at all: one with `pkg:generic` fails, so leave `purl` out of the declaration.
+- A vendor binary from no public repository, such as a chip vendor's driver, needs no purl when it is marked `third-party` and has a name, a version, a supplier and a SHA-512. Name the delivered file in `bomlens:artifact` to get the SHA-512. For a [Yocto image](yocto.md) a SHA-256 is enough, because builds before 6.1 record no SHA-512. It is listed on the advisory row "Vendor components identified by name, version, supplier and SHA-512 instead of a purl". An open source component needs its upstream purl even when a vendor delivered it.
+
+In the other profiles a `third-party` component still needs a purl, and nothing is exempted under `--analyze`. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
 
 ## Checking the SBOM against BSI TR-03183-2
 

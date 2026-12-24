@@ -5,6 +5,7 @@ import {
   BookIcon,
   LinkExternalIcon,
   ListUnorderedIcon,
+  MarkGithubIcon,
   CommandPaletteIcon,
   GlobeIcon,
   HistoryIcon,
@@ -30,7 +31,7 @@ import { useTranslation } from "react-i18next";
 import { Marker } from "@/components/ui/marker";
 import { severityFg, severityShape } from "@/components/primer/display";
 import { demoInstallUrl, demoUrl, docsUrl, IS_STATIC_DEMO, releaseNotesUrl } from "@/lib/demo";
-import { ISSUE_FORM_URL } from "@/lib/diagnostics";
+import { ISSUE_FORM_URL, REPOSITORY_URL } from "@/lib/diagnostics";
 import { type RecentScanLink } from "@/lib/nav";
 import { scanHash } from "@/lib/route";
 import { type ProjectName } from "@/lib/scanTitle";
@@ -328,8 +329,8 @@ function RecentMenu({
 
 /**
  * First scan, documentation, the demo, the keyboard shortcuts, what
- * changed, reporting a problem, and which version is running. On a compact top
- * bar it also carries the language choice.
+ * changed, reporting a problem, the repository, and which version is
+ * running. On a compact top bar it also carries the language choice.
  */
 function HelpMenu({
   version,
@@ -456,6 +457,13 @@ function HelpMenu({
                 {external}
               </ActionList.LinkItem>
             )}
+            <ActionList.LinkItem href={REPOSITORY_URL} {...ext} data-testid="help-repository">
+              <ActionList.LeadingVisual>
+                <MarkGithubIcon />
+              </ActionList.LeadingVisual>
+              {t("nav.helpRepository")}
+              {external}
+            </ActionList.LinkItem>
             {withLanguage && (
               <>
                 <ActionList.Divider />

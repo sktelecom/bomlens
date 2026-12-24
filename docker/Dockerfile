@@ -605,6 +605,11 @@ LABEL com.sktelecom.sbom.firmware-tools="${SBOM_FIRMWARE}" \
 
 COPY entrypoint.sh /usr/local/bin/run-scan
 COPY lib/ /usr/local/lib/sbom/
+# The firmware scan runs cve-bin-tool through cve-bin-tool-checkers.py, which
+# patches it; a cve-bin-tool release that moved what it patches fails the build.
+RUN if [ "$SBOM_FIRMWARE" = "true" ]; then \
+      python3 /usr/local/lib/sbom/cve-bin-tool-checkers.py --self-check; \
+    fi
 # The offline review page's script and stylesheet (the web UI's review screen,
 # built apart): `snippet-review.py page` writes them into one HTML file. The
 # build fails without them, so an image never writes scans without that page.
