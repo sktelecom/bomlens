@@ -1571,6 +1571,150 @@ D="$WORK/osl-off"; mkdir -p "$D"; osl_run "$D" BOMLENS_OS_LICENSES=false
     && pass "BOMLENS_OS_LICENSES=false: no Trivy, the hashes are still dropped, the step is disabled" \
     || fail "off: trivy run $([ -e "$D/trivy-argv" ] && echo yes || echo no), libc6 $(lic "$D" libc6)" "$(osl_step "$D")"
 
+echo "== a components or declaration template passed back filled in =="
+# The template a delivered-filesystem scan writes, filled in where it was
+# written and passed back with --components (the CLI hands the container a
+# copy): the sweep and the run leave it as it is, the programs still unlisted
+# go to _components.remaining.cdx.json, and the result manifest matches what
+# is on disk. delivered-files.py and apply-declared-components.py are stubbed.
+CTLIB="$WORK/lib-ct"; rm -rf "$CTLIB"; cp -R "$ROOT_DIR/docker/lib" "$CTLIB"
+cat > "$CTLIB/delivered-files.py" <<'STUB'
+import json, os, sys
+if len(sys.argv) > 4 and sys.argv[1] == "template":
+    if os.environ.get("CT_STUB_FAIL"):
+        sys.exit(1)
+    with open(sys.argv[4], "w") as fh:
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"name": "still-unlisted"}]}, fh)
+STUB
+printf 'import sys\nsys.exit(0)\n' > "$CTLIB/apply-declared-components.py"
+# As the CLI runs it: the container works in another folder (/src) and its
+# files are copied to the output folder afterwards, so a fresh one each run.
+ct_run() {  # ct_run <output dir> [VAR=value ...]
+    local d="$1" c; shift
+    c="$(mktemp -d "$WORK/ct-cwd.XXXXXX")"
+    ( cd "$c" && env PATH="$OSL/bin:$WORK/bin:$PATH" MODE=ROOTFS TARGET_DIR="$OSL/rootfs" OSL_TRIVY_ARGV="$d/trivy-argv" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$CTLIB" BOMLENS_ARTIFACT_CLEANUP=1 \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        "$@" bash "$ENTRY" ) > "$d.log" 2>&1
+    rm -rf "$c"
+}
+ct_sha() { jq -r --arg p "$2" '.outputs[] | select(.path == $p) | .sha256' "$1/bomlens-result.json" 2>/dev/null; }
+ct_disk() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+D="$WORK/ct-filled"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"telcod","properties":[{"name":"bomlens:origin","value":"first-party"}]}]}\n' \
+    > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-filled.in.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-filled.in.json"
+cmp -s "$WORK/ct-filled.in.json" "$D/demo_1.0_components.template.cdx.json" \
+    && jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.remaining.cdx.json" >/dev/null 2>&1 \
+    && [ "$(ct_sha "$D" demo_1.0_components.template.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.template.cdx.json")" ] \
+    && [ "$(ct_sha "$D" demo_1.0_components.remaining.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.remaining.cdx.json")" ] \
+    && pass "a filled-in components template passed back is kept, the programs still unlisted go to _components.remaining.cdx.json, and the manifest matches both files" \
+    || fail "components template passed back: $(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)" "$(jq -c '[.outputs[] | select(.path | test("components"))]' "$D/bomlens-result.json" 2>&1)"
+# Three runs: the template written, filled in and passed back (the remaining
+# list written), then only the filled-in remaining list passed back. Both
+# filled files stay as they are, and the new list is not written over either.
+D="$WORK/ct-three"; mkdir -p "$D"
+ct_run "$D"
+ct_first=$(jq -r '.components[0].name' "$D/demo_1.0_components.template.cdx.json" 2>/dev/null)
+ct_fill() { jq -c --arg o "$2" '.components |= map(.properties = [{"name":"bomlens:origin","value":$o}])' "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+ct_fill "$D/demo_1.0_components.template.cdx.json" first-party; cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-three.t.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-three.t.json"
+ct_second=$([ -f "$D/demo_1.0_components.remaining.cdx.json" ] && echo yes)
+ct_fill "$D/demo_1.0_components.remaining.cdx.json" third-party; cp "$D/demo_1.0_components.remaining.cdx.json" "$WORK/ct-three.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-three.r.json"
+{ [ "$ct_first" = still-unlisted ] && [ "$ct_second" = yes ] \
+    && cmp -s "$WORK/ct-three.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && cmp -s "$WORK/ct-three.r.json" "$D/demo_1.0_components.remaining.cdx.json" \
+    && grep -q "demo_1.0_components.remaining.cdx.json was passed back with --components and demo_1.0_components.template.cdx.json is filled in too" "$D.log" \
+    && [ "$(ct_sha "$D" demo_1.0_components.template.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.template.cdx.json")" ]; } \
+    && pass "with only the filled-in remaining list passed back, the filled-in template is neither swept nor written over, and a warning names both" \
+    || fail "three runs of a components template" "first=$ct_first second=$ct_second $(grep WARN "$D.log" | tail -3)"
+# The remaining list passed back while the template beside it is still
+# unfilled: the new list goes to the template name.
+D="$WORK/ct-unfilled"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"r","properties":[{"name":"bomlens:origin","value":"third-party"}]}]}\n' > "$D/demo_1.0_components.remaining.cdx.json"
+cp "$D/demo_1.0_components.remaining.cdx.json" "$WORK/ct-unfilled.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-unfilled.r.json"
+cmp -s "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json" \
+    && jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.template.cdx.json" >/dev/null 2>&1 \
+    && pass "the remaining list passed back is kept, and the new list replaces an unfilled template" \
+    || fail "remaining list passed back beside an unfilled template" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# A supplier name (or a version) filled in counts as filled in, origin or not.
+D="$WORK/ct-supplier"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","supplier":{"name":"Acme"},"properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-supplier.t.json"
+cp "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json"; cp "$WORK/ct-unfilled.r.json" "$WORK/ct-supplier.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-supplier.r.json"
+cmp -s "$WORK/ct-supplier.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && grep -q "demo_1.0_components.template.cdx.json is filled in too" "$D.log" \
+    && pass "a template with only a supplier name filled in is not written over" \
+    || fail "template with a supplier name" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# The step that lists the programs fails: the unfilled template there was stays.
+D="$WORK/ct-stepfail"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-stepfail.t.json"
+cp "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json"; cp "$WORK/ct-unfilled.r.json" "$WORK/ct-stepfail.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-stepfail.r.json" CT_STUB_FAIL=1
+cmp -s "$WORK/ct-stepfail.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && [ "$(jq -r '[.steps[] | select(.id == "delivered-files")][0].status' "$D/bomlens-result.json" 2>/dev/null)" = failed ] \
+    && pass "when the step that lists the programs fails, the unfilled template there was is left as it was" \
+    || fail "failed delivered-files step" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# A file of another name passed with --components: the template is written
+# afresh and an earlier remaining list is swept.
+D="$WORK/ct-filled"
+cp "$WORK/ct-filled.in.json" "$WORK/ct-other.in.json"; printf '\n' >> "$WORK/ct-other.in.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-other.in.json"
+jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.template.cdx.json" >/dev/null 2>&1 \
+    && [ ! -e "$D/demo_1.0_components.remaining.cdx.json" ] \
+    && pass "another --components file: the template is written again and an earlier remaining list is removed" \
+    || fail "another --components file" "$(ls "$D")"
+
+# The declaration template of an AI scan, filled in where it was written: the
+# run reads it and neither sweeps nor writes over it.
+ad_run() {  # ad_run <dir> <declaration> [hub folder]: in another folder, as the CLI runs it
+    local c; c="$(mktemp -d "$WORK/ad-cwd.XXXXXX")"
+    ( cd "$c" && env PATH="$WORK/bin:$PATH" MODE=AIDECLARE PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$1" \
+        BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" BOMLENS_ARTIFACT_CLEANUP=1 BOMLENS_HF_API_BASE="file://${3:-$WORK/no-hub}" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        AI_DECLARATION_FILE="$2" bash "$ENTRY" ) > "$1.log" 2>&1
+    rm -rf "$c"
+}
+D="$WORK/ad-filled"; mkdir -p "$D"
+ad_run "$D" "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json"
+if [ -s "$D/demo_1.0_ai-declaration.template.json" ]; then
+    cp "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json" "$D/demo_1.0_ai-declaration.template.json"
+    cp "$D/demo_1.0_ai-declaration.template.json" "$WORK/ad-filled.in.json"
+    ad_run "$D" "$WORK/ad-filled.in.json"
+    cmp -s "$WORK/ad-filled.in.json" "$D/demo_1.0_ai-declaration.template.json" \
+        && [ "$(ct_sha "$D" demo_1.0_ai-declaration.template.json)" = "$(ct_disk "$D/demo_1.0_ai-declaration.template.json")" ] \
+        && pass "a filled-in declaration template passed back is kept as written, and the manifest matches it" \
+        || fail "declaration template passed back" "$(tail -5 "$D.log")"
+    # Base models and datasets this scan finds that the kept file lacks are
+    # named: a local hub gives org/base-instruct a base model and org/open-ds
+    # a source dataset the declaration does not list.
+    AH="$WORK/ad-hub"; mkdir -p "$AH/models/org" "$AH/datasets/org"
+    echo '{"id":"org/base-instruct","cardData":{"license":"llama3.1","base_model":"org/base"}}' > "$AH/models/org/base-instruct.json"
+    echo '{"id":"org/base","cardData":{"license":"apache-2.0"}}' > "$AH/models/org/base.json"
+    for ad_ds in "open-ds|cc-by-4.0|[\"extended|org/upstream\"]" "upstream|cc-by-nc-4.0|[\"original\"]" "pii-ds|cc-by-4.0|[]"; do
+        jq -n --arg id "org/${ad_ds%%|*}" --arg lic "$(printf '%s' "$ad_ds" | cut -d'|' -f2)" --argjson src "${ad_ds#*|*|}" \
+            '{id:$id, sha:"5eed5eed00000000", private:false, gated:false, siblings:[], cardData:({license:$lic} + (if ($src|length)>0 then {source_datasets:$src} else {} end))}' \
+            > "$AH/datasets/org/${ad_ds%%|*}.json"
+    done
+    D="$WORK/ad-short"; mkdir -p "$D"
+    jq '.datasets |= map(select(.ref != "huggingface:org/upstream"))' "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json" \
+        > "$D/demo_1.0_ai-declaration.template.json"
+    cp "$D/demo_1.0_ai-declaration.template.json" "$WORK/ad-short.in.json"
+    ad_run "$D" "$WORK/ad-short.in.json" "$AH"
+    cmp -s "$WORK/ad-short.in.json" "$D/demo_1.0_ai-declaration.template.json" \
+        && grep -q "does not list: huggingface:org/upstream, org/base\." "$D.log" \
+        && pass "a kept declaration that lacks a base model and a dataset the scan found stays as written, and a warning names both" \
+        || fail "declaration lacking what the scan found" "$(grep WARN "$D.log" | tail -3)"
+else
+    fail "an AIDECLARE run wrote no declaration template" "$(tail -5 "$D.log")"
+fi
+
 echo "== IMAGE mode pins the later reads to the digest syft read =="
 # syft writes its source record through a template output; the stub copies a
 # recorded one (tests/fixtures/syft-source-*.json, from a real registry and a

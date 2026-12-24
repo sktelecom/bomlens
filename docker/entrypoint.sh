@@ -192,6 +192,31 @@ if [ -n "${COMPONENT_VERSIONS_FILE:-}" ] && [ -f "$COMPONENT_VERSIONS_FILE" ]; t
     fi
     unset _cv_copy
 fi
+# --components and --ai-declare: the same for the components template a
+# delivered-filesystem scan writes and the declaration template an AI scan
+# writes. Either can be passed back filled in where it was written, and is then
+# neither removed by the sweep below nor written over. A new declaration
+# template can name a dataset or base model the filled one lacks (the model
+# changed since); those are named in a warning below rather than in another
+# file, since the person adds them to the file they keep. The components
+# template lists the programs no package or declaration accounts for, and
+# _components.remaining.cdx.json is where that list goes while a filled-in
+# template is kept: when either name is passed back, neither is swept, and the
+# new list goes to the other name only when that file is absent or still
+# unfilled (see below).
+CT_INPUT_IS_TEMPLATE=false; CT_INPUT_IS_REMAINING=false; AD_INPUT_IS_TEMPLATE=false
+if [ -n "$HOST_OUTPUT_DIR" ] && command -v cmp >/dev/null 2>&1; then
+    for _ct_in in ${DECLARED_COMPONENTS_FILES:-}; do
+        [ -f "$_ct_in" ] || continue
+        cmp -s "$_ct_in" "$HOST_OUTPUT_DIR/${OUT_PREFIX}_components.template.cdx.json" && CT_INPUT_IS_TEMPLATE=true
+        cmp -s "$_ct_in" "$HOST_OUTPUT_DIR/${OUT_PREFIX}_components.remaining.cdx.json" && CT_INPUT_IS_REMAINING=true
+    done
+    if [ -n "${AI_DECLARATION_FILE:-}" ] && [ -f "$AI_DECLARATION_FILE" ] \
+       && cmp -s "$AI_DECLARATION_FILE" "$HOST_OUTPUT_DIR/${OUT_PREFIX}_ai-declaration.template.json"; then
+        AD_INPUT_IS_TEMPLATE=true
+    fi
+    unset _ct_in
+fi
 
 # Stale-artifact cleanup. A re-scan of the same project/version reuses this
 # folder (mkdir -p, never recreated: bomlens.sh and server.py's
@@ -229,6 +254,7 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _modelica.cdx.json _cocoapods.cdx.json _conda.cdx.json _version-catalog.cdx.json
     _security_cvebintool.json _security_grype.json _security_yocto.json
     _security_govulndb.json _security_trivy.json _component-versions.template.csv _components.template.cdx.json
+    _components.remaining.cdx.json
     _reachability.cdx.json _bom.refused.json _completeness.json
     _vendored_raw.json _vendored_review.html _vendored_review.ko.html _bom.reviewed.json
     _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
@@ -284,6 +310,10 @@ if [ -n "${BOMLENS_RUN_INPUT:-}" ] || [ "${BOMLENS_ARTIFACT_CLEANUP:-}" = "1" ];
             # cleanup.
             [ -n "$_dl_handed_rc" ] && [ "$_suf" = "_scancode.json" ] && continue
             [ "${CV_INPUT_IS_TEMPLATE:-false}" = true ] && [ "$_suf" = "_component-versions.template.csv" ] && continue
+            case "$_suf" in _components.template.cdx.json|_components.remaining.cdx.json)
+                { [ "${CT_INPUT_IS_TEMPLATE:-false}" = true ] || [ "${CT_INPUT_IS_REMAINING:-false}" = true ]; } && continue ;;
+            esac
+            [ "${AD_INPUT_IS_TEMPLATE:-false}" = true ] && [ "$_suf" = "_ai-declaration.template.json" ] && continue
             if [ -f "$_f" ]; then
                 rm -f "$_f"
                 _cleaned+=("$(basename "$_f")")
@@ -2580,10 +2610,50 @@ fi
 case "$SCAN_MODE" in
     ROOTFS|FIRMWARE|IMAGE)
         if [ -n "${DELIVERED_ROOT:-}" ] && [ -d "$DELIVERED_ROOT" ]; then
-            rm -f "${OUT_PREFIX}_components.template.cdx.json"
-            run_optional_step delivered-files python3 "$LIBDIR/delivered-files.py" template \
-                "$OUTPUT_FILE" "$DELIVERED_ROOT" "${OUT_PREFIX}_components.template.cdx.json" "${DELIVERED_SYFT:-}"
-            [ -f "${OUT_PREFIX}_components.template.cdx.json" ] && ARTIFACTS+=("${OUT_PREFIX}_components.template.cdx.json")
+            # Never over a list someone filled in (see CT_INPUT_IS_TEMPLATE
+            # above): with one of the two names passed back, the new list goes
+            # to the other one when that is absent or still unfilled, that
+            # is, no component in it has a bomlens:origin value, a supplier
+            # name or a version.
+            _ct_out="${OUT_PREFIX}_components.template.cdx.json"
+            _ct_in_name=""
+            if [ "$CT_INPUT_IS_TEMPLATE" = true ] && [ "$CT_INPUT_IS_REMAINING" = true ]; then
+                _ct_out=""
+            elif [ "$CT_INPUT_IS_TEMPLATE" = true ]; then
+                _ct_out="${OUT_PREFIX}_components.remaining.cdx.json"; _ct_in_name="${OUT_PREFIX}_components.template.cdx.json"
+            elif [ "$CT_INPUT_IS_REMAINING" = true ]; then
+                _ct_in_name="${OUT_PREFIX}_components.remaining.cdx.json"
+            fi
+            # The file to keep is the one in the output folder: a scan that is
+            # not post-processing runs in another folder (/src) and has its
+            # files copied there afterwards (sync_artifacts).
+            if [ -n "$_ct_in_name" ] && [ -e "${HOST_OUTPUT_DIR:-.}/$_ct_out" ] \
+               && ! jq -e 'def set: . != null and (tostring) != "";
+                       [.components[]? | select(any(.properties[]?; .name == "bomlens:origin" and (.value | set))
+                                                or (.supplier.name | set) or (.version | set))] | length == 0' \
+                       "${HOST_OUTPUT_DIR:-.}/$_ct_out" >/dev/null 2>&1; then
+                echo "[WARN] $_ct_in_name was passed back with --components and $_ct_out is filled in too, so programs that belong to no package are not listed again. Pass both files with --components to apply both." >&2
+                _ct_out=""
+            elif [ -z "$_ct_out" ]; then
+                echo "[WARN] both component lists of an earlier scan were passed back with --components, so programs that belong to no package are not listed again." >&2
+            fi
+            if [ -n "$_ct_out" ]; then
+                # Written aside first (under its own name, which the step
+                # prints), so a step that fails leaves the list there was. A
+                # step that finished with nothing to list removes it, and an
+                # unfilled list kept through the sweep is replaced the same way.
+                _ct_tmp="$(mktemp -d)"
+                run_optional_step delivered-files python3 "$LIBDIR/delivered-files.py" template \
+                    "$OUTPUT_FILE" "$DELIVERED_ROOT" "$_ct_tmp/$_ct_out" "${DELIVERED_SYFT:-}"
+                if [ -f "$_ct_tmp/$_ct_out" ]; then
+                    mv -f "$_ct_tmp/$_ct_out" "$_ct_out" && ARTIFACTS+=("$_ct_out")
+                elif [ "$OPTIONAL_STEP_STATUS" = ok ]; then
+                    rm -f "$_ct_out"
+                    [ -z "$_ct_in_name" ] || [ -z "$HOST_OUTPUT_DIR" ] || rm -f "$HOST_OUTPUT_DIR/$_ct_out"
+                fi
+                rm -rf "$_ct_tmp"
+            fi
+            unset _ct_out _ct_in_name _ct_tmp
         else
             echo "[WARN] the delivered files could not be read (reason above), so programs that belong to no package were not checked and no component template is written." >&2
         fi
@@ -3791,8 +3861,23 @@ if [ "$AI_MODEL_SCAN" = "true" ] && [ "${GENERATE_SPDX3:-true}" != "false" ]; th
         ARTIFACTS+=("$SPDX3_FILE" "${OUT_PREFIX}_spdx3-check.json" "${OUT_PREFIX}_spdx3-check.md")
         # The empty declaration for this scan: the fields a person fills, for
         # the datasets and base models this scan found. Edit it and pass it
-        # back with --ai-declare.
-        if python3 "$LIBDIR/convert-to-spdx3-ai.py" template --bom "$OUTPUT_FILE" --out-dir . \
+        # back with --ai-declare. Not over a filled-in one passed back (see
+        # AD_INPUT_IS_TEMPLATE above), which stays as it is; what a new one
+        # would name that it lacks is said in a warning.
+        # Not listed in ARTIFACTS then: sync_artifacts copies from the folder
+        # this runs in, which is not always the output folder.
+        if [ "$AD_INPUT_IS_TEMPLATE" = true ]; then
+            _ad_tmp="$(mktemp -d)"
+            if python3 "$LIBDIR/convert-to-spdx3-ai.py" template --bom "$OUTPUT_FILE" --out-dir "$_ad_tmp" \
+                   "--prefix=$OUT_PREFIX" 2>/dev/null; then
+                _ad_new="$(jq -nr --slurpfile old "$AI_DECLARATION_FILE" \
+                    --slurpfile new "$_ad_tmp/${OUT_PREFIX}_ai-declaration.template.json" '
+                    def refs: [(.model.baseModels[]?.ref), (.datasets[]?.ref)] | map(select(type == "string" and . != ""));
+                    (($new[0] | refs) - ($old[0] | refs)) | unique | join(", ")' 2>/dev/null)"
+                [ -z "$_ad_new" ] || echo "[WARN] this scan found base models or datasets that ${OUT_PREFIX}_ai-declaration.template.json, passed back with --ai-declare, does not list: ${_ad_new}. Add them to the file and run again." >&2
+            fi
+            rm -rf "$_ad_tmp"; unset _ad_tmp _ad_new
+        elif python3 "$LIBDIR/convert-to-spdx3-ai.py" template --bom "$OUTPUT_FILE" --out-dir . \
                "--prefix=$OUT_PREFIX" 2>/dev/null; then
             ARTIFACTS+=("${OUT_PREFIX}_ai-declaration.template.json")
         fi
