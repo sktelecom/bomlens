@@ -7,11 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.17.0] - 2026-12-25
+
 ### Added
 
 - `binarykb.py build --declared-copies` reads a tab-separated list of files that hold code of another component where the copy rules cannot tell the way. Each listed file gives up only the strings the original component keeps, so no string is left without an owner, and the build log gives for each row the strings it removed, the releases that gave some up and the releases it checked. In a path, `*` and `?` match any characters and one character within one folder or file name. A list with an unknown component, a row without a field for every column of the header, a path that is absolute, starts with a drive letter or goes up, a version range with a bound that has no version or bounds not joined by single commas, a duplicate row, a component named as its own original or a row that matches no file stops the build.
 - The Help menu in the web UI and in the desktop app links to the GitHub repository.
-- A conformance check of an SBOM given to `--analyze` now notes which declared first-party components it counts as missing a purl, though they are exempt only in the run that generated the SBOM. The note is in the report, the supplier message and the JSON (`declaredFirstPartyNotExempt`, the count only); the result is unchanged.
+- `--maven-args "<args>"` (or `BOMLENS_MAVEN_ARGS`) passes profiles, `-D` properties and module selection to the Maven runs of a source scan. Options that would change what the scan reads or writes are refused before it starts ([CLI reference](docs/reference/cli.md)).
+- A conformance check of an SBOM given to `--analyze` under a profile other than `skt-submission` now notes which declared first-party components it counts as missing a purl, though they are exempt only in the run that generated the SBOM. The note is in the report, the supplier message and the JSON (`declaredFirstPartyNotExempt`, the count only); the result is unchanged.
 
 ### Changed
 
@@ -23,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Under `skt-submission`, a `third-party` component from no public repository, such as a chip vendor's driver, is accepted without a purl when it has a name, a version, a supplier and a SHA-512, and is listed on an advisory row. A component with `pkg:generic` still fails.
 - Under `skt-submission`, a declared vendor component without a purl that lacks its version, supplier or SHA-512 fails in firmware, root filesystem, binary and Yocto scans too, where it used to be a warning. Components those scans find themselves still warn. In the SBOM of a Yocto build a SHA-256 is accepted for a vendor component, because Yocto 5.x records no SHA-512.
 - Under `skt-submission`, the entry `--merge` keeps for each SBOM it combined no longer fails PURL coverage. The entries are listed on an advisory row, and a layer whose SBOM listed no package fails.
+- A Maven source scan uses a newer Java image than 21 when the root `pom.xml` compiles for a newer release, or when its Enforcer or Toolchains configuration does not admit Java 21. `CDXGEN_JAVA_IMAGE` still takes precedence.
 
 ### Fixed
 
