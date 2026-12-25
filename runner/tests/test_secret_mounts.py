@@ -22,6 +22,8 @@ SETTINGS = "/bomlens-settings/m2/settings.xml"
 GRADLE_PROPERTIES = "/bomlens-settings/gradle/gradle.properties"
 SETTINGS_SECURITY = "/bomlens-settings/m2/settings-security.xml"
 REF = SecretRef("scan-maven", "settings.xml")
+GRADLE_REF = SecretRef("scan-gradle", "gradle.properties")
+INIT_SCRIPT = "/bomlens-settings/gradle/init.gradle"
 
 
 class SecretBackend(FakeBackend):
@@ -49,24 +51,30 @@ class Policy(unittest.TestCase):
         self.ws.cleanup()
 
     def test_file_roles_take_a_secret(self):
-        self.assertEqual(SECRET_FILE_ROLES, ("maven-settings", "maven-settings-security"))
+        self.assertEqual(SECRET_FILE_ROLES, ("maven-settings", "maven-settings-security", "gradle-properties",
+                                             "gradle-init-script", "gradle-init-script-kts"))
         for role in SECRET_FILE_ROLES:
             policy = self.ws.policy(caller_mounts={role: REF})
             self.assertEqual(policy.secret_mount_roles, (role,))
 
-    def test_gradle_file_roles_refuse_a_secret(self):
+    def test_gradle_file_roles_take_a_secret_or_a_path(self):
         for role in ("gradle-properties", "gradle-init-script", "gradle-init-script-kts"):
-            with self.assertRaises(PolicyError, msg=role) as caught:
-                self.ws.policy(caller_mounts={role: REF})
-            self.assertIn("takes a workspace path", str(caught.exception))
-            self.assertNotIn("scan-maven", str(caught.exception))
-            self.ws.policy(caller_mounts={role: self.ws.root / "cfg" / "x"})
+            self.assertEqual(self.ws.policy(caller_mounts={role: GRADLE_REF}).secret_mount_roles, (role,))
+            self.assertEqual(self.ws.policy(caller_mounts={role: self.ws.root / "cfg" / "x"}).secret_mount_roles, ())
 
     def test_every_secret_role_is_a_read_only_settings_file(self):
-        from bomlens_runner.plan import CALLER_ROLES, SETTINGS_ROLES
+        from bomlens_runner.plan import CALLER_ROLES, GRADLE_FILE_ROLES, SETTINGS_ROLES
         self.assertTrue(set(SECRET_FILE_ROLES) <= set(SETTINGS_ROLES) <= CALLER_ROLES)
-        self.assertFalse(any(r.startswith("gradle-") for r in SECRET_FILE_ROLES))
+        self.assertTrue(set(GRADLE_FILE_ROLES) <= set(SECRET_FILE_ROLES))
         self.assertNotIn("maven-repository", SECRET_FILE_ROLES)
+        self.assertNotIn("gradle-init", SECRET_FILE_ROLES)
+
+    def test_the_gradle_init_folder_refuses_a_secret(self):
+        with self.assertRaises(PolicyError) as caught:
+            self.ws.policy(caller_mounts={"gradle-init": GRADLE_REF})
+        self.assertIn("not a file role", str(caught.exception))
+        self.assertIn("gradle-init", str(caught.exception))
+        self.assertNotIn("scan-gradle", str(caught.exception))
 
     def test_folder_roles_refuse_a_secret(self):
         for role in ("cache-maven", "cache-gradle", "maven-repository", "gradle-init", "gradle-cache",
@@ -186,6 +194,38 @@ class Orchestration(unittest.TestCase):
         self.assertEqual(vols["caller-secret-0"]["secret"]["items"],
                          [{"key": "settings.xml", "path": SECRET_FILE, "mode": 0o400}])
         self.assertEqual(vols["workspace"]["persistentVolumeClaim"], {"claimName": "pvc-workspace", "readOnly": False})
+
+    def test_gradle_files_from_secrets_in_one_job(self):
+        init = SecretRef("scan-gradle-init", "init.gradle")
+        backend = SecretBackend(self.ws.root)
+        self.scan(backend, self.ws.policy(caller_mounts={"maven-settings": REF, "gradle-properties": GRADLE_REF,
+                                                         "gradle-init-script": init}))
+        spec = backend.spec("engine-stage1")
+        self.assertEqual(spec.secret_roles, ("maven-settings", "gradle-properties", "gradle-init-script"))
+        mounts = {m.target: m for m in spec.mounts}
+        self.assertEqual(mounts[GRADLE_PROPERTIES],
+                         b.MountSpec(GRADLE_PROPERTIES, b.VOLUME_SECRET, "", True, GRADLE_REF, "gradle-properties"))
+        self.assertEqual(mounts[INIT_SCRIPT],
+                         b.MountSpec(INIT_SCRIPT, b.VOLUME_SECRET, "", True, init, "gradle-init-script"))
+        pod = job_manifest(spec, OPTS)["spec"]["template"]["spec"]
+        vols = {v["name"]: v["secret"] for v in pod["volumes"] if "secret" in v}
+        by_target = {m["mountPath"]: m for m in pod["containers"][0]["volumeMounts"]}
+        for target, ref in ((SETTINGS, REF), (GRADLE_PROPERTIES, GRADLE_REF), (INIT_SCRIPT, init)):
+            entry = by_target[target]
+            self.assertEqual((entry["readOnly"], entry["subPath"]), (True, SECRET_FILE), target)
+            self.assertEqual(vols[entry["name"]], {"secretName": ref.name, "optional": False, "defaultMode": 0o400,
+                                                   "items": [{"key": ref.key, "path": SECRET_FILE, "mode": 0o400}]})
+        self.assertEqual(len(vols), 3)
+        with_secret = [s.component for s in backend.specs if any(m.volume == b.VOLUME_SECRET for m in s.mounts)]
+        self.assertEqual(with_secret, ["engine-stage1"])
+
+    def test_a_gradle_secret_name_and_key_stay_out_of_the_result(self):
+        backend = SecretBackend(self.ws.root)
+        result = self.scan(backend, self.ws.policy(caller_mounts={"gradle-properties": GRADLE_REF}))
+        self.assertNotIn("scan-gradle", json.dumps(result.as_metadata()))
+        for f in result.output_dir.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(b"scan-gradle", f.read_bytes(), f.name)
 
     def test_only_stage1_with_a_secret_has_a_mount_wait(self):
         from bomlens_runner.policy import Timeouts
@@ -432,6 +472,18 @@ class Docker(unittest.TestCase):
         self.assertEqual(cli.calls, [])
         self.assertIn("workspace path", str(caught.exception))
         self.assertNotIn("scan-maven", str(caught.exception))
+
+    def test_docker_refuses_a_gradle_secret(self):
+        from test_docker import FakeCli
+        backend = DockerBackend(DockerOptions(workspace="scan-workspace"))
+        cli = FakeCli()
+        backend.cli = cli
+        with self.assertRaises(PolicyError) as caught:
+            run_source_scan(self.ws.policy(caller_mounts={"gradle-properties": GRADLE_REF}), backend, scan_id="s1",
+                            project="demo", version="1.0", scan_dir=self.ws.scan_dir, source=self.ws.source)
+        self.assertEqual(cli.calls, [])
+        self.assertIn("gradle-properties", str(caught.exception))
+        self.assertNotIn("scan-gradle", str(caught.exception))
 
     def test_a_secret_mount_spec_is_refused_by_the_docker_backend(self):
         backend = DockerBackend(DockerOptions(workspace="scan-workspace"))

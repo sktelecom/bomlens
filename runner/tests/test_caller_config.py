@@ -468,6 +468,28 @@ class Record(Base):
         self.assertEqual([(e["role"], e["reason"]) for e in seen["entries"]],
                          [("maven-settings", "mount-problem"), ("gradle-properties", "stage1-not-started")])
 
+    def test_a_mount_problem_names_a_gradle_secret_role(self):
+        class SecretBackend(FakeBackend):
+            secret_mounts = True
+        self.backend = SecretBackend(self.ws.root)
+        self.backend.outcomes["engine-stage1"] = b.ContainerOutcome(
+            start_error="Kubernetes: the Pod did not start in time (mount problem: its volumes, among them the "
+                        "Secret mounts of gradle-properties, or its sandbox were not set up after 120 s)")
+        seen = {}
+        original = self.backend.run
+
+        def run(spec, on_line, cancelled):
+            if spec.component == "engine-stage2":
+                seen.update(json.loads((self.backend.local(spec, "/host-output") / STAGE1_CONFIG_NAME).read_text()))
+            return original(spec, on_line, cancelled)
+        self.backend.run = run
+        conf = self.settings()
+        self.scan(self.ws.policy(caller_mounts={"maven-settings": conf["maven-settings"],
+                                                "gradle-properties": SecretRef("scan-gradle", "gradle.properties")}))
+        self.assertEqual([(e["role"], e["status"], e["reason"]) for e in seen["entries"]],
+                         [("maven-settings", "not_mounted", "stage1-not-started"),
+                          ("gradle-properties", "not_mounted", "mount-problem")])
+
     def test_start_errors_are_masked(self):
         self.backend.outcomes["engine-stage1"] = b.ContainerOutcome(
             start_error="pull of registry.example/x failed: https://u:STARTPW-5@registry.example token=TOK-START-1")
