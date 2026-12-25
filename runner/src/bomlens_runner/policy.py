@@ -10,6 +10,7 @@ plan, or named here by the caller and allowed for that container.
 
 from __future__ import annotations
 
+import os
 import re
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
@@ -32,10 +33,18 @@ class SecretRef:
     key: str
 
     def __post_init__(self):
-        if not re.fullmatch(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?", self.name or ""):
+        # A Secret is always read from the Pod's own namespace: the name is a
+        # DNS subdomain (RFC 1123) and cannot name another namespace. The key
+        # follows Kubernetes' rule for Secret data keys.
+        name, key = self.name, self.key
+        if not isinstance(name, str) or len(name) > 253 or not _SECRET_NAME_RE.fullmatch(name):
             raise PolicyError("secret name is not valid")
-        if not re.fullmatch(r"[-._a-zA-Z0-9]{1,253}", self.key or ""):
+        if (not isinstance(key, str) or not re.fullmatch(r"[-._a-zA-Z0-9]{1,253}", key)
+                or key in (".", "..") or key.startswith("..")):
             raise PolicyError("secret key is not valid")
+
+
+_SECRET_NAME_RE = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 
 
 @dataclass(frozen=True)
@@ -196,9 +205,11 @@ class RunnerPolicy:
     stage1_env: Mapping[str, object] = field(default_factory=dict)
     stage2_env: Mapping[str, object] = field(default_factory=dict)
     image_env: Mapping[str, object] = field(default_factory=dict)
-    # Folders or files for the caller's mount roles (cache-maven,
-    # maven-settings, ...), under the workspace volume.
-    caller_mounts: Mapping[str, Path] = field(default_factory=dict)
+    # The source of each of the caller's mount roles (cache-maven,
+    # maven-settings, ...): a folder or file under the workspace volume, or,
+    # for a role in SECRET_FILE_ROLES, a SecretRef to one key of a Kubernetes
+    # Secret in the Job's namespace, which only the Kubernetes backend mounts.
+    caller_mounts: Mapping[str, "Path | SecretRef"] = field(default_factory=dict)
     # A PEM file of extra CA certificates under the workspace volume, for a
     # proxy that inspects TLS. An image scan, and stage 1 and stage 2 of a
     # source scan, mount it read-only and point BOMLENS_EXTRA_CA_CERTS at it.
@@ -238,10 +249,24 @@ class RunnerPolicy:
             self.stage2_env, STAGE_PASSTHROUGH_ALLOWED[2] | SCAN_OPTION_NAMES, "stage 2"))
         object.__setattr__(self, "image_env", _check_env(
             self.image_env, IMAGE_SCAN_NAMES, "image scan"))
-        from .plan import CALLER_ROLES
-        for role in self.caller_mounts:
+        from .plan import CALLER_ROLES, GRADLE_FILE_ROLES, SECRET_FILE_ROLES
+        for role, source in self.caller_mounts.items():
             if role not in CALLER_ROLES:
                 raise PolicyError(f"mount role {role} is not one the caller provides")
+            if isinstance(source, SecretRef):
+                if role in GRADLE_FILE_ROLES:
+                    raise PolicyError(f"mount role {role} takes a workspace path, not a Secret: the engine copies "
+                                      "Gradle settings files into the Gradle user home rather than reading them "
+                                      "where they are mounted")
+                if role not in SECRET_FILE_ROLES:
+                    raise PolicyError(f"mount role {role} is not a file role; it cannot come from a Secret")
+            elif not isinstance(source, (str, os.PathLike)) or not os.fspath(source):
+                raise PolicyError(f"mount role {role} needs a workspace path or a SecretRef")
+
+    @property
+    def secret_mount_roles(self) -> tuple[str, ...]:
+        """The caller roles whose source is a Kubernetes Secret key."""
+        return tuple(sorted(r for r, s in self.caller_mounts.items() if isinstance(s, SecretRef)))
 
     @property
     def stage1_allowed(self) -> tuple[str, ...]:

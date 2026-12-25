@@ -15,7 +15,7 @@ in-cluster API unless --api names another (for example a kubectl proxy at
 http://127.0.0.1:8001). On Docker, a SecretRef {"name": n, "key": k} is
 read from the runner's environment variable BOMLENS_SECRET_<N>_<K> (upper
 case, other characters as "_"); those variables never reach a docker child
-process.
+process. A caller mount that names a Secret is refused on Docker.
 The output folder and run status are printed as JSON; the exit code is 0 for
 a run that succeeded or succeeded degraded, 1 otherwise.
 """
@@ -39,10 +39,34 @@ from .orchestrator import run_image_scan, run_source_scan
 from .policy import Images, Limits, RunnerPolicy, SecretRef, Timeouts, Volume
 
 
+def _secret(value: dict, what: str) -> SecretRef:
+    """A {"secret": {"name": ..., "key": ...}} object as a SecretRef. A Secret
+    is named by name and key only: it is always in the Job's namespace."""
+    ref = value.get("secret") if len(value) == 1 else None
+    if not isinstance(ref, dict) or set(ref) != {"name", "key"}:
+        raise PolicyError(f"{what} names a Secret by its name and key only")
+    return SecretRef(ref["name"], ref["key"])
+
+
 def _env(raw: dict | None) -> dict:
     out = {}
     for name, value in (raw or {}).items():
-        out[name] = SecretRef(**value["secret"]) if isinstance(value, dict) and "secret" in value else value
+        out[name] = _secret(value, f"env {name}") if isinstance(value, dict) and "secret" in value else value
+    return out
+
+
+def _caller_mounts(raw: dict | None) -> dict:
+    """caller_mounts: a workspace path, or {"secret": {"name": ..., "key": ...}}, per role."""
+    if not isinstance(raw or {}, dict):
+        raise PolicyError("the policy's caller_mounts is not an object")
+    out: dict = {}
+    for role, value in (raw or {}).items():
+        if isinstance(value, dict):
+            out[role] = _secret(value, f"mount role {role}")
+        elif isinstance(value, str) and value:
+            out[role] = Path(value)
+        else:
+            raise PolicyError(f"mount role {role} needs a workspace path or a Secret")
     return out
 
 
@@ -93,7 +117,7 @@ def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOp
         stage1_env=_env(doc.get("stage1_env")), stage2_env=_env(doc.get("stage2_env")),
         image_env=_env(doc.get("image_env")),
         extra_ca_file=Path(doc["extra_ca_file"]) if doc.get("extra_ca_file") else None,
-        caller_mounts={k: Path(v) for k, v in (doc.get("caller_mounts") or {}).items()},
+        caller_mounts=_caller_mounts(doc.get("caller_mounts")),
         deep_license=doc.get("deep_license", False), deep_cve=doc.get("deep_cve", False),
     )
     if "docker" in doc:

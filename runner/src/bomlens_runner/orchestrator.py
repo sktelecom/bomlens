@@ -41,7 +41,7 @@ from .images import _split, check_image, image_target, require_allowed
 from .manifest import MANIFEST_NAME, EngineResult, load_manifest
 from .plan import (PLAN_FILE, PLAN_FILES_DIR, PROXY_ENV_NAMES, STAGE_PASSTHROUGH_ALLOWED, Plan, Stage,
                    is_registry_env, load_plan)
-from .policy import IMAGE_SCAN_NAMES, RUNNER_OWNED, SCAN_OPTION_NAMES, RunnerPolicy
+from .policy import IMAGE_SCAN_NAMES, RUNNER_OWNED, SCAN_OPTION_NAMES, RunnerPolicy, SecretRef
 
 STAGE1_LOG_NAME = "bomlens-stage1.log"
 STAGE1_LOG_MAX = 2 * 1024 * 1024
@@ -426,6 +426,10 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
     step; raising ScanCancelled from it (or cancel() turning true) stops the
     scan. on_log gets (stage, line) for every line a container prints.
     """
+    secret_roles = policy.secret_mount_roles
+    if secret_roles and not getattr(backend, "secret_mounts", False):
+        raise PolicyError(f"mount role {secret_roles[0]} comes from a Kubernetes Secret, which this backend "
+                          "does not mount; give a workspace path for it")
     backend.preflight()
     scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel)
     source = scan.confined(Path(source))
@@ -628,7 +632,13 @@ def _stage1_mounts(scan: _Scan, s1: Stage, source: Path, out_dir: Path, files_di
         elif m.role == "guard-state":
             mounts.append(scan.ws(guard_dir, m.target, False))
         elif m.role in scan.policy.caller_mounts:
-            mounts.append(scan.ws(Path(scan.policy.caller_mounts[m.role]), m.target, m.read_only))
+            source = scan.policy.caller_mounts[m.role]
+            if isinstance(source, SecretRef):
+                # RunnerPolicy took a Secret only for a one-file settings
+                # role, which the plan check keeps read-only.
+                mounts.append(b.MountSpec.from_secret(m.target, source))
+            else:
+                mounts.append(scan.ws(Path(source), m.target, m.read_only))
     return mounts
 
 
@@ -636,6 +646,8 @@ def _restore(scan: _Scan, image: str, run1: dict, env1: dict, result: RunResult)
     """Put the source back after a killed stage 1. Runs even when the scan was
     cancelled: a cancelled scan must not leave the tree changed."""
     env = dict(env1, BOMLENS_GUARD_RESTORE_ONLY="1")
+    # The restore reads no settings file: a Secret key is not mounted into it.
+    run1 = dict(run1, mounts=[m for m in run1["mounts"] if m.volume != b.VOLUME_SECRET])
     try:
         outcome, _, rec = scan.run("cdxgen", "engine-restore", image, env=env, network=b.NETWORK_NONE,
                                    timeout=scan.policy.timeouts.restore, cancel=_never, **run1)

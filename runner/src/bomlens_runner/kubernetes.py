@@ -5,9 +5,10 @@
 
 It needs, in its namespace: jobs (create, get, list, delete), pods (get,
 list, delete) and pods/log (get). It creates no NetworkPolicy, Secret or
-other object: a cluster gives the engine Pods their network rules by the
-labels in backend.py (LABEL_NETWORK, LABEL_COMPONENT), and secret values by
-SecretRef.
+other object, and never reads a Secret: a cluster gives the engine Pods their
+network rules by the labels in backend.py (LABEL_NETWORK, LABEL_COMPONENT),
+and secret values by SecretRef, which a Job names as an env secretKeyRef or,
+for a caller's settings file, as a secret volume the kubelet mounts.
 
 The Pods share the caller's workspace PersistentVolumeClaim, each mounting
 only the subpaths the spec names; the Trivy database is a second claim,
@@ -40,6 +41,10 @@ _FATAL_WAIT = frozenset(("InvalidImageName", "CreateContainerConfigError", "Crea
                          "ErrImageNeverPull", "RunContainerError"))
 _PULL_WAIT = frozenset(("ErrImagePull", "ImagePullBackOff"))
 _JOB_NAME_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+# A Secret key mount: the one file in its volume, and its mode (0400, or 0440
+# with the group fs_group when that is set, since the kubelet adds group read).
+SECRET_FILE = "file"
+SECRET_FILE_MODE = 0o400
 
 
 def _epoch(value) -> int | None:
@@ -185,6 +190,23 @@ def _user(spec_user: str | None) -> tuple[int | None, int | None]:
     return int(uid), (int(gid) if gid else None)
 
 
+def _secret_volume(m: b.MountSpec, name: str) -> tuple[dict, dict]:
+    """A Secret volume that holds only the key m names, as a file the owner
+    alone reads, and its read-only mount at m.target.
+
+    The kubelet mounts it from the Pod's own namespace; the runner never reads
+    the Secret. optional is false, so a missing Secret or key keeps the Pod
+    from starting rather than giving the stage no file.
+    """
+    ref = m.secret
+    if not isinstance(ref, SecretRef) or m.subpath or not m.read_only:
+        raise EngineError("a Secret mount must name one Secret key, read-only")
+    volume = {"name": name, "secret": {
+        "secretName": ref.name, "optional": False, "defaultMode": SECRET_FILE_MODE,
+        "items": [{"key": ref.key, "path": SECRET_FILE, "mode": SECRET_FILE_MODE}]}}
+    return volume, {"name": name, "mountPath": m.target, "readOnly": True, "subPath": SECRET_FILE}
+
+
 def job_manifest(spec: b.ContainerSpec, opts: KubernetesOptions) -> dict:
     """The Job for one container spec. Pure, so it can be checked in tests."""
     uid, gid = _user(spec.user)
@@ -197,7 +219,7 @@ def job_manifest(spec: b.ContainerSpec, opts: KubernetesOptions) -> dict:
             env.append({"name": name, "value": value})
     claims = {b.VOLUME_WORKSPACE: opts.workspace_claim, b.VOLUME_TRIVY_DB: opts.trivy_db_claim,
               b.VOLUME_GRYPE_DB: opts.grype_db_claim}
-    used = sorted({m.volume for m in spec.mounts})
+    used = sorted({m.volume for m in spec.mounts if m.volume != b.VOLUME_SECRET})
     volumes, mounts = [], []
     for vol in used:
         if not claims.get(vol):
@@ -206,7 +228,14 @@ def job_manifest(spec: b.ContainerSpec, opts: KubernetesOptions) -> dict:
                                                                 "readOnly": vol != b.VOLUME_WORKSPACE}})
     volumes.append({"name": "tmp", "emptyDir": {"sizeLimit": _quantity_bytes(spec.limits.tmp_bytes)}})
     mounts.append({"name": "tmp", "mountPath": "/tmp"})
+    secrets = 0
     for m in spec.mounts:
+        if m.volume == b.VOLUME_SECRET:
+            volume, entry = _secret_volume(m, f"caller-secret-{secrets}")
+            secrets += 1
+            volumes.append(volume)
+            mounts.append(entry)
+            continue
         entry = {"name": m.volume, "mountPath": m.target, "readOnly": m.read_only}
         if m.subpath:
             entry["subPath"] = m.subpath
@@ -275,6 +304,7 @@ class KubernetesBackend:
         self.api, self.opts = api, options
         self.clock, self.sleep = clock, sleep
         self.reset_ownership = options.reset_ownership
+        self.secret_mounts = True
         ns = quote(options.namespace, safe="")
         self._jobs = f"/apis/batch/v1/namespaces/{ns}/jobs"
         self._pods = f"/api/v1/namespaces/{ns}/pods"

@@ -229,6 +229,60 @@ left="$(kubectl get jobs -n "$NS" -l app.kubernetes.io/part-of=bomlens-engine -o
 left=$((left + $(live_pods app.kubernetes.io/part-of=bomlens-engine)))
 [ "$left" = 0 ] && pass "no Job or running Pod is left" || fail "$left engine objects left" "$(kubectl get jobs,pods -n "$NS")"
 
+echo "== settings file from a Secret =="
+# maven-settings comes from a Secret key in the scan namespace, not the
+# workspace. Stage 1 logs when a regular file is at the settings path, which
+# proves the Secret was mounted there; it does not prove Maven read it (a
+# Node.js tree runs no Maven). The value's marker must reach neither the
+# runner's output nor the workspace.
+marker="kind-secret-marker-$$"
+printf '<settings><!-- %s --></settings>\n' "$marker" > "$WORK/settings.xml"
+kubectl create secret generic scan-maven -n "$NS" --from-file=settings.xml="$WORK/settings.xml" >/dev/null
+rm -f "$WORK/settings.xml"
+mkdir -p "$WS/scan4"
+cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan4/src"
+jq '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}}}' \
+    "$WORK/policy.json" > "$WORK/policy-secret.json"
+set +e
+runner source --policy "$WORK/policy-secret.json" --scan-id kind4 --scan-dir "$WS/scan4" --source "$WS/scan4/src" \
+    --project demo --version 1.0 > "$WORK/secret.json" 2> "$WORK/secret.log"
+rc=$?
+set -e
+[ "$rc" = 0 ] && pass "a scan with a Secret settings file exits 0" \
+    || fail "Secret settings scan exit $rc" "$(cat "$WORK/secret.json"; tail -20 "$WORK/secret.log")"
+grep -q '^\[cdxgen\] .*maven: using the mounted settings.xml' "$WORK/secret.log" \
+    && pass "stage 1 found the settings file from the Secret" \
+    || fail "stage 1 did not find the mounted settings.xml" "$(grep '^\[cdxgen\]' "$WORK/secret.log" | head -20)"
+# The workspace is searched as root on the kind node (it is the node's /ws),
+# so a file the host user cannot read is searched too. grep exits 1 when
+# nothing matches; any other status (an unreadable file) fails the check.
+set +e
+grep -q -- "$marker" "$WORK/secret.json" "$WORK/secret.log"
+out_rc=$?
+docker exec "$node" grep -rq -- "$marker" /ws
+ws_rc=$?
+set -e
+[ "$out_rc" = 1 ] && pass "the Secret's value stays out of the runner output" \
+    || fail "the Secret's value reached the runner output, or it could not be searched (grep $out_rc)"
+[ "$ws_rc" = 1 ] && pass "the Secret's value stays out of the workspace" \
+    || fail "the Secret's value reached the workspace, or it could not be searched (grep $ws_rc)"
+# A key the Secret does not have keeps stage 1 from starting; the runner
+# records it as a start error once the pull time limit has passed.
+mkdir -p "$WS/scan5"
+cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan5/src"
+jq '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "missing.xml"}}}
+    | .timeouts = {"pull": 60}' "$WORK/policy.json" > "$WORK/policy-missing.json"
+set +e
+runner source --policy "$WORK/policy-missing.json" --scan-id kind5 --scan-dir "$WS/scan5" --source "$WS/scan5/src" \
+    --project demo --version 1.0 > "$WORK/missing.json" 2> "$WORK/missing.log"
+set -e
+[ -n "$(jq -r '.stages.stage1.start_error // empty' "$WORK/missing.json" 2>/dev/null)" ] \
+    && pass "a missing Secret key shows as a stage 1 start error" \
+    || fail "missing Secret key: $(jq -c '.stages.stage1' "$WORK/missing.json" 2>/dev/null || cat "$WORK/missing.json")"
+left="$(live_pods bomlens.engine/scan=kind5)"
+[ "$left" = 0 ] && pass "a Pod waiting for a missing Secret key is removed" || fail "$left Pods left" "$(kubectl get pods -n "$NS")"
+kubectl delete secret scan-maven -n "$NS" >/dev/null
+
 echo "== cancel =="
 mkdir -p "$WS/scan3"
 cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan3/src"
