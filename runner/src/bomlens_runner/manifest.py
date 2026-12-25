@@ -60,6 +60,42 @@ class Output:
     bytes: int
 
 
+# caller_config statuses (docs/reference/engine-contract.md, "Caller
+# configuration"). A status a later contract adds is kept as it is.
+CONFIG_APPLIED = ("applied", "not_used")
+CONFIG_STATUSES = ("applied", "not_used", "not_found", "unreadable", "ignored", "refused", "not_mounted")
+
+
+@dataclass(frozen=True)
+class CallerConfigEntry:
+    role: str
+    status: str
+    reason: str | None = None
+    path: str | None = None
+
+    @property
+    def applied(self) -> bool:
+        """Whether nothing is wrong: the file was applied, or the tree has no
+        build that reads it."""
+        return self.status in CONFIG_APPLIED
+
+
+@dataclass(frozen=True)
+class CallerConfig:
+    """What stage 1 did with each settings file the caller mounted."""
+    required: bool
+    entries: tuple[CallerConfigEntry, ...]
+
+    @property
+    def not_applied(self) -> tuple[CallerConfigEntry, ...]:
+        return tuple(e for e in self.entries if not e.applied)
+
+    def as_dict(self) -> dict:
+        return {"required": self.required,
+                "entries": [{k: v for k, v in vars(e).items() if v is not None or k == "reason"}
+                            for e in self.entries]}
+
+
 @dataclass(frozen=True)
 class EngineResult:
     contract_version: str
@@ -77,6 +113,7 @@ class EngineResult:
     outputs: tuple[Output, ...]
     tools: dict[str, str]
     engines: tuple[str, ...]
+    caller_config: CallerConfig | None = None
 
     def step(self, step_id: str) -> Step | None:
         return next((s for s in self.steps if s.id == step_id), None)
@@ -165,6 +202,27 @@ def _parse_output(raw: Any, index: int) -> Output:
                   _str(_require(raw, "sha256", where), f"{where}.sha256").lower(), size)
 
 
+def _parse_caller_config(raw: Any) -> CallerConfig | None:
+    """caller_config, when present. An entry without a role or status is
+    refused; an unknown status or reason is kept."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("entries"), list):
+        raise ContractError("result manifest field caller_config is not an object with entries")
+    required = raw.get("required")
+    if not isinstance(required, bool):
+        raise ContractError("result manifest field caller_config.required is not true or false")
+    entries = []
+    for i, e in enumerate(raw["entries"]):
+        where = f"caller_config.entries[{i}]"
+        entries.append(CallerConfigEntry(
+            role=_str(_require(e, "role", where), f"{where}.role"),
+            status=_str(_require(e, "status", where), f"{where}.status"),
+            reason=_opt_str(e.get("reason"), f"{where}.reason"),
+            path=_opt_str(e.get("path"), f"{where}.path")))
+    return CallerConfig(required, tuple(entries))
+
+
 def parse_manifest(document: Any) -> EngineResult:
     """Check a decoded manifest. The contract version is checked first."""
     contract = _require(document, "contract", "manifest")
@@ -206,6 +264,7 @@ def parse_manifest(document: Any) -> EngineResult:
         outputs=tuple(_parse_output(o, i) for i, o in enumerate(raw_outputs)),
         tools={str(k): v for k, v in tools_raw.items() if isinstance(v, str)} if isinstance(tools_raw, dict) else {},
         engines=tuple(e for e in engines_raw if isinstance(e, str)) if isinstance(engines_raw, list) else (),
+        caller_config=_parse_caller_config(document.get("caller_config")),
     )
 
 

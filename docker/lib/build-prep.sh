@@ -865,6 +865,164 @@ GRADLE_SETTINGS_STALE_SECS=86400
 GRADLE_SETTINGS_LOCK_SECS=120
 GRADLE_SETTINGS_FILES="gradle.properties init.gradle init.gradle.kts"
 
+# --- cache hand-back helpers ------------------------------------------------
+# cache_chown_has_effect DIR: probe whether a chown to HOST_UID:HOST_GID in DIR
+# sticks. Makes a scratch file in DIR, chowns it, reads the owner back, removes
+# it. Returns 0 when the owner changed, 1 when it did not (a mount that keeps
+# its own owner mapping, a non-root user), and 0 as well when the probe cannot
+# be run (no scratch file, no stat), so an unclear case keeps the hand-back.
+cache_chown_has_effect() {
+    _cp_f=$(mktemp "$1/.bomlens-chown-probe.XXXXXX" 2>/dev/null) || return 0
+    chown "${HOST_UID}:${HOST_GID}" "$_cp_f" 2>/dev/null
+    _cp_o=$(stat -c '%u:%g' "$_cp_f" 2>/dev/null || stat -f '%u:%g' "$_cp_f" 2>/dev/null)
+    rm -f "$_cp_f"; _cp_f=""
+    [ -n "$_cp_o" ] || return 0
+    [ "$_cp_o" = "${HOST_UID}:${HOST_GID}" ]
+}
+# cache_handback_wanted DIR MOUNTINFO: should DIR be walked and chowned? No when
+# it is not a mount point listed in MOUNTINFO (the cache was not mounted),
+# when HOST_UID and HOST_GID are both 0 (root is already the owner the host wants), or when the
+# probe shows chown has no effect there. Yes otherwise.
+cache_handback_wanted() {
+    [ -d "$1" ] && [ -r "$2" ] || return 1
+    awk -v p="$1" '$5 == p { f = 1 } END { exit !f }' "$2" 2>/dev/null || return 1
+    [ "${HOST_UID:-0}" != 0 ] || [ "${HOST_GID:-0}" != 0 ] || return 1
+    cache_chown_has_effect "$1"
+}
+# userns_remapped: the same check as owner-handback.sh in the post-process
+# image (this script runs alone in a language image, so it carries a copy).
+userns_remapped() {
+    _um_f="${BOMLENS_UID_MAP:-/proc/self/uid_map}"
+    [ -r "$_um_f" ] || return 1
+    awk '$1 == 0 { f = ($2 != 0) } END { exit !f }' "$_um_f" 2>/dev/null
+}
+# prep_handback: hand the build tree back to the host user. This image runs as
+# root (-u 0:0), so the build steps (npm install, cargo/go fetch, the bom
+# write) leave root-owned files in the mounted source dir. On Linux the host
+# user then cannot clean its own project folder or the git/zip ingestion temp
+# dir. HOST_UID/GID arrive via `docker run -e`; best-effort, never fail the
+# prep on this. Run at the end, and before stage 1 stops early (exit 78).
+prep_handback() {
+    # In a user namespace (rootless engine, userns-remap) a chown to HOST_UID would
+    # give the tree to a subordinate uid (owner-handback.sh).
+    if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] && userns_remapped; then
+        echo "[INFO] This container runs in a user namespace (a rootless engine or userns-remap): the project folder's ownership is left as the engine maps it." >&2
+    elif [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
+        chown -R "${HOST_UID}:${HOST_GID}" "$SRC" 2>/dev/null || true
+        # The Maven and Gradle caches are host folders too (cache-maven,
+        # cache-gradle): hand back what this run wrote there. Only a mounted one,
+        # and only the files not already the host user's. A mount where a chown
+        # from in here does not change the owner the host sees is left alone
+        # (cache_handback_wanted).
+        _co_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
+        for _co_d in "$HOME/.m2" "${_co_acct:-/root}/.gradle"; do
+            cache_handback_wanted "$_co_d" /proc/self/mountinfo || continue
+            find "$_co_d" \( ! -user "$HOST_UID" -o ! -group "$HOST_GID" \) \
+                -exec chown -h "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true
+        done
+    fi
+}
+# --- end cache hand-back helpers --------------------------------------------
+
+# What became of each settings file the caller mounted (the maven-settings,
+# maven-settings-security, gradle-properties, gradle-init-script(-kts) and
+# gradle-init roles), for the result manifest: bomlens-stage1-config.json in
+# the output folder, which stage 2 reads (docs/reference/engine-contract.md,
+# "Caller configuration"). One line per file in CALLER_CONFIG_STATE:
+# role, path (for a file of gradle-init), status and reason, tab-separated.
+# BOMLENS_CALLER_CONFIG_ROLES names the roles the caller mounted, so a role
+# whose file is not there is reported too; without it only the files present
+# are. With BOMLENS_REQUIRE_CALLER_CONFIG=1 (or true) a file that could not be
+# applied stops stage 1 with exit code 78 once the record is written.
+CALLER_CONFIG_ROLES="maven-settings maven-settings-security gradle-properties gradle-init-script gradle-init-script-kts gradle-init"
+CALLER_CONFIG_STATE=""
+CALLER_CONFIG_FILE="$(dirname "$OUT")/bomlens-stage1-config.json"
+CALLER_CONFIG_EXIT=78
+
+caller_config_required() {
+    case "${BOMLENS_REQUIRE_CALLER_CONFIG:-}" in 1|true) return 0 ;; esac
+    return 1
+}
+
+caller_config_declared() {
+    case " ${BOMLENS_CALLER_CONFIG_ROLES:-} " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# caller_config_set <role> <path> <status> [reason]: add or replace the entry.
+# The values reach awk through the environment, which keeps a backslash as it
+# is (-v would read it as an escape); a tab or line break in a file name, which
+# would split the entry, is replaced.
+caller_config_set() {
+    [ -n "$CALLER_CONFIG_STATE" ] || return 0
+    _ccs_tmp="$CALLER_CONFIG_STATE.new"
+    _ccs_p="$(printf '%s' "$2" | tr '\t\n\r' '???')"
+    # In place, so the entries keep the order they were first recorded in.
+    CCS_ROLE="$1" CCS_PATH="$_ccs_p" CCS_LINE="$1	$_ccs_p	$3	${4:-}" awk -F '\t' '
+        $1 == ENVIRON["CCS_ROLE"] && $2 == ENVIRON["CCS_PATH"] { print ENVIRON["CCS_LINE"]; done = 1; next } { print }
+        END { if (!done) print ENVIRON["CCS_LINE"] }' "$CALLER_CONFIG_STATE" > "$_ccs_tmp" 2>/dev/null \
+        && mv "$_ccs_tmp" "$CALLER_CONFIG_STATE"
+    caller_config_write
+}
+
+# Write the record (a temporary file, then a rename, so stage 2 never reads a
+# half-written one). Nothing is written when no settings file was mounted or
+# declared, so a scan without one leaves its output folder as before.
+caller_config_write() {
+    [ -n "$CALLER_CONFIG_STATE" ] && [ -s "$CALLER_CONFIG_STATE" ] || return 0
+    _ccw_req=false; caller_config_required && _ccw_req=true
+    awk -F '\t' -v req="$_ccw_req" '
+        function js(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/[\001-\037]/, "?", s); return "\"" s "\"" }
+        { e = "{\"role\":" js($1) (($2 != "") ? ",\"path\":" js($2) : "") ",\"status\":" js($3) \
+              ",\"reason\":" (($4 != "") ? js($4) : "null") "}"
+          out = out (NR > 1 ? "," : "") e }
+        END { printf "{\"version\":1,\"required\":%s,\"entries\":[%s]}\n", req, out }' \
+        "$CALLER_CONFIG_STATE" > "$CALLER_CONFIG_FILE.tmp" 2>/dev/null \
+        && mv -f "$CALLER_CONFIG_FILE.tmp" "$CALLER_CONFIG_FILE" 2>/dev/null \
+        || rm -f "$CALLER_CONFIG_FILE.tmp" 2>/dev/null
+    return 0
+}
+
+# Whether an entry is one the caller can act on: anything but applied and
+# not_used (the tree has no build that reads the file).
+caller_config_failures() {
+    [ -n "$CALLER_CONFIG_STATE" ] && [ -f "$CALLER_CONFIG_STATE" ] || return 0
+    awk -F '\t' -v only="${1:-}" '$3 != "applied" && $3 != "not_used" && (only == "" || $4 != only) {
+        print $1 ($2 != "" ? " (" $2 ")" : "") ": " $3 ($4 != "" ? " (" $4 ")" : "") }' "$CALLER_CONFIG_STATE"
+}
+
+# Stop stage 1 when the caller asked for every mounted file to be applied and
+# one was not. $1 is a reason left out of the check (not-reached, for the
+# early check, which runs before the Gradle step).
+caller_config_enforce() {
+    caller_config_required || return 0
+    _cce="$(caller_config_failures "${1:-}")"
+    [ -n "$_cce" ] || return 0
+    printf '%s\n' "$_cce" | while IFS= read -r _cce_l; do
+        echo "[ERROR] a mounted settings file was not applied: $_cce_l" >&2
+    done
+    echo "[ERROR] BOMLENS_REQUIRE_CALLER_CONFIG is set, so stage 1 stops here (exit $CALLER_CONFIG_EXIT). Check that each settings file is mounted, is a readable file and, for Gradle, is not already in the Gradle user home." >&2
+    rc=$CALLER_CONFIG_EXIT
+    # The exit skips the end of the script: the tree is put back and handed to
+    # the host user first, as it is there.
+    gradle_settings_remove; guard_restore; prep_handback
+    exit "$CALLER_CONFIG_EXIT"
+}
+
+# caller_config_file_status <path>: not_found, unreadable or empty (usable).
+caller_config_file_status() {
+    if [ ! -e "$1" ]; then echo "not_found"
+    elif [ ! -f "$1" ]; then echo "unreadable not-a-file"
+    elif [ ! -r "$1" ]; then echo "unreadable no-read-permission"
+    fi
+}
+
+# caller_config_split "<status> [reason]": into _cc_s and _cc_r.
+caller_config_split() {
+    _cc_s="${1%% *}"; _cc_r=""
+    case "$1" in *" "*) _cc_r="${1#* }" ;; esac
+}
+
 gradle_settings_lock() {
     _gl_dir="$GRADLE_SETTINGS_HOME/.bomlens-settings.lock"
     _gl_tries=0
@@ -976,6 +1134,8 @@ gradle_settings_link() {
     fi
     if ! mkdir -p "$GRADLE_SETTINGS_HOME" 2>/dev/null; then
         log "gradle: $GRADLE_SETTINGS_HOME cannot be written; the mounted Gradle settings are not used"
+        caller_config_gradle_all ignored home-not-writable
+        caller_config_enforce
         return 0
     fi
     # Lists a day old: their scans are taken to have ended.
@@ -995,6 +1155,8 @@ gradle_settings_link() {
     if ! GRADLE_SETTINGS_OVERLAY=$(mktemp -d "${TMPDIR:-/tmp}/bomlens-gradle-home.XXXXXX" 2>/dev/null); then
         GRADLE_SETTINGS_OVERLAY=""
         log "gradle: no folder for this scan's Gradle home could be made; the mounted Gradle settings are not used"
+        caller_config_gradle_all ignored link-failed
+        caller_config_enforce
         return 0
     fi
     # What Gradle keeps in its home, made in the cache first so that it is
@@ -1054,9 +1216,12 @@ gradle_settings_link() {
             gradle_settings_ln "$GRADLE_SETTINGS_HOME/$_gs_f" "$_gs_f"
             [ ! -f "$SETTINGS_ROOT/gradle/$_gs_f" ] \
                 || log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
+            [ ! -f "$SETTINGS_ROOT/gradle/$_gs_f" ] \
+                || caller_config_gradle_linked "$_gs_f" "$SETTINGS_ROOT/gradle/$_gs_f" ignored already-present
         elif [ -f "$SETTINGS_ROOT/gradle/$_gs_f" ]; then
             gradle_settings_ln "$SETTINGS_ROOT/gradle/$_gs_f" "$_gs_f"
             log "gradle: using the mounted $_gs_f"
+            caller_config_gradle_linked "$_gs_f" "$SETTINGS_ROOT/gradle/$_gs_f"
         fi
     done
     if [ -d "$GRADLE_SETTINGS_HOME/init.d" ] || [ -d "$SETTINGS_ROOT/gradle/init.d" ]; then
@@ -1071,13 +1236,52 @@ gradle_settings_link() {
             _gs_f="init.d/${_gs_p##*/}"
             if [ -e "$GRADLE_SETTINGS_OVERLAY/$_gs_f" ] || [ -L "$GRADLE_SETTINGS_OVERLAY/$_gs_f" ]; then
                 log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
+                caller_config_gradle_linked "$_gs_f" "$_gs_p" ignored already-present
             else
                 gradle_settings_ln "$_gs_p" "$_gs_f"
                 log "gradle: using the mounted $_gs_f"
+                caller_config_gradle_linked "$_gs_f" "$_gs_p"
             fi
         done
     fi
     export GRADLE_USER_HOME="$GRADLE_SETTINGS_OVERLAY"
+    caller_config_enforce
+}
+
+# The record entry of one Gradle settings file, by its name under
+# $SETTINGS_ROOT/gradle: caller_config_gradle_file <name> <status> [reason].
+caller_config_gradle_file() {
+    case "$1" in
+        gradle.properties) caller_config_set gradle-properties "" "$2" "${3:-}" ;;
+        init.gradle) caller_config_set gradle-init-script "" "$2" "${3:-}" ;;
+        init.gradle.kts) caller_config_set gradle-init-script-kts "" "$2" "${3:-}" ;;
+        # Gradle runs only these from init.d.
+        init.d/*.gradle|init.d/*.gradle.kts) caller_config_set gradle-init "$1" "$2" "${3:-}" ;;
+    esac
+}
+
+# Set every Gradle entry still waiting for the Gradle step (not-reached).
+caller_config_gradle_all() {
+    [ -n "$CALLER_CONFIG_STATE" ] && [ -f "$CALLER_CONFIG_STATE" ] || return 0
+    awk -F '\t' '$1 ~ /^gradle-/ && $4 == "not-reached" { print $1 "\t" $2 }' "$CALLER_CONFIG_STATE" \
+        | while IFS="$(printf '\t')" read -r _cga_r _cga_p; do
+            caller_config_set "$_cga_r" "$_cga_p" "$1" "${2:-}"
+        done
+}
+
+# The record entry of a mounted Gradle file at the link step:
+# caller_config_gradle_linked <name> <mounted path> [status reason]. Without a
+# status, applied when this scan's Gradle home links to it, else ignored
+# (link-failed). A file the early check found unreadable keeps that entry.
+caller_config_gradle_linked() {
+    [ -r "$2" ] || return 0
+    if [ -n "${3:-}" ]; then
+        caller_config_gradle_file "$1" "$3" "${4:-}"
+    elif [ "$(readlink "$GRADLE_SETTINGS_OVERLAY/$1" 2>/dev/null)" = "$2" ]; then
+        caller_config_gradle_file "$1" applied
+    else
+        caller_config_gradle_file "$1" ignored link-failed
+    fi
 }
 
 # This scan's Gradle home goes. rm does not follow the links, so what they
@@ -1384,9 +1588,9 @@ guard_snapshot
 # gradle_settings_remove: this scan's own Gradle home (gradle_settings_link).
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
 
 # Non-shipped trees: manifests under test, fixture, example, benchmark and demo
 # folders, the GitHub Actions workflows and the Gradle wrapper jar are left out
@@ -1663,6 +1867,74 @@ if [ -f "$SETTINGS_ROOT/m2/settings-security.xml" ]; then
     MAVEN_SETTINGS_ARGS="${MAVEN_SETTINGS_ARGS:+$MAVEN_SETTINGS_ARGS }-Dsettings.security=$SETTINGS_ROOT/m2/settings-security.xml"
     MAVEN_OPTS="${MAVEN_OPTS:+$MAVEN_OPTS }-Dsettings.security=$SETTINGS_ROOT/m2/settings-security.xml"
     export MAVEN_OPTS
+fi
+
+# The record of the mounted settings files (caller_config_set above). Maven's
+# are applied here, for every Maven stage 1 runs, or are not used when the
+# tree has no pom.xml or Gradle was chosen over Maven; Gradle's wait for the
+# Gradle step (not-reached until then), or are not used when the tree has no
+# root Gradle build for that step to copy them for.
+rm -f "$CALLER_CONFIG_FILE" "$CALLER_CONFIG_FILE.tmp" 2>/dev/null
+CALLER_CONFIG_STATE="$(mktemp "${TMPDIR:-/tmp}/bomlens-caller-config.XXXXXX" 2>/dev/null)" || CALLER_CONFIG_STATE=""
+if [ -n "$CALLER_CONFIG_STATE" ]; then
+    _cc_gradle_build=""
+    if { [ -f build.gradle ] || [ -f build.gradle.kts ] || [ -f settings.gradle ] || [ -f settings.gradle.kts ]; } \
+       && [ "$BUILD_TOOL_CHOSEN" != maven ]; then
+        _cc_gradle_build=1
+    fi
+    _cc_maven_build=""
+    if [ "$BUILD_TOOL_CHOSEN" != gradle ] \
+       && [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o -type f -name pom.xml -print 2>/dev/null | head -1)" ]; then
+        _cc_maven_build=1
+    fi
+    for _cc_role in $CALLER_CONFIG_ROLES; do
+        case "$_cc_role" in
+            maven-settings) _cc_p="$SETTINGS_ROOT/m2/settings.xml" ;;
+            maven-settings-security) _cc_p="$SETTINGS_ROOT/m2/settings-security.xml" ;;
+            gradle-properties) _cc_p="$SETTINGS_ROOT/gradle/gradle.properties" ;;
+            gradle-init-script) _cc_p="$SETTINGS_ROOT/gradle/init.gradle" ;;
+            gradle-init-script-kts) _cc_p="$SETTINGS_ROOT/gradle/init.gradle.kts" ;;
+            gradle-init) _cc_p="$SETTINGS_ROOT/gradle/init.d" ;;
+        esac
+        if [ "$_cc_role" = gradle-init ]; then
+            # A folder: one entry per file in it.
+            [ -e "$_cc_p" ] || { caller_config_declared "$_cc_role" && caller_config_set "$_cc_role" "" not_found; continue; }
+            if [ ! -d "$_cc_p" ] || [ ! -r "$_cc_p" ] || [ ! -x "$_cc_p" ]; then
+                caller_config_set "$_cc_role" "" unreadable "$([ -d "$_cc_p" ] && echo no-read-permission || echo not-a-folder)"
+                continue
+            fi
+            _cc_n=0
+            for _cc_f in "$_cc_p"/*; do
+                # Gradle runs the *.gradle and *.gradle.kts files of init.d
+                # and nothing in a folder below it.
+                [ -e "$_cc_f" ] && [ ! -d "$_cc_f" ] || continue
+                case "$_cc_f" in *.gradle|*.gradle.kts) ;; *) continue ;; esac
+                _cc_n=$((_cc_n + 1))
+                _cc_rel="init.d/${_cc_f##*/}"
+                caller_config_split "$(caller_config_file_status "$_cc_f")"
+                if [ -n "$_cc_s" ]; then caller_config_set "$_cc_role" "$_cc_rel" "$_cc_s" "$_cc_r"
+                elif [ -n "$_cc_gradle_build" ]; then caller_config_set "$_cc_role" "$_cc_rel" ignored not-reached
+                else caller_config_set "$_cc_role" "$_cc_rel" not_used no-gradle-build
+                fi
+            done
+            [ "$_cc_n" -gt 0 ] || ! caller_config_declared "$_cc_role" || caller_config_set "$_cc_role" "" not_found empty-folder
+            continue
+        fi
+        caller_config_split "$(caller_config_file_status "$_cc_p")"
+        if [ "$_cc_s" = not_found ]; then
+            caller_config_declared "$_cc_role" && caller_config_set "$_cc_role" "" not_found
+        elif [ -n "$_cc_s" ]; then
+            caller_config_set "$_cc_role" "" "$_cc_s" "$_cc_r"
+        else
+            case "$_cc_role" in
+                maven-*) if [ -n "$_cc_maven_build" ]; then caller_config_set "$_cc_role" "" applied
+                         else caller_config_set "$_cc_role" "" not_used no-maven-build; fi ;;
+                *) if [ -n "$_cc_gradle_build" ]; then caller_config_set "$_cc_role" "" ignored not-reached
+                   else caller_config_set "$_cc_role" "" not_used no-gradle-build; fi ;;
+            esac
+        fi
+    done
+    caller_config_enforce not-reached
 fi
 
 # The user's own Maven local repository (the maven-repository role), mounted
@@ -10081,61 +10353,9 @@ EOF
     rm -f "$_rch_runs" "$_rch_err1"
 fi
 
-# --- cache hand-back helpers ------------------------------------------------
-# cache_chown_has_effect DIR: probe whether a chown to HOST_UID:HOST_GID in DIR
-# sticks. Makes a scratch file in DIR, chowns it, reads the owner back, removes
-# it. Returns 0 when the owner changed, 1 when it did not (a mount that keeps
-# its own owner mapping, a non-root user), and 0 as well when the probe cannot
-# be run (no scratch file, no stat), so an unclear case keeps the hand-back.
-cache_chown_has_effect() {
-    _cp_f=$(mktemp "$1/.bomlens-chown-probe.XXXXXX" 2>/dev/null) || return 0
-    chown "${HOST_UID}:${HOST_GID}" "$_cp_f" 2>/dev/null
-    _cp_o=$(stat -c '%u:%g' "$_cp_f" 2>/dev/null || stat -f '%u:%g' "$_cp_f" 2>/dev/null)
-    rm -f "$_cp_f"; _cp_f=""
-    [ -n "$_cp_o" ] || return 0
-    [ "$_cp_o" = "${HOST_UID}:${HOST_GID}" ]
-}
-# cache_handback_wanted DIR MOUNTINFO: should DIR be walked and chowned? No when
-# it is not a mount point listed in MOUNTINFO (the cache was not mounted),
-# when HOST_UID and HOST_GID are both 0 (root is already the owner the host wants), or when the
-# probe shows chown has no effect there. Yes otherwise.
-cache_handback_wanted() {
-    [ -d "$1" ] && [ -r "$2" ] || return 1
-    awk -v p="$1" '$5 == p { f = 1 } END { exit !f }' "$2" 2>/dev/null || return 1
-    [ "${HOST_UID:-0}" != 0 ] || [ "${HOST_GID:-0}" != 0 ] || return 1
-    cache_chown_has_effect "$1"
-}
-# userns_remapped: the same check as owner-handback.sh in the post-process
-# image (this script runs alone in a language image, so it carries a copy).
-userns_remapped() {
-    _um_f="${BOMLENS_UID_MAP:-/proc/self/uid_map}"
-    [ -r "$_um_f" ] || return 1
-    awk '$1 == 0 { f = ($2 != 0) } END { exit !f }' "$_um_f" 2>/dev/null
-}
-# --- end cache hand-back helpers --------------------------------------------
 
-# Hand the build tree back to the host user. This image runs as root (-u 0:0),
-# so the build steps above (npm install, cargo/go fetch, the bom write) leave
-# root-owned files in the mounted source dir. On Linux the host user then cannot
-# clean its own project folder or the git/zip ingestion temp dir. HOST_UID/GID
-# arrive via `docker run -e`; best-effort, never fail the prep on this.
+# Hand the build tree back to the host user (prep_handback, with the helpers
+# above).
 gradle_settings_remove
-# In a user namespace (rootless engine, userns-remap) a chown to HOST_UID would
-# give the tree to a subordinate uid (owner-handback.sh).
-if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] && userns_remapped; then
-    echo "[INFO] This container runs in a user namespace (a rootless engine or userns-remap): the project folder's ownership is left as the engine maps it." >&2
-elif [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
-    chown -R "${HOST_UID}:${HOST_GID}" "$SRC" 2>/dev/null || true
-    # The Maven and Gradle caches are host folders too (cache-maven,
-    # cache-gradle): hand back what this run wrote there. Only a mounted one,
-    # and only the files not already the host user's. A mount where a chown
-    # from in here does not change the owner the host sees is left alone
-    # (cache_handback_wanted).
-    _co_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
-    for _co_d in "$HOME/.m2" "${_co_acct:-/root}/.gradle"; do
-        cache_handback_wanted "$_co_d" /proc/self/mountinfo || continue
-        find "$_co_d" \( ! -user "$HOST_UID" -o ! -group "$HOST_GID" \) \
-            -exec chown -h "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true
-    done
-fi
+prep_handback
 exit "${rc:-0}"

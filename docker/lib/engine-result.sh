@@ -21,7 +21,7 @@
 # owner_handback_wanted (er_finish's chown), for entrypoint.sh too.
 # shellcheck source=docker/lib/owner-handback.sh
 . "$(dirname "${BASH_SOURCE[0]}")/owner-handback.sh"
-ENGINE_CONTRACT_VERSION="1.4.0"
+ENGINE_CONTRACT_VERSION="1.5.0"
 ENGINE_RESULT_NAME="bomlens-result.json"
 
 # Every step entrypoint.sh records after generation (run_optional_step,
@@ -46,6 +46,97 @@ ER_JQ_POSTPROCESS='def er_postprocess: . as $l | ($pp | split("\\s+"; null) | in
 
 er_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# The record of the settings files the caller mounted into stage 1
+# (build-prep.sh, or the engine runner for a stage 1 that never started):
+# bomlens-stage1-config.json in the output folder. caller_config_read reads it
+# into ER_CALLER_CONFIG for the manifest's caller_config, keeping only the
+# fields and values the contract names, and removes the file. Read only for a
+# stage 1 this run was told about (BOMLENS_STAGE1_EXIT) and that was not
+# reused; otherwise the file is not this run's and is removed unread.
+ER_CALLER_CONFIG_NAME="bomlens-stage1-config.json"
+ER_CALLER_CONFIG=""
+# caller_config_read [file this-run]: a SOURCE run passes the record its own
+# cdxgen sibling wrote, which is this run's whatever the variables say.
+# ER_CALLER_CONFIG_STATE says what was found: none (no file), ok, or invalid
+# (a file this run could not use).
+ER_CALLER_CONFIG_STATE=none
+caller_config_read() {
+    ER_CALLER_CONFIG=""; ER_CALLER_CONFIG_STATE=none
+    local f="${1:-${HOST_OUTPUT_DIR:-.}/$ER_CALLER_CONFIG_NAME}" ours="${2:-}"
+    [ -e "$f" ] || [ -L "$f" ] || return 0
+    ER_CALLER_CONFIG_STATE=invalid
+    if [ -z "$ours" ]; then
+        [ -n "${BOMLENS_STAGE1_EXIT:-}" ] && case "${BOMLENS_STAGE1_REUSED:-}" in 1|true) false ;; *) true ;; esac \
+            && ours=1
+    fi
+    if [ -n "$ours" ] && [ ! -L "$f" ] && [ -f "$f" ] \
+       && [ "$(wc -c < "$f" | tr -d '[:space:]')" -le 1048576 ] && command -v jq >/dev/null 2>&1; then
+        ER_CALLER_CONFIG="$(jq -c '
+            def tok: if type == "string" and test("^[a-z0-9][a-z0-9_-]{0,63}$") then . else null end;
+            select(type == "object" and .version == 1 and (.entries | type) == "array")
+            | {required: (.required == true),
+               entries: [.entries[:256][] | objects
+                 | select((.role | tok) != null
+                          and (.status as $s | ["applied", "not_used", "not_found", "unreadable", "ignored", "refused", "not_mounted"] | index($s)) != null)
+                 | {role, status, reason: (.reason | tok)}
+                   + (if (.path | type) == "string" and .path != ""
+                      then {path: (.path | gsub("[\u0000-\u001f]"; "?") | .[0:256])} else {} end)]}' "$f" 2>/dev/null)" \
+            || ER_CALLER_CONFIG=""
+    fi
+    [ -z "$ER_CALLER_CONFIG" ] || ER_CALLER_CONFIG_STATE=ok
+    rm -f "$f" 2>/dev/null
+    return 0
+}
+
+# caller_config_check: with required set, puts what was not applied in
+# ER_CALLER_CONFIG_FAILED and returns 1 when the run must fail. Required comes
+# from BOMLENS_REQUIRE_CALLER_CONFIG, which the caller gives stage 2 as well as
+# stage 1, or from the record. The record is stage 1's own report, written in
+# a folder the build also writes to, so with required set the run fails when
+# it is missing or invalid, says required=false, or leaves out a role named
+# in BOMLENS_CALLER_CONFIG_ROLES; a record that says required=false is then
+# dropped from the manifest. Returns 0 when required is not set.
+ER_CALLER_CONFIG_FAILED=""
+caller_config_check() {
+    local env_req=false rec_req=false
+    ER_CALLER_CONFIG_FAILED=""
+    case "${BOMLENS_REQUIRE_CALLER_CONFIG:-}" in 1|true) env_req=true ;; esac
+    [ -n "$ER_CALLER_CONFIG" ] && [ "$(jq -r '.required' <<<"$ER_CALLER_CONFIG" 2>/dev/null)" = true ] && rec_req=true
+    [ "$env_req" = true ] || [ "$rec_req" = true ] || return 0
+    # No settings role named and no record: nothing was mounted to check.
+    if [ "$rec_req" != true ] && [ "$ER_CALLER_CONFIG_STATE" = none ] \
+       && [ -z "$(printf '%s' "${BOMLENS_CALLER_CONFIG_ROLES:-}" | tr -d '[:space:]')" ]; then
+        return 0
+    fi
+    # A stage 1 that did not run here left no record this run can trust.
+    case "${BOMLENS_STAGE1_REUSED:-}" in 1|true)
+        ER_CALLER_CONFIG=""
+        ER_CALLER_CONFIG_FAILED="the record of a reused stage 1 cannot be checked"; return 1 ;;
+    esac
+    if [ -z "${BOMLENS_STAGE1_EXIT:-}" ] || [ "${BOMLENS_DETECTION:-}" = static ]; then
+        ER_CALLER_CONFIG=""
+        ER_CALLER_CONFIG_FAILED="stage 1 did not run"; return 1
+    fi
+    if [ "$ER_CALLER_CONFIG_STATE" = none ]; then
+        ER_CALLER_CONFIG_FAILED="stage 1 wrote no record"; return 1
+    fi
+    if [ -z "$ER_CALLER_CONFIG" ]; then
+        ER_CALLER_CONFIG_FAILED="the stage 1 record is not valid"; return 1
+    fi
+    if [ "$rec_req" != true ]; then
+        ER_CALLER_CONFIG=""
+        ER_CALLER_CONFIG_FAILED="the stage 1 record does not say required"; return 1
+    fi
+    ER_CALLER_CONFIG_FAILED="$(jq -r --arg roles "${BOMLENS_CALLER_CONFIG_ROLES:-}" '
+        ([.entries[].role]) as $seen
+        | [(.entries[] | select(.status != "applied" and .status != "not_used")
+            | "\(.role)\(if .path then " (\(.path))" else "" end): \(.status)\(if .reason then " (\(.reason))" else "" end)"),
+           ($roles | split(" ") | map(select(test("^[a-z0-9][a-z0-9_-]{0,63}$")))[:64][]
+            | select(. as $r | $seen | index($r) | not) | "\(.): not reported")]
+        | join(", ")' <<<"$ER_CALLER_CONFIG" 2>/dev/null)" || ER_CALLER_CONFIG_FAILED="the stage 1 record is not valid"
+    [ -z "$ER_CALLER_CONFIG_FAILED" ]
+}
+
 # Progress events (BOMLENS_EVENTS=file or stderr): one JSON object per line as
 # the run goes, for a caller that shows progress while it runs. "file" writes
 # bomlens-events.jsonl in the output folder, "stderr" writes to stderr. Types: run.start, step.start, step.end, run.end;
@@ -68,7 +159,7 @@ er_event() {
     command -v jq >/dev/null 2>&1 || return 0
     ER_SEQ=$((ER_SEQ + 1))
     local line stage=2
-    [ "${2:-}" = "generate" ] && [ "${SCAN_MODE:-}" = "POSTPROCESS" ] && stage=1
+    case "${2:-}" in generate|caller-config) [ "${SCAN_MODE:-}" = "POSTPROCESS" ] && stage=1 ;; esac
     line="$(jq -nc --argjson seq "$ER_SEQ" --arg ts "$(er_now)" --arg type "$1" \
         --arg step "${2:-}" --argjson stage "$stage" --arg st "${3:-}" --arg re "${4:-}" --arg de "${5:-}" '
         def nn: if . == "" then null else . end;
@@ -334,6 +425,11 @@ er_finish() {
             <<<"${ER_INPUT_IMAGE:-"{}"}" 2>/dev/null)" || image=""
         [ -n "$image" ] || image="$(jq -nc --arg ref "${TARGET_IMAGE:-}" '{reference: (if $ref == "" then null else $ref end), source: null, digest: null, platform: null}')"
     fi
+    # The settings files the caller mounted into stage 1 (caller_config_read).
+    local cc="null"
+    if [ -n "${ER_CALLER_CONFIG:-}" ] && jq -e 'type == "object"' <<<"$ER_CALLER_CONFIG" >/dev/null 2>&1; then
+        cc="$ER_CALLER_CONFIG"
+    fi
     local tmp="$outdir/.${ENGINE_RESULT_NAME}.tmp.$$"
     jq -s \
         --arg cv "$ENGINE_CONTRACT_VERSION" --arg ev "${BOMLENS_VERSION:-}" \
@@ -345,7 +441,7 @@ er_finish() {
         --argjson engines "$engines" --argjson tools "$tools" --argjson tdb "$trivy_db" --argjson gvdb "$go_vulndb" \
         --argjson fp "$fp" --argjson mismatch "$mismatch" --argjson reused "$reused" --argjson s1deg "$s1deg" \
         --argjson image "$image" --argjson genfailed "$gen_failed" --arg gentool "$gen_tool" \
-        --arg emulated "$emulated" '
+        --arg emulated "$emulated" --argjson cc "$cc" '
         def rank: {"failed":4, "degraded":3, "skipped":2, "disabled":1, "ok":0}[.] // 0;
         # One entry per step id, in first-seen order: the worst status wins, the
         # time span covers every call (conformance can run twice in one scan).
@@ -386,7 +482,8 @@ er_finish() {
             else . end
             # The SBOM a POSTPROCESS run reads was generated by the stage-1
             # language image before this container started.
-            | .stage = (if .id == "generate" and $mode == "POSTPROCESS" then 1 else 2 end)
+            # caller-config reports what stage 1 did with the caller'"'"'s settings files.
+            | .stage = (if (.id == "generate" or .id == "caller-config") and $mode == "POSTPROCESS" then 1 else 2 end)
             # Reuse the caller chose although the fingerprint did not allow it
             # (or there is none, or it differs from the value in the plan) is unsafe.
             # A stage 1 that came out short (a failed step recorded in its
@@ -433,7 +530,7 @@ er_finish() {
             engines: $engines,
             data_sources: {trivy_db: $tdb, go_vulndb: $gvdb},
             outputs: $outputs
-          }' "$ER_STEPS" > "$tmp" 2>/dev/null || { rm -f "$tmp"; rm -f "$ER_STEPS"; return 0; }
+          } + (if $cc != null then {caller_config: $cc} else {} end)' "$ER_STEPS" > "$tmp" 2>/dev/null || { rm -f "$tmp"; rm -f "$ER_STEPS"; return 0; }
     # Everything the manifest says is settled before it appears: run.end goes
     # to the events, the events file's final size and hash go into the
     # manifest, and only then is the manifest moved into place, in one step.

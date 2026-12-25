@@ -6,7 +6,7 @@ description: The result manifest (bomlens-result.json) every scan writes, for a 
 
 A program that runs the BomLens image as its scan engine reads `bomlens-result.json`, written to the output folder by every scan. It says how the run ended, which steps ran, were turned off, could not run or failed, and which file in the folder plays which role, so the program does not parse the log or guess file names.
 
-The format is checked against [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json) by `tests/test-engine-contract.sh` in CI. This page describes contract version `1.4.0`.
+The format is checked against [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json) by `tests/test-engine-contract.sh` in CI. This page describes contract version `1.5.0`.
 
 ## The file
 
@@ -26,6 +26,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 | `data_sources.trivy_db` | the Trivy database's schema version, `updated_at` and `downloaded_at`, when the vulnerability scan ran |
 | `data_sources.go_vulndb` | the Go vulnerability database's `updated_at`, when it was read |
 | `outputs[]` | `role`, `path` (relative to the output folder), `sha256` and `bytes` of each file the run wrote |
+| `caller_config` | a source scan run from the execution plan or the CLI with a settings file mounted into stage 1: what stage 1 did with each (see [Caller configuration](#caller-configuration)). Absent when no settings file was mounted |
 
 ## Run status
 
@@ -62,6 +63,7 @@ Every step that applies to the scan's mode is recorded, also when it did not run
 | `budget_exhausted` | the step stopped at its work limit |
 | `no_input` | there was nothing for the step to read (no source tree, no signing key) |
 | `no_components` | the source declares dependencies (a manifest or lock file lists some) but the SBOM has no component; `detail` names the manifests and the resolver steps that failed, if any. Recorded on `generate` |
+| `not_applied` | a settings file the caller mounted into stage 1 was not applied, and the caller asked for every one to be. Recorded on `caller-config` |
 <!-- reasons:end -->
 
 No step reports `budget_exhausted` yet; it is reserved for a work limit a later release records.
@@ -72,6 +74,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | Step | What it does |
 |---|---|
 | `plan` | write the execution plan (`MODE=PLAN`, below) |
+| `caller-config` | a `POSTPROCESS` run with `BOMLENS_REQUIRE_CALLER_CONFIG` set in stage 1: whether every settings file the caller mounted was applied (see [Caller configuration](#caller-configuration)); `stage` is 1; `failed` (`not_applied`) with the files in `detail`, and the run then exits 1. Not recorded without that setting |
 | `generate` | produce the SBOM (stage 1 for a source scan, where the language image ran first); `degraded` (`failed`) when a step inside generation failed (a syft pass of a firmware scan, a resolver step of a source scan) and recorded itself only in the SBOM's `bomlens:pipeline-step-failed`, with those steps named in `detail`; when a firmware syft pass is among them and the amd64 image ran under emulation on an ARM host, `detail` also says so, and on an arm64 host names the `linux/arm64` image to use instead. The label of a post-process step (a step of its own in this table) is never counted here, even from an SBOM an earlier run left |
 | `os-licenses` | an image or root filesystem scan: the licenses of Debian packages from Trivy, which reads the license names, common-licenses references and license text in the copyright files syft leaves as a hash; `counts` gives `replaced` and `hashes_dropped`, `degraded` (`unavailable`) when Trivy could not read the target or gave no Debian package a license, `skipped` (`not_installed`) without Trivy, `disabled` with `BOMLENS_OS_LICENSES=false` |
 | `vendored` | identify open source copied into the sources (`--identify-vendored`) |
@@ -207,6 +210,45 @@ Set `CYCLONEDX_SPEC_VERSION` (`1.6`, the default, or `1.7`; the CLI's `--spec-ve
 A plan's stage 1 does not run govulncheck, so Go source reachability is not judged on this path: with `REACHABILITY=true`, stage 2 records the `reachability` step as `skipped` (`no_input`).
 
 Run stage 2 whatever stage 1's exit code, and pass that code as `BOMLENS_STAGE1_EXIT`, `true` in `BOMLENS_STAGE1_OOM` when the stage 1 container was killed for memory, and the stage 1 log saved in the output folder as `BOMLENS_STAGE1_LOG` (a file name). When stage 1 failed or left no SBOM, stage 2 scans the source with syft instead (direct dependencies only), records the reason in `bomlens:sbom-tool-degraded` (`oom`, `disk-space`, `tls-trust`, `registry-auth`, `network`, `cdxgen-crash`, `cdxgen-unavailable`), and the result manifest records `generate` as `degraded` (`fallback`), the same as the CLI. For an `unsupported` plan, where no stage 1 ran, pass `BOMLENS_STAGE1_EXIT=127` (or `BOMLENS_STAGE1_REASON=cdxgen-unavailable`) with no SBOM: the reason is then `cdxgen-unavailable`. `tls-trust` means a package registry's TLS certificate was not trusted and `registry-auth` that a registry refused the login (HTTP 401 or 403); the stage 1 log decides both, ahead of `network`.
+
+## Caller configuration
+
+A caller that mounts settings files into stage 1 (the roles `maven-settings`, `maven-settings-security`, `gradle-properties`, `gradle-init-script`, `gradle-init-script-kts` and `gradle-init`) learns from `caller_config` in the result manifest what stage 1 did with each, so a file that was missing or not used does not show up only as an SBOM with fewer components. Stage 1 writes the record to `bomlens-stage1-config.json` in the output folder; stage 2 reads it into the manifest and removes the file. Stage 2 reads it only when it is given `BOMLENS_STAGE1_EXIT` and not `BOMLENS_STAGE1_REUSED`; a record of an earlier stage 1 is removed unread. `MODE=PLAN` removes one left in the output folder.
+
+```json
+"caller_config": {
+  "required": false,
+  "entries": [
+    {"role": "maven-settings", "status": "applied", "reason": null},
+    {"role": "maven-settings-security", "status": "not_found", "reason": null},
+    {"role": "gradle-properties", "status": "ignored", "reason": "already-present"},
+    {"role": "gradle-init", "path": "init.d/repos.gradle", "status": "applied", "reason": null}
+  ]
+}
+```
+
+Two settings, named in the `env_from_caller` of both stages, go with it. Give both stages the same values:
+
+- `BOMLENS_CALLER_CONFIG_ROLES`: the roles you mounted, separated by spaces. A role named there whose file stage 1 cannot find is recorded as `not_found`; without it, only the files stage 1 finds are recorded.
+- `BOMLENS_REQUIRE_CALLER_CONFIG=true` (or `1`): stage 1 stops with exit code 78 as soon as a file is known not to be applied, before the resolvers run when it can tell then, and stage 2 records the `caller-config` step as `failed` (`not_applied`), runs no manifest-only fallback and exits 1. Without it nothing stops, and `required` is `false`.
+
+The record is stage 1's own report, and the build writes into the same folder, so stage 2 takes `required` from its own environment as well as from the record. With `BOMLENS_REQUIRE_CALLER_CONFIG` set for stage 2 and a role named in `BOMLENS_CALLER_CONFIG_ROLES` or a record present, the run also fails with `not_applied` when stage 1 did not run here (`detail` "the record of a reused stage 1 cannot be checked" with `BOMLENS_STAGE1_REUSED`, "stage 1 did not run" without `BOMLENS_STAGE1_EXIT` or with `BOMLENS_DETECTION=static`), when stage 1 wrote no record, when the record is not valid, when it says `"required": false` (it is then left out of the manifest), and when it leaves out a role named in `BOMLENS_CALLER_CONFIG_ROLES` (`<role>: not reported` in the step's `detail`). With no role named and no record there is nothing to check, and the run is as without the setting. A restore-only run of stage 1 (`BOMLENS_GUARD_RESTORE_ONLY`) writes no record and enforces nothing. A stage 1 that ran the build could still have rewritten the record with other values: the record says what the build left, not what an outside check saw.
+
+`entries[]` has one entry per file, in the order stage 1 met them: `role`, `status`, `reason` (`null` or one of the values below), and for a file of the `gradle-init` folder `path` (`init.d/<name>`). Only the `*.gradle` and `*.gradle.kts` files of that folder are listed, as Gradle runs only those; a folder inside it is skipped. A reader takes a status or reason it does not know as not applied.
+
+| `status` | Meaning | `reason` |
+|---|---|---|
+| `applied` | stage 1 used it: Maven's are given to every Maven stage 1 runs, Gradle's are linked into the scan's own Gradle user home before the first Gradle run | |
+| `not_used` | the tree has no build that reads it; not a failure, also with `BOMLENS_REQUIRE_CALLER_CONFIG` | `no-gradle-build`: no root `build.gradle(.kts)` or `settings.gradle(.kts)`, or `BOMLENS_BUILD_TOOL=maven`; `no-maven-build`: no `pom.xml` in the tree, or Gradle chosen over Maven for a root with both |
+| `not_found` | named in `BOMLENS_CALLER_CONFIG_ROLES`, and there is no file at the role's target | `empty-folder`: `gradle-init` holds no `*.gradle` or `*.gradle.kts` file |
+| `unreadable` | at the target, but not a file stage 1 can read | `not-a-file` (`not-a-folder` for `gradle-init`), `no-read-permission` |
+| `ignored` | found and readable, but not used | `already-present`: the Gradle user home has its own file of that name, which is used instead; `home-not-writable`; `link-failed`: the scan's Gradle home could not be made or could not link the file; `not-reached`: stage 1 stopped before its Gradle step |
+| `refused` | its content was refused by a check; no role reports it yet | |
+| `not_mounted` | never reached stage 1. The engine runner records it when stage 1 did not start | `mount-problem`: a role mounted from a Kubernetes Secret, when the platform gave stage 1 up because its volumes were not set up (the Secret or its key may be missing); `stage1-not-started` for the other roles and other start errors; `plan-unsupported` (no stage 1 ran) |
+
+A caller that runs the containers itself records `not_mounted` the same way: write the record (`{"version": 1, "required": <bool>, "entries": [...]}`) to the output folder before stage 2 when stage 1 could not start. Stage 2 keeps only the fields and values above.
+
+The saved stage 1 log is the caller's to write (`BOMLENS_STAGE1_LOG`), so masking it is too; the [engine runner](engine-runner.md#the-stage-1-log) masks it before writing it. The CLI masks the copy it keeps the same way.
 
 ## Input fingerprint
 

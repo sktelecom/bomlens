@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Mapping, Protocol
+from typing import Callable, Iterator, Mapping, Protocol
 
 from .policy import Limits, SecretRef
 
@@ -55,6 +55,48 @@ class MountSpec:
     @classmethod
     def from_secret(cls, target: str, ref: SecretRef, role: str = "") -> "MountSpec":
         return cls(target, VOLUME_SECRET, "", True, ref, role)
+
+
+# A backend reads a container's output LINE_READ bytes at a time, and joins
+# the pieces of a longer line before passing it on, so the runner masks a
+# credential that a read would have cut in two. A line over LINE_JOIN_MAX is
+# passed on in pieces of about that size, each cut after a space or tab where
+# there is one in its last LINE_CUT_WINDOW bytes.
+LINE_READ = 65536
+LINE_JOIN_MAX = 1024 * 1024
+LINE_CUT_WINDOW = 16384
+
+
+def joined_lines(readline: Callable[[int], bytes]) -> Iterator[bytes]:
+    """The lines readline(LINE_READ) gives, each whole and without its line
+    break, until readline returns b""."""
+    buf = bytearray()
+    while True:
+        raw = readline(LINE_READ)
+        if not raw:
+            if buf:
+                yield bytes(buf)
+            return
+        buf += raw
+        if buf.endswith(b"\n"):
+            yield bytes(buf[:-1])
+            buf.clear()
+            continue
+        # Cut only once the byte after the cut is here, to see where a
+        # character starts.
+        while len(buf) > LINE_JOIN_MAX:
+            cut = max(buf.rfind(b" ", LINE_JOIN_MAX - LINE_CUT_WINDOW, LINE_JOIN_MAX),
+                      buf.rfind(b"\t", LINE_JOIN_MAX - LINE_CUT_WINDOW, LINE_JOIN_MAX)) + 1
+            if cut <= 0:
+                cut = LINE_JOIN_MAX
+                # Not inside a UTF-8 character; data that is all continuation
+                # bytes (not text) is cut at the size.
+                while 0 < cut < len(buf) and (buf[cut] & 0xC0) == 0x80:
+                    cut -= 1
+                if cut == 0:
+                    cut = LINE_JOIN_MAX
+            yield bytes(buf[:cut])
+            del buf[:cut]
 
 
 @dataclass(frozen=True)

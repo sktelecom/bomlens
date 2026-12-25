@@ -1,0 +1,257 @@
+# Copyright 2026 SK Telecom Co., Ltd.
+# SPDX-License-Identifier: Apache-2.0
+# Licensed under the Apache License, Version 2.0.
+"""Masking credentials in what a container prints, before the runner keeps it.
+
+The runner saves the end of stage 1's output as bomlens-stage1.log, which is
+kept with the scan's results, and passes every line to on_log. Both get each
+line after LogMasker has replaced:
+
+- what the engine's own log masker replaces (mask_log_stream in
+  docker/lib/source-detect.sh; tests/test-credential-masking.sh checks the two
+  agree): the user and password of a URL, an Authorization value, a Bearer or
+  Basic credential, the value given to a token, password, secret, API key or
+  npmrc _auth name (so _authToken, mavenPassword, systemProp...proxyPassword),
+  and the text of a <password>, <passphrase>, <token> or <secret> element;
+- every value the caller listed (RunnerPolicy.log_mask_values), wherever it
+  appears and in any case, a URL also in the forms _url_forms lists, and the credential values read from the settings files the caller
+  mounted (secret_values_from_settings), for a value printed without its name.
+
+Each listed or read value is also masked in its URL-encoded and JSON-escaped
+forms. A value printed in another encoding (base64, for one) is not found,
+nor a value split across two lines; the backends join the pieces of a long
+line before it gets here (backend.joined_lines).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.parse
+import stat
+from pathlib import Path
+from typing import Iterable
+
+MASK = "***"
+# Shorter values would mask ordinary words of the log.
+MIN_VALUE_LENGTH = 4
+MAX_VALUES = 256
+MAX_VALUE_LENGTH = 4096
+_SETTINGS_FILE_MAX = 1024 * 1024
+_SETTINGS_DIR_FILES = 64
+
+_WS = r"[ \t\r\f\v]"
+_Q = "[\"']"
+# The engine's log rules, in the same order (source-snapshot.py has the same
+# Python form).
+_LOG_RULES = [
+    (re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://)[^/\s\"']+@"), r"\1***@"),
+    (re.compile(r"([Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]" + _Q + "?"
+                + _WS + "*[:=]" + _WS + "*" + _Q + r"?)([A-Za-z]+" + _WS + r"+)?[^\s\"',;]+"),
+     r"\1\2***"),
+    (re.compile(r"([Bb]earer|[Bb]asic)" + _WS + r"+[A-Za-z0-9._~+/=-]{8,}"), r"\1 ***"),
+    (re.compile(r"((token|password|passwd|secret|api[_-]?key|_auth)" + _Q + "?" + _WS
+                + "*[:=]" + _WS + "*" + _Q + r"?)[^\s\"',;&]+", re.IGNORECASE), r"\1***"),
+    (re.compile(r"(<(password|passphrase|token|secret|Password|Passphrase|Token|Secret)>)"
+                r"[^<]+(</)"), r"\1***\3"),
+]
+
+# Credential values in the settings files, by form:
+# Maven settings.xml and settings-security.xml elements.
+_XML_SECRET = re.compile(r"<(password|passphrase|master|token|secret)>\s*([^<]+?)\s*</\1>",
+                         re.IGNORECASE)
+# A Maven <httpHeaders> property: <name>Authorization</name><value>...</value>.
+_XML_HEADER = re.compile(r"<name>\s*([^<]*)\s*</name>\s*<value>\s*([^<]+?)\s*</value>", re.IGNORECASE)
+# A property whose key names a credential (gradle.properties, an init script's
+# assignment): key=value, key: value, key = "value", key "value". The words in
+# the first group may stand anywhere in the key (keystorePassword,
+# repoTokenValue); Pass and Pw only at its end (repoPass, nexusPw); Key only at
+# its end and after api, access, secret, private or auth (apiKey,
+# signing.secretKey, AWS_ACCESS_KEY). So sonar.projectKey, signing.keyId,
+# signing.key or a keystore path are not read as credentials. A key that only
+# ends like one (a "bypass" setting) has its value masked as well, which hides
+# that value in the log and nothing more.
+_CREDENTIAL_KEY = r"(?:[A-Za-z0-9_.-]{0,128}?(?:secret|token|password|passwd|pwd|credential|auth)[A-Za-z0-9_.-]{0,128}" \
+                  r"|[A-Za-z0-9_.-]{0,128}?(?:pass|pw|(?:api|access|secret|private|auth)[_.-]?key))"
+_PROPERTY = re.compile(r"^[ \t]*(?:systemProp\.)?(?P<key>" + _CREDENTIAL_KEY + r")[ \t]*[=:][ \t]*(?P<value>\S.*?)[ \t]*$",
+                       re.IGNORECASE | re.MULTILINE)
+_SCRIPT = re.compile(r"(?<![A-Za-z0-9_.-])(?P<key>" + _CREDENTIAL_KEY + r")(?![A-Za-z0-9_-])(?:\.set)?[ \t]*(?:=|\(|[ \t])[ \t]*"
+                     r"(?P<q>[\"'])(?P<value>[^\"'\n]+)(?P=q)", re.IGNORECASE)
+# Header names of a Maven <httpHeaders> property that carry a credential:
+# Authorization, Private-Token, Job-Token, X-Api-Key, X-JFrog-Art-Api.
+_HEADER_NAMES = re.compile(r"authorization|token|password|secret|api[_-]?key|credential|(?:^|[-_ ])api(?:$|[-_ ])",
+                           re.IGNORECASE)
+_NOT_SECRET = {"true", "false", "yes", "no", "none", "null"}
+
+
+def mask_line(line: str) -> str:
+    """The engine's log rules alone (mask_log_stream)."""
+    for pattern, repl in _LOG_RULES:
+        line = pattern.sub(repl, line)
+    return line
+
+
+def check_mask_values(values: Iterable[object]) -> tuple[str, ...]:
+    """The caller's values to mask, checked. Raises ValueError naming the
+    problem, never the value."""
+    out: list[str] = []
+    for value in values or ():
+        if not isinstance(value, str):
+            raise ValueError("a value to mask is not a string")
+        if any(c in value for c in "\0\n\r"):
+            raise ValueError("a value to mask holds a line break")
+        if not MIN_VALUE_LENGTH <= len(value) <= MAX_VALUE_LENGTH:
+            raise ValueError(f"a value to mask must be {MIN_VALUE_LENGTH} to {MAX_VALUE_LENGTH} characters")
+        if value not in out:
+            out.append(value)
+    if len(out) > MAX_VALUES:
+        raise ValueError(f"at most {MAX_VALUES} values to mask")
+    return tuple(out)
+
+
+# A value that is code reading the credential from elsewhere
+# (System.getenv("X"), findProperty("x"), providers.gradleProperty("x")).
+_CODE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*\(")
+
+
+def _usable(value: str) -> bool:
+    value = value.strip().strip("\"'")
+    return (len(value) >= MIN_VALUE_LENGTH and value.lower() not in _NOT_SECRET
+            and "${" not in value and "$(" not in value and not _CODE.match(value))
+
+
+_DEFAULT_PORTS = {"http": "80", "https": "443"}
+_URL = re.compile(r"^(?:sparse\+)?(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?:(?P<userinfo>[^/\s@]+)@)?"
+                  r"(?P<host>[^/\s:@]+)(?::(?P<port>[0-9]{1,5}))?(?P<path>/[^\s]*)?$")
+
+
+def _url_forms(value: str) -> list[str]:
+    """The forms a tool may print a URL value in: without a sparse+ prefix
+    (Cargo's sparse registries), with and without a trailing /, with and
+    without the scheme's default port, always with the host (a path alone is
+    also the path of other registries and of local folders). The user and
+    password, alone and together, which a tool can print without the rest."""
+    m = _URL.match(value)
+    if not m:
+        return []
+    scheme, userinfo, host = m.group("scheme"), m.group("userinfo"), m.group("host")
+    port, path = m.group("port"), (m.group("path") or "").rstrip("/")
+    default = _DEFAULT_PORTS.get(scheme.lower())
+    ports = {port} if port else {None}
+    if default and (port is None or port == default):
+        ports = {None, default}
+    out: list[str] = []
+    for prefix in ("", "sparse+"):
+        for with_user in ({True, False} if userinfo else {False}):
+            for p in ports:
+                base = f"{prefix}{scheme}://{userinfo + '@' if with_user else ''}{host}{':' + p if p else ''}{path}"
+                out += [base, base + "/"]
+    if userinfo:
+        out.append(userinfo)
+        if ":" in userinfo:
+            out.append(userinfo.split(":", 1)[1])
+    return out
+
+
+def _with_parts(value: str) -> list[str]:
+    """A value and the other forms a tool may print it in (_url_forms for a
+    URL), each also URL-encoded and JSON-escaped."""
+    parts = [value] + _url_forms(value)
+    out: list[str] = []
+    for part in parts:
+        for form in (part, urllib.parse.quote(part, safe=""), urllib.parse.quote_plus(part, safe=""),
+                     urllib.parse.quote(part, safe="/:"), json.dumps(part)[1:-1],
+                     json.dumps(part, ensure_ascii=False)[1:-1]):
+            if form not in out:
+                out.append(form)
+    return out
+
+
+def secret_values_from_text(text: str) -> list[str]:
+    """Credential values written in a Maven or Gradle settings file."""
+    found: list[str] = []
+    for m in _XML_SECRET.finditer(text):
+        found.append(m.group(2))
+    for m in _XML_HEADER.finditer(text):
+        if _HEADER_NAMES.search(m.group(1)):
+            found.append(m.group(2))
+    for m in _PROPERTY.finditer(text):
+        found.append(m.group("value").strip().strip("\"'"))
+    for m in _SCRIPT.finditer(text):
+        found.append(m.group("value"))
+    out: list[str] = []
+    for value in found:
+        value = value.strip()
+        if _usable(value) and value not in out:
+            out.append(value)
+        # A Basic or Bearer header value: the credential after the scheme too.
+        parts = value.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() in ("basic", "bearer") and _usable(parts[1]) \
+                and parts[1] not in out:
+            out.append(parts[1])
+    return out
+
+
+def _read_small(path: Path) -> str | None:
+    """A regular file, opened without following a link, up to 1 MiB."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            data = fh.read(_SETTINGS_FILE_MAX + 1)
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if len(data) > _SETTINGS_FILE_MAX:
+        return None
+    return data.decode("utf-8", "replace")
+
+
+def secret_values_from_settings(paths: Iterable[Path]) -> list[str]:
+    """Credential values in the mounted settings files (a folder: the files in
+    it). A file that cannot be read adds nothing; the log rules still apply."""
+    out: list[str] = []
+    for path in paths:
+        files = [Path(path)]
+        try:
+            if stat.S_ISDIR(os.lstat(path).st_mode):
+                files = sorted(Path(path).iterdir())[:_SETTINGS_DIR_FILES]
+        except OSError:
+            continue
+        for f in files:
+            text = _read_small(f)
+            if text is None:
+                continue
+            for value in secret_values_from_text(text):
+                if value not in out:
+                    out.append(value)
+    return out
+
+
+class LogMasker:
+    """Every listed value (in each of its forms, _with_parts) replaced
+    wherever it appears, ignoring case, the longest first so that a value
+    that begins another leaves no tail; then mask_line."""
+
+    def __init__(self, values: Iterable[str] = ()):
+        kept = sorted({p for v in values if isinstance(v, str) for p in _with_parts(v) if len(p) >= MIN_VALUE_LENGTH},
+                      key=lambda v: (-len(v), v))
+        self._values = re.compile("|".join(re.escape(v) for v in kept), re.IGNORECASE) if kept else None
+
+    def __call__(self, line: str) -> str:
+        # The listed values first: a log rule could otherwise mask part of one
+        # (the user part of a listed URL) and leave the rest.
+        if self._values is not None:
+            line = self._values.sub(MASK, line)
+        return mask_line(line)
+
+    def __repr__(self) -> str:
+        return "LogMasker(...)"

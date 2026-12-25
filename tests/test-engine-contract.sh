@@ -2635,7 +2635,7 @@ jq -e 'any(.metadata.properties[]?; .name == "bomlens:pipeline-step-failed" and 
 echo "== the post-process step list in engine-result.sh matches entrypoint.sh =="
 # shellcheck disable=SC1091
 pp_listed="$( . "$ROOT_DIR/docker/lib/engine-result.sh"; printf '%s\n' $ER_POSTPROCESS_STEPS | sort -u)"
-pp_used="$(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_record|er_phase) [a-z][a-z0-9-]+' | awk '{print $2}' | grep -vxE 'generate|plan' | sort -u)"
+pp_used="$(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_record|er_phase) [a-z][a-z0-9-]+' | awk '{print $2}' | grep -vxE 'generate|plan|caller-config' | sort -u)"
 [ "$pp_listed" = "$pp_used" ] \
     && pass "ER_POSTPROCESS_STEPS lists every step entrypoint.sh records after generation, and no other" \
     || fail "ER_POSTPROCESS_STEPS differs from entrypoint.sh" "$(diff <(printf '%s\n' "$pp_listed") <(printf '%s\n' "$pp_used"))"
@@ -3144,6 +3144,136 @@ for id in $(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_
 done
 [ -z "$missing" ] && pass "all step ids used in entrypoint.sh are in the contract's step table" \
     || fail "step ids missing from docs/reference/engine-contract.md:$missing"
+
+echo "== caller configuration: the stage 1 record of the mounted settings files =="
+# cc_record <dir> <json>: the record build-prep.sh (or the runner) leaves.
+cc_record() { printf '%s\n' "$2" > "$1/bomlens-stage1-config.json"; }
+CC_MIXED='{"version":1,"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"ignored","reason":"already-present"},{"role":"gradle-init","path":"init.d/repos.gradle","status":"not_used","reason":"no-gradle-build"}]}'
+D="$(new_run cc-default)"
+cc_record "$D" "$CC_MIXED"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+rc=$?
+M="$D/bomlens-result.json"
+[ "$rc" = 0 ] && [ "$(jq -cS '.caller_config' "$M")" = "$(jq -cS '{required, entries}' <<<"$CC_MIXED")" ] \
+    && [ "$(jq -r '.run.status' "$M")" = succeeded ] && ! jq -e 'any(.steps[]; .id == "caller-config")' "$M" >/dev/null \
+    && pass "the record goes into caller_config as it is; without required there is no step and the run status is unchanged" \
+    || fail "caller_config: rc $rc $(jq -c '[.run.status, .caller_config, [.steps[].id]]' "$M" 2>&1)" "$(tail -5 "$D.log")"
+[ ! -e "$D/bomlens-stage1-config.json" ] && pass "the record is removed once it is in the manifest" || fail "the record was left in the output folder"
+err="$(schema_errors "$M")"; [ -z "$err" ] && pass "a manifest with caller_config matches the schema" || fail "schema: $err"
+D="$(new_run cc-none)"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null \
+    && pass "with no settings file mounted the manifest has no caller_config" || fail "caller_config without a record"
+# A record this run's stage 1 did not write: no BOMLENS_STAGE1_EXIT, or a reused stage 1.
+D="$(new_run cc-stale)"
+cc_record "$D" "$CC_MIXED"
+run_engine "$D" "$ROOT_DIR/docker/lib"
+D2="$(new_run cc-reused)"
+cc_record "$D2" "$CC_MIXED"
+run_engine "$D2" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_STAGE1_REUSED=1
+jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null && [ ! -e "$D/bomlens-stage1-config.json" ] \
+    && jq -e 'has("caller_config") | not' "$D2/bomlens-result.json" >/dev/null && [ ! -e "$D2/bomlens-stage1-config.json" ] \
+    && pass "a record left without BOMLENS_STAGE1_EXIT, or beside a reused stage 1, is removed unread" \
+    || fail "a stale record was read: $(jq -c '.caller_config' "$D/bomlens-result.json" "$D2/bomlens-result.json" 2>&1)"
+# Only the contract's fields and values are taken.
+D="$(new_run cc-sanitize)"
+cc_record "$D" '{"version":1,"required":"yes","extra":1,"entries":[{"role":"maven-settings","status":"applied","reason":null,"value":"x"},{"role":"Bad Role","status":"applied","reason":null},{"role":"gradle-init","status":"bogus","reason":null},{"role":"gradle-init","path":"init.d/a\u0001b.gradle","status":"unreadable","reason":"No Such"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+[ "$(jq -c '.caller_config' "$D/bomlens-result.json")" = '{"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-init","status":"unreadable","reason":null,"path":"init.d/a?b.gradle"}]}' ] \
+    && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+    && pass "unknown fields, roles and statuses are dropped, a reason off the vocabulary is null, control characters in a path are replaced" \
+    || fail "sanitized caller_config: $(jq -c '.caller_config' "$D/bomlens-result.json" 2>&1)"
+# required: one file not applied stops the run before the fallback.
+D="$(new_run cc-required-failed empty)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"not_found","reason":null}]}'
+printf '[ERROR] a mounted settings file was not applied: gradle-properties: not_found\n' > "$D/bomlens-stage1.log"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=78 BOMLENS_STAGE1_LOG=bomlens-stage1.log
+rc=$?
+M="$D/bomlens-result.json"
+[ "$rc" = 1 ] && [ "$(jq -r '.run.status' "$M")" = failed ] \
+    && [ "$(jq -c '[.steps[] | select(.id == "caller-config")][0] | [.status, .reason, .stage, .detail]' "$M")" = '["failed","not_applied",1,"gradle-properties: not_found"]' ] \
+    && [ ! -s "$D/demo_1.0_bom.json" ] && ! grep -q 'falling back to a manifest-only scan' "$D.log" \
+    && pass "required: a file not applied fails the run with caller-config failed (not_applied, stage 1), and no fallback runs" \
+    || fail "required failure: rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config" or .id == "generate")]]' "$M" 2>&1)" "$(tail -5 "$D.log")"
+v="$(vocab_violations "$M")"; [ -z "$v" ] && pass "caller-config and not_applied are documented" || fail "undocumented: $v"
+err="$(schema_errors "$M")"; [ -z "$err" ] && pass "the failed run's manifest matches the schema" || fail "schema: $err"
+D="$(new_run cc-required-ok)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-init","path":"init.d/a.gradle","status":"not_used","reason":"no-gradle-build"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+[ "$(jq -c '[.run.status, ([.steps[] | select(.id == "caller-config")][0] | .status, .stage)]' "$D/bomlens-result.json")" = '["succeeded","ok",1]' ] \
+    && pass "required and every file applied or not used: caller-config ok, the run succeeds" \
+    || fail "required ok: $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+# The runner's record for a stage 1 that never started.
+D="$(new_run cc-not-mounted empty)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"not_mounted","reason":"stage1-not-started"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=127
+[ "$?" = 1 ] && [ "$(jq -r '[.steps[] | select(.id == "caller-config")][0].detail' "$D/bomlens-result.json")" = "maven-settings: not_mounted (stage1-not-started)" ] \
+    && pass "a settings file that never reached stage 1 (not_mounted) fails a required run too" \
+    || fail "not_mounted: $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+# Required as stage 2 is told it (BOMLENS_REQUIRE_CALLER_CONFIG): the record
+# is stage 1's own report, so a missing, invalid or overwritten one, or one
+# that leaves out a role the caller mounted, fails the run as well.
+cc_required_case() {  # <name> <record or ""> <expected detail> <what>
+    D="$(new_run "cc-req-$1" empty)"
+    [ -z "$2" ] || cc_record "$D" "$2"
+    run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_REQUIRE_CALLER_CONFIG=true \
+        BOMLENS_CALLER_CONFIG_ROLES="maven-settings gradle-properties"
+    rc=$?
+    M="$D/bomlens-result.json"
+    [ "$rc" = 1 ] && [ "$(jq -r '.run.status' "$M")" = failed ] \
+        && [ "$(jq -c '[.steps[] | select(.id == "caller-config")][0] | [.status, .reason, .detail]' "$M")" = "[\"failed\",\"not_applied\",\"$3\"]" ] \
+        && ! grep -q 'falling back to a manifest-only scan' "$D.log" && [ -z "$(schema_errors "$M")" ] \
+        && pass "required from stage 2's env: $4" \
+        || fail "required ($1): rc $rc $(jq -c '[.run.status, .caller_config, [.steps[] | select(.id == "caller-config")]]' "$M" 2>&1)" "$(tail -3 "$D.log")"
+}
+cc_required_case missing "" "stage 1 wrote no record" "no record fails the run"
+cc_required_case invalid '{"version":2}' "the stage 1 record is not valid" "an invalid record fails the run"
+cc_required_case overwritten '{"version":1,"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"applied","reason":null}]}' \
+    "the stage 1 record does not say required" "a record that says required=false (rewritten in the output folder) fails the run"
+jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null \
+    && pass "the rewritten record is not put in the manifest" || fail "an untrusted record in caller_config"
+cc_required_case partial '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null}]}' \
+    "gradle-properties: not reported" "a role the caller mounted that the record leaves out fails the run"
+# A stage 1 that did not run here: its record cannot be checked.
+cc_required_reused() {  # <name> <expected detail> <what> [env...]
+    local name="$1" want="$2" what="$3"; shift 3
+    D="$(new_run "cc-req-$name" empty)"
+    cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null}]}'
+    run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_REQUIRE_CALLER_CONFIG=true BOMLENS_CALLER_CONFIG_ROLES=maven-settings "$@"
+    rc=$?
+    [ "$rc" = 1 ] && [ "$(jq -c '[.run.status, ([.steps[] | select(.id == "caller-config")][0] | .reason, .detail), has("caller_config")]' "$D/bomlens-result.json")" = "[\"failed\",\"not_applied\",\"$want\",false]" ] \
+        && pass "required: $what" \
+        || fail "required ($name): rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+}
+cc_required_reused reused "the record of a reused stage 1 cannot be checked" "a reused stage 1 fails with its own detail" \
+    BOMLENS_STAGE1_EXIT=0 BOMLENS_STAGE1_REUSED=1
+cc_required_reused not-run "stage 1 did not run" "no stage 1 (no BOMLENS_STAGE1_EXIT) fails with its own detail"
+# required with no settings role named and no record: nothing to check, a plain run.
+D="$(new_run cc-req-no-roles)"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_REQUIRE_CALLER_CONFIG=true
+rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c '[.run.status, has("caller_config"), any(.steps[]; .id == "caller-config")]' "$D/bomlens-result.json")" = '["succeeded",false,false]' ] \
+    && pass "required with no settings role and no record: the run succeeds, with no caller-config step" \
+    || fail "required without roles: rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+D="$(new_run cc-req-env-ok)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"not_used","reason":"no-gradle-build"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_REQUIRE_CALLER_CONFIG=true \
+    BOMLENS_CALLER_CONFIG_ROLES="maven-settings gradle-properties"
+[ "$(jq -c '[.run.status, .caller_config.required, ([.steps[] | select(.id == "caller-config")][0].status)]' "$D/bomlens-result.json")" = '["succeeded",true,"ok"]' ] \
+    && pass "required from stage 2's env, and every role reported applied or not used: the run succeeds" \
+    || fail "required env ok: $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+# The statuses stage 2 keeps are the schema's.
+cc_kept="$(grep -o '\["applied", "not_used"[^]]*\]' "$ROOT_DIR/docker/lib/engine-result.sh" | jq -c 'sort')"
+cc_schema="$(jq -c '.properties.caller_config.properties.entries.items.properties.status.enum | sort' "$SCHEMA")"
+[ -n "$cc_kept" ] && [ "$cc_kept" = "$cc_schema" ] && pass "engine-result.sh keeps exactly the schema's caller_config statuses" \
+    || fail "statuses: engine-result.sh $cc_kept, schema $cc_schema"
+# The plan tells the caller the two settings, and removes a leftover record.
+P="$WORK/plan-cc"; mkdir -p "$P"; cc_record "$P" "$CC_MIXED"
+P="$(plan_run cc "$PSRC")"
+[ "$(jq -c '[.stages[].env_from_caller | has("BOMLENS_CALLER_CONFIG_ROLES"), has("BOMLENS_REQUIRE_CALLER_CONFIG")]' "$P/bomlens-plan.json")" = '[true,true,true,true]' ] \
+    && [ ! -e "$P/bomlens-stage1-config.json" ] \
+    && pass "the plan names BOMLENS_CALLER_CONFIG_ROLES and BOMLENS_REQUIRE_CALLER_CONFIG for both stages, and removes an earlier record" \
+    || fail "plan: $(jq -c '.stages[0].env_from_caller' "$P/bomlens-plan.json" 2>&1) $(ls "$P")"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

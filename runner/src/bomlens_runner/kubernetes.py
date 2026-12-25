@@ -128,9 +128,10 @@ class KubeApi:
             resp = conn.getresponse()
             if resp.status != 200:
                 return
-            while not stop.is_set():
-                line = resp.readline(65536)
-                if not line:
+            if stop.is_set():
+                return
+            for line in b.joined_lines(resp.readline):
+                if stop.is_set():
                     return
                 on_line(line.decode("utf-8", "replace").rstrip("\r\n"))
         except (OSError, http.client.HTTPException):

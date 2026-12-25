@@ -66,6 +66,10 @@ STAGE_ROLES = {
 # mounts it only when the caller's policy names a folder or file for it.
 PROVIDED_ROLES = frozenset(("source", "output", "plan-file", "guard-state", "trivy-db"))
 CALLER_ROLES = frozenset(MOUNT_ROLES) - PROVIDED_ROLES
+# The settings files stage 1 reports on (bomlens-stage1-config.json, the
+# manifest's caller_config): SETTINGS_ROLES without the Maven repository.
+CONFIG_REPORT_ROLES = ("maven-settings", "maven-settings-security", "gradle-properties", "gradle-init-script",
+                  "gradle-init-script-kts", "gradle-init")
 
 SYSTEM_TARGETS = (
     "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin",
