@@ -300,9 +300,11 @@ def job_manifest(spec: b.ContainerSpec, opts: KubernetesOptions) -> dict:
 
 class KubernetesBackend:
     def __init__(self, api: KubeApi, options: KubernetesOptions, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep, wall: Callable[[], float] = time.time):
         self.api, self.opts = api, options
         self.clock, self.sleep = clock, sleep
+        # Unix time, to read the age of a time the API server wrote.
+        self.wall = wall
         self.reset_ownership = options.reset_ownership
         self.secret_mounts = True
         ns = quote(options.namespace, safe="")
@@ -415,6 +417,10 @@ class KubernetesBackend:
         outcome = b.ContainerOutcome()
         created = self.clock()
         started_at: float | None = None
+        # When the Pod's PodReadyToStartContainers condition turned False, on
+        # self.clock: the mount wait counts from there, not from the Job's
+        # creation, so a Pod slow to be scheduled is not given up for it.
+        setup_since: float | None = None
         failures = 0
         while True:
             logs.drain(on_line)
@@ -474,13 +480,24 @@ class KubernetesBackend:
                 if pod.get("status", {}).get("phase") == "Failed" and not cs:
                     outcome.start_error = "Kubernetes: the Pod failed before its container started"
                     return outcome
-                ready = _ready_to_start(pod)
-                waited = self.clock() - created
-                if ready is False and spec.mount_timeout is not None and waited > spec.mount_timeout:
+                ready, turned = _ready_to_start(pod)
+                now = self.clock()
+                waited = now - created
+                if ready is not False:
+                    setup_since = None
+                elif setup_since is None:
+                    # The condition's own transition time when it can be
+                    # read, bounded by the Job's age (the clocks may differ);
+                    # else the first time the runner sees it.
+                    age = max(0.0, min(self.wall() - turned, waited)) if turned is not None else 0.0
+                    setup_since = now - age
+                if (setup_since is not None and spec.mount_timeout is not None
+                        and now - setup_since > spec.mount_timeout):
                     outcome.start_error = (
-                        "Kubernetes: the Pod did not start in time (mount problem: the volumes of "
-                        f"{', '.join(spec.secret_roles)} were not set up after {spec.mount_timeout} s; "
-                        "is the Secret or its key missing?)")
+                        "Kubernetes: the Pod did not start in time (mount problem: its volumes, among them "
+                        f"the Secret mounts of {', '.join(spec.secret_roles)}, or its sandbox were not set up "
+                        f"after {spec.mount_timeout} s; the Secret or its key may be missing, or another "
+                        "volume, such as the workspace claim, or the Pod sandbox is slow)")
                     return outcome
                 if waited > spec.pull_timeout:
                     base = (f"Kubernetes: {reason}" if reason in _PULL_WAIT
@@ -595,16 +612,18 @@ class _Follower:
                 return
 
 
-def _ready_to_start(pod: dict) -> bool | None:
-    """The Pod's PodReadyToStartContainers condition: False while the kubelet
-    still mounts its volumes or sets up its sandbox, True once the image pull
-    and container creation can begin, None when the cluster does not report
-    it (before Kubernetes 1.29, or with its feature gate off)."""
+def _ready_to_start(pod: dict) -> tuple[bool | None, int | None]:
+    """The Pod's PodReadyToStartContainers condition and the Unix time of its
+    lastTransitionTime (None when absent or not readable). The condition is
+    False while the kubelet still mounts the volumes or sets up the sandbox,
+    True once the image pull and container creation can begin, and None when
+    the cluster does not report it (before Kubernetes 1.29, or with its
+    feature gate off)."""
     status = pod.get("status") if isinstance(pod, dict) else None
     for c in (status.get("conditions") or []) if isinstance(status, dict) else []:
         if isinstance(c, dict) and c.get("type") == "PodReadyToStartContainers":
-            return {"True": True, "False": False}.get(c.get("status"))
-    return None
+            return {"True": True, "False": False}.get(c.get("status")), _epoch(c.get("lastTransitionTime"))
+    return None, None
 
 
 def _eviction(pod: dict) -> str | None:

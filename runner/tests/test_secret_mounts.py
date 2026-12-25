@@ -297,12 +297,23 @@ class KubernetesJob(unittest.TestCase):
         self.assertFalse(any("/secrets" in path for _, path in api.calls), api.calls)
 
 
-def pending_pod(ready, reason="ContainerCreating"):
+def pending_pod(ready, reason="ContainerCreating", turned=None):
     status = {"phase": "Pending",
               "containerStatuses": [{"name": "engine", "state": {"waiting": {"reason": reason}}}]}
     if ready is not None:
-        status["conditions"] = [{"type": "PodReadyToStartContainers", "status": "True" if ready else "False"}]
+        cond = {"type": "PodReadyToStartContainers", "status": "True" if ready else "False"}
+        if turned is not None:
+            cond["lastTransitionTime"] = turned
+        status["conditions"] = [cond]
     return status
+
+
+WALL = 1_800_000_000  # Unix time at the fake clock's zero
+
+
+def rfc3339(t):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class StartWait(unittest.TestCase):
@@ -310,9 +321,9 @@ class StartWait(unittest.TestCase):
 
     def run_until_given_up(self, status, **kw):
         from test_kubernetes import FakeApi, Clock
-        api = FakeApi([status])
+        api = FakeApi(status if isinstance(status, list) else [status])
         clock = Clock()
-        backend = KubernetesBackend(api, OPTS, clock=clock, sleep=clock.sleep)
+        backend = KubernetesBackend(api, OPTS, clock=clock, sleep=clock.sleep, wall=lambda: WALL + clock.t)
         mounts = [b.MountSpec("/app", b.VOLUME_WORKSPACE, "scan1/src", False)]
         if kw.pop("secret", True):
             mounts.append(b.MountSpec.from_secret(SETTINGS, REF, "maven-settings"))
@@ -345,6 +356,44 @@ class StartWait(unittest.TestCase):
         self.assertEqual(out.start_error, "Kubernetes: the Pod did not start in time "
                                           "(mount problem: the volumes or the Pod sandbox were not set up)")
         self.assertGreater(t, 600)
+
+    def test_the_mount_wait_starts_when_the_condition_turns_false(self):
+        # Unscheduled for 200 s (no condition), then False for 20 s, then
+        # True: the Pod starts, though 200 s is past the 30 s mount wait.
+        from test_kubernetes import FakeApi, Clock, cs
+        states = ([{"phase": "Pending"}] * 20 + [pending_pod(False)] * 2 + [pending_pod(True)]
+                  + [cs({"terminated": {"exitCode": 0}}, "Succeeded")])
+        api = FakeApi(states)
+        clock = Clock()
+        backend = KubernetesBackend(api, OPTS, clock=clock, sleep=clock.sleep, wall=lambda: WALL + clock.t)
+        out = backend.run(container_spec([b.MountSpec.from_secret(SETTINGS, REF, "maven-settings")],
+                                         pull_timeout=600, mount_timeout=30), lambda line: None, lambda: False)
+        self.assertEqual((out.started, out.exit_code, out.start_error), (True, 0, None))
+
+    def test_a_late_false_condition_without_a_time_counts_from_when_it_is_seen(self):
+        states = [{"phase": "Pending"}] * 10 + [pending_pod(False, turned="not a time")]
+        out, t = self.run_until_given_up(states)
+        self.assertIn("mount problem", out.start_error)
+        # First seen at 100 s; given up once 30 s have passed after that.
+        self.assertGreaterEqual(t, 130)
+        self.assertLess(t, 160)
+
+    def test_the_condition_transition_time_is_used_when_readable(self):
+        # Seen at 100 s, turned False at 75 s by its lastTransitionTime.
+        states = [{"phase": "Pending"}] * 10 + [pending_pod(False, turned=rfc3339(WALL + 75))]
+        out, t = self.run_until_given_up(states)
+        self.assertIn("mount problem", out.start_error)
+        self.assertLess(t, 130)
+
+    def test_a_transition_time_older_than_the_job_is_bounded_by_the_job(self):
+        out, t = self.run_until_given_up(pending_pod(False, turned=rfc3339(WALL - 10_000)))
+        self.assertIn("mount problem", out.start_error)
+        self.assertGreaterEqual(t, 30)
+
+    def test_the_mount_message_names_the_other_causes(self):
+        out, _ = self.run_until_given_up(pending_pod(False))
+        for words in ("the Secret or its key may be missing", "workspace claim", "sandbox"):
+            self.assertIn(words, out.start_error)
 
     def test_a_ready_pod_with_a_secret_still_starts(self):
         from test_kubernetes import FakeApi, Clock, cs

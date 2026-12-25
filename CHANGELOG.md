@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The engine runner now refuses a secret env value in a policy file (`{"secret": ...}`) with keys other than `name` and `key`, and a `SecretRef`, in a policy file or from Python, whose Secret name or key Kubernetes would refuse. This applies with the Docker backend too.
+- On a Kubernetes cluster that reports the `PodReadyToStartContainers` Pod condition, the engine runner's `start_error` for a container that did not start before `timeouts.pull` now ends with `(image problem)` or `(mount problem: ...)`, also without Secret mounts. The text before it is unchanged.
 
 ### Fixed
 
