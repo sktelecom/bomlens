@@ -705,6 +705,7 @@ generate_sbom_cdxgen() {
     local src="$1" out="$2" forced_img="${3:-}" quiet="${4:-}"
     local lang img api rc=0 self
     CDXGEN_FAIL_REASON=""
+    CDXGEN_FAIL_CAUSE=""
     self=$(self_container_id)
     if [ -z "$self" ]; then
         CDXGEN_FAIL_REASON="cdxgen-unavailable"
@@ -947,6 +948,8 @@ generate_sbom_cdxgen() {
         local oom_killed=""
         [ -z "$cid" ] || oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$cid" 2>/dev/null || true)"
         CDXGEN_FAIL_REASON="$(stage1_fail_reason "$oom_killed" "$logf" "$rc")"
+        # The log is removed below; the fallback's guidance names the key.
+        [ "$CDXGEN_FAIL_REASON" != npmrc-refused ] || CDXGEN_FAIL_CAUSE="$(npmrc_refused_cause "$logf")"
         if [ -z "$quiet" ]; then
             case "$CDXGEN_FAIL_REASON" in
                 oom)
@@ -957,6 +960,8 @@ generate_sbom_cdxgen() {
                     echo "[WARN] cdxgen could not download dependencies: a package registry's TLS certificate was not trusted (rc=$rc)." >&2 ;;
                 registry-auth)
                     echo "[WARN] cdxgen could not download dependencies: the package registry refused the login (HTTP 401/403, rc=$rc)." >&2 ;;
+                npmrc-refused)
+                    echo "[WARN] $(npmrc_refused_text "$logf" "$rc")" >&2 ;;
                 network)
                     # Build tools resolve the real dependency tree by reaching
                     # Maven Central / npmjs / PyPI etc. from inside the sibling
@@ -1296,7 +1301,7 @@ case "$SCAN_MODE" in
                 echo "[WARN] cdxgen path failed; falling back to syft (direct deps only)." >&2
                 syft_source_scan "$SRC_ROOT" "$OUTPUT_FILE" "${SYFT_EXCLUDE[@]}" \
                     || { echo "[ERROR] syft source scan failed." >&2; exit 1; }
-                apply_node_fallback_quality_gate "$OUTPUT_FILE" "$SRC_ROOT" 2 || exit 1
+                apply_node_fallback_quality_gate "$OUTPUT_FILE" "$SRC_ROOT" 2 "${CDXGEN_FAIL_REASON:-}" "${CDXGEN_FAIL_CAUSE:-}" || exit 1
                 mark_sbom_degraded "$OUTPUT_FILE" "${CDXGEN_FAIL_REASON:-cdxgen-unavailable}"
                 mark_sbom_excluded "$OUTPUT_FILE" "$SRC_ROOT"
             fi
@@ -1765,19 +1770,22 @@ EOF
             # never ran stage 1 (an unsupported plan) passes cdxgen-unavailable,
             # or exit code 127.
             case "${BOMLENS_STAGE1_REASON:-}" in
-                oom|disk-space|tls-trust|registry-auth|network|cdxgen-crash|cdxgen-unavailable) _s1_reason="$BOMLENS_STAGE1_REASON" ;;
+                oom|disk-space|tls-trust|registry-auth|npmrc-refused|network|cdxgen-crash|cdxgen-unavailable) _s1_reason="$BOMLENS_STAGE1_REASON" ;;
                 *) _s1_reason="$(stage1_fail_reason "${BOMLENS_STAGE1_OOM:-}" "${_s1_log:+$HOST_OUTPUT_DIR/$_s1_log}" "$BOMLENS_STAGE1_EXIT")" ;;
             esac
             [ -n "${_BOMLENS_CLI_FALLBACK:-}" ] || [ -z "$_s1_log" ] || tls_trust_hint "cdxgen" "$HOST_OUTPUT_DIR/$_s1_log"
             # The CLI prints its own guidance for this, before and after.
             if [ -z "${_BOMLENS_CLI_FALLBACK:-}" ]; then
                 echo "[WARN] stage 1 (cdxgen) did not produce an SBOM (exit ${BOMLENS_STAGE1_EXIT}, ${_s1_reason}); falling back to a manifest-only scan (direct dependencies only)." >&2
+                [ "$_s1_reason" != npmrc-refused ] \
+                    || echo "[WARN] $(npmrc_refused_text "${_s1_log:+$HOST_OUTPUT_DIR/$_s1_log}" "$BOMLENS_STAGE1_EXIT")" >&2
                 registry_failure_advice "$_s1_reason" "$(scan_input_kind)"
             fi
             rm -f "$OUTPUT_FILE"
             read -ra _s1_exclude <<< "$(non_shipped_syft_args "${SOURCE_ROOT:-/src}")"
             if ! syft_source_scan "${SOURCE_ROOT:-/src}" "$OUTPUT_FILE" "${_s1_exclude[@]}" \
-               || ! apply_node_fallback_quality_gate "$OUTPUT_FILE" "${SOURCE_ROOT:-/src}" 2; then
+               || ! apply_node_fallback_quality_gate "$OUTPUT_FILE" "${SOURCE_ROOT:-/src}" 2 "$_s1_reason" \
+                    "$([ "$_s1_reason" != npmrc-refused ] || [ -z "$_s1_log" ] || npmrc_refused_cause "$HOST_OUTPUT_DIR/$_s1_log")"; then
                 rm -f "$OUTPUT_FILE"
                 [ -n "${_BOMLENS_CLI_FALLBACK:-}" ] || \
                     echo "[ERROR] SBOM generation failed (stage 1), and the manifest-only fallback also failed or was discarded." >&2

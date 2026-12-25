@@ -880,7 +880,7 @@ N=$((N+1)); LOG="$WORK/docker.$N.log"; : > "$LOG"; OUT="$WORK/out.$N"
 # A first use shows the download instead of waiting silently.
 d="$(new_proj firstuse)"; printf '{"name":"x","version":"1.0.0"}' > "$d/package.json"
 N=$((N+1)); LOG="$WORK/docker.$N.log"; : > "$LOG"; OUT="$WORK/out.$N"
-( cd "$d" && DOCKER_STUB_LOG="$LOG" DOCKER_STUB_ABSENT_IMAGE="ghcr.io/cdxgen/cdxgen-alpine-node24:13.8.0" bash "$SCAN" --project FirstUse --version 1.0 --detection build --generate-only ) > "$OUT" 2>&1; RC=$?
+( cd "$d" && DOCKER_STUB_LOG="$LOG" DOCKER_STUB_ABSENT_IMAGE="ghcr.io/cdxgen/cdxgen-alpine-node24:13.9.0" bash "$SCAN" --project FirstUse --version 1.0 --detection build --generate-only ) > "$OUT" 2>&1; RC=$?
 { in_out "First use of" && in_out "내려받습니다" && in_log "docker pull"; } \
   && pass "an image that is not here is pulled up front with a visible message (English and Korean)" \
   || { fail "first-use pull message missing" "rc=$RC"; show; }
@@ -1458,6 +1458,18 @@ DOCKER_STUB_RUN_OUTPUT="Could not transfer artifact: PKIX path building failed: 
   && [ "$(grep -c -- '-e _BOMLENS_TLS_HINT_SHOWN=1' "$LOG")" = 1 ] && grep -- '-e _BOMLENS_TLS_HINT_SHOWN=1' "$LOG" | grep -q 'MODE=POSTPROCESS'; } \
   && pass "a PKIX failure in the stage 1 log prints one [WARN] naming SBOM_EXTRA_CA_CERTS, and stage 2 is told not to repeat it" \
   || { fail "no TLS trust hint for a PKIX failure in stage 1" "rc=$RC"; show; }
+# cdxgen refusing its package install over a .npmrc key: the [WARN] names the
+# key, the advice names the fix, and stage 2 gets the reason.
+d="$(new_proj npmrc_refused)"; printf '{"name":"a","packageManager":"pnpm@9.15.0","dependencies":{"x":"1"}}' > "$d/package.json"
+DOCKER_STUB_RUN_OUTPUT="Error: Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc." \
+  DOCKER_STUB_NOWRITE_IF="cdxgen-alpine-node24" DOCKER_STUB_WAIT_RC_IF="cdxgen-alpine-node24 1" \
+  scan_in "$d" --project NR --version 1 --generate-only
+{ in_out "[WARN] cdxgen refused to run the package install because the project's .npmrc sets strict-ssl (rc=1)." \
+  && in_out "[HINT] Commit a lock file, or remove that setting from .npmrc and pass the proxy and CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS" \
+  && ! in_out "cdxgen failed processing the dependency data" \
+  && grep -- '-e BOMLENS_STAGE1_REASON=npmrc-refused' "$LOG" | grep -q 'MODE=POSTPROCESS'; } \
+  && pass "a .npmrc key cdxgen refuses is named in the [WARN], with its fix, and passed to stage 2 as npmrc-refused" \
+  || { fail "no npmrc-refused message for a refused install" "rc=$RC"; show; }
 
 # A registry mirror for the cdxgen images.
 d="$(new_proj mirror)"; printf '{"name":"a","dependencies":{"x":"1"}}' > "$d/package.json"

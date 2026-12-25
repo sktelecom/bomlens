@@ -1211,6 +1211,30 @@ test("Overview says the dependency analysis gave no result (cdxgen-unavailable)"
   expect(axe.violations).toEqual([]);
 });
 
+test("Overview explains an .npmrc setting refused the install (npmrc-refused)", async ({ page }) => {
+  await page.route("**/capabilities", (r) =>
+    r.fulfill({ contentType: "application/json", body: JSON.stringify({ firmware: false, scanoss: false, docker: true }) }),
+  );
+  await page.route("**/results", (r) => r.fulfill({ contentType: "application/json", body: "[]" }));
+  const degraded = { ...DONE, sbom: { ...DONE.sbom, sbomToolDegraded: "npmrc-refused" } };
+  await page.route("**/scan-stream**", (r) =>
+    r.fulfill({ contentType: "text/event-stream", body: `event: done\ndata: ${JSON.stringify(degraded)}\n\n` }),
+  );
+  await page.goto("/?ui=next#/new");
+  await page.fill("#project", "demo");
+  await page.fill("#version", "1.0");
+  await page.getByTestId("run-scan").click();
+
+  // The .npmrc-specific advice, not the generic fallback body.
+  await expect(page.getByText(/setting in the project's \.npmrc/)).toBeVisible();
+  await expect(page.getByText(/HTTPS_PROXY and SBOM_EXTRA_CA_CERTS/)).toBeVisible();
+
+  const axe = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(axe.violations).toEqual([]);
+});
+
 // Result-section visuals run across light/dark × en/ko. The setup navigates and
 // waits on language-agnostic anchors — section links by href, the Tree toggle by
 // test id, and data values (package names, scores, licence ids) that don't

@@ -14154,6 +14154,44 @@ done
     && pass "a network error of stage 1 beside that note stays network" || fail "network lost beside the licence note" ""
 [ "$(_rf_reason 'added lodash@4.17.401\nDownloading foo-403.tar.gz (E4010 bytes)\nchecksum 401403e4013\nbuild 401 of 403 done')" = cdxgen-crash ] \
     && pass "a version or file name holding 401/403 is not registry-auth" || fail "an ordinary line matched" ""
+# cdxgen refusing its own package install over a .npmrc key, in the pnpm and
+# the npm (registry-scoped key) forms, ahead of what follows it in the log.
+for _rf in \
+    'SECURE MODE: Dangerous configuration strict-ssl=false detected in .npmrc!\nError: Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc.\nnpm error ETIMEDOUT' \
+    'Error: Refusing to run npm install with the dangerous configuration //registry.npmjs.org/:strict-ssl in /app/.npmrc.\nPKIX path building failed'; do
+    [ "$(_rf_reason "$_rf")" = npmrc-refused ] && pass "npmrc-refused: $(printf '%b' "$_rf" | grep Refusing | cut -c8-60)" \
+        || fail "not npmrc-refused ($(_rf_reason "$_rf"))" "$_rf"
+done
+_rf_key() { printf '%b' "$1" > "$WORK/rf.log"; bash -c '. "$1"; stage1_npmrc_refused_key "$2"' _ "$DETECT" "$WORK/rf.log"; }
+[ "$(_rf_key '\033[1;31m✖ Generating BOM  Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc.  0.2s')" = strict-ssl ] \
+    && [ "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration //registry.npmjs.org/:strict-ssl in /app/.npmrc.')" = //registry.npmjs.org/:strict-ssl ] \
+    && [ "$(_rf_key 'Error: Refusing to run yarn install with the dangerous configuration @corp:https-proxy in /app/sub/.npmrc.')" = @corp:https-proxy ] \
+    && pass "stage1_npmrc_refused_key reads the key in the pnpm, npm and yarn forms" \
+    || fail "stage1_npmrc_refused_key" "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration //registry.npmjs.org/:strict-ssl in /app/.npmrc.')"
+[ -z "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration strict-ssl$(id)`x` in /app/.npmrc.')" ] \
+    && [ -z "$(_rf_key 'npm error ETIMEDOUT')" ] \
+    && pass "a key with characters npm keys do not use, or no refusal line, gives no key" || fail "stage1_npmrc_refused_key let an odd key through" ""
+printf 'Error: Refusing to run pnpm install with the dangerous configuration ca in /app/.npmrc.\n' > "$WORK/rf.log"
+_got="$(bash -c '. "$1"; npmrc_refused_text "$2" 1' _ "$DETECT" "$WORK/rf.log")"
+[ "$_got" = "cdxgen refused to run the package install because the project's .npmrc sets ca (rc=1)." ] \
+    && pass "npmrc_refused_text names the key and the exit code" || fail "npmrc_refused_text" "$_got"
+_got="$(env -u SBOM_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_CERTS bash -c '. "$1"; registry_failure_advice npmrc-refused folder' _ "$DETECT" 2>&1)"
+{ printf '%s' "$_got" | grep -q 'Commit a lock file, or remove that setting from .npmrc' \
+    && printf '%s' "$_got" | grep -q 'HTTPS_PROXY and SBOM_EXTRA_CA_CERTS' \
+    && printf '%s' "$_got" | grep -q 'guides/company-network/'; } \
+    && pass "npmrc-refused advice: a lock file, or the setting moved to HTTPS_PROXY and SBOM_EXTRA_CA_CERTS, plus the guide" || fail "npmrc-refused advice" "$_got"
+# Every reason stage1_fail_reason can give is one POSTPROCESS accepts from
+# the CLI, and one the CLI prints its own [WARN] line for.
+_rf_all="$(sed -n '/^stage1_fail_reason() {/,/^# cdxgen.s own line when it refuses/p' "$DETECT" | grep -oE 'echo [a-z-]+' | sed 's/^echo //' | LC_ALL=C sort -u)"
+_rf_post="$(grep -E '^ +oom\|disk-space\|[a-z|-]+\) _s1_reason=' "$ROOT_DIR/docker/entrypoint.sh" | sed -E 's/^ +//; s/\) _s1_reason=.*//' | tr '|' '\n' | LC_ALL=C sort -u)"
+_rf_miss=""
+for _r in $_rf_all; do
+    printf '%s\n' "$_rf_post" | grep -qxF "$_r" || _rf_miss="$_rf_miss post:$_r"
+    [ "$_r" = cdxgen-crash ] || grep -qE "^ +$_r\)$" "$ROOT_DIR/scripts/bomlens.sh" || _rf_miss="$_rf_miss cli:$_r"
+done
+[ -n "$_rf_all" ] && [ -z "$_rf_miss" ] \
+    && pass "every stage 1 reason is accepted by POSTPROCESS and has a CLI message ($(printf '%s' "$_rf_all" | tr '\n' ' '))" \
+    || fail "stage 1 reasons missing a POSTPROCESS or CLI entry:$_rf_miss" "$_rf_all"
 [ "$(bash -c '. "$1"; printf "npm error code E401\n" > "$2"; stage1_fail_reason true "$2" 1' _ "$DETECT" "$WORK/rf.log")" = oom ] \
     && pass "the OOM kill flag still comes first" || fail "oom no longer first" ""
 # How the source came in, from .scanmeta.json.
@@ -15864,6 +15902,23 @@ if command -v jq >/dev/null 2>&1; then
     else
         fail "apply_node_fallback_quality_gate did not discard/guide as expected" "file present=$([ -f "$NQ/applied.json" ] && echo yes || echo no), output=[$_out]"
     fi
+
+    # A stage 1 that cdxgen stopped over a .npmrc key: the guidance names
+    # that cause, with the key when known, instead of a missing lock file.
+    cp "$NQ/sbom-no-match.json" "$NQ/applied-npmrc.json"
+    _out=$(bash -c '. "$1"; apply_node_fallback_quality_gate "$2" "$3" 1 npmrc-refused "$4"' _ "$DETECT" "$NQ/applied-npmrc.json" "$NQ/root" "because the project's .npmrc sets strict-ssl")
+    if [ ! -f "$NQ/applied-npmrc.json" ] \
+        && printf '%s' "$_out" | grep -q "^\[ERROR\] cdxgen refused to run the package install because the project's .npmrc sets strict-ssl, and the fallback scan found none" \
+        && printf '%s' "$_out" | grep -q 'HTTPS_PROXY and SBOM_EXTRA_CA_CERTS' \
+        && ! printf '%s' "$_out" | grep -q 'The dependency resolver failed'; then
+        pass "with npmrc-refused the gate names the .npmrc key and its fix, not only a lock file"
+    else
+        fail "npmrc-refused gate guidance" "output=[$_out]"
+    fi
+    cp "$NQ/sbom-no-match.json" "$NQ/applied-npmrc.json"
+    _out=$(bash -c '. "$1"; apply_node_fallback_quality_gate "$2" "$3" 1 npmrc-refused' _ "$DETECT" "$NQ/applied-npmrc.json" "$NQ/root")
+    printf '%s' "$_out" | grep -q "^\[ERROR\] cdxgen refused to run the package install because of a setting in the project's .npmrc, and" \
+        && pass "with npmrc-refused and no key the gate still names the .npmrc" || fail "npmrc-refused gate without a key" "output=[$_out]"
 
     cp "$NQ/sbom-match.json" "$NQ/kept.json"
     bash -c '. "$1"; apply_node_fallback_quality_gate "$2" "$3" 1' _ "$DETECT" "$NQ/kept.json" "$NQ/root" >/dev/null

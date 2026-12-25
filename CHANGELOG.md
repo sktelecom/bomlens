@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a Kubernetes cluster that reports the `PodReadyToStartContainers` Pod condition, the engine runner's `start_error` for a container that did not start before `timeouts.pull` now ends with `(image problem)` or `(mount problem: ...)`, also without Secret mounts. The text before it is unchanged.
 - Gradle reads the mounted `gradle.properties`, `init.gradle`, `init.gradle.kts` and `init.d` scripts through a Gradle user home of the scan's own under `/tmp`, which links to them and to the Gradle cache. They are no longer copied into the Gradle cache.
 
+### Changed
+
+- cdxgen 13.9.0 (was 13.8.0) for the language images, their digests in the execution plan, the Android SDK base and the AI SBOM image. A source scan no longer reads a manifest that a symbolic link places outside the scanned folder. The proxy and TLS settings in a project's `.npmrc` are no longer used for the npm install cdxgen runs in a folder without a lock file; the scan's own settings, or npm's defaults, apply. When the project uses yarn or pnpm, or gives such a setting for one registry or scope, cdxgen refuses that install instead, dependency resolution stops for the whole folder and the scan falls back to reading the manifests only. Commit a lock file, or pass the proxy settings through the environment. The scan log names the refused setting and the fix, and `bomlens:sbom-tool-degraded` records the reason `npmrc-refused`.
+
 ### Fixed
 
 - A firmware scan whose read of a compiler mark or kernel banner fails keeps the findings of that file, unmarked and with a warning, where it used to skip the file and lose them.
