@@ -383,6 +383,31 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     def layer_root: $fpMode == "received" and .purl == null
         and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
+# A received SBOM checked outside the submission profile gets no exemption (see
+# above). Count the declared first-party components that the run which wrote
+# this SBOM would have exempted, so the report can say they are counted as
+# missing a purl here only. Judged by the scan-mode rule; no purl, since only
+# those are counted as missing one. Informational: changes neither verdict nor rows.
+DECLARED_NOT_EXEMPT=0
+DECLARED_NOT_EXEMPT_NAMES=""
+DECLARED_NOT_EXEMPT_NAMES5=""
+if [ "${MODE:-}" = "ANALYZE" ] && [ "$FP_EXEMPT_MODE" = off ]; then
+    # The same set the PURL rows read: every component except data, file and
+    # operating-system ones. Names are the SBOM's own text, so control
+    # characters are replaced; the list is capped like the other missing lists.
+    _dn=$(jq -r --argjson cap "$MISSING_CAP" --arg fpMode scan --argjson vendorOn false --argjson vendor256 false "$FP_EXEMPT_DEF"'
+        [ .components[]? | select(type == "object" and .type != "data" and .type != "file" and .type != "operating-system"
+                                  and .purl == null and first_party_exempt)
+          | ((.name // "(unnamed)") | tostring) + (if ((.version // "") | tostring) != "" then "@" + (.version | tostring) else "" end)
+          | gsub("[\\x00-\\x1f\\x7f`]"; " ") ] as $n
+        | ($n | length | tostring) + "\t" + ($n[0:$cap] | join(", ")) + (if ($n | length) > $cap then " ..." else "" end) + "\t" + ($n[0:5] | join(", "))' "$SBOM" 2>/dev/null) || _dn=""
+    DECLARED_NOT_EXEMPT="${_dn%%$'\t'*}"
+    _dn="${_dn#*$'\t'}"
+    DECLARED_NOT_EXEMPT_NAMES="${_dn%%$'\t'*}"
+    DECLARED_NOT_EXEMPT_NAMES5="${_dn#*$'\t'}"
+    case "$DECLARED_NOT_EXEMPT" in ''|*[!0-9]*) DECLARED_NOT_EXEMPT=0 DECLARED_NOT_EXEMPT_NAMES="" DECLARED_NOT_EXEMPT_NAMES5="" ;; esac
+fi
+
 # --------------------------------------------------------
 # Per-format check arrays. Each emits a JSON array of:
 #   {id,label,required(bool),status("pass"|"fail"|"warn"),detail,missing[]}
@@ -2278,7 +2303,7 @@ printf '%s' "$SUGGESTIONS" | jq -n --slurpfile suggestions /dev/stdin \
    --arg ts "$GEN_AT" --argjson checks "$CHECKS" --argjson xwalk "$XW_SUMMARY" \
    --argjson untraceable "$N_UNTRACEABLE" --arg profile "$CONFORMANCE_PROFILE" \
    --argjson pipelineStepsFailed "$PIPELINE_STEPS_FAILED" --argjson pipelineStepsFailedMore "$PIPELINE_STEPS_FAILED_MORE" \
-   --argjson signal "$SIGNAL" --arg submitFile "$SUBMIT_NOTE_FILE" --arg relaxedAs "$SUBMIT_RELAXED_MODE" '
+   --argjson signal "$SIGNAL" --arg submitFile "$SUBMIT_NOTE_FILE" --arg relaxedAs "$SUBMIT_RELAXED_MODE" --argjson declaredNotExempt "$DECLARED_NOT_EXEMPT" '
 { project: $project, format: $format, result: $result, generatedAt: $ts,
   profile: $profile, untraceableComponents: $untraceable, checks: $checks,
   pipelineStepsFailed: $pipelineStepsFailed, pipelineStepsFailedMore: $pipelineStepsFailedMore,
@@ -2286,6 +2311,7 @@ printf '%s' "$SUGGESTIONS" | jq -n --slurpfile suggestions /dev/stdin \
 + $signal
 + (if $submitFile != "" then { submitFile: $submitFile } else {} end)
 + (if $relaxedAs != "" then { submissionJudgedAs: $relaxedAs } else {} end)
++ (if $declaredNotExempt > 0 then { declaredFirstPartyNotExempt: $declaredNotExempt } else {} end)
 + (if ($xwalk.frameworks | length) > 0 then { regulatoryCrosswalk: $xwalk } else {} end)
 ' > "$JSON"
 
@@ -2531,7 +2557,33 @@ else
     C_PILL_NA="Not applicable:"
     C_PILL_UNTRACE="Untraceable (pkg:generic):"
 fi
+# Note for a received SBOM with declared first-party components (see DECLARED_NOT_EXEMPT).
+DECLARED_NOTE=""
+DECLARED_NOTE_SUPPLIER=""
+declared_note() {  # <names>: the sentence for a list of names
+    if [ "$REPORT_LANG" = "ko" ]; then
+        tfmt conformance.declared_not_exempt "$DECLARED_NOT_EXEMPT" "$1"
+    else
+        local verb="are" noun="components"
+        if [ "$DECLARED_NOT_EXEMPT" = 1 ]; then verb="is"; noun="component"; fi
+        printf 'Of the components counted as missing a PURL here, %s declared first-party %s (%s) %s exempt only in the run that generated this SBOM, whose conformance check report is the one to submit.' \
+            "$DECLARED_NOT_EXEMPT" "$noun" "$1" "$verb"
+    fi
+}
+if [ "$DECLARED_NOT_EXEMPT" -gt 0 ]; then
+    DECLARED_NOTE=$(declared_note "$DECLARED_NOT_EXEMPT_NAMES")
+    # The supplier message lists five names, as its other rows do.
+    _dn_names="$DECLARED_NOT_EXEMPT_NAMES5"
+    if [ "$DECLARED_NOT_EXEMPT" -gt 5 ]; then
+        _dn_names="${_dn_names} (${C_SUPPLIER_MORE/\%d/$((DECLARED_NOT_EXEMPT - 5))})"
+    fi
+    DECLARED_NOTE_SUPPLIER=$(declared_note "$_dn_names")
+fi
 SUPPLIER_TEXT="$(supplier_feedback)"
+if [ -n "$DECLARED_NOTE_SUPPLIER" ]; then
+    SUPPLIER_TEXT="${SUPPLIER_TEXT:+$SUPPLIER_TEXT
+}- ${DECLARED_NOTE_SUPPLIER}"
+fi
 
 # Pipeline-steps-failed line for md/html. Built once here, in whichever
 # language was chosen above, then just emitted where empty. The step ids come
@@ -2605,6 +2657,12 @@ if [ -n "$SUBMIT_RELAXED_MODE" ]; then
 }- ${_rx}"
     C_SUBMIT_HTML="${C_SUBMIT_HTML:+$C_SUBMIT_HTML
 }<p class=\"meta submit-judged\">${_rx}</p>"
+fi
+if [ -n "$DECLARED_NOTE" ]; then
+    C_SUBMIT_MD="${C_SUBMIT_MD:+$C_SUBMIT_MD
+}- ${DECLARED_NOTE}"
+    C_SUBMIT_HTML="${C_SUBMIT_HTML:+$C_SUBMIT_HTML
+}<p class=\"meta declared-not-exempt\">$(printf '%s' "$DECLARED_NOTE" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</p>"
 fi
 
 # Suggested fixes (see add_semantic_checks): the first SUG_SHOWN rows, in the

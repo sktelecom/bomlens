@@ -101,8 +101,10 @@ _ai-declaration.json    :: yes :: yes :: _ai-declaration\.json
 _ai-declaration.template.json :: yes :: yes :: _ai-declaration\.template\.json
 _component-versions.template.csv :: yes :: yes :: _component-versions\.template\.csv
 _components.template.cdx.json :: yes :: yes :: _components\.template\.cdx\.json
+_components.remaining.cdx.json :: yes :: yes :: _components\.remaining\.cdx\.json
 _reachability.cdx.json  :: yes :: yes :: _reachability\.cdx\.json
 _bom.refused.json       :: yes :: yes :: _bom\.refused\.json
+_bom.json.incomplete    :: no  :: no  :: _bom\.json\.incomplete
 _govulncheck_stage1.json :: no :: yes :: skip
 _govulncheck_stage1.err :: no  :: yes :: skip
 _govulncheck_stage1.rc  :: no  :: yes :: skip
@@ -142,6 +144,11 @@ _scan.log               :: no  :: yes :: _scan\.log
 # failed; it is written before stage 2 starts, and bomlens.sh removes an
 # earlier run's copy itself. _scan.log, the scan container's own output, is
 # written by bomlens.sh after that container ends, and removed the same way.
+# _bom.json.incomplete is what a CLI run that did not finish had written over
+# an input of the same name; bomlens.sh writes it after the container ends and
+# removes an earlier one itself. It is not a result, so the web UI does not
+# list it. Any input can get the .incomplete ending, so .gitignore holds the
+# one pattern *.incomplete rather than this name (gitignore column no).
 CLEANUP_EXEMPT="
 _vex.json
 _vex_imported.json
@@ -152,6 +159,7 @@ _govulncheck_stage1.err
 _govulncheck_stage1.rc
 _cdxgen.log
 _scan.log
+_bom.json.incomplete
 "
 
 [ -f "$SERVER" ] || { echo "ERROR: $SERVER not found"; exit 2; }

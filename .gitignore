@@ -60,6 +60,8 @@ bom.json
 *_ai-declaration.template.json
 *_component-versions.template.csv
 *_components.template.cdx.json
+*_components.remaining.cdx.json
+*.incomplete
 *_security_cvebintool.json
 *_security_grype.json
 *_security_govulndb.json
