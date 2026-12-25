@@ -39,7 +39,7 @@ from bomlens_runner import Images, RunnerPolicy, Volume, run_source_scan
 from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
 
 policy = RunnerPolicy(
-    images=Images.parse("ghcr.io/sktelecom/bomlens:1.17.0@sha256:a8e6a092ce66522463b5a1d378daaca295300db74b4703c74cc743f4c7bf4dc8"),
+    images=Images.parse("ghcr.io/sktelecom/bomlens:1.18.0@sha256:d0daa2d5719795a739d2d6d306ad56b2080b05a6d96218db574411f47d8971c0"),
     workspace=Volume("pvc-workspace", Path("/workspace")),   # the claim, and where this process sees it
     trivy_db=Volume("pvc-trivy", Path("/trivy")),
     uid=1000, gid=1000,
