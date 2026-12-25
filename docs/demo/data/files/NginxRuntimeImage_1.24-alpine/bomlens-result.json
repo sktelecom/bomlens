@@ -1,10 +1,10 @@
 {
   "contract": {
     "name": "bomlens-engine",
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "engine": {
-    "version": "1.17.0",
+    "version": "1.18.0",
     "image": null,
     "image_digest": null
   },
@@ -22,8 +22,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-12-25T03:03:57Z",
-    "ended_at": "2026-12-25T03:04:08Z",
+    "started_at": "2026-12-25T10:14:23Z",
+    "ended_at": "2026-12-25T10:14:37Z",
     "exit_code": 0
   },
   "steps": [
@@ -32,8 +32,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:03:57Z",
-      "ended_at": "2026-12-25T03:04:00Z",
+      "started_at": "2026-12-25T10:14:23Z",
+      "ended_at": "2026-12-25T10:14:27Z",
       "counts": {
         "components": 1885
       },
@@ -44,8 +44,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:00Z",
-      "ended_at": "2026-12-25T03:04:00Z",
+      "started_at": "2026-12-25T10:14:27Z",
+      "ended_at": "2026-12-25T10:14:27Z",
       "counts": {
         "replaced": 0,
         "hashes_dropped": 0
@@ -57,8 +57,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:00Z",
-      "ended_at": "2026-12-25T03:04:00Z",
+      "started_at": "2026-12-25T10:14:27Z",
+      "ended_at": "2026-12-25T10:14:27Z",
       "stage": 2
     },
     {
@@ -66,8 +66,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:00Z",
-      "ended_at": "2026-12-25T03:04:00Z",
+      "started_at": "2026-12-25T10:14:28Z",
+      "ended_at": "2026-12-25T10:14:28Z",
       "stage": 2
     },
     {
@@ -75,8 +75,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:00Z",
-      "ended_at": "2026-12-25T03:04:00Z",
+      "started_at": "2026-12-25T10:14:28Z",
+      "ended_at": "2026-12-25T10:14:28Z",
       "stage": 2
     },
     {
@@ -84,8 +84,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:00Z",
-      "ended_at": "2026-12-25T03:04:03Z",
+      "started_at": "2026-12-25T10:14:28Z",
+      "ended_at": "2026-12-25T10:14:31Z",
       "stage": 2
     },
     {
@@ -93,8 +93,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:03Z",
-      "ended_at": "2026-12-25T03:04:03Z",
+      "started_at": "2026-12-25T10:14:31Z",
+      "ended_at": "2026-12-25T10:14:31Z",
       "stage": 2
     },
     {
@@ -102,8 +102,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:03Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:31Z",
+      "ended_at": "2026-12-25T10:14:31Z",
       "stage": 2
     },
     {
@@ -111,8 +111,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:31Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -120,8 +120,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -129,8 +129,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -138,8 +138,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -147,8 +147,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -156,8 +156,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -165,8 +165,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -174,8 +174,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:04Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:32Z",
       "stage": 2
     },
     {
@@ -183,8 +183,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:04Z",
-      "ended_at": "2026-12-25T03:04:05Z",
+      "started_at": "2026-12-25T10:14:32Z",
+      "ended_at": "2026-12-25T10:14:33Z",
       "stage": 2
     },
     {
@@ -192,8 +192,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:05Z",
-      "ended_at": "2026-12-25T03:04:05Z",
+      "started_at": "2026-12-25T10:14:33Z",
+      "ended_at": "2026-12-25T10:14:33Z",
       "stage": 2
     },
     {
@@ -201,8 +201,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:05Z",
-      "ended_at": "2026-12-25T03:04:05Z",
+      "started_at": "2026-12-25T10:14:33Z",
+      "ended_at": "2026-12-25T10:14:34Z",
       "stage": 2
     },
     {
@@ -210,8 +210,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:06Z",
-      "ended_at": "2026-12-25T03:04:07Z",
+      "started_at": "2026-12-25T10:14:34Z",
+      "ended_at": "2026-12-25T10:14:35Z",
       "stage": 2
     },
     {
@@ -219,8 +219,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:07Z",
-      "ended_at": "2026-12-25T03:04:07Z",
+      "started_at": "2026-12-25T10:14:35Z",
+      "ended_at": "2026-12-25T10:14:35Z",
       "stage": 2
     },
     {
@@ -228,8 +228,8 @@
       "status": "skipped",
       "reason": "no_input",
       "detail": "no Go module (pkg:golang) in the SBOM",
-      "started_at": "2026-12-25T03:04:07Z",
-      "ended_at": "2026-12-25T03:04:07Z",
+      "started_at": "2026-12-25T10:14:36Z",
+      "ended_at": "2026-12-25T10:14:36Z",
       "stage": 2
     },
     {
@@ -237,8 +237,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:07Z",
-      "ended_at": "2026-12-25T03:04:07Z",
+      "started_at": "2026-12-25T10:14:36Z",
+      "ended_at": "2026-12-25T10:14:36Z",
       "stage": 2
     },
     {
@@ -246,8 +246,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:07Z",
-      "ended_at": "2026-12-25T03:04:08Z",
+      "started_at": "2026-12-25T10:14:36Z",
+      "ended_at": "2026-12-25T10:14:37Z",
       "stage": 2
     },
     {
@@ -255,8 +255,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T03:04:08Z",
-      "ended_at": "2026-12-25T03:04:08Z",
+      "started_at": "2026-12-25T10:14:37Z",
+      "ended_at": "2026-12-25T10:14:37Z",
       "stage": 2
     }
   ],
@@ -270,8 +270,8 @@
   "data_sources": {
     "trivy_db": {
       "schema_version": 2,
-      "updated_at": "2026-12-25T01:16:22.779934842Z",
-      "downloaded_at": "2026-12-25T03:02:15.355768045Z"
+      "updated_at": "2026-12-25T07:10:55.02000661Z",
+      "downloaded_at": "2026-12-25T10:12:46.352583372Z"
     },
     "go_vulndb": null
   },
@@ -279,7 +279,7 @@
     {
       "role": "sbom.cyclonedx",
       "path": "NginxRuntimeImage_1.24-alpine_bom.json",
-      "sha256": "1845fe353252e64c762c09c1694b123c7357255e9a5317e9df6e0ab4ae3e5bde",
+      "sha256": "450761726d58a2ba266bfff01986222ddf181f40f385f0055a9b0da35f8a84ac",
       "bytes": 1254260
     },
     {
@@ -291,13 +291,13 @@
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_files.json",
-      "sha256": "001ce9c0a928a5b726eabac4b86e693c1935abbb255ca4da2aac981ba695c9ad",
+      "sha256": "ba1341c18598a9cf443c678204e334f8140141e625081e1ef9f9cc85a87fe864",
       "bytes": 243046
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_source.json",
-      "sha256": "a3f818f28d150549682c12db91a9c0ce6b091fc96dd98c6fba7cc9d1f771bf34",
+      "sha256": "69736a23f5a85dd6bfa6d2014069c1e0505c1a6f2251197621e0fb46a82633d3",
       "bytes": 2122980
     },
     {
@@ -309,19 +309,19 @@
     {
       "role": "vulnerabilities.all",
       "path": "NginxRuntimeImage_1.24-alpine_security.json",
-      "sha256": "8dbf2cc260bf2214113a0fa640f8c26dea166ec781da9715c50cc22ec5e6c1ff",
-      "bytes": 425029
+      "sha256": "faef55dd59104e0558a981ecffa1402b81e27c079e388de33fe81be4a9d2f51b",
+      "bytes": 420861
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_security.md",
-      "sha256": "f528148bc1ccb44e269670c7eb9a03c0d5789c13116db90c45db150fbe9b7641",
+      "sha256": "d16ad478c18ba875858d073e24ba257d9f46e5fac4c30a585e93184ca7517ceb",
       "bytes": 10123
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_security.html",
-      "sha256": "913baf40ccad7c4c5a2c0e20557e2d0dab4968236a1ee59133f947cf7d24be5c",
+      "sha256": "021128125f1775719f0e8ed1079572d7c4660c417a542bb09be92d807c059d9d",
       "bytes": 57833
     },
     {
@@ -333,31 +333,31 @@
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_NOTICE.txt",
-      "sha256": "0540918234e10ce827c5e867a90c576522cc2437554756308f9c659e436687cb",
+      "sha256": "110302071bd01afb758692985bb5707f2d51919c54e91d0bcd2d67394f9cf8f8",
       "bytes": 66481
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_NOTICE.html",
-      "sha256": "c19b06e83c68947d8162b0bc7306b954256e116f84d541595bf464dd947289ab",
+      "sha256": "32ff2ff70df2d4c6d2747bc1750ccd5a4be88acb2b704634db7ce41b848a4361",
       "bytes": 100236
     },
     {
       "role": "conformance",
       "path": "NginxRuntimeImage_1.24-alpine_conformance.json",
-      "sha256": "05b729eabd2d7190a33a2c7dd022bc2dbe0bd9835b200ec6b9f3b1faf010b9f2",
+      "sha256": "a52f2742716c2d45f7007ad23cc737125c4889451c6dcb496919227392b0105d",
       "bytes": 57490
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_conformance.md",
-      "sha256": "7d04a09d6a42f293352b55a98178b7bbb764ceb292b365c16b905ff2f806498b",
+      "sha256": "02defa213384cd95b02214d6e953ee9bbc66dd4165e4de1b2312fc718dadf61c",
       "bytes": 17307
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_conformance.html",
-      "sha256": "d37cbbbc7313b61f9d69677e5cdb96aac18363ff67ac155233c4a8c0fbd3dc43",
+      "sha256": "aed466d55ea22d19f6e86fe95d2f3b1e6e46ed91e8a5a9f3596edcaaeb08d133",
       "bytes": 54638
     },
     {
@@ -375,20 +375,20 @@
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_risk-report.md",
-      "sha256": "7fcd8b79ea9dff92372f1aad1a0af4bfb4553dad97018ed0f0d5ec74efe96757",
+      "sha256": "1311e0f461f26c003fefeab41b5ae8a746bb897341ce4e09adc47439f83d85ef",
       "bytes": 7416
     },
     {
       "role": "other",
       "path": "NginxRuntimeImage_1.24-alpine_risk-report.html",
-      "sha256": "ea0dc0248b8083e9ae948cd85b5621d8ba1eef293223445c8b3cd7d9e0d2099d",
+      "sha256": "3bbb89e8960d2246eb0411e429e0dbf7fe8fc6e052b397eec6575fe89a55b646",
       "bytes": 47147
     },
     {
       "role": "vulnerabilities.trivy",
       "path": "NginxRuntimeImage_1.24-alpine_security.json",
-      "sha256": "8dbf2cc260bf2214113a0fa640f8c26dea166ec781da9715c50cc22ec5e6c1ff",
-      "bytes": 425029
+      "sha256": "faef55dd59104e0558a981ecffa1402b81e27c079e388de33fe81be4a9d2f51b",
+      "bytes": 420861
     }
   ]
 }
