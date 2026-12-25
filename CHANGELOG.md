@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Go standard library, written as `pkg:github/golang/go@go<version>`, now carries the standard library purl as the scanner wrote it, and as releases before 1.15.13 wrote it (`pkg:golang/stdlib@<version>`), in a `bomlens:purl-alias` property. Its version form follows the scanner and may differ from what a given vulnerability tool prints. It is in CycloneDX output only.
 - The components table marks a gcc finding whose version was read only from the compiler mark with a "compiler mark" label. The label's tooltip says the mark shows what built the binaries, not that gcc itself is shipped in the firmware.
+- The engine runner takes a key of a Kubernetes Secret, as a `SecretRef`, as the source of the `caller_mounts` roles `maven-settings` and `maven-settings-security`. On Kubernetes, stage 1 mounts it read-only from a `secret` volume in the Job's namespace, as a file of mode `0400`, and the file is not copied onto the workspace volume. A missing Secret or key is reported as a mount problem of stage 1 after `timeouts.mount` (120 seconds by default) on clusters that report the `PodReadyToStartContainers` Pod condition, and after `timeouts.pull` on others. The Gradle settings roles take a workspace path only. Workspace paths work as before. On Docker such a policy is refused before any container starts ([engine runner](docs/reference/engine-runner.md#settings-files-from-a-secret)).
+
+### Changed
+
+- The engine runner now refuses a secret env value in a policy file (`{"secret": ...}`) with keys other than `name` and `key`, and a `SecretRef`, in a policy file or from Python, whose Secret name or key Kubernetes would refuse. This applies with the Docker backend too.
+- On a Kubernetes cluster that reports the `PodReadyToStartContainers` Pod condition, the engine runner's `start_error` for a container that did not start before `timeouts.pull` now ends with `(image problem)` or `(mount problem: ...)`, also without Secret mounts. The text before it is unchanged.
 
 ### Fixed
 

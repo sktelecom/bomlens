@@ -37,14 +37,24 @@ SCAN_ID_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?")
 VOLUME_WORKSPACE = "workspace"
 VOLUME_TRIVY_DB = "trivy-db"
 VOLUME_GRYPE_DB = "grype-db"
+# One key of a Kubernetes Secret, mounted read-only as the file at target.
+VOLUME_SECRET = "secret"
 
 
 @dataclass(frozen=True)
 class MountSpec:
     target: str
-    volume: str          # VOLUME_WORKSPACE, VOLUME_TRIVY_DB or VOLUME_GRYPE_DB
-    subpath: str         # relative to the volume root, "" for the root
+    volume: str          # VOLUME_WORKSPACE, VOLUME_TRIVY_DB, VOLUME_GRYPE_DB or VOLUME_SECRET
+    subpath: str         # relative to the volume root, "" for the root (and for a Secret)
     read_only: bool
+    # The Secret key a VOLUME_SECRET mount is, and None for any other volume.
+    secret: SecretRef | None = None
+    # The caller role a VOLUME_SECRET mount is for, to name it in an error.
+    role: str = ""
+
+    @classmethod
+    def from_secret(cls, target: str, ref: SecretRef, role: str = "") -> "MountSpec":
+        return cls(target, VOLUME_SECRET, "", True, ref, role)
 
 
 @dataclass(frozen=True)
@@ -69,6 +79,14 @@ class ContainerSpec:
     # node-local scratch (tmpfs, emptyDir) may ignore it.
     scratch_subpath: str = ""
     pull_timeout: int = 1800
+    # How long a container with Secret mounts may wait for its volumes before
+    # it is given up as a mount problem; None waits as long as for the image.
+    mount_timeout: int | None = None
+
+    @property
+    def secret_roles(self) -> tuple[str, ...]:
+        """The caller roles of the Secret mounts, for an error message."""
+        return tuple(m.role or "a Secret" for m in self.mounts if m.volume == VOLUME_SECRET)
 
 
 @dataclass(frozen=True)
@@ -109,6 +127,11 @@ class Backend(Protocol):
     #: Whether the orchestrator should run its ownership-reset container
     #: after a source scan (files stage 1 wrote as root).
     reset_ownership: bool
+    #: Whether the backend mounts a Secret key (MountSpec.from_secret). A
+    #: backend without this attribute is taken not to, and the orchestrator
+    #: refuses a policy whose caller mounts name a Secret before any
+    #: container starts.
+    secret_mounts: bool
 
     def preflight(self) -> None:
         """Raise BackendUnavailable when the platform cannot run the scan."""

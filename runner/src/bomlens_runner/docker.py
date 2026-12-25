@@ -157,6 +157,8 @@ class DockerBackend:
         self.cli = cli or DockerCli(o.docker)
         self.clock, self.sleep = clock, sleep
         self.reset_ownership = o.reset_ownership
+        #: Docker has no secret store to mount a Secret key from.
+        self.secret_mounts = False
 
     # Protocol ----------------------------------------------------------
     def preflight(self) -> None:
@@ -333,6 +335,10 @@ class DockerBackend:
         return source
 
     def mount_args(self, m: b.MountSpec) -> str:
+        if m.volume == b.VOLUME_SECRET:
+            # Docker has no secret store to mount from: the value would have
+            # to be written to a file first, the copy a Secret source avoids.
+            raise EngineError("a Kubernetes Secret cannot be mounted on Docker; give a workspace path")
         self._check_path(m.target)
         if m.subpath:
             self._check_path(m.subpath)
