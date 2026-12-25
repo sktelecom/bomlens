@@ -236,13 +236,17 @@ echo "== settings files from Secrets =="
 # (no-gradle-build) only when the file at its path is there and readable,
 # which proves each Secret was mounted there; it does not prove Maven or
 # Gradle read it (a Node.js tree runs neither). The values' marker must reach
-# neither the runner's output nor the workspace.
+# neither the runner's output nor the workspace. npm-userconfig comes from a
+# Secret too: the tree is a Node.js one, so stage 1 records it applied only
+# when the file at its path passed the check and npm was pointed at it.
 marker="kind-secret-marker-$$"
 printf '<settings><!-- %s --></settings>\n' "$marker" > "$WORK/settings.xml"
 printf '# %s\norg.gradle.daemon=false\n' "$marker" > "$WORK/gradle.properties"
+printf '; %s\n//npm.kind.invalid/:_authToken=%s\nfetch-retries=2\n' "$marker" "$marker" > "$WORK/npmrc"
 kubectl create secret generic scan-maven -n "$NS" --from-file=settings.xml="$WORK/settings.xml" >/dev/null
 kubectl create secret generic scan-gradle -n "$NS" --from-file=gradle.properties="$WORK/gradle.properties" >/dev/null
-rm -f "$WORK/settings.xml" "$WORK/gradle.properties"
+kubectl create secret generic scan-npm -n "$NS" --from-file=.npmrc="$WORK/npmrc" >/dev/null
+rm -f "$WORK/settings.xml" "$WORK/gradle.properties" "$WORK/npmrc"
 mkdir -p "$WS/scan4" "$WS/config"
 cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan4/src"
 # gradle-init-script comes from a workspace path in the same policy, so one
@@ -251,6 +255,7 @@ printf '// kind\n' > "$WS/config/init.gradle"
 jq --arg gi "$WS/config/init.gradle" \
     '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}},
                        "gradle-properties": {"secret": {"name": "scan-gradle", "key": "gradle.properties"}},
+                       "npm-userconfig": {"secret": {"name": "scan-npm", "key": ".npmrc"}},
                        "gradle-init-script": $gi}' "$WORK/policy.json" > "$WORK/policy-secret.json"
 set +e
 runner source --policy "$WORK/policy-secret.json" --scan-id kind4 --scan-dir "$WS/scan4" --source "$WS/scan4/src" \
@@ -267,6 +272,11 @@ gradle_entries="$(jq -c '[.caller_config.entries[]? | select(.role | startswith(
 [ "$gradle_entries" = '[["gradle-properties","not_used","no-gradle-build"],["gradle-init-script","not_used","no-gradle-build"]]' ] \
     && pass "stage 1 found gradle.properties from the Secret and init.gradle from the workspace" \
     || fail "Gradle settings files: ${gradle_entries:-no caller_config}" "$(jq -c '.caller_config' "$WORK/secret.json" 2>/dev/null)"
+npm_entry="$(jq -c '[.caller_config.entries[]? | select(.role == "npm-userconfig") | [.status, .reason]]' \
+    "$WORK/secret.json" 2>/dev/null || true)"
+[ "$npm_entry" = '[["applied",null]]' ] \
+    && pass "stage 1 checked the npm user config from the Secret and gave it to npm" \
+    || fail "npm user config: ${npm_entry:-no caller_config}" "$(grep '^\[cdxgen\] .*npm:' "$WORK/secret.log" | head -5)"
 # The workspace is searched as root on the kind node (it is the node's /ws),
 # so a file the host user cannot read is searched too. grep exits 1 when
 # nothing matches; any other status (an unreadable file) fails the check.
@@ -307,7 +317,7 @@ waited="$(jq '(.stages.stage1.ended_at | fromdateiso8601) - (.stages.stage1.star
     || fail "the mount problem took ${waited}s"
 left="$(live_pods bomlens.engine/scan=kind5)"
 [ "$left" = 0 ] && pass "a Pod waiting for a missing Secret key is removed" || fail "$left Pods left" "$(kubectl get pods -n "$NS")"
-kubectl delete secret scan-maven scan-gradle -n "$NS" >/dev/null
+kubectl delete secret scan-maven scan-gradle scan-npm -n "$NS" >/dev/null
 
 echo "== cancel =="
 mkdir -p "$WS/scan3"

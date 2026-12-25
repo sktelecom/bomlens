@@ -153,7 +153,8 @@ jq -n \
             {role: "gradle-init-script-kts", target: "/bomlens-settings/gradle/init.gradle.kts", mode: "ro", optional: true},
             {role: "gradle-init", target: "/bomlens-settings/gradle/init.d", mode: "ro", optional: true},
             {role: "gradle-cache", target: "/bomlens-user-cache/gradle", mode: "ro", optional: true},
-            {role: "gradle-wrapper", target: "/bomlens-user-cache/gradle-wrapper", mode: "ro", optional: true}
+            {role: "gradle-wrapper", target: "/bomlens-user-cache/gradle-wrapper", mode: "ro", optional: true},
+            {role: "npm-userconfig", target: "/bomlens-settings/npm/npmrc", mode: "ro", optional: true}
           ],
           input_fingerprint: $fp,
           on_kill: "If stage 1 is killed before it finishes, it cannot put the source back. With the guard-state mount and BOMLENS_GUARD_ID, run the same image and arguments again with BOMLENS_GUARD_RESTORE_ONLY=1 to restore it",
@@ -170,7 +171,7 @@ jq -n \
           env_passthrough: (($prepenv | split(" ") | map(select(. != ""))) + ["GOPROXY", "GOSUMDB", "HOST_UID", "HOST_GID"]),
           env_from_caller: {
             BOMLENS_GUARD_ID: "a unique id for this scan, used with the guard-state mount",
-            BOMLENS_CALLER_CONFIG_ROLES: "the settings roles you mounted (maven-settings, maven-settings-security, gradle-properties, gradle-init-script, gradle-init-script-kts, gradle-init), separated by spaces, so stage 1 reports one it cannot find",
+            BOMLENS_CALLER_CONFIG_ROLES: "the settings roles you mounted (maven-settings, maven-settings-security, gradle-properties, gradle-init-script, gradle-init-script-kts, gradle-init, npm-userconfig), separated by spaces, so stage 1 reports one it cannot find",
             BOMLENS_REQUIRE_CALLER_CONFIG: "true to have stage 1 stop (exit 78) when a mounted settings file cannot be applied, and stage 2 fail the run"
           },
           network: {required: true, purpose: "package registries the project resolves from (npm, PyPI, Maven Central, crates.io, the Go module proxy, ...)"},

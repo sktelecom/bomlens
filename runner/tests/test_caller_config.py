@@ -53,6 +53,15 @@ INIT_GRADLE = """allprojects {
 }
 """
 
+NPMRC = """; the operator's npm user config
+//npm.corp.example/:_authToken=NPMUSER-8d2b
+//npm.other.example:8443/repo/:_auth=ZGVwbG95Ok5QTUFVVEgtNjZh
+//npm.other.example:8443/repo/:_password=TlBNUFctNDRx
+//npm.other.example:8443/repo/:username=deploy
+@corp:registry=https://npm.corp.example/
+always-auth=true
+"""
+
 # Lines a resolver prints, with every kind of credential the masker covers.
 STAGE1_LINES = [
     "[build-prep] maven: using the mounted settings.xml",
@@ -333,6 +342,50 @@ class Masking(Base):
             "<property><name>X-Api-Key</name><value>APIKEY-22</value></property>"
             "<property><name>X-Request-Id</name><value>req-abcd</value></property>"), ["AKC-ART-1", "APIKEY-22"])
 
+    def test_values_from_an_npm_user_config(self):
+        # The token, each base64 value and what it decodes to (user:password,
+        # and the password alone); not the user name, a registry or a switch.
+        self.assertEqual(secret_values_from_text(NPMRC),
+                         ["NPMUSER-8d2b", "ZGVwbG95Ok5QTUFVVEgtNjZh", "deploy:NPMAUTH-66a", "NPMAUTH-66a",
+                          "TlBNUFctNDRx", "NPMPW-44q"])
+        self.assertEqual(secret_values_from_text("_authToken=UNSCOPED-1\n//h/:_authToken=${NPM_TOKEN}\n"),
+                         ["UNSCOPED-1"])
+
+    def test_npm_user_config_lines_split_and_read_as_npm_reads_them(self):
+        # A CR alone ends a line, a byte order mark or a form feed before the
+        # key and quotes around it do not hide it, and the value is read
+        # without an inline comment (the text as written is masked too).
+        text = ("\ufeff\"//a.example/:_authToken\"=CRTOK-11aa\r//b.example/:_authToken=CRTOK-22bb ; note\r"
+                "\f'//c.example/:_password' = \"TlBNUFctNDRx\" # base64\r\n"
+                "//d.example/:_authToken=ESC\\;TOK-33cc;rest\n")
+        values = secret_values_from_text(text)
+        for value in ("CRTOK-11aa", "CRTOK-22bb", "TlBNUFctNDRx", "NPMPW-44q", "ESC;TOK-33cc"):
+            self.assertIn(value, values)
+        # A double-quoted key or value is read as JSON, escapes undone.
+        values = secret_values_from_text('//e.example/:_authToken="JSON\\u002dTOK-44dd"\n'
+                                         '"//f.example/:\\u005fauthToken"=JSONKEY-55ee\n'
+                                         '//g.example/:_auth=ZGVwbG95Ok5QTUFVVEgtNjZh ;c\n')
+        for value in ("JSON-TOK-44dd", "JSONKEY-55ee", "NPMAUTH-66a"):
+            self.assertIn(value, values)
+        values = secret_values_from_text(text)
+        # The value alone is masked, so a tool that prints it is covered.
+        self.assertLess(values.index("CRTOK-22bb"), values.index("CRTOK-22bb ; note"))
+
+    def test_an_npm_user_config_from_the_workspace_masks_the_stage1_log(self):
+        conf = self.ws.root / "conf"
+        conf.mkdir()
+        (conf / "npmrc").write_text(NPMRC)
+        self.backend.logs["engine-stage1"] = [
+            "npm verb token NPMUSER-8d2b", "npm http basic deploy:NPMAUTH-66a", "password NPMPW-44q rejected",
+            "npm verb auth ZGVwbG95Ok5QTUFVVEgtNjZh", "[build-prep] npm: using the mounted npm user config"]
+        result = self.scan(self.ws.policy(caller_mounts={"npm-userconfig": conf / "npmrc"}))
+        saved = (result.output_dir / STAGE1_LOG_NAME).read_text()
+        sent = "\n".join(line for stage, line in self.lines if stage == "cdxgen")
+        for text in (saved, sent):
+            for secret in ("NPMUSER-8d2b", "NPMAUTH-66a", "NPMPW-44q", "ZGVwbG95Ok5QTUFVVEgtNjZh"):
+                self.assertNotIn(secret, text)
+        self.assertIn("npm: using the mounted npm user config", saved)
+
     def test_mask_values_are_checked_and_not_shown(self):
         policy = self.ws.policy(log_mask_values=("SECRET-VALUE-1",))
         self.assertNotIn("SECRET-VALUE-1", repr(policy))
@@ -399,6 +452,38 @@ class Record(Base):
         self.setUp()
         self.stage2_writes(None)
         self.assertIsNone(self.scan(self.ws.policy(caller_mounts=self.settings())).caller_config)
+
+    def test_a_refused_npm_user_config_fails_a_required_run(self):
+        conf = self.settings()
+        (self.ws.root / "conf" / "npmrc").write_text("_authToken=UNSCOPED-1\n")
+        mounts = {"maven-settings": conf["maven-settings"], "npm-userconfig": self.ws.root / "conf" / "npmrc"}
+        refused = {"required": True, "entries": [
+            {"role": "maven-settings", "status": "applied", "reason": None},
+            {"role": "npm-userconfig", "status": "refused", "reason": "npmrc-unscoped-token"}]}
+        self.stage2_writes(refused)
+        with self.assertRaises(ContractError):
+            self.scan(self.ws.policy(caller_mounts=mounts, require_caller_config=True))
+        for component in ("engine-stage1", "engine-stage2"):
+            self.assertEqual(self.backend.spec(component).env["BOMLENS_CALLER_CONFIG_ROLES"],
+                             "maven-settings npm-userconfig")
+        # Without required the run goes on, and caller_config says why.
+        self.tearDown()
+        self.setUp()
+        conf = self.settings()
+        (self.ws.root / "conf" / "npmrc").write_text("_authToken=UNSCOPED-1\n")
+        self.stage2_writes(dict(refused, required=False))
+        result = self.scan(self.ws.policy(caller_mounts={"npm-userconfig": self.ws.root / "conf" / "npmrc"}))
+        self.assertEqual([(e.role, e.status, e.reason) for e in result.caller_config.not_applied],
+                         [("npm-userconfig", "refused", "npmrc-unscoped-token")])
+        # The engine failed the required run itself: the result says so.
+        self.tearDown()
+        self.setUp()
+        conf = self.settings()
+        (self.ws.root / "conf" / "npmrc").write_text("_authToken=UNSCOPED-1\n")
+        self.stage2_writes(refused, status="failed", exit_code=1)
+        result = self.scan(self.ws.policy(caller_mounts={"npm-userconfig": self.ws.root / "conf" / "npmrc"},
+                                          require_caller_config=True))
+        self.assertEqual(result.manifest.run_status, "failed")
 
     def test_required_without_settings_mounts_is_a_plain_run(self):
         cache = self.ws.root / "cache-m2"

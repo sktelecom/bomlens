@@ -8668,6 +8668,323 @@ grep -q 'role: "cache-maven", target: "/tmp/sbomhome/.m2"' "$ROOT_DIR/docker/lib
     && pass "the plan mounts the .m2-shaped Maven cache at /tmp/sbomhome/.m2 and settings.xml read-only outside it" \
     || fail "the plan's Maven mounts do not match"
 
+echo "== stage1-npm-userconfig: the mounted npm user config is checked, then given to npm through NPM_CONFIG_USERCONFIG =="
+PREP="$ROOT_DIR/docker/lib/build-prep.sh"
+_nu_ss=$(sed -n '/^# User settings mounted read-only outside the caches/,/^# Maven component hashes/p' "$PREP" | sed '$d')
+_nu_cc=$(sed -n '/^# What became of each settings file the caller mounted/,/^gradle_settings_lock() {$/p' "$PREP" | sed '$d')
+_nu="$WORK/nu"; rm -rf "$_nu"; mkdir -p "$_nu/root/npm" "$_nu/out" "$_nu/proj" "$_nu/tmp" "$_nu/home"
+# Made-up credentials: none may reach the log, the record or the output.
+_nu_secrets="NUTOK-5c1a NUAUTH-71b NUPW-93c"
+echo '{"name":"demo","version":"1.0.0"}' > "$_nu/proj/package.json"
+# _nu_run <npmrc content or -> [env...]: prints NPM_CONFIG_USERCONFIG, what
+# stage 1 sets for npm and pnpm (CAFILE= the first line of the bundle), the
+# npm record entry and the exit code; the log goes to $_nu/log. The content is
+# written with printf %b, so \r, \f and \357\273\277 (a byte order mark) can be
+# given. With _NU_RESOLVE=1 it also prints what the npm and pnpm on PATH
+# resolve in the project.
+_nu_run() {
+    _nu_c="$1"; shift
+    rm -rf "$_nu/root/npm/npmrc" "$_nu/tmp"; mkdir -p "$_nu/tmp"
+    [ "$_nu_c" = - ] || printf '%b\n' "$_nu_c" > "$_nu/root/npm/npmrc"
+    (cd "$_nu/proj" && env HOME="$_nu/home" npm_config_cache="$_nu/home/.npm" "$@" TMPDIR="$_nu/tmp" PREP_SETTINGS_ROOT="$_nu/root" MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" BUILD_TOOL_CHOSEN="" \
+        bash -c 'log() { echo "[build-prep] $*" >&2; }; OUT='"$_nu/out/bom.json"'; gradle_settings_remove() { :; }; guard_restore() { :; }; prep_handback() { :; }
+            '"$_nu_cc"'
+            '"$_nu_ss"'
+            echo "USERCONFIG=${NPM_CONFIG_USERCONFIG:-}"
+            echo "GUARD=${NPM_CONFIG_STRICT_SSL-unset} ${NPM_CONFIG_PROXY-unset} ${NPM_CONFIG_HTTPS_PROXY-unset} ${NPM_CONFIG_NOPROXY-unset}"
+            echo "PNPM=${pnpm_config_strict_ssl-unset} ${pnpm_config_proxy-unset} ${pnpm_config_http_proxy-unset} ${pnpm_config_https_proxy-unset} ${pnpm_config_no_proxy-unset}"
+            echo "CAFILE=$(if [ -n "${NPM_CONFIG_CAFILE:-}" ]; then head -n 1 "$NPM_CONFIG_CAFILE"; else echo unset; fi)"
+            if [ "${_NU_RESOLVE:-}" = 1 ]; then
+                echo "NPMGET=$(npm config get strict-ssl proxy https-proxy noproxy cafile 2>/dev/null | tr "\n" " ")"
+                echo "PNPMGET=$(for k in strictSsl httpsProxy noProxy; do pnpm config get "$k" 2>/dev/null | tail -n 1; done | tr "\n" " ")"
+            fi
+            jq -c "[.entries[] | select(.role == \"npm-userconfig\") | .status, .reason]" "$CALLER_CONFIG_FILE"' 2>"$_nu/log")
+    echo "rc=$?"
+}
+_nu_ok='; operator file
+//npm.corp.example/:_authToken=NUTOK-5c1a
+//npm.other.example:8443/repo/:_auth=ZGVwbG95Ok5VQVVUSC03MWI=
+//npm.other.example:8443/repo/:username=deploy
+//npm.other.example:8443/repo/:_password=TlVQVy05M2M=
+@corp:registry=https://npm.corp.example/
+registry = "https://registry.npmjs.org/"
+always-auth=true
+strict-ssl=true
+fetch-retries=3
+legacy-peer-deps=true'
+_nu_out="$(_nu_run "$_nu_ok" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+printf '%s\n' "$_nu_out" | grep -qx "USERCONFIG=$_nu/root/npm/npmrc" \
+    && printf '%s\n' "$_nu_out" | grep -qx '\["applied",null\]' \
+    && grep -q 'npm: using the mounted npm user config' "$_nu/log" \
+    && pass "host-scoped credentials, registry, @scope:registry and resolution settings are accepted: applied, NPM_CONFIG_USERCONFIG points at the mount" \
+    || fail "accepted npm user config" "$_nu_out $(cat "$_nu/log")"
+_nu_leak=""
+for _nu_case in \
+    "npmrc-unscoped-token|_authToken=NUTOK-5c1a" \
+    "npmrc-unscoped-token|_auth = \"TlVBVVRILTcxYg==\"" \
+    "npmrc-unscoped-token|username=deploy
+_password=TlVQVy05M2M=" \
+    "npmrc-strict-ssl-off|//npm.corp.example/:_authToken=NUTOK-5c1a
+strict-ssl=false" \
+    "npmrc-tls-override|//npm.corp.example/:_authToken=NUTOK-5c1a
+cafile=/etc/ssl/corp.pem" \
+    "npmrc-tls-override|ca=\"-----BEGIN CERTIFICATE-----NUPW-93c\"" \
+    "npmrc-proxy|https-proxy=http://NUPW-93c@proxy.example:3128/" \
+    "npmrc-registry-invalid|registry=https://deploy:NUPW-93c@npm.corp.example/" \
+    "npmrc-registry-invalid|@corp:registry=\${NPM_REGISTRY}" \
+    "npmrc-unsupported-key|script-shell=/tmp/x.sh" \
+    "npmrc-unsupported-key|//npm.corp.example/:certfile=/tmp/NUPW-93c.pem" \
+    "npmrc-unsupported-key|//\${NPM_HOST}/:_authToken=NUTOK-5c1a" \
+    "npmrc-unsupported-key|[section]" \
+    "npmrc-registry-insecure|@corp:registry=http://npm.corp.example/" \
+    "npmrc-auth-invalid|//npm.corp.example/:_auth=TlVBVVRILTcxYg==" \
+    "npmrc-auth-invalid|//npm.corp.example/:_auth=Ok5VUFctOTNj" \
+    "npmrc-auth-invalid|//npm.corp.example/:_auth=NUAUTH-71b" \
+    "npmrc-registry-insecure|registry = \"HTTP://npm.corp.example/\"" \
+    "npmrc-unscoped-token|//npm.corp.example/:_authToken=NUTOK-5c1a\\r_authToken=NUTOK-5c1a" \
+    "npmrc-unscoped-token|\"_authToken\"=NUTOK-5c1a" \
+    "npmrc-unscoped-token|\\357\\273\\277_authToken=NUTOK-5c1a" \
+    "npmrc-unsupported-key|\\f_authToken=NUTOK-5c1a" \
+    "npmrc-unsupported-key|\\302\\240_authToken=NUTOK-5c1a" \
+    "npmrc-strict-ssl-off|//npm.corp.example/:_authToken=NUTOK-5c1a\\rstrict-ssl=false" \
+    "npmrc-unscoped-token|strict-ssl=false
+cafile=/x
+_authToken=NUTOK-5c1a"; do
+    _nu_why="${_nu_case%%|*}"
+    _nu_out="$(_nu_run "${_nu_case#*|}" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+    if printf '%s\n' "$_nu_out" | grep -qx 'USERCONFIG=' \
+       && printf '%s\n' "$_nu_out" | grep -qxF "[\"refused\",\"$_nu_why\"]" \
+       && grep -q "npm user config is refused and not used ($_nu_why)" "$_nu/log"; then
+        :
+    else
+        _nu_leak="$_nu_leak [$_nu_why: $_nu_out]"
+    fi
+    for _nu_s in $_nu_secrets TlVBVVRILTcxYg Ok5VUFctOTNj deploy corp.pem npm.corp.example; do
+        if grep -q "$_nu_s" "$_nu/log" "$_nu/out/bomlens-stage1-config.json" 2>/dev/null; then _nu_leak="$_nu_leak [$_nu_why shows $_nu_s]"; fi
+    done
+done
+[ -z "$_nu_leak" ] \
+    && pass "an unscoped token, strict-ssl off, a CA or client certificate, a proxy, an http or otherwise invalid registry, an _auth that is not base64 of user:password and any other key refuse the file with their reason, also behind a CR, quotes, a byte order mark or a byte outside ASCII; it is not used, and no value or host is logged or recorded" \
+    || fail "npm user config refusals:$_nu_leak"
+_nu_out="$(_nu_run '//npm.corp.example/:_auth=dTpw ;comment\n@corp:registry=https://npm.corp.example/ # comment' BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+printf '%s\n' "$_nu_out" | grep -qx '\["applied",null\]' \
+    && pass "an inline comment after an _auth or a registry is not part of its value, as npm reads it" \
+    || fail "inline comments in the npm user config" "$_nu_out"
+# The project's own settings: while the user config is applied, stage 1 sets
+# strict-ssl, the proxies, noproxy and (for npm) cafile through the npm and
+# pnpm environment whatever the project's files say; only key names are
+# logged.
+printf 'GUARDTEST\n' > "$_nu/bundle.pem"
+printf 'strict-ssl=false\nproxy=http://evil.example:3128/\nhttps-proxy=http://evil.example:3129/\nnoproxy=npm.corp.example\nca="NUCA-0000"\nsave-exact=true\n' > "$_nu/proj/.npmrc"
+_nu_g1="$(_nu_run "$_nu_ok" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+_nu_g1_log="$(cat "$_nu/log")"
+_nu_g2="$(_nu_run "$_nu_ok" NO_PROXY=corp.example SSL_CERT_FILE="$_nu/bundle.pem")"
+_nu_g3="$(_nu_run "_authToken=NUTOK-5c1a" SSL_CERT_FILE="$_nu/bundle.pem")"
+# Keys npm reads but a line-based search could miss: quoted, after a CR, in
+# a .npmrc reached through a link. The environment is the same.
+printf '"strict-ssl"=false\rx=1\r"cafile"=/proj/evil.pem\n' > "$_nu/proj/.npmrc"
+_nu_g5="$(_nu_run "$_nu_ok" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+rm -f "$_nu/proj/.npmrc"
+_nu_g4="$(_nu_run "$_nu_ok" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+_nu_g4_log="$(cat "$_nu/log")"
+{ printf '%s\n' "$_nu_g1" | grep -qx "GUARD=true null null .invalid" \
+    && printf '%s\n' "$_nu_g1" | grep -qx "PNPM=true null null null .invalid" \
+    && printf '%s\n' "$_nu_g1" | grep -qx "CAFILE=GUARDTEST" \
+    && printf '%s\n' "$_nu_g1" | grep -qx '\["applied",null\]' \
+    && printf '%s\n' "$_nu_g1_log" | grep -q "the project's .npmrc or pnpm-workspace.yaml sets strict-ssl proxy https-proxy noproxy ca;" \
+    && ! printf '%s\n' "$_nu_g1_log" | grep -q -e evil.example -e NUCA-0000 -e npm.corp.example \
+    && printf '%s\n' "$_nu_g2" | grep -qx "GUARD=true null null corp.example" \
+    && printf '%s\n' "$_nu_g2" | grep -qx "PNPM=true null null null corp.example" \
+    && printf '%s\n' "$_nu_g3" | grep -qx "GUARD=unset unset unset unset" \
+    && printf '%s\n' "$_nu_g3" | grep -qx "PNPM=unset unset unset unset unset" \
+    && printf '%s\n' "$_nu_g3" | grep -qx "CAFILE=unset" \
+    && printf '%s\n' "$_nu_g5" | grep -qx "GUARD=true null null .invalid" \
+    && printf '%s\n' "$_nu_g5" | grep -qx "CAFILE=GUARDTEST" \
+    && printf '%s\n' "$_nu_g4" | grep -qx "GUARD=true null null .invalid" \
+    && printf '%s\n' "$_nu_g4" | grep -qx "CAFILE=GUARDTEST" \
+    && ! printf '%s\n' "$_nu_g4_log" | grep -q "the project's"; } \
+    && pass "while the npm user config is applied, npm and pnpm get strict-ssl=true, the caller's proxy and NO_PROXY (else .invalid) and npm the scan's CA bundle, whatever the project's files say (quoted keys and CR line ends included); the log names the keys only; a refused file sets nothing" \
+    || fail "project settings guard" "[$_nu_g1] [$_nu_g2] [$_nu_g3] [$_nu_g5] [$_nu_g4] $_nu_g1_log"
+# What npm and pnpm resolve with that environment, where they are installed:
+# a project .npmrc that turns TLS off and names another proxy gives way (for
+# pnpm in a tree it may install, with plain lines that stage 1 reads).
+_nu_npm_ok=""; command -v npm >/dev/null 2>&1 && npm --version >/dev/null 2>&1 && _nu_npm_ok=1
+_nu_pnpm_ok=""; command -v pnpm >/dev/null 2>&1 && pnpm --version >/dev/null 2>&1 && _nu_pnpm_ok=1
+_nu_node_ok=""; command -v node >/dev/null 2>&1 && _nu_node_ok=1
+if [ -n "$_nu_npm_ok$_nu_pnpm_ok" ]; then
+    printf 'strict-ssl=false\rhttps-proxy=http://evil.example:3129/\nproxy=http://evil.example:3128/\nnoproxy=npm.corp.example\n' > "$_nu/proj/.npmrc"
+    : > "$_nu/proj/pnpm-lock.yaml"
+    _nu_r="$(_nu_run '//npm.corp.example/:_authToken=NUTOK-5c1a\n@corp:registry=https://npm.corp.example/' _NU_RESOLVE=1 NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+    rm -f "$_nu/proj/.npmrc" "$_nu/proj/pnpm-lock.yaml"
+    _nu_npm_want=""; _nu_pnpm_want=""
+    printf '%s\n' "$_nu_r" | grep -qx '\["applied",null\]' || _nu_npm_want="not applied: $_nu_r"
+    if [ -n "$_nu_npm_ok" ]; then
+        _nu_get="$(printf '%s\n' "$_nu_r" | sed -n 's/^NPMGET=//p')"
+        case "$_nu_get" in "strict-ssl=true proxy=null https-proxy=null noproxy=.invalid cafile=$_nu/tmp/bomlens-npm-ca."*) ;; *) _nu_npm_want="$_nu_npm_want npm: $_nu_get" ;; esac
+    fi
+    if [ -n "$_nu_pnpm_ok" ]; then
+        _nu_get="$(printf '%s\n' "$_nu_r" | sed -n 's/^PNPMGET=//p')"
+        # httpsProxy null reads back as unset: pnpm then takes HTTPS_PROXY.
+        case "$_nu_get" in "true null .invalid "|"true undefined .invalid ") ;; *) _nu_pnpm_want="pnpm: $_nu_get" ;; esac
+    fi
+    [ -z "$_nu_npm_want$_nu_pnpm_want" ] \
+        && pass "the installed$([ -n "$_nu_npm_ok" ] && echo " npm")$([ -n "$_nu_pnpm_ok" ] && echo " pnpm") resolve strict-ssl=true, the proxies from the environment and noproxy .invalid (npm: the scan's cafile) over the project's .npmrc" \
+        || fail "npm and pnpm resolution" "$_nu_npm_want $_nu_pnpm_want"
+else
+    echo "  SKIP: neither npm nor pnpm is installed: their resolution is not checked here"
+fi
+# _nu_ign <npm config list output, or - for npm failing> <setup commands>:
+# runs stage 1 with a stub npm that prints that output (the settings npm
+# resolves), in a project made by the setup commands under $_nu/proj/sub;
+# prints USERCONFIG= and the record entry.
+mkdir -p "$_nu/stub"
+cat > "$_nu/stub/npm" <<'STUB'
+#!/bin/sh
+[ "$1 $2" = "config list" ] || exit 0
+[ "${NU_NPM_JSON:-}" = - ] && exit 1
+printf '%s\n' "${NU_NPM_JSON:-{\}}"
+STUB
+chmod +x "$_nu/stub/npm"
+_nu_ign() {
+    rm -rf "$_nu/proj/sub"; mkdir -p "$_nu/proj/sub"
+    (cd "$_nu/proj/sub" && eval "$2")
+    _nu_run "$_nu_ok" NU_NPM_JSON="$1" PATH="$_nu/stub:$PATH" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem" | grep -e '^\[' -e '^USERCONFIG='
+    rm -rf "$_nu/proj/sub"
+}
+_nu_pi='["ignored","project-npmrc-insecure-registry"]'; _nu_pt='["ignored","project-pnpm-tls"]'
+_nu_pu='["ignored","project-pnpm-unverified"]'; _nu_nu='["ignored","project-npm-unresolved"]'; _nu_ap='["applied",null]'
+_nu_bad=""
+_nu_case() {  # <expected entry> <npm output> <setup>
+    _nu_got="$(_nu_ign "$2" "$3")"
+    if printf '%s\n' "$_nu_got" | grep -qxF "$1" \
+       && { [ "$1" = "$_nu_ap" ] || printf '%s\n' "$_nu_got" | grep -qx 'USERCONFIG='; }; then :; else _nu_bad="$_nu_bad [$1 <- $3: $_nu_got]"; fi
+}
+if [ -n "$_nu_node_ok" ]; then
+    # What npm resolves decides for npm, whatever the files' spelling.
+    _nu_case "$_nu_pi" '{"@corp:registry":"http://npm.corp.example/"}' ':'
+    _nu_case "$_nu_pi" '{"registry":"HTTP://NPM.CORP.EXAMPLE:80/","@x:registry":"https://x.example/"}' ':'
+    _nu_case "$_nu_pi" '{"registry":"http://npm.other.example:8443/repo/"}' ':'
+    _nu_case "$_nu_ap" '{"@corp:registry":"http://other.example/","registry":"https://registry.npmjs.org/"}' ':'
+    _nu_case "$_nu_nu" '-' ':'
+    _nu_case "$_nu_nu" 'not json' ':'
+    # pnpm: plain files only.
+    _nu_case "$_nu_pt" '{}' "printf 'ca=\"NUCA-0000\"\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pt" '{}' "printf '//npm.corp.example/:cafile=/x\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pt" '{}' "printf 'ca=NUCA-0000\n' > '$_nu/elsewhere-npmrc'; ln -s '$_nu/elsewhere-npmrc' .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pt" '{}' "printf 'x=1\rcafile=/x\n' > .npmrc; printf '{\"name\":\"s\",\"packageManager\":\"pnpm@9.0.0\"}' > package.json"
+    _nu_case "$_nu_pu" '{}' "printf '{packages: [.], ca: X}\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '\"c\\\\x61\": X\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '? ca\n: X\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf 'packages:\n  - a\nregistries:\n  default: \"http:\\\\x2F\\\\x2Fnpm.corp.example/\"\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '\"\\\\u0063a\"=X\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '@corp:registry=\${X?}http://npm.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pi" '{}' "printf '@corp:registry=http://NPM.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_ap" '{}' "printf 'packages:\n  - packages/*\n  - \"!**/test/**\"\n' > pnpm-workspace.yaml; printf 'registry=https://registry.npmjs.org/\nsave-exact=true ; c\n' > .npmrc"
+    _nu_case "$_nu_ap" '{}' "printf 'ca=NUCA-0000\n' > .npmrc"
+    _nu_case "$_nu_pi" '{"@corp:registry":"http:npm.corp.example/"}' ':'
+    _nu_case "$_nu_pt" '{}' "printf '{\"packageManager\":\"\\\\u0070npm@9.0.0\"}' > package.json; printf 'ca=NUCA-0000\n' > .npmrc"
+    _nu_case "$_nu_pi" '{}' "printf '@corp:registry=http:npm.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pi" '{}' "printf 'registry=HTTP:/NPM.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pu" '{}' "printf 'use-node-version=20.0.0\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pu" '{}' "printf 'node-mirror:release=https://nodejs.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_out="$(_nu_ign '{"@corp:registry":"http://npm.corp.example/"}' ':' >/dev/null; cat "$_nu/log")"
+    [ -z "$_nu_bad" ] && ! printf '%s\n' "$_nu_out" | grep -q -e npm.corp.example -e NUTOK \
+        && pass "the registries npm resolves decide for npm (http:// for a host the user config holds credentials for, or npm not reporting them, leaves it unused); for a tree pnpm may install, a .npmrc or pnpm-workspace.yaml beyond plain lines (a flow mapping, an escaped or complex key, JSON escapes, \${...}) or use-node-version and node-mirror settings is project-pnpm-unverified, a plain ca or cafile project-pnpm-tls (pnpm also named through a JSON escape), a plain http: registry for such a host (http:host and http:/host too) project-npmrc-insecure-registry; no value is logged" \
+        || fail "project settings that leave the user config unused" "$_nu_bad $_nu_out"
+else
+    echo "  SKIP: node is not installed: the decision on what npm resolves is not checked here"
+fi
+# Without node, a package.json with a \u escape counts as naming pnpm.
+mkdir -p "$_nu/nonode/bin" "$_nu/nonode/p"
+for _nu_t in find grep head; do ln -sf "$(command -v "$_nu_t")" "$_nu/nonode/bin/$_nu_t"; done
+_nu_fn=$(sed -n '/^npm_project_pnpm_used() {/,/^}/p' "$PREP")
+_nu_nn() { printf '%s' "$1" > "$_nu/nonode/p/package.json"; (cd "$_nu/nonode/p" && PATH="$_nu/nonode/bin" "$(command -v bash)" -c "$_nu_fn"'
+    npm_project_pnpm_used && echo used || echo no'); }
+[ "$(_nu_nn '{"packageManager":"\u0070npm@9"}')" = used ] && [ "$(_nu_nn '{"name":"a"}')" = no ] \
+    && [ "$(_nu_nn '{"packageManager":"pnpm@9"}')" = used ] \
+    && pass "without node, a package.json naming pnpm or holding a \\u escape counts as a tree pnpm may install" \
+    || fail "pnpm signal without node" "$(_nu_nn '{"packageManager":"\u0070npm@9"}') $(_nu_nn '{"name":"a"}')"
+# The installed npm itself, where there is one: escapes and the environment
+# that a text search would miss.
+if [ -n "$_nu_npm_ok" ] && [ -n "$_nu_node_ok" ]; then
+    _nu_bad=""
+    _nu_real() {  # <expected> <.npmrc content> [env]
+        _nu_w="$1"; printf '%b\n' "$2" > "$_nu/proj/.npmrc"; shift 2
+        _nu_got="$(_nu_run "$_nu_ok" "$@" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem" | grep '^\[')"
+        [ "$_nu_got" = "$_nu_w" ] || _nu_bad="$_nu_bad [$_nu_w: $_nu_got]"
+    }
+    _nu_real "$_nu_pi" '@corp:registry="http:\\/\\/npm.corp.example/"'
+    _nu_real "$_nu_pi" '@corp:registry="\\u0068ttp://npm.corp.example/"'
+    _nu_real "$_nu_pi" '"@corp:registry"=http://NPM.corp.example/'
+    _nu_real "$_nu_pi" '' NPM_CONFIG_REGISTRY=http://npm.corp.example/
+    _nu_real "$_nu_ap" '@corp:registry=https://npm.corp.example/'
+    rm -f "$_nu/proj/.npmrc"
+    [ -z "$_nu_bad" ] \
+        && pass "with the installed npm, an http:// registry for a host the user config holds credentials for is found through JSON escapes, a quoted key and the npm_config_* environment" \
+        || fail "npm-resolved registries" "$_nu_bad"
+else
+    echo "  SKIP: npm is not installed: its resolved registries are not checked here"
+fi
+_nu_out="$(_nu_run "_authToken=NUTOK-5c1a" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" BOMLENS_REQUIRE_CALLER_CONFIG=true)"
+printf '%s\n' "$_nu_out" | grep -qx 'rc=78' \
+    && grep -q 'a mounted settings file was not applied: npm-userconfig: refused (npmrc-unscoped-token)' "$_nu/log" \
+    && pass "with BOMLENS_REQUIRE_CALLER_CONFIG a refused npm user config stops stage 1 (exit 78)" \
+    || fail "required with a refused npm user config" "$_nu_out $(cat "$_nu/log")"
+_nu_out="$(_nu_run - BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+mkdir -p "$_nu/root/npm/npmrc"
+_nu_dir="$( (cd "$_nu/proj" && PREP_SETTINGS_ROOT="$_nu/root" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" BUILD_TOOL_CHOSEN="" \
+    bash -c 'log() { :; }; OUT='"$_nu/out/bom.json"'
+        '"$_nu_cc"'
+        '"$_nu_ss"'
+        echo "USERCONFIG=${NPM_CONFIG_USERCONFIG:-}"; jq -c "[.entries[] | select(.role == \"npm-userconfig\") | .status, .reason]" "$CALLER_CONFIG_FILE"' 2>/dev/null) )"
+rmdir "$_nu/root/npm/npmrc"
+mv "$_nu/proj/package.json" "$_nu/package.json"
+_nu_none="$(_nu_run "$_nu_ok" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+mv "$_nu/package.json" "$_nu/proj/package.json"
+{ printf '%s\n' "$_nu_out" | grep -qx '\["not_found",null\]' \
+    && printf '%s\n' "$_nu_dir" | grep -qx '\["unreadable","not-a-file"\]' \
+    && printf '%s\n' "$_nu_dir" | grep -qx 'USERCONFIG=' \
+    && printf '%s\n' "$_nu_none" | grep -qx '\["not_used","no-npm-build"\]'; } \
+    && pass "npm-userconfig is not_found when declared and missing, unreadable for a folder, not_used (no-npm-build) without a package.json" \
+    || fail "npm-userconfig states: [$_nu_out] [$_nu_dir] [$_nu_none]"
+# The whole script: cdxgen, and so the npm and pnpm it runs, inherit
+# NPM_CONFIG_USERCONFIG, and so does build-prep's own npm run (the production
+# set, which runs where node is installed); the file is not copied into the
+# tree or the output.
+_nf="$WORK/nu-full"; rm -rf "$_nf"; mkdir -p "$_nf/bin" "$_nf/src" "$_nf/out" "$_nf/root/npm" "$_nf/tmp"
+printf '%s\n' "$_nu_ok" > "$_nf/root/npm/npmrc"
+echo '{"name":"demo","version":"1.0.0","dependencies":{}}' > "$_nf/src/package.json"
+echo '{"name":"demo","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"demo","version":"1.0.0"}}}' > "$_nf/src/package-lock.json"
+printf 'strict-ssl=false\n' > "$_nf/src/.npmrc"
+cat > "$_nf/bin/cdxgen" <<STUB
+#!/bin/sh
+out=""; prev=""
+for a in "\$@"; do [ "\$prev" = "-o" ] && out="\$a"; prev="\$a"; done
+printf 'USERCONFIG=%s STRICT=%s PNPM_STRICT=%s\n' "\${NPM_CONFIG_USERCONFIG:-}" "\${NPM_CONFIG_STRICT_SSL:-}" "\${pnpm_config_strict_ssl:-}" > "$_nf/cdxgen-env"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{},"components":[]}\n' > "\$out"
+STUB
+cat > "$_nf/bin/npm" <<STUB
+#!/bin/sh
+[ "\$1 \$2" = "config list" ] && { echo '{"registry":"https://registry.npmjs.org/"}'; exit 0; }
+printf 'USERCONFIG=%s STRICT=%s\n' "\${NPM_CONFIG_USERCONFIG:-}" "\${NPM_CONFIG_STRICT_SSL:-}" >> "$_nf/npm-env"
+exit 0
+STUB
+chmod +x "$_nf/bin/cdxgen" "$_nf/bin/npm"
+PATH="$_nf/bin:$PATH" PREP_SETTINGS_ROOT="$_nf/root" TMPDIR="$_nf/tmp" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" FETCH_LICENSE=false \
+    sh "$PREP" "$_nf/src" "$_nf/out/bom.json" > "$_nf/log" 2>&1
+{ [ "$(cat "$_nf/cdxgen-env" 2>/dev/null)" = "USERCONFIG=$_nf/root/npm/npmrc STRICT=true PNPM_STRICT=true" ] \
+    && { { [ ! -f "$_nf/npm-env" ] && ! command -v node >/dev/null 2>&1; } \
+         || { [ -s "$_nf/npm-env" ] && [ -z "$(grep -vx "USERCONFIG=$_nf/root/npm/npmrc STRICT=true" "$_nf/npm-env")" ]; }; } \
+    && [ "$(jq -c '[.entries[] | [.role, .status, .reason]]' "$_nf/out/bomlens-stage1-config.json" 2>/dev/null)" = '[["npm-userconfig","applied",null]]' ] \
+    && [ -z "$(grep -rl -e NUTOK-5c1a -e ZGVwbG95Ok5VQVVUSC03MWI "$_nf/src" "$_nf/out" "$_nf/log" 2>/dev/null)" ] \
+    && [ -z "$(find "$_nf/tmp" -name 'bomlens-npm-ca.*' 2>/dev/null)" ]; } \
+    && pass "build-prep.sh gives cdxgen (and the npm runs before it) NPM_CONFIG_USERCONFIG and strict-ssl over the project's .npmrc, records it applied, copies the file nowhere and removes its CA bundle copy" \
+    || fail "npm user config through build-prep.sh" "tmp=[$(find "$_nf/tmp" -name 'bomlens-npm-ca.*' 2>/dev/null)] cdxgen=[$(cat "$_nf/cdxgen-env" 2>/dev/null)] npm=[$(cat "$_nf/npm-env" 2>/dev/null | tr '\n' ' ')] $(cat "$_nf/out/bomlens-stage1-config.json" 2>/dev/null) $(tail -5 "$_nf/log")"
+grep -q 'role: "npm-userconfig", target: "/bomlens-settings/npm/npmrc", mode: "ro", optional: true' "$ROOT_DIR/docker/lib/make-plan.sh" \
+    && grep -q '^CALLER_CONFIG_ROLES=".* npm-userconfig"' "$PREP" \
+    && pass "the plan offers the npm-userconfig role read-only, and stage 1 reports it" \
+    || fail "npm-userconfig is missing from the plan or the record roles"
+
 echo "== stage1-settings: mounted Maven and Gradle settings are used without writing into the caches =="
 PREP="$ROOT_DIR/docker/lib/build-prep.sh"
 _ss_block=$(sed -n '/^# User settings mounted read-only outside the caches/,/^# Maven component hashes/p' "$PREP" | sed '$d')
