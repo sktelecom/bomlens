@@ -13166,7 +13166,7 @@
       "type": "application"
     },
     {
-      "bom-ref": "56-linux_kernel",
+      "bom-ref": "2-linux_kernel",
       "cpe": "cpe:/a:linux:linux_kernel:6.18.34",
       "evidence": {
         "occurrences": [
@@ -13208,7 +13208,7 @@
       "purl": "pkg:github/gregkh/linux@v6.18.34"
     },
     {
-      "bom-ref": "36-luajit",
+      "bom-ref": "64-luajit",
       "cpe": "cpe:/a:luajit:luajit:2.1.1737090214",
       "evidence": {
         "occurrences": [
@@ -138780,6 +138780,10 @@
           "value": "go-module"
         },
         {
+          "name": "bomlens:purl-alias",
+          "value": "pkg:golang/stdlib@1.26.4"
+        },
+        {
           "name": "bomlens:licenseClass",
           "value": "permissive"
         }
@@ -186553,7 +186557,7 @@
       "type": "file"
     },
     {
-      "bom-ref": "9-point-to-point_protocol",
+      "bom-ref": "28-point-to-point_protocol",
       "cpe": "cpe:/a:point-to-point_protocol_project:point-to-point_protocol:2.5.2",
       "evidence": {
         "occurrences": [
@@ -186580,7 +186584,7 @@
       "version": "2.5.2"
     },
     {
-      "bom-ref": "10-ppp",
+      "bom-ref": "29-ppp",
       "cpe": "cpe:2.3:a:ppp_project:ppp:2.5.2:*:*:*:*:*:*:*",
       "evidence": {
         "occurrences": [
@@ -186611,7 +186615,7 @@
       "version": "2.5.2"
     },
     {
-      "bom-ref": "13-protobuf-c",
+      "bom-ref": "18-protobuf-c",
       "cpe": "cpe:/a:protobuf-c_project:protobuf-c:1.4.1",
       "evidence": {
         "occurrences": [
@@ -186650,7 +186654,7 @@
       "version": "1.4.1"
     },
     {
-      "bom-ref": "32-rust",
+      "bom-ref": "70-rust",
       "cpe": "cpe:/a:rust-lang:rust:1.85.0",
       "evidence": {
         "occurrences": [
@@ -1376783,7 +1376787,7 @@
       "type": "file"
     },
     {
-      "bom-ref": "55-zlib",
+      "bom-ref": "8-zlib",
       "cpe": "cpe:2.3:a:zlib:zlib:1.2.3:*:*:*:*:*:*:*",
       "evidence": {
         "occurrences": [
@@ -1380405,7 +1380409,6 @@
         "0ffb9da874bc1140",
         "0ffd8d6ccc4f1ca3",
         "0ffed8da4bc2855c",
-        "10-ppp",
         "10011c06afc361f5",
         "10015d5642eb8df3",
         "100867ddf543c79e",
@@ -1381032,7 +1381035,6 @@
         "12fb8318187c81f5",
         "12fc6ce4a124149a",
         "12fe68d8b93db7b5",
-        "13-protobuf-c",
         "130433a31987a565",
         "1306cfdc73921a2c",
         "13081ef41ce05af3",
@@ -1382133,6 +1382135,7 @@
         "17fc5dda6b793667",
         "17fcd94b2c3d3e12",
         "17fe28d34ef350c9",
+        "18-protobuf-c",
         "1801baa85bca0999",
         "1804259a642237f8",
         "18046b36cca529e2",
@@ -1383948,6 +1383951,7 @@
         "1fff5ce1271854dd",
         "1fff7c3a5a2f39f5",
         "1fff7d175312d380",
+        "2-linux_kernel",
         "2000f36f66bd6c5c",
         "20050fee552ab504",
         "20061894496c63e6",
@@ -1385751,6 +1385755,7 @@
         "27fbda50bd35570d",
         "27ff36a05d422bcd",
         "27ffbf998a39bfc4",
+        "28-point-to-point_protocol",
         "280024c8942359cd",
         "280125fc2d953c14",
         "2801a1743709f1e3",
@@ -1386008,6 +1386013,7 @@
         "28f80f986a123c74",
         "28ffc36ab0831c80",
         "28fff54ca2b4bf43",
+        "29-ppp",
         "290048a5a9940947",
         "29015fe004d82d8a",
         "2903fbfcc99ead97",
@@ -1387969,7 +1387975,6 @@
         "31fd71fd6db0e9f0",
         "31fe0fd78eea2c4c",
         "31ffa8ba122a3b25",
-        "32-rust",
         "32004a10eb8042c6",
         "3200bd7667cadf94",
         "3201196620f7b14a",
@@ -1388830,7 +1388835,6 @@
         "35fea2e4617c4edf",
         "35fed1eb513271d8",
         "35ff8d0df3169bb8",
-        "36-luajit",
         "360275f2591c64e3",
         "3602e011a20410da",
         "3603008a2d762d21",
@@ -1395732,7 +1395736,6 @@
         "54fd71f45fd8fee1",
         "54fd7b060f2a0bdb",
         "54fe53caac4d5812",
-        "55-zlib",
         "55014c4a1a752fff",
         "550212b34267cc9c",
         "5503f7c6339694e5",
@@ -1395963,7 +1395966,6 @@
         "55f9feb768ee62d0",
         "55fbe06cd4d599de",
         "55fdafb804ebfb6f",
-        "56-linux_kernel",
         "5600cf67b9336532",
         "56013311f0653b2a",
         "560167f212795392",
@@ -1399094,6 +1399096,7 @@
         "63fae400024cbc2d",
         "63fec2a3da97393e",
         "63ff9706b2f8ca0c",
+        "64-luajit",
         "64003332bf096222",
         "6400a99fc6babaed",
         "64016833ce50a74b",
@@ -1401875,6 +1401878,7 @@
         "6ff9ef13592d880a",
         "6ffb6d020053844b",
         "6ffe5b33cc047284",
+        "70-rust",
         "70016e586384f1f1",
         "70018e52a9f6bc44",
         "70022d0987522e75",
@@ -1405365,6 +1405369,7 @@
         "7ffe429b84c65951",
         "7ffee702b9f51be6",
         "7fffc047c1c23c0f",
+        "8-zlib",
         "80001943fa8ddfb3",
         "8000fa59c0eafcdb",
         "800301d005fd8970",
@@ -1409020,7 +1409025,6 @@
         "8ffc33f04cf7de30",
         "8ffeec1b667e466c",
         "8fff8ddde998dd06",
-        "9-point-to-point_protocol",
         "9000a05405e2a134",
         "90018b599bc0db8d",
         "90024416a02aba32",
@@ -1440074,7 +1440078,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.17.0"
+        "name": "BomLens 1.18.0"
       }
     ],
     "component": {
@@ -1440102,7 +1440106,7 @@
         "value": "FIRMWARE"
       }
     ],
-    "timestamp": "2026-12-25T03:04:48Z",
+    "timestamp": "2026-12-25T10:15:05Z",
     "tools": {
       "components": [
         {
@@ -1440124,7 +1440128,7 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.17.0"
+          "version": "1.18.0"
         }
       ]
     }
