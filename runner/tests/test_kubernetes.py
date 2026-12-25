@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Kubernetes backend: the Job it writes and how it follows the Pod."""
 
+import threading
+import time
 import unittest
 
 import _support  # noqa: F401  (puts src on the path)
@@ -149,6 +151,8 @@ class FakeApi:
         # Like the API server: sinceTime is inclusive, so a reconnect sends
         # the last line again.
         self.streams = getattr(self, "streams", 0) + 1
+        self.stream_paths = getattr(self, "stream_paths", []) + [path]
+        self.stream_threads = getattr(self, "stream_threads", []) + [threading.current_thread()]
         for line in self.lines:
             on_line(line)
 
@@ -185,11 +189,29 @@ class Follow(unittest.TestCase):
         self.assertTrue(api.deleted)
 
     def test_reconnect_neither_loses_nor_repeats_lines(self):
-        api = FakeApi([cs({"running": {}}), cs({"running": {}}), cs({"running": {}}),
-                       cs({"terminated": {"exitCode": 0}}, "Succeeded")])
+        class Reconnecting(FakeApi):
+            # The Pod is reported running again only after the first stream
+            # has ended, so the runner must follow it a second time.
+            polls = 0
+
+            def request(self, method, path, body=None):
+                if method == "GET" and "/pods" in path and not self.deleted:
+                    self.polls += 1
+                    if self.polls == 2:
+                        deadline = time.monotonic() + 10
+                        while not getattr(self, "stream_threads", []) and time.monotonic() < deadline:
+                            time.sleep(0.001)
+                        for t in getattr(self, "stream_threads", []):
+                            t.join(timeout=10)
+                return super().request(method, path, body)
+
+        api = Reconnecting([cs({"running": {}}), cs({"running": {}}),
+                            cs({"terminated": {"exitCode": 0}}, "Succeeded")])
         api.lines = ["2026-11-16T00:00:01.5Z a", "2026-11-16T00:00:01.523456789Z b"]
         out, lines = self.run_spec(api)
         self.assertGreater(api.streams, 1)
+        self.assertNotIn("sinceTime", api.stream_paths[0])
+        self.assertIn("sinceTime=2026-11-16T00%3A00%3A01.523456789Z", api.stream_paths[1])
         self.assertEqual(lines.count("a"), 1)
         self.assertEqual(lines.count("b"), 1)
 
