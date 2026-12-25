@@ -4,7 +4,7 @@
 # Licensed under the Apache License, Version 2.0.
 """Settle the components cve-bin-tool's signature checkers identified in a firmware rootfs.
 
-Usage: settle-binary-findings.py <bin.cdx.json> <record.json> <owners.tsv> <packages.cdx.json> <root>
+Usage: settle-binary-findings.py <bin.cdx.json> <record.json> <owners.tsv> <packages.cdx.json> <root> [<names.tsv>]
 
 <bin.cdx.json>  cve-bin-tool's CycloneDX output; rewritten in place.
 <record.json>   cve-bin-tool-checkers.py's record: each finding with the file it
@@ -13,6 +13,9 @@ Usage: settle-binary-findings.py <bin.cdx.json> <record.json> <owners.tsv> <pack
                 installed package owns (package-owned.sh owner_names); empty or
                 missing when there is no package database or FW_DROP_OWNED=false.
 <packages.cdx.json>  syft's components of the same rootfs.
+<names.tsv>     the same list, made also with FW_DROP_OWNED=false, used only to
+                tell a file of gcc or binutils (the compiler rule) when
+                <owners.tsv> is empty.
 
 Each finding is decided file by file. A file it was read from is accounted
 for when one of these applies to it:
@@ -35,6 +38,11 @@ for when one of these applies to it:
             compared as a whole). For a member of an archive cve-bin-tool
             unpacked (a compressed kernel image), the record gives the linker
             versions the member's banner names.
+  compiler  the finding is binutils, and the file was read only through the
+            linker a kernel names in its banner ("GNU ld (GNU Binutils for
+            Debian) 2.44)", also in a piece of a kernel image whose banner has
+            no build number), with no other text of the checker in the file
+            (compiler_marks.py): a linker adds no code of its own.
   package   an installed package owns the file, its name is the same project
             (the package's name, its source package, its apk origin, or its
             purl's upstream qualifier), and its version agrees with the
@@ -59,18 +67,37 @@ A finding is left out when every file it was read from is accounted for. A
 finding kept lists, as its evidence, only the files that are not, as paths
 inside the firmware; when packages of another project own them, it is a copy
 built into those packages, and bomlens:insidePackage names them.
+
+A gcc finding whose files left are all read only through gcc's mark "GCC:
+(GNU) 4.4.6" (the .comment section of an object it compiled, with no other
+text of the checker in the file) is kept, with bomlens:evidenceGrade =
+compiler-mark: the mark names the compiler that built the file, which matters
+for a CVE in the code gcc generates and for a gcc runtime linked in
+statically, but does not show that gcc itself is shipped. When some of its
+files are not such a mark, the property is not set.
+
+The compiler rule and the gcc mark do not apply to a file of that project: by
+its name or directory (libgcc_s, libstdc++, usr/lib/gcc/..., libbfd, ld,
+objdump) or when a package of that project owns it (<owners.tsv>, else
+<names.tsv>; an unpacked file as its archive, or as the installed file with
+the same bytes). For a member of an archive cve-bin-tool unpacked, the record
+says whether the member was read only through the mark. Both apply only when
+the record says cve-bin-tool's gcc and binutils checkers are the ones
+compiler_marks.py copies.
 cve-bin-tool's own location field is a path on the machine running it and is
 not kept.
 
 A file unblob unpacked from an archive (<archive>_extract/...) is given as the
 archive, when the archive is a file of the rootfs and no package owns the path
 as it stands; a directory that happens to carry that name is an ordinary path.
-crate and jpeg read up to READ_LIMIT; a longer file stays. A file unpacked from an archive no package
-owns (an initramfs written at install time) counts, for the package rule, as
-the installed file whose bytes it equals, when a package owns that file.
+crate, jpeg and compiler read up to READ_LIMIT; a longer file stays. A file
+unpacked from an archive no package owns (an initramfs written at install
+time) counts, for the package rule, as the installed file whose bytes it
+equals, when a package owns that file.
 
 A file that cannot be read (a member of an archive cve-bin-tool unpacked) is
-accounted for only by its archive's owner or a documentation path.
+accounted for only by its archive's owner, a documentation path, or what the
+record says of the member (kernel, compiler).
 
 The record is checked as a whole first. If it is not what
 cve-bin-tool-checkers.py writes, or anything else fails, <bin.cdx.json> is left
@@ -88,9 +115,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from package_lists import open_regular, resolve  # noqa: E402
+import compiler_marks  # noqa: E402
 
 DOC_PREFIXES = ("usr/share/doc/", "usr/share/info/", "usr/share/man/")
-READ_LIMIT = 256 * 1024 * 1024
+READ_LIMIT = compiler_marks.READ_LIMIT
 
 # cve-bin-tool's product name -> the name distributions give the project, where
 # the two are not forms of each other. Keys are in the form norm() and bare()
@@ -426,7 +454,9 @@ def valid_record(record):
                     and text(f.get("file")) and (f.get("member") is None or text(f.get("member")))
                     and (f.get("kernel_linkers") is None
                          or (isinstance(f["kernel_linkers"], list) and all(map(text, f["kernel_linkers"]))))
+                    and (f.get("compiler_mark_only") is None or isinstance(f["compiler_mark_only"], bool))
                     for f in record["findings"])
+            and (record.get("compiler_patterns_match") is None or isinstance(record["compiler_patterns_match"], bool))
             and isinstance(record.get("skipped"), list)
             and record.get("last_file") is None
             and record.get("parser_called") is None)
@@ -435,9 +465,13 @@ def valid_record(record):
 class Rules:
     """The content rules, each (finding, file) -> bool. Order is the order they are tried."""
 
-    def __init__(self, tree, stdlib, kernel_members=()):
+    def __init__(self, tree, stdlib, kernel_members=(), compiler_members=(), owned_by=None):
         self.tree, self.stdlib, self.is_kernel = tree, stdlib, None
         self.kernel_members = set(kernel_members)
+        # None: the compiler rule is off (the checkers are not the ones compiler_marks.py copies).
+        self.compiler_members = None if compiler_members is None else set(compiler_members)
+        self.owned_by = owned_by or (lambda path, member: {})
+        self.marks = {}
 
     def doc(self, name, version, path, member, data):
         return self.tree.archive_of(path).startswith(DOC_PREFIXES)
@@ -465,6 +499,32 @@ class Rules:
             self.is_kernel = kernel_linkers()
         return version in self.is_kernel(self.tree.full(path))
 
+    def compiler(self, name, version, path, member, data):
+        return name == "binutils" and self.mark_only(name, version, path, member, data)
+
+    def gcc_mark(self, name, version, path, member, data):
+        """Not a rule: a gcc file read only through gcc's mark, kept and marked."""
+        return name == "gcc" and self.mark_only(name, version, path, member, data)
+
+    def mark_only(self, name, version, path, member, data):
+        if name not in compiler_marks.PRODUCTS or self.compiler_members is None:
+            return False
+        if compiler_marks.part_of(name, path) or (member and compiler_marks.part_of(
+                name, compiler_marks.member_name(member))):
+            return False
+        if member:
+            if (name, version, path, member) not in self.compiler_members:
+                return False
+        else:
+            # Each file is read once for all its gcc and binutils findings.
+            if path not in self.marks:
+                whole, complete = data()
+                self.marks[path] = compiler_marks.marks(whole if complete else None)
+            if version not in self.marks[path][name]:
+                return False
+        # Who owns the file is looked up last: it can hash files of the rootfs.
+        return not any(same_project(name, n) for _, names in self.owned_by(path, member).values() for n in names)
+
 
 CONTENT_RULES = (
     "doc",
@@ -472,17 +532,21 @@ CONTENT_RULES = (
     "jpeg",
     "go",
     "kernel",
+    "compiler",
 )
 MESSAGES = {"doc": "read from documentation", "crate": "a Rust crate's version",
             "kernel": "the linker named in a kernel image's banner",
+            "compiler": "the linker named in a kernel banner, outside a kernel image",
+            "gcc-mark": "gcc finding(s) whose only evidence is the compiler mark",
             "jpeg": "libjpeg-turbo's API version", "go": "the Go release syft lists as stdlib"}
 
 
 def main(argv):
-    if len(argv) != 6:
+    if len(argv) not in (6, 7):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
-    bin_path, record_path, owners_path, pkg_path, root = argv[1:]
+    bin_path, record_path, owners_path, pkg_path, root = argv[1:6]
+    names_path = argv[6] if len(argv) == 7 else None
     with open(bin_path, encoding="utf-8") as fh:
         bom = json.load(fh)
     with open(record_path, encoding="utf-8") as fh:
@@ -491,14 +555,17 @@ def main(argv):
         print("[firmware] WARN: the record of the files binary findings were read from is not complete",
               file=sys.stderr)
         return 1
-    owners = {}
-    if owners_path and os.path.isfile(owners_path):
-        with open(owners_path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) == 4:
-                    entry = owners.setdefault(parts[0], {}).setdefault(parts[1], (parts[3], set()))
-                    entry[1].add(parts[2])
+    def owner_table(path):
+        table = {}
+        if path and os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) == 4:
+                        entry = table.setdefault(parts[0], {}).setdefault(parts[1], (parts[3], set()))
+                        entry[1].add(parts[2])
+        return table
+    owners = owner_table(owners_path)
     stdlib, purl_of = {}, {}
     try:
         with open(pkg_path, encoding="utf-8") as fh:
@@ -519,6 +586,16 @@ def main(argv):
     kernel_members = {(f["product"], f["version"], f["file"], f["member"]) for f in record["findings"]
                       if f.get("member") and f["version"] in (f.get("kernel_linkers") or ())}
 
+    # Members the record says were read only through a compiler's or linker's mark.
+    compiler_members = {(f["product"], f["version"], f["file"], f["member"]) for f in record["findings"]
+                        if f.get("member") and f.get("compiler_mark_only") is True}
+    if record.get("compiler_patterns_match") is not True:
+        compiler_members = None
+        if record.get("compiler_patterns_match") is False:
+            print("[firmware] WARN: cve-bin-tool's gcc or binutils checker is not the one this scan was checked "
+                  "against; no binutils finding is left out for a linker's mark, and no gcc finding is marked "
+                  "compiler-mark.", file=sys.stderr)
+
     ctx = os_context()
     distribution, unmatched = matched_distribution(root, purl_of.values(), ctx) if owners else (None, None)
 
@@ -528,18 +605,25 @@ def main(argv):
     def matched(pkg, ver):
         return distribution is not None and release_of(ctx, purl_of.get((pkg, ver))) == distribution
 
+    def owners_lookup(table, tree, copies):
+        def owners_of(path, member):
+            archive = tree.archive_of(path)
+            own = table.get(archive)
+            if not own and archive != path.lstrip("/") and not member:
+                own = copies.owners_of(path)
+            return own or {}
+        return owners_of
+
     tree = Tree(root, owners)
     copies = InstalledCopies(root, owners)
-    rules = Rules(tree, stdlib, kernel_members)
+    owners_of = owners_lookup(owners, tree, copies)
+    # Who owns a file, for the compiler rule: the same list, else <names.tsv>
+    # (FW_DROP_OWNED=false), never used to leave a finding out for its owner.
+    names = owner_table(names_path) if not owners else {}
+    owned_by = owners_of if owners or not names else owners_lookup(names, Tree(root, names), InstalledCopies(root, names))
+    rules = Rules(tree, stdlib, kernel_members, compiler_members, owned_by)
 
-    def owners_of(path, member):
-        archive = tree.archive_of(path)
-        own = owners.get(archive)
-        if not own and archive != path.lstrip("/") and not member:
-            own = copies.owners_of(path)
-        return own or {}
-
-    kept, counts, inside_count, trimmed = [], {}, 0, 0
+    kept, counts, inside_count, trimmed, gcc_marked = [], {}, 0, 0, 0
     for comp in bom.get("components") or []:
         if not isinstance(comp, dict):
             continue
@@ -549,7 +633,7 @@ def main(argv):
         if not found:
             kept.append(comp)
             continue
-        left, foreign, reasons = [], set(), {}
+        left, foreign, reasons, marked = [], set(), {}, 0
         for path, member in found:
             cache = []
 
@@ -566,6 +650,8 @@ def main(argv):
                 if any(agrees(name, version, ver, deb=is_deb(pkg, ver)) and any(same_project(name, n) for n in names)
                        and matched(pkg, ver) for pkg, (ver, names) in own.items()):
                     reason = "package"
+            if reason is None and version and rules.gcc_mark(name, version, path, member, data):
+                marked += 1
             cache.clear()
             if reason:
                 reasons[reason] = reasons.get(reason, 0) + 1
@@ -582,7 +668,11 @@ def main(argv):
         comp["evidence"] = {"occurrences": [{"location": "/" + a}
                                             for a in sorted({tree.archive_of(p) for p in left})]}
         props = [p for p in comp.get("properties") or []
-                 if isinstance(p, dict) and p.get("name") != "bomlens:insidePackage"]
+                 if isinstance(p, dict) and p.get("name") != "bomlens:insidePackage"
+                 and not (p.get("name") == "bomlens:evidenceGrade" and p.get("value") == "compiler-mark")]
+        if marked == len(left) and not any(p.get("name") == "bomlens:evidenceGrade" for p in props):
+            props.append({"name": "bomlens:evidenceGrade", "value": "compiler-mark"})
+            gcc_marked += 1
         if foreign:
             props.append({"name": "bomlens:insidePackage", "value": ",".join(sorted(foreign))})
             inside_count += 1
@@ -607,6 +697,9 @@ def main(argv):
     if inside_count:
         print(f"[firmware] {inside_count} binary finding(s) are built into a package of another project "
               "and are listed with bomlens:insidePackage.")
+    if gcc_marked:
+        print(f"[firmware] kept {gcc_marked} {MESSAGES['gcc-mark']} (bomlens:evidenceGrade=compiler-mark); "
+              "their CVEs are still matched.")
     if trimmed:
         print(f"[firmware] {trimmed} binary finding(s) are kept for some of their files and list only those.")
     other = {k: v for k, v in counts.items() if k != "package"}

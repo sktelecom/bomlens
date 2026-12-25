@@ -295,6 +295,20 @@ merged="$(jq -n --slurpfile a "$FIX/merge-pkg-comps.json" \
                 --slurpfile c <(echo '[]') --slurpfile d <(echo '[]') \
                 --slurpfile e <(echo '[]') --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter")"
 
+# A gcc record marked compiler-mark keeps the mark only when every record it is
+# merged with has it too.
+cm_rec() { jq -n --arg r "$1" --argjson m "$2" '{type: "library", name: "gcc", version: "4.4.6", "bom-ref": $r}
+    + (if $m then {properties: [{name: "bomlens:evidenceGrade", value: "compiler-mark"}]} else {} end)'; }
+cm_merge() { # <records a> <records e>: the grade of the merged gcc record
+    jq -n --slurpfile a <(printf '%s' "$1") --slurpfile b <(echo '[]') --slurpfile c <(echo '[]') --slurpfile d <(echo '[]') \
+        --slurpfile e <(printf '%s' "$2") --slurpfile f <(echo '[]') --slurpfile g <(echo '[]') "$merge_filter" \
+        | jq -c '[.[] | select(.name == "gcc") | [.properties[]? | select(.name == "bomlens:evidenceGrade") | .value]]'
+}
+got="$(cm_merge "[$(cm_rec bin true)]" "[$(cm_rec extra false)]") $(cm_merge "[$(cm_rec bin true)]" "[$(cm_rec extra true)]") $(cm_merge "[$(cm_rec bin true)]" '[]')"
+[ "$got" = '[[]] [["compiler-mark"]] [["compiler-mark"]]' ] \
+    && pass "merging a compiler-mark gcc record with another record drops the mark; two marked records, or one alone, keep it" \
+    || fail "compiler-mark across a merge" "$got"
+
 n=$(printf '%s' "$merged" | jq '[.[] | select(.name == "openssl" and .version == "1.0.2h")] | length')
 if [ "$n" = "1" ]; then
     pass "one component described by both passes is reported once"
@@ -3337,6 +3351,12 @@ env PYTHONPATH="$CBT_FAKE" python3 "$CBT_PY" --self-check >/dev/null 2>&1; rc_ok
 [ "$rc_moved" = 3 ] && [ "$rc_ok" = 0 ] \
     && pass "the self-check passes on the expected shape and fails on a moved one" \
     || fail "the self-check does not tell the two apart" "moved=$rc_moved ok=$rc_ok"
+for how in changed missing; do
+    rc=0; env PYTHONPATH="$CBT_FAKE" FAKE_CBT_CHECKERS="$how" python3 "$CBT_PY" --self-check >/dev/null 2>"$CBT_T/self-$how.err" || rc=$?
+    [ "$rc" = 3 ] && grep -q "^ERROR cve-bin-tool's .* checker patterns are not the ones compiler_marks.py copies" "$CBT_T/self-$how.err" \
+        && pass "the self-check fails the image build on a $how gcc or binutils checker" \
+        || fail "the self-check passed a $how checker" "rc=$rc $(cat "$CBT_T/self-$how.err")"
+done
 # Another cve-bin-tool release is not run: the self-check in the image build
 # then fails on every bump until the wrapper is read again.
 rm -f "$CBT_T/pip-called" "$CBT_T/other.json"
@@ -3517,7 +3537,7 @@ for rule in package doc crate jpeg go; do
     if cmp -s "$SETTLE_PY" "$CBT_T/settle-$rule.py"; then
         fail "the $rule rule's line was not found in settle-binary-findings.py"; continue
     fi
-    cp "$ROOT_DIR/docker/lib/package_lists.py" "$ROOT_DIR/docker/lib/enrich-os-context.py" "$CBT_T/"
+    cp "$ROOT_DIR/docker/lib/package_lists.py" "$ROOT_DIR/docker/lib/enrich-os-context.py" "$ROOT_DIR/docker/lib/compiler_marks.py" "$CBT_T/"
     cp "$S/bin.orig.json" "$S/bin-$rule.json"
     settle "$CBT_T/settle.out" "$CBT_T/settle-$rule.py" "$S/bin-$rule.json" "$S/record.json" "$S/owners.tsv" "$S/pkg.json" "$S/root"
     jq -e --arg b "$back" 'any(.components[]; .name + "@" + .version == $b)' "$S/bin-$rule.json" >/dev/null 2>&1 \
@@ -3755,7 +3775,7 @@ PY
 grep -q '^rc: 0$' "$I/digests" && grep -q '^hashed: [1-9]' "$I/digests" && grep -q '^twice: \[\]$' "$I/digests" \
     && pass "an owned file or a member is hashed once, however many findings and members share its size" \
     || fail "a file was hashed more than once" "$(cat "$I/digests")"
-sed 's/^            own = copies.owners_of(path)$/            own = {}/' "$SETTLE_PY" > "$CBT_T/settle-copies.py"
+sed 's/^                own = copies.owners_of(path)$/                own = {}/' "$SETTLE_PY" > "$CBT_T/settle-copies.py"
 cp "$I/bin.orig.json" "$I/bin-nocopies.json"
 if cmp -s "$SETTLE_PY" "$CBT_T/settle-copies.py"; then
     fail "the installed-copy line was not found in settle-binary-findings.py"
@@ -3802,16 +3822,17 @@ got="$(jq -c '[.components[] | .version + ":" + ([.evidence.occurrences[]?.locat
 [ "$rc" = 0 ] && [ "$got" = '["2.38:/boot/Image-nold","2.39:/boot/vmlinuz-6.1.0","2.41:/usr/bin/ld.other","2.4:/boot/Image-2.40"]' ] \
     && pass "binutils whose version a kernel image's banner names as its linker is left out; another version or no linker in the banner keeps it" \
     || fail "binutils in a kernel image" "rc $rc, got $got; $(cat "$K/out")"
-sed '/^    "kernel",$/d' "$SETTLE_PY" > "$CBT_T/settle-kernel.py"
+# The compiler rule also reads the linker in a banner, so both go.
+sed '/^    "kernel",$/d; /^    "compiler",$/d' "$SETTLE_PY" > "$CBT_T/settle-kernel.py"
 if cmp -s "$SETTLE_PY" "$CBT_T/settle-kernel.py"; then
     fail "the kernel rule's line was not found in settle-binary-findings.py"
 else
     cp "$K/bin.orig.json" "$K/bin-nokernel.json"
-    cp "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$ROOT_DIR/docker/lib/firmware_files.py" "$CBT_T/"
+    cp "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$ROOT_DIR/docker/lib/firmware_files.py" "$ROOT_DIR/docker/lib/compiler_marks.py" "$CBT_T/"
     settle "$CBT_T/settle.out" "$CBT_T/settle-kernel.py" "$K/bin-nokernel.json" "$K/record.json" "$K/owners.tsv" "$K/pkg.json" "$K/root"
     jq -e 'any(.components[]; .version == "2.40")' "$K/bin-nokernel.json" >/dev/null 2>&1 \
-        && pass "without the kernel rule the kernel's binutils is kept (the check above depends on it)" \
-        || fail "binutils is left out even without the kernel rule"
+        && pass "without the kernel and compiler rules the kernel's binutils is kept (the check above depends on it)" \
+        || fail "binutils is left out even without the kernel and compiler rules"
 fi
 
 # The rules that need the whole file do not apply to one longer than the
@@ -3821,22 +3842,27 @@ mkdir -p "$L/root/usr/lib"
 { printf '/.cargo/registry/src/index.crates.io-0/rustls-0.23.5/src/lib.rs\0'; head -c 200 /dev/zero; printf 'rustls 0.23.5'; } > "$L/root/usr/lib/long.so"
 printf '/.cargo/registry/src/index.crates.io-0/rustls-0.23.6/src/lib.rs\0' > "$L/root/usr/lib/short.so"
 { printf 'libjpeg-turbo version 3.0\0'; head -c 200 /dev/zero; } > "$L/root/usr/lib/libjpeg.so.62"
-echo '{"components":[{"name":"rustls","version":"0.23.5"},{"name":"rustls","version":"0.23.6"},{"name":"libjpeg","version":"6b"}]}' > "$L/bin.json"
+{ printf '\0GCC: (GNU) 4.4.6\0'; head -c 200 /dev/zero; } > "$L/root/usr/lib/libvendor-long.so"
+printf '\0GCC: (GNU) 4.4.7\0' > "$L/root/usr/lib/libvendor-short.so"
+echo '{"components":[{"name":"rustls","version":"0.23.5"},{"name":"rustls","version":"0.23.6"},{"name":"libjpeg","version":"6b"},{"name":"gcc","version":"4.4.6"},{"name":"gcc","version":"4.4.7"}]}' > "$L/bin.json"
 cat > "$L/record.json" <<'JSON'
 {"findings":[
  {"product":"rustls","version":"0.23.5","file":"/usr/lib/long.so","member":null},
  {"product":"rustls","version":"0.23.6","file":"/usr/lib/short.so","member":null},
- {"product":"libjpeg","version":"6b","file":"/usr/lib/libjpeg.so.62","member":null}
-],"skipped":[],"last_file":null,"parser_called":null}
+ {"product":"libjpeg","version":"6b","file":"/usr/lib/libjpeg.so.62","member":null},
+ {"product":"gcc","version":"4.4.6","file":"/usr/lib/libvendor-long.so","member":null},
+ {"product":"gcc","version":"4.4.7","file":"/usr/lib/libvendor-short.so","member":null}
+],"skipped":[],"last_file":null,"parser_called":null,"compiler_patterns_match":true}
 JSON
 sed 's/^READ_LIMIT = .*/READ_LIMIT = 128/' "$SETTLE_PY" > "$CBT_T/settle-limit.py"
 if cmp -s "$SETTLE_PY" "$CBT_T/settle-limit.py"; then
     fail "READ_LIMIT was not found in settle-binary-findings.py"
 else
     settle "$L/out" "$CBT_T/settle-limit.py" "$L/bin.json" "$L/record.json" "$S/empty.tsv" "$S/nopkg.json" "$L/root"
-    got="$(jq -c '[.components[] | .name + "@" + .version] | sort' "$L/bin.json" 2>/dev/null)"
-    [ "$got" = '["libjpeg@6b","rustls@0.23.5"]' ] \
-        && pass "a file longer than the read limit keeps its finding; the crate rule still applies to a shorter one" \
+    got="$(jq -c '[.components[] | .name + "@" + .version
+                  + ([.properties[]? | select(.name == "bomlens:evidenceGrade") | " " + .value] | join(""))] | sort' "$L/bin.json" 2>/dev/null)"
+    [ "$got" = '["gcc@4.4.6","gcc@4.4.7 compiler-mark","libjpeg@6b","rustls@0.23.5"]' ] \
+        && pass "a file longer than the read limit keeps its finding unmarked; the crate rule and the gcc mark still apply to a shorter one" \
         || fail "a rule applied to a file read only in part" "got $got; $(cat "$L/out")"
 fi
 
@@ -3869,6 +3895,206 @@ got="$(jq -c '[.components[].version] | sort' "$KM/bin.json" 2>/dev/null)"
 [ "$got" = '["2.4","2.40-a","2.41","2.42"]' ] \
     && pass "binutils is left out of an unpacked kernel image only for the linker version its banner names; two members never share a key" \
     || fail "binutils in an unpacked kernel image" "got $got; $(cat "$KM/out")"
+
+# binutils read only from the linker a kernel names in its banner, also in a
+# chunk of a kernel image with a banner that has no build number, is left out.
+# gcc read only from its mark "GCC: (GNU) x.y" in a library's .comment is kept
+# and marked bomlens:evidenceGrade=compiler-mark; a finding with another file
+# too is kept without it. A file of gcc or binutils itself (by its name, its
+# directory, or a package of the project owning it), one with other text the
+# checker matches, or a version no mark gives, is neither.
+# graded <sbom>: each component as name@version:evidence, " [compiler-mark]" added when marked.
+graded() {
+    jq -c '[.components[] | .name + "@" + .version + ":" + ([.evidence.occurrences[]?.location] | join(","))
+            + (if any(.properties[]?; .name == "bomlens:evidenceGrade" and .value == "compiler-mark") then " [compiler-mark]" else "" end)] | sort' "$1" 2>/dev/null
+}
+C="$CBT_T/compiler"
+CK="boot/vmlinuz-6.12_extract/gzip.uncompressed_extract"
+mkdir -p "$C/root/usr/lib/gcc/aarch64-linux-gnu/12" "$C/root/usr/lib/gcc-cross/aarch64-linux-gnu/12" \
+    "$C/root/usr/bin" "$C/root/$CK" "$C/root/opt"
+printf '\0GCC: (GNU) 4.4.6\0' > "$C/root/opt/libvendor_x86_64.so"
+printf '\0GCC: (GNU) 12.1.0\0' > "$C/root/usr/lib/libgcc_s.so.1"
+printf '\0GCC: (GNU) 12.3.0\0' > "$C/root/usr/lib/libstdc++.so.6.0.30"
+printf '\0GCC: (GNU) 12.3.1\0' > "$C/root/usr/lib/gcc/aarch64-linux-gnu/12/liblto_plugin.so"
+printf '\0Do not predefine system-specific and GCC-specific macros.\0GCC: (GNU) 9.4.0\0' > "$C/root/usr/bin/tool"
+printf '\0GCC: (GNU) 12.4.0\0' > "$C/root/usr/lib/libowned.so"
+printf '\0GCC: (GNU) 4.4.6\0' > "$C/root/usr/lib/libother.so"
+printf '\0GCC: (GNU) 4.3.0\0' > "$C/root/opt/libmix-a.so"
+printf '\0Do not predefine system-specific and GCC-specific macros.\0GCC: (GNU) 4.3.0\0' > "$C/root/opt/mix-cc"
+printf 'kernel' > "$C/root/boot/vmlinuz-6.12"
+{ printf '\0Linux version 6.12.34+rpt-rpi-v8 (serge@raspberrypi.com) (aarch64-linux-gnu-gcc-12 (Debian 12.2.0-14) 12.2.0, GNU ld (GNU Binutils for Debian) 2.44) # SMP PREEMPT Debian 1:6.12.34-1+rpt1\0'
+  printf '\0%%s version %%s (serge@raspberrypi.com) (aarch64-linux-gnu-gcc-12 (Debian 12.2.0-14) 12.2.0, GNU ld (GNU Binutils for Debian) 2.44) %%s\n\0'; } > "$C/root/$CK/0-15515648.unknown"
+printf '\0GNU ld (GNU Binutils for Debian) 2.44) %%s\0' > "$C/root/$CK/16-200.unknown"
+printf '\0GNU ld (GNU Binutils for Debian) 2.42) %%s\0(GNU Binutils for Debian) 2.42\0' > "$C/root/$CK/17-300.unknown"
+printf '\0(GNU Binutils for Debian) 2.45\0can'"'"'t set BFD default target to `%%s'"'"': %%s\0' > "$C/root/usr/bin/objdump"
+printf '\0GNU ld (GNU Binutils) 2.46) %%s\0' > "$C/root/usr/lib/libbfd-2.46-system.so"
+printf '\0GNU ld (GNU Binutils) 2.47) %%s\0Do not copy DT_NEEDED links mentioned inside DSOs that follow\0' > "$C/root/usr/bin/linker"
+# gcc's and binutils' own files with a target prefix of several parts, and
+# more GCC runtime libraries: each holds only the mark, and each is kept.
+own_files="gcc 12.5.0 usr/bin/x86_64-linux-gnu-gcov-12
+gcc 12.5.1 usr/bin/arm-unknown-linux-gnueabi-gcov
+gcc 12.7.0 usr/lib/libgnat-12.so
+gcc 12.7.1 usr/lib/libgnarl-12.so
+gcc 4.4.7 usr/lib/libmudflapth.so.0
+gcc 4.4.8 usr/lib/libgcj.so.10
+gcc 12.8.0 usr/lib/gcc-cross/aarch64-linux-gnu/12/libcc1plugin.so
+binutils 2.48 usr/bin/aarch64-linux-gnu-objdump
+binutils 2.49 usr/bin/x86_64-linux-gnu-ld.bfd"
+comps='{"name":"gcc","version":"4.3.0"},{"name":"gcc","version":"4.4.6"},{"name":"gcc","version":"4.1.2"},{"name":"gcc","version":"12.1.0"},{"name":"gcc","version":"12.3.0"},{"name":"gcc","version":"12.3.1"},{"name":"gcc","version":"9.4.0"},{"name":"gcc","version":"12.4.0"},{"name":"binutils","version":"2.44"},{"name":"binutils","version":"2.43"},{"name":"binutils","version":"2.42"},{"name":"binutils","version":"2.45"},{"name":"binutils","version":"2.46"},{"name":"binutils","version":"2.47"},{"name":"zlib","version":"1.2.3"}'
+own_findings="" own_want=""
+while read -r prod ver path; do
+    case "$prod" in
+        gcc) printf '\0GCC: (GNU) %s\0' "$ver" > "$C/root/$path" ;;
+        *)   printf '\0GNU ld (GNU Binutils) %s) %%s\0' "$ver" > "$C/root/$path" ;;
+    esac
+    comps="$comps,{\"name\":\"$prod\",\"version\":\"$ver\"}"
+    own_findings="$own_findings {\"product\":\"$prod\",\"version\":\"$ver\",\"file\":\"/$path\",\"member\":null},"
+    own_want="$own_want\"$prod@$ver:/$path\","
+done <<EOF
+$own_files
+EOF
+echo "{\"components\":[$comps]}" > "$C/bin.json"
+cat > "$C/record.json" <<JSON
+{"findings":[$own_findings
+ {"product":"gcc","version":"4.4.6","file":"/opt/libvendor_x86_64.so","member":null},
+ {"product":"gcc","version":"4.1.2","file":"/usr/lib/libother.so","member":null},
+ {"product":"gcc","version":"4.3.0","file":"/opt/libmix-a.so","member":null},
+ {"product":"gcc","version":"4.3.0","file":"/opt/mix-cc","member":null},
+ {"product":"gcc","version":"12.1.0","file":"/usr/lib/libgcc_s.so.1","member":null},
+ {"product":"gcc","version":"12.3.0","file":"/usr/lib/libstdc++.so.6.0.30","member":null},
+ {"product":"gcc","version":"12.3.1","file":"/usr/lib/gcc/aarch64-linux-gnu/12/liblto_plugin.so","member":null},
+ {"product":"gcc","version":"9.4.0","file":"/usr/bin/tool","member":null},
+ {"product":"gcc","version":"12.4.0","file":"/usr/lib/libowned.so","member":null},
+ {"product":"binutils","version":"2.44","file":"/$CK/0-15515648.unknown","member":null},
+ {"product":"binutils","version":"2.44","file":"/$CK/16-200.unknown","member":null},
+ {"product":"binutils","version":"2.43","file":"/$CK/0-15515648.unknown","member":null},
+ {"product":"binutils","version":"2.42","file":"/$CK/17-300.unknown","member":null},
+ {"product":"binutils","version":"2.45","file":"/usr/bin/objdump","member":null},
+ {"product":"binutils","version":"2.46","file":"/usr/lib/libbfd-2.46-system.so","member":null},
+ {"product":"binutils","version":"2.47","file":"/usr/bin/linker","member":null},
+ {"product":"zlib","version":"1.2.3","file":"/opt/libvendor_x86_64.so","member":null}
+],"skipped":[],"last_file":null,"parser_called":null,"compiler_patterns_match":true}
+JSON
+owners_tsv > "$C/owners.tsv" <<'OWN'
+usr/lib/libowned.so libgcc-s1 12.2.0-14 libgcc-s1 gcc-12
+OWN
+debian_context "$C"
+cp "$C/bin.json" "$C/bin.orig.json"
+rc=0; settle "$C/out" "$SETTLE_PY" "$C/bin.json" "$C/record.json" "$C/owners.tsv" "$C/pkg.json" "$C/root" || rc=$?
+got="$(graded "$C/bin.json")"
+want="$(printf '[%s"gcc@4.3.0:/opt/libmix-a.so,/opt/mix-cc","gcc@4.4.6:/opt/libvendor_x86_64.so [compiler-mark]","binutils@2.42:/boot/vmlinuz-6.12","binutils@2.43:/boot/vmlinuz-6.12","binutils@2.45:/usr/bin/objdump","binutils@2.46:/usr/lib/libbfd-2.46-system.so","binutils@2.47:/usr/bin/linker","gcc@12.1.0:/usr/lib/libgcc_s.so.1","gcc@12.3.0:/usr/lib/libstdc++.so.6.0.30","gcc@12.3.1:/usr/lib/gcc/aarch64-linux-gnu/12/liblto_plugin.so","gcc@12.4.0:/usr/lib/libowned.so","gcc@4.1.2:/usr/lib/libother.so","gcc@9.4.0:/usr/bin/tool","zlib@1.2.3:/opt/libvendor_x86_64.so"]' "$own_want" | jq -c 'sort')"
+[ "$rc" = 0 ] && [ "$got" = "$want" ] \
+    && pass "binutils read only from the linker a kernel chunk's banner names is left out; gcc read only from a library's GCC mark is kept with bomlens:evidenceGrade=compiler-mark, a finding with another file too without it; gcc's and binutils' own files (also with a target prefix of several parts) and a version no mark gives are kept unmarked" \
+    || fail "the compiler rule" "rc $rc, want $want, got $got; $(cat "$C/out")"
+grep -q "the linker named in a kernel banner, outside a kernel image" "$C/out" && grep -q "kept 1 gcc finding(s) whose only evidence is the compiler mark" "$C/out" \
+    && pass "the scan log says why the linker marks are left out and how many gcc findings rest on the compiler mark" \
+    || fail "the scan log does not give the compiler rule" "$(cat "$C/out")"
+sed '/^    "compiler",$/d' "$SETTLE_PY" > "$CBT_T/settle-compiler.py"
+if cmp -s "$SETTLE_PY" "$CBT_T/settle-compiler.py"; then
+    fail "the compiler rule's line was not found in settle-binary-findings.py"
+else
+    cp "$C/bin.orig.json" "$C/bin-nocompiler.json"
+    settle "$CBT_T/settle.out" "$CBT_T/settle-compiler.py" "$C/bin-nocompiler.json" "$C/record.json" "$C/owners.tsv" "$C/pkg.json" "$C/root"
+    jq -e 'any(.components[]; .name + "@" + .version == "binutils@2.44")' \
+        "$C/bin-nocompiler.json" >/dev/null 2>&1 \
+        && pass "without the compiler rule the kernel chunk's linker is kept (the check above depends on it)" \
+        || fail "a linker mark is left out even without the compiler rule"
+fi
+sed 's/^                marked += 1$/                pass/' "$SETTLE_PY" > "$CBT_T/settle-gccmark.py"
+if cmp -s "$SETTLE_PY" "$CBT_T/settle-gccmark.py"; then
+    fail "the gcc mark's line was not found in settle-binary-findings.py"
+else
+    cp "$C/bin.orig.json" "$C/bin-nogccmark.json"
+    settle "$CBT_T/settle.out" "$CBT_T/settle-gccmark.py" "$C/bin-nogccmark.json" "$C/record.json" "$C/owners.tsv" "$C/pkg.json" "$C/root"
+    graded "$C/bin-nogccmark.json" | grep -q 'compiler-mark' \
+        && fail "gcc is marked compiler-mark even without the mark's line" \
+        || pass "without the gcc mark's line no finding is marked compiler-mark (the check above depends on it)"
+fi
+# The checkers are not the ones compiler_marks.py copies: nothing goes for a mark.
+jq '.compiler_patterns_match = false' "$C/record.json" > "$C/record-differ.json"
+cp "$C/bin.orig.json" "$C/bin-differ.json"
+settle "$C/differ.out" "$SETTLE_PY" "$C/bin-differ.json" "$C/record-differ.json" "$C/owners.tsv" "$C/pkg.json" "$C/root"
+jq -e 'any(.components[]; .name + "@" + .version == "binutils@2.44")
+        and (any(.components[].properties[]?; .name == "bomlens:evidenceGrade") | not)' \
+    "$C/bin-differ.json" >/dev/null 2>&1 && grep -q "WARN: cve-bin-tool's gcc or binutils checker is not the one" "$C/differ.out" \
+    && pass "when the record says the checkers' patterns differ, no mark is left out or marked and the log warns" \
+    || fail "a mark was left out with other checker patterns" "$(cat "$C/differ.out")"
+
+# With FW_DROP_OWNED=false the owners file is empty; the list passed beside it
+# still tells a file of gcc's own package, also an initramfs copy of one.
+CD="$CBT_T/compiler-noowned"
+mkdir -p "$CD/root/usr/lib" "$CD/root/boot/initrd.img_extract/usr/lib"
+printf '\0GCC: (GNU) 12.4.0\0' > "$CD/root/usr/lib/libowned.so"
+printf 'initrd' > "$CD/root/boot/initrd.img"
+cp "$CD/root/usr/lib/libowned.so" "$CD/root/boot/initrd.img_extract/usr/lib/libcopy.so"
+printf '\0GCC: (GNU) 4.4.6\0' > "$CD/root/usr/lib/libvendor_x86_64.so"
+echo '{"components":[{"name":"gcc","version":"12.4.0"},{"name":"gcc","version":"4.4.6"}]}' > "$CD/bin.json"
+cat > "$CD/record.json" <<'JSON'
+{"findings":[
+ {"product":"gcc","version":"12.4.0","file":"/usr/lib/libowned.so","member":null},
+ {"product":"gcc","version":"12.4.0","file":"/boot/initrd.img_extract/usr/lib/libcopy.so","member":null},
+ {"product":"gcc","version":"4.4.6","file":"/usr/lib/libvendor_x86_64.so","member":null}
+],"skipped":[],"last_file":null,"parser_called":null,"compiler_patterns_match":true}
+JSON
+owners_tsv > "$CD/names.tsv" <<'OWN'
+usr/lib/libowned.so libgcc-s1 12.2.0-14 libgcc-s1 gcc-12
+OWN
+cp "$CD/bin.json" "$CD/bin.orig.json"
+settle "$CD/out" "$SETTLE_PY" "$CD/bin.json" "$CD/record.json" "$S/empty.tsv" "$S/nopkg.json" "$CD/root" "$CD/names.tsv"
+got="$(graded "$CD/bin.json")"
+[ "$got" = '["gcc@12.4.0:/boot/initrd.img,/usr/lib/libowned.so","gcc@4.4.6:/usr/lib/libvendor_x86_64.so [compiler-mark]"]' ] \
+    && pass "with FW_DROP_OWNED=false a file of gcc's own package, and its initramfs copy, are not marked compiler-mark; the mark elsewhere is" \
+    || fail "the compiler rule with FW_DROP_OWNED=false" "got $got; $(cat "$CD/out")"
+cp "$CD/bin.orig.json" "$CD/bin-nonames.json"
+settle "$CD/nonames.out" "$SETTLE_PY" "$CD/bin-nonames.json" "$CD/record.json" "$S/empty.tsv" "$S/nopkg.json" "$CD/root"
+[ "$(graded "$CD/bin-nonames.json")" = '["gcc@12.4.0:/boot/initrd.img,/usr/lib/libowned.so [compiler-mark]","gcc@4.4.6:/usr/lib/libvendor_x86_64.so [compiler-mark]"]' ] \
+    && pass "without the list of owners the same files are marked (the check above depends on it)" \
+    || fail "the owners list made no difference" "$(graded "$CD/bin-nonames.json")"
+
+# Native libraries inside a jar cve-bin-tool unpacks itself: the wrapper reads
+# each member while it exists and records whether it was read only through the
+# mark; settle-binary-findings.py also looks at the member's name.
+CM="$CBT_T/compiler-member"
+mkdir -p "$CM/root/usr/bin"
+{ printf 'FAKE-ARCHIVE /org/sqlite/native/Linux/x86_64/libsqlitejdbc.so\n'; printf '\0GCC: (GNU) 4.9.2\0FAKEVER gcc 4.9.2\n'; } > "$CM/root/usr/bin/app.jar"
+{ printf 'FAKE-ARCHIVE /tools/cc1\n'; printf '\0Do not predefine system-specific and GCC-specific macros.\0GCC: (GNU) 4.7.2\0FAKEVER gcc 4.7.2\n'; } > "$CM/root/usr/bin/tools.jar"
+{ printf 'FAKE-ARCHIVE /lib/libgcc_s.so.1\n'; printf '\0GCC: (GNU) 3.4.6\0FAKEVER gcc 3.4.6\n'; } > "$CM/root/usr/bin/rt.jar"
+{ printf 'FAKE-ARCHIVE /x\n'; printf '\0GNU ld (GNU Binutils for Debian) 2.44) %%s\0FAKEVER binutils 2.44\n'; } > "$CM/root/usr/bin/vmlinuz-chunk"
+rc=0; cbt_run "$CM/root" "$CM/record.json" "$CM/cbt.cdx.json" >/dev/null 2>"$CM/err" || rc=$?
+got="$(jq -c '[.compiler_patterns_match, ([.findings[] | {file, member, compiler_mark_only}] | sort_by(.file))]' "$CM/record.json" 2>/dev/null)"
+want='[true,[{"file":"/usr/bin/app.jar","member":" contains /org/sqlite/native/Linux/x86_64/libsqlitejdbc.so","compiler_mark_only":true},{"file":"/usr/bin/rt.jar","member":" contains /lib/libgcc_s.so.1","compiler_mark_only":true},{"file":"/usr/bin/tools.jar","member":" contains /tools/cc1","compiler_mark_only":false},{"file":"/usr/bin/vmlinuz-chunk","member":" contains /x","compiler_mark_only":true}]]'
+[ "$rc" = 0 ] && [ "$got" = "$want" ] \
+    && pass "the record says whether an unpacked member's gcc or binutils was read only through the compiler's or linker's mark" \
+    || fail "the record of compiler marks in unpacked members" "rc $rc, want $want, got $got; $(cat "$CM/err")"
+echo '{"components":[{"name":"gcc","version":"4.9.2"},{"name":"gcc","version":"4.7.2"},{"name":"gcc","version":"3.4.6"},{"name":"binutils","version":"2.44"}]}' > "$CM/bin.json"
+settle "$CM/out" "$SETTLE_PY" "$CM/bin.json" "$CM/record.json" "$S/empty.tsv" "$S/nopkg.json" "$CM/root"
+got="$(graded "$CM/bin.json")"
+[ "$got" = '["gcc@3.4.6:/usr/bin/rt.jar","gcc@4.7.2:/usr/bin/tools.jar","gcc@4.9.2:/usr/bin/app.jar [compiler-mark]"]' ] \
+    && pass "gcc's mark in a jar's native library is kept and marked, binutils in an unpacked kernel chunk is left out; a member named as gcc's own file, or with the compiler's own text, is not marked" \
+    || fail "the compiler rule on unpacked members" "got $got; $(cat "$CM/out")"
+# Installed checkers whose patterns are not compiler_marks.py's copy.
+for how in changed missing; do
+    rc=0; cbt_run "$CM/root" "$CM/record-$how.json" "$CM/cbt-$how.cdx.json" FAKE_CBT_CHECKERS="$how" >/dev/null 2>"$CM/err-$how" || rc=$?
+    if [ "$rc" = 0 ] && jq -e '.compiler_patterns_match == false and all(.findings[]; .compiler_mark_only == false)' "$CM/record-$how.json" >/dev/null 2>&1 \
+       && grep -q "WARN cve-bin-tool's .* checker patterns are not the ones compiler_marks.py copies" "$CM/err-$how"; then
+        pass "a $how checker turns the compiler rule off in the record, with a warning"
+    else
+        fail "a $how checker" "rc $rc, $(jq -c '.compiler_patterns_match' "$CM/record-$how.json" 2>/dev/null) $(cat "$CM/err-$how")"
+    fi
+done
+# The wrapper reads a member whole only up to compiler_marks.py's READ_LIMIT.
+mkdir -p "$CBT_T/cm-limit"
+cp "$CBT_PY" "$ROOT_DIR/docker/lib/identify-kernel-version.py" "$ROOT_DIR/docker/lib/firmware_files.py" "$CBT_T/cm-limit/"
+sed 's/^READ_LIMIT = .*/READ_LIMIT = 64/' "$ROOT_DIR/docker/lib/compiler_marks.py" > "$CBT_T/cm-limit/compiler_marks.py"
+mkdir -p "$CM/long/usr/bin"
+{ printf 'FAKE-ARCHIVE /lib/libvendor.so\n'; printf '\0GCC: (GNU) 4.9.2\0FAKEVER gcc 4.9.2\n'; head -c 100 /dev/zero; } > "$CM/long/usr/bin/long.jar"
+{ printf 'FAKE-ARCHIVE /lib/libvendor.so\n'; printf '\0GCC: (GNU) 4.9.3\0FAKEVER gcc 4.9.3\n'; } > "$CM/long/usr/bin/short.jar"
+rc=0; env PATH="$CBT_T/bin:$PATH" PYTHONPATH="$CBT_FAKE" python3 "$CBT_T/cm-limit/cve-bin-tool-checkers.py" \
+    --root "$CM/long" --record "$CM/long.json" -- --sbom-output "$CM/long.cdx.json" "$CM/long" >/dev/null 2>"$CM/long.err" || rc=$?
+got="$(jq -c '[.findings[] | .version + ":" + (.compiler_mark_only | tostring)] | sort' "$CM/long.json" 2>/dev/null)"
+[ "$rc" = 0 ] && [ "$got" = '["4.9.2:false","4.9.3:true"]' ] \
+    && pass "a member longer than the read limit is not taken as read only through the mark; a shorter one is" \
+    || fail "the read limit of the wrapper's member read" "rc $rc, got $got; $(cat "$CM/long.err")"
 
 # The package rule only where the packages are matched against their
 # distribution's own vulnerability data.
@@ -4027,6 +4253,8 @@ mkdir -p "$E/fw/usr/lib" "$E/fw/etc" "$E/stub"
 printf 'ID=debian\nVERSION_ID="13"\n' > "$E/fw/etc/os-release"
 printf 'FAKEVER zlib 1.3.1\n' > "$E/fw/usr/lib/libz.so.1"
 printf 'FAKEVER zlib 1.2.3\n' > "$E/fw/usr/lib/libklibc.so"
+printf '\0GCC: (GNU) 12.4.0\0FAKEVER gcc 12.4.0\n' > "$E/fw/usr/lib/libowned.so"
+printf '\0GCC: (GNU) 4.4.6\0FAKEVER gcc 4.4.6\n' > "$E/fw/usr/lib/libvendor.so"
 cat > "$E/stub/syft" <<'STUB'
 #!/bin/sh
 for a in "$@"; do
@@ -4041,9 +4269,11 @@ cat > "$E/syft.json" <<'JSON'
  {"id":"z","name":"zlib1g","version":"1:1.3.1","type":"deb","purl":"pkg:deb/debian/zlib1g@1:1.3.1?distro=debian-13",
   "metadata":{"source":"zlib","files":[{"path":"/usr/lib/libz.so.1"}]}},
  {"id":"k","name":"libklibc","version":"2.0","type":"deb","purl":"pkg:deb/debian/libklibc@2.0?distro=debian-13",
-  "metadata":{"source":"klibc","files":[{"path":"/usr/lib/libklibc.so"}]}}]}
+  "metadata":{"source":"klibc","files":[{"path":"/usr/lib/libklibc.so"}]}},
+ {"id":"g","name":"libgcc-s1","version":"12.2.0-14","type":"deb","purl":"pkg:deb/debian/libgcc-s1@12.2.0-14?distro=debian-13",
+  "metadata":{"source":"gcc-12","files":[{"path":"/usr/lib/libowned.so"}]}}]}
 JSON
-echo '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"zlib1g","version":"1:1.3.1","purl":"pkg:deb/debian/zlib1g@1:1.3.1?distro=debian-13"},{"type":"library","name":"libklibc","version":"2.0","purl":"pkg:deb/debian/libklibc@2.0?distro=debian-13"}]}' > "$E/cdx.json"
+echo '{"bomFormat":"CycloneDX","components":[{"type":"library","name":"zlib1g","version":"1:1.3.1","purl":"pkg:deb/debian/zlib1g@1:1.3.1?distro=debian-13"},{"type":"library","name":"libklibc","version":"2.0","purl":"pkg:deb/debian/libklibc@2.0?distro=debian-13"},{"type":"library","name":"libgcc-s1","version":"12.2.0-14","purl":"pkg:deb/debian/libgcc-s1@12.2.0-14?distro=debian-13"}]}' > "$E/cdx.json"
 fw_scan() { # <out> [env...]
     local out="$1"; shift
     env PATH="$E/stub:$PATH" PYTHONPATH="$CBT_FAKE" SYFT_STUB_DIR="$E" CVE_BIN_TOOL_HOME="$E/no-home" "$@" \
@@ -4063,6 +4293,13 @@ fw_scan "$E/keep.json" FW_DROP_OWNED=false
 [ "$(jq '[.components[] | select(.name == "zlib")] | length' "$E/keep.json" 2>/dev/null)" = 2 ] \
     && pass "FW_DROP_OWNED=false keeps the binary findings a package owns" \
     || fail "FW_DROP_OWNED=false still left out an owned finding"
+for f in ok keep; do
+    if [ "$(jq -c '[.components[] | select(.name == "gcc") | .version + ([.properties[]? | select(.name == "bomlens:evidenceGrade") | " " + .value] | join(""))] | sort' "$E/$f.json" 2>/dev/null)" = '["12.4.0","4.4.6 compiler-mark"]' ]; then
+        pass "the scan ($f) keeps gcc's mark in another library marked compiler-mark, and in a file of gcc's own package unmarked"
+    else
+        fail "gcc marks in the scan ($f)" "$(jq -c '[.components[] | select(.name == "gcc")]' "$E/$f.json" 2>/dev/null)"
+    fi
+done
 printf 'FAKE-STOP\n' > "$E/fw/usr/lib/stop.so"
 fw_scan "$E/stop.json"
 if grep -q 'WARN: binary identification (cve-bin-tool) did not finish.*It stopped while reading /usr/lib/stop.so' "$E/stop.json.log" \

@@ -606,7 +606,8 @@ LABEL com.sktelecom.sbom.firmware-tools="${SBOM_FIRMWARE}" \
 COPY entrypoint.sh /usr/local/bin/run-scan
 COPY lib/ /usr/local/lib/sbom/
 # The firmware scan runs cve-bin-tool through cve-bin-tool-checkers.py, which
-# patches it; a cve-bin-tool release that moved what it patches fails the build.
+# patches it; a cve-bin-tool release that moved what it patches, or whose gcc or
+# binutils checker patterns are not the ones compiler_marks.py copies, fails the build.
 RUN if [ "$SBOM_FIRMWARE" = "true" ]; then \
       python3 /usr/local/lib/sbom/cve-bin-tool-checkers.py --self-check; \
     fi
