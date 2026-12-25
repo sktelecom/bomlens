@@ -26,7 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Under `skt-submission`, a `third-party` component from no public repository, such as a chip vendor's driver, is accepted without a purl when it has a name, a version, a supplier and a SHA-512, and is listed on an advisory row. A component with `pkg:generic` still fails.
 - Under `skt-submission`, a declared vendor component without a purl that lacks its version, supplier or SHA-512 fails in firmware, root filesystem, binary and Yocto scans too, where it used to be a warning. Components those scans find themselves still warn. In the SBOM of a Yocto build a SHA-256 is accepted for a vendor component, because Yocto 5.x records no SHA-512.
 - Under `skt-submission`, the entry `--merge` keeps for each SBOM it combined no longer fails PURL coverage. The entries are listed on an advisory row, and a layer whose SBOM listed no package fails.
-
 - A Maven source scan uses a newer Java image than 21 when the root `pom.xml` compiles for a newer release, or when its Enforcer or Toolchains configuration does not admit Java 21. `CDXGEN_JAVA_IMAGE` still takes precedence.
 
 ### Fixed
