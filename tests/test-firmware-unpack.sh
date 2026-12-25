@@ -4096,6 +4096,21 @@ got="$(jq -c '[.findings[] | .version + ":" + (.compiler_mark_only | tostring)] 
     && pass "a member longer than the read limit is not taken as read only through the mark; a shorter one is" \
     || fail "the read limit of the wrapper's member read" "rc $rc, got $got; $(cat "$CM/long.err")"
 
+# Reading a mark or a kernel banner fails: the findings of the file are kept,
+# not marked and not left out, and the file is not recorded as skipped.
+mkdir -p "$CBT_T/cm-fail"
+cp "$CBT_PY" "$ROOT_DIR/docker/lib/firmware_files.py" "$CBT_T/cm-fail/"
+sed 's/^READ_LIMIT = .*/READ_LIMIT = 64/' "$ROOT_DIR/docker/lib/compiler_marks.py" > "$CBT_T/cm-fail/compiler_marks.py"
+printf '\ndef marks(data):\n    raise ValueError("injected")\n' >> "$CBT_T/cm-fail/compiler_marks.py"
+printf 'def banner_linkers(path):\n    raise MemoryError("injected")\n' > "$CBT_T/cm-fail/identify-kernel-version.py"
+rc=0; env PATH="$CBT_T/bin:$PATH" PYTHONPATH="$CBT_FAKE" python3 "$CBT_T/cm-fail/cve-bin-tool-checkers.py" \
+    --root "$CM/root" --record "$CM/fail.json" -- --sbom-output "$CM/fail.cdx.json" "$CM/root" >/dev/null 2>"$CM/fail.err" || rc=$?
+got="$(jq -c '[(.skipped | length), .mark_read_failed, ([.findings[] | .product + ":" + (.compiler_mark_only | tostring) + ":" + (.kernel_linkers | tostring)] | sort)]' "$CM/fail.json" 2>/dev/null)"
+[ "$rc" = 0 ] && [ "$got" = '[0,5,["binutils:false:[]","gcc:false:null","gcc:false:null","gcc:false:null"]]' ] \
+    && [ "$(grep -c '^WARN reading ' "$CM/fail.err")" = 2 ] \
+    && pass "a failed read of a compiler mark or kernel banner keeps the findings unmarked, skips no file, and warns once per kind" \
+    || fail "a failed mark read" "rc $rc, got $got; $(cat "$CM/fail.err")"
+
 # The package rule only where the packages are matched against their
 # distribution's own vulnerability data.
 for c in debian openwrt undetermined disagree otherrelease unknownrelease endedrelease noversion; do
@@ -4322,6 +4337,38 @@ else
     fail "a skipped file changed the step's outcome" "$(grep -i 'binary' "$E/skip.json.log"; jq -c '.metadata' "$E/skip.json" 2>/dev/null)"
 fi
 rm -f "$E/fw/usr/lib/libbad.so"
+# A failed read of a compiler mark or kernel banner is reported once per scan.
+mkdir -p "$E/lib-markfail"
+cp -R "$ROOT_DIR/docker/lib/." "$E/lib-markfail/"
+# Only the reads under the wrapper fail (it sets argv[0] to cve-bin-tool); the settle step uses the same modules.
+cat >> "$E/lib-markfail/compiler_marks.py" <<'PY'
+
+_real_marks = marks
+def marks(data):
+    import sys
+    if sys.argv[0] == "cve-bin-tool":
+        raise ValueError("injected")
+    return _real_marks(data)
+PY
+cat >> "$E/lib-markfail/identify-kernel-version.py" <<'PY'
+
+_real_banner_linkers = banner_linkers
+def banner_linkers(path):
+    import sys
+    if sys.argv[0] == "cve-bin-tool":
+        raise MemoryError("injected")
+    return _real_banner_linkers(path)
+PY
+{ printf 'FAKE-ARCHIVE /x\n'; printf '\0GCC: (GNU) 4.9.2\0FAKEVER gcc 4.9.2\nFAKEVER binutils 2.44\n'; } > "$E/fw/usr/lib/both.jar"
+env PATH="$E/stub:$PATH" PYTHONPATH="$CBT_FAKE" SYFT_STUB_DIR="$E" CVE_BIN_TOOL_HOME="$E/no-home" \
+    bash "$E/lib-markfail/scan-firmware.sh" "$E/fw" "$E/markfail.json" 1.0 > "$E/markfail.json.log" 2>&1
+if [ "$(grep -c '^\[firmware\] WARN: the compiler marks or kernel banners could not be read for 2 read(s)' "$E/markfail.json.log")" = 1 ] \
+   && jq -e '([.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed")] == [])' "$E/markfail.json" >/dev/null 2>&1; then
+    pass "a member with a gcc and a binutils finding counts one failed read per kind and the scan says so"
+else
+    fail "the failed mark read was not reported" "$(cat "$E/markfail.json.log")"
+fi
+rm -f "$E/fw/usr/lib/both.jar"
 # A settle step that is killed, or a record that is not complete, keeps the
 # findings as cve-bin-tool reported them and marks the step failed.
 unsettled() { # <file>: the scan was reported and kept both findings

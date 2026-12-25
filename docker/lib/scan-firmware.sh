@@ -842,6 +842,10 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
         if [ "${cbt_skipped:-0}" -gt 10 ]; then
             echo "[firmware] WARN: binary identification skipped $((cbt_skipped - 10)) more file(s)." >&2
         fi
+        cbt_markfail="$(jq '(.mark_read_failed // 0) | if type == "number" then floor else 0 end' "$CBT_RECORD" 2>/dev/null || echo 0)"
+        if [ "${cbt_markfail:-0}" -gt 0 ]; then
+            echo "[firmware] WARN: the compiler marks or kernel banners could not be read for $cbt_markfail read(s) in binary identification; gcc findings there are kept unmarked and binutils linker marks there are not accounted for." >&2
+        fi
     fi
     scanned_locations_only "$BIN_SBOM" "$ROOTFS"
 else

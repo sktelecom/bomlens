@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A firmware scan whose read of a compiler mark or kernel banner fails keeps the findings of that file, unmarked and with a warning, where it used to skip the file and lose them.
+
 ## [v1.17.0] - 2026-12-25
 
 ### Added
