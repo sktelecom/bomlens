@@ -271,7 +271,7 @@ STUB
             PATH="$gb:$PATH" HOME="$WORK/ghome" GW_CALLS="$WORK/gcalls" GW_TEXT="$FIX/dependencies-offline.txt" "$@" \
             sh -c 'log() { echo "[build-prep] $*"; }
 opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
-gradle_settings_copy() { :; }
+gradle_settings_link() { :; }
 run_supervised_timeout() { shift; "$@"; }
 PREP_FAILED=""; PREP_APPLIED=""; PREP_TIMEOUT_GRADLE=5
 '"$_hlp"'

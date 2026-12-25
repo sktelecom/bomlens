@@ -8687,75 +8687,168 @@ else
         && printf '%s\n' "$_ss_out" | grep -qx "CMD=-s $_ss_root/m2/settings.xml -Dsettings.security=$_ss_root/m2/settings-security.xml"; } \
         && pass "Maven gets the mounted settings on the jar fetch's command line, in MVN_ARGS for cdxgen and in MAVEN_ARGS" \
         || fail "Maven settings: [$_ss_out]"
-    _ss_gh="$WORK/ss-gradle-home"; mkdir -p "$_ss_gh"; echo own > "$_ss_gh/init.gradle"
-    # One scan's copy (prints its run id) and its clean-up (<run id>).
-    _ss_copy() { SETTINGS_ROOT="${1:-$_ss_root}" GRADLE_USER_HOME="$_ss_gh" \
-        bash -c 'log() { :; }; '"$_gs_fn"'; gradle_settings_copy; echo "$GRADLE_SETTINGS_RUN_ID"'; }
-    _ss_done() { GRADLE_SETTINGS_HOME="$_ss_gh" GRADLE_SETTINGS_RUN_ID="$1" \
-        bash -c 'log() { echo "[build-prep] $*"; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_RUN_ID="$1"; gradle_settings_remove; gradle_settings_remove' "$_ss_gh" "$1"; }
-    _ss_lists() { find "$_ss_gh" -maxdepth 1 -name '.bomlens-settings-copied.*' | wc -l | tr -d ' '; }
-    _ss_a=$(_ss_copy)
-    { [ "$(cat "$_ss_gh/gradle.properties" 2>/dev/null)" = mounted ] && [ "$(cat "$_ss_gh/init.d/a.gradle" 2>/dev/null)" = mounted ] \
-        && [ "$(cat "$_ss_gh/init.gradle")" = own ] && [ "$(_ss_lists)" = 1 ]; } \
-        && pass "the mounted Gradle settings are copied into the Gradle home under this scan's own list, a file it already has kept" \
-        || fail "Gradle settings copy: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    # A second scan starts while the first runs, and ends first.
-    _ss_b=$(_ss_copy)
-    { [ -n "$_ss_b" ] && [ "$_ss_b" != "$_ss_a" ] && [ "$(_ss_lists)" = 2 ] \
-        && grep -q ' gradle.properties$' "$_ss_gh/.bomlens-settings-copied.$_ss_b"; } \
-        && pass "a scan starting alongside shares the copies, under its own list" \
-        || fail "second scan: a=[$_ss_a] b=[$_ss_b] $(ls -a "$_ss_gh" | tr '\n' ' ')"
-    _ss_done "$_ss_b" >/dev/null
-    { [ "$(cat "$_ss_gh/gradle.properties" 2>/dev/null)" = mounted ] && [ -f "$_ss_gh/init.d/a.gradle" ] && [ "$(_ss_lists)" = 1 ]; } \
-        && pass "the scan that ends first leaves the copies the other still uses" \
-        || fail "the first scan to end removed copies still in use: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    _ss_done "$_ss_a" >/dev/null
-    { [ ! -e "$_ss_gh/gradle.properties" ] && [ ! -e "$_ss_gh/init.d/a.gradle" ] && [ "$(cat "$_ss_gh/init.gradle")" = own ] \
-        && [ "$(_ss_lists)" = 0 ] && [ ! -d "$_ss_gh/.bomlens-settings.lock" ]; } \
-        && pass "when both have ended the copies are gone (removing twice is harmless), the home's own file stays" \
-        || fail "Gradle settings removal: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    _ss_a=$(_ss_copy); echo "user edit" >> "$_ss_gh/gradle.properties"
-    _ss_done "$_ss_a" >/dev/null
-    { grep -q "user edit" "$_ss_gh/gradle.properties" 2>/dev/null && [ ! -e "$_ss_gh/init.d/a.gradle" ]; } \
-        && pass "a copied file changed since is left in place, an unchanged one removed" \
-        || fail "a changed copy was removed, or an unchanged one kept: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    _ss_a=$(_ss_copy)
-    { grep -q "user edit" "$_ss_gh/gradle.properties" && ! grep -q ' gradle.properties$' "$_ss_gh/.bomlens-settings-copied.$_ss_a"; } \
-        && pass "a file in the home that no list names is the user's: not shared, not replaced" \
-        || fail "the user's gradle.properties was taken over"
-    _ss_done "$_ss_a" >/dev/null; rm -f "$_ss_gh/gradle.properties"
-    # A killed scan's list: kept while it may still be running, cleaned up a
-    # day later, even with nothing mounted.
-    _ss_a=$(_ss_copy)
-    _ss_b=$(_ss_copy "$WORK/ss-none")
-    [ -f "$_ss_gh/gradle.properties" ] && [ "$(_ss_lists)" = 1 ] \
-        && pass "a recent list whose scan may still run is left alone" \
-        || fail "a recent list was cleaned up"
-    sed -i.bak '1s/.*/time 1/' "$_ss_gh/.bomlens-settings-copied.$_ss_a" && rm -f "$_ss_gh/.bomlens-settings-copied.$_ss_a.bak"
+    _ss_gh="$WORK/ss-gradle-home"; mkdir -p "$_ss_gh/caches/modules-2" "$_ss_gh/init.d"
+    echo own > "$_ss_gh/init.gradle"; echo dep > "$_ss_gh/caches/modules-2/dep.jar"; echo own > "$_ss_gh/init.d/b.gradle"
+    echo mounted > "$_ss_root/gradle/init.d/b.gradle"
+    _ss_tmp="$WORK/ss-tmp"; mkdir -p "$_ss_tmp"
+    # One scan's settings (prints the Gradle home it gives Gradle), then its
+    # clean-up when a second argument is given.
+    _ss_link() { SETTINGS_ROOT="${1:-$_ss_root}" GRADLE_USER_HOME="$_ss_gh" TMPDIR="$_ss_tmp" \
+        bash -c 'log() { :; }; '"$_gs_fn"'; gradle_settings_link; echo "$GRADLE_USER_HOME"; [ -z "$0" ] || { gradle_settings_remove; gradle_settings_remove; }' "${2:-}"; }
+    # Every file under the Gradle home (folders left out), and those holding
+    # a mounted file's content.
+    _ss_files() { find "$_ss_gh" -type f | sort | tr '\n' ' '; }
+    _ss_mounted() { grep -rl mounted "$_ss_gh" 2>/dev/null | wc -l | tr -d ' '; }
+    _ss_before=$(_ss_files)
+    _ss_o=$(_ss_link)
+    { [ -n "$_ss_o" ] && [ "$_ss_o" != "$_ss_gh" ] && case "$_ss_o" in "$_ss_tmp"/bomlens-gradle-home.*) true ;; *) false ;; esac \
+        && [ "$(cat "$_ss_o/gradle.properties" 2>/dev/null)" = mounted ] && [ "$(cat "$_ss_o/init.d/a.gradle" 2>/dev/null)" = mounted ] \
+        && [ "$(cat "$_ss_o/init.gradle")" = own ] && [ "$(cat "$_ss_o/init.d/b.gradle")" = own ] \
+        && [ "$(cat "$_ss_o/caches/modules-2/dep.jar")" = dep ] && [ -L "$_ss_o/caches/modules-2" ] && [ -L "$_ss_o/wrapper" ] \
+        && [ -L "$_ss_o/.tmp" ] && [ -L "$_ss_o/notifications" ] && [ ! -e "$_ss_o/daemon" ] && [ ! -e "$_ss_gh/daemon" ]; } \
+        && pass "Gradle gets a home of its own under TMPDIR: the mounted settings, the home's own files kept, the cache linked" \
+        || fail "Gradle settings home: [$_ss_o] $(ls -laR "$_ss_o" 2>&1 | tr '\n' ' ')"
+    { [ "$(_ss_files)" = "$_ss_before" ] && [ "$(_ss_mounted)" = 0 ] && [ -d "$_ss_gh/wrapper" ] \
+        && [ "$(find "$_ss_gh" -maxdepth 1 -name '.bomlens-settings*' | wc -l | tr -d ' ')" = 0 ]; } \
+        && pass "no file is written into the Gradle cache home, only Gradle's own folders made there" \
+        || fail "files written into the Gradle home: before=[$_ss_before] after=[$(_ss_files)]"
+    # A mounted init script is compiled into caches/<Gradle version>
+    # (groovy-dsl, kotlin-dsl) and caches/jars-*: with one, caches and each
+    # version folder are the scan's own and those stay in them, the rest
+    # linked. A version the wrapper or GRADLE_HOME names is made first.
+    rm -rf "$_ss_o"; mkdir -p "$_ss_gh/caches/8.14.5/groovy-dsl" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_gh/caches/8.14.5/fileHashes" \
+        "$_ss_gh/caches/jars-9" "$_ss_gh/caches/transforms-4"
+    # Copies a scan could not finish: a day old ones go, a recent one stays.
+    mkdir -p "$_ss_gh/caches/.bomlens-copy.old1" "$_ss_gh/caches/8.14.5/.bomlens-copy.old2" "$_ss_gh/caches/.bomlens-copy.new"
+    touch -t 202001010000 "$_ss_gh/caches/.bomlens-copy.old1" "$_ss_gh/caches/8.14.5/.bomlens-copy.old2"
+    _ss_wp="$WORK/ss-wrapper"; mkdir -p "$_ss_wp/gradle/wrapper"
+    printf 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1.0-bin.zip\n' > "$_ss_wp/gradle/wrapper/gradle-wrapper.properties"
+    _ss_o=$(cd "$_ss_wp" && GRADLE_HOME=/opt/gradle/8.13 _ss_link)
+    { [ -d "$_ss_o/caches" ] && [ ! -L "$_ss_o/caches" ] && [ -L "$_ss_o/caches/modules-2" ] && [ -L "$_ss_o/caches/transforms-4" ] \
+        && [ -d "$_ss_o/caches/8.14.5" ] && [ ! -L "$_ss_o/caches/8.14.5" ] && [ -L "$_ss_o/caches/8.14.5/fileHashes" ] \
+        && [ ! -e "$_ss_o/caches/8.14.5/groovy-dsl" ] && [ ! -e "$_ss_o/caches/8.14.5/kotlin-dsl" ] && [ ! -e "$_ss_o/caches/jars-9" ] \
+        && [ -L "$_ss_o/caches/9.1.0/transforms" ] && [ -d "$_ss_gh/caches/9.1.0/transforms" ] \
+        && [ -L "$_ss_o/caches/8.13/transforms" ] && [ -d "$_ss_gh/caches/8.13/transforms" ]; } \
+        && pass "with a mounted init script the compiled-script caches are the scan's own, the data caches (version folders too) linked" \
+        || fail "caches with a mounted init script: $(ls -laR "$_ss_o/caches" 2>&1 | tr '\n' ' ')"
+    { [ ! -e "$_ss_gh/caches/.bomlens-copy.old1" ] && [ ! -e "$_ss_gh/caches/8.14.5/.bomlens-copy.old2" ] && [ -d "$_ss_gh/caches/.bomlens-copy.new" ] \
+        && [ ! -e "$_ss_o/caches/.bomlens-copy.new" ]; } \
+        && pass "unfinished copies a day old are removed from the home's caches, a recent one left and not linked" \
+        || fail "unfinished copies: $(find "$_ss_gh/caches" -maxdepth 2 -name '.bomlens-copy.*' | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/.bomlens-copy.new"
+    mkdir -p "$_ss_o/caches/8.14.5/groovy-dsl/x" "$_ss_o/caches/8.14.5/kotlin-dsl/x" "$_ss_o/caches/jars-9/y"
+    echo mounted > "$_ss_o/caches/8.14.5/groovy-dsl/x/init.class"; echo mounted > "$_ss_o/caches/8.14.5/kotlin-dsl/x/init.class"
+    echo mounted > "$_ss_o/caches/jars-9/y/init.jar"
+    { [ "$(_ss_mounted)" = 0 ] && [ -z "$(find "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/jars-9" -type f)" ]; } \
+        && pass "a compiled init script stays out of the Gradle cache home" \
+        || fail "compiled init script in the home: $(grep -rl mounted "$_ss_gh" | tr '\n' ' ')"
+    # At the end, data caches made in the scan's own caches go into the
+    # home's, version folders' too; one the home has by then, jars-*, the
+    # compiled scripts and the daemon's logs do not.
+    mkdir -p "$_ss_o/caches/transforms-5/t" "$_ss_o/caches/build-cache-1" "$_ss_o/caches/modules-3" "$_ss_o/caches/build-cache-2" "$_ss_o/daemon/8.14.5" \
+        "$_ss_o/caches/8.14.5/javaCompile" "$_ss_o/caches/9.2/transforms/w" "$_ss_o/caches/9.2/groovy-dsl"
+    echo t > "$_ss_o/caches/transforms-5/t/a.bin"; ln -s "$_ss_root/gradle/init.gradle" "$_ss_o/caches/transforms-5/t/out"
+    echo b > "$_ss_o/caches/build-cache-1/b"; echo m > "$_ss_o/caches/modules-3/m"; echo scan > "$_ss_o/caches/build-cache-2/b"
+    echo j > "$_ss_o/caches/8.14.5/javaCompile/j"; echo w > "$_ss_o/caches/9.2/transforms/w/w"; echo mounted > "$_ss_o/caches/9.2/groovy-dsl/s"
+    echo log > "$_ss_o/daemon/8.14.5/daemon.out.log"
+    mkdir -p "$_ss_gh/caches/build-cache-2"; echo home > "$_ss_gh/caches/build-cache-2/b"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; gradle_settings_remove' "$_ss_gh" "$_ss_o"
+    { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/transforms-5/t/a.bin" 2>/dev/null)" = t ] && [ -L "$_ss_gh/caches/transforms-5/t/out" ] \
+        && [ "$(cat "$_ss_gh/caches/build-cache-1/b" 2>/dev/null)" = b ] && [ "$(cat "$_ss_gh/caches/modules-3/m" 2>/dev/null)" = m ] \
+        && [ "$(cat "$_ss_gh/caches/build-cache-2/b")" = home ] && [ ! -e "$_ss_gh/caches/build-cache-2/build-cache-2" ] \
+        && [ "$(cat "$_ss_gh/caches/8.14.5/javaCompile/j" 2>/dev/null)" = j ] && [ "$(cat "$_ss_gh/caches/9.2/transforms/w/w" 2>/dev/null)" = w ] \
+        && [ ! -e "$_ss_gh/caches/9.2/groovy-dsl" ] && [ "$(_ss_mounted)" = 0 ] \
+        && [ -z "$(find "$_ss_gh/caches/jars-9" -type f)" ] && [ ! -e "$_ss_gh/daemon" ] \
+        && [ -z "$(find "$_ss_gh/caches" -maxdepth 2 -name '.bomlens-copy.*')" ]; } \
+        && pass "new data caches go into the home's caches at the end (links copied as links), the home's own and the compiled scripts and daemon logs do not" \
+        || fail "data caches at the end: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/8.13" "$_ss_gh/caches/9.1.0" "$_ss_gh/caches/9.2" "$_ss_gh/caches/jars-9" \
+        "$_ss_gh/caches/transforms-4" "$_ss_gh/caches/transforms-5" "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/build-cache-2" "$_ss_gh/caches/modules-3"
+    # Another scan makes the same folder just before the rename: the copy
+    # is not moved into it, and nothing is left behind.
+    mkdir -p "$_ss_tmp/race/caches/transforms-9/t"; echo t > "$_ss_tmp/race/caches/transforms-9/t/a.bin"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'
+        mv() { mkdir -p "$0/caches/transforms-9/x"; echo other > "$0/caches/transforms-9/x/o"; command mv "$@"; }
+        GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; gradle_settings_remove' "$_ss_gh" "$_ss_tmp/race"
+    { [ ! -e "$_ss_tmp/race" ] && [ "$(ls -A "$_ss_gh/caches/transforms-9" | tr '\n' ' ')" = "x " ] \
+        && [ -z "$(find "$_ss_gh/caches" -maxdepth 1 -name '.bomlens-copy.*')" ]; } \
+        && pass "a folder another scan made meanwhile does not receive the copy, and no copy is left behind" \
+        || fail "race on a new data cache: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/transforms-9"
+    _ss_po="$WORK/ss-props-only"; mkdir -p "$_ss_po/gradle"; echo mounted > "$_ss_po/gradle/gradle.properties"
+    _ss_o=$(_ss_link "$_ss_po")
+    { [ -L "$_ss_o/caches" ] && [ "$(cat "$_ss_o/gradle.properties")" = mounted ]; } \
+        && pass "with only gradle.properties mounted the caches are linked whole" \
+        || fail "caches with only gradle.properties: $(ls -la "$_ss_o" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_o"; _ss_o=$(_ss_link)
+    echo new > "$_ss_o/caches/modules-2/new.jar"
+    rm -rf "$_ss_o"; _ss_o=$(_ss_link "" remove)
+    { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/modules-2/new.jar" 2>/dev/null)" = new ] \
+        && [ "$(cat "$_ss_gh/caches/modules-2/dep.jar")" = dep ] && [ "$(cat "$_ss_gh/init.gradle")" = own ] \
+        && [ "$(cat "$_ss_gh/init.d/b.gradle")" = own ] && [ "$(_ss_mounted)" = 0 ]; } \
+        && pass "what Gradle writes through the links lands in the cache; the scan's home goes at the end (twice is harmless), the cache stays" \
+        || fail "Gradle settings removal: [$_ss_o] $(ls -laR "$_ss_gh" | tr '\n' ' ')"
+    _ss_o=$(_ss_link "$WORK/ss-none" remove)
+    [ "$_ss_o" = "$_ss_gh" ] \
+        && pass "with nothing mounted Gradle keeps its home" \
+        || fail "nothing mounted, yet GRADLE_USER_HOME became [$_ss_o]"
+    # A copy an earlier release made, named in its list: not taken for the
+    # user's own, kept while its scan may still run, cleaned up a day later
+    # (past a lock left behind), even with nothing mounted.
+    echo mounted > "$_ss_gh/gradle.properties"
+    printf 'time %s\n%s gradle.properties\n' "$(date +%s)" "$(cksum < "$_ss_gh/gradle.properties" | tr ' ' '-')" > "$_ss_gh/.bomlens-settings-copied.old"
+    echo "mounted 2" > "$_ss_root/gradle/gradle.properties"
+    _ss_o=$(_ss_link "" remove)
+    { [ "$(cat "$_ss_gh/gradle.properties" 2>/dev/null)" = mounted ] && [ -f "$_ss_gh/.bomlens-settings-copied.old" ]; } \
+        && pass "an earlier release's recent copy is left alone" \
+        || fail "a recent copy was cleaned up"
+    _ss_o=$(_ss_link)
+    [ "$(cat "$_ss_o/gradle.properties" 2>/dev/null)" = "mounted 2" ] \
+        && pass "an earlier release's copy is not taken for the user's own: the mounted file is used" \
+        || fail "the earlier copy was used: [$(cat "$_ss_o/gradle.properties" 2>/dev/null)]"
+    rm -rf "$_ss_o"; echo mounted > "$_ss_root/gradle/gradle.properties"
+    sed -i.bak '1s/.*/time 1/' "$_ss_gh/.bomlens-settings-copied.old" && rm -f "$_ss_gh/.bomlens-settings-copied.old.bak"
     mkdir "$_ss_gh/.bomlens-settings.lock"; touch -t 202001010000 "$_ss_gh/.bomlens-settings.lock"
-    _ss_b=$(_ss_copy "$WORK/ss-none")
-    { [ ! -e "$_ss_gh/gradle.properties" ] && [ "$(_ss_lists)" = 0 ] && [ ! -d "$_ss_gh/.bomlens-settings.lock" ]; } \
-        && pass "a list over a day old is cleaned up by the next scan, past a lock left behind" \
+    _ss_o=$(_ss_link "$WORK/ss-none" remove)
+    { [ ! -e "$_ss_gh/gradle.properties" ] && [ ! -e "$_ss_gh/.bomlens-settings-copied.old" ] && [ ! -d "$_ss_gh/.bomlens-settings.lock" ]; } \
+        && pass "an earlier release's list over a day old is cleaned up by the next scan, past a lock left behind" \
         || fail "stale list or lock: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    # The whole script: the settings are in place before build-prep's own
-    # first Gradle run, and gone afterwards.
-    _sg="$WORK/ss-full"; mkdir -p "$_sg/bin" "$_sg/src" "$_sg/out" "$_sg/gh"
+    [ -z "$(find "$_ss_tmp" -mindepth 1 -maxdepth 1)" ] \
+        && pass "no scan home is left in TMPDIR" || fail "left in TMPDIR: $(ls -a "$_ss_tmp" | tr '\n' ' ')"
+    # The whole script: the settings are seen by build-prep's own first Gradle
+    # run, nothing from them is in the Gradle home then, and the scan's home
+    # is gone afterwards.
+    _sg="$WORK/ss-full"; mkdir -p "$_sg/bin" "$_sg/src" "$_sg/out" "$_sg/gh" "$_sg/tmp"
     : > "$_sg/src/build.gradle"
-    cat > "$_sg/bin/cdxgen" <<'STUB'
+    cat > "$_sg/bin/cdxgen" <<STUB
 #!/bin/sh
 out=""; prev=""
-for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
-printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{},"components":[]}\n' > "$out"
+for a in "\$@"; do [ "\$prev" = "-o" ] && out="\$a"; prev="\$a"; done
+printf 'USER_HOME=%s\nCACHE_DIR=%s\n' "\$GRADLE_USER_HOME" "\$GRADLE_CACHE_DIR" > "$_sg/cdxgen-env"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{},"components":[]}\n' > "\$out"
 STUB
     chmod +x "$_sg/bin/cdxgen"
-    printf '#!/bin/sh\n[ -f "$GRADLE_USER_HOME/gradle.properties" ] && echo seen >> "%s/gradle-calls" || echo missing >> "%s/gradle-calls"\n' "$_sg" "$_sg" > "$_sg/bin/gradle"
+    cat > "$_sg/bin/gradle" <<STUB
+#!/bin/sh
+if [ "\$(cat "\$GRADLE_USER_HOME/gradle.properties" 2>/dev/null)" = mounted ] && [ "\$GRADLE_USER_HOME" != "$_sg/gh" ] \\
+    && [ -z "\$(grep -rl mounted "$_sg/gh" 2>/dev/null)" ]; then
+    echo seen >> "$_sg/gradle-calls"
+else
+    echo "missing \$GRADLE_USER_HOME" >> "$_sg/gradle-calls"
+fi
+echo "\$GRADLE_USER_HOME" > "$_sg/gradle-home"
+STUB
     chmod +x "$_sg/bin/gradle"
-    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_ss_root" GRADLE_USER_HOME="$_sg/gh" \
+    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_ss_root" GRADLE_USER_HOME="$_sg/gh" TMPDIR="$_sg/tmp" \
         sh "$PREP" "$_sg/src" "$_sg/out/bom.json" > "$_sg/log" 2>&1
-    { [ "$(head -1 "$_sg/gradle-calls" 2>/dev/null)" = seen ] && [ ! -e "$_sg/gh/gradle.properties" ] \
-        && [ ! -e "$_sg/gh/.bomlens-settings-copied" ]; } \
-        && pass "build-prep's first Gradle run sees the mounted gradle.properties, removed when the scan ends" \
+    { [ "$(head -1 "$_sg/gradle-calls" 2>/dev/null)" = seen ] && [ -n "$(cat "$_sg/gradle-home" 2>/dev/null)" ] \
+        && [ ! -e "$(cat "$_sg/gradle-home")" ] && [ -z "$(find "$_sg/gh" -type f)" ]; } \
+        && pass "build-prep's first Gradle run sees the mounted gradle.properties, none in the Gradle home, the scan's home gone at the end" \
         || fail "Gradle settings around build-prep's own Gradle run" "calls=[$(cat "$_sg/gradle-calls" 2>/dev/null)] $(grep gradle "$_sg/log" | head -5)"
+    { [ "$(sed -n 's/^USER_HOME=//p' "$_sg/cdxgen-env" 2>/dev/null)" = "$(cat "$_sg/gradle-home" 2>/dev/null)" ] \
+        && [ "$(sed -n 's/^CACHE_DIR=//p' "$_sg/cdxgen-env")" = "$_sg/gh/caches/modules-2/files-2.1" ]; } \
+        && pass "cdxgen gets the scan's Gradle home, and GRADLE_CACHE_DIR in the Gradle cache home itself" \
+        || fail "cdxgen's Gradle environment: [$(cat "$_sg/cdxgen-env" 2>/dev/null | tr '\n' ' ')] gradle=[$(cat "$_sg/gradle-home" 2>/dev/null)]"
 fi
 
 # shard: same unit as the section above
@@ -9084,7 +9177,7 @@ STUB
         chmod +x "$_grs_bin/gradle" "$WORK/grs-gradlew"
         _grs_prelude='log() { echo "[build-prep] $*"; }
 opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
-gradle_settings_copy() { :; }
+gradle_settings_link() { :; }
 run_supervised_timeout() { shift; "$@"; }
 PREP_FAILED=""; PREP_APPLIED=""; PREP_TIMEOUT_GRADLE=5'
         _grs_report='set_of() { [ -n "$1" ] && [ -f "$1" ] && tr "\n" " " < "$1"; }

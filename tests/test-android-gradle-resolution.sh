@@ -146,7 +146,7 @@ STUB
     chmod +x "$WORK/gradlew"
     prelude='log() { echo "[build-prep] $*"; }
 opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
-gradle_settings_copy() { :; }
+gradle_settings_link() { :; }
 run_supervised_timeout() { shift; "$@"; }
 PREP_FAILED=""; PREP_APPLIED=""; PREP_TIMEOUT_GRADLE=5'
     report='echo "FAILED:$PREP_FAILED"
