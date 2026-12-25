@@ -70,6 +70,25 @@ def _caller_mounts(raw: dict | None) -> dict:
     return out
 
 
+def _mask_values(raw) -> tuple:
+    """log_mask_values: a list of strings, or {"env": NAME} to read one from
+    the runner's environment, so the policy file need not hold the value."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise PolicyError("the policy's log_mask_values is not a list")
+    out = []
+    for item in raw:
+        if isinstance(item, dict) and set(item) == {"env"} and isinstance(item["env"], str):
+            value = os.environ.get(item["env"])
+            if value is None:
+                raise PolicyError(f"log_mask_values names {item['env']}, which is not set")
+            out.append(value)
+        else:
+            out.append(item)
+    return tuple(out)
+
+
 def secret_env_name(ref: SecretRef) -> str:
     def part(text: str) -> str:
         return re.sub(r"[^A-Z0-9]", "_", text.upper())
@@ -119,6 +138,8 @@ def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOp
         extra_ca_file=Path(doc["extra_ca_file"]) if doc.get("extra_ca_file") else None,
         caller_mounts=_caller_mounts(doc.get("caller_mounts")),
         deep_license=doc.get("deep_license", False), deep_cve=doc.get("deep_cve", False),
+        require_caller_config=doc.get("require_caller_config", False),
+        log_mask_values=_mask_values(doc.get("log_mask_values")),
     )
     if "docker" in doc:
         d = dict(doc["docker"] or {})

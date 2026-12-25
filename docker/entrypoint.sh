@@ -919,7 +919,10 @@ generate_sbom_cdxgen() {
             mark_sbom_registry_refused "$bom_path" registry-auth
         fi
         rm -f "$logf" "$cidf" "$prep_file" "$venv_reader" "$conda_reader"
-        local first="" first_img="$img" retry_img="$JAVA_RETRY_IMAGE"
+        # The first run's record of the settings files, kept for the case
+        # where its SBOM is the result; the rerun writes its own.
+        caller_config_read "$(dirname "$bom_path")/$ER_CALLER_CONFIG_NAME" this-run
+        local first="" first_img="$img" retry_img="$JAVA_RETRY_IMAGE" first_cc="$ER_CALLER_CONFIG"
         if [ "$rc" -eq 0 ] && [ -s "$bom_path" ]; then
             first=$(mktemp) || first=""
             if [ -n "$first" ] && ! mv -f "$bom_path" "$first"; then
@@ -934,6 +937,7 @@ generate_sbom_cdxgen() {
         [ -n "$first" ] || return 1
         echo "[WARN] The rerun in $retry_img left no SBOM (${CDXGEN_FAIL_REASON:-no output}); keeping the result from $first_img." >&2
         CDXGEN_FAIL_REASON=""
+        ER_CALLER_CONFIG="$first_cc"
         mv -f "$first" "$outdir/$out"
         return 0
     fi
@@ -973,6 +977,7 @@ generate_sbom_cdxgen() {
         fi
         [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1
         rm -f "$logf" "$cidf" "$prep_file" "$venv_reader" "$conda_reader"
+        caller_config_read "$(dirname "$bom_path")/$ER_CALLER_CONFIG_NAME" this-run
         return 1
     fi
     # An SBOM written although the registry refused some downloads: the
@@ -983,6 +988,10 @@ generate_sbom_cdxgen() {
     fi
     [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1
     rm -f "$logf" "$cidf" "$prep_file" "$venv_reader" "$conda_reader"
+    # What build-prep.sh did with the mounted settings files, written beside
+    # the SBOM: into the manifest's caller_config, and out of the folder (the
+    # scanned tree, when the SBOM was written there).
+    caller_config_read "$(dirname "$bom_path")/$ER_CALLER_CONFIG_NAME" this-run
     if [ "$bom_path" != "$outdir/$out" ] && [ -f "$bom_path" ]; then
         mv "$bom_path" "$outdir/$out"
     fi
@@ -1666,6 +1675,22 @@ EOF
                    or .name == "bomlens:sbom-tool-degraded")' \
                "$OUTPUT_FILE" >/dev/null 2>&1; then
             ER_STAGE1_DEGRADED=true
+        fi
+        # What stage 1 did with each settings file the caller mounted
+        # (bomlens-stage1-config.json, written by build-prep.sh or, for a
+        # stage 1 that never started, by the engine runner). It goes into the
+        # manifest as caller_config and is then removed; a record that does
+        # not come from this run's stage 1 (no BOMLENS_STAGE1_EXIT, or a
+        # reused stage 1) is removed unread. With required set and a file not
+        # applied, the run stops here, before the fallback.
+        caller_config_read
+        if ! caller_config_check; then
+            echo "[ERROR] a settings file the caller mounted was not applied in stage 1: $ER_CALLER_CONFIG_FAILED" >&2
+            er_record caller-config failed not_applied "$ER_CALLER_CONFIG_FAILED"
+            exit 1
+        fi
+        if [ -n "${ER_CALLER_CONFIG:-}" ] && [ "$(jq -r '.required' <<<"$ER_CALLER_CONFIG")" = true ]; then
+            er_record caller-config ok
         fi
         # Static detection (bomlens.sh --detection static, or auto when a lock
         # file covers the tree): the CLI skipped stage 1 and this step reads the

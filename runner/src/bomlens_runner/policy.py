@@ -19,6 +19,7 @@ from typing import Mapping
 
 from .errors import PolicyError
 from .images import PinnedImage, normalize_prefix, stage1_repositories
+from .masking import check_mask_values
 from .plan import _BUILD_PREP, PROXY_ENV_NAMES, STAGE_PASSTHROUGH_ALLOWED, is_registry_env
 
 
@@ -137,6 +138,7 @@ RUNNER_OWNED = frozenset((
     "BOMLENS_STAGE1_LOG", "BOMLENS_STAGE1_REUSED", "BOMLENS_STAGE1_REASON", "BOMLENS_GUARD_ID",
     "BOMLENS_GUARD_RESTORE_ONLY", "TARGET_IMAGE", "UPLOAD_ENABLED", "DEEP_LICENSE", "DEEP_CVE",
     "TRIVY_CACHE_DIR", "GRYPE_DB_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
+    "BOMLENS_CALLER_CONFIG_ROLES", "BOMLENS_REQUIRE_CALLER_CONFIG",
 ))
 # Names whose value is a credential. They are taken only as a SecretRef, so
 # the value is never written into a Job.
@@ -219,6 +221,14 @@ class RunnerPolicy:
     extra_ca_file: Path | None = None
     deep_license: bool = False
     deep_cve: bool = False
+    # Stop stage 1, and fail the run, when a settings file in caller_mounts
+    # could not be applied (BOMLENS_REQUIRE_CALLER_CONFIG). Off: the run goes
+    # on, and caller_config in the result says what happened.
+    require_caller_config: bool = False
+    # Values masked in bomlens-stage1.log and in what on_log gets, besides
+    # the credentials the log rules find (masking.py). Kept in this process
+    # only: no container is given them. Left out of the policy's repr.
+    log_mask_values: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         object.__setattr__(self, "stage1_image_prefix", normalize_prefix(self.stage1_image_prefix))
@@ -252,6 +262,12 @@ class RunnerPolicy:
             self.stage2_env, STAGE_PASSTHROUGH_ALLOWED[2] | SCAN_OPTION_NAMES, "stage 2"))
         object.__setattr__(self, "image_env", _check_env(
             self.image_env, IMAGE_SCAN_NAMES, "image scan"))
+        if not isinstance(self.require_caller_config, bool):
+            raise PolicyError("require_caller_config is true or false")
+        try:
+            object.__setattr__(self, "log_mask_values", check_mask_values(self.log_mask_values))
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from None
         from .plan import CALLER_ROLES, GRADLE_FILE_ROLES, SECRET_FILE_ROLES
         for role, source in self.caller_mounts.items():
             if role not in CALLER_ROLES:

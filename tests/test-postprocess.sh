@@ -8672,7 +8672,16 @@ echo "== stage1-settings: mounted Maven and Gradle settings are used without wri
 PREP="$ROOT_DIR/docker/lib/build-prep.sh"
 _ss_block=$(sed -n '/^# User settings mounted read-only outside the caches/,/^# Maven component hashes/p' "$PREP" | sed '$d')
 _gs_fn=$(sed -n '/^GRADLE_SETTINGS_HOME=""$/,/^mark_prep_applied() {/p' "$PREP" | sed '$d')
-if [ -z "$_ss_block" ] || [ -z "$_gs_fn" ]; then
+# The caller configuration record's functions, which both blocks call. OUT
+# puts the record in a folder of the test's own.
+# _gs_fn holds them too; it sets CALLER_CONFIG_FILE from OUT.
+_cc_fn=$(sed -n '/^# What became of each settings file the caller mounted/,/^gradle_settings_lock() {$/p' "$PREP" | sed '$d')
+mkdir -p "$WORK/ss-out"
+_ss_raw="$_ss_block"; _gs_raw="$_gs_fn"
+_ss_block="OUT=$WORK/ss-out/bom.json; $_cc_fn
+$_ss_block"
+_gs_fn="OUT=$WORK/ss-out/bom.json; $_gs_fn"
+if [ -z "$_ss_block" ] || [ -z "$_gs_fn" ] || [ -z "$_cc_fn" ]; then
     fail "could not extract the settings blocks from build-prep.sh"
 else
     _ss_root="$WORK/ss-root"; mkdir -p "$_ss_root/m2" "$_ss_root/gradle/init.d"
@@ -8849,6 +8858,109 @@ STUB
         && [ "$(sed -n 's/^CACHE_DIR=//p' "$_sg/cdxgen-env")" = "$_sg/gh/caches/modules-2/files-2.1" ]; } \
         && pass "cdxgen gets the scan's Gradle home, and GRADLE_CACHE_DIR in the Gradle cache home itself" \
         || fail "cdxgen's Gradle environment: [$(cat "$_sg/cdxgen-env" 2>/dev/null | tr '\n' ' ')] gradle=[$(cat "$_sg/gradle-home" 2>/dev/null)]"
+    # The record of what became of each mounted file, beside the SBOM.
+    _cc_rec="$_sg/out/bomlens-stage1-config.json"
+    [ "$(jq -c '[.required, (.entries[] | [.role, (.path // ""), .status, .reason])]' "$_cc_rec" 2>/dev/null)" \
+        = '[false,["maven-settings","","not_used","no-maven-build"],["maven-settings-security","","not_used","no-maven-build"],["gradle-properties","","applied",null],["gradle-init-script","","applied",null],["gradle-init","init.d/a.gradle","applied",null],["gradle-init","init.d/b.gradle","applied",null]]' ] \
+        && pass "stage 1 records each mounted settings file, in bomlens-stage1-config.json beside the SBOM (Gradle files applied, Maven settings not used in a Gradle tree)" \
+        || fail "caller config record: $(cat "$_cc_rec" 2>&1)"
+    # Nothing mounted: no record, and the output folder is as before.
+    _cc_none="$WORK/ss-none-full"; mkdir -p "$_cc_none/src" "$_cc_none/out" "$_cc_none/gh" "$_cc_none/root"
+    : > "$_cc_none/src/build.gradle"
+    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_cc_none/root" GRADLE_USER_HOME="$_cc_none/gh" \
+        sh "$PREP" "$_cc_none/src" "$_cc_none/out/bom.json" > "$_cc_none/log" 2>&1
+    [ "$(ls -A "$_cc_none/out")" = "bom.json" ] \
+        && pass "with no settings file mounted stage 1 writes no record" \
+        || fail "a scan with nothing mounted wrote: $(ls -A "$_cc_none/out" | tr '\n' ' ')"
+    # The cases, through the same blocks: a role declared but not mounted, a
+    # folder where a file goes, a file the Gradle home already has, and a tree
+    # without a Gradle build.
+    _cc="$WORK/cc"; mkdir -p "$_cc/root/m2" "$_cc/root/gradle/init.d" "$_cc/root/gradle/gradle.properties" "$_cc/out" "$_cc/proj" "$_cc/gh"
+    echo m > "$_cc/root/m2/settings.xml"; echo own > "$_cc/gh/init.gradle"; echo b > "$_cc/root/gradle/init.gradle"
+    echo a > "$_cc/root/gradle/init.d/a.gradle"; : > "$_cc/proj/build.gradle"; : > "$_cc/proj/pom.xml"
+    # A backslash in a name stays as it is; a folder and a file Gradle does
+    # not run from init.d are not listed.
+    echo c > "$_cc/root/gradle/init.d/c\\x.gradle"; mkdir -p "$_cc/root/gradle/init.d/sub"
+    echo r > "$_cc/root/gradle/init.d/README.txt"
+    _cc_run() {  # [env...]: the early record, then the Gradle copy; prints the record and the exit code
+        (cd "$_cc/proj" && env "$@" PREP_SETTINGS_ROOT="$_cc/root" GRADLE_USER_HOME="$_cc/gh" MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" \
+            BUILD_TOOL_CHOSEN="" bash -c 'log() { :; }; OUT='"$_cc/out/bom.json"'
+            '"$_gs_raw"'
+            trap gradle_settings_remove EXIT
+            '"$_ss_raw"'
+            cat "$CALLER_CONFIG_FILE"; [ ! -f build.gradle ] || gradle_settings_link; gradle_settings_remove; cat "$CALLER_CONFIG_FILE"' 2>/dev/null)
+        echo "rc=$?"
+    }
+    _cc_out="$(_cc_run BOMLENS_CALLER_CONFIG_ROLES="maven-settings maven-settings-security gradle-properties gradle-init-script gradle-init")"
+    _cc_first="$(printf '%s\n' "$_cc_out" | sed -n 1p | jq -c '[.entries[] | [.role, .status, .reason]]' 2>/dev/null)"
+    _cc_last="$(printf '%s\n' "$_cc_out" | sed -n 2p | jq -c '[.entries[] | [.role, (.path // ""), .status, .reason]]' 2>/dev/null)"
+    [ "$_cc_first" = '[["maven-settings","applied",null],["maven-settings-security","not_found",null],["gradle-properties","unreadable","not-a-file"],["gradle-init-script","ignored","not-reached"],["gradle-init","ignored","not-reached"],["gradle-init","ignored","not-reached"]]' ] \
+        && [ "$_cc_last" = '[["maven-settings","","applied",null],["maven-settings-security","","not_found",null],["gradle-properties","","unreadable","not-a-file"],["gradle-init-script","","ignored","already-present"],["gradle-init","init.d/a.gradle","applied",null],["gradle-init","init.d/c\\x.gradle","applied",null]]' ] \
+        && printf '%s\n' "$_cc_out" | grep -qx 'rc=0' \
+        && pass "not_found for a declared role, unreadable for a folder, Gradle files not-reached until the Gradle step, then applied or already-present; the run goes on" \
+        || fail "caller config cases" "$_cc_out"
+    _cc_out="$(_cc_run)"
+    printf '%s\n' "$_cc_out" | sed -n 1p | jq -e 'all(.entries[]; .role != "maven-settings-security")' >/dev/null \
+        && pass "a role not declared and not mounted is not listed" || fail "undeclared role listed" "$_cc_out"
+    # The Maven settings without a Maven build: no pom.xml, or Gradle chosen.
+    rm -f "$_cc/proj/pom.xml"
+    _cc_m1="$(_cc_run | sed -n 1p | jq -c '[.entries[] | select(.role == "maven-settings") | .status, .reason]' 2>/dev/null)"
+    : > "$_cc/proj/pom.xml"
+    _cc_m2="$( (cd "$_cc/proj" && env PREP_SETTINGS_ROOT="$_cc/root" BUILD_TOOL_CHOSEN=gradle MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" \
+        bash -c 'log() { :; }; OUT='"$_cc/out/bom.json"'
+        '"$_gs_raw"'
+        '"$_ss_raw"'
+        cat "$CALLER_CONFIG_FILE"' 2>/dev/null) | jq -c '[.entries[] | select(.role == "maven-settings") | .status, .reason]' 2>/dev/null)"
+    [ "$_cc_m1" = '["not_used","no-maven-build"]' ] && [ "$_cc_m2" = '["not_used","no-maven-build"]' ] \
+        && pass "maven-settings is not_used (no-maven-build) in a tree without pom.xml, and when Gradle is chosen over Maven" \
+        || fail "maven-settings without a Maven build: [$_cc_m1] [$_cc_m2]"
+    rm -f "$_cc/proj/build.gradle" "$_cc/proj/pom.xml"
+    _cc_out="$(_cc_run BOMLENS_REQUIRE_CALLER_CONFIG=true)"
+    [ "$(jq -c '[.required, (.entries[] | select(.role == "gradle-init-script") | .status, .reason)]' "$_cc/out/bomlens-stage1-config.json" 2>/dev/null)" = '[true,"not_used","no-gradle-build"]' ] \
+        && printf '%s\n' "$_cc_out" | grep -qx "rc=78" \
+        && pass "without a Gradle build the Gradle files are not_used; required with an unreadable file stops at the early check (exit 78)" \
+        || fail "required early stop" "$_cc_out"
+    rm -rf "$_cc/root/gradle/gradle.properties"
+    _cc_out="$(_cc_run BOMLENS_REQUIRE_CALLER_CONFIG=1)"
+    printf '%s\n' "$_cc_out" | grep -qx "rc=0" \
+        && pass "required, and every file applied or not used: stage 1 goes on" || fail "required ok" "$_cc_out"
+    : > "$_cc/proj/build.gradle"
+    _cc_out="$(_cc_run BOMLENS_REQUIRE_CALLER_CONFIG=1)"
+    printf '%s\n' "$_cc_out" | grep -qx "rc=78" && [ "$(cat "$_cc/gh/init.gradle")" = own ] && [ ! -e "$_cc/gh/init.d/a.gradle" ] \
+        && [ ! -e "$_cc/gh/init.d/c\\x.gradle" ] \
+        && [ "$(jq -r '.entries[] | select(.role == "gradle-init-script") | .reason' "$_cc/out/bomlens-stage1-config.json")" = already-present ] \
+        && pass "required, and a file the Gradle home already has: stage 1 stops after the Gradle step (exit 78), and the Gradle home is left as it was" \
+        || fail "required at the Gradle step" "$_cc_out $(ls -a "$_cc/gh")"
+    # The whole script with required and a declared file missing: no resolver, no SBOM.
+    # A chown stub records the hand-back to the host user, which the early
+    # exit must not skip.
+    _cc_full="$WORK/cc-full"; mkdir -p "$_cc_full/src" "$_cc_full/out" "$_cc_full/gh" "$_cc_full/root/m2" "$_cc_full/bin"
+    : > "$_cc_full/src/build.gradle"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/chown.log"\n' "$_cc_full" > "$_cc_full/bin/chown"; chmod +x "$_cc_full/bin/chown"
+    env -u ANDROID_HOME PATH="$_cc_full/bin:$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_cc_full/root" GRADLE_USER_HOME="$_cc_full/gh" \
+        BOMLENS_CALLER_CONFIG_ROLES="maven-settings" BOMLENS_REQUIRE_CALLER_CONFIG=true HOST_UID=4242 HOST_GID=4243 \
+        BOMLENS_UID_MAP="$_cc_full/no-uid-map" \
+        sh "$PREP" "$_cc_full/src" "$_cc_full/out/bom.json" > "$_cc_full/log" 2>&1
+    _cc_rc=$?
+    grep -qxF -- "-R 4242:4243 $_cc_full/src" "$_cc_full/chown.log" 2>/dev/null \
+        && pass "the early stop (exit 78) still hands the project folder back to HOST_UID" \
+        || fail "exit 78 skipped the hand-back" "$(cat "$_cc_full/chown.log" 2>&1)"
+    # The restore after a killed stage 1 (BOMLENS_GUARD_RESTORE_ONLY) writes
+    # no record and enforces nothing, even when told to.
+    _cc_ro="$WORK/cc-restore"; mkdir -p "$_cc_ro/src" "$_cc_ro/out" "$_cc_ro/root/m2" "$_cc_ro/gh"
+    : > "$_cc_ro/src/build.gradle"
+    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_cc_ro/root" GRADLE_USER_HOME="$_cc_ro/gh" \
+        BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_CALLER_CONFIG_ROLES="maven-settings" BOMLENS_REQUIRE_CALLER_CONFIG=true \
+        sh "$PREP" "$_cc_ro/src" "$_cc_ro/out/bom.json" > "$_cc_ro/log" 2>&1
+    _cc_ro_rc=$?
+    [ "$_cc_ro_rc" = 0 ] && [ -z "$(ls -A "$_cc_ro/out")" ] \
+        && pass "a restore-only run writes no record and does not stop on required" \
+        || fail "restore-only run: rc $_cc_ro_rc, out [$(ls -A "$_cc_ro/out" | tr '\n' ' ')]" "$(tail -3 "$_cc_ro/log")"
+    [ "$_cc_rc" = 78 ] && [ ! -e "$_cc_full/out/bom.json" ] \
+        && [ "$(jq -c '[.required, .entries[0].role, .entries[0].status]' "$_cc_full/out/bomlens-stage1-config.json" 2>/dev/null)" = '[true,"maven-settings","not_found"]' ] \
+        && grep -q 'a mounted settings file was not applied: maven-settings: not_found' "$_cc_full/log" \
+        && pass "build-prep.sh with required and a declared file missing exits 78 before cdxgen, with the record written" \
+        || fail "required full run: rc $_cc_rc" "$(tail -5 "$_cc_full/log")"
 fi
 
 # shard: same unit as the section above
@@ -13366,8 +13478,11 @@ DETECT="$ROOT_DIR/docker/lib/source-detect.sh"
 # BOMLENS_PYTHON_VENV_READER, BOMLENS_CONDA_READER: the web UI path copies
 # the venv reader and identify-conda.py next to the prep file and sets their
 # paths itself.
+# BOMLENS_CALLER_CONFIG_ROLES, BOMLENS_REQUIRE_CALLER_CONFIG: the plan's caller
+# sets them (env_from_caller); they change what stage 1 reports, not the SBOM,
+# so they are not build-prep options of the input fingerprint.
 _read=$(grep -oE 'BOMLENS_[A-Z0-9_]+:-' "$PREP" | sed 's/:-$//' | sort -u \
-    | grep -vE '^BOMLENS_(GUARD_ID|GUARD_RESTORE_ONLY|GUARD_STATE_ROOT|UID_MAP|REACHABILITY|REACHABILITY_NONCE|GOVULNCHECK|EXTRA_CA_CERTS|EXTRA_CA_APPLIED|PYTHON_VENV_READER|CONDA_READER)$' | tr '\n' ' ')
+    | grep -vE '^BOMLENS_(GUARD_ID|GUARD_RESTORE_ONLY|GUARD_STATE_ROOT|UID_MAP|REACHABILITY|REACHABILITY_NONCE|GOVULNCHECK|EXTRA_CA_CERTS|EXTRA_CA_APPLIED|PYTHON_VENV_READER|CONDA_READER|CALLER_CONFIG_ROLES|REQUIRE_CALLER_CONFIG)$' | tr '\n' ' ')
 _listed=$(bash -c '. "$1"; printf "%s\n" $BUILD_PREP_ENV_NAMES' _ "$DETECT" | sort -u | tr '\n' ' ')
 [ -n "$_read" ] && [ "$_read" = "$_listed" ] \
     && pass "BUILD_PREP_ENV_NAMES matches the BOMLENS_* switches build-prep.sh reads" \

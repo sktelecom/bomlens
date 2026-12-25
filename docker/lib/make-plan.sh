@@ -44,7 +44,8 @@ PLAN_CONTRACT_VERSION="$(sed -n 's/^ENGINE_CONTRACT_VERSION="\(.*\)"$/\1/p' "$LI
 # An earlier plan, and an earlier run's stage 1 outputs, are not this scan's:
 # stage 2 cannot tell a fresh SBOM from a leftover one at the same name, so
 # they go before stage 1 runs (the CLI does the same).
-rm -f "$OUTDIR/bomlens-plan.json" "$OUTDIR/$OUTFILE" "$OUTDIR/${OUTFILE%_bom.json}_conda.cdx.json"
+rm -f "$OUTDIR/bomlens-plan.json" "$OUTDIR/$OUTFILE" "$OUTDIR/${OUTFILE%_bom.json}_conda.cdx.json" \
+    "$OUTDIR/bomlens-stage1-config.json"
 [ -d "$SRC" ] || { echo "[plan] source dir not found: $SRC" >&2; exit 1; }
 # An empty source is usually a mount that did not reach the container (a
 # path the Docker VM cannot see is replaced by an empty directory).
@@ -168,7 +169,9 @@ jq -n \
           } + (if $gotc != "" then {HOST_GOTOOLCHAIN: $gotc} else {} end)),
           env_passthrough: (($prepenv | split(" ") | map(select(. != ""))) + ["GOPROXY", "GOSUMDB", "HOST_UID", "HOST_GID"]),
           env_from_caller: {
-            BOMLENS_GUARD_ID: "a unique id for this scan, used with the guard-state mount"
+            BOMLENS_GUARD_ID: "a unique id for this scan, used with the guard-state mount",
+            BOMLENS_CALLER_CONFIG_ROLES: "the settings roles you mounted (maven-settings, maven-settings-security, gradle-properties, gradle-init-script, gradle-init-script-kts, gradle-init), separated by spaces, so stage 1 reports one it cannot find",
+            BOMLENS_REQUIRE_CALLER_CONFIG: "true to have stage 1 stop (exit 78) when a mounted settings file cannot be applied, and stage 2 fail the run"
           },
           network: {required: true, purpose: "package registries the project resolves from (npm, PyPI, Maven Central, crates.io, the Go module proxy, ...)"},
           resources: {memory_min: "4g"},
@@ -206,6 +209,10 @@ jq -n \
             BOMLENS_STAGE1_OOM: "true when the stage 1 container was killed for memory",
             BOMLENS_STAGE1_LOG: "bomlens-stage1.log (stage 1 output, saved in the output folder)",
             BOMLENS_STAGE1_REUSED: "1 when stage 1 did not run and the SBOM, exit code and log of an earlier stage 1 with the same input_fingerprint.sha256 were used"
+          },
+          env_from_caller: {
+            BOMLENS_CALLER_CONFIG_ROLES: "the same value as for stage 1, so a role stage 1 did not report fails a required run",
+            BOMLENS_REQUIRE_CALLER_CONFIG: "the same value as for stage 1: true fails the run when stage 1 did not apply a mounted settings file, or wrote no valid record of them"
           },
           network: {required: false, purpose: "the Trivy database download when no trivy-db mount holds one, and options that look things up online (--license-registry, --resolve-purl, EPSS/KEV, staleness)"}
         }

@@ -54,7 +54,7 @@ result = run_source_scan(policy, backend, scan_id="a1b2c3", project="app", versi
 print(result.manifest.run_status, result.output_dir)
 ```
 
-`run_image_scan`은 이미지를 레지스트리에서 읽어 컨테이너 하나로 스캔합니다(`MODE=IMAGE`). root가 아닌 `uid`가 필요합니다. 두 함수 모두 `RunResult`를 돌려줍니다. 여기에는 출력 폴더, 검사를 마친 매니페스트(`EngineResult`), 실행 계획의 상태와 사유, 감지한 생태계, 컨테이너별 종료 코드와 시간 초과 및 메모리 부족 여부가 들어 있습니다(`as_metadata()`는 이를 사전으로 줍니다). 출력 파일은 `read_output`으로 읽습니다. 파일마다 크기와 sha256을 매니페스트와 대조하고 한 번만 읽습니다.
+`run_image_scan`은 이미지를 레지스트리에서 읽어 컨테이너 하나로 스캔합니다(`MODE=IMAGE`). root가 아닌 `uid`가 필요합니다. 두 함수 모두 `RunResult`를 돌려줍니다. 여기에는 출력 폴더, 검사를 마친 매니페스트(`EngineResult`), 실행 계획의 상태와 사유, 감지한 생태계, 컨테이너별 종료 코드와 시간 초과 및 메모리 부족 여부, 그리고 `caller_mounts`의 설정 파일을 1단계가 어떻게 처리했는지 나타내는 `caller_config`가 들어 있습니다(`as_metadata()`는 이를 사전으로 줍니다). `caller_config`는 매니페스트의 [`caller_config`](engine-contract.ko.md#호출자-설정)를 담은 `CallerConfig`(`required`, `entries`, 그리고 `applied`도 `not_used`도 아닌 항목인 `not_applied`)이며, 마운트한 설정 파일이 없으면 `None`입니다. 출력 파일은 `read_output`으로 읽습니다. 파일마다 크기와 sha256을 매니페스트와 대조하고 한 번만 읽습니다.
 
 | 인자 | 뜻 |
 |---|---|
@@ -81,6 +81,8 @@ print(result.manifest.run_status, result.output_dir)
 | `stage1_env`의 저장소 설정 | 패키지 미러에만 닿는 네트워크를 위해 1단계는 `GOPROXY`, `GOSUMDB` 외에 `MVNW_REPOURL`(프로젝트의 Maven 래퍼가 Maven을 내려받는 저장소), `NPM_CONFIG_REGISTRY`(또는 `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `CARGO_REGISTRY_DEFAULT`, `CARGO_REGISTRIES_<이름>_INDEX`와 `_PROTOCOL`, `BUNDLE_MIRROR__RUBYGEMS__ORG`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`, `GOINSECURE`도 받습니다. 레지스트리 라이선스 조회가 라이선스를 묻는 주소인 `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`도 받습니다. 1단계는 트리에 있는 모든 생태계의 주소를 먼저 한 번씩 묻고, 하나라도 HTTP 응답이 전혀 없으면 모든 생태계의 조회를 끕니다. 404 같은 오류 상태도 응답으로 칩니다. 그래서 공개 레지스트리에 닿지 않는 곳에서 npm과 Python 패키지가 함께 있는 트리를 스캔하려면 `NPM_URL`과 함께 `PYPI_URL`도 줘야 합니다. cdxgen은 자체 제한이 없는 레지스트리 주소(사내 저장소 관리 서버 등)에 조회를 간격 없이 한 번에 최대 16개까지 보냅니다. 그래서 여러 스캔을 함께 돌리면 그 서버의 요청 한도에 걸릴 수 있으며, 그때는 동시에 돌리는 스캔 수를 줄입니다. 실행 계획에 없어도 실행기가 넘깁니다. 사용자 이름이나 비밀번호가 든 값은 `SecretRef`로만 받습니다. Maven과 Gradle 미러는 `caller_mounts`의 `maven-settings`와 `gradle-*` 역할로 지정합니다 |
 | `extra_ca_file` | TLS를 가로채는 프록시를 위한 추가 CA 인증서 PEM 파일로, 작업 공간 볼륨 안에 있어야 합니다. 이미지 스캔과 소스 스캔의 1단계, 2단계가 읽기 전용으로 마운트하고 `BOMLENS_EXTRA_CA_CERTS`를 그 파일로 정합니다. 이미지 스캔은 `image_env`에서 `BOMLENS_TRIVY_DB_MAX_AGE_DAYS`도 받으므로, 오래된 Trivy 데이터베이스만 닿는 네트워크에서 쓸 수 있습니다 |
 | `caller_mounts` | 실행 계획의 호출자 역할(`cache-maven`, `cache-gradle`, `maven-settings`와 그 밖의 설정 역할)에 마운트할 작업 공간 볼륨 아래의 폴더나 파일. `maven-settings`와 `maven-settings-security`는 그 대신 쿠버네티스 Secret의 키를 지정할 수 있습니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). 다른 스캔과 동시에 실행될 수 있는 스캔에는 `cache-gradle`을 따로 줍니다. Gradle은 컨테이너 사이에서 잠금을 넘기지 못해, 한 폴더를 공유한 스캔은 컴포넌트가 거의 없거나 하나도 없이 끝났습니다. 내려받은 파일은 `gradle-cache`(`modules-2`가 있는 폴더이며 읽기 전용입니다. 다른 스캔이 읽는 동안에는 어느 스캔도 쓰지 않아야 합니다)로, Gradle 배포판은 `gradle-wrapper`(사용자의 `wrapper/dists`)로 공유합니다 |
+| `require_caller_config` | `True`면 `caller_mounts`의 설정 파일이 적용되지 않았을 때 1단계를 멈추고, `caller-config` 단계를 `failed`로 기록해 실행을 실패시킵니다. 1단계가 시작하지 못한 경우(`not_mounted`)도 같습니다. 실행기는 이 설정과 역할 목록을 2단계에도 넘기며, 2단계는 1단계 기록이 없거나 모든 역할을 다루지 않으면 실행을 실패시킵니다([엔진 계약](engine-contract.ko.md#호출자-설정)). 엔진이 실행을 실패시키지 않았는데 `caller_config`에 마운트한 모든 역할이 `applied`나 `not_used`로 나오지 않으면(계약 1.5.0보다 오래된 엔진 등) `ContractError`를 냅니다. `caller_mounts`에 설정 파일이 없으면 확인할 것이 없으므로 두 단계 모두 이 설정을 받지 않고, 설정이 없을 때와 똑같이 실행됩니다. 강제 종료된 1단계 뒤의 복원 실행은 이 설정을 받지 않습니다. 기본값은 꺼짐이며, 이때 실행은 예전처럼 계속되고 `caller_config`에 결과만 남습니다 |
+| `log_mask_values` | `bomlens-stage1.log`와 `on_log`가 받는 줄에서 어디에 나오든 가릴 값. 자체 로그에서 가리는 저장소 주소 등을 넣습니다([1단계 로그](#1단계-로그) 참고). 값마다 4~4096자, 최대 256개입니다. 실행기 프로세스 안에만 두고 어느 컨테이너에도 넘기지 않으며, 정책의 `repr`에도 나오지 않습니다 |
 | `labels` | 모든 Job과 Pod에 붙일 라벨 |
 | `stage2_network` | 2단계에 `egress` 라벨을 붙입니다. 네트워크가 필요한 조회를 켤 때 씁니다(기본값은 네트워크 없음) |
 | `deep_license`, `deep_cve` | 2단계를 deep-license 또는 deep-cve 이미지로 실행합니다(둘을 함께 쓸 수는 없음) |
@@ -97,11 +99,25 @@ Maven 설정 역할인 `maven-settings`와 `maven-settings-security`는 작업 �
 }
 ```
 
-Python에서는 값으로 `SecretRef("scan-maven", "settings.xml")`을 줍니다. 역할마다 원본은 하나입니다. Gradle 파일 역할(`gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`)은 엔진이 마운트된 자리에서 읽게 될 때까지 Secret을 `PolicyError`로 거부하고 작업 공간 경로만 받습니다. 지금은 1단계가 이 파일들을 Gradle 사용자 홈(`cache-gradle` 마운트가 있으면 그곳)에 복사하기 때문입니다([엔진 계약](engine-contract.ko.md)). 폴더 역할(`cache-maven`, `cache-gradle`, `maven-repository`, `gradle-init`, `gradle-cache`, `gradle-wrapper`)은 Secret을 거부합니다. 이름은 쿠버네티스 Secret 이름 규칙(영문 소문자, 숫자, `-`, `.`로 253자 이하)을, 키는 Secret 데이터 키 규칙(영문자, 숫자, `-`, `_`, `.`이며 `.`, `..`이거나 `..`로 시작하면 안 됨)을 따라야 합니다. Secret은 이름과 키로만 지정하며 언제나 Job과 같은 네임스페이스에서 읽습니다.
+Python에서는 값으로 `SecretRef("scan-maven", "settings.xml")`을 줍니다. 역할마다 원본은 하나입니다. Gradle 파일 역할(`gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`)은 작업 공간 경로만 받습니다. 1단계는 마운트를 링크하는 스캔 전용 Gradle 사용자 홈을 통해 이 파일들을 읽습니다([엔진 계약](engine-contract.ko.md)). 아직 Secret은 받지 않으며, Secret을 주면 `PolicyError`로 거부합니다. 폴더 역할(`cache-maven`, `cache-gradle`, `maven-repository`, `gradle-init`, `gradle-cache`, `gradle-wrapper`)은 Secret을 거부합니다. 이름은 쿠버네티스 Secret 이름 규칙(영문 소문자, 숫자, `-`, `.`로 253자 이하)을, 키는 Secret 데이터 키 규칙(영문자, 숫자, `-`, `_`, `.`이며 `.`, `..`이거나 `..`로 시작하면 안 됨)을 따라야 합니다. Secret은 이름과 키로만 지정하며 언제나 Job과 같은 네임스페이스에서 읽습니다.
 
 1단계에는 그 키 하나만 든 `secret` 볼륨이 붙습니다. 파일은 root 소유에 모드 `0400`이고(1단계는 root로 실행됩니다), 역할의 대상 경로에 `subPath`로 읽기 전용 마운트됩니다. `fs_group`을 주면 kubelet이 파일을 그 그룹의 `0440`으로 바꿉니다. 볼륨이 선택 사항이 아니므로 Secret이나 키가 없으면 Pod가 시작되지 않습니다. kubelet은 Pod 샌드박스를 만들고 이미지를 받기 전에 볼륨을 마운트하며, 볼륨과 샌드박스 준비가 끝날 때까지 Pod의 `PodReadyToStartContainers` 조건을 `False`로 보고합니다. Secret 마운트가 있는 1단계에서 실행기는 조건이 `False`인 것을 처음 본 때부터 `timeouts.mount`(기본 120초)를 셉니다. 조건의 `lastTransitionTime`은 API 서버의 시계 기준이므로 쓰지 않습니다. 스케줄을 기다리는 Pod에는 아직 이 조건이 없으므로 그 대기 시간은 세지 않습니다. `timeouts.mount`가 지나도 조건이 `False`이면 실행기는 1단계를 `start_error`(`RunResult.stages["stage1"].start_error`)로 포기합니다. 메시지는 `Kubernetes: the Pod did not start in time (mount problem:`으로 시작하며, Secret이나 그 키가 없을 수도 있고 작업 공간 클레임 같은 다른 볼륨이나 Pod 샌드박스가 느릴 수도 있다고 알립니다. 역할 이름만 나오고 Secret 이름이나 키는 나오지 않으며, 역할은 원인이 아니라 확인할 후보로 적습니다. 그 뒤 2단계는 1단계가 시작되지 못한 다른 경우와 똑같이 실행됩니다. 작업 공간 클레임을 연결하거나 마운트하는 동안과 네트워크 샌드박스를 만드는 동안에도 이 조건은 `False`이므로, `ReadWriteOnce` 클레임이 붙은 노드와 다른 노드에 1단계가 배치되면 Secret에 문제가 없어도 120초를 넘길 수 있습니다. 그런 클러스터에서는 정책의 `timeouts.mount`를 늘립니다. 조건이 `True`가 된 뒤의 이미지 받기에는 별도 제한인 `timeouts.pull`이 적용되고, 이때의 시작 오류는 `(image problem)`으로 끝납니다. 이 조건을 보고하지 않는 클러스터(1.29보다 앞선 Kubernetes(1.29부터 기본으로 켜짐), 또는 `PodReadyToStartContainersCondition` 기능 게이트를 끈 경우)에서는 시작하지 못한 다른 Pod와 마찬가지로 `timeouts.pull`까지 기다립니다. 실행 계획, 소스 복원, 2단계는 이 볼륨을 마운트하지 않습니다. Secret은 실행기가 아니라 kubelet이 마운트하고 실행기는 Secret을 읽지 않으므로, [쿠버네티스 준비](#쿠버네티스-준비)의 Role에 `secrets` 권한을 더할 필요가 없습니다. Pod에는 서비스 계정 토큰도 없습니다. Job에는 환경변수의 `SecretRef`와 마찬가지로 Secret 이름과 키가 적힙니다. 값은 실행기를 거치지 않으며, 오류 메시지에는 역할 이름만 나옵니다.
 
 Docker에서는 호출자 마운트에 Secret을 지정한 정책을 컨테이너를 시작하기 전에 `PolicyError`로 거부합니다. Docker에는 마운트할 Secret 저장소가 없어서, 실행기가 값을 데몬이 읽을 수 있는 파일에 써야 합니다. 그것이 Secret 원본으로 피하려는 복사입니다. Docker에서는 작업 공간 경로를 줍니다.
+
+## 1단계 로그
+
+실행기는 1단계 출력의 끝부분을 출력 폴더의 `bomlens-stage1.log`에 씁니다. 마지막 2 MiB를 그 안의 첫 온전한 줄부터 씁니다. 2단계는 이 파일로 실패 사유를 판단하고, 파일은 결과와 함께 보관됩니다. 실행기는 줄마다 보관하기 전, 그리고 `on_log`에 넘기기 전에 가리므로, 가리지 않은 사본은 어디에도 쓰지 않습니다. 2 MiB로 자르는 일은 가린 뒤에 하므로 값의 일부나 `***`의 일부가 남지 않습니다. 단계의 `start_error`와 "stage 1 did not start" 줄도 같습니다. 백엔드는 출력을 64 KiB씩 읽고, 더 긴 줄은 가리기 전에 1 MiB 안팎까지 이어 붙입니다. 그보다 긴 줄은 1 MiB 안팎의 조각으로 넘기며, 자르는 자리 근처에 공백이나 탭이 있으면 그 뒤에서 자릅니다. 이렇게 잘린 자리에 걸친 값과 두 줄에 걸쳐 나뉜 값은 찾지 못합니다. 다음을 `***`로 바꿉니다.
+
+- `log_mask_values`의 값. 줄 안 어디에 있든, 대소문자가 섞여 있어도 찾습니다. URL 값이면 다음 형태도 가립니다. `sparse+` 접두가 붙은 것과 없는 것, 끝의 `/`가 있는 것과 없는 것, 스킴의 기본 포트(`https`는 `:443`, `http`는 `:80`)가 붙은 것과 없는 것(다른 포트는 다른 주소로 봅니다), 사용자 이름과 비밀번호가 있는 것과 없는 것, 그리고 `user:password` 부분과 비밀번호만입니다. 다른 저장소와 로컬 폴더(`node_modules/npm`)에도 같은 경로가 있으므로 호스트 없이 경로만 가리지는 않습니다. 값은 줄바꿈 없이 4~4096자여야 하고 최대 256개입니다. 이를 어긴 정책은 `PolicyError`로 거부하며, 오류 메시지에 값을 보여 주지 않습니다. 먼저 이 형태들이 일치하는 자리를 모두 찾고, 겹치거나 맞닿은 자리를 하나로 합친 뒤 합친 자리마다 `***` 하나로 바꿉니다. 그래서 값이 겹쳐도 뒷부분이 남지 않습니다(`abcd-1234`와 `1234-secretvalue`가 있으면 `abcd-1234-secretvalue`는 `***`이 됩니다). 경로에 토큰이 들어 있으면(`https://host/t/TOKEN/npm/`) 경로나 토큰도 따로 값으로 넣습니다. 그렇지 않으면 경로만 찍힌 곳은 가려지지 않습니다. `PIP_EXTRA_INDEX_URL`처럼 공백으로 구분한 여러 URL을 담은 설정은 URL마다 값 하나로 나눠 넣습니다. 문자열 전체를 한 값으로 넣으면 전체가 그대로 찍힌 곳만 가려집니다.
+- 작업 공간 경로로 준 `caller_mounts` 설정 파일 안의 자격 증명 값. 실행기가 직접 읽으며, 1 MiB가 넘는 파일과 링크는 읽지 않고, `gradle-init` 폴더는 이름순으로 처음 64개 파일만 읽습니다. `settings.xml`과 `settings-security.xml`에서는 `<password>`, `<passphrase>`, `<master>`, `<token>`, `<secret>` 요소의 내용과, 이름이 자격 증명을 뜻하는(`Authorization`, `Private-Token`, `X-Api-Key`, `X-JFrog-Art-Api`) `<httpHeaders>` 속성의 `<value>`를 읽습니다. `gradle.properties`와 init 스크립트에서는 키 이름이 자격 증명을 뜻하는 속성이나 대입의 값을 읽습니다. 키 어디에든 `Password`, `Passwd`, `Pwd`, `Token`, `Secret`, `Credential`, `Auth`가 든 경우(`keystorePassword`), 키가 `Pass`나 `Pw`로 끝나는 경우(`repoPass`, `nexusPw`), 키가 `Api`, `Access`, `Secret`, `Private`, `Auth` 뒤의 `Key`로 끝나는 경우(`artifactoryApiKey`, `signing.secretKey`, `AWS_ACCESS_KEY`)입니다. `sonar.projectKey`, `signing.keyId`, `signing.key`, 키스토어 경로는 읽지 않습니다. 이름 끝만 자격 증명과 같은 설정(true나 false가 아닌 값을 가진 `bypass` 등)도 가려지지만, 로그에서 그 값이 가려질 뿐 다른 영향은 없습니다. 다른 곳에서 읽어 오는 값(`System.getenv(...)`, `${...}`), 예/아니요 값, 4자보다 짧은 값은 쓰지 않습니다.
+- 위 값들의 URL 인코딩 형태(`%40`, 공백 대신 `+`)와 JSON 이스케이프 형태. base64 같은 다른 인코딩으로 찍힌 값은 찾지 못합니다.
+- Docker에서는 `SecretRef`로 준 `stage1_env` 값. 백엔드의 `secrets` 함수로 값을 얻습니다.
+- 그다음 엔진 자체 로그 가리기 규칙이 바꾸는 것. URL의 사용자 이름과 비밀번호(`https://***@host/`), `Authorization` 헤더 값과 `Bearer`, `Basic` 자격 증명, 이름에 `token`, `password`, `passwd`, `secret`, `api-key`, `_auth`가 든 항목의 값(npm `_authToken`, `mavenPassword=`), `<password>`, `<passphrase>`, `<token>`, `<secret>` 요소의 내용입니다.
+
+실행기는 값의 각 형태에서 가장 긴 ASCII 영문자와 숫자의 연속 부분(URL 형태 대부분은 호스트)이 줄에 있을 때만 그 형태를 찾습니다. 그래서 줄 하나를 처리하는 시간은 전체 값 개수가 아니라 그 줄과 글자가 겹치는 값의 개수에 따라 늘어납니다. 같은 호스트의 URL 값 256개로 잰 결과, 보통 길이의 줄은 0.1 ms 안팎, 그 호스트가 든 1 MiB 줄은 1초 안팎이 걸렸습니다. 한 값이 계속 되풀이되는 1 MiB 줄도 비슷합니다.
+
+쿠버네티스에서는 실행기가 Secret 값을 볼 수 없습니다(kubelet이 마운트하거나 환경 변수로 넣습니다). 그래서 환경 변수의 `SecretRef` 값과 Secret에서 마운트한 설정 파일의 내용은 `log_mask_values`에도 넣어 주지 않으면 값으로 가려지지 않고, 위의 엔진 자체 규칙만 적용됩니다. Secret을 직접 읽을 수 없는 호출자는 이 값을 넘길 수 없습니다. 이 값은 실행기 프로세스에만 있고 1단계에 넘기거나 Job에 적지 않습니다. 정책 파일에서는 `log_mask_values` 항목을 `{"env": "NAME"}`으로 써서 실행기의 환경 변수 `NAME`에서 읽게 할 수 있으므로, 파일에 값을 적지 않아도 됩니다. `NAME`이 설정되어 있지 않으면 `PolicyError`로 거부합니다.
 
 ## 무엇을 검사하나
 
@@ -123,8 +139,9 @@ Docker에서는 호출자 마운트에 Secret을 지정한 정책을 컨테이�
 - 다른 계약 이름이나 주 버전
 - 모르는 실행 상태나 단계 상태
 - 성공으로 기록됐는데 종료 코드가 0이 아닌 실행
+- `required`나 `entries`가 없는 `caller_config`, `role`이나 `status`가 없는 항목
 
-출력 파일은 경로가 단순한 파일 이름이 아니거나, 256 MiB를 넘거나, 크기나 sha256이 매니페스트와 다르면 거부합니다. 모르는 단계 id, 사유, 역할은 그대로 둡니다.
+출력 파일은 경로가 단순한 파일 이름이 아니거나, 256 MiB를 넘거나, 크기나 sha256이 매니페스트와 다르면 거부합니다. 모르는 단계 id, 사유, 역할, `caller_config` 상태는 그대로 둡니다.
 
 ## 쿠버네티스 준비
 

@@ -6,7 +6,7 @@ description: BomLens 이미지를 스캔 엔진으로 쓰는 프로그램을 위
 
 BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이 출력 폴더에 남기는 `bomlens-result.json`을 읽습니다. 이 파일에는 실행이 어떻게 끝났는지, 각 단계가 실행됐는지, 설정으로 꺼졌는지, 실행할 수 없었는지, 실패했는지, 그리고 폴더의 어떤 파일이 어떤 역할인지가 들어 있습니다. 그래서 호출하는 프로그램이 로그를 해석하거나 파일 이름을 추측하지 않아도 됩니다.
 
-형식은 CI의 `tests/test-engine-contract.sh`가 [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json)으로 검사합니다. 이 문서는 계약 버전 `1.4.0`을 설명합니다.
+형식은 CI의 `tests/test-engine-contract.sh`가 [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json)으로 검사합니다. 이 문서는 계약 버전 `1.5.0`을 설명합니다.
 
 ## 파일
 
@@ -26,6 +26,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `data_sources.trivy_db` | 취약점 스캔이 돌았을 때 Trivy 데이터베이스의 스키마 버전, `updated_at`, `downloaded_at` |
 | `data_sources.go_vulndb` | Go 취약점 데이터베이스를 읽었을 때 그 데이터베이스의 `updated_at` |
 | `outputs[]` | 실행이 쓴 파일마다 `role`, `path`(출력 폴더 기준 상대 경로), `sha256`, `bytes` |
+| `caller_config` | 실행 계획이나 CLI로 실행한 소스 스캔에서 1단계에 설정 파일을 마운트했을 때, 1단계가 파일마다 어떻게 처리했는지([호출자 설정](#호출자-설정) 참고). 마운트한 설정 파일이 없으면 이 필드가 없습니다 |
 
 ## 실행 상태
 
@@ -62,6 +63,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `budget_exhausted` | 작업량 제한에서 멈춤 |
 | `no_input` | 단계가 읽을 것이 없었음(소스 트리 없음, 서명 키 없음) |
 | `no_components` | 소스가 의존성을 선언했는데(매니페스트나 lock 파일에 의존성이 있음) SBOM에 컴포넌트가 없음. `detail`에 해당 매니페스트와, 있으면 실패한 해석 단계를 적음. `generate` 단계에 기록 |
+| `not_applied` | 호출자가 1단계에 마운트한 설정 파일이 적용되지 않았고, 호출자가 모두 적용되기를 요구함. `caller-config` 단계에 기록 |
 <!-- reasons:end -->
 
 `budget_exhausted`는 아직 어느 단계도 내지 않습니다. 이후 릴리스에서 기록할 작업량 제한 사유로 예약해 둔 값입니다.
@@ -72,6 +74,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | 단계 | 하는 일 |
 |---|---|
 | `plan` | 실행 계획 작성(`MODE=PLAN`, 아래 참조) |
+| `caller-config` | 1단계에 `BOMLENS_REQUIRE_CALLER_CONFIG`를 준 `POSTPROCESS` 실행에서, 호출자가 마운트한 설정 파일이 모두 적용됐는지([호출자 설정](#호출자-설정) 참고). `stage`는 1입니다. 적용되지 않은 파일이 있으면 `failed`(`not_applied`)이고 `detail`에 그 파일을 적으며, 실행은 1로 끝납니다. 이 설정이 없으면 기록하지 않습니다 |
 | `generate` | SBOM 생성(소스 스캔은 언어 이미지가 먼저 돌므로 1단계). 생성 중에 실패한 단계(펌웨어 스캔의 syft 실행, 소스 스캔의 해석 단계)가 SBOM의 `bomlens:pipeline-step-failed`에만 남았으면 `degraded`(`failed`)로 기록하고 그 단계 이름을 `detail`에 적음. 그 단계에 펌웨어 syft 실행이 있고 amd64 이미지가 ARM 호스트에서 에뮬레이션으로 돌았으면 그 사실도 `detail`에 적고, arm64 호스트이면 대신 쓸 `linux/arm64` 이미지를 안내함. 후처리 단계(이 표에 따로 있는 단계)의 이름은 이전 실행이 남긴 SBOM에 있더라도 여기에 세지 않음 |
 | `os-licenses` | 이미지·루트 파일시스템 스캔에서 Debian 패키지의 라이선스를 Trivy로 채움. syft가 해시로 남기는 copyright 파일에서 Trivy가 라이선스 이름, common-licenses 참조, 라이선스 본문을 읽음. `counts`에 `replaced`, `hashes_dropped`를 기록하고, Trivy가 대상을 읽지 못하거나 어떤 Debian 패키지에도 라이선스를 주지 못하면 `degraded`(`unavailable`), Trivy가 없으면 `skipped`(`not_installed`), `BOMLENS_OS_LICENSES=false`이면 `disabled` |
 | `vendored` | 소스에 복사해 넣은 오픈소스 식별(`--identify-vendored`) |
@@ -207,6 +210,45 @@ CycloneDX 1.7 SBOM을 계획하려면 `MODE=PLAN`에 `CYCLONEDX_SPEC_VERSION`(`1
 계획의 1단계는 govulncheck를 실행하지 않으므로 이 경로에서는 Go 소스 도달성을 판정하지 않습니다. `REACHABILITY=true`를 주면 2단계는 `reachability` 단계를 `skipped`(`no_input`)로 기록합니다.
 
 2단계는 1단계 종료 코드와 관계없이 실행하고, 그 코드를 `BOMLENS_STAGE1_EXIT`로, 1단계 컨테이너가 메모리 부족으로 종료됐으면 `BOMLENS_STAGE1_OOM`에 `true`를, 출력 폴더에 저장한 1단계 로그의 파일 이름을 `BOMLENS_STAGE1_LOG`로 넘깁니다. 1단계가 실패했거나 SBOM을 남기지 않았으면 2단계가 syft로 소스를 대신 스캔하고(직접 의존성만), 사유를 `bomlens:sbom-tool-degraded`(`oom`, `disk-space`, `tls-trust`, `registry-auth`, `network`, `cdxgen-crash`, `cdxgen-unavailable`)에 적으며, 결과 매니페스트는 `generate`를 `degraded`(`fallback`)로 기록합니다. CLI와 같은 동작입니다. 1단계를 실행하지 않는 `unsupported` 계획에서는 SBOM 없이 `BOMLENS_STAGE1_EXIT=127`(또는 `BOMLENS_STAGE1_REASON=cdxgen-unavailable`)을 넘기면 사유가 `cdxgen-unavailable`이 됩니다. `tls-trust`는 패키지 저장소의 TLS 인증서를 신뢰하지 못했다는 뜻이고, `registry-auth`는 저장소가 로그인을 거부했다(HTTP 401 또는 403)는 뜻입니다. 둘 다 1단계 로그로 판단하며 `network`보다 먼저 확인합니다.
+
+## 호출자 설정
+
+1단계에 설정 파일을 마운트한 호출자(`maven-settings`, `maven-settings-security`, `gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`, `gradle-init` 역할)는 결과 매니페스트의 `caller_config`로 1단계가 파일마다 어떻게 처리했는지 알 수 있습니다. 그래서 빠졌거나 쓰이지 않은 파일이 컴포넌트가 적은 SBOM으로만 드러나지 않습니다. 1단계는 이 기록을 출력 폴더의 `bomlens-stage1-config.json`에 쓰고, 2단계가 매니페스트에 옮긴 뒤 파일을 지웁니다. 2단계는 `BOMLENS_STAGE1_EXIT`를 받았고 `BOMLENS_STAGE1_REUSED`는 받지 않았을 때만 이 파일을 읽습니다. 이전 1단계가 남긴 기록은 읽지 않고 지웁니다. `MODE=PLAN`도 출력 폴더에 남은 기록을 지웁니다.
+
+```json
+"caller_config": {
+  "required": false,
+  "entries": [
+    {"role": "maven-settings", "status": "applied", "reason": null},
+    {"role": "maven-settings-security", "status": "not_found", "reason": null},
+    {"role": "gradle-properties", "status": "ignored", "reason": "already-present"},
+    {"role": "gradle-init", "path": "init.d/repos.gradle", "status": "applied", "reason": null}
+  ]
+}
+```
+
+두 단계의 `env_from_caller`에 모두 적힌 설정 두 가지를 함께 씁니다. 두 단계에 같은 값을 줍니다.
+
+- `BOMLENS_CALLER_CONFIG_ROLES`: 마운트한 역할을 공백으로 구분해 적습니다. 여기에 적은 역할의 파일을 1단계가 찾지 못하면 `not_found`로 기록합니다. 이 설정이 없으면 1단계가 찾은 파일만 기록합니다.
+- `BOMLENS_REQUIRE_CALLER_CONFIG=true`(또는 `1`): 적용되지 않은 파일이 확인되는 즉시 1단계가 종료 코드 78로 멈춥니다. 그때 판단할 수 있으면 해석 도구를 실행하기 전에 멈춥니다. 2단계는 `caller-config` 단계를 `failed`(`not_applied`)로 기록하고, 매니페스트만 읽는 대체 스캔을 하지 않고 1로 끝납니다. 이 설정이 없으면 아무것도 멈추지 않고 `required`는 `false`입니다.
+
+이 기록은 1단계가 스스로 남긴 보고이고 빌드도 같은 폴더에 씁니다. 그래서 2단계는 `required`를 기록뿐 아니라 자기 환경 변수에서도 읽습니다. 2단계에 `BOMLENS_REQUIRE_CALLER_CONFIG`를 주고 `BOMLENS_CALLER_CONFIG_ROLES`에 역할이 있거나 기록이 있으면, 다음 경우에도 실행이 `not_applied`로 실패합니다. 1단계가 이번에 실행되지 않은 경우(`BOMLENS_STAGE1_REUSED`이면 `detail`이 "the record of a reused stage 1 cannot be checked", `BOMLENS_STAGE1_EXIT`가 없거나 `BOMLENS_DETECTION=static`이면 "stage 1 did not run"), 1단계가 기록을 쓰지 않은 경우, 기록이 올바르지 않은 경우, 기록에 `"required": false`가 적힌 경우(이때 기록은 매니페스트에 넣지 않습니다), `BOMLENS_CALLER_CONFIG_ROLES`에 적은 역할이 기록에 없는 경우(단계의 `detail`에 `<역할>: not reported`)입니다. 역할도 기록도 없으면 확인할 것이 없으므로 설정이 없을 때와 똑같이 실행됩니다. 1단계의 복원 전용 실행(`BOMLENS_GUARD_RESTORE_ONLY`)은 기록을 쓰지 않고 아무것도 강제하지 않습니다. 빌드를 실행한 1단계가 다른 값으로 기록을 고쳐 쓸 수는 있습니다. 기록은 빌드가 남긴 내용이지 바깥에서 확인한 결과가 아닙니다.
+
+`entries[]`에는 파일마다 항목이 하나씩, 1단계가 처리한 순서대로 들어갑니다. `role`, `status`, `reason`(`null` 또는 아래 값)이 있고, `gradle-init` 폴더의 파일이면 `path`(`init.d/<이름>`)도 있습니다. Gradle은 그 폴더의 `*.gradle`과 `*.gradle.kts` 파일만 실행하므로 이 파일만 적고, 폴더 안의 폴더는 건너뜁니다. 모르는 상태나 사유는 적용되지 않은 것으로 봅니다.
+
+| `status` | 뜻 | `reason` |
+|---|---|---|
+| `applied` | 1단계가 사용함. Maven 설정은 1단계가 실행하는 모든 Maven에 넘기고, Gradle 설정은 첫 Gradle 실행 전에 스캔 전용 Gradle 사용자 홈에 링크합니다 | |
+| `not_used` | 트리에 이 파일을 읽는 빌드가 없음. 실패가 아니며 `BOMLENS_REQUIRE_CALLER_CONFIG`가 있어도 같습니다 | `no-gradle-build`: 최상위 `build.gradle(.kts)`나 `settings.gradle(.kts)`가 없거나 `BOMLENS_BUILD_TOOL=maven`. `no-maven-build`: 트리에 `pom.xml`이 없거나, 둘 다 있는 최상위에서 Maven 대신 Gradle을 고름 |
+| `not_found` | `BOMLENS_CALLER_CONFIG_ROLES`에 적었는데 역할의 대상 경로에 파일이 없음 | `empty-folder`: `gradle-init` 폴더에 `*.gradle`이나 `*.gradle.kts` 파일이 없음 |
+| `unreadable` | 대상 경로에 있지만 1단계가 읽을 수 있는 파일이 아님 | `not-a-file`(`gradle-init`은 `not-a-folder`), `no-read-permission` |
+| `ignored` | 찾았고 읽을 수 있지만 쓰지 않음 | `already-present`: Gradle 사용자 홈에 같은 이름의 사용자 파일이 있어 그 파일을 씀, `home-not-writable`, `link-failed`: 스캔 전용 Gradle 홈을 만들지 못했거나 파일을 링크하지 못함, `not-reached`: 1단계가 Gradle 단계 전에 멈춤 |
+| `refused` | 내용이 검사에서 거부됨. 아직 이 상태를 내는 역할은 없음 | |
+| `not_mounted` | 1단계에 닿지 않음. 1단계가 시작하지 못했을 때 엔진 실행기가 기록합니다 | `mount-problem`: 볼륨이 준비되지 않아 플랫폼이 1단계를 포기했을 때, 쿠버네티스 Secret에서 마운트한 역할(Secret이나 그 키가 없을 수 있음). `stage1-not-started`: 그 밖의 역할과 다른 시작 오류. `plan-unsupported`(1단계를 실행하지 않음) |
+
+컨테이너를 직접 실행하는 호출자도 1단계가 시작하지 못했으면 2단계 전에 출력 폴더에 기록(`{"version": 1, "required": <bool>, "entries": [...]}`)을 써서 `not_mounted`를 같은 방식으로 남길 수 있습니다. 2단계는 위 표의 필드와 값만 받습니다.
+
+저장하는 1단계 로그는 호출자가 쓰는 파일(`BOMLENS_STAGE1_LOG`)이므로 가리는 일도 호출자 몫입니다. [엔진 실행기](engine-runner.ko.md#1단계-로그)는 파일을 쓰기 전에 가립니다. CLI도 보관하는 사본을 같은 방식으로 가립니다.
 
 ## 입력 지문
 
