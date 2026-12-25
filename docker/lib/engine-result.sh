@@ -21,7 +21,7 @@
 # owner_handback_wanted (er_finish's chown), for entrypoint.sh too.
 # shellcheck source=docker/lib/owner-handback.sh
 . "$(dirname "${BASH_SOURCE[0]}")/owner-handback.sh"
-ENGINE_CONTRACT_VERSION="1.5.0"
+ENGINE_CONTRACT_VERSION="1.6.0"
 ENGINE_RESULT_NAME="bomlens-result.json"
 
 # Every step entrypoint.sh records after generation (run_optional_step,

@@ -915,6 +915,11 @@ jq -e '[.stages[0].mounts[] | select(.role | test("maven|gradle")) | "\(.role) \
         "gradle-wrapper /bomlens-user-cache/gradle-wrapper ro"]' "$P/bomlens-plan.json" >/dev/null \
     && pass "stage 1 takes the Maven and Gradle caches read-write, the settings files, the user Maven repository and the user's Gradle cache and wrapper folders read-only, outside them" \
     || fail "cache mounts: $(jq -c '[.stages[0].mounts[] | select(.role | test("maven|gradle"))]' "$P/bomlens-plan.json")"
+jq -e '[.stages[0].mounts[] | select(.role == "npm-userconfig") | "\(.target) \(.mode) \(.optional)"] == ["/bomlens-settings/npm/npmrc ro true"]
+        and ([.stages[1].mounts[] | select(.role == "npm-userconfig")] == [])
+        and (.stages[0].env_from_caller.BOMLENS_CALLER_CONFIG_ROLES | test("npm-userconfig"))' "$P/bomlens-plan.json" >/dev/null \
+    && pass "stage 1 alone offers the npm user config, optional and read-only, and names it among the roles to report" \
+    || fail "npm-userconfig mount: $(jq -c '[.stages[].mounts[] | select(.role == "npm-userconfig")]' "$P/bomlens-plan.json")"
 jq -e '(.stages[0].env_passthrough | index("HOST_UID")) and (.stages[1].env_passthrough | index("HOST_UID")) and (.stages[1].env_passthrough | index("BOMLENS_INCLUDE_NON_SHIPPED"))' "$P/bomlens-plan.json" >/dev/null \
     && pass "HOST_UID/HOST_GID pass to both stages, BOMLENS_INCLUDE_NON_SHIPPED to stage 2 (its fallback reads it)" \
     || fail "passthrough: $(jq -c '[.stages[].env_passthrough]' "$P/bomlens-plan.json")"
@@ -3234,6 +3239,38 @@ jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null \
     && pass "the rewritten record is not put in the manifest" || fail "an untrusted record in caller_config"
 cc_required_case partial '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null}]}' \
     "gradle-properties: not reported" "a role the caller mounted that the record leaves out fails the run"
+# A refused npm user config: in caller_config as stage 1 wrote it, and with
+# required it fails the run like any other file that was not applied.
+CC_NPM='{"version":1,"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"npm-userconfig","status":"refused","reason":"npmrc-unscoped-token"}]}'
+D="$(new_run cc-npm-refused)"
+cc_record "$D" "$CC_NPM"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+M="$D/bomlens-result.json"
+[ "$(jq -r '.run.status' "$M")" = succeeded ] && [ "$(jq -cS '.caller_config' "$M")" = "$(jq -cS '{required, entries}' <<<"$CC_NPM")" ] \
+    && [ -z "$(schema_errors "$M")" ] \
+    && pass "a refused npm user config is reported in caller_config with its reason; without required the run goes on" \
+    || fail "refused npm user config: $(jq -c '[.run.status, .caller_config]' "$M" 2>&1)"
+D="$(new_run cc-req-npm-refused empty)"
+cc_record "$D" "$(jq -c '.required = true' <<<"$CC_NPM")"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=78 BOMLENS_REQUIRE_CALLER_CONFIG=true \
+    BOMLENS_CALLER_CONFIG_ROLES="maven-settings npm-userconfig"
+rc=$?
+M="$D/bomlens-result.json"
+[ "$rc" = 1 ] && [ "$(jq -c '[.run.status, ([.steps[] | select(.id == "caller-config")][0] | .status, .reason, .detail)]' "$M")" = '["failed","failed","not_applied","npm-userconfig: refused (npmrc-unscoped-token)"]' ] \
+    && [ -z "$(schema_errors "$M")" ] \
+    && pass "required: a refused npm user config fails the run (caller-config failed, not_applied)" \
+    || fail "required with a refused npm user config: rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$M" 2>&1)"
+# Every reason the npm user config check gives is in the reason table, in
+# both languages.
+npm_reasons="$(grep -o 'rank\["npmrc-[a-z-]*"\]' "$ROOT_DIR/docker/lib/build-prep.sh" | sed 's/rank\["\(.*\)"\]/\1/' | sort -u)"
+npm_undoc=""
+for r in $npm_reasons; do
+    grep -q "\`$r\`" "$ROOT_DIR/docs/reference/engine-contract.md" || npm_undoc="$npm_undoc en:$r"
+    grep -q "\`$r\`" "$ROOT_DIR/docs/reference/engine-contract.ko.md" || npm_undoc="$npm_undoc ko:$r"
+done
+[ "$(printf '%s\n' $npm_reasons | wc -l)" -ge 6 ] && [ -z "$npm_undoc" ] \
+    && pass "each npm user config refusal reason is documented in engine-contract.md and its Korean page" \
+    || fail "npm user config reasons: [$npm_reasons] undocumented:$npm_undoc"
 # A stage 1 that did not run here: its record cannot be checked.
 cc_required_reused() {  # <name> <expected detail> <what> [env...]
     local name="$1" want="$2" what="$3"; shift 3

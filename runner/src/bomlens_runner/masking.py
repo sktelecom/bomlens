@@ -15,7 +15,8 @@ line after LogMasker has replaced:
   and the text of a <password>, <passphrase>, <token> or <secret> element;
 - every value the caller listed (RunnerPolicy.log_mask_values), wherever it
   appears and in any case, a URL also in the forms _url_forms lists, and the credential values read from the settings files the caller
-  mounted (secret_values_from_settings), for a value printed without its name.
+  mounted (secret_values_from_settings), for a value printed without its name
+  (in an npm user config also what an _auth or _password value decodes to).
 
 Each listed or read value is also masked in its URL-encoded and JSON-escaped
 forms. A value printed in another encoding (base64, for one) is not found,
@@ -25,6 +26,8 @@ line before it gets here (backend.joined_lines).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -80,6 +83,12 @@ _SCRIPT = re.compile(r"(?<![A-Za-z0-9_.-])(?P<key>" + _CREDENTIAL_KEY + r")(?![A
                      r"(?P<q>[\"'])(?P<value>[^\"'\n]+)(?P=q)", re.IGNORECASE)
 # Header names of a Maven <httpHeaders> property that carry a credential:
 # Authorization, Private-Token, Job-Token, X-Api-Key, X-JFrog-Art-Api.
+# An npm user config's credential, alone or after a //host/ prefix:
+# //npm.corp.example/:_authToken=..., _auth=... (base64 of user:password),
+# _password=... (base64 of the password). Lines are split as npm's ini reader
+# splits them, at a CR or an LF.
+_NPMRC_KEY = re.compile(r"^(?://[^\s=]*:)?(?P<key>_authToken|_auth|_password)$", re.IGNORECASE)
+_NPMRC_SPACE = " \t\f\v\u00a0\ufeff"
 _HEADER_NAMES = re.compile(r"authorization|token|password|secret|api[_-]?key|credential|(?:^|[-_ ])api(?:$|[-_ ])",
                            re.IGNORECASE)
 _NOT_SECRET = {"true", "false", "yes", "no", "none", "null"}
@@ -167,7 +176,8 @@ def _encoded(part: str) -> list[str]:
 
 
 def secret_values_from_text(text: str) -> list[str]:
-    """Credential values written in a Maven or Gradle settings file."""
+    """Credential values written in a Maven or Gradle settings file or an npm
+    user config."""
     found: list[str] = []
     for m in _XML_SECRET.finditer(text):
         found.append(m.group(2))
@@ -178,6 +188,10 @@ def secret_values_from_text(text: str) -> list[str]:
         found.append(m.group("value").strip().strip("\"'"))
     for m in _SCRIPT.finditer(text):
         found.append(m.group("value"))
+    for key, value in _npmrc_entries(text):
+        found.append(value)
+        if key.lower() != "_authtoken":
+            found += _base64_secrets(value)
     out: list[str] = []
     for value in found:
         value = value.strip()
@@ -188,6 +202,86 @@ def secret_values_from_text(text: str) -> list[str]:
         if len(parts) == 2 and parts[0].lower() in ("basic", "bearer") and _usable(parts[1]) \
                 and parts[1] not in out:
             out.append(parts[1])
+    return out
+
+
+def _ini_unquote(text: str) -> str:
+    """A key or value as npm's ini reader takes it: a quoted text without
+    its quotes, otherwise the text before an unescaped ; or # with \\;,
+    \\# and \\\\ unescaped (and then without its quotes)."""
+    text = text.strip(_NPMRC_SPACE)
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    out, escaped = [], False
+    for ch in text:
+        if escaped:
+            out.append(ch if ch in ";#\\" else "\\" + ch)
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch in ";#":
+            break
+        else:
+            out.append(ch)
+    if escaped:
+        out.append("\\")
+    text = "".join(out).strip(_NPMRC_SPACE)
+    # "value" # comment: the quotes go too, so the value itself is masked.
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1]
+    return text
+
+
+def _json_string(text: str) -> str | None:
+    """A double-quoted text read as a JSON string, as npm's ini reader reads
+    it, or None."""
+    if len(text) < 2 or text[0] != '"' or text[-1] != '"':
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _npmrc_entries(text: str) -> list[tuple[str, str]]:
+    """The credential keys of an npm user config with their values."""
+    out: list[tuple[str, str]] = []
+    for line in re.split(r"[\r\n]+", text):
+        line = line.strip(_NPMRC_SPACE)
+        if not line or line[0] in ";#" or "=" not in line:
+            continue
+        raw_key, raw_value = line.split("=", 1)
+        key = _ini_unquote(raw_key)
+        m = _NPMRC_KEY.match(_json_string(raw_key.strip(_NPMRC_SPACE)) or key)
+        if not m:
+            continue
+        value = _ini_unquote(raw_value)
+        out.append((m.group("key"), value))
+        # A double-quoted value is read as JSON, so its escapes are undone.
+        unescaped = _json_string(raw_value.strip(_NPMRC_SPACE))
+        if unescaped is not None and unescaped != value:
+            out.append((m.group("key"), unescaped))
+        # The text as written, should a tool print the line without parsing it.
+        written = raw_value.strip(_NPMRC_SPACE).strip("\"'")
+        if written != value:
+            out.append((m.group("key"), written))
+    return out
+
+
+def _base64_secrets(value: str) -> list[str]:
+    """What an npmrc _auth or _password value decodes to: the whole text, and
+    for user:password the password, which a tool may print without the
+    rest."""
+    try:
+        text = base64.b64decode(value, validate=True).decode("utf-8")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return []
+    if not text.isprintable():
+        return []
+    out = [text]
+    if ":" in text:
+        out.append(text.split(":", 1)[1])
     return out
 
 

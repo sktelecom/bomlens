@@ -176,8 +176,17 @@ class ReviewFindings(unittest.TestCase):
         self.refuse(lambda d: mount(d, 1, "guard-state").update(target="/state//x"))
 
     def test_settings_roles_are_read_only(self):
-        for role in ("maven-settings", "maven-repository", "gradle-init-script", "gradle-init"):
+        for role in ("maven-settings", "maven-repository", "gradle-init-script", "gradle-init", "npm-userconfig"):
             self.refuse(lambda d, role=role: mount(d, 1, role).update(mode="rw"))
+
+    def test_npm_user_config_role(self):
+        # In the plan the image writes: optional, read-only, stage 1 only.
+        m = parse_plan(fixture()).stage(1).mount("npm-userconfig")
+        self.assertEqual((m.target, m.read_only, m.optional), ("/bomlens-settings/npm/npmrc", True, True))
+        self.refuse(lambda d: mount(d, 1, "npm-userconfig").update(mode="rw"))
+        self.refuse(lambda d: mount(d, 1, "npm-userconfig").update(optional=False))
+        self.refuse(lambda d: stage(d, 2)["mounts"].append(
+            {"role": "npm-userconfig", "target": "/bomlens-settings/npm/npmrc", "mode": "ro", "optional": True}))
 
     def test_gradle_user_cache_roles(self):
         # Optional, read-only and stage 1 only; accepted as such.

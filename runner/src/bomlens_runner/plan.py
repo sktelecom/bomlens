@@ -38,13 +38,15 @@ MOUNT_ROLES = (
     "source", "output", "plan-file", "guard-state", "cache-maven", "cache-gradle", "trivy-db",
     "maven-settings", "maven-settings-security", "maven-repository", "gradle-properties",
     "gradle-init-script", "gradle-init-script-kts", "gradle-init",
-    "gradle-cache", "gradle-wrapper",
+    "gradle-cache", "gradle-wrapper", "npm-userconfig",
 )
 # The user's own files and folders, given read-only. maven-repository is the
-# user's Maven local repository, which stage 1 only reads.
+# user's Maven local repository, which stage 1 only reads. npm-userconfig is
+# an npm user config (.npmrc), which stage 1 checks and points npm and pnpm
+# at with NPM_CONFIG_USERCONFIG.
 SETTINGS_ROLES = (
     "maven-settings", "maven-settings-security", "maven-repository", "gradle-properties",
-    "gradle-init-script", "gradle-init-script-kts", "gradle-init",
+    "gradle-init-script", "gradle-init-script-kts", "gradle-init", "npm-userconfig",
 )
 # The user's own caches, read-only: the Gradle dependency cache (the folder
 # that holds modules-2) and the Gradle wrapper's distributions.
@@ -54,9 +56,10 @@ GRADLE_USER_CACHE_ROLES = ("gradle-cache", "gradle-wrapper")
 # where it is mounted. Maven reads its files there; Gradle reads its files
 # through the scan's own Gradle user home under /tmp, which links to them, so
 # nothing is copied out of the mount. A folder role (gradle-init and the
-# caches) is never one.
+# caches) is never one. npm and pnpm read the npm user config where it is
+# mounted, too.
 GRADLE_FILE_ROLES = ("gradle-properties", "gradle-init-script", "gradle-init-script-kts")
-SECRET_FILE_ROLES = ("maven-settings", "maven-settings-security") + GRADLE_FILE_ROLES
+SECRET_FILE_ROLES = ("maven-settings", "maven-settings-security") + GRADLE_FILE_ROLES + ("npm-userconfig",)
 STAGE_ROLES = {
     1: frozenset(("source", "output", "plan-file", "guard-state", "cache-maven", "cache-gradle") + SETTINGS_ROLES
                  + GRADLE_USER_CACHE_ROLES),
@@ -70,7 +73,7 @@ CALLER_ROLES = frozenset(MOUNT_ROLES) - PROVIDED_ROLES
 # The settings files stage 1 reports on (bomlens-stage1-config.json, the
 # manifest's caller_config): SETTINGS_ROLES without the Maven repository.
 CONFIG_REPORT_ROLES = ("maven-settings", "maven-settings-security", "gradle-properties", "gradle-init-script",
-                  "gradle-init-script-kts", "gradle-init")
+                       "gradle-init-script-kts", "gradle-init", "npm-userconfig")
 
 SYSTEM_TARGETS = (
     "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin",

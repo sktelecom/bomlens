@@ -926,8 +926,8 @@ prep_handback() {
 # --- end cache hand-back helpers --------------------------------------------
 
 # What became of each settings file the caller mounted (the maven-settings,
-# maven-settings-security, gradle-properties, gradle-init-script(-kts) and
-# gradle-init roles), for the result manifest: bomlens-stage1-config.json in
+# maven-settings-security, gradle-properties, gradle-init-script(-kts),
+# gradle-init and npm-userconfig roles), for the result manifest: bomlens-stage1-config.json in
 # the output folder, which stage 2 reads (docs/reference/engine-contract.md,
 # "Caller configuration"). One line per file in CALLER_CONFIG_STATE:
 # role, path (for a file of gradle-init), status and reason, tab-separated.
@@ -935,7 +935,7 @@ prep_handback() {
 # whose file is not there is reported too; without it only the files present
 # are. With BOMLENS_REQUIRE_CALLER_CONFIG=1 (or true) a file that could not be
 # applied stops stage 1 with exit code 78 once the record is written.
-CALLER_CONFIG_ROLES="maven-settings maven-settings-security gradle-properties gradle-init-script gradle-init-script-kts gradle-init"
+CALLER_CONFIG_ROLES="maven-settings maven-settings-security gradle-properties gradle-init-script gradle-init-script-kts gradle-init npm-userconfig"
 CALLER_CONFIG_STATE=""
 CALLER_CONFIG_FILE="$(dirname "$OUT")/bomlens-stage1-config.json"
 CALLER_CONFIG_EXIT=78
@@ -1002,7 +1002,7 @@ caller_config_enforce() {
     printf '%s\n' "$_cce" | while IFS= read -r _cce_l; do
         echo "[ERROR] a mounted settings file was not applied: $_cce_l" >&2
     done
-    echo "[ERROR] BOMLENS_REQUIRE_CALLER_CONFIG is set, so stage 1 stops here (exit $CALLER_CONFIG_EXIT). Check that each settings file is mounted, is a readable file and, for Gradle, is not already in the Gradle user home." >&2
+    echo "[ERROR] BOMLENS_REQUIRE_CALLER_CONFIG is set, so stage 1 stops here (exit $CALLER_CONFIG_EXIT). Check that each settings file is mounted, is a readable file and, for Gradle, is not already in the Gradle user home; an npm user config may hold only //host/ credentials, registry, @scope:registry and resolution settings." >&2
     rc=$CALLER_CONFIG_EXIT
     # The exit skips the end of the script: the tree is put back and handed to
     # the host user first, as it is there.
@@ -1595,9 +1595,9 @@ guard_snapshot
 # gradle_settings_remove: this scan's own Gradle home (gradle_settings_link).
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${NPM_CA_BUNDLE:-}" ] || rm -f "$NPM_CA_BUNDLE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${NPM_CA_BUNDLE:-}" ] || rm -f "$NPM_CA_BUNDLE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${NPM_CA_BUNDLE:-}" ] || rm -f "$NPM_CA_BUNDLE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
 
 # Non-shipped trees: manifests under test, fixture, example, benchmark and demo
 # folders, the GitHub Actions workflows and the Gradle wrapper jar are left out
@@ -1876,11 +1876,391 @@ if [ -f "$SETTINGS_ROOT/m2/settings-security.xml" ]; then
     export MAVEN_OPTS
 fi
 
+# The npm user config the caller mounted (the npm-userconfig role), read-only
+# at $SETTINGS_ROOT/npm/npmrc. npm reads it through NPM_CONFIG_USERCONFIG,
+# and pnpm reads its credentials from there too; build-prep's own npm runs
+# and cdxgen's npm and pnpm installs inherit the variable. It is never
+# copied, so it reaches neither a cache mount nor the source tree. Yarn reads
+# its own settings files, not this one.
+# The file is checked before it is used, and refused as a whole on the first
+# setting below that is not accepted. Lines end at a CR or an LF, as npm's
+# ini reader splits them; a byte outside printable ASCII and tab (past a
+# leading byte order mark) refuses the line.
+#   npmrc-unscoped-token    _authToken, _auth, username or _password without
+#                           a //host/ prefix, which npm would send to
+#                           whichever registry the project names
+#   npmrc-strict-ssl-off    strict-ssl set to anything but true
+#   npmrc-tls-override      ca, cafile, cert or key (the scan's CA bundle is
+#                           BOMLENS_EXTRA_CA_CERTS)
+#   npmrc-registry-insecure a registry or @scope:registry over http://
+#   npmrc-proxy             proxy, https-proxy, http-proxy, noproxy (the
+#                           scan's proxy is HTTPS_PROXY and NO_PROXY)
+#   npmrc-registry-invalid  a registry that is not an https URL, or holds a
+#                           login
+#   npmrc-auth-invalid      a //host/:_auth that is not base64 of
+#                           user:password (npm and pnpm reject it)
+#   npmrc-unsupported-key   any other key, a [section], a key that names an
+#                           environment variable, a byte outside printable
+#                           ASCII, or a //host/ key other than _authToken,
+#                           _auth, username, _password, email and always-auth
+# Accepted: those //host/ keys, registry and @scope:registry, and the
+# settings that only change how npm resolves (fetch retries and timeouts,
+# maxsockets, peer dependency handling, audit, fund, loglevel and the like).
+# Neither a value nor a key is ever logged: a //host/ key names a host.
+# npm_userconfig_problem <file>: prints the reason, or nothing when accepted.
+npm_userconfig_problem() {
+    tr '\r' '\n' < "$1" 2>/dev/null | LC_ALL=C awk '
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        function unquote(s,  f) {
+            f = substr(s, 1, 1)
+            if (length(s) >= 2 && (f == "\"" || f == sq) && substr(s, length(s)) == f) s = substr(s, 2, length(s) - 2)
+            return s
+        }
+        function found(r) { if (!(r in rank)) return; if (best == "" || rank[r] < rank[best]) best = r }
+        # 1 when v is base64 of user:password with both parts non-empty.
+        function userpass(v,  n, i, j, c, q, bits, nbits, byte, nb, colon, pad) {
+            n = length(v)
+            if (n == 0 || n % 4 != 0) return 0
+            pad = 0; if (substr(v, n, 1) == "=") pad++; if (substr(v, n - 1, 1) == "=") pad++
+            bits = 0; nbits = 0; nb = 0; colon = 0
+            for (i = 1; i <= n - pad; i++) {
+                q = index(b64, substr(v, i, 1)); if (q == 0) return 0
+                bits = bits * 64 + (q - 1); nbits += 6
+                if (nbits >= 8) {
+                    nbits -= 8; byte = int(bits / p2[nbits]); bits -= byte * p2[nbits]; nb++
+                    if (byte == 58 && colon == 0) colon = nb
+                }
+            }
+            return colon > 1 && colon < nb
+        }
+        BEGIN {
+            b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            p2[0] = 1; for (i = 1; i <= 8; i++) p2[i] = p2[i - 1] * 2
+            sq = sprintf("%c", 39); bom = sprintf("%c%c%c", 239, 187, 191)
+            rank["npmrc-unscoped-token"] = 1; rank["npmrc-strict-ssl-off"] = 2; rank["npmrc-tls-override"] = 3
+            rank["npmrc-registry-insecure"] = 4; rank["npmrc-proxy"] = 5; rank["npmrc-registry-invalid"] = 6
+            rank["npmrc-auth-invalid"] = 7; rank["npmrc-unsupported-key"] = 8
+            n = split("always-auth email fetch-retries fetch-retry-factor fetch-retry-mintimeout fetch-retry-maxtimeout " \
+                      "fetch-timeout maxsockets prefer-offline prefer-online legacy-peer-deps strict-peer-deps " \
+                      "auto-install-peers engine-strict audit fund update-notifier progress loglevel " \
+                      "save-exact save-prefix", a, " ")
+            for (i = 1; i <= n; i++) plain[a[i]] = 1
+            n = split("_authtoken _auth username _password email always-auth", a, " ")
+            for (i = 1; i <= n; i++) scoped[a[i]] = 1
+            n = split("_authtoken _auth username _password", a, " ")
+            for (i = 1; i <= n; i++) token[a[i]] = 1
+            n = split("ca cafile cert key", a, " ")
+            for (i = 1; i <= n; i++) tls[a[i]] = 1
+            n = split("proxy https-proxy http-proxy noproxy no-proxy", a, " ")
+            for (i = 1; i <= n; i++) proxy[a[i]] = 1
+            best = ""
+        }
+        {
+            line = $0
+            if (NR == 1 && substr(line, 1, 3) == bom) line = substr(line, 4)
+            if (line ~ /[^\t -~]/) { found("npmrc-unsupported-key"); next }
+            line = trim(line)
+            if (line == "" || line ~ /^[;#]/) next
+            if (line ~ /^\[/) { found("npmrc-unsupported-key"); next }
+            eq = index(line, "=")
+            if (eq) {
+                key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1)); f = substr(value, 1, 1)
+                # An inline comment ends a value that is not quoted, as npm reads it.
+                if (f != "\"" && f != sq) { sub(/[;#].*$/, "", value); value = trim(value) }
+                value = unquote(value)
+            }
+            else { key = line; value = "true" }
+            key = unquote(key); sub(/\[\]$/, "", key)
+            lk = tolower(key)
+            if (index(key, "$") || key == "") { found("npmrc-unsupported-key"); next }
+            if (substr(key, 1, 2) == "//") {
+                c = key; name = ""
+                while ((p = index(c, ":")) > 0) { name = substr(c, p + 1); c = substr(c, p + 1) }
+                url = substr(key, 1, length(key) - length(name) - 1)
+                if (name == "" || url !~ /^\/\/[A-Za-z0-9._-]+(:[0-9]+)?(\/[^ \t:@]*)?$/ || !(tolower(name) in scoped))
+                    found("npmrc-unsupported-key")
+                else if (tolower(name) == "_auth" && !userpass(value)) found("npmrc-auth-invalid")
+                next
+            }
+            if (lk == "registry" || key ~ /^@[^:\/ \t]+:registry$/) {
+                if (tolower(value) ~ /^http:\/\//) found("npmrc-registry-insecure")
+                else if (value !~ /^[Hh][Tt][Tt][Pp][Ss]:\/\/[^\/@ \t$]+(\/[^ \t@$]*)?$/) found("npmrc-registry-invalid")
+                next
+            }
+            if (lk in token) { found("npmrc-unscoped-token"); next }
+            if (lk == "strict-ssl") { if (tolower(value) != "true") found("npmrc-strict-ssl-off"); next }
+            if (lk in tls) { found("npmrc-tls-override"); next }
+            if (lk in proxy) { found("npmrc-proxy"); next }
+            if (!(lk in plain)) found("npmrc-unsupported-key")
+        }
+        END { if (best != "") print best }'
+}
+# npm_userconfig_hosts <file>: the hosts (host or host:port, lower case)
+# that the accepted file's //host/ keys name, one per line.
+npm_userconfig_hosts() {
+    tr '\r' '\n' < "$1" 2>/dev/null | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bom = sprintf("%c%c%c", 239, 187, 191) }
+        { line = $0; if (NR == 1 && substr(line, 1, 3) == bom) line = substr(line, 4)
+          sub("^[ \t\"" sq "]+", "", line)
+          if (substr(line, 1, 2) != "//") next
+          h = substr(line, 3); sub(/[\/:].*$/, "", h); p = substr(line, 3 + length(h))
+          if (p ~ /^:[0-9]+/) { q = p; sub(/^:/, "", q); sub(/[^0-9].*$/, "", q); h = h ":" q }
+          if (h != "") print tolower(h) }' | sort -u
+}
+# The project's own npm and pnpm settings files: every .npmrc and
+# pnpm-workspace.yaml in the tree outside node_modules and .git, links
+# included (a link is read as the file it points to).
+npm_project_files() {
+    find . \( -name .git -o -name node_modules \) -prune -o \( -name .npmrc -o -name pnpm-workspace.yaml \) -print 2>/dev/null \
+        | while IFS= read -r _npf_f; do [ -f "$_npf_f" ] && [ -r "$_npf_f" ] && printf '%s\n' "$_npf_f"; done
+}
+# npm_project_guarded_keys: the TLS and proxy keys those files set, by name,
+# for the log line alone (what stage 1 sets does not depend on it).
+npm_project_guarded_keys() {
+    npm_project_files | while IFS= read -r _npk_f; do tr '\r' '\n' < "$_npk_f" 2>/dev/null; echo; done | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bom = sprintf("%c%c%c", 239, 187, 191) }
+        { line = $0; gsub(bom, "", line); gsub(/[^ -~]/, " ", line); sub("^[ \t\"" sq "-]+", "", line)
+          if (line == "" || line ~ /^[;#]/) next
+          key = line; sub("[ \t\"" sq "]*[=:].*$", "", key); sub(/\[\]$/, "", key); k = tolower(key)
+          gsub(/_/, "-", k)
+          if (k == "strictssl") k = "strict-ssl"; if (k == "httpsproxy") k = "https-proxy"
+          if (k == "httpproxy") k = "http-proxy"; if (k == "noproxy" || k == "no-proxy") k = "noproxy"
+          if (k ~ /^(strict-ssl|proxy|https-proxy|http-proxy|noproxy|ca|cafile)$/ && !(k in seen)) { seen[k] = 1; out = out (out == "" ? "" : " ") k } }
+        END { print out }'
+}
+# npm_project_pnpm_used: 0 when pnpm may install the tree: a pnpm-lock.yaml
+# or pnpm-workspace.yaml, a node_modules/.pnpm, or a package.json that
+# mentions pnpm anywhere once read as JSON (its packageManager, an engines
+# entry, a dependency, a script), or that node cannot read. Without node, a
+# package.json that holds pnpm or a \u escape counts.
+npm_project_pnpm_used() {
+    [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o \( -name pnpm-lock.yaml -o -name pnpm-workspace.yaml \) -print 2>/dev/null | head -n 1)" ] && return 0
+    [ -d node_modules/.pnpm ] && return 0
+    find . \( -name .git -o -name node_modules \) -prune -o -name package.json -print 2>/dev/null \
+        | while IFS= read -r _npp_f; do
+              if command -v node >/dev/null 2>&1; then
+                  node -e '
+                      let c;
+                      try { c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); } catch { process.exit(0); }
+                      process.exit(JSON.stringify(c).toLowerCase().includes("pnpm") ? 0 : 1);' "$_npp_f" 2>/dev/null
+              else
+                  grep -qi -e 'pnpm' -e '\\u' "$_npp_f" 2>/dev/null
+              fi && { echo y; break; }
+          done | grep -q y
+}
+# npm_project_npm_insecure <hosts>: asks npm itself. In the scan root and in
+# every folder of the tree that holds a .npmrc, `npm config list --json`
+# reports the settings npm resolves there (the project's .npmrc, the npm user
+# config, the image's own and the npm_config_* environment, with npm's own
+# unquoting, escapes and ${VAR} expansion). Returns 0 when the registry or an
+# @scope:registry there is an http:// URL for one of the hosts, 1 when none
+# is, and 2 when npm does not report its settings. The settings are read by
+# node and never printed.
+npm_project_npm_insecure() {
+    command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1 || return 1
+    [ -n "$1" ] || return 1
+    _nni_rc=1
+    _nni_to=""; command -v timeout >/dev/null 2>&1 && _nni_to="timeout 60"
+    _nni_dirs="$( { echo .; npm_project_files | while IFS= read -r _nni_f; do case "$_nni_f" in */.npmrc|.npmrc) dirname "$_nni_f" ;; esac; done; } | sort -u)"
+    _nni_old_ifs="$IFS"; IFS='
+'
+    for _nni_d in $_nni_dirs; do
+        IFS="$_nni_old_ifs"
+        _nni_json="$(cd "$_nni_d" 2>/dev/null && NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_LOGLEVEL=silent $_nni_to npm config list --json 2>/dev/null)" || { _nni_rc=2; break; }
+        printf '%s' "$_nni_json" | NPM_HOSTS="$1" node -e '
+            const hosts = new Set((process.env.NPM_HOSTS || "").split(" ").filter(Boolean));
+            let s = "";
+            process.stdin.on("data", d => { s += d; }).on("end", () => {
+                let c;
+                try { c = JSON.parse(s); } catch { process.exit(2); }
+                if (!c || typeof c !== "object") process.exit(2);
+                for (const [k, v] of Object.entries(c)) {
+                    if (!(k === "registry" || /^@[^:]+:registry$/.test(k)) || typeof v !== "string") continue;
+                    let u;
+                    try { u = new URL(v.trim()); } catch { continue; }
+                    if (u.protocol !== "http:") continue;
+                    const h = u.hostname.toLowerCase();
+                    if (hosts.has(h) || hosts.has(h + ":" + (u.port || "80"))) process.exit(0);
+                }
+                process.exit(1);
+            });' 2>/dev/null
+        _nni_one=$?
+        [ "$_nni_one" -eq 1 ] || { _nni_rc=$_nni_one; break; }
+        IFS='
+'
+    done
+    IFS="$_nni_old_ifs"
+    return "$_nni_rc"
+}
+# npm_project_pnpm_problem <hosts>: for a tree pnpm may install. pnpm cannot
+# be asked (the image's pnpm is a corepack shim that downloads pnpm first),
+# so its settings files are read here, and only in their plainest form:
+# a pnpm-workspace.yaml may hold only a packages: list of plain entries, and
+# a .npmrc only key=value lines of printable ASCII with no \, {, }, ?, $ or
+# quote in the key and no \, {, }, ? or $ in the value (blank lines and ;
+# or # comments aside), and none of use-node-version, node-version or
+# node-mirror*. Prints the reason the npm user config is not used,
+# or nothing:
+#   project-pnpm-unverified           a file holds anything else
+#   project-npmrc-insecure-registry   a registry or @scope:registry over
+#                                     http:// for one of the hosts
+#   project-pnpm-tls                  ca or cafile, also for one registry
+#                                     (//host/:ca, //host/:cafile), or the
+#                                     same in pnpm_config_* of the environment
+npm_project_pnpm_problem() {
+    { npm_project_files | while IFS= read -r _npq_f; do
+          case "$_npq_f" in *.yaml) printf 'Y\n' ;; *) printf 'N\n' ;; esac
+          tr '\r' '\n' < "$_npq_f" 2>/dev/null | sed 's/^/L/'
+      done
+      env | LC_ALL=C grep -i '^pnpm_config_' | sed 's/^/E/'
+    } | LC_ALL=C awk -v hosts="$1" '
+        # The host of an http URL as a URL parser reads it: tabs dropped, any
+        # number of / or \ after "http:" (http:host/ and http:/host/ too).
+        function host_of(v,  h) {
+            v = tolower(v); gsub(/\t/, "", v); sub(/^[ ]+/, "", v)
+            if (substr(v, 1, 5) != "http:") return ""
+            h = substr(v, 6); sub(/^[\/\\]+/, "", h); sub(/[\/\\?#].*$/, "", h); sub(/^[^@]*@/, "", h); return h
+        }
+        function wanted(h,  b) { if (h == "") return 0; b = h; sub(/:[0-9]+$/, "", b); return (h in want) || (b in want) || ((b ":80") in want) }
+        function found(r) { if (r == "project-npmrc-insecure-registry" || best == "") best = r; else if (r == "project-pnpm-unverified" && best == "project-pnpm-tls") best = r }
+        BEGIN {
+            sq = sprintf("%c", 39); dq = "\""
+            n = split(hosts, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1
+            best = ""
+        }
+        /^Y$/ { kind = "yaml"; next }
+        /^N$/ { kind = "npmrc"; next }
+        /^E/ {
+            line = substr($0, 2); eq = index(line, "="); k = tolower(substr(line, 1, eq - 1)); v = substr(line, eq + 1)
+            gsub(/-/, "_", k)
+            if (k ~ /^pnpm_config_(ca|cafile)$/ && v != "") found("project-pnpm-tls")
+            if (k ~ /^pnpm_config_(use_node_version|node_version|node_mirror)/) found("project-pnpm-unverified")
+            if (k ~ /registr/ && wanted(host_of(v))) found("project-npmrc-insecure-registry")
+            next
+        }
+        {
+            line = substr($0, 2)
+            if (line ~ /[^\t -~]/) { found("project-pnpm-unverified"); next }
+            if (line ~ /^[ \t]*$/) next
+            if (kind == "yaml") {
+                if (line ~ /^[ \t]*#/ || line ~ /^packages:[ \t]*$/) next
+                if (line ~ /^[ \t]+-[ \t]+[A-Za-z0-9._\/][A-Za-z0-9._\/*+@-]*[ \t]*$/) next
+                q = "^[ \t]+-[ \t]+(" sq "[A-Za-z0-9._/*+@! -]*" sq "|" dq "[A-Za-z0-9._/*+@! -]*" dq ")[ \t]*$"
+                if (line ~ q) next
+                found("project-pnpm-unverified"); next
+            }
+            if (line ~ /^[ \t]*[;#]/) next
+            eq = index(line, "=")
+            if (!eq) { found("project-pnpm-unverified"); next }
+            key = substr(line, 1, eq - 1); value = substr(line, eq + 1)
+            sub(/^[ \t]+/, "", key); sub(/[ \t]+$/, "", key)
+            if (key !~ /^[A-Za-z0-9@\/:._-]+$/ || value ~ /[\\{}?$]/) { found("project-pnpm-unverified"); next }
+            sub(/^[ \t]+/, "", value)
+            f = substr(value, 1, 1)
+            if (f == dq || f == sq) {
+                sub(/[ \t]+$/, "", value)
+                if (length(value) < 2 || substr(value, length(value)) != f) { found("project-pnpm-unverified"); next }
+                value = substr(value, 2, length(value) - 2)
+            } else { sub(/[;#].*$/, "", value); sub(/[ \t]+$/, "", value) }
+            k = tolower(key)
+            # Settings that have pnpm download and run a Node.js of their choosing.
+            if (k ~ /^(use-node-version|node-version|node-mirror)/) { found("project-pnpm-unverified"); next }
+            if (k == "ca" || k == "cafile" || k ~ /:(ca|cafile)$/) found("project-pnpm-tls")
+            if ((k == "registry" || k ~ /^@[^:\/]+:registry$/) && wanted(host_of(value))) found("project-npmrc-insecure-registry")
+        }
+        END { print best }'
+}
+# While the npm user config is applied, the project's own settings must not
+# weaken TLS or send the requests that carry its credentials elsewhere. npm
+# ranks npm_config_* in its environment above the project's .npmrc, and pnpm
+# ranks pnpm_config_* above pnpm-workspace.yaml and .npmrc, so both get, for
+# every scan the file is applied to and whatever the project's files say:
+# strict-ssl=true; proxy and https-proxy null, which has them take
+# HTTPS_PROXY, HTTP_PROXY and NO_PROXY from the environment (the caller's
+# proxy) as without a setting; noproxy the caller's NO_PROXY, else ".invalid",
+# which matches no host (an empty value would leave the project's in place);
+# cafile a bundle of the CAs the scan trusts (SSL_CERT_FILE, which holds
+# BOMLENS_EXTRA_CA_CERTS, else the system bundle, with NODE_EXTRA_CA_CERTS
+# added), which npm uses in place of a project's ca. pnpm takes cafile only
+# from .npmrc files, never from its environment, so a project's own ca or
+# cafile cannot be replaced for pnpm. With that environment in place the
+# file is still not used (ignored) when npm resolves, in the project, a
+# registry or @scope:registry over http:// for a host the file holds
+# credentials for (project-npmrc-insecure-registry), or does not report what
+# it resolves (project-npm-unresolved); when pnpm may install the tree and its
+# files set ca or cafile (project-pnpm-tls), name such a host over http://, or
+# hold anything stage 1 does not read with certainty (project-pnpm-unverified);
+# or when the image has no CA bundle (no-ca-bundle). Stage 1 may still run the
+# project's own build code, as with Maven and Gradle builds, which can read the
+# file. The log names the project's keys, never their values.
+NPM_USERCONFIG_FILE="$SETTINGS_ROOT/npm/npmrc"
+NPM_USERCONFIG_REFUSED=""
+NPM_USERCONFIG_IGNORED=""
+NPM_CA_BUNDLE=""
+if [ -f "$NPM_USERCONFIG_FILE" ] && [ -r "$NPM_USERCONFIG_FILE" ]; then
+    NPM_USERCONFIG_REFUSED="$(npm_userconfig_problem "$NPM_USERCONFIG_FILE")"
+    if [ -n "$NPM_USERCONFIG_REFUSED" ]; then
+        log "npm: WARN: the mounted npm user config is refused and not used ($NPM_USERCONFIG_REFUSED); it may hold only //host/ credentials, an https registry, @scope:registry and resolution settings"
+    else
+        _nug_hosts="$(npm_userconfig_hosts "$NPM_USERCONFIG_FILE" | tr '\n' ' ')"
+        _nug_base=""
+        for _nug_f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+                /etc/ssl/ca-bundle.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/cert.pem; do
+            if [ -n "$_nug_f" ] && [ -f "$_nug_f" ] && [ -r "$_nug_f" ] && [ -s "$_nug_f" ]; then _nug_base="$_nug_f"; break; fi
+        done
+        if [ -n "$_nug_base" ] && NPM_CA_BUNDLE="$(mktemp "${TMPDIR:-/tmp}/bomlens-npm-ca.XXXXXX" 2>/dev/null)" \
+           && { cat "$_nug_base"; echo; if [ -n "${NODE_EXTRA_CA_CERTS:-}" ] && [ -r "$NODE_EXTRA_CA_CERTS" ]; then cat "$NODE_EXTRA_CA_CERTS"; fi; } > "$NPM_CA_BUNDLE" 2>/dev/null; then
+            _nug_np="${NO_PROXY:-${no_proxy:-}}"
+            [ -n "$_nug_np" ] || _nug_np=".invalid"
+            NPM_CONFIG_USERCONFIG="$NPM_USERCONFIG_FILE"
+            NPM_CONFIG_STRICT_SSL=true; NPM_CONFIG_PROXY=null; NPM_CONFIG_HTTPS_PROXY=null
+            NPM_CONFIG_NOPROXY="$_nug_np"; NPM_CONFIG_CAFILE="$NPM_CA_BUNDLE"
+            export NPM_CONFIG_USERCONFIG NPM_CONFIG_STRICT_SSL NPM_CONFIG_PROXY NPM_CONFIG_HTTPS_PROXY NPM_CONFIG_NOPROXY NPM_CONFIG_CAFILE
+            pnpm_config_strict_ssl=true; pnpm_config_proxy=null; pnpm_config_http_proxy=null; pnpm_config_https_proxy=null
+            pnpm_config_no_proxy="$_nug_np"; pnpm_config_noproxy="$_nug_np"
+            export pnpm_config_strict_ssl pnpm_config_proxy pnpm_config_http_proxy pnpm_config_https_proxy pnpm_config_no_proxy pnpm_config_noproxy
+            # With that environment in place, what npm resolves, then for a
+            # tree pnpm may install what its files say.
+            npm_project_npm_insecure "$_nug_hosts"
+            case $? in
+                0) NPM_USERCONFIG_IGNORED=project-npmrc-insecure-registry ;;
+                2) NPM_USERCONFIG_IGNORED=project-npm-unresolved ;;
+                *) if npm_project_pnpm_used; then NPM_USERCONFIG_IGNORED="$(npm_project_pnpm_problem "$_nug_hosts")"; fi ;;
+            esac
+        else
+            [ -z "$NPM_CA_BUNDLE" ] || rm -f "$NPM_CA_BUNDLE"
+            NPM_CA_BUNDLE=""
+            NPM_USERCONFIG_IGNORED=no-ca-bundle
+        fi
+        case "$NPM_USERCONFIG_IGNORED" in
+            "") log "npm: using the mounted npm user config (NPM_CONFIG_USERCONFIG)"
+                _nug_keys="$(npm_project_guarded_keys)"
+                [ -z "$_nug_keys" ] || log "npm: the project's .npmrc or pnpm-workspace.yaml sets $_nug_keys; while the mounted npm user config is applied, stage 1 sets strict-ssl=true, the proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY, and for npm the CA bundle the scan trusts in their place"
+                ;;
+            *)  unset NPM_CONFIG_USERCONFIG NPM_CONFIG_STRICT_SSL NPM_CONFIG_PROXY NPM_CONFIG_HTTPS_PROXY NPM_CONFIG_NOPROXY NPM_CONFIG_CAFILE \
+                    pnpm_config_strict_ssl pnpm_config_proxy pnpm_config_http_proxy pnpm_config_https_proxy pnpm_config_no_proxy pnpm_config_noproxy
+                [ -z "$NPM_CA_BUNDLE" ] || rm -f "$NPM_CA_BUNDLE"
+                NPM_CA_BUNDLE=""
+                case "$NPM_USERCONFIG_IGNORED" in
+                    project-npmrc-insecure-registry) _nug_why="the project's settings name a registry it holds credentials for over http://" ;;
+                    project-npm-unresolved) _nug_why="npm did not report the settings it resolves in the project" ;;
+                    project-pnpm-tls) _nug_why="the project sets ca or cafile for pnpm, which pnpm would use in place of the CAs the scan trusts" ;;
+                    project-pnpm-unverified) _nug_why="pnpm may install the tree, and a .npmrc or pnpm-workspace.yaml of the project holds settings stage 1 does not read with certainty" ;;
+                    *) _nug_why="this image has no CA bundle to give npm in place of a project's own" ;;
+                esac
+                log "npm: WARN: the mounted npm user config is not used ($NPM_USERCONFIG_IGNORED): $_nug_why"
+                ;;
+        esac
+    fi
+fi
+
 # The record of the mounted settings files (caller_config_set above). Maven's
 # are applied here, for every Maven stage 1 runs, or are not used when the
 # tree has no pom.xml or Gradle was chosen over Maven; Gradle's wait for the
 # Gradle step (not-reached until then), or are not used when the tree has no
-# root Gradle build for that step to copy them for.
+# root Gradle build for that step to copy them for. The npm user config is
+# applied when the tree has a package.json (outside node_modules), and is
+# refused with the reason its check gave.
 rm -f "$CALLER_CONFIG_FILE" "$CALLER_CONFIG_FILE.tmp" 2>/dev/null
 CALLER_CONFIG_STATE="$(mktemp "${TMPDIR:-/tmp}/bomlens-caller-config.XXXXXX" 2>/dev/null)" || CALLER_CONFIG_STATE=""
 if [ -n "$CALLER_CONFIG_STATE" ]; then
@@ -1894,6 +2274,10 @@ if [ -n "$CALLER_CONFIG_STATE" ]; then
        && [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o -type f -name pom.xml -print 2>/dev/null | head -1)" ]; then
         _cc_maven_build=1
     fi
+    _cc_npm_build=""
+    if [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o -type f -name package.json -print 2>/dev/null | head -1)" ]; then
+        _cc_npm_build=1
+    fi
     for _cc_role in $CALLER_CONFIG_ROLES; do
         case "$_cc_role" in
             maven-settings) _cc_p="$SETTINGS_ROOT/m2/settings.xml" ;;
@@ -1902,6 +2286,7 @@ if [ -n "$CALLER_CONFIG_STATE" ]; then
             gradle-init-script) _cc_p="$SETTINGS_ROOT/gradle/init.gradle" ;;
             gradle-init-script-kts) _cc_p="$SETTINGS_ROOT/gradle/init.gradle.kts" ;;
             gradle-init) _cc_p="$SETTINGS_ROOT/gradle/init.d" ;;
+            npm-userconfig) _cc_p="$NPM_USERCONFIG_FILE" ;;
         esac
         if [ "$_cc_role" = gradle-init ]; then
             # A folder: one entry per file in it.
@@ -1936,6 +2321,11 @@ if [ -n "$CALLER_CONFIG_STATE" ]; then
             case "$_cc_role" in
                 maven-*) if [ -n "$_cc_maven_build" ]; then caller_config_set "$_cc_role" "" applied
                          else caller_config_set "$_cc_role" "" not_used no-maven-build; fi ;;
+                npm-userconfig)
+                    if [ -n "$NPM_USERCONFIG_REFUSED" ]; then caller_config_set "$_cc_role" "" refused "$NPM_USERCONFIG_REFUSED"
+                    elif [ -n "$NPM_USERCONFIG_IGNORED" ]; then caller_config_set "$_cc_role" "" ignored "$NPM_USERCONFIG_IGNORED"
+                    elif [ -n "$_cc_npm_build" ]; then caller_config_set "$_cc_role" "" applied
+                    else caller_config_set "$_cc_role" "" not_used no-npm-build; fi ;;
                 *) if [ -n "$_cc_gradle_build" ]; then caller_config_set "$_cc_role" "" ignored not-reached
                    else caller_config_set "$_cc_role" "" not_used no-gradle-build; fi ;;
             esac

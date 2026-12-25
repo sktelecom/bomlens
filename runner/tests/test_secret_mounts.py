@@ -24,6 +24,8 @@ SETTINGS_SECURITY = "/bomlens-settings/m2/settings-security.xml"
 REF = SecretRef("scan-maven", "settings.xml")
 GRADLE_REF = SecretRef("scan-gradle", "gradle.properties")
 INIT_SCRIPT = "/bomlens-settings/gradle/init.gradle"
+NPMRC = "/bomlens-settings/npm/npmrc"
+NPM_REF = SecretRef("scan-npm", ".npmrc")
 
 
 class SecretBackend(FakeBackend):
@@ -52,7 +54,7 @@ class Policy(unittest.TestCase):
 
     def test_file_roles_take_a_secret(self):
         self.assertEqual(SECRET_FILE_ROLES, ("maven-settings", "maven-settings-security", "gradle-properties",
-                                             "gradle-init-script", "gradle-init-script-kts"))
+                                             "gradle-init-script", "gradle-init-script-kts", "npm-userconfig"))
         for role in SECRET_FILE_ROLES:
             policy = self.ws.policy(caller_mounts={role: REF})
             self.assertEqual(policy.secret_mount_roles, (role,))
@@ -61,6 +63,12 @@ class Policy(unittest.TestCase):
         for role in ("gradle-properties", "gradle-init-script", "gradle-init-script-kts"):
             self.assertEqual(self.ws.policy(caller_mounts={role: GRADLE_REF}).secret_mount_roles, (role,))
             self.assertEqual(self.ws.policy(caller_mounts={role: self.ws.root / "cfg" / "x"}).secret_mount_roles, ())
+
+    def test_the_npm_user_config_takes_a_secret_or_a_path(self):
+        self.assertEqual(self.ws.policy(caller_mounts={"npm-userconfig": NPM_REF}).secret_mount_roles,
+                         ("npm-userconfig",))
+        policy = self.ws.policy(caller_mounts={"npm-userconfig": self.ws.root / "cfg" / "npmrc"})
+        self.assertEqual(policy.secret_mount_roles, ())
 
     def test_every_secret_role_is_a_read_only_settings_file(self):
         from bomlens_runner.plan import CALLER_ROLES, GRADLE_FILE_ROLES, SETTINGS_ROLES
@@ -218,6 +226,41 @@ class Orchestration(unittest.TestCase):
         self.assertEqual(len(vols), 3)
         with_secret = [s.component for s in backend.specs if any(m.volume == b.VOLUME_SECRET for m in s.mounts)]
         self.assertEqual(with_secret, ["engine-stage1"])
+
+    def test_the_npm_user_config_from_a_secret_beside_the_existing_roles(self):
+        # The Maven and Gradle roles keep their mounts as before.
+        backend = SecretBackend(self.ws.root)
+        self.scan(backend, self.ws.policy(caller_mounts={"maven-settings": REF, "gradle-properties": self.gradle,
+                                                         "npm-userconfig": NPM_REF}))
+        spec = backend.spec("engine-stage1")
+        self.assertEqual(spec.secret_roles, ("maven-settings", "npm-userconfig"))
+        mounts = {m.target: m for m in spec.mounts}
+        self.assertEqual(mounts[NPMRC], b.MountSpec(NPMRC, b.VOLUME_SECRET, "", True, NPM_REF, "npm-userconfig"))
+        self.assertEqual(mounts[SETTINGS], b.MountSpec(SETTINGS, b.VOLUME_SECRET, "", True, REF, "maven-settings"))
+        self.assertEqual(mounts[GRADLE_PROPERTIES],
+                         b.MountSpec(GRADLE_PROPERTIES, b.VOLUME_WORKSPACE, "cfg/gradle.properties", True))
+        pod = job_manifest(spec, OPTS)["spec"]["template"]["spec"]
+        entry = {m["mountPath"]: m for m in pod["containers"][0]["volumeMounts"]}[NPMRC]
+        self.assertEqual((entry["readOnly"], entry["subPath"]), (True, SECRET_FILE))
+        vols = {v["name"]: v["secret"] for v in pod["volumes"] if "secret" in v}
+        self.assertEqual(vols[entry["name"]], {"secretName": "scan-npm", "optional": False, "defaultMode": 0o400,
+                                               "items": [{"key": ".npmrc", "path": SECRET_FILE, "mode": 0o400}]})
+        with_secret = [s.component for s in backend.specs if any(m.volume == b.VOLUME_SECRET for m in s.mounts)]
+        self.assertEqual(with_secret, ["engine-stage1"])
+        self.assertEqual(spec.env["BOMLENS_CALLER_CONFIG_ROLES"], "maven-settings gradle-properties npm-userconfig")
+
+    def test_the_npm_user_config_from_the_workspace(self):
+        npmrc = self.ws.root / "cfg" / "npmrc"
+        npmrc.write_text("//npm.corp.example/:_authToken=NPMTOK-1\n")
+        backend = SecretBackend(self.ws.root)
+        result = self.scan(backend, self.ws.policy(caller_mounts={"npm-userconfig": npmrc}))
+        mounts = {m.target: m for m in backend.spec("engine-stage1").mounts}
+        self.assertEqual(mounts[NPMRC], b.MountSpec(NPMRC, b.VOLUME_WORKSPACE, "cfg/npmrc", True))
+        self.assertFalse(any(m.volume == b.VOLUME_SECRET for s in backend.specs for m in s.mounts))
+        # Only stage 1 gets it.
+        self.assertEqual([s.component for s in backend.specs if any(m.target == NPMRC for m in s.mounts)],
+                         ["engine-stage1"])
+        self.assertNotIn("scan-npm", json.dumps(result.as_metadata()))
 
     def test_a_gradle_secret_name_and_key_stay_out_of_the_result(self):
         backend = SecretBackend(self.ws.root)
@@ -484,6 +527,18 @@ class Docker(unittest.TestCase):
         self.assertEqual(cli.calls, [])
         self.assertIn("gradle-properties", str(caught.exception))
         self.assertNotIn("scan-gradle", str(caught.exception))
+
+    def test_docker_refuses_an_npm_user_config_secret(self):
+        from test_docker import FakeCli
+        backend = DockerBackend(DockerOptions(workspace="scan-workspace"))
+        cli = FakeCli()
+        backend.cli = cli
+        with self.assertRaises(PolicyError) as caught:
+            run_source_scan(self.ws.policy(caller_mounts={"npm-userconfig": NPM_REF}), backend, scan_id="s1",
+                            project="demo", version="1.0", scan_dir=self.ws.scan_dir, source=self.ws.source)
+        self.assertEqual(cli.calls, [])
+        self.assertIn("npm-userconfig", str(caught.exception))
+        self.assertNotIn("scan-npm", str(caught.exception))
 
     def test_a_secret_mount_spec_is_refused_by_the_docker_backend(self):
         backend = DockerBackend(DockerOptions(workspace="scan-workspace"))
