@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a29c8c-23d7-7ecf-b8a1-65dae53a6066",
-  "CreatedAt": "2026-12-22T06:59:19.639972643Z",
+  "ReportID": "01a2ab27-602d-7de7-9f5e-e2f4db6abab1",
+  "CreatedAt": "2026-12-25T03:03:34.189913154Z",
   "ArtifactName": "SpringBootDemo_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -7529,6 +7529,71 @@
           ]
         },
         {
+          "VulnerabilityID": "CVE-2026-59414",
+          "VendorIDs": [
+            "GHSA-qrf8-rpgm-gx6r"
+          ],
+          "PkgID": "org.springframework.boot:spring-boot-autoconfigure:3.2.0",
+          "PkgName": "org.springframework.boot:spring-boot-autoconfigure",
+          "PkgIdentifier": {
+            "PURL": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar",
+            "UID": "97c563dfc17213f0",
+            "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar"
+          },
+          "InstalledVersion": "3.2.0",
+          "Status": "affected",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-59414",
+          "DataSource": {
+            "ID": "ghsa",
+            "Name": "GitHub Security Advisory Maven",
+            "URL": "https://github.com/advisories?query=type%3Areviewed+ecosystem%3Amaven"
+          },
+          "Fingerprint": "sha256:1740be702457b7ada0215daa5566db26d6997d5315ae9c146d2377e8cb848252",
+          "Title": "spring-boot: Possible authorization bypass due to mismatched path normalization",
+          "Description": "Request matchers created by EndpointRequest and PathRequest may not correctly handle paths with trailing slashes.\nThis may prevent security matching rules from having the intended effect and leave a path unintentionally unsecured.",
+          "Severity": "CRITICAL",
+          "CweIDs": [
+            "CWE-22"
+          ],
+          "VendorSeverity": {
+            "ghsa": 4,
+            "redhat": 3
+          },
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+              "V3Score": 9.1
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+              "V3Score": 9.1
+            }
+          },
+          "References": [
+            "https://access.redhat.com/security/cve/CVE-2026-59414",
+            "https://github.com/spring-projects/spring-boot",
+            "https://github.com/spring-projects/spring-boot/commit/7681ebe18ace1334adc395d802beed7681237b39",
+            "https://github.com/spring-projects/spring-boot/commit/a540dafae61eeb1312d7b9baa985be6cbc6914ff",
+            "https://github.com/spring-projects/spring-boot/releases/tag/v4.0.10",
+            "https://github.com/spring-projects/spring-boot/releases/tag/v4.1.3",
+            "https://nvd.nist.gov/vuln-metrics/cvss/v3-calculator?vector=AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N&version=3.1",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-59414",
+            "https://spring.io/security/cve-2026-59414",
+            "https://www.cve.org/CVERecord?id=CVE-2026-59414"
+          ],
+          "PublishedDate": "2026-12-02T08:17:45.42Z",
+          "LastModifiedDate": "2026-12-03T05:19:12.777Z",
+          "introducedBy": [
+            {
+              "name": "spring-boot-starter-web",
+              "version": "3.2.0",
+              "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar",
+              "direct": false
+            }
+          ]
+        },
+        {
           "VulnerabilityID": "CVE-2026-41711",
           "VendorIDs": [
             "GHSA-5vpf-xvv7-c8vh"
@@ -7649,6 +7714,71 @@
               "name": "spring-boot-starter-data-jpa",
               "version": "3.2.0",
               "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@3.2.0?type=jar",
+              "direct": false
+            }
+          ]
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59282",
+          "VendorIDs": [
+            "GHSA-96vf-qc2m-7q49"
+          ],
+          "PkgID": "org.springframework:spring-beans:6.1.1",
+          "PkgName": "org.springframework:spring-beans",
+          "PkgIdentifier": {
+            "PURL": "pkg:maven/org.springframework/spring-beans@6.1.1?type=jar",
+            "UID": "ea58eed311aa1b86",
+            "BOMRef": "pkg:maven/org.springframework/spring-beans@6.1.1?type=jar"
+          },
+          "InstalledVersion": "6.1.1",
+          "FixedVersion": "7.0.9",
+          "Status": "fixed",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-59282",
+          "DataSource": {
+            "ID": "ghsa",
+            "Name": "GitHub Security Advisory Maven",
+            "URL": "https://github.com/advisories?query=type%3Areviewed+ecosystem%3Amaven"
+          },
+          "Fingerprint": "sha256:1ce78b6ee6005a72d56d562ab500d075e51083f748d2d7f306a648acef647f0c",
+          "Title": "org.springframework:spring-beans: Spring Framework: Denial of Service via unbounded list growth in data binding",
+          "Description": "Spring Framework applications that use Spring's data binding infrastructure to apply user-supplied property paths onto a target object may be vulnerable to a Denial of Service (DoS) attack.\nSpring Framework 7.0.0 - 7.0.8\nSpring Framework 6.2.0 - 6.2.19\nSpring Framework 6.1.0 - 6.1.28\nSpring Framework 6.0.0 - 6.0.30\nSpring Framework 5.3.0 - 5.3.49\nSpring Framework 5.2.25.RELEASE and earlier",
+          "Severity": "HIGH",
+          "CweIDs": [
+            "CWE-400"
+          ],
+          "VendorSeverity": {
+            "ghsa": 3,
+            "redhat": 3
+          },
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            }
+          },
+          "References": [
+            "https://access.redhat.com/security/cve/CVE-2026-59282",
+            "https://advisory.echohq.com/cve/CVE-2026-59282",
+            "https://getsafety.com/vulnerabilities/SFTY-20260827-29984/CVE-2026-59282",
+            "https://github.com/spring-projects/spring-framework",
+            "https://github.com/spring-projects/spring-framework/commit/d186b381b989da493225b79629ef74ffb02bb3ab",
+            "https://github.com/spring-projects/spring-framework/releases/tag/v7.0.9",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-59282",
+            "https://spring.io/security/cve-2026-59282",
+            "https://www.cve.org/CVERecord?id=CVE-2026-59282"
+          ],
+          "PublishedDate": "2026-08-27T20:17:54.37Z",
+          "LastModifiedDate": "2026-09-02T17:02:04.76Z",
+          "introducedBy": [
+            {
+              "name": "spring-boot-starter-web",
+              "version": "3.2.0",
+              "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar",
               "direct": false
             }
           ]
@@ -8629,6 +8759,73 @@
           ],
           "PublishedDate": "2026-08-27T06:17:18.507Z",
           "LastModifiedDate": "2026-09-10T14:11:26.97Z",
+          "introducedBy": [
+            {
+              "name": "spring-boot-starter-web",
+              "version": "3.2.0",
+              "purl": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar",
+              "direct": false
+            }
+          ]
+        },
+        {
+          "VulnerabilityID": "CVE-2026-59313",
+          "VendorIDs": [
+            "GHSA-cqhh-73qg-8434"
+          ],
+          "PkgID": "org.springframework:spring-webmvc:6.1.1",
+          "PkgName": "org.springframework:spring-webmvc",
+          "PkgIdentifier": {
+            "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
+            "UID": "22eb37385193ee97",
+            "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
+          },
+          "InstalledVersion": "6.1.1",
+          "FixedVersion": "7.0.9",
+          "Status": "fixed",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-59313",
+          "DataSource": {
+            "ID": "ghsa",
+            "Name": "GitHub Security Advisory Maven",
+            "URL": "https://github.com/advisories?query=type%3Areviewed+ecosystem%3Amaven"
+          },
+          "Fingerprint": "sha256:e33b0d79f5fea15d2ddd6d06d0097bae5b9511f3663c12fed9689bcdb3d95bea",
+          "Title": "org.springframework/spring-webmvc: Spring MVC: Stream corruption via Server-Sent Events (SSE)",
+          "Description": "Spring MVC applications using the functional web framework are vulnerable to stream corruption when using Server-Sent Events (SSE).\nSpring Framework 7.0.0 - 7.0.8\nSpring Framework 6.2.0 - 6.2.19\nSpring Framework 6.1.0 - 6.1.28\nSpring Framework 6.0.0 - 6.0.30\nSpring Framework 5.3.0 - 5.3.49",
+          "Severity": "CRITICAL",
+          "CweIDs": [
+            "CWE-93"
+          ],
+          "VendorSeverity": {
+            "ghsa": 4,
+            "redhat": 2,
+            "ubuntu": 2
+          },
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 9.8
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L",
+              "V3Score": 6.5
+            }
+          },
+          "References": [
+            "https://access.redhat.com/security/cve/CVE-2026-59313",
+            "https://github.com/github/advisory-database/pull/9573",
+            "https://github.com/spring-projects/spring-framework",
+            "https://github.com/spring-projects/spring-framework/commit/35921cc01f81cc269b6048485ca665c7a814af37",
+            "https://github.com/spring-projects/spring-framework/commit/5abe6d3e5fb403cfb4bdf3d32e2583e9147eb039",
+            "https://github.com/spring-projects/spring-framework/issues/37065",
+            "https://github.com/spring-projects/spring-framework/releases/tag/v7.0.9",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-59313",
+            "https://spring.io/security/cve-2026-59313",
+            "https://www.cve.org/CVERecord?id=CVE-2026-59313"
+          ],
+          "PublishedDate": "2026-08-27T20:17:57.343Z",
+          "LastModifiedDate": "2026-08-31T18:04:07.453Z",
           "introducedBy": [
             {
               "name": "spring-boot-starter-web",

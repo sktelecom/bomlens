@@ -2,7 +2,7 @@
   "project": "FlaskDataService",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-22T06:57:55Z",
+  "generatedAt": "2026-12-25T03:02:09Z",
   "profile": "skt-submission",
   "untraceableComponents": 0,
   "checks": [
