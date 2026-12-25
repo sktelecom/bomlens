@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Go standard library, written as `pkg:github/golang/go@go<version>`, now carries the standard library purl as the scanner wrote it, and as releases before 1.15.13 wrote it (`pkg:golang/stdlib@<version>`), in a `bomlens:purl-alias` property. Its version form follows the scanner and may differ from what a given vulnerability tool prints. It is in CycloneDX output only.
+
 ### Fixed
 
 - A firmware scan whose read of a compiler mark or kernel banner fails keeps the findings of that file, unmarked and with a warning, where it used to skip the file and lose them.
