@@ -15860,6 +15860,22 @@ iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" 
               and ([.statements[] | select(.cve == "CVE-2024-11")][0].scope == "product")' "$VEXDIR/img-out.json" >/dev/null \
     && pass "import-vex accepts a VEX of the scanned image and matches pkg:golang/stdlib to pkg:github/golang/go" \
     || fail "image VEX import (rc=$irc): $iv" "$(cat "$VEXDIR/img-out.json" 2>/dev/null)"
+# Existing behaviour, not new code: a statement naming pkg:golang/stdlib (the purl
+# kept as bomlens:purl-alias) matches through stdlib_key, not through the property.
+cat > "$VEXDIR/alias-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"application","name":"app","version":"1","bom-ref":"app"}},
+ "components":[{"type":"library","name":"stdlib","version":"go1.22.1","purl":"pkg:github/golang/go@go1.22.1","bom-ref":"std",
+                "properties":[{"name":"bomlens:purl-alias","value":"pkg:golang/stdlib@v1.22.1"}]}]}
+JSON
+cat > "$VEXDIR/alias-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"application","name":"app","version":"1","bom-ref":"app"}},
+ "components":[{"bom-ref":"s","name":"other","version":"0","purl":"pkg:golang/stdlib@v1.22.1"}],
+ "vulnerabilities":[{"id":"CVE-2024-12","analysis":{"state":"not_affected"},"affects":[{"ref":"s"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/alias-bom.json" "$VEXDIR/alias-vex.json" "$VEXDIR/alias-out.json"); irc=$?
+[ "$irc" = "0" ] && jq -e '.statements[0].purl == "pkg:github/golang/go@go1.22.1" and .statements[0].state == "not_affected"' "$VEXDIR/alias-out.json" >/dev/null \
+    && pass "import-vex matches a statement that names the scanner's stdlib purl (existing behaviour)" \
+    || fail "alias VEX import (rc=$irc): $iv"
 # A merge of two image scans holds two scan targets. A VEX for one of them
 # says nothing about the other, so it is refused with a reason, not applied
 # product-wide; a product VEX with a ref to one target is not product scope.
