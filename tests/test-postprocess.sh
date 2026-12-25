@@ -4443,6 +4443,29 @@ ktd=$(jq -r '.checks[] | select(.id=="purl-type") | "\(.status)|\(.detail)"' "$W
 [ "$ktd" = "pass|0 undefined type(s)" ] && pass "defined purl types pass the type check" \
     || fail "purl-type on defined types = '$ktd', expected 'pass|0 undefined type(s)'"
 
+echo "== conformance: pkg:virtual is a defined type and requires a namespace =="
+# purl-spec added the virtual type in 2026-09 with a required namespace
+# (pkg:virtual/compiler/gcc@12). It is a defined type, and an identifier
+# without the namespace segment is reported by purl-namespace.
+jq '.components += [
+  {"type":"library","name":"gcc","version":"12","purl":"pkg:virtual/compiler/gcc@12"}
+]' "$FIX/good-cyclonedx.json" > "$WORK/virt-ok-cdx.json"
+bash "$LIB/validate-sbom.sh" "$WORK/virt-ok-cdx.json" "$WORK/vok" "supplier" >/dev/null 2>&1
+vok=$(jq -r '"\(.checks[]|select(.id=="purl-type")|"\(.status)|\(.detail)")|\(.checks[]|select(.id=="purl-namespace")|.status)"' "$WORK/vok_conformance.json")
+[ "$vok" = "pass|0 undefined type(s)|pass" ] && pass "pkg:virtual/compiler/gcc@12 is a defined type with its namespace" \
+    || fail "pkg:virtual with namespace = '$vok', expected 'pass|0 undefined type(s)|pass'"
+jq '.components += [
+  {"type":"library","name":"gcc","version":"12","purl":"pkg:virtual/gcc@12"}
+]' "$FIX/good-cyclonedx.json" > "$WORK/virt-nons-cdx.json"
+bash "$LIB/validate-sbom.sh" "$WORK/virt-nons-cdx.json" "$WORK/vns" "supplier" >/dev/null 2>&1
+vns=$(jq -r '"\(.checks[]|select(.id=="purl-type")|.status)|\(.checks[]|select(.id=="purl-namespace")|.status)"' "$WORK/vns_conformance.json")
+[ "$vns" = "pass|fail" ] && pass "pkg:virtual/gcc@12 fails purl-namespace" \
+    || fail "pkg:virtual without namespace = '$vns', expected 'pass|fail'"
+jq -e '.checks[] | select(.id=="purl-namespace") | .missing | index("pkg:virtual/gcc@12")' \
+    "$WORK/vns_conformance.json" >/dev/null \
+    && pass "purl-namespace missing list names pkg:virtual/gcc@12" \
+    || fail "purl-namespace missing list lacks pkg:virtual/gcc@12"
+
 echo "== conformance: an rpm/deb/apk namespace must be a distribution id, a version must look like one =="
 # A vendor name in the namespace slot (pkg:rpm/<company>/glibc) is well formed and
 # carries a namespace, so purl-namespace passes it; a version such as
