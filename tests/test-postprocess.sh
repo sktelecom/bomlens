@@ -14197,7 +14197,7 @@ for _r in $_rf_all; do
 done
 [ -n "$_rf_all" ] && [ -z "$_rf_miss" ] \
     && pass "every stage 1 reason is accepted by POSTPROCESS and has a CLI message and summary phrase ($(printf '%s' "$_rf_all" | tr '\n' ' '))" \
-    || fail "stage 1 reasons missing a POSTPROCESS or CLI entry:$_rf_miss" "$_rf_all"
+    || fail "stage 1 reasons missing a POSTPROCESS, CLI or summary entry:$_rf_miss" "$_rf_all"
 [ "$(bash -c '. "$1"; printf "npm error code E401\n" > "$2"; stage1_fail_reason true "$2" 1' _ "$DETECT" "$WORK/rf.log")" = oom ] \
     && pass "the OOM kill flag still comes first" || fail "oom no longer first" ""
 # How the source came in, from .scanmeta.json.
