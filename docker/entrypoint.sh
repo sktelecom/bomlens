@@ -1350,6 +1350,39 @@ case "$SCAN_MODE" in
         # Kubernetes job), or from an archive named with its scheme
         # (docker-archive:, oci-archive:, oci-dir:). A private registry takes
         # SYFT_REGISTRY_AUTH_* or a docker config file (DOCKER_CONFIG).
+        # Registry credentials from a Docker config file
+        # (BOMLENS_REGISTRY_AUTH_FILE, the engine runner's registry-auth role),
+        # checked by registry-auth.sh and recorded as the manifest's
+        # caller_config. Only the reads of the image are given DOCKER_CONFIG,
+        # its folder: syft below and Trivy in os-licenses.sh. The steps after
+        # them are not, so their requests to other services never carry the
+        # credentials.
+        IMAGE_DOCKER_CONFIG=""; ER_IMAGE_READ_ERROR=""
+        if [ -n "${BOMLENS_REGISTRY_AUTH_FILE:-}" ]; then
+            _ra_entry="$(bash "$LIBDIR/registry-auth.sh" "$BOMLENS_REGISTRY_AUTH_FILE")" || _ra_entry=""
+            jq -e '.role == "registry-auth" and (.status | type) == "string"' <<<"$_ra_entry" >/dev/null 2>&1 \
+                || _ra_entry='{"role":"registry-auth","status":"unreadable","reason":"check-failed"}'
+            _ra_req=false
+            case "${BOMLENS_REQUIRE_CALLER_CONFIG:-}" in 1|true) _ra_req=true ;; esac
+            ER_CALLER_CONFIG="$(jq -c --argjson req "$_ra_req" '{required: $req, entries: [.]}' <<<"$_ra_entry")"
+            ER_CALLER_CONFIG_STATE=ok
+            _ra_status="$(jq -r '.status' <<<"$_ra_entry")"
+            _ra_why="registry-auth: $_ra_status$(jq -r 'if .reason then " (\(.reason))" else "" end' <<<"$_ra_entry")"
+            if [ "$_ra_status" = applied ]; then
+                IMAGE_DOCKER_CONFIG="$(dirname "$BOMLENS_REGISTRY_AUTH_FILE")"
+                echo "[1/2] registry credentials for $(jq -r '.hosts | join(", ")' <<<"$_ra_entry")"
+            elif [ "$_ra_req" = true ]; then
+                echo "[ERROR] the registry credentials were not applied ($_ra_why), and BOMLENS_REQUIRE_CALLER_CONFIG is set, so the image is not read. The file must be a Docker config.json with an auths object, and no credsStore or credHelpers." >&2
+                er_record caller-config failed not_applied "$_ra_why"
+                exit 1
+            else
+                echo "[WARN] the registry credentials were not applied ($_ra_why): the image is read without them." >&2
+            fi
+            [ "$_ra_req" = true ] && er_record caller-config ok
+        fi
+        image_syft() {
+            if [ -n "$IMAGE_DOCKER_CONFIG" ]; then DOCKER_CONFIG="$IMAGE_DOCKER_CONFIG" syft "$@"; else syft "$@"; fi
+        }
         if [ -S /var/run/docker.sock ]; then
             echo "[1/2] syft: Docker image $TARGET_IMAGE"
         else
@@ -1374,7 +1407,7 @@ case "$SCAN_MODE" in
         # Each package's file list, to tell which files a package owns.
         PACKAGE_SYFT_JSON="$(mktemp 2>/dev/null)" && _img_extra+=(-o "syft-json=$PACKAGE_SYFT_JSON") || PACKAGE_SYFT_JSON=""
         _img_rc=0
-        syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
+        image_syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
             > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
         if [ "$_img_rc" -ne 0 ] && [ "${#_img_extra[@]}" -gt 0 ]; then
             # syft writes the SBOM before the template: a complete SBOM means
@@ -1383,7 +1416,7 @@ case "$SCAN_MODE" in
                 _img_rc=0
             else
                 _img_rc=0
-                syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+                image_syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
                     > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
             fi
             if [ "$_img_rc" -eq 0 ]; then
@@ -1392,16 +1425,32 @@ case "$SCAN_MODE" in
             fi
         fi
         if [ "$_img_rc" -ne 0 ]; then
+            # Why, for the manifest too (input.image.read_error), so a caller
+            # can tell a login to fix from an image name to fix.
             case "$TARGET_IMAGE" in
                 docker-archive:*|oci-archive:*|oci-dir:*)
+                    ER_IMAGE_READ_ERROR="archive-unreadable"
                     echo "[ERROR] syft could not read the image archive $TARGET_IMAGE: check that the path is mounted into the container and holds an image in that format." >&2 ;;
                 *)
                     # Not found and refused are different problems with different fixes.
                     if grep -qiE 'unauthorized|authentication required|pull access denied|denied:|requires authentication|\b40[13]\b' "$IMAGE_SYFT_LOG" 2>/dev/null; then
-                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG. With the CLI, running docker login and docker pull first also works." >&2
-                    elif grep -qiE 'manifest unknown|not found|no such (image|host)|name unknown|MANIFEST_UNKNOWN|repository does not exist' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="registry-auth-denied"
+                        if [ -n "$IMAGE_DOCKER_CONFIG" ]; then
+                            echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access with the registry credentials given (BOMLENS_REGISTRY_AUTH_FILE). Check that they are for this registry host and still valid, and that they may pull this repository." >&2
+                        else
+                            echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG. With the CLI, running docker login and docker pull first also works." >&2
+                        fi
+                    elif grep -qiE 'x509:|certificate signed by unknown authority|certificate is not (valid|trusted)|certificate has expired|failed to verify certificate' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="registry-tls"
+                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry's TLS certificate is not trusted. Behind a proxy that inspects TLS, or for a registry with its own CA, give the CA bundle in BOMLENS_EXTRA_CA_CERTS (the engine runner's extra_ca_file)." >&2
+                    elif grep -qiE 'no such host|connection refused|i/o timeout|network is unreachable|TLS handshake timeout' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="registry-unreachable"
+                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry could not be reached. Check the registry host, and the proxy (HTTPS_PROXY, NO_PROXY) of a network that needs one." >&2
+                    elif grep -qiE 'manifest unknown|not found|no such image|name unknown|MANIFEST_UNKNOWN|repository does not exist' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="image-not-found"
                         echo "[ERROR] syft could not read the image $TARGET_IMAGE: no image has that name or tag. Check the spelling, the tag and the registry host." >&2
                     else
+                        ER_IMAGE_READ_ERROR="read-failed"
                         echo "[ERROR] syft could not read the image $TARGET_IMAGE: it does not exist, or the registry needs credentials (SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG). With the CLI, pulling it first (docker pull) also works." >&2
                     fi ;;
             esac
@@ -1942,7 +1991,10 @@ case "$SCAN_MODE" in
             bash "$LIBDIR/os-licenses.sh" "$OUTPUT_FILE" "$SCAN_MODE" "$_osl_target" >/dev/null || true
             er_record os-licenses disabled
         else
-            _osl_out="$(bash "$LIBDIR/os-licenses.sh" "$OUTPUT_FILE" "$SCAN_MODE" "$_osl_target")" || _osl_rc=$?
+            # Trivy's read of the image takes the registry credentials syft
+            # was given (IMAGE_DOCKER_CONFIG), for this call only.
+            _osl_out="$(BOMLENS_IMAGE_DOCKER_CONFIG="${IMAGE_DOCKER_CONFIG:-}" \
+                bash "$LIBDIR/os-licenses.sh" "$OUTPUT_FILE" "$SCAN_MODE" "$_osl_target")" || _osl_rc=$?
             _osl_counts="$(printf '%s' "$_osl_out" | awk 'NF==2 {printf "{\"replaced\":%d,\"hashes_dropped\":%d}", $1, $2}')"
             case "$_osl_rc" in
                 0)

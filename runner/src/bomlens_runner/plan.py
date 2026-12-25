@@ -70,6 +70,13 @@ STAGE_ROLES = {
 # mounts it only when the caller's policy names a folder or file for it.
 PROVIDED_ROLES = frozenset(("source", "output", "plan-file", "guard-state", "trivy-db"))
 CALLER_ROLES = frozenset(MOUNT_ROLES) - PROVIDED_ROLES
+# The caller roles of an image scan (run_image_scan), which has no execution
+# plan: the runner mounts them in the image container itself, so they are
+# never in a plan. registry-auth is a Docker config file (config.json) with
+# the credentials for the registry of the image under scan, one file that may
+# also come from a Kubernetes Secret key (the .dockerconfigjson of an
+# imagePullSecret).
+IMAGE_SCAN_ROLES = ("registry-auth",)
 # The settings files stage 1 reports on (bomlens-stage1-config.json, the
 # manifest's caller_config): SETTINGS_ROLES without the Maven repository.
 CONFIG_REPORT_ROLES = ("maven-settings", "maven-settings-security", "gradle-properties", "gradle-init-script",

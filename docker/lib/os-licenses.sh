@@ -79,7 +79,14 @@ if [ "$has_deb" = true ] && [ "${BOMLENS_OS_LICENSES:-true}" != "false" ]; then
                 set -- rootfs "$@" --skip-dirs "${TARGET%/}/proc" --skip-dirs "${TARGET%/}/sys" \
                     --skip-dirs "${TARGET%/}/dev" --skip-dirs "${TARGET%/}/run" "$TARGET" ;;
         esac
-        trivy "$@" 2>"$TMP/err"
+        # A Docker config file of registry credentials (entrypoint.sh's
+        # registry-auth check accepted it) reaches Trivy's read of the image
+        # only, as DOCKER_CONFIG.
+        if [ "$MODE" = IMAGE ] && [ -n "${BOMLENS_IMAGE_DOCKER_CONFIG:-}" ]; then
+            DOCKER_CONFIG="$BOMLENS_IMAGE_DOCKER_CONFIG" trivy "$@" 2>"$TMP/err"
+        else
+            trivy "$@" 2>"$TMP/err"
+        fi
         trivy_rc=$?
         [ "$trivy_rc" -eq 0 ] && [ ! -s "$TMP/trivy.cdx.json" ] && trivy_rc=1
         [ "$trivy_rc" -ne 0 ] && tail -3 "$TMP/err" >&2

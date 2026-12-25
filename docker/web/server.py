@@ -830,6 +830,8 @@ def summarize_image_error_block(block):
         kind = "notfound"
     else:
         kind = classify_pull_failure(block, "exit")
+        if kind not in ("dns", "proxy", "timeout", "disk") and "the registry could not be reached" in first:
+            kind = "unreachable"
     prefix = "Could not read the image %s: " % ref
     if kind == "auth":
         return (prefix + "access was denied. The registry gives the same answer when the "
@@ -845,6 +847,8 @@ def summarize_image_error_block(block):
         return prefix + "there is no space left on the disk."
     if kind == "timeout":
         return prefix + "the registry did not answer in time."
+    if kind == "unreachable":
+        return prefix + "the registry could not be reached."
     return prefix + "the image does not exist, or the registry needs a login."
 
 

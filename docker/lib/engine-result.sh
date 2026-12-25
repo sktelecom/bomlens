@@ -411,21 +411,28 @@ er_finish() {
     # The image an IMAGE run read (image-digest.sh, set by entrypoint.sh once
     # syft has read it): the reference, the digest the later reads were pinned
     # to (null when it could not be resolved, or for an archive), the platform.
-    # A run that stopped before syft read the image has the reference only.
-    local image="null"
+    # A run that stopped before syft read the image has the reference only,
+    # and, when syft could not read it, why (read_error, set by entrypoint.sh).
+    local image="null" read_error=""
+    case "${ER_IMAGE_READ_ERROR:-}" in
+        registry-auth-denied|registry-tls|registry-unreachable|image-not-found|archive-unreadable|read-failed)
+            read_error="$ER_IMAGE_READ_ERROR" ;;
+    esac
     if [ "${SCAN_MODE:-}" = "IMAGE" ]; then
-        image="$(jq -c --arg ref "${TARGET_IMAGE:-}" '
+        image="$(jq -c --arg ref "${TARGET_IMAGE:-}" --arg re "$read_error" '
             def dig: if type == "string" and test("^sha256:[0-9a-f]{64}$") then . else null end;
             (if type == "object" then . else {} end) as $i
             | {reference: (if $ref == "" then null else $ref end),
                source: ($i.source // null),
                digest: ($i.digest | dig),
                platform: (if ($i.platform | type) == "string" then $i.platform else null end)}
-              + (if ($i.index_digest | dig) != null then {index_digest: ($i.index_digest | dig)} else {} end)' \
+              + (if ($i.index_digest | dig) != null then {index_digest: ($i.index_digest | dig)} else {} end)
+              + (if $re != "" then {read_error: $re} else {} end)' \
             <<<"${ER_INPUT_IMAGE:-"{}"}" 2>/dev/null)" || image=""
-        [ -n "$image" ] || image="$(jq -nc --arg ref "${TARGET_IMAGE:-}" '{reference: (if $ref == "" then null else $ref end), source: null, digest: null, platform: null}')"
+        [ -n "$image" ] || image="$(jq -nc --arg ref "${TARGET_IMAGE:-}" --arg re "$read_error" '{reference: (if $ref == "" then null else $ref end), source: null, digest: null, platform: null} + (if $re != "" then {read_error: $re} else {} end)')"
     fi
-    # The settings files the caller mounted into stage 1 (caller_config_read).
+    # The settings files the caller mounted into stage 1 (caller_config_read),
+    # or the registry credentials of an image scan (entrypoint.sh).
     local cc="null"
     if [ -n "${ER_CALLER_CONFIG:-}" ] && jq -e 'type == "object"' <<<"$ER_CALLER_CONFIG" >/dev/null 2>&1; then
         cc="$ER_CALLER_CONFIG"

@@ -40,7 +40,7 @@ from .errors import (BomLensError, ContainerStillRunning, ContractError, EngineE
                      PolicyError, ScanCancelled, ScanTimedOut)
 from .images import _split, check_image, image_target, require_allowed
 from .manifest import MANIFEST_NAME, CallerConfig, EngineResult, load_manifest
-from .masking import LogMasker, secret_values_from_settings
+from .masking import LogMasker, secret_values_from_docker_config, secret_values_from_settings
 from .plan import (CONFIG_REPORT_ROLES, PLAN_FILE, PLAN_FILES_DIR, PROXY_ENV_NAMES, STAGE_PASSTHROUGH_ALLOWED, Plan,
                    Stage, is_registry_env, load_plan)
 from .policy import IMAGE_SCAN_NAMES, RUNNER_OWNED, SCAN_OPTION_NAMES, RunnerPolicy, SecretRef
@@ -59,6 +59,10 @@ PLAN_FILE_MAX = 4 * 1024 * 1024
 TRIVY_DB_TARGET = "/trivy-db"
 GRYPE_DB_TARGET = "/grype-db"
 EXTRA_CA_TARGET = "/bomlens-ca/extra.pem"
+# Where an image scan mounts the caller's registry-auth file. syft and Trivy
+# read config.json in the folder DOCKER_CONFIG names, so the name is fixed.
+REGISTRY_AUTH_ROLE = "registry-auth"
+REGISTRY_AUTH_TARGET = "/bomlens-settings/registry/config.json"
 EXIT_NOT_RUN = 127
 
 _TRIVY_OFFLINE = {"TRIVY_SKIP_DB_UPDATE": "true", "TRIVY_SKIP_JAVA_DB_UPDATE": "true",
@@ -217,10 +221,18 @@ class RunResult:
 
     @property
     def caller_config(self) -> CallerConfig | None:
-        """What stage 1 did with each settings file in caller_mounts, from the
+        """What stage 1 did with each settings file in caller_mounts (for an
+        image scan, what the engine did with registry-auth), from the
         manifest; None when no settings file was mounted, or for an engine
-        before contract 1.5.0."""
+        before contract 1.5.0 (1.6.0 for an image scan)."""
         return self.manifest.caller_config if self.manifest else None
+
+    @property
+    def image_read_error(self) -> str | None:
+        """For an image scan whose image could not be read, why:
+        registry-auth-denied, registry-tls, registry-unreachable, image-not-found,
+        archive-unreadable or read-failed (contract 1.6.0); None otherwise."""
+        return self.manifest.image_read_error if self.manifest else None
 
     @property
     def contract_version(self) -> str | None:
@@ -245,6 +257,7 @@ class RunResult:
             "source_restored": self.source_restored,
             "stages": {k: vars(v).copy() for k, v in self.stages.items()},
             "caller_config": self.caller_config.as_dict() if self.caller_config else None,
+            "image_read_error": self.image_read_error,
         }
 
 
@@ -429,6 +442,12 @@ def _log_masker(policy: RunnerPolicy, backend: b.Backend, scan: "_Scan") -> LogM
             except PolicyError:
                 continue
     values += secret_values_from_settings(paths)
+    auth = policy.caller_mounts.get(REGISTRY_AUTH_ROLE)
+    if isinstance(auth, (str, os.PathLike)):
+        try:
+            values += secret_values_from_docker_config(scan.confined(Path(auth)))
+        except PolicyError:
+            pass
     resolve = getattr(backend, "secret_for_masking", None)
     if callable(resolve):
         for value in policy.stage1_env.values():
@@ -819,6 +838,16 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
     ref = image_target(target)
     if not policy.uid:
         raise PolicyError("an image scan runs as a non-root uid; set uid and gid")
+    auth = policy.caller_mounts.get(REGISTRY_AUTH_ROLE)
+    if isinstance(auth, SecretRef):
+        if not getattr(backend, "secret_mounts", False):
+            raise PolicyError(f"mount role {REGISTRY_AUTH_ROLE} comes from a Kubernetes Secret, which this backend "
+                              "does not mount; give a workspace path for it")
+        # The kubelet writes a Secret file for root, and for the Pod's
+        # fsGroup when there is one; the image scan runs as uid.
+        if not getattr(backend, "secret_group_read", False):
+            raise PolicyError(f"mount role {REGISTRY_AUTH_ROLE} comes from a Kubernetes Secret, which the image scan "
+                              "(a non-root uid) can read only through the Pod's fsGroup; set fs_group")
     backend.preflight()
     scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel)
     backend.remove_leftovers(scan_id)
@@ -836,6 +865,16 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
                 **scan.owner_env()})
     if policy.trivy_db is not None:
         env.update({"TRIVY_CACHE_DIR": TRIVY_DB_TARGET, **_TRIVY_OFFLINE})
+    # The registry credentials: a file mounted read-only, never a value in
+    # the env. The engine checks it, gives its folder to syft and Trivy as
+    # DOCKER_CONFIG for their reads of the image only, and reports it in
+    # caller_config.
+    if auth is not None:
+        mounts.append(b.MountSpec.from_secret(REGISTRY_AUTH_TARGET, auth, REGISTRY_AUTH_ROLE)
+                      if isinstance(auth, SecretRef) else scan.ws(Path(auth), REGISTRY_AUTH_TARGET, True))
+        env["BOMLENS_REGISTRY_AUTH_FILE"] = REGISTRY_AUTH_TARGET
+        if policy.require_caller_config:
+            env["BOMLENS_REQUIRE_CALLER_CONFIG"] = "true"
     outcome, _, rec = scan.run_or_cancel(
         "trivy", "engine-image", policy.images.engine.run_ref, user=scan.nonroot_user, workdir="/host-output",
         env=env, mounts=mounts,
@@ -844,4 +883,6 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
     if outcome.timed_out:
         raise ScanTimedOut("the image scan stopped at its time limit")
     result.manifest = _require_result(out_dir, outcome, "MODE=IMAGE")
+    if policy.require_caller_config and auth is not None:
+        _check_required_config(result, [REGISTRY_AUTH_ROLE])
     return result

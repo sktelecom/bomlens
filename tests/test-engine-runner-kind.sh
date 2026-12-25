@@ -11,7 +11,8 @@
 #   - a source scan of examples/nodejs: plan, stage 1, stage 2 as Jobs on a
 #     shared workspace volume, the result manifest checked, no Job or Pod
 #     left, the source tree unchanged;
-#   - an image scan of a small public image;
+#   - an image scan of a small public image, and one with registry-auth from
+#     an image pull secret;
 #   - the network labels: a Pod labelled network=none cannot reach the
 #     internet under the NetworkPolicy the guide describes, one labelled
 #     egress can (so the first check can fail).
@@ -356,6 +357,36 @@ set -e
 out="$(jq -r '.output_dir // empty' "$WORK/image.json")"
 jq -e '[.components[] | select(.name == "musl")] | length > 0' "$out/alpine_3.20_bom.json" >/dev/null 2>&1 \
     && pass "the image SBOM lists musl" || fail "the image SBOM does not list musl"
+
+# registry-auth from an image pull secret (kubernetes.io/dockerconfigjson,
+# key .dockerconfigjson). Its credentials are for a host that does not exist,
+# so the public image is still read without a login: this proves the Secret
+# is mounted where the engine looks, that the scan's non-root uid reads it
+# through fs_group, and that the engine checks and applies it. A registry
+# that needs a login is not part of this test.
+kubectl create secret docker-registry scan-pull -n "$NS" --docker-server=registry.kind.invalid \
+    --docker-username=kind --docker-password="$marker" >/dev/null
+mkdir -p "$WS/scan6"
+jq --argjson g "$(id -g)" '.caller_mounts = {"registry-auth": {"secret": {"name": "scan-pull", "key": ".dockerconfigjson"}}}
+    | .require_caller_config = true | .kubernetes.fs_group = $g' "$WORK/policy.json" > "$WORK/policy-pull.json"
+set +e
+runner image --policy "$WORK/policy-pull.json" --scan-id kind6 --scan-dir "$WS/scan6" --target alpine:3.20 \
+    --project alpine --version 3.20 > "$WORK/pull.json" 2> "$WORK/pull.log"
+rc=$?
+set -e
+pull_entry="$(jq -c '[.caller_config.entries[]? | [.role, .status, .hosts]]' "$WORK/pull.json" 2>/dev/null || true)"
+[ "$rc" = 0 ] && [ "$pull_entry" = '[["registry-auth","applied",["registry.kind.invalid"]]]' ] \
+    && pass "an image scan reads registry-auth from an image pull secret and applies it" \
+    || fail "registry-auth from a Secret: exit $rc, ${pull_entry:-no caller_config}" "$(cat "$WORK/pull.json"; tail -10 "$WORK/pull.log")"
+set +e
+grep -q -- "$marker" "$WORK/pull.json" "$WORK/pull.log"
+out_rc=$?
+docker exec "$node" grep -rq -- "$marker" /ws
+ws_rc=$?
+set -e
+[ "$out_rc" = 1 ] && [ "$ws_rc" = 1 ] && pass "the pull secret's password stays out of the runner output and the workspace" \
+    || fail "the pull secret's password was written out, or could not be searched (grep $out_rc, $ws_rc)"
+kubectl delete secret scan-pull -n "$NS" >/dev/null
 
 echo "== network labels =="
 probe() {  # probe <network label>
