@@ -827,23 +827,43 @@ unmark_prep_failed() {
     PREP_FAILED="$_upf"
 }
 
-# The user's Gradle settings (mounted under $SETTINGS_ROOT/gradle) go into
-# the Gradle user home this scan uses: the cache-gradle mount or, when that
-# cannot be written, $GRADLE_USER_HOME. A file the home already has is left
-# as it is and the mounted one is not used (cache-gradle may be a user's own
-# ~/.gradle), unless it is a copy another scan made of the same content: then
-# this scan shares it. Each scan lists the files it uses, with their checksums
-# and its start time, in its own .bomlens-settings-copied.<run id>. At the end,
-# on any exit, it removes its list and each listed file that still holds what
-# was copied and no other scan's list names. Several scans can share one
-# Gradle home at once, so these decisions are taken under a lock (a folder,
-# .bomlens-settings.lock, taken over when older than two minutes). A list
-# whose scan was killed cannot be told from one still running, so only a list
-# older than a day is cleaned up as if its scan had ended.
+# The user's Gradle settings (mounted read-only under $SETTINGS_ROOT/gradle)
+# reach Gradle through a Gradle user home of this scan's own, a new folder
+# under $TMPDIR (/tmp) that GRADLE_USER_HOME then names. gradle.properties,
+# init.gradle, init.gradle.kts and init.d/* there are symbolic links to the
+# mounted files; every other entry but daemon (wrapper, jdks, native, .tmp,
+# notifications and the rest) links to the Gradle home the scan would
+# otherwise use, the cache-gradle mount or $GRADLE_USER_HOME, so downloads
+# still land in that home. So do the caches, as a whole when only
+# gradle.properties is mounted. With a mounted init script, caches is a
+# folder of the scan's own instead, and so is each caches/<Gradle version>
+# (those the home has, and the versions the wrapper and GRADLE_HOME name,
+# made first with their transforms folder): Gradle keeps the build and init
+# scripts it compiles (string literals included) in
+# caches/<version>/groovy-dsl and kotlin-dsl (scripts and scripts-remapped in
+# older releases) and in caches/jars-*, and those stay in the scan's folders.
+# Every other entry there, as it is when the scan starts (modules-2 always),
+# is linked; a folder Gradle makes beside them during the scan (a
+# transforms-*, build-cache-* or modules-* folder in caches, any folder but
+# the compiled scripts in caches/<version>) is copied into the home's caches
+# at the end when the home has none by then. The mounted files are not copied
+# into the home. A settings file the home already has is linked instead and
+# the mounted one is not used (cache-gradle may be a user's own ~/.gradle);
+# init.d gets the home's scripts and the mounted ones whose names the home
+# does not use. The folder is removed on any exit, and goes with the
+# container.
+# Earlier releases copied the mounted files into the home, each scan listing
+# what it copied, with checksums and its start time, in
+# .bomlens-settings-copied.<run id> and removing them on exit, under a lock (a
+# folder, .bomlens-settings.lock, taken over when older than two minutes). A
+# file such a list names is a copy, not the user's own, so it is never
+# linked. A list older than a day is cleaned up as if its scan had ended,
+# here too, so a killed scan of an earlier release leaves nothing behind.
 GRADLE_SETTINGS_HOME=""
-GRADLE_SETTINGS_RUN_ID=""
+GRADLE_SETTINGS_OVERLAY=""
 GRADLE_SETTINGS_STALE_SECS=86400
 GRADLE_SETTINGS_LOCK_SECS=120
+GRADLE_SETTINGS_FILES="gradle.properties init.gradle init.gradle.kts"
 
 gradle_settings_lock() {
     _gl_dir="$GRADLE_SETTINGS_HOME/.bomlens-settings.lock"
@@ -890,15 +910,67 @@ gradle_settings_release() {
     rm -f "$1"
 }
 
-gradle_settings_copy() {
+# Link $1 (an entry of the Gradle home or a mounted file) as $2 in this
+# scan's Gradle home.
+gradle_settings_ln() {
+    ln -s "$1" "$GRADLE_SETTINGS_OVERLAY/$2" 2>/dev/null \
+        || log "gradle: could not link $1 into this scan's Gradle home"
+}
+
+# The home's settings file $1 (relative): the user's own when it exists and
+# no list of an earlier release names it.
+gradle_settings_own() {
+    { [ -e "$GRADLE_SETTINGS_HOME/$1" ] || [ -L "$GRADLE_SETTINGS_HOME/$1" ]; } \
+        && ! gradle_settings_shared "" "$1"
+}
+
+# Whether a caches entry named $1 holds compiled build or init scripts
+# (caches/<Gradle version>/groovy-dsl and kotlin-dsl; scripts and
+# scripts-remapped in older Gradle releases).
+gradle_settings_script_cache() {
+    case "$1" in groovy-dsl|kotlin-dsl|scripts|scripts-remapped) return 0 ;; esac
+    return 1
+}
+
+# The Gradle versions this scan may run, as far as they are known before the
+# first Gradle run: the project's wrapper and the image's Gradle (GRADLE_HOME).
+gradle_settings_versions() {
+    if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+        sed -n 's/^[[:space:]]*distributionUrl[[:space:]]*[=:].*gradle-\([0-9][0-9A-Za-z.]*\(-rc-[0-9]*\)\{0,1\}\)-[a-z]*\.zip.*/\1/p' \
+            gradle/wrapper/gradle-wrapper.properties | head -1
+    fi
+    case "${GRADLE_HOME:-}" in */[0-9]*.[0-9]*) printf '%s\n' "${GRADLE_HOME##*/}" ;; esac
+}
+
+# Copy the folder $1 to the name $2 (absent) beside where it goes: into a new
+# temporary folder there, without following links, then renamed with mv -T
+# (GNU coreutils and busybox, in every image), which never enters a folder
+# another scan made meanwhile. Anything that fails is left out.
+gradle_settings_keep() {
+    _gk_tmp=$(mktemp -d "${2%/*}/.bomlens-copy.XXXXXX" 2>/dev/null) || return 0
+    if cp -a "$1/." "$_gk_tmp/" 2>/dev/null && chmod 755 "$_gk_tmp" 2>/dev/null \
+        && [ ! -e "$2" ] && mv -T "$_gk_tmp" "$2" 2>/dev/null; then
+        log "gradle: the new ${2#"$GRADLE_SETTINGS_HOME/"} kept in $GRADLE_SETTINGS_HOME"
+    fi
+    rm -rf "$_gk_tmp"
+}
+
+gradle_settings_link() {
     [ -z "$GRADLE_SETTINGS_HOME" ] || return 0
     GRADLE_SETTINGS_HOME="${GRADLE_USER_HOME:-}"
     if [ -z "$GRADLE_SETTINGS_HOME" ]; then
         _gs_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
         GRADLE_SETTINGS_HOME="${_gs_acct:-/root}/.gradle"
     fi
+    _gs_mounted=""
+    for _gs_p in $GRADLE_SETTINGS_FILES; do
+        [ -f "${SETTINGS_ROOT:-}/gradle/$_gs_p" ] && _gs_mounted=1
+    done
+    for _gs_p in "${SETTINGS_ROOT:-}/gradle/init.d/"*; do
+        [ -f "$_gs_p" ] && _gs_mounted=1
+    done
     # Nothing mounted and no list to look at: nothing to do.
-    if [ ! -d "${SETTINGS_ROOT:-}/gradle" ]; then
+    if [ -z "$_gs_mounted" ]; then
         set -- "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*
         [ -f "$1" ] || return 0
     fi
@@ -906,53 +978,140 @@ gradle_settings_copy() {
         log "gradle: $GRADLE_SETTINGS_HOME cannot be written; the mounted Gradle settings are not used"
         return 0
     fi
-    GRADLE_SETTINGS_RUN_ID="$(hostname 2>/dev/null || echo h).$$.$(date +%s).$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' ')"
-    _gs_list="$GRADLE_SETTINGS_HOME/.bomlens-settings-copied.$GRADLE_SETTINGS_RUN_ID"
-    _gs_now=$(date +%s)
-    gradle_settings_lock
     # Lists a day old: their scans are taken to have ended.
-    for _gs_m in "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*; do
-        [ -f "$_gs_m" ] || continue
-        _gs_t=$(awk 'NR == 1 && $1 == "time" { print $2 }' "$_gs_m")
-        case "$_gs_t" in ""|*[!0-9]*) _gs_t=0 ;; esac
-        [ $((_gs_now - _gs_t)) -gt "$GRADLE_SETTINGS_STALE_SECS" ] && gradle_settings_release "$_gs_m"
+    set -- "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*
+    if [ -f "$1" ]; then
+        _gs_now=$(date +%s)
+        gradle_settings_lock
+        for _gs_m in "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*; do
+            [ -f "$_gs_m" ] || continue
+            _gs_t=$(awk 'NR == 1 && $1 == "time" { print $2 }' "$_gs_m")
+            case "$_gs_t" in ""|*[!0-9]*) _gs_t=0 ;; esac
+            [ $((_gs_now - _gs_t)) -gt "$GRADLE_SETTINGS_STALE_SECS" ] && gradle_settings_release "$_gs_m"
+        done
+        gradle_settings_unlock
+    fi
+    [ -n "$_gs_mounted" ] || return 0
+    if ! GRADLE_SETTINGS_OVERLAY=$(mktemp -d "${TMPDIR:-/tmp}/bomlens-gradle-home.XXXXXX" 2>/dev/null); then
+        GRADLE_SETTINGS_OVERLAY=""
+        log "gradle: no folder for this scan's Gradle home could be made; the mounted Gradle settings are not used"
+        return 0
+    fi
+    # What Gradle keeps in its home, made in the cache first so that it is
+    # linked and what Gradle downloads stays there.
+    for _gs_d in caches caches/modules-2 jdks native wrapper .tmp notifications; do
+        mkdir -p "$GRADLE_SETTINGS_HOME/$_gs_d" 2>/dev/null || true
     done
-    if [ -d "${SETTINGS_ROOT:-}/gradle" ]; then
-        printf 'time %s\n' "$_gs_now" > "$_gs_list"
-        for _gs_p in "$SETTINGS_ROOT/gradle/gradle.properties" "$SETTINGS_ROOT/gradle/init.gradle" \
-                "$SETTINGS_ROOT/gradle/init.gradle.kts" "$SETTINGS_ROOT/gradle/init.d/"*; do
+    for _gs_d in $(gradle_settings_versions); do
+        mkdir -p "$GRADLE_SETTINGS_HOME/caches/$_gs_d/transforms" 2>/dev/null || true
+    done
+    # Copies a scan could not finish (gradle_settings_keep), a day old.
+    find "$GRADLE_SETTINGS_HOME/caches" -mindepth 1 -maxdepth 2 -type d -name '.bomlens-copy.*' -mmin +1440 \
+        -prune -exec rm -rf {} + 2>/dev/null || true
+    # A mounted init script: Gradle compiles it into the caches.
+    _gs_init=""
+    for _gs_p in "${SETTINGS_ROOT:-}/gradle/init.gradle" "${SETTINGS_ROOT:-}/gradle/init.gradle.kts" \
+            "${SETTINGS_ROOT:-}/gradle/init.d/"*; do
+        [ -f "$_gs_p" ] && _gs_init=1
+    done
+    for _gs_e in "$GRADLE_SETTINGS_HOME"/* "$GRADLE_SETTINGS_HOME"/.[!.]* "$GRADLE_SETTINGS_HOME"/..?*; do
+        { [ -e "$_gs_e" ] || [ -L "$_gs_e" ]; } || continue
+        _gs_n="${_gs_e##*/}"
+        case " $GRADLE_SETTINGS_FILES init.d " in *" $_gs_n "*) continue ;; esac
+        # The daemon's registry and logs stay in the scan's home: build-prep
+        # stops its daemon at the end, so there is nothing to reuse.
+        case "$_gs_n" in .bomlens-settings-copied.*|.bomlens-settings.lock|daemon) continue ;; esac
+        if [ "$_gs_n" = caches ] && [ -n "$_gs_init" ] && [ -d "$_gs_e" ]; then
+            mkdir "$GRADLE_SETTINGS_OVERLAY/caches"
+            for _gs_c in "$_gs_e"/* "$_gs_e"/.[!.]*; do
+                { [ -e "$_gs_c" ] || [ -L "$_gs_c" ]; } || continue
+                _gs_cn="${_gs_c##*/}"
+                case "$_gs_cn" in
+                    jars-*|.bomlens-copy.*) continue ;;
+                    [0-9]*.[0-9]*)
+                        # caches/<Gradle version>: its own folder, every
+                        # entry linked but the compiled scripts.
+                        if [ -d "$_gs_c" ] && [ ! -L "$_gs_c" ]; then
+                            mkdir "$GRADLE_SETTINGS_OVERLAY/caches/$_gs_cn"
+                            for _gs_v in "$_gs_c"/* "$_gs_c"/.[!.]*; do
+                                { [ -e "$_gs_v" ] || [ -L "$_gs_v" ]; } || continue
+                                gradle_settings_script_cache "${_gs_v##*/}" && continue
+                                case "${_gs_v##*/}" in .bomlens-copy.*) continue ;; esac
+                                gradle_settings_ln "$_gs_v" "caches/$_gs_cn/${_gs_v##*/}"
+                            done
+                        fi
+                        continue ;;
+                esac
+                gradle_settings_script_cache "$_gs_cn" && continue
+                gradle_settings_ln "$_gs_c" "caches/$_gs_cn"
+            done
+            continue
+        fi
+        gradle_settings_ln "$_gs_e" "$_gs_n"
+    done
+    for _gs_f in $GRADLE_SETTINGS_FILES; do
+        if gradle_settings_own "$_gs_f"; then
+            gradle_settings_ln "$GRADLE_SETTINGS_HOME/$_gs_f" "$_gs_f"
+            [ ! -f "$SETTINGS_ROOT/gradle/$_gs_f" ] \
+                || log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
+        elif [ -f "$SETTINGS_ROOT/gradle/$_gs_f" ]; then
+            gradle_settings_ln "$SETTINGS_ROOT/gradle/$_gs_f" "$_gs_f"
+            log "gradle: using the mounted $_gs_f"
+        fi
+    done
+    if [ -d "$GRADLE_SETTINGS_HOME/init.d" ] || [ -d "$SETTINGS_ROOT/gradle/init.d" ]; then
+        mkdir "$GRADLE_SETTINGS_OVERLAY/init.d"
+        for _gs_e in "$GRADLE_SETTINGS_HOME/init.d"/* "$GRADLE_SETTINGS_HOME/init.d"/.[!.]*; do
+            { [ -e "$_gs_e" ] || [ -L "$_gs_e" ]; } || continue
+            gradle_settings_own "init.d/${_gs_e##*/}" || continue
+            gradle_settings_ln "$_gs_e" "init.d/${_gs_e##*/}"
+        done
+        for _gs_p in "$SETTINGS_ROOT/gradle/init.d/"*; do
             [ -f "$_gs_p" ] || continue
-            _gs_f="${_gs_p#"$SETTINGS_ROOT/gradle/"}"
-            _gs_sum=$(cksum < "$_gs_p" | tr ' ' '-')
-            if [ -e "$GRADLE_SETTINGS_HOME/$_gs_f" ]; then
-                if gradle_settings_shared "$_gs_list" "$_gs_f" \
-                    && [ "$(cksum < "$GRADLE_SETTINGS_HOME/$_gs_f" | tr ' ' '-')" = "$_gs_sum" ]; then
-                    printf '%s %s\n' "$_gs_sum" "$_gs_f" >> "$_gs_list"
-                    log "gradle: using the mounted $_gs_f (copied by a scan running alongside)"
-                else
-                    log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
-                fi
-            elif mkdir -p "$(dirname "$GRADLE_SETTINGS_HOME/$_gs_f")" 2>/dev/null \
-                && cp "$_gs_p" "$GRADLE_SETTINGS_HOME/$_gs_f" 2>/dev/null; then
-                printf '%s %s\n' "$_gs_sum" "$_gs_f" >> "$_gs_list"
-                log "gradle: using the mounted $_gs_f"
+            _gs_f="init.d/${_gs_p##*/}"
+            if [ -e "$GRADLE_SETTINGS_OVERLAY/$_gs_f" ] || [ -L "$GRADLE_SETTINGS_OVERLAY/$_gs_f" ]; then
+                log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
             else
-                log "gradle: could not copy the mounted $_gs_f into $GRADLE_SETTINGS_HOME; it is not used"
+                gradle_settings_ln "$_gs_p" "$_gs_f"
+                log "gradle: using the mounted $_gs_f"
             fi
         done
     fi
-    gradle_settings_unlock
+    export GRADLE_USER_HOME="$GRADLE_SETTINGS_OVERLAY"
 }
 
-# This scan's part of the clean-up: its own list only. Safe to call more
-# than once.
+# This scan's Gradle home goes. rm does not follow the links, so what they
+# point at stays. A Gradle process still ending may write into it meanwhile,
+# so it is tried a few times. Safe to call more than once.
 gradle_settings_remove() {
-    [ -n "${GRADLE_SETTINGS_RUN_ID:-}" ] || return 0
-    _gs_list="$GRADLE_SETTINGS_HOME/.bomlens-settings-copied.$GRADLE_SETTINGS_RUN_ID"
-    [ -f "$_gs_list" ] || return 0
-    gradle_settings_lock
-    gradle_settings_release "$_gs_list"
-    gradle_settings_unlock
+    [ -n "${GRADLE_SETTINGS_OVERLAY:-}" ] || return 0
+    # A data cache the home did not have when the scan started goes into the
+    # home's caches (gradle_settings_keep): a transforms-*, build-cache-* or
+    # modules-* folder in the scan's own caches, and a folder in its
+    # caches/<Gradle version> other than the compiled scripts. One the home
+    # has by then is left, and so are jars-* and the compiled scripts.
+    if [ -d "$GRADLE_SETTINGS_OVERLAY/caches" ] && [ ! -L "$GRADLE_SETTINGS_OVERLAY/caches" ] \
+        && [ -d "$GRADLE_SETTINGS_HOME/caches" ]; then
+        for _gsr_c in "$GRADLE_SETTINGS_OVERLAY/caches"/transforms-* "$GRADLE_SETTINGS_OVERLAY/caches"/build-cache-* \
+                "$GRADLE_SETTINGS_OVERLAY/caches"/modules-* "$GRADLE_SETTINGS_OVERLAY/caches"/[0-9]*.[0-9]*/*; do
+            [ -d "$_gsr_c" ] && [ ! -L "$_gsr_c" ] || continue
+            gradle_settings_script_cache "${_gsr_c##*/}" && continue
+            _gsr_to="$GRADLE_SETTINGS_HOME/caches/${_gsr_c#"$GRADLE_SETTINGS_OVERLAY/caches/"}"
+            { [ -e "$_gsr_to" ] || [ -L "$_gsr_to" ]; } && continue
+            case "${_gsr_to%/*}" in
+                "$GRADLE_SETTINGS_HOME/caches") ;;
+                *) [ ! -L "${_gsr_to%/*}" ] && mkdir -p "${_gsr_to%/*}" 2>/dev/null || continue ;;
+            esac
+            gradle_settings_keep "$_gsr_c" "$_gsr_to"
+        done
+    fi
+    _gsr_n=0
+    while [ -e "$GRADLE_SETTINGS_OVERLAY" ] && [ "$_gsr_n" -lt 5 ]; do
+        rm -rf "$GRADLE_SETTINGS_OVERLAY" 2>/dev/null || sleep 1
+        _gsr_n=$((_gsr_n + 1))
+    done
+    [ ! -e "$GRADLE_SETTINGS_OVERLAY" ] || log "gradle: $GRADLE_SETTINGS_OVERLAY could not be removed"
+    return 0
 }
 
 # The lock files written for a Node.js tree installed with no lock file
@@ -1222,7 +1381,7 @@ extra_ca_trust
 
 guard_snapshot
 # _pg_dir: the Poetry dependency-graph run's scratch folder, while it exists.
-# gradle_settings_remove: the user's Gradle settings copied for this scan.
+# gradle_settings_remove: this scan's own Gradle home (gradle_settings_link).
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
 trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
@@ -2788,7 +2947,7 @@ if { [ -f build.gradle ] || [ -f build.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN"
         fi
     fi
     # The user's Gradle settings, before the first Gradle run.
-    gradle_settings_copy
+    gradle_settings_link
     # The wrapper's Gradle from the mounted wrapper folder (see the gradle
     # user cache above).
     if [ -n "${GRADLE_OFFLINE_ARG:-}" ]; then gradle_wrapper_offline; else gradle_wrapper_online; fi
@@ -2959,18 +3118,20 @@ ARTIFACTS_GRADLE
 fi
 
 # A root Gradle build that did not reach the Gradle step above (no gradle
-# command; cdxgen may still run ./gradlew) gets the settings copied here.
+# command; cdxgen may still run ./gradlew) gets the settings here.
 if { [ -f build.gradle ] || [ -f build.gradle.kts ] || [ -f settings.gradle ] || [ -f settings.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN" != maven ]; then
-    gradle_settings_copy
+    gradle_settings_link
 fi
 
 # cdxgen reads the POMs Gradle downloaded (licenses when its own POM request
 # fails) from $HOME/.gradle unless GRADLE_CACHE_DIR or GRADLE_USER_HOME says
 # otherwise, while Gradle uses the account's home (/root, where the CLI mounts
 # BomLens's Gradle cache) and HOME is /tmp/sbomhome. So it is pointed at
-# Gradle's own cache. A GRADLE_CACHE_DIR the caller set is kept.
+# Gradle's own cache, the home itself rather than this scan's links to it
+# (gradle_settings_link). A GRADLE_CACHE_DIR the caller set is kept.
 if [ -z "${GRADLE_CACHE_DIR:-}" ]; then
     _gcd_home="${GRADLE_USER_HOME:-}"
+    [ -z "${GRADLE_SETTINGS_OVERLAY:-}" ] || _gcd_home="$GRADLE_SETTINGS_HOME"
     if [ -z "$_gcd_home" ]; then
         _gcd_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
         _gcd_home="${_gcd_acct:-/root}/.gradle"
