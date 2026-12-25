@@ -7,6 +7,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -262,6 +263,35 @@ class Masking(Base):
         # A value that begins another leaves no tail of the longer one.
         both = LogMasker(["TOKEN-ABCD", "TOKEN-ABCD-EXTRA"])
         self.assertEqual(both("x TOKEN-ABCD-EXTRA y TOKEN-ABCD z"), "x *** y *** z")
+
+    def test_overlapping_values_leave_no_tail(self):
+        mask = LogMasker(["abcd-1234", "1234-secretvalue"])
+        self.assertEqual(mask("x abcd-1234-secretvalue y"), "x *** y")
+        self.assertEqual(mask("x ABCD-1234-SecretValue y"), "x *** y")
+        # Overlapping matches of one value, and touching ones, become one ***.
+        self.assertEqual(LogMasker(["abab"])("x ababab y"), "x *** y")
+        self.assertEqual(LogMasker(["TOKEN-A1", "TOKEN-B2"])("TOKEN-A1TOKEN-B2."), "***.")
+
+    def test_case_is_ignored_with_characters_outside_ascii(self):
+        # KELVIN SIGN and dotless i match k and i when case is ignored.
+        mask = LogMasker(["token-kilo-abc"])
+        self.assertEqual(mask("x TO\u212aEN-\u212aILO-ABC y"), "x *** y")
+        self.assertEqual(mask("\u0130 tokEN-k\u0131lo-abc"), "\u0130 ***")
+        self.assertEqual(LogMasker(["p\u00e4ssw\u00f6rd-xyz"])("a P\u00c4SSW\u00d6RD-XYZ b"), "a *** b")
+        self.assertEqual(LogMasker(["\u00e4\u00e4\u00e4\u00e4"])("1 \u00c4\u00e4\u00c4\u00e4 2"), "1 *** 2")
+
+    def test_many_values_on_a_long_line_stay_fast(self):
+        values = [f"https://deploy:Secret{i}x@repo.corp.example/npm/group{i}/" for i in range(256)]
+        mask = LogMasker(values)
+        line = ("get https://repo.corp.example/npm/other https://repo.corp.example/npm/group7 0123 "
+                * 13000)[: 1 << 20]
+        start = time.monotonic()
+        out = mask(line)
+        # About a second here; the bound only catches a return to a cost per
+        # position and value.
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertNotIn("group7", out)
+        self.assertIn("npm/other", out)
 
     def test_encoded_forms_of_a_value_are_masked(self):
         mask = LogMasker(["p@ss w/rd\"9"])

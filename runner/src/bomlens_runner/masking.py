@@ -154,17 +154,15 @@ def _url_forms(value: str) -> list[str]:
     return out
 
 
-def _with_parts(value: str) -> list[str]:
-    """A value and the other forms a tool may print it in (_url_forms for a
-    URL), each also URL-encoded and JSON-escaped."""
-    parts = [value] + _url_forms(value)
+def _encoded(part: str) -> list[str]:
+    """A part of a value (the value, or one of its _url_forms), also
+    URL-encoded and JSON-escaped."""
     out: list[str] = []
-    for part in parts:
-        for form in (part, urllib.parse.quote(part, safe=""), urllib.parse.quote_plus(part, safe=""),
-                     urllib.parse.quote(part, safe="/:"), json.dumps(part)[1:-1],
-                     json.dumps(part, ensure_ascii=False)[1:-1]):
-            if form not in out:
-                out.append(form)
+    for form in (part, urllib.parse.quote(part, safe=""), urllib.parse.quote_plus(part, safe=""),
+                 urllib.parse.quote(part, safe="/:"), json.dumps(part)[1:-1],
+                 json.dumps(part, ensure_ascii=False)[1:-1]):
+        if form not in out:
+            out.append(form)
     return out
 
 
@@ -236,21 +234,114 @@ def secret_values_from_settings(paths: Iterable[Path]) -> list[str]:
     return out
 
 
+# The characters that match an ASCII letter when case is ignored (KELVIN
+# SIGN, LONG S, the dotted and dotless I), as that letter. U+0130 is also the
+# one character whose lowercase is longer, so after this line.lower() keeps
+# the positions of line.
+_CASE_SPECIALS = str.maketrans({"\u212a": "k", "\u017f": "s", "\u0130": "i", "\u0131": "i"})
+_ANCHOR = re.compile(r"[A-Za-z0-9]+")
+
+
+def _anchor(part: str) -> str | None:
+    """The longest run of ASCII letters and digits in a part, lowercased.
+    Every form of the part (URL-encoded, JSON-escaped) holds it, so a line
+    without it cannot hold any of them."""
+    runs = _ANCHOR.findall(part)
+    return max(runs, key=len).lower() if runs else None
+
+
+class _Group:
+    """The forms of the parts that share an anchor."""
+
+    def __init__(self) -> None:
+        self.forms: list[str] = []
+        self.ascii: list[str] = []
+        self.other: re.Pattern | None = None
+
+    def done(self) -> None:
+        self.forms.sort(key=lambda v: (-len(v), v))
+        self.ascii = [f.lower() for f in self.forms if f.isascii()]
+        other = [f for f in self.forms if not f.isascii()]
+        self.other = _lookahead(other)
+
+
+def _lookahead(forms: list[str]) -> re.Pattern | None:
+    # A lookahead finds a match at every position, so overlapping matches are
+    # all found; the longest form first gives the longest match there.
+    if not forms:
+        return None
+    return re.compile("(?=(" + "|".join(re.escape(f) for f in forms) + "))", re.IGNORECASE)
+
+
+def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1]:
+            if end > out[-1][1]:
+                out[-1] = (out[-1][0], end)
+        else:
+            out.append((start, end))
+    return out
+
+
 class LogMasker:
-    """Every listed value (in each of its forms, _with_parts) replaced
-    wherever it appears, ignoring case, the longest first so that a value
-    that begins another leaves no tail; then mask_line."""
+    """Every listed value (itself and its _url_forms, each in its _encoded forms) replaced
+    wherever it appears, ignoring case. The places every form matches are
+    found first and joined where they overlap or touch, then each joined
+    place is replaced once, so values that overlap leave no tail. Then
+    mask_line.
+
+    A form is looked for only when its part's anchor (_anchor) is in the
+    line, which keeps the cost of a line close to that of the values it
+    holds."""
 
     def __init__(self, values: Iterable[str] = ()):
-        kept = sorted({p for v in values if isinstance(v, str) for p in _with_parts(v) if len(p) >= MIN_VALUE_LENGTH},
-                      key=lambda v: (-len(v), v))
-        self._values = re.compile("|".join(re.escape(v) for v in kept), re.IGNORECASE) if kept else None
+        groups: dict[str | None, _Group] = {}
+        seen: set[str] = set()
+        for v in values:
+            if not isinstance(v, str):
+                continue
+            for part in [v] + _url_forms(v):
+                forms = [f for f in _encoded(part) if len(f) >= MIN_VALUE_LENGTH and f not in seen]
+                if not forms:
+                    continue
+                seen.update(forms)
+                groups.setdefault(_anchor(part), _Group()).forms.extend(forms)
+        for g in groups.values():
+            g.done()
+        self._always = groups.pop(None, None)
+        self._groups = list(groups.items())
+
+    def _spans(self, line: str) -> list[tuple[int, int]]:
+        # An ASCII form matches line, ignoring case, exactly where its
+        # lowercase is in this text, at the same positions.
+        lowered = line.translate(_CASE_SPECIALS).lower()
+        groups = [g for a, g in self._groups if a in lowered]
+        if self._always is not None:
+            groups.append(self._always)
+        spans: list[tuple[int, int]] = []
+        for g in groups:
+            for f in g.ascii:
+                i = lowered.find(f)
+                while i >= 0:
+                    spans.append((i, i + len(f)))
+                    i = lowered.find(f, i + 1)
+            if g.other is not None:
+                spans += [(m.start(), m.end(1)) for m in g.other.finditer(line)]
+        return spans
 
     def __call__(self, line: str) -> str:
         # The listed values first: a log rule could otherwise mask part of one
         # (the user part of a listed URL) and leave the rest.
-        if self._values is not None:
-            line = self._values.sub(MASK, line)
+        if self._groups or self._always is not None:
+            spans = _merge(self._spans(line))
+            if spans:
+                pieces, last = [], 0
+                for start, end in spans:
+                    pieces += [line[last:start], MASK]
+                    last = end
+                pieces.append(line[last:])
+                line = "".join(pieces)
         return mask_line(line)
 
     def __repr__(self) -> str:
