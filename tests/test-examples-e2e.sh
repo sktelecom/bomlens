@@ -38,6 +38,32 @@ fi
 ALL_PROJECTS=(java-maven java-gradle nodejs python go ruby php rust dotnet swift)
 if [ -n "${ONLY:-}" ]; then read -r -a PROJECTS <<< "$ONLY"; else PROJECTS=("${ALL_PROJECTS[@]}"); fi
 
+# On a GitHub-hosted runner the language images each example pulls stay on
+# disk until the job ends, and together they no longer fit. There, remove the
+# images an example pulled once it is checked, so only one is on disk at a
+# time. cdxgen's language images are removed too when an earlier test pulled
+# them, since they can be pulled again. BOMLENS_E2E_REMOVE_PULLED_IMAGES=1 does
+# the same elsewhere.
+remove_pulled=0
+if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || [ "${BOMLENS_E2E_REMOVE_PULLED_IMAGES:-0}" = "1" ]; then
+    remove_pulled=1
+fi
+images_before="$(docker images -q --no-trunc 2>/dev/null | sort -u)"
+scanner_id="$(docker image inspect -f '{{.Id}}' "$SCANNER_IMG" 2>/dev/null)"
+remove_pulled_images() {
+    [ "$remove_pulled" = "1" ] || return 0
+    local id
+    for id in $(docker images -q --no-trunc 2>/dev/null | sort -u); do
+        [ "$id" = "$scanner_id" ] && continue
+        printf '%s\n' "$images_before" | grep -qxF "$id" && continue
+        docker image rm -f "$id" >/dev/null 2>&1 || true
+    done
+    docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
+        | grep '^ghcr\.io/cdxgen/' | while read -r ref; do
+            docker image rm "$ref" >/dev/null 2>&1 || true
+        done
+}
+
 echo "=================================================="
 echo " BomLens Examples E2E  (image: $SCANNER_IMG)"
 echo " projects: ${PROJECTS[*]}"
@@ -115,6 +141,7 @@ for proj in "${PROJECTS[@]}"; do
         fail "$proj: security report"
     fi
     rm -rf "$w"
+    remove_pulled_images
 done
 
 echo ""
