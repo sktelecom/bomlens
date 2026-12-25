@@ -474,9 +474,22 @@ class KubernetesBackend:
                 if pod.get("status", {}).get("phase") == "Failed" and not cs:
                     outcome.start_error = "Kubernetes: the Pod failed before its container started"
                     return outcome
-                if self.clock() - created > spec.pull_timeout:
-                    outcome.start_error = (f"Kubernetes: {reason}" if reason in _PULL_WAIT
-                                           else "Kubernetes: the Pod did not start in time")
+                ready = _ready_to_start(pod)
+                waited = self.clock() - created
+                if ready is False and spec.mount_timeout is not None and waited > spec.mount_timeout:
+                    outcome.start_error = (
+                        "Kubernetes: the Pod did not start in time (mount problem: the volumes of "
+                        f"{', '.join(spec.secret_roles)} were not set up after {spec.mount_timeout} s; "
+                        "is the Secret or its key missing?)")
+                    return outcome
+                if waited > spec.pull_timeout:
+                    base = (f"Kubernetes: {reason}" if reason in _PULL_WAIT
+                            else "Kubernetes: the Pod did not start in time")
+                    if ready is True:
+                        base += " (image problem)"
+                    elif ready is False:
+                        base += " (mount problem: the volumes or the Pod sandbox were not set up)"
+                    outcome.start_error = base
                     return outcome
             self.sleep(self.opts.poll_interval)
 
@@ -580,6 +593,18 @@ class _Follower:
                 on_line(self.queue.get_nowait())
             except queue.Empty:
                 return
+
+
+def _ready_to_start(pod: dict) -> bool | None:
+    """The Pod's PodReadyToStartContainers condition: False while the kubelet
+    still mounts its volumes or sets up its sandbox, True once the image pull
+    and container creation can begin, None when the cluster does not report
+    it (before Kubernetes 1.29, or with its feature gate off)."""
+    status = pod.get("status") if isinstance(pod, dict) else None
+    for c in (status.get("conditions") or []) if isinstance(status, dict) else []:
+        if isinstance(c, dict) and c.get("type") == "PodReadyToStartContainers":
+            return {"True": True, "False": False}.get(c.get("status"))
+    return None
 
 
 def _eviction(pod: dict) -> str | None:

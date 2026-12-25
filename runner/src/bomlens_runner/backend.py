@@ -49,10 +49,12 @@ class MountSpec:
     read_only: bool
     # The Secret key a VOLUME_SECRET mount is, and None for any other volume.
     secret: SecretRef | None = None
+    # The caller role a VOLUME_SECRET mount is for, to name it in an error.
+    role: str = ""
 
     @classmethod
-    def from_secret(cls, target: str, ref: SecretRef) -> "MountSpec":
-        return cls(target, VOLUME_SECRET, "", True, ref)
+    def from_secret(cls, target: str, ref: SecretRef, role: str = "") -> "MountSpec":
+        return cls(target, VOLUME_SECRET, "", True, ref, role)
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,14 @@ class ContainerSpec:
     # node-local scratch (tmpfs, emptyDir) may ignore it.
     scratch_subpath: str = ""
     pull_timeout: int = 1800
+    # How long a container with Secret mounts may wait for its volumes before
+    # it is given up as a mount problem; None waits as long as for the image.
+    mount_timeout: int | None = None
+
+    @property
+    def secret_roles(self) -> tuple[str, ...]:
+        """The caller roles of the Secret mounts, for an error message."""
+        return tuple(m.role or "a Secret" for m in self.mounts if m.volume == VOLUME_SECRET)
 
 
 @dataclass(frozen=True)

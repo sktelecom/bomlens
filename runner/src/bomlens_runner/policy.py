@@ -94,6 +94,9 @@ class Timeouts:
     image: int = 1800
     chown: int = 300
     pull: int = 1800
+    # On Kubernetes, how long stage 1 with a Secret in caller_mounts waits for
+    # its volumes (a missing Secret or key keeps them from being set up).
+    mount: int = 120
 
     def __post_init__(self):
         for name in self.__dataclass_fields__:

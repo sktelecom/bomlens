@@ -360,7 +360,9 @@ class _Scan:
             workdir=workdir, env=dict(env), mounts=tuple(m for m in mounts if m is not None), network=network,
             read_only_root=read_only_root, capabilities=tuple(self.policy.root_capabilities) if root else (),
             limits=self.policy.limits, timeout=timeout, labels=labels,
-            scratch_subpath=self.subpath(scratch), pull_timeout=self.policy.timeouts.pull)
+            scratch_subpath=self.subpath(scratch), pull_timeout=self.policy.timeouts.pull,
+            mount_timeout=self.policy.timeouts.mount if any(
+                m is not None and m.volume == b.VOLUME_SECRET for m in mounts) else None)
         log = _Log(self.on_log, stage)
         record = StageRecord(container=name, image=image, started_at=_now())
         try:
@@ -636,7 +638,7 @@ def _stage1_mounts(scan: _Scan, s1: Stage, source: Path, out_dir: Path, files_di
             if isinstance(source, SecretRef):
                 # RunnerPolicy took a Secret only for a one-file settings
                 # role, which the plan check keeps read-only.
-                mounts.append(b.MountSpec.from_secret(m.target, source))
+                mounts.append(b.MountSpec.from_secret(m.target, source, m.role))
             else:
                 mounts.append(scan.ws(Path(source), m.target, m.read_only))
     return mounts

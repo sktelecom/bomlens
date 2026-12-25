@@ -239,16 +239,20 @@ marker="kind-secret-marker-$$"
 printf '<settings><!-- %s --></settings>\n' "$marker" > "$WORK/settings.xml"
 kubectl create secret generic scan-maven -n "$NS" --from-file=settings.xml="$WORK/settings.xml" >/dev/null
 rm -f "$WORK/settings.xml"
-mkdir -p "$WS/scan4"
+mkdir -p "$WS/scan4" "$WS/config"
 cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan4/src"
-jq '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}}}' \
-    "$WORK/policy.json" > "$WORK/policy-secret.json"
+# gradle-properties comes from a workspace path in the same policy, so one
+# Job carries a Secret mount and a workspace file mount.
+printf 'org.gradle.daemon=false\n' > "$WS/config/gradle.properties"
+jq --arg gp "$WS/config/gradle.properties" \
+    '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}},
+                       "gradle-properties": $gp}' "$WORK/policy.json" > "$WORK/policy-secret.json"
 set +e
 runner source --policy "$WORK/policy-secret.json" --scan-id kind4 --scan-dir "$WS/scan4" --source "$WS/scan4/src" \
     --project demo --version 1.0 > "$WORK/secret.json" 2> "$WORK/secret.log"
 rc=$?
 set -e
-[ "$rc" = 0 ] && pass "a scan with a Secret settings file exits 0" \
+[ "$rc" = 0 ] && pass "a scan with a Secret settings file and a workspace settings file exits 0" \
     || fail "Secret settings scan exit $rc" "$(cat "$WORK/secret.json"; tail -20 "$WORK/secret.log")"
 grep -q '^\[cdxgen\] .*maven: using the mounted settings.xml' "$WORK/secret.log" \
     && pass "stage 1 found the settings file from the Secret" \
@@ -266,19 +270,31 @@ set -e
     || fail "the Secret's value reached the runner output, or it could not be searched (grep $out_rc)"
 [ "$ws_rc" = 1 ] && pass "the Secret's value stays out of the workspace" \
     || fail "the Secret's value reached the workspace, or it could not be searched (grep $ws_rc)"
-# A key the Secret does not have keeps stage 1 from starting; the runner
-# records it as a start error once the pull time limit has passed.
+# A key the Secret does not have keeps the kubelet from setting up the
+# volume, so the Pod's PodReadyToStartContainers condition stays False. The
+# runner gives stage 1 up as a mount problem after timeouts.mount, long
+# before timeouts.pull.
 mkdir -p "$WS/scan5"
 cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan5/src"
 jq '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "missing.xml"}}}
-    | .timeouts = {"pull": 60}' "$WORK/policy.json" > "$WORK/policy-missing.json"
+    | .timeouts = {"pull": 900, "mount": 30}' "$WORK/policy.json" > "$WORK/policy-missing.json"
 set +e
 runner source --policy "$WORK/policy-missing.json" --scan-id kind5 --scan-dir "$WS/scan5" --source "$WS/scan5/src" \
     --project demo --version 1.0 > "$WORK/missing.json" 2> "$WORK/missing.log"
 set -e
-[ -n "$(jq -r '.stages.stage1.start_error // empty' "$WORK/missing.json" 2>/dev/null)" ] \
-    && pass "a missing Secret key shows as a stage 1 start error" \
-    || fail "missing Secret key: $(jq -c '.stages.stage1' "$WORK/missing.json" 2>/dev/null || cat "$WORK/missing.json")"
+start_error="$(jq -r '.stages.stage1.start_error // empty' "$WORK/missing.json" 2>/dev/null || true)"
+case "$start_error" in
+    *"mount problem"*maven-settings*) pass "a missing Secret key is a stage 1 mount problem naming the role" ;;
+    *) fail "missing Secret key: $(jq -c '.stages.stage1' "$WORK/missing.json" 2>/dev/null || cat "$WORK/missing.json")" ;;
+esac
+case "$start_error" in
+    *scan-maven*|*missing.xml*) fail "the start error names the Secret or its key" ;;
+    *) pass "the start error names neither the Secret nor its key" ;;
+esac
+waited="$(jq '(.stages.stage1.ended_at | fromdateiso8601) - (.stages.stage1.started_at | fromdateiso8601)' \
+    "$WORK/missing.json" 2>/dev/null || echo 9999)"
+[ "$waited" -lt 300 ] && pass "the mount problem was reported after ${waited}s, well before the 900s pull limit" \
+    || fail "the mount problem took ${waited}s"
 left="$(live_pods bomlens.engine/scan=kind5)"
 [ "$left" = 0 ] && pass "a Pod waiting for a missing Secret key is removed" || fail "$left Pods left" "$(kubectl get pods -n "$NS")"
 kubectl delete secret scan-maven -n "$NS" >/dev/null

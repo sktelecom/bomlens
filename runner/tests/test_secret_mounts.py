@@ -169,9 +169,45 @@ class Orchestration(unittest.TestCase):
         backend = SecretBackend(self.ws.root)
         self.scan(backend, self.ws.policy(caller_mounts={"maven-settings": REF, "gradle-properties": self.gradle}))
         mounts = {m.target: m for m in backend.spec("engine-stage1").mounts}
-        self.assertEqual(mounts[SETTINGS], b.MountSpec(SETTINGS, b.VOLUME_SECRET, "", True, REF))
+        self.assertEqual(mounts[SETTINGS], b.MountSpec(SETTINGS, b.VOLUME_SECRET, "", True, REF, "maven-settings"))
         self.assertEqual(mounts[GRADLE_PROPERTIES],
                          b.MountSpec(GRADLE_PROPERTIES, b.VOLUME_WORKSPACE, "cfg/gradle.properties", True))
+
+    def test_a_secret_and_a_workspace_file_in_one_job(self):
+        backend = SecretBackend(self.ws.root)
+        self.scan(backend, self.ws.policy(caller_mounts={"maven-settings": REF, "gradle-properties": self.gradle}))
+        pod = job_manifest(backend.spec("engine-stage1"), OPTS)["spec"]["template"]["spec"]
+        mounts = {m["mountPath"]: m for m in pod["containers"][0]["volumeMounts"]}
+        self.assertEqual(mounts[SETTINGS], {"name": "caller-secret-0", "mountPath": SETTINGS, "readOnly": True,
+                                            "subPath": SECRET_FILE})
+        self.assertEqual(mounts[GRADLE_PROPERTIES], {"name": "workspace", "mountPath": GRADLE_PROPERTIES,
+                                                     "readOnly": True, "subPath": "cfg/gradle.properties"})
+        vols = {v["name"]: v for v in pod["volumes"]}
+        self.assertEqual(vols["caller-secret-0"]["secret"]["items"],
+                         [{"key": "settings.xml", "path": SECRET_FILE, "mode": 0o400}])
+        self.assertEqual(vols["workspace"]["persistentVolumeClaim"], {"claimName": "pvc-workspace", "readOnly": False})
+
+    def test_only_stage1_with_a_secret_has_a_mount_wait(self):
+        from bomlens_runner.policy import Timeouts
+        backend = SecretBackend(self.ws.root)
+        backend.outcomes["engine-stage1"] = b.ContainerOutcome(started=True, exit_code=137, oom_killed=True)
+        self.scan(backend, self.ws.policy(caller_mounts={"maven-settings": REF}, timeouts=Timeouts(mount=45)))
+        waits = {s.component: s.mount_timeout for s in backend.specs}
+        self.assertEqual(waits, {"engine-plan": None, "engine-stage1": 45, "engine-restore": None,
+                                 "engine-stage2": None, "engine-chown": None})
+        self.assertEqual(backend.spec("engine-stage1").secret_roles, ("maven-settings",))
+
+    def test_no_mount_wait_without_a_secret(self):
+        backend = SecretBackend(self.ws.root)
+        self.scan(backend, self.ws.policy(caller_mounts={"gradle-properties": self.gradle}))
+        self.assertIsNone(backend.spec("engine-stage1").mount_timeout)
+
+    def test_mount_wait_is_a_checked_timeout(self):
+        from bomlens_runner.policy import Timeouts
+        self.assertEqual(Timeouts().mount, 120)
+        for bad in (5, 0, True, 30000):
+            with self.assertRaises(PolicyError):
+                Timeouts(mount=bad)
 
     def test_only_stage1_gets_the_secret(self):
         backend = SecretBackend(self.ws.root)
@@ -259,6 +295,65 @@ class KubernetesJob(unittest.TestCase):
         backend.run(container_spec([b.MountSpec("/app", b.VOLUME_WORKSPACE, "scan1/src", False),
                                     b.MountSpec.from_secret(SETTINGS, REF)]), lambda line: None, lambda: False)
         self.assertFalse(any("/secrets" in path for _, path in api.calls), api.calls)
+
+
+def pending_pod(ready, reason="ContainerCreating"):
+    status = {"phase": "Pending",
+              "containerStatuses": [{"name": "engine", "state": {"waiting": {"reason": reason}}}]}
+    if ready is not None:
+        status["conditions"] = [{"type": "PodReadyToStartContainers", "status": "True" if ready else "False"}]
+    return status
+
+
+class StartWait(unittest.TestCase):
+    """A Pod that does not start: a mount problem or an image problem."""
+
+    def run_until_given_up(self, status, **kw):
+        from test_kubernetes import FakeApi, Clock
+        api = FakeApi([status])
+        clock = Clock()
+        backend = KubernetesBackend(api, OPTS, clock=clock, sleep=clock.sleep)
+        mounts = [b.MountSpec("/app", b.VOLUME_WORKSPACE, "scan1/src", False)]
+        if kw.pop("secret", True):
+            mounts.append(b.MountSpec.from_secret(SETTINGS, REF, "maven-settings"))
+        args = dict(pull_timeout=600, mount_timeout=30)
+        args.update(kw)
+        out = backend.run(container_spec(mounts, **args), lambda line: None, lambda: False)
+        return out, clock.t
+
+    def test_a_missing_secret_is_a_mount_problem_well_before_the_pull_limit(self):
+        out, t = self.run_until_given_up(pending_pod(False))
+        self.assertFalse(out.started)
+        self.assertIn("mount problem", out.start_error)
+        self.assertIn("maven-settings", out.start_error)
+        self.assertNotIn("scan-maven", out.start_error)
+        self.assertNotIn("settings.xml", out.start_error)
+        self.assertLess(t, 100)
+
+    def test_a_slow_image_is_not_cut_short_by_the_mount_wait(self):
+        out, t = self.run_until_given_up(pending_pod(True, "ImagePullBackOff"))
+        self.assertEqual(out.start_error, "Kubernetes: ImagePullBackOff (image problem)")
+        self.assertGreater(t, 600)
+
+    def test_without_the_condition_the_pull_limit_applies_as_before(self):
+        out, t = self.run_until_given_up(pending_pod(None))
+        self.assertEqual(out.start_error, "Kubernetes: the Pod did not start in time")
+        self.assertGreater(t, 600)
+
+    def test_without_a_secret_mount_there_is_no_early_mount_error(self):
+        out, t = self.run_until_given_up(pending_pod(False), secret=False, mount_timeout=None)
+        self.assertEqual(out.start_error, "Kubernetes: the Pod did not start in time "
+                                          "(mount problem: the volumes or the Pod sandbox were not set up)")
+        self.assertGreater(t, 600)
+
+    def test_a_ready_pod_with_a_secret_still_starts(self):
+        from test_kubernetes import FakeApi, Clock, cs
+        api = FakeApi([pending_pod(False), pending_pod(True), cs({"terminated": {"exitCode": 0}}, "Succeeded")])
+        clock = Clock()
+        backend = KubernetesBackend(api, OPTS, clock=clock, sleep=clock.sleep)
+        out = backend.run(container_spec([b.MountSpec.from_secret(SETTINGS, REF, "maven-settings")],
+                                         pull_timeout=600, mount_timeout=30), lambda line: None, lambda: False)
+        self.assertEqual((out.started, out.exit_code, out.start_error), (True, 0, None))
 
 
 class Docker(unittest.TestCase):
