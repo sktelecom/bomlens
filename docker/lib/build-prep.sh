@@ -834,19 +834,19 @@ unmark_prep_failed() {
 # mounted files; every other entry but daemon (wrapper, jdks, native, .tmp,
 # notifications and the rest) links to the Gradle home the scan would
 # otherwise use, the cache-gradle mount or $GRADLE_USER_HOME, so downloads
-# still land in that home. So do the caches, as a whole when only
-# gradle.properties is mounted. With a mounted init script, caches is a
-# folder of the scan's own instead, and so is each caches/<Gradle version>
-# (those the home has, and the versions the wrapper and GRADLE_HOME name,
-# made first with their transforms folder): Gradle keeps the build and init
-# scripts it compiles (string literals included) in
+# still land in that home. caches is a folder of the scan's own, and so is
+# each caches/<Gradle version> (those the home has, and the versions the
+# wrapper and GRADLE_HOME name, made first with their transforms folder).
+# These stay in the scan's folders (gradle_settings_local): the build cache,
+# caches/build-cache-*, whose entries are task outputs; the configuration
+# cache key, caches/<version>/cc-keystore; and, with a mounted init script,
+# the build and init scripts Gradle compiles (string literals included), in
 # caches/<version>/groovy-dsl and kotlin-dsl (scripts and scripts-remapped in
-# older releases) and in caches/jars-*, and those stay in the scan's folders.
-# Every other entry there, as it is when the scan starts (modules-2 always),
-# is linked; a folder Gradle makes beside them during the scan (a
-# transforms-*, build-cache-* or modules-* folder in caches, any folder but
-# the compiled scripts in caches/<version>) is copied into the home's caches
-# at the end when the home has none by then. The mounted files are not copied
+# older releases) and in caches/jars-*. Every other entry there, as it is
+# when the scan starts (modules-2 always), is linked; a folder Gradle makes
+# beside them during the scan (a transforms-*, modules-* or jars-* folder in
+# caches, any other folder in caches/<version>) is copied into the home's
+# caches at the end when the home has none by then. The mounted files are not copied
 # into the home. A settings file the home already has is linked instead and
 # the mounted one is not used (cache-gradle may be a user's own ~/.gradle);
 # init.d gets the home's scripts and the mounted ones whose names the home
@@ -861,6 +861,7 @@ unmark_prep_failed() {
 # here too, so a killed scan of an earlier release leaves nothing behind.
 GRADLE_SETTINGS_HOME=""
 GRADLE_SETTINGS_OVERLAY=""
+GRADLE_SETTINGS_INIT="" # 1 when an init script is mounted
 GRADLE_SETTINGS_STALE_SECS=86400
 GRADLE_SETTINGS_LOCK_SECS=120
 GRADLE_SETTINGS_FILES="gradle.properties init.gradle init.gradle.kts"
@@ -1082,11 +1083,18 @@ gradle_settings_own() {
         && ! gradle_settings_shared "" "$1"
 }
 
-# Whether a caches entry named $1 holds compiled build or init scripts
+# Whether a caches entry named $1 stays in the scan's Gradle home: the build
+# cache (caches/build-cache-*), the configuration cache key
+# (caches/<Gradle version>/cc-keystore), a copy another scan has not finished
+# (gradle_settings_keep), and with a mounted init script
+# (GRADLE_SETTINGS_INIT) the compiled build and init scripts
 # (caches/<Gradle version>/groovy-dsl and kotlin-dsl; scripts and
-# scripts-remapped in older Gradle releases).
-gradle_settings_script_cache() {
-    case "$1" in groovy-dsl|kotlin-dsl|scripts|scripts-remapped) return 0 ;; esac
+# scripts-remapped in older Gradle releases; caches/jars-*).
+gradle_settings_local() {
+    case "$1" in
+        build-cache-*|cc-keystore|.bomlens-copy.*) return 0 ;;
+        groovy-dsl|kotlin-dsl|scripts|scripts-remapped|jars-*) [ -n "$GRADLE_SETTINGS_INIT" ] && return 0 ;;
+    esac
     return 1
 }
 
@@ -1171,10 +1179,10 @@ gradle_settings_link() {
     find "$GRADLE_SETTINGS_HOME/caches" -mindepth 1 -maxdepth 2 -type d -name '.bomlens-copy.*' -mmin +1440 \
         -prune -exec rm -rf {} + 2>/dev/null || true
     # A mounted init script: Gradle compiles it into the caches.
-    _gs_init=""
+    GRADLE_SETTINGS_INIT=""
     for _gs_p in "${SETTINGS_ROOT:-}/gradle/init.gradle" "${SETTINGS_ROOT:-}/gradle/init.gradle.kts" \
             "${SETTINGS_ROOT:-}/gradle/init.d/"*; do
-        [ -f "$_gs_p" ] && _gs_init=1
+        [ -f "$_gs_p" ] && GRADLE_SETTINGS_INIT=1
     done
     for _gs_e in "$GRADLE_SETTINGS_HOME"/* "$GRADLE_SETTINGS_HOME"/.[!.]* "$GRADLE_SETTINGS_HOME"/..?*; do
         { [ -e "$_gs_e" ] || [ -L "$_gs_e" ]; } || continue
@@ -1183,28 +1191,26 @@ gradle_settings_link() {
         # The daemon's registry and logs stay in the scan's home: build-prep
         # stops its daemon at the end, so there is nothing to reuse.
         case "$_gs_n" in .bomlens-settings-copied.*|.bomlens-settings.lock|daemon) continue ;; esac
-        if [ "$_gs_n" = caches ] && [ -n "$_gs_init" ] && [ -d "$_gs_e" ]; then
+        if [ "$_gs_n" = caches ] && [ -d "$_gs_e" ]; then
             mkdir "$GRADLE_SETTINGS_OVERLAY/caches"
             for _gs_c in "$_gs_e"/* "$_gs_e"/.[!.]*; do
                 { [ -e "$_gs_c" ] || [ -L "$_gs_c" ]; } || continue
                 _gs_cn="${_gs_c##*/}"
                 case "$_gs_cn" in
-                    jars-*|.bomlens-copy.*) continue ;;
                     [0-9]*.[0-9]*)
                         # caches/<Gradle version>: its own folder, every
-                        # entry linked but the compiled scripts.
+                        # entry linked but those gradle_settings_local keeps.
                         if [ -d "$_gs_c" ] && [ ! -L "$_gs_c" ]; then
                             mkdir "$GRADLE_SETTINGS_OVERLAY/caches/$_gs_cn"
                             for _gs_v in "$_gs_c"/* "$_gs_c"/.[!.]*; do
                                 { [ -e "$_gs_v" ] || [ -L "$_gs_v" ]; } || continue
-                                gradle_settings_script_cache "${_gs_v##*/}" && continue
-                                case "${_gs_v##*/}" in .bomlens-copy.*) continue ;; esac
+                                gradle_settings_local "${_gs_v##*/}" && continue
                                 gradle_settings_ln "$_gs_v" "caches/$_gs_cn/${_gs_v##*/}"
                             done
                         fi
                         continue ;;
                 esac
-                gradle_settings_script_cache "$_gs_cn" && continue
+                gradle_settings_local "$_gs_cn" && continue
                 gradle_settings_ln "$_gs_c" "caches/$_gs_cn"
             done
             continue
@@ -1290,16 +1296,17 @@ caller_config_gradle_linked() {
 gradle_settings_remove() {
     [ -n "${GRADLE_SETTINGS_OVERLAY:-}" ] || return 0
     # A data cache the home did not have when the scan started goes into the
-    # home's caches (gradle_settings_keep): a transforms-*, build-cache-* or
-    # modules-* folder in the scan's own caches, and a folder in its
-    # caches/<Gradle version> other than the compiled scripts. One the home
-    # has by then is left, and so are jars-* and the compiled scripts.
+    # home's caches (gradle_settings_keep): a transforms-*, modules-* or
+    # jars-* folder in the scan's own caches, and a folder in its
+    # caches/<Gradle version>, other than those gradle_settings_local keeps.
+    # One the home has by then is left, and so is everything
+    # gradle_settings_local names.
     if [ -d "$GRADLE_SETTINGS_OVERLAY/caches" ] && [ ! -L "$GRADLE_SETTINGS_OVERLAY/caches" ] \
         && [ -d "$GRADLE_SETTINGS_HOME/caches" ]; then
-        for _gsr_c in "$GRADLE_SETTINGS_OVERLAY/caches"/transforms-* "$GRADLE_SETTINGS_OVERLAY/caches"/build-cache-* \
+        for _gsr_c in "$GRADLE_SETTINGS_OVERLAY/caches"/transforms-* "$GRADLE_SETTINGS_OVERLAY/caches"/jars-* \
                 "$GRADLE_SETTINGS_OVERLAY/caches"/modules-* "$GRADLE_SETTINGS_OVERLAY/caches"/[0-9]*.[0-9]*/*; do
             [ -d "$_gsr_c" ] && [ ! -L "$_gsr_c" ] || continue
-            gradle_settings_script_cache "${_gsr_c##*/}" && continue
+            gradle_settings_local "${_gsr_c##*/}" && continue
             _gsr_to="$GRADLE_SETTINGS_HOME/caches/${_gsr_c#"$GRADLE_SETTINGS_OVERLAY/caches/"}"
             { [ -e "$_gsr_to" ] || [ -L "$_gsr_to" ]; } && continue
             case "${_gsr_to%/*}" in

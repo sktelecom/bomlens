@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The engine runner takes a key of a Kubernetes Secret, as a `SecretRef`, as the source of the `caller_mounts` roles `gradle-properties`, `gradle-init-script` and `gradle-init-script-kts` too, mounted in stage 1 as for the Maven settings roles. Gradle reads the file through the scan's own Gradle user home, which links to the mount, and `caller_config` reports it as for a workspace path. The `gradle-init` folder role still takes a workspace path only ([engine runner](docs/reference/engine-runner.md#settings-files-from-a-secret)).
 
+### Changed
+
+- When Gradle settings files are mounted, the scan's own Gradle user home now keeps its own `caches` folder also with only `gradle.properties` mounted, and keeps the build cache (`caches/build-cache-*`) and the configuration cache key (`caches/<version>/cc-keystore`) there: they are neither linked to nor copied into the Gradle cache. With only `gradle.properties` mounted, the compiled build scripts are linked as before. A build with the build cache on starts with an empty one on every scan ([engine contract](docs/reference/engine-contract.md)).
+
 ## [v1.18.0] - 2026-12-25
 
 ### Added

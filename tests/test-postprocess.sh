@@ -8721,12 +8721,13 @@ else
         && [ "$(find "$_ss_gh" -maxdepth 1 -name '.bomlens-settings*' | wc -l | tr -d ' ')" = 0 ]; } \
         && pass "no file is written into the Gradle cache home, only Gradle's own folders made there" \
         || fail "files written into the Gradle home: before=[$_ss_before] after=[$(_ss_files)]"
-    # A mounted init script is compiled into caches/<Gradle version>
-    # (groovy-dsl, kotlin-dsl) and caches/jars-*: with one, caches and each
-    # version folder are the scan's own and those stay in them, the rest
-    # linked. A version the wrapper or GRADLE_HOME names is made first.
+    # caches and each version folder are the scan's own: the compiled
+    # scripts (caches/<Gradle version>/groovy-dsl, kotlin-dsl, caches/jars-*),
+    # the build cache (caches/build-cache-*) and the configuration cache key
+    # (caches/<Gradle version>/cc-keystore) stay in them, the rest linked. A
+    # version the wrapper or GRADLE_HOME names is made first.
     rm -rf "$_ss_o"; mkdir -p "$_ss_gh/caches/8.14.5/groovy-dsl" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_gh/caches/8.14.5/fileHashes" \
-        "$_ss_gh/caches/jars-9" "$_ss_gh/caches/transforms-4"
+        "$_ss_gh/caches/jars-9" "$_ss_gh/caches/transforms-4" "$_ss_gh/caches/build-cache-0" "$_ss_gh/caches/8.14.5/cc-keystore"
     # Copies a scan could not finish: a day old ones go, a recent one stays.
     mkdir -p "$_ss_gh/caches/.bomlens-copy.old1" "$_ss_gh/caches/8.14.5/.bomlens-copy.old2" "$_ss_gh/caches/.bomlens-copy.new"
     touch -t 202001010000 "$_ss_gh/caches/.bomlens-copy.old1" "$_ss_gh/caches/8.14.5/.bomlens-copy.old2"
@@ -8736,9 +8737,10 @@ else
     { [ -d "$_ss_o/caches" ] && [ ! -L "$_ss_o/caches" ] && [ -L "$_ss_o/caches/modules-2" ] && [ -L "$_ss_o/caches/transforms-4" ] \
         && [ -d "$_ss_o/caches/8.14.5" ] && [ ! -L "$_ss_o/caches/8.14.5" ] && [ -L "$_ss_o/caches/8.14.5/fileHashes" ] \
         && [ ! -e "$_ss_o/caches/8.14.5/groovy-dsl" ] && [ ! -e "$_ss_o/caches/8.14.5/kotlin-dsl" ] && [ ! -e "$_ss_o/caches/jars-9" ] \
+        && [ ! -e "$_ss_o/caches/build-cache-0" ] && [ ! -e "$_ss_o/caches/8.14.5/cc-keystore" ] \
         && [ -L "$_ss_o/caches/9.1.0/transforms" ] && [ -d "$_ss_gh/caches/9.1.0/transforms" ] \
         && [ -L "$_ss_o/caches/8.13/transforms" ] && [ -d "$_ss_gh/caches/8.13/transforms" ]; } \
-        && pass "with a mounted init script the compiled-script caches are the scan's own, the data caches (version folders too) linked" \
+        && pass "with a mounted init script the compiled scripts, build cache and configuration cache key are the scan's own, the data caches (version folders too) linked" \
         || fail "caches with a mounted init script: $(ls -laR "$_ss_o/caches" 2>&1 | tr '\n' ' ')"
     { [ ! -e "$_ss_gh/caches/.bomlens-copy.old1" ] && [ ! -e "$_ss_gh/caches/8.14.5/.bomlens-copy.old2" ] && [ -d "$_ss_gh/caches/.bomlens-copy.new" ] \
         && [ ! -e "$_ss_o/caches/.bomlens-copy.new" ]; } \
@@ -8753,26 +8755,30 @@ else
         || fail "compiled init script in the home: $(grep -rl mounted "$_ss_gh" | tr '\n' ' ')"
     # At the end, data caches made in the scan's own caches go into the
     # home's, version folders' too; one the home has by then, jars-*, the
-    # compiled scripts and the daemon's logs do not.
+    # compiled scripts, the build cache, the configuration cache key and the
+    # daemon's logs do not.
     mkdir -p "$_ss_o/caches/transforms-5/t" "$_ss_o/caches/build-cache-1" "$_ss_o/caches/modules-3" "$_ss_o/caches/build-cache-2" "$_ss_o/daemon/8.14.5" \
-        "$_ss_o/caches/8.14.5/javaCompile" "$_ss_o/caches/9.2/transforms/w" "$_ss_o/caches/9.2/groovy-dsl"
+        "$_ss_o/caches/8.14.5/javaCompile" "$_ss_o/caches/9.2/transforms/w" "$_ss_o/caches/9.2/groovy-dsl" "$_ss_o/caches/9.2/cc-keystore"
+    echo key > "$_ss_o/caches/9.2/cc-keystore/gradle.keystore"
     echo t > "$_ss_o/caches/transforms-5/t/a.bin"; ln -s "$_ss_root/gradle/init.gradle" "$_ss_o/caches/transforms-5/t/out"
     echo b > "$_ss_o/caches/build-cache-1/b"; echo m > "$_ss_o/caches/modules-3/m"; echo scan > "$_ss_o/caches/build-cache-2/b"
     echo j > "$_ss_o/caches/8.14.5/javaCompile/j"; echo w > "$_ss_o/caches/9.2/transforms/w/w"; echo mounted > "$_ss_o/caches/9.2/groovy-dsl/s"
     echo log > "$_ss_o/daemon/8.14.5/daemon.out.log"
     mkdir -p "$_ss_gh/caches/build-cache-2"; echo home > "$_ss_gh/caches/build-cache-2/b"
-    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; gradle_settings_remove' "$_ss_gh" "$_ss_o"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; GRADLE_SETTINGS_INIT=1; gradle_settings_remove' "$_ss_gh" "$_ss_o"
     { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/transforms-5/t/a.bin" 2>/dev/null)" = t ] && [ -L "$_ss_gh/caches/transforms-5/t/out" ] \
-        && [ "$(cat "$_ss_gh/caches/build-cache-1/b" 2>/dev/null)" = b ] && [ "$(cat "$_ss_gh/caches/modules-3/m" 2>/dev/null)" = m ] \
+        && [ ! -e "$_ss_gh/caches/build-cache-1" ] && [ "$(cat "$_ss_gh/caches/modules-3/m" 2>/dev/null)" = m ] \
+        && [ ! -e "$_ss_gh/caches/9.2/cc-keystore" ] \
         && [ "$(cat "$_ss_gh/caches/build-cache-2/b")" = home ] && [ ! -e "$_ss_gh/caches/build-cache-2/build-cache-2" ] \
         && [ "$(cat "$_ss_gh/caches/8.14.5/javaCompile/j" 2>/dev/null)" = j ] && [ "$(cat "$_ss_gh/caches/9.2/transforms/w/w" 2>/dev/null)" = w ] \
         && [ ! -e "$_ss_gh/caches/9.2/groovy-dsl" ] && [ "$(_ss_mounted)" = 0 ] \
         && [ -z "$(find "$_ss_gh/caches/jars-9" -type f)" ] && [ ! -e "$_ss_gh/daemon" ] \
         && [ -z "$(find "$_ss_gh/caches" -maxdepth 2 -name '.bomlens-copy.*')" ]; } \
-        && pass "new data caches go into the home's caches at the end (links copied as links), the home's own and the compiled scripts and daemon logs do not" \
+        && pass "new data caches go into the home's caches at the end (links copied as links), the home's own, the compiled scripts, the build cache, the configuration cache key and daemon logs do not" \
         || fail "data caches at the end: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
     rm -rf "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/8.13" "$_ss_gh/caches/9.1.0" "$_ss_gh/caches/9.2" "$_ss_gh/caches/jars-9" \
-        "$_ss_gh/caches/transforms-4" "$_ss_gh/caches/transforms-5" "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/build-cache-2" "$_ss_gh/caches/modules-3"
+        "$_ss_gh/caches/transforms-4" "$_ss_gh/caches/transforms-5" "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/build-cache-2" "$_ss_gh/caches/modules-3" \
+        "$_ss_gh/caches/build-cache-0"
     # Another scan makes the same folder just before the rename: the copy
     # is not moved into it, and nothing is left behind.
     mkdir -p "$_ss_tmp/race/caches/transforms-9/t"; echo t > "$_ss_tmp/race/caches/transforms-9/t/a.bin"
@@ -8785,10 +8791,31 @@ else
         || fail "race on a new data cache: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
     rm -rf "$_ss_gh/caches/transforms-9"
     _ss_po="$WORK/ss-props-only"; mkdir -p "$_ss_po/gradle"; echo mounted > "$_ss_po/gradle/gradle.properties"
+    # With no init script the compiled scripts are the project's own: linked,
+    # so they are not compiled again on every scan.
+    mkdir -p "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/8.14.5/cc-keystore" "$_ss_gh/caches/8.14.5/fileHashes" \
+        "$_ss_gh/caches/8.14.5/groovy-dsl" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_gh/caches/jars-9"
     _ss_o=$(_ss_link "$_ss_po")
-    { [ -L "$_ss_o/caches" ] && [ "$(cat "$_ss_o/gradle.properties")" = mounted ]; } \
-        && pass "with only gradle.properties mounted the caches are linked whole" \
-        || fail "caches with only gradle.properties: $(ls -la "$_ss_o" 2>&1 | tr '\n' ' ')"
+    { [ -d "$_ss_o/caches" ] && [ ! -L "$_ss_o/caches" ] && [ -L "$_ss_o/caches/modules-2" ] \
+        && [ -d "$_ss_o/caches/8.14.5" ] && [ ! -L "$_ss_o/caches/8.14.5" ] && [ -L "$_ss_o/caches/8.14.5/fileHashes" ] \
+        && [ -L "$_ss_o/caches/8.14.5/groovy-dsl" ] && [ -L "$_ss_o/caches/8.14.5/kotlin-dsl" ] && [ -L "$_ss_o/caches/jars-9" ] \
+        && [ ! -e "$_ss_o/caches/build-cache-1" ] && [ ! -e "$_ss_o/caches/8.14.5/cc-keystore" ] \
+        && [ "$(cat "$_ss_o/gradle.properties")" = mounted ]; } \
+        && pass "with only gradle.properties mounted the caches are the scan's own too: compiled scripts linked, the build cache and configuration cache key not" \
+        || fail "caches with only gradle.properties: $(ls -laR "$_ss_o" 2>&1 | tr '\n' ' ')"
+    # At the end, new compiled scripts go into the home's caches, a new build
+    # cache and configuration cache key do not.
+    rm -rf "$_ss_gh/caches/jars-9" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_o/caches/jars-9" "$_ss_o/caches/8.14.5/kotlin-dsl"
+    mkdir -p "$_ss_o/caches/jars-9/y" "$_ss_o/caches/8.14.5/kotlin-dsl/x" "$_ss_o/caches/build-cache-2" "$_ss_o/caches/9.3/cc-keystore"
+    echo j > "$_ss_o/caches/jars-9/y/b.jar"; echo k > "$_ss_o/caches/8.14.5/kotlin-dsl/x/b.class"
+    echo b > "$_ss_o/caches/build-cache-2/b"; echo key > "$_ss_o/caches/9.3/cc-keystore/gradle.keystore"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; gradle_settings_remove' "$_ss_gh" "$_ss_o"
+    { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/jars-9/y/b.jar" 2>/dev/null)" = j ] \
+        && [ "$(cat "$_ss_gh/caches/8.14.5/kotlin-dsl/x/b.class" 2>/dev/null)" = k ] \
+        && [ ! -e "$_ss_gh/caches/build-cache-2" ] && [ ! -e "$_ss_gh/caches/9.3/cc-keystore" ]; } \
+        && pass "with only gradle.properties mounted new compiled scripts go into the home's caches at the end, a new build cache and configuration cache key do not" \
+        || fail "gradle.properties only, at the end: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/jars-9" "$_ss_gh/caches/9.3"
     rm -rf "$_ss_o"; _ss_o=$(_ss_link)
     echo new > "$_ss_o/caches/modules-2/new.jar"
     rm -rf "$_ss_o"; _ss_o=$(_ss_link "" remove)
