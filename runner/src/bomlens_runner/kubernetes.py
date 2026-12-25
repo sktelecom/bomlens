@@ -300,11 +300,9 @@ def job_manifest(spec: b.ContainerSpec, opts: KubernetesOptions) -> dict:
 
 class KubernetesBackend:
     def __init__(self, api: KubeApi, options: KubernetesOptions, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, wall: Callable[[], float] = time.time):
+                 sleep: Callable[[float], None] = time.sleep):
         self.api, self.opts = api, options
         self.clock, self.sleep = clock, sleep
-        # Unix time, to read the age of a time the API server wrote.
-        self.wall = wall
         self.reset_ownership = options.reset_ownership
         self.secret_mounts = True
         ns = quote(options.namespace, safe="")
@@ -417,9 +415,11 @@ class KubernetesBackend:
         outcome = b.ContainerOutcome()
         created = self.clock()
         started_at: float | None = None
-        # When the Pod's PodReadyToStartContainers condition turned False, on
-        # self.clock: the mount wait counts from there, not from the Job's
-        # creation, so a Pod slow to be scheduled is not given up for it.
+        # When the runner first saw the Pod's PodReadyToStartContainers
+        # condition False, on self.clock: the mount wait counts from there, not
+        # from the Job's creation, so a Pod slow to be scheduled is not given
+        # up for it. The condition's lastTransitionTime is not used: it is on
+        # the API server's clock, which may differ from the runner's.
         setup_since: float | None = None
         failures = 0
         while True:
@@ -480,17 +480,13 @@ class KubernetesBackend:
                 if pod.get("status", {}).get("phase") == "Failed" and not cs:
                     outcome.start_error = "Kubernetes: the Pod failed before its container started"
                     return outcome
-                ready, turned = _ready_to_start(pod)
+                ready = _ready_to_start(pod)
                 now = self.clock()
                 waited = now - created
                 if ready is not False:
                     setup_since = None
                 elif setup_since is None:
-                    # The condition's own transition time when it can be
-                    # read, bounded by the Job's age (the clocks may differ);
-                    # else the first time the runner sees it.
-                    age = max(0.0, min(self.wall() - turned, waited)) if turned is not None else 0.0
-                    setup_since = now - age
+                    setup_since = now
                 if (setup_since is not None and spec.mount_timeout is not None
                         and now - setup_since > spec.mount_timeout):
                     outcome.start_error = (
@@ -612,18 +608,16 @@ class _Follower:
                 return
 
 
-def _ready_to_start(pod: dict) -> tuple[bool | None, int | None]:
-    """The Pod's PodReadyToStartContainers condition and the Unix time of its
-    lastTransitionTime (None when absent or not readable). The condition is
-    False while the kubelet still mounts the volumes or sets up the sandbox,
-    True once the image pull and container creation can begin, and None when
-    the cluster does not report it (before Kubernetes 1.29, or with its
-    feature gate off)."""
+def _ready_to_start(pod: dict) -> bool | None:
+    """The Pod's PodReadyToStartContainers condition: False while the kubelet
+    still mounts the volumes or sets up the sandbox, True once the image pull
+    and container creation can begin, and None when the cluster does not
+    report it (before Kubernetes 1.29, or with its feature gate off)."""
     status = pod.get("status") if isinstance(pod, dict) else None
     for c in (status.get("conditions") or []) if isinstance(status, dict) else []:
         if isinstance(c, dict) and c.get("type") == "PodReadyToStartContainers":
-            return {"True": True, "False": False}.get(c.get("status")), _epoch(c.get("lastTransitionTime"))
-    return None, None
+            return {"True": True, "False": False}.get(c.get("status"))
+    return None
 
 
 def _eviction(pod: dict) -> str | None:
