@@ -192,6 +192,31 @@ if [ -n "${COMPONENT_VERSIONS_FILE:-}" ] && [ -f "$COMPONENT_VERSIONS_FILE" ]; t
     fi
     unset _cv_copy
 fi
+# --components and --ai-declare: the same for the components template a
+# delivered-filesystem scan writes and the declaration template an AI scan
+# writes. Either can be passed back filled in where it was written, and is then
+# neither removed by the sweep below nor written over. A new declaration
+# template can name a dataset or base model the filled one lacks (the model
+# changed since); those are named in a warning below rather than in another
+# file, since the person adds them to the file they keep. The components
+# template lists the programs no package or declaration accounts for, and
+# _components.remaining.cdx.json is where that list goes while a filled-in
+# template is kept: when either name is passed back, neither is swept, and the
+# new list goes to the other name only when that file is absent or still
+# unfilled (see below).
+CT_INPUT_IS_TEMPLATE=false; CT_INPUT_IS_REMAINING=false; AD_INPUT_IS_TEMPLATE=false
+if [ -n "$HOST_OUTPUT_DIR" ] && command -v cmp >/dev/null 2>&1; then
+    for _ct_in in ${DECLARED_COMPONENTS_FILES:-}; do
+        [ -f "$_ct_in" ] || continue
+        cmp -s "$_ct_in" "$HOST_OUTPUT_DIR/${OUT_PREFIX}_components.template.cdx.json" && CT_INPUT_IS_TEMPLATE=true
+        cmp -s "$_ct_in" "$HOST_OUTPUT_DIR/${OUT_PREFIX}_components.remaining.cdx.json" && CT_INPUT_IS_REMAINING=true
+    done
+    if [ -n "${AI_DECLARATION_FILE:-}" ] && [ -f "$AI_DECLARATION_FILE" ] \
+       && cmp -s "$AI_DECLARATION_FILE" "$HOST_OUTPUT_DIR/${OUT_PREFIX}_ai-declaration.template.json"; then
+        AD_INPUT_IS_TEMPLATE=true
+    fi
+    unset _ct_in
+fi
 
 # Stale-artifact cleanup. A re-scan of the same project/version reuses this
 # folder (mkdir -p, never recreated: bomlens.sh and server.py's
@@ -229,6 +254,7 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _modelica.cdx.json _cocoapods.cdx.json _conda.cdx.json _version-catalog.cdx.json
     _security_cvebintool.json _security_grype.json _security_yocto.json
     _security_govulndb.json _security_trivy.json _component-versions.template.csv _components.template.cdx.json
+    _components.remaining.cdx.json
     _reachability.cdx.json _bom.refused.json _completeness.json
     _vendored_raw.json _vendored_review.html _vendored_review.ko.html _bom.reviewed.json
     _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
@@ -284,6 +310,10 @@ if [ -n "${BOMLENS_RUN_INPUT:-}" ] || [ "${BOMLENS_ARTIFACT_CLEANUP:-}" = "1" ];
             # cleanup.
             [ -n "$_dl_handed_rc" ] && [ "$_suf" = "_scancode.json" ] && continue
             [ "${CV_INPUT_IS_TEMPLATE:-false}" = true ] && [ "$_suf" = "_component-versions.template.csv" ] && continue
+            case "$_suf" in _components.template.cdx.json|_components.remaining.cdx.json)
+                { [ "${CT_INPUT_IS_TEMPLATE:-false}" = true ] || [ "${CT_INPUT_IS_REMAINING:-false}" = true ]; } && continue ;;
+            esac
+            [ "${AD_INPUT_IS_TEMPLATE:-false}" = true ] && [ "$_suf" = "_ai-declaration.template.json" ] && continue
             if [ -f "$_f" ]; then
                 rm -f "$_f"
                 _cleaned+=("$(basename "$_f")")
@@ -889,7 +919,10 @@ generate_sbom_cdxgen() {
             mark_sbom_registry_refused "$bom_path" registry-auth
         fi
         rm -f "$logf" "$cidf" "$prep_file" "$venv_reader" "$conda_reader"
-        local first="" first_img="$img" retry_img="$JAVA_RETRY_IMAGE"
+        # The first run's record of the settings files, kept for the case
+        # where its SBOM is the result; the rerun writes its own.
+        caller_config_read "$(dirname "$bom_path")/$ER_CALLER_CONFIG_NAME" this-run
+        local first="" first_img="$img" retry_img="$JAVA_RETRY_IMAGE" first_cc="$ER_CALLER_CONFIG"
         if [ "$rc" -eq 0 ] && [ -s "$bom_path" ]; then
             first=$(mktemp) || first=""
             if [ -n "$first" ] && ! mv -f "$bom_path" "$first"; then
@@ -904,6 +937,7 @@ generate_sbom_cdxgen() {
         [ -n "$first" ] || return 1
         echo "[WARN] The rerun in $retry_img left no SBOM (${CDXGEN_FAIL_REASON:-no output}); keeping the result from $first_img." >&2
         CDXGEN_FAIL_REASON=""
+        ER_CALLER_CONFIG="$first_cc"
         mv -f "$first" "$outdir/$out"
         return 0
     fi
@@ -943,6 +977,7 @@ generate_sbom_cdxgen() {
         fi
         [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1
         rm -f "$logf" "$cidf" "$prep_file" "$venv_reader" "$conda_reader"
+        caller_config_read "$(dirname "$bom_path")/$ER_CALLER_CONFIG_NAME" this-run
         return 1
     fi
     # An SBOM written although the registry refused some downloads: the
@@ -953,6 +988,10 @@ generate_sbom_cdxgen() {
     fi
     [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1
     rm -f "$logf" "$cidf" "$prep_file" "$venv_reader" "$conda_reader"
+    # What build-prep.sh did with the mounted settings files, written beside
+    # the SBOM: into the manifest's caller_config, and out of the folder (the
+    # scanned tree, when the SBOM was written there).
+    caller_config_read "$(dirname "$bom_path")/$ER_CALLER_CONFIG_NAME" this-run
     if [ "$bom_path" != "$outdir/$out" ] && [ -f "$bom_path" ]; then
         mv "$bom_path" "$outdir/$out"
     fi
@@ -1311,6 +1350,39 @@ case "$SCAN_MODE" in
         # Kubernetes job), or from an archive named with its scheme
         # (docker-archive:, oci-archive:, oci-dir:). A private registry takes
         # SYFT_REGISTRY_AUTH_* or a docker config file (DOCKER_CONFIG).
+        # Registry credentials from a Docker config file
+        # (BOMLENS_REGISTRY_AUTH_FILE, the engine runner's registry-auth role),
+        # checked by registry-auth.sh and recorded as the manifest's
+        # caller_config. Only the reads of the image are given DOCKER_CONFIG,
+        # its folder: syft below and Trivy in os-licenses.sh. The steps after
+        # them are not, so their requests to other services never carry the
+        # credentials.
+        IMAGE_DOCKER_CONFIG=""; ER_IMAGE_READ_ERROR=""
+        if [ -n "${BOMLENS_REGISTRY_AUTH_FILE:-}" ]; then
+            _ra_entry="$(bash "$LIBDIR/registry-auth.sh" "$BOMLENS_REGISTRY_AUTH_FILE")" || _ra_entry=""
+            jq -e '.role == "registry-auth" and (.status | type) == "string"' <<<"$_ra_entry" >/dev/null 2>&1 \
+                || _ra_entry='{"role":"registry-auth","status":"unreadable","reason":"check-failed"}'
+            _ra_req=false
+            case "${BOMLENS_REQUIRE_CALLER_CONFIG:-}" in 1|true) _ra_req=true ;; esac
+            ER_CALLER_CONFIG="$(jq -c --argjson req "$_ra_req" '{required: $req, entries: [.]}' <<<"$_ra_entry")"
+            ER_CALLER_CONFIG_STATE=ok
+            _ra_status="$(jq -r '.status' <<<"$_ra_entry")"
+            _ra_why="registry-auth: $_ra_status$(jq -r 'if .reason then " (\(.reason))" else "" end' <<<"$_ra_entry")"
+            if [ "$_ra_status" = applied ]; then
+                IMAGE_DOCKER_CONFIG="$(dirname "$BOMLENS_REGISTRY_AUTH_FILE")"
+                echo "[1/2] registry credentials for $(jq -r '.hosts | join(", ")' <<<"$_ra_entry")"
+            elif [ "$_ra_req" = true ]; then
+                echo "[ERROR] the registry credentials were not applied ($_ra_why), and BOMLENS_REQUIRE_CALLER_CONFIG is set, so the image is not read. The file must be a Docker config.json with an auths object, and no credsStore or credHelpers." >&2
+                er_record caller-config failed not_applied "$_ra_why"
+                exit 1
+            else
+                echo "[WARN] the registry credentials were not applied ($_ra_why): the image is read without them." >&2
+            fi
+            [ "$_ra_req" = true ] && er_record caller-config ok
+        fi
+        image_syft() {
+            if [ -n "$IMAGE_DOCKER_CONFIG" ]; then DOCKER_CONFIG="$IMAGE_DOCKER_CONFIG" syft "$@"; else syft "$@"; fi
+        }
         if [ -S /var/run/docker.sock ]; then
             echo "[1/2] syft: Docker image $TARGET_IMAGE"
         else
@@ -1335,7 +1407,7 @@ case "$SCAN_MODE" in
         # Each package's file list, to tell which files a package owns.
         PACKAGE_SYFT_JSON="$(mktemp 2>/dev/null)" && _img_extra+=(-o "syft-json=$PACKAGE_SYFT_JSON") || PACKAGE_SYFT_JSON=""
         _img_rc=0
-        syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
+        image_syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
             > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
         if [ "$_img_rc" -ne 0 ] && [ "${#_img_extra[@]}" -gt 0 ]; then
             # syft writes the SBOM before the template: a complete SBOM means
@@ -1344,7 +1416,7 @@ case "$SCAN_MODE" in
                 _img_rc=0
             else
                 _img_rc=0
-                syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+                image_syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
                     > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
             fi
             if [ "$_img_rc" -eq 0 ]; then
@@ -1353,16 +1425,32 @@ case "$SCAN_MODE" in
             fi
         fi
         if [ "$_img_rc" -ne 0 ]; then
+            # Why, for the manifest too (input.image.read_error), so a caller
+            # can tell a login to fix from an image name to fix.
             case "$TARGET_IMAGE" in
                 docker-archive:*|oci-archive:*|oci-dir:*)
+                    ER_IMAGE_READ_ERROR="archive-unreadable"
                     echo "[ERROR] syft could not read the image archive $TARGET_IMAGE: check that the path is mounted into the container and holds an image in that format." >&2 ;;
                 *)
                     # Not found and refused are different problems with different fixes.
                     if grep -qiE 'unauthorized|authentication required|pull access denied|denied:|requires authentication|\b40[13]\b' "$IMAGE_SYFT_LOG" 2>/dev/null; then
-                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG. With the CLI, running docker login and docker pull first also works." >&2
-                    elif grep -qiE 'manifest unknown|not found|no such (image|host)|name unknown|MANIFEST_UNKNOWN|repository does not exist' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="registry-auth-denied"
+                        if [ -n "$IMAGE_DOCKER_CONFIG" ]; then
+                            echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access with the registry credentials given (BOMLENS_REGISTRY_AUTH_FILE). Check that they are for this registry host and still valid, and that they may pull this repository." >&2
+                        else
+                            echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG. With the CLI, running docker login and docker pull first also works." >&2
+                        fi
+                    elif grep -qiE 'x509:|certificate signed by unknown authority|certificate is not (valid|trusted)|certificate has expired|failed to verify certificate' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="registry-tls"
+                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry's TLS certificate is not trusted. Behind a proxy that inspects TLS, or for a registry with its own CA, give the CA bundle in BOMLENS_EXTRA_CA_CERTS (the engine runner's extra_ca_file)." >&2
+                    elif grep -qiE 'no such host|connection refused|i/o timeout|network is unreachable|TLS handshake timeout' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="registry-unreachable"
+                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry could not be reached. Check the registry host, and the proxy (HTTPS_PROXY, NO_PROXY) of a network that needs one." >&2
+                    elif grep -qiE 'manifest unknown|not found|no such image|name unknown|MANIFEST_UNKNOWN|repository does not exist' "$IMAGE_SYFT_LOG" 2>/dev/null; then
+                        ER_IMAGE_READ_ERROR="image-not-found"
                         echo "[ERROR] syft could not read the image $TARGET_IMAGE: no image has that name or tag. Check the spelling, the tag and the registry host." >&2
                     else
+                        ER_IMAGE_READ_ERROR="read-failed"
                         echo "[ERROR] syft could not read the image $TARGET_IMAGE: it does not exist, or the registry needs credentials (SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG). With the CLI, pulling it first (docker pull) also works." >&2
                     fi ;;
             esac
@@ -1637,6 +1725,22 @@ EOF
                "$OUTPUT_FILE" >/dev/null 2>&1; then
             ER_STAGE1_DEGRADED=true
         fi
+        # What stage 1 did with each settings file the caller mounted
+        # (bomlens-stage1-config.json, written by build-prep.sh or, for a
+        # stage 1 that never started, by the engine runner). It goes into the
+        # manifest as caller_config and is then removed; a record that does
+        # not come from this run's stage 1 (no BOMLENS_STAGE1_EXIT, or a
+        # reused stage 1) is removed unread. With required set and a file not
+        # applied, the run stops here, before the fallback.
+        caller_config_read
+        if ! caller_config_check; then
+            echo "[ERROR] a settings file the caller mounted was not applied in stage 1: $ER_CALLER_CONFIG_FAILED" >&2
+            er_record caller-config failed not_applied "$ER_CALLER_CONFIG_FAILED"
+            exit 1
+        fi
+        if [ -n "${ER_CALLER_CONFIG:-}" ] && [ "$(jq -r '.required' <<<"$ER_CALLER_CONFIG")" = true ]; then
+            er_record caller-config ok
+        fi
         # Static detection (bomlens.sh --detection static, or auto when a lock
         # file covers the tree): the CLI skipped stage 1 and this step reads the
         # lock file itself. A failure ends the run, and the CLI then builds.
@@ -1887,7 +1991,10 @@ case "$SCAN_MODE" in
             bash "$LIBDIR/os-licenses.sh" "$OUTPUT_FILE" "$SCAN_MODE" "$_osl_target" >/dev/null || true
             er_record os-licenses disabled
         else
-            _osl_out="$(bash "$LIBDIR/os-licenses.sh" "$OUTPUT_FILE" "$SCAN_MODE" "$_osl_target")" || _osl_rc=$?
+            # Trivy's read of the image takes the registry credentials syft
+            # was given (IMAGE_DOCKER_CONFIG), for this call only.
+            _osl_out="$(BOMLENS_IMAGE_DOCKER_CONFIG="${IMAGE_DOCKER_CONFIG:-}" \
+                bash "$LIBDIR/os-licenses.sh" "$OUTPUT_FILE" "$SCAN_MODE" "$_osl_target")" || _osl_rc=$?
             _osl_counts="$(printf '%s' "$_osl_out" | awk 'NF==2 {printf "{\"replaced\":%d,\"hashes_dropped\":%d}", $1, $2}')"
             case "$_osl_rc" in
                 0)
@@ -2580,10 +2687,50 @@ fi
 case "$SCAN_MODE" in
     ROOTFS|FIRMWARE|IMAGE)
         if [ -n "${DELIVERED_ROOT:-}" ] && [ -d "$DELIVERED_ROOT" ]; then
-            rm -f "${OUT_PREFIX}_components.template.cdx.json"
-            run_optional_step delivered-files python3 "$LIBDIR/delivered-files.py" template \
-                "$OUTPUT_FILE" "$DELIVERED_ROOT" "${OUT_PREFIX}_components.template.cdx.json" "${DELIVERED_SYFT:-}"
-            [ -f "${OUT_PREFIX}_components.template.cdx.json" ] && ARTIFACTS+=("${OUT_PREFIX}_components.template.cdx.json")
+            # Never over a list someone filled in (see CT_INPUT_IS_TEMPLATE
+            # above): with one of the two names passed back, the new list goes
+            # to the other one when that is absent or still unfilled, that
+            # is, no component in it has a bomlens:origin value, a supplier
+            # name or a version.
+            _ct_out="${OUT_PREFIX}_components.template.cdx.json"
+            _ct_in_name=""
+            if [ "$CT_INPUT_IS_TEMPLATE" = true ] && [ "$CT_INPUT_IS_REMAINING" = true ]; then
+                _ct_out=""
+            elif [ "$CT_INPUT_IS_TEMPLATE" = true ]; then
+                _ct_out="${OUT_PREFIX}_components.remaining.cdx.json"; _ct_in_name="${OUT_PREFIX}_components.template.cdx.json"
+            elif [ "$CT_INPUT_IS_REMAINING" = true ]; then
+                _ct_in_name="${OUT_PREFIX}_components.remaining.cdx.json"
+            fi
+            # The file to keep is the one in the output folder: a scan that is
+            # not post-processing runs in another folder (/src) and has its
+            # files copied there afterwards (sync_artifacts).
+            if [ -n "$_ct_in_name" ] && [ -e "${HOST_OUTPUT_DIR:-.}/$_ct_out" ] \
+               && ! jq -e 'def set: . != null and (tostring) != "";
+                       [.components[]? | select(any(.properties[]?; .name == "bomlens:origin" and (.value | set))
+                                                or (.supplier.name | set) or (.version | set))] | length == 0' \
+                       "${HOST_OUTPUT_DIR:-.}/$_ct_out" >/dev/null 2>&1; then
+                echo "[WARN] $_ct_in_name was passed back with --components and $_ct_out is filled in too, so programs that belong to no package are not listed again. Pass both files with --components to apply both." >&2
+                _ct_out=""
+            elif [ -z "$_ct_out" ]; then
+                echo "[WARN] both component lists of an earlier scan were passed back with --components, so programs that belong to no package are not listed again." >&2
+            fi
+            if [ -n "$_ct_out" ]; then
+                # Written aside first (under its own name, which the step
+                # prints), so a step that fails leaves the list there was. A
+                # step that finished with nothing to list removes it, and an
+                # unfilled list kept through the sweep is replaced the same way.
+                _ct_tmp="$(mktemp -d)"
+                run_optional_step delivered-files python3 "$LIBDIR/delivered-files.py" template \
+                    "$OUTPUT_FILE" "$DELIVERED_ROOT" "$_ct_tmp/$_ct_out" "${DELIVERED_SYFT:-}"
+                if [ -f "$_ct_tmp/$_ct_out" ]; then
+                    mv -f "$_ct_tmp/$_ct_out" "$_ct_out" && ARTIFACTS+=("$_ct_out")
+                elif [ "$OPTIONAL_STEP_STATUS" = ok ]; then
+                    rm -f "$_ct_out"
+                    [ -z "$_ct_in_name" ] || [ -z "$HOST_OUTPUT_DIR" ] || rm -f "$HOST_OUTPUT_DIR/$_ct_out"
+                fi
+                rm -rf "$_ct_tmp"
+            fi
+            unset _ct_out _ct_in_name _ct_tmp
         else
             echo "[WARN] the delivered files could not be read (reason above), so programs that belong to no package were not checked and no component template is written." >&2
         fi
@@ -3009,7 +3156,7 @@ fi
 # submission format check ANALYZE already runs on a supplied SBOM, so a scan's
 # own output can be self-checked before submission instead of requiring a
 # separate --analyze pass. Best-effort (exit 0); the resulting _conformance.*
-# files are collected by the [ -f ] guard in the risk-report block below.
+# files are collected by the [ -f ] guard before the risk report below.
 case "$SCAN_MODE" in
     SOURCE|POSTPROCESS|ROOTFS|IMAGE|BINARY|FIRMWARE|MERGE) CONFORMANCE_GEN_MODE=true ;;
     *) CONFORMANCE_GEN_MODE=false ;;
@@ -3066,8 +3213,8 @@ refresh_conformance() {
     # it read; the result's own verdict is the final SBOM's.
     assess_result_completeness
 }
-# --no-report skips the block that collects the conformance sidecars below, but the
-# CLI's closing summary still needs its facts on the host.
+# --no-report skips the risk-report block below, which collects the summary
+# facts, but the CLI's closing summary still needs them on the host.
 if [ "${GENERATE_REPORT:-false}" != "true" ] && [ -f "${OUT_PREFIX}_summary.result" ]; then
     ARTIFACTS+=("${OUT_PREFIX}_summary.result")
 fi
@@ -3650,6 +3797,15 @@ if [ -n "${FAIL_ON:-}" ]; then
     sync_artifacts
 fi
 
+# The conformance check report is delivered whenever the check ran, also with
+# --no-report, which skips only the risk report.
+# "result" is the bare pass/fail sidecar --fail-on-conformance reads; it
+# never appears in server.py's ARTIFACT_SUFFIXES (not human-facing), only
+# in ARTIFACTS here so it actually reaches HOST_OUTPUT_DIR.
+for ext in json md html result; do
+    [ -f "${OUT_PREFIX}_conformance.${ext}" ] && ARTIFACTS+=("${OUT_PREFIX}_conformance.${ext}")
+done
+
 # Risk report (오픈소스위험분석보고서): always for ANALYZE, and for every other
 # mode when GENERATE_REPORT=true (the CLI/UI default, opt-out via --no-report).
 # It re-aggregates the notice + security artifacts already produced above.
@@ -3662,12 +3818,6 @@ fi
 # invalidate that signature (the .sig would no longer verify against the
 # now-different file).
 if [ "$SCAN_MODE" = "ANALYZE" ] || [ "${GENERATE_REPORT:-false}" = "true" ]; then
-    # "result" is the bare pass/fail sidecar --fail-on-conformance reads; it
-    # never appears in server.py's ARTIFACT_SUFFIXES (not human-facing), only
-    # in ARTIFACTS here so it actually reaches HOST_OUTPUT_DIR.
-    for ext in json md html result; do
-        [ -f "${OUT_PREFIX}_conformance.${ext}" ] && ARTIFACTS+=("${OUT_PREFIX}_conformance.${ext}")
-    done
     # Facts for the CLI's closing summary (written by validate-sbom.sh; not
     # human-facing, so it is not in server.py's ARTIFACT_SUFFIXES either).
     [ -f "${OUT_PREFIX}_summary.result" ] && ARTIFACTS+=("${OUT_PREFIX}_summary.result")
@@ -3788,8 +3938,23 @@ if [ "$AI_MODEL_SCAN" = "true" ] && [ "${GENERATE_SPDX3:-true}" != "false" ]; th
         ARTIFACTS+=("$SPDX3_FILE" "${OUT_PREFIX}_spdx3-check.json" "${OUT_PREFIX}_spdx3-check.md")
         # The empty declaration for this scan: the fields a person fills, for
         # the datasets and base models this scan found. Edit it and pass it
-        # back with --ai-declare.
-        if python3 "$LIBDIR/convert-to-spdx3-ai.py" template --bom "$OUTPUT_FILE" --out-dir . \
+        # back with --ai-declare. Not over a filled-in one passed back (see
+        # AD_INPUT_IS_TEMPLATE above), which stays as it is; what a new one
+        # would name that it lacks is said in a warning.
+        # Not listed in ARTIFACTS then: sync_artifacts copies from the folder
+        # this runs in, which is not always the output folder.
+        if [ "$AD_INPUT_IS_TEMPLATE" = true ]; then
+            _ad_tmp="$(mktemp -d)"
+            if python3 "$LIBDIR/convert-to-spdx3-ai.py" template --bom "$OUTPUT_FILE" --out-dir "$_ad_tmp" \
+                   "--prefix=$OUT_PREFIX" 2>/dev/null; then
+                _ad_new="$(jq -nr --slurpfile old "$AI_DECLARATION_FILE" \
+                    --slurpfile new "$_ad_tmp/${OUT_PREFIX}_ai-declaration.template.json" '
+                    def refs: [(.model.baseModels[]?.ref), (.datasets[]?.ref)] | map(select(type == "string" and . != ""));
+                    (($new[0] | refs) - ($old[0] | refs)) | unique | join(", ")' 2>/dev/null)"
+                [ -z "$_ad_new" ] || echo "[WARN] this scan found base models or datasets that ${OUT_PREFIX}_ai-declaration.template.json, passed back with --ai-declare, does not list: ${_ad_new}. Add them to the file and run again." >&2
+            fi
+            rm -rf "$_ad_tmp"; unset _ad_tmp _ad_new
+        elif python3 "$LIBDIR/convert-to-spdx3-ai.py" template --bom "$OUTPUT_FILE" --out-dir . \
                "--prefix=$OUT_PREFIX" 2>/dev/null; then
             ARTIFACTS+=("${OUT_PREFIX}_ai-declaration.template.json")
         fi

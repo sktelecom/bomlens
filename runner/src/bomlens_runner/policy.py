@@ -10,6 +10,7 @@ plan, or named here by the caller and allowed for that container.
 
 from __future__ import annotations
 
+import os
 import re
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from typing import Mapping
 
 from .errors import PolicyError
 from .images import PinnedImage, normalize_prefix, stage1_repositories
+from .masking import check_mask_values
 from .plan import _BUILD_PREP, PROXY_ENV_NAMES, STAGE_PASSTHROUGH_ALLOWED, is_registry_env
 
 
@@ -32,10 +34,18 @@ class SecretRef:
     key: str
 
     def __post_init__(self):
-        if not re.fullmatch(r"[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?", self.name or ""):
+        # A Secret is always read from the Pod's own namespace: the name is a
+        # DNS subdomain (RFC 1123) and cannot name another namespace. The key
+        # follows Kubernetes' rule for Secret data keys.
+        name, key = self.name, self.key
+        if not isinstance(name, str) or len(name) > 253 or not _SECRET_NAME_RE.fullmatch(name):
             raise PolicyError("secret name is not valid")
-        if not re.fullmatch(r"[-._a-zA-Z0-9]{1,253}", self.key or ""):
+        if (not isinstance(key, str) or not re.fullmatch(r"[-._a-zA-Z0-9]{1,253}", key)
+                or key in (".", "..") or key.startswith("..")):
             raise PolicyError("secret key is not valid")
+
+
+_SECRET_NAME_RE = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 
 
 @dataclass(frozen=True)
@@ -85,6 +95,9 @@ class Timeouts:
     image: int = 1800
     chown: int = 300
     pull: int = 1800
+    # On Kubernetes, how long stage 1 with a Secret in caller_mounts waits for
+    # its volumes (a missing Secret or key keeps them from being set up).
+    mount: int = 120
 
     def __post_init__(self):
         for name in self.__dataclass_fields__:
@@ -125,6 +138,7 @@ RUNNER_OWNED = frozenset((
     "BOMLENS_STAGE1_LOG", "BOMLENS_STAGE1_REUSED", "BOMLENS_STAGE1_REASON", "BOMLENS_GUARD_ID",
     "BOMLENS_GUARD_RESTORE_ONLY", "TARGET_IMAGE", "UPLOAD_ENABLED", "DEEP_LICENSE", "DEEP_CVE",
     "TRIVY_CACHE_DIR", "GRYPE_DB_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
+    "BOMLENS_CALLER_CONFIG_ROLES", "BOMLENS_REQUIRE_CALLER_CONFIG", "BOMLENS_REGISTRY_AUTH_FILE",
 ))
 # Names whose value is a credential. They are taken only as a SecretRef, so
 # the value is never written into a Job.
@@ -196,15 +210,27 @@ class RunnerPolicy:
     stage1_env: Mapping[str, object] = field(default_factory=dict)
     stage2_env: Mapping[str, object] = field(default_factory=dict)
     image_env: Mapping[str, object] = field(default_factory=dict)
-    # Folders or files for the caller's mount roles (cache-maven,
-    # maven-settings, ...), under the workspace volume.
-    caller_mounts: Mapping[str, Path] = field(default_factory=dict)
+    # The source of each of the caller's mount roles (cache-maven,
+    # maven-settings, ...): a folder or file under the workspace volume, or,
+    # for a role in SECRET_FILE_ROLES, a SecretRef to one key of a Kubernetes
+    # Secret in the Job's namespace, which only the Kubernetes backend mounts.
+    # registry-auth (IMAGE_SCAN_ROLES), a Docker config file for the registry
+    # of an image scan, takes either too; a source scan does not mount it.
+    caller_mounts: Mapping[str, "Path | SecretRef"] = field(default_factory=dict)
     # A PEM file of extra CA certificates under the workspace volume, for a
     # proxy that inspects TLS. An image scan, and stage 1 and stage 2 of a
     # source scan, mount it read-only and point BOMLENS_EXTRA_CA_CERTS at it.
     extra_ca_file: Path | None = None
     deep_license: bool = False
     deep_cve: bool = False
+    # Stop stage 1, and fail the run, when a settings file in caller_mounts
+    # could not be applied (BOMLENS_REQUIRE_CALLER_CONFIG). Off: the run goes
+    # on, and caller_config in the result says what happened.
+    require_caller_config: bool = False
+    # Values masked in bomlens-stage1.log and in what on_log gets, besides
+    # the credentials the log rules find (masking.py). Kept in this process
+    # only: no container is given them. Left out of the policy's repr.
+    log_mask_values: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         object.__setattr__(self, "stage1_image_prefix", normalize_prefix(self.stage1_image_prefix))
@@ -238,10 +264,29 @@ class RunnerPolicy:
             self.stage2_env, STAGE_PASSTHROUGH_ALLOWED[2] | SCAN_OPTION_NAMES, "stage 2"))
         object.__setattr__(self, "image_env", _check_env(
             self.image_env, IMAGE_SCAN_NAMES, "image scan"))
-        from .plan import CALLER_ROLES
-        for role in self.caller_mounts:
-            if role not in CALLER_ROLES:
+        if not isinstance(self.require_caller_config, bool):
+            raise PolicyError("require_caller_config is true or false")
+        try:
+            object.__setattr__(self, "log_mask_values", check_mask_values(self.log_mask_values))
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from None
+        from .plan import CALLER_ROLES, IMAGE_SCAN_ROLES, SECRET_FILE_ROLES
+        for role, source in self.caller_mounts.items():
+            if role not in CALLER_ROLES and role not in IMAGE_SCAN_ROLES:
                 raise PolicyError(f"mount role {role} is not one the caller provides")
+            if isinstance(source, SecretRef):
+                if role not in SECRET_FILE_ROLES and role not in IMAGE_SCAN_ROLES:
+                    raise PolicyError(f"mount role {role} is not a file role; it cannot come from a Secret")
+            elif not isinstance(source, (str, os.PathLike)) or not os.fspath(source):
+                raise PolicyError(f"mount role {role} needs a workspace path or a SecretRef")
+
+    @property
+    def secret_mount_roles(self) -> tuple[str, ...]:
+        """The source scan roles whose source is a Kubernetes Secret key (an
+        image scan role is not mounted in a source scan)."""
+        from .plan import IMAGE_SCAN_ROLES
+        return tuple(sorted(r for r, s in self.caller_mounts.items()
+                            if isinstance(s, SecretRef) and r not in IMAGE_SCAN_ROLES))
 
     @property
     def stage1_allowed(self) -> tuple[str, ...]:

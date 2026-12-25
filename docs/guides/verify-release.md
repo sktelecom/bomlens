@@ -25,7 +25,7 @@ gh release download "$VERSION" --repo sktelecom/bomlens \
 cosign verify-blob SHA256SUMS.txt \
   --signature SHA256SUMS.txt.sig \
   --certificate SHA256SUMS.txt.pem \
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # Verified OK
 
@@ -33,7 +33,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 # BomLens-Setup.exe: OK
 ```
 
-`Verified OK` means the checksum file was signed by a workflow of the `sktelecom/bomlens` repository. The `OK` line then says your file matches the checksum in it. The desktop installers are not code-signed yet (the first run shows a SmartScreen or Gatekeeper warning, see [first scan](../start/first-scan.md)); this check is how you confirm one is the project's build.
+`Verified OK` means the checksum file was signed by a workflow of the BomLens repository: `sktelecom/bomlens`, or `OWASP/bomlens` for releases made after the repository moves to the OWASP organization. The `OK` line then says your file matches the checksum in it. The desktop installers are not code-signed yet (the first run shows a SmartScreen or Gatekeeper warning, see [first scan](../start/first-scan.md)); this check is how you confirm one is the project's build.
 
 ### On Windows
 
@@ -49,7 +49,7 @@ foreach ($f in "SHA256SUMS.txt","SHA256SUMS.txt.sig","SHA256SUMS.txt.pem","BomLe
 .\cosign.exe verify-blob SHA256SUMS.txt `
   --signature SHA256SUMS.txt.sig `
   --certificate SHA256SUMS.txt.pem `
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' `
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # Verified OK
 
@@ -67,7 +67,7 @@ The images are signed by digest, and each one carries its own SBOM as a signed a
 ```bash
 VERSION=${VERSION:-$(gh release view --repo sktelecom/bomlens --json tagName -q .tagName)}
 cosign verify "ghcr.io/sktelecom/bomlens:${VERSION#v}" \
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -75,7 +75,7 @@ To read the image's SBOM (CycloneDX) from the attestation:
 
 ```bash
 cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#v}" \
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```

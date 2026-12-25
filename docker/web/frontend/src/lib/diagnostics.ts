@@ -7,6 +7,9 @@
  * reads the text on screen, copies it, and pastes it into the form themselves.
  */
 
+/** The project's repository page. */
+export const REPOSITORY_URL = "https://github.com/sktelecom/bomlens";
+
 /** The bug-report issue form. Its required fields are defined in
  *  .github/ISSUE_TEMPLATE/bug_report.yml. */
 export const ISSUE_FORM_URL =

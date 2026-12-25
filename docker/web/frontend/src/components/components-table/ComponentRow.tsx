@@ -108,6 +108,11 @@ function NameLabels({ c }: { c: ComponentItem }) {
           {t("result.vendoredBadge")}
         </Label>
       )}
+      {c.compilerMarkOnly && (
+        <Label variant="secondary" title={t("result.compilerMarkHint")}>
+          {t("result.compilerMark")}
+        </Label>
+      )}
       {/* Added from a declaration file, not found by the scan. Neutral tones:
           where a component came from is not a risk signal. */}
       {c.declaredOrigin && (
@@ -176,6 +181,12 @@ function Detail({
           </>
         ) : null}
         <ComponentFactRows item={c} lookup={lookup} />
+        {c.compilerMarkOnly || c.presenceOnly ? (
+          <>
+            <dt>{t("result.detailEvidence")}</dt>
+            <dd>{t(c.compilerMarkOnly ? "result.compilerMarkHint" : "result.presenceOnlyHint")}</dd>
+          </>
+        ) : null}
         {c.source ? (
           <>
             <dt>{t("result.colSource")}</dt>

@@ -289,6 +289,9 @@ ARTIFACT_SUFFIXES = (
     # fills it and passes it back, so list/download it.
     "_component-versions.template.csv",
     "_components.template.cdx.json",
+    # What a filled-in components template passed back still does not account
+    # for, in the template's form: the user fills it and passes it back too.
+    "_components.remaining.cdx.json",
     # govulncheck's judgement of each Go advisory (--reachability), a CycloneDX
     # VEX document. security_summary reads its result through _security.json.
     "_reachability.cdx.json",
@@ -827,6 +830,8 @@ def summarize_image_error_block(block):
         kind = "notfound"
     else:
         kind = classify_pull_failure(block, "exit")
+        if kind not in ("dns", "proxy", "timeout", "disk") and "the registry could not be reached" in first:
+            kind = "unreachable"
     prefix = "Could not read the image %s: " % ref
     if kind == "auth":
         return (prefix + "access was denied. The registry gives the same answer when the "
@@ -842,6 +847,8 @@ def summarize_image_error_block(block):
         return prefix + "there is no space left on the disk."
     if kind == "timeout":
         return prefix + "the registry did not answer in time."
+    if kind == "unreachable":
+        return prefix + "the registry could not be reached."
     return prefix + "the image does not exist, or the registry needs a login."
 
 
@@ -3226,6 +3233,13 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             p.get("name") == "bomlens:evidenceGrade" and p.get("value") == "presence-only"
             for p in props
         )
+        # A gcc finding whose only evidence is the compiler mark in the binaries.
+        # Its version is real and its CVEs are matched, but the mark says what
+        # built the binaries, not that gcc is installed.
+        compiler_mark_only = any(
+            p.get("name") == "bomlens:evidenceGrade" and p.get("value") == "compiler-mark"
+            for p in props
+        )
         row = {
             "name": c.get("name") or "",
             "version": c.get("version") or "",
@@ -3235,6 +3249,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             "licenses": _component_licenses(c),
             "vendored": vendored,
             "presenceOnly": presence_only,
+            "compilerMarkOnly": compiler_mark_only,
             "matchConfidence": match,
             "source": source,
             "copyright": c.get("copyright") or "",

@@ -4443,6 +4443,29 @@ ktd=$(jq -r '.checks[] | select(.id=="purl-type") | "\(.status)|\(.detail)"' "$W
 [ "$ktd" = "pass|0 undefined type(s)" ] && pass "defined purl types pass the type check" \
     || fail "purl-type on defined types = '$ktd', expected 'pass|0 undefined type(s)'"
 
+echo "== conformance: pkg:virtual is a defined type and requires a namespace =="
+# purl-spec added the virtual type in 2026-09 with a required namespace
+# (pkg:virtual/compiler/gcc@12). It is a defined type, and an identifier
+# without the namespace segment is reported by purl-namespace.
+jq '.components += [
+  {"type":"library","name":"gcc","version":"12","purl":"pkg:virtual/compiler/gcc@12"}
+]' "$FIX/good-cyclonedx.json" > "$WORK/virt-ok-cdx.json"
+bash "$LIB/validate-sbom.sh" "$WORK/virt-ok-cdx.json" "$WORK/vok" "supplier" >/dev/null 2>&1
+vok=$(jq -r '"\(.checks[]|select(.id=="purl-type")|"\(.status)|\(.detail)")|\(.checks[]|select(.id=="purl-namespace")|.status)"' "$WORK/vok_conformance.json")
+[ "$vok" = "pass|0 undefined type(s)|pass" ] && pass "pkg:virtual/compiler/gcc@12 is a defined type with its namespace" \
+    || fail "pkg:virtual with namespace = '$vok', expected 'pass|0 undefined type(s)|pass'"
+jq '.components += [
+  {"type":"library","name":"gcc","version":"12","purl":"pkg:virtual/gcc@12"}
+]' "$FIX/good-cyclonedx.json" > "$WORK/virt-nons-cdx.json"
+bash "$LIB/validate-sbom.sh" "$WORK/virt-nons-cdx.json" "$WORK/vns" "supplier" >/dev/null 2>&1
+vns=$(jq -r '"\(.checks[]|select(.id=="purl-type")|.status)|\(.checks[]|select(.id=="purl-namespace")|.status)"' "$WORK/vns_conformance.json")
+[ "$vns" = "pass|fail" ] && pass "pkg:virtual/gcc@12 fails purl-namespace" \
+    || fail "pkg:virtual without namespace = '$vns', expected 'pass|fail'"
+jq -e '.checks[] | select(.id=="purl-namespace") | .missing | index("pkg:virtual/gcc@12")' \
+    "$WORK/vns_conformance.json" >/dev/null \
+    && pass "purl-namespace missing list names pkg:virtual/gcc@12" \
+    || fail "purl-namespace missing list lacks pkg:virtual/gcc@12"
+
 echo "== conformance: an rpm/deb/apk namespace must be a distribution id, a version must look like one =="
 # A vendor name in the namespace slot (pkg:rpm/<company>/glibc) is well formed and
 # carries a namespace, so purl-namespace passes it; a version such as
@@ -4952,25 +4975,150 @@ fp_run "$WORK/bsi.json" "$WORK/fpx"
   && [ "$(bsi_row "$WORK/fpx" no-generic)" = "fail|true|yocto-pkg" ] \
   && [ "$(bsi_row "$WORK/fpx" first-party-exempt)" = "warn|false|fw-tool@1.0;multi@1.0" ] \
   && jq -e '.checks[] | select(.id == "purl") | .detail == "66% (2/3); 2 first-party component(s) identified by supplier and SHA-512 instead"' "$WORK/fpx_conformance.json" >/dev/null \
-  && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") != null' "$WORK/fpx_conformance.json" >/dev/null \
+  && jq -e '.checks[] | select(.id == "upstream-purl") | .missing | index("fw-tool@1.0") == null and index("hal@4.2") == null and index("yocto-pkg@1.0") != null' "$WORK/fpx_conformance.json" >/dev/null \
     && pass "skt-submission: first-party components the declaration step marked, with a supplier and SHA-512, need no purl and are listed by name; a third-party one needs one" \
     || fail "first-party exemption" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "no-generic" or .id == "upstream-purl" or .id == "first-party-exempt") | [.id, .status, .detail, .missing]]' "$WORK/fpx_conformance.json")"
-# The exemption is not granted on the SBOM's word alone: not without the
-# declaration step in this run, not under --analyze, not without its mark, not
+# In a scan the exemption is not granted on the SBOM's word alone: not without
+# the declaration step in this run, not without its mark, not
 # for a SHA-512 that is not 128 hex digits, not for a third-party component.
 bsi_run "$WORK/bsi.json" "$WORK/fpn1" skt-submission
-fp_run "$WORK/bsi.json" "$WORK/fpn2" skt-submission ANALYZE
+fp_run "$WORK/bsi.json" "$WORK/fpn2" default ANALYZE
 jq '(.components[] | select(.name == "fw-tool") | .properties) |= map(select(.name != "bomlens:declared"))
     | (.components[] | select(.name == "multi") | .components[0].hashes) = [{alg: "SHA-512", content: "00"}]
     | (.components[] | select(.name == "hal")) += {hashes: $h, purl: "pkg:generic/hal@4.2"}' --argjson h "$SHA512" \
     "$WORK/bsi.json" > "$WORK/fpx2.json"; fp_run "$WORK/fpx2.json" "$WORK/fpx2"
 [ "$(bsi_row "$WORK/fpn1" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
-  && [ "$(bsi_row "$WORK/fpn2" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
+  && [ "$(bsi_row "$WORK/fpn2" purl)" = "fail|true|multi;hal" ] \
   && ! jq -e 'any(.checks[]; .id == "first-party-exempt")' "$WORK/fpn1_conformance.json" "$WORK/fpn2_conformance.json" >/dev/null \
   && [ "$(bsi_row "$WORK/fpx2" no-generic)" = "fail|true|yocto-pkg;fw-tool;hal" ] \
   && [ "$(bsi_row "$WORK/fpx2" purl)" = "fail|true|multi" ] \
-    && pass "the exemption needs the declaration step in this scan, no --analyze, its mark, a 128-digit SHA-512 and a first-party component" \
-    || fail "first-party exemption limits" "$(bsi_row "$WORK/fpn1" no-generic) / $(bsi_row "$WORK/fpn2" no-generic) / $(bsi_row "$WORK/fpx2" no-generic) / $(bsi_row "$WORK/fpx2" purl)"
+    && pass "the exemption needs the declaration step in this scan (nor does the default profile grant it under --analyze), its mark, a 128-digit SHA-512 and a first-party component" \
+    || fail "first-party exemption limits" "$(bsi_row "$WORK/fpn1" no-generic) / $(bsi_row "$WORK/fpn2" purl) / $(bsi_row "$WORK/fpx2" no-generic) / $(bsi_row "$WORK/fpx2" purl)"
+# skt-submission, a received SBOM (--analyze) or a merge: judged by what it
+# states. A first-party component without a purl passes without the mark; one
+# with pkg:generic fails. A vendor component needs name, version, supplier and
+# SHA-512. Both are listed on advisory rows.
+jq '(.components[] | select(.name == "multi") | .properties) |= map(select(.name != "bomlens:declared"))
+    | (.components[] | select(.name == "hal")) |= (.hashes = $h | .properties |= map(select(.name != "bomlens:declared")))' --argjson h "$SHA512" \
+    "$WORK/bsi.json" > "$WORK/rcv.json"
+rcv_bad=""
+for rcv_mode in ANALYZE MERGE; do
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/rcv.json" "$WORK/rcv$rcv_mode" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/rcv$rcv_mode" purl)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" first-party-exempt)" = "warn|false|multi@1.0" ] \
+      && [ "$(bsi_row "$WORK/rcv$rcv_mode" vendor-component-exempt)" = "warn|false|hal@4.2" ]; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "skt-submission: a received or merged SBOM is judged by the origin, supplier and SHA-512 it states, and pkg:generic still fails" \
+    || fail "received exemption:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|generic|exempt")) | [.id, .status, .missing]' "$WORK/rcvANALYZE_conformance.json" 2>&1)"
+# Each missing fact, a purl of any kind and an unmarked origin keep a vendor component on the purl rows.
+rcv_bad=""
+while IFS='|' read -r rcv_name rcv_edit rcv_row; do
+    jq "(.components[] | select(.name == \"hal\")) |= ($rcv_edit)" "$WORK/rcv.json" > "$WORK/rcvx.json"
+    rm -f "$WORK/rcvx_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvx.json" "$WORK/rcvx" "supplier" >/dev/null 2>&1
+    { jq -e --arg id "$rcv_row" '.checks[] | select(.id == $id) | .status == "fail" and (.missing | index("hal") != null)' "$WORK/rcvx_conformance.json" >/dev/null \
+      && ! jq -e 'any(.checks[]; .id == "vendor-component-exempt")' "$WORK/rcvx_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_name"
+done <<'CASES'
+version|del(.version)|purl
+version-unknown|.version = "UNKNOWN"|purl
+version-object|.version = {}|purl
+supplier|del(.supplier)|purl
+supplier-blank|.supplier = {name: " ", url: [""]}|purl
+supplier-malformed|.supplier = {url: true}|purl
+hash|del(.hashes)|purl
+short-hash|.hashes = [{alg: "SHA-512", content: "00"}]|purl
+no-origin|.properties = []|purl
+generic|.purl = "pkg:generic/hal@4.2"|no-generic
+CASES
+[ -z "$rcv_bad" ] && pass "a vendor component missing a version, supplier, SHA-512 or origin, or carrying pkg:generic, still fails" \
+    || fail "vendor exemption too wide:$rcv_bad"
+# A numeric name does not stop the check, and a first-party component without its supplier or hash still needs a purl.
+rm -f "$WORK/rcvn_conformance.json" "$WORK/rcvf_conformance.json"
+jq '(.components[] | select(.name == "hal")).name = 5' "$WORK/rcv.json" > "$WORK/rcvn.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvn.json" "$WORK/rcvn" "supplier" >/dev/null 2>&1
+jq '.components += [(.components[] | select(.name == "multi") | del(.supplier) | .name = "nosup"), (.components[] | select(.name == "multi") | del(.components) | .name = "nohash")]' "$WORK/rcv.json" > "$WORK/rcvf.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rcvf.json" "$WORK/rcvf" "supplier" >/dev/null 2>&1
+{ [ "$(bsi_row "$WORK/rcvn" vendor-component-exempt)" = "warn|false|5@4.2" ] && [ "$(bsi_row "$WORK/rcvf" purl)" = "fail|true|nosup;nohash" ]; } \
+    && pass "a received first-party component without a supplier or SHA-512 needs a purl; a numeric name does not stop the check" \
+    || fail "received edge cases" "$(bsi_row "$WORK/rcvn" vendor-component-exempt 2>&1) / $(bsi_row "$WORK/rcvf" purl 2>&1)"
+# Firmware, root filesystem, binary and Yocto scans excuse what they found
+# themselves, not a declared vendor component short of a fact; the same for a
+# received SBOM one of them wrote.
+jq --argjson h "$SHA512" '.components = [(.components[] | select(.name == "lodash" or .name == "hal")), {type: "library", name: "found", version: "1.0"}]
+    | (.components[] | select(.name == "hal")).hashes = $h | .metadata.properties = [{name: "bomlens:scanMode", value: "ROOTFS"}]' "$WORK/bsi.json" > "$WORK/fwv.json"
+jq '(.components[] | select(.name == "hal")) |= del(.supplier)' "$WORK/fwv.json" > "$WORK/fwx.json"
+rcv_bad=""
+for rcv_mode in ROOTFS FIRMWARE BINARY YOCTO ANALYZE; do
+    rm -f "$WORK/fwv_conformance.json" "$WORK/fwx_conformance.json"
+    fp_run "$WORK/fwv.json" "$WORK/fwv" skt-submission "$rcv_mode"; fp_run "$WORK/fwx.json" "$WORK/fwx" skt-submission "$rcv_mode"
+    { jq -e '(.checks[] | select(.id == "purl") | .status == "warn") and any(.checks[]; .id == "vendor-component-exempt")
+             and (.checks[] | select(.id == "upstream-purl") | .missing == ["found@1.0"])' "$WORK/fwv_conformance.json" >/dev/null \
+      && jq -e '(.checks[] | select(.id == "purl") | .status == "fail" and .missing == ["hal"] and (.detail | test("1 declared vendor component")))
+             and (.checks[] | select(.id == "upstream-purl") | .missing == ["found@1.0"])' "$WORK/fwx_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "a declared vendor component without its supplier fails in every scan mode; one the scan found still warns" \
+    || fail "vendor component in relaxed scans:$rcv_bad" "$(jq -c '.checks[] | select(.id == "purl")' "$WORK/fwv_conformance.json" "$WORK/fwx_conformance.json" 2>&1)"
+# A declared Yocto recipe whose files the build did not record stays a warning; without its supplier it fails. A
+# layer mark does not hide an incomplete vendor component, and the count is not cut at the list's cap.
+jq '(.components[] | select(.name == "hal")) |= (del(.hashes) | .properties += [{name: "bomlens:yocto-recipe", value: "hal"}])' "$WORK/fwv.json" > "$WORK/yr.json"
+jq '(.components[] | select(.name == "hal")) |= del(.supplier)' "$WORK/yr.json" > "$WORK/yrx.json"
+jq '(.components[] | select(.name == "hal") | .properties) += [{name: "bomlens:layerRoot", value: "true"}]' "$WORK/fwx.json" > "$WORK/lrv.json"
+jq '(.components[] | select(.name == "hal")) as $x | .components += [range(59) as $i | $x | .name = "hal\($i)"]' "$WORK/fwx.json" > "$WORK/many.json"
+rm -f "$WORK"/{yr,yrx,yrr,lrv,many}_conformance.json
+fp_run "$WORK/yr.json" "$WORK/yr" skt-submission YOCTO; fp_run "$WORK/yrx.json" "$WORK/yrx" skt-submission YOCTO
+fp_run "$WORK/yr.json" "$WORK/yrr" skt-submission ROOTFS; fp_run "$WORK/lrv.json" "$WORK/lrv" skt-submission ANALYZE
+fp_run "$WORK/many.json" "$WORK/many" skt-submission ROOTFS
+{ [ "$(jq -r '.checks[] | select(.id == "purl") | .status' "$WORK/yr_conformance.json" "$WORK/yrx_conformance.json" "$WORK/yrr_conformance.json" "$WORK/lrv_conformance.json" | tr '\n' ' ')" = "warn fail fail fail " ] \
+  && jq -e '.checks[] | select(.id == "purl") | .detail | test("; 60 declared vendor")' "$WORK/many_conformance.json" >/dev/null; } \
+    && pass "only a Yocto recipe with no recorded file is excused its hash; a layer mark excuses nothing" \
+    || fail "vendor component edges" "$(for y in yr yrx yrr lrv many; do bsi_row "$WORK/$y" purl | cut -c1-80; done 2>&1 | tr '\n' ' ')"
+# SHA-256 stands in for a vendor component in the SBOM of a Yocto build only.
+jq --arg h "$(printf 'a%.0s' $(seq 64))" '(.components[] | select(.name == "hal")).hashes = [{alg: "SHA-256", content: $h}]' "$WORK/fwv.json" > "$WORK/y256.json"
+jq '.metadata.properties = [{name: "bomlens:scanMode", value: "YOCTO"}]' "$WORK/y256.json" > "$WORK/y256y.json"
+rm -f "$WORK"/y256[a-d]_conformance.json
+fp_run "$WORK/y256.json" "$WORK/y256a" skt-submission YOCTO; fp_run "$WORK/y256y.json" "$WORK/y256b" skt-submission ANALYZE
+fp_run "$WORK/y256.json" "$WORK/y256c" skt-submission ANALYZE; fp_run "$WORK/y256.json" "$WORK/y256d" skt-submission ROOTFS
+{ [ "$(bsi_row "$WORK/y256a" vendor-component-exempt)" = "warn|false|hal@4.2 (SHA-256)" ] && [ "$(bsi_row "$WORK/y256b" vendor-component-exempt)" = "warn|false|hal@4.2 (SHA-256)" ] \
+  && [ "$(bsi_row "$WORK/y256c" purl)" = "fail|true|hal" ] && [ "$(bsi_row "$WORK/y256d" purl)" = "fail|true|hal" ]; } \
+    && pass "a vendor component with only a SHA-256 is accepted in a Yocto build SBOM and nowhere else" \
+    || fail "SHA-256 vendor component" "$(for y in a b c d; do bsi_row "$WORK/y256$y" purl; done 2>&1 | tr '\n' ' ')"
+# A real merge: the entry of each layer has no purl. It is left out and listed
+# under skt-submission in the merge and on receipt, and nowhere else.
+jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay-a.json"
+jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
+    | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/lay_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+      && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+# Merging SBOMs that list nothing, or one that does with one that does not, does not make them pass; a layer whose
+# packages all came from another layer too is not empty.
+jq '.components = [] | .dependencies = [] | .metadata.component.name = "hollow"' "$WORK/bsi.json" > "$WORK/lay-0.json"
+jq '.metadata.component.name = "twin"' "$WORK/lay-a.json" > "$WORK/lay-c.json"
+for rcv_pair in "0 0 fail" "a 0 fail" "a c pass"; do
+    read -r rcv_x rcv_y rcv_want <<< "$rcv_pair"
+    MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/laye.json" prod 2.0 "$WORK/lay-$rcv_x.json" "$WORK/lay-$rcv_y.json" >/dev/null 2>&1
+    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
+    [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "pass" else .[0] end' "$WORK/laye_conformance.json" 2>&1)" = "$rcv_want" ] || rcv_bad="$rcv_bad empty:$rcv_x+$rcv_y"
+done
+rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layd" "supplier" >/dev/null 2>&1
+{ jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
+[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl under skt-submission and are listed" \
+    || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
+# In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
+jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
+fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default
+REPORT_LANG=ko fp_run "$WORK/vx.json" "$WORK/vx4"
+{ [ "$(bsi_row "$WORK/vx1" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/vx1" vendor-component-exempt)" = "warn|false|hal@4.2" ] \
+  && [ "$(bsi_row "$WORK/vx2" purl)" = "fail|true|multi;hal" ] && [ "$(bsi_row "$WORK/vx3" purl)" = "fail|true|hal" ] \
+  && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 자체개발 구성요소 2개는 공급자와 SHA-512로 식별; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, 파일 해시로 인정")' "$WORK/vx4_conformance.json" >/dev/null; } \
+    && pass "a scan accepts a declared vendor component with its facts under skt-submission only" \
+    || fail "vendor exemption in a scan" "$(bsi_row "$WORK/vx1" purl) / $(bsi_row "$WORK/vx2" purl) / $(bsi_row "$WORK/vx3" purl) / $(jq -c '.checks[] | select(.id == "purl") | .detail_ko' "$WORK/vx4_conformance.json")"
 # A mark or an origin given twice is not the one the declaration step writes.
 jq '(.components[] | select(.name == "fw-tool") | .properties) += [{name: "bomlens:declared", value: "true"}]
     | (.components[] | select(.name == "multi") | .properties) += [{name: "bomlens:origin", value: "first-party"}]' \
@@ -5378,6 +5526,28 @@ ce=$(jq -r '"\(.result)/\(.checks[]|select(.id=="name-version")|.naKind // "-")/
     && jq -e '.checks[] | select(.id == "result-completeness" and .required == false and .status == "warn")' "$WORK/ce_conformance.json" >/dev/null \
     && pass "an SBOM with no components at all is neither uncovered nor credited; it conforms with a completeness warning" \
     || fail "empty SBOM: result/name-version/purl = $ce, expected pass/not-applicable/not-applicable plus a warning row"
+# Under the submission profile there is nothing to submit: the row fails, and the
+# grade stays partial. The same for a result emptied because every declared
+# dependency is excluded.
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.json" "$WORK/ces-skt" "supplier" >/dev/null 2>&1
+jq '.metadata.properties = [{name:"bomlens:sbom-empty-all-excluded", value:"package.json devDependencies: 3"}]' "$WORK/conf-empty.json" > "$WORK/conf-empty-excl.json"
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty-excl.json" "$WORK/cex-skt" "supplier" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/conf-empty-excl.json" "$WORK/cex" "supplier" >/dev/null 2>&1
+# The stamp outlives the declaration step: with the own program declared, the SBOM is not empty.
+jq '.components = [{type:"application", name:"own-app", version:"1.0", purl:"pkg:npm/own-app@1.0"}]' "$WORK/conf-empty-excl.json" > "$WORK/conf-excl-decl.json"
+CONFORMANCE_PROFILE=skt-submission MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/conf-excl-decl.json" "$WORK/cexd" "supplier" >/dev/null 2>&1
+{ [ "$(jq -r .grade "$WORK/cexd_completeness.json")" = "complete" ] \
+    && ! jq -e '.checks[] | select(.id == "result-completeness")' "$WORK/cexd_conformance.json" >/dev/null; } \
+    && jq -e '.checks[] | select(.id == "result-completeness") | (.missing | last | test("--components")) and (.missing_ko | last | test("--components"))' "$WORK/cex-skt_conformance.json" >/dev/null \
+    && pass "a declared own program clears the empty-result failure, and the failing row says how" \
+    || fail "declared component after an all-excluded result: $(jq -c . "$WORK/cexd_completeness.json" 2>&1 | head -c 300)"
+ce_row='[.result, (.checks[] | select(.id == "result-completeness") | .required, .status, .detail)] | join("|")'
+{ [ "$(jq -r "$ce_row" "$WORK/ces-skt_conformance.json")" = "fail|true|fail|Partial: no-components" ] \
+    && [ "$(cat "$WORK/ces-skt_conformance.result")" = "fail" ] \
+    && [ "$(jq -r "$ce_row" "$WORK/cex-skt_conformance.json")" = "fail|true|fail|Partial: only-excluded-dependencies" ] \
+    && [ "$(jq -r "$ce_row" "$WORK/cex_conformance.json")" = "pass|false|warn|Partial: only-excluded-dependencies" ]; } \
+    && pass "a scan that found no component fails under skt-submission and only warns by default" \
+    || fail "empty scan under skt-submission: $(jq -r "$ce_row" "$WORK/ces-skt_conformance.json" "$WORK/cex-skt_conformance.json" "$WORK/cex_conformance.json" 2>&1 | tr '\n' ' ')"
 # A supplier's SBOM with no component is a mandatory failure (the --analyze conformance
 # call sets BOMLENS_SBOM_SUPPLIED because it reads the input before conversion; the
 # converted document carries bomlens:sbom-supplied).
@@ -5388,6 +5558,16 @@ BOMLENS_SBOM_SUPPLIED=true MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/conf
     && jq -e '.reasons[0] | (.message.en | length > 0) and (.fix.ko | length > 0)' "$WORK/cea_completeness.json" >/dev/null; } \
     && pass "a supplier SBOM with no components fails the conformance check with its reason and fix" \
     || fail "supplier SBOM with no components did not fail as expected"
+# The same for an SPDX JSON document with no package; unasked, it stays not-applicable.
+jq '.packages = [] | .files = [] | .relationships = []' "$FIX/good-spdx.json" > "$WORK/conf-empty.spdx.json"
+BOMLENS_SBOM_SUPPLIED=true MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx" "supplier" >/dev/null 2>&1
+CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx-skt" "supplier" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/conf-empty.spdx.json" "$WORK/csx-def" "supplier" >/dev/null 2>&1
+{ [ "$(jq -r .result "$WORK/csx_conformance.json")" = "fail" ] && [ "$(jq -r .result "$WORK/csx-skt_conformance.json")" = "fail" ] \
+    && jq -e '.checks[] | select(.id == "result-completeness") | .required and .status == "fail" and .detail == "Unreliable: no-components-supplied" and .detail_ko == "신뢰 불가: no-components-supplied" and (.missing[0] | test("lists no component"))' "$WORK/csx_conformance.json" >/dev/null \
+    && [ "$(jq -r .result "$WORK/csx-def_conformance.json")" = "pass" ]; } \
+    && pass "a received or submitted SPDX JSON document with no package fails" \
+    || fail "empty SPDX JSON: $(jq -r .result "$WORK/csx_conformance.json" "$WORK/csx-skt_conformance.json" "$WORK/csx-def_conformance.json" 2>&1 | tr '\n' ' ')"
 jq '.metadata.properties = [{name:"bomlens:sbom-supplied", value:"true"}]' "$WORK/conf-empty.json" > "$WORK/conf-empty-sup.json"
 bash "$LIB/assess-completeness.sh" "$WORK/conf-empty-sup.json" "$WORK/ces" >/dev/null 2>&1
 [ "$(jq -r '.grade + " " + .reasons[0].code' "$WORK/ces_completeness.json")" = "unreliable no-components-supplied" ] \
@@ -8488,11 +8668,337 @@ grep -q 'role: "cache-maven", target: "/tmp/sbomhome/.m2"' "$ROOT_DIR/docker/lib
     && pass "the plan mounts the .m2-shaped Maven cache at /tmp/sbomhome/.m2 and settings.xml read-only outside it" \
     || fail "the plan's Maven mounts do not match"
 
+echo "== stage1-npm-userconfig: the mounted npm user config is checked, then given to npm through NPM_CONFIG_USERCONFIG =="
+PREP="$ROOT_DIR/docker/lib/build-prep.sh"
+_nu_ss=$(sed -n '/^# User settings mounted read-only outside the caches/,/^# Maven component hashes/p' "$PREP" | sed '$d')
+_nu_cc=$(sed -n '/^# What became of each settings file the caller mounted/,/^gradle_settings_lock() {$/p' "$PREP" | sed '$d')
+_nu="$WORK/nu"; rm -rf "$_nu"; mkdir -p "$_nu/root/npm" "$_nu/out" "$_nu/proj" "$_nu/tmp" "$_nu/home"
+# Made-up credentials: none may reach the log, the record or the output.
+_nu_secrets="NUTOK-5c1a NUAUTH-71b NUPW-93c"
+echo '{"name":"demo","version":"1.0.0"}' > "$_nu/proj/package.json"
+# _nu_run <npmrc content or -> [env...]: prints NPM_CONFIG_USERCONFIG, what
+# stage 1 sets for npm and pnpm (CAFILE= the first line of the bundle), the
+# npm record entry and the exit code; the log goes to $_nu/log. The content is
+# written with printf %b, so \r, \f and \357\273\277 (a byte order mark) can be
+# given. With _NU_RESOLVE=1 it also prints what the npm and pnpm on PATH
+# resolve in the project.
+_nu_run() {
+    _nu_c="$1"; shift
+    rm -rf "$_nu/root/npm/npmrc" "$_nu/tmp"; mkdir -p "$_nu/tmp"
+    [ "$_nu_c" = - ] || printf '%b\n' "$_nu_c" > "$_nu/root/npm/npmrc"
+    (cd "$_nu/proj" && env HOME="$_nu/home" npm_config_cache="$_nu/home/.npm" "$@" TMPDIR="$_nu/tmp" PREP_SETTINGS_ROOT="$_nu/root" MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" BUILD_TOOL_CHOSEN="" \
+        bash -c 'log() { echo "[build-prep] $*" >&2; }; OUT='"$_nu/out/bom.json"'; gradle_settings_remove() { :; }; guard_restore() { :; }; prep_handback() { :; }
+            '"$_nu_cc"'
+            '"$_nu_ss"'
+            echo "USERCONFIG=${NPM_CONFIG_USERCONFIG:-}"
+            echo "GUARD=${NPM_CONFIG_STRICT_SSL-unset} ${NPM_CONFIG_PROXY-unset} ${NPM_CONFIG_HTTPS_PROXY-unset} ${NPM_CONFIG_NOPROXY-unset}"
+            echo "PNPM=${pnpm_config_strict_ssl-unset} ${pnpm_config_proxy-unset} ${pnpm_config_http_proxy-unset} ${pnpm_config_https_proxy-unset} ${pnpm_config_no_proxy-unset}"
+            echo "CAFILE=$(if [ -n "${NPM_CONFIG_CAFILE:-}" ]; then head -n 1 "$NPM_CONFIG_CAFILE"; else echo unset; fi)"
+            if [ "${_NU_RESOLVE:-}" = 1 ]; then
+                echo "NPMGET=$(npm config get strict-ssl proxy https-proxy noproxy cafile 2>/dev/null | tr "\n" " ")"
+                echo "PNPMGET=$(for k in strictSsl httpsProxy noProxy; do pnpm config get "$k" 2>/dev/null | tail -n 1; done | tr "\n" " ")"
+            fi
+            jq -c "[.entries[] | select(.role == \"npm-userconfig\") | .status, .reason]" "$CALLER_CONFIG_FILE"' 2>"$_nu/log")
+    echo "rc=$?"
+}
+_nu_ok='; operator file
+//npm.corp.example/:_authToken=NUTOK-5c1a
+//npm.other.example:8443/repo/:_auth=ZGVwbG95Ok5VQVVUSC03MWI=
+//npm.other.example:8443/repo/:username=deploy
+//npm.other.example:8443/repo/:_password=TlVQVy05M2M=
+@corp:registry=https://npm.corp.example/
+registry = "https://registry.npmjs.org/"
+always-auth=true
+strict-ssl=true
+fetch-retries=3
+legacy-peer-deps=true'
+_nu_out="$(_nu_run "$_nu_ok" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+printf '%s\n' "$_nu_out" | grep -qx "USERCONFIG=$_nu/root/npm/npmrc" \
+    && printf '%s\n' "$_nu_out" | grep -qx '\["applied",null\]' \
+    && grep -q 'npm: using the mounted npm user config' "$_nu/log" \
+    && pass "host-scoped credentials, registry, @scope:registry and resolution settings are accepted: applied, NPM_CONFIG_USERCONFIG points at the mount" \
+    || fail "accepted npm user config" "$_nu_out $(cat "$_nu/log")"
+_nu_leak=""
+for _nu_case in \
+    "npmrc-unscoped-token|_authToken=NUTOK-5c1a" \
+    "npmrc-unscoped-token|_auth = \"TlVBVVRILTcxYg==\"" \
+    "npmrc-unscoped-token|username=deploy
+_password=TlVQVy05M2M=" \
+    "npmrc-strict-ssl-off|//npm.corp.example/:_authToken=NUTOK-5c1a
+strict-ssl=false" \
+    "npmrc-tls-override|//npm.corp.example/:_authToken=NUTOK-5c1a
+cafile=/etc/ssl/corp.pem" \
+    "npmrc-tls-override|ca=\"-----BEGIN CERTIFICATE-----NUPW-93c\"" \
+    "npmrc-proxy|https-proxy=http://NUPW-93c@proxy.example:3128/" \
+    "npmrc-registry-invalid|registry=https://deploy:NUPW-93c@npm.corp.example/" \
+    "npmrc-registry-invalid|@corp:registry=\${NPM_REGISTRY}" \
+    "npmrc-unsupported-key|script-shell=/tmp/x.sh" \
+    "npmrc-unsupported-key|//npm.corp.example/:certfile=/tmp/NUPW-93c.pem" \
+    "npmrc-unsupported-key|//\${NPM_HOST}/:_authToken=NUTOK-5c1a" \
+    "npmrc-unsupported-key|[section]" \
+    "npmrc-registry-insecure|@corp:registry=http://npm.corp.example/" \
+    "npmrc-auth-invalid|//npm.corp.example/:_auth=TlVBVVRILTcxYg==" \
+    "npmrc-auth-invalid|//npm.corp.example/:_auth=Ok5VUFctOTNj" \
+    "npmrc-auth-invalid|//npm.corp.example/:_auth=NUAUTH-71b" \
+    "npmrc-registry-insecure|registry = \"HTTP://npm.corp.example/\"" \
+    "npmrc-unscoped-token|//npm.corp.example/:_authToken=NUTOK-5c1a\\r_authToken=NUTOK-5c1a" \
+    "npmrc-unscoped-token|\"_authToken\"=NUTOK-5c1a" \
+    "npmrc-unscoped-token|\\357\\273\\277_authToken=NUTOK-5c1a" \
+    "npmrc-unsupported-key|\\f_authToken=NUTOK-5c1a" \
+    "npmrc-unsupported-key|\\302\\240_authToken=NUTOK-5c1a" \
+    "npmrc-strict-ssl-off|//npm.corp.example/:_authToken=NUTOK-5c1a\\rstrict-ssl=false" \
+    "npmrc-unscoped-token|strict-ssl=false
+cafile=/x
+_authToken=NUTOK-5c1a"; do
+    _nu_why="${_nu_case%%|*}"
+    _nu_out="$(_nu_run "${_nu_case#*|}" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+    if printf '%s\n' "$_nu_out" | grep -qx 'USERCONFIG=' \
+       && printf '%s\n' "$_nu_out" | grep -qxF "[\"refused\",\"$_nu_why\"]" \
+       && grep -q "npm user config is refused and not used ($_nu_why)" "$_nu/log"; then
+        :
+    else
+        _nu_leak="$_nu_leak [$_nu_why: $_nu_out]"
+    fi
+    for _nu_s in $_nu_secrets TlVBVVRILTcxYg Ok5VUFctOTNj deploy corp.pem npm.corp.example; do
+        if grep -q "$_nu_s" "$_nu/log" "$_nu/out/bomlens-stage1-config.json" 2>/dev/null; then _nu_leak="$_nu_leak [$_nu_why shows $_nu_s]"; fi
+    done
+done
+[ -z "$_nu_leak" ] \
+    && pass "an unscoped token, strict-ssl off, a CA or client certificate, a proxy, an http or otherwise invalid registry, an _auth that is not base64 of user:password and any other key refuse the file with their reason, also behind a CR, quotes, a byte order mark or a byte outside ASCII; it is not used, and no value or host is logged or recorded" \
+    || fail "npm user config refusals:$_nu_leak"
+_nu_out="$(_nu_run '//npm.corp.example/:_auth=dTpw ;comment\n@corp:registry=https://npm.corp.example/ # comment' BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+printf '%s\n' "$_nu_out" | grep -qx '\["applied",null\]' \
+    && pass "an inline comment after an _auth or a registry is not part of its value, as npm reads it" \
+    || fail "inline comments in the npm user config" "$_nu_out"
+# The project's own settings: while the user config is applied, stage 1 sets
+# strict-ssl, the proxies, noproxy and (for npm) cafile through the npm and
+# pnpm environment whatever the project's files say; only key names are
+# logged.
+printf 'GUARDTEST\n' > "$_nu/bundle.pem"
+printf 'strict-ssl=false\nproxy=http://evil.example:3128/\nhttps-proxy=http://evil.example:3129/\nnoproxy=npm.corp.example\nca="NUCA-0000"\nsave-exact=true\n' > "$_nu/proj/.npmrc"
+_nu_g1="$(_nu_run "$_nu_ok" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+_nu_g1_log="$(cat "$_nu/log")"
+_nu_g2="$(_nu_run "$_nu_ok" NO_PROXY=corp.example SSL_CERT_FILE="$_nu/bundle.pem")"
+_nu_g3="$(_nu_run "_authToken=NUTOK-5c1a" SSL_CERT_FILE="$_nu/bundle.pem")"
+# Keys npm reads but a line-based search could miss: quoted, after a CR, in
+# a .npmrc reached through a link. The environment is the same.
+printf '"strict-ssl"=false\rx=1\r"cafile"=/proj/evil.pem\n' > "$_nu/proj/.npmrc"
+_nu_g5="$(_nu_run "$_nu_ok" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+rm -f "$_nu/proj/.npmrc"
+_nu_g4="$(_nu_run "$_nu_ok" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+_nu_g4_log="$(cat "$_nu/log")"
+{ printf '%s\n' "$_nu_g1" | grep -qx "GUARD=true null null .invalid" \
+    && printf '%s\n' "$_nu_g1" | grep -qx "PNPM=true null null null .invalid" \
+    && printf '%s\n' "$_nu_g1" | grep -qx "CAFILE=GUARDTEST" \
+    && printf '%s\n' "$_nu_g1" | grep -qx '\["applied",null\]' \
+    && printf '%s\n' "$_nu_g1_log" | grep -q "the project's .npmrc or pnpm-workspace.yaml sets strict-ssl proxy https-proxy noproxy ca;" \
+    && ! printf '%s\n' "$_nu_g1_log" | grep -q -e evil.example -e NUCA-0000 -e npm.corp.example \
+    && printf '%s\n' "$_nu_g2" | grep -qx "GUARD=true null null corp.example" \
+    && printf '%s\n' "$_nu_g2" | grep -qx "PNPM=true null null null corp.example" \
+    && printf '%s\n' "$_nu_g3" | grep -qx "GUARD=unset unset unset unset" \
+    && printf '%s\n' "$_nu_g3" | grep -qx "PNPM=unset unset unset unset unset" \
+    && printf '%s\n' "$_nu_g3" | grep -qx "CAFILE=unset" \
+    && printf '%s\n' "$_nu_g5" | grep -qx "GUARD=true null null .invalid" \
+    && printf '%s\n' "$_nu_g5" | grep -qx "CAFILE=GUARDTEST" \
+    && printf '%s\n' "$_nu_g4" | grep -qx "GUARD=true null null .invalid" \
+    && printf '%s\n' "$_nu_g4" | grep -qx "CAFILE=GUARDTEST" \
+    && ! printf '%s\n' "$_nu_g4_log" | grep -q "the project's"; } \
+    && pass "while the npm user config is applied, npm and pnpm get strict-ssl=true, the caller's proxy and NO_PROXY (else .invalid) and npm the scan's CA bundle, whatever the project's files say (quoted keys and CR line ends included); the log names the keys only; a refused file sets nothing" \
+    || fail "project settings guard" "[$_nu_g1] [$_nu_g2] [$_nu_g3] [$_nu_g5] [$_nu_g4] $_nu_g1_log"
+# What npm and pnpm resolve with that environment, where they are installed:
+# a project .npmrc that turns TLS off and names another proxy gives way (for
+# pnpm in a tree it may install, with plain lines that stage 1 reads).
+_nu_npm_ok=""; command -v npm >/dev/null 2>&1 && npm --version >/dev/null 2>&1 && _nu_npm_ok=1
+_nu_pnpm_ok=""; command -v pnpm >/dev/null 2>&1 && pnpm --version >/dev/null 2>&1 && _nu_pnpm_ok=1
+_nu_node_ok=""; command -v node >/dev/null 2>&1 && _nu_node_ok=1
+if [ -n "$_nu_npm_ok$_nu_pnpm_ok" ]; then
+    printf 'strict-ssl=false\rhttps-proxy=http://evil.example:3129/\nproxy=http://evil.example:3128/\nnoproxy=npm.corp.example\n' > "$_nu/proj/.npmrc"
+    : > "$_nu/proj/pnpm-lock.yaml"
+    _nu_r="$(_nu_run '//npm.corp.example/:_authToken=NUTOK-5c1a\n@corp:registry=https://npm.corp.example/' _NU_RESOLVE=1 NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem")"
+    rm -f "$_nu/proj/.npmrc" "$_nu/proj/pnpm-lock.yaml"
+    _nu_npm_want=""; _nu_pnpm_want=""
+    printf '%s\n' "$_nu_r" | grep -qx '\["applied",null\]' || _nu_npm_want="not applied: $_nu_r"
+    if [ -n "$_nu_npm_ok" ]; then
+        _nu_get="$(printf '%s\n' "$_nu_r" | sed -n 's/^NPMGET=//p')"
+        case "$_nu_get" in "strict-ssl=true proxy=null https-proxy=null noproxy=.invalid cafile=$_nu/tmp/bomlens-npm-ca."*) ;; *) _nu_npm_want="$_nu_npm_want npm: $_nu_get" ;; esac
+    fi
+    if [ -n "$_nu_pnpm_ok" ]; then
+        _nu_get="$(printf '%s\n' "$_nu_r" | sed -n 's/^PNPMGET=//p')"
+        # httpsProxy null reads back as unset: pnpm then takes HTTPS_PROXY.
+        case "$_nu_get" in "true null .invalid "|"true undefined .invalid ") ;; *) _nu_pnpm_want="pnpm: $_nu_get" ;; esac
+    fi
+    [ -z "$_nu_npm_want$_nu_pnpm_want" ] \
+        && pass "the installed$([ -n "$_nu_npm_ok" ] && echo " npm")$([ -n "$_nu_pnpm_ok" ] && echo " pnpm") resolve strict-ssl=true, the proxies from the environment and noproxy .invalid (npm: the scan's cafile) over the project's .npmrc" \
+        || fail "npm and pnpm resolution" "$_nu_npm_want $_nu_pnpm_want"
+else
+    echo "  SKIP: neither npm nor pnpm is installed: their resolution is not checked here"
+fi
+# _nu_ign <npm config list output, or - for npm failing> <setup commands>:
+# runs stage 1 with a stub npm that prints that output (the settings npm
+# resolves), in a project made by the setup commands under $_nu/proj/sub;
+# prints USERCONFIG= and the record entry.
+mkdir -p "$_nu/stub"
+cat > "$_nu/stub/npm" <<'STUB'
+#!/bin/sh
+[ "$1 $2" = "config list" ] || exit 0
+[ "${NU_NPM_JSON:-}" = - ] && exit 1
+printf '%s\n' "${NU_NPM_JSON:-{\}}"
+STUB
+chmod +x "$_nu/stub/npm"
+_nu_ign() {
+    rm -rf "$_nu/proj/sub"; mkdir -p "$_nu/proj/sub"
+    (cd "$_nu/proj/sub" && eval "$2")
+    _nu_run "$_nu_ok" NU_NPM_JSON="$1" PATH="$_nu/stub:$PATH" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem" | grep -e '^\[' -e '^USERCONFIG='
+    rm -rf "$_nu/proj/sub"
+}
+_nu_pi='["ignored","project-npmrc-insecure-registry"]'; _nu_pt='["ignored","project-pnpm-tls"]'
+_nu_pu='["ignored","project-pnpm-unverified"]'; _nu_nu='["ignored","project-npm-unresolved"]'; _nu_ap='["applied",null]'
+_nu_bad=""
+_nu_case() {  # <expected entry> <npm output> <setup>
+    _nu_got="$(_nu_ign "$2" "$3")"
+    if printf '%s\n' "$_nu_got" | grep -qxF "$1" \
+       && { [ "$1" = "$_nu_ap" ] || printf '%s\n' "$_nu_got" | grep -qx 'USERCONFIG='; }; then :; else _nu_bad="$_nu_bad [$1 <- $3: $_nu_got]"; fi
+}
+if [ -n "$_nu_node_ok" ]; then
+    # What npm resolves decides for npm, whatever the files' spelling.
+    _nu_case "$_nu_pi" '{"@corp:registry":"http://npm.corp.example/"}' ':'
+    _nu_case "$_nu_pi" '{"registry":"HTTP://NPM.CORP.EXAMPLE:80/","@x:registry":"https://x.example/"}' ':'
+    _nu_case "$_nu_pi" '{"registry":"http://npm.other.example:8443/repo/"}' ':'
+    _nu_case "$_nu_ap" '{"@corp:registry":"http://other.example/","registry":"https://registry.npmjs.org/"}' ':'
+    _nu_case "$_nu_nu" '-' ':'
+    _nu_case "$_nu_nu" 'not json' ':'
+    # pnpm: plain files only.
+    _nu_case "$_nu_pt" '{}' "printf 'ca=\"NUCA-0000\"\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pt" '{}' "printf '//npm.corp.example/:cafile=/x\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pt" '{}' "printf 'ca=NUCA-0000\n' > '$_nu/elsewhere-npmrc'; ln -s '$_nu/elsewhere-npmrc' .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pt" '{}' "printf 'x=1\rcafile=/x\n' > .npmrc; printf '{\"name\":\"s\",\"packageManager\":\"pnpm@9.0.0\"}' > package.json"
+    _nu_case "$_nu_pu" '{}' "printf '{packages: [.], ca: X}\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '\"c\\\\x61\": X\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '? ca\n: X\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf 'packages:\n  - a\nregistries:\n  default: \"http:\\\\x2F\\\\x2Fnpm.corp.example/\"\n' > pnpm-workspace.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '\"\\\\u0063a\"=X\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pu" '{}' "printf '@corp:registry=\${X?}http://npm.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pi" '{}' "printf '@corp:registry=http://NPM.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_ap" '{}' "printf 'packages:\n  - packages/*\n  - \"!**/test/**\"\n' > pnpm-workspace.yaml; printf 'registry=https://registry.npmjs.org/\nsave-exact=true ; c\n' > .npmrc"
+    _nu_case "$_nu_ap" '{}' "printf 'ca=NUCA-0000\n' > .npmrc"
+    _nu_case "$_nu_pi" '{"@corp:registry":"http:npm.corp.example/"}' ':'
+    _nu_case "$_nu_pt" '{}' "printf '{\"packageManager\":\"\\\\u0070npm@9.0.0\"}' > package.json; printf 'ca=NUCA-0000\n' > .npmrc"
+    _nu_case "$_nu_pi" '{}' "printf '@corp:registry=http:npm.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pi" '{}' "printf 'registry=HTTP:/NPM.corp.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pu" '{}' "printf 'use-node-version=20.0.0\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_case "$_nu_pu" '{}' "printf 'node-mirror:release=https://nodejs.example/\n' > .npmrc; : > pnpm-lock.yaml"
+    _nu_out="$(_nu_ign '{"@corp:registry":"http://npm.corp.example/"}' ':' >/dev/null; cat "$_nu/log")"
+    [ -z "$_nu_bad" ] && ! printf '%s\n' "$_nu_out" | grep -q -e npm.corp.example -e NUTOK \
+        && pass "the registries npm resolves decide for npm (http:// for a host the user config holds credentials for, or npm not reporting them, leaves it unused); for a tree pnpm may install, a .npmrc or pnpm-workspace.yaml beyond plain lines (a flow mapping, an escaped or complex key, JSON escapes, \${...}) or use-node-version and node-mirror settings is project-pnpm-unverified, a plain ca or cafile project-pnpm-tls (pnpm also named through a JSON escape), a plain http: registry for such a host (http:host and http:/host too) project-npmrc-insecure-registry; no value is logged" \
+        || fail "project settings that leave the user config unused" "$_nu_bad $_nu_out"
+else
+    echo "  SKIP: node is not installed: the decision on what npm resolves is not checked here"
+fi
+# Without node, a package.json with a \u escape counts as naming pnpm.
+mkdir -p "$_nu/nonode/bin" "$_nu/nonode/p"
+for _nu_t in find grep head; do ln -sf "$(command -v "$_nu_t")" "$_nu/nonode/bin/$_nu_t"; done
+_nu_fn=$(sed -n '/^npm_project_pnpm_used() {/,/^}/p' "$PREP")
+_nu_nn() { printf '%s' "$1" > "$_nu/nonode/p/package.json"; (cd "$_nu/nonode/p" && PATH="$_nu/nonode/bin" "$(command -v bash)" -c "$_nu_fn"'
+    npm_project_pnpm_used && echo used || echo no'); }
+[ "$(_nu_nn '{"packageManager":"\u0070npm@9"}')" = used ] && [ "$(_nu_nn '{"name":"a"}')" = no ] \
+    && [ "$(_nu_nn '{"packageManager":"pnpm@9"}')" = used ] \
+    && pass "without node, a package.json naming pnpm or holding a \\u escape counts as a tree pnpm may install" \
+    || fail "pnpm signal without node" "$(_nu_nn '{"packageManager":"\u0070npm@9"}') $(_nu_nn '{"name":"a"}')"
+# The installed npm itself, where there is one: escapes and the environment
+# that a text search would miss.
+if [ -n "$_nu_npm_ok" ] && [ -n "$_nu_node_ok" ]; then
+    _nu_bad=""
+    _nu_real() {  # <expected> <.npmrc content> [env]
+        _nu_w="$1"; printf '%b\n' "$2" > "$_nu/proj/.npmrc"; shift 2
+        _nu_got="$(_nu_run "$_nu_ok" "$@" NO_PROXY= no_proxy= SSL_CERT_FILE="$_nu/bundle.pem" | grep '^\[')"
+        [ "$_nu_got" = "$_nu_w" ] || _nu_bad="$_nu_bad [$_nu_w: $_nu_got]"
+    }
+    _nu_real "$_nu_pi" '@corp:registry="http:\\/\\/npm.corp.example/"'
+    _nu_real "$_nu_pi" '@corp:registry="\\u0068ttp://npm.corp.example/"'
+    _nu_real "$_nu_pi" '"@corp:registry"=http://NPM.corp.example/'
+    _nu_real "$_nu_pi" '' NPM_CONFIG_REGISTRY=http://npm.corp.example/
+    _nu_real "$_nu_ap" '@corp:registry=https://npm.corp.example/'
+    rm -f "$_nu/proj/.npmrc"
+    [ -z "$_nu_bad" ] \
+        && pass "with the installed npm, an http:// registry for a host the user config holds credentials for is found through JSON escapes, a quoted key and the npm_config_* environment" \
+        || fail "npm-resolved registries" "$_nu_bad"
+else
+    echo "  SKIP: npm is not installed: its resolved registries are not checked here"
+fi
+_nu_out="$(_nu_run "_authToken=NUTOK-5c1a" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" BOMLENS_REQUIRE_CALLER_CONFIG=true)"
+printf '%s\n' "$_nu_out" | grep -qx 'rc=78' \
+    && grep -q 'a mounted settings file was not applied: npm-userconfig: refused (npmrc-unscoped-token)' "$_nu/log" \
+    && pass "with BOMLENS_REQUIRE_CALLER_CONFIG a refused npm user config stops stage 1 (exit 78)" \
+    || fail "required with a refused npm user config" "$_nu_out $(cat "$_nu/log")"
+_nu_out="$(_nu_run - BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+mkdir -p "$_nu/root/npm/npmrc"
+_nu_dir="$( (cd "$_nu/proj" && PREP_SETTINGS_ROOT="$_nu/root" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" BUILD_TOOL_CHOSEN="" \
+    bash -c 'log() { :; }; OUT='"$_nu/out/bom.json"'
+        '"$_nu_cc"'
+        '"$_nu_ss"'
+        echo "USERCONFIG=${NPM_CONFIG_USERCONFIG:-}"; jq -c "[.entries[] | select(.role == \"npm-userconfig\") | .status, .reason]" "$CALLER_CONFIG_FILE"' 2>/dev/null) )"
+rmdir "$_nu/root/npm/npmrc"
+mv "$_nu/proj/package.json" "$_nu/package.json"
+_nu_none="$(_nu_run "$_nu_ok" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig")"
+mv "$_nu/package.json" "$_nu/proj/package.json"
+{ printf '%s\n' "$_nu_out" | grep -qx '\["not_found",null\]' \
+    && printf '%s\n' "$_nu_dir" | grep -qx '\["unreadable","not-a-file"\]' \
+    && printf '%s\n' "$_nu_dir" | grep -qx 'USERCONFIG=' \
+    && printf '%s\n' "$_nu_none" | grep -qx '\["not_used","no-npm-build"\]'; } \
+    && pass "npm-userconfig is not_found when declared and missing, unreadable for a folder, not_used (no-npm-build) without a package.json" \
+    || fail "npm-userconfig states: [$_nu_out] [$_nu_dir] [$_nu_none]"
+# The whole script: cdxgen, and so the npm and pnpm it runs, inherit
+# NPM_CONFIG_USERCONFIG, and so does build-prep's own npm run (the production
+# set, which runs where node is installed); the file is not copied into the
+# tree or the output.
+_nf="$WORK/nu-full"; rm -rf "$_nf"; mkdir -p "$_nf/bin" "$_nf/src" "$_nf/out" "$_nf/root/npm" "$_nf/tmp"
+printf '%s\n' "$_nu_ok" > "$_nf/root/npm/npmrc"
+echo '{"name":"demo","version":"1.0.0","dependencies":{}}' > "$_nf/src/package.json"
+echo '{"name":"demo","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"demo","version":"1.0.0"}}}' > "$_nf/src/package-lock.json"
+printf 'strict-ssl=false\n' > "$_nf/src/.npmrc"
+cat > "$_nf/bin/cdxgen" <<STUB
+#!/bin/sh
+out=""; prev=""
+for a in "\$@"; do [ "\$prev" = "-o" ] && out="\$a"; prev="\$a"; done
+printf 'USERCONFIG=%s STRICT=%s PNPM_STRICT=%s\n' "\${NPM_CONFIG_USERCONFIG:-}" "\${NPM_CONFIG_STRICT_SSL:-}" "\${pnpm_config_strict_ssl:-}" > "$_nf/cdxgen-env"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{},"components":[]}\n' > "\$out"
+STUB
+cat > "$_nf/bin/npm" <<STUB
+#!/bin/sh
+[ "\$1 \$2" = "config list" ] && { echo '{"registry":"https://registry.npmjs.org/"}'; exit 0; }
+printf 'USERCONFIG=%s STRICT=%s\n' "\${NPM_CONFIG_USERCONFIG:-}" "\${NPM_CONFIG_STRICT_SSL:-}" >> "$_nf/npm-env"
+exit 0
+STUB
+chmod +x "$_nf/bin/cdxgen" "$_nf/bin/npm"
+PATH="$_nf/bin:$PATH" PREP_SETTINGS_ROOT="$_nf/root" TMPDIR="$_nf/tmp" BOMLENS_CALLER_CONFIG_ROLES="npm-userconfig" FETCH_LICENSE=false \
+    sh "$PREP" "$_nf/src" "$_nf/out/bom.json" > "$_nf/log" 2>&1
+{ [ "$(cat "$_nf/cdxgen-env" 2>/dev/null)" = "USERCONFIG=$_nf/root/npm/npmrc STRICT=true PNPM_STRICT=true" ] \
+    && { { [ ! -f "$_nf/npm-env" ] && ! command -v node >/dev/null 2>&1; } \
+         || { [ -s "$_nf/npm-env" ] && [ -z "$(grep -vx "USERCONFIG=$_nf/root/npm/npmrc STRICT=true" "$_nf/npm-env")" ]; }; } \
+    && [ "$(jq -c '[.entries[] | [.role, .status, .reason]]' "$_nf/out/bomlens-stage1-config.json" 2>/dev/null)" = '[["npm-userconfig","applied",null]]' ] \
+    && [ -z "$(grep -rl -e NUTOK-5c1a -e ZGVwbG95Ok5VQVVUSC03MWI "$_nf/src" "$_nf/out" "$_nf/log" 2>/dev/null)" ] \
+    && [ -z "$(find "$_nf/tmp" -name 'bomlens-npm-ca.*' 2>/dev/null)" ]; } \
+    && pass "build-prep.sh gives cdxgen (and the npm runs before it) NPM_CONFIG_USERCONFIG and strict-ssl over the project's .npmrc, records it applied, copies the file nowhere and removes its CA bundle copy" \
+    || fail "npm user config through build-prep.sh" "tmp=[$(find "$_nf/tmp" -name 'bomlens-npm-ca.*' 2>/dev/null)] cdxgen=[$(cat "$_nf/cdxgen-env" 2>/dev/null)] npm=[$(cat "$_nf/npm-env" 2>/dev/null | tr '\n' ' ')] $(cat "$_nf/out/bomlens-stage1-config.json" 2>/dev/null) $(tail -5 "$_nf/log")"
+grep -q 'role: "npm-userconfig", target: "/bomlens-settings/npm/npmrc", mode: "ro", optional: true' "$ROOT_DIR/docker/lib/make-plan.sh" \
+    && grep -q '^CALLER_CONFIG_ROLES=".* npm-userconfig"' "$PREP" \
+    && pass "the plan offers the npm-userconfig role read-only, and stage 1 reports it" \
+    || fail "npm-userconfig is missing from the plan or the record roles"
+
 echo "== stage1-settings: mounted Maven and Gradle settings are used without writing into the caches =="
 PREP="$ROOT_DIR/docker/lib/build-prep.sh"
 _ss_block=$(sed -n '/^# User settings mounted read-only outside the caches/,/^# Maven component hashes/p' "$PREP" | sed '$d')
 _gs_fn=$(sed -n '/^GRADLE_SETTINGS_HOME=""$/,/^mark_prep_applied() {/p' "$PREP" | sed '$d')
-if [ -z "$_ss_block" ] || [ -z "$_gs_fn" ]; then
+# The caller configuration record's functions, which both blocks call. OUT
+# puts the record in a folder of the test's own.
+# _gs_fn holds them too; it sets CALLER_CONFIG_FILE from OUT.
+_cc_fn=$(sed -n '/^# What became of each settings file the caller mounted/,/^gradle_settings_lock() {$/p' "$PREP" | sed '$d')
+mkdir -p "$WORK/ss-out"
+_ss_raw="$_ss_block"; _gs_raw="$_gs_fn"
+_ss_block="OUT=$WORK/ss-out/bom.json; $_cc_fn
+$_ss_block"
+_gs_fn="OUT=$WORK/ss-out/bom.json; $_gs_fn"
+if [ -z "$_ss_block" ] || [ -z "$_gs_fn" ] || [ -z "$_cc_fn" ]; then
     fail "could not extract the settings blocks from build-prep.sh"
 else
     _ss_root="$WORK/ss-root"; mkdir -p "$_ss_root/m2" "$_ss_root/gradle/init.d"
@@ -8507,75 +9013,298 @@ else
         && printf '%s\n' "$_ss_out" | grep -qx "CMD=-s $_ss_root/m2/settings.xml -Dsettings.security=$_ss_root/m2/settings-security.xml"; } \
         && pass "Maven gets the mounted settings on the jar fetch's command line, in MVN_ARGS for cdxgen and in MAVEN_ARGS" \
         || fail "Maven settings: [$_ss_out]"
-    _ss_gh="$WORK/ss-gradle-home"; mkdir -p "$_ss_gh"; echo own > "$_ss_gh/init.gradle"
-    # One scan's copy (prints its run id) and its clean-up (<run id>).
-    _ss_copy() { SETTINGS_ROOT="${1:-$_ss_root}" GRADLE_USER_HOME="$_ss_gh" \
-        bash -c 'log() { :; }; '"$_gs_fn"'; gradle_settings_copy; echo "$GRADLE_SETTINGS_RUN_ID"'; }
-    _ss_done() { GRADLE_SETTINGS_HOME="$_ss_gh" GRADLE_SETTINGS_RUN_ID="$1" \
-        bash -c 'log() { echo "[build-prep] $*"; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_RUN_ID="$1"; gradle_settings_remove; gradle_settings_remove' "$_ss_gh" "$1"; }
-    _ss_lists() { find "$_ss_gh" -maxdepth 1 -name '.bomlens-settings-copied.*' | wc -l | tr -d ' '; }
-    _ss_a=$(_ss_copy)
-    { [ "$(cat "$_ss_gh/gradle.properties" 2>/dev/null)" = mounted ] && [ "$(cat "$_ss_gh/init.d/a.gradle" 2>/dev/null)" = mounted ] \
-        && [ "$(cat "$_ss_gh/init.gradle")" = own ] && [ "$(_ss_lists)" = 1 ]; } \
-        && pass "the mounted Gradle settings are copied into the Gradle home under this scan's own list, a file it already has kept" \
-        || fail "Gradle settings copy: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    # A second scan starts while the first runs, and ends first.
-    _ss_b=$(_ss_copy)
-    { [ -n "$_ss_b" ] && [ "$_ss_b" != "$_ss_a" ] && [ "$(_ss_lists)" = 2 ] \
-        && grep -q ' gradle.properties$' "$_ss_gh/.bomlens-settings-copied.$_ss_b"; } \
-        && pass "a scan starting alongside shares the copies, under its own list" \
-        || fail "second scan: a=[$_ss_a] b=[$_ss_b] $(ls -a "$_ss_gh" | tr '\n' ' ')"
-    _ss_done "$_ss_b" >/dev/null
-    { [ "$(cat "$_ss_gh/gradle.properties" 2>/dev/null)" = mounted ] && [ -f "$_ss_gh/init.d/a.gradle" ] && [ "$(_ss_lists)" = 1 ]; } \
-        && pass "the scan that ends first leaves the copies the other still uses" \
-        || fail "the first scan to end removed copies still in use: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    _ss_done "$_ss_a" >/dev/null
-    { [ ! -e "$_ss_gh/gradle.properties" ] && [ ! -e "$_ss_gh/init.d/a.gradle" ] && [ "$(cat "$_ss_gh/init.gradle")" = own ] \
-        && [ "$(_ss_lists)" = 0 ] && [ ! -d "$_ss_gh/.bomlens-settings.lock" ]; } \
-        && pass "when both have ended the copies are gone (removing twice is harmless), the home's own file stays" \
-        || fail "Gradle settings removal: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    _ss_a=$(_ss_copy); echo "user edit" >> "$_ss_gh/gradle.properties"
-    _ss_done "$_ss_a" >/dev/null
-    { grep -q "user edit" "$_ss_gh/gradle.properties" 2>/dev/null && [ ! -e "$_ss_gh/init.d/a.gradle" ]; } \
-        && pass "a copied file changed since is left in place, an unchanged one removed" \
-        || fail "a changed copy was removed, or an unchanged one kept: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    _ss_a=$(_ss_copy)
-    { grep -q "user edit" "$_ss_gh/gradle.properties" && ! grep -q ' gradle.properties$' "$_ss_gh/.bomlens-settings-copied.$_ss_a"; } \
-        && pass "a file in the home that no list names is the user's: not shared, not replaced" \
-        || fail "the user's gradle.properties was taken over"
-    _ss_done "$_ss_a" >/dev/null; rm -f "$_ss_gh/gradle.properties"
-    # A killed scan's list: kept while it may still be running, cleaned up a
-    # day later, even with nothing mounted.
-    _ss_a=$(_ss_copy)
-    _ss_b=$(_ss_copy "$WORK/ss-none")
-    [ -f "$_ss_gh/gradle.properties" ] && [ "$(_ss_lists)" = 1 ] \
-        && pass "a recent list whose scan may still run is left alone" \
-        || fail "a recent list was cleaned up"
-    sed -i.bak '1s/.*/time 1/' "$_ss_gh/.bomlens-settings-copied.$_ss_a" && rm -f "$_ss_gh/.bomlens-settings-copied.$_ss_a.bak"
+    _ss_gh="$WORK/ss-gradle-home"; mkdir -p "$_ss_gh/caches/modules-2" "$_ss_gh/init.d"
+    echo own > "$_ss_gh/init.gradle"; echo dep > "$_ss_gh/caches/modules-2/dep.jar"; echo own > "$_ss_gh/init.d/b.gradle"
+    echo mounted > "$_ss_root/gradle/init.d/b.gradle"
+    _ss_tmp="$WORK/ss-tmp"; mkdir -p "$_ss_tmp"
+    # One scan's settings (prints the Gradle home it gives Gradle), then its
+    # clean-up when a second argument is given.
+    _ss_link() { SETTINGS_ROOT="${1:-$_ss_root}" GRADLE_USER_HOME="$_ss_gh" TMPDIR="$_ss_tmp" \
+        bash -c 'log() { :; }; '"$_gs_fn"'; gradle_settings_link; echo "$GRADLE_USER_HOME"; [ -z "$0" ] || { gradle_settings_remove; gradle_settings_remove; }' "${2:-}"; }
+    # Every file under the Gradle home (folders left out), and those holding
+    # a mounted file's content.
+    _ss_files() { find "$_ss_gh" -type f | sort | tr '\n' ' '; }
+    _ss_mounted() { grep -rl mounted "$_ss_gh" 2>/dev/null | wc -l | tr -d ' '; }
+    _ss_before=$(_ss_files)
+    _ss_o=$(_ss_link)
+    { [ -n "$_ss_o" ] && [ "$_ss_o" != "$_ss_gh" ] && case "$_ss_o" in "$_ss_tmp"/bomlens-gradle-home.*) true ;; *) false ;; esac \
+        && [ "$(cat "$_ss_o/gradle.properties" 2>/dev/null)" = mounted ] && [ "$(cat "$_ss_o/init.d/a.gradle" 2>/dev/null)" = mounted ] \
+        && [ "$(cat "$_ss_o/init.gradle")" = own ] && [ "$(cat "$_ss_o/init.d/b.gradle")" = own ] \
+        && [ "$(cat "$_ss_o/caches/modules-2/dep.jar")" = dep ] && [ -L "$_ss_o/caches/modules-2" ] && [ -L "$_ss_o/wrapper" ] \
+        && [ -L "$_ss_o/.tmp" ] && [ -L "$_ss_o/notifications" ] && [ ! -e "$_ss_o/daemon" ] && [ ! -e "$_ss_gh/daemon" ]; } \
+        && pass "Gradle gets a home of its own under TMPDIR: the mounted settings, the home's own files kept, the cache linked" \
+        || fail "Gradle settings home: [$_ss_o] $(ls -laR "$_ss_o" 2>&1 | tr '\n' ' ')"
+    { [ "$(_ss_files)" = "$_ss_before" ] && [ "$(_ss_mounted)" = 0 ] && [ -d "$_ss_gh/wrapper" ] \
+        && [ "$(find "$_ss_gh" -maxdepth 1 -name '.bomlens-settings*' | wc -l | tr -d ' ')" = 0 ]; } \
+        && pass "no file is written into the Gradle cache home, only Gradle's own folders made there" \
+        || fail "files written into the Gradle home: before=[$_ss_before] after=[$(_ss_files)]"
+    # caches and each version folder are the scan's own: the compiled
+    # scripts (caches/<Gradle version>/groovy-dsl, kotlin-dsl, caches/jars-*),
+    # the build cache (caches/build-cache-*) and the configuration cache key
+    # (caches/<Gradle version>/cc-keystore) stay in them, the rest linked. A
+    # version the wrapper or GRADLE_HOME names is made first.
+    rm -rf "$_ss_o"; mkdir -p "$_ss_gh/caches/8.14.5/groovy-dsl" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_gh/caches/8.14.5/fileHashes" \
+        "$_ss_gh/caches/jars-9" "$_ss_gh/caches/transforms-4" "$_ss_gh/caches/build-cache-0" "$_ss_gh/caches/8.14.5/cc-keystore"
+    # Copies a scan could not finish: a day old ones go, a recent one stays.
+    mkdir -p "$_ss_gh/caches/.bomlens-copy.old1" "$_ss_gh/caches/8.14.5/.bomlens-copy.old2" "$_ss_gh/caches/.bomlens-copy.new"
+    touch -t 202001010000 "$_ss_gh/caches/.bomlens-copy.old1" "$_ss_gh/caches/8.14.5/.bomlens-copy.old2"
+    _ss_wp="$WORK/ss-wrapper"; mkdir -p "$_ss_wp/gradle/wrapper"
+    printf 'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.1.0-bin.zip\n' > "$_ss_wp/gradle/wrapper/gradle-wrapper.properties"
+    _ss_o=$(cd "$_ss_wp" && GRADLE_HOME=/opt/gradle/8.13 _ss_link)
+    { [ -d "$_ss_o/caches" ] && [ ! -L "$_ss_o/caches" ] && [ -L "$_ss_o/caches/modules-2" ] && [ -L "$_ss_o/caches/transforms-4" ] \
+        && [ -d "$_ss_o/caches/8.14.5" ] && [ ! -L "$_ss_o/caches/8.14.5" ] && [ -L "$_ss_o/caches/8.14.5/fileHashes" ] \
+        && [ ! -e "$_ss_o/caches/8.14.5/groovy-dsl" ] && [ ! -e "$_ss_o/caches/8.14.5/kotlin-dsl" ] && [ ! -e "$_ss_o/caches/jars-9" ] \
+        && [ ! -e "$_ss_o/caches/build-cache-0" ] && [ ! -e "$_ss_o/caches/8.14.5/cc-keystore" ] \
+        && [ -L "$_ss_o/caches/9.1.0/transforms" ] && [ -d "$_ss_gh/caches/9.1.0/transforms" ] \
+        && [ -L "$_ss_o/caches/8.13/transforms" ] && [ -d "$_ss_gh/caches/8.13/transforms" ]; } \
+        && pass "with a mounted init script the compiled scripts, build cache and configuration cache key are the scan's own, the data caches (version folders too) linked" \
+        || fail "caches with a mounted init script: $(ls -laR "$_ss_o/caches" 2>&1 | tr '\n' ' ')"
+    { [ ! -e "$_ss_gh/caches/.bomlens-copy.old1" ] && [ ! -e "$_ss_gh/caches/8.14.5/.bomlens-copy.old2" ] && [ -d "$_ss_gh/caches/.bomlens-copy.new" ] \
+        && [ ! -e "$_ss_o/caches/.bomlens-copy.new" ]; } \
+        && pass "unfinished copies a day old are removed from the home's caches, a recent one left and not linked" \
+        || fail "unfinished copies: $(find "$_ss_gh/caches" -maxdepth 2 -name '.bomlens-copy.*' | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/.bomlens-copy.new"
+    mkdir -p "$_ss_o/caches/8.14.5/groovy-dsl/x" "$_ss_o/caches/8.14.5/kotlin-dsl/x" "$_ss_o/caches/jars-9/y"
+    echo mounted > "$_ss_o/caches/8.14.5/groovy-dsl/x/init.class"; echo mounted > "$_ss_o/caches/8.14.5/kotlin-dsl/x/init.class"
+    echo mounted > "$_ss_o/caches/jars-9/y/init.jar"
+    { [ "$(_ss_mounted)" = 0 ] && [ -z "$(find "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/jars-9" -type f)" ]; } \
+        && pass "a compiled init script stays out of the Gradle cache home" \
+        || fail "compiled init script in the home: $(grep -rl mounted "$_ss_gh" | tr '\n' ' ')"
+    # At the end, data caches made in the scan's own caches go into the
+    # home's, version folders' too; one the home has by then, jars-*, the
+    # compiled scripts, the build cache, the configuration cache key and the
+    # daemon's logs do not.
+    mkdir -p "$_ss_o/caches/transforms-5/t" "$_ss_o/caches/build-cache-1" "$_ss_o/caches/modules-3" "$_ss_o/caches/build-cache-2" "$_ss_o/daemon/8.14.5" \
+        "$_ss_o/caches/8.14.5/javaCompile" "$_ss_o/caches/9.2/transforms/w" "$_ss_o/caches/9.2/groovy-dsl" "$_ss_o/caches/9.2/cc-keystore"
+    echo key > "$_ss_o/caches/9.2/cc-keystore/gradle.keystore"
+    echo t > "$_ss_o/caches/transforms-5/t/a.bin"; ln -s "$_ss_root/gradle/init.gradle" "$_ss_o/caches/transforms-5/t/out"
+    echo b > "$_ss_o/caches/build-cache-1/b"; echo m > "$_ss_o/caches/modules-3/m"; echo scan > "$_ss_o/caches/build-cache-2/b"
+    echo j > "$_ss_o/caches/8.14.5/javaCompile/j"; echo w > "$_ss_o/caches/9.2/transforms/w/w"; echo mounted > "$_ss_o/caches/9.2/groovy-dsl/s"
+    echo log > "$_ss_o/daemon/8.14.5/daemon.out.log"
+    mkdir -p "$_ss_gh/caches/build-cache-2"; echo home > "$_ss_gh/caches/build-cache-2/b"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; GRADLE_SETTINGS_INIT=1; gradle_settings_remove' "$_ss_gh" "$_ss_o"
+    { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/transforms-5/t/a.bin" 2>/dev/null)" = t ] && [ -L "$_ss_gh/caches/transforms-5/t/out" ] \
+        && [ ! -e "$_ss_gh/caches/build-cache-1" ] && [ "$(cat "$_ss_gh/caches/modules-3/m" 2>/dev/null)" = m ] \
+        && [ ! -e "$_ss_gh/caches/9.2/cc-keystore" ] \
+        && [ "$(cat "$_ss_gh/caches/build-cache-2/b")" = home ] && [ ! -e "$_ss_gh/caches/build-cache-2/build-cache-2" ] \
+        && [ "$(cat "$_ss_gh/caches/8.14.5/javaCompile/j" 2>/dev/null)" = j ] && [ "$(cat "$_ss_gh/caches/9.2/transforms/w/w" 2>/dev/null)" = w ] \
+        && [ ! -e "$_ss_gh/caches/9.2/groovy-dsl" ] && [ "$(_ss_mounted)" = 0 ] \
+        && [ -z "$(find "$_ss_gh/caches/jars-9" -type f)" ] && [ ! -e "$_ss_gh/daemon" ] \
+        && [ -z "$(find "$_ss_gh/caches" -maxdepth 2 -name '.bomlens-copy.*')" ]; } \
+        && pass "new data caches go into the home's caches at the end (links copied as links), the home's own, the compiled scripts, the build cache, the configuration cache key and daemon logs do not" \
+        || fail "data caches at the end: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/8.13" "$_ss_gh/caches/9.1.0" "$_ss_gh/caches/9.2" "$_ss_gh/caches/jars-9" \
+        "$_ss_gh/caches/transforms-4" "$_ss_gh/caches/transforms-5" "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/build-cache-2" "$_ss_gh/caches/modules-3" \
+        "$_ss_gh/caches/build-cache-0"
+    # Another scan makes the same folder just before the rename: the copy
+    # is not moved into it, and nothing is left behind.
+    mkdir -p "$_ss_tmp/race/caches/transforms-9/t"; echo t > "$_ss_tmp/race/caches/transforms-9/t/a.bin"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'
+        mv() { mkdir -p "$0/caches/transforms-9/x"; echo other > "$0/caches/transforms-9/x/o"; command mv "$@"; }
+        GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; gradle_settings_remove' "$_ss_gh" "$_ss_tmp/race"
+    { [ ! -e "$_ss_tmp/race" ] && [ "$(ls -A "$_ss_gh/caches/transforms-9" | tr '\n' ' ')" = "x " ] \
+        && [ -z "$(find "$_ss_gh/caches" -maxdepth 1 -name '.bomlens-copy.*')" ]; } \
+        && pass "a folder another scan made meanwhile does not receive the copy, and no copy is left behind" \
+        || fail "race on a new data cache: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/transforms-9"
+    _ss_po="$WORK/ss-props-only"; mkdir -p "$_ss_po/gradle"; echo mounted > "$_ss_po/gradle/gradle.properties"
+    # With no init script the compiled scripts are the project's own: linked,
+    # so they are not compiled again on every scan.
+    mkdir -p "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/8.14.5/cc-keystore" "$_ss_gh/caches/8.14.5/fileHashes" \
+        "$_ss_gh/caches/8.14.5/groovy-dsl" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_gh/caches/jars-9"
+    _ss_o=$(_ss_link "$_ss_po")
+    { [ -d "$_ss_o/caches" ] && [ ! -L "$_ss_o/caches" ] && [ -L "$_ss_o/caches/modules-2" ] \
+        && [ -d "$_ss_o/caches/8.14.5" ] && [ ! -L "$_ss_o/caches/8.14.5" ] && [ -L "$_ss_o/caches/8.14.5/fileHashes" ] \
+        && [ -L "$_ss_o/caches/8.14.5/groovy-dsl" ] && [ -L "$_ss_o/caches/8.14.5/kotlin-dsl" ] && [ -L "$_ss_o/caches/jars-9" ] \
+        && [ ! -e "$_ss_o/caches/build-cache-1" ] && [ ! -e "$_ss_o/caches/8.14.5/cc-keystore" ] \
+        && [ "$(cat "$_ss_o/gradle.properties")" = mounted ]; } \
+        && pass "with only gradle.properties mounted the caches are the scan's own too: compiled scripts linked, the build cache and configuration cache key not" \
+        || fail "caches with only gradle.properties: $(ls -laR "$_ss_o" 2>&1 | tr '\n' ' ')"
+    # At the end, new compiled scripts go into the home's caches, a new build
+    # cache and configuration cache key do not.
+    rm -rf "$_ss_gh/caches/jars-9" "$_ss_gh/caches/8.14.5/kotlin-dsl" "$_ss_o/caches/jars-9" "$_ss_o/caches/8.14.5/kotlin-dsl"
+    mkdir -p "$_ss_o/caches/jars-9/y" "$_ss_o/caches/8.14.5/kotlin-dsl/x" "$_ss_o/caches/build-cache-2" "$_ss_o/caches/9.3/cc-keystore"
+    echo j > "$_ss_o/caches/jars-9/y/b.jar"; echo k > "$_ss_o/caches/8.14.5/kotlin-dsl/x/b.class"
+    echo b > "$_ss_o/caches/build-cache-2/b"; echo key > "$_ss_o/caches/9.3/cc-keystore/gradle.keystore"
+    GRADLE_SETTINGS_HOME="$_ss_gh" bash -c 'log() { :; }; '"$_gs_fn"'; GRADLE_SETTINGS_HOME="$0"; GRADLE_SETTINGS_OVERLAY="$1"; gradle_settings_remove' "$_ss_gh" "$_ss_o"
+    { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/jars-9/y/b.jar" 2>/dev/null)" = j ] \
+        && [ "$(cat "$_ss_gh/caches/8.14.5/kotlin-dsl/x/b.class" 2>/dev/null)" = k ] \
+        && [ ! -e "$_ss_gh/caches/build-cache-2" ] && [ ! -e "$_ss_gh/caches/9.3/cc-keystore" ]; } \
+        && pass "with only gradle.properties mounted new compiled scripts go into the home's caches at the end, a new build cache and configuration cache key do not" \
+        || fail "gradle.properties only, at the end: $(ls -laR "$_ss_gh/caches" 2>&1 | tr '\n' ' ')"
+    rm -rf "$_ss_gh/caches/build-cache-1" "$_ss_gh/caches/8.14.5" "$_ss_gh/caches/jars-9" "$_ss_gh/caches/9.3"
+    rm -rf "$_ss_o"; _ss_o=$(_ss_link)
+    echo new > "$_ss_o/caches/modules-2/new.jar"
+    rm -rf "$_ss_o"; _ss_o=$(_ss_link "" remove)
+    { [ ! -e "$_ss_o" ] && [ "$(cat "$_ss_gh/caches/modules-2/new.jar" 2>/dev/null)" = new ] \
+        && [ "$(cat "$_ss_gh/caches/modules-2/dep.jar")" = dep ] && [ "$(cat "$_ss_gh/init.gradle")" = own ] \
+        && [ "$(cat "$_ss_gh/init.d/b.gradle")" = own ] && [ "$(_ss_mounted)" = 0 ]; } \
+        && pass "what Gradle writes through the links lands in the cache; the scan's home goes at the end (twice is harmless), the cache stays" \
+        || fail "Gradle settings removal: [$_ss_o] $(ls -laR "$_ss_gh" | tr '\n' ' ')"
+    _ss_o=$(_ss_link "$WORK/ss-none" remove)
+    [ "$_ss_o" = "$_ss_gh" ] \
+        && pass "with nothing mounted Gradle keeps its home" \
+        || fail "nothing mounted, yet GRADLE_USER_HOME became [$_ss_o]"
+    # A copy an earlier release made, named in its list: not taken for the
+    # user's own, kept while its scan may still run, cleaned up a day later
+    # (past a lock left behind), even with nothing mounted.
+    echo mounted > "$_ss_gh/gradle.properties"
+    printf 'time %s\n%s gradle.properties\n' "$(date +%s)" "$(cksum < "$_ss_gh/gradle.properties" | tr ' ' '-')" > "$_ss_gh/.bomlens-settings-copied.old"
+    echo "mounted 2" > "$_ss_root/gradle/gradle.properties"
+    _ss_o=$(_ss_link "" remove)
+    { [ "$(cat "$_ss_gh/gradle.properties" 2>/dev/null)" = mounted ] && [ -f "$_ss_gh/.bomlens-settings-copied.old" ]; } \
+        && pass "an earlier release's recent copy is left alone" \
+        || fail "a recent copy was cleaned up"
+    _ss_o=$(_ss_link)
+    [ "$(cat "$_ss_o/gradle.properties" 2>/dev/null)" = "mounted 2" ] \
+        && pass "an earlier release's copy is not taken for the user's own: the mounted file is used" \
+        || fail "the earlier copy was used: [$(cat "$_ss_o/gradle.properties" 2>/dev/null)]"
+    rm -rf "$_ss_o"; echo mounted > "$_ss_root/gradle/gradle.properties"
+    sed -i.bak '1s/.*/time 1/' "$_ss_gh/.bomlens-settings-copied.old" && rm -f "$_ss_gh/.bomlens-settings-copied.old.bak"
     mkdir "$_ss_gh/.bomlens-settings.lock"; touch -t 202001010000 "$_ss_gh/.bomlens-settings.lock"
-    _ss_b=$(_ss_copy "$WORK/ss-none")
-    { [ ! -e "$_ss_gh/gradle.properties" ] && [ "$(_ss_lists)" = 0 ] && [ ! -d "$_ss_gh/.bomlens-settings.lock" ]; } \
-        && pass "a list over a day old is cleaned up by the next scan, past a lock left behind" \
+    _ss_o=$(_ss_link "$WORK/ss-none" remove)
+    { [ ! -e "$_ss_gh/gradle.properties" ] && [ ! -e "$_ss_gh/.bomlens-settings-copied.old" ] && [ ! -d "$_ss_gh/.bomlens-settings.lock" ]; } \
+        && pass "an earlier release's list over a day old is cleaned up by the next scan, past a lock left behind" \
         || fail "stale list or lock: $(ls -aR "$_ss_gh" | tr '\n' ' ')"
-    # The whole script: the settings are in place before build-prep's own
-    # first Gradle run, and gone afterwards.
-    _sg="$WORK/ss-full"; mkdir -p "$_sg/bin" "$_sg/src" "$_sg/out" "$_sg/gh"
+    [ -z "$(find "$_ss_tmp" -mindepth 1 -maxdepth 1)" ] \
+        && pass "no scan home is left in TMPDIR" || fail "left in TMPDIR: $(ls -a "$_ss_tmp" | tr '\n' ' ')"
+    # The whole script: the settings are seen by build-prep's own first Gradle
+    # run, nothing from them is in the Gradle home then, and the scan's home
+    # is gone afterwards.
+    _sg="$WORK/ss-full"; mkdir -p "$_sg/bin" "$_sg/src" "$_sg/out" "$_sg/gh" "$_sg/tmp"
     : > "$_sg/src/build.gradle"
-    cat > "$_sg/bin/cdxgen" <<'STUB'
+    cat > "$_sg/bin/cdxgen" <<STUB
 #!/bin/sh
 out=""; prev=""
-for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
-printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{},"components":[]}\n' > "$out"
+for a in "\$@"; do [ "\$prev" = "-o" ] && out="\$a"; prev="\$a"; done
+printf 'USER_HOME=%s\nCACHE_DIR=%s\n' "\$GRADLE_USER_HOME" "\$GRADLE_CACHE_DIR" > "$_sg/cdxgen-env"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{},"components":[]}\n' > "\$out"
 STUB
     chmod +x "$_sg/bin/cdxgen"
-    printf '#!/bin/sh\n[ -f "$GRADLE_USER_HOME/gradle.properties" ] && echo seen >> "%s/gradle-calls" || echo missing >> "%s/gradle-calls"\n' "$_sg" "$_sg" > "$_sg/bin/gradle"
+    cat > "$_sg/bin/gradle" <<STUB
+#!/bin/sh
+if [ "\$(cat "\$GRADLE_USER_HOME/gradle.properties" 2>/dev/null)" = mounted ] && [ "\$GRADLE_USER_HOME" != "$_sg/gh" ] \\
+    && [ -z "\$(grep -rl mounted "$_sg/gh" 2>/dev/null)" ]; then
+    echo seen >> "$_sg/gradle-calls"
+else
+    echo "missing \$GRADLE_USER_HOME" >> "$_sg/gradle-calls"
+fi
+echo "\$GRADLE_USER_HOME" > "$_sg/gradle-home"
+STUB
     chmod +x "$_sg/bin/gradle"
-    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_ss_root" GRADLE_USER_HOME="$_sg/gh" \
+    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_ss_root" GRADLE_USER_HOME="$_sg/gh" TMPDIR="$_sg/tmp" \
         sh "$PREP" "$_sg/src" "$_sg/out/bom.json" > "$_sg/log" 2>&1
-    { [ "$(head -1 "$_sg/gradle-calls" 2>/dev/null)" = seen ] && [ ! -e "$_sg/gh/gradle.properties" ] \
-        && [ ! -e "$_sg/gh/.bomlens-settings-copied" ]; } \
-        && pass "build-prep's first Gradle run sees the mounted gradle.properties, removed when the scan ends" \
+    { [ "$(head -1 "$_sg/gradle-calls" 2>/dev/null)" = seen ] && [ -n "$(cat "$_sg/gradle-home" 2>/dev/null)" ] \
+        && [ ! -e "$(cat "$_sg/gradle-home")" ] && [ -z "$(find "$_sg/gh" -type f)" ]; } \
+        && pass "build-prep's first Gradle run sees the mounted gradle.properties, none in the Gradle home, the scan's home gone at the end" \
         || fail "Gradle settings around build-prep's own Gradle run" "calls=[$(cat "$_sg/gradle-calls" 2>/dev/null)] $(grep gradle "$_sg/log" | head -5)"
+    { [ "$(sed -n 's/^USER_HOME=//p' "$_sg/cdxgen-env" 2>/dev/null)" = "$(cat "$_sg/gradle-home" 2>/dev/null)" ] \
+        && [ "$(sed -n 's/^CACHE_DIR=//p' "$_sg/cdxgen-env")" = "$_sg/gh/caches/modules-2/files-2.1" ]; } \
+        && pass "cdxgen gets the scan's Gradle home, and GRADLE_CACHE_DIR in the Gradle cache home itself" \
+        || fail "cdxgen's Gradle environment: [$(cat "$_sg/cdxgen-env" 2>/dev/null | tr '\n' ' ')] gradle=[$(cat "$_sg/gradle-home" 2>/dev/null)]"
+    # The record of what became of each mounted file, beside the SBOM.
+    _cc_rec="$_sg/out/bomlens-stage1-config.json"
+    [ "$(jq -c '[.required, (.entries[] | [.role, (.path // ""), .status, .reason])]' "$_cc_rec" 2>/dev/null)" \
+        = '[false,["maven-settings","","not_used","no-maven-build"],["maven-settings-security","","not_used","no-maven-build"],["gradle-properties","","applied",null],["gradle-init-script","","applied",null],["gradle-init","init.d/a.gradle","applied",null],["gradle-init","init.d/b.gradle","applied",null]]' ] \
+        && pass "stage 1 records each mounted settings file, in bomlens-stage1-config.json beside the SBOM (Gradle files applied, Maven settings not used in a Gradle tree)" \
+        || fail "caller config record: $(cat "$_cc_rec" 2>&1)"
+    # Nothing mounted: no record, and the output folder is as before.
+    _cc_none="$WORK/ss-none-full"; mkdir -p "$_cc_none/src" "$_cc_none/out" "$_cc_none/gh" "$_cc_none/root"
+    : > "$_cc_none/src/build.gradle"
+    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_cc_none/root" GRADLE_USER_HOME="$_cc_none/gh" \
+        sh "$PREP" "$_cc_none/src" "$_cc_none/out/bom.json" > "$_cc_none/log" 2>&1
+    [ "$(ls -A "$_cc_none/out")" = "bom.json" ] \
+        && pass "with no settings file mounted stage 1 writes no record" \
+        || fail "a scan with nothing mounted wrote: $(ls -A "$_cc_none/out" | tr '\n' ' ')"
+    # The cases, through the same blocks: a role declared but not mounted, a
+    # folder where a file goes, a file the Gradle home already has, and a tree
+    # without a Gradle build.
+    _cc="$WORK/cc"; mkdir -p "$_cc/root/m2" "$_cc/root/gradle/init.d" "$_cc/root/gradle/gradle.properties" "$_cc/out" "$_cc/proj" "$_cc/gh"
+    echo m > "$_cc/root/m2/settings.xml"; echo own > "$_cc/gh/init.gradle"; echo b > "$_cc/root/gradle/init.gradle"
+    echo a > "$_cc/root/gradle/init.d/a.gradle"; : > "$_cc/proj/build.gradle"; : > "$_cc/proj/pom.xml"
+    # A backslash in a name stays as it is; a folder and a file Gradle does
+    # not run from init.d are not listed.
+    echo c > "$_cc/root/gradle/init.d/c\\x.gradle"; mkdir -p "$_cc/root/gradle/init.d/sub"
+    echo r > "$_cc/root/gradle/init.d/README.txt"
+    _cc_run() {  # [env...]: the early record, then the Gradle copy; prints the record and the exit code
+        (cd "$_cc/proj" && env "$@" PREP_SETTINGS_ROOT="$_cc/root" GRADLE_USER_HOME="$_cc/gh" MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" \
+            BUILD_TOOL_CHOSEN="" bash -c 'log() { :; }; OUT='"$_cc/out/bom.json"'
+            '"$_gs_raw"'
+            trap gradle_settings_remove EXIT
+            '"$_ss_raw"'
+            cat "$CALLER_CONFIG_FILE"; [ ! -f build.gradle ] || gradle_settings_link; gradle_settings_remove; cat "$CALLER_CONFIG_FILE"' 2>/dev/null)
+        echo "rc=$?"
+    }
+    _cc_out="$(_cc_run BOMLENS_CALLER_CONFIG_ROLES="maven-settings maven-settings-security gradle-properties gradle-init-script gradle-init")"
+    _cc_first="$(printf '%s\n' "$_cc_out" | sed -n 1p | jq -c '[.entries[] | [.role, .status, .reason]]' 2>/dev/null)"
+    _cc_last="$(printf '%s\n' "$_cc_out" | sed -n 2p | jq -c '[.entries[] | [.role, (.path // ""), .status, .reason]]' 2>/dev/null)"
+    [ "$_cc_first" = '[["maven-settings","applied",null],["maven-settings-security","not_found",null],["gradle-properties","unreadable","not-a-file"],["gradle-init-script","ignored","not-reached"],["gradle-init","ignored","not-reached"],["gradle-init","ignored","not-reached"]]' ] \
+        && [ "$_cc_last" = '[["maven-settings","","applied",null],["maven-settings-security","","not_found",null],["gradle-properties","","unreadable","not-a-file"],["gradle-init-script","","ignored","already-present"],["gradle-init","init.d/a.gradle","applied",null],["gradle-init","init.d/c\\x.gradle","applied",null]]' ] \
+        && printf '%s\n' "$_cc_out" | grep -qx 'rc=0' \
+        && pass "not_found for a declared role, unreadable for a folder, Gradle files not-reached until the Gradle step, then applied or already-present; the run goes on" \
+        || fail "caller config cases" "$_cc_out"
+    _cc_out="$(_cc_run)"
+    printf '%s\n' "$_cc_out" | sed -n 1p | jq -e 'all(.entries[]; .role != "maven-settings-security")' >/dev/null \
+        && pass "a role not declared and not mounted is not listed" || fail "undeclared role listed" "$_cc_out"
+    # The Maven settings without a Maven build: no pom.xml, or Gradle chosen.
+    rm -f "$_cc/proj/pom.xml"
+    _cc_m1="$(_cc_run | sed -n 1p | jq -c '[.entries[] | select(.role == "maven-settings") | .status, .reason]' 2>/dev/null)"
+    : > "$_cc/proj/pom.xml"
+    _cc_m2="$( (cd "$_cc/proj" && env PREP_SETTINGS_ROOT="$_cc/root" BUILD_TOOL_CHOSEN=gradle MAVEN_OPTS="" MAVEN_ARGS="" MVN_ARGS="" \
+        bash -c 'log() { :; }; OUT='"$_cc/out/bom.json"'
+        '"$_gs_raw"'
+        '"$_ss_raw"'
+        cat "$CALLER_CONFIG_FILE"' 2>/dev/null) | jq -c '[.entries[] | select(.role == "maven-settings") | .status, .reason]' 2>/dev/null)"
+    [ "$_cc_m1" = '["not_used","no-maven-build"]' ] && [ "$_cc_m2" = '["not_used","no-maven-build"]' ] \
+        && pass "maven-settings is not_used (no-maven-build) in a tree without pom.xml, and when Gradle is chosen over Maven" \
+        || fail "maven-settings without a Maven build: [$_cc_m1] [$_cc_m2]"
+    rm -f "$_cc/proj/build.gradle" "$_cc/proj/pom.xml"
+    _cc_out="$(_cc_run BOMLENS_REQUIRE_CALLER_CONFIG=true)"
+    [ "$(jq -c '[.required, (.entries[] | select(.role == "gradle-init-script") | .status, .reason)]' "$_cc/out/bomlens-stage1-config.json" 2>/dev/null)" = '[true,"not_used","no-gradle-build"]' ] \
+        && printf '%s\n' "$_cc_out" | grep -qx "rc=78" \
+        && pass "without a Gradle build the Gradle files are not_used; required with an unreadable file stops at the early check (exit 78)" \
+        || fail "required early stop" "$_cc_out"
+    rm -rf "$_cc/root/gradle/gradle.properties"
+    _cc_out="$(_cc_run BOMLENS_REQUIRE_CALLER_CONFIG=1)"
+    printf '%s\n' "$_cc_out" | grep -qx "rc=0" \
+        && pass "required, and every file applied or not used: stage 1 goes on" || fail "required ok" "$_cc_out"
+    : > "$_cc/proj/build.gradle"
+    _cc_out="$(_cc_run BOMLENS_REQUIRE_CALLER_CONFIG=1)"
+    printf '%s\n' "$_cc_out" | grep -qx "rc=78" && [ "$(cat "$_cc/gh/init.gradle")" = own ] && [ ! -e "$_cc/gh/init.d/a.gradle" ] \
+        && [ ! -e "$_cc/gh/init.d/c\\x.gradle" ] \
+        && [ "$(jq -r '.entries[] | select(.role == "gradle-init-script") | .reason' "$_cc/out/bomlens-stage1-config.json")" = already-present ] \
+        && pass "required, and a file the Gradle home already has: stage 1 stops after the Gradle step (exit 78), and the Gradle home is left as it was" \
+        || fail "required at the Gradle step" "$_cc_out $(ls -a "$_cc/gh")"
+    # The whole script with required and a declared file missing: no resolver, no SBOM.
+    # A chown stub records the hand-back to the host user, which the early
+    # exit must not skip.
+    _cc_full="$WORK/cc-full"; mkdir -p "$_cc_full/src" "$_cc_full/out" "$_cc_full/gh" "$_cc_full/root/m2" "$_cc_full/bin"
+    : > "$_cc_full/src/build.gradle"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/chown.log"\n' "$_cc_full" > "$_cc_full/bin/chown"; chmod +x "$_cc_full/bin/chown"
+    env -u ANDROID_HOME PATH="$_cc_full/bin:$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_cc_full/root" GRADLE_USER_HOME="$_cc_full/gh" \
+        BOMLENS_CALLER_CONFIG_ROLES="maven-settings" BOMLENS_REQUIRE_CALLER_CONFIG=true HOST_UID=4242 HOST_GID=4243 \
+        BOMLENS_UID_MAP="$_cc_full/no-uid-map" \
+        sh "$PREP" "$_cc_full/src" "$_cc_full/out/bom.json" > "$_cc_full/log" 2>&1
+    _cc_rc=$?
+    grep -qxF -- "-R 4242:4243 $_cc_full/src" "$_cc_full/chown.log" 2>/dev/null \
+        && pass "the early stop (exit 78) still hands the project folder back to HOST_UID" \
+        || fail "exit 78 skipped the hand-back" "$(cat "$_cc_full/chown.log" 2>&1)"
+    # The restore after a killed stage 1 (BOMLENS_GUARD_RESTORE_ONLY) writes
+    # no record and enforces nothing, even when told to.
+    _cc_ro="$WORK/cc-restore"; mkdir -p "$_cc_ro/src" "$_cc_ro/out" "$_cc_ro/root/m2" "$_cc_ro/gh"
+    : > "$_cc_ro/src/build.gradle"
+    env -u ANDROID_HOME PATH="$_sg/bin:$PATH" PREP_SETTINGS_ROOT="$_cc_ro/root" GRADLE_USER_HOME="$_cc_ro/gh" \
+        BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_CALLER_CONFIG_ROLES="maven-settings" BOMLENS_REQUIRE_CALLER_CONFIG=true \
+        sh "$PREP" "$_cc_ro/src" "$_cc_ro/out/bom.json" > "$_cc_ro/log" 2>&1
+    _cc_ro_rc=$?
+    [ "$_cc_ro_rc" = 0 ] && [ -z "$(ls -A "$_cc_ro/out")" ] \
+        && pass "a restore-only run writes no record and does not stop on required" \
+        || fail "restore-only run: rc $_cc_ro_rc, out [$(ls -A "$_cc_ro/out" | tr '\n' ' ')]" "$(tail -3 "$_cc_ro/log")"
+    [ "$_cc_rc" = 78 ] && [ ! -e "$_cc_full/out/bom.json" ] \
+        && [ "$(jq -c '[.required, .entries[0].role, .entries[0].status]' "$_cc_full/out/bomlens-stage1-config.json" 2>/dev/null)" = '[true,"maven-settings","not_found"]' ] \
+        && grep -q 'a mounted settings file was not applied: maven-settings: not_found' "$_cc_full/log" \
+        && pass "build-prep.sh with required and a declared file missing exits 78 before cdxgen, with the record written" \
+        || fail "required full run: rc $_cc_rc" "$(tail -5 "$_cc_full/log")"
 fi
 
 # shard: same unit as the section above
@@ -8904,7 +9633,7 @@ STUB
         chmod +x "$_grs_bin/gradle" "$WORK/grs-gradlew"
         _grs_prelude='log() { echo "[build-prep] $*"; }
 opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
-gradle_settings_copy() { :; }
+gradle_settings_link() { :; }
 run_supervised_timeout() { shift; "$@"; }
 PREP_FAILED=""; PREP_APPLIED=""; PREP_TIMEOUT_GRADLE=5'
         _grs_report='set_of() { [ -n "$1" ] && [ -f "$1" ] && tr "\n" " " < "$1"; }
@@ -10542,6 +11271,153 @@ if command -v git >/dev/null 2>&1; then
         || fail "an untracked new Cargo.lock was kept"
 else
     echo "  (skip: no git here for the tracked-file check)"
+fi
+
+# shard: same unit as the section above
+echo "== source-tree guard: in a git work tree, new ignored paths are removed =="
+# Build tasks write outside the resolver-owned names: Kafka's gradlew downloads
+# gradle/wrapper/gradle-wrapper.jar and its build fills docs/generated/, both
+# ignored by its .gitignore. In a git work tree stage 1 compares git's lists
+# before and after and removes what is new and ignored; what is new and only
+# untracked is reported and kept.
+if command -v git >/dev/null 2>&1; then
+    GG="$WORK/guard-git"
+    gg_tree() {  # gg_tree DIR [nogit]: the tree before the scan
+        rm -rf "$1"; mkdir -p "$1/gradle/wrapper" "$1/docs" "$1/cache-dir" "$1/my notes"
+        printf 'module example.com/gg\n\ngo 1.24\n' > "$1/go.mod"
+        printf 'package main\n' > "$1/main.go"
+        printf 'distributionUrl=x\n' > "$1/gradle/wrapper/gradle-wrapper.properties"
+        printf '# docs\n' > "$1/docs/index.md"
+        printf 'gradle/wrapper/*.jar\ndocs/generated/\ncache-dir/\n*.log\n.env\n' > "$1/.gitignore"
+        if [ "${2:-}" != nogit ]; then
+            ( cd "$1" && git init -q . && git add -A \
+                && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+        fi
+        printf 'old\n' > "$1/cache-dir/old.bin"
+        printf 'mine\n' > "$1/notes.txt"
+        printf 'mine\n' > "$1/my notes/keep.txt"
+    }
+    mkdir -p "$GG/bin"
+    cp "$GUARD_ROOT/bin/go" "$GG/bin/go"
+    cat > "$GG/bin/cdxgen" <<'STUB'
+#!/bin/sh
+mkdir -p docs/generated/api
+echo jar > gradle/wrapper/gradle-wrapper.jar
+echo new > docs/generated/api/index.html
+echo new > cache-dir/new.bin
+echo new > "new report.log"
+echo new > -leading.log
+echo mine > new_feature.py
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo '{"bomFormat":"CycloneDX","components":[]}' > "$out"
+[ -n "$out" ] && echo '{}' > "${out%_bom.json}_conda.cdx.json"
+exit 0
+STUB
+    chmod +x "$GG/bin/go" "$GG/bin/cdxgen"
+    gg_tree "$GG/src"
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/src" "$GG/src/demo_1.0_bom.json" > "$GG/run.log" 2>&1
+    [ ! -e "$GG/src/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GG/src/docs/generated" ] \
+        && [ -f "$GG/src/gradle/wrapper/gradle-wrapper.properties" ] && [ -f "$GG/src/docs/index.md" ] \
+        && pass "an ignored file in a folder the names do not cover and a new ignored folder are removed" \
+        || fail "stage 1 output outside the guarded names was left" "$(cd "$GG/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    [ -d "$GG/src/cache-dir" ] && [ -f "$GG/src/cache-dir/old.bin" ] \
+        && pass "an ignored folder that existed before keeps its old file when stage 1 adds one" \
+        || fail "a pre-existing ignored folder was removed" "$(ls -la "$GG/src/cache-dir" 2>&1 | tr '\n' ' ')"
+    [ -f "$GG/src/notes.txt" ] && [ -f "$GG/src/my notes/keep.txt" ] \
+        && pass "untracked files the user had, one in a folder with a space, are kept" \
+        || fail "the git pass removed a file the user had" "$(cd "$GG/src" && ls -la | tr '\n' ' ')"
+    [ ! -e "$GG/src/new report.log" ] && [ ! -e "$GG/src/-leading.log" ] \
+        && pass "new ignored files named with a space or a leading dash are removed" \
+        || fail "a new ignored file with a space or a leading dash was left" "$(cd "$GG/src" && ls -la | tr '\n' ' ')"
+    [ -f "$GG/src/new_feature.py" ] \
+        && grep -q 'WARN: 1 new untracked path(s) appeared during the scan and were left in place.*: new_feature.py$' "$GG/run.log" \
+        && pass "a new untracked file that git does not ignore is kept and named in a WARN" \
+        || fail "a new untracked file was removed or not reported" "$(grep 'untracked path' "$GG/run.log")"
+    [ -s "$GG/src/demo_1.0_bom.json" ] && [ -f "$GG/src/demo_1.0_conda.cdx.json" ] \
+        && pass "the SBOM written inside the tree and its conda sidecar are kept" \
+        || fail "the git pass removed the SBOM or its sidecar"
+    [ ! -e "$GG/src/go.sum" ] && [ -z "$(cd "$GG/src" && git status --porcelain 2>/dev/null | grep -v 'demo_1.0_\|notes\|new_feature.py')" ] \
+        && pass "git status shows only what was there before, the SBOM and the user's new file" \
+        || fail "the tree differs from before" "$(cd "$GG/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    grep -q 'source tree restored (1 file(s) put back, 1 build artifact(s) removed, 4 other new path(s) removed)' "$GG/run.log" \
+        && pass "the summary line counts the paths the git pass removed" \
+        || fail "summary line" "$(grep 'source tree restored\|new ignored paths removed' "$GG/run.log")"
+    # A tree without git: the names alone, as before.
+    gg_tree "$GG/plain" nogit
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/plain" "$GG/plain-bom.json" > "$GG/plain.log" 2>&1
+    [ -f "$GG/plain/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$GG/plain/docs/generated" ] && [ ! -e "$GG/plain/go.sum" ] \
+        && ! grep -q 'other new path\|source-tree guard: ' "$GG/plain.log" \
+        && pass "a tree without git is put back by the names alone" \
+        || fail "a tree without git was handled differently" "$(grep 'source tree' "$GG/plain.log")"
+    # A .git file whose git folder is not here (a worktree): said once.
+    gg_tree "$GG/wt" nogit
+    printf 'gitdir: /nonexistent/.git/worktrees/wt\n' > "$GG/wt/.git"
+    PATH="$GG/bin:$PATH" sh "$LIB/build-prep.sh" "$GG/wt" "$GG/wt-bom.json" > "$GG/wt.log" 2>&1
+    [ "$(grep -c 'source-tree guard: .git is here but git cannot read it' "$GG/wt.log")" = 1 ] \
+        && [ -f "$GG/wt/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GG/wt/go.sum" ] \
+        && pass "a .git file git cannot follow turns the git pass off with one line" \
+        || fail "the unreadable .git case" "$(grep 'source-tree guard' "$GG/wt.log")"
+    # Restore-only (an earlier run's snapshot, finished later): the names alone,
+    # for a version 5 snapshot and for a version 6 one with its git list.
+    gg_tree "$GG/ro"
+    mkdir -p "$GG/state/old"; : > "$GG/state/old/files.before"; : > "$GG/state/old/dirs.before"; : > "$GG/state/old/git.before"
+    echo 5 > "$GG/state/old/names.version"
+    echo jar > "$GG/ro/gradle/wrapper/gradle-wrapper.jar"
+    BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID=old BOMLENS_GUARD_STATE_ROOT="$GG/state" \
+        sh "$LIB/build-prep.sh" "$GG/ro" >/dev/null 2>&1
+    [ -f "$GG/ro/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GG/ro/notes.txt" ] && [ ! -e "$GG/state/old" ] \
+        && pass "restore-only finishes a version 5 snapshot with the names alone" \
+        || fail "a version 5 snapshot was compared with the git list" "$(cd "$GG/ro" && ls -la | tr '\n' ' ')"
+    mkdir -p "$GG/state/new"; : > "$GG/state/new/files.before"; : > "$GG/state/new/dirs.before"
+    ( cd "$GG/ro" && git ls-files && git -c core.quotePath=false ls-files --others --exclude-standard --directory \
+        && git -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory ) \
+        | grep -v 'gradle-wrapper.jar' | LC_ALL=C sort -u > "$GG/state/new/git.before"
+    echo 6 > "$GG/state/new/names.version"
+    mkdir -p "$GG/ro/docs/generated" "$GG/ro/p_1.1"; echo x > "$GG/ro/docs/generated/a.html"
+    echo mine > "$GG/ro/new_feature.py"; echo SECRET=1 > "$GG/ro/.env"; echo '{}' > "$GG/ro/p_1.1/p_1.1_bom.json"
+    printf 'x\n' > "$GG/ro/go.sum"
+    BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID=new BOMLENS_GUARD_STATE_ROOT="$GG/state" \
+        sh "$LIB/build-prep.sh" "$GG/ro" > "$GG/ro.log" 2>&1
+    [ -f "$GG/ro/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GG/ro/docs/generated/a.html" ] \
+        && [ -f "$GG/ro/new_feature.py" ] && [ -f "$GG/ro/.env" ] && [ -f "$GG/ro/p_1.1/p_1.1_bom.json" ] \
+        && [ ! -e "$GG/ro/go.sum" ] && [ ! -e "$GG/state/new" ] \
+        && grep -q 'the git comparison is skipped' "$GG/ro.log" \
+        && pass "restore-only finishes a version 6 snapshot with the names alone and keeps what was made since" \
+        || fail "restore-only used the git list" "$(cd "$GG/ro" && git status --porcelain --ignored 2>&1 | tr '\n' ' ') $(grep 'source' "$GG/ro.log")"
+    # guard_snapshot and guard_restore on their own, with git used in between.
+    sed -n '/^GUARD_DIR=""/,/^# Supervised execution/p' "$LIB/build-prep.sh" > "$GG/guard-funcs.sh"
+    gg_run() {  # gg_run DIR 'commands during the scan'
+        ( cd "$1" && SRC="$1" OUT="$GG/none_bom.json" sh -c '
+            log() { echo "[build-prep] $*"; }; opted_out() { return 1; }; . "$1"
+            guard_snapshot; eval "$2"; guard_restore' _ "$GG/guard-funcs.sh" "$2" ) 2>&1
+    }
+    # A path git tracked at the snapshot is kept even when it is ignored and
+    # untracked afterwards (git add, then git reset or git rm --cached).
+    gg_tree "$GG/idx"
+    ( cd "$GG/idx" && echo mine > new.py && git add new.py && echo mine > kept.log && git add -f kept.log )
+    gg_run "$GG/idx" 'git reset -q -- new.py; git rm -q --cached kept.log' > "$GG/idx.log"
+    [ -f "$GG/idx/new.py" ] && [ -f "$GG/idx/kept.log" ] \
+        && pass "paths tracked at the snapshot and untracked during the scan are kept" \
+        || fail "a path tracked at the snapshot was removed" "$(cat "$GG/idx.log")"
+    # A quoted name is left; a new link to a folder outside goes, the folder stays.
+    gg_tree "$GG/q"; mkdir -p "$GG/outside"; echo keep > "$GG/outside/target.txt"
+    gg_run "$GG/q" 'printf x > "we\"ird.log"; ln -s "'"$GG/outside"'" link.log; ln -s "'"$GG/outside/target.txt"'" file.log' > "$GG/q.log"
+    [ -f "$GG/q/we\"ird.log" ] && grep -q 'WARN: 1 new ignored path(s) whose names git quotes were left in place' "$GG/q.log" \
+        && pass "a new ignored path whose name git quotes is left and counted" \
+        || fail "the quoted name" "$(cat "$GG/q.log"; ls "$GG/q")"
+    [ ! -e "$GG/q/link.log" ] && [ ! -L "$GG/q/link.log" ] && [ ! -L "$GG/q/file.log" ] \
+        && [ -f "$GG/outside/target.txt" ] \
+        && pass "a new link that points outside the tree is removed and its target is kept" \
+        || fail "the outside link" "$(ls -la "$GG/q" "$GG/outside")"
+    # guard_git_new: a folder git now lists whole, with a path below it listed
+    # before, is not new; neither is a path below a folder listed before.
+    printf 'a/b/c\nd/\n' > "$GG/gn.before"; printf 'a/\nd/e.log\nf/\n' > "$GG/gn.after"
+    [ "$(sh -c '. "$1"; guard_git_new "$2" "$3"' _ "$GG/guard-funcs.sh" "$GG/gn.before" "$GG/gn.after")" = "f" ] \
+        && pass "guard_git_new keeps a folder with a path listed below it and a path below a listed folder" \
+        || fail "guard_git_new" "$(sh -c '. "$1"; guard_git_new "$2" "$3"' _ "$GG/guard-funcs.sh" "$GG/gn.before" "$GG/gn.after")"
+else
+    echo "  (skip: no git here for the git-list checks)"
 fi
 # The CLI and the web UI drop their record when the cdxgen container never
 # took a snapshot, and keep one that has it (an interrupted run).
@@ -12946,8 +13822,11 @@ DETECT="$ROOT_DIR/docker/lib/source-detect.sh"
 # BOMLENS_PYTHON_VENV_READER, BOMLENS_CONDA_READER: the web UI path copies
 # the venv reader and identify-conda.py next to the prep file and sets their
 # paths itself.
+# BOMLENS_CALLER_CONFIG_ROLES, BOMLENS_REQUIRE_CALLER_CONFIG: the plan's caller
+# sets them (env_from_caller); they change what stage 1 reports, not the SBOM,
+# so they are not build-prep options of the input fingerprint.
 _read=$(grep -oE 'BOMLENS_[A-Z0-9_]+:-' "$PREP" | sed 's/:-$//' | sort -u \
-    | grep -vE '^BOMLENS_(GUARD_ID|GUARD_RESTORE_ONLY|GUARD_STATE_ROOT|UID_MAP|REACHABILITY|REACHABILITY_NONCE|GOVULNCHECK|EXTRA_CA_CERTS|EXTRA_CA_APPLIED|PYTHON_VENV_READER|CONDA_READER)$' | tr '\n' ' ')
+    | grep -vE '^BOMLENS_(GUARD_ID|GUARD_RESTORE_ONLY|GUARD_STATE_ROOT|UID_MAP|REACHABILITY|REACHABILITY_NONCE|GOVULNCHECK|EXTRA_CA_CERTS|EXTRA_CA_APPLIED|PYTHON_VENV_READER|CONDA_READER|CALLER_CONFIG_ROLES|REQUIRE_CALLER_CONFIG)$' | tr '\n' ' ')
 _listed=$(bash -c '. "$1"; printf "%s\n" $BUILD_PREP_ENV_NAMES' _ "$DETECT" | sort -u | tr '\n' ' ')
 [ -n "$_read" ] && [ "$_read" = "$_listed" ] \
     && pass "BUILD_PREP_ENV_NAMES matches the BOMLENS_* switches build-prep.sh reads" \
@@ -15533,6 +16412,22 @@ iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" 
               and ([.statements[] | select(.cve == "CVE-2024-11")][0].scope == "product")' "$VEXDIR/img-out.json" >/dev/null \
     && pass "import-vex accepts a VEX of the scanned image and matches pkg:golang/stdlib to pkg:github/golang/go" \
     || fail "image VEX import (rc=$irc): $iv" "$(cat "$VEXDIR/img-out.json" 2>/dev/null)"
+# Existing behaviour, not new code: a statement naming pkg:golang/stdlib (the purl
+# kept as bomlens:purl-alias) matches through stdlib_key, not through the property.
+cat > "$VEXDIR/alias-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"application","name":"app","version":"1","bom-ref":"app"}},
+ "components":[{"type":"library","name":"stdlib","version":"go1.22.1","purl":"pkg:github/golang/go@go1.22.1","bom-ref":"std",
+                "properties":[{"name":"bomlens:purl-alias","value":"pkg:golang/stdlib@v1.22.1"}]}]}
+JSON
+cat > "$VEXDIR/alias-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"type":"application","name":"app","version":"1","bom-ref":"app"}},
+ "components":[{"bom-ref":"s","name":"other","version":"0","purl":"pkg:golang/stdlib@v1.22.1"}],
+ "vulnerabilities":[{"id":"CVE-2024-12","analysis":{"state":"not_affected"},"affects":[{"ref":"s"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/alias-bom.json" "$VEXDIR/alias-vex.json" "$VEXDIR/alias-out.json"); irc=$?
+[ "$irc" = "0" ] && jq -e '.statements[0].purl == "pkg:github/golang/go@go1.22.1" and .statements[0].state == "not_affected"' "$VEXDIR/alias-out.json" >/dev/null \
+    && pass "import-vex matches a statement that names the scanner's stdlib purl (existing behaviour)" \
+    || fail "alias VEX import (rc=$irc): $iv"
 # A merge of two image scans holds two scan targets. A VEX for one of them
 # says nothing about the other, so it is refused with a reason, not applied
 # product-wide; a product VEX with a ref to one target is not product scope.

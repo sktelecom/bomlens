@@ -980,6 +980,8 @@ POSTING_CAP = 256         # a literal that files of one name have in more compon
 FORK_FILES = 10           # two components with this many matching files at the same path share a source tree,
 FORK_SHARE = 0.5          # and so do two with this part of the files of the smaller one's largest release
 MATCH_BUCKETS = 64
+# The background owner of literals that releases gave up and no component keeps (a vendored project not in the base).
+COPIES_OWNER = 'bg:copies'
 
 
 def strip_top(paths):
@@ -1021,7 +1023,8 @@ def read_release_files(path, sha):
 
 def find_copies(where, groups, work, names, declared=None):
     """({(component id, version bit): (folders, [(file, copy folder, other component)])} of what each release
-    holds of other projects, {(component id, version bit): entry path} to read each release's own records from).
+    holds of other projects, {(component id, version bit): entry path} to read each release's own records from,
+    the entry path of the literals no component keeps, or None when there are none).
 
     A source file of one component is a copy of a file of another component or background package when the other's
     path is the end of its path below more folders (`mbedtls/library/ssl_tls.c` against `library/ssl_tls.c`), or
@@ -1040,9 +1043,10 @@ def find_copies(where, groups, work, names, declared=None):
     whole, whatever project it holds. Literals rather than files are counted, so many small headers neither hide a
     copied library nor make a few copied files outweigh the code of its own beside them. A literal a release has
     in a file it keeps stays. Every release is decided on its own, also when two releases are read from one
-    tarball. Releases of format 2, which have no files, are taken as all their own. Last, the files of a
+    tarball. Releases of format 2, which have no files, are taken as all their own. Then the files of a
     `declared` row (read_declared) give up the literals the original component keeps (declared_drop); the
-    original is decided first, so a literal given up always keeps an owner."""
+    original is decided first. Last, a literal that releases gave up and no component keeps goes to COPIES_OWNER
+    (unowned), so every literal of the sources keeps an owner and no copy is credited with code it gave up."""
     releases = [(cid, versioned, bit, sha) for cid, versioned, shas in groups for bit, sha in enumerate(shas)]
     own = {(cid, bit): where[sha] for cid, _, bit, sha in releases}
     buckets = [open(os.path.join(work, f'match-{i:02d}'), 'wb') for i in range(MATCH_BUCKETS)]
@@ -1130,6 +1134,7 @@ def find_copies(where, groups, work, names, declared=None):
     for cid, _, bit, sha in releases:
         if cid in owned and (cid, bit) not in found:
             owned[cid] |= release_keys(where[sha])
+    drops = {}
     for (cid, bit), (folders, copied) in sorted(found.items(), key=lambda x: (depth.get(x[0][0], 0), x[0])):
         sha = sha_of[cid, bit]
         files, _, keys = read_release_files(where[sha], sha)
@@ -1144,6 +1149,7 @@ def find_copies(where, groups, work, names, declared=None):
             print(f'copies: {names[cid]} {bit}: {len(back)} strings kept on a ring of names', file=sys.stderr)
         mine = [(row, {no for no, (p, _) in enumerate(files) if pattern.match(p)}, owned[ocid])
                 for row, _, pattern, ocid, bits in declared.get(cid, ()) if bit in bits]
+        given = {}
         if mine:
             given = declared_drop(files, keys, folders, copied, keep, held, mine)
             for row, nos, _ in mine:
@@ -1155,18 +1161,11 @@ def find_copies(where, groups, work, names, declared=None):
         out[cid, bit] = (sorted(folders), sorted((no, root, ocid) for no, (root, ocid, _) in copied.items()))
         if len(keep) == len(keys):
             continue
-        with open(where[sha], 'rb') as f:
-            data = f.read()
-        at = BODY_AT['str']
-        records = [data[at + RECORD_BYTES * i:at + RECORD_BYTES * (i + 1)] for i in sorted(keep)]
-        counts = [0] * PARTS
-        for r in records:
-            counts[r[0]] += 1
+        drops[cid, bit] = b''.join(sorted({keys[i] for i in range(len(keys)) if i not in keep}))
         own[cid, bit] = os.path.join(work, f'{cid}-{bit}.own')
-        with open(own[cid, bit], 'wb') as f:
-            f.write(data[:COUNTS_AT] + struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)) + bytes(32) + b''.join(records))
+        write_own(where[sha], own[cid, bit], keep)
         whom = collections.Counter(names[y] for _, y, _ in copied.values())
-        print(f'copies: {names[cid]} {bit}: {len(records)} of {len(keys)} strings kept; folders '
+        print(f'copies: {names[cid]} {bit}: {len(keep)} of {len(keys)} strings kept; folders '
               f'{b" ".join(sorted(folders)).decode("utf-8", "replace") or "-"}; files of '
               f'{", ".join(f"{k} {v}" for k, v in sorted(whom.items())) or "-"}', file=sys.stderr)
     for c in sorted(declared):
@@ -1176,7 +1175,18 @@ def find_copies(where, groups, work, names, declared=None):
                 sys.exit(f'{row}: no file of the {len(bits)} releases of {comp} in its range has the path {fpath}')
             print(f'declared copy {comp} {fpath} of {orig}: {given} strings given up in {giving} releases; '
                   f'{files_in} files in {with_files} of {checked} releases checked', file=sys.stderr)
-    return out, own
+    records = unowned(releases, where, own, drops)
+    if not records:
+        return out, own, None
+    given = os.path.join(work, '0-given.own')
+    counts = [0] * PARTS
+    for r in records:
+        counts[r[0]] += 1
+    with open(given, 'wb') as f:
+        f.write(CACHE_MAGIC['str'] + bytes(32) + struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)) + bytes(32)
+                + b''.join(records))
+    print(f'copies: {len(records)} strings no component keeps go to {COPIES_OWNER}', file=sys.stderr)
+    return out, own, given
 
 
 def declared_drop(files, keys, folders, copied, keep, held, rows):
@@ -1214,6 +1224,53 @@ def declared_drop(files, keys, folders, copied, keep, held, rows):
                     if keys[i] in owned:
                         out[row].add(i)
     return out
+
+
+def write_own(entry, path, positions):
+    """Write to `path` the string entry `entry` with only the records at `positions`."""
+    with open(entry, 'rb') as f:
+        data = f.read()
+    at = BODY_AT['str']
+    records = [data[at + RECORD_BYTES * i:at + RECORD_BYTES * (i + 1)] for i in sorted(positions)]
+    counts = [0] * PARTS
+    for r in records:
+        counts[r[0]] += 1
+    with open(path, 'wb') as f:
+        f.write(data[:COUNTS_AT] + struct.pack(f'<{PARTS}I', *itertools.accumulate(counts)) + bytes(32) + b''.join(records))
+
+
+def split_keys(blob):
+    return [blob[i:i + 8] for i in range(0, len(blob), 8)]
+
+
+def unowned(releases, where, own, drops):
+    """Sorted string records of the literals that releases gave up and no component keeps, so that every literal
+    of the sources keeps an owner that is never reported. They all go to COPIES_OWNER and to no other background
+    package: a string with one owner adds to that owner's score before the shared strings are given out, so a
+    background package that got them could take shared strings from a reported component, while COPIES_OWNER
+    has no string another owner has. `drops` {(component id, version bit): the keys the release gave up, joined},
+    `own` the entry each release's records are read from."""
+    lost = set()
+    for blob in drops.values():
+        lost.update(split_keys(blob))
+    for cid, _, bit, _ in releases:
+        if not lost:
+            return []
+        lost.difference_update(release_keys(own[cid, bit]))
+    if not lost:
+        return []
+    out, sha_of = {}, {(cid, bit): sha for cid, _, bit, sha in releases}
+    at = BODY_AT['str']
+    for r in sorted(drops):
+        if lost.isdisjoint(split_keys(drops[r])):
+            continue
+        with open(where[sha_of[r]], 'rb') as f:
+            data = f.read()
+        for i in range(entry_counts(data)[-1]):
+            rec = data[at + RECORD_BYTES * i:at + RECORD_BYTES * (i + 1)]
+            if rec[:8] in lost:
+                out[rec[:8]] = rec
+    return sorted(out.values())
 
 
 def take(copies, forks, found, after):
@@ -1597,6 +1654,8 @@ def assemble(args, cache, out):
         for r in rows:
             early[r[0]].append(r[1])
         read_declared(args.declared_copies, {c: (i, 'kb') for i, c in enumerate(sorted(components), 1)}, early)
+    if COPIES_OWNER in components:
+        sys.exit(f'a component is named {COPIES_OWNER}, the owner of literals no component keeps')
     background = []
     for source in sorted(args.bg or [], key=lambda x: (os.path.basename(os.path.normpath(x)), x)):
         for name, spec in read_background(source, bool(args.cache)):
@@ -1606,6 +1665,8 @@ def assemble(args, cache, out):
                 # so it could never score unique strings and would never be reported.
                 print(f'background {name} skipped: {base} is a component', file=sys.stderr)
                 continue
+            if 'bg:' + base == COPIES_OWNER:
+                sys.exit(f'a background package is named {COPIES_OWNER}, the owner of literals no component keeps')
             background.append((base, spec))
     refs = read_refs(args.ref)
     done = prepare(cache, [('str', r[2]) for r in rows] + [('str', s) for _, s in background]
@@ -1684,8 +1745,13 @@ def assemble(args, cache, out):
     where = {sha: entry for (kind, _), (sha, _, entry) in done.items() if kind == 'str'}
     declared = read_declared(args.declared_copies, {n: (i, kinds[n]) for n, i in names.items()}, versions) if args.declared_copies else None
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as work:
-        _, own = find_copies(where, groups, work, {i: n for n, i in names.items()}, declared)
-        distinct = write_strings(con, [(cid, v, [own[cid, bit] for bit in range(len(shas))]) for cid, v, shas in groups])
+        _, own, given = find_copies(where, groups, work, {i: n for n, i in names.items()}, declared)
+        extra = []
+        if given:
+            cid = comp_id(COPIES_OWNER, 'bg')
+            con.execute('INSERT INTO comp VALUES (?,?,?,?)', (cid, COPIES_OWNER, 'bg', None))
+            extra.append((cid, False, [given]))
+        distinct = write_strings(con, [(cid, v, [own[cid, bit] for bit in range(len(shas))]) for cid, v, shas in groups] + extra)
     rows_t = sorted((key, k, c, name, n, digest) for key, ents in index.items() for n, digest, k, c, name in ents)
     for i, (key, k, c, name, n, digest) in enumerate(rows_t, 1):
         con.execute('INSERT INTO tbl VALUES (?,?,?,?,?,?,?)', (i, c, name, k, key, n, digest))

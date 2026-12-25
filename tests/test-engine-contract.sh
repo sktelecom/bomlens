@@ -915,6 +915,11 @@ jq -e '[.stages[0].mounts[] | select(.role | test("maven|gradle")) | "\(.role) \
         "gradle-wrapper /bomlens-user-cache/gradle-wrapper ro"]' "$P/bomlens-plan.json" >/dev/null \
     && pass "stage 1 takes the Maven and Gradle caches read-write, the settings files, the user Maven repository and the user's Gradle cache and wrapper folders read-only, outside them" \
     || fail "cache mounts: $(jq -c '[.stages[0].mounts[] | select(.role | test("maven|gradle"))]' "$P/bomlens-plan.json")"
+jq -e '[.stages[0].mounts[] | select(.role == "npm-userconfig") | "\(.target) \(.mode) \(.optional)"] == ["/bomlens-settings/npm/npmrc ro true"]
+        and ([.stages[1].mounts[] | select(.role == "npm-userconfig")] == [])
+        and (.stages[0].env_from_caller.BOMLENS_CALLER_CONFIG_ROLES | test("npm-userconfig"))' "$P/bomlens-plan.json" >/dev/null \
+    && pass "stage 1 alone offers the npm user config, optional and read-only, and names it among the roles to report" \
+    || fail "npm-userconfig mount: $(jq -c '[.stages[].mounts[] | select(.role == "npm-userconfig")]' "$P/bomlens-plan.json")"
 jq -e '(.stages[0].env_passthrough | index("HOST_UID")) and (.stages[1].env_passthrough | index("HOST_UID")) and (.stages[1].env_passthrough | index("BOMLENS_INCLUDE_NON_SHIPPED"))' "$P/bomlens-plan.json" >/dev/null \
     && pass "HOST_UID/HOST_GID pass to both stages, BOMLENS_INCLUDE_NON_SHIPPED to stage 2 (its fallback reads it)" \
     || fail "passthrough: $(jq -c '[.stages[].env_passthrough]' "$P/bomlens-plan.json")"
@@ -1405,6 +1410,140 @@ else
         || fail "unreachable image: rc $rc, $(jq -c .run "$IMG/bad/bomlens-result.json" 2>&1)" "$(tail -6 "$IMG/bad.log")"
 fi
 
+echo "== IMAGE mode with registry credentials (BOMLENS_REGISTRY_AUTH_FILE) =="
+# The engine runner's registry-auth role: a Docker config.json. Stubs record
+# the DOCKER_CONFIG each call of syft and Trivy got: only the reads of the
+# image may have it. The credentials are made up, on hosts under .example.
+RA="$WORK/registry-auth"; mkdir -p "$RA/bin" "$RA/conf"
+cat > "$RA/bin/syft" <<'STUB'
+#!/bin/bash
+printf 'syft %s\n' "${DOCKER_CONFIG:-<none>}" >> "$RA_CALLS"
+case "$1:${DOCKER_CONFIG:+auth}" in
+    registry:registry.corp.example/denied:1:*) echo "GET https://registry.corp.example/v2/denied/manifests/1: UNAUTHORIZED: authentication required" >&2; exit 1 ;;
+    registry:registry.corp.example/missing:1:*) echo "GET https://registry.corp.example/v2/missing/manifests/1: MANIFEST_UNKNOWN: manifest unknown" >&2; exit 1 ;;
+    registry:nohost.corp.example/app:1:*) echo 'Get "https://nohost.corp.example/v2/": dial tcp: lookup nohost.corp.example: no such host' >&2; exit 1 ;;
+    registry:tls.corp.example/app:1:*) echo 'Get "https://tls.corp.example/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority' >&2; exit 1 ;;
+esac
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"type":"container","name":"x"}},"components":[{"type":"library","name":"libc6","version":"2.36-9","purl":"pkg:deb/debian/libc6@2.36-9","licenses":[{"license":{"name":"sha256:40c7e1f2118531f038ca22999bd976901254e1bc5cd1b0f0211bdd064c599987"}}]}]}\n'
+STUB
+cat > "$RA/bin/trivy" <<'STUB'
+#!/bin/bash
+printf 'trivy-%s %s\n' "$1" "${DOCKER_CONFIG:-<none>}" >> "$RA_CALLS"
+[ "${1:-}" = version ] && { echo '{"Version":"0.0.0-stub"}'; exit 0; }
+out=""; prev=""; for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo '{"components":[{"name":"libc6","purl":"pkg:deb/debian/libc6@2.36-9","licenses":[{"license":{"id":"LGPL-2.1-only"}}]}]}' > "$out"
+exit 0
+STUB
+printf '#!/bin/sh\nexit 1\n' > "$RA/bin/docker"
+chmod +x "$RA/bin/syft" "$RA/bin/trivy" "$RA/bin/docker"
+RA_ENTRY="$RA/entrypoint-nosock.sh"
+sed "s#/var/run/docker.sock#$RA/no-docker.sock#g" "$ENTRY" > "$RA_ENTRY"
+RA_PASS="pull-pass-0451"
+RA_AUTH="$(printf 'scanner:%s' "$RA_PASS" | base64)"
+ra_conf() {  # ra_conf <name> <json>: a folder with config.json
+    mkdir -p "$RA/conf/$1"; printf '%s\n' "$2" > "$RA/conf/$1/config.json"; printf '%s' "$RA/conf/$1"
+}
+ra_run() {  # ra_run <dir> <image> [VAR=value ...]
+    local d="$1" t="$2"; shift 2; mkdir -p "$d"; : > "$d/calls"
+    ( cd "$d" && env PATH="$RA/bin:$WORK/bin:$PATH" RA_CALLS="$d/calls" MODE=IMAGE TARGET_IMAGE="$t" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        "$@" bash "$RA_ENTRY" ) > "$d.log" 2>&1
+}
+ra_cc() { jq -c '.caller_config' "$1/bomlens-result.json" 2>/dev/null; }
+OK_DIR="$(ra_conf ok "{\"auths\":{\"registry.corp.example\":{\"auth\":\"$RA_AUTH\"},\"https://index.docker.io/v1/\":{\"identitytoken\":\"identity-token-55aa\"}}}")"
+D="$WORK/ra-applied"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/config.json"
+rc=$?
+[ "$rc" = 0 ] && [ "$(sed -n 1p "$D/calls")" = "syft $OK_DIR" ] \
+    && grep -qx "trivy-image $OK_DIR" "$D/calls" \
+    && [ "$(grep -c "$OK_DIR" "$D/calls")" = 2 ] && grep -qx 'trivy-version <none>' "$D/calls" \
+    && [ "$(ra_cc "$D")" = '{"required":false,"entries":[{"role":"registry-auth","status":"applied","reason":null,"hosts":["index.docker.io","registry.corp.example"]}]}' ] \
+    && grep -q 'registry credentials for index.docker.io, registry.corp.example' "$D.log" \
+    && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+    && pass "accepted credentials: DOCKER_CONFIG reaches syft's and Trivy's reads of the image only, and caller_config names the hosts" \
+    || fail "registry-auth applied: rc $rc, calls $(tr '\n' ';' < "$D/calls"), cc $(ra_cc "$D")" "$(schema_errors "$D/bomlens-result.json")$(tail -4 "$D.log")"
+! grep -rqF -e "$RA_PASS" -e "$RA_AUTH" -e scanner -e identity-token-55aa "$D.log" "$D/bomlens-result.json" "$D/demo_1.0_bom.json" \
+    && pass "no credential and no user name in the log, the manifest or the SBOM" \
+    || fail "a credential was written out: $(grep -rlF -e "$RA_PASS" -e "$RA_AUTH" -e scanner -e identity-token-55aa "$D.log" "$D" 2>&1 | tr '\n' ' ')"
+
+# A refused file, not required: the image is read without the credentials.
+for case in creds-store:'{"auths":{"r.example":{}},"credsStore":"desktop"}' \
+            cred-helpers:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\"}},\"credHelpers\":{\"r.example\":\"ecr-login\"}}" \
+            no-auths:"{\"r.example\":{\"auth\":\"$RA_AUTH\"}}" not-json:'not json' \
+            auth-invalid:'{"auths":{"r.example":{"auth":"bm9jb2xvbg=="}}}' no-credentials:'{"auths":{"r.example":{}}}' \
+            key-conflict:"{\"auths\":{\"a.example\":{\"auth\":\"$RA_AUTH\"}},\"Auths\":{\"b.example\":{\"auth\":\"$RA_AUTH\"}}}"; do
+    name="${case%%:*}"; json="${case#*:}"
+    dir="$(ra_conf "$name" "$json")"
+    D="$WORK/ra-$name"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json"
+    rc=$?
+    [ "$rc" = 0 ] && [ "$(jq -c '.caller_config.entries[0] | [.status, .reason, has("hosts")]' "$D/bomlens-result.json" 2>/dev/null)" = "[\"refused\",\"registry-auth-$name\",false]" ] \
+        && ! grep -q "$dir" "$D/calls" && grep -q "registry credentials were not applied (registry-auth: refused (registry-auth-$name))" "$D.log" \
+        && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+        && pass "a config file with $name is refused with its reason, and the image is read without it" \
+        || fail "refused $name: rc $rc, $(ra_cc "$D"), calls $(tr '\n' ';' < "$D/calls")" "$(tail -3 "$D.log")"
+done
+# syft and Trivy (Go) match a key whatever its case: CredsStore and
+# CredHelpers are refused as credsStore and credHelpers are, a key given twice
+# under two spellings is a conflict, and Auths with Auth is read as auths.
+for case in creds-store:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\"}},\"CredsStore\":\"desktop\"}" \
+            cred-helpers:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\"}},\"CREDHELPERS\":{\"r.example\":\"ecr-login\"}}" \
+            key-conflict:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\",\"Auth\":\"$RA_AUTH\"}}}" \
+            key-non-ascii:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\",\"\u0131dentitytoken\":\"tok-1234\"}}}"; do
+    name="${case%%:*}"; dir="$(ra_conf "case-$name" "${case#*:}")"
+    D="$WORK/ra-case-$name"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json"
+    [ "$(jq -c '.caller_config.entries[0] | [.status, .reason]' "$D/bomlens-result.json" 2>/dev/null)" = "[\"refused\",\"registry-auth-$name\"]" ] \
+        && ! grep -q "$dir" "$D/calls" \
+        && pass "a key spelt in another case is read as Go reads it: refused as $name" \
+        || fail "case $name: $(ra_cc "$D")"
+done
+dir="$(ra_conf case-auths "{\"Auths\":{\"registry.corp.example\":{\"Auth\":\"$RA_AUTH\"}}}")"
+D="$WORK/ra-case-auths"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json"
+[ "$(jq -c '.caller_config.entries[0] | [.status, .hosts]' "$D/bomlens-result.json")" = '["applied",["registry.corp.example"]]' ] \
+    && grep -qx "syft $dir" "$D/calls" && pass "Auths and Auth in another case are read as auths and auth" \
+    || fail "case Auths: $(ra_cc "$D")"
+D="$WORK/ra-name"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/../ok/other.json"
+[ "$(jq -c '.caller_config.entries[0] | [.status, .reason]' "$D/bomlens-result.json")" = '["refused","registry-auth-file-name"]' ] \
+    && pass "a file not named config.json is refused: DOCKER_CONFIG names a folder, and the tools read config.json there" \
+    || fail "file name: $(ra_cc "$D")"
+D="$WORK/ra-missing-file"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$RA/conf/none/config.json"
+[ "$(jq -c '.caller_config.entries[0] | [.status, .reason]' "$D/bomlens-result.json")" = '["not_found",null]' ] \
+    && pass "a file that is not there is not_found" || fail "missing file: $(ra_cc "$D")"
+
+# Required: a file not applied stops the run before the image is read.
+dir="$RA/conf/creds-store"
+D="$WORK/ra-required-refused"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json" BOMLENS_REQUIRE_CALLER_CONFIG=true
+rc=$?
+[ "$rc" = 1 ] && [ ! -s "$D/calls" ] \
+    && [ "$(jq -c '[.run.status, ([.steps[] | select(.id=="caller-config")][0] | [.status, .reason, .detail]), .caller_config.required]' "$D/bomlens-result.json")" = '["failed",["failed","not_applied","registry-auth: refused (registry-auth-creds-store)"],true]' ] \
+    && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+    && pass "with BOMLENS_REQUIRE_CALLER_CONFIG a refused file fails the run before syft runs" \
+    || fail "required refused: rc $rc, calls $(tr '\n' ';' < "$D/calls"), $(jq -c '[.run, .steps]' "$D/bomlens-result.json" 2>&1)"
+D="$WORK/ra-required-ok"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/config.json" BOMLENS_REQUIRE_CALLER_CONFIG=1
+[ "$(jq -c '[.run.status, ([.steps[] | select(.id=="caller-config")][0].status), .caller_config.required]' "$D/bomlens-result.json")" = '["succeeded","ok",true]' ] \
+    && pass "with BOMLENS_REQUIRE_CALLER_CONFIG applied credentials record caller-config ok" \
+    || fail "required ok: $(jq -c '[.run, .caller_config]' "$D/bomlens-result.json" 2>&1)"
+
+# Why the image could not be read, for the caller to tell which to fix.
+for case in denied:registry-auth-denied:registry.corp.example/denied:1 missing:image-not-found:registry.corp.example/missing:1 \
+            unreachable:registry-unreachable:nohost.corp.example/app:1 tls:registry-tls:tls.corp.example/app:1; do
+    name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; img="${rest#*:}"
+    D="$WORK/ra-read-$name"; ra_run "$D" "registry:$img" BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/config.json"
+    rc=$?
+    [ "$rc" = 1 ] && [ "$(jq -c '[.run.status, .input.image.read_error, .caller_config.entries[0].status]' "$D/bomlens-result.json")" = "[\"failed\",\"$want\",\"applied\"]" ] \
+        && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+        && pass "an image syft could not read records input.image.read_error $want" \
+        || fail "read error $name: rc $rc, $(jq -c '[.run.status, .input.image]' "$D/bomlens-result.json" 2>&1)" "$(tail -3 "$D.log")"
+done
+grep -q 'give the CA bundle in BOMLENS_EXTRA_CA_CERTS' "$WORK/ra-read-tls.log" \
+    && pass "an untrusted registry certificate points to BOMLENS_EXTRA_CA_CERTS" || fail "tls message" "$(tail -3 "$WORK/ra-read-tls.log")"
+grep -q 'the registry refused access with the registry credentials given (BOMLENS_REGISTRY_AUTH_FILE)' "$WORK/ra-read-denied.log" \
+    && pass "a refused login with credentials given says to check them" || fail "denied message" "$(tail -3 "$WORK/ra-read-denied.log")"
+D="$WORK/ra-read-plain"; ra_run "$D" registry:registry.corp.example/denied:1
+[ "$(jq -c '[.input.image.read_error, .caller_config]' "$D/bomlens-result.json")" = '["registry-auth-denied",null]' ] \
+    && grep -q 'Sign in with SYFT_REGISTRY_AUTH_USERNAME' "$D.log" && grep -qx 'syft <none>' "$D/calls" \
+    && pass "without the file: no caller_config, no DOCKER_CONFIG, and a refused login still says registry-auth-denied" \
+    || fail "no file: $(jq -c '[.input.image, .caller_config]' "$D/bomlens-result.json" 2>&1)"
+
 echo "== a lock-less Poetry SBOM whose pins could not be resolved further =="
 D="$(new_run poetry-analyze)"
 jq '.metadata.properties = ((.metadata.properties // []) + [{"name":"bomlens:pipeline-step-failed","value":"poetry-graph"}])' "$D/demo_1.0_bom.json" > "$D/supplier.json" && rm -f "$D/demo_1.0_bom.json"
@@ -1570,6 +1709,150 @@ D="$WORK/osl-off"; mkdir -p "$D"; osl_run "$D" BOMLENS_OS_LICENSES=false
 [ ! -e "$D/trivy-argv" ] && [ "$(lic "$D" libc6)" = '[]' ] && [ "$(osl_step "$D" | jq -c '.[0]')" = '"disabled"' ] \
     && pass "BOMLENS_OS_LICENSES=false: no Trivy, the hashes are still dropped, the step is disabled" \
     || fail "off: trivy run $([ -e "$D/trivy-argv" ] && echo yes || echo no), libc6 $(lic "$D" libc6)" "$(osl_step "$D")"
+
+echo "== a components or declaration template passed back filled in =="
+# The template a delivered-filesystem scan writes, filled in where it was
+# written and passed back with --components (the CLI hands the container a
+# copy): the sweep and the run leave it as it is, the programs still unlisted
+# go to _components.remaining.cdx.json, and the result manifest matches what
+# is on disk. delivered-files.py and apply-declared-components.py are stubbed.
+CTLIB="$WORK/lib-ct"; rm -rf "$CTLIB"; cp -R "$ROOT_DIR/docker/lib" "$CTLIB"
+cat > "$CTLIB/delivered-files.py" <<'STUB'
+import json, os, sys
+if len(sys.argv) > 4 and sys.argv[1] == "template":
+    if os.environ.get("CT_STUB_FAIL"):
+        sys.exit(1)
+    with open(sys.argv[4], "w") as fh:
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{"name": "still-unlisted"}]}, fh)
+STUB
+printf 'import sys\nsys.exit(0)\n' > "$CTLIB/apply-declared-components.py"
+# As the CLI runs it: the container works in another folder (/src) and its
+# files are copied to the output folder afterwards, so a fresh one each run.
+ct_run() {  # ct_run <output dir> [VAR=value ...]
+    local d="$1" c; shift
+    c="$(mktemp -d "$WORK/ct-cwd.XXXXXX")"
+    ( cd "$c" && env PATH="$OSL/bin:$WORK/bin:$PATH" MODE=ROOTFS TARGET_DIR="$OSL/rootfs" OSL_TRIVY_ARGV="$d/trivy-argv" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$CTLIB" BOMLENS_ARTIFACT_CLEANUP=1 \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        "$@" bash "$ENTRY" ) > "$d.log" 2>&1
+    rm -rf "$c"
+}
+ct_sha() { jq -r --arg p "$2" '.outputs[] | select(.path == $p) | .sha256' "$1/bomlens-result.json" 2>/dev/null; }
+ct_disk() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+D="$WORK/ct-filled"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"telcod","properties":[{"name":"bomlens:origin","value":"first-party"}]}]}\n' \
+    > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-filled.in.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-filled.in.json"
+cmp -s "$WORK/ct-filled.in.json" "$D/demo_1.0_components.template.cdx.json" \
+    && jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.remaining.cdx.json" >/dev/null 2>&1 \
+    && [ "$(ct_sha "$D" demo_1.0_components.template.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.template.cdx.json")" ] \
+    && [ "$(ct_sha "$D" demo_1.0_components.remaining.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.remaining.cdx.json")" ] \
+    && pass "a filled-in components template passed back is kept, the programs still unlisted go to _components.remaining.cdx.json, and the manifest matches both files" \
+    || fail "components template passed back: $(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)" "$(jq -c '[.outputs[] | select(.path | test("components"))]' "$D/bomlens-result.json" 2>&1)"
+# Three runs: the template written, filled in and passed back (the remaining
+# list written), then only the filled-in remaining list passed back. Both
+# filled files stay as they are, and the new list is not written over either.
+D="$WORK/ct-three"; mkdir -p "$D"
+ct_run "$D"
+ct_first=$(jq -r '.components[0].name' "$D/demo_1.0_components.template.cdx.json" 2>/dev/null)
+ct_fill() { jq -c --arg o "$2" '.components |= map(.properties = [{"name":"bomlens:origin","value":$o}])' "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+ct_fill "$D/demo_1.0_components.template.cdx.json" first-party; cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-three.t.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-three.t.json"
+ct_second=$([ -f "$D/demo_1.0_components.remaining.cdx.json" ] && echo yes)
+ct_fill "$D/demo_1.0_components.remaining.cdx.json" third-party; cp "$D/demo_1.0_components.remaining.cdx.json" "$WORK/ct-three.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-three.r.json"
+{ [ "$ct_first" = still-unlisted ] && [ "$ct_second" = yes ] \
+    && cmp -s "$WORK/ct-three.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && cmp -s "$WORK/ct-three.r.json" "$D/demo_1.0_components.remaining.cdx.json" \
+    && grep -q "demo_1.0_components.remaining.cdx.json was passed back with --components and demo_1.0_components.template.cdx.json is filled in too" "$D.log" \
+    && [ "$(ct_sha "$D" demo_1.0_components.template.cdx.json)" = "$(ct_disk "$D/demo_1.0_components.template.cdx.json")" ]; } \
+    && pass "with only the filled-in remaining list passed back, the filled-in template is neither swept nor written over, and a warning names both" \
+    || fail "three runs of a components template" "first=$ct_first second=$ct_second $(grep WARN "$D.log" | tail -3)"
+# The remaining list passed back while the template beside it is still
+# unfilled: the new list goes to the template name.
+D="$WORK/ct-unfilled"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"r","properties":[{"name":"bomlens:origin","value":"third-party"}]}]}\n' > "$D/demo_1.0_components.remaining.cdx.json"
+cp "$D/demo_1.0_components.remaining.cdx.json" "$WORK/ct-unfilled.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-unfilled.r.json"
+cmp -s "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json" \
+    && jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.template.cdx.json" >/dev/null 2>&1 \
+    && pass "the remaining list passed back is kept, and the new list replaces an unfilled template" \
+    || fail "remaining list passed back beside an unfilled template" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# A supplier name (or a version) filled in counts as filled in, origin or not.
+D="$WORK/ct-supplier"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","supplier":{"name":"Acme"},"properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-supplier.t.json"
+cp "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json"; cp "$WORK/ct-unfilled.r.json" "$WORK/ct-supplier.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-supplier.r.json"
+cmp -s "$WORK/ct-supplier.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && grep -q "demo_1.0_components.template.cdx.json is filled in too" "$D.log" \
+    && pass "a template with only a supplier name filled in is not written over" \
+    || fail "template with a supplier name" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# The step that lists the programs fails: the unfilled template there was stays.
+D="$WORK/ct-stepfail"; mkdir -p "$D"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"name":"old","properties":[{"name":"bomlens:origin","value":""}]}]}\n' > "$D/demo_1.0_components.template.cdx.json"
+cp "$D/demo_1.0_components.template.cdx.json" "$WORK/ct-stepfail.t.json"
+cp "$WORK/ct-unfilled.r.json" "$D/demo_1.0_components.remaining.cdx.json"; cp "$WORK/ct-unfilled.r.json" "$WORK/ct-stepfail.r.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-stepfail.r.json" CT_STUB_FAIL=1
+cmp -s "$WORK/ct-stepfail.t.json" "$D/demo_1.0_components.template.cdx.json" \
+    && [ "$(jq -r '[.steps[] | select(.id == "delivered-files")][0].status' "$D/bomlens-result.json" 2>/dev/null)" = failed ] \
+    && pass "when the step that lists the programs fails, the unfilled template there was is left as it was" \
+    || fail "failed delivered-files step" "$(cat "$D/demo_1.0_components.template.cdx.json" 2>&1)"
+# A file of another name passed with --components: the template is written
+# afresh and an earlier remaining list is swept.
+D="$WORK/ct-filled"
+cp "$WORK/ct-filled.in.json" "$WORK/ct-other.in.json"; printf '\n' >> "$WORK/ct-other.in.json"
+ct_run "$D" DECLARED_COMPONENTS_FILES="$WORK/ct-other.in.json"
+jq -e '.components[0].name == "still-unlisted"' "$D/demo_1.0_components.template.cdx.json" >/dev/null 2>&1 \
+    && [ ! -e "$D/demo_1.0_components.remaining.cdx.json" ] \
+    && pass "another --components file: the template is written again and an earlier remaining list is removed" \
+    || fail "another --components file" "$(ls "$D")"
+
+# The declaration template of an AI scan, filled in where it was written: the
+# run reads it and neither sweeps nor writes over it.
+ad_run() {  # ad_run <dir> <declaration> [hub folder]: in another folder, as the CLI runs it
+    local c; c="$(mktemp -d "$WORK/ad-cwd.XXXXXX")"
+    ( cd "$c" && env PATH="$WORK/bin:$PATH" MODE=AIDECLARE PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$1" \
+        BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" BOMLENS_ARTIFACT_CLEANUP=1 BOMLENS_HF_API_BASE="file://${3:-$WORK/no-hub}" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        AI_DECLARATION_FILE="$2" bash "$ENTRY" ) > "$1.log" 2>&1
+    rm -rf "$c"
+}
+D="$WORK/ad-filled"; mkdir -p "$D"
+ad_run "$D" "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json"
+if [ -s "$D/demo_1.0_ai-declaration.template.json" ]; then
+    cp "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json" "$D/demo_1.0_ai-declaration.template.json"
+    cp "$D/demo_1.0_ai-declaration.template.json" "$WORK/ad-filled.in.json"
+    ad_run "$D" "$WORK/ad-filled.in.json"
+    cmp -s "$WORK/ad-filled.in.json" "$D/demo_1.0_ai-declaration.template.json" \
+        && [ "$(ct_sha "$D" demo_1.0_ai-declaration.template.json)" = "$(ct_disk "$D/demo_1.0_ai-declaration.template.json")" ] \
+        && pass "a filled-in declaration template passed back is kept as written, and the manifest matches it" \
+        || fail "declaration template passed back" "$(tail -5 "$D.log")"
+    # Base models and datasets this scan finds that the kept file lacks are
+    # named: a local hub gives org/base-instruct a base model and org/open-ds
+    # a source dataset the declaration does not list.
+    AH="$WORK/ad-hub"; mkdir -p "$AH/models/org" "$AH/datasets/org"
+    echo '{"id":"org/base-instruct","cardData":{"license":"llama3.1","base_model":"org/base"}}' > "$AH/models/org/base-instruct.json"
+    echo '{"id":"org/base","cardData":{"license":"apache-2.0"}}' > "$AH/models/org/base.json"
+    for ad_ds in "open-ds|cc-by-4.0|[\"extended|org/upstream\"]" "upstream|cc-by-nc-4.0|[\"original\"]" "pii-ds|cc-by-4.0|[]"; do
+        jq -n --arg id "org/${ad_ds%%|*}" --arg lic "$(printf '%s' "$ad_ds" | cut -d'|' -f2)" --argjson src "${ad_ds#*|*|}" \
+            '{id:$id, sha:"5eed5eed00000000", private:false, gated:false, siblings:[], cardData:({license:$lic} + (if ($src|length)>0 then {source_datasets:$src} else {} end))}' \
+            > "$AH/datasets/org/${ad_ds%%|*}.json"
+    done
+    D="$WORK/ad-short"; mkdir -p "$D"
+    jq '.datasets |= map(select(.ref != "huggingface:org/upstream"))' "$ROOT_DIR/tests/fixtures/spdx3/declaration-complete.json" \
+        > "$D/demo_1.0_ai-declaration.template.json"
+    cp "$D/demo_1.0_ai-declaration.template.json" "$WORK/ad-short.in.json"
+    ad_run "$D" "$WORK/ad-short.in.json" "$AH"
+    cmp -s "$WORK/ad-short.in.json" "$D/demo_1.0_ai-declaration.template.json" \
+        && grep -q "does not list: huggingface:org/upstream, org/base\." "$D.log" \
+        && pass "a kept declaration that lacks a base model and a dataset the scan found stays as written, and a warning names both" \
+        || fail "declaration lacking what the scan found" "$(grep WARN "$D.log" | tail -3)"
+else
+    fail "an AIDECLARE run wrote no declaration template" "$(tail -5 "$D.log")"
+fi
 
 echo "== IMAGE mode pins the later reads to the digest syft read =="
 # syft writes its source record through a template output; the stub copies a
@@ -1753,9 +2036,9 @@ else
     ( cd "$D" && env PATH="$IMG/bin:$WORK/bin:$PATH" MODE=IMAGE TARGET_IMAGE=registry.example/denied:1 SYFT_ARGV_LOG="$D/argv" \
         PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$D" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
         UPLOAD_ENABLED=false GENERATE_SECURITY=false bash "$PIN/entry-nosock.sh" ) > "$D.log" 2>&1
-    [ "$(pin_image "$D")" = '{"reference":"registry.example/denied:1","source":null,"digest":null,"platform":null}' ] \
+    [ "$(pin_image "$D")" = '{"reference":"registry.example/denied:1","source":null,"digest":null,"platform":null,"read_error":"registry-auth-denied"}' ] \
         && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
-        && pass "a run that stopped before syft read the image records the reference only" \
+        && pass "a run that stopped before syft read the image records the reference only, and why" \
         || fail "failed run: image $(pin_image "$D")"
 fi
 D="$(new_run pin-not-image)"; run_engine "$D" "$ROOT_DIR/docker/lib"
@@ -2290,6 +2573,21 @@ printf 'name,version,reason\nncurses,5.7,\nlibxml2,,version-unknown\n' > "$WORK/
     && [ "$(jq -r '.metadata.properties[]? | select(.name == "bomlens:scanMode") | .value' "$UB/demo_1.0_bom.json" 2>/dev/null)" = BINARY ] \
     && pass "a reason from the file reaches the SBOM and the version-needed row; the SBOM states its scan mode" \
     || fail "reason: $(jq -c '.components[] | select(.name == "libxml2")' "$UB/demo_1.0_bom.json" 2>&1)"
+# With no risk report asked for, the conformance report is delivered anyway.
+ub_missing=""
+# The run works in the output folder, so a separate one shows what is copied.
+UN="$(new_run upstream-binary-noreport empty)"
+mkdir -p "$UN/out"
+( cd "$UN" && env PATH="$WORK/bin-syft:$WORK/bin:$PATH" MODE=BINARY TARGET_FILE="$WORK/upstream-fw.bin" \
+    PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$UN/out" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
+    UPLOAD_ENABLED=false GENERATE_SECURITY=false GENERATE_REPORT=false SECURITY_ENRICH=false \
+    ENRICH_EOL=false ENRICH_MALICIOUS=false bash "$ENTRY" ) > "$UN.log" 2>&1
+for ub_ext in json md html result; do
+    [ -s "$UN/out/demo_1.0_conformance.$ub_ext" ] || ub_missing="$ub_missing $ub_ext"
+done
+[ -z "$ub_missing" ] && [ ! -e "$UN/out/demo_1.0_risk-report.md" ] \
+    && pass "without a risk report the conformance report still reaches the output folder" \
+    || fail "conformance files missing without a risk report:$ub_missing" "$(tail -5 "$UN.log")"
 # The template filled in place and passed back is the supplier's record: the
 # run reads it, and neither sweeps nor rewrites it.
 printf '# filled\nname,version\n3c59x,\nlibxml2,2.9.14\n' > "$UB/demo_1.0_component-versions.template.csv"
@@ -2412,6 +2710,14 @@ run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FI
 [ "$(gen_line "$D")" = "succeeded_degraded degraded failed steps that failed: cargo-lockfile" ] \
     && pass "under emulation, a failed cargo-lockfile alone gets no emulation notice" \
     || fail "non-firmware label under emulation: $(gen_line "$D")"
+# The firmware binary identification is a step of generation as well, and not
+# a syft pass, so it gets no emulation notice either.
+D="$(new_run gen-step-failed-firmware-binaries)"
+add_props "$D/demo_1.0_bom.json" '[{"name":"bomlens:pipeline-step-failed","value":"firmware-binaries"}]'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_UNAME_M=x86_64 BOMLENS_CPUINFO_FILE="$WORK/cpuinfo-arm"
+[ "$(gen_line "$D")" = "succeeded_degraded degraded failed steps that failed: firmware-binaries" ] \
+    && pass "a firmware binary identification that did not finish leaves generate degraded" \
+    || fail "firmware-binaries: $(gen_line "$D")"
 # On an armv7 host there is no linux/arm64 image to point to: the detail says
 # the image ran under emulation and nothing more.
 printf 'processor\t: 0\nmodel name\t: ARMv7 Processor rev 4 (v7l)\nCPU implementer\t: 0x41\nCPU architecture: 7\n' > "$WORK/cpuinfo-armv7"
@@ -2468,7 +2774,7 @@ jq -e 'any(.metadata.properties[]?; .name == "bomlens:pipeline-step-failed" and 
 echo "== the post-process step list in engine-result.sh matches entrypoint.sh =="
 # shellcheck disable=SC1091
 pp_listed="$( . "$ROOT_DIR/docker/lib/engine-result.sh"; printf '%s\n' $ER_POSTPROCESS_STEPS | sort -u)"
-pp_used="$(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_record|er_phase) [a-z][a-z0-9-]+' | awk '{print $2}' | grep -vxE 'generate|plan' | sort -u)"
+pp_used="$(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_record|er_phase) [a-z][a-z0-9-]+' | awk '{print $2}' | grep -vxE 'generate|plan|caller-config' | sort -u)"
 [ "$pp_listed" = "$pp_used" ] \
     && pass "ER_POSTPROCESS_STEPS lists every step entrypoint.sh records after generation, and no other" \
     || fail "ER_POSTPROCESS_STEPS differs from entrypoint.sh" "$(diff <(printf '%s\n' "$pp_listed") <(printf '%s\n' "$pp_used"))"
@@ -2884,6 +3190,92 @@ else
     fi
 fi
 
+echo "== a killed stage 1 in a git work tree is finished by the names alone (guard-state, restore-only) =="
+# guard_snapshot with a guard-state folder, then no guard_restore (a SIGKILL).
+# The later BOMLENS_GUARD_RESTORE_ONLY=1 run, maybe days later, puts back the
+# resolver-owned names and does not compare git's lists: what the user made
+# since (a source file, an ignored .env, the next run's output folder) stays.
+if command -v git >/dev/null 2>&1; then
+    GK="$WORK/guard-git-kill"
+    rm -rf "$GK"; mkdir -p "$GK/src/gradle/wrapper" "$GK/src/docs" "$GK/state"
+    printf 'gradle/wrapper/*.jar\ndocs/generated/\n.env\n' > "$GK/src/.gitignore"
+    printf 'distributionUrl=x\n' > "$GK/src/gradle/wrapper/gradle-wrapper.properties"
+    printf '# docs\n' > "$GK/src/docs/index.md"
+    ( cd "$GK/src" && git init -q . && git add -A \
+        && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm init ) >/dev/null 2>&1
+    printf 'mine\n' > "$GK/src/notes.txt"
+    sed -n '/^GUARD_DIR=""/,/^# Supervised execution/p' "$ROOT_DIR/docker/lib/build-prep.sh" > "$GK/guard-funcs.sh"
+    # gk_stage1 ID RESTORE [VAR=value ...]: snapshot, what a build writes, then
+    # guard_restore when RESTORE is 1 (else stopped as by a kill).
+    gk_stage1() {
+        local id="$1" restore="$2"; shift 2
+        ( cd "$GK/src" && env "$@" SRC="$GK/src" OUT="$GK/src/demo_1.0_bom.json" BOMLENS_GUARD_ID="$id" \
+            BOMLENS_GUARD_STATE_ROOT="$GK/state" GK_RESTORE="$restore" sh -c '
+                log() { echo "[build-prep] $*"; }
+                opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }
+                . "$1"
+                [ -z "${GK_MAX:-}" ] || GUARD_GIT_MAX_PATHS="$GK_MAX"
+                guard_snapshot
+                echo jar > gradle/wrapper/gradle-wrapper.jar
+                mkdir -p docs/generated; echo x > docs/generated/a.html
+                echo "# generated" > Cargo.lock
+                echo "{}" > demo_1.0_bom.json; echo "{}" > demo_1.0_conda.cdx.json
+                [ "$GK_RESTORE" != 1 ] || guard_restore' _ "$GK/guard-funcs.sh" )
+    }
+    gk_restore_only() {
+        BOMLENS_GUARD_RESTORE_ONLY=1 BOMLENS_GUARD_ID="$1" BOMLENS_GUARD_STATE_ROOT="$GK/state" \
+            sh "$ROOT_DIR/docker/lib/build-prep.sh" "$GK/src" 2>&1
+    }
+    gk_stage1 k1 0 > "$GK/s1.log" 2>&1
+    if [ -f "$GK/state/k1/git.before" ] && [ "$(cat "$GK/state/k1/names.version")" = 6 ]; then
+        pass "the snapshot in the guard-state folder has the git list and version 6"
+    else
+        fail "no git list in the guard-state snapshot" "$(ls "$GK/state/k1" 2>&1 | tr '\n' ' ')"
+    fi
+    # Made by the user after the killed run, before the next one.
+    printf 'mine\n' > "$GK/src/new_feature.py"; printf 'SECRET=1\n' > "$GK/src/.env"
+    mkdir -p "$GK/src/demo_1.1"; printf '{}\n' > "$GK/src/demo_1.1/demo_1.1_bom.json"
+    gk_restore_only k1 > "$GK/ro1.log"
+    if [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/new_feature.py" ] && [ -f "$GK/src/.env" ] \
+       && [ -f "$GK/src/demo_1.1/demo_1.1_bom.json" ] && [ -f "$GK/src/notes.txt" ] \
+       && [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GK/src/demo_1.0_bom.json" ] \
+       && [ ! -e "$GK/state/k1" ] && grep -q 'the git comparison is skipped' "$GK/ro1.log"; then
+        pass "restore-only puts back the names, skips the git comparison and keeps what was made after the snapshot"
+    else
+        fail "restore-only with a git list" "$(cd "$GK/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ') $(cat "$GK/ro1.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_* \
+        "$GK/src/new_feature.py" "$GK/src/.env" "$GK/src/demo_1.1"
+    # A normal run in the same tree removes the new ignored paths.
+    gk_stage1 k4 1 > "$GK/s4.log" 2>&1
+    if [ ! -e "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ ! -e "$GK/src/docs/generated" ] \
+       && [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/demo_1.0_bom.json" ] && [ -f "$GK/src/notes.txt" ] \
+       && [ ! -e "$GK/state/k4" ]; then
+        pass "a run that ends normally removes the new ignored paths and keeps the in-tree SBOM"
+    else
+        fail "normal run with a git list" "$(cd "$GK/src" && git status --porcelain --ignored 2>&1 | tr '\n' ' ')"
+    fi
+    rm -f "$GK/src"/demo_1.0_*
+    # Over the path limit the git pass is skipped and said, never widened.
+    gk_stage1 k2 1 GK_MAX=0 > "$GK/s2.log" 2>&1
+    if [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$GK/src/notes.txt" ] \
+       && grep -q 'git could not list the files here' "$GK/s2.log"; then
+        pass "a git list over the limit skips the git pass and logs it"
+    else
+        fail "the path limit" "$(head -5 "$GK/s2.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_*
+    # BOMLENS_KEEP_BUILD_OUTPUT=1: no snapshot, nothing removed.
+    gk_stage1 k3 1 BOMLENS_KEEP_BUILD_OUTPUT=1 > "$GK/s3.log" 2>&1
+    if [ -f "$GK/src/gradle/wrapper/gradle-wrapper.jar" ] && [ -d "$GK/src/docs/generated" ] && [ ! -e "$GK/state/k3" ]; then
+        pass "BOMLENS_KEEP_BUILD_OUTPUT=1 leaves what stage 1 wrote in a git work tree"
+    else
+        fail "the guard opt-out in a git work tree" "$(head -5 "$GK/s3.log")"
+    fi
+else
+    echo "  (skip: no git here for the guard-state git-list checks)"
+fi
+
 echo "== every step label in entrypoint.sh is documented =="
 missing=""
 for id in $(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_record|er_phase) [a-z][a-z0-9-]+' | awk '{print $2}' | sort -u); do
@@ -2891,6 +3283,168 @@ for id in $(grep -v '^[[:space:]]*#' "$ENTRY" | grep -oE '(run_optional_step|er_
 done
 [ -z "$missing" ] && pass "all step ids used in entrypoint.sh are in the contract's step table" \
     || fail "step ids missing from docs/reference/engine-contract.md:$missing"
+
+echo "== caller configuration: the stage 1 record of the mounted settings files =="
+# cc_record <dir> <json>: the record build-prep.sh (or the runner) leaves.
+cc_record() { printf '%s\n' "$2" > "$1/bomlens-stage1-config.json"; }
+CC_MIXED='{"version":1,"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"ignored","reason":"already-present"},{"role":"gradle-init","path":"init.d/repos.gradle","status":"not_used","reason":"no-gradle-build"}]}'
+D="$(new_run cc-default)"
+cc_record "$D" "$CC_MIXED"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+rc=$?
+M="$D/bomlens-result.json"
+[ "$rc" = 0 ] && [ "$(jq -cS '.caller_config' "$M")" = "$(jq -cS '{required, entries}' <<<"$CC_MIXED")" ] \
+    && [ "$(jq -r '.run.status' "$M")" = succeeded ] && ! jq -e 'any(.steps[]; .id == "caller-config")' "$M" >/dev/null \
+    && pass "the record goes into caller_config as it is; without required there is no step and the run status is unchanged" \
+    || fail "caller_config: rc $rc $(jq -c '[.run.status, .caller_config, [.steps[].id]]' "$M" 2>&1)" "$(tail -5 "$D.log")"
+[ ! -e "$D/bomlens-stage1-config.json" ] && pass "the record is removed once it is in the manifest" || fail "the record was left in the output folder"
+err="$(schema_errors "$M")"; [ -z "$err" ] && pass "a manifest with caller_config matches the schema" || fail "schema: $err"
+D="$(new_run cc-none)"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null \
+    && pass "with no settings file mounted the manifest has no caller_config" || fail "caller_config without a record"
+# A record this run's stage 1 did not write: no BOMLENS_STAGE1_EXIT, or a reused stage 1.
+D="$(new_run cc-stale)"
+cc_record "$D" "$CC_MIXED"
+run_engine "$D" "$ROOT_DIR/docker/lib"
+D2="$(new_run cc-reused)"
+cc_record "$D2" "$CC_MIXED"
+run_engine "$D2" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_STAGE1_REUSED=1
+jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null && [ ! -e "$D/bomlens-stage1-config.json" ] \
+    && jq -e 'has("caller_config") | not' "$D2/bomlens-result.json" >/dev/null && [ ! -e "$D2/bomlens-stage1-config.json" ] \
+    && pass "a record left without BOMLENS_STAGE1_EXIT, or beside a reused stage 1, is removed unread" \
+    || fail "a stale record was read: $(jq -c '.caller_config' "$D/bomlens-result.json" "$D2/bomlens-result.json" 2>&1)"
+# Only the contract's fields and values are taken.
+D="$(new_run cc-sanitize)"
+cc_record "$D" '{"version":1,"required":"yes","extra":1,"entries":[{"role":"maven-settings","status":"applied","reason":null,"value":"x"},{"role":"Bad Role","status":"applied","reason":null},{"role":"gradle-init","status":"bogus","reason":null},{"role":"gradle-init","path":"init.d/a\u0001b.gradle","status":"unreadable","reason":"No Such"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+[ "$(jq -c '.caller_config' "$D/bomlens-result.json")" = '{"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-init","status":"unreadable","reason":null,"path":"init.d/a?b.gradle"}]}' ] \
+    && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+    && pass "unknown fields, roles and statuses are dropped, a reason off the vocabulary is null, control characters in a path are replaced" \
+    || fail "sanitized caller_config: $(jq -c '.caller_config' "$D/bomlens-result.json" 2>&1)"
+# required: one file not applied stops the run before the fallback.
+D="$(new_run cc-required-failed empty)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"not_found","reason":null}]}'
+printf '[ERROR] a mounted settings file was not applied: gradle-properties: not_found\n' > "$D/bomlens-stage1.log"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=78 BOMLENS_STAGE1_LOG=bomlens-stage1.log
+rc=$?
+M="$D/bomlens-result.json"
+[ "$rc" = 1 ] && [ "$(jq -r '.run.status' "$M")" = failed ] \
+    && [ "$(jq -c '[.steps[] | select(.id == "caller-config")][0] | [.status, .reason, .stage, .detail]' "$M")" = '["failed","not_applied",1,"gradle-properties: not_found"]' ] \
+    && [ ! -s "$D/demo_1.0_bom.json" ] && ! grep -q 'falling back to a manifest-only scan' "$D.log" \
+    && pass "required: a file not applied fails the run with caller-config failed (not_applied, stage 1), and no fallback runs" \
+    || fail "required failure: rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config" or .id == "generate")]]' "$M" 2>&1)" "$(tail -5 "$D.log")"
+v="$(vocab_violations "$M")"; [ -z "$v" ] && pass "caller-config and not_applied are documented" || fail "undocumented: $v"
+err="$(schema_errors "$M")"; [ -z "$err" ] && pass "the failed run's manifest matches the schema" || fail "schema: $err"
+D="$(new_run cc-required-ok)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-init","path":"init.d/a.gradle","status":"not_used","reason":"no-gradle-build"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+[ "$(jq -c '[.run.status, ([.steps[] | select(.id == "caller-config")][0] | .status, .stage)]' "$D/bomlens-result.json")" = '["succeeded","ok",1]' ] \
+    && pass "required and every file applied or not used: caller-config ok, the run succeeds" \
+    || fail "required ok: $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+# The runner's record for a stage 1 that never started.
+D="$(new_run cc-not-mounted empty)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"not_mounted","reason":"stage1-not-started"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=127
+[ "$?" = 1 ] && [ "$(jq -r '[.steps[] | select(.id == "caller-config")][0].detail' "$D/bomlens-result.json")" = "maven-settings: not_mounted (stage1-not-started)" ] \
+    && pass "a settings file that never reached stage 1 (not_mounted) fails a required run too" \
+    || fail "not_mounted: $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+# Required as stage 2 is told it (BOMLENS_REQUIRE_CALLER_CONFIG): the record
+# is stage 1's own report, so a missing, invalid or overwritten one, or one
+# that leaves out a role the caller mounted, fails the run as well.
+cc_required_case() {  # <name> <record or ""> <expected detail> <what>
+    D="$(new_run "cc-req-$1" empty)"
+    [ -z "$2" ] || cc_record "$D" "$2"
+    run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_REQUIRE_CALLER_CONFIG=true \
+        BOMLENS_CALLER_CONFIG_ROLES="maven-settings gradle-properties"
+    rc=$?
+    M="$D/bomlens-result.json"
+    [ "$rc" = 1 ] && [ "$(jq -r '.run.status' "$M")" = failed ] \
+        && [ "$(jq -c '[.steps[] | select(.id == "caller-config")][0] | [.status, .reason, .detail]' "$M")" = "[\"failed\",\"not_applied\",\"$3\"]" ] \
+        && ! grep -q 'falling back to a manifest-only scan' "$D.log" && [ -z "$(schema_errors "$M")" ] \
+        && pass "required from stage 2's env: $4" \
+        || fail "required ($1): rc $rc $(jq -c '[.run.status, .caller_config, [.steps[] | select(.id == "caller-config")]]' "$M" 2>&1)" "$(tail -3 "$D.log")"
+}
+cc_required_case missing "" "stage 1 wrote no record" "no record fails the run"
+cc_required_case invalid '{"version":2}' "the stage 1 record is not valid" "an invalid record fails the run"
+cc_required_case overwritten '{"version":1,"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"applied","reason":null}]}' \
+    "the stage 1 record does not say required" "a record that says required=false (rewritten in the output folder) fails the run"
+jq -e 'has("caller_config") | not' "$D/bomlens-result.json" >/dev/null \
+    && pass "the rewritten record is not put in the manifest" || fail "an untrusted record in caller_config"
+cc_required_case partial '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null}]}' \
+    "gradle-properties: not reported" "a role the caller mounted that the record leaves out fails the run"
+# A refused npm user config: in caller_config as stage 1 wrote it, and with
+# required it fails the run like any other file that was not applied.
+CC_NPM='{"version":1,"required":false,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"npm-userconfig","status":"refused","reason":"npmrc-unscoped-token"}]}'
+D="$(new_run cc-npm-refused)"
+cc_record "$D" "$CC_NPM"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0
+M="$D/bomlens-result.json"
+[ "$(jq -r '.run.status' "$M")" = succeeded ] && [ "$(jq -cS '.caller_config' "$M")" = "$(jq -cS '{required, entries}' <<<"$CC_NPM")" ] \
+    && [ -z "$(schema_errors "$M")" ] \
+    && pass "a refused npm user config is reported in caller_config with its reason; without required the run goes on" \
+    || fail "refused npm user config: $(jq -c '[.run.status, .caller_config]' "$M" 2>&1)"
+D="$(new_run cc-req-npm-refused empty)"
+cc_record "$D" "$(jq -c '.required = true' <<<"$CC_NPM")"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=78 BOMLENS_REQUIRE_CALLER_CONFIG=true \
+    BOMLENS_CALLER_CONFIG_ROLES="maven-settings npm-userconfig"
+rc=$?
+M="$D/bomlens-result.json"
+[ "$rc" = 1 ] && [ "$(jq -c '[.run.status, ([.steps[] | select(.id == "caller-config")][0] | .status, .reason, .detail)]' "$M")" = '["failed","failed","not_applied","npm-userconfig: refused (npmrc-unscoped-token)"]' ] \
+    && [ -z "$(schema_errors "$M")" ] \
+    && pass "required: a refused npm user config fails the run (caller-config failed, not_applied)" \
+    || fail "required with a refused npm user config: rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$M" 2>&1)"
+# Every reason the npm user config check gives is in the reason table, in
+# both languages.
+npm_reasons="$(grep -o 'rank\["npmrc-[a-z-]*"\]' "$ROOT_DIR/docker/lib/build-prep.sh" | sed 's/rank\["\(.*\)"\]/\1/' | sort -u)"
+npm_undoc=""
+for r in $npm_reasons; do
+    grep -q "\`$r\`" "$ROOT_DIR/docs/reference/engine-contract.md" || npm_undoc="$npm_undoc en:$r"
+    grep -q "\`$r\`" "$ROOT_DIR/docs/reference/engine-contract.ko.md" || npm_undoc="$npm_undoc ko:$r"
+done
+[ "$(printf '%s\n' $npm_reasons | wc -l)" -ge 6 ] && [ -z "$npm_undoc" ] \
+    && pass "each npm user config refusal reason is documented in engine-contract.md and its Korean page" \
+    || fail "npm user config reasons: [$npm_reasons] undocumented:$npm_undoc"
+# A stage 1 that did not run here: its record cannot be checked.
+cc_required_reused() {  # <name> <expected detail> <what> [env...]
+    local name="$1" want="$2" what="$3"; shift 3
+    D="$(new_run "cc-req-$name" empty)"
+    cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null}]}'
+    run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_REQUIRE_CALLER_CONFIG=true BOMLENS_CALLER_CONFIG_ROLES=maven-settings "$@"
+    rc=$?
+    [ "$rc" = 1 ] && [ "$(jq -c '[.run.status, ([.steps[] | select(.id == "caller-config")][0] | .reason, .detail), has("caller_config")]' "$D/bomlens-result.json")" = "[\"failed\",\"not_applied\",\"$want\",false]" ] \
+        && pass "required: $what" \
+        || fail "required ($name): rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+}
+cc_required_reused reused "the record of a reused stage 1 cannot be checked" "a reused stage 1 fails with its own detail" \
+    BOMLENS_STAGE1_EXIT=0 BOMLENS_STAGE1_REUSED=1
+cc_required_reused not-run "stage 1 did not run" "no stage 1 (no BOMLENS_STAGE1_EXIT) fails with its own detail"
+# required with no settings role named and no record: nothing to check, a plain run.
+D="$(new_run cc-req-no-roles)"
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_REQUIRE_CALLER_CONFIG=true
+rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c '[.run.status, has("caller_config"), any(.steps[]; .id == "caller-config")]' "$D/bomlens-result.json")" = '["succeeded",false,false]' ] \
+    && pass "required with no settings role and no record: the run succeeds, with no caller-config step" \
+    || fail "required without roles: rc $rc $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+D="$(new_run cc-req-env-ok)"
+cc_record "$D" '{"version":1,"required":true,"entries":[{"role":"maven-settings","status":"applied","reason":null},{"role":"gradle-properties","status":"not_used","reason":"no-gradle-build"}]}'
+run_engine "$D" "$ROOT_DIR/docker/lib" BOMLENS_STAGE1_EXIT=0 BOMLENS_REQUIRE_CALLER_CONFIG=true \
+    BOMLENS_CALLER_CONFIG_ROLES="maven-settings gradle-properties"
+[ "$(jq -c '[.run.status, .caller_config.required, ([.steps[] | select(.id == "caller-config")][0].status)]' "$D/bomlens-result.json")" = '["succeeded",true,"ok"]' ] \
+    && pass "required from stage 2's env, and every role reported applied or not used: the run succeeds" \
+    || fail "required env ok: $(jq -c '[.run.status, [.steps[] | select(.id == "caller-config")]]' "$D/bomlens-result.json" 2>&1)"
+# The statuses stage 2 keeps are the schema's.
+cc_kept="$(grep -o '\["applied", "not_used"[^]]*\]' "$ROOT_DIR/docker/lib/engine-result.sh" | jq -c 'sort')"
+cc_schema="$(jq -c '.properties.caller_config.properties.entries.items.properties.status.enum | sort' "$SCHEMA")"
+[ -n "$cc_kept" ] && [ "$cc_kept" = "$cc_schema" ] && pass "engine-result.sh keeps exactly the schema's caller_config statuses" \
+    || fail "statuses: engine-result.sh $cc_kept, schema $cc_schema"
+# The plan tells the caller the two settings, and removes a leftover record.
+P="$WORK/plan-cc"; mkdir -p "$P"; cc_record "$P" "$CC_MIXED"
+P="$(plan_run cc "$PSRC")"
+[ "$(jq -c '[.stages[].env_from_caller | has("BOMLENS_CALLER_CONFIG_ROLES"), has("BOMLENS_REQUIRE_CALLER_CONFIG")]' "$P/bomlens-plan.json")" = '[true,true,true,true]' ] \
+    && [ ! -e "$P/bomlens-stage1-config.json" ] \
+    && pass "the plan names BOMLENS_CALLER_CONFIG_ROLES and BOMLENS_REQUIRE_CALLER_CONFIG for both stages, and removes an earlier record" \
+    || fail "plan: $(jq -c '.stages[0].env_from_caller' "$P/bomlens-plan.json" 2>&1) $(ls "$P")"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

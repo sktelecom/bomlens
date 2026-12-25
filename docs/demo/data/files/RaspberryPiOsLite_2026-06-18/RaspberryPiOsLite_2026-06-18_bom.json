@@ -13166,10 +13166,16 @@
       "type": "application"
     },
     {
-      "bom-ref": "kernel-signature:linux_kernel@6.18.34",
+      "bom-ref": "2-linux_kernel",
       "cpe": "cpe:/a:linux:linux_kernel:6.18.34",
       "evidence": {
         "occurrences": [
+          {
+            "location": "/boot/initrd.img-6.18.34+rpt-rpi-2712"
+          },
+          {
+            "location": "/boot/initrd.img-6.18.34+rpt-rpi-v8"
+          },
           {
             "location": "15523468-22137692.unknown"
           }
@@ -13194,9 +13200,38 @@
           "value": "upstream-map"
         }
       ],
+      "supplier": {
+        "name": "linux"
+      },
       "type": "library",
       "version": "6.18.34",
       "purl": "pkg:github/gregkh/linux@v6.18.34"
+    },
+    {
+      "bom-ref": "64-luajit",
+      "cpe": "cpe:/a:luajit:luajit:2.1.1737090214",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/usr/bin/luajit"
+          },
+          {
+            "location": "/usr/lib/aarch64-linux-gnu/libluajit-5.1.so.2.1.1737090214"
+          }
+        ]
+      },
+      "name": "luajit",
+      "properties": [
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "supplier": {
+        "name": "luajit"
+      },
+      "type": "library",
+      "version": "2.1.1737090214"
     },
     {
       "bom-ref": "8ec6ea95a367b643",
@@ -138745,6 +138780,10 @@
           "value": "go-module"
         },
         {
+          "name": "bomlens:purl-alias",
+          "value": "pkg:golang/stdlib@1.26.4"
+        },
+        {
           "name": "bomlens:licenseClass",
           "value": "permissive"
         }
@@ -186516,6 +186555,145 @@
         }
       ],
       "type": "file"
+    },
+    {
+      "bom-ref": "28-point-to-point_protocol",
+      "cpe": "cpe:/a:point-to-point_protocol_project:point-to-point_protocol:2.5.2",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/usr/lib/aarch64-linux-gnu/NetworkManager/1.52.1/libnm-ppp-plugin.so"
+          }
+        ]
+      },
+      "name": "point-to-point_protocol",
+      "properties": [
+        {
+          "name": "bomlens:insidePackage",
+          "value": "network-manager"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "supplier": {
+        "name": "point-to-point_protocol_project"
+      },
+      "type": "library",
+      "version": "2.5.2"
+    },
+    {
+      "bom-ref": "29-ppp",
+      "cpe": "cpe:2.3:a:ppp_project:ppp:2.5.2:*:*:*:*:*:*:*",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/usr/lib/aarch64-linux-gnu/NetworkManager/1.52.1/libnm-ppp-plugin.so"
+          }
+        ]
+      },
+      "name": "ppp",
+      "properties": [
+        {
+          "name": "bomlens:insidePackage",
+          "value": "network-manager"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        },
+        {
+          "name": "bomlens:cpeSource",
+          "value": "name-map"
+        }
+      ],
+      "supplier": {
+        "name": "samba"
+      },
+      "type": "library",
+      "version": "2.5.2"
+    },
+    {
+      "bom-ref": "18-protobuf-c",
+      "cpe": "cpe:/a:protobuf-c_project:protobuf-c:1.4.1",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/usr/bin/sudo"
+          },
+          {
+            "location": "/usr/libexec/sudo/sudo_intercept.so"
+          },
+          {
+            "location": "/usr/libexec/sudo/sudoers.so"
+          },
+          {
+            "location": "/usr/sbin/sudo_logsrvd"
+          },
+          {
+            "location": "/usr/sbin/sudo_sendlog"
+          }
+        ]
+      },
+      "name": "protobuf-c",
+      "properties": [
+        {
+          "name": "bomlens:insidePackage",
+          "value": "sudo"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "supplier": {
+        "name": "protobuf-c_project"
+      },
+      "type": "library",
+      "version": "1.4.1"
+    },
+    {
+      "bom-ref": "70-rust",
+      "cpe": "cpe:/a:rust-lang:rust:1.85.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/usr/bin/sq"
+          },
+          {
+            "location": "/usr/bin/sqv"
+          },
+          {
+            "location": "/usr/lib/python3/dist-packages/bcrypt/_bcrypt.cpython-313-aarch64-linux-gnu.so"
+          },
+          {
+            "location": "/usr/lib/python3/dist-packages/cryptography/hazmat/bindings/_rust.abi3.so"
+          },
+          {
+            "location": "/usr/lib/python3/dist-packages/rpds/rpds.cpython-313-aarch64-linux-gnu.so"
+          },
+          {
+            "location": "/usr/lib/systemd/system-generators/zram-generator"
+          }
+        ]
+      },
+      "name": "rust",
+      "properties": [
+        {
+          "name": "bomlens:insidePackage",
+          "value": "python3-bcrypt,python3-cryptography,python3-rpds-py,sq,sqv,systemd-zram-generator"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "supplier": {
+        "name": "rust-lang"
+      },
+      "type": "library",
+      "version": "1.85.0"
     },
     {
       "bom-ref": "ebd82b4a51d2658e",
@@ -1376607,6 +1376785,59 @@
         }
       ],
       "type": "file"
+    },
+    {
+      "bom-ref": "8-zlib",
+      "cpe": "cpe:2.3:a:zlib:zlib:1.2.3:*:*:*:*:*:*:*",
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "/boot/initrd.img-6.18.34+rpt-rpi-2712"
+          },
+          {
+            "location": "/boot/initrd.img-6.18.34+rpt-rpi-v8"
+          },
+          {
+            "location": "/usr/lib/klibc-_rzK-ixOubiu2mWuAuEG4QterRg.so"
+          }
+        ]
+      },
+      "name": "zlib",
+      "properties": [
+        {
+          "name": "bomlens:insidePackage",
+          "value": "libklibc"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        },
+        {
+          "name": "bomlens:cpeSource",
+          "value": "name-map"
+        },
+        {
+          "name": "bomlens:licenseSource",
+          "value": "name-map"
+        },
+        {
+          "name": "bomlens:purlSource",
+          "value": "upstream-map"
+        }
+      ],
+      "supplier": {
+        "name": "zlib"
+      },
+      "type": "library",
+      "version": "1.2.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "purl": "pkg:github/madler/zlib@v1.2.3"
     }
   ],
   "dependencies": [
@@ -1381904,6 +1382135,7 @@
         "17fc5dda6b793667",
         "17fcd94b2c3d3e12",
         "17fe28d34ef350c9",
+        "18-protobuf-c",
         "1801baa85bca0999",
         "1804259a642237f8",
         "18046b36cca529e2",
@@ -1383719,6 +1383951,7 @@
         "1fff5ce1271854dd",
         "1fff7c3a5a2f39f5",
         "1fff7d175312d380",
+        "2-linux_kernel",
         "2000f36f66bd6c5c",
         "20050fee552ab504",
         "20061894496c63e6",
@@ -1385522,6 +1385755,7 @@
         "27fbda50bd35570d",
         "27ff36a05d422bcd",
         "27ffbf998a39bfc4",
+        "28-point-to-point_protocol",
         "280024c8942359cd",
         "280125fc2d953c14",
         "2801a1743709f1e3",
@@ -1385779,6 +1386013,7 @@
         "28f80f986a123c74",
         "28ffc36ab0831c80",
         "28fff54ca2b4bf43",
+        "29-ppp",
         "290048a5a9940947",
         "29015fe004d82d8a",
         "2903fbfcc99ead97",
@@ -1398861,6 +1399096,7 @@
         "63fae400024cbc2d",
         "63fec2a3da97393e",
         "63ff9706b2f8ca0c",
+        "64-luajit",
         "64003332bf096222",
         "6400a99fc6babaed",
         "64016833ce50a74b",
@@ -1401642,6 +1401878,7 @@
         "6ff9ef13592d880a",
         "6ffb6d020053844b",
         "6ffe5b33cc047284",
+        "70-rust",
         "70016e586384f1f1",
         "70018e52a9f6bc44",
         "70022d0987522e75",
@@ -1405132,6 +1405369,7 @@
         "7ffe429b84c65951",
         "7ffee702b9f51be6",
         "7fffc047c1c23c0f",
+        "8-zlib",
         "80001943fa8ddfb3",
         "8000fa59c0eafcdb",
         "800301d005fd8970",
@@ -1433888,7 +1434126,6 @@
         "fffdeabea55755c1",
         "fffe25db7891b874",
         "ffff0eb22193fe80",
-        "kernel-signature:linux_kernel@6.18.34",
         "os:debian@13.5",
         "pkg:deb/debian/alsa-topology-conf@1.2.5.1-3?arch=all&distro=debian-13.5&package-id=5554bedebc8c2d8a",
         "pkg:deb/debian/alsa-ucm-conf@1.2.14-1?arch=all&distro=debian-13.5&package-id=e1b4fdf3c865f957",
@@ -1439841,7 +1440078,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.16.1"
+        "name": "BomLens 1.18.0"
       }
     ],
     "component": {
@@ -1439869,7 +1440106,7 @@
         "value": "FIRMWARE"
       }
     ],
-    "timestamp": "2026-12-22T07:00:27Z",
+    "timestamp": "2026-12-25T10:15:05Z",
     "tools": {
       "components": [
         {
@@ -1439891,7 +1440128,7 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.16.1"
+          "version": "1.18.0"
         }
       ]
     }

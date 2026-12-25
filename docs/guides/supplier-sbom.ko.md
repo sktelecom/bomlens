@@ -113,7 +113,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 | upstream purl 없음 | 검사하지 않음 | `warn` |
 | 라이선스, hash 등 컴포넌트별 필드, 2026년 최소 요소 | `warn` | `warn` |
 
-`skt-submission`에서 펌웨어, 루트 파일시스템, 바이너리, Yocto 빌드 스캔은 일부 행을 `warn`으로 완화합니다. 그 조건과 자체개발 구성요소 예외, `--resolve-purl`, 수정 제안, 검사하지 않는 항목은 [산출물 레퍼런스](../reference/artifacts.ko.md#적합성-검사-보고서)에 있습니다.
+`skt-submission`에서 펌웨어, 루트 파일시스템, 바이너리, Yocto 빌드 스캔은 일부 행을 `warn`으로 완화합니다. 그 조건과 자체개발 구성요소와 벤더 구성요소 예외, `--resolve-purl`, 수정 제안, 검사하지 않는 항목은 [산출물 레퍼런스](../reference/artifacts.ko.md#적합성-검사-보고서)에 있습니다.
 
 ## 오픈소스 위험 보고서 읽기
 

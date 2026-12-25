@@ -689,6 +689,15 @@ fi
 
 BIN_SBOM="$WORK/bin.cdx.json"
 echo '{"components":[]}' > "$BIN_SBOM"
+# What cve-bin-tool-checkers.py recorded: the file each finding was read from.
+CBT_RECORD="$WORK/cve-bin-tool-record.json"
+# Whether the binary identification ran to the end; cve-bin-tool is listed as a
+# tool of the SBOM only then.
+CBT_FINISHED=false
+# Whether its findings were settled against the installed packages. When the
+# record is not complete or the settle step fails, they are kept as cve-bin-tool
+# reported them and the step is recorded as failed.
+CBT_SETTLED=false
 
 # Plan 2 — CVE matching. cve-bin-tool is used ONLY to IDENTIFY binaries (its
 # signature checkers), emitting a CycloneDX SBOM whose components carry a CPE. It
@@ -782,16 +791,61 @@ if command -v cve-bin-tool >/dev/null 2>&1; then
     # Removed first, so a run that ends before writing it is reported below.
     # cve-bin-tool logs ERROR lines to stdout and a traceback to stderr, so both
     # go to the log. COLUMNS keeps Rich from wrapping a log line over several.
-    rm -f "$BIN_SBOM"
+    #
+    # cve-bin-tool-checkers.py runs it with the signature checkers only (no
+    # language parser reads a file of the firmware), skips a file a checker
+    # fails on, and records the file each finding was read from.
+    rm -f "$BIN_SBOM" "$CBT_RECORD"
     CVE_BIN_TOOL_LOG="$WORK/cve-bin-tool.log"
-    env HOME="$CVE_HOME" COLUMNS=1000 cve-bin-tool --update=never --disable-version-check "${disable_args[@]}" \
+    cbt_rc=0
+    env HOME="$CVE_HOME" COLUMNS=1000 python3 "$SCRIPT_DIR/cve-bin-tool-checkers.py" \
+        --root "$ROOTFS" --record "$CBT_RECORD" -- \
+        --update=never --disable-version-check "${disable_args[@]}" \
         --sbom-output "$BIN_SBOM" --sbom-type cyclonedx --sbom-format json \
-        "$ROOTFS" >"$CVE_BIN_TOOL_LOG" 2>&1 || true
+        "$ROOTFS" >"$CVE_BIN_TOOL_LOG" 2>&1 || cbt_rc=$?
 
-    if [ ! -s "$BIN_SBOM" ] || ! jq empty "$BIN_SBOM" >/dev/null 2>&1; then
+    # The record is checked as a whole: what each finding was read from, no
+    # file being read when the run ended, and no language parser called.
+    cbt_record_ok=false
+    if [ -s "$CBT_RECORD" ] && jq -e '
+            type == "object"
+            and (.findings | type) == "array"
+            and all(.findings[]; type == "object"
+                    and (.product | type) == "string" and (.version | type) == "string"
+                    and (.file | type) == "string" and (.member == null or (.member | type) == "string"))
+            and (.skipped | type) == "array"' "$CBT_RECORD" >/dev/null 2>&1; then
+        cbt_record_ok=true
+    fi
+    cbt_stopped_at=""
+    if [ "$cbt_record_ok" = true ]; then
+        cbt_stopped_at="$(jq -r '.parser_called // .last_file // empty' "$CBT_RECORD" 2>/dev/null || true)"
+    fi
+    # cve-bin-tool 3.4 ends a finished scan with 0 (no product with a CVE) or
+    # 1 (some); every other code is an error, whatever the files say.
+    if [ -n "$cbt_stopped_at" ] || { [ "$cbt_rc" -ne 0 ] && [ "$cbt_rc" -ne 1 ]; } \
+       || [ ! -s "$BIN_SBOM" ] || ! jq empty "$BIN_SBOM" >/dev/null 2>&1; then
         cbt_cause="$(cbt_failure_cause "$CVE_BIN_TOOL_LOG")"
-        echo "[firmware] WARN: cve-bin-tool produced no usable SBOM; continuing without binary components.${cbt_cause:+ Last message: $cbt_cause}" >&2
+        echo "[firmware] WARN: binary identification (cve-bin-tool) did not finish (exit code $cbt_rc); continuing without binary components.${cbt_stopped_at:+ It stopped while reading $cbt_stopped_at.}${cbt_cause:+ Last message: $cbt_cause}" >&2
         echo '{"components":[]}' > "$BIN_SBOM"
+        CBT_FINISHED=false
+    else
+        CBT_FINISHED=true
+    fi
+    if [ "$CBT_FINISHED" = true ] && [ "$cbt_record_ok" != true ]; then
+        echo "[firmware] WARN: the record of the files binary findings were read from is missing or not complete; the findings are listed as cve-bin-tool reported them." >&2
+    fi
+    # A file a checker failed on is skipped and the rest are read.
+    if [ "$cbt_record_ok" = true ]; then
+        jq -r '(.skipped // [])[:10][] | "[firmware] WARN: binary identification skipped \(.file): \(.error)"' \
+            "$CBT_RECORD" >&2 2>/dev/null || true
+        cbt_skipped="$(jq '(.skipped // []) | length' "$CBT_RECORD" 2>/dev/null || echo 0)"
+        if [ "${cbt_skipped:-0}" -gt 10 ]; then
+            echo "[firmware] WARN: binary identification skipped $((cbt_skipped - 10)) more file(s)." >&2
+        fi
+        cbt_markfail="$(jq '(.mark_read_failed // 0) | if type == "number" then floor else 0 end' "$CBT_RECORD" 2>/dev/null || echo 0)"
+        if [ "${cbt_markfail:-0}" -gt 0 ]; then
+            echo "[firmware] WARN: the compiler marks or kernel banners could not be read for $cbt_markfail read(s) in binary identification; gcc findings there are kept unmarked and binutils linker marks there are not accounted for." >&2
+        fi
     fi
     scanned_locations_only "$BIN_SBOM" "$ROOTFS"
 else
@@ -995,8 +1049,14 @@ comps_of() {
 # shellcheck source=docker/lib/package-owned.sh
 . "$SCRIPT_DIR/package-owned.sh"
 
+: > "$WORK/owners-rootfs.tsv"
+# Who owns each file, also with FW_DROP_OWNED=false: the compiler rule of
+# settle-binary-findings.py keeps a finding in a file of gcc's or binutils'
+# own package, and never leaves a finding out for its owner.
+owner_names "$PKG_SBOM.syft.json" "$ROOTFS" "$PKG_SBOM" > "$WORK/owner-names.tsv"
 if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
-    owned_set "$PKG_SBOM.syft.json" "$ROOTFS" "$WORK/owned-rootfs.json" "$PKG_SBOM"
+    cp "$WORK/owner-names.tsv" "$WORK/owners-rootfs.tsv"
+    owned_set_of "$WORK/owners-rootfs.tsv" "$WORK/owned-rootfs.json"
     n_before=$(kernel_module_count "$PKG_SBOM")
     e_before=$(jq 'length' "$ELF_COMPS" 2>/dev/null || echo 0)
     v_before=$(jq 'length' "$VERSTR_COMPS" 2>/dev/null || echo 0)
@@ -1018,6 +1078,25 @@ if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
         owned_set "$extra_out.syft.json" "$EXTRACT/$extra_rel" "$extra_out.owned.json" "$extra_out"
         settle_kernel_modules "$extra_out" "$extra_out.owned.json"
     done
+fi
+
+# The binary findings: each gets the files it was read from, and the ones an
+# installed package of the same project accounts for, or that a manual, a Rust
+# crate's path or another release string explains, are left out.
+# settle-binary-findings.py says which and why. Without a package database (or
+# with FW_DROP_OWNED=false) the owners file is empty and no finding is left out
+# for being owned; owner-names.tsv is passed only to tell gcc's and binutils'
+# own files.
+# The step writes the SBOM only when it succeeds; if it fails, or is killed, the
+# findings stay as cve-bin-tool reported them and the step is recorded as failed.
+if [ "$CBT_FINISHED" = true ] && [ "${cbt_record_ok:-false}" = true ]; then
+    if python3 "$SCRIPT_DIR/settle-binary-findings.py" "$BIN_SBOM" "$CBT_RECORD" \
+            "$WORK/owners-rootfs.tsv" "$PKG_SBOM" "$ROOTFS" "$WORK/owner-names.tsv"; then
+        CBT_SETTLED=true
+    else
+        rm -f "$BIN_SBOM.tmp"
+        echo "[firmware] WARN: binary findings could not be checked against the installed packages; they are listed as cve-bin-tool reported them." >&2
+    fi
 fi
 
 comps_of "$PKG_SBOM" > "$WORK/pkg-comps.json"
@@ -1098,8 +1177,12 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
       | (([$first[] | select(.purl)] + $first) | .[0]) as $base
       | ([$g[] | select(from_binary_kb | not) | .purl // empty] | length > 0) as $other_purl
       | ($g | map(.hashes // []) | add | unique) as $hashes
+      # A gcc finding marked compiler-mark (settle-binary-findings.py) rests on
+      # the compiler mark alone; another record of it says more than that.
+      | (all($g[]; any(.properties[]?; .name == "bomlens:evidenceGrade" and .value == "compiler-mark"))) as $all_mark
       | ($g | map(.properties // []) | add | unique
-         | if $other_purl then map(select((.name == "bomlens:purlSource" and .value == "binary-kb") | not)) else . end) as $props
+         | if $other_purl then map(select((.name == "bomlens:purlSource" and .value == "binary-kb") | not)) else . end
+         | if $all_mark then . else map(select((.name == "bomlens:evidenceGrade" and .value == "compiler-mark") | not)) end) as $props
       | ($g | map(.licenses // []) | add | unique) as $lics
       | ($g | map(.evidence.occurrences // []) | add | unique) as $occ
       | $base
@@ -1113,7 +1196,11 @@ jq -n --slurpfile a "$WORK/pkg-comps.json" --slurpfile b "$WORK/bin-comps.json" 
            then {evidence: (($base.evidence // {}) + {occurrences: $occ})} else {} end)
       # A kernel release that is not the running one keeps no CPE, whichever
       # pass offered one.
-      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end;
+      | if any($props[]; .name == "bomlens:kernelMatch") then del(.cpe) else . end
+      # The base keeps its own properties when the merged list is empty.
+      | if $all_mark or (.properties == null) then .
+        else .properties |= map(select((.name == "bomlens:evidenceGrade" and .value == "compiler-mark") | not))
+             | if (.properties | length) == 0 then del(.properties) else . end end;
 
     def mergeable: (.type // "library") as $t | $t == "library" or $t == "application";
 
@@ -1287,6 +1374,7 @@ jq -n \
     --arg unblobv "${BOMLENS_UNBLOB_VERSION:-unknown}" \
     --arg syftv "${BOMLENS_SYFT_VERSION:-unknown}" \
     --arg cvebtv "${BOMLENS_CVE_BIN_TOOL_VERSION:-unknown}" \
+    --argjson cbtran "$([ "$CBT_FINISHED" = true ] && echo true || echo false)" \
     --arg spec "$CDX_SPEC_VERSION" '
 {
   bomFormat: "CycloneDX",
@@ -1294,11 +1382,10 @@ jq -n \
   version: 1,
   metadata: {
     timestamp: $ts,
-    tools: { components: [
+    tools: { components: ([
       { type: "application", name: "unblob", version: $unblobv },
-      { type: "application", name: "syft", version: $syftv },
-      { type: "application", name: "cve-bin-tool", version: $cvebtv }
-    ] },
+      { type: "application", name: "syft", version: $syftv }
+    ] + (if $cbtran then [{ type: "application", name: "cve-bin-tool", version: $cvebtv }] else [] end)) },
     component: ({ type: "firmware", name: $name, version: $version, description: $desc }
       + (($scope[0] // {}) as $c
          | if ($c | length) == 0 then {} else {properties: [
@@ -1326,10 +1413,15 @@ if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && command -v python3 >/dev/null 2>
         || mark_pipeline_warning "$OUTPUT" java-fingerprint
 fi
 
-# Record each syft pass that failed, now that the SBOM exists.
+# Record each syft pass that failed, now that the SBOM exists, and the binary
+# identification when it ran and did not finish or its findings were not
+# settled.
 for _failed in $SYFT_FAILED; do
     mark_pipeline_warning "$OUTPUT" "$_failed"
 done
+if [ "$CBT_SETTLED" != true ] && command -v cve-bin-tool >/dev/null 2>&1; then
+    mark_pipeline_warning "$OUTPUT" firmware-binaries
+fi
 
 echo "[firmware] SBOM written: $OUTPUT (components=${NTOTAL}: packages=${NPKG}, binaries=${NBIN})"
 # Reported separately from `packages`, and before dedupe, because the two numbers

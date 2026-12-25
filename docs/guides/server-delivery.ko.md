@@ -119,7 +119,7 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 제품이 애플리케이션이 아니라 장비라면 `--merge-type device`(또는 `firmware`, `operating-system`)를 붙입니다.
 
-병합본은 사용자가 넘긴 파일을 합친 것이므로, 제출 프로필이 자체 개발 구성요소를 PURL 항목에서 빼 주는 예외(같은 스캔에서 선언 파일로 추가한 구성요소에만 적용)는 병합본으로 이어지지 않습니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
+제출 프로필은 병합본에서도 purl이 없는 자체개발 구성요소와 벤더 구성요소를 PURL 항목에서 뺍니다. 구성요소에 `bomlens:origin`, 공급자, SHA-512가 남아 있어야 합니다([자체개발 구성요소에 purl이 필요 없는 경우](declared-components.ko.md#자체개발-구성요소에-purl이-필요-없는-경우) 참고). 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)에도 purl이 필요 없습니다. SHA-256만으로 인정된 Yocto 벤더 구성요소는 병합본에서 SHA-512나 purl이 필요하므로, Yocto SBOM은 합치지 말고 따로 제출합니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
 
 ## 서버 SBOM이 불완전해지는 경우
 

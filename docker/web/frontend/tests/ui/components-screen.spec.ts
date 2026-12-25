@@ -32,6 +32,7 @@ const ITEMS: Item[] = [
   mk({ name: "vendored-lib", purl: "pkg:generic/vendored-lib@1.0", vendored: true, matchConfidence: "92%", licenses: ["GPL-2.0-only"] }),
   mk({ name: "evil-pkg", version: "1.0.0", purl: "pkg:npm/evil-pkg@1.0.0", malicious: true, maliciousId: "MAL-2026-1", maliciousSource: "osv.dev@2026-07-28" }),
   mk({ name: "libpresent.so", version: "", purl: "", presenceOnly: true, licenses: [] }),
+  mk({ name: "gcc", version: "12.2.0", purl: "pkg:generic/gcc@12.2.0", compilerMarkOnly: true, licenses: [] }),
   mk({ name: "eol-dated", purl: "pkg:npm/eol-dated@1.0", eol: "true", eolDate: "2025-06-30", scope: "transitive", maxSeverity: "HIGH", vulnCount: 12 }),
   mk({ name: "outdated-latest", purl: "pkg:npm/outdated-latest@1.0", outdated: "true", latestVersion: "3.4.5", releasesBehind: 4, lastReleased: "2026-03-01", scope: "direct" }),
   mk({ name: "unclear-license", purl: "pkg:npm/unclear-license@1.0", licenses: ["LicenseRef-weird"] }),
@@ -122,7 +123,7 @@ test.describe("controls", () => {
     await page.getByRole("menuitemradio", { name: "application 1" }).click();
     expect(await rowNames(page)).toEqual(["com.acme/declared-own"]);
     await expect.poll(() => hash(page)).toBe("#/scan/comp_1.0/components?type=application");
-    await expect(page.getByText("1 of 11 components")).toBeVisible();
+    await expect(page.getByText(`1 of ${ITEMS.length} components`)).toBeVisible();
     await page.getByRole("button", { name: "Remove filter: Type: application" }).click();
     expect((await rowNames(page)).length).toBe(ITEMS.length);
 
@@ -329,7 +330,7 @@ test.describe("controls", () => {
     await open(page, scan(ITEMS), { query: "?q=zzzz" });
     await expect(page.getByRole("button", { name: "Export CSV" })).toBeDisabled();
     await expect(page.getByRole("heading", { name: "No matching rows." })).toBeVisible();
-    await expect(page.getByText("0 of 11 components")).toBeVisible();
+    await expect(page.getByText(`0 of ${ITEMS.length} components`)).toBeVisible();
   });
 });
 
@@ -343,6 +344,7 @@ test.describe("rows", () => {
     await expect(page.getByText("vendored", { exact: true })).toHaveAttribute("title", /match 92%/);
     await expect(page.getByText("Malicious package")).toHaveAttribute("title", /MAL-2026-1, osv\.dev@2026-07-28/);
     await expect(page.getByText("no version")).toHaveAttribute("title", /ELF structure/);
+    await expect(page.getByText("compiler mark", { exact: true })).toHaveAttribute("title", /not that gcc itself is shipped in the firmware/);
     await expect(page.getByText("End of life since 2025-06-30")).toBeVisible();
     await expect(page.getByText("Outdated · latest: 3.4.5")).toBeVisible();
     await expect(page.getByText("No license declared").first()).toBeVisible();
@@ -383,6 +385,14 @@ test.describe("rows", () => {
     await expect(detail).toHaveCount(1);
     await page.keyboard.press("Enter");
     await expect(detail).toHaveCount(0);
+
+    // The compiler-mark and presence-only rows say in the detail what their evidence is.
+    await table(page).getByRole("button", { name: "Show component details: gcc" }).click();
+    await expect(detail).toHaveCount(1);
+    await expect(detail.getByText("Evidence", { exact: true })).toBeVisible();
+    await expect(detail).toContainText("not that gcc itself is shipped in the firmware");
+    await table(page).getByRole("button", { name: "Show component details: libpresent.so" }).click();
+    await expect(detail).toContainText("Proved present by the ELF structure");
 
     // A click anywhere on the row opens it too.
     await table(page).locator("tbody tr").filter({ hasText: "1.2.0" }).first().locator("td").first().click();
@@ -439,13 +449,13 @@ test.describe("states", () => {
     await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
     await open(page, scan(ITEMS, { truncated: true, components: 5000 }));
     await expect(
-      page.getByText("11 of 5,000 components · 4,989 of 5,000 components are not listed here. The SBOM file holds them all."),
+      page.getByText(`${ITEMS.length} of 5,000 components · ${(5000 - ITEMS.length).toLocaleString("en-US")} of 5,000 components are not listed here. The SBOM file holds them all.`),
     ).toBeVisible();
     await page.getByRole("searchbox", { name: "Search components" }).fill("telcod");
-    await expect(page.getByRole("heading", { name: "No match in the 11 listed components" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: `No match in the ${ITEMS.length} listed components` })).toBeVisible();
     await expect(page.getByText("No matching rows.")).toHaveCount(0);
     await page.getByTestId("global-search").fill("telcod");
-    await expect(page.getByText("No match in the listed components. 4,989 more are only in the SBOM file.")).toBeVisible();
+    await expect(page.getByText(`No match in the listed components. ${(5000 - ITEMS.length).toLocaleString("en-US")} more are only in the SBOM file.`)).toBeVisible();
     expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
   });
 

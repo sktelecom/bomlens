@@ -11,7 +11,8 @@
 #   - a source scan of examples/nodejs: plan, stage 1, stage 2 as Jobs on a
 #     shared workspace volume, the result manifest checked, no Job or Pod
 #     left, the source tree unchanged;
-#   - an image scan of a small public image;
+#   - an image scan of a small public image, and one with registry-auth from
+#     an image pull secret;
 #   - the network labels: a Pod labelled network=none cannot reach the
 #     internet under the NetworkPolicy the guide describes, one labelled
 #     egress can (so the first check can fail).
@@ -229,6 +230,96 @@ left="$(kubectl get jobs -n "$NS" -l app.kubernetes.io/part-of=bomlens-engine -o
 left=$((left + $(live_pods app.kubernetes.io/part-of=bomlens-engine)))
 [ "$left" = 0 ] && pass "no Job or running Pod is left" || fail "$left engine objects left" "$(kubectl get jobs,pods -n "$NS")"
 
+echo "== settings files from Secrets =="
+# maven-settings and gradle-properties come from Secret keys in the scan
+# namespace, not the workspace. Stage 1 logs when a regular file is at the
+# Maven settings path, and records gradle-properties as not_used
+# (no-gradle-build) only when the file at its path is there and readable,
+# which proves each Secret was mounted there; it does not prove Maven or
+# Gradle read it (a Node.js tree runs neither). The values' marker must reach
+# neither the runner's output nor the workspace. npm-userconfig comes from a
+# Secret too: the tree is a Node.js one, so stage 1 records it applied only
+# when the file at its path passed the check and npm was pointed at it.
+marker="kind-secret-marker-$$"
+printf '<settings><!-- %s --></settings>\n' "$marker" > "$WORK/settings.xml"
+printf '# %s\norg.gradle.daemon=false\n' "$marker" > "$WORK/gradle.properties"
+printf '; %s\n//npm.kind.invalid/:_authToken=%s\nfetch-retries=2\n' "$marker" "$marker" > "$WORK/npmrc"
+kubectl create secret generic scan-maven -n "$NS" --from-file=settings.xml="$WORK/settings.xml" >/dev/null
+kubectl create secret generic scan-gradle -n "$NS" --from-file=gradle.properties="$WORK/gradle.properties" >/dev/null
+kubectl create secret generic scan-npm -n "$NS" --from-file=.npmrc="$WORK/npmrc" >/dev/null
+rm -f "$WORK/settings.xml" "$WORK/gradle.properties" "$WORK/npmrc"
+mkdir -p "$WS/scan4" "$WS/config"
+cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan4/src"
+# gradle-init-script comes from a workspace path in the same policy, so one
+# Job carries Secret mounts and a workspace file mount.
+printf '// kind\n' > "$WS/config/init.gradle"
+jq --arg gi "$WS/config/init.gradle" \
+    '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}},
+                       "gradle-properties": {"secret": {"name": "scan-gradle", "key": "gradle.properties"}},
+                       "npm-userconfig": {"secret": {"name": "scan-npm", "key": ".npmrc"}},
+                       "gradle-init-script": $gi}' "$WORK/policy.json" > "$WORK/policy-secret.json"
+set +e
+runner source --policy "$WORK/policy-secret.json" --scan-id kind4 --scan-dir "$WS/scan4" --source "$WS/scan4/src" \
+    --project demo --version 1.0 > "$WORK/secret.json" 2> "$WORK/secret.log"
+rc=$?
+set -e
+[ "$rc" = 0 ] && pass "a scan with Secret settings files and a workspace settings file exits 0" \
+    || fail "Secret settings scan exit $rc" "$(cat "$WORK/secret.json"; tail -20 "$WORK/secret.log")"
+grep -q '^\[cdxgen\] .*maven: using the mounted settings.xml' "$WORK/secret.log" \
+    && pass "stage 1 found the settings file from the Secret" \
+    || fail "stage 1 did not find the mounted settings.xml" "$(grep '^\[cdxgen\]' "$WORK/secret.log" | head -20)"
+gradle_entries="$(jq -c '[.caller_config.entries[]? | select(.role | startswith("gradle-")) | [.role, .status, .reason]]' \
+    "$WORK/secret.json" 2>/dev/null || true)"
+[ "$gradle_entries" = '[["gradle-properties","not_used","no-gradle-build"],["gradle-init-script","not_used","no-gradle-build"]]' ] \
+    && pass "stage 1 found gradle.properties from the Secret and init.gradle from the workspace" \
+    || fail "Gradle settings files: ${gradle_entries:-no caller_config}" "$(jq -c '.caller_config' "$WORK/secret.json" 2>/dev/null)"
+npm_entry="$(jq -c '[.caller_config.entries[]? | select(.role == "npm-userconfig") | [.status, .reason]]' \
+    "$WORK/secret.json" 2>/dev/null || true)"
+[ "$npm_entry" = '[["applied",null]]' ] \
+    && pass "stage 1 checked the npm user config from the Secret and gave it to npm" \
+    || fail "npm user config: ${npm_entry:-no caller_config}" "$(grep '^\[cdxgen\] .*npm:' "$WORK/secret.log" | head -5)"
+# The workspace is searched as root on the kind node (it is the node's /ws),
+# so a file the host user cannot read is searched too. grep exits 1 when
+# nothing matches; any other status (an unreadable file) fails the check.
+set +e
+grep -q -- "$marker" "$WORK/secret.json" "$WORK/secret.log"
+out_rc=$?
+docker exec "$node" grep -rq -- "$marker" /ws
+ws_rc=$?
+set -e
+[ "$out_rc" = 1 ] && pass "the Secret's value stays out of the runner output" \
+    || fail "the Secret's value reached the runner output, or it could not be searched (grep $out_rc)"
+[ "$ws_rc" = 1 ] && pass "the Secret's value stays out of the workspace" \
+    || fail "the Secret's value reached the workspace, or it could not be searched (grep $ws_rc)"
+# A key the Secret does not have keeps the kubelet from setting up the
+# volume, so the Pod's PodReadyToStartContainers condition stays False. The
+# runner gives stage 1 up as a mount problem after timeouts.mount, long
+# before timeouts.pull.
+mkdir -p "$WS/scan5"
+cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan5/src"
+jq '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "missing.xml"}}}
+    | .timeouts = {"pull": 900, "mount": 30}' "$WORK/policy.json" > "$WORK/policy-missing.json"
+set +e
+runner source --policy "$WORK/policy-missing.json" --scan-id kind5 --scan-dir "$WS/scan5" --source "$WS/scan5/src" \
+    --project demo --version 1.0 > "$WORK/missing.json" 2> "$WORK/missing.log"
+set -e
+start_error="$(jq -r '.stages.stage1.start_error // empty' "$WORK/missing.json" 2>/dev/null || true)"
+case "$start_error" in
+    *"mount problem"*maven-settings*) pass "a missing Secret key is a stage 1 mount problem naming the role" ;;
+    *) fail "missing Secret key: $(jq -c '.stages.stage1' "$WORK/missing.json" 2>/dev/null || cat "$WORK/missing.json")" ;;
+esac
+case "$start_error" in
+    *scan-maven*|*missing.xml*) fail "the start error names the Secret or its key" ;;
+    *) pass "the start error names neither the Secret nor its key" ;;
+esac
+waited="$(jq '(.stages.stage1.ended_at | fromdateiso8601) - (.stages.stage1.started_at | fromdateiso8601)' \
+    "$WORK/missing.json" 2>/dev/null || echo 9999)"
+[ "$waited" -lt 300 ] && pass "the mount problem was reported after ${waited}s, well before the 900s pull limit" \
+    || fail "the mount problem took ${waited}s"
+left="$(live_pods bomlens.engine/scan=kind5)"
+[ "$left" = 0 ] && pass "a Pod waiting for a missing Secret key is removed" || fail "$left Pods left" "$(kubectl get pods -n "$NS")"
+kubectl delete secret scan-maven scan-gradle scan-npm -n "$NS" >/dev/null
+
 echo "== cancel =="
 mkdir -p "$WS/scan3"
 cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan3/src"
@@ -266,6 +357,36 @@ set -e
 out="$(jq -r '.output_dir // empty' "$WORK/image.json")"
 jq -e '[.components[] | select(.name == "musl")] | length > 0' "$out/alpine_3.20_bom.json" >/dev/null 2>&1 \
     && pass "the image SBOM lists musl" || fail "the image SBOM does not list musl"
+
+# registry-auth from an image pull secret (kubernetes.io/dockerconfigjson,
+# key .dockerconfigjson). Its credentials are for a host that does not exist,
+# so the public image is still read without a login: this proves the Secret
+# is mounted where the engine looks, that the scan's non-root uid reads it
+# through fs_group, and that the engine checks and applies it. A registry
+# that needs a login is not part of this test.
+kubectl create secret docker-registry scan-pull -n "$NS" --docker-server=registry.kind.invalid \
+    --docker-username=kind --docker-password="$marker" >/dev/null
+mkdir -p "$WS/scan6"
+jq --argjson g "$(id -g)" '.caller_mounts = {"registry-auth": {"secret": {"name": "scan-pull", "key": ".dockerconfigjson"}}}
+    | .require_caller_config = true | .kubernetes.fs_group = $g' "$WORK/policy.json" > "$WORK/policy-pull.json"
+set +e
+runner image --policy "$WORK/policy-pull.json" --scan-id kind6 --scan-dir "$WS/scan6" --target alpine:3.20 \
+    --project alpine --version 3.20 > "$WORK/pull.json" 2> "$WORK/pull.log"
+rc=$?
+set -e
+pull_entry="$(jq -c '[.caller_config.entries[]? | [.role, .status, .hosts]]' "$WORK/pull.json" 2>/dev/null || true)"
+[ "$rc" = 0 ] && [ "$pull_entry" = '[["registry-auth","applied",["registry.kind.invalid"]]]' ] \
+    && pass "an image scan reads registry-auth from an image pull secret and applies it" \
+    || fail "registry-auth from a Secret: exit $rc, ${pull_entry:-no caller_config}" "$(cat "$WORK/pull.json"; tail -10 "$WORK/pull.log")"
+set +e
+grep -q -- "$marker" "$WORK/pull.json" "$WORK/pull.log"
+out_rc=$?
+docker exec "$node" grep -rq -- "$marker" /ws
+ws_rc=$?
+set -e
+[ "$out_rc" = 1 ] && [ "$ws_rc" = 1 ] && pass "the pull secret's password stays out of the runner output and the workspace" \
+    || fail "the pull secret's password was written out, or could not be searched (grep $out_rc, $ws_rc)"
+kubectl delete secret scan-pull -n "$NS" >/dev/null
 
 echo "== network labels =="
 probe() {  # probe <network label>

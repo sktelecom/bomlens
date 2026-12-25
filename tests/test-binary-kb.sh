@@ -1285,18 +1285,22 @@ b.write_entry(f'{d}/cache', sha, 'str2', (struct.pack(f'<{b.PARTS}I', *itertools
 open(f'{d}/old.csv', 'w').write(open(f'{d}/kb.csv').read().replace(legacy, 'sha256:' + sha))
 old = build('old', f'{d}/old.csv', '--cache', f'{d}/cache')
 oname = lambda s: sorted(old.comps[c][0] for c in old.owners_of([s.encode()]).get(s.encode(), ()))
+COPIES = str(kb.con.execute("SELECT id FROM comp WHERE name = 'bg:copies'").fetchone()[0])
 checks = {
     'a copied file belongs to its component': name(LIBZ[10]) == ['libz'],
     'a file under a folder named after the component is a copy': name(LIBX[10]) == ['libz'],
     'a string the carrier has in its own file stays shared': name(NEAR[0]) == ['app', 'libz'],
     'the carrier keeps its own strings': name(APP[0]) == ['app'],
-    'a vendor folder is left out': name(OTHER[0]) == [],
+    'a vendor folder is left out, its strings no other project has go to a background owner': name(OTHER[0]) == ['bg:copies'],
     'a subfolder with its own license and build files stays': name(TOOL[0]) == ['app'],
     'a copy of a background package is left out': name(TREE[0]) == ['bg:sd'],
     'files at the same path stay shared': name(FORK[0]) == ['fa', 'fb'],
     'a fork keeps a file it moved under a folder named after the other': name(FBTOOL[0]) == ['fa', 'fb'],
     'a file of the library reports the library only': sorted(kb.detected(kb.identify({x.encode() for x in LIBZ}), {})) == ['libz'],
     'jobs and the cache do not change the base': b.content_hash(kb.con) == b.content_hash(kb3.con),
+    'bg:copies owns strings and never shares one': (lambda own: bool(own) and all(o == [COPIES] for o in own))(
+        [r[0].split(',') for r in kb.con.execute('SELECT owners FROM str') if COPIES in r[0].split(',')]),
+    'every literal of the sources keeps an owner': all(name(x.decode()) for _, _, t in rows for x in b.source_strings(t)),
     'an entry without files is read as all its own': oname(LIBZ[10]) == ['app', 'libz'] and oname(OTHER[0]) == ['app'],
     'the top folder name does not change the entry': b.pack_release(tarball('libz-1.0', {'inflate.c': LIBZ, 'src/x.c': LIBX}, f'{d}/mirror'))
         == b.pack_release(tarball('libz-v1.0-mirror', {'inflate.c': LIBZ, 'src/x.c': LIBX}, f'{d}/mirror')),
@@ -1481,14 +1485,37 @@ def _():
                              ('other', '1', tarball(w, 'other-1', {'f.c': S, 'o.c': lits('other')}))])
     return owners(kb, S[0]) == ['other'] and owners(kb, U[0]) == ['app'] and owners(kb, 'the one string of extra.c') == ['app']
 
-@check('a copied folder with many small headers is still left out whole')
+@check('a copied folder with many small headers is left out whole, its strings no one keeps go to a background owner')
 def _():
     w = f'{d}/headers/src'
     LIB = lits('library code', 10)
     heads = {f'extlib/h{i}.h': [f'header {i} string of the copied library'] for i in range(8)}
     r, kb = build('headers', [('app', '1', tarball(w, 'app-1', {'extlib/a.c': LIB, **heads, 'app.c': lits('app')})),
                               ('other', '1', tarball(w, 'other-1', {'a.c': LIB}))])
-    return owners(kb, LIB[0]) == ['other'] and owners(kb, 'header 3 string of the copied library') == [] and owners(kb, lits('app')[0]) == ['app']
+    return owners(kb, LIB[0]) == ['other'] and owners(kb, 'header 3 string of the copied library') == ['bg:copies'] and owners(kb, lits('app')[0]) == ['app']
+
+@check('a folder left out as a copy of a background package gives the strings no one keeps to bg:copies only')
+def _():
+    w = f'{d}/folder-original'
+    SD = {f'src/basic/f{i}.c': lits(f'systemd file {i}', 6) for i in range(4)}
+    SHARED = lits('log helper that nm and systemd both spell', 4)
+    tarball(f'{w}/bg', 'systemd-1.0', {**SD, 'src/shared/log-util.c': SHARED})
+    ADAPT, LIBC = lits('adapter of the copied folder', 4), lits('libc call in the copied folder', 4)
+    nm = {f'src/libsd-core/{p}': x for p, x in SD.items()}
+    nm.update({'src/libsd-core/adapt.c': ADAPT, 'src/libsd-core/glue.c': LIBC, 'src/main.c': lits('nm'), 'src/log.c': SHARED})
+    tars = [tarball(f'{w}/src', 'nm-1', nm), tarball(f'{w}/src', 'libc-1', {'call.c': LIBC})]
+    r, kb = build('folder-original', [('nm', '1', tars[0]), ('libc', '1', tars[1])], bg=f'{w}/bg',
+                  extra=('--rule-score', '1', '--rule-unique', '1'))
+    # a background package other than bg:copies owns only strings of its own sources
+    systemd = set(b.source_strings(f'{w}/bg/systemd-1.0.tar.gz'))
+    alien = [x for t in tars for x in b.source_strings(t) if 'bg:systemd' in owners(kb, x.decode()) and x not in systemd]
+    # a string no one keeps changes no score: bg:copies has no shared string, so it takes none from nm
+    seen = {x.encode() for x in [lits('nm')[0], *LIBC, *SHARED]}
+    with_lost, without = kb.identify(seen | {x.encode() for x in ADAPT}), kb.identify(seen)
+    return (owners(kb, SD['src/basic/f2.c'][0]) == ['bg:systemd'] and owners(kb, ADAPT[0]) == ['bg:copies']
+            and owners(kb, SHARED[0]) == ['bg:systemd', 'nm'] and owners(kb, LIBC[0]) == ['libc']
+            and owners(kb, lits('nm')[0]) == ['nm'] and not alien
+            and with_lost['nm'] == without['nm'] and kb.detected(with_lost, {}) == kb.detected(without, {}) == {'libc', 'nm'})
 
 @check('two forks are one source tree whatever the order of their names')
 def _():
@@ -1676,7 +1703,7 @@ def _():
     got = []
     for order in ((1, 2, 3), (1, 3, 2)):
         work = f'{w}/work-{len(got)}'; os.makedirs(work, exist_ok=True)
-        out, _ = b.find_copies(where, groups, work, {c: rows[c - 1][0] for c in order})
+        out, _, _ = b.find_copies(where, groups, work, {c: rows[c - 1][0] for c in order})
         got.append(sorted(ocid for _, _, ocid in out[1, 0][1]))
     return got == [[2], [2]]
 
@@ -1820,11 +1847,24 @@ def _():
                 open(b.cache_path(cache, sha, 'str'), 'wb').write(b'broken')
             rows = [('z', '1', 'sha256:' + sha), ('a', '1', f'sha256:{sha}:{h}')]
             r, kb = build(case, rows[::-1] if order else rows, extra=('--cache', cache, '--jobs', jobs))
-            if r.returncode or owners(kb, S[0]) or owners(kb, U[0]) != ['a', 'z']:
+            if r.returncode or owners(kb, S[0]) != ['bg:copies'] or owners(kb, U[0]) != ['a', 'z']:
                 return False
             hashes.add(tuple(tuple(kb.con.execute(f'SELECT * FROM {t} ORDER BY 1, 2, 3')) for t in ('str', 'strv')))
         out.append(len(hashes) == 1)
     return all(out)
+
+@check('a background package named like the owner of strings no one keeps stops the build, also with no such strings')
+def _():
+    w = f'{d}/copies-name'
+    tarball(f'{w}/bg', 'copies-1.0', {'c.c': lits('background named copies')})
+    r, kb = build('copies-name', [('app', '1', tarball(f'{w}/src', 'app-1', {'app.c': lits('app')}))], bg=f'{w}/bg')
+    return r.returncode != 0 and 'bg:copies' in r.stderr and 'Traceback' not in r.stderr
+
+@check('a component named like the owner of strings no one keeps stops the build')
+def _():
+    w = f'{d}/copies-kb-name'
+    r, kb = build('copies-kb-name', [('bg:copies', '1', tarball(f'{w}/src', 'copies-1', {'c.c': lits('component named copies')}))])
+    return r.returncode != 0 and 'bg:copies' in r.stderr and 'Traceback' not in r.stderr
 
 @check('a folder named in GENERIC_DIRS is generic whatever its case')
 def _():

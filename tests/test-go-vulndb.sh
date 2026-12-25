@@ -186,6 +186,19 @@ jq -e '[.components[] | select(.name == "stdlib")][0] | .purl == "pkg:github/gol
     && jq -e '[.components[] | select(.name == "toolchain")][0] | .purl == "pkg:golang/toolchain@go1.21.3%20X:boringcrypto"' "$WORK/gc.json" >/dev/null \
     && pass "stdlib go1.21.3 is written as pkg:github/golang/go@go1.21.3; the toolchain is left alone" \
     || fail "stdlib: $(jq -c '[.components[] | select(.name == "stdlib" or .name == "toolchain") | {name, version, purl}]' "$WORK/gc.json")"
+jq -e '([.components[] | select(.name == "stdlib")][0].properties | [.[] | select(.name == "bomlens:purl-alias") | .value] == ["pkg:golang/stdlib@go1.21.3"])
+       and ([.components[] | select(.name != "stdlib") | .properties[]? | select(.name == "bomlens:purl-alias")] | length == 0)' "$WORK/gc.json" >/dev/null \
+    && pass "stdlib carries bomlens:purl-alias = the scanner's pkg:golang/stdlib purl; no other component has one" \
+    || fail "alias: $(jq -c '[.components[] | {name, p: .properties}]' "$WORK/gc.json")"
+cat > "$WORK/gc-alias.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6",
+ "metadata": {"component": {"type": "application", "name": "p", "version": "1", "bom-ref": "root"}},
+ "components": [{"type": "library", "name": "stdlib", "version": "1.25.5", "purl": "pkg:golang/stdlib@1.25.5", "bom-ref": "std",
+   "properties": [{"name": "bomlens:purl-alias", "value": "pkg:golang/stdlib@1.25.5"}]}]}
+JSON
+python3 "$LIB/go-components.py" "$WORK/gc-alias.json" > /dev/null 2>&1
+jq -e '[.components[0].properties[] | select(.name == "bomlens:purl-alias")] | length == 1 and .[0].value == "pkg:golang/stdlib@1.25.5"' "$WORK/gc-alias.json" >/dev/null \
+    && pass "a stdlib component that already carries the same alias gets no second one" || fail "alias duplicated"
 jq -e '([.components[] | select(.name == "example.com/main")] | length == 0)
        and ([.metadata.component.properties[]? | select(.name == "bomlens:go-main-module") | .value] == ["example.com/main"])' "$WORK/gc.json" >/dev/null \
     && pass "the (devel) main module leaves components[] and is recorded on the root as bomlens:go-main-module" \
@@ -219,6 +232,7 @@ JSON
 python3 "$LIB/go-components.py" "$WORK/gc-bin.json" > /dev/null 2>&1
 jq -e '([.components[].name] == ["example.com/tool", "stdlib", "stdlib", "github.com/google/uuid"])
        and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:github/golang/go@go1.25.5", "pkg:github/golang/go@go1.21rc2"])
+       and ([.components[] | select(.name == "stdlib") | .properties[] | select(.name == "bomlens:purl-alias") | .value] == ["pkg:golang/stdlib@1.25.5", "pkg:golang/stdlib@v1.21.0-rc.2"])
        and ([.components[] | select(.name == "stdlib")][0]["bom-ref"] == "pkg:github/golang/go@go1.25.5")
        and (.dependencies == [{ref: "root", dependsOn: ["pkg:github/golang/go@go1.25.5", "uuid", "tool"]}])
        and ([.metadata.component.properties[] | select(.name == "bomlens:go-main-module") | .value] == ["example.com/app"])' "$WORK/gc-bin.json" >/dev/null \
@@ -277,7 +291,8 @@ cat > "$WORK/gc-per.json" <<'JSON'
 JSON
 python3 "$LIB/go-components.py" "$WORK/gc-per.json" > /dev/null 2>&1
 jq -e '([.components[] | .["bom-ref"]] == ["std", "a-dep"])
-       and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:github/golang/go@go1.22.1"])' "$WORK/gc-per.json" >/dev/null \
+       and ([.components[] | select(.name == "stdlib") | .purl] == ["pkg:github/golang/go@go1.22.1"])
+       and ([.components[] | select(.name == "stdlib") | .properties[] | select(.name == "bomlens:purl-alias") | .value] == ["pkg:golang/stdlib@go1.22.1%20X%3Aboringcrypto"])' "$WORK/gc-per.json" >/dev/null \
     && pass "a percent-encoded stdlib version is decoded; a dependency sharing a main module's path is kept" \
     || fail "per-component: $(jq -c '[.components[] | {ref: .["bom-ref"], purl}]' "$WORK/gc-per.json")"
 

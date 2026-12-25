@@ -2117,6 +2117,30 @@ then
 else
     fail "component fields or dependents are wrong (see assertion above)"
 fi
+echo "== compilerMarkOnly flag (sbom_summary) =="
+cat > "$OUT/cmark_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"bom-ref":"root","name":"cmark","version":"1.0"}},
+ "components":[
+   {"name":"gcc","version":"12.2.0","purl":"pkg:generic/gcc@12.2.0","properties":[{"name":"bomlens:evidenceGrade","value":"compiler-mark"}]},
+   {"name":"libx.so","properties":[{"name":"bomlens:evidenceGrade","value":"presence-only"}]},
+   {"name":"zlib","version":"1.3","purl":"pkg:generic/zlib@1.3"}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+rows = {r["name"]: r for r in server.sbom_summary("cmark_1.0")["componentList"]}
+assert rows["gcc"]["compilerMarkOnly"] is True and rows["gcc"]["presenceOnly"] is False, rows["gcc"]
+assert rows["libx.so"]["compilerMarkOnly"] is False and rows["libx.so"]["presenceOnly"] is True, rows["libx.so"]
+assert rows["zlib"]["compilerMarkOnly"] is False and rows["zlib"]["presenceOnly"] is False, rows["zlib"]
+PY
+then
+    pass "rows carry compilerMarkOnly apart from presenceOnly"
+else
+    fail "compilerMarkOnly flag is wrong (see assertion above)"
+fi
 echo "== EOL flag surfaced + counted (sbom_summary) =="
 # enrich-eol.sh writes bomlens:eol / bomlens:eol:date on mapped components.
 # sbom_summary must surface them per-row (eol/eolDate) and aggregate: eolCount =
@@ -2475,6 +2499,13 @@ assert c("manifest for ghcr.io/x/y:9 not found: manifest unknown") == "notfound"
 assert c("pull access denied for x, repository does not exist or may require 'docker login'") == "auth"
 assert c("unauthorized: authentication required\nmanifest unknown") == "auth"
 assert c("dial tcp: lookup registry.example.com: no such host") == "dns"
+# The scanner's "could not be reached" line: a missing host stays a host
+# problem, a refused connection says the registry could not be reached.
+_u = "[ERROR] syft could not read the image registry:r.example/a:1: the registry could not be reached. Check the registry host."
+assert server.summarize_image_error_block(_u + "\ndial tcp: lookup r.example: no such host").endswith("the registry host could not be found.")
+assert server.summarize_image_error_block(_u + "\nconnect: connection refused").endswith("the registry could not be reached.")
+_t = "[ERROR] syft could not read the image registry:r.example/a:1: the registry's TLS certificate is not trusted. Behind a proxy that inspects TLS, give the CA bundle in BOMLENS_EXTRA_CA_CERTS."
+assert server.summarize_image_error_block(_t + "\nx509: certificate signed by unknown authority").endswith("a proxy or certificate check blocked the connection.")
 assert "x_1.0_completeness.json".endswith(server.ARTIFACT_SUFFIXES)
 assert "SBOM_FILE_EMPTY" in server.KNOWN_ERROR_CODES and "SBOM_JSON_TRUNCATED" in server.KNOWN_ERROR_CODES and "SBOM_NOT_RECOGNIZED" in server.KNOWN_ERROR_CODES
 PY
@@ -2788,6 +2819,20 @@ then
     pass "_component-versions.template.csv is in ARTIFACT_SUFFIXES"
 else
     fail "_component-versions.template.csv missing from ARTIFACT_SUFFIXES"
+fi
+
+echo "== components remaining list is a listed artifact, an incomplete leftover is not =="
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+assert "fw_1.0_components.remaining.cdx.json".endswith(server.ARTIFACT_SUFFIXES)
+assert not "fw_1.0_bom.json.incomplete".endswith(server.ARTIFACT_SUFFIXES)
+PY
+then
+    pass "_components.remaining.cdx.json is listed and _bom.json.incomplete is not"
+else
+    fail "_components.remaining.cdx.json or _bom.json.incomplete listed wrongly in ARTIFACT_SUFFIXES"
 fi
 
 echo "== purl attached to vulnerability rows (security_summary) =="

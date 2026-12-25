@@ -51,6 +51,7 @@
 # already normalized.
 #
 # Toggle: ENRICH_OS_CONTEXT (default on); the entrypoint skips it for AI SBOMs.
+import datetime
 import json
 import re
 import sys
@@ -79,6 +80,41 @@ DEB_TO_OS = {"debian": "debian", "ubuntu": "ubuntu"}
 # too ("11"), while alpine (3.17) and ubuntu (18.04) keep their full release id.
 RHEL_LIKE = {"centos", "rocky", "redhat", "alma", "fedora", "amazon"}
 DEB_MAJOR_ONLY = {"debian"}
+
+# The releases of each distro whose advisory data the vulnerability scan has and
+# that is still updated, as release_key() gives them, with the last day of the
+# distro's own security support (https://endoflife.date, read on 2026-12-24;
+# Debian to the end of LTS, CentOS 8 by Red Hat's data for 8). After that day the
+# data stays in the Trivy database but gains no new CVE, so a release past it,
+# or not listed here, is not taken to be matched. Fedora is not listed: Trivy
+# does not match it.
+KNOWN_RELEASES = {
+    "debian": {"12": "2028-06-30", "13": "2030-06-30"},
+    "ubuntu": {"22.04": "2027-04-01", "24.04": "2029-05-31", "26.04": "2031-05-29"},
+    "alpine": {"3.22": "2027-05-01", "3.23": "2027-11-01", "3.24": "2028-06-01", "3.25": "2028-11-01"},
+    "centos": {"8": "2029-05-31"},
+    "rocky": {"8": "2029-05-31", "9": "2032-05-31", "10": "2035-05-31"},
+    "alma": {"8": "2029-05-31", "9": "2032-05-31", "10": "2035-05-31"},
+    "amazon": {"2023": "2029-06-30"},
+    "redhat": {"8": "2029-05-31", "9": "2032-05-31", "10": "2035-05-31"},
+}
+
+
+def release_is_matched(os_name, release, today=None):
+    """Whether the release is one of KNOWN_RELEASES and its last day has not passed."""
+    until = KNOWN_RELEASES.get(os_name, {}).get(release)
+    return until is not None and (today or datetime.date.today()).isoformat() <= until
+
+
+def release_key(os_name, version):
+    """The release a version names, in KNOWN_RELEASES' form: the major for
+    Debian and the RHEL-like distros, major.minor for Ubuntu and Alpine."""
+    parts = (version or "").split(".")
+    if not parts[0].isdigit():
+        return None
+    if os_name in RHEL_LIKE or os_name in DEB_MAJOR_ONLY:
+        return parts[0]
+    return ".".join(parts[:2]) if len(parts) > 1 and parts[1].isdigit() else None
 
 # PURL types that carry an OS package. Used only to tell "this SBOM has no OS
 # packages at all" from "it has them but none named a distro version".
