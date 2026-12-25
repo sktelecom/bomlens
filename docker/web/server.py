@@ -3229,6 +3229,13 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             p.get("name") == "bomlens:evidenceGrade" and p.get("value") == "presence-only"
             for p in props
         )
+        # A gcc finding whose only evidence is the compiler mark in the binaries.
+        # Its version is real and its CVEs are matched, but the mark says what
+        # built the binaries, not that gcc is installed.
+        compiler_mark_only = any(
+            p.get("name") == "bomlens:evidenceGrade" and p.get("value") == "compiler-mark"
+            for p in props
+        )
         row = {
             "name": c.get("name") or "",
             "version": c.get("version") or "",
@@ -3238,6 +3245,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             "licenses": _component_licenses(c),
             "vendored": vendored,
             "presenceOnly": presence_only,
+            "compilerMarkOnly": compiler_mark_only,
             "matchConfidence": match,
             "source": source,
             "copyright": c.get("copyright") or "",
