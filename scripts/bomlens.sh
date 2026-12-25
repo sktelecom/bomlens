@@ -5234,6 +5234,7 @@ if [ -f "$SUMMARY_RESULT_FILE" ]; then
                         network)     sum_why="a dependency download failed" ;;
                         tls-trust)   sum_why="a package registry's certificate was not trusted" ;;
                         registry-auth) sum_why="the package registry refused the login" ;;
+                        npmrc-refused) sum_why="cdxgen refused a setting in the project's .npmrc" ;;
                         cdxgen-crash) sum_why="the dependency analyzer failed" ;;
                         *)           sum_why="the dependency analyzer could not run" ;;
                     esac

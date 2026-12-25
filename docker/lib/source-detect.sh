@@ -334,7 +334,7 @@ registry_failure_advice() {
             TLS_TRUST_HINT_SHOWN=1
             echo "[HINT] Set SBOM_EXTRA_CA_CERTS to the CA bundle (PEM) of the proxy that inspects HTTPS, and scan again." >&2 ;;
         npmrc-refused)
-            echo "[HINT] Commit a lock file, or remove that setting from .npmrc and pass the proxy and CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS, then scan again." >&2
+            echo "[HINT] Commit a lock file, or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead), then scan again." >&2
             echo "[HINT] Scanning on a company network: $REGISTRY_GUIDE_URL" >&2 ;;
         network)
             echo "[HINT] The package registry could not be reached from the Docker engine. Check the proxy variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY), and whether the registry's address only works through a VPN the engine does not use." >&2
@@ -718,7 +718,7 @@ _stage1_fail_reason_of() {
 
 # cdxgen's own line when it refuses that install, for example
 #   Error: Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc.
-NPMRC_REFUSED_RE='Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration [^ ]+ in [^ ]*\.npmrc'
+NPMRC_REFUSED_RE='Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration [^ ]+ in .*\.npmrc'
 
 # stage1_npmrc_refused_key <log>: the .npmrc key named in that line, such as
 # strict-ssl or //registry.example.com/:strict-ssl. Empty when the log has no
@@ -728,7 +728,7 @@ stage1_npmrc_refused_key() {
     local key=""
     [ -n "${1:-}" ] && [ -f "$1" ] || return 0
     key="$(grep -E -m 1 -- "$NPMRC_REFUSED_RE" "$1" 2>/dev/null \
-        | sed -nE 's/.*Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration ([^ ]+) in [^ ]*\.npmrc.*/\1/p' | head -n 1)"
+        | sed -nE 's/.*Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration ([^ ]+) in .*\.npmrc.*/\1/p' | head -n 1)"
     case "$key" in
         *[!A-Za-z0-9@/:._-]*) key="" ;;
     esac
@@ -1142,7 +1142,7 @@ apply_node_fallback_quality_gate() {
             if [ "$reason" = npmrc-refused ]; then
                 {
                     echo "[ERROR] cdxgen refused to run the package install ${cause:-$(npmrc_refused_cause "")}, and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading), so no SBOM is written."
-                    echo "        Commit a lock file (package-lock.json, yarn.lock or pnpm-lock.yaml), or remove that setting from .npmrc and pass the proxy and CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS, then re-scan."
+                    echo "        Commit a lock file (package-lock.json, yarn.lock or pnpm-lock.yaml), or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead), then re-scan."
                 } >&"$stream"
                 return 1
             fi

@@ -1465,7 +1465,7 @@ DOCKER_STUB_RUN_OUTPUT="Error: Refusing to run pnpm install with the dangerous c
   DOCKER_STUB_NOWRITE_IF="cdxgen-alpine-node24" DOCKER_STUB_WAIT_RC_IF="cdxgen-alpine-node24 1" \
   scan_in "$d" --project NR --version 1 --generate-only
 { in_out "[WARN] cdxgen refused to run the package install because the project's .npmrc sets strict-ssl (rc=1)." \
-  && in_out "[HINT] Commit a lock file, or remove that setting from .npmrc and pass the proxy and CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS" \
+  && in_out "[HINT] Commit a lock file, or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead)" \
   && ! in_out "cdxgen failed processing the dependency data" \
   && grep -- '-e BOMLENS_STAGE1_REASON=npmrc-refused' "$LOG" | grep -q 'MODE=POSTPROCESS'; } \
   && pass "a .npmrc key cdxgen refuses is named in the [WARN], with its fix, and passed to stage 2 as npmrc-refused" \

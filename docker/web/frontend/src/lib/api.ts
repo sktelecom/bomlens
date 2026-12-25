@@ -206,7 +206,8 @@ export interface SbomSummary {
    *  only): "oom" | "disk-space" | "network" | "tls-trust" (a certificate the
    *  scan did not trust) | "registry-auth" (a registry refused the login) |
    *  "npmrc-refused" (the resolver refused to run the package install because
-   *  of a proxy, CA or strict-ssl setting in the project's .npmrc) |
+   *  of a setting in the project's .npmrc that cdxgen refuses, such as a proxy,
+   *  CA, strict-ssl or prefix value) |
    *  "cdxgen-crash" (cdxgen ran and
    *  failed on its own) | "cdxgen-unavailable" (cdxgen never ran at all).
    *  Drives a result banner. */

@@ -14166,7 +14166,9 @@ _rf_key() { printf '%b' "$1" > "$WORK/rf.log"; bash -c '. "$1"; stage1_npmrc_ref
 [ "$(_rf_key '\033[1;31m✖ Generating BOM  Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc.  0.2s')" = strict-ssl ] \
     && [ "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration //registry.npmjs.org/:strict-ssl in /app/.npmrc.')" = //registry.npmjs.org/:strict-ssl ] \
     && [ "$(_rf_key 'Error: Refusing to run yarn install with the dangerous configuration @corp:https-proxy in /app/sub/.npmrc.')" = @corp:https-proxy ] \
-    && pass "stage1_npmrc_refused_key reads the key in the pnpm, npm and yarn forms" \
+    && [ "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration prefix in /app/my pkg/.npmrc.')" = prefix ] \
+    && [ "$(_rf_reason 'Error: Refusing to run npm install with the dangerous configuration prefix in /app/my pkg/.npmrc.')" = npmrc-refused ] \
+    && pass "stage1_npmrc_refused_key reads the key in the pnpm, npm and yarn forms, and in a folder whose name has a space" \
     || fail "stage1_npmrc_refused_key" "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration //registry.npmjs.org/:strict-ssl in /app/.npmrc.')"
 [ -z "$(_rf_key 'Error: Refusing to run npm install with the dangerous configuration strict-ssl$(id)`x` in /app/.npmrc.')" ] \
     && [ -z "$(_rf_key 'npm error ETIMEDOUT')" ] \
@@ -14184,13 +14186,17 @@ _got="$(env -u SBOM_EXTRA_CA_CERTS -u BOMLENS_EXTRA_CA_CERTS bash -c '. "$1"; re
 # the CLI, and one the CLI prints its own [WARN] line for.
 _rf_all="$(sed -n '/^stage1_fail_reason() {/,/^# cdxgen.s own line when it refuses/p' "$DETECT" | grep -oE 'echo [a-z-]+' | sed 's/^echo //' | LC_ALL=C sort -u)"
 _rf_post="$(grep -E '^ +oom\|disk-space\|[a-z|-]+\) _s1_reason=' "$ROOT_DIR/docker/entrypoint.sh" | sed -E 's/^ +//; s/\) _s1_reason=.*//' | tr '|' '\n' | LC_ALL=C sort -u)"
+# The "Reduced analysis" line of the CLI summary; cdxgen-unavailable is its
+# default case.
+_rf_sum="$(sed -n '/case "\$sum_reduced" in/,/esac/p' "$ROOT_DIR/scripts/bomlens.sh")"
 _rf_miss=""
 for _r in $_rf_all; do
     printf '%s\n' "$_rf_post" | grep -qxF "$_r" || _rf_miss="$_rf_miss post:$_r"
     [ "$_r" = cdxgen-crash ] || grep -qE "^ +$_r\)$" "$ROOT_DIR/scripts/bomlens.sh" || _rf_miss="$_rf_miss cli:$_r"
+    [ "$_r" = cdxgen-unavailable ] || printf '%s\n' "$_rf_sum" | grep -qE "^ +$_r\) +sum_why=" || _rf_miss="$_rf_miss summary:$_r"
 done
 [ -n "$_rf_all" ] && [ -z "$_rf_miss" ] \
-    && pass "every stage 1 reason is accepted by POSTPROCESS and has a CLI message ($(printf '%s' "$_rf_all" | tr '\n' ' '))" \
+    && pass "every stage 1 reason is accepted by POSTPROCESS and has a CLI message and summary phrase ($(printf '%s' "$_rf_all" | tr '\n' ' '))" \
     || fail "stage 1 reasons missing a POSTPROCESS or CLI entry:$_rf_miss" "$_rf_all"
 [ "$(bash -c '. "$1"; printf "npm error code E401\n" > "$2"; stage1_fail_reason true "$2" 1' _ "$DETECT" "$WORK/rf.log")" = oom ] \
     && pass "the OOM kill flag still comes first" || fail "oom no longer first" ""
