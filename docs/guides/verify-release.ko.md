@@ -25,7 +25,7 @@ gh release download "$VERSION" --repo sktelecom/bomlens \
 cosign verify-blob SHA256SUMS.txt \
   --signature SHA256SUMS.txt.sig \
   --certificate SHA256SUMS.txt.pem \
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # Verified OK
 
@@ -33,7 +33,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 # BomLens-Setup.exe: OK
 ```
 
-`Verified OK`는 체크섬 파일이 `sktelecom/bomlens` 저장소의 워크플로로 서명됐다는 뜻입니다. 이어서 나오는 `OK` 줄은 내려받은 파일이 그 체크섬과 일치한다는 뜻입니다. 데스크톱 설치 파일은 아직 코드 서명이 없어서 처음 실행할 때 SmartScreen이나 Gatekeeper 경고가 나옵니다([첫 스캔](../start/first-scan.ko.md) 참고). 이 검증이 그 파일이 프로젝트의 빌드가 맞는지 확인하는 방법입니다.
+`Verified OK`는 체크섬 파일이 BomLens 저장소의 워크플로로 서명됐다는 뜻입니다. 저장소가 OWASP 조직으로 옮겨진 뒤의 릴리스는 `OWASP/bomlens`, 그 전 릴리스는 `sktelecom/bomlens`의 워크플로가 서명합니다. 이어서 나오는 `OK` 줄은 내려받은 파일이 그 체크섬과 일치한다는 뜻입니다. 데스크톱 설치 파일은 아직 코드 서명이 없어서 처음 실행할 때 SmartScreen이나 Gatekeeper 경고가 나옵니다([첫 스캔](../start/first-scan.ko.md) 참고). 이 검증이 그 파일이 프로젝트의 빌드가 맞는지 확인하는 방법입니다.
 
 ### Windows에서
 
@@ -49,7 +49,7 @@ foreach ($f in "SHA256SUMS.txt","SHA256SUMS.txt.sig","SHA256SUMS.txt.pem","BomLe
 .\cosign.exe verify-blob SHA256SUMS.txt `
   --signature SHA256SUMS.txt.sig `
   --certificate SHA256SUMS.txt.pem `
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' `
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' `
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # Verified OK
 
@@ -67,7 +67,7 @@ if ($want -ieq $got) { "OK: BomLens-Setup.exe matches" } else { "MISMATCH" }
 ```bash
 VERSION=${VERSION:-$(gh release view --repo sktelecom/bomlens --json tagName -q .tagName)}
 cosign verify "ghcr.io/sktelecom/bomlens:${VERSION#v}" \
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -75,7 +75,7 @@ cosign verify "ghcr.io/sktelecom/bomlens:${VERSION#v}" \
 
 ```bash
 cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#v}" \
-  --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+  --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```
