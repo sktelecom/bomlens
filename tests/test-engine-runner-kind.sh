@@ -229,34 +229,44 @@ left="$(kubectl get jobs -n "$NS" -l app.kubernetes.io/part-of=bomlens-engine -o
 left=$((left + $(live_pods app.kubernetes.io/part-of=bomlens-engine)))
 [ "$left" = 0 ] && pass "no Job or running Pod is left" || fail "$left engine objects left" "$(kubectl get jobs,pods -n "$NS")"
 
-echo "== settings file from a Secret =="
-# maven-settings comes from a Secret key in the scan namespace, not the
-# workspace. Stage 1 logs when a regular file is at the settings path, which
-# proves the Secret was mounted there; it does not prove Maven read it (a
-# Node.js tree runs no Maven). The value's marker must reach neither the
-# runner's output nor the workspace.
+echo "== settings files from Secrets =="
+# maven-settings and gradle-properties come from Secret keys in the scan
+# namespace, not the workspace. Stage 1 logs when a regular file is at the
+# Maven settings path, and records gradle-properties as not_used
+# (no-gradle-build) only when the file at its path is there and readable,
+# which proves each Secret was mounted there; it does not prove Maven or
+# Gradle read it (a Node.js tree runs neither). The values' marker must reach
+# neither the runner's output nor the workspace.
 marker="kind-secret-marker-$$"
 printf '<settings><!-- %s --></settings>\n' "$marker" > "$WORK/settings.xml"
+printf '# %s\norg.gradle.daemon=false\n' "$marker" > "$WORK/gradle.properties"
 kubectl create secret generic scan-maven -n "$NS" --from-file=settings.xml="$WORK/settings.xml" >/dev/null
-rm -f "$WORK/settings.xml"
+kubectl create secret generic scan-gradle -n "$NS" --from-file=gradle.properties="$WORK/gradle.properties" >/dev/null
+rm -f "$WORK/settings.xml" "$WORK/gradle.properties"
 mkdir -p "$WS/scan4" "$WS/config"
 cp -R "$ROOT_DIR/examples/nodejs" "$WS/scan4/src"
-# gradle-properties comes from a workspace path in the same policy, so one
-# Job carries a Secret mount and a workspace file mount.
-printf 'org.gradle.daemon=false\n' > "$WS/config/gradle.properties"
-jq --arg gp "$WS/config/gradle.properties" \
+# gradle-init-script comes from a workspace path in the same policy, so one
+# Job carries Secret mounts and a workspace file mount.
+printf '// kind\n' > "$WS/config/init.gradle"
+jq --arg gi "$WS/config/init.gradle" \
     '.caller_mounts = {"maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}},
-                       "gradle-properties": $gp}' "$WORK/policy.json" > "$WORK/policy-secret.json"
+                       "gradle-properties": {"secret": {"name": "scan-gradle", "key": "gradle.properties"}},
+                       "gradle-init-script": $gi}' "$WORK/policy.json" > "$WORK/policy-secret.json"
 set +e
 runner source --policy "$WORK/policy-secret.json" --scan-id kind4 --scan-dir "$WS/scan4" --source "$WS/scan4/src" \
     --project demo --version 1.0 > "$WORK/secret.json" 2> "$WORK/secret.log"
 rc=$?
 set -e
-[ "$rc" = 0 ] && pass "a scan with a Secret settings file and a workspace settings file exits 0" \
+[ "$rc" = 0 ] && pass "a scan with Secret settings files and a workspace settings file exits 0" \
     || fail "Secret settings scan exit $rc" "$(cat "$WORK/secret.json"; tail -20 "$WORK/secret.log")"
 grep -q '^\[cdxgen\] .*maven: using the mounted settings.xml' "$WORK/secret.log" \
     && pass "stage 1 found the settings file from the Secret" \
     || fail "stage 1 did not find the mounted settings.xml" "$(grep '^\[cdxgen\]' "$WORK/secret.log" | head -20)"
+gradle_entries="$(jq -c '[.caller_config.entries[]? | select(.role | startswith("gradle-")) | [.role, .status, .reason]]' \
+    "$WORK/secret.json" 2>/dev/null || true)"
+[ "$gradle_entries" = '[["gradle-properties","not_used","no-gradle-build"],["gradle-init-script","not_used","no-gradle-build"]]' ] \
+    && pass "stage 1 found gradle.properties from the Secret and init.gradle from the workspace" \
+    || fail "Gradle settings files: ${gradle_entries:-no caller_config}" "$(jq -c '.caller_config' "$WORK/secret.json" 2>/dev/null)"
 # The workspace is searched as root on the kind node (it is the node's /ws),
 # so a file the host user cannot read is searched too. grep exits 1 when
 # nothing matches; any other status (an unreadable file) fails the check.
@@ -297,7 +307,7 @@ waited="$(jq '(.stages.stage1.ended_at | fromdateiso8601) - (.stages.stage1.star
     || fail "the mount problem took ${waited}s"
 left="$(live_pods bomlens.engine/scan=kind5)"
 [ "$left" = 0 ] && pass "a Pod waiting for a missing Secret key is removed" || fail "$left Pods left" "$(kubectl get pods -n "$NS")"
-kubectl delete secret scan-maven -n "$NS" >/dev/null
+kubectl delete secret scan-maven scan-gradle -n "$NS" >/dev/null
 
 echo "== cancel =="
 mkdir -p "$WS/scan3"

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The engine runner takes a key of a Kubernetes Secret, as a `SecretRef`, as the source of the `caller_mounts` roles `gradle-properties`, `gradle-init-script` and `gradle-init-script-kts` too, mounted in stage 1 as for the Maven settings roles. Gradle reads the file through the scan's own Gradle user home, which links to the mount, and `caller_config` reports it as for a workspace path. The `gradle-init` folder role still takes a workspace path only ([engine runner](docs/reference/engine-runner.md#settings-files-from-a-secret)).
+
 ## [v1.18.0] - 2026-12-25
 
 ### Added

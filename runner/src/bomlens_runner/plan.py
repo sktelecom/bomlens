@@ -51,11 +51,12 @@ SETTINGS_ROLES = (
 GRADLE_USER_CACHE_ROLES = ("gradle-cache", "gradle-wrapper")
 # The settings roles whose source may be a Kubernetes Secret key as well as a
 # workspace path (RunnerPolicy caller_mounts): one file that stage 1 reads
-# where it is mounted. The Gradle file roles are not among them: stage 1
-# copies those files into the Gradle user home, which can be on the workspace
-# volume. A folder role is never one.
-SECRET_FILE_ROLES = ("maven-settings", "maven-settings-security")
+# where it is mounted. Maven reads its files there; Gradle reads its files
+# through the scan's own Gradle user home under /tmp, which links to them, so
+# nothing is copied out of the mount. A folder role (gradle-init and the
+# caches) is never one.
 GRADLE_FILE_ROLES = ("gradle-properties", "gradle-init-script", "gradle-init-script-kts")
+SECRET_FILE_ROLES = ("maven-settings", "maven-settings-security") + GRADLE_FILE_ROLES
 STAGE_ROLES = {
     1: frozenset(("source", "output", "plan-file", "guard-state", "cache-maven", "cache-gradle") + SETTINGS_ROLES
                  + GRADLE_USER_CACHE_ROLES),

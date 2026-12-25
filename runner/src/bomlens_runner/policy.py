@@ -268,15 +268,11 @@ class RunnerPolicy:
             object.__setattr__(self, "log_mask_values", check_mask_values(self.log_mask_values))
         except ValueError as exc:
             raise PolicyError(str(exc)) from None
-        from .plan import CALLER_ROLES, GRADLE_FILE_ROLES, SECRET_FILE_ROLES
+        from .plan import CALLER_ROLES, SECRET_FILE_ROLES
         for role, source in self.caller_mounts.items():
             if role not in CALLER_ROLES:
                 raise PolicyError(f"mount role {role} is not one the caller provides")
             if isinstance(source, SecretRef):
-                if role in GRADLE_FILE_ROLES:
-                    raise PolicyError(f"mount role {role} takes a workspace path, not a Secret: the engine copies "
-                                      "Gradle settings files into the Gradle user home rather than reading them "
-                                      "where they are mounted")
                 if role not in SECRET_FILE_ROLES:
                     raise PolicyError(f"mount role {role} is not a file role; it cannot come from a Secret")
             elif not isinstance(source, (str, os.PathLike)) or not os.fspath(source):
