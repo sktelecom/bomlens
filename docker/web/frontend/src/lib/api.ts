@@ -76,6 +76,9 @@ export interface ComponentItem {
    *  purl and no CPE, so no vulnerability database can be asked about it — a clean
    *  vulnerability result does not cover this row. */
   presenceOnly?: boolean;
+  /** Version read only from the compiler mark ("GCC: (GNU) x.y") in the binaries. It says what built
+   *  them, not that the compiler is installed. Its vulnerabilities are still matched. */
+  compilerMarkOnly?: boolean;
   /** SCANOSS file-match confidence (e.g. "100%"), shown read-only on vendored rows. */
   matchConfidence?: string;
   /** Worst severity of the vulnerabilities affecting this component (Risk). */

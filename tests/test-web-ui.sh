@@ -2117,6 +2117,30 @@ then
 else
     fail "component fields or dependents are wrong (see assertion above)"
 fi
+echo "== compilerMarkOnly flag (sbom_summary) =="
+cat > "$OUT/cmark_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"bom-ref":"root","name":"cmark","version":"1.0"}},
+ "components":[
+   {"name":"gcc","version":"12.2.0","purl":"pkg:generic/gcc@12.2.0","properties":[{"name":"bomlens:evidenceGrade","value":"compiler-mark"}]},
+   {"name":"libx.so","properties":[{"name":"bomlens:evidenceGrade","value":"presence-only"}]},
+   {"name":"zlib","version":"1.3","purl":"pkg:generic/zlib@1.3"}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+rows = {r["name"]: r for r in server.sbom_summary("cmark_1.0")["componentList"]}
+assert rows["gcc"]["compilerMarkOnly"] is True and rows["gcc"]["presenceOnly"] is False, rows["gcc"]
+assert rows["libx.so"]["compilerMarkOnly"] is False and rows["libx.so"]["presenceOnly"] is True, rows["libx.so"]
+assert rows["zlib"]["compilerMarkOnly"] is False and rows["zlib"]["presenceOnly"] is False, rows["zlib"]
+PY
+then
+    pass "rows carry compilerMarkOnly apart from presenceOnly"
+else
+    fail "compilerMarkOnly flag is wrong (see assertion above)"
+fi
 echo "== EOL flag surfaced + counted (sbom_summary) =="
 # enrich-eol.sh writes bomlens:eol / bomlens:eol:date on mapped components.
 # sbom_summary must surface them per-row (eol/eolDate) and aggregate: eolCount =
