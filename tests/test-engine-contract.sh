@@ -1410,6 +1410,140 @@ else
         || fail "unreachable image: rc $rc, $(jq -c .run "$IMG/bad/bomlens-result.json" 2>&1)" "$(tail -6 "$IMG/bad.log")"
 fi
 
+echo "== IMAGE mode with registry credentials (BOMLENS_REGISTRY_AUTH_FILE) =="
+# The engine runner's registry-auth role: a Docker config.json. Stubs record
+# the DOCKER_CONFIG each call of syft and Trivy got: only the reads of the
+# image may have it. The credentials are made up, on hosts under .example.
+RA="$WORK/registry-auth"; mkdir -p "$RA/bin" "$RA/conf"
+cat > "$RA/bin/syft" <<'STUB'
+#!/bin/bash
+printf 'syft %s\n' "${DOCKER_CONFIG:-<none>}" >> "$RA_CALLS"
+case "$1:${DOCKER_CONFIG:+auth}" in
+    registry:registry.corp.example/denied:1:*) echo "GET https://registry.corp.example/v2/denied/manifests/1: UNAUTHORIZED: authentication required" >&2; exit 1 ;;
+    registry:registry.corp.example/missing:1:*) echo "GET https://registry.corp.example/v2/missing/manifests/1: MANIFEST_UNKNOWN: manifest unknown" >&2; exit 1 ;;
+    registry:nohost.corp.example/app:1:*) echo 'Get "https://nohost.corp.example/v2/": dial tcp: lookup nohost.corp.example: no such host' >&2; exit 1 ;;
+    registry:tls.corp.example/app:1:*) echo 'Get "https://tls.corp.example/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority' >&2; exit 1 ;;
+esac
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"type":"container","name":"x"}},"components":[{"type":"library","name":"libc6","version":"2.36-9","purl":"pkg:deb/debian/libc6@2.36-9","licenses":[{"license":{"name":"sha256:40c7e1f2118531f038ca22999bd976901254e1bc5cd1b0f0211bdd064c599987"}}]}]}\n'
+STUB
+cat > "$RA/bin/trivy" <<'STUB'
+#!/bin/bash
+printf 'trivy-%s %s\n' "$1" "${DOCKER_CONFIG:-<none>}" >> "$RA_CALLS"
+[ "${1:-}" = version ] && { echo '{"Version":"0.0.0-stub"}'; exit 0; }
+out=""; prev=""; for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo '{"components":[{"name":"libc6","purl":"pkg:deb/debian/libc6@2.36-9","licenses":[{"license":{"id":"LGPL-2.1-only"}}]}]}' > "$out"
+exit 0
+STUB
+printf '#!/bin/sh\nexit 1\n' > "$RA/bin/docker"
+chmod +x "$RA/bin/syft" "$RA/bin/trivy" "$RA/bin/docker"
+RA_ENTRY="$RA/entrypoint-nosock.sh"
+sed "s#/var/run/docker.sock#$RA/no-docker.sock#g" "$ENTRY" > "$RA_ENTRY"
+RA_PASS="pull-pass-0451"
+RA_AUTH="$(printf 'scanner:%s' "$RA_PASS" | base64)"
+ra_conf() {  # ra_conf <name> <json>: a folder with config.json
+    mkdir -p "$RA/conf/$1"; printf '%s\n' "$2" > "$RA/conf/$1/config.json"; printf '%s' "$RA/conf/$1"
+}
+ra_run() {  # ra_run <dir> <image> [VAR=value ...]
+    local d="$1" t="$2"; shift 2; mkdir -p "$d"; : > "$d/calls"
+    ( cd "$d" && env PATH="$RA/bin:$WORK/bin:$PATH" RA_CALLS="$d/calls" MODE=IMAGE TARGET_IMAGE="$t" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false \
+        "$@" bash "$RA_ENTRY" ) > "$d.log" 2>&1
+}
+ra_cc() { jq -c '.caller_config' "$1/bomlens-result.json" 2>/dev/null; }
+OK_DIR="$(ra_conf ok "{\"auths\":{\"registry.corp.example\":{\"auth\":\"$RA_AUTH\"},\"https://index.docker.io/v1/\":{\"identitytoken\":\"identity-token-55aa\"}}}")"
+D="$WORK/ra-applied"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/config.json"
+rc=$?
+[ "$rc" = 0 ] && [ "$(sed -n 1p "$D/calls")" = "syft $OK_DIR" ] \
+    && grep -qx "trivy-image $OK_DIR" "$D/calls" \
+    && [ "$(grep -c "$OK_DIR" "$D/calls")" = 2 ] && grep -qx 'trivy-version <none>' "$D/calls" \
+    && [ "$(ra_cc "$D")" = '{"required":false,"entries":[{"role":"registry-auth","status":"applied","reason":null,"hosts":["index.docker.io","registry.corp.example"]}]}' ] \
+    && grep -q 'registry credentials for index.docker.io, registry.corp.example' "$D.log" \
+    && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+    && pass "accepted credentials: DOCKER_CONFIG reaches syft's and Trivy's reads of the image only, and caller_config names the hosts" \
+    || fail "registry-auth applied: rc $rc, calls $(tr '\n' ';' < "$D/calls"), cc $(ra_cc "$D")" "$(schema_errors "$D/bomlens-result.json")$(tail -4 "$D.log")"
+! grep -rqF -e "$RA_PASS" -e "$RA_AUTH" -e scanner -e identity-token-55aa "$D.log" "$D/bomlens-result.json" "$D/demo_1.0_bom.json" \
+    && pass "no credential and no user name in the log, the manifest or the SBOM" \
+    || fail "a credential was written out: $(grep -rlF -e "$RA_PASS" -e "$RA_AUTH" -e scanner -e identity-token-55aa "$D.log" "$D" 2>&1 | tr '\n' ' ')"
+
+# A refused file, not required: the image is read without the credentials.
+for case in creds-store:'{"auths":{"r.example":{}},"credsStore":"desktop"}' \
+            cred-helpers:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\"}},\"credHelpers\":{\"r.example\":\"ecr-login\"}}" \
+            no-auths:"{\"r.example\":{\"auth\":\"$RA_AUTH\"}}" not-json:'not json' \
+            auth-invalid:'{"auths":{"r.example":{"auth":"bm9jb2xvbg=="}}}' no-credentials:'{"auths":{"r.example":{}}}' \
+            key-conflict:"{\"auths\":{\"a.example\":{\"auth\":\"$RA_AUTH\"}},\"Auths\":{\"b.example\":{\"auth\":\"$RA_AUTH\"}}}"; do
+    name="${case%%:*}"; json="${case#*:}"
+    dir="$(ra_conf "$name" "$json")"
+    D="$WORK/ra-$name"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json"
+    rc=$?
+    [ "$rc" = 0 ] && [ "$(jq -c '.caller_config.entries[0] | [.status, .reason, has("hosts")]' "$D/bomlens-result.json" 2>/dev/null)" = "[\"refused\",\"registry-auth-$name\",false]" ] \
+        && ! grep -q "$dir" "$D/calls" && grep -q "registry credentials were not applied (registry-auth: refused (registry-auth-$name))" "$D.log" \
+        && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+        && pass "a config file with $name is refused with its reason, and the image is read without it" \
+        || fail "refused $name: rc $rc, $(ra_cc "$D"), calls $(tr '\n' ';' < "$D/calls")" "$(tail -3 "$D.log")"
+done
+# syft and Trivy (Go) match a key whatever its case: CredsStore and
+# CredHelpers are refused as credsStore and credHelpers are, a key given twice
+# under two spellings is a conflict, and Auths with Auth is read as auths.
+for case in creds-store:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\"}},\"CredsStore\":\"desktop\"}" \
+            cred-helpers:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\"}},\"CREDHELPERS\":{\"r.example\":\"ecr-login\"}}" \
+            key-conflict:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\",\"Auth\":\"$RA_AUTH\"}}}" \
+            key-non-ascii:"{\"auths\":{\"r.example\":{\"auth\":\"$RA_AUTH\",\"\u0131dentitytoken\":\"tok-1234\"}}}"; do
+    name="${case%%:*}"; dir="$(ra_conf "case-$name" "${case#*:}")"
+    D="$WORK/ra-case-$name"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json"
+    [ "$(jq -c '.caller_config.entries[0] | [.status, .reason]' "$D/bomlens-result.json" 2>/dev/null)" = "[\"refused\",\"registry-auth-$name\"]" ] \
+        && ! grep -q "$dir" "$D/calls" \
+        && pass "a key spelt in another case is read as Go reads it: refused as $name" \
+        || fail "case $name: $(ra_cc "$D")"
+done
+dir="$(ra_conf case-auths "{\"Auths\":{\"registry.corp.example\":{\"Auth\":\"$RA_AUTH\"}}}")"
+D="$WORK/ra-case-auths"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json"
+[ "$(jq -c '.caller_config.entries[0] | [.status, .hosts]' "$D/bomlens-result.json")" = '["applied",["registry.corp.example"]]' ] \
+    && grep -qx "syft $dir" "$D/calls" && pass "Auths and Auth in another case are read as auths and auth" \
+    || fail "case Auths: $(ra_cc "$D")"
+D="$WORK/ra-name"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/../ok/other.json"
+[ "$(jq -c '.caller_config.entries[0] | [.status, .reason]' "$D/bomlens-result.json")" = '["refused","registry-auth-file-name"]' ] \
+    && pass "a file not named config.json is refused: DOCKER_CONFIG names a folder, and the tools read config.json there" \
+    || fail "file name: $(ra_cc "$D")"
+D="$WORK/ra-missing-file"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$RA/conf/none/config.json"
+[ "$(jq -c '.caller_config.entries[0] | [.status, .reason]' "$D/bomlens-result.json")" = '["not_found",null]' ] \
+    && pass "a file that is not there is not_found" || fail "missing file: $(ra_cc "$D")"
+
+# Required: a file not applied stops the run before the image is read.
+dir="$RA/conf/creds-store"
+D="$WORK/ra-required-refused"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$dir/config.json" BOMLENS_REQUIRE_CALLER_CONFIG=true
+rc=$?
+[ "$rc" = 1 ] && [ ! -s "$D/calls" ] \
+    && [ "$(jq -c '[.run.status, ([.steps[] | select(.id=="caller-config")][0] | [.status, .reason, .detail]), .caller_config.required]' "$D/bomlens-result.json")" = '["failed",["failed","not_applied","registry-auth: refused (registry-auth-creds-store)"],true]' ] \
+    && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+    && pass "with BOMLENS_REQUIRE_CALLER_CONFIG a refused file fails the run before syft runs" \
+    || fail "required refused: rc $rc, calls $(tr '\n' ';' < "$D/calls"), $(jq -c '[.run, .steps]' "$D/bomlens-result.json" 2>&1)"
+D="$WORK/ra-required-ok"; ra_run "$D" registry:registry.corp.example/app:1 BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/config.json" BOMLENS_REQUIRE_CALLER_CONFIG=1
+[ "$(jq -c '[.run.status, ([.steps[] | select(.id=="caller-config")][0].status), .caller_config.required]' "$D/bomlens-result.json")" = '["succeeded","ok",true]' ] \
+    && pass "with BOMLENS_REQUIRE_CALLER_CONFIG applied credentials record caller-config ok" \
+    || fail "required ok: $(jq -c '[.run, .caller_config]' "$D/bomlens-result.json" 2>&1)"
+
+# Why the image could not be read, for the caller to tell which to fix.
+for case in denied:registry-auth-denied:registry.corp.example/denied:1 missing:image-not-found:registry.corp.example/missing:1 \
+            unreachable:registry-unreachable:nohost.corp.example/app:1 tls:registry-tls:tls.corp.example/app:1; do
+    name="${case%%:*}"; rest="${case#*:}"; want="${rest%%:*}"; img="${rest#*:}"
+    D="$WORK/ra-read-$name"; ra_run "$D" "registry:$img" BOMLENS_REGISTRY_AUTH_FILE="$OK_DIR/config.json"
+    rc=$?
+    [ "$rc" = 1 ] && [ "$(jq -c '[.run.status, .input.image.read_error, .caller_config.entries[0].status]' "$D/bomlens-result.json")" = "[\"failed\",\"$want\",\"applied\"]" ] \
+        && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+        && pass "an image syft could not read records input.image.read_error $want" \
+        || fail "read error $name: rc $rc, $(jq -c '[.run.status, .input.image]' "$D/bomlens-result.json" 2>&1)" "$(tail -3 "$D.log")"
+done
+grep -q 'give the CA bundle in BOMLENS_EXTRA_CA_CERTS' "$WORK/ra-read-tls.log" \
+    && pass "an untrusted registry certificate points to BOMLENS_EXTRA_CA_CERTS" || fail "tls message" "$(tail -3 "$WORK/ra-read-tls.log")"
+grep -q 'the registry refused access with the registry credentials given (BOMLENS_REGISTRY_AUTH_FILE)' "$WORK/ra-read-denied.log" \
+    && pass "a refused login with credentials given says to check them" || fail "denied message" "$(tail -3 "$WORK/ra-read-denied.log")"
+D="$WORK/ra-read-plain"; ra_run "$D" registry:registry.corp.example/denied:1
+[ "$(jq -c '[.input.image.read_error, .caller_config]' "$D/bomlens-result.json")" = '["registry-auth-denied",null]' ] \
+    && grep -q 'Sign in with SYFT_REGISTRY_AUTH_USERNAME' "$D.log" && grep -qx 'syft <none>' "$D/calls" \
+    && pass "without the file: no caller_config, no DOCKER_CONFIG, and a refused login still says registry-auth-denied" \
+    || fail "no file: $(jq -c '[.input.image, .caller_config]' "$D/bomlens-result.json" 2>&1)"
+
 echo "== a lock-less Poetry SBOM whose pins could not be resolved further =="
 D="$(new_run poetry-analyze)"
 jq '.metadata.properties = ((.metadata.properties // []) + [{"name":"bomlens:pipeline-step-failed","value":"poetry-graph"}])' "$D/demo_1.0_bom.json" > "$D/supplier.json" && rm -f "$D/demo_1.0_bom.json"
@@ -1902,9 +2036,9 @@ else
     ( cd "$D" && env PATH="$IMG/bin:$WORK/bin:$PATH" MODE=IMAGE TARGET_IMAGE=registry.example/denied:1 SYFT_ARGV_LOG="$D/argv" \
         PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$D" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
         UPLOAD_ENABLED=false GENERATE_SECURITY=false bash "$PIN/entry-nosock.sh" ) > "$D.log" 2>&1
-    [ "$(pin_image "$D")" = '{"reference":"registry.example/denied:1","source":null,"digest":null,"platform":null}' ] \
+    [ "$(pin_image "$D")" = '{"reference":"registry.example/denied:1","source":null,"digest":null,"platform":null,"read_error":"registry-auth-denied"}' ] \
         && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
-        && pass "a run that stopped before syft read the image records the reference only" \
+        && pass "a run that stopped before syft read the image records the reference only, and why" \
         || fail "failed run: image $(pin_image "$D")"
 fi
 D="$(new_run pin-not-image)"; run_engine "$D" "$ROOT_DIR/docker/lib"

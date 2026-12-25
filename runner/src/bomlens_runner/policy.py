@@ -138,7 +138,7 @@ RUNNER_OWNED = frozenset((
     "BOMLENS_STAGE1_LOG", "BOMLENS_STAGE1_REUSED", "BOMLENS_STAGE1_REASON", "BOMLENS_GUARD_ID",
     "BOMLENS_GUARD_RESTORE_ONLY", "TARGET_IMAGE", "UPLOAD_ENABLED", "DEEP_LICENSE", "DEEP_CVE",
     "TRIVY_CACHE_DIR", "GRYPE_DB_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
-    "BOMLENS_CALLER_CONFIG_ROLES", "BOMLENS_REQUIRE_CALLER_CONFIG",
+    "BOMLENS_CALLER_CONFIG_ROLES", "BOMLENS_REQUIRE_CALLER_CONFIG", "BOMLENS_REGISTRY_AUTH_FILE",
 ))
 # Names whose value is a credential. They are taken only as a SecretRef, so
 # the value is never written into a Job.
@@ -214,6 +214,8 @@ class RunnerPolicy:
     # maven-settings, ...): a folder or file under the workspace volume, or,
     # for a role in SECRET_FILE_ROLES, a SecretRef to one key of a Kubernetes
     # Secret in the Job's namespace, which only the Kubernetes backend mounts.
+    # registry-auth (IMAGE_SCAN_ROLES), a Docker config file for the registry
+    # of an image scan, takes either too; a source scan does not mount it.
     caller_mounts: Mapping[str, "Path | SecretRef"] = field(default_factory=dict)
     # A PEM file of extra CA certificates under the workspace volume, for a
     # proxy that inspects TLS. An image scan, and stage 1 and stage 2 of a
@@ -268,20 +270,23 @@ class RunnerPolicy:
             object.__setattr__(self, "log_mask_values", check_mask_values(self.log_mask_values))
         except ValueError as exc:
             raise PolicyError(str(exc)) from None
-        from .plan import CALLER_ROLES, SECRET_FILE_ROLES
+        from .plan import CALLER_ROLES, IMAGE_SCAN_ROLES, SECRET_FILE_ROLES
         for role, source in self.caller_mounts.items():
-            if role not in CALLER_ROLES:
+            if role not in CALLER_ROLES and role not in IMAGE_SCAN_ROLES:
                 raise PolicyError(f"mount role {role} is not one the caller provides")
             if isinstance(source, SecretRef):
-                if role not in SECRET_FILE_ROLES:
+                if role not in SECRET_FILE_ROLES and role not in IMAGE_SCAN_ROLES:
                     raise PolicyError(f"mount role {role} is not a file role; it cannot come from a Secret")
             elif not isinstance(source, (str, os.PathLike)) or not os.fspath(source):
                 raise PolicyError(f"mount role {role} needs a workspace path or a SecretRef")
 
     @property
     def secret_mount_roles(self) -> tuple[str, ...]:
-        """The caller roles whose source is a Kubernetes Secret key."""
-        return tuple(sorted(r for r, s in self.caller_mounts.items() if isinstance(s, SecretRef)))
+        """The source scan roles whose source is a Kubernetes Secret key (an
+        image scan role is not mounted in a source scan)."""
+        from .plan import IMAGE_SCAN_ROLES
+        return tuple(sorted(r for r, s in self.caller_mounts.items()
+                            if isinstance(s, SecretRef) and r not in IMAGE_SCAN_ROLES))
 
     @property
     def stage1_allowed(self) -> tuple[str, ...]:

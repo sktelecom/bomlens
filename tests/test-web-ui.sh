@@ -2499,6 +2499,13 @@ assert c("manifest for ghcr.io/x/y:9 not found: manifest unknown") == "notfound"
 assert c("pull access denied for x, repository does not exist or may require 'docker login'") == "auth"
 assert c("unauthorized: authentication required\nmanifest unknown") == "auth"
 assert c("dial tcp: lookup registry.example.com: no such host") == "dns"
+# The scanner's "could not be reached" line: a missing host stays a host
+# problem, a refused connection says the registry could not be reached.
+_u = "[ERROR] syft could not read the image registry:r.example/a:1: the registry could not be reached. Check the registry host."
+assert server.summarize_image_error_block(_u + "\ndial tcp: lookup r.example: no such host").endswith("the registry host could not be found.")
+assert server.summarize_image_error_block(_u + "\nconnect: connection refused").endswith("the registry could not be reached.")
+_t = "[ERROR] syft could not read the image registry:r.example/a:1: the registry's TLS certificate is not trusted. Behind a proxy that inspects TLS, give the CA bundle in BOMLENS_EXTRA_CA_CERTS."
+assert server.summarize_image_error_block(_t + "\nx509: certificate signed by unknown authority").endswith("a proxy or certificate check blocked the connection.")
 assert "x_1.0_completeness.json".endswith(server.ARTIFACT_SUFFIXES)
 assert "SBOM_FILE_EMPTY" in server.KNOWN_ERROR_CODES and "SBOM_JSON_TRUNCATED" in server.KNOWN_ERROR_CODES and "SBOM_NOT_RECOGNIZED" in server.KNOWN_ERROR_CODES
 PY

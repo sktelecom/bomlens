@@ -306,6 +306,9 @@ class KubernetesBackend:
         self.clock, self.sleep = clock, sleep
         self.reset_ownership = options.reset_ownership
         self.secret_mounts = True
+        #: Whether a non-root container can read a Secret file: the kubelet
+        #: gives it to the Pod's fsGroup (0440) only when fs_group is set.
+        self.secret_group_read = options.fs_group is not None
         ns = quote(options.namespace, safe="")
         self._jobs = f"/apis/batch/v1/namespaces/{ns}/jobs"
         self._pods = f"/api/v1/namespaces/{ns}/pods"

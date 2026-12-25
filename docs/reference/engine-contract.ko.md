@@ -26,7 +26,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `data_sources.trivy_db` | 취약점 스캔이 돌았을 때 Trivy 데이터베이스의 스키마 버전, `updated_at`, `downloaded_at` |
 | `data_sources.go_vulndb` | Go 취약점 데이터베이스를 읽었을 때 그 데이터베이스의 `updated_at` |
 | `outputs[]` | 실행이 쓴 파일마다 `role`, `path`(출력 폴더 기준 상대 경로), `sha256`, `bytes` |
-| `caller_config` | 실행 계획이나 CLI로 실행한 소스 스캔에서 1단계에 설정 파일을 마운트했을 때, 1단계가 파일마다 어떻게 처리했는지([호출자 설정](#호출자-설정) 참고). 마운트한 설정 파일이 없으면 이 필드가 없습니다 |
+| `caller_config` | 실행 계획이나 CLI로 실행한 소스 스캔에서 1단계에 설정 파일을 마운트했을 때, 1단계가 파일마다 어떻게 처리했는지([호출자 설정](#호출자-설정) 참고). 레지스트리 인증 정보를 받은 이미지 스캔이면 그 처리 결과([레지스트리 인증 정보](#레지스트리-인증-정보)). 마운트한 설정 파일이 없으면 이 필드가 없습니다 |
 
 ## 실행 상태
 
@@ -175,6 +175,9 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `digest` | `registry`이면 읽은 이미지의 매니페스트 다이제스트(플랫폼 하나), `daemon`과 `unknown`이면 그 저장소에 대해 기록된 저장소 다이제스트입니다. 다중 플랫폼 이미지라면 인덱스의 다이제스트이며, 데몬과 레지스트리에서 같은 내용을 가리킵니다. 아카이브는 파일을 그대로 읽으므로 `null`이고, 다이제스트를 알아낼 수 없을 때도 `null`입니다. 저장소 다이제스트가 없는 경우(로컬에서 빌드하고 푸시하지 않은 이미지), 일반 이미지 이름이 아닌 경우, syft의 소스 기록을 쓰지 못한 경우가 여기에 해당합니다. 이때 두 번째 읽기는 받은 참조를 그대로 쓰고, 로그에 그 사실을 남깁니다 |
 | `platform` | 읽은 이미지의 `os/architecture[/variant]`, 알 수 없으면 `null`입니다. variant는 syft의 `architectureVariant`를 쓰고, 없으면 이미지 설정의 `variant`를 씁니다(Docker는 arm64 이미지에 `v8`을 적습니다) |
 | `index_digest` | `registry`일 때만, 참조가 가리킨 이미지 인덱스(매니페스트 목록)의 다이제스트가 `digest`와 다르면 적습니다 |
+| `read_error` | syft가 이미지를 읽지 못했을 때만 적고, syft의 오류로 판단한 원인입니다. `registry-auth-denied`(레지스트리가 접근을 거부했거나 로그인을 요구함. 인증 정보를 확인합니다), `registry-tls`(레지스트리의 TLS 인증서를 신뢰할 수 없음. TLS를 검사하는 프록시 뒤이거나 자체 CA를 쓰는 레지스트리라면 CA 번들을 `BOMLENS_EXTRA_CA_CERTS`로 줍니다), `registry-unreachable`(레지스트리가 응답하지 않음. 호스트 이름, 네트워크, 프록시를 확인합니다), `image-not-found`(그 이름이나 태그의 이미지가 없음), `archive-unreadable`(아카이브가 없거나 그 형식이 아님), `read-failed`(그 밖의 오류)입니다. 이때 실행은 `failed`입니다 |
+
+로그인이 필요한 레지스트리의 이미지는 Docker 설정 파일로 인증 정보를 받습니다([레지스트리 인증 정보](#레지스트리-인증-정보)).
 
 ## 실행 계획
 
@@ -243,7 +246,7 @@ CycloneDX 1.7 SBOM을 계획하려면 `MODE=PLAN`에 `CYCLONEDX_SPEC_VERSION`(`1
 | `not_found` | `BOMLENS_CALLER_CONFIG_ROLES`에 적었는데 역할의 대상 경로에 파일이 없음 | `empty-folder`: `gradle-init` 폴더에 `*.gradle`이나 `*.gradle.kts` 파일이 없음 |
 | `unreadable` | 대상 경로에 있지만 1단계가 읽을 수 있는 파일이 아님 | `not-a-file`(`gradle-init`은 `not-a-folder`), `no-read-permission` |
 | `ignored` | 찾았고 읽을 수 있지만 쓰지 않음 | `already-present`: Gradle 사용자 홈에 같은 이름의 사용자 파일이 있어 그 파일을 씀, `home-not-writable`, `link-failed`: 스캔 전용 Gradle 홈을 만들지 못했거나 파일을 링크하지 못함, `not-reached`: 1단계가 Gradle 단계 전에 멈춤, `project-npmrc-insecure-registry`, `project-npm-unresolved`, `project-pnpm-tls`, `project-pnpm-unverified`, `no-ca-bundle`: 프로젝트의 npm이나 pnpm 설정, 또는 이미지 때문에 npm 사용자 설정을 쓰지 않음([npm 사용자 설정](#npm-사용자-설정)) |
-| `refused` | 내용이 검사에서 거부되어 1단계가 쓰지 않음. 이 상태는 `npm-userconfig`만 냅니다([npm 사용자 설정](#npm-사용자-설정)) | `npmrc-unscoped-token`, `npmrc-strict-ssl-off`, `npmrc-tls-override`, `npmrc-registry-insecure`, `npmrc-proxy`, `npmrc-registry-invalid`, `npmrc-auth-invalid`, `npmrc-unsupported-key` |
+| `refused` | 내용이 검사에서 거부되어 1단계가 쓰지 않음. 이 상태는 `npm-userconfig`와, 이미지 스캔의 `registry-auth`만 냅니다([npm 사용자 설정](#npm-사용자-설정), [레지스트리 인증 정보](#레지스트리-인증-정보)) | `npmrc-unscoped-token`, `npmrc-strict-ssl-off`, `npmrc-tls-override`, `npmrc-registry-insecure`, `npmrc-proxy`, `npmrc-registry-invalid`, `npmrc-auth-invalid`, `npmrc-unsupported-key`, `registry-auth-*` 사유 |
 | `not_mounted` | 1단계에 닿지 않음. 1단계가 시작하지 못했을 때 엔진 실행기가 기록합니다 | `mount-problem`: 볼륨이 준비되지 않아 플랫폼이 1단계를 포기했을 때, 쿠버네티스 Secret에서 마운트한 역할(Secret이나 그 키가 없을 수 있음). `stage1-not-started`: 그 밖의 역할과 다른 시작 오류. `plan-unsupported`(1단계를 실행하지 않음) |
 
 컨테이너를 직접 실행하는 호출자도 1단계가 시작하지 못했으면 2단계 전에 출력 폴더에 기록(`{"version": 1, "required": <bool>, "entries": [...]}`)을 써서 `not_mounted`를 같은 방식으로 남길 수 있습니다. 2단계는 위 표의 필드와 값만 받습니다.
@@ -282,6 +285,43 @@ npm이 알려 준 설정은 읽기만 하고 로그에 남기지 않습니다. �
 `BOMLENS_REQUIRE_CALLER_CONFIG`를 주면, 거부된 파일은 적용되지 않은 다른 파일과 마찬가지로 1단계를 멈추고(종료 코드 78) 실행을 실패로 끝냅니다. 값에는 환경 변수를 쓸 수 있고(`//npm.example.com/:_authToken=${NPM_TOKEN}`), npm이 1단계의 환경에서 값을 채웁니다. 하지만 1단계는 실행 계획에 적힌 변수만 받으므로 토큰은 파일에 직접 넣습니다.
 
 저장하는 1단계 로그는 호출자가 쓰는 파일(`BOMLENS_STAGE1_LOG`)이므로 가리는 일도 호출자 몫입니다. [엔진 실행기](engine-runner.ko.md#1단계-로그)는 파일을 쓰기 전에 가립니다. CLI도 보관하는 사본을 같은 방식으로 가립니다.
+
+### 레지스트리 인증 정보
+
+로그인이 필요한 레지스트리의 이미지를 스캔할 때(`MODE=IMAGE`) 인증 정보는 Docker 설정 파일 `config.json`으로 받고, 그 경로는 `BOMLENS_REGISTRY_AUTH_FILE`에 적습니다. [엔진 실행기](engine-runner.ko.md#이미지-스캔의-레지스트리-인증-정보)는 `registry-auth` 역할을 `/bomlens-settings/registry/config.json`에 읽기 전용으로 마운트하고 이 변수를 정합니다. 인증 정보 자체는 환경 변수에 넣지 않습니다. 엔진은 이미지를 읽기 전에 파일을 검사합니다. 검사를 통과하면 syft의 이미지 읽기와 Trivy의 이미지 읽기(`os-licenses`)를 시작할 때마다 `DOCKER_CONFIG`를 파일이 있는 폴더로 정합니다. 두 도구는 그 폴더의 `config.json`만 읽습니다. 다른 단계는 `DOCKER_CONFIG`를 받지 않으므로 취약점 스캔, 보강 단계의 조회 등 네트워크에 접속하는 다른 작업은 인증 정보를 보내지 않습니다. 컨테이너가 실행되는 동안에는 마운트를 뗄 수 없으므로 파일은 실행이 끝날 때까지 읽기 전용으로 마운트되어 있습니다. 이미지 스캔의 어떤 단계도 이미지 안의 코드를 실행하지 않고, 엔진은 파일을 어디에도 복사하지 않습니다.
+
+결과는 `caller_config`에 역할이 `registry-auth`인 항목 하나로 적습니다.
+
+```json
+"caller_config": {
+  "required": false,
+  "entries": [
+    {"role": "registry-auth", "status": "applied", "reason": null, "hosts": ["index.docker.io", "registry.example.com"]}
+  ]
+}
+```
+
+`hosts`는 파일을 적용했을 때만 있고, 파일에 인증 정보가 있는 레지스트리 호스트를 적습니다. `auths`의 키에서 스킴과 경로를 뺀 값을 소문자로 적습니다. syft와 Trivy는 Docker Hub의 인증 정보를 `docker login`이 쓰는 키인 `https://index.docker.io/v1/`에서 찾고, `index.docker.io` 키에서는 찾지 않습니다. 기록에는 둘 다 `index.docker.io`로 적습니다. 사용자 이름과 인증 정보는 매니페스트, 로그, 출력 어디에도 쓰지 않습니다. `applied`는 파일을 syft와 Trivy에 넘겼다는 뜻입니다. 레지스트리가 로그인을 받아들이지 않았다면 `input.image.read_error`가 `registry-auth-denied`로 알려 줍니다. `not_found`는 경로에 파일이 없는 경우이고, `unreadable`은 파일이 아니거나(`not-a-file`) 읽을 수 없는 경우(`no-read-permission`)입니다. 키는 syft와 Trivy가 읽는 대로 대소문자와 상관없이 비교합니다. `auths`의 항목은 `auth`(`user:password`의 base64), `username`과 `password`, `identitytoken`, `registrytoken` 중 하나가 있을 때 인정하고, 빈 항목은 건너뜁니다.
+
+| `reason`(`refused`) | 파일 상태 |
+|---|---|
+| `registry-auth-file-name` | 이름이 `config.json`이 아님. syft와 Trivy는 `DOCKER_CONFIG`가 가리키는 폴더에서 이 이름만 읽습니다 |
+| `registry-auth-too-large` | 1 MiB를 넘음 |
+| `registry-auth-not-json` | JSON 객체 하나가 아님 |
+| `registry-auth-key-conflict` | 한 객체 안에 대소문자만 다른 키가 둘 있거나 같은 키가 두 번 나옴. syft와 Trivy는 대소문자와 상관없이 키를 필드에 맞추고, 두 키 중 나중 것을 쓰거나 두 객체를 합치므로 검사한 대로 읽히지 않습니다 |
+| `registry-auth-key-non-ascii` | 객체 키에 ASCII가 아닌 문자가 있음. Go는 그중 일부(`ſ`, 켈빈 기호 등)를 ASCII 글자로 맞추므로 그런 키가 필드로 읽힐 수 있습니다 |
+| `registry-auth-creds-store` | 키의 대소문자와 상관없이 `credsStore`가 있음(`CredsStore`도 해당) |
+| `registry-auth-cred-helpers` | 키의 대소문자와 상관없이 `credHelpers`가 있음 |
+| `registry-auth-no-auths` | `auths` 객체가 없거나 비어 있음. `kubernetes.io/dockercfg` Secret의 키인 `.dockercfg` 파일은 호스트를 최상위에 두므로 이 사유로 거부됩니다 |
+| `registry-auth-host-invalid` | `auths`의 키가 레지스트리 호스트(`[scheme://]host[:port][/path]`)가 아님 |
+| `registry-auth-auth-invalid` | `auth`가 두 부분이 모두 비어 있지 않은 `user:password`의 base64가 아님 |
+| `registry-auth-no-credentials` | 인증 정보가 있는 `auths` 항목이 없음 |
+
+`credsStore`와 `credHelpers`는 syft와 Trivy가 인증 정보를 얻으려고 실행할 자격 증명 도우미 프로그램(`docker-credential-<이름>`)을 가리킵니다. 이미지에는 그런 프로그램이 없고, 스캔이 파일에 적힌 프로그램을 실행해서도 안 되므로 이런 파일은 일부만 쓰지 않고 통째로 거부합니다. 도우미를 설정하지 않은 `docker login`이 쓰는 방식, 그리고 `kubernetes.io/dockerconfigjson` Secret이 담는 방식대로 인증 정보를 `auths`에 직접 적습니다.
+
+적용되지 않은 파일은 그 사실을 기록하고, 이미지는 인증 정보 없이 읽습니다. 로그인이 필요한 레지스트리는 이 읽기를 거부합니다. `BOMLENS_REQUIRE_CALLER_CONFIG=true`(또는 `1`)를 주면 syft를 실행하기 전에 실행을 멈춥니다. `caller-config` 단계는 `failed`(`not_applied`, `detail`은 `registry-auth: refused (registry-auth-creds-store)` 같은 형태)이고, `required`는 `true`이며, 종료 코드는 1입니다. 이 설정을 주고 파일을 적용했다면 `caller-config`는 `ok`입니다.
+
+Docker 소켓을 마운트한 CLI 스캔에서는 syft가 일반 이미지 이름을 데몬에서 읽고, 데몬은 자기 로그인 정보로 이미지를 받습니다. 이때 파일은 레지스트리에서 직접 읽을 때만 쓰입니다. 엔진 실행기는 소켓을 마운트하지 않으므로 실행기의 이미지 스캔은 항상 레지스트리에서 읽습니다.
 
 ## 입력 지문
 

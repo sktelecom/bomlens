@@ -16,7 +16,9 @@ line after LogMasker has replaced:
 - every value the caller listed (RunnerPolicy.log_mask_values), wherever it
   appears and in any case, a URL also in the forms _url_forms lists, and the credential values read from the settings files the caller
   mounted (secret_values_from_settings), for a value printed without its name
-  (in an npm user config also what an _auth or _password value decodes to).
+  (in an npm user config also what an _auth or _password value decodes to),
+  and the credentials in an image scan's registry-auth file
+  (secret_values_from_docker_config).
 
 Each listed or read value is also masked in its URL-encoded and JSON-escaped
 forms. A value printed in another encoding (base64, for one) is not found,
@@ -325,6 +327,58 @@ def secret_values_from_settings(paths: Iterable[Path]) -> list[str]:
             for value in secret_values_from_text(text):
                 if value not in out:
                     out.append(value)
+    return out
+
+
+# Letters Go's encoding/json matches to an ASCII one when it matches a key to
+# a field (dotless i, dotted capital I, long s, Kelvin sign).
+_GO_FOLD = str.maketrans({"\u0131": "i", "\u0130": "i", "\u017f": "s", "\u212a": "k"})
+
+
+def _go_key(key: str) -> str:
+    return key.translate(_GO_FOLD).casefold()
+
+
+def _json_pairs(value: object) -> list[tuple[str, object]]:
+    """An object decoded with object_pairs_hook=list as its pairs; a JSON
+    array (a list of other values) or a scalar as none."""
+    if not isinstance(value, list):
+        return []
+    return [p for p in value if isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str)]
+
+
+def secret_values_from_docker_config(path: Path) -> list[str]:
+    """Credential values in a Docker config file (an image scan's
+    registry-auth): of each auths entry the auth value and what it decodes to
+    (user:password, and the password alone), password, identitytoken and
+    registrytoken. Keys are matched whatever their case, and a key given
+    twice gives both values, as syft and Trivy (Go's encoding/json) match
+    a key to a field whatever its case. A file that cannot be read or is
+    not such JSON adds nothing; the log rules still apply."""
+    text = _read_small(Path(path))
+    if text is None:
+        return []
+    try:
+        # Every object as its list of (key, value) pairs, duplicates kept.
+        doc = json.loads(text, object_pairs_hook=list)
+    except (ValueError, RecursionError):
+        return []
+    found: list[str] = []
+    for key, auths in _json_pairs(doc):
+        if _go_key(key) != "auths":
+            continue
+        for _, entry in _json_pairs(auths)[:256]:
+            for name, value in _json_pairs(entry):
+                name = _go_key(name)
+                if name in ("auth", "password", "identitytoken", "registrytoken") and isinstance(value, str):
+                    found.append(value)
+                    if name == "auth":
+                        found += _base64_secrets(value)
+    out: list[str] = []
+    for value in found:
+        value = value.strip()
+        if _usable(value) and value not in out:
+            out.append(value)
     return out
 
 

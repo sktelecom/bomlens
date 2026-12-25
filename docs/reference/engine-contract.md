@@ -26,7 +26,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 | `data_sources.trivy_db` | the Trivy database's schema version, `updated_at` and `downloaded_at`, when the vulnerability scan ran |
 | `data_sources.go_vulndb` | the Go vulnerability database's `updated_at`, when it was read |
 | `outputs[]` | `role`, `path` (relative to the output folder), `sha256` and `bytes` of each file the run wrote |
-| `caller_config` | a source scan run from the execution plan or the CLI with a settings file mounted into stage 1: what stage 1 did with each (see [Caller configuration](#caller-configuration)). Absent when no settings file was mounted |
+| `caller_config` | a source scan run from the execution plan or the CLI with a settings file mounted into stage 1: what stage 1 did with each (see [Caller configuration](#caller-configuration)); an image scan given registry credentials: what it did with them ([registry credentials](#registry-credentials)). Absent when no settings file was mounted |
 
 ## Run status
 
@@ -175,6 +175,9 @@ In `IMAGE` mode syft reads the image first, and Trivy reads it again for the lic
 | `digest` | for `registry`, the manifest digest of the image read, one platform; for `daemon` and `unknown`, the repository digest recorded for that repository, which for a multi-platform image is the digest of its index and names the same content in the daemon and in the registry. `null` for an archive, which is read as it is, and when no digest could be resolved: a repository with no repository digest (an image built locally and never pushed), a name that is not a plain image name, or a syft source record that could not be written. The later reads then use the reference as given, and the log says so |
 | `platform` | `os/architecture[/variant]` of the image read, or `null`. The variant is syft's `architectureVariant`, or else the `variant` in the image config (Docker writes `v8` for arm64 images) |
 | `index_digest` | `registry` only, present when the reference named an image index (manifest list) whose digest differs from `digest` |
+| `read_error` | present only when syft could not read the image, and says why, as told from syft's error: `registry-auth-denied` (the registry refused access or asked for a login: check the credentials), `registry-tls` (the registry's TLS certificate is not trusted: behind a proxy that inspects TLS, or for a registry with its own CA, give the CA bundle in `BOMLENS_EXTRA_CA_CERTS`), `registry-unreachable` (the registry did not answer: check the host name, the network and the proxy), `image-not-found` (no image has that name or tag), `archive-unreadable` (an archive that is not there or not in that format), `read-failed` (any other error). The run is `failed` |
+
+An image in a registry that needs a login takes its credentials as a Docker config file ([registry credentials](#registry-credentials)).
 
 ## Execution plan
 
@@ -243,7 +246,7 @@ The record is stage 1's own report, and the build writes into the same folder, s
 | `not_found` | named in `BOMLENS_CALLER_CONFIG_ROLES`, and there is no file at the role's target | `empty-folder`: `gradle-init` holds no `*.gradle` or `*.gradle.kts` file |
 | `unreadable` | at the target, but not a file stage 1 can read | `not-a-file` (`not-a-folder` for `gradle-init`), `no-read-permission` |
 | `ignored` | found and readable, but not used | `already-present`: the Gradle user home has its own file of that name, which is used instead; `home-not-writable`; `link-failed`: the scan's Gradle home could not be made or could not link the file; `not-reached`: stage 1 stopped before its Gradle step; `project-npmrc-insecure-registry`, `project-npm-unresolved`, `project-pnpm-tls`, `project-pnpm-unverified`, `no-ca-bundle`: the project's npm or pnpm settings, or the image, leave the npm user config unused ([npm user config](#npm-user-config)) |
-| `refused` | its content was refused by a check, and stage 1 did not use it. Only `npm-userconfig` reports it ([npm user config](#npm-user-config)) | `npmrc-unscoped-token`, `npmrc-strict-ssl-off`, `npmrc-tls-override`, `npmrc-registry-insecure`, `npmrc-proxy`, `npmrc-registry-invalid`, `npmrc-auth-invalid`, `npmrc-unsupported-key` |
+| `refused` | its content was refused by a check, and stage 1 did not use it. Only `npm-userconfig` reports it, and `registry-auth` in an image scan ([npm user config](#npm-user-config), [registry credentials](#registry-credentials)) | `npmrc-unscoped-token`, `npmrc-strict-ssl-off`, `npmrc-tls-override`, `npmrc-registry-insecure`, `npmrc-proxy`, `npmrc-registry-invalid`, `npmrc-auth-invalid`, `npmrc-unsupported-key`; the `registry-auth-*` reasons |
 | `not_mounted` | never reached stage 1. The engine runner records it when stage 1 did not start | `mount-problem`: a role mounted from a Kubernetes Secret, when the platform gave stage 1 up because its volumes were not set up (the Secret or its key may be missing); `stage1-not-started` for the other roles and other start errors; `plan-unsupported` (no stage 1 ran) |
 
 A caller that runs the containers itself records `not_mounted` the same way: write the record (`{"version": 1, "required": <bool>, "entries": [...]}`) to the output folder before stage 2 when stage 1 could not start. Stage 2 keeps only the fields and values above.
@@ -282,6 +285,43 @@ A credential in the file must name the registry it is for, as a `//host/` key: `
 With `BOMLENS_REQUIRE_CALLER_CONFIG` a refused file stops stage 1 (exit code 78) and fails the run, as any file that was not applied does. A value may name an environment variable (`//npm.example.com/:_authToken=${NPM_TOKEN}`), which npm fills in from stage 1's environment; stage 1 is given only the variables its plan lists, so put the token in the file itself.
 
 The saved stage 1 log is the caller's to write (`BOMLENS_STAGE1_LOG`), so masking it is too; the [engine runner](engine-runner.md#the-stage-1-log) masks it before writing it. The CLI masks the copy it keeps the same way.
+
+### Registry credentials
+
+An image scan (`MODE=IMAGE`) of an image in a registry that needs a login takes the credentials as a Docker config file, `config.json`, whose path is given in `BOMLENS_REGISTRY_AUTH_FILE`. The [engine runner](engine-runner.md#registry-credentials-for-an-image-scan) mounts its `registry-auth` role read-only at `/bomlens-settings/registry/config.json` and sets the variable; no credential is ever in the environment. The engine checks the file before it reads the image. When it is accepted, syft's read of the image and Trivy's (`os-licenses`) are each started with `DOCKER_CONFIG` set to the file's folder, and both read `config.json` there and nothing else in that folder. No other step is given `DOCKER_CONFIG`, so the vulnerability scan, the lookups of the enrichment steps and anything else that reaches the network never send the credentials. The file stays mounted, read-only, for the whole run, since a mount cannot be taken away while the container runs; no step of an image scan runs code from the image, and the engine copies the file nowhere.
+
+The outcome is in `caller_config`, as one entry with the role `registry-auth`:
+
+```json
+"caller_config": {
+  "required": false,
+  "entries": [
+    {"role": "registry-auth", "status": "applied", "reason": null, "hosts": ["index.docker.io", "registry.example.com"]}
+  ]
+}
+```
+
+`hosts`, present when the file is applied, lists the registry hosts it holds a credential for: the `auths` keys without their scheme and path, in lower case. syft and Trivy look up Docker Hub's credentials under the key `https://index.docker.io/v1/`, the one `docker login` writes, and not under `index.docker.io`; both are recorded as `index.docker.io`. No user name or credential is written to the manifest, the log or an output. `applied` means the file was given to syft and Trivy; whether the registry took the login shows in `input.image.read_error` (`registry-auth-denied`) when it did not. `not_found` is a path with no file, and `unreadable` one that is not a file (`not-a-file`) or cannot be read (`no-read-permission`). Keys are compared whatever their case, as syft and Trivy read them. An `auths` entry counts when it holds `auth` (base64 of `user:password`), `username` and `password`, `identitytoken` or `registrytoken`; an empty entry is skipped.
+
+| `reason` (`refused`) | The file |
+|---|---|
+| `registry-auth-file-name` | is not named `config.json`, the only name syft and Trivy read in the folder `DOCKER_CONFIG` names |
+| `registry-auth-too-large` | is over 1 MiB |
+| `registry-auth-not-json` | is not one JSON object |
+| `registry-auth-key-conflict` | has two keys in one object that differ only in case, or the same key twice. syft and Trivy match a key to a field whatever its case and take the last of two, or merge two objects, so the file would not be read as checked |
+| `registry-auth-key-non-ascii` | has an object key with a non-ASCII character. Go matches some of them (such as `ſ` and the Kelvin sign) to ASCII letters, so such a key could be read as a field |
+| `registry-auth-creds-store` | sets `credsStore`, under any spelling of the key (`CredsStore` too) |
+| `registry-auth-cred-helpers` | sets `credHelpers`, under any spelling of the key |
+| `registry-auth-no-auths` | has no `auths` object, or an empty one. A `.dockercfg` file, the key of a `kubernetes.io/dockercfg` Secret, has the hosts at the top and is refused this way |
+| `registry-auth-host-invalid` | has an `auths` key that is not a registry host (`[scheme://]host[:port][/path]`) |
+| `registry-auth-auth-invalid` | has an `auth` that is not base64 of `user:password` with both parts non-empty |
+| `registry-auth-no-credentials` | has no `auths` entry with a credential |
+
+`credsStore` and `credHelpers` name credential helper programs (`docker-credential-<name>`) that syft and Trivy would run to get the credentials. The image has none, and a scan does not run a program a file names, so such a file is refused whole rather than used in part. Write the credentials into `auths` instead, as `docker login` does when no helper is set up, and as a `kubernetes.io/dockerconfigjson` Secret holds them.
+
+A file that is not applied is reported, and the image is then read without credentials, which a registry that needs a login refuses. With `BOMLENS_REQUIRE_CALLER_CONFIG=true` (or `1`) the run stops before syft runs: the `caller-config` step is `failed` (`not_applied`, with a `detail` such as `registry-auth: refused (registry-auth-creds-store)`), `required` is `true` and the run exits 1. With the setting and an applied file, `caller-config` is `ok`.
+
+With the Docker socket mounted (a CLI scan), syft reads a plain image name from the daemon, which pulls with its own login, and the file applies only to reads from the registry. The engine runner mounts no socket, so its image scans always read from the registry.
 
 ## Input fingerprint
 
