@@ -26,4 +26,6 @@ paths = [
   # Made-up npm tokens, pip passwords and Maven passwords that the masking
   # test feeds to the log masker and checks are gone from its output.
   '''^tests/test-credential-masking\.sh$''',
+  # The same kind of made-up tokens for the runner's stage 1 log masker.
+  '''^runner/tests/test_caller_config\.py$''',
 ]
