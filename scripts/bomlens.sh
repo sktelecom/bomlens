@@ -2623,6 +2623,7 @@ vendored_env() {
     local d f
     [ "$IDENTIFY_VENDORED" = "true" ] || return 0
     printf ' -e SCANOSS_SNIPPETS=%q' "${SCANOSS_SNIPPETS:-}"
+    [ -z "${SCANOSS_MIN_FILES:-}" ] || printf ' -e SCANOSS_MIN_FILES=%q' "$SCANOSS_MIN_FILES"
     if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
         d="$(cd "$(dirname "$SCANOSS_VERSION_INDEX")" && pwd)"; f="$(basename "$SCANOSS_VERSION_INDEX")"
         printf ' -v %q:/vendored-in/versions.sqlite3:ro -e SCANOSS_VERSION_INDEX=/vendored-in/versions.sqlite3' "$(hostpath "$d/$f")"

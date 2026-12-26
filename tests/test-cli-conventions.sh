@@ -207,6 +207,22 @@ else
 fi
 if windows_path_too_long "short" "x" 2>/dev/null; then fail "a short path flagged"; else pass "a short path is not flagged"; fi
 
+# --- SCANOSS_MIN_FILES reaches the scan container with the other SCANOSS_* settings
+eval "$(sed -n '/^vendored_env() {/,/^}/p' "$SCRIPT")"
+hostpath() { printf '%s' "$1"; }
+IDENTIFY_VENDORED=true
+out="$(SCANOSS_MIN_FILES=1 vendored_env)"
+if printf '%s' "$out" | grep -q -- '-e SCANOSS_MIN_FILES=1'; then
+    pass "SCANOSS_MIN_FILES is forwarded to the container with --identify-vendored"
+else
+    fail "SCANOSS_MIN_FILES forwarding" "out=$out"
+fi
+out="$(unset SCANOSS_MIN_FILES; vendored_env)"
+if printf '%s' "$out" | grep -q 'SCANOSS_MIN_FILES'; then fail "unset SCANOSS_MIN_FILES forwarded" "out=$out"; else pass "an unset SCANOSS_MIN_FILES is not forwarded"; fi
+# shellcheck disable=SC2034  # read by the lifted vendored_env
+IDENTIFY_VENDORED=false
+if [ -z "$(SCANOSS_MIN_FILES=1 vendored_env)" ]; then pass "nothing is forwarded without --identify-vendored"; else fail "forwarded without --identify-vendored"; fi
+
 echo ""
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
