@@ -37,7 +37,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS: shasum -a 256 -c SHA256S
 
 ### On Windows
 
-You need no `gh`, `sha256sum` or `jq` for this check. Download `cosign-windows-amd64` from the [cosign releases page](https://github.com/sigstore/cosign/releases/latest) into the folder you work in, rename it to `cosign.exe`, then run this in PowerShell. It downloads the installer and its checksum files, verifies the signature on the checksum file, and compares the installer's hash with the one listed.
+You need no `gh`, `sha256sum` or `jq` for this check. Download `cosign-windows-amd64.exe` from the [cosign releases page](https://github.com/sigstore/cosign/releases/latest) into the folder you work in, rename it to `cosign.exe`, then run this in PowerShell. It downloads the installer and its checksum files, verifies the signature on the checksum file, and compares the installer's hash with the one listed.
 
 ```powershell
 $base = "https://github.com/sktelecom/bomlens/releases/latest/download"

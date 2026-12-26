@@ -37,7 +37,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS: shasum -a 256 -c SHA256S
 
 ### Windows에서
 
-이 확인에는 `gh`, `sha256sum`, `jq`가 필요 없습니다. [cosign 릴리스 페이지](https://github.com/sigstore/cosign/releases/latest)에서 `cosign-windows-amd64`를 작업할 폴더에 내려받아 이름을 `cosign.exe`로 바꾼 뒤 PowerShell에서 아래를 실행하세요. 설치 파일과 체크섬 파일을 내려받고, 체크섬 파일의 서명을 확인한 다음, 설치 파일의 해시가 목록의 값과 같은지 비교합니다.
+이 확인에는 `gh`, `sha256sum`, `jq`가 필요 없습니다. [cosign 릴리스 페이지](https://github.com/sigstore/cosign/releases/latest)에서 `cosign-windows-amd64.exe`를 작업할 폴더에 내려받아 이름을 `cosign.exe`로 바꾼 뒤 PowerShell에서 아래를 실행하세요. 설치 파일과 체크섬 파일을 내려받고, 체크섬 파일의 서명을 확인한 다음, 설치 파일의 해시가 목록의 값과 같은지 비교합니다.
 
 ```powershell
 $base = "https://github.com/sktelecom/bomlens/releases/latest/download"

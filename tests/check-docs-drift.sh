@@ -160,7 +160,7 @@ if [ -n "$art_base" ] && [ "$art_base" != "$art" ]; then
         fi
     done < <(grep -rhv -- '--target' "${DOCS[@]}" 2>/dev/null \
              | grep -oE '[A-Za-z0-9][A-Za-z0-9._*-]*\.(exe|dmg)' \
-             | grep -vxF -e 'bash.exe' -e 'cosign.exe' | sort -u)
+             | grep -vxF -e 'bash.exe' -e 'cosign.exe' -e 'cosign-windows-amd64.exe' | sort -u)
 fi
 
 # --- Check 6: Windows output folder -----------------------------------------

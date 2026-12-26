@@ -59,16 +59,17 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 
 `--analyze`는 고지문과 보안 분석을 자동으로 켜므로 `--all`을 따로 붙일 필요가 없습니다. `--generate-only`는 산출물만 현재 디렉터리 아래 `{Project}_{Version}/` 하위 폴더에 남기고 임시 작업본은 정리합니다. 나머지 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)를 참고하세요.
 
-## 산출물 4종
+## 산출물 5종
 
 | 산출물 | 파일 | 의미 |
 |--------|------|------|
 | 적합성 검사 보고서 | `{Project}_{Version}_conformance.{json,md,html}` | 품질 기준 충족 여부와 누락 항목 |
 | SBOM(변환본) | `{Project}_{Version}_bom.json` | SPDX 입력은 CycloneDX 1.6으로 변환(`--spec-version 1.7`이면 1.7), CycloneDX 입력은 원본 spec 버전 유지 |
 | 오픈소스 고지문 | `{Project}_{Version}_NOTICE.{txt,html}` | 라이선스별 컴포넌트 고지문 |
+| 보안 보고서 | `{Project}_{Version}_security.{json,md,html}` | Trivy가 찾은 취약점 |
 | 오픈소스 위험 보고서 | `{Project}_{Version}_risk-report.{md,html}` | 적합성·취약점·라이선스 종합과 대응 기한 |
 
-보안 보고서(`{Project}_{Version}_security.{json,md,html}`)도 함께 생성되며, 위험 보고서가 이를 바탕으로 합니다. 자체 생성 스캔도 이제 기본으로 같은 적합성 검사 보고서 파일을 만듭니다([입력 시나리오별 처리](by-input.ko.md#4종-산출물) 참고). 어느 쪽이든 그 요약은 오픈소스 위험 보고서 1절에 들어갑니다. 웹 UI는 두 경우 모두 결과를 **적합성 검사**에 보여 주며, 어떤 검사 기준으로 판정했는지도 함께 표시합니다.
+위험 보고서는 보안 보고서를 바탕으로 합니다. 자체 생성 스캔도 이제 기본으로 같은 적합성 검사 보고서 파일을 만듭니다([입력 시나리오별 처리](by-input.ko.md#5종-산출물) 참고). 어느 쪽이든 그 요약은 오픈소스 위험 보고서 1절에 들어갑니다. 웹 UI는 두 경우 모두 결과를 **적합성 검사**에 보여 주며, 어떤 검사 기준으로 판정했는지도 함께 표시합니다.
 
 ## 적합성 검사 보고서 읽기
 
@@ -81,7 +82,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 | 행 | 기본 기준 | `skt-submission` |
 |----|-----------|------------------|
 | 스펙 버전(CycloneDX v1.3~1.7, SPDX v2.2, v2.3, 3.0), timestamp, 도구 정보 | `fail` | `fail` |
-| 최상위 컴포넌트 이름과 버전 | `fail`. `.`이나 `/scan` 같은 고정 이름은 `warn` | `fail`. 파일 이름 `{name}_{version}_bom.json`과 다를 때도 `fail` |
+| 최상위 컴포넌트 이름과 버전 | `fail`. `.`이나 `/scan` 같은 고정 이름은 `warn` | `fail`. 파일 이름 `{name}_{version}_bom.json`과 다를 때도 `fail`(`supplier-sbom.json`처럼 버전으로 보이는 부분이 없는 파일 이름에는 해당 없음) |
 | 패키지 컴포넌트의 name/version 포함률(100%) | `fail` | `fail` |
 | PURL 포함률 | 90% 미만이면 `fail` | 100% 미만이면 `fail` |
 | PURL 문법과 타입이 요구하는 네임스페이스(`pkg:maven/<groupId>/...`) | `fail` | `fail` |

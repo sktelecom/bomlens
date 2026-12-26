@@ -77,7 +77,7 @@ jobs:
             --fail-on vulnerability=critical --fail-on malicious-package
 
       # The scan above already failed this step if the conformance check report says
-      # "fail" (exit 2), if a Critical finding or a malicious package was found
+      # "fail" (exit 2) or was not produced (exit 3), if a Critical finding or a malicious package was found
       # (exit 4), or if either could not be judged (exit 5). Add
       # `--license <SPDX id> --fail-on license-conflict` to gate on license
       # conflicts too. Outputs land in a {project}_{version}/ subfolder (see the
@@ -124,7 +124,7 @@ generate-sbom:
         --fail-on vulnerability=critical --fail-on malicious-package
         --exclude .bomlens
     # The scan already fails this job: exit 2 if the conformance check report says
-    # "fail", 4 if a Critical finding or a malicious package was found, 5 if
+    # "fail", 3 if it was not produced, 4 if a Critical finding or a malicious package was found, 5 if
     # either could not be judged. Outputs land in a {project}_{version}/
     # subfolder (see the CLI reference), hence the */ globs below.
   artifacts:
