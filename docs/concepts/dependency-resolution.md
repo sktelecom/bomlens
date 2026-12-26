@@ -24,7 +24,7 @@ A full graph is not the same as the shipped software, though. Build tools also r
 
 ## When a lock file is enough
 
-When a complete lock file covers the whole tree (`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`), a source scan reads it instead of building. That is `--detection auto`, the default. `--detection build` always builds and `--detection static` never does. A static read skips the build and the language image download. `--detection auto` stays on the build when a `pom.xml` is present, when another manifest sits below the root, at a workspace root, when manifests sit in folders the scan leaves out, with `--byte-stable`, and when `FETCH_LICENSE` or `LICENSE_REGISTRY` is `false`, because a static read looks up licenses from deps.dev. See the [CLI reference](../reference/cli.md).
+When a complete lock file covers the whole tree (`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`), a source scan reads it instead of building. That is `--detection auto`, the default. `--detection build` always builds and `--detection static` never does. A static read skips the build and the language image download. `--detection auto` stays on the build when a `pom.xml` is present, when another manifest sits below the root, at a workspace root, when manifests sit in folders the scan leaves out, with `--byte-stable`, and when `FETCH_LICENSE` or `LICENSE_REGISTRY` is `false` (a static read looks up licenses from deps.dev, so it needs both). See the [CLI reference](../reference/cli.md).
 
 ## Where the build tools come from
 

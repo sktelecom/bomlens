@@ -24,7 +24,7 @@ BomLens는 의존성 파일을 글자 그대로 읽는 데서 그치지 않습�
 
 ## lock 파일만으로 충분할 때
 
-완전한 lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `gradle.lockfile`)이 트리 전체를 덮으면 소스 스캔은 빌드하지 않고 그 파일을 읽습니다. 기본값인 `--detection auto`의 동작입니다. `--detection build`는 항상 빌드하고, `--detection static`은 절대 빌드하지 않습니다. 정적으로 읽으면 빌드와 언어 이미지 내려받기를 건너뜁니다. `--detection auto`는 `pom.xml`이 있을 때, 루트 아래 다른 매니페스트가 있을 때, 워크스페이스 루트일 때, 스캔에서 제외한 폴더에 매니페스트가 있을 때, `--byte-stable`일 때, `FETCH_LICENSE`나 `LICENSE_REGISTRY`가 `false`일 때는 빌드를 유지합니다. 정적 읽기는 라이선스를 deps.dev에서 조회하기 때문입니다. [CLI 레퍼런스](../reference/cli.ko.md)를 참고하세요.
+완전한 lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `gradle.lockfile`)이 트리 전체를 덮으면 소스 스캔은 빌드하지 않고 그 파일을 읽습니다. 기본값인 `--detection auto`의 동작입니다. `--detection build`는 항상 빌드하고, `--detection static`은 절대 빌드하지 않습니다. 정적으로 읽으면 빌드와 언어 이미지 내려받기를 건너뜁니다. `--detection auto`는 `pom.xml`이 있을 때, 루트 아래 다른 매니페스트가 있을 때, 워크스페이스 루트일 때, 스캔에서 제외한 폴더에 매니페스트가 있을 때, `--byte-stable`일 때, `FETCH_LICENSE`나 `LICENSE_REGISTRY`가 `false`일 때(정적 읽기는 라이선스를 deps.dev에서 조회하므로 둘 다 필요합니다)는 빌드를 유지합니다. [CLI 레퍼런스](../reference/cli.ko.md)를 참고하세요.
 
 ## 빌드 도구는 어디에 있나
 
