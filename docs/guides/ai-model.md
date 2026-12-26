@@ -320,15 +320,13 @@ It writes `<new>_model-diff.json` next to the newer file, or under `--output-dir
 
 ## Merging a model SBOM into a product SBOM
 
-When a product ships a model, merge the model's SBOM with the product's own and keep the model's root, so the CycloneDX 1.7 root with its model card survives. Name the same file in `--merge-root`:
+When a product ships a model, merge the model's SBOM with the product's own and keep the model's root, so the CycloneDX 1.7 root with its model card survives. Name the same file in `--merge-root`, and its root is renamed to `--project` and `--version`. Without `--merge-root`, a fresh root is written at the `--spec-version` version:
 
 ```bash
 ./scripts/bomlens.sh --project my-product --version 1.0 \
   --merge my-llm_1.0/my-llm_1.0_bom.json app_1.0/app_1.0_bom.json \
   --merge-root my-llm_1.0/my-llm_1.0_bom.json --generate-only
 ```
-
-The preserved root is renamed to `--project` and `--version`. Without `--merge-root`, a fresh root is written at the `--spec-version` version.
 
 ## AI usage in a source scan
 

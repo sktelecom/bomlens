@@ -320,15 +320,13 @@ AI 준수 개요에는 모델별 사용 가능성 판정도 담깁니다. 개발
 
 ## 모델 SBOM을 제품 SBOM에 병합하기
 
-제품이 모델을 포함해 배포한다면 모델의 SBOM과 제품 자체의 SBOM을 병합하되, 모델 카드가 담긴 CycloneDX 1.7 루트가 남도록 모델의 루트를 유지합니다. 같은 파일을 `--merge-root`에 지정합니다.
+제품이 모델을 포함해 배포한다면 모델의 SBOM과 제품 자체의 SBOM을 병합하되, 모델 카드가 담긴 CycloneDX 1.7 루트가 남도록 모델의 루트를 유지합니다. 같은 파일을 `--merge-root`에 지정하면 그 루트가 `--project`와 `--version`으로 이름이 바뀌어 남고, 지정하지 않으면 `--spec-version` 버전으로 새 루트를 씁니다.
 
 ```bash
 ./scripts/bomlens.sh --project my-product --version 1.0 \
   --merge my-llm_1.0/my-llm_1.0_bom.json app_1.0/app_1.0_bom.json \
   --merge-root my-llm_1.0/my-llm_1.0_bom.json --generate-only
 ```
-
-유지한 루트는 `--project`와 `--version`으로 이름이 바뀝니다. `--merge-root`가 없으면 `--spec-version` 버전으로 새 루트를 씁니다.
 
 ## 소스 스캔의 AI 사용 기록
 
