@@ -35,10 +35,20 @@ It is a lightweight image (based on python 3.12 slim) without language toolchain
 | Trivy | v0.75.0 | Vulnerability report |
 | cosign | v3.1.3 | SBOM signing |
 | jq | — | SBOM normalization and notice generation |
-| ScanCode Toolkit | 32.5.0 | Precise license detection (included only in opt-in builds) |
+| ScanCode Toolkit | 32.5.0 | Precise license detection (`bomlens-deep-license` image only) |
 | SCANOSS | 1.54.3 | Identifies open source copied into C/C++ source (`--identify-vendored`) |
 | docker CLI | 29.10.0 | Starts a sibling cdxgen container when the web UI runs a source scan |
 | cdxgen | 13.9.0 | Model pedigree enrichment (`bomlens-aibom` image only) |
+| govulncheck | v1.8.0 | Judges whether a Go advisory's code is reached (`--reachability`) |
+| picklescan | 1.0.5 | Checks pickle-format model weights (`--model-file`, `--verify-weights`) |
+| grype | v0.122.1 | Deep CVE matching (`bomlens-deep-cve` image only) |
+| cve-bin-tool | 3.4 | Identifies components in binaries (`bomlens-firmware` image only) |
+| unblob | 26.3.30 | Unpacks firmware images (`bomlens-firmware` image only) |
+| ubi_reader | 0.8.16 | Reads UBI and UBIFS firmware volumes (`bomlens-firmware` image only) |
+| sasquatch | v4.5.1-6 | Reads vendor squashfs variants, GPL-2.0 (`bomlens-firmware` image only) |
+| OWASP AIBOM Generator | commit `c5a3f2f` | Generates the AI model ML-BOM (`bomlens-aibom` image only) |
+| Node.js, npm | v24.22.3, 11.20.0 | Runtime and installer for cdxgen (`bomlens-aibom` image only) |
+| WeasyPrint | 63.1 | Renders the NOTICE as PDF (only when built with `SBOM_PDF=true`; not in the published images) |
 
 Tool versions are pinned with `ARG` in `docker/Dockerfile`.
 
@@ -63,9 +73,13 @@ The scanner image `ghcr.io/sktelecom/bomlens` takes about 1.4 GB on disk once un
 | `cdxgen-debian-dotnet9` | .NET | about 14.7 GB |
 | `cdxgen` | a tree that mixes languages | about 16 GB |
 
-The Swift image and the opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`) are not in this table because no size is recorded for them. An AI model scan downloads about 3.5 GB ([AI model SBOM](../guides/ai-model.md)).
+The Swift image and the opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`) are not in this table because no size is recorded for them in `image-sizes.json`. Measured on the published images, the firmware image is about 0.4 GB to download and 1.8 GB on disk, and the AI image about 3.8 GB to download and 10.8 GB on disk ([AI model SBOM](../guides/ai-model.md)).
 
 Before it downloads an image, `bomlens.sh` prints the size and stops when the Docker engine has less free than that size plus 2 GB, naming the free space, the download size and how to clean up. The web UI only warns. `BOMLENS_SKIP_DISK_CHECK=1` skips the check. Free space that cannot be read gives a warning and the scan goes on. On macOS and Windows the engine runs in a VM whose disk is a file on the host, and some engines (Rancher Desktop, Docker Desktop on WSL 2) report the VM disk's maximum size, so the free space used is the smaller of the engine's value and the free space on the host disk that holds your home folder. `scripts/check-setup.sh` (and `check-setup.bat`) lists the BomLens images on the machine (and the scanner image `SBOM_SCANNER_IMAGE` names) with their sizes, their total and the engine's free space.
+
+### Where is the package download cache?
+
+A source scan keeps the downloads of Cargo, Go, pip and npm in the BomLens cache folder (`~/.cache/bomlens` on macOS and Linux, `%LOCALAPPDATA%\bomlens\cache` on Windows), under `cargo/registry`, `go/mod`, `go/build`, `pip` and `npm`, next to the `m2` and `gradle` folders for Maven and Gradle, so the next scan does not download them again. `--ui` mounts the same folders. The Trivy database is kept there too, under `trivy`. Deleting these folders is safe: the next scan fills them again.
 
 ### How do I free the space?
 
@@ -129,6 +143,24 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
   ghcr.io/sktelecom/bomlens:latest
 ```
 
+### Analyze a supplier SBOM
+
+The SBOM is validated against the conformance profile and converted, and the risk report is written. The input file is not changed.
+
+```bash
+HOSTPATH="$(cygpath -m "$(pwd)" 2>/dev/null || pwd)"
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
+  -v "$HOSTPATH":/in \
+  -v "$HOSTPATH":/host-output \
+  -e MODE=ANALYZE \
+  -e ANALYZE_SBOM=/in/supplier.json \
+  -e UPLOAD_ENABLED=false \
+  -e HOST_OUTPUT_DIR=/host-output \
+  -e PROJECT_NAME="Supplier" \
+  -e PROJECT_VERSION="1.0" \
+  ghcr.io/sktelecom/bomlens:latest
+```
+
 ### Analyze a source directory
 
 <!-- runnable -->
@@ -173,11 +205,17 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 
 | Variable | Required | Default | Description |
 |-----------|------|--------|------|
-| `MODE` | No | `POSTPROCESS` | Analysis mode: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, or `PLAN` (write the execution plan of a source scan, see [Engine contract](engine-contract.md#execution-plan)). Left unset, the container only post-processes an SBOM already sitting in the output directory — set it explicitly to actually scan something. |
+| `MODE` | No | `POSTPROCESS` | Analysis mode: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN` (write the execution plan of a source scan, see [Engine contract](engine-contract.md#execution-plan)) or `UI` (start the web UI). The AI and merge modes, and `FIRMWARE`, need the input variable listed below, and `AIBOM` and `FIRMWARE` need the `bomlens-aibom` and `bomlens-firmware` images; `bomlens.sh` prepares these for you. Left unset, the container only post-processes an SBOM already sitting in the output directory, so set it explicitly to actually scan something. |
+| `ANALYZE_SBOM` | For `ANALYZE` | - | Path inside the container of the SBOM to validate and analyze (CycloneDX or SPDX JSON, CycloneDX XML). Without it the run stops with `ANALYZE_SBOM not found` |
+| `MODEL_ID` | For `AIBOM` | - | The Hugging Face model id, for example `org/name` |
+| `DATASET_REF` | For `DATASET` | - | The dataset to describe: `hf:<id>` for Hugging Face, or a Figshare reference |
+| `AI_DECLARATION_FILE` | For `AIDECLARE` | - | Path inside the container of the AI declaration JSON ([The AI declaration file](cli.md#the-ai-declaration-file)) |
+| `MERGE_FILES` | For `MERGE` | - | Space-separated paths inside the container of the CycloneDX SBOMs to combine |
+| `DIFF_OLD`, `DIFF_NEW` | For `DIFF` | - | Paths inside the container of two AI-model SBOMs to compare. The report is written to `/host-output/model-diff.json` (`DIFF_OUT_NAME` changes the name). `PROJECT_NAME` and `PROJECT_VERSION` are not needed |
 | `PROJECT_NAME` | Yes | — | Project name |
 | `PROJECT_VERSION` | Yes | — | Project version |
 | `TARGET_IMAGE` | Per mode | — | Image for `IMAGE` mode. With the docker.sock mount it is read from the Docker daemon; without it, from the registry, or from an archive named with its scheme (`docker-archive:`, `oci-archive:`, `oci-dir:`) at a path mounted into the container |
-| `SYFT_REGISTRY_AUTH_USERNAME`, `SYFT_REGISTRY_AUTH_PASSWORD`, `SYFT_REGISTRY_AUTH_TOKEN`, `SYFT_REGISTRY_AUTH_AUTHORITY` | — | — | `IMAGE` mode: credentials for a private registry. A docker config file mounted and named in `DOCKER_CONFIG` works too. `SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY` and `SYFT_REGISTRY_INSECURE_USE_HTTP` reach a registry with a self-signed certificate or plain HTTP. `SYFT_PLATFORM` picks the platform of a multi-platform image |
+| `SYFT_REGISTRY_AUTH_USERNAME`, `SYFT_REGISTRY_AUTH_PASSWORD`, `SYFT_REGISTRY_AUTH_TOKEN`, `SYFT_REGISTRY_AUTH_AUTHORITY` | — | — | `IMAGE` mode: credentials for a private registry. A docker config file mounted and named in `DOCKER_CONFIG` works too. `SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY` and `SYFT_REGISTRY_INSECURE_USE_HTTP` reach a registry with a self-signed certificate or plain HTTP. `SYFT_PLATFORM` picks the platform of a multi-platform image. `BOMLENS_REGISTRY_AUTH_FILE` names a Docker `config.json` instead: the engine checks it and gives it to syft and Trivy only, and the result manifest says why an image could not be read in `input.image.read_error` ([Engine contract](engine-contract.md)) |
 | `TARGET_FILE` | Per mode | — | File path for `BINARY`/`FIRMWARE` mode (path inside the container) |
 | `TARGET_DIR` | Per mode | — | Directory path for `ROOTFS` mode |
 | `UPLOAD_ENABLED` | — | `true` | If `false`, save locally without uploading (same as CLI `--generate-only`) |
@@ -185,6 +223,17 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_STAGE1_EXIT`, `BOMLENS_STAGE1_OOM`, `BOMLENS_STAGE1_LOG`, `BOMLENS_STAGE1_REASON` | — | — | `POSTPROCESS` after a stage 1 you ran yourself: its exit code, `true` if it was killed for memory, and its log's file name in the output folder; or, instead of the last two, the reason already classified (`oom`, `disk-space`, `tls-trust`, `registry-auth`, `npmrc-refused`, `network`, `cdxgen-crash`, `cdxgen-unavailable`). Exit code 127 is read as `cdxgen-unavailable`: pass it for an `unsupported` plan, where no stage 1 ran. Stage 2 then falls back to a syft scan when stage 1 left no SBOM (see [Engine contract](engine-contract.md#execution-plan)) |
 | `BOMLENS_EVENTS` | — | — | `file` or `stderr`: write progress events, one JSON object per line, to `bomlens-events.jsonl` in the output folder or to stderr (see [Engine contract](engine-contract.md#progress-events)) |
 | `BOMLENS_IMAGE_REF`, `BOMLENS_IMAGE_DIGEST` | — | — | The image reference and digest the caller ran, repeated in `bomlens-result.json` (see [Engine contract](engine-contract.md)) |
+| `CONFORMANCE_PROFILE` | — | `default` | Conformance profile: `default`, `skt-submission` or `bsi-tr-03183-2` (CLI `--conformance-profile`) |
+| `REPORT_LANG` | — | `en` | `en` or `ko`: language of the human-facing reports (CLI `--lang`) |
+| `PROJECT_LICENSE` | — | - | Outbound license of the project as an SPDX id (CLI `--license`) |
+| `SBOM_AUTHOR` | — | - | The entity that generated the SBOM, recorded in `metadata.authors` (CLI `--sbom-author`) |
+| `PRODUCT_SUPPLIER` | — | - | Supplier of the product, `Name <https://...>` or `Name <email>`, recorded in `metadata.component.supplier` (CLI `--supplier`) |
+| `SECURITY_ENRICH` | — | `true` | Enrich the security report with EPSS and CISA KEV signals; `false` skips the lookups |
+| `DEEP_CVE` | — | unset | `true` runs the grype match and needs the `bomlens-deep-cve` image; `false` skips it; unset runs it when grype is in the image (CLI `--deep-cve`) |
+| `VEX_FILE` | — | - | Path inside the container of a VEX document to import (CLI `--vex`) |
+| `FAIL_ON` | — | - | The `--fail-on` conditions. The verdict is written to `{Project}_{Version}_gate.result`; the container's exit code does not carry it |
+| `SIGN_SBOM` | — | `false` | `true` signs the SBOM with cosign (CLI `--sign`). Needs `COSIGN_KEY`, a key file path inside the container, and `COSIGN_PASSWORD` when the key has one |
+| `IDENTIFY_VENDORED` | — | `false` | Identify open source copied into C/C++ source (CLI `--identify-vendored`). `SCANOSS_API_URL` and `SCANOSS_API_KEY` choose the engine, as in the CLI |
 | `GENERATE_NOTICE` | — | `false` | Generate the open-source notice (CLI `--notice`) |
 | `GENERATE_SECURITY` | — | `false` | Generate the Trivy security report (CLI `--security`) |
 | `DEEP_LICENSE` | — | `false` | Detect licences in the project's own files with scancode (CLI `--deep-license`; needs scancode in the image) |
@@ -253,10 +302,10 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_NO_AI_USAGE` | - | - | Source scans: set `1` to skip recording the AI the code uses (models, AI services, MCP servers, agent instruction files; see [AI usage in a source scan](artifacts.md#ai-usage-in-a-source-scan)) |
 | `BOMLENS_AI_USAGE_TIMEOUT` | - | `300` | Source scans: seconds each of the two AI usage analyses may run before it is stopped and its findings are left out |
 | `CYCLONEDX_SPEC_VERSION` | — | `1.6` | CycloneDX version of the generated SBOM, `1.6` or `1.7` (the CLI's `--spec-version`). AI model and dataset SBOMs are always 1.7. Any other value stops the run |
-| `CYCLONEDX_SPEC_VERSIONS` | — | `1.3 1.4 1.5 1.6 1.7` | Accepted CycloneDX spec versions for the conformance check (space-separated); overrides the default range |
+| `CYCLONEDX_SPEC_VERSIONS` | — | `1.3 1.4 1.5 1.6 1.7` | Accepted CycloneDX spec versions for the conformance check (space-separated); overrides the default range. Under `CONFORMANCE_PROFILE=bsi-tr-03183-2` the default is `1.6 1.7` |
 | `AI_CYCLONEDX_SPEC_VERSIONS` | — | `1.3 1.4 1.5 1.6 1.7` | Accepted CycloneDX versions for AI SBOMs (ML-BOM); always includes 1.7, the version the AIBOM toolchain emits |
-| `SPDX_SPEC_VERSIONS` | — | `SPDX-2.2 SPDX-2.3` | Accepted SPDX spec versions for the conformance check |
-| `PURL_MIN_PCT` | — | `90` | Conformance check: minimum percentage of components with a PURL (mandatory check). Applies to a `--deep-cve` scan too, CLI or web UI |
+| `SPDX_SPEC_VERSIONS` | — | `SPDX-2.2 SPDX-2.3 SPDX-3.0` | Accepted SPDX spec versions for the conformance check. Under `CONFORMANCE_PROFILE=bsi-tr-03183-2` the default is `SPDX-3.0` only |
+| `PURL_MIN_PCT` | — | `90` (`100` under `skt-submission`) | Conformance check: minimum percentage of components with a PURL (mandatory check). Applies to a `--deep-cve` scan too, CLI or web UI |
 | `LICENSE_MIN_PCT` | — | `80` | Conformance check: minimum percentage of components with a license (recommended, warn only). Applies to a `--deep-cve` scan too, CLI or web UI |
 | `HASH_MIN_PCT` | — | `50` | Conformance check: minimum percentage of components with a hash (recommended, warn only). Applies to a `--deep-cve` scan too, CLI or web UI |
 | `FIELD_MIN_PCT` | — | `80` | Conformance check: minimum percentage coverage for advisory per-component regulatory fields. Applies to a `--deep-cve` scan too, CLI or web UI |

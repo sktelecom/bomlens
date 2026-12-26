@@ -35,10 +35,20 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 ma
 | Trivy | v0.75.0 | 취약점 보고서 |
 | cosign | v3.1.3 | SBOM 서명 |
 | jq | — | SBOM 정규화와 고지문 생성 |
-| ScanCode Toolkit | 32.5.0 | 정밀 라이선스 탐지 (opt-in 빌드에만 포함) |
+| ScanCode Toolkit | 32.5.0 | 정밀 라이선스 탐지(`bomlens-deep-license` 이미지 전용) |
 | SCANOSS | 1.54.3 | C/C++ 소스에 복사해 넣은 오픈소스 식별(`--identify-vendored`) |
 | docker CLI | 29.10.0 | 웹 UI가 소스 스캔에서 cdxgen 컨테이너를 sibling으로 띄울 때 사용 |
 | cdxgen | 13.9.0 | 모델 계보 정보 보강(`bomlens-aibom` 이미지 전용) |
+| govulncheck | v1.8.0 | Go 권고의 코드에 실제로 도달하는지 판정(`--reachability`) |
+| picklescan | 1.0.5 | pickle 형식 모델 가중치 검사(`--model-file`, `--verify-weights`) |
+| grype | v0.122.1 | 심층 CVE 매칭(`bomlens-deep-cve` 이미지 전용) |
+| cve-bin-tool | 3.4 | 바이너리 안의 컴포넌트 식별(`bomlens-firmware` 이미지 전용) |
+| unblob | 26.3.30 | 펌웨어 이미지 압축 해제(`bomlens-firmware` 이미지 전용) |
+| ubi_reader | 0.8.16 | 펌웨어의 UBI, UBIFS 볼륨 읽기(`bomlens-firmware` 이미지 전용) |
+| sasquatch | v4.5.1-6 | 벤더별 squashfs 변형 읽기, GPL-2.0(`bomlens-firmware` 이미지 전용) |
+| OWASP AIBOM Generator | 커밋 `c5a3f2f` | AI 모델 ML-BOM 생성(`bomlens-aibom` 이미지 전용) |
+| Node.js, npm | v24.22.3, 11.20.0 | cdxgen의 실행 환경과 설치 도구(`bomlens-aibom` 이미지 전용) |
+| WeasyPrint | 63.1 | NOTICE를 PDF로 변환(`SBOM_PDF=true`로 빌드할 때만, 발행 이미지에는 없음) |
 
 도구 버전은 `docker/Dockerfile`의 `ARG`로 고정됩니다.
 
@@ -63,9 +73,13 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 ma
 | `cdxgen-debian-dotnet9` | .NET | 약 14.7GB |
 | `cdxgen` | 여러 언어가 섞인 트리 | 약 16GB |
 
-Swift 이미지와 선택형 이미지(`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`)는 크기가 기록되어 있지 않아 표에 없습니다. AI 모델 스캔은 약 3.5GB를 받습니다([AI 모델 SBOM](../guides/ai-model.ko.md)).
+Swift 이미지와 선택형 이미지(`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`)는 크기가 `image-sizes.json`에 기록되어 있지 않아 표에 없습니다. 발행 이미지에서 실측한 값은 펌웨어 이미지가 내려받기 약 0.4GB에 디스크 1.8GB, AI 이미지가 내려받기 약 3.8GB에 디스크 10.8GB입니다([AI 모델 SBOM](../guides/ai-model.ko.md)).
 
 `bomlens.sh`는 이미지를 받기 전에 크기를 출력하고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 여유 공간, 내려받을 크기, 정리 방법을 알리며 멈춥니다. 웹 UI는 경고만 합니다. `BOMLENS_SKIP_DISK_CHECK=1`을 지정하면 이 점검을 건너뜁니다. 여유 공간을 읽지 못하면 경고만 하고 스캔을 계속합니다. macOS와 Windows에서는 엔진이 가상 머신 안에서 돌고 그 디스크가 호스트의 파일이라, 일부 엔진(Rancher Desktop, WSL 2의 Docker Desktop)은 가상 디스크의 최대 크기를 여유 공간으로 알려 줍니다. 그래서 엔진이 알려 준 값과 홈 폴더가 있는 호스트 디스크의 여유 공간 중 작은 값을 씁니다. `scripts/check-setup.sh`(Windows는 `check-setup.bat`)는 이 컴퓨터의 BomLens 이미지(`SBOM_SCANNER_IMAGE`로 지정한 스캐너 이미지 포함)와 크기, 합계, 엔진의 여유 공간을 보여 줍니다.
+
+### 패키지 내려받기 캐시는 어디에 있나요?
+
+소스 스캔은 Cargo, Go, pip, npm이 내려받은 파일을 BomLens 캐시 폴더(macOS와 Linux는 `~/.cache/bomlens`, Windows는 `%LOCALAPPDATA%\bomlens\cache`) 아래의 `cargo/registry`, `go/mod`, `go/build`, `pip`, `npm`에 두며, Maven과 Gradle용 `m2`, `gradle` 폴더도 같은 곳에 있습니다. 다음 스캔은 이를 다시 내려받지 않습니다. `--ui`도 같은 폴더를 마운트합니다. Trivy 데이터베이스도 `trivy` 아래에 있습니다. 이 폴더를 지워도 안전하며, 다음 스캔이 다시 채웁니다.
 
 ### 디스크 공간은 어떻게 비우나요?
 
@@ -129,6 +143,24 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
   ghcr.io/sktelecom/bomlens:latest
 ```
 
+### 공급사 SBOM 분석
+
+SBOM을 적합성 프로필에 따라 검증하고 변환한 뒤 위험 보고서를 씁니다. 입력 파일은 바꾸지 않습니다.
+
+```bash
+HOSTPATH="$(cygpath -m "$(pwd)" 2>/dev/null || pwd)"
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
+  -v "$HOSTPATH":/in \
+  -v "$HOSTPATH":/host-output \
+  -e MODE=ANALYZE \
+  -e ANALYZE_SBOM=/in/supplier.json \
+  -e UPLOAD_ENABLED=false \
+  -e HOST_OUTPUT_DIR=/host-output \
+  -e PROJECT_NAME="Supplier" \
+  -e PROJECT_VERSION="1.0" \
+  ghcr.io/sktelecom/bomlens:latest
+```
+
 ### 소스 디렉터리 분석
 
 <!-- runnable -->
@@ -173,11 +205,17 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 
 | 환경 변수 | 필수 | 기본값 | 설명 |
 |-----------|------|--------|------|
-| `MODE` | X | `POSTPROCESS` | 분석 모드: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, 또는 `PLAN`(소스 스캔의 실행 계획 작성, [엔진 계약](engine-contract.ko.md#실행-계획) 참조). 지정하지 않으면 출력 디렉터리에 이미 있는 SBOM을 후처리만 한다 — 실제로 무언가를 스캔하려면 명시적으로 지정해야 한다. |
+| `MODE` | X | `POSTPROCESS` | 분석 모드: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, 또는 `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN`(소스 스캔의 실행 계획 작성, [엔진 계약](engine-contract.ko.md#실행-계획) 참조), `UI`(웹 UI 시작). AI 모드, 병합 모드, `FIRMWARE`는 아래의 입력 변수가 필요하고, `AIBOM`과 `FIRMWARE`는 각각 `bomlens-aibom`, `bomlens-firmware` 이미지가 필요합니다. `bomlens.sh`가 이를 대신 준비합니다. 지정하지 않으면 출력 디렉터리에 이미 있는 SBOM을 후처리만 하므로, 실제로 무언가를 스캔하려면 명시적으로 지정해야 한다. |
+| `ANALYZE_SBOM` | `ANALYZE`일 때 | - | 검증하고 분석할 SBOM의 컨테이너 안 경로(CycloneDX 또는 SPDX JSON, CycloneDX XML). 없으면 `ANALYZE_SBOM not found`로 멈춤 |
+| `MODEL_ID` | `AIBOM`일 때 | - | Hugging Face 모델 id. 예: `org/name` |
+| `DATASET_REF` | `DATASET`일 때 | - | 설명할 데이터셋. Hugging Face는 `hf:<id>`, 아니면 Figshare 참조 |
+| `AI_DECLARATION_FILE` | `AIDECLARE`일 때 | - | AI 선언 JSON의 컨테이너 안 경로([AI 선언 파일](cli.ko.md#ai-선언-파일)) |
+| `MERGE_FILES` | `MERGE`일 때 | - | 합칠 CycloneDX SBOM들의 컨테이너 안 경로(공백 구분) |
+| `DIFF_OLD`, `DIFF_NEW` | `DIFF`일 때 | - | 비교할 AI 모델 SBOM 두 개의 컨테이너 안 경로. 보고서는 `/host-output/model-diff.json`에 쓰며(`DIFF_OUT_NAME`으로 이름 변경), `PROJECT_NAME`과 `PROJECT_VERSION`은 필요 없습니다 |
 | `PROJECT_NAME` | O | — | 프로젝트 이름 |
 | `PROJECT_VERSION` | O | — | 프로젝트 버전 |
 | `TARGET_IMAGE` | 모드별 | — | `IMAGE` 모드의 이미지. docker.sock을 마운트하면 Docker 데몬에서 읽고, 마운트하지 않으면 레지스트리에서 읽거나 형식 접두사가 붙은 아카이브(`docker-archive:`, `oci-archive:`, `oci-dir:`, 컨테이너에 마운트한 경로)에서 읽음 |
-| `SYFT_REGISTRY_AUTH_USERNAME`, `SYFT_REGISTRY_AUTH_PASSWORD`, `SYFT_REGISTRY_AUTH_TOKEN`, `SYFT_REGISTRY_AUTH_AUTHORITY` | — | — | `IMAGE` 모드: 비공개 레지스트리의 자격 증명. docker 설정 파일을 마운트하고 `DOCKER_CONFIG`로 지정해도 됨. `SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY`와 `SYFT_REGISTRY_INSECURE_USE_HTTP`는 자체 서명 인증서나 HTTP 레지스트리에 접속할 때 씀. `SYFT_PLATFORM`은 여러 플랫폼 이미지에서 플랫폼을 고름 |
+| `SYFT_REGISTRY_AUTH_USERNAME`, `SYFT_REGISTRY_AUTH_PASSWORD`, `SYFT_REGISTRY_AUTH_TOKEN`, `SYFT_REGISTRY_AUTH_AUTHORITY` | — | — | `IMAGE` 모드: 비공개 레지스트리의 자격 증명. docker 설정 파일을 마운트하고 `DOCKER_CONFIG`로 지정해도 됨. `SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY`와 `SYFT_REGISTRY_INSECURE_USE_HTTP`는 자체 서명 인증서나 HTTP 레지스트리에 접속할 때 씀. `SYFT_PLATFORM`은 여러 플랫폼 이미지에서 플랫폼을 고름. `BOMLENS_REGISTRY_AUTH_FILE`은 Docker `config.json`을 대신 지정하는 변수로, 엔진이 파일을 점검한 뒤 syft와 Trivy에만 넘기며, 이미지를 읽지 못한 이유는 결과 매니페스트의 `input.image.read_error`에 적힙니다([엔진 계약](engine-contract.ko.md)) |
 | `TARGET_FILE` | 모드별 | — | `BINARY`/`FIRMWARE` 모드의 파일 경로 (컨테이너 내부 경로) |
 | `TARGET_DIR` | 모드별 | — | `ROOTFS` 모드의 디렉터리 경로 |
 | `UPLOAD_ENABLED` | — | `true` | `false`면 업로드 없이 로컬 저장만 (CLI `--generate-only`와 동일) |
@@ -185,6 +223,17 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_STAGE1_EXIT`, `BOMLENS_STAGE1_OOM`, `BOMLENS_STAGE1_LOG`, `BOMLENS_STAGE1_REASON` | — | — | 1단계를 직접 실행한 뒤의 `POSTPROCESS`: 그 종료 코드, 메모리 부족으로 종료됐으면 `true`, 출력 폴더에 둔 로그 파일 이름. 뒤의 두 값 대신 이미 분류한 사유(`oom`, `disk-space`, `tls-trust`, `registry-auth`, `npmrc-refused`, `network`, `cdxgen-crash`, `cdxgen-unavailable`)를 넘겨도 됨. 종료 코드 127은 `cdxgen-unavailable`로 읽으므로, 1단계를 실행하지 않는 `unsupported` 계획에서는 이 값을 넘김. 1단계가 SBOM을 남기지 않았으면 2단계가 syft 스캔으로 대신함([엔진 계약](engine-contract.ko.md#실행-계획) 참조) |
 | `BOMLENS_EVENTS` | — | — | `file` 또는 `stderr`: 진행 이벤트를 한 줄에 JSON 객체 하나씩 출력 폴더의 `bomlens-events.jsonl` 또는 표준 오류에 씀([엔진 계약](engine-contract.ko.md#진행-이벤트) 참조) |
 | `BOMLENS_IMAGE_REF`, `BOMLENS_IMAGE_DIGEST` | — | — | 호출자가 실행한 이미지 참조와 다이제스트. `bomlens-result.json`에 그대로 적습니다([엔진 계약](engine-contract.ko.md) 참고) |
+| `CONFORMANCE_PROFILE` | — | `default` | 적합성 프로필: `default`, `skt-submission`, `bsi-tr-03183-2`(CLI `--conformance-profile`) |
+| `REPORT_LANG` | — | `en` | `en` 또는 `ko`. 사람이 읽는 보고서의 언어(CLI `--lang`) |
+| `PROJECT_LICENSE` | — | - | 프로젝트의 배포 라이선스(SPDX id)(CLI `--license`) |
+| `SBOM_AUTHOR` | — | - | SBOM을 생성한 주체. `metadata.authors`에 기록(CLI `--sbom-author`) |
+| `PRODUCT_SUPPLIER` | — | - | 제품 공급자. `Name <https://...>` 또는 `Name <email>` 형식이며 `metadata.component.supplier`에 기록(CLI `--supplier`) |
+| `SECURITY_ENRICH` | — | `true` | 보안 보고서에 EPSS와 CISA KEV 신호를 보강. `false`면 조회 생략 |
+| `DEEP_CVE` | — | 미지정 | `true`면 grype 매칭을 실행하며 `bomlens-deep-cve` 이미지가 필요. `false`면 생략. 미지정이면 이미지에 grype가 있을 때 실행(CLI `--deep-cve`) |
+| `VEX_FILE` | — | - | 가져올 VEX 문서의 컨테이너 안 경로(CLI `--vex`) |
+| `FAIL_ON` | — | - | `--fail-on` 조건. 판정은 `{Project}_{Version}_gate.result`에 기록하며 컨테이너의 종료 코드로는 전달되지 않습니다 |
+| `SIGN_SBOM` | — | `false` | `true`면 cosign으로 SBOM에 서명(CLI `--sign`). 컨테이너 안의 키 파일 경로 `COSIGN_KEY`가 필요하고, 키에 비밀번호가 있으면 `COSIGN_PASSWORD`도 필요 |
+| `IDENTIFY_VENDORED` | — | `false` | C/C++ 소스에 복사해 넣은 오픈소스를 식별(CLI `--identify-vendored`). `SCANOSS_API_URL`과 `SCANOSS_API_KEY`로 엔진을 고르는 방식은 CLI와 같음 |
 | `GENERATE_NOTICE` | — | `false` | 오픈소스 고지문 생성 (CLI `--notice`) |
 | `GENERATE_SECURITY` | — | `false` | Trivy 보안 보고서 생성 (CLI `--security`) |
 | `DEEP_LICENSE` | — | `false` | scancode로 프로젝트 자체 파일의 라이선스 탐지 (CLI `--deep-license`, 이미지에 scancode 필요) |
@@ -213,7 +262,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_GO_VULNDB_PATH` | — | 이미지에 든 스냅숏 | 스냅숏 대신 읽을 컨테이너 안의 Go 취약점 데이터베이스 내보내기 파일(https://vuln.go.dev/vulndb.zip 의 `vulndb.zip` 또는 그 압축을 푼 폴더). 내려받은 데이터베이스로 바꾸지 않으며, 오래됐으면 열화로만 기록 |
 | `BOMLENS_GO_VULNDB_MAX_AGE_DAYS` | — | `7` | Go 취약점 데이터베이스를 오래된 것으로 보는 경과 일수. 내보내기 파일을 출처에서 받은 시각부터 셈(이미지 빌드와 내려받기 때 기록, 기록이 없으면 파일 수정 시각). `index/db.json`의 데이터베이스 자체 날짜는 그보다 늦을 때만 씀. vuln.go.dev는 이 날짜가 그대로여도 내보내기 파일을 매일 새로 냄. 이미지에 든 스냅숏이 오래됐으면 그 스캔에서는 임시 폴더에 내려받은 데이터베이스(약 3.6 MB, 제한 60초)를 대신 읽고, 스캔이 끝나면 지움. 오프라인 스캔이거나(`TRIVY_OFFLINE_SCAN` 또는 `TRIVY_SKIP_DB_UPDATE`가 `true`, `/trivy-db` 마운트일 때처럼) 내려받기에 실패하면 오래된 스냅숏을 읽고 `go-vulndb` 단계를 열화로 기록 |
 | `BOMLENS_GO_VULNDB_URL` | — | `https://vuln.go.dev/vulndb.zip` | 그 내려받기의 주소. `vulndb.zip`의 미러를 지정(`http`, `https`, `file` URL). 읽기 전에 이미지 빌드 때와 같은 방법으로 검사 |
-| `BOMLENS_EXTRA_CA_CERTS` | - | - | TLS를 검사하는 프록시를 쓸 때 신뢰할 CA 번들(PEM)의 컨테이너 안 경로. 이미지를 직접 실행할 때는 번들을 마운트하고(읽기 전용이면 충분) 이 변수에 그 경로를 지정. 엔트리포인트가 시스템 번들의 사본(`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `GIT_SSL_CAINFO`, `PIP_CERT`), `NODE_EXTRA_CA_CERTS`, `JAVA_TOOL_OPTIONS`로 지정한 JDK 트러스트 스토어 사본에 추가한다. 이 파일들은 `/tmp` 아래에만 쓰므로 `/tmp`만 쓸 수 있으면 루트 파일 시스템이 읽기 전용이어도 된다. 읽을 수 없거나 PEM 인증서가 없는 경로면 `[WARN]`을 출력하고 추가 CA 없이 계속 진행. CLI는 `SBOM_EXTRA_CA_CERTS`로 이 값을 대신 설정 |
+| `BOMLENS_EXTRA_CA_CERTS` | - | - | TLS를 검사하는 프록시를 쓸 때 신뢰할 CA 번들(PEM)의 컨테이너 안 경로. 이미지를 직접 실행할 때는 번들을 마운트하고(읽기 전용이면 충분) 이 변수에 그 경로를 지정. 엔트리포인트가 시스템 번들의 사본(`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `GIT_SSL_CAINFO`, `PIP_CERT`), `NODE_EXTRA_CA_CERTS`, `JAVA_TOOL_OPTIONS`로 지정한 JDK 트러스트 스토어 사본에 추가한다. 이 파일들은 `/tmp` 아래에만 쓰므로 `/tmp`만 쓸 수 있으면 루트 파일시스템이 읽기 전용이어도 된다. 읽을 수 없거나 PEM 인증서가 없는 경로면 `[WARN]`을 출력하고 추가 CA 없이 계속 진행. CLI는 `SBOM_EXTRA_CA_CERTS`로 이 값을 대신 설정 |
 | `ENRICH_EOL` | — | `true` | 번들된 오프라인 스냅샷으로 upstream end-of-life가 지난 컴포넌트를 표시 (AI SBOM은 건너뜀) |
 | `ENRICH_MALICIOUS` | — | `true` | 번들된 오프라인 OSV 스냅샷으로 악성 패키지(오타 도용, 계정 탈취 배포본)를 표시. 취약점과 별개 신호이며, 대응도 업그레이드가 아니라 제거와 자격 증명 교체다 |
 | `ENRICH_OS_CONTEXT` | — | `true` | 배포판 패키지 PURL(rpm·deb·apk)에서 `operating-system` 컴포넌트를 합성. Trivy가 이 컴포넌트를 보고 배포판 취약점 피드를 고르므로, 없으면 공급사 SBOM이나 rootfs 스캔의 OS 패키지는 OS CVE 매칭이 전혀 안 됨. 인식 가능한 배포판 패키지가 없으면 아무 동작도 하지 않음. Trivy가 피드를 제공하지 않는 배포판(예: OpenWRT)도 대상에서 제외 (AI SBOM은 건너뜀) |
@@ -253,10 +302,10 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_NO_AI_USAGE` | - | - | 소스 스캔: `1`로 설정하면 코드가 쓰는 AI(모델, AI 서비스, MCP 서버, 에이전트 지침 파일)를 기록하는 단계를 건너뜀([소스 스캔의 AI 사용 기록](artifacts.ko.md#소스-스캔의-ai-사용-기록) 참고) |
 | `BOMLENS_AI_USAGE_TIMEOUT` | - | `300` | 소스 스캔: AI 사용 분석 두 가지가 각각 실행될 수 있는 시간(초). 넘으면 멈추고 그 결과는 넣지 않음 |
 | `CYCLONEDX_SPEC_VERSION` | — | `1.6` | 생성하는 SBOM의 CycloneDX 버전. `1.6` 또는 `1.7`(CLI의 `--spec-version`). AI 모델과 데이터셋 SBOM은 항상 1.7. 다른 값이면 실행을 멈춤 |
-| `CYCLONEDX_SPEC_VERSIONS` | — | `1.3 1.4 1.5 1.6 1.7` | 적합성 검사가 허용하는 CycloneDX spec 버전(공백 구분). 기본 범위를 덮어씀 |
+| `CYCLONEDX_SPEC_VERSIONS` | — | `1.3 1.4 1.5 1.6 1.7` | 적합성 검사가 허용하는 CycloneDX spec 버전(공백 구분). 기본 범위를 덮어씀. `CONFORMANCE_PROFILE=bsi-tr-03183-2`에서는 기본값이 `1.6 1.7`입니다 |
 | `AI_CYCLONEDX_SPEC_VERSIONS` | — | `1.3 1.4 1.5 1.6 1.7` | AI SBOM(ML-BOM)이 허용하는 CycloneDX 버전. AIBOM 도구가 내보내는 1.7을 항상 포함 |
-| `SPDX_SPEC_VERSIONS` | — | `SPDX-2.2 SPDX-2.3` | 적합성 검사가 허용하는 SPDX spec 버전 |
-| `PURL_MIN_PCT` | — | `90` | 적합성 검사: PURL을 가진 컴포넌트 비율의 최소 기준(필수 검사). CLI든 웹 UI든 `--deep-cve` 스캔에도 적용됨 |
+| `SPDX_SPEC_VERSIONS` | — | `SPDX-2.2 SPDX-2.3 SPDX-3.0` | 적합성 검사가 허용하는 SPDX spec 버전. `CONFORMANCE_PROFILE=bsi-tr-03183-2`에서는 기본값이 `SPDX-3.0`뿐입니다 |
+| `PURL_MIN_PCT` | — | `90`(`skt-submission`에서는 `100`) | 적합성 검사: PURL을 가진 컴포넌트 비율의 최소 기준(필수 검사). CLI든 웹 UI든 `--deep-cve` 스캔에도 적용됨 |
 | `LICENSE_MIN_PCT` | — | `80` | 적합성 검사: 라이선스를 가진 컴포넌트 비율의 최소 기준(권장, 경고만 표시). CLI든 웹 UI든 `--deep-cve` 스캔에도 적용됨 |
 | `HASH_MIN_PCT` | — | `50` | 적합성 검사: 해시를 가진 컴포넌트 비율의 최소 기준(권장, 경고만 표시). CLI든 웹 UI든 `--deep-cve` 스캔에도 적용됨 |
 | `FIELD_MIN_PCT` | — | `80` | 적합성 검사: 규제 대응용 컴포넌트별 필드의 참고 기준 커버리지. CLI든 웹 UI든 `--deep-cve` 스캔에도 적용됨 |
