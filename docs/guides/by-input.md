@@ -14,7 +14,7 @@ An open-source compliance manager receives deliverables from many teams in diffe
 |-------------|------|---------|
 | Open-source notice | `{Project}_{Version}_NOTICE.{txt,html}` | the notice that satisfies license obligations |
 | SBOM | `{Project}_{Version}_bom.json` | CycloneDX 1.6 component inventory (1.7 with `--spec-version 1.7`) |
-| Security report | `{Project}_{Version}_security.{json,md,html}` | vulnerabilities found by Trivy |
+| Security report | `{Project}_{Version}_security.{json,md,html}` | known vulnerabilities (Trivy, with the other engines' findings merged in) |
 | Open-source risk report | `{Project}_{Version}_risk-report.{md,html}` | aggregated license + vulnerability risk (with deadlines) |
 | Conformance check report | `{Project}_{Version}_conformance.{json,md,html}` | whether the SBOM meets the submission quality criteria, and what is missing |
 
@@ -199,7 +199,7 @@ $SBOM --project team8-image --version 1.0.0 \
 
 - **Notice (NOTICE)**: components grouped by license. Use it to satisfy the obligation to include or disclose notices when distributing.
 - **SBOM**: CycloneDX 1.6 by default, or 1.7 with `--spec-version 1.7`. The artifact you upload to a vulnerability-management system.
-- **Security report**: the vulnerabilities Trivy found, by component and severity. The risk report draws on it.
+- **Security report**: known vulnerabilities by component and severity, from Trivy with the other engines' findings merged in. The risk report draws on it.
 - **Open-source risk report**: aggregates vulnerabilities by severity with recommended deadlines (Critical 7 days, High 30 days). Includes a license summary and the format conformance result.
 - **Conformance check report**: the per-item check of whether the SBOM meets the submission quality criteria (required fields, PURL coverage, transitive dependencies, and more). The file is produced by default alongside the other four, and the web UI shows it under **Conformance check**. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report) in the supplier SBOM guide.
 

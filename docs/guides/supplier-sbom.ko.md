@@ -66,7 +66,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 | 적합성 검사 보고서 | `{Project}_{Version}_conformance.{json,md,html}` | 품질 기준 충족 여부와 누락 항목 |
 | SBOM(변환본) | `{Project}_{Version}_bom.json` | SPDX 입력은 CycloneDX 1.6으로 변환(`--spec-version 1.7`이면 1.7), CycloneDX 입력은 원본 spec 버전 유지 |
 | 오픈소스 고지문 | `{Project}_{Version}_NOTICE.{txt,html}` | 라이선스별 컴포넌트 고지문 |
-| 보안 보고서 | `{Project}_{Version}_security.{json,md,html}` | Trivy가 찾은 취약점 |
+| 보안 보고서 | `{Project}_{Version}_security.{json,md,html}` | 알려진 취약점(Trivy 결과에 다른 엔진의 결과를 합친 것) |
 | 오픈소스 위험 보고서 | `{Project}_{Version}_risk-report.{md,html}` | 적합성·취약점·라이선스 종합과 대응 기한 |
 
 위험 보고서는 보안 보고서를 바탕으로 합니다. 자체 생성 스캔도 이제 기본으로 같은 적합성 검사 보고서 파일을 만듭니다([입력 시나리오별 처리](by-input.ko.md#5종-산출물) 참고). 어느 쪽이든 그 요약은 오픈소스 위험 보고서 1절에 들어갑니다. 웹 UI는 두 경우 모두 결과를 **적합성 검사**에 보여 주며, 어떤 검사 기준으로 판정했는지도 함께 표시합니다.

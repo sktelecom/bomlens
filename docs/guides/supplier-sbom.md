@@ -66,7 +66,7 @@ Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by its
 | Conformance check report | `{Project}_{Version}_conformance.{json,md,html}` | whether the quality criteria are met, and what is missing |
 | SBOM (converted) | `{Project}_{Version}_bom.json` | SPDX inputs converted to CycloneDX 1.6 (1.7 with `--spec-version 1.7`); CycloneDX inputs keep their original spec version |
 | Open-source notice | `{Project}_{Version}_NOTICE.{txt,html}` | components grouped by license |
-| Security report | `{Project}_{Version}_security.{json,md,html}` | vulnerabilities found by Trivy |
+| Security report | `{Project}_{Version}_security.{json,md,html}` | known vulnerabilities (Trivy, with the other engines' findings merged in) |
 | Risk report | `{Project}_{Version}_risk-report.{md,html}` | conformance, vulnerabilities, and licenses combined, with response deadlines |
 
 The risk report draws on the security report. A self-generated scan produces the same conformance check report file by default too (see [Input scenarios](by-input.md#the-five-deliverables)), and its summary goes into section 1 of the risk report either way. The web UI shows the result under **Conformance check** for both kinds of scan, with the profile it was graded against.
