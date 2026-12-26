@@ -20,6 +20,7 @@ on:
       - "docker/lib/match-decisions.sh"
       - "docker/lib/match-review.sh"
       - "docker/lib/snippet-review.py"
+      - "docker/web/server.py"
       - "docker/lib/identify-vendored.sh"
       - "docker/lib/source-detect.sh"
       - "docker/entrypoint.sh"
