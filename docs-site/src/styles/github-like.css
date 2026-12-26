@@ -211,7 +211,7 @@ starlight-toc h2 { font-size: 0.75rem; text-transform: uppercase; font-weight: 5
 
 /* Wide diagrams keep a readable size on a narrow screen and scroll sideways. All of them
  * come from docs/images/diagrams, whose file names start with these words. */
-@media (max-width: 50rem) {
+@media (max-width: 49.99rem) {
   .sl-markdown-content p:has(> img:is([src*='/architecture-'], [src*='/pipeline-'], [src*='/resolution-'])) {
     overflow-x: auto;
   }
