@@ -63,7 +63,7 @@ print(result.manifest.run_status, result.output_dir)
 | `source` | 작업 공간 아래의 소스 트리 |
 | `project`, `version` | SBOM에 기록할 프로젝트 이름과 버전 |
 | `fetch_license` | 소스 스캔 전용. `False`이면 cdxgen의 온라인 라이선스 조회를 끕니다(`FETCH_LICENSE=false`). 기본값은 `True`입니다 |
-| `match_decisions` | 소스 스캔 전용. [소스 일치](#소스-일치-검토)에 쓸 앞선 검토의 판정 파일로, 작업 공간 루트 아래 경로나 파일의 바이트로 줍니다. 기본값은 `None`입니다 |
+| `match_decisions` | 소스 스캔 전용. [소스 일치](#소스-일치-검토)에 쓸 앞선 검토의 판정 파일로, 작업 공간 루트 아래 경로나 파일의 바이트로 줍니다(다음 릴리스). 기본값은 `None`입니다 |
 | `target` | 이미지 스캔 전용. 레지스트리에서 읽을 이미지 참조 |
 | `on_stage` | 소스 스캔 전용. 각 단계 전에 `prep`, `cdxgen`, `postprocess`로 호출됩니다. 여기서 `ScanCancelled`를 던지면 스캔이 멈춥니다 |
 | `on_log` | 컨테이너가 출력한 줄마다 `(stage, line)`으로 호출됩니다(64 KiB를 넘는 줄은 잘리고, 컨테이너당 16 MiB까지). 컨테이너 출력이 나가는 곳은 여기뿐이며, 예외 메시지에는 출력 줄이나 경로가 들어가지 않습니다 |
@@ -75,7 +75,7 @@ print(result.manifest.run_status, result.output_dir)
 
 | 필드 | 뜻 |
 |---|---|
-| `mode` | `source`, `image`, `review`([일치 검토](#일치-검토-실행)) 중 하나 |
+| `mode` | `source`, `image`, `review`([일치 검토](#일치-검토-실행), 다음 릴리스) 중 하나 |
 | `output_dir` | 출력 파일이 있는 폴더 |
 | `manifest` | 검사를 마친 결과 매니페스트(`EngineResult`). 엔진이 쓰지 않았으면 `None` |
 | `plan_status`, `plan_reason` | 실행 계획의 상태와, `ok`가 아닐 때의 사유 |
@@ -83,8 +83,8 @@ print(result.manifest.run_status, result.output_dir)
 | `source_restored` | 1단계가 강제 종료된 뒤 소스 복원이 실행되었는지(실행하지 않았으면 `None`) |
 | `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔), `review`(일치 검토) |
 | `dropped_plan_env` | 실행 계획에 있었지만 실행기가 버린 환경변수 이름 |
-| `match_decisions_sha256` | 2단계에 넘긴 판정 파일(`match_decisions`)이나 일치 검토가 읽은 판정 파일의 sha256. 없으면 `None` |
-| `review_action`, `previous_decisions_sha256` | 일치 검토의 동작과, `carry`가 읽은 이전 판정 파일의 sha256. 그 밖에는 `None` |
+| `match_decisions_sha256` | 다음 릴리스. 2단계에 넘긴 판정 파일(`match_decisions`)이나 일치 검토가 읽은 판정 파일의 sha256. 없으면 `None` |
+| `review_action`, `previous_decisions_sha256` | 다음 릴리스. 일치 검토의 동작과, `carry`가 읽은 이전 판정 파일의 sha256. 그 밖에는 `None` |
 | `caller_config`, `image_read_error` | 위에서 설명했습니다 |
 | `contract_version`, `timed_out`, `oom_killed` | 읽기 전용 속성. 매니페스트의 계약 버전, 그리고 어느 단계가 시간 초과 또는 메모리 부족으로 멈췄는지 |
 
@@ -92,7 +92,7 @@ print(result.manifest.run_status, result.output_dir)
 
 ## 명령줄에서 실행
 
-`bomlens-runner`는 하위 명령 `source`, `image`, `review` 중 하나를 받고, 나머지 설정은 JSON 정책 파일에서 읽습니다. 모든 하위 명령에 `--policy`, `--scan-id`, `--scan-dir`이 필수이고, `source`와 `image`에는 `--project`와 `--version`도 필수입니다. 여기서 `--version`은 프로젝트의 버전이며, 패키지의 버전은 `bomlens-runner --version`이 출력합니다.
+`bomlens-runner`는 하위 명령 `source`, `image`, `review`(다음 릴리스) 중 하나를 받고, 나머지 설정은 JSON 정책 파일에서 읽습니다. 모든 하위 명령에 `--policy`, `--scan-id`, `--scan-dir`이 필수이고, `source`와 `image`에는 `--project`와 `--version`도 필수입니다. 여기서 `--version`은 프로젝트의 버전이며, 패키지의 버전은 `bomlens-runner --version`이 출력합니다.
 
 ```bash
 bomlens-runner source --policy policy.json --scan-id s1 --scan-dir /workspace/s1 \
@@ -107,10 +107,10 @@ bomlens-runner review --policy policy.json --scan-id s3 --scan-dir /workspace/s1
 |---|---|
 | `--source` | `source` 전용, 필수. 작업 공간 아래의 소스 트리 |
 | `--no-fetch-license` | `source` 전용. Python 호출의 `fetch_license=False`와 같습니다 |
-| `--match-decisions` | `source` 전용. 작업 공간 루트 아래의 판정 파일. Python 호출의 `match_decisions`와 같습니다 |
+| `--match-decisions` | 다음 릴리스, `source` 전용. 작업 공간 루트 아래의 판정 파일. Python 호출의 `match_decisions`와 같습니다 |
 | `--target` | `image` 전용, 필수. 이미지 참조 |
-| `--result-dir`, `--action` | `review` 전용, 필수. [`run_match_review`](#일치-검토-실행)의 `result_dir`와 `action`입니다 |
-| `--decisions`, `--previous-decisions`, `--source-id` | `review` 전용. `run_match_review`의 `decisions`, `previous_decisions`, `carry_source_id`이며, 두 파일은 작업 공간 경로로 줍니다 |
+| `--result-dir`, `--action` | 다음 릴리스, `review` 전용, 필수. [`run_match_review`](#일치-검토-실행)의 `result_dir`와 `action`입니다 |
+| `--decisions`, `--previous-decisions`, `--source-id` | 다음 릴리스, `review` 전용. `run_match_review`의 `decisions`, `previous_decisions`, `carry_source_id`이며, 두 파일은 작업 공간 경로로 줍니다 |
 | `--api`, `--token-file`, `--ca-file` | Kubernetes 전용. 클러스터 안 주소가 아닌 API 주소(예: `http://127.0.0.1:8001`의 `kubectl proxy`), 베어러 토큰 파일, CA 파일입니다. 토큰 파일과 CA 파일은 `--api`와 함께 줄 때만 읽습니다. 정책이 Docker를 가리키면 셋 모두 거부합니다 |
 
 명령은 표준 출력에 JSON 객체 하나를 출력합니다. `output_dir`과 `RunResult.as_metadata()`의 필드이며, 실행이 오류로 끝나면 `{"error": "<예외 이름>", "message": "..."}`입니다. 컨테이너 출력은 `[stage] line` 형식으로 표준 오류에 나갑니다. `SIGTERM`과 `SIGINT`는 `cancel` 함수처럼 스캔을 취소합니다. 종료 코드는 실행이 `succeeded` 또는 `succeeded_degraded`로 끝나면 0이고, 그 밖의 상태이거나 실행기나 정책 파일이 오류를 내면(읽을 수 없는 정책 파일, 실행기가 모르는 키, 읽을 수 없는 토큰 파일) 1입니다. 필수 옵션이 빠진 것 같은 명령줄 사용 오류는 2입니다.
@@ -143,7 +143,7 @@ bomlens-runner review --policy policy.json --scan-id s3 --scan-dir /workspace/s1
 | `stage1_repositories`, `stage1_image_prefix` | 1단계 이미지를 받을 수 있는 곳(기본값 `ghcr.io/cdxgen/`). 미러 접두어를 주면 기본값 대신 그 접두어만 허용하고, `MODE=PLAN`에 `CDXGEN_IMAGE_PREFIX`로 넘깁니다 |
 | `limits`, `timeouts` | 컨테이너별 메모리, CPU, `/tmp` 크기와, 컨테이너별 시간 제한 및 이미지 pull 시간 제한. 1단계는 Python 의존성을 `/tmp` 아래에 설치하므로, 큰 휠(CUDA 라이브러리를 포함한 torch 등)을 받는 프로젝트는 기본값 8 GiB인 `tmp_bytes`보다 훨씬 큰 공간이 필요할 수 있습니다. 이를 넘으면 Kubernetes가 1단계를 축출하고 SBOM에는 `disk-space`가 기록됩니다. `mount`(기본 120초)는 `caller_mounts`에 Secret이 있는 1단계가 쿠버네티스에서 볼륨을 기다리는 시간입니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). `review`(기본 300초)는 [일치 검토](#일치-검토-실행)의 제한 시간입니다. 다른 제한 시간과 같이 10~21600초 범위입니다 |
 | `uid`, `gid` | 실행 계획, 2단계, 이미지 스캔 컨테이너를 실행할 사용자이자, 1단계가 쓴 파일의 소유자(`HOST_UID`/`HOST_GID`). 실행기 자신의 사용자를 주세요. 실행기가 컨테이너용으로 쓰는 파일은 소유자만 읽을 수 있습니다 |
-| `read_only_root`, `stage1_read_only_root` | 컨테이너(뒤의 것은 1단계)를 읽기 전용 루트 파일 시스템으로 실행할지. 둘 다 기본값은 `True`입니다 |
+| `read_only_root`, `stage1_read_only_root` | 컨테이너(뒤의 것은 1단계)를 읽기 전용 루트 파일시스템으로 실행할지. 둘 다 기본값은 `True`입니다 |
 | `root_capabilities` | root로 실행하는 컨테이너가 나머지를 모두 버린 뒤에도 유지하는 capability. 기본값은 `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`입니다 |
 | `stage1_env`, `stage2_env`, `image_env` | 컨테이너별로 넘길 값. 실행기가 직접 정하는 이름이나 그 컨테이너가 받지 않는 이름은 거부합니다. 값으로 쿠버네티스 Secret 키를 가리키는 `SecretRef`를 주면 값이 Job에 적히지 않습니다. `NVD_API_KEY`, `TRIVY_USERNAME`, `TRIVY_PASSWORD`, `TRIVY_REGISTRY_TOKEN`, `SCANOSS_API_KEY`, `SCANOSS_API_URL`, 사용자 이름이나 비밀번호가 들어간 프록시 주소는 이 방법으로만 받습니다. `stage2_env`는 [소스 일치](#소스-일치-검토)를 켜는 값도 받습니다 |
 | `stage1_env`의 저장소 설정 | 패키지 미러에만 닿는 네트워크를 위해 1단계는 `GOPROXY`, `GOSUMDB` 외에 `MVNW_REPOURL`(프로젝트의 Maven 래퍼가 Maven을 내려받는 저장소), `NPM_CONFIG_REGISTRY`(또는 `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `CARGO_REGISTRY_DEFAULT`, `CARGO_REGISTRIES_<이름>_INDEX`와 `_PROTOCOL`, `BUNDLE_MIRROR__RUBYGEMS__ORG`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`, `GOINSECURE`도 받습니다. 레지스트리 라이선스 조회가 라이선스를 묻는 주소인 `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`도 받습니다. 1단계는 트리에 있는 모든 생태계의 주소를 먼저 한 번씩 묻고, 하나라도 HTTP 응답이 전혀 없으면 모든 생태계의 조회를 끕니다. 404 같은 오류 상태도 응답으로 칩니다. 그래서 공개 레지스트리에 닿지 않는 곳에서 npm과 Python 패키지가 함께 있는 트리를 스캔하려면 `NPM_URL`과 함께 `PYPI_URL`도 줘야 합니다. cdxgen은 자체 제한이 없는 레지스트리 주소(사내 저장소 관리 서버 등)에 조회를 간격 없이 한 번에 최대 16개까지 보냅니다. 그래서 여러 스캔을 함께 돌리면 그 서버의 요청 한도에 걸릴 수 있으며, 그때는 동시에 돌리는 스캔 수를 줄입니다. 실행 계획에 없어도 실행기가 넘깁니다. 사용자 이름이나 비밀번호가 든 값은 `SecretRef`로만 받습니다. Maven과 Gradle 미러는 `caller_mounts`의 `maven-settings`와 `gradle-*` 역할로, npm과 pnpm의 레지스트리 로그인은 `npm-userconfig` 역할로 지정합니다 |
@@ -205,6 +205,8 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 
 ### 소스 일치 검토
 
+아직 릴리스되지 않았습니다. 소스 일치, `match_decisions`, `--match-decisions`는 다음 릴리스에 들어가며, 그 엔진 이미지는 계약 `1.7.0`을 씁니다. v1.19.0의 실행기에는 없습니다.
+
 소스 스캔의 2단계는 CLI의 `--identify-vendored`처럼 트리 안에 복사해 넣은 오픈소스를 SCANOSS로 찾을 수 있습니다([엔진 계약](engine-contract.ko.md#소스-일치-검토)). `stage2_env`에서 `IDENTIFY_VENDORED`를 `true`로 정합니다. `SCANOSS_SNIPPETS`를 켜면 스니펫 매칭도 하고, `BOMLENS_KEEP_MATCHES`를 켜면 검토 파일을 남깁니다. 매니페스트는 검토 파일 출력에 `sensitive`를 붙입니다. 소스 일치는 소스 파일의 지문을 매칭 서비스에 보내므로 정책에 `stage2_network`가 있어야 하며, 없으면 정책을 `PolicyError`로 거부합니다. 이미지 스캔은 이 값들을 받지 않습니다.
 
 자체 설치한 매칭 서비스의 키와 주소인 `SCANOSS_API_KEY`, `SCANOSS_API_URL`은 `SecretRef`로만 받으므로 두 값 모두 Job에 적히지 않습니다. 쿠버네티스에서는 Job이 `secretKeyRef`로 Secret 키를 가리키고, Docker에서는 다른 `SecretRef`와 같이 컨테이너를 만들 때 실행기가 `BOMLENS_SECRET_<N>_<K>`에서 값을 읽습니다.
@@ -239,7 +241,9 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 
 ## 일치 검토 실행
 
-`run_match_review`는 일치 파일을 남긴 소스 스캔(`IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES`, [소스 일치 검토](#소스-일치-검토))이 끝난 뒤, 그 결과를 대상으로 소스 일치 검토 동작 하나를 실행합니다. 엔진 이미지의 컨테이너 하나(`MODE=REVIEW`, [엔진 계약](engine-contract.ko.md#검토-모드))를 `engine-review` 레이블로 실행합니다. 네트워크가 없고 루트 파일 시스템은 읽기 전용이며, 정책의 `uid`로 최대 `timeouts.review`초(기본 300초) 동안 돕니다. 호출할 때마다 컨테이너 하나를 쓰므로, 판정할 때마다 상태가 필요한 프로그램은 매번 판정 파일 전체를 주고 `state`를 호출합니다. `run_apply_decisions`, `run_review_state`, `run_validate_decisions`, `run_carry_decisions`는 동작이 각각 `apply`, `state`, `validate`, `carry`인 `run_match_review`이며, 해당 동작이 쓰는 인자만 받습니다. `run_apply_decisions`와 `run_validate_decisions`는 `decisions`가 필요하고, `run_review_state`는 `decisions`를 선택으로 받으며, `run_carry_decisions`는 `previous_decisions`와 `carry_source_id`가 필요하고 `decisions`를 선택으로 받습니다. 네 함수 모두 `run_match_review`와 같이 `scan_id`, `scan_dir`, `result_dir`, `on_log`, `cancel`을 받습니다.
+아직 릴리스되지 않았습니다. `run_match_review`, 동작별 함수, `bomlens-runner review`, `RunResult`의 `review` 모드는 다음 릴리스에 들어가며 그 엔진 이미지(계약 `1.7.0`)가 필요합니다. v1.19.0의 실행기에는 없습니다.
+
+`run_match_review`는 일치 파일을 남긴 소스 스캔(`IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES`, [소스 일치 검토](#소스-일치-검토))이 끝난 뒤, 그 결과를 대상으로 소스 일치 검토 동작 하나를 실행합니다. 엔진 이미지의 컨테이너 하나(`MODE=REVIEW`, [엔진 계약](engine-contract.ko.md#검토-모드))를 `engine-review` 레이블로 실행합니다. 네트워크가 없고 루트 파일시스템은 읽기 전용이며, 정책의 `uid`로 최대 `timeouts.review`초(기본 300초) 동안 돕니다. 호출할 때마다 컨테이너 하나를 쓰므로, 판정할 때마다 상태가 필요한 프로그램은 매번 판정 파일 전체를 주고 `state`를 호출합니다. `run_apply_decisions`, `run_review_state`, `run_validate_decisions`, `run_carry_decisions`는 동작이 각각 `apply`, `state`, `validate`, `carry`인 `run_match_review`이며, 해당 동작이 쓰는 인자만 받습니다. `run_apply_decisions`와 `run_validate_decisions`는 `decisions`가 필요하고, `run_review_state`는 `decisions`를 선택으로 받으며, `run_carry_decisions`는 `previous_decisions`와 `carry_source_id`가 필요하고 `decisions`를 선택으로 받습니다. 네 함수 모두 `run_match_review`와 같이 `scan_id`, `scan_dir`, `result_dir`, `on_log`, `cancel`을 받습니다.
 
 ```python
 from bomlens_runner import read_output, run_match_review
