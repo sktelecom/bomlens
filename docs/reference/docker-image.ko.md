@@ -27,7 +27,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 ma
 
 ## 이미지에 들어 있는 것
 
-언어 toolchain이 없는 경량 이미지(python 3.12 slim 기반)입니다. 소스 스캔의 전이 의존성 해석은 스크립트가 cdxgen 언어별 이미지를 따로 받아 처리합니다. 구조는 [아키텍처](../concepts/architecture.ko.md)를 참고하세요.
+언어 툴체인이 없는 경량 이미지(python 3.12 slim 기반)입니다. 소스 스캔의 전이 의존성 해석은 스크립트가 cdxgen 언어별 이미지를 따로 받아 처리합니다. 구조는 [아키텍처](../concepts/architecture.ko.md)를 참고하세요.
 
 | 도구 | 버전 | 역할 |
 |------|------|------|
@@ -63,7 +63,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 ma
 | `bomlens` | 모든 스캔 | 약 1.4GB |
 | `cdxgen-alpine-node24` | Node.js | 약 2.9GB |
 | `cdxgen-debian-golang124` | Go | 약 3.8GB |
-| `cdxgen-java17` | Java 17 toolchain을 쓰는 Java | 약 3.8GB |
+| `cdxgen-java17` | Java 17 툴체인을 쓰는 Java | 약 3.8GB |
 | `cdxgen-debian-rust` | Rust | 약 4.0GB |
 | `cdxgen-debian-ruby34` | Ruby | 약 4.2GB |
 | `cdxgen-debian-php84` | PHP | 약 4.3GB |

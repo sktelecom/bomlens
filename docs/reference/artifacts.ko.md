@@ -29,22 +29,22 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 | `{Project}_{Version}_NOTICE.txt` / `.html` | `--notice` / `--all` / 오픈소스 위험 보고서 기본 | 오픈소스 고지문 |
 | `{Project}_{Version}_NOTICE.pdf` | 위와 동일한 조건, 이미지에 PDF 렌더러가 포함된 경우(`--build-arg SBOM_PDF=true`) | 고지문을 PDF로 렌더링한 파일. 렌더러가 없으면 로그만 남기고 건너뜀 |
 | `{Project}_{Version}_security.json` / `.md` / `.html` | `--security` / `--all` / 오픈소스 위험 보고서 기본 | Trivy 보안보고서 |
-| `{Project}_{Version}_risk-report.md` / `.html` | 기본(전 모드) — `--no-report`로 생략 | 오픈소스 위험 보고서 |
+| `{Project}_{Version}_risk-report.md` / `.html` | 기본(전 모드). `--no-report`로 생략 | 오픈소스 위험 보고서 |
 | `{Project}_{Version}_conformance.json` / `.md` / `.html` | SBOM을 생성하는 모든 스캔에서 만들어지며 `--no-report`를 줘도 생략되지 않는다(`--no-report`는 오픈소스 위험 보고서만 건너뛴다). `--analyze`도 만든다(그것이 검증 대상이므로) | 적합성 검사 보고서. 모든 SBOM에 규제 크로스워크 집계가 함께 담긴다(EU 사이버복원력법은 BSI TR-03183-2로, 2026년판 미국 SBOM 최소 요소. 참고용이며 준수 판정 아님). AI SBOM이면 G7 검사와 함께, 아직 비어 있는 권고 요소마다 이를 충족하는 CycloneDX 조각을 담는다. 다른 도구가 만든 AI BOM에서 그 도구의 속성으로 읽은 G7 요소는 상세에 "also read from ..."으로, 그리고 `via` 필드에 출처를 밝힌다. 스캔 중 best-effort 후처리 단계가 실패하면, 적합성 검사 뒤에 도는 단계(NOTICE, 보안 스캔, 위험 보고서)를 포함해 그 단계 이름을 기록하므로, 통과 판정이 모든 단계가 문제없이 돌았다는 증명은 아니다. 통과/실패 판정이나 개별 검사 항목의 상태에는 영향을 주지 않는다. 예시는 [적합성 검사 보고서](../samples/aether-7b-5attn_conformance.ko.html)를 참고한다 |
 | `{Project}_{Version}_ai-profile.json` / `.md` | AI SBOM (`--model`, 또는 모델 컴포넌트가 있는 SBOM에 `--analyze`) | AI 준수 개요: G7 요약, 메울 수 있는 공백과 참고 링크, 라이선스 표시 컴포넌트, 규제 크로스워크, 모델 위험 판정(`riskAssessment`: 모델별 ok/conditional/caution/review 판정과 조건, 근거, 사용 형태. 법적 자문이 아닌 안내). 같은 요약이 적합성 검사 보고서 HTML 맨 위에 나오므로 별도 HTML은 만들지 않는다 |
 | `{Project}_{Version}_scancode.json` | `--deep-license` | scancode 원본 결과 |
 | `{Project}_{Version}_files.json` | 소스를 갖는 스캔(펌웨어 스캔은 항상, 다른 모드는 `--deep-license`가 아직 `_scancode.json`을 만들지 않은 경우) | 소스 트리 뷰를 뒷받침하는 ScanCode 형식 파일 트리 인벤토리(구조만, 라이선스 없음) |
 | `{Project}_{Version}_source.json` | 소스를 갖는 스캔 | 스캔한 트리의 파일 내용 스냅샷, 파일 뷰어를 뒷받침(스캔한 트리 자체는 컨테이너 종료와 함께 사라짐). 파일 내용의 자격 증명(레지스트리 토큰, URL과 설정 파일의 비밀번호 등)은 가려서 저장하며, 값을 가린 파일에는 `"masked": true`가 붙고 `totals.maskedFiles`에 그 수가 들어감 |
 | `{Project}_{Version}_input.json` | `--analyze` | CycloneDX 변환이 덮어쓰기 전, 공급사 SBOM 원본의 포맷·스펙 버전·도구·작성 정보를 보존 |
-| `{Project}_{Version}_yocto_vex.json` | Yocto 빌드(빌드 디렉터리를 직접 지정하거나 그 위에 `--analyze`) | 빌드가 이미 패치했거나 무관하다고 판정한 CVE 건수 — CycloneDX 결과나 보안보고서에는 미해결 항목만 남아 있어 이 수치를 알 수 없다 |
-| `{Project}_{Version}_vex.json` | 웹 UI 전용, 취약점 화면에서 CVE에 판단(영향 있음/영향 없음/이미 고침/조사 중, 근거 메모는 선택)을 저장할 때 생긴다 | 이 스캔에 저장된 판단을 컴포넌트와 CVE 기준으로 담는다. CLI는 만들지 않으며, 해당 스캔에 첫 판단을 저장하기 전에는 없다. 다른 파일과 달리 스캔이 다시 만들지 않고, 같은 프로젝트와 버전을 재스캔해도 지워지지 않는다. 이전 스캔에 남긴 판단은 재스캔 뒤에도 그대로 남는다 |
-| `{Project}_{Version}_vex.cdx.json` | 웹 UI 전용, 취약점 화면에서 **VEX 내보내기**를 누를 때 만들어진다(저장된 판단이 하나 이상 필요) | `_vex.json`의 판단을 다른 도구가 읽을 수 있는 독립된 CycloneDX VEX 문서로 담는다. 스캔의 SBOM이 1.7이면 1.7, 그 밖에는 1.6으로 쓴다. 네 가지 상태는 CycloneDX `analysis.state` 값으로 바뀌어 기록되고(영향 있음은 `exploitable`, 영향 없음은 `not_affected`, 이미 고침은 `resolved`, 조사 중은 `in_triage`), 메모는 `analysis.detail`에 들어간다. 화면이 자유 서술을 받는 반면 CycloneDX는 정해진 목록만 허용하므로 `justification`은 쓰지 않는다. 각 항목은 문서 안에 들어 있는 해당 컴포넌트의 사본(이름, 버전, PURL)을 가리키므로 파일 하나로 완결된다. 컴포넌트가 SBOM에 없는 판단은 제외하고 화면이 그 건수를 알려 주며, 펌웨어 발견 항목은 이름과 버전이 바이너리에서 오므로 대표적인 경우다. 내보낼 때마다 새로 만들고, 같은 프로젝트와 버전을 재스캔하면 지워지므로 그 뒤에는 다시 내보낸다 |
-| `{Project}_{Version}_vex_imported.json` | CLI의 `--vex <file>`, 또는 웹 UI 취약점 화면의 **VEX 가져오기**에 CycloneDX VEX 문서를 줄 때 생긴다 | 공급사가 보낸 VEX 문서 중 이 스캔 SBOM의 컴포넌트에 해당하는 진술과, 그 문서가 설명하는 제품이다. 직접 남긴 판단(`_vex.json`)과는 따로 보관한다. 받은 진술이 내 판단을 덮어쓰지 않으며 화면도 둘을 다른 이름으로 표시한다. CycloneDX `analysis.state`는 네 가지 상태로 옮긴다(`exploitable`은 영향 있음, `not_affected`와 `false_positive`는 영향 없음, `resolved`와 `resolved_with_pedigree`는 이미 고침, `in_triage`는 조사 중). 그 밖의 상태는 무시한다. 문서의 제품이나 버전이 스캔한 SBOM의 루트와 다르면 거부하고 아무것도 저장하지 않는다. 가져오기에 성공하면 이 파일을 교체하고, 거부되거나 적용할 진술이 없는 가져오기는 이전 파일을 그대로 둔다. 제품 자체를 가리키는 진술은 컴포넌트 없이 한 번만 저장하며, 그 CVE의 발견 항목 중 자기 진술이 없는 것 모두에 적용한다. `_vex.json`처럼 같은 프로젝트와 버전을 재스캔해도 지워지지 않는다 |
+| `{Project}_{Version}_yocto_vex.json` | Yocto 빌드(빌드 디렉터리를 직접 지정하거나 그 위에 `--analyze`) | 빌드가 이미 패치했거나 무관하다고 판정한 CVE 건수. CycloneDX 결과나 보안보고서에는 미해결 항목만 남아 있어 이 수치를 알 수 없다 |
+| `{Project}_{Version}_vex.json` | 웹 UI 전용, 취약점 화면에서 CVE에 판단(영향 있음/영향 없음/이미 고침/조사 중, 근거 메모는 선택)을 저장할 때 생긴다 | 이 스캔에 저장된 판단을 컴포넌트와 CVE 기준으로 담는다. CLI는 만들지 않으며, 해당 스캔에 첫 판단을 저장하기 전에는 없다. 다른 파일과 달리 스캔이 다시 만들지 않고, 같은 프로젝트와 버전을 다시 스캔해도 지워지지 않는다. 이전 스캔에 남긴 판단은 다시 스캔한 뒤에도 그대로 남는다 |
+| `{Project}_{Version}_vex.cdx.json` | 웹 UI 전용, 취약점 화면에서 **VEX 내보내기**를 누를 때 만들어진다(저장된 판단이 하나 이상 필요) | `_vex.json`의 판단을 다른 도구가 읽을 수 있는 독립된 CycloneDX VEX 문서로 담는다. 스캔의 SBOM이 1.7이면 1.7, 그 밖에는 1.6으로 쓴다. 네 가지 상태는 CycloneDX `analysis.state` 값으로 바뀌어 기록되고(영향 있음은 `exploitable`, 영향 없음은 `not_affected`, 이미 고침은 `resolved`, 조사 중은 `in_triage`), 메모는 `analysis.detail`에 들어간다. 화면이 자유 서술을 받는 반면 CycloneDX는 정해진 목록만 허용하므로 `justification`은 쓰지 않는다. 각 항목은 문서 안에 들어 있는 해당 컴포넌트의 사본(이름, 버전, PURL)을 가리키므로 파일 하나로 완결된다. 컴포넌트가 SBOM에 없는 판단은 제외하고 화면이 그 건수를 알려 주며, 펌웨어 발견 항목은 이름과 버전이 바이너리에서 오므로 대표적인 경우다. 내보낼 때마다 새로 만들고, 같은 프로젝트와 버전을 다시 스캔하면 지워지므로 그 뒤에는 다시 내보낸다 |
+| `{Project}_{Version}_vex_imported.json` | CLI의 `--vex <file>`, 또는 웹 UI 취약점 화면의 **VEX 가져오기**에 CycloneDX VEX 문서를 줄 때 생긴다 | 공급사가 보낸 VEX 문서 중 이 스캔 SBOM의 컴포넌트에 해당하는 진술과, 그 문서가 설명하는 제품이다. 직접 남긴 판단(`_vex.json`)과는 따로 보관한다. 받은 진술이 내 판단을 덮어쓰지 않으며 화면도 둘을 다른 이름으로 표시한다. CycloneDX `analysis.state`는 네 가지 상태로 옮긴다(`exploitable`은 영향 있음, `not_affected`와 `false_positive`는 영향 없음, `resolved`와 `resolved_with_pedigree`는 이미 고침, `in_triage`는 조사 중). 그 밖의 상태는 무시한다. 문서의 제품이나 버전이 스캔한 SBOM의 루트와 다르면 거부하고 아무것도 저장하지 않는다. 가져오기에 성공하면 이 파일을 교체하고, 거부되거나 적용할 진술이 없는 가져오기는 이전 파일을 그대로 둔다. 제품 자체를 가리키는 진술은 컴포넌트 없이 한 번만 저장하며, 그 CVE의 발견 항목 중 자기 진술이 없는 것 모두에 적용한다. `_vex.json`처럼 같은 프로젝트와 버전을 다시 스캔해도 지워지지 않는다 |
 | `{Project}_{Version}_reachability.cdx.json` | Go 소스나 Go 실행 파일 스캔에 `--reachability`를 주고, govulncheck가 Go 취약점 데이터베이스를 읽었을 때 생긴다 | SBOM의 컴포넌트(같은 모듈과 버전)에 해당하는 Go 보안 권고마다 govulncheck가 내린 판정을 담은 독립 CycloneDX 1.6 VEX 문서다. 영향받는 코드에 도달하지 않으면 `analysis.state`는 `not_affected`이다. 모듈은 필요하지만 영향받는 패키지가 빌드에 없으면 `justification`은 `code_not_present`, 패키지는 있지만 영향받는 함수를 호출하지 않거나 실행 파일에 링크되지 않았으면 `code_not_reachable`이다. 도달하면 `exploitable`이다. `analysis.detail`에 어느 경우인지와 호출 경로나 심볼을 적는다. `id`는 권고에 CVE가 있으면 그 CVE이고, Go 식별자와 다른 식별자는 `references`에 있다. 소스 스캔에서는 `metadata.properties`에 판정 범위(`bomlens:reachability:goos`, `goarch`, `build-tags`, `modules`)를 남긴다. 보안 보고서가 이 문서를 읽어, 해당 발견 항목마다 `_security.json`에 `bomlens:reachability`(`state`, `justification`, `detail`, `level`, `mode`)를 붙이고 문서에 `Reachability` 요약을 둔다 |
 | `{Project}_{Version}_vendored.cdx.json` | 소스 스캔에서 `--identify-vendored`, opt-in SCANOSS 이미지 필요 | 소스 트리 안에서 식별한 번들 오픈소스 컴포넌트(SCANOSS) |
 | `{Project}_{Version}_vendored_raw.json`, `_vendored_review.html`, `.ko.html` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 일치 결과와 검토 페이지. 스캔한 소스가 담기므로 일괄 내려받기에 들어가지 않음 |
 | `{Project}_{Version}_vendored_review.json`, `_vendored_texts.json` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 웹 UI가 읽는 검토 목록과 파일 본문. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
-| `{Project}_{Version}_match_decisions.json` | 웹 UI에서 소스 일치를 판정한 뒤 | 저장된 판정. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
+| `{Project}_{Version}_match_decisions.json`, `_match_applied.json` | 웹 UI에서 소스 일치를 판정한 뒤. `_match_applied.json`은 검토한 SBOM을 만든 뒤 | 저장된 판정과, 검토한 SBOM이 그 판정의 어느 판으로 만들어졌는지. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
 | `{Project}_{Version}_{MD5}_match_originals.json` | 웹 UI 검토 화면에서 원본 파일을 내려받은 뒤 | 내려받은 오픈소스 원본. 한 번만 받으려고 보관하며, 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
 | `{Project}_{Version}_match_counts.json` | 웹 UI에서 검토 반영 SBOM을 만들 때, 또는 소스 일치 검토를 실행한 엔진 | 판정을 반영한 뒤 결정할 소스가 몇 개 남았는지. 숫자만 담고 인용한 내용은 없음. 빈 객체는 세지 못했다는 뜻 |
 | `{Project}_{Version}_match_state.json`, `_match_validation.json`, `_match_carry.json` | 소스 일치 검토를 실행한 엔진 | 판정 파일에 대한 항목별 상태, 판정 항목별 검사 결과, 이전 스캔의 판정이 이번 스캔에서 하는 일. 상태와 이월에는 사람이 쓴 사유가 들어 있어 민감 파일입니다([엔진 계약](engine-contract.ko.md#소스-일치-검토) 참고). 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
@@ -54,11 +54,12 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 | `{Project}_{Version}_scan.log` | 모든 CLI 스캔 | 스캔 컨테이너가 출력한 모든 줄. `--verbose`나 `VERBOSE=true` 없이 터미널에서 실행하면 숨겨지는 처리 줄도 들어 있습니다. 자격 증명은 cdxgen 로그와 같은 방식으로 가립니다. 진단용 파일이므로 배포하지 않습니다. 같은 프로젝트와 버전을 다시 스캔하기 전에 지웁니다 |
 | `{Project}_{Version}_summary.result`, `_gate.result`, `_conformance.result` | `_summary.result`는 AI 모델과 데이터셋 스캔이나 측정한 것이 없는 경우를 뺀 모든 CLI 스캔, `_gate.result`는 `--fail-on`, `_conformance.result`는 적합성 검사를 실행할 때마다 | CLI가 마무리 요약을 출력하고 종료 코드를 정하려고 읽는 결과 파일입니다. 탭으로 구분한 값이거나 한 단어입니다(`_gate.result`는 `--fail-on` 조건마다 한 줄이며 `met`, `ok`, `unjudged` 중 하나이고, `_conformance.result`는 `pass` 또는 `fail`입니다). CI 작업은 보고서를 파싱하지 않고 `_gate.result`를 읽으면 됩니다. 납품 대상이 아니며, 같은 프로젝트와 버전을 다시 스캔하면 이전 파일은 지워집니다 |
 | `bomlens-events.jsonl` | `BOMLENS_EVENTS=file` | 진행 이벤트, 한 줄에 JSON 객체 하나. [엔진 계약](engine-contract.ko.md#진행-이벤트) 참고 |
+| `bomlens-plan.json`, `bomlens-plan/` | `MODE=PLAN`. 소스 스캔의 두 단계를 직접 실행하는 프로그램용 | 실행 계획과, 1단계가 그 계획에 따라 마운트하는 파일. [엔진 계약](engine-contract.ko.md#실행-계획) 참고 |
 | `bomlens-result.json` | 항상 | 실행 결과 매니페스트. 실행이 어떻게 끝났는지, 단계별 결과, 출력 파일별 역할을 담습니다. [엔진 계약](engine-contract.ko.md) 참고 |
 | `{Project}_{Version}_security_epss.json` | 보안보고서를 생성할 때마다 | 취약점별 EPSS 점수와 KEV 여부(오프라인 생성 시 null/false), 보안보고서 우선순위 산정에 사용 |
 | `{Project}_{Version}_completeness.json` | SBOM 스캔마다 | 결과가 얼마나 완전한지(`complete`, `partial`, `unreliable`)와 완전하지 않은 이유. 개요 화면의 안내와 보고서가 이 파일을 읽습니다. 요청한 보안 스캔이 실행되지 않았거나 실패하면(Trivy 오류, 비어 있는 trivy-db 마운트, Trivy 없음) 결과는 `partial`이 되고 사유 `vulnerability-check-failed`와 SBOM 속성 `bomlens:vulnerability-check-failed`가 붙습니다. Trivy 데이터베이스가 오래되기만 한 경우는 해당하지 않고, 보안 검사를 끈 스캔에는 붙지 않습니다 |
 | `{Project}_{Version}_bom.json.sig` | `--sign` | cosign 서명 (`--spdx`와 함께 쓰면 `_bom.spdx.json.sig`도, `--spdx3`와 함께 쓰면 `_bom.spdx-3.0.json.sig`도 생성). AI 스캔에는 `_bom.spdx3.json.sig`도 추가되며, 초안도 서명한다. 서명은 파일의 출처를 보증할 뿐 완성 여부를 뜻하지 않는다 |
-| `{new}_model-diff.json` | `--diff <old.json> <new.json>` | 이미 생성한 SBOM 두 개를 비교한 AI 모델 변동 보고서. 매칭된 모델의 판정·라이선스·해시 변화와, 한쪽 파일에만 있는 모델을 담는다. 새 쪽 입력 파일 이름을 따르며(`<new>_bom.json` → `<new>_model-diff.json`), `{Project}_{Version}`이 아니다 — `--diff`는 프로젝트나 버전을 따로 받지 않는다 |
+| `{new}_model-diff.json` | `--diff <old.json> <new.json>` | 이미 생성한 SBOM 두 개를 비교한 AI 모델 변동 보고서. 매칭된 모델의 판정·라이선스·해시 변화와, 한쪽 파일에만 있는 모델을 담는다. 새 쪽 입력 파일 이름을 따르며(`<new>_bom.json`이면 `<new>_model-diff.json`), `{Project}_{Version}`이 아니다. `--diff`는 프로젝트나 버전을 따로 받지 않는다 |
 
 `{P}`=프로젝트 이름, `{V}`=버전 (특수문자는 `_`로 정규화).
 
@@ -219,14 +220,18 @@ bomFormat          "CycloneDX"
 specVersion        "1.6" (--spec-version 1.7이면 "1.7")
 metadata
   ├── timestamp    생성 시각 (ISO 8601)
-  └── component    프로젝트 정보 (name, version, type)
+  ├── tools        SBOM을 만든 도구(BomLens 포함)
+  ├── authors      스캔한 사람이나 조직(--sbom-author를 줬을 때)
+  ├── component    프로젝트 정보 (name, version, type)
+  └── properties   문서 전체의 bomlens:* 속성 (아래 참고)
 components[]
-  ├── type         "library" | "framework" | "application"
+  ├── type         "library" | "framework" | "application" | "file" | "operating-system" | "firmware" | "machine-learning-model" | ...
   ├── name         컴포넌트 이름
   ├── version      버전
   ├── purl         Package URL (고유 식별자)
   ├── supplier     컴포넌트 공급자 (패키지 메타데이터에 있을 때)
   └── licenses[]   라이선스 정보 (SPDX ID)
+dependencies[]     의존 관계 (ref, dependsOn)
 compositions[]     의존성 그래프 완전성 (아래 참고)
 ```
 
@@ -249,6 +254,8 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 커밋한 lock 파일 대신 npm이나 pnpm이 설치할 때 써 둔 lock 파일을 읽은 Node.js 소스 스캔은 `metadata.properties`에 `bomlens:node-lock-source`를 기록합니다. 읽은 파일마다 하나씩 남고, 값은 스캔 루트 기준 상대 경로입니다(예: `node_modules/.package-lock.json`, `web/node_modules/.pnpm/lock.yaml`). 이때 `bomlens:prep-step-applied`에는 `npm-installed-lock` 또는 `pnpm-installed-lock`이 들어갑니다. 모든 폴더에 자체 lock 파일이 있었거나, lock을 읽지 않았거나, `BOMLENS_NODE_INSTALLED_LOCK=false`로 두었으면 이 속성은 없습니다([Node.js](ecosystems.ko.md#nodejs)).
 
 의존성 분석이 SBOM을 만들었지만 그동안 패키지 저장소가 일부 다운로드의 로그인을 거부했으면(HTTP 401 또는 403) 소스 스캔은 `metadata.properties`에 `bomlens:registry-refused`를 `registry-auth` 값으로 기록합니다. 일부 의존성이 빠졌을 수 있다는 뜻이므로 `compositions[0].aggregate`는 `incomplete`입니다. 결과 완전성 등급은 이 속성 때문에 바뀌지 않습니다. 로그에서 찾은 거부가 빠진 의존성으로 이어졌는지는 스캔이 확인할 수 없기 때문입니다. 웹 UI는 개요에 안내를 보입니다([사내 네트워크에서 스캔하기](../guides/company-network.ko.md)). 의존성 분석이 아예 실패한 경우는 이 속성 대신 `bomlens:sbom-tool-degraded`의 `registry-auth`로 기록됩니다.
+
+100MB가 넘는 SBOM은 `metadata.properties`에 `bomlens:sbom-oversized`와 그 크기(바이트)를 기록하고, 스캔은 경고를 출력합니다. 파일 자체는 온전하지만 웹 UI는 그만큼 큰 결과를 전제로 만들어지지 않았습니다.
 
 ## 클래스 지문으로 찾은 라이브러리
 
