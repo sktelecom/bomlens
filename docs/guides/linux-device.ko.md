@@ -17,7 +17,7 @@ description: 리눅스 배포판 위에 자체 데몬을 올린 네트워크 장
 | 운영체제 | `operating-system` 구성요소, 예: `debian@12.15` | `/etc/os-release` |
 | 커널 | 커널 패키지(예: `linux-image-6.1.0-59-arm64`). 이 패키지가 설치한 모듈은 따로 다시 나열하지 않음 | 패키지 데이터베이스 |
 | 자체 프로그램 | `bomlens:origin = first-party` 표시가 붙은 `application` 또는 `library` 구성요소. 공급자, 라이선스, 납품 파일의 SHA-512 포함 | 선언 파일 |
-| 자체 프로그램 안의 오픈소스 | 상류 purl(예: `pkg:github/madler/zlib@v1.2.13`)을 가진 `third-party` 구성요소 | 선언 파일, 또는 소스에 대한 `--identify-vendored` |
+| 자체 프로그램 안의 오픈소스 | upstream 저장소 purl(예: `pkg:github/madler/zlib@v1.2.13`)을 가진 `third-party` 구성요소 | 선언 파일, 또는 소스에 대한 `--identify-vendored` |
 | 의존성 | 제품은 패키지와 프로그램에, 각 프로그램은 자신이 불러오는 라이브러리와 선언한 구성요소에 의존 | 스캔 결과와 선언 파일 |
 
 [제출 적합성 프로필](supplier-sbom.ko.md#직접-만든-sbom을-제출할-때)은 SK텔레콤이 요구하는 항목을 NTIA 최소 요소, BSI TR-03183-2와 함께 검사합니다. SBOM 형식은 CycloneDX 1.6입니다.
@@ -110,7 +110,7 @@ $SBOM --project telco-gw --version 1.0.0 \
   --conformance-profile skt-submission --generate-only
 ```
 
-취약점 보고서와 오픈소스 고지문까지 만들려면 `--all`을 더합니다. 납품 파일시스템에서는 기본 선언 파일을 읽지 않으므로 `--components`를 항상 줍니다.
+취약점 보고서와 오픈소스 고지문은 기본으로 만들어집니다. SPDX 2.3도 내보내려면 `--all`을 더합니다. 납품 파일시스템에서는 기본 선언 파일을 읽지 않으므로 `--components`를 항상 줍니다.
 
 로그에 자체 프로그램을 어떻게 처리했는지 나옵니다.
 
@@ -122,7 +122,7 @@ $SBOM --project telco-gw --version 1.0.0 \
 
 패키지와 운영체제부터 보겠습니다. 설치된 패키지는 `distro` 한정자에 배포판 릴리스를 담은 purl을 얻고, 배포판은 `operating-system` 구성요소로 나타납니다. 취약점은 이 정보를 근거로 배포판 자체의 보안 권고와 대조합니다.
 
-커널 패키지는 다른 패키지와 똑같이 나열됩니다. 이 패키지가 `/lib/modules` 아래에 설치한 모듈은 패키지의 파일이므로 별도 구성요소로 다시 나열하지 않고, 몇 개를 뺐는지 로그에 남깁니다. 발견된 모든 위치를 SBOM에 있는 패키지가 소유한 모듈만 빼고, 나머지는 SBOM에 남깁니다. 모두 남기려면 `FW_DROP_OWNED=false`를 설정합니다. 자세한 내용은 [입력별 파이프라인](../concepts/pipeline-by-input.ko.md#패키지가-소유한-커널-모듈)에 있습니다.
+커널 패키지는 다른 패키지와 똑같이 나열됩니다. 이 패키지가 `/lib/modules` 아래에 설치한 모듈은 패키지의 파일이므로 별도 구성요소로 다시 나열하지 않고, 몇 개를 뺐는지 로그에 남깁니다. 발견된 모든 위치를 SBOM에 있는 패키지가 소유한 모듈만 빼고, 나머지는 SBOM에 남깁니다. 모두 남기려면 `FW_DROP_OWNED=false`를 설정합니다. 자세한 내용은 [입력 형태별 파이프라인](../concepts/pipeline-by-input.ko.md#패키지가-소유한-커널-모듈)에 있습니다.
 
 선언한 프로그램은 납품된 파일에서 SHA-512와 파일 속성을 얻습니다. ELF 실행 파일이나 라이브러리이면 필요한 라이브러리(`DT_NEEDED`)를 동적 로더와 같은 방식으로 `RUNPATH`, `/etc/ld.so.conf`, 표준 라이브러리 폴더와 멀티아키텍처 라이브러리 폴더에서 찾고, 그 파일을 소유한 패키지나 그 파일을 선언한 구성요소에 프로그램이 의존한다고 기록합니다. 예에서 `telcod`는 Debian의 `libssl3`, `libc6`과 선언한 zlib에 의존합니다.
 
@@ -147,7 +147,7 @@ $SBOM --project telcod --version 3.2.1 --target ./telcod-src \
   --identify-vendored --generate-only
 ```
 
-`third_party/zlib-1.2.13` 같은 잘 알려진 프로젝트의 사본은 프로젝트 이름(`zlib` 1.2.13)과 상류 purl로 나오고, 같은 폴더에 대해 빌드 시스템이 만든 항목은 이 구성요소에 합쳐집니다. [복사해 넣은 오픈소스 식별](identify-vendored.ko.md)을 참고하세요. 미리 빌드된 아카이브에서 정적으로 링크한 오픈소스는 소스 트리에 없으므로 빌드 스크립트를 보고 선언 파일에 적습니다.
+`third_party/zlib-1.2.13` 같은 잘 알려진 프로젝트의 사본은 프로젝트 이름(`zlib` 1.2.13)과 upstream 저장소 purl로 나오고, 같은 폴더에 대해 빌드 시스템이 만든 항목은 이 구성요소에 합쳐집니다. [복사해 넣은 오픈소스 식별](identify-vendored.ko.md)을 참고하세요. 미리 빌드된 아카이브에서 정적으로 링크한 오픈소스는 소스 트리에 없으므로 빌드 스크립트를 보고 선언 파일에 적습니다.
 
 ## 제출 전 확인
 

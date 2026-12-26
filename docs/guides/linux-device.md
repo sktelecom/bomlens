@@ -110,7 +110,7 @@ $SBOM --project telco-gw --version 1.0.0 \
   --conformance-profile skt-submission --generate-only
 ```
 
-Add `--all` to also write the vulnerability report and the open-source notice. For a delivered filesystem no default declaration file is read, so `--components` is always given.
+The vulnerability report and the open-source notice are written by default; add `--all` to also export SPDX 2.3. For a delivered filesystem no default declaration file is read, so `--components` is always given.
 
 The log names what was done with your programs:
 
