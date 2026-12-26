@@ -39,6 +39,8 @@ export interface SnapshotTotals {
   skippedBinary: number;
   skippedBudget: number;
   skippedUnreadable: number;
+  // Files in earlier BomLens result folders left out of a source scan.
+  skippedResultFolders: number;
 }
 
 export interface SourceSnapshot {
@@ -90,6 +92,7 @@ export function parseSnapshot(raw: unknown): SourceSnapshot {
       skippedBinary: num(rawTotals.skippedBinary),
       skippedBudget: num(rawTotals.skippedBudget),
       skippedUnreadable: num(rawTotals.skippedUnreadable),
+      skippedResultFolders: num(rawTotals.skippedResultFolders),
     },
     files,
     links,

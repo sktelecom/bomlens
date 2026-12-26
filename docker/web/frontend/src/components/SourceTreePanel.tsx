@@ -131,7 +131,10 @@ export function SourceTreePanel({
 
   const totals = snapshot?.totals;
   const omitted = totals
-    ? totals.skippedBinary + totals.skippedBudget + totals.skippedUnreadable
+    ? totals.skippedBinary +
+      totals.skippedBudget +
+      totals.skippedUnreadable +
+      totals.skippedResultFolders
     : 0;
   // One line above the tree: what was captured, or that nothing was, then the
   // licence hint last.
