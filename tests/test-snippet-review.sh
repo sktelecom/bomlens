@@ -704,6 +704,14 @@ s = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.uti
 m.cmd_state = lambda a: 1 / 0
 sys.exit(m.main(['state', sys.argv[2]]))" "$TOOL" "$TMP/eq.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
 [ "$rc" = 1 ] && grep -q "ZeroDivisionError" "$TMP/eq.err" && ! grep -q Traceback "$TMP/eq.err" && pass "an unexpected error in a new subcommand ends in a message and exit 1" || fail "top-level guard" "rc=$rc"
+# license names that are not strings are left out of the queue, so the queue passes the commands' checks
+printf '%s' '{"p.c":[{"id":"snippet","matched":"80%","lines":"1-40","oss_lines":"1-30","purl":["pkg:x/lone"],"component":"lone","version":"1","licenses":[{"name":5},{"name":"MIT"},{"name":""},{"name":null},7],"file_hash":"p1"},{"id":"snippet","matched":"80%","lines":"1-40","oss_lines":"1-30","purl":["pkg:x/twin"],"component":"twin","version":"1","licenses":[{"name":5}],"file_hash":"p2"}]}' > "$TMP/lic-raw.json"
+python3 "$TOOL" index "$TMP/lic-raw.json" > "$TMP/lic.json" 2>/dev/null
+jq -e '[.items[] | (.licenses, [.files[].licenses[]]) | .[] | type] | all(. == "string")' "$TMP/lic.json" >/dev/null \
+    && python3 "$TOOL" state "$TMP/lic.json" >/dev/null 2>&1 \
+    && python3 "$TOOL" carry "$TMP/lic.json" --from "$TMP/eq-m1.json" --source-id s >/dev/null 2>&1 \
+    && pass "a license name that is not a string is dropped from the queue, and state and carry accept it" || fail "non-string license names"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

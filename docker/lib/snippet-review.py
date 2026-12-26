@@ -214,7 +214,7 @@ def groups_of(raw, root=None):
             cands = [v for v in m.get("version_candidates") or [] if isinstance(v, str)]
             for v in cands or ([m["version"]] if m.get("version") else []):
                 g["versions"][v] += 1
-            lic = [l.get("name") for l in m.get("licenses") or [] if isinstance(l, dict) and l.get("name")]
+            lic = [l.get("name") for l in m.get("licenses") or [] if isinstance(l, dict) and isinstance(l.get("name"), str) and l["name"]]
             g["licenses"].update(lic)
             if m.get("url"):
                 g["urls"].add(m["url"])
