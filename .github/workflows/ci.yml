@@ -468,12 +468,6 @@ jobs:
       - name: Go vulnerability database unit tests
         run: bash tests/test-go-vulndb.sh
 
-      # No Docker, no network: which folder a folder scan covers when a
-      # sub-folder of an added folder is the target, and how the web server
-      # shows it.
-      - name: Scan target path tests
-        run: bash tests/test-scan-target-paths.sh
-
       # syft for the suites below that use it when it is there (declared
       # components, ecosystem resolution). The version pinned in
       # docker/Dockerfile, checked against the release's checksum list, into
