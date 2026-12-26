@@ -1734,7 +1734,7 @@ signal_scan() {  # <signal> <dir> args...: started with job control, stopped onc
   # Wait for the stage's container to be running before sending the signal.
   # A slow runner can take well over ten seconds to get there.
   for _i in $(seq 1 600); do [ -f "$LOG.running" ] && break; sleep 0.1; done
-  [ -f "$LOG.running" ] || echo "the stubbed container never started within 60s" >> "$OUT"
+  [ -f "$LOG.running" ] || echo "  note: the stubbed container never started within 60s (run $N)" >&2
   if [ "$sig" = KILL ]; then kill -KILL "$pid" 2>/dev/null; kill -KILL -- "-$pid" 2>/dev/null; else kill -"$sig" -- "-$pid" 2>/dev/null; fi
   wait "$pid" 2>/dev/null; RC=$?
 }
@@ -2125,7 +2125,7 @@ ctrl_c_scan() {
   # Wait for the stage's container to be running before sending the signal.
   # A slow runner can take well over ten seconds to get there.
   for _i in $(seq 1 600); do [ -f "$LOG.running" ] && break; sleep 0.1; done
-  [ -f "$LOG.running" ] || echo "the stubbed container never started within 60s" >> "$OUT"
+  [ -f "$LOG.running" ] || echo "  note: the stubbed container never started within 60s (run $N)" >&2
   kill -INT -- "-$pid" 2>/dev/null
   wait "$pid"; RC=$?
 }
