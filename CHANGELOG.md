@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- JSON Schemas for the source match review: `schemas/match-review-1.json` (the queue, the file texts, the counts, the state, the validation and the carry) and `schemas/match-decisions-1.json` (the decisions file). A decisions file is a list in the order the decisions were made; the later entry of an item stands and a later `later` cancels, `at` and `reviewer` are optional, and a field the schema does not list is ignored, not refused. The refusal codes of an entry (`malformed`, `unknown_decision`, `missing_target`, `missing_reason`, `missing_version`, `missing_declared_as`, `missing_choice`, `too_long`, `too_many_pins`) are listed in the schema and the contract page ([engine contract](docs/reference/engine-contract.md#source-match-review)). Engine contract 1.7.0.
+- New output roles in the result manifest: `vendored.raw`, `match-review.queue`, `match-review.texts`, `match-review.originals`, `match-review.counts`, `match-review.state`, `match-review.validation`, `match-review.carry` and `sbom.cyclonedx.reviewed`, for the files a source match review writes, and the role `vex.reachability` the schema was missing. An output has `sensitive: true` when its file quotes the scanned sources, an open source original or what a person wrote (`match-review.queue`, `.texts`, `.originals`, `.state`, `.carry`); the field is absent on every other output. `Output.sensitive` of the engine runner reads it, and the runner treats those five roles as sensitive even when the engine does not say so. A run that does not ask for a match review has none of these roles and no `sensitive` field. Engine contract 1.7.0.
+- A re-scan of the same project and version removes `_match_counts.json`, `_match_state.json`, `_match_validation.json` and `_match_carry.json` with the other artifacts of the scan; `docs/reference/artifacts.md` lists them.
+
 ### Changed
 
+- Engine contract 1.7.0: new output roles and the optional output field `sensitive` (minor change). An engine runner from an earlier release reads an unknown role as it is and ignores `sensitive`, so it would not keep the review files out of what it hands on; upgrade the engine image and the engine runner together.
+- The web UI refuses `_match_state.json` and `_match_carry.json` in `GET /file`, as it does the other files of a match review.
 - cdxgen 13.9.0 (was 13.8.0) for the language images, their digests in the execution plan, the Android SDK base and the AI SBOM image. A source scan no longer reads a manifest that a symbolic link places outside the scanned folder. The proxy and TLS settings in a project's `.npmrc` are no longer used for the npm install cdxgen runs in a folder without a lock file; the scan's own settings, or npm's defaults, apply. When the project uses yarn or pnpm, or gives such a setting for one registry or scope, cdxgen refuses that install instead, dependency resolution stops for the whole folder and the scan falls back to reading the manifests only. Commit a lock file, or pass the proxy settings through the environment. When cdxgen refuses a setting in the project's `.npmrc`, such as a proxy, CA, `strict-ssl` or `prefix` value, the scan log names it and the fix, and `bomlens:sbom-tool-degraded` records the reason `npmrc-refused`.
 
 ### Fixed

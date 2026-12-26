@@ -6,7 +6,7 @@ description: The result manifest (bomlens-result.json) every scan writes, for a 
 
 A program that runs the BomLens image as its scan engine reads `bomlens-result.json`, written to the output folder by every scan. It says how the run ended, which steps ran, were turned off, could not run or failed, and which file in the folder plays which role, so the program does not parse the log or guess file names.
 
-The format is checked against [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json) by `tests/test-engine-contract.sh` in CI. This page describes contract version `1.6.0`.
+The format is checked against [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json) by `tests/test-engine-contract.sh` in CI. This page describes contract version `1.7.0`.
 
 ## The file
 
@@ -25,7 +25,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 | `engines` | the vulnerability engines whose results this run produced (`trivy`, `grype`, `cve-bin-tool`, `yocto`, `go-vulndb`) |
 | `data_sources.trivy_db` | the Trivy database's schema version, `updated_at` and `downloaded_at`, when the vulnerability scan ran |
 | `data_sources.go_vulndb` | the Go vulnerability database's `updated_at`, when it was read |
-| `outputs[]` | `role`, `path` (relative to the output folder), `sha256` and `bytes` of each file the run wrote |
+| `outputs[]` | `role`, `path` (relative to the output folder), `sha256` and `bytes` of each file the run wrote, and `sensitive: true` on the files of the [match review](#source-match-review) that quote the scanned sources or hold what a person wrote (the field is absent on every other output) |
 | `caller_config` | a source scan run from the execution plan or the CLI with a settings file mounted into stage 1: what stage 1 did with each (see [Caller configuration](#caller-configuration)); an image scan given registry credentials: what it did with them ([registry credentials](#registry-credentials)). Absent when no settings file was mounted |
 
 ## Run status
@@ -130,6 +130,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `role` | File |
 |---|---|
 | `sbom.cyclonedx` | `_bom.json` |
+| `sbom.cyclonedx.reviewed` | `_bom.reviewed.json`, the SBOM with the decisions of a [source match review](#source-match-review) applied |
 | `sbom.spdx` | `_bom.spdx.json` |
 | `sbom.spdx3` | `_bom.spdx3.json` |
 | `vulnerabilities.trivy` | Trivy's own result. This is `_security.json` when nothing changed it, and `_security_trivy.json` (Trivy's result kept apart) when another engine added results or a finding was put under another id or moved to `Advisories` (see [the security report](../guides/reports.md)) |
@@ -137,11 +138,76 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `vulnerabilities.other` | another engine's result (`_security_grype.json`, `_security_cvebintool.json`, `_security_yocto.json`, `_security_govulndb.json`) |
 | `license-scan.scancode` | `_scancode.json` |
 | `vendored.cyclonedx` | `_vendored.cdx.json` |
+| `vendored.raw` | `_vendored_raw.json`, the raw result of the source match (paths, hashes and line ranges, no file text) |
+| `match-review.queue` | `_vendored_review.json`, the items a person decides on; sensitive |
+| `match-review.texts` | `_vendored_texts.json`, the text of the scanned files the queue points to; sensitive |
+| `match-review.originals` | `_<md5>_match_originals.json`, open source files fetched for the review, one file per content hash; sensitive |
+| `match-review.counts` | `_match_counts.json`, how many items are left after the decisions |
+| `match-review.state` | `_match_state.json`, the state of every item for a decisions file; sensitive |
+| `match-review.validation` | `_match_validation.json`, every entry of a decisions file checked |
+| `match-review.carry` | `_match_carry.json`, what the decisions of an earlier scan do for this one; sensitive |
 | `vex.reachability` | `_reachability.cdx.json` (`--reachability`) |
 | `conformance` | `_conformance.json` |
 | `input-description` | `_input.json` |
 | `events` | `bomlens-events.jsonl` (`BOMLENS_EVENTS=file`) |
 | `other` | any other file the run wrote (reports, sidecars) |
+
+## Source match review
+
+A source scan with the match of vendored code (`IDENTIFY_VENDORED`) and `BOMLENS_KEEP_MATCHES=true` keeps its raw result and writes the files of a review: the queue of what a person has to decide, and the text of the files it quotes. A person's decisions go in a third file. With none of those options on, a run writes none of these files and the manifest has no `match-review` role, no `vendored.raw` and no `sensitive` field, exactly as before.
+
+The files of the roles `match-review.queue`, `.texts`, `.originals`, `.state` and `.carry` quote the scanned sources, the original files of open source projects, or what a person wrote (the reasons and the reviewers of decisions). Their outputs carry `"sensitive": true`, and a caller that hands on a result must leave them out of any download or bundle it offers to a wider audience than the people who review. A reader takes the field from the manifest. A reader that cannot tell treats these five roles as sensitive. The other review roles carry only paths, hashes, numbers and codes. The web UI refuses the same files in `GET /file` (the list `REVIEW_PRIVATE_FILES` in `docker/web/server.py`; a test compares it with the roles).
+
+### Documents
+
+[`schemas/match-review-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-review-1.json) has one definition per role, in `$defs`. The version of a document is its schema id and its manifest role, not a field of the file; `schema` in the files is the version of the file's own layout (`1`).
+
+| Role | Definition | Content |
+|---|---|---|
+| `match-review.queue` | `queue` | `items`: one entry per source component (`kind: group`) and one per file that two or more sources claim (`kind: contest`), each with `key`, `name`, `tier`, `reasons` and its `files`; `tree`, `originTrees` and `name` |
+| `match-review.texts` | `texts` | `texts`: the text of each file by a 24-digit hexadecimal key. Optional: a review works without it, and a file whose text is left out says why in the queue (`textOmitted`, `originOmitted`: `no_source`, `unreadable`, `file_too_large`, `total_limit`, `no_original`). The whole file is bounded at 64 MiB of source text and one file at 4 MiB |
+| `match-review.counts` | `counts` | `decide`, `auto`, `reference`, `decided`, `total`, `recheck` and `reasons`. An empty object means the counts could not be made |
+| `match-review.state` | `state` | `counts`, `tabs` and `items`: for each item its `id`, `key`, `kind`, `tier`, `state` (`decided`, `recheck`, `decide`, `auto`, `reference`), the `decision` that stands for it and the `previous` decision that no longer holds, with what changed |
+| `match-review.validation` | `validation` | `ok`, `entries` (for every entry of the file its `index`, `ok` and `reason`) and `applies` |
+| `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided` and `entries`, the decisions to carry, each marked with `carried_from`. A decision that was made in this scan has no `carried_from`, so the two can be told apart |
+
+An item is in one of three tiers. `auto`: every file is a whole-file match from one source with a license that carries no copyleft obligation. `decide`: a partial copy of 11 lines or more and 40% or more of the file (or 50 lines or more), files that several sources claim, a license nobody found, versions that disagree, or a copyleft license. `reference`: small partial matches, shown and never asked for.
+
+### Decisions
+
+[`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json) describes the decisions file: a JSON list of entries, in the order they were made. Of two entries about one item, the later one stands, and a later `later` entry cancels what stood before it. The order is part of the meaning, so a store that keeps decisions must keep the order. An entry with the same content as the one that already stands last for its item adds nothing and may be left out.
+
+An entry holds `decision` and the item it is about, `component` (the purl, or the lower-case name when the source has none) or `contest` (`contest:` and 24 hexadecimal digits of the sha256 of the sorted `rkey` values of its files). The kinds and what each needs:
+
+| `decision` | Meaning | Required |
+|---|---|---|
+| `add` | the match is right and the component belongs in the SBOM | `component`, `reason` |
+| `ours` | the code is the scanned project's own | `reason` (where the code comes from), and `component` or `contest` |
+| `coincidence` | the match is by chance | `component` or `contest` |
+| `declared` | the component is already declared under another name | `component`, `declared_as` |
+| `version` | the component is in the SBOM at the version given | `component`, `version` |
+| `origin` | which source a contested file comes from | `contest`, `choice` (the purl or name of the source), `reason` |
+| `later` | to come back to; the item still waits | `component` or `contest` |
+
+A text that is only blank does not count as given. The other fields are optional: `reviewer`, `at` (a time of the decision, kept by whoever stores the file), `files`, and for `origin` the fields `others` and `needs_sample` that the engine fills in. The limits are 1000 characters for `component` and `choice`, 100 for `contest`, 2000 for `reason`, 500 for `declared_as`, 200 for `version`, `reviewer` and `carried_from`, 40 for `at`, and 20000 entries for each of `files` and `others`.
+
+A field this schema does not list is ignored, not refused: it does not make the entry or the file invalid, and later versions can add fields. The engine does not read it, and the commands that return decisions (`resolve`, `merge`, `carry`) leave it out of what they return; a store that keeps its own copy of the file keeps it as it is. A field of a known name with a value of the wrong type is not ignored: the entry is refused as `malformed`.
+
+`files` pins a decision to the files it was made for, as a list of `{key, alt}`. `key` is the sha256 of the matched lines when the source was at hand during the scan, else `<file hash>:<lines>`. `alt` is `<source_hash>:<lines>`, the scan's own hash of the file, which needs no source folder. A decision with no `files` holds for the item whatever files it matches: it holds while `component` (or `contest`) names it. A decision with `files` holds only while the item's files have the same set of `key` values, or all have an `alt` and the set of `alt` values is the same. Otherwise the item is in the state `recheck`, and the state names the files that were added (`newFiles`) and how many are gone (`missingFiles`). A decision for a contest holds while the chosen source is still a candidate and no candidate with another kind of license obligation has joined.
+
+The engine refuses an entry for one of these reasons, given as `reason` in the validation and in the messages of the commands. Every entry is checked; the first error does not stop the check.
+
+| Code | The entry is refused because |
+|---|---|
+| `malformed` | it is not an object, or a field of a known name has a value of the wrong type |
+| `unknown_decision` | `decision` is not one of the seven kinds |
+| `missing_target` | it names no item (`component` or `contest`), or an `origin` has no `contest` |
+| `missing_reason` | `add`, `ours` or `origin` has no `reason` |
+| `missing_version` | `version` has no `version` |
+| `missing_declared_as` | `declared` has no `declared_as` |
+| `missing_choice` | `origin` has no `choice` |
+| `too_long` | a text is over its limit |
+| `too_many_pins` | `files` or `others` holds more than 20000 entries |
 
 ## Package identifiers
 

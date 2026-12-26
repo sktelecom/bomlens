@@ -37,6 +37,10 @@ bom.json
 *_match_decisions.json
 *_match_applied.json
 *_match_originals.json
+*_match_counts.json
+*_match_state.json
+*_match_validation.json
+*_match_carry.json
 *_bom.reviewed.json
 *_modelica.cdx.json
 *_cocoapods.cdx.json

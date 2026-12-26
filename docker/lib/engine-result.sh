@@ -21,7 +21,7 @@
 # owner_handback_wanted (er_finish's chown), for entrypoint.sh too.
 # shellcheck source=docker/lib/owner-handback.sh
 . "$(dirname "${BASH_SOURCE[0]}")/owner-handback.sh"
-ENGINE_CONTRACT_VERSION="1.6.0"
+ENGINE_CONTRACT_VERSION="1.7.0"
 ENGINE_RESULT_NAME="bomlens-result.json"
 
 # Every step entrypoint.sh records after generation (run_optional_step,
@@ -228,12 +228,32 @@ _er_role() {
         *_scancode.json) echo "license-scan.scancode" ;;
         *_vendored.cdx.json) echo "vendored.cyclonedx" ;;
         *_reachability.cdx.json) echo "vex.reachability" ;;
+        *_vendored_raw.json) echo "vendored.raw" ;;
+        *_vendored_review.json) echo "match-review.queue" ;;
+        *_vendored_texts.json) echo "match-review.texts" ;;
+        *_match_originals.json) echo "match-review.originals" ;;
+        *_match_counts.json) echo "match-review.counts" ;;
+        *_match_state.json) echo "match-review.state" ;;
+        *_match_validation.json) echo "match-review.validation" ;;
+        *_match_carry.json) echo "match-review.carry" ;;
+        *_bom.reviewed.json) echo "sbom.cyclonedx.reviewed" ;;
         *_conformance.json) echo "conformance" ;;
         *_input.json) echo "input-description" ;;
         bomlens-plan.json) echo "plan" ;;
         bomlens-events.jsonl) echo "events" ;;
         *) echo "other" ;;
     esac
+}
+
+# Roles whose files quote the scanned sources, an open source original or what a
+# person wrote. A caller keeps them out of a bundle it hands on; docker/web/server.py
+# REVIEW_PRIVATE_FILES names the same files (scripts/check-artifact-registry-sync.sh
+# compares the two).
+_er_sensitive() {
+    case "$1" in
+        match-review.queue|match-review.texts|match-review.originals|match-review.state|match-review.carry) return 0 ;;
+    esac
+    return 1
 }
 
 _er_sha256() {
@@ -319,7 +339,7 @@ er_finish() {
     # When the caller asked for the stale-artifact cleanup, every file under
     # this run's prefix with a known suffix is also this run's own, including
     # reports a mode writes without listing them (conformance for a scan).
-    local outputs="[]" f base path
+    local outputs="[]" f base path role sens
     local -a seen=() extra=()
     if [ -n "${BOMLENS_RUN_INPUT:-}" ] || [ "${BOMLENS_ARTIFACT_CLEANUP:-}" = "1" ]; then
         for f in "${KNOWN_ARTIFACT_SUFFIXES[@]:-}"; do
@@ -335,9 +355,11 @@ er_finish() {
         if [ -f "$outdir/$base" ]; then path="$outdir/$base"; elif [ -f "$f" ]; then path="$f"; fi
         [ -n "$path" ] || continue
         seen+=("$base")
-        outputs="$(jq -c --arg role "$(_er_role "$base")" --arg p "$base" \
-            --arg h "$(_er_sha256 "$path")" --argjson b "$(wc -c < "$path" | tr -d '[:space:]')" \
-            '. + [{role:$role, path:$p, sha256:$h, bytes:$b}]' <<<"$outputs")"
+        role="$(_er_role "$base")"
+        sens=false; _er_sensitive "$role" && sens=true
+        outputs="$(jq -c --arg role "$role" --arg p "$base" \
+            --arg h "$(_er_sha256 "$path")" --argjson b "$(wc -c < "$path" | tr -d '[:space:]')" --argjson s "$sens" \
+            '. + [{role:$role, path:$p, sha256:$h, bytes:$b} + (if $s then {sensitive:true} else {} end)]' <<<"$outputs")"
     done
     # With no other engine merged in, the full report is Trivy's own output.
     if ! jq -e 'any(.[]; .role == "vulnerabilities.trivy")' <<<"$outputs" >/dev/null; then

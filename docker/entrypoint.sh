@@ -258,6 +258,7 @@ KNOWN_ARTIFACT_SUFFIXES=(
     _reachability.cdx.json _bom.refused.json _completeness.json
     _vendored_raw.json _vendored_review.html _vendored_review.ko.html _bom.reviewed.json
     _vendored_review.json _vendored_texts.json _match_applied.json _match_originals.json
+    _match_counts.json _match_state.json _match_validation.json _match_carry.json
 )
 # Only a caller that knows about this cleanup runs it at all. An old
 # CLI or server.py (built before this existed) sends neither signal

@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sktelecom/bomlens/blob/main/schemas/match-review-1.json",
+  "title": "BomLens source match review documents (version 1)",
+  "description": "The JSON documents a source match review writes: the queue, the file texts, the counts, the state, the validation of a decisions file and the carry of earlier decisions. A document is checked against the definition of its output role (match-review.queue, .texts, .counts, .state, .validation, .carry); the top level accepts any of them. The version is the schema id and the manifest role, not a field of the file. See the Source match review section of docs/reference/engine-contract.md.",
+  "anyOf": [
+    { "$ref": "#/$defs/queue" },
+    { "$ref": "#/$defs/texts" },
+    { "$ref": "#/$defs/counts" },
+    { "$ref": "#/$defs/state" },
+    { "$ref": "#/$defs/validation" },
+    { "$ref": "#/$defs/carry" }
+  ],
+  "$defs": {
+    "reason_code": {
+      "enum": ["malformed", "unknown_decision", "missing_target", "missing_reason", "missing_version", "missing_declared_as", "missing_choice", "too_long", "too_many_pins"],
+      "description": "Why a decision is refused. malformed: not an object, or a field of the wrong type. unknown_decision: decision is not one of the seven kinds. missing_target: neither component nor contest names an item (origin needs contest). missing_reason: add, ours or origin without a reason. missing_version: version without a version. missing_declared_as: declared without declared_as. missing_choice: origin without choice. too_long: a text is over its limit. too_many_pins: files or others hold more than 20000 entries."
+    },
+    "decision_entry": {
+      "type": "object",
+      "required": ["decision"],
+      "properties": { "decision": { "type": "string" } },
+      "description": "A decision as match-decisions-1.json defines it."
+    },
+    "queue_file": {
+      "type": "object",
+      "required": ["path", "id", "matched", "lines", "rkey", "akey", "textKey", "originKey", "textOmitted", "originOmitted"],
+      "properties": {
+        "path": { "type": "string", "description": "The path of the scanned file, relative to the source folder." },
+        "id": { "enum": ["file", "snippet"], "description": "A whole-file match or a partial one." },
+        "matched": { "type": "number" },
+        "lines": { "type": "string", "description": "The matched lines of the scanned file, or all." },
+        "oss_lines": { "type": "string" },
+        "hash": { "type": "string" },
+        "source_hash": { "type": "string" },
+        "version": { "type": "string" },
+        "candidates": { "type": "array", "items": { "type": "string" } },
+        "origin_file": { "type": "string" },
+        "origin_tree": { "type": "string" },
+        "component": { "type": "string" },
+        "name_key": { "type": "string" },
+        "licenses": { "type": "array", "items": { "type": "string" } },
+        "class": { "enum": ["unknown", "permissive", "weak", "strong"] },
+        "url": { "type": "string" },
+        "purl": { "type": "string" },
+        "file_hash": { "type": "string" },
+        "rkey": { "type": "string", "description": "The key a decision pins the file to (files[].key): the sha256 of the matched lines when the source was at hand, else <file hash>:<lines>." },
+        "akey": { "type": "string", "description": "<source_hash md5>:<lines>, the key that needs no source (files[].alt); empty when the scan gave no hash." },
+        "textKey": { "type": ["string", "null"], "pattern": "^[0-9a-f]{24}$", "description": "The key of the file's text in the texts document; null when none was kept (see textOmitted)." },
+        "originKey": { "type": ["string", "null"], "pattern": "^[0-9a-f]{24}$", "description": "The key of the original's text in the texts document; null when none was kept (see originOmitted)." },
+        "textOmitted": { "enum": [null, "no_source", "unreadable", "file_too_large", "total_limit"] },
+        "originOmitted": { "enum": [null, "no_original", "unreadable", "file_too_large", "total_limit"] }
+      }
+    },
+    "queue_item": {
+      "type": "object",
+      "required": ["kind", "key", "name", "tier", "reasons", "files"],
+      "properties": {
+        "kind": { "enum": ["group", "contest"], "description": "A group is one source component; a contest is one file whose matched lines two or more sources claim." },
+        "key": { "type": "string", "description": "What a decision names: the purl (or lower-case name) of a group, `contest:<24 hex>` of a contest." },
+        "name": { "type": "string" },
+        "name_key": { "type": "string" },
+        "purl": { "type": "string" },
+        "versions": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "licenses": { "type": "array", "items": { "type": "string" } },
+        "urls": { "type": "array", "items": { "type": "string" } },
+        "tier": { "enum": ["decide", "auto", "reference"] },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "best": { "type": "number" },
+        "small": { "type": "integer", "minimum": 0 },
+        "class": { "enum": ["unknown", "permissive", "weak", "strong"] },
+        "classes": { "type": "array", "items": { "enum": ["unknown", "permissive", "weak", "strong"] } },
+        "differs": { "type": "boolean" },
+        "shared": { "type": "boolean", "description": "Two groups share this key; a decision's files tell them apart." },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/queue_file" } }
+      }
+    },
+    "queue": {
+      "type": "object",
+      "description": "match-review.queue: the items waiting for a decision, without any file text.",
+      "required": ["schema", "items", "tree", "originTrees"],
+      "properties": {
+        "schema": { "const": 1 },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/queue_item" } },
+        "tree": { "type": "array", "items": { "type": "string" }, "description": "The paths of the scanned source folder, at most 5000." },
+        "originTrees": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "The paths of each release the originals come from, by release name." },
+        "name": { "type": "string", "description": "The prefix of the scan's output files." }
+      }
+    },
+    "texts": {
+      "type": "object",
+      "description": "match-review.texts: the file texts the queue points to. Optional; the queue is usable without it.",
+      "required": ["schema", "texts"],
+      "properties": {
+        "schema": { "const": 1 },
+        "texts": { "type": "object", "propertyNames": { "pattern": "^[0-9a-f]{24}$" }, "additionalProperties": { "type": "string" } }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "description": "match-review.counts, and the counts of a state document: how many items wait, by tier. An empty object means they could not be counted.",
+      "properties": {
+        "decide": { "type": "integer", "minimum": 0 },
+        "auto": { "type": "integer", "minimum": 0 },
+        "reference": { "type": "integer", "minimum": 0 },
+        "decided": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0, "description": "How many items need a decision before any is made." },
+        "recheck": { "type": "integer", "minimum": 0, "description": "Of the items still waiting, how many were decided before their files changed." },
+        "reasons": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }
+      }
+    },
+    "state": {
+      "type": "object",
+      "description": "match-review.state: the state of every item for a decisions file.",
+      "required": ["schema", "counts", "tabs", "items"],
+      "properties": {
+        "schema": { "const": 1 },
+        "counts": { "$ref": "#/$defs/counts" },
+        "tabs": {
+          "type": "object",
+          "required": ["decide", "recheck", "decided", "auto", "reference"],
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "key", "kind", "tier", "state", "decision", "previous"],
+            "properties": {
+              "id": { "type": "string", "description": "The item's own id: key, or key|name_key when two groups share a key." },
+              "key": { "type": "string" },
+              "kind": { "enum": ["group", "contest"] },
+              "tier": { "enum": ["decide", "auto", "reference"] },
+              "state": { "enum": ["decided", "recheck", "decide", "auto", "reference"] },
+              "decision": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/decision_entry" }], "description": "The entry that stands for the item, which can be a `later` mark." },
+              "previous": {
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "required": ["decision", "newFiles", "missingFiles"],
+                    "properties": {
+                      "decision": { "$ref": "#/$defs/decision_entry" },
+                      "newFiles": { "type": "array", "items": { "type": "string" } },
+                      "missingFiles": { "type": "integer", "minimum": 0 }
+                    }
+                  }
+                ],
+                "description": "The last decision that no longer holds, and what changed since."
+              }
+            }
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "description": "match-review.validation: every entry of a decisions file checked, not only the first error.",
+      "required": ["schema", "ok", "entries", "applies"],
+      "properties": {
+        "schema": { "const": 1 },
+        "ok": { "type": "boolean", "description": "Every entry is complete." },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["index", "ok", "reason"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0, "description": "The position of the entry in the file." },
+              "ok": { "type": "boolean" },
+              "reason": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/reason_code" }] }
+            }
+          }
+        },
+        "applies": { "type": ["boolean", "null"], "description": "Whether a complete entry names an item of the scan; null when no queue was given." }
+      }
+    },
+    "carry": {
+      "type": "object",
+      "description": "match-review.carry: what the decisions of an earlier scan do for this one.",
+      "required": ["schema", "usable", "needsRecheck", "alreadyDecided", "entries"],
+      "properties": {
+        "schema": { "const": 1 },
+        "usable": { "type": "integer", "minimum": 0, "description": "Items an earlier decision still covers and this scan has no entry for." },
+        "needsRecheck": { "type": "integer", "minimum": 0, "description": "Items whose earlier decision no longer covers them." },
+        "alreadyDecided": { "type": "integer", "minimum": 0, "description": "Items this scan already has a decision for." },
+        "entries": {
+          "type": "array",
+          "description": "The decisions to carry, completed against this scan's items and marked with carried_from, in the order they were first made.",
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/decision_entry" }, { "type": "object", "required": ["carried_from"], "properties": { "carried_from": { "type": "string" } } }]
+          }
+        }
+      }
+    }
+  }
+}

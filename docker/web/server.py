@@ -2484,7 +2484,7 @@ MAX_MATCH_STORE_BYTES = 8 * 1024 * 1024
 # originals, or hold what people wrote. They are read only through /match-review*, which checks
 # where a request comes from.
 REVIEW_PRIVATE_FILES = ("_vendored_review.json", "_vendored_texts.json", "_match_decisions.json",
-                        "_match_originals.json")
+                        "_match_originals.json", "_match_state.json", "_match_carry.json")
 REVIEW_PAGE_CSP = ("sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; "
                    "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; "
                    "base-uri 'none'; form-action 'none'")

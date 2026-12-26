@@ -56,6 +56,7 @@ out=""
 while [ $# -gt 0 ]; do
     case "$1" in --output) out="$2"; shift 2 ;; *) shift ;; esac
 done
+[ -n "${TRIVY_PLACE_DIR:-}" ] && cp "$TRIVY_PLACE_DIR"/* "$HOST_OUTPUT_DIR"/ 2>/dev/null
 [ -n "${TRIVY_ENV_LOG:-}" ] && { env | grep '^TRIVY_' | grep -v '^TRIVY_ENV_LOG=' | sort > "$TRIVY_ENV_LOG"; }
 [ -n "${TRIVY_HOME_LOG:-}" ] && { printf '%s\n' "$HOME" > "$TRIVY_HOME_LOG"; : > "$HOME/.written" 2>/dev/null && echo writable >> "$TRIVY_HOME_LOG"; }
 if [ "${TRIVY_STUB:-ok}" = "sleep" ]; then
@@ -1376,6 +1377,190 @@ docver="$(sed -n 's/^.*This page describes contract version `\([^`]*\)`.*$/\1/p'
 [ -n "$cver" ] && [ "$dlabel" = "$cver" ] && [ "$pver" = "$cver" ] && [ "$mver" = "$cver" ] && [ "$docver" = "$cver" ] \
     && pass "one engine contract version ($cver): the image label, the plan, the result manifest and the contract page" \
     || fail "contract versions differ: label '$dlabel', ENGINE_CONTRACT_VERSION '$cver', plan '$pver', manifest '$mver', docs '$docver'"
+
+echo "== source match review: roles, sensitive outputs, schemas =="
+# A run that did not ask for a match review lists no sensitive output and no match-review role.
+[ "$(jq '[.outputs[] | select(has("sensitive") or (.role | startswith("match-review.")) or .role == "vendored.raw" or .role == "sbom.cyclonedx.reviewed")] | length' "$M")" = 0 ] \
+    && pass "a run without a match review lists no sensitive output and no match-review role" \
+    || fail "a plain run lists review outputs" "$(jq -c '.outputs' "$M")"
+MR="$(new_run match-review)"
+# The engine removes the earlier files of a review when it starts, so the files appear while it runs:
+# the Trivy stand-in copies them into the output folder, as a step of the review would write them.
+MRF="$WORK/match-review-files"; mkdir -p "$MRF"
+S="demo_1.0"
+printf '{"src/a.c":[]}\n' > "$MRF/${S}_vendored_raw.json"
+printf '{"schema":1,"items":[],"tree":[],"originTrees":{}}\n' > "$MRF/${S}_vendored_review.json"
+printf '{"schema":1,"texts":{}}\n' > "$MRF/${S}_vendored_texts.json"
+printf '{}\n' > "$MRF/${S}_match_originals.json"
+printf '{"decide":0,"auto":0,"reference":0,"decided":0,"total":0,"recheck":0,"reasons":{}}\n' > "$MRF/${S}_match_counts.json"
+printf '{"schema":1,"counts":{},"tabs":{"decide":0,"recheck":0,"decided":0,"auto":0,"reference":0},"items":[]}\n' > "$MRF/${S}_match_state.json"
+printf '{"schema":1,"ok":true,"entries":[],"applies":null}\n' > "$MRF/${S}_match_validation.json"
+printf '{"schema":1,"usable":0,"needsRecheck":0,"alreadyDecided":0,"entries":[]}\n' > "$MRF/${S}_match_carry.json"
+cp "$FIX/good-cyclonedx.json" "$MRF/${S}_bom.reviewed.json"
+run_engine "$MR" "$ROOT_DIR/docker/lib" TRIVY_PLACE_DIR="$MRF"
+MM="$MR/bomlens-result.json"
+want='{"vendored.raw":false,"match-review.queue":true,"match-review.texts":true,"match-review.originals":true,"match-review.counts":false,"match-review.state":true,"match-review.validation":false,"match-review.carry":true,"sbom.cyclonedx.reviewed":false}'
+got="$(jq -c '[.outputs[] | select(.role == "vendored.raw" or .role == "sbom.cyclonedx.reviewed" or (.role | startswith("match-review."))) | {key: .role, value: (.sensitive // false)}] | from_entries' "$MM")"
+[ "$(jq -cS . <<<"$want")" = "$(jq -cS . <<<"$got")" ] \
+    && pass "the review files get their own roles, and sensitive: true is set on queue, texts, originals, state and carry only" \
+    || fail "review roles or sensitive flags" "$got"
+[ "$(jq '[.outputs[] | select(.sensitive != null and .sensitive != true)] | length' "$MM")" = 0 ] \
+    && [ "$(jq '[.outputs[] | select(.role == "sbom.cyclonedx" or .role == "other")] | map(has("sensitive")) | any' "$MM")" = false ] \
+    && pass "a role that is not sensitive has no sensitive field" || fail "sensitive on a plain output" "$(jq -c '.outputs' "$MM")"
+if [ -n "$JSPY" ]; then
+    err="$(schema_errors "$MM")"
+    [ -z "$err" ] && pass "a manifest with the match-review roles validates against schemas/engine-result-1.json" || fail "schema errors" "$err"
+fi
+role_of() { ( set +u; . "$ROOT_DIR/docker/lib/engine-result.sh" >/dev/null 2>&1; _er_role "$1" ); }
+[ "$(role_of "demo_1.0_0123456789abcdef0123456789abcdef_match_originals.json")" = "match-review.originals" ] \
+    && [ "$(role_of "demo_1.0_bom.json")" = "sbom.cyclonedx" ] && [ "$(role_of "demo_1.0_bom.reviewed.json")" = "sbom.cyclonedx.reviewed" ] \
+    && [ "$(role_of "demo_1.0_match_decisions.json")" = "other" ] \
+    && pass "an original kept under a content hash is a match-review.originals file, and a decisions file stays other" \
+    || fail "role of a hashed originals file" "$(role_of "demo_1.0_0123456789abcdef0123456789abcdef_match_originals.json")"
+# Every role the engine names is one the schema allows.
+missing="$(grep -oE 'echo "[a-z0-9.-]+" ;;' "$ROOT_DIR/docker/lib/engine-result.sh" | sed 's/echo "\(.*\)" ;;/\1/' \
+    | while read -r r; do jq -e --arg r "$r" '.properties.outputs.items.properties.role.enum | index($r)' "$SCHEMA" >/dev/null || echo "$r"; done)"
+[ -z "$missing" ] && pass "every output role engine-result.sh names is in the schema's role list" || fail "roles missing from the schema" "$missing"
+# Every role the contract page lists is one the schema allows.
+missing="$(sed -n '/^## Output roles/,/^## Source match review/p' "$DOC" | grep -oE '^\| `[a-z0-9.-]+`' | tr -d '|` ' | grep -vx role \
+    | while read -r r; do jq -e --arg r "$r" '.properties.outputs.items.properties.role.enum | index($r)' "$SCHEMA" >/dev/null || echo "$r"; done)"
+[ -z "$missing" ] && pass "every role in the contract page's table is in the schema" || fail "documented roles missing from the schema" "$missing"
+
+REVIEW_SCHEMA="$ROOT_DIR/schemas/match-review-1.json"
+DECISIONS_SCHEMA="$ROOT_DIR/schemas/match-decisions-1.json"
+jq -e . "$REVIEW_SCHEMA" "$DECISIONS_SCHEMA" >/dev/null && pass "the match review schemas are JSON" || fail "match review schemas are not JSON"
+SR="$ROOT_DIR/docker/lib/snippet-review.py"
+RV="$WORK/review-docs"; mkdir -p "$RV/src"
+sed -n '/^cat > "\$TMP\/raw.json" <<.JSON.$/,/^JSON$/p' "$ROOT_DIR/tests/test-snippet-review.sh" | sed '1d;$d' > "$RV/raw.json"
+printf 'int a;\n' > "$RV/src/a.c"
+python3 "$SR" index "$RV/raw.json" --root "$RV/src" --texts-out "$RV/texts.json" > "$RV/review.json" 2>/dev/null
+python3 "$SR" counts "$RV/raw.json" > "$RV/counts.json" 2>/dev/null
+python3 "$SR" state "$RV/review.json" > "$RV/state.json" 2>/dev/null
+python3 - "$RV" <<'PY'
+import json, sys
+d = sys.argv[1]
+base = lambda f: json.load(open(f"{d}/{f}"))
+by = {i["key"]: i for i in base("review.json")["items"]}
+foo, bar, tiny = "pkg:github/acme/libfoo", "pkg:github/acme/libbar", "pkg:github/acme/tiny"
+json.dump([{"component": foo, "decision": "coincidence", "files": [{"key": f["rkey"], "alt": f["akey"]} for f in by[foo]["files"]]},
+           {"component": bar, "decision": "add", "reason": "used"}], open(f"{d}/prev.json", "w"))
+json.dump([{"component": tiny, "decision": "ours", "reason": "mine"}], open(f"{d}/cur.json", "w"))
+PY
+python3 "$SR" carry "$RV/review.json" --from "$RV/prev.json" --decisions "$RV/cur.json" --source-id scan_1 > "$RV/carry.json" 2>/dev/null
+cat > "$RV/mixed.json" <<'JSON'
+[{"component":"pkg:x/a","decision":"add"},
+ {"decision":"later"},
+ {"component":"pkg:x/a","decision":"junk"},
+ {"component":"pkg:x/a","decision":"version"},
+ {"component":"pkg:x/a","decision":"declared"},
+ {"contest":"contest:0","decision":"origin","reason":"r"},
+ {"component":5,"decision":"later"},
+ {"component":"pkg:x/a","decision":"ours","reason":"   "},
+ 7]
+JSON
+python3 "$SR" validate "$RV/mixed.json" > "$RV/validation.json" 2>/dev/null
+if [ -n "$JSPY" ]; then
+    "$JSPY" - "$REVIEW_SCHEMA" "$RV" <<'PY' && pass "the queue, texts, counts, state, validation and carry the engine writes validate against schemas/match-review-1.json, and a document of another kind does not" || fail "match review documents against the schema"
+import json, sys
+import jsonschema
+schema = json.load(open(sys.argv[1])); d = sys.argv[2]
+def check(name, doc):
+    s = {k: v for k, v in schema.items() if k != "anyOf"}; s["$ref"] = "#/$defs/" + name
+    return list(jsonschema.Draft202012Validator(s).iter_errors(doc))
+files = {"queue": "review.json", "texts": "texts.json", "counts": "counts.json", "state": "state.json", "validation": "validation.json", "carry": "carry.json"}
+docs = {n: json.load(open(f"{d}/{f}")) for n, f in files.items()}
+bad = 0
+for n, doc in docs.items():
+    errs = check(n, doc)
+    if errs:
+        print(n, errs[0].message[:200]); bad = 1
+for n in ("queue", "texts", "state", "validation", "carry"):
+    for m, doc in docs.items():
+        if m != n and m != "counts" and not check(n, doc):
+            print(n, "accepts a", m, "document"); bad = 1
+# the top level takes any of them
+top = jsonschema.Draft202012Validator(schema)
+for n, doc in docs.items():
+    if list(top.iter_errors(doc)):
+        print("top level refuses", n); bad = 1
+sys.exit(bad)
+PY
+    "$JSPY" - "$DECISIONS_SCHEMA" "$SR" "$RV" <<'PY' && pass "an entry schemas/match-decisions-1.json accepts is one validate accepts, and the reverse, with unknown fields ignored and at and reviewer optional" || fail "decisions schema and validate disagree"
+import importlib.util, json, subprocess, sys
+import jsonschema
+schema = json.load(open(sys.argv[1])); tool = sys.argv[2]; d = sys.argv[3]
+whole = jsonschema.Draft202012Validator(schema)
+v = jsonschema.Draft202012Validator({"$ref": "#/$defs/decision", "$defs": schema["$defs"]})
+c = "pkg:x/a"
+long = lambda n: "x" * n
+entries = [
+    {"component": c, "decision": "add", "reason": "used"},
+    {"component": c, "decision": "add", "reason": "used", "at": "2026-12-26T00:00:00Z", "reviewer": "kim"},
+    {"component": c, "decision": "add", "reason": "used", "unknown_field": {"a": [1]}, "needs_sample": True},
+    {"component": c, "decision": "add"},
+    {"component": c, "decision": "add", "reason": "  "},
+    {"decision": "add", "reason": "used"},
+    {"component": c, "decision": "ours", "reason": "mine"},
+    {"component": c, "decision": "ours"},
+    {"contest": "contest:" + "a" * 24, "decision": "ours", "reason": "mine"},
+    {"contest": "contest:" + "a" * 24, "decision": "coincidence"},
+    {"component": c, "decision": "coincidence"},
+    {"decision": "coincidence"},
+    {"component": c, "decision": "version", "version": "1.2"},
+    {"component": c, "decision": "version"},
+    {"component": c, "decision": "declared", "declared_as": "pkg:y/b"},
+    {"component": c, "decision": "declared"},
+    {"contest": "contest:" + "a" * 24, "decision": "origin", "choice": "pkg:y/b", "reason": "r"},
+    {"contest": "contest:" + "a" * 24, "decision": "origin", "reason": "r"},
+    {"contest": "contest:" + "a" * 24, "decision": "origin", "choice": "pkg:y/b"},
+    {"component": c, "decision": "origin", "choice": "pkg:y/b", "reason": "r"},
+    {"component": c, "decision": "later"},
+    {"contest": "contest:" + "a" * 24, "decision": "later"},
+    {"decision": "later"},
+    {"component": c, "decision": "other"},
+    {"component": c},
+    {"component": 5, "decision": "later"},
+    {"component": c, "decision": "later", "reviewer": ["x"]},
+    {"component": c, "decision": "later", "files": 5},
+    {"component": c, "decision": "later", "files": [{"key": "a", "alt": ""}]},
+    {"component": c, "decision": "later", "files": [{"key": 1}]},
+    {"component": c, "decision": "later", "files": ["a"]},
+    {"component": c, "decision": "later", "files": [{"key": "k", "alt": "a", "extra": "kept"}]},
+    {"component": c, "decision": "add", "reason": long(2000)},
+    {"component": c, "decision": "add", "reason": long(2001)},
+    {"component": long(1000), "decision": "later"},
+    {"component": long(1001), "decision": "later"},
+    {"component": c, "decision": "later", "reviewer": long(201)},
+    {"component": c, "decision": "later", "at": long(41)},
+    {"component": c, "decision": "later", "files": [{"key": long(1001)}]},
+    {"component": c, "decision": "later", "files": [{"key": "k"}] * 20000},
+    {"component": c, "decision": "later", "files": [{"key": "k"}] * 20001},
+    {"component": c, "decision": "later", "others": [{"purl": "p", "version": "1", "license": "MIT"}]},
+    {"component": c, "decision": "later", "others": [{"purl": 5}]},
+]
+json.dump(entries, open(f"{d}/entries.json", "w"))
+out = json.loads(subprocess.run([sys.executable, tool, "validate", f"{d}/entries.json"], capture_output=True, text=True, check=True).stdout)
+bad = 0
+for e, r in zip(entries, out["entries"]):
+    ours = r["ok"]; theirs = not list(v.iter_errors(e))
+    if ours != theirs:
+        print("disagree:", json.dumps(e)[:140], "validate:", r["reason"], "schema ok:", theirs); bad = 1
+# the array form
+if list(whole.iter_errors([entries[0], entries[1]])) or not list(whole.iter_errors({"component": c})):
+    print("the file is a list"); bad = 1
+sys.exit(bad)
+PY
+else
+    echo "  SKIP: jsonschema is not installed; the match review schemas were not checked against documents"
+    [ -n "${CI:-}" ] && fail "jsonschema is not installed, so the match review schemas were not checked"
+fi
+# Every reason code validate gives is in the schema's list, and the other way round.
+codes_code="$(sed -n '/^def shape_reason/,/^def valid/p;/^def size_reason/,/^def invalid_reason/p' "$SR" | grep -oE '"(malformed|unknown_decision|missing_[a-z_]+|too_[a-z_]+)"' | tr -d '"' | sort -u)"
+codes_schema="$(jq -r '."$defs".reason_code.enum[]' "$REVIEW_SCHEMA" | sort -u)"
+[ -n "$codes_code" ] && [ "$codes_code" = "$codes_schema" ] && pass "the reason codes of validate are the schema's reason_code list" \
+    || fail "reason codes differ" "code: $(echo $codes_code) schema: $(echo $codes_schema)"
+for r in $codes_schema; do grep -q "\`$r\`" "$DOC" || echo "$r"; done > "$WORK/undocumented-codes"
+[ ! -s "$WORK/undocumented-codes" ] && pass "the contract page names every validate reason code" || fail "reason codes missing from the contract page" "$(cat "$WORK/undocumented-codes")"
 
 echo "== IMAGE mode without the Docker socket =="
 # syft reads the image from the registry when no daemon is there (a
