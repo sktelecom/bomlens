@@ -31,4 +31,4 @@ SBOM(Software Bill of Materials)은 소프트웨어 안에 든 구성요소의 �
 - 명령어 없이: [명령줄 없이 빠른 시작](../start/no-cli.ko.md)이 설치부터 오픈소스 고지문까지 클릭만으로 안내합니다.
 - 개발자 환경, 웹 UI와 CLI: [첫 스캔](../start/first-scan.ko.md).
 
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [명령줄 없이 빠른 시작](../start/no-cli.ko.md) | [산출물 종류](../reference/artifacts.ko.md)
+> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [명령줄 없이 빠른 시작](../start/no-cli.ko.md) | [산출물 레퍼런스](../reference/artifacts.ko.md)

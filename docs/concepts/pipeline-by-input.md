@@ -149,4 +149,4 @@ Every analysis tool is open source. The tools installed into the base image are 
 | jq | SBOM normalization, notice, report assembly | all | MIT | base | [jqlang/jq](https://github.com/jqlang/jq) |
 
 > For the full license inventory and the GPL source-offer for the firmware image, see [THIRD_PARTY_LICENSES.md](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md).
-> **Related**: [Architecture](architecture.md) | [Firmware guide](../guides/firmware.md) | [Supplier SBOM guide](../guides/supplier-sbom.md) | [Identify copied-in open source](../guides/identify-vendored.md)
+> **Related**: [Architecture](architecture.md) | [Firmware analysis guide](../guides/firmware.md) | [Supplier SBOM validation guide](../guides/supplier-sbom.md) | [Identify copied-in open source (C/C++)](../guides/identify-vendored.md)

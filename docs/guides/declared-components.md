@@ -364,4 +364,4 @@ The declaration file belongs in the repository, next to the build that produces 
 
 ---
 
-> **Related**: [CLI reference](../reference/cli.md) | [Artifacts](../reference/artifacts.md) | [Use in CI/CD](ci-cd.md) | [Supplier SBOM validation](supplier-sbom.md) | [Linux device SBOM](linux-device.md)
+> **Related**: [CLI reference](../reference/cli.md) | [Artifacts reference](../reference/artifacts.md) | [Use in CI/CD](ci-cd.md) | [Supplier SBOM validation guide](supplier-sbom.md) | [Linux device SBOM guide](linux-device.md)

@@ -4,19 +4,24 @@ description: "Install BomLens and generate your first SBOM. The fastest path nee
 
 # First scan
 
-From install to your first [SBOM](../concepts/what-is-sbom.md), step by step. The fastest path needs no command line: download the app and double-click it.
+From install to your first [SBOM](../concepts/what-is-sbom.md), step by step. There are three ways in, and only the first needs no command line: the desktop app (Windows and macOS). The web UI (any system, including Linux) starts with one command, or with a double-click on `bomlens-ui.bat` on Windows. The command line is for automation and CI.
 
-BomLens runs on a Docker engine, which you install yourself ([Requirements](#requirements) below). The desktop app and the web UI then check that the engine runs and pull the scanner image for you.
+> Before you start: BomLens runs on a Docker engine that you install yourself ([Requirements](#requirements) below). The first scan downloads the scanner image (about 1.4 GB) and a language image (2.9 to 16 GB), so keep about 10 GB free in the Docker engine for most languages, and up to about 20 GB for .NET or the all-in-one image (the script stops before a download when free space is less than the image size plus 2 GB). Allow a few minutes to tens of minutes. The desktop app and the web UI check that the engine runs and pull the images for you. Results go to `~/sbom-output` in the desktop app and the web UI, and to the folder you run the command in with the command line.
 
 ## Start without the command line (recommended)
 
-Download the installer for your system, [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), and double-click it; the UI opens with no console window. There is no desktop app for Linux; on Linux use the [Web UI](#web-ui) below. On first run it checks Docker, pulls the scanner image ([size](#requirements)), and shows the UI in its own window (it listens on a random local port, so there is no fixed address to type in a browser). The app is unsigned for now, so Edge may hold the download back and Windows SmartScreen may warn when you open it. The [quick start without the command line](../start/no-cli.md) shows each of those steps and how to update the app, and [Troubleshooting](troubleshooting.md) shows what to do on macOS. To scan your own project folder, pick the Choose folder tile and click Add folder… there; for a project that needs a company repository or proxy, see [Java (Maven)](../guides/java-maven.md) and [Company network](../guides/company-network.md). Prefer scripts over an installer? The `bomlens-ui.bat` alternative is covered step by step in [Path B of the quick start without the command line](../start/no-cli.md#path-b-zip-and-double-click-batch-file-alternative).
+Download the installer for your system, [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), and double-click it. The UI opens in its own window with no console window. There is no desktop app for Linux; on Linux use the [Web UI](#web-ui) below, which starts with `bomlens.sh --ui`.
+
+- On first run the app checks Docker and pulls the scanner image ([size](#requirements)). It listens on a random local port, so there is no address to type in a browser.
+- The app is unsigned for now, so Edge may hold the download back and Windows SmartScreen may warn when you open it. The [quick start without the command line](../start/no-cli.md) shows each of those steps and how to update the app, and [Troubleshooting](troubleshooting.md) shows what to do on macOS.
+- To scan your own project folder, pick the Choose folder tile and click Add folder… there. A project that needs a company repository or proxy is covered in [Java (Maven)](../guides/java-maven.md) and [Company network](../guides/company-network.md).
+- Prefer scripts over an installer? The `bomlens-ui.bat` alternative is in [Path B of the quick start without the command line](../start/no-cli.md#path-b-zip-and-double-click-batch-file-alternative).
 
 ![BomLens desktop app: the startup screen shows Docker checks, image download progress, and container startup](../images/desktop-startup-en.png)
 
 ## Web UI
 
-No commands beyond launching it: run in the browser, scan, and download results.
+One command launches it, then you scan and download results in the browser. This is the way to start on Linux.
 
 ```bash
 mkdir -p ~/bomlens && cd ~/bomlens
@@ -25,9 +30,9 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # run from the folder to 
 #   Windows: unzip bomlens-cli-windows.zip and double-click scripts\bomlens-ui.bat
 ```
 
-`bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and opens the browser once the server answers. If two minutes pass, it prints `The web UI is still starting`; open `http://localhost:8080` yourself when it is ready. If an archive has no `bomlens` scripts, its release uses the former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`.
+`bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, install [Git for Windows](https://git-scm.com/download/win) (the Windows scripts run through its Git Bash) and download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and opens the browser once the server answers. If two minutes pass, it prints `The web UI is still starting`; open `http://localhost:8080` yourself when it is ready. If an archive has no `bomlens` scripts, its release uses the former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`.
 
-Results go to `~/sbom-output` (change it with `--output-dir`): each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and suggests the next port, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `bomlens-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
+Unlike the command line, the web UI saves results to `~/sbom-output` (change it with `--output-dir`), not to the current folder: each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and suggests the next port, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `bomlens-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
 
 ![BomLens web UI: name a project, pick a scan target, and choose what to generate](../images/web-ui-en.png)
 
@@ -44,7 +49,14 @@ Screen layout and per-target details are in the [web UI reference](../reference/
 
 ## Your first SBOM (CLI)
 
-Advanced, for automation and CI. Run from the folder you extracted the archive into. The first run downloads the scanner image and a language image ([sizes](#requirements)), so allow a few minutes to tens of minutes depending on the network. Before a download the script prints the size and stops if the Docker engine has less free space than that plus 2 GB ([sizes and cleanup](../reference/docker-image.md#how-much-disk-do-the-images-take)). A long step prints a `Still running` line every minute, so a quiet terminal is not a hang. The command below scans the bundled Node.js example; point `--target` at your own folder, or drop `--target` to scan the current directory instead.
+Advanced, for automation and CI. The first run downloads the scanner image and a language image ([sizes](#requirements)), so allow a few minutes to tens of minutes depending on the network. Before a download the script prints the size and stops if the Docker engine has less free space than that plus 2 GB ([sizes and cleanup](../reference/docker-image.md#how-much-disk-do-the-images-take)). A long step prints a `Still running` line every minute, so a quiet terminal is not a hang. The commands below download the archive (skip that if you already extracted it) and scan the bundled Node.js example; point `--target` at your own folder, or drop `--target` to scan the current directory instead.
+
+```bash
+mkdir -p ~/bomlens && cd ~/bomlens
+curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
+```
+
+Then, from that same `~/bomlens` folder:
 
 <!-- runnable -->
 ```bash
@@ -52,13 +64,19 @@ Advanced, for automation and CI. Run from the folder you extracted the archive i
 ./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target examples/nodejs --all --generate-only
 ```
 
-This produces a CycloneDX SBOM, an open-source notice, a security report, a risk report and an SPDX copy named `MyApp_1.0.0_…`, all in a `MyApp_1.0.0/` subfolder of the current directory.
+This produces a CycloneDX SBOM, an open-source notice, a security report, a risk report and an SPDX copy named `MyApp_1.0.0_…`, all in a `MyApp_1.0.0/` subfolder of the folder you ran it from, here `~/bomlens/MyApp_1.0.0/`. The command line writes to the current directory (change it with `--output-dir`), unlike the desktop app and the web UI.
+
+On Windows without WSL, unzip `bomlens-cli-windows.zip`, make sure Git for Windows is installed, open PowerShell or Command Prompt in the unzipped folder and run the same options with `scripts\bomlens.bat`. You do not open Git Bash yourself; the script finds it. Docker must be running first.
+
+```powershell
+scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
+```
 
 When the scan ends, the script prints `Analysis Complete!` and a summary that lists the files it wrote. A line such as `Components:   N identified (purl on 100%, license declared on ...)` tells you the scan found software. A `Completeness:` line appears only when the result is `partial` or `unreliable` and names the reasons, so no such line means the grade is `complete` ([Reading the completeness grade](#reading-the-completeness-grade)).
 
 To scan a GitHub repository without cloning it, use `--git "https://github.com/org/repo"` in place of `--target`. Other inputs, such as a ZIP source (`--target app.zip`), an existing SBOM (`--analyze sbom.json`) and firmware (`--target dev.bin --firmware`), are in the [input-scenarios guide](../guides/by-input.md), and a Docker image (`--target nginx:alpine`) in its [Docker image](../guides/by-input.md#docker-image) section.
 
-> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to TRUSCA or a Dependency-Track server, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
+> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it has no effect, since all three are always made there); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to an SBOM management server, TRUSCA or Dependency-Track, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
 
 ## Understanding the results
 
@@ -78,7 +96,7 @@ Other files appear for some inputs and options; [Artifacts](../reference/artifac
 
 ### Quick checks on the SBOM
 
-The examples below use `jq`. On WSL2 (Ubuntu) install it with `sudo apt-get install jq`, on Windows Git Bash with `winget install jqlang.jq`. If installing it is a hassle, the web UI overview shows the component count and licenses directly:
+The examples below use `jq` and run from the folder you scanned from (`~/bomlens` above). On macOS install it with `brew install jq`, on Debian or Ubuntu (and WSL2) with `sudo apt-get install jq`, and on Windows with `winget install jqlang.jq`. If installing it is a hassle, the web UI overview shows the component count and licenses directly:
 
 <!-- runnable -->
 ```bash
@@ -152,7 +170,7 @@ sudo apt-get update && curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"  # log out and back in to apply
 ```
 
-Download and extract `bomlens-cli.tar.gz` inside WSL as in [Web UI](#web-ui) and run `./scripts/bomlens.sh ...` as above. For the CLI on Windows without WSL2, install [Git for Windows](https://git-scm.com/download/win) (Git Bash) and use `scripts\bomlens.bat` from `bomlens-cli-windows.zip`.
+Download and extract `bomlens-cli.tar.gz` inside WSL as in [Web UI](#web-ui) and run `./scripts/bomlens.sh ...` as above. For the CLI on Windows without WSL2, install [Git for Windows](https://git-scm.com/download/win) (Git Bash) and run `scripts\bomlens.bat` from `bomlens-cli-windows.zip` in PowerShell or Command Prompt (it finds Git Bash by itself; see [Your first SBOM](#your-first-sbom-cli)).
 
 ## Can I stop a scan?
 

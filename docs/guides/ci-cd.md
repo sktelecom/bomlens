@@ -6,11 +6,18 @@ description: Integrate the scanner into CI so the SBOM refreshes on every build 
 
 An SBOM is a point-in-time snapshot of dependencies, so it must be regenerated whenever dependencies change to stay in sync with the code. In CI it refreshes on every build and release, attaches to release artifacts, and becomes the basis for a vulnerability policy gate.
 
-> **Important**: a scan reports vulnerabilities and exits successfully unless you ask it to gate. `--fail-on` makes the scan itself exit non-zero when a condition you name is met (exit 4), or cannot be judged from what the scan produced (exit 5): a finding at a severity or worse, a known malicious package, a license conflict, a scan that found no software (`empty-result`), a result that is partial or unreliable (`incomplete-result`; a scan whose lock file is missing or damaged still exits 0 without it), or license coverage below a percentage you set (`license-coverage=<0-100>`). `--fail-on-conformance` does the same for the conformance check report (exit 2). See [Exit codes](../reference/cli.md#exit-codes). No separate step that inspects the report files is needed.
+> **Important**: a scan reports vulnerabilities and still exits 0 unless you ask it to gate. Add the options below and the scan itself fails the pipeline, so no separate step that inspects the report files is needed.
+>
+> - `--fail-on <condition>` exits 4 when the condition is met, or 5 when the scan could not judge it. The conditions are a finding at a severity or worse (`vulnerability=critical`, `high`, `medium` or `low`), a known malicious package (`malicious-package`), a license conflict (`license-conflict`), a scan that found no software (`empty-result`), a result that is partial or unreliable (`incomplete-result`; without it, a scan whose lock file is missing or damaged still exits 0), and license coverage below a percentage you set (`license-coverage=<0-100>`).
+> - `--fail-on-conformance` does the same for the conformance check report and exits 2.
+>
+> See [Exit codes](../reference/cli.md#exit-codes).
 
 To reduce load, split depth by trigger: on PRs generate the SBOM quickly (`--generate-only --no-report`); on `main` and releases generate everything (`--all --generate-only`) and apply the gate.
 
 The examples download the command-line archive of the release named in `BOMLENS_VERSION`, so every run uses the same scripts and the scanner image of that release, which the scan pulls on its first run. Raise the value when you move to a newer [release](https://github.com/sktelecom/bomlens/releases).
+
+The scan reads the current directory, so the `bomlens.sh` examples run it from the repository root after checkout. A GitHub-hosted `ubuntu-latest` runner already has Docker, and a runner you manage needs it too ([What should the runner provide?](#what-should-the-runner-provide)).
 
 Releases up to v1.15.16 name the script `scan-sbom.sh`. While `BOMLENS_VERSION` is one of those, write `scan-sbom.sh` where the examples on this page say `bomlens.sh`.
 

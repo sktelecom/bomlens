@@ -4,7 +4,7 @@ description: Install the desktop app and turn source code into an SBOM and an op
 
 # Quick start without the command line
 
-On Windows you do not need to type any command. On macOS one Terminal command is needed until the app is signed. On Linux there is no desktop app; start the web UI with one command as shown in [First scan](first-scan.md#web-ui). This page goes from installing to an SBOM and an open-source notice, with clicks in the desktop app or the browser. If something does not work, see [Troubleshooting](troubleshooting.md).
+On Windows you do not need to type any command. On macOS one Terminal command is needed until the app is signed. On Linux there is no desktop app; start the web UI with one command, `bomlens.sh --ui`, as shown in [First scan](first-scan.md#web-ui). This page goes from installing to an SBOM and an open-source notice, with clicks in the desktop app or the browser. If something does not work, see [Troubleshooting](troubleshooting.md).
 
 If you are a supplier submitting the SBOM to SK Telecom, see [Submitting an SBOM you made](../guides/supplier-sbom.md#submitting-an-sbom-you-made) before you scan.
 
@@ -24,7 +24,7 @@ All you need is a Docker engine. On Windows, for a first install, **Rancher Desk
 
 So plan for about 10 GB of free disk space in the Docker engine. The image sizes are in the [requirements of First scan](first-scan.md#requirements). The command line stops with a message before a download when the space is not enough; the web UI and the desktop app warn.
 
-Once set up, opening the app and scanning afterward takes 1–2 minutes for a project with a lock file already committed. Without one, cdxgen resolves dependencies itself before it can scan them (see the [web UI reference](../reference/ui.md#new-scan)), which took 6–7 minutes in repeated testing on a Node.js project with no `package-lock.json`.
+Once set up, opening the app and scanning afterward takes 1–2 minutes for a project with a lock file already committed. Without one, cdxgen (the dependency resolver BomLens uses) resolves dependencies itself before it can scan them (see the [web UI reference](../reference/ui.md#new-scan)), which took 6–7 minutes in repeated testing on a Node.js project with no `package-lock.json`.
 
 ## Walkthrough
 
@@ -32,15 +32,17 @@ There are two paths. The desktop app is the simplest, so it is recommended.
 
 ### Path A: desktop app (recommended)
 
-1. **Install a Docker engine**. Download the Windows installer from [rancherdesktop.io](https://rancherdesktop.io/), install it, and run it. If it asks whether to use Kubernetes during install, you can turn it off. Keep the container engine set to dockerd (moby), the default; with containerd the `docker` command cannot reach an engine. Installing WSL and Rancher Desktop needs administrator rights once, so without them ask your IT team to install Rancher Desktop. The BomLens app itself installs without administrator rights. When the taskbar icon settles (usually 1–2 minutes), it is ready. On macOS, download Rancher Desktop for macOS from the same site; the other choices are in [Installing Docker on macOS and Linux](first-scan.md#installing-docker-on-macos-and-linux-for-the-first-time).
-2. **Get and run the app**. Click [Download BomLens for Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe). The app is unsigned for now, so two Windows prompts can appear. In Edge, the downloads panel may say that `BomLens-Setup.exe` is not commonly downloaded and show no way to open it: open the item's menu (the three dots), choose Keep, and if it asks again, expand Show more and choose Keep anyway (the exact labels depend on your Edge version). Then double-click the file. If Windows shows a "Windows protected your PC" warning, click its More info (추가 정보) link and choose Run anyway (실행) on the screen that follows; the dialog's own labels are in your Windows display language, so a Korean-language Windows shows Korean text as in the screenshot below. The app opens with no console window. The signing rules for the installer and what the app sends over the network are in the [code signing policy](../reference/code-signing-policy.md). On macOS, download [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) instead and follow [If the app won't open on macOS](troubleshooting.md#if-the-app-wont-open-on-macos).
-3. **First-run image download**. The scanner image is pulled just once. The app shows progress as below, so leave the window open and wait. On later launches, the app pulls a newer image automatically when one has been published, so there is nothing to redownload by hand. If Docker is not installed or is stopped, the app tells you what to do instead of starting a scan.
-
+1. **Install a Docker engine**. Download the Windows installer from [rancherdesktop.io](https://rancherdesktop.io/), install it, and run it. If it asks whether to use Kubernetes during install, you can turn it off. Keep the container engine set to dockerd (moby), the default; with containerd the `docker` command cannot reach an engine. Installing WSL and Rancher Desktop needs administrator rights once, so without them ask your IT team to install Rancher Desktop. The BomLens app itself installs without administrator rights. When the taskbar icon settles (usually 1–2 minutes), it is ready.
+2. **Get and run the app**. Click [Download BomLens for Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe). The app is unsigned for now, so two Windows prompts can appear. In Edge, the downloads panel may say that `BomLens-Setup.exe` is not commonly downloaded and show no way to open it: open the item's menu (the three dots), choose Keep, and if it asks again, expand Show more and choose Keep anyway (the exact labels depend on your Edge version). Then double-click the file. If Windows shows a "Windows protected your PC" warning, click its More info (추가 정보) link and choose Run anyway (실행) on the screen that follows; the dialog's own labels are in your Windows display language, so a Korean-language Windows shows Korean text as in the screenshot below. The app opens with no console window. The signing rules for the installer and what the app sends over the network are in the [code signing policy](../reference/code-signing-policy.md).
 ![The SmartScreen warning as shown on a Korean-language Windows: click the dialog's More info (추가 정보) link, then Run anyway (실행) on the screen that follows](../images/smartscreen.png)
+
+3. **First-run image download**. The scanner image is pulled just once. The app shows progress as below, so leave the window open and wait. On later launches, the app pulls a newer image automatically when one has been published, so there is nothing to redownload by hand. If Docker is not installed or is stopped, the app tells you what to do instead of starting a scan.
 
 ![The desktop app startup screen, showing image download and preparation progress](../images/desktop-startup-en.png)
 
 ![The guidance screen the app shows when Docker is missing, with install options for macOS and the Check again and Open log folder buttons](../images/desktop-docker-missing-en.png)
+
+On macOS the steps differ in two places. For step 1, download Rancher Desktop for macOS from the same site; the other choices are in [Installing Docker on macOS and Linux](first-scan.md#installing-docker-on-macos-and-linux-for-the-first-time). For step 2, download [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) instead, and follow [If the app won't open on macOS](troubleshooting.md#if-the-app-wont-open-on-macos).
 
 Now go to [Scan and get the notice](#scan-and-get-the-notice) below.
 

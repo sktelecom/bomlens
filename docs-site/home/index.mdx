@@ -35,7 +35,7 @@ export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 # Generate SBOMs and assess <span class="nowrap">open-source</span> risk, all locally
 
-<p class="home-lead">Give it source code, a container, firmware or an SBOM you received. One run produces an SBOM, an <span class="nowrap">open-source</span> notice and a risk report. No SaaS and no account.</p>
+<p class="home-lead">Give it source code, a container, firmware or an SBOM you received. One run produces an SBOM, an <span class="nowrap">open-source</span> notice, a security report and a risk report (an AI model gets no security report). No SaaS and no account.</p>
 
 <div class="home-actions">
   <a class="btn btn-primary" href={`${base}/start/first-scan/`}>Run your first scan</a>
@@ -116,13 +116,13 @@ export const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 ## What it does
 
-BomLens is a local-first SBOM generator and open-source risk assessor for a single project. From source code, a container image, a binary, firmware, an SBOM you received, or a HuggingFace AI model, it produces an [SBOM](concepts/what-is-sbom.md) (CycloneDX 1.6), an open-source notice, and a security risk report in one run. For an AI model it builds a CycloneDX ML-BOM and checks it against the [G7 minimum elements for AI](guides/ai-model.md), whose clusters overlap with the EU AI Act's Annex IV.
+BomLens is a local-first SBOM generator and open-source risk assessor for a single project. From source code, a container image, a binary, firmware, an SBOM you received, or a HuggingFace AI model, it produces an [SBOM](concepts/what-is-sbom.md) (CycloneDX 1.6), an open-source notice, a security report and a risk report in one run. For an AI model it builds a CycloneDX ML-BOM and checks it against the [G7 minimum elements for AI](guides/ai-model.md), whose clusters overlap with the EU AI Act's Annex IV.
 
 ![BomLens web UI Overview screen for a finished scan: component, vulnerability, dependency and artifact counts, a needs-attention banner, and the severity and license classification distributions](./images/web-ui-demo.png)
 
 Want to see what a result looks like before installing anything? The <a href={`${base}/demo/`} target="_blank" rel="noopener">live demo<span class="sr-only"> (opens in a new tab)</span></a> is the real web UI holding one finished scan of each kind: a Spring Boot project from source, a container image, a device firmware image, an AI model as a CycloneDX ML-BOM, and a supplier SBOM checked against the format requirements. Nothing to install, and nothing is uploaded: it is a frozen copy of results produced by ordinary local runs.
 
-Prefer no command line? Download the installer and double-click it. A Docker engine is required; the free [Rancher Desktop](https://rancherdesktop.io/) works well on Windows. A step-by-step walkthrough is in the [quick start without the command line](start/no-cli.md). Download the installer for your system: [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg). The first launch pulls the scanner image, about 1.4 GB on disk, and the first scan of each language adds a language image, from about 2.9 GB for Node.js up to 16 GB. On Linux there is no installer; start the web UI from the command line as in [First scan](start/first-scan.md#web-ui).
+Prefer no command line? Download the installer and double-click it. A Docker engine is required; the free [Rancher Desktop](https://rancherdesktop.io/) works well on Windows. A step-by-step walkthrough is in the [quick start without the command line](start/no-cli.md). Download the installer for your system: [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg). The first launch pulls the scanner image, about 1.4 GB on disk, and the first scan of each language adds a language image, from about 2.9 GB for Node.js up to 16 GB. On Linux there is no installer; start the web UI with `bomlens.sh --ui` as in [First scan](start/first-scan.md#web-ui).
 
 Building an app? Start with the page for your project: [Android (Gradle)](guides/android-gradle.md), [Java (Maven)](guides/java-maven.md) or [iOS (SwiftPM and CocoaPods)](guides/ios-swift.md).
 

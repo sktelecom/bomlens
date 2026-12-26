@@ -364,4 +364,4 @@ Yocto 빌드는 자체 SPDX 출력에 패키지를 기록하고, BomLens는 빌�
 
 ---
 
-> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증](supplier-sbom.ko.md) | [리눅스 장비 SBOM](linux-device.ko.md)
+> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물 레퍼런스](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증 가이드](supplier-sbom.ko.md) | [리눅스 장비 SBOM 가이드](linux-device.ko.md)
