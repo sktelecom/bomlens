@@ -125,7 +125,9 @@ jobs:
         run: |
           set -euo pipefail
           lower="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          [ -n "$lower" ] || { echo "::error::no publish owner"; exit 1; }
+          case "$lower" in
+            ''|-*|*[!a-z0-9-]*) echo "::error::not a valid publish owner"; exit 1 ;;
+          esac
           echo "Publish owner: $lower"
           echo "name=$lower" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
