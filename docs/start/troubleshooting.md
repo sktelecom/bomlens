@@ -4,22 +4,24 @@ description: What to do when the desktop app or the double-click web UI does not
 
 # Troubleshooting
 
-Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from the [no-CLI quick start](no-cli.md). Problems on a company network are covered in [Company network](../guides/company-network.md).
+Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from the [quick start without the command line](no-cli.md). Problems on a company network are covered in [Company network](../guides/company-network.md), and command-line problems are in the [CLI reference](../reference/cli.md#troubleshooting).
 
 ## When you get stuck
 
 - **I don't know what's wrong**: the desktop app's startup screen shows each check (Docker, the engine, the scanner image) and, when one fails, what to do. On the zip path, double-click `scripts\check-setup.bat` in the unzipped folder (it is not installed with the desktop app) to check Docker, the image, and port status at once, and it tells you what to do next. It follows your Windows display language: Korean on a Korean system, English everywhere else. To force one, put `SBOM_LANG=en` (or `ko`) in the settings file described below.
 - **A "Windows protected your PC" warning appears**: this is because the desktop app is still unsigned. Click "More info" and choose "Run anyway".
 - **macOS will not open the app**: the "damaged" warning, or a launch that works but runs from a temporary copy, are both the same unsigned-app block. See [If the app won't open on macOS](#if-the-app-wont-open-on-macos) to clear it from a terminal.
-- **It says "Docker is not installed"**: make sure Rancher Desktop is installed and running.
-- **It says "the Docker engine is not running"**: start Rancher Desktop, wait for the icon to settle, then run it again.
+- **It says "Docker is required"**: Docker isn't installed or can't be found on your PATH. Make sure Rancher Desktop is installed and running. The batch file says "Docker is not installed, or not on PATH" in the same case.
+- **It says "Please start the Docker engine"**: start Rancher Desktop, wait for the icon to settle, then press Check again or run it again. On Linux, the message appears when the engine is stopped (`sudo systemctl start docker`) or when your user cannot use it yet: run `sudo usermod -aG docker "$USER"` and log out and back in. `docker info` shows which.
+- **It says "This app can't use Docker inside WSL2"**: the desktop app cannot reach Docker that runs only inside WSL2. Install Rancher Desktop, or run BomLens from the CLI inside WSL.
+- **I want to report a problem**: attach `startup.log` from the app's settings folder (`%APPDATA%\sbom-generator-desktop\` on Windows, `~/Library/Application Support/sbom-generator-desktop/` on macOS). The Open log folder button on the Docker screen opens it.
 - **The scan finished but there are no files in the results folder**: this can happen if the results folder is outside Docker's file-sharing scope. This tool saves to `sbom-output` under your home directory (`C:\Users\...`), which is usually safe. If you still don't see them, download them directly with the download buttons in the browser.
-- **The browser doesn't open automatically**: type `http://localhost:8080` into the address bar yourself. If port 8080 was busy the launcher moves to the next free port and prints the address it chose, so use that one. To fix the port yourself, put `UI_PORT=9090` in the settings file below. The desktop app picks a free local port on its own, so there is nothing to change. From a terminal, `bomlens.sh --ui` stops with a message when its port is busy and names a free one, for example `UI_PORT=8081 ./scripts/bomlens.sh --ui`.
+- **The browser doesn't open automatically**: type `http://localhost:8080` into the address bar yourself. If port 8080 was busy the launcher moves to the next free port and prints the address it chose, so use that one. To fix the port yourself, put `UI_PORT=9090` in the settings file below. The desktop app picks a free local port on its own, so there is nothing to change. From a terminal, `bomlens.sh --ui` stops with a message when its port is busy and suggests the next one, for example `UI_PORT=8081 ./scripts/bomlens.sh --ui`.
 - **A message says there is not enough free disk space**: the Docker engine has less free than the image to download plus 2 GB. See [How do I free the space?](../reference/docker-image.md#how-do-i-free-the-space), or set `BOMLENS_SKIP_DISK_CHECK=1` to try anyway.
 - **My company's repository needs a login**: a Maven or Gradle project that downloads from a private repository needs the credentials in your own `~/.m2/settings.xml` or `~/.gradle/gradle.properties`. The desktop app passes them into the scan read-only; the double-click `bomlens-ui.bat` does not, so use the desktop app or `bomlens.bat` for such a project. See [How do I scan a Java project that builds with Maven?](../guides/java-maven.md#does-my-private-repository-work).
 - **"Image download failed" on a company network**: the Docker engine downloads the image, so it needs the proxy setting. See [What about the Docker engine's own proxy and CA?](../guides/company-network.md#what-about-the-docker-engines-own-proxy-and-ca).
 - **Scans fail with `certificate signed by unknown authority` or `PKIX path building failed`**: give BomLens your company CA as `SBOM_EXTRA_CA_CERTS`. See [How do I trust my company CA?](../guides/company-network.md#how-do-i-trust-my-company-ca).
-- **No usable network at all**: the launcher can install from a file instead of downloading. Ask for `bomlens-image.tar` and put it next to the `.bat` files, and it is used automatically, with no network and no command line. See "Settings file" below.
+- **No usable network at all**: the launcher can install from a file instead of downloading. On a machine with network access, run `docker save -o bomlens-image.tar ghcr.io/sktelecom/bomlens:<version>` (the version of your launcher), copy the file next to the `.bat` files, and it is used automatically, with no network and no command line. Language images for source scans are not in it; see [Docker image](../reference/docker-image.md). See "Settings file" below.
 
 ## If the app won't open on macOS
 
@@ -55,9 +57,12 @@ SBOM_LANG=en
 UI_PORT=9090
 SBOM_PULL=never
 SBOM_IMAGE_TAR=D:\bomlens-image.tar
+HTTP_PROXY=http://proxy.example.com:8080
+HTTPS_PROXY=http://proxy.example.com:8080
+NO_PROXY=localhost,127.0.0.1,.example.com
 ```
 
-The file is commented in both English and Korean. A real environment variable, if you set one, still wins over the file.
+The three proxy keys are passed to the scans by `bomlens-ui.bat` and the desktop app. A proxy at `127.0.0.1` or `localhost` is not passed on, because inside the container that address is the container itself. The file is commented in both English and Korean. A real environment variable, if you set one, still wins over the file.
 
 ## Removing it
 
@@ -81,5 +86,7 @@ docker rmi ghcr.io/sktelecom/bomlens:<TAG> ghcr.io/sktelecom/bomlens-aibom:<TAG>
 ```
 
 The language images a scan downloaded (`ghcr.io/cdxgen/...`, and `bomlens-android-sdk<API>` for Android) are larger than the scanner image, and the command above does not remove them. The [Docker image reference](../reference/docker-image.md#how-do-i-free-the-space) has one command that removes all of them by name, and how to compact the engine's disk afterwards on Docker Desktop, Rancher Desktop and Colima. Docker does not give the space back to Windows or macOS until the disk is compacted.
+
+The command line (`bomlens.sh`, including `--ui`) also keeps a cache of downloaded packages (Maven, Gradle, Cargo, Go, pip, npm) and of the Trivy database in `~/.cache/bomlens` (`$XDG_CACHE_HOME/bomlens` when set, `%LOCALAPPDATA%\bomlens\cache` in Git Bash on Windows). The folder exists only if you ran the command line. Delete it to free the space; the next scan downloads what it needs again.
 
 Your scan results live in the `sbom-output` folder under your home directory. Leave it alone if you want to keep the reports.

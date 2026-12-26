@@ -10,9 +10,9 @@ BomLens는 Docker 엔진 위에서 동작하며, 엔진은 직접 설치합니�
 
 ## 명령어 없이 시작하기 (권장)
 
-사용하는 운영체제에 맞는 설치 파일, [Windows용 (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) 또는 [macOS용 (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)을 받아 더블클릭하면 콘솔 창 없이 UI가 열립니다. 처음 실행할 때 Docker를 점검하고 스캐너 이미지([크기](#요구-사항))를 받은 뒤 앱 자체 창에 UI를 보여 줍니다(로컬의 임의 포트를 쓰므로 브라우저에 입력할 고정 주소는 없습니다). 아직 미서명이라 Edge가 다운로드를 막거나 Windows SmartScreen 경고가 뜰 수 있습니다. 각 단계와 앱 업데이트 방법은 [비개발자 빠른 시작](../start/no-cli.ko.md)에, macOS에서 열리지 않을 때의 처리는 [문제 해결](troubleshooting.ko.md)에 있습니다. 내 프로젝트 폴더는 "폴더 선택" 타일의 "폴더 추가…" 버튼으로 고릅니다. 사내 저장소나 프록시가 필요한 프로젝트는 [자바(Maven)](../guides/java-maven.ko.md)와 [사내 네트워크](../guides/company-network.ko.md)를 보세요. 설치 파일 대신 스크립트(`bomlens-ui.bat`)로 쓰는 대안은 [비개발자 빠른 시작의 방법 B](../start/no-cli.ko.md#방법-b-zip과-더블클릭-배치-파일-대안)에 단계별로 있습니다.
+사용하는 운영체제에 맞는 설치 파일, [Windows용 (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) 또는 [macOS용 (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)을 받아 더블클릭하면 콘솔 창 없이 UI가 열립니다. Linux용 데스크톱 앱은 없습니다. Linux에서는 아래 [웹 UI](#웹-ui)를 쓰세요. 처음 실행할 때 Docker를 점검하고 스캐너 이미지([크기](#요구-사항))를 받은 뒤 앱 자체 창에 UI를 보여 줍니다(로컬의 임의 포트를 쓰므로 브라우저에 입력할 고정 주소는 없습니다). 아직 미서명이라 Edge가 다운로드를 막거나 Windows SmartScreen 경고가 뜰 수 있습니다. 각 단계와 앱 업데이트 방법은 [명령줄 없이 빠른 시작](../start/no-cli.ko.md)에, macOS에서 열리지 않을 때의 처리는 [문제 해결](troubleshooting.ko.md)에 있습니다. 내 프로젝트 폴더는 "폴더 선택" 타일의 "폴더 추가…" 버튼으로 고릅니다. 사내 저장소나 프록시가 필요한 프로젝트는 [자바(Maven)](../guides/java-maven.ko.md)와 [사내 네트워크](../guides/company-network.ko.md)를 보세요. 설치 파일 대신 스크립트(`bomlens-ui.bat`)로 쓰는 대안은 [명령줄 없이 빠른 시작의 방법 B](../start/no-cli.ko.md#방법-b-zip과-더블클릭-배치-파일-대안)에 단계별로 있습니다.
 
-![데스크톱 앱 시작 화면 — Docker 점검과 이미지 다운로드, 컨테이너 준비 상황을 보여준다](../images/desktop-startup.png)
+![데스크톱 앱 시작 화면: Docker 점검과 이미지 다운로드, 컨테이너 준비 상황을 보여 준다](../images/desktop-startup.png)
 
 ## 웹 UI
 
@@ -25,11 +25,11 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # 스캔할 폴더에서 
 #   Windows: bomlens-cli-windows.zip 압축을 풀고 scripts\bomlens-ui.bat 더블클릭
 ```
 
-`bomlens-cli.tar.gz`는 Linux, macOS, WSL용 최신 릴리스 명령줄 도구로, 스크립트와 라이선스 파일, 번들 Node.js 예제가 들어 있습니다. WSL 없이 Windows에서 쓴다면 같은 릴리스의 [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip)을 대신 받습니다. 처음 실행할 때는 화면이 뜨기까지 1~2분 걸릴 수 있습니다. 그 릴리스의 스캐너 이미지가 없으면 받고, 있으면 새 버전이 있는지 확인하는 동안 서버가 아직 준비되지 않아, 자동으로 열린 브라우저 탭에 연결 오류가 보일 수 있습니다. 터미널에 `BomLens Web UI listening`이 나오면 탭을 새로고침하세요. 압축본에 `bomlens` 스크립트가 없으면 옛 이름(`scan-sbom.sh`, `scan-sbom.bat`, `sbom-ui.bat`)을 쓰는 릴리스입니다.
+`bomlens-cli.tar.gz`는 Linux, macOS, WSL용 최신 릴리스 명령줄 도구로, 스크립트와 라이선스 파일, 번들 Node.js 예제가 들어 있습니다. WSL 없이 Windows에서 쓴다면 같은 릴리스의 [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip)을 대신 받습니다. 처음 실행할 때는 1~2분 걸릴 수 있습니다. 그 릴리스의 스캐너 이미지가 없으면 받고, 있으면 새 버전이 있는지 확인하며, 서버가 응답하면 브라우저를 엽니다. 2분이 지나도 응답이 없으면 `The web UI is still starting`이라고 출력하므로, 준비된 뒤 `http://localhost:8080`을 직접 여세요. 압축본에 `bomlens` 스크립트가 없으면 옛 이름(`scan-sbom.sh`, `scan-sbom.bat`, `sbom-ui.bat`)을 쓰는 릴리스입니다.
 
-산출물은 `~/sbom-output`에 저장되고(`--output-dir`로 바꿉니다), 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더가 생깁니다(자세한 규칙은 [산출물 위치](../reference/cli.ko.md#산출물-위치) 참고). 포트가 사용 중이면 스크립트는 주소를 출력하기 전에 멈추고 쓸 수 있는 다른 포트를 알려 줍니다. 예: `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. Windows에서는 `bomlens-ui.bat` 옆의 `scripts\bomlens.settings.txt`에 `UI_PORT=9090`을 적으세요([설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요) 참고). "현재 폴더" 타일은 실행한 폴더를 스캔합니다. GitHub URL이나 ZIP, SBOM, 펌웨어, Docker 이미지는 UI에서 입력을 직접 주므로 아무 폴더에서나 실행해도 됩니다.
+산출물은 `~/sbom-output`에 저장되고(`--output-dir`로 바꿉니다), 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더가 생깁니다(자세한 규칙은 [산출물 위치](../reference/cli.ko.md#산출물-위치) 참고). 포트가 사용 중이면 스크립트는 주소를 출력하기 전에 멈추고 다음 포트를 제안합니다. 예: `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. Windows에서는 `bomlens-ui.bat` 옆의 `scripts\bomlens.settings.txt`에 `UI_PORT=9090`을 적으세요([설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요) 참고). "현재 폴더" 타일은 실행한 폴더를 스캔합니다. GitHub URL이나 ZIP, SBOM, 펌웨어, Docker 이미지는 UI에서 입력을 직접 주므로 아무 폴더에서나 실행해도 됩니다.
 
-![BomLens 웹 UI](../images/web-ui.png)
+![BomLens 웹 UI: 프로젝트 이름을 정하고 스캔 대상과 만들 산출물을 고르는 화면](../images/web-ui.png)
 
 1. 프로젝트 이름과 버전을 입력합니다.
 2. 스캔 대상을 고릅니다. 현재 폴더, GitHub URL, ZIP 업로드, SBOM 업로드, 펌웨어 업로드, Docker 이미지 중에서 선택합니다.
@@ -38,7 +38,7 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # 스캔할 폴더에서 
 
 ![결과 개요 화면. 먼저 확인할 항목, 심각도 분포, 전체 ZIP 다운로드](../images/app-results-ko.png)
 
-> 펌웨어 업로드 타일은 Docker 엔진이 켜져 있으면 자동으로 나타납니다. 자세한 동작은 [펌웨어 분석 가이드](../guides/firmware.ko.md)를 참고하세요.
+펌웨어 업로드 타일은 Docker 엔진이 켜져 있으면 자동으로 나타납니다. 자세한 동작은 [펌웨어 분석 가이드](../guides/firmware.ko.md)를 참고하세요.
 
 UI 화면 구성과 스캔 대상별 상세는 [웹 UI 레퍼런스](../reference/ui.ko.md)를 참고하세요.
 
@@ -54,9 +54,11 @@ UI 화면 구성과 스캔 대상별 상세는 [웹 UI 레퍼런스](../referenc
 
 현재 디렉터리의 `MyApp_1.0.0/` 하위 폴더에 CycloneDX SBOM, 오픈소스 고지문, 보안 보고서, 위험 보고서, SPDX 사본이 `MyApp_1.0.0_…` 이름으로 생깁니다.
 
+스캔이 끝나면 스크립트가 `Analysis Complete!`와 함께 생성한 파일 목록이 담긴 요약을 출력합니다. `Components:   N identified (purl on 100%, license declared on ...)` 같은 줄이 있으면 소프트웨어를 찾았다는 뜻입니다. `Completeness:` 줄은 결과가 `partial`이나 `unreliable`일 때만 나오며 이유를 함께 적습니다. 이 줄이 없으면 등급은 `complete`입니다([완전성 등급은 어떻게 읽나요?](#완전성-등급은-어떻게-읽나요)).
+
 GitHub 저장소를 클론 없이 스캔하려면 `--target` 대신 `--git "https://github.com/org/repo"`를 씁니다. ZIP 소스(`--target app.zip`), 기존 SBOM(`--analyze sbom.json`), 펌웨어(`--target dev.bin --firmware`) 등 입력 형태별 처리는 [시나리오별 가이드](../guides/by-input.ko.md)에 정리되어 있고, Docker 이미지(`--target nginx:alpine`)는 그 가이드의 [Docker 이미지](../guides/by-input.ko.md#docker-이미지) 절에 있습니다.
 
-> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). `--all`은 SBOM에 고지문, 보안 보고서, SPDX 사본을 더해 만듭니다. 오픈소스 위험 보고서는 기본으로 만듭니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
+> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 셋 다 빠집니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
 
 ## 결과 파일 이해하기
 
@@ -93,9 +95,9 @@ BomLens에 필요한 건 Docker "엔진"뿐이고, 특정 제품에 묶이지 �
 
 | 항목 | 최소 요구사항 |
 |------|-------------|
-| Docker | 20.10 이상 |
+| Docker | 최신 Docker 엔진 |
 | 메모리 | Docker 엔진에 4 GB 이상 할당 |
-| 디스크 공간 | 한 언어를 처음 스캔할 때 Docker 엔진에 여유 공간 약 10GB. .NET이나 여러 언어가 섞인 프로젝트는 20GB 이상. 스캐너 이미지는 디스크에서 약 1.4GB이고, 언어마다 3~16GB의 이미지가 더해집니다(예: Node.js 2.9GB, Java 5.6GB, [전체 이미지](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)) |
+| 디스크 공간 | 한 언어를 처음 스캔할 때 Docker 엔진에 여유 공간 약 10GB. .NET이나 여러 언어가 섞인 프로젝트는 20GB 이상. 스캐너 이미지는 디스크에서 약 1.4GB이고, 언어마다 이미지가 더해지며 Node.js 약 2.9GB, Java 5.6GB에서 최대 16GB입니다([전체 이미지](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)) |
 | OS | Linux, macOS, Windows |
 | 아키텍처 | AMD64, ARM64. opt-in 이미지를 포함해 발행되는 모든 이미지가 두 아키텍처에서 그대로 동작합니다([목록](../reference/docker-image.ko.md)) |
 
@@ -103,6 +105,7 @@ BomLens에 필요한 건 Docker "엔진"뿐이고, 특정 제품에 묶이지 �
 
 - Colima(기본 2 GB): `colima stop && colima start --memory 4`
 - Docker Desktop: Settings > Resources > Memory
+- macOS의 Rancher Desktop: Preferences > Virtual Machine > Memory
 - WSL 2 백엔드(Windows의 Rancher Desktop, WSL2의 docker-ce): `%UserProfile%\.wslconfig`에 `memory=4GB`를 적고 `wsl --shutdown`
 
 이미 Docker를 쓰고 있다면(Docker Desktop, Rancher Desktop, Colima, WSL2의 docker-ce 등 무엇이든) 동작만 확인하고 넘어가세요. macOS, Linux, WSL2에서는 압축을 푼 폴더의 점검 스크립트가 Docker 설치, 엔진 실행, 스캐너 이미지, 엔진 메모리, UI 포트를 한 번에 확인하고 항목마다 할 일을 알려 줍니다. 첫 스캔 전에는 스캐너 이미지가 없다고 알리고 받을 `docker pull` 명령을 보여 주지만, 첫 스캔이 이미지를 알아서 받습니다.
@@ -114,7 +117,7 @@ docker run --rm hello-world
 
 점검 스크립트는 이 컴퓨터에 있는 BomLens 이미지와 크기, 그 합계, 엔진의 여유 디스크 공간도 보여 주고 공간이 부족하면 정리 방법을 알려 줍니다. `BOMLENS_SKIP_DISK_CHECK=1`을 지정하면 받기 전의 중단 점검을 건너뜁니다.
 
-BomLens가 `Cannot reach the Docker engine`(Docker 엔진에 연결할 수 없음)이라며 멈추면 `docker` 명령은 있지만 엔진이 켜져 있지 않은 것입니다. Docker Desktop이나 Rancher Desktop을 켜고 아이콘이 안정될 때까지 기다리거나(Rancher Desktop은 Preferences > Container Engine이 containerd가 아니라 dockerd(moby)여야 합니다), Colima라면 `colima start`를 실행한 뒤 같은 명령을 다시 실행하세요.
+BomLens가 `Cannot reach the Docker engine`(Docker 엔진에 연결할 수 없음)이라며 멈추면 `docker` 명령은 있지만 엔진이 켜져 있지 않은 것입니다. Docker Desktop이나 Rancher Desktop을 켜고 아이콘이 안정될 때까지 기다리거나(Rancher Desktop은 Preferences > Container Engine이 containerd가 아니라 dockerd(moby)여야 합니다), Colima라면 `colima start`를 실행한 뒤 같은 명령을 다시 실행하세요. Linux에서는 엔진이 멈췄을 때(`sudo systemctl start docker`)나 현재 사용자가 아직 엔진을 쓸 수 없을 때도 같은 메시지가 나옵니다. 이때는 `sudo usermod -aG docker "$USER"`를 실행하고 로그아웃한 뒤 다시 로그인하세요. 어느 경우인지는 `docker info`로 확인합니다.
 
 ### macOS와 Linux에서 Docker를 처음 설치할 때
 
@@ -130,11 +133,11 @@ Docker Desktop이 가장 간단하지만 일정 규모 이상의 조직에서는
 
 | 옵션 | 특징 |
 |------|------|
-| **WSL2 + docker-ce** (권장, 완전 무료) | WSL2 우분투에 docker-ce를 설치하고 그 안에서 `bomlens.sh`를 실행. `.bat`와 Windows 명명 파이프가 필요 없고 경로 변환 문제도 없음 — **CLI 전용, 위 1번(설치 파일 `.exe`) 흐름과는 안 맞음** |
+| **WSL2 + docker-ce** (무료) | WSL2 우분투에 docker-ce를 설치하고 그 안에서 `bomlens.sh`를 실행. `.bat`와 Windows 명명 파이프가 필요 없고 경로 변환 문제도 없음. **CLI 전용이며, 위의 설치 파일(`.exe`) 흐름과는 안 맞음** |
 | **Rancher Desktop** (무료, GUI) | Docker Desktop 대체 GUI, `docker` CLI 제공. `.bat`와 데스크톱 앱 흐름에 그대로 사용 |
 | Docker Desktop | 가장 간편하지만 조직 사용 시 유료 라이선스 확인 필요 |
 
-위에서 [명령어 없이 시작하기](#명령어-없이-시작하기-권장)(설치 파일 `.exe`)로 시작했다면 WSL2 + docker-ce가 아니라 Rancher Desktop이나 Docker Desktop을 설치하세요. 데스크톱 앱은 아직 WSL2 안의 Docker에 연결하는 방법을 모릅니다 — WSL2 쪽에 설치해도 앱은 계속 "Docker가 설치되어 있지 않습니다"라고 안내합니다.
+위에서 [명령어 없이 시작하기](#명령어-없이-시작하기-권장)(설치 파일 `.exe`)로 시작했다면 WSL2 + docker-ce가 아니라 Rancher Desktop이나 Docker Desktop을 설치하세요. 데스크톱 앱은 WSL2 안의 Docker에 연결할 수 없습니다. 앱이 Docker를 WSL2 안에서만 찾으면 "이 앱은 WSL2의 Docker를 사용할 수 없습니다"라고 안내하고, WSL 안에서 실행할 CLI 명령을 보여 줍니다.
 
 WSL2 + docker-ce 설치 요약(관리자 PowerShell):
 
@@ -157,7 +160,7 @@ sudo usermod -aG docker "$USER"  # 로그아웃/로그인 후 적용
 
 ## 완전성 등급은 어떻게 읽나요?
 
-스캔마다 `{Project}_{Version}_completeness.json`이 생기고, 개요 화면과 보고서에 같은 등급이 나옵니다. 등급은 `complete`, `partial`, `unreliable` 중 하나입니다. `partial`이나 `unreliable`이면 목록이 짧을 수 있다는 뜻입니다. 락 파일이 없거나 빌드 단계가 실패한 경우가 그렇고, 이유도 함께 적힙니다. 취약점이 없다는 결과는 등급이 `complete`일 때만 "발견되지 않음"으로 읽으세요. 취약점 목록의 "Introduced by" 열은 각 취약점이 어느 직접 의존성을 통해 들어왔는지 보여 주므로, 무엇을 올려야 하는지 알 수 있습니다. 열 설명은 [웹 UI 참조](../reference/ui.ko.md), 등급 값은 [산출물 참조](../reference/artifacts.ko.md)에 있습니다.
+스캔마다 `{Project}_{Version}_completeness.json`이 생기고, 개요 화면과 보고서에 같은 등급이 나옵니다. 등급은 `complete`, `partial`, `unreliable` 중 하나입니다. `partial`이나 `unreliable`이면 목록이 짧을 수 있다는 뜻입니다. lock 파일이 없거나 빌드 단계가 실패한 경우가 그렇고, 이유도 함께 적힙니다. 취약점이 없다는 결과는 등급이 `complete`일 때만 "발견되지 않음"으로 읽으세요. 취약점 목록의 "유입 경로" 열은 각 취약점이 어느 직접 의존성을 통해 들어왔는지 보여 주므로, 무엇을 올려야 하는지 알 수 있습니다. 열 설명은 [웹 UI 레퍼런스](../reference/ui.ko.md), 등급 값은 [산출물 레퍼런스](../reference/artifacts.ko.md)에 있습니다.
 
 ## 다음 단계
 
@@ -169,6 +172,7 @@ sudo usermod -aG docker "$USER"  # 로그아웃/로그인 후 적용
 | 언어별 예제 프로젝트 실습 | [지원 생태계](../reference/ecosystems.ko.md) |
 | 안드로이드, 자바, iOS, C/C++ 프로젝트 | [안드로이드](../guides/android-gradle.ko.md), [자바(Maven)](../guides/java-maven.ko.md), [iOS](../guides/ios-swift.ko.md), [C/C++, 임베디드](../guides/identify-vendored.ko.md) |
 | 프록시, 사내 인증서, 사내 저장소 | [사내 네트워크](../guides/company-network.ko.md) |
-| 이미지 크기와 디스크 정리 | [Docker 이미지 참조](../reference/docker-image.ko.md#디스크-공간은-어떻게-비우나요) |
+| 설치 없이 결과 화면 둘러보기 | [라이브 데모](https://sktelecom.github.io/bomlens/demo/) |
+| 이미지 크기와 디스크 정리 | [Docker 이미지 레퍼런스](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요) |
 | 내부 구조 이해 | [아키텍처](../concepts/architecture.ko.md) |
 | 프로젝트 기여 | [기여 가이드](https://github.com/sktelecom/bomlens/blob/main/CONTRIBUTING.ko.md) |
