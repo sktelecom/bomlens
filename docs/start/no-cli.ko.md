@@ -4,7 +4,7 @@ description: 데스크톱 앱을 설치해 명령어 없이 소스 코드로 SBO
 
 # 명령줄 없이 빠른 시작
 
-Windows에서는 명령어를 입력할 필요가 없습니다. macOS는 앱이 서명되기 전까지 터미널 명령 한 줄이 필요합니다. Linux용 데스크톱 앱은 없으므로 [첫 스캔](first-scan.ko.md#웹-ui)처럼 명령 한 줄로 웹 UI를 시작합니다. 이 문서는 설치부터 SBOM과 오픈소스 고지문을 만들기까지를 데스크톱 앱이나 브라우저 화면에서 클릭만으로 안내합니다. 잘 되지 않으면 [문제 해결](troubleshooting.ko.md)을 보세요.
+Windows에서는 명령어를 입력할 필요가 없습니다. macOS는 앱이 서명되기 전까지 터미널 명령 한 줄이 필요합니다. Linux용 데스크톱 앱은 없으므로 [첫 스캔](first-scan.ko.md#웹-ui)처럼 명령 한 줄(`bomlens.sh --ui`)로 웹 UI를 시작합니다. 이 문서는 설치부터 SBOM과 오픈소스 고지문을 만들기까지를 데스크톱 앱이나 브라우저 화면에서 클릭만으로 안내합니다. 잘 되지 않으면 [문제 해결](troubleshooting.ko.md)을 보세요.
 
 SK텔레콤에 SBOM을 제출하는 공급사라면 스캔하기 전에 [직접 만든 SBOM을 제출할 때](../guides/supplier-sbom.ko.md#직접-만든-sbom을-제출할-때)를 보세요.
 
@@ -28,7 +28,7 @@ BomLens는 소스 코드를 분석해 구성요소 목록([SBOM](../concepts/wha
 
 그래서 Docker 엔진에 여유 디스크 공간 약 10GB를 잡아 두세요. 이미지 크기는 [첫 스캔의 요구 사항](first-scan.ko.md#요구-사항)에 있습니다. 공간이 모자라면 명령줄은 받기 전에 메시지와 함께 멈추고, 웹 UI와 데스크톱 앱은 경고합니다.
 
-한 번 준비해 두면, lock 파일이 이미 커밋된 프로젝트는 앱을 열고 스캔하는 데 1~2분이면 됩니다. lock 파일이 없으면 cdxgen이 스캔 전에 의존성을 직접 해석하는데([웹 UI 레퍼런스](../reference/ui.ko.md#새-스캔) 참고), `package-lock.json`이 없는 Node.js 프로젝트로 반복 실측한 결과 6~7분이 걸렸습니다.
+한 번 준비해 두면, lock 파일이 이미 커밋된 프로젝트는 앱을 열고 스캔하는 데 1~2분이면 됩니다. lock 파일이 없으면 cdxgen(BomLens가 쓰는 의존성 해석 도구)이 스캔 전에 의존성을 직접 해석하는데([웹 UI 레퍼런스](../reference/ui.ko.md#새-스캔) 참고), `package-lock.json`이 없는 Node.js 프로젝트로 반복 실측한 결과 6~7분이 걸렸습니다.
 
 ## 따라 하기
 
@@ -36,15 +36,17 @@ BomLens는 소스 코드를 분석해 구성요소 목록([SBOM](../concepts/wha
 
 ### 방법 A: 데스크톱 앱 (권장)
 
-1. **Docker 엔진 설치**. [rancherdesktop.io](https://rancherdesktop.io/)에서 Windows용 설치 파일을 받아 설치하고 실행합니다. 설치 중 Kubernetes 사용 여부를 물으면 꺼도 됩니다. 컨테이너 엔진은 기본값인 dockerd(moby)로 둡니다. containerd로 바꾸면 `docker` 명령이 엔진에 연결하지 못합니다. WSL과 Rancher Desktop 설치에는 관리자 권한이 한 번 필요하므로, 권한이 없으면 IT 담당 부서에 Rancher Desktop 설치를 요청하세요. BomLens 앱은 관리자 권한 없이 설치됩니다. 작업 표시줄 아이콘이 안정되면(보통 1~2분) 준비가 끝난 것입니다. macOS에서는 같은 사이트에서 macOS용 Rancher Desktop을 받습니다. 다른 선택지는 [macOS와 Linux에서 Docker를 처음 설치할 때](first-scan.ko.md#macos와-linux에서-docker를-처음-설치할-때)에 있습니다.
-2. **앱 받아 실행**. [Windows용 BomLens 내려받기 (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe)를 누릅니다. 아직 미서명이라 Windows에서 두 가지 안내가 나올 수 있습니다. Edge는 다운로드 패널에 `BomLens-Setup.exe`가 일반적으로 다운로드되지 않는다는 메시지를 띄우고 열 방법을 보여 주지 않을 수 있습니다. 이때는 항목의 메뉴(점 세 개)에서 "유지"를 고르고, 다시 물으면 "자세히 보기"를 펼쳐 한 번 더 "유지"를 고르세요(정확한 이름은 Edge 버전에 따라 다릅니다). 그다음 받은 파일을 더블클릭합니다. "Windows가 PC를 보호했습니다" 경고가 뜨면 "추가 정보"를 누르고 "실행"을 고릅니다(대화상자의 문구는 Windows 표시 언어를 따르므로, 영어 Windows에서는 More info와 Run anyway로 보입니다). 콘솔 창 없이 앱이 열립니다. 설치 파일의 서명 규칙과 앱이 네트워크로 보내는 정보는 [코드 서명 정책](../reference/code-signing-policy.ko.md)에 있습니다. macOS에서는 [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)를 받고 [macOS에서 앱이 열리지 않을 때](troubleshooting.ko.md#macos에서-앱이-열리지-않을-때)를 따릅니다.
-3. **첫 실행 이미지 다운로드**. 처음 한 번만 스캐너 이미지를 받습니다. 앱이 아래처럼 진행 상황을 보여주니 창을 닫지 말고 기다리세요. 이후 실행에서는 레지스트리에 더 새 이미지가 올라와 있으면 자동으로 받아 반영하므로, 따로 다시 받을 필요가 없습니다. Docker가 설치되지 않았거나 꺼져 있으면, 앱이 스캔을 시작하는 대신 무엇을 해야 하는지 안내합니다.
-
+1. **Docker 엔진 설치**. [rancherdesktop.io](https://rancherdesktop.io/)에서 Windows용 설치 파일을 받아 설치하고 실행합니다. 설치 중 Kubernetes 사용 여부를 물으면 꺼도 됩니다. 컨테이너 엔진은 기본값인 dockerd(moby)로 둡니다. containerd로 바꾸면 `docker` 명령이 엔진에 연결하지 못합니다. WSL과 Rancher Desktop 설치에는 관리자 권한이 한 번 필요하므로, 권한이 없으면 IT 담당 부서에 Rancher Desktop 설치를 요청하세요. BomLens 앱은 관리자 권한 없이 설치됩니다. 작업 표시줄 아이콘이 안정되면(보통 1~2분) 준비가 끝난 것입니다.
+2. **앱 받아 실행**. [Windows용 BomLens 내려받기 (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe)를 누릅니다. 아직 미서명이라 Windows에서 두 가지 안내가 나올 수 있습니다. Edge는 다운로드 패널에 `BomLens-Setup.exe`가 일반적으로 다운로드되지 않는다는 메시지를 띄우고 열 방법을 보여 주지 않을 수 있습니다. 이때는 항목의 메뉴(점 세 개)에서 "유지"를 고르고, 다시 물으면 "자세히 보기"를 펼쳐 한 번 더 "유지"를 고르세요(정확한 이름은 Edge 버전에 따라 다릅니다). 그다음 받은 파일을 더블클릭합니다. "Windows가 PC를 보호했습니다" 경고가 뜨면 "추가 정보"를 누르고 "실행"을 고릅니다(대화상자의 문구는 Windows 표시 언어를 따르므로, 영어 Windows에서는 More info와 Run anyway로 보입니다). 콘솔 창 없이 앱이 열립니다. 설치 파일의 서명 규칙과 앱이 네트워크로 보내는 정보는 [코드 서명 정책](../reference/code-signing-policy.ko.md)에 있습니다.
 ![SmartScreen 경고에서 "추가 정보"를 눌러 "실행"으로 진행](../images/smartscreen.png)
+
+3. **첫 실행 이미지 다운로드**. 처음 한 번만 스캐너 이미지를 받습니다. 앱이 아래처럼 진행 상황을 보여주니 창을 닫지 말고 기다리세요. 이후 실행에서는 레지스트리에 더 새 이미지가 올라와 있으면 자동으로 받아 반영하므로, 따로 다시 받을 필요가 없습니다. Docker가 설치되지 않았거나 꺼져 있으면, 앱이 스캔을 시작하는 대신 무엇을 해야 하는지 안내합니다.
 
 ![데스크톱 앱의 시작 화면. 이미지 다운로드와 준비 진행 상황을 보여준다](../images/desktop-startup.png)
 
 ![Docker가 없을 때 앱이 보여주는 안내 화면](../images/desktop-docker-missing.png)
+
+macOS에서는 두 곳이 다릅니다. 1번에서는 같은 사이트에서 macOS용 Rancher Desktop을 받습니다. 다른 선택지는 [macOS와 Linux에서 Docker를 처음 설치할 때](first-scan.ko.md#macos와-linux에서-docker를-처음-설치할-때)에 있습니다. 2번에서는 대신 [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)를 받고 [macOS에서 앱이 열리지 않을 때](troubleshooting.ko.md#macos에서-앱이-열리지-않을-때)를 따릅니다.
 
 이제 아래 [스캔하고 고지문 받기](#스캔하고-고지문-받기)로 갑니다.
 

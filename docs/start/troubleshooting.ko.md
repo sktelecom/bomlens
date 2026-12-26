@@ -16,6 +16,8 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
   모두 같은 미서명 차단입니다.
   [macOS에서 앱이 열리지 않을 때](#macos에서-앱이-열리지-않을-때)에서 터미널로 푸는 방법을 확인하세요.
 - **"Docker가 필요합니다"가 떠요**: Docker가 설치되어 있지 않거나 PATH에서 찾을 수 없다는 뜻입니다. Rancher Desktop을 설치하고 실행했는지 확인하세요. 배치 파일은 같은 경우에 "Docker is not installed, or not on PATH"라고 안내합니다.
+- **명령줄이 `Cannot reach the Docker engine`이라며 멈춰요**: `docker` 명령은 있지만 엔진이 켜져 있지 않거나, Linux에서 현재 사용자가 아직 엔진을 쓸 수 없는 경우입니다. 엔진을 시작하거나 사용자를 `docker` 그룹에 추가한 뒤 다시 로그인하세요. 방법은 [요구 사항](first-scan.ko.md#요구-사항)에 있습니다.
+- **스캔은 끝났는데 아무것도, 또는 거의 못 찾았어요**: 스캔한 폴더가 프로젝트 루트가 아니거나, 그 위치에 의존성 파일이나 lock 파일이 없는 경우입니다. 프로젝트 폴더에서 실행하거나 `--target`으로 그 폴더를 지정한 뒤, 실행 끝의 `Components:`, `Completeness:` 줄과 그 위의 `[WARN]` 줄을 읽으세요. 전체 로그는 출력 폴더의 `{Project}_{Version}_scan.log`에 있습니다. 등급이 `partial`이나 `unreliable`이면 이유가 함께 적힙니다([완전성 등급은 어떻게 읽나요?](first-scan.ko.md#완전성-등급은-어떻게-읽나요)).
 - **"Docker 엔진을 켜 주세요"가 떠요**: Rancher Desktop을 켜고 아이콘이 안정될 때까지 기다린 뒤 다시 확인을 누르거나 다시 실행하세요.
 - **"이 앱은 WSL2의 Docker를 사용할 수 없습니다"가 떠요**: 데스크톱 앱은 WSL2 안에서만 실행되는 Docker에 연결할 수 없습니다. Rancher Desktop을 설치하거나 WSL 안에서 CLI로 BomLens를 실행하세요.
 - **문제를 신고하고 싶어요**: 앱 설정 폴더(Windows는 `%APPDATA%\sbom-generator-desktop\`, macOS는 `~/Library/Application Support/sbom-generator-desktop/`)의 `startup.log`를 첨부하세요. Docker 안내 화면의 "로그 폴더 열기" 버튼이 그 폴더를 엽니다.

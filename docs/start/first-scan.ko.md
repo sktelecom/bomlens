@@ -4,19 +4,24 @@ description: BomLens 설치부터 첫 SBOM 생성까지. 명령어 없이 데스
 
 # 첫 스캔
 
-설치부터 첫 [SBOM](../concepts/what-is-sbom.ko.md)까지 단계별로 안내합니다. 가장 빠른 길은 명령어가 필요 없습니다. 앱을 받아 더블클릭하면 됩니다.
+설치부터 첫 [SBOM](../concepts/what-is-sbom.ko.md)까지 단계별로 안내합니다. 시작하는 길은 세 가지이고, 앞의 둘은 명령줄이 필요 없습니다. 데스크톱 앱(Windows, macOS), 웹 UI(Linux 포함 모든 환경), 명령줄(자동화와 CI용)입니다.
 
-BomLens는 Docker 엔진 위에서 동작하며, 엔진은 직접 설치합니다(아래 [요구 사항](#요구-사항) 참고). 그다음은 데스크톱 앱과 웹 UI가 엔진이 실행 중인지 확인하고 스캐너 이미지를 대신 받아 줍니다.
+> 시작하기 전에: BomLens는 직접 설치하는 Docker 엔진 위에서 동작합니다(아래 [요구 사항](#요구-사항) 참고). 첫 스캔은 스캐너 이미지(약 1.4GB)와 언어별 이미지(2.9~16GB)를 받으므로 Docker 엔진에 여유 공간 약 10GB를 두고, 몇 분에서 수십 분을 예상하세요. 데스크톱 앱과 웹 UI는 엔진이 실행 중인지 확인하고 이미지를 대신 받습니다. 산출물은 데스크톱 앱과 웹 UI에서는 `~/sbom-output`에, 명령줄에서는 명령을 실행한 폴더에 저장됩니다.
 
 ## 명령어 없이 시작하기 (권장)
 
-사용하는 운영체제에 맞는 설치 파일, [Windows용 (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) 또는 [macOS용 (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)을 받아 더블클릭하면 콘솔 창 없이 UI가 열립니다. Linux용 데스크톱 앱은 없습니다. Linux에서는 아래 [웹 UI](#웹-ui)를 쓰세요. 처음 실행할 때 Docker를 점검하고 스캐너 이미지([크기](#요구-사항))를 받은 뒤 앱 자체 창에 UI를 보여 줍니다(로컬의 임의 포트를 쓰므로 브라우저에 입력할 고정 주소는 없습니다). 아직 미서명이라 Edge가 다운로드를 막거나 Windows SmartScreen 경고가 뜰 수 있습니다. 각 단계와 앱 업데이트 방법은 [명령줄 없이 빠른 시작](../start/no-cli.ko.md)에, macOS에서 열리지 않을 때의 처리는 [문제 해결](troubleshooting.ko.md)에 있습니다. 내 프로젝트 폴더는 "폴더 선택" 타일의 "폴더 추가…" 버튼으로 고릅니다. 사내 저장소나 프록시가 필요한 프로젝트는 [자바(Maven)](../guides/java-maven.ko.md)와 [사내 네트워크](../guides/company-network.ko.md)를 보세요. 설치 파일 대신 스크립트(`bomlens-ui.bat`)로 쓰는 대안은 [명령줄 없이 빠른 시작의 방법 B](../start/no-cli.ko.md#방법-b-zip과-더블클릭-배치-파일-대안)에 단계별로 있습니다.
+사용하는 운영체제에 맞는 설치 파일, [Windows용 (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) 또는 [macOS용 (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg)을 받아 더블클릭하면 콘솔 창 없이 앱 자체 창에 UI가 열립니다. Linux용 데스크톱 앱은 없습니다. Linux에서는 아래 [웹 UI](#웹-ui)를 쓰세요. `bomlens.sh --ui`로 시작합니다.
+
+- 처음 실행할 때 Docker를 점검하고 스캐너 이미지([크기](#요구-사항))를 받습니다. 로컬의 임의 포트를 쓰므로 브라우저에 입력할 고정 주소는 없습니다.
+- 아직 미서명이라 Edge가 다운로드를 막거나 Windows SmartScreen 경고가 뜰 수 있습니다. 각 단계와 앱 업데이트 방법은 [명령줄 없이 빠른 시작](../start/no-cli.ko.md)에, macOS에서 열리지 않을 때의 처리는 [문제 해결](troubleshooting.ko.md)에 있습니다.
+- 내 프로젝트 폴더는 "폴더 선택" 타일의 "폴더 추가…" 버튼으로 고릅니다. 사내 저장소나 프록시가 필요한 프로젝트는 [자바(Maven)](../guides/java-maven.ko.md)와 [사내 네트워크](../guides/company-network.ko.md)를 보세요.
+- 설치 파일 대신 스크립트(`bomlens-ui.bat`)로 쓰는 대안은 [명령줄 없이 빠른 시작의 방법 B](../start/no-cli.ko.md#방법-b-zip과-더블클릭-배치-파일-대안)에 단계별로 있습니다.
 
 ![데스크톱 앱 시작 화면: Docker 점검과 이미지 다운로드, 컨테이너 준비 상황을 보여 준다](../images/desktop-startup.png)
 
 ## 웹 UI
 
-실행 외에는 명령어가 거의 필요 없습니다. 브라우저에서 실행해 스캔하고 결과를 내려받습니다.
+명령 한 줄로 UI를 띄운 뒤 브라우저에서 스캔하고 결과를 내려받습니다. Linux에서는 이 방법으로 시작합니다.
 
 ```bash
 mkdir -p ~/bomlens && cd ~/bomlens
@@ -25,9 +30,9 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # 스캔할 폴더에서 
 #   Windows: bomlens-cli-windows.zip 압축을 풀고 scripts\bomlens-ui.bat 더블클릭
 ```
 
-`bomlens-cli.tar.gz`는 Linux, macOS, WSL용 최신 릴리스 명령줄 도구로, 스크립트와 라이선스 파일, 번들 Node.js 예제가 들어 있습니다. WSL 없이 Windows에서 쓴다면 같은 릴리스의 [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip)을 대신 받습니다. 처음 실행할 때는 1~2분 걸릴 수 있습니다. 그 릴리스의 스캐너 이미지가 없으면 받고, 있으면 새 버전이 있는지 확인하며, 서버가 응답하면 브라우저를 엽니다. 2분이 지나도 응답이 없으면 `The web UI is still starting`이라고 출력하므로, 준비된 뒤 `http://localhost:8080`을 직접 여세요. 압축본에 `bomlens` 스크립트가 없으면 옛 이름(`scan-sbom.sh`, `scan-sbom.bat`, `sbom-ui.bat`)을 쓰는 릴리스입니다.
+`bomlens-cli.tar.gz`는 Linux, macOS, WSL용 최신 릴리스 명령줄 도구로, 스크립트와 라이선스 파일, 번들 Node.js 예제가 들어 있습니다. WSL 없이 Windows에서 쓴다면 [Git for Windows](https://git-scm.com/download/win)를 설치하고(Windows용 스크립트가 그 안의 Git Bash로 실행됩니다) 같은 릴리스의 [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip)을 대신 받습니다. 처음 실행할 때는 1~2분 걸릴 수 있습니다. 그 릴리스의 스캐너 이미지가 없으면 받고, 있으면 새 버전이 있는지 확인하며, 서버가 응답하면 브라우저를 엽니다. 2분이 지나도 응답이 없으면 `The web UI is still starting`이라고 출력하므로, 준비된 뒤 `http://localhost:8080`을 직접 여세요. 압축본에 `bomlens` 스크립트가 없으면 옛 이름(`scan-sbom.sh`, `scan-sbom.bat`, `sbom-ui.bat`)을 쓰는 릴리스입니다.
 
-산출물은 `~/sbom-output`에 저장되고(`--output-dir`로 바꿉니다), 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더가 생깁니다(자세한 규칙은 [산출물 위치](../reference/cli.ko.md#산출물-위치) 참고). 포트가 사용 중이면 스크립트는 주소를 출력하기 전에 멈추고 다음 포트를 제안합니다. 예: `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. Windows에서는 `bomlens-ui.bat` 옆의 `scripts\bomlens.settings.txt`에 `UI_PORT=9090`을 적으세요([설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요) 참고). "현재 폴더" 타일은 실행한 폴더를 스캔합니다. GitHub URL이나 ZIP, SBOM, 펌웨어, Docker 이미지는 UI에서 입력을 직접 주므로 아무 폴더에서나 실행해도 됩니다.
+명령줄과 달리 웹 UI는 산출물을 현재 폴더가 아니라 `~/sbom-output`에 저장하고(`--output-dir`로 바꿉니다), 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더가 생깁니다(자세한 규칙은 [산출물 위치](../reference/cli.ko.md#산출물-위치) 참고). 포트가 사용 중이면 스크립트는 주소를 출력하기 전에 멈추고 다음 포트를 제안합니다. 예: `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. Windows에서는 `bomlens-ui.bat` 옆의 `scripts\bomlens.settings.txt`에 `UI_PORT=9090`을 적으세요([설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요) 참고). "현재 폴더" 타일은 실행한 폴더를 스캔합니다. GitHub URL이나 ZIP, SBOM, 펌웨어, Docker 이미지는 UI에서 입력을 직접 주므로 아무 폴더에서나 실행해도 됩니다.
 
 ![BomLens 웹 UI: 프로젝트 이름을 정하고 스캔 대상과 만들 산출물을 고르는 화면](../images/web-ui.png)
 
@@ -44,7 +49,14 @@ UI 화면 구성과 스캔 대상별 상세는 [웹 UI 레퍼런스](../referenc
 
 ## 첫 번째 SBOM 생성 (CLI)
 
-자동화와 CI를 위한 고급 방식입니다. 압축을 푼 폴더에서 실행합니다. 처음 실행하면 스캐너 이미지와 언어별 이미지([크기](#요구-사항))를 받으므로, 네트워크에 따라 몇 분에서 수십 분이 걸립니다. 스크립트는 받기 전에 이미지 크기를 출력하고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 멈춥니다([크기와 정리](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)). 오래 걸리는 단계에서는 1분마다 `Still running` 줄이 출력되므로, 터미널이 조용해도 멈춘 것은 아닙니다. 아래 명령은 번들로 포함된 Node.js 예제를 스캔합니다. 자신의 폴더를 스캔하려면 `--target`을 그 경로로 바꾸고, 현재 디렉터리를 스캔하려면 `--target`을 빼면 됩니다.
+자동화와 CI를 위한 고급 방식입니다. 처음 실행하면 스캐너 이미지와 언어별 이미지([크기](#요구-사항))를 받으므로, 네트워크에 따라 몇 분에서 수십 분이 걸립니다. 스크립트는 받기 전에 이미지 크기를 출력하고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 멈춥니다([크기와 정리](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)). 오래 걸리는 단계에서는 1분마다 `Still running` 줄이 출력되므로, 터미널이 조용해도 멈춘 것은 아닙니다. 아래 명령은 압축본을 받고(이미 풀었다면 건너뜁니다) 번들로 포함된 Node.js 예제를 스캔합니다. 자신의 폴더를 스캔하려면 `--target`을 그 경로로 바꾸고, 현재 디렉터리를 스캔하려면 `--target`을 빼면 됩니다.
+
+```bash
+mkdir -p ~/bomlens && cd ~/bomlens
+curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
+```
+
+그다음 같은 `~/bomlens` 폴더에서 실행합니다.
 
 <!-- runnable -->
 ```bash
@@ -52,7 +64,13 @@ UI 화면 구성과 스캔 대상별 상세는 [웹 UI 레퍼런스](../referenc
 ./scripts/bomlens.sh --project "MyApp" --version "1.0.0" --target examples/nodejs --all --generate-only
 ```
 
-현재 디렉터리의 `MyApp_1.0.0/` 하위 폴더에 CycloneDX SBOM, 오픈소스 고지문, 보안 보고서, 위험 보고서, SPDX 사본이 `MyApp_1.0.0_…` 이름으로 생깁니다.
+명령을 실행한 폴더 아래 `MyApp_1.0.0/` 하위 폴더(여기서는 `~/bomlens/MyApp_1.0.0/`)에 CycloneDX SBOM, 오픈소스 고지문, 보안 보고서, 위험 보고서, SPDX 사본이 `MyApp_1.0.0_…` 이름으로 생깁니다. 데스크톱 앱과 웹 UI와 달리 명령줄은 현재 디렉터리에 저장합니다(`--output-dir`로 바꿉니다).
+
+WSL 없이 Windows에서 쓴다면 `bomlens-cli-windows.zip`의 압축을 풀고 Git for Windows가 설치되어 있는지 확인한 뒤, 압축을 푼 폴더에서 PowerShell이나 명령 프롬프트를 열어 같은 옵션을 `scripts\bomlens.bat`로 실행합니다. Git Bash를 직접 열 필요는 없고 스크립트가 알아서 찾습니다. Docker는 미리 실행 중이어야 합니다.
+
+```powershell
+scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples\nodejs --all --generate-only
+```
 
 스캔이 끝나면 스크립트가 `Analysis Complete!`와 함께 생성한 파일 목록이 담긴 요약을 출력합니다. `Components:   N identified (purl on 100%, license declared on ...)` 같은 줄이 있으면 소프트웨어를 찾았다는 뜻입니다. `Completeness:` 줄은 결과가 `partial`이나 `unreliable`일 때만 나오며 이유를 함께 적습니다. 이 줄이 없으면 등급은 `complete`입니다([완전성 등급은 어떻게 읽나요?](#완전성-등급은-어떻게-읽나요)).
 
@@ -78,7 +96,7 @@ GitHub 저장소를 클론 없이 스캔하려면 `--target` 대신 `--git "http
 
 ### SBOM 내용 빠르게 확인하기
 
-아래 예시는 `jq`를 씁니다. WSL2(우분투)는 `sudo apt-get install jq`, Windows Git Bash는 `winget install jqlang.jq`로 설치합니다. 설치가 번거롭다면 웹 UI 개요 화면에서 컴포넌트 수와 라이선스를 바로 볼 수 있습니다.
+아래 예시는 `jq`를 쓰며, 스캔을 실행한 폴더(위에서는 `~/bomlens`)에서 실행합니다. macOS는 `brew install jq`, 데비안·우분투(WSL2 포함)는 `sudo apt-get install jq`, Windows는 `winget install jqlang.jq`로 설치합니다. 설치가 번거롭다면 웹 UI 개요 화면에서 컴포넌트 수와 라이선스를 바로 볼 수 있습니다.
 
 <!-- runnable -->
 ```bash
@@ -152,7 +170,7 @@ sudo apt-get update && curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"  # 로그아웃/로그인 후 적용
 ```
 
-이후 WSL 안에서 [웹 UI](#웹-ui)에서처럼 `bomlens-cli.tar.gz`를 받아 압축을 풀고 `./scripts/bomlens.sh ...`를 그대로 실행합니다. WSL2 없이 Windows에서 CLI를 쓰려면 [Git for Windows](https://git-scm.com/download/win)(Git Bash)를 설치하고 `bomlens-cli-windows.zip`의 `scripts\bomlens.bat`를 씁니다.
+이후 WSL 안에서 [웹 UI](#웹-ui)에서처럼 `bomlens-cli.tar.gz`를 받아 압축을 풀고 `./scripts/bomlens.sh ...`를 그대로 실행합니다. WSL2 없이 Windows에서 CLI를 쓰려면 [Git for Windows](https://git-scm.com/download/win)(Git Bash)를 설치하고 `bomlens-cli-windows.zip`의 `scripts\bomlens.bat`를 PowerShell이나 명령 프롬프트에서 실행합니다(Git Bash는 스크립트가 알아서 찾습니다. [첫 번째 SBOM 생성](#첫-번째-sbom-생성-cli) 참고).
 
 ## 스캔을 멈출 수 있나요?
 

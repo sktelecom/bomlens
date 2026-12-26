@@ -128,9 +128,9 @@ done < <(printf '%s\n' "$COVERAGE")
 #    path :: max lines :: max words (0 = no word cap)
 LENGTH_CAPS="
 README.md :: 60 :: 700
-docs/start/first-scan.md :: 180 :: 0
-docs/start/first-scan.ko.md :: 180 :: 0
-docs/start/no-cli.md :: 100 :: 0
+docs/start/first-scan.md :: 200 :: 0
+docs/start/first-scan.ko.md :: 200 :: 0
+docs/start/no-cli.md :: 104 :: 0
 docs/start/no-cli.ko.md :: 118 :: 0
 docs/start/troubleshooting.md :: 95 :: 0
 docs/start/troubleshooting.ko.md :: 125 :: 0
