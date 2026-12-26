@@ -39,7 +39,7 @@ examples/
 jq '.components | length' NodeExample_1.0.0/NodeExample_1.0.0_bom.json
 ```
 
-소스 스캔은 기본으로 테스트, 테스트 데이터, 예제, 벤치마크, 데모 폴더(`test`, `tests`, `spec`, `fixtures`, `testdata`, `__tests__`, `e2e`, `example`, `examples`, `sample`, `samples`, `bench`, `benches`, `benchmark`, `benchmarks`, `demo`, `demos`, `playground`) 아래의 매니페스트, `.github/workflows`의 GitHub Actions 워크플로, `gradle/wrapper`의 Gradle 래퍼(`gradle-wrapper.jar`)를 제외합니다. 모두 제품과 함께 배포되지 않기 때문입니다. SBOM에는 적용한 패턴이 `bomlens:excluded-paths` 속성에, 제외한 파일이 `bomlens:excluded-manifests` 속성에 기록됩니다. 포함하려면 `BOMLENS_INCLUDE_NON_SHIPPED=1`을 설정하세요([Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)).
+소스 스캔은 기본으로 테스트, 테스트 데이터, 예제, 벤치마크, 데모 폴더(`test`, `tests`, `spec`, `fixtures`, `testdata`, `__tests__`, `e2e`, `example`, `examples`, `sample`, `samples`, `bench`, `benches`, `benchmark`, `benchmarks`, `demo`, `demos`, `playground`) 아래의 매니페스트, `.github/workflows`의 GitHub Actions 워크플로, `gradle/wrapper`의 Gradle 래퍼(`gradle-wrapper.jar`)를 제외합니다. 모두 제품과 함께 배포되지 않기 때문입니다. SBOM에는 적용한 패턴이 `bomlens:excluded-paths` 속성에, 제외한 파일이 `bomlens:excluded-manifests` 속성에 기록됩니다. 포함하려면 `BOMLENS_INCLUDE_NON_SHIPPED=1`을 설정하세요([Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)). 스캔 폴더 밖을 가리키는 심볼릭 링크로 닿는 매니페스트는 읽지 않습니다.
 
 설치된 Python 가상 환경은 소스 스캔이 프로젝트로 읽는 대상에서 항상 빠집니다. `pyvenv.cfg`가 든 최상위 폴더(`.venv/`, `venv/` 또는 다른 이름)는 모두 cdxgen의 탐색, syft 폴백, lock 파일 정적 읽기에서 제외되며, `BOMLENS_INCLUDE_NON_SHIPPED=1`이나 `BOMLENS_PYTHON_VENV=false`를 설정해도 같습니다. 그 안에 설치된 패키지는 프로젝트 자체의 매니페스트가 아니고, 네트워크가 없으면 cdxgen이 패키지마다 패키지 저장소의 응답을 기다리게 되기 때문입니다. 이 폴더의 패턴(`.venv/**`)은 `bomlens:excluded-paths`에 기록되고, 그 안의 파일은 `bomlens:excluded-manifests`에 나열하지 않습니다. 패키지 저장소를 쓸 수 없을 때 BomLens가 이 환경을 직접 읽는 동작은 그대로입니다([Python](#python) 참고). 트리 더 깊은 곳에 있는 가상 환경이나, 이름에 영문자, 숫자, `.`, `_`, `-` 외의 문자(예: 공백이나 글롭 문자)가 든 가상 환경은 제외되지 않습니다.
 
@@ -82,8 +82,6 @@ npm, Python(pip), Go, Rust(Cargo) 패키지는 소스 스캔이 설치된 패키
 
 > 주의: Maven 3.10 이상은 같은 의존성을 두 번 선언한 `pom.xml`을 거부합니다(`'dependencies.dependency.(groupId:artifactId:type:classifier)' must be unique`, `dependencyManagement`도 마찬가지). Maven 3.9는 경고만 했고, cdxgen 이미지에는 Maven 3.10이 들어 있습니다. Maven 래퍼(`mvnw`와 `.mvn/wrapper/`)가 있는 프로젝트는 항상 그 래퍼로 읽으므로, 래퍼가 3.10보다 낮은 Maven을 지정하면 POM을 받아들입니다. 그래도 cdxgen을 실행하기 전에 이 오류가 보이면 BomLens는 Apache Maven 3.9.16으로 다시 시도합니다. 이 Maven은 이미지에 든 Maven으로 내려받으므로 `settings.xml`의 미러, 프록시, 오프라인 설정이 그대로 적용됩니다. 그 방법이 실패하고 Maven이 오프라인이 아니면 Maven Central에서 직접 내려받습니다. 내려받은 압축 파일은 BomLens에 들어 있는 SHA-512 체크섬과 일치할 때만 씁니다. 그다음 cdxgen이 이 Maven으로 의존성 트리를 만듭니다. 다만 프로젝트의 `mvnw`가 Maven 3.10 이상을 쓰고 같은 트리에 Gradle 빌드도 있으면 예외입니다. 이때 Maven 3.9.16을 쓰게 하려면 cdxgen이 Gradle 래퍼까지 건너뛰어야 하므로, BomLens는 래퍼를 그대로 두고 경고를 출력한 뒤 이 단계를 실패로 기록합니다. 어떤 Maven도 POM을 읽지 못하면 결과에는 `pom.xml`에 적힌 의존성만 담기고(test, provided, system 스코프와 optional 의존성은 빠집니다), 실패한 단계 `maven-dependency-tree`가 기록되며 `generate`는 `degraded`가 됩니다. 반복된 `<dependency>` 항목을 지우면 Maven 버전과 관계없이 해결됩니다.
 
----
-
 > 참고: Maven 스캔은 `--maven-args`로 추가 인자(프로파일, `-D` 속성)를 받고, 최상위 `pom.xml`이 다른 이미지를 필요로 하지 않으면 Java 21 이미지를 씁니다. 필요한 경우는 21보다 높은 컴파일러 릴리스, 또는 Java 21이 만족하지 못하는 Enforcer나 Toolchains의 Java 요구입니다. 컴파일 대상(`java.version`, `maven.compiler.*`)은 이미지를 바꾸지 않습니다. Maven은 무엇으로 컴파일하든 의존성을 Java 21에서 해석하기 때문입니다. 이미지는 [Java (Gradle)](#java-gradle) 아래 표에서 고릅니다. [Maven 가이드](../guides/java-maven.ko.md#maven-스캔은-어느-java-버전을-쓰나요)를 참고하세요.
 
 > 참고: 최상위 폴더에 `pom.xml`과 `build.gradle`(또는 `build.gradle.kts`)이 함께 있으면 예전처럼 Gradle 프로젝트로 읽습니다. `pom.xml`만 읽으려면 `--build-tool maven`을 쓰고(Gradle 파일은 스캔에서 제외하며 Gradle 단계도 실행하지 않습니다), Gradle 파일만 읽으려면 `--build-tool gradle`을 씁니다. 스캔 로그에 읽는 도구가 출력되고, SBOM에는 `bomlens:build-tool-choice`로 도구가, `bomlens:build-tool-choice-why`로 이유가 남습니다. 같은 프로젝트라도 두 도구가 해석하는 의존성 집합은 다를 수 있으니 고르기 전에 개수를 비교해 보세요. 빌드 도구가 하나뿐인 폴더나 `pom.xml`이 하위 폴더에만 있는 경우에는 영향이 없습니다.
@@ -97,6 +95,8 @@ npm, Python(pip), Go, Rust(Cargo) 패키지는 소스 스캔이 설치된 패키
 ```
 
 감지 파일: `build.gradle` 또는 `build.gradle.kts`
+
+`gradle.lockfile`이 트리 전체를 덮으면 `--detection auto`(기본값)가 Gradle을 실행하지 않고 그 파일을 읽습니다([CLI 레퍼런스](cli.ko.md)).
 
 > 주의: Maven과 마찬가지로 해석하려면 컨테이너가 Maven Central(또는 사내 미러)에 접속할 수 있어야 합니다. 접속하지 못하면 직접 의존성만 담기고 라이선스가 빌 수 있습니다. 컴포넌트 수가 예상보다 훨씬 적으면 네트워크 접속부터 확인하세요. Gradle은 의존성을 해석하지 못해도 정상 종료하므로(보고서에는 그 항목이 `FAILED`로 표시됩니다), 스캔이 그런 항목을 직접 셉니다. 로그에 `Gradle could not resolve N dependency entries`를 남기고 `gradle-dependencies` 단계를 실패로 기록하므로(`bomlens:pipeline-step-failed`) 결과 완전성은 부분이 됩니다.
 
@@ -159,11 +159,13 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
 ```
 
-감지 파일: `package.json` + `package-lock.json` (또는 `yarn.lock`, `pnpm-lock.yaml`)
+감지 파일: `package.json`. lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `yarn.lock`)이 있으면 결과가 정확해집니다.
 
-> 주의: 잠금 파일은 실제로 설치된 버전을 정확히 고정합니다. 잠금 파일이 없어도 `package.json`에서 의존성을 찾아내지만, 잠금 파일을 커밋해 두면 결과가 재현 가능해집니다.
+`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`이 트리 전체를 덮으면 `--detection auto`(기본값)가 빌드나 언어 이미지 없이 그 파일을 읽고, 빠진 라이선스는 패키지 레지스트리에서 채웁니다([CLI 레퍼런스](cli.ko.md)).
 
-> 참고: lock 파일을 커밋하지 않았더라도 이 컴퓨터에서 설치한 프로젝트는 npm이나 pnpm이 설치할 때 써 둔 lock 파일을 읽으므로, 레지스트리 없이 전체 의존성 그래프를 해석합니다. `package.json`이 있고 그 폴더와 상위 폴더에 lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`)이 없는 폴더마다, BomLens는 `node_modules/.package-lock.json`(npm 7 이상)이나 `node_modules/.pnpm/lock.yaml`(pnpm)을 그 폴더의 lock 파일로 씁니다. npm의 lock은 lockfile 버전 2나 3이어야 하고 `package.json`의 `dependencies`에 있는 패키지를 모두 담고 있어야 합니다. BomLens는 `package.json`에서 루트 항목을 더해 이번 스캔용 `package-lock.json`을 쓰고, production 집합도 npm을 실행하지 않고 이 파일에서 읽습니다. pnpm의 lock은 importer에 선언된 의존성이 모두 있는지 확인한 뒤 `pnpm-lock.yaml`로 복사합니다. 둘 다 있으면 나중에 쓴 쪽을 씁니다. 이렇게 쓴 파일은 스캔이 끝나면 지우며, `BOMLENS_KEEP_BUILD_OUTPUT=1`이어도 지웁니다. 읽지 않는 lock은 로그에 이유와 함께 남습니다. 선언된 의존성이 빠진 lock(설치 후에 `package.json`이 바뀐 경우이므로, 다시 설치하거나 lock 파일을 커밋하세요), npm 워크스페이스 루트의 lock, importer가 둘 이상인 pnpm lock이 여기에 해당합니다. 읽지 않은 워크스페이스 lock은 `bomlens:pipeline-step-failed`에 실패한 단계 `npm-installed-lock` 또는 `pnpm-installed-lock`으로도 기록되므로, 결과는 부분 결과(사유 `resolution-failed`)가 되고 의존성 그래프는 `incomplete`가 됩니다. lock 파일을 커밋한 뒤 다시 스캔하세요. 이 lock에는 그 컴퓨터에 설치된 것만 기록되므로, 커밋한 lock과 달리 다른 플랫폼용 선택 패키지(예: esbuild나 rollup의 플랫폼별 빌드)는 들어 있지 않습니다. yarn과 bun이 `node_modules`에 남긴 설치 정보는 읽지 않습니다. lock 파일이 하나도 없으면 cdxgen이 프로젝트 폴더에서 프로젝트의 `.npmrc`를 읽으며 `npm install`을 실행합니다. 그래서 스캔은 먼저 그 설정이 가리키는 레지스트리(프로젝트 폴더에서 `npm config get registry`가 알려 주는 값이므로 프로젝트 `.npmrc`의 `registry=` 줄도 반영됩니다)에 짧은 제한 시간을 두고, 로그인 정보 없이 응답을 요청합니다. 응답이 없으면(제한 시간 안에 응답이 없거나, 연결이 거부되거나, 컨테이너가 신뢰하지 않는 TLS 인증서이면) 그 `npm install`은 의존성마다 수십 분씩 재시도하지 않고 `--offline`으로 실행됩니다. 이때 npm 캐시만으로 해석하고 캐시에 없는 패키지가 있으면 바로 멈추므로, 스캔은 몇 초 안에 끝나고 `node_modules`나 캐시에 있는 것만 목록에 오릅니다. 이 컴퓨터에서 한 번도 해석하지 않은 프로젝트는 아무것도 오르지 않고, CLI로 스캔한 적이 있는 프로젝트는 전체 그래프가 오릅니다(CLI는 스캔 사이에 npm 캐시를 유지합니다). 로그에는 레지스트리와 원인이 남고, 인증서 오류이면 `SBOM_EXTRA_CA_CERTS` 경고도 나옵니다. `bomlens:pipeline-step-failed`에는 단계 `npm-registry:tls-trust` 또는 `npm-registry:network`가 기록되므로 결과에 원인이 드러나고(사유 `resolution-failed`) 의존성 그래프는 `incomplete`가 됩니다. 오프라인 설치가 의존성을 모두 해석했으면 이 단계는 기록하지 않습니다. production 집합은 프로젝트의 `.npmrc`가 없는 임시 폴더에서, 프로젝트 밖에서 npm에 설정된 레지스트리(환경 변수, 사용자 npm 설정, 전역 npm 설정)로 해석하며, 프로젝트의 레지스트리가 응답하지 않았으면 이 해석도 오프라인으로 실행합니다. 그 레지스트리가 응답하지 않으면 production 집합을 해석하지 않고, 의존 관계를 알 수 없다고 로그에 남기며, `npm-production-set`을 `bomlens:pipeline-step-failed`에 기록합니다(`bomlens:prep-step-applied`에는 기록하지 않습니다). 오프라인 해석이 실패해도 같은 단계를 실패로 기록합니다. 설치할 때 쓴 lock 파일이 있다고 트리를 정적으로 읽지는 않습니다. `--detection auto`는 여전히 빌드하고, 빌드가 네트워크 없이 이 파일을 읽습니다. SBOM에는 읽은 lock마다 `bomlens:node-lock-source`가, 단계로는 `npm-installed-lock` 또는 `pnpm-installed-lock`이 기록됩니다([SBOM 산출물](artifacts.ko.md#sbom-구조)). `BOMLENS_NODE_INSTALLED_LOCK=false`(또는 `0`)로 끌 수 있습니다.
+> 주의: lock 파일은 실제로 설치된 버전을 정확히 고정합니다. lock 파일이 없어도 `package.json`에서 의존성을 찾아내지만, lock 파일을 커밋해 두면 결과가 재현 가능해집니다.
+
+> 참고: lock 파일을 커밋하지 않았더라도 이 컴퓨터에서 설치한 프로젝트는 npm이나 pnpm이 설치할 때 써 둔 lock 파일을 읽으므로, 레지스트리 없이 전체 의존성 그래프를 해석합니다. `package.json`이 있고 그 폴더와 상위 폴더에 lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`)이 없는 폴더마다, BomLens는 `node_modules/.package-lock.json`(npm 7 이상)이나 `node_modules/.pnpm/lock.yaml`(pnpm)을 그 폴더의 lock 파일로 씁니다. npm의 lock은 lockfile 버전 2나 3이어야 하고 `package.json`의 `dependencies`에 있는 패키지를 모두 담고 있어야 합니다. BomLens는 `package.json`에서 루트 항목을 더해 이번 스캔용 `package-lock.json`을 쓰고, production 집합도 npm을 실행하지 않고 이 파일에서 읽습니다. pnpm의 lock은 importer에 선언된 의존성이 모두 있는지 확인한 뒤 `pnpm-lock.yaml`로 복사합니다. 둘 다 있으면 나중에 쓴 쪽을 씁니다. 이렇게 쓴 파일은 스캔이 끝나면 지우며, `BOMLENS_KEEP_BUILD_OUTPUT=1`이어도 지웁니다. 읽지 않는 lock은 로그에 이유와 함께 남습니다. 선언된 의존성이 빠진 lock(설치 후에 `package.json`이 바뀐 경우이므로, 다시 설치하거나 lock 파일을 커밋하세요), npm 워크스페이스 루트의 lock, importer가 둘 이상인 pnpm lock이 여기에 해당합니다. 읽지 않은 워크스페이스 lock은 `bomlens:pipeline-step-failed`에 실패한 단계 `npm-installed-lock` 또는 `pnpm-installed-lock`으로도 기록되므로, 결과는 부분 결과(사유 `resolution-failed`)가 되고 의존성 그래프는 `incomplete`가 됩니다. lock 파일을 커밋한 뒤 다시 스캔하세요. 이 lock에는 그 컴퓨터에 설치된 것만 기록되므로, 커밋한 lock과 달리 다른 플랫폼용 선택 패키지(예: esbuild나 rollup의 플랫폼별 빌드)는 들어 있지 않습니다. yarn과 bun이 `node_modules`에 남긴 설치 정보는 읽지 않습니다. lock 파일이 하나도 없으면 cdxgen이 프로젝트 폴더에서 프로젝트의 `.npmrc`를 읽으며 `npm install`을 실행합니다. 다만 그 파일의 프록시와 TLS 설정은 쓰지 않습니다([사내망](../guides/company-network.ko.md)). 그래서 스캔은 먼저 그 설정이 가리키는 레지스트리(프로젝트 폴더에서 `npm config get registry`가 알려 주는 값이므로 프로젝트 `.npmrc`의 `registry=` 줄도 반영됩니다)에 짧은 제한 시간을 두고, 로그인 정보 없이 응답을 요청합니다. 응답이 없으면(제한 시간 안에 응답이 없거나, 연결이 거부되거나, 컨테이너가 신뢰하지 않는 TLS 인증서이면) 그 `npm install`은 의존성마다 수십 분씩 재시도하지 않고 `--offline`으로 실행됩니다. 이때 npm 캐시만으로 해석하고 캐시에 없는 패키지가 있으면 바로 멈추므로, 스캔은 몇 초 안에 끝나고 `node_modules`나 캐시에 있는 것만 목록에 오릅니다. 이 컴퓨터에서 한 번도 해석하지 않은 프로젝트는 아무것도 오르지 않고, CLI로 스캔한 적이 있는 프로젝트는 전체 그래프가 오릅니다(CLI는 스캔 사이에 npm 캐시를 유지합니다). 로그에는 레지스트리와 원인이 남고, 인증서 오류이면 `SBOM_EXTRA_CA_CERTS` 경고도 나옵니다. `bomlens:pipeline-step-failed`에는 단계 `npm-registry:tls-trust` 또는 `npm-registry:network`가 기록되므로 결과에 원인이 드러나고(사유 `resolution-failed`) 의존성 그래프는 `incomplete`가 됩니다. 오프라인 설치가 의존성을 모두 해석했으면 이 단계는 기록하지 않습니다. production 집합은 프로젝트의 `.npmrc`가 없는 임시 폴더에서, 프로젝트 밖에서 npm에 설정된 레지스트리(환경 변수, 사용자 npm 설정, 전역 npm 설정)로 해석하며, 프로젝트의 레지스트리가 응답하지 않았으면 이 해석도 오프라인으로 실행합니다. 그 레지스트리가 응답하지 않으면 production 집합을 해석하지 않고, 의존 관계를 알 수 없다고 로그에 남기며, `npm-production-set`을 `bomlens:pipeline-step-failed`에 기록합니다(`bomlens:prep-step-applied`에는 기록하지 않습니다). 오프라인 해석이 실패해도 같은 단계를 실패로 기록합니다. 설치할 때 쓴 lock 파일이 있다고 트리를 정적으로 읽지는 않습니다. `--detection auto`는 여전히 빌드하고, 빌드가 네트워크 없이 이 파일을 읽습니다. SBOM에는 읽은 lock마다 `bomlens:node-lock-source`가, 단계로는 `npm-installed-lock` 또는 `pnpm-installed-lock`이 기록됩니다([SBOM 산출물](artifacts.ko.md#sbom-구조)). `BOMLENS_NODE_INSTALLED_LOCK=false`(또는 `0`)로 끌 수 있습니다.
 
 > 주의: SBOM은 production 의존성 집합으로 걸러지므로 devDependencies는 덜어내고 실제 배포되는 구성을 반영합니다. dev와 production을 합친 전체 그래프를 그대로 두려면 `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`을 설정하세요. Node.js의 개발 의존성만 넣으려면 `BOMLENS_NODE_FULL_GRAPH=1`을 설정합니다([Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)).
 
@@ -175,6 +177,8 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 
 > 참고: lock 파일이 하나도 없을 때(`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`) npm이 내려받지 못하는 의존성 하나(비공개 `git+https` 주소, 저장소에 없는 패키지, 존재하지 않는 버전) 때문에 결과가 비는 일은 없습니다. BomLens가 그 의존성을 뺀 채로 최대 다섯 번 다시 해석하고, 뺀 의존성마다 실패한 단계 `npm-excluded:이름`으로 기록하므로 결과는 `partial`로 표시되고 이름이 나옵니다. 완전한 결과가 필요하면 그 의존성에 접근할 수 있게 하거나 `package-lock.json`을 커밋하세요.
 
+`npm install`이 실패해 패키지를 하나도 해석하지 못하면 `package.json`이 선언한 직접 의존성을 버전 없이 나열하고 `bomlens:evidenceGrade=declared-only`로 표시하며 범위는 `bomlens:declaredRange`에 적고, 결과는 신뢰 불가로 판정합니다. 로컬 폴더, 워크스페이스 패키지, 저장소 주소를 가리키는 의존성은 뺍니다.
+
 ---
 
 ## Python
@@ -183,9 +187,9 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "PythonExample" --version "1.0.0" --target examples/python --generate-only
 ```
 
-감지 파일: `requirements.txt` 또는 `pyproject.toml` + `poetry.lock`
+감지 파일: `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg`, `Pipfile`. `poetry.lock`이나 `uv.lock`이 있으면 결과가 정확해집니다.
 
-> 주의: `poetry.lock`이 없는 Poetry 프로젝트는 `[tool.poetry.dependencies]`의 정확한 고정 버전(`requests = "2.31.0"`)으로 스캔합니다. `^2.0` 같은 범위와 경로·git 항목은 빠집니다. 고정 버전은 프로젝트에 연결되고 그 하위 의존성까지 나옵니다. 빠진 항목이 있거나 네트워크가 없어 하위 의존성을 풀지 못하면 SBOM은 의존 그래프를 불완전(incomplete)으로 표시합니다. 버전을 `==`로 고정하거나 `poetry.lock` 같은 잠금 파일을 커밋하세요. 그렇지 않으면 SBOM에는 실제로 쓰는 버전이 아니라 스캔 시점에 받을 수 있는 버전이 담깁니다. 번들 예제는 버전을 고정해 두었고 모든 컴포넌트에 라이선스가 있습니다.
+> 주의: `poetry.lock`이 없는 Poetry 프로젝트는 `[tool.poetry.dependencies]`의 정확한 고정 버전(`requests = "2.31.0"`)으로 스캔합니다. `^2.0` 같은 범위와 경로·git 항목은 빠집니다. 고정 버전은 프로젝트에 연결되고 그 하위 의존성까지 나옵니다. 빠진 항목이 있거나 네트워크가 없어 하위 의존성을 풀지 못하면 SBOM은 의존 그래프를 불완전(incomplete)으로 표시합니다. 버전을 `==`로 고정하거나 `poetry.lock` 같은 lock 파일을 커밋하세요. 그렇지 않으면 SBOM에는 실제로 쓰는 버전이 아니라 스캔 시점에 받을 수 있는 버전이 담깁니다. 번들 예제는 버전을 고정해 두었고 모든 컴포넌트에 라이선스가 있습니다.
 
 > 주의: uv(`uv.lock`)나 Poetry 프로젝트에서 cdxgen이 `main`이 아닌 의존성 그룹(예: `dev`, `test`)에만 넣은 컴포넌트는 운영 의존성 경로에서 닿지 않으면 빠지고, 그 컴포넌트만 필요로 하는 의존성도 함께 빠집니다. 운영 의존성도 쓰는 패키지는 남습니다. 프로젝트 안의 어느 `pyproject.toml`이든 `[project]`의 `dependencies`나 `optional-dependencies`, 또는 `[tool.poetry.dependencies]`에 적은 패키지도 의존성 그룹에 함께 있더라도 남습니다. BomLens는 이 파일을 자체의 간단한 읽기 방식으로 읽습니다. 스캔 루트에 `pyproject.toml`이 없거나, 읽지 못하는 형식(예: `dynamic = ["dependencies"]`)을 쓴 파일이 있으면 Python 패키지를 하나도 빼지 않고 빌드 로그에 그렇게 남깁니다. `vendor`와 소스 스캔이 기본으로 제외하는 폴더(위 참고) 밖에 `requirements*.txt`, `setup.py`, `setup.cfg`, `Pipfile`이 있어도 같습니다. 이 파일들이 읽기 방식이 보지 못하는 운영 의존성을 선언할 수 있기 때문입니다. 이 검색은 폴더 8단계 깊이까지 내려가며 `vendor`, `node_modules`, `.git`, 가상 환경(`.venv`, `venv`)은 건너뜁니다. 이들과 기본 제외 폴더 밖에 더 깊은 폴더가 있어도 Python 패키지를 하나도 빼지 않습니다.
 
@@ -199,6 +203,8 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 >
 > conda `environment.yml`이 있는 프로젝트는 이 방식으로 읽지 않고 환경 파일을 읽습니다([Conda](#conda) 참고). 의존성을 `setup.py`에만 선언한 프로젝트는 시작점이 될 선언이 없어 환경을 쓰지 않습니다. 환경 옆의 lock 파일(`poetry.lock`, `uv.lock`, `pdm.lock`)과는 대조하지 않습니다. 환경을 읽으면 Python 부분은 환경에서만 가져옵니다.
 
+1단계가 SBOM을 만들지 못해 매니페스트만 읽는 대체 스캔으로 넘어가면, `requirements.txt`와 `pyproject.toml`의 `[project]` 의존성이 선언한 Python 의존성을 버전 없이 나열하고 `bomlens:evidenceGrade=declared-only`로 표시하며 범위는 `bomlens:declaredRange`에 적고, 결과는 신뢰 불가로 판정합니다.
+
 ---
 
 ## Go
@@ -207,7 +213,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "GoExample" --version "1.0.0" --target examples/go --generate-only
 ```
 
-감지 파일: `go.mod` + `go.sum`
+감지 파일: `go.mod`. `go.sum`이 있으면 결과가 정확해집니다.
 
 > 주의: `go.sum`이 있어야 정확한 버전 해시가 들어갑니다. `go mod tidy`를 먼저 실행한 뒤 시도하세요. 모듈을 require하는 `go.mod` 옆에 `go.sum`이 없으면 스캔할 때 버전을 새로 해석하므로 결과는 부분(사유 `lockfile-missing`)이 되고, 해결 방법에 `go mod tidy`가 나옵니다.
 
@@ -223,9 +229,9 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "RubyExample" --version "1.0.0" --target examples/ruby --generate-only
 ```
 
-감지 파일: `Gemfile.lock`
+감지 파일: `Gemfile`. `Gemfile.lock`이 있으면 결과가 정확해집니다. 번들 예제에는 `Gemfile`만 있어서 사유 `lockfile-missing`인 부분 결과가 나옵니다.
 
-> 주의: `Gemfile.lock`이 커밋되어 있지 않으면 BomLens가 스캔 전에 `bundle lock`을 실행하고, 결과는 부분(사유 `lockfile-missing`)이 됩니다. SBOM이 배포 구성과 일치하도록 잠금 파일을 커밋하세요.
+> 주의: `Gemfile.lock`이 커밋되어 있지 않으면 BomLens가 스캔 전에 `bundle lock`을 실행하고, 결과는 부분(사유 `lockfile-missing`)이 됩니다. SBOM이 배포 구성과 일치하도록 lock 파일을 커밋하세요.
 
 > 주의: cdxgen은 Bundler 그룹을 표시하지 않으므로 BomLens가 스캔 루트의 `Gemfile`을 직접 읽습니다. `development`와 `test` 그룹에만 선언된 gem(`group ... do` 블록 안이나 `group:`, `groups:` 옵션으로 선언)은 빠지고, 그런 gem만 필요로 하는 의존성도 함께 빠집니다. 운영 gem도 필요로 하면 남습니다. `Gemfile`은 보수적으로 읽습니다. 조건문, `gemspec`, `eval_gemfile`, 여러 줄에 걸친 선언처럼 읽지 못하는 줄이 있거나, `Gemfile.lock`에 `Gemfile`에 없는 gem이 있으면 gem을 하나도 빼지 않고 로그에 `Gemfile groups not read`를 남깁니다. 스캔 루트 아래에 다른 `Gemfile`이나 `Gemfile.lock`이 있거나 프로젝트 어디든 `.gemspec` 파일이 있어도 같습니다. 같은 gem을 운영용으로 선언했을 수 있기 때문입니다. 이 검색은 폴더 8단계 깊이까지 내려가며 `vendor`(설치된 gem이 있는 `vendor/bundle` 포함), `node_modules`, `.git`, `.venv`, `venv`는 건너뜁니다. 이들 밖에 더 깊은 폴더가 있어도 gem을 하나도 빼지 않습니다.
 
@@ -239,7 +245,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "PHPExample" --version "1.0.0" --target examples/php --generate-only
 ```
 
-감지 파일: `composer.lock`
+감지 파일: `composer.json`. `composer.lock`이 있으면 결과가 정확해집니다.
 
 > 주의: `composer.lock`이 커밋돼 있지 않으면 BomLens가 스캔 전에 직접 해석합니다(`composer update --no-dev`, `require-dev`와 `config.lock`을 뺀 `composer.json` 사본으로, 플랫폼 요구사항은 무시합니다). Ruby의 `Gemfile.lock`을 처리하는 방식과 같으며, `composer.json`이 패키지를 require하면 결과는 부분(사유 `lockfile-missing`)이 됩니다. 스캔이 끝나면 원래 `composer.json`을 되돌려 놓습니다. PHP 버전을 강제하지 않으므로, 프로젝트가 선언한 것보다 새로운 PHP를 요구하는 의존성 버전이 선택될 수 있습니다. cdxgen은 이미 각 composer 컴포넌트에 해석된 스코프를 붙여서 줍니다(`require`는 required, `require-dev`는 optional). BomLens는 Maven과 같은 방식으로 이 정보를 이용해 SBOM을 required 대상으로 걸러냅니다. require와 require-dev를 합친 전체 그래프를 그대로 두려면 `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`을 설정하세요. PHP의 개발 의존성만 넣으려면 `BOMLENS_PHP_FULL_GRAPH=1`을 설정합니다. 둘 다 `composer.lock`이 없을 때 `require-dev`를 매니페스트에 남긴 채 해석합니다([Docker 이미지 환경 변수](docker-image.ko.md#환경-변수)).
 
@@ -253,7 +259,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "RustExample" --version "1.0.0" --target examples/rust --generate-only
 ```
 
-감지 파일: `Cargo.lock`
+감지 파일: `Cargo.toml`. `Cargo.lock`이 있으면 결과가 정확해집니다.
 
 > 주의: `Cargo.toml` 옆이나 워크스페이스 루트에 `Cargo.lock`이 없으면 BomLens가 `cargo generate-lockfile`을 실행합니다. 이 명령은 크레이트마다 호환되는 가장 새 버전을 고르므로 결과는 부분(사유 `lockfile-missing`)이 됩니다. `Cargo.lock`을 커밋한 뒤 다시 스캔하세요.
 
@@ -285,11 +291,11 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 ./scripts/bomlens.sh --project "SwiftExample" --version "1.0.0" --target examples/swift --generate-only
 ```
 
-감지 파일: Swift Package Manager는 `Package.swift` (+ `Package.resolved`), CocoaPods는 `Podfile.lock`.
+감지 파일: `Package.swift`, `Podfile`, `*.xcodeproj`, `*.xcworkspace`. `Package.resolved`(Swift Package Manager)나 `Podfile.lock`(CocoaPods)이 있으면 결과가 정확해집니다. 번들 예제에는 `Package.swift`만 있어서 사유 `lockfile-missing`인 부분 결과가 나옵니다.
 
 단계별 안내는 [SwiftPM이나 CocoaPods를 쓰는 iOS 앱은 어떻게 스캔하나요?](../guides/ios-swift.ko.md)에 있습니다.
 
-의존성은 커밋된 잠금 파일에서 읽으므로 스캔에 함께 포함하세요.
+의존성은 커밋된 lock 파일에서 읽으므로 스캔에 함께 포함하세요.
 
 - Swift Package Manager: `Package.resolved` (없으면 `swift package resolve`를 먼저 실행).
 - CocoaPods: `Podfile.lock` (`pod install`로 생성). BomLens가 이 파일을 직접 파싱하므로 스캔 장비에 macOS나 CocoaPods 설치가 필요 없습니다.
@@ -318,7 +324,7 @@ cdxgen에는 Modelica 카탈로거가 없어 일반적인 패키지 관리자 �
 annotation(uses(Modelica(version="4.0.0"), Buildings(version="13.0.0")));
 ```
 
-> 주의: `uses()`에 직접 선언된 라이브러리만 식별됩니다. Modelica 생태계에는 잠금 파일이 없어 전이 의존성은 해석하지 않으며, 파일 안에 정의된 모델 자체의 구조(컴포넌트, 파라미터, 연결)는 오픈소스 의존성이 아니므로 다루지 않습니다.
+> 주의: `uses()`에 직접 선언된 라이브러리만 식별됩니다. Modelica 생태계에는 lock 파일이 없어 전이 의존성은 해석하지 않으며, 파일 안에 정의된 모델 자체의 구조(컴포넌트, 파라미터, 연결)는 오픈소스 의존성이 아니므로 다루지 않습니다.
 
 ---
 
@@ -350,7 +356,9 @@ dependencies:
 ./scripts/bomlens.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
 ```
 
-감지 파일: 스캔 대상 폴더 최상위의 `conanfile.txt`(또는 `conan.lock`)
+감지 파일: 스캔 대상 폴더 최상위의 `conanfile.txt`. 옆에 `conan.lock`이 있으면 그대로 읽습니다.
+
+`conanfile.py`나 `vcpkg.json`이 있으면 C/C++ 트리로 인식하지만 읽지는 않습니다. 스캔이 경고를 내므로, 그 파일이 나열하는 의존성은 `sbom-declared.cdx.json`에 적으세요([선언한 컴포넌트](../guides/declared-components.ko.md)). `FetchContent_Declare`가 든 `CMakeLists.txt`도 선언된 의존성으로 세지만 읽지 않습니다. vcpkg, Conan, CMake `FetchContent` 매니페스트만 있고 컴포넌트를 하나도 찾지 못한 소스는 신뢰 불가로 판정합니다.
 
 cdxgen은 `conanfile.txt`의 `[requires]`에 적힌 패키지를 읽습니다. 그 recipe가 다시 요구하는 패키지(libpng가 요구하는 zlib 등)는 여기에 적혀 있지 않으므로, BomLens가 이미지에 든 Conan 2 클라이언트로 의존성 그래프를 해석해(`conan graph info`, recipe만 읽고 빌드는 하지 않음) 그 패키지를 버전과 함께 추가합니다. 라이선스가 없는 컴포넌트에는 recipe에 선언된 라이선스를 채우고, 의존성 트리도 그래프를 따릅니다. 그래프는 Conan Center를 기준으로 해석하며, `CONAN_HOME`을 지정하면 그 안의 원격 저장소를 씁니다.
 
@@ -386,29 +394,29 @@ Docker 이미지 분석은 프로젝트 루트에서 실행합니다.
 
 ## 감지에 필요한 파일
 
-소스 코드 분석 시 의존성이 감지되지 않는 경우, 아래 잠금 파일이 있는지 확인하세요.
+소스 스캔은 매니페스트로 언어를 인식합니다. 의존성이 감지되지 않으면 아래 매니페스트가 스캔한 폴더 최상위에 있는지 확인하세요. lock 파일이 있으면 결과가 정확하고, 없으면 부분 결과가 나옵니다.
 
-| 언어 | 필요한 파일 |
-|------|-----------|
-| Java (Maven) | `pom.xml` |
-| Java (Gradle) | `build.gradle` 또는 `build.gradle.kts` |
-| Node.js | `package.json` + `package-lock.json` 또는 `yarn.lock` |
-| Python | `requirements.txt` 또는 `pyproject.toml` + `poetry.lock` |
-| Go | `go.mod` + `go.sum` |
-| Conda | `environment.yml` 또는 `environment.yaml` (최상위 폴더) |
-| C/C++ (Conan) | `conanfile.txt` 또는 `conan.lock` (최상위 폴더) |
-| Rust | `Cargo.lock` |
-| Ruby | `Gemfile.lock` |
-| PHP | `composer.lock` |
-| .NET | `*.csproj`, `*.fsproj`, `*.sln`, `*.slnx`(루트 또는 세 단계 아래 폴더까지), `packages.lock.json`은 선택 |
-| Swift | `Package.swift` (+ `Package.resolved`) 또는 `Podfile.lock` |
-| Modelica | `annotation(uses(...))` 블록이 있는 `.mo` 파일 |
-| Android | Gradle 루트(`settings.gradle[.kts]` 또는 `build.gradle[.kts]`)와 Android Gradle 플러그인 사용 흔적, [Android](#android) 참고 |
-| Docker 이미지 | 파일 없음: 이미지 이름이나 이미지 tar를 `--target`으로 지정 |
+| 언어 | 감지 기준 | 정확한 결과를 위한 lock 파일 |
+|------|-----------|-----------|
+| Java (Maven) | `pom.xml` | 없음. 빌드에서 해석 |
+| Java (Gradle) | `build.gradle` 또는 `build.gradle.kts` | `gradle.lockfile`. 트리 전체를 덮으면 빌드 없이 읽음 |
+| Node.js | `package.json` | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`은 트리 전체를 덮으면 빌드 없이 읽음. `yarn.lock` |
+| Python | `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg`, `Pipfile` | `poetry.lock` 또는 `uv.lock` |
+| Go | `go.mod` | `go.sum` |
+| Conda | `environment.yml` 또는 `environment.yaml` (최상위 폴더) | 없음 |
+| C/C++ (Conan) | `conanfile.txt` (최상위 폴더). `conanfile.py`와 `vcpkg.json`은 인식하지만 읽지 않음 | `conan.lock` |
+| Rust | `Cargo.toml` | `Cargo.lock` |
+| Ruby | `Gemfile` | `Gemfile.lock` |
+| PHP | `composer.json` | `composer.lock` |
+| .NET | `*.csproj`, `*.fsproj`, `*.sln`, `*.slnx`(루트 또는 세 단계 아래 폴더까지) | `packages.lock.json`, 선택 |
+| Swift | `Package.swift`, `Podfile`, `*.xcodeproj`, `*.xcworkspace` | `Package.resolved` 또는 `Podfile.lock` |
+| Modelica | `annotation(uses(...))` 블록이 있는 `.mo` 파일 | 없음 |
+| Android | Gradle 루트(`settings.gradle[.kts]` 또는 `build.gradle[.kts]`)와 Android Gradle 플러그인 사용 흔적, [Android](#android) 참고 | [Android](#android) 참고 |
+| Docker 이미지 | 파일 없음: 이미지 이름이나 이미지 tar를 `--target`으로 지정 | 없음 |
 
 ## 번들 예제 결과
 
-번들 예제를 2026-09-21에 BomLens 1.12.0과 그 이후의 소스 스캔 변경으로 스캔했습니다. 표는 소프트웨어 컴포넌트만 셉니다. 저작권 열은 `copyright`가 채워진 컴포넌트의 비율입니다(위 설명 참고). Ruby, PHP, .NET, Swift, Modelica는 지원하지 않습니다. 적합성 검사의 기본 기준은 PURL 90%, 라이선스 80%입니다.
+대부분의 행은 2026-09-21에 BomLens 1.12.0과 그 이후의 소스 스캔 변경으로 측정했으므로 현재 릴리스와는 조금 다를 수 있고, Swift 행은 2026-11-27에 cdxgen 13.8.0으로 측정했습니다. 예제마다 기대하는 컴포넌트 수는 README의 `expected-components` 표식에 있으며 CI가 이를 확인합니다. 표는 소프트웨어 컴포넌트만 셉니다. 저작권 열은 `copyright`가 채워진 컴포넌트의 비율입니다(위 설명 참고). Ruby, PHP, .NET, Swift, Modelica는 지원하지 않습니다. 적합성 검사의 기본 기준은 PURL 90%, 라이선스 80%입니다.
 
 | 예제 | 컴포넌트 | PURL | 라이선스 | 저작권 |
 |------|--------:|-----:|--------:|----------:|
@@ -419,7 +427,7 @@ Docker 이미지 분석은 프로젝트 루트에서 실행합니다.
 | PHP | 16 | 100% | 100% | 0% |
 | .NET | 70 | 100% | 98% | 0% |
 | Rust | 157 | 100% | 99% | 83% |
-| Swift | 6 | 83% | 33% | 0% |
+| Swift | 3 | 67% | 67% | 0% |
 | Modelica | 2 | 100% | 100% | 0% |
 
 Java (Maven), Java (Gradle), Docker는 표에 없습니다. Java 스캔은 측정에 쓴 네트워크에서 Maven Central이 아티팩트를 내려주지 않아 측정하지 못했습니다(위 주의 참고). Docker 예제는 이미지를 스캔하는 예제라서 폴더로 스캔하면 아무것도 찾지 못합니다. 이 수치는 작은 예제 프로젝트의 결과이며 실제 프로젝트의 예측값이 아닙니다. 실제 프로젝트의 채움률은 그 프로젝트의 의존성에 따라 달라집니다.
