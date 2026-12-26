@@ -22,6 +22,12 @@
 <path d="M330,162 L260,162 L260,214" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M430,140 L670,140 L670,214" fill="none" stroke="#9aa4af" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr)"/>
 <text x="678" y="178" text-anchor="start" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8a94a0">fallback (no sibling container)</text>
+<rect x="412" y="214" width="136" height="60" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="480.0" y="234.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">Read lock file</text>
+<text x="480.0" y="259.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">no build, no image</text>
+<path d="M400,162 L480,162 L480,214" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<text x="488" y="190" text-anchor="start" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8a94a0">complete lock file</text>
+<path d="M480,274 L480,302 L330,302 L330,330" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <rect x="235" y="330" width="190" height="56" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.6" filter="url(#sh)"/>
 <text x="330.0" y="348.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1d4ed8">bom.json</text>
 <text x="330.0" y="373.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">CycloneDX 1.6</text>

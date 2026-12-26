@@ -1,5 +1,5 @@
 ---
-description: Install BomLens and generate your first SBOM. The fastest path needs no command line — download the desktop app and double-click; or use the web UI or the CLI to produce a CycloneDX SBOM, an open-source notice, and a security report.
+description: "Install BomLens and generate your first SBOM. The fastest path needs no command line: download the desktop app and double-click, or use the web UI or the CLI to produce a CycloneDX SBOM, an open-source notice, and a security report."
 ---
 
 # First scan
@@ -10,9 +10,9 @@ BomLens runs on a Docker engine, which you install yourself ([Requirements](#req
 
 ## Start without the command line (recommended)
 
-Download the installer for your system, [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), and double-click it; the UI opens with no console window. On first run it checks Docker, pulls the scanner image ([size](#requirements)), and shows the UI in its own window (it listens on a random local port, so there is no fixed address to type in a browser). The app is unsigned for now, so Edge may hold the download back and Windows SmartScreen may warn when you open it. The [no-CLI quick start](../start/no-cli.md) shows each of those steps and how to update the app, and [Troubleshooting](troubleshooting.md) shows what to do on macOS. To scan your own project folder, pick the Choose folder tile and click Add folder… there; for a project that needs a company repository or proxy, see [Java (Maven)](../guides/java-maven.md) and [Company network](../guides/company-network.md). Prefer scripts over an installer? The `bomlens-ui.bat` alternative is covered step by step in [Path B of the no-CLI quick start](../start/no-cli.md#path-b-zip-and-double-click-batch-file-alternative).
+Download the installer for your system, [Windows (.exe)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [macOS (.dmg)](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg), and double-click it; the UI opens with no console window. There is no desktop app for Linux; on Linux use the [Web UI](#web-ui) below. On first run it checks Docker, pulls the scanner image ([size](#requirements)), and shows the UI in its own window (it listens on a random local port, so there is no fixed address to type in a browser). The app is unsigned for now, so Edge may hold the download back and Windows SmartScreen may warn when you open it. The [quick start without the command line](../start/no-cli.md) shows each of those steps and how to update the app, and [Troubleshooting](troubleshooting.md) shows what to do on macOS. To scan your own project folder, pick the Choose folder tile and click Add folder… there; for a project that needs a company repository or proxy, see [Java (Maven)](../guides/java-maven.md) and [Company network](../guides/company-network.md). Prefer scripts over an installer? The `bomlens-ui.bat` alternative is covered step by step in [Path B of the quick start without the command line](../start/no-cli.md#path-b-zip-and-double-click-batch-file-alternative).
 
-![BomLens desktop app — the startup screen shows Docker checks, image download progress, and container startup](../images/desktop-startup-en.png)
+![BomLens desktop app: the startup screen shows Docker checks, image download progress, and container startup](../images/desktop-startup-en.png)
 
 ## Web UI
 
@@ -25,16 +25,20 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # run from the folder to 
 #   Windows: unzip bomlens-cli-windows.zip and double-click scripts\bomlens-ui.bat
 ```
 
-`bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two before the page loads: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and the browser tab it opens can show a connection error until the server is up. Reload the tab once the terminal prints `BomLens Web UI listening`. If an archive has no `bomlens` scripts, its release uses the former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`.
+`bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and opens the browser once the server answers. If two minutes pass, it prints `The web UI is still starting`; open `http://localhost:8080` yourself when it is ready. If an archive has no `bomlens` scripts, its release uses the former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`.
 
-Results go to `~/sbom-output` (change it with `--output-dir`): each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and names a free port to use, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `bomlens-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
+Results go to `~/sbom-output` (change it with `--output-dir`): each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and suggests the next port, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `bomlens-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
 
-![BomLens web UI — name a project, pick a scan target, and choose what to generate](../images/web-ui-en.png)
+![BomLens web UI: name a project, pick a scan target, and choose what to generate](../images/web-ui-en.png)
 
 1. Enter a project name and version.
 2. Pick a scan target: current folder, GitHub URL, ZIP upload, SBOM upload, firmware upload, or Docker image.
-3. Click Run scan — logs stream live.
+3. Click Run scan. Logs stream live.
 4. View or download the SBOM, the notice, the risk report, and the security report.
+
+![Results overview: items to check first, severity distribution, and the download of everything as one ZIP](../images/app-results.png)
+
+The firmware upload tile appears automatically when the Docker engine is running. See the [firmware guide](../guides/firmware.md) for details.
 
 Screen layout and per-target details are in the [web UI reference](../reference/ui.md).
 
@@ -50,9 +54,11 @@ Advanced, for automation and CI. Run from the folder you extracted the archive i
 
 This produces a CycloneDX SBOM, an open-source notice, a security report, a risk report and an SPDX copy named `MyApp_1.0.0_…`, all in a `MyApp_1.0.0/` subfolder of the current directory.
 
+When the scan ends, the script prints `Analysis Complete!` and a summary that lists the files it wrote. A line such as `Components:   N identified (purl on 100%, license declared on ...)` tells you the scan found software. A `Completeness:` line appears only when the result is `partial` or `unreliable` and names the reasons, so no such line means the grade is `complete` ([Reading the completeness grade](#reading-the-completeness-grade)).
+
 To scan a GitHub repository without cloning it, use `--git "https://github.com/org/repo"` in place of `--target`. Other inputs, such as a ZIP source (`--target app.zip`), an existing SBOM (`--analyze sbom.json`) and firmware (`--target dev.bin --firmware`), are in the [input-scenarios guide](../guides/by-input.md), and a Docker image (`--target nginx:alpine`) in its [Docker image](../guides/by-input.md#docker-image) section.
 
-> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). `--all` adds the notice, the security report and an SPDX copy to the SBOM; the risk report is made by default. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to TRUSCA or a Dependency-Track server, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
+> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to TRUSCA or a Dependency-Track server, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
 
 ## Understanding the results
 
@@ -61,7 +67,7 @@ Each scan lands in a `{Project}_{Version}/` subfolder, and the files inside are 
 | File | What it is |
 |------|------------|
 | `{Project}_{Version}_bom.json` | the SBOM (CycloneDX 1.6) |
-| `{Project}_{Version}_NOTICE.{txt,html}` | open-source notice (고지문) grouped by license |
+| `{Project}_{Version}_NOTICE.{txt,html}` | open-source notice grouped by license |
 | `{Project}_{Version}_security.{json,md,html}` | Trivy vulnerability report |
 | `{Project}_{Version}_risk-report.{md,html}` | open-source risk report (licenses + vulnerabilities), generated by default |
 | `{Project}_{Version}_bom.spdx.json`, `_bom.spdx-3.0.json` | SPDX copies of the SBOM: 2.3 with `--spdx` or `--all`, 3.0.1 with `--spdx3` |
@@ -85,13 +91,13 @@ jq '[.components[].licenses[]?.license.id] | unique' MyApp_1.0.0/MyApp_1.0.0_bom
 
 ## Requirements
 
-BomLens needs only a Docker *engine* — not a specific product.
+BomLens needs only a Docker *engine*, not a specific product.
 
 | Item | Minimum |
 |------|---------|
-| Docker | 20.10+ |
+| Docker | Docker Desktop, Rancher Desktop or Docker Engine |
 | Memory | 4 GB+ allocated to the Docker engine |
-| Disk | about 10 GB free in the Docker engine for a first scan of one language; 20 GB or more for .NET or a mixed-language tree. The scanner image takes about 1.4 GB on disk, and each language adds an image of 3 to 16 GB, for example 2.9 GB for Node.js and 5.6 GB for Java ([every image](../reference/docker-image.md#how-much-disk-do-the-images-take)) |
+| Disk | about 10 GB free in the Docker engine for a first scan of one language; 20 GB or more for .NET or a mixed-language tree. The scanner image takes about 1.4 GB on disk, and each language adds an image, from about 2.9 GB for Node.js and 5.6 GB for Java up to 16 GB ([every image](../reference/docker-image.md#how-much-disk-do-the-images-take)) |
 | OS | Linux, macOS, Windows |
 | Arch | AMD64, ARM64. Every published image, the opt-in ones included, runs natively on both ([list](../reference/docker-image.md)) |
 
@@ -99,6 +105,7 @@ The memory figure is for the engine (the VM behind Docker Desktop, Rancher Deskt
 
 - Colima (2 GB by default): `colima stop && colima start --memory 4`.
 - Docker Desktop: Settings > Resources > Memory.
+- Rancher Desktop on macOS: the virtual machine memory setting in Rancher Desktop Preferences.
 - The WSL 2 backend (Rancher Desktop on Windows, docker-ce in WSL2): `memory=4GB` in `%UserProfile%\.wslconfig`, then `wsl --shutdown`.
 
 If you already run a Docker engine (Docker Desktop, Rancher Desktop, Colima, docker-ce in WSL2, anything), confirm it works. On macOS, Linux and WSL2 the extracted archive has a check that tests Docker, the engine, the scanner image, engine memory and the UI port in one go and says what to do about each. Before the first scan it reports the scanner image as missing and prints the `docker pull` command for it; the first scan pulls the image anyway:
@@ -110,7 +117,7 @@ docker run --rm hello-world
 
 The check also lists the BomLens images on the machine with their sizes, their total and the engine's free disk space, and says how to free space when it is low. `BOMLENS_SKIP_DISK_CHECK=1` skips the stop before a download.
 
-If BomLens stops with `Cannot reach the Docker engine`, the `docker` command exists but the engine is not running. Start Docker Desktop or Rancher Desktop and wait for its icon to settle (in Rancher Desktop, Preferences > Container Engine must be dockerd (moby), not containerd), or run `colima start` for Colima, then run the command again.
+If BomLens stops with `Cannot reach the Docker engine`, the `docker` command exists but the engine is not running. Start Docker Desktop or Rancher Desktop and wait for its icon to settle (in Rancher Desktop, Preferences > Container Engine must be dockerd (moby), not containerd), or run `colima start` for Colima, then run the command again. On Linux, the same message appears when the engine is stopped (`sudo systemctl start docker`) or when your user cannot use it yet: run `sudo usermod -aG docker "$USER"` and log out and back in. `docker info` shows which.
 
 ### Installing Docker on macOS and Linux for the first time
 
@@ -126,11 +133,11 @@ Docker Desktop is simplest, but it needs a paid license above a certain organiza
 
 | Option | Notes |
 |--------|-------|
-| **WSL2 + docker-ce** (free) | Install docker-ce inside WSL2 Ubuntu and run `bomlens.sh` there. No `.bat`, no Windows named pipe, no path-conversion issues. **CLI only — does not work with the `.exe` installer flow above.** |
+| **WSL2 + docker-ce** (free) | Install docker-ce inside WSL2 Ubuntu and run `bomlens.sh` there. No `.bat`, no Windows named pipe, no path-conversion issues. **CLI only. It does not work with the `.exe` installer flow above.** |
 | **Rancher Desktop** (free, GUI) | A drop-in GUI replacement for Docker Desktop with a `docker` CLI. Works with the `.bat` double-click and desktop-app flows. |
 | Docker Desktop | Easiest, but check licensing for organizational use. |
 
-If you started with [the installer](#start-without-the-command-line-recommended) (the `.exe`), install Rancher Desktop or Docker Desktop instead of WSL2 + docker-ce — the desktop app doesn't yet know how to reach Docker running inside WSL2, so it will keep reporting "Docker isn't installed" even after you set that up.
+If you started with [the installer](#start-without-the-command-line-recommended) (the `.exe`), install Rancher Desktop or Docker Desktop instead of WSL2 + docker-ce. The desktop app cannot reach Docker inside WSL2. If it finds Docker only there, it says "This app can't use Docker inside WSL2" and shows the CLI command to run inside WSL instead.
 
 WSL2 + docker-ce, the short version (admin PowerShell):
 
@@ -165,6 +172,7 @@ Every scan writes `{Project}_{Version}_completeness.json`, and the Overview scre
 | Language example projects | [Ecosystems](../reference/ecosystems.md) |
 | Android, Java, iOS or C/C++ projects | [Android](../guides/android-gradle.md), [Java (Maven)](../guides/java-maven.md), [iOS](../guides/ios-swift.md), [C/C++ and embedded](../guides/identify-vendored.md) |
 | Proxy, company CA and internal repositories | [Company network](../guides/company-network.md) |
+| Try the results without installing anything | [Live demo](https://sktelecom.github.io/bomlens/demo/) |
 | Image sizes and freeing disk | [Docker image reference](../reference/docker-image.md#how-much-disk-do-the-images-take) |
 | Internals | [Architecture](../concepts/architecture.md) |
 | Contributing | [Contributing guide](https://github.com/sktelecom/bomlens/blob/main/CONTRIBUTING.md) |

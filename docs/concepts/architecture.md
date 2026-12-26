@@ -8,18 +8,18 @@ This document describes the overall system structure of BomLens and explains whi
 
 For the per-input tool flow (source code with the ScanCode and SCANOSS options, firmware, a received SBOM, and an AI model), see [Pipeline by input type](pipeline-by-input.md).
 
-> This document reflects the 2-stage architecture as currently implemented. The Stage 1 routing in the source code (detect the language, then run the official cdxgen language image) is implemented and working in `scripts/bomlens.sh`.
-
 ## At a glance
 
 BomLens is a 2-stage pipeline in which two kinds of Docker images work together.
 
 - Stage 1, generation: for source code, the official per-language cdxgen images generate the SBOM (CycloneDX 1.6 by default, or 1.7 with `--spec-version 1.7`); for container images, binaries, and directories, syft does.
-- Stage 2, post-processing: the lightweight `bomlens` image takes the SBOM and runs normalization, optional deep license detection, notice generation, the security report, signing, and upload in order.
+- Stage 2, post-processing: the lightweight `bomlens` image takes the SBOM and runs normalization, optional deep license detection, the security report, the notice, the risk report, the optional SPDX export, signing, and upload in order.
 
 ![BomLens two-stage pipeline: per-language cdxgen images or syft build bom.json, and the bomlens image post-processes it](../images/diagrams/architecture-overview.png)
 
-The single entry point for orchestration is `scripts/bomlens.sh` (`bomlens.bat` on Windows); this is the only script users invoke.
+The single entry point for orchestration is `scripts/bomlens.sh` (`bomlens.bat` on Windows); this is the script users invoke.
+
+Another program can run the same two stages through the [engine contract](../reference/engine-contract.md) and the Python [engine runner](../reference/engine-runner.md), on Docker or Kubernetes.
 
 ## Why two stages
 
@@ -27,7 +27,7 @@ Previously, every language runtime plus every analysis tool lived in a single hu
 
 | | Stage 1 image | Stage 2 image (`bomlens`) |
 |---|---|---|
-| Role | Generates the SBOM from source | SBOM post-processing (normalization, notice, security, signing, upload) plus syft scans |
+| Role | Generates the SBOM from source | SBOM post-processing (normalization, security, notice, risk report, signing, upload) plus syft scans |
 | Contents | Official per-language cdxgen images (java, python, node, ...) | No language toolchain, lightweight `python:3.12-slim` |
 | Acquisition | Pulled on demand after detecting the project language | Pulled once and reused |
 | Benefit | cdxgen maintains up-to-date per-language toolchains | Small image; pinned tool versions ensure reproducibility |
@@ -42,12 +42,16 @@ The tools the pipeline invokes.
 |------|------|------|-----------|
 | cdxgen | Stage 1 | Generates the SBOM from source code (`--spec-version 1.6`, or `1.7` when the scan asks for it) | `MODE=SOURCE` |
 | build-prep.sh | Stage 1 | Runs the ecosystem's build tool before cdxgen (some steps only when no lock file is committed) and narrows the SBOM to what ships | `MODE=SOURCE` |
-| syft | Stage 1 | Scans images, binaries, and root filesystems | `MODE=IMAGE/BINARY/ROOTFS` |
+| syft | Stage 1 | Scans images, binaries, and root filesystems. Also the fallback for a source scan that cannot start a language image (no Docker socket) | `MODE=IMAGE/BINARY/ROOTFS` |
 | jq (`normalize-sbom.sh`) | Stage 2 | Normalizes and sorts the SBOM | Always |
 | ScanCode Toolkit | Stage 2 | Precise license detection on first-party source | `--deep-license` (opt-in build) |
 | SCANOSS | Stage 2 | Identify vendored open source in C/C++ source with no package manager | `--identify-vendored` |
-| jq (`generate-notice.sh`) | Stage 2 | Generates the open source notice (NOTICE) | `--notice` / `--all` |
-| Trivy | Stage 2 | Vulnerability (CVE) security report | `--security` / `--all` |
+| jq (`generate-notice.sh`) | Stage 2 | Generates the open-source notice (NOTICE) | Default (off with `--no-report`) |
+| Trivy | Stage 2 | Vulnerability (CVE) security report | Default (off with `--no-report`) |
+| grype | Stage 2 | CPE matching of Maven components against the NVD | `--deep-cve` (opt-in image) |
+| govulncheck | Stage 2 | Marks which known Go vulnerabilities the code reaches | `--reachability` |
+| Go vulnerability database (`scan-go-vulndb.py`) | Stage 2 | Matches Go modules against the Go vulnerability database bundled in the image | Default for Go modules |
+| NVD CPE index | Stage 2 | Matches firmware, root filesystem and binary components by CPE | Those scans (no `--deep-cve` needed) |
 | Cosign | Stage 2 | Detached SBOM signature | `--sign` |
 | curl | Stage 2 | Upload to Dependency-Track | Default (unless `--generate-only`) |
 
@@ -82,7 +86,7 @@ sequenceDiagram
     note over S,P: Stage 2: Post-processing
     S->>D: bomlens docker run (MODE=POSTPROCESS)
     D->>P: run-scan (entrypoint)
-    P->>P: normalize → scancode → notice → Trivy → cosign
+    P->>P: normalize → scancode → Trivy → notice → risk report → cosign
     P->>P: Copy artifacts to host
     P-->>U: (optional) upload to Dependency-Track
     end
@@ -126,40 +130,41 @@ syft, included in the `bomlens` image, generates the SBOM directly. (`docker/ent
 |------|------|-----------|
 | `IMAGE` | Docker image | `syft <image> -o cyclonedx-json` (from the Docker daemon with the docker.sock mount, otherwise from the registry or an archive) |
 | `BINARY` | Single file | `syft file:<path> -o cyclonedx-json` (falls back to a minimal SBOM on failure) |
-| `ROOTFS` | Directory | `syft dir:<path> -o cyclonedx-json` |
+| `ROOTFS` | Directory that holds a root filesystem | `syft dir:<path> -o cyclonedx-json` |
 
 ## Stage 2: post-processing pipeline
 
 The `bomlens` image's entry point `run-scan` (`docker/entrypoint.sh`) takes the SBOM and runs the steps in a fixed order. Each step is enabled by an environment variable (equivalent to a CLI flag), and outputs accumulate in the `ARTIFACTS` list.
 
-![Stage 2 post-processing: eight fixed steps from normalize to upload, each gated by its environment variable](../images/diagrams/architecture-stage2-steps.png)
+![Stage 2 post-processing: nine fixed steps from normalize to upload, each gated by its environment variable](../images/diagrams/architecture-stage2-steps.png)
 
-Step details:
+Step details. The table lists the steps that write files or are switched by a flag. Enrichment and checks that are on by default run between them (CPE and SPDX enrichment, the end-of-life and malicious-package checks, the conformance check and the completeness grade); `ENRICH_*=false` turns the enrichment off.
 
 | # | Step | Script / tool | Condition | Output |
 |---|------|-----------------|------|--------|
 | ① | Normalize | `normalize-sbom.sh` (jq) | Always (deterministic mode with `--byte-stable`) | Updates `bom.json` |
 | ② | Deep license | `scancode` | `--deep-license` and `/src` exists | `_scancode.json` |
-| ③ | Notice | `generate-notice.sh` (jq) | `--notice` / `--all` | `_NOTICE.txt`, `_NOTICE.html` |
-| ④ | Security report | `scan-security.sh` (Trivy) | `--security` / `--all` | `_security.{json,md,html}` |
-| ⑤ | Signing | `cosign sign-blob` | `--sign` and `COSIGN_KEY` | `bom.json.sig` |
-| ⑥ | Risk report | `generate-risk-report.sh` | Default (skip with `--no-report`) | `_risk-report.{md,html}` |
-| ⑦ | Copy to host | `cp` | Always | Copied to `HOST_OUTPUT_DIR` |
-| ⑧ | Upload | `curl` | Default (skipped with `--generate-only`) | Upload to a Dependency-Track server or TRUSCA's native ingest (select with `UPLOAD_TARGET`) |
+| ③ | Security report | `scan-security.sh` (Trivy) | Default (off with `--no-report`) | `_security.{json,md,html}` |
+| ④ | Notice | `generate-notice.sh` (jq) | Default (off with `--no-report`) | `_NOTICE.txt`, `_NOTICE.html` |
+| ⑤ | Risk report | `generate-risk-report.sh` | Default (skip with `--no-report`) | `_risk-report.{md,html}` |
+| ⑥ | SPDX exports | `convert-to-spdx.sh`, `convert-to-spdx3.sh` | `--spdx` / `--all` (2.3), `--spdx3` (3.0.1) | `_bom.spdx.json`, `_bom.spdx-3.0.json` |
+| ⑦ | Signing | `cosign sign-blob` | `--sign` and `COSIGN_KEY` | `bom.json.sig`, and a signature for each SPDX file |
+| ⑧ | Copy to host | `cp` | Always | Copied to `HOST_OUTPUT_DIR` |
+| ⑨ | Upload | `curl` | Default (skipped with `--generate-only`) | Upload to a Dependency-Track server or TRUSCA's native ingest (select with `UPLOAD_TARGET`) |
 
-> Why the order is fixed: normalization stabilizes the input for every later step, so it runs first; signing must target the final `bom.json`, so it runs last. Each step is best-effort: failures are handled with `|| true` or a warning and do not abort the whole scan (signing and upload excepted).
+> Why the order is fixed: normalization stabilizes the input for every later step, so it runs first; the risk report aggregates the license and vulnerability results, so it follows the security report and the notice; signing must cover the final `bom.json` and the SPDX copies, so it runs after them. Each step is best-effort: failures are handled with `|| true` or a warning and do not abort the whole scan (signing and upload excepted).
 
 ## Branching by input type
 
-`bomlens.sh` determines the mode automatically from `--git`/`--analyze`/`--firmware` and the `--target` value.
+`bomlens.sh` determines the mode automatically from `--git`/`--analyze`/`--firmware` and the `--target` value. `--merge` and `--diff` are separate modes that take SBOM files instead of a scan target.
 
 The checks run top to bottom; the first matching branch wins.
 
 ```mermaid
 flowchart TD
     D1{"--git URL<br/>or URL-like target?"} -->|yes| R1["clone → MODE=SOURCE"]
-    D1 -->|no| D2{"--target<br/>*.zip / *.tar.gz?"}
-    D2 -->|yes| R2["extract → MODE=SOURCE"]
+    D1 -->|no| D2{"--target<br/>archive (.zip, .tar*, .tgz)?"}
+    D2 -->|yes| R2["docker save tar → IMAGE (read as is)<br/>--firmware → FIRMWARE (not extracted)<br/>otherwise extract:<br/>root filesystem → ROOTFS, else SOURCE"]
     D2 -->|no| D3{"--analyze sbom?"}
     D3 -->|yes| R3["MODE=ANALYZE<br/>validate + convert to CDX"]
     D3 -->|no| D4{"target omitted?"}
@@ -168,7 +173,9 @@ flowchart TD
     D5 -->|"yes · --firmware/extension"| R5["MODE=FIRMWARE<br/>opt-in firmware image"]
     D5 -->|"yes · otherwise"| R6["MODE=BINARY → syft"]
     D5 -->|no| D6{"existing directory?"}
-    D6 -->|yes| R7["MODE=ROOTFS → syft"]
+    D6 -->|yes| D7{"looks like a root filesystem?<br/>(etc/ plus at least two of bin, sbin, usr, lib, var)"}
+    D7 -->|yes| R7["MODE=ROOTFS → syft"]
+    D7 -->|no| R9["MODE=SOURCE → cdxgen<br/>(Yocto build directory → ANALYZE)"]
     D6 -->|no| R8["MODE=IMAGE → syft"]
 ```
 
@@ -176,17 +183,19 @@ flowchart TD
 
 | Mode | Trigger | Generation tool | Notes |
 |------|--------|-----------|------|
-| `SOURCE` | No target, `--git <url>`, or `--target *.zip/*.tar.gz` | cdxgen | Language detection selects the per-language image. Git targets are cloned; archives are extracted and treated as source. (The web UI's SOURCE uses `syft dir:` inside the container) |
-| `ANALYZE` | `--analyze <sbom>` (alias `--sbom`) | — | Validates a supplier SBOM (CycloneDX/SPDX), converts it to CDX, and re-aggregates. Produces `_conformance.*` |
+| `SOURCE` | No target, `--git <url>`, `--target <project folder>`, or an archive that holds source | cdxgen | Language detection selects the per-language image. Git targets are cloned; archives are routed by content: a `docker save` tar is detected before extraction and read as an image, a `--firmware` archive is not extracted, and any other archive is extracted and goes to `ROOTFS` when it holds a root filesystem and to source otherwise. With `--detection auto` (the default), a lock file that covers the whole tree is read without running cdxgen. The web UI runs the same cdxgen language image as a sibling container; without a Docker socket it falls back to syft. |
+| `ANALYZE` | `--analyze <sbom>` (alias `--sbom`), or a Yocto build directory as `--target` | None | Validates a supplier SBOM (CycloneDX/SPDX), converts it to CDX, and re-aggregates. A Yocto build directory is analyzed through the image SBOM the build recorded. Produces `_conformance.*` |
 | `FIRMWARE` | `--target <file> --firmware`, or a firmware file extension | unblob + syft + cve-bin-tool | Opt-in image `bomlens-firmware`. Details in the [firmware analysis guide](../guides/firmware.md) |
 | `BINARY` | `--target <file>` | syft | `file:` scheme |
-| `ROOTFS` | `--target <directory>` | syft | `dir:` scheme |
+| `ROOTFS` | `--target <directory>` that holds a root filesystem (etc/ plus at least two of bin, sbin, usr, lib, var) | syft | `dir:` scheme |
 | `IMAGE` | `--target <image name>` | syft | Docker daemon (docker.sock mount), or the registry |
 | `AIBOM` | `--model <owner/name>` | OWASP AIBOM Generator | Opt-in image `bomlens-aibom`. CycloneDX 1.7 ML-BOM from a HuggingFace model card; adds a G7 conformance check |
 | `MODELFILE` | `--model-file <path>` | `identify-model-file.py` (stdlib) | Base image, offline. CycloneDX 1.7 ML-BOM read from a model file's own header (GGUF, safetensors, PyTorch, pickle, npz, npy, ONNX); adds the same G7 check |
 | `DATASET` | `--model <Figshare item>` or `--model datasets/<owner>/<name>` | `scan-figshare.py`, `scan-hf-dataset.py` (stdlib) | Base image. A published research dataset read from the public Figshare item endpoint (no account): licence, DOI, authors and a per-file MD5 digest become a CycloneDX 1.7 `data` component. A HuggingFace dataset (`datasets/<owner>/<name>`, `https://huggingface.co/datasets/<owner>/<name>` or `hf:<owner>/<name>`) becomes the same `data` component with its licence, hub revision and per-file SHA-256 digests, and the datasets its card lists under `source_datasets` are read with it |
 | `AIDECLARE` | `--ai-declare <file>` alone (no `--model`, `--model-file` or `--target`) | `declare-ai-model.py` (stdlib) | Base image. A model that has no hub repository or file yet, described from its publisher's declaration: the model is `metadata.component`, named by the project and version and marked `bomlens:origin=declared-input`; the base models and HuggingFace datasets the declaration names are read from the hub by id, as in a model scan. Most declared values go only into the SPDX 3.0.1 AI document; a declared service and the model's input and output kinds, training compute and adversarial testing also reach the CycloneDX SBOM, marked as the publisher's declaration |
-| `UI` | `--ui` | — | Browser UI; runs every scan target type through the form or file upload |
+| `MERGE` | `--merge <a.json> <b.json> [...]` | None | Merges two or more CycloneDX SBOMs into one, deduplicated by purl, for layered deliveries. Details in the [CLI reference](../reference/cli.md) |
+| `DIFF` | `--diff <old.json> <new.json>` | None | Compares two AI-model SBOMs and reports drift (a worse risk verdict, a changed license, a weight-file hash that changed). Writes no SBOM |
+| `UI` | `--ui` | None | Browser UI; runs every scan target type through the form or file upload |
 
 ## Flag-to-step mapping
 
@@ -194,11 +203,12 @@ How CLI flags translate into environment variables and which steps they enable (
 
 | Flag | Environment variable | Steps enabled |
 |--------|----------|-------------|
-| (default) | `GENERATE_REPORT=true` (plus notice and security) | normalize + risk report + upload |
+| (default) | `GENERATE_REPORT=true` (plus notice and security) | normalize + ③ security + ④ notice + ⑤ risk report + upload |
 | `--no-report` | `GENERATE_REPORT=false` | Does not force-enable the risk report, notice, or security steps |
-| `--notice` | `GENERATE_NOTICE=true` | ③ notice |
-| `--security` | `GENERATE_SECURITY=true` | ④ security report |
-| `--all` | Both of the above | ③ + ④ |
+| `--notice` | `GENERATE_NOTICE=true` | ④ notice |
+| `--security` | `GENERATE_SECURITY=true` | ③ security report |
+| `--spdx` | `GENERATE_SPDX=true` | ⑥ SPDX 2.3 export |
+| `--all` | `GENERATE_NOTICE`, `GENERATE_SECURITY`, `GENERATE_SPDX` | ③ + ④ + ⑥ |
 | `--git <url>` / `--branch` | (cloned on the host) | SOURCE input collection |
 | `--analyze <sbom>` | `MODE=ANALYZE` | Supplier SBOM validation, conversion, and report |
 | `--firmware` | `MODE=FIRMWARE` (firmware image) | Unpack, then syft + cve-bin-tool |
@@ -208,34 +218,24 @@ How CLI flags translate into environment variables and which steps they enable (
 | `--ai-declare <file>` alone | `MODE=AIDECLARE` | Describe a model not yet published from its declaration, plus a G7 check and the SPDX 3.0.1 AI document |
 | `--deep-license` | `DEEP_LICENSE=true` | ② scancode |
 | `--byte-stable` | `BYTE_STABLE=true` | ① deterministic normalization (also the UI's Reproducible output toggle) |
-| `--sign` | `SIGN_SBOM=true` (plus `COSIGN_KEY`/`COSIGN_PASSWORD`) | ⑤ signing |
-| `--generate-only` | `UPLOAD_ENABLED=false` | ⑦ skips the upload |
+| `--sign` | `SIGN_SBOM=true` (plus `COSIGN_KEY`/`COSIGN_PASSWORD`) | ⑦ signing |
+| `--generate-only` | `UPLOAD_ENABLED=false` | ⑨ skips the upload |
 | `--ui` | `MODE=UI` | Web UI |
 
 > The risk report (`_risk-report.{md,html}`) is generated by default in every mode (it aggregates licenses and vulnerabilities). To support it, the notice and security scans are turned on automatically alongside it; disable with `--no-report`.
 
 For how to use each feature, see the [notice and security report guide](../guides/reports.md).
 
-## Artifacts
+## Output files
 
-`{P}` is the project name, `{V}` the version (special characters are normalized to `_`).
-
-| File | Generated when |
-|------|-----------|
-| `{Project}_{Version}_bom.json` | Always (CycloneDX 1.6, or 1.7 with `--spec-version 1.7`; a 1.7 ML-BOM for AI models) |
-| `{Project}_{Version}_NOTICE.txt` / `.html` / `.pdf` | `--notice` / `--all` / default risk report generation (PDF only in an `SBOM_PDF` build) |
-| `{Project}_{Version}_security.json` / `.md` / `.html` | `--security` / `--all` / default risk report generation |
-| `{Project}_{Version}_risk-report.md` / `.html` | Default (all modes); skip with `--no-report` |
-| `{Project}_{Version}_conformance.json` / `.md` / `.html` | `--analyze` (supplier SBOM validation) |
-| `{Project}_{Version}_scancode.json` | `--deep-license` |
-| `{Project}_{Version}_bom.json.sig` | `--sign` |
+Every scan writes its files to a `{Project}_{Version}/` folder, named `{Project}_{Version}_...` (special characters in the project name and version become `_`). Which file appears for which input and option, including the conformance check written on every scan that produces an SBOM, is listed in the [artifacts reference](../reference/artifacts.md).
 
 ## Extension points
 
 ### Adding support for a new language
 1. Check whether an official cdxgen image exists for the language; if so, add it to the routing table.
 2. If cdxgen cannot resolve transitive dependencies automatically, add preparation logic to `docker/lib/build-prep.sh`.
-3. Add an example project under `examples/{language}/` and a test case in `tests/cases/test-{language}.sh`.
+3. Add an example project under `examples/{language}/` and a test block in `tests/test-scan.sh`.
 
 For the full procedure, see the [package manager guide](../contribute/package-managers.md).
 
@@ -249,11 +249,11 @@ Add a helper script under `docker/lib/`, call it from the shared pipeline sectio
 - Reproducibility: tool versions are pinned via `ARG`; `--byte-stable` produces byte-identical output.
 - Standards compliance: conforms to the CycloneDX specification, 1.6 by default and 1.7 with `--spec-version 1.7`.
 - Robustness: post-processing steps are best-effort and do not abort the whole scan.
-- Single interface: every language and mode is invoked through the one `bomlens.sh`.
+- Single interface: every language and mode is invoked through the one `bomlens.sh`; other programs use the engine contract.
 
 ## Division of roles (TRUSCA)
 
-BomLens specializes in generation. Governance (company-wide project management, vulnerability triage, and license policy gates) is delegated to the sister project [TRUSCA](https://github.com/trustedoss/trusca) (formerly TrustedOSS Portal). Both tools share cdxgen and Trivy, so the artifacts (CycloneDX) are directly compatible.
+BomLens specializes in generation. Governance (company-wide project management, vulnerability triage, and license policy gates) is delegated to the sister project [TRUSCA](https://github.com/trustedoss/trusca) (formerly TrustedOSS Portal). Both tools share cdxgen and Trivy, so the output files (CycloneDX) are directly compatible.
 
 ```mermaid
 flowchart TB

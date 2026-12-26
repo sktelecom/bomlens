@@ -4,7 +4,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 
 # 문제 해결
 
-[비개발자 빠른 시작](no-cli.ko.md)의 데스크톱 앱과 더블클릭 웹 UI(`bomlens-ui.bat`)에서 생기는 문제의 조치 방법입니다. 사내 네트워크에서 생기는 문제는 [사내 네트워크](../guides/company-network.ko.md)에 있습니다.
+[명령줄 없이 빠른 시작](no-cli.ko.md)의 데스크톱 앱과 더블클릭 웹 UI(`bomlens-ui.bat`)에서 생기는 문제의 조치 방법입니다. 사내 네트워크에서 생기는 문제는 [사내 네트워크](../guides/company-network.ko.md)에, 명령줄 문제는 [CLI 레퍼런스](../reference/cli.ko.md#트러블슈팅)에 있습니다.
 
 ## 막혔을 때
 
@@ -15,9 +15,10 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 - **macOS에서 앱이 안 열려요**: "손상됨" 경고가 뜨거나, 열리기는 하는데 임시 폴더에서 도는 경우
   모두 같은 미서명 차단입니다.
   [macOS에서 앱이 열리지 않을 때](#macos에서-앱이-열리지-않을-때)에서 터미널로 푸는 방법을 확인하세요.
-- **"Docker가 설치되어 있지 않습니다"가 떠요**: Rancher Desktop을 설치하고 실행했는지 확인하세요.
-- **"Docker 엔진이 실행 중이 아닙니다"가 떠요**: Rancher Desktop을 켜고 아이콘이 안정될 때까지
-  기다린 뒤 다시 실행하세요.
+- **"Docker가 필요합니다"가 떠요**: Docker가 설치되어 있지 않거나 PATH에서 찾을 수 없다는 뜻입니다. Rancher Desktop을 설치하고 실행했는지 확인하세요. 배치 파일은 같은 경우에 "Docker is not installed, or not on PATH"라고 안내합니다.
+- **"Docker 엔진을 켜 주세요"가 떠요**: Rancher Desktop을 켜고 아이콘이 안정될 때까지 기다린 뒤 다시 확인을 누르거나 다시 실행하세요.
+- **"이 앱은 WSL2의 Docker를 사용할 수 없습니다"가 떠요**: 데스크톱 앱은 WSL2 안에서만 실행되는 Docker에 연결할 수 없습니다. Rancher Desktop을 설치하거나 WSL 안에서 CLI로 BomLens를 실행하세요.
+- **문제를 신고하고 싶어요**: 앱 설정 폴더(Windows는 `%APPDATA%\sbom-generator-desktop\`, macOS는 `~/Library/Application Support/sbom-generator-desktop/`)의 `startup.log`를 첨부하세요. Docker 안내 화면의 "로그 폴더 열기" 버튼이 그 폴더를 엽니다.
 - **스캔은 끝났는데 결과 폴더에 파일이 없어요**: 결과 폴더가 Docker의 파일 공유 범위 밖이면
   생길 수 있습니다. 이 도구는 홈 디렉터리(`C:\Users\...`) 아래 `sbom-output`에 저장하므로 보통
   안전합니다. 그래도 보이지 않으면 브라우저 화면의 다운로드 버튼으로 직접 받으세요.
@@ -25,7 +26,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
   8080이 사용 중이면 런처가 비어 있는 다음 포트로 옮기고 그 주소를 출력하므로, 그 주소를 쓰세요.
   포트를 직접 정하려면 아래 설정 파일에 `UI_PORT=9090`을 넣으세요. 데스크톱 앱은 비어 있는 로컬 포트를
   알아서 고르므로 바꿀 것이 없습니다. 터미널에서 `bomlens.sh --ui`를 실행할 때 포트가 사용 중이면
-  메시지와 함께 멈추고 쓸 수 있는 포트를 알려 줍니다. 예: `UI_PORT=8081 ./scripts/bomlens.sh --ui`.
+  메시지와 함께 멈추고 다음 포트를 제안합니다. 예: `UI_PORT=8081 ./scripts/bomlens.sh --ui`.
 - **디스크 공간이 부족하다는 메시지가 나와요**: Docker 엔진의 여유 공간이 받을 이미지 크기에 2GB를 더한
   값보다 적다는 뜻입니다. [디스크 공간은 어떻게 비우나요?](../reference/docker-image.ko.md#디스크-공간은-어떻게-비우나요)를 보거나,
   `BOMLENS_SKIP_DISK_CHECK=1`을 지정해 그대로 시도하세요.
@@ -38,8 +39,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 - **스캔이 `certificate signed by unknown authority`나 `PKIX path building failed`로 실패해요**:
   사내 CA를 `SBOM_EXTRA_CA_CERTS`로 BomLens에 알려 주세요. [사내 인증서는 어떻게 신뢰하게 하나요?](../guides/company-network.ko.md#사내-인증서는-어떻게-신뢰하게-하나요)를 보세요.
 - **쓸 수 있는 네트워크가 아예 없어요**: 다운로드 대신 파일로 설치할 수 있습니다.
-  `bomlens-image.tar`를 받아 `.bat` 파일들 옆에 두면 자동으로 사용하며, 네트워크도 명령줄도
-  필요 없습니다. 아래 "설정 파일"을 참고하세요.
+  네트워크가 되는 컴퓨터에서 `docker save -o bomlens-image.tar ghcr.io/sktelecom/bomlens:<버전>`을 실행하고(버전은 사용 중인 런처의 버전에서 앞의 v를 뺀 값입니다. 예: `1.19.0`), 만들어진 파일을 `.bat` 파일들 옆에 두면 자동으로 사용하며, 네트워크도 명령줄도 필요 없습니다. 소스 스캔용 언어별 이미지는 이 파일에 들어 있지 않습니다. [Docker 이미지 레퍼런스](../reference/docker-image.ko.md)를 보세요. 아래 "설정 파일"도 참고하세요.
 
 ## macOS에서 앱이 열리지 않을 때
 
@@ -86,9 +86,12 @@ SBOM_LANG=ko
 UI_PORT=9090
 SBOM_PULL=never
 SBOM_IMAGE_TAR=D:\bomlens-image.tar
+HTTP_PROXY=http://proxy.example.com:8080
+HTTPS_PROXY=http://proxy.example.com:8080
+NO_PROXY=localhost,127.0.0.1,.example.com
 ```
 
-파일에는 한국어와 영어 설명이 함께 들어 있습니다. 실제 환경변수를 설정해 두었다면 그쪽이 우선합니다.
+이 파일의 프록시 세 키는 `bomlens-ui.bat`이 시작하는 스캔에만 적용됩니다. 데스크톱 앱은 같은 변수를 Windows 환경 변수에서 넘깁니다. `127.0.0.1`이나 `localhost` 프록시는 컨테이너 안에서 그 주소가 컨테이너 자신을 가리키므로 넘기지 않습니다. 파일에는 한국어와 영어 설명이 함께 들어 있습니다. 실제 환경변수를 설정해 두었다면 그쪽이 우선합니다.
 
 ## 지울 때
 
@@ -112,6 +115,8 @@ docker images 'ghcr.io/sktelecom/*'
 docker rmi ghcr.io/sktelecom/bomlens:<TAG> ghcr.io/sktelecom/bomlens-aibom:<TAG>   # 목록에 나온 REPOSITORY:TAG
 ```
 
-스캔이 내려받은 언어별 이미지(`ghcr.io/cdxgen/...`, 안드로이드는 `bomlens-android-sdk<API>`)는 스캐너 이미지보다 크고, 위 명령으로는 지워지지 않습니다. [Docker 이미지 참조](../reference/docker-image.ko.md#디스크-공간은-어떻게-비우나요)에 이름으로 한꺼번에 지우는 명령이 있고, Docker Desktop, Rancher Desktop, Colima에서 엔진 디스크를 압축하는 방법도 있습니다. 디스크를 압축하기 전에는 Docker가 공간을 Windows나 macOS에 돌려주지 않습니다.
+스캔이 내려받은 언어별 이미지(`ghcr.io/cdxgen/...`, 안드로이드는 `bomlens-android-sdk<API>`)는 스캐너 이미지보다 크고, 위 명령으로는 지워지지 않습니다. [Docker 이미지 레퍼런스](../reference/docker-image.ko.md#디스크-공간은-어떻게-비우나요)에 이름으로 한꺼번에 지우는 명령이 있고, Docker Desktop, Rancher Desktop, Colima에서 엔진 디스크를 압축하는 방법도 있습니다. 디스크를 압축하기 전에는 Docker가 공간을 Windows나 macOS에 돌려주지 않습니다.
+
+명령줄(`--ui` 포함 `bomlens.sh`)은 내려받은 패키지(Maven, Gradle, Cargo, Go, pip, npm)와 Trivy 데이터베이스의 캐시도 `~/.cache/bomlens`(`$XDG_CACHE_HOME`이 있으면 `$XDG_CACHE_HOME/bomlens`, Windows Git Bash에서는 `%LOCALAPPDATA%\bomlens\cache`)에 둡니다. 이 폴더는 명령줄을 실행한 적이 있을 때만 있습니다. 공간을 비우려면 지우세요. 다음 스캔이 필요한 것을 다시 내려받습니다.
 
 스캔 결과는 홈 디렉터리 아래 `sbom-output` 폴더에 있습니다. 보고서를 보관할 생각이면 지우지 마세요.

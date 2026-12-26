@@ -4,7 +4,7 @@ description: How BomLens runs each ecosystem's own build tool to resolve the dep
 
 # How dependencies are resolved
 
-BomLens does not stop at reading dependency files. For source code it runs the ecosystem's own build tool inside a container, resolves the full dependency graph, and then keeps only what the project ships. This page explains why that matters, what BomLens runs for each ecosystem, and what it costs.
+BomLens does not stop at reading dependency files. For source code it runs the ecosystem's own build tool inside a container (unless a complete lock file already covers the tree, see [When a lock file is enough](#when-a-lock-file-is-enough)), resolves the full dependency graph, and then keeps only what the project ships. This page explains why that matters, what BomLens runs for each ecosystem, and what it costs.
 
 ## Reading files versus resolving them
 
@@ -21,6 +21,10 @@ A scanner that only parses files therefore gets one of three results:
 The build tool itself knows the answer. Maven, Gradle, Composer, Bundler, Cargo and the Go toolchain all resolve the graph from the manifest and the package registry. BomLens runs them, so a project without a lock file still gets its transitive dependencies with the versions the build tool picks.
 
 A full graph is not the same as the shipped software, though. Build tools also resolve test frameworks, linters and build plugins. BomLens filters those out where the ecosystem records the scope, as described in [Keeping only what ships](#keeping-only-what-ships).
+
+## When a lock file is enough
+
+When a complete lock file covers the whole tree (`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`), a source scan reads it instead of building. That is `--detection auto`, the default. `--detection build` always builds and `--detection static` never does. A static read skips the build and the language image download. `--detection auto` stays on the build when a `pom.xml` is present, when another manifest sits below the root, at a workspace root, when manifests sit in folders the scan leaves out, with `--byte-stable`, and when `FETCH_LICENSE` or `LICENSE_REGISTRY` is `false` (a static read looks up licenses from deps.dev, so it needs both). See the [CLI reference](../reference/cli.md).
 
 ## Where the build tools come from
 
@@ -96,7 +100,7 @@ When cdxgen cannot run or fails partway through, BomLens scans the folder with s
 
 ## What this costs
 
-- The container needs to reach the package registries (Maven Central, npm, PyPI, crates.io, Packagist, or an internal mirror). Without access, Maven and Gradle give only the direct dependencies and many licenses stay empty.
+- The container needs to reach the package registries (Maven Central, npm, PyPI, crates.io, Packagist, or an internal mirror), except for a static lock-file read, which builds nothing but asks deps.dev for licenses. Without access, Maven and Gradle give only the direct dependencies and many licenses stay empty.
 - Without a lock file, the build tool picks the newest versions the ranges allow at scan time. Two scans a month apart can differ, and neither is guaranteed to match what was deployed. Committing a lock file is the only way to make the SBOM match the build.
-- Resolving takes longer than reading a file. A Gradle project with an empty cache can take more than 15 minutes, and a Java or Android build is stopped when the Docker engine has too little memory (BomLens warns below about 3.5 GiB), leaving only the direct dependencies.
+- Resolving takes longer than reading a file. A Gradle project with an empty cache can take more than 15 minutes, and a Java or Android build can be killed by the engine when it has too little memory (BomLens warns before the build below about 3.5 GiB), leaving only the direct dependencies.
 - Scope filters depend on what the ecosystem records. When the scope cannot be read (for example, an Android project with no release configuration), BomLens keeps the full graph rather than risk dropping shipped components.

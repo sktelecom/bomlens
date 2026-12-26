@@ -2,9 +2,9 @@
 description: Install the desktop app and turn source code into an SBOM and an open-source notice without typing commands.
 ---
 
-# No-CLI quick start (no command line)
+# Quick start without the command line
 
-On Windows you do not need to type any command. On macOS one Terminal command is needed until the app is signed. This page goes from installing to an SBOM and an open-source notice, with clicks in the desktop app or the browser. If something does not work, see [Troubleshooting](troubleshooting.md).
+On Windows you do not need to type any command. On macOS one Terminal command is needed until the app is signed. On Linux there is no desktop app; start the web UI with one command as shown in [First scan](first-scan.md#web-ui). This page goes from installing to an SBOM and an open-source notice, with clicks in the desktop app or the browser. If something does not work, see [Troubleshooting](troubleshooting.md).
 
 If you are a supplier submitting the SBOM to SK Telecom, see [Submitting an SBOM you made](../guides/supplier-sbom.md#submitting-an-sbom-you-made) before you scan.
 
@@ -40,7 +40,7 @@ There are two paths. The desktop app is the simplest, so it is recommended.
 
 ![The desktop app startup screen, showing image download and preparation progress](../images/desktop-startup-en.png)
 
-![The guidance screen the app shows when Docker is missing](../images/desktop-docker-missing.png)
+![The guidance screen the app shows when Docker is missing, captured on a Korean-language system: the title "Docker가 필요합니다" means "Docker is required", and the buttons "다시 확인" and "로그 폴더 열기" mean Check again and Open log folder](../images/desktop-docker-missing.png)
 
 Now go to [Scan and get the notice](#scan-and-get-the-notice) below.
 
