@@ -641,6 +641,40 @@ python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/eq-m2.json" > "$TMP/eq-merged.json
 python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/nope.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
 [ "$rc" != 0 ] && grep -q "cannot read" "$TMP/eq.err" && pass "merge exits non-zero and says so for a file it cannot read" || fail "merge on a missing file" "rc=$rc"
 
+# malformed input exits non-zero with a message, never a traceback
+python3 -c 'print("[" * 100000)' > "$TMP/eq-deep.json"
+bad=0
+for cmd in "state $TMP/eq-deep.json" "state $TMP/eq.json --decisions $TMP/eq-deep.json" "validate $TMP/eq-deep.json" "merge $TMP/eq-deep.json $TMP/eq-m1.json" "carry $TMP/eq.json --from $TMP/eq-deep.json --source-id s"; do
+    # shellcheck disable=SC2086
+    python3 "$TOOL" $cmd >"$TMP/eq.out" 2>"$TMP/eq.err"; rc=$?
+    if [ "$cmd" = "state $TMP/eq.json --decisions $TMP/eq-deep.json" ]; then [ "$rc" = 0 ] || bad=1; else [ "$rc" = 1 ] || bad=1; fi
+    grep -q Traceback "$TMP/eq.err" && bad=1
+done
+[ "$bad" = 0 ] && pass "deeply nested JSON gives a message and no traceback (a bad --decisions file is ignored with a warning)" || fail "nested JSON" "$cmd rc=$rc $(tail -2 "$TMP/eq.err")"
+bad=0
+for item in '{"key":"k"}' '{"key":"k","kind":"group","tier":"auto"}' '{"key":"k","kind":"group","tier":"auto","files":[{"rkey":"a"}]}' '{"key":"k","kind":"contest","tier":"auto","files":[{"rkey":"a","akey":"","path":"p"}]}' '5'; do
+    echo "{\"items\":[$item]}" > "$TMP/eq-badq.json"
+    echo '{"component":"k","decision":"coincidence"}' > "$TMP/eq-e.json"
+    for cmd in "state $TMP/eq-badq.json" "carry $TMP/eq-badq.json --from $TMP/eq-m1.json --source-id s" "resolve $TMP/eq-badq.json --entry $TMP/eq-e.json" "validate $TMP/eq-m1.json --review $TMP/eq-badq.json"; do
+        # shellcheck disable=SC2086
+        python3 "$TOOL" $cmd >/dev/null 2>"$TMP/eq.err"; rc=$?
+        [ "$rc" = 1 ] && grep -q "item 0 of" "$TMP/eq.err" && ! grep -q Traceback "$TMP/eq.err" || { bad=1; echo "$item / $cmd rc=$rc"; }
+    done
+done
+[ "$bad" = 0 ] && pass "a queue whose item lacks a field the commands read is refused, naming the item" || fail "queue shape"
+# merge: bad files types are refused or dropped, never a crash
+echo '[{"component":"k","decision":"later","files":"abc"}]' > "$TMP/eq-badfiles.json"
+python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/eq-badfiles.json" 2>"$TMP/eq.err" | jq -e '.added == 0 and .dropped == [{"index":0,"reason":"malformed"}]' >/dev/null \
+    && python3 "$TOOL" merge "$TMP/eq-badfiles.json" "$TMP/eq-m1.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
+[ "$rc" = 1 ] && grep -q "entry 0 of" "$TMP/eq.err" && pass "merge drops a new entry with files of the wrong type and refuses such a stored entry" || fail "merge files type" "rc=$rc"
+echo '[{"component":"k","decision":"later","files":[1]}]' > "$TMP/eq-badfiles2.json"
+python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/eq-badfiles2.json" 2>/dev/null | jq -e '.dropped[0].reason == "malformed"' >/dev/null && pass "merge drops files that are not objects" || fail "merge files [1]"
+# merge cleans the new entries like the server: unknown fields go, incomplete ones are reported
+echo "[{\"component\":\"$BAR\",\"decision\":\"coincidence\",\"at\":\"t3\",\"junk\":1},{\"component\":\"$BAR\",\"decision\":\"add\"},\"x\"]" > "$TMP/eq-m3.json"
+python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/eq-m3.json" 2>/dev/null | jq -e '.added == 0 and (.entries | length) == 1
+    and .dropped == [{"index":1,"reason":"missing_reason"},{"index":2,"reason":"malformed"}]' >/dev/null \
+    && pass "merge cleans new entries (unknown fields do not count) and lists the ones it drops with index and code" || fail "merge cleaning"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

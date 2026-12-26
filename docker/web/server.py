@@ -9437,14 +9437,14 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             return
         review = _match_review()
-        if review.import_check(body, []) == "malformed":
+        if review.import_check(body, None) == "malformed":
             self._review_send(400, {"error": "not a decisions file"})
             return
         new = [c for c in map(review.clean_decision, body) if c]
         try:
             items = _review_items(_REVIEW_INDEXES.get(files["index"]))
             # an entry for an item whose files changed counts: it is shown for another look
-            if review.import_check(body, items) == "no_match":
+            if review.import_check(body, items, new) == "no_match":
                 self._review_send(422, {"error": "no decision in this file applies to this scan"})
                 return
             with _match_lock(files["store"]):

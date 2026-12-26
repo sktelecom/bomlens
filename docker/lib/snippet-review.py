@@ -15,9 +15,10 @@ Usage:
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
   snippet-review.py state <review.json> [--decisions d.json]
   snippet-review.py validate <decisions.json> [--review review.json]
-  snippet-review.py resolve <review.json> --entry e.json [--at <timestamp>]    (exit 2: it matches no item)
+  snippet-review.py resolve <review.json> --entry e.json [--at <timestamp>]    (exit 2: it matches no item;
+                                                                                  without --at the entry keeps its own `at`)
   snippet-review.py carry <review.json> --from <earlier decisions.json> [--decisions d.json] --source-id <id>
-  snippet-review.py merge <decisions.json> <new.json>
+  snippet-review.py merge <decisions.json> <new.json>    (new entries are cleaned as the web server does; the ones dropped are listed)
 
 The last five print JSON on stdout and are what the web server calls as functions: the decision logic lives here.
 
@@ -706,14 +707,18 @@ def carry_plan(items, previous, current_done, source_id):
     return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])]
 
 
-def import_check(listed, items):
+def import_check(listed, items, cleaned=None):
     """Why a decisions file cannot be imported for these items: "malformed" (not a list, or an entry of the
     wrong type), "no_match" (no decision that survives cleaning names an item, whether or not it still
-    holds), else None."""
+    holds), else None. With items None only the first is checked. `cleaned` is the list of decisions that
+    survive clean_decision when the caller has it already."""
     if not isinstance(listed, list) or any(malformed(d) for d in listed):
         return "malformed"
-    new = [c for c in map(clean_decision, listed) if c]
-    if not any(same_key(d, i) for d in new for i in items):
+    if items is None:
+        return None
+    if cleaned is None:
+        cleaned = [c for c in map(clean_decision, listed) if c]
+    if not any(same_key(d, i) for d in cleaned for i in items):
         return "no_match"
     return None
 
@@ -722,8 +727,9 @@ def load_decisions(path):
     if not path or not os.path.isfile(path):
         return []
     try:
-        raw = json.load(open(path, encoding="utf-8-sig"))
-    except (OSError, ValueError) as exc:
+        with open(path, encoding="utf-8-sig") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"[snippet-review] WARN: cannot read {path} ({exc}); ignoring it", file=sys.stderr)
         return []
     good = []
@@ -816,8 +822,9 @@ def inline_safe(text, tag):
 
 def read_raw(path):
     try:
-        raw = json.load(open(path, encoding="utf-8-sig"))
-    except (OSError, ValueError) as exc:
+        with open(path, encoding="utf-8-sig") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"[snippet-review] cannot read {path}: {exc}", file=sys.stderr)
         return None
     return raw if isinstance(raw, dict) else None
@@ -1176,19 +1183,48 @@ def read_json_arg(path, what):
     try:
         with open(path, encoding="utf-8-sig") as fh:
             return json.load(fh)
-    except (OSError, ValueError) as exc:
-        print(f"[snippet-review] ERROR: cannot read {what} {path}: {exc}", file=sys.stderr)
+    except (OSError, ValueError, RecursionError) as exc:
+        print(f"[snippet-review] ERROR: cannot read {what} {path}: {exc.__class__.__name__ if isinstance(exc, RecursionError) else exc}", file=sys.stderr)
         return None
 
 
+def item_problem(item):
+    """What an item of a queue lacks that the decision functions read, or None. The web server trusts the
+    queue it wrote itself; a file handed to a subcommand is checked."""
+    if not isinstance(item.get("key"), str):
+        return "key"
+    if item.get("kind") not in ("group", "contest"):
+        return "kind"
+    if item.get("tier") not in ("decide", "auto", "reference"):
+        return "tier"
+    if item["tier"] == "decide" and not isinstance(item.get("reasons"), list):
+        return "reasons"
+    files = item.get("files")
+    if not isinstance(files, list) or not all(isinstance(f, dict) for f in files):
+        return "files"
+    for f in files:
+        if not all(isinstance(f.get(k), str) for k in ("rkey", "akey", "path")):
+            return "files (rkey, akey, path)"
+        if item["kind"] == "contest" and not (f.get("class") in CLASS_RANK and "purl" in f and "name_key" in f
+                                              and "version" in f and isinstance(f.get("licenses"), list)):
+            return "files (class, purl, name_key, version, licenses)"
+    return None
+
+
 def review_items(path):
-    """The items of a review.json (the queue `index` writes), or None when it cannot be read."""
+    """The items of a review.json (the queue `index` writes), or None (and a message naming the first item
+    that lacks a field the commands read) when it cannot be used."""
     doc = read_json_arg(path, "the queue")
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
         if doc is not None:
             print(f"[snippet-review] ERROR: {path} is not a queue (an object with items)", file=sys.stderr)
         return None
-    return [i for i in doc["items"] if isinstance(i, dict)]
+    for n, item in enumerate(doc["items"]):
+        missing = item_problem(item) if isinstance(item, dict) else "an object"
+        if missing:
+            print(f"[snippet-review] ERROR: item {n} of {path} lacks a usable {missing}", file=sys.stderr)
+            return None
+    return doc["items"]
 
 
 def decisions_arg(path, what="decisions file"):
@@ -1266,11 +1302,19 @@ def cmd_merge(args):
     entries, new = decisions_arg(args.decisions), decisions_arg(args.new, "the new decisions")
     if entries is None or new is None:
         return 1
-    if not all(isinstance(d, dict) for d in entries + new):
-        print("[snippet-review] ERROR: every entry must be an object", file=sys.stderr)
-        return 1
-    added = merge_decisions(entries, new)
-    return dump({"entries": entries, "added": added})
+    for n, d in enumerate(entries):
+        if malformed(d):
+            print(f"[snippet-review] ERROR: entry {n} of {args.decisions} is not a decision", file=sys.stderr)
+            return 1
+    kept, dropped = [], []   # the new entries are cleaned as the web server does before it merges them
+    for n, d in enumerate(new):
+        clean = clean_decision(d)
+        if clean:
+            kept.append(clean)
+        else:
+            dropped.append({"index": n, "reason": invalid_reason(d) if isinstance(d, dict) else "malformed"})
+    added = merge_decisions(entries, kept)
+    return dump({"entries": entries, "added": added, "dropped": dropped})
 
 
 def main(argv=None):
