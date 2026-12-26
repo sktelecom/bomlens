@@ -18,7 +18,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 |---|---|
 | `contract` | `name` is `bomlens-engine`, `version` the contract version (semantic versioning, separate from the BomLens version) |
 | `engine` | `version` is the BomLens version built into the image. `image` and `image_digest` repeat `BOMLENS_IMAGE_REF` and `BOMLENS_IMAGE_DIGEST` when the caller passes them; the image cannot see its own reference |
-| `input` | `kind` (`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`, or `unknown` for another mode; `sbom` for a [review](#review-mode) too), the `MODE` it ran in, `target` (the image reference for an image scan; paths are not recorded), and for an image scan `image` (below) |
+| `input` | `kind` (`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`, or `unknown` for another mode; `sbom` for a [review](#review-mode) too, from the next release), the `MODE` it ran in, `target` (the image reference for an image scan; paths are not recorded), and for an image scan `image` (below) |
 | `run` | `status`, `reason`, `started_at`, `ended_at` (UTC), `exit_code` |
 | `steps[]` | one entry per step, in the order they were recorded; a step is recorded when it ends (below) |
 | `tools` | tool name and version: the generator recorded in the SBOM, syft, and Trivy when the vulnerability scan ran |
