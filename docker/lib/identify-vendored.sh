@@ -310,6 +310,8 @@ if [ -n "${SCANOSS_DECISIONS:-}" ] && [ -f "$SCANOSS_DECISIONS" ] && [ "$TRANSFO
     if python3 "$SCRIPT_DIR/snippet-review.py" apply "$COMPS_FILE" "$RAW" "$SCANOSS_DECISIONS" --root "$SRC" > "$WORK/reviewed.json" \
             && jq -e 'type=="array"' "$WORK/reviewed.json" >/dev/null 2>&1; then
         mv "$WORK/reviewed.json" "$COMPS_FILE"
+        # Tell entrypoint.sh the decisions were applied (the result manifest's vendored step).
+        [ -z "${VENDORED_DECISIONS_APPLIED_FILE:-}" ] || echo 1 > "$VENDORED_DECISIONS_APPLIED_FILE" 2>/dev/null || true
     else
         echo "[vendored] WARN: could not apply $SCANOSS_DECISIONS; keeping every match." >&2
     fi

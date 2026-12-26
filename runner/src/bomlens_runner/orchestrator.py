@@ -514,10 +514,12 @@ def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes") -> 
         try:
             fd = _open_in_workspace(scan, Path(value))
             with os.fdopen(fd, "rb") as fh:
+                if os.fstat(fh.fileno()).st_nlink != 1:
+                    raise IsADirectoryError(errno.EMLINK, "a file with another name")
                 data = fh.read(MATCH_DECISIONS_MAX + 1)
         except (OSError, PolicyError):
-            raise PolicyError("the match decisions file is missing, a link, outside the workspace, or not a "
-                              "regular file") from None
+            raise PolicyError("the match decisions file is missing, a link, has another name (a hard link), outside "
+                              "the workspace, or not a regular file") from None
     else:
         raise PolicyError("the match decisions are given as a workspace path or bytes")
     if len(data) > MATCH_DECISIONS_MAX:
@@ -531,31 +533,63 @@ def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes") -> 
     return data
 
 
-def _file_identity(scan: "_Scan", path: Path) -> tuple[int, int, int, int]:
-    """Device, inode, size and modification time of a regular file under the
-    workspace, opened with no link followed. Raises OSError or PolicyError."""
+def _file_identity(scan: "_Scan", path: Path) -> tuple[int, int, int, int, int]:
+    """Device, inode, size, modification time and change time of a regular
+    file under the workspace with one link (no other name can change it),
+    opened with no link followed. A write moves the change time, which a
+    program cannot set back. Raises OSError or PolicyError."""
+    st = _file_stat(scan, path)
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _file_stat(scan: "_Scan", path: Path) -> os.stat_result:
+    """The stat of a regular file under the workspace that has one link."""
     fd = _open_in_workspace(scan, path)
     try:
         st = os.fstat(fd)
     finally:
         os.close(fd)
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+    if st.st_nlink != 1:
+        raise IsADirectoryError(errno.EMLINK, "a file with another name")
+    return st
+
+
+def _readable_by(st: os.stat_result, uid: int | None, gid: int | None) -> bool:
+    """Whether the file's mode lets the container user read it: root, the
+    owner, the group, or anyone. Without a uid (the image's own user) only a
+    file anyone can read counts. Supplementary groups are not known here."""
+    if uid == 0:
+        return True
+    if uid is not None and st.st_uid == uid:
+        return bool(st.st_mode & stat.S_IRUSR)
+    if gid is not None and st.st_gid == gid:
+        return bool(st.st_mode & stat.S_IRGRP)
+    return bool(st.st_mode & stat.S_IROTH)
 
 
 def _check_version_index(scan: "_Scan", path: Path, source: Path) -> tuple[Path, tuple]:
     """The caller's snippet version index, mounted as it is: a regular file
-    under the workspace with no link in its path, outside the source tree
-    (stage 1 can write there) and the scan's bomlens folder. Returns the path
-    and the file's identity, which _recheck_version_index compares just
-    before stage 2 is created."""
+    under the workspace with no link in its path and no other name, that
+    stage 2's user can read, outside the source tree, the scan's bomlens
+    folder and every caller_mounts path of a stage 1 role (stage 1 runs as
+    root and can write in them). Returns the path and the file's identity,
+    which _recheck_version_index compares just before stage 2 is created."""
+    from .plan import CALLER_ROLES
     try:
-        identity = _file_identity(scan, path)
+        st = _file_stat(scan, path)
     except (OSError, PolicyError):
-        raise PolicyError(f"mount role {VERSION_INDEX_ROLE} is missing, a link, or not a regular file") from None
+        raise PolicyError(f"mount role {VERSION_INDEX_ROLE} is missing, a link, has another name (a hard link), "
+                          "or is not a regular file") from None
     index = scan.confined(path)
     if _overlaps(index, source) or _overlaps(index, scan.engine_dir):
         raise PolicyError(f"mount role {VERSION_INDEX_ROLE} is in the source or the scan's bomlens folder")
-    return index, identity
+    for role, other in scan.policy.caller_mounts.items():
+        if role in CALLER_ROLES and isinstance(other, (str, os.PathLike)) \
+                and _overlaps(index, Path(os.path.abspath(other))):
+            raise PolicyError(f"mount role {VERSION_INDEX_ROLE} is in or holds the {role} mount")
+    if not _readable_by(st, scan.policy.uid, scan.policy.gid):
+        raise PolicyError(f"mount role {VERSION_INDEX_ROLE} cannot be read by the user stage 2 runs as")
+    return index, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
 def _recheck_version_index(scan: "_Scan", index: Path, identity: tuple) -> None:
@@ -677,6 +711,9 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
     if decisions is not None:
         decisions_copy = scan.fresh(scan.engine_dir / "inputs") / Path(MATCH_DECISIONS_COPY).name
         write_new_file(decisions_copy, decisions)
+        # Stage 2 runs as uid, or as the image's own user when there is none:
+        # the copy, in the scan's own folder, is readable by all of them.
+        os.chmod(decisions_copy, 0o644)
         result_sha = hashlib.sha256(decisions).hexdigest()
     else:
         result_sha = None
@@ -802,14 +839,31 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
         _reset_ownership(scan, source)
 
 
+def _contract_at_least(version: str | None, want: tuple[int, int]) -> bool:
+    m = re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)?(?:[-+].*)?", version or "")
+    return bool(m) and (int(m.group(1)), int(m.group(2))) >= want
+
+
 def _check_match_decisions(result: RunResult) -> None:
-    """An engine that reports the decisions file it read (contract 1.7.0, on
-    the vendored step) must report the copy the runner gave it."""
+    """The decisions file the runner gave stage 2 must be the one the engine
+    reports on the vendored step (contract 1.7.0). From 1.7.0 on, a vendored
+    step that is ok must report it, and as applied: an engine that says
+    nothing about the file, or did not apply it, is not read as a pass."""
     if result.manifest is None or result.match_decisions_sha256 is None:
         return
+    reporting = _contract_at_least(result.manifest.contract_version, (1, 7))
     for step in result.manifest.steps:
-        if step.id == "vendored" and step.match_decisions_sha256 not in (None, result.match_decisions_sha256):
+        if step.id != "vendored":
+            continue
+        if step.match_decisions_sha256 is None:
+            if reporting and step.status == "ok":
+                raise ContractError("the engine ran the source match and did not report the match decisions file "
+                                    "the runner gave it")
+            continue
+        if step.match_decisions_sha256 != result.match_decisions_sha256:
             raise ContractError("the engine reports another match decisions file than the one the runner gave it")
+        if step.status == "ok" and step.match_decisions_applied is not True:
+            raise ContractError("the engine reports the source match as ok without applying the match decisions file")
 
 
 def _read_plan_json(plan_dir: Path) -> bytes:

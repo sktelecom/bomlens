@@ -192,7 +192,8 @@ class SourceScan(Base):
         self.assertEqual(s2.env["SCANOSS_DECISIONS"], MATCH_DECISIONS_TARGET)
         copy = self.ws.root / mount.subpath
         self.assertEqual(json.loads(copy.read_text()), DECISIONS)
-        self.assertEqual(os.stat(copy).st_mode & 0o777, 0o600)
+        # Stage 2 may run as the image's own user: the copy is readable by it.
+        self.assertEqual(os.stat(copy).st_mode & 0o777, 0o644)
         for component in ("engine-plan", "engine-stage1"):
             self.assertFalse(any(m.target.startswith("/vendored-in") for m in self.backend.spec(component).mounts))
 
@@ -282,7 +283,7 @@ class SourceScan(Base):
         self.assertEqual((self.ws.root / mount.subpath).read_bytes(), data)
         self.assertEqual(result.match_decisions_sha256, hashlib.sha256(data).hexdigest())
 
-    def engine_reports(self, sha):
+    def engine_reports(self, sha, applied=True, status="ok", version="1.7.0"):
         original = self.backend.run
 
         def run(spec, on_line, cancelled):
@@ -290,10 +291,14 @@ class SourceScan(Base):
             if spec.component == "engine-stage2":
                 out = self.backend.local(spec, "/host-output")
                 doc = json.loads((out / "bomlens-result.json").read_text())
-                doc["contract"]["version"] = "1.7.0"
-                doc["steps"].append({"id": "vendored", "status": "ok", "reason": None, "stage": 2,
-                                     "started_at": "2026-11-16T00:00:00Z", "ended_at": "2026-11-16T00:00:10Z",
-                                     "match_decisions": {"sha256": sha, "bytes": 2}})
+                doc["contract"]["version"] = version
+                step = {"id": "vendored", "status": status, "reason": None if status == "ok" else "not_applied",
+                        "stage": 2, "started_at": "2026-11-16T00:00:00Z", "ended_at": "2026-11-16T00:00:10Z"}
+                if sha is not None:
+                    step["match_decisions"] = {"sha256": sha, "bytes": 2, "applied": applied}
+                doc["steps"].append(step)
+                if status != "ok":
+                    doc["run"]["status"] = "succeeded_degraded"
                 (out / "bomlens-result.json").write_text(json.dumps(doc))
             return outcome
         self.backend.run = run
@@ -303,10 +308,26 @@ class SourceScan(Base):
         self.engine_reports(hashlib.sha256(data).hexdigest())
         result = self.scan(self.policy(), decisions=data)
         step = next(s for s in result.manifest.steps if s.id == "vendored")
-        self.assertEqual(step.match_decisions_sha256, result.match_decisions_sha256)
+        self.assertEqual((step.match_decisions_sha256, step.match_decisions_applied),
+                         (result.match_decisions_sha256, True))
         self.backend = FakeBackend(self.ws.root)
         self.engine_reports("0" * 64)
         with self.assertRaises(ContractError):
+            self.scan(self.policy(), decisions=data)
+
+    def test_an_engine_that_says_nothing_about_the_decisions_is_not_a_pass(self):
+        data = json.dumps(DECISIONS).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        for kw in (dict(sha=None), dict(sha=sha, applied=False)):
+            self.backend = FakeBackend(self.ws.root)
+            self.engine_reports(**kw)
+            with self.assertRaises(ContractError, msg=kw):
+                self.scan(self.policy(), decisions=data)
+        # Not applied and said so (degraded), or an engine before 1.7.0: the result is read as it is.
+        for kw in (dict(sha=sha, applied=False, status="degraded"), dict(sha=None, version="1.6.0"),
+                   dict(sha=None, status="degraded")):
+            self.backend = FakeBackend(self.ws.root)
+            self.engine_reports(**kw)
             self.scan(self.policy(), decisions=data)
 
     def test_the_cli_takes_a_decisions_file(self):
@@ -337,6 +358,64 @@ class SourceScan(Base):
             self.scan(self.policy({"SCANOSS_SNIPPETS": "true"}, mounts={"scanoss-version-index": index}))
         self.assertIn("changed during the scan", str(cm.exception))
         self.assertNotIn("engine-stage2", self.backend.components)
+
+    def test_a_version_index_rewritten_with_its_times_restored_is_refused(self):
+        index = self.index()
+        before = os.stat(index)
+        original = self.backend.run
+
+        def rewrite(spec, on_line, cancelled):
+            if spec.component == "engine-stage1":
+                index.write_bytes(b"SQLite format 3\1")  # the same size
+                os.utime(index, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return original(spec, on_line, cancelled)
+        self.backend.run = rewrite
+        with self.assertRaises(PolicyError):
+            self.scan(self.policy({"SCANOSS_SNIPPETS": "true"}, mounts={"scanoss-version-index": index}))
+        self.assertNotIn("engine-stage2", self.backend.components)
+
+    def test_a_hard_linked_version_index_or_decisions_file_is_refused(self):
+        index = self.index()
+        os.link(index, self.inputs / "other-name.sqlite3")
+        self.refused("scanoss-version-index", index, words="hard link")
+        decisions = self.decisions()
+        os.link(decisions, self.inputs / "other-name.json")
+        self.refused("match-decisions", decisions, words="hard link")
+
+    def test_a_version_index_in_a_stage_1_mount_is_refused(self):
+        cache = self.ws.root / "cache" / "m2"
+        cache.mkdir(parents=True)
+        index = cache / "versions.sqlite3"
+        index.write_bytes(b"SQLite format 3\0")
+        with self.assertRaises(PolicyError) as cm:
+            self.scan(self.policy(mounts={"scanoss-version-index": index, "cache-maven": cache}))
+        self.assertIn("cache-maven", str(cm.exception))
+        self.assertEqual(self.backend.specs, [])
+        # A folder that holds the index is refused too.
+        with self.assertRaises(PolicyError):
+            self.scan(self.policy(mounts={"scanoss-version-index": index, "cache-gradle": self.ws.root / "cache"}))
+
+    def test_a_version_index_stage_2_cannot_read_is_refused(self):
+        index = self.index()
+        os.chmod(index, 0o600)
+        self.refused("scanoss-version-index", index, words="cannot be read")
+        os.chmod(index, 0o644)
+        self.scan(self.policy(mounts={"scanoss-version-index": index}))
+
+    def test_readable_by(self):
+        from bomlens_runner.orchestrator import _readable_by
+
+        class St:
+            def __init__(self, mode, uid=5, gid=6):
+                self.st_mode, self.st_uid, self.st_gid = mode, uid, gid
+        self.assertTrue(_readable_by(St(0o400), 5, 9))
+        self.assertFalse(_readable_by(St(0o044), 5, 6))
+        self.assertTrue(_readable_by(St(0o040), 7, 6))
+        self.assertFalse(_readable_by(St(0o404), 7, 6))
+        self.assertTrue(_readable_by(St(0o004), 7, 8))
+        self.assertTrue(_readable_by(St(0o000), 0, 0))
+        self.assertFalse(_readable_by(St(0o440), None, None))
+        self.assertTrue(_readable_by(St(0o444), None, None))
 
     def test_a_version_index_rewritten_during_the_scan_is_refused(self):
         index = self.index()
@@ -456,6 +535,10 @@ class HostForms(unittest.TestCase):
         self.assertEqual(url_host_forms("https://abc:8443/"), ["abc:8443"])
         self.assertEqual(url_host_forms("https://"), [])
         self.assertEqual(url_host_forms("http://[bad"), [])
+        self.assertEqual(url_host_forms("https://Bücher.Example:8443/api"),
+                         ["bücher.example:8443", "bücher.example", "xn--bcher-kva.example:8443",
+                          "xn--bcher-kva.example"])
+        self.assertEqual(url_host_forms("https://bücher.example/"), ["bücher.example", "xn--bcher-kva.example"])
 
 
 if __name__ == "__main__":

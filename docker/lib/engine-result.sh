@@ -22,6 +22,9 @@
 # shellcheck source=docker/lib/owner-handback.sh
 . "$(dirname "${BASH_SOURCE[0]}")/owner-handback.sh"
 ENGINE_CONTRACT_VERSION="1.7.0"
+# The decisions file of the source match, set by entrypoint.sh for this run
+# only: a value from the environment is never taken.
+ER_MATCH_DECISIONS=""
 ENGINE_RESULT_NAME="bomlens-result.json"
 
 # Every step entrypoint.sh records after generation (run_optional_step,
@@ -430,11 +433,12 @@ er_finish() {
     fi
     case "${BOMLENS_STAGE1_REUSED:-}" in 1|true) reused=true ;; esac
     # The decisions file the source match was given (entrypoint.sh), on the
-    # vendored step: its sha256 and size only.
+    # vendored step: its sha256 and size, and whether it was applied.
     local md="null"
     if [ -n "${ER_MATCH_DECISIONS:-}" ] && jq -e '(.sha256 | type) == "string" and (.sha256 | test("^[0-9a-f]{64}$"))
-            and (.bytes | type) == "number" and .bytes >= 0' <<<"$ER_MATCH_DECISIONS" >/dev/null 2>&1; then
-        md="$(jq -c '{sha256, bytes}' <<<"$ER_MATCH_DECISIONS")"
+            and (.bytes | type) == "number" and .bytes >= 0 and (.applied | type) == "boolean"' \
+            <<<"$ER_MATCH_DECISIONS" >/dev/null 2>&1; then
+        md="$(jq -c '{sha256, bytes, applied}' <<<"$ER_MATCH_DECISIONS")"
     fi
     local s1deg=false
     [ "${ER_STAGE1_DEGRADED:-}" = "true" ] && s1deg=true

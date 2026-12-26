@@ -1429,8 +1429,9 @@ role_of() { ( set +u; . "$ROOT_DIR/docker/lib/engine-result.sh" >/dev/null 2>&1;
     && [ "$(role_of "demo_1.0_match_decisions.json")" = "other" ] \
     && pass "an original kept under a content hash is a match-review.originals file, and a decisions file stays other" \
     || fail "role of a hashed originals file" "$(role_of "demo_1.0_0123456789abcdef0123456789abcdef_match_originals.json")"
-# The decisions file the source match was given is on the vendored step by its sha256 and size,
-# and only when there was one (entrypoint.sh sets ER_MATCH_DECISIONS).
+# The decisions file the source match was given is on the vendored step by its sha256 and size and
+# whether it was applied, and only when there was one (entrypoint.sh sets ER_MATCH_DECISIONS; a value
+# from the environment is dropped when engine-result.sh is read).
 md_manifest() {
     ( set +u; out="$(mktemp -d)"; export HOST_OUTPUT_DIR="$out" SCAN_MODE=SOURCE
       . "$ROOT_DIR/docker/lib/engine-result.sh" >/dev/null 2>&1
@@ -1439,18 +1440,28 @@ md_manifest() {
       er_finish 0; cat "$out/bomlens-result.json"; rm -rf "$out" )
 }
 MDS="$(printf '[]' | sha256sum | cut -d' ' -f1)"
+MDV="{\"sha256\":\"$MDS\",\"bytes\":2,\"applied\":true}"
 MDM="$WORK/match-decisions-manifest.json"
-md_manifest "{\"sha256\":\"$MDS\",\"bytes\":2}" > "$MDM"
-[ "$(jq -c '.steps[] | select(.id == "vendored") | .match_decisions' "$MDM")" = "{\"sha256\":\"$MDS\",\"bytes\":2}" ] \
+md_manifest "$MDV" > "$MDM"
+[ "$(jq -c '.steps[] | select(.id == "vendored") | .match_decisions' "$MDM")" = "$MDV" ] \
     && [ "$(md_manifest "" | jq '[.steps[] | has("match_decisions")] | any')" = false ] \
-    && [ "$(md_manifest '{"sha256":"not-a-hash","bytes":2}' | jq '[.steps[] | has("match_decisions")] | any')" = false ] \
+    && [ "$(md_manifest '{"sha256":"not-a-hash","bytes":2,"applied":true}' | jq '[.steps[] | has("match_decisions")] | any')" = false ] \
+    && [ "$(md_manifest "{\"sha256\":\"$MDS\",\"bytes\":2}" | jq '[.steps[] | has("match_decisions")] | any')" = false ] \
     && [ "$(jq '[.steps[] | select(.id != "vendored") | has("match_decisions")] | any' "$MDM")" = false ] \
-    && pass "the vendored step names the decisions file by sha256 and size, and nothing is added without one" \
+    && pass "the vendored step names the decisions file by sha256, size and applied, and nothing is added without one" \
     || fail "match_decisions on the vendored step" "$(jq -c '.steps' "$MDM")"
+forged="$( ( export ER_MATCH_DECISIONS="$MDV"; md_manifest "" ) | jq '[.steps[] | has("match_decisions")] | any')"
+[ "$forged" = false ] && pass "ER_MATCH_DECISIONS from the environment does not reach the manifest" \
+    || fail "a forged ER_MATCH_DECISIONS reached the manifest"
 if [ -n "$JSPY" ]; then
     err="$(schema_errors "$MDM")"
     [ -z "$err" ] && pass "a manifest with match_decisions validates against schemas/engine-result-1.json" || fail "schema errors" "$err"
 fi
+# entrypoint.sh: a decisions file that was not applied leaves the vendored step degraded (not_applied).
+grep -q '_vend_status=degraded; _vend_reason=not_applied' "$ROOT_DIR/docker/entrypoint.sh" \
+    && grep -q 'echo 1 > "$VENDORED_DECISIONS_APPLIED_FILE"' "$ROOT_DIR/docker/lib/identify-vendored.sh" \
+    && pass "a decisions file the match did not apply degrades the vendored step" \
+    || fail "the not-applied path of the decisions file is gone"
 # Every role the engine names is one the schema allows.
 missing="$(grep -oE 'echo "[a-z0-9.-]+" ;;' "$ROOT_DIR/docker/lib/engine-result.sh" | sed 's/echo "\(.*\)" ;;/\1/' \
     | while read -r r; do jq -e --arg r "$r" '.properties.outputs.items.properties.role.enum | index($r)' "$SCHEMA" >/dev/null || echo "$r"; done)"

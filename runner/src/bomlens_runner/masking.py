@@ -171,7 +171,8 @@ def url_host_forms(value: str) -> list[str]:
     """The host of an address, as the engine prints it in a warning about the
     match service (host_of in docker/lib/scanoss_client.py): lower case, no
     trailing dot, an IPv6 address in brackets, and the port when it is not
-    the scheme's default; also the host alone without a port. A value
+    the scheme's default; also the host alone without a port, and for a
+    host outside ASCII its IDNA (punycode) form in the same ways. A value
     without a scheme is read as https. Each form of MIN_VALUE_LENGTH or more;
     a shorter host would hide unrelated text."""
     text = value.strip()
@@ -183,11 +184,20 @@ def url_host_forms(value: str) -> list[str]:
     host = (host or "").rstrip(".")
     if not host:
         return []
-    if ":" in host:
-        host = f"[{host}]"
-    out = [host]
-    if port is not None and port != {"https": 443, "http": 80}.get(parts.scheme):
-        out.insert(0, f"{host}:{port}")
+    hosts = [f"[{host}]" if ":" in host else host]
+    # A host with letters outside ASCII is sent, and can be printed, in its
+    # IDNA (punycode) form too.
+    if not host.isascii():
+        try:
+            hosts.append(host.encode("idna").decode("ascii").lower())
+        except UnicodeError:
+            pass
+    custom = port is not None and port != {"https": 443, "http": 80}.get(parts.scheme)
+    out = []
+    for h in hosts:
+        if custom:
+            out.append(f"{h}:{port}")
+        out.append(h)
     return [f for f in out if len(f) >= MIN_VALUE_LENGTH]
 
 
