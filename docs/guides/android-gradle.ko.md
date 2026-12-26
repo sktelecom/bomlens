@@ -26,15 +26,15 @@ description: Gradle로 빌드하는 안드로이드 앱을 스캔합니다. 준�
 
 ## 사내망이 HTTPS를 검사하면 어떻게 하나요?
 
-SDK 이미지를 만들 때는 `dl.google.com`에서 안드로이드 명령줄 도구와 플랫폼을 내려받습니다. HTTPS를 검사하는 프록시는 이 통신을 회사 인증서(CA)로 다시 서명하는데, 이미지 빌드는 그 CA를 신뢰하지 않습니다. `SBOM_EXTRA_CA_CERTS`는 스캔 컨테이너에만 적용되고 `docker build`에는 적용되지 않으므로 여기서는 도움이 되지 않습니다. 빌드는 `curl: (60) SSL certificate problem`으로 멈추거나, `[build] ERROR: sdk-install: Android platform ... was not installed`와 함께 `sdkmanager`의 `PKIX path building failed` 줄을 출력하고 멈춥니다. 데스크톱 앱과 `bomlens-ui.bat`의 대화상자도 같은 레시피를 실행하므로 똑같이 실패합니다. 이때는 CA를 넣어 이미지를 직접 빌드하세요.
+SDK 이미지를 만들 때는 `dl.google.com`에서 안드로이드 명령줄 도구와 플랫폼을 내려받습니다. HTTPS를 검사하는 프록시는 이 통신을 사내 CA 인증서로 다시 서명하는데, 이미지 빌드는 그 CA를 신뢰하지 않습니다. `SBOM_EXTRA_CA_CERTS`는 스캔 컨테이너에만 적용되고 `docker build`에는 적용되지 않으므로 여기서는 도움이 되지 않습니다. 빌드는 `curl: (60) SSL certificate problem`으로 멈추거나, `[build] ERROR: sdk-install: Android platform ... was not installed`와 함께 `sdkmanager`의 `PKIX path building failed` 줄을 출력하고 멈춥니다. 데스크톱 앱과 `bomlens-ui.bat`의 대화상자도 같은 레시피를 실행하므로 똑같이 실패합니다. 이때는 CA를 넣어 이미지를 직접 빌드하세요.
 
-1. 레시피 폴더를 복사하고, 회사 CA를 `company-ca.pem` 이름의 PEM 파일로 Dockerfile 옆에 둡니다.
+1. 레시피 폴더를 복사하고, 사내 CA 인증서를 `company-ca.pem` 이름의 PEM 파일로 Dockerfile 옆에 둡니다.
 
    ```bash
    cp -R docker/android my-android-sdk && cp /path/to/company-ca.pem my-android-sdk/
    ```
 
-2. `my-android-sdk/Dockerfile`에서 첫 번째 `RUN`(`unzip`과 `curl`이 있는지 확인하는 줄) 뒤, `RUN mkdir -p "$ANDROID_HOME/cmdline-tools"` 줄 앞에 아래 줄을 추가합니다. 기반 이미지가 Red Hat Enterprise Linux 9이므로 시스템 저장소는 `update-ca-trust`로, 자바 저장소는 `keytool`로 갱신합니다.
+2. `my-android-sdk/Dockerfile`에서 첫 번째 `RUN`(`unzip`과 `curl`이 있는지 확인하는 줄) 뒤, `RUN mkdir -p "$ANDROID_HOME/cmdline-tools"` 줄 앞에 아래 줄을 추가합니다. 기반 이미지가 Red Hat Universal Base Image 9 Minimal이므로 시스템 저장소는 `update-ca-trust`로, 자바 저장소는 `keytool`로 갱신합니다.
 
    ```dockerfile
    COPY company-ca.pem /tmp/company-ca.pem
@@ -64,5 +64,9 @@ Gradle이 release 런타임 클래스패스를 읽기 전에 멈추면 앱의 �
 ```properties
 android.useAndroidX=true
 ```
+
+## R8이 제거하는 라이브러리를 목록에서 뺄 수 있나요?
+
+기본으로 SBOM에는 release 런타임 클래스패스가 담기므로, R8이 release 빌드를 축소할 때 제거하는 라이브러리도 목록에 남을 수 있습니다. `BOMLENS_ANDROID_R8=1`을 지정하면 축소를 켠 release 변형을 R8로 빌드하고, R8이 클래스를 하나도 남기지 않은 라이브러리를 목록에서 뺍니다. 뺀 라이브러리는 `bomlens:excluded-components`에 기록합니다. 축소가 꺼진 변형이거나 빌드가 실패하거나 `BOMLENS_PREP_TIMEOUT` 안에 끝나지 않으면 아무것도 빼지 않습니다. 이 빌드에는 AAPT2가 필요한데 Android Gradle 플러그인은 x86-64 Linux용만 내려받으므로, arm64 SDK 이미지(예: Apple silicon Mac)에서는 실패합니다. 스캔 시간도 늘어납니다.
 
 감지 규칙과 Java 이미지는 [지원 생태계](../reference/ecosystems.ko.md#android)를 보세요.

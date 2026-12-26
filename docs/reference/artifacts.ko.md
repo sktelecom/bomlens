@@ -55,7 +55,7 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 | `{Project}_{Version}_security_epss.json` | 보안보고서를 생성할 때마다 | 취약점별 EPSS 점수와 KEV 여부(오프라인 생성 시 null/false), 보안보고서 우선순위 산정에 사용 |
 | `{Project}_{Version}_completeness.json` | SBOM 스캔마다 | 결과가 얼마나 완전한지(`complete`, `partial`, `unreliable`)와 완전하지 않은 이유. 개요 화면의 안내와 보고서가 이 파일을 읽습니다. 요청한 보안 스캔이 실행되지 않았거나 실패하면(Trivy 오류, 비어 있는 trivy-db 마운트, Trivy 없음) 결과는 `partial`이 되고 사유 `vulnerability-check-failed`와 SBOM 속성 `bomlens:vulnerability-check-failed`가 붙습니다. Trivy 데이터베이스가 오래되기만 한 경우는 해당하지 않고, 보안 검사를 끈 스캔에는 붙지 않습니다 |
 | `{Project}_{Version}_bom.json.sig` | `--sign` | cosign 서명 (`--spdx`와 함께 쓰면 `_bom.spdx.json.sig`도, `--spdx3`와 함께 쓰면 `_bom.spdx-3.0.json.sig`도 생성). AI 스캔에는 `_bom.spdx3.json.sig`도 추가되며, 초안도 서명한다. 서명은 파일의 출처를 보증할 뿐 완성 여부를 뜻하지 않는다 |
-| `{new}_model-diff.json` | `--diff <old.json> <new.json>` | 이미 생성한 SBOM 두 개를 비교한 AI 모델 변동 보고서. 매칭된 모델의 판정·라이선스·해시 변화와, 한쪽 파일에만 있는 컴포넌트를 담는다. 새 쪽 입력 파일 이름을 따르며(`<new>_bom.json` → `<new>_model-diff.json`), `{Project}_{Version}`이 아니다 — `--diff`는 프로젝트나 버전을 따로 받지 않는다 |
+| `{new}_model-diff.json` | `--diff <old.json> <new.json>` | 이미 생성한 SBOM 두 개를 비교한 AI 모델 변동 보고서. 매칭된 모델의 판정·라이선스·해시 변화와, 한쪽 파일에만 있는 모델을 담는다. 새 쪽 입력 파일 이름을 따르며(`<new>_bom.json` → `<new>_model-diff.json`), `{Project}_{Version}`이 아니다 — `--diff`는 프로젝트나 버전을 따로 받지 않는다 |
 
 `{P}`=프로젝트 이름, `{V}`=버전 (특수문자는 `_`로 정규화).
 

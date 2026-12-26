@@ -110,7 +110,7 @@ $SBOM --project telco-gw --version 1.0.0 \
   --conformance-profile skt-submission --generate-only
 ```
 
-Add `--all` to also write the vulnerability report and the open-source notice. For a delivered filesystem no default declaration file is read, so `--components` is always given.
+The vulnerability report and the open-source notice are written by default; add `--all` to also export SPDX 2.3. For a delivered filesystem no default declaration file is read, so `--components` is always given.
 
 The log names what was done with your programs:
 
@@ -147,7 +147,7 @@ $SBOM --project telcod --version 3.2.1 --target ./telcod-src \
   --identify-vendored --generate-only
 ```
 
-A copy of a known project, such as `third_party/zlib-1.2.13`, comes back named after its project (`zlib` 1.2.13) with the upstream purl, and the build's own entry for the same folder is folded into it. See [Identify bundled open source](identify-vendored.md). Open source linked statically from a prebuilt archive is not in the source tree; record it in the declaration from your build scripts.
+A copy of a known project, such as `third_party/zlib-1.2.13`, comes back named after its project (`zlib` 1.2.13) with the upstream purl, and the build's own entry for the same folder is folded into it. See [Identify copied-in open source](identify-vendored.md). Open source linked statically from a prebuilt archive is not in the source tree; record it in the declaration from your build scripts.
 
 ## Check before you submit
 

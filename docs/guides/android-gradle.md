@@ -34,7 +34,7 @@ Building the SDK image downloads the Android command-line tools and platform fro
    cp -R docker/android my-android-sdk && cp /path/to/company-ca.pem my-android-sdk/
    ```
 
-2. In `my-android-sdk/Dockerfile`, add these lines after the first `RUN` (the one that checks for `unzip` and `curl`) and before the `RUN mkdir -p "$ANDROID_HOME/cmdline-tools"` line. The base image is Red Hat Enterprise Linux 9, so the system store is updated with `update-ca-trust` and the Java store with `keytool`:
+2. In `my-android-sdk/Dockerfile`, add these lines after the first `RUN` (the one that checks for `unzip` and `curl`) and before the `RUN mkdir -p "$ANDROID_HOME/cmdline-tools"` line. The base image is Red Hat Universal Base Image 9 Minimal, so the system store is updated with `update-ca-trust` and the Java store with `keytool`:
 
    ```dockerfile
    COPY company-ca.pem /tmp/company-ca.pem
@@ -64,5 +64,9 @@ A common cause is a project without `android.useAndroidX=true`. Android Studio w
 ```properties
 android.useAndroidX=true
 ```
+
+## Can the scan leave out libraries that R8 removes?
+
+By default the SBOM lists the release runtime classpath, so a library that R8 removes when it shrinks the release build can still be listed. Set `BOMLENS_ANDROID_R8=1` to build the minified release variant with R8 and leave out each library none of whose classes R8 keeps; they are recorded in `bomlens:excluded-components`. When minification is off, or the build fails or does not finish within `BOMLENS_PREP_TIMEOUT`, nothing is left out. The build needs AAPT2, which the Android Gradle plugin downloads for x86-64 Linux only, so it fails in the arm64 SDK image (an Apple silicon Mac, for example), and it makes the scan take longer.
 
 For the detection rules and the Java images, see [Ecosystems](../reference/ecosystems.md#android).
