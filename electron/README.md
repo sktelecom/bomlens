@@ -42,12 +42,12 @@ verified without Electron.
 This is the screen you see on startup. It shows progress as a log and
 switches to the UI once everything is ready.
 
-![Desktop app startup screen](../docs/images/desktop-startup.png)
+![Desktop app startup screen](../docs/images/desktop-startup-en.png)
 
 If Docker is missing or not running, the app shows a guidance screen instead
 of scanning.
 
-![Guidance screen when Docker is missing](../docs/images/desktop-docker-missing.png)
+![Guidance screen when Docker is missing](../docs/images/desktop-docker-missing-en.png)
 
 ## Development
 
@@ -87,6 +87,8 @@ follows `package.json`'s `name` field rather than `productName`, so both the
 packaged app and `npm start` development runs write to the same location:
 `%APPDATA%\sbom-generator-desktop\startup.log` on Windows,
 `~/Library/Application Support/sbom-generator-desktop/startup.log` on macOS.
+
+The screenshots above come from `electron/tests/capture.spec.ts`. To regenerate them, run the Desktop workflow by hand with `capture_screens` set (`gh workflow run desktop.yml -f capture_screens=true`), download the `desktop-screenshots` artifact and commit the PNGs under `docs/images/`. It runs on macOS at 2x, like the committed images.
 
 ## Building (installer)
 

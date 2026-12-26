@@ -69,6 +69,8 @@ Electron의 `app.getName()`은 `productName`이 아니라 `package.json`의 `nam
 `%APPDATA%\sbom-generator-desktop\startup.log`, macOS
 `~/Library/Application Support/sbom-generator-desktop/startup.log`.
 
+위 화면 사진은 `electron/tests/capture.spec.ts`로 만든다. 다시 만들려면 `capture_screens`를 켜고 Desktop 워크플로를 직접 실행한 뒤(`gh workflow run desktop.yml -f capture_screens=true`), `desktop-screenshots` 아티팩트를 받아 `docs/images/` 아래 PNG를 커밋한다. 지금 커밋된 사진과 같도록 macOS에서 2배율로 찍는다.
+
 ## 빌드 (인스톨러)
 
 ```bash

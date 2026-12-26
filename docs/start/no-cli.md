@@ -40,7 +40,7 @@ There are two paths. The desktop app is the simplest, so it is recommended.
 
 ![The desktop app startup screen, showing image download and preparation progress](../images/desktop-startup-en.png)
 
-![The guidance screen the app shows when Docker is missing, captured on a Korean-language system: the title "Docker가 필요합니다" means "Docker is required", and the buttons "다시 확인" and "로그 폴더 열기" mean Check again and Open log folder](../images/desktop-docker-missing.png)
+![The guidance screen the app shows when Docker is missing, with install options for macOS and the Check again and Open log folder buttons](../images/desktop-docker-missing-en.png)
 
 Now go to [Scan and get the notice](#scan-and-get-the-notice) below.
 

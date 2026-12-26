@@ -28,7 +28,8 @@ for (const { lang, file } of SHOTS) {
   test(`capture the start screen (${lang})`, async () => {
     test.skip(process.env.SBOM_CAPTURE !== "1", "opt-in via SBOM_CAPTURE=1");
     const app = await electron.launch({
-      args: [appRoot],
+      // 2x like a Retina display, so the shots stay sharp in the docs.
+      args: [appRoot, "--force-device-scale-factor=2"],
       // SBOM_SMOKE_SCREEN=pulling seeds the step list mid-download with fixed numbers
       // (main.mjs), so the shot is the first-run screen and is the same on every run.
       env: { ...process.env, SBOM_SMOKE: "1", SBOM_SMOKE_SCREEN: "pulling", SBOM_LANG: lang },
@@ -47,23 +48,30 @@ for (const { lang, file } of SHOTS) {
   });
 }
 
-// Regenerates the Docker-missing guidance screenshot (docs/images/
-// desktop-docker-missing.png), used unchanged by both the en and ko docs.
+// Regenerates the Docker-missing guidance screenshots (docs/images/
+// desktop-docker-missing.png ko, desktop-docker-missing-en.png en).
 // SBOM_SMOKE_SCREEN=docker-missing (main.mjs) seeds the screen directly
 // instead of waiting on a real Docker check, so this is deterministic like
 // the start-screen shots above.
-test("capture the Docker-missing screen", async () => {
-  test.skip(process.env.SBOM_CAPTURE !== "1", "opt-in via SBOM_CAPTURE=1");
-  const app = await electron.launch({
-    args: [appRoot],
-    env: { ...process.env, SBOM_SMOKE: "1", SBOM_SMOKE_SCREEN: "docker-missing", SBOM_LANG: "ko" },
+const DOCKER_MISSING_SHOTS: Array<{ lang: "en" | "ko"; file: string }> = [
+  { lang: "ko", file: "desktop-docker-missing.png" },
+  { lang: "en", file: "desktop-docker-missing-en.png" },
+];
+
+for (const { lang, file } of DOCKER_MISSING_SHOTS) {
+  test(`capture the Docker-missing screen (${lang})`, async () => {
+    test.skip(process.env.SBOM_CAPTURE !== "1", "opt-in via SBOM_CAPTURE=1");
+    const app = await electron.launch({
+      args: [appRoot, "--force-device-scale-factor=2"],
+      env: { ...process.env, SBOM_SMOKE: "1", SBOM_SMOKE_SCREEN: "docker-missing", SBOM_LANG: lang },
+    });
+    try {
+      const win = await app.firstWindow();
+      await win.locator("#version").waitFor();
+      await win.mouse.move(0, 0);
+      await win.screenshot({ path: path.join(imagesDir, file) });
+    } finally {
+      await app.close();
+    }
   });
-  try {
-    const win = await app.firstWindow();
-    await win.locator("#version").waitFor();
-    await win.mouse.move(0, 0);
-    await win.screenshot({ path: path.join(imagesDir, "desktop-docker-missing.png") });
-  } finally {
-    await app.close();
-  }
-});
+}
