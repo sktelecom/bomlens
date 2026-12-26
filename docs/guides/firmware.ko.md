@@ -79,7 +79,7 @@ gcc가 컴파일한 결과물의 `.comment` 섹션에 남기는 표시(`GCC: (GN
 
 바이너리나 펌웨어의 패키지 데이터베이스에서 읽은 컴포넌트에는 purl이 없거나, `pkg:generic` 또는 `pkg:opkg` purl이 붙습니다. 어느 것도 프로젝트를 가리키지 않으므로, purl로 컴포넌트를 조회하는 도구는 이름과 버전이 맞아도 그 컴포넌트를 식별하지 못합니다. Yocto 빌드가 남긴 기록에서 읽은 컴포넌트도 마찬가지입니다. 펌웨어, 루트 파일시스템, 바이너리 스캔과 Yocto 빌드의 기록에서 읽은 SBOM(`--target`으로 지정한 Yocto 빌드 디렉터리, 또는 `--analyze`로 넘긴 그 빌드의 SPDX나 매니페스트)에서 BomLens는 프로젝트의 upstream 소스 저장소와 릴리스 태그로 purl을 붙입니다. 예를 들어 `pkg:github/mirror/busybox@1_22_1`, `pkg:github/gregkh/linux@v3.10.18`, `pkg:sourceforge/boa@0.94.13`, `pkg:gnu/readline@5.2`입니다.
 
-저장소와 태그 표기를 확인한 프로젝트만 담은 변환표로 바꾸므로, 변환표에 없는 컴포넌트는 원래 식별자를 그대로 둡니다. 버전, CPE, 식별 근거는 바꾸지 않으므로 이를 근거로 찾은 CVE도 보고서에 그대로 남습니다. 새 purl에는 `bomlens:purlSource = upstream-map`이 붙고, 바꾸기 전 purl은 `bomlens:originalPurl`에 남습니다. 끄려면 `ENRICH_UPSTREAM_PURL=false`를 설정합니다. 다루는 프로젝트와 찾는 규칙은 [입력 유형별 파이프라인](../concepts/pipeline-by-input.ko.md#upstream-저장소-purl)에 있습니다. 이 SBOM을 나중에 `--analyze`에 넘기면, `--analyze-cpe-index`로 이 컴포넌트를 같은 인덱스와 대조할 수 있습니다([자세히](reports.ko.md)).
+저장소와 태그 표기를 확인한 프로젝트만 담은 변환표로 바꾸므로, 변환표에 없는 컴포넌트는 원래 식별자를 그대로 둡니다. 버전, CPE, 식별 근거는 바꾸지 않으므로 이를 근거로 찾은 CVE도 보고서에 그대로 남습니다. 새 purl에는 `bomlens:purlSource = upstream-map`이 붙고, 바꾸기 전 purl은 `bomlens:originalPurl`에 남습니다. 끄려면 `ENRICH_UPSTREAM_PURL=false`를 설정합니다. 다루는 프로젝트와 찾는 규칙은 [입력 형태별 파이프라인](../concepts/pipeline-by-input.ko.md#upstream-저장소-purl)에 있습니다. 이 SBOM을 나중에 `--analyze`에 넘기면, `--analyze-cpe-index`로 이 컴포넌트를 같은 인덱스와 대조할 수 있습니다([자세히](reports.ko.md)).
 
 ## 스캔이 읽지 못한 버전 채우기
 
@@ -125,7 +125,7 @@ python3 docker/lib/binarykb.py build --kb kb.csv --bg ./background-tarballs \
 
 소스가 디스크에 한꺼번에 들어가지 않으면 나눠 받은 묶음마다 `binarykb.py extract --cache DIR --jobs N --kb part.csv`를 실행하고 그 tarball을 지운 다음, `--cache DIR`로 빌드합니다. tarball 경로 자리에 `sha256:<hex>:<path>`를 적으면 해시가 다른 파일은 읽지 않고, 파일을 지운 뒤에는 캐시 항목을 쓰므로 같은 `kb.csv`를 두 단계에 그대로 씁니다. 배경 목록과 참조 목록의 형식은 파일 맨 위에 있습니다. 배경 그룹의 순서는 `--bg` 인자 순서가 아니라 디렉터리나 목록 파일의 이름이 정하고 결과에 영향을 주므로, `01.list`, `02.list`처럼 번호를 붙입니다.
 
-`--bg` 폴더에는 보고하지 않을 패키지의 tarball, 특히 스캔 대상의 이웃(C 라이브러리, 셸 도구, 공유기의 자체 데몬)을 넣습니다. 이웃이 없는 베이스는 코드만 공유하는 다른 프로그램을 컴포넌트로 보고합니다. 베이스에서 맞는 릴리스가 정확히 하나일 때만 `version`을 씁니다. 그렇지 않으면 후보만 적고 취약점은 대조하지 않으며, 그 컴포넌트는 위의 버전 보충용 템플릿에 들어갑니다. 빌드 옵션, 판정 기준값, 결과에 붙는 모든 항목은 [입력 유형별 파이프라인](../concepts/pipeline-by-input.ko.md#바이너리-지식-베이스)에 있습니다.
+`--bg` 폴더에는 보고하지 않을 패키지의 tarball, 특히 스캔 대상의 이웃(C 라이브러리, 셸 도구, 공유기의 자체 데몬)을 넣습니다. 이웃이 없는 베이스는 코드만 공유하는 다른 프로그램을 컴포넌트로 보고합니다. 베이스에서 맞는 릴리스가 정확히 하나일 때만 `version`을 씁니다. 그렇지 않으면 후보만 적고 취약점은 대조하지 않으며, 그 컴포넌트는 위의 버전 보충용 템플릿에 들어갑니다. 빌드 옵션, 판정 기준값, 결과에 붙는 모든 항목은 [입력 형태별 파이프라인](../concepts/pipeline-by-input.ko.md#바이너리-지식-베이스)에 있습니다.
 
 한 프로젝트가 다른 프로젝트의 코드를 복사 규칙으로는 읽을 수 없는 이름과 비율로 담고 있으면, `binarykb.py build --declared-copies <파일>`에 `component`, `path`, `original`과 선택 열 `versions`를 탭으로 구분해 적어 줍니다. 그 컴포넌트의 지정한 파일은 원본이 가진 문자열만 내놓으며, 빌드 로그가 행마다 제거한 문자열 수를 알려 줍니다. 복사 규칙이 문자열을 가진 모든 컴포넌트에서 가져가는 문자열은 `bg:copies` 아래에 남으므로 어떤 점수도 바뀌지 않습니다. 규칙 전체는 [입력 형태별 파이프라인](../concepts/pipeline-by-input.ko.md#바이너리-지식-베이스)에 있습니다.
 
@@ -150,7 +150,7 @@ python3 docker/lib/binary-kb-review.py device-fw_1.0.0/device-fw_1.0.0_bom.json 
 
 ## CVE 대조 방식
 
-Trivy는 컴포넌트를 패키지 PURL로 대조하며, 다른 스캔과 마찬가지로 스캔할 때 데이터베이스를 내려받습니다. 패키지 PURL이 없는 컴포넌트(PURL이 없거나 `pkg:generic`, `pkg:opkg`, 또는 `pkg:github`처럼 소스 저장소를 가리키는 경우)는 CPE를 이미지에 들어 있는 NVD CPE 인덱스(`cpe_match.sqlite`)와 대조하고, 찾은 CVE를 같은 보안 보고서에 합칩니다. 이 대조는 펌웨어, 루트 파일시스템, 바이너리 스캔과 Yocto SPDX 2.2 아카이브(`<image>.spdx.tar.zst`)에서 보안 보고서를 만들 때(기본값) CPE를 붙이는 단계가 모두 끝난 뒤 한 번 실행됩니다. 그래서 시그니처 검사기가 CPE를 붙인 컴포넌트뿐 아니라, BomLens가 관리하는 이름별 CPE 목록(`cpe-name-map.json`)으로 이름과 버전에서 CPE를 얻은 컴포넌트(예: OpenSSH, BusyBox)도 대조합니다. Yocto 빌드에서의 세부 동작과 이 대조를 끄는 설정은 [입력 유형별 파이프라인](../concepts/pipeline-by-input.ko.md#cpe로-cve-대조하기)에 있습니다.
+Trivy는 컴포넌트를 패키지 PURL로 대조하며, 다른 스캔과 마찬가지로 스캔할 때 데이터베이스를 내려받습니다. 패키지 PURL이 없는 컴포넌트(PURL이 없거나 `pkg:generic`, `pkg:opkg`, 또는 `pkg:github`처럼 소스 저장소를 가리키는 경우)는 CPE를 이미지에 들어 있는 NVD CPE 인덱스(`cpe_match.sqlite`)와 대조하고, 찾은 CVE를 같은 보안 보고서에 합칩니다. 이 대조는 펌웨어, 루트 파일시스템, 바이너리 스캔과 Yocto SPDX 2.2 아카이브(`<image>.spdx.tar.zst`)에서 보안 보고서를 만들 때(기본값) CPE를 붙이는 단계가 모두 끝난 뒤 한 번 실행됩니다. 그래서 시그니처 검사기가 CPE를 붙인 컴포넌트뿐 아니라, BomLens가 관리하는 이름별 CPE 목록(`cpe-name-map.json`)으로 이름과 버전에서 CPE를 얻은 컴포넌트(예: OpenSSH, BusyBox)도 대조합니다. Yocto 빌드에서의 세부 동작과 이 대조를 끄는 설정은 [입력 형태별 파이프라인](../concepts/pipeline-by-input.ko.md#cpe로-cve-대조하기)에 있습니다.
 
 인덱스는 이미지를 빌드할 때 NVD 데이터에서 추려 만들므로, 대조에는 네트워크도 NVD API 키도 필요 없고 데이터는 이미지를 빌드한 시점 기준입니다. 새 릴리스를 쓰면 인덱스도 새것이 됩니다.
 
