@@ -48,6 +48,8 @@ export interface SourceSnapshot {
   totals: SnapshotTotals;
   files: SnapshotFile[];
   links: SnapshotLink[];
+  // Earlier BomLens result folders a source scan left out, by path.
+  resultFolders: string[];
 }
 
 function num(v: unknown): number {
@@ -81,6 +83,12 @@ export function parseSnapshot(raw: unknown): SourceSnapshot {
     if (typeof l.path !== "string" || !l.path) continue;
     links.push({ path: l.path, target: typeof l.target === "string" ? l.target : "" });
   }
+  const rawFolders = Array.isArray(obj.resultFolders) ? obj.resultFolders : [];
+  const resultFolders: string[] = [];
+  for (const entry of rawFolders) {
+    const p = ((entry ?? {}) as Record<string, unknown>).path;
+    if (typeof p === "string" && p) resultFolders.push(p);
+  }
   const rawTotals = (obj.totals ?? {}) as Record<string, unknown>;
   return {
     root: typeof obj.root === "string" ? obj.root : "",
@@ -96,6 +104,7 @@ export function parseSnapshot(raw: unknown): SourceSnapshot {
     },
     files,
     links,
+    resultFolders,
   };
 }
 

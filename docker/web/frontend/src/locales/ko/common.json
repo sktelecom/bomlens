@@ -1079,6 +1079,7 @@
     "paneLabel": "파일 내용",
     "selectPrompt": "파일을 고르면 스캔한 내용을 볼 수 있습니다.",
     "summaryOmitted": "{{count}}개는 담지 않았습니다(바이너리이거나 저장 한도를 넘었습니다).",
+    "summaryResultFolders": "이전 BomLens 결과 폴더의 파일 {{count}}개는 담지 않았습니다: {{folders}}.",
     "lines": "{{count}}줄",
     "truncated": "일부만 표시",
     "truncatedFoot": "이 파일의 나머지 부분은 저장 한도를 넘어 담지 않았습니다.",

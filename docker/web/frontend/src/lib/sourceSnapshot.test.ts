@@ -72,8 +72,14 @@ describe("parseSnapshot", () => {
   });
 
   it("reads the files left out in earlier result folders", () => {
-    const s = parseSnapshot({ ...raw, totals: { ...raw.totals, skippedResultFolders: 21 } });
+    const s = parseSnapshot({
+      ...raw,
+      resultFolders: [{ path: "MyApp_1.0.0", files: 21 }, { files: 2 }, "x"],
+      totals: { ...raw.totals, skippedResultFolders: 21 },
+    });
     expect(s.totals.skippedResultFolders).toBe(21);
+    expect(s.resultFolders).toEqual(["MyApp_1.0.0"]);
+    expect(parseSnapshot(raw).resultFolders).toEqual([]);
   });
 
   it("falls back to the captured count when totals.files is absent", () => {
