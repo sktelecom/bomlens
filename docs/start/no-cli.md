@@ -4,7 +4,7 @@ description: Install the desktop app and turn source code into an SBOM and an op
 
 # Quick start without the command line
 
-On Windows you do not need to type any command. On macOS one Terminal command is needed until the app is signed. On Linux there is no desktop app; start the web UI with one command, `bomlens.sh --ui`, as shown in [First scan](first-scan.md#web-ui). This page goes from installing to an SBOM and an open-source notice, with clicks in the desktop app or the browser. If something does not work, see [Troubleshooting](troubleshooting.md).
+On Windows you do not need to type any command. On macOS one Terminal command, on some Apple Silicon Macs two, is needed until the app is signed. On Linux there is no desktop app; start the web UI with one command, `bomlens.sh --ui`, as shown in [First scan](first-scan.md#web-ui). This page goes from installing to an SBOM and an open-source notice, with clicks in the desktop app or the browser. If something does not work, see [Troubleshooting](troubleshooting.md).
 
 If you are a supplier submitting the SBOM to SK Telecom, see [Submitting an SBOM you made](../guides/supplier-sbom.md#submitting-an-sbom-you-made) before you scan.
 
@@ -48,7 +48,7 @@ Now go to [Scan and get the notice](#scan-and-get-the-notice) below.
 
 ### Path B: ZIP and double-click batch file (alternative)
 
-If you prefer a script over the desktop app, this path works too.
+This path is for Windows only, since it uses a `.bat` file. If you prefer a script over the desktop app, it works too. On macOS, use Path A; on Linux, start the web UI with `bomlens.sh --ui` as shown in [First scan](first-scan.md#web-ui).
 
 1. **Install a Docker engine**. Same as step 1 of Path A.
 2. **Download the tool**. On the [latest release page](https://github.com/sktelecom/bomlens/releases/latest), download `bomlens-cli-windows.zip` from the assets and unzip it. You should see a `scripts` folder inside the unzipped folder. (The green Code button on the repository page also gives you a ZIP, but that one is an unreleased snapshot of the current source, not a tagged release.)

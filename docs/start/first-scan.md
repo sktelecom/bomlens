@@ -4,7 +4,7 @@ description: "Install BomLens and generate your first SBOM. The fastest path nee
 
 # First scan
 
-From install to your first [SBOM](../concepts/what-is-sbom.md), step by step. There are three ways in, and only the first needs no command line: the desktop app (Windows and macOS). The web UI (any system, including Linux) starts with one command, or with a double-click on `bomlens-ui.bat` on Windows. The command line is for automation and CI.
+From install to your first [SBOM](../concepts/what-is-sbom.md), step by step. There are three ways in. The desktop app (Windows and macOS) needs no command line. The web UI (any system, including Linux) starts with one command, or on Windows with a double-click on `bomlens-ui.bat`, which needs no command line either. The command line is for automation and CI.
 
 > Before you start: BomLens runs on a Docker engine that you install yourself ([Requirements](#requirements) below). The first scan downloads the scanner image (about 1.4 GB) and a language image (2.9 to 16 GB), so keep about 10 GB free in the Docker engine for most languages, and up to about 20 GB for .NET or the all-in-one image (the script stops before a download when free space is less than the image size plus 2 GB). Allow a few minutes to tens of minutes. The desktop app and the web UI check that the engine runs and pull the images for you. Results go to `~/sbom-output` in the desktop app and the web UI, and to the folder you run the command in with the command line.
 
@@ -32,7 +32,7 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # run from the folder to 
 
 `bomlens-cli.tar.gz` is the command line of the latest release for Linux, macOS and WSL: the scripts, the license files and the bundled Node.js example. On Windows without WSL, install [Git for Windows](https://git-scm.com/download/win) (the Windows scripts run through its Git Bash) and download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) from the same release instead. The first launch can take a minute or two: the script downloads the scanner image of that release if it is missing, or checks for a newer one, and opens the browser once the server answers. If two minutes pass, it prints `The web UI is still starting`; open `http://localhost:8080` yourself when it is ready. If an archive has no `bomlens` scripts, its release uses the former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`.
 
-Unlike the command line, the web UI saves results to `~/sbom-output` (change it with `--output-dir`), not to the current folder: each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and suggests the next port, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, put `UI_PORT=9090` in `scripts\bomlens.settings.txt` next to `bomlens-ui.bat` instead (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
+Unlike the command line, the web UI saves results to `~/sbom-output` (change it with `--output-dir`, or for `bomlens-ui.bat` with `SBOM_OUTPUT_DIR` in its settings file), not to the current folder: each scan saves to a `{Project}_{Version}/` subfolder under it (details in [Where outputs go](../reference/cli.md#where-outputs-go)). If the port is taken, the script stops before it prints an address and suggests the next port, for example `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. On Windows, `bomlens-ui.bat` moves to the next free port by itself and prints the address it chose. To keep a fixed port there, copy `scripts\bomlens.settings.example.txt` to `scripts\bomlens.settings.txt` and put `UI_PORT=9090` in it (see [Settings file](troubleshooting.md#settings-file-no-command-line-needed)). The Current folder tile scans the folder you started from. For a GitHub URL, ZIP, SBOM, firmware, or Docker image you supply the input in the UI, so any folder works.
 
 ![BomLens web UI: name a project, pick a scan target, and choose what to generate](../images/web-ui-en.png)
 
@@ -49,14 +49,14 @@ Screen layout and per-target details are in the [web UI reference](../reference/
 
 ## Your first SBOM (CLI)
 
-Advanced, for automation and CI. The first run downloads the scanner image and a language image ([sizes](#requirements)), so allow a few minutes to tens of minutes depending on the network. Before a download the script prints the size and stops if the Docker engine has less free space than that plus 2 GB ([sizes and cleanup](../reference/docker-image.md#how-much-disk-do-the-images-take)). A long step prints a `Still running` line every minute, so a quiet terminal is not a hang. The commands below download the archive (skip that if you already extracted it) and scan the bundled Node.js example; point `--target` at your own folder, or drop `--target` to scan the current directory instead.
+Advanced, for automation and CI. The first run downloads the scanner image and, for most projects, a language image ([sizes](#requirements)), so allow a few minutes to tens of minutes depending on the network. Before a download the script prints the size and stops if the Docker engine has less free space than that plus 2 GB ([sizes and cleanup](../reference/docker-image.md#how-much-disk-do-the-images-take)). A long step prints a `Still running` line every minute, so a quiet terminal is not a hang. The commands below download the archive (skip that if you already extracted it) and scan the bundled Node.js example, which has a `package-lock.json` and is read without a build, so only the scanner image is downloaded for it; point `--target` at your own folder, or drop `--target` to scan the current directory instead.
 
 ```bash
 mkdir -p ~/bomlens && cd ~/bomlens
 curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
 ```
 
-Then, from that same `~/bomlens` folder:
+Then, from that same `~/bomlens` folder, with the Docker engine running (`bash scripts/check-setup.sh` checks it; see [Requirements](#requirements)):
 
 <!-- runnable -->
 ```bash
@@ -76,7 +76,7 @@ When the scan ends, the script prints `Analysis Complete!` and a summary that li
 
 To scan a GitHub repository without cloning it, use `--git "https://github.com/org/repo"` in place of `--target`. Other inputs, such as a ZIP source (`--target app.zip`), an existing SBOM (`--analyze sbom.json`) and firmware (`--target dev.bin --firmware`), are in the [input-scenarios guide](../guides/by-input.md), and a Docker image (`--target nginx:alpine`) in its [Docker image](../guides/by-input.md#docker-image) section.
 
-> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it has no effect, since all three are always made there); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to an SBOM management server, TRUSCA or Dependency-Track, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
+> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it has no effect, since all three are always made there); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to an SBOM management server, leave out `--generate-only` and set `API_URL` and `API_KEY`: the SBOM then goes to Dependency-Track, the default, or to TRUSCA with `--trusca <project_id>` added. The steps are in the [upload guide](../guides/upload.md).
 
 ## Understanding the results
 
@@ -186,7 +186,8 @@ Every scan writes `{Project}_{Version}_completeness.json`, and the Overview scre
 |------|-----|
 | Input forms (GitHub, ZIP, SBOM, firmware) | [Input scenarios](../guides/by-input.md) |
 | Notice, security & risk reports, web UI | [Reports guide](../guides/reports.md) |
-| Every option and CI/CD | [CLI reference](../reference/cli.md) |
+| Every option | [CLI reference](../reference/cli.md) |
+| CI/CD pipelines | [Use in CI/CD](../guides/ci-cd.md) |
 | Language example projects | [Ecosystems](../reference/ecosystems.md) |
 | Android, Java, iOS or C/C++ projects | [Android](../guides/android-gradle.md), [Java (Maven)](../guides/java-maven.md), [iOS](../guides/ios-swift.md), [C/C++ and embedded](../guides/identify-vendored.md) |
 | Proxy, company CA and internal repositories | [Company network](../guides/company-network.md) |

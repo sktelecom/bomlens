@@ -4,7 +4,7 @@ description: 데스크톱 앱을 설치해 명령어 없이 소스 코드로 SBO
 
 # 명령줄 없이 빠른 시작
 
-Windows에서는 명령어를 입력할 필요가 없습니다. macOS는 앱이 서명되기 전까지 터미널 명령 한 줄이 필요합니다. Linux용 데스크톱 앱은 없으므로 [첫 스캔](first-scan.ko.md#웹-ui)처럼 명령 한 줄(`bomlens.sh --ui`)로 웹 UI를 시작합니다. 이 문서는 설치부터 SBOM과 오픈소스 고지문을 만들기까지를 데스크톱 앱이나 브라우저 화면에서 클릭만으로 안내합니다. 잘 되지 않으면 [문제 해결](troubleshooting.ko.md)을 보세요.
+Windows에서는 명령어를 입력할 필요가 없습니다. macOS는 앱이 서명되기 전까지 터미널 명령 한 줄이 필요하고, 일부 Apple Silicon Mac에서는 한 줄이 더 필요합니다. Linux용 데스크톱 앱은 없으므로 [첫 스캔](first-scan.ko.md#웹-ui)처럼 명령 한 줄(`bomlens.sh --ui`)로 웹 UI를 시작합니다. 이 문서는 설치부터 SBOM과 오픈소스 고지문을 만들기까지를 데스크톱 앱이나 브라우저 화면에서 클릭만으로 안내합니다. 잘 되지 않으면 [문제 해결](troubleshooting.ko.md)을 보세요.
 
 SK텔레콤에 SBOM을 제출하는 공급사라면 스캔하기 전에 [직접 만든 SBOM을 제출할 때](../guides/supplier-sbom.ko.md#직접-만든-sbom을-제출할-때)를 보세요.
 
@@ -52,7 +52,7 @@ macOS에서는 두 곳이 다릅니다. 1번에서는 같은 사이트에서 mac
 
 ### 방법 B: ZIP과 더블클릭 배치 파일 (대안)
 
-데스크톱 앱 대신 스크립트로 쓰고 싶다면 이 길도 있습니다.
+이 방법은 `.bat` 파일을 쓰므로 Windows 전용입니다. 데스크톱 앱 대신 스크립트로 쓰고 싶다면 이 길도 있습니다. macOS에서는 방법 A를 쓰고, Linux에서는 [첫 스캔](first-scan.ko.md#웹-ui)처럼 `bomlens.sh --ui`로 웹 UI를 시작합니다.
 
 1. **Docker 엔진 설치**. 방법 A의 1번과 같습니다.
 2. **도구 내려받기**. [최신 릴리스 페이지](https://github.com/sktelecom/bomlens/releases/latest)에서
