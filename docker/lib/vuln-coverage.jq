@@ -114,8 +114,14 @@ def vc_commit_like:
   test("^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
   or (test("^[0-9a-fA-F]{7,39}$") and test("[a-fA-F]"));
 
-# A version can be compared only if it holds a digit and is not a commit id;
-# placeholders such as UNKNOWN, "-" or "" cannot.
+# A version can be compared only if it holds a digit; placeholders such as
+# UNKNOWN, "-" or "" cannot. This is what a check by purl needs (Trivy reads
+# the version in the purl, so a component's own version field does not matter
+# beyond this).
+def vc_digit_version: vc_version | test("[0-9]");
+
+# The CPE index (firmware-cpe-match.py) compares the component's version, and
+# never a git commit id, so there a commit-like version is not usable either.
 def vc_usable_version: vc_version | (test("[0-9]") and (vc_commit_like | not));
 
 # A component a Yocto build's cve-check (or its SPDX VEX) judged: every recipe
@@ -160,7 +166,7 @@ def vc_cpe_asked($cpe_matched):
 def vc_unchecked_reason($cpe_matched; $yocto_checked):
   if ($yocto_checked and vc_yocto_component) then empty
   elif vc_class_fingerprint then "class-fingerprint"
-  elif (vc_usable_version | not) then "no-version"
+  elif ((if vc_no_ecosystem_purl then vc_usable_version else vc_digit_version end) | not) then "no-version"
   elif vc_unsupported_ecosystem then "unsupported-ecosystem"
   elif vc_no_ecosystem_purl and ((vc_cpe_asked($cpe_matched) and vc_app_cpe) | not) then (if vc_repository_purl then "repository-purl" else "no-identifier" end)
   else empty end;

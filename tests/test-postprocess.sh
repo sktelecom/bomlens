@@ -2102,7 +2102,11 @@ cat > "$WORK/cpeguard.json" <<'CGBOM'
   { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:openwrt/zlib@1.3.1" },
   { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gnu/zlib@1.3.1" },
   { "type": "library", "name": "zlib", "version": "deadbee" },
-  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gem/zlib@1.3.1" }
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gem/zlib@1.3.1" },
+  { "type": "library", "name": "libxml2", "version": "2.12.0", "purl": "pkg:vscode-extension/x/libxml2@2.12.0" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:PyPI/zlib@1.3.1" },
+  { "type": "library", "name": "nginx", "version": "1.25-alpine", "purl": "pkg:docker/nginx@1.25-alpine" },
+  { "type": "library", "name": "nginx", "version": "1.25", "purl": "pkg:oci/nginx@1.25" }
 ] }
 CGBOM
 bash "$LIB/enrich-cpe.sh" "$WORK/cpeguard.json" >/dev/null 2>&1
@@ -2134,6 +2138,12 @@ $zok && pass "yocto, alpm, conda, openwrt and gnu purls keep the name-map cpe an
 [ "$(cg 13)" = "ABSENT" ] && [ "$(cg 14)" = "ABSENT" ] \
     && pass "a short hex version is a commit id, and a gem named zlib is not the C library" \
     || fail "short hex='$(cg 13)' gem='$(cg 14)'"
+ok=true
+for i in 15 16 17 18; do
+    [ "$(cg $i)" = "ABSENT" ] && [ "$(jq -r --argjson i "$i" '.components[$i].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "ABSENT" ] || { ok=false; echo "  component $i: $(cg $i)"; }
+done
+$ok && pass "vscode-extension, a mixed-case PyPI type, docker and oci purls get no name-list cpe or license" \
+    || fail "a blocked purl type still got a name-list entry"
 [ "$(jq -r '.components[4].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "ABSENT" ] \
     && pass "a pypi package gets no name-list license either" \
     || fail "pypi zlib got a license"

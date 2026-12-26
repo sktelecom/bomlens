@@ -2327,6 +2327,22 @@ AGPY
     rm -rf "$AGW"
 fi
 
+# A commit-like version makes a component unchecked only where the CPE index is
+# the check (no ecosystem purl). Trivy reads a component with an ecosystem purl by
+# its purl, so its own version field does not matter there.
+if [ -f "$ROOT_DIR/docker/lib/vuln-coverage.jq" ]; then
+    vr="$(jq -r "$(cat "$ROOT_DIR/docker/lib/vuln-coverage.jq")"' .[] | "\(.name)=\(vc_unchecked_reason(true) // "checked")"' <<'EOF'
+[{"type":"library","name":"okio","version":"e0dcfb64a1b2c3d4e5f60718293a4b5c6d7e8f90","purl":"pkg:maven/com.squareup.okio/okio@3.10.2"},
+ {"type":"library","name":"grpc-core","version":"e0dcfb64a1b2c3d4e5f60718293a4b5c6d7e8f90","purl":"pkg:maven/io.grpc/grpc-core@1.56.0"},
+ {"type":"library","name":"guava","version":"e0dcfb64a1b2c3d4e5f60718293a4b5c6d7e8f90","purl":"pkg:maven/com.google.guava/guava@33.3.1-android"},
+ {"type":"library","name":"libxml2","version":"e0dcfb64a1b2c3d4e5f60718293a4b5c6d7e8f90","cpe":"cpe:2.3:a:xmlsoft:libxml2:2.9.0:*:*:*:*:*:*:*"}]
+EOF
+)"
+    [ "$vr" = "$(printf 'okio=checked\ngrpc-core=checked\nguava=checked\nlibxml2=no-version')" ] \
+        && pass "a commit-like version leaves an ecosystem-purl component checked and only a CPE-index one unchecked" \
+        || fail "commit-like version classification wrong" "$vr"
+fi
+
 # The matching runs over the final SBOM, after every CPE enrichment step, so a
 # component named by any pass, with a CPE from any step, is offered to it.
 if grep -q 'match-cpe-index.sh" "$OUTPUT_FILE"' "$ROOT_DIR/docker/entrypoint.sh"; then
