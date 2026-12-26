@@ -8,7 +8,6 @@ How to make an SBOM from a Yocto build directory. Point the scan at the build di
 
 ## How a Yocto build is read
 
-
 A Yocto build can produce its own SPDX SBOM, and BomLens reads it with a dedicated parser rather than the generic SPDX path, because a Yocto document carries two things the generic path loses.
 
 To produce one, add the following to `local.conf` and build as usual.
@@ -35,9 +34,9 @@ Then point the scan at the build directory. You do not need to know where the bu
   --target ~/poky/build --generate-only
 ```
 
-The build directory is recognized as one, and the image SBOM it published is analyzed: `tmp/deploy/images/<machine>/<image>.rootfs.spdx.json`, or `tmp-glibc/…` on an OpenEmbedded build. The build tree itself is not walked: scanning it as a directory would report sysroots and native build tools that never ship in the image.
+The build directory is recognized as one, and the image SBOM it published is analyzed: `tmp/deploy/images/<machine>/<image>.rootfs.spdx.json`, or `tmp-glibc/…` on an OpenEmbedded build. The build tree itself is not walked: scanning it as a directory would report sysroots and native build tools that never ship in the image. For the same reason `--firmware` refuses a Yocto build directory, since that option is for a tree already unpacked from an image; drop it and the scan reads what the build recorded.
 
-When several machines or images were built, the most recently written SBOM is analyzed and all the candidates are listed in the log; pass a specific one with `--analyze <file>` to choose another. A build that writes its images somewhere else entirely (a relocated `DEPLOY_DIR`) is not found this way either, so name that document the same way. When all you were sent is the SBOM file, upload it in the web UI or pass it to `--analyze`.
+When several machines or images were built, the most recently written SBOM is analyzed and all the candidates are listed in the log; pass a specific one with `--analyze <file>` to choose another. A build that writes its images somewhere else entirely (a relocated `DEPLOY_DIR`) is not found this way, so name that document the same way. When all you were sent is the SBOM file, upload it in the web UI or pass it to `--analyze`.
 
 The web UI reads the same folder: pick it with the Choose folder tile (mount it first with `--ui --mount ~/poky/build`, or use Add folder… in the desktop app) and the detection runs exactly as it does on the command line.
 
@@ -70,14 +69,14 @@ The build records every package it installed, your in-house recipes and a chip v
 
 ```bash
 ./scripts/bomlens.sh --project my-image --version 1.0.0 \
-  --target ~/poky/build --components meta-example/sbom-declared.cdx.json
+  --target ~/poky/build --components meta-example/sbom-declared.cdx.json --generate-only
 ```
 
 The declaration goes on every package of that recipe installed in the image (`media-daemon` and `media-daemon-cli`, for example). Each keeps the name, version, purl and CPE the build wrote, gets the declared type, supplier, licence (as `concluded`) and `bomlens:origin`, and is marked `bomlens:declared`. The files the SPDX document lists for the package are nested under it with their hashes and file names. Yocto hashes files, not packages: SPDX 3.0 gives SHA-256, and SHA-512 from Yocto 6.1; SPDX 2.2 gives SHA-1 and SHA-256; the manifests give no files. BomLens does not make up a package hash, so under `--conformance-profile bsi-tr-03183-2` a SHA-512 or file name the build did not record, and the file properties no Yocto record gives, are reported as not in the source SBOM, a warning. Under `skt-submission` the first-party exemption from the PURL rows needs a SHA-512, so on a build before 6.1 your packages keep needing a purl (their `pkg:yocto` purl counts as one without an upstream repository). A `third-party` package without a purl is accepted with a name, a version, a supplier and a SHA-256 or SHA-512. If the build recorded no file for it, it is a warning.
 
 The scan fails, naming the recipe, when a declared recipe installed no package in the image; the SBOM written so far is kept as `<Project>_<Version>_bom.refused.json`. A recipe declaration cannot also give `bomlens:artifact`, or the `hashes`, `purl` or `cpe` the build decides. A component with neither a recipe nor a file, such as a blob the device loads at run time, is added as in a source scan, unless it has the name of a package the image installs: that one is declared by its recipe.
 
-A package is matched only by the recipe the build recorded for it (in the SPDX document, or in `license.manifest` for a build without SPDX); one whose recipe was not recorded is not matched by its name, and the refusal names it. A multilib or SDK variant of a recipe (`lib32-media-daemon`, `nativesdk-media-daemon`) is a recipe of its own: declare it separately, and the log warns about any the image installs. Declarations apply to the build directory given with `--target`; `--components` is refused with `--analyze`, since an SBOM passed there is received and is not changed. The web UI cannot declare Yocto recipes yet.
+A package is matched only by the recipe the build recorded for it (in the SPDX document, or in `license.manifest` for a build without SPDX); one whose recipe was not recorded is not matched by its name, and the refusal names it. A multilib or SDK variant of a recipe (`lib32-media-daemon`, `nativesdk-media-daemon`) is a recipe of its own: declare it separately, and the log warns about any the image installs. Declarations apply to the build directory given with `--target`; `--components` is refused with `--analyze`, since an SBOM passed there is received and is not changed. In the web UI, put the file as `sbom-declared.cdx.json` at the root of the build directory and pick the directory with Choose folder; the Read sbom-declared.cdx.json toggle under Result quality turns it off. The UI cannot name another file.
 
 The supplier alone can also come from the build. With SPDX 3.0, set it per recipe in your layer and build again:
 
@@ -114,12 +113,12 @@ Components get the upstream repository purl, as in a firmware scan, for the proj
 
 ## Limits
 
-Two limits are worth knowing before you start.
+Some limits are worth knowing before you start.
 
-SPDX 2.2 is read, but with less in it. Yocto 4.0 (Kirkstone) and 5.0 (Scarthgap) emit SPDX 2.2 by default, and that form is not a document at all: the deploy directory holds one `<image>.spdx.tar.zst` and nothing else. Inside it are the image document, a document per installed package and one per recipe. BomLens reads the archive itself. Measured against the published Yocto 5.0.14 `core-image-minimal`, it yields the same 36 packages the image manifest lists, with their licenses and CPEs. What they do not give is the build's CVE verdicts (only SPDX 3.0 records which CVEs a recipe patched), so with `--security` vulnerabilities are matched from the CPEs against the NVD CPE index in the image (a CPE with vendor `*` by product name across every vendor, so a product name another project shares can bring that project's CVEs), and a CVE the build already patched can appear as open. Pull the image document out of the archive and upload it alone and you get an almost empty result, which is said rather than left to look like a clean scan. When a build directory holds both formats, the SPDX 3.0 document is the one analyzed even if the 2.2 one is newer. An archive passed to `--analyze` gets no conformance check report: it is a bundle of documents rather than a submitted one, so there is nothing to measure against the submission criteria. Found in a build directory, the SBOM read from it is checked instead.
+SPDX 2.2 is read, but with less in it. Yocto 4.0 (Kirkstone) and 5.0 (Scarthgap) emit SPDX 2.2 by default, and that form is not a document at all: the deploy directory holds one `<image>.spdx.tar.zst` and nothing else. Inside it are the image document, a document per installed package and one per recipe. BomLens reads the archive itself. Measured against the published Yocto 5.0.14 `core-image-minimal`, it yields the same 36 packages the image manifest lists, with their licenses and CPEs. What they do not give is the build's CVE verdicts (only SPDX 3.0 records which CVEs a recipe patched), so when the security report runs (by default) vulnerabilities are matched from the CPEs against the NVD CPE index in the image (a CPE with vendor `*` by product name across every vendor, so a product name another project shares can bring that project's CVEs), and a CVE the build already patched can appear as open. Pull the image document out of the archive and upload it alone and you get an almost empty result, which is said rather than left to look like a clean scan. When a build directory holds both formats, the SPDX 3.0 document is the one analyzed even if the 2.2 one is newer. An archive passed to `--analyze` gets no conformance check report: it is a bundle of documents rather than a submitted one, so there is nothing to measure against the submission criteria. Found in a build directory, the SBOM read from it is checked instead.
 
 Conformance checks that depend on PURL will fail. Yocto identifies packages with CPE rather than PURL, so PURL coverage and the checks derived from it cannot pass. The report says how many components carry a CPE instead, and the row cites the baselines that accept either identifier (BSI TR-03183-2 and the US SBOM minimum elements). The verdict is the submission criteria's, not theirs: PURL is required here because the default vulnerability matching keys on it.
 
-Two more required checks behave differently on a Yocto image, for reasons in the document rather than in the tool. The top-level component fails for want of a version: bitbake writes the image package with a name and no `software_packageVersion` (measured on the reference `core-image-minimal`). Scanned from a build directory, the image takes `--version` instead.
+One more required check fails on a Yocto image, for a reason in the document rather than in the tool. The top-level component fails for want of a version: bitbake writes the image package with a name and no `software_packageVersion` (measured on the reference `core-image-minimal`). Scanned from a build directory, the image takes `--version` instead.
 
 Uploads are capped at 100 MB. For scale, the reference `core-image-minimal` document is 15.8 MB with 35 installed packages. A build directory scanned with `--target` reads the file from disk, so the cap does not apply there.
