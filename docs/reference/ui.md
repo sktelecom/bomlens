@@ -1,5 +1,5 @@
 ---
-description: Reference for the BomLens web UI and desktop app: how to launch it, the shell layout, scan targets, and the result sections.
+description: "Reference for the BomLens web UI and desktop app: how to launch it, the shell layout, scan targets, and the result sections."
 ---
 
 # Web UI & desktop app
