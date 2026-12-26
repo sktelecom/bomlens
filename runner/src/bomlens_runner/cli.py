@@ -70,6 +70,15 @@ def _caller_mounts(raw: dict | None) -> dict:
     return out
 
 
+def _capabilities(raw) -> tuple:
+    """root_capabilities: a list of capability names; left out, the runner's own default."""
+    if raw is None:
+        return RunnerPolicy.__dataclass_fields__["root_capabilities"].default
+    if not isinstance(raw, list):
+        raise PolicyError("the policy's root_capabilities is not a list")
+    return tuple(raw)
+
+
 def _mask_values(raw) -> tuple:
     """log_mask_values: a list of strings, or {"env": NAME} to read one from
     the runner's environment, so the policy file need not hold the value."""
@@ -102,11 +111,44 @@ def _env_secret(ref: SecretRef) -> str:
     return value
 
 
+# Every top-level key a policy file can hold. A key outside this set is a
+# misspelling or a field of a newer runner, and ignoring it would run the scan
+# with a setting the caller thinks is in force.
+POLICY_KEYS = frozenset((
+    "images", "workspace", "trivy_db", "trivy_db_subpath", "grype_db", "grype_db_subpath",
+    "stage1_repositories", "stage1_image_prefix", "limits", "timeouts", "uid", "gid",
+    "read_only_root", "stage1_read_only_root", "root_capabilities", "stage2_network", "labels",
+    "stage1_env", "stage2_env", "image_env", "extra_ca_file", "caller_mounts",
+    "deep_license", "deep_cve", "require_caller_config", "log_mask_values",
+    "kubernetes", "docker",
+))
+
+
+def _volume(raw, what: str) -> Volume:
+    if not isinstance(raw, dict) or not isinstance(raw.get("name"), str) or not raw["name"]:
+        raise PolicyError(f"the policy's {what} needs a name")
+    return Volume(raw["name"], Path(raw.get("local_root", "/")))
+
+
+def _dataclass_from(cls, raw, what: str):
+    if not isinstance(raw, dict):
+        raise PolicyError(f"the policy's {what} is not an object")
+    try:
+        return cls(**raw)
+    except TypeError:
+        raise PolicyError(f"the policy's {what} object has an option the runner does not know") from None
+
+
 def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOptions"]:
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise PolicyError("the policy file cannot be read as JSON") from None
+    if not isinstance(doc, dict):
+        raise PolicyError("the policy file is not a JSON object")
+    unknown = sorted(str(k) for k in doc if k not in POLICY_KEYS)
+    if unknown:
+        raise PolicyError(f"the policy has a key the runner does not know: {', '.join(unknown)}")
     images = doc.get("images") or {}
     if not images.get("engine") and _release.ENGINE_IMAGE:
         images = {"engine": _release.ENGINE_IMAGE, "deep_license": _release.DEEP_LICENSE_IMAGE or None,
@@ -114,23 +156,28 @@ def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOp
     if not images.get("engine"):
         raise PolicyError("the policy names no engine image")
     ws = doc.get("workspace") or {}
+    if not isinstance(ws, dict):
+        raise PolicyError("the policy's workspace is not an object")
     trivy = doc.get("trivy_db")
     grype = doc.get("grype_db")
     k8s = doc.get("kubernetes") or {}
+    if not isinstance(k8s, dict) or not isinstance(doc.get("docker") or {}, dict):
+        raise PolicyError("the policy's kubernetes and docker settings are not objects")
     policy = RunnerPolicy(
         images=Images.parse(images["engine"], images.get("deep_license"), images.get("deep_cve")),
         workspace=Volume(ws.get("name", ""), Path(ws.get("local_root", "/"))),
-        trivy_db=Volume(trivy["name"], Path(trivy.get("local_root", "/"))) if trivy else None,
+        trivy_db=_volume(trivy, "trivy_db") if trivy else None,
         trivy_db_subpath=doc.get("trivy_db_subpath", ""),
-        grype_db=Volume(grype["name"], Path(grype.get("local_root", "/"))) if grype else None,
+        grype_db=_volume(grype, "grype_db") if grype else None,
         grype_db_subpath=doc.get("grype_db_subpath", ""),
         stage1_repositories=tuple(doc.get("stage1_repositories", ())),
         stage1_image_prefix=doc.get("stage1_image_prefix"),
-        limits=Limits(**doc.get("limits", {})),
-        timeouts=Timeouts(**doc.get("timeouts", {})),
+        limits=_dataclass_from(Limits, doc.get("limits", {}), "limits"),
+        timeouts=_dataclass_from(Timeouts, doc.get("timeouts", {}), "timeouts"),
         uid=doc.get("uid"), gid=doc.get("gid"),
         read_only_root=doc.get("read_only_root", True),
         stage1_read_only_root=doc.get("stage1_read_only_root", True),
+        root_capabilities=_capabilities(doc.get("root_capabilities")),
         stage2_network=doc.get("stage2_network", False),
         labels=doc.get("labels", {}),
         stage1_env=_env(doc.get("stage1_env")), stage2_env=_env(doc.get("stage2_env")),
@@ -202,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise PolicyError("--api, --token-file and --ca-file are for Kubernetes; the policy names Docker")
             backend = DockerBackend(options)
         elif args.api:
-            token = args.token_file.read_text(encoding="utf-8").strip() if args.token_file else None
+            try:
+                token = args.token_file.read_text(encoding="utf-8").strip() if args.token_file else None
+            except (OSError, ValueError):
+                raise PolicyError("the token file cannot be read") from None
             api = KubeApi(args.api, token=token, ca_file=args.ca_file, insecure_http=args.api.startswith("http://"))
             backend = KubernetesBackend(api, options)
         else:
