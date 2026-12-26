@@ -102,6 +102,8 @@ fi
 # replaces these two while its sibling container runs, then restores them.
 # shellcheck source=docker/lib/engine-result.sh
 . "$LIBDIR/engine-result.sh"
+# shellcheck source=docker/lib/match-decisions.sh
+. "$LIBDIR/match-decisions.sh"
 er_init
 # Run-scoped files of a Yocto build scan (set further down), removed on every
 # way out, a refused declaration included.
@@ -2162,7 +2164,9 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
         export SCANOSS_RAW_OUT="${OUT_PREFIX}_vendored_raw.json"
         rm -f "$SCANOSS_RAW_OUT"
     fi
-    if bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
+    # The decisions file given for this scan, for the vendored step (match-decisions.sh).
+    match_decisions_begin
+    if VENDORED_DECISIONS_APPLIED_FILE="$MD_MARK" bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
         _vend_status=ok
         VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)
         # Reconcile against the package-manager scan before merging: drop vendored
@@ -2187,7 +2191,10 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
             echo "[INFO] no new vendored open source to add (after reconciliation)."
         fi
     fi
-    er_record vendored "$_vend_status" "$([ "$_vend_status" = failed ] && echo failed)" "" "$_vend_started"
+    _vend_reason=""
+    if [ "$_vend_status" = failed ]; then _vend_reason=failed; fi
+    match_decisions_end "$_vend_status" "$_vend_reason" "$VEND_SBOM"
+    er_record vendored "$MD_STATUS" "$MD_REASON" "$MD_DETAIL" "$_vend_started"
     # The review pages and data are written now, while the sources they quote are at hand.
     if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ] && [ -s "${OUT_PREFIX}_vendored_raw.json" ]; then
         bash "$LIBDIR/write-match-review.sh" "$OUT_PREFIX" "$VENDORED_SRC"

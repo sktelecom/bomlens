@@ -77,6 +77,12 @@ CALLER_ROLES = frozenset(MOUNT_ROLES) - PROVIDED_ROLES
 # also come from a Kubernetes Secret key (the .dockerconfigjson of an
 # imagePullSecret).
 IMAGE_SCAN_ROLES = ("registry-auth",)
+# The caller roles stage 2 of a source scan takes for the source match
+# (IDENTIFY_VENDORED), mounted by the runner and never in a plan:
+# scanoss-version-index is a snippet version index (an SQLite file), mounted
+# read-only as it is, from a workspace path only. The decisions file of a
+# review is given per scan (run_source_scan's match_decisions), not here.
+SOURCE_STAGE2_ROLES = ("scanoss-version-index",)
 # The settings files stage 1 reports on (bomlens-stage1-config.json, the
 # manifest's caller_config): SETTINGS_ROLES without the Maven repository.
 CONFIG_REPORT_ROLES = ("maven-settings", "maven-settings-security", "gradle-properties", "gradle-init-script",
@@ -86,7 +92,9 @@ SYSTEM_TARGETS = (
     "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin",
     "/sys", "/usr", "/var",
 )
-RESERVED_TARGETS = ("/tmp", "/trivy-db")
+RESERVED_TARGETS = ("/tmp", "/trivy-db", "/vendored-in")
+# Where stage 2 gets the source match files, as the CLI mounts them.
+SOURCE_MATCH_TARGET = "/vendored-in"
 
 _BUILD_PREP = (
     "BOMLENS_KEEP_BUILD_OUTPUT", "BOMLENS_MAVEN_FULL_GRAPH", "BOMLENS_MAVEN_INCLUDE_PROVIDED", "BOMLENS_ANDROID_FULL_GRAPH",
@@ -250,6 +258,8 @@ def _parse_mount(raw: object, stage: int) -> Mount:
             raise PlanRejected("mount target /trivy-db is reserved")
     elif role == "trivy-db":
         raise PlanRejected("trivy-db must be mounted at /trivy-db")
+    if _under(target, SOURCE_MATCH_TARGET):
+        raise PlanRejected("mount target /vendored-in is reserved")
     if _under(target, "/tmp"):
         under_ok = target != "/tmp" and ((role == "plan-file" and stage == 1) or role in CALLER_ROLES)
         if not under_ok:

@@ -18,7 +18,9 @@ line after LogMasker has replaced:
   mounted (secret_values_from_settings), for a value printed without its name
   (in an npm user config also what an _auth or _password value decodes to),
   and the credentials in an image scan's registry-auth file
-  (secret_values_from_docker_config).
+  (secret_values_from_docker_config); and, where the backend resolves them
+  (Docker), the SecretRef values of the policy's env, with the host of the
+  match service address (url_host_forms).
 
 Each listed or read value is also masked in its URL-encoded and JSON-escaped
 forms. A value printed in another encoding (base64, for one) is not found,
@@ -163,6 +165,40 @@ def _url_forms(value: str) -> list[str]:
         if ":" in userinfo:
             out.append(userinfo.split(":", 1)[1])
     return out
+
+
+def url_host_forms(value: str) -> list[str]:
+    """The host of an address, as the engine prints it in a warning about the
+    match service (host_of in docker/lib/scanoss_client.py): lower case, no
+    trailing dot, an IPv6 address in brackets, and the port when it is not
+    the scheme's default; also the host alone without a port, and for a
+    host outside ASCII its IDNA (punycode) form in the same ways. A value
+    without a scheme is read as https. Each form of MIN_VALUE_LENGTH or more;
+    a shorter host would hide unrelated text."""
+    text = value.strip()
+    try:
+        parts = urllib.parse.urlsplit(text if "://" in text else "https://" + text)
+        host, port = parts.hostname, parts.port
+    except (ValueError, TypeError):
+        return []
+    host = (host or "").rstrip(".")
+    if not host:
+        return []
+    hosts = [f"[{host}]" if ":" in host else host]
+    # A host with letters outside ASCII is sent, and can be printed, in its
+    # IDNA (punycode) form too.
+    if not host.isascii():
+        try:
+            hosts.append(host.encode("idna").decode("ascii").lower())
+        except UnicodeError:
+            pass
+    custom = port is not None and port != {"https": 443, "http": 80}.get(parts.scheme)
+    out = []
+    for h in hosts:
+        if custom:
+            out.append(f"{h}:{port}")
+        out.append(h)
+    return [f for f in out if len(f) >= MIN_VALUE_LENGTH]
 
 
 def _encoded(part: str) -> list[str]:

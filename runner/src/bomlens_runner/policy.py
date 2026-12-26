@@ -129,6 +129,15 @@ IMAGE_SCAN_NAMES = SCAN_OPTION_NAMES | frozenset((
     "BOMLENS_EXTRA_CA_CERTS", "BOMLENS_TRIVY_DB_MAX_AGE_DAYS",
 ))
 
+# Stage 2 of a source scan also takes the source match switches: copied-in
+# open source found by SCANOSS (IDENTIFY_VENDORED), its snippet matches
+# (SCANOSS_SNIPPETS), and the match review files (BOMLENS_KEEP_MATCHES). An
+# image scan has no source tree, so it does not take them.
+SOURCE_MATCH_NAMES = frozenset(("IDENTIFY_VENDORED", "SCANOSS_SNIPPETS", "BOMLENS_KEEP_MATCHES"))
+# The match service's key and address, taken only as a SecretRef (SECRET_NAMES).
+SOURCE_MATCH_SECRET_NAMES = frozenset(("SCANOSS_API_KEY", "SCANOSS_API_URL"))
+STAGE2_SOURCE_MATCH_NAMES = SOURCE_MATCH_NAMES | SOURCE_MATCH_SECRET_NAMES
+
 _VALUE_MAX = 4096
 
 # Names the runner sets itself. A caller value for one is refused.
@@ -139,10 +148,14 @@ RUNNER_OWNED = frozenset((
     "BOMLENS_GUARD_RESTORE_ONLY", "TARGET_IMAGE", "UPLOAD_ENABLED", "DEEP_LICENSE", "DEEP_CVE",
     "TRIVY_CACHE_DIR", "GRYPE_DB_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
     "BOMLENS_CALLER_CONFIG_ROLES", "BOMLENS_REQUIRE_CALLER_CONFIG", "BOMLENS_REGISTRY_AUTH_FILE",
+    "SCANOSS_DECISIONS", "SCANOSS_VERSION_INDEX",
 ))
 # Names whose value is a credential. They are taken only as a SecretRef, so
 # the value is never written into a Job.
-SECRET_NAMES = frozenset(("NVD_API_KEY", "TRIVY_PASSWORD", "TRIVY_REGISTRY_TOKEN", "TRIVY_USERNAME"))
+# The match service address is one too: a self-hosted engine's address is an
+# in-house host, and the key goes to it.
+SECRET_NAMES = frozenset(("NVD_API_KEY", "TRIVY_PASSWORD", "TRIVY_REGISTRY_TOKEN", "TRIVY_USERNAME")) \
+    | SOURCE_MATCH_SECRET_NAMES
 _PROXY_ADDRESS_NAMES = frozenset(("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"))
 
 
@@ -216,6 +229,8 @@ class RunnerPolicy:
     # Secret in the Job's namespace, which only the Kubernetes backend mounts.
     # registry-auth (IMAGE_SCAN_ROLES), a Docker config file for the registry
     # of an image scan, takes either too; a source scan does not mount it.
+    # scanoss-version-index (SOURCE_STAGE2_ROLES), for the source match in
+    # stage 2, takes a workspace path only.
     caller_mounts: Mapping[str, "Path | SecretRef"] = field(default_factory=dict)
     # A PEM file of extra CA certificates under the workspace volume, for a
     # proxy that inspects TLS. An image scan, and stage 1 and stage 2 of a
@@ -261,7 +276,8 @@ class RunnerPolicy:
         object.__setattr__(self, "stage1_env", _check_env(
             self.stage1_env, STAGE_PASSTHROUGH_ALLOWED[1], "stage 1", registry=True))
         object.__setattr__(self, "stage2_env", _check_env(
-            self.stage2_env, STAGE_PASSTHROUGH_ALLOWED[2] | SCAN_OPTION_NAMES, "stage 2"))
+            self.stage2_env, STAGE_PASSTHROUGH_ALLOWED[2] | SCAN_OPTION_NAMES | STAGE2_SOURCE_MATCH_NAMES,
+            "stage 2"))
         object.__setattr__(self, "image_env", _check_env(
             self.image_env, IMAGE_SCAN_NAMES, "image scan"))
         if not isinstance(self.require_caller_config, bool):
@@ -270,15 +286,33 @@ class RunnerPolicy:
             object.__setattr__(self, "log_mask_values", check_mask_values(self.log_mask_values))
         except ValueError as exc:
             raise PolicyError(str(exc)) from None
-        from .plan import CALLER_ROLES, IMAGE_SCAN_ROLES, SECRET_FILE_ROLES
+        from .plan import CALLER_ROLES, IMAGE_SCAN_ROLES, SECRET_FILE_ROLES, SOURCE_STAGE2_ROLES
         for role, source in self.caller_mounts.items():
-            if role not in CALLER_ROLES and role not in IMAGE_SCAN_ROLES:
+            if role not in CALLER_ROLES and role not in IMAGE_SCAN_ROLES and role not in SOURCE_STAGE2_ROLES:
                 raise PolicyError(f"mount role {role} is not one the caller provides")
             if isinstance(source, SecretRef):
+                if role in SOURCE_STAGE2_ROLES:
+                    raise PolicyError(f"mount role {role} takes a workspace path only")
                 if role not in SECRET_FILE_ROLES and role not in IMAGE_SCAN_ROLES:
                     raise PolicyError(f"mount role {role} is not a file role; it cannot come from a Secret")
             elif not isinstance(source, (str, os.PathLike)) or not os.fspath(source):
                 raise PolicyError(f"mount role {role} needs a workspace path or a SecretRef")
+        self._check_source_match(SOURCE_STAGE2_ROLES)
+
+    def _check_source_match(self, roles: tuple[str, ...]) -> None:
+        """The source match sends the source's fingerprints to the match
+        service, so stage 2 needs the network; its version index is of no
+        use without it."""
+        for name in SOURCE_MATCH_NAMES:
+            if isinstance(self.stage2_env.get(name), SecretRef):
+                raise PolicyError(f"stage 2 env {name} is a switch; give it as a plain value")
+        if self.stage2_env.get("IDENTIFY_VENDORED") == "true":
+            if not self.stage2_network:
+                raise PolicyError("IDENTIFY_VENDORED needs stage2_network: the source match asks the match service")
+        else:
+            for role in roles:
+                if role in self.caller_mounts:
+                    raise PolicyError(f"mount role {role} is for the source match; set IDENTIFY_VENDORED=true")
 
     @property
     def secret_mount_roles(self) -> tuple[str, ...]:
@@ -287,6 +321,11 @@ class RunnerPolicy:
         from .plan import IMAGE_SCAN_ROLES
         return tuple(sorted(r for r, s in self.caller_mounts.items()
                             if isinstance(s, SecretRef) and r not in IMAGE_SCAN_ROLES))
+
+    @property
+    def source_match(self) -> bool:
+        """Whether stage 2 of a source scan runs the source match."""
+        return self.stage2_env.get("IDENTIFY_VENDORED") == "true"
 
     @property
     def stage1_allowed(self) -> tuple[str, ...]:

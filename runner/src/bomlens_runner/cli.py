@@ -4,7 +4,7 @@
 """bomlens-runner: run one scan on Kubernetes from a JSON policy file.
 
     bomlens-runner source --policy policy.json --scan-id s1 --scan-dir /ws/s1 \
-        --source /ws/s1/src --project app --version 1.0
+        --source /ws/s1/src --project app --version 1.0 [--match-decisions /ws/s1/decisions.json]
     bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /ws/s2 \
         --target alpine:3.20 --project alpine --version 3.20
 
@@ -239,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "source":
             p.add_argument("--source", required=True, type=Path)
             p.add_argument("--no-fetch-license", action="store_true")
+            p.add_argument("--match-decisions", type=Path,
+                           help="a match decisions file under the workspace, for IDENTIFY_VENDORED=true")
         else:
             p.add_argument("--target", required=True)
     args = parser.parse_args(argv)
@@ -266,7 +268,8 @@ def main(argv: list[str] | None = None) -> int:
                       scan_dir=args.scan_dir, on_log=log, cancel=cancelled.is_set)
         if args.command == "source":
             result = run_source_scan(policy, backend, source=args.source,
-                                     fetch_license=not args.no_fetch_license, **common)
+                                     fetch_license=not args.no_fetch_license,
+                                     match_decisions=args.match_decisions, **common)
         else:
             result = run_image_scan(policy, backend, target=args.target, **common)
     except BomLensError as exc:

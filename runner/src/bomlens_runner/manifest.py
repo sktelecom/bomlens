@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -69,6 +70,11 @@ class Step:
     ended_at: datetime
     detail: str | None = None
     counts: dict[str, int] = field(default_factory=dict)
+    # vendored (contract 1.7.0): the sha256 of the match decisions file the
+    # engine was given, and whether it applied it; None when it reports none,
+    # or the values are not a sha256 and a boolean.
+    match_decisions_sha256: str | None = None
+    match_decisions_applied: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -216,10 +222,17 @@ def _parse_step(raw: Any, index: int) -> Step:
     counts_raw = raw.get("counts") or {}
     counts = ({str(k): v for k, v in counts_raw.items() if isinstance(v, int) and not isinstance(v, bool)}
               if isinstance(counts_raw, dict) else {})
+    md = raw.get("match_decisions")
+    md_sha = md.get("sha256") if isinstance(md, dict) else None
+    if not (isinstance(md_sha, str) and re.fullmatch(r"[0-9a-f]{64}", md_sha)):
+        md_sha = None
+    md_applied = md.get("applied") if isinstance(md, dict) else None
+    if not isinstance(md_applied, bool):
+        md_applied = None
     return Step(step_id, status, reason, stage,
                 _when(_require(raw, "started_at", where), f"{where}.started_at"),
                 _when(_require(raw, "ended_at", where), f"{where}.ended_at"),
-                detail if isinstance(detail, str) else None, counts)
+                detail if isinstance(detail, str) else None, counts, md_sha, md_applied)
 
 
 # The same files by name, for a manifest that gives them another role: an engine
