@@ -3381,8 +3381,13 @@ if [ -z "${SRC_TREE_EXCLUDE:-}" ] && [ -n "$SRC_TREE_DIR" ] && [ -d /host-output
         SRC_TREE_EXCLUDE="$OUT_PREFIX"
     fi
 fi
+# In a source scan, the BomLens result folders in the tree (an earlier scan's,
+# or this run's own) are left out by their path as well (result-folders.sh).
+_sft_skip_results=0
+[ "$SOURCE_SCAN" != "true" ] || _sft_skip_results=1
 if [ ! -f "${OUT_PREFIX}_scancode.json" ] && [ -n "$SRC_TREE_DIR" ]; then
-    run_optional_step source-file-tree bash "$LIBDIR/source-file-tree.sh" "$SRC_TREE_DIR" "${OUT_PREFIX}_files.json" "${SRC_TREE_EXCLUDE:-}"
+    run_optional_step source-file-tree env SOURCE_TREE_SKIP_RESULTS="$_sft_skip_results" \
+        bash "$LIBDIR/source-file-tree.sh" "$SRC_TREE_DIR" "${OUT_PREFIX}_files.json" "${SRC_TREE_EXCLUDE:-}"
 fi
 
 # Collect the file tree if any source-having mode produced one (the modes above,

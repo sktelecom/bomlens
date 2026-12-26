@@ -93,6 +93,21 @@ for d in $EXCLUDED_DIRS; do
 done
 EXCLUDED_DIRS="$kept"
 
+# BomLens result folders in the tree (result-folders.sh): an earlier scan's
+# results are not the project's source. Left out by their path, so a folder
+# elsewhere with the same name is still scanned, and with
+# BOMLENS_DEEP_LICENSE_ALL too. scancode matches a pattern with a "/" against
+# the whole path, which starts at the tree's own folder name.
+# shellcheck source=docker/lib/result-folders.sh
+. "$(dirname "$0")/result-folders.sh"
+result_prune=()
+result_ignore=()
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    result_prune+=(-o -path "$(glob_escape "$SRC/$rel")")
+    result_ignore+=(--ignore "$(glob_escape "$(basename "$SRC")/$rel")/*")
+done < <(result_folders "$SRC")
+
 # Count the files scancode would read, pruning the excluded folders at any
 # depth below the tree's own folder (scancode compares names without regard to
 # case, hence -iname), not following symbolic links, and stop counting past
@@ -103,6 +118,9 @@ if [ -z "$keep_all" ]; then
         [ ${#prune[@]} -gt 0 ] && prune+=(-o)
         prune+=(-iname "$d")
     done
+fi
+if [ ${#result_prune[@]} -gt 0 ]; then
+    if [ ${#prune[@]} -gt 0 ]; then prune+=("${result_prune[@]}"); else prune=("${result_prune[@]:1}"); fi
 fi
 if [ ${#prune[@]} -gt 0 ]; then
     n=$(find "$SRC" -mindepth 1 \( -type d \( "${prune[@]}" \) -prune \) -o -type f -print 2>/dev/null | head -n $((MAX_FILES + 1)) | wc -l | tr -d '[:space:]')
@@ -119,6 +137,7 @@ ignore=()
 if [ -z "$keep_all" ]; then
     for d in $EXCLUDED_DIRS; do ignore+=(--ignore "$d"); done
 fi
+ignore+=("${result_ignore[@]}")
 
 tmp="$(mktemp "${TMPDIR:-/tmp}/bomlens-scancode.XXXXXX")" || exit 1
 runner=()

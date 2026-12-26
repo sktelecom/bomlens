@@ -11119,6 +11119,78 @@ got=$(jq -r '[.files[].path] | sort | join(",")' "$excl_dir/out/noexcl_files.jso
     && pass "no exclude argument leaves the directory in the tree" \
     || fail "tree with no exclude was '$got'"
 
+echo "== source tree: BomLens result folders are left out by their path =="
+# A second scan of a folder holds the first scan's results in a subfolder (a
+# current-folder scan writes <project>_<version>/ there). The source readers
+# leave out a folder with .scanmeta.json or bomlens-result.json at its top, and
+# the output folder of the running scan (HOST_OUTPUT_DIR) when it is inside the
+# tree, by path: a user folder of the same name elsewhere stays.
+rf_dir="$WORK/result-folders"
+rm -rf "$rf_dir"; mkdir -p "$rf_dir/tree" "$rf_dir/out"
+rf_tree="$rf_dir/tree"
+mkdir -p "$rf_tree/MyApp_1.0.0" "$rf_tree/Old_2.0" "$rf_tree/docs/MyApp_1.0.0" \
+    "$rf_tree/R[1]_x" "$rf_tree/R1_x" "$rf_tree/lnk" "$rf_tree/running"
+echo 'console.log(1)' > "$rf_tree/index.js"
+echo '{"source":"current-dir"}' > "$rf_tree/MyApp_1.0.0/.scanmeta.json"
+echo '{}' > "$rf_tree/MyApp_1.0.0/MyApp_1.0.0_bom.json"
+echo '{}' > "$rf_tree/Old_2.0/bomlens-result.json"
+echo 'guide' > "$rf_tree/docs/MyApp_1.0.0/guide.md"
+echo '{}' > "$rf_tree/R[1]_x/bomlens-result.json"
+echo 'kept' > "$rf_tree/R1_x/notes.txt"
+ln -s ../index.js "$rf_tree/lnk/.scanmeta.json"
+echo 'partial' > "$rf_tree/running/Demo_1_files.json"
+got=$(. "$LIB/result-folders.sh"; HOST_OUTPUT_DIR="$rf_tree/running" result_folders "$rf_tree" | paste -sd, -)
+[ "$got" = "MyApp_1.0.0,Old_2.0,R[1]_x,running" ] \
+    && pass "result folders found by their marker files and HOST_OUTPUT_DIR, not by name or a link" \
+    || fail "result_folders listed '$got'"
+SOURCE_TREE_SKIP_RESULTS=1 HOST_OUTPUT_DIR="$rf_tree/running" \
+    bash "$LIB/source-file-tree.sh" "$rf_tree" "$rf_dir/out/rf_files.json" >/dev/null 2>&1
+got=$(jq -r '[.files[].path] | sort | join(",")' "$rf_dir/out/rf_files.json" 2>/dev/null)
+[ "$got" = "R1_x,R1_x/notes.txt,docs,docs/MyApp_1.0.0,docs/MyApp_1.0.0/guide.md,index.js,lnk,lnk/.scanmeta.json" ] \
+    && pass "the file tree leaves out the result folders and keeps a user folder of the same name" \
+    || fail "file tree with result folders was '$got'"
+python3 "$LIB/source-snapshot.py" "$rf_tree" "$rf_dir/out/rf_files.json" "$rf_dir/out/rf_source.json" >/dev/null 2>&1
+got=$(jq -r '[.files[].path] | sort | join(",")' "$rf_dir/out/rf_source.json" 2>/dev/null)
+[ "$got" = "R1_x/notes.txt,docs/MyApp_1.0.0/guide.md,index.js" ] \
+    && pass "the source snapshot holds no file of a result folder" \
+    || fail "snapshot with result folders was '$got'"
+# Without SOURCE_TREE_SKIP_RESULTS (an image, a root filesystem) the tree is listed as it is.
+HOST_OUTPUT_DIR="$rf_tree/running" bash "$LIB/source-file-tree.sh" "$rf_tree" "$rf_dir/out/rf_all.json" >/dev/null 2>&1
+got=$(jq -r '[.files[] | select(.type == "file") | .path] | length' "$rf_dir/out/rf_all.json" 2>/dev/null)
+[ "$got" = "8" ] \
+    && pass "without SOURCE_TREE_SKIP_RESULTS no result folder is left out" \
+    || fail "tree without the setting had $got files"
+# deep-license.sh: the count and the scancode run leave the same folders out.
+mkdir -p "$rf_dir/bin"
+cat > "$rf_dir/bin/scancode" <<'SC'
+#!/bin/bash
+printf '%s\n' "$@" > "$SCANCODE_ARGS"
+while [ $# -gt 0 ]; do [ "$1" = --json-pp ] && { echo '{"files":[]}' > "$2"; break; }; shift; done
+SC
+chmod +x "$rf_dir/bin/scancode"
+SCANCODE_ARGS="$rf_dir/out/sc-args" BOMLENS_SCANCODE="$rf_dir/bin/scancode" DEEP_LICENSE_MAX_FILES=3 HOST_OUTPUT_DIR="$rf_tree/running" \
+    bash "$LIB/deep-license.sh" "$rf_tree" "$rf_dir/out/rf_scancode.json" >/dev/null 2>&1
+got_rc=$?
+got=$(grep -A1 -x -- --ignore "$rf_dir/out/sc-args" 2>/dev/null | grep '^tree/' | paste -sd, -)
+[ "$got_rc" = 0 ] && [ "$got" = "tree/MyApp_1.0.0/*,tree/Old_2.0/*,tree/R[[]1[]]_x/*,tree/running/*" ] \
+    && pass "deep-license.sh counts and ignores the result folders by path (3 source files fit the limit)" \
+    || fail "deep-license.sh exit $got_rc, path ignores '$got'"
+# identify-vendored.sh: scanoss_client.py skips the folders BOMLENS_SKIP_PATHS names, by path.
+mkdir -p "$rf_dir/site/scanoss"
+: > "$rf_dir/site/scanoss/__init__.py"
+printf '%s\n' 'class FileFilters:' '    def should_skip_dir(self, dir_rel_path, filter_path=None):' '        return False' \
+    > "$rf_dir/site/scanoss/file_filters.py"
+got=$(BOMLENS_SKIP_PATHS="$(printf 'MyApp_1.0.0\nR[1]_x\n../up')" python3 -c '
+import sys; sys.path[:0] = sys.argv[1:3]
+import scanoss_client; scanoss_client.skip_paths()
+from scanoss.file_filters import FileFilters
+f = FileFilters()
+print(",".join(d for d in (".", "MyApp_1.0.0", "./R[1]_x", "docs/MyApp_1.0.0", "up") if f.should_skip_dir(d)))
+' "$LIB" "$rf_dir/site" 2>&1)
+[ "$got" = "MyApp_1.0.0,./R[1]_x" ] \
+    && pass "the SCANOSS client leaves out the named result folders only" \
+    || fail "SCANOSS client skipped '$got'"
+
 echo "== unpack-scan-target: open an archive, refuse what is not one =="
 # A build artifact is one packed file, so without unpacking there is nothing to
 # show. Archives are opened; an ELF binary is refused with a reason rather than
