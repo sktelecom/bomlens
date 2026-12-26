@@ -76,7 +76,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `--maven-args <args>` | - | Maven 소스 스캔에 더할 Maven 인자로, 예를 들면 `"-Pprod -Dfoo=bar"`이다. BomLens가 Maven에 주는 인자에 더해지고 cdxgen의 Maven과 프로젝트 안에서 실행하는 Maven 단계에 전달된다. 쓸 수 있는 인자는 `-P`, `-pl`, `-am`, `-amd`, `-N`, `-D<이름>[=<값>]`, `-o`, `-U`, `-nsu`이다. 셸 문자, 목표와 단계, 그 밖의 옵션, `-s`, `-gs`, `-t`, `-f`, `-l`, Maven 로컬 저장소와 설정, 홈을 옮기거나 스캔 목표의 출력과 건너뛰기를 정하는(`mdep.*`, `cyclonedx.*`, `outputFile`, `outputFormat`, `schemaVersion`, 범위와 포함 필터 등. `-DskipTests`, `-Drevision`은 가능) `-D` 이름은 스캔을 시작하기 전에 거부한다. 이 검사는 Docker를 찾기 전에 하며, `-D` 값은 출력하거나 기록하지 않는다([Maven 가이드](../guides/java-maven.ko.md#maven-프로파일이나-그-밖의-인자는-어떻게-넘기나요)). 환경변수 `BOMLENS_MAVEN_ARGS=<args>`도 같다 |
 | `--build-tool <tool>` | auto | 최상위 폴더에 `pom.xml`과 `build.gradle`이 함께 있는 Java 프로젝트를 어느 빌드 도구로 읽을지 정한다. `auto`는 Gradle을 유지하고, `maven`은 `pom.xml`만, `gradle`은 Gradle 파일만 읽는다. 두 파일이 최상위 폴더에 함께 있을 때만 적용된다. SBOM에는 고른 도구와 이유가 남는다(`bomlens:build-tool-choice`, `bomlens:build-tool-choice-why`). 환경변수 `BOMLENS_BUILD_TOOL=<tool>`도 같다 |
 | `--fail-on-conformance` | false | 이 스캔 자체의 적합성 검사 보고서가 "fail"이면 종료 코드 2로 끝난다(이 스캔에서 적합성 검사 보고서가 아예 안 만들어졌으면 3). `--ui`와는 함께 쓸 수 없다. [종료 코드](#종료-코드) 참고 |
-| `--fail-on <condition>` | — | 이 스캔이 조건에 걸리면 종료 코드 4로, 스캔 결과만으로 조건을 판정할 수 없으면 5로 끝난다. 여러 조건은 옵션을 반복해서 준다. 조건은 닫힌 목록이다. `vulnerability=<critical\|high\|medium\|low>`(해당 심각도 이상의 취약점, 보안 보고서를 함께 켬), `malicious-package`(알려진 악성 패키지로 표시된 컴포넌트), `license-conflict`(제품이 배포되는 라이선스와 양립하지 않는 컴포넌트, SBOM의 루트 컴포넌트에 그 라이선스가 기록돼 있어야 하며 소스와 rootfs 스캔은 `--license`로, 공급사 SBOM은 SBOM 자체에 담겨 있고, 없으면 판정할 수 없음), `empty-result`(스캔이 소프트웨어를 하나도 식별하지 못함. operating-system과 file 항목을 빼고 남는 컴포넌트가 없으면 해당하므로, 패키지를 하나도 식별하지 못한 rootfs나 이미지 스캔도 비어 있는 것으로 본다), `incomplete-result`(결과가 완전하지 않음. 완전성 판정이 부분 또는 신뢰 불가이며, 요약과 보고서가 말하는 등급과 같다. `incomplete-result=unreliable`은 신뢰 불가일 때만 해당하고, 둘 다 스캔이 완전성 판정을 만들지 못했으면 판정할 수 없음), `license-coverage=<0-100>`(같은 컴포넌트 중 라이선스를 선언한 비율이 그 값(%) 미만. NOASSERTION과 NONE은 선언으로 세지 않고, 백분율은 내림하며, 값은 필수이고 기본값이 없으며 앞자리 0을 붙일 수 없음). 뒤의 두 조건은 이 스캔의 적합성 검사 보고서를 읽으므로, 보고서가 만들어지지 않았거나 보고서가 그 SBOM 형식을 측정하지 못했으면(변환할 수 없던 SPDX 3.0 문서) 판정할 수 없다. 그런 컴포넌트가 없는 스캔에서는 `license-coverage=`도 판정할 수 없다(그 경우는 `empty-result`를 쓴다). 두 조건은 적합성 판정 자체는 바꾸지 않는다. 취약점은 보안 보고서와 같은 기준으로 센다. 패키지와 ID당 한 번이며 커널 권고는 뺀다. `--vex` 진술은 적용하지 않으므로 공급사가 영향 없음으로 선언한 취약점도 센다. `--reachability`가 도달하지 않는다고 판정한 취약점은 세지 않는다. `vulnerability=`는 의존성이 없는 AI 모델과 데이터셋 입력에는 쓸 수 없다. `empty-result`도 마찬가지다. `--ui`, `--diff`와는 함께 쓸 수 없다. [종료 코드](#종료-코드) 참고 |
+| `--fail-on <condition>` | — | 이 스캔이 조건에 걸리면 종료 코드 4로, 스캔 결과만으로 조건을 판정할 수 없으면 5로 끝난다. 여러 조건은 옵션을 반복해서 준다. 조건은 닫힌 목록이다. `vulnerability=<critical\|high\|medium\|low>`(해당 심각도 이상의 취약점, 보안 보고서를 함께 켬), `malicious-package`(알려진 악성 패키지로 표시된 컴포넌트), `license-conflict`(제품이 배포되는 라이선스와 양립하지 않는 컴포넌트, SBOM의 루트 컴포넌트에 그 라이선스가 기록돼 있어야 한다. 소스와 rootfs 스캔은 `--license`로 기록하고, 소스 스캔에서 `--license`를 주지 않으면 프로젝트 매니페스트에서 읽은 라이선스가 채워지며, 공급사 SBOM은 자체 값을 담고 있다. 루트 컴포넌트에 라이선스가 없으면 판정할 수 없음), `empty-result`(스캔이 소프트웨어를 하나도 식별하지 못함. operating-system과 file 항목을 빼고 남는 컴포넌트가 없으면 해당하므로, 패키지를 하나도 식별하지 못한 rootfs나 이미지 스캔도 비어 있는 것으로 본다), `incomplete-result`(결과가 완전하지 않음. 완전성 판정이 부분 또는 신뢰 불가이며, 요약과 보고서가 말하는 등급과 같다. `incomplete-result=unreliable`은 신뢰 불가일 때만 해당하고, 둘 다 스캔이 완전성 판정을 만들지 못했으면 판정할 수 없음), `license-coverage=<0-100>`(같은 컴포넌트 중 라이선스를 선언한 비율이 그 값(%) 미만. NOASSERTION과 NONE은 선언으로 세지 않고, 백분율은 내림하며, 값은 필수이고 기본값이 없으며 앞자리 0을 붙일 수 없음). 뒤의 두 조건은 이 스캔의 적합성 검사 보고서를 읽으므로, 보고서가 만들어지지 않았거나 보고서가 그 SBOM 형식을 측정하지 못했으면(변환할 수 없던 SPDX 3.0 문서) 판정할 수 없다. 그런 컴포넌트가 없는 스캔에서는 `license-coverage=`도 판정할 수 없다(그 경우는 `empty-result`를 쓴다). 두 조건은 적합성 판정 자체는 바꾸지 않는다. 취약점은 보안 보고서와 같은 기준으로 센다. 패키지와 ID당 한 번이며 커널 권고는 뺀다. `--vex` 진술은 적용하지 않으므로 공급사가 영향 없음으로 선언한 취약점도 센다. `--reachability`가 도달하지 않는다고 판정한 취약점은 세지 않는다. `vulnerability=`는 의존성이 없는 AI 모델과 데이터셋 입력에는 쓸 수 없다. `empty-result`도 마찬가지다. `--ui`, `--diff`와는 함께 쓸 수 없다. [종료 코드](#종료-코드) 참고 |
 | `--sign` | false | cosign 서명 (`COSIGN_KEY` 필요) |
 | `--output-dir <dir>` | 현재 디렉터리(`--ui`는 `~/sbom-output`) | 산출물 베이스 디렉터리 (별칭 `-o`). 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더에 묶여 저장되어 소스 트리를 오염시키지 않음 |
 | `--timestamp` | false | 실행 하위 폴더 이름에 `_YYYYMMDD-HHMMSS`를 덧붙여, 같은 프로젝트와 버전을 다시 스캔해도 덮어쓰지 않고 나란히 보관. 폴더 이름만 바뀌고 SBOM 내용은 그대로. `SBOM_OUTPUT_FLAT=1`이면 이름을 붙일 하위 폴더가 없어 효과가 없고, 경고로 알려 줍니다 |
@@ -100,7 +100,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `SBOM_OUTPUT_FLAT` | — | `1`로 두면 실행별 하위 폴더 없이 산출물을 베이스에 평면으로 저장(격리 이전 배치, 옛 경로를 기대하는 CI용) |
 | `UI_BIND_ADDRESS` | `127.0.0.1` | `--ui`에서 UI를 공개하는 인터페이스. `0.0.0.0`으로 두면 다른 컴퓨터에서도 접속할 수 있다. UI에는 로그인이 없고 엔진 소켓으로 스캔을 실행하므로, 먼저 인증하는 프록시를 앞에 둔다([웹 UI](ui.ko.md)) |
 | `UI_PORT` | `8080` | `--ui`에서 이 컴퓨터가 쓰는 포트. 이미 사용 중이면 주소를 출력하기 전에 멈추고 쓸 수 있는 포트를 알려 줍니다. 예: `UI_PORT=8081 ./scripts/bomlens.sh --ui` |
-| `SBOM_OUTPUT_DIR` | `~/sbom-output` | 데스크톱 앱과 웹 UI의 산출물 베이스(CLI는 대신 `--output-dir` 사용). 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더에 저장 |
+| `SBOM_OUTPUT_DIR` | `~/sbom-output` | 데스크톱 앱과 Windows 실행 파일 `bomlens-ui.bat`의 산출물 베이스. `bomlens.sh`는 `--ui`를 주든 안 주든 이 값을 읽지 않고 `--output-dir`을 쓴다. 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더에 저장 |
 | `SBOM_UI_MOUNT_DIR` | — | CLI 인자를 받지 않는 Windows 실행 파일 `bomlens-ui.bat`용: 웹 UI의 폴더 선택 입력에 읽기 전용 대상으로 추가할 폴더 하나(`--ui --mount`의 더블클릭 대응). `& ^ | < >` 가 없는 경로를 쓸 것 — 런처는 이런 문자가 있으면 잘못된 마운트를 Docker에 넘기는 대신 거부한다 |
 | `SBOM_LANG` | 시스템 로캘 | `bomlens-ui.bat`과 데스크톱 앱의 언어. `en` 또는 `ko`. 한국어가 아니면 영어로 표시된다 |
 | `SBOM_BASH` | 자동 감지 | `bomlens.bat`용: Git Bash의 `bash.exe` 경로를 직접 지정(예: `C:\Program Files\Git\bin\bash.exe`). 런처가 PATH의 git으로 자동 감지를 시도했으나 WSL이나 WindowsApps 별칭이 아닌 실제 Git Bash를 못 찾았을 때 쓴다 |
@@ -225,10 +225,10 @@ Windows에서는 명령 프롬프트에서 설정한 환경변수가 더블클�
 
 ## 산출물 위치
 
-스캔마다 자체 `{Project}_{Version}/` 하위 폴더에 격리되므로, 한 번 실행에서 나온 파일이 한곳에 모이고 CLI가 스캔하는 소스 트리를 오염시키지 않습니다. 이 하위 폴더는 베이스 디렉터리 아래에 만들어집니다.
+스캔마다 자체 `{Project}_{Version}/` 하위 폴더에 격리되므로, 한 번 실행에서 나온 파일이 한곳에 모이고 CLI는 스캔하는 폴더에 그 밖의 파일을 쓰지 않습니다. 이 하위 폴더는 베이스 디렉터리 아래에 만들어집니다. 프로젝트 폴더 안에서 CLI를 실행하면 기본 베이스가 그 폴더이므로 하위 폴더가 소스 트리 안에 생깁니다. 결과를 소스 트리 밖에 두려면 `--output-dir`을 주세요.
 
 - **CLI**(`bomlens.sh`): 베이스는 명령을 실행한 디렉터리입니다. `--output-dir <dir>`(별칭 `-o`)로 바꿉니다.
-- **데스크톱 앱과 웹 UI**: 베이스는 `~/sbom-output`(Windows는 `C:\Users\<사용자>\sbom-output`)입니다. `SBOM_OUTPUT_DIR` 환경변수로 바꿉니다.
+- **데스크톱 앱과 웹 UI**: 베이스는 `~/sbom-output`(Windows는 `C:\Users\<사용자>\sbom-output`)입니다. `bomlens.sh --ui`는 `--output-dir <dir>`로 바꿉니다. 데스크톱 앱과 `bomlens-ui.bat`은 `SBOM_OUTPUT_DIR` 환경변수로 바꿉니다(`bomlens-ui.bat`은 설정 파일에서도 읽습니다).
 
 `--git`이나 아카이브 수집 시에도 클론과 해제는 종료할 때 정리되는 임시 디렉터리에서 이뤄지고, 출력 하위 폴더만 남습니다.
 
@@ -266,7 +266,7 @@ Windows에서는 명령 프롬프트에서 설정한 환경변수가 더블클�
 | 2 | `--fail-on-conformance`: 스캔은 성공했지만 적합성 검사 보고서가 "fail" |
 | 3 | `--fail-on-conformance`: 스캔은 성공했지만 판정할 적합성 검사 보고서가 안 만들어짐 |
 | 4 | `--fail-on`: 스캔은 성공했지만 조건 하나 이상에 걸림 |
-| 5 | `--fail-on`: 스캔은 성공했지만 조건을 판정할 수 없음(예: 취약점 데이터베이스를 내려받지 못함, `--license` 없이 `license-conflict`, 스캔이 완전성 판정을 만들지 못했을 때의 `incomplete-result`, 적합성 검사 보고서가 없거나 SBOM 형식을 측정하지 못했을 때의 `empty-result`와 `license-coverage=`), 또는 판정할 결과가 안 만들어짐 |
+| 5 | `--fail-on`: 스캔은 성공했지만 조건을 판정할 수 없음(예: 취약점 데이터베이스를 내려받지 못함, SBOM의 루트 컴포넌트에 라이선스가 없을 때의 `license-conflict`, 스캔이 완전성 판정을 만들지 못했을 때의 `incomplete-result`, 적합성 검사 보고서가 없거나 SBOM 형식을 측정하지 못했을 때의 `empty-result`와 `license-coverage=`), 또는 판정할 결과가 안 만들어짐 |
 | 130 | Ctrl+C(SIGINT)로 취소함. 스캔 컨테이너도 멈춤 |
 | 143 | SIGTERM으로 멈춤(예: CI 작업 시간 초과). 스캔 컨테이너도 멈춤 |
 

@@ -4,7 +4,7 @@ description: BomLens 설치부터 첫 SBOM 생성까지. 명령어 없이 데스
 
 # 첫 스캔
 
-설치부터 첫 [SBOM](../concepts/what-is-sbom.ko.md)까지 단계별로 안내합니다. 시작하는 길은 세 가지이고, 명령줄이 필요 없는 것은 데스크톱 앱(Windows, macOS)뿐입니다. 웹 UI(Linux 포함 모든 환경)는 명령 한 줄로, Windows에서는 `bomlens-ui.bat` 더블클릭으로 시작합니다. 명령줄은 자동화와 CI용입니다.
+설치부터 첫 [SBOM](../concepts/what-is-sbom.ko.md)까지 단계별로 안내합니다. 시작하는 길은 세 가지입니다. 데스크톱 앱(Windows, macOS)은 명령줄이 필요 없습니다. 웹 UI(Linux 포함 모든 환경)는 명령 한 줄로 시작하고, Windows에서는 `bomlens-ui.bat`을 더블클릭해 시작하므로 이때도 명령줄이 필요 없습니다. 명령줄은 자동화와 CI용입니다.
 
 > 시작하기 전에: BomLens는 직접 설치하는 Docker 엔진 위에서 동작합니다(아래 [요구 사항](#요구-사항) 참고). 첫 스캔은 스캐너 이미지(약 1.4GB)와 언어별 이미지(2.9~16GB)를 받으므로 Docker 엔진에 여유 공간을 대부분의 언어는 약 10GB, .NET이나 올인원 이미지는 최대 약 20GB 두세요(받기 전에 여유 공간이 이미지 크기에 2GB를 더한 값보다 적으면 스크립트가 멈춥니다). 몇 분에서 수십 분을 예상하세요. 데스크톱 앱과 웹 UI는 엔진이 실행 중인지 확인하고 이미지를 대신 받습니다. 산출물은 데스크톱 앱과 웹 UI에서는 `~/sbom-output`에, 명령줄에서는 명령을 실행한 폴더에 저장됩니다.
 
@@ -32,7 +32,7 @@ cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui   # 스캔할 폴더에서 
 
 `bomlens-cli.tar.gz`는 Linux, macOS, WSL용 최신 릴리스 명령줄 도구로, 스크립트와 라이선스 파일, 번들 Node.js 예제가 들어 있습니다. WSL 없이 Windows에서 쓴다면 [Git for Windows](https://git-scm.com/download/win)를 설치하고(Windows용 스크립트가 그 안의 Git Bash로 실행됩니다) 같은 릴리스의 [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip)을 대신 받습니다. 처음 실행할 때는 1~2분 걸릴 수 있습니다. 그 릴리스의 스캐너 이미지가 없으면 받고, 있으면 새 버전이 있는지 확인하며, 서버가 응답하면 브라우저를 엽니다. 2분이 지나도 응답이 없으면 `The web UI is still starting`이라고 출력하므로, 준비된 뒤 `http://localhost:8080`을 직접 여세요. 압축본에 `bomlens` 스크립트가 없으면 옛 이름(`scan-sbom.sh`, `scan-sbom.bat`, `sbom-ui.bat`)을 쓰는 릴리스입니다.
 
-명령줄과 달리 웹 UI는 산출물을 현재 폴더가 아니라 `~/sbom-output`에 저장하고(`--output-dir`로 바꿉니다), 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더가 생깁니다(자세한 규칙은 [산출물 위치](../reference/cli.ko.md#산출물-위치) 참고). 포트가 사용 중이면 스크립트는 주소를 출력하기 전에 멈추고 다음 포트를 제안합니다. 예: `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. Windows에서는 `bomlens-ui.bat` 옆의 `scripts\bomlens.settings.txt`에 `UI_PORT=9090`을 적으세요([설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요) 참고). "현재 폴더" 타일은 실행한 폴더를 스캔합니다. GitHub URL이나 ZIP, SBOM, 펌웨어, Docker 이미지는 UI에서 입력을 직접 주므로 아무 폴더에서나 실행해도 됩니다.
+명령줄과 달리 웹 UI는 산출물을 현재 폴더가 아니라 `~/sbom-output`에 저장하고(`--output-dir`로 바꾸며, `bomlens-ui.bat`은 설정 파일의 `SBOM_OUTPUT_DIR`로 바꿉니다), 스캔마다 그 아래 `{Project}_{Version}/` 하위 폴더가 생깁니다(자세한 규칙은 [산출물 위치](../reference/cli.ko.md#산출물-위치) 참고). 포트가 사용 중이면 스크립트는 주소를 출력하기 전에 멈추고 다음 포트를 제안합니다. 예: `UI_PORT=8081 ~/bomlens/scripts/bomlens.sh --ui`. Windows의 `bomlens-ui.bat`은 다음 빈 포트로 스스로 옮기고 고른 주소를 출력합니다. 다른 포트에서 시작하려면 `scripts\bomlens.settings.example.txt`를 `scripts\bomlens.settings.txt`로 복사하고 그 파일에 `UI_PORT=9090`을 적으세요([설정 파일](troubleshooting.ko.md#설정-파일-명령줄-불필요) 참고). "현재 폴더" 타일은 실행한 폴더를 스캔합니다. GitHub URL이나 ZIP, SBOM, 펌웨어, Docker 이미지는 UI에서 입력을 직접 주므로 아무 폴더에서나 실행해도 됩니다.
 
 ![BomLens 웹 UI: 프로젝트 이름을 정하고 스캔 대상과 만들 산출물을 고르는 화면](../images/web-ui.png)
 
@@ -49,14 +49,14 @@ UI 화면 구성과 스캔 대상별 상세는 [웹 UI 레퍼런스](../referenc
 
 ## 첫 번째 SBOM 생성 (CLI)
 
-자동화와 CI를 위한 고급 방식입니다. 처음 실행하면 스캐너 이미지와 언어별 이미지([크기](#요구-사항))를 받으므로, 네트워크에 따라 몇 분에서 수십 분이 걸립니다. 스크립트는 받기 전에 이미지 크기를 출력하고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 멈춥니다([크기와 정리](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)). 오래 걸리는 단계에서는 1분마다 `Still running` 줄이 출력되므로, 터미널이 조용해도 멈춘 것은 아닙니다. 아래 명령은 압축본을 받고(이미 풀었다면 건너뜁니다) 번들로 포함된 Node.js 예제를 스캔합니다. 자신의 폴더를 스캔하려면 `--target`을 그 경로로 바꾸고, 현재 디렉터리를 스캔하려면 `--target`을 빼면 됩니다.
+자동화와 CI를 위한 고급 방식입니다. 처음 실행하면 스캐너 이미지와, 대부분의 프로젝트에서는 언어별 이미지([크기](#요구-사항))를 받으므로, 네트워크에 따라 몇 분에서 수십 분이 걸립니다. 스크립트는 받기 전에 이미지 크기를 출력하고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 멈춥니다([크기와 정리](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)). 오래 걸리는 단계에서는 1분마다 `Still running` 줄이 출력되므로, 터미널이 조용해도 멈춘 것은 아닙니다. 아래 명령은 압축본을 받고(이미 풀었다면 건너뜁니다) 번들로 포함된 Node.js 예제를 스캔합니다. 이 예제는 `package-lock.json`이 있어 빌드 없이 읽으므로 스캐너 이미지만 받습니다. 자신의 폴더를 스캔하려면 `--target`을 그 경로로 바꾸고, 현재 디렉터리를 스캔하려면 `--target`을 빼면 됩니다.
 
 ```bash
 mkdir -p ~/bomlens && cd ~/bomlens
 curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli.tar.gz | tar -xz
 ```
 
-그다음 같은 `~/bomlens` 폴더에서 실행합니다.
+그다음 Docker 엔진이 실행 중인 상태에서 같은 `~/bomlens` 폴더에서 실행합니다. 엔진 상태는 `bash scripts/check-setup.sh`로 확인합니다([요구 사항](#요구-사항) 참고).
 
 <!-- runnable -->
 ```bash
@@ -76,7 +76,7 @@ scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --a
 
 GitHub 저장소를 클론 없이 스캔하려면 `--target` 대신 `--git "https://github.com/org/repo"`를 씁니다. ZIP 소스(`--target app.zip`), 기존 SBOM(`--analyze sbom.json`), 펌웨어(`--target dev.bin --firmware`) 등 입력 형태별 처리는 [시나리오별 가이드](../guides/by-input.ko.md)에 정리되어 있고, Docker 이미지(`--target nginx:alpine`)는 그 가이드의 [Docker 이미지](../guides/by-input.ko.md#docker-이미지) 절에 있습니다.
 
-> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 소스, 이미지, 펌웨어 스캔에서는 셋 다 빠지고, `--analyze`로 넘긴 SBOM이나 Yocto 빌드 디렉터리에서는 셋 다 항상 만들어지므로 효과가 없습니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, SBOM 관리 서버(TRUSCA, Dependency-Track)로의 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
+> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 소스, 이미지, 펌웨어 스캔에서는 셋 다 빠지고, `--analyze`로 넘긴 SBOM이나 Yocto 빌드 디렉터리에서는 셋 다 항상 만들어지므로 효과가 없습니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에 있습니다. SBOM 관리 서버로 올리려면 `--generate-only`를 빼고 `API_URL`과 `API_KEY`를 지정합니다. 기본 대상은 Dependency-Track이고, `--trusca <project_id>`를 더하면 TRUSCA로 올립니다. 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
 
 ## 결과 파일 이해하기
 
@@ -186,7 +186,8 @@ sudo usermod -aG docker "$USER"  # 로그아웃/로그인 후 적용
 |------|------|
 | 입력 형태(GitHub, ZIP, SBOM, 펌웨어 등)별 처리 | [시나리오별 가이드](../guides/by-input.ko.md) |
 | 고지문, 보안 보고서, 오픈소스 위험 보고서, 웹 UI | [고지문·보안 보고서 가이드](../guides/reports.ko.md) |
-| 전체 옵션과 CI/CD 연동 방법 | [CLI 레퍼런스](../reference/cli.ko.md) |
+| 전체 옵션 | [CLI 레퍼런스](../reference/cli.ko.md) |
+| CI/CD 파이프라인 연동 | [CI/CD 연동](../guides/ci-cd.ko.md) |
 | 언어별 예제 프로젝트 실습 | [지원 생태계](../reference/ecosystems.ko.md) |
 | 안드로이드, 자바, iOS, C/C++ 프로젝트 | [안드로이드](../guides/android-gradle.ko.md), [자바(Maven)](../guides/java-maven.ko.md), [iOS](../guides/ios-swift.ko.md), [C/C++, 임베디드](../guides/identify-vendored.ko.md) |
 | 프록시, 사내 인증서, 사내 저장소 | [사내 네트워크](../guides/company-network.ko.md) |

@@ -59,16 +59,17 @@ Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by its
 
 `--analyze` turns on notice and security analysis automatically, so you do not need to add `--all`. `--generate-only` leaves only the outputs in a `{Project}_{Version}/` subfolder under the current directory and cleans up the temporary working copy. For the remaining options, see the [usage guide](../reference/cli.md#options-reference).
 
-## The four outputs
+## The five outputs
 
 | Output | File | Meaning |
 |--------|------|---------|
 | Conformance check report | `{Project}_{Version}_conformance.{json,md,html}` | whether the quality criteria are met, and what is missing |
 | SBOM (converted) | `{Project}_{Version}_bom.json` | SPDX inputs converted to CycloneDX 1.6 (1.7 with `--spec-version 1.7`); CycloneDX inputs keep their original spec version |
 | Open-source notice | `{Project}_{Version}_NOTICE.{txt,html}` | components grouped by license |
+| Security report | `{Project}_{Version}_security.{json,md,html}` | known vulnerabilities (Trivy, with the other engines' findings merged in) |
 | Risk report | `{Project}_{Version}_risk-report.{md,html}` | conformance, vulnerabilities, and licenses combined, with response deadlines |
 
-The security report (`{Project}_{Version}_security.{json,md,html}`) is written as well, and the risk report draws on it. A self-generated scan produces the same conformance check report file by default too (see [Input scenarios](by-input.md#the-four-deliverables)), and its summary goes into section 1 of the risk report either way. The web UI shows the result under **Conformance check** for both kinds of scan, with the profile it was graded against.
+The risk report draws on the security report. A self-generated scan produces the same conformance check report file by default too (see [Input scenarios](by-input.md#the-five-deliverables)), and its summary goes into section 1 of the risk report either way. The web UI shows the result under **Conformance check** for both kinds of scan, with the profile it was graded against.
 
 ## Reading the conformance check report
 
@@ -81,7 +82,7 @@ The report checks the SBOM's own fields row by row against the selected profile.
 | Row | Default profile | `skt-submission` |
 |-----|-----------------|------------------|
 | Spec version (CycloneDX v1.3–1.7, SPDX v2.2, v2.3 and 3.0), timestamp, tool info | `fail` | `fail` |
-| Top-level component name and version | `fail`; a fixed name such as `.` or `/scan` is `warn` | `fail`, also when they differ from the file name `{name}_{version}_bom.json` |
+| Top-level component name and version | `fail`; a fixed name such as `.` or `/scan` is `warn` | `fail`, also when they differ from the file name `{name}_{version}_bom.json` (a file name with no version-like part, such as `supplier-sbom.json`, is not applicable) |
 | Name and version coverage of package components (100%) | `fail` | `fail` |
 | PURL coverage | `fail` under 90% | `fail` under 100% |
 | PURL syntax, and the namespace a type requires (`pkg:maven/<groupId>/...`) | `fail` | `fail` |

@@ -31,7 +31,7 @@ cd /path/to/your-project
 
 On Windows, run `scripts\bomlens.bat` from PowerShell or Command Prompt (it needs Git for Windows installed and finds Git Bash itself), or run as-is under WSL2. Installation is in [First scan](../start/first-scan.md).
 
-When it finishes, open `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html` and `MyApp_1.0.0/MyApp_1.0.0_security.html` to check the results right away. Each run's files land together in that `MyApp_1.0.0/` subfolder. See below for the detailed options.
+When it finishes, open `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html` and `MyApp_1.0.0/MyApp_1.0.0_security.html` to check the results right away. Each run's files land together in that `MyApp_1.0.0/` subfolder, here inside the project folder; add `--output-dir <dir>` to keep the results outside the source tree. See below for the detailed options.
 
 ---
 

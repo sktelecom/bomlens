@@ -77,8 +77,8 @@ jobs:
             --fail-on vulnerability=critical --fail-on malicious-package
 
       # 위 스캔이 이 step을 이미 실패시킨다. 적합성 검사 보고서가 "fail"이면 종료 2,
-      # Critical 취약점이나 악성 패키지가 있으면 종료 4, 둘 중 하나를 판정할 수
-      # 없으면 종료 5다. 라이선스 충돌도 막으려면
+      # 보고서가 만들어지지 않았으면 종료 3, Critical 취약점이나 악성 패키지가
+      # 있으면 종료 4, 둘 중 하나를 판정할 수 없으면 종료 5다. 라이선스 충돌도 막으려면
       # `--license <SPDX id> --fail-on license-conflict`를 더한다. 산출물은
       # {project}_{version}/ 하위 폴더에 생기므로(CLI 레퍼런스 참고) 아래에서 */ 글롭을 쓴다.
 
@@ -123,9 +123,10 @@ generate-sbom:
         --fail-on vulnerability=critical --fail-on malicious-package
         --exclude .bomlens
     # 스캔이 이 job을 이미 실패시킨다. 적합성 검사 보고서가 "fail"이면 종료 2,
-    # Critical 취약점이나 악성 패키지가 있으면 종료 4, 둘 중 하나를 판정할 수
-    # 없으면 종료 5다. 산출물은 {project}_{version}/ 하위 폴더에 생기므로(CLI
-    # 레퍼런스 참고) 아래에서 */ 글롭을 쓴다.
+    # 보고서가 만들어지지 않았으면 종료 3, Critical 취약점이나 악성 패키지가
+    # 있으면 종료 4, 둘 중 하나를 판정할 수 없으면 종료 5다. 산출물은
+    # {project}_{version}/ 하위 폴더에 생기므로(CLI 레퍼런스 참고) 아래에서 */
+    # 글롭을 쓴다.
   artifacts:
     when: always
     paths:

@@ -6,20 +6,21 @@ description: How BomLens produces an SBOM, an open-source notice and a risk repo
 
 ## Overview
 
-An open-source compliance manager receives deliverables from many teams in different forms. This guide shows how to produce the same four deliverables for each input form. (An AI model differs slightly: it gets an ML-BOM and no security report; see [An AI model (HuggingFace)](#an-ai-model-huggingface).)
+An open-source compliance manager receives deliverables from many teams in different forms. This guide shows how to produce the same five deliverables for each input form. (An AI model differs slightly: it gets an ML-BOM and no security report; see [An AI model (HuggingFace)](#an-ai-model-huggingface).)
 
-### The four deliverables
+### The five deliverables
 
 | Deliverable | File | Meaning |
 |-------------|------|---------|
 | Open-source notice | `{Project}_{Version}_NOTICE.{txt,html}` | the notice that satisfies license obligations |
 | SBOM | `{Project}_{Version}_bom.json` | CycloneDX 1.6 component inventory (1.7 with `--spec-version 1.7`) |
+| Security report | `{Project}_{Version}_security.{json,md,html}` | known vulnerabilities (Trivy, with the other engines' findings merged in) |
 | Open-source risk report | `{Project}_{Version}_risk-report.{md,html}` | aggregated license + vulnerability risk (with deadlines) |
 | Conformance check report | `{Project}_{Version}_conformance.{json,md,html}` | whether the SBOM meets the submission quality criteria, and what is missing |
 
 The conformance check report's file is always produced, and the web UI shows it under **Conformance check** for a supplied SBOM and a self-generated one alike (an AI model scan shows its G7 result under **Models & datasets** instead), naming the profile it was graded against. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
 
-Every scan writes these four by default, together with the security report (`{Project}_{Version}_security.{json,md,html}`). `--no-report` turns off the notice, the security report and the risk report for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it has no effect, since all three are always made there. `--all` adds only an SPDX 2.3 copy of the SBOM, and the commands below use it so that copy is made too.
+Every scan writes these five by default. `--no-report` turns off the notice, the security report and the risk report for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it has no effect, since all three are always made there. `--all` adds only an SPDX 2.3 copy of the SBOM, and the commands below use it so that copy is made too.
 
 ## Common setup
 
@@ -77,7 +78,7 @@ $SBOM --project team1-app --version 1.0.0 \
 - A shallow clone (`--depth 1`) is fetched to a temp directory and analyzed; only the deliverables remain, in a `{Project}_{Version}/` subfolder under the current directory.
 - Manifests under test, example, benchmark and demo folders (`examples/`, `fixtures/`, `tests/` and similar) are left out by default and recorded in `bomlens:excluded-paths` ([Ecosystems](../reference/ecosystems.md)). To leave out another folder, such as a second app in a monorepo, add `--exclude <path>` (repeatable, relative to the repository root).
 
-**Deliverables**: `team1-app_1.0.0_NOTICE.{txt,html}`, `team1-app_1.0.0_bom.json`, `team1-app_1.0.0_risk-report.{md,html}`, `team1-app_1.0.0_conformance.{json,md,html}`
+**Deliverables**: `team1-app_1.0.0_NOTICE.{txt,html}`, `team1-app_1.0.0_bom.json`, `team1-app_1.0.0_security.{json,md,html}`, `team1-app_1.0.0_risk-report.{md,html}`, `team1-app_1.0.0_conformance.{json,md,html}`, and with `--all` the SPDX copy `team1-app_1.0.0_bom.spdx.json`
 
 ## From a source ZIP
 
@@ -93,7 +94,7 @@ $SBOM --project team2-app --version 1.0.0 \
 - Supported: `.zip`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, `.tar`
 - It is extracted to a temp directory after a zip-slip (path-escape) check; a single top-level folder is entered automatically.
 
-**Deliverables**: notice, SBOM, risk report, conformance check report (four)
+**Deliverables**: notice, SBOM, security report, risk report, conformance check report (five)
 
 ## Local C/C++ source
 
@@ -109,7 +110,7 @@ $SBOM --project team3-dev --version 1.0.0 --all --deep-license --identify-vendor
 - When the source has no package manager (plain Make/CMake) and bundles open source copied straight into the tree (common for embedded and firmware sources), `--identify-vendored` is strongly recommended. Without it the SBOM stays sparse and misses the bundled libraries; with it they are detected as named components with CPEs, so the risk report can match CVEs. See [Identify copied-in open source](identify-vendored.md). BomLens also nudges you toward this option automatically when it detects this situation.
 - Even without a package manager, the risk report is still generated, aggregating licenses and vulnerabilities of detected components.
 
-**Deliverables**: notice, SBOM, risk report, conformance check report (four)
+**Deliverables**: notice, SBOM, security report, risk report, conformance check report (five)
 
 ## An existing SBOM
 
@@ -126,7 +127,7 @@ $SBOM --project team4-proj --version 2.0.0 \
 - `--analyze` turns on notice and security automatically, so you do not need `--all`.
 - A conformance check report (`_conformance.{json,md,html}`) is also produced, and the first section of the risk report includes the conformance result (whether required fields are present). For what counts as a `fail` vs. a `warn`, see [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report) in the supplier SBOM guide.
 
-**Deliverables**: notice, SBOM (converted), risk report, conformance check report
+**Deliverables**: notice, SBOM (converted), security report, risk report, conformance check report
 
 ## A Yocto build directory
 
@@ -146,7 +147,7 @@ $SBOM --project team5-image --version 1.0.0 \
 - In the web UI, pick the folder with the **Choose folder** input (mount it with `--ui --mount ~/poky/build`, or use Add folder in the desktop app); the same detection runs there.
 - For the full behavior and its limits, see the [Yocto build SBOM guide](yocto.md).
 
-**Deliverables**: notice, SBOM, risk report, conformance check report
+**Deliverables**: notice, SBOM, security report, risk report, conformance check report
 
 ## A firmware binary
 
@@ -162,7 +163,7 @@ $SBOM --project team6-fw --version 1.0.0 \
 - Recognized extensions (`.bin/.img/.squashfs/.ubi/...`) are auto-detected even without `--firmware`, but being explicit is recommended.
 - For behavior and limits, see the [firmware analysis guide](../guides/firmware.md). When the firmware carries a Linux distribution and your own programs, the [Linux device SBOM guide](linux-device.md) shows how to declare the programs in the same scan.
 
-**Deliverables**: notice, SBOM, risk report, conformance check report (four)
+**Deliverables**: notice, SBOM, security report, risk report, conformance check report (five)
 
 ## An AI model (HuggingFace)
 
@@ -194,12 +195,13 @@ $SBOM --project team8-image --version 1.0.0 \
 - The scanner reads the image through this machine's Docker engine. For an image in a private registry, run `docker login` and `docker pull <image>` here first: your Docker login is not passed into the scan. An image the engine does not have can be read with the `SYFT_REGISTRY_AUTH_*` variables instead ([CLI reference](../reference/cli.md#options-reference)).
 - A name that starts like a path (`./`, `/`, `~`) and does not exist stops the scan rather than being read as an image name.
 
-## Reading the four deliverables
+## Reading the five deliverables
 
 - **Notice (NOTICE)**: components grouped by license. Use it to satisfy the obligation to include or disclose notices when distributing.
 - **SBOM**: CycloneDX 1.6 by default, or 1.7 with `--spec-version 1.7`. The artifact you upload to a vulnerability-management system.
+- **Security report**: known vulnerabilities by component and severity, from Trivy with the other engines' findings merged in. The risk report draws on it.
 - **Open-source risk report**: aggregates vulnerabilities by severity with recommended deadlines (Critical 7 days, High 30 days). Includes a license summary and the format conformance result.
-- **Conformance check report**: the per-item check of whether the SBOM meets the submission quality criteria (required fields, PURL coverage, transitive dependencies, and more). The file is produced by default alongside the other three, and the web UI shows it under **Conformance check**. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report) in the supplier SBOM guide.
+- **Conformance check report**: the per-item check of whether the SBOM meets the submission quality criteria (required fields, PURL coverage, transitive dependencies, and more). The file is produced by default alongside the other four, and the web UI shows it under **Conformance check**. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report) in the supplier SBOM guide.
 
 ## All at once in the web UI
 
