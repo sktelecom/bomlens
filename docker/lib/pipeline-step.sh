@@ -166,6 +166,61 @@ refresh_summary_failed_steps() {
     return 0
 }
 
+# refresh_summary_counts <sbom> <summary.result>: rewrite the component count,
+# license and purl shares and the count basis of the CLI's closing-summary
+# sidecar from the SBOM that is delivered. validate-sbom.sh writes them while it
+# judges the document it was given, and under --analyze that is the supplier's
+# own file before conversion: an SPDX document of 853 packages came out as a
+# CycloneDX one of 425 libraries and 8586 files, and the summary still said 852.
+# Same rules as validate-sbom.sh for a CycloneDX document (operating-system and
+# file entries are not components; the purl share leaves out data too). Anything
+# that is not a readable CycloneDX document leaves the sidecar as it is.
+refresh_summary_counts() {
+    local sbom="$1" summary="$2" lines tmp
+    [ -n "$sbom" ] && [ -f "$sbom" ] && [ -n "$summary" ] && [ -f "$summary" ] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    grep -q '^components	' "$summary" 2>/dev/null || return 0
+    lines=$(jq -r '
+      if ((.bomFormat // "") != "CycloneDX") or ((.components // []) | type) != "array" then empty else
+      def kind: if .type == "file" then "file"
+                elif .type == "operating-system" then "osrel"
+                elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
+                else "lib" end;
+      ([ .components[] | select(type == "object") ]) as $c
+      | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
+      | ($s | length) as $n
+      | ([ $s[] | select([ (.licenses // [])[] | objects
+                            | (.license.id // .license.name // .expression // "")
+                            | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
+                          | length > 0) ] | length) as $d
+      | ([ $c[] | select(.type != "operating-system" and .type != "file" and .type != "data") ]) as $p
+      | ([ $c[] | kind ]) as $k
+      | ([ $k[] | select(. == "os") ] | length) as $os
+      | ([ $k[] | select(. == "osrel") ] | length) as $r
+      | ([ $k[] | select(. == "file") ] | length) as $f
+      | ("components\t\($n)",
+        "licensed\t\($d)",
+        "licensePercent\t\(if $n == 0 then "-" else (($d * 100 / $n) | floor | tostring) end)",
+        "purlPercent\t\(if ($p | length) == 0 then "-" else (([ $p[] | select(.purl != null) ] | length) * 100 / ($p | length) | floor | tostring) end)",
+        (if $os + $r + $f == 0 then "basis\t"
+         else "basis\t\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files; \($k | length) entries in all, \($k | length - $r - $f) of them identified components" end))
+      end' "$sbom" 2>/dev/null) || return 0
+    [ -n "$lines" ] || return 0
+    tmp="${summary}.counts.tmp"
+    # An empty basis removes the old line (a plain list has nothing to split).
+    if _RSFC_LINES="$lines" awk 'BEGIN { n = split(ENVIRON["_RSFC_LINES"], L, "\n")
+                for (i = 1; i <= n; i++) { k = L[i]; sub(/\t.*/, "", k); new[k] = L[i]; order[++m] = k } }
+            { k = $0; sub(/\t.*/, "", k)
+              if (k in new) { if (!(k in done)) { done[k] = 1; if (new[k] !~ /\t$/) print new[k] } next }
+              print }
+            END { for (i = 1; i <= m; i++) { k = order[i]; if (!(k in done) && new[k] !~ /\t$/) print new[k] } }' \
+            "$summary" > "$tmp" 2>/dev/null; then
+        cat "$tmp" > "$summary"
+    fi
+    rm -f "$tmp"
+    return 0
+}
+
 # Print the host's architecture and return 0 when this container is an amd64
 # image run under user-mode emulation on an ARM host (uname says x86_64, but the
 # kernel's /proc/cpuinfo describes ARM cores); return 1 otherwise. A core of

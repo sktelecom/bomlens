@@ -138,6 +138,15 @@ if jq --argjson cmap "$CMAP" '
   def safe_ver(v): (v // "") | test("^[A-Za-z0-9][A-Za-z0-9_.+-]*$");
   def upstream_ver(v): (v // "") | sub("-r?[0-9]+$"; "");
 
+  # A git commit id is not a release. Build tools that record a source tree by
+  # commit (AOSP, some vendored trees) put one in .version; writing it into a CPE
+  # version replaces a real release number (haxx:curl:8.16.0) with a string no
+  # advisory range can compare. 40/64 hex digits are always a commit id; a shorter
+  # run of 7 to 39 hex digits counts when it holds a letter a-f (deadbee, 1a2b3c4d).
+  # A string of digits only (20240101) stays a version.
+  def commit_like(v): (v // "") | test("^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
+    or (test("^[0-9a-fA-F]{7,39}$") and test("[a-fA-F]"));
+
   # CPE 2.3 formatted-string escaping for the narrow set of characters real
   # package versions actually use (epoch colon, deb "+build" markers, the "~"
   # Debian uses for pre-release ordering) plus a literal backslash. unescape is
@@ -149,7 +158,7 @@ if jq --argjson cmap "$CMAP" '
 
   # The purl scheme names the package format directly (pkg:deb/..., pkg:rpm/...,
   # pkg:apk/...); "" for no purl or an unrecognized scheme.
-  def purl_ecosystem: (.purl // "") | (capture("^pkg:(?<t>[a-z]+)/")? // {}) | (.t // "");
+  def purl_ecosystem: (.purl // "") | (capture("^pkg:(?<t>[A-Za-z0-9.+-]+)/")? // {}) | (.t // "") | ascii_downcase;
 
   # See (d) above for the exact per-format rule and why it is safe to apply
   # beyond the whitelist. $v unchanged (and callers must then leave the cpe
@@ -229,13 +238,29 @@ if jq --argjson cmap "$CMAP" '
     # ecosystem that shares the name.
     | (if ($m != null) and (($m.purl_types // null) != null) and ($eco != "")
           and (($m.purl_types | index($eco)) == null) then null else $m end) as $m
+    # An entry without purl_types names a C/system project (openssl, zlib, bash).
+    # The name alone does not say that a package of a language ecosystem is that
+    # project: the Rust crate openssl is bindings to it, and pypi/npm/gem packages
+    # share names such as zlib, expat, ntp or sudo. Such a package gets no entry
+    # (and so no name-list CPE or license) unless the entry lists its purl type in
+    # purl_types. Every other type keeps the match: system package managers (deb,
+    # rpm, apk, alpm, opkg, openwrt, yocto, nix, gnu), conan and conda (their
+    # zlib and openssl are the C libraries), generic, github, sourceforge, bitnami,
+    # swid and no purl at all. docker and oci are blocked: an image tag is not a
+    # project release, and the image license is not the project license.
+    | (if ($m != null) and (($m.purl_types // null) == null) and ($eco != "")
+          and ((["cargo","npm","pypi","gem","golang","maven","nuget","composer","cocoapods","swift",
+                  "pub","hex","cran","hackage","cpan","julia","luarocks","bower","vscode-extension",
+                  "huggingface","mlflow","docker","oci"] | index($eco)) != null)
+       then null else $m end) as $m
     # (a)+(b) CPE enrichment for whitelisted names. deb/rpm/apk names use the
     # same format-specific revision strip as (d) below; anything else (firmware
     # names with no purl, e.g. OpenWRT/Buildroot) keeps the original generic
     # rule. safe_ver is checked on the STRIPPED result, not the raw version --
     # checking it before stripping would reject e.g. a debian epoch ("1:...")
     # that the strip step is about to remove anyway.
-    | (if ($eco == "deb" or $eco == "rpm" or $eco == "apk")
+    | (if commit_like(.version) then ""
+       elif ($eco == "deb" or $eco == "rpm" or $eco == "apk")
        then strip_distro_revision($eco; .version)
        else upstream_ver(.version) end) as $uv
     | (if ($m != null) and (safe_ver($uv)) and (cpe_withheld | not)

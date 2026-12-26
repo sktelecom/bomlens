@@ -4052,6 +4052,7 @@ if [ "${SIGN_SBOM:-false}" = "true" ]; then
             # this run already sent to the host (the SBOM, NOTICE, ...) is a
             # harmless no-op (see sync_artifacts's own comment).
             refresh_summary_failed_steps "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"
+            refresh_summary_counts "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"
             sync_artifacts
             exit 1
         fi
@@ -4089,6 +4090,10 @@ fi
 # The closing summary's failed steps, from the SBOM as it is now: the sidecar
 # was written by the conformance step, before NOTICE and the security scan.
 refresh_summary_failed_steps "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"
+# The counts too: under --analyze the conformance step judged the supplier's
+# own document, which conversion changes (an SPDX file of 853 packages becomes
+# 425 libraries and their files).
+refresh_summary_counts "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"
 sync_artifacts
 
 # A refused --component-versions file: everything above is written, without

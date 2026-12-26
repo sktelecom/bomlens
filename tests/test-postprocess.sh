@@ -2085,6 +2085,69 @@ lv() { jq -c --arg n "$1" --arg v "$2" '[.components[] | select(.name==$n and .v
     && pass "an entry limited to some purl types leaves another ecosystem's package alone" \
     || fail "npm fmt was enriched"
 
+echo "== name-map: no commit-hash versions, no cross-ecosystem name matches =="
+cat > "$WORK/cpeguard.json" <<'CGBOM'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "library", "name": "curl", "version": "0123456789abcdef0123456789abcdef01234567", "cpe": "cpe:2.3:a:haxx:curl:8.16.0:*:*:*:*:*:*:*" },
+  { "type": "library", "name": "zlib", "version": "0123456789abcdef0123456789abcdef01234567" },
+  { "type": "library", "name": "zlib", "version": "20240101" },
+  { "type": "library", "name": "openssl", "version": "0.10.70", "purl": "pkg:cargo/openssl@0.10.70" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:pypi/zlib@1.3.1" },
+  { "type": "library", "name": "expat", "version": "2.6.0", "purl": "pkg:npm/expat@2.6.0" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:generic/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1-r0", "purl": "pkg:apk/alpine/zlib@1.3.1-r0" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:yocto/core/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:alpm/arch/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:conda/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:openwrt/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gnu/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "deadbee" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gem/zlib@1.3.1" },
+  { "type": "library", "name": "libxml2", "version": "2.12.0", "purl": "pkg:vscode-extension/x/libxml2@2.12.0" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:PyPI/zlib@1.3.1" },
+  { "type": "library", "name": "nginx", "version": "1.25-alpine", "purl": "pkg:docker/nginx@1.25-alpine" },
+  { "type": "library", "name": "nginx", "version": "1.25", "purl": "pkg:oci/nginx@1.25" }
+] }
+CGBOM
+bash "$LIB/enrich-cpe.sh" "$WORK/cpeguard.json" >/dev/null 2>&1
+cg() { jq -r --argjson i "$1" '.components[$i].cpe // "ABSENT"' "$WORK/cpeguard.json"; }
+[ "$(cg 0)" = "cpe:2.3:a:haxx:curl:8.16.0:*:*:*:*:*:*:*" ] \
+    && pass "an input cpe keeps its version when the component version is a git commit" \
+    || fail "curl cpe='$(cg 0)'"
+[ "$(cg 1)" = "ABSENT" ] \
+    && pass "a commit id is never written into a synthesized cpe" \
+    || fail "zlib commit cpe='$(cg 1)'"
+[ "$(cg 2)" = "cpe:2.3:a:zlib:zlib:20240101:*:*:*:*:*:*:*" ] \
+    && pass "a date-like numeric version is still a version" \
+    || fail "zlib 20240101 cpe='$(cg 2)'"
+[ "$(cg 3)" = "ABSENT" ] \
+    && pass "the Rust crate openssl does not get the OpenSSL cpe" \
+    || fail "cargo openssl cpe='$(cg 3)'"
+[ "$(cg 4)" = "ABSENT" ] && [ "$(cg 5)" = "ABSENT" ] \
+    && pass "pypi and npm packages named like a C library get no cpe" \
+    || fail "pypi zlib='$(cg 4)' npm expat='$(cg 5)'"
+[ "$(cg 6)" = "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*" ] && [ "$(cg 7)" = "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*" ] \
+    && pass "generic and apk purls still take the name-map cpe" \
+    || fail "generic zlib='$(cg 6)' apk zlib='$(cg 7)'"
+zok=true
+for i in 8 9 10 11 12; do
+    [ "$(cg $i)" = "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*" ] && [ "$(jq -r --argjson i "$i" '.components[$i].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "Zlib" ] || { zok=false; echo "  component $i: $(cg $i)"; }
+done
+$zok && pass "yocto, alpm, conda, openwrt and gnu purls keep the name-map cpe and license" \
+    || fail "a system package type lost its name-map cpe or license"
+[ "$(cg 13)" = "ABSENT" ] && [ "$(cg 14)" = "ABSENT" ] \
+    && pass "a short hex version is a commit id, and a gem named zlib is not the C library" \
+    || fail "short hex='$(cg 13)' gem='$(cg 14)'"
+ok=true
+for i in 15 16 17 18; do
+    [ "$(cg $i)" = "ABSENT" ] && [ "$(jq -r --argjson i "$i" '.components[$i].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "ABSENT" ] || { ok=false; echo "  component $i: $(cg $i)"; }
+done
+$ok && pass "vscode-extension, a mixed-case PyPI type, docker and oci purls get no name-list cpe or license" \
+    || fail "a blocked purl type still got a name-list entry"
+[ "$(jq -r '.components[4].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "ABSENT" ] \
+    && pass "a pypi package gets no name-list license either" \
+    || fail "pypi zlib got a license"
+
 echo "== F-1: firmware CPE enrichment (Plan 1) — whitelist + version normalization =="
 cp "$FIX/firmware-no-cpe.json" "$WORK/fw.json"
 bash "$LIB/enrich-cpe.sh" "$WORK/fw.json" >/dev/null 2>&1
@@ -4171,6 +4234,35 @@ jq -e '[.checks[] | select(.id=="purl") | .regulations[]?.framework] | index("bs
     "$WORK/cpeonly_conformance.json" >/dev/null 2>&1 \
     && pass "the PURL row still cites the baselines that accept CPE" \
     || fail "purl row lost its regulatory references"
+# A CPE counts however the document writes it: SPDX cpe22Type as well as
+# cpe23Type, and a CycloneDX property when .cpe holds only one of several.
+cat > "$WORK/cpe-forms.spdx.json" <<'CSEOF'
+{"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT","name":"d",
+ "documentNamespace":"https://example.com/d","creationInfo":{"created":"2026-01-01T00:00:00Z","creators":["Tool: t"]},
+ "packages":[
+  {"SPDXID":"SPDXRef-a","name":"a","versionInfo":"1","downloadLocation":"NOASSERTION","externalRefs":[{"referenceCategory":"SECURITY","referenceType":"cpe22Type","referenceLocator":"cpe:/a:v:a:1"}]},
+  {"SPDXID":"SPDXRef-b","name":"b","versionInfo":"1","downloadLocation":"NOASSERTION","externalRefs":[{"referenceCategory":"SECURITY","referenceType":"cpe23Type","referenceLocator":"cpe:2.3:a:v:b:1:*:*:*:*:*:*:*"}]},
+  {"SPDXID":"SPDXRef-c","name":"c","versionInfo":"1","downloadLocation":"NOASSERTION"}]}
+CSEOF
+bash "$LIB/validate-sbom.sh" "$WORK/cpe-forms.spdx.json" "$WORK/cpeforms" "supplier" >/dev/null 2>&1
+case "$(jq -r '.checks[] | select(.id=="purl") | .detail' "$WORK/cpeforms_conformance.json" 2>/dev/null)" in
+    *"2 identified by CPE instead"*) pass "SPDX cpe22Type and cpe23Type references both count as a CPE" ;;
+    *) fail "SPDX CPE count wrong" "$(jq -r '.checks[] | select(.id=="purl") | .detail' "$WORK/cpeforms_conformance.json" 2>&1)" ;;
+esac
+cat > "$WORK/cpe-prop.cdx.json" <<'CPEOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":{"components":[{"type":"application","name":"t"}]},
+              "component":{"type":"application","name":"app","version":"1.0"}},
+ "components":[
+   {"type":"library","name":"p","version":"1","properties":[{"name":"syft:cpe23","value":"cpe:2.3:a:v:p:1:*:*:*:*:*:*:*"}]},
+   {"type":"library","name":"q","version":"1","cpe":"cpe:2.3:a:v:q:1:*:*:*:*:*:*:*"},
+   {"type":"library","name":"r","version":"1"}]}
+CPEOF
+bash "$LIB/validate-sbom.sh" "$WORK/cpe-prop.cdx.json" "$WORK/cpeprop" "supplier" >/dev/null 2>&1
+case "$(jq -r '.checks[] | select(.id=="purl") | .detail' "$WORK/cpeprop_conformance.json" 2>/dev/null)" in
+    *"2 identified by CPE instead"*) pass "a CycloneDX CPE kept in a property counts as well as the cpe field" ;;
+    *) fail "CycloneDX CPE property not counted" "$(jq -r '.checks[] | select(.id=="purl") | .detail' "$WORK/cpeprop_conformance.json" 2>&1)" ;;
+esac
 # An SBOM with neither identifier must say nothing about CPEs.
 cat > "$WORK/no-id.cdx.json" <<'NEOF'
 {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
@@ -16844,6 +16936,33 @@ g_before=$(grep -c . "$SUMDIR/g_summary.result" 2>/dev/null)
 grep -q 'refresh_summary_failed_steps "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"' "$ROOT_DIR/docker/entrypoint.sh" \
     && pass "the entrypoint refreshes the summary's failed steps before its last copy to the host" \
     || fail "the entrypoint does not refresh the summary's failed steps"
+
+# Under --analyze the conformance step judged the supplier's own document; the
+# closing summary must count the SBOM that is delivered instead.
+cat > "$SUMDIR/h.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"app","version":"1"}},
+ "components":[
+  {"type":"library","name":"a","version":"1","purl":"pkg:npm/a@1","licenses":[{"license":{"id":"MIT"}}]},
+  {"type":"library","name":"b","version":"1"},
+  {"type":"file","name":"f1"},{"type":"file","name":"f2"},{"type":"file","name":"f3"}]}
+JSON
+printf 'components\t852\nlicensed\t836\nlicensePercent\t98\npurlPercent\t-\nfailedSteps\tx\n' > "$SUMDIR/h_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$SUMDIR/h.json" "$SUMDIR/h_summary.result")
+[ "$(sed -n 1,4p "$SUMDIR/h_summary.result")" = "$(printf 'components\t2\nlicensed\t1\nlicensePercent\t50\npurlPercent\t50')" ] \
+    && grep -q '^basis	2 libraries, 0 OS packages, 3 files; 5 entries in all, 2 of them identified components$' "$SUMDIR/h_summary.result" \
+    && [ "$(grep -c '^failedSteps	x$' "$SUMDIR/h_summary.result")" = 1 ] \
+    && pass "the closing summary counts the delivered SBOM, not the supplier's document" \
+    || fail "the summary counts were not refreshed from the final SBOM" "$(cat "$SUMDIR/h_summary.result" 2>&1)"
+printf 'components\t852\n' > "$SUMDIR/i_summary.result"
+echo '{"spdxVersion":"SPDX-2.3"}' > "$SUMDIR/i.json"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$SUMDIR/i.json" "$SUMDIR/i_summary.result")
+[ "$(cat "$SUMDIR/i_summary.result")" = "$(printf 'components\t852')" ] \
+    && pass "a result that is not CycloneDX leaves the summary counts as measured" \
+    || fail "a non-CycloneDX result changed the summary" "$(cat "$SUMDIR/i_summary.result")"
+grep -q 'refresh_summary_counts "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && pass "the entrypoint refreshes the summary counts from the final SBOM" \
+    || fail "the entrypoint does not refresh the summary counts"
 
 # An incomplete result (a source scan with no component) adds its grade, reason codes
 # and one fix sentence per reason to the sidecar; a complete one adds nothing.

@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - cdxgen 13.9.0 (was 13.8.0) for the language images, their digests in the execution plan, the Android SDK base and the AI SBOM image. A source scan no longer reads a manifest that a symbolic link places outside the scanned folder. The proxy and TLS settings in a project's `.npmrc` are no longer used for the npm install cdxgen runs in a folder without a lock file; the scan's own settings, or npm's defaults, apply. When the project uses yarn or pnpm, or gives such a setting for one registry or scope, cdxgen refuses that install instead, dependency resolution stops for the whole folder and the scan falls back to reading the manifests only. Commit a lock file, or pass the proxy settings through the environment. When cdxgen refuses a setting in the project's `.npmrc`, such as a proxy, CA, `strict-ssl` or `prefix` value, the scan log names it and the fix, and `bomlens:sbom-tool-degraded` records the reason `npmrc-refused`.
 
+### Fixed
+
+- A component whose version is a git commit id no longer has that id written into its CPE: a CPE that came with the SBOM keeps its own version, and no CPE is built from the commit id. The firmware and rootfs CVE match no longer reads a commit id as a version, so it matches no version range (a libxml2 recorded at a commit id used to match 87 advisories), and the security report lists such a component as not checked when only the CPE index could have checked it (a component with a package-manager purl is still checked by its purl).
+- A Rust, npm, PyPI, RubyGems, Go, Maven, NuGet or other language-ecosystem package, and a Docker or OCI image, that shares its name with a C or system project (the Rust `openssl` crate, `zlib`, `expat`, `ntp`) no longer receives that project's CPE or SPDX license from the name list. Packages from system package managers and build systems (deb, rpm, apk, Arch, OpenWrt, Yocto, Nix), Conan and conda packages, `generic`, `github` and `sourceforge` identifiers and components without an identifier are matched as before.
+- The conformance report counts a component identified by CPE instead of a PURL in every form the SBOM writes it: SPDX `cpe22Type` as well as `cpe23Type` references, and a CycloneDX CPE kept in a property.
+- The component count, license and PURL shares and the count basis in the closing summary are now read from the SBOM that is delivered, not from the document the conformance check judged. They differed whenever conversion or later steps changed the component list: an SPDX file of 853 packages that became 425 libraries (and 8586 files) read 852, and a firmware scan counted its files differently from the delivered SBOM.
+
 ## [v1.19.0] - 2026-12-26
 
 ### Added
