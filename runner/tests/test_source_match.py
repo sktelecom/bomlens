@@ -199,7 +199,7 @@ class SourceScan(Base):
         self.assertEqual(json.loads(copy.read_text()), DECISIONS)
         # Readable by its owner only, and handed to the stage 2 user.
         self.assertEqual(os.stat(copy).st_mode & 0o777, 0o600)
-        self.chown.assert_called_once_with(copy, 1000, 1000)
+        self.chown.assert_called_once_with(copy, 1000, 1000, follow_symlinks=False)
         for component in ("engine-plan", "engine-stage1"):
             self.assertFalse(any(m.target.startswith("/vendored-in") for m in self.backend.spec(component).mounts))
 

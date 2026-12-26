@@ -541,7 +541,7 @@ def _hand_to_stage2_user(path: Path, uid: int, gid: Optional[int]) -> None:
     if uid == 0 or uid == os.geteuid():
         return
     try:
-        os.chown(path, uid, -1 if gid is None else gid)
+        os.chown(path, uid, -1 if gid is None else gid, follow_symlinks=False)
     except PermissionError:
         raise PolicyError("the decisions copy cannot be given to the stage 2 user: run the runner as root, or "
                           "as the uid in the policy, to pass match_decisions") from None
