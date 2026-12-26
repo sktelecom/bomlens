@@ -66,9 +66,9 @@ _security.html          :: yes :: yes :: _security\.
 _conformance.json       :: yes :: yes :: _conformance
 _conformance.md         :: yes :: yes :: _conformance
 _conformance.html       :: yes :: yes :: _conformance
-_conformance.result     :: no  :: yes :: skip
-_summary.result         :: no  :: yes :: skip
-_gate.result            :: no  :: yes :: skip
+_conformance.result     :: no  :: yes :: _conformance\.result
+_summary.result         :: no  :: yes :: _summary\.result
+_gate.result            :: no  :: yes :: _gate\.result
 _risk-report.md         :: yes :: yes :: _risk-report
 _risk-report.html       :: yes :: yes :: _risk-report
 _scancode.json          :: yes :: yes :: _scancode\.json
