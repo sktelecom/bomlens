@@ -48,8 +48,8 @@
     "decision": "coincidence",
     "needs_sample": "yes"
    },
-   "malformed": false,
-   "valid": true
+   "malformed": true,
+   "valid": false
   },
   {
    "clean": {

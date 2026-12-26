@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json",
+  "title": "BomLens source match decisions (version 1)",
+  "description": "What a person decided about the source matches of a scan: a list, in the order the decisions were made. Of two entries about one item the later one stands, and a later `later` entry cancels what stood before it. A field this schema does not list is ignored, not refused (the engine commands that return entries leave it out, merge keeps it on entries already in the file); the reason of a decision is copied into the reviewed SBOM, so it must not contain internal details; `at` and `reviewer` are optional. See the Source match review section of docs/reference/engine-contract.md.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/decision" },
+  "$defs": {
+    "text": { "type": "string" },
+    "filled": { "type": "string", "pattern": "[^ \\t\\n\\r\\u000b\\u000c\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]", "description": "Has a character that is not blank. Blank is the explicit set in the pattern (the Unicode white space characters), the same set the engine uses (BLANK_CHARS in docker/lib/snippet-review.py); no regular expression class like \\s is used, because engines differ on it." },
+    "pin": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 1000 },
+        "alt": { "type": "string", "maxLength": 1000 }
+      },
+      "additionalProperties": { "type": "string", "maxLength": 1000 }
+    },
+    "other_candidate": {
+      "type": "object",
+      "properties": {
+        "purl": { "type": "string", "maxLength": 1000 },
+        "version": { "type": "string", "maxLength": 1000 },
+        "license": { "type": "string", "maxLength": 1000 }
+      },
+      "additionalProperties": { "type": "string", "maxLength": 1000 }
+    },
+    "decision": {
+      "type": "object",
+      "required": ["decision"],
+      "properties": {
+        "decision": { "enum": ["add", "ours", "coincidence", "declared", "version", "origin", "later"] },
+        "component": { "type": "string", "maxLength": 1000, "description": "The purl, or the lower-case name when the source has none, of the group the decision is about." },
+        "contest": { "type": "string", "maxLength": 100, "description": "The key of the contest (one file claimed by several sources) the decision is about, in place of component." },
+        "choice": { "type": "string", "maxLength": 1000, "description": "origin: the purl or name of the source the contested file comes from." },
+        "reason": { "type": "string", "maxLength": 2000 },
+        "reviewer": { "type": "string", "maxLength": 200 },
+        "version": { "type": "string", "maxLength": 200 },
+        "declared_as": { "type": "string", "maxLength": 500 },
+        "at": { "type": "string", "maxLength": 40, "description": "When it was decided. Optional; the caller's store keeps the record." },
+        "carried_from": { "type": "string", "maxLength": 200, "description": "The scan the decision was carried over from; only a carry sets it." },
+        "files": { "type": "array", "maxItems": 20000, "items": { "$ref": "#/$defs/pin" }, "description": "The matched files the decision is pinned to. Absent or empty: it holds for the item whatever files it matches." },
+        "others": { "type": "array", "maxItems": 20000, "items": { "$ref": "#/$defs/other_candidate" }, "description": "origin: the other candidates of the contest, filled in by resolve." },
+        "needs_sample": { "type": "boolean", "description": "origin: another candidate carries a stricter obligation than the chosen one, so a sample is needed." }
+      },
+      "additionalProperties": true,
+      "anyOf": [
+        { "required": ["component"], "properties": { "component": { "minLength": 1 } } },
+        { "required": ["contest"], "properties": { "contest": { "minLength": 1 } } }
+      ],
+      "allOf": [
+        { "if": { "properties": { "decision": { "const": "add" } }, "required": ["decision"] },
+          "then": { "required": ["component", "reason"], "properties": { "component": { "minLength": 1 }, "reason": { "$ref": "#/$defs/filled" } } } },
+        { "if": { "properties": { "decision": { "const": "ours" } }, "required": ["decision"] },
+          "then": { "required": ["reason"], "properties": { "reason": { "$ref": "#/$defs/filled" } } } },
+        { "if": { "properties": { "decision": { "const": "version" } }, "required": ["decision"] },
+          "then": { "required": ["component", "version"], "properties": { "component": { "minLength": 1 }, "version": { "$ref": "#/$defs/filled" } } } },
+        { "if": { "properties": { "decision": { "const": "declared" } }, "required": ["decision"] },
+          "then": { "required": ["component", "declared_as"], "properties": { "component": { "minLength": 1 }, "declared_as": { "$ref": "#/$defs/filled" } } } },
+        { "if": { "properties": { "decision": { "const": "origin" } }, "required": ["decision"] },
+          "then": { "required": ["contest", "choice", "reason"], "properties": { "contest": { "minLength": 1 }, "choice": { "$ref": "#/$defs/filled" }, "reason": { "$ref": "#/$defs/filled" } } } }
+      ]
+    }
+  }
+}

@@ -118,6 +118,48 @@ class Manifest(unittest.TestCase):
         with self.assertRaises(ContractError):
             read_output(self.dir, load_manifest(self.dir).outputs[0])
 
+    def test_sensitive_outputs(self):
+        """The engine's `sensitive` is read. The runner's own lists, by role and by file name, are a floor the engine cannot lower."""
+        from bomlens_runner import manifest as m
+        def entry(role, **extra):
+            name = role.replace(".", "_") + ".json"
+            return dict(write_output(self.dir, name, {"schema": 1}, role), **extra)
+        outs = [entry("sbom.cyclonedx"), entry("sbom.cyclonedx", sensitive=True),
+                entry("match-review.counts", sensitive="yes"), entry("sbom.cyclonedx.reviewed", sensitive=False)]
+        outs += [entry(role) for role in sorted(m.SENSITIVE_ROLES)]
+        outs.append(entry("match-review.queue", sensitive=False))     # the engine cannot lower a known role
+        outs.append(entry("other", sensitive=1))                       # only the boolean true counts
+        self.write(manifest(outputs=outs, version="1.7.0"))
+        got = load_manifest(self.dir).outputs
+        self.assertEqual([o.sensitive for o in got[:4]], [False, True, False, False])
+        self.assertTrue(all(o.sensitive for o in got[4:-1]), [o.role for o in got if not o.sensitive])
+        self.assertFalse(got[-1].sensitive)
+        self.assertEqual(sorted(m.SENSITIVE_ROLES), ["match-review.carry", "match-review.originals", "match-review.page",
+                                                      "match-review.queue", "match-review.state", "match-review.texts", "vendored.raw"])
+        # a manifest of an engine before 1.7.0 gives these files the role "other", and a crafted one any role
+        names = ["a_vendored_raw.json", "a_vendored_review.json", "a_vendored_texts.json", "a_0123456789abcdef0123456789abcdef_match_originals.json",
+                 "a_vendored_review.html", "a_vendored_review.ko.html", "a_match_state.json", "a_match_carry.json", "a_match_decisions.json",
+                 "a_Vendored_Texts.JSON"]
+        outs = [dict(write_output(self.dir, n, {"x": 1}, role), path=n) for n in names for role in ("other", "sbom.cyclonedx")]
+        outs.append(write_output(self.dir, "a_match_counts.json", {"x": 1}, "other"))
+        self.write(manifest(outputs=outs, version="1.6.0"))
+        got = load_manifest(self.dir).outputs
+        self.assertTrue(all(o.sensitive for o in got[:-1]), [o.path for o in got if not o.sensitive])
+        self.assertFalse(got[-1].sensitive)
+        # an output that says nothing is not sensitive: a manifest of an earlier engine reads as before
+        self.write(manifest(outputs=[write_output(self.dir, "b_bom.json", {"x": 1}, "sbom.cyclonedx")]))
+        self.assertFalse(load_manifest(self.dir).outputs[0].sensitive)
+
+    def test_roles_match_the_schema(self):
+        from bomlens_runner import manifest as m
+        schema = json.loads(SCHEMA.read_text())
+        item = schema["properties"]["outputs"]["items"]["properties"]
+        roles = {getattr(m, n) for n in dir(m) if n.startswith("ROLE_")}
+        self.assertLessEqual(roles, set(item["role"]["enum"]))
+        self.assertLessEqual(m.SENSITIVE_ROLES, roles)
+        self.assertEqual(item["sensitive"]["type"], "boolean")
+        self.assertNotIn("sensitive", schema["properties"]["outputs"]["items"]["required"])
+
     def test_read_limit(self):
         out = write_output(self.dir, "a_bom.json", {"x": "y" * 1000}, "sbom.cyclonedx")
         self.write(manifest(outputs=[out]))

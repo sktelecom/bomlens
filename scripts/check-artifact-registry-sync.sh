@@ -116,6 +116,10 @@ _vendored_texts.json    :: no  :: yes :: _vendored_texts\.json
 _match_decisions.json   :: no  :: yes :: _match_decisions\.json
 _match_applied.json     :: no  :: yes :: skip
 _match_originals.json   :: no  :: yes :: _match_originals\.json
+_match_counts.json      :: no  :: yes :: _match_counts\.json
+_match_state.json       :: no  :: yes :: _match_state\.json
+_match_validation.json  :: no  :: yes :: _match_validation\.json
+_match_carry.json       :: no  :: yes :: _match_carry\.json
 _bom.reviewed.json      :: yes :: yes :: _bom\.reviewed\.json
 _cdxgen.log             :: no  :: yes :: _cdxgen\.log
 _scan.log               :: no  :: yes :: _scan\.log
@@ -297,6 +301,36 @@ else
             fail=1
         fi
     done < <(printf '%s\n' "$cleanup_suffixes")
+fi
+
+# The files of the sensitive output roles (docker/lib/engine-result.sh,
+# _er_sensitive and _er_role) must be the ones server.py's GET /file refuses
+# (REVIEW_PRIVATE_FILES), except _match_decisions.json (what a person wrote, no
+# output role of a run) and the two offline review pages, which the web UI
+# serves on purpose through GET /file under their own Content-Security-Policy.
+ENGINE_RESULT="$ROOT/docker/lib/engine-result.sh"
+sens_roles=$(awk '/^_er_sensitive\(\) \{/,/^\}/' "$ENGINE_RESULT" | grep -oE '(match-review|vendored)\.[a-z]+' | sort -u || true)
+sens_files=""
+while IFS= read -r role; do
+    [ -z "$role" ] && continue
+    suf=$(grep -E "echo \"${role//./\.}\"" "$ENGINE_RESULT" | grep -oE '\*_[A-Za-z0-9._-]+' | sed 's/^\*//' || true)
+    if [ -z "$suf" ]; then
+        echo "FAIL: engine-result.sh marks the role $role sensitive but _er_role gives it no file."
+        fail=1
+        continue
+    fi
+    sens_files="$sens_files$(printf '%s\n' "$suf" | grep -vE '^_vendored_review(\.ko)?\.html$' || true)"$'\n'
+done <<<"$sens_roles"
+private_files=$(awk '/^REVIEW_PRIVATE_FILES = \(/,/\)$/' "$SERVER" | grep -oE '"_[A-Za-z0-9._-]+"' | tr -d '"' \
+    | grep -vFx '_match_decisions.json' | sort -u || true)
+if [ -z "$sens_files" ] || [ -z "$private_files" ]; then
+    echo "FAIL: could not read the sensitive roles of engine-result.sh or REVIEW_PRIVATE_FILES of server.py."
+    fail=1
+elif [ "$(printf '%s' "$sens_files" | grep . | sort -u)" != "$private_files" ]; then
+    echo "FAIL: the sensitive output roles of engine-result.sh and server.py's REVIEW_PRIVATE_FILES name different files."
+    echo "      roles:   $(printf '%s' "$sens_files" | grep . | sort -u | tr '\n' ' ')"
+    echo "      private: $(printf '%s' "$private_files" | tr '\n' ' ')"
+    fail=1
 fi
 
 if [ "$fail" -ne 0 ]; then

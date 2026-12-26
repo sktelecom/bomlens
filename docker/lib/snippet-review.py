@@ -444,11 +444,25 @@ def covers(d, item):
     return all(alts) and sorted(alts) == sorted(str(p.get("alt", "")) for p in entries)
 
 
+# What counts as blank in a decision's texts (reason, version, declared_as, choice): these characters and no
+# others. The same set is written out in schemas/match-decisions-1.json as an explicit character class, so the
+# engine and the schema agree whatever a regular expression engine calls white space.
+BLANK_CHARS = " \t\n\r\x0b\x0c\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+_NOT_BLANK = re.compile("[^" + BLANK_CHARS + "]")
+
+
+def filled(value):
+    """True when the text has a character that is not blank (see BLANK_CHARS)."""
+    return bool(_NOT_BLANK.search(str(value)))
+
+
 def malformed(d):
     """A field of the wrong type: the file was not written by the review page."""
     if not isinstance(d, dict):
         return True
     if any(k in d and not isinstance(d[k], str) for k in ("component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at", "carried_from")):
+        return True
+    if "needs_sample" in d and not isinstance(d["needs_sample"], bool):
         return True
     for k in ("files", "others"):
         if k in d and not (isinstance(d[k], list) and all(isinstance(x, dict) and all(isinstance(v, str) for v in x.values()) for x in d[k])):
@@ -469,15 +483,15 @@ def shape_reason(d):
     if d["decision"] == "origin":
         if not d.get("contest"):
             return "missing_target"
-        if not str(d.get("choice", "")).strip():
+        if not filled(d.get("choice", "")):
             return "missing_choice"
-        return None if str(d.get("reason", "")).strip() else "missing_reason"
+        return None if filled(d.get("reason", "")) else "missing_reason"
     if d.get("decision") in ("ours", "coincidence") and d.get("contest"):
-        return "missing_reason" if d["decision"] == "ours" and not str(d.get("reason", "")).strip() else None
+        return "missing_reason" if d["decision"] == "ours" and not filled(d.get("reason", "")) else None
     if not d.get("component"):
         return "missing_target"
     need = {"ours": "reason", "version": "version", "declared": "declared_as", "add": "reason"}.get(d["decision"])
-    if need and not str(d.get(need, "")).strip():
+    if need and not filled(d.get(need, "")):
         return {"reason": "missing_reason", "version": "missing_version", "declared_as": "missing_declared_as"}[need]
     return None
 
@@ -681,30 +695,83 @@ def resolve_decision(entry, items):
     return None, None
 
 
+CARRY_REASONS = ("invalid", "no_match", "later", "superseded", "needs_recheck", "already_decided", "marked_later", "ambiguous")
+_CARRY_RANK = {r: n for n, r in enumerate(("needs_recheck", "already_decided", "marked_later", "superseded", "ambiguous"))}
+
+
+def carry_detail(items, previous, current_done, source_id):
+    """carry_plan with a fifth part: for every entry of `previous` that is not carried, {"index", "reason"}
+    with the entry's position in `previous`. The reasons follow what the counters count, item by item:
+    invalid (not a complete decision), no_match (it names no item of this scan), later (a `later` mark
+    carries nothing), needs_recheck (the earlier decision of an item that no longer covers it, counted in
+    needsRecheck), already_decided (this scan has a decision for the item), marked_later (this scan only
+    marked the item `later`: nothing is counted for it), superseded (a later entry of the earlier file
+    stands for the item) and ambiguous (the entry is pinned to the other item that shares the key). An
+    entry that names several items gets the first of these reasons that applies, in the order
+    needs_recheck, already_decided, marked_later, superseded, ambiguous."""
+    kept = [(n, clean_decision(d)) for n, d in enumerate(previous)]
+    before = [c for _, c in kept if c]
+    index_of = {id(c): n for n, c in kept if c}
+    usable = recheck = decided = 0
+    picked = []   # (position of the earlier entry, the entry for this item)
+    why = {}      # position of an earlier entry -> reason, for the items it names
+
+    def note(c, reason):
+        n = index_of[id(c)]
+        if n not in why or _CARRY_RANK[reason] < _CARRY_RANK[why[n]]:
+            why[n] = reason
+
+    for item in items:
+        here = last_entry(item, current_done, quiet=True)
+        hit = last_entry(item, before, quiet=True)
+        prev = None
+        if hit is not None:
+            if hit["decision"] != "later":
+                if here is not None:
+                    decided += here["decision"] != "later"
+                else:
+                    usable += 1
+                    full = dict(complete_decision(hit, item), carried_from=source_id)
+                    picked.append((next(n for n, d in enumerate(before) if d is hit), full))
+                    index_of[id(full)] = index_of[id(hit)]
+        elif here is None:
+            prev = previous_decision(item, before)
+            recheck += bool(prev)
+        for c in (c for c in before if same_key(c, item) and c["decision"] != "later"):
+            if c is hit and here is None and hit["decision"] != "later":
+                continue      # carried
+            if here is not None and c is hit or (hit is None and here is not None):
+                note(c, "marked_later" if here["decision"] == "later" else "already_decided")
+            elif prev is not None and c is prev["decision"]:
+                note(c, "needs_recheck")
+            elif covers(c, item) or not (item.get("shared") and c.get("files") and not pinned_in(c, item)):
+                note(c, "superseded")
+            else:
+                note(c, "ambiguous")
+    carried = {index_of[id(f)] for _, f in picked}
+    missed = []
+    for n, c in kept:
+        if n in carried:
+            continue
+        if c is None:
+            reason = "invalid"
+        elif c["decision"] == "later":
+            reason = "later"
+        elif not any(same_key(c, i) for i in items):
+            reason = "no_match"
+        else:
+            reason = why.get(n, "superseded")
+        missed.append({"index": n, "reason": reason})
+    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])], missed
+
+
 def carry_plan(items, previous, current_done, source_id):
     """What the decisions of an earlier scan do for the items of this one:
     (usable, needs recheck, already decided, the entries to carry). An entry is usable when it still covers
     an item that has no entry of its own here (not even a `later` mark), by the same rule the review screen
     uses. It is completed again against the item as it is now. An item whose earlier decision no longer
     covers it is counted for another look and carries nothing."""
-    before = [c for c in map(clean_decision, previous) if c]
-    usable = recheck = decided = 0
-    picked = []   # (position of the earlier entry, the entry for this item)
-    for item in items:
-        here = last_entry(item, current_done, quiet=True)
-        hit = last_entry(item, before, quiet=True)
-        if hit is not None:
-            if hit["decision"] == "later":
-                continue
-            if here is not None:
-                decided += here["decision"] != "later"
-            else:
-                usable += 1
-                full = dict(complete_decision(hit, item), carried_from=source_id)
-                picked.append((next(n for n, d in enumerate(before) if d is hit), full))
-        elif here is None and previous_decision(item, before):
-            recheck += 1
-    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])]
+    return carry_detail(items, previous, current_done, source_id)[:4]
 
 
 def import_check(listed, items, cleaned=None):
@@ -1316,8 +1383,9 @@ def cmd_carry(args):
     current = strict_decisions(args.decisions)
     if current is None:
         return 1
-    usable, recheck, decided, entries = carry_plan(items, previous, current, args.source_id)
-    return dump({"schema": 1, "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided, "entries": entries})
+    usable, recheck, decided, entries, missed = carry_detail(items, previous, current, args.source_id)
+    return dump({"schema": 1, "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided, "entries": entries,
+                 "notCarried": missed})
 
 
 def cmd_merge(args):

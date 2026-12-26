@@ -6,7 +6,7 @@ description: BomLens 이미지를 스캔 엔진으로 쓰는 프로그램을 위
 
 BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이 출력 폴더에 남기는 `bomlens-result.json`을 읽습니다. 이 파일에는 실행이 어떻게 끝났는지, 각 단계가 실행됐는지, 설정으로 꺼졌는지, 실행할 수 없었는지, 실패했는지, 그리고 폴더의 어떤 파일이 어떤 역할인지가 들어 있습니다. 그래서 호출하는 프로그램이 로그를 해석하거나 파일 이름을 추측하지 않아도 됩니다.
 
-형식은 CI의 `tests/test-engine-contract.sh`가 [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json)으로 검사합니다. 이 문서는 계약 버전 `1.6.0`을 설명합니다.
+형식은 CI의 `tests/test-engine-contract.sh`가 [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json)으로 검사합니다. 이 문서는 계약 버전 `1.7.0`을 설명합니다.
 
 ## 파일
 
@@ -25,7 +25,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `engines` | 이번 실행에서 결과를 낸 취약점 엔진(`trivy`, `grype`, `cve-bin-tool`, `yocto`, `go-vulndb`) |
 | `data_sources.trivy_db` | 취약점 스캔이 돌았을 때 Trivy 데이터베이스의 스키마 버전, `updated_at`, `downloaded_at` |
 | `data_sources.go_vulndb` | Go 취약점 데이터베이스를 읽었을 때 그 데이터베이스의 `updated_at` |
-| `outputs[]` | 실행이 쓴 파일마다 `role`, `path`(출력 폴더 기준 상대 경로), `sha256`, `bytes` |
+| `outputs[]` | 실행이 쓴 파일마다 `role`, `path`(출력 폴더 기준 상대 경로), `sha256`, `bytes`. 스캔한 소스를 인용하거나 사람이 쓴 내용을 담은 [소스 일치 검토](#소스-일치-검토) 파일에는 `sensitive: true`가 붙습니다(다른 출력에는 이 필드가 없습니다) |
 | `caller_config` | 실행 계획이나 CLI로 실행한 소스 스캔에서 1단계에 설정 파일을 마운트했을 때, 1단계가 파일마다 어떻게 처리했는지([호출자 설정](#호출자-설정) 참고). 레지스트리 인증 정보를 받은 이미지 스캔이면 그 처리 결과([레지스트리 인증 정보](#레지스트리-인증-정보)). 마운트한 설정 파일이 없으면 이 필드가 없습니다 |
 
 ## 실행 상태
@@ -130,6 +130,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `role` | 파일 |
 |---|---|
 | `sbom.cyclonedx` | `_bom.json` |
+| `sbom.cyclonedx.reviewed` | `_bom.reviewed.json`. [소스 일치 검토](#소스-일치-검토)의 판정을 반영한 SBOM |
 | `sbom.spdx` | `_bom.spdx.json` |
 | `sbom.spdx3` | `_bom.spdx3.json` |
 | `vulnerabilities.trivy` | Trivy 자체 결과입니다. 아무것도 고치지 않았으면 `_security.json`이고, 다른 엔진이 결과를 더했거나 항목의 번호를 바꿨거나 `Advisories`로 옮겼으면 따로 남긴 `_security_trivy.json`입니다([보안 보고서](../guides/reports.ko.md) 참고) |
@@ -137,11 +138,80 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `vulnerabilities.other` | 다른 엔진의 결과(`_security_grype.json`, `_security_cvebintool.json`, `_security_yocto.json`, `_security_govulndb.json`) |
 | `license-scan.scancode` | `_scancode.json` |
 | `vendored.cyclonedx` | `_vendored.cdx.json` |
+| `vendored.raw` | `_vendored_raw.json`. 소스 일치의 원본 결과. 일치가 없는 파일을 포함한 스캔한 모든 경로와 일치한 줄들의 해시가 있고 파일 본문은 없음. 민감 |
+| `match-review.queue` | `_vendored_review.json`. 사람이 판정할 항목 목록. 민감 |
+| `match-review.page` | `_vendored_review.html`, `_vendored_review.ko.html`. 목록과 파일 본문을 담은 오프라인 검토 페이지. 민감 |
+| `match-review.texts` | `_vendored_texts.json`. 목록이 가리키는 스캔 파일의 본문. 민감 |
+| `match-review.originals` | `_<md5>_match_originals.json`. 검토를 위해 받은 오픈소스 파일, 내용 해시마다 파일 하나. 민감 |
+| `match-review.counts` | `_match_counts.json`. 판정을 반영한 뒤 남은 항목 수 |
+| `match-review.state` | `_match_state.json`. 판정 파일에 대한 모든 항목의 상태. 민감 |
+| `match-review.validation` | `_match_validation.json`. 판정 파일의 모든 항목을 검사한 결과 |
+| `match-review.carry` | `_match_carry.json`. 이전 스캔의 판정이 이번 스캔에서 하는 일. 민감 |
 | `vex.reachability` | `_reachability.cdx.json`(`--reachability`) |
 | `conformance` | `_conformance.json` |
 | `input-description` | `_input.json` |
+| `plan` | `bomlens-plan.json`. 실행에 계획을 준 경우의 실행 계획([실행 계획](#실행-계획) 참고) |
 | `events` | `bomlens-events.jsonl`(`BOMLENS_EVENTS=file`) |
 | `other` | 실행이 쓴 그 밖의 파일(보고서, 보조 파일) |
+
+## 소스 일치 검토
+
+벤더링 코드 일치(`IDENTIFY_VENDORED`)를 켜고 `BOMLENS_KEEP_MATCHES=true`로 소스를 스캔하면 원본 결과를 남기고 검토에 쓰는 파일을 씁니다. 사람이 판정할 항목 목록과 그 목록이 인용하는 파일 본문입니다. 사람이 내린 판정은 세 번째 파일에 담습니다. 이 옵션을 켜지 않으면 실행은 이 파일들을 쓰지 않으며, 결과 매니페스트에는 `match-review` 역할도 `vendored.raw`도 `sensitive` 필드도 없습니다. 예전과 같습니다.
+
+`vendored.raw`, `match-review.queue`, `.texts`, `.originals`, `.page`, `.state`, `.carry` 역할의 파일에는 스캔한 소스의 목록이나 인용(`vendored.raw`는 스캔한 모든 경로와 일치한 줄들의 해시를 담음), 오픈소스 프로젝트의 원본 파일, 또는 사람이 쓴 내용(판정 사유와 검토자)이 들어 있습니다. 이 출력에는 `"sensitive": true`가 붙습니다. 결과를 넘겨받아 다시 내보내는 호출자는 검토하는 사람보다 넓은 대상에게 주는 내려받기나 묶음에서 이 파일을 빼야 합니다. 읽는 쪽은 이 값을 매니페스트에서 읽습니다. 값을 알 수 없는 읽는 쪽은 이 일곱 역할을 민감한 것으로 취급합니다. 실행기는 매니페스트가 어떤 역할을 붙였든 이 이름의 파일도 민감한 것으로 취급하므로(`_vendored_raw.json`, `_vendored_review.json`, `_vendored_texts.json`, `_match_originals.json`, `_vendored_review.html`, `_vendored_review.ko.html`, `_match_state.json`, `_match_carry.json`, `_match_decisions.json`) 이전 엔진의 매니페스트도 포함됩니다. `match-review.counts`와 `match-review.validation`에는 숫자, 위치, 코드만 있습니다. `sbom.cyclonedx.reviewed`는 민감하지 않지만 컴포넌트의 `bomlens:review` 속성에 판정과 사유(`<판정>: <사유>`)를 일부러 남깁니다. 사유는 검토한 SBOM에 그대로 복사되므로 내부 정보를 넣으면 안 됩니다. 웹 UI는 같은 파일을 `GET /file`에서 거부합니다(`docker/web/server.py`의 `REVIEW_PRIVATE_FILES`이며, 테스트가 이 목록과 역할을 대조합니다). 오프라인 검토 페이지 둘은 예외입니다. 웹 UI가 자체 콘텐츠 보안 정책을 붙여 일부러 제공합니다.
+
+### 문서 형식
+
+[`schemas/match-review-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-review-1.json)은 역할마다 `$defs`에 정의를 하나씩 둡니다. 문서의 버전은 파일 안의 필드가 아니라 스키마 id와 매니페스트의 역할로 나타냅니다. 파일 안의 `schema`는 그 파일 자체의 형식 버전(`1`)입니다.
+
+| 역할 | 정의 | 내용 |
+|---|---|---|
+| `match-review.queue` | `queue` | `items`: 소스 컴포넌트마다 하나(`kind: group`), 둘 이상의 소스가 주장하는 파일마다 하나(`kind: contest`). 각 항목에 `key`, `name`, `tier`, `reasons`, `files`가 있고, 문서에 `tree`, `originTrees`, `name`이 있음 |
+| `match-review.texts` | `texts` | `texts`: 파일 본문을 24자리 16진수 키로 찾는 객체. 선택 사항이며, 이 파일이 없어도 검토할 수 있습니다. 본문을 뺀 파일은 목록에서 이유를 밝힙니다(`textOmitted`, `originOmitted`: `no_source`, `unreadable`, `file_too_large`, `total_limit`, `no_original`). 파일 전체는 소스 본문 64 MiB, 파일 하나는 4 MiB가 한도입니다 |
+| `match-review.counts` | `counts` | `decide`, `auto`, `reference`, `decided`, `total`, `recheck`, `reasons`. 빈 객체는 세지 못했다는 뜻 |
+| `match-review.state` | `state` | `counts`, `tabs`, `items`. 항목마다 `id`, `key`, `kind`, `tier`, `state`(`decided`, `recheck`, `decide`, `auto`, `reference`), 그 항목에 유효한 `decision`, 더는 유효하지 않은 `previous` 판정과 바뀐 내용 |
+| `match-review.validation` | `validation` | `ok`, `entries`(판정 파일의 모든 항목에 대해 `index`, `ok`, `reason`), `applies` |
+| `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided`, `entries`, `notCarried`. `entries`는 이월할 판정이며 각각 `carried_from`이 붙습니다. `notCarried`는 이월하지 못한 이전 파일의 모든 항목을 그 파일에서의 위치와 함께 `{index, reason}`으로 알려 줍니다. 이번 스캔에서 내린 판정에는 `carried_from`이 없으므로, 호출자는 이 필드로 이월한 판정과 이번 스캔의 판정을 구분합니다 |
+
+항목은 세 등급 중 하나입니다. `auto`는 모든 파일이 한 소스의 전체 파일 일치이고 라이선스가 카피레프트 의무를 지우지 않는 경우입니다. `decide`는 11줄 이상이면서 파일의 40% 이상(또는 50줄 이상)을 베낀 부분 일치, 여러 소스가 주장하는 파일, 라이선스를 아무도 찾지 못한 경우, 버전이 서로 맞지 않는 경우, 카피레프트 라이선스인 경우입니다. `reference`는 작은 부분 일치로, 보여 주기만 하고 판정을 요구하지 않습니다.
+
+### 판정 파일
+
+[`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json)은 판정 파일을 설명합니다. 파일은 판정한 순서대로 항목을 늘어놓은 JSON 배열입니다. 한 대상에 대한 두 항목 중에는 나중 항목이 유효하고, 나중에 온 `later` 항목은 앞선 판정을 취소합니다. 순서가 의미의 일부이므로 판정을 저장하는 쪽은 순서를 지켜야 합니다. 어떤 대상에 대해 이미 마지막으로 유효한 항목과 내용이 같은 항목은 아무것도 더하지 않으므로 생략해도 됩니다.
+
+항목에는 `decision`과 대상이 들어갑니다. 대상은 `component`(purl, 소스에 purl이 없으면 소문자 이름) 또는 `contest`(`contest:` 다음에 그 파일들의 `rkey`를 정렬해 이은 값의 sha256 앞 24자리 16진수)입니다. 판정 종류와 필수 필드는 다음과 같습니다.
+
+| `decision` | 뜻 | 필수 |
+|---|---|---|
+| `add` | 일치가 맞으며 컴포넌트가 SBOM에 들어가야 함 | `component`, `reason` |
+| `ours` | 스캔한 프로젝트 자신의 코드 | `reason`(코드의 출처), 그리고 `component` 또는 `contest` |
+| `coincidence` | 우연히 일치함 | `component` 또는 `contest` |
+| `declared` | 이미 다른 이름으로 선언한 컴포넌트 | `component`, `declared_as` |
+| `version` | 컴포넌트를 지정한 버전으로 SBOM에 넣음 | `component`, `version` |
+| `origin` | 여러 소스가 주장하는 파일의 출처 | `contest`, `choice`(소스의 purl 또는 이름), `reason` |
+| `later` | 나중에 다시 볼 항목. 항목은 계속 대기함 | `component` 또는 `contest` |
+
+공백만 있는 텍스트는 값을 준 것으로 보지 않습니다. 공백은 정해진 문자 집합이며, 엔진(`docker/lib/snippet-review.py`의 `BLANK_CHARS`)과 스키마(문자 클래스로 풀어 씀)가 같은 집합을 씁니다. 공백, 탭, 줄 바꿈, 캐리지 리턴, 세로 탭, 폼 피드, U+0085, U+00A0, U+1680, U+2000부터 U+200A까지, U+2028, U+2029, U+202F, U+205F, U+3000입니다. 폭 없는 공백이나 U+FEFF 같은 다른 문자는 내용으로 봅니다. 판정의 사유는 검토한 SBOM(`bomlens:review`)에 복사되므로 내부 정보를 넣으면 안 됩니다. 나머지 필드는 선택입니다. `reviewer`, `at`(판정한 시각이며 파일을 저장하는 쪽이 보관), `files`, 그리고 `origin`에서 엔진이 채우는 `others`와 `needs_sample`(불리언이며, 다른 형식이면 항목이 `malformed`가 됩니다)이 있습니다. 길이 한도는 `component`와 `choice` 1000자, `contest` 100자, `reason` 2000자, `declared_as` 500자, `version`, `reviewer`, `carried_from` 200자, `at` 40자이고, `files`와 `others`는 각각 20000개입니다.
+
+스키마에 없는 필드는 거부하지 않고 무시합니다. 그런 필드가 있어도 항목이나 파일은 유효하며, 이후 버전이 필드를 추가할 수 있습니다. 엔진은 그 필드를 읽지 않고, `resolve`와 `carry`는 돌려주는 항목에서 그 필드를 빼고, `merge`는 파일에 이미 있던 항목에는 그 필드를 그대로 두고 새로 더하는 항목에서는 뺍니다. 파일의 사본을 따로 저장하는 쪽은 그 필드를 그대로 보관하면 됩니다. 이미 아는 이름의 필드에 잘못된 형식의 값이 들어 있으면 무시하지 않고 그 항목을 `malformed`로 거부합니다.
+
+`files`는 판정을 내린 파일에 판정을 고정하는 `{key, alt}` 목록입니다. `key`는 스캔할 때 소스가 있었으면 일치한 줄들의 sha256이고, 없었으면 `<파일 해시>:<줄>`입니다. `alt`는 `<source_hash>:<줄>`로, 스캔이 직접 계산한 파일 해시이며 소스 폴더가 없어도 구할 수 있습니다. `files`가 없는 판정은 `component`(또는 `contest`)가 항목을 가리키는 동안 어떤 파일이 일치하든 유효합니다. `files`가 있는 판정은 항목의 파일들에서 나온 `key` 집합이 같거나, 모든 파일에 `alt`가 있고 `alt` 집합이 같을 때만 유효합니다. 그렇지 않으면 항목은 `recheck` 상태가 되고, 상태에 추가된 파일(`newFiles`)과 사라진 파일 수(`missingFiles`)가 나옵니다. 경합(contest)에 대한 판정은 선택한 소스가 여전히 후보이고, 다른 종류의 라이선스 의무를 지닌 후보가 새로 들어오지 않았을 때 유효합니다.
+
+`notCarried`의 사유는 고정된 코드입니다. `invalid`는 완전한 판정이 아닌 항목(아래 코드 참고), `no_match`는 이번 스캔의 어느 항목도 가리키지 않는 항목, `later`는 `later` 표시(이월할 것이 없음), `superseded`는 이전 파일의 더 나중 항목이 그 대상을 대표하는 경우, `needs_recheck`는 대상 항목은 있으나 파일이 바뀌어 더는 유효하지 않은 경우, `already_decided`는 이번 스캔에 그 항목의 판정이 이미 있는 경우, `marked_later`는 이번 스캔이 항목에 `later` 표시만 한 경우(아무것도 세지 않음), `ambiguous`는 두 항목이 키를 공유하고 항목이 다른 쪽에 고정된 경우입니다. 코드는 항목별로 카운터가 세는 것과 맞춥니다. `needsRecheck`는 `needs_recheck`로 나온 항목의 수이고, `alreadyDecided`는 판정이 아직 유효한 `already_decided` 항목의 수이며, `usable`은 이월한 항목의 수입니다. 항목 여러 개를 가리키는 항목은 `needs_recheck`, `already_decided`, `marked_later`, `superseded`, `ambiguous` 순서에서 처음 해당하는 코드를 받습니다. 이전 파일의 모든 항목은 `entries`나 `notCarried` 중 한 곳에 나옵니다. 이월한 항목 하나가 여러 대상을 대표할 수 있습니다.
+
+엔진은 아래 이유 중 하나로 항목을 거부하며, 검증 결과의 `reason`과 명령의 메시지에 이 코드를 씁니다. 모든 항목을 검사하며 첫 오류에서 멈추지 않습니다.
+
+| 코드 | 항목을 거부하는 경우 |
+|---|---|
+| `malformed` | 객체가 아니거나, 아는 이름의 필드에 잘못된 형식의 값이 있음 |
+| `unknown_decision` | `decision`이 일곱 가지 중 하나가 아님 |
+| `missing_target` | 대상(`component` 또는 `contest`)이 없거나, `origin`에 `contest`가 없음 |
+| `missing_reason` | `add`, `ours`, `origin`에 `reason`이 없음 |
+| `missing_version` | `version` 판정에 `version`이 없음 |
+| `missing_declared_as` | `declared` 판정에 `declared_as`가 없음 |
+| `missing_choice` | `origin`에 `choice`가 없음 |
+| `too_long` | 텍스트가 한도를 넘음 |
+| `too_many_pins` | `files` 또는 `others`가 20000개를 넘음 |
 
 ## 패키지 식별자
 
