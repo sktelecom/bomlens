@@ -11146,26 +11146,42 @@ echo 'empty' > "$rf_tree/Empty_1/e.c"
 rf_manifest Old_2.0_bom.json > "$rf_tree/Old_2.0/bomlens-result.json"
 echo '{}' > "$rf_tree/Old_2.0/Old_2.0_bom.json"
 rf_manifest NoOut_1_bom.json > "$rf_tree/NoOut_1/bomlens-result.json"
-: > "$rf_tree/src/bomlens-result.json"
+rf_manifest main.c > "$rf_tree/src/bomlens-result.json"
 echo 'int main(void){return 0;}' > "$rf_tree/src/main.c"
 echo '{"project":"Deep","version":"1"}' > "$rf_tree/deep/Deep_1/.scanmeta.json"
 echo 'deep' > "$rf_tree/deep/Deep_1/d.c"
-rf_manifest r.json > "$rf_tree/R\\[1]/bomlens-result.json"
-echo '{}' > "$rf_tree/R\\[1]/r.json"
+rf_manifest 'R\\[1]_bom.json' > "$rf_tree/R\\[1]/bomlens-result.json"
+echo '{}' > "$rf_tree/R\\[1]/R\\[1]_bom.json"
 echo 'kept' > "$rf_tree/R[1]/notes.txt"
 echo 'partial' > "$rf_tree/running/Demo_1_files.json"
 echo 'guide' > "$rf_tree/docs/MyApp_1.0.0/guide.md"
+# The scan's own work folders and files do not stop a folder from being a result folder.
+mkdir -p "$rf_tree/MyApp_1.0.0/bomlens-plan" "$rf_tree/MyApp_1.0.0/.bomlens-input.MyApp_1.0.0.x1"
+echo 'plan' > "$rf_tree/MyApp_1.0.0/bomlens-plan/build-prep.sh"
+: > "$rf_tree/MyApp_1.0.0/bomlens-events.jsonl"
+# The web UI's run folders carry a counter after the timestamp.
+mkdir -p "$rf_tree/Stamp_2_20261226-101010-3"
+echo '{"project":"Stamp","version":"2"}' > "$rf_tree/Stamp_2_20261226-101010-3/.scanmeta.json"
+# Markers in a folder that holds anything a scan does not write there are not believed: a source
+# file, a folder of another name, an output of another name in the manifest.
+mkdir -p "$rf_tree/third_party" "$rf_tree/Hide_1/lib" "$rf_tree/BadOut_1"
+echo '{"project":"third","version":"party"}' > "$rf_tree/third_party/.scanmeta.json"
+echo 'int zlib;' > "$rf_tree/third_party/zlib.c"
+echo '{"project":"Hide","version":"1"}' > "$rf_tree/Hide_1/.scanmeta.json"
+echo 'int hidden;' > "$rf_tree/Hide_1/lib/h.c"
+printf '{"contract":{"name":"bomlens-engine"},"outputs":[{"path":"BadOut_1_bom.json"},{"path":"notes.txt"}]}' > "$rf_tree/BadOut_1/bomlens-result.json"
+echo '{}' > "$rf_tree/BadOut_1/BadOut_1_bom.json"
 got=$(. "$LIB/result-folders.sh"; HOST_OUTPUT_DIR="$rf_tree/running" result_folders "$rf_tree" | paste -sd'|' -)
-[ "$got" = 'MyApp_1.0.0|My_App_2.0|Old_2.0|R\[1]|Stamp_1_20261226-101010|running' ] \
-    && pass "result folders: valid markers directly under the tree and HOST_OUTPUT_DIR; not a wrong name, an empty, oversized or deeper marker" \
+[ "$got" = 'MyApp_1.0.0|My_App_2.0|Old_2.0|R\[1]|Stamp_1_20261226-101010|Stamp_2_20261226-101010-3|running' ] \
+    && pass "result folders: valid markers directly under the tree and HOST_OUTPUT_DIR; not a wrong name, an empty, oversized, deeper or forged marker" \
     || fail "result_folders listed '$got'"
 SOURCE_TREE_SKIP_RESULTS=1 HOST_OUTPUT_DIR="$rf_tree/running" \
     bash "$LIB/source-file-tree.sh" "$rf_tree" "$rf_dir/out/rf_files.json" > "$rf_dir/out/sft.log" 2>&1
 got=$(jq -r '[.files[] | select(.type == "file") | .path] | sort | join("|")' "$rf_dir/out/rf_files.json" 2>/dev/null)
-[ "$got" = 'Big_1/.scanmeta.json|Empty_1/.scanmeta.json|Empty_1/e.c|NoOut_1/bomlens-result.json|R[1]/notes.txt|Wrong_1/.scanmeta.json|Wrong_1/w.c|deep/Deep_1/.scanmeta.json|deep/Deep_1/d.c|docs/MyApp_1.0.0/guide.md|index.js|src/bomlens-result.json|src/main.c' ] \
+[ "$got" = 'BadOut_1/BadOut_1_bom.json|BadOut_1/bomlens-result.json|Big_1/.scanmeta.json|Empty_1/.scanmeta.json|Empty_1/e.c|Hide_1/.scanmeta.json|Hide_1/lib/h.c|NoOut_1/bomlens-result.json|R[1]/notes.txt|Wrong_1/.scanmeta.json|Wrong_1/w.c|deep/Deep_1/.scanmeta.json|deep/Deep_1/d.c|docs/MyApp_1.0.0/guide.md|index.js|src/bomlens-result.json|src/main.c|third_party/.scanmeta.json|third_party/zlib.c' ] \
     && pass "the file tree leaves out the result folders by path (a backslash and brackets in a name too)" \
     || fail "file tree with result folders was '$got'"
-[ "$(grep -c '^\[INFO\] source-file-tree: left out .*/, a BomLens result folder' "$rf_dir/out/sft.log")" = 6 ] \
+[ "$(grep -c '^\[INFO\] source-file-tree: left out .*/, a BomLens result folder' "$rf_dir/out/sft.log")" = 7 ] \
     && grep -qF '[INFO] source-file-tree: left out R\[1]/,' "$rf_dir/out/sft.log" \
     && pass "the file tree names each folder it left out in the log" \
     || fail "file tree log was: $(cat "$rf_dir/out/sft.log")"
@@ -11173,11 +11189,11 @@ got=$(jq -r '[.files[] | select(.type == "file") | .path] | sort | join("|")' "$
 BOMLENS_RESULT_FOLDERS="" SOURCE_TREE_SKIP_RESULTS=1 \
     bash "$LIB/source-file-tree.sh" "$rf_tree" "$rf_dir/out/rf_given.json" >/dev/null 2>&1
 got=$(jq -r '[.files[] | select(.path | startswith("MyApp_1.0.0/"))] | length' "$rf_dir/out/rf_given.json" 2>/dev/null)
-[ "$got" = 2 ] && pass "an empty BOMLENS_RESULT_FOLDERS leaves nothing out" || fail "with an empty list, MyApp_1.0.0 had $got files"
+[ "$got" = 6 ] && pass "an empty BOMLENS_RESULT_FOLDERS leaves nothing out" || fail "with an empty list, MyApp_1.0.0 had $got files"
 # Without SOURCE_TREE_SKIP_RESULTS (an image, a root filesystem) the tree is listed as it is.
 HOST_OUTPUT_DIR="$rf_tree/running" bash "$LIB/source-file-tree.sh" "$rf_tree" "$rf_dir/out/rf_all.json" >/dev/null 2>&1
 got=$(jq -r '[.files[] | select(.type == "file") | .path] | length' "$rf_dir/out/rf_all.json" 2>/dev/null)
-[ "$got" = 22 ] && pass "without SOURCE_TREE_SKIP_RESULTS no result folder is left out" || fail "tree without the setting had $got files"
+[ "$got" = 31 ] && pass "without SOURCE_TREE_SKIP_RESULTS no result folder is left out" || fail "tree without the setting had $got files"
 # deep-license.sh: the count, the scancode run and its result leave the same folders out. The stub
 # lists every file and folder, as scancode does with --strip-root (a backslash written as "/"), so
 # only the ignores and the filter can drop one. A folder that differs from a result folder in case alone stays (case-sensitive file
@@ -11195,23 +11211,24 @@ printf '%s\n' "$@" > "$SCANCODE_ARGS"
 out=""; while [ $# -gt 1 ]; do [ "$1" = --json-pp ] && out="$2"; shift; done
 src="$1"
 ( cd "$src" && find . -mindepth 1 | sed -e 's#^\./##' -e 's#\\#/#g' | jq -R -s '{files: (split("\n") | map(select(length > 0) | {path: .}))}' ) > "$out"
+exit "${SCANCODE_STUB_RC:-0}"
 SC
 chmod +x "$rf_dir/bin/scancode"
 SCANCODE_ARGS="$rf_dir/out/sc-args" BOMLENS_SCANCODE="$rf_dir/bin/scancode" HOST_OUTPUT_DIR="$rf_tree/running" \
     bash "$LIB/deep-license.sh" "$rf_tree" "$rf_dir/out/rf_scancode.json" > "$rf_dir/out/dl.log" 2>&1
 got_rc=$?
 got=$(grep -A1 -x -- --ignore "$rf_dir/out/sc-args" 2>/dev/null | grep '^tree/' | paste -sd'|' -)
-rf_want='tree/MyApp_1.0.0/*|tree/My_App_2.0/*|tree/Old_2.0/*|tree/R/[[]1[]]/*|tree/Stamp_1_20261226-101010/*|tree/running/*'
-[ "$rf_case" = 0 ] || rf_want='tree/My_App_2.0/*|tree/Old_2.0/*|tree/R/[[]1[]]/*|tree/Stamp_1_20261226-101010/*|tree/running/*'
+rf_want='tree/MyApp_1.0.0/*|tree/My_App_2.0/*|tree/Old_2.0/*|tree/R/[[]1[]]/*|tree/Stamp_1_20261226-101010/*|tree/Stamp_2_20261226-101010-3/*|tree/running/*'
+[ "$rf_case" = 0 ] || rf_want='tree/My_App_2.0/*|tree/Old_2.0/*|tree/R/[[]1[]]/*|tree/Stamp_1_20261226-101010/*|tree/Stamp_2_20261226-101010-3/*|tree/running/*'
 [ "$got_rc" = 0 ] && [ "$got" = "$rf_want" ] \
     && pass "deep-license.sh gives scancode the result folders by path, escaped for its matching" \
     || fail "deep-license.sh exit $got_rc, path ignores '$got'"
-got=$(jq -r '[.files[].path | select(test("^(MyApp_1.0.0|My_App_2.0|Old_2.0|R/\\[1\\]|Stamp_1_20261226-101010|running)(/|$)"))] | length' "$rf_dir/out/rf_scancode.json" 2>/dev/null)
-rf_kept=$(jq -r '[.files[].path | select(. == "R[1]/notes.txt" or . == "src/main.c" or . == "myapp_1.0.0/case.c")] | length' "$rf_dir/out/rf_scancode.json" 2>/dev/null)
-[ "$got" = 0 ] && [ "$rf_kept" = $((2 + rf_case)) ] \
+got=$(jq -r '[.files[].path | select(test("^(MyApp_1.0.0|My_App_2.0|Old_2.0|R/\\[1\\]|Stamp_1_20261226-101010|Stamp_2_20261226-101010-3|running)(/|$)"))] | length' "$rf_dir/out/rf_scancode.json" 2>/dev/null)
+rf_kept=$(jq -r '[.files[].path | select(. == "R[1]/notes.txt" or . == "src/main.c" or . == "third_party/zlib.c" or . == "Hide_1/lib/h.c" or . == "myapp_1.0.0/case.c")] | length' "$rf_dir/out/rf_scancode.json" 2>/dev/null)
+[ "$got" = 0 ] && [ "$rf_kept" = $((4 + rf_case)) ] \
     && pass "the licence scan result holds no entry of a result folder and keeps the folders that look alike" \
     || fail "licence scan result: $got entries of result folders, $rf_kept of the kept ones"
-[ "$(grep -c '^\[INFO\] deep-license: left out ' "$rf_dir/out/dl.log")" = 6 ] \
+[ "$(grep -c '^\[INFO\] deep-license: left out ' "$rf_dir/out/dl.log")" = 7 ] \
     && pass "deep-license.sh names each folder it left out in the log" || fail "deep-license log was: $(cat "$rf_dir/out/dl.log")"
 # identify-vendored.sh: scanoss_client.py skips the folders BOMLENS_SKIP_PATHS names, by path.
 mkdir -p "$rf_dir/site/scanoss"
@@ -11265,6 +11282,18 @@ rf_count=$(jq -r '.totals.skippedResultFolders' "$rfe/src/demo_1.0/demo_1.0_sour
     || fail "tree '$got', snapshot folders '$rf_snap', count '$rf_count'"
 [ "$(grep -c '^\[INFO\] source-file-tree: left out demo_0.9/\|^\[INFO\] source-snapshot: left out demo_0.9/ (2 file(s))' "$rfe/run.log")" = 2 ] \
     && pass "the scan log names the folders in each step" || fail "scan log: $(grep 'left out' "$rfe/run.log")"
+# A step that has a detail of its own keeps it, with the folders after it.
+rm -f "$rfe/src/demo_1.0/"demo_1.0_*.json "$rfe/src/demo_1.0/bomlens-result.json"
+cp "$FIX/good-cyclonedx.json" "$rfe/src/demo_1.0/demo_1.0_bom.json"
+( cd "$rfe/src/demo_1.0" && env MODE=POSTPROCESS PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$rfe/src/demo_1.0" \
+    SOURCE_ROOT="$rfe/src" BOMLENS_LIBDIR="$LIB" BOMLENS_RUN_INPUT=demo_1.0_bom.json UPLOAD_ENABLED=false \
+    GENERATE_SECURITY=false SECURITY_ENRICH=false ENRICH_EOL=false ENRICH_MALICIOUS=false ENRICH_CDXGEN=false \
+    DEEP_LICENSE=true BOMLENS_SCANCODE="$rf_dir/bin/scancode" SCANCODE_ARGS="$rfe/sc-args" SCANCODE_STUB_RC=1 \
+    bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$rfe/run2.log" 2>&1
+got=$(jq -r '.steps[] | select(.id == "deep-license") | "\(.status)|\(.detail)"' "$rfe/src/demo_1.0/bomlens-result.json" 2>/dev/null)
+[ "$got" = "degraded|scancode reported errors on some files; left out, BomLens result folders: demo_0.9/, demo_1.0/" ] \
+    && pass "a step detail of its own is kept, with the folders left out after it" \
+    || fail "deep-license step was '$got'"
 
 echo "== unpack-scan-target: open an archive, refuse what is not one =="
 # A build artifact is one packed file, so without unpacking there is nothing to

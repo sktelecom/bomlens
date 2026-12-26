@@ -16,14 +16,25 @@
 #
 # Only two places are looked at, the places a BomLens scan writes to:
 #   - a folder directly under the tree's top folder (where the CLI writes
-#     <project>_<version>/ by default), not a link, that holds at its top
-#       .scanmeta.json, a JSON object with a string project and version, the
-#         folder being named <project>_<version>[_<YYYYmmdd-HHMMSS>] in the
-#         CLI's form (characters other than letters, digits, "." and "-"
-#         become "_"), or
+#     <project>_<version>/ by default), not a link, named <prefix> or
+#     <prefix>_<YYYYmmdd-HHMMSS>[-N] (the CLI's --timestamp, the web UI's run
+#     folders and their counter), that holds at its top
+#       .scanmeta.json, a JSON object with a string project and version whose
+#         <project>_<version> in the CLI's form (characters other than letters,
+#         digits, "." and "-" become "_") is <prefix>, or
 #       bomlens-result.json, a result manifest (contract.name "bomlens-engine")
-#         that lists at least one output present in the folder;
-#     each file a regular file of at most 1 MiB;
+#         whose outputs are all files of this run (see below), at least one of
+#         them present;
+#     each such file a regular file of at most 1 MiB, and nothing else at the
+#     folder's top than what a scan writes there: files named <prefix>_*,
+#     .scanmeta.json, bomlens-result.json, bomlens-plan.json,
+#     bomlens-events.jsonl, bomlens-stage1-config.json and
+#     .declared-components.cdx.json (the web UI's copy of the declared
+#     components), and the scan's own work folders <prefix>_*, bomlens-plan,
+#     bomlens-review, .scan-view, .bomlens-input.<folder>.* and
+#     .bomlens-scan-<folder>.lock. One file or folder of any other name (a
+#     main.c, a src/) and the folder is source, whatever its markers say. The
+#     work folders are taken by their name; what is inside them is not read.
 #   - the output folder of the running scan (HOST_OUTPUT_DIR), when it lies
 #     inside the tree: a run of entrypoint.sh without the CLI writes neither
 #     file there until it ends.
@@ -38,30 +49,63 @@ _result_marker_ok() {
     [ "$(wc -c < "$1" 2>/dev/null | tr -d '[:space:]')" -le "$RESULT_FOLDER_MAX_BYTES" ] 2>/dev/null
 }
 
+# _result_file_name_ok <prefix> <name>: a file name a scan writes at the top of its folder.
+_result_file_name_ok() {
+    case "$2" in
+        "$1"_?*|.scanmeta.json|bomlens-result.json|bomlens-plan.json|bomlens-events.jsonl) return 0 ;;
+        bomlens-stage1-config.json|.declared-components.cdx.json) return 0 ;;
+    esac
+    return 1
+}
+
+# _result_folder_top_ok <dir> <prefix>: nothing at the top of <dir> but what a scan writes there.
+_result_folder_top_ok() {
+    local dir="$1" prefix="$2" folder e n
+    folder="${dir##*/}"
+    for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+        [ -e "$e" ] || [ -L "$e" ] || continue
+        n="${e##*/}"
+        if [ -d "$e" ] && [ ! -L "$e" ]; then
+            case "$n" in
+                "$prefix"_?*|bomlens-plan|bomlens-review|.scan-view) continue ;;
+                .bomlens-input."$folder".*|.bomlens-scan-"$folder".lock) continue ;;
+            esac
+            return 1
+        fi
+        _result_file_name_ok "$prefix" "$n" || return 1
+    done
+    return 0
+}
+
 # result_folder_is <dir>: 0 when <dir> is a BomLens result folder by its files.
 result_folder_is() {
-    local dir="$1" name p
+    local dir="$1" name prefix p any
     name="${dir##*/}"
     command -v jq >/dev/null 2>&1 || return 1
+    prefix="$name"
+    if [[ "$name" =~ ^(.+)_[0-9]{8}-[0-9]{6}(-[0-9]+)?$ ]]; then prefix="${BASH_REMATCH[1]}"; fi
+    _result_folder_top_ok "$dir" "$prefix" || return 1
     if _result_marker_ok "$dir/.scanmeta.json" \
-       && jq -e --arg name "$name" '
+       && jq -e --arg prefix "$prefix" '
             def safe: gsub("[^a-zA-Z0-9.-]"; "_") | gsub("_+"; "_") | ltrimstr("_") | rtrimstr("_");
-            if type == "object" and (.project | type) == "string" and (.version | type) == "string" then
-                ((.project | safe) + "_" + (.version | safe)) as $run
-                | ($name == $run)
-                  or (($name | startswith($run + "_")) and ($name[($run | length) + 1:] | test("^[0-9]{8}-[0-9]{6}$")))
-            else false end
+            type == "object" and (.project | type) == "string" and (.version | type) == "string"
+            and ((.project | safe) + "_" + (.version | safe)) == $prefix
           ' "$dir/.scanmeta.json" >/dev/null 2>&1; then
         return 0
     fi
     _result_marker_ok "$dir/bomlens-result.json" || return 1
+    # Every output a file of this run, by its name, and one of them present.
+    any=1
     while IFS= read -r p; do
-        case "$p" in ''|*/*|.|..) continue ;; esac
-        [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ] && return 0
+        case "$p" in */*|.|..) return 1 ;; esac
+        case "$p" in bomlens-plan.json|bomlens-events.jsonl) ;; "$prefix"_?*) ;; *) return 1 ;; esac
+        if [ -f "$dir/$p" ] && [ ! -L "$dir/$p" ]; then any=0; fi
     done < <(jq -r '
-        select(type == "object" and (.contract | type) == "object" and .contract.name == "bomlens-engine")
-        | .outputs[]? | .path? | strings' "$dir/bomlens-result.json" 2>/dev/null)
-    return 1
+        if type == "object" and (.contract | type) == "object" and .contract.name == "bomlens-engine"
+           and (.outputs | type) == "array"
+        then .outputs[] | (.path? // "") | if type == "string" then . else "" end
+        else "/" end' "$dir/bomlens-result.json" 2>/dev/null || echo /)
+    return "$any"
 }
 
 # result_folders <root>: one path per line, relative to <root>, without a

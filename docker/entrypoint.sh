@@ -2127,6 +2127,15 @@ if [ "$SOURCE_SCAN" = "true" ] && [ -d "${SOURCE_ROOT:-/src}" ]; then
         RESULT_FOLDERS_DETAIL="left out, BomLens result folders: $(printf '%s\n' "$BOMLENS_RESULT_FOLDERS" | sed 's#$#/#' | paste -sd, - | sed 's/,/, /g')"
     fi
 fi
+# result_folders_detail [detail]: a step's detail with RESULT_FOLDERS_DETAIL
+# after it ("; " between the two when both are there).
+result_folders_detail() {
+    if [ -n "${1:-}" ] && [ -n "$RESULT_FOLDERS_DETAIL" ]; then
+        printf '%s; %s' "$1" "$RESULT_FOLDERS_DETAIL"
+    else
+        printf '%s' "${1:-$RESULT_FOLDERS_DETAIL}"
+    fi
+}
 
 # (Runs ahead of the vendored merge below: merge-sbom.sh drops the document's
 # metadata properties, the degraded mark the version-catalog step needs.)
@@ -2228,7 +2237,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
     _vend_reason=""
     if [ "$_vend_status" = failed ]; then _vend_reason=failed; fi
     match_decisions_end "$_vend_status" "$_vend_reason" "$VEND_SBOM"
-    er_record vendored "$MD_STATUS" "$MD_REASON" "${MD_DETAIL:-$RESULT_FOLDERS_DETAIL}" "$_vend_started"
+    er_record vendored "$MD_STATUS" "$MD_REASON" "$(result_folders_detail "$MD_DETAIL")" "$_vend_started"
     # The review pages and data are written now, while the sources they quote are at hand.
     if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ] && [ -s "${OUT_PREFIX}_vendored_raw.json" ]; then
         bash "$LIBDIR/write-match-review.sh" "$OUT_PREFIX" "$VENDORED_SRC"
@@ -3302,7 +3311,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${DEEP_LICENSE:-false}" = "true" ] && { [ -
             er_record deep-license ok "" "$RESULT_FOLDERS_DETAIL" "$_dl_started" "$_dl_ended" ;;
         6)
             ARTIFACTS+=("${OUT_PREFIX}_scancode.json")
-            er_record deep-license degraded failed "scancode reported errors on some files" "$_dl_started" "$_dl_ended" ;;
+            er_record deep-license degraded failed "$(result_folders_detail "scancode reported errors on some files")" "$_dl_started" "$_dl_ended" ;;
         3)
             # Say why scancode is missing: the CLI ran this step here because
             # the scancode image could not be pulled, the image the caller
