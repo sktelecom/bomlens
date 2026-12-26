@@ -822,10 +822,12 @@ Options:
                          the CLI reference.
   --lang <en|ko>         Language for the human-facing reports: the risk report,
                          the conformance and AI-profile reports (.md/.html) and
-                         the security report's HTML. Default en. The SBOM, the
-                         JSON reports, the security report's Markdown and the
-                         NOTICE stay English. REPORT_LANG=<en|ko> in the
-                         environment does the same.
+                         the security report's HTML. Default en. The SBOM stays
+                         English, except the reasons of an AI model or dataset
+                         risk assessment, which follow this language. The JSON
+                         reports, the security report's Markdown and the NOTICE
+                         stay English. REPORT_LANG=<en|ko> in the environment
+                         does the same.
   --conformance-profile <default|skt-submission|bsi-tr-03183-2>
                          Conformance check strictness. Default: default (90%
                          PURL coverage, pkg:generic only warns). skt-submission
@@ -974,7 +976,8 @@ Environment:
                          Path to a database of Java class fingerprints. Source,
                          root filesystem, binary and firmware scans then list
                          the libraries found in jar, war and ear files by their
-                         classes, as candidates (default: unset, not used)
+                         classes, as candidates not used for vulnerability
+                         matching (default: unset, not used)
   SBOM_SCANNER_IMAGE     Override the scanner image
   CDXGEN_IMAGE_PREFIX    Where the cdxgen images come from (language and
                          all-in-one), everything before the image name (default
@@ -2071,14 +2074,15 @@ remove_earlier_result() {
 
 # --fail-on-conformance judges this run's own result file, so a stale one from
 # an earlier run at the same --project/--version (this folder is reused, not
-# recreated) must not be mistaken for this run's verdict. Removed before the
-# scan runs; the final check below then trusts "exists" to mean "this run
-# produced it".
+# recreated) must not be mistaken for this run's verdict. All three result files
+# are removed before every scan, with or without the option, so a CI job that
+# reads one never reads an earlier run's; the final check below then trusts
+# "exists" to mean "this run produced it".
 CONFORMANCE_RESULT_FILE="${OUTPUT_HOST_DIR}/${SAFE_PROJECT}_${SAFE_VERSION}_conformance.result"
-if [ "$FAIL_ON_CONFORMANCE" = "true" ]; then remove_earlier_result "$CONFORMANCE_RESULT_FILE"; fi
+remove_earlier_result "$CONFORMANCE_RESULT_FILE"
 # Same for --fail-on: only this run's own judgement may decide the exit code.
 GATE_RESULT_FILE="${OUTPUT_HOST_DIR}/${SAFE_PROJECT}_${SAFE_VERSION}_gate.result"
-if [ "${#FAIL_ON[@]}" -gt 0 ]; then remove_earlier_result "$GATE_RESULT_FILE"; fi
+remove_earlier_result "$GATE_RESULT_FILE"
 # The closing summary's facts (docker/lib/validate-sbom.sh) belong to this run only.
 SUMMARY_RESULT_FILE="${OUTPUT_HOST_DIR}/${SAFE_PROJECT}_${SAFE_VERSION}_summary.result"
 remove_earlier_result "$SUMMARY_RESULT_FILE"
@@ -5188,9 +5192,10 @@ cat "$SUMMARY_BUF"
 cat "$SUMMARY_ERR" >&2
 rm -f "$SUMMARY_BUF" "$SUMMARY_ERR"
 # What the result holds, in every mode: the numbers come from the scan's own
-# measurement (validate-sbom.sh, completeness refreshed by the entrypoint), not
-# from a count made here. The file stays in the output folder. Absent (an older
-# image, an AI SBOM) it prints nothing.
+# measurement, not from a count made here (validate-sbom.sh writes it; the
+# entrypoint rewrites completeness, failed steps and counts from the delivered
+# SBOM). The file stays in the output folder. Absent (an older image, an AI SBOM)
+# it prints nothing.
 if [ -f "$SUMMARY_RESULT_FILE" ]; then
     sum_complete=""; sum_complete_reasons=""; sum_complete_fix=""
     sum_components=""; sum_licensed=""; sum_license_pct=""; sum_purl_pct=""; sum_reduced=""; sum_failed=""; sum_empty_manifests=""; sum_basis=""
