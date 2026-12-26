@@ -1,5 +1,5 @@
 ---
-description: How BomLens produces an SBOM, an open-source notice and a risk report from each input form: a GitHub URL, a ZIP archive, local source, a container image, an existing SBOM, a Yocto build directory, firmware, and an AI model or dataset.
+description: How BomLens produces an SBOM, an open-source notice and a risk report from each input form, such as a GitHub URL, a ZIP archive, local source, a container image, an existing SBOM, a Yocto build directory, firmware, and an AI model or dataset.
 ---
 
 # Input scenarios guide

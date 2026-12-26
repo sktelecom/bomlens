@@ -86,7 +86,7 @@ You can then run BomLens on its own image's SBOM: `bomlens.sh --analyze bomlens-
 
 ## The project's own SBOM
 
-Each release also attaches `bomlens-source-<tag>.cdx.json` (for example `bomlens-source-v1.19.0.cdx.json`), the SBOM of every manifest the repository ships (the desktop app's and the web UI's dependencies). It is covered by the same checksum file.
+Each release also attaches `bomlens-source-<tag>.cdx.json`, the SBOM of every manifest the repository ships (the desktop app's and the web UI's dependencies). It is covered by the same checksum file.
 
 ## What this does not tell you
 

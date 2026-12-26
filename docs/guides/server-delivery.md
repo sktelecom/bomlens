@@ -1,5 +1,5 @@
 ---
-description: How to build an SBOM for a server: scan the OS rootfs, the application, and the static-link dependencies as separate layers, merging into one BOM only when an external system requires it.
+description: How to build an SBOM for a server by scanning the OS rootfs, the application, and the static-link dependencies as separate layers, merging into one BOM only when an external system requires it.
 ---
 
 # Server SBOM guide
