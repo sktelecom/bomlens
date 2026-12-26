@@ -67,7 +67,8 @@ cat >&2 <<'EOF'
        The public OSSKB service is suspended: set SCANOSS_API_KEY for the SCANOSS
        commercial service, or SCANOSS_API_URL for a self-hosted engine. A scanoss.json
        in the source is not read. Only file fingerprints (hashes) are sent, and your
-       source code stays local. See docs/guides/identify-vendored.md
+       source code stays local. See
+       https://sktelecom.github.io/bomlens/guides/identify-vendored/
 EOF
 
 # Record the suggestion on the SBOM so the web UI can show a matching banner.

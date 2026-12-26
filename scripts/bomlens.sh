@@ -762,7 +762,8 @@ Options:
                          SCANOSS commercial service when only SCANOSS_API_KEY
                          is set (the public OSSKB service, used when neither
                          is set, is suspended; a scanoss.json in the target is
-                         not read; sends hashes, not source). See docs/guides/identify-vendored.md
+                         not read; sends hashes, not source). See
+                         https://sktelecom.github.io/bomlens/guides/identify-vendored/
   --verify-weights       With --model: download the repo's pickle-format weight
                          files (.bin/.pt/.pth/.ckpt — the ones that execute code
                          on load) and run the same local picklescan verification
