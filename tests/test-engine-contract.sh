@@ -841,7 +841,7 @@ P="$(plan_run node "$PSRC")"
 [ -f "$P/bomlens-plan.json" ] && pass "MODE=PLAN writes bomlens-plan.json" || fail "no plan" "$(tail -5 "$P.log")"
 err="$(plan_schema_errors "$P/bomlens-plan.json")"
 [ -z "$err" ] && pass "the plan validates against schemas/engine-plan-1.json" || fail "plan schema errors" "$err"
-[ "$(jq -r '.status + " " + .input.detected_ecosystem + " " + .stages[0].image' "$P/bomlens-plan.json")" = "ok node ghcr.io/cdxgen/cdxgen-alpine-node24:13.8.0" ] \
+[ "$(jq -r '.status + " " + .input.detected_ecosystem + " " + .stages[0].image' "$P/bomlens-plan.json")" = "ok node ghcr.io/cdxgen/cdxgen-alpine-node24:13.9.0" ] \
     && pass "a Node.js source plans the cdxgen Node.js image" || fail "plan: $(jq -c '[.status, .input, .stages[0].image]' "$P/bomlens-plan.json")"
 [ "$(jq -r '.stages[0].image_digest' "$P/bomlens-plan.json")" = "$(jq -r '.digests["ghcr.io/cdxgen/cdxgen-alpine-node24"]' "$ROOT_DIR/docker/lib/cdxgen-images.json")" ] \
     && pass "stage 1 is pinned by digest" || fail "stage 1 digest is $(jq -r '.stages[0].image_digest' "$P/bomlens-plan.json")"
@@ -1114,7 +1114,17 @@ elif command -v syft >/dev/null 2>&1; then
         && grep -q 'guides/company-network/' "$D.log" \
         && pass "a refused login is recorded as registry-auth, with the advice for a cloned source" \
         || fail "registry-auth: $(jq -c '[.metadata.properties[]? | select(.name=="bomlens:sbom-tool-degraded")]' "$D/demo_1.0_bom.json" 2>&1)" "$(grep -E 'WARN|HINT' "$D.log")"
-    for _r in tls-trust registry-auth; do
+    # cdxgen refused its package install over a .npmrc key: read from the
+    # log ahead of the timeout after it, with the key and the fix.
+    D="$(new_run fallback-npmrc-refused empty)"
+    printf 'Error: Refusing to run %s install with the dangerous configuration //registry.npmjs.org/:strict-ssl in /app/.npmrc.\nnpm error ETIMEDOUT\n' pnpm > "$D/bomlens-stage1.log"
+    run_engine "$D" "$ROOT_DIR/docker/lib" SOURCE_ROOT="$FB" BOMLENS_STAGE1_EXIT=1 BOMLENS_STAGE1_LOG=bomlens-stage1.log
+    [ "$(jq -r '[.metadata.properties[]? | select(.name=="bomlens:sbom-tool-degraded") | .value] | first' "$D/demo_1.0_bom.json" 2>/dev/null)" = "npmrc-refused" ] \
+        && grep -qF "[WARN] cdxgen refused to run the package install because the project's .npmrc sets //registry.npmjs.org/:strict-ssl (rc=1)." "$D.log" \
+        && grep -q 'HTTPS_PROXY and SBOM_EXTRA_CA_CERTS' "$D.log" \
+        && pass "a .npmrc key cdxgen refused is recorded as npmrc-refused, naming the key and the fix" \
+        || fail "npmrc-refused: $(jq -c '[.metadata.properties[]? | select(.name=="bomlens:sbom-tool-degraded")]' "$D/demo_1.0_bom.json" 2>&1)" "$(grep -E 'WARN|HINT' "$D.log")"
+    for _r in tls-trust registry-auth npmrc-refused; do
         D="$(new_run "fallback-reason-$_r" empty)"
         run_engine "$D" "$ROOT_DIR/docker/lib" SOURCE_ROOT="$FB" BOMLENS_STAGE1_EXIT=1 BOMLENS_STAGE1_REASON="$_r" _BOMLENS_CLI_FALLBACK=1
         [ "$(jq -r '[.metadata.properties[]? | select(.name=="bomlens:sbom-tool-degraded") | .value] | first' "$D/demo_1.0_bom.json" 2>/dev/null)" = "$_r" ] \

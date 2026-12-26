@@ -4603,6 +4603,8 @@ GRADLE_USER_CACHE_EOF
                 log_warn "cdxgen could not download dependencies: a package registry's TLS certificate was not trusted (rc=$STAGE1_RC). Full cdxgen log: $(shownpath "$STAGE1_LOG")" ;;
             registry-auth)
                 log_warn "cdxgen could not download dependencies: the package registry refused the login (HTTP 401/403, rc=$STAGE1_RC). Full cdxgen log: $(shownpath "$STAGE1_LOG")" ;;
+            npmrc-refused)
+                log_warn "$(npmrc_refused_text "$STAGE1_LOG" "$STAGE1_RC") Full cdxgen log: $(shownpath "$STAGE1_LOG")" ;;
             network)
                 log_warn "cdxgen couldn't reach the network while resolving dependencies (rc=$STAGE1_RC). Check proxy/firewall access to the package registries. Full cdxgen log: $(shownpath "$STAGE1_LOG")" ;;
             cdxgen-unavailable)
@@ -5232,6 +5234,7 @@ if [ -f "$SUMMARY_RESULT_FILE" ]; then
                         network)     sum_why="a dependency download failed" ;;
                         tls-trust)   sum_why="a package registry's certificate was not trusted" ;;
                         registry-auth) sum_why="the package registry refused the login" ;;
+                        npmrc-refused) sum_why="cdxgen refused a setting in the project's .npmrc" ;;
                         cdxgen-crash) sum_why="the dependency analyzer failed" ;;
                         *)           sum_why="the dependency analyzer could not run" ;;
                     esac

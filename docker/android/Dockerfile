@@ -20,12 +20,12 @@ ARG CDXGEN_IMAGE_PREFIX=ghcr.io/cdxgen/
 # The base is the Java 21 image. A project whose Gradle wrapper is older than 8.5
 # does not run on Java 21; to build the SDK image on an older JDK, pass a full
 # image reference of the same cdxgen release, for example
-#   --build-arg BASE_JDK_IMAGE=ghcr.io/cdxgen/cdxgen-java17:13.8.0@sha256:<digest>
+#   --build-arg BASE_JDK_IMAGE=ghcr.io/cdxgen/cdxgen-java17:13.9.0@sha256:<digest>
 # (digests: docker/lib/cdxgen-images.json) and tag the result with another
 # ANDROID_IMAGE_PREFIX name, then scan with that ANDROID_IMAGE_PREFIX. The
 # published recipe and the app's automatic build keep the Java 21 base.
 ARG BASE_JDK_IMAGE=
-FROM ${CDXGEN_IMAGE_PREFIX}cdxgen-temurin-java21:13.8.0@sha256:a060d6e913255c3aa0959d217dc705e1ed6712f6408e50ed56d2f4156831581b AS base-java21
+FROM ${CDXGEN_IMAGE_PREFIX}cdxgen-temurin-java21:13.9.0@sha256:647e954064608855ce3158a5a9f609246a4c2827e4492e3fb8bd68645245b5c7 AS base-java21
 FROM ${BASE_JDK_IMAGE:-base-java21}
 
 ARG ANDROID_API=35

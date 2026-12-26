@@ -38,7 +38,7 @@ It is a lightweight image (based on python 3.12 slim) without language toolchain
 | ScanCode Toolkit | 32.5.0 | Precise license detection (included only in opt-in builds) |
 | SCANOSS | 1.54.3 | Identifies open source copied into C/C++ source (`--identify-vendored`) |
 | docker CLI | 29.10.0 | Starts a sibling cdxgen container when the web UI runs a source scan |
-| cdxgen | 13.8.0 | Model pedigree enrichment (`bomlens-aibom` image only) |
+| cdxgen | 13.9.0 | Model pedigree enrichment (`bomlens-aibom` image only) |
 
 Tool versions are pinned with `ARG` in `docker/Dockerfile`.
 
@@ -182,7 +182,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `TARGET_DIR` | Per mode | — | Directory path for `ROOTFS` mode |
 | `UPLOAD_ENABLED` | — | `true` | If `false`, save locally without uploading (same as CLI `--generate-only`) |
 | `HOST_OUTPUT_DIR` | — | — | Mounted path to copy the outputs to |
-| `BOMLENS_STAGE1_EXIT`, `BOMLENS_STAGE1_OOM`, `BOMLENS_STAGE1_LOG`, `BOMLENS_STAGE1_REASON` | — | — | `POSTPROCESS` after a stage 1 you ran yourself: its exit code, `true` if it was killed for memory, and its log's file name in the output folder; or, instead of the last two, the reason already classified (`oom`, `disk-space`, `tls-trust`, `registry-auth`, `network`, `cdxgen-crash`, `cdxgen-unavailable`). Exit code 127 is read as `cdxgen-unavailable`: pass it for an `unsupported` plan, where no stage 1 ran. Stage 2 then falls back to a syft scan when stage 1 left no SBOM (see [Engine contract](engine-contract.md#execution-plan)) |
+| `BOMLENS_STAGE1_EXIT`, `BOMLENS_STAGE1_OOM`, `BOMLENS_STAGE1_LOG`, `BOMLENS_STAGE1_REASON` | — | — | `POSTPROCESS` after a stage 1 you ran yourself: its exit code, `true` if it was killed for memory, and its log's file name in the output folder; or, instead of the last two, the reason already classified (`oom`, `disk-space`, `tls-trust`, `registry-auth`, `npmrc-refused`, `network`, `cdxgen-crash`, `cdxgen-unavailable`). Exit code 127 is read as `cdxgen-unavailable`: pass it for an `unsupported` plan, where no stage 1 ran. Stage 2 then falls back to a syft scan when stage 1 left no SBOM (see [Engine contract](engine-contract.md#execution-plan)) |
 | `BOMLENS_EVENTS` | — | — | `file` or `stderr`: write progress events, one JSON object per line, to `bomlens-events.jsonl` in the output folder or to stderr (see [Engine contract](engine-contract.md#progress-events)) |
 | `BOMLENS_IMAGE_REF`, `BOMLENS_IMAGE_DIGEST` | — | — | The image reference and digest the caller ran, repeated in `bomlens-result.json` (see [Engine contract](engine-contract.md)) |
 | `GENERATE_NOTICE` | — | `false` | Generate the open-source notice (CLI `--notice`) |

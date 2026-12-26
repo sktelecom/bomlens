@@ -30,6 +30,8 @@ export function sbomDegradedBodyKey(reason: string): string {
       return "result.sbomDegradedTlsTrust";
     case "registry-auth":
       return "result.sbomDegradedRegistryAuth";
+    case "npmrc-refused":
+      return "result.sbomDegradedNpmrc";
     case "cdxgen-crash":
       return "result.sbomDegradedCrash";
     case "cdxgen-unavailable":

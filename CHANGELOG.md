@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- cdxgen 13.9.0 (was 13.8.0) for the language images, their digests in the execution plan, the Android SDK base and the AI SBOM image. A source scan no longer reads a manifest that a symbolic link places outside the scanned folder. The proxy and TLS settings in a project's `.npmrc` are no longer used for the npm install cdxgen runs in a folder without a lock file; the scan's own settings, or npm's defaults, apply. When the project uses yarn or pnpm, or gives such a setting for one registry or scope, cdxgen refuses that install instead, dependency resolution stops for the whole folder and the scan falls back to reading the manifests only. Commit a lock file, or pass the proxy settings through the environment. When cdxgen refuses a setting in the project's `.npmrc`, such as a proxy, CA, `strict-ssl` or `prefix` value, the scan log names it and the fix, and `bomlens:sbom-tool-degraded` records the reason `npmrc-refused`.
+
 ## [v1.19.0] - 2026-12-26
 
 ### Added

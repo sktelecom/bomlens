@@ -18,9 +18,9 @@
 # between two scans of the same tree (the 2026-10-05 build began listing every
 # LICENSE file under node_modules/ as a component). Bump both together.
 # renovate: datasource=docker depName=ghcr.io/cdxgen/cdxgen
-CDXGEN_TAG="${CDXGEN_TAG:-13.8.0}"                               # cdxgen language image tag
+CDXGEN_TAG="${CDXGEN_TAG:-13.9.0}"                               # cdxgen language image tag
 # renovate: datasource=docker depName=ghcr.io/cdxgen/cdxgen
-CDXGEN_ALLINONE="${CDXGEN_ALLINONE:-ghcr.io/cdxgen/cdxgen:13.8.0}"
+CDXGEN_ALLINONE="${CDXGEN_ALLINONE:-ghcr.io/cdxgen/cdxgen:13.9.0}"
 # Where the cdxgen images are pulled from: everything before the image name.
 # A registry mirror (a network with no route to ghcr.io) sets its own, for
 # example registry.example/mirror/cdxgen/; the names, the tag and, in the
@@ -313,8 +313,8 @@ scan_input_kind() {
 
 # registry_failure_advice <reason> <input kind>: one or two [HINT] lines on
 # what to do when stage 1 could not use a package registry, for the reasons
-# tls-trust, registry-auth and network (stage1_fail_reason). Others print
-# nothing. The certificate advice is the one tls_trust_hint gives and is not
+# tls-trust, registry-auth, npmrc-refused and network (stage1_fail_reason).
+# Others print nothing. The certificate advice is the one tls_trust_hint gives and is not
 # printed again once that has run.
 REGISTRY_GUIDE_URL="https://sktelecom.github.io/bomlens/guides/company-network/"
 registry_failure_advice() {
@@ -333,6 +333,9 @@ registry_failure_advice() {
             [ -z "$TLS_TRUST_HINT_SHOWN" ] || return 0
             TLS_TRUST_HINT_SHOWN=1
             echo "[HINT] Set SBOM_EXTRA_CA_CERTS to the CA bundle (PEM) of the proxy that inspects HTTPS, and scan again." >&2 ;;
+        npmrc-refused)
+            echo "[HINT] Commit a lock file, or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead), then scan again." >&2
+            echo "[HINT] Scanning on a company network: $REGISTRY_GUIDE_URL" >&2 ;;
         network)
             echo "[HINT] The package registry could not be reached from the Docker engine. Check the proxy variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY), and whether the registry's address only works through a VPN the engine does not use." >&2
             echo "[HINT] Scanning on a company network: $REGISTRY_GUIDE_URL" >&2 ;;
@@ -663,7 +666,8 @@ source_dev_only_manifests() {
 # found": stage 1 never started, or a caller of an unsupported plan says it
 # did not run), disk-space, tls-trust (a registry's certificate was not
 # trusted), registry-auth (a registry refused the login, HTTP 401/403),
-# network, or cdxgen-crash. The CLI, the web UI and the post-processing step
+# npmrc-refused (cdxgen refused the package install because of a key in the
+# project's .npmrc), network, or cdxgen-crash. The CLI, the web UI and the post-processing step
 # all classify with this.
 stage1_fail_reason() {
     if [ "${1:-}" = "true" ]; then echo oom; return; fi
@@ -689,6 +693,11 @@ stage1_fail_reason() {
 _stage1_fail_reason_of() {
     local log="$1"
     if [ -f "$log" ]; then
+        # cdxgen stops before the package install it would run in a folder
+        # without a lock file when the project's .npmrc sets a key it does not
+        # allow there (a proxy or TLS key for yarn and pnpm, or for one
+        # registry or scope; prefix, global and the like for any manager).
+        if grep -qE -- "$NPMRC_REFUSED_RE" "$log"; then echo npmrc-refused; return; fi
         if grep -qi "no space left on device" "$log"; then echo disk-space; return; fi
         # Gradle's own report that its build process died. Nothing in the log
         # says why, and the usual cause is the kernel killing it for memory (the
@@ -705,6 +714,45 @@ _stage1_fail_reason_of() {
         fi
     fi
     echo cdxgen-crash
+}
+
+# cdxgen's own line when it refuses that install, for example
+#   Error: Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc.
+NPMRC_REFUSED_RE='Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration [^ ]+ in .*\.npmrc'
+
+# stage1_npmrc_refused_key <log>: the .npmrc key named in that line, such as
+# strict-ssl or //registry.example.com/:strict-ssl. Empty when the log has no
+# such line, or when the key holds a character outside the ones npm keys use
+# (it comes from the scanned project and is printed).
+stage1_npmrc_refused_key() {
+    local key=""
+    [ -n "${1:-}" ] && [ -f "$1" ] || return 0
+    key="$(grep -E -m 1 -- "$NPMRC_REFUSED_RE" "$1" 2>/dev/null \
+        | sed -nE 's/.*Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration ([^ ]+) in .*\.npmrc.*/\1/p' | head -n 1)"
+    case "$key" in
+        *[!A-Za-z0-9@/:._-]*) key="" ;;
+    esac
+    [ "${#key}" -le 120 ] || key=""
+    printf '%s' "$key"
+}
+
+# npmrc_refused_cause <log>: "the project's .npmrc sets <key>" when the log
+# names the key, else a sentence part without it (stage 2 of a CLI run gets
+# the reason, not the log).
+npmrc_refused_cause() {
+    local key
+    key="$(stage1_npmrc_refused_key "${1:-}")"
+    if [ -n "$key" ]; then
+        printf "because the project's .npmrc sets %s" "$key"
+    else
+        printf "because of a setting in the project's .npmrc"
+    fi
+}
+
+# npmrc_refused_text <log> <rc>: the [WARN] text (without the prefix) for the
+# npmrc-refused reason.
+npmrc_refused_text() {
+    printf 'cdxgen refused to run the package install %s (rc=%s).' "$(npmrc_refused_cause "${1:-}")" "${2:-1}"
 }
 
 # The glob patterns applied, relative to the scan root, joined with ", ". With
@@ -1081,13 +1129,23 @@ EOF
 # Applies the gate above to a just-written syft-fallback SBOM: removes it and
 # prints actionable guidance on the stream named by $3 (usually stderr) if it
 # covers none of the declared dependencies, leaves it alone otherwise. $1 the
-# SBOM file, $2 the scanned root. Returns 0 (kept) or 1 (discarded).
+# SBOM file, $2 the scanned root, $4 the stage 1 reason and $5, with
+# npmrc-refused, the cause npmrc_refused_cause gave for its log, when known.
+# With npmrc-refused the guidance names that cause, not a missing lock file.
+# Returns 0 (kept) or 1 (discarded).
 apply_node_fallback_quality_gate() {
-    local file="$1" root="$2" stream="${3:-2}"
+    local file="$1" root="$2" stream="${3:-2}" reason="${4:-}" cause="${5:-}"
     node_fallback_covers_declared_deps "$root" "$file"
     case $? in
         1)
             rm -f "$file"
+            if [ "$reason" = npmrc-refused ]; then
+                {
+                    echo "[ERROR] cdxgen refused to run the package install ${cause:-$(npmrc_refused_cause "")}, and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading), so no SBOM is written."
+                    echo "        Commit a lock file (package-lock.json, yarn.lock or pnpm-lock.yaml), or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead), then re-scan."
+                } >&"$stream"
+                return 1
+            fi
             {
                 echo "[ERROR] The dependency resolver failed and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading), so the result would misrepresent the scan as covering the dependency tree when it covers none of it."
                 echo "        Commit a lockfile (package-lock.json, npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml) that matches package.json if one is missing, or run 'npm install'/'pnpm install' once so a resolvable lockfile is present, then re-scan."

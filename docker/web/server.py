@@ -3480,7 +3480,10 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # sbom-tool-degraded: set by entrypoint.sh when cdxgen couldn't run and the
     # scan fell back to syft (direct deps only): "oom", "disk-space", "network",
     # "tls-trust" (an untrusted certificate), "registry-auth" (a registry
-    # refused the login), "cdxgen-crash" (cdxgen ran and failed on its own: an internal exception,
+    # refused the login), "npmrc-refused" (cdxgen refused the package install
+    # because of a setting in the project's .npmrc that cdxgen refuses, such as
+    # a proxy, CA, strict-ssl or prefix value), "cdxgen-crash" (cdxgen ran and
+    # failed on its own: an internal exception,
     # or its own document validation rejecting the result) or the generic
     # "cdxgen-unavailable" (cdxgen never ran at all). Drives a result banner
     # so the thin dependency graph has a visible reason.
