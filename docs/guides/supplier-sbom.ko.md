@@ -30,7 +30,7 @@ BomLens는 SK텔레콤의 공급사 SBOM 제출을 위해 만든 도구이며, �
 |------|-----------|-------------|
 | `default` | 받은 SBOM을 일반적인 품질 기준으로 확인할 때 | CLI의 기본값입니다. 웹 UI에서는 스캔 설정의 **출력 형식**에서 **적합성 검사 기준**을 고릅니다. |
 | `skt-submission` | SK텔레콤에 소프트웨어를 납품하거나, 공급사 SBOM을 SK텔레콤 요구사항으로 검토할 때. PURL 포함률 100%를 요구하고 `pkg:generic`을 실패로 처리합니다. | `--conformance-profile skt-submission`(또는 `CONFORMANCE_PROFILE=skt-submission`). 웹 UI의 SBOM 업로드는 바꾸지 않으면 이 기준을 씁니다. |
-| `bsi-tr-03183-2` | 독일 연방 정보보안청의 SBOM 내용 기술 지침인 BSI TR-03183-2의 필드가 필요할 때([자체 컴포넌트 선언](declared-components.ko.md#bsi-tr-03183-2-기준-검사)) | `--conformance-profile bsi-tr-03183-2` |
+| `bsi-tr-03183-2` | 독일 연방 정보보안청의 SBOM 내용 기술 지침인 BSI TR-03183-2의 필드가 필요할 때([자체 구성요소 선언](declared-components.ko.md#bsi-tr-03183-2-기준-검사)) | `--conformance-profile bsi-tr-03183-2` |
 
 도구마다 기본값이 다릅니다. 웹 UI의 SBOM 업로드는 `skt-submission`으로 시작하고 CLI는 `default`로 시작합니다. 위 표의 `pkg:generic` 금지 항목은 `skt-submission`에서 나오며, 기본 기준은 `pkg:generic`을 권고 사항으로만 다루고 PURL 포함률도 100%가 아니라 90%를 기준으로 삼습니다.
 
