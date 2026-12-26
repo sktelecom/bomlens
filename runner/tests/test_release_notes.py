@@ -32,7 +32,8 @@ SDIST = "bomlens_runner-1.16.0.tar.gz"
 def wheel_bytes(engine=ENGINE):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("bomlens_runner/_release.py",
+        # A fixed time keeps the bytes the same on every call.
+        zf.writestr(zipfile.ZipInfo("bomlens_runner/_release.py", date_time=(2026, 1, 1, 0, 0, 0)),
                     f'"""doc"""\nVERSION = "1.16.0"\nENGINE_IMAGE = "{engine}"\n'
                     f'DEEP_LICENSE_IMAGE = "{LICENSE}"\nDEEP_CVE_IMAGE = "{CVE}"\n')
     return buf.getvalue()

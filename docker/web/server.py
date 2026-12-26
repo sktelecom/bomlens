@@ -4146,11 +4146,55 @@ def match_item_view(item, done):
     return _match_review().item_view(item, done)
 
 
+def match_done(entries):
+    """The saved decisions that count: the complete ones."""
+    return [d for d in entries if _match_review().valid(d)]
+
+
+def match_stored_entries(listed):
+    """What is saved of a list of decisions: the known fields of each complete
+    one, texts within their limits. Anything else is left out."""
+    return [c for c in map(_match_review().clean_decision, listed) if c]
+
+
+def match_item_views(items, done):
+    """Every item of the queue with its state, decision and previous decision."""
+    return [match_item_view(i, done) for i in items]
+
+
+def match_review_numbers(items, done):
+    """The counts of the queue and the tabs, which count each item once, by
+    its state; counts are the ones the scan detail reports."""
+    return {"counts": _match_review().tally(items, done), "tabs": _match_review().state_tabs(items, done)}
+
+
+def match_carry_numbers(items, previous, entries, source_id):
+    """What the decisions of an earlier scan do here: (usable, needs recheck,
+    already decided, the entries to carry), given the saved entries."""
+    return _match_review().carry_plan(items, previous, match_done(entries), source_id)
+
+
+def match_apply_reviewed(document, raw, entries):
+    """(reviewed SBOM, summary) for the saved entries; the SBOM is None when no
+    decision holds for the scan."""
+    return _match_review().apply_to_bom(document, raw, match_done(entries))
+
+
+def match_import_refusal(listed, items, new=None):
+    """Why a decisions file cannot be imported ("malformed" or "no_match"), or
+    None, and the decisions that would be saved from it (given as `new` when
+    the caller has them). With items None only "malformed" is looked for."""
+    review = _match_review()
+    if review.import_check(listed, None) == "malformed":
+        return "malformed", []
+    if new is None:
+        new = match_stored_entries(listed)
+    return review.import_check(listed, items, new), new
+
+
 def match_review_summary(run_id, files, items, done):
-    """The numbers of the queue and whether a reviewed SBOM is there. tabs count
-    each item once, by its state; counts are the ones the scan detail reports."""
-    out = {"counts": _match_review().tally(items, done), "tabs": _match_review().state_tabs(items, done),
-           "reviewed": None}
+    """The numbers of the queue and whether a reviewed SBOM is there."""
+    out = dict(match_review_numbers(items, done), reviewed=None)
     path = run_file(run_id, "_bom.reviewed.json")
     if path and os.path.isfile(path):
         try:
@@ -9267,7 +9311,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             listed = json.loads(body.decode("utf-8-sig"))
-            new = [c for c in map(_match_review().clean_decision, listed) if c]
+            new = match_stored_entries(listed)
             with _match_lock(files["store"]):
                 entries, version = read_match_decisions(files["store"])
                 if _match_review().merge_decisions(entries, new):
@@ -9333,12 +9377,12 @@ class Handler(BaseHTTPRequestHandler):
             index = _REVIEW_INDEXES.get(files["index"])
             with _match_lock(files["store"]):
                 entries, version = read_match_decisions(files["store"])
-            done = [d for d in entries if _match_review().valid(d)]
+            done = match_done(entries)
             items = _review_items(index)
             doc = {"id": rid, "version": version}
             if (qs.get("summary") or [""])[0] != "1":
                 doc.update({"name": index.get("name") or "",
-                            "items": [match_item_view(i, done) for i in items],
+                            "items": match_item_views(items, done),
                             "tree": _as_list(index.get("tree")),
                             "originTrees": _as_dict(index.get("originTrees")), "decisions": done})
             doc.update(match_review_summary(rid, files, items, done))
@@ -9413,7 +9457,7 @@ class Handler(BaseHTTPRequestHandler):
                     entry["at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     entries.append(entry)
                 version = write_match_decisions(files["store"], entries)
-            done = [d for d in entries if review.valid(d)]
+            done = match_done(entries)
             doc = {"version": version, "entry": entry, "item": match_item_view(item, done) if item else None,
                    # every item the entry names: an unpinned one can be about several
                    "items": [match_item_view(i, done) for i in items if review.same_key(entry, i)]}
@@ -9436,15 +9480,14 @@ class Handler(BaseHTTPRequestHandler):
         ok, body = self._review_body(MAX_MATCH_STORE_BYTES)
         if not ok:
             return
-        review = _match_review()
-        if review.import_check(body, None) == "malformed":
+        refusal, new = match_import_refusal(body, None)
+        if refusal == "malformed":
             self._review_send(400, {"error": "not a decisions file"})
             return
-        new = [c for c in map(review.clean_decision, body) if c]
         try:
             items = _review_items(_REVIEW_INDEXES.get(files["index"]))
             # an entry for an item whose files changed counts: it is shown for another look
-            if review.import_check(body, items, new) == "no_match":
+            if match_import_refusal(body, items, new)[0] == "no_match":
                 self._review_send(422, {"error": "no decision in this file applies to this scan"})
                 return
             with _match_lock(files["store"]):
@@ -9452,7 +9495,7 @@ class Handler(BaseHTTPRequestHandler):
                 added = _match_review().merge_decisions(entries, new)
                 if added:
                     version = write_match_decisions(files["store"], entries)
-            done = [d for d in entries if review.valid(d)]
+            done = match_done(entries)
             doc = {"version": version, "added": added, "skipped": len(body) - len(new)}
             doc.update(match_review_summary(rid, files, items, done))
         except MatchStoreFull as err:
@@ -9480,8 +9523,7 @@ class Handler(BaseHTTPRequestHandler):
             items = _review_items(_REVIEW_INDEXES.get(files["index"]))
             with _match_lock(files["store"]):
                 entries, _ = read_match_decisions(files["store"])
-            usable, recheck, decided, _ = review.carry_plan(
-                items, previous, [d for d in entries if review.valid(d)], row["id"])
+            usable, recheck, decided, _ = match_carry_numbers(items, previous, entries, row["id"])
         except Exception as err:
             self._review_failed(rid, err)
             return
@@ -9522,14 +9564,13 @@ class Handler(BaseHTTPRequestHandler):
                 if version != current:
                     self._review_send(409, {"error": "the decisions changed elsewhere", "version": current})
                     return
-                _, _, _, carry = review.carry_plan(
-                    items, previous, [d for d in entries if review.valid(d)], row["id"])
+                _, _, _, carry = match_carry_numbers(items, previous, entries, row["id"])
                 kept = len(entries)
                 added = review.merge_decisions(entries, carry)
                 if added:
                     current = write_match_decisions(files["store"], entries)
                 carried = entries[kept:]
-            done = [d for d in entries if review.valid(d)]
+            done = match_done(entries)
             doc = {"version": current, "added": added, "entries": carried,
                    "from": {"id": row["id"], "project": row["project"], "version": row["version"]}}
             doc.update(match_review_summary(rid, files, items, done))
@@ -9567,13 +9608,13 @@ class Handler(BaseHTTPRequestHandler):
                 if expected is not None and expected != version:
                     self._review_send(409, {"error": "the decisions changed elsewhere", "version": version})
                     return
-                done = [d for d in entries if review.valid(d)]
+                done = match_done(entries)
                 with open(bom, encoding="utf-8-sig") as fh:
                     document = json.load(fh)
                 raw = review.read_raw(files["raw"])
                 if raw is None or not isinstance(document, dict):
                     raise ValueError("unreadable SBOM or match result")
-                reviewed, applied = review.apply_to_bom(document, raw, done)
+                reviewed, applied = match_apply_reviewed(document, raw, entries)
                 if reviewed is None:
                     self._review_send(422, {"error": "no saved decision applies to this scan"})
                     return
