@@ -57,7 +57,7 @@ The published `bomlens` image already includes the SCANOSS client, so no extra s
 
 In the web UI or desktop app, open **Result quality** and turn on **Detect copied-in open source**. The on-screen label differs from this guide's title, but it is the same feature (it runs SCANOSS). The option appears only for a source scan (current directory, git URL, or ZIP upload) when the image supports it.
 
-If you are on Windows and new to the command line, follow the desktop-app steps in [Quick start without the CLI](../start/no-cli.md) first.
+If you are on Windows and new to the command line, follow the desktop-app steps in [Quick start without the command line](../start/no-cli.md) first.
 
 ![The Result quality group with the Detect copied-in open source toggle](../images/web-ui-identify-vendored-en.png)
 

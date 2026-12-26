@@ -104,7 +104,7 @@ function hardenWebContents(contents) {
 // 추가 스캔 폴더(웹 UI "디렉터리 경로" 입력의 선택지가 되는 읽기 전용 마운트):
 // userData/scan-mounts.json에 저장하고 컨테이너 기동 인자에 반영한다(lib/scanmounts.mjs).
 // 마운트는 기동 시점에만 붙일 수 있으므로, 목록이 바뀌면 컨테이너를 재시작한다.
-// 시작 로그 경로(Windows: %APPDATA%\BomLens\startup.log). 로거와 "로그 폴더 열기" IPC가
+// 시작 로그 경로(Windows: %APPDATA%\sbom-generator-desktop\startup.log). 로거와 "로그 폴더 열기" IPC가
 // 같은 값을 써야 하므로 한 군데에서만 만든다.
 function startupLogPath() {
   return path.join(app.getPath("userData"), "startup.log");

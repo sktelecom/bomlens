@@ -95,6 +95,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm run check-sidebar
           npm run check-links
           mkdir -p ../site
           cp -R dist/. ../site/
@@ -138,6 +139,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm run check-sidebar
           npm run check-links
           mkdir -p ../site
           cp -R dist/. ../site/

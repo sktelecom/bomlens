@@ -47,11 +47,11 @@ git clone https://github.com/sktelecom/bomlens.git
 cd bomlens
 
 # Docker 이미지 빌드 (로컬 수정 시)
-cd docker && docker build -t sbom-scanner:local .
+(cd docker && docker build -t bomlens:local .)
 
 # 기본 동작 확인
 cd examples/nodejs
-../../scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --generate-only
+SBOM_SCANNER_IMAGE=bomlens:local ../../scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --generate-only
 ```
 
 ## Pull Request 절차
