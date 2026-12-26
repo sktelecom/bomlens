@@ -260,14 +260,14 @@ state = read_output(review.output_dir, review.manifest.output("match-review.stat
 | 인수 | 뜻 |
 |---|---|
 | `action` | `apply`, `state`, `validate`, `carry` 중 하나(`REVIEW_ACTIONS`) |
-| `scan_id` | 스캔과 같습니다. 실행기는 같은 id로 이전에 호출했다가 남은 것을 지우므로, 검토에는 따로 id를 주거나 이미 끝난 스캔의 id를 줍니다 |
-| `scan_dir` | 작업 공간 루트 아래의 폴더. 실행기는 검토 파일을 `scan_dir/bomlens-review/`에 두고 그 폴더를 새로 만듭니다. 스캔의 `scan_dir`를 그대로 써도 되며, 그 안의 `bomlens/`는 건드리지 않습니다 |
+| `scan_id` | 스캔과 같습니다. 실행기는 같은 id로 이전에 호출했다가 남은 것을 지우므로, 검토마다 따로 id를 줍니다. id가 다른 검토는 동시에 실행할 수 있습니다 |
+| `scan_dir` | 작업 공간 루트 아래의 폴더. 실행기는 검토 파일을 `scan_dir/bomlens-review/<scan_id>/`에 두고 그 폴더를 새로 만들므로, id가 다른 검토는 서로의 파일을 건드리지 않습니다. 스캔의 `scan_dir`를 그대로 써도 되며, 그 안의 `bomlens/`는 건드리지 않습니다 |
 | `result_dir` | 스캔의 출력 폴더(`run_source_scan`이 돌려준 `RunResult.output_dir`). 작업 공간 루트 아래에 있고 경로에 심볼릭 링크가 없어야 합니다. `scan_dir/bomlens-review/` 안에 있거나 그 폴더를 담고 있으면 거부합니다 |
-| `decisions`, `previous_decisions` | 작업 공간 경로나 바이트. `match_decisions`와 같은 방식으로 검사합니다 |
+| `decisions`, `previous_decisions` | 작업 공간 경로나 바이트. `match_decisions`와 같은 방식으로 검사합니다. `validate`에서는 파일만 검사합니다(작업 공간 아래의 일반 파일, 링크 없음, 8 MiB 이하). UTF-8이 아니거나 JSON이 아니거나 목록이 아닌 파일은 엔진이 검증 문서의 `file_error`로 알립니다 |
 | `carry_source_id` | `carry` 전용. 영문자, 숫자, `.`, `_`, `:`, `-` 1~200자이며 `carried_from`에 적힙니다 |
 | `on_log`, `cancel` | 스캔과 같습니다 |
 
-실행기는 스캔의 매니페스트를 읽고, 계약 1.7.0보다 이전이면 `ContractError`로 거부합니다. 동작에 필요한 출력은 `read_output`으로 읽으므로, 크기나 sha256이 매니페스트와 다르거나 링크인 파일은 컨테이너를 시작하기 전에 거부됩니다. `vendored.raw`가 없는 스캔(`apply`)이나 `match-review.queue`가 없는 스캔(`state`, `carry`)은 `PolicyError`로 거부합니다. `validate`는 목록이 있으면 `applies`를 위해 함께 받습니다. 실행기는 검사한 바이트와 판정 파일을 `scan_dir/bomlens-review/inputs/`에 정해진 이름과 모드 `0600`으로 쓰고, 스캔의 판정 파일 사본처럼 `uid`에게 넘깁니다(실행기는 root나 `uid`로 실행합니다). 그 폴더는 읽기 전용으로 마운트하며 엔진은 다른 경로를 읽지 않습니다. 출력은 `RunResult.output_dir`(`scan_dir/bomlens-review/out/`)에 있으며 `read_output`으로 읽습니다. `match-review.state`와 `match-review.carry`에는 `sensitive` 표시가 붙습니다.
+실행기는 스캔의 매니페스트를 읽고, 다음 경우에 `ContractError`로 거부합니다. 계약 1.7.0보다 이전인 경우, 소스 스캔의 결과가 아닌 경우(`input.kind`가 `source`가 아님), 검토 입력을 하나의 접두어로 된 `<prefix>_bom.json`, `<prefix>_vendored_raw.json`, `<prefix>_vendored_review.json`이 아닌 다른 파일로 적은 경우입니다. 동작에 필요한 출력은 `read_output`으로 읽으므로, 크기나 sha256이 매니페스트와 다르거나 링크인 파일은 컨테이너를 시작하기 전에 거부됩니다. 정책에 `uid`가 없거나 `uid`가 0이면 `PolicyError`로 거부합니다. `vendored.raw`가 없는 스캔(`apply`)이나 `match-review.queue`가 없는 스캔(`state`, `carry`)은 `PolicyError`로 거부합니다. `validate`는 목록이 있으면 `applies`를 위해 함께 받습니다. 실행기는 검사한 바이트와 판정 파일을 `scan_dir/bomlens-review/<scan_id>/inputs/`에 정해진 이름과 모드 `0600`으로 쓰고, 스캔의 판정 파일 사본처럼 `uid`에게 넘깁니다(실행기는 root나 `uid`로 실행합니다). 그 폴더는 읽기 전용으로 마운트하며 엔진은 다른 경로를 읽지 않습니다. 출력은 `RunResult.output_dir`(`scan_dir/bomlens-review/<scan_id>/out/`)에 모드 `0600`으로 있으며 `read_output`으로 읽습니다. `match-review.state`와 `match-review.carry`에는 `sensitive` 표시가 붙습니다.
 
 실행기는 검토의 매니페스트가 다음 중 하나이면 `ContractError`를 냅니다. 계약 1.7.0보다 이전인 엔진(`MODE=REVIEW`가 없는 이미지)이 쓴 경우, `MODE=REVIEW`로 쓰지 않은 경우, `match-<action>` 단계가 없는 경우(실행이 실패했을 때는 제외), 그 단계에 실행기가 준 것과 다른 판정 파일이 적힌 경우, 단계가 `ok`인데 동작의 출력이 없는 경우입니다. 스캔에 해당하는 판정이 하나도 없는 `apply`는 단계가 `skipped`(`no_match`), 실행이 `succeeded_degraded`이며 검토한 SBOM을 쓰지 않습니다. 검토는 스캔 자신의 결과를 바꾸지 않습니다.
 

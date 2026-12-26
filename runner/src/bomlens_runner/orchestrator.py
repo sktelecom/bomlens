@@ -513,11 +513,12 @@ def _open_in_workspace(scan: "_Scan", path: Path) -> int:
 
 
 def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes",
-                          what: str = "the match decisions") -> bytes:
+                          what: str = "the match decisions", contents: bool = True) -> bytes:
     """The scan's match decisions, checked as far as the runner goes: a file
     must be a regular file under the workspace with no link in its path; the
     file or the bytes given must be at most 8 MiB of UTF-8 and a JSON array
-    of objects. What each decision means the engine checks. The bytes
+    of objects (contents=False leaves that to the engine, which reports a
+    file that is not one). What each decision means the engine checks. The bytes
     returned are the ones checked, and the copy stage 2 mounts is written
     from them, so a later change to the file reaches no container."""
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -536,6 +537,8 @@ def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes",
         raise PolicyError(f"{what} are given as a workspace path or bytes")
     if len(data) > MATCH_DECISIONS_MAX:
         raise PolicyError(f"{what} file is over 8 MiB")
+    if not contents:
+        return data
     try:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -1145,14 +1148,37 @@ _CARRY_SOURCE_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,200}")
 
 def _review_prefix(result: EngineResult) -> str:
     """The prefix of the scan's output names (demo_1.0 of demo_1.0_bom.json),
-    which the review's outputs share."""
+    which the review's outputs share. It is taken from the first of the
+    review's inputs the scan wrote, and every other one must be named with
+    it: a manifest that gives a role another file is refused."""
+    prefix = None
     for role, _, suffix, _ in _REVIEW_INPUTS:
         out = result.output(role)
-        if out is not None and out.path.endswith(suffix):
+        if out is None:
+            continue
+        if prefix is None and out.path.endswith(suffix):
             prefix = out.path[: -len(suffix)]
-            if _REVIEW_PREFIX_RE.fullmatch(prefix):
-                return prefix
-    raise ContractError("the scan's result names no output the review can take the file name prefix from")
+            if not _REVIEW_PREFIX_RE.fullmatch(prefix):
+                prefix = None
+        if prefix is None or out.path != prefix + suffix:
+            raise ContractError(f"the scan's result names its {role} output other than <name>{suffix} with the "
+                                "name of its other outputs")
+    if prefix is None:
+        raise ContractError("the scan's result names no output the review can take the file name prefix from")
+    return prefix
+
+
+def _review_root(scan: "_Scan") -> None:
+    """Make scan_dir/bomlens-review/, which holds a folder per review, if it
+    is not there; one that is a link or not a folder is refused."""
+    root = scan.scan_dir / REVIEW_FOLDER
+    try:
+        root.mkdir(mode=0o775)
+    except FileExistsError:
+        pass
+    st = os.lstat(root)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise PolicyError("the review folder of the scan is a link or not a folder")
 
 
 @_wrap_os_errors
@@ -1178,9 +1204,12 @@ def run_match_review(policy: RunnerPolicy, backend: b.Backend, *, action: str, s
       carry_source_id; decisions, this scan's own, may be given.
 
     decisions and previous_decisions are workspace paths or bytes, checked as
-    run_source_scan checks match_decisions. The work folder is
-    scan_dir/bomlens-review/, which is replaced, and must not hold
-    result_dir. Read the outputs from RunResult.output_dir with read_output.
+    run_source_scan checks match_decisions; for validate only the file is
+    checked (a regular file, no link, at most 8 MiB), and the engine reports
+    one that is not a JSON array. The work folder is
+    scan_dir/bomlens-review/<scan_id>/, which is replaced, so reviews with
+    different ids run side by side; result_dir must not be in
+    scan_dir/bomlens-review/ or hold it. Read the outputs from RunResult.output_dir with read_output.
     """
     if action not in REVIEW_ACTIONS:
         raise PolicyError(f"a match review action is one of: {', '.join(REVIEW_ACTIONS)}")
@@ -1195,25 +1224,26 @@ def run_match_review(policy: RunnerPolicy, backend: b.Backend, *, action: str, s
         raise PolicyError("previous_decisions and carry_source_id are for the review action carry")
     # The copies are readable by their owner only, given to the user the
     # review runs as (as the decisions copy of a source scan).
-    if policy.uid is None:
-        raise PolicyError("a match review needs uid and gid in the policy: it reads the copies of its inputs as "
-                          "that user")
+    if not policy.uid:
+        raise PolicyError("a match review runs as a non-root uid; set uid and gid")
     backend.preflight()
-    scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel, folder=REVIEW_FOLDER)
+    scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel, folder=f"{REVIEW_FOLDER}/{scan_id}")
     results = scan.confined(Path(result_dir))
     if not results.is_dir():
         raise PolicyError("the scan's result folder is not a folder")
-    if _overlaps(results, scan.engine_dir):
+    if _overlaps(results, scan.scan_dir / REVIEW_FOLDER):
         raise PolicyError("the scan's result folder and the review's folder overlap")
     inputs: dict[str, bytes] = {}
     if decisions is not None:
-        inputs["decisions.json"] = _read_match_decisions(scan, decisions)
+        inputs["decisions.json"] = _read_match_decisions(scan, decisions, contents=action != "validate")
     if previous_decisions is not None:
         inputs["previous-decisions.json"] = _read_match_decisions(scan, previous_decisions, "the previous decisions")
     scanned = load_manifest(results)
     if not _contract_at_least(scanned.contract_version, (1, 7)):
         raise ContractError("the scan's result is of an engine before contract 1.7.0, which names no match review "
                             "files")
+    if scanned.input_kind != "source":
+        raise ContractError("the scan's result is not of a source scan")
     for role, name, _, needed in _REVIEW_INPUTS:
         out = scanned.output(role)
         if out is None:
@@ -1225,6 +1255,7 @@ def run_match_review(policy: RunnerPolicy, backend: b.Backend, *, action: str, s
             inputs[name] = read_output(results, out).data
     prefix = _review_prefix(scanned)
     backend.remove_leftovers(scan_id)
+    _review_root(scan)
     scan.prepare()
     in_dir = scan.fresh(scan.engine_dir / "inputs")
     for name, data in inputs.items():

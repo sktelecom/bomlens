@@ -125,27 +125,29 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.ws.cleanup()
 
-    def write_result(self, version="1.7.0", queue=True, raw=True):
-        outputs = [_entry(self.results, "demo_1.0_bom.json", json.dumps(BOM).encode(), "sbom.cyclonedx")]
+    def write_result(self, version="1.7.0", queue=True, raw=True, kind="source", bom_name="demo_1.0_bom.json"):
+        outputs = [_entry(self.results, bom_name, json.dumps(BOM).encode(), "sbom.cyclonedx")]
         if raw:
             outputs.append(_entry(self.results, "demo_1.0_vendored_raw.json", json.dumps(RAW).encode(),
                                   "vendored.raw"))
         if queue:
             outputs.append(_entry(self.results, "demo_1.0_vendored_review.json", json.dumps(self.queue).encode(),
                                   "match-review.queue"))
-        (self.results / "bomlens-result.json").write_text(json.dumps(_manifest(outputs, version=version)))
+        manifest = _manifest(outputs, version=version)
+        manifest["input"]["kind"] = kind
+        (self.results / "bomlens-result.json").write_text(json.dumps(manifest))
 
     def file(self, doc, name="decisions.json"):
         path = self.inputs / name
         path.write_text(json.dumps(doc))
         return path
 
-    def review(self, action="apply", policy=None, **kw):
+    def review(self, action="apply", policy=None, scan_id="r1", **kw):
         kw.setdefault("decisions", self.file(DECISIONS) if action in ("apply", "validate") else None)
         if action == "carry":
             kw.setdefault("previous_decisions", self.file(PREVIOUS, "previous.json"))
             kw.setdefault("carry_source_id", "scan-1")
-        return run_match_review(policy or self.ws.policy(), self.backend, action=action, scan_id="r1",
+        return run_match_review(policy or self.ws.policy(), self.backend, action=action, scan_id=scan_id,
                                 scan_dir=self.ws.scan_dir, result_dir=kw.pop("result_dir", self.results),
                                 on_log=lambda stage, line: self.lines.append(line), **kw)
 
@@ -164,12 +166,12 @@ class Review(Base):
                           "BOMLENS_REVIEW_INPUT_DIR": "/review-in", "HOST_OUTPUT_DIR": "/host-output"})
         self.assertNotIn("BOMLENS_REVIEW_SOURCE_ID", spec.env)
         mounts = {m.target: (m.volume, m.subpath, m.read_only) for m in spec.mounts}
-        self.assertEqual(mounts, {"/review-in": (b.VOLUME_WORKSPACE, "scan1/bomlens-review/inputs", True),
-                                  "/host-output": (b.VOLUME_WORKSPACE, "scan1/bomlens-review/out", False)})
+        self.assertEqual(mounts, {"/review-in": (b.VOLUME_WORKSPACE, "scan1/bomlens-review/r1/inputs", True),
+                                  "/host-output": (b.VOLUME_WORKSPACE, "scan1/bomlens-review/r1/out", False)})
         self.assertEqual(spec.labels[b.LABEL_COMPONENT], "engine-review")
         self.assertIn("engine-review", b.COMPONENTS)
         self.assertEqual((result.mode, result.review_action, result.output_dir),
-                         ("review", "apply", self.ws.scan_dir / "bomlens-review" / "out"))
+                         ("review", "apply", self.ws.scan_dir / "bomlens-review" / "r1" / "out"))
         self.assertEqual(result.manifest.output("sbom.cyclonedx.reviewed").path, "demo_1.0_bom.reviewed.json")
         self.assertEqual(result.as_metadata()["review_action"], "apply")
         self.assertIn("review", result.stages)
@@ -182,7 +184,7 @@ class Review(Base):
         self.assertEqual(seen["vendored_raw.json"], (self.results / "demo_1.0_vendored_raw.json").read_bytes())
         self.assertEqual(json.loads(seen["decisions.json"]), DECISIONS)
         self.assertEqual(result.match_decisions_sha256, hashlib.sha256(seen["decisions.json"]).hexdigest())
-        in_dir = self.ws.scan_dir / "bomlens-review" / "inputs"
+        in_dir = self.ws.scan_dir / "bomlens-review" / "r1" / "inputs"
         for name in seen:
             self.assertEqual(stat.S_IMODE(os.lstat(in_dir / name).st_mode), 0o600, name)
         handed = sorted(Path(c.args[0]).name for c in self.chown.call_args_list)
@@ -205,6 +207,30 @@ class Review(Base):
         self.assertIsNone(result.match_decisions_sha256)
         self.review("state", decisions=json.dumps(DECISIONS).encode())
         self.assertEqual(sorted(self.backend.seen_inputs), ["decisions.json", "vendored_review.json"])
+
+    def test_reviews_with_different_ids_keep_their_own_folders(self):
+        first = self.review("state")
+        second = self.review("validate", scan_id="r2")
+        root = self.ws.scan_dir / "bomlens-review"
+        self.assertEqual((first.output_dir, second.output_dir), (root / "r1" / "out", root / "r2" / "out"))
+        self.assertEqual(sorted(p.name for p in (root / "r1" / "inputs").iterdir()), ["vendored_review.json"])
+        self.assertEqual(sorted(p.name for p in (root / "r2" / "inputs").iterdir()),
+                         ["decisions.json", "vendored_review.json"])
+        self.assertTrue((root / "r1" / "out" / "demo_1.0_match_state.json").is_file())
+        self.assertTrue((root / "r2" / "out" / "demo_1.0_match_validation.json").is_file())
+        self.assertEqual(self.backend.leftovers[-2:], ["r1", "r2"])
+
+    def test_validate_takes_a_file_the_engine_reports(self):
+        for data in (b'{"not": "a list"}', b"\xff\xfe", b"[1, 2]", b"not json"):
+            self.review("validate", decisions=data)
+            self.assertEqual(self.backend.seen_inputs["decisions.json"], data)
+        path = self.inputs / "object.json"
+        path.write_bytes(b"{}")
+        self.review("validate", decisions=path)
+        self.assertEqual(self.backend.seen_inputs["decisions.json"], b"{}")
+        for action in ("apply", "state"):
+            with self.assertRaises(PolicyError, msg=action):
+                self.review(action, decisions=b'{"not": "a list"}')
 
     def test_validate_without_a_queue(self):
         self.write_result(queue=False)
@@ -243,7 +269,7 @@ class KubernetesJob(Base):
         self.assertEqual(sc["runAsUser"], 1000)
         mounts = {m["mountPath"]: m for m in pod["containers"][0]["volumeMounts"]}
         self.assertTrue(mounts["/review-in"]["readOnly"])
-        self.assertEqual(mounts["/review-in"]["subPath"], "scan1/bomlens-review/inputs")
+        self.assertEqual(mounts["/review-in"]["subPath"], "scan1/bomlens-review/r1/inputs")
         self.assertNotIn("written here", json.dumps(job))
 
 
@@ -264,6 +290,32 @@ class Refused(Base):
         self.assert_refused(PolicyError, action="state", carry_source_id="scan-1")
         self.assert_refused(PolicyError, action="state", previous_decisions=b"[]")
         self.assert_refused(PolicyError, policy=self.ws.policy(uid=None, gid=None))
+        with self.assertRaises(PolicyError) as cm:
+            self.review(policy=self.ws.policy(uid=0, gid=0))
+        self.assertEqual(str(cm.exception), "a match review runs as a non-root uid; set uid and gid")
+        self.assertEqual(self.backend.specs, [])
+
+    def test_an_input_named_as_another_output(self):
+        # The SBOM's role given the name of another file the scan wrote.
+        texts = self.results / "demo_1.0_vendored_texts.json"
+        texts.write_text(json.dumps(BOM))
+        self.write_result(bom_name="demo_1.0_vendored_texts.json")
+        self.assert_refused(ContractError)
+        self.assert_refused(ContractError, action="state")
+        self.write_result(bom_name="other_bom.json")
+        self.assert_refused(ContractError, action="state")
+
+    def test_a_result_that_is_not_of_a_source_scan(self):
+        for kind in ("sbom", "image", "firmware"):
+            self.write_result(kind=kind)
+            self.assert_refused(ContractError)
+
+    def test_a_review_folder_that_is_a_link(self):
+        elsewhere = self.ws.root / "elsewhere"
+        elsewhere.mkdir()
+        (self.ws.scan_dir / "bomlens-review").symlink_to(elsewhere)
+        self.assert_refused(PolicyError)
+        self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_an_output_changed_after_the_scan(self):
         (self.results / "demo_1.0_vendored_raw.json").write_text(json.dumps({"src/x.c": []}))
@@ -286,6 +338,8 @@ class Refused(Base):
         self.assert_refused(PolicyError, decisions=real)
         self.assert_refused(PolicyError, decisions=b'{"not": "a list"}')
         self.assert_refused(PolicyError, decisions=b"[" + b" " * (8 * 1024 * 1024) + b"]")
+        self.assert_refused(PolicyError, action="validate", decisions=b"[" + b" " * (8 * 1024 * 1024) + b"]")
+        self.assert_refused(PolicyError, action="validate", decisions=link)
         outside = Path(self.ws.tmp.name) / "outside.json"
         outside.write_text("[]")
         self.assert_refused(PolicyError, decisions=outside)
@@ -296,7 +350,7 @@ class Refused(Base):
         link.symlink_to(self.results)
         self.assert_refused(PolicyError, result_dir=link)
         self.assert_refused(PolicyError, result_dir=Path(self.ws.tmp.name))
-        inside = self.ws.scan_dir / "bomlens-review" / "out"
+        inside = self.ws.scan_dir / "bomlens-review" / "r2" / "out"
         inside.mkdir(parents=True)
         shutil.copytree(self.results, inside, dirs_exist_ok=True)
         self.assert_refused(PolicyError, result_dir=inside)
@@ -455,6 +509,43 @@ class Engine(Base):
             marked = {o["role"]: o.get("sensitive", False) for o in raw["outputs"]}
             self.assertEqual(marked[role], role in ("match-review.state", "match-review.carry"), action)
             self._check_schema(None, raw)
+            for o in raw["outputs"]:
+                mode = stat.S_IMODE(os.lstat(result.output_dir / o["path"]).st_mode)
+                self.assertEqual(mode, 0o600, (action, o["path"], oct(mode)))
+
+    def test_no_reason_or_declared_name_reaches_the_log(self):
+        decisions = [{"decision": "ours", "component": "pkg:github/acme/libbar", "reason": "secret-reason-q7"},
+                     {"decision": "declared", "component": "pkg:github/acme/libfoo", "declared_as": "inner-name-z3"},
+                     {"decision": "ours", "reviewer": "kim-x9", "reason": "half-done-w2"}]
+        result = self.review(decisions=json.dumps(decisions).encode())
+        self.assertEqual(result.manifest.step("match-apply").status, "ok")
+        self.assertTrue(any("left out (ours)" in line for line in self.lines), self.lines)
+        for action in ("apply", "state", "carry"):
+            self.lines.clear()
+            kw = {"previous_decisions": json.dumps(decisions).encode()} if action == "carry" else {}
+            self.review(action, decisions=json.dumps(decisions).encode(), **kw)
+            for text in ("secret-reason-q7", "inner-name-z3", "kim-x9", "half-done-w2"):
+                self.assertFalse(any(text in line for line in self.lines), (action, text, self.lines))
+
+    def test_validate_reports_a_file_that_is_not_a_list(self):
+        for data, code in ((b"\xff\xfe[]", "not_utf8"), (b"[{", "not_json"), (b'{"a": 1}', "not_a_list")):
+            result = self.review("validate", decisions=data)
+            m = result.manifest
+            self.assertEqual((m.run_status, m.step("match-validate").status), ("succeeded", "ok"), code)
+            from bomlens_runner import read_output
+            doc = read_output(result.output_dir, m.output("match-review.validation")).document
+            self.assertEqual((doc["ok"], doc["file_error"], doc["entries"]), (False, code, []), code)
+            self._check_schema("match-review.validation", doc)
+
+    def test_only_later_marks(self):
+        later = [{"decision": "later", "component": "pkg:github/acme/libbar", "reviewer": "kim-x9"}]
+        result = self.review(decisions=json.dumps(later).encode())
+        step = result.manifest.step("match-apply")
+        self.assertEqual((step.status, step.reason), ("skipped", "no_match"))
+        self.assertIn("only later marks", step.detail)
+        result = self.review(decisions=json.dumps(DECISIONS[:0] + [{"decision": "ours", "component": "pkg:x/none",
+                                                                    "reason": "r"}]).encode())
+        self.assertNotIn("later", result.manifest.step("match-apply").detail)
 
     def test_nothing_applies(self):
         result = self.review(decisions=json.dumps([{"decision": "ours", "component": "pkg:x/none",
