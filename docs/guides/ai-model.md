@@ -284,7 +284,7 @@ The crosswalk is a preparation aid, not a compliance verdict (see [Limits](#limi
 
 ## AI compliance profile
 
-For an AI SBOM, BomLens also writes a one-page AI compliance profile (`_ai-profile.json` and `_ai-profile.md`; the same rollup opens the conformance HTML) that gathers into one place what otherwise lives across separate artifacts: the G7 status by cluster, the regulatory crosswalk, and the components whose license is flagged for review (AI behavioral-use, non-commercial, no-derivatives, or a proprietary or commercial license). It runs no scan and makes no compliance determination; it regroups findings the pipeline already produced, so a reviewer can read the whole picture at a glance. It is written for every SBOM that has a machine-learning model component, from any AI input (`--model`, `--model-file`, `--ai-declare`) or `--analyze`, and is a no-op for a plain (non-AI) SBOM.
+For an AI SBOM, BomLens also writes a one-page AI compliance profile (`_ai-profile.json` and `_ai-profile.md`; the same rollup opens the conformance HTML) that gathers into one place what otherwise lives across separate artifacts: the G7 status by cluster, the regulatory crosswalk, and the components whose license is flagged for review (AI behavioral-use, non-commercial, no-derivatives, or a proprietary or commercial license). It runs no scan and makes no compliance determination; it regroups findings the pipeline already produced, so a reviewer can read the whole picture at a glance. It is written for the AI inputs (`--model`, `--model-file`, a dataset address, `--ai-declare`) and for `--analyze` when the SBOM has a machine-learning model component, not for `--merge`, and is a no-op for a plain (non-AI) SBOM.
 
 ## Model risk assessment
 
@@ -316,7 +316,7 @@ To see what changed between two scans of the same model, pass the two SBOMs to `
 ./scripts/bomlens.sh --diff old_bom.json new_bom.json
 ```
 
-It writes `<new>_model-diff.json` next to the newer file, or under `--output-dir`. The report lists a risk verdict that got worse, a changed declared license, and a weight-file SHA-256 hash that no longer matches under the same model name, purl or HuggingFace id, which means the file behind a stable name changed. It also lists any component present in only one of the two files.
+It writes `<new>_model-diff.json` in the current folder, or under `--output-dir`. The report lists a risk verdict that got worse, a changed declared license, and a weight-file SHA-256 hash that no longer matches under the same model name, purl or HuggingFace id, which means the file behind a stable name changed. It also lists any model present in only one of the two files.
 
 ## Merging a model SBOM into a product SBOM
 

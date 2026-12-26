@@ -718,7 +718,7 @@ Options:
                          the same model name/purl/HuggingFace id — the last one
                          means the artifact behind a stable name silently
                          changed. No --project/--version or scan target needed;
-                         writes <new>_model-diff.json next to the newer file
+                         writes <new>_model-diff.json in the current folder
                          (or under --output-dir).
   --generate-only        Save locally without uploading
   --trusca <project_id>  Upload the SBOM to TRUSCA's native ingest endpoint

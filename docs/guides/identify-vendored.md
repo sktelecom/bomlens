@@ -89,7 +89,7 @@ In the web UI and desktop app, only the token can be entered on the screen, so a
 
 After the web UI restarts, or for a scan run without a token, downloads of originals use `SCANOSS_API_KEY` from the environment of the web UI, if it is set.
 
-The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` for a CLI scan or on the container.
+The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_FILES`) have no field on the screen. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `SCANOSS_API_URL` and `SCANOSS_API_KEY` from their own environment to the web UI, by name, so the key does not appear on a command line. A desktop app started by clicking sees only variables set for the whole login session (see [Company network](company-network.md)). Set `SCANOSS_MIN_FILES` in the environment of a CLI scan.
 
 Version precision is approximate. A file match reports the release where that file content first appeared, so different files of the same library can resolve to slightly different versions and a copied-in library may be reported a point release off. Treat the version (and any CVEs derived from it) as a starting point for review, not a final verdict.
 
@@ -116,6 +116,8 @@ These scripts are in a clone of the repository and in the scanner image (`/usr/l
 docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 ghcr.io/sktelecom/bomlens:<version> \
   /usr/local/lib/sbom/snippet-review.py page scan-raw.json --root <your source> > review.html
 ```
+
+`scan-raw.json` and `--root` are paths under the current folder, which is mounted at `/work`.
 
 Matches are grouped by the source they came from, so one decision covers every file of a group. Groups that need a decision are listed first: a partial copy (11 lines or more and 40% or more of the file), a file that several sources claim, a source with no license found, or files that match different versions. Whole files from one licensed source are confirmed by evidence, and small partial matches (10 lines or fewer) are shown for reference only. Neither is hidden: the list has tabs for items to decide, decided, auto-confirmed and reference, and a box that searches by name or file.
 

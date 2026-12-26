@@ -117,6 +117,8 @@ docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 ghcr.io/sktelecom/
   /usr/local/lib/sbom/snippet-review.py page scan-raw.json --root <우리 소스> > review.html
 ```
 
+`scan-raw.json`과 `--root`는 현재 폴더 아래의 경로여야 하며, 현재 폴더가 `/work`에 마운트됩니다.
+
 일치는 출처 단위로 묶이므로 한 번의 판정이 묶음의 모든 파일에 적용됩니다. 판정이 필요한 묶음이 먼저 나옵니다. 파일 일부를 복사한 경우(11줄 이상이고 파일의 40% 이상), 같은 파일을 여러 출처가 가리키는 경우, 라이선스를 찾지 못한 출처, 파일마다 맞는 버전이 다른 경우입니다. 라이선스가 확인된 한 출처의 파일 전체 일치는 근거로 확정되고, 10줄 이하의 작은 부분 일치는 참고로만 보여 줍니다. 둘 다 숨기지 않습니다. 목록은 판정 필요, 판정함, 자동 확정, 참고 탭으로 나뉘고, 이름이나 파일로 찾는 칸이 있습니다.
 
 이 페이지는 웹 UI의 검토 화면을 HTML 파일 하나에 담은 것으로, 일치 결과와 파일 내용이 안에 들어 있습니다. 서버가 필요 없고 네트워크에서 아무것도 불러오지 않습니다. 페이지를 이루는 스크립트와 스타일시트는 스캐너 이미지에 들어 있습니다. 저장소를 내려받아 실행할 때는 `docker/web/frontend`에서 `npm run build`를 한 번 실행해 만들면 `page`가 그 결과를 스스로 찾고, 다른 곳에 두었다면 `review.js`와 `review.css`가 든 폴더를 `BOMLENS_REVIEW_BUNDLE`로 지정합니다. `BOMLENS_REVIEW_BUNDLE`을 지정했는데 파일이 모자라면 오류로 처리하고, 어느 쪽도 없으면 `page`는 멈추고 이유를 알려 줍니다. 부분 일치도 찾기를 켠 웹 UI 스캔은 결과 폴더에 페이지(`_vendored_review.html`, `.ko.html`)를 함께 만듭니다. CLI 스캔은 만들지 않으므로 `SCANOSS_RAW_OUT`으로 남긴 일치 결과에서 직접 만들고, 이때 `--lang en|ko`로 언어를 고릅니다.
