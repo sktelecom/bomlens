@@ -37,10 +37,10 @@
 #                          equal time to build (measured on a real run:
 #                          firmware ~11min, deep-cve ~9min, aibom ~86min, all
 #                          starting alongside the main image in the same
-#                          docker-publish.yml call, not after it), and this
+#                          docker-publish.yml run, not after it), and this
 #                          job has no other way to learn docker-publish.yml
-#                          finished -- release-upstream.yml's `release` and
-#                          `images` jobs are not ordered by `needs:`, so this
+#                          finished -- that run and release.yml are separate
+#                          workflows not ordered by `needs:`, so this
 #                          polling loop IS the synchronization. If the
 #                          self-hosted runner ever serializes these image
 #                          builds instead of running them concurrently, this
@@ -55,7 +55,8 @@ IMAGE_VERSION="${TAG#v}"
 # workflow cannot override, so it always names the repository running the job.
 # That is the wrong answer when the release being verified lives elsewhere.
 REPO="${PUBLISH_REPO:-${GITHUB_REPOSITORY:-sktelecom/bomlens}}"
-OWNER="${REPO%%/*}"
+# Registry namespaces are lowercase, whatever the case of the owner name.
+OWNER="$(printf '%s' "${REPO%%/*}" | tr '[:upper:]' '[:lower:]')"
 IMAGE="ghcr.io/${OWNER}/bomlens:${IMAGE_VERSION}"
 TIMEOUT="${VERIFY_TIMEOUT:-2100}"
 SECONDARY_TIMEOUT="${VERIFY_SECONDARY_TIMEOUT:-5400}"

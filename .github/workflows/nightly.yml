@@ -268,11 +268,14 @@ jobs:
       # closed from here, and thousands of them bury the one that is new. When
       # a fix does land, the entry appears then, which is the signal to act.
       - name: Scan the published image
+        env:
+          OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
+          lower="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
           trivy image --quiet --format sarif --output "trivy-${{ matrix.image }}.sarif" \
             --exit-code 0 --scanners vuln --ignore-unfixed \
-            "ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}:latest"
+            "ghcr.io/${lower}/${{ matrix.image }}:latest"
 
       - name: Upload results
         uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
