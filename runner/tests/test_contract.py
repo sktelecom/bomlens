@@ -118,6 +118,38 @@ class Manifest(unittest.TestCase):
         with self.assertRaises(ContractError):
             read_output(self.dir, load_manifest(self.dir).outputs[0])
 
+    def test_sensitive_outputs(self):
+        """The engine's `sensitive` is read, and the runner's own list is a floor the engine cannot lower."""
+        from bomlens_runner import manifest as m
+        def entry(role, **extra):
+            name = role.replace(".", "_") + ".json"
+            return dict(write_output(self.dir, name, {"schema": 1}, role), **extra)
+        outs = [entry("sbom.cyclonedx"), entry("sbom.cyclonedx", sensitive=True),
+                entry("match-review.counts", sensitive="yes"), entry("vendored.raw", sensitive=False)]
+        outs += [entry(role) for role in sorted(m.SENSITIVE_ROLES)]
+        outs.append(entry("match-review.queue", sensitive=False))     # the engine cannot lower a known role
+        outs.append(entry("other", sensitive=1))                       # only the boolean true counts
+        self.write(manifest(outputs=outs, version="1.7.0"))
+        got = load_manifest(self.dir).outputs
+        self.assertEqual([o.sensitive for o in got[:4]], [False, True, False, False])
+        self.assertTrue(all(o.sensitive for o in got[4:-1]), [o.role for o in got if not o.sensitive])
+        self.assertFalse(got[-1].sensitive)
+        self.assertEqual(sorted(m.SENSITIVE_ROLES), ["match-review.carry", "match-review.originals", "match-review.queue",
+                                                      "match-review.state", "match-review.texts"])
+        # an output that says nothing is not sensitive: a manifest of an earlier engine reads as before
+        self.write(manifest(outputs=[write_output(self.dir, "b_bom.json", {"x": 1}, "sbom.cyclonedx")]))
+        self.assertFalse(load_manifest(self.dir).outputs[0].sensitive)
+
+    def test_roles_match_the_schema(self):
+        from bomlens_runner import manifest as m
+        schema = json.loads(SCHEMA.read_text())
+        item = schema["properties"]["outputs"]["items"]["properties"]
+        roles = {getattr(m, n) for n in dir(m) if n.startswith("ROLE_")}
+        self.assertLessEqual(roles, set(item["role"]["enum"]))
+        self.assertLessEqual(m.SENSITIVE_ROLES, roles)
+        self.assertEqual(item["sensitive"]["type"], "boolean")
+        self.assertNotIn("sensitive", schema["properties"]["outputs"]["items"]["required"])
+
     def test_read_limit(self):
         out = write_output(self.dir, "a_bom.json", {"x": "y" * 1000}, "sbom.cyclonedx")
         self.write(manifest(outputs=[out]))

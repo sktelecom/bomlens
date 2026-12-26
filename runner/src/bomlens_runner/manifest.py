@@ -33,6 +33,23 @@ STEP_STATUSES = ("ok", "degraded", "failed", "skipped", "disabled")
 ROLE_SBOM_CYCLONEDX = "sbom.cyclonedx"
 ROLE_VULNERABILITIES_TRIVY = "vulnerabilities.trivy"
 ROLE_LICENSE_SCAN_SCANCODE = "license-scan.scancode"
+ROLE_SBOM_CYCLONEDX_REVIEWED = "sbom.cyclonedx.reviewed"
+ROLE_VENDORED_RAW = "vendored.raw"
+ROLE_MATCH_REVIEW_QUEUE = "match-review.queue"
+ROLE_MATCH_REVIEW_TEXTS = "match-review.texts"
+ROLE_MATCH_REVIEW_ORIGINALS = "match-review.originals"
+ROLE_MATCH_REVIEW_COUNTS = "match-review.counts"
+ROLE_MATCH_REVIEW_STATE = "match-review.state"
+ROLE_MATCH_REVIEW_VALIDATION = "match-review.validation"
+ROLE_MATCH_REVIEW_CARRY = "match-review.carry"
+
+# Roles whose files quote the scanned sources, an open source original or what a
+# person wrote. An output of one of these is sensitive whatever the engine
+# marked: an engine cannot lower it.
+SENSITIVE_ROLES = frozenset({
+    ROLE_MATCH_REVIEW_QUEUE, ROLE_MATCH_REVIEW_TEXTS, ROLE_MATCH_REVIEW_ORIGINALS,
+    ROLE_MATCH_REVIEW_STATE, ROLE_MATCH_REVIEW_CARRY,
+})
 
 
 def clip(value: object, limit: int = 64) -> str:
@@ -58,6 +75,10 @@ class Output:
     path: str
     sha256: str
     bytes: int
+    # The file quotes sources or holds what a person wrote: a caller leaves it
+    # out of what it hands on. True when the engine marked it or its role is in
+    # SENSITIVE_ROLES.
+    sensitive: bool = False
 
 
 # caller_config statuses (docs/reference/engine-contract.md, "Caller
@@ -204,9 +225,11 @@ def _parse_output(raw: Any, index: int) -> Output:
     size = _int(_require(raw, "bytes", where), f"{where}.bytes")
     if size < 0:
         raise ContractError(f"result manifest field {where}.bytes is not a size")
-    return Output(_str(_require(raw, "role", where), f"{where}.role"),
+    role = _str(_require(raw, "role", where), f"{where}.role")
+    return Output(role,
                   _str(_require(raw, "path", where), f"{where}.path"),
-                  _str(_require(raw, "sha256", where), f"{where}.sha256").lower(), size)
+                  _str(_require(raw, "sha256", where), f"{where}.sha256").lower(), size,
+                  raw.get("sensitive") is True or role in SENSITIVE_ROLES)
 
 
 def _parse_caller_config(raw: Any) -> CallerConfig | None:
