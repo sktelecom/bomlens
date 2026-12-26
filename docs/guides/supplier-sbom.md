@@ -66,7 +66,7 @@ If the SBOM leans Java (Maven), turn on **Deep CVE matching (NVD CPE)** in the s
 
 ### From the CLI
 
-Prefer no command line? See the [no-CLI quick start](../start/no-cli.md) first. What follows is the CLI path.
+Prefer no command line? See the [quick start without the command line](../start/no-cli.md) first. What follows is the CLI path.
 
 Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by itself.
 

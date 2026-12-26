@@ -20,7 +20,7 @@ BomLens generates an [SBOM](https://sktelecom.github.io/bomlens/concepts/what-is
 
 | If you want to | Use |
 |---|---|
-| Scan with no commands, on Windows or macOS | The desktop app: [BomLens-Setup.exe](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) (one file for Apple Silicon and Intel Macs). It checks Docker, pulls the image and opens the UI. It is unsigned for now; the [no-CLI quick start](docs/start/no-cli.md) shows how to open it. The signing rules and the privacy policy are in the [code signing policy](docs/reference/code-signing-policy.md). |
+| Scan with no commands, on Windows or macOS | The desktop app: [BomLens-Setup.exe](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.exe) or [BomLens-Setup.dmg](https://github.com/sktelecom/bomlens/releases/latest/download/BomLens-Setup.dmg) (one file for Apple Silicon and Intel Macs). It checks Docker, pulls the image and opens the UI. It is unsigned for now; the [quick start without the command line](docs/start/no-cli.md) shows how to open it. The signing rules and the privacy policy are in the [code signing policy](docs/reference/code-signing-policy.md). |
 | Script scans or run them in CI | The command line, below. Linux has no desktop app, so use the web UI with `bomlens.sh --ui` |
 | See results before installing | The read-only [live demo](https://sktelecom.github.io/bomlens/demo/), with one finished scan of each kind |
 
@@ -37,7 +37,7 @@ curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens
 cd ~/my-project && ~/bomlens/scripts/bomlens.sh --ui
 ```
 
-The archive works on Linux, macOS and WSL, and the first scan pulls the scanner image of that release. The scan writes its files to a `MyApp_1.0.0/` folder in the current directory. `--all` adds the notice, the security report and an SPDX copy to the SBOM, and [Artifacts](docs/reference/artifacts.md) says what each file is. In PowerShell a `.sh` file does not run and prints nothing, so download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) instead, unzip it and double-click `scripts\bomlens-ui.bat` for the web UI, or run the same scan with `scripts\bomlens.bat` (needs Git for Windows). `bomlens-ui.bat` does not pass your Maven or Gradle settings, so a project that needs a company repository is scanned with the desktop app or `bomlens.bat` ([Company network](docs/guides/company-network.md)).
+The archive works on Linux, macOS and WSL, and the first scan pulls the scanner image of that release. The scan writes its files to a `MyApp_1.0.0/` folder in the current directory. The notice, the security report and the risk report are made by default (`--no-report` turns all three off), `--all` also writes an SPDX 2.3 copy, and [Artifacts](docs/reference/artifacts.md) says what each file is. In PowerShell a `.sh` file does not run and prints nothing, so download [bomlens-cli-windows.zip](https://github.com/sktelecom/bomlens/releases/latest/download/bomlens-cli-windows.zip) instead, unzip it and double-click `scripts\bomlens-ui.bat` for the web UI, or run the same scan with `scripts\bomlens.bat` (needs Git for Windows). `bomlens-ui.bat` does not pass your Maven or Gradle settings, so a project that needs a company repository is scanned with the desktop app or `bomlens.bat` ([Company network](docs/guides/company-network.md)).
 
 Releases up to v1.15.16 name the commands `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat`. With one of those archives, type the old name.
 
@@ -45,7 +45,7 @@ Releases up to v1.15.16 name the commands `scan-sbom.sh`, `scan-sbom.bat` and `s
 
 The full docs, in English and Korean, are at [sktelecom.github.io/bomlens](https://sktelecom.github.io/bomlens/) and under [docs/](docs/).
 
-- [First scan](docs/start/first-scan.md) and the [no-CLI quick start](docs/start/no-cli.md): install through your first SBOM
+- [First scan](docs/start/first-scan.md) and the [quick start without the command line](docs/start/no-cli.md): install through your first SBOM
 - [Android (Gradle)](docs/guides/android-gradle.md), [Java (Maven)](docs/guides/java-maven.md), [iOS (SwiftPM and CocoaPods)](docs/guides/ios-swift.md), [C/C++ and embedded](docs/guides/identify-vendored.md): what to prepare for each
 - [Input scenarios](docs/guides/by-input.md) for every input form, and [Ecosystems](docs/reference/ecosystems.md) for what each language reads
 - [Company network](docs/guides/company-network.md): proxy, company CA and internal package repositories
