@@ -14,6 +14,7 @@
 | 라이선스와 취약점을 묶은 보고서 | 오픈소스 위험 보고서 | Open-source risk report | 오픈소스 위험분석 보고서, Open-source risk analysis report |
 | 공급사가 낸 SBOM을 검토할 때의 보고서 | 오픈소스 위험 보고서 (부제로 공급사 SBOM 검토임을 밝힘) | Open-source risk report (subtitle: supplier SBOM under review) | 제목 자리의 Supplier SBOM risk report, 공급사 SBOM 위험 보고서 |
 | 취약점 상태 `fixed` | 수정 버전 있음 | Fix available | 수정됨, Fixed (다른 작업에서 변경 중) |
+| SBOM `components[]`의 한 항목 (패키지, 라이브러리 등) | 컴포넌트 | Component | 구성요소 (제품을 이루는 부품을 뜻할 때만 "구성요소") |
 
 ## 라이선스 분류
 
@@ -27,6 +28,8 @@ Permissive, Weak copyleft, Strong copyleft, Network copyleft, Uncategorized, Rev
 - "검증"은 서명이나 SPDX 형식처럼 실제로 대조해 확인하는 일에만 쓴다. SBOM 점검 기능의 이름으로 쓰지 않는다.
 - "산출물"은 두 가지 뜻이 있다. 스캔이 만든 파일(Artifacts)과, 스캔 대상으로 올리는 빌드 파일(빌드 산출물, Build artifact)이다. 뒤쪽은 항상 "빌드"를 붙인다. 모델의 출력을 가리키는 `models.usageOutputsOnly`("산출물만 이용")는 세 번째 뜻이라 따로 다듬을 후보다.
 - 영어 왼쪽 레일의 묶음 이름 "Outputs"와 새 스캔 화면의 "Outputs"는 같은 개념이며 한국어는 "산출물"이다. 영어는 파일 목록 화면에서만 "Artifacts"를 쓴다.
+
+- "컴포넌트"는 SBOM의 `components[]` 항목(BomLens가 나열하고 세고 취약점과 대조하는 패키지나 라이브러리)에만 쓴다. "구성요소"는 제품이나 펌웨어를 이루는 부품 일반을 가리킬 때만 쓴다. `docs/**/*.ko.md`는 이 기준을 따른다. 화면 문구(`ko/common.json`)에는 아직 "구성요소"가 남아 있으며, 고칠 때 위 기준으로 바꾼다. 검사(`forbidden-terms.mjs`)에는 넣지 않았다.
 
 ## 확인된 변형
 

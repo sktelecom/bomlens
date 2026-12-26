@@ -59,7 +59,7 @@ SBOM=/path/to/bomlens/scripts/bomlens.sh
 
 > 모든 명령에 `--project <이름> --version <버전>`이 필요합니다(아래 예시 참고).
 >
-> 패키지 매니저(Conan/vcpkg)가 없는 C/C++ 소스라면 `--identify-vendored`를 추가하세요. 소스 트리에 통째로 복사된 오픈소스를 이름 있는 구성요소로 탐지합니다. 이 경우 강력히 권장하며, 자세한 내용은 [로컬 C/C++ 소스](#로컬-cc-소스)를 참고하세요.
+> 패키지 매니저(Conan/vcpkg)가 없는 C/C++ 소스라면 `--identify-vendored`를 추가하세요. 소스 트리에 통째로 복사된 오픈소스를 이름 있는 컴포넌트로 탐지합니다. 이 경우 강력히 권장하며, 자세한 내용은 [로컬 C/C++ 소스](#로컬-cc-소스)를 참고하세요.
 
 ## GitHub URL에서
 
@@ -104,10 +104,10 @@ cd ~/project/c-dev
 $SBOM --project team3-dev --version 1.0.0 --all --deep-license --identify-vendored --generate-only
 ```
 
-- Conan의 `conanfile.txt`나 `conan.lock`에 선언된 의존성과 CMake 파일의 패키지 이름(`find_package`)은 SBOM에 들어갑니다. `conanfile.txt`는 Conan Center에 접속할 수 있으면 recipe가 요구하는 패키지까지 추가하고 빌드 도구(`[tool_requires]`)는 뺍니다. 결과를 재현하려면 `conan.lock`을 커밋하세요([C/C++ (Conan)](../reference/ecosystems.ko.md#cc-conan)). vcpkg의 `vcpkg.json`과 Conan의 `conanfile.py`는 읽지 않습니다. 여기에 선언된 의존성이 어느 컴포넌트에도 없으면 결과는 부분(사유 `manifest-not-read`)이 되고, 사유에 해당 매니페스트와 의존성 이름이 나옵니다. 프로젝트 최상위 폴더의 `sbom-declared.cdx.json`에 버전과 함께 적거나([선언 구성요소](declared-components.ko.md)) `conanfile.py` 옆에 `conan.lock`을 커밋한 뒤 다시 스캔하세요.
+- Conan의 `conanfile.txt`나 `conan.lock`에 선언된 의존성과 CMake 파일의 패키지 이름(`find_package`)은 SBOM에 들어갑니다. `conanfile.txt`는 Conan Center에 접속할 수 있으면 recipe가 요구하는 패키지까지 추가하고 빌드 도구(`[tool_requires]`)는 뺍니다. 결과를 재현하려면 `conan.lock`을 커밋하세요([C/C++ (Conan)](../reference/ecosystems.ko.md#cc-conan)). vcpkg의 `vcpkg.json`과 Conan의 `conanfile.py`는 읽지 않습니다. 여기에 선언된 의존성이 어느 컴포넌트에도 없으면 결과는 부분(사유 `manifest-not-read`)이 되고, 사유에 해당 매니페스트와 의존성 이름이 나옵니다. 프로젝트 최상위 폴더의 `sbom-declared.cdx.json`에 버전과 함께 적거나([선언 컴포넌트](declared-components.ko.md)) `conanfile.py` 옆에 `conan.lock`을 커밋한 뒤 다시 스캔하세요.
 - 순수 CMake/Make 소스는 매니저 메타데이터가 없어 SBOM이 희소할 수 있습니다. 이때는 `--deep-license`로 자체 개발 소스의 라이선스 헤더를 보강하는데(후처리 단계는 ScanCode가 들어 있는 `ghcr.io/sktelecom/bomlens-deep-license` 이미지에서 실행되며 이 이미지는 자동으로 받습니다. 받을 수 없으면 라이선스 스캔 없이 기본 이미지로 진행하고, 경고를 출력하며 결과 매니페스트에 이 단계를 `skipped`(`fallback`)로 기록합니다), 빌드 산출물(설치된 라이브러리가 있는 staging/rootfs)은 별도로 `$SBOM --target <build-dir> --all --generate-only`(syft)로 분석합니다. OS rootfs와 애플리케이션, 정적 링크 의존성을 층별로 나눠 만드는 서버 SBOM 전체 흐름은 [서버 SBOM 작성 가이드](server-delivery.ko.md)를 참고하세요. 리눅스 배포판 위에 자체 데몬을 올린 네트워크 장비라면 [리눅스 장비 SBOM 가이드](linux-device.ko.md)를 참고하세요. 웹 UI에서는 `--deep-license`가 결과 품질 묶음의 **파일 단위 라이선스 스캔** 토글에 대응하며, UI 자체를 deep-license 이미지로 실행했을 때만 나타납니다(`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<버전> $SBOM --ui`, [정밀 라이선스 탐지](reports.ko.md#정밀-라이선스-탐지---deep-license) 참고). 선언된 의존성이 아니라 내 소스 파일(`/src`)을 스캔하며 느리므로, 파일 단위 라이선스 탐지가 필요할 때만 켜세요.
-- 패키지 매니저 없이(순수 Make/CMake) 오픈소스를 소스 트리에 통째로 복사(vendored)해 쓰는 경우(임베디드와 펌웨어 소스에서 흔합니다) `--identify-vendored`를 강력히 권장합니다. 이 옵션이 없으면 SBOM이 희소해 내장 라이브러리를 놓치고, 켜면 이들을 CPE가 붙은 이름 있는 구성요소로 탐지해 오픈소스 위험 보고서가 CVE를 연결할 수 있습니다. [복사해 넣은 오픈소스 식별](identify-vendored.ko.md)을 참고하세요. BomLens는 이 상황을 감지하면 자동으로 이 옵션을 안내하기도 합니다.
-- 패키지 매니저가 없어도 오픈소스 위험 보고서는 생성되며, 탐지된 구성요소의 라이선스와 취약점을 집계합니다.
+- 패키지 매니저 없이(순수 Make/CMake) 오픈소스를 소스 트리에 통째로 복사(vendored)해 쓰는 경우(임베디드와 펌웨어 소스에서 흔합니다) `--identify-vendored`를 강력히 권장합니다. 이 옵션이 없으면 SBOM이 희소해 내장 라이브러리를 놓치고, 켜면 이들을 CPE가 붙은 이름 있는 컴포넌트로 탐지해 오픈소스 위험 보고서가 CVE를 연결할 수 있습니다. [복사해 넣은 오픈소스 식별](identify-vendored.ko.md)을 참고하세요. BomLens는 이 상황을 감지하면 자동으로 이 옵션을 안내하기도 합니다.
+- 패키지 매니저가 없어도 오픈소스 위험 보고서는 생성되며, 탐지된 컴포넌트의 라이선스와 취약점을 집계합니다.
 
 **산출물**: 고지문, SBOM, 오픈소스 위험 보고서, 적합성 검사 보고서 (4종)
 
@@ -140,7 +140,7 @@ $SBOM --project team5-image --version 1.0.0 \
 
 - `conf/local.conf`에 `INHERIT += "create-spdx-3.0"`과 `INHERIT += "vex"`를 넣고 빌드하면 가장 많은 정보를 얻습니다. 넣지 않아도 BomLens는 빌드가 기본으로 남긴 것을 읽습니다. SPDX 버전별 호환 표와 SPDX가 전혀 없는 빌드의 처리 방식은 [Yocto 빌드 SBOM 가이드](yocto.ko.md)를 참고하세요.
 - 분석 대상은 `tmp/deploy/images/<machine>/` 아래의 이미지 SBOM입니다. 빌드 트리 자체는 훑지 않습니다. 이미지에 들어가지 않는 sysroot와 빌드용 도구가 결과에 섞이기 때문입니다.
-- 구성요소는 이미지에 설치된 패키지이고, 취약점에는 빌드가 내린 판정(레시피가 패치함, 해당 없음, 아직 남음)이 함께 담깁니다. 남은 것만 발견 항목으로 셉니다.
+- 컴포넌트는 이미지에 설치된 패키지이고, 취약점에는 빌드가 내린 판정(레시피가 패치함, 해당 없음, 아직 남음)이 함께 담깁니다. 남은 것만 발견 항목으로 셉니다.
 - [펌웨어 가이드](firmware.ko.md#upstream-저장소-purl)에 나온 프로젝트의 컴포넌트에는 upstream 저장소 purl이 붙습니다. SPDX 2.2만 쓴 빌드는 빌드 판정이 없어서 `--security`를 켜면 대신 CPE를 이미지에 들어 있는 NVD CPE 인덱스와 대조합니다. SPDX 2.2는 레시피가 어떤 CVE를 패치했는지 기록하지 않으므로, 이렇게 찾은 CVE에는 레시피가 이미 패치한 것이 섞일 수 있습니다. SPDX 3.0은 이를 기록합니다.
 - 머신이나 이미지를 여럿 빌드했다면 가장 최근 SBOM을 분석하고 후보 전체를 로그에 남깁니다. 다른 것을 고르려면 `--analyze <파일>`로 지정합니다.
 - 웹 UI에서는 **폴더 선택** 입력으로 그 폴더를 고르면 됩니다(`--ui --mount ~/poky/build`로 마운트하거나 데스크톱 앱의 폴더 추가 사용). 같은 감지가 동작합니다.
@@ -150,7 +150,7 @@ $SBOM --project team5-image --version 1.0.0 \
 
 ## 펌웨어 바이너리
 
-개발6팀이 빌드된 펌웨어(`dev.bin`)를 전달한 경우. 언패킹 후 구성요소를 식별합니다.
+개발6팀이 빌드된 펌웨어(`dev.bin`)를 전달한 경우. 언패킹 후 컴포넌트를 식별합니다.
 
 ```bash
 $SBOM --project team6-fw --version 1.0.0 \
@@ -196,7 +196,7 @@ $SBOM --project team8-image --version 1.0.0 \
 
 ## 산출물 4종 해석
 
-- **고지문(NOTICE)**: 라이선스별로 구성요소를 묶어 표기합니다. 배포할 때 동봉하거나 고지하는 의무를 이행하는 데 씁니다.
+- **고지문(NOTICE)**: 라이선스별로 컴포넌트를 묶어 표기합니다. 배포할 때 동봉하거나 고지하는 의무를 이행하는 데 씁니다.
 - **SBOM**: 기본은 CycloneDX 1.6이고, `--spec-version 1.7`을 주면 1.7입니다. 취약점 관리 시스템에 올릴 때 기준이 되는 산출물입니다.
 - **오픈소스 위험 보고서**: 취약점을 심각도별로 집계하고 권고 대응 기한(Critical 7일, High 30일)을 명시합니다. 라이선스 요약과 적합성 검사 결과도 담습니다.
 - **적합성 검사 보고서**: SBOM이 제출 품질 기준(필수 항목, PURL 보유율, 전이 의존성 등)을 충족하는지 항목별로 점검한 결과입니다. 파일은 다른 세 산출물과 함께 기본 생성되고, 웹 UI는 **적합성 검사**에 보여 줍니다. 자세한 읽는 법은 공급사 SBOM 검증 가이드의 [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.

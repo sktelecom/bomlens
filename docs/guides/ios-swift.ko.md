@@ -31,6 +31,6 @@ BomLens는 프로젝트에 이미 있는 lock 파일을 읽습니다. 그래서 
 
 ## 결과에서 빠지는 것은 무엇인가요?
 
-UIKit처럼 Xcode가 제공하는 플랫폼 프레임워크는 Linux 스캐너가 해석하지 않으며, 자체 라이선스도 없습니다. 그래서 앱의 SBOM에 라이선스가 없는 구성요소가 몇 개 있을 수 있습니다. `{Project}_{Version}_completeness.json`이나 개요 화면에서 완전성 등급을 확인하세요. partial이면 이유가 함께 나옵니다.
+UIKit처럼 Xcode가 제공하는 플랫폼 프레임워크는 Linux 스캐너가 해석하지 않으며, 자체 라이선스도 없습니다. 그래서 앱의 SBOM에 라이선스가 없는 컴포넌트가 몇 개 있을 수 있습니다. `{Project}_{Version}_completeness.json`이나 개요 화면에서 완전성 등급을 확인하세요. partial이면 이유가 함께 나옵니다.
 
 자세한 내용과 번들 예제는 [지원 생태계](../reference/ecosystems.ko.md#swift--ios)에 있습니다.

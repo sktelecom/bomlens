@@ -79,7 +79,7 @@ $SBOM --project mms-relay-bin --version 2.0.0 \
 
 찾으려는 라이브러리의 소스로 만든 바이너리 지식 베이스를 쓰면 버전 문자열을 남기지 않은 라이브러리를 포함해 일부를 자동으로 찾습니다(`--binary-kb <경로>`, [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)와 [펌웨어 가이드](firmware.ko.md#바이너리-지식-베이스로-컴포넌트-식별하기) 참고). 버전 없이 찾은 컴포넌트는 `component-versions.template.csv`에 모이므로, 버전을 채워 `--component-versions`로 다시 넘기세요.
 
-스캔으로도 빠지는 부분은 빌드 스크립트를 보고 직접 선언합니다. 예를 들어 빌드가 가져오는 openssl 버전(`openssl 1.1.1za`)이 그런 경우입니다. 소스 스캔에서는 그 라이브러리를 `sbom-declared.cdx.json`에 `third-party` 컴포넌트로 적습니다. 루트 파일시스템이나 바이너리 스캔에서는 그 파일을 `--components`로 넘기고 의존 관계도 직접 적습니다([자체 구성요소 선언](declared-components.ko.md#납품하는-루트-파일시스템)).
+스캔으로도 빠지는 부분은 빌드 스크립트를 보고 직접 선언합니다. 예를 들어 빌드가 가져오는 openssl 버전(`openssl 1.1.1za`)이 그런 경우입니다. 소스 스캔에서는 그 라이브러리를 `sbom-declared.cdx.json`에 `third-party` 컴포넌트로 적습니다. 루트 파일시스템이나 바이너리 스캔에서는 그 파일을 `--components`로 넘기고 의존 관계도 직접 적습니다([자체 컴포넌트 선언](declared-components.ko.md#납품하는-루트-파일시스템)).
 
 ## 층별 자가 검증
 
@@ -121,7 +121,7 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 제품이 애플리케이션이 아니라 장비라면 `--merge-type device`(또는 `firmware`, `operating-system`)를 붙입니다. `--merge-root <파일>`은 제품이 specVersion과 루트 컴포넌트를 물려받을 입력 하나를 지정합니다(예: ML-BOM의 1.7과 모델 카드). `--merge` 파일 중 하나여야 합니다.
 
-제출 프로필은 병합본에서도 purl이 없는 자체개발 구성요소와 벤더 구성요소를 PURL 항목에서 뺍니다. 구성요소에 `bomlens:origin`, 공급자, SHA-512가 남아 있어야 합니다([자체개발 구성요소에 purl이 필요 없는 경우](declared-components.ko.md#자체개발-구성요소에-purl이-필요-없는-경우) 참고). 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)에도 purl이 필요 없습니다. SHA-256만으로 인정된 Yocto 벤더 구성요소는 병합본에서 SHA-512나 purl이 필요하므로, Yocto SBOM은 합치지 말고 따로 제출합니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
+제출 프로필은 병합본에서도 purl이 없는 자체개발 컴포넌트와 벤더 컴포넌트를 PURL 항목에서 뺍니다. 컴포넌트에 `bomlens:origin`, 공급자, SHA-512가 남아 있어야 합니다([자체개발 컴포넌트에 purl이 필요 없는 경우](declared-components.ko.md#자체개발-컴포넌트에-purl이-필요-없는-경우) 참고). 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)에도 purl이 필요 없습니다. SHA-256만으로 인정된 Yocto 벤더 컴포넌트는 병합본에서 SHA-512나 purl이 필요하므로, Yocto SBOM은 합치지 말고 따로 제출합니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
 
 ## 서버 SBOM이 불완전해지는 경우
 
