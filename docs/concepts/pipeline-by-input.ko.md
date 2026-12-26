@@ -149,4 +149,4 @@ HuggingFace 데이터셋도 같은 경로로 처리합니다. 앞에 아무것�
 | jq | SBOM 정규화·고지문·보고서 조립 | 공통 | MIT | base | [jqlang/jq](https://github.com/jqlang/jq) |
 
 > 전체 라이선스 목록와 펌웨어 이미지의 GPL 소스 제공은 [THIRD_PARTY_LICENSES.ko.md](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.ko.md)를 참고하세요.
-> **관련 문서**: [아키텍처](architecture.ko.md) | [펌웨어 분석 가이드](../guides/firmware.ko.md) | [공급사 SBOM 검증 가이드](../guides/supplier-sbom.ko.md) | [복사해 넣은 오픈소스 식별 (C/C++)](../guides/identify-vendored.ko.md)
+관련 문서: [아키텍처](architecture.ko.md), [펌웨어 분석 가이드](../guides/firmware.ko.md), [공급사 SBOM 검증 가이드](../guides/supplier-sbom.ko.md), [복사해 넣은 오픈소스 식별 (C/C++)](../guides/identify-vendored.ko.md).

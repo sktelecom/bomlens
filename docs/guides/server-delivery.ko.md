@@ -134,6 +134,4 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 OS층과 애플리케이션층은 웹 UI(`$SBOM --ui`)에서도 실행할 수 있습니다. UI를 실행한 폴더 하위에 rootfs를 두고 **폴더 선택** 입력을 쓰거나, 컨테이너 이미지를 **Docker 이미지** 입력으로 스캔합니다. 실행 폴더 밖 경로는 안전을 위해 거부되는데, 다른 위치에 있는 rootfs를 스캔하려면 `--ui --mount <dir>`로 UI를 실행하세요. 마운트한 폴더가 그 입력의 폴더 목록에 읽기 전용으로 나타납니다. `--mount /`를 쓰면 실행 중인 호스트 OS 자체도 같은 방식으로 스캔할 수 있습니다(`/proc`, `/sys` 같은 시스템 경로는 자동으로 제외되고, 결과는 그대로 실행 폴더에 저장됩니다). 정적 링크 단계와 선택적 병합은 CLI에서 다루는 것이 가장 직접적입니다.
 
----
-
-> **관련**: [입력 시나리오별 처리 가이드](by-input.ko.md) | [펌웨어 분석 가이드](firmware.ko.md) | [공급사 SBOM 검증 가이드](supplier-sbom.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md)
+관련 문서: [입력 시나리오별 처리 가이드](by-input.ko.md), [펌웨어 분석 가이드](firmware.ko.md), [공급사 SBOM 검증 가이드](supplier-sbom.ko.md), [CLI 레퍼런스](../reference/cli.ko.md).

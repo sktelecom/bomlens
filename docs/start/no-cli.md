@@ -57,7 +57,7 @@ If you prefer a script over the desktop app, this path works too.
 ```text
 ===========================================
   First run: downloading the scanner image (about 0.35 GB, 1.4 GB on disk).
-  The first scan of a project also fetches a language image (about 3 to 16 GB).
+  The first scan of a project also fetches a language image (about 2.9 to 16 GB).
   Image:
   ghcr.io/sktelecom/bomlens:<release version>
 ===========================================

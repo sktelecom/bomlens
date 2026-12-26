@@ -453,6 +453,4 @@ The PURL (Package URL) format in the generated SBOM differs by language.
 
 If you run into trouble running an example, see [the troubleshooting section of the CLI reference](cli.md#troubleshooting).
 
----
-
-> **Related**: [First scan](../start/first-scan.md) | [CLI reference](cli.md)
+Related pages: [First scan](../start/first-scan.md), [CLI reference](cli.md).

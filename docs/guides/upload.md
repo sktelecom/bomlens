@@ -54,6 +54,4 @@ You can upload without the CLI. On the New scan form, open **External transfer (
 
 For TRUSCA, `HTTP 202` only means the ingest was queued; tracking it to completion happens in the TRUSCA UI (`GET /v1/scans/{id}`), not in BomLens.
 
----
-
-> **Related**: [CLI reference](../reference/cli.md) | [Web UI reference](../reference/ui.md) | [Generate notice, security & risk reports](reports.md)
+Related pages: [CLI reference](../reference/cli.md), [Web UI reference](../reference/ui.md), [Generate notice, security & risk reports](reports.md).

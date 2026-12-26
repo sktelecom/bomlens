@@ -171,6 +171,4 @@ Zip files only when you send several SBOMs, for example one per product. Put onl
 - Whether transitive dependencies are included is inferred from the presence of edges in the dependency graph; it is not proof that the graph is complete.
 - The accuracy of vulnerability and license analysis depends directly on the quality of the input SBOM, especially PURL and version accuracy.
 
----
-
-> **Related**: [First scan](../start/first-scan.md) | [Input scenarios guide](by-input.md) | [Generate notice, security & risk reports](reports.md) | [What the reports mean](../concepts/reports-explained.md) | [Linux device SBOM guide](linux-device.md)
+Related pages: [First scan](../start/first-scan.md), [Input scenarios guide](by-input.md), [Generate notice, security & risk reports](reports.md), [What the reports mean](../concepts/reports-explained.md), [Linux device SBOM guide](linux-device.md).

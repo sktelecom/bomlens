@@ -335,6 +335,4 @@ CLI 플래그와 환경 변수의 전체 대응은 [아키텍처의 플래그 �
 
 이미지를 직접 빌드하거나 멀티 플랫폼으로 발행하는 절차는 기여자용 [docker/README](https://github.com/sktelecom/bomlens/blob/main/docker/README.md)에 있습니다.
 
----
-
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [아키텍처](../concepts/architecture.ko.md)
+관련 문서: [첫 스캔](../start/first-scan.ko.md), [CLI 레퍼런스](../reference/cli.ko.md), [아키텍처](../concepts/architecture.ko.md).

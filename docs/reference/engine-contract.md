@@ -115,7 +115,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `deep-license` | detect licences in the source files with scancode (`--deep-license`) |
 | `source-file-tree` | record the scanned tree's file list |
 | `source-snapshot` | keep the scanned files' content for the file viewer |
-| `generate-notice` | write the open source notice |
+| `generate-notice` | write the open-source notice |
 | `match-cpe` | a firmware, root filesystem or binary scan, or a Yocto SPDX 2.2 archive, with `--security`: match the CPEs of components that have no package PURL against the NVD CPE index bundled in the image; `counts` gives `offered`, `components` and `cves`, `skipped` (`not_installed`) in an image without the index, `disabled` without `--security` or with `CVE_BIN_TOOL_MODE=components-only` |
 | `reachability` | a Go source or Go executable scan: judge with govulncheck whether the code each Go advisory names is reached (`--reachability`, `REACHABILITY=true`); `counts` gives `exploitable`, `not_affected` and `components`; `skipped` (`unavailable`) when the Go vulnerability database could not be read, (`no_input`) when the SBOM has no Go component or stage 1 left no govulncheck output for this run, (`too_large`) when the source tree has more than 20 Go modules, `degraded` (`unavailable`) when a Go module builds for none of GOOS linux, darwin and windows and is not judged, (`not_installed`) in an image without govulncheck; `disabled` without the option |
 | `scan-security` | match vulnerabilities with Trivy |

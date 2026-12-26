@@ -335,6 +335,4 @@ For the full mapping between CLI flags and environment variables, see the flag m
 
 The procedure for building the image yourself or publishing it for multiple platforms is in the contributor-facing [docker/README](https://github.com/sktelecom/bomlens/blob/main/docker/README.md).
 
----
-
-> **Related**: [First scan](../start/first-scan.md) | [CLI reference](../reference/cli.md) | [Architecture](../concepts/architecture.md)
+Related pages: [First scan](../start/first-scan.md), [CLI reference](../reference/cli.md), [Architecture](../concepts/architecture.md).
