@@ -80,7 +80,7 @@ print(result.manifest.run_status, result.output_dir)
 | `plan_status`, `plan_reason` | the execution plan's status and, when it is not `ok`, the reason |
 | `detected_ecosystem` | the ecosystem the plan detected |
 | `source_restored` | whether the source restore ran after a killed stage 1 (`None` when it did not) |
-| `stages` | one `StageRecord` per container that was started, under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan) or `image` (an image scan) |
+| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan) or `image` (an image scan) |
 | `dropped_plan_env` | the env names the plan listed that the runner dropped |
 | `caller_config`, `image_read_error` | described above |
 | `contract_version`, `timed_out`, `oom_killed` | read-only properties: the manifest's contract version, and whether any stage timed out or was killed for memory |
@@ -103,11 +103,11 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `--source` | `source` only, required: the source tree, under the workspace root |
 | `--no-fetch-license` | `source` only: the `fetch_license=False` of the Python call |
 | `--target` | `image` only, required: the image reference |
-| `--api`, `--token-file`, `--ca-file` | Kubernetes only: the API address when it is not the in-cluster one (a `kubectl proxy` at `http://127.0.0.1:8001`, for one), a file with a bearer token, and a CA file. They are refused when the policy names Docker |
+| `--api`, `--token-file`, `--ca-file` | Kubernetes only: the API address when it is not the in-cluster one (a `kubectl proxy` at `http://127.0.0.1:8001`, for one), a file with a bearer token, and a CA file. The token and CA files are read only together with `--api`. All three are refused when the policy names Docker |
 
-The command prints one JSON object to the standard output: `output_dir` and the fields of `RunResult.as_metadata()`, or `{"error": "<exception name>", "message": "..."}` when the run raised an error. Container output goes to the standard error as `[stage] line`. `SIGTERM` and `SIGINT` cancel the scan like the `cancel` function does. The exit code is 0 when the run succeeded or succeeded degraded, and 1 for any other status or an error.
+The command prints one JSON object to the standard output: `output_dir` and the fields of `RunResult.as_metadata()`, or `{"error": "<exception name>", "message": "..."}` when the run raised an error. Container output goes to the standard error as `[stage] line`. `SIGTERM` and `SIGINT` cancel the scan like the `cancel` function does. The exit code is 0 when the run succeeded or succeeded degraded, 1 for any other status or when the runner or the policy file raised an error (a policy file that cannot be read, a key the runner does not know, an unreadable token file), and 2 for a command-line usage error such as a missing required option.
 
-The policy file holds the fields of [the policy](#the-policy) as JSON, plus the backend options in a `kubernetes` object (or a `docker` object, which selects Docker). `workspace` and `trivy_db` are `{"name": ..., "local_root": ...}`; the claim names are copied into the `kubernetes` object when it does not name them. `images` can be left out when the package comes from a release: it then names the release's images. A minimal policy for Kubernetes:
+The policy file holds every field of [the policy](#the-policy) as JSON, plus the backend options in a `kubernetes` object (or a `docker` object, which selects Docker). A key the runner does not know, such as a misspelled field, is refused with `PolicyError` and does not start a scan. `workspace` and `trivy_db` are `{"name": ..., "local_root": ...}`; the claim names are copied into the `kubernetes` object when it does not name them. `images` can be left out when the package comes from a release: it then names the release's images. A minimal policy for Kubernetes:
 
 ```json
 {
@@ -235,7 +235,7 @@ The runner creates Jobs only. What the cluster provides:
 | `delete_grace` | seconds a Pod gets to stop when its Job is deleted (30) |
 | `log_grace` | seconds the runner waits for the last log lines of a finished container (60) |
 | `api_patience` | seconds the runner keeps asking when the Kubernetes API gives no answer, before it gives up with `BackendUnavailable` (120) |
-| `reset_ownership` | `True` (default) runs a short container after stage 1 that hands the output and source files back to `uid`:`gid` |
+| `reset_ownership` | `True` (default) runs a short container once at the end of a source scan, also after a failure or a cancel, that hands the output and source files back to `uid`:`gid`. It does not run when the policy has no `uid` |
 
 | Label | Values |
 |---|---|
@@ -276,7 +276,7 @@ backend = DockerBackend(DockerOptions(
 | `instance_labels` | labels every container gets, and that scope the removal of an earlier attempt's containers to this installation |
 | `secrets` | turns a `SecretRef` into its value when a container is created |
 | `exit_grace` | seconds the runner waits for a container to stop, before it kills it and again after (30) |
-| `reset_ownership` | `True` (default) runs a short container after stage 1 that hands the output and source files back to `uid`:`gid` |
+| `reset_ownership` | `True` (default) runs a short container once at the end of a source scan, also after a failure or a cancel, that hands the output and source files back to `uid`:`gid`. It does not run when the policy has no `uid` |
 | `docker` | the docker CLI to run (`docker` by default) |
 
 A container's values never reach a command line or the docker CLI's environment: they are written to an env file readable by its owner only, which is removed once the container is created. After a container is created, the mounts and settings the daemon recorded are compared with the ones asked for, and a container that differs is removed without being started. Every container has `--security-opt no-new-privileges`, `--cap-drop ALL` (and the root capabilities for the root containers), memory with no extra swap, a CPU and process limit, a read-only root (stage 1 unless `stage1_read_only_root` is off), `--network none` unless it has the `egress` label, and a `bomlens.engine/deadline` label with the time after which it may be removed. Named volumes are mounted with `volume-nocopy`. `/tmp` is a fresh workspace folder. When `run` returns, the container has been removed, or `ContainerStillRunning` is raised.

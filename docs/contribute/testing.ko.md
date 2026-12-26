@@ -43,7 +43,7 @@ tests/
 ./tests/test-scan.sh
 ```
 
-이 테스트는 `SBOM_SCANNER_IMAGE`로 다른 이미지를 지정하지 않으면 배포된 이미지 `ghcr.io/sktelecom/bomlens:latest`로 스캔합니다. `docker/` 아래를 고친 변경은 배포된 이미지로는 시험되지 않으므로, 직접 이미지를 빌드해 테스트가 그 이미지를 쓰도록 지정하세요.
+이 테스트는 `SBOM_SCANNER_IMAGE`로 다른 이미지를 지정하지 않으면 배포된 이미지 `ghcr.io/sktelecom/bomlens:latest`로 스캔합니다. `source-detect.sh`와 `build-prep.sh`는 체크아웃에서 실행되므로 고쳐도 이미지를 빌드할 필요가 없습니다. 이미지 안에 들어가는 파일(`entrypoint.sh`와 `docker/lib/`의 후처리 스크립트)을 고친 변경은 배포된 이미지로는 시험되지 않으므로, 직접 이미지를 빌드해 테스트가 그 이미지를 쓰도록 지정하세요.
 
 ```bash
 docker build -t bomlens:local docker
@@ -103,7 +103,7 @@ CI는 `test-scan.sh`보다 훨씬 많은 시험을 실행합니다. 고친 영�
 |---|---|---|
 | `docker/lib/`나 `docker/entrypoint.sh`의 jq 필터와 후처리 스크립트 | `bash tests/test-postprocess.sh`. `TEST_SHARD=1/3 bash tests/test-postprocess.sh`처럼 3등분 중 일부만 실행할 수 있습니다 | Post-process Unit Tests(샤드 1/3~3/3) |
 | 언어 감지, build-prep, 이미지 라우팅, 실행 계획, `cdxgen-images.json` | `bash tests/test-engine-contract.sh` | Engine Contract Tests |
-| `scripts/bomlens.sh`의 입력 형태나 스캔 모드 | 직접 빌드한 이미지로 `./tests/test-scan.sh`(위 참고) | Integration Tests |
+| `scripts/bomlens.sh`의 입력 형태나 스캔 모드 | `./tests/test-scan.sh`(이미지 안의 파일을 고친 경우에만 직접 빌드한 이미지로, 위 참고) | Integration Tests |
 | CLI 옵션과 문구, Windows 스크립트 | `bash tests/test-cli-conventions.sh`, `bash tests/test-windows.sh`(Windows에서는 `tests/test-bat-contract.ps1`도) | No-Docker Contract Tests(Linux, Windows), Unit and Sync Tests |
 | 웹 서버 `docker/web/server.py` | `bash tests/test-web-ui.sh` | Unit and Sync Tests |
 | 웹 UI `docker/web/frontend/` | 그 폴더에서 `npm run typecheck`, `npm run i18n:check`, `npm run test:coverage`, `npm run test:ui`(화면 모양이 바뀌면 `npm run test:visual`도) | UI Tests (Playwright), UI Visual Regression |
@@ -111,7 +111,7 @@ CI는 `test-scan.sh`보다 훨씬 많은 시험을 실행합니다. 고친 영�
 | 예제나 생태계 페이지 | `bash tests/check-examples-sync.sh` | Doc Coverage |
 | 문서 | `bash scripts/check-doc-coverage.sh`, `bash scripts/check-doc-links.sh`, `bash tests/check-docs-drift.sh`, `bash scripts/check-artifact-registry-sync.sh`, `node scripts/ko-style/lint.mjs --all --no-baseline` | Validate Documentation, Doc Coverage |
 
-그 밖의 `tests/test-*.sh` 스크립트는 하나씩 관심사 하나(AI-BOM, 펌웨어, 병합, 스냅샷 등)를 지키며 Unit and Sync Tests 작업에서 실행됩니다. 필요한 조건은 스크립트 머리말에서 확인하세요.
+그 밖의 `tests/test-*.sh` 스크립트는 하나씩 관심사 하나(AI-BOM, 펌웨어, 병합, 스냅샷 등)를 지킵니다. 대부분 Unit and Sync Tests 작업에서 실행됩니다. 느리거나 네트워크가 필요한 것은 다른 곳에서 실행됩니다. `test-android-scope.sh`와 `test-spdx3-official.sh`는 `nightly.yml`, `test-e2e.sh`, `test-examples-e2e.sh`, `test-web-e2e.sh`, `test-gradle-runtime.sh`, `test-scanoss-redirect.sh`, `test-deep-license-image.sh`, `test-docs-walkthrough.sh`는 `heavy-e2e.yml`(야간과 릴리스 워크플로, 그리고 변경한 영역에 따른 풀 리퀘스트나 수동 실행이 시작합니다), `test-real-corpus.sh`는 `real-corpus.yml`입니다. 필요한 조건은 스크립트 머리말에서 확인하세요.
 
 ## 실제 저장소 코퍼스
 
@@ -241,7 +241,7 @@ VERBOSE=true ./tests/test-android-scope.sh
 
 1. `DEBUG_MODE=true` 로 재실행하여 상세 로그를 확인합니다.
 2. 실패한 언어의 예제 디렉터리에서 `bomlens.sh`를 직접 실행합니다.
-3. `docker/`를 고치지 않았다면 `docker pull ghcr.io/sktelecom/bomlens:latest`로 배포된 이미지를 갱신합니다. 고쳤다면 로컬 이미지를 다시 빌드하고 `SBOM_SCANNER_IMAGE`를 그 이미지로 지정합니다.
+3. 이미지 안의 파일을 고치지 않았다면 `docker pull ghcr.io/sktelecom/bomlens:latest`로 배포된 이미지를 갱신합니다. 고쳤다면 로컬 이미지를 다시 빌드하고 `SBOM_SCANNER_IMAGE`를 그 이미지로 지정합니다.
 4. 해결되지 않으면 [GitHub Issues](https://github.com/sktelecom/bomlens/issues)에 환경 정보와 로그를 첨부해 제보해 주세요.
 
 ## 관련 문서

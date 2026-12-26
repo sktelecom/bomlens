@@ -42,7 +42,7 @@ The standalone scripts under `tests/` (`test-android-scope.sh`, `test-aibom.sh`,
 ./tests/test-scan.sh
 ```
 
-The suite scans with the published image `ghcr.io/sktelecom/bomlens:latest` unless `SBOM_SCANNER_IMAGE` names another image. A change under `docker/` is not tested by the published image, so build your own first and point the suite at it:
+The suite scans with the published image `ghcr.io/sktelecom/bomlens:latest` unless `SBOM_SCANNER_IMAGE` names another image. `source-detect.sh` and `build-prep.sh` run from your checkout, so a change to them needs no image build. A change to a file inside the image (`entrypoint.sh` and the post-processing scripts under `docker/lib/`) is not tested by the published image, so build your own first and point the suite at it:
 
 ```bash
 docker build -t bomlens:local docker
@@ -102,7 +102,7 @@ CI runs far more than `test-scan.sh`. Run the suites for the area you changed, a
 |---|---|---|
 | jq filters and post-processing scripts under `docker/lib/` or `docker/entrypoint.sh` | `bash tests/test-postprocess.sh`; `TEST_SHARD=1/3 bash tests/test-postprocess.sh` runs one of three parts | Post-process Unit Tests (shards 1/3 to 3/3) |
 | Language detection, build-prep, image routing, the execution plan, `cdxgen-images.json` | `bash tests/test-engine-contract.sh` | Engine Contract Tests |
-| An input form or a scan mode in `scripts/bomlens.sh` | `./tests/test-scan.sh` with your own image (above) | Integration Tests |
+| An input form or a scan mode in `scripts/bomlens.sh` | `./tests/test-scan.sh` (with your own image only when files inside the image changed, see above) | Integration Tests |
 | CLI options and wording, Windows scripts | `bash tests/test-cli-conventions.sh`, `bash tests/test-windows.sh` (and `tests/test-bat-contract.ps1` on Windows) | No-Docker Contract Tests (Linux, Windows), Unit and Sync Tests |
 | The web server, `docker/web/server.py` | `bash tests/test-web-ui.sh` | Unit and Sync Tests |
 | The web UI, `docker/web/frontend/` | in that folder: `npm run typecheck`, `npm run i18n:check`, `npm run test:coverage`, `npm run test:ui` (add `npm run test:visual` when a screen's looks changed) | UI Tests (Playwright), UI Visual Regression |
@@ -110,7 +110,7 @@ CI runs far more than `test-scan.sh`. Run the suites for the area you changed, a
 | Examples or the ecosystem pages | `bash tests/check-examples-sync.sh` | Doc Coverage |
 | Documentation | `bash scripts/check-doc-coverage.sh`, `bash scripts/check-doc-links.sh`, `bash tests/check-docs-drift.sh`, `bash scripts/check-artifact-registry-sync.sh`, `node scripts/ko-style/lint.mjs --all --no-baseline` | Validate Documentation, Doc Coverage |
 
-The other `tests/test-*.sh` scripts each guard one concern (AI-BOM, firmware, merging, snapshots and so on) and run in the Unit and Sync Tests job. Open the script's header to see what it needs.
+The other `tests/test-*.sh` scripts each guard one concern (AI-BOM, firmware, merging, snapshots and so on). Most run in the Unit and Sync Tests job. The slow or network-dependent ones run elsewhere: `test-android-scope.sh` and `test-spdx3-official.sh` in `nightly.yml`; `test-e2e.sh`, `test-examples-e2e.sh`, `test-web-e2e.sh`, `test-gradle-runtime.sh`, `test-scanoss-redirect.sh`, `test-deep-license-image.sh` and `test-docs-walkthrough.sh` in `heavy-e2e.yml` (started by the nightly and release workflows, and by a pull request or a manual run for the changed area); `test-real-corpus.sh` in `real-corpus.yml`. Open the script's header to see what it needs.
 
 ## Real-repository corpus
 
@@ -240,7 +240,7 @@ The standalone scripts are wired in as their own steps rather than being called 
 
 1. Rerun with `DEBUG_MODE=true` and review the detailed logs.
 2. Run `bomlens.sh` directly in the example directory of the failing language.
-3. If you did not change `docker/`, update the published image with `docker pull ghcr.io/sktelecom/bomlens:latest`. If you did, rebuild your local image and set `SBOM_SCANNER_IMAGE` to it.
+3. If you did not change files inside the image, update the published image with `docker pull ghcr.io/sktelecom/bomlens:latest`. If you did, rebuild your local image and set `SBOM_SCANNER_IMAGE` to it.
 4. If the problem persists, report it on [GitHub Issues](https://github.com/sktelecom/bomlens/issues) with your environment details and logs.
 
 ## Related

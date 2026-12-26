@@ -32,7 +32,7 @@ newlang) echo "${p}cdxgen-debian-newlang:$CDXGEN_TAG" ;;
 
 그다음 이미지를 파일 두 곳에 기록합니다.
 
-- `docker/lib/cdxgen-images.json`에는 `img_for_lang()`이 돌려줄 수 있는 모든 이미지의 digest가 들어 있습니다. 실행 계획(`MODE=PLAN`)은 1단계 이미지를 이 digest로 지정하며, 항목이 없는 언어는 지원 불가(`no-pinned-digest`)로 보고합니다. `digests`에 이미지 이름을 아무 임시 값과 함께 추가한 뒤 `scripts/update-cdxgen-digests.sh`를 실행하면 `CDXGEN_TAG`의 태그에 해당하는 실제 digest를 ghcr.io에서 읽어 채웁니다. 파일에 이미지가 빠지면 `tests/test-engine-contract.sh`가 실패합니다.
+- `docker/lib/cdxgen-images.json`에는 `img_for_lang()`이 돌려줄 수 있는 모든 이미지의 digest가 들어 있습니다. 실행 계획(`MODE=PLAN`)은 1단계 이미지를 이 digest로 지정하며, 항목이 없는 언어는 지원 불가(`no-pinned-digest`)로 보고합니다. `digests`에 이미지 이름을 아무 임시 값과 함께 추가한 뒤 `scripts/update-cdxgen-digests.sh`를 실행하면 `CDXGEN_TAG`의 태그에 해당하는 실제 digest를 ghcr.io에서 읽어 채웁니다. `tests/test-engine-contract.sh`는 `img_for_lang()`에서 언어 이름을 직접 읽어, 새 언어의 이미지에 digest가 없으면 실패합니다.
 - `docker/lib/image-sizes.json`에는 이미지별 압축을 푼 크기(MB)가 들어 있습니다. 디스크 검사와 크기 안내가 이 값을 읽으며, 목록에 없는 이미지는 둘 다 받지 못합니다. CI가 요구하지는 않지만, 사용자가 경고를 받도록 추가하세요.
 
 ### 2. 의존성 보강이 필요하면 build-prep.sh 수정
@@ -140,7 +140,7 @@ Kotlin은 Maven 생태계를 공유하므로 PURL은 `pkg:maven/` 접두사를 �
 - [ ] `examples/<언어>/` 예제 프로젝트가 있고, 생태계에 lock 파일이 있으면 포함되어 있습니다.
 - [ ] 예제가 `examples/test-all.sh`의 대응표와 지원 생태계의 디렉터리 목록에 있습니다(`tests/check-examples-sync.sh` 통과).
 - [ ] `tests/test-scan.sh`에 테스트 블록이 추가되었습니다(소스 스캔 패턴에 맞지 않으면 독립된 `tests/test-<name>.sh`).
-- [ ] `./tests/test-engine-contract.sh`와 `./tests/test-scan.sh` 전체가 통과합니다.
+- [ ] `./tests/test-engine-contract.sh`(새 이미지에 digest가 없으면 실패)와 `./tests/test-scan.sh` 전체가 통과합니다.
 - [ ] `README.md` 지원 언어 목록이 업데이트되었습니다.
 - [ ] 지원 생태계에 섹션과 감지 표의 행이 있고, Docker 이미지 레퍼런스에 새 이미지가 있습니다.
 - [ ] 한국어 페이지도 영어 페이지에 맞춰 갱신되었습니다.

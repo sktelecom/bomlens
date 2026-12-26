@@ -32,7 +32,7 @@ newlang) echo "${p}cdxgen-debian-newlang:$CDXGEN_TAG" ;;
 
 Then record the image in two files.
 
-- `docker/lib/cdxgen-images.json` holds the digest of every image `img_for_lang()` can return. The execution plan (`MODE=PLAN`) names each stage 1 image by that digest, and a language with no entry is reported as unsupported (`no-pinned-digest`). Add the image name to `digests` with any placeholder value, then run `scripts/update-cdxgen-digests.sh`, which reads the real digests for the tag in `CDXGEN_TAG` from ghcr.io. `tests/test-engine-contract.sh` fails when an image is missing from the file.
+- `docker/lib/cdxgen-images.json` holds the digest of every image `img_for_lang()` can return. The execution plan (`MODE=PLAN`) names each stage 1 image by that digest, and a language with no entry is reported as unsupported (`no-pinned-digest`). Add the image name to `digests` with any placeholder value, then run `scripts/update-cdxgen-digests.sh`, which reads the real digests for the tag in `CDXGEN_TAG` from ghcr.io. `tests/test-engine-contract.sh` reads the language names from `img_for_lang()` itself and fails when the new language's image has no digest in the file.
 - `docker/lib/image-sizes.json` holds the unpacked size of each image in MB. The disk checks and the size note use it, and an image that is not listed gets neither. CI does not require the entry, but add it so users get the warning.
 
 ### 2. Update build-prep.sh if dependency preparation is needed
@@ -140,7 +140,7 @@ Confirm every item before submitting a PR that adds a new language.
 - [ ] An example project exists under `examples/<language>/`, with a lock file where the ecosystem has one.
 - [ ] The example is in the map in `examples/test-all.sh` and in the directory list of Supported ecosystems (`tests/check-examples-sync.sh` passes).
 - [ ] A test block is added to `tests/test-scan.sh` (or a standalone `tests/test-<name>.sh` if the case doesn't fit the source-scan pattern).
-- [ ] `./tests/test-engine-contract.sh` and the full `./tests/test-scan.sh` run pass.
+- [ ] `./tests/test-engine-contract.sh` (fails when the new image has no digest) and the full `./tests/test-scan.sh` run pass.
 - [ ] The supported language list in `README.md` is updated.
 - [ ] Supported ecosystems has a section and a row in the detection table, and the Docker image reference lists the new image.
 - [ ] The Korean pages are updated to match.

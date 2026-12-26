@@ -80,7 +80,7 @@ print(result.manifest.run_status, result.output_dir)
 | `plan_status`, `plan_reason` | 실행 계획의 상태와, `ok`가 아닐 때의 사유 |
 | `detected_ecosystem` | 실행 계획이 감지한 생태계 |
 | `source_restored` | 1단계가 강제 종료된 뒤 소스 복원이 실행되었는지(실행하지 않았으면 `None`) |
-| `stages` | 시작한 컨테이너마다 `StageRecord` 하나. 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔) |
+| `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔) |
 | `dropped_plan_env` | 실행 계획에 있었지만 실행기가 버린 환경변수 이름 |
 | `caller_config`, `image_read_error` | 위에서 설명했습니다 |
 | `contract_version`, `timed_out`, `oom_killed` | 읽기 전용 속성. 매니페스트의 계약 버전, 그리고 어느 단계가 시간 초과 또는 메모리 부족으로 멈췄는지 |
@@ -103,11 +103,11 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `--source` | `source` 전용, 필수. 작업 공간 아래의 소스 트리 |
 | `--no-fetch-license` | `source` 전용. Python 호출의 `fetch_license=False`와 같습니다 |
 | `--target` | `image` 전용, 필수. 이미지 참조 |
-| `--api`, `--token-file`, `--ca-file` | Kubernetes 전용. 클러스터 안 주소가 아닌 API 주소(예: `http://127.0.0.1:8001`의 `kubectl proxy`), 베어러 토큰 파일, CA 파일입니다. 정책이 Docker를 가리키면 거부합니다 |
+| `--api`, `--token-file`, `--ca-file` | Kubernetes 전용. 클러스터 안 주소가 아닌 API 주소(예: `http://127.0.0.1:8001`의 `kubectl proxy`), 베어러 토큰 파일, CA 파일입니다. 토큰 파일과 CA 파일은 `--api`와 함께 줄 때만 읽습니다. 정책이 Docker를 가리키면 셋 모두 거부합니다 |
 
-명령은 표준 출력에 JSON 객체 하나를 출력합니다. `output_dir`과 `RunResult.as_metadata()`의 필드이며, 실행이 오류로 끝나면 `{"error": "<예외 이름>", "message": "..."}`입니다. 컨테이너 출력은 `[stage] line` 형식으로 표준 오류에 나갑니다. `SIGTERM`과 `SIGINT`는 `cancel` 함수처럼 스캔을 취소합니다. 종료 코드는 실행이 `succeeded` 또는 `succeeded_degraded`로 끝나면 0이고, 그 밖의 상태나 오류이면 1입니다.
+명령은 표준 출력에 JSON 객체 하나를 출력합니다. `output_dir`과 `RunResult.as_metadata()`의 필드이며, 실행이 오류로 끝나면 `{"error": "<예외 이름>", "message": "..."}`입니다. 컨테이너 출력은 `[stage] line` 형식으로 표준 오류에 나갑니다. `SIGTERM`과 `SIGINT`는 `cancel` 함수처럼 스캔을 취소합니다. 종료 코드는 실행이 `succeeded` 또는 `succeeded_degraded`로 끝나면 0이고, 그 밖의 상태이거나 실행기나 정책 파일이 오류를 내면(읽을 수 없는 정책 파일, 실행기가 모르는 키, 읽을 수 없는 토큰 파일) 1입니다. 필수 옵션이 빠진 것 같은 명령줄 사용 오류는 2입니다.
 
-정책 파일에는 [정책](#정책)의 필드를 JSON으로 적고, 백엔드 옵션은 `kubernetes` 객체(또는 Docker를 고르는 `docker` 객체)에 적습니다. `workspace`와 `trivy_db`는 `{"name": ..., "local_root": ...}` 형식이며, `kubernetes` 객체에 클레임 이름이 없으면 이 이름을 복사해 씁니다. 릴리스에서 받은 패키지라면 `images`를 생략할 수 있고, 그 릴리스의 이미지를 씁니다. Kubernetes용 최소 정책은 다음과 같습니다.
+정책 파일에는 [정책](#정책)의 모든 필드를 JSON으로 적고, 백엔드 옵션은 `kubernetes` 객체(또는 Docker를 고르는 `docker` 객체)에 적습니다. `workspace`와 `trivy_db`는 `{"name": ..., "local_root": ...}` 형식이며, `kubernetes` 객체에 클레임 이름이 없으면 이 이름을 복사해 씁니다. 릴리스에서 받은 패키지라면 `images`를 생략할 수 있고, 그 릴리스의 이미지를 씁니다. Kubernetes용 최소 정책은 다음과 같습니다.
 
 ```json
 {
@@ -253,7 +253,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 | `delete_grace` | Job을 지울 때 Pod가 멈추도록 주는 초(30) |
 | `log_grace` | 끝난 컨테이너의 마지막 로그 줄을 실행기가 기다리는 초(60) |
 | `api_patience` | Kubernetes API가 답하지 않을 때 실행기가 계속 물어보는 초. 넘으면 `BackendUnavailable`로 포기합니다(120) |
-| `reset_ownership` | `True`(기본값)이면 1단계 뒤에 짧은 컨테이너를 실행해 출력과 소스 파일을 `uid`:`gid` 소유로 되돌립니다 |
+| `reset_ownership` | `True`(기본값)이면 소스 스캔이 끝날 때 한 번, 실패하거나 취소된 경우에도, 짧은 컨테이너를 실행해 출력과 소스 파일을 `uid`:`gid` 소유로 되돌립니다. 정책에 `uid`가 없으면 실행하지 않습니다 |
 
 | 라벨 | 값 |
 |---|---|
@@ -294,7 +294,7 @@ backend = DockerBackend(DockerOptions(
 | `instance_labels` | 모든 컨테이너에 붙이고, 이전 시도가 남긴 컨테이너를 지울 범위를 이 설치로 좁히는 라벨 |
 | `secrets` | 컨테이너를 만들 때 `SecretRef`를 값으로 바꾸는 함수 |
 | `exit_grace` | 실행기가 컨테이너가 멈추기를 기다리는 초. 강제 종료 전과 후에 각각 적용합니다(30) |
-| `reset_ownership` | `True`(기본값)이면 1단계 뒤에 짧은 컨테이너를 실행해 출력과 소스 파일을 `uid`:`gid` 소유로 되돌립니다 |
+| `reset_ownership` | `True`(기본값)이면 소스 스캔이 끝날 때 한 번, 실패하거나 취소된 경우에도, 짧은 컨테이너를 실행해 출력과 소스 파일을 `uid`:`gid` 소유로 되돌립니다. 정책에 `uid`가 없으면 실행하지 않습니다 |
 | `docker` | 실행할 docker CLI(기본값 `docker`) |
 
 컨테이너에 넘길 값은 명령줄에도, docker CLI의 환경에도 들어가지 않습니다. 소유자만 읽을 수 있는 env 파일에 적고, 컨테이너를 만든 직후 지웁니다. 컨테이너를 만든 뒤에는 데몬이 기록한 마운트와 설정을 요청한 것과 대조하고, 다르면 시작하지 않고 지웁니다. 모든 컨테이너에는 다음이 적용됩니다.
