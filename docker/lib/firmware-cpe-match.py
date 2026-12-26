@@ -145,9 +145,29 @@ def vcmp(a, b):
 # bound must be comparable for a bound to hold.
 _HAS_DIGIT_RE = re.compile(r"[0-9]")
 
+# A git commit id carries digits but is not a release: it sorts as an arbitrary
+# number against NVD's bounds and matched every range of a project (libxml2 at a
+# commit id matched 87 CVEs). 40 or 64 hex digits are always a commit id; a
+# shorter run of 7 to 39 hex digits counts only when it mixes letters and digits,
+# so a date such as 20240101 stays a version.
+_COMMIT_RE = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
+_SHORT_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,39}$")
+
+
+def is_commit_like(v):
+    if not isinstance(v, str):
+        return False
+    v = v.strip()
+    if _COMMIT_RE.match(v):
+        return True
+    return (_SHORT_COMMIT_RE.match(v) is not None
+            and re.search(r"[0-9]", v) is not None
+            and re.search(r"[a-fA-F]", v) is not None)
+
 
 def usable_version(v):
-    return isinstance(v, str) and _HAS_DIGIT_RE.search(v) is not None
+    return (isinstance(v, str) and _HAS_DIGIT_RE.search(v) is not None
+            and not is_commit_like(v))
 
 
 def in_range(v, exact, vstart, vs_incl, vend, ve_incl):
@@ -200,7 +220,11 @@ def main():
             continue
         vendor, product, cpe_ver = parsed
         # Prefer the component's own version; fall back to the CPE's version field.
-        version = comp.get("version") or (cpe_ver if cpe_ver not in ("*", "-", "") else None)
+        # When the component's version is not comparable (a commit id, a
+        # placeholder), the CPE's own version is the only release information left.
+        version = comp.get("version")
+        if not usable_version(version) and cpe_ver not in ("*", "-", ""):
+            version = cpe_ver
         # A placeholder is not a version, so a presence-only judgement (reported
         # without one) is matched against nothing.
         if not usable_version(version):

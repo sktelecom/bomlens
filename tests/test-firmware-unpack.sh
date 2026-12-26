@@ -2233,6 +2233,19 @@ assert m.usable_version(None) is False
 assert m.in_range("UNKNOWN", None, "1.0", 1, "2.0", 0) is False
 assert m.in_range("UNKNOWN", None, None, None, None, None) is False
 
+# A git commit id is not a version: it carries digits but orders arbitrarily
+# against every bound, so it must never produce a range match.
+c40 = "0123456789abcdef0123456789abcdef01234567"
+assert m.usable_version(c40) is False
+assert m.usable_version(c40.upper()) is False
+assert m.usable_version("a" * 64) is False
+assert m.usable_version("1a2b3c4d") is False
+assert m.usable_version("20240101") is True      # a date is still a version
+assert m.usable_version("1234567") is True
+assert m.in_range(c40, None, "2.0", 1, "2.9", 0) is False
+assert m.in_range(c40, None, None, None, None, None) is False
+assert m.in_range(c40, c40, None, None, None, None) is False
+
 # Real release forms stay usable: letter suffixes and Debian epochs included.
 for v in ("1.0.2h", "2:9.1.1230-2", "1.7.1", "4.9.2-1", "0.11.0"):
     assert m.usable_version(v), v

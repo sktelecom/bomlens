@@ -497,7 +497,10 @@ cdx_checks() {
     # unidentified components when the truth can be identified another way,
     # and the regulatory baselines under this row (BSI 5.2.4, NTIA) accept either.
     # A Yocto image is the case in point: bitbake writes CPEs, never PURLs.
-    | ([ \$pkg[] | select((.purl==null) and ((.cpe // \"\") != \"\")) ] | length) as \$cpe_only
+    # The CPE sits in .cpe, or, when syft kept several, in syft:cpe23 properties
+    # (a value that starts with cpe:).
+    | ([ \$pkg[] | select((.purl==null) and (((.cpe // \"\") != \"\")
+         or any((.properties // [])[]?; ((.name // \"\") | test(\"cpe\"; \"i\")) and ((.value // \"\") | tostring | startswith(\"cpe:\"))))) ] | length) as \$cpe_only
     # File components carry no purl, so their identifier is the hash the scanner
     # computed over the file itself. The CISA 2026 minimum elements accept an
     # intrinsic identifier in that role alongside PURL and CPE, so this is what
@@ -1245,7 +1248,7 @@ spdx_json_checks() {
     # See the CycloneDX side: a package identified by CPE and not by PURL still
     # fails the submission criteria, but the report says which of the two it is.
     | ([ \$p[] | select((([.externalRefs[]? | select(.referenceType==\"purl\")]|length)==0)
-                       and (([.externalRefs[]? | select(.referenceType==\"cpe23Type\")]|length)>0)) ] | length) as \$cpe_only
+                       and (([.externalRefs[]? | select(.referenceType==\"cpe23Type\" or .referenceType==\"cpe22Type\")]|length)>0)) ] | length) as \$cpe_only
     | ([ \$p[] | .externalRefs[]? | select((.referenceLocator // \"\")|startswith(\"pkg:generic\")) | .referenceLocator ]) as \$generic
     | ([ \$p[] | .externalRefs[]? | select(.referenceType==\"purl\") | (.referenceLocator // \"\") | select(test(\$purlre) | not) ]) as \$badpurl
     | ([ \$p[] | .externalRefs[]? | select(.referenceType==\"purl\") | (.referenceLocator // \"\") ]) as \$purl_all
