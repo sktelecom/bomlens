@@ -63,7 +63,7 @@ print(result.manifest.run_status, result.output_dir)
 | `source` | the source tree, under the workspace root |
 | `project`, `version` | the project name and version written into the SBOM |
 | `fetch_license` | source scan only: `False` turns cdxgen's online licence lookup off (`FETCH_LICENSE=false`). `True` by default |
-| `match_decisions` | source scan only: the decisions file of an earlier match review, as a path under the workspace root or as its bytes, for the [source match](#source-match-review). `None` by default |
+| `match_decisions` | source scan only: the decisions file of an earlier match review, as a path under the workspace root or as its bytes, for the [source match](#source-match-review), next release. `None` by default |
 | `target` | image scan only: the image reference to read from its registry |
 | `on_stage` | source scan only: called with `prep`, `cdxgen` and `postprocess` before each step. Raising `ScanCancelled` from it stops the scan |
 | `on_log` | called with `(stage, line)` for every line a container prints (lines over 64 KiB are cut, at most 16 MiB per container). This is the only place container output goes: no exception message holds a line of it, or a path |
@@ -71,20 +71,20 @@ print(result.manifest.run_status, result.output_dir)
 
 ### What a run returns
 
-`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`, `review_action` and `previous_decisions_sha256` as a dictionary.
+`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, and from the next release `match_decisions_sha256`, `review_action` and `previous_decisions_sha256`, as a dictionary.
 
 | Field | Meaning |
 |---|---|
-| `mode` | `source`, `image` or `review` ([a match review](#running-a-match-review)) |
+| `mode` | `source`, `image` or `review` ([a match review](#running-a-match-review), next release) |
 | `output_dir` | the folder that holds the output files |
 | `manifest` | the checked result manifest (`EngineResult`), or `None` when the engine wrote none |
 | `plan_status`, `plan_reason` | the execution plan's status and, when it is not `ok`, the reason |
 | `detected_ecosystem` | the ecosystem the plan detected |
 | `source_restored` | whether the source restore ran after a killed stage 1 (`None` when it did not) |
-| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan), `image` (an image scan) or `review` (a match review) |
+| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan), `image` (an image scan) or `review` (a match review, next release) |
 | `dropped_plan_env` | the env names the plan listed that the runner dropped |
-| `match_decisions_sha256` | the sha256 of the decisions file stage 2 was given (`match_decisions`), or of the one a match review read; `None` when there was none |
-| `review_action`, `previous_decisions_sha256` | a match review: its action, and the sha256 of the earlier decisions a `carry` read; `None` otherwise |
+| `match_decisions_sha256` | next release: the sha256 of the decisions file stage 2 was given (`match_decisions`), or of the one a match review read; `None` when there was none |
+| `review_action`, `previous_decisions_sha256` | next release, a match review: its action, and the sha256 of the earlier decisions a `carry` read; `None` otherwise |
 | `caller_config`, `image_read_error` | described above |
 | `contract_version`, `timed_out`, `oom_killed` | read-only properties: the manifest's contract version, and whether any stage timed out or was killed for memory |
 
@@ -92,7 +92,7 @@ A `StageRecord` has `container`, `image`, `started_at` and `ended_at` (UTC), `ex
 
 ## Running from the command line
 
-`bomlens-runner` takes a subcommand, `source`, `image` or `review`, and reads the rest of the setup from a JSON policy file. Each subcommand takes `--policy`, `--scan-id` and `--scan-dir`, all required, and `source` and `image` also `--project` and `--version`, required; `--version` here is the project's version, and `bomlens-runner --version` prints the package's.
+`bomlens-runner` takes a subcommand, `source`, `image` or `review` (next release), and reads the rest of the setup from a JSON policy file. Each subcommand takes `--policy`, `--scan-id` and `--scan-dir`, all required, and `source` and `image` also `--project` and `--version`, required; `--version` here is the project's version, and `bomlens-runner --version` prints the package's.
 
 ```bash
 bomlens-runner source --policy policy.json --scan-id s1 --scan-dir /workspace/s1 \
@@ -107,10 +107,10 @@ bomlens-runner review --policy policy.json --scan-id s3 --scan-dir /workspace/s1
 |---|---|
 | `--source` | `source` only, required: the source tree, under the workspace root |
 | `--no-fetch-license` | `source` only: the `fetch_license=False` of the Python call |
-| `--match-decisions` | `source` only: a decisions file under the workspace root, the `match_decisions` of the Python call |
+| `--match-decisions` | next release, `source` only: a decisions file under the workspace root, the `match_decisions` of the Python call |
 | `--target` | `image` only, required: the image reference |
-| `--result-dir`, `--action` | `review` only, required: the `result_dir` and `action` of [`run_match_review`](#running-a-match-review) |
-| `--decisions`, `--previous-decisions`, `--source-id` | `review` only: the `decisions`, `previous_decisions` and `carry_source_id` of `run_match_review`, the two files as workspace paths |
+| `--result-dir`, `--action` | next release, `review` only, required: the `result_dir` and `action` of [`run_match_review`](#running-a-match-review) |
+| `--decisions`, `--previous-decisions`, `--source-id` | next release, `review` only: the `decisions`, `previous_decisions` and `carry_source_id` of `run_match_review`, the two files as workspace paths |
 | `--api`, `--token-file`, `--ca-file` | Kubernetes only: the API address when it is not the in-cluster one (a `kubectl proxy` at `http://127.0.0.1:8001`, for one), a file with a bearer token, and a CA file. The token and CA files are read only together with `--api`. All three are refused when the policy names Docker |
 
 The command prints one JSON object to the standard output: `output_dir` and the fields of `RunResult.as_metadata()`, or `{"error": "<exception name>", "message": "..."}` when the run raised an error. Container output goes to the standard error as `[stage] line`. `SIGTERM` and `SIGINT` cancel the scan like the `cancel` function does. The exit code is 0 when the run succeeded or succeeded degraded, 1 for any other status or when the runner or the policy file raised an error (a policy file that cannot be read, a key the runner does not know, an unreadable token file), and 2 for a command-line usage error such as a missing required option.
@@ -205,6 +205,8 @@ The runner masks the credentials of a workspace path file in what `on_log` gets 
 
 ### Source match review
 
+Not in a release yet: the source match, `match_decisions` and `--match-decisions` come with the next release, whose engine image writes contract `1.7.0`. The runner of v1.19.0 does not have them.
+
 Stage 2 of a source scan can identify open source copied into the tree with SCANOSS, as `--identify-vendored` does in the CLI ([engine contract](engine-contract.md#source-match-review)). Set `IDENTIFY_VENDORED` to `true` in `stage2_env`; `SCANOSS_SNIPPETS` adds snippet matches, and `BOMLENS_KEEP_MATCHES` keeps the match review files, whose outputs the manifest marks `sensitive`. The match sends fingerprints of the source files to the match service, so the policy needs `stage2_network`; without it the policy is refused with `PolicyError`. An image scan does not take these switches.
 
 The key and the address of a self-hosted match service, `SCANOSS_API_KEY` and `SCANOSS_API_URL`, are taken only as a `SecretRef`, so neither value is written into a Job. On Kubernetes the Job names the Secret key in a `secretKeyRef`; on Docker the runner reads it from `BOMLENS_SECRET_<N>_<K>` when the container is created, as for any `SecretRef`.
@@ -238,6 +240,8 @@ What to set up for it:
 - The manifest does not record the match service's address. The raw result that `BOMLENS_KEEP_MATCHES` keeps (`_vendored_raw.json`, role `vendored.raw`, marked `sensitive`) is the service's answer as it came, and its `file_url` values can name the service's address. Hand it on only where the address may be seen.
 
 ## Running a match review
+
+Not in a release yet: `run_match_review`, the functions for each action, `bomlens-runner review` and the `review` mode of `RunResult` come with the next release and need its engine image (contract `1.7.0`). The runner of v1.19.0 does not have them.
 
 `run_match_review` runs one action of a source match review on the result of a finished source scan that kept its match files (`IDENTIFY_VENDORED` and `BOMLENS_KEEP_MATCHES`, [source match review](#source-match-review)). It runs one container of the engine image (`MODE=REVIEW`, [engine contract](engine-contract.md#review-mode)), labelled `engine-review`, with no network, a read-only root file system and the policy's `uid`, for at most `timeouts.review` seconds (300 by default). Each call is one container, so a program that wants the state after each decision calls `state` with the whole decisions file each time. `run_apply_decisions`, `run_review_state`, `run_validate_decisions` and `run_carry_decisions` are `run_match_review` with the action `apply`, `state`, `validate` and `carry`, each taking only the arguments its action uses: `run_apply_decisions` and `run_validate_decisions` need `decisions`, `run_review_state` takes `decisions` as an option, and `run_carry_decisions` needs `previous_decisions` and `carry_source_id` and takes `decisions` as an option. All four take `scan_id`, `scan_dir`, `result_dir`, `on_log` and `cancel` as `run_match_review` does.
 
