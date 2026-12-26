@@ -137,14 +137,14 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `uid`, `gid` | 실행 계획, 2단계, 이미지 스캔 컨테이너를 실행할 사용자이자, 1단계가 쓴 파일의 소유자(`HOST_UID`/`HOST_GID`). 실행기 자신의 사용자를 주세요. 실행기가 컨테이너용으로 쓰는 파일은 소유자만 읽을 수 있습니다 |
 | `read_only_root`, `stage1_read_only_root` | 컨테이너(뒤의 것은 1단계)를 읽기 전용 루트 파일 시스템으로 실행할지. 둘 다 기본값은 `True`입니다 |
 | `root_capabilities` | root로 실행하는 컨테이너가 나머지를 모두 버린 뒤에도 유지하는 capability. 기본값은 `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`입니다 |
-| `stage1_env`, `stage2_env`, `image_env` | 컨테이너별로 넘길 값. 실행기가 직접 정하는 이름이나 그 컨테이너가 받지 않는 이름은 거부합니다. 값으로 쿠버네티스 Secret 키를 가리키는 `SecretRef`를 주면 값이 Job에 적히지 않습니다. `NVD_API_KEY`, `TRIVY_USERNAME`, `TRIVY_PASSWORD`, `TRIVY_REGISTRY_TOKEN`, 사용자 이름이나 비밀번호가 들어간 프록시 주소는 이 방법으로만 받습니다 |
+| `stage1_env`, `stage2_env`, `image_env` | 컨테이너별로 넘길 값. 실행기가 직접 정하는 이름이나 그 컨테이너가 받지 않는 이름은 거부합니다. 값으로 쿠버네티스 Secret 키를 가리키는 `SecretRef`를 주면 값이 Job에 적히지 않습니다. `NVD_API_KEY`, `TRIVY_USERNAME`, `TRIVY_PASSWORD`, `TRIVY_REGISTRY_TOKEN`, `SCANOSS_API_KEY`, `SCANOSS_API_URL`, 사용자 이름이나 비밀번호가 들어간 프록시 주소는 이 방법으로만 받습니다. `stage2_env`는 [소스 일치](#소스-일치-검토)를 켜는 값도 받습니다 |
 | `stage1_env`의 저장소 설정 | 패키지 미러에만 닿는 네트워크를 위해 1단계는 `GOPROXY`, `GOSUMDB` 외에 `MVNW_REPOURL`(프로젝트의 Maven 래퍼가 Maven을 내려받는 저장소), `NPM_CONFIG_REGISTRY`(또는 `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `CARGO_REGISTRY_DEFAULT`, `CARGO_REGISTRIES_<이름>_INDEX`와 `_PROTOCOL`, `BUNDLE_MIRROR__RUBYGEMS__ORG`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`, `GOINSECURE`도 받습니다. 레지스트리 라이선스 조회가 라이선스를 묻는 주소인 `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`도 받습니다. 1단계는 트리에 있는 모든 생태계의 주소를 먼저 한 번씩 묻고, 하나라도 HTTP 응답이 전혀 없으면 모든 생태계의 조회를 끕니다. 404 같은 오류 상태도 응답으로 칩니다. 그래서 공개 레지스트리에 닿지 않는 곳에서 npm과 Python 패키지가 함께 있는 트리를 스캔하려면 `NPM_URL`과 함께 `PYPI_URL`도 줘야 합니다. cdxgen은 자체 제한이 없는 레지스트리 주소(사내 저장소 관리 서버 등)에 조회를 간격 없이 한 번에 최대 16개까지 보냅니다. 그래서 여러 스캔을 함께 돌리면 그 서버의 요청 한도에 걸릴 수 있으며, 그때는 동시에 돌리는 스캔 수를 줄입니다. 실행 계획에 없어도 실행기가 넘깁니다. 사용자 이름이나 비밀번호가 든 값은 `SecretRef`로만 받습니다. Maven과 Gradle 미러는 `caller_mounts`의 `maven-settings`와 `gradle-*` 역할로, npm과 pnpm의 레지스트리 로그인은 `npm-userconfig` 역할로 지정합니다 |
 | `extra_ca_file` | TLS를 가로채는 프록시를 위한 추가 CA 인증서 PEM 파일로, 작업 공간 볼륨 안에 있어야 합니다. 이미지 스캔과 소스 스캔의 1단계, 2단계가 읽기 전용으로 마운트하고 `BOMLENS_EXTRA_CA_CERTS`를 그 파일로 정합니다. 이미지 스캔은 `image_env`에서 `BOMLENS_TRIVY_DB_MAX_AGE_DAYS`도 받으므로, 오래된 Trivy 데이터베이스만 닿는 네트워크에서 쓸 수 있습니다 |
-| `caller_mounts` | 실행 계획의 호출자 역할(`cache-maven`, `cache-gradle`, `maven-settings`와 그 밖의 설정 역할)에 마운트할 작업 공간 볼륨 아래의 폴더나 파일. `npm-userconfig`는 로그인이 필요한 레지스트리용 npm 사용자 설정(`.npmrc`)입니다. 1단계는 파일 안의 모든 인증 정보가 `//host/` 키로 레지스트리를 밝힐 때만 이 파일을 받아들이고, 그렇지 않으면 `refused`로 기록하고 쓰지 않습니다([npm 사용자 설정](engine-contract.ko.md#npm-사용자-설정)). `maven-settings`, `maven-settings-security`, `gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`, `npm-userconfig`는 그 대신 쿠버네티스 Secret의 키를 지정할 수 있습니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). 다른 스캔과 동시에 실행될 수 있는 스캔에는 `cache-gradle`을 따로 줍니다. Gradle은 컨테이너 사이에서 잠금을 넘기지 못해, 한 폴더를 공유한 스캔은 컴포넌트가 거의 없거나 하나도 없이 끝났습니다. 내려받은 파일은 `gradle-cache`(`modules-2`가 있는 폴더이며 읽기 전용입니다. 다른 스캔이 읽는 동안에는 어느 스캔도 쓰지 않아야 합니다)로, Gradle 배포판은 `gradle-wrapper`(사용자의 `wrapper/dists`)로 공유합니다. `registry-auth`는 이미지 스캔이 이미지를 읽는 레지스트리의 인증 정보를 담은 Docker 설정 파일이며, 작업 공간 경로나 쿠버네티스 Secret 키로 줍니다([이미지 스캔의 레지스트리 인증 정보](#이미지-스캔의-레지스트리-인증-정보)) |
+| `caller_mounts` | 실행 계획의 호출자 역할(`cache-maven`, `cache-gradle`, `maven-settings`와 그 밖의 설정 역할)에 마운트할 작업 공간 볼륨 아래의 폴더나 파일. `npm-userconfig`는 로그인이 필요한 레지스트리용 npm 사용자 설정(`.npmrc`)입니다. 1단계는 파일 안의 모든 인증 정보가 `//host/` 키로 레지스트리를 밝힐 때만 이 파일을 받아들이고, 그렇지 않으면 `refused`로 기록하고 쓰지 않습니다([npm 사용자 설정](engine-contract.ko.md#npm-사용자-설정)). `maven-settings`, `maven-settings-security`, `gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`, `npm-userconfig`는 그 대신 쿠버네티스 Secret의 키를 지정할 수 있습니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). 다른 스캔과 동시에 실행될 수 있는 스캔에는 `cache-gradle`을 따로 줍니다. Gradle은 컨테이너 사이에서 잠금을 넘기지 못해, 한 폴더를 공유한 스캔은 컴포넌트가 거의 없거나 하나도 없이 끝났습니다. 내려받은 파일은 `gradle-cache`(`modules-2`가 있는 폴더이며 읽기 전용입니다. 다른 스캔이 읽는 동안에는 어느 스캔도 쓰지 않아야 합니다)로, Gradle 배포판은 `gradle-wrapper`(사용자의 `wrapper/dists`)로 공유합니다. `registry-auth`는 이미지 스캔이 이미지를 읽는 레지스트리의 인증 정보를 담은 Docker 설정 파일이며, 작업 공간 경로나 쿠버네티스 Secret 키로 줍니다([이미지 스캔의 레지스트리 인증 정보](#이미지-스캔의-레지스트리-인증-정보)). `match-decisions`와 `scanoss-version-index`는 [소스 일치](#소스-일치-검토)에 쓰는 판정 파일과 스니펫 버전 색인이며, 작업 공간 경로로만 줍니다 |
 | `require_caller_config` | `True`면 `caller_mounts`의 설정 파일이 적용되지 않았을 때 1단계를 멈추고, `caller-config` 단계를 `failed`로 기록해 실행을 실패시킵니다. 1단계가 시작하지 못한 경우(`not_mounted`)도 같습니다. 실행기는 이 설정과 역할 목록을 2단계에도 넘기며, 2단계는 1단계 기록이 없거나 모든 역할을 다루지 않으면 실행을 실패시킵니다([엔진 계약](engine-contract.ko.md#호출자-설정)). 엔진이 실행을 실패시키지 않았는데 `caller_config`에 마운트한 모든 역할이 `applied`나 `not_used`로 나오지 않으면(계약 1.5.0보다 오래된 엔진 등) `ContractError`를 냅니다. `caller_mounts`에 설정 파일이 없으면 확인할 것이 없으므로 두 단계 모두 이 설정을 받지 않고, 설정이 없을 때와 똑같이 실행됩니다. 강제 종료된 1단계 뒤의 복원 실행은 이 설정을 받지 않습니다. `registry-auth`를 준 이미지 스캔도 이 설정을 받으며, 파일이 적용되지 않으면 이미지를 읽기 전에 스캔을 멈춥니다. 기본값은 꺼짐이며, 이때 실행은 예전처럼 계속되고 `caller_config`에 결과만 남습니다 |
 | `log_mask_values` | `bomlens-stage1.log`와 `on_log`가 받는 줄에서 어디에 나오든 가릴 값. 자체 로그에서 가리는 저장소 주소 등을 넣습니다([1단계 로그](#1단계-로그) 참고). 값마다 4~4096자, 최대 256개입니다. 실행기 프로세스 안에만 두고 어느 컨테이너에도 넘기지 않으며, 정책의 `repr`에도 나오지 않습니다 |
 | `labels` | 모든 Job과 Pod에 붙일 라벨 |
-| `stage2_network` | 2단계에 `egress` 라벨을 붙입니다. 네트워크가 필요한 조회를 켤 때 씁니다(기본값은 네트워크 없음) |
+| `stage2_network` | 2단계에 `egress` 라벨을 붙입니다. 네트워크가 필요한 조회를 켤 때 씁니다(기본값은 네트워크 없음). [소스 일치](#소스-일치-검토)에는 이 설정이 필요합니다 |
 | `deep_license`, `deep_cve` | 2단계를 deep-license 또는 deep-cve 이미지로 실행합니다(둘을 함께 쓸 수는 없음) |
 
 ### Secret에서 받는 설정 파일
@@ -195,6 +195,40 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 
 실행기는 작업 공간 경로로 준 파일의 인증 정보를 `on_log`로 넘기는 줄에서 가립니다([1단계 로그](#1단계-로그) 참고). Secret은 실행기가 읽지 않으므로, 엔진 자체 규칙 외에도 가리고 싶은 값은 `log_mask_values`에 적습니다. `require_caller_config`를 켜면 적용되지 않은 파일은 스캔을 실패시키고, 엔진이 실행을 실패시키지 않았는데 파일을 적용했다고 보고하지 않으면(계약 1.6.0보다 오래된 엔진) `ContractError`를 냅니다.
 
+### 소스 일치 검토
+
+소스 스캔의 2단계는 CLI의 `--identify-vendored`처럼 트리 안에 복사해 넣은 오픈소스를 SCANOSS로 찾을 수 있습니다([엔진 계약](engine-contract.ko.md#소스-일치-검토)). `stage2_env`에서 `IDENTIFY_VENDORED`를 `true`로 정합니다. `SCANOSS_SNIPPETS`를 켜면 스니펫 매칭도 하고, `BOMLENS_KEEP_MATCHES`를 켜면 검토 파일을 남깁니다. 매니페스트는 검토 파일 출력에 `sensitive`를 붙입니다. 소스 일치는 소스 파일의 지문을 매칭 서비스에 보내므로 정책에 `stage2_network`가 있어야 하며, 없으면 정책을 `PolicyError`로 거부합니다. 이미지 스캔은 이 값들을 받지 않습니다.
+
+자체 설치한 매칭 서비스의 키와 주소인 `SCANOSS_API_KEY`, `SCANOSS_API_URL`은 `SecretRef`로만 받으므로 두 값 모두 Job에 적히지 않습니다. 쿠버네티스에서는 Job이 `secretKeyRef`로 Secret 키를 가리키고, Docker에서는 다른 `SecretRef`와 같이 컨테이너를 만들 때 실행기가 `BOMLENS_SECRET_<N>_<K>`에서 값을 읽습니다.
+
+```json
+"stage2_network": true,
+"stage2_env": {
+  "IDENTIFY_VENDORED": "true",
+  "SCANOSS_SNIPPETS": "true",
+  "BOMLENS_KEEP_MATCHES": "true",
+  "SCANOSS_API_KEY": {"secret": {"name": "scan-scanoss", "key": "api-key"}},
+  "SCANOSS_API_URL": {"secret": {"name": "scan-scanoss", "key": "api-url"}}
+},
+"caller_mounts": {
+  "match-decisions": "/workspace/review/decisions.json",
+  "scanoss-version-index": "/workspace/review/versions.sqlite3"
+}
+```
+
+`caller_mounts`의 두 역할로 앞선 검토의 파일을 2단계에 넘깁니다. 둘 다 작업 공간 경로로만 받습니다. `SecretRef`를 주거나 `IDENTIFY_VENDORED` 없이 주면 거부합니다.
+
+- `match-decisions`: 판정 파일([`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json)). 실행기는 컨테이너를 하나도 띄우기 전에 이 파일을 읽고, 일반 파일이 아니거나 경로에 심볼릭 링크가 있거나 8 MiB를 넘거나 객체로 된 JSON 배열이 아니면 `PolicyError`로 거부합니다. 판정 하나하나의 뜻은 엔진이 검사합니다. 실행기는 검사한 바이트를 `scan_dir/bomlens/inputs/match-decisions.json`에 쓰고 그 사본을 `/vendored-in/decisions.json`에 읽기 전용으로 마운트합니다. 그래서 스캔 도중 원래 파일이 바뀌어도 어느 컨테이너에도 닿지 않습니다.
+- `scanoss-version-index`: 스니펫 버전 색인(SQLite 파일). `SCANOSS_SNIPPETS`와 함께 씁니다. 크기가 클 수 있어 복사하지 않고 `/vendored-in/versions.sqlite3`에 그대로 읽기 전용으로 마운트합니다. 경로에 심볼릭 링크가 없는 일반 파일이어야 하고, 1단계가 쓸 수 있는 소스 트리와 `scan_dir/bomlens/` 밖에 있어야 하며, `uid`가 읽을 수 있어야 합니다.
+
+`SCANOSS_DECISIONS`와 `SCANOSS_VERSION_INDEX`는 실행기가 위 경로로 정하며, 정책에 이 값을 주면 거부합니다. 이 값들을 하나도 켜지 않으면 2단계는 위의 어느 것도 받지 않고, 결과와 매니페스트도 예전과 같습니다.
+
+준비할 것은 다음과 같습니다.
+
+- 쿠버네티스에서는 `stage2_network`를 켠 2단계에 `egress` 라벨이 붙습니다. 이 라벨의 NetworkPolicy가 매칭 서비스에 닿아야 합니다. 사내 서비스라면 클러스터의 사설 대역 전체가 아니라 그 서비스의 주소만 허용합니다.
+- 쿠버네티스에서는 실행기가 Secret 값을 볼 수 없으므로 `on_log`로 넘기는 줄에서 키와 주소를 가리지 못합니다. 두 값과 주소의 호스트를 `log_mask_values`에 적습니다. 엔진은 매칭 서비스에 관한 경고에 호스트를 찍습니다.
+- Docker에서는 실행기가 얻은 값과 주소의 호스트를 가립니다([1단계 로그](#1단계-로그) 참고). 컨테이너가 있는 동안에는 값이 컨테이너 설정에 들어 있어, 데몬에서 `docker inspect`를 실행할 수 있는 사람은 값을 읽을 수 있습니다. `NVD_API_KEY`와 같습니다.
+
 ## 1단계 로그
 
 실행기는 1단계 출력의 끝부분을 출력 폴더의 `bomlens-stage1.log`에 씁니다. 마지막 2 MiB를 그 안의 첫 온전한 줄부터 씁니다. 2단계는 이 파일로 실패 사유를 판단하고, 파일은 결과와 함께 보관됩니다. 실행기는 줄마다 보관하기 전, 그리고 `on_log`에 넘기기 전에 가리므로, 가리지 않은 사본은 어디에도 쓰지 않습니다. 2 MiB로 자르는 일은 가린 뒤에 하므로 값의 일부나 `***`의 일부가 남지 않습니다. 단계의 `start_error`와 "stage 1 did not start" 줄도 같습니다. 백엔드는 출력을 64 KiB씩 읽고, 더 긴 줄은 가리기 전에 1 MiB 안팎까지 이어 붙입니다. 그보다 긴 줄은 1 MiB 안팎의 조각으로 넘기며, 자르는 자리 근처에 공백이나 탭이 있으면 그 뒤에서 자릅니다. 이렇게 잘린 자리에 걸친 값과 두 줄에 걸쳐 나뉜 값은 찾지 못합니다. 다음을 `***`로 바꿉니다.
@@ -202,7 +236,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 - `log_mask_values`의 값. 줄 안 어디에 있든, 대소문자가 섞여 있어도 찾습니다. URL 값이면 다음 형태도 가립니다. `sparse+` 접두가 붙은 것과 없는 것, 끝의 `/`가 있는 것과 없는 것, 스킴의 기본 포트(`https`는 `:443`, `http`는 `:80`)가 붙은 것과 없는 것(다른 포트는 다른 주소로 봅니다), 사용자 이름과 비밀번호가 있는 것과 없는 것, 그리고 `user:password` 부분과 비밀번호만입니다. 다른 저장소와 로컬 폴더(`node_modules/npm`)에도 같은 경로가 있으므로 호스트 없이 경로만 가리지는 않습니다. 값은 줄바꿈 없이 4~4096자여야 하고 최대 256개입니다. 이를 어긴 정책은 `PolicyError`로 거부하며, 오류 메시지에 값을 보여 주지 않습니다. 먼저 이 형태들이 일치하는 자리를 모두 찾고, 겹치거나 맞닿은 자리를 하나로 합친 뒤 합친 자리마다 `***` 하나로 바꿉니다. 그래서 값이 겹쳐도 뒷부분이 남지 않습니다(`abcd-1234`와 `1234-secretvalue`가 있으면 `abcd-1234-secretvalue`는 `***`이 됩니다). 경로에 토큰이 들어 있으면(`https://host/t/TOKEN/npm/`) 경로나 토큰도 따로 값으로 넣습니다. 그렇지 않으면 경로만 찍힌 곳은 가려지지 않습니다. `PIP_EXTRA_INDEX_URL`처럼 공백으로 구분한 여러 URL을 담은 설정은 URL마다 값 하나로 나눠 넣습니다. 문자열 전체를 한 값으로 넣으면 전체가 그대로 찍힌 곳만 가려집니다.
 - 작업 공간 경로로 준 `caller_mounts` 설정 파일 안의 자격 증명 값. 실행기가 직접 읽으며, 1 MiB가 넘는 파일과 링크는 읽지 않고, `gradle-init` 폴더는 이름순으로 처음 64개 파일만 읽습니다. `settings.xml`과 `settings-security.xml`에서는 `<password>`, `<passphrase>`, `<master>`, `<token>`, `<secret>` 요소의 내용과, 이름이 자격 증명을 뜻하는(`Authorization`, `Private-Token`, `X-Api-Key`, `X-JFrog-Art-Api`) `<httpHeaders>` 속성의 `<value>`를 읽습니다. `gradle.properties`와 init 스크립트에서는 키 이름이 자격 증명을 뜻하는 속성이나 대입의 값을 읽습니다. 키 어디에든 `Password`, `Passwd`, `Pwd`, `Token`, `Secret`, `Credential`, `Auth`가 든 경우(`keystorePassword`), 키가 `Pass`나 `Pw`로 끝나는 경우(`repoPass`, `nexusPw`), 키가 `Api`, `Access`, `Secret`, `Private`, `Auth` 뒤의 `Key`로 끝나는 경우(`artifactoryApiKey`, `signing.secretKey`, `AWS_ACCESS_KEY`)입니다. `sonar.projectKey`, `signing.keyId`, `signing.key`, 키스토어 경로는 읽지 않습니다. 이름 끝만 자격 증명과 같은 설정(true나 false가 아닌 값을 가진 `bypass` 등)도 가려지지만, 로그에서 그 값이 가려질 뿐 다른 영향은 없습니다. npm 사용자 설정(`npm-userconfig`)에서는 `//host/` 접두어가 있든 없든 `_authToken`, `_auth`, `_password`의 값을 읽고, `_auth`와 `_password` 값을 base64로 풀어 낸 값(`user:password`와 비밀번호만)도 읽습니다. 이미지 스캔의 Docker 설정 파일(`registry-auth`)에서는 `auths` 항목마다 `auth` 값과 그것을 풀어 낸 값(`user:password`와 비밀번호만), `password`, `identitytoken`, `registrytoken`을 읽습니다. 키는 대소문자와 상관없이 맞추고, 같은 키가 두 번 나오면 두 값을 모두 읽습니다. 다른 곳에서 읽어 오는 값(`System.getenv(...)`, `${...}`), 예/아니요 값, 4자보다 짧은 값은 쓰지 않습니다.
 - 위 값들의 URL 인코딩 형태(`%40`, 공백 대신 `+`)와 JSON 이스케이프 형태. base64 같은 다른 인코딩으로 찍힌 값은 찾지 못합니다.
-- Docker에서는 `SecretRef`로 준 `stage1_env` 값. 백엔드의 `secrets` 함수로 값을 얻습니다.
+- Docker에서는 `SecretRef`로 준 `stage1_env`, `stage2_env`, `image_env` 값. 백엔드의 `secrets` 함수로 값을 얻습니다. `SCANOSS_API_URL`은 엔진이 찍는 형태의 호스트도 가립니다(소문자, 스킴의 기본 포트가 아니면 포트를 붙인 것과 포트를 뺀 것). 호스트가 4자 이상일 때만 가립니다.
 - 그다음 엔진 자체 로그 가리기 규칙이 바꾸는 것. URL의 사용자 이름과 비밀번호(`https://***@host/`), `Authorization` 헤더 값과 `Bearer`, `Basic` 자격 증명, 이름에 `token`, `password`, `passwd`, `secret`, `api-key`, `_auth`가 든 항목의 값(npm `_authToken`, `mavenPassword=`), `<password>`, `<passphrase>`, `<token>`, `<secret>` 요소의 내용입니다.
 
 실행기는 값의 각 형태에서 가장 긴 ASCII 영문자와 숫자의 연속 부분(URL 형태 대부분은 호스트)이 줄에 있을 때만 그 형태를 찾습니다. 그래서 줄 하나를 처리하는 시간은 전체 값 개수가 아니라 그 줄과 글자가 겹치는 값의 개수에 따라 늘어납니다. 같은 호스트의 URL 값 256개로 잰 결과, 보통 길이의 줄은 0.1 ms 안팎, 그 호스트가 든 1 MiB 줄은 1초 안팎이 걸렸습니다. 한 값이 계속 되풀이되는 1 MiB 줄도 비슷합니다.
@@ -217,7 +251,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 - `generate`, `postprocess` 순서가 아닌 단계
 - 다이제스트로 고정되지 않았거나 허용 저장소 밖에 있는 1단계 이미지, 설정과 다른 2단계 이미지
 - 모르는 마운트 역할이나 그 단계에 맞지 않는 역할
-- 시스템 폴더, `/`, `/tmp`나 `/trivy-db` 아래(문서에 적은 예외 제외), `..`가 들어간 마운트 대상
+- 시스템 폴더, `/`, `/tmp`나 `/trivy-db` 아래(문서에 적은 예외 제외), `/vendored-in` 아래, `..`가 들어간 마운트 대상
 - `bomlens-plan/` 밖의 계획 파일, 필수로 표시된 호출자 역할
 - 숫자가 아닌 사용자, 셸이 아닌 진입점, 필수 값이 빠진 2단계 환경변수
 
