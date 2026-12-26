@@ -138,7 +138,8 @@ class Manifest(unittest.TestCase):
                                                       "match-review.queue", "match-review.state", "match-review.texts", "vendored.raw"])
         # a manifest of an engine before 1.7.0 gives these files the role "other", and a crafted one any role
         names = ["a_vendored_raw.json", "a_vendored_review.json", "a_vendored_texts.json", "a_0123456789abcdef0123456789abcdef_match_originals.json",
-                 "a_vendored_review.html", "a_vendored_review.ko.html", "a_match_state.json", "a_match_carry.json", "a_match_decisions.json"]
+                 "a_vendored_review.html", "a_vendored_review.ko.html", "a_match_state.json", "a_match_carry.json", "a_match_decisions.json",
+                 "a_Vendored_Texts.JSON"]
         outs = [dict(write_output(self.dir, n, {"x": 1}, role), path=n) for n in names for role in ("other", "sbom.cyclonedx")]
         outs.append(write_output(self.dir, "a_match_counts.json", {"x": 1}, "other"))
         self.write(manifest(outputs=outs, version="1.6.0"))

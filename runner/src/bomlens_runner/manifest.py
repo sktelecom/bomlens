@@ -223,7 +223,7 @@ def _parse_step(raw: Any, index: int) -> Step:
 
 
 # The same files by name, for a manifest that gives them another role: an engine
-# before contract 1.7.0 lists them as "other", and a manifest can be crafted.
+# before contract 1.7.0 lists them as "other", and a manifest can be crafted. Compared without case, as a file system may ignore it.
 SENSITIVE_SUFFIXES = (
     "_vendored_raw.json", "_vendored_review.json", "_vendored_texts.json", "_match_originals.json",
     "_vendored_review.html", "_vendored_review.ko.html", "_match_state.json", "_match_carry.json",
@@ -240,7 +240,7 @@ def _parse_output(raw: Any, index: int) -> Output:
     path = _str(_require(raw, "path", where), f"{where}.path")
     return Output(role, path,
                   _str(_require(raw, "sha256", where), f"{where}.sha256").lower(), size,
-                  raw.get("sensitive") is True or role in SENSITIVE_ROLES or path.endswith(SENSITIVE_SUFFIXES))
+                  raw.get("sensitive") is True or role in SENSITIVE_ROLES or path.lower().endswith(SENSITIVE_SUFFIXES))
 
 
 def _parse_caller_config(raw: Any) -> CallerConfig | None:
