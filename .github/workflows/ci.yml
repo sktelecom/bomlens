@@ -1274,6 +1274,7 @@ jobs:
       - name: Capture guide screenshots
         run: npm run capture:ui
       - name: Capture the README hero screenshots
+        if: ${{ !cancelled() }}
         run: npm run demo:record
       - name: Upload regenerated guide screenshots
         if: always()
