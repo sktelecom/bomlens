@@ -73,7 +73,7 @@ docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
 
 파일 단위 전체 일치만 컴포넌트가 됩니다. 부분(스니펫) 일치는 노이즈가 커서 제외하므로 보고서가 깔끔하게 유지됩니다.
 
-![vendored 표시와 일치도가 달린 컴포넌트 표](../images/web-ui-vendored-badge-ko.png)
+![vendored 표시와 버전, 라이선스가 보이는 컴포넌트 표](../images/web-ui-vendored-badge-ko.png)
 
 ## 엔드포인트와 제한
 
