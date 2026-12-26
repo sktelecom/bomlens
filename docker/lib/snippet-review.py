@@ -15,7 +15,7 @@ Usage:
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
   snippet-review.py state <review.json> [--decisions d.json]
   snippet-review.py validate <decisions.json> [--review review.json]
-  snippet-review.py resolve <review.json> --entry e.json [--at <timestamp>]    (exit 2: it matches no item;
+  snippet-review.py resolve <review.json> --entry e.json [--at <timestamp>]    (exit 3: it matches no item;
                                                                                   without --at the entry keeps its own `at`)
   snippet-review.py carry <review.json> --from <earlier decisions.json> [--decisions d.json] --source-id <id>
   snippet-review.py merge <decisions.json> <new.json>    (new entries are cleaned as the web server does; the ones dropped are listed)
@@ -1302,7 +1302,7 @@ def cmd_resolve(args):
     full, item = resolve_decision(clean, items)
     if item is None:
         print("[snippet-review] the decision does not match any item of this scan", file=sys.stderr)
-        return 2
+        return 3
     if args.at:
         full["at"] = args.at
     return dump({"entry": full, "item": item})

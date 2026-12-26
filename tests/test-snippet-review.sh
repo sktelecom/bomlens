@@ -602,7 +602,7 @@ echo '{"a":1}' > "$TMP/eq-obj.json"
 python3 "$TOOL" validate "$TMP/eq-obj.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
 [ "$rc" != 0 ] && grep -q "not a list of decisions" "$TMP/eq.err" && pass "validate refuses a file that is not a list" || fail "validate on an object" "rc=$rc"
 
-# resolve: the entry completed against its item, exit 2 when nothing matches
+# resolve: the entry completed against its item, exit 3 when nothing matches
 echo "{\"component\":\"$BAR\",\"decision\":\"add\",\"reason\":\"used\",\"carried_from\":\"x\",\"junk\":1}" > "$TMP/eq-entry.json"
 python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry.json" --at 2026-12-26T00:00:00Z > "$TMP/eq-res.json" 2>/dev/null; rc=$?
 [ "$rc" = 0 ] && jq -e --arg k "$BAR" '.item.key == $k and .entry.at == "2026-12-26T00:00:00Z" and .entry.files == [{"key":"cc33:10-60","alt":""}]
@@ -610,13 +610,13 @@ python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry.json" --at 2026-12
     && pass "resolve returns the entry pinned to its item's files, with the time given" || fail "resolve" "rc=$rc $(cat "$TMP/eq-res.json")"
 echo '{"component":"pkg:x/other","decision":"coincidence"}' > "$TMP/eq-entry2.json"
 python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry2.json" >/dev/null 2>&1; rc=$?
-[ "$rc" = 2 ] && pass "resolve exits 2 when the decision matches no item" || fail "resolve no match" "rc=$rc"
+[ "$rc" = 3 ] && pass "resolve exits 3 when the decision matches no item" || fail "resolve no match" "rc=$rc"
 echo '{"component":"x","decision":"add"}' > "$TMP/eq-entry3.json"
 python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry3.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
 [ "$rc" = 1 ] && grep -q "missing_reason" "$TMP/eq.err" && pass "resolve exits 1 with the code for an incomplete decision" || fail "resolve incomplete" "rc=$rc"
 printf '{"component":"%s","decision":"coincidence","files":[{"key":"gone:1-2","alt":""}]}' "$BAR" > "$TMP/eq-entry4.json"
 python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry4.json" >/dev/null 2>&1; rc=$?
-[ "$rc" = 2 ] && pass "resolve exits 2 for a decision pinned to files this scan does not have" || fail "resolve pinned" "rc=$rc"
+[ "$rc" = 3 ] && pass "resolve exits 3 for a decision pinned to files this scan does not have" || fail "resolve pinned" "rc=$rc"
 
 # carry: what an earlier scan's decisions do here
 cat > "$TMP/eq-prev.json" <<JSON
