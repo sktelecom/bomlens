@@ -71,19 +71,20 @@ print(result.manifest.run_status, result.output_dir)
 
 ### 실행 결과에는 무엇이 들어 있나
 
-`RunResult`의 필드는 다음과 같습니다. `as_metadata()`는 `mode`, `contract_version`, `run_status`, 실행 계획 필드, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`을 사전으로 돌려줍니다.
+`RunResult`의 필드는 다음과 같습니다. `as_metadata()`는 `mode`, `contract_version`, `run_status`, 실행 계획 필드, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`, `review_action`, `previous_decisions_sha256`을 사전으로 돌려줍니다.
 
 | 필드 | 뜻 |
 |---|---|
-| `mode` | `source` 또는 `image` |
+| `mode` | `source`, `image`, `review`([일치 검토](#일치-검토-실행)) 중 하나 |
 | `output_dir` | 출력 파일이 있는 폴더 |
 | `manifest` | 검사를 마친 결과 매니페스트(`EngineResult`). 엔진이 쓰지 않았으면 `None` |
 | `plan_status`, `plan_reason` | 실행 계획의 상태와, `ok`가 아닐 때의 사유 |
 | `detected_ecosystem` | 실행 계획이 감지한 생태계 |
 | `source_restored` | 1단계가 강제 종료된 뒤 소스 복원이 실행되었는지(실행하지 않았으면 `None`) |
-| `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔) |
+| `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔), `review`(일치 검토) |
 | `dropped_plan_env` | 실행 계획에 있었지만 실행기가 버린 환경변수 이름 |
-| `match_decisions_sha256` | 2단계에 넘긴 판정 파일(`match_decisions`)의 sha256. 없으면 `None` |
+| `match_decisions_sha256` | 2단계에 넘긴 판정 파일(`match_decisions`)이나 일치 검토가 읽은 판정 파일의 sha256. 없으면 `None` |
+| `review_action`, `previous_decisions_sha256` | 일치 검토의 동작과, `carry`가 읽은 이전 판정 파일의 sha256. 그 밖에는 `None` |
 | `caller_config`, `image_read_error` | 위에서 설명했습니다 |
 | `contract_version`, `timed_out`, `oom_killed` | 읽기 전용 속성. 매니페스트의 계약 버전, 그리고 어느 단계가 시간 초과 또는 메모리 부족으로 멈췄는지 |
 
@@ -91,13 +92,15 @@ print(result.manifest.run_status, result.output_dir)
 
 ## 명령줄에서 실행
 
-`bomlens-runner`는 하위 명령 `source` 또는 `image`를 받고, 나머지 설정은 JSON 정책 파일에서 읽습니다. 두 하위 명령 모두 `--policy`, `--scan-id`, `--scan-dir`, `--project`, `--version`이 필수입니다. 여기서 `--version`은 프로젝트의 버전이며, 패키지의 버전은 `bomlens-runner --version`이 출력합니다.
+`bomlens-runner`는 하위 명령 `source`, `image`, `review` 중 하나를 받고, 나머지 설정은 JSON 정책 파일에서 읽습니다. 모든 하위 명령에 `--policy`, `--scan-id`, `--scan-dir`이 필수이고, `source`와 `image`에는 `--project`와 `--version`도 필수입니다. 여기서 `--version`은 프로젝트의 버전이며, 패키지의 버전은 `bomlens-runner --version`이 출력합니다.
 
 ```bash
 bomlens-runner source --policy policy.json --scan-id s1 --scan-dir /workspace/s1 \
     --source /workspace/s1/src --project app --version 1.0
 bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 \
     --target alpine:3.20 --project alpine --version 3.20
+bomlens-runner review --policy policy.json --scan-id s3 --scan-dir /workspace/s1 \
+    --result-dir /workspace/s1/bomlens/out --action apply --decisions /workspace/s1/decisions.json
 ```
 
 | 옵션 | 뜻 |
@@ -106,6 +109,8 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `--no-fetch-license` | `source` 전용. Python 호출의 `fetch_license=False`와 같습니다 |
 | `--match-decisions` | `source` 전용. 작업 공간 루트 아래의 판정 파일. Python 호출의 `match_decisions`와 같습니다 |
 | `--target` | `image` 전용, 필수. 이미지 참조 |
+| `--result-dir`, `--action` | `review` 전용, 필수. [`run_match_review`](#일치-검토-실행)의 `result_dir`와 `action`입니다 |
+| `--decisions`, `--previous-decisions`, `--source-id` | `review` 전용. `run_match_review`의 `decisions`, `previous_decisions`, `carry_source_id`이며, 두 파일은 작업 공간 경로로 줍니다 |
 | `--api`, `--token-file`, `--ca-file` | Kubernetes 전용. 클러스터 안 주소가 아닌 API 주소(예: `http://127.0.0.1:8001`의 `kubectl proxy`), 베어러 토큰 파일, CA 파일입니다. 토큰 파일과 CA 파일은 `--api`와 함께 줄 때만 읽습니다. 정책이 Docker를 가리키면 셋 모두 거부합니다 |
 
 명령은 표준 출력에 JSON 객체 하나를 출력합니다. `output_dir`과 `RunResult.as_metadata()`의 필드이며, 실행이 오류로 끝나면 `{"error": "<예외 이름>", "message": "..."}`입니다. 컨테이너 출력은 `[stage] line` 형식으로 표준 오류에 나갑니다. `SIGTERM`과 `SIGINT`는 `cancel` 함수처럼 스캔을 취소합니다. 종료 코드는 실행이 `succeeded` 또는 `succeeded_degraded`로 끝나면 0이고, 그 밖의 상태이거나 실행기나 정책 파일이 오류를 내면(읽을 수 없는 정책 파일, 실행기가 모르는 키, 읽을 수 없는 토큰 파일) 1입니다. 필수 옵션이 빠진 것 같은 명령줄 사용 오류는 2입니다.
@@ -136,7 +141,7 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `grype_db` | 선택 사항이며 `deep_cve`와 함께 씁니다. grype DB가 든 볼륨을 2단계에 읽기 전용으로 마운트해 이미지의 DB 대신 읽습니다. DB를 내려받을 수 없는 망에서 씁니다. `grype db update`가 만드는 폴더(`GRYPE_DB_CACHE_DIR`)이고 `uid`가 읽을 수 있어야 합니다(grype는 소유자 전용으로 만들므로 `chmod -R a+rX`). `grype_db_subpath`로 그 안의 폴더를 지정합니다 |
 | `trivy_db_subpath` | 선택 사항. `trivy_db` 볼륨 안에서 DB가 든 폴더 |
 | `stage1_repositories`, `stage1_image_prefix` | 1단계 이미지를 받을 수 있는 곳(기본값 `ghcr.io/cdxgen/`). 미러 접두어를 주면 기본값 대신 그 접두어만 허용하고, `MODE=PLAN`에 `CDXGEN_IMAGE_PREFIX`로 넘깁니다 |
-| `limits`, `timeouts` | 컨테이너별 메모리, CPU, `/tmp` 크기와, 컨테이너별 시간 제한 및 이미지 pull 시간 제한. 1단계는 Python 의존성을 `/tmp` 아래에 설치하므로, 큰 휠(CUDA 라이브러리를 포함한 torch 등)을 받는 프로젝트는 기본값 8 GiB인 `tmp_bytes`보다 훨씬 큰 공간이 필요할 수 있습니다. 이를 넘으면 Kubernetes가 1단계를 축출하고 SBOM에는 `disk-space`가 기록됩니다. `mount`(기본 120초)는 `caller_mounts`에 Secret이 있는 1단계가 쿠버네티스에서 볼륨을 기다리는 시간입니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). 다른 제한 시간과 같이 10~21600초 범위입니다 |
+| `limits`, `timeouts` | 컨테이너별 메모리, CPU, `/tmp` 크기와, 컨테이너별 시간 제한 및 이미지 pull 시간 제한. 1단계는 Python 의존성을 `/tmp` 아래에 설치하므로, 큰 휠(CUDA 라이브러리를 포함한 torch 등)을 받는 프로젝트는 기본값 8 GiB인 `tmp_bytes`보다 훨씬 큰 공간이 필요할 수 있습니다. 이를 넘으면 Kubernetes가 1단계를 축출하고 SBOM에는 `disk-space`가 기록됩니다. `mount`(기본 120초)는 `caller_mounts`에 Secret이 있는 1단계가 쿠버네티스에서 볼륨을 기다리는 시간입니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). `review`(기본 300초)는 [일치 검토](#일치-검토-실행)의 제한 시간입니다. 다른 제한 시간과 같이 10~21600초 범위입니다 |
 | `uid`, `gid` | 실행 계획, 2단계, 이미지 스캔 컨테이너를 실행할 사용자이자, 1단계가 쓴 파일의 소유자(`HOST_UID`/`HOST_GID`). 실행기 자신의 사용자를 주세요. 실행기가 컨테이너용으로 쓰는 파일은 소유자만 읽을 수 있습니다 |
 | `read_only_root`, `stage1_read_only_root` | 컨테이너(뒤의 것은 1단계)를 읽기 전용 루트 파일 시스템으로 실행할지. 둘 다 기본값은 `True`입니다 |
 | `root_capabilities` | root로 실행하는 컨테이너가 나머지를 모두 버린 뒤에도 유지하는 capability. 기본값은 `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`입니다 |
@@ -232,6 +237,40 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 - Docker에서는 실행기가 얻은 값과 주소의 호스트를 가리며, 호스트는 IDNA(퓨니코드) 형태도 가립니다([1단계 로그](#1단계-로그) 참고). 컨테이너가 있는 동안에는 값이 컨테이너 설정에 들어 있어, 데몬에서 `docker inspect`를 실행할 수 있는 사람은 값을 읽을 수 있습니다. `NVD_API_KEY`와 같습니다.
 - 매니페스트에는 매칭 서비스의 주소를 적지 않습니다. 다만 `BOMLENS_KEEP_MATCHES`가 남기는 원본 결과(`_vendored_raw.json`, 역할 `vendored.raw`, `sensitive` 표시)는 서비스의 응답을 그대로 담으므로 `file_url` 값에 서비스 주소가 들어 있을 수 있습니다. 주소를 보여도 되는 곳에만 넘깁니다.
 
+## 일치 검토 실행
+
+`run_match_review`는 일치 파일을 남긴 소스 스캔(`IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES`, [소스 일치 검토](#소스-일치-검토))이 끝난 뒤, 그 결과를 대상으로 소스 일치 검토 동작 하나를 실행합니다. 엔진 이미지의 컨테이너 하나(`MODE=REVIEW`, [엔진 계약](engine-contract.ko.md#검토-모드))를 `engine-review` 레이블로 실행합니다. 네트워크가 없고 루트 파일 시스템은 읽기 전용이며, 정책의 `uid`로 최대 `timeouts.review`초(기본 300초) 동안 돕니다. 호출할 때마다 컨테이너 하나를 쓰므로, 판정할 때마다 상태가 필요한 프로그램은 매번 판정 파일 전체를 주고 `state`를 호출합니다. `run_apply_decisions`는 동작이 `apply`인 `run_match_review`입니다.
+
+```python
+from bomlens_runner import read_output, run_match_review
+
+review = run_match_review(policy, backend, action="state", scan_id="a1b2c3-r1",
+                          scan_dir=Path("/workspace/a1b2c3"), result_dir=result.output_dir,
+                          decisions=Path("/workspace/a1b2c3/decisions.json"))
+state = read_output(review.output_dir, review.manifest.output("match-review.state")).document
+```
+
+| 동작 | 받는 값 | 돌려주는 것(역할) |
+|---|---|---|
+| `apply` | `decisions` 필수 | 판정을 반영한 스캔의 SBOM(`sbom.cyclonedx.reviewed`)과 남은 항목 수(`match-review.counts`) |
+| `state` | `decisions` 선택(없으면 아무 판정도 하기 전의 상태) | 모든 항목의 상태(`match-review.state`) |
+| `validate` | `decisions` 필수 | 첫 오류에서 멈추지 않고 모든 항목을 위치와 고정 코드로 검사한 결과(`match-review.validation`) |
+| `carry` | `previous_decisions`(이전 스캔의 판정)와 `carry_source_id` 필수, `decisions`(이번 스캔의 판정) 선택 | `carried_from`이 붙은 넘겨받은 항목과, 넘겨받지 못한 모든 항목과 사유 코드(`match-review.carry`) |
+
+| 인수 | 뜻 |
+|---|---|
+| `action` | `apply`, `state`, `validate`, `carry` 중 하나(`REVIEW_ACTIONS`) |
+| `scan_id` | 스캔과 같습니다. 실행기는 같은 id로 이전에 호출했다가 남은 것을 지우므로, 검토마다 따로 id를 줍니다. id가 다른 검토는 동시에 실행할 수 있습니다 |
+| `scan_dir` | 작업 공간 루트 아래의 폴더. 실행기는 검토 파일을 `scan_dir/bomlens-review/<scan_id>/`에 두고 그 폴더를 새로 만들므로, id가 다른 검토는 서로의 파일을 건드리지 않습니다. 스캔의 `scan_dir`를 그대로 써도 되며, 그 안의 `bomlens/`는 건드리지 않습니다 |
+| `result_dir` | 스캔의 출력 폴더(`run_source_scan`이 돌려준 `RunResult.output_dir`). 작업 공간 루트 아래에 있고 경로에 심볼릭 링크가 없어야 합니다. `scan_dir/bomlens-review/` 안에 있거나 그 폴더를 담고 있으면 거부합니다 |
+| `decisions`, `previous_decisions` | 작업 공간 경로나 바이트. `match_decisions`와 같은 방식으로 검사합니다. `validate`에서는 파일만 검사합니다(작업 공간 아래의 일반 파일, 링크 없음, 8 MiB 이하). UTF-8이 아니거나 JSON이 아니거나 목록이 아닌 파일은 엔진이 검증 문서의 `file_error`로 알립니다 |
+| `carry_source_id` | `carry` 전용. 영문자, 숫자, `.`, `_`, `:`, `-` 1~200자이며 `carried_from`에 적힙니다 |
+| `on_log`, `cancel` | 스캔과 같습니다 |
+
+실행기는 스캔의 매니페스트를 읽고, 다음 경우에 `ContractError`로 거부합니다. 계약 1.7.0보다 이전인 경우, 소스 스캔의 결과가 아닌 경우(`input.kind`가 `source`가 아님), 검토 입력을 하나의 접두어로 된 `<prefix>_bom.json`, `<prefix>_vendored_raw.json`, `<prefix>_vendored_review.json`이 아닌 다른 파일로 적은 경우입니다. 동작에 필요한 출력은 `read_output`으로 읽으므로, 크기나 sha256이 매니페스트와 다르거나 링크인 파일은 컨테이너를 시작하기 전에 거부됩니다. 정책에 `uid`가 없거나 `uid`가 0이면 `PolicyError`로 거부합니다. `vendored.raw`가 없는 스캔(`apply`)이나 `match-review.queue`가 없는 스캔(`state`, `carry`)은 `PolicyError`로 거부합니다. `validate`는 목록이 있으면 `applies`를 위해 함께 받습니다. 실행기는 검사한 바이트와 판정 파일을 `scan_dir/bomlens-review/<scan_id>/inputs/`에 정해진 이름과 모드 `0600`으로 쓰고, 스캔의 판정 파일 사본처럼 `uid`에게 넘깁니다(실행기는 root나 `uid`로 실행합니다). 그 폴더는 읽기 전용으로 마운트하며 엔진은 다른 경로를 읽지 않습니다. 출력은 `RunResult.output_dir`(`scan_dir/bomlens-review/<scan_id>/out/`)에 모드 `0600`으로 있으며 `read_output`으로 읽습니다. `match-review.state`와 `match-review.carry`에는 `sensitive` 표시가 붙습니다.
+
+실행기는 검토의 매니페스트가 다음 중 하나이면 `ContractError`를 냅니다. 계약 1.7.0보다 이전인 엔진(`MODE=REVIEW`가 없는 이미지)이 쓴 경우, `MODE=REVIEW`로 쓰지 않은 경우, `match-<action>` 단계가 없는 경우(실행이 실패했을 때는 제외), 그 단계에 실행기가 준 것과 다른 판정 파일이 적힌 경우, 단계가 `ok`인데 동작의 출력이 없는 경우입니다. 스캔에 해당하는 판정이 하나도 없는 `apply`는 단계가 `skipped`(`no_match`), 실행이 `succeeded_degraded`이며 검토한 SBOM을 쓰지 않습니다. 검토는 스캔 자신의 결과를 바꾸지 않습니다.
+
 ## 1단계 로그
 
 실행기는 1단계 출력의 끝부분을 출력 폴더의 `bomlens-stage1.log`에 씁니다. 마지막 2 MiB를 그 안의 첫 온전한 줄부터 씁니다. 2단계는 이 파일로 실패 사유를 판단하고, 파일은 결과와 함께 보관됩니다. 실행기는 줄마다 보관하기 전, 그리고 `on_log`에 넘기기 전에 가리므로, 가리지 않은 사본은 어디에도 쓰지 않습니다. 2 MiB로 자르는 일은 가린 뒤에 하므로 값의 일부나 `***`의 일부가 남지 않습니다. 단계의 `start_error`와 "stage 1 did not start" 줄도 같습니다. 백엔드는 출력을 64 KiB씩 읽고, 더 긴 줄은 가리기 전에 1 MiB 안팎까지 이어 붙입니다. 그보다 긴 줄은 1 MiB 안팎의 조각으로 넘기며, 자르는 자리 근처에 공백이나 탭이 있으면 그 뒤에서 자릅니다. 이렇게 잘린 자리에 걸친 값과 두 줄에 걸쳐 나뉜 값은 찾지 못합니다. 다음을 `***`로 바꿉니다.
@@ -295,7 +334,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 | 라벨 | 값 |
 |---|---|
 | `app.kubernetes.io/part-of` | `bomlens-engine` |
-| `app.kubernetes.io/component` | `engine-plan`, `engine-stage1`, `engine-restore`, `engine-stage2`, `engine-image`, `engine-chown` |
+| `app.kubernetes.io/component` | `engine-plan`, `engine-stage1`, `engine-restore`, `engine-stage2`, `engine-image`, `engine-chown`, `engine-review` |
 | `bomlens.engine/network` | 1단계와 이미지 스캔(그리고 `stage2_network`를 켠 2단계)은 `egress`, 나머지는 `none` |
 | `bomlens.engine/scan` | 스캔 id |
 

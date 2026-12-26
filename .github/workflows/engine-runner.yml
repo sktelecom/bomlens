@@ -18,6 +18,8 @@ on:
       - "docker/lib/make-plan.sh"
       - "docker/lib/engine-result.sh"
       - "docker/lib/match-decisions.sh"
+      - "docker/lib/match-review.sh"
+      - "docker/lib/snippet-review.py"
       - "docker/lib/identify-vendored.sh"
       - "docker/lib/source-detect.sh"
       - "docker/entrypoint.sh"

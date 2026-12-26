@@ -205,7 +205,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 
 | 환경 변수 | 필수 | 기본값 | 설명 |
 |-----------|------|--------|------|
-| `MODE` | X | `POSTPROCESS` | 분석 모드: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, 또는 `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN`(소스 스캔의 실행 계획 작성, [엔진 계약](engine-contract.ko.md#실행-계획) 참조), `UI`(웹 UI 시작). AI 모드, 병합 모드, `FIRMWARE`는 아래의 입력 변수가 필요하고, `AIBOM`과 `FIRMWARE`는 각각 `bomlens-aibom`, `bomlens-firmware` 이미지가 필요합니다. `bomlens.sh`가 이를 대신 준비합니다. 지정하지 않으면 출력 디렉터리에 이미 있는 SBOM을 후처리만 하므로, 실제로 무언가를 스캔하려면 명시적으로 지정해야 한다. |
+| `MODE` | X | `POSTPROCESS` | 분석 모드: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, 또는 `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN`(소스 스캔의 실행 계획 작성, [엔진 계약](engine-contract.ko.md#실행-계획) 참조), `REVIEW`(끝난 스캔의 파일로 소스 일치 검토 동작 하나 실행, [엔진 계약](engine-contract.ko.md#검토-모드) 참조), `UI`(웹 UI 시작). AI 모드, 병합 모드, `FIRMWARE`는 아래의 입력 변수가 필요하고, `AIBOM`과 `FIRMWARE`는 각각 `bomlens-aibom`, `bomlens-firmware` 이미지가 필요합니다. `bomlens.sh`가 이를 대신 준비합니다. 지정하지 않으면 출력 디렉터리에 이미 있는 SBOM을 후처리만 하므로, 실제로 무언가를 스캔하려면 명시적으로 지정해야 한다. |
 | `ANALYZE_SBOM` | `ANALYZE`일 때 | - | 검증하고 분석할 SBOM의 컨테이너 안 경로(CycloneDX JSON 또는 XML, SPDX JSON 또는 tag-value, 또는 Yocto 빌드가 만드는 `.spdx.tar.zst`). 없으면 `ANALYZE_SBOM not found`로 멈춤 |
 | `MODEL_ID` | `AIBOM`일 때 | - | Hugging Face 모델 id. 예: `org/name` |
 | `DATASET_REF` | `DATASET`일 때 | - | 설명할 데이터셋. Hugging Face는 `hf:<id>`, 아니면 Figshare 참조 |

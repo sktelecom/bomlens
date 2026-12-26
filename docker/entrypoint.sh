@@ -35,6 +35,7 @@ unset _test_var
 #   - ANALYZE     : validate + convert a supplier SBOM -> conformance + risk report
 #   - MERGE       : combine several CycloneDX SBOMs (layered server delivery)
 #   - DIFF        : compare two already-generated AI-model SBOMs (drift report)
+#   - REVIEW      : one action of a source match review on a finished scan's files
 #   - POSTPROCESS : consume an already-generated SBOM
 # then runs the common pipeline: normalize -> notice -> security -> sign.
 # ========================================================
@@ -143,6 +144,21 @@ if [ "$SCAN_MODE" = "DIFF" ]; then
     OUT="/host-output/${DIFF_OUT_NAME:-model-diff.json}"
     python3 "$LIBDIR/diff-ai-model.py" "$DIFF_OLD" "$DIFF_NEW" "$OUT"
     exit $?
+fi
+
+# --- REVIEW mode: one action of a source match review (apply the decisions
+# to the SBOM, the state of every item, the check of a decisions file, or the
+# carry of an earlier scan's decisions) on the files of a finished scan, given
+# under fixed names in a read-only folder. No project metadata, and before the
+# stale-artifact cleanup below, which must not touch the scan's files. See
+# match-review.sh.
+if [ "$SCAN_MODE" = "REVIEW" ]; then
+    # shellcheck source=docker/lib/match-review.sh
+    . "$LIBDIR/match-review.sh"
+    ARTIFACTS=()
+    _review_rc=0
+    match_review_run || _review_rc=$?
+    exit "$_review_rc"
 fi
 
 if [ -z "$PROJECT_NAME" ] || [ -z "$PROJECT_VERSION" ]; then

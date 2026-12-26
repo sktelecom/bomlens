@@ -1676,6 +1676,134 @@ carry_schema="$(jq -r '."$defs".carry_reason.enum[]' "$REVIEW_SCHEMA" | sort -u)
 for r in $carry_schema; do grep -q "\`$r\`" "$DOC" || echo "$r"; done > "$WORK/undocumented-carry"
 [ ! -s "$WORK/undocumented-carry" ] && pass "the contract page names every notCarried reason" || fail "carry reasons missing from the contract page" "$(cat "$WORK/undocumented-carry")"
 
+echo "== MODE=REVIEW: a match review on a finished scan's files =="
+# The queue, raw result and decisions of the documents above, under the fixed names the review reads.
+RVI="$WORK/review-in"; mkdir -p "$RVI"
+cp "$RV/raw.json" "$RVI/vendored_raw.json"; cp "$RV/review.json" "$RVI/vendored_review.json"
+cp "$RV/prev.json" "$RVI/previous-decisions.json"
+printf '[{"component":"pkg:github/acme/libbar","decision":"ours","reason":"written here"},{"decision":"add","reviewer":"kim-x9"}]\n' \
+    > "$RVI/decisions.json"
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,metadata:{component:{type:"application",name:"demo",version:"1.0"}},
+    components:[("libfoo","libbar") as $n | {type:"library",name:$n,version:"1",purl:"pkg:github/acme/\($n)@1",
+    properties:[{name:"bomlens:identifiedBy",value:"scanoss"}]}]}' > "$RVI/bom.json"
+review_run() {  # review_run <case> <action> [VAR=value ...]: the output folder
+    local d="$WORK/review-$1" action="$2"; shift 2
+    rm -rf "$d"; mkdir -p "$d"
+    printf '{}' > "$d/demo_1.0_bom.json"
+    ( cd "$d" && env MODE=REVIEW BOMLENS_REVIEW_ACTION="$action" BOMLENS_REVIEW_PREFIX=demo_1.0 \
+        BOMLENS_REVIEW_INPUT_DIR="$RVI" BOMLENS_REVIEW_SOURCE_ID=scan-1 HOST_OUTPUT_DIR="$d" \
+        BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" PROJECT_NAME=demo PROJECT_VERSION=1.0 BOMLENS_ARTIFACT_CLEANUP=1 \
+        "$@" bash "$ENTRY" ) > "$d.log" 2>&1
+    printf '%s' "$d"
+}
+for pair in apply:_bom.reviewed.json:sbom.cyclonedx.reviewed:false state:_match_state.json:match-review.state:true \
+            validate:_match_validation.json:match-review.validation:false carry:_match_carry.json:match-review.carry:true; do
+    IFS=: read -r act suf role sens <<<"$pair"
+    D="$(review_run "$act" "$act")"
+    got="$(jq -c --arg r "$role" '[.run.status, .input.kind, .input.mode, ([.steps[].id] | join(",")), (.steps[0].status),
+        ((.steps[0].counts // {}) | length > 0), ([.outputs[] | select(.role == $r) | .path, (.sensitive // false)])]' \
+        "$D/bomlens-result.json" 2>/dev/null)"
+    [ "$got" = "[\"succeeded\",\"sbom\",\"REVIEW\",\"match-$act\",\"ok\",true,[\"demo_1.0$suf\",$sens]]" ] \
+        && pass "REVIEW $act: step match-$act with counts, output $role (sensitive $sens)" || fail "REVIEW $act" "$got $(tail -3 "$D.log")"
+    [ -f "$D/demo_1.0_bom.json" ] && pass "REVIEW $act ends before the stale-artifact cleanup" \
+        || fail "REVIEW $act removed the scan's files"
+    [ -z "$(vocab_violations "$D/bomlens-result.json")" ] && pass "REVIEW $act: the step and reason are documented" \
+        || fail "REVIEW $act vocabulary" "$(vocab_violations "$D/bomlens-result.json")"
+    if [ -n "$JSPY" ]; then
+        err="$(schema_errors "$D/bomlens-result.json")"
+        [ -z "$err" ] && pass "REVIEW $act: the manifest validates" || fail "REVIEW $act schema" "$err"
+        if [ "$act" != apply ]; then
+            "$JSPY" - "$REVIEW_SCHEMA" "$D/demo_1.0$suf" "${role#match-review.}" <<'PY' \
+                && pass "REVIEW $act: the document validates against its definition" || fail "REVIEW $act document schema"
+import json, sys
+import jsonschema
+schema = json.load(open(sys.argv[1])); s = {k: v for k, v in schema.items() if k != "anyOf"}; s["$ref"] = "#/$defs/" + sys.argv[3]
+errs = list(jsonschema.Draft202012Validator(s).iter_errors(json.load(open(sys.argv[2]))))
+[print(e.message[:200]) for e in errs[:3]]; sys.exit(1 if errs else 0)
+PY
+        fi
+    fi
+    ! grep -q 'kim-x9' "$D.log" && pass "REVIEW $act: a decision's text is not printed" || fail "REVIEW $act printed a decision"
+    modes="$(jq -r '.outputs[].path' "$D/bomlens-result.json" | while read -r f; do
+        printf '%s ' "$(stat -c %a "$D/$f" 2>/dev/null || stat -f %Lp "$D/$f")"; done)"
+    [ -n "$modes" ] && [ -z "$(tr -d ' ' <<<"${modes//600/}")" ] && pass "REVIEW $act: every output is mode 0600" \
+        || fail "REVIEW $act output modes" "$modes"
+done
+# A decision's reason and declared name never reach the log, in apply, state or carry.
+cp -r "$RVI" "$WORK/review-in-leak"
+printf '[{"component":"pkg:github/acme/libbar","decision":"ours","reason":"secret-reason-q7"},{"component":"pkg:github/acme/libfoo","decision":"declared","declared_as":"inner-name-z3"}]\n' \
+    > "$WORK/review-in-leak/decisions.json"
+cp "$WORK/review-in-leak/decisions.json" "$WORK/review-in-leak/previous-decisions.json"
+for act in apply state carry; do
+    D="$(review_run "leak-$act" "$act" BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-leak")"
+    [ "$(jq -r '.steps[0].status' "$D/bomlens-result.json")" = ok ] && ! grep -qE 'secret-reason-q7|inner-name-z3' "$D.log" \
+        && pass "REVIEW $act: no decision reason or declared name in the log" || fail "REVIEW $act log" "$(cat "$D.log")"
+done
+grep -q 'left out (ours)' "$WORK/review-leak-apply.log" && pass "REVIEW apply names a component left out by its decision" \
+    || fail "REVIEW apply left-out line" "$(cat "$WORK/review-leak-apply.log")"
+# validate reports a file that is not UTF-8, JSON or a list in its document.
+for c in "not_utf8:\xff\xfe[]" "not_json:[{" 'not_a_list:{"a":1}'; do
+    cp -r "$RVI" "$WORK/review-in-${c%%:*}"; printf "${c#*:}" > "$WORK/review-in-${c%%:*}/decisions.json"
+    D="$(review_run "file-${c%%:*}" validate BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-${c%%:*}")"
+    [ "$(jq -c '[.run.status, .steps[0].status]' "$D/bomlens-result.json")" = '["succeeded","ok"]' ] \
+        && jq -e --arg c "${c%%:*}" '.ok == false and .file_error == $c and .entries == []' "$D/demo_1.0_match_validation.json" >/dev/null \
+        && jq -e --arg c "${c%%:*}" '.steps[0].counts.file_errors == 1 and .steps[0].detail == "the decisions file is not valid: \($c)"' \
+            "$D/bomlens-result.json" >/dev/null \
+        && pass "REVIEW validate reports ${c%%:*} in its document" || fail "REVIEW validate ${c%%:*}" "$(cat "$D.log")"
+    if [ -n "$JSPY" ]; then
+        "$JSPY" - "$REVIEW_SCHEMA" "$D/demo_1.0_match_validation.json" <<'PY' && pass "REVIEW validate ${c%%:*}: the document validates" || fail "REVIEW validate ${c%%:*} schema"
+import json, sys
+import jsonschema
+schema = json.load(open(sys.argv[1])); s = {k: v for k, v in schema.items() if k != "anyOf"}; s["$ref"] = "#/$defs/validation"
+sys.exit(1 if list(jsonschema.Draft202012Validator(s).iter_errors(json.load(open(sys.argv[2])))) else 0)
+PY
+    fi
+done
+# Only later marks apply: the step says so.
+cp -r "$RVI" "$WORK/review-in-later"; printf '[{"component":"pkg:github/acme/libbar","decision":"later","reviewer":"a"}]' > "$WORK/review-in-later/decisions.json"
+D="$(review_run later apply BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-later")"
+[ "$(jq -c '[.steps[0].status, .steps[0].reason]' "$D/bomlens-result.json")" = '["skipped","no_match"]' ] \
+    && jq -r '.steps[0].detail' "$D/bomlens-result.json" | grep -q 'only later marks' \
+    && pass "REVIEW apply with only later marks says so on its step" || fail "REVIEW apply later" "$(jq -c '.steps' "$D/bomlens-result.json")"
+MDS3="$(sha256sum < "$RVI/decisions.json" | cut -d' ' -f1)"
+jq -e '.steps[0].counts.file_errors == 0 and .steps[0].detail == null' "$WORK/review-validate/bomlens-result.json" >/dev/null \
+    && pass "REVIEW validate of a list: file_errors 0 and no detail" || fail "REVIEW validate counts" "$(jq -c '.steps' "$WORK/review-validate/bomlens-result.json")"
+[ "$(jq -r '.steps[0].match_decisions | "\(.sha256) \(.applied)"' "$WORK/review-apply/bomlens-result.json")" = "$MDS3 true" ] \
+    && pass "REVIEW names the decisions file it read by sha256 on its step" || fail "REVIEW match_decisions"
+jq -e '.entries == [] or all(.entries[]; .carried_from == "scan-1")' "$WORK/review-carry/demo_1.0_match_carry.json" >/dev/null \
+    && pass "REVIEW carry marks each carried decision with BOMLENS_REVIEW_SOURCE_ID" || fail "REVIEW carry source id"
+# No decision applies: skipped (no_match), succeeded_degraded, nothing written.
+cp -r "$RVI" "$WORK/review-in-none"; printf '[{"component":"pkg:x/none","decision":"ours","reason":"r"}]' > "$WORK/review-in-none/decisions.json"
+D="$(review_run none apply BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-none")"
+[ "$(jq -c '[.run.status, .steps[0].status, .steps[0].reason, .steps[0].match_decisions.applied, [.outputs[].role]]' "$D/bomlens-result.json")" \
+    = '["succeeded_degraded","skipped","no_match",false,[]]' ] \
+    && pass "REVIEW apply with no decision that holds: skipped (no_match), the run succeeded_degraded" \
+    || fail "REVIEW apply none" "$(jq -c '[.run, .steps]' "$D/bomlens-result.json")"
+# A file that is not a decisions list fails the run.
+cp -r "$RVI" "$WORK/review-in-bad"; printf '{"a":1}' > "$WORK/review-in-bad/decisions.json"
+D="$(review_run bad apply BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-bad")"
+[ "$(jq -c '[.run.status, .steps[0].status]' "$D/bomlens-result.json")" = '["failed","failed"]' ] \
+    && pass "REVIEW apply of a file that is not a decisions list fails the run" || fail "REVIEW apply bad" "$(jq -c '.steps' "$D/bomlens-result.json")"
+# What is refused: a link in the input folder or as the folder, a path with .., a prefix that is a path,
+# a missing input, an unknown action. Nothing outside the folder is read.
+cp -r "$RVI" "$WORK/review-in-link"; rm "$WORK/review-in-link/decisions.json"
+ln -s "$RVI/decisions.json" "$WORK/review-in-link/decisions.json"
+ln -sfn "$RVI" "$WORK/review-in-alias"
+for c in "link:BOMLENS_REVIEW_INPUT_DIR=$WORK/review-in-link" "alias:BOMLENS_REVIEW_INPUT_DIR=$WORK/review-in-alias" \
+         "dotdot:BOMLENS_REVIEW_INPUT_DIR=$RVI/../review-in" "prefix:BOMLENS_REVIEW_PREFIX=../demo" \
+         "relative:BOMLENS_REVIEW_INPUT_DIR=review-in" "missing:BOMLENS_REVIEW_INPUT_DIR=$WORK/review-in-bad/none"; do
+    D="$(review_run "refused-${c%%:*}" validate "${c#*:}")"
+    [ "$(jq -c '[.run.status, .steps[0].id, .steps[0].status, [.outputs[].role]]' "$D/bomlens-result.json")" = '["failed","match-validate","failed",[]]' ] \
+        && pass "REVIEW refuses: ${c%%:*}" || fail "REVIEW ${c%%:*} was not refused" "$(jq -c '.steps' "$D/bomlens-result.json")"
+done
+D="$(review_run refused-action publish)"
+[ "$(jq -c '[.run.status, .steps]' "$D/bomlens-result.json")" = '["failed",[]]' ] && pass "REVIEW refuses an unknown action" \
+    || fail "REVIEW unknown action" "$(jq -c '.steps' "$D/bomlens-result.json")"
+review_line="$(grep -n 'if \[ "$SCAN_MODE" = "REVIEW" \]' "$ENTRY" | head -1 | cut -d: -f1)"
+project_line="$(grep -n 'if \[ -z "$PROJECT_NAME" \] || \[ -z "$PROJECT_VERSION" \]' "$ENTRY" | head -1 | cut -d: -f1)"
+[ -n "$review_line" ] && [ -n "$project_line" ] && [ "$review_line" -lt "$project_line" ] \
+    && pass "the REVIEW block comes before the PROJECT_NAME check and the cleanup" || fail "REVIEW block order"
+
 echo "== IMAGE mode without the Docker socket =="
 # syft reads the image from the registry when no daemon is there (a
 # Kubernetes job). A stub stands in for it: it records its arguments and
