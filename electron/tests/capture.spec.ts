@@ -28,7 +28,8 @@ for (const { lang, file } of SHOTS) {
   test(`capture the start screen (${lang})`, async () => {
     test.skip(process.env.SBOM_CAPTURE !== "1", "opt-in via SBOM_CAPTURE=1");
     const app = await electron.launch({
-      args: [appRoot],
+      // 2x like a Retina display, so the shots stay sharp in the docs.
+      args: [appRoot, "--force-device-scale-factor=2"],
       // SBOM_SMOKE_SCREEN=pulling seeds the step list mid-download with fixed numbers
       // (main.mjs), so the shot is the first-run screen and is the same on every run.
       env: { ...process.env, SBOM_SMOKE: "1", SBOM_SMOKE_SCREEN: "pulling", SBOM_LANG: lang },
@@ -61,7 +62,7 @@ for (const { lang, file } of DOCKER_MISSING_SHOTS) {
   test(`capture the Docker-missing screen (${lang})`, async () => {
     test.skip(process.env.SBOM_CAPTURE !== "1", "opt-in via SBOM_CAPTURE=1");
     const app = await electron.launch({
-      args: [appRoot],
+      args: [appRoot, "--force-device-scale-factor=2"],
       env: { ...process.env, SBOM_SMOKE: "1", SBOM_SMOKE_SCREEN: "docker-missing", SBOM_LANG: lang },
     });
     try {
