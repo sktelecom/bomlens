@@ -71,18 +71,21 @@ for d in $PRUNE_DIRS; do
     fi
 done
 
-# BomLens result folders inside the tree (result-folders.sh): an earlier scan's
+# BomLens result folders inside the tree (result-folders.sh, the list in
+# BOMLENS_RESULT_FOLDERS when entrypoint.sh gives one): an earlier scan's
 # results, or this run's own output folder, are pruned by their path, so a
-# folder elsewhere with the same name stays. Only when the caller asks
+# folder elsewhere with the same name stays, and each is named in the log. Only when the caller asks
 # (SOURCE_TREE_SKIP_RESULTS=1, a source scan): an image or a root filesystem is
 # listed as it is.
 if [ "${SOURCE_TREE_SKIP_RESULTS:-}" = "1" ]; then
     # shellcheck source=docker/lib/result-folders.sh
     . "$(dirname "$0")/result-folders.sh"
+    result_list="$(result_folders_given "$SRC")"
+    result_folders_note source-file-tree "$result_list"
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
-        prune_expr+=(-o -path "./$(glob_escape "$rel")")
-    done < <(result_folders "$SRC")
+        prune_expr+=(-o -path "./$(find_glob_escape "$rel")")
+    done <<< "$result_list"
 fi
 
 # Same shape, for the file-name exclusion below.
