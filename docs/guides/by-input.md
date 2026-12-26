@@ -19,7 +19,7 @@ An open-source compliance manager receives deliverables from many teams in diffe
 
 The conformance check report's file is always produced, and the web UI shows it under **Conformance check** for a supplied SBOM and a self-generated one alike (an AI model scan shows its G7 result under **Models & datasets** instead), naming the profile it was graded against. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
 
-Every scan writes these four by default, together with the security report (`{Project}_{Version}_security.{json,md,html}`). `--no-report` turns off the notice, the security report and the risk report for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it turns off only the risk report. `--all` adds only an SPDX 2.3 copy of the SBOM, and the commands below use it so that copy is made too.
+Every scan writes these four by default, together with the security report (`{Project}_{Version}_security.{json,md,html}`). `--no-report` turns off the notice, the security report and the risk report for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it has no effect, since all three are always made there. `--all` adds only an SPDX 2.3 copy of the SBOM, and the commands below use it so that copy is made too.
 
 ## Common setup
 

@@ -76,7 +76,7 @@ scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --a
 
 GitHub 저장소를 클론 없이 스캔하려면 `--target` 대신 `--git "https://github.com/org/repo"`를 씁니다. ZIP 소스(`--target app.zip`), 기존 SBOM(`--analyze sbom.json`), 펌웨어(`--target dev.bin --firmware`) 등 입력 형태별 처리는 [시나리오별 가이드](../guides/by-input.ko.md)에 정리되어 있고, Docker 이미지(`--target nginx:alpine`)는 그 가이드의 [Docker 이미지](../guides/by-input.ko.md#docker-이미지) 절에 있습니다.
 
-> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 소스, 이미지, 펌웨어 스캔에서는 셋 다 빠지고, `--analyze`로 넘긴 SBOM이나 Yocto 빌드 디렉터리에서는 나머지 둘이 항상 만들어지므로 위험 보고서만 빠집니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, SBOM 관리 서버(TRUSCA, Dependency-Track)로의 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
+> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 소스, 이미지, 펌웨어 스캔에서는 셋 다 빠지고, `--analyze`로 넘긴 SBOM이나 Yocto 빌드 디렉터리에서는 셋 다 항상 만들어지므로 효과가 없습니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, SBOM 관리 서버(TRUSCA, Dependency-Track)로의 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
 
 ## 결과 파일 이해하기
 
