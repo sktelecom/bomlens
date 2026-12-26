@@ -40,7 +40,7 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 | `{Project}_{Version}_vex.json` | 웹 UI 전용, 취약점 화면에서 CVE에 판단(영향 있음/영향 없음/이미 고침/조사 중, 근거 메모는 선택)을 저장할 때 생긴다 | 이 스캔에 저장된 판단을 컴포넌트와 CVE 기준으로 담는다. CLI는 만들지 않으며, 해당 스캔에 첫 판단을 저장하기 전에는 없다. 다른 파일과 달리 스캔이 다시 만들지 않고, 같은 프로젝트와 버전을 다시 스캔해도 지워지지 않는다. 이전 스캔에 남긴 판단은 다시 스캔한 뒤에도 그대로 남는다 |
 | `{Project}_{Version}_vex.cdx.json` | 웹 UI 전용, 취약점 화면에서 **VEX 내보내기**를 누를 때 만들어진다(저장된 판단이 하나 이상 필요) | `_vex.json`의 판단을 다른 도구가 읽을 수 있는 독립된 CycloneDX VEX 문서로 담는다. 스캔의 SBOM이 1.7이면 1.7, 그 밖에는 1.6으로 쓴다. 네 가지 상태는 CycloneDX `analysis.state` 값으로 바뀌어 기록되고(영향 있음은 `exploitable`, 영향 없음은 `not_affected`, 이미 고침은 `resolved`, 조사 중은 `in_triage`), 메모는 `analysis.detail`에 들어간다. 화면이 자유 서술을 받는 반면 CycloneDX는 정해진 목록만 허용하므로 `justification`은 쓰지 않는다. 각 항목은 문서 안에 들어 있는 해당 컴포넌트의 사본(이름, 버전, PURL)을 가리키므로 파일 하나로 완결된다. 컴포넌트가 SBOM에 없는 판단은 제외하고 화면이 그 건수를 알려 주며, 펌웨어 발견 항목은 이름과 버전이 바이너리에서 오므로 대표적인 경우다. 내보낼 때마다 새로 만들고, 같은 프로젝트와 버전을 다시 스캔하면 지워지므로 그 뒤에는 다시 내보낸다 |
 | `{Project}_{Version}_vex_imported.json` | CLI의 `--vex <file>`, 또는 웹 UI 취약점 화면의 **VEX 가져오기**에 CycloneDX VEX 문서를 줄 때 생긴다 | 공급사가 보낸 VEX 문서 중 이 스캔 SBOM의 컴포넌트에 해당하는 진술과, 그 문서가 설명하는 제품이다. 직접 남긴 판단(`_vex.json`)과는 따로 보관한다. 받은 진술이 내 판단을 덮어쓰지 않으며 화면도 둘을 다른 이름으로 표시한다. CycloneDX `analysis.state`는 네 가지 상태로 옮긴다(`exploitable`은 영향 있음, `not_affected`와 `false_positive`는 영향 없음, `resolved`와 `resolved_with_pedigree`는 이미 고침, `in_triage`는 조사 중). 그 밖의 상태는 무시한다. 문서의 제품이나 버전이 스캔한 SBOM의 루트와 다르면 거부하고 아무것도 저장하지 않는다. 가져오기에 성공하면 이 파일을 교체하고, 거부되거나 적용할 진술이 없는 가져오기는 이전 파일을 그대로 둔다. 제품 자체를 가리키는 진술은 컴포넌트 없이 한 번만 저장하며, 그 CVE의 발견 항목 중 자기 진술이 없는 것 모두에 적용한다. `_vex.json`처럼 같은 프로젝트와 버전을 다시 스캔해도 지워지지 않는다 |
-| `{Project}_{Version}_reachability.cdx.json` | Go 소스나 Go 실행 파일 스캔에 `--reachability`를 주고, govulncheck가 Go 취약점 데이터베이스를 읽었을 때 생긴다 | SBOM의 컴포넌트(같은 모듈과 버전)에 해당하는 Go 보안 권고마다 govulncheck가 내린 판정을 담은 독립 CycloneDX 1.6 VEX 문서다. 영향받는 코드에 도달하지 않으면 `analysis.state`는 `not_affected`이다. 모듈은 필요하지만 영향받는 패키지가 빌드에 없으면 `justification`은 `code_not_present`, 패키지는 있지만 영향받는 함수를 호출하지 않거나 실행 파일에 링크되지 않았으면 `code_not_reachable`이다. 도달하면 `exploitable`이다. `analysis.detail`에 어느 경우인지와 호출 경로나 심볼을 적는다. `id`는 권고에 CVE가 있으면 그 CVE이고, Go 식별자와 다른 식별자는 `references`에 있다. 소스 스캔에서는 `metadata.properties`에 판정 범위(`bomlens:reachability:goos`, `goarch`, `build-tags`, `modules`)를 남긴다. 보안 보고서가 이 문서를 읽어, 해당 발견 항목마다 `_security.json`에 `bomlens:reachability`(`state`, `justification`, `detail`, `level`, `mode`)를 붙이고 문서에 `Reachability` 요약을 둔다 |
+| `{Project}_{Version}_reachability.cdx.json` | Go 소스나 Go 실행 파일 스캔에 `--reachability`를 주고, govulncheck가 Go 취약점 데이터베이스를 읽었을 때 생긴다 | SBOM의 컴포넌트(같은 모듈과 버전)에 해당하는 Go 보안 권고마다 govulncheck가 내린 판정을 담은 독립 CycloneDX 1.6 VEX 문서다. 영향받는 코드에 도달하지 않으면 `analysis.state`는 `not_affected`이다. 모듈은 필요하지만 영향받는 패키지가 빌드에 없으면 `justification`은 `code_not_present`, 패키지는 있지만 영향받는 함수를 호출하지 않거나 실행 파일에 링크되지 않았으면 `code_not_reachable`이다. 도달하면 `exploitable`이다. `analysis.detail`에 어느 경우인지와 호출 경로나 심볼을 적는다. `id`는 권고에 CVE가 있으면 그 CVE이고, Go 식별자와 다른 식별자는 `references`에 있다. `metadata.properties`에는 `bomlens:reachability:mode`(`source` 또는 `binary`)와, 알 수 있으면 govulncheck가 읽은 취약점 데이터베이스와 그 날짜, Go 버전(`bomlens:reachability:database`, `database-modified`, `go-version`)을 남긴다. 소스 스캔에서는 판정 범위(`bomlens:reachability:goos`, `goarch`, `build-tags`, `modules`)도 남긴다. 취약점마다 `bomlens:reachability:level`(`module`, `package`, `symbol`, govulncheck가 영향받는 코드를 어디까지 추적했는지)과 `bomlens:reachability:mode`가 붙는다. 보안 보고서가 이 문서를 읽어, 해당 발견 항목마다 `_security.json`에 `bomlens:reachability`(`state`, `justification`, `detail`, `level`, `mode`)를 붙이고 문서에 `Reachability` 요약을 둔다 |
 | `{Project}_{Version}_vendored.cdx.json` | 소스 스캔에서 `--identify-vendored`, opt-in SCANOSS 이미지 필요 | 소스 트리 안에서 식별한 번들 오픈소스 컴포넌트(SCANOSS) |
 | `{Project}_{Version}_vendored_raw.json`, `_vendored_review.html`, `.ko.html` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 일치 결과와 검토 페이지. 스캔한 소스가 담기므로 일괄 내려받기에 들어가지 않음 |
 | `{Project}_{Version}_vendored_review.json`, `_vendored_texts.json` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 웹 UI가 읽는 검토 목록과 파일 본문. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
@@ -286,6 +286,150 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 경고가 없다고 해서 실제 탑재한 버전이 데이터베이스에 있다는 뜻은 아닙니다.
 
+## BomLens가 쓰는 그 밖의 속성
+
+위 절들은 각 기능의 `bomlens:*` 속성을 설명합니다. 아래 표에는 나머지를 그 속성을 쓰는 스캔이나 옵션별로 모았습니다. 값은 모두 문자열이고, 속성은 조건이 맞을 때만 씁니다. 그래서 속성이 없으면 그 단계가 돌지 않았거나 기록할 것이 없었다는 뜻입니다. 바이너리 지식 베이스의 속성은 [바이너리 지식 베이스](../concepts/pipeline-by-input.ko.md#바이너리-지식-베이스)에 함께 적었습니다.
+
+### 문서 속성
+
+`metadata.properties`에 씁니다. 별도 파일에 쓰는 두 행은 그 파일의 `metadata.properties`에 씁니다.
+
+| 속성 | 쓰는 단계 | 값 |
+|---|---|---|
+| `bomlens:undeclared-fields` | 스캔이 생성하는 모든 SBOM | `unknown-to-author`. SBOM이 비워 둔 필드는 작성자가 값을 몰라서 비었다는 뜻으로, 2026년 최소 요소가 요구하는 설명이다 |
+| `bomlens:sbom-supplied` | 받은 SBOM에 `--analyze` | CycloneDX 사본에 `true`. 나중에 이 사본으로 만든 보고서도 받은 SBOM으로 읽는다 |
+| `bomlens:detection-source` | 빌드 없이 lock 파일을 읽은 소스 스캔(`bomlens:detection`이 `static`) | 그렇게 한 이유. `requested`(`--detection static`)이거나 읽은 lock 파일 |
+| `bomlens:lockfile-missing` | 소스 스캔 | 의존성을 선언했는데 옆에 lock 파일이 없는 매니페스트. 예: `Podfile: no Podfile.lock`. 여럿이면 `; `로 구분한다. 완전성 결과가 이를 이유로 든다 |
+| `bomlens:lockfile-corrupt` | 소스 스캔 | 읽을 수 없는 lock 파일. 예: `Package.resolved cannot be parsed` |
+| `bomlens:manifest-not-read` | 소스 스캔 | 스캔이 읽지 않는 C/C++ 매니페스트와, 그 파일이 선언했지만 어떤 컴포넌트도 가리키지 않는 의존성. 예: `vcpkg.json: fmt, curl` |
+| `bomlens:sbom-empty-all-excluded` | 선언된 의존성이 모두 개발 전용이거나 배포되지 않아 빠져서 컴포넌트가 없는 소스 스캔 | 해당 매니페스트. 개발 의존성만 선언한 매니페스트는 `<package.json> devDependencies: <이름>`. `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`을 주면 목록에 넣는다 |
+| `bomlens:unnamed-packages-dropped` | Python 소스 스캔 | 지운 `pkg:pypi/unknown@latest` 항목 수. cdxgen은 `pyproject.toml` 프로젝트에서 이름을 알 수 없는 패키지를 이렇게 적는데, 프로젝트의 패키지가 아니다 |
+| `bomlens:suggest-identify-vendored` | C/C++ 소스가 있고 패키지 매니페스트가 없으며 컴포넌트가 거의 없는 소스 스캔 | `true`. `--identify-vendored`가 도움이 된다는 뜻이며, 웹 UI도 같은 안내를 보여 준다 |
+| `bomlens:scanoss:status` | `--identify-vendored`, `_vendored.cdx.json`에 | `matched`, `no-match`(검색은 했지만 찾은 것이 없음), `unavailable`(검색을 못 했거나 실패함) |
+| `bomlens:cocoapods:status` | `Podfile.lock`이 있고 CocoaPods 컴포넌트가 없는 소스 스캔, `_cocoapods.cdx.json`에 | `matched`, `no-match`, `unavailable` |
+
+### 컴포넌트 속성
+
+| 속성 | 쓰는 단계 | 값 |
+|---|---|---|
+| `bomlens:scanoss:files` | `--identify-vendored`, 또는 소스 일치 검토 화면에서 받아들인 소스 | 그 컴포넌트와 일치한 파일 수 |
+| `bomlens:scanoss:match` | 같음 | 일치율. 예: `100%` |
+| `bomlens:scanoss:purl` | 같음 | 일치한 프로젝트의 purl(있을 때) |
+| `bomlens:versionBasis` | 바이너리 지식 베이스, 또는 소스 일치 검토 | 베이스의 문자열이 한 릴리스에 맞으면 `kb-release-strings`, 사람의 결정으로 버전을 정했으면 `review` |
+| `bomlens:dependencySource` | Conan 프로젝트(루트의 `conanfile.txt`) | `conan graph`. 레시피가 요구해 `conan graph info`로 더한 패키지 |
+| `bomlens:bundleIdentifier` | iOS 앱 패키지 | 프레임워크 `Info.plist`의 번들 식별자 |
+| `bomlens:appOwnedFramework` | iOS 앱 패키지 | 그 식별자가 앱의 식별자로 시작하면 `true`. 앱 자체 코드일 가능성이 높다는 표시이며, 지우지는 않는다 |
+| `bomlens:versionContaminated` | 모든 스캔 | 다른 패키지의 것이라 지운 버전. 예: `pkg:npm` 컴포넌트에 붙은 RPM의 `1:20.19.5-1...`. 그 컴포넌트에는 `bomlens:evidenceGrade` `presence-only`가 붙는다. `--component-versions`로 버전을 채우면 이 속성에 지운 값이 남는다 |
+| `bomlens:licenseConflict:why` | 배포 라이선스(`--license`, `PROJECT_LICENSE`, 또는 분석하는 SBOM 루트의 라이선스) | `bomlens:licenseConflict` 판정의 이유(문장) |
+| `bomlens:eol` | 지원 종료 검사(기본으로 켜짐, `ENRICH_EOL=false`로 끔), 번들한 endoflife.date 데이터에 대응하는 컴포넌트 | `true`, `false`, `unknown` |
+| `bomlens:eol:product`, `bomlens:eol:cycle`, `bomlens:eol:date` | 같음 | endoflife.date의 제품, 버전이 속한 릴리스 주기, 데이터에 있으면 그 주기의 지원 종료일 |
+| `bomlens:malicious` | 악성 패키지 검사(`ENRICH_MALICIOUS=false`로 끔) | 권고에 이름이 오른 컴포넌트에 `true`. `bomlens:malicious:id`, `bomlens:malicious:source`와 함께 붙는다 |
+| `bomlens:staleness:source` | `STALENESS_ENRICH=true` | `deps.dev@<날짜>`. 다른 `bomlens:staleness:*` 값을 가져온 조회 |
+| `bomlens:cpeSource` | CPE 단계 | CPE를 정한 방법. `name-map`(확인한 이름 대응표), `distro-version-strip`(버전에서 배포판 리비전을 뗌), `withheld-kernel-module`(커널 모듈의 CPE를 지움) |
+| `bomlens:cpeUnmapped` | 커널 모듈에 대한 CPE 단계(`bomlens:cpeSource`가 `withheld-kernel-module`), 안전한 CPE가 없는 컴포넌트에 대한 버전 문자열 단계, 실행 중인 커널이 아닌 다른 커널용으로 빌드된 커널에 대한 커널 단계(`bomlens:kernelMatch`가 `other-build`), 신뢰도가 낮은 펌웨어 컴포넌트 | `true`. 일부러 CPE를 붙이지 않았다는 뜻이며, 뒤 단계도 붙이지 않는다 |
+
+`bomlens:eol`, `bomlens:malicious`, `bomlens:staleness:*`의 검사 방식은 [보고서 읽는 법](../concepts/reports-explained.ko.md#컴포넌트-지원-종료eol)에 있습니다.
+
+### 펌웨어, 루트 파일시스템, 바이너리 스캔
+
+| 속성 | 쓰는 단계 | 값 |
+|---|---|---|
+| `bomlens:versionEvidence` | 버전 문자열, 커널, 릴리스 단계 | 버전을 읽은 파일과 문구 |
+| `bomlens:toolVersion` | 제품의 도구 하나의 버전으로 식별한 제품 | 같은 설치본의 다른 파일이 밝힌 릴리스 버전으로 바꿨을 때 남기는 그 도구의 버전 |
+| `bomlens:confidence` | 시그니처 검사기 하나가 `name/version` 문자열 하나로만 보고했고 루트 파일시스템에 그 제품의 파일이 없는 컴포넌트 | `low`. CPE는 `bomlens:suppressedCpe`로 옮겨 CVE와 대조하지 않는다. `FW_LOW_CONFIDENCE_CVE=true`이면 그대로 둔다 |
+| `bomlens:elfSoname` | ELF 존재 확인 단계(`bomlens:identifiedBy`가 `elf-presence`) | 라이브러리 파일의 SONAME |
+| `bomlens:elfNeededBy` | 같음 | 그 라이브러리를 NEEDED로 적은 다른 ELF 파일 수 |
+| `bomlens:elfSlotMarker` | 같음, `libc`처럼 역할을 가리키는 SONAME | `<파일>: <표지>`. 라이브러리가 자기에 대해 적어 둔 문구로, 이름을 정한 근거 |
+| `bomlens:elfSymbols` | 같음 | `<파일>: <심볼>`. 다른 프로그램에 링크된 컴포넌트를 식별한 내보낸 심볼 |
+| `bomlens:container:layer` | 컨테이너 이미지 저장소가 든 펌웨어 | 컴포넌트를 읽은 계층(cache-id). 계층마다 속성 하나 |
+| `bomlens:container:imageId`, `bomlens:container:layers`, `bomlens:container:evidence` | 같음, 각 이미지의 `container` 컴포넌트 | 이미지 ID, 계층 수, 이미지를 읽은 저장소 `repositories.json`의 경로 |
+
+### AI 모델 스캔
+
+모델 컴포넌트에 씁니다. 다만 `bomlens:ai:path`와 `bomlens:ai:detectedBy`는 소스 스캔의 MCP 설정 파일과 에이전트 지침 파일 컴포넌트에 씁니다. `--model`은 Hugging Face 모델 스캔, `--model-file`은 모델 파일 스캔, `--resolve-models`는 소스 스캔이 찾은 모델의 조회([위](#hugging-face에서-모델-조회))입니다.
+
+| 속성 | 쓰는 단계 | 값 |
+|---|---|---|
+| `bomlens:ai:path` | 소스 스캔의 AI 사용 기록 단계, MCP 설정 파일이나 에이전트 지침 파일 컴포넌트 | 그 파일의 경로(스캔 루트 기준) |
+| `bomlens:ai:detectedBy` | 같음, 지침 파일 컴포넌트 | cdxgen이 아니라 BomLens가 직접 찾은 파일이면 `bomlens` |
+| `bomlens:ai:resolved` | `--resolve-models` | `huggingface`, `unreadable`, `unreachable`, `not-attempted` |
+| `bomlens:ai:resolvedStatus` | 같음 | `unreadable`과 `unreachable`일 때 허브가 답한 HTTP 상태 |
+| `bomlens:ai:modelSbom` | `--model-sbom` | 모델을 연결한 모델 SBOM 파일의 이름 |
+| `bomlens:hf:gated` | `--model`, `--resolve-models` | 접근 제한 저장소이면 `auto` 또는 `manual` |
+| `bomlens:hf:revision` | `--resolve-models` | 허브의 현재 리비전(커밋 해시). 코드가 불러오는 리비전과 같다고 볼 수는 없다 |
+| `bomlens:hf:revisionTime` | `--model`, `--resolve-models` | 저장소가 마지막으로 바뀐 시각. 릴리스 날짜가 아니다 |
+| `bomlens:hf:scan:status` | `--model`(`ENRICH_HF_SECURITY=false`로 끔) | 허브 자체 검사의 가장 나쁜 파일 상태. `safe`, `queued`, `suspicious`, `unsafe`, `unavailable` |
+| `bomlens:hf:scan:files`, `bomlens:hf:scan:filesFlagged` | 같음 | 읽은 파일 수(1000개까지)와 문제가 표시된 파일 수 |
+| `bomlens:hf:scan:issue` | 같음 | 문제가 표시된 파일과 이유, 다섯 개까지. 예: `model.bin: dangerous pickle import` |
+| `bomlens:hf:scan:truncated` | 같음 | 저장소의 파일이 1000개를 넘으면 `true` |
+| `bomlens:hf:scan:source` | 같음 | `huggingface-api` |
+| `bomlens:hf:scan:repoStatus` | `--model` | 허브의 저장소 단위 검사 요약(JSON). 기록만 하고 판정하지 않는다 |
+| `bomlens:weights:formats`, `bomlens:weights:pickleFiles` | `--model`, `--resolve-models`. `pickleFiles`는 `--model-file`도 | 가중치 파일 확장자, 그중 불러올 때 코드를 실행할 수 있는 pickle 파일(`.bin`, `.pt`, `.pth`, `.ckpt`) 수 |
+| `bomlens:weights:file` | `--model`, `--resolve-models` | 허브가 해시를 가진 가중치 파일마다 `<SHA-256>  <파일>`, 파일당 속성 하나 |
+| `bomlens:weights:filesRecorded` | 같음, 한도보다 많을 때 | `<기록한 수> of <전체 수>`. 한도는 `--model`이 256, `--resolve-models`가 64 |
+| `bomlens:weights:scopeSignals` | `--model`, `bomlens:weights:scope`의 근거가 서로 다를 때 | 그 근거. 예: `files:adapter, tag:full`. 사람이 판단하도록 남긴다 |
+| `bomlens:weights:marshalledCode` | Keras 파일에 `--model-file` | Lambda 계층이 있으면 `1`. 불러올 때 실행되는 Python 코드를 담을 수 있다 |
+| `bomlens:license:customName` | `--model`, 카드의 라이선스가 `other`일 때 | 카드가 적은 라이선스 이름 |
+| `bomlens:license:customScan` | 같음, 저장소에 LICENSE 파일이 있을 때 | `matched`(제한 문구를 찾음) 또는 `no-known-restriction` |
+| `bomlens:license:customScan:verdict`, `bomlens:license:customScan:quote` | 같음, 문구를 찾았을 때 | 찾은 문구 가운데 가장 엄격한 판정과 인용한 문장 |
+| `bomlens:license:customScan:file` | 같음 | 읽은 LICENSE 파일 |
+| `bomlens:license:replacedGuess` | 같음 | 생성기가 LICENSE 문구로 추측한 라이선스 식별자. 카드가 밝힌 것으로 바꿨다 |
+| `bomlens:lineage:chain` | `--model`, `--resolve-models`, `--ai-declare` 단독 | 기반 모델을 가까운 것부터 `<id>:<라이선스>` 형식으로 ` > `로 이은 것. 읽지 못한 조상은 `<id>:unreadable` |
+| `bomlens:lineage:rootLicense` | 같음 | 계보의 마지막 조상의 라이선스 |
+| `bomlens:lineage:conflict`, `bomlens:lineage:conflictWith` | 같음 | `true`와 `<조상> (<라이선스>)`. 조상의 라이선스 조건이 파생물에 이어지는데 모델은 다른 조건을 밝혔다는 뜻 |
+| `bomlens:lineage:otherParents` | `--model`, `--ai-declare` 단독 | 병합 모델의 다른 부모(ID). 따라가지 않는다 |
+| `bomlens:lineage:relation` | `--model` | 허브 태그가 밝힌 첫 부모와의 관계. `finetune`, `quantized`, `adapter`, `merge`. 첫 조상에도 붙는다 |
+| `bomlens:lineage:source`, `bomlens:lineage:unreadable` | `--model`, `--ai-declare` 단독, `pedigree.ancestors[]`의 각 항목 | `chain`(위 계보로 만든 항목), 조상을 읽지 못했으면 `true` |
+| `bomlens:card:datasetNameDropped` | `--model` | 카드 본문에서 뽑혔지만 카드의 frontmatter가 선언하지 않았고 허브에서도 열리지 않아 `modelCard.modelParameters.datasets`에서 지운 데이터셋 이름 |
+| `bomlens:modelfile:format` | `--model-file` | 내용으로 판단한 파일 형식. `safetensors`, `gguf`, `onnx`, `pickle`, `pytorch-zip`, `keras-zip`, `keras-h5`, `npz`, `npy`, `unknown` |
+| `bomlens:modelfile:fileName`, `bomlens:modelfile:size` | 같음 | 파일 이름과 크기(바이트) |
+| `bomlens:modelfile:extensionMismatch`, `bomlens:modelfile:claimedFormat` | 같음, 확장자가 다른 형식을 가리킬 때 | `true`와 확장자가 가리키는 형식 |
+| `bomlens:modelfile:<항목>` | 같음, 파일이 밝힐 때 | 파일 헤더가 밝힌 값. `ggufVersion`, `architecture`, `quantization`, `tensors`, `parameters`, `dtypes`, `weightFormat`, `organization`, `basename`, `sizeLabel`, `modelVersion`, `archiveMembers`, `arrays`, `headerTruncated`, `onnxExternalDataEscape`, `ggufTemplateRisk` |
+| `bomlens:localscan:status` | `--model-file`, 또는 `--model --verify-weights` | `unsafe`, `suspicious`, `clean`, `not-applicable`(불러올 때 코드를 실행하지 않는 형식), `error`(통과가 아님). 파일이 여럿이면 가장 나쁜 값 |
+| `bomlens:localscan:tool` | 같음 | 판정한 도구. 예: `picklescan@<버전>`, Keras 파일은 `bomlens-modelfile-scan` |
+| `bomlens:localscan:findings` | 같음 | 찾은 내용 여덟 개까지. `--verify-weights`는 앞에 파일 이름을 붙인다 |
+| `bomlens:localscan:filesChecked`, `bomlens:localscan:filesSkipped` | `--model --verify-weights` | 검사한 가중치 파일 수와, 파일 수나 크기 한도 때문에 뺀 파일 수 |
+
+[모델 위험 판정](#모델-위험-판정-기준)은 모델과 데이터셋 컴포넌트마다 판정을 씁니다. 판정은 `ok`, `conditional`, `caution`, `review` 가운데 하나입니다.
+
+| 속성 | 값 |
+|---|---|
+| `bomlens:assessment:axes` | 판정한 축을 쉼표로 이은 것. 모델은 `license`, `security`, `datasets`, `trainingData`, 데이터셋은 `license`, `signals`, `sources` |
+| `bomlens:assessment:overall` | 그 축들 가운데 가장 나쁜 판정 |
+| `bomlens:assessment:license`, `bomlens:assessment:license:keys` | 라이선스 판정과 그 근거가 된 등록부 키 |
+| `bomlens:assessment:security` | 파일 보안 판정(모델) |
+| `bomlens:assessment:datasets` | 모델이 쓴 데이터셋 가운데 가장 나쁜 판정(모델) |
+| `bomlens:assessment:trainingData` | 학습 데이터를 공개하지 않았고 데이터셋 축이 없으면 `review`. `--usage`가 `internal`이나 `outputs-only`이면 쓰지 않는다(모델) |
+| `bomlens:assessment:signals` | 데이터셋의 위험 태그와 접근 제한으로 내린 판정(데이터셋) |
+| `bomlens:assessment:sources` | 데이터셋이 출처로 추적한 데이터 가운데 가장 엄격한 판정(데이터셋) |
+| `bomlens:assessment:usageContext` | 판정의 기준이 된 `--usage` 시나리오 |
+
+### 데이터셋
+
+데이터셋 스캔과 모델 카드가 적은 데이터셋의 `data` 컴포넌트에 씁니다([모델 카드가 적은 데이터셋](../concepts/pipeline-by-input.ko.md#모델-카드가-적은-데이터셋)).
+
+| 속성 | 값 |
+|---|---|
+| `bomlens:dataset:collectedBy` | `huggingface` 또는 `figshare`. 스캔이 쓴 모든 데이터셋 컴포넌트에 붙는다 |
+| `bomlens:dataset:fileCount` | 데이터셋의 파일 수 |
+| `bomlens:dataset:hashedFiles` | `hashes[]`에 넣은 파일 해시 수 `<기록한 수> of <전체 수>`. 64개까지(Hugging Face) |
+| `bomlens:dataset:signal` | 게시자가 붙인 위험 태그. `content-warning`, `pii`, `sensitive-domain`, `copyright-sensitive` |
+| `bomlens:dataset:visibility` | Hugging Face는 `private` 또는 `gated`, Figshare는 `embargoed` |
+| `bomlens:dataset:unresolved` | 데이터셋을 읽지 못한 이유. `not-readable`, `rate-limited`, `lookup-budget`(`AIBOM_DATASET_MAX_LOOKUPS` 한도에 닿음). 이름과 주소만 알 수 있다 |
+| `bomlens:dataset:sourceDataset` | 카드의 `source_datasets` 값, 적힌 그대로 |
+| `bomlens:dataset:sourceDataset:unverified` | 카드가 ID가 아니라 말로 적은 출처. 읽지 않았다 |
+| `bomlens:dataset:derivedFrom` | 추적한 출처마다 `<관계> <bom-ref>`. 그 출처는 `dependencies[]`에도 있다 |
+| `bomlens:dataset:derivedFrom:declared` | 출처를 `--ai-declare`에서 밝혔을 때 같은 값 |
+| `bomlens:dataset:depth` | 모델 카드가 적은 데이터셋에서 몇 단계 아래인지(그 데이터셋은 `0`) |
+| `bomlens:dataset:canonicalId` | 허브가 답한 ID가 요청한 ID와 다를 때 그 ID |
+| `bomlens:dataset:sourceTrace` | 출처가 `AIBOM_DATASET_DEPTH`보다 깊어 읽지 않았으면 `depth-limit`, 출처가 다시 그 데이터셋으로 이어지면 `cycle` |
+| `bomlens:dataset:itemId`, `bomlens:dataset:doi`, `bomlens:dataset:itemType` | Figshare 항목 번호, DOI, 등록자가 고른 항목 유형 |
+| `bomlens:dataset:reference` | `--model`에 준 Figshare 참조(주소, DOI, 항목 번호) |
+
+### 보안 보고서의 필드
+
+`_security.json`의 발견 항목에는 `bomlens:*` 필드가 두 가지 더 붙을 수 있습니다. `bomlens:cpeVersionUnverified`는 NVD 버전 범위를 확인하지 못한(`SECURITY_NVD_VERIFY`가 꺼져 있거나 NVD에 연결되지 않은) deep-cve CPE 일치에 `true`로 붙으며, 오탐일 수 있다는 뜻입니다. `bomlens:goVulnDB`는 Go 취약점 데이터베이스에서 온 발견 항목에 붙고, `id`, `module`, `match`(레코드가 모듈을 가리키면 `module`, 모듈의 패키지를 가리키면 `package`), `packages`를 담습니다.
+
 ## 의존성 그래프 완전성
 
 생성된 SBOM은 의존성 그래프가 얼마나 완전한지 나타내는 `compositions[0].aggregate` 항목을 담습니다.
@@ -328,6 +472,29 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 - `--resolve-purl`을 붙이면 권고 행이 하나 더 붙으며, 적합성 검사에서 네트워크를 쓰는 유일한 부분입니다. 식별자가 실제 있는 패키지를 가리키는지 각 패키지 저장소에 조회해, 형식은 맞지만 저장소에 없는 식별자를 잡습니다. `pkg:maven/org.drools/org.drools.drools-core-dynamic@…`(artifactId 안에 groupId가 한 번 더 들어감)이나 `pkg:maven/The%2BApache%2BSoftware%2BFoundation/poi@…`(groupId 자리에 회사 표시 이름)가 그 예입니다. 사내 저장소에만 올린 패키지도 같은 결과가 나오므로 판정을 바꾸지 않으며, 사내 네임스페이스는 `PURL_RESOLVE_IGNORE`로 제외합니다. 버전이 아니라 좌표만 확인합니다. 벤더가 다시 빌드한 버전은 정상이면서도 공개 저장소에 없기 때문입니다.
 - 검사하지 않는 것. 서버 납품에 OS 패키지가 들어 있는지, OS 패키지 purl이 실제 설치된 배포판을 가리키는지(RHEL 서버에 `pkg:deb/debian/...`이 붙어 있어도 통과합니다), 파일 기본 점검(확장자, 크기, JSON 문법)은 보지 않습니다. 이런 항목은 [점검표](https://sktelecom.github.io/guide/supply-chain/for-suppliers/checklist/)로 확인하세요.
 - 규제 참고 정보. 규제 기준선과 대응되는 행에는 그 아래에 참고 규정이 붙고, 크로스워크 절이 프레임워크별 충족 현황을 집계합니다. 대상은 BSI TR-03183-2(EU 사이버복원력법을 위한 독일 기술지침)와 미국 SBOM 최소 요소(2026년판)입니다. 크로스워크는 참고 자료이며 준수 판정을 하지 않습니다. 동작 방식은 아래 [규제 크로스워크](#규제-크로스워크)에서 설명합니다. HTML 보고서 상단 카드에는 판정과 누락 항목이 표시됩니다.
+
+### JSON 보고서의 필드
+
+`_conformance.json`에는 `.md`와 `.html` 보고서를 만드는 결과가 들어 있습니다.
+
+| 필드 | 값 |
+|---|---|
+| `project`, `generatedAt` | 프로젝트 이름과 검사한 시각 |
+| `format` | 검사한 파일의 형식. `CycloneDX`, `SPDX-JSON`, `SPDX-3.0`, `SPDX-TagValue`, `unknown` |
+| `profile` | 적합성 검사 기준. `default`, `skt-submission`, `bsi-tr-03183-2` |
+| `result` | `pass` 또는 `fail`. `_conformance.result`와 같은 값 |
+| `checks[]` | 검사마다 한 행(아래) |
+| `suggestions[]` | 수정 제안. 컴포넌트의 `ref`, `name`, `version`, 통과하지 못한 `check`와 `field`, 원래 값 `original`, `candidates[]`, `basis`, `confidence`(`high`, `medium`, `none`), 후보가 없을 때의 `note` |
+| `softwareComponentCount`, `emptyResult` | 운영체제와 파일 컴포넌트를 뺀 컴포넌트 수와 그 수가 0인지 여부. `--fail-on empty-result`가 읽는다 |
+| `licenseCoverage` | 그 컴포넌트 가운데 라이선스가 있는 것의 `declared`, `total`, `pct`. `--fail-on license-coverage`가 읽는다 |
+| `untraceableComponents` | purl이 `pkg:generic`인 컴포넌트 수 |
+| `pipelineStepsFailed[]`, `pipelineStepsFailedMore` | SBOM이 `bomlens:pipeline-step-failed`에 기록한 단계 20개까지와 나머지 수 |
+| `submitFile` | `skt-submission`에서 BomLens가 직접 한 스캔일 때 제출할 파일 하나 |
+| `submissionJudgedAs` | `skt-submission`에서 행을 완화해 판정한 스캔 방식(`FIRMWARE`, `ROOTFS`, `BINARY`, `YOCTO`) |
+| `declaredFirstPartyNotExempt` | purl이 없는 것으로 센 선언한 자체 개발 컴포넌트 수 |
+| `regulatoryCrosswalk` | 크로스워크 요약. `disclaimer`와, 프레임워크마다 `id`, `title`, `source`, 개수 `total`, `present`, `gap`, `review`, `failed`, 그리고 `elements[]` |
+
+`checks[]`의 행에는 `id`, `label`, `required`(충족하지 못하면 경고가 아니라 실패하는 행), `status`(`pass`, `warn`, `fail`), `detail`, 그리고 값의 출처인 `source`가 있습니다. `source`는 `auto`(SBOM에서 읽음), `inferred`, `declared`, `na`(자동으로 읽을 곳이 없어 사람이 검토함) 가운데 하나입니다. `label_ko`와 `detail_ko`는 한국어 문구입니다. 크로스워크를 읽으면 모든 행에 크로스워크 참조 `regulations[]`가 있고, 대응하는 것이 없는 행은 빈 배열입니다. 해당할 때만 붙는 키도 있습니다. `missing[]`(그 행을 통과하지 못한 컴포넌트나 값, 50개까지), `explained[]`(공급사가 버전 사유를 준 컴포넌트마다 이름과 사유), `naKind`, `reviewGuide`(사람이 그 행을 확인하거나 후속 조치하는 방법 `how`와 `docUrl`)입니다. G7이나 미국 최소 요소 목록의 행에는 `cluster`, `role`, `evidence[]`, `via[]`가 있고, `guidance`(`snippet`은 그 항목을 채우는 CycloneDX 조각, `docUrl`)가 붙을 수 있습니다.
 
 ### 규제 크로스워크
 
