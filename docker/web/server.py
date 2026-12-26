@@ -4738,6 +4738,10 @@ def list_scans(limit=RECENT_SCANS_CAP):
     legacy flat OUTPUT_DIR/{prefix}_bom.json layout is still listed too (id is the
     prefix), so pre-upgrade scans don't disappear. The real project/version come
     from the SBOM's metadata.component. Local files only; no account, no db."""
+    # (mtime_ns, row): ordered by the full-precision stamp, not the whole
+    # seconds of generatedAt. A run of scans finishing within one second all
+    # share a generatedAt, and the newest of them must still come first and
+    # stay inside the cap rather than fall wherever the directory order puts it.
     scans = []
     seen_slots = set()
     if not os.path.isdir(OUTPUT_DIR):
@@ -4776,7 +4780,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         if cached is not None and cached[0] == cache_key:
             # The cached dict itself, not a copy: cheap, but only safe because
             # nothing downstream ever mutates a row. Keep it that way.
-            scans.append(cached[1])
+            scans.append((bom_sig[0], cached[1]))
             return
         try:
             with open(bom_path) as f:
@@ -4844,7 +4848,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
             # has no completeness file.
             "completeness": completeness_grade(run_id),
         }
-        scans.append(row)
+        scans.append((bom_sig[0], row))
         with _scans_cache_lock:
             _scans_cache[cache_slot] = (cache_key, row)
 
@@ -4858,7 +4862,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         sig = _stat_sig(run_file(run_id, "_bom.refused.json"))
         if sig is None:
             return
-        scans.append({
+        scans.append((sig[0], {
             "id": run_id,
             "project": str(meta.get("project") or run_id),
             "version": str(meta.get("version") or ""),
@@ -4869,7 +4873,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
             "inputSource": meta.get("source"),
             "generatedAt": sig[0] // 1_000_000_000,
             "refused": True,
-        })
+        }))
 
     for entry in os.listdir(OUTPUT_DIR):
         if entry.startswith("."):  # .uploads and other dotfiles are not scans
@@ -4889,8 +4893,12 @@ def list_scans(limit=RECENT_SCANS_CAP):
             # Legacy flat layout: id is the {prefix}.
             add_scan(entry[: -len("_bom.json")], full)
 
-    scans.extend(list_cancelled_scans({s["id"] for s in scans}))
-    scans.sort(key=lambda s: s["generatedAt"], reverse=True)
+    scans.extend(
+        (row["generatedAt"] * 1_000_000_000, row)
+        for row in list_cancelled_scans({row["id"] for _, row in scans})
+    )
+    scans.sort(key=lambda pair: pair[0], reverse=True)
+    scans = [row for _, row in scans]
     # Drop any cache slot this walk did not encounter -- a scan removed
     # outside the UI (rm -rf on the output folder) has no /scan-delete call
     # to purge its slot otherwise, and it would sit in _scans_cache forever.

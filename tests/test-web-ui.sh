@@ -3898,6 +3898,53 @@ else
 fi
 rm -f "$OUT/cache1_1.0_bom.json"
 
+echo "== /scans order: scans finishing within one second keep their real order under the cap =="
+# generatedAt is whole seconds. When more scans than the cap end in the same
+# second, the newest of them (here a refused run) must still be listed first,
+# not dropped by whatever order the directory listing happened to return.
+TIEOUT="$WORK/tie-out"; mkdir -p "$TIEOUT"
+if SBOM_OUTPUT_DIR="$TIEOUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+base_ns = 1_700_000_000 * 1_000_000_000
+total = server.RECENT_SCANS_CAP + 5
+order = [None] * total
+# Created in an order unlike the time order, so neither the names nor the
+# directory listing can stand in for the stamps.
+for n in range(total):
+    i = (n * 7) % total  # this run's place in time; 7 is coprime with total
+    rid = "tie%02d_1.0" % n
+    d = os.path.join(server.OUTPUT_DIR, rid)
+    os.makedirs(d)
+    if i == total - 1:
+        p = os.path.join(d, rid + "_bom.refused.json")
+        with open(os.path.join(d, server.SCANMETA_NAME), "w") as f:
+            json.dump({"project": "tie", "version": "1.0",
+                       "declarationRefused": {"reasons": ["r"]}}, f)
+    else:
+        p = os.path.join(d, rid + "_bom.json")
+    with open(p, "w") as f:
+        json.dump({"bomFormat": "CycloneDX", "metadata": {"component": {"name": rid}}}, f)
+    stamp = base_ns + (i + 1) * 1_000_000  # same second, 1 ms apart
+    os.utime(p, ns=(stamp, stamp))
+    order[i] = rid
+newest_first = order[::-1]
+for _ in range(2):  # the second walk serves cached rows
+    rows = server.list_scans()
+    assert len(rows) == server.RECENT_SCANS_CAP, len(rows)
+    assert {r["generatedAt"] for r in rows} == {1_700_000_000}, rows
+    assert [r["id"] for r in rows] == newest_first[: server.RECENT_SCANS_CAP], [r["id"] for r in rows]
+    assert rows[0].get("refused") is True, rows[0]
+PY
+then
+    pass "/scans lists same-second scans newest first and keeps the newest inside the cap"
+else
+    fail "/scans ordered same-second scans by directory order"
+fi
+rm -rf "$TIEOUT"
+
 echo "== /scans caching: a Trivy report written after the BOM is still picked up =="
 # A scan in progress is listed here too (list_scans walks the whole OUTPUT_DIR,
 # not just finished runs), and Trivy finishes after the BOM's own enrichment
