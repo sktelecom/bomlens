@@ -177,7 +177,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 
 > 참고: lock 파일이 하나도 없을 때(`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`) npm이 내려받지 못하는 의존성 하나(비공개 `git+https` 주소, 저장소에 없는 패키지, 존재하지 않는 버전) 때문에 결과가 비는 일은 없습니다. BomLens가 그 의존성을 뺀 채로 최대 다섯 번 다시 해석하고, 뺀 의존성마다 실패한 단계 `npm-excluded:이름`으로 기록하므로 결과는 `partial`로 표시되고 이름이 나옵니다. 완전한 결과가 필요하면 그 의존성에 접근할 수 있게 하거나 `package-lock.json`을 커밋하세요.
 
-> 참고: `npm install`이 실패해 패키지를 하나도 해석하지 못하면 `package.json`이 선언한 직접 의존성을 버전 없이 나열하고 `bomlens:evidenceGrade=declared-only`로 표시하며 범위는 `bomlens:declaredRange`에 적고, 결과는 신뢰 불가로 판정합니다. 로컬 폴더, 워크스페이스 패키지, 저장소 주소를 가리키는 의존성은 뺍니다.
+`npm install`이 실패해 패키지를 하나도 해석하지 못하면 `package.json`이 선언한 직접 의존성을 버전 없이 나열하고 `bomlens:evidenceGrade=declared-only`로 표시하며 범위는 `bomlens:declaredRange`에 적고, 결과는 신뢰 불가로 판정합니다. 로컬 폴더, 워크스페이스 패키지, 저장소 주소를 가리키는 의존성은 뺍니다.
 
 ---
 
@@ -203,7 +203,7 @@ Gradle 빌드를 아예 실행할 수 없을 때(Docker 없음, 빌드 실패)�
 >
 > conda `environment.yml`이 있는 프로젝트는 이 방식으로 읽지 않고 환경 파일을 읽습니다([Conda](#conda) 참고). 의존성을 `setup.py`에만 선언한 프로젝트는 시작점이 될 선언이 없어 환경을 쓰지 않습니다. 환경 옆의 lock 파일(`poetry.lock`, `uv.lock`, `pdm.lock`)과는 대조하지 않습니다. 환경을 읽으면 Python 부분은 환경에서만 가져옵니다.
 
-> 참고: 1단계가 SBOM을 만들지 못해 매니페스트만 읽는 대체 스캔으로 넘어가면, `requirements.txt`와 `pyproject.toml`의 `[project]` 의존성이 선언한 Python 의존성을 버전 없이 나열하고 `bomlens:evidenceGrade=declared-only`로 표시하며 범위는 `bomlens:declaredRange`에 적고, 결과는 신뢰 불가로 판정합니다.
+1단계가 SBOM을 만들지 못해 매니페스트만 읽는 대체 스캔으로 넘어가면, `requirements.txt`와 `pyproject.toml`의 `[project]` 의존성이 선언한 Python 의존성을 버전 없이 나열하고 `bomlens:evidenceGrade=declared-only`로 표시하며 범위는 `bomlens:declaredRange`에 적고, 결과는 신뢰 불가로 판정합니다.
 
 ---
 

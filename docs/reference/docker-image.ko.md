@@ -73,7 +73,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 ma
 | `cdxgen-debian-dotnet9` | .NET | 약 14.7GB |
 | `cdxgen` | 여러 언어가 섞인 트리 | 약 16GB |
 
-Swift 이미지와 선택형 이미지(`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`)는 크기가 `image-sizes.json`에 기록되어 있지 않아 표에 없습니다. 발행 이미지에서 실측한 값은 펌웨어 이미지가 내려받기 약 0.4GB에 디스크 1.8GB, AI 이미지가 내려받기 약 3.8GB에 디스크 10.8GB입니다([AI 모델 SBOM](../guides/ai-model.ko.md)).
+Swift 이미지와 선택형 이미지(`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`)는 크기가 `image-sizes.json`에 기록되어 있지 않아 표에 없습니다. v1.19.0 amd64 기준으로 압축된 내려받기 크기는 `bomlens-firmware`가 약 0.5GB, `bomlens-aibom`이 약 3.9GB, `bomlens-deep-cve`가 약 1.1GB입니다([AI 모델 SBOM](../guides/ai-model.ko.md)).
 
 `bomlens.sh`는 이미지를 받기 전에 크기를 출력하고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 여유 공간, 내려받을 크기, 정리 방법을 알리며 멈춥니다. 웹 UI는 경고만 합니다. `BOMLENS_SKIP_DISK_CHECK=1`을 지정하면 이 점검을 건너뜁니다. 여유 공간을 읽지 못하면 경고만 하고 스캔을 계속합니다. macOS와 Windows에서는 엔진이 가상 머신 안에서 돌고 그 디스크가 호스트의 파일이라, 일부 엔진(Rancher Desktop, WSL 2의 Docker Desktop)은 가상 디스크의 최대 크기를 여유 공간으로 알려 줍니다. 그래서 엔진이 알려 준 값과 홈 폴더가 있는 호스트 디스크의 여유 공간 중 작은 값을 씁니다. `scripts/check-setup.sh`(Windows는 `check-setup.bat`)는 이 컴퓨터의 BomLens 이미지(`SBOM_SCANNER_IMAGE`로 지정한 스캐너 이미지 포함)와 크기, 합계, 엔진의 여유 공간을 보여 줍니다.
 
@@ -206,7 +206,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | 환경 변수 | 필수 | 기본값 | 설명 |
 |-----------|------|--------|------|
 | `MODE` | X | `POSTPROCESS` | 분석 모드: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, 또는 `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN`(소스 스캔의 실행 계획 작성, [엔진 계약](engine-contract.ko.md#실행-계획) 참조), `UI`(웹 UI 시작). AI 모드, 병합 모드, `FIRMWARE`는 아래의 입력 변수가 필요하고, `AIBOM`과 `FIRMWARE`는 각각 `bomlens-aibom`, `bomlens-firmware` 이미지가 필요합니다. `bomlens.sh`가 이를 대신 준비합니다. 지정하지 않으면 출력 디렉터리에 이미 있는 SBOM을 후처리만 하므로, 실제로 무언가를 스캔하려면 명시적으로 지정해야 한다. |
-| `ANALYZE_SBOM` | `ANALYZE`일 때 | - | 검증하고 분석할 SBOM의 컨테이너 안 경로(CycloneDX 또는 SPDX JSON, CycloneDX XML). 없으면 `ANALYZE_SBOM not found`로 멈춤 |
+| `ANALYZE_SBOM` | `ANALYZE`일 때 | - | 검증하고 분석할 SBOM의 컨테이너 안 경로(CycloneDX JSON 또는 XML, SPDX JSON 또는 tag-value, 또는 Yocto 빌드가 만드는 `.spdx.tar.zst`). 없으면 `ANALYZE_SBOM not found`로 멈춤 |
 | `MODEL_ID` | `AIBOM`일 때 | - | Hugging Face 모델 id. 예: `org/name` |
 | `DATASET_REF` | `DATASET`일 때 | - | 설명할 데이터셋. Hugging Face는 `hf:<id>`, 아니면 Figshare 참조 |
 | `AI_DECLARATION_FILE` | `AIDECLARE`일 때 | - | AI 선언 JSON의 컨테이너 안 경로([AI 선언 파일](cli.ko.md#ai-선언-파일)) |
@@ -216,7 +216,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `PROJECT_VERSION` | O | — | 프로젝트 버전 |
 | `TARGET_IMAGE` | 모드별 | — | `IMAGE` 모드의 이미지. docker.sock을 마운트하면 Docker 데몬에서 읽고, 마운트하지 않으면 레지스트리에서 읽거나 형식 접두사가 붙은 아카이브(`docker-archive:`, `oci-archive:`, `oci-dir:`, 컨테이너에 마운트한 경로)에서 읽음 |
 | `SYFT_REGISTRY_AUTH_USERNAME`, `SYFT_REGISTRY_AUTH_PASSWORD`, `SYFT_REGISTRY_AUTH_TOKEN`, `SYFT_REGISTRY_AUTH_AUTHORITY` | — | — | `IMAGE` 모드: 비공개 레지스트리의 자격 증명. docker 설정 파일을 마운트하고 `DOCKER_CONFIG`로 지정해도 됨. `SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY`와 `SYFT_REGISTRY_INSECURE_USE_HTTP`는 자체 서명 인증서나 HTTP 레지스트리에 접속할 때 씀. `SYFT_PLATFORM`은 여러 플랫폼 이미지에서 플랫폼을 고름. `BOMLENS_REGISTRY_AUTH_FILE`은 Docker `config.json`을 대신 지정하는 변수로, 엔진이 파일을 점검한 뒤 syft와 Trivy에만 넘기며, 이미지를 읽지 못한 이유는 결과 매니페스트의 `input.image.read_error`에 적힙니다([엔진 계약](engine-contract.ko.md)) |
-| `TARGET_FILE` | 모드별 | — | `BINARY`/`FIRMWARE` 모드의 파일 경로 (컨테이너 내부 경로) |
+| `TARGET_FILE` | 모드별 | — | `BINARY`/`FIRMWARE`/`MODELFILE` 모드의 파일 경로 (컨테이너 내부 경로) |
 | `TARGET_DIR` | 모드별 | — | `ROOTFS` 모드의 디렉터리 경로 |
 | `UPLOAD_ENABLED` | — | `true` | `false`면 업로드 없이 로컬 저장만 (CLI `--generate-only`와 동일) |
 | `HOST_OUTPUT_DIR` | — | — | 산출물을 복사할 마운트 경로 |
@@ -229,7 +229,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `SBOM_AUTHOR` | — | - | SBOM을 생성한 주체. `metadata.authors`에 기록(CLI `--sbom-author`) |
 | `PRODUCT_SUPPLIER` | — | - | 제품 공급자. `Name <https://...>` 또는 `Name <email>` 형식이며 `metadata.component.supplier`에 기록(CLI `--supplier`) |
 | `SECURITY_ENRICH` | — | `true` | 보안 보고서에 EPSS와 CISA KEV 신호를 보강. `false`면 조회 생략 |
-| `DEEP_CVE` | — | 미지정 | `true`면 grype 매칭을 실행하며 `bomlens-deep-cve` 이미지가 필요. `false`면 생략. 미지정이면 이미지에 grype가 있을 때 실행(CLI `--deep-cve`) |
+| `DEEP_CVE` | — | 미지정 | `GENERATE_SECURITY=true`일 때: `true`면 grype 매칭을 실행하며 `bomlens-deep-cve` 이미지가 필요. `false`면 생략. 미지정이면 이미지에 grype가 있을 때 실행(CLI `--deep-cve`) |
 | `VEX_FILE` | — | - | 가져올 VEX 문서의 컨테이너 안 경로(CLI `--vex`) |
 | `FAIL_ON` | — | - | `--fail-on` 조건. 판정은 `{Project}_{Version}_gate.result`에 기록하며 컨테이너의 종료 코드로는 전달되지 않습니다 |
 | `SIGN_SBOM` | — | `false` | `true`면 cosign으로 SBOM에 서명(CLI `--sign`). 컨테이너 안의 키 파일 경로 `COSIGN_KEY`가 필요하고, 키에 비밀번호가 있으면 `COSIGN_PASSWORD`도 필요 |

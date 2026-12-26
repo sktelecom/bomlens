@@ -73,7 +73,7 @@ The scanner image `ghcr.io/sktelecom/bomlens` takes about 1.4 GB on disk once un
 | `cdxgen-debian-dotnet9` | .NET | about 14.7 GB |
 | `cdxgen` | a tree that mixes languages | about 16 GB |
 
-The Swift image and the opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`) are not in this table because no size is recorded for them in `image-sizes.json`. Measured on the published images, the firmware image is about 0.4 GB to download and 1.8 GB on disk, and the AI image about 3.8 GB to download and 10.8 GB on disk ([AI model SBOM](../guides/ai-model.md)).
+The Swift image and the opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`) are not in this table because no size is recorded for them in `image-sizes.json`. For v1.19.0 on amd64 the compressed download is about 0.5 GB for `bomlens-firmware`, about 3.9 GB for `bomlens-aibom` and about 1.1 GB for `bomlens-deep-cve` ([AI model SBOM](../guides/ai-model.md)).
 
 Before it downloads an image, `bomlens.sh` prints the size and stops when the Docker engine has less free than that size plus 2 GB, naming the free space, the download size and how to clean up. The web UI only warns. `BOMLENS_SKIP_DISK_CHECK=1` skips the check. Free space that cannot be read gives a warning and the scan goes on. On macOS and Windows the engine runs in a VM whose disk is a file on the host, and some engines (Rancher Desktop, Docker Desktop on WSL 2) report the VM disk's maximum size, so the free space used is the smaller of the engine's value and the free space on the host disk that holds your home folder. `scripts/check-setup.sh` (and `check-setup.bat`) lists the BomLens images on the machine (and the scanner image `SBOM_SCANNER_IMAGE` names) with their sizes, their total and the engine's free space.
 
@@ -206,7 +206,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | Variable | Required | Default | Description |
 |-----------|------|--------|------|
 | `MODE` | No | `POSTPROCESS` | Analysis mode: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN` (write the execution plan of a source scan, see [Engine contract](engine-contract.md#execution-plan)) or `UI` (start the web UI). The AI and merge modes, and `FIRMWARE`, need the input variable listed below, and `AIBOM` and `FIRMWARE` need the `bomlens-aibom` and `bomlens-firmware` images; `bomlens.sh` prepares these for you. Left unset, the container only post-processes an SBOM already sitting in the output directory, so set it explicitly to actually scan something. |
-| `ANALYZE_SBOM` | For `ANALYZE` | - | Path inside the container of the SBOM to validate and analyze (CycloneDX or SPDX JSON, CycloneDX XML). Without it the run stops with `ANALYZE_SBOM not found` |
+| `ANALYZE_SBOM` | For `ANALYZE` | - | Path inside the container of the SBOM to validate and analyze (CycloneDX JSON or XML, SPDX JSON or tag-value, or the `.spdx.tar.zst` a Yocto build deploys). Without it the run stops with `ANALYZE_SBOM not found` |
 | `MODEL_ID` | For `AIBOM` | - | The Hugging Face model id, for example `org/name` |
 | `DATASET_REF` | For `DATASET` | - | The dataset to describe: `hf:<id>` for Hugging Face, or a Figshare reference |
 | `AI_DECLARATION_FILE` | For `AIDECLARE` | - | Path inside the container of the AI declaration JSON ([The AI declaration file](cli.md#the-ai-declaration-file)) |
@@ -216,7 +216,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `PROJECT_VERSION` | Yes | — | Project version |
 | `TARGET_IMAGE` | Per mode | — | Image for `IMAGE` mode. With the docker.sock mount it is read from the Docker daemon; without it, from the registry, or from an archive named with its scheme (`docker-archive:`, `oci-archive:`, `oci-dir:`) at a path mounted into the container |
 | `SYFT_REGISTRY_AUTH_USERNAME`, `SYFT_REGISTRY_AUTH_PASSWORD`, `SYFT_REGISTRY_AUTH_TOKEN`, `SYFT_REGISTRY_AUTH_AUTHORITY` | — | — | `IMAGE` mode: credentials for a private registry. A docker config file mounted and named in `DOCKER_CONFIG` works too. `SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY` and `SYFT_REGISTRY_INSECURE_USE_HTTP` reach a registry with a self-signed certificate or plain HTTP. `SYFT_PLATFORM` picks the platform of a multi-platform image. `BOMLENS_REGISTRY_AUTH_FILE` names a Docker `config.json` instead: the engine checks it and gives it to syft and Trivy only, and the result manifest says why an image could not be read in `input.image.read_error` ([Engine contract](engine-contract.md)) |
-| `TARGET_FILE` | Per mode | — | File path for `BINARY`/`FIRMWARE` mode (path inside the container) |
+| `TARGET_FILE` | Per mode | — | File path for `BINARY`/`FIRMWARE`/`MODELFILE` mode (path inside the container) |
 | `TARGET_DIR` | Per mode | — | Directory path for `ROOTFS` mode |
 | `UPLOAD_ENABLED` | — | `true` | If `false`, save locally without uploading (same as CLI `--generate-only`) |
 | `HOST_OUTPUT_DIR` | — | — | Mounted path to copy the outputs to |
@@ -229,7 +229,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `SBOM_AUTHOR` | — | - | The entity that generated the SBOM, recorded in `metadata.authors` (CLI `--sbom-author`) |
 | `PRODUCT_SUPPLIER` | — | - | Supplier of the product, `Name <https://...>` or `Name <email>`, recorded in `metadata.component.supplier` (CLI `--supplier`) |
 | `SECURITY_ENRICH` | — | `true` | Enrich the security report with EPSS and CISA KEV signals; `false` skips the lookups |
-| `DEEP_CVE` | — | unset | `true` runs the grype match and needs the `bomlens-deep-cve` image; `false` skips it; unset runs it when grype is in the image (CLI `--deep-cve`) |
+| `DEEP_CVE` | — | unset | With `GENERATE_SECURITY=true`: `true` runs the grype match and needs the `bomlens-deep-cve` image; `false` skips it; unset runs it when grype is in the image (CLI `--deep-cve`) |
 | `VEX_FILE` | — | - | Path inside the container of a VEX document to import (CLI `--vex`) |
 | `FAIL_ON` | — | - | The `--fail-on` conditions. The verdict is written to `{Project}_{Version}_gate.result`; the container's exit code does not carry it |
 | `SIGN_SBOM` | — | `false` | `true` signs the SBOM with cosign (CLI `--sign`). Needs `COSIGN_KEY`, a key file path inside the container, and `COSIGN_PASSWORD` when the key has one |

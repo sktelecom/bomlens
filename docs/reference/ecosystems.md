@@ -177,7 +177,7 @@ With a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` or `bun.lock
 
 > Note: with no lock file at all (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` or `bun.lock`), one dependency npm cannot fetch (a private `git+https` URL, a package missing from the registry, a version that does not exist) no longer empties the result. BomLens resolves again without that dependency, up to five times, and records each one left out as a failed step `npm-excluded:NAME`, so the result reads `partial` and names it. Fix access to that dependency, or commit a `package-lock.json`, for a complete result.
 
-> Note: when `npm install` fails and resolves no package, the direct dependencies `package.json` declares are listed without versions, marked `bomlens:evidenceGrade=declared-only` with the range in `bomlens:declaredRange`, and the result is graded unreliable. A dependency that names a local folder, a workspace package or a repository address is left out.
+When `npm install` fails and resolves no package, the direct dependencies `package.json` declares are listed without versions, marked `bomlens:evidenceGrade=declared-only` with the range in `bomlens:declaredRange`, and the result is graded unreliable. A dependency that names a local folder, a workspace package or a repository address is left out.
 
 ---
 
@@ -203,7 +203,7 @@ Detected file: `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg` or 
 >
 > A project with a conda `environment.yml` is not read this way: the environment file is read instead (see [Conda](#conda)). A project that declares its dependencies only in `setup.py` gives the scan nothing to start from, so its environment is not used. A lock file (`poetry.lock`, `uv.lock`, `pdm.lock`) next to the environment is not compared with it: when the environment is read, the Python part comes from the environment alone.
 
-> Note: when stage 1 gives no SBOM and the scan falls back to reading the manifests, the Python dependencies that `requirements.txt` and the `[project]` dependencies of `pyproject.toml` declare are listed without versions, marked `bomlens:evidenceGrade=declared-only` with the range in `bomlens:declaredRange`, and the result is graded unreliable.
+When stage 1 gives no SBOM and the scan falls back to reading the manifests, the Python dependencies that `requirements.txt` and the `[project]` dependencies of `pyproject.toml` declare are listed without versions, marked `bomlens:evidenceGrade=declared-only` with the range in `bomlens:declaredRange`, and the result is graded unreliable.
 
 ---
 
