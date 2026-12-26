@@ -1,0 +1,16 @@
+# Components this scan found but could not read a version for.
+# Write the version shipped in the product after each name, then pass
+# this file back with --component-versions. Rows left empty are skipped.
+# When there is no version to give, leave version empty and write a reason:
+#   own-code         the manufacturer's own code, not open source
+#   not-open-source  only the name matches an open source project
+#   version-unknown  open source, but the shipped version cannot be confirmed
+name,version,reason
+cli,,
+cli-32,,
+cli-64,,
+cli-arm64,,
+gui,,
+gui-32,,
+gui-64,,
+gui-arm64,,
