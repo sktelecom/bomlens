@@ -20,7 +20,7 @@ Windows의 PowerShell이나 명령 프롬프트에서는 `scripts\bomlens.bat --
 
 ## pom.xml과 build.gradle이 함께 있으면 어떻게 되나요?
 
-기본값은 Gradle 프로젝트로 읽는 것입니다. Maven으로 읽으려면 `--build-tool maven`(또는 `BOMLENS_BUILD_TOOL=maven`)을 쓰세요. 웹 UI와 데스크톱 앱에서는 두 파일이 모두 있는 폴더에서 새 스캔 화면에 "Maven과 Gradle 빌드 도구" 선택이 나타납니다. 스캔 로그에는 어떤 도구로 읽었는지가 적히고, SBOM에는 `bomlens:build-tool-choice`로 기록됩니다. 두 도구가 같은 프로젝트에서 서로 다른 의존성 집합을 해석할 수 있으니, 고르기 전에 구성요소 개수를 비교해 보세요.
+기본값은 Gradle 프로젝트로 읽는 것입니다. Maven으로 읽으려면 `--build-tool maven`(또는 `BOMLENS_BUILD_TOOL=maven`)을 쓰세요. 웹 UI와 데스크톱 앱에서는 두 파일이 모두 있는 폴더에서 새 스캔 화면에 "Maven과 Gradle 빌드 도구" 선택이 나타납니다. 스캔 로그에는 어떤 도구로 읽었는지가 적히고, SBOM에는 `bomlens:build-tool-choice`로 기록됩니다. 두 도구가 같은 프로젝트에서 서로 다른 의존성 집합을 해석할 수 있으니, 고르기 전에 컴포넌트 개수를 비교해 보세요.
 
 ## Maven 프로파일이나 그 밖의 인자는 어떻게 넘기나요?
 
@@ -105,7 +105,7 @@ CLI, `--ui`, 데스크톱 앱은 모두 이렇게 합니다. 더블클릭하는 
 
 - `settings.xml`의 미러 주소는 컨테이너 안에서 접속할 수 있어야 합니다. VPN 클라이언트를 거쳐야만 열리는 주소나 `localhost`는 안 됩니다.
 - 받지 못한 의존성은 스캔 로그에 `Could not find artifact ...`로 나옵니다. 의존성 준비 단계가 실패하면 결과 옆에 `{Project}_{Version}_cdxgen.log` 파일이 남습니다.
-- 본인 컴퓨터에서 `mvn dependency:tree`로 나오는 개수와 구성요소 개수를 비교하세요. 훨씬 적다면 해석이 실패한 것입니다.
+- 본인 컴퓨터에서 `mvn dependency:tree`로 나오는 개수와 컴포넌트 개수를 비교하세요. 훨씬 적다면 해석이 실패한 것입니다.
 
 ## 프록시 뒤에서는 어떻게 하나요?
 

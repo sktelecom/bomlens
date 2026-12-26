@@ -172,7 +172,7 @@ jobs:
             --license LicenseRef-ExampleCorp-Proprietary \
             --generate-only
 
-      # 선언 파일이 거부되면(가리킨 빌드 산출물이 없거나, 구성요소에
+      # 선언 파일이 거부되면(가리킨 빌드 산출물이 없거나, 컴포넌트에
       # bomlens:origin이 없는 경우 등) 이 step은 종료 1로 실패한다. 이때 SBOM은
       # _bom.json이 아니라 {project}_{version}_bom.refused.json으로 남으므로
       # 뒤 단계가 불완전한 SBOM을 가져가지 않는다. BSI 항목이 실패하면
@@ -188,7 +188,7 @@ jobs:
             */*_bom.refused.json
 ```
 
-`${GITHUB_REF_NAME#v}`는 태그 `v2.1.0`을 `2.1.0`으로 바꾸며, 자체 `version`이 없는 `first-party` 구성요소가 이 값을 씁니다. `--components`로 파일을 명시했지만, 옵션이 없어도 저장소 루트의 `sbom-declared.cdx.json`은 읽습니다. `--license`에는 SPDX 식별자, SPDX 표현식, `LicenseRef-` 이름을 줄 수 있으며, 여기서는 제품 자체의 독점 라이선스 조건입니다.
+`${GITHUB_REF_NAME#v}`는 태그 `v2.1.0`을 `2.1.0`으로 바꾸며, 자체 `version`이 없는 `first-party` 컴포넌트가 이 값을 씁니다. `--components`로 파일을 명시했지만, 옵션이 없어도 저장소 루트의 `sbom-declared.cdx.json`은 읽습니다. `--license`에는 SPDX 식별자, SPDX 표현식, `LicenseRef-` 이름을 줄 수 있으며, 여기서는 제품 자체의 독점 라이선스 조건입니다.
 
 ## 러너에는 무엇이 있어야 하나요?
 
