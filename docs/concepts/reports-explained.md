@@ -17,11 +17,11 @@ The open-source notice (NOTICE) groups components by license. Beyond that groupi
 
 ## Priority signals (CVSS, EPSS, CISA KEV)
 
-Severity alone makes it hard to decide what to fix first. To help with that, the security report shows three more signals beyond severity. The Markdown and HTML table columns are `Severity | KEV | CVSS | EPSS | CVE | Package | Installed | Fixed`.
+Severity alone makes it hard to decide what to fix first. To help with that, the security report shows three more signals beyond severity. The Markdown and HTML table columns are `Severity | KEV | CVSS | EPSS | CVE | Package | Installed | Fixed`, plus `Introduced by` in the Markdown table when the SBOM records which direct dependency brings each package in.
 
-- **CVSS** — the technical severity score of the vulnerability (0–10). The V3 score is used first, falling back to V2 if absent.
-- **EPSS** — the probability of real-world exploitation within the next 30 days (0–1). Queried from FIRST.org; a higher score means a greater chance of being used in an attack.
-- **CISA KEV** — whether it is on the "known exploited vulnerabilities" list maintained by the US CISA. If it is, the HTML report marks it with a ⚠️ badge.
+- **CVSS**: the technical severity score of the vulnerability (0–10). The V3 score is used first, falling back to V2 if absent.
+- **EPSS**: the probability of real-world exploitation within the next 30 days (0–1). Queried from FIRST.org; a higher score means a greater chance of being used in an attack.
+- **CISA KEV**: whether it is on the "known exploited vulnerabilities" list maintained by the US CISA. If it is, the HTML report marks it with a ⚠️ badge.
 
 The table puts KEV-listed items at the top, then sorts by severity, and finally by EPSS descending. Working top-down naturally addresses the highest-risk items first. This is specific to the static report file; the [web UI's vulnerabilities table](../reference/ui.md#result-sections) opens sorted by severity then CVSS instead, and lets you re-sort by any column, including EPSS.
 
@@ -29,19 +29,21 @@ EPSS and KEV require external API lookups. On an air-gapped network, set `SECURI
 
 ## Outbound-license conflicts
 
-The license classification above labels each component's copyleft strength on its own. Whether that strength is actually a problem depends on the license *you* distribute under, which a source scan cannot infer — so you declare it with `--license <spdx-id>` (or the web UI's Outbound license field), and each dependency is then judged against it.
+The license classification above labels each component's copyleft strength on its own. Whether that strength is actually a problem depends on the license *you* distribute under, which a source scan cannot infer, so you declare it with `--license <spdx-id>` (or the web UI's Outbound license field), and each dependency is then judged against it.
 
-- `Cannot be met` — the dependency's terms cannot be satisfied while shipping under your declared license.
-- `Depends on how you ship` — permitted, but the obligations turn on how you link or distribute. A person has to look.
-- `Cannot judge` — the license was not recognised, or you declared none.
+- `Cannot be met`: the dependency's terms cannot be satisfied while shipping under your declared license.
+- `Depends on how you ship`: permitted, but the obligations turn on how you link or distribute. A person has to look.
+- `Cannot judge`: the license was not recognised, or you declared none.
 
 A license carrying an exception clause (the classpath exception being the common one) never lands in the first bucket: that clause exists precisely to permit the combination.
 
-Declare nothing and the check does not run — the report simply omits the section rather than printing a clean bill nobody checked. It is a documentation aid, not a legal determination: see the [CLI reference](../reference/cli.md) for the flag and [Web UI](../reference/ui.md) for where the verdicts appear.
+When a Debian package's copyright file names several licenses, they usually belong to different files and all apply, so the least compatible one decides (a license with no rule makes the package `unknown`), and the SBOM still lists each as its own entry. Debian's `MIT-X11` license is classed as permissive. Several licenses on a Maven package are still read as a choice.
+
+Declare nothing and the check does not run, so the report simply omits the section rather than printing a clean bill nobody checked. It is a documentation aid, not a legal determination: see the [CLI reference](../reference/cli.md) for the flag and [Web UI](../reference/ui.md) for where the verdicts appear.
 
 ## Known-malicious packages
 
-A vulnerability says an honest package has a flaw. A malicious package is a different thing: it was published to attack whoever installs it — a typosquat of a name you meant to type, a release pushed from a hijacked maintainer account, a payload that runs during installation. BomLens flags these separately from the vulnerability table, because the response is different. You remove the package, and you rotate any credential the build could reach; there is no version to upgrade to.
+A vulnerability says an honest package has a flaw. A malicious package is a different thing: it was published to attack whoever installs it: a typosquat of a name you meant to type, a release pushed from a hijacked maintainer account, a payload that runs during installation. BomLens flags these separately from the vulnerability table, because the response is different. You remove the package, and you rotate any credential the build could reach; there is no version to upgrade to.
 
 - Matching is by PURL, never by name. These packages are deliberately named to resemble real ones, so a name match is exactly the wrong tool.
 - The data is a bundled snapshot of the malicious-package advisories OSV publishes (the ones carrying a `MAL-` id), so the check runs offline like the EOL flag. Set `ENRICH_MALICIOUS=false` to skip it.
@@ -78,13 +80,13 @@ Sitting on a supported release cycle is not the same as running its latest versi
 
 - If the report's `Fixed` column has a version, raising the dependency to that version or higher resolves it. This is the fastest first response.
 - To fail a build on a Critical finding, see the gate example in [CI/CD integration](../guides/ci-cd.md).
-- Triage — judging false positives (no real impact) and approving exceptions — and history management are beyond the scope of BomLens. Upload the SBOM to a vulnerability management system (Dependency-Track, TRUSCA, etc.) to handle it.
+- BomLens can read a supplier's VEX (`--vex`) and write reachability VEX for Go (`--reachability`). Triage beyond that, such as judging false positives (no real impact), approving exceptions and history management, belongs in a vulnerability management system. Upload the SBOM to a vulnerability management system (Dependency-Track, TRUSCA, etc.) to handle it.
 
 ## The open-source risk report
 
 The open-source risk report aggregates vulnerabilities by severity with recommended response deadlines (Critical 7 days, High 30 days). It includes a license summary, and for a supplier SBOM it adds the format conformance result.
 
-The license summary also classifies components by copyleft strength, with the same rules the web UI uses. Each component in the SBOM carries a `bomlens:licenseClass` property holding one of `network-copyleft` (AGPL), `strong-copyleft` (GPL), `weak-copyleft` (LGPL, MPL, EPL, and — for a dataset or AI model — CC-BY-SA), `permissive` (MIT, Apache-2.0, BSD, and plain CC-BY) or `uncategorized`, and the report shows a per-class count plus the components that drive the copyleft exposure. A license the tool does not recognize is never assumed permissive; it stays `uncategorized` for a human to review.
+The license summary also classifies components by copyleft strength, with the same rules the web UI uses. Each component in the SBOM carries a `bomlens:licenseClass` property holding one of `network-copyleft` (AGPL), `strong-copyleft` (GPL), `weak-copyleft` (LGPL, MPL, EPL, and, for a dataset or AI model, CC-BY-SA), `permissive` (MIT, Apache-2.0, BSD, and plain CC-BY) or `uncategorized`, and the report shows a per-class count plus the components that drive the copyleft exposure. A license the tool does not recognize is never assumed permissive; it stays `uncategorized` for a human to review.
 
 ## Related
 

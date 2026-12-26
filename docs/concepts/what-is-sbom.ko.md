@@ -1,5 +1,5 @@
 ---
-description: SBOM(Software Bill of Materials)이 무엇인지, 오픈소스 고지문과 취약점 대응이 왜 SBOM에 의존하는지, CycloneDX와 PURL, ML-BOM이 무슨 뜻인지 — 첫 스캔 전에 읽는 5분 입문입니다.
+description: SBOM(Software Bill of Materials)이 무엇인지, 오픈소스 고지문과 취약점 대응이 왜 SBOM에 의존하는지, CycloneDX와 PURL, ML-BOM이 무슨 뜻인지 설명하는, 첫 스캔 전에 읽는 5분 입문입니다.
 ---
 
 # SBOM이란
@@ -22,15 +22,13 @@ SBOM(Software Bill of Materials)은 소프트웨어 안에 든 구성요소의 �
 
 **PURL**(Package URL)은 SBOM 안에서 각 구성요소가 달고 있는 식별자입니다. 예를 들어 `pkg:npm/express@4.18.2`처럼 생태계(npm, Maven, PyPI 등), 패키지, 정확한 버전을 한 문자열로 담아, SBOM을 읽는 모든 도구가 같은 구성요소를 가리키게 합니다.
 
-**ML-BOM**은 같은 개념을 AI 모델에 적용한 것입니다. 모델이 무엇으로 만들어졌는지 — 데이터셋, 베이스 모델, 라이선스 — 를 담은 CycloneDX 문서입니다. BomLens는 HuggingFace 모델 id로 생성합니다. [AI 모델 가이드](../guides/ai-model.ko.md)를 참고하세요.
+**ML-BOM**은 같은 개념을 AI 모델에 적용한 것입니다. 데이터셋, 베이스 모델, 라이선스처럼 모델이 무엇으로 만들어졌는지를 담은 CycloneDX 문서입니다. BomLens는 HuggingFace 모델 id, 모델 파일, 데이터셋으로 생성합니다. [AI 모델 가이드](../guides/ai-model.ko.md)를 참고하세요.
 
 ## 다음 단계
 
 스캔을 실행하는 데 이 내용을 외울 필요는 없습니다. 맞는 길을 고르세요.
 
-- 명령어 없이: [비개발자 빠른 시작](../start/no-cli.ko.md)이 설치부터 오픈소스 고지문까지 클릭만으로 안내합니다.
+- 명령어 없이: [명령줄 없이 빠른 시작](../start/no-cli.ko.md)이 설치부터 오픈소스 고지문까지 클릭만으로 안내합니다.
 - 개발자 환경, 웹 UI와 CLI: [첫 스캔](../start/first-scan.ko.md).
 
----
-
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [비개발자 빠른 시작](../start/no-cli.ko.md) | [산출물 종류](../reference/artifacts.ko.md)
+> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [명령줄 없이 빠른 시작](../start/no-cli.ko.md) | [산출물 종류](../reference/artifacts.ko.md)

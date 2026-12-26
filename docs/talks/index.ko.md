@@ -19,7 +19,7 @@ BomLens를 발표한 자리와 외부에 소개된 기사를 모읍니다. 행�
 | 2026-11-04 | **투명성 확보를 위한 AI-BOM**<br>[ICOTEC 2026 국제저작권기술 콘퍼런스](http://www.icotec.or.kr/)(한국저작권위원회), 서울 JW 메리어트 동대문 스퀘어 호텔 그랜드볼룸, 20분 세션 | <a href="icotec-2026/slides.ko.html" target="_blank" rel="noopener">슬라이드</a> |
 | 2026-09-08 | **오픈소스 공급망 보안 도구**<br>[OpenChain Korea Work Group 31차 정기모임](https://openchain-project.github.io/OpenChain-KWG/), 25분 세션 | <a href="kwg-31-supply-chain-tools/slides.ko.html" target="_blank" rel="noopener">슬라이드</a> |
 | 2026-09-07 | **AI 시대 오픈소스 점검 교육**<br>온라인 교육 | <a href="oss-check-training-2026-09/slides.ko.html" target="_blank" rel="noopener">슬라이드</a> |
-| 2026-07-27 | **OSPOlogy Asia 2026, 도쿄**<br>[Linux Foundation 행사](https://community.linuxfoundation.org/events/details/lfhq-ospology-asia-presents-ospology-asia/), 일본 도쿄, 30분 라이브 데모 | <a href="ospology-asia-2026-tokyo/slides.html" target="_blank" rel="noopener">슬라이드</a> |
+| 2026-07-27 | **OSPOlogy Asia 2026, 도쿄**<br>[Linux Foundation 행사](https://community.linuxfoundation.org/events/details/lfhq-ospology-asia-presents-ospology-asia/), 일본 도쿄, 30분 라이브 데모. 슬라이드는 영어입니다. | <a href="ospology-asia-2026-tokyo/slides.html" target="_blank" rel="noopener">슬라이드</a> |
 
 </div>
 
