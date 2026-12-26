@@ -66,10 +66,12 @@ on:
         description: 'Token with packages:write on the target namespace (default: the run GITHUB_TOKEN)'
         required: false
 
+# PUBLISH_OWNER (and IMAGE_NAME, which is built from it) is set per job from
+# build-cpe-index's publish_owner output, the registry namespace in lowercase:
+# GHCR repository names must be lowercase, and expressions have no function
+# that lowercases a string. Every job that names an image needs build-cpe-index.
 env:
   REGISTRY: ghcr.io
-  PUBLISH_OWNER: ${{ inputs.owner || github.repository_owner }}
-  IMAGE_NAME: ${{ inputs.owner || github.repository_owner }}/sbom-scanner
 
 # Least-privilege default; jobs that publish images opt into packages: write below.
 permissions:
@@ -78,14 +80,11 @@ permissions:
 # A concurrency GROUP is scoped per repository, so this can never collide
 # across a fork's own workflow_call and the org repository's own direct tag
 # push -- those are different repositories' Actions namespaces entirely.
-# Keyed by the actual publish OWNER (not just version/ref): a rehearsal tag
-# push on the fork and a release-upstream.yml dispatch are both runs of this
-# workflow on the fork's runners, but they publish to different namespaces
-# (the rehearsal defaults to the fork's own owner; the dispatch explicitly
-# sets `owner: sktelecom`) -- keying on version/ref alone would serialize two
-# builds that push nowhere near each other, and that exact rehearsal-then-
-# dispatch sequence is this project's own documented release procedure. What
-# this DOES still catch: two dispatches to the same owner and version
+# Keyed by the actual publish OWNER (not just version/ref): a tag push and a
+# workflow_call that sets `owner` are both runs of this workflow on the same
+# repository's runners, but they publish to different namespaces, so keying
+# on version/ref alone would serialize two builds that push nowhere near each
+# other. What this DOES still catch: two runs for the same owner and version
 # overlapping, which would otherwise both try to build and push the same
 # images at once. No cancel-in-progress -- the second one queues behind the
 # first rather than cancelling a signing step partway through.
@@ -117,7 +116,20 @@ jobs:
       contents: read
     outputs:
       feed_ref: ${{ steps.feed.outputs.ref }}
+      publish_owner: ${{ steps.owner.outputs.name }}
     steps:
+      - name: Resolve the publish owner
+        id: owner
+        env:
+          OWNER: ${{ inputs.owner || github.repository_owner }}
+        run: |
+          set -euo pipefail
+          lower="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          case "$lower" in
+            ''|-*|*[!a-z0-9-]*) echo "::error::not a valid publish owner"; exit 1 ;;
+          esac
+          echo "Publish owner: $lower"
+          echo "name=$lower" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -150,6 +162,9 @@ jobs:
   build-postprocess:
     name: Build post-process image
     needs: build-cpe-index
+    env:
+      PUBLISH_OWNER: ${{ needs.build-cpe-index.outputs.publish_owner }}
+      IMAGE_NAME: ${{ needs.build-cpe-index.outputs.publish_owner }}/sbom-scanner
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     # No timeout existed here before (360-minute platform default). Measured
     # on a real successful run: "Build and push" alone took 24 minutes, on
@@ -194,9 +209,9 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/sbom-generator
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           # The repository the image comes from is the publishing owner's, not
-          # the caller's: release-upstream.yml runs this workflow from the fork,
-          # and metadata-action would otherwise label sktelecom's images with
-          # the fork's address (GHCR links a package to its repository by it).
+          # the caller's: when another repository calls this workflow,
+          # metadata-action would otherwise label these images with the
+          # caller's address (GHCR links a package to its repository by it).
           labels: |
             org.opencontainers.image.source=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
             org.opencontainers.image.url=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
@@ -402,6 +417,8 @@ jobs:
   build-firmware:
     name: Build firmware image
     needs: build-cpe-index
+    env:
+      PUBLISH_OWNER: ${{ needs.build-cpe-index.outputs.publish_owner }}
     # The firmware CVE data comes from a plain git clone of the NVD data feeds
     # plus a local distill (docker/build-cpe-index.py), with no NVD api2 rate
     # limit and no API key, so this doesn't need a cloud IP. (It previously
@@ -444,9 +461,9 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/bomlens-firmware
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/sbom-scanner-firmware
           # The repository the image comes from is the publishing owner's, not
-          # the caller's: release-upstream.yml runs this workflow from the fork,
-          # and metadata-action would otherwise label sktelecom's images with
-          # the fork's address (GHCR links a package to its repository by it).
+          # the caller's: when another repository calls this workflow,
+          # metadata-action would otherwise label these images with the
+          # caller's address (GHCR links a package to its repository by it).
           labels: |
             org.opencontainers.image.source=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
             org.opencontainers.image.url=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
@@ -626,6 +643,8 @@ jobs:
   build-aibom:
     name: Build AIBOM image
     needs: build-cpe-index
+    env:
+      PUBLISH_OWNER: ${{ needs.build-cpe-index.outputs.publish_owner }}
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     # This job had no timeout at all before (the 360-minute platform default).
     # Measured on a real successful run: the "Build and push" step alone took
@@ -668,9 +687,9 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/bomlens-aibom
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/sbom-scanner-aibom
           # The repository the image comes from is the publishing owner's, not
-          # the caller's: release-upstream.yml runs this workflow from the fork,
-          # and metadata-action would otherwise label sktelecom's images with
-          # the fork's address (GHCR links a package to its repository by it).
+          # the caller's: when another repository calls this workflow,
+          # metadata-action would otherwise label these images with the
+          # caller's address (GHCR links a package to its repository by it).
           labels: |
             org.opencontainers.image.source=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
             org.opencontainers.image.url=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
@@ -777,6 +796,8 @@ jobs:
   build-deep-cve:
     name: Build deep-cve image
     needs: build-cpe-index
+    env:
+      PUBLISH_OWNER: ${{ needs.build-cpe-index.outputs.publish_owner }}
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     # `grype db update` downloads a ~1.8 GB DB at build time, once per
     # platform. Measured over the last releases: the multi-arch build takes 21
@@ -812,9 +833,9 @@ jobs:
           images: |
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/bomlens-deep-cve
           # The repository the image comes from is the publishing owner's, not
-          # the caller's: release-upstream.yml runs this workflow from the fork,
-          # and metadata-action would otherwise label sktelecom's images with
-          # the fork's address (GHCR links a package to its repository by it).
+          # the caller's: when another repository calls this workflow,
+          # metadata-action would otherwise label these images with the
+          # caller's address (GHCR links a package to its repository by it).
           labels: |
             org.opencontainers.image.source=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
             org.opencontainers.image.url=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
@@ -952,6 +973,8 @@ jobs:
   build-deep-license:
     name: Build deep-license image
     needs: build-cpe-index
+    env:
+      PUBLISH_OWNER: ${{ needs.build-cpe-index.outputs.publish_owner }}
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     # scancode installs per platform, and the arm64 half runs under
     # emulation, so a cache-cold multi-arch build is slow. The smoke test
@@ -985,9 +1008,9 @@ jobs:
           images: |
             ${{ env.REGISTRY }}/${{ env.PUBLISH_OWNER }}/bomlens-deep-license
           # The repository the image comes from is the publishing owner's, not
-          # the caller's: release-upstream.yml runs this workflow from the fork,
-          # and metadata-action would otherwise label sktelecom's images with
-          # the fork's address (GHCR links a package to its repository by it).
+          # the caller's: when another repository calls this workflow,
+          # metadata-action would otherwise label these images with the
+          # caller's address (GHCR links a package to its repository by it).
           labels: |
             org.opencontainers.image.source=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
             org.opencontainers.image.url=https://github.com/${{ env.PUBLISH_OWNER }}/bomlens
@@ -1125,7 +1148,10 @@ jobs:
   summary:
     name: Build summary
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
-    needs: [ build-postprocess, build-firmware, build-aibom, build-deep-cve, build-deep-license ]
+    needs: [ build-cpe-index, build-postprocess, build-firmware, build-aibom, build-deep-cve, build-deep-license ]
+    env:
+      PUBLISH_OWNER: ${{ needs.build-cpe-index.outputs.publish_owner }}
+      IMAGE_NAME: ${{ needs.build-cpe-index.outputs.publish_owner }}/sbom-scanner
     # always(): the opt-in images are skipped on plain main pushes — still summarize.
     if: ${{ always() && github.event_name != 'pull_request' && needs.build-postprocess.result == 'success' }}
     timeout-minutes: 5

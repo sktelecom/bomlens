@@ -47,24 +47,21 @@ on:
 permissions:
   contents: read
 
+# PUBLISH_OWNER is set per job from the publish-owner job, the registry
+# namespace in lowercase: GHCR repository names must be lowercase, and
+# expressions have no function that lowercases a string.
 env:
   PUBLISH_REPO: ${{ inputs.target_repository || github.repository }}
-  PUBLISH_OWNER: ${{ inputs.owner || github.repository_owner }}
 
 # Keyed by PUBLISH_REPO (the actual release target), not by which repository
-# is running the job -- those differ for exactly the case this needs to
-# handle. A rehearsal tag push on the fork and a release-upstream.yml dispatch
-# for the same version are BOTH runs of this workflow on the fork's runners,
-# but they target different releases: the tag push's PUBLISH_REPO defaults to
-# github.repository (the fork itself), while the dispatch explicitly sets
-# target_repository to sktelecom/bomlens. Keying on ref/version alone would
-# put them in the same group and make the real release's release-gate queue
-# behind a rehearsal that publishes nowhere near it -- and that exact
-# sequence (rehearsal tag push, then release-upstream dispatch) is this
-# project's own documented release procedure. No cancel-in-progress: the rare
-# case that DOES collide (two dispatches for the same target and version)
-# queues rather than cancelling release-gate partway through signing the
-# checksum file.
+# is running the job -- those differ when another repository calls this
+# workflow with target_repository. A tag push and such a call for the same
+# version are both runs of this workflow on the same repository's runners,
+# but they target different releases, and keying on ref/version alone would
+# make one release-gate queue behind a run that publishes nowhere near it.
+# No cancel-in-progress: the rare case that DOES collide (two runs for the
+# same target and version) queues rather than cancelling release-gate partway
+# through signing the checksum file.
 concurrency:
   # Same expression PUBLISH_REPO uses below -- the `env` context is not
   # available in a top-level `concurrency:` block, so it is repeated here
@@ -72,13 +69,36 @@ concurrency:
   group: release-${{ inputs.target_repository || github.repository }}-${{ inputs.version || github.ref_name }}
 
 jobs:
+  publish-owner:
+    name: Resolve the publish owner
+    runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.owner.outputs.name }}
+    steps:
+      - name: Lowercase the publish owner
+        id: owner
+        env:
+          OWNER: ${{ inputs.owner || github.repository_owner }}
+        run: |
+          set -euo pipefail
+          lower="$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          case "$lower" in
+            ''|-*|*[!a-z0-9-]*) echo "::error::not a valid publish owner"; exit 1 ;;
+          esac
+          echo "Publish owner: $lower"
+          echo "name=$lower" >> "$GITHUB_OUTPUT"
+
   create-release:
     name: Create Release
+    needs: publish-owner
     if: ${{ inputs.runner_post == '' }}
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      PUBLISH_OWNER: ${{ needs.publish-owner.outputs.name }}
 
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -372,7 +392,7 @@ jobs:
       # Verify with:
       #   cosign verify-blob SHA256SUMS.txt --signature SHA256SUMS.txt.sig \
       #     --certificate SHA256SUMS.txt.pem \
-      #     --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+      #     --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
       #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - name: Install cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
@@ -416,23 +436,28 @@ jobs:
   # caller's identity. Only a final version (MAJOR.MINOR.PATCH) is published.
   publish-runner:
     name: Publish the engine runner to PyPI
-    needs: [create-release, release-gate]
+    needs: [publish-owner, create-release, release-gate]
     # A release run needs both jobs to have succeeded. A runner_post run skips
-    # every other job, so it needs them skipped.
+    # every other job but publish-owner, so it needs them skipped. Only the
+    # project's repository paths publish, and only from this file.
     if: >-
       !cancelled()
       && (
         (inputs.runner_post == '' && needs.create-release.result == 'success' && needs.release-gate.result == 'success')
         || (inputs.runner_post != '' && needs.release-gate.result == 'skipped')
       )
-      && github.repository == 'sktelecom/bomlens'
-      && startsWith(github.workflow_ref, 'sktelecom/bomlens/.github/workflows/release.yml@')
+      && needs.publish-owner.result == 'success'
+      && (github.repository == 'sktelecom/bomlens' || github.repository == 'OWASP/bomlens')
+      && (startsWith(github.workflow_ref, 'sktelecom/bomlens/.github/workflows/release.yml@')
+          || startsWith(github.workflow_ref, 'OWASP/bomlens/.github/workflows/release.yml@'))
       && (inputs.target_repository || github.repository) == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
       name: pypi
       url: https://pypi.org/p/bomlens-runner
+    env:
+      PUBLISH_OWNER: ${{ needs.publish-owner.outputs.name }}
     permissions:
       contents: write   # the release notes
       id-token: write   # trusted publishing
@@ -544,9 +569,11 @@ jobs:
 
   summary:
     name: Release Summary
-    needs: [create-release, upload-assets, docs-walkthrough, release-gate]
+    needs: [publish-owner, create-release, upload-assets, docs-walkthrough, release-gate]
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     timeout-minutes: 5
+    env:
+      PUBLISH_OWNER: ${{ needs.publish-owner.outputs.name }}
 
     steps:
       - name: Generate summary
