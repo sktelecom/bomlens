@@ -42,12 +42,12 @@ verified without Electron.
 This is the screen you see on startup. It shows progress as a log and
 switches to the UI once everything is ready.
 
-![Desktop app startup screen](../docs/images/desktop-startup.png)
+![Desktop app startup screen](../docs/images/desktop-startup-en.png)
 
 If Docker is missing or not running, the app shows a guidance screen instead
 of scanning.
 
-![Guidance screen when Docker is missing](../docs/images/desktop-docker-missing.png)
+![Guidance screen when Docker is missing](../docs/images/desktop-docker-missing-en.png)
 
 ## Development
 
@@ -61,6 +61,8 @@ The Docker engine must be running. Pulling the image ahead of time makes the
 first startup faster. The app only allows a single instance, so running the
 smoke test (`npm run test:smoke`) while the app is open fails on the lock.
 Close the app first.
+
+The screenshots above come from `electron/tests/capture.spec.ts`. To regenerate them, run the Desktop workflow by hand with `capture_screens` set (`gh workflow run desktop.yml -f capture_screens=true`), download the `desktop-screenshots` artifact and commit the PNGs under `docs/images/`. It runs on macOS at 2x, like the committed images.
 
 ```bash
 docker pull ghcr.io/sktelecom/bomlens:<version>   # same tag as electron/package.json's version
