@@ -18,7 +18,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 |---|---|
 | `contract` | `name`은 `bomlens-engine`, `version`은 계약 버전입니다(유의적 버전, BomLens 버전과 별개) |
 | `engine` | `version`은 이미지에 들어 있는 BomLens 버전입니다. `image`와 `image_digest`는 호출자가 `BOMLENS_IMAGE_REF`와 `BOMLENS_IMAGE_DIGEST`를 넘기면 그 값을 그대로 적습니다. 이미지는 자기 참조를 알 수 없기 때문입니다 |
-| `input` | `kind`(`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`), 실행한 `MODE`, `target`(이미지 스캔의 이미지 참조, 경로는 적지 않음), 이미지 스캔이면 `image`(아래 참조) |
+| `input` | `kind`(`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`. [검토](#검토-모드)도 `sbom`), 실행한 `MODE`, `target`(이미지 스캔의 이미지 참조, 경로는 적지 않음), 이미지 스캔이면 `image`(아래 참조) |
 | `run` | `status`, `reason`, `started_at`, `ended_at`(UTC), `exit_code` |
 | `steps[]` | 단계마다 하나씩, 기록된 순서대로. 단계는 끝날 때 기록됨(아래 표) |
 | `tools` | 도구 이름과 버전입니다. SBOM에 적힌 생성 도구, syft, 취약점 스캔이 돌았다면 Trivy가 들어갑니다 |
@@ -64,11 +64,12 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `no_input` | 단계가 읽을 것이 없었음(소스 트리 없음, 서명 키 없음) |
 | `no_components` | 소스가 의존성을 선언했는데(매니페스트나 lock 파일에 의존성이 있음) SBOM에 컴포넌트가 없음. `detail`에 해당 매니페스트와, 있으면 실패한 해석 단계를 적음. `generate` 단계에 기록 |
 | `not_applied` | 호출자가 1단계에 마운트한 설정 파일이 적용되지 않았고, 호출자가 모두 적용되기를 요구함. `caller-config` 단계에 기록. 소스 일치가 받은 판정 파일을 적용하지 못했을 때는 `vendored` 단계에 기록 |
+| `no_match` | 판정 파일의 어떤 판정도 스캔의 항목에 해당하지 않아 적용할 것이 없음. `match-apply` 단계에 기록([검토 모드](#검토-모드)). 실행은 `succeeded_degraded` |
 <!-- reasons:end -->
 
 `budget_exhausted`는 아직 어느 단계도 내지 않습니다. 이후 릴리스에서 기록할 작업량 제한 사유로 예약해 둔 값입니다.
 
-각 단계에는 `stage`(이 컨테이너가 시작되기 전에 언어 이미지가 만든 SBOM이면 1, 나머지는 2), `started_at`, `ended_at`, 500자 이하의 선택 항목 `detail`이 있고, 일부 단계에는 `counts`가 있습니다(`generate`는 `components`를 기록하고, 생성기가 보았지만 이름을 알 수 없어 뺀 패키지가 있으면 `unresolved`를 기록하며 `detail`에 그 사실을 적음). `generate`를 포함한 모든 단계의 `started_at`과 `ended_at`은 manifest를 쓰는 컨테이너, 곧 2단계 컨테이너가 기록한 시각입니다. 소스 스캔에서 이 시각에는 1단계 컨테이너(언어 이미지)의 실행 시간이 들어 있지 않으므로 1단계에 걸린 시간은 manifest에 없고, 실행기가 결과의 `stages.stage1`(`started_at`, `ended_at`)로 알려 줍니다. `POSTPROCESS` 모드에서는 `generate`에 `input_fingerprint`, `reused`, `reuse_unsafe`가 있고, 실행 계획 뒤에는 `plan_mismatch`도 있습니다([입력 지문](#입력-지문) 참고). 소스 일치에 판정 파일(`SCANOSS_DECISIONS`)을 주었으면 `vendored`에 `match_decisions`가 있습니다. 받은 파일의 `sha256`, 크기(`bytes`), 판정을 적용했는지(`applied`)이며 내용은 들어 있지 않습니다([판정 파일](#판정-파일) 참고). 적용하지 못했으면(`applied: false`) 소스 일치가 돌았더라도 단계는 `degraded`, 사유는 `not_applied`입니다. `detail`은 `decisions not applied`이고, 매칭 서비스를 쓸 수 없었으면 `match service unavailable; decisions not applied`입니다. 판정 파일이 없으면 이 필드도 없습니다. 매니페스트에는 매칭 서비스의 주소를 적지 않습니다. 다만 `BOMLENS_KEEP_MATCHES`로 남긴 `vendored.raw`는 서비스의 응답을 그대로 담으므로 `file_url`에 그 주소가 있을 수 있습니다.
+각 단계에는 `stage`(이 컨테이너가 시작되기 전에 언어 이미지가 만든 SBOM이면 1, 나머지는 2), `started_at`, `ended_at`, 500자 이하의 선택 항목 `detail`이 있고, 일부 단계에는 `counts`가 있습니다(`generate`는 `components`를 기록하고, 생성기가 보았지만 이름을 알 수 없어 뺀 패키지가 있으면 `unresolved`를 기록하며 `detail`에 그 사실을 적음). `generate`를 포함한 모든 단계의 `started_at`과 `ended_at`은 manifest를 쓰는 컨테이너, 곧 2단계 컨테이너가 기록한 시각입니다. 소스 스캔에서 이 시각에는 1단계 컨테이너(언어 이미지)의 실행 시간이 들어 있지 않으므로 1단계에 걸린 시간은 manifest에 없고, 실행기가 결과의 `stages.stage1`(`started_at`, `ended_at`)로 알려 줍니다. `POSTPROCESS` 모드에서는 `generate`에 `input_fingerprint`, `reused`, `reuse_unsafe`가 있고, 실행 계획 뒤에는 `plan_mismatch`도 있습니다([입력 지문](#입력-지문) 참고). 소스 일치에 판정 파일(`SCANOSS_DECISIONS`)을 주었으면 `vendored`에 `match_decisions`가 있습니다. 받은 파일의 `sha256`, 크기(`bytes`), 판정을 적용했는지(`applied`)이며 내용은 들어 있지 않습니다([판정 파일](#판정-파일) 참고). 적용하지 못했으면(`applied: false`) 소스 일치가 돌았더라도 단계는 `degraded`, 사유는 `not_applied`입니다. `detail`은 `decisions not applied`이고, 매칭 서비스를 쓸 수 없었으면 `match service unavailable; decisions not applied`입니다. 판정 파일이 없으면 이 필드도 없습니다. [검토](#검토-모드)는 읽은 판정 파일을 같은 방식으로 자기 `match-*` 단계에 적고, 그 단계가 파일을 썼으면 `applied`가 true입니다. 매니페스트에는 매칭 서비스의 주소를 적지 않습니다. 다만 `BOMLENS_KEEP_MATCHES`로 남긴 `vendored.raw`는 서비스의 응답을 그대로 담으므로 `file_url`에 그 주소가 있을 수 있습니다.
 
 <!-- steps:begin -->
 | 단계 | 하는 일 |
@@ -123,6 +124,10 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `verify-weights` | 공개된 모델 가중치가 해시와 맞는지 확인 |
 | `enrich-aibom` | 모델 허브 페이지에서 읽은 정보 추가 |
 | `sign` | cosign으로 SBOM 서명(`--sign`) |
+| `match-apply` | `MODE=REVIEW`에서 판정을 반영한 스캔의 SBOM과 남은 항목 수를 씀. `counts`는 `decisions`, `matched`, `left_out`, `pending`, `components`. 스캔에 해당하는 판정이 없으면 `skipped`(`no_match`) |
+| `match-state` | `MODE=REVIEW`에서 판정 파일에 대한 모든 항목의 상태를 씀. `counts`는 `decide`, `auto`, `reference`, `decided`, `recheck`, `total` |
+| `match-validate` | `MODE=REVIEW`에서 판정 파일의 모든 항목을 검사함. `counts`는 `entries`, `invalid` |
+| `match-carry` | `MODE=REVIEW`에서 이전 스캔의 판정을 넘겨받음. `counts`는 `usable`, `needs_recheck`, `already_decided`, `carried`, `not_carried` |
 <!-- steps:end -->
 
 ## 출력 역할
@@ -212,6 +217,28 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `missing_choice` | `origin`에 `choice`가 없음 |
 | `too_long` | 텍스트가 한도를 넘음 |
 | `too_many_pins` | `files` 또는 `others`가 20000개를 넘음 |
+
+### 검토 모드
+
+`MODE=REVIEW`는 끝난 스캔의 파일을 대상으로 검토 동작 하나를 실행합니다. 네트워크와 소스 트리 없이 돌며, 엔진 실행기의 `run_match_review`가 이 모드를 실행합니다([엔진 실행기](engine-runner.ko.md#일치-검토-실행)). 자기 SBOM을 만들지 않고 스캔의 단계도 실행하지 않습니다.
+
+| 변수 | 뜻 |
+|---|---|
+| `BOMLENS_REVIEW_ACTION` | `apply`, `state`, `validate`, `carry` 중 하나 |
+| `BOMLENS_REVIEW_PREFIX` | 출력 파일 이름의 접두어. 스캔의 `{Project}_{Version}`입니다(영문자나 숫자 하나 뒤에 영문자, 숫자, `.`, `_`, `-`가 200자 이하) |
+| `BOMLENS_REVIEW_INPUT_DIR` | 입력 폴더. `.`이나 `..` 부분이 없는 절대 경로이며 기본값은 `/review-in`입니다. 읽기 전용으로 마운트합니다 |
+| `BOMLENS_REVIEW_SOURCE_ID` | `carry`에서 이전 스캔의 id. `carried_from`에 그대로 적습니다(영문자, 숫자, `.`, `_`, `:`, `-` 1~200자) |
+
+엔진은 입력 폴더에서 다음 이름만 읽습니다. `bom.json`(스캔의 `sbom.cyclonedx`), `vendored_raw.json`(`vendored.raw`), `vendored_review.json`(`match-review.queue`), `decisions.json`(판정 파일), `previous-decisions.json`(이전 스캔의 판정 파일)입니다. 폴더 자체가 심볼릭 링크이거나 링크를 거쳐 닿거나 안에 링크가 있으면 거부합니다. 일반 파일이 아닌 입력, 8 MiB를 넘는 판정 파일, 256 MiB를 넘는 다른 입력도 거부합니다. 파일 경로는 환경 변수에서 받지 않습니다.
+
+| 동작 | 읽는 파일 | 쓰는 파일 | 단계 |
+|---|---|---|---|
+| `apply` | `bom.json`, `vendored_raw.json`, `decisions.json` | `_bom.reviewed.json`(`sbom.cyclonedx.reviewed`), `_match_counts.json`(`match-review.counts`) | `match-apply` |
+| `state` | `vendored_review.json`, 있으면 `decisions.json` | `_match_state.json`(`match-review.state`) | `match-state` |
+| `validate` | `decisions.json`, 있으면 `vendored_review.json`(`applies`에 사용) | `_match_validation.json`(`match-review.validation`) | `match-validate` |
+| `carry` | `vendored_review.json`, `previous-decisions.json`, 있으면 `decisions.json` | `_match_carry.json`(`match-review.carry`) | `match-carry` |
+
+문서는 [문서 형식](#문서-형식)의 문서와 같고, 출력의 `sensitive` 표시도 그 절과 같습니다. 실행된 단계는 `ok`입니다. `validate`는 거부된 항목이 있어도 `ok`이며, 어떤 항목이 왜 거부됐는지는 문서에 적힙니다. `apply`에서 스캔에 해당하는 판정이 하나도 없으면 아무것도 쓰지 않고 단계는 `skipped`(`no_match`)이므로 실행은 `succeeded_degraded`입니다. 입력이 없거나 거부된 경우, `apply`의 판정 파일이 목록이 아닌 경우, 명령이 실패한 경우에는 단계와 실행이 모두 `failed`입니다. 알 수 없는 동작이면 단계 없이 실행이 `failed`입니다. 로그는 완전하지 않은 판정을 개수로만 알리고 내용은 적지 않습니다. 입력 종류는 `sbom`입니다.
 
 ## 패키지 식별자
 

@@ -92,7 +92,7 @@
           "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
           "stage": { "enum": [1, 2] },
           "status": { "enum": ["ok", "degraded", "failed", "skipped", "disabled"] },
-          "reason": { "enum": ["failed", "timeout", "not_installed", "too_large", "fallback", "unavailable", "budget_exhausted", "no_input", "no_components", "not_applied", null] },
+          "reason": { "enum": ["failed", "timeout", "not_installed", "too_large", "fallback", "unavailable", "budget_exhausted", "no_input", "no_components", "not_applied", "no_match", null] },
           "detail": { "type": ["string", "null"], "maxLength": 500 },
           "started_at": { "type": "string", "format": "date-time" },
           "ended_at": { "type": "string", "format": "date-time" },
@@ -102,7 +102,7 @@
           "plan_mismatch": { "type": "boolean" },
           "input_fingerprint": { "$ref": "#/$defs/input_fingerprint" },
           "match_decisions": {
-            "description": "vendored step only (contract 1.7.0): the match decisions file the source match was given, by its sha256 and size, and whether it was applied. Absent when it was given none.",
+            "description": "vendored step (contract 1.7.0): the match decisions file the source match was given, by its sha256 and size, and whether it was applied; match-apply, match-state, match-validate and match-carry steps of MODE=REVIEW: the decisions file the review read, and whether the step used it. Absent when there was none.",
             "type": "object",
             "required": ["sha256", "bytes", "applied"],
             "properties": {

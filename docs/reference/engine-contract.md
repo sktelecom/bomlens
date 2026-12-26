@@ -18,7 +18,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 |---|---|
 | `contract` | `name` is `bomlens-engine`, `version` the contract version (semantic versioning, separate from the BomLens version) |
 | `engine` | `version` is the BomLens version built into the image. `image` and `image_digest` repeat `BOMLENS_IMAGE_REF` and `BOMLENS_IMAGE_DIGEST` when the caller passes them; the image cannot see its own reference |
-| `input` | `kind` (`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`), the `MODE` it ran in, `target` (the image reference for an image scan; paths are not recorded), and for an image scan `image` (below) |
+| `input` | `kind` (`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`; `sbom` for a [review](#review-mode) too), the `MODE` it ran in, `target` (the image reference for an image scan; paths are not recorded), and for an image scan `image` (below) |
 | `run` | `status`, `reason`, `started_at`, `ended_at` (UTC), `exit_code` |
 | `steps[]` | one entry per step, in the order they were recorded; a step is recorded when it ends (below) |
 | `tools` | tool name and version: the generator recorded in the SBOM, syft, and Trivy when the vulnerability scan ran |
@@ -64,11 +64,12 @@ Every step that applies to the scan's mode is recorded, also when it did not run
 | `no_input` | there was nothing for the step to read (no source tree, no signing key) |
 | `no_components` | the source declares dependencies (a manifest or lock file lists some) but the SBOM has no component; `detail` names the manifests and the resolver steps that failed, if any. Recorded on `generate` |
 | `not_applied` | a settings file the caller mounted into stage 1 was not applied, and the caller asked for every one to be. Recorded on `caller-config`, and on `vendored` when the source match was given a decisions file and did not apply it |
+| `no_match` | no decision of the decisions file holds for an item of the scan, so there was nothing to apply. Recorded on `match-apply` ([review mode](#review-mode)); the run is `succeeded_degraded` |
 <!-- reasons:end -->
 
 No step reports `budget_exhausted` yet; it is reserved for a work limit a later release records.
 
-Each step also has `stage` (1 for the SBOM a language image generated before this container started, 2 otherwise), `started_at`, `ended_at`, an optional `detail` of up to 500 characters, and for some steps `counts` (`generate` records `components`, and `unresolved` when it left out packages the generator saw but could not name, which `detail` then says). The `started_at` and `ended_at` of every step, `generate` included, are the times the container that writes the manifest recorded, which is the stage 2 container. For a source scan they do not cover the stage 1 container (the language image), so the time stage 1 took is not in the manifest: the engine runner reports it as `stages.stage1` (`started_at`, `ended_at`) in its result. In `POSTPROCESS` mode `generate` also has `input_fingerprint`, `reused`, `reuse_unsafe` and, after an execution plan, `plan_mismatch` (see [Input fingerprint](#input-fingerprint)). When the source match was given a decisions file (`SCANOSS_DECISIONS`), `vendored` has `match_decisions`: the `sha256`, the size in `bytes` and whether the decisions were applied (`applied`), not the file's content (see [Decisions](#decisions)). When they were not applied (`applied: false`), the step is `degraded` with `not_applied`, even when the match itself ran, and `detail` is `decisions not applied`, or `match service unavailable; decisions not applied` when the match service could not be used. Without a decisions file the field is absent. The manifest does not record the address of the match service; the raw result `vendored.raw` that `BOMLENS_KEEP_MATCHES` keeps is the service's answer as it came, and its `file_url` values can name that address.
+Each step also has `stage` (1 for the SBOM a language image generated before this container started, 2 otherwise), `started_at`, `ended_at`, an optional `detail` of up to 500 characters, and for some steps `counts` (`generate` records `components`, and `unresolved` when it left out packages the generator saw but could not name, which `detail` then says). The `started_at` and `ended_at` of every step, `generate` included, are the times the container that writes the manifest recorded, which is the stage 2 container. For a source scan they do not cover the stage 1 container (the language image), so the time stage 1 took is not in the manifest: the engine runner reports it as `stages.stage1` (`started_at`, `ended_at`) in its result. In `POSTPROCESS` mode `generate` also has `input_fingerprint`, `reused`, `reuse_unsafe` and, after an execution plan, `plan_mismatch` (see [Input fingerprint](#input-fingerprint)). When the source match was given a decisions file (`SCANOSS_DECISIONS`), `vendored` has `match_decisions`: the `sha256`, the size in `bytes` and whether the decisions were applied (`applied`), not the file's content (see [Decisions](#decisions)). When they were not applied (`applied: false`), the step is `degraded` with `not_applied`, even when the match itself ran, and `detail` is `decisions not applied`, or `match service unavailable; decisions not applied` when the match service could not be used. Without a decisions file the field is absent. A [review](#review-mode) records the decisions file it read the same way on its `match-*` step, with `applied` true when the step used it. The manifest does not record the address of the match service; the raw result `vendored.raw` that `BOMLENS_KEEP_MATCHES` keeps is the service's answer as it came, and its `file_url` values can name that address.
 
 <!-- steps:begin -->
 | Step | What it does |
@@ -123,6 +124,10 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `verify-weights` | check that a model's published weights match their hashes |
 | `enrich-aibom` | add details read from the model's hub page |
 | `sign` | sign the SBOM with cosign (`--sign`) |
+| `match-apply` | `MODE=REVIEW`: write the scan's SBOM with the decisions applied, and the items left; `counts` gives `decisions`, `matched`, `left_out`, `pending` and `components`; `skipped` (`no_match`) when no decision holds for the scan |
+| `match-state` | `MODE=REVIEW`: write the state of every item for the decisions; `counts` gives `decide`, `auto`, `reference`, `decided`, `recheck` and `total` |
+| `match-validate` | `MODE=REVIEW`: check every entry of the decisions file; `counts` gives `entries` and `invalid` |
+| `match-carry` | `MODE=REVIEW`: carry an earlier scan's decisions; `counts` gives `usable`, `needs_recheck`, `already_decided`, `carried` and `not_carried` |
 <!-- steps:end -->
 
 ## Output roles
@@ -212,6 +217,28 @@ The engine refuses an entry for one of these reasons, given as `reason` in the v
 | `missing_choice` | `origin` has no `choice` |
 | `too_long` | a text is over its limit |
 | `too_many_pins` | `files` or `others` holds more than 20000 entries |
+
+### Review mode
+
+`MODE=REVIEW` runs one action of a review on the files of a finished scan, with no network and no source tree: the engine runner's `run_match_review` runs it ([engine runner](engine-runner.md#running-a-match-review)). It writes no SBOM of its own and runs none of the scan's steps.
+
+| Variable | Meaning |
+|---|---|
+| `BOMLENS_REVIEW_ACTION` | `apply`, `state`, `validate` or `carry` |
+| `BOMLENS_REVIEW_PREFIX` | the prefix of the output names, the scan's `{Project}_{Version}` (a letter or digit, then up to 200 letters, digits, `.`, `_` or `-`) |
+| `BOMLENS_REVIEW_INPUT_DIR` | the folder of the inputs, an absolute path with no `.` or `..` part (`/review-in` by default). Mount it read-only |
+| `BOMLENS_REVIEW_SOURCE_ID` | `carry`: the id of the earlier scan, written as `carried_from` (1 to 200 letters, digits, `.`, `_`, `:` or `-`) |
+
+The engine reads only these names in the input folder: `bom.json` (the scan's `sbom.cyclonedx`), `vendored_raw.json` (`vendored.raw`), `vendored_review.json` (`match-review.queue`), `decisions.json` (the decisions file) and `previous-decisions.json` (an earlier scan's decisions file). A folder that is a symbolic link, is reached through one or holds one is refused, and so is an input that is not a regular file, a decisions file over 8 MiB and another input over 256 MiB. No path for a file is taken from the environment.
+
+| Action | Reads | Writes | Step |
+|---|---|---|---|
+| `apply` | `bom.json`, `vendored_raw.json`, `decisions.json` | `_bom.reviewed.json` (`sbom.cyclonedx.reviewed`) and `_match_counts.json` (`match-review.counts`) | `match-apply` |
+| `state` | `vendored_review.json`, and `decisions.json` when there is one | `_match_state.json` (`match-review.state`) | `match-state` |
+| `validate` | `decisions.json`, and `vendored_review.json` when there is one (for `applies`) | `_match_validation.json` (`match-review.validation`) | `match-validate` |
+| `carry` | `vendored_review.json`, `previous-decisions.json`, and `decisions.json` when there is one | `_match_carry.json` (`match-review.carry`) | `match-carry` |
+
+The documents are the ones of [documents](#documents), and the outputs are marked `sensitive` as there. A step that ran is `ok`; for `validate` that is so also when entries are refused, which the document lists. `apply` with no decision that holds for the scan writes nothing and is `skipped` with `no_match`, so the run is `succeeded_degraded`. A missing or refused input, a decisions file that is not a list (for `apply`), or a command that fails is a `failed` step and a `failed` run; an unknown action fails the run with no step. The log names a decision that is not complete by count only, not by its text. The input kind is `sbom`.
 
 ## Package identifiers
 
