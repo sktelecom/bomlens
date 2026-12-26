@@ -26,7 +26,7 @@ on:
         type: boolean
         default: false
       reseed_guide_shots:
-        description: "Regenerate the docs/images guide screenshots (npm run capture:ui) in the pinned container and upload them (commit the ones that changed)"
+        description: "Regenerate the docs/images guide screenshots (npm run capture:ui and demo:record) in the pinned container and upload them (commit the ones that changed)"
         type: boolean
         default: false
 
@@ -1248,7 +1248,8 @@ jobs:
           git push origin "HEAD:${{ github.ref_name }}"
           echo "::notice::Baselines committed to ${{ github.ref_name }}. Pull before you continue on that branch."
 
-  # Guide screenshots (docs/images/web-ui-*.png) are captured by npm run capture:ui
+  # Guide screenshots (docs/images/web-ui-*.png) are captured by npm run capture:ui,
+  # and the README hero shots (web-ui-demo*.png) by npm run demo:record,
   # in the same pinned container so they render like the visual baselines. They are
   # not a gate — this job only runs on demand (reseed_guide_shots=true), regenerates
   # them, and uploads them as an artifact to download and commit. Run it whenever a
@@ -1272,6 +1273,9 @@ jobs:
         run: npm ci
       - name: Capture guide screenshots
         run: npm run capture:ui
+      - name: Capture the README hero screenshots
+        if: ${{ !cancelled() }}
+        run: npm run demo:record
       - name: Upload regenerated guide screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
