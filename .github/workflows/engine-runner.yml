@@ -17,6 +17,8 @@ on:
       - "runner/**"
       - "docker/lib/make-plan.sh"
       - "docker/lib/engine-result.sh"
+      - "docker/lib/match-decisions.sh"
+      - "docker/lib/identify-vendored.sh"
       - "docker/lib/source-detect.sh"
       - "docker/entrypoint.sh"
       - "schemas/engine-*.json"
