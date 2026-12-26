@@ -6,7 +6,7 @@
 Usage: gen-match-golden.py [--out <file>]    (default docker/web/frontend/tests/fixtures/match-golden.json)
 
 The page decides the state of each item, the counts, what a saved decision is completed with and what an
-import adds in TypeScript, following docker/lib/snippet-review.py and docker/web/server.py. This script runs
+import adds in TypeScript, following docker/lib/snippet-review.py. This script runs
 the Python side on a fixed queue and a set of decision lists and records the answers; the vitest file
 src/lib/matchLocal.golden.test.ts runs the TypeScript side on the same input and must give the same answers.
 tests/test-snippet-review.sh fails when the committed file is not what this script writes, so a change on
@@ -41,22 +41,13 @@ RAW = {
 }
 
 
-def view_id(item):
-    """The id the web server gives an item (match_item_view in docker/web/server.py)."""
-    ident = item["key"]
-    if item.get("shared"):
-        own = item.get("name_key") or item.get("name") or next((f["rkey"] for f in item["files"] if f.get("rkey")), "")
-        ident = "%s|%s" % (ident, own)
-    return ident
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "..", "docker", "web", "frontend", "tests", "fixtures", "match-golden.json"))
     args = ap.parse_args()
     index, _ = sr.review_data(RAW)
     items = index["items"]
-    by = {view_id(i): i for i in items}
+    by = {sr.item_id(i): i for i in items}
     alpha, beta, gamma = by["pkg:x/alpha"], by["pkg:x/beta"], by["pkg:x/gamma"]
     contest = next(i for i in items if i["kind"] == "contest")
     dups = [i for i in items if i.get("shared")]
@@ -93,7 +84,7 @@ def main():
         views = {}
         for i in items:
             state, decision, previous = sr.item_state(i, decisions)
-            views[view_id(i)] = {"state": state, "decision": decision, "previous": previous}
+            views[sr.item_id(i)] = {"state": state, "decision": decision, "previous": previous}
         tabs = {k: 0 for k in ("decide", "recheck", "decided", "auto", "reference")}
         for v in views.values():
             tabs[v["state"]] += 1
@@ -112,7 +103,7 @@ def main():
     out_merges = []
     for entries, fresh in merges:
         merged = json.loads(json.dumps(entries))
-        added = _merge(merged, fresh)
+        added = sr.merge_decisions(merged, fresh)
         out_merges.append({"entries": entries, "fresh": fresh, "merged": merged, "added": added})
 
     long_ok, long_bad = "\U0001d4b3" * 2000, "\U0001d4b3" * 2001   # 2 UTF-16 units each: counted as code points here
@@ -133,43 +124,23 @@ def main():
     cleaned = [{"input": c, "clean": sr.clean_decision(c), "valid": sr.valid(c), "malformed": sr.malformed(c)} for c in cases]
 
     completes = [
-        {"item": view_id(alpha), "input": d(component="pkg:x/alpha", decision="add", reason="r")},
-        {"item": view_id(alpha), "input": d(component="pkg:x/alpha", decision="add", reason="r", files=[{"key": "k", "alt": "a"}])},
-        {"item": view_id(contest), "input": d(contest=contest["key"], decision="origin", choice="pkg:x/free", reason="r")},
-        {"item": view_id(contest), "input": d(contest=contest["key"], decision="origin", choice="pkg:x/weak", reason="r", needs_sample=True)},
-        {"item": view_id(contest), "input": d(contest=contest["key"], decision="origin", choice="pkg:x/none", reason="r")},
+        {"item": sr.item_id(alpha), "input": d(component="pkg:x/alpha", decision="add", reason="r")},
+        {"item": sr.item_id(alpha), "input": d(component="pkg:x/alpha", decision="add", reason="r", files=[{"key": "k", "alt": "a"}])},
+        {"item": sr.item_id(contest), "input": d(contest=contest["key"], decision="origin", choice="pkg:x/free", reason="r")},
+        {"item": sr.item_id(contest), "input": d(contest=contest["key"], decision="origin", choice="pkg:x/weak", reason="r", needs_sample=True)},
+        {"item": sr.item_id(contest), "input": d(contest=contest["key"], decision="origin", choice="pkg:x/none", reason="r")},
     ]
     for c in completes:
         c["output"] = sr.complete_decision(c["input"], by[c["item"]])
-    item_of = [{"decision": s["decisions"][-1], "item": (lambda i: view_id(i) if i else None)(sr.item_of(s["decisions"][-1], items))}
+    item_of = [{"decision": s["decisions"][-1], "item": (lambda i: sr.item_id(i) if i else None)(sr.item_of(s["decisions"][-1], items))}
                for s in out_scenarios if s["decisions"]]
 
-    golden = {"items": items, "ids": [view_id(i) for i in items], "scenarios": out_scenarios, "merges": out_merges, "clean": cleaned,
+    golden = {"items": items, "ids": [sr.item_id(i) for i in items], "scenarios": out_scenarios, "merges": out_merges, "clean": cleaned,
               "complete": completes, "itemOf": item_of}
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(golden, fh, ensure_ascii=False, indent=1, sort_keys=True)
         fh.write("\n")
     return 0
-
-
-def _merge(entries, fresh):
-    """merge_match_decisions of docker/web/server.py (it cannot be imported without starting the server module)."""
-    def body(x):
-        return {k: v for k, v in x.items() if k != "at"}
-
-    def target(a, b):
-        if (a.get("contest") or a.get("component")) != (b.get("contest") or b.get("component")):
-            return False
-        pins = [sorted((p.get("key", ""), p.get("alt", "")) for p in x.get("files") or []) for x in (a, b)]
-        return not all(pins) or pins[0] == pins[1]
-
-    added = 0
-    for x in fresh:
-        last = next((e for e in reversed(entries) if target(e, x)), None)
-        if last is None or body(last) != body(x):
-            entries.append(x)
-            added += 1
-    return added
 
 
 if __name__ == "__main__":
