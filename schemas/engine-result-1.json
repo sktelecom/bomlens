@@ -159,11 +159,11 @@
         "type": "object",
         "required": ["role", "path", "sha256", "bytes"],
         "properties": {
-          "role": { "enum": ["sbom.cyclonedx", "sbom.cyclonedx.reviewed", "sbom.spdx", "sbom.spdx3", "vulnerabilities.trivy", "vulnerabilities.all", "vulnerabilities.other", "license-scan.scancode", "vendored.cyclonedx", "vendored.raw", "vex.reachability", "match-review.queue", "match-review.texts", "match-review.originals", "match-review.counts", "match-review.state", "match-review.validation", "match-review.carry", "conformance", "input-description", "plan", "events", "other"] },
+          "role": { "enum": ["sbom.cyclonedx", "sbom.cyclonedx.reviewed", "sbom.spdx", "sbom.spdx3", "vulnerabilities.trivy", "vulnerabilities.all", "vulnerabilities.other", "license-scan.scancode", "vendored.cyclonedx", "vendored.raw", "vex.reachability", "match-review.queue", "match-review.texts", "match-review.originals", "match-review.page", "match-review.counts", "match-review.state", "match-review.validation", "match-review.carry", "conformance", "input-description", "plan", "events", "other"] },
           "path": { "type": "string", "pattern": "^[^/]+$" },
           "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "bytes": { "type": "integer", "minimum": 0 },
-          "sensitive": { "type": "boolean", "description": "true on the roles whose files quote the scanned sources, an open source original or what a person wrote (match-review.queue, .texts, .originals, .state, .carry). Absent on every other output." }
+          "sensitive": { "type": "boolean", "description": "true on the roles whose files quote the scanned sources, an open source original or what a person wrote (match-review.queue, .texts, .originals, .page, .state, .carry). Absent on every other output." }
         }
       }
     }

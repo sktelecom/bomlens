@@ -16,6 +16,10 @@
       "enum": ["malformed", "unknown_decision", "missing_target", "missing_reason", "missing_version", "missing_declared_as", "missing_choice", "too_long", "too_many_pins"],
       "description": "Why a decision is refused. malformed: not an object, or a field of the wrong type. unknown_decision: decision is not one of the seven kinds. missing_target: neither component nor contest names an item (origin needs contest). missing_reason: add, ours or origin without a reason. missing_version: version without a version. missing_declared_as: declared without declared_as. missing_choice: origin without choice. too_long: a text is over its limit. too_many_pins: files or others hold more than 20000 entries."
     },
+    "carry_reason": {
+      "enum": ["invalid", "no_match", "later", "superseded", "needs_recheck", "already_decided"],
+      "description": "Why an earlier decision was not carried. invalid: not a complete decision (see reason_code). no_match: it names no item of this scan. later: a later mark carries nothing. superseded: a later entry of the earlier file stands for the item. needs_recheck: it names an item but no longer covers it (the files changed). already_decided: this scan has an entry for the item."
+    },
     "decision_entry": {
       "type": "object",
       "required": ["decision"],
@@ -178,7 +182,7 @@
     "carry": {
       "type": "object",
       "description": "match-review.carry: what the decisions of an earlier scan do for this one.",
-      "required": ["schema", "usable", "needsRecheck", "alreadyDecided", "entries"],
+      "required": ["schema", "usable", "needsRecheck", "alreadyDecided", "entries", "notCarried"],
       "properties": {
         "schema": { "const": 1 },
         "usable": { "type": "integer", "minimum": 0, "description": "Items an earlier decision still covers and this scan has no entry for." },
@@ -186,9 +190,21 @@
         "alreadyDecided": { "type": "integer", "minimum": 0, "description": "Items this scan already has a decision for." },
         "entries": {
           "type": "array",
-          "description": "The decisions to carry, completed against this scan's items and marked with carried_from, in the order they were first made.",
+          "description": "The decisions to carry, completed against this scan's items and marked with carried_from, in the order they were first made. carried_from is how a caller tells a carried decision from one made in this scan.",
           "items": {
             "allOf": [{ "$ref": "#/$defs/decision_entry" }, { "type": "object", "required": ["carried_from"], "properties": { "carried_from": { "type": "string" } } }]
+          }
+        },
+        "notCarried": {
+          "type": "array",
+          "description": "Every entry of the earlier decisions that was not carried, by its position in that file, with why. Each entry of the earlier file is in entries or here. A carried entry can stand for several items, so the other direction does not hold.",
+          "items": {
+            "type": "object",
+            "required": ["index", "reason"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "reason": { "$ref": "#/$defs/carry_reason" }
+            }
           }
         }
       }

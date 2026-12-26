@@ -681,13 +681,18 @@ def resolve_decision(entry, items):
     return None, None
 
 
-def carry_plan(items, previous, current_done, source_id):
-    """What the decisions of an earlier scan do for the items of this one:
-    (usable, needs recheck, already decided, the entries to carry). An entry is usable when it still covers
-    an item that has no entry of its own here (not even a `later` mark), by the same rule the review screen
-    uses. It is completed again against the item as it is now. An item whose earlier decision no longer
-    covers it is counted for another look and carries nothing."""
-    before = [c for c in map(clean_decision, previous) if c]
+CARRY_REASONS = ("invalid", "no_match", "later", "superseded", "needs_recheck", "already_decided")
+
+
+def carry_detail(items, previous, current_done, source_id):
+    """carry_plan with a sixth part: for every entry of `previous` that is not carried, {"index", "reason"}
+    with the entry's position in `previous`. The reasons: invalid (not a complete decision), no_match (it
+    names no item of this scan), later (a `later` mark carries nothing), superseded (a later entry of the
+    earlier scan stands for the item), needs_recheck (it names an item but no longer covers it) and
+    already_decided (this scan has an entry for the item)."""
+    kept = [(n, clean_decision(d)) for n, d in enumerate(previous)]
+    before = [c for _, c in kept if c]
+    index_of = {id(c): n for n, c in kept if c}
     usable = recheck = decided = 0
     picked = []   # (position of the earlier entry, the entry for this item)
     for item in items:
@@ -702,9 +707,40 @@ def carry_plan(items, previous, current_done, source_id):
                 usable += 1
                 full = dict(complete_decision(hit, item), carried_from=source_id)
                 picked.append((next(n for n, d in enumerate(before) if d is hit), full))
+                index_of[id(full)] = index_of[id(hit)]
         elif here is None and previous_decision(item, before):
             recheck += 1
-    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])]
+    carried = {index_of[id(f)] for _, f in picked}
+    missed = []
+    for n, c in kept:
+        if n in carried:
+            continue
+        if c is None:
+            reason = "invalid"
+        elif c["decision"] == "later":
+            reason = "later"
+        else:
+            named = [i for i in items if same_key(c, i)]
+            held = [i for i in named if covers(c, i)]
+            if not named:
+                reason = "no_match"
+            elif not held:
+                reason = "needs_recheck"
+            elif any(last_entry(i, current_done, quiet=True) is not None for i in held):
+                reason = "already_decided"
+            else:
+                reason = "superseded"
+        missed.append({"index": n, "reason": reason})
+    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])], missed
+
+
+def carry_plan(items, previous, current_done, source_id):
+    """What the decisions of an earlier scan do for the items of this one:
+    (usable, needs recheck, already decided, the entries to carry). An entry is usable when it still covers
+    an item that has no entry of its own here (not even a `later` mark), by the same rule the review screen
+    uses. It is completed again against the item as it is now. An item whose earlier decision no longer
+    covers it is counted for another look and carries nothing."""
+    return carry_detail(items, previous, current_done, source_id)[:4]
 
 
 def import_check(listed, items, cleaned=None):
@@ -1316,8 +1352,9 @@ def cmd_carry(args):
     current = strict_decisions(args.decisions)
     if current is None:
         return 1
-    usable, recheck, decided, entries = carry_plan(items, previous, current, args.source_id)
-    return dump({"schema": 1, "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided, "entries": entries})
+    usable, recheck, decided, entries, missed = carry_detail(items, previous, current, args.source_id)
+    return dump({"schema": 1, "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided, "entries": entries,
+                 "notCarried": missed})
 
 
 def cmd_merge(args):

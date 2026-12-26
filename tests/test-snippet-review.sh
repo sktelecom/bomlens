@@ -629,6 +629,22 @@ python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" --decisions "$TM
 [ "$rc" = 0 ] && jq -e --arg foo "$FOO" '.schema == 1 and .usable == 1 and .needsRecheck == 1 and .alreadyDecided == 1
     and (.entries | length) == 1 and .entries[0].component == $foo and .entries[0].carried_from == "scan_1"' "$TMP/eq-carry.json" >/dev/null \
     && pass "carry counts usable, needsRecheck and alreadyDecided, and returns the entries marked with their source" || fail "carry" "rc=$rc $(cat "$TMP/eq-carry.json")"
+jq -e '.notCarried == [{"index":1,"reason":"needs_recheck"},{"index":2,"reason":"already_decided"}]' "$TMP/eq-carry.json" >/dev/null \
+    && pass "carry names why an earlier entry was not carried" || fail "carry notCarried" "$(jq -c .notCarried "$TMP/eq-carry.json")"
+cat > "$TMP/eq-prev2.json" <<JSON
+[{"component":"$FOO","decision":"coincidence"},
+ {"component":"$FOO","decision":"add","reason":"used"},
+ {"component":"pkg:x/gone","decision":"coincidence"},
+ {"component":"$BAR","decision":"later"},
+ {"component":"$BAR","decision":"add"},
+ 5,
+ {"component":"$TINY","decision":"coincidence"}]
+JSON
+python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev2.json" --source-id scan_2 > "$TMP/eq-carry2.json" 2>/dev/null; rc=$?
+[ "$rc" = 0 ] && jq -e --arg foo "$FOO" '(.entries | length) == 2 and ([.entries[].component] | sort) == ([$foo, "pkg:github/acme/tiny"] | sort)
+    and .notCarried == [{"index":0,"reason":"superseded"},{"index":2,"reason":"no_match"},{"index":3,"reason":"later"},{"index":4,"reason":"invalid"},{"index":5,"reason":"invalid"}]
+    and (.notCarried | length) + (.entries | length) == 7' "$TMP/eq-carry2.json" >/dev/null \
+    && pass "carry reports superseded, no_match, later and invalid entries by their position, and every entry is carried or listed" || fail "carry reasons" "rc=$rc $(cat "$TMP/eq-carry2.json")"
 python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" >/dev/null 2>&1; rc=$?
 [ "$rc" != 0 ] && pass "carry requires --source-id" || fail "carry without a source id"
 

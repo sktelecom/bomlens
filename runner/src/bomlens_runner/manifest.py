@@ -38,6 +38,7 @@ ROLE_VENDORED_RAW = "vendored.raw"
 ROLE_MATCH_REVIEW_QUEUE = "match-review.queue"
 ROLE_MATCH_REVIEW_TEXTS = "match-review.texts"
 ROLE_MATCH_REVIEW_ORIGINALS = "match-review.originals"
+ROLE_MATCH_REVIEW_PAGE = "match-review.page"
 ROLE_MATCH_REVIEW_COUNTS = "match-review.counts"
 ROLE_MATCH_REVIEW_STATE = "match-review.state"
 ROLE_MATCH_REVIEW_VALIDATION = "match-review.validation"
@@ -48,7 +49,7 @@ ROLE_MATCH_REVIEW_CARRY = "match-review.carry"
 # marked: an engine cannot lower it.
 SENSITIVE_ROLES = frozenset({
     ROLE_MATCH_REVIEW_QUEUE, ROLE_MATCH_REVIEW_TEXTS, ROLE_MATCH_REVIEW_ORIGINALS,
-    ROLE_MATCH_REVIEW_STATE, ROLE_MATCH_REVIEW_CARRY,
+    ROLE_MATCH_REVIEW_STATE, ROLE_MATCH_REVIEW_CARRY, ROLE_MATCH_REVIEW_PAGE,
 })
 
 

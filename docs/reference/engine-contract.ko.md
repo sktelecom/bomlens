@@ -140,6 +140,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `vendored.cyclonedx` | `_vendored.cdx.json` |
 | `vendored.raw` | `_vendored_raw.json`. 소스 일치의 원본 결과(경로, 해시, 줄 범위만 있고 파일 본문은 없음) |
 | `match-review.queue` | `_vendored_review.json`. 사람이 판정할 항목 목록. 민감 |
+| `match-review.page` | `_vendored_review.html`, `_vendored_review.ko.html`. 목록과 파일 본문을 담은 오프라인 검토 페이지. 민감 |
 | `match-review.texts` | `_vendored_texts.json`. 목록이 가리키는 스캔 파일의 본문. 민감 |
 | `match-review.originals` | `_<md5>_match_originals.json`. 검토를 위해 받은 오픈소스 파일, 내용 해시마다 파일 하나. 민감 |
 | `match-review.counts` | `_match_counts.json`. 판정을 반영한 뒤 남은 항목 수 |
@@ -156,7 +157,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 
 벤더링 코드 일치(`IDENTIFY_VENDORED`)를 켜고 `BOMLENS_KEEP_MATCHES=true`로 소스를 스캔하면 원본 결과를 남기고 검토에 쓰는 파일을 씁니다. 사람이 판정할 항목 목록과 그 목록이 인용하는 파일 본문입니다. 사람이 내린 판정은 세 번째 파일에 담습니다. 이 옵션을 켜지 않으면 실행은 이 파일들을 쓰지 않으며, 결과 매니페스트에는 `match-review` 역할도 `vendored.raw`도 `sensitive` 필드도 없습니다. 예전과 같습니다.
 
-`match-review.queue`, `.texts`, `.originals`, `.state`, `.carry` 역할의 파일에는 스캔한 소스, 오픈소스 프로젝트의 원본 파일, 또는 사람이 쓴 내용(판정 사유와 검토자)이 들어 있습니다. 이 출력에는 `"sensitive": true`가 붙습니다. 결과를 넘겨받아 다시 내보내는 호출자는 검토하는 사람보다 넓은 대상에게 주는 내려받기나 묶음에서 이 파일을 빼야 합니다. 읽는 쪽은 이 값을 매니페스트에서 읽습니다. 값을 알 수 없는 읽는 쪽은 이 다섯 역할을 민감한 것으로 취급합니다. 나머지 검토 역할에는 경로, 해시, 숫자, 코드만 있습니다. 웹 UI는 같은 파일을 `GET /file`에서 거부합니다(`docker/web/server.py`의 `REVIEW_PRIVATE_FILES`이며, 테스트가 이 목록과 역할을 대조합니다).
+`match-review.queue`, `.texts`, `.originals`, `.page`, `.state`, `.carry` 역할의 파일에는 스캔한 소스, 오픈소스 프로젝트의 원본 파일, 또는 사람이 쓴 내용(판정 사유와 검토자)이 들어 있습니다. 이 출력에는 `"sensitive": true`가 붙습니다. 결과를 넘겨받아 다시 내보내는 호출자는 검토하는 사람보다 넓은 대상에게 주는 내려받기나 묶음에서 이 파일을 빼야 합니다. 읽는 쪽은 이 값을 매니페스트에서 읽습니다. 값을 알 수 없는 읽는 쪽은 이 여섯 역할을 민감한 것으로 취급합니다. 나머지 검토 역할에는 경로, 해시, 숫자, 코드만 있습니다. 웹 UI는 같은 파일을 `GET /file`에서 거부합니다(`docker/web/server.py`의 `REVIEW_PRIVATE_FILES`이며, 테스트가 이 목록과 역할을 대조합니다). 오프라인 검토 페이지 둘은 예외입니다. 웹 UI가 자체 콘텐츠 보안 정책을 붙여 일부러 제공합니다.
 
 ### 문서 형식
 
@@ -169,7 +170,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `match-review.counts` | `counts` | `decide`, `auto`, `reference`, `decided`, `total`, `recheck`, `reasons`. 빈 객체는 세지 못했다는 뜻 |
 | `match-review.state` | `state` | `counts`, `tabs`, `items`. 항목마다 `id`, `key`, `kind`, `tier`, `state`(`decided`, `recheck`, `decide`, `auto`, `reference`), 그 항목에 유효한 `decision`, 더는 유효하지 않은 `previous` 판정과 바뀐 내용 |
 | `match-review.validation` | `validation` | `ok`, `entries`(판정 파일의 모든 항목에 대해 `index`, `ok`, `reason`), `applies` |
-| `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided`, `entries`. `entries`는 이월할 판정이며 각각 `carried_from`이 붙습니다. 이번 스캔에서 내린 판정에는 `carried_from`이 없어 둘을 구분할 수 있습니다 |
+| `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided`, `entries`, `notCarried`. `entries`는 이월할 판정이며 각각 `carried_from`이 붙습니다. `notCarried`는 이월하지 못한 이전 파일의 모든 항목을 그 파일에서의 위치와 함께 `{index, reason}`으로 알려 줍니다. 이번 스캔에서 내린 판정에는 `carried_from`이 없으므로, 호출자는 이 필드로 이월한 판정과 이번 스캔의 판정을 구분합니다 |
 
 항목은 세 등급 중 하나입니다. `auto`는 모든 파일이 한 소스의 전체 파일 일치이고 라이선스가 카피레프트 의무를 지우지 않는 경우입니다. `decide`는 11줄 이상이면서 파일의 40% 이상(또는 50줄 이상)을 베낀 부분 일치, 여러 소스가 주장하는 파일, 라이선스를 아무도 찾지 못한 경우, 버전이 서로 맞지 않는 경우, 카피레프트 라이선스인 경우입니다. `reference`는 작은 부분 일치로, 보여 주기만 하고 판정을 요구하지 않습니다.
 
@@ -194,6 +195,8 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 스키마에 없는 필드는 거부하지 않고 무시합니다. 그런 필드가 있어도 항목이나 파일은 유효하며, 이후 버전이 필드를 추가할 수 있습니다. 엔진은 그 필드를 읽지 않고, 판정을 돌려주는 명령(`resolve`, `merge`, `carry`)은 돌려주는 내용에서 그 필드를 뺍니다. 파일의 사본을 따로 저장하는 쪽은 그 필드를 그대로 보관하면 됩니다. 이미 아는 이름의 필드에 잘못된 형식의 값이 들어 있으면 무시하지 않고 그 항목을 `malformed`로 거부합니다.
 
 `files`는 판정을 내린 파일에 판정을 고정하는 `{key, alt}` 목록입니다. `key`는 스캔할 때 소스가 있었으면 일치한 줄들의 sha256이고, 없었으면 `<파일 해시>:<줄>`입니다. `alt`는 `<source_hash>:<줄>`로, 스캔이 직접 계산한 파일 해시이며 소스 폴더가 없어도 구할 수 있습니다. `files`가 없는 판정은 `component`(또는 `contest`)가 항목을 가리키는 동안 어떤 파일이 일치하든 유효합니다. `files`가 있는 판정은 항목의 파일들에서 나온 `key` 집합이 같거나, 모든 파일에 `alt`가 있고 `alt` 집합이 같을 때만 유효합니다. 그렇지 않으면 항목은 `recheck` 상태가 되고, 상태에 추가된 파일(`newFiles`)과 사라진 파일 수(`missingFiles`)가 나옵니다. 경합(contest)에 대한 판정은 선택한 소스가 여전히 후보이고, 다른 종류의 라이선스 의무를 지닌 후보가 새로 들어오지 않았을 때 유효합니다.
+
+`notCarried`의 사유는 고정된 코드입니다. `invalid`는 완전한 판정이 아닌 항목(아래 코드 참고), `no_match`는 이번 스캔의 어느 항목도 가리키지 않는 항목, `later`는 `later` 표시(이월할 것이 없음), `superseded`는 이전 파일의 더 나중 항목이 그 대상을 대표하는 경우, `needs_recheck`는 대상 항목은 있으나 파일이 바뀌어 더는 유효하지 않은 경우, `already_decided`는 이번 스캔에 그 항목의 판정이 이미 있는 경우입니다. 이전 파일의 모든 항목은 `entries`나 `notCarried` 중 한 곳에 나옵니다. 이월한 항목 하나가 여러 대상을 대표할 수 있습니다.
 
 엔진은 아래 이유 중 하나로 항목을 거부하며, 검증 결과의 `reason`과 명령의 메시지에 이 코드를 씁니다. 모든 항목을 검사하며 첫 오류에서 멈추지 않습니다.
 

@@ -230,6 +230,7 @@ _er_role() {
         *_reachability.cdx.json) echo "vex.reachability" ;;
         *_vendored_raw.json) echo "vendored.raw" ;;
         *_vendored_review.json) echo "match-review.queue" ;;
+        *_vendored_review.html|*_vendored_review.ko.html) echo "match-review.page" ;;
         *_vendored_texts.json) echo "match-review.texts" ;;
         *_match_originals.json) echo "match-review.originals" ;;
         *_match_counts.json) echo "match-review.counts" ;;
@@ -251,7 +252,7 @@ _er_role() {
 # compares the two).
 _er_sensitive() {
     case "$1" in
-        match-review.queue|match-review.texts|match-review.originals|match-review.state|match-review.carry) return 0 ;;
+        match-review.queue|match-review.texts|match-review.originals|match-review.state|match-review.carry|match-review.page) return 0 ;;
     esac
     return 1
 }

@@ -1391,15 +1391,17 @@ S="demo_1.0"
 printf '{"src/a.c":[]}\n' > "$MRF/${S}_vendored_raw.json"
 printf '{"schema":1,"items":[],"tree":[],"originTrees":{}}\n' > "$MRF/${S}_vendored_review.json"
 printf '{"schema":1,"texts":{}}\n' > "$MRF/${S}_vendored_texts.json"
+printf '<html></html>\n' > "$MRF/${S}_vendored_review.html"
+printf '<html></html>\n' > "$MRF/${S}_vendored_review.ko.html"
 printf '{}\n' > "$MRF/${S}_match_originals.json"
 printf '{"decide":0,"auto":0,"reference":0,"decided":0,"total":0,"recheck":0,"reasons":{}}\n' > "$MRF/${S}_match_counts.json"
 printf '{"schema":1,"counts":{},"tabs":{"decide":0,"recheck":0,"decided":0,"auto":0,"reference":0},"items":[]}\n' > "$MRF/${S}_match_state.json"
 printf '{"schema":1,"ok":true,"entries":[],"applies":null}\n' > "$MRF/${S}_match_validation.json"
-printf '{"schema":1,"usable":0,"needsRecheck":0,"alreadyDecided":0,"entries":[]}\n' > "$MRF/${S}_match_carry.json"
+printf '{"schema":1,"usable":0,"needsRecheck":0,"alreadyDecided":0,"entries":[],"notCarried":[]}\n' > "$MRF/${S}_match_carry.json"
 cp "$FIX/good-cyclonedx.json" "$MRF/${S}_bom.reviewed.json"
 run_engine "$MR" "$ROOT_DIR/docker/lib" TRIVY_PLACE_DIR="$MRF"
 MM="$MR/bomlens-result.json"
-want='{"vendored.raw":false,"match-review.queue":true,"match-review.texts":true,"match-review.originals":true,"match-review.counts":false,"match-review.state":true,"match-review.validation":false,"match-review.carry":true,"sbom.cyclonedx.reviewed":false}'
+want='{"vendored.raw":false,"match-review.queue":true,"match-review.page":true,"match-review.texts":true,"match-review.originals":true,"match-review.counts":false,"match-review.state":true,"match-review.validation":false,"match-review.carry":true,"sbom.cyclonedx.reviewed":false}'
 got="$(jq -c '[.outputs[] | select(.role == "vendored.raw" or .role == "sbom.cyclonedx.reviewed" or (.role | startswith("match-review."))) | {key: .role, value: (.sensitive // false)}] | from_entries' "$MM")"
 [ "$(jq -cS . <<<"$want")" = "$(jq -cS . <<<"$got")" ] \
     && pass "the review files get their own roles, and sensitive: true is set on queue, texts, originals, state and carry only" \
@@ -1561,6 +1563,12 @@ codes_schema="$(jq -r '."$defs".reason_code.enum[]' "$REVIEW_SCHEMA" | sort -u)"
     || fail "reason codes differ" "code: $(echo $codes_code) schema: $(echo $codes_schema)"
 for r in $codes_schema; do grep -q "\`$r\`" "$DOC" || echo "$r"; done > "$WORK/undocumented-codes"
 [ ! -s "$WORK/undocumented-codes" ] && pass "the contract page names every validate reason code" || fail "reason codes missing from the contract page" "$(cat "$WORK/undocumented-codes")"
+carry_code="$(sed -n '/^CARRY_REASONS = /p' "$SR" | grep -oE '"[a-z_]+"' | tr -d '"' | sort -u)"
+carry_schema="$(jq -r '."$defs".carry_reason.enum[]' "$REVIEW_SCHEMA" | sort -u)"
+[ -n "$carry_code" ] && [ "$carry_code" = "$carry_schema" ] && pass "the reasons of notCarried are the schema's carry_reason list" \
+    || fail "carry reasons differ" "code: $(echo $carry_code) schema: $(echo $carry_schema)"
+for r in $carry_schema; do grep -q "\`$r\`" "$DOC" || echo "$r"; done > "$WORK/undocumented-carry"
+[ ! -s "$WORK/undocumented-carry" ] && pass "the contract page names every notCarried reason" || fail "carry reasons missing from the contract page" "$(cat "$WORK/undocumented-carry")"
 
 echo "== IMAGE mode without the Docker socket =="
 # syft reads the image from the registry when no daemon is there (a

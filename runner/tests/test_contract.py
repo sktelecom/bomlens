@@ -134,8 +134,8 @@ class Manifest(unittest.TestCase):
         self.assertEqual([o.sensitive for o in got[:4]], [False, True, False, False])
         self.assertTrue(all(o.sensitive for o in got[4:-1]), [o.role for o in got if not o.sensitive])
         self.assertFalse(got[-1].sensitive)
-        self.assertEqual(sorted(m.SENSITIVE_ROLES), ["match-review.carry", "match-review.originals", "match-review.queue",
-                                                      "match-review.state", "match-review.texts"])
+        self.assertEqual(sorted(m.SENSITIVE_ROLES), ["match-review.carry", "match-review.originals", "match-review.page",
+                                                      "match-review.queue", "match-review.state", "match-review.texts"])
         # an output that says nothing is not sensitive: a manifest of an earlier engine reads as before
         self.write(manifest(outputs=[write_output(self.dir, "b_bom.json", {"x": 1}, "sbom.cyclonedx")]))
         self.assertFalse(load_manifest(self.dir).outputs[0].sensitive)

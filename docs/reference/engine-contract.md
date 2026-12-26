@@ -140,6 +140,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `vendored.cyclonedx` | `_vendored.cdx.json` |
 | `vendored.raw` | `_vendored_raw.json`, the raw result of the source match (paths, hashes and line ranges, no file text) |
 | `match-review.queue` | `_vendored_review.json`, the items a person decides on; sensitive |
+| `match-review.page` | `_vendored_review.html` and `_vendored_review.ko.html`, the offline review pages with the queue and the file texts inside; sensitive |
 | `match-review.texts` | `_vendored_texts.json`, the text of the scanned files the queue points to; sensitive |
 | `match-review.originals` | `_<md5>_match_originals.json`, open source files fetched for the review, one file per content hash; sensitive |
 | `match-review.counts` | `_match_counts.json`, how many items are left after the decisions |
@@ -156,7 +157,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 
 A source scan with the match of vendored code (`IDENTIFY_VENDORED`) and `BOMLENS_KEEP_MATCHES=true` keeps its raw result and writes the files of a review: the queue of what a person has to decide, and the text of the files it quotes. A person's decisions go in a third file. With none of those options on, a run writes none of these files and the manifest has no `match-review` role, no `vendored.raw` and no `sensitive` field, exactly as before.
 
-The files of the roles `match-review.queue`, `.texts`, `.originals`, `.state` and `.carry` quote the scanned sources, the original files of open source projects, or what a person wrote (the reasons and the reviewers of decisions). Their outputs carry `"sensitive": true`, and a caller that hands on a result must leave them out of any download or bundle it offers to a wider audience than the people who review. A reader takes the field from the manifest. A reader that cannot tell treats these five roles as sensitive. The other review roles carry only paths, hashes, numbers and codes. The web UI refuses the same files in `GET /file` (the list `REVIEW_PRIVATE_FILES` in `docker/web/server.py`; a test compares it with the roles).
+The files of the roles `match-review.queue`, `.texts`, `.originals`, `.page`, `.state` and `.carry` quote the scanned sources, the original files of open source projects, or what a person wrote (the reasons and the reviewers of decisions). Their outputs carry `"sensitive": true`, and a caller that hands on a result must leave them out of any download or bundle it offers to a wider audience than the people who review. A reader takes the field from the manifest. A reader that cannot tell treats these six roles as sensitive. The other review roles carry only paths, hashes, numbers and codes. The web UI refuses the same files in `GET /file` (the list `REVIEW_PRIVATE_FILES` in `docker/web/server.py`; a test compares it with the roles). The two review pages are the exception: the web UI serves them on purpose, under their own content security policy.
 
 ### Documents
 
@@ -169,7 +170,7 @@ The files of the roles `match-review.queue`, `.texts`, `.originals`, `.state` an
 | `match-review.counts` | `counts` | `decide`, `auto`, `reference`, `decided`, `total`, `recheck` and `reasons`. An empty object means the counts could not be made |
 | `match-review.state` | `state` | `counts`, `tabs` and `items`: for each item its `id`, `key`, `kind`, `tier`, `state` (`decided`, `recheck`, `decide`, `auto`, `reference`), the `decision` that stands for it and the `previous` decision that no longer holds, with what changed |
 | `match-review.validation` | `validation` | `ok`, `entries` (for every entry of the file its `index`, `ok` and `reason`) and `applies` |
-| `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided` and `entries`, the decisions to carry, each marked with `carried_from`. A decision that was made in this scan has no `carried_from`, so the two can be told apart |
+| `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided`, `entries`, the decisions to carry, each marked with `carried_from`, and `notCarried`, every entry of the earlier file that was not carried, as `{index, reason}` with its position in that file. A decision that was made in this scan has no `carried_from`, so a caller tells carried decisions from the ones made in this scan by that field |
 
 An item is in one of three tiers. `auto`: every file is a whole-file match from one source with a license that carries no copyleft obligation. `decide`: a partial copy of 11 lines or more and 40% or more of the file (or 50 lines or more), files that several sources claim, a license nobody found, versions that disagree, or a copyleft license. `reference`: small partial matches, shown and never asked for.
 
@@ -194,6 +195,8 @@ A text that is only blank does not count as given. The other fields are optional
 A field this schema does not list is ignored, not refused: it does not make the entry or the file invalid, and later versions can add fields. The engine does not read it, and the commands that return decisions (`resolve`, `merge`, `carry`) leave it out of what they return; a store that keeps its own copy of the file keeps it as it is. A field of a known name with a value of the wrong type is not ignored: the entry is refused as `malformed`.
 
 `files` pins a decision to the files it was made for, as a list of `{key, alt}`. `key` is the sha256 of the matched lines when the source was at hand during the scan, else `<file hash>:<lines>`. `alt` is `<source_hash>:<lines>`, the scan's own hash of the file, which needs no source folder. A decision with no `files` holds for the item whatever files it matches: it holds while `component` (or `contest`) names it. A decision with `files` holds only while the item's files have the same set of `key` values, or all have an `alt` and the set of `alt` values is the same. Otherwise the item is in the state `recheck`, and the state names the files that were added (`newFiles`) and how many are gone (`missingFiles`). A decision for a contest holds while the chosen source is still a candidate and no candidate with another kind of license obligation has joined.
+
+The reasons in `notCarried` are fixed codes. `invalid`: the entry is not a complete decision (see the codes below). `no_match`: it names no item of this scan. `later`: a `later` mark carries nothing. `superseded`: a later entry of the earlier file stands for the item. `needs_recheck`: it names an item but no longer covers it, because the files changed. `already_decided`: this scan has an entry for the item. Every entry of the earlier file is in `entries` or in `notCarried`; one carried entry can stand for several items.
 
 The engine refuses an entry for one of these reasons, given as `reason` in the validation and in the messages of the commands. Every entry is checked; the first error does not stop the check.
 
