@@ -20,7 +20,7 @@ Windows의 PowerShell이나 명령 프롬프트에서는 `scripts\bomlens.bat --
 
 ## pom.xml과 build.gradle이 함께 있으면 어떻게 되나요?
 
-기본값은 Gradle 프로젝트로 읽는 것입니다. Maven으로 읽으려면 `--build-tool maven`(또는 `BOMLENS_BUILD_TOOL=maven`)을 쓰세요. 웹 UI와 데스크톱 앱에서는 두 파일이 모두 있는 폴더에서 새 스캔 화면에 빌드 도구 선택이 나타납니다. 스캔 로그에는 어떤 도구로 읽었는지가 적히고, SBOM에는 `bomlens:build-tool-choice`로 기록됩니다. 두 도구가 같은 프로젝트에서 서로 다른 의존성 집합을 해석할 수 있으니, 고르기 전에 구성요소 개수를 비교해 보세요.
+기본값은 Gradle 프로젝트로 읽는 것입니다. Maven으로 읽으려면 `--build-tool maven`(또는 `BOMLENS_BUILD_TOOL=maven`)을 쓰세요. 웹 UI와 데스크톱 앱에서는 두 파일이 모두 있는 폴더에서 새 스캔 화면에 "Maven과 Gradle 빌드 도구" 선택이 나타납니다. 스캔 로그에는 어떤 도구로 읽었는지가 적히고, SBOM에는 `bomlens:build-tool-choice`로 기록됩니다. 두 도구가 같은 프로젝트에서 서로 다른 의존성 집합을 해석할 수 있으니, 고르기 전에 구성요소 개수를 비교해 보세요.
 
 ## Maven 프로파일이나 그 밖의 인자는 어떻게 넘기나요?
 
@@ -74,7 +74,7 @@ python3 docker/lib/javafp.py fetch --releases releases.tsv --cache ./jfp-cache
 python3 docker/lib/javafp.py index --releases releases.tsv --cache ./jfp-cache --out java-fingerprints.db
 ```
 
-`fetch`는 Maven Central에서 jar를 동시에 네 개씩 내려받아(`--repository`로 바꿀 수 있습니다) 지문을 캐시에 저장합니다. 다음에 실행하면 새로 추가한 릴리스만 내려받습니다. `--keep-jars`를 주면 jar도 남깁니다. `index`는 데이터베이스를 씁니다. 버전은 모든 릴리스를 받은 라이브러리만 보고합니다.
+`fetch`는 Maven Central에서 jar를 동시에 네 개씩 내려받고(`--workers`로 바꾸며, `--repository`로 저장소도 바꿀 수 있습니다) jar마다 세 번까지 다시 시도하며(`--retries`) 지문을 캐시에 저장합니다. 다음에 실행하면 새로 추가한 릴리스만 내려받습니다. `--keep-jars`를 주면 jar도 남깁니다. `index`는 데이터베이스를 씁니다. 버전은 모든 릴리스를 받은 라이브러리만 보고합니다.
 
 그런 다음 스캔에 데이터베이스를 지정합니다.
 
@@ -83,6 +83,10 @@ BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/bomlens.sh --projec
 ```
 
 명령줄에서 실행하는 소스, 루트 파일시스템, 바이너리, 펌웨어 스캔에 적용됩니다. 웹 UI에서 시작한 스캔은 읽지 않습니다. SBOM에 이미 있는 라이브러리(그룹과 아티팩트 이름으로 비교하고, 그룹이 없는 Java 컴포넌트는 이름으로 비교)는 다시 추가하지 않습니다.
+
+## 오래된 라이브러리의 CVE를 더 찾을 수 있나요?
+
+`--deep-cve`는 선택형 `bomlens-deep-cve` 이미지에서 Maven 컴포넌트를 NVD와도 CPE로 대조해, NVD에만 있는 권고를 찾습니다. CPE로 찾은 항목에는 버전 미확인 표시가 붙으며, `SECURITY_NVD_VERIFY=true`(`NVD_API_KEY` 필요)를 주면 NVD 버전 범위로 검증합니다. [고지문·보안·위험 보고서 생성](reports.ko.md#정밀-cve-대조---deep-cve)을 참고하세요.
 
 ## 사내 저장소도 되나요?
 

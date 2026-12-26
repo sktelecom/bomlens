@@ -20,7 +20,7 @@ The first Java scan downloads a Java image of about 3.8 to 5.6 GB (see [Disk use
 
 ## What if the folder has both pom.xml and build.gradle?
 
-By default such a folder is read as a Gradle project. To read it with Maven, use `--build-tool maven` (or `BOMLENS_BUILD_TOOL=maven`). In the web UI and the desktop app, a folder with both files shows a Build tool choice on the New scan form. The scan log names the tool it used, and the SBOM records it in `bomlens:build-tool-choice`. The two tools can resolve different sets of dependencies, so compare the component counts before you pick one.
+By default such a folder is read as a Gradle project. To read it with Maven, use `--build-tool maven` (or `BOMLENS_BUILD_TOOL=maven`). In the web UI and the desktop app, a folder with both files shows the Build tool for Maven and Gradle files choice on the New scan form. The scan log names the tool it used, and the SBOM records it in `bomlens:build-tool-choice`. The two tools can resolve different sets of dependencies, so compare the component counts before you pick one.
 
 ## How do I activate a Maven profile or pass other Maven arguments?
 
@@ -74,7 +74,7 @@ python3 docker/lib/javafp.py fetch --releases releases.tsv --cache ./jfp-cache
 python3 docker/lib/javafp.py index --releases releases.tsv --cache ./jfp-cache --out java-fingerprints.db
 ```
 
-`fetch` downloads each jar from Maven Central (change it with `--repository`), with four downloads at a time, and keeps the fingerprints in the cache, so a later run downloads only the releases you added. `--keep-jars` keeps the jars too. `index` writes the database. Versions are reported only for a library whose releases were all fetched.
+`fetch` downloads each jar from Maven Central (change it with `--repository`), with four downloads at a time (`--workers` changes it) and three retries per jar (`--retries`), and keeps the fingerprints in the cache, so a later run downloads only the releases you added. `--keep-jars` keeps the jars too. `index` writes the database. Versions are reported only for a library whose releases were all fetched.
 
 Then name the database in the scan:
 
@@ -83,6 +83,10 @@ BOMLENS_JAVA_FINGERPRINT_DB=./java-fingerprints.db ./scripts/bomlens.sh --projec
 ```
 
 It applies to source, root filesystem, binary and firmware scans from the command line. It is not read by scans started from the web UI. A library is not added again when the SBOM already names it (by group and artifact name, or by name alone for a Java component with no group).
+
+## Can it find more CVEs for older libraries?
+
+`--deep-cve` also matches Maven components against the NVD by CPE, in the opt-in `bomlens-deep-cve` image, for advisories only the NVD lists. A finding matched by CPE is marked version-unverified unless `SECURITY_NVD_VERIFY=true` (it needs `NVD_API_KEY`) checks it against the NVD version range. See [Notice and security reports](reports.md#deep-cve-matching---deep-cve).
 
 ## Does my private repository work?
 
