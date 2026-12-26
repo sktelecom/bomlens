@@ -16,7 +16,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 
 > **Windows 사용자**: 위 명령은 macOS/Linux 기준입니다. 다음 중 하나를 고르세요. 설치는 [첫 스캔](../start/first-scan.ko.md)을 참고하세요.
 >
-> - `./scripts/bomlens.sh`를 `scripts\bomlens.bat`로 바꿔 실행합니다 (Git Bash 필요).
+> - `./scripts/bomlens.sh`를 `scripts\bomlens.bat`로 바꿔 실행합니다. Git for Windows가 설치되어 있어야 하며, PowerShell이나 명령 프롬프트에서 실행하면 Git Bash는 스크립트가 알아서 찾습니다.
 > - WSL2에서는 명령을 그대로 실행합니다.
 > - CLI 없이 쓰려면 `scripts\bomlens-ui.bat`을 더블클릭하거나 데스크톱 앱을 내려받으세요.
 
@@ -288,6 +288,8 @@ SBOM_SCANNER_IMAGE="ghcr.io/sktelecom/bomlens:<version>" \
 ```
 
 ## 트러블슈팅
+
+`Cannot reach the Docker engine`이 나오는 경우와 스캔이 아무것도 찾지 못하는 경우는 [문제 해결](../start/troubleshooting.ko.md)을 보세요.
 
 ### Windows: 산출물이 생기지 않음
 

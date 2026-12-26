@@ -16,7 +16,7 @@ The former names `scan-sbom.sh`, `scan-sbom.bat` and `sbom-ui.bat` still work: e
 
 > **Windows**: the commands here are for macOS/Linux. Pick one of the following. See [First scan](../start/first-scan.md) for installation.
 >
-> - Replace `./scripts/bomlens.sh` with `scripts\bomlens.bat` (needs Git Bash).
+> - Replace `./scripts/bomlens.sh` with `scripts\bomlens.bat`. Git for Windows must be installed; run it from PowerShell or Command Prompt, and it finds Git Bash itself.
 > - Under WSL2, run the commands as-is.
 > - To work without a command line, double-click `scripts\bomlens-ui.bat`, or download the desktop app.
 
@@ -289,6 +289,8 @@ SBOM_SCANNER_IMAGE="ghcr.io/sktelecom/bomlens:<version>" \
 ```
 
 ## Troubleshooting
+
+For `Cannot reach the Docker engine` and for a scan that finds nothing, see [Troubleshooting](../start/troubleshooting.md).
 
 ### Windows: no outputs appear
 
