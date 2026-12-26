@@ -647,10 +647,10 @@ bad=0
 for cmd in "state $TMP/eq-deep.json" "state $TMP/eq.json --decisions $TMP/eq-deep.json" "validate $TMP/eq-deep.json" "merge $TMP/eq-deep.json $TMP/eq-m1.json" "carry $TMP/eq.json --from $TMP/eq-deep.json --source-id s"; do
     # shellcheck disable=SC2086
     python3 "$TOOL" $cmd >"$TMP/eq.out" 2>"$TMP/eq.err"; rc=$?
-    if [ "$cmd" = "state $TMP/eq.json --decisions $TMP/eq-deep.json" ]; then [ "$rc" = 0 ] || bad=1; else [ "$rc" = 1 ] || bad=1; fi
+    [ "$rc" = 1 ] || bad=1
     grep -q Traceback "$TMP/eq.err" && bad=1
 done
-[ "$bad" = 0 ] && pass "deeply nested JSON gives a message and no traceback (a bad --decisions file is ignored with a warning)" || fail "nested JSON" "$cmd rc=$rc $(tail -2 "$TMP/eq.err")"
+[ "$bad" = 0 ] && pass "deeply nested JSON gives a message, exit 1 and no traceback" || fail "nested JSON" "$cmd rc=$rc $(tail -2 "$TMP/eq.err")"
 bad=0
 for item in '{"key":"k"}' '{"key":"k","kind":"group","tier":"auto"}' '{"key":"k","kind":"group","tier":"auto","files":[{"rkey":"a"}]}' '{"key":"k","kind":"contest","tier":"auto","files":[{"rkey":"a","akey":"","path":"p"}]}' '5'; do
     echo "{\"items\":[$item]}" > "$TMP/eq-badq.json"
@@ -675,6 +675,35 @@ python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/eq-m3.json" 2>/dev/null | jq -e '.
     and .dropped == [{"index":1,"reason":"missing_reason"},{"index":2,"reason":"malformed"}]' >/dev/null \
     && pass "merge cleans new entries (unknown fields do not count) and lists the ones it drops with index and code" || fail "merge cleaning"
 
+# an unreadable --decisions is an error for state and carry
+echo '{"a":1}' > "$TMP/eq-notlist.json"; echo '{broken' > "$TMP/eq-broken.json"
+bad=0
+for dec in "$TMP/no-such.json" "$TMP/eq-broken.json" "$TMP/eq-deep.json" "$TMP/eq-notlist.json"; do
+    python3 "$TOOL" state "$TMP/eq.json" --decisions "$dec" >/dev/null 2>"$TMP/eq.err"; [ $? = 1 ] && [ -s "$TMP/eq.err" ] && ! grep -q Traceback "$TMP/eq.err" || bad=1
+    python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" --decisions "$dec" --source-id s >/dev/null 2>"$TMP/eq.err"; [ $? = 1 ] && [ -s "$TMP/eq.err" ] && ! grep -q Traceback "$TMP/eq.err" || bad=1
+done
+[ "$bad" = 0 ] && pass "state and carry refuse a --decisions file that is missing, broken, too deep or not a list" || fail "strict --decisions"
+python3 "$TOOL" apply "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/eq-broken.json" >/dev/null 2>&1; [ $? != 0 ] || pass "apply keeps its own handling of a broken decisions file"
+# value types of a hand-made queue: a message and exit 1, never a traceback or exit 0
+echo '{"component":"x","decision":"coincidence"}' > "$TMP/eq-e0.json"
+bad=0
+for q in '{"kind":"contest","key":"contest:1","tier":"decide","reasons":["contest"],"files":[{"rkey":"r","akey":"","path":"p","class":"weak","purl":["x"],"name_key":"a","version":"1","licenses":["MIT"]}]}' \
+         '{"kind":"contest","key":"contest:1","tier":"decide","reasons":["contest"],"files":[{"rkey":"r","akey":"","path":"p","class":"weak","purl":"","name_key":"a","version":"1","licenses":[1]}]}' \
+         '{"kind":"group","key":"k","tier":"decide","reasons":[{}],"files":[]}'; do
+    echo "{\"items\":[$q]}" > "$TMP/eq-badq2.json"
+    for cmd in "state $TMP/eq-badq2.json" "resolve $TMP/eq-badq2.json --entry $TMP/eq-e0.json" "carry $TMP/eq-badq2.json --from $TMP/eq-m1.json --source-id s"; do
+        # shellcheck disable=SC2086
+        python3 "$TOOL" $cmd >/dev/null 2>"$TMP/eq.err"; [ $? = 1 ] && [ -s "$TMP/eq.err" ] && ! grep -q Traceback "$TMP/eq.err" || bad=1
+    done
+done
+[ "$bad" = 0 ] && pass "a queue with values of the wrong type (purl, licenses, reasons) is refused" || fail "queue value types"
+# whatever else raises in a new subcommand ends in a message and exit 1
+python3 -c "
+import importlib.util, sys
+s = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+m.cmd_state = lambda a: 1 / 0
+sys.exit(m.main(['state', sys.argv[2]]))" "$TOOL" "$TMP/eq.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
+[ "$rc" = 1 ] && grep -q "ZeroDivisionError" "$TMP/eq.err" && ! grep -q Traceback "$TMP/eq.err" && pass "an unexpected error in a new subcommand ends in a message and exit 1" || fail "top-level guard" "rc=$rc"
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

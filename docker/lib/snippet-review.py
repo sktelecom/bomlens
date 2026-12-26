@@ -1197,7 +1197,7 @@ def item_problem(item):
         return "kind"
     if item.get("tier") not in ("decide", "auto", "reference"):
         return "tier"
-    if item["tier"] == "decide" and not isinstance(item.get("reasons"), list):
+    if item["tier"] == "decide" and not (isinstance(item.get("reasons"), list) and all(isinstance(r, str) for r in item["reasons"])):
         return "reasons"
     files = item.get("files")
     if not isinstance(files, list) or not all(isinstance(f, dict) for f in files):
@@ -1205,8 +1205,9 @@ def item_problem(item):
     for f in files:
         if not all(isinstance(f.get(k), str) for k in ("rkey", "akey", "path")):
             return "files (rkey, akey, path)"
-        if item["kind"] == "contest" and not (f.get("class") in CLASS_RANK and "purl" in f and "name_key" in f
-                                              and "version" in f and isinstance(f.get("licenses"), list)):
+        if item["kind"] == "contest" and not (f.get("class") in CLASS_RANK and isinstance(f.get("purl"), str)
+                                              and isinstance(f.get("name_key"), str) and "version" in f
+                                              and isinstance(f.get("licenses"), list) and all(isinstance(n, str) for n in f["licenses"])):
             return "files (class, purl, name_key, version, licenses)"
     return None
 
@@ -1236,6 +1237,22 @@ def decisions_arg(path, what="decisions file"):
     return doc
 
 
+def strict_decisions(path):
+    """The decisions file named by --decisions as a list of the decisions that are complete (the others are
+    skipped with a warning, as load_decisions does), or None and a message when there is no such path, it
+    cannot be read or it is not a list. No path means no decisions."""
+    if not path:
+        return []
+    doc = decisions_arg(path, "the decisions file")
+    if doc is None:
+        return None
+    good = [d for d in doc if valid(d)]
+    for d in doc:
+        if not valid(d):
+            print(f"[snippet-review] WARN: skipping a malformed or incomplete decision: {str(d)[:80]}", file=sys.stderr)
+    return good
+
+
 def dump(doc):
     json.dump(doc, sys.stdout, ensure_ascii=False)
     sys.stdout.write("\n")
@@ -1246,7 +1263,9 @@ def cmd_state(args):
     items = review_items(args.review)
     if items is None:
         return 1
-    done = load_decisions(args.decisions)
+    done = strict_decisions(args.decisions)
+    if done is None:
+        return 1
     views = [item_view(i, done) for i in items]
     return dump({"schema": 1, "counts": tally(items, done), "tabs": state_tabs(items, done),
                  "items": [{k: v.get(k) for k in ("id", "key", "kind", "tier", "state", "decision", "previous")} for v in views]})
@@ -1294,7 +1313,10 @@ def cmd_carry(args):
     previous = decisions_arg(args.source, "the earlier decisions")
     if items is None or previous is None:
         return 1
-    usable, recheck, decided, entries = carry_plan(items, previous, load_decisions(args.decisions), args.source_id)
+    current = strict_decisions(args.decisions)
+    if current is None:
+        return 1
+    usable, recheck, decided, entries = carry_plan(items, previous, current, args.source_id)
     return dump({"schema": 1, "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided, "entries": entries})
 
 
@@ -1340,7 +1362,13 @@ def main(argv=None):
     ca.add_argument("--decisions"); ca.add_argument("--source-id", required=True); ca.set_defaults(fn=cmd_carry)
     mg = sub.add_parser("merge"); mg.add_argument("decisions"); mg.add_argument("new"); mg.set_defaults(fn=cmd_merge)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    if args.cmd not in ("state", "validate", "resolve", "carry", "merge"):
+        return args.fn(args)
+    try:
+        return args.fn(args)
+    except Exception as exc:   # a file the commands cannot make sense of ends in a message, not a traceback
+        print(f"[snippet-review] ERROR: {args.cmd}: {exc.__class__.__name__} (the input is not in the shape the command reads)", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
