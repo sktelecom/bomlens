@@ -76,6 +76,8 @@ def _capabilities(raw) -> tuple:
         return RunnerPolicy.__dataclass_fields__["root_capabilities"].default
     if not isinstance(raw, list):
         raise PolicyError("the policy's root_capabilities is not a list")
+    if not all(isinstance(c, str) for c in raw):
+        raise PolicyError("the policy's root_capabilities holds a value that is not a string")
     return tuple(raw)
 
 
@@ -150,6 +152,8 @@ def load_policy(path: Path) -> tuple[RunnerPolicy, "KubernetesOptions | DockerOp
     if unknown:
         raise PolicyError(f"the policy has a key the runner does not know: {', '.join(unknown)}")
     images = doc.get("images") or {}
+    if not isinstance(images, dict):
+        raise PolicyError("the policy's images is not an object")
     if not images.get("engine") and _release.ENGINE_IMAGE:
         images = {"engine": _release.ENGINE_IMAGE, "deep_license": _release.DEEP_LICENSE_IMAGE or None,
                   "deep_cve": _release.DEEP_CVE_IMAGE or None, **{k: v for k, v in images.items() if v}}

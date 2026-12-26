@@ -107,7 +107,7 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 
 명령은 표준 출력에 JSON 객체 하나를 출력합니다. `output_dir`과 `RunResult.as_metadata()`의 필드이며, 실행이 오류로 끝나면 `{"error": "<예외 이름>", "message": "..."}`입니다. 컨테이너 출력은 `[stage] line` 형식으로 표준 오류에 나갑니다. `SIGTERM`과 `SIGINT`는 `cancel` 함수처럼 스캔을 취소합니다. 종료 코드는 실행이 `succeeded` 또는 `succeeded_degraded`로 끝나면 0이고, 그 밖의 상태이거나 실행기나 정책 파일이 오류를 내면(읽을 수 없는 정책 파일, 실행기가 모르는 키, 읽을 수 없는 토큰 파일) 1입니다. 필수 옵션이 빠진 것 같은 명령줄 사용 오류는 2입니다.
 
-정책 파일에는 [정책](#정책)의 모든 필드를 JSON으로 적고, 백엔드 옵션은 `kubernetes` 객체(또는 Docker를 고르는 `docker` 객체)에 적습니다. `workspace`와 `trivy_db`는 `{"name": ..., "local_root": ...}` 형식이며, `kubernetes` 객체에 클레임 이름이 없으면 이 이름을 복사해 씁니다. 릴리스에서 받은 패키지라면 `images`를 생략할 수 있고, 그 릴리스의 이미지를 씁니다. Kubernetes용 최소 정책은 다음과 같습니다.
+정책 파일에는 [정책](#정책)의 모든 필드를 JSON으로 적고, 백엔드 옵션은 `kubernetes` 객체(또는 Docker를 고르는 `docker` 객체)에 적습니다. 오타처럼 실행기가 모르는 키가 있으면 `PolicyError`로 거부하고 스캔을 시작하지 않습니다. `workspace`와 `trivy_db`는 `{"name": ..., "local_root": ...}` 형식이며, `kubernetes` 객체에 클레임 이름이 없으면 이 이름을 복사해 씁니다. 릴리스에서 받은 패키지라면 `images`를 생략할 수 있고, 그 릴리스의 이미지를 씁니다. Kubernetes용 최소 정책은 다음과 같습니다.
 
 ```json
 {

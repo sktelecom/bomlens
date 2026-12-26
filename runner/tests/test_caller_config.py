@@ -233,7 +233,8 @@ class Masking(Base):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "p.json"
             for bad in (dict(base, limits={"memory": 1}), dict(base, timeouts={"nope": 1}),
-                        dict(base, trivy_db={"local_root": "/t"}), dict(base, limits=3)):
+                        dict(base, trivy_db={"local_root": "/t"}), dict(base, limits=3), dict(base, root_capabilities=[1]),
+                        dict(base, images="ghcr.io/x")):
                 f.write_text(json.dumps(bad))
                 with self.assertRaises(PolicyError):
                     load_policy(f)
