@@ -133,6 +133,7 @@ export function SourceTreePanel({
   const omitted = totals
     ? totals.skippedBinary + totals.skippedBudget + totals.skippedUnreadable
     : 0;
+  const resultFolders = snapshot?.resultFolders ?? [];
   // One line above the tree: what was captured, or that nothing was, then the
   // licence hint last.
   const note = [
@@ -143,6 +144,12 @@ export function SourceTreePanel({
       : t("sourceViewer.noSnapshot"),
     totals && totals.links > 0 ? t("sourceViewer.linksSummary", { count: totals.links }) : "",
     omitted > 0 ? t("sourceViewer.summaryOmitted", { count: omitted }) : "",
+    resultFolders.length > 0
+      ? t("sourceViewer.summaryResultFolders", {
+          count: totals?.skippedResultFolders ?? 0,
+          folders: resultFolders.map((f) => `${f}/`).join(", "),
+        })
+      : "",
     hasLicenses ? "" : t("sourceTree.noLicenseHint"),
   ].filter(Boolean);
 

@@ -106,24 +106,27 @@ mark_pipeline_warning() {
 # When the run keeps a result manifest (engine-result.sh), the step's outcome
 # and time span are recorded there too.
 # OPTIONAL_STEP_STATUS holds the outcome of the last call (ok or failed), for
-# a caller that reads more of it afterwards.
+# a caller that reads more of it afterwards. OPTIONAL_STEP_DETAIL, when the
+# caller sets it, is the step's detail in the manifest; each call clears it.
 OPTIONAL_STEP_STATUS=""
+OPTIONAL_STEP_DETAIL=""
 run_optional_step() {
     local label="$1"; shift
-    local _started=""
+    local _started="" _detail="${OPTIONAL_STEP_DETAIL:-}"
+    OPTIONAL_STEP_DETAIL=""
     declare -F er_record >/dev/null && _started="$(er_now)"
     declare -F er_event >/dev/null && er_event step.start "$label"
     if "$@"; then
         # shellcheck disable=SC2034  # read by the script that sources this file
         OPTIONAL_STEP_STATUS=ok
-        [ -n "$_started" ] && er_record "$label" ok "" "" "$_started"
+        [ -n "$_started" ] && er_record "$label" ok "" "$_detail" "$_started"
         return 0
     fi
     # shellcheck disable=SC2034  # read by the script that sources this file
     OPTIONAL_STEP_STATUS=failed
     echo "[WARN] post-process step '$label' failed; continuing with a valid SBOM, but this step's output may be missing or incomplete." >&2
     mark_pipeline_warning "${OUTPUT_FILE:-}" "$label"
-    [ -n "$_started" ] && er_record "$label" failed failed "" "$_started"
+    [ -n "$_started" ] && er_record "$label" failed failed "$_detail" "$_started"
     return 0
 }
 

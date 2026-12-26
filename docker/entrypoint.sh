@@ -2110,6 +2110,33 @@ case "$SCAN_MODE" in
     *) SOURCE_SCAN=false ;;
 esac
 
+# BomLens result folders in the scanned tree (result-folders.sh): an earlier
+# scan's results in a subfolder of the scanned folder, or this run's own output
+# folder inside it. Worked out once here and passed to every step that reads
+# the tree file by file (BOMLENS_RESULT_FOLDERS), each of which leaves them out
+# and names them in the log; the manifest gives them as the detail of those
+# steps (RESULT_FOLDERS_DETAIL).
+unset BOMLENS_RESULT_FOLDERS
+RESULT_FOLDERS_DETAIL=""
+if [ "$SOURCE_SCAN" = "true" ] && [ -d "${SOURCE_ROOT:-/src}" ]; then
+    # shellcheck source=docker/lib/result-folders.sh
+    . "$LIBDIR/result-folders.sh"
+    BOMLENS_RESULT_FOLDERS="$(result_folders "${SOURCE_ROOT:-/src}")"
+    export BOMLENS_RESULT_FOLDERS
+    if [ -n "$BOMLENS_RESULT_FOLDERS" ]; then
+        RESULT_FOLDERS_DETAIL="left out, BomLens result folders: $(printf '%s\n' "$BOMLENS_RESULT_FOLDERS" | sed 's#$#/#' | paste -sd, - | sed 's/,/, /g')"
+    fi
+fi
+# result_folders_detail [detail]: a step's detail with RESULT_FOLDERS_DETAIL
+# after it ("; " between the two when both are there).
+result_folders_detail() {
+    if [ -n "${1:-}" ] && [ -n "$RESULT_FOLDERS_DETAIL" ]; then
+        printf '%s; %s' "$1" "$RESULT_FOLDERS_DETAIL"
+    else
+        printf '%s' "${1:-$RESULT_FOLDERS_DETAIL}"
+    fi
+}
+
 # (Runs ahead of the vendored merge below: merge-sbom.sh drops the document's
 # metadata properties, the degraded mark the version-catalog step needs.)
 CATALOG_SRC="${SOURCE_ROOT:-/src}"
@@ -2210,7 +2237,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
     _vend_reason=""
     if [ "$_vend_status" = failed ]; then _vend_reason=failed; fi
     match_decisions_end "$_vend_status" "$_vend_reason" "$VEND_SBOM"
-    er_record vendored "$MD_STATUS" "$MD_REASON" "$MD_DETAIL" "$_vend_started"
+    er_record vendored "$MD_STATUS" "$MD_REASON" "$(result_folders_detail "$MD_DETAIL")" "$_vend_started"
     # The review pages and data are written now, while the sources they quote are at hand.
     if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ] && [ -s "${OUT_PREFIX}_vendored_raw.json" ]; then
         bash "$LIBDIR/write-match-review.sh" "$OUT_PREFIX" "$VENDORED_SRC"
@@ -3281,10 +3308,10 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${DEEP_LICENSE:-false}" = "true" ] && { [ -
     case "$_dl_rc" in
         0)
             ARTIFACTS+=("${OUT_PREFIX}_scancode.json")
-            er_record deep-license ok "" "" "$_dl_started" "$_dl_ended" ;;
+            er_record deep-license ok "" "$RESULT_FOLDERS_DETAIL" "$_dl_started" "$_dl_ended" ;;
         6)
             ARTIFACTS+=("${OUT_PREFIX}_scancode.json")
-            er_record deep-license degraded failed "scancode reported errors on some files" "$_dl_started" "$_dl_ended" ;;
+            er_record deep-license degraded failed "$(result_folders_detail "scancode reported errors on some files")" "$_dl_started" "$_dl_ended" ;;
         3)
             # Say why scancode is missing: the CLI ran this step here because
             # the scancode image could not be pulled, the image the caller
@@ -3381,8 +3408,14 @@ if [ -z "${SRC_TREE_EXCLUDE:-}" ] && [ -n "$SRC_TREE_DIR" ] && [ -d /host-output
         SRC_TREE_EXCLUDE="$OUT_PREFIX"
     fi
 fi
+# In a source scan, the BomLens result folders in the tree (an earlier scan's,
+# or this run's own) are left out by their path as well (result-folders.sh).
+_sft_skip_results=0
+[ "$SOURCE_SCAN" != "true" ] || _sft_skip_results=1
 if [ ! -f "${OUT_PREFIX}_scancode.json" ] && [ -n "$SRC_TREE_DIR" ]; then
-    run_optional_step source-file-tree bash "$LIBDIR/source-file-tree.sh" "$SRC_TREE_DIR" "${OUT_PREFIX}_files.json" "${SRC_TREE_EXCLUDE:-}"
+    OPTIONAL_STEP_DETAIL="$RESULT_FOLDERS_DETAIL"
+    run_optional_step source-file-tree env SOURCE_TREE_SKIP_RESULTS="$_sft_skip_results" \
+        bash "$LIBDIR/source-file-tree.sh" "$SRC_TREE_DIR" "${OUT_PREFIX}_files.json" "${SRC_TREE_EXCLUDE:-}"
 fi
 
 # Collect the file tree if any source-having mode produced one (the modes above,
@@ -3400,6 +3433,7 @@ if [ -n "$SRC_TREE_DIR" ]; then
     [ -f "${OUT_PREFIX}_files.json" ] && SRC_LIST="${OUT_PREFIX}_files.json"
     [ -f "${OUT_PREFIX}_scancode.json" ] && SRC_LIST="${OUT_PREFIX}_scancode.json"
     if [ -n "$SRC_LIST" ]; then
+        OPTIONAL_STEP_DETAIL="$RESULT_FOLDERS_DETAIL"
         run_optional_step source-snapshot python3 "$LIBDIR/source-snapshot.py" \
             "$SRC_TREE_DIR" "$SRC_LIST" "${OUT_PREFIX}_source.json"
     fi

@@ -36,6 +36,11 @@
 # in settings.xml) are masked before the snapshot is written, the same forms
 # the scan log masks; a masked file carries "masked": true.
 #
+# BomLens result folders the file list left out (BOMLENS_RESULT_FOLDERS, set by
+# entrypoint.sh for a source scan: an earlier scan's results in the scanned
+# folder) are named in `resultFolders`, and the regular files in them counted in
+# `totals.skippedResultFolders`; both are absent when there is none.
+#
 # Best-effort: any failure leaves no snapshot and never breaks a scan. The output
 # carries no timestamp, so a repeated scan of the same tree is byte-identical.
 
@@ -194,6 +199,33 @@ def mask_secrets(text, credential_file=False):
     return text
 
 
+RESULT_FOLDER_COUNT_CAP = 1000000
+
+
+def result_folders(root):
+    """The result folders named in BOMLENS_RESULT_FOLDERS that are inside root, each with the number of
+    regular files in it (links not followed, counting stops at RESULT_FOLDER_COUNT_CAP)."""
+    found = []
+    real_root = os.path.realpath(root)
+    for rel in sorted(set(os.environ.get("BOMLENS_RESULT_FOLDERS", "").split("\n"))):
+        parts = rel.split("/")
+        if not rel or os.path.isabs(rel) or any(p in ("", ".", "..") for p in parts):
+            continue
+        full = os.path.join(root, rel)
+        if os.path.islink(full) or not os.path.isdir(full) \
+                or not os.path.realpath(full).startswith(real_root + os.sep):
+            continue
+        count = 0
+        for dirpath, dirnames, filenames in os.walk(full):
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            count += sum(1 for f in filenames if os.path.isfile(os.path.join(dirpath, f))
+                         and not os.path.islink(os.path.join(dirpath, f)))
+            if count >= RESULT_FOLDER_COUNT_CAP:
+                break
+        found.append({"path": rel, "files": count})
+    return found
+
+
 def main():
     if len(sys.argv) < 4:
         sys.exit(0)
@@ -315,6 +347,11 @@ def main():
         "files": files,
     }
 
+    left_out = result_folders(root)
+    if left_out:
+        snapshot["resultFolders"] = left_out
+        snapshot["totals"]["skippedResultFolders"] = sum(f["files"] for f in left_out)
+
     try:
         with open(out_file, "w", encoding="utf-8") as fh:
             json.dump(snapshot, fh, ensure_ascii=False, sort_keys=True)
@@ -337,6 +374,9 @@ def main():
     if skipped_binary:
         print("[INFO] source-snapshot: %d binary file(s) listed without a preview."
               % skipped_binary)
+    for folder in left_out:
+        print("[INFO] source-snapshot: left out %s/ (%d file(s)), a BomLens result folder, not source."
+              % (folder["path"], folder["files"]))
 
 
 if __name__ == "__main__":

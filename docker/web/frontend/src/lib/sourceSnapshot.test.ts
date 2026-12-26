@@ -36,6 +36,7 @@ describe("parseSnapshot", () => {
     expect(s.files.map((f) => f.path)).toEqual(["go.mod", "big.txt"]);
     expect(s.files[1].truncated).toBe(true);
     expect(s.totals.skippedBinary).toBe(3);
+    expect(s.totals.skippedResultFolders).toBe(0);
   });
 
   it("drops entries that carry no usable path or content", () => {
@@ -68,6 +69,17 @@ describe("parseSnapshot", () => {
     expect(s.totals.files).toBe(0);
     expect(s.totals.bytes).toBe(0);
     expect(s.totals.skippedBinary).toBe(1.5);
+  });
+
+  it("reads the files left out in earlier result folders", () => {
+    const s = parseSnapshot({
+      ...raw,
+      resultFolders: [{ path: "MyApp_1.0.0", files: 21 }, { files: 2 }, "x"],
+      totals: { ...raw.totals, skippedResultFolders: 21 },
+    });
+    expect(s.totals.skippedResultFolders).toBe(21);
+    expect(s.resultFolders).toEqual(["MyApp_1.0.0"]);
+    expect(parseSnapshot(raw).resultFolders).toEqual([]);
   });
 
   it("falls back to the captured count when totals.files is absent", () => {

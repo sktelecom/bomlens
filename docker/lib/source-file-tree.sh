@@ -7,6 +7,9 @@
 #
 # Usage: source-file-tree.sh <source_dir> <out_file> [exclude_dir_name]
 #
+# SOURCE_TREE_SKIP_RESULTS=1 also leaves out the BomLens result folders in the
+# tree (see result-folders.sh).
+#
 # exclude_dir_name is the run's own output subfolder name (e.g. "MyApp_1.0.0"),
 # passed only when the caller (bomlens.sh, via entrypoint.sh) has established
 # that the output base sits inside the directory being scanned: a "current
@@ -67,6 +70,23 @@ for d in $PRUNE_DIRS; do
         prune_expr+=(-o -name "$d")
     fi
 done
+
+# BomLens result folders inside the tree (result-folders.sh, the list in
+# BOMLENS_RESULT_FOLDERS when entrypoint.sh gives one): an earlier scan's
+# results, or this run's own output folder, are pruned by their path, so a
+# folder elsewhere with the same name stays, and each is named in the log. Only when the caller asks
+# (SOURCE_TREE_SKIP_RESULTS=1, a source scan): an image or a root filesystem is
+# listed as it is.
+if [ "${SOURCE_TREE_SKIP_RESULTS:-}" = "1" ]; then
+    # shellcheck source=docker/lib/result-folders.sh
+    . "$(dirname "$0")/result-folders.sh"
+    result_list="$(result_folders_given "$SRC")"
+    result_folders_note source-file-tree "$result_list"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        prune_expr+=(-o -path "./$(find_glob_escape "$rel")")
+    done <<< "$result_list"
+fi
 
 # Same shape, for the file-name exclusion below.
 exclude_files_expr=()

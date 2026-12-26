@@ -118,6 +118,15 @@ for d in $SKIP_FOLDERS; do SKIP_ARGS+=(--skip-folder "$d"); done
 # Ignore tiny files: too little content to identify reliably, a common source of
 # spurious file matches (boilerplate headers, empty stubs).
 SKIP_ARGS+=(--skip-size 256)
+# BomLens result folders in the tree (result-folders.sh, the list in
+# BOMLENS_RESULT_FOLDERS when entrypoint.sh gives one), an earlier scan's
+# results, are not fingerprinted, and each is named in the log. --skip-folder
+# goes by folder name, so these go by their path, which scanoss_client.py reads
+# from BOMLENS_SKIP_PATHS.
+# shellcheck source=docker/lib/result-folders.sh
+. "$SCRIPT_DIR/result-folders.sh"
+RESULT_FOLDERS="$(result_folders_given "$SRC")"
+result_folders_note vendored "$RESULT_FOLDERS" >&2
 
 # Run SCANOSS. --skip-snippets keeps it to full-file matching (precision) and is
 # faster/lighter on the API. We take the RAW result (default JSON, keyed by file
@@ -159,8 +168,10 @@ fi
 # The key is in that process's environment, where scanoss-py reads it, and not in its argument list.
 SCAN_OK=true
 # shellcheck disable=SC2086
-SCANOSS_API_KEY="$SCAN_KEY" "$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
+SCANOSS_API_KEY="$SCAN_KEY" BOMLENS_SKIP_PATHS="$RESULT_FOLDERS" "$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" run scan "$SRC" --all-hidden --skip-settings-file ${SNIPPET_ARG:+"$SNIPPET_ARG"} "${SKIP_ARGS[@]}" --output "$RAW" \
         ${SCANOSS_API_URL:+--apiurl "$SCANOSS_API_URL"} >"$WORK/scanoss.log" 2>&1 || SCAN_OK=false
+# The client says when it cannot leave those folders out; that goes to the scan log, not only to its own.
+grep -m 1 -F '[vendored] WARN: this SCANOSS client cannot leave out folders by path' "$WORK/scanoss.log" >&2 || true
 for f in bad_request-*.txt; do
     if [ -f "$f" ] && ! grep -qxF -- "$f" "$WORK/dumps-before"; then rm -f -- "$f"; fi
 done

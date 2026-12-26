@@ -53,7 +53,7 @@ tmp=""
 scan_pid=""
 _dl_exit() {
     local rc=$?
-    [ -z "$tmp" ] || rm -f "$tmp"
+    [ -z "$tmp" ] || rm -f "$tmp" "$tmp.kept"
     case "$rc" in 0|6) ;; *) rm -f "$OUT" ;; esac
 }
 trap _dl_exit EXIT
@@ -93,6 +93,34 @@ for d in $EXCLUDED_DIRS; do
 done
 EXCLUDED_DIRS="$kept"
 
+# BomLens result folders in the tree (result-folders.sh, the list in
+# BOMLENS_RESULT_FOLDERS when entrypoint.sh gives one): an earlier scan's
+# results are not the project's source. Left out by their path, so a folder
+# elsewhere with the same name is still scanned, and with
+# BOMLENS_DEEP_LICENSE_ALL too; each is named in the log. scancode matches a
+# pattern with a "/" against the whole path, which starts at the tree's own
+# folder name, and without regard to case, so a folder is given to --ignore
+# only when no other path differs from it in case alone. The result is then
+# filtered by the exact path as well, which also drops the folder entries
+# scancode keeps for an ignored folder. scancode writes a backslash in a name as
+# "/", so its pattern and the filter do the same.
+# shellcheck source=docker/lib/result-folders.sh
+. "$(dirname "$0")/result-folders.sh"
+result_list="$(result_folders_given "$SRC")"
+result_folders_note deep-license "$result_list" >&2
+result_prune=()
+result_ignore=()
+result_paths=""
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    result_prune+=(-o -path "$(find_glob_escape "$SRC/$rel")")
+    same_case=$(find "$SRC" -mindepth 1 -ipath "$(find_glob_escape "$SRC/$rel")" -prune -print 2>/dev/null | wc -l | tr -d '[:space:]')
+    if [ "${same_case:-0}" -le 1 ]; then
+        result_ignore+=(--ignore "$(fnmatch_glob_escape "$(basename "$SRC")/${rel//\\//}")/*")
+    fi
+    result_paths="$result_paths${rel//\\//}"$'\n'
+done <<< "$result_list"
+
 # Count the files scancode would read, pruning the excluded folders at any
 # depth below the tree's own folder (scancode compares names without regard to
 # case, hence -iname), not following symbolic links, and stop counting past
@@ -103,6 +131,9 @@ if [ -z "$keep_all" ]; then
         [ ${#prune[@]} -gt 0 ] && prune+=(-o)
         prune+=(-iname "$d")
     done
+fi
+if [ ${#result_prune[@]} -gt 0 ]; then
+    if [ ${#prune[@]} -gt 0 ]; then prune+=("${result_prune[@]}"); else prune=("${result_prune[@]:1}"); fi
 fi
 if [ ${#prune[@]} -gt 0 ]; then
     n=$(find "$SRC" -mindepth 1 \( -type d \( "${prune[@]}" \) -prune \) -o -type f -print 2>/dev/null | head -n $((MAX_FILES + 1)) | wc -l | tr -d '[:space:]')
@@ -119,6 +150,7 @@ ignore=()
 if [ -z "$keep_all" ]; then
     for d in $EXCLUDED_DIRS; do ignore+=(--ignore "$d"); done
 fi
+ignore+=("${result_ignore[@]}")
 
 tmp="$(mktemp "${TMPDIR:-/tmp}/bomlens-scancode.XXXXXX")" || exit 1
 runner=()
@@ -140,6 +172,18 @@ fi
 if [ ! -s "$tmp" ] || ! grep -q '"files"' "$tmp" || { [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; }; then
     echo "[deep-license] scancode failed (exit $rc)." >&2
     exit 1
+fi
+if [ -n "$result_list" ]; then
+    if ! command -v jq >/dev/null 2>&1 \
+       || ! jq --arg list "$result_paths" '
+              ($list | split("\n") | map(select(length > 0))) as $out
+              | .files |= map(select(.path as $p | ($p | type) != "string"
+                    or ($out | all(. as $o | $p != $o and ($p | startswith($o + "/") | not)))))
+            ' "$tmp" > "$tmp.kept" 2>/dev/null \
+       || ! mv "$tmp.kept" "$tmp"; then
+        rm -f "$tmp.kept"
+        echo "[deep-license] could not filter the result by path; entries under the folders named above may remain." >&2
+    fi
 fi
 chmod 644 "$tmp" 2>/dev/null
 mv "$tmp" "$OUT" || exit 1

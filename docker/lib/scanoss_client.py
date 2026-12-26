@@ -8,6 +8,8 @@
   scanoss_client.py public <url>   print yes when requests would send the address to the public OSSKB host
   scanoss_client.py run <args>     run scanoss-py <args> with the key in SCANOSS_API_KEY; no request to the
                                    public OSSKB service, and no redirect to another host, gets the key headers
+                                   and no folder named in BOMLENS_SKIP_PATHS (one path per line, relative to
+                                   the scanned folder) is read
 
 scanoss-py sends its key in the x-api-key and X-Session headers, and requests keeps such headers when it
 follows a redirect. `run` checks every request as it is sent, the first one and each redirect, by the host of
@@ -93,6 +95,32 @@ def guard_key_headers():
     Session.rebuild_auth = rebuild
 
 
+def skip_paths():
+    """Make scanoss-py leave out the folders BOMLENS_SKIP_PATHS names, by their path relative to the scanned
+    folder. Its own --skip-folder matches a folder name at any depth."""
+    paths = set()
+    for line in os.environ.pop("BOMLENS_SKIP_PATHS", "").split("\n"):
+        parts = tuple(p for p in line.split("/") if p not in ("", "."))
+        if parts and ".." not in parts:
+            paths.add(parts)
+    if not paths:
+        return
+    try:
+        from scanoss.file_filters import FileFilters
+        should_skip_dir = FileFilters.should_skip_dir
+    except (ImportError, AttributeError):
+        sys.stderr.write("[vendored] WARN: this SCANOSS client cannot leave out folders by path; earlier scan results in the tree are read too.\n")
+        return
+
+    def checked_skip_dir(self, dir_rel_path, *args, **kwargs):
+        rel = str(dir_rel_path).replace(os.sep, "/")
+        if tuple(p for p in rel.split("/") if p not in ("", ".")) in paths:
+            return True
+        return should_skip_dir(self, dir_rel_path, *args, **kwargs)
+
+    FileFilters.should_skip_dir = checked_skip_dir
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "host":
         print(host_of(argv[1]) or "")
@@ -102,6 +130,7 @@ def main(argv):
         return 0
     if argv and argv[0] == "run":
         guard_key_headers()
+        skip_paths()
         from scanoss.cli import main as scanoss_main
         # scanoss-py has read SCANOSS_API_KEY on import; the processes it starts do not get it.
         os.environ.pop("SCANOSS_API_KEY", None)
