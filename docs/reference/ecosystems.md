@@ -39,7 +39,7 @@ Every source-code example runs the same way from the repository root: point `--t
 jq '.components | length' NodeExample_1.0.0/NodeExample_1.0.0_bom.json
 ```
 
-By default a source scan leaves out the manifests under test, fixture, example, benchmark and demo folders (`test`, `tests`, `spec`, `fixtures`, `testdata`, `__tests__`, `e2e`, `example`, `examples`, `sample`, `samples`, `bench`, `benches`, `benchmark`, `benchmarks`, `demo`, `demos`, `playground`), the GitHub Actions workflows in `.github/workflows` and the Gradle wrapper in `gradle/wrapper` (its `gradle-wrapper.jar`), because none of them ship with the product. The SBOM records the patterns in the `bomlens:excluded-paths` property and the files it left out in `bomlens:excluded-manifests`. To include them, set `BOMLENS_INCLUDE_NON_SHIPPED=1` ([Docker image environment variables](docker-image.md#environment-variables)).
+By default a source scan leaves out the manifests under test, fixture, example, benchmark and demo folders (`test`, `tests`, `spec`, `fixtures`, `testdata`, `__tests__`, `e2e`, `example`, `examples`, `sample`, `samples`, `bench`, `benches`, `benchmark`, `benchmarks`, `demo`, `demos`, `playground`), the GitHub Actions workflows in `.github/workflows` and the Gradle wrapper in `gradle/wrapper` (its `gradle-wrapper.jar`), because none of them ship with the product. The SBOM records the patterns in the `bomlens:excluded-paths` property and the files it left out in `bomlens:excluded-manifests`. To include them, set `BOMLENS_INCLUDE_NON_SHIPPED=1` ([Docker image environment variables](docker-image.md#environment-variables)). A manifest reached through a symbolic link that points outside the scanned folder is not read.
 
 An installed Python virtual environment is always left out of what a source scan reads as the project: every top-level folder that holds a `pyvenv.cfg` (`.venv/`, `venv/` or another name) stays out of cdxgen's search, the syft fallback and the static read of a lock file, also with `BOMLENS_INCLUDE_NON_SHIPPED=1` and with `BOMLENS_PYTHON_VENV=false`. The packages installed there are not the project's own manifests, and with no network cdxgen would wait on the package index for each of them. Its pattern (`.venv/**`) is recorded in `bomlens:excluded-paths`, and its files are not listed in `bomlens:excluded-manifests`. BomLens can still read the environment itself when the package index cannot be used (see [Python](#python)). A virtual environment deeper in the tree, or one whose name holds a character other than letters, digits, `.`, `_` and `-` (a space or a glob character, for example), is not left out.
 
@@ -82,8 +82,6 @@ Detected file: `pom.xml`
 
 > Note: Maven 3.10 and later refuse a `pom.xml` that declares the same dependency twice (`'dependencies.dependency.(groupId:artifactId:type:classifier)' must be unique`, or the same for `dependencyManagement`), where Maven 3.9 only warns, and the cdxgen images ship Maven 3.10. A project with a Maven wrapper (`mvnw` and `.mvn/wrapper/`) is always read with that wrapper, so a wrapper that names a Maven before 3.10 accepts the POM. When BomLens still sees this error before cdxgen runs, it retries with Apache Maven 3.9.16. That Maven is fetched through the image's Maven, so the mirror, proxy and offline settings of your `settings.xml` apply, or from Maven Central when that fails and Maven is not offline. The archive is used only when it matches the SHA-512 checksum built into BomLens. cdxgen then builds the dependency tree with it. A project whose own `mvnw` runs Maven 3.10 or later is an exception when the tree also holds a Gradle build: cdxgen would then have to skip the Gradle wrappers as well to use Maven 3.9.16, so BomLens leaves the wrappers alone, prints a warning and records the step as failed. When no Maven reads the POM, the result holds only the dependencies written in `pom.xml` (without the test, provided, system and optional ones), the failed step `maven-dependency-tree` is recorded, and `generate` reads `degraded`. Removing the repeated `<dependency>` entries fixes this for every Maven version.
 
----
-
 > Note: a Maven scan takes extra arguments (a profile, `-D` properties) with `--maven-args`, and stays on the Java 21 image unless the root `pom.xml` needs another: a compiler release above 21, or an Enforcer or Toolchains Java requirement that 21 does not satisfy. The compiler's target (`java.version`, `maven.compiler.*`) does not change the image, because Maven resolves dependencies on Java 21 whatever it compiles for. The image comes from the table under [Java (Gradle)](#java-gradle). See the [Maven guide](../guides/java-maven.md#which-java-version-does-a-maven-scan-use).
 
 > Note: a folder that holds both `pom.xml` and `build.gradle` (or `build.gradle.kts`) at its root is read as a Gradle project by default, as before. Use `--build-tool maven` to read only `pom.xml` (the Gradle files are left out of the scan and no Gradle step runs), or `--build-tool gradle` to read only the Gradle files. The scan prints which tool it reads, and the SBOM records it in `bomlens:build-tool-choice` with the reason in `bomlens:build-tool-choice-why`. The two tools can resolve different dependency sets for the same project, so compare the counts before choosing. A folder with one build tool, or a `pom.xml` only in a subfolder, is not affected.
@@ -97,6 +95,8 @@ A private repository or mirror works through your own Maven settings. `~/.m2/set
 ```
 
 Detected file: `build.gradle` or `build.gradle.kts`
+
+With a `gradle.lockfile` that covers the whole tree, `--detection auto` (the default) reads it without running Gradle ([CLI reference](cli.md)).
 
 > Note: as with Maven, resolution needs the container to reach Maven Central, or your mirror. When it cannot, the result can hold only the direct dependencies, with no licenses. If the component count is far below what you expect, check network access first. Gradle still exits successfully when it cannot resolve a dependency (its report marks the entry `FAILED`), so the scan counts those entries itself: it logs `Gradle could not resolve N dependency entries` and records the `gradle-dependencies` step as failed (`bomlens:pipeline-step-failed`), which makes the result completeness partial.
 
@@ -159,11 +159,13 @@ Where the Gradle build cannot run at all (no Docker, or the build failed), the f
 ./scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --target examples/nodejs --generate-only
 ```
 
-Detected file: `package.json` + `package-lock.json` (or `yarn.lock`, `pnpm-lock.yaml`)
+Detected file: `package.json`. A lock file (`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `yarn.lock`) makes the result exact.
+
+With a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` or `bun.lock` that covers the whole tree, `--detection auto` (the default) reads it without a build or a language image, and fills the licenses it lacks from the package registry ([CLI reference](cli.md)).
 
 > Note: a lock file pins the exact installed versions. Dependencies are still captured from `package.json` without one, but committing a lock file makes the result reproducible.
 
-> Note: a project installed on this machine with no lock file committed is read from the lock file npm or pnpm wrote at install, so the full dependency graph resolves without the registry. For each folder with a `package.json` and no lock file of its own or in a folder above it (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`), BomLens uses `node_modules/.package-lock.json` (npm 7 or later) or `node_modules/.pnpm/lock.yaml` (pnpm) as that folder's lock file. The npm lock must be lockfile version 2 or 3 and name every package in the `dependencies` of `package.json`; BomLens adds the root entry from `package.json` and writes a `package-lock.json` for this scan, and reads the production set from it without running npm. The pnpm lock is copied as `pnpm-lock.yaml` after BomLens checks that its importer lists the declared dependencies. When both exist, the one written last is used. The written file is removed when the scan ends, also with `BOMLENS_KEEP_BUILD_OUTPUT=1`. The log names each lock that is not read: one that lacks a declared dependency (`package.json` changed after the install; run the install again or commit the lock file), the lock of an npm workspace root, and a pnpm lock with more than one importer. A workspace lock that is not read is also recorded as the failed step `npm-installed-lock` or `pnpm-installed-lock` in `bomlens:pipeline-step-failed`, so the result is partial (reason `resolution-failed`) and the dependency graph is `incomplete`: commit the lock file and scan again. Such a lock records only what was installed on that machine, so the optional packages for other platforms (the per-platform builds of esbuild or rollup, for example) are not in it, unlike a committed lock. What yarn and bun leave in `node_modules` is not read. With no lock file at all, cdxgen runs `npm install` in the project folder, with the project's own `.npmrc`. So the scan first asks the registry that configuration names (`npm config get registry` in the project folder, so a `registry=` line in the project's `.npmrc` counts) for an answer, with a short time limit and without any login. When it does not answer (no answer in time, a refused connection, or a TLS certificate the container does not trust), that `npm install` runs with `--offline` instead of retrying every dependency for many minutes. It then resolves from npm's cache alone and stops at once when a package is not there, so the scan ends within seconds and lists what `node_modules` or the cache holds: nothing for a project never resolved on this machine, and the full graph for one the CLI scanned before (the CLI keeps npm's cache between scans). The log names the registry and the cause, a certificate error also prints the `SBOM_EXTRA_CA_CERTS` warning, and the step `npm-registry:tls-trust` or `npm-registry:network` is recorded in `bomlens:pipeline-step-failed`, so the result names the cause (reason `resolution-failed`) and the dependency graph is `incomplete`. When the offline install resolved every dependency, the step is not recorded. The production set is resolved in a temporary folder without the project's `.npmrc`, against the registry npm is configured with outside the project (the environment and the user and global npm configuration), and offline as well when the project's registry did not answer. When that registry does not answer, the production set is not resolved, the log says that dependency relations are not available, and `npm-production-set` is recorded in `bomlens:pipeline-step-failed` (not in `bomlens:prep-step-applied`); an offline resolve that fails is recorded as failed the same way. A lock file written at install does not make the tree static: `--detection auto` still builds, and the build reads it with no network. The SBOM records each lock read as `bomlens:node-lock-source` and the step `npm-installed-lock` or `pnpm-installed-lock` ([SBOM artifacts](artifacts.md#sbom-structure)). `BOMLENS_NODE_INSTALLED_LOCK=false` (or `0`) turns it off.
+> Note: a project installed on this machine with no lock file committed is read from the lock file npm or pnpm wrote at install, so the full dependency graph resolves without the registry. For each folder with a `package.json` and no lock file of its own or in a folder above it (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`), BomLens uses `node_modules/.package-lock.json` (npm 7 or later) or `node_modules/.pnpm/lock.yaml` (pnpm) as that folder's lock file. The npm lock must be lockfile version 2 or 3 and name every package in the `dependencies` of `package.json`; BomLens adds the root entry from `package.json` and writes a `package-lock.json` for this scan, and reads the production set from it without running npm. The pnpm lock is copied as `pnpm-lock.yaml` after BomLens checks that its importer lists the declared dependencies. When both exist, the one written last is used. The written file is removed when the scan ends, also with `BOMLENS_KEEP_BUILD_OUTPUT=1`. The log names each lock that is not read: one that lacks a declared dependency (`package.json` changed after the install; run the install again or commit the lock file), the lock of an npm workspace root, and a pnpm lock with more than one importer. A workspace lock that is not read is also recorded as the failed step `npm-installed-lock` or `pnpm-installed-lock` in `bomlens:pipeline-step-failed`, so the result is partial (reason `resolution-failed`) and the dependency graph is `incomplete`: commit the lock file and scan again. Such a lock records only what was installed on that machine, so the optional packages for other platforms (the per-platform builds of esbuild or rollup, for example) are not in it, unlike a committed lock. What yarn and bun leave in `node_modules` is not read. With no lock file at all, cdxgen runs `npm install` in the project folder, with the project's own `.npmrc`, except that its proxy and TLS settings are not used ([Company network](../guides/company-network.md)). So the scan first asks the registry that configuration names (`npm config get registry` in the project folder, so a `registry=` line in the project's `.npmrc` counts) for an answer, with a short time limit and without any login. When it does not answer (no answer in time, a refused connection, or a TLS certificate the container does not trust), that `npm install` runs with `--offline` instead of retrying every dependency for many minutes. It then resolves from npm's cache alone and stops at once when a package is not there, so the scan ends within seconds and lists what `node_modules` or the cache holds: nothing for a project never resolved on this machine, and the full graph for one the CLI scanned before (the CLI keeps npm's cache between scans). The log names the registry and the cause, a certificate error also prints the `SBOM_EXTRA_CA_CERTS` warning, and the step `npm-registry:tls-trust` or `npm-registry:network` is recorded in `bomlens:pipeline-step-failed`, so the result names the cause (reason `resolution-failed`) and the dependency graph is `incomplete`. When the offline install resolved every dependency, the step is not recorded. The production set is resolved in a temporary folder without the project's `.npmrc`, against the registry npm is configured with outside the project (the environment and the user and global npm configuration), and offline as well when the project's registry did not answer. When that registry does not answer, the production set is not resolved, the log says that dependency relations are not available, and `npm-production-set` is recorded in `bomlens:pipeline-step-failed` (not in `bomlens:prep-step-applied`); an offline resolve that fails is recorded as failed the same way. A lock file written at install does not make the tree static: `--detection auto` still builds, and the build reads it with no network. The SBOM records each lock read as `bomlens:node-lock-source` and the step `npm-installed-lock` or `pnpm-installed-lock` ([SBOM artifacts](artifacts.md#sbom-structure)). `BOMLENS_NODE_INSTALLED_LOCK=false` (or `0`) turns it off.
 
 > Note: the SBOM is filtered to the production dependency set, so devDependencies are dropped and the result reflects what ships. To keep the full dev-plus-production graph instead, set `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`, or `BOMLENS_NODE_FULL_GRAPH=1` to keep the development dependencies of Node.js only ([Docker image environment variables](docker-image.md#environment-variables)).
 
@@ -175,6 +177,8 @@ Detected file: `package.json` + `package-lock.json` (or `yarn.lock`, `pnpm-lock.
 
 > Note: with no lock file at all (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` or `bun.lock`), one dependency npm cannot fetch (a private `git+https` URL, a package missing from the registry, a version that does not exist) no longer empties the result. BomLens resolves again without that dependency, up to five times, and records each one left out as a failed step `npm-excluded:NAME`, so the result reads `partial` and names it. Fix access to that dependency, or commit a `package-lock.json`, for a complete result.
 
+> Note: when `npm install` fails and resolves no package, the direct dependencies `package.json` declares are listed without versions, marked `bomlens:evidenceGrade=declared-only` with the range in `bomlens:declaredRange`, and the result is graded unreliable. A dependency that names a local folder, a workspace package or a repository address is left out.
+
 ---
 
 ## Python
@@ -183,7 +187,7 @@ Detected file: `package.json` + `package-lock.json` (or `yarn.lock`, `pnpm-lock.
 ./scripts/bomlens.sh --project "PythonExample" --version "1.0.0" --target examples/python --generate-only
 ```
 
-Detected file: `requirements.txt`, or `pyproject.toml` + `poetry.lock`
+Detected file: `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg` or `Pipfile`. `poetry.lock` or `uv.lock` makes the result exact.
 
 > Note: a Poetry project without `poetry.lock` is scanned from the exact pins in `[tool.poetry.dependencies]` (`requests = "2.31.0"`); ranges such as `^2.0` and path or git entries are left out. The pins are linked from the project and come with their own dependencies; when some entries were left out, or the dependencies could not be resolved (no network), the SBOM declares its dependency graph incomplete. Pin versions with `==` or commit a lock file such as `poetry.lock`. Without them the SBOM lists the versions available at scan time, not the ones you run. The bundled example pins its versions, and every component carries a license.
 
@@ -199,6 +203,8 @@ Detected file: `requirements.txt`, or `pyproject.toml` + `poetry.lock`
 >
 > A project with a conda `environment.yml` is not read this way: the environment file is read instead (see [Conda](#conda)). A project that declares its dependencies only in `setup.py` gives the scan nothing to start from, so its environment is not used. A lock file (`poetry.lock`, `uv.lock`, `pdm.lock`) next to the environment is not compared with it: when the environment is read, the Python part comes from the environment alone.
 
+> Note: when stage 1 gives no SBOM and the scan falls back to reading the manifests, the Python dependencies that `requirements.txt` and the `[project]` dependencies of `pyproject.toml` declare are listed without versions, marked `bomlens:evidenceGrade=declared-only` with the range in `bomlens:declaredRange`, and the result is graded unreliable.
+
 ---
 
 ## Go
@@ -207,7 +213,7 @@ Detected file: `requirements.txt`, or `pyproject.toml` + `poetry.lock`
 ./scripts/bomlens.sh --project "GoExample" --version "1.0.0" --target examples/go --generate-only
 ```
 
-Detected file: `go.mod` + `go.sum`
+Detected file: `go.mod`. `go.sum` makes the result exact.
 
 > Note: `go.sum` is required for accurate version hashes. Run `go mod tidy` first, then try again. A `go.mod` that requires modules and has no `go.sum` beside it is resolved at scan time, so the result is partial with the reason `lockfile-missing`, and its fix names `go mod tidy`.
 
@@ -223,7 +229,7 @@ Detected file: `go.mod` + `go.sum`
 ./scripts/bomlens.sh --project "RubyExample" --version "1.0.0" --target examples/ruby --generate-only
 ```
 
-Detected file: `Gemfile.lock`
+Detected file: `Gemfile`. `Gemfile.lock` makes the result exact. The bundled example holds only a `Gemfile`, so it comes out partial with the reason `lockfile-missing`.
 
 > Note: with no `Gemfile.lock` committed, BomLens runs `bundle lock` before scanning, and the result is partial with the reason `lockfile-missing`. Commit the lock file so the SBOM matches what you deploy.
 
@@ -239,7 +245,7 @@ Detected file: `Gemfile.lock`
 ./scripts/bomlens.sh --project "PHPExample" --version "1.0.0" --target examples/php --generate-only
 ```
 
-Detected file: `composer.lock`
+Detected file: `composer.json`. `composer.lock` makes the result exact.
 
 > Note: with no `composer.lock` committed, BomLens resolves one itself (`composer update --no-dev`, on a copy of `composer.json` without `require-dev` and `config.lock`, with platform requirements ignored) before scanning, the same as it does for Ruby's `Gemfile.lock`, and the result is partial with the reason `lockfile-missing` when `composer.json` requires a package. Your `composer.json` is put back afterwards. A dependency version that needs a newer PHP than the project declares can be picked, because the PHP version is not enforced. cdxgen already tags each composer component with its resolved scope (`require` becomes required, `require-dev` becomes optional), so BomLens filters the SBOM to the required set, the same way it does for Maven. To keep the full require-plus-require-dev graph instead, set `BOMLENS_INCLUDE_DEV_DEPENDENCIES=1`, or `BOMLENS_PHP_FULL_GRAPH=1` to keep the development dependencies of PHP only; either one also resolves a missing `composer.lock` with `require-dev` in the manifest ([Docker image environment variables](docker-image.md#environment-variables)).
 
@@ -253,7 +259,7 @@ Detected file: `composer.lock`
 ./scripts/bomlens.sh --project "RustExample" --version "1.0.0" --target examples/rust --generate-only
 ```
 
-Detected file: `Cargo.lock`
+Detected file: `Cargo.toml`. `Cargo.lock` makes the result exact.
 
 > Note: with no `Cargo.lock` beside `Cargo.toml` or at the workspace root, BomLens runs `cargo generate-lockfile`, which picks the newest compatible version of every crate, so the result is partial with the reason `lockfile-missing`. Commit `Cargo.lock` and scan again.
 
@@ -285,7 +291,7 @@ Detected files: `*.csproj`, `*.fsproj`, `*.sln` or `*.slnx`, at the root or in f
 ./scripts/bomlens.sh --project "SwiftExample" --version "1.0.0" --target examples/swift --generate-only
 ```
 
-Detected files: `Package.swift` (+ `Package.resolved`) for Swift Package Manager, or `Podfile.lock` for CocoaPods.
+Detected files: `Package.swift`, `Podfile`, `*.xcodeproj` or `*.xcworkspace`. `Package.resolved` (Swift Package Manager) or `Podfile.lock` (CocoaPods) makes the result exact. The bundled example holds only a `Package.swift`, so it comes out partial with the reason `lockfile-missing`.
 
 A step-by-step page is [How do I scan an iOS app that uses SwiftPM or CocoaPods?](../guides/ios-swift.md).
 
@@ -350,7 +356,9 @@ When the file is read successfully, BomLens turns off cdxgen's Python step for t
 ./scripts/bomlens.sh --project "ConanExample" --version "1.0.0" --target . --generate-only
 ```
 
-Detected files: `conanfile.txt` (or `conan.lock`) at the root of the scanned folder.
+Detected file: `conanfile.txt` at the root of the scanned folder. A `conan.lock` beside it is read as it is.
+
+A `conanfile.py` or `vcpkg.json` makes the tree C/C++ but is not read: the scan warns, and the dependencies it lists belong in `sbom-declared.cdx.json` ([declared components](../guides/declared-components.md)). A `CMakeLists.txt` with `FetchContent_Declare` counts as a declared dependency too, but is not read either: when a source has only vcpkg, Conan or CMake `FetchContent` manifests and no component is found, the result is graded unreliable.
 
 cdxgen reads the packages listed in `conanfile.txt` under `[requires]`. A package its recipe requires in turn (libpng requires zlib) is not written there, so BomLens resolves the dependency graph with the Conan 2 client in the image (`conan graph info`, which reads the recipes and builds nothing) and adds those packages with their versions. A component with no license takes the one its recipe declares, and the dependency tree follows the graph. The graph is resolved against Conan Center, or against the remotes in your `CONAN_HOME` when you set one.
 
@@ -386,29 +394,29 @@ Run Docker image analysis from the project root.
 
 ## Files required for detection
 
-If source analysis finds no dependencies, check for the lock file below.
+A source scan recognizes a language by its manifest. If source analysis finds no dependencies, check that the manifest below is at the top of the scanned folder; a lock file gives an exact result, and without one the result is partial.
 
-| Language | Required file |
-|----------|---------------|
-| Java (Maven) | `pom.xml` |
-| Java (Gradle) | `build.gradle` or `build.gradle.kts` |
-| Node.js | `package.json` + `package-lock.json` or `yarn.lock` |
-| Python | `requirements.txt` or `pyproject.toml` + `poetry.lock` |
-| Go | `go.mod` + `go.sum` |
-| Conda | `environment.yml` or `environment.yaml` (root folder) |
-| C/C++ (Conan) | `conanfile.txt` or `conan.lock` (root folder) |
-| Rust | `Cargo.lock` |
-| Ruby | `Gemfile.lock` |
-| PHP | `composer.lock` |
-| .NET | `*.csproj`, `*.fsproj`, `*.sln` or `*.slnx` (root or up to three folders down); `packages.lock.json` is optional |
-| Swift | `Package.swift` (+ `Package.resolved`) or `Podfile.lock` |
-| Modelica | a `.mo` file with an `annotation(uses(...))` block |
-| Android | a Gradle root (`settings.gradle[.kts]` or `build.gradle[.kts]`) plus a sign of the Android Gradle plugin, see [Android](#android) |
-| Docker image | no file: pass an image name or an image tar as `--target` |
+| Language | Detected by | Lock file for an exact result |
+|----------|-------------|-------------------------------|
+| Java (Maven) | `pom.xml` | none; resolved in a build |
+| Java (Gradle) | `build.gradle` or `build.gradle.kts` | `gradle.lockfile`, read without a build when it covers the whole tree |
+| Node.js | `package.json` | `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` or `bun.lock`, read without a build when it covers the whole tree; `yarn.lock` |
+| Python | `requirements.txt`, `pyproject.toml`, `setup.py`, `setup.cfg` or `Pipfile` | `poetry.lock` or `uv.lock` |
+| Go | `go.mod` | `go.sum` |
+| Conda | `environment.yml` or `environment.yaml` (root folder) | none |
+| C/C++ (Conan) | `conanfile.txt` (root folder); `conanfile.py` and `vcpkg.json` are recognized but not read | `conan.lock` |
+| Rust | `Cargo.toml` | `Cargo.lock` |
+| Ruby | `Gemfile` | `Gemfile.lock` |
+| PHP | `composer.json` | `composer.lock` |
+| .NET | `*.csproj`, `*.fsproj`, `*.sln` or `*.slnx` (root or up to three folders down) | `packages.lock.json`, optional |
+| Swift | `Package.swift`, `Podfile`, `*.xcodeproj` or `*.xcworkspace` | `Package.resolved` or `Podfile.lock` |
+| Modelica | a `.mo` file with an `annotation(uses(...))` block | none |
+| Android | a Gradle root (`settings.gradle[.kts]` or `build.gradle[.kts]`) plus a sign of the Android Gradle plugin, see [Android](#android) | see [Android](#android) |
+| Docker image | no file: pass an image name or an image tar as `--target` | none |
 
 ## Results on the bundled examples
 
-The bundled examples were scanned on 2026-09-21 with BomLens 1.12.0 and the source-scan changes made after it. The table counts software components only. The Copyright column is the share of components whose `copyright` is filled (see above); Ruby, PHP, .NET, Swift and Modelica are not covered. The default conformance thresholds are 90% for PURL and 80% for license.
+Most rows were measured on 2026-09-21 with BomLens 1.12.0 and the source-scan changes made after it, so current releases can differ a little; the Swift row was measured on 2026-11-27 with cdxgen 13.8.0. The component count each example is expected to give is in the `expected-components` marker of its README, and CI checks it. The table counts software components only. The Copyright column is the share of components whose `copyright` is filled (see above); Ruby, PHP, .NET, Swift and Modelica are not covered. The default conformance thresholds are 90% for PURL and 80% for license.
 
 | Example | Components | PURL | License | Copyright |
 |---------|-----------:|-----:|--------:|----------:|
@@ -419,7 +427,7 @@ The bundled examples were scanned on 2026-09-21 with BomLens 1.12.0 and the sour
 | PHP | 16 | 100% | 100% | 0% |
 | .NET | 70 | 100% | 98% | 0% |
 | Rust | 157 | 100% | 99% | 83% |
-| Swift | 6 | 83% | 33% | 0% |
+| Swift | 3 | 67% | 67% | 0% |
 | Modelica | 2 | 100% | 100% | 0% |
 
 Java (Maven), Java (Gradle) and Docker are not in the table. The Java scans could not be measured on the network used, where Maven Central did not serve artifacts (see the notes above). The Docker example is an image-scan example and finds nothing when scanned as a folder. These are results on small example projects, not a forecast for yours: a real project's coverage depends on its own dependencies.
