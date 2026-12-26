@@ -805,6 +805,22 @@ jq -e '[.items[] | (.licenses, [.files[].licenses[]]) | .[] | type] | all(. == "
     && python3 "$TOOL" carry "$TMP/lic.json" --from "$TMP/eq-m1.json" --source-id s >/dev/null 2>&1 \
     && pass "a license name that is not a string is dropped from the queue, and state and carry accept it" || fail "non-string license names"
 
+# decisions are read as the web UI stores them: a text over its limit makes the entry incomplete, and a
+# field the review does not know is dropped
+python3 - "$TMP" "$BAR" <<'PY'
+import json, sys
+t, bar = sys.argv[1:3]
+json.dump([{"component": bar, "decision": "ours", "reason": "x" * 2001}], open(f"{t}/eq-long.json", "w"))
+json.dump([{"component": bar, "decision": "ours", "reason": "mine", "extra": "kept?", "internal": {"a": 1}}], open(f"{t}/eq-extra.json", "w"))
+PY
+python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-long.json" 2>/dev/null | jq -e --arg k "$BAR" '(.items[] | select(.key == $k) | .state == "decide" and .decision == null) and .counts.decided == 0' >/dev/null \
+    && python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" --decisions "$TMP/eq-long.json" --source-id s 2>&1 >/dev/null | grep -q "skipping a malformed or incomplete decision" \
+    && pass "state and carry skip a decision whose reason is over its limit, as the web UI refuses it" || fail "over-long reason counted"
+python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-extra.json" 2>/dev/null | jq -e --arg k "$BAR" '(.items[] | select(.key == $k) | .state == "decided" and .decision.reason == "mine" and (.decision | has("extra") | not) and (.decision | has("internal") | not))' >/dev/null \
+    && pass "state keeps the known fields of a decision and drops the others, as the web UI stores it" || fail "extra field kept"
+python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/eq-long.json" >/dev/null 2>&1; [ $? = 2 ] \
+    && pass "apply-bom does not apply a decision whose reason is over its limit" || fail "apply-bom took an over-long reason"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

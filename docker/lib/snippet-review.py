@@ -809,8 +809,9 @@ def load_decisions(path):
         return []
     good = []
     for d in raw if isinstance(raw, list) else []:
-        if valid(d):
-            good.append(d)
+        clean = clean_decision(d)    # as the web UI stores a decision: known fields, texts within TEXT_LIMITS
+        if clean:
+            good.append(clean)
         else:
             print("[snippet-review] WARN: skipping a malformed or incomplete decision" + ("" if QUIET else f": {str(d)[:80]}"), file=sys.stderr)
     return good
@@ -1322,9 +1323,9 @@ def strict_decisions(path):
     doc = decisions_arg(path, "the decisions file")
     if doc is None:
         return None
-    good = [d for d in doc if valid(d)]
+    good = [c for c in map(clean_decision, doc) if c]    # as the web UI stores them
     for d in doc:
-        if not valid(d):
+        if not clean_decision(d):
             print("[snippet-review] WARN: skipping a malformed or incomplete decision" + ("" if QUIET else f": {str(d)[:80]}"), file=sys.stderr)
     return good
 
