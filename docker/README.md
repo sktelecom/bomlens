@@ -28,7 +28,7 @@ git clone https://github.com/sktelecom/bomlens.git
 cd bomlens/docker
 
 # Build
-docker build -t sbom-scanner:local .
+docker build -t bomlens:local .
 
 # Build time: about 10-15 minutes, depending on network speed
 ```
@@ -36,7 +36,7 @@ docker build -t sbom-scanner:local .
 A local build carries no version of its own, so the SBOMs it generates, from the CLI and the web UI alike, name the tool version `unknown` (the scan log shows `[docmeta] tool=BomLens@unknown`). To record one, pass it when you build:
 
 ```bash
-docker build --build-arg BOMLENS_VERSION="$(git describe --tags)" -t sbom-scanner:local .
+docker build --build-arg BOMLENS_VERSION="$(git describe --tags)" -t bomlens:local .
 ```
 
 ### Verifying the build
@@ -48,8 +48,8 @@ Check with tools that are actually in the image. cdxgen is not in this image; fo
 docker images | grep sbom-scanner
 
 # Test run
-docker run --rm --entrypoint syft sbom-scanner:local version
-docker run --rm --entrypoint trivy sbom-scanner:local --version
+docker run --rm --entrypoint syft bomlens:local version
+docker run --rm --entrypoint trivy bomlens:local --version
 ```
 
 ### Build options
@@ -76,7 +76,7 @@ docker build --build-arg SBOM_FIRMWARE=true \
 #### Building without cache
 
 ```bash
-docker build --no-cache -t sbom-scanner:local .
+docker build --no-cache -t bomlens:local .
 ```
 
 #### Building for a specific platform
@@ -194,7 +194,7 @@ Tool versions are pinned as `ARG`s in the `Dockerfile`, and Renovate tracks the 
 The base build is about 1GB (981MB measured locally). For a per-layer breakdown, check it directly.
 
 ```bash
-docker history sbom-scanner:local
+docker history bomlens:local
 ```
 
 The CPE index (`SBOM_CPE_INDEX=true`, the default) adds about 146 MB to an image. The firmware image (`SBOM_FIRMWARE=true`) adds its analysis tools on top of that.
@@ -215,7 +215,7 @@ Docker automatically pulls the image matching the current platform.
 ```bash
 # Run the test script (point SBOM_SCANNER_IMAGE at the image you just built)
 cd /path/to/bomlens
-SBOM_SCANNER_IMAGE=sbom-scanner:local ./tests/test-scan.sh
+SBOM_SCANNER_IMAGE=bomlens:local ./tests/test-scan.sh
 ```
 
 Test scenarios:
@@ -247,7 +247,7 @@ docker run --rm \
   -e HOST_OUTPUT_DIR=/host-output \
   -e PROJECT_NAME=TestProject \
   -e PROJECT_VERSION=1.0.0 \
-  sbom-scanner:local
+  bomlens:local
 
 # Check the result (a direct docker run saves straight into the output folder)
 ls -la TestProject_1.0.0_bom.json
@@ -318,7 +318,7 @@ docker run --rm --user $(id -u):$(id -g) ...
 docker build \
   --build-arg HTTP_PROXY=http://proxy.company.com:8080 \
   --build-arg HTTPS_PROXY=http://proxy.company.com:8080 \
-  -t sbom-scanner:local .
+  -t bomlens:local .
 ```
 
 ### Custom entrypoint
@@ -328,7 +328,7 @@ docker build \
 docker run --rm -it \
   -v "$(pwd)":/src \
   --entrypoint /bin/bash \
-  sbom-scanner:local
+  bomlens:local
 
 # Run manually inside the container (using the syft bundled in the image)
 root@container:/src# syft dir:/src -o cyclonedx-json > bom.json

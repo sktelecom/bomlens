@@ -47,11 +47,11 @@ git clone https://github.com/sktelecom/bomlens.git
 cd bomlens
 
 # Build the Docker image (when changing it locally)
-cd docker && docker build -t sbom-scanner:local .
+cd docker && docker build -t bomlens:local .
 
 # Smoke test
 cd examples/nodejs
-../../scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --generate-only
+SBOM_SCANNER_IMAGE=bomlens:local ../../scripts/bomlens.sh --project "NodeExample" --version "1.0.0" --generate-only
 ```
 
 ## Pull request process
