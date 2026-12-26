@@ -1,5 +1,5 @@
 ---
-description: Why BomLens runs locally by design: what stays on your machine, how it works offline, and where governance is handled instead.
+description: "Why BomLens runs locally by design: what stays on your machine, how it works offline, and where governance is handled instead."
 ---
 
 # Local-first by design

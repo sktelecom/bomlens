@@ -1,5 +1,5 @@
 ---
-description: Install BomLens and generate your first SBOM. The fastest path needs no command line: download the desktop app and double-click, or use the web UI or the CLI to produce a CycloneDX SBOM, an open-source notice, and a security report.
+description: "Install BomLens and generate your first SBOM. The fastest path needs no command line: download the desktop app and double-click, or use the web UI or the CLI to produce a CycloneDX SBOM, an open-source notice, and a security report."
 ---
 
 # First scan
