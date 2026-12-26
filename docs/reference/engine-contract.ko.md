@@ -6,7 +6,7 @@ description: BomLens 이미지를 스캔 엔진으로 쓰는 프로그램을 위
 
 BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이 출력 폴더에 남기는 `bomlens-result.json`을 읽습니다. 이 파일에는 실행이 어떻게 끝났는지, 각 단계가 실행됐는지, 설정으로 꺼졌는지, 실행할 수 없었는지, 실패했는지, 그리고 폴더의 어떤 파일이 어떤 역할인지가 들어 있습니다. 그래서 호출하는 프로그램이 로그를 해석하거나 파일 이름을 추측하지 않아도 됩니다.
 
-형식은 CI의 `tests/test-engine-contract.sh`가 [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json)으로 검사합니다. 이 문서는 다음 릴리스에 들어갈 계약 버전 `1.7.0`을 설명합니다. 최신 릴리스인 v1.19.0은 `1.6.0`을 기록하며, 이 문서의 [소스 일치 검토](#소스-일치-검토)(`vendored.raw`와 `match-review.*` 출력 역할, 출력의 `sensitive`, `vendored` 단계의 `match_decisions`)와 `match-*` 단계, `no_match` 사유를 쓰는 [검토 모드](#검토-모드)는 아직 없습니다. 호출하는 프로그램은 `contract.version`으로 어느 쪽인지 알 수 있습니다.
+형식은 CI의 `tests/test-engine-contract.sh`가 [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json)으로 검사합니다. 이 문서는 다음 릴리스에 들어갈 계약 버전 `1.7.0`을 설명합니다. 최신 릴리스인 v1.19.0은 `1.6.0`을 기록하며, 이 문서의 [소스 일치 검토](#소스-일치-검토)(`vendored.raw`, `match-review.*`, `sbom.cyclonedx.reviewed` 출력 역할, 출력의 `sensitive`, `vendored` 단계의 `match_decisions`)와 `match-*` 단계, `no_match` 사유를 쓰는 [검토 모드](#검토-모드)는 아직 없습니다. 호출하는 프로그램은 `contract.version`으로 어느 쪽인지 알 수 있습니다.
 
 ## 파일
 
@@ -18,7 +18,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 |---|---|
 | `contract` | `name`은 `bomlens-engine`, `version`은 계약 버전입니다(유의적 버전, BomLens 버전과 별개) |
 | `engine` | `version`은 이미지에 들어 있는 BomLens 버전입니다. `image`와 `image_digest`는 호출자가 `BOMLENS_IMAGE_REF`와 `BOMLENS_IMAGE_DIGEST`를 넘기면 그 값을 그대로 적습니다. 이미지는 자기 참조를 알 수 없기 때문입니다 |
-| `input` | `kind`(`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`. [검토](#검토-모드)도 `sbom`), 실행한 `MODE`, `target`(이미지 스캔의 이미지 참조, 경로는 적지 않음), 이미지 스캔이면 `image`(아래 참조) |
+| `input` | `kind`(`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`, 그 밖의 모드는 `unknown`. 다음 릴리스부터 [검토](#검토-모드)도 `sbom`), 실행한 `MODE`, `target`(이미지 스캔의 이미지 참조, 경로는 적지 않음), 이미지 스캔이면 `image`(아래 참조) |
 | `run` | `status`, `reason`, `started_at`, `ended_at`(UTC), `exit_code` |
 | `steps[]` | 단계마다 하나씩, 기록된 순서대로. 단계는 끝날 때 기록됨(아래 표) |
 | `tools` | 도구 이름과 버전입니다. SBOM에 적힌 생성 도구, syft, 취약점 스캔이 돌았다면 Trivy가 들어갑니다 |
@@ -132,7 +132,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 
 ## 출력 역할
 
-`vendored.raw`와 `match-review.*` 역할은 아직 릴리스되지 않은 계약 `1.7.0`에서 새로 생겼습니다.
+`vendored.raw`, `match-review.*`, `sbom.cyclonedx.reviewed` 역할은 아직 릴리스되지 않은 계약 `1.7.0`에서 새로 생겼습니다.
 
 | `role` | 파일 |
 |---|---|
@@ -163,7 +163,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 
 ## 소스 일치 검토
 
-아직 릴리스되지 않았습니다. 다음 릴리스의 계약 `1.7.0`에 들어갑니다(v1.19.0은 `1.6.0`).
+아직 릴리스되지 않았습니다. 다음 릴리스의 계약 `1.7.0`에 들어갑니다(v1.19.0은 `1.6.0`). v1.19.0도 `IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES=true`로 소스를 스캔하면 `_vendored_raw.json`과 검토 파일을 쓰지만, 매니페스트는 이 파일들을 이 역할이나 `sensitive` 없이 `other`로 적습니다.
 
 벤더링 코드 일치(`IDENTIFY_VENDORED`)를 켜고 `BOMLENS_KEEP_MATCHES=true`로 소스를 스캔하면 원본 결과를 남기고 검토에 쓰는 파일을 씁니다. 사람이 판정할 항목 목록과 그 목록이 인용하는 파일 본문입니다. 사람이 내린 판정은 세 번째 파일에 담습니다. 이 옵션을 켜지 않으면 실행은 이 파일들을 쓰지 않으며, 결과 매니페스트에는 `match-review` 역할도 `vendored.raw`도 `sensitive` 필드도 없습니다. 예전과 같습니다.
 

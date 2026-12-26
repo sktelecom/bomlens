@@ -6,7 +6,7 @@ description: The result manifest (bomlens-result.json) every scan writes, for a 
 
 A program that runs the BomLens image as its scan engine reads `bomlens-result.json`, written to the output folder by every scan. It says how the run ended, which steps ran, were turned off, could not run or failed, and which file in the folder plays which role, so the program does not parse the log or guess file names.
 
-The format is checked against [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json) by `tests/test-engine-contract.sh` in CI. This page describes contract version `1.7.0`, which comes with the next release. v1.19.0, the latest release, writes `1.6.0`: it does not have the [source match review](#source-match-review) of this page (the `vendored.raw` and `match-review.*` output roles, `sensitive` on outputs, `match_decisions` on the `vendored` step) or the [review mode](#review-mode) with its `match-*` steps and the `no_match` reason. A program tells which it got from `contract.version`.
+The format is checked against [`schemas/engine-result-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/engine-result-1.json) by `tests/test-engine-contract.sh` in CI. This page describes contract version `1.7.0`, which comes with the next release. v1.19.0, the latest release, writes `1.6.0`: it does not have the [source match review](#source-match-review) of this page (the `vendored.raw`, `match-review.*` and `sbom.cyclonedx.reviewed` output roles, `sensitive` on outputs, `match_decisions` on the `vendored` step) or the [review mode](#review-mode) with its `match-*` steps and the `no_match` reason. A program tells which it got from `contract.version`.
 
 ## The file
 
@@ -18,7 +18,7 @@ The scan's exit code is unchanged by the contract. A run that produced its SBOM 
 |---|---|
 | `contract` | `name` is `bomlens-engine`, `version` the contract version (semantic versioning, separate from the BomLens version) |
 | `engine` | `version` is the BomLens version built into the image. `image` and `image_digest` repeat `BOMLENS_IMAGE_REF` and `BOMLENS_IMAGE_DIGEST` when the caller passes them; the image cannot see its own reference |
-| `input` | `kind` (`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`; `sbom` for a [review](#review-mode) too), the `MODE` it ran in, `target` (the image reference for an image scan; paths are not recorded), and for an image scan `image` (below) |
+| `input` | `kind` (`source`, `image`, `sbom`, `binary`, `rootfs`, `firmware`, `ai-model`, `dataset`, or `unknown` for another mode; `sbom` for a [review](#review-mode) too, from the next release), the `MODE` it ran in, `target` (the image reference for an image scan; paths are not recorded), and for an image scan `image` (below) |
 | `run` | `status`, `reason`, `started_at`, `ended_at` (UTC), `exit_code` |
 | `steps[]` | one entry per step, in the order they were recorded; a step is recorded when it ends (below) |
 | `tools` | tool name and version: the generator recorded in the SBOM, syft, and Trivy when the vulnerability scan ran |
@@ -132,7 +132,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 
 ## Output roles
 
-The `vendored.raw` and `match-review.*` roles are new in contract `1.7.0`, which is not in a release yet.
+The `vendored.raw`, `match-review.*` and `sbom.cyclonedx.reviewed` roles are new in contract `1.7.0`, which is not in a release yet.
 
 | `role` | File |
 |---|---|
@@ -163,7 +163,7 @@ The `vendored.raw` and `match-review.*` roles are new in contract `1.7.0`, which
 
 ## Source match review
 
-Not in a release yet: this comes with contract `1.7.0` in the next release (v1.19.0 writes `1.6.0`).
+Not in a release yet: this comes with contract `1.7.0` in the next release (v1.19.0 writes `1.6.0`). A v1.19.0 source scan with `IDENTIFY_VENDORED` and `BOMLENS_KEEP_MATCHES=true` already writes `_vendored_raw.json` and the review files, but its manifest lists them as `other`, without these roles or `sensitive`.
 
 A source scan with the match of vendored code (`IDENTIFY_VENDORED`) and `BOMLENS_KEEP_MATCHES=true` keeps its raw result and writes the files of a review: the queue of what a person has to decide, and the text of the files it quotes. A person's decisions go in a third file. With none of those options on, a run writes none of these files and the manifest has no `match-review` role, no `vendored.raw` and no `sensitive` field, exactly as before.
 

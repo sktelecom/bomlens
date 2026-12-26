@@ -71,7 +71,7 @@ print(result.manifest.run_status, result.output_dir)
 
 ### 실행 결과에는 무엇이 들어 있나
 
-`RunResult`의 필드는 다음과 같습니다. `as_metadata()`는 `mode`, `contract_version`, `run_status`, 실행 계획 필드, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`, `review_action`, `previous_decisions_sha256`을 사전으로 돌려줍니다.
+`RunResult`의 필드는 다음과 같습니다. `as_metadata()`는 `mode`, `contract_version`, `run_status`, 실행 계획 필드, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, 그리고 다음 릴리스부터 `match_decisions_sha256`, `review_action`, `previous_decisions_sha256`을 사전으로 돌려줍니다.
 
 | 필드 | 뜻 |
 |---|---|
@@ -81,7 +81,7 @@ print(result.manifest.run_status, result.output_dir)
 | `plan_status`, `plan_reason` | 실행 계획의 상태와, `ok`가 아닐 때의 사유 |
 | `detected_ecosystem` | 실행 계획이 감지한 생태계 |
 | `source_restored` | 1단계가 강제 종료된 뒤 소스 복원이 실행되었는지(실행하지 않았으면 `None`) |
-| `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔), `review`(일치 검토) |
+| `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔), `review`(일치 검토, 다음 릴리스) |
 | `dropped_plan_env` | 실행 계획에 있었지만 실행기가 버린 환경변수 이름 |
 | `match_decisions_sha256` | 다음 릴리스. 2단계에 넘긴 판정 파일(`match_decisions`)이나 일치 검토가 읽은 판정 파일의 sha256. 없으면 `None` |
 | `review_action`, `previous_decisions_sha256` | 다음 릴리스. 일치 검토의 동작과, `carry`가 읽은 이전 판정 파일의 sha256. 그 밖에는 `None` |

@@ -71,7 +71,7 @@ print(result.manifest.run_status, result.output_dir)
 
 ### What a run returns
 
-`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`, `review_action` and `previous_decisions_sha256` as a dictionary.
+`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, and from the next release `match_decisions_sha256`, `review_action` and `previous_decisions_sha256`, as a dictionary.
 
 | Field | Meaning |
 |---|---|
@@ -81,7 +81,7 @@ print(result.manifest.run_status, result.output_dir)
 | `plan_status`, `plan_reason` | the execution plan's status and, when it is not `ok`, the reason |
 | `detected_ecosystem` | the ecosystem the plan detected |
 | `source_restored` | whether the source restore ran after a killed stage 1 (`None` when it did not) |
-| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan), `image` (an image scan) or `review` (a match review) |
+| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan), `image` (an image scan) or `review` (a match review, next release) |
 | `dropped_plan_env` | the env names the plan listed that the runner dropped |
 | `match_decisions_sha256` | next release: the sha256 of the decisions file stage 2 was given (`match_decisions`), or of the one a match review read; `None` when there was none |
 | `review_action`, `previous_decisions_sha256` | next release, a match review: its action, and the sha256 of the earlier decisions a `carry` read; `None` otherwise |
