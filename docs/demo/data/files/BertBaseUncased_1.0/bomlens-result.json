@@ -1,10 +1,10 @@
 {
   "contract": {
     "name": "bomlens-engine",
-    "version": "1.5.0"
+    "version": "1.6.0"
   },
   "engine": {
-    "version": "1.18.0",
+    "version": "1.19.0",
     "image": null,
     "image_digest": null
   },
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-12-25T10:14:39Z",
-    "ended_at": "2026-12-25T10:14:46Z",
+    "started_at": "2026-12-26T01:25:06Z",
+    "ended_at": "2026-12-26T01:25:15Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,8 +26,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:41Z",
-      "ended_at": "2026-12-25T10:14:44Z",
+      "started_at": "2026-12-26T01:25:09Z",
+      "ended_at": "2026-12-26T01:25:13Z",
       "stage": 2
     },
     {
@@ -35,8 +35,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:39Z",
-      "ended_at": "2026-12-25T10:14:44Z",
+      "started_at": "2026-12-26T01:25:06Z",
+      "ended_at": "2026-12-26T01:25:13Z",
       "counts": {
         "components": 2
       },
@@ -47,8 +47,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:44Z",
-      "ended_at": "2026-12-25T10:14:44Z",
+      "started_at": "2026-12-26T01:25:13Z",
+      "ended_at": "2026-12-26T01:25:13Z",
       "stage": 2
     },
     {
@@ -56,8 +56,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:44Z",
-      "ended_at": "2026-12-25T10:14:44Z",
+      "started_at": "2026-12-26T01:25:13Z",
+      "ended_at": "2026-12-26T01:25:13Z",
       "stage": 2
     },
     {
@@ -65,8 +65,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:44Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:13Z",
+      "ended_at": "2026-12-26T01:25:13Z",
       "stage": 2
     },
     {
@@ -74,8 +74,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:13Z",
+      "ended_at": "2026-12-26T01:25:13Z",
       "stage": 2
     },
     {
@@ -83,8 +83,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:13Z",
+      "ended_at": "2026-12-26T01:25:14Z",
       "stage": 2
     },
     {
@@ -92,8 +92,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:14Z",
+      "ended_at": "2026-12-26T01:25:14Z",
       "stage": 2
     },
     {
@@ -101,8 +101,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:14Z",
+      "ended_at": "2026-12-26T01:25:14Z",
       "stage": 2
     },
     {
@@ -110,8 +110,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:14Z",
+      "ended_at": "2026-12-26T01:25:14Z",
       "stage": 2
     },
     {
@@ -119,8 +119,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:45Z",
+      "started_at": "2026-12-26T01:25:14Z",
+      "ended_at": "2026-12-26T01:25:14Z",
       "stage": 2
     },
     {
@@ -128,8 +128,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:45Z",
-      "ended_at": "2026-12-25T10:14:46Z",
+      "started_at": "2026-12-26T01:25:14Z",
+      "ended_at": "2026-12-26T01:25:15Z",
       "stage": 2
     },
     {
@@ -137,8 +137,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-25T10:14:46Z",
-      "ended_at": "2026-12-25T10:14:46Z",
+      "started_at": "2026-12-26T01:25:15Z",
+      "ended_at": "2026-12-26T01:25:15Z",
       "stage": 2
     }
   ],
@@ -155,7 +155,7 @@
     {
       "role": "sbom.cyclonedx",
       "path": "BertBaseUncased_1.0_bom.json",
-      "sha256": "01f9b55fd57882d0afc7137eb60d0ea4dde370b13aa4a086bcab01bad749e3d3",
+      "sha256": "1c0cd5079ff4e83c429129de8b8a3cb379e3b2cb0e3e6db26124ef999f17f7ab",
       "bytes": 28535
     },
     {
@@ -167,31 +167,31 @@
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_NOTICE.txt",
-      "sha256": "50d49a84fbfa05078bc526a38c2ef2edce8fef83aaae848dbfa8907be47a0ed0",
+      "sha256": "de2a778fa94ee26e2e3eb87f9c1ac57f4ef8b2ed9187300c256aaf2d8009c9a8",
       "bytes": 682
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_NOTICE.html",
-      "sha256": "9af64542bc9184b3dab45261bb2307599c9a4552b72bbe5e5d14cabd56319719",
+      "sha256": "c970552bfc4de79a159e826de348c10efcf274208c0409f7c36f3fe2f203545f",
       "bytes": 20149
     },
     {
       "role": "conformance",
       "path": "BertBaseUncased_1.0_conformance.json",
-      "sha256": "f17eebb59a06f33a99e46f6d662ee0f5ef443b299f3644e31a2d789ead3ce182",
+      "sha256": "39bdf9990f68b0979ad29a7c6a8ef65ca6cebe89a8bb25b9ea89a8bfc495c97f",
       "bytes": 100840
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_conformance.md",
-      "sha256": "50059d9be47f7966fff393dcf8349b4f7be268c162f4e3058822e22d0e847852",
+      "sha256": "985c6de4dfd8d13251706c0e618a550a4c31507097c5399e4217af06345f2058",
       "bytes": 19192
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_conformance.html",
-      "sha256": "cdf55e5dae93e229c4605d32ff5b8155d86bc0cd85cba5be5c5880dbe71bd339",
+      "sha256": "421fd2a66d192988e807fd1c30725841890ef10f5f49e9c3e81a86f1d7573ecf",
       "bytes": 69785
     },
     {
@@ -203,25 +203,25 @@
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_risk-report.md",
-      "sha256": "ec6901d3a7d407f331cfd295e7594a17e33c5101a9451a3734bc58409c04ad81",
+      "sha256": "53b29f4f23cc5edb0ddbc3fc48c831fb00bddd1c78c4577506ce5429cbc2f44d",
       "bytes": 1996
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_risk-report.html",
-      "sha256": "f0f3bcc6ac383c37957b4d1aa9f3cd8f3b069257267a5065607d7cdb97229799",
+      "sha256": "0a109628ce2de12ab3779f61c7fbb570c3d9d7042c09e5473a60a27a8a1c1501",
       "bytes": 22937
     },
     {
       "role": "sbom.spdx3",
       "path": "BertBaseUncased_1.0_bom.spdx3.json",
-      "sha256": "eb1f80fdb92903ade542c2eb620087004685c7f9f786677ad688182b83e78c35",
+      "sha256": "d357afffd12d2471f7800b6499d84370cfe5d40b140265fcf7126a10b242a4e7",
       "bytes": 18878
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_spdx3-check.json",
-      "sha256": "63949724cd45f8b554915acfa18d52236ac223b0c27d481c2ca46fa6be6e96bd",
+      "sha256": "72cee7e9da0538db74c1f2b9a2d457b1c143c88a69474ec7cd4b21978e7b78c9",
       "bytes": 13097
     },
     {
@@ -239,13 +239,13 @@
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_ai-profile.json",
-      "sha256": "65b7ceb79b9e2d38d53e20e96104bc5e7f9d8a661333216f39ef84e04e124866",
+      "sha256": "c77835a0baccff823af7415dcfaa681d1bc00d701c31e77c301f0a799679a98e",
       "bytes": 28693
     },
     {
       "role": "other",
       "path": "BertBaseUncased_1.0_ai-profile.md",
-      "sha256": "3dea68717c87c99ed2827e70e57091c9b9e8dff2cb343c209e87485751fe1f7e",
+      "sha256": "0870ea960a7cca4dcfb923fc77bb2db5da9aed173f078e71b190513750e13307",
       "bytes": 4009
     }
   ]
