@@ -85,8 +85,8 @@ From here the desktop app and the web UI are the same. Enter the project name an
 | What you want to do | Tile to pick | Guide |
 |---|---|---|
 | Scan a project folder on this computer | Choose folder | [Web UI reference](../reference/ui.md#new-scan) |
-| Scan source code you received as a ZIP | ZIP upload | [Source ZIP](../guides/by-input.md#scenario-2--source-zip) |
-| Scan a repository on GitHub | GitHub URL | [GitHub URL](../guides/by-input.md#scenario-1--github-url) |
+| Scan source code you received as a ZIP | ZIP upload | [Source ZIP](../guides/by-input.md#from-a-source-zip) |
+| Scan a repository on GitHub | GitHub URL | [GitHub URL](../guides/by-input.md#from-a-github-url) |
 | Check an SBOM you received | SBOM upload | [Supplier SBOM validation](../guides/supplier-sbom.md) |
 | Scan a container image | Docker image | [Docker image](../guides/by-input.md#docker-image) |
 | Analyze a firmware image | Firmware upload | [Firmware](../guides/firmware.md) |

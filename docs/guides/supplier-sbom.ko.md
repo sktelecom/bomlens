@@ -40,13 +40,13 @@ SBOM을 여러 개 보낼 때만 zip으로 묶습니다. 예를 들어 제품마
 
 ## 언제 쓰나
 
-협력사나 다른 팀이 소스 대신 SBOM 파일을 전달했고, 그 SBOM이 품질 기준을 갖췄는지 확인한 뒤 라이선스와 취약점을 점검해야 할 때 씁니다. 입력은 CycloneDX(JSON, XML)와 SPDX(JSON, Tag-Value) 모두 가능하며, 내부에서 CycloneDX로 변환해 분석합니다. SPDX RDF/XML은 아직 지원하지 않습니다.
+협력사나 다른 팀이 소스 대신 SBOM 파일을 전달했고, 그 SBOM이 품질 기준을 갖췄는지 확인한 뒤 라이선스와 취약점을 점검해야 할 때 씁니다. 입력은 CycloneDX(JSON, XML)와 SPDX(2.x JSON/Tag-Value, 3.0 JSON-LD) 모두 가능하며, 내부에서 CycloneDX로 변환해 분석합니다. SPDX RDF/XML은 아직 지원하지 않습니다.
 
 BomLens는 SK텔레콤의 공급사 SBOM 제출을 위해 만든 도구이며, 아래 표는 그 요구사항을 따릅니다. 검증 기준은 SBOM이 의존성 점검에 쓸 만한 품질을 갖췄는지를 보는 항목들입니다. 조직마다 요구사항이 다를 수 있으니, 참고 사례로 SK텔레콤 [공급망 보안 가이드](https://sktelecom.github.io/guide/supply-chain/for-suppliers/)의 [SBOM 요구사항](https://sktelecom.github.io/guide/supply-chain/for-suppliers/requirements/)을 둘 수 있습니다.
 
 | 구분 | 기준 |
 |------|------|
-| 포맷 | CycloneDX v1.3~1.7 또는 SPDX v2.2~2.3 |
+| 포맷 | CycloneDX v1.3~1.7, SPDX v2.2, v2.3 또는 3.0 |
 | 필수 메타데이터 | timestamp, 생성 도구 정보, 최상위 컴포넌트 이름과 버전 |
 | 필수 컴포넌트 필드 | name, version, 표준 `pkg:type/name@version` 형식의 PURL. 타입이 요구하는 네임스페이스 포함(`pkg:maven/<groupId>/<artifactId>`, `pkg:rpm/<배포판>/<이름>`), purl-spec에 정의된 타입 사용, `pkg:generic` 금지 |
 | 완전성 | 직접 의존성과 추이적(transitive) 의존성 모두 포함 |
@@ -54,7 +54,7 @@ BomLens는 SK텔레콤의 공급사 SBOM 제출을 위해 만든 도구이며, �
 
 > 위 허용 포맷 범위는 SK텔레콤 제출 기준의 기본값입니다. 조직이 다른 범위를 허용한다면 `CYCLONEDX_SPEC_VERSIONS`, `AI_CYCLONEDX_SPEC_VERSIONS`(AI SBOM), `SPDX_SPEC_VERSIONS` 환경 변수(공백으로 구분한 목록)로 덮어쓸 수 있습니다. 목록은 [Docker 이미지 환경 변수](../reference/docker-image.ko.md)에 있습니다.
 
-위 표의 `pkg:generic` 금지 항목은 기본 검사 기준이 아니라 `skt-submission` 기준에서 나옵니다. 기본 기준은 `pkg:generic`을 권고 사항으로만 다루고 PURL 포함률도 100%가 아니라 90%를 기준으로 삼습니다. 웹 UI의 SBOM 업로드는 바꾸지 않으면 `skt-submission`을 쓰고, CLI는 `--conformance-profile skt-submission`을 붙여야 합니다.
+위 표의 `pkg:generic` 금지 항목은 기본 검사 기준이 아니라 `skt-submission` 기준에서 나옵니다. 기본 기준은 `pkg:generic`을 권고 사항으로만 다루고 PURL 포함률도 100%가 아니라 90%를 기준으로 삼습니다. 웹 UI의 SBOM 업로드는 바꾸지 않으면 `skt-submission`을 쓰고, CLI는 `--conformance-profile skt-submission`을 붙여야 합니다(환경 변수 `CONFORMANCE_PROFILE=skt-submission`도 같습니다). 세 번째 기준 `bsi-tr-03183-2`는 BSI TR-03183-2의 필드를 점검합니다([자체 구성요소 선언](declared-components.ko.md#bsi-tr-03183-2-기준-검사)).
 
 ## 한 번에 실행하기
 
@@ -62,7 +62,7 @@ BomLens는 SK텔레콤의 공급사 SBOM 제출을 위해 만든 도구이며, �
 
 데스크톱 앱이나 웹 UI를 열고(설치는 [첫 스캔](../start/first-scan.ko.md) 참고) **SBOM 업로드**를 골라 받은 파일을 올린 뒤, 프로젝트 이름과 버전을 입력하고 스캔을 실행합니다. Yocto SPDX 2.2 빌드는 문서가 아니라 `<image>.spdx.tar.zst`를 건네는데, 그 빌드가 만드는 유일한 SBOM이므로 이 아카이브도 그대로 올릴 수 있습니다.
 
-Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 (NVD CPE)**을 켜세요. 오래된 Maven 라이브러리를 NVD 전용 취약점까지 대조해 다른 출처가 놓치는 항목을 찾아내며, 대신 스캔이 더 오래 걸립니다. CLI의 `--deep-cve`와 같은 매칭입니다. 어느 스캔 모드에서 이 옵션이 나타나는지, 처음 실행할 때 무엇을 내려받는지는 [정밀 CVE 대조](reports.ko.md#정밀-cve-대조---deep-cve)를 참고하세요.
+Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 (NVD CPE)** 토글을 켜세요. 오래된 Maven 라이브러리를 NVD 전용 취약점까지 대조해 다른 출처가 놓치는 항목을 찾아내며, 대신 스캔이 더 오래 걸립니다. CLI의 `--deep-cve`와 같은 매칭입니다. 어느 스캔 모드에서 이 옵션이 나타나는지, 처음 실행할 때 무엇을 내려받는지는 [정밀 CVE 대조](reports.ko.md#정밀-cve-대조---deep-cve)를 참고하세요.
 
 ### CLI에서
 
@@ -84,7 +84,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 | 산출물 | 파일 | 의미 |
 |--------|------|------|
 | 적합성 검사 보고서 | `{Project}_{Version}_conformance.{json,md,html}` | 품질 기준 충족 여부와 누락 항목 |
-| SBOM(변환본) | `{Project}_{Version}_bom.json` | SPDX 입력은 CycloneDX 1.6으로 변환, CycloneDX 입력은 원본 spec 버전 유지 |
+| SBOM(변환본) | `{Project}_{Version}_bom.json` | SPDX 입력은 CycloneDX 1.6으로 변환(`--spec-version 1.7`이면 1.7), CycloneDX 입력은 원본 spec 버전 유지 |
 | 오픈소스 고지문 | `{Project}_{Version}_NOTICE.{txt,html}` | 라이선스별 구성요소 고지문 |
 | 오픈소스 위험 보고서 | `{Project}_{Version}_risk-report.{md,html}` | 적합성·취약점·라이선스 종합과 대응 기한 |
 
@@ -100,7 +100,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 
 | 행 | 기본 기준 | `skt-submission` |
 |----|-----------|------------------|
-| 스펙 버전(CycloneDX v1.3~1.7, SPDX v2.2~2.3), timestamp, 도구 정보 | `fail` | `fail` |
+| 스펙 버전(CycloneDX v1.3~1.7, SPDX v2.2, v2.3, 3.0), timestamp, 도구 정보 | `fail` | `fail` |
 | 최상위 컴포넌트 이름과 버전 | `fail`. `.`이나 `/scan` 같은 고정 이름은 `warn` | `fail`. 파일 이름 `{name}_{version}_bom.json`과 다를 때도 `fail` |
 | 패키지 컴포넌트의 name/version 포함률(100%) | `fail` | `fail` |
 | PURL 포함률 | 90% 미만이면 `fail` | 100% 미만이면 `fail` |
@@ -119,16 +119,28 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 
 오픈소스 위험 보고서(`_risk-report`)는 새로 스캔하지 않고 위의 산출물을 재집계해 만든 문서입니다. 네 부분으로 구성됩니다.
 
-1. 요구사항 충족 — 적합성 결과 표. `fail`이면 미충족 항목을 명시합니다.
-2. 취약점 집계와 대응 기한 — 심각도별 집계와 함께 권고 대응 기한(Critical 7일, High 30일 이내 대응 계획이나 위험 정당화 마련)을 표로 정리합니다.
-3. 라이선스 요약 — 고지문과 라이선스 커버리지.
-4. 다음 단계 — 대응 계획 안내.
+1. 요구사항 충족: 적합성 결과 표. `fail`이면 미충족 항목을 명시합니다.
+2. 취약점 집계와 대응 기한: 심각도별 집계와 함께 권고 대응 기한(Critical 7일, High 30일 이내 대응 계획이나 위험 정당화 마련)을 표로 정리합니다.
+3. 라이선스 요약: 고지문과 라이선스 커버리지.
+4. 다음 단계: 대응 계획 안내.
 
-## SPDX 입력
+## CycloneDX XML과 SPDX 입력
 
-CycloneDX XML 문서는 검증 전에 CycloneDX JSON으로 다시 쓰며, 컴포넌트 해시와 루트 컴포넌트, 루트에서 이어지는 의존성 연결은 그대로 보존합니다. services, vulnerabilities, pedigree, evidence 절은 옮기지 않으며 건너뛴 절은 스캔 로그에 이름이 남습니다. DTD나 엔티티를 선언한 문서는 거부합니다. SPDX(JSON, Tag-Value)를 넣으면 내부에서 `syft convert`로 CycloneDX로 바꾼 뒤 동일한 파이프라인으로 분석합니다. 적합성 검증은 변환 전 SPDX 원본을 기준으로 합니다. 변환 과정에서 timestamp나 도구, 추이적 의존성 같은 메타데이터가 정규화되거나 사라질 수 있기 때문입니다. SPDX의 라이선스 표현 일부는 CycloneDX로 옮기면서 단순화될 수 있습니다.
+CycloneDX XML 문서는 검증 전에 CycloneDX JSON으로 다시 쓰며, 컴포넌트 해시와 루트 컴포넌트, 루트에서 이어지는 의존성 연결은 그대로 보존합니다. services, vulnerabilities, pedigree, evidence 절은 옮기지 않으며 건너뛴 절은 스캔 로그에 이름이 남습니다. DTD나 엔티티를 선언한 문서는 거부합니다. SPDX(2.x JSON/Tag-Value, 3.0 JSON-LD)를 넣으면 내부에서 `syft convert`로 CycloneDX로 바꾼 뒤 동일한 파이프라인으로 분석합니다. 적합성 검사는 변환 전 SPDX 원본을 기준으로 합니다. 변환 과정에서 timestamp나 도구, 추이적 의존성 같은 메타데이터가 정규화되거나 사라질 수 있기 때문입니다. SPDX의 라이선스 표현 일부는 CycloneDX로 옮기면서 단순화될 수 있습니다.
 
 Yocto SPDX 문서와 Yocto 빌드 디렉터리는 전용 파서로 읽습니다. [Yocto 빌드 SBOM 가이드](yocto.ko.md)를 참고하세요.
+
+## 공급사가 VEX 문서도 보냈다면
+
+공급사는 SBOM과 함께 CycloneDX VEX 문서를 보내, 발견 항목 중 제품에 해당하지 않는 것을 밝힐 수 있습니다. `--analyze`와 함께 `--vex`로 넘깁니다.
+
+```bash
+./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
+  --analyze supplier_bom.json --vex supplier_vex.json \
+  --generate-only
+```
+
+`--vex`는 보안 보고서도 함께 켭니다. SBOM의 컴포넌트에 해당하는 진술은 `{Project}_{Version}_vex_imported.json`에 남고, SBOM과 보안 보고서는 바뀌지 않습니다. 웹 UI에서 스캔을 열면 취약점 화면의 행에 그 진술이 내 판단과 따로 표시됩니다. 다른 제품이나 다른 버전용 문서, CycloneDX VEX가 아닌 문서는 알린 뒤 건너뛰며 스캔은 그대로 끝납니다. 웹 UI에서는 취약점 화면의 **VEX 가져오기**가 같은 기능입니다. 상태 대응은 [산출물 레퍼런스](../reference/artifacts.ko.md)에 있습니다.
 
 ## 보완 요청하기
 
@@ -137,7 +149,7 @@ Yocto SPDX 문서와 Yocto 빌드 디렉터리는 전용 파서로 읽습니다.
 - 적합성 `fail` 항목 보완 후 SBOM 재전달.
 - Critical 취약점은 7일, High 취약점은 30일 이내에 대응 계획이나 위험 정당화 마련(권고 대응 기한).
 
-`--analyze`로 만든 적합성 보고서 끝에는 "공급사에 보낼 문장" 절이 있습니다. 실패한 항목마다(그리고 구성요소를 짚는 경고마다) 해당 구성요소 이름과 고치는 방법을 한 문장으로 적어 두므로, 요청문에 그대로 붙여 넣으면 됩니다. 실패한 항목은 보고서 안에 보완 방법도 따로 있고, 최상위 구성요소의 이름이나 버전이 없으면 그 사실을 문장으로 알립니다.
+`--analyze`로 만든 적합성 검사 보고서 끝에는 "공급사에 보낼 문장" 절이 있습니다. 실패한 항목마다(그리고 구성요소를 짚는 경고마다) 해당 구성요소 이름과 고치는 방법을 한 문장으로 적어 두므로, 요청문에 그대로 붙여 넣으면 됩니다. 실패한 항목은 보고서 안에 보완 방법도 따로 있고, 최상위 구성요소의 이름이나 버전이 없으면 그 사실을 문장으로 알립니다.
 
 대응 추적, 예외 승인, 이력 관리는 이 도구의 범위가 아니라 별도의 취약점·위험 관리 시스템의 몫입니다. 이 도구는 로컬에서 단일 SBOM을 검증하고 분석해 보고서를 만드는 데까지 담당합니다.
 
