@@ -1292,6 +1292,36 @@ def run_apply_decisions(policy: RunnerPolicy, backend: b.Backend, *, scan_id: st
                             result_dir=result_dir, decisions=decisions, on_log=on_log, cancel=cancel)
 
 
+def run_review_state(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, scan_dir: Path, result_dir: Path,
+                     decisions: "str | os.PathLike | bytes | None" = None, on_log: OnLog | None = None,
+                     cancel: Callable[[], bool] | None = None) -> RunResult:
+    """The state of every item of the scan's review for the decisions (none
+    when left out): run_match_review with action state."""
+    return run_match_review(policy, backend, action="state", scan_id=scan_id, scan_dir=scan_dir,
+                            result_dir=result_dir, decisions=decisions, on_log=on_log, cancel=cancel)
+
+
+def run_validate_decisions(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, scan_dir: Path,
+                           result_dir: Path, decisions: "str | os.PathLike | bytes", on_log: OnLog | None = None,
+                           cancel: Callable[[], bool] | None = None) -> RunResult:
+    """Every entry of the decisions checked, with a fixed code for each one
+    that is refused: run_match_review with action validate."""
+    return run_match_review(policy, backend, action="validate", scan_id=scan_id, scan_dir=scan_dir,
+                            result_dir=result_dir, decisions=decisions, on_log=on_log, cancel=cancel)
+
+
+def run_carry_decisions(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, scan_dir: Path,
+                        result_dir: Path, previous_decisions: "str | os.PathLike | bytes", carry_source_id: str,
+                        decisions: "str | os.PathLike | bytes | None" = None, on_log: OnLog | None = None,
+                        cancel: Callable[[], bool] | None = None) -> RunResult:
+    """What the decisions of an earlier scan do for this one, each carried
+    entry marked with carry_source_id; decisions, this scan's own, may be
+    given: run_match_review with action carry."""
+    return run_match_review(policy, backend, action="carry", scan_id=scan_id, scan_dir=scan_dir,
+                            result_dir=result_dir, decisions=decisions, previous_decisions=previous_decisions,
+                            carry_source_id=carry_source_id, on_log=on_log, cancel=cancel)
+
+
 def _check_review(result: RunResult, action: str) -> None:
     """The review's manifest: an engine of contract 1.7.0 or later that ran
     MODE=REVIEW and recorded the action's step; a step that is ok lists the

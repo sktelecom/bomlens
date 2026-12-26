@@ -239,7 +239,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 
 ## 일치 검토 실행
 
-`run_match_review`는 일치 파일을 남긴 소스 스캔(`IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES`, [소스 일치 검토](#소스-일치-검토))이 끝난 뒤, 그 결과를 대상으로 소스 일치 검토 동작 하나를 실행합니다. 엔진 이미지의 컨테이너 하나(`MODE=REVIEW`, [엔진 계약](engine-contract.ko.md#검토-모드))를 `engine-review` 레이블로 실행합니다. 네트워크가 없고 루트 파일 시스템은 읽기 전용이며, 정책의 `uid`로 최대 `timeouts.review`초(기본 300초) 동안 돕니다. 호출할 때마다 컨테이너 하나를 쓰므로, 판정할 때마다 상태가 필요한 프로그램은 매번 판정 파일 전체를 주고 `state`를 호출합니다. `run_apply_decisions`는 동작이 `apply`인 `run_match_review`입니다.
+`run_match_review`는 일치 파일을 남긴 소스 스캔(`IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES`, [소스 일치 검토](#소스-일치-검토))이 끝난 뒤, 그 결과를 대상으로 소스 일치 검토 동작 하나를 실행합니다. 엔진 이미지의 컨테이너 하나(`MODE=REVIEW`, [엔진 계약](engine-contract.ko.md#검토-모드))를 `engine-review` 레이블로 실행합니다. 네트워크가 없고 루트 파일 시스템은 읽기 전용이며, 정책의 `uid`로 최대 `timeouts.review`초(기본 300초) 동안 돕니다. 호출할 때마다 컨테이너 하나를 쓰므로, 판정할 때마다 상태가 필요한 프로그램은 매번 판정 파일 전체를 주고 `state`를 호출합니다. `run_apply_decisions`, `run_review_state`, `run_validate_decisions`, `run_carry_decisions`는 동작이 각각 `apply`, `state`, `validate`, `carry`인 `run_match_review`이며, 해당 동작이 쓰는 인자만 받습니다. `run_apply_decisions`와 `run_validate_decisions`는 `decisions`가 필요하고, `run_review_state`는 `decisions`를 선택으로 받으며, `run_carry_decisions`는 `previous_decisions`와 `carry_source_id`가 필요하고 `decisions`를 선택으로 받습니다. 네 함수 모두 `run_match_review`와 같이 `scan_id`, `scan_dir`, `result_dir`, `on_log`, `cancel`을 받습니다.
 
 ```python
 from bomlens_runner import read_output, run_match_review

@@ -21,7 +21,8 @@ from unittest import mock
 
 from _support import FakeBackend, Workspace
 
-from bomlens_runner import REVIEW_ACTIONS, backend as b, run_apply_decisions, run_match_review
+from bomlens_runner import (REVIEW_ACTIONS, backend as b, run_apply_decisions, run_carry_decisions,
+                            run_match_review, run_review_state, run_validate_decisions)
 from bomlens_runner.cli import main as cli_main
 from bomlens_runner.errors import ContractError, PolicyError, ScanTimedOut
 from bomlens_runner.manifest import SENSITIVE_ROLES
@@ -253,6 +254,47 @@ class Review(Base):
         self.assertEqual(result.review_action, "apply")
         self.assertEqual(self.backend.spec("engine-review").env["BOMLENS_REVIEW_ACTION"], "apply")
         self.assertEqual(REVIEW_ACTIONS, ("apply", "state", "validate", "carry"))
+
+    def test_the_wrappers_call_run_match_review_with_their_action(self):
+        import bomlens_runner.orchestrator as orch
+        common = dict(scan_id="r1", scan_dir=self.ws.scan_dir, result_dir=self.results)
+        cases = [
+            (run_review_state, {}, dict(action="state", decisions=None)),
+            (run_review_state, {"decisions": b"[]"}, dict(action="state", decisions=b"[]")),
+            (run_validate_decisions, {"decisions": b"[]"}, dict(action="validate", decisions=b"[]")),
+            (run_carry_decisions, {"previous_decisions": b"[1]", "carry_source_id": "s-1"},
+             dict(action="carry", decisions=None, previous_decisions=b"[1]", carry_source_id="s-1")),
+            (run_carry_decisions, {"previous_decisions": b"[1]", "carry_source_id": "s-1", "decisions": b"[2]"},
+             dict(action="carry", decisions=b"[2]", previous_decisions=b"[1]", carry_source_id="s-1")),
+        ]
+        for wrapper, given, want in cases:
+            with mock.patch.object(orch, "run_match_review", return_value="done") as run:
+                got = wrapper("policy", "backend", on_log=print, cancel=None, **common, **given)
+            self.assertEqual(got, "done")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args, ("policy", "backend"))
+            kw = run.call_args.kwargs
+            for key, value in want.items():
+                self.assertEqual(kw.get(key), value, (wrapper.__name__, key))
+            self.assertEqual({k: kw[k] for k in common}, common)
+            self.assertIs(kw["on_log"], print)
+
+    def test_the_wrappers_run_their_container(self):
+        state = run_review_state(self.ws.policy(), self.backend, scan_id="r1", scan_dir=self.ws.scan_dir,
+                                 result_dir=self.results)
+        self.assertEqual(state.review_action, "state")
+        self.assertEqual(sorted(self.backend.seen_inputs), ["vendored_review.json"])
+        valid = run_validate_decisions(self.ws.policy(), self.backend, scan_id="r2", scan_dir=self.ws.scan_dir,
+                                       result_dir=self.results, decisions=self.file(DECISIONS))
+        self.assertEqual(valid.review_action, "validate")
+        carry = run_carry_decisions(self.ws.policy(), self.backend, scan_id="r3", scan_dir=self.ws.scan_dir,
+                                    result_dir=self.results, previous_decisions=self.file(PREVIOUS, "p.json"),
+                                    carry_source_id="scan-1")
+        self.assertEqual(carry.review_action, "carry")
+        self.assertEqual(self.backend.specs[-1].env["BOMLENS_REVIEW_SOURCE_ID"], "scan-1")
+        with self.assertRaises(PolicyError):
+            run_carry_decisions(self.ws.policy(), self.backend, scan_id="r4", scan_dir=self.ws.scan_dir,
+                                result_dir=self.results, previous_decisions=b"[]", carry_source_id="bad id")
 
 
 class KubernetesJob(Base):
