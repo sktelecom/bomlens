@@ -24,13 +24,13 @@
 <rect x="504" y="215.0" width="178" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="593" y="230.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">DEEP_LICENSE &amp;&amp; /src</text>
 <path d="M295.0,260 L295.0,276" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="110" y="276" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<rect x="110" y="276" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
 <text x="295.0" y="303.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="17" font-weight="600" fill="#1c2228">3  scan-security.sh (Trivy)</text>
 <text x="295.0" y="326.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="14" fill="#5c6773">_security.json / .md / .html</text>
 <rect x="504" y="299.0" width="154" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="581" y="314.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">GENERATE_SECURITY</text>
 <path d="M295.0,344 L295.0,360" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="110" y="360" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<rect x="110" y="360" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
 <text x="295.0" y="387.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="17" font-weight="600" fill="#1c2228">4  generate-notice.sh</text>
 <text x="295.0" y="410.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="14" fill="#5c6773">_NOTICE.txt / .html</text>
 <rect x="504" y="383.0" width="138" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
@@ -43,8 +43,8 @@
 <text x="608" y="482.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">GENERATE_REPORT · 기본 켜짐</text>
 <path d="M295.0,512 L295.0,528" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <rect x="110" y="528" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
-<text x="295.0" y="555.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="17" font-weight="600" fill="#1c2228">6  convert-to-spdx.sh</text>
-<text x="295.0" y="578.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="14" fill="#5c6773">_bom.spdx.json</text>
+<text x="295.0" y="555.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="17" font-weight="600" fill="#1c2228">6  convert-to-spdx.sh, -spdx3.sh</text>
+<text x="295.0" y="578.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="14" fill="#5c6773">_bom.spdx.json, _bom.spdx-3.0.json</text>
 <rect x="504" y="551.0" width="122" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="565" y="566.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">GENERATE_SPDX</text>
 <path d="M295.0,596 L295.0,612" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
@@ -59,11 +59,11 @@
 <rect x="504" y="711.0" width="64" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="536" y="726.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">항상 실행</text>
 <path d="M295.0,748 L295.0,764" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="110" y="764" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<rect x="110" y="764" width="370" height="68" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
 <text x="295.0" y="791.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="17" font-weight="600" fill="#1c2228">9  upload</text>
 <text x="295.0" y="814.0" text-anchor="middle" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="14" fill="#5c6773">curl → Dependency-Track / TRUSCA</text>
 <rect x="504" y="787.0" width="130" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="569" y="802.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">UPLOAD_ENABLED</text>
-<text x="110" y="864" text-anchor="start" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="13" font-weight="400" fill="#8a94a0">점선 단계는 해당 환경 변수를 켰을 때만 실행됩니다.</text>
-<text x="110" y="884" text-anchor="start" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="13" font-weight="400" fill="#8a94a0">보강과 검사(CPE, 지원 종료, 적합성, 완전성)는 항상 이 단계들 사이에서 실행됩니다.</text>
+<text x="110" y="864" text-anchor="start" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="13" font-weight="400" fill="#8a94a0">실선 단계는 기본으로 실행되고, 점선 단계는 옵션이나 변수가 필요합니다.</text>
+<text x="110" y="884" text-anchor="start" font-family="'Apple SD Gothic Neo','Noto Sans CJK KR','Malgun Gothic',sans-serif" font-size="13" font-weight="400" fill="#8a94a0">보강과 검사(CPE, 지원 종료, 적합성, 완전성)는 기본으로 이 단계들 사이에서 실행됩니다.</text>
 </svg>

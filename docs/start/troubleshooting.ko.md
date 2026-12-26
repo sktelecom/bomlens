@@ -16,7 +16,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
   모두 같은 미서명 차단입니다.
   [macOS에서 앱이 열리지 않을 때](#macos에서-앱이-열리지-않을-때)에서 터미널로 푸는 방법을 확인하세요.
 - **"Docker가 필요합니다"가 떠요**: Docker가 설치되어 있지 않거나 PATH에서 찾을 수 없다는 뜻입니다. Rancher Desktop을 설치하고 실행했는지 확인하세요. 배치 파일은 같은 경우에 "Docker is not installed, or not on PATH"라고 안내합니다.
-- **"Docker 엔진을 켜 주세요"가 떠요**: Rancher Desktop을 켜고 아이콘이 안정될 때까지 기다린 뒤 다시 확인을 누르거나 다시 실행하세요. Linux에서는 엔진이 멈췄을 때(`sudo systemctl start docker`)나 현재 사용자가 아직 엔진을 쓸 수 없을 때 이 메시지가 나옵니다. 이때는 `sudo usermod -aG docker "$USER"`를 실행하고 로그아웃한 뒤 다시 로그인하세요. 어느 경우인지는 `docker info`로 확인합니다.
+- **"Docker 엔진을 켜 주세요"가 떠요**: Rancher Desktop을 켜고 아이콘이 안정될 때까지 기다린 뒤 다시 확인을 누르거나 다시 실행하세요.
 - **"이 앱은 WSL2의 Docker를 사용할 수 없습니다"가 떠요**: 데스크톱 앱은 WSL2 안에서만 실행되는 Docker에 연결할 수 없습니다. Rancher Desktop을 설치하거나 WSL 안에서 CLI로 BomLens를 실행하세요.
 - **문제를 신고하고 싶어요**: 앱 설정 폴더(Windows는 `%APPDATA%\sbom-generator-desktop\`, macOS는 `~/Library/Application Support/sbom-generator-desktop/`)의 `startup.log`를 첨부하세요. Docker 안내 화면의 "로그 폴더 열기" 버튼이 그 폴더를 엽니다.
 - **스캔은 끝났는데 결과 폴더에 파일이 없어요**: 결과 폴더가 Docker의 파일 공유 범위 밖이면
@@ -39,7 +39,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 - **스캔이 `certificate signed by unknown authority`나 `PKIX path building failed`로 실패해요**:
   사내 CA를 `SBOM_EXTRA_CA_CERTS`로 BomLens에 알려 주세요. [사내 인증서는 어떻게 신뢰하게 하나요?](../guides/company-network.ko.md#사내-인증서는-어떻게-신뢰하게-하나요)를 보세요.
 - **쓸 수 있는 네트워크가 아예 없어요**: 다운로드 대신 파일로 설치할 수 있습니다.
-  네트워크가 되는 컴퓨터에서 `docker save -o bomlens-image.tar ghcr.io/sktelecom/bomlens:<버전>`을 실행하고(버전은 사용 중인 런처의 버전입니다), 만들어진 파일을 `.bat` 파일들 옆에 두면 자동으로 사용하며, 네트워크도 명령줄도 필요 없습니다. 소스 스캔용 언어별 이미지는 이 파일에 들어 있지 않습니다. [Docker 이미지 레퍼런스](../reference/docker-image.ko.md)를 보세요. 아래 "설정 파일"도 참고하세요.
+  네트워크가 되는 컴퓨터에서 `docker save -o bomlens-image.tar ghcr.io/sktelecom/bomlens:<버전>`을 실행하고(버전은 사용 중인 런처의 버전에서 앞의 v를 뺀 값입니다. 예: `1.19.0`), 만들어진 파일을 `.bat` 파일들 옆에 두면 자동으로 사용하며, 네트워크도 명령줄도 필요 없습니다. 소스 스캔용 언어별 이미지는 이 파일에 들어 있지 않습니다. [Docker 이미지 레퍼런스](../reference/docker-image.ko.md)를 보세요. 아래 "설정 파일"도 참고하세요.
 
 ## macOS에서 앱이 열리지 않을 때
 
@@ -91,7 +91,7 @@ HTTPS_PROXY=http://proxy.example.com:8080
 NO_PROXY=localhost,127.0.0.1,.example.com
 ```
 
-프록시 세 키는 `bomlens-ui.bat`과 데스크톱 앱이 스캔에 넘깁니다. `127.0.0.1`이나 `localhost` 프록시는 컨테이너 안에서 그 주소가 컨테이너 자신을 가리키므로 넘기지 않습니다. 파일에는 한국어와 영어 설명이 함께 들어 있습니다. 실제 환경변수를 설정해 두었다면 그쪽이 우선합니다.
+이 파일의 프록시 세 키는 `bomlens-ui.bat`이 시작하는 스캔에만 적용됩니다. 데스크톱 앱은 같은 변수를 Windows 환경 변수에서 넘깁니다. `127.0.0.1`이나 `localhost` 프록시는 컨테이너 안에서 그 주소가 컨테이너 자신을 가리키므로 넘기지 않습니다. 파일에는 한국어와 영어 설명이 함께 들어 있습니다. 실제 환경변수를 설정해 두었다면 그쪽이 우선합니다.
 
 ## 지울 때
 

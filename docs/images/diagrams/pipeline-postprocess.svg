@@ -8,53 +8,56 @@
   </filter>
 </defs>
 <rect width="800" height="970" fill="#ffffff"/>
-<rect x="100" y="24" width="380" height="56" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.6" filter="url(#sh)"/>
-<text x="290.0" y="52.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1d4ed8">SBOM from any input</text>
-<path d="M290.0,80 L290.0,104" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="104" width="380" height="56" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
-<text x="290.0" y="132.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">normalize (jq)</text>
-<rect x="504" y="121.0" width="66" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="537" y="136.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">always</text>
-<path d="M290.0,160 L290.0,184" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="184" width="380" height="76" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
-<text x="290.0" y="212.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">CPE / SPDX enrichment</text>
-<text x="290.0" y="237.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">skipped for AI models</text>
-<path d="M290.0,260 L290.0,284" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="284" width="380" height="76" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
-<text x="290.0" y="312.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">ScanCode</text>
-<text x="290.0" y="337.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">_scancode.json</text>
-<rect x="504" y="311.0" width="130" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="569" y="326.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--deep-license</text>
-<path d="M290.0,360 L290.0,384" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="384" width="380" height="56" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
-<text x="290.0" y="412.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">G7 conformance check</text>
-<rect x="504" y="401.0" width="122" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="565" y="416.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">AI model only</text>
-<path d="M290.0,440 L290.0,464" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="464" width="380" height="76" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
-<text x="290.0" y="492.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">Trivy security report</text>
-<text x="290.0" y="517.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">+ EPSS / CISA KEV; firmware: NVD CPE index match</text>
-<rect x="504" y="491.0" width="234" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="621" y="506.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --no-report</text>
-<path d="M290.0,540 L290.0,564" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="564" width="380" height="76" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
-<text x="290.0" y="592.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">notice (jq)</text>
-<text x="290.0" y="617.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">optional PDF via WeasyPrint</text>
-<rect x="504" y="591.0" width="234" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="621" y="606.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --no-report</text>
-<path d="M290.0,640 L290.0,664" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="664" width="380" height="56" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
-<text x="290.0" y="692.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">risk report</text>
-<rect x="504" y="681.0" width="234" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="621" y="696.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --no-report</text>
-<path d="M290.0,720 L290.0,744" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="744" width="380" height="76" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
-<text x="290.0" y="772.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">cosign signature</text>
-<text x="290.0" y="797.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">bom.json.sig</text>
-<rect x="504" y="771.0" width="66" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="537" y="786.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--sign</text>
-<path d="M290.0,820 L290.0,844" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="100" y="844" width="380" height="56" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
-<text x="290.0" y="872.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">Artifacts → host / upload</text>
-<text x="100" y="935" text-anchor="start" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8a94a0">Dashed steps are optional or input-specific; each step is best-effort.</text>
+<rect x="100" y="24" width="380" height="48" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.6" filter="url(#sh)"/>
+<text x="290.0" y="54.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1d4ed8">SBOM from any input</text>
+<path d="M290.0,72 L290.0,92" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="92" width="380" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="122.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">normalize (jq)</text>
+<rect x="504" y="105.0" width="66" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="537" y="120.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">always</text>
+<path d="M290.0,140 L290.0,160" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="160" width="380" height="64" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="186.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">CPE / SPDX enrichment</text>
+<text x="290.0" y="210.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">skipped for AI models</text>
+<path d="M290.0,224 L290.0,244" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="244" width="380" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="274.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">conformance check (G7 for AI models)</text>
+<path d="M290.0,292 L290.0,312" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="312" width="380" height="64" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<text x="290.0" y="338.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">ScanCode</text>
+<text x="290.0" y="362.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">_scancode.json</text>
+<rect x="504" y="333.0" width="130" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="569" y="348.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--deep-license</text>
+<path d="M290.0,376 L290.0,396" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="396" width="380" height="64" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="422.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">Trivy security report</text>
+<text x="290.0" y="446.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">firmware, rootfs, binary: NVD CPE index match</text>
+<rect x="504" y="417.0" width="234" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="621" y="432.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --no-report</text>
+<path d="M290.0,460 L290.0,480" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="480" width="380" height="64" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="506.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">notice (jq)</text>
+<text x="290.0" y="530.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">optional PDF via WeasyPrint</text>
+<rect x="504" y="501.0" width="234" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="621" y="516.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --no-report</text>
+<path d="M290.0,544 L290.0,564" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="564" width="380" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="594.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">risk report</text>
+<rect x="504" y="577.0" width="234" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="621" y="592.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --no-report</text>
+<path d="M290.0,612 L290.0,632" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="632" width="380" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<text x="290.0" y="662.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">SPDX export</text>
+<rect x="504" y="645.0" width="210" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="609" y="660.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--spdx / --all / --spdx3</text>
+<path d="M290.0,680 L290.0,700" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="700" width="380" height="64" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<text x="290.0" y="726.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">cosign signature</text>
+<text x="290.0" y="750.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">bom.json.sig</text>
+<rect x="504" y="721.0" width="66" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="537" y="736.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--sign</text>
+<path d="M290.0,764 L290.0,784" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="100" y="784" width="380" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
+<text x="290.0" y="814.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">Artifacts → host / upload</text>
+<text x="100" y="864" text-anchor="start" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#8a94a0">Solid steps run by default; dashed steps are optional or input-specific. Each step is best-effort.</text>
 </svg>

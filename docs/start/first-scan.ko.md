@@ -95,7 +95,7 @@ BomLens에 필요한 건 Docker "엔진"뿐이고, 특정 제품에 묶이지 �
 
 | 항목 | 최소 요구사항 |
 |------|-------------|
-| Docker | 최신 Docker 엔진 |
+| Docker | Docker Desktop, Rancher Desktop, Docker Engine 중 하나 |
 | 메모리 | Docker 엔진에 4 GB 이상 할당 |
 | 디스크 공간 | 한 언어를 처음 스캔할 때 Docker 엔진에 여유 공간 약 10GB. .NET이나 여러 언어가 섞인 프로젝트는 20GB 이상. 스캐너 이미지는 디스크에서 약 1.4GB이고, 언어마다 이미지가 더해지며 Node.js 약 2.9GB, Java 5.6GB에서 최대 16GB입니다([전체 이미지](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요)) |
 | OS | Linux, macOS, Windows |
@@ -105,7 +105,7 @@ BomLens에 필요한 건 Docker "엔진"뿐이고, 특정 제품에 묶이지 �
 
 - Colima(기본 2 GB): `colima stop && colima start --memory 4`
 - Docker Desktop: Settings > Resources > Memory
-- macOS의 Rancher Desktop: Preferences > Virtual Machine > Memory
+- macOS의 Rancher Desktop: Rancher Desktop Preferences의 가상 머신 메모리 설정
 - WSL 2 백엔드(Windows의 Rancher Desktop, WSL2의 docker-ce): `%UserProfile%\.wslconfig`에 `memory=4GB`를 적고 `wsl --shutdown`
 
 이미 Docker를 쓰고 있다면(Docker Desktop, Rancher Desktop, Colima, WSL2의 docker-ce 등 무엇이든) 동작만 확인하고 넘어가세요. macOS, Linux, WSL2에서는 압축을 푼 폴더의 점검 스크립트가 Docker 설치, 엔진 실행, 스캐너 이미지, 엔진 메모리, UI 포트를 한 번에 확인하고 항목마다 할 일을 알려 줍니다. 첫 스캔 전에는 스캐너 이미지가 없다고 알리고 받을 `docker pull` 명령을 보여 주지만, 첫 스캔이 이미지를 알아서 받습니다.

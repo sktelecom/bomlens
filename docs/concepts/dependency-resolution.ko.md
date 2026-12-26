@@ -24,7 +24,7 @@ BomLens는 의존성 파일을 글자 그대로 읽는 데서 그치지 않습�
 
 ## lock 파일만으로 충분할 때
 
-완전한 lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `gradle.lockfile`)이 트리 전체를 덮으면 소스 스캔은 빌드하지 않고 그 파일을 읽습니다. 기본값인 `--detection auto`의 동작입니다. `--detection build`는 항상 빌드하고, `--detection static`은 절대 빌드하지 않습니다. 정적으로 읽을 때는 언어 이미지도 빌드 도구도 필요 없어 몇 초면 끝납니다. [CLI 레퍼런스](../reference/cli.ko.md)를 참고하세요.
+완전한 lock 파일(`package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock`, `gradle.lockfile`)이 트리 전체를 덮으면 소스 스캔은 빌드하지 않고 그 파일을 읽습니다. 기본값인 `--detection auto`의 동작입니다. `--detection build`는 항상 빌드하고, `--detection static`은 절대 빌드하지 않습니다. 정적으로 읽으면 빌드와 언어 이미지 내려받기를 건너뜁니다. `--detection auto`는 `pom.xml`이 있을 때, 루트 아래 다른 매니페스트가 있을 때, 워크스페이스 루트일 때, 스캔에서 제외한 폴더에 매니페스트가 있을 때, `--byte-stable`일 때, `FETCH_LICENSE`나 `LICENSE_REGISTRY`가 `false`일 때는 빌드를 유지합니다. 정적 읽기는 라이선스를 deps.dev에서 조회하기 때문입니다. [CLI 레퍼런스](../reference/cli.ko.md)를 참고하세요.
 
 ## 빌드 도구는 어디에 있나
 
@@ -100,7 +100,7 @@ cdxgen을 실행할 수 없거나 처리 도중 실패하면 BomLens는 폴더�
 
 ## 그 대가로 필요한 것
 
-- 컨테이너가 패키지 저장소(Maven Central, npm, PyPI, crates.io, Packagist 또는 사내 미러)에 접속할 수 있어야 합니다. 빌드하지 않는 정적 lock 파일 읽기는 예외입니다. 접속하지 못하면 Maven과 Gradle은 직접 의존성만 내고 라이선스도 많이 빕니다.
+- 컨테이너가 패키지 저장소(Maven Central, npm, PyPI, crates.io, Packagist 또는 사내 미러)에 접속할 수 있어야 합니다. 빌드하지 않는 정적 lock 파일 읽기는 예외이며, 이때는 라이선스를 deps.dev에 묻습니다. 접속하지 못하면 Maven과 Gradle은 직접 의존성만 내고 라이선스도 많이 빕니다.
 - lock 파일이 없으면 빌드 도구는 스캔 시점에 범위 안에서 가장 새로운 버전을 고릅니다. 한 달 간격으로 스캔하면 결과가 다를 수 있고, 어느 쪽도 실제 배포한 버전과 같다는 보장은 없습니다. SBOM을 빌드와 일치시키는 방법은 lock 파일을 커밋하는 것뿐입니다.
 - 해석은 파일을 읽는 것보다 오래 걸립니다. 캐시가 빈 Gradle 프로젝트는 15분 넘게 걸릴 수 있습니다. Docker 엔진의 메모리가 부족하면 엔진이 Java나 Android 빌드를 강제로 종료할 수 있고, 그러면 직접 의존성만 남습니다(BomLens는 빌드 전에 약 3.5 GiB 미만이면 경고합니다).
 - 범위 필터는 생태계가 기록한 정보에 의존합니다. release 설정이 없는 Android 프로젝트처럼 용도를 읽을 수 없으면, 배포되는 컴포넌트를 잘못 빼지 않도록 전체 그래프를 그대로 둡니다.

@@ -51,7 +51,7 @@ The tools the pipeline invokes.
 | grype | Stage 2 | CPE matching of Maven components against the NVD | `--deep-cve` (opt-in image) |
 | govulncheck | Stage 2 | Marks which known Go vulnerabilities the code reaches | `--reachability` |
 | Go vulnerability database (`scan-go-vulndb.py`) | Stage 2 | Matches Go modules against the Go vulnerability database bundled in the image | Default for Go modules |
-| NVD CPE index | Stage 2 | Matches firmware, root filesystem and binary components by CPE | Those scans, without `--deep-cve` |
+| NVD CPE index | Stage 2 | Matches firmware, root filesystem and binary components by CPE | Those scans (no `--deep-cve` needed) |
 | Cosign | Stage 2 | Detached SBOM signature | `--sign` |
 | curl | Stage 2 | Upload to Dependency-Track | Default (unless `--generate-only`) |
 
@@ -138,7 +138,7 @@ The `bomlens` image's entry point `run-scan` (`docker/entrypoint.sh`) takes the 
 
 ![Stage 2 post-processing: nine fixed steps from normalize to upload, each gated by its environment variable](../images/diagrams/architecture-stage2-steps.png)
 
-Step details. The table lists the steps that write files or are switched by a flag. Always-on enrichment and checks run between them (CPE and SPDX enrichment, the end-of-life and malicious-package checks, the conformance check and the completeness grade).
+Step details. The table lists the steps that write files or are switched by a flag. Enrichment and checks that are on by default run between them (CPE and SPDX enrichment, the end-of-life and malicious-package checks, the conformance check and the completeness grade); `ENRICH_*=false` turns the enrichment off.
 
 | # | Step | Script / tool | Condition | Output |
 |---|------|-----------------|------|--------|
@@ -163,8 +163,8 @@ The checks run top to bottom; the first matching branch wins.
 ```mermaid
 flowchart TD
     D1{"--git URL<br/>or URL-like target?"} -->|yes| R1["clone → MODE=SOURCE"]
-    D1 -->|no| D2{"--target<br/>*.zip / *.tar.gz?"}
-    D2 -->|yes| R2["extract, then route by content:<br/>root filesystem → ROOTFS<br/>docker save tar → IMAGE<br/>otherwise → SOURCE"]
+    D1 -->|no| D2{"--target<br/>archive (.zip, .tar*, .tgz)?"}
+    D2 -->|yes| R2["docker save tar → IMAGE (read as is)<br/>--firmware → FIRMWARE (not extracted)<br/>otherwise extract:<br/>root filesystem → ROOTFS, else SOURCE"]
     D2 -->|no| D3{"--analyze sbom?"}
     D3 -->|yes| R3["MODE=ANALYZE<br/>validate + convert to CDX"]
     D3 -->|no| D4{"target omitted?"}
@@ -173,7 +173,7 @@ flowchart TD
     D5 -->|"yes · --firmware/extension"| R5["MODE=FIRMWARE<br/>opt-in firmware image"]
     D5 -->|"yes · otherwise"| R6["MODE=BINARY → syft"]
     D5 -->|no| D6{"existing directory?"}
-    D6 -->|yes| D7{"looks like a root filesystem?<br/>(etc/ plus two of bin, sbin, usr, lib, var)"}
+    D6 -->|yes| D7{"looks like a root filesystem?<br/>(etc/ plus at least two of bin, sbin, usr, lib, var)"}
     D7 -->|yes| R7["MODE=ROOTFS → syft"]
     D7 -->|no| R9["MODE=SOURCE → cdxgen<br/>(Yocto build directory → ANALYZE)"]
     D6 -->|no| R8["MODE=IMAGE → syft"]
@@ -183,11 +183,11 @@ flowchart TD
 
 | Mode | Trigger | Generation tool | Notes |
 |------|--------|-----------|------|
-| `SOURCE` | No target, `--git <url>`, `--target <project folder>`, or an archive that holds source | cdxgen | Language detection selects the per-language image. Git targets are cloned; archives are extracted and routed by content (a root filesystem goes to `ROOTFS`, a `docker save` tar to `IMAGE`, anything else is source). With `--detection auto` (the default), a lock file that covers the whole tree is read without running cdxgen. The web UI runs the same cdxgen language image as a sibling container; without a Docker socket it falls back to syft. |
+| `SOURCE` | No target, `--git <url>`, `--target <project folder>`, or an archive that holds source | cdxgen | Language detection selects the per-language image. Git targets are cloned; archives are routed by content: a `docker save` tar is detected before extraction and read as an image, a `--firmware` archive is not extracted, and any other archive is extracted and goes to `ROOTFS` when it holds a root filesystem and to source otherwise. With `--detection auto` (the default), a lock file that covers the whole tree is read without running cdxgen. The web UI runs the same cdxgen language image as a sibling container; without a Docker socket it falls back to syft. |
 | `ANALYZE` | `--analyze <sbom>` (alias `--sbom`), or a Yocto build directory as `--target` | None | Validates a supplier SBOM (CycloneDX/SPDX), converts it to CDX, and re-aggregates. A Yocto build directory is analyzed through the image SBOM the build recorded. Produces `_conformance.*` |
 | `FIRMWARE` | `--target <file> --firmware`, or a firmware file extension | unblob + syft + cve-bin-tool | Opt-in image `bomlens-firmware`. Details in the [firmware analysis guide](../guides/firmware.md) |
 | `BINARY` | `--target <file>` | syft | `file:` scheme |
-| `ROOTFS` | `--target <directory>` that holds a root filesystem (etc/ plus bin, sbin, usr, lib or var) | syft | `dir:` scheme |
+| `ROOTFS` | `--target <directory>` that holds a root filesystem (etc/ plus at least two of bin, sbin, usr, lib, var) | syft | `dir:` scheme |
 | `IMAGE` | `--target <image name>` | syft | Docker daemon (docker.sock mount), or the registry |
 | `AIBOM` | `--model <owner/name>` | OWASP AIBOM Generator | Opt-in image `bomlens-aibom`. CycloneDX 1.7 ML-BOM from a HuggingFace model card; adds a G7 conformance check |
 | `MODELFILE` | `--model-file <path>` | `identify-model-file.py` (stdlib) | Base image, offline. CycloneDX 1.7 ML-BOM read from a model file's own header (GGUF, safetensors, PyTorch, pickle, npz, npy, ONNX); adds the same G7 check |

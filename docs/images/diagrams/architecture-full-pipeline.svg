@@ -41,6 +41,9 @@
 <path d="M470.0,616 L470.0,642" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M470.0,526 L470.0,560" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <path d="M470.0,616 L470.0,642" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M470.0,526 L470.0,560" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M470.0,526 L470.0,560" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
+<path d="M470.0,616 L470.0,642" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <rect x="320" y="642" width="300" height="60" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
 <text x="470.0" y="662.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">4  scancode</text>
 <text x="470.0" y="687.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">1st-party licenses</text>
@@ -67,9 +70,9 @@
 <path d="M470.0,942 L470.0,962" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <rect x="320" y="962" width="300" height="60" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
 <text x="470.0" y="982.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">8  convert-to-spdx.sh</text>
-<text x="470.0" y="1007.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">_bom.spdx.json</text>
-<rect x="644" y="981.0" width="130" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
-<text x="709" y="996.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--spdx / --all</text>
+<text x="470.0" y="1007.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="14" fill="#5c6773">_bom.spdx.json (3.0.1 with --spdx3)</text>
+<rect x="644" y="981.0" width="210" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
+<text x="749" y="996.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">--spdx / --all / --spdx3</text>
 <path d="M470.0,1022 L470.0,1042" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
 <rect x="320" y="1042" width="300" height="60" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
 <text x="470.0" y="1062.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">9  cosign sign-blob</text>
@@ -82,7 +85,7 @@
 <rect x="644" y="1135.0" width="66" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="677" y="1150.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">always</text>
 <path d="M470.0,1170 L470.0,1190" fill="none" stroke="#9aa4af" stroke-width="1.5" marker-end="url(#arr)"/>
-<rect x="320" y="1190" width="300" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" stroke-dasharray="5 4" filter="url(#sh)"/>
+<rect x="320" y="1190" width="300" height="48" rx="8" fill="#ffffff" stroke="#d6dbe1" stroke-width="1" filter="url(#sh)"/>
 <text x="470.0" y="1219.0" text-anchor="middle" font-family="'Helvetica Neue',Helvetica,Arial,sans-serif" font-size="17" font-weight="600" fill="#1c2228">11  curl → Dependency-Track</text>
 <rect x="644" y="1203.0" width="266" height="22" rx="11" fill="#f1f3f5" stroke="#e3e7ec"/>
 <text x="777" y="1218.0" text-anchor="middle" font-family="SFMono-Regular,Menlo,Consolas,monospace" font-size="12.5" fill="#5c6773">default · skip: --generate-only</text>

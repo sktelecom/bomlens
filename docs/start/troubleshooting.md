@@ -12,7 +12,7 @@ Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from th
 - **A "Windows protected your PC" warning appears**: this is because the desktop app is still unsigned. Click "More info" and choose "Run anyway".
 - **macOS will not open the app**: the "damaged" warning, or a launch that works but runs from a temporary copy, are both the same unsigned-app block. See [If the app won't open on macOS](#if-the-app-wont-open-on-macos) to clear it from a terminal.
 - **It says "Docker is required"**: Docker isn't installed or can't be found on your PATH. Make sure Rancher Desktop is installed and running. The batch file says "Docker is not installed, or not on PATH" in the same case.
-- **It says "Please start the Docker engine"**: start Rancher Desktop, wait for the icon to settle, then press Check again or run it again. On Linux, the message appears when the engine is stopped (`sudo systemctl start docker`) or when your user cannot use it yet: run `sudo usermod -aG docker "$USER"` and log out and back in. `docker info` shows which.
+- **It says "Please start the Docker engine"**: start Rancher Desktop, wait for the icon to settle, then press Check again or run it again.
 - **It says "This app can't use Docker inside WSL2"**: the desktop app cannot reach Docker that runs only inside WSL2. Install Rancher Desktop, or run BomLens from the CLI inside WSL.
 - **I want to report a problem**: attach `startup.log` from the app's settings folder (`%APPDATA%\sbom-generator-desktop\` on Windows, `~/Library/Application Support/sbom-generator-desktop/` on macOS). The Open log folder button on the Docker screen opens it.
 - **The scan finished but there are no files in the results folder**: this can happen if the results folder is outside Docker's file-sharing scope. This tool saves to `sbom-output` under your home directory (`C:\Users\...`), which is usually safe. If you still don't see them, download them directly with the download buttons in the browser.
@@ -21,7 +21,7 @@ Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from th
 - **My company's repository needs a login**: a Maven or Gradle project that downloads from a private repository needs the credentials in your own `~/.m2/settings.xml` or `~/.gradle/gradle.properties`. The desktop app passes them into the scan read-only; the double-click `bomlens-ui.bat` does not, so use the desktop app or `bomlens.bat` for such a project. See [How do I scan a Java project that builds with Maven?](../guides/java-maven.md#does-my-private-repository-work).
 - **"Image download failed" on a company network**: the Docker engine downloads the image, so it needs the proxy setting. See [What about the Docker engine's own proxy and CA?](../guides/company-network.md#what-about-the-docker-engines-own-proxy-and-ca).
 - **Scans fail with `certificate signed by unknown authority` or `PKIX path building failed`**: give BomLens your company CA as `SBOM_EXTRA_CA_CERTS`. See [How do I trust my company CA?](../guides/company-network.md#how-do-i-trust-my-company-ca).
-- **No usable network at all**: the launcher can install from a file instead of downloading. On a machine with network access, run `docker save -o bomlens-image.tar ghcr.io/sktelecom/bomlens:<version>` (the version of your launcher), copy the file next to the `.bat` files, and it is used automatically, with no network and no command line. Language images for source scans are not in it; see [Docker image](../reference/docker-image.md). See "Settings file" below.
+- **No usable network at all**: the launcher can install from a file instead of downloading. On a machine with network access, run `docker save -o bomlens-image.tar ghcr.io/sktelecom/bomlens:<version>` (the version of your launcher without the leading v, for example `1.19.0`), copy the file next to the `.bat` files, and it is used automatically, with no network and no command line. Language images for source scans are not in it; see [Docker image](../reference/docker-image.md). See "Settings file" below.
 
 ## If the app won't open on macOS
 
@@ -62,7 +62,7 @@ HTTPS_PROXY=http://proxy.example.com:8080
 NO_PROXY=localhost,127.0.0.1,.example.com
 ```
 
-The three proxy keys are passed to the scans by `bomlens-ui.bat` and the desktop app. A proxy at `127.0.0.1` or `localhost` is not passed on, because inside the container that address is the container itself. The file is commented in both English and Korean. A real environment variable, if you set one, still wins over the file.
+The three proxy keys in this file reach only the scans that `bomlens-ui.bat` starts. The desktop app passes the same variables on from the Windows environment instead. A proxy at `127.0.0.1` or `localhost` is not passed on, because inside the container that address is the container itself. The file is commented in both English and Korean. A real environment variable, if you set one, still wins over the file.
 
 ## Removing it
 

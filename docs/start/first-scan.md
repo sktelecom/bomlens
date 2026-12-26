@@ -95,7 +95,7 @@ BomLens needs only a Docker *engine*, not a specific product.
 
 | Item | Minimum |
 |------|---------|
-| Docker | A current Docker engine |
+| Docker | Docker Desktop, Rancher Desktop or Docker Engine |
 | Memory | 4 GB+ allocated to the Docker engine |
 | Disk | about 10 GB free in the Docker engine for a first scan of one language; 20 GB or more for .NET or a mixed-language tree. The scanner image takes about 1.4 GB on disk, and each language adds an image, from about 2.9 GB for Node.js and 5.6 GB for Java up to 16 GB ([every image](../reference/docker-image.md#how-much-disk-do-the-images-take)) |
 | OS | Linux, macOS, Windows |
@@ -105,7 +105,7 @@ The memory figure is for the engine (the VM behind Docker Desktop, Rancher Deskt
 
 - Colima (2 GB by default): `colima stop && colima start --memory 4`.
 - Docker Desktop: Settings > Resources > Memory.
-- Rancher Desktop on macOS: Preferences > Virtual Machine > Memory.
+- Rancher Desktop on macOS: the virtual machine memory setting in Rancher Desktop Preferences.
 - The WSL 2 backend (Rancher Desktop on Windows, docker-ce in WSL2): `memory=4GB` in `%UserProfile%\.wslconfig`, then `wsl --shutdown`.
 
 If you already run a Docker engine (Docker Desktop, Rancher Desktop, Colima, docker-ce in WSL2, anything), confirm it works. On macOS, Linux and WSL2 the extracted archive has a check that tests Docker, the engine, the scanner image, engine memory and the UI port in one go and says what to do about each. Before the first scan it reports the scanner image as missing and prints the `docker pull` command for it; the first scan pulls the image anyway:

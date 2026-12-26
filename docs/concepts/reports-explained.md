@@ -17,7 +17,7 @@ The open-source notice (NOTICE) groups components by license. Beyond that groupi
 
 ## Priority signals (CVSS, EPSS, CISA KEV)
 
-Severity alone makes it hard to decide what to fix first. To help with that, the security report shows three more signals beyond severity. The Markdown and HTML table columns are `Severity | KEV | CVSS | EPSS | CVE | Package | Installed | Fixed`, plus `Introduced by` in the Markdown table when the SBOM records which direct dependency brings each package in.
+Severity alone makes it hard to decide what to fix first. To help with that, the security report shows three more signals beyond severity. The Markdown and HTML table columns are `Severity | KEV | CVSS | EPSS | CVE | Package | Installed | Fixed`, plus `Introduced by` in the Markdown and HTML tables when the SBOM records which direct dependency brings each package in.
 
 - **CVSS**: the technical severity score of the vulnerability (0–10). The V3 score is used first, falling back to V2 if absent.
 - **EPSS**: the probability of real-world exploitation within the next 30 days (0–1). Queried from FIRST.org; a higher score means a greater chance of being used in an attack.

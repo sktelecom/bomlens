@@ -51,7 +51,7 @@ BomLens는 두 종류의 Docker 이미지가 협력하는 2단계 파이프라�
 | grype | Stage 2 | Maven 컴포넌트를 NVD에 CPE로 대조 | `--deep-cve`(opt-in 이미지) |
 | govulncheck | Stage 2 | 알려진 Go 취약점 중 코드가 실제로 닿는 것을 표시 | `--reachability` |
 | Go 취약점 데이터베이스(`scan-go-vulndb.py`) | Stage 2 | 이미지에 들어 있는 Go 취약점 데이터베이스로 Go 모듈을 대조 | Go 모듈은 기본 |
-| NVD CPE 인덱스 | Stage 2 | 펌웨어, 루트 파일시스템, 바이너리 컴포넌트를 CPE로 대조 | 해당 스캔(`--deep-cve` 없이도) |
+| NVD CPE 인덱스 | Stage 2 | 펌웨어, 루트 파일시스템, 바이너리 컴포넌트를 CPE로 대조 | 해당 스캔(`--deep-cve` 불필요) |
 | Cosign | Stage 2 | SBOM 분리형(detached) 서명 | `--sign` |
 | curl | Stage 2 | Dependency-Track 업로드 | 기본(=`--generate-only` 아님) |
 
@@ -138,7 +138,7 @@ sequenceDiagram
 
 ![2단계 후처리: normalize부터 업로드까지 아홉 단계가 고정 순서로 실행되며 각 단계는 환경 변수로 켜진다](../images/diagrams/architecture-stage2-steps.ko.png)
 
-단계별 상세입니다. 표에는 파일을 쓰거나 플래그로 켜지는 단계만 담았습니다. 보강과 검사(CPE와 SPDX 보강, 지원 종료와 악성 패키지 검사, 적합성 검사, 완전성 등급)는 항상 이 단계들 사이에서 실행됩니다.
+단계별 상세입니다. 표에는 파일을 쓰거나 플래그로 켜지는 단계만 담았습니다. 기본으로 켜져 있는 보강과 검사(CPE와 SPDX 보강, 지원 종료와 악성 패키지 검사, 적합성 검사, 완전성 등급)는 이 단계들 사이에서 실행되며, `ENRICH_*=false`로 보강을 끌 수 있습니다.
 
 | # | 단계 | 스크립트 / 도구 | 조건 | 산출물 |
 |---|------|-----------------|------|--------|
@@ -163,8 +163,8 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     D1{"--git URL<br/>또는 URL형 target?"} -->|예| R1["clone → MODE=SOURCE"]
-    D1 -->|아니오| D2{"--target<br/>*.zip / *.tar.gz?"}
-    D2 -->|예| R2["압축 해제 후 내용으로 분기:<br/>루트 파일시스템 → ROOTFS<br/>docker save tar → IMAGE<br/>그 외 → SOURCE"]
+    D1 -->|아니오| D2{"--target<br/>아카이브(.zip, .tar*, .tgz)?"}
+    D2 -->|예| R2["docker save tar → IMAGE (그대로 읽음)<br/>--firmware → FIRMWARE (해제 안 함)<br/>그 외는 해제 후:<br/>루트 파일시스템 → ROOTFS, 아니면 SOURCE"]
     D2 -->|아니오| D3{"--analyze sbom?"}
     D3 -->|예| R3["MODE=ANALYZE<br/>검증 + CDX 변환"]
     D3 -->|아니오| D4{"target 미지정?"}
@@ -173,7 +173,7 @@ flowchart TD
     D5 -->|"예 · --firmware/확장자"| R5["MODE=FIRMWARE<br/>opt-in 펌웨어 이미지"]
     D5 -->|"예 · 그 외"| R6["MODE=BINARY → syft"]
     D5 -->|아니오| D6{"존재하는 디렉터리?"}
-    D6 -->|예| D7{"루트 파일시스템처럼 보이나?<br/>(etc/와 bin, sbin, usr, lib, var 중 둘)"}
+    D6 -->|예| D7{"루트 파일시스템처럼 보이나?<br/>(etc/와 bin, sbin, usr, lib, var 중 둘 이상)"}
     D7 -->|예| R7["MODE=ROOTFS → syft"]
     D7 -->|아니오| R9["MODE=SOURCE → cdxgen<br/>(Yocto 빌드 디렉터리 → ANALYZE)"]
     D6 -->|아니오| R8["MODE=IMAGE → syft"]
@@ -183,11 +183,11 @@ flowchart TD
 
 | 모드 | 트리거 | 생성 도구 | 비고 |
 |------|--------|-----------|------|
-| `SOURCE` | target 미지정, `--git <url>`, `--target <프로젝트 폴더>`, 또는 소스가 담긴 아카이브 | cdxgen | 언어를 감지해 언어별 이미지를 고릅니다. git는 clone하고, 아카이브는 해제한 뒤 내용으로 분기합니다(루트 파일시스템은 `ROOTFS`, `docker save` tar는 `IMAGE`, 그 외는 소스). `--detection auto`(기본)에서는 트리 전체를 덮는 lock 파일이 있으면 cdxgen을 실행하지 않고 그 파일을 읽습니다. 웹 UI는 같은 cdxgen 언어 이미지를 형제 컨테이너로 실행하며, Docker 소켓이 없으면 syft로 폴백합니다. |
+| `SOURCE` | target 미지정, `--git <url>`, `--target <프로젝트 폴더>`, 또는 소스가 담긴 아카이브 | cdxgen | 언어를 감지해 언어별 이미지를 고릅니다. git는 clone하고, 아카이브는 내용으로 분기합니다. `docker save` tar는 해제하기 전에 알아보고 이미지로 읽고, `--firmware` 아카이브는 해제하지 않으며, 그 밖의 아카이브는 해제한 뒤 루트 파일시스템이 들어 있으면 `ROOTFS`, 아니면 소스로 처리합니다. `--detection auto`(기본)에서는 트리 전체를 덮는 lock 파일이 있으면 cdxgen을 실행하지 않고 그 파일을 읽습니다. 웹 UI는 같은 cdxgen 언어 이미지를 형제 컨테이너로 실행하며, Docker 소켓이 없으면 syft로 폴백합니다. |
 | `ANALYZE` | `--analyze <sbom>`(별칭 `--sbom`), 또는 `--target`으로 준 Yocto 빌드 디렉터리 | 없음 | 공급사 SBOM(CycloneDX, SPDX)을 검증하고 CycloneDX로 변환해 다시 집계합니다. Yocto 빌드 디렉터리는 빌드가 남긴 이미지 SBOM으로 분석합니다. `_conformance.*`를 만듭니다 |
 | `FIRMWARE` | `--target <file> --firmware` 또는 펌웨어 확장자 | unblob + syft + cve-bin-tool | opt-in 이미지 `bomlens-firmware`. 상세 [펌웨어 분석 가이드](../guides/firmware.ko.md) |
 | `BINARY` | `--target <파일>` | syft | `file:` 스킴 |
-| `ROOTFS` | 루트 파일시스템이 든 `--target <디렉터리>`(etc/와 bin, sbin, usr, lib, var 중 일부) | syft | `dir:` 스킴 |
+| `ROOTFS` | 루트 파일시스템이 든 `--target <디렉터리>`(etc/와 bin, sbin, usr, lib, var 중 둘 이상) | syft | `dir:` 스킴 |
 | `IMAGE` | `--target <이미지명>` | syft | Docker 데몬(docker.sock 마운트) 또는 레지스트리 |
 | `AIBOM` | `--model <owner/name>` | OWASP AIBOM Generator | opt-in 이미지 `bomlens-aibom`. HuggingFace 모델 카드로 CycloneDX 1.7 ML-BOM 생성, G7 적합성 검사 추가 |
 | `MODELFILE` | `--model-file <경로>` | `identify-model-file.py`(표준 라이브러리) | 기본 이미지, 오프라인. 모델 파일 헤더로 CycloneDX 1.7 ML-BOM 생성(GGUF, safetensors, PyTorch, pickle, npz, npy, ONNX), 같은 G7 검사 추가 |

@@ -17,7 +17,7 @@ description: BomLens가 만드는 오픈소스 고지문과 보안 보고서, �
 
 ## 우선순위 신호 (CVSS, EPSS, CISA KEV)
 
-심각도(Severity)만으로는 무엇을 먼저 고칠지 정하기 어렵습니다. 이를 보완하기 위해 보안 보고서는 심각도 외에 세 가지 신호를 함께 보여 줍니다. Markdown과 HTML 표의 열 구성은 `Severity | KEV | CVSS | EPSS | CVE | Package | Installed | Fixed`이며, SBOM에 어느 직접 의존성이 각 패키지를 끌어오는지 기록돼 있으면 Markdown 표에 `Introduced by` 열이 더해집니다.
+심각도(Severity)만으로는 무엇을 먼저 고칠지 정하기 어렵습니다. 이를 보완하기 위해 보안 보고서는 심각도 외에 세 가지 신호를 함께 보여 줍니다. Markdown과 HTML 표의 열 구성은 `Severity | KEV | CVSS | EPSS | CVE | Package | Installed | Fixed`이며, SBOM에 어느 직접 의존성이 각 패키지를 끌어오는지 기록돼 있으면 Markdown과 HTML 표에 `Introduced by` 열이 더해집니다.
 
 - **CVSS**: 취약점의 기술적 심각도 점수(0~10). V3 점수를 우선 쓰고 없으면 V2로 대체합니다.
 - **EPSS**: 향후 30일 내 실제 악용 가능성(0~1)입니다. FIRST.org에서 조회하며, 점수가 높을수록 공격에 쓰일 확률이 큽니다.
