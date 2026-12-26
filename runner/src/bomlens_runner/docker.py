@@ -157,6 +157,20 @@ class DockerBackend:
         self.cli = cli or DockerCli(o.docker)
         self.clock, self.sleep = clock, sleep
         self.reset_ownership = o.reset_ownership
+        #: Docker has no secret store to mount a Secret key from.
+        self.secret_mounts = False
+
+    def secret_for_masking(self, ref: SecretRef) -> str | None:
+        """A SecretRef's value, for the log masker only (orchestrator). None
+        when there is no resolver or it fails: the container's start reports
+        that, not this."""
+        if self.opts.secrets is None:
+            return None
+        try:
+            value = self.opts.secrets(ref)
+        except Exception:
+            return None
+        return value if isinstance(value, str) else None
 
     # Protocol ----------------------------------------------------------
     def preflight(self) -> None:
@@ -333,6 +347,10 @@ class DockerBackend:
         return source
 
     def mount_args(self, m: b.MountSpec) -> str:
+        if m.volume == b.VOLUME_SECRET:
+            # Docker has no secret store to mount from: the value would have
+            # to be written to a file first, the copy a Secret source avoids.
+            raise EngineError("a Kubernetes Secret cannot be mounted on Docker; give a workspace path")
         self._check_path(m.target)
         if m.subpath:
             self._check_path(m.subpath)
@@ -474,7 +492,7 @@ class DockerBackend:
 
         def reader(proc, since_key):
             assert proc.stdout is not None
-            for raw in iter(lambda: proc.stdout.readline(65536), b""):
+            for raw in b.joined_lines(proc.stdout.readline):
                 text = raw.decode("utf-8", "replace").rstrip("\r\n")
                 ts, sep, rest = text.partition(" ")
                 if sep and ts[:4].isdigit() and "T" in ts:

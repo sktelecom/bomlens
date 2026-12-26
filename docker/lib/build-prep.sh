@@ -108,12 +108,13 @@ if [ "$BUILD_TOOL_CHOSEN" != maven ]; then gradle_dot_root_settings .; fi
 # So we snapshot the resolver-owned files before the run and put the tree back
 # afterwards: snapshotted files are restored byte for byte, and files or build
 # directories that were NOT there before are removed (composer's vendor/ and
-# dotnet's obj/ and bin/ included). Nothing outside these names is considered,
-# and nothing that already existed is deleted, so a committed lockfile or a
-# pre-existing build/ is never lost. The names in play are versioned and recorded
-# with the snapshot (names.version): a snapshot written by an older script never
-# listed vendor/obj/bin or composer.json, so finishing it must not treat the
-# user's own ones as new.
+# dotnet's obj/ and bin/ included). Outside a git work tree nothing beyond these
+# names is considered; in one, the ignored paths git lists are compared as well
+# (see guard_git_list). Nothing that already existed is deleted, so a committed
+# lockfile or a pre-existing build/ is never lost. The names in play are
+# versioned and recorded with the snapshot (names.version): a snapshot written
+# by an older script never listed vendor/obj/bin or composer.json, so finishing
+# it must not treat the user's own ones as new.
 # BOMLENS_KEEP_BUILD_OUTPUT=1 opts out (leave the resolved tree in place, e.g.
 # to inspect what a resolution produced).
 # ---------------------------------------------------------------------------
@@ -131,8 +132,100 @@ GUARD_STATE_ROOT="${BOMLENS_GUARD_STATE_ROOT:-/bomlens-state}"
 # directories (left by a Python source install), 5 adds requirements.txt
 # (written for a Poetry project with no lock). guard_paths takes the
 # version to list, so a snapshot is always compared with the names it was written
-# under.
-GUARD_NAMES_VERSION=5
+# under. 6 lists the names of 5 and adds the git list below (git.before).
+GUARD_NAMES_VERSION=6
+
+# Git list (version 6): build tasks also write outside the names above (a
+# gradlew that downloads gradle/wrapper/gradle-wrapper.jar, a task that fills
+# docs/generated/). In a git work tree the snapshot records every path git
+# knows here: tracked, untracked and ignored (git.before). After stage 1, a path
+# git lists as ignored that git.before does not hold is removed (guard_restore).
+# A new path that is untracked but not ignored is only reported: it can be a
+# source file the user saved during a long scan. git collapses a folder whose
+# content is all untracked or all ignored into one "dir/" entry, so a large
+# node_modules/ or build/ is one line, and a folder that was listed before keeps
+# whatever stage 1 added to it. Lines are git's own quoting
+# (core.quotePath=false: only a name with a control character, a double quote
+# or a backslash is quoted), so every line is one path; a quoted one is
+# compared but never removed. When a list is longer than GUARD_GIT_MAX_PATHS
+# (GUARD_GIT_MAX_TRACKED for the tracked one), or git fails or takes longer than
+# GUARD_GIT_TIMEOUT seconds, the pass is skipped for this run. The restore-only
+# mode (an earlier run's snapshot, finished maybe days later) never uses it:
+# what the user made since then would read as new.
+GUARD_GIT_MAX_PATHS=20000
+GUARD_GIT_MAX_TRACKED=300000
+GUARD_GIT_TIMEOUT=60
+guard_git() {  # guard_git ARGS: git on the scanned tree, bounded in time
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$GUARD_GIT_TIMEOUT" git -c safe.directory='*' -c core.quotePath=false \
+            -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+    else
+        git -c safe.directory='*' -c core.quotePath=false \
+            -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+    fi
+}
+# guard_git_list FILE untracked|ignored|tracked [FILE...]: the paths of the
+# kinds named, here, sorted into FILE. Fails (and leaves no FILE) when git
+# fails, times out or a list is over its limit.
+guard_git_list() {
+    _gl_f="$1"; shift
+    rm -f "$_gl_f" "$_gl_f.tmp" "$_gl_f.one"
+    : > "$_gl_f.tmp" 2>/dev/null || return 1
+    for _gl_k in "$@"; do
+        _gl_max="$GUARD_GIT_MAX_PATHS"
+        case "$_gl_k" in
+            untracked) guard_git ls-files --others --exclude-standard --directory > "$_gl_f.one" 2>/dev/null ;;
+            ignored) guard_git ls-files --others --ignored --exclude-standard --directory > "$_gl_f.one" 2>/dev/null ;;
+            tracked) _gl_max="$GUARD_GIT_MAX_TRACKED"; guard_git ls-files > "$_gl_f.one" 2>/dev/null ;;
+            *) false ;;
+        esac || { rm -f "$_gl_f.tmp" "$_gl_f.one"; return 1; }
+        if [ "$(wc -l < "$_gl_f.one")" -gt "$_gl_max" ]; then
+            rm -f "$_gl_f.tmp" "$_gl_f.one"; return 1
+        fi
+        cat "$_gl_f.one" >> "$_gl_f.tmp"
+    done
+    rm -f "$_gl_f.one"
+    LC_ALL=C sort -u "$_gl_f.tmp" > "$_gl_f" 2>/dev/null || { rm -f "$_gl_f" "$_gl_f.tmp"; return 1; }
+    rm -f "$_gl_f.tmp"
+}
+# guard_git_names FILE: the first five lines of FILE, comma-separated, and how
+# many more.
+guard_git_names() {
+    _gn_n=$(wc -l < "$1" | tr -d ' ')
+    _gn_s=$(head -n 5 "$1" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')
+    [ "$_gn_n" -le 5 ] || _gn_s="$_gn_s and $((_gn_n - 5)) more"
+    printf '%s' "$_gn_s"
+}
+# guard_git_new BEFORE AFTER: the AFTER lines that are new. A line is not new
+# when the same path, a folder above it, or a path below it is in BEFORE (a
+# folder git lists whole now and listed file by file before stays).
+guard_git_new() {
+    awk -v before="$1" '
+        function key(p) { sub(/\/+$/, "", p); return p }
+        FILENAME == before {
+            k = key($0); if (k == "") next
+            seen[k] = 1
+            while ((i = match(k, /\/[^\/]*$/)) > 0) { k = substr(k, 1, i - 1); under[k] = 1 }
+            next
+        }
+        {
+            k = key($0); if (k == "" || k == ".") next
+            if ((k in seen) || (k in under)) next
+            a = k; old = 0
+            while ((i = match(a, /\/[^\/]*$/)) > 0) { a = substr(a, 1, i - 1); if (a in seen) { old = 1; break } }
+            if (!old) print k
+        }' "$1" "$2"
+}
+# guard_git_keep PATH OUTREL: true for a path the git pass must leave: the SBOM
+# (OUTREL, relative to the tree), a folder that holds it, or a file of the same
+# run named after it (<prefix>_conda.cdx.json, <bom>.tmp).
+guard_git_keep() {
+    [ -n "$2" ] || return 1
+    case "$2" in "$1"|"$1"/*) return 0 ;; esac
+    case "$1" in "${2%_bom.json}"_*|"$2".*) return 0 ;; esac
+    return 1
+}
+
 guard_paths() {  # guard_paths f|d [version]
     _gv="${2:-$GUARD_NAMES_VERSION}"
     if [ "$1" = "f" ]; then
@@ -189,6 +282,22 @@ guard_snapshot() {
         mkdir -p "$GUARD_DIR/tree/$(dirname "$_f")" 2>/dev/null
         cp -p "$_f" "$GUARD_DIR/tree/$_f" 2>/dev/null
     done < "$GUARD_DIR/files.before"
+    # The git list, and the SBOM path it must leave (the restore-only mode has
+    # no SBOM path of its own). Skipped for version 5 and below, and when this
+    # is not a git work tree or git cannot list it in time.
+    rm -f "$GUARD_DIR/git.before" "$GUARD_DIR/git.out" 2>/dev/null
+    if [ "$GUARD_NAMES_VERSION" -ge 6 ] && command -v git >/dev/null 2>&1 \
+       && [ "$(git -c safe.directory='*' rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+        if guard_git_list "$GUARD_DIR/git.before" tracked untracked ignored; then
+            printf '%s\n' "$OUT" > "$GUARD_DIR/git.out" 2>/dev/null
+        else
+            log "source-tree guard: git could not list the files here (failed, took over ${GUARD_GIT_TIMEOUT}s or a list over its limit); only resolver-owned files and build folders are put back"
+        fi
+    elif [ "$GUARD_NAMES_VERSION" -ge 6 ] && { [ -e .git ] || [ -L .git ]; }; then
+        # A worktree or submodule checkout: its .git file names a folder that
+        # is not in this container.
+        log "source-tree guard: .git is here but git cannot read it (a worktree or submodule whose git folder is not mounted, or no git in this image); only resolver-owned files and build folders are put back"
+    fi
     # Written last: the restore-only mode below finishes a snapshot only when
     # this file is there, so a run stopped while the lists were being written
     # leaves nothing it would act on.
@@ -271,8 +380,64 @@ guard_restore() {
         _p=$(dirname "$_d")
         [ "$_p" != "." ] && rmdir -p "$_p" 2>/dev/null
     done < "$_g/dirs.after"
-    [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] \
-        && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed)"
+    # The git list (version 6, see guard_git_list): what git lists as ignored
+    # now and did not know before is removed; what is untracked and new is only
+    # reported. Only a snapshot that has git.before is compared, so one written
+    # by an older script, or one taken outside a work tree, is finished with the
+    # names above alone, as is every snapshot in the restore-only mode.
+    _gdel=""; _gquoted=0
+    if [ -f "$_g/git.before" ] && [ "$_gnv" -ge 6 ] && [ "${GUARD_RESTORE_ONLY_RUN:-0}" = 1 ]; then
+        log "source-tree guard: finishing an earlier run's snapshot; the git comparison is skipped, only resolver-owned files and build folders were put back"
+    elif [ -f "$_g/git.before" ] && [ "$_gnv" -ge 6 ] && [ "$_g_git" = 1 ]; then
+        if guard_git_list "$_g/git.ignored" ignored && guard_git_list "$_g/git.untracked" untracked; then
+            _gdel=0
+            _src_real=$(pwd -P)
+            _gout=$(cat "$_g/git.out" 2>/dev/null); [ -n "$_gout" ] || _gout="$OUT"
+            case "$_gout" in
+                "$SRC"/*) _gout="${_gout#"$SRC"/}" ;;
+                "$_src_real"/*) _gout="${_gout#"$_src_real"/}" ;;
+                *) _gout="" ;;
+            esac
+            guard_git_new "$_g/git.before" "$_g/git.ignored" > "$_g/git.new" 2>/dev/null
+            : > "$_g/git.removed"
+            while IFS= read -r _p; do
+                case "$_p" in
+                    '"'*) _gquoted=$((_gquoted + 1)); continue ;;
+                    ''|.|..|/*|../*|*/..|*/../*|./*|*/./*) continue ;;
+                esac
+                guard_git_keep "$_p" "$_gout" && continue
+                case "$_g" in "$SRC/$_p"|"$SRC/$_p"/*|"$_src_real/$_p"|"$_src_real/$_p"/*) continue ;; esac
+                [ -e "./$_p" ] || [ -L "./$_p" ] || continue
+                guard_git_tracked "$_p" && continue
+                # The folder that holds it must be inside the tree (no link
+                # out of it on the way).
+                _gpar=$(cd "./$(dirname "./$_p")" 2>/dev/null && pwd -P) || continue
+                case "$_gpar" in "$_src_real"|"$_src_real"/*) ;; *) continue ;; esac
+                if rm -rf -- "./$_p" 2>/dev/null; then
+                    _gdel=$((_gdel + 1))
+                    printf '%s\n' "$_p" >> "$_g/git.removed"
+                fi
+            done < "$_g/git.new"
+            # New and untracked, not ignored: possibly the user's own work.
+            guard_git_new "$_g/git.before" "$_g/git.untracked" \
+                | while IFS= read -r _p; do guard_git_keep "$_p" "$_gout" || printf '%s\n' "$_p"; done \
+                > "$_g/git.kept" 2>/dev/null
+        else
+            log "source-tree guard: git could not list the files after the scan (failed, took over ${GUARD_GIT_TIMEOUT}s or a list over its limit); only resolver-owned files and build folders were put back"
+        fi
+    fi
+    if [ -n "$_gdel" ]; then
+        [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] || [ "$_gdel" -gt 0 ] \
+            && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed, $_gdel other new path(s) removed)"
+        [ "$_gdel" -eq 0 ] || log "new ignored paths removed: $(guard_git_names "$_g/git.removed")"
+        [ "$_gquoted" -eq 0 ] || log "WARN: $_gquoted new ignored path(s) whose names git quotes were left in place"
+        if [ -s "$_g/git.kept" ]; then
+            log "WARN: $(wc -l < "$_g/git.kept" | tr -d ' ') new untracked path(s) appeared during the scan and were left in place (not ignored by git, so possibly your own): $(guard_git_names "$_g/git.kept")"
+        fi
+    else
+        [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] \
+            && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed)"
+    fi
     rm -rf "$_g"
     return 0
 }
@@ -662,23 +827,202 @@ unmark_prep_failed() {
     PREP_FAILED="$_upf"
 }
 
-# The user's Gradle settings (mounted under $SETTINGS_ROOT/gradle) go into
-# the Gradle user home this scan uses: the cache-gradle mount or, when that
-# cannot be written, $GRADLE_USER_HOME. A file the home already has is left
-# as it is and the mounted one is not used (cache-gradle may be a user's own
-# ~/.gradle), unless it is a copy another scan made of the same content: then
-# this scan shares it. Each scan lists the files it uses, with their checksums
-# and its start time, in its own .bomlens-settings-copied.<run id>. At the end,
-# on any exit, it removes its list and each listed file that still holds what
-# was copied and no other scan's list names. Several scans can share one
-# Gradle home at once, so these decisions are taken under a lock (a folder,
-# .bomlens-settings.lock, taken over when older than two minutes). A list
-# whose scan was killed cannot be told from one still running, so only a list
-# older than a day is cleaned up as if its scan had ended.
+# The user's Gradle settings (mounted read-only under $SETTINGS_ROOT/gradle)
+# reach Gradle through a Gradle user home of this scan's own, a new folder
+# under $TMPDIR (/tmp) that GRADLE_USER_HOME then names. gradle.properties,
+# init.gradle, init.gradle.kts and init.d/* there are symbolic links to the
+# mounted files; every other entry but daemon (wrapper, jdks, native, .tmp,
+# notifications and the rest) links to the Gradle home the scan would
+# otherwise use, the cache-gradle mount or $GRADLE_USER_HOME, so downloads
+# still land in that home. caches is a folder of the scan's own, and so is
+# each caches/<Gradle version> (those the home has, and the versions the
+# wrapper and GRADLE_HOME name, made first with their transforms folder).
+# These stay in the scan's folders (gradle_settings_local): the build cache,
+# caches/build-cache-*, whose entries are task outputs; the configuration
+# cache key, caches/<version>/cc-keystore; and, with a mounted init script,
+# the build and init scripts Gradle compiles (string literals included), in
+# caches/<version>/groovy-dsl and kotlin-dsl (scripts and scripts-remapped in
+# older releases) and in caches/jars-*. Every other entry there, as it is
+# when the scan starts (modules-2 always), is linked; a folder Gradle makes
+# beside them during the scan (a transforms-*, modules-* or jars-* folder in
+# caches, any other folder in caches/<version>) is copied into the home's
+# caches at the end when the home has none by then. The mounted files are not copied
+# into the home. A settings file the home already has is linked instead and
+# the mounted one is not used (cache-gradle may be a user's own ~/.gradle);
+# init.d gets the home's scripts and the mounted ones whose names the home
+# does not use. The folder is removed on any exit, and goes with the
+# container.
+# Earlier releases copied the mounted files into the home, each scan listing
+# what it copied, with checksums and its start time, in
+# .bomlens-settings-copied.<run id> and removing them on exit, under a lock (a
+# folder, .bomlens-settings.lock, taken over when older than two minutes). A
+# file such a list names is a copy, not the user's own, so it is never
+# linked. A list older than a day is cleaned up as if its scan had ended,
+# here too, so a killed scan of an earlier release leaves nothing behind.
 GRADLE_SETTINGS_HOME=""
-GRADLE_SETTINGS_RUN_ID=""
+GRADLE_SETTINGS_OVERLAY=""
+GRADLE_SETTINGS_INIT="" # 1 when an init script is mounted
 GRADLE_SETTINGS_STALE_SECS=86400
 GRADLE_SETTINGS_LOCK_SECS=120
+GRADLE_SETTINGS_FILES="gradle.properties init.gradle init.gradle.kts"
+
+# --- cache hand-back helpers ------------------------------------------------
+# cache_chown_has_effect DIR: probe whether a chown to HOST_UID:HOST_GID in DIR
+# sticks. Makes a scratch file in DIR, chowns it, reads the owner back, removes
+# it. Returns 0 when the owner changed, 1 when it did not (a mount that keeps
+# its own owner mapping, a non-root user), and 0 as well when the probe cannot
+# be run (no scratch file, no stat), so an unclear case keeps the hand-back.
+cache_chown_has_effect() {
+    _cp_f=$(mktemp "$1/.bomlens-chown-probe.XXXXXX" 2>/dev/null) || return 0
+    chown "${HOST_UID}:${HOST_GID}" "$_cp_f" 2>/dev/null
+    _cp_o=$(stat -c '%u:%g' "$_cp_f" 2>/dev/null || stat -f '%u:%g' "$_cp_f" 2>/dev/null)
+    rm -f "$_cp_f"; _cp_f=""
+    [ -n "$_cp_o" ] || return 0
+    [ "$_cp_o" = "${HOST_UID}:${HOST_GID}" ]
+}
+# cache_handback_wanted DIR MOUNTINFO: should DIR be walked and chowned? No when
+# it is not a mount point listed in MOUNTINFO (the cache was not mounted),
+# when HOST_UID and HOST_GID are both 0 (root is already the owner the host wants), or when the
+# probe shows chown has no effect there. Yes otherwise.
+cache_handback_wanted() {
+    [ -d "$1" ] && [ -r "$2" ] || return 1
+    awk -v p="$1" '$5 == p { f = 1 } END { exit !f }' "$2" 2>/dev/null || return 1
+    [ "${HOST_UID:-0}" != 0 ] || [ "${HOST_GID:-0}" != 0 ] || return 1
+    cache_chown_has_effect "$1"
+}
+# userns_remapped: the same check as owner-handback.sh in the post-process
+# image (this script runs alone in a language image, so it carries a copy).
+userns_remapped() {
+    _um_f="${BOMLENS_UID_MAP:-/proc/self/uid_map}"
+    [ -r "$_um_f" ] || return 1
+    awk '$1 == 0 { f = ($2 != 0) } END { exit !f }' "$_um_f" 2>/dev/null
+}
+# prep_handback: hand the build tree back to the host user. This image runs as
+# root (-u 0:0), so the build steps (npm install, cargo/go fetch, the bom
+# write) leave root-owned files in the mounted source dir. On Linux the host
+# user then cannot clean its own project folder or the git/zip ingestion temp
+# dir. HOST_UID/GID arrive via `docker run -e`; best-effort, never fail the
+# prep on this. Run at the end, and before stage 1 stops early (exit 78).
+prep_handback() {
+    # In a user namespace (rootless engine, userns-remap) a chown to HOST_UID would
+    # give the tree to a subordinate uid (owner-handback.sh).
+    if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] && userns_remapped; then
+        echo "[INFO] This container runs in a user namespace (a rootless engine or userns-remap): the project folder's ownership is left as the engine maps it." >&2
+    elif [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
+        chown -R "${HOST_UID}:${HOST_GID}" "$SRC" 2>/dev/null || true
+        # The Maven and Gradle caches are host folders too (cache-maven,
+        # cache-gradle): hand back what this run wrote there. Only a mounted one,
+        # and only the files not already the host user's. A mount where a chown
+        # from in here does not change the owner the host sees is left alone
+        # (cache_handback_wanted).
+        _co_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
+        for _co_d in "$HOME/.m2" "${_co_acct:-/root}/.gradle"; do
+            cache_handback_wanted "$_co_d" /proc/self/mountinfo || continue
+            find "$_co_d" \( ! -user "$HOST_UID" -o ! -group "$HOST_GID" \) \
+                -exec chown -h "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true
+        done
+    fi
+}
+# --- end cache hand-back helpers --------------------------------------------
+
+# What became of each settings file the caller mounted (the maven-settings,
+# maven-settings-security, gradle-properties, gradle-init-script(-kts),
+# gradle-init and npm-userconfig roles), for the result manifest: bomlens-stage1-config.json in
+# the output folder, which stage 2 reads (docs/reference/engine-contract.md,
+# "Caller configuration"). One line per file in CALLER_CONFIG_STATE:
+# role, path (for a file of gradle-init), status and reason, tab-separated.
+# BOMLENS_CALLER_CONFIG_ROLES names the roles the caller mounted, so a role
+# whose file is not there is reported too; without it only the files present
+# are. With BOMLENS_REQUIRE_CALLER_CONFIG=1 (or true) a file that could not be
+# applied stops stage 1 with exit code 78 once the record is written.
+CALLER_CONFIG_ROLES="maven-settings maven-settings-security gradle-properties gradle-init-script gradle-init-script-kts gradle-init npm-userconfig"
+CALLER_CONFIG_STATE=""
+CALLER_CONFIG_FILE="$(dirname "$OUT")/bomlens-stage1-config.json"
+CALLER_CONFIG_EXIT=78
+
+caller_config_required() {
+    case "${BOMLENS_REQUIRE_CALLER_CONFIG:-}" in 1|true) return 0 ;; esac
+    return 1
+}
+
+caller_config_declared() {
+    case " ${BOMLENS_CALLER_CONFIG_ROLES:-} " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# caller_config_set <role> <path> <status> [reason]: add or replace the entry.
+# The values reach awk through the environment, which keeps a backslash as it
+# is (-v would read it as an escape); a tab or line break in a file name, which
+# would split the entry, is replaced.
+caller_config_set() {
+    [ -n "$CALLER_CONFIG_STATE" ] || return 0
+    _ccs_tmp="$CALLER_CONFIG_STATE.new"
+    _ccs_p="$(printf '%s' "$2" | tr '\t\n\r' '???')"
+    # In place, so the entries keep the order they were first recorded in.
+    CCS_ROLE="$1" CCS_PATH="$_ccs_p" CCS_LINE="$1	$_ccs_p	$3	${4:-}" awk -F '\t' '
+        $1 == ENVIRON["CCS_ROLE"] && $2 == ENVIRON["CCS_PATH"] { print ENVIRON["CCS_LINE"]; done = 1; next } { print }
+        END { if (!done) print ENVIRON["CCS_LINE"] }' "$CALLER_CONFIG_STATE" > "$_ccs_tmp" 2>/dev/null \
+        && mv "$_ccs_tmp" "$CALLER_CONFIG_STATE"
+    caller_config_write
+}
+
+# Write the record (a temporary file, then a rename, so stage 2 never reads a
+# half-written one). Nothing is written when no settings file was mounted or
+# declared, so a scan without one leaves its output folder as before.
+caller_config_write() {
+    [ -n "$CALLER_CONFIG_STATE" ] && [ -s "$CALLER_CONFIG_STATE" ] || return 0
+    _ccw_req=false; caller_config_required && _ccw_req=true
+    awk -F '\t' -v req="$_ccw_req" '
+        function js(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/[\001-\037]/, "?", s); return "\"" s "\"" }
+        { e = "{\"role\":" js($1) (($2 != "") ? ",\"path\":" js($2) : "") ",\"status\":" js($3) \
+              ",\"reason\":" (($4 != "") ? js($4) : "null") "}"
+          out = out (NR > 1 ? "," : "") e }
+        END { printf "{\"version\":1,\"required\":%s,\"entries\":[%s]}\n", req, out }' \
+        "$CALLER_CONFIG_STATE" > "$CALLER_CONFIG_FILE.tmp" 2>/dev/null \
+        && mv -f "$CALLER_CONFIG_FILE.tmp" "$CALLER_CONFIG_FILE" 2>/dev/null \
+        || rm -f "$CALLER_CONFIG_FILE.tmp" 2>/dev/null
+    return 0
+}
+
+# Whether an entry is one the caller can act on: anything but applied and
+# not_used (the tree has no build that reads the file).
+caller_config_failures() {
+    [ -n "$CALLER_CONFIG_STATE" ] && [ -f "$CALLER_CONFIG_STATE" ] || return 0
+    awk -F '\t' -v only="${1:-}" '$3 != "applied" && $3 != "not_used" && (only == "" || $4 != only) {
+        print $1 ($2 != "" ? " (" $2 ")" : "") ": " $3 ($4 != "" ? " (" $4 ")" : "") }' "$CALLER_CONFIG_STATE"
+}
+
+# Stop stage 1 when the caller asked for every mounted file to be applied and
+# one was not. $1 is a reason left out of the check (not-reached, for the
+# early check, which runs before the Gradle step).
+caller_config_enforce() {
+    caller_config_required || return 0
+    _cce="$(caller_config_failures "${1:-}")"
+    [ -n "$_cce" ] || return 0
+    printf '%s\n' "$_cce" | while IFS= read -r _cce_l; do
+        echo "[ERROR] a mounted settings file was not applied: $_cce_l" >&2
+    done
+    echo "[ERROR] BOMLENS_REQUIRE_CALLER_CONFIG is set, so stage 1 stops here (exit $CALLER_CONFIG_EXIT). Check that each settings file is mounted, is a readable file and, for Gradle, is not already in the Gradle user home; an npm user config may hold only //host/ credentials, registry, @scope:registry and resolution settings." >&2
+    rc=$CALLER_CONFIG_EXIT
+    # The exit skips the end of the script: the tree is put back and handed to
+    # the host user first, as it is there.
+    gradle_settings_remove; guard_restore; prep_handback
+    exit "$CALLER_CONFIG_EXIT"
+}
+
+# caller_config_file_status <path>: not_found, unreadable or empty (usable).
+caller_config_file_status() {
+    if [ ! -e "$1" ]; then echo "not_found"
+    elif [ ! -f "$1" ]; then echo "unreadable not-a-file"
+    elif [ ! -r "$1" ]; then echo "unreadable no-read-permission"
+    fi
+}
+
+# caller_config_split "<status> [reason]": into _cc_s and _cc_r.
+caller_config_split() {
+    _cc_s="${1%% *}"; _cc_r=""
+    case "$1" in *" "*) _cc_r="${1#* }" ;; esac
+}
 
 gradle_settings_lock() {
     _gl_dir="$GRADLE_SETTINGS_HOME/.bomlens-settings.lock"
@@ -725,69 +1069,260 @@ gradle_settings_release() {
     rm -f "$1"
 }
 
-gradle_settings_copy() {
+# Link $1 (an entry of the Gradle home or a mounted file) as $2 in this
+# scan's Gradle home.
+gradle_settings_ln() {
+    ln -s "$1" "$GRADLE_SETTINGS_OVERLAY/$2" 2>/dev/null \
+        || log "gradle: could not link $1 into this scan's Gradle home"
+}
+
+# The home's settings file $1 (relative): the user's own when it exists and
+# no list of an earlier release names it.
+gradle_settings_own() {
+    { [ -e "$GRADLE_SETTINGS_HOME/$1" ] || [ -L "$GRADLE_SETTINGS_HOME/$1" ]; } \
+        && ! gradle_settings_shared "" "$1"
+}
+
+# Whether a caches entry named $1 stays in the scan's Gradle home: the build
+# cache (caches/build-cache-*), the configuration cache key
+# (caches/<Gradle version>/cc-keystore), a copy another scan has not finished
+# (gradle_settings_keep), and with a mounted init script
+# (GRADLE_SETTINGS_INIT) the compiled build and init scripts
+# (caches/<Gradle version>/groovy-dsl and kotlin-dsl; scripts and
+# scripts-remapped in older Gradle releases; caches/jars-*).
+gradle_settings_local() {
+    case "$1" in
+        build-cache-*|cc-keystore|.bomlens-copy.*) return 0 ;;
+        groovy-dsl|kotlin-dsl|scripts|scripts-remapped|jars-*) [ -n "$GRADLE_SETTINGS_INIT" ] && return 0 ;;
+    esac
+    return 1
+}
+
+# The Gradle versions this scan may run, as far as they are known before the
+# first Gradle run: the project's wrapper and the image's Gradle (GRADLE_HOME).
+gradle_settings_versions() {
+    if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+        sed -n 's/^[[:space:]]*distributionUrl[[:space:]]*[=:].*gradle-\([0-9][0-9A-Za-z.]*\(-rc-[0-9]*\)\{0,1\}\)-[a-z]*\.zip.*/\1/p' \
+            gradle/wrapper/gradle-wrapper.properties | head -1
+    fi
+    case "${GRADLE_HOME:-}" in */[0-9]*.[0-9]*) printf '%s\n' "${GRADLE_HOME##*/}" ;; esac
+}
+
+# Copy the folder $1 to the name $2 (absent) beside where it goes: into a new
+# temporary folder there, without following links, then renamed with mv -T
+# (GNU coreutils and busybox, in every image), which never enters a folder
+# another scan made meanwhile. Anything that fails is left out.
+gradle_settings_keep() {
+    _gk_tmp=$(mktemp -d "${2%/*}/.bomlens-copy.XXXXXX" 2>/dev/null) || return 0
+    if cp -a "$1/." "$_gk_tmp/" 2>/dev/null && chmod 755 "$_gk_tmp" 2>/dev/null \
+        && [ ! -e "$2" ] && mv -T "$_gk_tmp" "$2" 2>/dev/null; then
+        log "gradle: the new ${2#"$GRADLE_SETTINGS_HOME/"} kept in $GRADLE_SETTINGS_HOME"
+    fi
+    rm -rf "$_gk_tmp"
+}
+
+gradle_settings_link() {
     [ -z "$GRADLE_SETTINGS_HOME" ] || return 0
     GRADLE_SETTINGS_HOME="${GRADLE_USER_HOME:-}"
     if [ -z "$GRADLE_SETTINGS_HOME" ]; then
         _gs_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
         GRADLE_SETTINGS_HOME="${_gs_acct:-/root}/.gradle"
     fi
+    _gs_mounted=""
+    for _gs_p in $GRADLE_SETTINGS_FILES; do
+        [ -f "${SETTINGS_ROOT:-}/gradle/$_gs_p" ] && _gs_mounted=1
+    done
+    for _gs_p in "${SETTINGS_ROOT:-}/gradle/init.d/"*; do
+        [ -f "$_gs_p" ] && _gs_mounted=1
+    done
     # Nothing mounted and no list to look at: nothing to do.
-    if [ ! -d "${SETTINGS_ROOT:-}/gradle" ]; then
+    if [ -z "$_gs_mounted" ]; then
         set -- "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*
         [ -f "$1" ] || return 0
     fi
     if ! mkdir -p "$GRADLE_SETTINGS_HOME" 2>/dev/null; then
         log "gradle: $GRADLE_SETTINGS_HOME cannot be written; the mounted Gradle settings are not used"
+        caller_config_gradle_all ignored home-not-writable
+        caller_config_enforce
         return 0
     fi
-    GRADLE_SETTINGS_RUN_ID="$(hostname 2>/dev/null || echo h).$$.$(date +%s).$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' ')"
-    _gs_list="$GRADLE_SETTINGS_HOME/.bomlens-settings-copied.$GRADLE_SETTINGS_RUN_ID"
-    _gs_now=$(date +%s)
-    gradle_settings_lock
     # Lists a day old: their scans are taken to have ended.
-    for _gs_m in "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*; do
-        [ -f "$_gs_m" ] || continue
-        _gs_t=$(awk 'NR == 1 && $1 == "time" { print $2 }' "$_gs_m")
-        case "$_gs_t" in ""|*[!0-9]*) _gs_t=0 ;; esac
-        [ $((_gs_now - _gs_t)) -gt "$GRADLE_SETTINGS_STALE_SECS" ] && gradle_settings_release "$_gs_m"
+    set -- "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*
+    if [ -f "$1" ]; then
+        _gs_now=$(date +%s)
+        gradle_settings_lock
+        for _gs_m in "$GRADLE_SETTINGS_HOME"/.bomlens-settings-copied.*; do
+            [ -f "$_gs_m" ] || continue
+            _gs_t=$(awk 'NR == 1 && $1 == "time" { print $2 }' "$_gs_m")
+            case "$_gs_t" in ""|*[!0-9]*) _gs_t=0 ;; esac
+            [ $((_gs_now - _gs_t)) -gt "$GRADLE_SETTINGS_STALE_SECS" ] && gradle_settings_release "$_gs_m"
+        done
+        gradle_settings_unlock
+    fi
+    [ -n "$_gs_mounted" ] || return 0
+    if ! GRADLE_SETTINGS_OVERLAY=$(mktemp -d "${TMPDIR:-/tmp}/bomlens-gradle-home.XXXXXX" 2>/dev/null); then
+        GRADLE_SETTINGS_OVERLAY=""
+        log "gradle: no folder for this scan's Gradle home could be made; the mounted Gradle settings are not used"
+        caller_config_gradle_all ignored link-failed
+        caller_config_enforce
+        return 0
+    fi
+    # What Gradle keeps in its home, made in the cache first so that it is
+    # linked and what Gradle downloads stays there.
+    for _gs_d in caches caches/modules-2 jdks native wrapper .tmp notifications; do
+        mkdir -p "$GRADLE_SETTINGS_HOME/$_gs_d" 2>/dev/null || true
     done
-    if [ -d "${SETTINGS_ROOT:-}/gradle" ]; then
-        printf 'time %s\n' "$_gs_now" > "$_gs_list"
-        for _gs_p in "$SETTINGS_ROOT/gradle/gradle.properties" "$SETTINGS_ROOT/gradle/init.gradle" \
-                "$SETTINGS_ROOT/gradle/init.gradle.kts" "$SETTINGS_ROOT/gradle/init.d/"*; do
+    for _gs_d in $(gradle_settings_versions); do
+        mkdir -p "$GRADLE_SETTINGS_HOME/caches/$_gs_d/transforms" 2>/dev/null || true
+    done
+    # Copies a scan could not finish (gradle_settings_keep), a day old.
+    find "$GRADLE_SETTINGS_HOME/caches" -mindepth 1 -maxdepth 2 -type d -name '.bomlens-copy.*' -mmin +1440 \
+        -prune -exec rm -rf {} + 2>/dev/null || true
+    # A mounted init script: Gradle compiles it into the caches.
+    GRADLE_SETTINGS_INIT=""
+    for _gs_p in "${SETTINGS_ROOT:-}/gradle/init.gradle" "${SETTINGS_ROOT:-}/gradle/init.gradle.kts" \
+            "${SETTINGS_ROOT:-}/gradle/init.d/"*; do
+        [ -f "$_gs_p" ] && GRADLE_SETTINGS_INIT=1
+    done
+    for _gs_e in "$GRADLE_SETTINGS_HOME"/* "$GRADLE_SETTINGS_HOME"/.[!.]* "$GRADLE_SETTINGS_HOME"/..?*; do
+        { [ -e "$_gs_e" ] || [ -L "$_gs_e" ]; } || continue
+        _gs_n="${_gs_e##*/}"
+        case " $GRADLE_SETTINGS_FILES init.d " in *" $_gs_n "*) continue ;; esac
+        # The daemon's registry and logs stay in the scan's home: build-prep
+        # stops its daemon at the end, so there is nothing to reuse.
+        case "$_gs_n" in .bomlens-settings-copied.*|.bomlens-settings.lock|daemon) continue ;; esac
+        if [ "$_gs_n" = caches ] && [ -d "$_gs_e" ]; then
+            mkdir "$GRADLE_SETTINGS_OVERLAY/caches"
+            for _gs_c in "$_gs_e"/* "$_gs_e"/.[!.]*; do
+                { [ -e "$_gs_c" ] || [ -L "$_gs_c" ]; } || continue
+                _gs_cn="${_gs_c##*/}"
+                case "$_gs_cn" in
+                    [0-9]*.[0-9]*)
+                        # caches/<Gradle version>: its own folder, every
+                        # entry linked but those gradle_settings_local keeps.
+                        if [ -d "$_gs_c" ] && [ ! -L "$_gs_c" ]; then
+                            mkdir "$GRADLE_SETTINGS_OVERLAY/caches/$_gs_cn"
+                            for _gs_v in "$_gs_c"/* "$_gs_c"/.[!.]*; do
+                                { [ -e "$_gs_v" ] || [ -L "$_gs_v" ]; } || continue
+                                gradle_settings_local "${_gs_v##*/}" && continue
+                                gradle_settings_ln "$_gs_v" "caches/$_gs_cn/${_gs_v##*/}"
+                            done
+                        fi
+                        continue ;;
+                esac
+                gradle_settings_local "$_gs_cn" && continue
+                gradle_settings_ln "$_gs_c" "caches/$_gs_cn"
+            done
+            continue
+        fi
+        gradle_settings_ln "$_gs_e" "$_gs_n"
+    done
+    for _gs_f in $GRADLE_SETTINGS_FILES; do
+        if gradle_settings_own "$_gs_f"; then
+            gradle_settings_ln "$GRADLE_SETTINGS_HOME/$_gs_f" "$_gs_f"
+            [ ! -f "$SETTINGS_ROOT/gradle/$_gs_f" ] \
+                || log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
+            [ ! -f "$SETTINGS_ROOT/gradle/$_gs_f" ] \
+                || caller_config_gradle_linked "$_gs_f" "$SETTINGS_ROOT/gradle/$_gs_f" ignored already-present
+        elif [ -f "$SETTINGS_ROOT/gradle/$_gs_f" ]; then
+            gradle_settings_ln "$SETTINGS_ROOT/gradle/$_gs_f" "$_gs_f"
+            log "gradle: using the mounted $_gs_f"
+            caller_config_gradle_linked "$_gs_f" "$SETTINGS_ROOT/gradle/$_gs_f"
+        fi
+    done
+    if [ -d "$GRADLE_SETTINGS_HOME/init.d" ] || [ -d "$SETTINGS_ROOT/gradle/init.d" ]; then
+        mkdir "$GRADLE_SETTINGS_OVERLAY/init.d"
+        for _gs_e in "$GRADLE_SETTINGS_HOME/init.d"/* "$GRADLE_SETTINGS_HOME/init.d"/.[!.]*; do
+            { [ -e "$_gs_e" ] || [ -L "$_gs_e" ]; } || continue
+            gradle_settings_own "init.d/${_gs_e##*/}" || continue
+            gradle_settings_ln "$_gs_e" "init.d/${_gs_e##*/}"
+        done
+        for _gs_p in "$SETTINGS_ROOT/gradle/init.d/"*; do
             [ -f "$_gs_p" ] || continue
-            _gs_f="${_gs_p#"$SETTINGS_ROOT/gradle/"}"
-            _gs_sum=$(cksum < "$_gs_p" | tr ' ' '-')
-            if [ -e "$GRADLE_SETTINGS_HOME/$_gs_f" ]; then
-                if gradle_settings_shared "$_gs_list" "$_gs_f" \
-                    && [ "$(cksum < "$GRADLE_SETTINGS_HOME/$_gs_f" | tr ' ' '-')" = "$_gs_sum" ]; then
-                    printf '%s %s\n' "$_gs_sum" "$_gs_f" >> "$_gs_list"
-                    log "gradle: using the mounted $_gs_f (copied by a scan running alongside)"
-                else
-                    log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
-                fi
-            elif mkdir -p "$(dirname "$GRADLE_SETTINGS_HOME/$_gs_f")" 2>/dev/null \
-                && cp "$_gs_p" "$GRADLE_SETTINGS_HOME/$_gs_f" 2>/dev/null; then
-                printf '%s %s\n' "$_gs_sum" "$_gs_f" >> "$_gs_list"
-                log "gradle: using the mounted $_gs_f"
+            _gs_f="init.d/${_gs_p##*/}"
+            if [ -e "$GRADLE_SETTINGS_OVERLAY/$_gs_f" ] || [ -L "$GRADLE_SETTINGS_OVERLAY/$_gs_f" ]; then
+                log "gradle: $GRADLE_SETTINGS_HOME/$_gs_f already exists; the mounted one is not used"
+                caller_config_gradle_linked "$_gs_f" "$_gs_p" ignored already-present
             else
-                log "gradle: could not copy the mounted $_gs_f into $GRADLE_SETTINGS_HOME; it is not used"
+                gradle_settings_ln "$_gs_p" "$_gs_f"
+                log "gradle: using the mounted $_gs_f"
+                caller_config_gradle_linked "$_gs_f" "$_gs_p"
             fi
         done
     fi
-    gradle_settings_unlock
+    export GRADLE_USER_HOME="$GRADLE_SETTINGS_OVERLAY"
+    caller_config_enforce
 }
 
-# This scan's part of the clean-up: its own list only. Safe to call more
-# than once.
+# The record entry of one Gradle settings file, by its name under
+# $SETTINGS_ROOT/gradle: caller_config_gradle_file <name> <status> [reason].
+caller_config_gradle_file() {
+    case "$1" in
+        gradle.properties) caller_config_set gradle-properties "" "$2" "${3:-}" ;;
+        init.gradle) caller_config_set gradle-init-script "" "$2" "${3:-}" ;;
+        init.gradle.kts) caller_config_set gradle-init-script-kts "" "$2" "${3:-}" ;;
+        # Gradle runs only these from init.d.
+        init.d/*.gradle|init.d/*.gradle.kts) caller_config_set gradle-init "$1" "$2" "${3:-}" ;;
+    esac
+}
+
+# Set every Gradle entry still waiting for the Gradle step (not-reached).
+caller_config_gradle_all() {
+    [ -n "$CALLER_CONFIG_STATE" ] && [ -f "$CALLER_CONFIG_STATE" ] || return 0
+    awk -F '\t' '$1 ~ /^gradle-/ && $4 == "not-reached" { print $1 "\t" $2 }' "$CALLER_CONFIG_STATE" \
+        | while IFS="$(printf '\t')" read -r _cga_r _cga_p; do
+            caller_config_set "$_cga_r" "$_cga_p" "$1" "${2:-}"
+        done
+}
+
+# The record entry of a mounted Gradle file at the link step:
+# caller_config_gradle_linked <name> <mounted path> [status reason]. Without a
+# status, applied when this scan's Gradle home links to it, else ignored
+# (link-failed). A file the early check found unreadable keeps that entry.
+caller_config_gradle_linked() {
+    [ -r "$2" ] || return 0
+    if [ -n "${3:-}" ]; then
+        caller_config_gradle_file "$1" "$3" "${4:-}"
+    elif [ "$(readlink "$GRADLE_SETTINGS_OVERLAY/$1" 2>/dev/null)" = "$2" ]; then
+        caller_config_gradle_file "$1" applied
+    else
+        caller_config_gradle_file "$1" ignored link-failed
+    fi
+}
+
+# This scan's Gradle home goes. rm does not follow the links, so what they
+# point at stays. A Gradle process still ending may write into it meanwhile,
+# so it is tried a few times. Safe to call more than once.
 gradle_settings_remove() {
-    [ -n "${GRADLE_SETTINGS_RUN_ID:-}" ] || return 0
-    _gs_list="$GRADLE_SETTINGS_HOME/.bomlens-settings-copied.$GRADLE_SETTINGS_RUN_ID"
-    [ -f "$_gs_list" ] || return 0
-    gradle_settings_lock
-    gradle_settings_release "$_gs_list"
-    gradle_settings_unlock
+    [ -n "${GRADLE_SETTINGS_OVERLAY:-}" ] || return 0
+    # A data cache the home did not have when the scan started goes into the
+    # home's caches (gradle_settings_keep): a transforms-*, modules-* or
+    # jars-* folder in the scan's own caches, and a folder in its
+    # caches/<Gradle version>, other than those gradle_settings_local keeps.
+    # One the home has by then is left, and so is everything
+    # gradle_settings_local names.
+    if [ -d "$GRADLE_SETTINGS_OVERLAY/caches" ] && [ ! -L "$GRADLE_SETTINGS_OVERLAY/caches" ] \
+        && [ -d "$GRADLE_SETTINGS_HOME/caches" ]; then
+        for _gsr_c in "$GRADLE_SETTINGS_OVERLAY/caches"/transforms-* "$GRADLE_SETTINGS_OVERLAY/caches"/jars-* \
+                "$GRADLE_SETTINGS_OVERLAY/caches"/modules-* "$GRADLE_SETTINGS_OVERLAY/caches"/[0-9]*.[0-9]*/*; do
+            [ -d "$_gsr_c" ] && [ ! -L "$_gsr_c" ] || continue
+            gradle_settings_local "${_gsr_c##*/}" && continue
+            _gsr_to="$GRADLE_SETTINGS_HOME/caches/${_gsr_c#"$GRADLE_SETTINGS_OVERLAY/caches/"}"
+            { [ -e "$_gsr_to" ] || [ -L "$_gsr_to" ]; } && continue
+            case "${_gsr_to%/*}" in
+                "$GRADLE_SETTINGS_HOME/caches") ;;
+                *) [ ! -L "${_gsr_to%/*}" ] && mkdir -p "${_gsr_to%/*}" 2>/dev/null || continue ;;
+            esac
+            gradle_settings_keep "$_gsr_c" "$_gsr_to"
+        done
+    fi
+    _gsr_n=0
+    while [ -e "$GRADLE_SETTINGS_OVERLAY" ] && [ "$_gsr_n" -lt 5 ]; do
+        rm -rf "$GRADLE_SETTINGS_OVERLAY" 2>/dev/null || sleep 1
+        _gsr_n=$((_gsr_n + 1))
+    done
+    [ ! -e "$GRADLE_SETTINGS_OVERLAY" ] || log "gradle: $GRADLE_SETTINGS_OVERLAY could not be removed"
+    return 0
 }
 
 # The lock files written for a Node.js tree installed with no lock file
@@ -827,6 +1362,7 @@ if opted_out "${BOMLENS_GUARD_RESTORE_ONLY:-}"; then
         GUARD_DIR="$GUARD_STATE_ROOT/$BOMLENS_GUARD_ID"
         if [ -f "$GUARD_DIR/files.before" ] && [ -f "$GUARD_DIR/dirs.before" ] \
            && [ -f "$GUARD_DIR/names.version" ]; then
+            GUARD_RESTORE_ONLY_RUN=1
             guard_restore
         else
             log "no complete source-tree snapshot for this folder; removing the record without touching the tree"
@@ -1056,12 +1592,12 @@ extra_ca_trust
 
 guard_snapshot
 # _pg_dir: the Poetry dependency-graph run's scratch folder, while it exists.
-# gradle_settings_remove: the user's Gradle settings copied for this scan.
+# gradle_settings_remove: this scan's own Gradle home (gradle_settings_link).
 # MAVEN_FALLBACK_DIR: the Maven unpacked for a refused pom.xml (Maven section).
 MAVEN_FALLBACK_DIR=""
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
-trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${NPM_CA_BUNDLE:-}" ] || rm -f "$NPM_CA_BUNDLE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"' EXIT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${NPM_CA_BUNDLE:-}" ] || rm -f "$NPM_CA_BUNDLE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 130' INT
+trap 'signal_background_pass; stop_supervised; wait_background_pass; gradle_daemon_stop now; node_installed_lock_remove; guard_restore; gradle_settings_remove; [ -z "${CALLER_CONFIG_STATE:-}" ] || rm -f "$CALLER_CONFIG_STATE"; [ -z "${NPM_CA_BUNDLE:-}" ] || rm -f "$NPM_CA_BUNDLE"; [ -z "${_pg_dir:-}" ] || rm -rf "$_pg_dir"; [ -z "${MAVEN_FALLBACK_DIR:-}" ] || rm -rf "$MAVEN_FALLBACK_DIR"; [ -z "${_cp_f:-}" ] || rm -f "$_cp_f"; exit 143' TERM
 
 # Non-shipped trees: manifests under test, fixture, example, benchmark and demo
 # folders, the GitHub Actions workflows and the Gradle wrapper jar are left out
@@ -1257,6 +1793,74 @@ fi
 # goes in MAVEN_OPTS, which every Maven reads. A settings.xml in the
 # cache-maven folder applies when none is mounted. Gradle's are copied into
 # its user home, before the first Gradle run below.
+# Extra Maven arguments from the caller (BOMLENS_MAVEN_ARGS, for example
+# "-Pprod -Dskip.tests"), checked here as the CLI checks them before stage 1
+# (maven_args_problem in docker/lib/source-detect.sh; this file is mounted
+# alone, so it keeps its own copy, and tests/test-maven-build-env.sh checks the
+# two agree). They go in MVN_ARGS for cdxgen and MAVEN_ARGS for any other Maven
+# 3.9 or later, and on the command line of the jar fetch (MAVEN_USER_ARGS)
+# because a project's older mvnw ignores MAVEN_ARGS. The one Maven that runs
+# outside the project (maven_fetch_fallback) gets MAVEN_ARGS_NO_USER instead.
+# The value is split on spaces and never passed to a shell.
+maven_args_problem() {
+    _ma_a="${1:-}"; _ma_want=""; _ma_n=0
+    case "$_ma_a" in
+        *[!A-Za-z0-9\ _.,:=@/+!-]*)
+            echo "it holds a character that is not allowed (only letters, digits, space and _ . , : = @ / + ! - are; shell characters such as ; | & \$ \` quotes < > ( ) * ? are refused)"
+            return 0 ;;
+    esac
+    set -f
+    for _ma_t in $_ma_a; do
+        _ma_n=$((_ma_n + 1))
+        if [ -n "$_ma_want" ]; then
+            case "$_ma_t" in -*) set +f; echo "$_ma_want needs a value, not another option (argument $_ma_n)"; return 0 ;; esac
+            _ma_want=""; continue
+        fi
+        case "$_ma_t" in
+            -P|--activate-profiles) _ma_want="$_ma_t" ;;
+            -pl|--projects) _ma_want="$_ma_t" ;;
+            -P?*|--activate-profiles=?*|-pl?*|--projects=?*) ;;
+            -am|-amd|-N|-o|--offline|-U|-nsu) ;;
+            -s|-s?*|--settings*|-gs|-gs?*|--global-settings*|-t|-t?*|--toolchains*|-gt|-gt?*|--global-toolchains*|-f|-f?*|--file*|-l|-l?*|--log-file*)
+                set +f; echo "'${_ma_t%%=*}' is refused: the scan sets the Maven settings, toolchains, pom and log itself"; return 0 ;;
+            -D?*)
+                _ma_name="${_ma_t#-D}"; _ma_name="${_ma_name%%=*}"
+                case "$_ma_name" in
+                    '') set +f; echo "-D needs a property name (-D<name>[=<value>], argument $_ma_n)"; return 0 ;;
+                    *[!A-Za-z0-9_.-]*) set +f; echo "a -D property name has a character that is not allowed (-D<name>[=<value>], argument $_ma_n)"; return 0 ;;
+                    maven.repo.*|maven.home*|maven.multiModule*|maven.ext.*|maven.user.*|maven.installation.*|maven.project.*|settings.*|user.*|java.home*|java.io.tmpdir*)
+                        set +f; echo "'-D$_ma_name' is refused: it moves a folder the scan manages (the Maven local repository, settings or home)"; return 0 ;;
+                    mdep.*|cyclonedx.*|quarkus.dependency.sbom.*|quarkus.analytics.*|skip|includes|excludes|outputEncoding|outputFile|outputType|outputName|outputFormat|outputDirectory|outputAbsoluteArtifactFilename|appendOutput|artifact|schemaVersion|projectType|scope|verbose|tokens|sort|silent|includeScope|excludeScope|includeCompileScope|includeProvidedScope|includeRuntimeScope|includeSystemScope|includeTestScope|excludeTransitive|includeTypes|excludeTypes|includeClassifiers|excludeClassifiers|includeArtifactIds|excludeArtifactIds|includeGroupIds|excludeGroupIds|excludeTestProject|includeLicenseText|includeBomSerialNumber|skipNotDeployed)
+                        set +f; echo "'-D$_ma_name' is refused: it sets what the Maven goals the scan runs write, skip or include (output file and format, scopes, skip flags)"; return 0 ;;
+                esac ;;
+            -*) set +f; echo "'${_ma_t%%=*}' is not accepted (accepted: -P, -pl, -am, -amd, -N, -D<name>[=<value>], -o, -U, -nsu)"; return 0 ;;
+            *) set +f; echo "argument $_ma_n is not an option; goals and phases are not accepted (the scan runs its own goals)"; return 0 ;;
+        esac
+    done
+    set +f
+    [ -z "$_ma_want" ] || echo "$_ma_want needs a value"
+    return 0
+}
+MAVEN_USER_ARGS=""
+MAVEN_ARGS_NO_USER="${MAVEN_ARGS:-}"
+if [ -n "${BOMLENS_MAVEN_ARGS:-}" ]; then
+    _ma_why="$(maven_args_problem "$BOMLENS_MAVEN_ARGS")"
+    if [ -n "$_ma_why" ]; then
+        log "maven: WARN: BOMLENS_MAVEN_ARGS is refused and not used: $_ma_why"
+    else
+        MAVEN_USER_ARGS="$(set -f; echo $BOMLENS_MAVEN_ARGS)"
+        MAVEN_ARGS="${MAVEN_ARGS:+$MAVEN_ARGS }$MAVEN_USER_ARGS"
+        MVN_ARGS="${MVN_ARGS:+$MVN_ARGS }$MAVEN_USER_ARGS"
+        export MAVEN_ARGS MVN_ARGS
+        # A -D value can be a secret, so the log names the property alone.
+        _ma_shown=""
+        for _ma_t in $MAVEN_USER_ARGS; do
+            case "$_ma_t" in -D?*) _ma_t="${_ma_t%%=*}" ;; esac
+            _ma_shown="${_ma_shown:+$_ma_shown }$_ma_t"
+        done
+        log "maven: extra arguments from BOMLENS_MAVEN_ARGS: $_ma_shown (-D values are not logged)"
+    fi
+fi
 SETTINGS_ROOT="${PREP_SETTINGS_ROOT:-/bomlens-settings}"
 MAVEN_SETTINGS_ARGS=""
 if [ -f "$SETTINGS_ROOT/m2/settings.xml" ]; then
@@ -1270,6 +1874,464 @@ if [ -f "$SETTINGS_ROOT/m2/settings-security.xml" ]; then
     MAVEN_SETTINGS_ARGS="${MAVEN_SETTINGS_ARGS:+$MAVEN_SETTINGS_ARGS }-Dsettings.security=$SETTINGS_ROOT/m2/settings-security.xml"
     MAVEN_OPTS="${MAVEN_OPTS:+$MAVEN_OPTS }-Dsettings.security=$SETTINGS_ROOT/m2/settings-security.xml"
     export MAVEN_OPTS
+fi
+
+# The npm user config the caller mounted (the npm-userconfig role), read-only
+# at $SETTINGS_ROOT/npm/npmrc. npm reads it through NPM_CONFIG_USERCONFIG,
+# and pnpm reads its credentials from there too; build-prep's own npm runs
+# and cdxgen's npm and pnpm installs inherit the variable. It is never
+# copied, so it reaches neither a cache mount nor the source tree. Yarn reads
+# its own settings files, not this one.
+# The file is checked before it is used, and refused as a whole on the first
+# setting below that is not accepted. Lines end at a CR or an LF, as npm's
+# ini reader splits them; a byte outside printable ASCII and tab (past a
+# leading byte order mark) refuses the line.
+#   npmrc-unscoped-token    _authToken, _auth, username or _password without
+#                           a //host/ prefix, which npm would send to
+#                           whichever registry the project names
+#   npmrc-strict-ssl-off    strict-ssl set to anything but true
+#   npmrc-tls-override      ca, cafile, cert or key (the scan's CA bundle is
+#                           BOMLENS_EXTRA_CA_CERTS)
+#   npmrc-registry-insecure a registry or @scope:registry over http://
+#   npmrc-proxy             proxy, https-proxy, http-proxy, noproxy (the
+#                           scan's proxy is HTTPS_PROXY and NO_PROXY)
+#   npmrc-registry-invalid  a registry that is not an https URL, or holds a
+#                           login
+#   npmrc-auth-invalid      a //host/:_auth that is not base64 of
+#                           user:password (npm and pnpm reject it)
+#   npmrc-unsupported-key   any other key, a [section], a key that names an
+#                           environment variable, a byte outside printable
+#                           ASCII, or a //host/ key other than _authToken,
+#                           _auth, username, _password, email and always-auth
+# Accepted: those //host/ keys, registry and @scope:registry, and the
+# settings that only change how npm resolves (fetch retries and timeouts,
+# maxsockets, peer dependency handling, audit, fund, loglevel and the like).
+# Neither a value nor a key is ever logged: a //host/ key names a host.
+# npm_userconfig_problem <file>: prints the reason, or nothing when accepted.
+npm_userconfig_problem() {
+    tr '\r' '\n' < "$1" 2>/dev/null | LC_ALL=C awk '
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        function unquote(s,  f) {
+            f = substr(s, 1, 1)
+            if (length(s) >= 2 && (f == "\"" || f == sq) && substr(s, length(s)) == f) s = substr(s, 2, length(s) - 2)
+            return s
+        }
+        function found(r) { if (!(r in rank)) return; if (best == "" || rank[r] < rank[best]) best = r }
+        # 1 when v is base64 of user:password with both parts non-empty.
+        function userpass(v,  n, i, j, c, q, bits, nbits, byte, nb, colon, pad) {
+            n = length(v)
+            if (n == 0 || n % 4 != 0) return 0
+            pad = 0; if (substr(v, n, 1) == "=") pad++; if (substr(v, n - 1, 1) == "=") pad++
+            bits = 0; nbits = 0; nb = 0; colon = 0
+            for (i = 1; i <= n - pad; i++) {
+                q = index(b64, substr(v, i, 1)); if (q == 0) return 0
+                bits = bits * 64 + (q - 1); nbits += 6
+                if (nbits >= 8) {
+                    nbits -= 8; byte = int(bits / p2[nbits]); bits -= byte * p2[nbits]; nb++
+                    if (byte == 58 && colon == 0) colon = nb
+                }
+            }
+            return colon > 1 && colon < nb
+        }
+        BEGIN {
+            b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            p2[0] = 1; for (i = 1; i <= 8; i++) p2[i] = p2[i - 1] * 2
+            sq = sprintf("%c", 39); bom = sprintf("%c%c%c", 239, 187, 191)
+            rank["npmrc-unscoped-token"] = 1; rank["npmrc-strict-ssl-off"] = 2; rank["npmrc-tls-override"] = 3
+            rank["npmrc-registry-insecure"] = 4; rank["npmrc-proxy"] = 5; rank["npmrc-registry-invalid"] = 6
+            rank["npmrc-auth-invalid"] = 7; rank["npmrc-unsupported-key"] = 8
+            n = split("always-auth email fetch-retries fetch-retry-factor fetch-retry-mintimeout fetch-retry-maxtimeout " \
+                      "fetch-timeout maxsockets prefer-offline prefer-online legacy-peer-deps strict-peer-deps " \
+                      "auto-install-peers engine-strict audit fund update-notifier progress loglevel " \
+                      "save-exact save-prefix", a, " ")
+            for (i = 1; i <= n; i++) plain[a[i]] = 1
+            n = split("_authtoken _auth username _password email always-auth", a, " ")
+            for (i = 1; i <= n; i++) scoped[a[i]] = 1
+            n = split("_authtoken _auth username _password", a, " ")
+            for (i = 1; i <= n; i++) token[a[i]] = 1
+            n = split("ca cafile cert key", a, " ")
+            for (i = 1; i <= n; i++) tls[a[i]] = 1
+            n = split("proxy https-proxy http-proxy noproxy no-proxy", a, " ")
+            for (i = 1; i <= n; i++) proxy[a[i]] = 1
+            best = ""
+        }
+        {
+            line = $0
+            if (NR == 1 && substr(line, 1, 3) == bom) line = substr(line, 4)
+            if (line ~ /[^\t -~]/) { found("npmrc-unsupported-key"); next }
+            line = trim(line)
+            if (line == "" || line ~ /^[;#]/) next
+            if (line ~ /^\[/) { found("npmrc-unsupported-key"); next }
+            eq = index(line, "=")
+            if (eq) {
+                key = trim(substr(line, 1, eq - 1)); value = trim(substr(line, eq + 1)); f = substr(value, 1, 1)
+                # An inline comment ends a value that is not quoted, as npm reads it.
+                if (f != "\"" && f != sq) { sub(/[;#].*$/, "", value); value = trim(value) }
+                value = unquote(value)
+            }
+            else { key = line; value = "true" }
+            key = unquote(key); sub(/\[\]$/, "", key)
+            lk = tolower(key)
+            if (index(key, "$") || key == "") { found("npmrc-unsupported-key"); next }
+            if (substr(key, 1, 2) == "//") {
+                c = key; name = ""
+                while ((p = index(c, ":")) > 0) { name = substr(c, p + 1); c = substr(c, p + 1) }
+                url = substr(key, 1, length(key) - length(name) - 1)
+                if (name == "" || url !~ /^\/\/[A-Za-z0-9._-]+(:[0-9]+)?(\/[^ \t:@]*)?$/ || !(tolower(name) in scoped))
+                    found("npmrc-unsupported-key")
+                else if (tolower(name) == "_auth" && !userpass(value)) found("npmrc-auth-invalid")
+                next
+            }
+            if (lk == "registry" || key ~ /^@[^:\/ \t]+:registry$/) {
+                if (tolower(value) ~ /^http:\/\//) found("npmrc-registry-insecure")
+                else if (value !~ /^[Hh][Tt][Tt][Pp][Ss]:\/\/[^\/@ \t$]+(\/[^ \t@$]*)?$/) found("npmrc-registry-invalid")
+                next
+            }
+            if (lk in token) { found("npmrc-unscoped-token"); next }
+            if (lk == "strict-ssl") { if (tolower(value) != "true") found("npmrc-strict-ssl-off"); next }
+            if (lk in tls) { found("npmrc-tls-override"); next }
+            if (lk in proxy) { found("npmrc-proxy"); next }
+            if (!(lk in plain)) found("npmrc-unsupported-key")
+        }
+        END { if (best != "") print best }'
+}
+# npm_userconfig_hosts <file>: the hosts (host or host:port, lower case)
+# that the accepted file's //host/ keys name, one per line.
+npm_userconfig_hosts() {
+    tr '\r' '\n' < "$1" 2>/dev/null | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bom = sprintf("%c%c%c", 239, 187, 191) }
+        { line = $0; if (NR == 1 && substr(line, 1, 3) == bom) line = substr(line, 4)
+          sub("^[ \t\"" sq "]+", "", line)
+          if (substr(line, 1, 2) != "//") next
+          h = substr(line, 3); sub(/[\/:].*$/, "", h); p = substr(line, 3 + length(h))
+          if (p ~ /^:[0-9]+/) { q = p; sub(/^:/, "", q); sub(/[^0-9].*$/, "", q); h = h ":" q }
+          if (h != "") print tolower(h) }' | sort -u
+}
+# The project's own npm and pnpm settings files: every .npmrc and
+# pnpm-workspace.yaml in the tree outside node_modules and .git, links
+# included (a link is read as the file it points to).
+npm_project_files() {
+    find . \( -name .git -o -name node_modules \) -prune -o \( -name .npmrc -o -name pnpm-workspace.yaml \) -print 2>/dev/null \
+        | while IFS= read -r _npf_f; do [ -f "$_npf_f" ] && [ -r "$_npf_f" ] && printf '%s\n' "$_npf_f"; done
+}
+# npm_project_guarded_keys: the TLS and proxy keys those files set, by name,
+# for the log line alone (what stage 1 sets does not depend on it).
+npm_project_guarded_keys() {
+    npm_project_files | while IFS= read -r _npk_f; do tr '\r' '\n' < "$_npk_f" 2>/dev/null; echo; done | LC_ALL=C awk '
+        BEGIN { sq = sprintf("%c", 39); bom = sprintf("%c%c%c", 239, 187, 191) }
+        { line = $0; gsub(bom, "", line); gsub(/[^ -~]/, " ", line); sub("^[ \t\"" sq "-]+", "", line)
+          if (line == "" || line ~ /^[;#]/) next
+          key = line; sub("[ \t\"" sq "]*[=:].*$", "", key); sub(/\[\]$/, "", key); k = tolower(key)
+          gsub(/_/, "-", k)
+          if (k == "strictssl") k = "strict-ssl"; if (k == "httpsproxy") k = "https-proxy"
+          if (k == "httpproxy") k = "http-proxy"; if (k == "noproxy" || k == "no-proxy") k = "noproxy"
+          if (k ~ /^(strict-ssl|proxy|https-proxy|http-proxy|noproxy|ca|cafile)$/ && !(k in seen)) { seen[k] = 1; out = out (out == "" ? "" : " ") k } }
+        END { print out }'
+}
+# npm_project_pnpm_used: 0 when pnpm may install the tree: a pnpm-lock.yaml
+# or pnpm-workspace.yaml, a node_modules/.pnpm, or a package.json that
+# mentions pnpm anywhere once read as JSON (its packageManager, an engines
+# entry, a dependency, a script), or that node cannot read. Without node, a
+# package.json that holds pnpm or a \u escape counts.
+npm_project_pnpm_used() {
+    [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o \( -name pnpm-lock.yaml -o -name pnpm-workspace.yaml \) -print 2>/dev/null | head -n 1)" ] && return 0
+    [ -d node_modules/.pnpm ] && return 0
+    find . \( -name .git -o -name node_modules \) -prune -o -name package.json -print 2>/dev/null \
+        | while IFS= read -r _npp_f; do
+              if command -v node >/dev/null 2>&1; then
+                  node -e '
+                      let c;
+                      try { c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); } catch { process.exit(0); }
+                      process.exit(JSON.stringify(c).toLowerCase().includes("pnpm") ? 0 : 1);' "$_npp_f" 2>/dev/null
+              else
+                  grep -qi -e 'pnpm' -e '\\u' "$_npp_f" 2>/dev/null
+              fi && { echo y; break; }
+          done | grep -q y
+}
+# npm_project_npm_insecure <hosts>: asks npm itself. In the scan root and in
+# every folder of the tree that holds a .npmrc, `npm config list --json`
+# reports the settings npm resolves there (the project's .npmrc, the npm user
+# config, the image's own and the npm_config_* environment, with npm's own
+# unquoting, escapes and ${VAR} expansion). Returns 0 when the registry or an
+# @scope:registry there is an http:// URL for one of the hosts, 1 when none
+# is, and 2 when npm does not report its settings. The settings are read by
+# node and never printed.
+npm_project_npm_insecure() {
+    command -v npm >/dev/null 2>&1 && command -v node >/dev/null 2>&1 || return 1
+    [ -n "$1" ] || return 1
+    _nni_rc=1
+    _nni_to=""; command -v timeout >/dev/null 2>&1 && _nni_to="timeout 60"
+    _nni_dirs="$( { echo .; npm_project_files | while IFS= read -r _nni_f; do case "$_nni_f" in */.npmrc|.npmrc) dirname "$_nni_f" ;; esac; done; } | sort -u)"
+    _nni_old_ifs="$IFS"; IFS='
+'
+    for _nni_d in $_nni_dirs; do
+        IFS="$_nni_old_ifs"
+        _nni_json="$(cd "$_nni_d" 2>/dev/null && NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_LOGLEVEL=silent $_nni_to npm config list --json 2>/dev/null)" || { _nni_rc=2; break; }
+        printf '%s' "$_nni_json" | NPM_HOSTS="$1" node -e '
+            const hosts = new Set((process.env.NPM_HOSTS || "").split(" ").filter(Boolean));
+            let s = "";
+            process.stdin.on("data", d => { s += d; }).on("end", () => {
+                let c;
+                try { c = JSON.parse(s); } catch { process.exit(2); }
+                if (!c || typeof c !== "object") process.exit(2);
+                for (const [k, v] of Object.entries(c)) {
+                    if (!(k === "registry" || /^@[^:]+:registry$/.test(k)) || typeof v !== "string") continue;
+                    let u;
+                    try { u = new URL(v.trim()); } catch { continue; }
+                    if (u.protocol !== "http:") continue;
+                    const h = u.hostname.toLowerCase();
+                    if (hosts.has(h) || hosts.has(h + ":" + (u.port || "80"))) process.exit(0);
+                }
+                process.exit(1);
+            });' 2>/dev/null
+        _nni_one=$?
+        [ "$_nni_one" -eq 1 ] || { _nni_rc=$_nni_one; break; }
+        IFS='
+'
+    done
+    IFS="$_nni_old_ifs"
+    return "$_nni_rc"
+}
+# npm_project_pnpm_problem <hosts>: for a tree pnpm may install. pnpm cannot
+# be asked (the image's pnpm is a corepack shim that downloads pnpm first),
+# so its settings files are read here, and only in their plainest form:
+# a pnpm-workspace.yaml may hold only a packages: list of plain entries, and
+# a .npmrc only key=value lines of printable ASCII with no \, {, }, ?, $ or
+# quote in the key and no \, {, }, ? or $ in the value (blank lines and ;
+# or # comments aside), and none of use-node-version, node-version or
+# node-mirror*. Prints the reason the npm user config is not used,
+# or nothing:
+#   project-pnpm-unverified           a file holds anything else
+#   project-npmrc-insecure-registry   a registry or @scope:registry over
+#                                     http:// for one of the hosts
+#   project-pnpm-tls                  ca or cafile, also for one registry
+#                                     (//host/:ca, //host/:cafile), or the
+#                                     same in pnpm_config_* of the environment
+npm_project_pnpm_problem() {
+    { npm_project_files | while IFS= read -r _npq_f; do
+          case "$_npq_f" in *.yaml) printf 'Y\n' ;; *) printf 'N\n' ;; esac
+          tr '\r' '\n' < "$_npq_f" 2>/dev/null | sed 's/^/L/'
+      done
+      env | LC_ALL=C grep -i '^pnpm_config_' | sed 's/^/E/'
+    } | LC_ALL=C awk -v hosts="$1" '
+        # The host of an http URL as a URL parser reads it: tabs dropped, any
+        # number of / or \ after "http:" (http:host/ and http:/host/ too).
+        function host_of(v,  h) {
+            v = tolower(v); gsub(/\t/, "", v); sub(/^[ ]+/, "", v)
+            if (substr(v, 1, 5) != "http:") return ""
+            h = substr(v, 6); sub(/^[\/\\]+/, "", h); sub(/[\/\\?#].*$/, "", h); sub(/^[^@]*@/, "", h); return h
+        }
+        function wanted(h,  b) { if (h == "") return 0; b = h; sub(/:[0-9]+$/, "", b); return (h in want) || (b in want) || ((b ":80") in want) }
+        function found(r) { if (r == "project-npmrc-insecure-registry" || best == "") best = r; else if (r == "project-pnpm-unverified" && best == "project-pnpm-tls") best = r }
+        BEGIN {
+            sq = sprintf("%c", 39); dq = "\""
+            n = split(hosts, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1
+            best = ""
+        }
+        /^Y$/ { kind = "yaml"; next }
+        /^N$/ { kind = "npmrc"; next }
+        /^E/ {
+            line = substr($0, 2); eq = index(line, "="); k = tolower(substr(line, 1, eq - 1)); v = substr(line, eq + 1)
+            gsub(/-/, "_", k)
+            if (k ~ /^pnpm_config_(ca|cafile)$/ && v != "") found("project-pnpm-tls")
+            if (k ~ /^pnpm_config_(use_node_version|node_version|node_mirror)/) found("project-pnpm-unverified")
+            if (k ~ /registr/ && wanted(host_of(v))) found("project-npmrc-insecure-registry")
+            next
+        }
+        {
+            line = substr($0, 2)
+            if (line ~ /[^\t -~]/) { found("project-pnpm-unverified"); next }
+            if (line ~ /^[ \t]*$/) next
+            if (kind == "yaml") {
+                if (line ~ /^[ \t]*#/ || line ~ /^packages:[ \t]*$/) next
+                if (line ~ /^[ \t]+-[ \t]+[A-Za-z0-9._\/][A-Za-z0-9._\/*+@-]*[ \t]*$/) next
+                q = "^[ \t]+-[ \t]+(" sq "[A-Za-z0-9._/*+@! -]*" sq "|" dq "[A-Za-z0-9._/*+@! -]*" dq ")[ \t]*$"
+                if (line ~ q) next
+                found("project-pnpm-unverified"); next
+            }
+            if (line ~ /^[ \t]*[;#]/) next
+            eq = index(line, "=")
+            if (!eq) { found("project-pnpm-unverified"); next }
+            key = substr(line, 1, eq - 1); value = substr(line, eq + 1)
+            sub(/^[ \t]+/, "", key); sub(/[ \t]+$/, "", key)
+            if (key !~ /^[A-Za-z0-9@\/:._-]+$/ || value ~ /[\\{}?$]/) { found("project-pnpm-unverified"); next }
+            sub(/^[ \t]+/, "", value)
+            f = substr(value, 1, 1)
+            if (f == dq || f == sq) {
+                sub(/[ \t]+$/, "", value)
+                if (length(value) < 2 || substr(value, length(value)) != f) { found("project-pnpm-unverified"); next }
+                value = substr(value, 2, length(value) - 2)
+            } else { sub(/[;#].*$/, "", value); sub(/[ \t]+$/, "", value) }
+            k = tolower(key)
+            # Settings that have pnpm download and run a Node.js of their choosing.
+            if (k ~ /^(use-node-version|node-version|node-mirror)/) { found("project-pnpm-unverified"); next }
+            if (k == "ca" || k == "cafile" || k ~ /:(ca|cafile)$/) found("project-pnpm-tls")
+            if ((k == "registry" || k ~ /^@[^:\/]+:registry$/) && wanted(host_of(value))) found("project-npmrc-insecure-registry")
+        }
+        END { print best }'
+}
+# While the npm user config is applied, the project's own settings must not
+# weaken TLS or send the requests that carry its credentials elsewhere. npm
+# ranks npm_config_* in its environment above the project's .npmrc, and pnpm
+# ranks pnpm_config_* above pnpm-workspace.yaml and .npmrc, so both get, for
+# every scan the file is applied to and whatever the project's files say:
+# strict-ssl=true; proxy and https-proxy null, which has them take
+# HTTPS_PROXY, HTTP_PROXY and NO_PROXY from the environment (the caller's
+# proxy) as without a setting; noproxy the caller's NO_PROXY, else ".invalid",
+# which matches no host (an empty value would leave the project's in place);
+# cafile a bundle of the CAs the scan trusts (SSL_CERT_FILE, which holds
+# BOMLENS_EXTRA_CA_CERTS, else the system bundle, with NODE_EXTRA_CA_CERTS
+# added), which npm uses in place of a project's ca. pnpm takes cafile only
+# from .npmrc files, never from its environment, so a project's own ca or
+# cafile cannot be replaced for pnpm. With that environment in place the
+# file is still not used (ignored) when npm resolves, in the project, a
+# registry or @scope:registry over http:// for a host the file holds
+# credentials for (project-npmrc-insecure-registry), or does not report what
+# it resolves (project-npm-unresolved); when pnpm may install the tree and its
+# files set ca or cafile (project-pnpm-tls), name such a host over http://, or
+# hold anything stage 1 does not read with certainty (project-pnpm-unverified);
+# or when the image has no CA bundle (no-ca-bundle). Stage 1 may still run the
+# project's own build code, as with Maven and Gradle builds, which can read the
+# file. The log names the project's keys, never their values.
+NPM_USERCONFIG_FILE="$SETTINGS_ROOT/npm/npmrc"
+NPM_USERCONFIG_REFUSED=""
+NPM_USERCONFIG_IGNORED=""
+NPM_CA_BUNDLE=""
+if [ -f "$NPM_USERCONFIG_FILE" ] && [ -r "$NPM_USERCONFIG_FILE" ]; then
+    NPM_USERCONFIG_REFUSED="$(npm_userconfig_problem "$NPM_USERCONFIG_FILE")"
+    if [ -n "$NPM_USERCONFIG_REFUSED" ]; then
+        log "npm: WARN: the mounted npm user config is refused and not used ($NPM_USERCONFIG_REFUSED); it may hold only //host/ credentials, an https registry, @scope:registry and resolution settings"
+    else
+        _nug_hosts="$(npm_userconfig_hosts "$NPM_USERCONFIG_FILE" | tr '\n' ' ')"
+        _nug_base=""
+        for _nug_f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+                /etc/ssl/ca-bundle.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/cert.pem; do
+            if [ -n "$_nug_f" ] && [ -f "$_nug_f" ] && [ -r "$_nug_f" ] && [ -s "$_nug_f" ]; then _nug_base="$_nug_f"; break; fi
+        done
+        if [ -n "$_nug_base" ] && NPM_CA_BUNDLE="$(mktemp "${TMPDIR:-/tmp}/bomlens-npm-ca.XXXXXX" 2>/dev/null)" \
+           && { cat "$_nug_base"; echo; if [ -n "${NODE_EXTRA_CA_CERTS:-}" ] && [ -r "$NODE_EXTRA_CA_CERTS" ]; then cat "$NODE_EXTRA_CA_CERTS"; fi; } > "$NPM_CA_BUNDLE" 2>/dev/null; then
+            _nug_np="${NO_PROXY:-${no_proxy:-}}"
+            [ -n "$_nug_np" ] || _nug_np=".invalid"
+            NPM_CONFIG_USERCONFIG="$NPM_USERCONFIG_FILE"
+            NPM_CONFIG_STRICT_SSL=true; NPM_CONFIG_PROXY=null; NPM_CONFIG_HTTPS_PROXY=null
+            NPM_CONFIG_NOPROXY="$_nug_np"; NPM_CONFIG_CAFILE="$NPM_CA_BUNDLE"
+            export NPM_CONFIG_USERCONFIG NPM_CONFIG_STRICT_SSL NPM_CONFIG_PROXY NPM_CONFIG_HTTPS_PROXY NPM_CONFIG_NOPROXY NPM_CONFIG_CAFILE
+            pnpm_config_strict_ssl=true; pnpm_config_proxy=null; pnpm_config_http_proxy=null; pnpm_config_https_proxy=null
+            pnpm_config_no_proxy="$_nug_np"; pnpm_config_noproxy="$_nug_np"
+            export pnpm_config_strict_ssl pnpm_config_proxy pnpm_config_http_proxy pnpm_config_https_proxy pnpm_config_no_proxy pnpm_config_noproxy
+            # With that environment in place, what npm resolves, then for a
+            # tree pnpm may install what its files say.
+            npm_project_npm_insecure "$_nug_hosts"
+            case $? in
+                0) NPM_USERCONFIG_IGNORED=project-npmrc-insecure-registry ;;
+                2) NPM_USERCONFIG_IGNORED=project-npm-unresolved ;;
+                *) if npm_project_pnpm_used; then NPM_USERCONFIG_IGNORED="$(npm_project_pnpm_problem "$_nug_hosts")"; fi ;;
+            esac
+        else
+            [ -z "$NPM_CA_BUNDLE" ] || rm -f "$NPM_CA_BUNDLE"
+            NPM_CA_BUNDLE=""
+            NPM_USERCONFIG_IGNORED=no-ca-bundle
+        fi
+        case "$NPM_USERCONFIG_IGNORED" in
+            "") log "npm: using the mounted npm user config (NPM_CONFIG_USERCONFIG)"
+                _nug_keys="$(npm_project_guarded_keys)"
+                [ -z "$_nug_keys" ] || log "npm: the project's .npmrc or pnpm-workspace.yaml sets $_nug_keys; while the mounted npm user config is applied, stage 1 sets strict-ssl=true, the proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY, and for npm the CA bundle the scan trusts in their place"
+                ;;
+            *)  unset NPM_CONFIG_USERCONFIG NPM_CONFIG_STRICT_SSL NPM_CONFIG_PROXY NPM_CONFIG_HTTPS_PROXY NPM_CONFIG_NOPROXY NPM_CONFIG_CAFILE \
+                    pnpm_config_strict_ssl pnpm_config_proxy pnpm_config_http_proxy pnpm_config_https_proxy pnpm_config_no_proxy pnpm_config_noproxy
+                [ -z "$NPM_CA_BUNDLE" ] || rm -f "$NPM_CA_BUNDLE"
+                NPM_CA_BUNDLE=""
+                case "$NPM_USERCONFIG_IGNORED" in
+                    project-npmrc-insecure-registry) _nug_why="the project's settings name a registry it holds credentials for over http://" ;;
+                    project-npm-unresolved) _nug_why="npm did not report the settings it resolves in the project" ;;
+                    project-pnpm-tls) _nug_why="the project sets ca or cafile for pnpm, which pnpm would use in place of the CAs the scan trusts" ;;
+                    project-pnpm-unverified) _nug_why="pnpm may install the tree, and a .npmrc or pnpm-workspace.yaml of the project holds settings stage 1 does not read with certainty" ;;
+                    *) _nug_why="this image has no CA bundle to give npm in place of a project's own" ;;
+                esac
+                log "npm: WARN: the mounted npm user config is not used ($NPM_USERCONFIG_IGNORED): $_nug_why"
+                ;;
+        esac
+    fi
+fi
+
+# The record of the mounted settings files (caller_config_set above). Maven's
+# are applied here, for every Maven stage 1 runs, or are not used when the
+# tree has no pom.xml or Gradle was chosen over Maven; Gradle's wait for the
+# Gradle step (not-reached until then), or are not used when the tree has no
+# root Gradle build for that step to copy them for. The npm user config is
+# applied when the tree has a package.json (outside node_modules), and is
+# refused with the reason its check gave.
+rm -f "$CALLER_CONFIG_FILE" "$CALLER_CONFIG_FILE.tmp" 2>/dev/null
+CALLER_CONFIG_STATE="$(mktemp "${TMPDIR:-/tmp}/bomlens-caller-config.XXXXXX" 2>/dev/null)" || CALLER_CONFIG_STATE=""
+if [ -n "$CALLER_CONFIG_STATE" ]; then
+    _cc_gradle_build=""
+    if { [ -f build.gradle ] || [ -f build.gradle.kts ] || [ -f settings.gradle ] || [ -f settings.gradle.kts ]; } \
+       && [ "$BUILD_TOOL_CHOSEN" != maven ]; then
+        _cc_gradle_build=1
+    fi
+    _cc_maven_build=""
+    if [ "$BUILD_TOOL_CHOSEN" != gradle ] \
+       && [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o -type f -name pom.xml -print 2>/dev/null | head -1)" ]; then
+        _cc_maven_build=1
+    fi
+    _cc_npm_build=""
+    if [ -n "$(find . \( -name .git -o -name node_modules \) -prune -o -type f -name package.json -print 2>/dev/null | head -1)" ]; then
+        _cc_npm_build=1
+    fi
+    for _cc_role in $CALLER_CONFIG_ROLES; do
+        case "$_cc_role" in
+            maven-settings) _cc_p="$SETTINGS_ROOT/m2/settings.xml" ;;
+            maven-settings-security) _cc_p="$SETTINGS_ROOT/m2/settings-security.xml" ;;
+            gradle-properties) _cc_p="$SETTINGS_ROOT/gradle/gradle.properties" ;;
+            gradle-init-script) _cc_p="$SETTINGS_ROOT/gradle/init.gradle" ;;
+            gradle-init-script-kts) _cc_p="$SETTINGS_ROOT/gradle/init.gradle.kts" ;;
+            gradle-init) _cc_p="$SETTINGS_ROOT/gradle/init.d" ;;
+            npm-userconfig) _cc_p="$NPM_USERCONFIG_FILE" ;;
+        esac
+        if [ "$_cc_role" = gradle-init ]; then
+            # A folder: one entry per file in it.
+            [ -e "$_cc_p" ] || { caller_config_declared "$_cc_role" && caller_config_set "$_cc_role" "" not_found; continue; }
+            if [ ! -d "$_cc_p" ] || [ ! -r "$_cc_p" ] || [ ! -x "$_cc_p" ]; then
+                caller_config_set "$_cc_role" "" unreadable "$([ -d "$_cc_p" ] && echo no-read-permission || echo not-a-folder)"
+                continue
+            fi
+            _cc_n=0
+            for _cc_f in "$_cc_p"/*; do
+                # Gradle runs the *.gradle and *.gradle.kts files of init.d
+                # and nothing in a folder below it.
+                [ -e "$_cc_f" ] && [ ! -d "$_cc_f" ] || continue
+                case "$_cc_f" in *.gradle|*.gradle.kts) ;; *) continue ;; esac
+                _cc_n=$((_cc_n + 1))
+                _cc_rel="init.d/${_cc_f##*/}"
+                caller_config_split "$(caller_config_file_status "$_cc_f")"
+                if [ -n "$_cc_s" ]; then caller_config_set "$_cc_role" "$_cc_rel" "$_cc_s" "$_cc_r"
+                elif [ -n "$_cc_gradle_build" ]; then caller_config_set "$_cc_role" "$_cc_rel" ignored not-reached
+                else caller_config_set "$_cc_role" "$_cc_rel" not_used no-gradle-build
+                fi
+            done
+            [ "$_cc_n" -gt 0 ] || ! caller_config_declared "$_cc_role" || caller_config_set "$_cc_role" "" not_found empty-folder
+            continue
+        fi
+        caller_config_split "$(caller_config_file_status "$_cc_p")"
+        if [ "$_cc_s" = not_found ]; then
+            caller_config_declared "$_cc_role" && caller_config_set "$_cc_role" "" not_found
+        elif [ -n "$_cc_s" ]; then
+            caller_config_set "$_cc_role" "" "$_cc_s" "$_cc_r"
+        else
+            case "$_cc_role" in
+                maven-*) if [ -n "$_cc_maven_build" ]; then caller_config_set "$_cc_role" "" applied
+                         else caller_config_set "$_cc_role" "" not_used no-maven-build; fi ;;
+                npm-userconfig)
+                    if [ -n "$NPM_USERCONFIG_REFUSED" ]; then caller_config_set "$_cc_role" "" refused "$NPM_USERCONFIG_REFUSED"
+                    elif [ -n "$NPM_USERCONFIG_IGNORED" ]; then caller_config_set "$_cc_role" "" ignored "$NPM_USERCONFIG_IGNORED"
+                    elif [ -n "$_cc_npm_build" ]; then caller_config_set "$_cc_role" "" applied
+                    else caller_config_set "$_cc_role" "" not_used no-npm-build; fi ;;
+                *) if [ -n "$_cc_gradle_build" ]; then caller_config_set "$_cc_role" "" ignored not-reached
+                   else caller_config_set "$_cc_role" "" not_used no-gradle-build; fi ;;
+            esac
+        fi
+    done
+    caller_config_enforce not-reached
 fi
 
 # The user's own Maven local repository (the maven-repository role), mounted
@@ -1504,8 +2566,8 @@ MAVEN_DUPLICATE_ERROR='^\[ERROR\].*dependenc[^ ]*\.dependency.*must be unique'
 maven_resolve_jars() {
     : > "$_mvn_list"
     _mvn_rc=0
-    # shellcheck disable=SC2086 # MAVEN_SETTINGS_ARGS is a list of options
-    run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" "$@" -q -B --fail-never $MAVEN_SETTINGS_ARGS \
+    # shellcheck disable=SC2086 # MAVEN_SETTINGS_ARGS and MAVEN_USER_ARGS are lists of options
+    run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" "$@" -q -B --fail-never $MAVEN_SETTINGS_ARGS $MAVEN_USER_ARGS \
         "$MAVEN_DEPENDENCY_PLUGIN:resolve" -DoutputFile="$_mvn_list" -DappendOutput=true \
         >"$_mvn_err" 2>&1 || _mvn_rc=$?
 }
@@ -1720,7 +2782,9 @@ maven_fetch_fallback() {
         _mf_pwd=$(pwd)
         if cd "$MAVEN_FALLBACK_DIR"; then
             # shellcheck disable=SC2086 # MAVEN_SETTINGS_ARGS is a list of options
-            run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" mvn -q -B ${_mf_offline:+-o} $MAVEN_SETTINGS_ARGS \
+            # The caller's -P or -pl names nothing outside the project, so MAVEN_ARGS
+            # goes without them here.
+            run_supervised_timeout "$PREP_TIMEOUT_DEFAULT" env MAVEN_ARGS="$MAVEN_ARGS_NO_USER" mvn -q -B ${_mf_offline:+-o} $MAVEN_SETTINGS_ARGS \
                 "$MAVEN_DEPENDENCY_PLUGIN:copy" \
                 -Dartifact="org.apache.maven:apache-maven:$MAVEN_FALLBACK_VERSION:tar.gz:bin" \
                 -DoutputDirectory="$MAVEN_FALLBACK_DIR" >/dev/null 2>&1
@@ -2552,7 +3616,7 @@ if { [ -f build.gradle ] || [ -f build.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN"
         fi
     fi
     # The user's Gradle settings, before the first Gradle run.
-    gradle_settings_copy
+    gradle_settings_link
     # The wrapper's Gradle from the mounted wrapper folder (see the gradle
     # user cache above).
     if [ -n "${GRADLE_OFFLINE_ARG:-}" ]; then gradle_wrapper_offline; else gradle_wrapper_online; fi
@@ -2723,18 +3787,20 @@ ARTIFACTS_GRADLE
 fi
 
 # A root Gradle build that did not reach the Gradle step above (no gradle
-# command; cdxgen may still run ./gradlew) gets the settings copied here.
+# command; cdxgen may still run ./gradlew) gets the settings here.
 if { [ -f build.gradle ] || [ -f build.gradle.kts ] || [ -f settings.gradle ] || [ -f settings.gradle.kts ]; } && [ "$BUILD_TOOL_CHOSEN" != maven ]; then
-    gradle_settings_copy
+    gradle_settings_link
 fi
 
 # cdxgen reads the POMs Gradle downloaded (licenses when its own POM request
 # fails) from $HOME/.gradle unless GRADLE_CACHE_DIR or GRADLE_USER_HOME says
 # otherwise, while Gradle uses the account's home (/root, where the CLI mounts
 # BomLens's Gradle cache) and HOME is /tmp/sbomhome. So it is pointed at
-# Gradle's own cache. A GRADLE_CACHE_DIR the caller set is kept.
+# Gradle's own cache, the home itself rather than this scan's links to it
+# (gradle_settings_link). A GRADLE_CACHE_DIR the caller set is kept.
 if [ -z "${GRADLE_CACHE_DIR:-}" ]; then
     _gcd_home="${GRADLE_USER_HOME:-}"
+    [ -z "${GRADLE_SETTINGS_OVERLAY:-}" ] || _gcd_home="$GRADLE_SETTINGS_HOME"
     if [ -z "$_gcd_home" ]; then
         _gcd_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
         _gcd_home="${_gcd_acct:-/root}/.gradle"
@@ -9684,61 +10750,9 @@ EOF
     rm -f "$_rch_runs" "$_rch_err1"
 fi
 
-# --- cache hand-back helpers ------------------------------------------------
-# cache_chown_has_effect DIR: probe whether a chown to HOST_UID:HOST_GID in DIR
-# sticks. Makes a scratch file in DIR, chowns it, reads the owner back, removes
-# it. Returns 0 when the owner changed, 1 when it did not (a mount that keeps
-# its own owner mapping, a non-root user), and 0 as well when the probe cannot
-# be run (no scratch file, no stat), so an unclear case keeps the hand-back.
-cache_chown_has_effect() {
-    _cp_f=$(mktemp "$1/.bomlens-chown-probe.XXXXXX" 2>/dev/null) || return 0
-    chown "${HOST_UID}:${HOST_GID}" "$_cp_f" 2>/dev/null
-    _cp_o=$(stat -c '%u:%g' "$_cp_f" 2>/dev/null || stat -f '%u:%g' "$_cp_f" 2>/dev/null)
-    rm -f "$_cp_f"; _cp_f=""
-    [ -n "$_cp_o" ] || return 0
-    [ "$_cp_o" = "${HOST_UID}:${HOST_GID}" ]
-}
-# cache_handback_wanted DIR MOUNTINFO: should DIR be walked and chowned? No when
-# it is not a mount point listed in MOUNTINFO (the cache was not mounted),
-# when HOST_UID and HOST_GID are both 0 (root is already the owner the host wants), or when the
-# probe shows chown has no effect there. Yes otherwise.
-cache_handback_wanted() {
-    [ -d "$1" ] && [ -r "$2" ] || return 1
-    awk -v p="$1" '$5 == p { f = 1 } END { exit !f }' "$2" 2>/dev/null || return 1
-    [ "${HOST_UID:-0}" != 0 ] || [ "${HOST_GID:-0}" != 0 ] || return 1
-    cache_chown_has_effect "$1"
-}
-# userns_remapped: the same check as owner-handback.sh in the post-process
-# image (this script runs alone in a language image, so it carries a copy).
-userns_remapped() {
-    _um_f="${BOMLENS_UID_MAP:-/proc/self/uid_map}"
-    [ -r "$_um_f" ] || return 1
-    awk '$1 == 0 { f = ($2 != 0) } END { exit !f }' "$_um_f" 2>/dev/null
-}
-# --- end cache hand-back helpers --------------------------------------------
 
-# Hand the build tree back to the host user. This image runs as root (-u 0:0),
-# so the build steps above (npm install, cargo/go fetch, the bom write) leave
-# root-owned files in the mounted source dir. On Linux the host user then cannot
-# clean its own project folder or the git/zip ingestion temp dir. HOST_UID/GID
-# arrive via `docker run -e`; best-effort, never fail the prep on this.
+# Hand the build tree back to the host user (prep_handback, with the helpers
+# above).
 gradle_settings_remove
-# In a user namespace (rootless engine, userns-remap) a chown to HOST_UID would
-# give the tree to a subordinate uid (owner-handback.sh).
-if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] && userns_remapped; then
-    echo "[INFO] This container runs in a user namespace (a rootless engine or userns-remap): the project folder's ownership is left as the engine maps it." >&2
-elif [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ]; then
-    chown -R "${HOST_UID}:${HOST_GID}" "$SRC" 2>/dev/null || true
-    # The Maven and Gradle caches are host folders too (cache-maven,
-    # cache-gradle): hand back what this run wrote there. Only a mounted one,
-    # and only the files not already the host user's. A mount where a chown
-    # from in here does not change the owner the host sees is left alone
-    # (cache_handback_wanted).
-    _co_acct="$( (getent passwd "$(id -u)" 2>/dev/null || true) | cut -d: -f6)"
-    for _co_d in "$HOME/.m2" "${_co_acct:-/root}/.gradle"; do
-        cache_handback_wanted "$_co_d" /proc/self/mountinfo || continue
-        find "$_co_d" \( ! -user "$HOST_UID" -o ! -group "$HOST_GID" \) \
-            -exec chown -h "${HOST_UID}:${HOST_GID}" {} + 2>/dev/null || true
-    done
-fi
+prep_handback
 exit "${rc:-0}"

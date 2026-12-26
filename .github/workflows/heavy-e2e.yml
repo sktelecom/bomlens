@@ -88,6 +88,13 @@ jobs:
             type=gha,scope=web-e2e-cpe-index
             type=gha,scope=cpe-index
 
+      # The image's scanoss-py interpreter and library with a transport that answers with redirects.
+      # A missing client fails here instead of skipping.
+      - name: SCANOSS key headers on redirects (image client)
+        run: >-
+          docker run --rm --entrypoint bash -e SCANOSS_TEST_REQUIRED=true -e SBOM_LIB=/usr/local/lib/sbom
+          -v "$PWD/tests:/tests:ro" bomlens-e2e:ci /tests/test-scanoss-redirect.sh
+
       # Only the CPE index stage is written to the cache (its own scope, about
       # 180 MB), so the much larger image layers do not fill the repository's
       # cache quota. The stage is already in this builder from the step above,
@@ -118,6 +125,18 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      # A GitHub-hosted runner does not have room for the scanner image, the
+      # cdxgen language images and the Gradle images together. Remove the
+      # preinstalled toolchains this job does not use. Self-hosted runners skip it.
+      - name: Free disk space (GitHub-hosted runners)
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          docker image prune -af
+          df -h /
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3

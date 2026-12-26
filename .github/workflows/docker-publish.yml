@@ -355,7 +355,7 @@ jobs:
         run: trivy config --quiet --format sarif --output trivy-config.sarif --exit-code 0 ./docker
       - name: Upload Dockerfile scan results
         if: github.event_name != 'pull_request'
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         with:
           sarif_file: 'trivy-config.sarif'
           category: trivy-config
@@ -370,7 +370,7 @@ jobs:
         run: trivy image --quiet --format sarif --output trivy-image.sarif --exit-code 0 "${REGISTRY}/${OWNER}/bomlens@${DIGEST}"
       - name: Upload image scan results
         if: steps.flags.outputs.push == 'true'
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         with:
           sarif_file: 'trivy-image.sarif'
           category: trivy-image
@@ -613,7 +613,7 @@ jobs:
         run: trivy image --quiet --scanners vuln --ignore-unfixed --format sarif --output trivy-image-firmware.sarif --exit-code 0 "${REGISTRY}/${OWNER}/bomlens-firmware@${DIGEST}"
       - name: Upload firmware image scan results
         if: steps.flags.outputs.push == 'true'
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         with:
           sarif_file: 'trivy-image-firmware.sarif'
           category: trivy-image-firmware
@@ -765,7 +765,7 @@ jobs:
         run: trivy image --quiet --scanners vuln --ignore-unfixed --format sarif --output trivy-image-aibom.sarif --exit-code 0 "${REGISTRY}/${OWNER}/bomlens-aibom@${DIGEST}"
       - name: Upload AIBOM image scan results
         if: steps.flags.outputs.push == 'true'
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         with:
           sarif_file: 'trivy-image-aibom.sarif'
           category: trivy-image-aibom
@@ -779,11 +779,11 @@ jobs:
     needs: build-cpe-index
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     # `grype db update` downloads a ~1.8 GB DB at build time, once per
-    # platform. Measured multi-arch build time: ~23 min. Plus ~2 min for the
-    # arm64 tool/scan smoke test below and the re-pulls (syft attest, Trivy
-    # scan) against a ~0.7 GB compressed image. 60 min is roughly double the
-    # observed worst case.
-    timeout-minutes: 60
+    # platform. Measured over the last releases: the multi-arch build takes 21
+    # to 40 min, the arm64 tool/scan smoke test below 11 to 18, and the re-pulls
+    # (syft attest, Trivy scan) of a ~0.7 GB compressed image a few more. 90 min
+    # leaves room above the slowest of each together.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -943,7 +943,7 @@ jobs:
         run: trivy image --quiet --scanners vuln --ignore-unfixed --format sarif --output trivy-image-deep-cve.sarif --exit-code 0 "${REGISTRY}/${OWNER}/bomlens-deep-cve@${DIGEST}"
       - name: Upload deep-cve image scan results
         if: steps.flags.outputs.push == 'true'
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         with:
           sarif_file: 'trivy-image-deep-cve.sarif'
           category: trivy-image-deep-cve
@@ -1116,7 +1116,7 @@ jobs:
         run: trivy image --quiet --scanners vuln --ignore-unfixed --format sarif --output trivy-image-deep-license.sarif --exit-code 0 "${REGISTRY}/${OWNER}/bomlens-deep-license@${DIGEST}"
       - name: Upload deep-license image scan results
         if: steps.flags.outputs.push == 'true'
-        uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
         with:
           sarif_file: 'trivy-image-deep-license.sarif'
           category: trivy-image-deep-license

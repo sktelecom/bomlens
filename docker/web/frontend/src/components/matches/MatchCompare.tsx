@@ -19,7 +19,7 @@ import { useFormatNumber } from "@/lib/format";
 import { languageForPath, splitHighlightedLines } from "@/lib/highlight";
 import { highlightSource } from "@/lib/highlight-runtime";
 import { compareRows, regionSpans, regionsOf, safeUrl, textLines } from "@/lib/matches";
-import type { MatchSource } from "@/lib/matchSource";
+import { type MatchSource, originFailureKey } from "@/lib/matchSource";
 
 import { useMatchSource } from "./useMatchSource";
 
@@ -78,8 +78,6 @@ async function fetchedOriginal(source: MatchSource, itemId: string, file: number
   return got.ok ? got.text : { failed: got.code ?? "other" };
 }
 
-/** Why a fetch can fail, as the server names it; anything else reads "other". */
-const FETCH_ERRORS = ["page", "disabled", "offline", "upstream", "not_found", "too_large", "hash_mismatch", "blocked", "busy"];
 /** Failures that asking again cannot change. */
 const FINAL_ERRORS = ["page", "disabled", "too_large", "hash_mismatch", "blocked"];
 
@@ -418,7 +416,7 @@ export function MatchCompare({
   const omitted = (why: MatchTextOmitted | null) => t(`matches.compare.omitted.${why ?? "unreadable"}`);
   const reason = file.originKey
     ? t("matches.compare.fetch.stored")
-    : t(`matches.compare.fetch.${FETCH_ERRORS.includes(failure ?? "") ? failure : "other"}`);
+    : t(originFailureKey(failure));
   const retry = () => {
     setAttempt((n) => n + 1);
     // The button goes away with the card; keep the focus on the comparison.

@@ -139,8 +139,12 @@ export function hasActiveFilters(f: ComponentFilters): boolean {
   );
 }
 
+// One collator for every comparison: building one per call makes sorting tens of
+// thousands of rows take seconds.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 function localeCompare(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+  return collator.compare(a, b);
 }
 
 /** Compare two components by the active sort key/direction (stable tiebreaks). */

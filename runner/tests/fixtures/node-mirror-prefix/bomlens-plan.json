@@ -1,7 +1,7 @@
 {
   "contract": {
     "name": "bomlens-engine-plan",
-    "version": "1.4.0"
+    "version": "1.6.0"
   },
   "engine": {
     "version": null,
@@ -250,6 +250,12 @@
         {
           "role": "gradle-init",
           "target": "/bomlens-settings/gradle/init.d",
+          "mode": "ro",
+          "optional": true
+        },
+        {
+          "role": "npm-userconfig",
+          "target": "/bomlens-settings/npm/npmrc",
           "mode": "ro",
           "optional": true
         }

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import errno
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -35,15 +36,22 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import backend as b
-from .errors import (BomLensError, ContainerStillRunning, EngineError, EngineWroteNoResult, PlanRejected,
+from .errors import (BomLensError, ContainerStillRunning, ContractError, EngineError, EngineWroteNoResult, PlanRejected,
                      PolicyError, ScanCancelled, ScanTimedOut)
 from .images import _split, check_image, image_target, require_allowed
-from .manifest import MANIFEST_NAME, EngineResult, load_manifest
-from .plan import (PLAN_FILE, PLAN_FILES_DIR, PROXY_ENV_NAMES, STAGE_PASSTHROUGH_ALLOWED, Plan, Stage,
-                   is_registry_env, load_plan)
-from .policy import IMAGE_SCAN_NAMES, RUNNER_OWNED, SCAN_OPTION_NAMES, RunnerPolicy
+from .manifest import MANIFEST_NAME, CallerConfig, EngineResult, load_manifest
+from .masking import LogMasker, secret_values_from_docker_config, secret_values_from_settings
+from .plan import (CONFIG_REPORT_ROLES, PLAN_FILE, PLAN_FILES_DIR, PROXY_ENV_NAMES, STAGE_PASSTHROUGH_ALLOWED, Plan,
+                   Stage, is_registry_env, load_plan)
+from .policy import IMAGE_SCAN_NAMES, RUNNER_OWNED, SCAN_OPTION_NAMES, RunnerPolicy, SecretRef
 
 STAGE1_LOG_NAME = "bomlens-stage1.log"
+# What stage 1 did with the caller's settings files (build-prep.sh writes it;
+# the runner does for a stage 1 that never started). Stage 2 reads it into the
+# manifest's caller_config.
+STAGE1_CONFIG_NAME = "bomlens-stage1-config.json"
+# How a backend's start_error says the volumes were not set up (kubernetes.py).
+MOUNT_PROBLEM = "(mount problem:"
 STAGE1_LOG_MAX = 2 * 1024 * 1024
 LINE_MAX = 64 * 1024
 LOG_BUDGET = 16 * 1024 * 1024
@@ -51,6 +59,10 @@ PLAN_FILE_MAX = 4 * 1024 * 1024
 TRIVY_DB_TARGET = "/trivy-db"
 GRYPE_DB_TARGET = "/grype-db"
 EXTRA_CA_TARGET = "/bomlens-ca/extra.pem"
+# Where an image scan mounts the caller's registry-auth file. syft and Trivy
+# read config.json in the folder DOCKER_CONFIG names, so the name is fixed.
+REGISTRY_AUTH_ROLE = "registry-auth"
+REGISTRY_AUTH_TARGET = "/bomlens-settings/registry/config.json"
 EXIT_NOT_RUN = 127
 
 _TRIVY_OFFLINE = {"TRIVY_SKIP_DB_UPDATE": "true", "TRIVY_SKIP_JAVA_DB_UPDATE": "true",
@@ -149,18 +161,27 @@ def read_plan_file(plan_dir: Path, rel: str) -> bytes:
 
 
 class _Log:
-    """Feeds a container's output to the caller and keeps its last 2 MiB."""
+    """Feeds a container's output to the caller and keeps its last 2 MiB,
+    each line masked first (masking.py)."""
 
-    def __init__(self, on_log: OnLog | None, stage: str):
+    def __init__(self, on_log: OnLog | None, stage: str, mask: Callable[[str], str] | None = None):
         self.on_log, self.stage = on_log, stage
+        self.mask = mask
         self.sent = 0
         self.tail = bytearray()
 
     def __call__(self, line: str) -> None:
+        if self.mask is not None:
+            line = self.mask(line)
         data = line.encode("utf-8", "replace")
         self.tail += data + b"\n"
         if len(self.tail) > STAGE1_LOG_MAX:
             del self.tail[: len(self.tail) - STAGE1_LOG_MAX]
+            # From the next whole line: a cut line could start inside a
+            # "***" or a character.
+            start = self.tail.find(b"\n")
+            if 0 <= start < len(self.tail) - 1:
+                del self.tail[: start + 1]
         if self.on_log is None or self.sent >= LOG_BUDGET:
             return
         if len(data) > LINE_MAX:
@@ -199,6 +220,21 @@ class RunResult:
     dropped_plan_env: tuple[str, ...] = ()
 
     @property
+    def caller_config(self) -> CallerConfig | None:
+        """What stage 1 did with each settings file in caller_mounts (for an
+        image scan, what the engine did with registry-auth), from the
+        manifest; None when no settings file was mounted, or for an engine
+        before contract 1.5.0 (1.6.0 for an image scan)."""
+        return self.manifest.caller_config if self.manifest else None
+
+    @property
+    def image_read_error(self) -> str | None:
+        """For an image scan whose image could not be read, why:
+        registry-auth-denied, registry-tls, registry-unreachable, image-not-found,
+        archive-unreadable or read-failed (contract 1.6.0); None otherwise."""
+        return self.manifest.image_read_error if self.manifest else None
+
+    @property
     def contract_version(self) -> str | None:
         return self.manifest.contract_version if self.manifest else None
 
@@ -220,6 +256,8 @@ class RunResult:
             "detected_ecosystem": self.detected_ecosystem,
             "source_restored": self.source_restored,
             "stages": {k: vars(v).copy() for k, v in self.stages.items()},
+            "caller_config": self.caller_config.as_dict() if self.caller_config else None,
+            "image_read_error": self.image_read_error,
         }
 
 
@@ -248,6 +286,7 @@ class _Scan:
         # Set when a container could not be made to stop: nothing else may be
         # started on the same files after that.
         self.stuck = False
+        self.mask = _log_masker(policy, backend, self)
 
     def prepare(self) -> None:
         """Make scan_dir/bomlens fresh. Call after the backend removed leftovers."""
@@ -360,8 +399,10 @@ class _Scan:
             workdir=workdir, env=dict(env), mounts=tuple(m for m in mounts if m is not None), network=network,
             read_only_root=read_only_root, capabilities=tuple(self.policy.root_capabilities) if root else (),
             limits=self.policy.limits, timeout=timeout, labels=labels,
-            scratch_subpath=self.subpath(scratch), pull_timeout=self.policy.timeouts.pull)
-        log = _Log(self.on_log, stage)
+            scratch_subpath=self.subpath(scratch), pull_timeout=self.policy.timeouts.pull,
+            mount_timeout=self.policy.timeouts.mount if any(
+                m is not None and m.volume == b.VOLUME_SECRET for m in mounts) else None)
+        log = _Log(self.on_log, stage, self.mask)
         record = StageRecord(container=name, image=image, started_at=_now())
         try:
             outcome = self.backend.run(spec, log, cancel)
@@ -369,6 +410,9 @@ class _Scan:
             self.stuck = True
             raise
         record.ended_at = _now()
+        if outcome.start_error:
+            # A platform message can quote what it was given (an image or env).
+            outcome.start_error = self.mask(outcome.start_error)
         record.exit_code, record.oom_killed = outcome.exit_code, outcome.oom_killed
         record.timed_out, record.start_error = outcome.timed_out, outcome.start_error
         record.cancelled, record.evicted = outcome.cancelled, outcome.evicted
@@ -381,6 +425,76 @@ class _Scan:
         if outcome.cancelled:
             raise ScanCancelled("the scan was cancelled")
         return outcome, log, record
+
+
+def _log_masker(policy: RunnerPolicy, backend: b.Backend, scan: "_Scan") -> LogMasker:
+    """The masker for every container's output: the policy's values, the
+    credentials in the settings files the caller mounted from the workspace,
+    and, where the backend resolves them (Docker), the SecretRef values of
+    stage 1's env. A Secret the platform mounts or injects (Kubernetes) is
+    never seen here: list its value in log_mask_values."""
+    values = list(policy.log_mask_values)
+    paths = []
+    for role, source in policy.caller_mounts.items():
+        if role in CONFIG_REPORT_ROLES and isinstance(source, (str, os.PathLike)):
+            try:
+                paths.append(scan.confined(Path(source)))
+            except PolicyError:
+                continue
+    values += secret_values_from_settings(paths)
+    auth = policy.caller_mounts.get(REGISTRY_AUTH_ROLE)
+    if isinstance(auth, (str, os.PathLike)):
+        try:
+            values += secret_values_from_docker_config(scan.confined(Path(auth)))
+        except PolicyError:
+            pass
+    resolve = getattr(backend, "secret_for_masking", None)
+    if callable(resolve):
+        for value in policy.stage1_env.values():
+            if not isinstance(value, str) and hasattr(value, "key"):
+                try:
+                    secret = resolve(value)
+                except Exception:  # the masker must not stop the scan
+                    secret = None
+                if isinstance(secret, str):
+                    values.append(secret)
+    return LogMasker(values)
+
+
+def _config_roles(scan: "_Scan", s1: Stage | None) -> list[str]:
+    """The settings roles the caller mounts into stage 1, in contract order."""
+    mounted = {m.role for m in s1.mounts} if s1 is not None else set(CONFIG_REPORT_ROLES)
+    return [r for r in CONFIG_REPORT_ROLES if r in scan.policy.caller_mounts and r in mounted]
+
+
+def _write_unstarted_config(scan: "_Scan", out_dir: Path, roles: list[str], reason: str,
+                            start_error: str | None = None) -> None:
+    """The record for a stage 1 that never started: no settings file reached
+    it. Stage 2 puts it in the manifest, and fails the run when required.
+    When the platform gave stage 1 up as a mount problem, the roles mounted
+    from a Secret read mount-problem: the Secret or its key is one of the
+    causes to check."""
+    if not roles:
+        return
+    secret_roles = set(scan.policy.secret_mount_roles) if start_error and MOUNT_PROBLEM in start_error else set()
+    record = {"version": 1, "required": bool(scan.policy.require_caller_config),
+              "entries": [{"role": r, "status": "not_mounted",
+                           "reason": "mount-problem" if r in secret_roles else reason} for r in roles]}
+    write_new_file(out_dir / STAGE1_CONFIG_NAME, (json.dumps(record) + "\n").encode())
+
+
+def _check_required_config(result: RunResult, roles: list[str]) -> None:
+    """With require_caller_config, a run the engine did not fail must report
+    every settings role mounted as applied or not used. An engine before
+    contract 1.5.0 reports nothing, and is refused here rather than read as a
+    pass."""
+    if not roles or result.manifest is None or result.manifest.run_status == "failed":
+        return
+    cc = result.caller_config
+    reported = {e.role for e in cc.entries} if cc is not None else set()
+    if cc is None or not cc.required or cc.not_applied or any(r not in reported for r in roles):
+        raise ContractError("require_caller_config is set, and the engine did not fail the run although it "
+                            "reported no settings file as applied for every role mounted")
 
 
 def _stage_hook(on_stage: OnStage | None, name: str) -> None:
@@ -426,6 +540,10 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
     step; raising ScanCancelled from it (or cancel() turning true) stops the
     scan. on_log gets (stage, line) for every line a container prints.
     """
+    secret_roles = policy.secret_mount_roles
+    if secret_roles and not getattr(backend, "secret_mounts", False):
+        raise PolicyError(f"mount role {secret_roles[0]} comes from a Kubernetes Secret, which this backend "
+                          "does not mount; give a workspace path for it")
     backend.preflight()
     scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel)
     source = scan.confined(Path(source))
@@ -494,6 +612,7 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
             write_new_file(out_dir / STAGE1_LOG_NAME,
                            f"stage 1 did not run: the execution plan is unsupported "
                            f"({plan.reason or 'no reason given'})\n".encode())
+            _write_unstarted_config(scan, out_dir, _config_roles(scan, None), "plan-unsupported")
 
         # 3. Stage 2 -------------------------------------------------------
         _stage_hook(on_stage, "postprocess")
@@ -518,6 +637,13 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
                      "DEEP_CVE": "true" if policy.deep_cve else "false", **owner})
         if s1_reason:
             env2["BOMLENS_STAGE1_REASON"] = s1_reason
+        # Stage 2 decides required itself and does not trust the record stage 1
+        # wrote for it: the same two settings as for stage 1.
+        config_roles = _config_roles(scan, plan.stage(1) if plan.supported else None)
+        if config_roles:
+            env2["BOMLENS_CALLER_CONFIG_ROLES"] = " ".join(config_roles)
+        if policy.require_caller_config and config_roles:
+            env2["BOMLENS_REQUIRE_CALLER_CONFIG"] = "true"
         if policy.trivy_db is not None:
             env2.update({"TRIVY_CACHE_DIR": TRIVY_DB_TARGET, **_TRIVY_OFFLINE})
         if scan.grype_mount() is not None:
@@ -532,6 +658,8 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
             read_only_root=policy.read_only_root, root=False, timeout=policy.timeouts.stage2)
         result.stages["stage2"] = rec
         result.manifest = _require_result(out_dir, outcome, "stage 2")
+        if policy.require_caller_config:
+            _check_required_config(result, config_roles)
         return result
     finally:
         _reset_ownership(scan, source)
@@ -570,6 +698,13 @@ def _run_stage1(scan: _Scan, s1: Stage, source: Path, out_dir: Path, files_dir: 
     scan.trust_extra_ca(mounts, env1)
     if s1.mount("guard-state"):
         env1["BOMLENS_GUARD_ID"] = f"bomlens-{scan.scan_id}"
+    # The settings files mounted, so stage 1 reports one it cannot find, and
+    # whether one it cannot apply stops it.
+    roles = _config_roles(scan, s1)
+    if roles:
+        env1["BOMLENS_CALLER_CONFIG_ROLES"] = " ".join(roles)
+    if policy.require_caller_config and roles:
+        env1["BOMLENS_REQUIRE_CALLER_CONFIG"] = "true"
     image1 = f"{_split(s1.image)[0]}@{s1.image_digest}"
     run1 = dict(user=s1.user, entrypoint=s1.entrypoint, args=s1.args, workdir=s1.workdir, mounts=mounts,
                 read_only_root=policy.stage1_read_only_root, root=s1.user is None or s1.user.split(":")[0] == "0")
@@ -581,12 +716,16 @@ def _run_stage1(scan: _Scan, s1: Stage, source: Path, out_dir: Path, files_dir: 
         raise
     except EngineError as exc:
         # The Job could not even be created: stage 2 still runs, on no SBOM.
-        write_new_file(out_dir / STAGE1_LOG_NAME, f"stage 1 did not start: {exc}\n".encode())
-        result.stages["stage1"] = StageRecord(container="", image=image1, start_error=str(exc))
+        why = scan.mask(str(exc))
+        write_new_file(out_dir / STAGE1_LOG_NAME, f"stage 1 did not start: {why}\n".encode())
+        _write_unstarted_config(scan, out_dir, roles, "stage1-not-started", why)
+        result.stages["stage1"] = StageRecord(container="", image=image1, start_error=why)
         return EXIT_NOT_RUN, False, None
     result.stages["stage1"] = rec
     if outcome.start_error:
+        # scan.run masked it.
         write_new_file(out_dir / STAGE1_LOG_NAME, f"stage 1 did not start: {outcome.start_error}\n".encode())
+        _write_unstarted_config(scan, out_dir, roles, "stage1-not-started", outcome.start_error)
         return EXIT_NOT_RUN, False, None
     tail = bytes(log1.tail)
     if outcome.evicted:
@@ -628,7 +767,13 @@ def _stage1_mounts(scan: _Scan, s1: Stage, source: Path, out_dir: Path, files_di
         elif m.role == "guard-state":
             mounts.append(scan.ws(guard_dir, m.target, False))
         elif m.role in scan.policy.caller_mounts:
-            mounts.append(scan.ws(Path(scan.policy.caller_mounts[m.role]), m.target, m.read_only))
+            source = scan.policy.caller_mounts[m.role]
+            if isinstance(source, SecretRef):
+                # RunnerPolicy took a Secret only for a one-file settings
+                # role, which the plan check keeps read-only.
+                mounts.append(b.MountSpec.from_secret(m.target, source, m.role))
+            else:
+                mounts.append(scan.ws(Path(source), m.target, m.read_only))
     return mounts
 
 
@@ -636,6 +781,11 @@ def _restore(scan: _Scan, image: str, run1: dict, env1: dict, result: RunResult)
     """Put the source back after a killed stage 1. Runs even when the scan was
     cancelled: a cancelled scan must not leave the tree changed."""
     env = dict(env1, BOMLENS_GUARD_RESTORE_ONLY="1")
+    # The restore applies no settings file, so it reports and enforces none.
+    env.pop("BOMLENS_CALLER_CONFIG_ROLES", None)
+    env.pop("BOMLENS_REQUIRE_CALLER_CONFIG", None)
+    # The restore reads no settings file: a Secret key is not mounted into it.
+    run1 = dict(run1, mounts=[m for m in run1["mounts"] if m.volume != b.VOLUME_SECRET])
     try:
         outcome, _, rec = scan.run("cdxgen", "engine-restore", image, env=env, network=b.NETWORK_NONE,
                                    timeout=scan.policy.timeouts.restore, cancel=_never, **run1)
@@ -688,6 +838,16 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
     ref = image_target(target)
     if not policy.uid:
         raise PolicyError("an image scan runs as a non-root uid; set uid and gid")
+    auth = policy.caller_mounts.get(REGISTRY_AUTH_ROLE)
+    if isinstance(auth, SecretRef):
+        if not getattr(backend, "secret_mounts", False):
+            raise PolicyError(f"mount role {REGISTRY_AUTH_ROLE} comes from a Kubernetes Secret, which this backend "
+                              "does not mount; give a workspace path for it")
+        # The kubelet writes a Secret file for root, and for the Pod's
+        # fsGroup when there is one; the image scan runs as uid.
+        if not getattr(backend, "secret_group_read", False):
+            raise PolicyError(f"mount role {REGISTRY_AUTH_ROLE} comes from a Kubernetes Secret, which the image scan "
+                              "(a non-root uid) can read only through the Pod's fsGroup; set fs_group")
     backend.preflight()
     scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel)
     backend.remove_leftovers(scan_id)
@@ -705,6 +865,16 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
                 **scan.owner_env()})
     if policy.trivy_db is not None:
         env.update({"TRIVY_CACHE_DIR": TRIVY_DB_TARGET, **_TRIVY_OFFLINE})
+    # The registry credentials: a file mounted read-only, never a value in
+    # the env. The engine checks it, gives its folder to syft and Trivy as
+    # DOCKER_CONFIG for their reads of the image only, and reports it in
+    # caller_config.
+    if auth is not None:
+        mounts.append(b.MountSpec.from_secret(REGISTRY_AUTH_TARGET, auth, REGISTRY_AUTH_ROLE)
+                      if isinstance(auth, SecretRef) else scan.ws(Path(auth), REGISTRY_AUTH_TARGET, True))
+        env["BOMLENS_REGISTRY_AUTH_FILE"] = REGISTRY_AUTH_TARGET
+        if policy.require_caller_config:
+            env["BOMLENS_REQUIRE_CALLER_CONFIG"] = "true"
     outcome, _, rec = scan.run_or_cancel(
         "trivy", "engine-image", policy.images.engine.run_ref, user=scan.nonroot_user, workdir="/host-output",
         env=env, mounts=mounts,
@@ -713,4 +883,6 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
     if outcome.timed_out:
         raise ScanTimedOut("the image scan stopped at its time limit")
     result.manifest = _require_result(out_dir, outcome, "MODE=IMAGE")
+    if policy.require_caller_config and auth is not None:
+        _check_required_config(result, [REGISTRY_AUTH_ROLE])
     return result

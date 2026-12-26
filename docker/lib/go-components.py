@@ -13,7 +13,9 @@ which is not a module anyone can fetch: "stdlib" has no module path, and the
 golang purl type requires a namespace. The standard library is the Go project
 itself, published on GitHub as golang/go and tagged go1.25.5 for release
 1.25.5, so it is written as pkg:github/golang/go@go1.25.5. The name stays
-"stdlib" and the version takes the same tag form. A version that is not a Go
+"stdlib" and the version takes the same tag form. The purl the scanner wrote
+is kept on the component as the property bomlens:purl-alias, for consumers that
+join by the purl the vulnerability databases use. A version that is not a Go
 release (no digits in the release form) is left as it was. The vulnerability
 steps still match it as the standard library: scan-security.sh gives Trivy
 pkg:golang/stdlib@v1.25.5 and writes the purls it reports back in this form,
@@ -56,6 +58,7 @@ NO_VERSION = {"", "(devel)", "unknown"}
 # A pseudo-version of a module with no tag at all: v0.0.0-20260701150924-3c359d138227.
 UNTAGGED_PSEUDO = re.compile(r"^v0\.0\.0-(?:[0-9]+\.)?[0-9]{14}-[0-9a-f]{12}$")
 MAIN_PROP = "bomlens:go-main-module"
+ALIAS_PROP = "bomlens:purl-alias"
 
 
 def decode(value):
@@ -105,6 +108,12 @@ def rewrite_stdlib(bom):
             continue
         new = "pkg:github/golang/go@" + tag
         comp["purl"] = new
+        # The purl the vulnerability databases use, kept so a consumer that
+        # joins by it still can: the scanner's purl as it was, qualifiers too.
+        have = props(comp, ALIAS_PROP)
+        if purl not in have:
+            comp["properties"] = list(comp.get("properties") or []) + [
+                {"name": ALIAS_PROP, "value": purl}]
         comp["version"] = tag
         count += 1
         ref = comp.get("bom-ref")

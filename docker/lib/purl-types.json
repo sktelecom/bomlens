@@ -1,6 +1,6 @@
 {
-  "source": "https://github.com/package-url/purl-spec (types/<type>-definition.json)",
-  "retrieved": "2026-09-22",
+  "source": "https://github.com/package-url/purl-spec (types/<type>-definition.json), commit 7c32581565c36dcd5b84b01caf5593160a8225ea",
+  "retrieved": "2026-12-25",
   "note": "namespace: the namespace_definition.requirement each purl type declares (required / optional / prohibited). Regenerate from purl-spec when a type is added or its requirement changes.",
   "types": {
     "alpm": { "namespace": "required" },
@@ -31,6 +31,7 @@
     "luarocks": { "namespace": "optional" },
     "maven": { "namespace": "required" },
     "mlflow": { "namespace": "prohibited" },
+    "nix": { "namespace": "required" },
     "npm": { "namespace": "optional" },
     "nuget": { "namespace": "prohibited" },
     "oci": { "namespace": "prohibited" },
@@ -40,9 +41,11 @@
     "pypi": { "namespace": "prohibited" },
     "qpkg": { "namespace": "required" },
     "rpm": { "namespace": "required" },
+    "spack": { "namespace": "required" },
     "swid": { "namespace": "optional" },
     "swift": { "namespace": "required" },
     "vcpkg": { "namespace": "prohibited" },
+    "virtual": { "namespace": "required" },
     "vscode-extension": { "namespace": "required" },
     "yocto": { "namespace": "optional" }
   }

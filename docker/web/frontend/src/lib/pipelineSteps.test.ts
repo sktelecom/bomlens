@@ -47,6 +47,7 @@ describe("pipelineStepLabelKey", () => {
     for (const step of [
       "firmware-packages",
       "firmware-extra-roots",
+      "firmware-binaries",
       "cargo-lockfile",
       "go-mod-tidy",
       "bundle-lock",
@@ -97,8 +98,11 @@ describe("pipelineStepLabelKey", () => {
     collect(code("entrypoint.sh"), /\brun_optional_step (\S+) /g);
     // scan-firmware.sh names its step as the last argument of catalog_packages.
     collect(code("lib/scan-firmware.sh"), /\bcatalog_packages "[^"]*" "[^"]*" (\S+)(?:;|$)/gm);
+    // and the binary identification with mark_pipeline_warning.
+    collect(code("lib/scan-firmware.sh"), /\bmark_pipeline_warning "\$OUTPUT" ([a-z][\w-]*)$/gm);
     expect(ids.size).toBeGreaterThan(20);
     expect(ids).toContain("firmware-extra-roots");
+    expect(ids).toContain("firmware-binaries");
     const unlabelled = [...ids].filter((id) => pipelineStepLabelKey(id) === undefined);
     expect(unlabelled).toEqual([]);
   });

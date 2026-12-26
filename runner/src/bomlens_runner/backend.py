@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Mapping, Protocol
+from typing import Callable, Iterator, Mapping, Protocol
 
 from .policy import Limits, SecretRef
 
@@ -37,14 +37,66 @@ SCAN_ID_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?")
 VOLUME_WORKSPACE = "workspace"
 VOLUME_TRIVY_DB = "trivy-db"
 VOLUME_GRYPE_DB = "grype-db"
+# One key of a Kubernetes Secret, mounted read-only as the file at target.
+VOLUME_SECRET = "secret"
 
 
 @dataclass(frozen=True)
 class MountSpec:
     target: str
-    volume: str          # VOLUME_WORKSPACE, VOLUME_TRIVY_DB or VOLUME_GRYPE_DB
-    subpath: str         # relative to the volume root, "" for the root
+    volume: str          # VOLUME_WORKSPACE, VOLUME_TRIVY_DB, VOLUME_GRYPE_DB or VOLUME_SECRET
+    subpath: str         # relative to the volume root, "" for the root (and for a Secret)
     read_only: bool
+    # The Secret key a VOLUME_SECRET mount is, and None for any other volume.
+    secret: SecretRef | None = None
+    # The caller role a VOLUME_SECRET mount is for, to name it in an error.
+    role: str = ""
+
+    @classmethod
+    def from_secret(cls, target: str, ref: SecretRef, role: str = "") -> "MountSpec":
+        return cls(target, VOLUME_SECRET, "", True, ref, role)
+
+
+# A backend reads a container's output LINE_READ bytes at a time, and joins
+# the pieces of a longer line before passing it on, so the runner masks a
+# credential that a read would have cut in two. A line over LINE_JOIN_MAX is
+# passed on in pieces of about that size, each cut after a space or tab where
+# there is one in its last LINE_CUT_WINDOW bytes.
+LINE_READ = 65536
+LINE_JOIN_MAX = 1024 * 1024
+LINE_CUT_WINDOW = 16384
+
+
+def joined_lines(readline: Callable[[int], bytes]) -> Iterator[bytes]:
+    """The lines readline(LINE_READ) gives, each whole and without its line
+    break, until readline returns b""."""
+    buf = bytearray()
+    while True:
+        raw = readline(LINE_READ)
+        if not raw:
+            if buf:
+                yield bytes(buf)
+            return
+        buf += raw
+        if buf.endswith(b"\n"):
+            yield bytes(buf[:-1])
+            buf.clear()
+            continue
+        # Cut only once the byte after the cut is here, to see where a
+        # character starts.
+        while len(buf) > LINE_JOIN_MAX:
+            cut = max(buf.rfind(b" ", LINE_JOIN_MAX - LINE_CUT_WINDOW, LINE_JOIN_MAX),
+                      buf.rfind(b"\t", LINE_JOIN_MAX - LINE_CUT_WINDOW, LINE_JOIN_MAX)) + 1
+            if cut <= 0:
+                cut = LINE_JOIN_MAX
+                # Not inside a UTF-8 character; data that is all continuation
+                # bytes (not text) is cut at the size.
+                while 0 < cut < len(buf) and (buf[cut] & 0xC0) == 0x80:
+                    cut -= 1
+                if cut == 0:
+                    cut = LINE_JOIN_MAX
+            yield bytes(buf[:cut])
+            del buf[:cut]
 
 
 @dataclass(frozen=True)
@@ -69,6 +121,14 @@ class ContainerSpec:
     # node-local scratch (tmpfs, emptyDir) may ignore it.
     scratch_subpath: str = ""
     pull_timeout: int = 1800
+    # How long a container with Secret mounts may wait for its volumes before
+    # it is given up as a mount problem; None waits as long as for the image.
+    mount_timeout: int | None = None
+
+    @property
+    def secret_roles(self) -> tuple[str, ...]:
+        """The caller roles of the Secret mounts, for an error message."""
+        return tuple(m.role or "a Secret" for m in self.mounts if m.volume == VOLUME_SECRET)
 
 
 @dataclass(frozen=True)
@@ -109,6 +169,11 @@ class Backend(Protocol):
     #: Whether the orchestrator should run its ownership-reset container
     #: after a source scan (files stage 1 wrote as root).
     reset_ownership: bool
+    #: Whether the backend mounts a Secret key (MountSpec.from_secret). A
+    #: backend without this attribute is taken not to, and the orchestrator
+    #: refuses a policy whose caller mounts name a Secret before any
+    #: container starts.
+    secret_mounts: bool
 
     def preflight(self) -> None:
         """Raise BackendUnavailable when the platform cannot run the scan."""

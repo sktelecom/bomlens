@@ -18,9 +18,9 @@
 # between two scans of the same tree (the 2026-10-05 build began listing every
 # LICENSE file under node_modules/ as a component). Bump both together.
 # renovate: datasource=docker depName=ghcr.io/cdxgen/cdxgen
-CDXGEN_TAG="${CDXGEN_TAG:-13.8.0}"                               # cdxgen language image tag
+CDXGEN_TAG="${CDXGEN_TAG:-13.9.0}"                               # cdxgen language image tag
 # renovate: datasource=docker depName=ghcr.io/cdxgen/cdxgen
-CDXGEN_ALLINONE="${CDXGEN_ALLINONE:-ghcr.io/cdxgen/cdxgen:13.8.0}"
+CDXGEN_ALLINONE="${CDXGEN_ALLINONE:-ghcr.io/cdxgen/cdxgen:13.9.0}"
 # Where the cdxgen images are pulled from: everything before the image name.
 # A registry mirror (a network with no route to ghcr.io) sets its own, for
 # example registry.example/mirror/cdxgen/; the names, the tag and, in the
@@ -55,7 +55,7 @@ PROXY_ENV_NAMES="HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy
 EXTRA_CA_ENV_NAMES="BOMLENS_EXTRA_CA_CERTS"
 # shellcheck disable=SC2034  # read by bomlens.sh
 EXTRA_CA_TARGET="/bomlens-ca/extra.pem"
-BUILD_PREP_ENV_NAMES="BOMLENS_KEEP_BUILD_OUTPUT BOMLENS_MAVEN_FULL_GRAPH BOMLENS_MAVEN_INCLUDE_PROVIDED BOMLENS_ANDROID_FULL_GRAPH BOMLENS_ANDROID_R8 BOMLENS_GRADLE_FULL_GRAPH BOMLENS_GRADLE_USER_CACHE BOMLENS_NODE_FULL_GRAPH BOMLENS_PHP_FULL_GRAPH BOMLENS_INCLUDE_NON_SHIPPED BOMLENS_INCLUDE_DEV_DEPENDENCIES BOMLENS_NO_COPYRIGHT BOMLENS_NO_CARGO_LICENSE BOMLENS_NO_AI_USAGE BOMLENS_AI_USAGE_TIMEOUT BOMLENS_PREP_TIMEOUT BOMLENS_LICENSE_PROBE_TIMEOUT BOMLENS_LICENSE_FETCH_TIMEOUT BOMLENS_BUILD_TOOL BOMLENS_MAVEN_USER_REPOSITORY BOMLENS_MAVEN_PROBE_TIMEOUT BOMLENS_PYTHON_VENV BOMLENS_NODE_INSTALLED_LOCK BOMLENS_GO_TARGET_PLATFORM"
+BUILD_PREP_ENV_NAMES="BOMLENS_KEEP_BUILD_OUTPUT BOMLENS_MAVEN_FULL_GRAPH BOMLENS_MAVEN_INCLUDE_PROVIDED BOMLENS_ANDROID_FULL_GRAPH BOMLENS_ANDROID_R8 BOMLENS_GRADLE_FULL_GRAPH BOMLENS_GRADLE_USER_CACHE BOMLENS_NODE_FULL_GRAPH BOMLENS_PHP_FULL_GRAPH BOMLENS_INCLUDE_NON_SHIPPED BOMLENS_INCLUDE_DEV_DEPENDENCIES BOMLENS_NO_COPYRIGHT BOMLENS_NO_CARGO_LICENSE BOMLENS_NO_AI_USAGE BOMLENS_AI_USAGE_TIMEOUT BOMLENS_PREP_TIMEOUT BOMLENS_LICENSE_PROBE_TIMEOUT BOMLENS_LICENSE_FETCH_TIMEOUT BOMLENS_BUILD_TOOL BOMLENS_MAVEN_ARGS BOMLENS_MAVEN_USER_REPOSITORY BOMLENS_MAVEN_PROBE_TIMEOUT BOMLENS_PYTHON_VENV BOMLENS_NODE_INSTALLED_LOCK BOMLENS_GO_TARGET_PLATFORM"
 
 # Settings for the network the post-processing container reaches: the proxy,
 # where Trivy gets its vulnerability database (a mirror, or a cache with the
@@ -313,8 +313,8 @@ scan_input_kind() {
 
 # registry_failure_advice <reason> <input kind>: one or two [HINT] lines on
 # what to do when stage 1 could not use a package registry, for the reasons
-# tls-trust, registry-auth and network (stage1_fail_reason). Others print
-# nothing. The certificate advice is the one tls_trust_hint gives and is not
+# tls-trust, registry-auth, npmrc-refused and network (stage1_fail_reason).
+# Others print nothing. The certificate advice is the one tls_trust_hint gives and is not
 # printed again once that has run.
 REGISTRY_GUIDE_URL="https://sktelecom.github.io/bomlens/guides/company-network/"
 registry_failure_advice() {
@@ -333,6 +333,9 @@ registry_failure_advice() {
             [ -z "$TLS_TRUST_HINT_SHOWN" ] || return 0
             TLS_TRUST_HINT_SHOWN=1
             echo "[HINT] Set SBOM_EXTRA_CA_CERTS to the CA bundle (PEM) of the proxy that inspects HTTPS, and scan again." >&2 ;;
+        npmrc-refused)
+            echo "[HINT] Commit a lock file, or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead), then scan again." >&2
+            echo "[HINT] Scanning on a company network: $REGISTRY_GUIDE_URL" >&2 ;;
         network)
             echo "[HINT] The package registry could not be reached from the Docker engine. Check the proxy variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY), and whether the registry's address only works through a VPN the engine does not use." >&2
             echo "[HINT] Scanning on a company network: $REGISTRY_GUIDE_URL" >&2 ;;
@@ -663,7 +666,8 @@ source_dev_only_manifests() {
 # found": stage 1 never started, or a caller of an unsupported plan says it
 # did not run), disk-space, tls-trust (a registry's certificate was not
 # trusted), registry-auth (a registry refused the login, HTTP 401/403),
-# network, or cdxgen-crash. The CLI, the web UI and the post-processing step
+# npmrc-refused (cdxgen refused the package install because of a key in the
+# project's .npmrc), network, or cdxgen-crash. The CLI, the web UI and the post-processing step
 # all classify with this.
 stage1_fail_reason() {
     if [ "${1:-}" = "true" ]; then echo oom; return; fi
@@ -689,6 +693,11 @@ stage1_fail_reason() {
 _stage1_fail_reason_of() {
     local log="$1"
     if [ -f "$log" ]; then
+        # cdxgen stops before the package install it would run in a folder
+        # without a lock file when the project's .npmrc sets a key it does not
+        # allow there (a proxy or TLS key for yarn and pnpm, or for one
+        # registry or scope; prefix, global and the like for any manager).
+        if grep -qE -- "$NPMRC_REFUSED_RE" "$log"; then echo npmrc-refused; return; fi
         if grep -qi "no space left on device" "$log"; then echo disk-space; return; fi
         # Gradle's own report that its build process died. Nothing in the log
         # says why, and the usual cause is the kernel killing it for memory (the
@@ -705,6 +714,45 @@ _stage1_fail_reason_of() {
         fi
     fi
     echo cdxgen-crash
+}
+
+# cdxgen's own line when it refuses that install, for example
+#   Error: Refusing to run pnpm install with the dangerous configuration strict-ssl in /app/.npmrc.
+NPMRC_REFUSED_RE='Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration [^ ]+ in .*\.npmrc'
+
+# stage1_npmrc_refused_key <log>: the .npmrc key named in that line, such as
+# strict-ssl or //registry.example.com/:strict-ssl. Empty when the log has no
+# such line, or when the key holds a character outside the ones npm keys use
+# (it comes from the scanned project and is printed).
+stage1_npmrc_refused_key() {
+    local key=""
+    [ -n "${1:-}" ] && [ -f "$1" ] || return 0
+    key="$(grep -E -m 1 -- "$NPMRC_REFUSED_RE" "$1" 2>/dev/null \
+        | sed -nE 's/.*Refusing to run [A-Za-z0-9_-]+ [A-Za-z0-9_-]+ with the dangerous configuration ([^ ]+) in .*\.npmrc.*/\1/p' | head -n 1)"
+    case "$key" in
+        *[!A-Za-z0-9@/:._-]*) key="" ;;
+    esac
+    [ "${#key}" -le 120 ] || key=""
+    printf '%s' "$key"
+}
+
+# npmrc_refused_cause <log>: "the project's .npmrc sets <key>" when the log
+# names the key, else a sentence part without it (stage 2 of a CLI run gets
+# the reason, not the log).
+npmrc_refused_cause() {
+    local key
+    key="$(stage1_npmrc_refused_key "${1:-}")"
+    if [ -n "$key" ]; then
+        printf "because the project's .npmrc sets %s" "$key"
+    else
+        printf "because of a setting in the project's .npmrc"
+    fi
+}
+
+# npmrc_refused_text <log> <rc>: the [WARN] text (without the prefix) for the
+# npmrc-refused reason.
+npmrc_refused_text() {
+    printf 'cdxgen refused to run the package install %s (rc=%s).' "$(npmrc_refused_cause "${1:-}")" "${2:-1}"
 }
 
 # The glob patterns applied, relative to the scan root, joined with ", ". With
@@ -1081,13 +1129,23 @@ EOF
 # Applies the gate above to a just-written syft-fallback SBOM: removes it and
 # prints actionable guidance on the stream named by $3 (usually stderr) if it
 # covers none of the declared dependencies, leaves it alone otherwise. $1 the
-# SBOM file, $2 the scanned root. Returns 0 (kept) or 1 (discarded).
+# SBOM file, $2 the scanned root, $4 the stage 1 reason and $5, with
+# npmrc-refused, the cause npmrc_refused_cause gave for its log, when known.
+# With npmrc-refused the guidance names that cause, not a missing lock file.
+# Returns 0 (kept) or 1 (discarded).
 apply_node_fallback_quality_gate() {
-    local file="$1" root="$2" stream="${3:-2}"
+    local file="$1" root="$2" stream="${3:-2}" reason="${4:-}" cause="${5:-}"
     node_fallback_covers_declared_deps "$root" "$file"
     case $? in
         1)
             rm -f "$file"
+            if [ "$reason" = npmrc-refused ]; then
+                {
+                    echo "[ERROR] cdxgen refused to run the package install ${cause:-$(npmrc_refused_cause "")}, and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading), so no SBOM is written."
+                    echo "        Commit a lock file (package-lock.json, yarn.lock or pnpm-lock.yaml), or remove that setting from .npmrc (pass a proxy or CA through HTTPS_PROXY and SBOM_EXTRA_CA_CERTS instead), then re-scan."
+                } >&"$stream"
+                return 1
+            fi
             {
                 echo "[ERROR] The dependency resolver failed and the fallback scan found none of the project's declared dependencies (direct-deps-only manifest reading), so the result would misrepresent the scan as covering the dependency tree when it covers none of it."
                 echo "        Commit a lockfile (package-lock.json, npm-shrinkwrap.json, yarn.lock or pnpm-lock.yaml) that matches package.json if one is missing, or run 'npm install'/'pnpm install' once so a resolvable lockfile is present, then re-scan."
@@ -1210,9 +1268,7 @@ detect_lang() {
 # converted (.toInteger(), .toInt(), .toString(), as int); its value is read
 # from that definition (_java_toolchain_awk). A version from a version
 # catalog, from a variable of another file or from an environment variable
-# alone is not read. Maven is not read either: maven.compiler.release and the
-# toolchains plugin take effect when the build compiles, and dependency
-# resolution (dependency:tree) runs without them on the image's JDK.
+# alone is not read. A Maven pom.xml is read by maven_java_pick instead.
 java_toolchain_version() {
     local d="$1" n prune=()
     [ -n "$d" ] && [ -d "$d" ] || return 0
@@ -1394,6 +1450,315 @@ _java_has_image() {
     return 1
 }
 
+# maven_args_problem <value>: why a BOMLENS_MAVEN_ARGS value is refused, or
+# nothing when it is accepted. The value is split on spaces and never goes
+# through eval or a shell, but it reaches every Maven the scan runs, so only
+# these are accepted:
+#   -P<profiles>, -P <profiles>, --activate-profiles <profiles>
+#   -pl <modules>, --projects <modules>, -am, -amd, -N
+#   -D<name>[=<value>] (a value has no space or quote)
+#   -o, --offline, -U, -nsu
+# Refused: any other option and any goal or phase; -s, -gs, -t, -f and -l
+# (the scan sets the settings, toolchains, pom and log itself); -D names that
+# move Maven's own folders (maven.repo.*, maven.home, settings.*, user.*, and
+# the like) or that set what the goals the scan runs write, skip or include
+# (mdep.*, cyclonedx.*, quarkus.dependency.sbom.*, quarkus.analytics.*,
+# skip, includes, excludes, outputEncoding, outputFile, outputType, outputName,
+# outputFormat, outputDirectory, appendOutput, artifact, schemaVersion, the
+# scope and include/exclude filters, and so on; ordinary project properties
+# such as skipTests and revision are accepted); a message never prints a -D
+# value (it can be a secret); and any character outside letters, digits, space and _ . , : = @ / + ! -
+# build-prep.sh keeps its own copy of this check (it is mounted alone into the
+# stage 1 container); tests/test-maven-build-env.sh checks the two agree.
+maven_args_problem() {
+    local mva_a mva_t mva_want mva_name mva_n
+    mva_a="${1:-}"; mva_want=""; mva_n=0
+    case "$mva_a" in
+        *[!A-Za-z0-9\ _.,:=@/+!-]*)
+            echo "it holds a character that is not allowed (only letters, digits, space and _ . , : = @ / + ! - are; shell characters such as ; | & \$ \` quotes < > ( ) * ? are refused)"
+            return 0 ;;
+    esac
+    set -f
+    for mva_t in $mva_a; do
+        mva_n=$((mva_n + 1))
+        if [ -n "$mva_want" ]; then
+            case "$mva_t" in -*) set +f; echo "$mva_want needs a value, not another option (argument $mva_n)"; return 0 ;; esac
+            mva_want=""; continue
+        fi
+        case "$mva_t" in
+            -P|--activate-profiles) mva_want="$mva_t" ;;
+            -pl|--projects) mva_want="$mva_t" ;;
+            -P?*|--activate-profiles=?*|-pl?*|--projects=?*) ;;
+            -am|-amd|-N|-o|--offline|-U|-nsu) ;;
+            -s|-s?*|--settings*|-gs|-gs?*|--global-settings*|-t|-t?*|--toolchains*|-gt|-gt?*|--global-toolchains*|-f|-f?*|--file*|-l|-l?*|--log-file*)
+                set +f; echo "'${mva_t%%=*}' is refused: the scan sets the Maven settings, toolchains, pom and log itself"; return 0 ;;
+            -D?*)
+                mva_name="${mva_t#-D}"; mva_name="${mva_name%%=*}"
+                case "$mva_name" in
+                    '') set +f; echo "-D needs a property name (-D<name>[=<value>], argument $mva_n)"; return 0 ;;
+                    *[!A-Za-z0-9_.-]*) set +f; echo "a -D property name has a character that is not allowed (-D<name>[=<value>], argument $mva_n)"; return 0 ;;
+                    maven.repo.*|maven.home*|maven.multiModule*|maven.ext.*|maven.user.*|maven.installation.*|maven.project.*|settings.*|user.*|java.home*|java.io.tmpdir*)
+                        set +f; echo "'-D$mva_name' is refused: it moves a folder the scan manages (the Maven local repository, settings or home)"; return 0 ;;
+                    mdep.*|cyclonedx.*|quarkus.dependency.sbom.*|quarkus.analytics.*|skip|includes|excludes|outputEncoding|outputFile|outputType|outputName|outputFormat|outputDirectory|outputAbsoluteArtifactFilename|appendOutput|artifact|schemaVersion|projectType|scope|verbose|tokens|sort|silent|includeScope|excludeScope|includeCompileScope|includeProvidedScope|includeRuntimeScope|includeSystemScope|includeTestScope|excludeTransitive|includeTypes|excludeTypes|includeClassifiers|excludeClassifiers|includeArtifactIds|excludeArtifactIds|includeGroupIds|excludeGroupIds|excludeTestProject|includeLicenseText|includeBomSerialNumber|skipNotDeployed)
+                        set +f; echo "'-D$mva_name' is refused: it sets what the Maven goals the scan runs write, skip or include (output file and format, scopes, skip flags)"; return 0 ;;
+                esac ;;
+            -*) set +f; echo "'${mva_t%%=*}' is not accepted (accepted: -P, -pl, -am, -amd, -N, -D<name>[=<value>], -o, -U, -nsu)"; return 0 ;;
+            *) set +f; echo "argument $mva_n is not an option; goals and phases are not accepted (the scan runs its own goals)"; return 0 ;;
+        esac
+    done
+    set +f
+    [ -z "$mva_want" ] || echo "$mva_want needs a value"
+    return 0
+}
+
+# maven_java_pick <dir>: the Java image JDK a Maven build asks for, as one
+# tab separated line, or nothing when nothing in the root pom.xml of <dir>
+# changes the image. The first field is
+#   pick    a JDK other than Java 21 (CDXGEN_JAVA_DEFAULT): fields 2 and 3 are
+#           the JDK and what asked for it
+#   nofit   what the pom asks for (field 3) fits no image JDK; Java 21 stays
+#   bad     a Java version requirement (field 3) that cannot be read; Java 21
+#           stays
+# Java 21 is the default because the JDK Maven itself runs on is not the JDK
+# it compiles for: java.version, maven.compiler.release, source and target
+# (as properties or in a plugin's <configuration>) name the bytecode target,
+# and dependency resolution runs without them. A Java 8 target resolves on
+# Java 21, and a Java 8 image would break the Maven extensions and plugins
+# that need Java 11 or later. So a compiler value only moves the image when
+# it is above 21 (the smallest image JDK at or above it), and the Enforcer's
+# <requireJavaVersion><version> and the toolchains plugin's <jdk><version>
+# only when they do not admit Java 21. The first is a minimum when it is a bare
+# version and a range otherwise; the second is exactly that version when it is
+# bare and a range otherwise (Maven's version range rules, with exclusive
+# bounds and unions). For the Enforcer an image JDK J is the version J.0.99, a
+# recent patch release of J (the images track the latest one), so (,17] does
+# not admit the Java 17 image and (21,) and [21.0.5,) admit Java 21; for the
+# toolchains plugin it is the version J, as toolchains.xml lists it (1.8 reads
+# as 8 in both). The JDK chosen is the one every such requirement admits
+# and that is at or above the compiler values, the closest to 21 (the lower
+# one on a tie). Only the root pom.xml is read (no parent pom, no module, no
+# profile), after dropping comments and resolving ${property} from its own
+# <properties>. The compiler plugin's <configuration> counts from <plugins> and
+# <pluginManagement> (the plugin's artifactId is maven-compiler-plugin); the
+# Enforcer and toolchains plugins only from <plugins>, since a managed plugin
+# is not active. A folder that holds a Gradle build next to pom.xml is read as
+# Gradle, as build-prep.sh does, unless BOMLENS_BUILD_TOOL=maven, so its pom
+# is not read then.
+maven_java_pick() {
+    local f="${1:-}/pom.xml"
+    [ -f "$f" ] && [ ! -L "$f" ] || return 0
+    if [ -f "${1:-}/build.gradle" ] || [ -f "${1:-}/build.gradle.kts" ]; then
+        [ "${BOMLENS_BUILD_TOOL:-}" = maven ] || return 0
+    fi
+    head -c 1048576 "$f" 2>/dev/null | awk "$(_maven_java_release_awk)" \
+        | awk -F '\t' -v jdks="$CDXGEN_JAVA_JDKS" -v def="$CDXGEN_JAVA_DEFAULT" "$(_maven_java_pick_awk)" || true
+}
+
+# _maven_java_release_awk: the awk program maven_java_pick runs first,
+# printing one "kind<TAB>value" line per Java value in the pom (c: a compiler
+# release, e: an Enforcer version, t: a toolchains version). It reads line by line (a tag may span
+# lines), skips a line over 65536 characters, and uses only the awk features
+# busybox, mawk and the BSD awk share.
+_maven_java_release_awk() {
+    cat <<'AWK'
+function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+function pathstr(   i, p) { p = ""; for (i = 1; i <= depth; i++) p = p "/" stack[i]; return p }
+function addc(v, kind) { n++; raw[n] = v; knd[n] = kind }
+function hit(p, v) {
+    if (p ~ /^\/project\/properties\/[^\/]+$/) {
+        name = p; sub(/^.*\//, "", name); props[name] = v; return
+    }
+    if (p ~ /^\/project\/build\/(pluginManagement\/)?plugins\/plugin\/artifactId$/) { pname = v; return }
+    if (p ~ /^\/project\/build\/(pluginManagement\/)?plugins\/plugin\/(executions\/execution\/)?configuration\/(release|source|target)$/) {
+        np++; pv[np] = v; return
+    }
+    if (p !~ /^\/project\/build\/plugins\//) return
+    if (p ~ /\/requireJavaVersion\/version$/) addc(v, "e")
+    else if (p ~ /\/toolchains\/jdk\/version$/) addc(v, "t")
+}
+function endplugin(   i) {
+    if (pname == "maven-compiler-plugin") for (i = 1; i <= np; i++) addc(pv[i], "c")
+    pname = ""; np = 0
+}
+function norm(v,   a) {
+    gsub(/[ \t]/, "", v)
+    if (v !~ /^[0-9]+(\.[0-9]+)*$/) return ""
+    split(v, a, ".")
+    if (a[1] == "1" && a[2] != "") return a[2]
+    return a[1]
+}
+function resolve(v,   i, key) {
+    for (i = 0; i < 4; i++) {
+        if (!match(v, /\$\{[^}]*\}/)) break
+        key = substr(v, RSTART + 2, RLENGTH - 3)
+        if (!(key in props)) break
+        v = substr(v, 1, RSTART - 1) props[key] substr(v, RSTART + RLENGTH)
+    }
+    return v
+}
+{
+    if (length($0) > 65536) next
+    line = $0
+    if (carry != "") { line = carry " " line; carry = "" }
+    out = ""
+    while (line != "") {
+        if (incomment) {
+            i = index(line, "-->")
+            if (!i) { line = ""; break }
+            line = substr(line, i + 3); incomment = 0; continue
+        }
+        i = index(line, "<!--")
+        if (!i) { out = out line; line = ""; break }
+        out = out substr(line, 1, i - 1); line = substr(line, i + 4); incomment = 1
+    }
+    line = out
+    gsub(/<!\[CDATA\[/, "", line); gsub(/\]\]>/, "", line)
+    if (match(line, /<[^>]*$/)) {
+        carry = substr(line, RSTART); line = substr(line, 1, RSTART - 1)
+        if (length(carry) > 65536) carry = ""
+    }
+    while (match(line, /<[^>]*>/)) {
+        txt = txt substr(line, 1, RSTART - 1)
+        tag = substr(line, RSTART + 1, RLENGTH - 2)
+        line = substr(line, RSTART + RLENGTH)
+        if (tag ~ /^[?!]/) continue
+        if (tag ~ /^\//) {
+            v = trim(txt)
+            if (depth > 0) {
+                cur = pathstr()
+                if (v != "") hit(cur, v)
+                if (cur ~ /^\/project\/build\/(pluginManagement\/)?plugins\/plugin$/) endplugin()
+                depth--
+            }
+        } else {
+            nm = tag; sub(/[ \t\r\/].*$/, "", nm)
+            if (tag !~ /\/[ \t\r]*$/ && depth < 64) { depth++; stack[depth] = nm }
+        }
+        txt = ""
+    }
+    txt = txt line
+}
+END {
+    split("maven.compiler.release maven.compiler.source maven.compiler.target java.version", pn, " ")
+    for (k = 1; k <= 4; k++) if (pn[k] in props) addc(props[pn[k]], "c")
+    for (k = 1; k <= n; k++) {
+        v = resolve(raw[k])
+        if (knd[k] == "c") {
+            r = norm(v)
+            if (r != "") print "c\t" r
+        } else {
+            gsub(/[ \t\r]/, "", v)
+            print knd[k] "\t" v
+        }
+    }
+}
+AWK
+}
+
+# _maven_java_pick_awk: the awk program that decides, from the lines
+# _maven_java_release_awk prints, the line maven_java_pick prints. Run with
+# -v jdks="8 11 17 ..." -v def=21.
+_maven_java_pick_awk() {
+    cat <<'AWK'
+function vcmp(a, b,   x, y, nx, ny, m, i, p, q) {
+    nx = split(a, x, "."); ny = split(b, y, ".")
+    m = (nx > ny) ? nx : ny
+    for (i = 1; i <= m; i++) {
+        p = (i <= nx) ? x[i] + 0 : 0; q = (i <= ny) ? y[i] + 0 : 0
+        if (p < q) return -1
+        if (p > q) return 1
+    }
+    return 0
+}
+function bnorm(v) {
+    if (v !~ /^[0-9]+(\.[0-9]+)*$/) return "!"
+    if (v ~ /^1\.[0-9]/) sub(/^1\./, "", v)
+    return v
+}
+# parse(spec, kind): fills rlo, rhi (a bound, or "" for none), rli and rhn
+# (whether the lower and the upper bound are inclusive) and returns the number of restrictions, or -1.
+function parse(spec, kind,   s, c, p, p1, p2, inner, a, na, b, v) {
+    nr = 0
+    if (spec !~ /^[[(]/) {
+        b = bnorm(spec)
+        if (b == "!") return -1
+        nr = 1; rlo[1] = b; rli[1] = 1
+        if (kind == "t") { rhi[1] = b; rhn[1] = 1 } else { rhi[1] = ""; rhn[1] = 0 }
+        return 1
+    }
+    s = spec
+    while (s != "") {
+        c = substr(s, 1, 1)
+        if (c != "[" && c != "(") return -1
+        p1 = index(s, "]"); p2 = index(s, ")")
+        if (!p1 && !p2) return -1
+        p = (!p1) ? p2 : ((!p2) ? p1 : ((p1 < p2) ? p1 : p2))
+        inner = substr(s, 2, p - 2)
+        na = split(inner, a, ",")
+        nr++
+        if (na == 1) {
+            if (c != "[" || substr(s, p, 1) != "]") return -1
+            v = bnorm(a[1]); if (v == "!") return -1
+            rlo[nr] = v; rhi[nr] = v; rli[nr] = 1; rhn[nr] = 1
+        } else if (na == 2) {
+            if (inner ~ /^,$/ || inner == "") return -1
+            rlo[nr] = ""; rhi[nr] = ""
+            if (a[1] != "") { v = bnorm(a[1]); if (v == "!") return -1; rlo[nr] = v }
+            if (a[2] != "") { v = bnorm(a[2]); if (v == "!") return -1; rhi[nr] = v }
+            rli[nr] = (c == "["); rhn[nr] = (substr(s, p, 1) == "]")
+        } else return -1
+        s = substr(s, p + 1)
+        if (s != "") { if (substr(s, 1, 1) != ",") return -1; s = substr(s, 2) }
+    }
+    return nr
+}
+function admits(j,   r, fits, cm) {
+    for (r = 1; r <= nr; r++) {
+        fits = 1
+        if (rlo[r] != "") { cm = vcmp(j, rlo[r]); if (cm < 0 || (cm == 0 && !rli[r])) fits = 0 }
+        if (fits && rhi[r] != "") { cm = vcmp(j, rhi[r]); if (cm > 0 || (cm == 0 && !rhn[r])) fits = 0 }
+        if (fits) return 1
+    }
+    return 0
+}
+$1 == "c" { if ($2 + 0 > top) top = $2 + 0; next }
+$1 == "e" || $1 == "t" {
+    nc++; spec[nc] = $2
+    if (parse($2, $1) < 0 || $2 == "") { if (bad == "") bad = $2; next }
+    for (k = 1; k <= nj; k++) ok[nc, k] = admits(($1 == "e") ? jl[k] ".0.99" : jl[k])
+    next
+}
+BEGIN { nj = split(jdks, jl, " ") }
+END {
+    if (bad != "") { print "bad\t\t" bad; exit }
+    need = 0; asked = ""
+    for (c = 1; c <= nc; c++) {
+        d = 0
+        for (k = 1; k <= nj; k++) if (jl[k] == def) d = ok[c, k]
+        if (!d) { need = 1; asked = asked (asked == "" ? "" : ", ") spec[c] }
+    }
+    if (top <= def && !need) exit
+    all = ""
+    for (c = 1; c <= nc; c++) all = all (all == "" ? "" : ", ") spec[c]
+    if (top > def) asked = top
+    best = ""
+    for (k = 1; k <= nj; k++) {
+        j = jl[k]
+        if (j + 0 < top) continue
+        g = 1
+        for (c = 1; c <= nc; c++) if (!ok[c, k]) g = 0
+        if (!g) continue
+        dist = (j > def) ? j - def : def - j
+        if (best == "" || dist < bd) { best = j; bd = dist }
+    }
+    if (best == "") {
+        if (top > 0) all = (all == "" ? "" : all ", ") "release " top
+        print "nofit\t\t" all
+    } else print "pick\t" best "\t" asked
+}
+AWK
+}
+
 # _gradle_wrapper_props_version <gradle-wrapper.properties>: the Gradle
 # version of the distribution its distributionUrl names, as X.Y.Z, or
 # nothing. Only the file name at the end of the URL is read, in Gradle's own
@@ -1537,7 +1902,10 @@ _gradle_jdks() {
 }
 
 # _java_choose <dir>: decide the Java image for <dir>. Sets JAVA_PICK_JDK (the
-# image's JDK), JAVA_PICK_TOOLCHAIN (the declared toolchain, or empty),
+# image's JDK), JAVA_PICK_TOOLCHAIN (the declared toolchain, or empty; when no
+# Gradle toolchain is declared it is the image JDK maven_java_pick chose for
+# the root pom.xml, then JAVA_PICK_BUILD is Maven, JAVA_PICK_MAVEN is pick,
+# nofit or bad and JAVA_PICK_ASKED holds what the pom asks for),
 # JAVA_PICK_WRAPPER (the wrapper versions, comma separated, or empty),
 # JAVA_PICK_WRAPPER_CONFLICT (true when no image JDK runs every wrapper),
 # JAVA_PICK_UNREADABLE (gradle_wrappers' GRADLE_WRAPPER_UNREADABLE) and
@@ -1552,6 +1920,16 @@ _gradle_jdks() {
 _java_choose() {
     local v low="" lown=0 vn runs
     JAVA_PICK_TOOLCHAIN="$(java_toolchain_version "${1:-}")"
+    JAVA_PICK_BUILD="Gradle"; JAVA_PICK_ASKED=""; JAVA_PICK_MAVEN=""
+    if [ -z "$JAVA_PICK_TOOLCHAIN" ]; then
+        local mp mk
+        mp="$(maven_java_pick "${1:-}")"
+        if [ -n "$mp" ]; then
+            mk="${mp%%$'\t'*}"; mp="${mp#*$'\t'}"
+            JAVA_PICK_BUILD="Maven"; JAVA_PICK_MAVEN="$mk"
+            JAVA_PICK_TOOLCHAIN="${mp%%$'\t'*}"; JAVA_PICK_ASKED="${mp#*$'\t'}"
+        fi
+    fi
     gradle_wrappers "${1:-}"
     JAVA_PICK_UNREADABLE="$GRADLE_WRAPPER_UNREADABLE"
     JAVA_PICK_WRAPPER=""; JAVA_PICK_WRAPPER_CONFLICT=""; JAVA_PICK_WHY=""
@@ -1574,7 +1952,7 @@ _java_choose() {
         *" $CDXGEN_JAVA_DEFAULT "*) JAVA_PICK_JDK="$CDXGEN_JAVA_DEFAULT" ;;
         *) JAVA_PICK_JDK="${runs##* }" ;;
     esac
-    if [ -n "$JAVA_PICK_TOOLCHAIN" ]; then
+    if [ -n "$JAVA_PICK_TOOLCHAIN" ] && [ "$JAVA_PICK_BUILD" = Gradle ]; then
         if _java_has_image "$JAVA_PICK_TOOLCHAIN"; then JAVA_PICK_WHY="conflict"; else JAVA_PICK_WHY="no-image"; fi
     fi
     return 0
@@ -1626,7 +2004,11 @@ EOF
     fi
     case "$JAVA_PICK_WHY" in
         toolchain)
-            echo "[INFO] The Gradle build declares a Java $tc toolchain; using the cdxgen Java $j image." ;;
+            if [ "$JAVA_PICK_BUILD" = Maven ]; then
+                echo "[INFO] The Maven build (pom.xml) asks for Java $JAVA_PICK_ASKED; using the cdxgen Java $j image."
+            else
+                echo "[INFO] The Gradle build declares a Java $tc toolchain; using the cdxgen Java $j image."
+            fi ;;
         conflict)
             echo "[WARN] The Gradle build declares a Java $tc toolchain, but its wrapper (Gradle $w) cannot run on Java $tc; using the cdxgen Java $j image, which it runs on."
             echo "[WARN]   Gradle needs a Java $tc JDK too, so dependency resolution can fail unless the build configures toolchain auto-provisioning."
@@ -1634,6 +2016,10 @@ EOF
         no-image)
             _java_toolchain_warn "$tc" "the cdxgen Java image has Java $j" \
                 "Set CDXGEN_JAVA_IMAGE to an image that has a Java $tc JDK." ;;
+    esac
+    case "$JAVA_PICK_MAVEN" in
+        nofit) echo "[INFO] No cdxgen Java image fits what the Maven build (pom.xml) asks for ($JAVA_PICK_ASKED); using the cdxgen Java $j image." ;;
+        bad) echo "[INFO] The Maven build (pom.xml) has a Java version requirement that cannot be read ($JAVA_PICK_ASKED); using the cdxgen Java $j image." ;;
     esac
     if [ -n "$w" ] && [ "$j" != "$CDXGEN_JAVA_DEFAULT" ] && [ "$JAVA_PICK_WHY" != toolchain ]; then
         echo "[INFO] The Gradle wrapper (Gradle $w) cannot run on Java $CDXGEN_JAVA_DEFAULT; using the cdxgen Java $j image."

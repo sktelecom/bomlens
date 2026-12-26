@@ -64,8 +64,9 @@ LICENSE_FILES="LICENSE NOTICE THIRD_PARTY_LICENSES.md"
 # files: the SDK is downloaded from Google by the user's own machine at build
 # time. binarykb.py and binary-kb-review.py are not used by bomlens.sh: the
 # firmware guide runs them by hand to build a binary knowledge base and to
-# review its results. Both use the Python standard library only.
-LIB_FILES="docker/lib/source-detect.sh docker/lib/build-prep.sh docker/lib/cdx-version.sh docker/lib/license-entry.sh docker/lib/cdx-spdx-ids.json docker/lib/image-sizes.json docker/lib/identify-conda.py docker/lib/read-python-venv.py docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/android/Dockerfile"
+# review its results. javafp.py builds the class fingerprint database the Java
+# guide describes. All three use the Python standard library only.
+LIB_FILES="docker/lib/source-detect.sh docker/lib/build-prep.sh docker/lib/cdx-version.sh docker/lib/license-entry.sh docker/lib/cdx-spdx-ids.json docker/lib/image-sizes.json docker/lib/identify-conda.py docker/lib/read-python-venv.py docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py docker/android/Dockerfile"
 
 # The Linux and macOS bundle: the scan script, the setup check the README runs
 # first, and the example project the README's first scan points at.
@@ -226,8 +227,8 @@ verify() {
             [ -s "$dir/$name" ] || fail "$file: extracted bundle has no $name"
         done
         # The paths the README's first commands and the zip's README.txt use,
-        # and the binary knowledge base tools the firmware guide runs.
-        for name in scripts/bomlens.sh "$EXAMPLE_DIR/package.json" "$EXAMPLE_DIR/package-lock.json" docker/lib/binarykb.py docker/lib/binary-kb-review.py; do
+        # and the database tools the firmware and Java guides run.
+        for name in scripts/bomlens.sh "$EXAMPLE_DIR/package.json" "$EXAMPLE_DIR/package-lock.json" docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py; do
             [ -s "$dir/$name" ] || fail "$file: extracted bundle has no $name"
         done
         case "$kind" in

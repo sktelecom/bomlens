@@ -624,6 +624,11 @@ jobs:
       - name: Java build tool and license exception tests
         run: bash tests/test-java-build-tool.sh
 
+      # No Docker: BOMLENS_MAVEN_ARGS (--maven-args) accepted and refused
+      # values, and the cdxgen Java image a Maven project's pom.xml asks for.
+      - name: Maven build environment tests
+        run: bash tests/test-maven-build-env.sh
+
       # No Docker: a scan whose declared dependencies were all left out as
       # development-only is reported as partial with its own reason.
       - name: Empty-after-exclusion completeness tests

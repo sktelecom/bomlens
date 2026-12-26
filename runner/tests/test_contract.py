@@ -41,6 +41,9 @@ class Manifest(unittest.TestCase):
         self.assertEqual(sorted(schema["properties"]["run"]["properties"]["status"]["enum"]), sorted(RUN_STATUSES))
         self.assertEqual(sorted(schema["properties"]["steps"]["items"]["properties"]["status"]["enum"]),
                          sorted(STEP_STATUSES))
+        from bomlens_runner.manifest import CONFIG_STATUSES
+        entry = schema["properties"]["caller_config"]["properties"]["entries"]["items"]
+        self.assertEqual(sorted(entry["properties"]["status"]["enum"]), sorted(CONFIG_STATUSES))
 
     def test_versions_and_names(self):
         with self.assertRaises(UnsupportedContractVersion):

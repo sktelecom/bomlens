@@ -27,6 +27,7 @@ import {
   scanExists,
   listScans,
   loadScan,
+  withAllComponents,
   saveVexVerdict,
   stashGitCred,
   startScan,
@@ -462,6 +463,23 @@ describe("network functions", () => {
 
     fetchMock.mockResolvedValue(fail(404));
     expect(await loadScan("gone")).toBeNull();
+  });
+
+  it("a stopped request ends as no scan, or as the list on hand", async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        const stop = () => reject(new DOMException("stopped", "AbortError"));
+        if (init?.signal?.aborted) stop();
+        else init?.signal?.addEventListener("abort", stop);
+        if (!init?.signal) reject(new Error("the request cannot be stopped"));
+      }),
+    );
+    const abort = new AbortController();
+    const cut = { sbom: { components: 3, componentList: [], truncated: true } } as unknown as DoneEvent;
+    const answers = Promise.all([loadScan("a", abort.signal), withAllComponents("a", cut, abort.signal)]);
+    abort.abort();
+    expect(await answers).toEqual([null, cut]);
+    expect(fetchMock.mock.calls.map(([, init]) => init?.signal)).toEqual([abort.signal, abort.signal]);
   });
 
   it("deleteScan POSTs and reports ok/failure", async () => {

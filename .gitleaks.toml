@@ -15,6 +15,9 @@ regexes = [
   # BuildKit resolves the value at build time from the environment, so the
   # string that appears in a Dockerfile or a README is a name pair, not a key.
   '''id=[A-Za-z0-9_-]+,env=[A-Za-z0-9_]+''',
+  # npm auth lines in test fixtures, scoped to hosts under the reserved
+  # .example domain (RFC 2606), so no real registry can match them.
+  '''//[a-z0-9.-]+\.example(:[0-9]+)?/[^ ]*:_(auth|authToken|password)=''',
 ]
 # The demo's security reports are Trivy output: public CVE records whose
 # references and descriptions quote upstream commit hashes, and a 40-digit
@@ -26,4 +29,6 @@ paths = [
   # Made-up npm tokens, pip passwords and Maven passwords that the masking
   # test feeds to the log masker and checks are gone from its output.
   '''^tests/test-credential-masking\.sh$''',
+  # The same kind of made-up tokens for the runner's stage 1 log masker.
+  '''^runner/tests/test_caller_config\.py$''',
 ]

@@ -22,7 +22,7 @@ description: BomLens 스캐너 Docker 이미지를 docker run으로 직접 호�
 `arm64` 호스트에서는 `linux/amd64`를 강제하지 마세요(`--platform linux/amd64`나 `DOCKER_DEFAULT_PLATFORM=linux/amd64`). 그러면 이미지가 에뮬레이션으로 돌고, 펌웨어 이미지 안의 syft가 비정상 종료할 수 있습니다. 펌웨어 스캔은 실패한 syft 실행을 한 번 더 시도하고(시간 제한을 넘겼거나 메모리 부족으로 강제 종료된 실행은 다시 시도하지 않음), 에뮬레이션으로 돌고 있다는 사실을 로그에 남깁니다. 두 번째 시도도 실패하면 `bomlens-result.json`에 `generate`를 `degraded`로 기록합니다.
 
 ```bash
-docker pull ghcr.io/sktelecom/bomlens:1.15.16   # 릴리스 태그. :latest는 main에서 빌드한 이미지
+docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 main에서 빌드한 이미지
 ```
 
 ## 이미지에 들어 있는 것
@@ -38,7 +38,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.15.16   # 릴리스 태그. :latest는 m
 | ScanCode Toolkit | 32.5.0 | 정밀 라이선스 탐지 (opt-in 빌드에만 포함) |
 | SCANOSS | 1.54.3 | C/C++ 소스에 복사해 넣은 오픈소스 식별(`--identify-vendored`) |
 | docker CLI | 29.10.0 | 웹 UI가 소스 스캔에서 cdxgen 컨테이너를 sibling으로 띄울 때 사용 |
-| cdxgen | 13.8.0 | 모델 계보 정보 보강(`bomlens-aibom` 이미지 전용) |
+| cdxgen | 13.9.0 | 모델 계보 정보 보강(`bomlens-aibom` 이미지 전용) |
 
 도구 버전은 `docker/Dockerfile`의 `ARG`로 고정됩니다.
 
@@ -182,7 +182,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `TARGET_DIR` | 모드별 | — | `ROOTFS` 모드의 디렉터리 경로 |
 | `UPLOAD_ENABLED` | — | `true` | `false`면 업로드 없이 로컬 저장만 (CLI `--generate-only`와 동일) |
 | `HOST_OUTPUT_DIR` | — | — | 산출물을 복사할 마운트 경로 |
-| `BOMLENS_STAGE1_EXIT`, `BOMLENS_STAGE1_OOM`, `BOMLENS_STAGE1_LOG`, `BOMLENS_STAGE1_REASON` | — | — | 1단계를 직접 실행한 뒤의 `POSTPROCESS`: 그 종료 코드, 메모리 부족으로 종료됐으면 `true`, 출력 폴더에 둔 로그 파일 이름. 뒤의 두 값 대신 이미 분류한 사유(`oom`, `disk-space`, `tls-trust`, `registry-auth`, `network`, `cdxgen-crash`, `cdxgen-unavailable`)를 넘겨도 됨. 종료 코드 127은 `cdxgen-unavailable`로 읽으므로, 1단계를 실행하지 않는 `unsupported` 계획에서는 이 값을 넘김. 1단계가 SBOM을 남기지 않았으면 2단계가 syft 스캔으로 대신함([엔진 계약](engine-contract.ko.md#실행-계획) 참조) |
+| `BOMLENS_STAGE1_EXIT`, `BOMLENS_STAGE1_OOM`, `BOMLENS_STAGE1_LOG`, `BOMLENS_STAGE1_REASON` | — | — | 1단계를 직접 실행한 뒤의 `POSTPROCESS`: 그 종료 코드, 메모리 부족으로 종료됐으면 `true`, 출력 폴더에 둔 로그 파일 이름. 뒤의 두 값 대신 이미 분류한 사유(`oom`, `disk-space`, `tls-trust`, `registry-auth`, `npmrc-refused`, `network`, `cdxgen-crash`, `cdxgen-unavailable`)를 넘겨도 됨. 종료 코드 127은 `cdxgen-unavailable`로 읽으므로, 1단계를 실행하지 않는 `unsupported` 계획에서는 이 값을 넘김. 1단계가 SBOM을 남기지 않았으면 2단계가 syft 스캔으로 대신함([엔진 계약](engine-contract.ko.md#실행-계획) 참조) |
 | `BOMLENS_EVENTS` | — | — | `file` 또는 `stderr`: 진행 이벤트를 한 줄에 JSON 객체 하나씩 출력 폴더의 `bomlens-events.jsonl` 또는 표준 오류에 씀([엔진 계약](engine-contract.ko.md#진행-이벤트) 참조) |
 | `BOMLENS_IMAGE_REF`, `BOMLENS_IMAGE_DIGEST` | — | — | 호출자가 실행한 이미지 참조와 다이제스트. `bomlens-result.json`에 그대로 적습니다([엔진 계약](engine-contract.ko.md) 참고) |
 | `GENERATE_NOTICE` | — | `false` | 오픈소스 고지문 생성 (CLI `--notice`) |
@@ -193,6 +193,8 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_DEEP_LICENSE_ALL` | — | — | `DEEP_LICENSE`: `1`이면 의존성, 빌드, 도구 폴더까지 검사 (기본은 제외) |
 | `DETECTION` | — | `auto` | `SOURCE` 모드 전용. `auto`는 트리를 덮는 lock 파일이 있으면 정적으로 읽고 그 외에는 예전처럼 빌드나 syft 경로를 쓴다. `static`은 항상 정적으로 읽고, `build`는 정적으로 읽지 않는다(CLI `--detection`). 정적 검출은 빠진 라이선스를 패키지 레지스트리에서 채우므로 `BYTE_STABLE=true`나 `FETCH_LICENSE=false`에서는 `auto`가 빌드한다 |
 | `REACHABILITY` | — | `false` | 각 Go 보안 권고의 코드에 도달하는지 govulncheck로 판정 (CLI `--reachability`). `BINARY` 모드는 실행 파일을 읽고, `SOURCE`와 `POSTPROCESS`는 1단계가 남긴 govulncheck 출력을 읽는다(CLI가 이미지의 govulncheck를 1단계에 넘긴다) |
+| `GENERATE_SPDX` | — | `false` | SBOM을 SPDX 2.3 JSON으로도 내보내기 (CLI `--spdx`) |
+| `GENERATE_SPDX3_SBOM` | — | `false` | 소프트웨어 SBOM을 SPDX 3.0.1 JSON(`{Project}_{Version}_bom.spdx-3.0.json`)으로도 내보내기 (CLI `--spdx3`) |
 | `GENERATE_REPORT` | — | `false` | 오픈소스 위험 보고서 생성 (CLI 기본값과 달리 직접 실행은 꺼짐) |
 | `ENRICH_MAVEN_CPE` | — | `true` | maven 컴포넌트에 groupId로 유도한 NVD 매칭용 `cpe:2.3`을 부여해 CPE 기반 엔진이 NVD 전용 CVE를 찾게 함. 매핑 불가한 group은 CPE를 붙이지 않음 (AI SBOM은 건너뜀) |
 | `ENRICH_GITHUB_CPE` | — | `true` | 소수의 손검증된 `pkg:github/` 컴포넌트(패키지 매니저 생태계가 없는 대형 C/C++ 프로젝트에 흔한, 소스 저장소 좌표로만 식별되는 컴포넌트)에 NVD 매칭용 `cpe:2.3`을 부여해 CPE 기반 엔진이 NVD 전용 CVE를 찾게 함. 큐레이션 목록에 없으면 CPE를 붙이지 않음 (AI SBOM은 건너뜀) |
@@ -234,9 +236,10 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `BOMLENS_MAVEN_PROBE_TIMEOUT` | - | `5` | 사용자의 Maven 로컬 저장소를 붙인 Maven 소스 스캔: Maven이 내려받을 저장소(`settings.xml`의 첫 `<mirror>`, 없으면 Maven Central)의 응답을 기다리는 시간(초). 이 안에 응답하지 않으면 Maven을 오프라인(`-o`)으로 실행함 |
 | `BOMLENS_GRADLE_USER_CACHE` | - | 켜짐 | Gradle 소스 스캔: `false`(또는 `0`)로 두면 `/bomlens-user-cache/gradle`과 `/bomlens-user-cache/gradle-wrapper`에 붙인 사용자의 Gradle 캐시와 래퍼 배포본을 쓰지 않음. 그 밖에는 캐시를 Gradle의 읽기 전용 의존성 캐시(`GRADLE_RO_DEP_CACHE`)로 쓰고, 빌드의 저장소가 하나도 응답하지 않을 때만 Gradle을 `--offline`으로 실행함([Java (Gradle)](ecosystems.ko.md#java-gradle)) |
 | `BOMLENS_PYTHON_VENV` | - | 켜짐 | Python 소스 스캔: `false`(또는 `0`)로 두면 프로젝트에 설치된 가상 환경을 읽지 않음. 그 밖에는 소스에 `.venv/`, `venv/`, 또는 `pyvenv.cfg`가 든 다른 최상위 폴더 하나가 있고 pip이 쓸 패키지 저장소가 짧은 확인 요청에 응답하지 않거나 `pip install`이 실패하면, SBOM의 Python 부분을 그 환경의 `*.dist-info` 메타데이터에서 읽기 전용으로 가져오고 SBOM에 `bomlens:python-environment`를 기록함. 어느 쪽이든 환경 폴더는 cdxgen의 탐색, syft 폴백, 정적 읽기에서 빠짐([Python](ecosystems.ko.md#python)) |
+| `BOMLENS_MAVEN_ARGS` | - | - | Maven 소스 스캔: 추가 Maven 인자(프로파일, `-D` 속성, `-pl`, `-am`, `-o`, `-U`). build-prep이 Maven에 주는 인자에 더해지고 cdxgen의 Maven에도 전달됨. 셸 문자, 목표, `-s`, `-f`, 로컬 저장소를 옮기거나 스캔의 Maven 목표 출력과 건너뛰기를 정하는(`mdep.*`, `cyclonedx.*`, `outputFile` 등) `-D` 이름이 든 값은 거부함. 로그에는 `-D` 속성을 값 없이 이름만 남김. CLI에서는 `--maven-args`로 지정한다 |
 | `BOMLENS_BUILD_TOOL` | - | `auto` | 최상위 폴더에 `pom.xml`과 `build.gradle`이 함께 있는 Java 소스 스캔. `maven` 또는 `gradle`이면 그 도구의 파일만 읽고, `auto`는 Gradle을 유지한다. CLI에서는 `--build-tool`로 지정한다 |
 | `BOMLENS_PHP_FULL_GRAPH` | - | - | PHP(Composer) 소스 스캔: `1`로 설정하면 required 대상으로 거르지 않고 require와 require-dev를 합친 전체 그래프를 유지. `BOMLENS_INCLUDE_DEV_DEPENDENCIES` 중 PHP 부분에 해당 |
-| `BOMLENS_KEEP_BUILD_OUTPUT` | — | — | 소스 스캔: `1`로 설정하면 의존성 해석 결과를 그대로 남김. 기본값에서는 해석 과정이 고쳐 쓴 파일(`go.mod`, `go.sum`, `Cargo.lock`, `Gemfile.lock`, `Package.resolved`)을 되돌리고 새로 생긴 빌드 디렉터리를 지워 스캔한 프로젝트를 원래 상태로 돌려줌 |
+| `BOMLENS_KEEP_BUILD_OUTPUT` | - | - | 소스 스캔: `1`로 설정하면 의존성 해석 결과를 그대로 남김. 기본값에서는 해석 과정이 고쳐 쓴 파일(`go.mod`, `go.sum`, `Cargo.lock`, `Gemfile.lock`, `Package.resolved`)을 되돌리고 새로 생긴 빌드 디렉터리를 지워 스캔한 프로젝트를 원래 상태로 돌려줌. git 작업 트리에서는 스캔 전에 없던 경로 가운데 git이 무시하는 경로도 지움. git이 무시하지 않는 새 미추적 경로는 남기고 경고에 이름을 적음 |
 | `BOMLENS_PREP_TIMEOUT` | - | `900`(Gradle/Android 단계는 `1800`) | 의존성 해석 단계(Cargo, Go, Bundler, pip, npm, pnpm, PHP Composer, Swift, Gradle/Android) 하나가 실행될 수 있는 최대 시간(초). 넘으면 그 단계를 멈추고 스캔은 그 단계 없이 계속됨. 값을 주면 모든 단계의 두 기본값을 함께 덮어씀. 실패하거나 시간을 넘긴 단계는 자신의 출력과 함께 로그에 남고 SBOM에 `bomlens:pipeline-step-failed`로 기록되며, 스캔 자체는 끝까지 완료됨 |
 | `BOMLENS_LICENSE_PROBE_TIMEOUT` | - | `6` | `FETCH_LICENSE`가 켜진 소스 스캔: cdxgen 실행 전에 발견한 생태계의 패키지 저장소마다 요청 한 번에 응답을 기다리는 시간(초). 응답하지 않는 저장소가 있으면 그 스캔의 라이선스 조회를 끄고 SBOM에 `bomlens:pipeline-step-failed` `license-fetch`로 기록함. 이때 라이선스는 lock 파일과 패키지 메타데이터에서 가져오며, 빠진 의존성은 없고 완전성 판정에도 반영하지 않음(CLI는 `[INFO]` 한 줄, 웹 UI는 안내 메모로 알림) |
 | `BOMLENS_LICENSE_FETCH_TIMEOUT` | - | `1800` | `FETCH_LICENSE`가 켜진 소스 스캔: cdxgen 실행이 걸릴 수 있는 최대 시간(초). 넘으면 멈추고 라이선스 조회를 끈 채 다시 실행함(`license-fetch`로 기록). `0`이면 제한하지 않음 |

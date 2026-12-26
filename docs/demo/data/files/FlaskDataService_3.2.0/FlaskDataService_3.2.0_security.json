@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.75.0"
   },
-  "ReportID": "01a2774d-93ca-78f6-920f-7cc8f9aa25df",
-  "CreatedAt": "2026-12-15T01:25:02.538591102Z",
+  "ReportID": "01a2acb0-531c-75cd-ab56-0285e75327e9",
+  "CreatedAt": "2026-12-25T10:12:46.492381604Z",
   "ArtifactName": "FlaskDataService_3.2.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -919,6 +919,7 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2024-49767",
+            "https://advisory.echohq.com/cve/CVE-2024-49767",
             "https://github.com/pallets/quart/commit/5e78c4169b8eb66b91ead3e62d44721b9e1644ee",
             "https://github.com/pallets/quart/commit/abb04a512496206de279225340ed022852fbf51f",
             "https://github.com/pallets/werkzeug",
@@ -1415,6 +1416,7 @@
             "https://access.redhat.com/errata/RHSA-2026:104711",
             "https://access.redhat.com/errata/RHSA-2026:104712",
             "https://access.redhat.com/security/cve/CVE-2026-144304",
+            "https://advisory.echohq.com/cve/CVE-2026-144304",
             "https://bugzilla.redhat.com/2558237",
             "https://bugzilla.redhat.com/2563296",
             "https://bugzilla.redhat.com/2563310",
@@ -1430,6 +1432,7 @@
             "https://emudhra.we-have-a-problem.com/",
             "https://errata.almalinux.org/10/ALSA-2026-104712.html",
             "https://errata.rockylinux.org/RLSA-2026:104711",
+            "https://github.com/advisories/GHSA-6q48-6c7w-9gw2",
             "https://github.com/certifi/python-certifi",
             "https://github.com/certifi/python-certifi/commit/5cb238caeeb6c30ec1a7309ad3e16a5aa7b10ce8",
             "https://github.com/certifi/python-certifi/issues/440",
@@ -1440,7 +1443,7 @@
             "https://www.cve.org/CVERecord?id=CVE-2026-144304"
           ],
           "PublishedDate": "2026-12-03T18:17:27.08Z",
-          "LastModifiedDate": "2026-12-08T05:18:56.933Z",
+          "LastModifiedDate": "2026-12-18T21:55:18.98Z",
           "introducedBy": [
             {
               "name": "certifi",
@@ -1829,6 +1832,7 @@
             "https://github.com/psf/requests/security/advisories/GHSA-gc5v-m9x4-r6x2",
             "https://nvd.nist.gov/vuln/detail/CVE-2026-25645",
             "https://ubuntu.com/security/notices/USN-8825-1",
+            "https://ubuntu.com/security/notices/USN-9852-1",
             "https://www.cve.org/CVERecord?id=CVE-2026-25645"
           ],
           "PublishedDate": "2026-03-25T17:16:52.97Z",
@@ -2330,6 +2334,7 @@
             "https://ubuntu.com/security/notices/USN-8379-1",
             "https://ubuntu.com/security/notices/USN-8811-1",
             "https://ubuntu.com/security/notices/USN-9294-1",
+            "https://ubuntu.com/security/notices/USN-9852-1",
             "https://www.cve.org/CVERecord?id=CVE-2026-44431"
           ],
           "PublishedDate": "2026-05-13T16:16:57.15Z",
@@ -2512,6 +2517,7 @@
             "https://nvd.nist.gov/vuln/detail/CVE-2026-97689",
             "https://ubuntu.com/security/notices/USN-8926-1",
             "https://ubuntu.com/security/notices/USN-9294-1",
+            "https://ubuntu.com/security/notices/USN-9852-1",
             "https://www.cve.org/CVERecord?id=CVE-2026-97689"
           ],
           "PublishedDate": "2026-09-29T16:17:18.837Z",

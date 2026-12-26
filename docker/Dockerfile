@@ -139,7 +139,7 @@ LABEL org.opencontainers.image.licenses="Apache-2.0"
 # The engine contract this image follows (docs/reference/engine-contract.md),
 # the same value as ENGINE_CONTRACT_VERSION in docker/lib/engine-result.sh.
 # The CLI reads it to tell an image too old for the stage 1 hand-off.
-LABEL com.sktelecom.sbom.engine-contract="1.4.0"
+LABEL com.sktelecom.sbom.engine-contract="1.6.0"
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -241,7 +241,7 @@ ARG AIBOM_GENERATOR_REF=c5a3f2f647b801ab4ab7569aade4a6cdaf1f9591
 # harvest model pedigree / performance metrics that the OWASP tool omits. Opt-in
 # with the aibom image only; enrich-aibom.sh degrades gracefully when it is absent.
 # renovate: datasource=npm depName=@cdxgen/cdxgen
-ARG CDXGEN_VERSION=13.8.0
+ARG CDXGEN_VERSION=13.9.0
 # cdxgen 13 requires Node.js >= 24; Debian's own nodejs package (bundled in the
 # python:3.12-slim base) is still on the 20.x line, so Node is installed from
 # the official upstream release tarball instead of apt. Pinned like syft/trivy/
@@ -605,6 +605,12 @@ LABEL com.sktelecom.sbom.firmware-tools="${SBOM_FIRMWARE}" \
 
 COPY entrypoint.sh /usr/local/bin/run-scan
 COPY lib/ /usr/local/lib/sbom/
+# The firmware scan runs cve-bin-tool through cve-bin-tool-checkers.py, which
+# patches it; a cve-bin-tool release that moved what it patches, or whose gcc or
+# binutils checker patterns are not the ones compiler_marks.py copies, fails the build.
+RUN if [ "$SBOM_FIRMWARE" = "true" ]; then \
+      python3 /usr/local/lib/sbom/cve-bin-tool-checkers.py --self-check; \
+    fi
 # The offline review page's script and stylesheet (the web UI's review screen,
 # built apart): `snippet-review.py page` writes them into one HTML file. The
 # build fails without them, so an image never writes scans without that page.

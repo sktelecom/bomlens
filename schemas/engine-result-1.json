@@ -66,6 +66,7 @@
             "source": { "enum": ["registry", "daemon", "unknown", "archive", "other", null] },
             "digest": { "type": ["string", "null"], "pattern": "^sha256:[0-9a-f]{64}$" },
             "index_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+            "read_error": { "description": "Why syft could not read the image, when it could not.", "enum": ["registry-auth-denied", "registry-tls", "registry-unreachable", "image-not-found", "archive-unreadable", "read-failed"] },
             "platform": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?$" }
           }
         }
@@ -91,7 +92,7 @@
           "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
           "stage": { "enum": [1, 2] },
           "status": { "enum": ["ok", "degraded", "failed", "skipped", "disabled"] },
-          "reason": { "enum": ["failed", "timeout", "not_installed", "too_large", "fallback", "unavailable", "budget_exhausted", "no_input", "no_components", null] },
+          "reason": { "enum": ["failed", "timeout", "not_installed", "too_large", "fallback", "unavailable", "budget_exhausted", "no_input", "no_components", "not_applied", null] },
           "detail": { "type": ["string", "null"], "maxLength": 500 },
           "started_at": { "type": "string", "format": "date-time" },
           "ended_at": { "type": "string", "format": "date-time" },
@@ -126,6 +127,28 @@
           "type": ["object", "null"],
           "properties": {
             "updated_at": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "caller_config": {
+      "description": "What stage 1 did with each settings file the caller mounted, or an image scan with its registry credentials. Present only when one was mounted or named. See the caller configuration section of docs/reference/engine-contract.md.",
+      "type": "object",
+      "required": ["required", "entries"],
+      "properties": {
+        "required": { "type": "boolean" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["role", "status", "reason"],
+            "properties": {
+              "role": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+              "path": { "type": "string", "maxLength": 256 },
+              "status": { "enum": ["applied", "not_used", "not_found", "unreadable", "ignored", "refused", "not_mounted"] },
+              "reason": { "type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+              "hosts": { "type": "array", "maxItems": 256, "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?$" } }
+            }
           }
         }
       }

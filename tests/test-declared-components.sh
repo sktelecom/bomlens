@@ -698,7 +698,7 @@ bsi-scanned-components=warn:zlib@1.3.1: creator, filename, SHA-512, file propert
 # skt-submission, in a scan where the declaration step ran: the two
 # first-party programs carry a supplier and SHA-512, so they need no purl and
 # are listed as exempted; the third-party HAL does. Without that step in the
-# scan (or under --analyze) nothing is exempted.
+# scan nothing is exempted (a received SBOM is covered in test-postprocess.sh).
 DECLARED_COMPONENTS_APPLIED=1 MODE=SOURCE CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/skt-ok" x >/dev/null 2>&1
 CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/skt-no" x >/dev/null 2>&1
 [ "$(jq -c '.checks[] | select(.id == "purl") | [.status, .missing]' "$WORK/skt-ok_conformance.json" 2>/dev/null)" = '["fail",["vendor-hal"]]' ] \
@@ -706,6 +706,62 @@ CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.js
   && [ "$(jq -c '.checks[] | select(.id == "purl") | .missing' "$WORK/skt-no_conformance.json" 2>/dev/null)" = '["media-daemon","media-ctl","vendor-hal"]' ] \
     && pass "skt-submission asks a purl of the third-party HAL only, and lists the exempted programs, in a scan that applied the declaration" \
     || fail "skt-submission on the fixture" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "first-party-exempt")]' "$WORK/skt-ok_conformance.json" "$WORK/skt-no_conformance.json" 2>&1)"
+
+# A received SBOM (MODE ANALYZE) outside the submission profile gets no
+# exemption, and says so: the declared first-party components that the
+# generating run would have exempted are counted as missing a purl, in the JSON,
+# the Markdown, the HTML and the supplier message. The verdict is unchanged.
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/an-ok" x >/dev/null 2>&1
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/multi-nohash.json" "$WORK/an-none" x >/dev/null 2>&1
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/an-src" x >/dev/null 2>&1
+DECLARED_COMPONENTS_APPLIED=1 MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/an-scan" x >/dev/null 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/an-skt" x >/dev/null 2>&1
+NOTE_RE="2 declared first-party components (media-daemon@3.1.0, media-ctl@2.0.1) are exempt only in the run that generated this SBOM"
+[ "$(jq -r '.declaredFirstPartyNotExempt' "$WORK/an-ok_conformance.json" 2>/dev/null)" = 2 ] \
+  && grep -qF "$NOTE_RE" "$WORK/an-ok_conformance.md" && grep -qF "$NOTE_RE" "$WORK/an-ok_conformance.html" \
+  && [ "$(grep -cF "$NOTE_RE" "$WORK/an-ok_conformance.md")" = 2 ] \
+  && ! jq -e '.checks[] | select(.id == "first-party-exempt")' "$WORK/an-ok_conformance.json" >/dev/null \
+    && pass "ANALYZE of an SBOM with 2 declared first-party components: the note is in the JSON, report and supplier message, no exemption" \
+    || fail "ANALYZE note" "$(jq -c '[.declaredFirstPartyNotExempt, .result]' "$WORK/an-ok_conformance.json" 2>&1)"
+# one component: singular wording; a declared first-party component of type file
+# is not in the PURL rows, so it is not counted and no note is made.
+jq '.components |= map(select(.name != "media-ctl"))' "$WORK/ok.bom.json" > "$WORK/an-one.json"
+jq '.components |= map(if .properties then (if any(.properties[]?; .name == "bomlens:declared") then .type = "file" else . end) else . end)' "$WORK/ok.bom.json" > "$WORK/an-file.json"
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/an-one.json" "$WORK/an-one" x >/dev/null 2>&1
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/an-file.json" "$WORK/an-file" x >/dev/null 2>&1
+REPORT_LANG=ko MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/an-ko" x >/dev/null 2>&1
+grep -qF "1 declared first-party component (media-daemon@3.1.0) is exempt only" "$WORK/an-one_conformance.md" \
+  && [ "$(jq -r '.declaredFirstPartyNotExempt' "$WORK/an-one_conformance.json")" = 1 ] \
+  && ! jq -e 'has("declaredFirstPartyNotExempt")' "$WORK/an-file_conformance.json" >/dev/null \
+  && ! grep -qF "declared first-party component" "$WORK/an-file_conformance.md" \
+  && grep -qF "선언된 자체 개발 구성요소 2개(media-daemon@3.1.0, media-ctl@2.0.1)는 이 SBOM을 만든 실행에서만 면제됩니다" "$WORK/an-ko_conformance.md" \
+    && pass "the note reads in the singular for one component, names them, skips a file-type component, and reads in Korean" \
+    || fail "note singular/file/ko" "$(grep -h "declared first-party\|자체 개발" "$WORK/an-one_conformance.md" "$WORK/an-ko_conformance.md" 2>&1)"
+# many components: the report lists the names (cap), the supplier message five and "and N more".
+jq '.components += [range(0; 7) | {type: "application", name: ("dc\(.)"), version: "1", "bom-ref": ("dc\(.)"), supplier: {name: "X"},
+      hashes: [{alg: "SHA-512", content: ("ab" * 64)}], properties: [{name: "bomlens:origin", value: "first-party"}, {name: "bomlens:declared", value: "true"}]}]' \
+    "$WORK/ok.bom.json" > "$WORK/an-many.json"
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/an-many.json" "$WORK/an-many" x >/dev/null 2>&1
+REPORT_LANG=ko MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/an-many.json" "$WORK/an-manyko" x >/dev/null 2>&1
+SUP_MD="$(awk '/^## Message for the supplier/{f=1} f' "$WORK/an-many_conformance.md")"
+grep -qF "9 declared first-party components (media-daemon@3.1.0, media-ctl@2.0.1, dc0@1, dc1@1, dc2@1, dc3@1, dc4@1, dc5@1, dc6@1) are exempt" "$WORK/an-many_conformance.md" \
+  && printf '%s' "$SUP_MD" | grep -qF "9 declared first-party components (media-daemon@3.1.0, media-ctl@2.0.1, dc0@1, dc1@1, dc2@1 (and 4 more)) are exempt" \
+  && ! printf '%s' "$SUP_MD" | grep -qF "dc3@1" \
+  && grep -qF "(media-daemon@3.1.0, media-ctl@2.0.1, dc0@1, dc1@1, dc2@1 (외 4개))는" "$WORK/an-manyko_conformance.md" \
+    && pass "the supplier message lists five names and 'and N more' (also in Korean); the report lists them all" \
+    || fail "supplier names cap" "$(grep -h "declared first-party\|자체 개발" "$WORK/an-many_conformance.md" | cut -c1-300)"
+n=0
+for f in an-none an-src an-scan an-skt; do
+    if jq -e 'has("declaredFirstPartyNotExempt")' "$WORK/${f}_conformance.json" >/dev/null 2>&1 \
+       || grep -qF "declared first-party components are counted" "$WORK/${f}_conformance.md" 2>/dev/null; then n=$((n + 1)); fi
+done
+[ "$n" = 0 ] && [ -s "$WORK/an-skt_conformance.json" ] \
+    && pass "no note without declared components, outside ANALYZE, in a scan that applied them, or under skt-submission" \
+    || fail "note shown where it should not be: $n"
+[ "$(jq -r .result "$WORK/an-ok_conformance.json")" = "$(jq -r .result "$WORK/an-src_conformance.json")" ] \
+  && [ "$(jq -c '.checks[] | select(.id == "purl") | .missing' "$WORK/an-ok_conformance.json")" = "$(jq -c '.checks[] | select(.id == "purl") | .missing' "$WORK/an-src_conformance.json")" ] \
+    && pass "the verdict and the PURL row are the same with and without the note" \
+    || fail "verdict changed by the note"
 
 echo "== SPDX 2.3 export keeps the declared components' checksums and files =="
 if command -v syft >/dev/null 2>&1; then
@@ -1268,7 +1324,8 @@ FR="$WORK/yerecv.out/ExampleImage_1.0_bom.json"
     || fail "received document: exit $rc" "$(jq -c .metadata "$FR" 2>&1; grep -E 'yocto-root|docmeta' "$WORK/yerecv.out.log")"
 # skt-submission: the first-party exemption from the PURL rows needs a
 # supplier and a SHA-512, which a 6.1 build gives every file; on 5.x the
-# in-house packages keep needing a purl, and the vendor's never get it.
+# in-house packages keep needing a purl, and the vendor's
+# is accepted on its SHA-256 there (a 6.1 build writes a purl for it).
 for shape in 5x 6x; do
     run_yocto "ys$shape" "$shape" DECLARED_COMPONENTS_FILES="$YDECL" CONFORMANCE_PROFILE=skt-submission >/dev/null
 done
@@ -1277,7 +1334,8 @@ YS5="$WORK/ys5x.out/ExampleImage_1.0_conformance.json"
 [ "$(jq -c '.checks[] | select(.id == "first-party-exempt") | .missing | sort' "$YS6" 2>/dev/null)" = '["media-daemon-cli@3.1.0","media-daemon@3.1.0"]' ] \
   && ! jq -e 'any(.checks[]; .id == "first-party-exempt")' "$YS5" >/dev/null \
   && jq -e '[.checks[] | select(.id == "purl") | .missing[]] | index("media-daemon") != null' "$YS5" >/dev/null \
-    && pass "skt-submission: 6.1 file SHA-512s exempt the in-house packages from the PURL rows; 5.x (SHA-256 only) leaves them needing a purl" \
+  && [ "$(jq -c '.checks[] | select(.id == "vendor-component-exempt") | .missing' "$YS5" 2>/dev/null)" = '["vendor-dsp-firmware@7.2 (SHA-256)"]' ] \
+    && pass "skt-submission: 6.1 file SHA-512s exempt the in-house packages from the PURL rows; 5.x (SHA-256 only) leaves them needing a purl, where the vendor package is accepted on its SHA-256" \
     || fail "submission exemption" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "first-party-exempt") | [.id, .missing]]' "$YS6" "$YS5" 2>&1)"
 
 printf '%s\n' '{"bomFormat": "CycloneDX", "components": [{"type": "application", "name": "x", "properties": [{"name": "bomlens:origin", "value": "first-party"}, {"name": "bomlens:yocto-recipe", "value": "no-such-recipe"}]}]}' > "$WORK/ymiss.cdx.json"

@@ -124,6 +124,24 @@ PY
     fi
 fi
 
+# The engine runner masks the stage 1 log it keeps with the same rules.
+if [ -n "$MASKER" ]; then
+    python3 -I - "$ROOT_DIR/runner/src" "$WORK/fake.log" > "$WORK/runner-masked.log" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from bomlens_runner.masking import LogMasker
+mask = LogMasker()
+with open(sys.argv[2], encoding="utf-8") as fh:
+    for line in fh.read().splitlines():
+        print(mask(line))
+PY
+    if diff -u "$WORK/kept.log" "$WORK/runner-masked.log" > "$WORK/runner-mask.diff"; then
+        pass "the engine runner masks the log lines exactly as mask_log_stream does"
+    else
+        fail "the engine runner and mask_log_stream mask differently" "$(head -20 "$WORK/runner-mask.diff")"
+    fi
+fi
+
 T="$WORK/tree"
 mkdir -p "$T/.docker" "$T/.m2" "$T/src"
 cat > "$T/.npmrc" <<'EOF'

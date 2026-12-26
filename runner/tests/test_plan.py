@@ -176,8 +176,17 @@ class ReviewFindings(unittest.TestCase):
         self.refuse(lambda d: mount(d, 1, "guard-state").update(target="/state//x"))
 
     def test_settings_roles_are_read_only(self):
-        for role in ("maven-settings", "maven-repository", "gradle-init-script", "gradle-init"):
+        for role in ("maven-settings", "maven-repository", "gradle-init-script", "gradle-init", "npm-userconfig"):
             self.refuse(lambda d, role=role: mount(d, 1, role).update(mode="rw"))
+
+    def test_npm_user_config_role(self):
+        # In the plan the image writes: optional, read-only, stage 1 only.
+        m = parse_plan(fixture()).stage(1).mount("npm-userconfig")
+        self.assertEqual((m.target, m.read_only, m.optional), ("/bomlens-settings/npm/npmrc", True, True))
+        self.refuse(lambda d: mount(d, 1, "npm-userconfig").update(mode="rw"))
+        self.refuse(lambda d: mount(d, 1, "npm-userconfig").update(optional=False))
+        self.refuse(lambda d: stage(d, 2)["mounts"].append(
+            {"role": "npm-userconfig", "target": "/bomlens-settings/npm/npmrc", "mode": "ro", "optional": True}))
 
     def test_gradle_user_cache_roles(self):
         # Optional, read-only and stage 1 only; accepted as such.
@@ -216,6 +225,15 @@ class Dropped(unittest.TestCase):
         self.assertNotIn("LD_PRELOAD", plan.stage(1).env)
         self.assertNotIn("AWS_SECRET_ACCESS_KEY", plan.stage(1).env_passthrough)
         self.assertEqual(set(plan.dropped_env), {"LD_PRELOAD", "AWS_SECRET_ACCESS_KEY"})
+
+    def test_maven_args_is_a_name_stage_1_may_ask_for(self):
+        doc = copy.deepcopy(fixture())
+        stage(doc, 1)["env_passthrough"].append("BOMLENS_MAVEN_ARGS")
+        stage(doc, 2)["env_passthrough"].append("BOMLENS_MAVEN_ARGS")
+        plan = parse_plan(doc)
+        self.assertIn("BOMLENS_MAVEN_ARGS", plan.stage(1).env_passthrough)
+        self.assertIn("BOMLENS_MAVEN_ARGS", plan.stage(2).env_passthrough)
+        self.assertNotIn("BOMLENS_MAVEN_ARGS", plan.dropped_env)
 
     def test_fields_the_plan_cannot_ask_for_are_never_read(self):
         doc = copy.deepcopy(fixture())
