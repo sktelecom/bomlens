@@ -195,7 +195,7 @@ jobs:
 
 CI 러너는 이미지도 인증 정보도 없는 상태로 시작하므로, 개발자 컴퓨터에는 이미 있는 몇 가지를 따로 준비해야 합니다.
 
-- 디스크 공간. 새 러너에서 처음 스캔하면 스캐너 이미지(디스크에서 약 1.4GB)와 언어별 이미지(3~16GB, [크기](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요))를 받습니다. 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 스크립트는 받기 전에 멈추며, 종료 코드는 1이고 로그에 수치가 남습니다. `BOMLENS_SKIP_DISK_CHECK=1`로 점검을 끄기보다 러너의 공간을 비우거나 이미지를 캐시하세요. 이 변수는 러너 유형에서 여유 공간을 정확히 읽지 못할 때만 지정합니다.
+- 디스크 공간. 새 러너에서 처음 스캔하면 스캐너 이미지(디스크에서 약 1.4GB)와 언어별 이미지(2.9~16GB, [크기](../reference/docker-image.ko.md#이미지가-디스크를-얼마나-차지하나요))를 받습니다. 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 스크립트는 받기 전에 멈추며, 종료 코드는 1이고 로그에 수치가 남습니다. `BOMLENS_SKIP_DISK_CHECK=1`로 점검을 끄기보다 러너의 공간을 비우거나 이미지를 캐시하세요. 이 변수는 러너 유형에서 여유 공간을 정확히 읽지 못할 때만 지정합니다.
 - 사내 저장소. Maven과 Gradle은 노트북에서와 같은 파일, 곧 러너 홈 폴더에서 인증 정보를 읽습니다. 스캔 전 단계에서 CI 시크릿으로 `~/.m2/settings.xml`(또는 `~/.gradle/gradle.properties`)을 만들어 두면 BomLens가 이를 읽기 전용으로 스캔에 넘깁니다. `docker:dind`에서는 그 파일을 프로젝트 디렉터리 아래에 두어야 합니다([GitLab CI](#gitlab-ci) 참고). [자세한 내용과 확인할 점](java-maven.ko.md#사내-저장소도-되나요)을 보세요.
 - HTTPS를 다시 서명하는 프록시. `SBOM_EXTRA_CA_CERTS`에 사내 CA의 PEM 파일을 지정합니다. `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`는 같은 이름으로 전달됩니다.
 - `pom.xml`과 `build.gradle`이 함께 있는 폴더. `--build-tool maven`을 주거나 `BOMLENS_BUILD_TOOL=maven`을 지정하지 않으면 Gradle로 읽습니다. 실행마다 같은 결과를 얻으려면 CI에서 도구를 고정하세요.
@@ -239,6 +239,4 @@ generate-sbom:
 
 변수는 [직접 `docker run`](../reference/docker-image.ko.md)과 같습니다. 스캔은 `SOURCE_ROOT`에서 프로젝트를 읽고 실행한 폴더에 결과를 씁니다.
 
----
-
-> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [고지문·보안·위험 보고서 생성](reports.ko.md) | [보고서 읽는 법](../concepts/reports-explained.ko.md)
+관련 문서: [CLI 레퍼런스](../reference/cli.ko.md), [고지문·보안·위험 보고서 생성](reports.ko.md), [보고서 읽는 법](../concepts/reports-explained.ko.md).

@@ -172,6 +172,4 @@ SBOM을 여러 개 보낼 때만 zip으로 묶습니다. 예를 들어 제품마
 - 추이적 의존성 포함 여부는 의존성 그래프의 edge 유무로 추정하며, 그래프가 완전하다는 증명은 아닙니다.
 - 취약점과 라이선스 분석의 정확도는 입력 SBOM의 품질, 특히 PURL과 버전 정확성에 직접 좌우됩니다.
 
----
-
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [입력 시나리오별 처리 가이드](by-input.ko.md) | [고지문·보안·위험 보고서 생성](reports.ko.md) | [보고서 읽는 법](../concepts/reports-explained.ko.md) | [리눅스 장비 SBOM 가이드](linux-device.ko.md)
+관련 문서: [첫 스캔](../start/first-scan.ko.md), [입력 시나리오별 처리 가이드](by-input.ko.md), [고지문·보안·위험 보고서 생성](reports.ko.md), [보고서 읽는 법](../concepts/reports-explained.ko.md), [리눅스 장비 SBOM 가이드](linux-device.ko.md).

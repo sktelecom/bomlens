@@ -31,4 +31,4 @@ You do not need to remember any of this to run a scan. Pick your path:
 - No command line: the [quick start without the command line](../start/no-cli.md) goes from install to an open-source notice in clicks.
 - Developer setup, web UI and CLI: [First scan](../start/first-scan.md).
 
-> **Related**: [First scan](../start/first-scan.md) | [Quick start without the command line](../start/no-cli.md) | [Artifacts reference](../reference/artifacts.md)
+Related pages: [First scan](../start/first-scan.md), [Quick start without the command line](../start/no-cli.md), [Artifacts reference](../reference/artifacts.md).

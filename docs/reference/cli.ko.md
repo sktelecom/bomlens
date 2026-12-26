@@ -109,6 +109,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `SBOM_PULL` | `missing` | 스캐너 이미지 다운로드 정책. `bomlens.sh`와 Windows 런처 모두에 적용된다. 웹 UI 컨테이너에도 전달되어(`--ui`, Windows 런처, 데스크톱 앱) Java 재실행 이미지를 받을지 정한다. `missing`(기본)은 이미지가 없을 때만 받고, 이미 있으면 백그라운드에서 조용히 새 이미지가 있는지 확인한다(시간 상한을 두고 최선을 다하는 방식이라, 확인이 멎거나 오프라인이면 그냥 포기하고 로컬 이미지로 진행한다). 새 이미지가 생기는 것은 `:latest` 같은 이동 태그뿐이고, 릴리스 태그는 바뀌지 않는다. `always`는 매번 멈춰서 다시 받고, 실패하면 실행 자체를 중단한다. `never`는 네트워크를 전혀 쓰지 않고, 이미지가 없으면 실행을 중단한다. `--deep-cve`나 `--deep-license`에 필요한 opt-in 이미지는 없을 때 한 번 받는다(`always`는 실행마다 한 번). 받는 동안 docker 진행 상황을 보여 주고 시간 제한은 두지 않는다. `always`에서 받기에 실패하면 이미 있는 이미지를 쓰고, 오프라인이거나 `never`라서 이미지를 아예 구할 수 없으면 그 사실을 알리고 그 이미지 없이 스캔을 이어 간다 |
 | `SBOM_IMAGE_TAR` | — | `docker save`로 만든 이미지 tar 경로. Windows 런처가 pull 대신 이 파일을 불러온다. 스크립트 옆에 `bomlens-image.tar`가 있으면 자동으로 사용한다. `SBOM_PULL=never`와 함께 쓰면 완전 오프라인 설치가 된다 |
 | `BOMLENS_SKIP_DISK_CHECK` | 미지정 | `1`로 두면 디스크 여유 공간 점검을 건너뛴다. 처음 스캔할 때 이미지를 내려받기 전에 `bomlens.sh`가 이미지가 디스크에서 차지하는 크기(언어 이미지 2.9~16GB, .NET 14.7GB, 안드로이드 SDK 이미지 6.3GB)를 알리고, Docker 엔진의 여유 공간이 그 크기에 2GB를 더한 값보다 적으면 내려받기 전에 멈춘다. 웹 UI에서는 같은 점검이 경고만 한다. 여유 공간을 읽지 못하면 멈추지 않고 경고만 한다. 크기가 기록되지 않은 이미지는 점검하지 않는다 |
+| `BOMLENS_PROGRESS_SECS` | `60` | 오래 걸리는 단계가 `Still running` 줄을 출력하는 간격(초). 조용한 터미널이나 CI 로그를 멈춘 것으로 오해하지 않게 한다 |
 | `BOMLENS_MAVEN_USER_REPOSITORY` | 켜짐 | `false`(또는 `0`)로 두면 소스 스캔에 사용자의 Maven 로컬 저장소를 붙이지 않는다. 기본으로는 `~/.m2/settings.xml`의 `<localRepository>`, 없으면 `~/.m2/repository`를, 폴더가 있을 때만 CLI, `--ui`, 데스크톱 앱에 읽기 전용으로 붙인다. Maven 빌드는 이 폴더를 BomLens 자체 저장소 다음에 읽고(`-Dmaven.repo.local.tail`, Maven 3.9 이상) 여기에 쓰지 않으며, 내려받을 저장소가 응답하지 않을 때만 오프라인(`-o`)으로 실행한다([Java (Maven)](ecosystems.ko.md#java-maven)) |
 | `BOMLENS_GRADLE_USER_CACHE` | 켜짐 | `false`로 두면 소스 스캔에 사용자의 Gradle 폴더를 붙이지 않는다. 기본으로는 `modules-2`가 든 폴더(`GRADLE_USER_HOME` 아래 `caches`, 없으면 `~/.gradle/caches`)와 그 옆의 래퍼 배포본 폴더(`wrapper/dists`)를, 있을 때만 CLI, `--ui`, 데스크톱 앱에 읽기 전용으로 붙인다. Gradle 빌드는 이 캐시를 Gradle의 읽기 전용 의존성 캐시(`GRADLE_RO_DEP_CACHE`)로 읽고, 빌드의 저장소가 하나도 응답하지 않을 때만 `--offline`으로 실행한다([Java (Gradle)](ecosystems.ko.md#java-gradle)) |
 | `BOMLENS_JAVA_FINGERPRINT_DB` | 미지정 | 자바 클래스 지문 데이터베이스 경로. 지정하면 소스, 루트 파일시스템, 바이너리, 펌웨어 스캔이 jar, war, ear에서 클래스로 찾은 라이브러리를 후보로 나열한다. 후보 버전은 취약점 대조에 쓰지 않는다([Java (Maven)](../guides/java-maven.ko.md#메타데이터가-없는-jar의-라이브러리도-찾을-수-있나요)) |
@@ -326,7 +327,7 @@ Rancher Desktop이나 Docker Desktop을 쓴다면 앱의 설정(Preferences) 화
 
 소스 스캔(`--target <디렉터리>`, 웹 UI의 폴더 스캔, 데스크톱 앱)은 스캔한 트리에 빌드 단계(`cargo generate-lockfile`, `go mod tidy`, `npm install` 등)를 실행한 뒤 원래 상태로 되돌립니다 - 빌드 단계가 바꾸거나 새로 만든 파일은 모두 복원되거나 지워집니다. 그 스캔이 강제 종료, 메모리 부족 종료, 호스트 크래시로 끝나면 이 복원이 실행되지 못해 변경 사항이 그대로 남습니다. 같은 소스 트리를 다시 스캔하면, 이전 스캔의 컨테이너가 더는 실행 중이지 않은 것을 확인한 뒤 다른 무엇보다 먼저 그 복원부터 마칩니다.
 
-### 재스캔 시 출력 폴더에 남은 산출물
+### 다시 스캔할 때 출력 폴더에 남은 산출물
 
 같은 `--project`/`--version`으로 다시 스캔하면 이전 스캔이 어떻게 끝났든 같은 출력 폴더를 재사용합니다. 새 스캔은 자신의 산출물을 쓰기 전에, 오늘의 모드나 옵션으로는 만들지 않을 BomLens 자신의 파일을 먼저 지웁니다. 그래서 옵션이 달랐던 이전 실행의 산출물이 이번 실행의 결과로 착각될 일이 없습니다. 직접 폴더에 둔 파일이나 다른 버전의 산출물은 그대로 남습니다.
 

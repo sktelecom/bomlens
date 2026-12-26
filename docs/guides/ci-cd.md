@@ -197,7 +197,7 @@ jobs:
 
 A CI runner starts with no images and no credentials, so a few things that are already in place on a developer's computer have to be provided.
 
-- Disk space. The first scan on a fresh runner downloads the scanner image (about 1.4 GB on disk) and a language image (3 to 16 GB, [sizes](../reference/docker-image.md#how-much-disk-do-the-images-take)). The script stops before the download when the engine has less free than that plus 2 GB, and a stop is an exit 1 with the numbers in the log. Free space on the runner, or cache the images, rather than turning the check off with `BOMLENS_SKIP_DISK_CHECK=1`; set it only when the free space cannot be read correctly on your runner type.
+- Disk space. The first scan on a fresh runner downloads the scanner image (about 1.4 GB on disk) and a language image (2.9 to 16 GB, [sizes](../reference/docker-image.md#how-much-disk-do-the-images-take)). The script stops before the download when the engine has less free than that plus 2 GB, and a stop is an exit 1 with the numbers in the log. Free space on the runner, or cache the images, rather than turning the check off with `BOMLENS_SKIP_DISK_CHECK=1`; set it only when the free space cannot be read correctly on your runner type.
 - A private repository. Maven and Gradle read their credentials from the runner's home folder, the same files as on a laptop. Write `~/.m2/settings.xml` (or `~/.gradle/gradle.properties`) from a CI secret in a step before the scan, and BomLens passes it into the scan read-only. With `docker:dind` the file must sit under the project directory instead (see [GitLab CI](#gitlab-ci)). [Details and checks](java-maven.md#does-my-private-repository-work).
 - A proxy that re-signs HTTPS. Set `SBOM_EXTRA_CA_CERTS` to the PEM file of the company CA. `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are passed on by name.
 - A folder with both `pom.xml` and `build.gradle`. It is read as Gradle unless you pass `--build-tool maven` or set `BOMLENS_BUILD_TOOL=maven`, so pin the tool in CI to get the same result on every run.
@@ -241,6 +241,4 @@ generate-sbom:
 
 The variables are the ones of the [direct `docker run`](../reference/docker-image.md); the scan reads the project from `SOURCE_ROOT` and writes into the folder it runs in.
 
----
-
-> **Related**: [CLI reference](../reference/cli.md) | [Generate notice, security & risk reports](reports.md) | [What the reports mean](../concepts/reports-explained.md)
+Related pages: [CLI reference](../reference/cli.md), [Generate notice, security & risk reports](reports.md), [What the reports mean](../concepts/reports-explained.md).

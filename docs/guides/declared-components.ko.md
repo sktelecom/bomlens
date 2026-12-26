@@ -362,6 +362,4 @@ Yocto 빌드는 자체 SPDX 출력에 패키지를 기록하고, BomLens는 빌�
 
 선언 파일은 그 파일이 가리키는 산출물을 만드는 빌드와 함께 저장소에 둡니다. CI 작업은 먼저 빌드하고 나서 스캔합니다. GitHub Actions 예시는 [CI에서 선언 구성요소 사용](ci-cd.ko.md#ci에서-선언-구성요소-사용)에 있습니다.
 
----
-
-> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [산출물 레퍼런스](../reference/artifacts.ko.md) | [CI/CD 연동](ci-cd.ko.md) | [공급사 SBOM 검증 가이드](supplier-sbom.ko.md) | [리눅스 장비 SBOM 가이드](linux-device.ko.md)
+관련 문서: [CLI 레퍼런스](../reference/cli.ko.md), [산출물 레퍼런스](../reference/artifacts.ko.md), [CI/CD 연동](ci-cd.ko.md), [공급사 SBOM 검증 가이드](supplier-sbom.ko.md), [리눅스 장비 SBOM 가이드](linux-device.ko.md).

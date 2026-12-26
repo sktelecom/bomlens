@@ -134,6 +134,4 @@ The submission profile exempts first-party and vendor components without a purl 
 
 The OS and application layers can also run from the web UI (`$SBOM --ui`). Put the rootfs under the folder where you launch the UI and use the **Choose folder** input, or scan a container image with the **Docker image** input. Paths outside the launch folder are rejected for safety; to scan a rootfs stored elsewhere, launch the UI with `--ui --mount <dir>` and the folder appears as a read-only location in the folder list of that input. `--mount /` exposes the running host OS itself the same way (pseudo filesystems such as `/proc` and `/sys` are skipped automatically, and results still save under the launch folder). The static-link step and the optional merge are most direct from the CLI.
 
----
-
-> **Related**: [Input scenarios guide](by-input.md) | [Firmware analysis guide](firmware.md) | [Supplier SBOM validation guide](supplier-sbom.md) | [CLI reference](../reference/cli.md)
+Related pages: [Input scenarios guide](by-input.md), [Firmware analysis guide](firmware.md), [Supplier SBOM validation guide](supplier-sbom.md), [CLI reference](../reference/cli.md).

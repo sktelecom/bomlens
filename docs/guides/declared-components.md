@@ -362,6 +362,4 @@ Not offered in the web UI, which cannot name a declaration file for these scans.
 
 The declaration file belongs in the repository, next to the build that produces the files it names. A CI job builds first, then scans; see [Declared components in CI](ci-cd.md#declared-components-in-ci) for a GitHub Actions example.
 
----
-
-> **Related**: [CLI reference](../reference/cli.md) | [Artifacts reference](../reference/artifacts.md) | [Use in CI/CD](ci-cd.md) | [Supplier SBOM validation guide](supplier-sbom.md) | [Linux device SBOM guide](linux-device.md)
+Related pages: [CLI reference](../reference/cli.md), [Artifacts reference](../reference/artifacts.md), [Use in CI/CD](ci-cd.md), [Supplier SBOM validation guide](supplier-sbom.md), [Linux device SBOM guide](linux-device.md).

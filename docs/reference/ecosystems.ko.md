@@ -453,6 +453,4 @@ Java (Maven), Java (Gradle), Docker는 표에 없습니다. Java 스캔은 측�
 
 예제를 실행하다 문제가 생기면 [CLI 레퍼런스의 트러블슈팅](cli.ko.md#트러블슈팅)을 참고하세요.
 
----
-
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [CLI 레퍼런스](cli.ko.md)
+관련 문서: [첫 스캔](../start/first-scan.ko.md), [CLI 레퍼런스](cli.ko.md).

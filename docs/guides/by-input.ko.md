@@ -245,6 +245,4 @@ UI 상단에서 스캔 대상을 고르고 각 형태에 맞게 입력합니다.
 - **펌웨어**: 정적 링크 라이브러리와 벤더 변형 squashfs는 탐지율이 제한적입니다([펌웨어 분석](../guides/firmware.ko.md) §한계).
 - **SBOM 분석**: SPDX를 CycloneDX로 변환할 때 일부 라이선스 표현이 단순화될 수 있습니다.
 
----
-
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [고지문·보안·위험 보고서 생성](reports.ko.md)
+관련 문서: [첫 스캔](../start/first-scan.ko.md), [CLI 레퍼런스](../reference/cli.ko.md), [고지문·보안·위험 보고서 생성](reports.ko.md).

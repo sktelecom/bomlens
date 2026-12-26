@@ -140,8 +140,8 @@ docs/guides/yocto.md :: 125 :: 0
 docs/guides/yocto.ko.md :: 127 :: 0
 docs/guides/ai-model.md :: 350 :: 0
 docs/guides/ai-model.ko.md :: 350 :: 0
-docs/reference/ui.md :: 280 :: 0
-docs/reference/ui.ko.md :: 280 :: 0
+docs/reference/ui.md :: 285 :: 0
+docs/reference/ui.ko.md :: 285 :: 0
 "
 while IFS= read -r line; do
   [ -z "$line" ] && continue

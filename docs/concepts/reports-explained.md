@@ -47,7 +47,7 @@ A vulnerability says an honest package has a flaw. A malicious package is a diff
 
 - Matching is by PURL, never by name. These packages are deliberately named to resemble real ones, so a name match is exactly the wrong tool.
 - The data is a bundled snapshot of the malicious-package advisories OSV publishes (the ones carrying a `MAL-` id), so the check runs offline like the EOL flag. Set `ENRICH_MALICIOUS=false` to skip it.
-- Most advisories name no versions, which means every published version of that package is malicious. When an advisory does name versions, only those are flagged.
+- Most advisories name no versions, which means every published version of that package is malicious. When an advisory does name versions, only those are flagged. When it gives a version range and the component's version cannot be compared with it, the component is not flagged and carries `bomlens:malicious:rangeUnknown` (`true`) with the advisory id and snapshot date instead, so check that version against the advisory yourself.
 - Each flagged component carries the advisory id and the snapshot date (`bomlens:malicious:id`, `bomlens:malicious:source`). The date matters: this is a fast-moving area, so a clean result means "not in this snapshot", not "safe today".
 - A third state exists beyond "flagged" and "not in this snapshot": the snapshot itself was missing from the scanner image (an opt-out build), in which case the check did not run at all and the SBOM's `metadata.properties` carries `bomlens:malicious-check-unavailable` with the reason, rather than a clean-looking result with no explanation.
 

@@ -98,7 +98,7 @@ sequenceDiagram
 
 ### 소스 코드 (`MODE=SOURCE`): cdxgen 언어 이미지
 
-`bomlens.sh`가 `detect_lang()`으로 프로젝트 언어를 감지하고, `img_for_lang()`으로 해당 cdxgen 공식 언어 이미지를 골라 내려받은 뒤, 그 이미지 안에서 `build-prep.sh`를 실행합니다(`scripts/bomlens.sh`, 언어 감지는 `docker/lib/source-detect.sh`). 후처리 경량 이미지에는 언어 toolchain이 없으므로, 생성은 전적으로 언어 이미지가 담당합니다.
+`bomlens.sh`가 `detect_lang()`으로 프로젝트 언어를 감지하고, `img_for_lang()`으로 해당 cdxgen 공식 언어 이미지를 골라 내려받은 뒤, 그 이미지 안에서 `build-prep.sh`를 실행합니다(`scripts/bomlens.sh`, 언어 감지는 `docker/lib/source-detect.sh`). 후처리 경량 이미지에는 언어 툴체인이 없으므로, 생성은 전적으로 언어 이미지가 담당합니다.
 
 언어별 cdxgen 이미지 매핑은 다음과 같습니다 (`docker/lib/source-detect.sh`의 `img_for_lang()`, 태그는 `CDXGEN_TAG`로 고정). 이 이미지는 cdxgen 프로젝트가 `ghcr.io/cdxgen`에 배포하며, 각 언어를 처음 스캔할 때 내려받습니다. 자세한 내용은 [의존성을 해석하는 방식](dependency-resolution.ko.md#빌드-도구는-어디에-있나)에 있습니다.
 
@@ -273,4 +273,4 @@ flowchart TB
     C -. 업로드 .-> F
 ```
 
-> 관련 문서: [입력 형태별 파이프라인](pipeline-by-input.ko.md) | [첫 스캔](../start/first-scan.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [Docker 이미지 직접 사용](../reference/docker-image.ko.md) | [패키지 매니저 추가](../contribute/package-managers.ko.md)
+관련 문서: [입력 형태별 파이프라인](pipeline-by-input.ko.md), [첫 스캔](../start/first-scan.ko.md), [CLI 레퍼런스](../reference/cli.ko.md), [Docker 이미지 직접 사용](../reference/docker-image.ko.md), [패키지 매니저 추가](../contribute/package-managers.ko.md).

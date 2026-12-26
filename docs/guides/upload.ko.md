@@ -54,6 +54,4 @@ CLI 없이도 업로드할 수 있습니다. 새 스캔 화면에서 **외부 �
 
 TRUSCA는 `HTTP 202`가 접수를 큐에 넣었다는 뜻일 뿐입니다. 완료까지 추적하는 건 BomLens가 아니라 TRUSCA UI(`GET /v1/scans/{id}`)에서 합니다.
 
----
-
-> **관련 문서**: [CLI 레퍼런스](../reference/cli.ko.md) | [웹 UI 레퍼런스](../reference/ui.ko.md) | [고지문·보안·위험 보고서 생성](reports.ko.md)
+관련 문서: [CLI 레퍼런스](../reference/cli.ko.md), [웹 UI 레퍼런스](../reference/ui.ko.md), [고지문·보안·위험 보고서 생성](reports.ko.md).

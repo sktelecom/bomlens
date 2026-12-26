@@ -245,6 +245,4 @@ As it runs, logs stream live; when done you can view or download the notice, SBO
 - **Firmware**: statically linked libraries and vendor-modified squashfs have limited detection (see the [firmware analysis guide](../guides/firmware.md), Limits).
 - **SBOM analysis**: converting SPDX to CycloneDX may simplify some license expressions.
 
----
-
-> **Related**: [First scan](../start/first-scan.md) | [CLI reference](../reference/cli.md) | [Generate notice, security & risk reports](reports.md)
+Related pages: [First scan](../start/first-scan.md), [CLI reference](../reference/cli.md), [Generate notice, security & risk reports](reports.md).
