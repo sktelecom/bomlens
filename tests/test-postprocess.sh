@@ -11175,6 +11175,75 @@ got=$(. "$LIB/result-folders.sh"; HOST_OUTPUT_DIR="$rf_tree/running" result_fold
 [ "$got" = 'MyApp_1.0.0|My_App_2.0|Old_2.0|R\[1]|Stamp_1_20261226-101010|Stamp_2_20261226-101010-3|running' ] \
     && pass "result folders: valid markers directly under the tree and HOST_OUTPUT_DIR; not a wrong name, an empty, oversized, deeper or forged marker" \
     || fail "result_folders listed '$got'"
+# A work folder is taken by what it holds too, not by its name alone: only the files the scan writes
+# in it. Each Hide_<n> next to a valid .scanmeta.json holds one thing more and is source.
+rfs="$rf_dir/subfolders"
+rm -rf "$rfs"; mkdir -p "$rfs"
+rf_meta() { mkdir -p "$rfs/$1"; printf '{"project":"%s","version":"%s"}' "${1%_*}" "${1##*_}" > "$rfs/$1/.scanmeta.json"; }
+for d in Keep_1 Hide_1 Hide_2 Hide_3 Hide_4 Hide_5 Hide_6 Hide_7 Hide_8 Hide_9; do rf_meta "$d"; done
+mkdir -p "$rfs/Keep_1/bomlens-plan" "$rfs/Keep_1/.bomlens-scan-Keep_1.lock" "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/data"
+for f in build-prep.sh identify-conda.py read-python-venv.py; do echo plan > "$rfs/Keep_1/bomlens-plan/$f"; done
+echo 123 > "$rfs/Keep_1/.bomlens-scan-Keep_1.lock/pid"
+echo Keep_1 > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/run"
+echo '{}' > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/data/Keep_1_vex.json"
+for r in r1 r2 r10; do
+    printf '%s' "$rfs/Keep_1/Keep_1_vex.json" > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/$r.path"
+    printf file > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/$r.kind"
+    : > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/$r.link"
+done
+echo '{}' > "$rfs/Keep_1/Keep_1_bom.json"
+# A lock and an input copy folder with nothing in them yet (mkdir done, the file not yet written).
+rf_meta Keep_2
+mkdir -p "$rfs/Keep_2/.bomlens-scan-Keep_2.lock" "$rfs/Keep_2/.bomlens-input.Keep_2.Zz9"
+# The input copies made by the CLI's own protect_input: a file and a link to it, both results of this
+# run's name, so the second slot records the link and the file it points at (r1 and r2).
+rf_meta Real_1
+echo '{}' > "$rfs/Real_1/Real_1_vex.json"
+ln -s Real_1_vex.json "$rfs/Real_1/Real_1_vex.link.json"
+rf_fns=$(sed -n '/^resolve_file_path() {/,/^}/p; /^lowercase() {/p; /^in_removal_scope() {/,/^}/p; /^add_restore() {/,/^}/p; /^protect_input() {/,/^}/p' "$ROOT_DIR/scripts/bomlens.sh")
+# shellcheck disable=SC2034 # read by the protect_input functions evaluated above
+rf_real=$(
+    eval "$rf_fns"
+    shownpath() { printf '%s' "$1"; }
+    log_error() { echo "ERROR: $*" >&2; }
+    SAFE_PROJECT=Real; SAFE_VERSION=1; RUN_NAME=Real_1
+    OUTPUT_HOST_DIR="$rfs/Real_1"; OUTPUT_HOST_DIR_REAL="$(cd "$OUTPUT_HOST_DIR" && pwd -P)"
+    PROTECTED_DIR_PATTERN=".bomlens-input.${RUN_NAME}."; PROTECTED_INPUT_DIR=""; PROTECTED_COUNT=0
+    RESTORE_PATH=(); RESTORE_FROM=(); RESTORE_KIND=(); RESTORE_LINK=()
+    protect_input "$rfs/Real_1/Real_1_vex.json" >/dev/null && protect_input "$rfs/Real_1/Real_1_vex.link.json" >/dev/null \
+        && cd "$PROTECTED_INPUT_DIR" && find . -mindepth 1 | LC_ALL=C sort | paste -sd'|' -
+)
+[ "$rf_real" = './0|./0/data|./0/data/Real_1_vex.json|./0/r0.kind|./0/r0.link|./0/r0.path|./1|./1/data|./1/data/Real_1_vex.link.json|./1/r1.kind|./1/r1.link|./1/r1.path|./1/r2.kind|./1/r2.link|./1/r2.path|./run' ] \
+    && pass "protect_input from bomlens.sh writes the input copy layout the check expects" \
+    || fail "protect_input wrote '$rf_real'"
+mkdir -p "$rfs/Hide_1/bomlens-plan" "$rfs/Hide_2/Hide_2_x" "$rfs/Hide_3/bomlens-review/r1/inputs" "$rfs/Hide_4/.scan-view" \
+    "$rfs/Hide_5/.bomlens-scan-Hide_5.lock" "$rfs/Hide_6/.bomlens-input.Hide_6.Ab12/0/data" "$rfs/Hide_7/bomlens-plan/sub" \
+    "$rfs/Hide_8/.bomlens-input.Hide_8.Ab12/0" "$rfs/Hide_9/.bomlens-input.Hide_9.a-b"
+echo 'int hidden;' > "$rfs/Hide_1/bomlens-plan/core.c"
+echo 'int hidden;' > "$rfs/Hide_2/Hide_2_x/core.c"
+echo '[]' > "$rfs/Hide_3/bomlens-review/r1/inputs/decisions.json"
+echo 'int hidden;' > "$rfs/Hide_4/.scan-view/core.c"
+echo 'int hidden;' > "$rfs/Hide_5/.bomlens-scan-Hide_5.lock/core.c"
+echo 'int hidden;' > "$rfs/Hide_6/.bomlens-input.Hide_6.Ab12/0/data/core.c"
+echo 'int hidden;' > "$rfs/Hide_7/bomlens-plan/sub/build-prep.sh"
+echo 'int hidden;' > "$rfs/Hide_8/.bomlens-input.Hide_8.Ab12/0/core.c"
+echo Hide_9 > "$rfs/Hide_9/.bomlens-input.Hide_9.a-b/run"
+ln -s ../Keep_1/Keep_1_bom.json "$rfs/Hide_1/bomlens-plan/build-prep.sh"
+got=$(. "$LIB/result-folders.sh"; result_folders "$rfs" | paste -sd'|' -)
+[ "$got" = 'Keep_1|Keep_2|Real_1' ] \
+    && pass "result folders: a work folder counts by its content; one holding a source file, a link or another folder is source" \
+    || fail "result_folders with work folders listed '$got'"
+SOURCE_TREE_SKIP_RESULTS=1 bash "$LIB/source-file-tree.sh" "$rfs" "$rf_dir/out/rfs_files.json" >/dev/null 2>&1
+got=$(jq -r '[.files[] | select(.type == "file" and (.path | endswith("core.c"))) | .path] | length' "$rf_dir/out/rfs_files.json" 2>/dev/null)
+[ "$got" = 6 ] && [ "$(jq -r '[.files[].path | select(test("^(Keep_1|Keep_2|Real_1)/"))] | length' "$rf_dir/out/rfs_files.json")" = 0 ] \
+    && pass "the file tree keeps the source hidden in a work folder and leaves out the real result folder" \
+    || fail "file tree kept $got of the hidden files"
+# The result folders of the demo site, written by real scans, are still taken.
+got=$(. "$LIB/result-folders.sh"; result_folders "$ROOT_DIR/docs/demo/data/files" | wc -l | tr -d ' ')
+rf_demo=$(find "$ROOT_DIR/docs/demo/data/files" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+[ "$got" -gt 0 ] && [ "$got" = "$rf_demo" ] \
+    && pass "every result folder of the demo site is still a result folder" \
+    || fail "$got of the $rf_demo demo folders were taken"
 SOURCE_TREE_SKIP_RESULTS=1 HOST_OUTPUT_DIR="$rf_tree/running" \
     bash "$LIB/source-file-tree.sh" "$rf_tree" "$rf_dir/out/rf_files.json" > "$rf_dir/out/sft.log" 2>&1
 got=$(jq -r '[.files[] | select(.type == "file") | .path] | sort | join("|")' "$rf_dir/out/rf_files.json" 2>/dev/null)

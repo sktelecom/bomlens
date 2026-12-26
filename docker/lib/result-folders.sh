@@ -30,11 +30,22 @@
 #     .scanmeta.json, bomlens-result.json, bomlens-plan.json,
 #     bomlens-events.jsonl, bomlens-stage1-config.json and
 #     .declared-components.cdx.json (the web UI's copy of the declared
-#     components), and the scan's own work folders <prefix>_*, bomlens-plan,
-#     bomlens-review, .scan-view, .bomlens-input.<folder>.* and
-#     .bomlens-scan-<folder>.lock. One file or folder of any other name (a
-#     main.c, a src/) and the folder is source, whatever its markers say. The
-#     work folders are taken by their name; what is inside them is not read.
+#     components), and the work folders a scan leaves there, each holding
+#     only what that scan writes in it:
+#       bomlens-plan/ (an execution plan's copies of the stage 1 files):
+#         build-prep.sh, identify-conda.py and read-python-venv.py;
+#       .bomlens-scan-<folder>.lock/ (the CLI's scan lock): pid;
+#       .bomlens-input.<folder>.<letters and digits>/ (the CLI's copies of
+#         inputs it replaces): run, and folders named by a number holding
+#         r<n>.path, r<n>.kind, r<n>.link and data/, which holds files named
+#         <prefix>_*;
+#     every entry there a regular file, not a link, or one of those folders.
+#     No other folder: nothing BomLens writes makes a <prefix>_* folder, the
+#     runner keeps bomlens-review/ beside the result folder and never in it,
+#     and the CLI removes .scan-view/ (its copy of the tree for --exclude)
+#     when it ends, so one that is left holds a copy of source. One file or
+#     folder of any other name or content (a main.c, a src/, a
+#     bomlens-plan/core.c) and the folder is source, whatever its markers say.
 #   - the output folder of the running scan (HOST_OUTPUT_DIR), when it lies
 #     inside the tree: a run of entrypoint.sh without the CLI writes neither
 #     file there until it ends.
@@ -58,7 +69,62 @@ _result_file_name_ok() {
     return 1
 }
 
-# _result_folder_top_ok <dir> <prefix>: nothing at the top of <dir> but what a scan writes there.
+# _result_dir_holds <dir> <check> [args]: <dir> is a folder, not a link, and
+# <check> <path> [args] takes every entry in it.
+_result_dir_holds() {
+    local dir="$1" check="$2" e
+    shift 2
+    [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+    for e in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+        [ -e "$e" ] || [ -L "$e" ] || continue
+        "$check" "$e" "$@" || return 1
+    done
+    return 0
+}
+
+# _result_plain_file <path>: a regular file, not a link.
+_result_plain_file() {
+    [ -f "$1" ] && [ ! -L "$1" ]
+}
+
+# _result_plan_entry <path>: one of the stage 1 files make-plan.sh copies into bomlens-plan/.
+_result_plan_entry() {
+    case "${1##*/}" in build-prep.sh|identify-conda.py|read-python-venv.py) _result_plain_file "$1" ;; *) return 1 ;; esac
+}
+
+# _result_lock_entry <path>: the process id file of the CLI's scan lock.
+_result_lock_entry() {
+    [ "${1##*/}" = pid ] && _result_plain_file "$1"
+}
+
+# _result_input_entry <path> <prefix>: the record or a slot of the CLI's input copies.
+_result_input_entry() {
+    case "${1##*/}" in
+        run) _result_plain_file "$1" ;;
+        ''|*[!0-9]*) return 1 ;;
+        *) _result_dir_holds "$1" _result_slot_entry "$2" ;;
+    esac
+}
+
+# _result_slot_entry <path> <prefix>: what one slot holds, the copy in data/ and where it goes back.
+_result_slot_entry() {
+    local n="${1##*/}" i
+    case "$n" in
+        data) _result_dir_holds "$1" _result_copy_entry "$2" ;;
+        r?*.path|r?*.kind|r?*.link)
+            i="${n#r}"; i="${i%.*}"
+            case "$i" in *[!0-9]*) return 1 ;; esac
+            _result_plain_file "$1" ;;
+        *) return 1 ;;
+    esac
+}
+
+# _result_copy_entry <path> <prefix>: a copied input, which the CLI only makes of a file named <prefix>_*.
+_result_copy_entry() {
+    case "${1##*/}" in "$2"_?*) _result_plain_file "$1" ;; *) return 1 ;; esac
+}
+
+# _result_folder_top_ok <dir> <prefix>: nothing in <dir> but what a scan writes there.
 _result_folder_top_ok() {
     local dir="$1" prefix="$2" folder e n
     folder="${dir##*/}"
@@ -67,8 +133,11 @@ _result_folder_top_ok() {
         n="${e##*/}"
         if [ -d "$e" ] && [ ! -L "$e" ]; then
             case "$n" in
-                "$prefix"_?*|bomlens-plan|bomlens-review|.scan-view) continue ;;
-                .bomlens-input."$folder".*|.bomlens-scan-"$folder".lock) continue ;;
+                bomlens-plan) _result_dir_holds "$e" _result_plan_entry && continue ;;
+                .bomlens-scan-"$folder".lock) _result_dir_holds "$e" _result_lock_entry && continue ;;
+                .bomlens-input."$folder".?*)
+                    case "${n#.bomlens-input."$folder".}" in *[!A-Za-z0-9]*) return 1 ;; esac
+                    _result_dir_holds "$e" _result_input_entry "$prefix" && continue ;;
             esac
             return 1
         fi
