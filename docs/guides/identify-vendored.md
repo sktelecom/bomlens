@@ -73,7 +73,7 @@ If you are on Windows and new to the command line, follow the desktop-app steps 
 
 Only full-file matches become components. Partial (snippet) matches are noisy and are left out, so the report stays clean.
 
-![Components table with vendored components tagged and their match confidence](../images/web-ui-vendored-badge-en.png)
+![Components table with vendored components tagged, with their version and license](../images/web-ui-vendored-badge-en.png)
 
 ## Endpoint and limits
 
