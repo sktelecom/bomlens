@@ -29,7 +29,7 @@ cosign verify-blob SHA256SUMS.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # Verified OK
 
-sha256sum -c SHA256SUMS.txt --ignore-missing
+sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 # BomLens-Setup.exe: OK
 ```
 
@@ -80,11 +80,13 @@ cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```
 
+선택 설치 이미지(`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`, `bomlens-deep-license`)도 같은 방식으로 서명하고 SBOM을 증명으로 답니다. 두 명령에서 `bomlens` 자리에 그 이미지 이름을 넣으세요.
+
 이렇게 꺼낸 SBOM은 BomLens로 다시 검토할 수 있습니다. `bomlens.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`
 
 ## 프로젝트 자체의 SBOM
 
-릴리스마다 `bomlens-source-<version>.cdx.json`도 붙습니다. 저장소가 배포하는 모든 매니페스트(데스크톱 앱과 웹 UI의 의존성)의 SBOM이며, 같은 체크섬 파일이 덮습니다.
+릴리스마다 `bomlens-source-<tag>.cdx.json`(예: `bomlens-source-v1.19.0.cdx.json`)도 붙습니다. 저장소가 배포하는 모든 매니페스트(데스크톱 앱과 웹 UI의 의존성)의 SBOM이며, 같은 체크섬 파일이 덮습니다.
 
 ## 이 검증이 알려 주지 않는 것
 

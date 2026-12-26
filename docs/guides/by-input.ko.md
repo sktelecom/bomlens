@@ -1,12 +1,12 @@
 ---
-description: GitHub URL, ZIP, 로컬 소스, 기존 SBOM, Yocto 빌드 디렉터리, 펌웨어, HuggingFace AI 모델 등 7가지 입력 형태별로 BomLens가 SBOM과 오픈소스 고지문, 오픈소스 위험 보고서를 만드는 방법을 정리합니다.
+description: GitHub URL, ZIP, 로컬 소스, 컨테이너 이미지, 기존 SBOM, Yocto 빌드 디렉터리, 펌웨어, AI 모델과 데이터셋까지 입력 형태별로 BomLens가 SBOM과 오픈소스 고지문, 오픈소스 위험 보고서를 만드는 방법을 정리합니다.
 ---
 
 # 입력 시나리오별 처리 가이드
 
 ## 개요
 
-여러 팀에서 산출물을 소스, ZIP, 기존 SBOM, 펌웨어 등 서로 다른 형태로 받습니다. 이 가이드는 7가지 입력 형태마다 동일한 4종 산출물을 발행하는 방법을 정리합니다. (AI 모델은 약간 다릅니다. ML-BOM이고 보안 보고서가 없습니다. 시나리오 7 참고.)
+여러 팀에서 산출물을 소스, ZIP, 기존 SBOM, 펌웨어 등 서로 다른 형태로 받습니다. 이 가이드는 입력 형태마다 동일한 4종 산출물을 발행하는 방법을 정리합니다. (AI 모델은 약간 다릅니다. ML-BOM이고 보안 보고서가 없습니다. [AI 모델(HuggingFace)](#ai-모델huggingface) 참고.)
 
 ### 4종 산출물
 
@@ -17,7 +17,7 @@ description: GitHub URL, ZIP, 로컬 소스, 기존 SBOM, Yocto 빌드 디렉터
 | 오픈소스 위험 보고서 | `{Project}_{Version}_risk-report.{md,html}` | 라이선스+취약점 위험 집계(대응 기한 포함) |
 | 적합성 검사 보고서 | `{Project}_{Version}_conformance.{json,md,html}` | 제출 품질 기준 충족 여부와 누락 항목 |
 
-적합성 검사 보고서 파일은 항상 생성되며, 웹 UI는 공급받은 SBOM과 자체 생성한 SBOM 모두 **적합성 검사**에 보여 주고 어떤 검사 기준으로 판정했는지도 표시합니다. [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.
+적합성 검사 보고서 파일은 항상 생성되며, 웹 UI는 공급받은 SBOM과 자체 생성한 SBOM 모두 **적합성 검사**에 보여 주고 어떤 검사 기준으로 판정했는지도 표시합니다(AI 모델 스캔은 G7 결과를 **모델 · 데이터셋**에 보여 줍니다). [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.
 
 어떤 입력 형태든 `--all --generate-only`를 붙이면 위 4종이 한 번에 생성됩니다(전부 기본 생성이며 `--no-report`로만 끕니다).
 
@@ -59,9 +59,9 @@ SBOM=/path/to/bomlens/scripts/bomlens.sh
 
 > 모든 명령에 `--project <이름> --version <버전>`이 필요합니다(아래 예시 참고).
 >
-> 패키지 매니저(Conan/vcpkg)가 없는 C/C++ 소스라면 `--identify-vendored`를 추가하세요. 소스 트리에 통째로 복사된 오픈소스를 이름 있는 구성요소로 탐지합니다. 이 경우 강력히 권장하며, 자세한 내용은 [시나리오 3](#시나리오-3--로컬-cc-소스-디렉터리)을 참고하세요.
+> 패키지 매니저(Conan/vcpkg)가 없는 C/C++ 소스라면 `--identify-vendored`를 추가하세요. 소스 트리에 통째로 복사된 오픈소스를 이름 있는 구성요소로 탐지합니다. 이 경우 강력히 권장하며, 자세한 내용은 [로컬 C/C++ 소스](#로컬-cc-소스)를 참고하세요.
 
-## 시나리오 1 — GitHub URL
+## GitHub URL에서
 
 개발1팀이 GitHub 저장소 정보를 전달한 경우. 수동 `git clone` 없이 URL을 그대로 전달합니다. (`$SBOM`은 [공통 준비](#공통-준비)에서 정의했습니다.)
 
@@ -75,11 +75,11 @@ $SBOM --project team1-app --version 1.0.0 \
 - 특정 브랜치/태그: `--branch v1.2.3`
 - 비공개 저장소: `GIT_TOKEN=ghp_xxx $SBOM ... --git https://github.com/org/private ...` (토큰은 로그에 남지 않음)
 - 얕은 클론(`--depth 1`)으로 임시 디렉터리에 받은 뒤 분석하고, 산출물만 현재 디렉터리 아래 `{Project}_{Version}/` 하위 폴더에 남깁니다.
-- `examples/`, `fixtures/`, `test-data/` 같은 하위 폴더를 자체적으로 가진 모노레포는, 스캔 범위를 특정 하위 폴더로 좁히는 옵션이 아직 없어서 제품에 실제로 포함되지 않는 컴포넌트까지 섞여 들어올 수 있습니다. 이런 구분이 중요하다면 여러 프로젝트를 한데 묶은 저장소 대신 실제 앱 저장소를 `--git`으로 바로 가리키세요 — 무관한 데모 의존성으로 부풀려진 컴포넌트 목록은(최악의 경우 실제로는 무관한 예제의 안 쓰이는 개발 의존성 하나가 osv.dev에 악성으로 플래그된 경우까지 포함해) 이후 이 결과를 받아 보는 모두에게 고지문과 위험 보고서의 신뢰도를 떨어뜨립니다.
+- 테스트, 예제, 벤치마크, 데모 폴더(`examples/`, `fixtures/`, `tests/` 등) 아래의 매니페스트는 기본으로 제외되며 `bomlens:excluded-paths`에 기록됩니다([생태계](../reference/ecosystems.ko.md)). 모노레포의 다른 앱처럼 그 밖의 폴더를 빼려면 `--exclude <경로>`를 더합니다(여러 번 줄 수 있고, 저장소 루트 기준 경로).
 
 **산출물**: `team1-app_1.0.0_NOTICE.{txt,html}`, `team1-app_1.0.0_bom.json`, `team1-app_1.0.0_risk-report.{md,html}`, `team1-app_1.0.0_conformance.{json,md,html}`
 
-## 시나리오 2 — 소스 ZIP
+## 소스 ZIP에서
 
 개발2팀이 소스 코드를 ZIP으로 전달한 경우. 수동 해제 없이 아카이브를 그대로 전달합니다.
 
@@ -95,7 +95,7 @@ $SBOM --project team2-app --version 1.0.0 \
 
 **산출물**: 고지문, SBOM, 오픈소스 위험 보고서, 적합성 검사 보고서 (4종)
 
-## 시나리오 3 — 로컬 C/C++ 소스 디렉터리
+## 로컬 C/C++ 소스
 
 개발3팀이 공유 폴더로 전달해 로컬(`~/project/c-dev`)에 복사한 경우. 디렉터리 안에서 실행합니다.
 
@@ -105,13 +105,13 @@ $SBOM --project team3-dev --version 1.0.0 --all --deep-license --identify-vendor
 ```
 
 - Conan의 `conanfile.txt`나 `conan.lock`에 선언된 의존성과 CMake 파일의 패키지 이름(`find_package`)은 SBOM에 들어갑니다. `conanfile.txt`는 Conan Center에 접속할 수 있으면 recipe가 요구하는 패키지까지 추가하고 빌드 도구(`[tool_requires]`)는 뺍니다. 결과를 재현하려면 `conan.lock`을 커밋하세요([C/C++ (Conan)](../reference/ecosystems.ko.md#cc-conan)). vcpkg의 `vcpkg.json`과 Conan의 `conanfile.py`는 읽지 않습니다. 여기에 선언된 의존성이 어느 컴포넌트에도 없으면 결과는 부분(사유 `manifest-not-read`)이 되고, 사유에 해당 매니페스트와 의존성 이름이 나옵니다. 프로젝트 최상위 폴더의 `sbom-declared.cdx.json`에 버전과 함께 적거나([선언 구성요소](declared-components.ko.md)) `conanfile.py` 옆에 `conan.lock`을 커밋한 뒤 다시 스캔하세요.
-- 순수 CMake/Make 소스는 매니저 메타데이터가 없어 SBOM이 희소할 수 있습니다. 이때는 `--deep-license`로 1st-party 소스의 라이선스 헤더를 보강하는데(후처리 단계는 ScanCode가 들어 있는 `ghcr.io/sktelecom/bomlens-deep-license` 이미지에서 실행되며 이 이미지는 자동으로 받습니다. 받을 수 없으면 라이선스 스캔 없이 기본 이미지로 진행하고, 경고를 출력하며 결과 매니페스트에 이 단계를 `skipped`(`fallback`)로 기록합니다), 빌드 산출물(설치된 라이브러리가 있는 staging/rootfs)은 별도로 `$SBOM --target <build-dir> --all --generate-only`(syft)로 분석합니다. OS rootfs와 애플리케이션, 정적 링크 의존성을 층별로 나눠 만드는 서버 SBOM 전체 흐름은 [서버 SBOM 작성 가이드](server-delivery.ko.md)를 참고하세요. 리눅스 배포판 위에 자체 데몬을 올린 네트워크 장비라면 [리눅스 장비 SBOM 가이드](linux-device.ko.md)를 참고하세요. 웹 UI에서는 `--deep-license`가 결과 품질 묶음의 **파일 단위 라이선스 스캔** 토글에 대응합니다. 선언된 의존성이 아니라 내 소스 파일(`/src`)을 스캔하며 느리므로, 파일 단위 라이선스 탐지가 필요할 때만 켜세요.
-- 패키지 매니저 없이(순수 Make/CMake) 오픈소스를 소스 트리에 통째로 복사(vendored)해 쓰는 경우 — 임베디드와 펌웨어 소스에서 흔합니다 — `--identify-vendored`를 강력히 권장합니다. 이 옵션이 없으면 SBOM이 희소해 내장 라이브러리를 놓치고, 켜면 이들을 CPE가 붙은 이름 있는 구성요소로 탐지해 오픈소스 위험 보고서가 CVE를 연결할 수 있습니다. [내장 오픈소스 식별](identify-vendored.ko.md)을 참고하세요. BomLens는 이 상황을 감지하면 자동으로 이 옵션을 안내하기도 합니다.
+- 순수 CMake/Make 소스는 매니저 메타데이터가 없어 SBOM이 희소할 수 있습니다. 이때는 `--deep-license`로 자체 개발 소스의 라이선스 헤더를 보강하는데(후처리 단계는 ScanCode가 들어 있는 `ghcr.io/sktelecom/bomlens-deep-license` 이미지에서 실행되며 이 이미지는 자동으로 받습니다. 받을 수 없으면 라이선스 스캔 없이 기본 이미지로 진행하고, 경고를 출력하며 결과 매니페스트에 이 단계를 `skipped`(`fallback`)로 기록합니다), 빌드 산출물(설치된 라이브러리가 있는 staging/rootfs)은 별도로 `$SBOM --target <build-dir> --all --generate-only`(syft)로 분석합니다. OS rootfs와 애플리케이션, 정적 링크 의존성을 층별로 나눠 만드는 서버 SBOM 전체 흐름은 [서버 SBOM 작성 가이드](server-delivery.ko.md)를 참고하세요. 리눅스 배포판 위에 자체 데몬을 올린 네트워크 장비라면 [리눅스 장비 SBOM 가이드](linux-device.ko.md)를 참고하세요. 웹 UI에서는 `--deep-license`가 결과 품질 묶음의 **파일 단위 라이선스 스캔** 토글에 대응하며, UI 자체를 deep-license 이미지로 실행했을 때만 나타납니다(`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<버전> $SBOM --ui`, [심층 라이선스 탐지](reports.ko.md#정밀-라이선스-탐지---deep-license) 참고). 선언된 의존성이 아니라 내 소스 파일(`/src`)을 스캔하며 느리므로, 파일 단위 라이선스 탐지가 필요할 때만 켜세요.
+- 패키지 매니저 없이(순수 Make/CMake) 오픈소스를 소스 트리에 통째로 복사(vendored)해 쓰는 경우(임베디드와 펌웨어 소스에서 흔합니다) `--identify-vendored`를 강력히 권장합니다. 이 옵션이 없으면 SBOM이 희소해 내장 라이브러리를 놓치고, 켜면 이들을 CPE가 붙은 이름 있는 구성요소로 탐지해 오픈소스 위험 보고서가 CVE를 연결할 수 있습니다. [내장 오픈소스 식별](identify-vendored.ko.md)을 참고하세요. BomLens는 이 상황을 감지하면 자동으로 이 옵션을 안내하기도 합니다.
 - 패키지 매니저가 없어도 오픈소스 위험 보고서는 생성되며, 탐지된 구성요소의 라이선스와 취약점을 집계합니다.
 
 **산출물**: 고지문, SBOM, 오픈소스 위험 보고서, 적합성 검사 보고서 (4종)
 
-## 시나리오 4 — 기존 SBOM JSON
+## 기존 SBOM
 
 개발4팀이 SBOM(JSON)을 전달한 경우. 소스가 없어도 검증하고 분석합니다.
 
@@ -122,13 +122,13 @@ $SBOM --project team4-proj --version 2.0.0 \
   --generate-only
 ```
 
-- CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value) 모두 입력 가능하며 내부에서 CycloneDX로 변환합니다. SPDX RDF/XML은 아직 지원하지 않습니다.
+- CycloneDX(JSON/XML)와 SPDX(2.x JSON/Tag-Value, 3.0 JSON-LD) 모두 입력 가능하며 내부에서 CycloneDX로 변환합니다. SPDX RDF/XML은 아직 지원하지 않습니다.
 - `--analyze`는 고지문과 보안을 자동으로 켜므로 `--all`을 따로 붙일 필요가 없습니다.
-- 추가로 적합성 검사 보고서(`_conformance.{json,md,html}`)가 생성됩니다. 받은 SBOM이 필수 항목(이름, 버전, 식별자 등)을 갖췄는지 점검한 결과이며, 오픈소스 위험 보고서 1절에도 요약이 들어갑니다. 받은 SBOM을 검증하고 공급사에 보완을 요청하는 흐름은 [공급사 SBOM 검증](../guides/supplier-sbom.ko.md)을 참고하세요.
+- 추가로 적합성 검사 보고서(`_conformance.{json,md,html}`)가 생성됩니다. 받은 SBOM이 필수 항목(이름, 버전, 식별자 등)을 갖췄는지 점검한 결과이며, 오픈소스 위험 보고서 1절에도 요약이 들어갑니다. `fail`과 `warn`을 가르는 기준은 공급사 SBOM 검증 가이드의 [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.
 
 **산출물**: 고지문, SBOM(변환본), 오픈소스 위험 보고서, 적합성 검사 보고서
 
-## 시나리오 5 — Yocto 빌드 디렉터리
+## Yocto 빌드 디렉터리
 
 Yocto로 임베디드 리눅스 이미지를 빌드하고 그 이미지에 무엇이 들어갔는지 확인하려는 경우. 빌드 디렉터리를 그대로 지정하면 됩니다. 빌드가 이미 기록해 둔 내용을 읽습니다.
 
@@ -148,7 +148,7 @@ $SBOM --project team5-image --version 1.0.0 \
 
 **산출물**: 고지문, SBOM, 오픈소스 위험 보고서, 적합성 검사 보고서
 
-## 시나리오 6 — 펌웨어 바이너리
+## 펌웨어 바이너리
 
 개발6팀이 빌드된 펌웨어(`dev.bin`)를 전달한 경우. 언패킹 후 구성요소를 식별합니다.
 
@@ -164,7 +164,7 @@ $SBOM --project team6-fw --version 1.0.0 \
 
 **산출물**: 고지문, SBOM, 오픈소스 위험 보고서, 적합성 검사 보고서 (4종)
 
-## 시나리오 7 — AI 모델(HuggingFace)
+## AI 모델(HuggingFace)
 
 개발팀이 코드 대신 HuggingFace 모델을 가리킨 경우. 모델 id만으로 ML-BOM을 생성합니다. 소스 코드도, 모델 가중치 다운로드도 필요 없습니다.
 
@@ -217,9 +217,9 @@ UI 상단에서 스캔 대상을 고르고 각 형태에 맞게 입력합니다.
 | 폴더 선택 | 실행 폴더 하위 폴더, `--ui --mount <dir>`로 마운트한 폴더, 데스크톱 앱에서는 "폴더 추가" 버튼으로 고른 폴더 |
 | GitHub URL | URL 입력 |
 | ZIP 업로드 | `.zip`/tar 파일 업로드 |
-| 빌드 산출물 | 빌드 산출물 업로드 — `.jar`, `.war`, `.ear`, `.deb`, `.rpm`, `.whl` |
-| SBOM 업로드 | 기존 SBOM(JSON) 업로드, 분석(ANALYZE) 모드 |
-| 펌웨어 업로드 | `.bin` 등 업로드 — Docker 엔진이 켜져 있으면 타일이 자동으로 나타남 |
+| 빌드 산출물 | 빌드 산출물 업로드: `.jar`, `.war`, `.ear`, `.deb`, `.rpm`, `.whl`, 설치 파일 `.exe`, `.msi`, `.dmg` |
+| SBOM 업로드 | 기존 SBOM(CycloneDX JSON/XML, SPDX, Yocto `.spdx.tar.zst`) 업로드, 분석(ANALYZE) 모드 |
+| 펌웨어 업로드 | `.bin` 등 업로드. Docker 엔진이 켜져 있으면 타일이 자동으로 나타남 |
 | Docker 이미지 | 이미지명 입력. 비공개 레지스트리는 이 컴퓨터에서 먼저 `docker login`과 `docker pull <이미지>`를 실행합니다. 스캐너는 받아 둔 이미지를 읽고, Docker 로그인 정보는 스캐너에 전달되지 않기 때문입니다 |
 | AI 모델 또는 데이터셋 | HuggingFace 모델 id 입력. Docker 엔진이 켜져 있으면 타일이 자동으로 나타남 |
 | 모델 파일 | `.gguf`, `.safetensors`, `.pt` 등 업로드(최대 8GB) |
@@ -230,7 +230,7 @@ UI 상단에서 스캔 대상을 고르고 각 형태에 맞게 입력합니다.
 
 소스 코드 스캔(현재 폴더, GitHub URL, ZIP 업로드)에서는 **결과 품질** 묶음이 어떤 파일을 만들지가 아니라 소스를 어떻게 분석할지를 바꾸는 토글(ScanCode를 쓰는 파일 단위 라이선스 스캔, SCANOSS를 쓰는 복사해 넣은 오픈소스 탐지)을 제공하며, 둘 다 기본은 꺼져 있습니다. 각 토글이 하는 일과 스캔 대상별 제공 여부는 [웹 UI 레퍼런스](../reference/ui.ko.md#새-스캔)의 결과 품질 설명을 참고하세요.
 
-실행하면 진행 로그가 실시간으로 표시되고, 완료 후에는 고지문과 SBOM, 오픈소스 위험 보고서를 화면에서 보거나 내려받을 수 있습니다. 적합성 검사 보고서 파일도 내려받을 수 있지만, 판정 화면은 업로드한 SBOM을 분석한 경우(`--analyze`)에만 나타납니다.
+실행하면 진행 로그가 실시간으로 표시되고, 완료 후에는 고지문과 SBOM, 오픈소스 위험 보고서를 화면에서 보거나 내려받을 수 있습니다. 적합성 검사 보고서는 AI 모델 스캔을 뺀 모든 스캔에서 **적합성 검사**에 표시됩니다. AI 모델 스캔의 G7 결과는 **모델 · 데이터셋** 화면에 있습니다.
 
 > 펌웨어 업로드 탭은 Docker 엔진이 켜져 있으면 자동으로 나타납니다. 동작 방식과 이미지 태그를
 > 바꾸는 방법은 [펌웨어 분석 가이드](firmware.ko.md)를 참고하세요.
@@ -239,7 +239,7 @@ UI 상단에서 스캔 대상을 고르고 각 형태에 맞게 입력합니다.
 
 - **GitHub URL**: 비공개 저장소는 CLI에서 `GIT_TOKEN` 환경변수로 인증하고, 웹 UI에서는 URL 입력란 아래에 뜨는 별도 토큰 필드에 입력합니다(둘은 서로 다른 경로입니다). 허용되지 않은 URL 형식(셸 메타문자, `..`, 공백)은 보안상 거부됩니다.
 - **ZIP/tar**: 경로 탈출(zip-slip)이 포함된 아카이브는 거부됩니다. Windows Git Bash에 `unzip`이 없으면 `tar`로 처리됩니다.
-- **C/C++**: 패키지 매니저가 없는 순수 소스는 SBOM이 희소합니다([시나리오 3](#시나리오-3--로컬-cc-소스-디렉터리) 참고).
+- **C/C++**: 패키지 매니저가 없는 순수 소스는 SBOM이 희소합니다([로컬 C/C++ 소스](#로컬-cc-소스) 참고).
 - **펌웨어**: 정적 링크 라이브러리와 벤더 변형 squashfs는 탐지율이 제한적입니다([펌웨어 분석](../guides/firmware.ko.md) §한계).
 - **SBOM 분석**: SPDX를 CycloneDX로 변환할 때 일부 라이선스 표현이 단순화될 수 있습니다.
 

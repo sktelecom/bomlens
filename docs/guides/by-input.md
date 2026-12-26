@@ -1,12 +1,12 @@
 ---
-description: How BomLens produces an SBOM, an open-source notice, and a risk report for seven input forms — a GitHub URL, a ZIP archive, local source, an existing SBOM, a Yocto build directory, firmware, and a HuggingFace AI model.
+description: How BomLens produces an SBOM, an open-source notice and a risk report from each input form: a GitHub URL, a ZIP archive, local source, a container image, an existing SBOM, a Yocto build directory, firmware, and an AI model or dataset.
 ---
 
 # Input scenarios guide
 
 ## Overview
 
-An open-source compliance manager receives deliverables from many teams in different forms. This guide shows how to produce the same four deliverables for each of seven input forms. (An AI model differs slightly — an ML-BOM and no security report; see Scenario 7.)
+An open-source compliance manager receives deliverables from many teams in different forms. This guide shows how to produce the same four deliverables for each input form. (An AI model differs slightly: it gets an ML-BOM and no security report; see [An AI model (HuggingFace)](#an-ai-model-huggingface).)
 
 ### The four deliverables
 
@@ -17,7 +17,7 @@ An open-source compliance manager receives deliverables from many teams in diffe
 | Open-source risk report | `{Project}_{Version}_risk-report.{md,html}` | aggregated license + vulnerability risk (with deadlines) |
 | Conformance check report | `{Project}_{Version}_conformance.{json,md,html}` | whether the SBOM meets the submission quality criteria, and what is missing |
 
-The conformance check report's file is always produced, and the web UI shows it under **Conformance check** for a supplied SBOM and a self-generated one alike, naming the profile it was graded against. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
+The conformance check report's file is always produced, and the web UI shows it under **Conformance check** for a supplied SBOM and a self-generated one alike (an AI model scan shows its G7 result under **Models & datasets** instead), naming the profile it was graded against. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
 
 For any input form, adding `--all --generate-only` produces all four at once (they are on by default and are only turned off with `--no-report`).
 
@@ -38,7 +38,7 @@ SBOM=/path/to/bomlens/scripts/bomlens.sh
 
 ## At a glance
 
-`$SBOM` in every command below is the script path variable from [Common setup](#common-setup) — if you skipped that step, put the full path to `bomlens.sh` in its place.
+`$SBOM` in every command below is the script path variable from [Common setup](#common-setup). If you skipped that step, put the full path to `bomlens.sh` in its place.
 
 | Input form | Mode | Core command (summary) | Deliverables |
 |------------|------|------------------------|--------------|
@@ -59,9 +59,9 @@ SBOM=/path/to/bomlens/scripts/bomlens.sh
 
 > Every command also needs `--project <name> --version <version>` (see examples below).
 >
-> C/C++ without a package manager (Conan/vcpkg): add `--identify-vendored` so open source copied straight into the sources is detected as named components. Strongly recommended for this case — see [Scenario 3](#scenario-3--local-cc-source-directory).
+> C/C++ without a package manager (Conan/vcpkg): add `--identify-vendored` so open source copied straight into the sources is detected as named components. Strongly recommended for this case; see [Local C/C++ source](#local-cc-source).
 
-## Scenario 1 — GitHub URL
+## From a GitHub URL
 
 A team handed you a GitHub repository. Pass the URL directly, no manual `git clone`. (`$SBOM` is defined in [Common setup](#common-setup).)
 
@@ -75,11 +75,11 @@ $SBOM --project team1-app --version 1.0.0 \
 - Specific branch/tag: `--branch v1.2.3`
 - Private repository: `GIT_TOKEN=ghp_xxx $SBOM ... --git https://github.com/org/private ...` (the token never appears in logs)
 - A shallow clone (`--depth 1`) is fetched to a temp directory and analyzed; only the deliverables remain, in a `{Project}_{Version}/` subfolder under the current directory.
-- A monorepo with its own `examples/`, `fixtures/`, or `test-data/` subfolders can pull in components that never ship in the product, because there is no option yet to scope the scan to one subfolder. Point `--git` at the specific app repository rather than an umbrella repository when that distinction matters — a component list padded with unrelated demo dependencies (and, in the worst case, one of them flagged as malicious by osv.dev when it is really just an unused dev dependency of an unrelated example) undermines the notice and risk report for everyone downstream.
+- Manifests under test, example, benchmark and demo folders (`examples/`, `fixtures/`, `tests/` and similar) are left out by default and recorded in `bomlens:excluded-paths` ([Ecosystems](../reference/ecosystems.md)). To leave out another folder, such as a second app in a monorepo, add `--exclude <path>` (repeatable, relative to the repository root).
 
 **Deliverables**: `team1-app_1.0.0_NOTICE.{txt,html}`, `team1-app_1.0.0_bom.json`, `team1-app_1.0.0_risk-report.{md,html}`, `team1-app_1.0.0_conformance.{json,md,html}`
 
-## Scenario 2 — Source ZIP
+## From a source ZIP
 
 A team handed you the source as a ZIP. Pass the archive directly, no manual extraction.
 
@@ -95,7 +95,7 @@ $SBOM --project team2-app --version 1.0.0 \
 
 **Deliverables**: notice, SBOM, risk report, conformance check report (four)
 
-## Scenario 3 — Local C/C++ source directory
+## Local C/C++ source
 
 A team shared the source via a folder you copied locally (`~/project/c-dev`). Run from inside the directory.
 
@@ -105,13 +105,13 @@ $SBOM --project team3-dev --version 1.0.0 --all --deep-license --identify-vendor
 ```
 
 - Dependencies declared in Conan's `conanfile.txt` or `conan.lock`, and the package names in CMake files (`find_package`), appear in the SBOM. For `conanfile.txt` the packages its recipes require are added too when Conan Center is reachable, and build tools (`[tool_requires]`) are left out; commit a `conan.lock` for a reproducible result ([C/C++ (Conan)](../reference/ecosystems.md#cc-conan)). vcpkg's `vcpkg.json` and Conan's `conanfile.py` are not read: when a dependency they declare is in no component, the result is partial with the reason `manifest-not-read`, which names the manifest and the dependencies. List them with their versions in `sbom-declared.cdx.json` at the project root ([declared components](declared-components.md)), or commit a `conan.lock` beside `conanfile.py`, and scan again.
-- Pure CMake/Make sources have no manager metadata, so the SBOM can be sparse. Enrich first-party license headers with `--deep-license` (the post-process step runs on the `ghcr.io/sktelecom/bomlens-deep-license` image, which carries ScanCode and is pulled automatically; when it cannot be pulled, the scan runs on the base image without the license scan, warns, and records the step as `skipped` (`fallback`) in the result manifest), and analyze build output (a staging/rootfs with installed libraries) separately with `$SBOM --target <build-dir> --all --generate-only` (syft). For a full server SBOM workflow (OS rootfs, application, and static-link dependencies as separate layers), see the [server SBOM guide](server-delivery.md). For network equipment that ships a Linux distribution with your own daemons on top, see the [Linux device SBOM guide](linux-device.md). In the web UI, `--deep-license` is the **Per-file license scan** toggle in the Result quality group; it scans your own source files (`/src`), not the declared dependencies, and is slow, so turn it on only when you need per-file license detection.
+- Pure CMake/Make sources have no manager metadata, so the SBOM can be sparse. Enrich license headers of your own source with `--deep-license` (the post-process step runs on the `ghcr.io/sktelecom/bomlens-deep-license` image, which carries ScanCode and is pulled automatically; when it cannot be pulled, the scan runs on the base image without the license scan, warns, and records the step as `skipped` (`fallback`) in the result manifest), and analyze build output (a staging/rootfs with installed libraries) separately with `$SBOM --target <build-dir> --all --generate-only` (syft). For a full server SBOM workflow (OS rootfs, application, and static-link dependencies as separate layers), see the [server SBOM guide](server-delivery.md). For network equipment that ships a Linux distribution with your own daemons on top, see the [Linux device SBOM guide](linux-device.md). In the web UI, `--deep-license` is the **Per-file license scan** toggle in the Result quality group, offered only when the UI itself runs from the deep-license image (`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<version> $SBOM --ui`, see [Deep license detection](reports.md#deep-license-detection---deep-license)); it scans your own source files (`/src`), not the declared dependencies, and is slow, so turn it on only when you need per-file license detection.
 - When the source has no package manager (plain Make/CMake) and bundles open source copied straight into the tree — common for embedded and firmware sources — `--identify-vendored` is strongly recommended. Without it the SBOM stays sparse and misses the bundled libraries; with it they are detected as named components with CPEs, so the risk report can match CVEs. See [Identify bundled open source](identify-vendored.md). BomLens also nudges you toward this option automatically when it detects this situation.
 - Even without a package manager, the risk report is still generated, aggregating licenses and vulnerabilities of detected components.
 
 **Deliverables**: notice, SBOM, risk report, conformance check report (four)
 
-## Scenario 4 — Existing SBOM JSON
+## An existing SBOM
 
 A team handed you an SBOM (JSON). Validate and analyze it even without the source.
 
@@ -122,13 +122,13 @@ $SBOM --project team4-proj --version 2.0.0 \
   --generate-only
 ```
 
-- CycloneDX (JSON or XML) and SPDX (JSON/Tag-Value) are accepted and converted to CycloneDX internally. SPDX RDF/XML is not supported yet.
+- CycloneDX (JSON or XML) and SPDX (2.x JSON or Tag-Value, 3.0 JSON-LD) are accepted and converted to CycloneDX internally. SPDX RDF/XML is not supported yet.
 - `--analyze` turns on notice and security automatically, so you do not need `--all`.
 - A conformance check report (`_conformance.{json,md,html}`) is also produced, and the first section of the risk report includes the conformance result (whether required fields are present). For what counts as a `fail` vs. a `warn`, see [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report) in the supplier SBOM guide.
 
 **Deliverables**: notice, SBOM (converted), risk report, conformance check report
 
-## Scenario 5 — Yocto build directory
+## A Yocto build directory
 
 You build an embedded Linux image with Yocto and want to know what shipped in it. Point the scan at the build directory; the build already recorded the answer.
 
@@ -148,7 +148,7 @@ $SBOM --project team5-image --version 1.0.0 \
 
 **Deliverables**: notice, SBOM, risk report, conformance check report
 
-## Scenario 6 — Firmware binary
+## A firmware binary
 
 A team handed you a built firmware image (`dev.bin`). Unpack it and identify components.
 
@@ -164,7 +164,7 @@ $SBOM --project team6-fw --version 1.0.0 \
 
 **Deliverables**: notice, SBOM, risk report, conformance check report (four)
 
-## Scenario 7 — AI model (HuggingFace)
+## An AI model (HuggingFace)
 
 A team points you at a HuggingFace model instead of code. Generate an ML-BOM from the model id — no source code and no model-weight download.
 
@@ -217,9 +217,9 @@ Pick a scan target at the top of the UI and provide the matching input.
 | Choose folder | a subfolder under the launch folder, a folder mounted with `--ui --mount <dir>`, or a folder picked with the desktop app's "Add folder" button |
 | GitHub URL | enter the URL |
 | ZIP upload | upload a `.zip`/tar file |
-| Build artifact | upload a build artifact — `.jar`, `.war`, `.ear`, `.deb`, `.rpm`, `.whl` |
-| SBOM upload | upload an existing SBOM (JSON), ANALYZE mode |
-| Firmware upload | upload a `.bin`, etc. — the tile appears automatically whenever Docker is running |
+| Build artifact | upload a build artifact: `.jar`, `.war`, `.ear`, `.deb`, `.rpm`, `.whl`, or an installer `.exe`, `.msi`, `.dmg` |
+| SBOM upload | upload an existing SBOM (CycloneDX JSON or XML, SPDX, or a Yocto `.spdx.tar.zst`), ANALYZE mode |
+| Firmware upload | upload a `.bin`, etc.; the tile appears automatically whenever Docker is running |
 | Docker image | enter the image name. For a private registry, run `docker login` and `docker pull <image>` on this machine first: the scanner reads the pulled image, and your Docker login is not passed into it |
 | AI model or dataset | enter a HuggingFace model id; the tile appears automatically whenever Docker is running |
 | Model file | upload a `.gguf`, `.safetensors`, `.pt`, etc. (up to 8 GB) |
@@ -230,7 +230,7 @@ This table lists what the input scenarios in this guide cover; the full set (12 
 
 For source-code scans (current folder, GitHub URL, ZIP upload), a **Result quality** group offers toggles (Per-file license scan with ScanCode, Detect copied-in open source with SCANOSS) that change how the source is analyzed rather than which files are produced, both off by default. See [Result quality](../reference/ui.md#new-scan) in the Web UI reference for what each one does and per-target availability.
 
-As it runs, logs stream live; when done you can view or download the notice, SBOM, and risk report. The conformance check report file is downloadable too; its pass/fail screen only appears when the input was an uploaded SBOM (`--analyze`) rather than a fresh scan.
+As it runs, logs stream live; when done you can view or download the notice, SBOM, and risk report. The conformance check report is shown under **Conformance check** for every scan except an AI model scan, whose G7 result is under **Models & datasets**.
 
 > The firmware upload tab appears automatically whenever the Docker engine is running. See the
 > [firmware guide](firmware.md) for how it works and how to point it at a different image tag.
@@ -239,10 +239,10 @@ As it runs, logs stream live; when done you can view or download the notice, SBO
 
 - **GitHub URL**: for a private repo, the CLI authenticates with the `GIT_TOKEN` environment variable; the web UI has its own token field below the URL input instead (the two are separate paths). Disallowed URL forms (shell metacharacters, `..`, spaces) are rejected for security.
 - **ZIP/tar**: archives containing a path escape (zip-slip) are rejected. If Git Bash on Windows has no `unzip`, `tar` is used.
-- **C/C++**: pure source without a package manager produces a sparse SBOM (see [Scenario 3](#scenario-3--local-cc-source-directory)).
+- **C/C++**: pure source without a package manager produces a sparse SBOM (see [Local C/C++ source](#local-cc-source)).
 - **Firmware**: statically linked libraries and vendor-modified squashfs have limited detection (see the [firmware analysis guide](../guides/firmware.md), Limits).
 - **SBOM analysis**: converting SPDX to CycloneDX may simplify some license expressions.
 
 ---
 
-> **Related**: [First scan](../start/first-scan.md) | [CLI reference](../reference/cli.md)
+> **Related**: [First scan](../start/first-scan.md) | [CLI reference](../reference/cli.md) | [Generate notice, security & risk reports](reports.md)

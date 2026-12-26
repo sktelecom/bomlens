@@ -101,8 +101,8 @@ Docker 설치와 실행, 스캐너 이미지, Docker 엔진 메모리, 포트 �
 | 하려는 일 | 고를 타일 | 가이드 |
 |---|---|---|
 | 이 컴퓨터에 있는 프로젝트 폴더 스캔 | 폴더 선택 | [웹 UI 참조](../reference/ui.ko.md#새-스캔) |
-| ZIP으로 받은 소스 코드 스캔 | ZIP 업로드 | [소스 ZIP](../guides/by-input.ko.md#시나리오-2--소스-zip) |
-| GitHub 저장소 스캔 | GitHub URL | [GitHub URL](../guides/by-input.ko.md#시나리오-1--github-url) |
+| ZIP으로 받은 소스 코드 스캔 | ZIP 업로드 | [소스 ZIP](../guides/by-input.ko.md#소스-zip에서) |
+| GitHub 저장소 스캔 | GitHub URL | [GitHub URL](../guides/by-input.ko.md#github-url에서) |
 | 받은 SBOM 검증 | SBOM 업로드 | [공급사 SBOM 검증 가이드](../guides/supplier-sbom.ko.md) |
 | 컨테이너 이미지 스캔 | Docker 이미지 | [Docker 이미지](../guides/by-input.ko.md#docker-이미지) |
 | 펌웨어 이미지 분석 | 펌웨어 업로드 | [펌웨어](../guides/firmware.ko.md) |

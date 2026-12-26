@@ -105,14 +105,17 @@ generate-sbom:
     BOMLENS_VERSION: v1.19.0   # the BomLens release to use; raise it to take a newer one
   before_script:
     - apk add --no-cache bash curl
-    - mkdir -p /tmp/bomlens
-    - curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C /tmp/bomlens
+    # With docker:dind the Docker daemon sees only the project directory, so the
+    # CLI is unpacked there and left out of the scan with --exclude.
+    - mkdir -p "$CI_PROJECT_DIR/.bomlens/cli"
+    - curl -fsSL "https://github.com/sktelecom/bomlens/releases/download/$BOMLENS_VERSION/bomlens-cli.tar.gz" | tar -xz -C "$CI_PROJECT_DIR/.bomlens/cli"
   script:
-    - /tmp/bomlens/scripts/bomlens.sh
+    - $CI_PROJECT_DIR/.bomlens/cli/scripts/bomlens.sh
         --project "$CI_PROJECT_NAME"
         --version "$CI_COMMIT_SHA"
         --all --generate-only --fail-on-conformance
         --fail-on vulnerability=critical --fail-on malicious-package
+        --exclude .bomlens
     # The scan already fails this job: exit 2 if the conformance check report says
     # "fail", 4 if a Critical finding or a malicious package was found, 5 if
     # either could not be judged. Outputs land in a {project}_{version}/
@@ -123,6 +126,8 @@ generate-sbom:
       - "*/*_bom.json"
       - "*/*_security.*"
 ```
+
+With `docker:dind`, only paths under the project directory can be mounted into the scan: the daemon runs in another container and shares just the builds directory with the job. That is why the CLI is unpacked under `$CI_PROJECT_DIR` (the scan mounts files from its own folder) and `--exclude .bomlens` keeps that folder out of the SBOM. Settings files such as `~/.m2/settings.xml` in the job container are not visible to the daemon either. To pass one, write it under the project directory and point `HOME` there for the scan: put `.m2/settings.xml` in `$CI_PROJECT_DIR/.bomlens/home` and run the command with `HOME="$CI_PROJECT_DIR/.bomlens/home"`.
 
 ## Declared components in CI
 
@@ -158,7 +163,7 @@ jobs:
             --conformance-profile bsi-tr-03183-2 --fail-on-conformance \
             --supplier "Example Corp <https://example.com>" \
             --sbom-author "Example Corp <sbom@example.com>" \
-            --license Apache-2.0 \
+            --license LicenseRef-ExampleCorp-Proprietary \
             --generate-only
 
       # A declaration file that is refused (a build output it names is missing,
@@ -168,7 +173,7 @@ jobs:
       # that fails ends the step with exit 2 (--fail-on-conformance).
 
       - uses: actions/upload-artifact@v4
-        if: always()   # keep the conformance report and a refused SBOM too
+        if: always()   # keep the conformance check report and a refused SBOM too
         with:
           name: sbom
           path: |
@@ -177,14 +182,14 @@ jobs:
             */*_bom.refused.json
 ```
 
-`${GITHUB_REF_NAME#v}` turns the tag `v2.1.0` into `2.1.0`, which a `first-party` component without its own `version` takes. `--components` names the file explicitly; without it, `sbom-declared.cdx.json` at the repository root is read anyway. `--license` takes an SPDX identifier.
+`${GITHUB_REF_NAME#v}` turns the tag `v2.1.0` into `2.1.0`, which a `first-party` component without its own `version` takes. `--components` names the file explicitly; without it, `sbom-declared.cdx.json` at the repository root is read anyway. `--license` takes an SPDX identifier, an SPDX expression or a `LicenseRef-` name, here the product's own proprietary terms.
 
 ## What should the runner provide?
 
 A CI runner starts with no images and no credentials, so a few things that are already in place on a developer's computer have to be provided.
 
 - Disk space. The first scan on a fresh runner downloads the scanner image (about 1.4 GB on disk) and a language image (3 to 16 GB, [sizes](../reference/docker-image.md#how-much-disk-do-the-images-take)). The script stops before the download when the engine has less free than that plus 2 GB, and a stop is an exit 1 with the numbers in the log. Free space on the runner, or cache the images, rather than turning the check off with `BOMLENS_SKIP_DISK_CHECK=1`; set it only when the free space cannot be read correctly on your runner type.
-- A private repository. Maven and Gradle read their credentials from the runner's home folder, the same files as on a laptop. Write `~/.m2/settings.xml` (or `~/.gradle/gradle.properties`) from a CI secret in a step before the scan, and BomLens passes it into the scan read-only. [Details and checks](java-maven.md#does-my-private-repository-work).
+- A private repository. Maven and Gradle read their credentials from the runner's home folder, the same files as on a laptop. Write `~/.m2/settings.xml` (or `~/.gradle/gradle.properties`) from a CI secret in a step before the scan, and BomLens passes it into the scan read-only. With `docker:dind` the file must sit under the project directory instead (see [GitLab CI](#gitlab-ci)). [Details and checks](java-maven.md#does-my-private-repository-work).
 - A proxy that re-signs HTTPS. Set `SBOM_EXTRA_CA_CERTS` to the PEM file of the company CA. `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` are passed on by name.
 - A folder with both `pom.xml` and `build.gradle`. It is read as Gradle unless you pass `--build-tool maven` or set `BOMLENS_BUILD_TOOL=maven`, so pin the tool in CI to get the same result on every run.
 - A typo in `--target`. A path that does not exist (one that starts with `.`, `/`, `~` or a drive letter) exits 1 instead of being read as an image name, so a pipeline with a wrong folder fails.
@@ -192,7 +197,7 @@ A CI runner starts with no images and no credentials, so a few things that are a
 
 ## When the runner has no Docker
 
-`bomlens.sh` starts containers, so it needs a Docker engine: a runner without one (a Kubernetes runner, a GitLab job without `docker:dind`) cannot use the examples above. Run the scanner image itself as the job image instead. A source scan inside it needs no Docker socket when a lock file covers the whole tree (a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`, with no other manifest below the root): it reads the lock file as it is and fills the licenses it lacks from the package registry. A tree without such a lock file is read by syft from its manifests, which gives direct dependencies only (a Node project with none is refused with guidance), so commit a lock file or use a runner that has Docker.
+`bomlens.sh` starts containers, so it needs a Docker engine: a runner without one (a Kubernetes runner, a GitLab job without `docker:dind`) cannot use the examples above. Run the scanner image itself as the job image instead. A source scan inside it needs no Docker socket when a lock file covers the whole tree (a `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `bun.lock` or `gradle.lockfile`, with no other manifest below the root): it reads the lock file as it is and fills the licenses it lacks from deps.dev (`api.deps.dev`; `LICENSE_REGISTRY_API` names a mirror). A tree without such a lock file is read by syft from its manifests, which gives direct dependencies only (a Node project that declares dependencies but has no lock file is refused with guidance), so commit a lock file or use a runner that has Docker.
 
 ```yaml
 stages: [security]
@@ -216,8 +221,9 @@ generate-sbom:
     - mkdir -p sbom-out && cd sbom-out
     - /usr/local/bin/run-scan
     # In a direct run the gate's verdict is a file, not an exit code: fail the job
-    # when a condition was met (status "met") or could not be judged ("unjudged").
-    - '! grep -qE "^(met|unjudged)" *_gate.result'
+    # when a condition was met (status "met"), could not be judged ("unjudged"),
+    # or the gate did not run (no file).
+    - 'set -- *_gate.result; test -f "$1" || { echo "no gate result"; exit 1; }; ! grep -qE "^(met|unjudged)" "$1"'
   artifacts:
     when: always
     paths:

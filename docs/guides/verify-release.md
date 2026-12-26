@@ -29,7 +29,7 @@ cosign verify-blob SHA256SUMS.txt \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 # Verified OK
 
-sha256sum -c SHA256SUMS.txt --ignore-missing
+sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS.txt --ignore-missing
 # BomLens-Setup.exe: OK
 ```
 
@@ -80,11 +80,13 @@ cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```
 
+The opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`, `bomlens-deep-license`) are signed and carry their SBOM the same way. Put their name in place of `bomlens` in both commands.
+
 You can then run BomLens on its own image's SBOM: `bomlens.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`.
 
 ## The project's own SBOM
 
-Each release also attaches `bomlens-source-<version>.cdx.json`, the SBOM of every manifest the repository ships (the desktop app's and the web UI's dependencies). It is covered by the same checksum file.
+Each release also attaches `bomlens-source-<tag>.cdx.json` (for example `bomlens-source-v1.19.0.cdx.json`), the SBOM of every manifest the repository ships (the desktop app's and the web UI's dependencies). It is covered by the same checksum file.
 
 ## What this does not tell you
 

@@ -6,7 +6,7 @@ description: BomLens로 SBOM에서 오픈소스 고지문(NOTICE), 보안 취약
 
 BomLens는 SBOM 생성에 더해 오픈소스 고지문(NOTICE)과 보안 취약점 보고서를 한 번에 만듭니다. 이 문서는 그 산출물을 생성하는 방법을 다룹니다. 읽고 해석하는 방법은 [보고서 읽는 법](../concepts/reports-explained.ko.md)을 참고하세요.
 
-## Quickstart (5분)
+## 빠른 시작 (5분)
 
 처음이라면 이것만 따라 하면 됩니다. Docker 엔진이 실행 중인 상태에서 SBOM과 고지문, 보안보고서를 한 번에 만듭니다. 브라우저로도, CLI로도 됩니다.
 
@@ -37,7 +37,7 @@ Windows에서는 `scripts\bomlens.bat`(Git Bash)를 쓰거나 WSL2에서 그대�
 
 ## 사전 준비
 
-- Docker 엔진 20.10 이상. 무료로는 WSL2 + docker-ce나 Rancher Desktop을 쓰면 되고, Docker Desktop은 조직 사용 시 유료입니다.
+- Docker 엔진 20.10 이상. 무료로는 WSL2 + docker-ce나 Rancher Desktop을 쓰면 되고, Docker Desktop은 큰 조직에서는 유료입니다.
 - 스캐너 이미지는 직접 받지 않아도 됩니다. 첫 스캔이 릴리스에 맞는 이미지를 받습니다.
 - 모든 예시는 스캔할 프로젝트 루트에서 실행합니다. `$SBOM`은 `bomlens.sh`의 경로이며, [입력 시나리오 가이드](by-input.ko.md#공통-준비)처럼 한 번 지정해 둡니다: `SBOM=/path/to/bomlens/scripts/bomlens.sh`.
 
@@ -47,7 +47,7 @@ Windows에서는 `scripts\bomlens.bat`(Git Bash)를 쓰거나 WSL2에서 그대�
 
 ## 한 번에 모두 생성하기 (`--all`)
 
-`--all`은 `--notice --security --spdx`의 단축형입니다. SBOM과 고지문, 보안보고서, 그리고 SBOM의 SPDX 사본을 한 번의 스캔으로 만듭니다.
+`--all`은 `--notice --security --spdx`의 단축형입니다. SBOM과 고지문, 보안보고서, 그리고 SBOM의 SPDX 사본을 한 번의 스캔으로 만듭니다. `--no-report`를 주지 않으면 위험 보고서에 필요하므로 고지문과 보안 보고서는 어차피 만들어지고, `--all`이 더하는 것은 SPDX 사본입니다. `--notice`와 `--security`는 `--no-report`를 줄 때 의미가 있습니다.
 
 웹 UI와 데스크톱 앱에서는 고지문과 보안보고서가 새 스캔 화면의 생성 옵션이고, SPDX 사본은 스캔이 끝난 뒤 결과 화면에서 내보냅니다.
 
@@ -58,6 +58,7 @@ $SBOM --project "MyApp" --version "1.0.0" --all --generate-only
 생성 파일, 명령을 실행한 위치 아래 `MyApp_1.0.0/` 하위 폴더에 함께 생깁니다([산출물 위치](../reference/cli.ko.md#산출물-위치) 참고):
 ```
 MyApp_1.0.0_bom.json            # SBOM (CycloneDX 1.6)
+MyApp_1.0.0_bom.spdx.json       # SBOM의 SPDX 사본
 MyApp_1.0.0_NOTICE.txt          # 고지문 (텍스트)
 MyApp_1.0.0_NOTICE.html         # 고지문 (HTML)
 MyApp_1.0.0_security.json       # 보안보고서 (Trivy 원본)
@@ -65,9 +66,10 @@ MyApp_1.0.0_security.md         # 보안보고서 (요약)
 MyApp_1.0.0_security.html       # 보안보고서 (시각화)
 MyApp_1.0.0_risk-report.md      # 오픈소스 위험 보고서 (요약)
 MyApp_1.0.0_risk-report.html    # 오픈소스 위험 보고서 (시각화)
+MyApp_1.0.0_conformance.json    # 적합성 검사 보고서 (.md, .html도 있음)
 ```
 
-> 오픈소스 위험 보고서(`_risk-report`)는 모든 분석 모드에서 기본 생성됩니다(라이선스+취약점 집계, 대응 기한 포함). 생략하려면 `--no-report`를 쓰세요. 7가지 입력 형태별 처리는 [시나리오별 가이드](by-input.ko.md)를 참고하세요.
+> 오픈소스 위험 보고서(`_risk-report`)는 모든 분석 모드에서 기본 생성됩니다(라이선스+취약점 집계, 대응 기한 포함). 생략하려면 `--no-report`를 쓰세요. 입력 형태별 처리는 [시나리오별 가이드](by-input.ko.md)를 참고하세요.
 
 산출물 종류 전체 목록은 [산출물 레퍼런스](../reference/artifacts.ko.md)를, 웹 UI로 만들려면 [웹 UI](../reference/ui.ko.md)를 참고하세요.
 
@@ -98,7 +100,7 @@ Components (1):
 
 ## 보안 취약점 보고서 (`--security`)
 
-생성된 SBOM을 Trivy로 스캔해 알려진 취약점(CVE)을 보고합니다. (NVD + OSV + GHSA DB)
+생성된 SBOM을 Trivy로 스캔해 알려진 취약점(CVE)을 보고합니다. Trivy의 데이터베이스는 NVD, OSV, GitHub Advisory 데이터를 합친 것입니다.
 
 ```bash
 $SBOM --project "MyApp" --version "1.0.0" --security --generate-only
@@ -108,11 +110,13 @@ $SBOM --project "MyApp" --version "1.0.0" --security --generate-only
 - `_security.md` — severity별 집계 표와 CVE 목록. PR/이슈에 붙이기 좋습니다.
 - `_security.html` — severity 배지와 표가 포함된 시각적 보고서.
 
-보고서는 취약점이 있어도 스캔을 실패시키지 않습니다(report-only). 게이트가 필요하면 `_security.json`을 후처리하세요.
+보고서만으로는 스캔이 실패하지 않습니다. 취약점으로 실패시키려면 `--fail-on vulnerability=high`(또는 `critical`, `medium`, `low`)를 더합니다. 그 심각도 이상이 있으면 종료 코드 4, 판정할 수 없으면 5로 끝납니다([종료 코드](../reference/cli.ko.md#종료-코드), [CI/CD](ci-cd.ko.md)).
 
-Trivy는 컴포넌트를 패키지 PURL로 대조합니다. 펌웨어, 루트 파일 시스템, 바이너리 스캔에서는 패키지 PURL이 없고(PURL이 없거나 `pkg:generic`이거나 `pkg:github`처럼 소스 저장소를 가리키는 경우) CPE가 있는 컴포넌트를 이미지에 들어 있는 NVD CPE 인덱스와도 대조하고, 찾은 CVE를 같은 보고서에 합칩니다. 패키지 데이터베이스가 없는 임베디드 루트 파일 시스템에서 버전 문자열로 식별한 OpenSSL이나 BusyBox 같은 바이너리가 여기에 해당합니다. 인덱스는 오프라인에서 동작합니다.
+Trivy는 컴포넌트를 패키지 PURL로 대조합니다. 펌웨어, 루트 파일시스템, 바이너리 스캔에서는 패키지 PURL이 없고(PURL이 없거나 `pkg:generic`이거나 `pkg:github`처럼 소스 저장소를 가리키는 경우) CPE가 있는 컴포넌트를 이미지에 들어 있는 NVD CPE 인덱스와도 대조하고, 찾은 CVE를 같은 보고서에 합칩니다. 패키지 데이터베이스가 없는 임베디드 루트 파일시스템에서 버전 문자열로 식별한 OpenSSL이나 BusyBox 같은 바이너리가 여기에 해당합니다. 인덱스는 오프라인에서 동작합니다.
 
-어떤 검사도 닿지 못한 컴포넌트는 취약점이 없는 것으로 세지 않습니다. 버전이 없거나, Trivy가 조회할 수 있는 패키지 PURL도 대조한 CPE도 없는 컴포넌트가 있으면 보고서는 "No known vulnerabilities found" 대신 그 개수를 알리고 "Components that could not be checked" 아래에 목록을 보여 줍니다. `_security.json`에도 같은 목록이 `UncheckedComponents`(`Count`, 그리고 `Name`, `Version`, `PURL`, `Reason`을 담은 `Components`. `Reason`은 `no-version`, `no-identifier`, `repository-purl`)로 남고, 위험 보고서의 취약점 절에도 같은 내용이 나옵니다. 수신한 SBOM은 `--analyze-cpe-index`를 줄 때만 CPE 색인에 대조하며, `bomlens:purlSource=upstream-map` 속성이 붙은 컴포넌트에 한정한다. 대조 결과는 "CPE index (NVD, upstream table)"로 표시한다. 속성은 평문이고 CPE를 지우면 대조할 수 없으므로, 편집한 SBOM은 다시 미점검 목록에 오를 수 있다.
+어떤 검사도 닿지 못한 컴포넌트는 취약점이 없는 것으로 세지 않습니다. 버전이 없거나, Trivy가 조회할 수 있는 패키지 PURL도 대조한 CPE도 없는 컴포넌트가 있으면 보고서는 "No known vulnerabilities found" 대신 그 개수를 알리고 "Components that could not be checked" 아래에 목록을 보여 줍니다. `_security.json`에도 같은 목록이 `UncheckedComponents`(`Count`, 그리고 `Name`, `Version`, `PURL`, `Reason`을 담은 `Components`. `Reason`은 `no-version`, `no-identifier`, `repository-purl`, `unsupported-ecosystem`, `class-fingerprint`)로 남고, 위험 보고서의 취약점 절에도 같은 내용이 나옵니다. `pkg:github`, `pkg:gitlab` 같은 purl은 소스 저장소를 가리키며 Trivy가 조회하지 않으므로 그런 컴포넌트는 `repository-purl`로 목록에 오릅니다. git 커밋 id인 버전은 CPE 범위와 대조하지 않으므로, 패키지 purl이 없고 버전이 커밋 id인 컴포넌트는 `no-version`으로 목록에 오릅니다. 수신한 SBOM(`--analyze`)은 CPE 색인에 대조하지 않으므로, 그런 컴포넌트가 있으면 보고서에 안내가 붙습니다. 수신한 SBOM은 `--analyze-cpe-index`를 줄 때만 CPE 색인에 대조하며, `bomlens:purlSource=upstream-map` 속성이 붙은 컴포넌트에 한정합니다. 대조 결과는 "CPE index (NVD, upstream table)"로 표시합니다. 속성은 평문이고 CPE를 지우면 대조할 수 없으므로, 편집한 SBOM은 다시 미점검 목록에 오를 수 있습니다.
+
+Trivy가 데이터베이스를 읽지 못하면 보고서는 "No known vulnerabilities found" 대신 스캔이 실행되지 않았다고 알리고, 실행 결과 매니페스트는 `scan-security`를 `failed`로 기록합니다. 운영체제 패키지만 대조하지 못하면 나머지 컴포넌트는 그대로 스캔하며, `_security.json`의 `ScanError`에 `Scope: "os-packages"`와 검사하지 못한 OS 패키지 수가 담깁니다([엔진 계약](../reference/engine-contract.ko.md)).
 
 각 발견에는 그 구성요소가 딸려 들어온 직접 의존성이 붙습니다. SBOM에 의존 관계 그래프가 있으면 취약한 구성요소에서 루트 방향으로 거슬러 올라가 가까운 직접 의존성을 최대 3개 찾아 `_security.json` 항목의 `introducedBy`(`name`, `version`, `purl`, `direct`)에 적습니다. 보안 보고서에는 "도입 경로" 열이 생기고, 위험 보고서의 다음 단계에는 발견을 가장 많이 들여오는 직접 의존성이 나옵니다. `direct: true`는 그 구성요소 자체가 직접 의존성이라는 뜻입니다. 의존 관계 그래프가 없거나 구성요소가 20,000개를 넘으면 이 필드는 비고, `IntroducedBy.State`가 `no-graph` 또는 `too-large`가 됩니다. 이미지 스캔에서 발견 대부분이 운영체제 패키지에 있으면 보고서가 베이스 이미지를 갱신하거나 교체하라고 안내합니다. iOS 프로젝트에서는 `Gemfile.lock`의 gem에 `bomlens:dependency-role=build-tool`을 붙이고 발견 표에 "(빌드 도구)"로 구분합니다.
 
@@ -165,13 +169,13 @@ $SBOM --project "MyApp" --version "1.0.0" --target ./app --reachability --genera
 
 ## 정밀 라이선스 탐지 (`--deep-license`)
 
-기본 고지문은 의존성(3rd-party)의 라이선스를 다룹니다. `--deep-license`는 scancode-toolkit으로 프로젝트 자체 소스코드(1st-party)의 라이선스 헤더까지 탐지합니다.
+기본 고지문은 외부 의존성의 라이선스를 다룹니다. `--deep-license`는 scancode-toolkit으로 프로젝트 자체 개발 소스코드의 라이선스 헤더까지 탐지합니다.
 
 ```bash
 $SBOM --project "MyApp" --version "1.0.0" --notice --deep-license --generate-only
 ```
 
-scancode는 무겁고 느려서(대형 저장소는 수 분에서 수십 분) 기본 이미지에는 넣지 않았습니다. CLI는 이 옵션을 켜면 소스 스캔의 후처리 단계를 opt-in 이미지 `ghcr.io/sktelecom/bomlens-deep-license`(스캐너 이미지와 같은 릴리스 태그)로 실행하며, 이미지는 자동으로 내려받습니다(`SBOM_DEEP_LICENSE_IMAGE`로 지정 가능). 웹 UI에서는 정밀 라이선스 탐지가 생성 옵션 중 하나이며, UI 자체를 이 이미지로 실행해야 합니다(`<version>`은 앞의 `v`를 뺀 릴리스 번호).
+scancode는 무겁고 느려서(대형 저장소는 수 분에서 수십 분) 기본 이미지에는 넣지 않았습니다. CLI는 이 옵션을 켜면 소스 스캔의 후처리 단계를 opt-in 이미지 `ghcr.io/sktelecom/bomlens-deep-license`(스캐너 이미지와 같은 릴리스 태그)로 실행하며, 이미지는 자동으로 내려받습니다(`SBOM_DEEP_LICENSE_IMAGE`로 지정 가능). 웹 UI에서는 **결과 품질**의 **파일 단위 라이선스 스캔** 토글이며, UI 자체를 이 이미지로 실행했을 때만 나타납니다(`<version>`은 앞의 `v`를 뺀 릴리스 번호).
 
 ```bash
 SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<version> $SBOM --ui
@@ -191,7 +195,7 @@ SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<version> $SBOM --ui
 $SBOM --project "MyApp" --version "1.0.0" --license Apache-2.0 --all --generate-only
 ```
 
-선언한 값은 SBOM 루트 컴포넌트에 기록되고, 오픈소스 위험 보고서에 충돌 절이 생깁니다. SBOM에 이미 있는 루트 라이선스(공급사가 선언한 값)는 덮어쓰지 않습니다. 판정을 읽는 방법은 [보고서 읽는 법](../concepts/reports-explained.ko.md#배포-라이선스-충돌)을 참고하세요.
+선언한 값은 SBOM 루트 컴포넌트에 기록되고, 오픈소스 위험 보고서에 충돌 절이 생깁니다. SBOM에 이미 있는 루트 라이선스(공급사가 선언한 값)는 덮어쓰지 않습니다. 저작권 파일에 라이선스를 여럿 적은 Debian 패키지는 모두 적용되는 것으로 읽어 가장 호환되지 않는 라이선스가 판정을 정하고, 규칙이 없는 라이선스가 있으면 그 패키지는 `unknown`이 됩니다. Debian의 `MIT-X11`은 permissive로 분류합니다. 판정을 읽는 방법은 [보고서 읽는 법](../concepts/reports-explained.ko.md#배포-라이선스-충돌)을 참고하세요.
 
 ---
 
@@ -228,7 +232,7 @@ docker run --rm -v "$PWD":/w -w /w --entrypoint cosign \
   --insecure-ignore-tlog MyApp_1.0.0/MyApp_1.0.0_bom.json
 ```
 
-개인키는 컨테이너에 읽기 전용으로 마운트됩니다. 추가 산출물: `MyApp_1.0.0_bom.json.sig`
+개인키는 컨테이너에 읽기 전용으로 마운트됩니다. 추가 산출물: `MyApp_1.0.0_bom.json.sig`. SPDX 사본을 만들면(`--all`) `MyApp_1.0.0_bom.spdx.json.sig`도 생깁니다.
 
 ---
 
@@ -238,6 +242,6 @@ docker run --rm -v "$PWD":/w -w /w --entrypoint cosign \
 |------|------------|
 | `trivy not installed ... skipping` | 구버전 이미지. 최신 릴리스 압축 파일을 받으면 그 스캔이 맞는 이미지를 받습니다. |
 | `--deep-license requested but scancode not in image` | `bomlens-deep-license` 이미지로 실행하세요(`SBOM_SCANNER_IMAGE`에 BomLens 이미지가 아닌 이름, 레지스트리 경로가 없는 짧은 로컬 이름, 1.13.2보다 낮은 버전을 지정하지 않았다면 소스 스캔은 CLI가 자동으로 고릅니다). 직접 빌드하려면 `--build-arg SBOM_DEEP_LICENSE=true`를 쓰세요. |
-| UI에서 `Docker is not running` | Docker 엔진(Rancher Desktop/Docker Desktop 등)을 시작한 뒤 다시 실행하세요. |
+| `bomlens-ui.bat`의 "The Docker engine is not running." 메시지 | Docker 엔진(Rancher Desktop/Docker Desktop 등)을 시작한 뒤 다시 실행하세요. |
 | 고지문에 `NOASSERTION`이 많음 | 의존성에 라이선스 메타데이터가 없는 경우입니다. `--deep-license`로 보완하거나 수동 확인하세요. |
 | 포트 충돌(`--ui`) | `UI_PORT`로 다른 포트를 지정하세요. |

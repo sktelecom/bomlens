@@ -40,13 +40,13 @@ Zip files only when you send several SBOMs, for example one per product. Put onl
 
 ## When to use it
 
-Use it when a supplier or another team hands you an SBOM file instead of source, and you need to confirm the SBOM meets your quality criteria and then check its licenses and vulnerabilities. The input can be CycloneDX (JSON or XML) or SPDX (JSON, Tag-Value); it is converted to CycloneDX internally for analysis. SPDX RDF/XML is not supported yet.
+Use it when a supplier or another team hands you an SBOM file instead of source, and you need to confirm the SBOM meets your quality criteria and then check its licenses and vulnerabilities. The input can be CycloneDX (JSON or XML) or SPDX (2.x JSON or Tag-Value, 3.0 JSON-LD); it is converted to CycloneDX internally for analysis. SPDX RDF/XML is not supported yet.
 
 BomLens was built for SK Telecom's supplier SBOM submission, and the table below follows its requirements. The criteria check whether an SBOM is good enough for dependency review. Requirements vary by organization; see SK Telecom's [supply chain security guide](https://sktelecom.github.io/guide/supply-chain/for-suppliers/) and its [SBOM requirements](https://sktelecom.github.io/guide/supply-chain/for-suppliers/requirements/).
 
 | Category | Criteria |
 |----------|----------|
-| Format | CycloneDX v1.3–1.7 or SPDX v2.2–2.3 |
+| Format | CycloneDX v1.3–1.7, or SPDX v2.2, v2.3 or 3.0 |
 | Required metadata | timestamp, tool info, top-level component name and version |
 | Required component fields | name, version, PURL in standard `pkg:type/name@version` form, with the namespace the type requires (`pkg:maven/<groupId>/<artifactId>`, `pkg:rpm/<distro>/<name>`); a type purl-spec defines, and not `pkg:generic` |
 | Completeness | both direct and transitive dependencies included |
@@ -54,7 +54,7 @@ BomLens was built for SK Telecom's supplier SBOM submission, and the table below
 
 > The accepted format ranges above are the SK Telecom submission defaults. If your organization accepts a different range, override them with the `CYCLONEDX_SPEC_VERSIONS`, `AI_CYCLONEDX_SPEC_VERSIONS` (AI SBOMs), and `SPDX_SPEC_VERSIONS` environment variables (space-separated lists). They are listed in the [Docker image environment variables](../reference/docker-image.md).
 
-The `pkg:generic` line above comes from the `skt-submission` profile, not the default one, which treats `pkg:generic` as advisory and accepts 90% PURL coverage rather than 100%. An SBOM upload in the web UI uses `skt-submission` unless you change it; the CLI needs `--conformance-profile skt-submission`.
+The `pkg:generic` line above comes from the `skt-submission` profile, not the default one, which treats `pkg:generic` as advisory and accepts 90% PURL coverage rather than 100%. An SBOM upload in the web UI uses `skt-submission` unless you change it; the CLI needs `--conformance-profile skt-submission` (or `CONFORMANCE_PROFILE=skt-submission` in the environment). A third profile, `bsi-tr-03183-2`, checks the fields of BSI TR-03183-2 ([Declaring your own components](declared-components.md#checking-the-sbom-against-bsi-tr-03183-2)).
 
 ## Running it all at once
 
@@ -84,7 +84,7 @@ Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by its
 | Output | File | Meaning |
 |--------|------|---------|
 | Conformance check report | `{Project}_{Version}_conformance.{json,md,html}` | whether the quality criteria are met, and what is missing |
-| SBOM (converted) | `{Project}_{Version}_bom.json` | SPDX inputs converted to CycloneDX 1.6; CycloneDX inputs keep their original spec version |
+| SBOM (converted) | `{Project}_{Version}_bom.json` | SPDX inputs converted to CycloneDX 1.6 (1.7 with `--spec-version 1.7`); CycloneDX inputs keep their original spec version |
 | Open-source notice | `{Project}_{Version}_NOTICE.{txt,html}` | components grouped by license |
 | Risk report | `{Project}_{Version}_risk-report.{md,html}` | conformance, vulnerabilities, and licenses combined, with response deadlines |
 
@@ -100,7 +100,7 @@ The report checks the SBOM's own fields row by row against the selected profile.
 
 | Row | Default profile | `skt-submission` |
 |-----|-----------------|------------------|
-| Spec version (CycloneDX v1.3–1.7, SPDX v2.2–2.3), timestamp, tool info | `fail` | `fail` |
+| Spec version (CycloneDX v1.3–1.7, SPDX v2.2, v2.3 and 3.0), timestamp, tool info | `fail` | `fail` |
 | Top-level component name and version | `fail`; a fixed name such as `.` or `/scan` is `warn` | `fail`, also when they differ from the file name `{name}_{version}_bom.json` |
 | Name and version coverage of package components (100%) | `fail` | `fail` |
 | PURL coverage | `fail` under 90% | `fail` under 100% |
@@ -124,11 +124,23 @@ The risk report (`_risk-report`) is a document built by re-aggregating the outpu
 3. License summary — the notice and license coverage.
 4. Next steps — guidance on a response plan.
 
-## SPDX input
+## CycloneDX XML and SPDX input
 
-A CycloneDX XML document is rewritten as CycloneDX JSON before validation, keeping component hashes, the root component and the dependency links from it; services, vulnerabilities, pedigree and evidence sections are not carried over, and the scan log names any it skipped. A document that declares a DTD or an entity is refused. If you supply SPDX (JSON, Tag-Value), it is converted to CycloneDX internally with `syft convert` and then analyzed through the same pipeline. Conformance validation is based on the original SPDX before conversion, because metadata such as timestamp, tools, or transitive dependencies can be normalized away during conversion. Some SPDX license expressions may be simplified when moved to CycloneDX.
+A CycloneDX XML document is rewritten as CycloneDX JSON before validation, keeping component hashes, the root component and the dependency links from it; services, vulnerabilities, pedigree and evidence sections are not carried over, and the scan log names any it skipped. A document that declares a DTD or an entity is refused. If you supply SPDX (2.x JSON or Tag-Value, 3.0 JSON-LD), it is converted to CycloneDX internally with `syft convert` and then analyzed through the same pipeline. The conformance check is based on the original SPDX before conversion, because metadata such as timestamp, tools, or transitive dependencies can be normalized away during conversion. Some SPDX license expressions may be simplified when moved to CycloneDX.
 
 A Yocto SPDX document is read with its own parser, as is a Yocto build directory. See the [Yocto build SBOM guide](yocto.md).
+
+## Did the supplier send a VEX document?
+
+A supplier can send a CycloneDX VEX document with the SBOM, stating which of the findings do not apply to the product. Pass it with `--vex` next to `--analyze`:
+
+```bash
+./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
+  --analyze supplier_bom.json --vex supplier_vex.json \
+  --generate-only
+```
+
+`--vex` turns the security report on too. The statements that apply to a component of the SBOM are kept in `{Project}_{Version}_vex_imported.json`; the SBOM and the security report stay as they are. Open the scan in the web UI to see the statements on the rows of the Vulnerabilities screen, labelled apart from your own judgements. A document written for a different product or version, or one that is not CycloneDX VEX, is reported and skipped, and the scan still completes. In the web UI the same import is **Import VEX** on the Vulnerabilities screen. The states are listed in the [artifacts reference](../reference/artifacts.md).
 
 ## Asking for remediation
 
@@ -137,7 +149,7 @@ After validation and analysis, send the risk report (`_risk-report.html`) to who
 - Fix the conformance `fail` items and send the SBOM again.
 - Prepare a response plan or risk justification for Critical vulnerabilities within 7 days and High within 30 days (recommended deadlines).
 
-The conformance report ends with a "Message for the supplier" section under `--analyze`: one sentence per failed item (and per warning that names components) with the affected component names and how to fix it. Copy it into the request as it is. Each failed item also carries its own fix in the report, and a missing top-level name or version is stated in words.
+The conformance check report ends with a "Message for the supplier" section under `--analyze`: one sentence per failed item (and per warning that names components) with the affected component names and how to fix it. Copy it into the request as it is. Each failed item also carries its own fix in the report, and a missing top-level name or version is stated in words.
 
 Response tracking, exception approval, and history management are out of scope for this tool — they belong to a separate vulnerability and risk management system. This tool covers validating, analyzing, and reporting on a single SBOM locally.
 
