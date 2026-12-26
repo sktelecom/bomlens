@@ -44,7 +44,7 @@ description: BomLens가 생성하는 산출물 파일 목록과 생성 조건, �
 | `{Project}_{Version}_vendored.cdx.json` | 소스 스캔에서 `--identify-vendored`, opt-in SCANOSS 이미지 필요 | 소스 트리 안에서 식별한 번들 오픈소스 컴포넌트(SCANOSS) |
 | `{Project}_{Version}_vendored_raw.json`, `_vendored_review.html`, `.ko.html` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 일치 결과와 검토 페이지. 스캔한 소스가 담기므로 일괄 내려받기에 들어가지 않음 |
 | `{Project}_{Version}_vendored_review.json`, `_vendored_texts.json` | 웹 UI에서 부분 일치를 켠 소스 스캔 | 웹 UI가 읽는 검토 목록과 파일 본문. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
-| `{Project}_{Version}_match_decisions.json`, `_match_applied.json` | 웹 UI에서 소스 일치를 판정한 뒤. `_match_applied.json`은 검토한 SBOM을 만든 뒤 | 저장된 판정과, 검토한 SBOM이 그 판정의 어느 판으로 만들어졌는지. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
+| `{Project}_{Version}_match_decisions.json`, `_match_applied.json` | 웹 UI에서 소스 일치를 판정한 뒤. `_match_applied.json`은 검토 반영 SBOM을 만든 뒤 | 저장된 판정과, 검토 반영 SBOM이 그 판정의 어느 버전으로 만들어졌는지. 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
 | `{Project}_{Version}_{MD5}_match_originals.json` | 웹 UI 검토 화면에서 원본 파일을 내려받은 뒤 | 내려받은 오픈소스 원본. 한 번만 받으려고 보관하며, 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
 | `{Project}_{Version}_match_counts.json` | 웹 UI에서 검토 반영 SBOM을 만들 때, 또는 소스 일치 검토를 실행한 엔진 | 판정을 반영한 뒤 결정할 소스가 몇 개 남았는지. 숫자만 담고 인용한 내용은 없음. 빈 객체는 세지 못했다는 뜻 |
 | `{Project}_{Version}_match_state.json`, `_match_validation.json`, `_match_carry.json` | 소스 일치 검토를 실행한 엔진 | 판정 파일에 대한 항목별 상태, 판정 항목별 검사 결과, 이전 스캔의 판정이 이번 스캔에서 하는 일. 상태와 이월에는 사람이 쓴 사유가 들어 있어 민감 파일입니다([엔진 계약](engine-contract.ko.md#소스-일치-검토) 참고). 목록에 보이지 않고 일괄 내려받기에도 들어가지 않음 |
@@ -221,7 +221,7 @@ specVersion        "1.6" (--spec-version 1.7이면 "1.7")
 metadata
   ├── timestamp    생성 시각 (ISO 8601)
   ├── tools        SBOM을 만든 도구(BomLens 포함)
-  ├── authors      스캔한 사람이나 조직(--sbom-author를 줬을 때)
+  ├── authors      SBOM을 만든 사람이나 조직(--sbom-author). 주지 않으면 BomLens 자신(bomlens:sbom-author-source=tool)
   ├── component    프로젝트 정보 (name, version, type)
   └── properties   문서 전체의 bomlens:* 속성 (아래 참고)
 components[]

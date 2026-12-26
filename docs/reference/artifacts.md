@@ -221,7 +221,7 @@ specVersion        "1.6" ("1.7" with --spec-version 1.7)
 metadata
   ├── timestamp    generation time (ISO 8601)
   ├── tools        the tools that made the SBOM, BomLens among them
-  ├── authors      who ran the scan (--sbom-author), when given
+  ├── authors      who made the SBOM (--sbom-author); without it BomLens names itself (bomlens:sbom-author-source=tool)
   ├── component    project info (name, version, type)
   └── properties   bomlens:* properties of the whole document (below)
 components[]
