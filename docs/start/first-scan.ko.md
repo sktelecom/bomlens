@@ -4,9 +4,9 @@ description: BomLens 설치부터 첫 SBOM 생성까지. 명령어 없이 데스
 
 # 첫 스캔
 
-설치부터 첫 [SBOM](../concepts/what-is-sbom.ko.md)까지 단계별로 안내합니다. 시작하는 길은 세 가지이고, 앞의 둘은 명령줄이 필요 없습니다. 데스크톱 앱(Windows, macOS), 웹 UI(Linux 포함 모든 환경), 명령줄(자동화와 CI용)입니다.
+설치부터 첫 [SBOM](../concepts/what-is-sbom.ko.md)까지 단계별로 안내합니다. 시작하는 길은 세 가지이고, 명령줄이 필요 없는 것은 데스크톱 앱(Windows, macOS)뿐입니다. 웹 UI(Linux 포함 모든 환경)는 명령 한 줄로, Windows에서는 `bomlens-ui.bat` 더블클릭으로 시작합니다. 명령줄은 자동화와 CI용입니다.
 
-> 시작하기 전에: BomLens는 직접 설치하는 Docker 엔진 위에서 동작합니다(아래 [요구 사항](#요구-사항) 참고). 첫 스캔은 스캐너 이미지(약 1.4GB)와 언어별 이미지(2.9~16GB)를 받으므로 Docker 엔진에 여유 공간 약 10GB를 두고, 몇 분에서 수십 분을 예상하세요. 데스크톱 앱과 웹 UI는 엔진이 실행 중인지 확인하고 이미지를 대신 받습니다. 산출물은 데스크톱 앱과 웹 UI에서는 `~/sbom-output`에, 명령줄에서는 명령을 실행한 폴더에 저장됩니다.
+> 시작하기 전에: BomLens는 직접 설치하는 Docker 엔진 위에서 동작합니다(아래 [요구 사항](#요구-사항) 참고). 첫 스캔은 스캐너 이미지(약 1.4GB)와 언어별 이미지(2.9~16GB)를 받으므로 Docker 엔진에 여유 공간을 대부분의 언어는 약 10GB, .NET이나 올인원 이미지는 최대 약 20GB 두세요(받기 전에 여유 공간이 이미지 크기에 2GB를 더한 값보다 적으면 스크립트가 멈춥니다). 몇 분에서 수십 분을 예상하세요. 데스크톱 앱과 웹 UI는 엔진이 실행 중인지 확인하고 이미지를 대신 받습니다. 산출물은 데스크톱 앱과 웹 UI에서는 `~/sbom-output`에, 명령줄에서는 명령을 실행한 폴더에 저장됩니다.
 
 ## 명령어 없이 시작하기 (권장)
 
@@ -69,14 +69,14 @@ curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens
 WSL 없이 Windows에서 쓴다면 `bomlens-cli-windows.zip`의 압축을 풀고 Git for Windows가 설치되어 있는지 확인한 뒤, 압축을 푼 폴더에서 PowerShell이나 명령 프롬프트를 열어 같은 옵션을 `scripts\bomlens.bat`로 실행합니다. Git Bash를 직접 열 필요는 없고 스크립트가 알아서 찾습니다. Docker는 미리 실행 중이어야 합니다.
 
 ```powershell
-scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples\nodejs --all --generate-only
+scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
 ```
 
 스캔이 끝나면 스크립트가 `Analysis Complete!`와 함께 생성한 파일 목록이 담긴 요약을 출력합니다. `Components:   N identified (purl on 100%, license declared on ...)` 같은 줄이 있으면 소프트웨어를 찾았다는 뜻입니다. `Completeness:` 줄은 결과가 `partial`이나 `unreliable`일 때만 나오며 이유를 함께 적습니다. 이 줄이 없으면 등급은 `complete`입니다([완전성 등급은 어떻게 읽나요?](#완전성-등급은-어떻게-읽나요)).
 
 GitHub 저장소를 클론 없이 스캔하려면 `--target` 대신 `--git "https://github.com/org/repo"`를 씁니다. ZIP 소스(`--target app.zip`), 기존 SBOM(`--analyze sbom.json`), 펌웨어(`--target dev.bin --firmware`) 등 입력 형태별 처리는 [시나리오별 가이드](../guides/by-input.ko.md)에 정리되어 있고, Docker 이미지(`--target nginx:alpine`)는 그 가이드의 [Docker 이미지](../guides/by-input.ko.md#docker-이미지) 절에 있습니다.
 
-> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 셋 다 빠집니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, SBOM 관리 서버(TRUSCA, Dependency-Track)로의 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
+> `--generate-only`는 산출물을 업로드 없이 로컬에만 저장합니다(취약점 스캔은 그대로 수행). 고지문, 보안 보고서, 오픈소스 위험 보고서는 기본으로 만듭니다(`--no-report`를 주면 소스, 이미지, 펌웨어 스캔에서는 셋 다 빠지고, `--analyze`로 넘긴 SBOM이나 Yocto 빌드 디렉터리에서는 나머지 둘이 항상 만들어지므로 위험 보고서만 빠집니다). `--all`은 SBOM의 SPDX 2.3 사본을 더합니다. 전체 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)에, SBOM 관리 서버(TRUSCA, Dependency-Track)로의 업로드는 `--trusca <project_id>`(또는 `UPLOAD_TARGET`)로 하며 절차는 [업로드 가이드](../guides/upload.ko.md)에 있습니다.
 
 ## 결과 파일 이해하기
 

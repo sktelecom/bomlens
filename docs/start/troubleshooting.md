@@ -4,7 +4,7 @@ description: What to do when the desktop app or the double-click web UI does not
 
 # Troubleshooting
 
-Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from the [quick start without the command line](no-cli.md). Problems on a company network are covered in [Company network](../guides/company-network.md), and command-line problems are in the [CLI reference](../reference/cli.md#troubleshooting).
+Fixes for the desktop app and the double-click web UI (`bomlens-ui.bat`) from the [quick start without the command line](no-cli.md), and for the first command-line scan. Problems on a company network are covered in [Company network](../guides/company-network.md), and command-line problems are in the [CLI reference](../reference/cli.md#troubleshooting).
 
 ## When you get stuck
 

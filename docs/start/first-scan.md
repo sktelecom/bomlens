@@ -4,9 +4,9 @@ description: "Install BomLens and generate your first SBOM. The fastest path nee
 
 # First scan
 
-From install to your first [SBOM](../concepts/what-is-sbom.md), step by step. There are three ways in, and the first two need no command line: the desktop app (Windows and macOS), the web UI (any system, including Linux), and the command line (for automation and CI).
+From install to your first [SBOM](../concepts/what-is-sbom.md), step by step. There are three ways in, and only the first needs no command line: the desktop app (Windows and macOS). The web UI (any system, including Linux) starts with one command, or with a double-click on `bomlens-ui.bat` on Windows. The command line is for automation and CI.
 
-> Before you start: BomLens runs on a Docker engine that you install yourself ([Requirements](#requirements) below). The first scan downloads the scanner image (about 1.4 GB) and a language image (2.9 to 16 GB), so keep about 10 GB free in the Docker engine and allow a few minutes to tens of minutes. The desktop app and the web UI check that the engine runs and pull the images for you. Results go to `~/sbom-output` in the desktop app and the web UI, and to the folder you run the command in with the command line.
+> Before you start: BomLens runs on a Docker engine that you install yourself ([Requirements](#requirements) below). The first scan downloads the scanner image (about 1.4 GB) and a language image (2.9 to 16 GB), so keep about 10 GB free in the Docker engine for most languages, and up to about 20 GB for .NET or the all-in-one image (the script stops before a download when free space is less than the image size plus 2 GB). Allow a few minutes to tens of minutes. The desktop app and the web UI check that the engine runs and pull the images for you. Results go to `~/sbom-output` in the desktop app and the web UI, and to the folder you run the command in with the command line.
 
 ## Start without the command line (recommended)
 
@@ -69,14 +69,14 @@ This produces a CycloneDX SBOM, an open-source notice, a security report, a risk
 On Windows without WSL, unzip `bomlens-cli-windows.zip`, make sure Git for Windows is installed, open PowerShell or Command Prompt in the unzipped folder and run the same options with `scripts\bomlens.bat`. You do not open Git Bash yourself; the script finds it. Docker must be running first.
 
 ```powershell
-scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples\nodejs --all --generate-only
+scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
 ```
 
 When the scan ends, the script prints `Analysis Complete!` and a summary that lists the files it wrote. A line such as `Components:   N identified (purl on 100%, license declared on ...)` tells you the scan found software. A `Completeness:` line appears only when the result is `partial` or `unreliable` and names the reasons, so no such line means the grade is `complete` ([Reading the completeness grade](#reading-the-completeness-grade)).
 
 To scan a GitHub repository without cloning it, use `--git "https://github.com/org/repo"` in place of `--target`. Other inputs, such as a ZIP source (`--target app.zip`), an existing SBOM (`--analyze sbom.json`) and firmware (`--target dev.bin --firmware`), are in the [input-scenarios guide](../guides/by-input.md), and a Docker image (`--target nginx:alpine`) in its [Docker image](../guides/by-input.md#docker-image) section.
 
-> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to an SBOM management server, TRUSCA or Dependency-Track, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
+> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off for a source, image or firmware scan; for an SBOM given to `--analyze` or a Yocto build directory it turns off only the risk report, since the other two are always made there); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to an SBOM management server, TRUSCA or Dependency-Track, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
 
 ## Understanding the results
 

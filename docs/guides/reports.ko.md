@@ -29,7 +29,7 @@ cd /path/to/your-project
 /path/to/bomlens/scripts/bomlens.sh --project MyApp --version 1.0.0 --all --generate-only
 ```
 
-Windows에서는 PowerShell이나 명령 프롬프트에서 `scripts\bomlens.bat`를 실행하거나(Git for Windows가 설치되어 있어야 하며 Git Bash는 스크립트가 알아서 찾습니다) WSL2에서 그대로 실행합니다. 설치는 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
+Windows에서는 PowerShell이나 명령 프롬프트에서 `scripts\bomlens.bat`를 실행하거나(Git for Windows가 설치되어 있어야 하며 Git Bash는 스크립트가 알아서 찾습니다) WSL2에서 그대로 실행합니다. 설치는 [첫 스캔](../start/first-scan.ko.md)을 참고하세요.
 
 끝나면 `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html`과 `MyApp_1.0.0/MyApp_1.0.0_security.html`을 브라우저로 열어 결과를 바로 확인하세요. 실행 한 번의 산출물은 `MyApp_1.0.0/` 하위 폴더에 함께 생깁니다. 더 자세한 옵션은 아래를 참고하세요.
 
@@ -69,7 +69,7 @@ MyApp_1.0.0_risk-report.html    # 오픈소스 위험 보고서 (시각화)
 MyApp_1.0.0_conformance.json    # 적합성 검사 보고서 (.md, .html도 있음)
 ```
 
-> 오픈소스 위험 보고서(`_risk-report`)는 모든 분석 모드에서 기본 생성됩니다(라이선스+취약점 집계, 대응 기한 포함). 생략하려면 `--no-report`를 쓰세요. 입력 형태별 처리는 [시나리오별 가이드](by-input.ko.md)를 참고하세요.
+> 오픈소스 위험 보고서(`_risk-report`)는 모든 분석 모드에서 기본 생성됩니다(라이선스+취약점 집계, 대응 기한 포함). 생략하려면 `--no-report`를 쓰세요. 입력 형태별 처리는 [입력 시나리오별 처리 가이드](by-input.ko.md)를 참고하세요.
 
 산출물 종류 전체 목록은 [산출물 레퍼런스](../reference/artifacts.ko.md)를, 웹 UI로 만들려면 [웹 UI](../reference/ui.ko.md)를 참고하세요.
 

@@ -51,10 +51,11 @@ Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by its
 ```bash
 ./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
   --analyze "./supplier-sbom.json" \
+  --conformance-profile skt-submission \
   --generate-only
 ```
 
-That grades the SBOM with the `default` profile. To review it against SK Telecom's requirements instead, add `--conformance-profile skt-submission` ([which profile](#which-conformance-profile-do-i-pick)).
+`--conformance-profile skt-submission` is the SK Telecom submission check, the same one the web UI applies to an SBOM upload. Without it the CLI grades with the `default` profile; drop it when you want the general criteria ([which profile](#which-conformance-profile-do-i-pick)).
 
 `--analyze` turns on notice and security analysis automatically, so you do not need to add `--all`. `--generate-only` leaves only the outputs in a `{Project}_{Version}/` subfolder under the current directory and cleans up the temporary working copy. For the remaining options, see the [usage guide](../reference/cli.md#options-reference).
 

@@ -97,7 +97,7 @@ Signature checkers read a version out of a string the build left behind. A libra
 
 It is opt-in and local. Nothing is downloaded and no database is shipped in the image; you build the base once from sources you trust and pass it to a scan.
 
-These commands run helper scripts from `docker/lib/` on your own machine, with Python 3 and nothing else (they use only the standard library). The command-line archive `bomlens-cli.tar.gz` contains them, so run the commands from the folder you extracted it into, or from a clone of the repository.
+These commands run helper scripts from `docker/lib/` on your own machine, with Python 3 and nothing else (they use only the standard library). Both command-line archives, `bomlens-cli.tar.gz` and `bomlens-cli-windows.zip`, contain them, so run the commands from the folder you extracted it into, or from a clone of the repository.
 
 ```bash
 # kb.csv: one line per release, component,version,path-to-tarball[,url[,purl]]. List every

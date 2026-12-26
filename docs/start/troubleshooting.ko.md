@@ -4,7 +4,7 @@ description: 데스크톱 앱이나 더블클릭 웹 UI가 시작되지 않을 �
 
 # 문제 해결
 
-[명령줄 없이 빠른 시작](no-cli.ko.md)의 데스크톱 앱과 더블클릭 웹 UI(`bomlens-ui.bat`)에서 생기는 문제의 조치 방법입니다. 사내 네트워크에서 생기는 문제는 [사내 네트워크](../guides/company-network.ko.md)에, 명령줄 문제는 [CLI 레퍼런스](../reference/cli.ko.md#트러블슈팅)에 있습니다.
+[명령줄 없이 빠른 시작](no-cli.ko.md)의 데스크톱 앱과 더블클릭 웹 UI(`bomlens-ui.bat`)에서 생기는 문제, 그리고 첫 명령줄 스캔의 문제를 다루는 조치 방법입니다. 사내 네트워크에서 생기는 문제는 [사내 네트워크](../guides/company-network.ko.md)에, 명령줄 문제는 [CLI 레퍼런스](../reference/cli.ko.md#트러블슈팅)에 있습니다.
 
 ## 막혔을 때
 

@@ -51,10 +51,11 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 ```bash
 ./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
   --analyze "./supplier-sbom.json" \
+  --conformance-profile skt-submission \
   --generate-only
 ```
 
-이 명령은 `default` 기준으로 평가합니다. SK텔레콤 요구사항으로 검토하려면 `--conformance-profile skt-submission`을 더합니다([어떤 기준을 고르나요](#어떤-적합성-검사-기준을-고르나요)).
+`--conformance-profile skt-submission`은 웹 UI의 SBOM 업로드가 적용하는 것과 같은 SK텔레콤 제출 검사입니다. 이 옵션이 없으면 CLI는 `default` 기준으로 평가하므로, 일반 기준을 원하면 뺍니다([어떤 기준을 고르나요](#어떤-적합성-검사-기준을-고르나요)).
 
 `--analyze`는 고지문과 보안 분석을 자동으로 켜므로 `--all`을 따로 붙일 필요가 없습니다. `--generate-only`는 산출물만 현재 디렉터리 아래 `{Project}_{Version}/` 하위 폴더에 남기고 임시 작업본은 정리합니다. 나머지 옵션은 [CLI 레퍼런스](../reference/cli.ko.md#옵션-레퍼런스)를 참고하세요.
 
