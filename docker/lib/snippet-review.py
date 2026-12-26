@@ -13,6 +13,13 @@ Usage:
   snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> [--out reviewed-bom.json] > reviewed-bom.json
   snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] [--texts-out texts.json] > review.json
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
+  snippet-review.py state <review.json> [--decisions d.json]
+  snippet-review.py validate <decisions.json> [--review review.json]
+  snippet-review.py resolve <review.json> --entry e.json [--at <timestamp>]    (exit 2: it matches no item)
+  snippet-review.py carry <review.json> --from <earlier decisions.json> [--decisions d.json] --source-id <id>
+  snippet-review.py merge <decisions.json> <new.json>
+
+The last five print JSON on stdout and are what the web server calls as functions: the decision logic lives here.
 
 `page` writes one self-contained HTML file: the web UI's review screen (review.js and review.css, built by
 `npm run build` in docker/web/frontend and carried by the scanner image; BOMLENS_REVIEW_BUNDLE names
@@ -448,19 +455,34 @@ def malformed(d):
     return False
 
 
-def valid(d):
-    if malformed(d) or d.get("decision") not in DECISIONS:
-        return False
+def shape_reason(d):
+    """Why a decision is not complete, as a code, or None when it is: malformed, unknown_decision,
+    missing_target, missing_reason, missing_version, missing_declared_as or missing_choice. Sizes are not
+    looked at here (see invalid_reason)."""
+    if malformed(d):
+        return "malformed"
+    if d.get("decision") not in DECISIONS:
+        return "unknown_decision"
     if d["decision"] == "later":
-        return bool(d.get("contest") or d.get("component"))
+        return None if d.get("contest") or d.get("component") else "missing_target"
     if d["decision"] == "origin":
-        return bool(d.get("contest")) and bool(str(d.get("choice", "")).strip()) and bool(str(d.get("reason", "")).strip())
+        if not d.get("contest"):
+            return "missing_target"
+        if not str(d.get("choice", "")).strip():
+            return "missing_choice"
+        return None if str(d.get("reason", "")).strip() else "missing_reason"
     if d.get("decision") in ("ours", "coincidence") and d.get("contest"):
-        return d["decision"] != "ours" or bool(str(d.get("reason", "")).strip())
+        return "missing_reason" if d["decision"] == "ours" and not str(d.get("reason", "")).strip() else None
     if not d.get("component"):
-        return False
+        return "missing_target"
     need = {"ours": "reason", "version": "version", "declared": "declared_as", "add": "reason"}.get(d["decision"])
-    return not need or bool(str(d.get(need, "")).strip())
+    if need and not str(d.get(need, "")).strip():
+        return {"reason": "missing_reason", "version": "missing_version", "declared_as": "missing_declared_as"}[need]
+    return None
+
+
+def valid(d):
+    return shape_reason(d) is None
 
 
 # What a stored decision may carry, and how long each text may be.
@@ -469,17 +491,40 @@ TEXT_LIMITS = {"component": 1000, "contest": 100, "choice": 1000, "decision": 20
 MAX_PINS = 20000
 
 
+def size_reason(d):
+    """too_long when a text of the decision is over its limit in TEXT_LIMITS (or a pinned file's or other
+    candidate's field is over 1000), too_many_pins when files or others hold more than MAX_PINS entries.
+    Judged on the known fields only; None when the sizes are within the limits."""
+    if any(len(d[k]) > n for k, n in TEXT_LIMITS.items() if k in d):
+        return "too_long"
+    for k in ("files", "others"):
+        if k in d:
+            if len(d[k]) > MAX_PINS:
+                return "too_many_pins"
+            if any(len(v) > 1000 for x in d[k] for v in x.values()):
+                return "too_long"
+    return None
+
+
+def invalid_reason(d):
+    """Why clean_decision would refuse a decision, as a code, or None when it accepts it. The codes are
+    malformed, unknown_decision, missing_target, missing_reason, missing_version, missing_declared_as,
+    missing_choice, too_long and too_many_pins. valid() is the same check without the size codes."""
+    reason = shape_reason(d)
+    if reason:
+        return reason
+    return size_reason({k: d[k] for k in (*TEXT_LIMITS, "files", "others") if k in d})
+
+
 def clean_decision(d):
     """The known fields of a valid decision whose texts are within TEXT_LIMITS, else None."""
     if not isinstance(d, dict):
         return None
     out = {k: d[k] for k in (*TEXT_LIMITS, "files", "others") if k in d}
-    if not valid(out) or any(len(out[k]) > n for k, n in TEXT_LIMITS.items() if k in out):
+    if invalid_reason(out):
         return None
     for k, fields in (("files", ("key", "alt")), ("others", ("purl", "version", "license"))):
         if k in out:
-            if len(out[k]) > MAX_PINS or any(len(v) > 1000 for x in out[k] for v in x.values()):
-                return None
             out[k] = [{f: x[f] for f in fields if f in x} for x in out[k]]
     if d.get("needs_sample") is True:
         out["needs_sample"] = True
@@ -571,6 +616,106 @@ def tally(items, done):
             reasons.update(i["reasons"])
     out["reasons"] = dict(reasons)
     return out
+
+
+def item_id(item):
+    """The id of an item of the queue. key is what a decision names; id is each item's own, since two
+    groups can share a key."""
+    ident = item.get("key")
+    if item.get("shared"):
+        files = [f for f in item.get("files") or [] if isinstance(f, dict)] if isinstance(item.get("files"), list) else []
+        own = (item.get("name_key") or item.get("name")
+               or next((f.get("rkey") for f in files if f.get("rkey")), ""))
+        ident = "%s|%s" % (ident, own)
+    return ident
+
+
+def item_view(item, done):
+    """An item of the queue with its id, state, decision and previous decision."""
+    state, decision, previous = item_state(item, done)
+    return dict(item, id=item_id(item), state=state, decision=decision, previous=previous)
+
+
+def state_tabs(items, done):
+    """How many items each tab of the review screen holds: each item once, by its state."""
+    tabs = {k: 0 for k in ("decide", "recheck", "decided", "auto", "reference")}
+    for item in items:
+        tabs[item_state(item, done)[0]] += 1
+    return tabs
+
+
+def decision_body(d):
+    """A decision without when it was made."""
+    return {k: v for k, v in d.items() if k != "at"}
+
+
+def same_target(a, b):
+    """True when two decisions can be about the same item: one key, and the same pinned files unless one
+    of them pins none."""
+    if (a.get("contest") or a.get("component")) != (b.get("contest") or b.get("component")):
+        return False
+    pins = [sorted((p.get("key", ""), p.get("alt", "")) for p in d.get("files") or []) for d in (a, b)]
+    return not all(pins) or pins[0] == pins[1]
+
+
+def merge_decisions(entries, new):
+    """`entries` with `new` appended in order, leaving out one that repeats what already stands last for
+    its item. Returns the number appended."""
+    added = 0
+    for d in new:
+        last = next((e for e in reversed(entries) if same_target(e, d)), None)
+        if last is None or decision_body(last) != decision_body(d):
+            entries.append(d)
+            added += 1
+    return added
+
+
+def resolve_decision(entry, items):
+    """(the entry completed against the item it holds for, that item) for a cleaned decision, or
+    (None, None) when it holds for none of the items."""
+    for candidate in (i for i in items if same_key(entry, i)):
+        full = complete_decision(entry, candidate)
+        if covers(full, candidate):
+            return full, candidate
+    return None, None
+
+
+def carry_plan(items, previous, current_done, source_id):
+    """What the decisions of an earlier scan do for the items of this one:
+    (usable, needs recheck, already decided, the entries to carry). An entry is usable when it still covers
+    an item that has no entry of its own here (not even a `later` mark), by the same rule the review screen
+    uses. It is completed again against the item as it is now. An item whose earlier decision no longer
+    covers it is counted for another look and carries nothing."""
+    before = [c for c in map(clean_decision, previous) if c]
+    usable = recheck = decided = 0
+    picked = []   # (position of the earlier entry, the entry for this item)
+    for item in items:
+        here = last_entry(item, current_done, quiet=True)
+        hit = last_entry(item, before, quiet=True)
+        if hit is not None:
+            if hit["decision"] == "later":
+                continue
+            if here is not None:
+                decided += here["decision"] != "later"
+            else:
+                usable += 1
+                full = dict(complete_decision(hit, item), carried_from=source_id)
+                picked.append((next(n for n, d in enumerate(before) if d is hit), full))
+        elif here is None and previous_decision(item, before):
+            recheck += 1
+    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])]
+
+
+def import_check(listed, items):
+    """Why a decisions file cannot be imported for these items: "malformed" (not a list, or an entry of the
+    wrong type), "no_match" (no decision that survives cleaning names an item, whether or not it still
+    holds), else None."""
+    if not isinstance(listed, list) or any(malformed(d) for d in listed):
+        return "malformed"
+    new = [c for c in map(clean_decision, listed) if c]
+    if not any(same_key(d, i) for d in new for i in items):
+        return "no_match"
+    return None
 
 
 def load_decisions(path):
@@ -1026,6 +1171,108 @@ def review_components(comps, items, done):
     return kept, dropped, pending
 
 
+def read_json_arg(path, what):
+    """The JSON document in a file named on the command line; a short message and None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as exc:
+        print(f"[snippet-review] ERROR: cannot read {what} {path}: {exc}", file=sys.stderr)
+        return None
+
+
+def review_items(path):
+    """The items of a review.json (the queue `index` writes), or None when it cannot be read."""
+    doc = read_json_arg(path, "the queue")
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        if doc is not None:
+            print(f"[snippet-review] ERROR: {path} is not a queue (an object with items)", file=sys.stderr)
+        return None
+    return [i for i in doc["items"] if isinstance(i, dict)]
+
+
+def decisions_arg(path, what="decisions file"):
+    """A decisions file as a list, entries unchecked; None (and a message) when it is not a list."""
+    doc = read_json_arg(path, what)
+    if doc is not None and not isinstance(doc, list):
+        print(f"[snippet-review] ERROR: {path} is not a list of decisions", file=sys.stderr)
+        return None
+    return doc
+
+
+def dump(doc):
+    json.dump(doc, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0
+
+
+def cmd_state(args):
+    items = review_items(args.review)
+    if items is None:
+        return 1
+    done = load_decisions(args.decisions)
+    views = [item_view(i, done) for i in items]
+    return dump({"schema": 1, "counts": tally(items, done), "tabs": state_tabs(items, done),
+                 "items": [{k: v.get(k) for k in ("id", "key", "kind", "tier", "state", "decision", "previous")} for v in views]})
+
+
+def cmd_validate(args):
+    listed = decisions_arg(args.decisions)
+    if listed is None:
+        return 1
+    entries = []
+    for n, d in enumerate(listed):
+        reason = invalid_reason(d) if isinstance(d, dict) else "malformed"
+        entries.append({"index": n, "ok": reason is None, "reason": reason})
+    applies = None
+    if args.review:
+        items = review_items(args.review)
+        if items is None:
+            return 1
+        applies = any(same_key(d, i) for d, e in zip(listed, entries) if e["ok"] for i in items)
+    return dump({"schema": 1, "ok": all(e["ok"] for e in entries), "entries": entries, "applies": applies})
+
+
+def cmd_resolve(args):
+    items = review_items(args.review)
+    entry = read_json_arg(args.entry, "the entry")
+    if items is None or entry is None:
+        return 1
+    clean = clean_decision(entry)
+    if not clean:
+        reason = invalid_reason(entry) if isinstance(entry, dict) else "malformed"
+        print(f"[snippet-review] ERROR: the entry is not a complete decision ({reason})", file=sys.stderr)
+        return 1
+    clean.pop("carried_from", None)   # only a carry says where a decision came from
+    full, item = resolve_decision(clean, items)
+    if item is None:
+        print("[snippet-review] the decision does not match any item of this scan", file=sys.stderr)
+        return 2
+    if args.at:
+        full["at"] = args.at
+    return dump({"entry": full, "item": item})
+
+
+def cmd_carry(args):
+    items = review_items(args.review)
+    previous = decisions_arg(args.source, "the earlier decisions")
+    if items is None or previous is None:
+        return 1
+    usable, recheck, decided, entries = carry_plan(items, previous, load_decisions(args.decisions), args.source_id)
+    return dump({"schema": 1, "usable": usable, "needsRecheck": recheck, "alreadyDecided": decided, "entries": entries})
+
+
+def cmd_merge(args):
+    entries, new = decisions_arg(args.decisions), decisions_arg(args.new, "the new decisions")
+    if entries is None or new is None:
+        return 1
+    if not all(isinstance(d, dict) for d in entries + new):
+        print("[snippet-review] ERROR: every entry must be an object", file=sys.stderr)
+        return 1
+    added = merge_decisions(entries, new)
+    return dump({"entries": entries, "added": added})
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):   # the page declares utf-8 whatever the console's code page is
         stream.reconfigure(encoding='utf-8', errors='replace')
@@ -1042,6 +1289,12 @@ def main(argv=None):
         r = sub.add_parser(name); r.add_argument("raw"); r.add_argument("--root"); r.add_argument("--origin"); r.set_defaults(fn=fn)
         if name == "index":
             r.add_argument("--texts-out")
+    st = sub.add_parser("state"); st.add_argument("review"); st.add_argument("--decisions"); st.set_defaults(fn=cmd_state)
+    va = sub.add_parser("validate"); va.add_argument("decisions"); va.add_argument("--review"); va.set_defaults(fn=cmd_validate)
+    rs = sub.add_parser("resolve"); rs.add_argument("review"); rs.add_argument("--entry", required=True); rs.add_argument("--at"); rs.set_defaults(fn=cmd_resolve)
+    ca = sub.add_parser("carry"); ca.add_argument("review"); ca.add_argument("--from", dest="source", required=True)
+    ca.add_argument("--decisions"); ca.add_argument("--source-id", required=True); ca.set_defaults(fn=cmd_carry)
+    mg = sub.add_parser("merge"); mg.add_argument("decisions"); mg.add_argument("new"); mg.set_defaults(fn=cmd_merge)
     args = ap.parse_args(argv)
     return args.fn(args)
 

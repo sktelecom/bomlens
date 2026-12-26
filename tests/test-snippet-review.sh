@@ -533,6 +533,114 @@ env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 PYTHONIOENCODING=cp949 python3 "
     && python3 -c 'import sys; sys.exit("한글 주석" not in open(sys.argv[1], encoding="utf-8").read())' "$TMP/ko.html" \
     && pass "the page is utf-8 under a non-utf-8 locale" || fail "locale encoding leaks into the page"
 
+# ---- engine subcommands: state, validate, resolve, carry, merge -------------------------
+# The web server calls the same functions in-process; these run them as the engine's commands.
+python3 "$TOOL" index "$TMP/raw.json" > "$TMP/eq.json" 2>/dev/null
+FOO="pkg:github/acme/libfoo"; BAR="pkg:github/acme/libbar"; TINY="pkg:github/acme/tiny"
+echo '[]' > "$TMP/eq-none.json"
+python3 "$TOOL" state "$TMP/eq.json" > "$TMP/eq-state0.json" 2>/dev/null; rc=$?
+[ "$rc" = 0 ] && jq -e --arg foo "$FOO" '.schema == 1 and (.items | length) == 9 and ([.items[].id] | index($foo)) != null
+    and (.items[] | select(.key == $foo) | .state == "auto" and .decision == null and .previous == null)
+    and ([.items[] | keys] | all(. == ["decision","id","key","kind","previous","state","tier"]))
+    and .tabs.decide == 5 and .counts.total == 5 and .counts.decided == 0' "$TMP/eq-state0.json" >/dev/null \
+    && pass "state lists every item with id, state, decision and previous, and the tab and queue counts" || fail "state without decisions" "rc=$rc $(head -c 400 "$TMP/eq-state0.json")"
+# a reason is required: an add without one is not a decision
+echo "[{\"component\":\"$BAR\",\"decision\":\"add\"}]" > "$TMP/eq-noreason.json"
+python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-noreason.json" 2>/dev/null | jq -e --arg k "$BAR" '(.items[] | select(.key == $k) | .state) == "decide"' >/dev/null \
+    && pass "state ignores a decision that lacks its reason" || fail "reasonless decision counted"
+echo "[{\"component\":\"$BAR\",\"decision\":\"add\",\"reason\":\"used\",\"reviewer\":\"a\"}]" > "$TMP/eq-add.json"
+python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-add.json" 2>/dev/null | jq -e --arg k "$BAR" '(.items[] | select(.key == $k) | .state == "decided" and .decision.reason == "used") and .counts.decided == 1 and .tabs.decided == 1' >/dev/null \
+    && pass "state shows an item decided once its decision has a reason" || fail "decided item"
+# a later mark after a decision cancels it; the item is waiting again
+echo "[{\"component\":\"$BAR\",\"decision\":\"add\",\"reason\":\"used\"},{\"component\":\"$BAR\",\"decision\":\"later\"}]" > "$TMP/eq-later.json"
+python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-later.json" 2>/dev/null | jq -e --arg k "$BAR" '(.items[] | select(.key == $k) | .state == "decide" and .decision.decision == "later") and .counts.decided == 0' >/dev/null \
+    && pass "state: a later mark after a decision takes it back" || fail "later did not cancel"
+# a decision pinned to files that are gone asks for another look
+echo "[{\"component\":\"$BAR\",\"decision\":\"coincidence\",\"files\":[{\"key\":\"gone:1-2\",\"alt\":\"\"}]}]" > "$TMP/eq-pinned.json"
+python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-pinned.json" 2>/dev/null | jq -e --arg k "$BAR" '(.items[] | select(.key == $k) | .state == "recheck" and .previous.decision.decision == "coincidence")
+    and .counts.recheck == 1 and .tabs.recheck == 1' >/dev/null \
+    && pass "state: a decision pinned to files that changed is recheck" || fail "pinned change not recheck"
+python3 "$TOOL" state "$TMP/nope.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
+[ "$rc" != 0 ] && grep -q "cannot read the queue" "$TMP/eq.err" && pass "state exits non-zero and says so for a queue it cannot read" || fail "state on a missing file" "rc=$rc"
+
+# two groups of one key get ids of their own
+printf '%s' '{"n.c":[{"id":"snippet","matched":"80%","lines":"1-40","oss_lines":"1-30","purl":["pkg:x/dup"],"component":"dup-one","version":"1","licenses":[{"name":"MIT"}],"file_hash":"n1"}],"o.c":[{"id":"snippet","matched":"80%","lines":"1-40","oss_lines":"1-30","purl":["pkg:x/dup"],"component":"dup-two","version":"1","licenses":[{"name":"MIT"}],"file_hash":"o1"}]}' > "$TMP/dup-raw.json"
+python3 "$TOOL" index "$TMP/dup-raw.json" > "$TMP/dup.json" 2>/dev/null
+python3 "$TOOL" state "$TMP/dup.json" 2>/dev/null | jq -e '[.items[] | select(.key == "pkg:x/dup") | .id] | sort == ["pkg:x/dup|dup-one","pkg:x/dup|dup-two"]' >/dev/null \
+    && pass "state: items that share a key are told apart by key|name" || fail "shared-key ids"
+
+# validate reports every entry, with its index and a fixed code
+cat > "$TMP/eq-many.json" <<JSON
+[{"component":"$BAR","decision":"add","reason":"r"},
+ {"component":"$BAR","decision":"add"},
+ {"component":"$BAR","decision":"version"},
+ {"component":"$BAR","decision":"declared"},
+ {"decision":"ours","reason":"r"},
+ {"contest":"c","decision":"origin","reason":"r"},
+ {"contest":"c","decision":"origin","choice":"p"},
+ {"component":"$BAR","decision":"nope"},
+ {"component":"$BAR","decision":"coincidence","files":5},
+ {"component":"$BAR","decision":"ours","reason":"$(printf 'x%.0s' $(seq 1 2001))"},
+ "text",
+ {"component":"$BAR","decision":"later"}]
+JSON
+python3 "$TOOL" validate "$TMP/eq-many.json" > "$TMP/eq-val.json" 2>/dev/null; rc=$?
+[ "$rc" = 0 ] && [ "$(jq -c '[.entries[] | [.index, .ok, .reason]]' "$TMP/eq-val.json")" = '[[0,true,null],[1,false,"missing_reason"],[2,false,"missing_version"],[3,false,"missing_declared_as"],[4,false,"missing_target"],[5,false,"missing_choice"],[6,false,"missing_reason"],[7,false,"unknown_decision"],[8,false,"malformed"],[9,false,"too_long"],[10,false,"malformed"],[11,true,null]]' ] \
+    && jq -e '.schema == 1 and .ok == false and .applies == null' "$TMP/eq-val.json" >/dev/null \
+    && pass "validate reports all entries at once, each with index and code" || fail "validate codes" "$(cat "$TMP/eq-val.json")"
+python3 - "$TMP/eq-pins.json" <<'PY'
+import json, sys
+json.dump([{"component": "x", "decision": "coincidence", "files": [{"key": str(n)} for n in range(20001)]}], open(sys.argv[1], "w"))
+PY
+python3 "$TOOL" validate "$TMP/eq-pins.json" 2>/dev/null | jq -e '.entries[0].reason == "too_many_pins"' >/dev/null \
+    && pass "validate: more than 20000 pinned files is too_many_pins" || fail "too_many_pins"
+python3 "$TOOL" validate "$TMP/eq-add.json" --review "$TMP/eq.json" 2>/dev/null | jq -e '.ok == true and .applies == true' >/dev/null \
+    && echo "[{\"component\":\"pkg:x/other\",\"decision\":\"coincidence\"}]" > "$TMP/eq-other.json" \
+    && python3 "$TOOL" validate "$TMP/eq-other.json" --review "$TMP/eq.json" 2>/dev/null | jq -e '.ok == true and .applies == false' >/dev/null \
+    && pass "validate --review says whether a decision names an item of the scan" || fail "validate applies"
+echo '{"a":1}' > "$TMP/eq-obj.json"
+python3 "$TOOL" validate "$TMP/eq-obj.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
+[ "$rc" != 0 ] && grep -q "not a list of decisions" "$TMP/eq.err" && pass "validate refuses a file that is not a list" || fail "validate on an object" "rc=$rc"
+
+# resolve: the entry completed against its item, exit 2 when nothing matches
+echo "{\"component\":\"$BAR\",\"decision\":\"add\",\"reason\":\"used\",\"carried_from\":\"x\",\"junk\":1}" > "$TMP/eq-entry.json"
+python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry.json" --at 2026-12-26T00:00:00Z > "$TMP/eq-res.json" 2>/dev/null; rc=$?
+[ "$rc" = 0 ] && jq -e --arg k "$BAR" '.item.key == $k and .entry.at == "2026-12-26T00:00:00Z" and .entry.files == [{"key":"cc33:10-60","alt":""}]
+    and (.entry | has("carried_from") | not) and (.entry | has("junk") | not)' "$TMP/eq-res.json" >/dev/null \
+    && pass "resolve returns the entry pinned to its item's files, with the time given" || fail "resolve" "rc=$rc $(cat "$TMP/eq-res.json")"
+echo '{"component":"pkg:x/other","decision":"coincidence"}' > "$TMP/eq-entry2.json"
+python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry2.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && pass "resolve exits 2 when the decision matches no item" || fail "resolve no match" "rc=$rc"
+echo '{"component":"x","decision":"add"}' > "$TMP/eq-entry3.json"
+python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry3.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
+[ "$rc" = 1 ] && grep -q "missing_reason" "$TMP/eq.err" && pass "resolve exits 1 with the code for an incomplete decision" || fail "resolve incomplete" "rc=$rc"
+printf '{"component":"%s","decision":"coincidence","files":[{"key":"gone:1-2","alt":""}]}' "$BAR" > "$TMP/eq-entry4.json"
+python3 "$TOOL" resolve "$TMP/eq.json" --entry "$TMP/eq-entry4.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && pass "resolve exits 2 for a decision pinned to files this scan does not have" || fail "resolve pinned" "rc=$rc"
+
+# carry: what an earlier scan's decisions do here
+cat > "$TMP/eq-prev.json" <<JSON
+[{"component":"$FOO","decision":"coincidence","files":[{"key":"aa11:all","alt":""},{"key":"bb22:all","alt":""}]},
+ {"component":"$BAR","decision":"add","reason":"used","files":[{"key":"old:1-9","alt":""}]},
+ {"component":"$TINY","decision":"coincidence"}]
+JSON
+echo "[{\"component\":\"$TINY\",\"decision\":\"ours\",\"reason\":\"mine\"}]" > "$TMP/eq-cur.json"
+python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" --decisions "$TMP/eq-cur.json" --source-id scan_1 > "$TMP/eq-carry.json" 2>/dev/null; rc=$?
+[ "$rc" = 0 ] && jq -e --arg foo "$FOO" '.schema == 1 and .usable == 1 and .needsRecheck == 1 and .alreadyDecided == 1
+    and (.entries | length) == 1 and .entries[0].component == $foo and .entries[0].carried_from == "scan_1"' "$TMP/eq-carry.json" >/dev/null \
+    && pass "carry counts usable, needsRecheck and alreadyDecided, and returns the entries marked with their source" || fail "carry" "rc=$rc $(cat "$TMP/eq-carry.json")"
+python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" >/dev/null 2>&1; rc=$?
+[ "$rc" != 0 ] && pass "carry requires --source-id" || fail "carry without a source id"
+
+# merge: appended in order; a repeat of what already stands last is left out; the time does not count
+echo "[{\"component\":\"$BAR\",\"decision\":\"coincidence\",\"at\":\"t1\"}]" > "$TMP/eq-m1.json"
+echo "[{\"component\":\"$BAR\",\"decision\":\"coincidence\",\"at\":\"t2\"},{\"component\":\"$BAR\",\"decision\":\"later\"},{\"component\":\"$BAR\",\"decision\":\"later\"}]" > "$TMP/eq-m2.json"
+python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/eq-m2.json" > "$TMP/eq-merged.json" 2>/dev/null; rc=$?
+[ "$rc" = 0 ] && jq -e '.added == 1 and (.entries | map(.decision)) == ["coincidence","later"] and .entries[0].at == "t1"' "$TMP/eq-merged.json" >/dev/null \
+    && pass "merge adds what changes the last decision of an item and nothing that repeats it" || fail "merge" "rc=$rc $(cat "$TMP/eq-merged.json")"
+python3 "$TOOL" merge "$TMP/eq-m1.json" "$TMP/nope.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
+[ "$rc" != 0 ] && grep -q "cannot read" "$TMP/eq.err" && pass "merge exits non-zero and says so for a file it cannot read" || fail "merge on a missing file" "rc=$rc"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

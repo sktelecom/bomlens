@@ -4035,58 +4035,6 @@ def applied_version(raw):
         return 0
 
 
-def _decision_body(d):
-    return {k: v for k, v in d.items() if k != "at"}
-
-
-def _same_target(a, b):
-    """True when two decisions can be about the same item: one key, and the same
-    pinned files unless one of them pins none."""
-    if (a.get("contest") or a.get("component")) != (b.get("contest") or b.get("component")):
-        return False
-    pins = [sorted((p.get("key", ""), p.get("alt", "")) for p in d.get("files") or []) for d in (a, b)]
-    return not all(pins) or pins[0] == pins[1]
-
-
-def merge_match_decisions(entries, new):
-    """`entries` with `new` appended in order, leaving out one that repeats what
-    already stands last for its item. Returns the number appended."""
-    added = 0
-    for d in new:
-        last = next((e for e in reversed(entries) if _same_target(e, d)), None)
-        if last is None or _decision_body(last) != _decision_body(d):
-            entries.append(d)
-            added += 1
-    return added
-
-
-def match_carry_plan(review, items, previous_entries, current_done, source_id):
-    """What the decisions of an earlier scan do for the items of this one:
-    (usable, needs recheck, already decided, the entries to carry). An entry is
-    usable when it still covers an item that has no entry of its own here (not
-    even a `later` mark), by the same rule the review screen uses. It is
-    completed again against the item as it is now. An item whose earlier decision
-    no longer covers it is counted for another look and carries nothing."""
-    before = [c for c in map(review.clean_decision, previous_entries) if c]
-    usable = recheck = decided = 0
-    picked = []   # (position of the earlier entry, the entry for this item)
-    for item in items:
-        here = review.last_entry(item, current_done, quiet=True)
-        hit = review.last_entry(item, before, quiet=True)
-        if hit is not None:
-            if hit["decision"] == "later":
-                continue
-            if here is not None:
-                decided += here["decision"] != "later"
-            else:
-                usable += 1
-                full = dict(review.complete_decision(hit, item), carried_from=source_id)
-                picked.append((next(n for n, d in enumerate(before) if d is hit), full))
-        elif here is None and review.previous_decision(item, before):
-            recheck += 1
-    return usable, recheck, decided, [d for _, d in sorted(picked, key=lambda p: p[0])]
-
-
 def match_carry_source(rid, review):
     """The scan an item of rid's review can take decisions from: the most recent
     earlier scan of the same project that saved decisions, as (scan row, saved
@@ -4195,24 +4143,14 @@ def _review_items(index):
 
 def match_item_view(item, done):
     """An item of the queue with its state, decision and previous decision."""
-    state, decision, previous = _match_review().item_state(item, done)
-    # key is what a decision names; id is each item's own, since two groups can
-    # share a key
-    ident = item.get("key")
-    if item.get("shared"):
-        own = (item.get("name_key") or item.get("name")
-               or next((f.get("rkey") for f in _dicts(item.get("files")) if f.get("rkey")), ""))
-        ident = "%s|%s" % (ident, own)
-    return dict(item, id=ident, state=state, decision=decision, previous=previous)
+    return _match_review().item_view(item, done)
 
 
 def match_review_summary(run_id, files, items, done):
     """The numbers of the queue and whether a reviewed SBOM is there. tabs count
     each item once, by its state; counts are the ones the scan detail reports."""
-    tabs = {k: 0 for k in ("decide", "recheck", "decided", "auto", "reference")}
-    for item in items:
-        tabs[_match_review().item_state(item, done)[0]] += 1
-    out = {"counts": _match_review().tally(items, done), "tabs": tabs, "reviewed": None}
+    out = {"counts": _match_review().tally(items, done), "tabs": _match_review().state_tabs(items, done),
+           "reviewed": None}
     path = run_file(run_id, "_bom.reviewed.json")
     if path and os.path.isfile(path):
         try:
@@ -9332,13 +9270,13 @@ class Handler(BaseHTTPRequestHandler):
             new = [c for c in map(_match_review().clean_decision, listed) if c]
             with _match_lock(files["store"]):
                 entries, version = read_match_decisions(files["store"])
-                if merge_match_decisions(entries, new):
+                if _match_review().merge_decisions(entries, new):
                     version = write_match_decisions(files["store"], entries)
                 # the reviewed SBOM came from the uploaded file alone, where
                 # an entry repeated right after itself changes nothing
                 once = []
-                merge_match_decisions(once, new)
-                same = list(map(_decision_body, entries)) == list(map(_decision_body, once))
+                _match_review().merge_decisions(once, new)
+                same = list(map(_match_review().decision_body, entries)) == list(map(_match_review().decision_body, once))
                 note_applied_version(files["raw"], version if same else None)
         except (OSError, ValueError, RecursionError) as err:
             sys.stderr.write("[ui] could not save the applied decisions of %s: %s\n" % (rid, err))
@@ -9467,15 +9405,11 @@ class Handler(BaseHTTPRequestHandler):
                     entry = entries.pop()
                     item = review.item_of(entry, items)
                 else:
-                    item = None
-                    for candidate in (i for i in items if review.same_key(entry, i)):
-                        full = review.complete_decision(entry, candidate)
-                        if review.covers(full, candidate):
-                            entry, item = full, candidate
-                            break
+                    full, item = review.resolve_decision(entry, items)
                     if item is None:
                         self._review_send(422, {"error": "the decision does not match any item of this scan"})
                         return
+                    entry = full
                     entry["at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     entries.append(entry)
                 version = write_match_decisions(files["store"], entries)
@@ -9503,19 +9437,19 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             return
         review = _match_review()
-        if not isinstance(body, list) or any(review.malformed(d) for d in body):
+        if review.import_check(body, []) == "malformed":
             self._review_send(400, {"error": "not a decisions file"})
             return
         new = [c for c in map(review.clean_decision, body) if c]
         try:
             items = _review_items(_REVIEW_INDEXES.get(files["index"]))
             # an entry for an item whose files changed counts: it is shown for another look
-            if not any(review.same_key(d, i) for d in new for i in items):
+            if review.import_check(body, items) == "no_match":
                 self._review_send(422, {"error": "no decision in this file applies to this scan"})
                 return
             with _match_lock(files["store"]):
                 entries, version = read_match_decisions(files["store"])
-                added = merge_match_decisions(entries, new)
+                added = _match_review().merge_decisions(entries, new)
                 if added:
                     version = write_match_decisions(files["store"], entries)
             done = [d for d in entries if review.valid(d)]
@@ -9546,8 +9480,8 @@ class Handler(BaseHTTPRequestHandler):
             items = _review_items(_REVIEW_INDEXES.get(files["index"]))
             with _match_lock(files["store"]):
                 entries, _ = read_match_decisions(files["store"])
-            usable, recheck, decided, _ = match_carry_plan(
-                review, items, previous, [d for d in entries if review.valid(d)], row["id"])
+            usable, recheck, decided, _ = review.carry_plan(
+                items, previous, [d for d in entries if review.valid(d)], row["id"])
         except Exception as err:
             self._review_failed(rid, err)
             return
@@ -9588,10 +9522,10 @@ class Handler(BaseHTTPRequestHandler):
                 if version != current:
                     self._review_send(409, {"error": "the decisions changed elsewhere", "version": current})
                     return
-                _, _, _, carry = match_carry_plan(
-                    review, items, previous, [d for d in entries if review.valid(d)], row["id"])
+                _, _, _, carry = review.carry_plan(
+                    items, previous, [d for d in entries if review.valid(d)], row["id"])
                 kept = len(entries)
-                added = merge_match_decisions(entries, carry)
+                added = review.merge_decisions(entries, carry)
                 if added:
                     current = write_match_decisions(files["store"], entries)
                 carried = entries[kept:]
