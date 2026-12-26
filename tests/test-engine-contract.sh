@@ -1429,6 +1429,28 @@ role_of() { ( set +u; . "$ROOT_DIR/docker/lib/engine-result.sh" >/dev/null 2>&1;
     && [ "$(role_of "demo_1.0_match_decisions.json")" = "other" ] \
     && pass "an original kept under a content hash is a match-review.originals file, and a decisions file stays other" \
     || fail "role of a hashed originals file" "$(role_of "demo_1.0_0123456789abcdef0123456789abcdef_match_originals.json")"
+# The decisions file the source match was given is on the vendored step by its sha256 and size,
+# and only when there was one (entrypoint.sh sets ER_MATCH_DECISIONS).
+md_manifest() {
+    ( set +u; out="$(mktemp -d)"; export HOST_OUTPUT_DIR="$out" SCAN_MODE=SOURCE
+      . "$ROOT_DIR/docker/lib/engine-result.sh" >/dev/null 2>&1
+      er_init; er_record generate ok; er_record vendored ok
+      [ -n "$1" ] && ER_MATCH_DECISIONS="$1"
+      er_finish 0; cat "$out/bomlens-result.json"; rm -rf "$out" )
+}
+MDS="$(printf '[]' | sha256sum | cut -d' ' -f1)"
+MDM="$WORK/match-decisions-manifest.json"
+md_manifest "{\"sha256\":\"$MDS\",\"bytes\":2}" > "$MDM"
+[ "$(jq -c '.steps[] | select(.id == "vendored") | .match_decisions' "$MDM")" = "{\"sha256\":\"$MDS\",\"bytes\":2}" ] \
+    && [ "$(md_manifest "" | jq '[.steps[] | has("match_decisions")] | any')" = false ] \
+    && [ "$(md_manifest '{"sha256":"not-a-hash","bytes":2}' | jq '[.steps[] | has("match_decisions")] | any')" = false ] \
+    && [ "$(jq '[.steps[] | select(.id != "vendored") | has("match_decisions")] | any' "$MDM")" = false ] \
+    && pass "the vendored step names the decisions file by sha256 and size, and nothing is added without one" \
+    || fail "match_decisions on the vendored step" "$(jq -c '.steps' "$MDM")"
+if [ -n "$JSPY" ]; then
+    err="$(schema_errors "$MDM")"
+    [ -z "$err" ] && pass "a manifest with match_decisions validates against schemas/engine-result-1.json" || fail "schema errors" "$err"
+fi
 # Every role the engine names is one the schema allows.
 missing="$(grep -oE 'echo "[a-z0-9.-]+" ;;' "$ROOT_DIR/docker/lib/engine-result.sh" | sed 's/echo "\(.*\)" ;;/\1/' \
     | while read -r r; do jq -e --arg r "$r" '.properties.outputs.items.properties.role.enum | index($r)' "$SCHEMA" >/dev/null || echo "$r"; done)"

@@ -1,19 +1,22 @@
 # Copyright 2026 SK Telecom Co., Ltd.
 # SPDX-License-Identifier: Apache-2.0
 """The source match in stage 2 of a source scan (IDENTIFY_VENDORED): its
-switches, the match service key and address, and the decisions file and
-version index roles."""
+switches, the match service key and address, the scan's decisions file and
+the version index role."""
 
+import hashlib
+import io
 import json
 import os
 import unittest
+from unittest import mock
 
 from _support import FakeBackend, Workspace
 
 from bomlens_runner import backend as b
-from bomlens_runner.cli import load_policy
+from bomlens_runner.cli import load_policy, main as cli_main
 from bomlens_runner.docker import DockerBackend, DockerOptions
-from bomlens_runner.errors import PlanRejected, PolicyError
+from bomlens_runner.errors import ContractError, PlanRejected, PolicyError
 from bomlens_runner.kubernetes import KubernetesOptions, job_manifest
 from bomlens_runner.masking import url_host_forms
 from bomlens_runner.orchestrator import (MATCH_DECISIONS_TARGET, VERSION_INDEX_TARGET, run_image_scan,
@@ -56,9 +59,9 @@ class Base(unittest.TestCase):
         path.write_bytes(b"SQLite format 3\0")
         return path
 
-    def scan(self, policy, backend=None):
+    def scan(self, policy, backend=None, decisions=None):
         return run_source_scan(policy, backend or self.backend, scan_id="m1", project="demo", version="1.0",
-                               scan_dir=self.ws.scan_dir, source=self.ws.source,
+                               scan_dir=self.ws.scan_dir, source=self.ws.source, match_decisions=decisions,
                                on_log=lambda stage, line: self.lines.append(line))
 
 
@@ -99,19 +102,25 @@ class Policy(Base):
             self.assertIn("set by the runner", str(cm.exception))
 
     def test_roles_outside_the_plan_with_a_workspace_path_only(self):
-        self.assertEqual(SOURCE_STAGE2_ROLES, ("match-decisions", "scanoss-version-index"))
+        self.assertEqual(SOURCE_STAGE2_ROLES, ("scanoss-version-index",))
+        with self.assertRaises(PolicyError):
+            self.policy(mounts={"match-decisions": self.decisions()})
         for role in SOURCE_STAGE2_ROLES:
             self.assertNotIn(role, MOUNT_ROLES)
             self.assertNotIn(role, CALLER_ROLES)
             with self.assertRaises(PolicyError, msg=role):
                 self.policy(mounts={role: SecretRef("s", "k")})
-        policy = self.policy(mounts={"match-decisions": self.decisions(), "scanoss-version-index": self.index()})
+        policy = self.policy(mounts={"scanoss-version-index": self.index()})
         self.assertEqual(policy.secret_mount_roles, ())
 
-    def test_roles_need_the_source_match(self):
-        for role, path in (("match-decisions", self.decisions()), ("scanoss-version-index", self.index())):
-            with self.assertRaises(PolicyError, msg=role):
-                self.ws.policy(stage2_network=True, caller_mounts={role: path})
+    def test_the_index_and_the_decisions_need_the_source_match(self):
+        with self.assertRaises(PolicyError):
+            self.ws.policy(stage2_network=True, caller_mounts={"scanoss-version-index": self.index()})
+        for value in (self.decisions(), json.dumps(DECISIONS).encode()):
+            with self.assertRaises(PolicyError) as cm:
+                self.scan(self.ws.policy(stage2_network=True), decisions=value)
+            self.assertIn("IDENTIFY_VENDORED", str(cm.exception))
+        self.assertEqual(self.backend.specs, [])
 
     def test_policy_file_form(self):
         path = self.ws.root / "policy.json"
@@ -122,7 +131,7 @@ class Policy(Base):
             "stage2_env": {"IDENTIFY_VENDORED": "true", "SCANOSS_SNIPPETS": "true",
                            "SCANOSS_API_KEY": {"secret": {"name": "scan-scanoss", "key": "api-key"}},
                            "SCANOSS_API_URL": {"secret": {"name": "scan-scanoss", "key": "api-url"}}},
-            "caller_mounts": {"match-decisions": str(self.decisions())}}))
+            "caller_mounts": {"scanoss-version-index": str(self.index())}}))
         policy, _ = load_policy(path)
         self.assertEqual(policy.stage2_env["SCANOSS_API_KEY"], KEY_REF)
         self.assertEqual(policy.stage2_env["SCANOSS_API_URL"], URL_REF)
@@ -162,7 +171,7 @@ class SourceScan(Base):
 
     def test_the_decisions_copy_is_mounted_read_only(self):
         original = self.decisions()
-        policy = self.policy(mounts={"match-decisions": original})
+        policy = self.policy()
         run = self.backend.run
 
         def change_after_the_check(spec, on_line, cancelled):
@@ -172,7 +181,9 @@ class SourceScan(Base):
                 original.write_text('{"not": "an array"}')
             return run(spec, on_line, cancelled)
         self.backend.run = change_after_the_check
-        self.scan(policy)
+        result = self.scan(policy, decisions=original)
+        self.assertEqual(result.match_decisions_sha256, hashlib.sha256(json.dumps(DECISIONS).encode()).hexdigest())
+        self.assertEqual(result.as_metadata()["match_decisions_sha256"], result.match_decisions_sha256)
         s2 = self.backend.spec("engine-stage2")
         mount = next(m for m in s2.mounts if m.target == MATCH_DECISIONS_TARGET)
         self.assertEqual(MATCH_DECISIONS_TARGET, "/vendored-in/decisions.json")
@@ -198,9 +209,12 @@ class SourceScan(Base):
 
     def refused(self, role, path, *, words="", secret_text=None):
         with self.assertRaises(PolicyError) as cm:
-            self.scan(self.policy(mounts={role: path}))
+            if role == "match-decisions":
+                self.scan(self.policy(), decisions=path)
+            else:
+                self.scan(self.policy(mounts={role: path}))
         message = str(cm.exception)
-        self.assertIn(role, message)
+        self.assertIn("match decisions" if role == "match-decisions" else role, message)
         self.assertIn(words, message)
         self.assertNotIn(str(self.ws.root), message)
         if secret_text:
@@ -227,7 +241,9 @@ class SourceScan(Base):
         big = b"[" + b" " * (8 * 1024 * 1024) + b"]"
         self.refused("match-decisions", self.decisions(big), words="8 MiB")
         exact = b"[" + b" " * (8 * 1024 * 1024 - 2) + b"]"
-        self.scan(self.policy(mounts={"match-decisions": self.decisions(exact)}))
+        self.scan(self.policy(), decisions=self.decisions(exact))
+        self.backend.specs.clear()
+        self.refused("match-decisions", big, words="8 MiB")
 
     def test_a_decisions_file_that_is_not_an_array_of_objects_is_refused(self):
         for data in ({"decision": "ours"}, [1, 2], [{"a": 1}, "x"], b"[{", b"\xff\xfe[]", b"", "null"):
@@ -236,7 +252,10 @@ class SourceScan(Base):
             self.backend.specs.clear()
             self.refused("match-decisions", self.decisions(raw), words="JSON array of objects",
                          secret_text=raw.decode("utf-8", "replace") if raw else None)
-        self.scan(self.policy(mounts={"match-decisions": self.decisions([])}))
+            self.refused("match-decisions", raw, words="JSON array of objects")
+        self.refused("match-decisions", 42, words="path or bytes")
+        self.refused("match-decisions", "", words="path or bytes")
+        self.scan(self.policy(), decisions=self.decisions([]))
 
     def test_a_version_index_that_is_a_link_or_in_the_source_is_refused(self):
         link = self.inputs / "link.sqlite3"
@@ -248,12 +267,89 @@ class SourceScan(Base):
         self.refused("scanoss-version-index", self.inputs)
 
     def test_an_image_scan_takes_none_of_it(self):
-        policy = self.policy({"SCANOSS_API_KEY": KEY_REF}, mounts={"match-decisions": self.decisions()})
+        policy = self.policy({"SCANOSS_API_KEY": KEY_REF}, mounts={"scanoss-version-index": self.index()})
         run_image_scan(policy, self.backend, scan_id="i1", target="alpine:3.20", project="a", version="1",
                        scan_dir=self.ws.scan_dir)
         spec = self.backend.spec("engine-image")
         self.assertFalse(any(k.startswith("SCANOSS") or k == "IDENTIFY_VENDORED" for k in spec.env))
         self.assertFalse(any(m.target.startswith("/vendored-in") for m in spec.mounts))
+
+
+    def test_decisions_given_as_bytes_are_copied(self):
+        data = json.dumps(DECISIONS).encode()
+        result = self.scan(self.policy(), decisions=bytearray(data))
+        mount = next(m for m in self.backend.spec("engine-stage2").mounts if m.target == MATCH_DECISIONS_TARGET)
+        self.assertEqual((self.ws.root / mount.subpath).read_bytes(), data)
+        self.assertEqual(result.match_decisions_sha256, hashlib.sha256(data).hexdigest())
+
+    def engine_reports(self, sha):
+        original = self.backend.run
+
+        def run(spec, on_line, cancelled):
+            outcome = original(spec, on_line, cancelled)
+            if spec.component == "engine-stage2":
+                out = self.backend.local(spec, "/host-output")
+                doc = json.loads((out / "bomlens-result.json").read_text())
+                doc["contract"]["version"] = "1.7.0"
+                doc["steps"].append({"id": "vendored", "status": "ok", "reason": None, "stage": 2,
+                                     "started_at": "2026-11-16T00:00:00Z", "ended_at": "2026-11-16T00:00:10Z",
+                                     "match_decisions": {"sha256": sha, "bytes": 2}})
+                (out / "bomlens-result.json").write_text(json.dumps(doc))
+            return outcome
+        self.backend.run = run
+
+    def test_the_engine_must_report_the_copy_it_was_given(self):
+        data = json.dumps(DECISIONS).encode()
+        self.engine_reports(hashlib.sha256(data).hexdigest())
+        result = self.scan(self.policy(), decisions=data)
+        step = next(s for s in result.manifest.steps if s.id == "vendored")
+        self.assertEqual(step.match_decisions_sha256, result.match_decisions_sha256)
+        self.backend = FakeBackend(self.ws.root)
+        self.engine_reports("0" * 64)
+        with self.assertRaises(ContractError):
+            self.scan(self.policy(), decisions=data)
+
+    def test_the_cli_takes_a_decisions_file(self):
+        path = self.ws.root / "policy.json"
+        path.write_text(json.dumps({
+            "images": {"engine": "ghcr.io/sktelecom/bomlens:1.15.0@sha256:" + "5" * 64},
+            "workspace": {"name": "pvc-workspace", "local_root": str(self.ws.root)},
+            "kubernetes": {"namespace": "scan"}}))
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch("bomlens_runner.cli.run_source_scan") as run:
+            run.side_effect = PolicyError("stop")
+            cli_main(["source", "--policy", str(path), "--scan-id", "s1", "--scan-dir", str(self.ws.scan_dir),
+                      "--source", str(self.ws.source), "--project", "p", "--version", "1",
+                      "--api", "http://127.0.0.1:1", "--match-decisions", str(self.decisions())])
+        self.assertEqual(run.call_args.kwargs["match_decisions"], self.inputs / "decisions.json")
+
+    def test_a_version_index_replaced_during_the_scan_is_refused(self):
+        index = self.index()
+        original = self.backend.run
+
+        def swap(spec, on_line, cancelled):
+            if spec.component == "engine-stage1":
+                index.unlink()
+                index.symlink_to(self.ws.source / "package.json")
+            return original(spec, on_line, cancelled)
+        self.backend.run = swap
+        with self.assertRaises(PolicyError) as cm:
+            self.scan(self.policy({"SCANOSS_SNIPPETS": "true"}, mounts={"scanoss-version-index": index}))
+        self.assertIn("changed during the scan", str(cm.exception))
+        self.assertNotIn("engine-stage2", self.backend.components)
+
+    def test_a_version_index_rewritten_during_the_scan_is_refused(self):
+        index = self.index()
+        original = self.backend.run
+
+        def rewrite(spec, on_line, cancelled):
+            if spec.component == "engine-stage1":
+                index.write_bytes(b"SQLite format 3\0 and more")
+            return original(spec, on_line, cancelled)
+        self.backend.run = rewrite
+        with self.assertRaises(PolicyError):
+            self.scan(self.policy({"SCANOSS_SNIPPETS": "true"}, mounts={"scanoss-version-index": index}))
+        self.assertNotIn("engine-stage2", self.backend.components)
 
 
 class Secrets(Base):
@@ -308,8 +404,8 @@ class Secrets(Base):
         self.assertNotIn("proxy-pass-5521", "\n".join(self.lines))
 
     def test_kubernetes_job_holds_only_the_secret_key_ref(self):
-        self.scan(self.policy({"SCANOSS_API_KEY": KEY_REF, "SCANOSS_API_URL": URL_REF},
-                              mounts={"match-decisions": self.decisions()}))
+        self.scan(self.policy({"SCANOSS_API_KEY": KEY_REF, "SCANOSS_API_URL": URL_REF}),
+                  decisions=self.decisions())
         spec = self.backend.spec("engine-stage2")
         opts = KubernetesOptions(namespace="scan", workspace_claim="pvc-workspace", trivy_db_claim="pvc-trivy")
         job = job_manifest(spec, opts)

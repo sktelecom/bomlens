@@ -22,6 +22,7 @@ operation is reported by its kind only.
 from __future__ import annotations
 
 import errno
+import hashlib
 import ipaddress
 import json
 import os
@@ -64,9 +65,9 @@ EXTRA_CA_TARGET = "/bomlens-ca/extra.pem"
 # read config.json in the folder DOCKER_CONFIG names, so the name is fixed.
 REGISTRY_AUTH_ROLE = "registry-auth"
 REGISTRY_AUTH_TARGET = "/bomlens-settings/registry/config.json"
-# The source match files of stage 2 (SOURCE_STAGE2_ROLES), where the CLI
-# mounts them. The decisions file is mounted from the runner's checked copy.
-MATCH_DECISIONS_ROLE = "match-decisions"
+# The source match files of stage 2, where the CLI mounts them: the scan's
+# decisions file (run_source_scan's match_decisions), mounted from the
+# runner's checked copy, and the version index (SOURCE_STAGE2_ROLES).
 MATCH_DECISIONS_TARGET = f"{SOURCE_MATCH_TARGET}/decisions.json"
 MATCH_DECISIONS_COPY = "inputs/match-decisions.json"
 MATCH_DECISIONS_MAX = 8 * 1024 * 1024
@@ -227,6 +228,9 @@ class RunResult:
     source_restored: bool | None = None
     stages: dict[str, StageRecord] = field(default_factory=dict)
     dropped_plan_env: tuple[str, ...] = ()
+    # The sha256 of the match decisions file stage 2 was given (the runner's
+    # checked copy); None when the scan had none.
+    match_decisions_sha256: str | None = None
 
     @property
     def caller_config(self) -> CallerConfig | None:
@@ -267,6 +271,7 @@ class RunResult:
             "stages": {k: vars(v).copy() for k, v in self.stages.items()},
             "caller_config": self.caller_config.as_dict() if self.caller_config else None,
             "image_read_error": self.image_read_error,
+            "match_decisions_sha256": self.match_decisions_sha256,
         }
 
 
@@ -496,42 +501,72 @@ def _open_in_workspace(scan: "_Scan", path: Path) -> int:
     return fd
 
 
-def _read_match_decisions(scan: "_Scan", path: Path) -> bytes:
-    """The caller's match decisions file, checked as far as the runner goes:
-    a regular file under the workspace with no link in its path, at most
-    8 MiB, and a JSON array of objects. What each decision means the engine
-    checks. The bytes returned are the ones checked, and the copy stage 2
-    mounts is written from them, so a later change to the file reaches no
-    container."""
-    try:
-        fd = _open_in_workspace(scan, path)
-        with os.fdopen(fd, "rb") as fh:
-            data = fh.read(MATCH_DECISIONS_MAX + 1)
-    except (OSError, PolicyError):
-        raise PolicyError(f"mount role {MATCH_DECISIONS_ROLE} is missing, a link, or not a regular file") from None
+def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes") -> bytes:
+    """The scan's match decisions, checked as far as the runner goes: a file
+    must be a regular file under the workspace with no link in its path; the
+    file or the bytes given must be at most 8 MiB of UTF-8 and a JSON array
+    of objects. What each decision means the engine checks. The bytes
+    returned are the ones checked, and the copy stage 2 mounts is written
+    from them, so a later change to the file reaches no container."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        data = bytes(value[: MATCH_DECISIONS_MAX + 1])
+    elif isinstance(value, (str, os.PathLike)) and os.fspath(value):
+        try:
+            fd = _open_in_workspace(scan, Path(value))
+            with os.fdopen(fd, "rb") as fh:
+                data = fh.read(MATCH_DECISIONS_MAX + 1)
+        except (OSError, PolicyError):
+            raise PolicyError("the match decisions file is missing, a link, outside the workspace, or not a "
+                              "regular file") from None
+    else:
+        raise PolicyError("the match decisions are given as a workspace path or bytes")
     if len(data) > MATCH_DECISIONS_MAX:
-        raise PolicyError(f"mount role {MATCH_DECISIONS_ROLE} is over 8 MiB")
+        raise PolicyError("the match decisions file is over 8 MiB")
     try:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         doc = None
     if not isinstance(doc, list) or not all(isinstance(d, dict) for d in doc):
-        raise PolicyError(f"mount role {MATCH_DECISIONS_ROLE} is not a JSON array of objects")
+        raise PolicyError("the match decisions file is not a JSON array of objects")
     return data
 
 
-def _check_version_index(scan: "_Scan", path: Path, source: Path) -> Path:
+def _file_identity(scan: "_Scan", path: Path) -> tuple[int, int, int, int]:
+    """Device, inode, size and modification time of a regular file under the
+    workspace, opened with no link followed. Raises OSError or PolicyError."""
+    fd = _open_in_workspace(scan, path)
+    try:
+        st = os.fstat(fd)
+    finally:
+        os.close(fd)
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _check_version_index(scan: "_Scan", path: Path, source: Path) -> tuple[Path, tuple]:
     """The caller's snippet version index, mounted as it is: a regular file
     under the workspace with no link in its path, outside the source tree
-    (stage 1 can write there) and the scan's bomlens folder."""
+    (stage 1 can write there) and the scan's bomlens folder. Returns the path
+    and the file's identity, which _recheck_version_index compares just
+    before stage 2 is created."""
     try:
-        os.close(_open_in_workspace(scan, path))
+        identity = _file_identity(scan, path)
     except (OSError, PolicyError):
         raise PolicyError(f"mount role {VERSION_INDEX_ROLE} is missing, a link, or not a regular file") from None
     index = scan.confined(path)
     if _overlaps(index, source) or _overlaps(index, scan.engine_dir):
         raise PolicyError(f"mount role {VERSION_INDEX_ROLE} is in the source or the scan's bomlens folder")
-    return index
+    return index, identity
+
+
+def _recheck_version_index(scan: "_Scan", index: Path, identity: tuple) -> None:
+    """The version index is mounted by path: refuse it when the file there is
+    no longer the one checked (replaced, turned into a link, or changed)."""
+    try:
+        now = _file_identity(scan, index)
+    except (OSError, PolicyError):
+        now = None
+    if now != identity:
+        raise PolicyError(f"mount role {VERSION_INDEX_ROLE} changed during the scan")
 
 
 def _config_roles(scan: "_Scan", s1: Stage | None) -> list[str]:
@@ -605,9 +640,14 @@ def _wrap_os_errors(fn):
 @_wrap_os_errors
 def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, project: str, version: str,
                     scan_dir: Path, source: Path, fetch_license: bool = True,
+                    match_decisions: "str | os.PathLike | bytes | None" = None,
                     on_stage: OnStage | None = None, on_log: OnLog | None = None,
                     cancel: Callable[[], bool] | None = None) -> RunResult:
     """Scan a source tree. Returns once every container has been removed.
+
+    match_decisions is the decisions file of an earlier match review, for the
+    source match (IDENTIFY_VENDORED=true): a path under the workspace or the
+    file's bytes. The runner checks it and gives stage 2 a copy.
 
     on_stage is called with "prep", "cdxgen" and "postprocess" before each
     step; raising ScanCancelled from it (or cancel() turning true) stops the
@@ -624,21 +664,25 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
         raise PolicyError("the source is not a folder")
     if _overlaps(source, scan.engine_dir):
         raise PolicyError("the source and the scan's bomlens folder overlap")
-    decisions = index = None
-    if policy.source_match:
-        if MATCH_DECISIONS_ROLE in policy.caller_mounts:
-            decisions = _read_match_decisions(scan, Path(policy.caller_mounts[MATCH_DECISIONS_ROLE]))
-        if VERSION_INDEX_ROLE in policy.caller_mounts:
-            index = _check_version_index(scan, Path(policy.caller_mounts[VERSION_INDEX_ROLE]), source)
+    decisions = index = index_identity = None
+    if match_decisions is not None:
+        if not policy.source_match:
+            raise PolicyError("match_decisions is for the source match; set IDENTIFY_VENDORED=true in stage2_env")
+        decisions = _read_match_decisions(scan, match_decisions)
+    if policy.source_match and VERSION_INDEX_ROLE in policy.caller_mounts:
+        index, index_identity = _check_version_index(scan, Path(policy.caller_mounts[VERSION_INDEX_ROLE]), source)
     backend.remove_leftovers(scan_id)
     scan.prepare()
     decisions_copy = None
     if decisions is not None:
         decisions_copy = scan.fresh(scan.engine_dir / "inputs") / Path(MATCH_DECISIONS_COPY).name
         write_new_file(decisions_copy, decisions)
+        result_sha = hashlib.sha256(decisions).hexdigest()
+    else:
+        result_sha = None
     name, ver = project_token(project, "project"), project_token(version, "0")
     owner = scan.owner_env()
-    result = RunResult("source", scan.engine_dir / "out", None)
+    result = RunResult("source", scan.engine_dir / "out", None, match_decisions_sha256=result_sha)
     s2_image = policy.stage2_image
     try:
         # 1. The execution plan -------------------------------------------
@@ -740,6 +784,7 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
             mounts2.append(scan.ws(decisions_copy, MATCH_DECISIONS_TARGET, True))
             env2["SCANOSS_DECISIONS"] = MATCH_DECISIONS_TARGET
         if index is not None:
+            _recheck_version_index(scan, index, index_identity)
             mounts2.append(scan.ws(index, VERSION_INDEX_TARGET, True))
             env2["SCANOSS_VERSION_INDEX"] = VERSION_INDEX_TARGET
         outcome, _, rec = scan.run_or_cancel(
@@ -749,11 +794,22 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
             read_only_root=policy.read_only_root, root=False, timeout=policy.timeouts.stage2)
         result.stages["stage2"] = rec
         result.manifest = _require_result(out_dir, outcome, "stage 2")
+        _check_match_decisions(result)
         if policy.require_caller_config:
             _check_required_config(result, config_roles)
         return result
     finally:
         _reset_ownership(scan, source)
+
+
+def _check_match_decisions(result: RunResult) -> None:
+    """An engine that reports the decisions file it read (contract 1.7.0, on
+    the vendored step) must report the copy the runner gave it."""
+    if result.manifest is None or result.match_decisions_sha256 is None:
+        return
+    for step in result.manifest.steps:
+        if step.id == "vendored" and step.match_decisions_sha256 not in (None, result.match_decisions_sha256):
+            raise ContractError("the engine reports another match decisions file than the one the runner gave it")
 
 
 def _read_plan_json(plan_dir: Path) -> bytes:

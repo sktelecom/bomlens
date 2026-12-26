@@ -63,6 +63,7 @@ print(result.manifest.run_status, result.output_dir)
 | `source` | 작업 공간 아래의 소스 트리 |
 | `project`, `version` | SBOM에 기록할 프로젝트 이름과 버전 |
 | `fetch_license` | 소스 스캔 전용. `False`이면 cdxgen의 온라인 라이선스 조회를 끕니다(`FETCH_LICENSE=false`). 기본값은 `True`입니다 |
+| `match_decisions` | 소스 스캔 전용. [소스 일치](#소스-일치-검토)에 쓸 앞선 검토의 판정 파일로, 작업 공간 루트 아래 경로나 파일의 바이트로 줍니다. 기본값은 `None`입니다 |
 | `target` | 이미지 스캔 전용. 레지스트리에서 읽을 이미지 참조 |
 | `on_stage` | 소스 스캔 전용. 각 단계 전에 `prep`, `cdxgen`, `postprocess`로 호출됩니다. 여기서 `ScanCancelled`를 던지면 스캔이 멈춥니다 |
 | `on_log` | 컨테이너가 출력한 줄마다 `(stage, line)`으로 호출됩니다(64 KiB를 넘는 줄은 잘리고, 컨테이너당 16 MiB까지). 컨테이너 출력이 나가는 곳은 여기뿐이며, 예외 메시지에는 출력 줄이나 경로가 들어가지 않습니다 |
@@ -70,7 +71,7 @@ print(result.manifest.run_status, result.output_dir)
 
 ### 실행 결과에는 무엇이 들어 있나
 
-`RunResult`의 필드는 다음과 같습니다. `as_metadata()`는 `mode`, `contract_version`, `run_status`, 실행 계획 필드, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`를 사전으로 돌려줍니다.
+`RunResult`의 필드는 다음과 같습니다. `as_metadata()`는 `mode`, `contract_version`, `run_status`, 실행 계획 필드, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`을 사전으로 돌려줍니다.
 
 | 필드 | 뜻 |
 |---|---|
@@ -82,6 +83,7 @@ print(result.manifest.run_status, result.output_dir)
 | `source_restored` | 1단계가 강제 종료된 뒤 소스 복원이 실행되었는지(실행하지 않았으면 `None`) |
 | `stages` | 실행기가 실행했거나 시작을 시도한 단계마다 `StageRecord` 하나(Job을 만들지 못한 1단계는 `container`가 비고 `start_error`가 있는 기록을 받고, 소유권 복구 컨테이너는 기록이 없습니다). 키는 `plan`, `stage1`, `restore`, `stage2`(소스 스캔), `image`(이미지 스캔) |
 | `dropped_plan_env` | 실행 계획에 있었지만 실행기가 버린 환경변수 이름 |
+| `match_decisions_sha256` | 2단계에 넘긴 판정 파일(`match_decisions`)의 sha256. 없으면 `None` |
 | `caller_config`, `image_read_error` | 위에서 설명했습니다 |
 | `contract_version`, `timed_out`, `oom_killed` | 읽기 전용 속성. 매니페스트의 계약 버전, 그리고 어느 단계가 시간 초과 또는 메모리 부족으로 멈췄는지 |
 
@@ -102,6 +104,7 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 |---|---|
 | `--source` | `source` 전용, 필수. 작업 공간 아래의 소스 트리 |
 | `--no-fetch-license` | `source` 전용. Python 호출의 `fetch_license=False`와 같습니다 |
+| `--match-decisions` | `source` 전용. 작업 공간 루트 아래의 판정 파일. Python 호출의 `match_decisions`와 같습니다 |
 | `--target` | `image` 전용, 필수. 이미지 참조 |
 | `--api`, `--token-file`, `--ca-file` | Kubernetes 전용. 클러스터 안 주소가 아닌 API 주소(예: `http://127.0.0.1:8001`의 `kubectl proxy`), 베어러 토큰 파일, CA 파일입니다. 토큰 파일과 CA 파일은 `--api`와 함께 줄 때만 읽습니다. 정책이 Docker를 가리키면 셋 모두 거부합니다 |
 
@@ -140,7 +143,7 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `stage1_env`, `stage2_env`, `image_env` | 컨테이너별로 넘길 값. 실행기가 직접 정하는 이름이나 그 컨테이너가 받지 않는 이름은 거부합니다. 값으로 쿠버네티스 Secret 키를 가리키는 `SecretRef`를 주면 값이 Job에 적히지 않습니다. `NVD_API_KEY`, `TRIVY_USERNAME`, `TRIVY_PASSWORD`, `TRIVY_REGISTRY_TOKEN`, `SCANOSS_API_KEY`, `SCANOSS_API_URL`, 사용자 이름이나 비밀번호가 들어간 프록시 주소는 이 방법으로만 받습니다. `stage2_env`는 [소스 일치](#소스-일치-검토)를 켜는 값도 받습니다 |
 | `stage1_env`의 저장소 설정 | 패키지 미러에만 닿는 네트워크를 위해 1단계는 `GOPROXY`, `GOSUMDB` 외에 `MVNW_REPOURL`(프로젝트의 Maven 래퍼가 Maven을 내려받는 저장소), `NPM_CONFIG_REGISTRY`(또는 `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `CARGO_REGISTRY_DEFAULT`, `CARGO_REGISTRIES_<이름>_INDEX`와 `_PROTOCOL`, `BUNDLE_MIRROR__RUBYGEMS__ORG`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`, `GOINSECURE`도 받습니다. 레지스트리 라이선스 조회가 라이선스를 묻는 주소인 `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL`, `GITHUB_API_URL`도 받습니다. 1단계는 트리에 있는 모든 생태계의 주소를 먼저 한 번씩 묻고, 하나라도 HTTP 응답이 전혀 없으면 모든 생태계의 조회를 끕니다. 404 같은 오류 상태도 응답으로 칩니다. 그래서 공개 레지스트리에 닿지 않는 곳에서 npm과 Python 패키지가 함께 있는 트리를 스캔하려면 `NPM_URL`과 함께 `PYPI_URL`도 줘야 합니다. cdxgen은 자체 제한이 없는 레지스트리 주소(사내 저장소 관리 서버 등)에 조회를 간격 없이 한 번에 최대 16개까지 보냅니다. 그래서 여러 스캔을 함께 돌리면 그 서버의 요청 한도에 걸릴 수 있으며, 그때는 동시에 돌리는 스캔 수를 줄입니다. 실행 계획에 없어도 실행기가 넘깁니다. 사용자 이름이나 비밀번호가 든 값은 `SecretRef`로만 받습니다. Maven과 Gradle 미러는 `caller_mounts`의 `maven-settings`와 `gradle-*` 역할로, npm과 pnpm의 레지스트리 로그인은 `npm-userconfig` 역할로 지정합니다 |
 | `extra_ca_file` | TLS를 가로채는 프록시를 위한 추가 CA 인증서 PEM 파일로, 작업 공간 볼륨 안에 있어야 합니다. 이미지 스캔과 소스 스캔의 1단계, 2단계가 읽기 전용으로 마운트하고 `BOMLENS_EXTRA_CA_CERTS`를 그 파일로 정합니다. 이미지 스캔은 `image_env`에서 `BOMLENS_TRIVY_DB_MAX_AGE_DAYS`도 받으므로, 오래된 Trivy 데이터베이스만 닿는 네트워크에서 쓸 수 있습니다 |
-| `caller_mounts` | 실행 계획의 호출자 역할(`cache-maven`, `cache-gradle`, `maven-settings`와 그 밖의 설정 역할)에 마운트할 작업 공간 볼륨 아래의 폴더나 파일. `npm-userconfig`는 로그인이 필요한 레지스트리용 npm 사용자 설정(`.npmrc`)입니다. 1단계는 파일 안의 모든 인증 정보가 `//host/` 키로 레지스트리를 밝힐 때만 이 파일을 받아들이고, 그렇지 않으면 `refused`로 기록하고 쓰지 않습니다([npm 사용자 설정](engine-contract.ko.md#npm-사용자-설정)). `maven-settings`, `maven-settings-security`, `gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`, `npm-userconfig`는 그 대신 쿠버네티스 Secret의 키를 지정할 수 있습니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). 다른 스캔과 동시에 실행될 수 있는 스캔에는 `cache-gradle`을 따로 줍니다. Gradle은 컨테이너 사이에서 잠금을 넘기지 못해, 한 폴더를 공유한 스캔은 컴포넌트가 거의 없거나 하나도 없이 끝났습니다. 내려받은 파일은 `gradle-cache`(`modules-2`가 있는 폴더이며 읽기 전용입니다. 다른 스캔이 읽는 동안에는 어느 스캔도 쓰지 않아야 합니다)로, Gradle 배포판은 `gradle-wrapper`(사용자의 `wrapper/dists`)로 공유합니다. `registry-auth`는 이미지 스캔이 이미지를 읽는 레지스트리의 인증 정보를 담은 Docker 설정 파일이며, 작업 공간 경로나 쿠버네티스 Secret 키로 줍니다([이미지 스캔의 레지스트리 인증 정보](#이미지-스캔의-레지스트리-인증-정보)). `match-decisions`와 `scanoss-version-index`는 [소스 일치](#소스-일치-검토)에 쓰는 판정 파일과 스니펫 버전 색인이며, 작업 공간 경로로만 줍니다 |
+| `caller_mounts` | 실행 계획의 호출자 역할(`cache-maven`, `cache-gradle`, `maven-settings`와 그 밖의 설정 역할)에 마운트할 작업 공간 볼륨 아래의 폴더나 파일. `npm-userconfig`는 로그인이 필요한 레지스트리용 npm 사용자 설정(`.npmrc`)입니다. 1단계는 파일 안의 모든 인증 정보가 `//host/` 키로 레지스트리를 밝힐 때만 이 파일을 받아들이고, 그렇지 않으면 `refused`로 기록하고 쓰지 않습니다([npm 사용자 설정](engine-contract.ko.md#npm-사용자-설정)). `maven-settings`, `maven-settings-security`, `gradle-properties`, `gradle-init-script`, `gradle-init-script-kts`, `npm-userconfig`는 그 대신 쿠버네티스 Secret의 키를 지정할 수 있습니다([Secret에서 받는 설정 파일](#secret에서-받는-설정-파일)). 다른 스캔과 동시에 실행될 수 있는 스캔에는 `cache-gradle`을 따로 줍니다. Gradle은 컨테이너 사이에서 잠금을 넘기지 못해, 한 폴더를 공유한 스캔은 컴포넌트가 거의 없거나 하나도 없이 끝났습니다. 내려받은 파일은 `gradle-cache`(`modules-2`가 있는 폴더이며 읽기 전용입니다. 다른 스캔이 읽는 동안에는 어느 스캔도 쓰지 않아야 합니다)로, Gradle 배포판은 `gradle-wrapper`(사용자의 `wrapper/dists`)로 공유합니다. `registry-auth`는 이미지 스캔이 이미지를 읽는 레지스트리의 인증 정보를 담은 Docker 설정 파일이며, 작업 공간 경로나 쿠버네티스 Secret 키로 줍니다([이미지 스캔의 레지스트리 인증 정보](#이미지-스캔의-레지스트리-인증-정보)). `scanoss-version-index`는 [소스 일치](#소스-일치-검토)에 쓰는 스니펫 버전 색인이며, 작업 공간 경로로만 줍니다 |
 | `require_caller_config` | `True`면 `caller_mounts`의 설정 파일이 적용되지 않았을 때 1단계를 멈추고, `caller-config` 단계를 `failed`로 기록해 실행을 실패시킵니다. 1단계가 시작하지 못한 경우(`not_mounted`)도 같습니다. 실행기는 이 설정과 역할 목록을 2단계에도 넘기며, 2단계는 1단계 기록이 없거나 모든 역할을 다루지 않으면 실행을 실패시킵니다([엔진 계약](engine-contract.ko.md#호출자-설정)). 엔진이 실행을 실패시키지 않았는데 `caller_config`에 마운트한 모든 역할이 `applied`나 `not_used`로 나오지 않으면(계약 1.5.0보다 오래된 엔진 등) `ContractError`를 냅니다. `caller_mounts`에 설정 파일이 없으면 확인할 것이 없으므로 두 단계 모두 이 설정을 받지 않고, 설정이 없을 때와 똑같이 실행됩니다. 강제 종료된 1단계 뒤의 복원 실행은 이 설정을 받지 않습니다. `registry-auth`를 준 이미지 스캔도 이 설정을 받으며, 파일이 적용되지 않으면 이미지를 읽기 전에 스캔을 멈춥니다. 기본값은 꺼짐이며, 이때 실행은 예전처럼 계속되고 `caller_config`에 결과만 남습니다 |
 | `log_mask_values` | `bomlens-stage1.log`와 `on_log`가 받는 줄에서 어디에 나오든 가릴 값. 자체 로그에서 가리는 저장소 주소 등을 넣습니다([1단계 로그](#1단계-로그) 참고). 값마다 4~4096자, 최대 256개입니다. 실행기 프로세스 안에만 두고 어느 컨테이너에도 넘기지 않으며, 정책의 `repr`에도 나오지 않습니다 |
 | `labels` | 모든 Job과 Pod에 붙일 라벨 |
@@ -211,15 +214,14 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
   "SCANOSS_API_URL": {"secret": {"name": "scan-scanoss", "key": "api-url"}}
 },
 "caller_mounts": {
-  "match-decisions": "/workspace/review/decisions.json",
   "scanoss-version-index": "/workspace/review/versions.sqlite3"
 }
 ```
 
-`caller_mounts`의 두 역할로 앞선 검토의 파일을 2단계에 넘깁니다. 둘 다 작업 공간 경로로만 받습니다. `SecretRef`를 주거나 `IDENTIFY_VENDORED` 없이 주면 거부합니다.
+앞선 검토는 파일 두 개로 2단계에 넘깁니다.
 
-- `match-decisions`: 판정 파일([`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json)). 실행기는 컨테이너를 하나도 띄우기 전에 이 파일을 읽고, 일반 파일이 아니거나 경로에 심볼릭 링크가 있거나 8 MiB를 넘거나 객체로 된 JSON 배열이 아니면 `PolicyError`로 거부합니다. 판정 하나하나의 뜻은 엔진이 검사합니다. 실행기는 검사한 바이트를 `scan_dir/bomlens/inputs/match-decisions.json`에 쓰고 그 사본을 `/vendored-in/decisions.json`에 읽기 전용으로 마운트합니다. 그래서 스캔 도중 원래 파일이 바뀌어도 어느 컨테이너에도 닿지 않습니다.
-- `scanoss-version-index`: 스니펫 버전 색인(SQLite 파일). `SCANOSS_SNIPPETS`와 함께 씁니다. 크기가 클 수 있어 복사하지 않고 `/vendored-in/versions.sqlite3`에 그대로 읽기 전용으로 마운트합니다. 경로에 심볼릭 링크가 없는 일반 파일이어야 하고, 1단계가 쓸 수 있는 소스 트리와 `scan_dir/bomlens/` 밖에 있어야 하며, `uid`가 읽을 수 있어야 합니다.
+- 판정 파일([`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json))은 스캔마다 넘기는 인자입니다. `run_source_scan`의 `match_decisions`나 `bomlens-runner source`의 `--match-decisions`로 줍니다. 작업 공간 루트 아래 경로나 파일의 바이트를 받으며, `IDENTIFY_VENDORED` 없이 주면 거부합니다. 실행기는 컨테이너를 하나도 띄우기 전에 이 값을 검사합니다. 일반 파일이 아니거나 경로에 심볼릭 링크가 있는 파일, 8 MiB를 넘거나 UTF-8이 아니거나 객체로 된 JSON 배열이 아닌 파일이나 바이트는 `PolicyError`로 거부합니다. 판정 하나하나의 뜻은 엔진이 검사합니다. 실행기는 검사한 바이트를 `scan_dir/bomlens/inputs/match-decisions.json`에 쓰고 그 사본을 `/vendored-in/decisions.json`에 읽기 전용으로 마운트합니다. 그래서 스캔 도중 원래 파일이 바뀌어도 어느 컨테이너에도 닿지 않습니다. `RunResult.match_decisions_sha256`은 사본의 sha256입니다. 엔진은 읽은 파일의 sha256과 크기를 매니페스트의 `vendored` 단계에 적습니다([단계](engine-contract.ko.md#단계)). 엔진이 적은 sha256이 실행기의 값과 다르면 실행기는 `ContractError`를 냅니다.
+- 스니펫 버전 색인(SQLite 파일)은 `SCANOSS_SNIPPETS`와 함께 쓰며, `caller_mounts`의 `scanoss-version-index` 역할에 작업 공간 경로로만 줍니다(`SecretRef`를 주거나 `IDENTIFY_VENDORED` 없이 주면 거부합니다). 크기가 클 수 있어 복사하지 않고 `/vendored-in/versions.sqlite3`에 그대로 읽기 전용으로 마운트합니다. 경로에 심볼릭 링크가 없는 일반 파일이어야 하고, 1단계가 쓸 수 있는 소스 트리와 `scan_dir/bomlens/` 밖에 있어야 하며, `uid`가 읽을 수 있어야 합니다. 실행기는 검사할 때 파일의 장치, inode, 크기, 수정 시각을 적어 두고, 2단계를 만들기 직전에 다시 비교합니다. 그 사이에 파일이 바뀌거나 링크로 바뀌었거나 내용이 달라졌으면 `PolicyError`로 거부합니다. 마지막 비교와 컨테이너 생성 사이의 짧은 순간에 생긴 변경은 잡지 못하므로, 호출자만 쓸 수 있는 곳에 파일을 둡니다.
 
 `SCANOSS_DECISIONS`와 `SCANOSS_VERSION_INDEX`는 실행기가 위 경로로 정하며, 정책에 이 값을 주면 거부합니다. 이 값들을 하나도 켜지 않으면 2단계는 위의 어느 것도 받지 않고, 결과와 매니페스트도 예전과 같습니다.
 

@@ -79,11 +79,10 @@ CALLER_ROLES = frozenset(MOUNT_ROLES) - PROVIDED_ROLES
 IMAGE_SCAN_ROLES = ("registry-auth",)
 # The caller roles stage 2 of a source scan takes for the source match
 # (IDENTIFY_VENDORED), mounted by the runner and never in a plan:
-# match-decisions is a match decisions file (schemas/match-decisions-1.json),
-# copied by the runner and mounted from the copy; scanoss-version-index is a
-# snippet version index (an SQLite file), mounted as it is. Both take a
-# workspace path only.
-SOURCE_STAGE2_ROLES = ("match-decisions", "scanoss-version-index")
+# scanoss-version-index is a snippet version index (an SQLite file), mounted
+# read-only as it is, from a workspace path only. The decisions file of a
+# review is given per scan (run_source_scan's match_decisions), not here.
+SOURCE_STAGE2_ROLES = ("scanoss-version-index",)
 # The settings files stage 1 reports on (bomlens-stage1-config.json, the
 # manifest's caller_config): SETTINGS_ROLES without the Maven repository.
 CONFIG_REPORT_ROLES = ("maven-settings", "maven-settings-security", "gradle-properties", "gradle-init-script",
@@ -94,7 +93,7 @@ SYSTEM_TARGETS = (
     "/sys", "/usr", "/var",
 )
 RESERVED_TARGETS = ("/tmp", "/trivy-db", "/vendored-in")
-# Where stage 2 gets the SOURCE_STAGE2_ROLES files, as the CLI mounts them.
+# Where stage 2 gets the source match files, as the CLI mounts them.
 SOURCE_MATCH_TARGET = "/vendored-in"
 
 _BUILD_PREP = (

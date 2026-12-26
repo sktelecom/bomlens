@@ -100,7 +100,16 @@
           "reused": { "type": "boolean" },
           "reuse_unsafe": { "type": "boolean" },
           "plan_mismatch": { "type": "boolean" },
-          "input_fingerprint": { "$ref": "#/$defs/input_fingerprint" }
+          "input_fingerprint": { "$ref": "#/$defs/input_fingerprint" },
+          "match_decisions": {
+            "description": "vendored step only (contract 1.7.0): the match decisions file the source match was given, by its sha256 and size. Absent when it was given none.",
+            "type": "object",
+            "required": ["sha256", "bytes"],
+            "properties": {
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "bytes": { "type": "integer", "minimum": 0 }
+            }
+          }
         }
       }
     },

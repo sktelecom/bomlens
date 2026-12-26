@@ -68,7 +68,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 
 `budget_exhausted`는 아직 어느 단계도 내지 않습니다. 이후 릴리스에서 기록할 작업량 제한 사유로 예약해 둔 값입니다.
 
-각 단계에는 `stage`(이 컨테이너가 시작되기 전에 언어 이미지가 만든 SBOM이면 1, 나머지는 2), `started_at`, `ended_at`, 500자 이하의 선택 항목 `detail`이 있고, 일부 단계에는 `counts`가 있습니다(`generate`는 `components`를 기록하고, 생성기가 보았지만 이름을 알 수 없어 뺀 패키지가 있으면 `unresolved`를 기록하며 `detail`에 그 사실을 적음). `generate`를 포함한 모든 단계의 `started_at`과 `ended_at`은 manifest를 쓰는 컨테이너, 곧 2단계 컨테이너가 기록한 시각입니다. 소스 스캔에서 이 시각에는 1단계 컨테이너(언어 이미지)의 실행 시간이 들어 있지 않으므로 1단계에 걸린 시간은 manifest에 없고, 실행기가 결과의 `stages.stage1`(`started_at`, `ended_at`)로 알려 줍니다. `POSTPROCESS` 모드에서는 `generate`에 `input_fingerprint`, `reused`, `reuse_unsafe`가 있고, 실행 계획 뒤에는 `plan_mismatch`도 있습니다([입력 지문](#입력-지문) 참고).
+각 단계에는 `stage`(이 컨테이너가 시작되기 전에 언어 이미지가 만든 SBOM이면 1, 나머지는 2), `started_at`, `ended_at`, 500자 이하의 선택 항목 `detail`이 있고, 일부 단계에는 `counts`가 있습니다(`generate`는 `components`를 기록하고, 생성기가 보았지만 이름을 알 수 없어 뺀 패키지가 있으면 `unresolved`를 기록하며 `detail`에 그 사실을 적음). `generate`를 포함한 모든 단계의 `started_at`과 `ended_at`은 manifest를 쓰는 컨테이너, 곧 2단계 컨테이너가 기록한 시각입니다. 소스 스캔에서 이 시각에는 1단계 컨테이너(언어 이미지)의 실행 시간이 들어 있지 않으므로 1단계에 걸린 시간은 manifest에 없고, 실행기가 결과의 `stages.stage1`(`started_at`, `ended_at`)로 알려 줍니다. `POSTPROCESS` 모드에서는 `generate`에 `input_fingerprint`, `reused`, `reuse_unsafe`가 있고, 실행 계획 뒤에는 `plan_mismatch`도 있습니다([입력 지문](#입력-지문) 참고). 소스 일치에 판정 파일(`SCANOSS_DECISIONS`)을 주었으면 `vendored`에 `match_decisions`가 있습니다. 읽은 파일의 `sha256`과 크기(`bytes`)이며 내용은 들어 있지 않습니다([판정 파일](#판정-파일) 참고). 판정 파일이 없으면 이 필드도 없습니다. 매칭 서비스의 주소는 기록하지 않습니다.
 
 <!-- steps:begin -->
 | 단계 | 하는 일 |
@@ -177,7 +177,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 
 ### 판정 파일
 
-[`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json)은 판정 파일을 설명합니다. 파일은 판정한 순서대로 항목을 늘어놓은 JSON 배열입니다. 한 대상에 대한 두 항목 중에는 나중 항목이 유효하고, 나중에 온 `later` 항목은 앞선 판정을 취소합니다. 순서가 의미의 일부이므로 판정을 저장하는 쪽은 순서를 지켜야 합니다. 어떤 대상에 대해 이미 마지막으로 유효한 항목과 내용이 같은 항목은 아무것도 더하지 않으므로 생략해도 됩니다.
+[`schemas/match-decisions-1.json`](https://github.com/sktelecom/bomlens/blob/main/schemas/match-decisions-1.json)은 판정 파일을 설명합니다. 파일은 판정한 순서대로 항목을 늘어놓은 JSON 배열입니다. 한 대상에 대한 두 항목 중에는 나중 항목이 유효하고, 나중에 온 `later` 항목은 앞선 판정을 취소합니다. 순서가 의미의 일부이므로 판정을 저장하는 쪽은 순서를 지켜야 합니다. 어떤 대상에 대해 이미 마지막으로 유효한 항목과 내용이 같은 항목은 아무것도 더하지 않으므로 생략해도 됩니다. 판정 파일을 받은 소스 스캔은 `vendored` 단계의 `match_decisions`에 그 파일의 sha256과 크기를 적으므로, 저장하는 쪽은 어떤 결과가 어느 파일을 썼는지 알 수 있습니다.
 
 항목에는 `decision`과 대상이 들어갑니다. 대상은 `component`(purl, 소스에 purl이 없으면 소문자 이름) 또는 `contest`(`contest:` 다음에 그 파일들의 `rkey`를 정렬해 이은 값의 sha256 앞 24자리 16진수)입니다. 판정 종류와 필수 필드는 다음과 같습니다.
 

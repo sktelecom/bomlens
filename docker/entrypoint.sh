@@ -2162,6 +2162,19 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
         export SCANOSS_RAW_OUT="${OUT_PREFIX}_vendored_raw.json"
         rm -f "$SCANOSS_RAW_OUT"
     fi
+    # The decisions file given for this scan, by its sha256 and size, for the
+    # vendored step of the result manifest (engine-result.sh). Its content is
+    # not recorded, nor the address of the match service.
+    ER_MATCH_DECISIONS=""
+    if [ -n "${SCANOSS_DECISIONS:-}" ] && [ -f "$SCANOSS_DECISIONS" ] && [ ! -L "$SCANOSS_DECISIONS" ]; then
+        _md_sha="$(sha256sum < "$SCANOSS_DECISIONS" 2>/dev/null | cut -d' ' -f1)"
+        _md_bytes="$(wc -c < "$SCANOSS_DECISIONS" 2>/dev/null | tr -d ' ')"
+        case "$_md_sha" in
+            *[!0-9a-f]*|"") ;;
+            *) [ "${#_md_sha}" -eq 64 ] && ER_MATCH_DECISIONS="{\"sha256\":\"$_md_sha\",\"bytes\":${_md_bytes:-0}}" ;;
+        esac
+        unset _md_sha _md_bytes
+    fi
     if bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
         _vend_status=ok
         VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)

@@ -229,8 +229,8 @@ class RunnerPolicy:
     # Secret in the Job's namespace, which only the Kubernetes backend mounts.
     # registry-auth (IMAGE_SCAN_ROLES), a Docker config file for the registry
     # of an image scan, takes either too; a source scan does not mount it.
-    # match-decisions and scanoss-version-index (SOURCE_STAGE2_ROLES), for
-    # the source match in stage 2, take a workspace path only.
+    # scanoss-version-index (SOURCE_STAGE2_ROLES), for the source match in
+    # stage 2, takes a workspace path only.
     caller_mounts: Mapping[str, "Path | SecretRef"] = field(default_factory=dict)
     # A PEM file of extra CA certificates under the workspace volume, for a
     # proxy that inspects TLS. An image scan, and stage 1 and stage 2 of a
@@ -301,8 +301,8 @@ class RunnerPolicy:
 
     def _check_source_match(self, roles: tuple[str, ...]) -> None:
         """The source match sends the source's fingerprints to the match
-        service, so stage 2 needs the network; its files are of no use
-        without it."""
+        service, so stage 2 needs the network; its version index is of no
+        use without it."""
         for name in SOURCE_MATCH_NAMES:
             if isinstance(self.stage2_env.get(name), SecretRef):
                 raise PolicyError(f"stage 2 env {name} is a switch; give it as a plain value")
