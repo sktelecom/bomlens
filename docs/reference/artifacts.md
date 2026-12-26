@@ -326,7 +326,7 @@ These go on `metadata.properties`, except the two side-file rows, which go on th
 | `bomlens:malicious` | the malicious-package check (`ENRICH_MALICIOUS=false` turns it off) | `true` on a component an advisory names, with `bomlens:malicious:id` and `bomlens:malicious:source` |
 | `bomlens:staleness:source` | `STALENESS_ENRICH=true` | `deps.dev@<date>`, the lookup the other `bomlens:staleness:*` values came from |
 | `bomlens:cpeSource` | the CPE step | how the CPE was set: `name-map` (from a verified name), `distro-version-strip` (the distribution revision removed from the version) or `withheld-kernel-module` (a kernel module's CPE removed) |
-| `bomlens:cpeUnmapped` | the CPE step, and a low-confidence firmware component | `true`: no CPE is attached on purpose, and later steps do not add one |
+| `bomlens:cpeUnmapped` | the CPE step for a kernel module (with `bomlens:cpeSource` `withheld-kernel-module`), the version-string pass for a component with no safe CPE, the kernel pass for a kernel built for another kernel than the one running (with `bomlens:kernelMatch` `other-build`), and a low-confidence firmware component | `true`: no CPE is attached on purpose, and later steps do not add one |
 
 The checks behind `bomlens:eol`, `bomlens:malicious` and `bomlens:staleness:*` are described in [What the reports mean](../concepts/reports-explained.md#component-end-of-life-eol).
 
@@ -346,12 +346,12 @@ The checks behind `bomlens:eol`, `bomlens:malicious` and `bomlens:staleness:*` a
 
 ### AI model scans
 
-These go on the model component. `--model` is a Hugging Face model scan, `--model-file` a model file scan, and `--resolve-models` the lookup of the models a source scan found ([above](#looking-the-models-up-on-hugging-face)).
+These go on the model component, except `bomlens:ai:path` and `bomlens:ai:detectedBy`, which go on the MCP configuration and agent instruction file components of a source scan. `--model` is a Hugging Face model scan, `--model-file` a model file scan, and `--resolve-models` the lookup of the models a source scan found ([above](#looking-the-models-up-on-hugging-face)).
 
 | Property | Written by | Value |
 |---|---|---|
-| `bomlens:ai:path` | the AI usage step of a source scan | on an MCP configuration or agent instruction file: its path relative to the scan root |
-| `bomlens:ai:detectedBy` | same | `bomlens` on an instruction file BomLens found itself rather than cdxgen |
+| `bomlens:ai:path` | the AI usage step of a source scan, on an MCP configuration or agent instruction file component | the file's path relative to the scan root |
+| `bomlens:ai:detectedBy` | same, on an instruction file component | `bomlens` when BomLens found the file itself rather than cdxgen |
 | `bomlens:ai:resolved` | `--resolve-models` | `huggingface`, `unreadable`, `unreachable` or `not-attempted` |
 | `bomlens:ai:resolvedStatus` | same | the HTTP status the hub answered with, for `unreadable` and `unreachable` |
 | `bomlens:ai:modelSbom` | `--model-sbom` | the name of the model SBOM file the model is linked to |
@@ -415,7 +415,7 @@ These go on the `data` components of a dataset scan and of the datasets a model 
 | `bomlens:dataset:hashedFiles` | `<recorded> of <total>` file digests in `hashes[]`, up to 64 (Hugging Face) |
 | `bomlens:dataset:signal` | a risk tag the publisher set: `content-warning`, `pii`, `sensitive-domain` or `copyright-sensitive` |
 | `bomlens:dataset:visibility` | `private` or `gated` on Hugging Face, `embargoed` on Figshare |
-| `bomlens:dataset:unresolved` | why the dataset could not be read: `not-readable` or `rate-limited`; only its name and address are known |
+| `bomlens:dataset:unresolved` | why the dataset could not be read: `not-readable`, `rate-limited`, or `lookup-budget` (the `AIBOM_DATASET_MAX_LOOKUPS` limit was reached); only its name and address are known |
 | `bomlens:dataset:sourceDataset` | each `source_datasets` value of the card, as written |
 | `bomlens:dataset:sourceDataset:unverified` | a source the card names in words, not by an id, so it was not read |
 | `bomlens:dataset:derivedFrom` | `<relation> <bom-ref>` for each source that was traced, with the source in `dependencies[]` |
@@ -494,7 +494,7 @@ The rows and their verdicts per profile are summarized in [Reading the conforman
 | `declaredFirstPartyNotExempt` | how many declared first-party components were counted as missing a purl |
 | `regulatoryCrosswalk` | the crosswalk roll-up: a `disclaimer`, and per framework its `id`, `title`, `source`, the counts `total`, `present`, `gap`, `review` and `failed`, and its `elements[]` |
 
-A row of `checks[]` has `id`, `label`, `required` (a row that fails when unmet, rather than warns), `status` (`pass`, `warn` or `fail`), `detail`, and `source`, where the value comes from: `auto` (read from the SBOM), `inferred`, `declared` or `na` (no automated source, so a person reviews it). `label_ko` and `detail_ko` are the Korean text. Other keys appear where they apply: `missing[]` (the components or values that fail the row, up to 50), `explained[]` (the name and reason of each component a supplier gave a version reason for), `regulations[]` (the crosswalk references) and `naKind`. A row from the G7 or the US minimum-element list also has `cluster`, `role`, `evidence[]` and `via[]`, and can have `guidance` (`snippet`, the CycloneDX fragment that satisfies it, and `docUrl`) and `reviewGuide` (how a person checks an element no scan can read).
+A row of `checks[]` has `id`, `label`, `required` (a row that fails when unmet, rather than warns), `status` (`pass`, `warn` or `fail`), `detail`, and `source`, where the value comes from: `auto` (read from the SBOM), `inferred`, `declared` or `na` (no automated source, so a person reviews it). `label_ko` and `detail_ko` are the Korean text. When the crosswalk loads, every row has `regulations[]`, the crosswalk references, which is empty for a row that maps to none. Other keys appear where they apply: `missing[]` (the components or values that fail the row, up to 50), `explained[]` (the name and reason of each component a supplier gave a version reason for), `naKind`, and `reviewGuide` (`how` a person checks or follows up the row, with `docUrl`). A row from the G7 or the US minimum-element list also has `cluster`, `role`, `evidence[]` and `via[]`, and can have `guidance` (`snippet`, the CycloneDX fragment that satisfies it, and `docUrl`).
 
 ### Regulatory crosswalk
 

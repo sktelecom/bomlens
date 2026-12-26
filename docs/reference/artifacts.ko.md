@@ -294,7 +294,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 `metadata.properties`에 씁니다. 별도 파일에 쓰는 두 행은 그 파일의 `metadata.properties`에 씁니다.
 
-| 속성 | 쓰는 곳 | 값 |
+| 속성 | 쓰는 단계 | 값 |
 |---|---|---|
 | `bomlens:undeclared-fields` | 스캔이 생성하는 모든 SBOM | `unknown-to-author`. SBOM이 비워 둔 필드는 작성자가 값을 몰라서 비었다는 뜻으로, 2026년 최소 요소가 요구하는 설명이다 |
 | `bomlens:sbom-supplied` | 받은 SBOM에 `--analyze` | CycloneDX 사본에 `true`. 나중에 이 사본으로 만든 보고서도 받은 SBOM으로 읽는다 |
@@ -310,7 +310,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 ### 컴포넌트 속성
 
-| 속성 | 쓰는 곳 | 값 |
+| 속성 | 쓰는 단계 | 값 |
 |---|---|---|
 | `bomlens:scanoss:files` | `--identify-vendored`, 또는 소스 일치 검토 화면에서 받아들인 소스 | 그 컴포넌트와 일치한 파일 수 |
 | `bomlens:scanoss:match` | 같음 | 일치율. 예: `100%` |
@@ -326,13 +326,13 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `bomlens:malicious` | 악성 패키지 검사(`ENRICH_MALICIOUS=false`로 끔) | 권고에 이름이 오른 컴포넌트에 `true`. `bomlens:malicious:id`, `bomlens:malicious:source`와 함께 붙는다 |
 | `bomlens:staleness:source` | `STALENESS_ENRICH=true` | `deps.dev@<날짜>`. 다른 `bomlens:staleness:*` 값을 가져온 조회 |
 | `bomlens:cpeSource` | CPE 단계 | CPE를 정한 방법. `name-map`(확인한 이름 대응표), `distro-version-strip`(버전에서 배포판 리비전을 뗌), `withheld-kernel-module`(커널 모듈의 CPE를 지움) |
-| `bomlens:cpeUnmapped` | CPE 단계, 신뢰도가 낮은 펌웨어 컴포넌트 | `true`. 일부러 CPE를 붙이지 않았다는 뜻이며, 뒤 단계도 붙이지 않는다 |
+| `bomlens:cpeUnmapped` | 커널 모듈에 대한 CPE 단계(`bomlens:cpeSource`가 `withheld-kernel-module`), 안전한 CPE가 없는 컴포넌트에 대한 버전 문자열 단계, 실행 중인 커널이 아닌 다른 커널용으로 빌드된 커널에 대한 커널 단계(`bomlens:kernelMatch`가 `other-build`), 신뢰도가 낮은 펌웨어 컴포넌트 | `true`. 일부러 CPE를 붙이지 않았다는 뜻이며, 뒤 단계도 붙이지 않는다 |
 
 `bomlens:eol`, `bomlens:malicious`, `bomlens:staleness:*`의 검사 방식은 [보고서 읽는 법](../concepts/reports-explained.ko.md#컴포넌트-지원-종료eol)에 있습니다.
 
 ### 펌웨어, 루트 파일시스템, 바이너리 스캔
 
-| 속성 | 쓰는 곳 | 값 |
+| 속성 | 쓰는 단계 | 값 |
 |---|---|---|
 | `bomlens:versionEvidence` | 버전 문자열, 커널, 릴리스 단계 | 버전을 읽은 파일과 문구 |
 | `bomlens:toolVersion` | 제품의 도구 하나의 버전으로 식별한 제품 | 같은 설치본의 다른 파일이 밝힌 릴리스 버전으로 바꿨을 때 남기는 그 도구의 버전 |
@@ -346,12 +346,12 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 ### AI 모델 스캔
 
-모델 컴포넌트에 씁니다. `--model`은 Hugging Face 모델 스캔, `--model-file`은 모델 파일 스캔, `--resolve-models`는 소스 스캔이 찾은 모델의 조회([위](#hugging-face에서-모델-조회))입니다.
+모델 컴포넌트에 씁니다. 다만 `bomlens:ai:path`와 `bomlens:ai:detectedBy`는 소스 스캔의 MCP 설정 파일과 에이전트 지침 파일 컴포넌트에 씁니다. `--model`은 Hugging Face 모델 스캔, `--model-file`은 모델 파일 스캔, `--resolve-models`는 소스 스캔이 찾은 모델의 조회([위](#hugging-face에서-모델-조회))입니다.
 
-| 속성 | 쓰는 곳 | 값 |
+| 속성 | 쓰는 단계 | 값 |
 |---|---|---|
-| `bomlens:ai:path` | 소스 스캔의 AI 사용 기록 단계 | MCP 설정 파일이나 에이전트 지침 파일의 경로(스캔 루트 기준) |
-| `bomlens:ai:detectedBy` | 같음 | cdxgen이 아니라 BomLens가 직접 찾은 지침 파일에 `bomlens` |
+| `bomlens:ai:path` | 소스 스캔의 AI 사용 기록 단계, MCP 설정 파일이나 에이전트 지침 파일 컴포넌트 | 그 파일의 경로(스캔 루트 기준) |
+| `bomlens:ai:detectedBy` | 같음, 지침 파일 컴포넌트 | cdxgen이 아니라 BomLens가 직접 찾은 파일이면 `bomlens` |
 | `bomlens:ai:resolved` | `--resolve-models` | `huggingface`, `unreadable`, `unreachable`, `not-attempted` |
 | `bomlens:ai:resolvedStatus` | 같음 | `unreadable`과 `unreachable`일 때 허브가 답한 HTTP 상태 |
 | `bomlens:ai:modelSbom` | `--model-sbom` | 모델을 연결한 모델 SBOM 파일의 이름 |
@@ -415,7 +415,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `bomlens:dataset:hashedFiles` | `hashes[]`에 넣은 파일 해시 수 `<기록한 수> of <전체 수>`. 64개까지(Hugging Face) |
 | `bomlens:dataset:signal` | 게시자가 붙인 위험 태그. `content-warning`, `pii`, `sensitive-domain`, `copyright-sensitive` |
 | `bomlens:dataset:visibility` | Hugging Face는 `private` 또는 `gated`, Figshare는 `embargoed` |
-| `bomlens:dataset:unresolved` | 데이터셋을 읽지 못한 이유. `not-readable` 또는 `rate-limited`. 이름과 주소만 알 수 있다 |
+| `bomlens:dataset:unresolved` | 데이터셋을 읽지 못한 이유. `not-readable`, `rate-limited`, `lookup-budget`(`AIBOM_DATASET_MAX_LOOKUPS` 한도에 닿음). 이름과 주소만 알 수 있다 |
 | `bomlens:dataset:sourceDataset` | 카드의 `source_datasets` 값, 적힌 그대로 |
 | `bomlens:dataset:sourceDataset:unverified` | 카드가 ID가 아니라 말로 적은 출처. 읽지 않았다 |
 | `bomlens:dataset:derivedFrom` | 추적한 출처마다 `<관계> <bom-ref>`. 그 출처는 `dependencies[]`에도 있다 |
@@ -494,7 +494,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `declaredFirstPartyNotExempt` | purl이 없는 것으로 센 선언한 자체 개발 컴포넌트 수 |
 | `regulatoryCrosswalk` | 크로스워크 요약. `disclaimer`와, 프레임워크마다 `id`, `title`, `source`, 개수 `total`, `present`, `gap`, `review`, `failed`, 그리고 `elements[]` |
 
-`checks[]`의 행에는 `id`, `label`, `required`(충족하지 못하면 경고가 아니라 실패하는 행), `status`(`pass`, `warn`, `fail`), `detail`, 그리고 값의 출처인 `source`가 있습니다. `source`는 `auto`(SBOM에서 읽음), `inferred`, `declared`, `na`(자동으로 읽을 곳이 없어 사람이 검토함) 가운데 하나입니다. `label_ko`와 `detail_ko`는 한국어 문구입니다. 해당할 때만 붙는 키도 있습니다. `missing[]`(그 행을 통과하지 못한 컴포넌트나 값, 50개까지), `explained[]`(공급사가 버전 사유를 준 컴포넌트마다 이름과 사유), `regulations[]`(크로스워크 참조), `naKind`입니다. G7이나 미국 최소 요소 목록의 행에는 `cluster`, `role`, `evidence[]`, `via[]`가 있고, `guidance`(`snippet`은 그 항목을 채우는 CycloneDX 조각, `docUrl`)와 `reviewGuide`(스캔이 읽을 수 없는 항목을 사람이 확인하는 방법)가 붙을 수 있습니다.
+`checks[]`의 행에는 `id`, `label`, `required`(충족하지 못하면 경고가 아니라 실패하는 행), `status`(`pass`, `warn`, `fail`), `detail`, 그리고 값의 출처인 `source`가 있습니다. `source`는 `auto`(SBOM에서 읽음), `inferred`, `declared`, `na`(자동으로 읽을 곳이 없어 사람이 검토함) 가운데 하나입니다. `label_ko`와 `detail_ko`는 한국어 문구입니다. 크로스워크를 읽으면 모든 행에 크로스워크 참조 `regulations[]`가 있고, 대응하는 것이 없는 행은 빈 배열입니다. 해당할 때만 붙는 키도 있습니다. `missing[]`(그 행을 통과하지 못한 컴포넌트나 값, 50개까지), `explained[]`(공급사가 버전 사유를 준 컴포넌트마다 이름과 사유), `naKind`, `reviewGuide`(사람이 그 행을 확인하거나 후속 조치하는 방법 `how`와 `docUrl`)입니다. G7이나 미국 최소 요소 목록의 행에는 `cluster`, `role`, `evidence[]`, `via[]`가 있고, `guidance`(`snippet`은 그 항목을 채우는 CycloneDX 조각, `docUrl`)가 붙을 수 있습니다.
 
 ### 규제 크로스워크
 
