@@ -15,13 +15,13 @@ The runner of a release knows that release's plan and manifest, so a program tha
 
 ## Installing
 
-From the first release that ships the runner, each final release (`MAJOR.MINOR.PATCH`, not a pre-release tag) puts the package on PyPI with the release's version:
+Since v1.15.1, each final release (`MAJOR.MINOR.PATCH`, not a pre-release tag) puts the package on PyPI with the release's version:
 
 ```bash
 pip install bomlens-runner==<version>
 ```
 
-Each release's notes list the SHA-256 of the published files and the image digests the package names, so a program can pin both. PyPI keeps the first upload of a version, so when a release's images are pushed again the package is published again as `MAJOR.MINOR.PATCH.postN`, with the new digests; the release notes name that version. Before that release, install it from a commit on `main`:
+Each release's notes list the SHA-256 of the published files and the image digests the package names, so a program can pin both. PyPI keeps the first upload of a version, so when a release's images are pushed again the package is published again as `MAJOR.MINOR.PATCH.postN`, with the new digests; the release notes name that version. To try a change that is not released yet, install it from a commit on `main`:
 
 ```bash
 pip install "git+https://github.com/sktelecom/bomlens@<commit>#subdirectory=runner"
@@ -29,7 +29,7 @@ pip install "git+https://github.com/sktelecom/bomlens@<commit>#subdirectory=runn
 
 A package installed from a commit has no release images: give `images` to the command, or `Images.parse(...)` to `RunnerPolicy`.
 
-The command `bomlens-runner` runs one scan from a JSON policy file. A program calls the package instead.
+The command `bomlens-runner` runs one scan from a JSON policy file ([Running from the command line](#running-from-the-command-line)). A program calls the package instead.
 
 ## Running a source scan
 
@@ -61,9 +61,66 @@ print(result.manifest.run_status, result.output_dir)
 | `scan_id` | 1 to 32 lower-case letters, digits or `-`. Names the Jobs and labels them, so a later call with the same id removes what an interrupted one left |
 | `scan_dir` | a folder under the workspace root for this scan. The runner keeps its files in `scan_dir/bomlens/` and replaces that folder |
 | `source` | the source tree, under the workspace root |
-| `on_stage` | called with `prep`, `cdxgen` and `postprocess` before each step. Raising `ScanCancelled` from it stops the scan |
+| `project`, `version` | the project name and version written into the SBOM |
+| `fetch_license` | source scan only: `False` turns cdxgen's online licence lookup off (`FETCH_LICENSE=false`). `True` by default |
+| `target` | image scan only: the image reference to read from its registry |
+| `on_stage` | source scan only: called with `prep`, `cdxgen` and `postprocess` before each step. Raising `ScanCancelled` from it stops the scan |
 | `on_log` | called with `(stage, line)` for every line a container prints (lines over 64 KiB are cut, at most 16 MiB per container). This is the only place container output goes: no exception message holds a line of it, or a path |
 | `cancel` | a function the runner polls; when it returns true, the running container is stopped and removed and `ScanCancelled` is raised |
+
+### What a run returns
+
+`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config` and `image_read_error` as a dictionary.
+
+| Field | Meaning |
+|---|---|
+| `mode` | `source` or `image` |
+| `output_dir` | the folder that holds the output files |
+| `manifest` | the checked result manifest (`EngineResult`), or `None` when the engine wrote none |
+| `plan_status`, `plan_reason` | the execution plan's status and, when it is not `ok`, the reason |
+| `detected_ecosystem` | the ecosystem the plan detected |
+| `source_restored` | whether the source restore ran after a killed stage 1 (`None` when it did not) |
+| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan) or `image` (an image scan) |
+| `dropped_plan_env` | the env names the plan listed that the runner dropped |
+| `caller_config`, `image_read_error` | described above |
+| `contract_version`, `timed_out`, `oom_killed` | read-only properties: the manifest's contract version, and whether any stage timed out or was killed for memory |
+
+A `StageRecord` has `container`, `image`, `started_at` and `ended_at` (UTC), `exit_code`, `oom_killed`, `timed_out`, `cancelled`, `start_error` (why the container could not start) and `evicted` (the reason, when the platform evicted it).
+
+## Running from the command line
+
+`bomlens-runner` takes a subcommand, `source` or `image`, and reads the rest of the setup from a JSON policy file. Both subcommands take `--policy`, `--scan-id`, `--scan-dir`, `--project` and `--version`, all required; `--version` here is the project's version, and `bomlens-runner --version` prints the package's.
+
+```bash
+bomlens-runner source --policy policy.json --scan-id s1 --scan-dir /workspace/s1 \
+    --source /workspace/s1/src --project app --version 1.0
+bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 \
+    --target alpine:3.20 --project alpine --version 3.20
+```
+
+| Option | Meaning |
+|---|---|
+| `--source` | `source` only, required: the source tree, under the workspace root |
+| `--no-fetch-license` | `source` only: the `fetch_license=False` of the Python call |
+| `--target` | `image` only, required: the image reference |
+| `--api`, `--token-file`, `--ca-file` | Kubernetes only: the API address when it is not the in-cluster one (a `kubectl proxy` at `http://127.0.0.1:8001`, for one), a file with a bearer token, and a CA file. The token and CA files are read only together with `--api`. All three are refused when the policy names Docker |
+
+The command prints one JSON object to the standard output: `output_dir` and the fields of `RunResult.as_metadata()`, or `{"error": "<exception name>", "message": "..."}` when the run raised an error. Container output goes to the standard error as `[stage] line`. `SIGTERM` and `SIGINT` cancel the scan like the `cancel` function does. The exit code is 0 when the run succeeded or succeeded degraded, 1 for any other status or when the runner or the policy file raised an error (a policy file that cannot be read, a key the runner does not know, an unreadable token file), and 2 for a command-line usage error such as a missing required option.
+
+The policy file holds every field of [the policy](#the-policy) as JSON, plus the backend options in a `kubernetes` object (or a `docker` object, which selects Docker). A key the runner does not know, such as a misspelled field, is refused with `PolicyError` and does not start a scan. `workspace` and `trivy_db` are `{"name": ..., "local_root": ...}`; the claim names are copied into the `kubernetes` object when it does not name them. `images` can be left out when the package comes from a release: it then names the release's images. A minimal policy for Kubernetes:
+
+```json
+{
+  "workspace": {"name": "pvc-workspace", "local_root": "/workspace"},
+  "trivy_db": {"name": "pvc-trivy", "local_root": "/trivy"},
+  "uid": 1000, "gid": 1000,
+  "kubernetes": {"namespace": "scan", "fs_group": 1000},
+  "caller_mounts": {
+    "maven-settings": {"secret": {"name": "scan-maven", "key": "settings.xml"}},
+    "cache-maven": "/workspace/cache/m2"
+  }
+}
+```
 
 ## The policy
 
@@ -74,9 +131,12 @@ The runner never reads its own environment for a container. Each value a contain
 | `images` | the engine image and, when used, the `deep_license` and `deep_cve` images, each as `repository:tag@sha256:...`. `latest` and an image without a digest are refused |
 | `workspace`, `trivy_db` | the claim name and where this process sees it. Every path the runner mounts must be under `workspace.local_root` with no symbolic link in it |
 | `grype_db` | optional, with `deep_cve`: a volume holding a grype database, mounted read-only in stage 2 in place of the image's own, for a network that cannot download one. It is the folder `grype db update` writes (`GRYPE_DB_CACHE_DIR`), and must be readable by `uid` (`chmod -R a+rX`, since grype creates it for its owner only). `grype_db_subpath` names a folder inside it |
+| `trivy_db_subpath` | optional: a folder inside the `trivy_db` volume that holds the database |
 | `stage1_repositories`, `stage1_image_prefix` | where the stage 1 image may come from (`ghcr.io/cdxgen/` by default). A mirror prefix replaces the default and is passed to `MODE=PLAN` as `CDXGEN_IMAGE_PREFIX` |
 | `limits`, `timeouts` | memory, CPU and `/tmp` size per container; the time limit of each container and of an image pull. Stage 1 installs Python requirements under `/tmp`, so a project that pulls large wheels (torch with its CUDA libraries) can need far more than the 8 GiB default `tmp_bytes`; past it, Kubernetes evicts stage 1 and the SBOM records `disk-space`. `mount` (120 seconds by default) is how long a stage 1 with a Secret in `caller_mounts` waits on Kubernetes for its volumes ([settings files from a Secret](#settings-files-from-a-secret)); like the other limits it takes 10 to 21600 seconds |
 | `uid`, `gid` | the user the plan, stage 2 and image containers run as, and `HOST_UID`/`HOST_GID` for the files stage 1 writes. Give the runner's own user: the files it writes for the containers are readable by their owner only |
+| `read_only_root`, `stage1_read_only_root` | whether the containers (stage 1 for the second) run with a read-only root file system. Both are `True` by default |
+| `root_capabilities` | the capabilities the containers that run as root keep after every other one is dropped: `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID` by default |
 | `stage1_env`, `stage2_env`, `image_env` | values for each container, by name. A name the runner sets itself, or one the container does not take, is refused. A value can be a `SecretRef` to a Kubernetes Secret key, so it is never written into a Job; `NVD_API_KEY`, `TRIVY_USERNAME`, `TRIVY_PASSWORD`, `TRIVY_REGISTRY_TOKEN` and a proxy address with a user name or password are taken only that way |
 | `stage1_env` registry settings | for a network that reaches only a package mirror, stage 1 also takes `MVNW_REPOURL` (the repository a project's Maven wrapper downloads Maven from), `NPM_CONFIG_REGISTRY` (or `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER`, `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_TRUSTED_HOST`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX`, `CARGO_REGISTRY_DEFAULT`, `CARGO_REGISTRIES_<name>_INDEX` and `_PROTOCOL`, `BUNDLE_MIRROR__RUBYGEMS__ORG`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`, `GOINSECURE`, besides `GOPROXY` and `GOSUMDB`. It also takes the addresses where the registry licence lookup asks for licences: `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL` and `GITHUB_API_URL`. Stage 1 first asks the address of every ecosystem in the tree once, and turns the lookup off for all of them when one gives no HTTP answer at all; an error status such as 404 counts as an answer. So a tree with npm and Python packages needs `PYPI_URL` as well as `NPM_URL` when the public registries cannot be reached. cdxgen sends up to 16 lookups at a time, with no gap, to a registry address it has no built-in limit for, such as an in-house repository manager, so several scans at once can reach that server's request limit; lower the number of scans that run at the same time when it does. The runner passes them whether or not the execution plan lists them. A value with a user name or password is taken only as a `SecretRef`. Maven and Gradle mirrors are set with the `maven-settings` and `gradle-*` roles of `caller_mounts`, and a registry login for npm and pnpm with `npm-userconfig` |
 | `extra_ca_file` | a PEM file of extra CA certificates under the workspace volume, for a proxy that inspects TLS. An image scan, and stage 1 and stage 2 of a source scan, mount it read-only and set `BOMLENS_EXTRA_CA_CERTS` to it. An image scan also takes `BOMLENS_TRIVY_DB_MAX_AGE_DAYS` in `image_env`, for a network that only reaches an old copy of the Trivy database |
@@ -165,6 +225,18 @@ The runner creates Jobs only. What the cluster provides:
 - Pod settings the cluster needs, in the policy's `kubernetes` object: `service_account`, `image_pull_secrets`, `node_selector`, `tolerations`, `priority_class`, `fs_group` and `host_aliases` (a list of `{"ip": ..., "hostnames": [...]}`, added to every Pod).
 - NetworkPolicies selected by the labels below. The runner does not create them, so it needs no permission on them.
 
+`KubernetesOptions` has these fields besides the Pod settings above and `namespace`, `workspace_claim`, `trivy_db_claim` and `grype_db_claim` (the policy file fills the claims from `workspace`, `trivy_db` and `grype_db`):
+
+| Option | Meaning |
+|---|---|
+| `request_cpu`, `request_memory` | the resource requests of every container (`100m` and `512Mi` by default); the limits come from the policy's `limits` |
+| `ttl_after_finished` | seconds before a finished Job is deleted by Kubernetes (600) |
+| `poll_interval` | seconds between status checks (1) |
+| `delete_grace` | seconds a Pod gets to stop when its Job is deleted (30) |
+| `log_grace` | seconds the runner waits for the last log lines of a finished container (60) |
+| `api_patience` | seconds the runner keeps asking when the Kubernetes API gives no answer, before it gives up with `BackendUnavailable` (120) |
+| `reset_ownership` | `True` (default) runs a short container once at the end of a source scan, also after a failure or a cancel, that hands the output and source files back to `uid`:`gid`. It does not run when the policy has no `uid` |
+
 | Label | Values |
 |---|---|
 | `app.kubernetes.io/part-of` | `bomlens-engine` |
@@ -179,6 +251,8 @@ CI runs the runner against a [kind](https://kind.sigs.k8s.io/) cluster with the 
 ## Docker setup
 
 `DockerBackend` runs the same containers through the `docker` CLI, on the daemon `DOCKER_HOST` names. A socket proxy that allows only the container and image endpoints is enough: the runner uses `version`, `image inspect`, `pull`, `create`, `inspect`, `start`, `logs`, `kill`, `rm` and `ps`.
+
+`read_secret` stands for your own function that returns a Secret's value.
 
 ```python
 from bomlens_runner.docker import DockerBackend, DockerOptions
@@ -201,6 +275,9 @@ backend = DockerBackend(DockerOptions(
 | `worker_container` | the worker's container, to read its networks. By default the runner inspects its `HOSTNAME` when it runs in a container |
 | `instance_labels` | labels every container gets, and that scope the removal of an earlier attempt's containers to this installation |
 | `secrets` | turns a `SecretRef` into its value when a container is created |
+| `exit_grace` | seconds the runner waits for a container to stop, before it kills it and again after (30) |
+| `reset_ownership` | `True` (default) runs a short container once at the end of a source scan, also after a failure or a cancel, that hands the output and source files back to `uid`:`gid`. It does not run when the policy has no `uid` |
+| `docker` | the docker CLI to run (`docker` by default) |
 
 A container's values never reach a command line or the docker CLI's environment: they are written to an env file readable by its owner only, which is removed once the container is created. After a container is created, the mounts and settings the daemon recorded are compared with the ones asked for, and a container that differs is removed without being started. Every container has `--security-opt no-new-privileges`, `--cap-drop ALL` (and the root capabilities for the root containers), memory with no extra swap, a CPU and process limit, a read-only root (stage 1 unless `stage1_read_only_root` is off), `--network none` unless it has the `egress` label, and a `bomlens.engine/deadline` label with the time after which it may be removed. Named volumes are mounted with `volume-nocopy`. `/tmp` is a fresh workspace folder. When `run` returns, the container has been removed, or `ContainerStillRunning` is raised.
 
@@ -212,7 +289,11 @@ CI runs the Docker backend on the runner's daemon (`tests/test-engine-runner-doc
 
 When the process that calls the runner is killed (`SIGKILL`, a hard time limit), the runner's own removal never runs and the container it was following stays. A later call with the same `scan_id` removes it; for the others, a program can clean up on a schedule:
 
+`scan_has_ended` stands for your own function that tells whether a scan id is finished. The example needs `import time`.
+
 ```python
+import time
+
 for c in backend.list_engine_containers():
     if c.deadline is None or c.deadline < time.time() or scan_has_ended(c.scan_id):
         backend.remove_engine_container(c.name)

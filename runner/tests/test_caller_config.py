@@ -15,7 +15,7 @@ from unittest import mock
 from _support import ENGINE, FakeBackend, Workspace, manifest, write_output
 
 from bomlens_runner import backend as b
-from bomlens_runner.cli import load_policy
+from bomlens_runner.cli import load_policy, main as cli_main
 from bomlens_runner.docker import DockerBackend, DockerOptions
 from bomlens_runner.errors import ContractError, PolicyError
 from bomlens_runner.manifest import parse_manifest
@@ -208,6 +208,48 @@ class Masking(Base):
             f.write_text(json.dumps(dict(base, require_caller_config="yes")))
             with self.assertRaises(PolicyError):
                 load_policy(f)
+
+    def test_policy_file_reads_root_capabilities_and_refuses_unknown_keys(self):
+        base = {"images": {"engine": ENGINE},
+                "workspace": {"name": "w", "local_root": "/w"}, "kubernetes": {"namespace": "scan"}}
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.json"
+            f.write_text(json.dumps(dict(base, root_capabilities=["CHOWN", "FOWNER"])))
+            self.assertEqual(load_policy(f)[0].root_capabilities, ("CHOWN", "FOWNER"))
+            f.write_text(json.dumps(base))
+            self.assertEqual(load_policy(f)[0].root_capabilities,
+                             ("CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"))
+            f.write_text(json.dumps(dict(base, root_capabilities=["SYS_ADMIN"])))
+            with self.assertRaises(PolicyError):
+                load_policy(f)
+            f.write_text(json.dumps(dict(base, root_capabilites=["CHOWN"])))
+            with self.assertRaises(PolicyError) as caught:
+                load_policy(f)
+            self.assertIn("root_capabilites", str(caught.exception))
+
+    def test_policy_and_command_errors_are_runner_errors_not_tracebacks(self):
+        base = {"images": {"engine": ENGINE},
+                "workspace": {"name": "w", "local_root": "/w"}, "kubernetes": {"namespace": "scan"}}
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.json"
+            for bad in (dict(base, limits={"memory": 1}), dict(base, timeouts={"nope": 1}),
+                        dict(base, trivy_db={"local_root": "/t"}), dict(base, limits=3), dict(base, root_capabilities=[1]),
+                        dict(base, images="ghcr.io/x")):
+                f.write_text(json.dumps(bad))
+                with self.assertRaises(PolicyError):
+                    load_policy(f)
+            f.write_text("[]")
+            with self.assertRaises(PolicyError):
+                load_policy(f)
+            f.write_text(json.dumps(base))
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out):
+                code = cli_main(["source", "--policy", str(f), "--scan-id", "s1", "--scan-dir", "/w/s1",
+                                 "--source", "/w/s1/src", "--project", "p", "--version", "1",
+                                 "--api", "http://127.0.0.1:1", "--token-file", str(Path(d) / "missing")])
+            self.assertEqual(code, 1)
+            doc = json.loads(out.getvalue())
+            self.assertEqual(doc["error"], "PolicyError")
 
     def test_a_value_split_by_the_backend_read_size_is_masked(self):
         # A line longer than one read (64 KiB) with the secret across the

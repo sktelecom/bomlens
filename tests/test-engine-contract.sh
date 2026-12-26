@@ -1024,6 +1024,16 @@ for lang in rust go ruby java "java '$J24SRC'" "java '$J25SRC'" "java '$WORK/pla
     jq -e --arg i "${img%:*}" --arg t "${img##*:}" '.tag == $t and (.digests[$i] // "" | startswith("sha256:"))' \
         "$ROOT_DIR/docker/lib/cdxgen-images.json" >/dev/null || missing="$missing $img"
 done
+# The language list above is fixed, so a language added to img_for_lang later
+# would pass unchecked. Read the case labels of img_for_lang itself and check
+# every one of them too.
+derived="$(awk '/^img_for_lang\(\)/,/^}/' "$ROOT_DIR/docker/lib/source-detect.sh" | sed -n 's/^ *\([a-z0-9_|-][a-z0-9_|-]*\)).*/\1/p' | tr '|' '\n' | grep -v '^$')"
+[ "$(printf '%s\n' $derived | wc -l | tr -d ' ')" -ge 9 ] || missing="$missing (could not read the img_for_lang case labels)"
+for lang in $derived; do
+    img="$(bash -c ". '$ROOT_DIR/docker/lib/source-detect.sh' >/dev/null 2>&1; img_for_lang $lang")"
+    jq -e --arg i "${img%:*}" --arg t "${img##*:}" '.tag == $t and (.digests[$i] // "" | startswith("sha256:"))' \
+        "$ROOT_DIR/docker/lib/cdxgen-images.json" >/dev/null || missing="$missing $img"
+done
 [ -z "$missing" ] && pass "cdxgen-images.json pins every image img_for_lang returns, at CDXGEN_TAG" \
     || fail "no pinned digest for:$missing (run scripts/update-cdxgen-digests.sh)"
 [ "$(printf '%s\n' $seen | grep -cE 'cdxgen-(temurin-)?java[0-9]+$' | tr -d ' ')" -eq 6 ] \
