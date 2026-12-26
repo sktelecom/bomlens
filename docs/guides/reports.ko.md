@@ -83,8 +83,8 @@ SBOM의 `components[].licenses` 정보를 모아 라이선스별로 컴포넌트
 $SBOM --project "MyApp" --version "1.0.0" --notice --generate-only
 ```
 
-- `_NOTICE.txt` — 배포물에 동봉하기 좋은 표준 텍스트.
-- `_NOTICE.html` — 브라우저로 보기 좋은 형식. 모든 패키지 메타데이터는 HTML escape되어 안전합니다.
+- `_NOTICE.txt`: 배포물에 동봉하기 좋은 표준 텍스트.
+- `_NOTICE.html`: 브라우저로 보기 좋은 형식. 모든 패키지 메타데이터는 HTML escape되어 안전합니다.
 - 라이선스 정보가 없는 컴포넌트는 `NOASSERTION`으로 분류됩니다.
 
 라이선스 정규화와 전문 번들 동작은 [보고서 읽는 법](../concepts/reports-explained.ko.md)을 참고하세요.
@@ -106,9 +106,9 @@ Components (1):
 $SBOM --project "MyApp" --version "1.0.0" --security --generate-only
 ```
 
-- `_security.json` — Trivy 원본 JSON. CI나 기계 처리용.
-- `_security.md` — severity별 집계 표와 CVE 목록. PR/이슈에 붙이기 좋습니다.
-- `_security.html` — severity 배지와 표가 포함된 시각적 보고서.
+- `_security.json`: Trivy 원본 JSON. CI나 기계 처리용.
+- `_security.md`: severity별 집계 표와 CVE 목록. PR/이슈에 붙이기 좋습니다.
+- `_security.html`: severity 배지와 표가 포함된 시각적 보고서.
 
 보고서만으로는 스캔이 실패하지 않습니다. 취약점으로 실패시키려면 `--fail-on vulnerability=high`(또는 `critical`, `medium`, `low`)를 더합니다. 그 심각도 이상이 있으면 종료 코드 4, 판정할 수 없으면 5로 끝납니다([종료 코드](../reference/cli.ko.md#종료-코드), [CI/CD](ci-cd.ko.md)).
 
@@ -195,7 +195,7 @@ SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<version> $SBOM --ui
 $SBOM --project "MyApp" --version "1.0.0" --license Apache-2.0 --all --generate-only
 ```
 
-선언한 값은 SBOM 루트 컴포넌트에 기록되고, 오픈소스 위험 보고서에 충돌 절이 생깁니다. SBOM에 이미 있는 루트 라이선스(공급사가 선언한 값)는 덮어쓰지 않습니다. 저작권 파일에 라이선스를 여럿 적은 Debian 패키지는 모두 적용되는 것으로 읽어 가장 호환되지 않는 라이선스가 판정을 정하고, 규칙이 없는 라이선스가 있으면 그 패키지는 `unknown`이 됩니다. Debian의 `MIT-X11`은 permissive로 분류합니다. 판정을 읽는 방법은 [보고서 읽는 법](../concepts/reports-explained.ko.md#배포-라이선스-충돌)을 참고하세요.
+선언한 값은 SBOM 루트 컴포넌트에 기록되고, 오픈소스 위험 보고서에 충돌 절이 생깁니다. SBOM에 이미 있는 루트 라이선스(공급사가 선언한 값)는 덮어쓰지 않습니다. 저작권 파일에 라이선스를 여럿 적은 Debian 패키지는 모두 적용되는 것으로 읽어 가장 호환되지 않는 라이선스가 판정을 정하고, 규칙이 없는 라이선스가 있으면 그 패키지는 `unknown`이 됩니다(다른 라이선스가 호환되지 않으면 `incompatible`). Debian의 `MIT-X11`은 permissive로 분류합니다. 판정을 읽는 방법은 [보고서 읽는 법](../concepts/reports-explained.ko.md#배포-라이선스-충돌)을 참고하세요.
 
 ---
 

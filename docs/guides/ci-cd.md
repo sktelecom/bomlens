@@ -127,7 +127,7 @@ generate-sbom:
       - "*/*_security.*"
 ```
 
-With `docker:dind`, only paths under the project directory can be mounted into the scan: the daemon runs in another container and shares just the builds directory with the job. That is why the CLI is unpacked under `$CI_PROJECT_DIR` (the scan mounts files from its own folder) and `--exclude .bomlens` keeps that folder out of the SBOM. Settings files such as `~/.m2/settings.xml` in the job container are not visible to the daemon either. To pass one, write it under the project directory and point `HOME` there for the scan: put `.m2/settings.xml` in `$CI_PROJECT_DIR/.bomlens/home` and run the command with `HOME="$CI_PROJECT_DIR/.bomlens/home"`.
+With `docker:dind`, only paths under the project directory can be mounted into the scan: the daemon runs in another container and shares just the builds directory with the job. That is why the CLI is unpacked under `$CI_PROJECT_DIR` (the scan mounts files from its own folder) and `--exclude .bomlens` keeps that folder out of the SBOM. Settings files such as `~/.m2/settings.xml` in the job container are not visible to the daemon either. To pass one, write it under the project directory and point `HOME` there for the scan: put `.m2/settings.xml` in `$CI_PROJECT_DIR/.bomlens/home` and run the command with `DOCKER_CONFIG="$HOME/.docker" HOME="$CI_PROJECT_DIR/.bomlens/home"` in front of it. The shell expands `$HOME` in `DOCKER_CONFIG` before the new `HOME` applies, so the Docker client keeps reading its `docker login` credentials from the old home. The file named by `SBOM_EXTRA_CA_CERTS` must also be under the project directory, because it is bind-mounted and a path the daemon cannot see makes the scan fail.
 
 ## Declared components in CI
 

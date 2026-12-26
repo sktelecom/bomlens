@@ -80,7 +80,7 @@ cosign verify-attestation --type cyclonedx "ghcr.io/sktelecom/bomlens:${VERSION#
   | head -1 | jq -r '.payload | @base64d | fromjson | .predicate' > bomlens-image.cdx.json
 ```
 
-The opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`, `bomlens-deep-license`) are signed and carry their SBOM the same way. Put their name in place of `bomlens` in both commands.
+The opt-in images (`bomlens-firmware`, `bomlens-aibom`, `bomlens-deep-cve`, `bomlens-deep-license`) are signed and carry their SBOM the same way. In the image reference, replace `ghcr.io/sktelecom/bomlens` with `ghcr.io/sktelecom/bomlens-firmware` (and so on); keep `--certificate-identity-regexp` as it is.
 
 You can then run BomLens on its own image's SBOM: `bomlens.sh --analyze bomlens-image.cdx.json --project bomlens-image --version "${VERSION#v}"`.
 

@@ -31,7 +31,7 @@ cd /path/to/your-project
 
 On Windows, use `scripts\bomlens.bat` (Git Bash) or run as-is under WSL2. Installation is in [First scan](../start/first-scan.md).
 
-When it finishes, open `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html` and `MyApp_1.0.0/MyApp_1.0.0_security.html` to check the results right away — each run's files land together in that `MyApp_1.0.0/` subfolder. See below for the detailed options.
+When it finishes, open `MyApp_1.0.0/MyApp_1.0.0_NOTICE.html` and `MyApp_1.0.0/MyApp_1.0.0_security.html` to check the results right away. Each run's files land together in that `MyApp_1.0.0/` subfolder. See below for the detailed options.
 
 ---
 
@@ -83,8 +83,8 @@ Gathers the `components[].licenses` information from the SBOM and generates a no
 $SBOM --project "MyApp" --version "1.0.0" --notice --generate-only
 ```
 
-- `_NOTICE.txt` — standard text, good to ship with the distribution.
-- `_NOTICE.html` — a browser-friendly format. All package metadata is HTML-escaped and safe.
+- `_NOTICE.txt`: standard text, good to ship with the distribution.
+- `_NOTICE.html`: a browser-friendly format. All package metadata is HTML-escaped and safe.
 - Components with no license information are classified as `NOASSERTION`.
 
 For license normalization and full-text bundling behavior, see [What the reports mean](../concepts/reports-explained.md).
@@ -106,9 +106,9 @@ Scans the generated SBOM with Trivy and reports known vulnerabilities (CVEs). Tr
 $SBOM --project "MyApp" --version "1.0.0" --security --generate-only
 ```
 
-- `_security.json` — raw Trivy JSON. For CI or machine processing.
-- `_security.md` — a per-severity tally table and CVE list. Good to attach to a PR or issue.
-- `_security.html` — a visual report with severity badges and tables.
+- `_security.json`: raw Trivy JSON. For CI or machine processing.
+- `_security.md`: a per-severity tally table and CVE list. Good to attach to a PR or issue.
+- `_security.html`: a visual report with severity badges and tables.
 
 The report alone does not fail the scan. To fail it on findings, add `--fail-on vulnerability=high` (or `critical`, `medium`, `low`): the scan exits 4 when a finding at that severity or worse is found and 5 when it cannot be judged ([Exit codes](../reference/cli.md#exit-codes), [CI/CD](ci-cd.md)).
 
@@ -138,7 +138,7 @@ $SBOM --project "MyApp" --version "1.0.0" --deep-cve --generate-only
 
 - `--deep-cve` implies `--security`. The extra findings merge into the same security report (`_security.json/.md/.html`), tagged with their `nvd:cpe` source.
 - The scan runs on the opt-in `ghcr.io/sktelecom/bomlens-deep-cve` image, with the same release tag as the scanner image, which bundles grype and its database; it is pulled automatically when the flag is set (override with `SBOM_DEEP_CVE_IMAGE`). It applies to the base-image modes (source, image, binary, rootfs, SBOM analysis); a firmware or AI-model scan prints a warning and runs without grype, since neither produces package purls for it to match. A source scan runs its post-processing step (where the security report is made) on the deep-cve image; when that image cannot be pulled (offline, or `SBOM_PULL=never`), the source scan goes on without the grype match, says so, and records the `deep-cve` step as skipped in `bomlens-result.json`. So it does when `SBOM_SCANNER_IMAGE` is a local build with no registry path (`bomlens:dev`), a version before 1.13.2 or not a BomLens image name, and `SBOM_DEEP_CVE_IMAGE` is not set: no deep-cve image of that build is known, so post-processing stays on the image you named. If that image has grype (built with `SBOM_DEEP_CVE=true`), the match runs there and is recorded as it came out. The deep-cve image has no scancode, so with `--deep-license` as well the licence scan runs first in the deep-license image and the post-processing step then runs on the deep-cve image: the run writes both `_scancode.json` and `_security_grype.json`. The web UI does the same when it runs from the deep-license image. A first use pulls each opt-in image once, with docker's progress shown; a pull that prints nothing for two minutes is stopped and the scan goes on without that image.
-- In the web UI (and the desktop app), the same option is the **Deep CVE matching (NVD CPE)** toggle in the scan options. It is offered on every scan mode that uses the base image — source, Docker image, rootfs, build artifact, and SBOM upload — and hidden only for firmware and AI-model scans, matching the CLI. Turning it on switches the security report on too, and the deep-cve image downloads once on first use, either as a sibling container or in-process if the UI itself was launched from that image.
+- In the web UI (and the desktop app), the same option is the **Deep CVE matching (NVD CPE)** toggle in the scan options. It is offered on every scan mode that uses the base image (source, Docker image, rootfs, build artifact, and SBOM upload) and hidden only for firmware and AI-model scans, matching the CLI. Turning it on switches the security report on too, and the deep-cve image downloads once on first use, either as a sibling container or in-process if the UI itself was launched from that image.
 - CPE matching is looser than PURL matching, because NVD version ranges can be recorded coarsely. By default the scan stays offline: such findings are kept and marked **version-unverified** in the report (a dagger with a footnote) and in the web UI's vulnerability table (a "Version unverified" label), so a reader knows which rows may be loose-version false positives. To tighten them, set `SECURITY_NVD_VERIFY=true` with an `NVD_API_KEY`: each finding is then checked against the live NVD version range and out-of-range false positives are dropped. The verification needs network access and adds minutes.
 - NVD files some libraries under one product for all their language implementations: every Thrift binding is `apache:thrift`, so a CPE match on the Java `libthrift` also returns CVEs that affect only the Go, npm, Python or Rust library. When the GitHub Advisory Database names only another language's package for such a CVE, the finding on `pkg:maven/org.apache.thrift/libthrift` is marked **another language's implementation** (a section sign with a footnote that names the advisory and its ecosystems; in the web UI, an "Other-language implementation" label), and `_security.json` carries `bomlens:otherLanguage` (`advisory`, `ecosystems`, `source`, `checked`) on it. The finding is not removed and its severity and the counts are unchanged. A CVE with no GitHub advisory is not marked. The list is the file `other-language-cves.json` in the image, so no lookup is made during the scan.
 - For an OS package (rootfs or image scan), the component's `cpe` carries the plain upstream version; the distro's own package revision (a Debian `+deb12u3`, an RPM `.el9`, an Alpine `-r0`, ...) stays only in its `purl` and `version`. A distro that has already backported a fix keeps the same upstream version in its CPE, so a `--deep-cve` match against NVD's version range can still flag that CVE even though the installed package is patched. The base security report above, which matches by PURL and OS context, already knows the distro's own advisory state and is the one to trust for an OS package's real vulnerability status; read a `--deep-cve` finding on an OS package the same way as a version-unverified one, as a lead to check rather than a final verdict.
@@ -189,13 +189,13 @@ Additional output: `MyApp_1.0.0_scancode.json`
 
 ## Outbound-license conflicts (`--license`)
 
-Declares the license you distribute under, so each dependency can be judged against it. A source scan cannot infer this — cdxgen leaves the root license empty for maven and gradle trees — so without the flag no verdict is produced.
+Declares the license you distribute under, so each dependency can be judged against it. A source scan cannot infer this, because cdxgen leaves the root license empty for maven and gradle trees, so without the flag no verdict is produced.
 
 ```bash
 $SBOM --project "MyApp" --version "1.0.0" --license Apache-2.0 --all --generate-only
 ```
 
-The value is recorded on the SBOM's root component, and the risk report gains a conflict section. An existing root license, such as a supplier SBOM's own declaration, is never replaced. A Debian package whose copyright file names several licenses is read as all of them applying, so the least compatible one decides, and a license with no rule makes the package `unknown`. Debian's `MIT-X11` counts as permissive. For how to read the verdicts see [What the reports mean](../concepts/reports-explained.md#outbound-license-conflicts).
+The value is recorded on the SBOM's root component, and the risk report gains a conflict section. An existing root license, such as a supplier SBOM's own declaration, is never replaced. A Debian package whose copyright file names several licenses is read as all of them applying, so the least compatible one decides, and a license with no rule makes the package `unknown`, unless another of its licenses is incompatible. Debian's `MIT-X11` counts as permissive. For how to read the verdicts see [What the reports mean](../concepts/reports-explained.md#outbound-license-conflicts).
 
 ---
 

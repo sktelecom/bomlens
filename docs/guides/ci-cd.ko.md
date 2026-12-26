@@ -126,7 +126,7 @@ generate-sbom:
       - "*/*_security.*"
 ```
 
-`docker:dind`에서는 프로젝트 디렉터리 아래의 경로만 스캔에 마운트할 수 있습니다. 데몬이 다른 컨테이너에서 돌며 작업과는 빌드 디렉터리만 공유하기 때문입니다. 그래서 CLI를 `$CI_PROJECT_DIR` 아래에 풀고(스캔이 CLI 폴더의 파일을 마운트합니다) `--exclude .bomlens`로 그 폴더를 SBOM에서 뺍니다. 작업 컨테이너의 `~/.m2/settings.xml` 같은 설정 파일도 데몬에는 보이지 않습니다. 설정 파일을 넘기려면 프로젝트 디렉터리 아래에 두고 스캔할 때만 `HOME`을 그쪽으로 지정합니다. `$CI_PROJECT_DIR/.bomlens/home`에 `.m2/settings.xml`을 두고 명령을 `HOME="$CI_PROJECT_DIR/.bomlens/home"`로 실행하세요.
+`docker:dind`에서는 프로젝트 디렉터리 아래의 경로만 스캔에 마운트할 수 있습니다. 데몬이 다른 컨테이너에서 돌며 작업과는 빌드 디렉터리만 공유하기 때문입니다. 그래서 CLI를 `$CI_PROJECT_DIR` 아래에 풀고(스캔이 CLI 폴더의 파일을 마운트합니다) `--exclude .bomlens`로 그 폴더를 SBOM에서 뺍니다. 작업 컨테이너의 `~/.m2/settings.xml` 같은 설정 파일도 데몬에는 보이지 않습니다. 설정 파일을 넘기려면 프로젝트 디렉터리 아래에 두고 스캔할 때만 `HOME`을 그쪽으로 지정합니다. `$CI_PROJECT_DIR/.bomlens/home`에 `.m2/settings.xml`을 두고 명령 앞에 `DOCKER_CONFIG="$HOME/.docker" HOME="$CI_PROJECT_DIR/.bomlens/home"`을 붙여 실행하세요. 셸은 새 `HOME`이 적용되기 전에 `DOCKER_CONFIG`의 `$HOME`을 풀므로, Docker 클라이언트는 `docker login` 인증 정보를 이전 홈에서 계속 읽습니다. `SBOM_EXTRA_CA_CERTS`가 가리키는 파일도 프로젝트 디렉터리 아래에 있어야 합니다. 이 파일은 바인드 마운트되므로 데몬이 볼 수 없는 경로이면 스캔이 실패합니다.
 
 ## CI에서 선언 구성요소 사용
 

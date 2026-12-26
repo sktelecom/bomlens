@@ -106,7 +106,7 @@ $SBOM --project team3-dev --version 1.0.0 --all --deep-license --identify-vendor
 
 - Dependencies declared in Conan's `conanfile.txt` or `conan.lock`, and the package names in CMake files (`find_package`), appear in the SBOM. For `conanfile.txt` the packages its recipes require are added too when Conan Center is reachable, and build tools (`[tool_requires]`) are left out; commit a `conan.lock` for a reproducible result ([C/C++ (Conan)](../reference/ecosystems.md#cc-conan)). vcpkg's `vcpkg.json` and Conan's `conanfile.py` are not read: when a dependency they declare is in no component, the result is partial with the reason `manifest-not-read`, which names the manifest and the dependencies. List them with their versions in `sbom-declared.cdx.json` at the project root ([declared components](declared-components.md)), or commit a `conan.lock` beside `conanfile.py`, and scan again.
 - Pure CMake/Make sources have no manager metadata, so the SBOM can be sparse. Enrich license headers of your own source with `--deep-license` (the post-process step runs on the `ghcr.io/sktelecom/bomlens-deep-license` image, which carries ScanCode and is pulled automatically; when it cannot be pulled, the scan runs on the base image without the license scan, warns, and records the step as `skipped` (`fallback`) in the result manifest), and analyze build output (a staging/rootfs with installed libraries) separately with `$SBOM --target <build-dir> --all --generate-only` (syft). For a full server SBOM workflow (OS rootfs, application, and static-link dependencies as separate layers), see the [server SBOM guide](server-delivery.md). For network equipment that ships a Linux distribution with your own daemons on top, see the [Linux device SBOM guide](linux-device.md). In the web UI, `--deep-license` is the **Per-file license scan** toggle in the Result quality group, offered only when the UI itself runs from the deep-license image (`SBOM_SCANNER_IMAGE=ghcr.io/sktelecom/bomlens-deep-license:<version> $SBOM --ui`, see [Deep license detection](reports.md#deep-license-detection---deep-license)); it scans your own source files (`/src`), not the declared dependencies, and is slow, so turn it on only when you need per-file license detection.
-- When the source has no package manager (plain Make/CMake) and bundles open source copied straight into the tree — common for embedded and firmware sources — `--identify-vendored` is strongly recommended. Without it the SBOM stays sparse and misses the bundled libraries; with it they are detected as named components with CPEs, so the risk report can match CVEs. See [Identify bundled open source](identify-vendored.md). BomLens also nudges you toward this option automatically when it detects this situation.
+- When the source has no package manager (plain Make/CMake) and bundles open source copied straight into the tree (common for embedded and firmware sources), `--identify-vendored` is strongly recommended. Without it the SBOM stays sparse and misses the bundled libraries; with it they are detected as named components with CPEs, so the risk report can match CVEs. See [Identify bundled open source](identify-vendored.md). BomLens also nudges you toward this option automatically when it detects this situation.
 - Even without a package manager, the risk report is still generated, aggregating licenses and vulnerabilities of detected components.
 
 **Deliverables**: notice, SBOM, risk report, conformance check report (four)
@@ -139,11 +139,11 @@ $SBOM --project team5-image --version 1.0.0 \
 ```
 
 - Configure the build to emit an SBOM (add `INHERIT += "create-spdx-3.0"` and `INHERIT += "vex"` to `conf/local.conf`) and you get the most out of it. Without it, BomLens still reads what the build wrote by default. See the [Yocto build SBOM guide](yocto.md) for the SPDX-version compatibility table and what happens when a build produced no SPDX at all.
-- The image SBOM under `tmp/deploy/images/<machine>/` is analyzed — not the build tree, which holds sysroots and native build tools that never ship in the image.
+- The image SBOM under `tmp/deploy/images/<machine>/` is analyzed, not the build tree, which holds sysroots and native build tools that never ship in the image.
 - The component list is the packages installed in the image, and vulnerabilities carry the verdicts the build itself made (patched by a recipe, judged not applicable, or still open). Only the open ones count as findings.
 - Components get the upstream repository purl for the projects the [firmware guide](firmware.md#upstream-repository-purl) lists. A build that wrote only SPDX 2.2 carries no build verdicts, so with `--security` its CPEs are matched against the NVD CPE index in the image instead; SPDX 2.2 does not record which CVEs a recipe patched, so these findings can include CVEs the recipe already patched. SPDX 3.0 records it.
 - If several machines or images were built, the newest SBOM is analyzed and every candidate is listed in the log; pass `--analyze <file>` to choose a different one.
-- In the web UI, pick the folder with the **Choose folder** input (mount it with `--ui --mount ~/poky/build`, or use Add folder in the desktop app) — the same detection runs there.
+- In the web UI, pick the folder with the **Choose folder** input (mount it with `--ui --mount ~/poky/build`, or use Add folder in the desktop app); the same detection runs there.
 - For the full behavior and its limits, see the [Yocto build SBOM guide](yocto.md).
 
 **Deliverables**: notice, SBOM, risk report, conformance check report
@@ -166,7 +166,7 @@ $SBOM --project team6-fw --version 1.0.0 \
 
 ## An AI model (HuggingFace)
 
-A team points you at a HuggingFace model instead of code. Generate an ML-BOM from the model id — no source code and no model-weight download.
+A team points you at a HuggingFace model instead of code. Generate an ML-BOM from the model id, with no source code and no model-weight download.
 
 ```bash
 $SBOM --project bert-base --version 1.0.0 \
@@ -176,7 +176,7 @@ $SBOM --project bert-base --version 1.0.0 \
 
 - Needs the opt-in aibom image (`ghcr.io/sktelecom/bomlens-aibom`), pulled automatically with the same release tag as the scanner image. Set a different tag via `SBOM_AIBOM_IMAGE`.
 - `--model` is mutually exclusive with `--target`/`--analyze`/`--git`/`--merge`.
-- Produces a CycloneDX 1.7 **ML-BOM** (not 1.6), the notice, and the risk report, plus a G7 minimum-element conformance check. There is **no security report** — a model has no package CVEs.
+- Produces a CycloneDX 1.7 **ML-BOM** (not 1.6), the notice, and the risk report, plus a G7 minimum-element conformance check. There is **no security report**, since a model has no package CVEs.
 - The other AI inputs are run from the [AI model guide](ai-model.md): a published dataset on Figshare or HuggingFace ([Scanning a published dataset](ai-model.md#scanning-a-published-dataset)), a model file such as `.gguf` ([Scanning a model file](ai-model.md#scanning-a-model-file)), and a model with no repository or file yet, described with `--ai-declare` ([The SPDX 3.0.1 AI document](ai-model.md#the-spdx-301-ai-document)). The guide also explains the model card, dataset and G7 results.
 
 **Deliverables**: notice, ML-BOM (CycloneDX 1.7), risk report, G7 conformance

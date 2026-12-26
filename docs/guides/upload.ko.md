@@ -6,7 +6,7 @@ description: 생성한 SBOM을 Dependency-Track 서버나 TRUSCA 네이티브 in
 
 스캐너가 생성한 SBOM을 업로드하는 방법과 TRUSCA 네이티브 ingest 엔드포인트로 보내는 방법을 설명합니다.
 
-`API_URL`이나 `API_KEY`가 설정돼 있으면 스캔이 끝난 뒤 SBOM을 업로드합니다(`--generate-only`이면 로컬 저장만 하고 업로드는 건너뜁니다). 둘 다 없으면 업로드하지 않고 스캔이 `[INFO]` 줄로 알립니다. `API_URL`의 기본값은 같은 컴퓨터의 Dependency-Track API 서버인 `http://host.docker.internal:8081`이므로, `API_KEY`만 주면 그곳으로 올라갑니다. `API_URL`만 주면 키가 자리 표시용 값이어서 서버가 거부합니다. 업로드 대상은 `UPLOAD_TARGET`으로 고릅니다.
+`API_URL`이나 `API_KEY`가 설정돼 있으면 스캔이 끝난 뒤 SBOM을 업로드합니다(`--generate-only`이면 로컬 저장만 하고 업로드는 건너뜁니다). 둘 다 없으면 Dependency-Track 업로드는 건너뛰고 스캔이 `[INFO]` 줄로 알립니다. `--trusca`를 쓰는데 키가 없으면 업로드가 실패합니다. `API_URL`의 기본값은 같은 컴퓨터의 Dependency-Track API 서버인 `http://host.docker.internal:8081`이므로, `API_KEY`만 주면 그곳으로 올라갑니다. `API_URL`만 주면 키가 자리 표시용 값이어서 서버가 거부합니다. 업로드 대상은 `UPLOAD_TARGET`으로 고릅니다.
 
 - `dependency-track`(기본): 일반 Dependency-Track 서버. `API_URL`과 `API_KEY`(`X-Api-Key`)로 인증하며 프로젝트를 자동 생성합니다.
 - `trusca`: TRUSCA 네이티브 ingest 엔드포인트. Dependency-Track와 호환되지 않아 인증 방식과 입력이 다릅니다.
@@ -37,7 +37,7 @@ API_URL="https://<TRUSCA 주소>" API_KEY="tos_..." \
 
 ## 웹 UI에서
 
-CLI 없이도 업로드할 수 있습니다. 새 스캔 화면의 **외부 전송(선택)**에서 **서버로 업로드**를 켜고 Dependency-Track 또는 TRUSCA를 고른 뒤 서버 주소와 접근 토큰을 입력합니다(TRUSCA는 프로젝트 id도 입력). 스캔이 실행된 뒤 위에서 설명한 것과 같은 엔드포인트와 인증으로 한 번에 업로드합니다. 주소와 토큰은 그 실행에만 쓰이고 저장되지 않습니다. 자세한 내용은 [웹 UI 레퍼런스](../reference/ui.ko.md)를 참고하세요.
+CLI 없이도 업로드할 수 있습니다. 새 스캔 화면에서 **외부 전송(선택)** 묶음을 열고 **서버로 업로드**를 켜고 Dependency-Track 또는 TRUSCA를 고른 뒤 서버 주소와 접근 토큰을 입력합니다(TRUSCA는 프로젝트 id도 입력). 스캔이 실행된 뒤 위에서 설명한 것과 같은 엔드포인트와 인증으로 한 번에 업로드합니다. 주소와 토큰은 그 실행에만 쓰이고 저장되지 않습니다. 자세한 내용은 [웹 UI 레퍼런스](../reference/ui.ko.md)를 참고하세요.
 
 ## 문제 해결
 

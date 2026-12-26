@@ -4,7 +4,7 @@ description: Validate that an SBOM (CycloneDX/SPDX) you received meets your qual
 
 # Supplier SBOM validation guide
 
-How to validate that an SBOM (JSON) received from a supplier or another team meets your quality criteria. After validation, BomLens analyzes the licenses and vulnerabilities and produces a risk report. You only need the SBOM file — no source code required.
+How to validate that an SBOM (JSON) received from a supplier or another team meets your quality criteria. After validation, BomLens analyzes the licenses and vulnerabilities and produces a risk report. You only need the SBOM file; no source code is required.
 
 ## Submitting an SBOM you made
 
@@ -119,10 +119,10 @@ Firmware, root filesystem, binary and Yocto build scans under `skt-submission` r
 
 The risk report (`_risk-report`) is a document built by re-aggregating the outputs above without a new scan. It has four parts.
 
-1. Requirements met — the conformance results table. If `fail`, the unmet items are stated.
-2. Vulnerability tally and response deadlines — a severity tally plus the recommended deadlines (a response plan or risk justification within 7 days for Critical and 30 days for High), laid out in a table.
-3. License summary — the notice and license coverage.
-4. Next steps — guidance on a response plan.
+1. Requirements met: the conformance results table. If `fail`, the unmet items are stated.
+2. Vulnerability tally and response deadlines: a severity tally plus the recommended deadlines (a response plan or risk justification within 7 days for Critical and 30 days for High), laid out in a table.
+3. License summary: the notice and license coverage.
+4. Next steps: guidance on a response plan.
 
 ## CycloneDX XML and SPDX input
 
@@ -151,7 +151,7 @@ After validation and analysis, send the risk report (`_risk-report.html`) to who
 
 The conformance check report ends with a "Message for the supplier" section under `--analyze`: one sentence per failed item (and per warning that names components) with the affected component names and how to fix it. Copy it into the request as it is. Each failed item also carries its own fix in the report, and a missing top-level name or version is stated in words.
 
-Response tracking, exception approval, and history management are out of scope for this tool — they belong to a separate vulnerability and risk management system. This tool covers validating, analyzing, and reporting on a single SBOM locally.
+Response tracking, exception approval, and history management are out of scope for this tool; they belong to a separate vulnerability and risk management system. This tool covers validating, analyzing, and reporting on a single SBOM locally.
 
 ## Limits
 
