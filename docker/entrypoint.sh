@@ -102,6 +102,8 @@ fi
 # replaces these two while its sibling container runs, then restores them.
 # shellcheck source=docker/lib/engine-result.sh
 . "$LIBDIR/engine-result.sh"
+# shellcheck source=docker/lib/match-decisions.sh
+. "$LIBDIR/match-decisions.sh"
 er_init
 # Run-scoped files of a Yocto build scan (set further down), removed on every
 # way out, a refused declaration included.
@@ -2162,23 +2164,9 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
         export SCANOSS_RAW_OUT="${OUT_PREFIX}_vendored_raw.json"
         rm -f "$SCANOSS_RAW_OUT"
     fi
-    # The decisions file given for this scan, by its sha256 and size, and
-    # whether identify-vendored.sh applied it (it writes 1 to the mark file),
-    # for the vendored step of the result manifest (engine-result.sh). Its
-    # content is not recorded, nor the address of the match service.
-    ER_MATCH_DECISIONS=""
-    _md_sha="" _md_bytes="" _md_mark=""
-    if [ -n "${SCANOSS_DECISIONS:-}" ] && [ -f "$SCANOSS_DECISIONS" ] && [ ! -L "$SCANOSS_DECISIONS" ]; then
-        _md_sha="$(sha256sum < "$SCANOSS_DECISIONS" 2>/dev/null | cut -d' ' -f1)"
-        _md_bytes="$(wc -c < "$SCANOSS_DECISIONS" 2>/dev/null | tr -d ' ')"
-        case "$_md_sha" in
-            *[!0-9a-f]*|"") _md_sha="" ;;
-            *) [ "${#_md_sha}" -eq 64 ] || _md_sha="" ;;
-        esac
-        case "$_md_bytes" in ""|*[!0-9]*) _md_bytes=0 ;; esac
-        [ -z "$_md_sha" ] || _md_mark="$(mktemp "${TMPDIR:-/tmp}/bomlens-md.XXXXXX" 2>/dev/null)" || _md_mark=""
-    fi
-    if VENDORED_DECISIONS_APPLIED_FILE="$_md_mark" bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
+    # The decisions file given for this scan, for the vendored step (match-decisions.sh).
+    match_decisions_begin
+    if VENDORED_DECISIONS_APPLIED_FILE="$MD_MARK" bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
         _vend_status=ok
         VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)
         # Reconcile against the package-manager scan before merging: drop vendored
@@ -2205,18 +2193,8 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
     fi
     _vend_reason=""
     if [ "$_vend_status" = failed ]; then _vend_reason=failed; fi
-    if [ -n "$_md_sha" ]; then
-        _md_applied=false
-        if [ -n "$_md_mark" ] && [ "$(cat "$_md_mark" 2>/dev/null)" = 1 ]; then _md_applied=true; fi
-        ER_MATCH_DECISIONS="{\"sha256\":\"$_md_sha\",\"bytes\":$_md_bytes,\"applied\":$_md_applied}"
-        # A match that ran without the decisions it was given is short of what was asked.
-        if [ "$_md_applied" = false ] && [ "$_vend_status" = ok ]; then
-            _vend_status=degraded; _vend_reason=not_applied
-        fi
-    fi
-    [ -z "$_md_mark" ] || rm -f "$_md_mark"
-    unset _md_sha _md_bytes _md_mark _md_applied
-    er_record vendored "$_vend_status" "$_vend_reason" "" "$_vend_started"
+    match_decisions_end "$_vend_status" "$_vend_reason" "$VEND_SBOM"
+    er_record vendored "$MD_STATUS" "$MD_REASON" "$MD_DETAIL" "$_vend_started"
     # The review pages and data are written now, while the sources they quote are at hand.
     if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ] && [ -s "${OUT_PREFIX}_vendored_raw.json" ]; then
         bash "$LIBDIR/write-match-review.sh" "$OUT_PREFIX" "$VENDORED_SRC"

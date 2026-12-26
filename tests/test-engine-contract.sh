@@ -1457,11 +1457,50 @@ if [ -n "$JSPY" ]; then
     err="$(schema_errors "$MDM")"
     [ -z "$err" ] && pass "a manifest with match_decisions validates against schemas/engine-result-1.json" || fail "schema errors" "$err"
 fi
-# entrypoint.sh: a decisions file that was not applied leaves the vendored step degraded (not_applied).
-grep -q '_vend_status=degraded; _vend_reason=not_applied' "$ROOT_DIR/docker/entrypoint.sh" \
-    && grep -q 'echo 1 > "$VENDORED_DECISIONS_APPLIED_FILE"' "$ROOT_DIR/docker/lib/identify-vendored.sh" \
-    && pass "a decisions file the match did not apply degrades the vendored step" \
-    || fail "the not-applied path of the decisions file is gone"
+# match-decisions.sh, as entrypoint.sh runs it around identify-vendored.sh (here a stand-in that
+# writes the vendored SBOM with its scanoss status and, when told to, the applied mark), under set -e.
+MDW="$WORK/match-decisions-run"; mkdir -p "$MDW"
+printf '[{"decision":"later","component":"x"}]' > "$MDW/decisions.json"
+cat > "$MDW/identify-vendored.sh" <<'STUB'
+jq -n --arg s "${STUB_SCANOSS:-no-match}" '{bomFormat:"CycloneDX",components:[],metadata:{properties:[{name:"bomlens:scanoss:status",value:$s}]}}' > "$2"
+if [ "${STUB_APPLY:-}" = 1 ] && [ -n "${VENDORED_DECISIONS_APPLIED_FILE:-}" ]; then echo 1 > "$VENDORED_DECISIONS_APPLIED_FILE"; fi
+exit "${STUB_EXIT:-0}"
+STUB
+md_run() {
+    # md_run <decisions file or ""> <apply 0|1> <scanoss status> <exit>: prints status|reason|detail|ER_MATCH_DECISIONS
+    ( set -e; export TMPDIR="$MDW"
+      SCANOSS_DECISIONS="$1"; export STUB_APPLY="$2" STUB_SCANOSS="$3" STUB_EXIT="$4"
+      . "$ROOT_DIR/docker/lib/match-decisions.sh"
+      st=failed
+      match_decisions_begin
+      if VENDORED_DECISIONS_APPLIED_FILE="$MD_MARK" bash "$MDW/identify-vendored.sh" . "$MDW/vendored.json" 1; then st=ok; fi
+      re=""; if [ "$st" = failed ]; then re=failed; fi
+      match_decisions_end "$st" "$re" "$MDW/vendored.json"
+      printf '%s|%s|%s|%s\n' "$MD_STATUS" "$MD_REASON" "$MD_DETAIL" "$ER_MATCH_DECISIONS" )
+}
+MDS2="$(sha256sum < "$MDW/decisions.json" | cut -d' ' -f1)"
+MDB2="$(wc -c < "$MDW/decisions.json" | tr -d ' ')"
+md_case() {
+    local got; got="$(md_run "$1" "$2" "$3" "$4" 2>&1)"
+    [ "$got" = "$5" ] && pass "match decisions: $6" || fail "match decisions: $6" "got $got, want $5"
+}
+md_case "$MDW/decisions.json" 1 matched 0 "ok|||{\"sha256\":\"$MDS2\",\"bytes\":$MDB2,\"applied\":true}" \
+    "applied leaves the step ok with applied true"
+md_case "$MDW/decisions.json" 0 no-match 0 "degraded|not_applied|decisions not applied|{\"sha256\":\"$MDS2\",\"bytes\":$MDB2,\"applied\":false}" \
+    "not applied degrades the step (not_applied)"
+md_case "$MDW/decisions.json" 0 unavailable 0 "degraded|not_applied|match service unavailable; decisions not applied|{\"sha256\":\"$MDS2\",\"bytes\":$MDB2,\"applied\":false}" \
+    "not applied because the match service was unavailable says so in detail"
+md_case "$MDW/decisions.json" 0 unavailable 1 "failed|failed||{\"sha256\":\"$MDS2\",\"bytes\":$MDB2,\"applied\":false}" \
+    "a failed match stays failed, with applied false"
+md_case "" 0 matched 0 "ok|||" "no decisions file adds nothing"
+ln -sf "$MDW/decisions.json" "$MDW/link.json"
+md_case "$MDW/link.json" 0 matched 0 "ok|||" "a decisions file that is a link is not recorded"
+[ -z "$(find "$MDW" -name 'bomlens-md.*')" ] && pass "match decisions: the mark files are removed" \
+    || fail "match decisions: a mark file was left" "$(find "$MDW" -name 'bomlens-md.*')"
+grep -q 'echo 1 > "$VENDORED_DECISIONS_APPLIED_FILE"' "$ROOT_DIR/docker/lib/identify-vendored.sh" \
+    && grep -q 'match_decisions_end "$_vend_status"' "$ROOT_DIR/docker/entrypoint.sh" \
+    && pass "identify-vendored.sh writes the applied mark and entrypoint.sh records the step through match-decisions.sh" \
+    || fail "the applied mark or the match-decisions.sh call is gone"
 # Every role the engine names is one the schema allows.
 missing="$(grep -oE 'echo "[a-z0-9.-]+" ;;' "$ROOT_DIR/docker/lib/engine-result.sh" | sed 's/echo "\(.*\)" ;;/\1/' \
     | while read -r r; do jq -e --arg r "$r" '.properties.outputs.items.properties.role.enum | index($r)' "$SCHEMA" >/dev/null || echo "$r"; done)"
