@@ -95,11 +95,38 @@ export default defineConfig({
         },
       },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
+      // Every page is listed once. Guides and Concepts are listed by hand so the
+      // order reads from the first thing a newcomer asks (which input is mine) to
+      // the delivery steps; a new guide has to be added to a group below.
       sidebar: [
-        { label: 'Get started', translations: { ko: '빠른 시작' }, items: ['concepts/what-is-sbom', 'start/first-scan', 'start/no-cli', 'start/troubleshooting', 'reference/ui'] },
-        { label: 'Guides', translations: { ko: '가이드' }, items: [{ autogenerate: { directory: 'guides' } }] },
+        { label: 'Get started', translations: { ko: '빠른 시작' }, items: ['start/first-scan', 'start/no-cli', 'start/troubleshooting'] },
+        {
+          label: 'Guides',
+          translations: { ko: '가이드' },
+          items: [
+            {
+              label: 'Scan by input',
+              translations: { ko: '입력별 스캔' },
+              items: ['guides/by-input', 'guides/firmware', 'guides/linux-device', 'guides/yocto', 'guides/server-delivery', 'guides/ai-model', 'guides/supplier-sbom'],
+            },
+            {
+              label: 'Scan by language and environment',
+              translations: { ko: '언어와 환경별 스캔' },
+              items: ['guides/java-maven', 'guides/android-gradle', 'guides/ios-swift', 'guides/identify-vendored', 'guides/company-network'],
+            },
+            {
+              label: 'Reports and delivery',
+              translations: { ko: '보고서와 납품' },
+              items: ['guides/reports', 'guides/declared-components', 'guides/ci-cd', 'guides/upload', 'guides/verify-release'],
+            },
+          ],
+        },
         { label: 'Reference', translations: { ko: '레퍼런스' }, items: [{ autogenerate: { directory: 'reference' } }] },
-        { label: 'Concepts', translations: { ko: '개념' }, items: [{ autogenerate: { directory: 'concepts' } }] },
+        {
+          label: 'Concepts',
+          translations: { ko: '개념' },
+          items: ['concepts/what-is-sbom', 'concepts/architecture', 'concepts/pipeline-by-input', 'concepts/dependency-resolution', 'concepts/reports-explained', 'concepts/local-first', 'concepts/limitations'],
+        },
         { label: 'Contribute', translations: { ko: '기여' }, items: [{ autogenerate: { directory: 'contribute' } }] },
         { slug: 'talks/index' },
       ],
