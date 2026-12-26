@@ -136,7 +136,8 @@ jobs:
   capture-screens:
     name: Regenerate desktop screenshots
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.capture_screens == 'true'
-    # macOS: the docs show the macOS screens, and its fonts cover Korean.
+    # macOS: the docs show the macOS screens, and its fonts cover Korean. A hosted
+    # image on purpose (not CI_MACOS_RUNNER), so the fonts match the committed shots.
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:

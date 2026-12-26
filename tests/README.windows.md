@@ -277,7 +277,7 @@ SKIP 2건은 정상이다 — SmartScreen 클릭(자동화 불가, Phase 6으로
 
 ```bash
 # (a) 시작 화면 ko/en 렌더링 — 실제 화면을 PNG로 남긴다.
-#     주의: docs/images/desktop-startup*.png(추적 파일)를 덮어쓴다.
+#     주의: docs/images/desktop-*.png(추적 파일)를 덮어쓴다.
 #     증빙만 필요하면 끝나고 git checkout -- docs/images/ 로 되돌릴 것.
 cd electron && SBOM_CAPTURE=1 npx playwright test capture
 ```

@@ -62,8 +62,6 @@ first startup faster. The app only allows a single instance, so running the
 smoke test (`npm run test:smoke`) while the app is open fails on the lock.
 Close the app first.
 
-The screenshots above come from `electron/tests/capture.spec.ts`. To regenerate them, run the Desktop workflow by hand with `capture_screens` set (`gh workflow run desktop.yml -f capture_screens=true`), download the `desktop-screenshots` artifact and commit the PNGs under `docs/images/`. It runs on macOS at 2x, like the committed images.
-
 ```bash
 docker pull ghcr.io/sktelecom/bomlens:<version>   # same tag as electron/package.json's version
 ```
@@ -89,6 +87,8 @@ follows `package.json`'s `name` field rather than `productName`, so both the
 packaged app and `npm start` development runs write to the same location:
 `%APPDATA%\sbom-generator-desktop\startup.log` on Windows,
 `~/Library/Application Support/sbom-generator-desktop/startup.log` on macOS.
+
+The screenshots above come from `electron/tests/capture.spec.ts`. To regenerate them, run the Desktop workflow by hand with `capture_screens` set (`gh workflow run desktop.yml -f capture_screens=true`), download the `desktop-screenshots` artifact and commit the PNGs under `docs/images/`. It runs on macOS at 2x, like the committed images.
 
 ## Building (installer)
 

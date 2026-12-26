@@ -48,8 +48,6 @@ Docker 엔진이 실행 중이어야 한다. 이미지를 미리 받아 두면 �
 앱은 단일 인스턴스만 허용하므로, 앱을 켜 둔 채 스모크 테스트(`npm run test:smoke`)를
 돌리면 락 때문에 실패한다. 먼저 앱을 닫고 실행한다.
 
-위 화면 사진은 `electron/tests/capture.spec.ts`로 만든다. 다시 만들려면 Desktop 워크플로를 `capture_screens`를 켜고 직접 실행한 뒤(`gh workflow run desktop.yml -f capture_screens=true`), `desktop-screenshots` 아티팩트를 받아 `docs/images/` 아래 PNG를 커밋한다. 지금 커밋된 사진과 같도록 macOS에서 2배율로 찍는다.
-
 ```bash
 docker pull ghcr.io/sktelecom/bomlens:<version>   # electron/package.json의 version과 같은 태그
 ```
@@ -70,6 +68,8 @@ Electron의 `app.getName()`은 `productName`이 아니라 `package.json`의 `nam
 패키징된 앱과 `npm start` 개발 실행 모두 위치가 같다: Windows
 `%APPDATA%\sbom-generator-desktop\startup.log`, macOS
 `~/Library/Application Support/sbom-generator-desktop/startup.log`.
+
+위 화면 사진은 `electron/tests/capture.spec.ts`로 만든다. 다시 만들려면 `capture_screens`를 켜고 Desktop 워크플로를 직접 실행한 뒤(`gh workflow run desktop.yml -f capture_screens=true`), `desktop-screenshots` 아티팩트를 받아 `docs/images/` 아래 PNG를 커밋한다. 지금 커밋된 사진과 같도록 macOS에서 2배율로 찍는다.
 
 ## 빌드 (인스톨러)
 
