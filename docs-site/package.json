@@ -6,6 +6,7 @@
     "prepare-content": "node scripts/prepare-content.mjs",
     "build": "npm run prepare-content && astro build",
     "preview": "astro preview",
+    "check-sidebar": "node scripts/check-sidebar.mjs",
     "check-links": "node scripts/check-links.mjs"
   },
   "dependencies": {
