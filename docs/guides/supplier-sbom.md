@@ -6,38 +6,6 @@ description: Validate that an SBOM (CycloneDX/SPDX) you received meets your qual
 
 How to validate that an SBOM (JSON) received from a supplier or another team meets your quality criteria. After validation, BomLens analyzes the licenses and vulnerabilities and produces a risk report. You only need the SBOM file; no source code is required.
 
-## Submitting an SBOM you made
-
-If you supply software to SK Telecom, check your SBOM against the submission criteria before you send it.
-
-1. When you scan, choose the SKT submission profile. In the desktop app or web UI, open **Output format** in the scan settings and set **Conformance profile** to SKT submission. On the CLI, add `--conformance-profile skt-submission`. The default profile stays as it is, so choose this on every scan.
-2. Open **Conformance check** in the result. If it fails, fix what the failed rows name and scan again ([Reading the conformance check report](#reading-the-conformance-check-report)).
-3. When it passes, submit only `{Project}_{Version}_bom.json` from the output folder. The other files are for your own review.
-
-### What to submit
-
-Submit the one SBOM file. Do not submit the whole output folder, and do not zip it: the other files in the folder are reports, not SBOMs, and several of them are also JSON.
-
-A scan writes a folder like this (the exact set depends on the options):
-
-```text
-MyApp_1.0.0/
-  MyApp_1.0.0_bom.json          <- submit this one (the SBOM, CycloneDX)
-  MyApp_1.0.0_conformance.json  conformance check report (also .md, .html)
-  MyApp_1.0.0_risk-report.md    risk report (also .html)
-  MyApp_1.0.0_security.json     vulnerability report, not an SBOM (also .md, .html)
-  MyApp_1.0.0_NOTICE.txt        open-source notice (also .html)
-  MyApp_1.0.0_files.json        file list of the scanned source, for the viewer
-  MyApp_1.0.0_source.json       file contents of the scanned source, for the viewer
-```
-
-| | Submission | What the receiver sees |
-|--|-----------|------------------------|
-| Wrong | `MyApp_1.0.0.zip` made from the whole folder | Several JSON files and no single SBOM. The receiving tool may read the zip as one binary file: 0 components and no vulnerability rows in its report |
-| Right | `MyApp_1.0.0_bom.json` alone | One SBOM, read as it is |
-
-Zip files only when you send several SBOMs, for example one per product. Put only the `_bom.json` files in the zip, nothing else from the output folders.
-
 ## When to use it
 
 Use it when a supplier or another team hands you an SBOM file instead of source, and you need to confirm the SBOM meets your quality criteria and then check its licenses and vulnerabilities. The input can be CycloneDX (JSON or XML) or SPDX (2.x JSON or Tag-Value, 3.0 JSON-LD); it is converted to CycloneDX internally for analysis. SPDX RDF/XML is not supported yet.
@@ -54,7 +22,17 @@ BomLens was built for SK Telecom's supplier SBOM submission, and the table below
 
 > The accepted format ranges above are the SK Telecom submission defaults. If your organization accepts a different range, override them with the `CYCLONEDX_SPEC_VERSIONS`, `AI_CYCLONEDX_SPEC_VERSIONS` (AI SBOMs), and `SPDX_SPEC_VERSIONS` environment variables (space-separated lists). They are listed in the [Docker image environment variables](../reference/docker-image.md).
 
-The `pkg:generic` line above comes from the `skt-submission` profile, not the default one, which treats `pkg:generic` as advisory and accepts 90% PURL coverage rather than 100%. An SBOM upload in the web UI uses `skt-submission` unless you change it; the CLI needs `--conformance-profile skt-submission` (or `CONFORMANCE_PROFILE=skt-submission` in the environment). A third profile, `bsi-tr-03183-2`, checks the fields of BSI TR-03183-2 ([Declaring your own components](declared-components.md#checking-the-sbom-against-bsi-tr-03183-2)).
+## Which conformance profile do I pick?
+
+The conformance check grades the SBOM against one profile. Pick by who sets the requirements.
+
+| Profile | Use it when | How to select it |
+|---------|-------------|------------------|
+| `default` | You check a received SBOM against general quality criteria. | The CLI default. In the web UI, set **Conformance profile** under **Output format** in the scan settings. |
+| `skt-submission` | You supply software to SK Telecom, or you review a supplier's SBOM against SK Telecom's requirements. It requires 100% PURL coverage and fails on `pkg:generic`. | `--conformance-profile skt-submission` (or `CONFORMANCE_PROFILE=skt-submission`). An SBOM upload in the web UI uses it unless you change it. |
+| `bsi-tr-03183-2` | You need the fields of BSI TR-03183-2, the technical guideline of the German federal office for information security on SBOM content ([Declaring your own components](declared-components.md#checking-the-sbom-against-bsi-tr-03183-2)). | `--conformance-profile bsi-tr-03183-2` |
+
+The defaults differ by tool: the web UI's SBOM upload starts on `skt-submission`, and the CLI starts on `default`. The `pkg:generic` row of the table above comes from `skt-submission`; the default profile treats `pkg:generic` as advisory and accepts 90% PURL coverage rather than 100%.
 
 ## Running it all at once
 
@@ -73,9 +51,10 @@ Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by its
 ```bash
 ./scripts/bomlens.sh --project supplier-app --version 2.0.0 \
   --analyze "./supplier-sbom.json" \
-  --conformance-profile skt-submission \
   --generate-only
 ```
+
+That grades the SBOM with the `default` profile. To review it against SK Telecom's requirements instead, add `--conformance-profile skt-submission` ([which profile](#which-conformance-profile-do-i-pick)).
 
 `--analyze` turns on notice and security analysis automatically, so you do not need to add `--all`. `--generate-only` leaves only the outputs in a `{Project}_{Version}/` subfolder under the current directory and cleans up the temporary working copy. For the remaining options, see the [usage guide](../reference/cli.md#options-reference).
 
@@ -88,7 +67,7 @@ Pass the SBOM file to `--analyze`. The first scan pulls the scanner image by its
 | Open-source notice | `{Project}_{Version}_NOTICE.{txt,html}` | components grouped by license |
 | Risk report | `{Project}_{Version}_risk-report.{md,html}` | conformance, vulnerabilities, and licenses combined, with response deadlines |
 
-A self-generated scan produces the same conformance check report file by default too (see [Input scenarios](by-input.md#the-four-deliverables)), and its summary goes into section 1 of the risk report either way. The web UI shows the result under **Conformance check** for both kinds of scan, with the profile it was graded against.
+The security report (`{Project}_{Version}_security.{json,md,html}`) is written as well, and the risk report draws on it. A self-generated scan produces the same conformance check report file by default too (see [Input scenarios](by-input.md#the-four-deliverables)), and its summary goes into section 1 of the risk report either way. The web UI shows the result under **Conformance check** for both kinds of scan, with the profile it was graded against.
 
 ## Reading the conformance check report
 
@@ -153,6 +132,38 @@ The conformance check report ends with a "Message for the supplier" section unde
 
 Response tracking, exception approval, and history management are out of scope for this tool; they belong to a separate vulnerability and risk management system. This tool covers validating, analyzing, and reporting on a single SBOM locally.
 
+## Submitting an SBOM you made
+
+This section is for suppliers to SK Telecom. If you supply software to SK Telecom, check your SBOM against the submission criteria before you send it.
+
+1. When you scan, choose the SKT submission profile. In the desktop app or web UI, open **Output format** in the scan settings and set **Conformance profile** to SKT submission. On the CLI, add `--conformance-profile skt-submission`. The default profile stays as it is, so choose this on every scan.
+2. Open **Conformance check** in the result. If it fails, fix what the failed rows name and scan again ([Reading the conformance check report](#reading-the-conformance-check-report)).
+3. When it passes, submit only `{Project}_{Version}_bom.json` from the output folder. The other files are for your own review.
+
+### What to submit
+
+Submit the one SBOM file. Do not submit the whole output folder, and do not zip it: the other files in the folder are reports, not SBOMs, and several of them are also JSON.
+
+A scan writes a folder like this (the exact set depends on the options):
+
+```text
+MyApp_1.0.0/
+  MyApp_1.0.0_bom.json          <- submit this one (the SBOM, CycloneDX)
+  MyApp_1.0.0_conformance.json  conformance check report (also .md, .html)
+  MyApp_1.0.0_risk-report.md    risk report (also .html)
+  MyApp_1.0.0_security.json     vulnerability report, not an SBOM (also .md, .html)
+  MyApp_1.0.0_NOTICE.txt        open-source notice (also .html)
+  MyApp_1.0.0_files.json        file list of the scanned source, for the viewer
+  MyApp_1.0.0_source.json       file contents of the scanned source, for the viewer
+```
+
+| | Submission | What the receiver sees |
+|--|-----------|------------------------|
+| Wrong | `MyApp_1.0.0.zip` made from the whole folder | Several JSON files and no single SBOM. The receiving tool may read the zip as one binary file: 0 components and no vulnerability rows in its report |
+| Right | `MyApp_1.0.0_bom.json` alone | One SBOM, read as it is |
+
+Zip files only when you send several SBOMs, for example one per product. Put only the `_bom.json` files in the zip, nothing else from the output folders.
+
 ## Limits
 
 - Validation is based on the presence and coverage of required fields. It does not guarantee semantic accuracy such as whether a PURL points to the exact package or whether a version is real.
@@ -161,4 +172,4 @@ Response tracking, exception approval, and history management are out of scope f
 
 ---
 
-> **Related**: [First scan](../start/first-scan.md) | [Scenarios guide](../guides/by-input.md) | [Notice and security guide](../guides/reports.md) | [What the reports mean](../concepts/reports-explained.md) | [Linux device SBOM](linux-device.md)
+> **Related**: [First scan](../start/first-scan.md) | [Input scenarios guide](by-input.md) | [Generate notice, security & risk reports](reports.md) | [What the reports mean](../concepts/reports-explained.md) | [Linux device SBOM guide](linux-device.md)

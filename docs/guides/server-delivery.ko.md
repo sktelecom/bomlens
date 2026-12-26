@@ -136,4 +136,4 @@ OS층과 애플리케이션층은 웹 UI(`$SBOM --ui`)에서도 실행할 수 �
 
 ---
 
-> **관련**: [입력 시나리오](by-input.ko.md) | [펌웨어 분석](firmware.ko.md) | [받은 SBOM 검증](supplier-sbom.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md)
+> **관련**: [입력 시나리오별 처리 가이드](by-input.ko.md) | [펌웨어 분석 가이드](firmware.ko.md) | [공급사 SBOM 검증 가이드](supplier-sbom.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md)

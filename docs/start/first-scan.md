@@ -76,7 +76,7 @@ When the scan ends, the script prints `Analysis Complete!` and a summary that li
 
 To scan a GitHub repository without cloning it, use `--git "https://github.com/org/repo"` in place of `--target`. Other inputs, such as a ZIP source (`--target app.zip`), an existing SBOM (`--analyze sbom.json`) and firmware (`--target dev.bin --firmware`), are in the [input-scenarios guide](../guides/by-input.md), and a Docker image (`--target nginx:alpine`) in its [Docker image](../guides/by-input.md#docker-image) section.
 
-> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to TRUSCA or a Dependency-Track server, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
+> `--generate-only` saves the outputs locally without uploading (the vulnerability scan still runs). The notice, the security report and the risk report are made by default (`--no-report` turns all three off); `--all` also writes an SPDX 2.3 copy of the SBOM. The full options are in the [CLI reference](../reference/cli.md#options-reference). To upload the result to an SBOM management server, TRUSCA or Dependency-Track, use `--trusca <project_id>` (or `UPLOAD_TARGET`); the steps are in the [upload guide](../guides/upload.md).
 
 ## Understanding the results
 

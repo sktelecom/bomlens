@@ -19,13 +19,13 @@ An open-source compliance manager receives deliverables from many teams in diffe
 
 The conformance check report's file is always produced, and the web UI shows it under **Conformance check** for a supplied SBOM and a self-generated one alike (an AI model scan shows its G7 result under **Models & datasets** instead), naming the profile it was graded against. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
 
-For any input form, adding `--all --generate-only` produces all four at once (they are on by default and are only turned off with `--no-report`).
+Every scan writes these four by default, together with the security report (`{Project}_{Version}_security.{json,md,html}`). `--no-report` turns off the notice, the security report and the risk report. `--all` adds only an SPDX 2.3 copy of the SBOM, and the commands below use it so that copy is made too.
 
 ## Common setup
 
 > **Windows**: the commands here are for macOS/Linux. Pick one of the following. See [First scan](../start/first-scan.md) for installation.
 >
-> - Replace `./scripts/bomlens.sh` with `scripts\bomlens.bat` (needs Git Bash).
+> - Replace `./scripts/bomlens.sh` with `scripts\bomlens.bat`, run from PowerShell or Command Prompt in the unzipped folder. It needs Git for Windows installed and finds Git Bash by itself; you do not open Git Bash.
 > - Under WSL2, run the commands as-is.
 > - To work without a command line, double-click `scripts\bomlens-ui.bat`.
 
@@ -38,7 +38,7 @@ SBOM=/path/to/bomlens/scripts/bomlens.sh
 
 ## At a glance
 
-`$SBOM` in every command below is the script path variable from [Common setup](#common-setup). If you skipped that step, put the full path to `bomlens.sh` in its place.
+`$SBOM` in every command below is the script path variable from [Common setup](#common-setup). If you skipped that step, put the full path to `bomlens.sh` in its place. The Mode column names how the input is read: SOURCE reads source code, ANALYZE reads an existing SBOM or a build record, BINARY reads a build artifact, IMAGE a container image, FIRMWARE an unpacked firmware image, and the AI modes describe a model or dataset.
 
 | Input form | Mode | Core command (summary) | Deliverables |
 |------------|------|------------------------|--------------|

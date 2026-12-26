@@ -19,13 +19,13 @@ description: GitHub URL, ZIP, 로컬 소스, 컨테이너 이미지, 기존 SBOM
 
 적합성 검사 보고서 파일은 항상 생성되며, 웹 UI는 공급받은 SBOM과 자체 생성한 SBOM 모두 **적합성 검사**에 보여 주고 어떤 검사 기준으로 판정했는지도 표시합니다(AI 모델 스캔은 G7 결과를 **모델 · 데이터셋**에 보여 줍니다). [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.
 
-어떤 입력 형태든 `--all --generate-only`를 붙이면 위 4종이 한 번에 생성됩니다(전부 기본 생성이며 `--no-report`로만 끕니다).
+모든 스캔은 위 4종을 보안 보고서(`{Project}_{Version}_security.{json,md,html}`)와 함께 기본으로 만듭니다. `--no-report`는 고지문, 보안 보고서, 위험 보고서를 끕니다. `--all`이 더하는 것은 SBOM의 SPDX 2.3 사본뿐이며, 아래 명령은 그 사본도 만들도록 `--all`을 씁니다.
 
 ## 공통 준비
 
 > **Windows 사용자**: 아래 명령은 macOS/Linux 기준입니다. 다음 중 하나를 고르세요. 설치는 [첫 스캔](../start/first-scan.ko.md)를 참고하세요.
 >
-> - `./scripts/bomlens.sh`를 `scripts\bomlens.bat`로 바꿔 실행합니다 (Git Bash 필요).
+> - `./scripts/bomlens.sh`를 `scripts\bomlens.bat`로 바꿔, 압축을 푼 폴더에서 PowerShell이나 명령 프롬프트로 실행합니다. Git for Windows가 설치되어 있어야 하며 Git Bash는 스크립트가 알아서 찾으므로 직접 열지 않습니다.
 > - WSL2에서는 명령을 그대로 실행합니다.
 > - CLI 없이 쓰려면 `scripts\bomlens-ui.bat`을 더블클릭합니다.
 
@@ -38,7 +38,7 @@ SBOM=/path/to/bomlens/scripts/bomlens.sh
 
 ## 한눈에 보기
 
-아래 모든 명령의 `$SBOM`은 [공통 준비](#공통-준비)에서 정의한 스크립트 경로 변수입니다. 그 단계를 건너뛰었다면 `$SBOM` 자리에 `bomlens.sh`의 전체 경로를 그대로 넣으면 됩니다.
+아래 모든 명령의 `$SBOM`은 [공통 준비](#공통-준비)에서 정의한 스크립트 경로 변수입니다. 그 단계를 건너뛰었다면 `$SBOM` 자리에 `bomlens.sh`의 전체 경로를 그대로 넣으면 됩니다. 모드 열은 입력을 읽는 방식의 이름입니다. SOURCE는 소스 코드, ANALYZE는 기존 SBOM이나 빌드 기록, BINARY는 빌드 산출물, IMAGE는 컨테이너 이미지, FIRMWARE는 풀어낸 펌웨어 이미지를 읽고, AI 모드는 모델이나 데이터셋을 설명합니다.
 
 | 입력 형태 | 모드 | 핵심 명령(요약) | 산출물 |
 |-----------|------|-----------------|--------|
@@ -245,4 +245,4 @@ UI 상단에서 스캔 대상을 고르고 각 형태에 맞게 입력합니다.
 
 ---
 
-> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [고지문·보안 보고서 가이드](../guides/reports.ko.md)
+> **관련 문서**: [첫 스캔](../start/first-scan.ko.md) | [CLI 레퍼런스](../reference/cli.ko.md) | [고지문·보안·위험 보고서 생성](reports.ko.md)

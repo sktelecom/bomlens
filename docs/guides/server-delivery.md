@@ -136,4 +136,4 @@ The OS and application layers can also run from the web UI (`$SBOM --ui`). Put t
 
 ---
 
-> **Related**: [Input scenarios](by-input.md) | [Firmware analysis](firmware.md) | [Validating a received SBOM](supplier-sbom.md) | [CLI reference](../reference/cli.md)
+> **Related**: [Input scenarios guide](by-input.md) | [Firmware analysis guide](firmware.md) | [Supplier SBOM validation guide](supplier-sbom.md) | [CLI reference](../reference/cli.md)
