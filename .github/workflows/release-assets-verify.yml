@@ -101,7 +101,7 @@ jobs:
           cosign verify-blob SHA256SUMS.txt \
             --signature SHA256SUMS.txt.sig \
             --certificate SHA256SUMS.txt.pem \
-            --certificate-identity-regexp '^https://github\.com/sktelecom/bomlens/' \
+            --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           echo "✓ SHA256SUMS.txt carries a valid signature from this repository's release workflow"
 

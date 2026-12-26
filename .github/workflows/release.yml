@@ -390,7 +390,7 @@ jobs:
       # Verify with:
       #   cosign verify-blob SHA256SUMS.txt --signature SHA256SUMS.txt.sig \
       #     --certificate SHA256SUMS.txt.pem \
-      #     --certificate-identity-regexp '^https://github.com/sktelecom/bomlens/' \
+      #     --certificate-identity-regexp '^https://github\.com/(sktelecom|OWASP)/bomlens/' \
       #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - name: Install cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
@@ -436,7 +436,8 @@ jobs:
     name: Publish the engine runner to PyPI
     needs: [publish-owner, create-release, release-gate]
     # A release run needs both jobs to have succeeded. A runner_post run skips
-    # every other job but publish-owner, so it needs them skipped.
+    # every other job but publish-owner, so it needs them skipped. Only the
+    # project's repository paths publish, and only from this file.
     if: >-
       !cancelled()
       && (
@@ -444,8 +445,9 @@ jobs:
         || (inputs.runner_post != '' && needs.release-gate.result == 'skipped')
       )
       && needs.publish-owner.result == 'success'
-      && github.repository == 'sktelecom/bomlens'
-      && startsWith(github.workflow_ref, 'sktelecom/bomlens/.github/workflows/release.yml@')
+      && (github.repository == 'sktelecom/bomlens' || github.repository == 'OWASP/bomlens')
+      && (startsWith(github.workflow_ref, 'sktelecom/bomlens/.github/workflows/release.yml@')
+          || startsWith(github.workflow_ref, 'OWASP/bomlens/.github/workflows/release.yml@'))
       && (inputs.target_repository || github.repository) == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
