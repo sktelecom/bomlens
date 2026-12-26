@@ -17,8 +17,8 @@
       "description": "Why a decision is refused. malformed: not an object, or a field of the wrong type. unknown_decision: decision is not one of the seven kinds. missing_target: neither component nor contest names an item (origin needs contest). missing_reason: add, ours or origin without a reason. missing_version: version without a version. missing_declared_as: declared without declared_as. missing_choice: origin without choice. too_long: a text is over its limit. too_many_pins: files or others hold more than 20000 entries."
     },
     "carry_reason": {
-      "enum": ["invalid", "no_match", "later", "superseded", "needs_recheck", "already_decided"],
-      "description": "Why an earlier decision was not carried. invalid: not a complete decision (see reason_code). no_match: it names no item of this scan. later: a later mark carries nothing. superseded: a later entry of the earlier file stands for the item. needs_recheck: it names an item but no longer covers it (the files changed). already_decided: this scan has an entry for the item."
+      "enum": ["invalid", "no_match", "later", "superseded", "needs_recheck", "already_decided", "marked_later", "ambiguous"],
+      "description": "Why an earlier decision was not carried. invalid: not a complete decision (see reason_code). no_match: it names no item of this scan. later: a later mark carries nothing. superseded: a later entry of the earlier file stands for the item. needs_recheck: it names an item but no longer covers it (the files changed). already_decided: this scan has a decision for the item. marked_later: this scan only marked the item later, which counts for nothing. ambiguous: two items share the key and the entry is pinned to the other one."
     },
     "decision_entry": {
       "type": "object",

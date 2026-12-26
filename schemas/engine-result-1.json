@@ -163,7 +163,7 @@
           "path": { "type": "string", "pattern": "^[^/]+$" },
           "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "bytes": { "type": "integer", "minimum": 0 },
-          "sensitive": { "type": "boolean", "description": "true on the roles whose files quote the scanned sources, an open source original or what a person wrote (match-review.queue, .texts, .originals, .page, .state, .carry). Absent on every other output." }
+          "sensitive": { "type": "boolean", "description": "true on the roles whose files quote or list the scanned sources, quote an open source original or hold what a person wrote (vendored.raw, match-review.queue, .texts, .originals, .page, .state, .carry). Absent on every other output." }
         }
       }
     }

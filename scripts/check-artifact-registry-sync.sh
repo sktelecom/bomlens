@@ -309,7 +309,7 @@ fi
 # output role of a run) and the two offline review pages, which the web UI
 # serves on purpose through GET /file under their own Content-Security-Policy.
 ENGINE_RESULT="$ROOT/docker/lib/engine-result.sh"
-sens_roles=$(awk '/^_er_sensitive\(\) \{/,/^\}/' "$ENGINE_RESULT" | grep -oE 'match-review\.[a-z]+' | sort -u || true)
+sens_roles=$(awk '/^_er_sensitive\(\) \{/,/^\}/' "$ENGINE_RESULT" | grep -oE '(match-review|vendored)\.[a-z]+' | sort -u || true)
 sens_files=""
 while IFS= read -r role; do
     [ -z "$role" ] && continue

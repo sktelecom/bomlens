@@ -645,6 +645,71 @@ python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev2.json" --source-id sca
     and .notCarried == [{"index":0,"reason":"superseded"},{"index":2,"reason":"no_match"},{"index":3,"reason":"later"},{"index":4,"reason":"invalid"},{"index":5,"reason":"invalid"}]
     and (.notCarried | length) + (.entries | length) == 7' "$TMP/eq-carry2.json" >/dev/null \
     && pass "carry reports superseded, no_match, later and invalid entries by their position, and every entry is carried or listed" || fail "carry reasons" "rc=$rc $(cat "$TMP/eq-carry2.json")"
+python3 - "$TOOL" <<'PY' && pass "notCarried reasons follow the counters: superseded, already_decided, marked_later, ambiguous, and counts per code on random scenarios" || fail "carry reasons and counters"
+import importlib.util, json, random, sys
+s = importlib.util.spec_from_file_location("sr", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+def match(purl, name, fh):
+    return {"id": "snippet", "matched": "90%", "lines": "1-40", "purl": [purl], "component": name, "version": "1", "licenses": [{"name": "MIT"}], "file_hash": fh}
+raw = {"a.c": [match("pkg:x/alpha", "alpha", "a1")], "b.c": [match("pkg:x/beta", "beta", "b1")],
+       "d1.c": [match("pkg:x/dup", "dup-one", "d1")], "d2.c": [match("pkg:x/dup", "dup-two", "d2")]}
+items = m.groups_of(raw)
+by = {i["name"]: i for i in items}
+def pins(item): return [{"key": f["rkey"], "alt": f["akey"]} for f in item["files"]]
+gone = [{"key": "gone", "alt": ""}]
+def run(prev, cur=()):
+    r = m.carry_detail(items, list(prev), [m.clean_decision(c) for c in cur], "s")
+    return r[:3], {x["index"]: x["reason"] for x in r[4]}, r[3]
+A, B = "pkg:x/alpha", "pkg:x/beta"
+# an earlier entry that no longer covers, then a later one that does: the first is superseded, the second carried
+c, why, got = run([{"component": B, "decision": "coincidence", "files": gone}, {"component": B, "decision": "add", "reason": "used"}])
+assert c == (1, 0, 0) and why == {0: "superseded"} and len(got) == 1, (c, why)
+# an item decided in this scan: already_decided even when the earlier decision would need a recheck
+c, why, got = run([{"component": A, "decision": "coincidence", "files": gone}], [{"component": A, "decision": "ours", "reason": "mine"}])
+assert c == (0, 0, 0) and why == {0: "already_decided"}, (c, why)
+c, why, got = run([{"component": A, "decision": "coincidence"}], [{"component": A, "decision": "ours", "reason": "mine"}])
+assert c == (0, 0, 1) and why == {0: "already_decided"}, (c, why)
+# a later mark in this scan is not a decision: nothing is counted
+c, why, got = run([{"component": B, "decision": "add", "reason": "used"}], [{"component": B, "decision": "later"}])
+assert c == (0, 0, 0) and why == {0: "marked_later"}, (c, why)
+# two items share a key: an entry pinned to the other one is skipped by the recheck rule
+dup = by["dup-one"]
+other = by["dup-two"]
+assert dup.get("shared") and other.get("shared")
+c, why, got = run([{"component": "pkg:x/dup", "decision": "coincidence", "files": [{"key": "zz", "alt": ""}]}])
+assert why == {0: "needs_recheck"} or why == {0: "ambiguous"}, why
+c, why, got = run([{"component": "pkg:x/dup", "decision": "coincidence", "files": pins(other)},
+                   {"component": "pkg:x/dup", "decision": "coincidence", "files": pins(dup)}])
+assert c == (2, 0, 0) and why == {}, (c, why)
+c, why, got = run([{"component": "pkg:x/dup", "decision": "coincidence", "files": pins(other)}])
+assert c == (1, 0, 0) and why == {}, (c, why)
+# one entry for each item, in every combination of covers / this scan's state: the counts per code are the counters
+random.seed(7)
+for _ in range(300):
+    names = random.sample(["alpha", "beta"], random.randint(1, 2))
+    prev, cur, expect = [], [], {"carried": 0, "needs_recheck": 0, "already_decided": 0, "marked_later": 0, "covered_decided": 0}
+    for n in names:
+        item = by[n]
+        covers = random.random() < 0.5
+        e = {"component": item["key"], "decision": "coincidence"}
+        if not covers:
+            e["files"] = gone
+        here = random.choice(["none", "decision", "later"])
+        if here != "none":
+            cur.append({"component": item["key"], "decision": "ours" if here == "decision" else "later", **({"reason": "r"} if here == "decision" else {})})
+        prev.append(e)
+        if here == "none":
+            expect["carried" if covers else "needs_recheck"] += 1
+        elif here == "decision":
+            expect["already_decided"] += 1
+            expect["covered_decided"] += covers
+        else:
+            expect["marked_later"] += 1
+    (usable, recheck, decided), why, got = run(prev, cur)
+    count = lambda code: sum(1 for r in why.values() if r == code)
+    assert len(got) == usable == expect["carried"] and count("needs_recheck") == recheck == expect["needs_recheck"], (prev, cur, why)
+    assert count("already_decided") == expect["already_decided"] and decided == expect["covered_decided"] and count("marked_later") == expect["marked_later"], (prev, cur, why)
+    assert len(why) + len(got) == len(prev)
+PY
 python3 "$TOOL" carry "$TMP/eq.json" --from "$TMP/eq-prev.json" >/dev/null 2>&1; rc=$?
 [ "$rc" != 0 ] && pass "carry requires --source-id" || fail "carry without a source id"
 

@@ -88,11 +88,16 @@ export function covers(d: MatchDecision, item: RawItem): boolean {
 }
 
 /** A field of the wrong type: the file was not written by the review page. */
+// Blank is this set and no other, as in BLANK_CHARS of docker/lib/snippet-review.py and in
+// schemas/match-decisions-1.json (String.prototype.trim also strips U+FEFF and leaves U+0085).
+const NOT_BLANK = /[^ \t\n\r\u000b\u000c\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+
 export function malformed(d: unknown): boolean {
   if (!isRec(d)) return true;
   if (["component", "contest", "choice", "decision", "reason", "reviewer", "version", "declared_as", "at", "carried_from"].some((k) => k in d && typeof d[k] !== "string")) {
     return true;
   }
+  if ("needs_sample" in d && typeof d.needs_sample !== "boolean") return true;
   return ["files", "others"].some(
     (k) => k in d && !(Array.isArray(d[k]) && (d[k] as unknown[]).every((x) => isRec(x) && Object.values(x).every((v) => typeof v === "string"))),
   );
@@ -102,7 +107,7 @@ export function valid(d: unknown): d is MatchDecision {
   if (malformed(d)) return false;
   const e = d as MatchDecision;
   if (!DECISIONS.includes(e.decision)) return false;
-  const has = (v: unknown) => text(v).trim() !== "";
+  const has = (v: unknown) => NOT_BLANK.test(text(v));
   if (e.decision === "later") return Boolean(e.contest || e.component);
   if (e.decision === "origin") return Boolean(e.contest) && has(e.choice) && has(e.reason);
   if ((e.decision === "ours" || e.decision === "coincidence") && e.contest) return e.decision !== "ours" || has(e.reason);

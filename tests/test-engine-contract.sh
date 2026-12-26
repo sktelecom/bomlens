@@ -1401,7 +1401,7 @@ printf '{"schema":1,"usable":0,"needsRecheck":0,"alreadyDecided":0,"entries":[],
 cp "$FIX/good-cyclonedx.json" "$MRF/${S}_bom.reviewed.json"
 run_engine "$MR" "$ROOT_DIR/docker/lib" TRIVY_PLACE_DIR="$MRF"
 MM="$MR/bomlens-result.json"
-want='{"vendored.raw":false,"match-review.queue":true,"match-review.page":true,"match-review.texts":true,"match-review.originals":true,"match-review.counts":false,"match-review.state":true,"match-review.validation":false,"match-review.carry":true,"sbom.cyclonedx.reviewed":false}'
+want='{"vendored.raw":true,"match-review.queue":true,"match-review.page":true,"match-review.texts":true,"match-review.originals":true,"match-review.counts":false,"match-review.state":true,"match-review.validation":false,"match-review.carry":true,"sbom.cyclonedx.reviewed":false}'
 got="$(jq -c '[.outputs[] | select(.role == "vendored.raw" or .role == "sbom.cyclonedx.reviewed" or (.role | startswith("match-review."))) | {key: .role, value: (.sensitive // false)}] | from_entries' "$MM")"
 [ "$(jq -cS . <<<"$want")" = "$(jq -cS . <<<"$got")" ] \
     && pass "the review files get their own roles, and sensitive: true is set on queue, texts, originals, state and carry only" \
@@ -1539,7 +1539,13 @@ entries = [
     {"component": c, "decision": "later", "files": [{"key": "k"}] * 20001},
     {"component": c, "decision": "later", "others": [{"purl": "p", "version": "1", "license": "MIT"}]},
     {"component": c, "decision": "later", "others": [{"purl": 5}]},
-]
+    {"component": c, "decision": "later", "needs_sample": True},
+    {"component": c, "decision": "later", "needs_sample": False},
+    {"component": c, "decision": "later", "needs_sample": "yes"},
+    {"component": c, "decision": "later", "needs_sample": None},
+    {"component": c, "decision": "later", "needs_sample": 1},
+] + [{"component": c, "decision": "add", "reason": r} for r in
+     ("\x1c", "\x1f", "\x85", "\ufeff", "\u00a0", "\u200b", "\u3000", "\u2028", " \t\n", "\u180e", "a", " a ", "\u0000")]
 json.dump(entries, open(f"{d}/entries.json", "w"))
 out = json.loads(subprocess.run([sys.executable, tool, "validate", f"{d}/entries.json"], capture_output=True, text=True, check=True).stdout)
 bad = 0
@@ -1552,6 +1558,24 @@ if list(whole.iter_errors([entries[0], entries[1]])) or not list(whole.iter_erro
     print("the file is a list"); bad = 1
 sys.exit(bad)
 PY
+    # The same pattern under ECMA-262 (node): no character is blank to one engine and text to the other.
+    if command -v node >/dev/null 2>&1; then
+        "$JSPY" - "$SR" "$DECISIONS_SCHEMA" > "$WORK/blank.json" <<'PY'
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("sr", sys.argv[1]); sr = importlib.util.module_from_spec(spec); spec.loader.exec_module(sr)
+pat = json.load(open(sys.argv[2]))["$defs"]["filled"]["pattern"]
+cases = [chr(i) for i in range(0x3000)] + ["\u3000", "\u3001", "\ufeff", "\u200b", "\u180e", "\u2028", "a ", " ", "", "\u202f", "\u205f", "\u2060"]
+print(json.dumps({"pattern": pat, "cases": [[c, sr.filled(c)] for c in cases]}))
+PY
+        node -e 'const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const re = new RegExp(d.pattern, "u");
+            const bad = d.cases.filter(([s, want]) => re.test(s) !== want).map(([s]) => s.codePointAt(0)?.toString(16));
+            if (bad.length) { console.log("differs for", bad.slice(0, 8).join(" ")); process.exit(1); }' "$WORK/blank.json" \
+            && pass "the non-blank pattern of the schema gives the engine's answer under ECMA-262 for every character below U+3000 and the edge cases" \
+            || fail "blank definition differs between the engine and an ECMA-262 regular expression"
+    else
+        echo "  SKIP: node is not installed; the blank pattern was not run under ECMA-262"
+        [ -n "${CI:-}" ] && fail "node is not installed, so the blank pattern was not checked under ECMA-262"
+    fi
 else
     echo "  SKIP: jsonschema is not installed; the match review schemas were not checked against documents"
     [ -n "${CI:-}" ] && fail "jsonschema is not installed, so the match review schemas were not checked"

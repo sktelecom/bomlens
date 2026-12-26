@@ -44,10 +44,11 @@ ROLE_MATCH_REVIEW_STATE = "match-review.state"
 ROLE_MATCH_REVIEW_VALIDATION = "match-review.validation"
 ROLE_MATCH_REVIEW_CARRY = "match-review.carry"
 
-# Roles whose files quote the scanned sources, an open source original or what a
-# person wrote. An output of one of these is sensitive whatever the engine
-# marked: an engine cannot lower it.
+# Roles whose files list or quote the scanned sources, quote an open source
+# original or hold what a person wrote. An output of one of these is sensitive
+# whatever the engine marked: an engine cannot lower it.
 SENSITIVE_ROLES = frozenset({
+    ROLE_VENDORED_RAW,
     ROLE_MATCH_REVIEW_QUEUE, ROLE_MATCH_REVIEW_TEXTS, ROLE_MATCH_REVIEW_ORIGINALS,
     ROLE_MATCH_REVIEW_STATE, ROLE_MATCH_REVIEW_CARRY, ROLE_MATCH_REVIEW_PAGE,
 })
@@ -221,16 +222,25 @@ def _parse_step(raw: Any, index: int) -> Step:
                 detail if isinstance(detail, str) else None, counts)
 
 
+# The same files by name, for a manifest that gives them another role: an engine
+# before contract 1.7.0 lists them as "other", and a manifest can be crafted.
+SENSITIVE_SUFFIXES = (
+    "_vendored_raw.json", "_vendored_review.json", "_vendored_texts.json", "_match_originals.json",
+    "_vendored_review.html", "_vendored_review.ko.html", "_match_state.json", "_match_carry.json",
+    "_match_decisions.json",
+)
+
+
 def _parse_output(raw: Any, index: int) -> Output:
     where = f"outputs[{index}]"
     size = _int(_require(raw, "bytes", where), f"{where}.bytes")
     if size < 0:
         raise ContractError(f"result manifest field {where}.bytes is not a size")
     role = _str(_require(raw, "role", where), f"{where}.role")
-    return Output(role,
-                  _str(_require(raw, "path", where), f"{where}.path"),
+    path = _str(_require(raw, "path", where), f"{where}.path")
+    return Output(role, path,
                   _str(_require(raw, "sha256", where), f"{where}.sha256").lower(), size,
-                  raw.get("sensitive") is True or role in SENSITIVE_ROLES)
+                  raw.get("sensitive") is True or role in SENSITIVE_ROLES or path.endswith(SENSITIVE_SUFFIXES))
 
 
 def _parse_caller_config(raw: Any) -> CallerConfig | None:

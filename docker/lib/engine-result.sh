@@ -252,7 +252,7 @@ _er_role() {
 # compares the two).
 _er_sensitive() {
     case "$1" in
-        match-review.queue|match-review.texts|match-review.originals|match-review.state|match-review.carry|match-review.page) return 0 ;;
+        vendored.raw|match-review.queue|match-review.texts|match-review.originals|match-review.state|match-review.carry|match-review.page) return 0 ;;
     esac
     return 1
 }
