@@ -8,19 +8,23 @@ Usage:
   snippet-review.py page  <scan-raw.json> [--lang en|ko] [--root <source dir>] [--origin <release sources dir>] [--decisions file.json] > review.html
   snippet-review.py queue <scan-raw.json> [--decisions file.json]
   snippet-review.py counts <scan-raw.json> [--decisions file.json]
-  snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] > components.json
+  snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] [--quiet] > components.json
   snippet-review.py stamp <scan-raw.json> --root <source dir>
-  snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> [--out reviewed-bom.json] > reviewed-bom.json
+  snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> [--out reviewed-bom.json] [--quiet] > reviewed-bom.json
   snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] [--texts-out texts.json] > review.json
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
-  snippet-review.py state <review.json> [--decisions d.json]
-  snippet-review.py validate <decisions.json> [--review review.json]
+  snippet-review.py state <review.json> [--decisions d.json] [--quiet]
+  snippet-review.py validate <decisions.json> [--review review.json] [--file-errors]
   snippet-review.py resolve <review.json> --entry e.json [--at <timestamp>]    (exit 3: it matches no item;
                                                                                   without --at the entry keeps its own `at`)
-  snippet-review.py carry <review.json> --from <earlier decisions.json> [--decisions d.json] --source-id <id>
+  snippet-review.py carry <review.json> --from <earlier decisions.json> [--decisions d.json] --source-id <id> [--quiet]
   snippet-review.py merge <decisions.json> <new.json>    (new entries are cleaned as the web server does; the ones dropped are listed)
 
 The last five print JSON on stdout and are what the web server calls as functions: the decision logic lives here.
+`--quiet` (apply, apply-bom, state, carry) names a component left out by its decision only, without the reason or
+the declared name, and quotes no decision it skips. `validate --file-errors` reports a file that is not UTF-8, not
+JSON or not a list in the document (`file_error`: not_utf8, not_json or not_a_list, with no entries) instead of
+failing.
 
 `page` writes one self-contained HTML file: the web UI's review screen (review.js and review.css, built by
 `npm run build` in docker/web/frontend and carried by the scanner image; BOMLENS_REVIEW_BUNDLE names
@@ -76,6 +80,10 @@ MAX_PAGE_TEXT = 8_000_000  # all file text in the offline page, in bytes of sour
 MAX_TREE = 5000            # paths in one tree
 MAX_REVIEW_FILE = 4 << 20  # one file's text kept for the web app's review screen
 MAX_REVIEW_TEXTS = 64 << 20  # all file text kept for it, in source bytes
+# `apply`, `apply-bom`, `state` and `carry` with --quiet name a component they leave out by its decision only, not by the reason
+# or declared name a person wrote, and quote no decision they skip: the engine's REVIEW mode runs them so, as its log goes to the program that
+# runs it.
+QUIET = False
 DECISIONS = ("add", "ours", "coincidence", "declared", "version", "origin", "later")
 CLASS_RANK = {"unknown": 0, "permissive": 1, "weak": 2, "strong": 3}
 
@@ -804,7 +812,7 @@ def load_decisions(path):
         if valid(d):
             good.append(d)
         else:
-            print(f"[snippet-review] WARN: skipping a malformed or incomplete decision: {str(d)[:80]}", file=sys.stderr)
+            print("[snippet-review] WARN: skipping a malformed or incomplete decision" + ("" if QUIET else f": {str(d)[:80]}"), file=sys.stderr)
     return good
 
 
@@ -1086,7 +1094,7 @@ def cmd_apply_bom(args):
     done = load_decisions(args.decisions)    # with the `later` marks: one that comes last undoes a decision
     reviewed, summary = apply_to_bom(bom, raw, done)
     if reviewed is None:
-        if summary.pop("later"):
+        if summary["later"]:
             print("[snippet-review] only 'later' marks apply to this scan: those items are still waiting for a decision, "
                   "so there is nothing to apply", file=sys.stderr)
         print(json.dumps(summary), file=sys.stderr)
@@ -1200,7 +1208,8 @@ def review_components(comps, items, done):
         d = verdict_of(g, done) if g else None
         if d and d["decision"] in ("ours", "coincidence", "declared"):
             dropped += 1
-            print(f"[snippet-review] {comp.get('name')}: left out ({d['decision']}): {d.get('reason') or d.get('declared_as', '')}", file=sys.stderr)
+            said = "" if QUIET else f": {d.get('reason') or d.get('declared_as', '')}"
+            print(f"[snippet-review] {comp.get('name')}: left out ({d['decision']}){said}", file=sys.stderr)
             continue
         if g:
             own = len(g["files"]) + support[nk]
@@ -1316,7 +1325,7 @@ def strict_decisions(path):
     good = [d for d in doc if valid(d)]
     for d in doc:
         if not valid(d):
-            print(f"[snippet-review] WARN: skipping a malformed or incomplete decision: {str(d)[:80]}", file=sys.stderr)
+            print("[snippet-review] WARN: skipping a malformed or incomplete decision" + ("" if QUIET else f": {str(d)[:80]}"), file=sys.stderr)
     return good
 
 
@@ -1338,7 +1347,35 @@ def cmd_state(args):
                  "items": [{k: v.get(k) for k in ("id", "key", "kind", "tier", "state", "decision", "previous")} for v in views]})
 
 
+FILE_ERRORS = ("not_utf8", "not_json", "not_a_list")
+
+
+def file_error(path):
+    """Why a decisions file cannot be read as a list (one of FILE_ERRORS), or None. A file that cannot be
+    opened raises OSError."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return "not_utf8"
+    try:
+        doc = json.loads(text)
+    except (ValueError, RecursionError):
+        return "not_json"
+    return None if isinstance(doc, list) else "not_a_list"
+
+
 def cmd_validate(args):
+    if args.file_errors:
+        # The file itself is checked too: one that is not a list is reported in the document, not as an error.
+        try:
+            why = file_error(args.decisions)
+        except OSError as exc:
+            print(f"[snippet-review] ERROR: cannot read the decisions file {args.decisions}: {exc}", file=sys.stderr)
+            return 1
+        if why:
+            return dump({"schema": 1, "ok": False, "file_error": why, "entries": [], "applies": None})
     listed = decisions_arg(args.decisions)
     if listed is None:
         return 1
@@ -1419,17 +1456,23 @@ def main(argv=None):
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
     s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
     b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.add_argument("--out"); b.set_defaults(fn=cmd_apply_bom)
+
     for name, fn in (("index", cmd_index), ("texts", cmd_texts)):
         r = sub.add_parser(name); r.add_argument("raw"); r.add_argument("--root"); r.add_argument("--origin"); r.set_defaults(fn=fn)
         if name == "index":
             r.add_argument("--texts-out")
     st = sub.add_parser("state"); st.add_argument("review"); st.add_argument("--decisions"); st.set_defaults(fn=cmd_state)
-    va = sub.add_parser("validate"); va.add_argument("decisions"); va.add_argument("--review"); va.set_defaults(fn=cmd_validate)
+    va = sub.add_parser("validate"); va.add_argument("decisions"); va.add_argument("--review")
+    va.add_argument("--file-errors", action="store_true"); va.set_defaults(fn=cmd_validate)
     rs = sub.add_parser("resolve"); rs.add_argument("review"); rs.add_argument("--entry", required=True); rs.add_argument("--at"); rs.set_defaults(fn=cmd_resolve)
     ca = sub.add_parser("carry"); ca.add_argument("review"); ca.add_argument("--from", dest="source", required=True)
     ca.add_argument("--decisions"); ca.add_argument("--source-id", required=True); ca.set_defaults(fn=cmd_carry)
+    for parser in (a, b, st, ca):
+        parser.add_argument("--quiet", action="store_true")
     mg = sub.add_parser("merge"); mg.add_argument("decisions"); mg.add_argument("new"); mg.set_defaults(fn=cmd_merge)
     args = ap.parse_args(argv)
+    global QUIET
+    QUIET = bool(getattr(args, "quiet", False))
     if args.cmd not in ("state", "validate", "resolve", "carry", "merge"):
         return args.fn(args)
     try:

@@ -1724,7 +1724,45 @@ PY
         fi
     fi
     ! grep -q 'kim-x9' "$D.log" && pass "REVIEW $act: a decision's text is not printed" || fail "REVIEW $act printed a decision"
+    modes="$(jq -r '.outputs[].path' "$D/bomlens-result.json" | while read -r f; do
+        printf '%s ' "$(stat -c %a "$D/$f" 2>/dev/null || stat -f %Lp "$D/$f")"; done)"
+    [ -n "$modes" ] && [ -z "$(tr -d ' ' <<<"${modes//600/}")" ] && pass "REVIEW $act: every output is mode 0600" \
+        || fail "REVIEW $act output modes" "$modes"
 done
+# A decision's reason and declared name never reach the log, in apply, state or carry.
+cp -r "$RVI" "$WORK/review-in-leak"
+printf '[{"component":"pkg:github/acme/libbar","decision":"ours","reason":"secret-reason-q7"},{"component":"pkg:github/acme/libfoo","decision":"declared","declared_as":"inner-name-z3"}]\n' \
+    > "$WORK/review-in-leak/decisions.json"
+cp "$WORK/review-in-leak/decisions.json" "$WORK/review-in-leak/previous-decisions.json"
+for act in apply state carry; do
+    D="$(review_run "leak-$act" "$act" BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-leak")"
+    [ "$(jq -r '.steps[0].status' "$D/bomlens-result.json")" = ok ] && ! grep -qE 'secret-reason-q7|inner-name-z3' "$D.log" \
+        && pass "REVIEW $act: no decision reason or declared name in the log" || fail "REVIEW $act log" "$(cat "$D.log")"
+done
+grep -q 'left out (ours)' "$WORK/review-leak-apply.log" && pass "REVIEW apply names a component left out by its decision" \
+    || fail "REVIEW apply left-out line" "$(cat "$WORK/review-leak-apply.log")"
+# validate reports a file that is not UTF-8, JSON or a list in its document.
+for c in "not_utf8:\xff\xfe[]" "not_json:[{" 'not_a_list:{"a":1}'; do
+    cp -r "$RVI" "$WORK/review-in-${c%%:*}"; printf "${c#*:}" > "$WORK/review-in-${c%%:*}/decisions.json"
+    D="$(review_run "file-${c%%:*}" validate BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-${c%%:*}")"
+    [ "$(jq -c '[.run.status, .steps[0].status]' "$D/bomlens-result.json")" = '["succeeded","ok"]' ] \
+        && jq -e --arg c "${c%%:*}" '.ok == false and .file_error == $c and .entries == []' "$D/demo_1.0_match_validation.json" >/dev/null \
+        && pass "REVIEW validate reports ${c%%:*} in its document" || fail "REVIEW validate ${c%%:*}" "$(cat "$D.log")"
+    if [ -n "$JSPY" ]; then
+        "$JSPY" - "$REVIEW_SCHEMA" "$D/demo_1.0_match_validation.json" <<'PY' && pass "REVIEW validate ${c%%:*}: the document validates" || fail "REVIEW validate ${c%%:*} schema"
+import json, sys
+import jsonschema
+schema = json.load(open(sys.argv[1])); s = {k: v for k, v in schema.items() if k != "anyOf"}; s["$ref"] = "#/$defs/validation"
+sys.exit(1 if list(jsonschema.Draft202012Validator(s).iter_errors(json.load(open(sys.argv[2])))) else 0)
+PY
+    fi
+done
+# Only later marks apply: the step says so.
+cp -r "$RVI" "$WORK/review-in-later"; printf '[{"component":"pkg:github/acme/libbar","decision":"later","reviewer":"a"}]' > "$WORK/review-in-later/decisions.json"
+D="$(review_run later apply BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-later")"
+[ "$(jq -c '[.steps[0].status, .steps[0].reason]' "$D/bomlens-result.json")" = '["skipped","no_match"]' ] \
+    && jq -r '.steps[0].detail' "$D/bomlens-result.json" | grep -q 'only later marks' \
+    && pass "REVIEW apply with only later marks says so on its step" || fail "REVIEW apply later" "$(jq -c '.steps' "$D/bomlens-result.json")"
 MDS3="$(sha256sum < "$RVI/decisions.json" | cut -d' ' -f1)"
 [ "$(jq -r '.steps[0].match_decisions | "\(.sha256) \(.applied)"' "$WORK/review-apply/bomlens-result.json")" = "$MDS3 true" ] \
     && pass "REVIEW names the decisions file it read by sha256 on its step" || fail "REVIEW match_decisions"

@@ -164,6 +164,7 @@
       "properties": {
         "schema": { "const": 1 },
         "ok": { "type": "boolean", "description": "Every entry is complete." },
+        "file_error": { "enum": ["not_utf8", "not_json", "not_a_list"], "description": "Present when the file itself cannot be read as a list of decisions (not UTF-8, not JSON, or JSON that is not a list); entries is then empty and ok false." },
         "entries": {
           "type": "array",
           "items": {

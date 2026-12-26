@@ -74,11 +74,13 @@ _mr_log() {
     return 0
 }
 
-# _mr_write <tmp> <name> <role-file>: move a finished document into the output
+# _mr_write <tmp> <name>: move a finished document into the output
 # folder under <prefix><name> and list it.
 _mr_write() {
     local dst="$MR_OUT/${MR_PREFIX}$2"
-    mv -f "$1" "$dst" || return 1
+    # Readable by the user the review runs as only, as its inputs are: the
+    # reviewed SBOM carries the reasons, and state and carry the decisions.
+    chmod 600 "$1" && mv -f "$1" "$dst" || return 1
     ARTIFACTS+=("$dst")
     return 0
 }
@@ -159,13 +161,13 @@ match_review_run() {
     err="$(mktemp "${TMPDIR:-/tmp}/bomlens-review.XXXXXX")" || { rm -f "$tmp"; _mr_fail "no temporary folder"; return 1; }
     case "$action" in
         apply)
-            python3 "$tool" apply-bom "$bom" "$raw" "$dec" --out "$tmp" > /dev/null 2> "$err" || rc=$? ;;
+            python3 "$tool" apply-bom "$bom" "$raw" "$dec" --out "$tmp" --quiet > /dev/null 2> "$err" || rc=$? ;;
         state)
-            python3 "$tool" state "$queue" ${dec:+--decisions "$dec"} > "$tmp" 2> "$err" || rc=$? ;;
+            python3 "$tool" state "$queue" ${dec:+--decisions "$dec"} --quiet > "$tmp" 2> "$err" || rc=$? ;;
         validate)
-            python3 "$tool" validate "$dec" ${queue:+--review "$queue"} > "$tmp" 2> "$err" || rc=$? ;;
+            python3 "$tool" validate "$dec" ${queue:+--review "$queue"} --file-errors > "$tmp" 2> "$err" || rc=$? ;;
         carry)
-            python3 "$tool" carry "$queue" --from "$prev" ${dec:+--decisions "$dec"} --source-id "$source_id" \
+            python3 "$tool" carry "$queue" --from "$prev" ${dec:+--decisions "$dec"} --source-id "$source_id" --quiet \
                 > "$tmp" 2> "$err" || rc=$? ;;
     esac
     _mr_log "$err"
@@ -177,7 +179,12 @@ match_review_run() {
         counts="$(jq -c '{decisions: (.decisions // 0), matched: (.matched // 0)} | map_values(if type == "number" then floor else 0 end)' \
             <<<"${summary:-"{}"}" 2>/dev/null)" || counts=""
         [ -z "$dec" ] || ER_MATCH_DECISIONS="{\"sha256\":\"$sha\",\"bytes\":$bytes,\"applied\":false}"
-        er_record "$MR_STEP" skipped no_match "no decision in the file applies to this scan" "$ER_PHASE_STARTED" "" "$counts"
+        if [ "$(jq -r '.later == true' <<<"${summary:-"{}"}" 2>/dev/null)" = true ]; then
+            er_record "$MR_STEP" skipped no_match "only later marks in the file apply to this scan: their items still wait for a decision, so nothing was applied" \
+                "$ER_PHASE_STARTED" "" "$counts"
+        else
+            er_record "$MR_STEP" skipped no_match "no decision in the file applies to this scan" "$ER_PHASE_STARTED" "" "$counts"
+        fi
         er_phase_end
         return 0
     fi

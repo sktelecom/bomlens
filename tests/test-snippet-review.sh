@@ -320,7 +320,7 @@ if [ "$(jq -r '[.components[] | select(.name=="libbar") | .properties[] | select
 else fail "apply-bom applied a decision that was set back to later" "$out $(cat "$TMP/undone.err")"; fi
 python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/dec-later2.json" >/dev/null 2>"$TMP/only.err"
 rc=$?
-if [ "$rc" = 2 ] && grep -q "only 'later' marks apply" "$TMP/only.err" && ! grep -q 'malformed' "$TMP/only.err" && tail -1 "$TMP/only.err" | jq -e '.matched == 0' >/dev/null; then
+if [ "$rc" = 2 ] && grep -q "only 'later' marks apply" "$TMP/only.err" && ! grep -q 'malformed' "$TMP/only.err" && tail -1 "$TMP/only.err" | jq -e '.matched == 0 and .later == true' >/dev/null; then
     pass "apply-bom says when only later marks apply, and keeps its exit code"
 else fail "no message about later marks" "$rc $(cat "$TMP/only.err")"; fi
 python3 "$TOOL" page "$TMP/raw.json" --decisions "$TMP/dec-later.json" 2>/dev/null > "$TMP/later.html"
@@ -601,6 +601,18 @@ python3 "$TOOL" validate "$TMP/eq-add.json" --review "$TMP/eq.json" 2>/dev/null 
 echo '{"a":1}' > "$TMP/eq-obj.json"
 python3 "$TOOL" validate "$TMP/eq-obj.json" >/dev/null 2>"$TMP/eq.err"; rc=$?
 [ "$rc" != 0 ] && grep -q "not a list of decisions" "$TMP/eq.err" && pass "validate refuses a file that is not a list" || fail "validate on an object" "rc=$rc"
+printf '\xff[]' > "$TMP/eq-latin.json"; printf '[{' > "$TMP/eq-cut.json"
+for c in eq-latin:not_utf8 eq-cut:not_json eq-obj:not_a_list; do
+    python3 "$TOOL" validate "$TMP/${c%%:*}.json" --file-errors 2>/dev/null \
+        | jq -e --arg c "${c#*:}" '.ok == false and .file_error == $c and .entries == []' >/dev/null \
+        && pass "validate --file-errors reports ${c#*:} in the document" || fail "validate --file-errors ${c#*:}"
+done
+# --quiet names a component left out by its decision only
+echo '[{"component":"pkg:github/acme/libbar","decision":"ours","reason":"secret-reason-q7"},{"decision":"add","reviewer":"kim-x9"}]' > "$TMP/dec-quiet.json"
+python3 "$TOOL" apply "$TMP/comps.json" "$TMP/raw.json" "$TMP/dec-quiet.json" >/dev/null 2>"$TMP/loud.err"
+python3 "$TOOL" apply "$TMP/comps.json" "$TMP/raw.json" "$TMP/dec-quiet.json" --quiet >/dev/null 2>"$TMP/quiet.err"
+grep -q 'secret-reason-q7' "$TMP/loud.err" && grep -q 'left out (ours)' "$TMP/quiet.err" && ! grep -qE 'secret-reason-q7|kim-x9' "$TMP/quiet.err" \
+    && pass "apply --quiet leaves the reason and the skipped decision out of its messages" || fail "apply --quiet" "$(cat "$TMP/quiet.err")"
 
 # resolve: the entry completed against its item, exit 3 when nothing matches
 echo "{\"component\":\"$BAR\",\"decision\":\"add\",\"reason\":\"used\",\"carried_from\":\"x\",\"junk\":1}" > "$TMP/eq-entry.json"

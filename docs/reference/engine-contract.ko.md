@@ -175,7 +175,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `match-review.texts` | `texts` | `texts`: 파일 본문을 24자리 16진수 키로 찾는 객체. 선택 사항이며, 이 파일이 없어도 검토할 수 있습니다. 본문을 뺀 파일은 목록에서 이유를 밝힙니다(`textOmitted`, `originOmitted`: `no_source`, `unreadable`, `file_too_large`, `total_limit`, `no_original`). 파일 전체는 소스 본문 64 MiB, 파일 하나는 4 MiB가 한도입니다 |
 | `match-review.counts` | `counts` | `decide`, `auto`, `reference`, `decided`, `total`, `recheck`, `reasons`. 빈 객체는 세지 못했다는 뜻 |
 | `match-review.state` | `state` | `counts`, `tabs`, `items`. 항목마다 `id`, `key`, `kind`, `tier`, `state`(`decided`, `recheck`, `decide`, `auto`, `reference`), 그 항목에 유효한 `decision`, 더는 유효하지 않은 `previous` 판정과 바뀐 내용 |
-| `match-review.validation` | `validation` | `ok`, `entries`(판정 파일의 모든 항목에 대해 `index`, `ok`, `reason`), `applies` |
+| `match-review.validation` | `validation` | `ok`, `entries`(판정 파일의 모든 항목에 대해 `index`, `ok`, `reason`), `applies`. 파일 자체가 UTF-8이 아니거나(`not_utf8`) JSON이 아니거나(`not_json`) 목록이 아니면(`not_a_list`) `file_error`가 붙고 `entries`는 비어 있습니다 |
 | `match-review.carry` | `carry` | `usable`, `needsRecheck`, `alreadyDecided`, `entries`, `notCarried`. `entries`는 이월할 판정이며 각각 `carried_from`이 붙습니다. `notCarried`는 이월하지 못한 이전 파일의 모든 항목을 그 파일에서의 위치와 함께 `{index, reason}`으로 알려 줍니다. 이번 스캔에서 내린 판정에는 `carried_from`이 없으므로, 호출자는 이 필드로 이월한 판정과 이번 스캔의 판정을 구분합니다 |
 
 항목은 세 등급 중 하나입니다. `auto`는 모든 파일이 한 소스의 전체 파일 일치이고 라이선스가 카피레프트 의무를 지우지 않는 경우입니다. `decide`는 11줄 이상이면서 파일의 40% 이상(또는 50줄 이상)을 베낀 부분 일치, 여러 소스가 주장하는 파일, 라이선스를 아무도 찾지 못한 경우, 버전이 서로 맞지 않는 경우, 카피레프트 라이선스인 경우입니다. `reference`는 작은 부분 일치로, 보여 주기만 하고 판정을 요구하지 않습니다.
@@ -238,7 +238,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `validate` | `decisions.json`, 있으면 `vendored_review.json`(`applies`에 사용) | `_match_validation.json`(`match-review.validation`) | `match-validate` |
 | `carry` | `vendored_review.json`, `previous-decisions.json`, 있으면 `decisions.json` | `_match_carry.json`(`match-review.carry`) | `match-carry` |
 
-문서는 [문서 형식](#문서-형식)의 문서와 같고, 출력의 `sensitive` 표시도 그 절과 같습니다. 실행된 단계는 `ok`입니다. `validate`는 거부된 항목이 있어도 `ok`이며, 어떤 항목이 왜 거부됐는지는 문서에 적힙니다. `apply`에서 스캔에 해당하는 판정이 하나도 없으면 아무것도 쓰지 않고 단계는 `skipped`(`no_match`)이므로 실행은 `succeeded_degraded`입니다. 입력이 없거나 거부된 경우, `apply`의 판정 파일이 목록이 아닌 경우, 명령이 실패한 경우에는 단계와 실행이 모두 `failed`입니다. 알 수 없는 동작이면 단계 없이 실행이 `failed`입니다. 로그는 완전하지 않은 판정을 개수로만 알리고 내용은 적지 않습니다. 입력 종류는 `sbom`입니다.
+문서는 [문서 형식](#문서-형식)의 문서와 같고, 출력의 `sensitive` 표시도 그 절과 같습니다. 실행된 단계는 `ok`입니다. `validate`는 거부된 항목이 있어도 `ok`이며, 어떤 항목이 왜 거부됐는지는 문서에 적힙니다. `apply`에서 스캔에 해당하는 판정이 하나도 없으면 아무것도 쓰지 않고 단계는 `skipped`(`no_match`)이므로 실행은 `succeeded_degraded`입니다. `validate`는 판정 파일이 UTF-8이 아니거나 JSON이 아니거나 목록이 아니면 문서의 `file_error`로 알리며 단계는 `ok`입니다. 입력이 없거나 거부된 경우, 다른 동작의 판정 파일이 목록이 아닌 경우, 명령이 실패한 경우에는 단계와 실행이 모두 `failed`입니다. 알 수 없는 동작이면 단계 없이 실행이 `failed`입니다. 출력은 모두 모드 `0600`으로 씁니다. 검토한 SBOM에는 판정 사유가, 다른 문서에는 판정이 들어 있기 때문입니다. 로그는 완전하지 않은 판정을 개수로만 알리고 내용은 적지 않으며, 판정으로 빠진 컴포넌트는 판정 종류만 적고 사유나 선언한 이름은 적지 않습니다. 입력 종류는 `sbom`입니다.
 
 ## 패키지 식별자
 
