@@ -820,9 +820,12 @@ Options:
                                         declare a license (no default value)
                          Not offered with --ui or --diff. See "Exit codes" in
                          the CLI reference.
-  --lang <en|ko>         Language for the human-facing conformance and AI-profile
-                         reports (.md/.html). Default en. The SBOM and the JSON
-                         reports stay English regardless.
+  --lang <en|ko>         Language for the human-facing reports: the risk report,
+                         the conformance and AI-profile reports (.md/.html) and
+                         the security report's HTML. Default en. The SBOM, the
+                         JSON reports, the security report's Markdown and the
+                         NOTICE stay English. REPORT_LANG=<en|ko> in the
+                         environment does the same.
   --conformance-profile <default|skt-submission|bsi-tr-03183-2>
                          Conformance check strictness. Default: default (90%
                          PURL coverage, pkg:generic only warns). skt-submission
@@ -967,6 +970,11 @@ Environment:
                          of GRADLE_USER_HOME, and the wrapper distributions are
                          mounted read-only and read as Gradle's read-only
                          dependency cache)
+  BOMLENS_JAVA_FINGERPRINT_DB
+                         Path to a database of Java class fingerprints. Source,
+                         root filesystem, binary and firmware scans then list
+                         the libraries found in jar, war and ear files by their
+                         classes, as candidates (default: unset, not used)
   SBOM_SCANNER_IMAGE     Override the scanner image
   CDXGEN_IMAGE_PREFIX    Where the cdxgen images come from (language and
                          all-in-one), everything before the image name (default
@@ -5180,7 +5188,8 @@ cat "$SUMMARY_BUF"
 cat "$SUMMARY_ERR" >&2
 rm -f "$SUMMARY_BUF" "$SUMMARY_ERR"
 # What the result holds, in every mode: the numbers come from the scan's own
-# measurement (validate-sbom.sh), not from a count made here. Absent (an older
+# measurement (validate-sbom.sh, completeness refreshed by the entrypoint), not
+# from a count made here. The file stays in the output folder. Absent (an older
 # image, an AI SBOM) it prints nothing.
 if [ -f "$SUMMARY_RESULT_FILE" ]; then
     sum_complete=""; sum_complete_reasons=""; sum_complete_fix=""
