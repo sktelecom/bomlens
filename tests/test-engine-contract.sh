@@ -1027,7 +1027,7 @@ done
 # The language list above is fixed, so a language added to img_for_lang later
 # would pass unchecked. Read the case labels of img_for_lang itself and check
 # every one of them too.
-derived="$(awk '/^img_for_lang\(\)/,/^}/' "$ROOT_DIR/docker/lib/source-detect.sh" | sed -n 's/^ *\([a-z0-9_-][a-z0-9_-]*\)) .*/\1/p')"
+derived="$(awk '/^img_for_lang\(\)/,/^}/' "$ROOT_DIR/docker/lib/source-detect.sh" | sed -n 's/^ *\([a-z0-9_|-][a-z0-9_|-]*\)).*/\1/p' | tr '|' '\n' | grep -v '^$')"
 [ "$(printf '%s\n' $derived | wc -l | tr -d ' ')" -ge 9 ] || missing="$missing (could not read the img_for_lang case labels)"
 for lang in $derived; do
     img="$(bash -c ". '$ROOT_DIR/docker/lib/source-detect.sh' >/dev/null 2>&1; img_for_lang $lang")"
