@@ -24,7 +24,8 @@ LABEL_COMPONENT = "app.kubernetes.io/component"
 LABEL_SCAN = "bomlens.engine/scan"
 LABEL_NETWORK = "bomlens.engine/network"
 PART_OF = "bomlens-engine"
-COMPONENTS = ("engine-plan", "engine-stage1", "engine-restore", "engine-stage2", "engine-image", "engine-chown")
+COMPONENTS = ("engine-plan", "engine-stage1", "engine-restore", "engine-stage2", "engine-image", "engine-chown",
+              "engine-review")
 NETWORK_NONE = "none"
 NETWORK_EGRESS = "egress"
 

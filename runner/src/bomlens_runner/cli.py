@@ -7,6 +7,8 @@
         --source /ws/s1/src --project app --version 1.0 [--match-decisions /ws/s1/decisions.json]
     bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /ws/s2 \
         --target alpine:3.20 --project alpine --version 3.20
+    bomlens-runner review --policy policy.json --scan-id s3 --scan-dir /ws/s1 \
+        --result-dir /ws/s1/bomlens/out --action apply --decisions /ws/s1/decisions.json
 
 The policy file is the RunnerPolicy and the backend options as JSON (see
 docs/reference/engine-runner.md). With a "docker" object the scan runs on
@@ -35,7 +37,7 @@ from . import _release
 from .errors import BomLensError, PolicyError
 from .docker import SECRET_ENV_PREFIX, DockerBackend, DockerOptions
 from .kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
-from .orchestrator import run_image_scan, run_source_scan
+from .orchestrator import REVIEW_ACTIONS, run_image_scan, run_match_review, run_source_scan
 from .policy import Images, Limits, RunnerPolicy, SecretRef, Timeouts, Volume
 
 
@@ -226,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="bomlens-runner", description=__doc__.split("\n\n")[0])
     parser.add_argument("--version", action="version", version=_release.VERSION)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("source", "image"):
+    for name in ("source", "image", "review"):
         p = sub.add_parser(name)
         p.add_argument("--policy", required=True, type=Path)
         p.add_argument("--api", help="Kubernetes API address (default: in-cluster)")
@@ -234,6 +236,15 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--ca-file")
         p.add_argument("--scan-id", required=True)
         p.add_argument("--scan-dir", required=True, type=Path)
+        if name == "review":
+            p.add_argument("--result-dir", required=True, type=Path,
+                           help="the output folder of the source scan to review, under the workspace")
+            p.add_argument("--action", required=True, choices=REVIEW_ACTIONS)
+            p.add_argument("--decisions", type=Path, help="a decisions file under the workspace")
+            p.add_argument("--previous-decisions", type=Path,
+                           help="carry only: an earlier scan's decisions file under the workspace")
+            p.add_argument("--source-id", help="carry only: the earlier scan's id, kept as carried_from")
+            continue
         p.add_argument("--project", required=True)
         p.add_argument("--version", dest="project_version", required=True)
         if name == "source":
@@ -264,14 +275,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             backend = KubernetesBackend(KubeApi.in_cluster(), options)
         log = lambda stage, line: print(f"[{stage}] {line}", file=sys.stderr, flush=True)  # noqa: E731
-        common = dict(scan_id=args.scan_id, project=args.project, version=args.project_version,
-                      scan_dir=args.scan_dir, on_log=log, cancel=cancelled.is_set)
-        if args.command == "source":
-            result = run_source_scan(policy, backend, source=args.source,
-                                     fetch_license=not args.no_fetch_license,
-                                     match_decisions=args.match_decisions, **common)
+        if args.command == "review":
+            result = run_match_review(policy, backend, action=args.action, scan_id=args.scan_id,
+                                      scan_dir=args.scan_dir, result_dir=args.result_dir, decisions=args.decisions,
+                                      previous_decisions=args.previous_decisions, carry_source_id=args.source_id,
+                                      on_log=log, cancel=cancelled.is_set)
         else:
-            result = run_image_scan(policy, backend, target=args.target, **common)
+            common = dict(scan_id=args.scan_id, project=args.project, version=args.project_version,
+                          scan_dir=args.scan_dir, on_log=log, cancel=cancelled.is_set)
+            if args.command == "source":
+                result = run_source_scan(policy, backend, source=args.source,
+                                         fetch_license=not args.no_fetch_license,
+                                         match_decisions=args.match_decisions, **common)
+            else:
+                result = run_image_scan(policy, backend, target=args.target, **common)
     except BomLensError as exc:
         print(json.dumps({"error": type(exc).__name__, "message": str(exc)}))
         return 1

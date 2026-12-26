@@ -40,7 +40,9 @@ from . import backend as b
 from .errors import (BomLensError, ContainerStillRunning, ContractError, EngineError, EngineWroteNoResult, PlanRejected,
                      PolicyError, ScanCancelled, ScanTimedOut)
 from .images import _split, check_image, image_target, require_allowed
-from .manifest import MANIFEST_NAME, CallerConfig, EngineResult, load_manifest
+from .manifest import (MANIFEST_NAME, ROLE_MATCH_REVIEW_CARRY, ROLE_MATCH_REVIEW_QUEUE, ROLE_MATCH_REVIEW_STATE,
+                       ROLE_MATCH_REVIEW_VALIDATION, ROLE_SBOM_CYCLONEDX, ROLE_SBOM_CYCLONEDX_REVIEWED, ROLE_VENDORED_RAW,
+                       CallerConfig, EngineResult, load_manifest, read_output)
 from .masking import LogMasker, secret_values_from_docker_config, secret_values_from_settings, url_host_forms
 from .plan import (CONFIG_REPORT_ROLES, PLAN_FILE, PLAN_FILES_DIR, PROXY_ENV_NAMES, SOURCE_MATCH_TARGET,
                    STAGE_PASSTHROUGH_ALLOWED, Plan, Stage, is_registry_env, load_plan)
@@ -229,8 +231,13 @@ class RunResult:
     stages: dict[str, StageRecord] = field(default_factory=dict)
     dropped_plan_env: tuple[str, ...] = ()
     # The sha256 of the match decisions file stage 2 was given (the runner's
-    # checked copy); None when the scan had none.
+    # checked copy); None when the scan had none. For a match review, the
+    # decisions file the review read.
     match_decisions_sha256: str | None = None
+    # A match review: its action, and the sha256 of the earlier decisions a
+    # carry read; None otherwise.
+    review_action: str | None = None
+    previous_decisions_sha256: str | None = None
 
     @property
     def caller_config(self) -> CallerConfig | None:
@@ -272,6 +279,8 @@ class RunResult:
             "caller_config": self.caller_config.as_dict() if self.caller_config else None,
             "image_read_error": self.image_read_error,
             "match_decisions_sha256": self.match_decisions_sha256,
+            "review_action": self.review_action,
+            "previous_decisions_sha256": self.previous_decisions_sha256,
         }
 
 
@@ -287,7 +296,7 @@ def _never() -> bool:
 
 class _Scan:
     def __init__(self, policy: RunnerPolicy, backend: b.Backend, scan_id: str, scan_dir: Path,
-                 on_log: OnLog | None, cancel: Callable[[], bool] | None):
+                 on_log: OnLog | None, cancel: Callable[[], bool] | None, folder: str = "bomlens"):
         if not isinstance(scan_id, str) or not _SCAN_ID_RE.fullmatch(scan_id):
             raise PolicyError("scan id must be 1-32 lower-case letters, digits or '-'")
         self.policy, self.backend, self.scan_id = policy, backend, scan_id
@@ -295,7 +304,9 @@ class _Scan:
         self.cancel = cancel or _never
         self.root = Path(os.path.abspath(policy.workspace.local_root))
         self.scan_dir = self.confined(Path(scan_dir))
-        self.engine_dir = self.scan_dir / "bomlens"
+        # The runner's own folder in scan_dir, which prepare() replaces:
+        # bomlens for a scan, bomlens-review for a match review.
+        self.engine_dir = self.scan_dir / folder
         self.count = 0
         # Set when a container could not be made to stop: nothing else may be
         # started on the same files after that.
@@ -303,7 +314,7 @@ class _Scan:
         self.mask = _log_masker(policy, backend, self)
 
     def prepare(self) -> None:
-        """Make scan_dir/bomlens fresh. Call after the backend removed leftovers."""
+        """Make the runner's folder in scan_dir fresh. Call after the backend removed leftovers."""
         self.fresh(self.engine_dir)
 
     # Paths ------------------------------------------------------------
@@ -501,7 +512,8 @@ def _open_in_workspace(scan: "_Scan", path: Path) -> int:
     return fd
 
 
-def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes") -> bytes:
+def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes",
+                          what: str = "the match decisions") -> bytes:
     """The scan's match decisions, checked as far as the runner goes: a file
     must be a regular file under the workspace with no link in its path; the
     file or the bytes given must be at most 8 MiB of UTF-8 and a JSON array
@@ -518,22 +530,23 @@ def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes") -> 
                     raise IsADirectoryError(errno.EMLINK, "a file with another name")
                 data = fh.read(MATCH_DECISIONS_MAX + 1)
         except (OSError, PolicyError):
-            raise PolicyError("the match decisions file is missing, a link, has another name (a hard link), outside "
+            raise PolicyError(f"{what} file is missing, a link, has another name (a hard link), outside "
                               "the workspace, or not a regular file") from None
     else:
-        raise PolicyError("the match decisions are given as a workspace path or bytes")
+        raise PolicyError(f"{what} are given as a workspace path or bytes")
     if len(data) > MATCH_DECISIONS_MAX:
-        raise PolicyError("the match decisions file is over 8 MiB")
+        raise PolicyError(f"{what} file is over 8 MiB")
     try:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         doc = None
     if not isinstance(doc, list) or not all(isinstance(d, dict) for d in doc):
-        raise PolicyError("the match decisions file is not a JSON array of objects")
+        raise PolicyError(f"{what} file is not a JSON array of objects")
     return data
 
 
-def _hand_to_stage2_user(path: Path, uid: int, gid: Optional[int]) -> None:
+def _hand_to_stage2_user(path: Path, uid: int, gid: Optional[int], what: str = "the decisions copy",
+                         to: str = "the stage 2 user") -> None:
     """Give a file the runner wrote (mode 0600) to the user stage 2 runs as,
     so that user, and no other, reads it. Root reads it as it is, and so
     does the runner's own user. Changing the owner needs the runner to run
@@ -543,8 +556,8 @@ def _hand_to_stage2_user(path: Path, uid: int, gid: Optional[int]) -> None:
     try:
         os.chown(path, uid, -1 if gid is None else gid, follow_symlinks=False)
     except PermissionError:
-        raise PolicyError("the decisions copy cannot be given to the stage 2 user: run the runner as root, or "
-                          "as the uid in the policy, to pass match_decisions") from None
+        raise PolicyError(f"{what} cannot be given to {to}: run the runner as root, or as the uid in the "
+                          "policy, to pass match decisions") from None
 
 
 def _file_identity(scan: "_Scan", path: Path) -> tuple[int, int, int, int, int]:
@@ -1105,3 +1118,168 @@ def run_image_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, ta
     if policy.require_caller_config and auth is not None:
         _check_required_config(result, [REGISTRY_AUTH_ROLE])
     return result
+
+
+# ---------------------------------------------------------------- match review
+
+REVIEW_ACTIONS = ("apply", "state", "validate", "carry")
+# The runner's folder in scan_dir for a review, beside the scan's own
+# bomlens/: a review never replaces the result it reads.
+REVIEW_FOLDER = "bomlens-review"
+REVIEW_INPUT_TARGET = "/review-in"
+REVIEW_OUTPUT_TARGET = "/host-output"
+# What each action writes (the step is match-<action>).
+REVIEW_OUTPUT_ROLES = {"apply": ROLE_SBOM_CYCLONEDX_REVIEWED, "state": ROLE_MATCH_REVIEW_STATE,
+                       "validate": ROLE_MATCH_REVIEW_VALIDATION, "carry": ROLE_MATCH_REVIEW_CARRY}
+# The scan's outputs a review reads, by role: the fixed name the engine reads
+# it under, the end of its name in the scan, and which actions need it
+# (validate takes the queue when the scan kept one).
+_REVIEW_INPUTS = (
+    (ROLE_SBOM_CYCLONEDX, "bom.json", "_bom.json", ("apply",)),
+    (ROLE_VENDORED_RAW, "vendored_raw.json", "_vendored_raw.json", ("apply",)),
+    (ROLE_MATCH_REVIEW_QUEUE, "vendored_review.json", "_vendored_review.json", ("state", "carry")),
+)
+_REVIEW_PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}")
+_CARRY_SOURCE_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,200}")
+
+
+def _review_prefix(result: EngineResult) -> str:
+    """The prefix of the scan's output names (demo_1.0 of demo_1.0_bom.json),
+    which the review's outputs share."""
+    for role, _, suffix, _ in _REVIEW_INPUTS:
+        out = result.output(role)
+        if out is not None and out.path.endswith(suffix):
+            prefix = out.path[: -len(suffix)]
+            if _REVIEW_PREFIX_RE.fullmatch(prefix):
+                return prefix
+    raise ContractError("the scan's result names no output the review can take the file name prefix from")
+
+
+@_wrap_os_errors
+def run_match_review(policy: RunnerPolicy, backend: b.Backend, *, action: str, scan_id: str, scan_dir: Path,
+                     result_dir: Path, decisions: "str | os.PathLike | bytes | None" = None,
+                     previous_decisions: "str | os.PathLike | bytes | None" = None,
+                     carry_source_id: str | None = None, on_log: OnLog | None = None,
+                     cancel: Callable[[], bool] | None = None) -> RunResult:
+    """One action of a source match review on the result of a finished
+    source scan (MODE=REVIEW), in one container with no network.
+
+    result_dir is the scan's output folder (RunResult.output_dir of
+    run_source_scan), under the workspace; the runner reads its manifest and
+    the outputs the action needs, each checked against its sha256. action:
+
+    - apply: the scan's SBOM with decisions applied (sbom.cyclonedx.reviewed)
+      and the items left (match-review.counts); needs decisions.
+    - state: the state of every item for decisions (match-review.state);
+      decisions may be left out.
+    - validate: every entry of decisions checked (match-review.validation).
+    - carry: what previous_decisions, an earlier scan's, do for this one
+      (match-review.carry), each carried entry marked with carried_from =
+      carry_source_id; decisions, this scan's own, may be given.
+
+    decisions and previous_decisions are workspace paths or bytes, checked as
+    run_source_scan checks match_decisions. The work folder is
+    scan_dir/bomlens-review/, which is replaced, and must not hold
+    result_dir. Read the outputs from RunResult.output_dir with read_output.
+    """
+    if action not in REVIEW_ACTIONS:
+        raise PolicyError(f"a match review action is one of: {', '.join(REVIEW_ACTIONS)}")
+    if decisions is None and action in ("apply", "validate"):
+        raise PolicyError(f"the review action {action} needs decisions")
+    if action == "carry":
+        if previous_decisions is None:
+            raise PolicyError("the review action carry needs previous_decisions")
+        if not isinstance(carry_source_id, str) or not _CARRY_SOURCE_ID_RE.fullmatch(carry_source_id):
+            raise PolicyError("carry_source_id must be 1 to 200 letters, digits, '.', '_', ':' or '-'")
+    elif previous_decisions is not None or carry_source_id is not None:
+        raise PolicyError("previous_decisions and carry_source_id are for the review action carry")
+    # The copies are readable by their owner only, given to the user the
+    # review runs as (as the decisions copy of a source scan).
+    if policy.uid is None:
+        raise PolicyError("a match review needs uid and gid in the policy: it reads the copies of its inputs as "
+                          "that user")
+    backend.preflight()
+    scan = _Scan(policy, backend, scan_id, scan_dir, on_log, cancel, folder=REVIEW_FOLDER)
+    results = scan.confined(Path(result_dir))
+    if not results.is_dir():
+        raise PolicyError("the scan's result folder is not a folder")
+    if _overlaps(results, scan.engine_dir):
+        raise PolicyError("the scan's result folder and the review's folder overlap")
+    inputs: dict[str, bytes] = {}
+    if decisions is not None:
+        inputs["decisions.json"] = _read_match_decisions(scan, decisions)
+    if previous_decisions is not None:
+        inputs["previous-decisions.json"] = _read_match_decisions(scan, previous_decisions, "the previous decisions")
+    scanned = load_manifest(results)
+    if not _contract_at_least(scanned.contract_version, (1, 7)):
+        raise ContractError("the scan's result is of an engine before contract 1.7.0, which names no match review "
+                            "files")
+    for role, name, _, needed in _REVIEW_INPUTS:
+        out = scanned.output(role)
+        if out is None:
+            if action in needed:
+                raise PolicyError(f"the scan's result has no {role} output: scan with IDENTIFY_VENDORED=true and "
+                                  "BOMLENS_KEEP_MATCHES=true")
+            continue
+        if action in needed or (action == "validate" and role == ROLE_MATCH_REVIEW_QUEUE):
+            inputs[name] = read_output(results, out).data
+    prefix = _review_prefix(scanned)
+    backend.remove_leftovers(scan_id)
+    scan.prepare()
+    in_dir = scan.fresh(scan.engine_dir / "inputs")
+    for name, data in inputs.items():
+        write_new_file(in_dir / name, data)
+        _hand_to_stage2_user(in_dir / name, policy.uid, policy.gid, "a review input copy", "the review user")
+    out_dir = scan.fresh(scan.engine_dir / "out")
+    shas = {name: hashlib.sha256(data).hexdigest() for name, data in inputs.items()}
+    result = RunResult("review", out_dir, None, match_decisions_sha256=shas.get("decisions.json"),
+                       review_action=action, previous_decisions_sha256=shas.get("previous-decisions.json"))
+    engine = policy.images.engine
+    env = {"MODE": "REVIEW", "BOMLENS_REVIEW_ACTION": action, "BOMLENS_REVIEW_PREFIX": prefix,
+           "BOMLENS_REVIEW_INPUT_DIR": REVIEW_INPUT_TARGET, "HOST_OUTPUT_DIR": REVIEW_OUTPUT_TARGET,
+           "UPLOAD_ENABLED": "false", "BOMLENS_IMAGE_REF": engine.ref, "BOMLENS_IMAGE_DIGEST": engine.digest}
+    if action == "carry":
+        env["BOMLENS_REVIEW_SOURCE_ID"] = carry_source_id
+    outcome, _, rec = scan.run_or_cancel(
+        "review", "engine-review", engine.run_ref, user=scan.nonroot_user, workdir=REVIEW_OUTPUT_TARGET, env=env,
+        mounts=[scan.ws(in_dir, REVIEW_INPUT_TARGET, True), scan.ws(out_dir, REVIEW_OUTPUT_TARGET, False)],
+        network=b.NETWORK_NONE, read_only_root=True, root=False, timeout=policy.timeouts.review)
+    result.stages["review"] = rec
+    if outcome.timed_out:
+        raise ScanTimedOut("the match review stopped at its time limit")
+    result.manifest = _require_result(out_dir, outcome, "MODE=REVIEW")
+    _check_review(result, action)
+    return result
+
+
+def run_apply_decisions(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, scan_dir: Path, result_dir: Path,
+                        decisions: "str | os.PathLike | bytes", on_log: OnLog | None = None,
+                        cancel: Callable[[], bool] | None = None) -> RunResult:
+    """The scan's SBOM with the decisions of a match review applied:
+    run_match_review with action apply."""
+    return run_match_review(policy, backend, action="apply", scan_id=scan_id, scan_dir=scan_dir,
+                            result_dir=result_dir, decisions=decisions, on_log=on_log, cancel=cancel)
+
+
+def _check_review(result: RunResult, action: str) -> None:
+    """The review's manifest: an engine of contract 1.7.0 or later that ran
+    MODE=REVIEW and recorded the action's step; a step that is ok lists the
+    action's output and names the decisions file the runner gave it."""
+    m = result.manifest
+    if not _contract_at_least(m.contract_version, (1, 7)):
+        raise ContractError("the engine image is before contract 1.7.0 and has no MODE=REVIEW")
+    if m.input_mode != "REVIEW":
+        raise ContractError("the engine did not run MODE=REVIEW")
+    step = m.step(f"match-{action}")
+    if step is None:
+        if m.run_status != "failed":
+            raise ContractError(f"the engine recorded no match-{action} step")
+        return
+    if step.match_decisions_sha256 is not None and step.match_decisions_sha256 != result.match_decisions_sha256:
+        raise ContractError("the engine reports another decisions file than the one the runner gave it")
+    if step.status == "ok":
+        if result.match_decisions_sha256 is not None and step.match_decisions_sha256 is None:
+            raise ContractError("the engine did not report the decisions file the runner gave it")
+        if m.output(REVIEW_OUTPUT_ROLES[action]) is None:
+            raise ContractError(f"the engine reports match-{action} as ok and lists no {REVIEW_OUTPUT_ROLES[action]} "
+                                "output")

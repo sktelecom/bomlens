@@ -18,7 +18,8 @@ from .errors import (BackendUnavailable, BomLensError, ContainerStillRunning, Co
 from .images import PinnedImage, image_target
 from .manifest import (CallerConfig, CallerConfigEntry, EngineResult, Output, Step, VerifiedOutput, load_manifest,
                        read_output)
-from .orchestrator import RunResult, StageRecord, run_image_scan, run_source_scan
+from .orchestrator import (REVIEW_ACTIONS, RunResult, StageRecord, run_apply_decisions, run_image_scan,
+                           run_match_review, run_source_scan)
 from .plan import Plan, load_plan
 from .policy import Images, Limits, RunnerPolicy, SecretRef, Timeouts, Volume
 
@@ -37,8 +38,8 @@ __all__ = [
     "ContainerStillRunning", "ContractError", "EngineContainer", "EngineError", "EngineResult", "EngineWroteNoResult",
     "ImageNotAllowed", "Images", "LABEL_COMPONENT", "LABEL_NETWORK", "LABEL_PART_OF", "LABEL_SCAN", "Limits",
     "ManifestMissing", "MountSpec", "NETWORK_EGRESS", "NETWORK_NONE", "Output", "OutputTooLarge", "PART_OF",
-    "PinnedImage", "Plan", "PlanRejected", "PolicyError", "RunResult", "RunnerPolicy", "ScanCancelled",
+    "PinnedImage", "Plan", "PlanRejected", "PolicyError", "REVIEW_ACTIONS", "RunResult", "RunnerPolicy", "ScanCancelled",
     "ScanTimedOut", "SecretRef", "StageRecord", "Step", "Timeouts", "UnsupportedContractVersion",
     "VerifiedOutput", "Volume", "image_target", "load_manifest", "load_plan", "read_output", "release_images",
-    "run_image_scan", "run_source_scan",
+    "run_apply_decisions", "run_image_scan", "run_match_review", "run_source_scan",
 ]

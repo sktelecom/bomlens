@@ -94,6 +94,8 @@ class Timeouts:
     stage2: int = 1800
     image: int = 1800
     chown: int = 300
+    # A match review (run_match_review): one engine container.
+    review: int = 300
     pull: int = 1800
     # On Kubernetes, how long stage 1 with a Secret in caller_mounts waits for
     # its volumes (a missing Secret or key keeps them from being set up).
@@ -149,6 +151,7 @@ RUNNER_OWNED = frozenset((
     "TRIVY_CACHE_DIR", "GRYPE_DB_CACHE_DIR", "CDXGEN_IMAGE_PREFIX", "FETCH_LICENSE",
     "BOMLENS_CALLER_CONFIG_ROLES", "BOMLENS_REQUIRE_CALLER_CONFIG", "BOMLENS_REGISTRY_AUTH_FILE",
     "SCANOSS_DECISIONS", "SCANOSS_VERSION_INDEX",
+    "BOMLENS_REVIEW_ACTION", "BOMLENS_REVIEW_PREFIX", "BOMLENS_REVIEW_INPUT_DIR", "BOMLENS_REVIEW_SOURCE_ID",
 ))
 # Names whose value is a credential. They are taken only as a SecretRef, so
 # the value is never written into a Job.

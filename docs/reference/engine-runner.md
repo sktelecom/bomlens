@@ -71,19 +71,20 @@ print(result.manifest.run_status, result.output_dir)
 
 ### What a run returns
 
-`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error` and `match_decisions_sha256` as a dictionary.
+`RunResult` has these fields. `as_metadata()` returns `mode`, `contract_version`, `run_status`, the plan fields, `detected_ecosystem`, `source_restored`, `stages`, `caller_config`, `image_read_error`, `match_decisions_sha256`, `review_action` and `previous_decisions_sha256` as a dictionary.
 
 | Field | Meaning |
 |---|---|
-| `mode` | `source` or `image` |
+| `mode` | `source`, `image` or `review` ([a match review](#running-a-match-review)) |
 | `output_dir` | the folder that holds the output files |
 | `manifest` | the checked result manifest (`EngineResult`), or `None` when the engine wrote none |
 | `plan_status`, `plan_reason` | the execution plan's status and, when it is not `ok`, the reason |
 | `detected_ecosystem` | the ecosystem the plan detected |
 | `source_restored` | whether the source restore ran after a killed stage 1 (`None` when it did not) |
-| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan) or `image` (an image scan) |
+| `stages` | one `StageRecord` per stage the runner ran or tried to start (a stage 1 whose Job could not be created gets one with an empty `container` and a `start_error`; the ownership reset container gets none), under the keys `plan`, `stage1`, `restore`, `stage2` (a source scan), `image` (an image scan) or `review` (a match review) |
 | `dropped_plan_env` | the env names the plan listed that the runner dropped |
-| `match_decisions_sha256` | the sha256 of the decisions file stage 2 was given (`match_decisions`), or `None` |
+| `match_decisions_sha256` | the sha256 of the decisions file stage 2 was given (`match_decisions`), or of the one a match review read; `None` when there was none |
+| `review_action`, `previous_decisions_sha256` | a match review: its action, and the sha256 of the earlier decisions a `carry` read; `None` otherwise |
 | `caller_config`, `image_read_error` | described above |
 | `contract_version`, `timed_out`, `oom_killed` | read-only properties: the manifest's contract version, and whether any stage timed out or was killed for memory |
 
@@ -91,13 +92,15 @@ A `StageRecord` has `container`, `image`, `started_at` and `ended_at` (UTC), `ex
 
 ## Running from the command line
 
-`bomlens-runner` takes a subcommand, `source` or `image`, and reads the rest of the setup from a JSON policy file. Both subcommands take `--policy`, `--scan-id`, `--scan-dir`, `--project` and `--version`, all required; `--version` here is the project's version, and `bomlens-runner --version` prints the package's.
+`bomlens-runner` takes a subcommand, `source`, `image` or `review`, and reads the rest of the setup from a JSON policy file. Each subcommand takes `--policy`, `--scan-id` and `--scan-dir`, all required, and `source` and `image` also `--project` and `--version`, required; `--version` here is the project's version, and `bomlens-runner --version` prints the package's.
 
 ```bash
 bomlens-runner source --policy policy.json --scan-id s1 --scan-dir /workspace/s1 \
     --source /workspace/s1/src --project app --version 1.0
 bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 \
     --target alpine:3.20 --project alpine --version 3.20
+bomlens-runner review --policy policy.json --scan-id s3 --scan-dir /workspace/s1 \
+    --result-dir /workspace/s1/bomlens/out --action apply --decisions /workspace/s1/decisions.json
 ```
 
 | Option | Meaning |
@@ -106,6 +109,8 @@ bomlens-runner image --policy policy.json --scan-id s2 --scan-dir /workspace/s2 
 | `--no-fetch-license` | `source` only: the `fetch_license=False` of the Python call |
 | `--match-decisions` | `source` only: a decisions file under the workspace root, the `match_decisions` of the Python call |
 | `--target` | `image` only, required: the image reference |
+| `--result-dir`, `--action` | `review` only, required: the `result_dir` and `action` of [`run_match_review`](#running-a-match-review) |
+| `--decisions`, `--previous-decisions`, `--source-id` | `review` only: the `decisions`, `previous_decisions` and `carry_source_id` of `run_match_review`, the two files as workspace paths |
 | `--api`, `--token-file`, `--ca-file` | Kubernetes only: the API address when it is not the in-cluster one (a `kubectl proxy` at `http://127.0.0.1:8001`, for one), a file with a bearer token, and a CA file. The token and CA files are read only together with `--api`. All three are refused when the policy names Docker |
 
 The command prints one JSON object to the standard output: `output_dir` and the fields of `RunResult.as_metadata()`, or `{"error": "<exception name>", "message": "..."}` when the run raised an error. Container output goes to the standard error as `[stage] line`. `SIGTERM` and `SIGINT` cancel the scan like the `cancel` function does. The exit code is 0 when the run succeeded or succeeded degraded, 1 for any other status or when the runner or the policy file raised an error (a policy file that cannot be read, a key the runner does not know, an unreadable token file), and 2 for a command-line usage error such as a missing required option.
@@ -136,7 +141,7 @@ The runner never reads its own environment for a container. Each value a contain
 | `grype_db` | optional, with `deep_cve`: a volume holding a grype database, mounted read-only in stage 2 in place of the image's own, for a network that cannot download one. It is the folder `grype db update` writes (`GRYPE_DB_CACHE_DIR`), and must be readable by `uid` (`chmod -R a+rX`, since grype creates it for its owner only). `grype_db_subpath` names a folder inside it |
 | `trivy_db_subpath` | optional: a folder inside the `trivy_db` volume that holds the database |
 | `stage1_repositories`, `stage1_image_prefix` | where the stage 1 image may come from (`ghcr.io/cdxgen/` by default). A mirror prefix replaces the default and is passed to `MODE=PLAN` as `CDXGEN_IMAGE_PREFIX` |
-| `limits`, `timeouts` | memory, CPU and `/tmp` size per container; the time limit of each container and of an image pull. Stage 1 installs Python requirements under `/tmp`, so a project that pulls large wheels (torch with its CUDA libraries) can need far more than the 8 GiB default `tmp_bytes`; past it, Kubernetes evicts stage 1 and the SBOM records `disk-space`. `mount` (120 seconds by default) is how long a stage 1 with a Secret in `caller_mounts` waits on Kubernetes for its volumes ([settings files from a Secret](#settings-files-from-a-secret)); like the other limits it takes 10 to 21600 seconds |
+| `limits`, `timeouts` | memory, CPU and `/tmp` size per container; the time limit of each container and of an image pull. Stage 1 installs Python requirements under `/tmp`, so a project that pulls large wheels (torch with its CUDA libraries) can need far more than the 8 GiB default `tmp_bytes`; past it, Kubernetes evicts stage 1 and the SBOM records `disk-space`. `mount` (120 seconds by default) is how long a stage 1 with a Secret in `caller_mounts` waits on Kubernetes for its volumes ([settings files from a Secret](#settings-files-from-a-secret)); `review` (300 seconds by default) is the limit of a [match review](#running-a-match-review); like the other limits it takes 10 to 21600 seconds |
 | `uid`, `gid` | the user the plan, stage 2 and image containers run as, and `HOST_UID`/`HOST_GID` for the files stage 1 writes. Give the runner's own user: the files it writes for the containers are readable by their owner only |
 | `read_only_root`, `stage1_read_only_root` | whether the containers (stage 1 for the second) run with a read-only root file system. Both are `True` by default |
 | `root_capabilities` | the capabilities the containers that run as root keep after every other one is dropped: `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID` by default |
@@ -232,6 +237,40 @@ What to set up for it:
 - On Docker the runner masks the resolved values and the address's host, also in its IDNA (punycode) form (see [the stage 1 log](#the-stage-1-log)). The values are in the container's settings while it exists, so anyone who can run `docker inspect` on the daemon can read them, as for `NVD_API_KEY`.
 - The manifest does not record the match service's address. The raw result that `BOMLENS_KEEP_MATCHES` keeps (`_vendored_raw.json`, role `vendored.raw`, marked `sensitive`) is the service's answer as it came, and its `file_url` values can name the service's address. Hand it on only where the address may be seen.
 
+## Running a match review
+
+`run_match_review` runs one action of a source match review on the result of a finished source scan that kept its match files (`IDENTIFY_VENDORED` and `BOMLENS_KEEP_MATCHES`, [source match review](#source-match-review)). It runs one container of the engine image (`MODE=REVIEW`, [engine contract](engine-contract.md#review-mode)), labelled `engine-review`, with no network, a read-only root file system and the policy's `uid`, for at most `timeouts.review` seconds (300 by default). Each call is one container, so a program that wants the state after each decision calls `state` with the whole decisions file each time. `run_apply_decisions` is `run_match_review` with the action `apply`.
+
+```python
+from bomlens_runner import read_output, run_match_review
+
+review = run_match_review(policy, backend, action="state", scan_id="a1b2c3-r1",
+                          scan_dir=Path("/workspace/a1b2c3"), result_dir=result.output_dir,
+                          decisions=Path("/workspace/a1b2c3/decisions.json"))
+state = read_output(review.output_dir, review.manifest.output("match-review.state")).document
+```
+
+| Action | Takes | Returns (role) |
+|---|---|---|
+| `apply` | `decisions`, required | the scan's SBOM with the decisions applied (`sbom.cyclonedx.reviewed`) and the items left (`match-review.counts`) |
+| `state` | `decisions`, optional (none is the state before any decision) | the state of every item (`match-review.state`) |
+| `validate` | `decisions`, required | every entry checked, with its index and a fixed code, not only the first error (`match-review.validation`) |
+| `carry` | `previous_decisions` (an earlier scan's decisions) and `carry_source_id`, required; `decisions` (this scan's), optional | the entries carried, each with `carried_from`, and every entry not carried with a reason code (`match-review.carry`) |
+
+| Argument | Meaning |
+|---|---|
+| `action` | `apply`, `state`, `validate` or `carry` (`REVIEW_ACTIONS`) |
+| `scan_id` | as for a scan. The runner removes what an earlier call with the same id left, so give a review an id of its own, or the id of a scan that has ended |
+| `scan_dir` | a folder under the workspace root. The runner keeps the review's files in `scan_dir/bomlens-review/` and replaces that folder; it can be the scan's own `scan_dir`, whose `bomlens/` it does not touch |
+| `result_dir` | the scan's output folder (`RunResult.output_dir` of `run_source_scan`), under the workspace root with no symbolic link in its path; refused when it is in `scan_dir/bomlens-review/` or holds it |
+| `decisions`, `previous_decisions` | a workspace path or bytes, checked as `match_decisions` is |
+| `carry_source_id` | `carry` only: 1 to 200 letters, digits, `.`, `_`, `:` or `-`, written as `carried_from` |
+| `on_log`, `cancel` | as for a scan |
+
+The runner reads the scan's manifest, refuses one before contract 1.7.0 with `ContractError`, and reads the outputs the action needs with `read_output`, so a file whose size or sha256 differs from the manifest, or that is a link, is refused before any container starts. A scan with no `vendored.raw` (`apply`) or `match-review.queue` (`state`, `carry`) is refused with `PolicyError`; `validate` takes the queue when there is one, for `applies`. The runner writes the bytes it checked, and the decisions files, under fixed names in `scan_dir/bomlens-review/inputs/` with mode `0600`, gives them to `uid` as it does the decisions copy of a scan (the runner runs as root or as `uid`), and mounts that folder read-only; the engine reads no other path. The outputs are in `RunResult.output_dir` (`scan_dir/bomlens-review/out/`); read them with `read_output`. `match-review.state` and `match-review.carry` are marked `sensitive`.
+
+The runner raises `ContractError` when the review's manifest is of an engine before contract 1.7.0 (an image without `MODE=REVIEW`), was not written in `MODE=REVIEW`, has no `match-<action>` step (unless the run failed), names another decisions file than the runner's on that step, or has the step `ok` without the action's output. An `apply` with no decision that holds for the scan has the step `skipped` (`no_match`) and the run `succeeded_degraded`, and writes no reviewed SBOM. A review never changes the scan's own result.
+
 ## The stage 1 log
 
 The runner writes the end of stage 1's output to `bomlens-stage1.log` in the output folder, where stage 2 reads it for the failure reason and where it is kept with the results: the last 2 MiB, from the first whole line in them. Each line is masked before it is kept and before `on_log` gets it, so no unmasked copy is written, and the 2 MiB cut, made after masking, never leaves part of a value or of a `***`. The same goes for a stage's `start_error` and the "stage 1 did not start" line. The backends read the output 64 KiB at a time and join the pieces of a longer line before it is masked, up to about 1 MiB; a longer line is passed on in pieces of about 1 MiB, cut after a space or tab where there is one near the cut, and a value that straddles such a cut, or is split across two lines, is not found. The runner replaces with `***`:
@@ -277,7 +316,7 @@ The runner creates Jobs only. What the cluster provides:
 | Label | Values |
 |---|---|
 | `app.kubernetes.io/part-of` | `bomlens-engine` |
-| `app.kubernetes.io/component` | `engine-plan`, `engine-stage1`, `engine-restore`, `engine-stage2`, `engine-image`, `engine-chown` |
+| `app.kubernetes.io/component` | `engine-plan`, `engine-stage1`, `engine-restore`, `engine-stage2`, `engine-image`, `engine-chown`, `engine-review` |
 | `bomlens.engine/network` | `none` for every container but stage 1 and the image scan, which are `egress` (and stage 2 with `stage2_network`) |
 | `bomlens.engine/scan` | the scan id |
 
