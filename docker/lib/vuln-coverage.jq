@@ -107,9 +107,16 @@ def vc_version:
   | if $v != "" then $v
     else (vc_cpe_version | if IN("*", "-") then "" else . end) end;
 
-# A version can be compared only if it holds a digit; placeholders such as
-# UNKNOWN, "-" or "" cannot.
-def vc_usable_version: vc_version | test("[0-9]");
+# A git commit id is not a version: firmware-cpe-match.py (is_commit_like) never
+# compares one, so this must agree with it. 40 or 64 hex digits, or 7 to 39 hex
+# digits holding a letter a-f; digits only (20240101) is a version.
+def vc_commit_like:
+  test("^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
+  or (test("^[0-9a-fA-F]{7,39}$") and test("[a-fA-F]"));
+
+# A version can be compared only if it holds a digit and is not a commit id;
+# placeholders such as UNKNOWN, "-" or "" cannot.
+def vc_usable_version: vc_version | (test("[0-9]") and (vc_commit_like | not));
 
 # A component a Yocto build's cve-check (or its SPDX VEX) judged: every recipe
 # the build read. parse-yocto-spdx.py and parse-yocto-manifests.py mark them.

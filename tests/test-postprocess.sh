@@ -2095,7 +2095,14 @@ cat > "$WORK/cpeguard.json" <<'CGBOM'
   { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:pypi/zlib@1.3.1" },
   { "type": "library", "name": "expat", "version": "2.6.0", "purl": "pkg:npm/expat@2.6.0" },
   { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:generic/zlib@1.3.1" },
-  { "type": "library", "name": "zlib", "version": "1.3.1-r0", "purl": "pkg:apk/alpine/zlib@1.3.1-r0" }
+  { "type": "library", "name": "zlib", "version": "1.3.1-r0", "purl": "pkg:apk/alpine/zlib@1.3.1-r0" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:yocto/core/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:alpm/arch/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:conda/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:openwrt/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gnu/zlib@1.3.1" },
+  { "type": "library", "name": "zlib", "version": "deadbee" },
+  { "type": "library", "name": "zlib", "version": "1.3.1", "purl": "pkg:gem/zlib@1.3.1" }
 ] }
 CGBOM
 bash "$LIB/enrich-cpe.sh" "$WORK/cpeguard.json" >/dev/null 2>&1
@@ -2118,6 +2125,18 @@ cg() { jq -r --argjson i "$1" '.components[$i].cpe // "ABSENT"' "$WORK/cpeguard.
 [ "$(cg 6)" = "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*" ] && [ "$(cg 7)" = "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*" ] \
     && pass "generic and apk purls still take the name-map cpe" \
     || fail "generic zlib='$(cg 6)' apk zlib='$(cg 7)'"
+zok=true
+for i in 8 9 10 11 12; do
+    [ "$(cg $i)" = "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*" ] && [ "$(jq -r --argjson i "$i" '.components[$i].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "Zlib" ] || { zok=false; echo "  component $i: $(cg $i)"; }
+done
+$zok && pass "yocto, alpm, conda, openwrt and gnu purls keep the name-map cpe and license" \
+    || fail "a system package type lost its name-map cpe or license"
+[ "$(cg 13)" = "ABSENT" ] && [ "$(cg 14)" = "ABSENT" ] \
+    && pass "a short hex version is a commit id, and a gem named zlib is not the C library" \
+    || fail "short hex='$(cg 13)' gem='$(cg 14)'"
+[ "$(jq -r '.components[4].licenses[0].license.id // "ABSENT"' "$WORK/cpeguard.json")" = "ABSENT" ] \
+    && pass "a pypi package gets no name-list license either" \
+    || fail "pypi zlib got a license"
 
 echo "== F-1: firmware CPE enrichment (Plan 1) — whitelist + version normalization =="
 cp "$FIX/firmware-no-cpe.json" "$WORK/fw.json"

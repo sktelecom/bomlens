@@ -2240,6 +2240,8 @@ assert m.usable_version(c40) is False
 assert m.usable_version(c40.upper()) is False
 assert m.usable_version("a" * 64) is False
 assert m.usable_version("1a2b3c4d") is False
+assert m.usable_version("deadbee") is False
+assert m.usable_version("DEADBEEF1") is False
 assert m.usable_version("20240101") is True      # a date is still a version
 assert m.usable_version("1234567") is True
 assert m.in_range(c40, None, "2.0", 1, "2.9", 0) is False
@@ -2277,6 +2279,52 @@ CPEPY
     fi
 else
     echo "  SKIP: python3 not available"
+fi
+
+# The security report lists the components no check reached. Its notion of a
+# usable version (vuln-coverage.jq) must be the matcher's, or a component the
+# matcher skipped is reported as checked. Both run on the same components against
+# an index row that marks every version vulnerable, so the matcher answers
+# exactly "was this version usable".
+if command -v python3 >/dev/null 2>&1 && [ -f "$ROOT_DIR/docker/lib/vuln-coverage.jq" ]; then
+    AGW="$(mktemp -d)"
+    python3 -I - "$AGW" <<'AGPY'
+import json, sqlite3, sys
+d = sys.argv[1]
+c = sqlite3.connect(d + "/i.sqlite")
+c.execute("create table cpe_match(vendor,product,exact_version,version_start,vs_incl,version_end,ve_incl,cve_id,severity,cvss_version,cvss_score)")
+c.execute("insert into cpe_match values('v','p',NULL,NULL,NULL,NULL,NULL,'CVE-0','HIGH','3',7.5)")
+c.commit()
+H = "0123456789abcdef0123456789abcdef01234567"
+cases = [
+    ("commit-version", H, "cpe:2.3:a:v:p:1.0:*:*:*:*:*:*:*"),
+    ("commit-cpe-version", "", "cpe:2.3:a:v:p:" + H + ":*:*:*:*:*:*:*"),
+    ("short-hex", "deadbee", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"),
+    ("upper-hex", "DEADBEEF1", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"),
+    ("unknown-with-cpe-version", "UNKNOWN", "cpe:2.3:a:v:p:2.8.0:*:*:*:*:*:*:*"),
+    ("empty-with-cpe-version", "", "cpe:2.3:a:v:p:2.8.0:*:*:*:*:*:*:*"),
+    ("empty-empty", "", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"),
+    ("real", "2.8.0", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"),
+    ("date", "20240101", "cpe:2.3:a:v:p:*:*:*:*:*:*:*:*"),
+]
+comps = [{"type": "library", "name": n, "version": v, "cpe": cpe} for n, v, cpe in cases]
+json.dump({"components": comps}, open(d + "/s.json", "w"))
+AGPY
+    matched="$(python3 -I "$ROOT_DIR/docker/lib/firmware-cpe-match.py" "$AGW/s.json" "$AGW/i.sqlite" 2>/dev/null | jq -c '[.[].version] | sort')"
+    # firmware-cpe-match reports the version it used; compare per component by
+    # running it once per component.
+    agree=true; detail=""
+    for i in 0 1 2 3 4 5 6 7 8; do
+        jq -c --argjson i "$i" '{components: [.components[$i]]}' "$AGW/s.json" > "$AGW/one.json"
+        n="$(python3 -I "$ROOT_DIR/docker/lib/firmware-cpe-match.py" "$AGW/one.json" "$AGW/i.sqlite" 2>/dev/null | jq 'length')"
+        u="$(jq -r "$(cat "$ROOT_DIR/docker/lib/vuln-coverage.jq")"' .components[0] | vc_usable_version' "$AGW/one.json" 2>&1)"
+        want=false; [ "$n" -gt 0 ] && want=true
+        if [ "$want" != "$u" ]; then agree=false; detail="$detail $(jq -r --argjson i "$i" '.components[$i].name' "$AGW/s.json"): matcher=$want classifier=$u;"; fi
+    done
+    [ "$agree" = true ] && [ -n "$matched" ] \
+        && pass "the coverage classifier and the matcher agree on which versions are usable" \
+        || fail "classifier and matcher disagree" "$detail"
+    rm -rf "$AGW"
 fi
 
 # The matching runs over the final SBOM, after every CPE enrichment step, so a

@@ -142,10 +142,10 @@ if jq --argjson cmap "$CMAP" '
   # commit (AOSP, some vendored trees) put one in .version; writing it into a CPE
   # version replaces a real release number (haxx:curl:8.16.0) with a string no
   # advisory range can compare. 40/64 hex digits are always a commit id; a shorter
-  # run of 7 to 39 hex digits counts only when it mixes letters and digits, so a
-  # date such as 20240101 stays a version.
+  # run of 7 to 39 hex digits counts when it holds a letter a-f (deadbee, 1a2b3c4d).
+  # A string of digits only (20240101) stays a version.
   def commit_like(v): (v // "") | test("^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
-    or (test("^[0-9a-fA-F]{7,39}$") and test("[0-9]") and test("[a-fA-F]"));
+    or (test("^[0-9a-fA-F]{7,39}$") and test("[a-fA-F]"));
 
   # CPE 2.3 formatted-string escaping for the narrow set of characters real
   # package versions actually use (epoch colon, deb "+build" markers, the "~"
@@ -242,10 +242,15 @@ if jq --argjson cmap "$CMAP" '
     # The name alone does not say that a package of a language ecosystem is that
     # project: the Rust crate openssl is bindings to it, and pypi/npm/gem packages
     # share names such as zlib, expat, ntp or sudo. Such a package gets no entry
-    # unless the entry lists its purl type in purl_types. Packages from system
-    # package managers, plain generic/github/conan purls and no purl keep working.
+    # (and so no name-list CPE or license) unless the entry lists its purl type in
+    # purl_types. Every other type keeps the match: system package managers (deb,
+    # rpm, apk, alpm, opkg, openwrt, yocto, nix, gnu), conan and conda (their
+    # zlib and openssl are the C libraries), generic, github, sourceforge, bitnami,
+    # swid, oci, docker and no purl at all.
     | (if ($m != null) and (($m.purl_types // null) == null) and ($eco != "")
-          and (["deb","rpm","apk","opkg","generic","github","conan"] | index($eco)) == null
+          and ((["cargo","npm","pypi","gem","golang","maven","nuget","composer","cocoapods","swift",
+                  "pub","hex","cran","hackage","cpan","julia","luarocks","bower","vscode-extension",
+                  "huggingface","mlflow"] | index($eco)) != null)
        then null else $m end) as $m
     # (a)+(b) CPE enrichment for whitelisted names. deb/rpm/apk names use the
     # same format-specific revision strip as (d) below; anything else (firmware

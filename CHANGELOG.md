@@ -13,10 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A component whose version is a git commit id no longer has that id written into its CPE: a CPE that came with the SBOM keeps its own version, and no CPE is built from the commit id. The firmware and rootfs CVE match no longer reads a commit id as a version, so it matches no version range (a libxml2 recorded at a commit id used to match 87 advisories); the version in the component's CPE is used instead when it has one.
-- A Rust, npm, PyPI, RubyGems, Go or other language package that shares its name with a C or system project (the Rust `openssl` crate, `zlib`, `expat`, `ntp`) no longer receives that project's CPE from the name list. Packages from system package managers, `generic` and `github` identifiers and components without an identifier are matched as before.
+- A component whose version is a git commit id no longer has that id written into its CPE: a CPE that came with the SBOM keeps its own version, and no CPE is built from the commit id. The firmware and rootfs CVE match no longer reads a commit id as a version, so it matches no version range (a libxml2 recorded at a commit id used to match 87 advisories), and the security report lists such a component as not checked.
+- A Rust, npm, PyPI, RubyGems, Go, Maven, NuGet or other language-ecosystem package that shares its name with a C or system project (the Rust `openssl` crate, `zlib`, `expat`, `ntp`) no longer receives that project's CPE or SPDX license from the name list. Packages from system package managers and build systems (deb, rpm, apk, Arch, OpenWrt, Yocto, Nix), Conan and conda packages, `generic`, `github` and `sourceforge` identifiers and components without an identifier are matched as before.
 - The conformance report counts a component identified by CPE instead of a PURL in every form the SBOM writes it: SPDX `cpe22Type` as well as `cpe23Type` references, and a CycloneDX CPE kept in a property.
-- With `--analyze`, the closing summary counts the SBOM that is delivered, not the document that was submitted: an SPDX file of 853 packages that became 425 libraries now reads 425 components, with the licensed and PURL shares and the count basis taken from the same file.
+- The component count, license and PURL shares and the count basis in the closing summary are now read from the SBOM that is delivered, not from the document the conformance check judged. They differed whenever conversion or later steps changed the component list: an SPDX file of 853 packages that became 425 libraries (and 8586 files) read 852, and a firmware scan counted its files differently from the delivered SBOM.
 
 ## [v1.19.0] - 2026-12-26
 
