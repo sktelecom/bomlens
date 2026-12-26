@@ -47,7 +47,7 @@ git clone https://github.com/sktelecom/bomlens.git
 cd bomlens
 
 # Build the Docker image (when changing it locally)
-cd docker && docker build -t bomlens:local .
+(cd docker && docker build -t bomlens:local .)
 
 # Smoke test
 cd examples/nodejs

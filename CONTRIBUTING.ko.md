@@ -47,7 +47,7 @@ git clone https://github.com/sktelecom/bomlens.git
 cd bomlens
 
 # Docker 이미지 빌드 (로컬 수정 시)
-cd docker && docker build -t bomlens:local .
+(cd docker && docker build -t bomlens:local .)
 
 # 기본 동작 확인
 cd examples/nodejs

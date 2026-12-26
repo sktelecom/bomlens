@@ -28,7 +28,7 @@ git clone https://github.com/sktelecom/bomlens.git
 cd bomlens/docker
 
 # 빌드
-docker build -t sbom-scanner:local .
+docker build -t bomlens:local .
 
 # 빌드 시간: 약 10-15분 (네트워크 속도에 따라 다름)
 ```
@@ -36,7 +36,7 @@ docker build -t sbom-scanner:local .
 로컬 빌드에는 버전 정보가 없어서, 이 이미지로 만든 SBOM은 CLI와 웹 UI 모두 도구 버전을 `unknown`으로 적습니다(스캔 로그에는 `[docmeta] tool=BomLens@unknown`으로 나옵니다). 버전을 남기려면 빌드할 때 넘겨 주십시오.
 
 ```bash
-docker build --build-arg BOMLENS_VERSION="$(git describe --tags)" -t sbom-scanner:local .
+docker build --build-arg BOMLENS_VERSION="$(git describe --tags)" -t bomlens:local .
 ```
 
 ### 빌드 확인
@@ -45,11 +45,11 @@ docker build --build-arg BOMLENS_VERSION="$(git describe --tags)" -t sbom-scanne
 
 ```bash
 # 이미지 확인
-docker images | grep sbom-scanner
+docker images | grep bomlens
 
 # 테스트 실행
-docker run --rm --entrypoint syft sbom-scanner:local version
-docker run --rm --entrypoint trivy sbom-scanner:local --version
+docker run --rm --entrypoint syft bomlens:local version
+docker run --rm --entrypoint trivy bomlens:local --version
 ```
 
 ### 빌드 옵션
@@ -70,23 +70,23 @@ docker run --rm --entrypoint trivy sbom-scanner:local --version
 ```bash
 # 예: 펌웨어 분석 이미지 빌드 (NVD 키·시크릿 불필요)
 docker build --build-arg SBOM_FIRMWARE=true \
-  -t sbom-scanner-firmware:local .
+  -t bomlens-firmware:local .
 ```
 
 #### 캐시 없이 빌드
 
 ```bash
-docker build --no-cache -t sbom-scanner:local .
+docker build --no-cache -t bomlens:local .
 ```
 
 #### 특정 플랫폼용 빌드
 
 ```bash
 # AMD64 (Intel/AMD)
-docker build --platform linux/amd64 -t sbom-scanner:amd64 .
+docker build --platform linux/amd64 -t bomlens:amd64 .
 
 # ARM64 (Apple Silicon)
-docker build --platform linux/arm64 -t sbom-scanner:arm64 .
+docker build --platform linux/arm64 -t bomlens:arm64 .
 ```
 
 ## 멀티 플랫폼 빌드
@@ -194,7 +194,7 @@ docker buildx imagetools inspect ghcr.io/sktelecom/bomlens:latest
 기본 빌드는 약 1GB입니다(로컬 실측 981MB). 레이어별 크기는 직접 확인하는 편이 정확합니다.
 
 ```bash
-docker history sbom-scanner:local
+docker history bomlens:local
 ```
 
 CPE 인덱스(`SBOM_CPE_INDEX=true`, 기본값)는 이미지 크기를 약 146MB 늘립니다. 펌웨어 이미지(`SBOM_FIRMWARE=true`)는 여기에 분석 도구만큼 더 커집니다.
@@ -215,7 +215,7 @@ Docker가 자동으로 현재 플랫폼에 맞는 이미지를 다운로드합�
 ```bash
 # 테스트 스크립트 실행 (SBOM_SCANNER_IMAGE로 방금 빌드한 이미지 지정)
 cd /path/to/bomlens
-SBOM_SCANNER_IMAGE=sbom-scanner:local ./tests/test-scan.sh
+SBOM_SCANNER_IMAGE=bomlens:local ./tests/test-scan.sh
 ```
 
 테스트 시나리오:
@@ -247,7 +247,7 @@ docker run --rm \
   -e HOST_OUTPUT_DIR=/host-output \
   -e PROJECT_NAME=TestProject \
   -e PROJECT_VERSION=1.0.0 \
-  sbom-scanner:local
+  bomlens:local
 
 # 결과 확인 (docker run 직접 실행은 출력 폴더에 바로 저장됩니다)
 ls -la TestProject_1.0.0_bom.json
@@ -318,7 +318,7 @@ docker run --rm --user $(id -u):$(id -g) ...
 docker build \
   --build-arg HTTP_PROXY=http://proxy.company.com:8080 \
   --build-arg HTTPS_PROXY=http://proxy.company.com:8080 \
-  -t sbom-scanner:local .
+  -t bomlens:local .
 ```
 
 ### 사용자 정의 entrypoint
@@ -328,7 +328,7 @@ docker build \
 docker run --rm -it \
   -v "$(pwd)":/src \
   --entrypoint /bin/bash \
-  sbom-scanner:local
+  bomlens:local
 
 # 컨테이너 내부에서 수동 실행 (이미지에 든 syft 사용)
 root@container:/src# syft dir:/src -o cyclonedx-json > bom.json

@@ -45,7 +45,7 @@ Check with tools that are actually in the image. cdxgen is not in this image; fo
 
 ```bash
 # Check the image
-docker images | grep sbom-scanner
+docker images | grep bomlens
 
 # Test run
 docker run --rm --entrypoint syft bomlens:local version
@@ -70,7 +70,7 @@ Feature-specific tools are turned on with `--build-arg`. Most of them are off by
 ```bash
 # Example: build the firmware analysis image (no NVD key or secret needed)
 docker build --build-arg SBOM_FIRMWARE=true \
-  -t sbom-scanner-firmware:local .
+  -t bomlens-firmware:local .
 ```
 
 #### Building without cache
@@ -83,10 +83,10 @@ docker build --no-cache -t bomlens:local .
 
 ```bash
 # AMD64 (Intel/AMD)
-docker build --platform linux/amd64 -t sbom-scanner:amd64 .
+docker build --platform linux/amd64 -t bomlens:amd64 .
 
 # ARM64 (Apple Silicon)
-docker build --platform linux/arm64 -t sbom-scanner:arm64 .
+docker build --platform linux/arm64 -t bomlens:arm64 .
 ```
 
 ## Multi-platform builds
