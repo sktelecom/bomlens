@@ -11186,10 +11186,36 @@ for f in build-prep.sh identify-conda.py read-python-venv.py; do echo plan > "$r
 echo 123 > "$rfs/Keep_1/.bomlens-scan-Keep_1.lock/pid"
 echo Keep_1 > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/run"
 echo '{}' > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/data/Keep_1_vex.json"
-printf '%s' "$rfs/Keep_1/Keep_1_vex.json" > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/r0.path"
-printf file > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/r0.kind"
-: > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/r0.link"
+for r in r1 r2 r10; do
+    printf '%s' "$rfs/Keep_1/Keep_1_vex.json" > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/$r.path"
+    printf file > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/$r.kind"
+    : > "$rfs/Keep_1/.bomlens-input.Keep_1.Ab12/0/$r.link"
+done
 echo '{}' > "$rfs/Keep_1/Keep_1_bom.json"
+# A lock and an input copy folder with nothing in them yet (mkdir done, the file not yet written).
+rf_meta Keep_2
+mkdir -p "$rfs/Keep_2/.bomlens-scan-Keep_2.lock" "$rfs/Keep_2/.bomlens-input.Keep_2.Zz9"
+# The input copies made by the CLI's own protect_input: a file and a link to it, both results of this
+# run's name, so the second slot records the link and the file it points at (r1 and r2).
+rf_meta Real_1
+echo '{}' > "$rfs/Real_1/Real_1_vex.json"
+ln -s Real_1_vex.json "$rfs/Real_1/Real_1_vex.link.json"
+rf_fns=$(sed -n '/^resolve_file_path() {/,/^}/p; /^lowercase() {/p; /^in_removal_scope() {/,/^}/p; /^add_restore() {/,/^}/p; /^protect_input() {/,/^}/p' "$ROOT_DIR/scripts/bomlens.sh")
+# shellcheck disable=SC2034 # read by the protect_input functions evaluated above
+rf_real=$(
+    eval "$rf_fns"
+    shownpath() { printf '%s' "$1"; }
+    log_error() { echo "ERROR: $*" >&2; }
+    SAFE_PROJECT=Real; SAFE_VERSION=1; RUN_NAME=Real_1
+    OUTPUT_HOST_DIR="$rfs/Real_1"; OUTPUT_HOST_DIR_REAL="$(cd "$OUTPUT_HOST_DIR" && pwd -P)"
+    PROTECTED_DIR_PATTERN=".bomlens-input.${RUN_NAME}."; PROTECTED_INPUT_DIR=""; PROTECTED_COUNT=0
+    RESTORE_PATH=(); RESTORE_FROM=(); RESTORE_KIND=(); RESTORE_LINK=()
+    protect_input "$rfs/Real_1/Real_1_vex.json" >/dev/null && protect_input "$rfs/Real_1/Real_1_vex.link.json" >/dev/null \
+        && cd "$PROTECTED_INPUT_DIR" && find . -mindepth 1 | LC_ALL=C sort | paste -sd'|' -
+)
+[ "$rf_real" = './0|./0/data|./0/data/Real_1_vex.json|./0/r0.kind|./0/r0.link|./0/r0.path|./1|./1/data|./1/data/Real_1_vex.link.json|./1/r1.kind|./1/r1.link|./1/r1.path|./1/r2.kind|./1/r2.link|./1/r2.path|./run' ] \
+    && pass "protect_input from bomlens.sh writes the input copy layout the check expects" \
+    || fail "protect_input wrote '$rf_real'"
 mkdir -p "$rfs/Hide_1/bomlens-plan" "$rfs/Hide_2/Hide_2_x" "$rfs/Hide_3/bomlens-review/r1/inputs" "$rfs/Hide_4/.scan-view" \
     "$rfs/Hide_5/.bomlens-scan-Hide_5.lock" "$rfs/Hide_6/.bomlens-input.Hide_6.Ab12/0/data" "$rfs/Hide_7/bomlens-plan/sub" \
     "$rfs/Hide_8/.bomlens-input.Hide_8.Ab12/0" "$rfs/Hide_9/.bomlens-input.Hide_9.a-b"
@@ -11204,12 +11230,12 @@ echo 'int hidden;' > "$rfs/Hide_8/.bomlens-input.Hide_8.Ab12/0/core.c"
 echo Hide_9 > "$rfs/Hide_9/.bomlens-input.Hide_9.a-b/run"
 ln -s ../Keep_1/Keep_1_bom.json "$rfs/Hide_1/bomlens-plan/build-prep.sh"
 got=$(. "$LIB/result-folders.sh"; result_folders "$rfs" | paste -sd'|' -)
-[ "$got" = 'Keep_1' ] \
+[ "$got" = 'Keep_1|Keep_2|Real_1' ] \
     && pass "result folders: a work folder counts by its content; one holding a source file, a link or another folder is source" \
     || fail "result_folders with work folders listed '$got'"
 SOURCE_TREE_SKIP_RESULTS=1 bash "$LIB/source-file-tree.sh" "$rfs" "$rf_dir/out/rfs_files.json" >/dev/null 2>&1
 got=$(jq -r '[.files[] | select(.type == "file" and (.path | endswith("core.c"))) | .path] | length' "$rf_dir/out/rfs_files.json" 2>/dev/null)
-[ "$got" = 6 ] && [ "$(jq -r '[.files[].path | select(startswith("Keep_1/"))] | length' "$rf_dir/out/rfs_files.json")" = 0 ] \
+[ "$got" = 6 ] && [ "$(jq -r '[.files[].path | select(test("^(Keep_1|Keep_2|Real_1)/"))] | length' "$rf_dir/out/rfs_files.json")" = 0 ] \
     && pass "the file tree keeps the source hidden in a work folder and leaves out the real result folder" \
     || fail "file tree kept $got of the hidden files"
 # The result folders of the demo site, written by real scans, are still taken.
