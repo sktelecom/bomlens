@@ -159,4 +159,4 @@ HuggingFace 데이터셋도 같은 경로로 처리합니다. 앞에 아무것�
 
 ---
 
-> **관련 문서**: [아키텍처](architecture.ko.md) | [펌웨어 가이드](../guides/firmware.ko.md) | [공급사 SBOM 가이드](../guides/supplier-sbom.ko.md) | [내장 OSS 식별](../guides/identify-vendored.ko.md)
+> **관련 문서**: [아키텍처](architecture.ko.md) | [펌웨어 가이드](../guides/firmware.ko.md) | [공급사 SBOM 가이드](../guides/supplier-sbom.ko.md) | [복사해 넣은 오픈소스 식별](../guides/identify-vendored.ko.md)

@@ -159,4 +159,4 @@ Every analysis tool is open source. The tools installed into the base image are 
 
 ---
 
-> **Related**: [Architecture](architecture.md) | [Firmware guide](../guides/firmware.md) | [Supplier SBOM guide](../guides/supplier-sbom.md) | [Identify bundled OSS](../guides/identify-vendored.md)
+> **Related**: [Architecture](architecture.md) | [Firmware guide](../guides/firmware.md) | [Supplier SBOM guide](../guides/supplier-sbom.md) | [Identify copied-in open source](../guides/identify-vendored.md)

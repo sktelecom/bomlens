@@ -2,7 +2,7 @@
 description: Identify open source copied (vendored) into C/C++ embedded source that has no package manager, so a normal BomLens scan that finds almost nothing turns into a real component list with versions and CVEs.
 ---
 
-# Identify bundled open source (C/C++)
+# Identify copied-in open source (C/C++)
 
 Use this when you scan a C/C++ embedded source tree and BomLens finds almost nothing.
 
@@ -10,7 +10,7 @@ The public OSSKB service is suspended, with no restart date. With neither `SCANO
 
 ## When you need it
 
-A normal scan reads a package manager (npm, Maven, pip, Go, Conan, and so on) to learn what open source a project uses. C/C++ embedded firmware usually has no package manager: the open source is copied straight into the source tree (this is called *vendored* source — for example a copy of openssl, zlib, or liblfds under `third_party/`). cdxgen cannot name those files, so the SBOM comes back almost empty, with each file listed as an unidentified `pkg:generic` entry.
+A normal scan reads a package manager (npm, Maven, pip, Go, Conan, and so on) to learn what open source a project uses. C/C++ embedded firmware usually has no package manager: the open source is copied straight into the source tree (called *vendored* source, for example a copy of openssl, zlib, or liblfds under `third_party/`). cdxgen cannot name those files, so the SBOM comes back almost empty, with each file listed as an unidentified `pkg:generic` entry.
 
 Some copies cdxgen does name: a library folder with a version header it recognizes, such as `third_party/zlib-1.2.13` with its `zlib.h`, comes back as a component marked `cdx:vendored`. cdxgen names it after the folder (`zlib-1.2.13`) under `pkg:generic`, and lists the same folder again, without a version, when it is a CMake subproject. A source scan corrects both: the version suffix is dropped from the name (`zlib`), the project's upstream repository purl is set from the same table firmware scans use (`pkg:github/madler/zlib@v1.2.13`, marked `bomlens:purlSource = upstream-map`, with the old name and purl kept in `bomlens:originalName` and `bomlens:originalPurl`), and the unversioned CMake entry is folded into it when both name the same project and state no different version, with its licence, CPE, evidence and dependencies. Another component for the same release of the same repository, however its name or version is spelled, is folded in too, and dependencies and other references move with it. One from another ecosystem, owner or download address, or for part of the repository, stays. A project not in the table, or a component whose CPE names another vendor or product, keeps its `pkg:generic` purl.
 
@@ -28,29 +28,25 @@ Other CMake subprojects are not listed, since they can be your own code. Folders
 
 When the program ships on a Linux device, carry what you find here into the declaration for the device scan, as the [Linux device SBOM guide](linux-device.md#source-and-build-output) shows.
 
-When that happens, BomLens prints a one-line hint suggesting this option, and the web UI shows the same hint after the scan. You do not need to recognize the situation yourself.
+When a C/C++ scan comes back almost empty, BomLens prints a one-line hint suggesting this option, and the web UI shows the same hint after the scan. You do not need to recognize the situation yourself.
 
 ![Result banner suggesting identify-vendored for a sparse C/C++ scan](../images/web-ui-vendored-banner-en.png)
 
-`--identify-vendored` matches the file fingerprints of your sources against the knowledge base of a SCANOSS engine and records each match as a real component (name, version, PURL), so the copied-in open source shows up in the SBOM — and, where the library has known CVEs, in the security report.
+`--identify-vendored` matches the file fingerprints of your sources against the knowledge base of a SCANOSS engine and records each match as a real component (name, version, PURL), so the copied-in open source shows up in the SBOM and, where the library has known CVEs, in the security report.
 
 ## What is sent
 
-Only file **fingerprints** (hashes) are sent to the SCANOSS engine you set. Your source code never leaves the machine. The supplier can run this in their own environment before any contract.
+The SCANOSS engine you set receives a fingerprint of each file: its hash, its size and its path relative to the scanned folder, and, with partial matching on, a fingerprint per group of lines. The source text is not sent, so your source code never leaves the machine. The supplier can run this in their own environment before any contract.
 
 ## On a package-managed project
 
-This option is for source with no package manager. If your project uses npm, Maven, pip, Go, and so on, the normal scan already resolves your dependencies and you do not need it. If you turn it on anyway, BomLens reconciles the results: dependency and build directories (`node_modules`, `vendor`, `dist`, and the like) are skipped, and any match whose name a package-manager component already carries is dropped in favor of that authoritative identity. So enabling it on a managed project does not duplicate known dependencies or inflate the vulnerability count — at most it adds genuinely copied-in source the package manager could not see.
+This option is for source with no package manager. If your project uses npm, Maven, pip, Go, and so on, the normal scan already resolves your dependencies and you do not need it. If you turn it on anyway, BomLens reconciles the results: dependency and build directories (`node_modules`, `vendor`, `dist`, and the like) are skipped, and any match whose name a package-manager component already carries is dropped in favor of that authoritative identity. So enabling it on a managed project does not duplicate known dependencies or inflate the vulnerability count. At most it adds genuinely copied-in source the package manager could not see.
 
-Matches are recorded read-only, tagged with their source and confidence. BomLens does not provide an accept/reject audit workflow; if you need to confirm or triage matches, upload the SBOM to a vulnerability management system (Dependency-Track, TRUSCA, etc.) and do it there.
+Matches are recorded read-only, tagged with their source and confidence. To confirm, exclude or correct them, use the review described in [Reviewing the matches](#reviewing-the-matches) or [Reviewing in the web UI](#reviewing-in-the-web-ui). A decision is applied on the next scan or written to a reviewed SBOM.
 
 ## Prerequisites
 
-The published `bomlens` image already includes the SCANOSS client, so no extra setup is needed. If you build the image yourself with a minimal configuration, add the build arg:
-
-```bash
-docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker
-```
+The published `bomlens` image already includes the SCANOSS client, so no extra setup is needed. An image you build yourself includes it by default (`SBOM_SCANOSS=true`); only a build with `--build-arg SBOM_SCANOSS=false` lacks it.
 
 ## Run it
 
@@ -71,7 +67,7 @@ If you are on Windows and new to the command line, follow the desktop-app steps 
 - Components that map to a known product get a CPE, so the Trivy security report lists their CVEs. For example a vendored `openssl 1.1.1w` shows up with its advisories.
 - Niche libraries with no entry in the vulnerability databases (for example `liblfds`, `libaes`, `djbdns`) are still identified by name and version; they simply have no CVEs to report, which is a limit of the public data, not of the scan.
 
-Only full-file matches become components. Partial (snippet) matches are noisy and are left out, so the report stays clean.
+By default only full-file matches become components. Partial matches are asked for with `SCANOSS_SNIPPETS=true` (Also find partial matches in the web UI) and reach the SBOM only through a review decision, see [Reviewing the matches](#reviewing-the-matches).
 
 ![Components table with vendored components tagged, with their version and license](../images/web-ui-vendored-badge-en.png)
 
@@ -97,9 +93,9 @@ The endpoint URL (`SCANOSS_API_URL`) and the reporting threshold (`SCANOSS_MIN_F
 
 Version precision is approximate. A file match reports the release where that file content first appeared, so different files of the same library can resolve to slightly different versions and a copied-in library may be reported a point release off. Treat the version (and any CVEs derived from it) as a starting point for review, not a final verdict.
 
-Attribution can also point at the wrong project. A file that many projects copy (for example zlib's `deflate.c`) may match a downstream project that vendored it rather than the canonical upstream. To cut that noise, BomLens reports a library only when at least two files agree on it (configurable with `SCANOSS_MIN_FILES`; set `1` to keep every match) and resolves the version and PURL from the consensus across those files, so scattered one-off fork matches are dropped and a library split across forks collapses to a single component. This helps but does not fully fix it — a real copy can still be reported under another name, and its CVEs missed. It is a ranking and coverage limit of the knowledge base, more pronounced on the free OSSKB; for higher-fidelity attribution, point `SCANOSS_API_URL` at a SCANOSS commercial or self-hosted endpoint.
+Attribution can also point at the wrong project. A file that many projects copy (for example zlib's `deflate.c`) may match a downstream project that vendored it rather than the canonical upstream. To cut that noise, BomLens reports a library only when at least two files agree on it (configurable with `SCANOSS_MIN_FILES`; set `1` to keep every match) and resolves the version and PURL from the consensus across those files, so scattered one-off fork matches are dropped and a library split across forks collapses to a single component. This helps but does not fully fix it — a real copy can still be reported under another name, and its CVEs missed. It is a ranking and coverage limit of the knowledge base. For higher-fidelity attribution, point `SCANOSS_API_URL` at a SCANOSS commercial or self-hosted endpoint.
 
-Separately, scanning source that is itself published in a public repository will match that repository (your own first-party files can match your own public project) — this does not occur for the intended case of private supplier source.
+Separately, scanning source that is itself published in a public repository will match that repository (your own first-party files can match your own public project). This does not occur for the intended case of private supplier source.
 
 Results are a best-effort estimate that benefits from human review. See the OSSKB terms and license notes (the public service is suspended) in [THIRD_PARTY_LICENSES.md](https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md).
 
@@ -114,9 +110,16 @@ python3 docker/lib/snippet-review.py page  scan-raw.json --root <your source> [-
 python3 docker/lib/snippet-review.py queue scan-raw.json --decisions snippet-decisions.json
 ```
 
+These scripts are in a clone of the repository and in the scanner image (`/usr/local/lib/sbom/`), not in the CLI archive. Without a clone, run them in the image, with the working folder mounted:
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 ghcr.io/sktelecom/bomlens:<version> \
+  /usr/local/lib/sbom/snippet-review.py page scan-raw.json --root <your source> > review.html
+```
+
 Matches are grouped by the source they came from, so one decision covers every file of a group. Groups that need a decision are listed first: a partial copy (11 lines or more and 40% or more of the file), a file that several sources claim, a source with no license found, or files that match different versions. Whole files from one licensed source are confirmed by evidence, and small partial matches (10 lines or fewer) are shown for reference only. Neither is hidden: the list has tabs for items to decide, decided, auto-confirmed and reference, and a box that searches by name or file.
 
-The page is the review screen of the web UI in one HTML file, with the match result and the file texts inside it. It needs no server and loads nothing from the network. The scanner image carries the script and stylesheet the page is made of; from a checkout, build them once with `npm run build` in `docker/web/frontend` (`page` finds that build by itself), or set `BOMLENS_REVIEW_BUNDLE` to the folder that holds `review.js` and `review.css`. A `BOMLENS_REVIEW_BUNDLE` that is set but incomplete is an error, and without any bundle `page` stops and says so. A scan writes the page next to its results (`_vendored_review.html` and `.ko.html`), and `--lang en|ko` picks the language of a page you make yourself.
+The page is the review screen of the web UI in one HTML file, with the match result and the file texts inside it. It needs no server and loads nothing from the network. The scanner image carries the script and stylesheet the page is made of; from a checkout, build them once with `npm run build` in `docker/web/frontend` (`page` finds that build by itself), or set `BOMLENS_REVIEW_BUNDLE` to the folder that holds `review.js` and `review.css`. A `BOMLENS_REVIEW_BUNDLE` that is set but incomplete is an error, and without any bundle `page` stops and says so. A web UI scan with Also find partial matches writes the page next to its results (`_vendored_review.html` and `.ko.html`); a CLI scan does not, so make it yourself from the match result you kept with `SCANOSS_RAW_OUT`. `--lang en|ko` picks the language of a page you make yourself.
 
 The page keeps your decisions in the browser it is opened in, under a key made from the matches in its queue, so closing it and opening the same file again continues where you stopped. The English and Korean pages of a scan, and any two scans with identical matches, share one set of decisions, which relies on the browser giving all files opened from disk one shared storage; in some browsers each file has its own storage, so download the decisions file from one page and load it into the other. Drafts made in the hand-written page of earlier releases are not carried over to this page. A set the browser already holds is used instead of `--decisions`, which only starts a browser that holds none. A browser that does not let a page from disk keep anything says so as soon as the page opens, and asks before the page is closed; when the browser's storage fills up later, the page says that instead and keeps the decisions until it is closed. "Decisions file" in the header downloads the decisions for `apply-bom` and `SCANOSS_DECISIONS`, and loads a decisions file made elsewhere. `--decisions <file>` starts the page with the decisions of an earlier file. With `--root` the page shows your source tree and, for the selected file, the whole file with the matched regions highlighted. With `--origin` (the folder holding the release sources a knowledge base was built from) it shows the source tree of the original release and the whole original file beside yours. It never downloads an original file: without `--origin`, and for a scan against a public service, which sends only hashes, it shows the source address and the line numbers the service returned. It cannot write the reviewed SBOM either; "Make reviewed SBOM" there shows the command to run in the scan's results folder, with the decisions file saved there as `snippet-decisions.json`; it runs `apply-bom` in the scanner image, with the command written out for macOS and Linux, Git Bash (`MSYS_NO_PATHCONV=1`), PowerShell and Command Prompt. The command names the reviewed file with `--out`, which is written only when the run succeeds, so a failed run leaves an earlier reviewed SBOM as it was. The page names the image of the release that wrote it.
 
@@ -158,7 +161,7 @@ In the code comparison, long lines wrap, at spaces first, so all of the text is 
 
 The "Source tree" tab shows your source tree. It marks the item's matched files with their match share and highlights the file being compared, and a click on a matched file opens the comparison of that file. The original release's tree is shown next to it when the scan has one, which a web UI scan does not. Going to the comparison and back leaves the tree as you had it.
 
-#### The original file beside yours
+### The original file beside yours
 
 A scan from the web UI sends only fingerprints, so the results folder holds no original file. When you open an item, the screen downloads the matched file and shows it beside yours, with the differing lines marked. It tries the address the match service gave, then the release archive of the component, then the file at the matched version in its GitHub repository, and shows a file only when its content is exactly the matched one.
 
@@ -166,7 +169,7 @@ These outside servers learn which file you asked for: the match service named in
 
 When the original cannot be downloaded, the screen says why, offers "Try again" where another attempt can succeed, and gives the source address, the original file name and line numbers instead. An engine may refuse file downloads without a key, and then the original comes from the component's own addresses and is not available for every match. To switch downloading off, start the web UI with `BOMLENS_FETCH_ORIGINALS=false` (`EXTERNAL_LOOKUP=false` switches it off too).
 
-To compare side by side without downloading from the screen, get that release's sources yourself and build the review page from the match result in the scan's results folder:
+To compare side by side without downloading from the screen, get that release's sources yourself and build the review page from the match result a web UI scan with Also find partial matches keeps in its results folder. For a CLI scan, keep the match result with `SCANOSS_RAW_OUT=<file>` and use that file:
 
 ```bash
 python3 docker/lib/snippet-review.py page <results folder>/{Project}_{Version}_vendored_raw.json \
