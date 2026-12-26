@@ -290,10 +290,14 @@ class Refused(Base):
         self.assert_refused(PolicyError, action="state", carry_source_id="scan-1")
         self.assert_refused(PolicyError, action="state", previous_decisions=b"[]")
         self.assert_refused(PolicyError, policy=self.ws.policy(uid=None, gid=None))
-        with self.assertRaises(PolicyError) as cm:
-            self.review(policy=self.ws.policy(uid=0, gid=0))
-        self.assertEqual(str(cm.exception), "a match review runs as a non-root uid; set uid and gid")
+
+    def test_a_policy_with_no_uid_or_uid_0(self):
+        for uid, gid in ((0, 0), (None, None)):
+            with self.assertRaises(PolicyError, msg=uid) as cm:
+                self.review(policy=self.ws.policy(uid=uid, gid=gid))
+            self.assertEqual(str(cm.exception), "a match review runs as a non-root uid; set uid and gid", uid)
         self.assertEqual(self.backend.specs, [])
+        self.assertEqual(self.backend.leftovers, [])
 
     def test_an_input_named_as_another_output(self):
         # The SBOM's role given the name of another file the scan wrote.
@@ -535,6 +539,9 @@ class Engine(Base):
             from bomlens_runner import read_output
             doc = read_output(result.output_dir, m.output("match-review.validation")).document
             self.assertEqual((doc["ok"], doc["file_error"], doc["entries"]), (False, code, []), code)
+            step = m.step("match-validate")
+            self.assertEqual((step.counts["file_errors"], step.detail),
+                             (1, f"the decisions file is not valid: {code}"), code)
             self._check_schema("match-review.validation", doc)
 
     def test_only_later_marks(self):

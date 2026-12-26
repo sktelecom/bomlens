@@ -89,7 +89,7 @@ _mr_write() {
 # shellcheck disable=SC2034
 match_review_run() {
     local action="${BOMLENS_REVIEW_ACTION:-}" tool="$LIBDIR/snippet-review.py"
-    local bom="" raw="" queue="" dec="" prev="" source_id="" rc=0 tmp err counts sha="" bytes=0 summary
+    local bom="" raw="" queue="" dec="" prev="" source_id="" rc=0 tmp err counts sha="" bytes=0 summary detail="" file_error=""
     MR_PREFIX="${BOMLENS_REVIEW_PREFIX:-}"
     MR_IN="${BOMLENS_REVIEW_INPUT_DIR:-/review-in}"
     MR_OUT="${HOST_OUTPUT_DIR:-.}"
@@ -216,8 +216,13 @@ match_review_run() {
                 | map_values(if type == "number" then floor else 0 end)' "$tmp" 2>/dev/null)" || counts=""
             _mr_write "$tmp" match_state.json || { rm -f "$tmp"; _mr_fail "the state cannot be written"; return 1; } ;;
         validate)
-            counts="$(jq -c '{entries: (.entries | length), invalid: ([.entries[] | select(.ok != true)] | length)}' "$tmp" 2>/dev/null)" \
-                || counts=""
+            counts="$(jq -c '{entries: (.entries | length), invalid: ([.entries[] | select(.ok != true)] | length),
+                    file_errors: (if .file_error then 1 else 0 end)}' "$tmp" 2>/dev/null)" || counts=""
+            # A file that is not a list of decisions: its fixed code on the step too.
+            file_error="$(jq -r '.file_error // empty' "$tmp" 2>/dev/null)" || file_error=""
+            case "$file_error" in
+                not_utf8|not_json|not_a_list) detail="the decisions file is not valid: $file_error" ;;
+            esac
             _mr_write "$tmp" match_validation.json || { rm -f "$tmp"; _mr_fail "the validation cannot be written"; return 1; } ;;
         carry)
             counts="$(jq -c '{usable, needs_recheck: .needsRecheck, already_decided: .alreadyDecided,
@@ -226,7 +231,7 @@ match_review_run() {
             _mr_write "$tmp" match_carry.json || { rm -f "$tmp"; _mr_fail "the carry cannot be written"; return 1; } ;;
     esac
     [ -z "$dec" ] || ER_MATCH_DECISIONS="{\"sha256\":\"$sha\",\"bytes\":$bytes,\"applied\":true}"
-    er_record "$MR_STEP" ok "" "" "$ER_PHASE_STARTED" "" "$counts"
+    er_record "$MR_STEP" ok "" "$detail" "$ER_PHASE_STARTED" "" "$counts"
     er_phase_end
     return 0
 }

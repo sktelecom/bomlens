@@ -126,7 +126,7 @@ Each step also has `stage` (1 for the SBOM a language image generated before thi
 | `sign` | sign the SBOM with cosign (`--sign`) |
 | `match-apply` | `MODE=REVIEW`: write the scan's SBOM with the decisions applied, and the items left; `counts` gives `decisions`, `matched`, `left_out`, `pending` and `components`; `skipped` (`no_match`) when no decision holds for the scan |
 | `match-state` | `MODE=REVIEW`: write the state of every item for the decisions; `counts` gives `decide`, `auto`, `reference`, `decided`, `recheck` and `total` |
-| `match-validate` | `MODE=REVIEW`: check every entry of the decisions file; `counts` gives `entries` and `invalid` |
+| `match-validate` | `MODE=REVIEW`: check every entry of the decisions file; `counts` gives `entries`, `invalid` and `file_errors` (1 when the file itself is not UTF-8, not JSON or not a list, else 0), and `detail` then names the code (`the decisions file is not valid: not_json`) |
 | `match-carry` | `MODE=REVIEW`: carry an earlier scan's decisions; `counts` gives `usable`, `needs_recheck`, `already_decided`, `carried` and `not_carried` |
 <!-- steps:end -->
 

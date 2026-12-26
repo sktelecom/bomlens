@@ -1747,6 +1747,8 @@ for c in "not_utf8:\xff\xfe[]" "not_json:[{" 'not_a_list:{"a":1}'; do
     D="$(review_run "file-${c%%:*}" validate BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-${c%%:*}")"
     [ "$(jq -c '[.run.status, .steps[0].status]' "$D/bomlens-result.json")" = '["succeeded","ok"]' ] \
         && jq -e --arg c "${c%%:*}" '.ok == false and .file_error == $c and .entries == []' "$D/demo_1.0_match_validation.json" >/dev/null \
+        && jq -e --arg c "${c%%:*}" '.steps[0].counts.file_errors == 1 and .steps[0].detail == "the decisions file is not valid: \($c)"' \
+            "$D/bomlens-result.json" >/dev/null \
         && pass "REVIEW validate reports ${c%%:*} in its document" || fail "REVIEW validate ${c%%:*}" "$(cat "$D.log")"
     if [ -n "$JSPY" ]; then
         "$JSPY" - "$REVIEW_SCHEMA" "$D/demo_1.0_match_validation.json" <<'PY' && pass "REVIEW validate ${c%%:*}: the document validates" || fail "REVIEW validate ${c%%:*} schema"
@@ -1764,6 +1766,8 @@ D="$(review_run later apply BOMLENS_REVIEW_INPUT_DIR="$WORK/review-in-later")"
     && jq -r '.steps[0].detail' "$D/bomlens-result.json" | grep -q 'only later marks' \
     && pass "REVIEW apply with only later marks says so on its step" || fail "REVIEW apply later" "$(jq -c '.steps' "$D/bomlens-result.json")"
 MDS3="$(sha256sum < "$RVI/decisions.json" | cut -d' ' -f1)"
+jq -e '.steps[0].counts.file_errors == 0 and .steps[0].detail == null' "$WORK/review-validate/bomlens-result.json" >/dev/null \
+    && pass "REVIEW validate of a list: file_errors 0 and no detail" || fail "REVIEW validate counts" "$(jq -c '.steps' "$WORK/review-validate/bomlens-result.json")"
 [ "$(jq -r '.steps[0].match_decisions | "\(.sha256) \(.applied)"' "$WORK/review-apply/bomlens-result.json")" = "$MDS3 true" ] \
     && pass "REVIEW names the decisions file it read by sha256 on its step" || fail "REVIEW match_decisions"
 jq -e '.entries == [] or all(.entries[]; .carried_from == "scan-1")' "$WORK/review-carry/demo_1.0_match_carry.json" >/dev/null \

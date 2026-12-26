@@ -126,7 +126,7 @@ BomLens 이미지를 스캔 엔진으로 쓰는 프로그램은 모든 스캔이
 | `sign` | cosign으로 SBOM 서명(`--sign`) |
 | `match-apply` | `MODE=REVIEW`에서 판정을 반영한 스캔의 SBOM과 남은 항목 수를 씀. `counts`는 `decisions`, `matched`, `left_out`, `pending`, `components`. 스캔에 해당하는 판정이 없으면 `skipped`(`no_match`) |
 | `match-state` | `MODE=REVIEW`에서 판정 파일에 대한 모든 항목의 상태를 씀. `counts`는 `decide`, `auto`, `reference`, `decided`, `recheck`, `total` |
-| `match-validate` | `MODE=REVIEW`에서 판정 파일의 모든 항목을 검사함. `counts`는 `entries`, `invalid` |
+| `match-validate` | `MODE=REVIEW`에서 판정 파일의 모든 항목을 검사함. `counts`는 `entries`, `invalid`, `file_errors`(파일 자체가 UTF-8이 아니거나 JSON이 아니거나 목록이 아니면 1, 아니면 0). 이때 `detail`에 코드를 적음(`the decisions file is not valid: not_json`) |
 | `match-carry` | `MODE=REVIEW`에서 이전 스캔의 판정을 넘겨받음. `counts`는 `usable`, `needs_recheck`, `already_decided`, `carried`, `not_carried` |
 <!-- steps:end -->
 
