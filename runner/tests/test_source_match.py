@@ -41,6 +41,11 @@ class Base(unittest.TestCase):
         self.lines = []
         self.inputs = self.ws.root / "inputs"
         self.inputs.mkdir()
+        # The runner hands the decisions copy to the stage 2 uid (1000 here):
+        # the change of owner is recorded, not made.
+        self.chown = mock.patch("bomlens_runner.orchestrator.os.chown").start()
+        self.geteuid = mock.patch("bomlens_runner.orchestrator.os.geteuid", return_value=4242).start()
+        self.addCleanup(mock.patch.stopall)
 
     def tearDown(self):
         self.ws.cleanup()
@@ -192,8 +197,9 @@ class SourceScan(Base):
         self.assertEqual(s2.env["SCANOSS_DECISIONS"], MATCH_DECISIONS_TARGET)
         copy = self.ws.root / mount.subpath
         self.assertEqual(json.loads(copy.read_text()), DECISIONS)
-        # Stage 2 may run as the image's own user: the copy is readable by it.
-        self.assertEqual(os.stat(copy).st_mode & 0o777, 0o644)
+        # Readable by its owner only, and handed to the stage 2 user.
+        self.assertEqual(os.stat(copy).st_mode & 0o777, 0o600)
+        self.chown.assert_called_once_with(copy, 1000, 1000)
         for component in ("engine-plan", "engine-stage1"):
             self.assertFalse(any(m.target.startswith("/vendored-in") for m in self.backend.spec(component).mounts))
 
@@ -399,8 +405,35 @@ class SourceScan(Base):
         index = self.index()
         os.chmod(index, 0o600)
         self.refused("scanoss-version-index", index, words="cannot be read")
-        os.chmod(index, 0o644)
-        self.scan(self.policy(mounts={"scanoss-version-index": index}))
+        # The same file passes when stage 2 runs as its owner.
+        self.scan(self.policy(mounts={"scanoss-version-index": index}, uid=os.stat(index).st_uid,
+                              gid=os.stat(index).st_gid))
+
+    def test_the_decisions_copy_goes_to_the_stage_2_user_only(self):
+        data = json.dumps(DECISIONS).encode()
+        # The runner already is that user, or stage 2 runs as root: nothing to change.
+        for euid, uid in ((1000, 1000), (4242, 0)):
+            self.chown.reset_mock()
+            self.geteuid.return_value = euid
+            self.backend = FakeBackend(self.ws.root)
+            self.scan(self.policy(uid=uid, gid=uid), decisions=data)
+            self.chown.assert_not_called()
+        # A runner that may not change the owner is refused before any container starts.
+        self.geteuid.return_value = 4242
+        self.chown.side_effect = PermissionError(1, "not permitted")
+        self.backend = FakeBackend(self.ws.root)
+        with self.assertRaises(PolicyError) as cm:
+            self.scan(self.policy(), decisions=data)
+        self.assertIn("run the runner as root", str(cm.exception))
+        self.assertEqual(self.backend.specs, [])
+
+    def test_decisions_need_a_uid(self):
+        self.backend = FakeBackend(self.ws.root)
+        with self.assertRaises(PolicyError) as cm:
+            self.scan(self.policy(uid=None, gid=None), decisions=json.dumps(DECISIONS).encode())
+        self.assertIn("uid and gid", str(cm.exception))
+        self.assertEqual(self.backend.specs, [])
+        self.chown.assert_not_called()
 
     def test_readable_by(self):
         from bomlens_runner.orchestrator import _readable_by

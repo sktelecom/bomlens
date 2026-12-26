@@ -33,7 +33,7 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 from . import backend as b
@@ -533,6 +533,20 @@ def _read_match_decisions(scan: "_Scan", value: "str | os.PathLike | bytes") -> 
     return data
 
 
+def _hand_to_stage2_user(path: Path, uid: int, gid: Optional[int]) -> None:
+    """Give a file the runner wrote (mode 0600) to the user stage 2 runs as,
+    so that user, and no other, reads it. Root reads it as it is, and so
+    does the runner's own user. Changing the owner needs the runner to run
+    as root; otherwise the scan is refused before any container starts."""
+    if uid == 0 or uid == os.geteuid():
+        return
+    try:
+        os.chown(path, uid, -1 if gid is None else gid)
+    except PermissionError:
+        raise PolicyError("the decisions copy cannot be given to the stage 2 user: run the runner as root, or "
+                          "as the uid in the policy, to pass match_decisions") from None
+
+
 def _file_identity(scan: "_Scan", path: Path) -> tuple[int, int, int, int, int]:
     """Device, inode, size, modification time and change time of a regular
     file under the workspace with one link (no other name can change it),
@@ -702,6 +716,12 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
     if match_decisions is not None:
         if not policy.source_match:
             raise PolicyError("match_decisions is for the source match; set IDENTIFY_VENDORED=true in stage2_env")
+        # The copy is readable by its owner only, and the owner must be the
+        # user stage 2 runs as: without uid that is the image's own user,
+        # which the runner does not know (an image scan needs uid too).
+        if policy.uid is None:
+            raise PolicyError("match_decisions needs uid and gid in the policy: stage 2 reads the decisions copy as "
+                              "that user")
         decisions = _read_match_decisions(scan, match_decisions)
     if policy.source_match and VERSION_INDEX_ROLE in policy.caller_mounts:
         index, index_identity = _check_version_index(scan, Path(policy.caller_mounts[VERSION_INDEX_ROLE]), source)
@@ -711,9 +731,7 @@ def run_source_scan(policy: RunnerPolicy, backend: b.Backend, *, scan_id: str, p
     if decisions is not None:
         decisions_copy = scan.fresh(scan.engine_dir / "inputs") / Path(MATCH_DECISIONS_COPY).name
         write_new_file(decisions_copy, decisions)
-        # Stage 2 runs as uid, or as the image's own user when there is none:
-        # the copy, in the scan's own folder, is readable by all of them.
-        os.chmod(decisions_copy, 0o644)
+        _hand_to_stage2_user(decisions_copy, policy.uid, policy.gid)
         result_sha = hashlib.sha256(decisions).hexdigest()
     else:
         result_sha = None
