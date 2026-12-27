@@ -296,6 +296,43 @@ jq -e '([.components[] | .["bom-ref"]] == ["std", "a-dep"])
     && pass "a percent-encoded stdlib version is decoded; a dependency sharing a main module's path is kept" \
     || fail "per-component: $(jq -c '[.components[] | {ref: .["bom-ref"], purl}]' "$WORK/gc-per.json")"
 
+echo "== drop-go-source-stdlib.jq: the stdlib component cdxgen adds to a source scan is removed =="
+# cdxgen 13.9 writes the standard library of the scanner's own Go toolchain
+# (go env GOVERSION in its image) with a bom-ref and a CPE but no purl, and an
+# edge from the root. It goes, with its edges and the root property naming
+# its version source; a stdlib with a purl (syft, a Go binary) stays.
+cat > "$WORK/gss.json" <<'JSON'
+{"bomFormat": "CycloneDX", "specVersion": "1.6",
+ "metadata": {"component": {"type": "application", "name": "cobra", "version": "1", "bom-ref": "pkg:golang/github.com/spf13/cobra@1",
+   "properties": [{"name": "cdx:go:resolvedToolchain", "value": "1.24.13"}, {"name": "cdx:go:goDirective", "value": "1.15"},
+                  {"name": "cdx:go:stdlibVersionSource", "value": "go-env"}],
+   "components": [{"type": "library", "name": "stdlib", "version": "v1.24.13", "bom-ref": "pkg:golang/stdlib@v1.24.13"}]}},
+ "components": [
+  {"type": "library", "name": "pflag", "version": "v1.0.5", "purl": "pkg:golang/github.com/spf13/pflag@v1.0.5", "bom-ref": "pkg:golang/github.com/spf13/pflag@v1.0.5"},
+  {"type": "library", "name": "stdlib", "version": "v1.24.13", "group": "", "bom-ref": "pkg:golang/stdlib@v1.24.13",
+   "cpe": "cpe:2.3:a:golang:go:1.24.13:*:*:*:*:*:*:*"},
+  {"type": "library", "name": "stdlib", "version": "v1.22.1", "purl": "pkg:golang/stdlib@v1.22.1", "bom-ref": "pkg:golang/stdlib@v1.22.1?package-id=1"}],
+ "dependencies": [
+  {"ref": "pkg:golang/github.com/spf13/cobra@1", "dependsOn": ["pkg:golang/github.com/spf13/pflag@v1.0.5", "pkg:golang/stdlib@v1.24.13"]},
+  {"ref": "pkg:golang/github.com/spf13/pflag@v1.0.5", "dependsOn": []},
+  {"ref": "pkg:golang/stdlib@v1.24.13", "dependsOn": []}],
+ "compositions": [{"aggregate": "complete", "assemblies": ["pkg:golang/stdlib@v1.24.13", "pkg:golang/github.com/spf13/pflag@v1.0.5"]}]}
+JSON
+jq -f "$LIB/drop-go-source-stdlib.jq" "$WORK/gss.json" > "$WORK/gss-out.json" 2>"$WORK/gss.err"
+jq -e '([.components[] | .["bom-ref"]] == ["pkg:golang/github.com/spf13/pflag@v1.0.5", "pkg:golang/stdlib@v1.22.1?package-id=1"])
+       and (.metadata.component.components == [])
+       and (.dependencies == [{ref: "pkg:golang/github.com/spf13/cobra@1", dependsOn: ["pkg:golang/github.com/spf13/pflag@v1.0.5"]},
+                              {ref: "pkg:golang/github.com/spf13/pflag@v1.0.5", dependsOn: []}])
+       and (.compositions[0].assemblies == ["pkg:golang/github.com/spf13/pflag@v1.0.5"])
+       and ([.metadata.component.properties[].name] == ["cdx:go:resolvedToolchain", "cdx:go:goDirective"])
+       and ([.. | strings | select(. == "pkg:golang/stdlib@v1.24.13")] == [])' "$WORK/gss-out.json" >/dev/null \
+    && pass "the purl-less stdlib, its edges and cdx:go:stdlibVersionSource are gone; a stdlib with a purl and the other cdx:go facts stay" \
+    || fail "drop-go-source-stdlib: $(jq -c '{c: [.components[]? | .["bom-ref"]], d: .dependencies, p: .metadata.component.properties}' "$WORK/gss-out.json" 2>&1)" "$(head -3 "$WORK/gss.err")"
+jq -f "$LIB/drop-go-source-stdlib.jq" "$WORK/gc-per.json" > "$WORK/gss-same.json" 2>/dev/null
+jq -S . "$WORK/gc-per.json" > "$WORK/gss-a.json"; jq -S . "$WORK/gss-same.json" > "$WORK/gss-b.json"
+cmp -s "$WORK/gss-a.json" "$WORK/gss-b.json" \
+    && pass "an SBOM with no purl-less stdlib is left as it is" || fail "drop-go-source-stdlib changed an SBOM it had nothing to remove from"
+
 echo "== scan-go-vulndb.py: an old database =="
 # A fresh export (dated now) to download, and the fixture zip as the stale
 # bundled snapshot. file:// URLs stand in for vuln.go.dev.
@@ -591,6 +628,14 @@ EOF
 
     D="$WORK/e-nosec"; run_engine "$D" "$FIX/sbom.json" BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" GENERATE_SECURITY=false
     [ "$(gv_step "$D")" = "disabled null" ] && pass "without --security: disabled" || fail "go-vulndb is $(gv_step "$D")"
+
+    D="$WORK/e-gss"; run_engine "$D" "$WORK/gss.json" GENERATE_SECURITY=false
+    _gss_bom=$(find "$D" -name 'demo_1.0_bom.json' -newer "$WORK/gss.json" | head -1)
+    { [ -n "$_gss_bom" ] \
+      && jq -e '([.. | strings | select(. == "pkg:golang/stdlib@v1.24.13")] == [])
+                and ([.components[] | select(.name == "pflag")] | length == 1)' "$_gss_bom" >/dev/null; } \
+        && pass "POSTPROCESS delivers the source SBOM without the stdlib cdxgen added" \
+        || fail "e-gss: $(jq -c '[.components[]? | .["bom-ref"]]' "$_gss_bom" 2>&1)" "$(grep -i 'stdlib\|ERROR' "$D.log" | head -3)"
 
     D="$WORK/e-devel"; run_engine "$D" "$WORK/devel.json" BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip"
     { [ "$(gv_step "$D")" = "skipped no_input" ] \
