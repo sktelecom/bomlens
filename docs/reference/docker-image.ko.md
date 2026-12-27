@@ -37,7 +37,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.0   # 릴리스 태그. :latest는 ma
 | jq | — | SBOM 정규화와 고지문 생성 |
 | ScanCode Toolkit | 32.5.0 | 정밀 라이선스 탐지(`bomlens-deep-license` 이미지 전용) |
 | SCANOSS | 1.54.3 | C/C++ 소스에 복사해 넣은 오픈소스 식별(`--identify-vendored`) |
-| docker CLI | 29.10.0 | 웹 UI가 소스 스캔에서 cdxgen 컨테이너를 sibling으로 띄울 때 사용 |
+| docker CLI | 29.10.2 | 웹 UI가 소스 스캔에서 cdxgen 컨테이너를 sibling으로 띄울 때 사용 |
 | cdxgen | 13.9.0 | 모델 계보 정보 보강(`bomlens-aibom` 이미지 전용) |
 | govulncheck | v1.8.0 | Go 권고의 코드에 실제로 도달하는지 판정(`--reachability`) |
 | picklescan | 1.0.5 | pickle 형식 모델 가중치 검사(`--model-file`, `--verify-weights`) |
