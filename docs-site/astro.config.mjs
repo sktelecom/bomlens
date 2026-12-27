@@ -107,7 +107,7 @@ export default defineConfig({
             {
               label: 'Scan by input',
               translations: { ko: '입력별 스캔' },
-              items: ['guides/by-input', 'guides/firmware', 'guides/linux-device', 'guides/yocto', 'guides/server-delivery', 'guides/ai-model', 'guides/supplier-sbom'],
+              items: ['guides/by-input', 'guides/firmware', 'guides/linux-device', 'guides/yocto', 'guides/server-delivery', 'guides/ai-model', 'guides/supplier-sbom', 'guides/build-tool-sbom'],
             },
             {
               label: 'Scan by language and environment',

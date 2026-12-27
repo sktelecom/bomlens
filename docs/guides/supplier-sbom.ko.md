@@ -109,7 +109,7 @@ Java(Maven) 비중이 큰 SBOM이라면 스캔 옵션에서 **심층 CVE 매칭 
 
 CycloneDX XML 문서는 검증 전에 CycloneDX JSON으로 다시 쓰며, 컴포넌트 해시와 루트 컴포넌트, 루트에서 이어지는 의존성 연결은 그대로 보존합니다. services, vulnerabilities, pedigree, evidence 절은 옮기지 않으며 건너뛴 절은 스캔 로그에 이름이 남습니다. DTD나 엔티티를 선언한 문서는 거부합니다. SPDX(2.x JSON/Tag-Value, 3.0 JSON-LD)를 넣으면 내부에서 `syft convert`로 CycloneDX로 바꾼 뒤 동일한 파이프라인으로 분석합니다. 적합성 검사는 변환 전 SPDX 원본을 기준으로 합니다. 변환 과정에서 timestamp나 도구, 추이적 의존성 같은 메타데이터가 정규화되거나 사라질 수 있기 때문입니다. SPDX의 라이선스 표현 일부는 CycloneDX로 옮기면서 단순화될 수 있습니다.
 
-Yocto SPDX 문서와 Yocto 빌드 디렉터리는 전용 파서로 읽습니다. [Yocto 빌드 SBOM 가이드](yocto.ko.md)를 참고하세요.
+Yocto SPDX 문서와 Yocto 빌드 디렉터리는 전용 파서로 읽습니다. [Yocto 빌드 SBOM 가이드](yocto.ko.md)를 참고하세요. CycloneDX Maven이나 Gradle 플러그인, AOSP `m sbom`으로 직접 만든 SBOM은 [빌드 도구가 만든 SBOM](build-tool-sbom.ko.md)을 참고하세요.
 
 ## 공급사가 VEX 문서도 보냈다면
 

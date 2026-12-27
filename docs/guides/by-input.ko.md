@@ -125,6 +125,7 @@ $SBOM --project team4-proj --version 2.0.0 \
 
 - CycloneDX(JSON/XML)와 SPDX(2.x JSON/Tag-Value, 3.0 JSON-LD) 모두 입력 가능하며 내부에서 CycloneDX로 변환합니다. SPDX RDF/XML은 아직 지원하지 않습니다.
 - `--analyze`는 고지문과 보안을 자동으로 켜므로 `--all`을 따로 붙일 필요가 없습니다.
+- 직접 빌드에서 만든 SBOM(CycloneDX Maven이나 Gradle 플러그인, AOSP `m sbom`)도 같은 방법으로 넣습니다. 각 출력에 무엇이 들어가는지는 [빌드 도구가 만든 SBOM](build-tool-sbom.ko.md)에 있습니다.
 - 추가로 적합성 검사 보고서(`_conformance.{json,md,html}`)가 생성됩니다. 받은 SBOM이 필수 항목(이름, 버전, 식별자 등)을 갖췄는지 점검한 결과이며, 오픈소스 위험 보고서 1절에도 요약이 들어갑니다. `fail`과 `warn`을 가르는 기준은 공급사 SBOM 검증 가이드의 [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.
 
 **산출물**: 고지문, SBOM(변환본), 보안 보고서, 오픈소스 위험 보고서, 적합성 검사 보고서
