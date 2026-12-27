@@ -205,7 +205,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 
 ### 소스 일치 검토
 
-소스 일치, `match_decisions`, `--match-decisions`는 v1.19.1에 들어 있으며, 그 엔진 이미지는 계약 `1.7.0`을 씁니다. v1.19.0 이전의 실행기에는 없습니다.
+소스 일치, `match_decisions`, `--match-decisions`는 v1.19.1에 들어 있으며, 그 엔진 이미지는 계약 `1.7.0`을 씁니다. v1.19.0까지의 실행기에는 없습니다.
 
 소스 스캔의 2단계는 CLI의 `--identify-vendored`처럼 트리 안에 복사해 넣은 오픈소스를 SCANOSS로 찾을 수 있습니다([엔진 계약](engine-contract.ko.md#소스-일치-검토)). `stage2_env`에서 `IDENTIFY_VENDORED`를 `true`로 정합니다. `SCANOSS_SNIPPETS`를 켜면 스니펫 매칭도 하고, `BOMLENS_KEEP_MATCHES`를 켜면 검토 파일을 남깁니다. 매니페스트는 검토 파일 출력에 `sensitive`를 붙입니다. 소스 일치는 소스 파일의 지문을 매칭 서비스에 보내므로 정책에 `stage2_network`가 있어야 하며, 없으면 정책을 `PolicyError`로 거부합니다. 이미지 스캔은 이 값들을 받지 않습니다.
 
@@ -241,7 +241,7 @@ Python에서는 `SecretRef("registry-pull", ".dockerconfigjson")`입니다. 파�
 
 ## 일치 검토 실행
 
-`run_match_review`, 동작별 함수, `bomlens-runner review`, `RunResult`의 `review` 모드는 v1.19.1에 들어 있으며 그 엔진 이미지(계약 `1.7.0`)가 필요합니다. v1.19.0 이전의 실행기에는 없습니다.
+`run_match_review`, 동작별 함수, `bomlens-runner review`, `RunResult`의 `review` 모드는 v1.19.1에 들어 있으며 그 엔진 이미지(계약 `1.7.0`)가 필요합니다. v1.19.0까지의 실행기에는 없습니다.
 
 `run_match_review`는 일치 파일을 남긴 소스 스캔(`IDENTIFY_VENDORED`와 `BOMLENS_KEEP_MATCHES`, [소스 일치 검토](#소스-일치-검토))이 끝난 뒤, 그 결과를 대상으로 소스 일치 검토 동작 하나를 실행합니다. 엔진 이미지의 컨테이너 하나(`MODE=REVIEW`, [엔진 계약](engine-contract.ko.md#검토-모드))를 `engine-review` 레이블로 실행합니다. 네트워크가 없고 루트 파일시스템은 읽기 전용이며, 정책의 `uid`로 최대 `timeouts.review`초(기본 300초) 동안 돕니다. 호출할 때마다 컨테이너 하나를 쓰므로, 판정할 때마다 상태가 필요한 프로그램은 매번 판정 파일 전체를 주고 `state`를 호출합니다. `run_apply_decisions`, `run_review_state`, `run_validate_decisions`, `run_carry_decisions`는 동작이 각각 `apply`, `state`, `validate`, `carry`인 `run_match_review`이며, 해당 동작이 쓰는 인자만 받습니다. `run_apply_decisions`와 `run_validate_decisions`는 `decisions`가 필요하고, `run_review_state`는 `decisions`를 선택으로 받으며, `run_carry_decisions`는 `previous_decisions`와 `carry_source_id`가 필요하고 `decisions`를 선택으로 받습니다. 네 함수 모두 `run_match_review`와 같이 `scan_id`, `scan_dir`, `result_dir`, `on_log`, `cancel`을 받습니다.
 
