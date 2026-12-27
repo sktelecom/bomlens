@@ -37,7 +37,7 @@ It is a lightweight image (based on python 3.12 slim) without language toolchain
 | jq | — | SBOM normalization and notice generation |
 | ScanCode Toolkit | 32.5.0 | Precise license detection (`bomlens-deep-license` image only) |
 | SCANOSS | 1.54.3 | Identifies open source copied into C/C++ source (`--identify-vendored`) |
-| docker CLI | 29.10.0 | Starts a sibling cdxgen container when the web UI runs a source scan |
+| docker CLI | 29.10.2 | Starts a sibling cdxgen container when the web UI runs a source scan |
 | cdxgen | 13.9.0 | Model pedigree enrichment (`bomlens-aibom` image only) |
 | govulncheck | v1.8.0 | Judges whether a Go advisory's code is reached (`--reachability`) |
 | picklescan | 1.0.5 | Checks pickle-format model weights (`--model-file`, `--verify-weights`) |
