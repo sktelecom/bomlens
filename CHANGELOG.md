@@ -1818,7 +1818,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.1...HEAD
+[v1.19.1]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.1
 [v1.19.0]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.0
 [v1.18.0]: https://github.com/sktelecom/bomlens/releases/tag/v1.18.0
 [v1.17.0]: https://github.com/sktelecom/bomlens/releases/tag/v1.17.0
