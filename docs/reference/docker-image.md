@@ -22,7 +22,7 @@ For everyday use we recommend the [`bomlens.sh`](../reference/cli.md) script, wh
 On an `arm64` host, do not force `linux/amd64` (`--platform linux/amd64` or `DOCKER_DEFAULT_PLATFORM=linux/amd64`): the image then runs under emulation, where syft in the firmware image can crash. A firmware scan tries a failed syft pass once more (not one that ran out of its time limit or was killed for memory), says in the log that it runs under emulation, and records `generate` as `degraded` in `bomlens-result.json` when the second try also fails.
 
 ```bash
-docker pull ghcr.io/sktelecom/bomlens:1.19.0   # a release tag; :latest is built from main
+docker pull ghcr.io/sktelecom/bomlens:1.19.1   # a release tag; :latest is built from main
 ```
 
 ## What is in the image
@@ -205,7 +205,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 
 | Variable | Required | Default | Description |
 |-----------|------|--------|------|
-| `MODE` | No | `POSTPROCESS` | Analysis mode: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN` (write the execution plan of a source scan, see [Engine contract](engine-contract.md#execution-plan)), `REVIEW` (next release: one action of a source match review on a finished scan's files, see [Engine contract](engine-contract.md#review-mode)) or `UI` (start the web UI). The AI and merge modes, and `FIRMWARE`, need the input variable listed below, and `AIBOM` and `FIRMWARE` need the `bomlens-aibom` and `bomlens-firmware` images; `bomlens.sh` prepares these for you. Left unset, the container only post-processes an SBOM already sitting in the output directory, so set it explicitly to actually scan something. |
+| `MODE` | No | `POSTPROCESS` | Analysis mode: `SOURCE`, `IMAGE`, `BINARY`, `ROOTFS`, `FIRMWARE`, `ANALYZE`, `AIBOM`, `MODELFILE`, `DATASET`, `AIDECLARE`, `MERGE`, `DIFF`, `PLAN` (write the execution plan of a source scan, see [Engine contract](engine-contract.md#execution-plan)), `REVIEW` (v1.19.1 and later: one action of a source match review on a finished scan's files, see [Engine contract](engine-contract.md#review-mode)) or `UI` (start the web UI). The AI and merge modes, and `FIRMWARE`, need the input variable listed below, and `AIBOM` and `FIRMWARE` need the `bomlens-aibom` and `bomlens-firmware` images; `bomlens.sh` prepares these for you. Left unset, the container only post-processes an SBOM already sitting in the output directory, so set it explicitly to actually scan something. |
 | `ANALYZE_SBOM` | For `ANALYZE` | - | Path inside the container of the SBOM to validate and analyze (CycloneDX JSON or XML, SPDX JSON or tag-value, or the `.spdx.tar.zst` a Yocto build deploys). Without it the run stops with `ANALYZE_SBOM not found` |
 | `MODEL_ID` | For `AIBOM` | - | The Hugging Face model id, for example `org/name` |
 | `DATASET_REF` | For `DATASET` | - | The dataset to describe: `hf:<id>` for Hugging Face, or a Figshare reference |
