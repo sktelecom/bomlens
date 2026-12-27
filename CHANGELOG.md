@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.1] - 2026-12-27
+
 ### Added
 
 - JSON Schemas for the source match review: `schemas/match-review-1.json` (the queue, the file texts, the counts, the state, the validation and the carry) and `schemas/match-decisions-1.json` (the decisions file). A decisions file is a list in the order the decisions were made; the later entry of an item stands and a later `later` cancels, `at` and `reviewer` are optional, and a field the schema does not list is ignored, not refused. The carry of earlier decisions lists every entry it did not carry in `notCarried`, with a fixed reason (`invalid`, `no_match`, `later`, `superseded`, `needs_recheck`, `already_decided`, `marked_later`, `ambiguous`). The refusal codes of an entry (`malformed`, `unknown_decision`, `missing_target`, `missing_reason`, `missing_version`, `missing_declared_as`, `missing_choice`, `too_long`, `too_many_pins`) are listed in the schema and the contract page ([engine contract](docs/reference/engine-contract.md#source-match-review)). Engine contract 1.7.0.
