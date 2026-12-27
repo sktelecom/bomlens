@@ -109,7 +109,7 @@ The risk report (`_risk-report`) is a document built by re-aggregating the outpu
 
 A CycloneDX XML document is rewritten as CycloneDX JSON before validation, keeping component hashes, the root component and the dependency links from it; services, vulnerabilities, pedigree and evidence sections are not carried over, and the scan log names any it skipped. A document that declares a DTD or an entity is refused. If you supply SPDX (2.x JSON or Tag-Value, 3.0 JSON-LD), it is converted to CycloneDX internally with `syft convert` and then analyzed through the same pipeline. The conformance check is based on the original SPDX before conversion, because metadata such as timestamp, tools, or transitive dependencies can be normalized away during conversion. Some SPDX license expressions may be simplified when moved to CycloneDX.
 
-A Yocto SPDX document is read with its own parser, as is a Yocto build directory. See the [Yocto build SBOM guide](yocto.md).
+A Yocto SPDX document is read with its own parser, as is a Yocto build directory. See the [Yocto build SBOM guide](yocto.md). For an SBOM your own build wrote with the CycloneDX Maven or Gradle plugin or AOSP `m sbom`, see [Build tool SBOMs](build-tool-sbom.md).
 
 ## Did the supplier send a VEX document?
 

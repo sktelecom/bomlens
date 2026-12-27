@@ -125,6 +125,7 @@ $SBOM --project team4-proj --version 2.0.0 \
 
 - CycloneDX (JSON or XML) and SPDX (2.x JSON or Tag-Value, 3.0 JSON-LD) are accepted and converted to CycloneDX internally. SPDX RDF/XML is not supported yet.
 - `--analyze` turns on notice and security automatically, so you do not need `--all`.
+- An SBOM your own build wrote (the CycloneDX Maven or Gradle plugin, AOSP `m sbom`) goes in the same way. What each of these includes is in [Build tool SBOMs](build-tool-sbom.md).
 - A conformance check report (`_conformance.{json,md,html}`) is also produced, and the first section of the risk report includes the conformance result (whether required fields are present). For what counts as a `fail` vs. a `warn`, see [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report) in the supplier SBOM guide.
 
 **Deliverables**: notice, SBOM (converted), security report, risk report, conformance check report
