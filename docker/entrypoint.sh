@@ -2563,6 +2563,25 @@ case "$SCAN_MODE" in
         ;;
 esac
 
+# The Go standard library component cdxgen adds to a Go source scan
+# (drop-go-source-stdlib.jq): versioned from the cdxgen image's own Go
+# toolchain, not the project's, and written with no purl. Removed with its
+# dependency edges. A Go binary's standard library (syft, with a purl) stays.
+case "$SCAN_MODE" in
+    SOURCE|POSTPROCESS)
+        if jq -e '[(.components[]?, .metadata.component.components[]?) | recurse(.components[]?) | .["bom-ref"]? | strings | select(startswith("pkg:golang/stdlib@"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+            _gss_tmp="$OUTPUT_FILE.gostdlib.tmp"
+            if jq -f "$LIBDIR/drop-go-source-stdlib.jq" "$OUTPUT_FILE" > "$_gss_tmp" 2>/dev/null; then
+                mv "$_gss_tmp" "$OUTPUT_FILE"
+            else
+                rm -f "$_gss_tmp"
+                echo "[WARN] the Go standard library component cdxgen added could not be removed; it stays in the SBOM with the scanner's Go version." >&2
+                mark_pipeline_warning "$OUTPUT_FILE" go-source-stdlib
+            fi
+        fi
+        ;;
+esac
+
 # The Go components in their delivered form (go-components.py): the standard
 # library as pkg:github/golang/go@go<release> instead of pkg:golang/stdlib, and
 # the main module of a Go binary moved from components[] to the root's
