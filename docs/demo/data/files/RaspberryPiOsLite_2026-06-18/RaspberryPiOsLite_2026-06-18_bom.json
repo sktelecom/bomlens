@@ -1440078,7 +1440078,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.0"
+        "name": "BomLens latest-ddaf8ab"
       }
     ],
     "component": {
@@ -1440106,7 +1440106,7 @@
         "value": "FIRMWARE"
       }
     ],
-    "timestamp": "2026-12-26T01:25:36Z",
+    "timestamp": "2026-12-27T08:56:36Z",
     "tools": {
       "components": [
         {
@@ -1440128,7 +1440128,7 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.0"
+          "version": "latest-ddaf8ab"
         }
       ]
     }
