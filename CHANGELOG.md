@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Under `skt-submission`, a declared `library` or `framework` with no purl and no file of its own (compiled into another component, such as a chip vendor's HAL) no longer fails PURL coverage for lacking a SHA-512. With `bomlens:origin`, a name, a version and a supplier it warns on a new row, `declared-without-file`, which lists it by name and asks the supplier to state the reason in the submission email. The verdict is the same in a scan, under `--analyze` and after `--merge`. Other component types, a missing fact and `pkg:generic` still fail, and the other profiles are unchanged.
+
 ## [v1.19.1] - 2026-12-27
 
 ### Added

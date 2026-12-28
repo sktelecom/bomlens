@@ -697,14 +697,15 @@ bsi-scanned-components=warn:zlib@1.3.1: creator, filename, SHA-512, file propert
 # fields, is checked through entrypoint.sh below.
 # skt-submission, in a scan where the declaration step ran: the two
 # first-party programs carry a supplier and SHA-512, so they need no purl and
-# are listed as exempted; the third-party HAL does. Without that step in the
-# scan nothing is exempted (a received SBOM is covered in test-postprocess.sh).
+# are listed as exempted; the third-party HAL has no file of its own and is
+# listed apart. Without that step in the scan nothing is exempted (a received SBOM is covered in test-postprocess.sh).
 DECLARED_COMPONENTS_APPLIED=1 MODE=SOURCE CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/skt-ok" x >/dev/null 2>&1
 CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$WORK/ok.bom.json" "$WORK/skt-no" x >/dev/null 2>&1
-[ "$(jq -c '.checks[] | select(.id == "purl") | [.status, .missing]' "$WORK/skt-ok_conformance.json" 2>/dev/null)" = '["fail",["vendor-hal"]]' ] \
+[ "$(jq -c '.checks[] | select(.id == "purl") | [.status, .missing]' "$WORK/skt-ok_conformance.json" 2>/dev/null)" = '["pass",[]]' ] \
+  && [ "$(jq -c '.checks[] | select(.id == "declared-without-file") | [.status, .missing]' "$WORK/skt-ok_conformance.json" 2>/dev/null)" = '["warn",["vendor-hal@4.2.0"]]' ] \
   && [ "$(jq -c '.checks[] | select(.id == "first-party-exempt") | .missing' "$WORK/skt-ok_conformance.json" 2>/dev/null)" = '["media-daemon@3.1.0","media-ctl@2.0.1"]' ] \
   && [ "$(jq -c '.checks[] | select(.id == "purl") | .missing' "$WORK/skt-no_conformance.json" 2>/dev/null)" = '["media-daemon","media-ctl","vendor-hal"]' ] \
-    && pass "skt-submission asks a purl of the third-party HAL only, and lists the exempted programs, in a scan that applied the declaration" \
+    && pass "skt-submission lists the exempted programs, and the HAL with no file of its own apart, in a scan that applied the declaration" \
     || fail "skt-submission on the fixture" "$(jq -c '[.checks[] | select(.id == "purl" or .id == "first-party-exempt")]' "$WORK/skt-ok_conformance.json" "$WORK/skt-no_conformance.json" 2>&1)"
 
 # A received SBOM (MODE ANALYZE) outside the submission profile gets no

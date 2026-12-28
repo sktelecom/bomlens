@@ -326,6 +326,13 @@ PCT_DEF='def pct($n;$d): if $d==0 then 0 else (($n*100/$d)|floor) end;'
 #     a layer, not a package. Without a purl it is left out too, on its own row.
 #   - A Yocto 5.x build records SHA-256 only, so for a vendor component in the
 #     SBOM of a Yocto build a SHA-256 does as well; the row says which.
+#   - A declared library or framework with no file of its own, compiled into
+#     another component (a chip vendor's HAL), has no SHA-512 to give. With a
+#     name, a version and a supplier it is left out as well, first-party or
+#     third-party, on a row that asks the supplier to state the reason in the
+#     submission email. An SBOM cannot show that a file was shipped and left
+#     unnamed, so the row is there for a person to read. Any other type is a
+#     deliverable (as in the BSI rows below) and still needs its hash.
 # FP_EXEMPT_MODE: scan | received | off.
 FP_EXEMPT_MODE=off
 VENDOR_EXEMPT_ON=false
@@ -372,9 +379,23 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
         and (.name | fp_said) and (.version | fp_said)
         and fp_supplied and (fp_hashed(fp_sha512)
              or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$"))));
+    # No field that names a delivered file is filled in. An evidence location is
+    # not one: for compiled-in code it is a source file. A package of a Yocto
+    # recipe is installed as files, recorded by the build or not.
+    def no_own_file: (.hashes // []) == []
+        and ([ (.components // [])[]? | select(.type? == "file") ] == [])
+        and fp_props("bomlens:artifact") == [] and fp_props("bsi:component:filename") == []
+        and fp_props("bomlens:yocto-recipe") == []
+        and ([ (.externalReferences // [])[]? | select(type == "object" and .type == "distribution" and (.hashes // []) != []) ] == []);
+    def fileless_exempt: $vendorOn
+        and (fp_props("bomlens:origin") | . == ["first-party"] or . == ["third-party"])
+        and ($fpMode != "scan" or fp_props("bomlens:declared") == ["true"])
+        and .purl == null
+        and (.type == "library" or .type == "framework")
+        and (.name | fp_said) and (.version | fp_said) and fp_supplied and no_own_file;
     # Declared as a vendor component, with no purl, and short of a fact above.
     def vendor_incomplete: $vendorOn and .purl == null
-        and (fp_props("bomlens:origin") | index("third-party")) != null and (vendor_exempt | not)
+        and (fp_props("bomlens:origin") | index("third-party")) != null and ((vendor_exempt or fileless_exempt) | not)
         # A Yocto recipe whose files the build did not record (manifests only,
         # or a package with no file) has no hash for the supplier to give.
         and (($vendor256 and (fp_props("bomlens:yocto-recipe") | length) > 0
@@ -482,7 +503,9 @@ cdx_checks() {
     | (\$fp_names | length) as \$fp_exempt
     | ([ \$pkg[] | select(vendor_exempt) | (.name | tostring) + \"@\" + (.version | tostring) + (if fp_hashed(fp_sha512) then \"\" else \" (SHA-256)\" end) ]) as \$vx_names
     | (\$vx_names | length) as \$vx_exempt
-    | ([ \$pkg[] | select(layer_root and ((first_party_exempt or vendor_exempt) | not)) | (.name // \"(unnamed)\") | tostring ]) as \$lr_names
+    | ([ \$pkg[] | select(fileless_exempt) | (.name | tostring) + \"@\" + (.version | tostring) ]) as \$nf_names
+    | (\$nf_names | length) as \$nf_exempt
+    | ([ \$pkg[] | select(layer_root and ((first_party_exempt or vendor_exempt or fileless_exempt) | not)) | (.name // \"(unnamed)\") | tostring ]) as \$lr_names
     | (\$lr_names | length) as \$lr_exempt
     # A layer no package is tagged with, and that depends on none, came from an
     # SBOM that listed none. (A package two layers share keeps the first tag.)
@@ -490,8 +513,8 @@ cdx_checks() {
     | ([ .dependencies[]? | select(type == \"object\" and ((.dependsOn // []) != [])) | .ref ]) as \$lr_edges
     | ([ \$pkg[] | select(layer_root) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
-    | (\$ptot - \$fp_exempt - \$vx_exempt - \$lr_exempt) as \$purl_tot
-    | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
+    | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot
+    | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or fileless_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
     # Packages that carry a CPE where they carry no PURL. The submission criteria
     # require a PURL, so this does not change the verdict. It reads as
     # unidentified components when the truth can be identified another way,
@@ -535,7 +558,8 @@ cdx_checks() {
     | (.metadata.component // {}) as \$top
     | (\$purl_tot - (\$miss_purl|length)) as \$purl_ok
     | ((if \$fp_exempt > 0 then \"; \(\$fp_exempt) first-party component(s) identified by supplier and SHA-512 instead\" else \"\" end)
-      + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and file hash\" else \"\" end)) as \$fp_note
+      + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and file hash\" else \"\" end)
+      + (if \$nf_exempt > 0 then \"; \(\$nf_exempt) declared component(s) with no file of their own accepted on name, version and supplier\" else \"\" end)) as \$fp_note
     # Per-component fields named by the regulatory crosswalk (BSI TR-03183-2 /
     # NTIA). All advisory: they describe how well the SBOM would answer a
     # regulator, and never move the submission verdict. Measured over \$pkg for
@@ -721,6 +745,16 @@ cdx_checks() {
            label_ko:\"purl 대신 이름, 버전, 공급자, SHA-512로 식별한 벤더 구성요소 (권고)\", required:false,
            status:\"warn\", detail:\"\(\$vx_exempt) component(s) left out of the PURL rows; no advisory lookup is possible for them\",
            detail_ko:\"PURL 항목에서 제외한 구성요소 \(\$vx_exempt)개, 취약점 자동 조회 불가\", missing:(\$vx_names[0:\$cap])}] end)
+      # And for a declared library or framework with no file of its own.
+      + (if \$nf_exempt == 0 then [] else
+         [{id:\"declared-without-file\", label:\"Declared libraries and frameworks with no purl and no file of their own: state the reason in the submission email (advisory)\",
+           label_ko:\"purl과 자체 파일이 없는 선언 라이브러리와 프레임워크: 제출 메일에 사유 기재 (권고)\", required:false,
+           status:\"warn\", detail:\"\(\$nf_exempt) component(s) left out of the PURL rows; no advisory lookup is possible for them\",
+           detail_ko:\"PURL 항목에서 제외한 구성요소 \(\$nf_exempt)개, 취약점 자동 조회 불가\", missing:(\$nf_names[0:\$cap]),
+           reviewGuide:{
+             how:\"Write the name of each listed component in the submission email with the reason it has no purl, for example that it is a chip vendor HAL compiled into the firmware. If the product ships the component as a file, name the file in bomlens:artifact and scan again, so that its SHA-512 is recorded. An open source component needs the purl of its original repository.\",
+             how_ko:\"제출 메일에 표시된 구성요소의 이름과 purl이 없는 사유(예: 펌웨어에 함께 컴파일된 칩 제조사 HAL)를 적습니다. 제품에 파일로 들어가는 구성요소라면 bomlens:artifact에 그 파일을 적고 다시 스캔해 SHA-512를 기록합니다. 오픈소스 구성요소에는 원본 저장소의 purl이 필요합니다.\",
+             docUrl:\"https://sktelecom.github.io/bomlens/guides/declared-components/\"}}] end)
       # And for the entries of the layers of a merged SBOM.
       + (if \$lr_exempt == 0 then [] else
          [{id:\"layer-root-exempt\", label:\"Entries for the layers of a merged SBOM, not packages (advisory)\",
@@ -1839,7 +1873,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
         [ $pkg[] | select(((.version // "") | tostring) == "") ] as $versionless
         | [ $versionless[] | select(reason == null) | (.name // "(unnamed)") ] as $nover
         | [ $versionless[] | select(reason != null) | {name: (.name // "(unnamed)"), reason: reason} ] as $explained
-        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or vendor_incomplete or layer_root) | not)
+        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or fileless_exempt or vendor_incomplete or layer_root) | not)
                    | select(((.purl // "") == "") or ((.purl // "") | test("^pkg:(generic|opkg|openwrt|yocto)/"; "i")))
                    | ((.name // "(unnamed)") + "@" + (.version | tostring)) ] as $noup
         # What the generic rows would still fail on once the explained and the
@@ -1979,9 +2013,9 @@ if GUIDED=$(printf '%s' "$CHECKS" | jq -c --argjson skt "$([ "$CONFORMANCE_PROFI
       "name-version": g("Give every component a name and a version. A component whose version is unknown should be removed or its version looked up in the product build record; the affected components are named with this item.";
                         "모든 구성요소에 이름과 버전을 넣습니다. 버전을 모르는 구성요소는 빼거나 제품 빌드 기록에서 버전을 찾아 채웁니다. 이 항목에 적힌 구성요소가 고칠 대상입니다."),
       "purl": g("Give every component a package URL (purl) that includes its version, for example pkg:maven/org.example/lib@1.2.3. The affected components named with this item have none."
-                + (if $skt then " A component from no public repository needs no purl when it carries bomlens:origin (first-party for your own, third-party for a vendor binary), a supplier and a SHA-512, and a vendor binary its version: declare it with --components and name its file in bomlens:artifact, or its recipe in bomlens:yocto-recipe for a Yocto image." else "" end);
+                + (if $skt then " A component from no public repository needs no purl when it carries bomlens:origin (first-party for your own, third-party for a vendor binary), a supplier and a SHA-512, and a vendor binary its version: declare it with --components and name its file in bomlens:artifact, or its recipe in bomlens:yocto-recipe for a Yocto image. A library or framework with no file of its own, compiled into another component, needs no SHA-512 but does need its version." else "" end);
                 "모든 구성요소에 버전이 포함된 패키지 URL(purl)을 넣습니다(예: pkg:maven/org.example/lib@1.2.3). 이 항목에 적힌 구성요소에 purl이 없습니다."
-                + (if $skt then " 공개 저장소에 없는 구성요소는 bomlens:origin(자체개발은 first-party, 벤더 바이너리는 third-party), 공급자, SHA-512가 있으면 purl이 없어도 됩니다. 벤더 바이너리는 버전도 있어야 합니다. --components로 선언하고 bomlens:artifact에 파일을 적습니다. Yocto 이미지는 bomlens:yocto-recipe에 레시피를 적습니다." else "" end)),
+                + (if $skt then " 공개 저장소에 없는 구성요소는 bomlens:origin(자체개발은 first-party, 벤더 바이너리는 third-party), 공급자, SHA-512가 있으면 purl이 없어도 됩니다. 벤더 바이너리는 버전도 있어야 합니다. --components로 선언하고 bomlens:artifact에 파일을 적습니다. Yocto 이미지는 bomlens:yocto-recipe에 레시피를 적습니다. 다른 구성요소에 함께 컴파일되어 자체 파일이 없는 라이브러리와 프레임워크는 SHA-512 대신 버전이 있어야 합니다." else "" end)),
       "purl-syntax": g("Correct the package URLs named with this item to the purl format (pkg:type/namespace/name@version); the generator that wrote them usually has a purl option or needs an update.";
                        "이 항목에 적힌 패키지 URL을 purl 형식(pkg:type/namespace/name@version)으로 고칩니다. 생성 도구의 purl 옵션을 확인하거나 도구를 갱신합니다."),
       "purl-type": g("Use a purl type defined by the purl specification (maven, npm, pypi, golang and so on); a made-up type cannot be matched to a vulnerability database.";
@@ -2112,8 +2146,10 @@ if [ -f "$KO_CATALOG" ] && [ -f "$KO_REG" ]; then
                           else ldetail(.detail)
                                | sub("; (?<n>[0-9]+) first-party component\\(s\\) identified by supplier and SHA-512 instead(?<rest>;.*)?$";
                                      "; 자체개발 구성요소 \(.n)개는 공급자와 SHA-512로 식별\(.rest // "")")
-                               | sub("; (?<n>[0-9]+) vendor component\\(s\\) without a public repository accepted on name, version, supplier and file hash$";
-                                     "; 공개 저장소에 없는 벤더 구성요소 \(.n)개는 이름, 버전, 공급자, 파일 해시로 인정") end))
+                               | sub("; (?<n>[0-9]+) vendor component\\(s\\) without a public repository accepted on name, version, supplier and file hash(?<rest>;.*)?$";
+                                     "; 공개 저장소에 없는 벤더 구성요소 \(.n)개는 이름, 버전, 공급자, 파일 해시로 인정\(.rest // "")")
+                               | sub("; (?<n>[0-9]+) declared component\\(s\\) with no file of their own accepted on name, version and supplier$";
+                                     "; 자체 파일이 없는 선언 구성요소 \(.n)개는 이름, 버전, 공급자로 인정") end))
     ' 2>/dev/null); then
         CHECKS="$KO_JOINED"
     else
