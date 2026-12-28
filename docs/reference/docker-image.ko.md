@@ -32,7 +32,7 @@ docker pull ghcr.io/sktelecom/bomlens:1.19.1   # 릴리스 태그. :latest는 ma
 | 도구 | 버전 | 역할 |
 |------|------|------|
 | syft | v1.57.2 | 이미지, 바이너리, 디렉터리 스캔 |
-| Trivy | v0.75.0 | 취약점 보고서 |
+| Trivy | v0.77.0 | 취약점 보고서 |
 | cosign | v3.1.3 | SBOM 서명 |
 | jq | — | SBOM 정규화와 고지문 생성 |
 | ScanCode Toolkit | 32.5.0 | 정밀 라이선스 탐지(`bomlens-deep-license` 이미지 전용) |

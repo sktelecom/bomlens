@@ -32,7 +32,7 @@ It is a lightweight image (based on python 3.12 slim) without language toolchain
 | Tool | Version | Role |
 |------|------|------|
 | syft | v1.57.2 | Scans images, binaries, and directories |
-| Trivy | v0.75.0 | Vulnerability report |
+| Trivy | v0.77.0 | Vulnerability report |
 | cosign | v3.1.3 | SBOM signing |
 | jq | — | SBOM normalization and notice generation |
 | ScanCode Toolkit | 32.5.0 | Precise license detection (`bomlens-deep-license` image only) |
