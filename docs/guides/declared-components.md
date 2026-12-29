@@ -135,6 +135,14 @@ Under `skt-submission` three more rules apply, the same ones SK Telecom uses whe
 - A vendor binary from no public repository, such as a chip vendor's driver, needs no purl when it is marked `third-party` and has a name, a version, a supplier and a SHA-512. Name the delivered file in `bomlens:artifact` to get the SHA-512. For a [Yocto image](yocto.md) a SHA-256 is enough, because builds before 6.1 record no SHA-512. It is listed on the advisory row "Vendor components identified by name, version, supplier and SHA-512 instead of a purl". An open source component needs its upstream purl even when a vendor delivered it.
 - A library or framework with no file of its own, such as a chip vendor's HAL compiled into the firmware, has no SHA-512 to give. Declared without `bomlens:artifact`, `first-party` or `third-party`, it needs no purl when it has a name, a version and a supplier. It is listed on the advisory row "Declared libraries and frameworks with no purl and no file of their own". Write its name and the reason it has no purl in the submission email. The check cannot tell that a library was delivered as a file, so name the file in `bomlens:artifact` when there is one. Nor can it tell open source from a closed component: open source compiled in, such as an RTOS, needs its upstream purl, or its vulnerabilities cannot be looked up. A component of any other type, such as an application or firmware, still needs its file.
 
+A firmware, root filesystem or Yocto build scan warns about what it found and could not identify, but not about what you declared. These fail there too, and when the SBOM is checked with `--analyze`:
+
+- a `first-party` application or firmware with no purl and no SHA-512: name its file in `bomlens:artifact`, or write the SHA-512 in `hashes` when the scan cannot read the file. In a Yocto build name the recipe in `bomlens:yocto-recipe`, or write the hash in `hashes` when the image installs no package for the file; a SHA-256 is enough there
+- a declared component with no purl that lacks its name, version or supplier
+- a declared component with a `pkg:generic` purl, with or without a version: give open source its upstream purl, and leave `purl` out for your own and closed-source components
+
+A package declared by its Yocto recipe is not failed for a hash the build did not record.
+
 In the other profiles a `third-party` component still needs a purl, and nothing is exempted under `--analyze`. See [Reading the conformance check report](supplier-sbom.md#reading-the-conformance-check-report).
 
 ## Checking the SBOM against BSI TR-03183-2

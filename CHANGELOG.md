@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Under `skt-submission`, a declared `library` or `framework` with no purl and no file of its own (compiled into another component, such as a chip vendor's HAL) no longer fails PURL coverage for lacking a SHA-512. With `bomlens:origin`, a name, a version and a supplier it warns on a new row, `declared-without-file`, which lists it by name and asks the supplier to state the reason in the submission email. The verdict is the same in a scan, under `--analyze` and after `--merge`. Other component types, a missing fact and `pkg:generic` still fail, and the other profiles are unchanged.
+- **New failures under `skt-submission`** in a firmware, root filesystem or Yocto build scan, and under `--analyze` of the SBOM it wrote. These scans no longer excuse a component the supplier declared (`--components`): a first-party application or firmware with no purl and no SHA-512, a first-party component with no purl that lacks its name, version or supplier, and a declared component with a `pkg:generic` purl, versioned or not, now fail instead of warning. The failure says what to fill in the declaration file. Components the scan found itself keep their warnings, and so does a package declared by its Yocto recipe when the build recorded no SHA-512 for it.
 
 ## [v1.19.1] - 2026-12-27
 
