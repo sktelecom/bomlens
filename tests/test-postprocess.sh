@@ -5057,12 +5057,13 @@ bsi_run "$WORK/bsi.json" "$WORK/bsi-def" default
 # The first-party exemption: fw-tool (pkg:generic) and multi (no purl) carry
 # the declaration step's mark, name their supplier and carry a SHA-512, so in
 # a scan where that step ran neither counts against PURL coverage or
-# pkg:generic; hal is third-party and still does.
+# pkg:generic; hal is third-party firmware here, with no file hash, and still
+# does (as a library it is covered further down).
 fp_run() {  # <sbom> <out prefix> [profile] [MODE]: as the scan does after the declaration step
     DECLARED_COMPONENTS_APPLIED=1 MODE="${4:-SOURCE}" CONFORMANCE_PROFILE="${3:-skt-submission}" \
         bash "$LIB/validate-sbom.sh" "$1" "$2" "supplier" >/dev/null 2>&1
 }
-fp_run "$WORK/bsi.json" "$WORK/fpx"
+jq '(.components[] | select(.name == "hal")).type = "firmware"' "$WORK/bsi.json" > "$WORK/fpx.json"; fp_run "$WORK/fpx.json" "$WORK/fpx"
 [ "$(bsi_row "$WORK/fpx" purl)" = "fail|true|hal" ] \
   && [ "$(bsi_row "$WORK/fpx" no-generic)" = "fail|true|yocto-pkg" ] \
   && [ "$(bsi_row "$WORK/fpx" first-party-exempt)" = "warn|false|fw-tool@1.0;multi@1.0" ] \
@@ -5118,7 +5119,7 @@ version-object|.version = {}|purl
 supplier|del(.supplier)|purl
 supplier-blank|.supplier = {name: " ", url: [""]}|purl
 supplier-malformed|.supplier = {url: true}|purl
-hash|del(.hashes)|purl
+hash|. + {hashes: [], type: "firmware"}|purl
 short-hash|.hashes = [{alg: "SHA-512", content: "00"}]|purl
 no-origin|.properties = []|purl
 generic|.purl = "pkg:generic/hal@4.2"|no-generic
@@ -5211,12 +5212,165 @@ REPORT_LANG=ko fp_run "$WORK/vx.json" "$WORK/vx4"
   && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 자체개발 구성요소 2개는 공급자와 SHA-512로 식별; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, 파일 해시로 인정")' "$WORK/vx4_conformance.json" >/dev/null; } \
     && pass "a scan accepts a declared vendor component with its facts under skt-submission only" \
     || fail "vendor exemption in a scan" "$(bsi_row "$WORK/vx1" purl) / $(bsi_row "$WORK/vx2" purl) / $(bsi_row "$WORK/vx3" purl) / $(jq -c '.checks[] | select(.id == "purl") | .detail_ko' "$WORK/vx4_conformance.json")"
+# A declared library or framework with no file of its own (hal in bsi.json) has
+# no SHA-512 to give. Under skt-submission it warns on a row of its own, with
+# the same verdict in a scan, on receipt and in a real merge, whichever scan
+# wrote the SBOM and whoever built it.
+jq '.components |= map(select(.name == "lodash" or .name == "hal")) | .components += [(.components[] | select(.name == "hal")
+        | .name = "core" | .type = "framework" | .["bom-ref"] = "C" | .properties |= map(if .name == "bomlens:origin" then .value = "first-party" else . end))]
+    | .dependencies = [{ref: "app", dependsOn: ["L", "H", "C"]}]' "$WORK/bsi.json" > "$WORK/nf.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/nfm.json" prod 2.0 "$WORK/nf.json" "$WORK/lay-b.json" >/dev/null 2>&1
+rcv_bad=""
+for rcv_mode in SOURCE ROOTFS FIRMWARE BINARY YOCTO ANALYZE MERGE; do
+    nf_in="$WORK/nf.json"; [ "$rcv_mode" != MERGE ] || nf_in="$WORK/nfm.json"
+    rm -f "$WORK/nf_conformance.json"; fp_run "$nf_in" "$WORK/nf" skt-submission "$rcv_mode"
+    { [ "$(bsi_row "$WORK/nf" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/nf" upstream-purl)" = "pass|false|" ] \
+      && [ "$(bsi_row "$WORK/nf" declared-without-file | tr '|;' '\n\n' | sort | tr '\n' ' ')" = "core@4.2 false hal@4.2 warn " ] \
+      && ! jq -e 'any(.checks[]; .id == "first-party-exempt" or .id == "vendor-component-exempt")' "$WORK/nf_conformance.json" >/dev/null \
+      && jq -e '.checks[] | select(.id == "declared-without-file") | (.reviewGuide.how | test("submission email")) and (.reviewGuide.how_ko | test("제출 메일"))' "$WORK/nf_conformance.json" >/dev/null \
+      && jq -e '.result == "pass"' "$WORK/nf_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "skt-submission: a declared library or framework with no file of its own warns by name, the same in a scan, --analyze and --merge" \
+    || fail "component with no file:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|exempt|without-file")) | [.id, .status, .missing]' "$WORK/nf_conformance.json" 2>&1)"
+# What has to stay a failure, in a scan and on receipt.
+rcv_bad=""
+while IFS='|' read -r rcv_name rcv_edit rcv_row; do
+    jq "(.components[] | select(.name == \"$rcv_name\")) |= ($rcv_edit)" "$WORK/nf.json" > "$WORK/nfx.json"
+    for rcv_mode in SOURCE ANALYZE MERGE; do
+        rm -f "$WORK/nfx_conformance.json"; fp_run "$WORK/nfx.json" "$WORK/nfx" skt-submission "$rcv_mode"
+        jq -e --arg id "$rcv_row" --arg n "$rcv_name" '(.checks[] | select(.id == $id) | .status == "fail" and (.missing | index($n) != null))
+            and .result == "fail" and ([.checks[] | select(.id == "declared-without-file") | .missing[] | select(startswith($n))] == [])' \
+            "$WORK/nfx_conformance.json" >/dev/null || rcv_bad="$rcv_bad [$rcv_mode $rcv_name $rcv_edit]"
+    done
+done <<'CASES'
+hal|del(.version)|purl
+hal|.version = "unknown"|purl
+hal|del(.supplier)|purl
+hal|.supplier = {name: " "}|purl
+hal|.type = "firmware"|purl
+hal|.type = "application"|purl
+hal|.type = "device-driver"|purl
+hal|.purl = "pkg:generic/hal@4.2"|no-generic
+hal|.properties = []|purl
+hal|.properties += [{name: "bomlens:origin", value: "first-party"}]|purl
+hal|.properties += [{name: "bomlens:artifact", value: "out/hal.a"}]|purl
+hal|.properties += [{name: "bsi:component:filename", value: "hal.a"}]|purl
+hal|.hashes = [{alg: "SHA-256", content: "00"}]|purl
+hal|.components = [{type: "file", name: "hal.a"}]|purl
+hal|.externalReferences = [{type: "distribution", url: "hal.a", hashes: [{alg: "SHA-256", content: "00"}]}]|purl
+core|del(.version)|purl
+core|del(.supplier)|purl
+core|.type = "application"|purl
+core|.purl = "pkg:generic/core@4.2"|no-generic
+CASES
+jq '(.components[] | select(.name == "hal")).name = " "' "$WORK/nf.json" > "$WORK/nfn.json"; rm -f "$WORK/nfn_conformance.json"
+fp_run "$WORK/nfn.json" "$WORK/nfn" skt-submission ANALYZE; [ "$(bsi_row "$WORK/nfn" purl)" = "fail|true| " ] || rcv_bad="$rcv_bad blank-name"
+jq '(.components[].properties // empty) |= map(select(.name != "bomlens:declared"))' "$WORK/nf.json" > "$WORK/nfd.json"; rm -f "$WORK/nfd_conformance.json"
+fp_run "$WORK/nfd.json" "$WORK/nfd"; [ "$(bsi_row "$WORK/nfd" purl)" = "fail|true|hal;core" ] || rcv_bad="$rcv_bad unmarked"
+[ -z "$rcv_bad" ] && pass "one missing a name, version or supplier, of another type, naming a file, with pkg:generic, or not declared still fails" \
+    || fail "component with no file, too wide:$rcv_bad"
+# The other profiles are as they were, and the note reads in Korean beside the others.
+rm -f "$WORK"/{nfa,nfb,nfc,nfk}_conformance.json
+fp_run "$WORK/nf.json" "$WORK/nfa" default; fp_run "$WORK/nf.json" "$WORK/nfb" default ANALYZE; fp_run "$WORK/nf.json" "$WORK/nfc" bsi-tr-03183-2
+jq '(.components[] | select(.name == "core") | .properties) |= map(select(.name != "bomlens:origin")) + [{name: "bomlens:origin", value: "third-party"}]
+    | .components += [(.components[] | select(.name == "hal") | .name = "blob" | .hashes = $h)]' --argjson h "$SHA512" "$WORK/nf.json" > "$WORK/nfk.json"
+fp_run "$WORK/nfk.json" "$WORK/nfk"
+{ [ "$(bsi_row "$WORK/nfa" purl)" = "fail|true|hal;core" ] && [ "$(bsi_row "$WORK/nfb" purl)" = "fail|true|hal;core" ] && [ "$(bsi_row "$WORK/nfc" purl)" = "warn|false|hal;core" ] \
+  && ! jq -e 'any(.checks[]; .id == "declared-without-file")' "$WORK/nfa_conformance.json" "$WORK/nfb_conformance.json" "$WORK/nfc_conformance.json" >/dev/null \
+  && jq -e '.checks[] | select(.id == "purl") | .detail_ko | endswith("; 공개 저장소에 없는 벤더 구성요소 1개는 이름, 버전, 공급자, 파일 해시로 인정; 자체 파일이 없는 선언 구성요소 2개는 이름, 버전, 공급자로 인정")' "$WORK/nfk_conformance.json" >/dev/null; } \
+    && pass "the other profiles still ask it for a purl, and the count has its Korean wording" \
+    || fail "component with no file, other profiles" "$(for y in a b c; do bsi_row "$WORK/nf$y" purl; done 2>&1 | tr '\n' ' ') $(jq -c '.checks[] | select(.id == "purl") | .detail_ko' "$WORK/nfk_conformance.json" 2>&1)"
+# Firmware, root filesystem, binary and Yocto scans, and --analyze of the SBOM
+# one of them wrote, fail a component the supplier declared short of a fact or
+# with pkg:generic. What the scan found keeps its warning.
+DSH256="$(printf 'a%.0s' $(seq 64))"
+jq --argjson h "$SHA512" '(.components[] | select(.name == "hal")) as $x
+    | .components = [(.components[] | select(.name == "lodash" or .name == "hal")), {type: "library", name: "found", version: "1.0"},
+        {type: "library", name: "foundgen", version: "1.0", purl: "pkg:generic/foundgen@1.0"},
+        ($x | .name = "own" | .type = "application" | .hashes = $h | .properties |= map(if .name == "bomlens:origin" then .value = "first-party" else . end))]' \
+    "$WORK/bsi.json" > "$WORK/ds.json"
+# Per scan mode, the scan itself then --analyze: "<mode>|purl status|missing|no-generic status|missing".
+ds_run() {  # <edit of the declared component> <its name>; DS_MODES="<mode> ...", ROOTFS by default
+    local m k
+    for m in ${DS_MODES:-ROOTFS}; do
+        jq "(.components[] | select(.name == \"$2\")) |= ($1) | .metadata.properties = [{name: \"bomlens:scanMode\", value: \"$m\"}]" "$WORK/ds.json" > "$WORK/dsx.json"
+        for k in "$m" ANALYZE; do
+            rm -f "$WORK/dsx_conformance.json"; fp_run "$WORK/dsx.json" "$WORK/dsx" skt-submission "$k"
+            jq -r --arg w "$m/$k" '[.checks[] | {(.id): .}] | add | [$w, .purl.status, (.purl.missing | join(",")), ."no-generic".status, (."no-generic".missing | join(","))] | join("|")' "$WORK/dsx_conformance.json" 2>&1
+        done
+    done
+}
+ds_bad=""
+while IFS='~' read -r ds_name ds_edit ds_want ds_modes; do
+    ds_got="$(DS_MODES="$ds_modes" ds_run "$ds_edit" "$ds_name" | cut -d'|' -f2- | sort -u)"
+    [ "$ds_got" = "$ds_want" ] || ds_bad="$ds_bad [$ds_name $ds_edit: $ds_got]"
+done <<'CASES'
+own~.~warn|found|warn|foundgen
+own~del(.hashes)~fail|own|warn|foundgen~ROOTFS FIRMWARE BINARY YOCTO
+own~del(.hashes) | .type = "firmware"~fail|own|warn|foundgen
+own~.hashes = [{alg: "SHA-512", content: "00"}]~fail|own|warn|foundgen
+own~del(.supplier)~fail|own|warn|foundgen
+own~del(.hashes, .supplier) | .type = "library"~fail|own|warn|foundgen~FIRMWARE BINARY YOCTO
+own~del(.hashes) | .version = "unknown" | .type = "library"~fail|own|warn|foundgen
+own~del(.hashes) | .name = " " | .type = "framework"~fail| |warn|foundgen
+own~.purl = "pkg:generic/own@4.2"~warn|found|fail|own~FIRMWARE BINARY YOCTO
+own~del(.hashes) | .purl = "pkg:generic/own@4.2"~warn|found|fail|own
+hal~.purl = "pkg:generic/hal@4.2"~warn|found|fail|hal
+hal~.type = "firmware"~fail|hal|warn|foundgen
+own~del(.hashes) | .type = "library"~warn|found|warn|foundgen
+own~del(.hashes) | .purl = "pkg:github/acme/own@v4.2"~warn|found|warn|foundgen
+own~.purl = "pkg:opkg/own@4.2"~warn|found|warn|foundgen
+own~del(.hashes) | .type = "device-driver"~warn|found,own|warn|foundgen
+CASES
+[ -z "$ds_bad" ] && pass "firmware, rootfs, binary and Yocto scans, and --analyze of their SBOM, fail a declared component short of a fact or with pkg:generic, and only that" \
+    || fail "declared components in relaxed scans:$ds_bad"
+# In a Yocto build the hashes and purl of a package declared by recipe are the build's, not the supplier's.
+ds_bad=""
+while IFS='~' read -r ds_edit ds_want; do
+    ds_got="$(DS_MODES=YOCTO ds_run "$ds_edit" own | cut -d'|' -f2- | sort -u)"
+    [ "$ds_got" = "$ds_want" ] || ds_bad="$ds_bad [$ds_edit: $ds_got]"
+done <<CASES
+.hashes = [{alg: "SHA-256", content: "$DSH256"}]~warn|found,own|warn|foundgen
+del(.hashes) | .components = [{type: "file", name: "own", hashes: [{alg: "SHA-256", content: "$DSH256"}]}] | .properties += [{name: "bomlens:yocto-recipe", value: "own"}]~warn|found,own|warn|foundgen
+del(.hashes) | .components = [{type: "file", name: "own"}] | .properties += [{name: "bomlens:yocto-recipe", value: "own"}]~warn|found,own|warn|foundgen
+del(.hashes) | .properties += [{name: "bomlens:yocto-recipe", value: "own"}]~warn|found,own|warn|foundgen
+del(.hashes, .supplier) | .properties += [{name: "bomlens:yocto-recipe", value: "own"}]~fail|own|warn|foundgen
+CASES
+[ "$(DS_MODES=YOCTO ds_run ".purl = \"pkg:generic/own@4.2\" | .properties += [{name: \"bomlens:yocto-recipe\", value: \"own\"}]" own | cut -d'|' -f2-4 | sort -u)" = "warn|found|warn" ] || ds_bad="$ds_bad recipe-purl"
+[ "$(DS_MODES=ROOTFS ds_run "del(.hashes) | .properties += [{name: \"bomlens:yocto-recipe\", value: \"own\"}]" own | cut -d'|' -f2,3 | sort -u)" = "fail|own" ] || ds_bad="$ds_bad recipe-outside-yocto"
+[ "$(DS_MODES=ROOTFS ds_run ".hashes = [{alg: \"SHA-256\", content: \"$DSH256\"}]" own | cut -d'|' -f2,3 | sort -u)" = "fail|own" ] || ds_bad="$ds_bad sha256-outside-yocto"
+[ -z "$ds_bad" ] && pass "a first-party Yocto recipe is not failed for the hash or purl the build recorded, only for its missing supplier" \
+    || fail "first-party Yocto recipe:$ds_bad"
+# The failure says how many, and what to fill in the declaration file.
+jq 'del(.components[] | select(.name == "own") | .hashes) | del(.components[] | select(.name == "hal") | .supplier)
+    | .components += [(.components[] | select(.name == "own") | .name = "gen" | .purl = "pkg:generic/gen@4.2")]' "$WORK/ds.json" > "$WORK/dsg.json"
+rm -f "$WORK/dsg_conformance.json" "$WORK/dsd_conformance.json"; REPORT_LANG=ko fp_run "$WORK/dsg.json" "$WORK/dsg" skt-submission ROOTFS
+fp_run "$WORK/dsg.json" "$WORK/dsd" default ROOTFS
+jq -e '.result == "fail" and (.checks[] | select(.id == "purl") | .missing == ["hal", "own"]
+        and (.detail | endswith("; 1 declared vendor component(s) without a purl lack a version, supplier or file hash; 1 declared first-party component(s) without a purl lack a version, supplier or SHA-512"))
+        and (.detail_ko | test("벤더 구성요소 1개.*자체개발 구성요소 1개")) and (.reviewGuide.how | test("declaration file.*supplier.name.*bomlens:artifact"))
+        and (.reviewGuide.how_ko | test("선언 파일.*supplier.name.*bomlens:artifact")))
+    and (.checks[] | select(.id == "no-generic") | .missing == ["gen"] and .detail == "2 untraceable; 1 of them declared by the supplier"
+        and (.reviewGuide.how | test("delete the purl field")) and (.reviewGuide.how_ko | test("purl 필드를 지우고")))' "$WORK/dsg_conformance.json" >/dev/null \
+  && jq -e '(.checks[] | select(.id == "purl") | .detail | test("declared") | not) and (.checks[] | select(.id == "no-generic") | .status == "warn" and .required == false and .detail == "2 untraceable")' "$WORK/dsd_conformance.json" >/dev/null \
+    && pass "the failure names the components and what to fill in the declaration file; the default profile is unchanged" \
+    || fail "declared component guide" "$(jq -c '.checks[] | select(.id == "purl" or .id == "no-generic")' "$WORK/dsg_conformance.json" "$WORK/dsd_conformance.json" 2>&1)"
+# A component with no version keeps every row failing; the guide for the declared ones is still there. A source scan keeps its rows.
+jq '.components += [{type: "library", name: "nover"}] | (.components[] | select(.name == "gen")).name = "gen\n## " + ("x" * 200)' "$WORK/dsg.json" > "$WORK/dsn.json"; rm -f "$WORK/dsn_conformance.json" "$WORK/dss_conformance.json"
+fp_run "$WORK/dsn.json" "$WORK/dsn" skt-submission ROOTFS; fp_run "$WORK/dsg.json" "$WORK/dss"
+jq -e '(.checks[] | select(.id == "purl") | .reviewGuide.how | test("^Give every component.*declaration file.*hal, own"))
+    and (.checks[] | select(.id == "no-generic") | .reviewGuide.how | (test("^Replace pkg:generic.*declaration file.*: gen ## x+\\.\\.\\. ?\\.") and length < 1500))
+    and (has("submissionJudgedAs") | not)' "$WORK/dsn_conformance.json" >/dev/null \
+  && jq -e '(.checks[] | select(.id == "purl") | .reviewGuide.how | test("these components without everything") | not)
+    and (.checks[] | select(.id == "upstream-purl") | .missing | index("own@4.2") != null)' "$WORK/dss_conformance.json" >/dev/null \
+    && pass "the declaration guide is added beside a component with no version, and a source scan is as it was" \
+    || fail "declaration guide beside others" "$(jq -c '.checks[] | select(.id == "purl" or .id == "no-generic" or .id == "upstream-purl")' "$WORK/dsn_conformance.json" "$WORK/dss_conformance.json" 2>&1)"
 # A mark or an origin given twice is not the one the declaration step writes.
 jq '(.components[] | select(.name == "fw-tool") | .properties) += [{name: "bomlens:declared", value: "true"}]
     | (.components[] | select(.name == "multi") | .properties) += [{name: "bomlens:origin", value: "first-party"}]' \
     "$WORK/bsi.json" > "$WORK/fpdup.json"; fp_run "$WORK/fpdup.json" "$WORK/fpdup"
 [ "$(bsi_row "$WORK/fpdup" no-generic)" = "fail|true|yocto-pkg;fw-tool" ] \
-  && [ "$(bsi_row "$WORK/fpdup" purl)" = "fail|true|multi;hal" ] \
+  && [ "$(bsi_row "$WORK/fpdup" purl)" = "fail|true|multi" ] \
   && ! jq -e 'any(.checks[]; .id == "first-party-exempt")' "$WORK/fpdup_conformance.json" >/dev/null \
     && pass "a duplicated bomlens:declared or bomlens:origin property gets no exemption" \
     || fail "duplicate properties" "$(bsi_row "$WORK/fpdup" no-generic) / $(bsi_row "$WORK/fpdup" purl)"
