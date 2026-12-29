@@ -129,10 +129,11 @@ description: 자체 실행 파일, 라이브러리, 펌웨어나 벤더가 준 �
 
 이런 컴포넌트는 권고 항목 "purl 대신 공급자와 SHA-512로 식별한 자체개발 구성요소"에 이름이 나옵니다.
 
-`skt-submission`에서는 두 가지 규칙이 더 적용됩니다. SK텔레콤이 SBOM을 접수할 때 쓰는 기준과 같습니다.
+`skt-submission`에서는 세 가지 규칙이 더 적용됩니다. SK텔레콤이 SBOM을 접수할 때 쓰는 기준과 같습니다.
 
 - `--analyze`로 점검하거나 `--merge`로 합친 SBOM은 적힌 내용으로 판정합니다. 공급자와 SHA-512가 있는 `first-party` 컴포넌트는 여기서도 purl이 없어도 됩니다. 이때 purl은 비어 있어야 합니다. `pkg:generic`을 적으면 실패하므로 선언 파일에 `purl`을 적지 않습니다.
 - 칩 제조사 드라이버처럼 공개 저장소에 없는 벤더 바이너리는 `third-party`로 표시하고 이름, 버전, 공급자, SHA-512를 갖추면 purl이 없어도 됩니다. SHA-512는 `bomlens:artifact`에 납품 파일을 적으면 계산됩니다. [Yocto 이미지](yocto.ko.md)는 6.1 이전 빌드가 SHA-512를 기록하지 않으므로 SHA-256으로도 됩니다. 권고 항목 "purl 대신 이름, 버전, 공급자, SHA-512로 식별한 벤더 구성요소"에 이름이 나옵니다. 오픈소스 컴포넌트는 벤더가 전달한 것이라도 upstream purl이 필요합니다.
+- 펌웨어에 함께 컴파일된 칩 제조사 HAL처럼 자체 파일이 없는 라이브러리와 프레임워크는 적을 SHA-512가 없습니다. `bomlens:artifact` 없이 선언하고 이름, 버전, 공급자를 적으면 `first-party`와 `third-party` 모두 purl이 없어도 됩니다. 권고 항목 "purl과 자체 파일이 없는 선언 라이브러리와 프레임워크"에 이름이 나오며, 제출 메일에 그 이름과 purl이 없는 사유를 적습니다. 파일로 납품하는 라이브러리인지는 검사로 알 수 없으므로, 파일이 있으면 `bomlens:artifact`에 적습니다. 오픈소스인지도 검사로 알 수 없습니다. RTOS처럼 함께 컴파일된 오픈소스에는 upstream purl을 적어야 취약점을 조회할 수 있습니다. 애플리케이션이나 펌웨어 같은 다른 유형은 계속 파일이 필요합니다.
 
 다른 프로필에서는 `third-party` 컴포넌트에 여전히 purl이 필요하고, `--analyze`에서 예외를 적용하지 않습니다. [적합성 검사 보고서 읽기](supplier-sbom.ko.md#적합성-검사-보고서-읽기)를 참고하세요.
 
@@ -230,6 +231,7 @@ Conan lock 파일이 있는 C/C++ 애플리케이션입니다. 오픈소스는 �
   "type": "library",
   "name": "zephyr",
   "version": "4.1.0",
+  "purl": "pkg:github/zephyrproject-rtos/zephyr@v4.1.0",
   "supplier": { "name": "Zephyr Project", "url": ["https://www.zephyrproject.org"] },
   "licenses": [ { "license": { "id": "Apache-2.0" } } ],
   "properties": [ { "name": "bomlens:origin", "value": "third-party" } ]
@@ -257,6 +259,7 @@ Conan lock 파일이 있는 C/C++ 애플리케이션입니다. 오픈소스는 �
   "type": "library",
   "name": "freertos-kernel",
   "version": "11.1.0",
+  "purl": "pkg:github/FreeRTOS/FreeRTOS-Kernel@V11.1.0",
   "supplier": { "name": "FreeRTOS", "url": ["https://www.freertos.org"] },
   "licenses": [ { "license": { "id": "MIT" } } ],
   "properties": [ { "name": "bomlens:origin", "value": "third-party" } ]
