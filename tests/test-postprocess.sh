@@ -221,11 +221,24 @@ spurl=$(jq -r '.metadata.component.purl // "ABSENT"' "$WORK/s.json")
 [ "$sname" != "src" ] && pass "root name is no longer the generic 'src'" || fail "root name still 'src'"
 [ "$spurl" = "ABSENT" ] && pass "pkg:generic/src@latest purl dropped" || fail "purl still present: $spurl"
 
-echo "== multi-ecosystem tree: one product root over every project's direct dependencies =="
+echo "== multi-ecosystem tree: one product root over the projects, each kept as written =="
 # cdxgen's shape for a folder holding an npm project and a requirements.txt
 # project: the npm root is the document's root, and the Python project is
 # nested in it as pkg:pypi/<scanned folder>@latest, which the root depends on
 # and which holds flask and requests.
+# Every reference in dependencies (ref, dependsOn, provides) that names neither
+# the root nor a component in components[] (nested ones included).
+dangling() {
+    jq -c '([.metadata.component["bom-ref"]?] + [.components[]? | .. | objects | .["bom-ref"]? | strings]) as $have
+           | [ .dependencies[]? | (.ref, .dependsOn[]?, .provides[]?) | strings
+               | select(. as $r | $have | index($r) | not) ] | unique' "$1"
+}
+src_projects() {
+    jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .["bom-ref"]]' "$1"
+}
+root_edges() {
+    jq -c '.metadata.component["bom-ref"] as $r | [.dependencies[] | select(.ref == $r) | .dependsOn[]]' "$1"
+}
 cat > "$WORK/mx.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
  "metadata":{"component":{"type":"application","name":"sbom-example-nodejs","version":"1.0.0","description":"node example",
@@ -251,24 +264,95 @@ jq -e '.metadata.component == {"type":"application","bom-ref":"bomlens-root:X@1.
     "$WORK/mx.json" >/dev/null \
     && pass "the root of a multi-ecosystem tree is the product, not one of its projects" \
     || fail "multi-ecosystem root" "$(jq -c '.metadata.component' "$WORK/mx.json")"
-[ "$(jq -c '[.dependencies[] | select(.ref == "bomlens-root:X@1.0.0") | .dependsOn[]]' "$WORK/mx.json")" \
-    = '["pkg:npm/express@4.22.3","pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]' ] \
-    && pass "the product root depends on the direct dependencies of every project" \
-    || fail "multi-ecosystem root edges" "$(jq -c '.dependencies' "$WORK/mx.json")"
-[ "$(jq -c '[.components[]["bom-ref"]] as $c | [.dependencies[] | (.ref, .dependsOn[]?)
-             | select(. != "bomlens-root:X@1.0.0" and (. as $r | $c | index($r) | not))]' "$WORK/mx.json")" = '[]' ] \
-    && pass "every dependency reference names a listed component" \
-    || fail "dangling references" "$(jq -c '.dependencies' "$WORK/mx.json")"
-jq -e '.annotations[0].subjects == ["bomlens-root:X@1.0.0"] and ([.. | strings | select(test("pypi/app@|sbom-example-nodejs"))] | length) == 0' \
-    "$WORK/mx.json" >/dev/null \
-    && pass "no reference to a project root is left (annotations name the product)" \
-    || fail "project roots left" "$(jq -c '[.. | strings | select(test("pypi/app@|sbom-example-nodejs"))]' "$WORK/mx.json")"
+[ "$(root_edges "$WORK/mx.json")" = '["pkg:npm/sbom-example-nodejs@1.0.0","pkg:pypi/app@latest"]' ] \
+    && pass "the product root depends on each project" || fail "product root edges" "$(root_edges "$WORK/mx.json")"
+jq -e '([.components[] | select(.["bom-ref"] == "pkg:npm/sbom-example-nodejs@1.0.0")][0]
+        | .purl == "pkg:npm/sbom-example-nodejs@1.0.0" and .description == "node example"
+          and .licenses == [{"license":{"id":"Apache-2.0"}}] and (has("components") | not)
+          and .properties[-1] == {"name":"bomlens:source-project","value":"true"})
+       and ([.components[] | select(.["bom-ref"] == "pkg:pypi/app@latest")] | length) == 1' "$WORK/mx.json" >/dev/null \
+    && pass "each project root is a component as it was written, marked bomlens:source-project" \
+    || fail "project components" "$(jq -c '[.components[] | select(.type == "application")]' "$WORK/mx.json")"
+jq -e '([.dependencies[] | select(.ref == "pkg:npm/sbom-example-nodejs@1.0.0") | .dependsOn] == [["pkg:npm/express@4.22.3"]])
+       and ([.dependencies[] | select(.ref == "pkg:pypi/app@latest") | .dependsOn] == [["pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]])
+       and ([.dependencies[] | select(.ref == "pkg:pypi/requests@2.32.3") | .dependsOn] == [["pkg:pypi/idna@3.22"]])' "$WORK/mx.json" >/dev/null \
+    && pass "each project keeps its own edges, and the edge from one project to the other is gone" \
+    || fail "project edges" "$(jq -c '.dependencies' "$WORK/mx.json")"
+[ "$(dangling "$WORK/mx.json")" = '[]' ] \
+    && [ "$(jq '[.. | objects | .["bom-ref"]? | strings] | length' "$WORK/mx.json")" -ge "$(jq '[.. | objects | .["bom-ref"]? | strings] | length' "$WORK/mx-in.json")" ] \
+    && pass "every dependency reference names a component, and no component was dropped" \
+    || fail "dangling references" "$(dangling "$WORK/mx.json")"
 cp "$WORK/mx.json" "$WORK/mx-again.json"
 bash "$LIB/stamp-metadata.sh" "$WORK/mx-again.json" "X" "1.0.0" >/dev/null 2>&1
 cmp -s <(jq -S . "$WORK/mx.json") <(jq -S . "$WORK/mx-again.json") \
     && pass "stamping the result again changes nothing" || fail "second stamp changed the SBOM"
-# Nested projects of the root's own ecosystem (the modules of a Gradle build)
-# stay as cdxgen wrote them.
+
+# A Maven parent with two modules (a library nested in one, an edge between
+# them) and an npm frontend with a library nested in it, with an advisory and
+# a provides edge naming nested components. The modules stay nested in the
+# Maven project, the frontend keeps what is nested in it, and nothing dangles.
+cat > "$WORK/mx-mvn.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"parent","version":"2.0","group":"com.acme",
+   "purl":"pkg:maven/com.acme/parent@2.0","bom-ref":"pkg:maven/com.acme/parent@2.0",
+   "licenses":[{"license":{"id":"MIT"}}],"supplier":{"name":"Acme"},
+   "externalReferences":[{"type":"vcs","url":"https://example.com/acme.git"}],
+   "components":[
+     {"type":"application","name":"core","version":"2.0","group":"com.acme","purl":"pkg:maven/com.acme/core@2.0","bom-ref":"pkg:maven/com.acme/core@2.0",
+      "components":[{"type":"library","name":"shaded","version":"1","purl":"pkg:maven/x/shaded@1","bom-ref":"pkg:maven/x/shaded@1"}]},
+     {"type":"application","name":"web","version":"2.0","group":"com.acme","purl":"pkg:maven/com.acme/web@2.0","bom-ref":"pkg:maven/com.acme/web@2.0"},
+     {"type":"application","name":"frontend","version":"0.1.0","purl":"pkg:npm/frontend@0.1.0","bom-ref":"pkg:npm/frontend@0.1.0",
+      "components":[{"type":"library","name":"bundled","version":"3","purl":"pkg:npm/bundled@3","bom-ref":"pkg:npm/bundled@3"}]}]}},
+ "components":[
+   {"type":"library","name":"guava","version":"33.0.0","purl":"pkg:maven/com.google.guava/guava@33.0.0","bom-ref":"pkg:maven/com.google.guava/guava@33.0.0"},
+   {"type":"library","name":"react","version":"18.0.0","purl":"pkg:npm/react@18.0.0","bom-ref":"pkg:npm/react@18.0.0"}],
+ "dependencies":[
+   {"ref":"pkg:maven/com.acme/parent@2.0","dependsOn":["pkg:maven/com.acme/core@2.0","pkg:maven/com.acme/web@2.0","pkg:npm/frontend@0.1.0"]},
+   {"ref":"pkg:maven/com.acme/web@2.0","dependsOn":["pkg:maven/com.acme/core@2.0"]},
+   {"ref":"pkg:maven/com.acme/core@2.0","dependsOn":["pkg:maven/com.google.guava/guava@33.0.0","pkg:maven/x/shaded@1"]},
+   {"ref":"pkg:npm/frontend@0.1.0","dependsOn":["pkg:npm/react@18.0.0","pkg:npm/bundled@3"],"provides":["pkg:npm/bundled@3"]}],
+ "vulnerabilities":[{"id":"CVE-0000-0001","affects":[{"ref":"pkg:maven/x/shaded@1"},{"ref":"pkg:npm/bundled@3"}]}]}
+JSON
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-mvn.json" "Shop" "3.0" >/dev/null 2>&1
+[ "$(root_edges "$WORK/mx-mvn.json")" = '["pkg:maven/com.acme/parent@2.0","pkg:npm/frontend@0.1.0"]' ] \
+    && [ "$(src_projects "$WORK/mx-mvn.json")" = '["pkg:maven/com.acme/parent@2.0","pkg:npm/frontend@0.1.0"]' ] \
+    && pass "a Maven build with an npm frontend: the product root depends on the Maven project and the frontend" \
+    || fail "Maven and npm root" "$(root_edges "$WORK/mx-mvn.json") $(src_projects "$WORK/mx-mvn.json")"
+jq -e '([.components[] | select(.["bom-ref"] == "pkg:maven/com.acme/parent@2.0")][0]
+        | .licenses == [{"license":{"id":"MIT"}}] and .supplier == {"name":"Acme"} and (.externalReferences | length) == 1
+          and ([.components[]["bom-ref"]] == ["pkg:maven/com.acme/core@2.0","pkg:maven/com.acme/web@2.0"])
+          and .components[0].components[0]["bom-ref"] == "pkg:maven/x/shaded@1")
+       and ([.components[] | select(.["bom-ref"] == "pkg:npm/frontend@0.1.0")][0].components[0]["bom-ref"] == "pkg:npm/bundled@3")' \
+    "$WORK/mx-mvn.json" >/dev/null \
+    && pass "the Maven modules stay nested in the Maven project, with what is nested in them, and its licence, supplier and references stay" \
+    || fail "Maven project kept" "$(jq -c '[.components[] | select(.type == "application")]' "$WORK/mx-mvn.json")"
+jq -e '([.dependencies[] | select(.ref == "pkg:maven/com.acme/parent@2.0") | .dependsOn] == [["pkg:maven/com.acme/core@2.0","pkg:maven/com.acme/web@2.0"]])
+       and ([.dependencies[] | select(.ref == "pkg:maven/com.acme/web@2.0") | .dependsOn] == [["pkg:maven/com.acme/core@2.0"]])
+       and ([.dependencies[] | select(.ref == "pkg:npm/frontend@0.1.0") | .provides] == [["pkg:npm/bundled@3"]])
+       and ([.vulnerabilities[0].affects[].ref] == ["pkg:maven/x/shaded@1","pkg:npm/bundled@3"])' "$WORK/mx-mvn.json" >/dev/null \
+    && pass "edges between modules, provides and advisories are kept as written" \
+    || fail "Maven edges" "$(jq -c '.dependencies, .vulnerabilities' "$WORK/mx-mvn.json")"
+[ "$(dangling "$WORK/mx-mvn.json")" = '[]' ] \
+    && [ "$(jq -c '[.vulnerabilities[].affects[].ref] - [.components[] | .. | objects | .["bom-ref"]? | strings]' "$WORK/mx-mvn.json")" = '[]' ] \
+    && pass "no reference in dependencies, provides or advisories is left without its component" \
+    || fail "Maven and npm: dangling" "$(dangling "$WORK/mx-mvn.json")"
+
+# A project root that components[] already lists is not listed twice: the
+# listed entry stays, marked, and takes what is nested in the project root.
+jq '.components += [{"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest","description":"listed"}]
+    | .metadata.component.components[0].components = [{"type":"file","name":"setup.cfg","bom-ref":"file:setup.cfg"}]' \
+    "$WORK/mx-in.json" > "$WORK/mx-dup.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-dup.json" "X" "1.0.0" >/dev/null 2>&1
+jq -e '[.components[] | select(.["bom-ref"] == "pkg:pypi/app@latest")]
+       | length == 1 and .[0].description == "listed" and .[0].components[0]["bom-ref"] == "file:setup.cfg"
+         and any(.[0].properties[]; .name == "bomlens:source-project")' "$WORK/mx-dup.json" >/dev/null \
+    && [ "$(root_edges "$WORK/mx-dup.json")" = '["pkg:npm/sbom-example-nodejs@1.0.0","pkg:pypi/app@latest"]' ] \
+    && [ "$(dangling "$WORK/mx-dup.json")" = '[]' ] \
+    && pass "a project root components[] already lists is listed once and reached from the product root" \
+    || fail "listed project root" "$(jq -c '[.components[] | select(.type == "application")], .dependencies' "$WORK/mx-dup.json")"
+
+# Nested projects of the root's own ecosystem alone (the modules of a Gradle
+# build) stay as cdxgen wrote them.
 jq '(.metadata.component.components[0] |= (.purl = "pkg:npm/sub@1" | .["bom-ref"] = "pkg:npm/sub@1"))
     | .dependencies |= map(if .ref == "pkg:pypi/app@latest" then .ref = "pkg:npm/sub@1" else . end
                            | .dependsOn |= map(if . == "pkg:pypi/app@latest" then "pkg:npm/sub@1" else . end))' \
