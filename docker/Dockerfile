@@ -159,7 +159,7 @@ ENV BOMLENS_VERSION=${BOMLENS_VERSION}
 # renovate: datasource=github-releases depName=anchore/syft
 ARG SYFT_VERSION=v1.57.2
 # renovate: datasource=github-releases depName=aquasecurity/trivy
-ARG TRIVY_VERSION=v0.75.0
+ARG TRIVY_VERSION=v0.77.0
 # renovate: datasource=github-releases depName=sigstore/cosign
 ARG COSIGN_VERSION=v3.1.3
 # renovate: datasource=pypi depName=scancode-toolkit
