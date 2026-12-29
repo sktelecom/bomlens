@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A source scan of a folder that holds projects of more than one ecosystem (an npm project and a Python `requirements.txt` project side by side, for example) now writes a root for `--project`/`--version` (`bomlens-root:<project>@<version>`) that depends on the direct dependencies of every project. The root used to be one project's root, renamed, and the other projects' direct dependencies sat behind a reference no component carried (`pkg:pypi/app@latest`, or a temporary folder name in the web UI), so they were not counted as direct dependencies and the SPDX conversion warned about unresolved edges. Nested modules of one ecosystem, such as a Gradle build's, are unchanged.
+
 ## [v1.19.2] - 2026-12-29
 
 ### Changed

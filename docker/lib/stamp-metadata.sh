@@ -172,6 +172,90 @@ if [ "$KEEP_TARGET" = true ]; then
     fi
 fi
 
+# A source tree that holds projects of more than one ecosystem (a folder with an
+# npm project and a Python project side by side): cdxgen makes the root of one
+# of them the document's root and nests the others in it as applications the
+# root depends on. Renamed as it is, that root would give the product the
+# bom-ref, description and licences of one subproject, and the other
+# subprojects' direct dependencies would sit one level down, behind a reference
+# no consumer of components[] can resolve. Here the root is replaced with a
+# product root (bomlens-root:<project>@<version>, as merge-sbom.sh and
+# --keep-target write it) that depends on the direct dependencies of every
+# subproject. The subprojects themselves leave the document: their names are
+# often the scanned folder's (pkg:pypi/app@latest), and a reference to one is
+# replaced with what it depends on. Nested components of the root's own
+# ecosystem alone (the modules of a Gradle build) are left as cdxgen wrote them.
+if [ "$KEEP_TARGET" != true ]; then
+    TMP="$(mktemp)"
+    if jq --arg n "$NAME" --arg v "$VERSION" '
+        def ptype: if type == "string" and startswith("pkg:")
+                   then ltrimstr("pkg:") | split("/")[0] | split("@")[0] | ascii_downcase else "" end;
+        def cref: (.purl // .["bom-ref"] // "") | ptype;
+        def keyset: map(select(type == "string") | {key: ., value: true}) | from_entries;
+        def free($base; $used):
+          if ($used[$base] | not) then $base
+          else first(range(1; 100000)
+                     | ($base + "#root" + (if . == 1 then "" else "-" + tostring end))
+                     | select($used[.] | not)) end;
+        if (.metadata.component | type) != "object" then .
+        else
+          .metadata.component as $root
+          | ($root | cref) as $rtype
+          | ([ $root.components[]? | objects | select((.type // "") == "application")
+               | select(((.["bom-ref"] // "") | type) == "string" and (.["bom-ref"] // "") != "") ]) as $nested
+          | if ((($root["bom-ref"] // "") | type) != "string") or ($root["bom-ref"] // "") == "" or $rtype == ""
+               or (any($nested[]; (cref) as $t | $t != "" and $t != $rtype) | not)
+            then .
+            else
+              ([ $root["bom-ref"] ] + [ $nested[] | .["bom-ref"] ] | unique) as $subs
+              | ($subs | keyset) as $issub
+              | ([ .dependencies[]? | objects | select((.ref | type) == "string")
+                   | {key: .ref, value: [ .dependsOn[]? | strings ]} ]
+                 | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries) as $down
+              # A reference to a subproject is replaced with what it depends on,
+              # through subprojects that depend on one another.
+              | def expand($r; $seen):
+                  if $issub[$r] then
+                    if $seen[$r] then empty
+                    else ($down[$r] // [])[] as $d | expand($d; $seen + {($r): true}) end
+                  else $r end;
+                ([ .components[]? | objects | .["bom-ref"] // empty ]
+                 + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $used
+              | free("bomlens-root:" + $n + "@" + $v; $used) as $new
+              | ([ $subs[] | expand(.; {}) ] | unique) as $rootdeps
+              | .metadata.component = ({type: "application", "bom-ref": $new}
+                  + (([ $root.properties[]? | objects | select(((.name // "") | tostring) | startswith("bomlens:")) ]) as $p
+                     | if ($p | length) > 0 then {properties: $p} else {} end))
+              | .dependencies = ([ {ref: $new, dependsOn: $rootdeps} ]
+                  + [ .dependencies[]? | select((type == "object" and $issub[.ref // ""]) | not)
+                      | if type == "object" and (.dependsOn | type) == "array" and any(.dependsOn[]; $issub[.])
+                        then .dependsOn = ([ .dependsOn[] | expand(.; {}) ] | unique)
+                        else . end ])
+              # Annotations and compositions that named a subproject now name the product.
+              | def toroot: if type == "string" and $issub[.] then $new else . end;
+                (if (.annotations | type) == "array"
+                 then .annotations |= map(if type == "object" and (.subjects | type) == "array"
+                                          then .subjects = ([ .subjects[] | toroot ] | unique) else . end)
+                 else . end)
+              | (if (.compositions | type) == "array"
+                 then .compositions |= map(if type == "object" then
+                        (if (.assemblies | type) == "array" then .assemblies = ([ .assemblies[] | toroot ] | unique) else . end)
+                        | (if (.dependencies | type) == "array" then .dependencies = ([ .dependencies[] | toroot ] | unique) else . end)
+                      else . end)
+                 else . end)
+            end
+        end' "$SBOM" > "$TMP" 2>/dev/null; then
+        if ! jq -e --arg r "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM")" '(.metadata.component["bom-ref"] // "") == $r' "$TMP" >/dev/null 2>&1; then
+            echo "[stamp] the tree holds projects of more than one ecosystem: the root is the product, and it depends on the direct dependencies of each project"
+        fi
+        mv "$TMP" "$SBOM"
+    else
+        rm -f "$TMP"
+        echo "[stamp] ERROR: could not join the projects of the scanned tree under one root (jq transform failed): $SBOM" >&2
+        exit 1
+    fi
+fi
+
 TMP="$(mktemp)"
 if jq --arg n "$NAME" --arg v "$VERSION" --argjson licentry "$LIC_JSON" --arg manifest "${PROJECT_LICENSE_FROM_MANIFEST:-}" \
     '.metadata.component.name = $n

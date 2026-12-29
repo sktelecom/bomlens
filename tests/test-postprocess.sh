@@ -221,6 +221,65 @@ spurl=$(jq -r '.metadata.component.purl // "ABSENT"' "$WORK/s.json")
 [ "$sname" != "src" ] && pass "root name is no longer the generic 'src'" || fail "root name still 'src'"
 [ "$spurl" = "ABSENT" ] && pass "pkg:generic/src@latest purl dropped" || fail "purl still present: $spurl"
 
+echo "== multi-ecosystem tree: one product root over every project's direct dependencies =="
+# cdxgen's shape for a folder holding an npm project and a requirements.txt
+# project: the npm root is the document's root, and the Python project is
+# nested in it as pkg:pypi/<scanned folder>@latest, which the root depends on
+# and which holds flask and requests.
+cat > "$WORK/mx.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"sbom-example-nodejs","version":"1.0.0","description":"node example",
+   "purl":"pkg:npm/sbom-example-nodejs@1.0.0","bom-ref":"pkg:npm/sbom-example-nodejs@1.0.0",
+   "licenses":[{"license":{"id":"Apache-2.0"}}],
+   "properties":[{"name":"cdx:npm:scripts","value":"start"},{"name":"bomlens:example","value":"kept"}],
+   "components":[{"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}]}},
+ "components":[
+   {"type":"library","name":"express","version":"4.22.3","purl":"pkg:npm/express@4.22.3","bom-ref":"pkg:npm/express@4.22.3"},
+   {"type":"library","name":"Flask","version":"3.0.3","purl":"pkg:pypi/flask@3.0.3","bom-ref":"pkg:pypi/flask@3.0.3"},
+   {"type":"library","name":"requests","version":"2.32.3","purl":"pkg:pypi/requests@2.32.3","bom-ref":"pkg:pypi/requests@2.32.3"},
+   {"type":"library","name":"idna","version":"3.22","purl":"pkg:pypi/idna@3.22","bom-ref":"pkg:pypi/idna@3.22"}],
+ "dependencies":[
+   {"ref":"pkg:npm/sbom-example-nodejs@1.0.0","dependsOn":["pkg:npm/express@4.22.3","pkg:pypi/app@latest"]},
+   {"ref":"pkg:pypi/app@latest","dependsOn":["pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]},
+   {"ref":"pkg:pypi/requests@2.32.3","dependsOn":["pkg:pypi/idna@3.22"]},
+   {"ref":"pkg:npm/express@4.22.3","dependsOn":[]}],
+ "annotations":[{"bom-ref":"metadata-annotations","subjects":["pkg:npm/sbom-example-nodejs@1.0.0"],"text":"x"}]}
+JSON
+cp "$WORK/mx.json" "$WORK/mx-in.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx.json" "X" "1.0.0" > "$WORK/mx.log" 2>&1
+jq -e '.metadata.component == {"type":"application","bom-ref":"bomlens-root:X@1.0.0","properties":[{"name":"bomlens:example","value":"kept"}],"name":"X","version":"1.0.0"}' \
+    "$WORK/mx.json" >/dev/null \
+    && pass "the root of a multi-ecosystem tree is the product, not one of its projects" \
+    || fail "multi-ecosystem root" "$(jq -c '.metadata.component' "$WORK/mx.json")"
+[ "$(jq -c '[.dependencies[] | select(.ref == "bomlens-root:X@1.0.0") | .dependsOn[]]' "$WORK/mx.json")" \
+    = '["pkg:npm/express@4.22.3","pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]' ] \
+    && pass "the product root depends on the direct dependencies of every project" \
+    || fail "multi-ecosystem root edges" "$(jq -c '.dependencies' "$WORK/mx.json")"
+[ "$(jq -c '[.components[]["bom-ref"]] as $c | [.dependencies[] | (.ref, .dependsOn[]?)
+             | select(. != "bomlens-root:X@1.0.0" and (. as $r | $c | index($r) | not))]' "$WORK/mx.json")" = '[]' ] \
+    && pass "every dependency reference names a listed component" \
+    || fail "dangling references" "$(jq -c '.dependencies' "$WORK/mx.json")"
+jq -e '.annotations[0].subjects == ["bomlens-root:X@1.0.0"] and ([.. | strings | select(test("pypi/app@|sbom-example-nodejs"))] | length) == 0' \
+    "$WORK/mx.json" >/dev/null \
+    && pass "no reference to a project root is left (annotations name the product)" \
+    || fail "project roots left" "$(jq -c '[.. | strings | select(test("pypi/app@|sbom-example-nodejs"))]' "$WORK/mx.json")"
+cp "$WORK/mx.json" "$WORK/mx-again.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-again.json" "X" "1.0.0" >/dev/null 2>&1
+cmp -s <(jq -S . "$WORK/mx.json") <(jq -S . "$WORK/mx-again.json") \
+    && pass "stamping the result again changes nothing" || fail "second stamp changed the SBOM"
+# Nested projects of the root's own ecosystem (the modules of a Gradle build)
+# stay as cdxgen wrote them.
+jq '(.metadata.component.components[0] |= (.purl = "pkg:npm/sub@1" | .["bom-ref"] = "pkg:npm/sub@1"))
+    | .dependencies |= map(if .ref == "pkg:pypi/app@latest" then .ref = "pkg:npm/sub@1" else . end
+                           | .dependsOn |= map(if . == "pkg:pypi/app@latest" then "pkg:npm/sub@1" else . end))' \
+    "$WORK/mx-in.json" > "$WORK/mx-same.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-same.json" "X" "1.0.0" >/dev/null 2>&1
+jq -e '.metadata.component["bom-ref"] == "pkg:npm/sbom-example-nodejs@1.0.0" and .metadata.component.name == "X"
+       and .metadata.component.components[0]["bom-ref"] == "pkg:npm/sub@1"
+       and any(.dependencies[]; .ref == "pkg:npm/sub@1")' "$WORK/mx-same.json" >/dev/null \
+    && pass "projects of one ecosystem nested in the root are left as they were" \
+    || fail "one-ecosystem nesting changed" "$(jq -c '.metadata.component, .dependencies' "$WORK/mx-same.json")"
+
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
 # codelocation), not silently pass it through.
