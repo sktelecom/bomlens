@@ -5356,10 +5356,11 @@ jq -e '.result == "fail" and (.checks[] | select(.id == "purl") | .missing == ["
     && pass "the failure names the components and what to fill in the declaration file; the default profile is unchanged" \
     || fail "declared component guide" "$(jq -c '.checks[] | select(.id == "purl" or .id == "no-generic")' "$WORK/dsg_conformance.json" "$WORK/dsd_conformance.json" 2>&1)"
 # A component with no version keeps every row failing; the guide for the declared ones is still there. A source scan keeps its rows.
-jq '.components += [{type: "library", name: "nover"}]' "$WORK/dsg.json" > "$WORK/dsn.json"; rm -f "$WORK/dsn_conformance.json" "$WORK/dss_conformance.json"
+jq '.components += [{type: "library", name: "nover"}] | (.components[] | select(.name == "gen")).name = "gen\n## " + ("x" * 200)' "$WORK/dsg.json" > "$WORK/dsn.json"; rm -f "$WORK/dsn_conformance.json" "$WORK/dss_conformance.json"
 fp_run "$WORK/dsn.json" "$WORK/dsn" skt-submission ROOTFS; fp_run "$WORK/dsg.json" "$WORK/dss"
 jq -e '(.checks[] | select(.id == "purl") | .reviewGuide.how | test("^Give every component.*declaration file.*hal, own"))
-    and (.checks[] | select(.id == "no-generic") | .reviewGuide.how | test("^Replace pkg:generic.*declaration file.*: gen"))' "$WORK/dsn_conformance.json" >/dev/null \
+    and (.checks[] | select(.id == "no-generic") | .reviewGuide.how | (test("^Replace pkg:generic.*declaration file.*: gen ## x+\\.\\.\\. ?\\.") and length < 1500))
+    and (has("submissionJudgedAs") | not)' "$WORK/dsn_conformance.json" >/dev/null \
   && jq -e '(.checks[] | select(.id == "purl") | .reviewGuide.how | test("these components without everything") | not)
     and (.checks[] | select(.id == "upstream-purl") | .missing | index("own@4.2") != null)' "$WORK/dss_conformance.json" >/dev/null \
     && pass "the declaration guide is added beside a component with no version, and a source scan is as it was" \

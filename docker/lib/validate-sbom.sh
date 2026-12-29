@@ -2201,7 +2201,8 @@ if [ -n "$SUBMIT_EXCUSE" ]; then
                              | .detail_ko = ((.detail_ko // .detail // "") + "; " + $ko);
         # What to correct in the declaration file. The names are given because
         # the row can list components the scan found as well.
-        def named($n): $n[0:5] | join(", ") + (if ($n | length) > 5 then " ..." else "" end);
+        # They are text from the SBOM: no control character, and cut short.
+        def named($n): $n[0:5] | map(gsub("[\\x00-\\x1f\\x7f`]"; " ") | if length > 100 then .[0:100] + "..." else . end) | join(", ") + (if ($n | length) > 5 then " ..." else "" end);
         def incomplete_guide: {
           how: "The declaration file (--components) lists these components without everything a component with no purl needs: \(named($x.declared_names)). For each one fill in version and supplier.name. An application, firmware or other delivered file also needs its hash: name the file in bomlens:artifact, which gives it a SHA-512, or write the SHA-512 in hashes when the scan cannot read the file. In a Yocto build bomlens:artifact is not accepted: name the recipe in bomlens:yocto-recipe, or write the hash in hashes when the image installs no package for the file. Then scan again. Open source needs its upstream purl.",
           how_ko: "선언 파일(--components)에 적은 다음 구성요소에는 purl 없이 받는 데 필요한 정보가 빠져 있습니다: \(named($x.declared_names)). 각 구성요소에 version과 supplier.name을 채웁니다. 애플리케이션이나 펌웨어처럼 파일로 배포하는 구성요소에는 해시도 필요합니다. bomlens:artifact에 파일 경로를 적으면 SHA-512가 채워지고, 스캔이 읽을 수 없는 파일이면 hashes에 SHA-512를 직접 적습니다. Yocto 빌드에서는 bomlens:artifact를 쓸 수 없으므로 bomlens:yocto-recipe에 레시피 이름을 적고, 이미지에 패키지로 설치되지 않는 파일이면 hashes에 해시를 직접 적습니다. 그런 다음 다시 스캔합니다. 오픈소스에는 upstream purl을 적습니다."};
@@ -2250,7 +2251,10 @@ if [ -n "$SUBMIT_EXCUSE" ]; then
                     "펌웨어, 루트 파일시스템, 바이너리, Yocto 빌드 SBOM은 의존 관계 그래프 없이 찾은 패키지를 기록함")
             else . end)' 2>/dev/null); then
         CHECKS="$DEFERRED"
-        [ "$CHECKS" != "$_checks_before" ] && SUBMIT_RELAXED_MODE=$(printf '%s' "$SUBMIT_EXCUSE" | jq -r '.mode // ""')
+        # Only when a row became a warning: the step also adds guide text.
+        if [ "$(printf '%s' "$CHECKS" | jq -c '[.[].status]')" != "$(printf '%s' "$_checks_before" | jq -c '[.[].status]')" ]; then
+            SUBMIT_RELAXED_MODE=$(printf '%s' "$SUBMIT_EXCUSE" | jq -r '.mode // ""')
+        fi
     else
         echo "[validate] WARN: could not apply the submission profile to the generic rows; they stay as measured." >&2
     fi
