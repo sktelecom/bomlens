@@ -181,11 +181,11 @@ docker buildx imagetools inspect ghcr.io/sktelecom/bomlens:latest
 
 | 도구 | ARG | 고정 버전 |
 |------|-----|----------|
-| syft | `SYFT_VERSION` | v1.54.1 |
-| Trivy | `TRIVY_VERSION` | v0.75.0 |
+| syft | `SYFT_VERSION` | [Docker image reference](../docs/reference/docker-image.ko.md) 참고 |
+| Trivy | `TRIVY_VERSION` | [Docker image reference](../docs/reference/docker-image.ko.md) 참고 |
 | cosign | `COSIGN_VERSION` | [Docker image reference](../docs/reference/docker-image.ko.md) 참고 |
 | docker CLI | `DOCKER_CLI_VERSION` | [Docker image reference](../docs/reference/docker-image.ko.md) 참고 |
-| scanoss.py | `SCANOSS_VERSION` | 1.54.2 |
+| scanoss.py | `SCANOSS_VERSION` | 1.54.3 |
 | scancode-toolkit (opt-in) | `SCANCODE_VERSION` | 32.5.0 |
 | cdxgen (aibom opt-in) | `CDXGEN_VERSION` | [Docker image reference](../docs/reference/docker-image.ko.md) 참고 |
 

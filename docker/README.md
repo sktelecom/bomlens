@@ -181,11 +181,11 @@ Tool versions are pinned as `ARG`s in the `Dockerfile`, and Renovate tracks the 
 
 | Tool | ARG | Pinned version |
 |------|-----|----------|
-| syft | `SYFT_VERSION` | v1.54.1 |
-| Trivy | `TRIVY_VERSION` | v0.75.0 |
+| syft | `SYFT_VERSION` | See the [Docker image reference](../docs/reference/docker-image.md) |
+| Trivy | `TRIVY_VERSION` | See the [Docker image reference](../docs/reference/docker-image.md) |
 | cosign | `COSIGN_VERSION` | See the [Docker image reference](../docs/reference/docker-image.md) |
 | docker CLI | `DOCKER_CLI_VERSION` | See the [Docker image reference](../docs/reference/docker-image.md) |
-| scanoss.py | `SCANOSS_VERSION` | 1.54.2 |
+| scanoss.py | `SCANOSS_VERSION` | 1.54.3 |
 | scancode-toolkit (opt-in) | `SCANCODE_VERSION` | 32.5.0 |
 | cdxgen (aibom opt-in) | `CDXGEN_VERSION` | See the [Docker image reference](../docs/reference/docker-image.md) |
 
