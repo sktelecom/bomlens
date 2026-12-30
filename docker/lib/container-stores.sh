@@ -11,10 +11,10 @@
 # kubelet, and the guest systems of LXC, LXD, Incus and systemd-nspawn. Each
 # one carries its own package databases. Read as part of the root, their
 # packages were listed as the root's own, under the root's distro. A ROOTFS
-# scan leaves them out (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1, true or yes
-# reads them, container_stores_included),
-# says so in a warning and records them in the SBOM as
-# bomlens:excluded-container-stores.
+# scan, and a FIRMWARE scan for each root filesystem it reads, leaves them out
+# (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1, true or yes reads them,
+# container_stores_included), says so in a warning (container_stores_warn) and
+# records them in the SBOM as bomlens:excluded-container-stores.
 #
 # The paths are relative to the scan target, so a scan pointed at a store or
 # at a folder inside one (an image layer) reads that folder as usual. A store
@@ -24,11 +24,14 @@
 # folder whose real path leaves that home, nor a folder a link inside a store
 # leads to outside it (see container_stores_present).
 #
-# Sourced by entrypoint.sh, which works the list out once and exports it in
-# BOMLENS_CONTAINER_STORES_EXCLUDED (one relative path per line). The steps
-# that read the tree (syft, Trivy in os-licenses.sh, source-file-tree.sh, which
-# the source snapshot follows, javafp.py and the components template in
-# delivered-files.py) leave those paths out.
+# Sourced by entrypoint.sh (ROOTFS), which works the list out once and
+# exports it in BOMLENS_CONTAINER_STORES_EXCLUDED (one relative path per
+# line). The steps that read the tree (syft, Trivy in os-licenses.sh,
+# source-file-tree.sh, which the source snapshot follows, javafp.py and the
+# components template in delivered-files.py) leave those paths out.
+# scan-firmware.sh (FIRMWARE) works on its own copy of the unpacked image, so
+# it moves each store out of that copy before any pass reads it, and records
+# the paths itself.
 
 # The stores, relative to the root, each with its layout. A store is listed
 # only when it holds image, container or guest content, since an engine with
@@ -576,6 +579,25 @@ container_store_trivy_args() {
 container_stores_joined() {
     local -x LC_ALL=C
     printf '%s\n' "${BOMLENS_CONTAINER_STORES_EXCLUDED:-}" | sed -e '/^$/d' -e 's#$#/#' | paste -sd, - | sed 's/,/, /g'
+}
+
+# container_stores_warn <stores> [<where>]: the warning for the stores found
+# in a root filesystem (one relative path per line, as container_stores_present
+# writes them): left out, or read as part of the root when
+# container_stores_included. <where>, when given, names the root after "this
+# root filesystem scan" (a firmware image can hold several). On stderr.
+container_stores_warn() {
+    local list where="" setting
+    list="$(BOMLENS_CONTAINER_STORES_EXCLUDED="$1" container_stores_joined)"
+    [ -n "$list" ] || return 0
+    [ -z "${2:-}" ] || where=" ($2)"
+    if container_stores_included; then
+        setting="BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=$BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES"
+        [ -z "${2:-}" ] || setting="$2; $setting"
+        echo "[WARN] container stores read as part of this root filesystem ($setting): $list. Their packages are listed with this root's distro. To list what an image holds with its own distro, scan the image itself (--image) and combine the SBOMs with --merge." >&2
+    else
+        echo "[WARN] container stores left out of this root filesystem scan$where: $list. They hold container images, image layers or guest systems, not this root's own packages, so this SBOM does not list what is inside them. If the device ships those images, scan each image (--image) and combine the SBOMs with --merge, or set BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 to read them as part of this root." >&2
+    fi
 }
 
 # mark_container_stores_excluded <sbom>: record the left-out stores in

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade note
+
+- A firmware scan (`--firmware`) of an image whose root filesystem holds a container store with images in it (a `/var/lib/docker` with images preloaded on the device, for example) listed the packages of those images as the device's own. Scan such images again. To read the stores as part of the root, as before, set `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`.
+
+### Fixed
+
+- A firmware scan leaves out the container stores in each root filesystem it reads, the rootfs and a filesystem beside it with its own package database, by the same rules as a root filesystem scan. Their packages used to be listed as the device's own, with the device's distro. Each store is moved out of the scan's own copy of the unpacked image before any pass reads it, so the package, binary, version-string and knowledge base passes, the file tree, the snapshot and the declared components do not read it either. The stores are named in a warning per root filesystem, which says to scan each image with `--image` and combine the SBOMs with `--merge`, and in `bomlens:excluded-container-stores` (a store in a second filesystem with that filesystem's path inside the image in front); the result is graded partial (`container-stores-excluded`) and the dependency graph is declared incomplete. A Docker data directory beside the rootfs is read as before. `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1` (or `true`, `yes`) reads the stores as part of the root, in a firmware scan as in a root filesystem scan.
+
 ### Added
 
 - `check-setup.bat` shows whether Git Bash, which `bomlens.bat` runs through, is found, using the same search as `bomlens.bat`; the bash of WSL does not count. When it is missing, the check says how to install Git for Windows or point `SBOM_BASH` at it. That is a note, not a problem to fix: the web UI (`bomlens-ui.bat`) works without Git Bash. Exit codes are unchanged.

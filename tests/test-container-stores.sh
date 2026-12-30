@@ -24,7 +24,13 @@
 #      BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 nothing is left out; a target
 #      inside a store (an image layer), an empty store, a Docker install with
 #      no image and a root with none get no warning and no property.
-#   3. With BOMLENS_TEST_IMAGE set (a scanner image): the same tree read by the
+#   3. No Docker (syft stubbed to read the tree): entrypoint.sh in FIRMWARE
+#      mode leaves the stores out of each root filesystem in the unpacked
+#      image (the rootfs and a filesystem with its own package database
+#      beside it), keeps a Docker data directory beside them, warns per root,
+#      records the property and the reason, keeps the input folder as it was,
+#      and reads the stores with BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES set.
+#   4. With BOMLENS_TEST_IMAGE set (a scanner image): the same tree read by the
 #      real syft, counting the packages per store, and a root whose stores are
 #      reached through links.
 set -u
@@ -626,6 +632,99 @@ D="$WORK/run-image"; run_rootfs "$D" "" MODE=IMAGE TARGET_IMAGE="oci-dir:$OCI" B
     && tmpl "$D" | grep -q 'var/lib/docker/overlay2/abc/diff/usr/bin/image-daemon' \
     && pass "an image scan ignores a caller's BOMLENS_CONTAINER_STORES_EXCLUDED" \
     || fail "image scan: [$(prop "$D")] [$(tmpl "$D")]" "$(tail -5 "$D.log")"
+
+echo "== a FIRMWARE scan (syft stubbed) =="
+# This syft reads the tree it is given: one component per package in each
+# dpkg status file under it, with the distro of the scan, as the real syft
+# writes it. A store left out of the unpacked image adds nothing.
+FWSTUB="$WORK/fwbin"; mkdir -p "$FWSTUB"
+cat > "$FWSTUB/syft" <<'SH'
+#!/bin/bash
+[ "${1:-}" = version ] && { echo "Version: 0.0.0-stub"; exit 0; }
+dir="" prev=""
+for a in "$@"; do
+    case "$a" in dir:*) dir="${a#dir:}" ;; esac
+    case "$prev:$a" in -o:syft-json=*) printf '{"artifacts":[],"source":{"type":"directory"}}\n' > "${a#syft-json=}" ;; esac
+    prev="$a"
+done
+printf '%s\n' "$dir" >> "$STUB_SYFT_DIRS"
+find "$dir" -type f -path '*/var/lib/dpkg/status' -exec sed -n 's/^Package: //p' {} + | sort \
+    | jq -R . | jq -s '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1, metadata: {component: {type: "file", name: "/t"}},
+        components: [.[] | {type: "library", name: ., version: "1.0-1", "bom-ref": ., purl: ("pkg:deb/debian/" + . + "@1.0-1?arch=amd64&distro=debian-12")}]}'
+SH
+cp "$STUB/trivy" "$STUB/docker" "$FWSTUB/"
+chmod +x "$FWSTUB/syft"
+run_fw() {  # run_fw <out dir> <firmware folder> [VAR=value ...]
+    local d="$1" t="$2"; shift 2
+    mkdir -p "$d"; : > "$d/syft-dirs"
+    ( cd "$d" && env PATH="$FWSTUB:$PATH" MODE=FIRMWARE TARGET_FILE="$t" STUB_SYFT_DIRS="$d/syft-dirs" STUB_TRIVY_ARGV="$d/trivy-argv" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$LIB" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false GENERATE_NOTICE=false SECURITY_ENRICH=false \
+        ENRICH_EOL=false ENRICH_MALICIOUS=false "$@" bash "$ENTRY" ) > "$d.log" 2>&1
+}
+pkgs() { jq -r '[.components[]? | select((.purl // "") | startswith("pkg:deb/")) | .name] | sort | join(" ")' "$1/demo_1.0_bom.json" 2>/dev/null; }
+# A device image unpacked: a root filesystem with a preloaded Docker image and
+# an LXC guest, a second filesystem with its own package database and a
+# containerd store, and a Docker data directory beside them (which is read,
+# as the images it holds are attributed to their containers).
+FW="$WORK/fw-tree"
+mkdir -p "$FW/rootfs/etc" "$FW/rootfs/usr/bin"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$FW/rootfs/etc/os-release"
+dpkg_status "$FW/rootfs/var/lib/dpkg/status" device-alpha device-beta
+docker_skeleton "$FW/rootfs"
+dpkg_status "$FW/rootfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one preloaded-two
+dpkg_status "$FW/rootfs/var/lib/lxc/guest/rootfs/var/lib/dpkg/status" guest-one
+dpkg_status "$FW/appfs/var/lib/dpkg/status" app-gamma
+dpkg_status "$FW/appfs/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/var/lib/dpkg/status" app-preloaded
+mkdir -p "$FW/dockerfs/image/overlay2"; printf '{"Repositories":{}}' > "$FW/dockerfs/image/overlay2/repositories.json"
+dpkg_status "$FW/dockerfs/overlay2/l1/diff/var/lib/dpkg/status" store-daemon
+FWSTORES="var/lib/docker/, var/lib/lxc/, appfs/var/lib/containerd/"
+D="$WORK/run-fw"; run_fw "$D" "$FW"
+check "firmware: the packages of each root filesystem and of the store beside them, none from the stores inside" \
+    "$(pkgs "$D")" "app-gamma device-alpha device-beta store-daemon"
+check "firmware: the SBOM records the stores left out, under each root" "$(prop "$D")" "$FWSTORES"
+grep -q '^\[WARN\] container stores left out of this root filesystem scan (in the firmware image): var/lib/docker/, var/lib/lxc/\.' "$D.log" \
+    && grep -q '^\[WARN\] container stores left out of this root filesystem scan (in the filesystem appfs of the firmware image): appfs/var/lib/containerd/\.' "$D.log" \
+    && grep 'container stores left out' "$D.log" | grep -q -- '--image.*--merge' \
+    && grep 'container stores left out' "$D.log" | grep -q 'BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1' \
+    && pass "firmware: a warning per root filesystem, naming --image, --merge and the opt-out" \
+    || fail "firmware warning: $(grep 'container stores' "$D.log")" "$(tail -5 "$D.log")"
+check "firmware: the result is partial, with the reason" \
+    "$(jq -r .grade "$D/demo_1.0_completeness.json" 2>/dev/null) $(codes "$D")" "partial container-stores-excluded"
+check "firmware: the dependency graph is declared incomplete" \
+    "$(jq -r '.compositions[0].aggregate' "$D/demo_1.0_bom.json" 2>/dev/null)" "incomplete"
+[ -s "$D/demo_1.0_files.json" ] && jq -e 'any(.files[]; .path == "var/lib/dpkg/status")' "$D/demo_1.0_files.json" >/dev/null \
+    && [ "$(store_paths "$D")" = 0 ] \
+    && pass "firmware: the file tree and the snapshot show the root's files and none from the stores" \
+    || fail "firmware file tree: $(store_paths "$D") store entries"
+[ -f "$FW/rootfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" ] \
+    && pass "firmware: the scanned folder itself is left as it was" || fail "firmware: the input folder was changed"
+
+D="$WORK/run-fw-include"; run_fw "$D" "$FW" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=true
+check "firmware, opt-out: the stores are read" "$(pkgs "$D")" \
+    "app-gamma app-preloaded device-alpha device-beta guest-one preloaded-one preloaded-two store-daemon"
+[ -z "$(prop "$D")" ] && ! codes "$D" | grep -q container-stores-excluded \
+    && grep -q '^\[WARN\] container stores read as part of this root filesystem (in the firmware image; BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=true): var/lib/docker/, var/lib/lxc/' "$D.log" \
+    && pass "firmware, opt-out: a warning, no property, no reason" \
+    || fail "firmware opt-out: [$(prop "$D")]" "$(grep 'container stores' "$D.log")"
+
+FW2="$WORK/fw-plain"; mkdir -p "$FW2/rootfs/etc"; dpkg_status "$FW2/rootfs/var/lib/dpkg/status" device-alpha
+docker_skeleton "$FW2/rootfs"
+D="$WORK/run-fw-none"; run_fw "$D" "$FW2"
+[ "$(pkgs "$D")" = device-alpha ] && [ -z "$(prop "$D")" ] && ! grep -q 'container stores' "$D.log" \
+    && pass "firmware with an empty Docker install: no warning, no property" \
+    || fail "firmware with no store: [$(pkgs "$D")] [$(prop "$D")]" "$(grep 'container stores' "$D.log")"
+
+# A read-only unpacked tree (a squashfs keeps its modes): the store is still
+# moved out of the copy.
+FW3="$WORK/fw-readonly"; mkdir -p "$FW3/rootfs/etc"; dpkg_status "$FW3/rootfs/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW3/rootfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+chmod -R a-w "$FW3"
+D="$WORK/run-fw-ro"; run_fw "$D" "$FW3"
+chmod -R u+w "$FW3"
+[ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "var/lib/docker/" ] \
+    && pass "firmware, read-only tree: the store is left out" \
+    || fail "firmware read-only: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store' "$D.log")"
 
 if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     echo "== the real syft in $BOMLENS_TEST_IMAGE =="
