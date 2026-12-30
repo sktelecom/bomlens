@@ -228,14 +228,18 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # dependent datasets has no other component at all, and read as 0 licenses.
 # The scanned image, file or firmware an image, binary or firmware scan keeps
 # under the product root (bomlens:scan-target) is that project too, and so are
-# the projects of a multi-ecosystem source tree (bomlens:source-project).
+# the projects of a multi-ecosystem source tree (bomlens:source-project) and
+# the root a merge keeps for each SBOM it combined (bomlens:layerRoot, of the
+# types sp_is_layer_root in source-project.jq reads).
 # shellcheck disable=SC2016
 LIC_SUBJECTS='((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
                + [ .components[]? | select((any(.properties[]?; .name == "bomlens:ai:usage"
                                                 or (.name == "bomlens:source-project" and .value == "true"))
                                          or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) | not) ])'
+                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))
+                                         or (((.type // "") | IN("application", "container", "firmware", "device", "platform"))
+                                             and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true"))) | not) ])'
 LIC_CLASS='null'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
    && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then

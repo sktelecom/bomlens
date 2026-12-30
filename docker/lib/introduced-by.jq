@@ -38,8 +38,10 @@ def cap: 20000;
 # stamp-metadata.sh) and their modules (the applications nested in them, as a
 # Maven or Gradle build writes them) stand between the product root and the
 # packages, as the scan target does: what each of them depends on is a direct
-# dependency.
-| sp_part_refs as $is_project
+# dependency. In a merge of SBOMs into a product, so do the root kept for each
+# input (bomlens:layerRoot) and the scan target under it: the product's direct
+# dependencies are those of each input.
+| sp_product_part_refs as $is_project
 | ($top0 | sp_expand($down; $is_project) | unique) as $top
 # root -> scan target -> what the artifact holds: the target's children are the
 # direct dependencies. When no other edge exists and the target's list is every
@@ -78,9 +80,8 @@ def cap: 20000;
               | (.front | map($up[.] // []) | add // [] | unique
                  | map(select(. != $root and . != $t and ($seen[.] | not)))) as $next
               | .seen += ($next | map({key: ., value: true}) | from_entries)
-              # A project or module is walked through, never named: what it
-              # depends on is direct, so a walk reaches one only on its way to
-              # a direct dependency above it (the input root of a merge).
+              # A part is walked through, never named: what it depends on is
+              # direct, so a walk reaches one only on its way to the root.
               | .hits += ($next | map(select($isdirect[.] and ($is_project[.] | not))))
               | .front = ($next | map(select($isdirect[.] | not))))
           | .hits[0:$max]

@@ -239,19 +239,43 @@ fi
 # names what the project depends on, so the product root depends on the
 # projects' direct dependencies. The modules of a project (the applications
 # nested in it, as a Maven or Gradle build writes them) are set aside with it,
-# and what is nested in them moves up too. The input roots of a merge
-# (bomlens:layerRoot) are measured as they are, with the rows written for them.
-if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
+# and what is nested in them moves up too. A merge of SBOMs into a product
+# keeps the root of each input (bomlens:layerRoot, merge-layers.py) and, for an
+# image, binary or firmware scan, the scanned artifact under it: those are set
+# aside the same way (sp_product_view), so the product depends on the direct
+# dependencies of each input. The rows the submission profile writes for the
+# layers are read from the layer roots as the merge wrote them, with the ones
+# that reach a package through their edges.
+# LAYERS_FILE: [the layer roots, the bom-refs of those that reach a package].
+LAYERS_FILE=$(mktemp)
+printf '[[],[]]' > "$LAYERS_FILE"
+trap 'rm -f "${AI_USAGE_FREE:-}" "${LAYERS_FILE:-}"' EXIT
+if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; (.name == "bomlens:source-project" or .name == "bomlens:layerRoot") and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}" "${LAYERS_FILE:-}"' EXIT
+    _layers=$(mktemp)
+    jq -c "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_product_part_refs as $isp
+| ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ] | from_entries) as $down
+| [ .components[]? | recurse(.components[]?) | select(sp_is_layer_root) ]
+# A layer root reaches a package when it depends on one, or on a part (the
+# scan target) that depends on something: how merge-layers.py writes them.
+| [ ., [ .[] | .["bom-ref"] // empty | strings
+         | select(any(($down[.] // [])[]; ($isp[.] | not) or ((($down[.] // []) | length) > 0))) ] ]' "$SBOM" > "$_layers" 2>/dev/null \
+        || : > "$_layers"
     # The newline keeps the call apart from a comment on the file's last line.
-    if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
-sp_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
-        echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
+    if [ -s "$_layers" ] && jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_product_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
+        cat "$_layers" > "$LAYERS_FILE"
+        _projects=$(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)
+        [ -z "$_projects" ] || echo "[validate] the projects of the scanned tree ($_projects) are parts of the product, not measured as its components"
+        _roots=$(jq -r '.[0] | map(.name // "(unnamed)") | join(", ")' "$LAYERS_FILE" 2>/dev/null)
+        [ -z "$_roots" ] || echo "[validate] the roots of the merged SBOMs ($_roots) and the scanned artifacts under them are parts of the product, not measured as its components"
         SBOM="$SOURCE_PROJECT_FREE"
     else
-        echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
+        echo "[validate] WARN: could not set the projects of the scanned tree or the roots of the merged SBOMs aside; they are measured as components" >&2
     fi
+    rm -f "$_layers"
 fi
 
 # An image, binary or firmware scan keeps the scanned artifact (the image with
@@ -268,7 +292,7 @@ fi
 if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}" "${LAYERS_FILE:-}"' EXIT
     if jq --arg root "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
@@ -498,6 +522,7 @@ cdx_checks() {
        --argjson typeRequired "$PURL_TYPE_REQUIRED" \
        --argjson purlRequired "$PURL_REQUIRED" \
        --arg fpMode "$FP_EXEMPT_MODE" --argjson vendorOn "$VENDOR_EXEMPT_ON" --argjson vendor256 "$VENDOR_SHA256_OK" --argjson fpNoGeneric "$FP_NO_GENERIC" \
+       --slurpfile layersIn "$LAYERS_FILE" \
        --argjson knowntypes "$PURL_KNOWN_TYPES" \
        --arg okvers "${1:-$CYCLONEDX_SPEC_VERSIONS}" \
        --arg purlre "$PURL_SYNTAX_REGEX" \
@@ -558,15 +583,23 @@ cdx_checks() {
     | (\$vx_names | length) as \$vx_exempt
     | ([ \$pkg[] | select(fileless_exempt) | (.name | tostring) + \"@\" + (.version | tostring) ]) as \$nf_names
     | (\$nf_names | length) as \$nf_exempt
-    | ([ \$pkg[] | select(layer_root and ((first_party_exempt or vendor_exempt or fileless_exempt) | not)) | (.name // \"(unnamed)\") | tostring ]) as \$lr_names
+    # The layer roots are parts of the product and were set aside with the
+    # scanned artifacts under them (\$layersIn holds them and the refs of the
+    # ones that reach a package); one is still in \$pkg only when that failed.
+    | ([ (\$layersIn[0][0] // [])[] | objects | select(.type != \"data\" and .type != \"file\" and .type != \"operating-system\") ]) as \$layerRoots
+    | ([ \$pkg[] | select(layer_root and ((first_party_exempt or vendor_exempt or fileless_exempt) | not)) ] | length) as \$lr_in_pkg
+    | ([ \$layerRoots[], \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == [\"true\"]) ]) as \$lrs
+    | ([ \$lrs[] | select(layer_root and ((first_party_exempt or vendor_exempt or fileless_exempt) | not)) | (.name // \"(unnamed)\") | tostring ]) as \$lr_names
     | (\$lr_names | length) as \$lr_exempt
     # A layer no package is tagged with, and that depends on none, came from an
     # SBOM that listed none. (A package two layers share keeps the first tag.)
-    | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == []) | fp_props(\"bomlens:layer\")[] ]) as \$lr_full
-    | ([ .dependencies[]? | select(type == \"object\" and ((.dependsOn // []) != [])) | .ref ]) as \$lr_edges
-    | ([ \$pkg[] | select(layer_root) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
+    | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == []) | fp_props(\"bomlens:layer\")[] | strings ]
+       | map({key: ., value: true}) | from_entries) as \$lr_full
+    | (((\$layersIn[0][1] // []) + [ .dependencies[]? | select(type == \"object\" and ((.dependsOn // []) != [])) | .ref ])
+       | map(strings | {key: ., value: true}) | from_entries) as \$lr_edges
+    | ([ \$lrs[] | select(layer_root) | select(\$lr_edges[.[\"bom-ref\"] | if type == \"string\" then . else \"\" end] | not) | select(any(fp_props(\"bomlens:layer\")[] | strings; \$lr_full[.]) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
-    | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot
+    | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_in_pkg) as \$purl_tot
     | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or fileless_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
     # Packages that carry a CPE where they carry no PURL. The submission criteria
     # require a PURL, so this does not change the verdict. It reads as

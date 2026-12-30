@@ -573,9 +573,10 @@ jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0"]' --argjson ma
     && pass "introduced-by: a module's dependency is direct beside another project; alone, the module is named" \
     || fail "introduced-by with modules" "$(cat "$WORK/pm-ib.json" "$WORK/pm-mvn-ib.json")"
 
-# A merge of two image scans (bomlens:layerRoot over each scan target) reads
-# as before: the input roots are the direct dependencies, the walk stops at
-# them, and the counts are the ones origin/main gives.
+# A merge of two image scans (bomlens:layerRoot over each scan target): the
+# input roots and the scan targets under them are parts of the product, so the
+# targets' children are the direct dependencies, and none of them is counted,
+# listed in the NOTICE or classified in the risk report.
 for pi in a b; do
     case "$pi" in
         a) pimg="nginx"; ppkg='"pkg:deb/debian/openssl@3.0","pkg:deb/debian/libc6@2.36"' ;;
@@ -586,22 +587,31 @@ for pi in a b; do
        metadata:{component:{type:"container",name:$r,version:"1.0","bom-ref":$r}},
        components:([{type:"container",name:$img,version:"1","bom-ref":("pkg:oci/" + $img),purl:("pkg:oci/" + $img),
                      properties:[{name:"bomlens:scan-target",value:"true"}]}]
-                   + [ $p[] | {type:"library",name:(split("/")[-1] | split("@")[0]),version:"1",purl:.,"bom-ref":.} ]),
+                   + [ $p[] | {type:"library",name:(split("/")[-1] | split("@")[0]),version:"1",purl:.,"bom-ref":.,
+                               licenses:[{license:{id:"MIT"}}]} ]),
        dependencies:[{ref:$r,dependsOn:[("pkg:oci/" + $img)]},{ref:("pkg:oci/" + $img),dependsOn:[$p[0]]},{ref:$p[0],dependsOn:[$p[1]]}]}' \
       > "$WORK/pmg-$pi.json"
 done
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pmg.json" "M" "1.0.0" "$WORK/pmg-a.json" "$WORK/pmg-b.json" >/dev/null 2>&1
+cp "$WORK/pmg.json" "$WORK/pmg-before.json"
 jq -c --argjson purls '["pkg:deb/debian/libc6@2.36","pkg:apk/alpine/musl@1.2","pkg:deb/debian/openssl@3.0"]' --argjson max 3 \
     -f "$LIB/introduced-by.jq" "$WORK/pmg.json" > "$WORK/pmg-ib.json" 2>&1
-bash "$LIB/validate-sbom.sh" "$WORK/pmg.json" "$WORK/pmg-val" "M" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/pmg.json" "$WORK/pmg-val" "M" > "$WORK/pmg-val.log" 2>&1
 printf 'components\t0\nlicensed\t0\n' > "$WORK/pmg_summary.result"
 (. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pmg.json" "$WORK/pmg_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/pmg.json" "$WORK/pmg-n" "M" >/dev/null 2>&1
+mkdir -p "$WORK/pmg-risk" && cp "$WORK/pmg.json" "$WORK/pmg-risk/p_bom.json"
+( cd "$WORK/pmg-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
 { [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pmg-ib.json")" \
-    = '{"pkg:apk/alpine/musl@1.2":["bomlens-root:b@1.0"],"pkg:deb/debian/libc6@2.36":["bomlens-root:a@1.0"],"pkg:deb/debian/openssl@3.0":["bomlens-root:a@1.0"]}' ] \
-  && [ "$(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json")" = 6 ] \
-  && [ "$(sed -n 1p "$WORK/pmg_summary.result")" = "$(printf 'components\t8')" ]; } \
-    && pass "a merge of two image scans reads as before (introduced-by, conformance count, closing summary)" \
-    || fail "merge of image scans changed" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result")"
+    = '{"pkg:apk/alpine/musl@1.2":["zlib"],"pkg:deb/debian/libc6@2.36":["openssl"],"pkg:deb/debian/openssl@3.0":["openssl*"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json")" = 4 ] \
+  && grep -qF "the roots of the merged SBOMs (bomlens-root:a@1.0, bomlens-root:b@1.0)" "$WORK/pmg-val.log" \
+  && [ "$(sed -n 1p "$WORK/pmg_summary.result")" = "$(printf 'components\t4')" ] \
+  && grep -q '^Total components: 4 ' "$WORK/pmg-n_NOTICE.txt" && ! grep -qE 'bomlens-root|nginx|alpine@' "$WORK/pmg-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 4 \| 0 \|$' "$WORK/pmg-risk/p_risk-report.md" \
+  && cmp -s "$WORK/pmg.json" "$WORK/pmg-before.json"; } \
+    && pass "a merge of two image scans: the input roots and scan targets are parts (introduced-by, conformance, summary, NOTICE, risk report)" \
+    || fail "merge of image scans" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result") $(grep -A2 '^| Network' "$WORK/pmg-risk/p_risk-report.md" 2>&1)"
 
 # Modules linked as 25 diamonds under a source project (m0 -> a0, b0 -> m1 ->
 # ...): each module is expanded once, however many routes lead to it. A walk
@@ -728,8 +738,9 @@ printf 'components\t0\nlicensed\t0\n' > "$WORK/pn_summary.result"
 
 # A merge whose input is itself a multi-ecosystem source scan: merge-layers.py
 # keeps bomlens:source-project, so its projects and modules are read as parts
-# of the product, and the input root (bomlens:layerRoot) reads as on
-# origin/main, the direct dependency a finding is reached through.
+# of the product, and so are the input roots (bomlens:layerRoot) and the scan
+# target under the image's: what the projects and the target depend on is
+# direct.
 cp "$WORK/pm.json" "$WORK/pms-src.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pms.json" "M" "1.0.0" "$WORK/pms-src.json" "$WORK/pmg-a.json" >/dev/null 2>&1
 jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0","pkg:pypi/idna@3.22","pkg:deb/debian/libc6@2.36"]' --argjson max 3 \
@@ -740,12 +751,121 @@ printf 'components\t0\nlicensed\t0\n' > "$WORK/pms_summary.result"
 bash "$LIB/generate-notice.sh" "$WORK/pms.json" "$WORK/pms-n" "M" >/dev/null 2>&1
 { [ "$(jq -r '[.components[] | select(any(.properties[]?; .name == "bomlens:source-project")) | .name] | join(",")' "$WORK/pms.json")" = "parent,app" ] \
   && [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pms-ib.json")" \
-       = '{"pkg:deb/debian/libc6@2.36":["bomlens-root:a@1.0"],"pkg:maven/com.google.guava/guava@33.0.0":["X"],"pkg:pypi/idna@3.22":["X"]}' ] \
-  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 9 ] \
-  && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t10')" ] \
-  && grep -q 'X@1.0.0' "$WORK/pms-n_NOTICE.txt" && ! grep -qE '(parent@2\.0|app@latest|core@2\.0)' "$WORK/pms-n_NOTICE.txt"; } \
-    && pass "a merge of a multi-ecosystem source scan: its projects are parts of the product, its input root reads as before" \
+       = '{"pkg:deb/debian/libc6@2.36":["openssl"],"pkg:maven/com.google.guava/guava@33.0.0":["guava*"],"pkg:pypi/idna@3.22":["requests"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 7 ] \
+  && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t7')" ] \
+  && grep -q -- '- guava@33.0.0' "$WORK/pms-n_NOTICE.txt" && grep -q -- '- libc6@1' "$WORK/pms-n_NOTICE.txt" \
+  && ! grep -qE '(X@1\.0\.0|parent@2\.0|app@latest|core@2\.0|bomlens-root|nginx@)' "$WORK/pms-n_NOTICE.txt"; } \
+    && pass "a merge of a multi-ecosystem source scan and an image scan: projects, input roots and the target are parts of the product" \
     || fail "merge of a source scan" "$(cat "$WORK/pms-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json" 2>&1) $(cat "$WORK/pms_summary.result")"
+
+# Two source scans of different ecosystems merged (the CLI's --merge of a
+# Node.js and a Python scan): each input's root is a part, so its direct
+# dependencies are the product's, and the readers count the four packages.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"application",name:"web",version:"1.0","bom-ref":"root-web",licenses:[{license:{id:"MIT"}}]}},
+        components:[{type:"library",name:"express",version:"4",purl:"pkg:npm/express@4","bom-ref":"pkg:npm/express@4",licenses:[{license:{id:"MIT"}}]},
+                    {type:"library",name:"debug",version:"2",purl:"pkg:npm/debug@2","bom-ref":"pkg:npm/debug@2",licenses:[{license:{id:"MIT"}}]}],
+        dependencies:[{ref:"root-web",dependsOn:["pkg:npm/express@4"]},{ref:"pkg:npm/express@4",dependsOn:["pkg:npm/debug@2"]}]}' > "$WORK/lsa-web.json"
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"application",name:"py",version:"2.0","bom-ref":"pkg:pypi/app@latest",licenses:[{license:{id:"Apache-2.0"}}]}},
+        components:[{type:"library",name:"flask",version:"3",purl:"pkg:pypi/flask@3","bom-ref":"pkg:pypi/flask@3",licenses:[{license:{id:"BSD-3-Clause"}}]},
+                    {type:"library",name:"jinja2",version:"3",purl:"pkg:pypi/jinja2@3","bom-ref":"pkg:pypi/jinja2@3",licenses:[{license:{id:"BSD-3-Clause"}}]}],
+        dependencies:[{ref:"pkg:pypi/app@latest",dependsOn:["pkg:pypi/flask@3"]},{ref:"pkg:pypi/flask@3",dependsOn:["pkg:pypi/jinja2@3"]}]}' > "$WORK/lsa-py.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lsa.json" "P" "1.0" "$WORK/lsa-web.json" "$WORK/lsa-py.json" >/dev/null 2>&1
+jq -c --argjson purls '["pkg:npm/debug@2","pkg:pypi/jinja2@3","pkg:npm/express@4"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsa.json" > "$WORK/lsa-ib.json" 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/lsa.json" "$WORK/lsa-val" "P" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/lsa_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/lsa.json" "$WORK/lsa_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/lsa.json" "$WORK/lsa-n" "P" >/dev/null 2>&1
+mkdir -p "$WORK/lsa-risk" && cp "$WORK/lsa.json" "$WORK/lsa-risk/p_bom.json"
+( cd "$WORK/lsa-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+{ [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/lsa-ib.json")" \
+       = '{"pkg:npm/debug@2":["express"],"pkg:npm/express@4":["express*"],"pkg:pypi/jinja2@3":["flask"]}' ] \
+  && [ "$(jq -c "$(cat "$LIB/source-project.jq")"'
+sp_product_view | .metadata.component["bom-ref"] as $r | [.dependencies[] | select(.ref == $r) | .dependsOn[]]' "$WORK/lsa.json")" \
+       = '["pkg:npm/express@4","pkg:pypi/flask@3"]' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsa-val_conformance.json")" = 4 ] \
+  && [ "$(sed -n 1p "$WORK/lsa_summary.result")" = "$(printf 'components\t4')" ] \
+  && grep -q '^Total components: 4 ' "$WORK/lsa-n_NOTICE.txt" && ! grep -qE '(web@1\.0|py@2\.0)' "$WORK/lsa-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 4 \| 0 \|$' "$WORK/lsa-risk/p_risk-report.md"; } \
+    && pass "a merge of two source scans: the input roots are parts, their direct dependencies are the product's" \
+    || fail "merge of two source scans" "$(cat "$WORK/lsa-ib.json") $(jq -r '.softwareComponentCount' "$WORK/lsa-val_conformance.json" 2>&1) $(cat "$WORK/lsa_summary.result")"
+
+# A firmware scan and a binary scan merged: the firmware target lists what the
+# image holds, the binary's target is the stamp's stand-in for a graph the
+# scanner never wrote (a file and one library). Both targets and both roots
+# are parts; the stand-in's library is a direct dependency of the product. A
+# layer root of a package type (a library marked bomlens:layerRoot) is
+# measured as before.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"firmware",name:"fw",version:"5.0","bom-ref":"bomlens-root:fw@5.0"}},
+        components:[{type:"file",name:"device.img",version:"1.0","bom-ref":"scan-target:device.img",properties:[{name:"bomlens:scan-target",value:"true"}]},
+                    {type:"library",name:"busybox",version:"1.31.1",purl:"pkg:generic/busybox@1.31.1","bom-ref":"bb",licenses:[{license:{id:"GPL-2.0-only"}}]},
+                    {type:"library",name:"zlib",version:"1.2.13",purl:"pkg:generic/zlib@1.2.13","bom-ref":"z",licenses:[{license:{id:"Zlib"}}]},
+                    {type:"operating-system",name:"openwrt",version:"19.07","bom-ref":"os"}],
+        dependencies:[{ref:"bomlens-root:fw@5.0",dependsOn:["scan-target:device.img"]},{ref:"scan-target:device.img",dependsOn:["bb","z","os"]},
+                      {ref:"bb",dependsOn:["z"]}]}' > "$WORK/lsf-fw.json"
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"firmware",name:"dev",version:"3.1","bom-ref":"bomlens-root:dev@3.1"}},
+        components:[{type:"file",name:"dev.bin",version:"3.1","bom-ref":"scan-target:dev.bin",properties:[{name:"bomlens:scan-target",value:"true"}]},
+                    {type:"library",name:"go",version:"1.22",purl:"pkg:golang/stdlib@1.22","bom-ref":"go",licenses:[{license:{id:"BSD-3-Clause"}}]},
+                    {type:"file",name:"/bin/dev","bom-ref":"f1",hashes:[{alg:"SHA-256",content:"00"}]}],
+        dependencies:[{ref:"bomlens-root:dev@3.1",dependsOn:["scan-target:dev.bin"]},{ref:"scan-target:dev.bin",dependsOn:["go","f1"]}]}' > "$WORK/lsf-bin.json"
+MERGE_LAYER_ROOTS=true MERGE_ROOT_TYPE=firmware bash "$LIB/merge-sbom.sh" "$WORK/lsf.json" "D" "1.0" "$WORK/lsf-fw.json" "$WORK/lsf-bin.json" >/dev/null 2>&1
+jq -c --argjson purls '["pkg:generic/zlib@1.2.13","pkg:golang/stdlib@1.22"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsf.json" > "$WORK/lsf-ib.json" 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/lsf.json" "$WORK/lsf-val" "D" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/lsf_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/lsf.json" "$WORK/lsf_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/lsf.json" "$WORK/lsf-n" "D" >/dev/null 2>&1
+jq '(.components[] | select(.name == "zlib") | .properties) += [{name: "bomlens:layerRoot", value: "true"}]' "$WORK/lsf.json" > "$WORK/lsf-lib.json"
+bash "$LIB/validate-sbom.sh" "$WORK/lsf-lib.json" "$WORK/lsf-lib-val" "D" >/dev/null 2>&1
+{ [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/lsf-ib.json")" \
+       = '{"pkg:generic/zlib@1.2.13":["zlib*"],"pkg:golang/stdlib@1.22":["go*"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-val_conformance.json")" = 3 ] \
+  && [ "$(sed -n 1p "$WORK/lsf_summary.result")" = "$(printf 'components\t3')" ] \
+  && grep -q '^Total components: 5 ' "$WORK/lsf-n_NOTICE.txt" && ! grep -qE '(fw@5\.0|dev@3\.1|device\.img|dev\.bin)' "$WORK/lsf-n_NOTICE.txt" \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-lib-val_conformance.json")" = 3 ]; } \
+    && pass "a merge of a firmware and a binary scan: roots and targets are parts, a library marked as a layer root is not" \
+    || fail "merge of firmware and binary scans" "$(cat "$WORK/lsf-ib.json") $(jq -r '.softwareComponentCount' "$WORK/lsf-val_conformance.json" "$WORK/lsf-lib-val_conformance.json" 2>&1) $(cat "$WORK/lsf_summary.result")"
+
+# 6000 image scans merged, each a layer root over a scan target, the targets
+# linked in a ring and every package depending on one shared package: each part
+# is expanded once, and an entry that names no part is not walked, so the
+# readers grow with the graph, not with its square (the view took 18 s here
+# when every package's entry was walked, under 1 s after).
+jq -n --argjson n 6000 '
+  {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+   metadata: {component: {type: "application", name: "L", version: "1", "bom-ref": "bomlens-root:L@1"}},
+   components: ([range(0; $n) as $i
+                 | {type: "container", name: "r\($i)", version: "1", "bom-ref": "r\($i)",
+                    properties: [{name: "bomlens:layer", value: "r\($i)"}, {name: "bomlens:layerRoot", value: "true"}]},
+                   {type: "container", name: "img\($i)", version: "1", "bom-ref": "t\($i)",
+                    properties: [{name: "bomlens:scan-target", value: "true"}, {name: "bomlens:layer", value: "r\($i)"}]},
+                   {type: "library", name: "a\($i)", version: "1", purl: "pkg:deb/x/a\($i)@1", "bom-ref": "a\($i)"}]
+                + [{type: "library", name: "shared", version: "1", purl: "pkg:deb/x/shared@1", "bom-ref": "shared"}]),
+   dependencies: ([{ref: "bomlens-root:L@1", dependsOn: [range(0; $n) | "r\(.)"]}]
+                  + [range(0; $n) as $i | {ref: "r\($i)", dependsOn: ["t\($i)"]}, {ref: "t\($i)", dependsOn: ["a\($i)", "t\(($i + 1) % $n)"]},
+                     {ref: "a\($i)", dependsOn: ["shared"]}])}' > "$WORK/lsl.json"
+lsl_start=$(date +%s)
+timeout 10 jq -c --argjson purls '["pkg:deb/x/shared@1"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsl.json" > "$WORK/lsl-ib.json" 2>&1
+lsl_ib=$?
+timeout 20 bash "$LIB/validate-sbom.sh" "$WORK/lsl.json" "$WORK/lsl-val" "L" >/dev/null 2>&1
+lsl_val=$?
+timeout 10 jq -c "$(cat "$LIB/source-project.jq")"'
+sp_product_view | .metadata.component["bom-ref"] as $r | [.dependencies[] | select(.ref == $r) | .dependsOn | length]' "$WORK/lsl.json" > "$WORK/lsl-view.json" 2>&1
+lsl_view=$?
+printf 'components\t0\nlicensed\t0\n' > "$WORK/lsl_summary.result"
+timeout 10 bash -c '. "$1"; refresh_summary_counts "$2" "$3"' _ "$LIB/pipeline-step.sh" "$WORK/lsl.json" "$WORK/lsl_summary.result"
+lsl_sum=$?
+lsl_took=$(( $(date +%s) - lsl_start ))
+{ [ "$lsl_ib$lsl_val$lsl_view$lsl_sum" = 0000 ] && [ "$lsl_took" -le 40 ] \
+  && jq -e '.map["pkg:deb/x/shared@1"] | length == 3 and all(.[]; .direct == false and (.name | startswith("a")))' "$WORK/lsl-ib.json" >/dev/null \
+  && [ "$(cat "$WORK/lsl-view.json")" = '[6000]' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsl-val_conformance.json")" = 6001 ] \
+  && [ "$(sed -n 1p "$WORK/lsl_summary.result")" = "$(printf 'components\t6001')" ]; } \
+    && pass "6000 merged image scans are read within the time limit (introduced-by, conformance, view, summary; ${lsl_took}s)" \
+    || fail "6000 merged image scans" "rc=$lsl_ib/$lsl_val/$lsl_view/$lsl_sum ${lsl_took}s $(head -c 300 "$WORK/lsl-ib.json") $(cat "$WORK/lsl-view.json") $(cat "$WORK/lsl_summary.result")"
 
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
@@ -5702,8 +5822,9 @@ fp_run "$WORK/y256.json" "$WORK/y256c" skt-submission ANALYZE; fp_run "$WORK/y25
   && [ "$(bsi_row "$WORK/y256c" purl)" = "fail|true|hal" ] && [ "$(bsi_row "$WORK/y256d" purl)" = "fail|true|hal" ]; } \
     && pass "a vendor component with only a SHA-256 is accepted in a Yocto build SBOM and nowhere else" \
     || fail "SHA-256 vendor component" "$(for y in a b c d; do bsi_row "$WORK/y256$y" purl; done 2>&1 | tr '\n' ' ')"
-# A real merge: the entry of each layer has no purl. It is left out and listed
-# under skt-submission in the merge and on receipt, and nowhere else.
+# A real merge: the entry of each layer has no purl. It is a part of the
+# product, not a package, so no profile asks it for one; skt-submission lists
+# the entries in the merge and on receipt, and no other profile does.
 jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay-a.json"
 jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
     | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
@@ -5726,8 +5847,8 @@ for rcv_pair in "0 0 fail" "a 0 fail" "a c pass"; do
     [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "pass" else .[0] end' "$WORK/laye_conformance.json" 2>&1)" = "$rcv_want" ] || rcv_bad="$rcv_bad empty:$rcv_x+$rcv_y"
 done
 rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layd" "supplier" >/dev/null 2>&1
-{ jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
-[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl under skt-submission and are listed" \
+{ jq -e '.checks[] | select(.id == "purl") | .status == "pass"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
+[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl, and skt-submission lists them" \
     || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
 # In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
 jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"

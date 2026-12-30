@@ -198,8 +198,10 @@ def src($c):
 # the product root (bomlens:scan-target, stamp-metadata.sh --keep-target): it
 # is the product being described, and its contents are listed one by one.
 # The projects of a multi-ecosystem source tree (bomlens:source-project,
-# stamp-metadata.sh) stand for parts of the product in the same way.
-FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage" or (.name == "bomlens:source-project" and .value == "true")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"));'
+# stamp-metadata.sh) stand for parts of the product in the same way, and so
+# does the root a merge keeps for each SBOM it combined (bomlens:layerRoot,
+# merge-layers.py, of the types sp_is_layer_root in source-project.jq reads).
+FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage" or (.name == "bomlens:source-project" and .value == "true")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")) or (((.type // "") | IN("application", "container", "firmware", "device", "platform")) and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true"));'
 LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   def kmod_of($c):
     if any($c.properties[]?;
