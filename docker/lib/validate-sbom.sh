@@ -203,6 +203,43 @@ fi
 SBOM_FILE_NAME="$(basename "$SBOM")"
 SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 
+# A received document can hold values without the shape CycloneDX gives them
+# (received-shape.jq): a metadata or metadata.component that is not an object,
+# a components entry that is not an object, or a properties, licenses or
+# hashes value that is not a list of objects. Every row below reads those as
+# objects and lists, so the checks run on a copy where such a value is
+# missing: the rows that need it (top-component, timestamp, tools) fail, the
+# document-shape row names each value and where it was, and the rest measure
+# what is left. A document without them is read as it is.
+#
+# Under --analyze the rows may be written again from the converted SBOM, which
+# normalize-sbom.sh has already cleaned (an AI SBOM, the refresh after the
+# security scan); the document-shape row still reads the document as received.
+SHAPE_FREE=""
+# The newline keeps the definitions apart from a comment on the file's last line.
+SHAPE_VIEW_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
+"
+SHAPE_PROBLEMS=$(jq -c "$SHAPE_VIEW_DEF"'shape_problems' "$SBOM" 2>/dev/null) || SHAPE_PROBLEMS='[]'
+if [ "${MODE:-}" = "ANALYZE" ] && [ -n "${ANALYZE_SBOM:-}" ] && [ -f "$ANALYZE_SBOM" ]; then
+    # The received file is read in the encoding it came in, as the document
+    # itself is above. Its UTF-8 copy goes to a folder of its own, removed
+    # here, so it cannot replace the copy $SBOM may already point at.
+    _received_dir="$(mktemp -d)"
+    _received="$(normalize_sbom_encoding "$ANALYZE_SBOM" "$_received_dir")"
+    _received_problems=$(jq -c "$SHAPE_VIEW_DEF"'shape_problems' "$_received" 2>/dev/null) || _received_problems=""
+    rm -rf -- "$_received_dir"
+    [ -z "$_received_problems" ] || SHAPE_PROBLEMS="$_received_problems"
+fi
+printf '%s' "$SHAPE_PROBLEMS" | jq -e 'type == "array"' >/dev/null 2>&1 || SHAPE_PROBLEMS='[]'
+if jq -e "$SHAPE_VIEW_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
+    SHAPE_FREE=$(mktemp)
+    trap 'rm -f "${SHAPE_FREE:-}"' EXIT
+    if jq "$SHAPE_VIEW_DEF"'shape_view' "$SBOM" > "$SHAPE_FREE" 2>/dev/null; then
+        echo "[validate] WARN: $(jq -r "$SHAPE_VIEW_DEF"'shape_note' "$SBOM" 2>/dev/null)" >&2
+        SBOM="$SHAPE_FREE"
+    fi
+fi
+
 # The AI usage a source scan records (bomlens:ai:usage: the models, AI services,
 # MCP servers and instruction files the code uses) is not measured here. None of
 # it is a package: a hosted model has no version or licence to carry, and an
@@ -212,7 +249,7 @@ SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 if jq -e '[(.components // [])[], (.services // [])[]]
           | any(type == "object" and any(.properties[]?; .name == "bomlens:ai:usage"))' "$SBOM" >/dev/null 2>&1; then
     AI_USAGE_FREE=$(mktemp)
-    trap 'rm -f "$AI_USAGE_FREE"' EXIT
+    trap 'rm -f "${SHAPE_FREE:-}" "$AI_USAGE_FREE"' EXIT
     if jq 'def aiu: type == "object" and any(.properties[]?; .name == "bomlens:ai:usage");
            ([(.components // [])[], (.services // [])[] | select(aiu) | .["bom-ref"] // empty]) as $gone
            | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
@@ -258,7 +295,7 @@ if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
                    or (any(.properties[]?; (.name == "bomlens:layerRoot" or .name == "bomlens:scan-target") and .value == "true")
                        and ((.components // []) | length) > 0)))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     # The newline keeps the call apart from a comment on the file's last line.
     if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
 sp_measured_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
@@ -290,7 +327,7 @@ case "${MODE:-}" in IMAGE|BINARY|FIRMWARE|MERGE) SCAN_TARGET_MARKS_TRUSTED=true 
 if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     if jq --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
@@ -545,8 +582,10 @@ cdx_checks() {
        --arg advre "$NS_ADV_PURL_TYPE_REGEX" \
        --arg advnsre "$NS_ADV_PURL_NS_REGEX" \
        --arg advtypes "$NS_ADVISORY_LABEL" \
-       --argjson structEdges "$STRUCTURE_DEP_EDGES" "
+       --argjson structEdges "$STRUCTURE_DEP_EDGES" \
+       --argjson shapeProblems "$SHAPE_PROBLEMS" "
     $PCT_DEF
+    $SHAPE_VIEW_DEF
     # A component made of several delivered files (a declared component with
     # more than one bomlens:artifact) carries the per-file fields, hashes
     # included, on its nested type \"file\" components, not on itself: it
@@ -650,6 +689,9 @@ cdx_checks() {
     | ((.compositions[0].aggregate // \"\")) as \$agg
     | (.metadata.timestamp // \"\") as \$ts
     | ((.metadata | objects | .component | objects) // {}) as \$top
+    | (if any(\$shapeProblems[]; .kind == \"metadata\") then \" (metadata is not an object; see document-shape)\"
+       elif any(\$shapeProblems[]; .kind == \"root\") then \" (metadata.component is not an object; see document-shape)\"
+       else \"\" end) as \$shape_root_why
     | (\$purl_tot - (\$miss_purl|length)) as \$purl_ok
     | ((if \$fp_exempt > 0 then \"; \(\$fp_exempt) first-party component(s) identified by supplier and SHA-512 instead\" else \"\" end)
       + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and file hash\" else \"\" end)
@@ -685,12 +727,28 @@ cdx_checks() {
         detail_ko:(if ((\$top.name//\"\")|length)==0 and ((\$top.version//\"\")|length)==0 then \"최상위 구성요소(metadata.component)에 이름과 버전이 없습니다\"
                    elif ((\$top.name//\"\")|length)==0 then \"최상위 구성요소에 이름이 없습니다(버전 \" + \$top.version + \")\"
                    elif ((\$top.version//\"\")|length)==0 then \"최상위 구성요소에 버전이 없습니다(이름 \" + \$top.name + \")\"
-                   else \"\" end),
+                   else \"\" end
+                   + (if any(\$shapeProblems[]; .kind == \"metadata\") then \" (metadata가 객체가 아닙니다. document-shape 참고)\"
+                      elif any(\$shapeProblems[]; .kind == \"root\") then \" (metadata.component가 객체가 아닙니다. document-shape 참고)\"
+                      else \"\" end)),
         detail:(if ((\$top.name//\"\")|length)==0 and ((\$top.version//\"\")|length)==0 then \"the top-level component has no name and no version (metadata.component)\"
                 elif ((\$top.name//\"\")|length)==0 then \"the top-level component has no name (version \" + \$top.version + \")\"
                 elif ((\$top.version//\"\")|length)==0 then \"the top-level component has no version (name \" + \$top.name + \")\"
                 else (\$top.name + \"@\" + \$top.version) end
-                + (if (\$top.name // \"\") as \$n | [\".\",\"..\",\"/\",\"/scan\"] | index(\$n) then \" (a fixed value, not a product name: change metadata.component.name)\" else \"\" end)), missing:[]},
+                + (if (\$top.name // \"\") as \$n | [\".\",\"..\",\"/\",\"/scan\"] | index(\$n) then \" (a fixed value, not a product name: change metadata.component.name)\" else \"\" end)
+                + \$shape_root_why), missing:[]},
+       # Values without the CycloneDX shape (received-shape.jq), read as
+       # missing by every other row. Under the submission profile the document
+       # fails; elsewhere the row warns.
+       {id:\"document-shape\", label:(if \$typeRequired then \"Document shape (CycloneDX objects and lists)\" else \"Document shape (CycloneDX objects and lists, advisory)\" end), required:\$typeRequired,
+        label_ko:(if \$typeRequired then \"문서 구조(CycloneDX 객체와 목록)\" else \"문서 구조(CycloneDX 객체와 목록, 권고)\" end),
+        status:(if (\$shapeProblems|length)==0 then \"pass\" elif \$typeRequired then \"fail\" else \"warn\" end),
+        detail:(if (\$shapeProblems|length)==0 then \"every value has its CycloneDX shape\" else shape_note_of(\$shapeProblems) end),
+        detail_ko:(if (\$shapeProblems|length)==0 then \"모든 값이 CycloneDX 구조를 따릅니다\"
+                   else \"CycloneDX 구조가 아닌 값 \" + (\$shapeProblems|length|tostring) + \"개를 빼고 읽었습니다. 위치: \"
+                        + ([\$shapeProblems[0:20][] | .path] | join(\", \"))
+                        + (if (\$shapeProblems|length) > 20 then \" 외 \" + (((\$shapeProblems|length) - 20)|tostring) + \"개\" else \"\" end) end),
+        missing:([\$shapeProblems[] | .path][0:\$cap])},
        # Nothing to measure is not a coverage failure, EXCEPT when the packages
        # went missing because this check stopped counting file components. A
        # binary scan that recovered only a file listing identified no package, and
@@ -2176,6 +2234,8 @@ if GUIDED=$(printf '%s' "$CHECKS" | jq -c --argjson skt "$([ "$CONFORMANCE_PROFI
                               "metadata.component.name과 metadata.component.version을 파일 이름({name}_{version}_bom.json)의 이름, 버전과 같게 맞춥니다. BomLens에서는 --project와 --version에 제품 이름과 버전을 넣어 다시 스캔하면 파일 이름과 최상위 구성요소에 같은 값이 들어갑니다. 파일 이름을 직접 바꾸지 않습니다."),
       "top-component": g("Set metadata.component.name and metadata.component.version to the product name and release version the SBOM describes.";
                          "metadata.component.name과 metadata.component.version에 SBOM이 설명하는 제품 이름과 릴리스 버전을 넣습니다."),
+      "document-shape": g("Write metadata and metadata.component as objects, every entry of components[] as a component object, and properties, licenses and hashes as lists of objects. The listed positions were read as missing; regenerate the SBOM with a CycloneDX generator or fix those values.";
+                          "metadata와 metadata.component는 객체로, components[]의 각 항목은 구성요소 객체로, properties·licenses·hashes는 객체 목록으로 씁니다. 나열한 위치의 값은 없는 것으로 읽었습니다. CycloneDX 생성 도구로 SBOM을 다시 만들거나 그 값을 고칩니다."),
       "name-version": g("Give every component a name and a version. A component whose version is unknown should be removed or its version looked up in the product build record; the affected components are named with this item.";
                         "모든 구성요소에 이름과 버전을 넣습니다. 버전을 모르는 구성요소는 빼거나 제품 빌드 기록에서 버전을 찾아 채웁니다. 이 항목에 적힌 구성요소가 고칠 대상입니다."),
       "purl": g("Give every component a package URL (purl) that includes its version, for example pkg:maven/org.example/lib@1.2.3. The affected components named with this item have none."

@@ -104,17 +104,17 @@ unreadable_sbom() { # <cond> -> emits and returns 0 when the SBOM cannot be read
 # Up to five "name@version" labels, for the detail column. The selector is one of
 # this file's own constants, never input.
 labels() { # <jq selector over .components[]>
-    jq -r '[ .components[]? | select('"$1"') | ((.name // "?") + "@" + (.version // "?")) ] | .[0:5] | join(", ")' "$SBOM" 2>/dev/null
+    jq -r '[ .components[]? | objects | select('"$1"') | ((.name // "?") + "@" + (.version // "?")) ] | .[0:5] | join(", ")' "$SBOM" 2>/dev/null
 }
 count_components() { # <jq selector> -> a number, or empty when jq failed
-    jq '[ .components[]? | select('"$1"') ] | length' "$SBOM" 2>/dev/null
+    jq '[ .components[]? | objects | select('"$1"') ] | length' "$SBOM" 2>/dev/null
 }
 is_number() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
 
 # A document-level status the pipeline stamped: the check did not run or failed.
 step_problem() { # <step label> <status property name or ""> -> prints why, if any
     jq -r --arg step "$1" --arg prop "$2" '
-        (.metadata.properties // []) as $p
+        ((.metadata | objects | .properties) // []) as $p
         | if ($prop != "") and ($p | any(.name == $prop)) then "the step recorded that it was unavailable"
           elif $p | any(.name == "bomlens:pipeline-step-failed" and .value == $step) then "the step failed during this scan"
           else empty end' "$SBOM" 2>/dev/null
@@ -199,7 +199,7 @@ judge_malicious() { # <cond>
 judge_license_conflict() { # <cond>
     local cond="$1" outbound total assessed count unknown problem
     unreadable_sbom "$cond" && return
-    outbound="$(jq -r '[ (.metadata.component.licenses // [])[] | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$SBOM" 2>/dev/null)"
+    outbound="$(jq -r '[ ((.metadata | objects | .component | objects | .licenses) // [])[] | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$SBOM" 2>/dev/null)"
     if [ -z "$outbound" ]; then
         emit unjudged "$cond" "the product's own license is not recorded in this SBOM's root component, so no conflict was assessed (--license records it for source and rootfs scans; a supplier SBOM has to carry it)"
         return

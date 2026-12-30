@@ -126,12 +126,12 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
   # SBOM (--analyze) is not trusted, and these strings reach a terminal and HTML.
   def clean($n): (tostring | gsub("\\p{Cc}"; " ") | .[0:$n]);
   def sentence: if test("[.!?]$") then . else . + "." end;
-  def prop($n): [(.metadata.properties // [])[]? | select(type == "object" and .name == $n) | .value | select(type == "string" and length > 0)];
+  def prop($n): [((.metadata | objects | .properties) // [])[]? | select(type == "object" and .name == $n) | .value | select(type == "string" and length > 0)];
   ($reg[0]) as $R
   # The scanned artifact an image, binary or firmware scan keeps under the
   # product root (vc_scan_target) is not a component found in it, and neither is
   # a project of a multi-ecosystem source tree (vc_source_project).
-  | ([ .components[]? | recurse(.components[]?) | select((vc_scan_target or vc_source_project) | not) ]) as $comps
+  | ([ .components[]? | objects | recurse(.components[]? | objects) | select((vc_scan_target or vc_source_project) | not) ]) as $comps
   | (prop("bomlens:sbom-empty-with-manifests") | first // null) as $empty
   | (prop("bomlens:sbom-empty-all-excluded") | first // null) as $allexcl
   | (prop("bomlens:sbom-tool-degraded") | first // null) as $degraded
@@ -143,11 +143,11 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
   | (prop("bomlens:resolution-hint")) as $hint_props
   | ([ ($R.resolutionHints // {}) | keys_unsorted[] | select(. as $k | $hint_props | index($k)) ]) as $hints
   | (([ prop("bomlens:lockfile-missing")[] | clean(200) ])
-       + (if any((.metadata.component.properties // [])[]?; .name == "bomlens:source:versionPinning" and .value == "unpinned")
+       + (if any(((.metadata | objects | .component | objects | .properties) // [])[]?; .name == "bomlens:source:versionPinning" and .value == "unpinned")
             and (prop("bomlens:lockfile-missing") | length == 0)
           then ["version ranges without a lock file"] else [] end)) as $nolock
   | (([ prop("bomlens:lockfile-missing")[] | clean(200) ])
-       + (if any((.metadata.component.properties // [])[]?; .name == "bomlens:source:versionPinning" and .value == "unpinned")
+       + (if any(((.metadata | objects | .component | objects | .properties) // [])[]?; .name == "bomlens:source:versionPinning" and .value == "unpinned")
             and (prop("bomlens:lockfile-missing") | length == 0)
           then ["락 파일 없이 버전 범위만 선언됨"] else [] end)) as $nolock_ko
   # The command that writes each missing lock file, for the fix sentence: the
@@ -155,7 +155,7 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
   # for version ranges without a lock file the package types the SBOM holds.
   | ($R.reasons["lockfile-missing"].lockCommands // {}) as $LC
   | ([ (prop("bomlens:lockfile-missing")[] | split("; ")[] | (capture(": no (?<l>[^ ]+)$").l // .)),
-       (if any((.metadata.component.properties // [])[]?; .name == "bomlens:source:versionPinning" and .value == "unpinned")
+       (if any(((.metadata | objects | .component | objects | .properties) // [])[]?; .name == "bomlens:source:versionPinning" and .value == "unpinned")
           then ($comps[] | (.purl // "") | strings | capture("^pkg:(?<t>[a-z]+)/").t) else empty end) ]
      | map($LC[.] // empty)
      | reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end)) as $lockcmds
@@ -170,7 +170,7 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
      else (prop("bomlens:vulnerability-check-failed") | first // null) end) as $vuln_failed
   | ([ $comps[] | select(vc_unsupported_ecosystem) | vc_purl_type ]
        | group_by(.) | map({ecosystem: .[0], count: length})) as $unsup
-  | ((.metadata.component.type // "") | IN("machine-learning-model", "data")) as $model_root
+  | (((.metadata | objects | .component | objects | .type) // "") | IN("machine-learning-model", "data")) as $model_root
   | ((prop("bomlens:sbom-supplied") | first // "") == "true" or $supplied_env == "true") as $supplied
   | ($empty != null and ($empty | split(",") | map(gsub("^\\s+|\\s+$"; "") | split("/") | last)
         | all(.[]; test("^(vcpkg\\.json|conanfile\\.(txt|py)|CMakeLists\\.txt)$")))) as $cpp_only

@@ -395,10 +395,10 @@ report_bom_facts() {
     # shellcheck disable=SC2016
     out="$(jq -r 'def s: if type == "string" or type == "number" then tostring else "" end
                          | gsub("[\u001f\r\n\t]"; " ");
-        [ (.metadata.component.version // "" | s),
-          ([.metadata.properties[]? | select(.name? == "bomlens:scanMode") | .value | s][0] // ""),
-          (.metadata.component.type // "" | s),
-          (if (.components | type) == "array" then (.components | length | tostring) else "" end)
+        [ ((.metadata | objects | .component | objects | .version) // "" | s),
+          ([(.metadata | objects | .properties[]?) | select(.name? == "bomlens:scanMode") | .value | s][0] // ""),
+          ((.metadata | objects | .component | objects | .type) // "" | s),
+          (if (.components | type) == "array" then (.components | map(objects) | length | tostring) else "" end)
         ] | join("\u001f")' "$1" 2>/dev/null)" || return 0
     # shellcheck disable=SC2034  # RB_* are read by the report scripts
     IFS=$'\x1f' read -r RB_VERSION RB_MODE RB_ROOTTYPE RB_NCOMP <<EOF

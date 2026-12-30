@@ -82,7 +82,7 @@ CONF_RESULT=$(jq -r '.result // "N/A"' "$CONF")
 LIC='{"total":0,"behavioral":0,"nonCommercial":0,"noDerivatives":0,"proprietary":0,"items":[]}'
 if [ -f "$BOM" ]; then
     LIC=$(jq -c '
-      [ .components[]?
+      [ .components[]? | objects
         | ((.properties // [])[]? | select(.name=="bomlens:licenseReview") | .value) as $flag
         | select($flag != null)
         | { name: (.name // "(unnamed)"),
@@ -111,7 +111,7 @@ ASSESS='{"disclaimer":"","disclaimer_ko":"","counts":{"ok":0,"conditional":0,"ca
 if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
     ASSESS=$(jq -c --slurpfile kb "$KBJ" '
       ($kb[0]) as $K
-      | [ ([.metadata.component // empty] + [.components[]?])[]
+      | [ ([.metadata | objects | .component | objects] + [.components[]? | objects])[]
           | select(.type == "machine-learning-model")
           | (.properties // []) as $p
           | ($p | map(select(.name == "bomlens:assessment:overall")) | (.[0].value // null)) as $ov

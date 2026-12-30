@@ -1064,7 +1064,7 @@ mark_compositions_aggregate() {
         SOURCE|POSTPROCESS)
             info=$(jq -r --arg labels "npm-production-set pip-install python-environment go-mod-tidy cargo-lockfile bundle-lock swift-package-resolve gradle-dependencies android-release-classpath composer-install composer-lock-committed dotnet-lock-committed" '
                 ($labels | split(" ")) as $known
-                | (.metadata.properties // []) as $props
+                | ((.metadata | objects | .properties) // []) as $props
                 | ([$props[] | select(.name=="bomlens:prep-step-applied") | .value]) as $applied
                 | ([$props[] | select(.name=="bomlens:pipeline-step-failed") | .value]) as $failed
                 # A Poetry project converted only in part (ranges and table
@@ -1106,7 +1106,7 @@ mark_compositions_aggregate() {
             # Container stores left out of a root filesystem
             # (bomlens:excluded-container-stores) are software this SBOM does
             # not list.
-            if jq -e '(.metadata.properties // []) | any((.name=="bomlens:pipeline-step-failed" and (.value=="firmware-packages" or .value=="firmware-extra-roots")) or .name=="bomlens:excluded-container-stores")' "$file" >/dev/null 2>&1; then
+            if jq -e '((.metadata | objects | .properties) // []) | any((.name=="bomlens:pipeline-step-failed" and (.value=="firmware-packages" or .value=="firmware-extra-roots")) or .name=="bomlens:excluded-container-stores")' "$file" >/dev/null 2>&1; then
                 aggregate="incomplete"
             else
                 aggregate="unknown"
@@ -1363,7 +1363,7 @@ case "$SCAN_MODE" in
         # source tree is an application-style root, so coerce non-source types
         # here while keeping cdxgen's own choice.
         if command -v jq >/dev/null 2>&1 && [ -f "$OUTPUT_FILE" ]; then
-            case "$(jq -r '.metadata.component.type // ""' "$OUTPUT_FILE" 2>/dev/null)" in
+            case "$(jq -r '(.metadata | objects | .component | objects | .type) // ""' "$OUTPUT_FILE" 2>/dev/null)" in
                 application|library|framework) ;;
                 *)
                     if jq '.metadata.component.type = "application"' "$OUTPUT_FILE" \
@@ -1775,7 +1775,7 @@ EOF
         # post-process record of the run that left it, not of stage 1.
         ER_STAGE1_DEGRADED=false
         if [ -s "$OUTPUT_FILE" ] && jq -e --arg pp "$ER_POSTPROCESS_STEPS" "$ER_JQ_POSTPROCESS"'
-               any(.metadata.properties[]?; (.name == "bomlens:pipeline-step-failed" and ((.value | strings | er_postprocess) | not))
+               any((.metadata | objects | .properties[]?); (.name == "bomlens:pipeline-step-failed" and ((.value | strings | er_postprocess) | not))
                    or .name == "bomlens:sbom-tool-degraded")' \
                "$OUTPUT_FILE" >/dev/null 2>&1; then
             ER_STAGE1_DEGRADED=true
@@ -2006,20 +2006,20 @@ rm -f "$(dirname "$OUTPUT_FILE")"/.sbom-xml.*.json* "$(dirname "$OUT_PREFIX")"/.
 if [ ! -s "$OUTPUT_FILE" ]; then echo "[ERROR] SBOM file is empty: $OUTPUT_FILE" >&2; exit 1; fi
 echo "[INFO] SBOM ready: $OUTPUT_FILE"
 _gen_count="$(jq '[.components[]?] | length' "$OUTPUT_FILE" 2>/dev/null || echo 0)"
-_gen_degraded="$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:sbom-tool-degraded") | .value] | first // empty' "$OUTPUT_FILE" 2>/dev/null)"
+_gen_degraded="$(jq -r '[(.metadata | objects | .properties[]?) | select(.name == "bomlens:sbom-tool-degraded") | .value] | first // empty' "$OUTPUT_FILE" 2>/dev/null)"
 # A Poetry project with no poetry.lock is scanned from its exact pins only
 # (build-prep.sh); when it also has ranged or table dependencies those are not
 # in the SBOM, which is a partial result and is recorded as one.
 _gen_poetry_partial=""; _gen_poetry_graph_failed=""
 case "$SCAN_MODE" in SOURCE|POSTPROCESS)
-_gen_poetry_partial="$(jq -r 'any(.metadata.properties[]?; .name == "bomlens:prep-step-applied" and .value == "poetry-requirements-partial")' "$OUTPUT_FILE" 2>/dev/null)"
+_gen_poetry_partial="$(jq -r 'any((.metadata | objects | .properties[]?); .name == "bomlens:prep-step-applied" and .value == "poetry-requirements-partial")' "$OUTPUT_FILE" 2>/dev/null)"
 # The pins' own dependencies are resolved by a second cdxgen run
 # (poetry-graph); when it failed (no network, for one) they are missing too.
-_gen_poetry_graph_failed="$(jq -r 'any(.metadata.properties[]?; .name == "bomlens:pipeline-step-failed" and .value == "poetry-graph")' "$OUTPUT_FILE" 2>/dev/null)"
+_gen_poetry_graph_failed="$(jq -r 'any((.metadata | objects | .properties[]?); .name == "bomlens:pipeline-step-failed" and .value == "poetry-graph")' "$OUTPUT_FILE" 2>/dev/null)"
 ;; esac
 # A package cdxgen saw but could not name (build-prep.sh drops it): said in
 # generate's detail and counted as unresolved, whatever the status.
-_gen_unnamed="$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:unnamed-packages-dropped") | .value] | first // empty' "$OUTPUT_FILE" 2>/dev/null)"
+_gen_unnamed="$(jq -r '[(.metadata | objects | .properties[]?) | select(.name == "bomlens:unnamed-packages-dropped") | .value] | first // empty' "$OUTPUT_FILE" 2>/dev/null)"
 case "$_gen_unnamed" in ''|*[!0-9]*) _gen_unnamed="" ;; esac
 _gen_counts="{\"components\":${_gen_count:-0}${_gen_unnamed:+,\"unresolved\":$_gen_unnamed}}"
 _gen_unnamed_detail="${_gen_unnamed:+$_gen_unnamed package(s) cdxgen could not name were left out (pkg:pypi/unknown@latest)}"
@@ -2085,7 +2085,7 @@ warn_empty_sbom() {
             echo "[WARN] SBOM has 0 components — the scan may have found nothing (missing lockfile or empty source)." >&2
             # The npm production set was resolved, so the project declares no
             # runtime dependencies; its development-only ones are left out.
-            if jq -e '(.metadata.properties // []) | any(.name == "bomlens:prep-step-applied" and .value == "npm-production-set") and (any(.name == "bomlens:pipeline-step-failed" and .value == "npm-production-set") | not)' "$OUTPUT_FILE" >/dev/null 2>&1; then
+            if jq -e '((.metadata | objects | .properties) // []) | any(.name == "bomlens:prep-step-applied" and .value == "npm-production-set") and (any(.name == "bomlens:pipeline-step-failed" and .value == "npm-production-set") | not)' "$OUTPUT_FILE" >/dev/null 2>&1; then
                 echo "       The lock file was read: this project has no runtime dependencies, and its development-only dependencies are left out."
                 echo "       Set BOMLENS_INCLUDE_DEV_DEPENDENCIES=1 to list them as well."
             fi
@@ -2182,7 +2182,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ -d "$CATALOG_SRC" ] && [ -f "$OUTPUT_FILE" ]
     # manifest-only read, or a Gradle step failed. A wrapper that ran fine
     # (a custom image, a newer JDK) leaves the result as it is.
     if [ -n "$ANDROID_WRAPPER_JDK_BAD" ] \
-       && jq -e '(.metadata.properties // []) | any((.name == "bomlens:sbom-tool-degraded") or (.name == "bomlens:pipeline-step-failed" and (.value == "gradle-dependencies" or .value == "gradle-packages" or .value == "android-release-classpath")))' "$OUTPUT_FILE" >/dev/null 2>&1; then
+       && jq -e '((.metadata | objects | .properties) // []) | any((.name == "bomlens:sbom-tool-degraded") or (.name == "bomlens:pipeline-step-failed" and (.value == "gradle-dependencies" or .value == "gradle-packages" or .value == "android-release-classpath")))' "$OUTPUT_FILE" >/dev/null 2>&1; then
         mark_pipeline_warning "$OUTPUT_FILE" "gradle-wrapper-jdk"
     fi
 fi
@@ -2200,7 +2200,7 @@ fi
 # ========================================================
 if [ "$SOURCE_SCAN" = "true" ] && [ -d "$CATALOG_SRC" ] && [ -f "$OUTPUT_FILE" ] \
    && ls "$CATALOG_SRC"/gradle/*.versions.toml >/dev/null 2>&1 \
-   && jq -e '(.metadata.properties // []) | any(.name == "bomlens:sbom-tool-degraded")' "$OUTPUT_FILE" >/dev/null 2>&1 \
+   && jq -e '((.metadata | objects | .properties) // []) | any(.name == "bomlens:sbom-tool-degraded")' "$OUTPUT_FILE" >/dev/null 2>&1 \
    && ! jq -e 'any(.components[]?; (.properties // []) | any(.name == "bomlens:source" and .value == "version-catalog"))' "$OUTPUT_FILE" >/dev/null 2>&1; then
     CATALOG_SBOM="${OUT_PREFIX}_version-catalog.cdx.json"
     if bash "$LIBDIR/gradle-version-catalog.sh" "$CATALOG_SRC" "$CATALOG_SBOM" "$PROJECT_VERSION"; then
@@ -2454,7 +2454,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ -d "${SOURCE_ROOT:-/src}" ] \
     elif [ -n "$_empty_manifests" ]; then
         # Components build-prep left out on purpose (development-only, or modules
         # that are not deployed): the dependencies were resolved, then dropped.
-        _empty_excluded="$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:excluded-components") | .value | strings | select(length > 0)] | first // ""' "$OUTPUT_FILE" 2>/dev/null)"
+        _empty_excluded="$(jq -r '[(.metadata | objects | .properties[]?) | select(.name == "bomlens:excluded-components") | .value | strings | select(length > 0)] | first // ""' "$OUTPUT_FILE" 2>/dev/null)"
         if [ -n "$_empty_excluded" ]; then
             echo "[WARN] every dependency the source declares ($_empty_manifests) was left out as development-only or not deployed, so the SBOM has no components. List them with BOMLENS_INCLUDE_DEV_DEPENDENCIES=1 (left out: $_empty_excluded)." >&2
             mark_document_status "$OUTPUT_FILE" "bomlens:sbom-empty-all-excluded" "$_empty_manifests"
@@ -2464,7 +2464,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ -d "${SOURCE_ROOT:-/src}" ] \
             mark_document_status "$OUTPUT_FILE" "bomlens:sbom-empty-with-manifests" "$_empty_manifests"
             # The resolver steps that failed, which are most often why (a Gradle
             # or pip step that could not run), from the SBOM build-prep stamped.
-            _empty_failed="$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed") | .value] | unique | join(", ")' "$OUTPUT_FILE" 2>/dev/null)"
+            _empty_failed="$(jq -r '[(.metadata | objects | .properties[]?) | select(.name == "bomlens:pipeline-step-failed") | .value] | unique | join(", ")' "$OUTPUT_FILE" 2>/dev/null)"
             er_record generate degraded no_components "manifests found: $_empty_manifests${_empty_failed:+; steps that failed: $_empty_failed}" "" "" "{\"components\":0}"
         fi
     fi
@@ -2478,7 +2478,7 @@ fi
 # MERGE) carries the record of its own run and is not read.
 # ========================================================
 if [ "$SCAN_MODE" != "ANALYZE" ] && [ "$SCAN_MODE" != "MERGE" ] \
-   && jq -e 'any(.metadata.properties[]?; .name == "bomlens:pipeline-step-failed" and .value == "gradle-packages")' "$OUTPUT_FILE" >/dev/null 2>&1; then
+   && jq -e 'any((.metadata | objects | .properties[]?); .name == "bomlens:pipeline-step-failed" and .value == "gradle-packages")' "$OUTPUT_FILE" >/dev/null 2>&1; then
     echo "[WARN] the Gradle build declares dependencies but cdxgen resolved no Gradle package, so the SBOM lacks them. Run './gradlew dependencies' for each subproject to see what Gradle reports." >&2
 fi
 
@@ -2600,7 +2600,7 @@ esac
 # dependency edges. A Go binary's standard library (syft, with a purl) stays.
 case "$SCAN_MODE" in
     SOURCE|POSTPROCESS)
-        if jq -e '[(.components[]?, .metadata.component.components[]?) | recurse(.components[]?) | .["bom-ref"]? | strings | select(startswith("pkg:golang/stdlib@"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+        if jq -e '[(.components[]?, (.metadata | objects | .component | objects | .components[]?)) | objects | recurse(.components[]? | objects) | .["bom-ref"]? | strings | select(startswith("pkg:golang/stdlib@"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
             _gss_tmp="$OUTPUT_FILE.gostdlib.tmp"
             if jq -f "$LIBDIR/drop-go-source-stdlib.jq" "$OUTPUT_FILE" > "$_gss_tmp" 2>/dev/null; then
                 mv "$_gss_tmp" "$OUTPUT_FILE"
@@ -2623,7 +2623,7 @@ esac
 # before normalize and the conformance check.
 case "$SCAN_MODE" in
     SOURCE|POSTPROCESS|IMAGE|BINARY|ROOTFS|FIRMWARE)
-        if jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/"; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+        if jq -e '[.components[]? | objects | recurse(.components[]? | objects) | .purl? | strings | select(test("^pkg:golang/"; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
             _go_args=()
             [ "$SCAN_MODE" = BINARY ] && _go_args=(--binary)
             if ! python3 "$LIBDIR/go-components.py" "${_go_args[@]}" "$OUTPUT_FILE"; then
@@ -3076,7 +3076,7 @@ case "$_upstream_mode" in
         # upstream purl from the same table, and one component per folder
         # (vendored-upstream.py). Only components cdxgen marked vendored.
         if [ "${ENRICH_UPSTREAM_PURL:-true}" != "false" ] \
-           && jq -e 'any(.components[]?; any(.properties[]?; .name == "cdx:vendored" and .value == "true"))' "$OUTPUT_FILE" >/dev/null 2>&1; then
+           && jq -e 'any(.components[]? | objects; any(.properties[]?; .name == "cdx:vendored" and .value == "true"))' "$OUTPUT_FILE" >/dev/null 2>&1; then
             run_optional_step vendored-upstream python3 "$LIBDIR/vendored-upstream.py" "$OUTPUT_FILE"
         fi
         ;;
@@ -3217,7 +3217,7 @@ if [ "${MODEL_RESOLVE:-false}" = "true" ] && { [ "$SCAN_MODE" = "SOURCE" ] || [ 
     _rm_files=()
     [ -z "${MODEL_SBOM_FILES:-}" ] || read -r -a _rm_files <<< "$MODEL_SBOM_FILES"
     run_optional_step resolve-models python3 "$LIBDIR/resolve-models.py" "$OUTPUT_FILE" ${_rm_files[@]+"${_rm_files[@]}"}
-    if jq -e 'any(.components[]?; any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface"))' "$OUTPUT_FILE" >/dev/null 2>&1; then
+    if jq -e 'any(.components[]? | objects; any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface"))' "$OUTPUT_FILE" >/dev/null 2>&1; then
         RESOLVED_MODELS=true
     fi
 fi
@@ -3292,7 +3292,7 @@ fi
 # later (NOTICE, the security scan, the risk report) can change either, and
 # refresh_conformance then writes both again.
 conformance_facts() {
-    jq -c '[(.metadata.properties // [])[]? | select(type == "object"
+    jq -c '[((.metadata | objects | .properties) // [])[]? | select(type == "object"
              and (.name == "bomlens:pipeline-step-failed" or .name == "bomlens:vulnerability-check-failed"))
            | [.name, .value]]' "$OUTPUT_FILE" 2>/dev/null || true
 }
@@ -3310,7 +3310,7 @@ refresh_conformance() {
     [ "$facts" != "$CONFORMANCE_FACTS" ] || return 0
     CONFORMANCE_FACTS="$facts"
     if [ "$CONFORMANCE_SUPPLIED" = true ]; then
-        vc="$(jq -r '[(.metadata.properties // [])[]? | select(.name? == "bomlens:vulnerability-check-failed") | .value | strings][0] // empty' "$OUTPUT_FILE" 2>/dev/null)" || vc=""
+        vc="$(jq -r '[((.metadata | objects | .properties) // [])[]? | select(.name? == "bomlens:vulnerability-check-failed") | .value | strings][0] // empty' "$OUTPUT_FILE" 2>/dev/null)" || vc=""
     fi
     (
         [ -z "$CONFORMANCE_RUN_MODE" ] || export MODE="$CONFORMANCE_RUN_MODE"
@@ -3797,7 +3797,7 @@ if [ "${GENERATE_SECURITY:-false}" != "true" ] || [ "${BOMLENS_GO_VULNDB:-true}"
     er_record go-vulndb disabled
 elif [ "$_trivy_db_ready" != true ]; then
     er_record go-vulndb skipped no_input "the security scan did not run"
-elif ! jq -e '[.components[]? | recurse(.components[]?) | .purl? | strings | select(test("^pkg:golang/[^@]+@."; "i") or test("^pkg:github/golang/go@go."; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
+elif ! jq -e '[.components[]? | objects | recurse(.components[]? | objects) | .purl? | strings | select(test("^pkg:golang/[^@]+@."; "i") or test("^pkg:github/golang/go@go."; "i"))] | length > 0' "$OUTPUT_FILE" >/dev/null 2>&1; then
     # The standard library is written as pkg:github/golang/go (go-components.py)
     # and is matched as stdlib all the same.
     er_record go-vulndb skipped no_input "no Go module (pkg:golang) in the SBOM"

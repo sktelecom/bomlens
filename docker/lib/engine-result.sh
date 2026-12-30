@@ -310,7 +310,7 @@ er_finish() {
 
     # Outcomes only visible after the fact, read from what the steps left behind.
     local props=""
-    [ -n "$bom" ] && [ -f "$bom" ] && props="$(jq -c '[.metadata.properties[]? | .name]' "$bom" 2>/dev/null)"
+    [ -n "$bom" ] && [ -f "$bom" ] && props="$(jq -c '[(.metadata | objects | .properties[]?) | .name]' "$bom" 2>/dev/null)"
     [ -n "$props" ] || props="[]"
     # Steps that failed while the SBOM was generated (a firmware syft pass, a
     # resolver in build-prep.sh) are recorded only in the SBOM, as
@@ -322,9 +322,9 @@ er_finish() {
     case "${SCAN_MODE:-}" in ANALYZE|MERGE) ;; *)
         if [ -n "$bom" ] && [ -f "$bom" ]; then
             gen_failed="$(jq -c --arg pp "$ER_POSTPROCESS_STEPS" "$ER_JQ_POSTPROCESS"'
-                [.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed") | .value | strings
+                [(.metadata | objects | .properties[]?) | select(.name == "bomlens:pipeline-step-failed") | .value | strings
                  | select(er_postprocess | not)] | unique' "$bom" 2>/dev/null)"
-            gen_tool="$(jq -r '[.metadata.properties[]? | select(.name == "bomlens:sbom-tool-degraded") | .value | strings] | first // empty' "$bom" 2>/dev/null)"
+            gen_tool="$(jq -r '[(.metadata | objects | .properties[]?) | select(.name == "bomlens:sbom-tool-degraded") | .value | strings] | first // empty' "$bom" 2>/dev/null)"
         fi ;;
     esac
     [ -n "$gen_failed" ] || gen_failed="[]"
@@ -396,7 +396,7 @@ er_finish() {
 
     # Tool versions: the generator recorded in the SBOM, then the bundled tools.
     local tools="{}"
-    [ -n "$bom" ] && [ -f "$bom" ] && tools="$(jq -c '[(.metadata.tools // [] | if type == "object" then .components[]? else .[]? end)
+    [ -n "$bom" ] && [ -f "$bom" ] && tools="$(jq -c '[((.metadata | objects | .tools) // [] | if type == "object" then .components[]? else .[]? end)
         | objects | select(.name and .version and .name != "BomLens") | {key:.name, value:(.version|tostring)}] | from_entries' "$bom" 2>/dev/null)"
     [ -n "$tools" ] || tools="{}"
     [ -n "${BOMLENS_SYFT_VERSION:-}" ] && tools="$(jq -c --arg v "${BOMLENS_SYFT_VERSION#v}" '. + {syft:$v}' <<<"$tools")"
