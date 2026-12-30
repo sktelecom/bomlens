@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.3] - 2026-12-30
+
+### Upgrade note
+
+- An SBOM made by scanning a server that runs containers as a root filesystem (`--ui --mount /`) listed the packages of its container stores as the server's own. Scan such servers again. To read the stores as part of the root, as before, set `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`.
+- A source scan of a folder that holds projects of more than one ecosystem now has a product root (`bomlens-root:<project>@<version>`) that depends on each project root. A consumer that read the first project's root as the document root should read `metadata.component` instead.
+
 ### Fixed
 
 - A root filesystem scan (`--ui --mount /`, or a directory scanned as a root filesystem) leaves out the container stores in it that hold images, containers, guests or build snapshots (Docker, containerd, Podman and CRI-O, Kubernetes, LXC, LXD, Incus, systemd-nspawn and BuildKit, rootless stores, and a data-root or graphroot the root's own configuration names; the full list is under `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES` in [the image reference](docs/reference/docker-image.md#environment-variables)). Their packages used to be listed as the root's own, with the root's distro. The stores left out are named in a warning and in `bomlens:excluded-container-stores`, the result is graded partial (`container-stores-excluded`) and the dependency graph is declared incomplete. A store that is missing or holds no such content is not reported, and a store reached through a symbolic link is left out at its real path (a store in a home folder, whether built in, configured under `/home/<name>` or made with `$HOME`, only when that path stays in the same home; a path made with `$USER` or `$UID` only when no link is on its way; a folder a link inside a store leads to only when it lies in another store left out). A scan pointed at a store or a folder inside one (an image layer) reads it as before. `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1` (or `true`, `yes`) reads the stores as part of the root; to list the images a device ships, scan each image and combine the SBOMs with `--merge`.
@@ -1831,7 +1838,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.2...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.3...HEAD
+[v1.19.3]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.3
 [v1.19.2]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.2
 [v1.19.1]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.1
 [v1.19.0]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.0
