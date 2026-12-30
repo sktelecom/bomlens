@@ -503,7 +503,7 @@ jq '.metadata.component = {type: "container", name: "demo", version: "1.0", "bom
     | .components = [{type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
                       properties: [{name: "bomlens:scan-target", value: "true"}]}] + .components
     | .dependencies = [{ref: "bomlens-root:demo@1.0", dependsOn: ["img"]}]' "$WORK/gc.json" > "$WORK/sec-view/demo_1.0_bom.json"
-( cd "$WORK/sec-view" && PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
+( cd "$WORK/sec-view" && MODE=IMAGE PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
     bash "$LIB/scan-security.sh" demo_1.0_bom.json "$WORK/sec-view/demo_1.0" demo ) > "$WORK/sec-view.log" 2>&1
 jq -e '(.metadata.component | .name == "alpine" and .purl == "pkg:oci/alpine@sha256%3Aabc" and (has("properties") | not))
        and ([.components[] | select(.name == "alpine")] | length == 0)
@@ -519,6 +519,16 @@ jq -e '([.Results[].Vulnerabilities[] | select(.VulnerabilityID == "CVE-2099-100
     && pass "Trivy's stdlib finding is written back as pkg:github/golang/go@go1.21.3, matched once with the Go database; the delivered SBOM is unchanged" \
     || fail "written back: $(jq -c '[.Results[].Vulnerabilities[] | [.PkgName, .VulnerabilityID, .PkgIdentifier.PURL]]' "$SV" 2>&1)"
 
+# In a received SBOM (ANALYZE) the scan-target mark is not this run's, so the
+# marked component is not put back as Trivy's root.
+mkdir -p "$WORK/sec-ana"
+cp "$WORK/sec-view/demo_1.0_bom.json" "$WORK/sec-ana/demo_1.0_bom.json"
+( cd "$WORK/sec-ana" && MODE=ANALYZE PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
+    bash "$LIB/scan-security.sh" demo_1.0_bom.json "$WORK/sec-ana/demo_1.0" demo ) > "$WORK/sec-ana.log" 2>&1
+jq -e '.metadata.component.name == "demo" and ([.components[] | select(.name == "alpine")] | length == 1)' "$WORK/trivy-input.json" >/dev/null 2>&1 \
+    && pass "Trivy's copy of a received SBOM keeps its root: a scan-target mark is not honoured under ANALYZE" \
+    || fail "ANALYZE Trivy input: $(jq -c '.metadata.component' "$WORK/trivy-input.json" 2>&1)"
+
 # A firmware scan keeps the firmware file as type file; Trivy's copy gets the
 # firmware type back from the root, as the scanner wrote it.
 mkdir -p "$WORK/sec-fw"
@@ -526,7 +536,7 @@ jq '.metadata.component = {type: "firmware", name: "demo", version: "1.0", "bom-
     | .components = [{type: "file", name: "rootfs.squashfs", version: "1.0.0", "bom-ref": "fw",
                       properties: [{name: "bomlens:scan-target", value: "true"}]}] + .components
     | .dependencies = [{ref: "bomlens-root:demo@1.0", dependsOn: ["fw"]}]' "$WORK/gc.json" > "$WORK/sec-fw/demo_1.0_bom.json"
-( cd "$WORK/sec-fw" && PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
+( cd "$WORK/sec-fw" && MODE=FIRMWARE PATH="$WORK/bin2:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB_PATH="$WORK/vulndb.zip" \
     bash "$LIB/scan-security.sh" demo_1.0_bom.json "$WORK/sec-fw/demo_1.0" demo ) > "$WORK/sec-fw.log" 2>&1
 jq -e '.metadata.component | .type == "firmware" and .name == "rootfs.squashfs"' "$WORK/trivy-input.json" >/dev/null 2>&1 \
     && pass "Trivy's copy of a firmware scan: the firmware file is the root again, of type firmware" \

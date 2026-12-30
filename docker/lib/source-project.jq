@@ -59,12 +59,27 @@ def sp_is_unhonoured_layer_root:
   type == "object" and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
   and (sp_marks_merge | not);
 
+# Whether this run wrote the scan-target marks in the document: an image,
+# binary or firmware scan (stamp-metadata.sh --keep-target), or a merge, whose
+# merge-layers.py keeps the mark only on the target each input root depends on.
+# The mode is the run's, never read from the document.
+def sp_marks_target:
+  ($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE");
+
 # The scanned artifact an image, binary or firmware scan keeps under its root
 # (stamp-metadata.sh --keep-target). Only artifact types, so a library cannot
-# be taken out by marking it.
+# be taken out by marking it, and only in a run that wrote the mark.
 def sp_is_scan_target:
   type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+  and sp_marks_target;
+
+# A component marked bomlens:scan-target in a run that did not write the mark
+# (ANALYZE, a source scan, an upload): not a part, measured, listed and checked
+# as any component, and what is nested in it is listed after it (sp_hoist).
+def sp_is_unhonoured_scan_target:
+  type == "object" and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+  and (sp_marks_target | not);
 
 # Whether a document is a merge into a product: a layer root at any depth.
 # (merge-layers.py marks no other document.)
@@ -105,7 +120,8 @@ def sp_flat($inpart): sp_flat($inpart; false);
 # listed.
 def sp_hoist($inpart):
   [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | sp_hoist($m))[]
-           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root)
+           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root
+                or sp_is_unhonoured_scan_target)
                 and (.components | type) == "array"
            then (del(.components)), (.components | sp_hoist(false))[]
            elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)

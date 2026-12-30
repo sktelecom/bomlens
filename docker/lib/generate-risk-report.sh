@@ -227,7 +227,8 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # review, and its license is the one that matters most: a model with no
 # dependent datasets has no other component at all, and read as 0 licenses.
 # The scanned image, file or firmware an image, binary or firmware scan keeps
-# under the product root (bomlens:scan-target) is that project too, and so are
+# under the product root (bomlens:scan-target, in a run that wrote the mark:
+# sp_marks_target) is that project too, and so are
 # the projects of a multi-ecosystem source tree (bomlens:source-project, in this
 # run's own source scan: sp_marks_trusted). The
 # root a merge keeps for each SBOM it combined (bomlens:layerRoot) is
@@ -250,7 +251,8 @@ LIC_SUBJECTS="$SP_DEF
                                          or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
                                              and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS"))
                                          or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) | not) ])'
+                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                                             and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")))) | not) ])'
 LIC_CLASS='null'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
    && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then

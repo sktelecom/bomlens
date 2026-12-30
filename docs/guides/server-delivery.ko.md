@@ -121,7 +121,7 @@ $SBOM --project mms-relay-server --version 1.0.0 \
 
 제품이 애플리케이션이 아니라 장비라면 `--merge-type device`(또는 `firmware`, `operating-system`)를 붙입니다. `--merge-root <파일>`은 제품이 specVersion과 루트 컴포넌트를 물려받을 입력 하나를 지정합니다(예: ML-BOM의 1.7과 모델 카드). `--merge` 파일 중 하나여야 합니다.
 
-제출 프로필은 병합본에서도 purl이 없는 자체개발 컴포넌트와 벤더 컴포넌트를 PURL 항목에서 뺍니다. 컴포넌트에 `bomlens:origin`, 공급자, SHA-512가 남아 있어야 하며, 자체 파일이 없는 라이브러리와 프레임워크는 SHA-512 대신 버전이 있어야 합니다([자체개발 구성요소에 purl이 필요 없는 경우](declared-components.ko.md#자체개발-구성요소에-purl이-필요-없는-경우) 참고). 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)에도 purl이 필요 없습니다. SHA-256만으로 인정된 Yocto 벤더 컴포넌트는 병합본에서 SHA-512나 purl이 필요하므로, Yocto SBOM은 합치지 말고 따로 제출합니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
+제출 프로필은 병합본에서도 purl이 없는 자체개발 컴포넌트와 벤더 컴포넌트를 PURL 항목에서 뺍니다. 컴포넌트에 `bomlens:origin`, 공급자, SHA-512가 남아 있어야 하며, 자체 파일이 없는 라이브러리와 프레임워크는 SHA-512 대신 버전이 있어야 합니다([자체개발 구성요소에 purl이 필요 없는 경우](declared-components.ko.md#자체개발-구성요소에-purl이-필요-없는-경우) 참고). 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)은 그 항목을 만든 `--merge` 실행에서만 purl이 필요 없습니다. 병합 파일을 `--analyze`로 검사하는 수신자는 이 항목을 패키지로 읽고 제외하지 않습니다. 그러니 병합하기 전에 입력 SBOM마다 루트(`metadata.component`)에 purl과 버전을 넣거나, 입력 SBOM을 하나씩 제출합니다. 병합 실행이 이 항목을 제외했다면 로그와 권고 행에 이 내용을 알립니다. SHA-256만으로 인정된 Yocto 벤더 컴포넌트는 병합본에서 SHA-512나 purl이 필요하므로, Yocto SBOM은 합치지 말고 따로 제출합니다. 제품이 리눅스 장비라면 납품하는 루트 파일시스템을 선언 파일과 함께 한 번에 스캔합니다([리눅스 장비 SBOM 가이드](linux-device.ko.md) 참고).
 
 ## 서버 SBOM이 불완전해지는 경우
 

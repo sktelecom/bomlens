@@ -2930,6 +2930,11 @@ SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks"
 # The input roots of a merge (bomlens:layerRoot) are the engine's own only in a
 # run recorded as a merge (sp_marks_merge in docker/lib/source-project.jq).
 LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks"
+# The scanned artifact under the product root (bomlens:scan-target) is the
+# engine's own only in a run recorded as an image, binary or firmware scan, or
+# a merge (sp_marks_target in docker/lib/source-project.jq).
+_TARGET_MARK_MODES = ("IMAGE", "BINARY", "FIRMWARE", "MERGE")
+TARGET_MARKS_HEADER = "X-BomLens-Target-Marks"
 
 
 def _scan_mode(run_id):
@@ -2962,14 +2967,17 @@ def _source_marks_trusted(run_id):
 
 def _untrusted_marks(run_id):
     """The marks in a run's SBOM that are not the engine's own, by the run's
-    recorded mode: bomlens:source-project outside a source scan, and
-    bomlens:layerRoot outside a merge."""
+    recorded mode: bomlens:source-project outside a source scan,
+    bomlens:layerRoot outside a merge, and bomlens:scan-target outside an
+    image, binary or firmware scan or a merge."""
     mode = _scan_mode(run_id)
     names = []
     if mode not in _SOURCE_MARK_MODES:
         names.append("bomlens:source-project")
     if mode != "MERGE":
         names.append("bomlens:layerRoot")
+    if mode not in _TARGET_MARK_MODES:
+        names.append("bomlens:scan-target")
     return tuple(names)
 
 
@@ -2977,7 +2985,8 @@ def _set_aside_untrusted_marks(data, names):
     """In a document read for a run, a component carrying a mark the run did
     not write (`names`, _untrusted_marks) is not a part: the mark is dropped
     and what is nested in it is listed after it (sp_is_unhonoured_project,
-    sp_is_unhonoured_layer_root and sp_hoist in docker/lib/source-project.jq),
+    sp_is_unhonoured_layer_root, sp_is_unhonoured_scan_target and sp_hoist in
+    docker/lib/source-project.jq),
     so it is counted, listed and checked as any component and hides nothing.
     Changes this parsed copy only, never the file."""
     if not names or not isinstance(data, dict) or not isinstance(data.get("components"), list):
@@ -9472,16 +9481,18 @@ class Handler(BaseHTTPRequestHandler):
         else:
             ctype = "text/plain; charset=utf-8"
         headers = ()
-        # Whether the web UI may read the bomlens:source-project and
-        # bomlens:layerRoot marks of this SBOM (sbomGraph.ts loadSbom): only
-        # when the run's recorded mode is a source scan, or a merge, never from
-        # the file itself.
+        # Whether the web UI may read the bomlens:source-project,
+        # bomlens:layerRoot and bomlens:scan-target marks of this SBOM
+        # (sbomGraph.ts loadSbom): only when the run's recorded mode wrote
+        # them, never from the file itself.
         if name.endswith(("_bom.json", "_bom.reviewed.json")):
             untrusted = _untrusted_marks(rid)
             headers = ((SOURCE_MARKS_HEADER,
                         "untrusted" if "bomlens:source-project" in untrusted else "trusted"),
                        (LAYER_MARKS_HEADER,
-                        "untrusted" if "bomlens:layerRoot" in untrusted else "trusted"))
+                        "untrusted" if "bomlens:layerRoot" in untrusted else "trusted"),
+                       (TARGET_MARKS_HEADER,
+                        "untrusted" if "bomlens:scan-target" in untrusted else "trusted"))
         # The review page is built from what the match service returned and quotes
         # the sources: it runs in its own origin, with no way to call this server.
         if path.endswith(("_vendored_review.html", "_vendored_review.ko.html")):

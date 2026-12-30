@@ -159,7 +159,7 @@ $SBOM --project telcod --version 3.2.1 --target ./telcod-src \
 
 선언 파일과 함께 납품 파일시스템을 한 번 스캔하는 방식을 권장합니다. 그 SBOM 하나에 패키지, 커널, 자체 프로그램, 그 안의 오픈소스, 이들 사이의 연결이 모두 들어갑니다.
 
-층마다 SBOM을 따로 만든 경우에는 `--merge`로 제품 SBOM 하나로 합칠 수 있습니다. 장비라면 `--merge-type device`를 더합니다([선택: 단일 SBOM으로 병합](server-delivery.ko.md#선택-단일-sbom으로-병합)). `skt-submission`에서는 병합한 SBOM에서도 자체 프로그램에 purl이 필요 없습니다. `bomlens:origin`, 공급자, SHA-512가 남아 있고 purl이 없어야 합니다. 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)에도 purl이 필요 없습니다.
+층마다 SBOM을 따로 만든 경우에는 `--merge`로 제품 SBOM 하나로 합칠 수 있습니다. 장비라면 `--merge-type device`를 더합니다([선택: 단일 SBOM으로 병합](server-delivery.ko.md#선택-단일-sbom으로-병합)). `skt-submission`에서는 병합한 SBOM에서도 자체 프로그램에 purl이 필요 없습니다. `bomlens:origin`, 공급자, SHA-512가 남아 있고 purl이 없어야 합니다. 입력 SBOM마다 하나씩 남는 층 항목(`bomlens:layerRoot`)은 병합 실행에서만 purl이 필요 없습니다. 병합 파일을 `--analyze`로 검사하는 수신자는 이 항목을 패키지로 읽으므로, 입력 SBOM의 루트마다 purl과 버전을 넣거나 입력 SBOM을 하나씩 제출합니다.
 
 ## 한계
 

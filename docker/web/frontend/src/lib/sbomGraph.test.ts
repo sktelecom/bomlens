@@ -921,4 +921,33 @@ describe("loadSbom", () => {
     }
     vi.unstubAllGlobals();
   });
+
+  it("keeps the scan-target marks only when the server says the run wrote them", async () => {
+    const st = () => ({
+      metadata: { component: { "bom-ref": "root", name: "prod", type: "application" } },
+      components: [
+        { "bom-ref": "evilapp", name: "evilapp", type: "firmware",
+          properties: [{ name: "bomlens:scan-target", value: "true" }],
+          components: [{ "bom-ref": "hidden3", name: "hidden3", type: "library" }] },
+        { "bom-ref": "lodash", name: "lodash", type: "library" },
+      ],
+    });
+    const serve = (target: string | null) =>
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: (h: string) => (h === "X-BomLens-Target-Marks" ? target : "trusted") },
+        json: async () => st(),
+      }));
+    vi.stubGlobal("fetch", serve("trusted"));
+    const scanned = await loadSbom("s", "a_bom.json");
+    expect(scanned.components?.[0].properties).toHaveLength(1);
+    for (const target of ["untrusted", null]) {
+      vi.stubGlobal("fetch", serve(target));
+      const read = await loadSbom("s", "a_bom.json");
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(read.components?.[0].properties).toEqual([]);
+      expect(parseSbomGraph(read).componentCount).toBe(3);
+    }
+    vi.unstubAllGlobals();
+  });
 });

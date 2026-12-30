@@ -136,7 +136,11 @@ def stdlib_key(purl):
 
 def scan_targets(doc):
     """The components an image, binary or firmware scan marked as the scanned
-    artifact (bomlens:scan-target=true, of an artifact type)."""
+    artifact (bomlens:scan-target=true, of an artifact type). Only in a run
+    that wrote the mark (sp_marks_target in source-project.jq): the run's MODE,
+    never the document."""
+    if os.environ.get("MODE", "") not in ("IMAGE", "BINARY", "FIRMWARE", "MERGE"):
+        return []
     listed = doc.get("components")
     return [c for c in (listed if isinstance(listed, list) else [])
             if isinstance(c, dict) and text(c.get("type")) in SCAN_TARGET_TYPES

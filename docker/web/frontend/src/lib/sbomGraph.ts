@@ -280,10 +280,15 @@ export const SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks";
 /** The same for the input roots of a merge (bomlens:layerRoot): "trusted" only
  *  when the run is recorded as a merge. */
 export const LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks";
+/** The same for the scanned artifact under the product root
+ *  (bomlens:scan-target): "trusted" only when the run is recorded as an image,
+ *  binary or firmware scan, or a merge. */
+export const TARGET_MARKS_HEADER = "X-BomLens-Target-Marks";
 
 /** In a parsed SBOM, a component carrying a mark the run did not write
  *  (`names`: bomlens:source-project outside a source scan, bomlens:layerRoot
- *  outside a merge) is not a part: the mark is dropped and what is nested in it
+ *  outside a merge, bomlens:scan-target outside an image, binary or firmware
+ *  scan or a merge) is not a part: the mark is dropped and what is nested in it
  *  is listed after it (the server's `_set_aside_untrusted_marks`, sp_hoist in
  *  docker/lib/source-project.jq), so it is counted and listed as any component
  *  and hides nothing. Changes the parsed copy only. */
@@ -335,8 +340,9 @@ export function setAsideUntrustedMarks(
 
 /** Fetch and parse the raw SBOM artifact (scoped to the scan's run folder).
  *  Throws on network/JSON failure. Its source-project marks are kept only when
- *  the server says the run was the engine's own source scan, and its input-root
- *  marks only when it says the run was a merge; the static demo serves the scans
+ *  the server says the run was the engine's own source scan, its input-root
+ *  marks only when it says the run was a merge, and its scan-target marks only
+ *  when it says the run wrote them; the static demo serves the scans
  *  it captured as they are. */
 export async function loadSbom(
   id: string | null | undefined,
@@ -350,6 +356,7 @@ export async function loadSbom(
   const names: string[] = [];
   if (!said(SOURCE_MARKS_HEADER)) names.push("bomlens:source-project");
   if (!said(LAYER_MARKS_HEADER)) names.push("bomlens:layerRoot");
+  if (!said(TARGET_MARKS_HEADER)) names.push("bomlens:scan-target");
   return setAsideUntrustedMarks(sbom, names);
 }
 

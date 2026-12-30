@@ -272,8 +272,12 @@ fi
 # product's name on its root. Only artifact types are set aside, so a library
 # cannot be taken out of the measurement by marking it. This runs after the
 # projects of a source tree are set aside (above), so a scanned artifact nested
-# in one is set aside too, as the web UI reads it.
-if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+# in one is set aside too, as the web UI reads it. Only in a run that wrote the
+# mark (sp_marks_target in source-project.jq): in a received SBOM the marked
+# component is measured as any component.
+SCAN_TARGET_MARKS_TRUSTED=false
+case "${MODE:-}" in IMAGE|BINARY|FIRMWARE|MERGE) SCAN_TARGET_MARKS_TRUSTED=true ;; esac
+if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
     trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
@@ -822,7 +826,11 @@ cdx_checks() {
          [{id:\"layer-root-exempt\", label:\"Entries for the layers of a merged SBOM, not packages (advisory)\",
            label_ko:\"패키지가 아닌 병합본의 층 항목 (권고)\", required:false,
            status:\"warn\", detail:\"\(\$lr_exempt) layer(s) left out of the PURL rows\",
-           detail_ko:\"PURL 항목에서 제외한 층 \(\$lr_exempt)개\", missing:(\$lr_names[0:\$cap])}] end)
+           detail_ko:\"PURL 항목에서 제외한 층 \(\$lr_exempt)개\", missing:(\$lr_names[0:\$cap]),
+           reviewGuide:{
+             how:\"These entries are left out only in the --merge that wrote them. A receiver who checks the merged file with --analyze reads each of them as a package, so one without a purl fails PURL coverage there. Before you merge, give the root of each input SBOM (metadata.component) a purl and a version, or submit the input SBOMs one by one instead of the merged file.\",
+             how_ko:\"이 항목은 이 항목을 만든 --merge 실행에서만 제외됩니다. 병합 파일을 --analyze로 검사하는 수신자는 이 항목을 패키지로 읽으므로, purl이 없으면 그쪽에서 PURL 포함률 항목이 불합격합니다. 병합하기 전에 입력 SBOM마다 루트(metadata.component)에 purl과 버전을 넣거나, 병합 파일 대신 입력 SBOM을 하나씩 제출합니다.\",
+             docUrl:\"https://sktelecom.github.io/bomlens/guides/server-delivery/#optional-merge-into-one-sbom\"}}] end)
       # A merge does not make an SBOM that lists nothing fit to submit.
       + (if (\$lr_empty | length) == 0 then [] else
          [{id:\"layer-empty\", label:\"Every merged SBOM lists a package\",
@@ -1675,6 +1683,39 @@ add_semantic_checks() {
 }
 
 # --------------------------------------------------------
+# The entries a merge keeps for its input SBOMs (bomlens:layerRoot). Only the
+# --merge that wrote them leaves them out of the PURL rows (layer_root above);
+# a receiver reads each as a package. In that merge, say so before the file is
+# sent. Anywhere else, give each such entry without a purl a suggestion that
+# names the cause. The verdict and the rows do not change.
+# --------------------------------------------------------
+add_layer_root_hints() {
+    local sug
+    if [ "${MODE:-}" = "MERGE" ]; then
+        if printf '%s' "$CHECKS" | jq -e 'any(.[]?; .id == "layer-root-exempt")' >/dev/null 2>&1; then
+            echo "[validate] NOTE: the input SBOM roots of this merge are left out of the PURL rows here only. A receiver who checks the merged file with --analyze reads them as packages, and one without a purl fails PURL coverage. Give the root (metadata.component) of each input SBOM a purl and a version before you merge, or submit the input SBOMs one by one."
+        fi
+        return 0
+    fi
+    sug=$(jq -c '[ .components[]? | recurse(.components[]?) | select(type == "object")
+            | select(((.type // "") | IN("application", "container", "firmware", "device", "platform"))
+                     and .purl == null
+                     and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true"))
+            | {ref: ((.["bom-ref"] // null) | if type == "string" then .[0:200] else null end),
+               name: ((.name // null) | if type == "string" then .[0:200] else null end),
+               version: ((.version // null) | if type == "string" then .[0:200] else null end),
+               check: "purl", field: "purl", original: "-", candidates: [], basis: "none", basis_ko: "없음",
+               confidence: "none",
+               note: "The root of an input SBOM of a --merge (bomlens:layerRoot). It is left out of the PURL rows only in the merge that wrote it; here it is a package. Ask the supplier to give the root of each input SBOM a purl and a version and merge again, or to submit the input SBOMs one by one.",
+               note_ko: "--merge 입력 SBOM의 루트(bomlens:layerRoot)입니다. 이 항목은 이 항목을 만든 병합 실행에서만 PURL 항목에서 제외되고, 여기서는 패키지로 읽힙니다. 입력 SBOM마다 루트에 purl과 버전을 넣어 다시 병합하거나, 입력 SBOM을 하나씩 제출해 달라고 공급사에 요청합니다."} ]' "$SBOM" 2>/dev/null) || sug='[]'
+    [ -n "$sug" ] || sug='[]'
+    if [ "$(printf '%s' "$sug" | jq 'length' 2>/dev/null)" != "0" ]; then
+        SUGGESTIONS=$(printf '%s\n%s' "$SUGGESTIONS" "$sug" | jq -cs 'add')
+        echo "[validate] NOTE: $(printf '%s' "$sug" | jq 'length') component(s) without a purl are roots of the input SBOMs of a --merge (bomlens:layerRoot). Only that merge leaves them out of the PURL rows; here they are packages. See the suggested fixes."
+    fi
+}
+
+# --------------------------------------------------------
 # Compute checks for the detected format.
 # --------------------------------------------------------
 case "$FORMAT" in
@@ -1730,6 +1771,7 @@ case "$FORMAT" in
             echo "[validate] added the 2026 SBOM minimum-element checks"
         fi
         add_semantic_checks cdx
+        add_layer_root_hints
         add_bsi_checks
         ;;
     SPDX-JSON)     CHECKS=$(spdx_json_checks); SIGNAL=$(spdx_json_signal); add_semantic_checks spdx-json ;;

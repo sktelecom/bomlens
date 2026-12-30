@@ -145,6 +145,8 @@ fi
 #     marked bomlens:scan-target, under a root named after the product
 #     (stamp-metadata.sh --keep-target). Trivy is given the artifact as the root
 #     again, as the scanner wrote it, so it reads the document as it always has.
+#     Only in a run that wrote the mark (sp_marks_target in source-project.jq):
+#     elsewhere the marked component is read as any component.
 #   - The Go standard library is written as pkg:github/golang/go@go1.25.5
 #     (go-components.py). Trivy matches it only as pkg:golang/stdlib@v1.25.5,
 #     and compares a pre-release correctly only in semver form: go1.21rc2 is
@@ -152,7 +154,8 @@ fi
 stdlib_purls='[]'
 if command -v jq >/dev/null 2>&1 \
    && jq -e 'any(.components[]?; type == "object"
-                 and (any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                 and ((any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                       and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")))
                       or ((.purl // "") | test("^pkg:github/golang/go@go[0-9]"))))' "$SBOM_TRIVY" >/dev/null 2>&1; then
     stdlib_purls="$(jq -c '
         def semver: (capture("^go(?<maj>[0-9]+)\\.(?<min>[0-9]+)(\\.(?<pat>[0-9]+))?(?<pre>(alpha|beta|rc))?(?<n>[0-9]+)?$") // null) as $m
@@ -166,7 +169,8 @@ if command -v jq >/dev/null 2>&1 \
     trivy_view2="$(mktemp)"
     if jq --argjson std "${stdlib_purls:-[]}" '
         def is_target: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-                       and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+                       and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                       and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE"));
         # Only the single scan target the root depends on alone is put back as
         # the root: a merge of several scans carries one target per input and
         # is given to Trivy as it is.

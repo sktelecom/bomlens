@@ -707,16 +707,15 @@ pdl_view=$?
     && pass "6000 diamonds of modules are read within the time limit (introduced-by, conformance, Trivy's view)" \
     || fail "6000 diamonds of modules" "rc=$pdl_ib/$pdl_val/$pdl_view $(head -c 300 "$WORK/pdl-ib.json") $(cat "$WORK/pdl-view.json")"
 
-# A scanned artifact nested in a source project: the conformance check sets
-# the projects aside first and then the artifact, so it is not measured, as
-# the web UI's server and dependency views read it (test-web-ui.sh).
+# A scan-target mark in a source scan: no source scan writes one, so the
+# component is measured as any other once the projects are set aside.
 jq '.components |= map(if .name == "web" then .components += [{type: "container", name: "img", version: "1", "bom-ref": "img",
                                                                  properties: [{name: "bomlens:scan-target", value: "true"}]}] else . end)
     | .dependencies += [{ref: "pkg:npm/web@1.0.0", dependsOn: ["img"]}]' "$WORK/pr.json" > "$WORK/pt.json"
 bash "$LIB/validate-sbom.sh" "$WORK/pt.json" "$WORK/pt-val" "X" > "$WORK/pt-val.log" 2>&1
-{ [ "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json")" = 4 ] \
-  && grep -qF "the scanned artifact (img)" "$WORK/pt-val.log"; } \
-    && pass "a scanned artifact nested in a source project is not measured" \
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json")" = 5 ] \
+  && ! grep -qF "the scanned artifact" "$WORK/pt-val.log"; } \
+    && pass "a scan-target mark in a source scan is not honoured: the component is measured" \
     || fail "artifact nested in a project" "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json" 2>&1) $(grep validate "$WORK/pt-val.log")"
 
 # The jq definitions are read from a file whose last line could be a comment:
@@ -1057,6 +1056,39 @@ done
     && pass "an input-root mark outside a merge of this run is not honoured: evilapp and hidden3 are counted, listed and summarised (ANALYZE, SOURCE); a merge still reads it as a root" \
     || fail "input-root marks outside a merge" "$rlr_bad"
 
+# The same for a scan-target mark: bomlens:scan-target is honoured only in
+# the image, binary or firmware scan (or the merge) that wrote it. A received
+# SBOM (or a source scan) that marks evilapp (a GPL firmware, hidden3 nested in
+# it) as the scanned artifact has evilapp counted, listed in the NOTICE and the
+# risk report and summarised, and hidden3 with it; a VEX for evilapp is not
+# taken as one for the product.
+jq '.components[0] |= (.type = "firmware" | .properties = [{name: "bomlens:scan-target", value: "true"}])' "$WORK/rlr.json" > "$WORK/rst.json"
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", metadata: {component: {type: "firmware", name: "evilapp", version: "2"}},
+        vulnerabilities: [{id: "CVE-2026-0001", affects: [{ref: "evilapp"}], analysis: {state: "not_affected", justification: "code_not_reachable"}}]}' > "$WORK/rst-vex.json"
+rst_bad=""
+for rst_m in ANALYZE SOURCE IMAGE; do
+    rst_o="$WORK/rst-$rst_m"; mkdir -p "$rst_o"
+    MODE=$rst_m bash "$LIB/validate-sbom.sh" "$WORK/rst.json" "$rst_o/v" X > "$rst_o/v.log" 2>&1
+    MODE=$rst_m bash "$LIB/generate-notice.sh" "$WORK/rst.json" "$rst_o/n" X >/dev/null 2>&1
+    cp "$WORK/rst.json" "$rst_o/p_bom.json"
+    ( cd "$rst_o" && MODE=$rst_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+    printf 'components\t0\nlicensed\t0\n' > "$rst_o/s.result"
+    (export MODE=$rst_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rst.json" "$rst_o/s.result")
+    MODE=$rst_m python3 "$LIB/import-vex.py" "$WORK/rst.json" "$WORK/rst-vex.json" "$rst_o/vex.json" >/dev/null 2>&1; rst_vrc=$?
+    rst_got="$(jq -r '.softwareComponentCount' "$rst_o/v_conformance.json" 2>&1)"
+    rst_got="$rst_got $(grep -c -- '- evilapp@2$' "$rst_o/n_NOTICE.txt") $(grep -c -- '- hidden3@1.0$' "$rst_o/n_NOTICE.txt")"
+    rst_got="$rst_got $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rst_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+    rst_got="$rst_got $(sed -n 's/^components\t//p' "$rst_o/s.result") vex=$rst_vrc $(grep -c 'the scanned artifact' "$rst_o/v.log")"
+    case "$rst_m" in
+        IMAGE) rst_want='2 0 1 |0|0|0|1|1| 2 vex=0 1' ;;
+        *)     rst_want='3 1 1 |0|1|0|1|1| 3 vex=3 0' ;;
+    esac
+    [ "$rst_got" = "$rst_want" ] || rst_bad="$rst_bad $rst_m=[$rst_got] want [$rst_want];"
+done
+[ -z "$rst_bad" ] \
+    && pass "a scan-target mark outside the scan that wrote it is not honoured: evilapp and hidden3 are counted, listed, classified and summarised, and a VEX for evilapp is refused (ANALYZE, SOURCE); an image scan still reads it as the artifact" \
+    || fail "scan-target marks outside an image, binary or firmware scan" "$rst_bad"
+
 # Every enrichment reads the marks the same way: in a received SBOM a marked
 # application gets an upstream purl, a CPE, a malicious package lookup, a place
 # in the vulnerability coverage and in what Trivy reads; in a source scan of
@@ -1195,6 +1227,8 @@ else
 fi
 
 echo "== keep-target: an image, binary or firmware root becomes a component under the product root =="
+# The readers honour the scan-target mark in the run that wrote it.
+export MODE=IMAGE
 # syft's shape for an image: the image as the root, with its pkg:oci purl and
 # digest, edges between packages and none from the root. After the stamp the
 # root carries --project/--version, the image is a component with everything it
@@ -1399,6 +1433,7 @@ jq -n -e "$(cat "$LIB/vuln-coverage.jq")"' [{type: "library", name: "busybox", v
         and (map(vc_unchecked_reason(true) // "checked") == ["no-identifier", "checked", "checked", "checked"])' >/dev/null \
     && pass "vulnerability coverage: an OpenWrt apk package goes to the CPE index, an Alpine or Wolfi one stays with Trivy" \
     || fail "vuln-coverage: apk namespace with no advisory feed"
+unset MODE
 
 echo "== conformance: transitive edges are a question for two packages or more =="
 # A container image holding one jar: the jar path (type file) and the library
@@ -6162,6 +6197,20 @@ rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$W
 { jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
 [ -z "$rcv_bad" ] && pass "the layer entries of this run's merge need no purl under skt-submission and are listed; on receipt they do" \
     || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
+# The receiver is told: the merge says that a receiver does not leave the
+# entries out (log and row), and on receipt each entry without a purl gets a
+# suggestion that names the cause, in both languages.
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layh" "supplier" > "$WORK/layh.log" 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layg" "supplier" > "$WORK/layg.log" 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE REPORT_LANG=ko bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/laygk" "supplier" >/dev/null 2>&1
+{ grep -qF "A receiver who checks the merged file with --analyze reads them as packages" "$WORK/layh.log" \
+  && jq -e '[.checks[] | select(.id == "layer-root-exempt")][0].reviewGuide | (.how | test("--analyze")) and (.how_ko | test("--analyze")) and (.docUrl | test("server-delivery"))' "$WORK/layh_conformance.json" \
+  && jq -e '.suggestions == []' "$WORK/layh_conformance.json" \
+  && grep -qF "2 component(s) without a purl are roots of the input SBOMs of a --merge" "$WORK/layg.log" \
+  && jq -e '[.suggestions[] | select(.field == "purl" and (.note | test("root of an input SBOM of a --merge")))] | length == 2' "$WORK/layg_conformance.json" \
+  && grep -qF "병합 실행에서만 PURL 항목에서 제외" "$WORK/laygk_conformance.md"; } >/dev/null \
+    && pass "a merge says that a receiver does not leave its input roots out, and a receipt suggests why each one lacks a purl" \
+    || fail "input-root hints" "$(grep -h NOTE "$WORK/layh.log" "$WORK/layg.log") $(jq -c '.suggestions' "$WORK/layg_conformance.json" 2>&1 | head -c 400)"
 # In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
 jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
 fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default
@@ -17917,7 +17966,7 @@ cat > "$VEXDIR/img-vex.json" <<'JSON'
  "vulnerabilities":[{"id":"CVE-2024-10","analysis":{"state":"not_affected"},"affects":[{"ref":"s"}]},
                     {"id":"CVE-2024-11","analysis":{"state":"resolved"},"affects":[{"ref":"oldroot"}]}]}
 JSON
-iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/img-out.json"); irc=$?
+iv=$(MODE=IMAGE python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/img-out.json"); irc=$?
 [ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[2,0,0]" ] \
     && jq -e '([.statements[] | select(.cve == "CVE-2024-10")][0] | .purl == "pkg:github/golang/go@go1.22.1" and .state == "not_affected")
               and ([.statements[] | select(.cve == "CVE-2024-11")][0].scope == "product")' "$VEXDIR/img-out.json" >/dev/null \
@@ -17947,7 +17996,7 @@ cat > "$VEXDIR/merge-bom.json" <<'JSON'
  "components":[{"type":"container","name":"alpine","version":"3.18","bom-ref":"a","properties":[{"name":"bomlens:scan-target","value":"true"}]},
                {"type":"container","name":"nginx","version":"1.27","bom-ref":"n","properties":[{"name":"bomlens:scan-target","value":"true"}]}]}
 JSON
-iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/merge-out.json"); irc=$?
+iv=$(MODE=MERGE python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/merge-out.json"); irc=$?
 [ "$irc" = "3" ] && [ ! -f "$VEXDIR/merge-out.json" ] && echo "$iv" | jq -e '.reason | test("one of the 2 scanned artifacts")' >/dev/null \
     && pass "a VEX for one image of a merged SBOM is refused with a reason, not applied to the whole product" \
     || fail "merge VEX (rc=$irc): $iv"
@@ -17955,12 +18004,12 @@ cat > "$VEXDIR/merge-vex.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"suite","version":"1"}},
  "vulnerabilities":[{"id":"CVE-2024-12","analysis":{"state":"not_affected"},"affects":[{"ref":"a"}]}]}
 JSON
-python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/merge-vex.json" "$VEXDIR/merge-out2.json" >/dev/null; irc=$?
+MODE=MERGE python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/merge-vex.json" "$VEXDIR/merge-out2.json" >/dev/null; irc=$?
 [ "$irc" = "0" ] && jq -e '[.statements[] | select(.scope == "product")] | length == 0' "$VEXDIR/merge-out2.json" >/dev/null \
     && pass "a ref to one of several scan targets does not become a product-level statement" \
     || fail "merge ref (rc=$irc): $(cat "$VEXDIR/merge-out2.json" 2>/dev/null)"
 jq '.metadata.component.name = "busybox"' "$VEXDIR/img-vex.json" > "$VEXDIR/img-other.json"
-python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
+MODE=IMAGE python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
 [ "$irc" = "3" ] && pass "a VEX for neither the product nor the scanned image is still refused" || fail "unrelated VEX returned $irc (expected 3)"
 
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its

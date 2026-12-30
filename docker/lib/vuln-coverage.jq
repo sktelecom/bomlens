@@ -20,10 +20,12 @@ def vc_purl_type:
 
 # The scanned artifact an image, binary or firmware scan keeps as a component
 # under the product root (stamp-metadata.sh --keep-target). It is what was
-# scanned, not a part of it: its contents are the other components.
+# scanned, not a part of it: its contents are the other components. The mark
+# is honoured only in a run that wrote it (sp_marks_target in source-project.jq).
 def vc_scan_target:
   any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
-  and ((.type // "") | IN("container", "firmware", "file", "device", "platform"));
+  and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+  and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE"));
 
 # A project of a multi-ecosystem source tree, kept as a component under the
 # product root (stamp-metadata.sh, bomlens:source-project). It is the user's

@@ -22,10 +22,10 @@ def cap: 20000;
 | ($deps | map({key: .ref, value: (.dependsOn // [])}) | from_entries) as $down
 # The scanned image, binary or firmware an IMAGE, BINARY or FIRMWARE scan keeps
 # under the product root (stamp-metadata.sh --keep-target; the same rule as
-# vuln-coverage.jq vc_scan_target, the server and the web UI).
+# vuln-coverage.jq vc_scan_target, the server and the web UI), in a run that
+# wrote the mark.
 | ([ $comps[] | objects
-     | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
-              and ((.type // "") | IN("container", "firmware", "file", "device", "platform")))
+     | select(sp_is_scan_target)
      | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_target
 | (if $root != "" and ($down[$root] != null) then $down[$root]
    else
