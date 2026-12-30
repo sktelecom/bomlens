@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.4] - 2026-12-30
+
+### Upgrade note
+
+- A firmware scan (`--firmware`) of an image whose root filesystem holds a container store with images in it (a `/var/lib/docker` with images preloaded on the device, for example) listed the packages of those images as the device's own. Scan such images again. To read the stores as part of the root, as before, set `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`.
+
+### Fixed
+
+- A firmware scan leaves out the container stores in each root filesystem it reads, the rootfs and a filesystem beside it with its own package database, by the same rules as a root filesystem scan. Their packages used to be listed as the device's own, with the device's distro. Each store is moved out of the scan's own copy of the unpacked image before any pass reads it, so the package, binary, version-string and knowledge base passes, the file tree, the snapshot and the declared components do not read it either. The stores are named in a warning per root filesystem, which says to scan each image with `--image` and combine the SBOMs with `--merge`, and in `bomlens:excluded-container-stores` (a store in a second filesystem with that filesystem's path inside the image in front); the result is graded partial (`container-stores-excluded`) and the dependency graph is declared incomplete. A store reached through an absolute link in a folder input (`var/lib/docker -> /mnt/disk/docker`) is found at its real path, as on the device, although the scan points the copy's links into the copy. A filesystem beside the rootfs that is not cataloged (past `FW_MAX_EXTRA_ROOTS`, or with `FW_EXTRA_ROOTS=false`) and unblob's own unpacking of the rootfs have their stores left out too, since `--binary-kb` and the Java fingerprint walk read the whole extraction. A store that is, holds or lies in the rootfs is never taken out of another filesystem around it. A path in the unpacked image whose name holds a control character, a line separator or text that is not valid UTF-8 is not read as a root filesystem, a package store or an image to open, and a warning says how many there were. A Docker data directory beside the rootfs is read as before. `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1` (or `true`, `yes`) reads the stores as part of the root, in a firmware scan as in a root filesystem scan.
+
 ### Added
 
 - `check-setup.bat` shows whether Git Bash, which `bomlens.bat` runs through, is found, using the same search as `bomlens.bat`; the bash of WSL does not count. When it is missing, the check says how to install Git for Windows or point `SBOM_BASH` at it. That is a note, not a problem to fix: the web UI (`bomlens-ui.bat`) works without Git Bash. Exit codes are unchanged.
@@ -1847,7 +1857,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.3...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.4...HEAD
+[v1.19.4]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.4
 [v1.19.3]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.3
 [v1.19.2]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.2
 [v1.19.1]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.1

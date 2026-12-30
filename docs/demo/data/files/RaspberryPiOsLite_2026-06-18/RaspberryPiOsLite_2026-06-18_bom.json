@@ -1440078,7 +1440078,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.3"
+        "name": "BomLens 1.19.4"
       }
     ],
     "component": {
@@ -1440106,7 +1440106,7 @@
         "value": "FIRMWARE"
       }
     ],
-    "timestamp": "2026-12-30T10:23:47Z",
+    "timestamp": "2026-12-30T14:27:41Z",
     "tools": {
       "components": [
         {
@@ -1440128,7 +1440128,7 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.3"
+          "version": "1.19.4"
         }
       ]
     }

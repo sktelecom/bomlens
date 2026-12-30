@@ -8615,6 +8615,22 @@
     "epss": null,
     "kev": false
   },
+  "CVE-2026-162305": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-162306": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-162307": {
+    "epss": null,
+    "kev": false
+  },
+  "CVE-2026-162312": {
+    "epss": null,
+    "kev": false
+  },
   "CVE-2026-107495": {
     "epss": null,
     "kev": false
