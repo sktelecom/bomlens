@@ -73,6 +73,27 @@ fi
 # --------------------------------------------------------
 UNBLOB_REPORT="$WORK/unblob-report.json"
 has_extracted() { [ -n "$(find "$EXTRACT" -type f -size +0c 2>/dev/null | head -1)" ]; }
+
+# fw_tree_paths <dir> <find tests...>: the paths find gives under <dir>, one
+# per line. find writes them NUL-separated, and a path that holds a control
+# character (a line break, a tab), a line separator or text that is not valid
+# UTF-8 (_container_store_unclean) is dropped with a warning: the lists built
+# from these are one path per line, and a name with a line break in it would
+# otherwise be read as two paths, the second anywhere on the host. A path
+# that is not inside <dir> is dropped too.
+fw_tree_paths() {
+    local dir="$1" p dropped=0
+    shift
+    while IFS= read -r -d '' p; do
+        case "$p" in "$dir"/?*) ;; *) continue ;; esac
+        if _container_store_unclean "${p#"$dir"/}"; then
+            dropped=$((dropped + 1))
+            continue
+        fi
+        printf '%s\n' "$p"
+    done < <(find "$dir" "$@" -print0 2>/dev/null)
+    [ "$dropped" -eq 0 ] || echo "[firmware] WARN: ${dropped} path(s) in the unpacked image hold a control character, a line separator or text that is not valid UTF-8; they are not read as an image, a root filesystem or a package store." >&2
+}
 unpacked=0
 # Which unpackers were actually available and run. The failure message used to
 # name the whole chain whether or not a given tool was installed, which sent
@@ -250,7 +271,7 @@ extract_carved_filesystems() {
             CARVED_UNOPENED="${CARVED_UNOPENED}${img#"$EXTRACT"/}	${reason}
 "
         fi
-    done < <(find "$EXTRACT" -type f -size +256k 2>/dev/null)
+    done < <(fw_tree_paths "$EXTRACT" -type f -size +256k)
     rm -f "$err"
     return $((1 - found))
 }
@@ -307,11 +328,14 @@ pick_shallowest() {
 # shallowest_etc <tree> — the 'etc' directory nearest the top of <tree>, empty if
 # there is none.
 shallowest_etc() {
-    find "$1" -type d -name etc 2>/dev/null | pick_shallowest
+    fw_tree_paths "$1" -type d -name etc | pick_shallowest
 }
 
 ROOTFS="$EXTRACT"
 etc_dir=$(shallowest_etc "$EXTRACT")
+# fw_tree_paths gives only paths inside the extraction; checked again, since
+# the rootfs is moved away at the end (FW_KEEP_ROOTFS).
+case "$etc_dir" in "$EXTRACT"/?*) ;; *) etc_dir="" ;; esac
 if [ -n "$etc_dir" ]; then
     ROOTFS=$(dirname "$etc_dir")
     echo "[firmware] rootfs candidate: ${ROOTFS#"$EXTRACT"/} (relative to extract root)"
@@ -357,7 +381,7 @@ docker_data_dirs() {
         # and carries the same name. No directory, no layers to read.
         [ -d "$root/$driver" ] || continue
         printf '%s\t%s\n' "$root" "$driver"
-    done < <(find "$EXTRACT" -type f -name repositories.json -path '*/image/*' 2>/dev/null)
+    done < <(fw_tree_paths "$EXTRACT" -type f -name repositories.json -path '*/image/*')
 }
 
 # package_db_roots — filesystem roots beside the rootfs that carry an OS package
@@ -384,11 +408,11 @@ package_db_roots() {
         esac
         [ -n "$root" ] || continue
         printf '%s\t%s\n' "$root" "package-db"
-    done < <(find "$EXTRACT" -type f \
+    done < <(fw_tree_paths "$EXTRACT" -type f \
         \( -path '*/var/lib/dpkg/status' -o -path '*/lib/apk/db/installed' \
            -o -path '*/var/lib/rpm/Packages' -o -path '*/var/lib/rpm/rpmdb.sqlite' \
            -o -path '*/var/lib/opkg/status' -o -path '*/usr/lib/opkg/status' \
-           -o -path '*/lib/opkg/status' \) 2>/dev/null)
+           -o -path '*/lib/opkg/status' \))
 }
 
 # language_package_roots — trees beside the rootfs whose installed packages are
@@ -405,8 +429,8 @@ language_package_roots() {
         case "$(basename "$parent")" in
             site-packages|dist-packages) printf '%s\t%s\n' "$parent" "language-packages" ;;
         esac
-    done < <(find "$EXTRACT" -type d \
-        \( -name '*.dist-info' -o -name '*.egg-info' \) 2>/dev/null)
+    done < <(fw_tree_paths "$EXTRACT" -type d \
+        \( -name '*.dist-info' -o -name '*.egg-info' \))
 }
 
 # rootfs_twin: unblob's own unpacking of the image the carve pass opened as the
@@ -420,11 +444,11 @@ language_package_roots() {
 rootfs_twin() {
     local img d n_root n
     case "$ROOTFS" in *.extracted) img="${ROOTFS%.extracted}" ;; *) return 0 ;; esac
-    n_root=$(find "$ROOTFS" 2>/dev/null | wc -l)
+    n_root=$(find "$ROOTFS" -printf . 2>/dev/null | wc -c)
     for d in "$img"_extract/0-*_extract "$img"_extract; do
         [ -d "$d" ] || continue
         [ -z "$(find "$d" -mindepth 1 -type d -name '*_extract' -print -quit 2>/dev/null)" ] || continue
-        n=$(find "$d" 2>/dev/null | wc -l)
+        n=$(find "$d" -printf . 2>/dev/null | wc -c)
         [ "$n" -le "$n_root" ] || continue
         printf '%s' "$d"
         return 0
@@ -461,6 +485,8 @@ ROOTFS_TWIN="$(rootfs_twin)"
 # --------------------------------------------------------
 FW_STORES_LEFT_OUT=""
 FW_STORES_HELD="$WORK/container-stores-left-out"
+FW_EXTRACT_REAL="$(realpath -e "$EXTRACT")"
+FW_WORK_REAL="$(realpath -e "$WORK")"
 # container_store_link_target <path>: the target a link in a copied folder had
 # before contain_symlinks pointed it into the copy. An absolute one is then
 # read from the root filesystem being searched, as on the device, whichever
@@ -488,11 +514,17 @@ fw_root_name() {
 # rootfs or its twin, when <root> is not that one) is not moved: a root
 # around the rootfs would otherwise take the rootfs's own folders with it.
 leave_out_container_stores() {
-    local root="$1" prefix="$2" where="${3:-}" stores rel shown="" rroot real n p bad
+    local root="$1" prefix="$2" where="${3:-}" stores rel shown="" rroot real n p bad held dest
     local -a guarded=() reals=() rels=()
     stores="$(container_stores_present "$root")"
     [ -n "$stores" ] || return 0
     rroot="$(realpath -e "$root" 2>/dev/null)" || return 0
+    # Only a root inside this script's own copy of the image is touched.
+    case "$rroot" in
+        "$FW_EXTRACT_REAL"|"$FW_EXTRACT_REAL"/*) ;;
+        *) echo "[WARN] container stores under $(fw_root_name "$root") are not left out: it is not inside the unpacked image." >&2
+           return 0 ;;
+    esac
     for p in "$ROOTFS" "${ROOTFS_TWIN:-}"; do
         [ -n "$p" ] || continue
         p="$(realpath -e "$p" 2>/dev/null)" || continue
@@ -505,6 +537,7 @@ leave_out_container_stores() {
         # checked again here, since this one is moved.
         real="$(realpath -e "$root/$rel" 2>/dev/null)" || real=""
         case "$real" in "$rroot"/?*) ;; *) real="" ;; esac
+        case "$real" in "$FW_EXTRACT_REAL"/?*) ;; *) real="" ;; esac
         if [ -z "$real" ] || [ -L "$root/$rel" ] || [ ! -d "$real" ]; then
             echo "[WARN] container store $prefix$rel is not left out: it is not a folder inside the root filesystem, so it is read with it." >&2
             continue
@@ -525,13 +558,23 @@ leave_out_container_stores() {
     [ -n "$shown" ] || return 0
     container_stores_warn "$shown" "$where"
     ! container_stores_included || return 0
+    mkdir -p "$FW_STORES_HELD"
+    held="$(realpath -e "$FW_STORES_HELD" 2>/dev/null)" || held=""
     for n in "${!reals[@]}"; do
-        real="${reals[$n]}" rel="${rels[$n]}"
-        mkdir -p "$FW_STORES_HELD"
+        real="${reals[$n]}" rel="${rels[$n]}" dest="$held/$n.$RANDOM"
+        # Moved only from inside the unpacked image to the held folder, both
+        # in this script's work folder (removed on exit), checked once more
+        # right before the move.
+        case "$real" in "$FW_EXTRACT_REAL"/?*) ;; *) dest="" ;; esac
+        case "$held" in "$FW_WORK_REAL"/?*) ;; *) dest="" ;; esac
+        if [ -z "$dest" ] || [ -e "$dest" ] || [ "$(realpath -e "$real" 2>/dev/null)" != "$real" ]; then
+            echo "[WARN] container store $prefix$rel is not left out: it or the folder it would be moved to is not inside the unpacked image's work folder." >&2
+            continue
+        fi
         # Moving a folder to another parent needs write access to it and to
         # its parent; an unpacked image can have both read-only.
         chmod u+w "$real" "$(dirname "$real")" 2>/dev/null || true
-        if mv "$real" "$FW_STORES_HELD/$(( $(find "$FW_STORES_HELD" -mindepth 1 -maxdepth 1 | wc -l) + 1 ))" 2>/dev/null; then
+        if mv "$real" "$dest" 2>/dev/null; then
             FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
 }$prefix$rel"
         else

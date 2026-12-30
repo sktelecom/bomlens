@@ -815,6 +815,42 @@ D="$WORK/run-fw-nl"; run_fw "$D" "$FW9"
     && pass "firmware, folder input: a link target ending in a line break is not followed" \
     || fail "firmware line break link: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -iE 'container store|not followed' "$D.log")"
 
+# A folder name with a line break in it must not be read as two paths, the
+# second one anywhere on the host: "z<LF>/<victim>/var/lib/dpkg/status" made
+# <victim> a filesystem root, cataloged and with its store moved into the
+# scan's work folder, which is removed on exit. Nothing outside the
+# extraction is cataloged, moved or named, with the extra roots on or off.
+outside_dirs() {  # the syft targets outside the scan's extraction
+    grep -vE '/extract(/|$)' "$1/syft-dirs" | grep -c .
+}
+for extra in true false; do
+    V="$WORK/victim-$extra"; mkdir -p "$V/var/lib/docker/overlay2/abc/diff"
+    : > "$V/var/lib/docker/overlay2/abc/diff/precious"
+    FW10="$WORK/fw-lf-$extra"; mkdir -p "$FW10/rootfs/etc"
+    printf 'ID=debian\nVERSION_ID="12"\n' > "$FW10/rootfs/etc/os-release"
+    dpkg_status "$FW10/rootfs/var/lib/dpkg/status" device-alpha
+    dpkg_status "$FW10/z"$'\n'"$V/var/lib/dpkg/status" crafted
+    D="$WORK/run-fw-lf-$extra"; run_fw "$D" "$FW10" FW_EXTRA_ROOTS="$extra"
+    [ -f "$V/var/lib/docker/overlay2/abc/diff/precious" ] && [ "$(pkgs "$D")" = device-alpha ] \
+        && [ -z "$(prop "$D")" ] && ! grep -F -- "$V" "$D.log" | grep -qE 'container store|cataloging' \
+        && [ "$(outside_dirs "$D")" = 0 ] \
+        && grep -q 'path(s) in the unpacked image hold a control character' "$D.log" \
+        && pass "firmware, FW_EXTRA_ROOTS=$extra: a folder name with a line break reaches nothing outside the extraction" \
+        || fail "firmware line break name ($extra): [$(pkgs "$D")] [$(prop "$D")] outside=$(outside_dirs "$D")" \
+                "$(find "$V" | head -3; grep -E 'container store|cataloging|control character' "$D.log")"
+done
+# The same with an etc folder: the rootfs is never picked outside the
+# extraction (it is moved away at the end, for the declared components).
+V="$WORK/victim-etc"; mkdir -p "$V/etc" "$V/var/lib/docker/overlay2/abc/diff"
+: > "$V/var/lib/docker/overlay2/abc/diff/precious"; dpkg_status "$V/var/lib/dpkg/status" victim-pkg
+FW11="$WORK/fw-lf-etc"; mkdir -p "$FW11/a/b/c/rootfs/etc" "$FW11/d/e/f/z"$'\n'"$V/etc"
+dpkg_status "$FW11/a/b/c/rootfs/var/lib/dpkg/status" device-alpha
+D="$WORK/run-fw-lf-etc"; run_fw "$D" "$FW11"
+[ -f "$V/var/lib/docker/overlay2/abc/diff/precious" ] && [ -f "$V/var/lib/dpkg/status" ] \
+    && ! pkgs "$D" | grep -q victim-pkg && [ "$(outside_dirs "$D")" = 0 ] && ! grep -F -- "$V" "$D.log" | grep -q 'rootfs candidate' \
+    && pass "firmware: a folder name with a line break does not make a rootfs outside the extraction" \
+    || fail "firmware line break etc: [$(pkgs "$D")] outside=$(outside_dirs "$D")" "$(grep -E 'rootfs candidate|container store' "$D.log")"
+
 if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     echo "== the real syft in $BOMLENS_TEST_IMAGE =="
     # A root whose stores are reached through links: a relative link to the
