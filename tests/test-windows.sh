@@ -628,7 +628,8 @@ scan_in "$d" --ui --reachability --output-dir "$d"
 d="$(new_proj ui_mirror)"
 CDXGEN_IMAGE_PREFIX=registry.example/mirror/cdxgen/ CDXGEN_JAVA_IMAGE=registry.example/java25:1 scan_in "$d" --ui --output-dir "$d"
 in_log "-e CDXGEN_IMAGE_PREFIX" && in_log "-e CDXGEN_JAVA_IMAGE" && in_log "-e SBOM_PULL" && in_log "-e BOMLENS_OS_LICENSES" \
-  && pass "CDXGEN_IMAGE_PREFIX, CDXGEN_JAVA_IMAGE, SBOM_PULL and BOMLENS_OS_LICENSES passed to the web UI container" \
+  && in_log "-e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES" \
+  && pass "CDXGEN_IMAGE_PREFIX, CDXGEN_JAVA_IMAGE, SBOM_PULL, BOMLENS_OS_LICENSES and BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES passed to the web UI container" \
   || { fail "CDXGEN_IMAGE_PREFIX passed to the web UI container" "rc=$RC"; show; }
 
 # The UI's security scans keep Trivy's database in SBOM_TRIVY_CACHE too, and a
@@ -2757,7 +2758,7 @@ if [ -f "$UI_BAT" ]; then
     && grep -qF 'if not "%PV:://127.=%"=="%PV%" set "PV_LOOP=1"' "$UI_BAT"; } \
     && pass "bomlens-ui.bat passes HTTP_PROXY, HTTPS_PROXY and NO_PROXY by name, a loopback proxy left out" \
     || fail "bomlens-ui.bat proxy forwarding"
-  for n in CDXGEN_IMAGE_PREFIX CDXGEN_JAVA_IMAGE SBOM_PULL; do
+  for n in CDXGEN_IMAGE_PREFIX CDXGEN_JAVA_IMAGE SBOM_PULL BOMLENS_OS_LICENSES BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES; do
     grep -q -- "-e $n ^" "$UI_BAT" && pass "bomlens-ui.bat passes $n to the UI container by name" || fail "bomlens-ui.bat does not pass $n"
   done
 fi

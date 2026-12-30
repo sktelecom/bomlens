@@ -308,6 +308,24 @@ finally:
 _ca = captured["args"]
 assert any(_ca[i] == "-e" and _ca[i + 1] == "BOMLENS_EXTRA_CA_CERTS" for i in range(len(_ca) - 1)), _ca
 
+# The ROOTFS container-store opt-out and the OS license switch reach the
+# sibling by name, when set.
+captured.clear()
+os.environ["BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES"] = "1"
+os.environ["BOMLENS_OS_LICENSES"] = "false"
+try:
+    server.run_sibling_scan(
+        "ghcr.io/sktelecom/bomlens-aibom:1.5.0", "AIBOM", run_out,
+        lambda ln: None, model_id="openai/clip",
+    )
+finally:
+    del os.environ["BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES"]
+    del os.environ["BOMLENS_OS_LICENSES"]
+_st = captured["args"]
+for _n in ("BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES", "BOMLENS_OS_LICENSES"):
+    assert any(_st[i] == "-e" and _st[i + 1] == _n for i in range(len(_st) - 1)), (_n, _st)
+assert not any(a.startswith("BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=") for a in _st), _st
+
 # Cancel support: a valid container_name reaches docker run as a `--name`
 # (so a cancelled scan can be stopped); an invalid one is dropped, not smuggled.
 captured.clear()
