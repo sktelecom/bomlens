@@ -43,6 +43,8 @@ ssh root@device 'tar -C / --one-file-system -cf - .' > telco-gw-rootfs.tar
 
 To scan the machine BomLens itself runs on, launch the web UI with `--ui --mount /` instead (see [Using the web UI](server-delivery.md#using-the-web-ui)).
 
+Container stores under the root (`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/containers`, kubelet pod volumes and LXC/LXD guests) are left out and named in a warning. If the device ships those images, scan each image and combine the SBOMs with `--merge`, or set `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1` to read them as part of the root.
+
 ## Declaring your programs
 
 The package database lists only what the distribution installed. Your daemons belong to no package, so the scan cannot tell whose they are. Name them in a declaration file, a CycloneDX document of your own, and give each one's path inside the delivered filesystem in `bomlens:artifact`:

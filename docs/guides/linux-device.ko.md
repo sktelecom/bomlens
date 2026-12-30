@@ -43,6 +43,8 @@ ssh root@device 'tar -C / --one-file-system -cf - .' > telco-gw-rootfs.tar
 
 BomLens를 실행하는 장비 자체를 스캔하려면 웹 UI를 `--ui --mount /`로 실행합니다([웹 UI 사용](server-delivery.ko.md#웹-ui-사용) 참고).
 
+루트 아래의 컨테이너 저장소(`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/containers`, kubelet 파드 볼륨, LXC/LXD 게스트)는 제외하고 경고로 알립니다. 기기가 그 이미지를 함께 제공한다면 이미지마다 스캔한 뒤 `--merge`로 SBOM을 합치거나, `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`을 설정해 루트의 일부로 읽으세요.
+
 ## 자체 프로그램 선언하기
 
 패키지 데이터베이스에는 배포판이 설치한 것만 있습니다. 공급사의 데몬은 어떤 패키지에도 속하지 않으므로 스캔만으로는 누구의 것인지 알 수 없습니다. 선언 파일(직접 작성하는 CycloneDX 문서)에 이 프로그램들을 적고, `bomlens:artifact`에 납품 파일시스템 안의 경로를 적습니다.
