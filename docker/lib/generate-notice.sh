@@ -79,7 +79,7 @@ if [ -f "$SCRIPT_DIR/source-project.jq" ]; then
 "
 else
     echo "[notice] WARN: source-project.jq is missing beside generate-notice.sh; what is nested in a project of the scanned tree is not listed" >&2
-    SP_DEF='def sp_listed: (.components // []);'
+    SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
 fi
 
 # purl_src($purl): infer a human-usable package-registry/download URL from a purl
@@ -230,7 +230,7 @@ LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   # folded in when the collectors marked it as one they fetched. Every other
   # root is the scanned project itself and stays out.
   def collected_root:
-    [ .metadata.component // empty ]
+    [ .metadata | objects | .component | objects ]
     | map(select((.type // "") == "data"
                  and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy"))));
   [ collected_root[], (sp_listed[]? | select(first_party | not))
@@ -280,7 +280,7 @@ LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   | sort_by(.license)
 ' "$SBOM")
 
-TOTAL_COMP=$(jq "$SP_DEF$FIRST_PARTY_DEF"'[ ([.metadata.component // empty]
+TOTAL_COMP=$(jq "$SP_DEF$FIRST_PARTY_DEF"'[ ([.metadata | objects | .component | objects]
                    | map(select((.type // "") == "data"
                                 and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy")))))[],
                    (sp_listed[]? | select(first_party | not)) ] | length' "$SBOM")

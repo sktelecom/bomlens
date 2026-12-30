@@ -116,9 +116,9 @@ fi
 # Python environment (bomlens:python-environment) or the lock file npm or pnpm
 # wrote at install at the scan root (bomlens:node-lock-source).
 UNPINNED=0
-if [ -f "${OUT_PREFIX}_bom.json" ] && jq -e '([.metadata.component.properties[]?
+if [ -f "${OUT_PREFIX}_bom.json" ] && jq -e '([(.metadata | objects | .component | objects | .properties[]?)
         | select(.name == "bomlens:source:versionPinning" and .value == "unpinned")] | length > 0)
-        and ([.metadata.properties[]? | select(.name == "bomlens:python-environment"
+        and ([(.metadata | objects | .properties[]?) | select(.name == "bomlens:python-environment"
               or (.name == "bomlens:node-lock-source"
                   and (.value == "node_modules/.package-lock.json" or .value == "node_modules/.pnpm/lock.yaml")))]
              | length == 0)' \
@@ -127,7 +127,7 @@ if [ -f "${OUT_PREFIX}_bom.json" ] && jq -e '([.metadata.component.properties[]?
 fi
 PRESENCE_ONLY=0
 if [ -f "${OUT_PREFIX}_bom.json" ] && jq empty "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
-    PRESENCE_ONLY=$(jq '[.components[]? | select(any(.properties[]?;
+    PRESENCE_ONLY=$(jq '[.components[]? | objects | select(any(.properties[]?;
         .name == "bomlens:evidenceGrade" and .value == "presence-only"))] | length' \
         "${OUT_PREFIX}_bom.json" 2>/dev/null || echo 0)
 fi
@@ -144,7 +144,7 @@ FW_FAILED=0; FW_FAILED_FORMATS=""; FW_MISSING=""; FW_ENCRYPTED=0
 if [ "$SCAN_MODE" = "FIRMWARE" ] && [ -f "${OUT_PREFIX}_bom.json" ] \
    && jq empty "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
     fw_prop() { jq -r --arg n "bomlens:firmware:$1" \
-        '[.metadata.component.properties[]? | select(.name == $n) | .value][0] // ""' \
+        '[(.metadata | objects | .component | objects | .properties[]?) | select(.name == $n) | .value][0] // ""' \
         "${OUT_PREFIX}_bom.json" 2>/dev/null; }
     # Values are interpolated into Markdown and HTML, so keep only the characters
     # a number, a handler name or a tool name can contain: a number that is not
@@ -236,7 +236,7 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # What is nested in a project or one of its modules is classified where the
 # part was, and what is nested in an input root or a scan target beside it
 # (sp_listed, source-project.jq), as the conformance check reads it.
-SP_DEF='def sp_listed: (.components // []);'
+SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
 if [ -f "$LIB_DIR/source-project.jq" ]; then
     SP_DEF="$(cat "$LIB_DIR/source-project.jq")"
 else
@@ -245,7 +245,7 @@ fi
 # The newline keeps the expression apart from a comment on the file's last line.
 # shellcheck disable=SC2016
 LIC_SUBJECTS="$SP_DEF
-"'((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
+"'((if (((.metadata | objects | .component | objects | .type) // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
                + [ sp_listed[]? | select((any(.properties[]?; .name == "bomlens:ai:usage")
                                          or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
@@ -255,7 +255,7 @@ LIC_SUBJECTS="$SP_DEF
                                              and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")))) | not) ])'
 LIC_CLASS='null'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
-   && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then
+   && jq -e '((.metadata | objects | .component | objects | .type) // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then
     LIC_COUNT=$(jq -r "$LIC_SUBJECTS"'
       | [ .[] | (.licenses // [])[] | (.license.id // .license.name // .expression // empty) ]
       | unique | length' "$BOM" 2>/dev/null || echo "$LIC_COUNT")
@@ -278,10 +278,10 @@ fi
 # report — an omitted section means "not assessed", never "no conflicts".
 OUTBOUND_LIC=""; LC_INCOMPAT=0; LC_COND=0; LC_UNKNOWN=0; LC_TOP='[]'; LC_ROWS='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    OUTBOUND_LIC=$(jq -r '[ (.metadata.component.licenses // [])[]
+    OUTBOUND_LIC=$(jq -r '[ ((.metadata | objects | .component | objects | .licenses) // [])[]
         | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$BOM" 2>/dev/null || echo "")
     if [ -n "$OUTBOUND_LIC" ]; then
-        LC_COUNTS=$(jq -c '[ .components[]?
+        LC_COUNTS=$(jq -c '[ .components[]? | objects
             | { v: (((.properties // [])[] | select(.name=="bomlens:licenseConflict") | .value) // ""),
                 label: ((.name // "?") + "@" + (.version // "?")) } | select(.v != "") ] as $rows
           | { i: ([$rows[] | select(.v=="incompatible")] | length),
@@ -305,7 +305,7 @@ fi
 # bundled — no section rather than a reassuring zero.
 MAL_COUNT=0; MAL_SNAP=""; MAL_TOP='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    MAL_ROWS=$(jq -c '[ .components[]?
+    MAL_ROWS=$(jq -c '[ .components[]? | objects
         | select((.properties // []) | any(.name=="bomlens:malicious" and .value=="true"))
         | { label: ((.name // "?") + "@" + (.version // "?")),
             id: (((.properties // [])[] | select(.name=="bomlens:malicious:id") | .value) // ""),
@@ -321,7 +321,7 @@ fi
 # software SBOM, in which case the section is skipped entirely.
 AS_MODELS=0; AS_OK=0; AS_COND=0; AS_CAU=0; AS_REV=0
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    AS_COUNTS=$(jq -c '[ ([.metadata.component // empty] + [.components[]?])[]
+    AS_COUNTS=$(jq -c '[ ([.metadata | objects | .component | objects] + [.components[]? | objects])[]
         | select(.type=="machine-learning-model")
         | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
         | { n: length, ok: (map(select(.=="ok"))|length), c: (map(select(.=="conditional"))|length),

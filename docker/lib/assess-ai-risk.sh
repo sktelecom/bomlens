@@ -47,7 +47,7 @@ fi
 # qualifies on the marker the collectors stamp, not on its type alone: `data` is
 # a general CycloneDX type, and judging one this pipeline never fetched would be
 # a verdict on a component nobody here resolved.
-if ! jq -e '([.metadata.component // empty] + [.components[]?])
+if ! jq -e '([.metadata | objects | .component | objects] + [.components[]? | objects])
             | map(select((.type == "machine-learning-model"
                           and ((any(.properties[]?; .name == "bomlens:ai:usage") | not)
                                or any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface")))
@@ -287,7 +287,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
   # the links are not guessed. datasets_axis($ref) is called per model below.
   # A dataset scanned on its own is the document root (metadata.component);
   # it is judged with its sources the same way as one a model card names.
-  ( [ ([ .metadata.component? // empty | select(type == "object") ] + [ .components[]? ])[]
+  ( [ ([ .metadata | objects | .component | objects ] + [ .components[]? | objects ])[]
       | select(.type == "data")
       | { key: (.["bom-ref"] // .name // ""),
           value: ({ name: (.name // "(unnamed)"),
@@ -472,14 +472,14 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
           ])
       else . end;
 
-  (.components) |= (if type == "array" then map(assess_component) else . end)
+  (.components) |= (if type == "array" then map(if type == "object" then assess_component else . end) else . end)
   | (if ((.metadata? // {}) | type) == "object" and ((.metadata.component? // null) | type) == "object"
      then .metadata.component |= assess_component else . end)
 ' "$SBOM" > "$TMP"
 mv "$TMP" "$SBOM"
 
 COUNTS=$(jq -r '
-  [ ([.metadata.component // empty] + [.components[]?])[]
+  [ ([.metadata | objects | .component | objects] + [.components[]? | objects])[]
     | select(.type=="machine-learning-model" or .type=="data")
     | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
   | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$SBOM")

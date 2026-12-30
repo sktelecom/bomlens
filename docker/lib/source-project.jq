@@ -159,7 +159,9 @@ def sp_hoist($inpart):
            then (del(.components)), (.components | sp_hoist(false))[]
            elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
            else . end ];
-def sp_listed: (.components // []) | sp_hoist(false);
+# An entry of a received document that is not an object is not a component,
+# and is left out.
+def sp_listed: [ (.components // []) | sp_hoist(false) | .[] | objects ];
 
 # The bom-refs of the parts of a document, as a set.
 def sp_part_refs($layers):

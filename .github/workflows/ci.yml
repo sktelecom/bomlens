@@ -462,6 +462,11 @@ jobs:
       - name: External AI BOM tests
         run: bash tests/test-external-aibom.sh
 
+      # No Docker, no network: a received SBOM whose metadata, root component
+      # or component entries are not objects, through the report steps.
+      - name: Received SBOM shape tests
+        run: bash tests/test-received-shape.sh
+
       # No Docker, no network: the Go vulnerability database match against a
       # fixture export, its merge into the security report, and the go-vulndb
       # step in the result manifest.

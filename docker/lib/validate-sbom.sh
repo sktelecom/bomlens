@@ -203,6 +203,35 @@ fi
 SBOM_FILE_NAME="$(basename "$SBOM")"
 SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 
+# A received document can hold a metadata or a metadata.component that is not
+# an object, or entries of a components array that are not objects. Every row
+# below reads those as objects, so the checks run on a copy where such a value
+# is missing: the rows that need it (top-component, timestamp, tools) fail, and
+# the rest measure what is left. A document without them is read as it is.
+SHAPE_FREE=""
+# shellcheck disable=SC2016
+SHAPE_VIEW_DEF='def shape_clean:
+  if type != "object" then .
+  elif .components == null then .
+  elif (.components | type) == "array" then .components |= map(objects | shape_clean)
+  else del(.components) end;
+def shape_view:
+  if type != "object" then .
+  else (if .metadata == null then .
+        elif (.metadata | type) != "object" then del(.metadata)
+        elif .metadata.component == null then .
+        elif (.metadata.component | type) != "object" then del(.metadata.component)
+        else .metadata.component |= shape_clean end)
+       | shape_clean end;'
+if jq -e "$SHAPE_VIEW_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
+    SHAPE_FREE=$(mktemp)
+    trap 'rm -f "${SHAPE_FREE:-}"' EXIT
+    if jq "$SHAPE_VIEW_DEF"'shape_view' "$SBOM" > "$SHAPE_FREE" 2>/dev/null; then
+        echo "[validate] WARN: a metadata, metadata.component or components entry is not an object; it is read as missing" >&2
+        SBOM="$SHAPE_FREE"
+    fi
+fi
+
 # The AI usage a source scan records (bomlens:ai:usage: the models, AI services,
 # MCP servers and instruction files the code uses) is not measured here. None of
 # it is a package: a hosted model has no version or licence to carry, and an
@@ -212,7 +241,7 @@ SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 if jq -e '[(.components // [])[], (.services // [])[]]
           | any(type == "object" and any(.properties[]?; .name == "bomlens:ai:usage"))' "$SBOM" >/dev/null 2>&1; then
     AI_USAGE_FREE=$(mktemp)
-    trap 'rm -f "$AI_USAGE_FREE"' EXIT
+    trap 'rm -f "${SHAPE_FREE:-}" "$AI_USAGE_FREE"' EXIT
     if jq 'def aiu: type == "object" and any(.properties[]?; .name == "bomlens:ai:usage");
            ([(.components // [])[], (.services // [])[] | select(aiu) | .["bom-ref"] // empty]) as $gone
            | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
@@ -258,7 +287,7 @@ if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
                    or (any(.properties[]?; (.name == "bomlens:layerRoot" or .name == "bomlens:scan-target") and .value == "true")
                        and ((.components // []) | length) > 0)))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     # The newline keeps the call apart from a comment on the file's last line.
     if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
 sp_measured_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
@@ -290,7 +319,7 @@ case "${MODE:-}" in IMAGE|BINARY|FIRMWARE|MERGE) SCAN_TARGET_MARKS_TRUSTED=true 
 if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     if jq --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
