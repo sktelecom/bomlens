@@ -1,10 +1,10 @@
 {
   "SchemaVersion": 2,
   "Trivy": {
-    "Version": "0.75.0"
+    "Version": "0.77.0"
   },
-  "ReportID": "01a2c0fe-1255-7c8d-8880-7299a6e97f2a",
-  "CreatedAt": "2026-12-29T08:50:06.037824959Z",
+  "ReportID": "01a2c678-fddf-787b-bff1-a8843e02a782",
+  "CreatedAt": "2026-12-30T10:22:27.807559083Z",
   "ArtifactName": "SpringBootDemo_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -18,7 +18,7 @@
           "Name": "ch.qos.logback:logback-classic",
           "Identifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-classic@1.4.11?type=jar",
-            "UID": "93817625c5511727",
+            "UID": "21a99e619d09bbf3",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-classic@1.4.11?type=jar"
           },
           "Version": "1.4.11",
@@ -29,14 +29,32 @@
           "DependsOn": [
             "ch.qos.logback:logback-core:1.4.11"
           ],
-          "Digest": "md5:a6a09da5f4d40cf80bedcf7a6a0d35b2"
+          "Digest": "md5:a6a09da5f4d40cf80bedcf7a6a0d35b2",
+          "Digests": [
+            {
+              "Digest": "md5:a6a09da5f4d40cf80bedcf7a6a0d35b2",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:54450c0c783e896a1a6d88c043bd2f1daba1c382",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:05850fca185dfa652969ed1e3864e365c0d724737a0f4ec68574baad1d855a0e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:8d368d3a1472075aa99e14b3505f5c66035fdc54c2801846ee168fe035e0e4cfad32283ccbcce8a3b1ad8aeb84f8698d2a012733f81565c4c903c1d79b202a72",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "ch.qos.logback:logback-core:1.4.11",
           "Name": "ch.qos.logback:logback-core",
           "Identifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "Version": "1.4.11",
@@ -44,42 +62,96 @@
             "EPL-1.0",
             "LGPL-2.1-only"
           ],
-          "Digest": "md5:d71bee74f4ae2864c7b68fc8212b8a66"
+          "Digest": "md5:d71bee74f4ae2864c7b68fc8212b8a66",
+          "Digests": [
+            {
+              "Digest": "md5:d71bee74f4ae2864c7b68fc8212b8a66",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:2f9f280219a9922a74200eaf7138c4c17fb87c0f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:37ee7367bd24ca87ef77430119a1cb814a76b240afab5c17f802ea383f58aca1",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:d429a0052093f2fc65ca93cc26f07f1e7ef2999051d8b187b286d2257f631171217bc1521ad56226bec8c525e99a2cd030a1eb6185d8a6648f9896951a8cac97",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml.jackson.core:jackson-annotations:2.16.0",
           "Name": "com.fasterxml.jackson.core:jackson-annotations",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.16.0?type=jar",
-            "UID": "17d7cf24c0bbdec",
+            "UID": "e2d4cffecc391929",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-annotations@2.16.0?type=jar"
           },
           "Version": "2.16.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:9caec6e7cdd5cc18e18f99359b9e8d95"
+          "Digest": "md5:9caec6e7cdd5cc18e18f99359b9e8d95",
+          "Digests": [
+            {
+              "Digest": "md5:9caec6e7cdd5cc18e18f99359b9e8d95",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:dc30995f7428c0a405eba9b8c619b20d2b3b9905",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:c4b90ea0c0074da17efdc3aa23973525f25d6f34725692169748f529547334a6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:2c7d70c88b7e8dd710863f8c920d3e2fe56f8ecc01c757011bd9bbd195228028402566fbf4feaa083192453348a86a70732bf5d3f6eebb75ab4e5b3a525f6148",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml.jackson.core:jackson-core:2.16.0",
           "Name": "com.fasterxml.jackson.core:jackson-core",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar",
-            "UID": "f22da7801984eaa5",
+            "UID": "d5d2b581052107b0",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar"
           },
           "Version": "2.16.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:e2510fa60b7d363566a9016a8c40710f"
+          "Digest": "md5:e2510fa60b7d363566a9016a8c40710f",
+          "Digests": [
+            {
+              "Digest": "md5:e2510fa60b7d363566a9016a8c40710f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:899e5cf01be55fbf094ad72b2edb0c5df99111ee",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:66e2cde4cc7e565d5fce2a2998b64e991777bf9fad4d220735c525fd8d01c31a",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:89b134b2808c34562f751ff39b938e8c1b67030c4cfb8fd0418d76aed1d6b8f256915a5e88d9935f472322b414a7002e59d92160854cbd01774b28eed61c5315",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml.jackson.core:jackson-databind:2.16.0",
           "Name": "com.fasterxml.jackson.core:jackson-databind",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "Version": "2.16.0",
@@ -90,70 +162,160 @@
             "com.fasterxml.jackson.core:jackson-annotations:2.16.0",
             "com.fasterxml.jackson.core:jackson-core:2.16.0"
           ],
-          "Digest": "md5:f9ae3e3bd773be8b474cb1b98dcf7ee6"
+          "Digest": "md5:f9ae3e3bd773be8b474cb1b98dcf7ee6",
+          "Digests": [
+            {
+              "Digest": "md5:f9ae3e3bd773be8b474cb1b98dcf7ee6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:3a6b7f8ff7b30d518bbd65678e9c30cd881f19a7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:8aaf1753823be70b798290e5826ab5bfe015d35b3a36a5d3c2ec9f57d4b0138b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:2f0a4211c1723bd88299380093a935840290694838a4c5ae0989bad46a615e02017b707ba7f3b825d0f0163f42a392efd0a1629024594992b5a4edee415c207a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.15.3",
           "Name": "com.fasterxml.jackson.datatype:jackson-datatype-jdk8",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jdk8@2.15.3?type=jar",
-            "UID": "7f1e27465c2a4c65",
+            "UID": "51873c533db2b014",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jdk8@2.15.3?type=jar"
           },
           "Version": "2.15.3",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:3b6579ff944e128c4eccb34e76ff67e0"
+          "Digest": "md5:3b6579ff944e128c4eccb34e76ff67e0",
+          "Digests": [
+            {
+              "Digest": "md5:3b6579ff944e128c4eccb34e76ff67e0",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:80158cb020c7bd4e4ba94d8d752a65729dc943b2",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:29995d3677f72dde74bf32bbf268b96beb952492b742d93f4c70af6c44b2156e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:1b13d4f0a955af18a2c68ca45deca79c38d7f9f065d7053bddf2a3dc2fafe729b3355676f7442012451e363aa0da0cd8a0b7a44ded7057cf513df98a475cbbf6",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.15.3",
           "Name": "com.fasterxml.jackson.datatype:jackson-datatype-jsr310",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.15.3?type=jar",
-            "UID": "e0e9cb1a9c321910",
+            "UID": "b8c0531c5b836417",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310@2.15.3?type=jar"
           },
           "Version": "2.15.3",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:acd8ae6da000eb831a69b4acdc182b7f"
+          "Digest": "md5:acd8ae6da000eb831a69b4acdc182b7f",
+          "Digests": [
+            {
+              "Digest": "md5:acd8ae6da000eb831a69b4acdc182b7f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:4a20a0e104931bfa72f24ef358c2eb63f1ef2aaf",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:bea1d78009ebc4e5d54918a3f7aec5da9fbd09f662c191a217ffcf37e8527c5e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:1c5bde6c91a2a89f3c1f231f4e17c435063d9012babbfcba509a3b25363b1fd99f0dcd4234f1e00559e43d3dc8e6c71834282c72f2ebf15484ae900754c5d757",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml.jackson.module:jackson-module-parameter-names:2.15.3",
           "Name": "com.fasterxml.jackson.module:jackson-module-parameter-names",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.module/jackson-module-parameter-names@2.15.3?type=jar",
-            "UID": "77f90609ad1fb642",
+            "UID": "2b58bbd075b055e4",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.module/jackson-module-parameter-names@2.15.3?type=jar"
           },
           "Version": "2.15.3",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:495868f770056602bfe13ea781656f03"
+          "Digest": "md5:495868f770056602bfe13ea781656f03",
+          "Digests": [
+            {
+              "Digest": "md5:495868f770056602bfe13ea781656f03",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:8d251b90c5358677e7d8161e0c2488e6f84f49da",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:baf1a3156a23cb407e05374161a07ed8560f78a7ae249955de04a9a2fa2d0f2b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:497b08f55f601b7ff6294e0b8307e015e60ad45c7949bd80ed3f5ee19daa93fad7f0b5a93abb8082ec46480667ab8539337633213d0fd5992e4a10c710f0a7aa",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.fasterxml:classmate:1.5.1",
           "Name": "com.fasterxml:classmate",
           "Identifier": {
             "PURL": "pkg:maven/com.fasterxml/classmate@1.5.1?type=jar",
-            "UID": "4fc79a87e4cb5b0d",
+            "UID": "c91ce47faca7a9e8",
             "BOMRef": "pkg:maven/com.fasterxml/classmate@1.5.1?type=jar"
           },
           "Version": "1.5.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:e91fcd30ba329fd1b0b6dc5321fd067c"
+          "Digest": "md5:e91fcd30ba329fd1b0b6dc5321fd067c",
+          "Digests": [
+            {
+              "Digest": "md5:e91fcd30ba329fd1b0b6dc5321fd067c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:3fe0bed568c62df5e89f4f174c101eab25345b6c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:aab4de3006808c09d25dd4ff4a3611cfb63c95463cfd99e73d2e1680d229a33b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:7fc4764eb65227f5ba614698a5cf2f9430133f42ec6e2ae53b4c724ee53f258541a0109fe0659e0b9e45729b46c95c00227e696b8d1addcd772c85f877658c9a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.h2database:h2:2.2.224",
           "Name": "com.h2database:h2",
           "Identifier": {
             "PURL": "pkg:maven/com.h2database/h2@2.2.224?type=jar",
-            "UID": "bdf908701bef2fb6",
+            "UID": "820c95340dcd74ad",
             "BOMRef": "pkg:maven/com.h2database/h2@2.2.224?type=jar"
           },
           "Version": "2.2.224",
@@ -161,56 +323,128 @@
             "MPL-2.0",
             "EPL-1.0"
           ],
-          "Digest": "md5:769d5a85d19ccc2b06620f8c81d6d8f8"
+          "Digest": "md5:769d5a85d19ccc2b06620f8c81d6d8f8",
+          "Digests": [
+            {
+              "Digest": "md5:769d5a85d19ccc2b06620f8c81d6d8f8",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:7bdade27d8cd197d9b5ce9dc251f41d2edc5f7ad",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:b9d8f19358ada82a4f6eb5b174c6cfe320a375b5a9cb5a4fe456d623e6e55497",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:f2fd97ef57232b3436a0c7aab04cd3a8212851fecd82404a12a4f5fd76059c8841e366dec7a1ab8f9e2a8ccb49ce741a1581094343eb9487c697077cfaad3724",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.sun.istack:istack-commons-runtime:4.1.1",
           "Name": "com.sun.istack:istack-commons-runtime",
           "Identifier": {
             "PURL": "pkg:maven/com.sun.istack/istack-commons-runtime@4.1.1?type=jar",
-            "UID": "21490444d6a36daa",
+            "UID": "c8ff5fb473adc6a6",
             "BOMRef": "pkg:maven/com.sun.istack/istack-commons-runtime@4.1.1?type=jar"
           },
           "Version": "4.1.1",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "md5:8a0b5fe40f96b22dbf7a2d971bf21964"
+          "Digest": "md5:8a0b5fe40f96b22dbf7a2d971bf21964",
+          "Digests": [
+            {
+              "Digest": "md5:8a0b5fe40f96b22dbf7a2d971bf21964",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:9b3769c76235bc283b060da4fae2318c6d53f07e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:7e8148c5bf5d5ae6f8c4534c1873f82e80bf7f9164fd09ee573df0013918dcd3",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:85856dda847ef111f25e359b6957c583fbfd84d99b98e8cb7012e9aff8f4627e3152e9192002a55a1bc3729ec313086f5486110c9527a9c3d7bbd809cf197182",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "com.zaxxer:HikariCP:5.0.1",
           "Name": "com.zaxxer:HikariCP",
           "Identifier": {
             "PURL": "pkg:maven/com.zaxxer/HikariCP@5.0.1?type=jar",
-            "UID": "48936e5634ca1a91",
+            "UID": "bc42eeb24088b18b",
             "BOMRef": "pkg:maven/com.zaxxer/HikariCP@5.0.1?type=jar"
           },
           "Version": "5.0.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:3bc96d2ce8285470da11ec41bff6129f"
+          "Digest": "md5:3bc96d2ce8285470da11ec41bff6129f",
+          "Digests": [
+            {
+              "Digest": "md5:3bc96d2ce8285470da11ec41bff6129f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:a74c7f0a37046846e88d54f7cb6ea6d565c65f9c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:26d492397e6775b4296737a8919bf04047afe5827fdd2c08b4557595436b3a2b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:0a932d8c1083d3ba8eb6e004aa1783cc3f6df7424666f1d61ca6606715afbbb3da20bc0b61efd91bb3162f8092100ddad5e90fe019f818c89cc69a8d8d0bd5d5",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "io.micrometer:micrometer-commons:1.12.0",
           "Name": "io.micrometer:micrometer-commons",
           "Identifier": {
             "PURL": "pkg:maven/io.micrometer/micrometer-commons@1.12.0?type=jar",
-            "UID": "bdc5a9a637f1a942",
+            "UID": "fbeeea59343e633d",
             "BOMRef": "pkg:maven/io.micrometer/micrometer-commons@1.12.0?type=jar"
           },
           "Version": "1.12.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:e026ce63291d32fc790bd6972b512a70"
+          "Digest": "md5:e026ce63291d32fc790bd6972b512a70",
+          "Digests": [
+            {
+              "Digest": "md5:e026ce63291d32fc790bd6972b512a70",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:02436654d439bd4ff6aad6419519357be8ba4f0d",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:f4b8ecae3c8ef40fd9b9da82582aada1cf764b8bb93f4a2a2126575e3f67de47",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:166b7e85e92acefcdd2418e825b812c828596299e136b1e3ad8b70e781a38634bdb7bb295921464e22a5182d7e4bd80f786ab6972db9918f00b38c5333af2815",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "io.micrometer:micrometer-observation:1.12.0",
           "Name": "io.micrometer:micrometer-observation",
           "Identifier": {
             "PURL": "pkg:maven/io.micrometer/micrometer-observation@1.12.0?type=jar",
-            "UID": "ae3d1bb4a15b730b",
+            "UID": "9695c9c4fd0f566c",
             "BOMRef": "pkg:maven/io.micrometer/micrometer-observation@1.12.0?type=jar"
           },
           "Version": "1.12.0",
@@ -220,70 +454,160 @@
           "DependsOn": [
             "io.micrometer:micrometer-commons:1.12.0"
           ],
-          "Digest": "md5:88589043f39ce9cb826530c49a21db1d"
+          "Digest": "md5:88589043f39ce9cb826530c49a21db1d",
+          "Digests": [
+            {
+              "Digest": "md5:88589043f39ce9cb826530c49a21db1d",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:4f4981faa7968441d0092107df9b750e057374af",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:3f160a849da81d2520bbdfe1d6976d1f72568256479576a16bf95babb6520085",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:2500bd844146269892c548f8a8477e83170df4bb3a385a7dab358804e5a8a40b26d8da78f079d9f86c6d1eb4a38c2e51ae00f5b6d2e4bb5e9fbc0210a9c7fa27",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "io.smallrye:jandex:3.1.2",
           "Name": "io.smallrye:jandex",
           "Identifier": {
             "PURL": "pkg:maven/io.smallrye/jandex@3.1.2?type=jar",
-            "UID": "413da697fdff2456",
+            "UID": "6e4e080df7163f95",
             "BOMRef": "pkg:maven/io.smallrye/jandex@3.1.2?type=jar"
           },
           "Version": "3.1.2",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:757ae579a3a52c03c3c60fbe393c086f"
+          "Digest": "md5:757ae579a3a52c03c3c60fbe393c086f",
+          "Digests": [
+            {
+              "Digest": "md5:757ae579a3a52c03c3c60fbe393c086f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:a6c1c89925c7df06242b03dddb353116ceb9584c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:dee12fa1787d5523ed1a02d6c63b19e7aef6ac560f7c6d70595db01aa37e041e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:fa47891bf01ea727007f29f0265d28b536957171ea1e9af9a28b3715bbf9bf938562c3ea038c761d4ba0fd652db5772dd7c6cefd05299e25bf412a32e816d4f6",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "jakarta.activation:jakarta.activation-api:2.1.2",
           "Name": "jakarta.activation:jakarta.activation-api",
           "Identifier": {
             "PURL": "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.2?type=jar",
-            "UID": "dfac35d7d205619",
+            "UID": "5db996b190318869",
             "BOMRef": "pkg:maven/jakarta.activation/jakarta.activation-api@2.1.2?type=jar"
           },
           "Version": "2.1.2",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "md5:1af11450fafc7ee26c633d940286bc16"
+          "Digest": "md5:1af11450fafc7ee26c633d940286bc16",
+          "Digests": [
+            {
+              "Digest": "md5:1af11450fafc7ee26c633d940286bc16",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:640c0d5aff45dbff1e1a1bc09673ff3a02b1ba12",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:f53f578dd0eb4170c195a4e215c59a38abfb4123dcb95dd902fef92876499fbb",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:383283f469aba01a274591e29f1aa398fefa273bca180162d9d11c87509ffb55cb2dde51783bd6cae6f2c4347e0ac7358cf11f4c85787d5d2857354b9e29d877",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "jakarta.annotation:jakarta.annotation-api:2.1.1",
           "Name": "jakarta.annotation:jakarta.annotation-api",
           "Identifier": {
             "PURL": "pkg:maven/jakarta.annotation/jakarta.annotation-api@2.1.1?type=jar",
-            "UID": "1af586e57dd0bdc3",
+            "UID": "725391dee7e6b3ed",
             "BOMRef": "pkg:maven/jakarta.annotation/jakarta.annotation-api@2.1.1?type=jar"
           },
           "Version": "2.1.1",
           "Licenses": [
             "GPL-2.0-or-later WITH Classpath-exception-2.0"
           ],
-          "Digest": "md5:5dac2f68e8288d0add4dc92cb161711d"
+          "Digest": "md5:5dac2f68e8288d0add4dc92cb161711d",
+          "Digests": [
+            {
+              "Digest": "md5:5dac2f68e8288d0add4dc92cb161711d",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:48b9bda22b091b1f48b13af03fe36db3be6e1ae3",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:5f65fdaf424eee2b55e1d882ba9bb376be93fb09b37b808be6e22e8851c909fe",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:eabe8b855b735663684052ec4cc357cc737936fa57cebf144eb09f70b3b6c600db7fa6f1c93a4f36c5994b1b37dad2dfcec87a41448872e69552accfd7f52af6",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "jakarta.inject:jakarta.inject-api:2.0.1",
           "Name": "jakarta.inject:jakarta.inject-api",
           "Identifier": {
             "PURL": "pkg:maven/jakarta.inject/jakarta.inject-api@2.0.1?type=jar",
-            "UID": "3b15c8d976ea2e23",
+            "UID": "1e71861e9d3805c0",
             "BOMRef": "pkg:maven/jakarta.inject/jakarta.inject-api@2.0.1?type=jar"
           },
           "Version": "2.0.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:72003bf6efcc8455d414bbd7da86c11c"
+          "Digest": "md5:72003bf6efcc8455d414bbd7da86c11c",
+          "Digests": [
+            {
+              "Digest": "md5:72003bf6efcc8455d414bbd7da86c11c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:4c28afe1991a941d7702fe1362c365f0a8641d1e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:f7dc98062fccf14126abb751b64fab12c312566e8cbdc8483598bffcea93af7c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:f186b2ada470abba1cc3b4f8c4373d940fb7c71a051b2c26f7c204ad4dfb69235fbf3f9c33da36d744cb90f52d921c51d76c0ff263bacb35eafb66cab83dc47d",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "jakarta.persistence:jakarta.persistence-api:3.1.0",
           "Name": "jakarta.persistence:jakarta.persistence-api",
           "Identifier": {
             "PURL": "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.1.0?type=jar",
-            "UID": "d5a54c911cac2120",
+            "UID": "eb8fb8e300e905d4",
             "BOMRef": "pkg:maven/jakarta.persistence/jakarta.persistence-api@3.1.0?type=jar"
           },
           "Version": "3.1.0",
@@ -291,28 +615,64 @@
             "EPL-2.0",
             "BSD-3-Clause"
           ],
-          "Digest": "md5:35a1b7dfb38cf44ff795be607b0e6b5b"
+          "Digest": "md5:35a1b7dfb38cf44ff795be607b0e6b5b",
+          "Digests": [
+            {
+              "Digest": "md5:35a1b7dfb38cf44ff795be607b0e6b5b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:66901fa1c373c6aff65c13791cc11da72060a8d6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:475389446d35c6f46c565728b756dc508c284644ea2690644e0d8e7e339d42fd",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:5ff83c6ade13eff5ca9daf7cf13bbba46a2c8aec3cc6ae4eea884026a081698d0425d18804147a075459c02480d25c88528a942bee3f6778a1e903a6a1fc8263",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "jakarta.transaction:jakarta.transaction-api:2.0.1",
           "Name": "jakarta.transaction:jakarta.transaction-api",
           "Identifier": {
             "PURL": "pkg:maven/jakarta.transaction/jakarta.transaction-api@2.0.1?type=jar",
-            "UID": "dfba76b7d95508b2",
+            "UID": "6bf91f66d80f8515",
             "BOMRef": "pkg:maven/jakarta.transaction/jakarta.transaction-api@2.0.1?type=jar"
           },
           "Version": "2.0.1",
           "Licenses": [
             "GPL-2.0-or-later WITH Classpath-exception-2.0"
           ],
-          "Digest": "md5:5315974a3935e342b40849478e1c9966"
+          "Digest": "md5:5315974a3935e342b40849478e1c9966",
+          "Digests": [
+            {
+              "Digest": "md5:5315974a3935e342b40849478e1c9966",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:51a520e3fae406abb84e2e1148e6746ce3f80a1a",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:50c0a7c760c13ae6c042acf182b28f0047413db95b4636fb8879bcffab5ba875",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:13c1a21af3c8030794155a62b4cdc70ba1d951fbfc0aead9e89f3f529e7bb4473a070bd4a6c593ce1c0cfb781332bd62d21cf0b34e3751f99b0de463f566ec61",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "jakarta.xml.bind:jakarta.xml.bind-api:4.0.1",
           "Name": "jakarta.xml.bind:jakarta.xml.bind-api",
           "Identifier": {
             "PURL": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.1?type=jar",
-            "UID": "c9ecf9424006e042",
+            "UID": "30042551f4609f0a",
             "BOMRef": "pkg:maven/jakarta.xml.bind/jakarta.xml.bind-api@4.0.1?type=jar"
           },
           "Version": "4.0.1",
@@ -322,70 +682,160 @@
           "DependsOn": [
             "jakarta.activation:jakarta.activation-api:2.1.2"
           ],
-          "Digest": "md5:e62084f1afb23eccde6645bf3a9eb06f"
+          "Digest": "md5:e62084f1afb23eccde6645bf3a9eb06f",
+          "Digests": [
+            {
+              "Digest": "md5:e62084f1afb23eccde6645bf3a9eb06f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:ca2330866cbc624c7e5ce982e121db1125d23e15",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:287f3b6d0600082e0b60265d7de32be403ee7d7269369c9718d9424305b89d95",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:dcc70e8301a7f274bbb6d6b3fe84ad8c9e5beda318699c05aeac0c42b9e1e210fc6953911be2cb1a2ef49ac5159c331608365b1b83a14a8e86f89f630830dd28",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "net.bytebuddy:byte-buddy:1.14.7",
           "Name": "net.bytebuddy:byte-buddy",
           "Identifier": {
             "PURL": "pkg:maven/net.bytebuddy/byte-buddy@1.14.7?type=jar",
-            "UID": "7cff7ad95a2c5f5d",
+            "UID": "c8c34a57deddf70d",
             "BOMRef": "pkg:maven/net.bytebuddy/byte-buddy@1.14.7?type=jar"
           },
           "Version": "1.14.7",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:123cba40942f929194bb8755f2a99011"
+          "Digest": "md5:123cba40942f929194bb8755f2a99011",
+          "Digests": [
+            {
+              "Digest": "md5:123cba40942f929194bb8755f2a99011",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:34efde5f0bb93afc94aaf9d400521899c4806873",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:7cc119aa0bf8105938f2c14b36c5cb99aa7eefd21757d02deecfa497c7890a00",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:07b865c71e7af9262751eeff4f9ecb0d97526f6b231607d03dba25d599875c6b18115f6581a1aa210663046e30ef031345ea0ac80dd1f22eff46bcad462a066a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.antlr:antlr4-runtime:4.10.1",
           "Name": "org.antlr:antlr4-runtime",
           "Identifier": {
             "PURL": "pkg:maven/org.antlr/antlr4-runtime@4.10.1?type=jar",
-            "UID": "58934d461831ae8e",
+            "UID": "4e333d5822d77f3d",
             "BOMRef": "pkg:maven/org.antlr/antlr4-runtime@4.10.1?type=jar"
           },
           "Version": "4.10.1",
           "Licenses": [
             "BSD-2-Clause"
           ],
-          "Digest": "md5:b694fc738bf1a7e8f7eea2638ef2cc7f"
+          "Digest": "md5:b694fc738bf1a7e8f7eea2638ef2cc7f",
+          "Digests": [
+            {
+              "Digest": "md5:b694fc738bf1a7e8f7eea2638ef2cc7f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:10839f875928f59c622d675091d51a43ea0dc5f7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:da66be0c98acfb29bc708300d05f1a3269c40f9984a4cb9251cf2ba1898d1334",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:901c199e15db7e8d92ff62d2255e44e11d29ce350ad20e32e320bdd29d08bf372a0c1bd912558461a06157d36ad4cddc5f89cb890bc511f8365099042b35bd4d",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.apache.commons:commons-lang3:3.14.0",
           "Name": "org.apache.commons:commons-lang3",
           "Identifier": {
             "PURL": "pkg:maven/org.apache.commons/commons-lang3@3.14.0?type=jar",
-            "UID": "30577c95d429de7f",
+            "UID": "73852b2d02adadaa",
             "BOMRef": "pkg:maven/org.apache.commons/commons-lang3@3.14.0?type=jar"
           },
           "Version": "3.14.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:4e5c3f5e6b0b965ef241d7d72ac8971f"
+          "Digest": "md5:4e5c3f5e6b0b965ef241d7d72ac8971f",
+          "Digests": [
+            {
+              "Digest": "md5:4e5c3f5e6b0b965ef241d7d72ac8971f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:1ed471194b02f2c6cb734a0cd6f6f107c673afae",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:7b96bf3ee68949abb5bc465559ac270e0551596fa34523fddf890ec418dde13c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:0338b50767166e5746ada6d6aa2e071e7221d699323bfb629f7f204b294c1dc4cad140610a129ed751798443b43e74e0818989c7df7d33c5915aa29742be9ba8",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.apache.logging.log4j:log4j-api:2.21.1",
           "Name": "org.apache.logging.log4j:log4j-api",
           "Identifier": {
             "PURL": "pkg:maven/org.apache.logging.log4j/log4j-api@2.21.1?type=jar",
-            "UID": "8bf824f7f4175658",
+            "UID": "e86a835dc4303ccc",
             "BOMRef": "pkg:maven/org.apache.logging.log4j/log4j-api@2.21.1?type=jar"
           },
           "Version": "2.21.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:b5e9bf76dd128b37666ecd9a252b50ec"
+          "Digest": "md5:b5e9bf76dd128b37666ecd9a252b50ec",
+          "Digests": [
+            {
+              "Digest": "md5:b5e9bf76dd128b37666ecd9a252b50ec",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:74c65e87b9ce1694a01524e192d7be989ba70486",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:1db48e180881bef1deb502022006a025a248d8f6a26186789b0c7ce487c602d6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:4cbf72fbea7009ec2fc363aae2ccfe11ea2023967d65be39335eedd1d8917b7402eeb2219efd5a1f11d03833dd1f57eecab428616b03124ef2266c6cca06ac56",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.apache.logging.log4j:log4j-to-slf4j:2.21.1",
           "Name": "org.apache.logging.log4j:log4j-to-slf4j",
           "Identifier": {
             "PURL": "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.21.1?type=jar",
-            "UID": "1e4c46bb0905af18",
+            "UID": "3566e1729c594300",
             "BOMRef": "pkg:maven/org.apache.logging.log4j/log4j-to-slf4j@2.21.1?type=jar"
           },
           "Version": "2.21.1",
@@ -395,84 +845,192 @@
           "DependsOn": [
             "org.apache.logging.log4j:log4j-api:2.21.1"
           ],
-          "Digest": "md5:00b957af4a40bea6a7bf61400b6ccf63"
+          "Digest": "md5:00b957af4a40bea6a7bf61400b6ccf63",
+          "Digests": [
+            {
+              "Digest": "md5:00b957af4a40bea6a7bf61400b6ccf63",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:d77b2ba81711ed596cd797cc2b5b5bd7409d841c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:de143c565ba78b0f2c0be58f132c7aec75e6e1a10845ebda5a4f17c2a35d9990",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:8a7a682dc5ae6a123c8de6002f1470ad2682795c65b47b06397d9ad9a31729e588c406013bfa989f9c2a51750c353cd7a147bc036f2d66b0f8f0b3f13798a637",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.apache.tomcat.embed:tomcat-embed-core:10.1.16",
           "Name": "org.apache.tomcat.embed:tomcat-embed-core",
           "Identifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "Version": "10.1.16",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:2e10aec04f55e395d5a59c85e0e6601c"
+          "Digest": "md5:2e10aec04f55e395d5a59c85e0e6601c",
+          "Digests": [
+            {
+              "Digest": "md5:2e10aec04f55e395d5a59c85e0e6601c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:176162fb3998856a90436826034ffe5d25beaeb9",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:0e10a073e143b338ddb3d57dfabb62169f61b3f3127733df8111a635b3fb799f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:0df643b7659f50e2ffaae9da23b462122ed1aae4ae532df4498da40fdaf7b195ade71560460fec458d37c3271a5c0f9050b44476d5fafad1eeddad7abb33aa54",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.apache.tomcat.embed:tomcat-embed-el:10.1.16",
           "Name": "org.apache.tomcat.embed:tomcat-embed-el",
           "Identifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@10.1.16?type=jar",
-            "UID": "5368d4ee96528",
+            "UID": "b526f0572199171e",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-el@10.1.16?type=jar"
           },
           "Version": "10.1.16",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:a000c19fe9f062ab262ebb1d35b46d75"
+          "Digest": "md5:a000c19fe9f062ab262ebb1d35b46d75",
+          "Digests": [
+            {
+              "Digest": "md5:a000c19fe9f062ab262ebb1d35b46d75",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:f057e54bfffe99df7f0d04cd4e688e55bf8a0da5",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:4b00097753037c7e4fb8217d6bb951db022a6c9a45af11d7bb087ed17f8d21d2",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:727ebf956f1861831dc8bdf2c06327766ccd8be24d4adc893e81d2c4d895b2a6b462a4bdc82c76b0de3ce42f93fe168545a7ff47fe691ec1b60c4085e5bfbaa5",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.apache.tomcat.embed:tomcat-embed-websocket:10.1.16",
           "Name": "org.apache.tomcat.embed:tomcat-embed-websocket",
           "Identifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.16?type=jar",
-            "UID": "bf5092c55686cd64",
+            "UID": "6c86449abda1a5c8",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.16?type=jar"
           },
           "Version": "10.1.16",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:eacc36544fa58153938bb5ce8cf53dfb"
+          "Digest": "md5:eacc36544fa58153938bb5ce8cf53dfb",
+          "Digests": [
+            {
+              "Digest": "md5:eacc36544fa58153938bb5ce8cf53dfb",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:05c372739ee9409b47c474d8d47d276a7cd9bc2b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:2ca8e769b76284b3c52fd8c7c15bb12cf2a1d4b9cc3309db525cdfec84dc9b3b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:41e8fbdc95c1e0a24c88502674abd2aca6acf9f406342b83f66fb89436fda9f413225a97162e30035106e2608af33fbe83bd04ed254d6237e0d846ca3fa7e309",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.aspectj:aspectjweaver:1.9.20.1",
           "Name": "org.aspectj:aspectjweaver",
           "Identifier": {
             "PURL": "pkg:maven/org.aspectj/aspectjweaver@1.9.20.1?type=jar",
-            "UID": "52e2995dae657ec5",
+            "UID": "e5cf2d9556122155",
             "BOMRef": "pkg:maven/org.aspectj/aspectjweaver@1.9.20.1?type=jar"
           },
           "Version": "1.9.20.1",
           "Licenses": [
             "EPL-2.0"
           ],
-          "Digest": "md5:25ff63c95878ac361028f45748b2b540"
+          "Digest": "md5:25ff63c95878ac361028f45748b2b540",
+          "Digests": [
+            {
+              "Digest": "md5:25ff63c95878ac361028f45748b2b540",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:33b0e41476658229933eec7134678cf336e66dd4",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:ca4d10891b851c62bff65c6cf9a7ef870f51584253399060d300041083afbb99",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:25f9315176f8861856443803f183de4e3184de1e745b29194a67d236014bb0a3873b62df8d2658fdb17a89bd7925353e7649d49ce8591040a22071787f43dd83",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.eclipse.angus:angus-activation:2.0.0",
           "Name": "org.eclipse.angus:angus-activation",
           "Identifier": {
             "PURL": "pkg:maven/org.eclipse.angus/angus-activation@2.0.0?type=jar",
-            "UID": "edea39c83aea2ed7",
+            "UID": "448bc9cfb65d1cbd",
             "BOMRef": "pkg:maven/org.eclipse.angus/angus-activation@2.0.0?type=jar"
           },
           "Version": "2.0.0",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "md5:834539f269d476663784d8571048f3c4"
+          "Digest": "md5:834539f269d476663784d8571048f3c4",
+          "Digests": [
+            {
+              "Digest": "md5:834539f269d476663784d8571048f3c4",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:72369f4e2314d38de2dcbb277141ef0226f73151",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:3a12d321a0f35aa9458ff9b6ee93a3de76b78e3f18b077c81721473d83079147",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:fa7193342e1b0824fdc73a8e0c70444a11f03ec149de0af59dfe89517c0f5ab9d9019378d468c846063de94815b748ea0508acad28a592a81262d30187da87c4",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.glassfish.jaxb:jaxb-core:4.0.2",
           "Name": "org.glassfish.jaxb:jaxb-core",
           "Identifier": {
             "PURL": "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.2?type=jar",
-            "UID": "f41f4d3a7e8b37a9",
+            "UID": "8b938eb14ae1dd",
             "BOMRef": "pkg:maven/org.glassfish.jaxb/jaxb-core@4.0.2?type=jar"
           },
           "Version": "4.0.2",
@@ -484,14 +1042,32 @@
             "org.eclipse.angus:angus-activation:2.0.0",
             "org.glassfish.jaxb:txw2:4.0.2"
           ],
-          "Digest": "md5:f47f53ebb68dd97dea880a6eeb49814e"
+          "Digest": "md5:f47f53ebb68dd97dea880a6eeb49814e",
+          "Digests": [
+            {
+              "Digest": "md5:f47f53ebb68dd97dea880a6eeb49814e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:08c29249f6c10f4ee08967783831580b0f5c5360",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:d7ff2954ad78480bbab9391cccff3a22f42a82b6e09aeca1c7d502411c470ccd",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:cbce70fe2c5911fc82aea7a801b097831e267e45a6ec29fc30cfd3e328139d844c8887574a22d68717d9b09f2c284d4987c2f9ba61c200c7d93e0d48ddc136c9",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.glassfish.jaxb:jaxb-runtime:4.0.2",
           "Name": "org.glassfish.jaxb:jaxb-runtime",
           "Identifier": {
             "PURL": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.2?type=jar",
-            "UID": "d4a16c8744e35ab8",
+            "UID": "b6f336a48713dfa9",
             "BOMRef": "pkg:maven/org.glassfish.jaxb/jaxb-runtime@4.0.2?type=jar"
           },
           "Version": "4.0.2",
@@ -501,42 +1077,96 @@
           "DependsOn": [
             "org.glassfish.jaxb:jaxb-core:4.0.2"
           ],
-          "Digest": "md5:b7fa25f7058a49fe29ad39619efb4022"
+          "Digest": "md5:b7fa25f7058a49fe29ad39619efb4022",
+          "Digests": [
+            {
+              "Digest": "md5:b7fa25f7058a49fe29ad39619efb4022",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:e4e4e0c5b0d42054d00dc4023901572a60d368c7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:1bc271e61b71ca4bd89eb053f3d2c91d478211b02a8982cb520f216fe0e9a939",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:eef3e7925d978ea7fdcd1947829e56a523af217e9c17cea73b2f77b5ed81e8b7744de6be9c2a1c613e9182cb7b64e28a808ec731237318fe7d8f1fc84a2153f0",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.glassfish.jaxb:txw2:4.0.2",
           "Name": "org.glassfish.jaxb:txw2",
           "Identifier": {
             "PURL": "pkg:maven/org.glassfish.jaxb/txw2@4.0.2?type=jar",
-            "UID": "a393925e09fd6089",
+            "UID": "290468be39e5daf1",
             "BOMRef": "pkg:maven/org.glassfish.jaxb/txw2@4.0.2?type=jar"
           },
           "Version": "4.0.2",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "md5:d6f9cea932f006bad4ac3fd48dc8c799"
+          "Digest": "md5:d6f9cea932f006bad4ac3fd48dc8c799",
+          "Digests": [
+            {
+              "Digest": "md5:d6f9cea932f006bad4ac3fd48dc8c799",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:24e167be69c29ebb7ee0a3b1f9b546f1dfd111fc",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:ea71912e4f0a42530f77c9840ae90019c46402dedfdf007cff03797429a0cf0c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:f7a302ee1c3395414bb647552eb617a1829fe865c5955df1c0bf794c4af71b5858d40db142b4522b2bea5e87f867c3a245640b537d60b70b625ac035e8f8a1d7",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.hibernate.common:hibernate-commons-annotations:6.0.6.Final",
           "Name": "org.hibernate.common:hibernate-commons-annotations",
           "Identifier": {
             "PURL": "pkg:maven/org.hibernate.common/hibernate-commons-annotations@6.0.6.Final?type=jar",
-            "UID": "48121bbeead793b",
+            "UID": "5bd30845af1c56a3",
             "BOMRef": "pkg:maven/org.hibernate.common/hibernate-commons-annotations@6.0.6.Final?type=jar"
           },
           "Version": "6.0.6.Final",
           "Licenses": [
             "LGPL-2.1-or-later"
           ],
-          "Digest": "md5:c155df7d9f04d15f3f6bbe79f4907074"
+          "Digest": "md5:c155df7d9f04d15f3f6bbe79f4907074",
+          "Digests": [
+            {
+              "Digest": "md5:c155df7d9f04d15f3f6bbe79f4907074",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:77a5f94b56d49508e0ee334751db5b78e5ccd50c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:cd974e0a8481fafdbaf9b4a0f08bb5a6c969b0365482763eedf77e6fd7f493b7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:f670bfed87c66897660da90a3d94e4d21de8fb726757858d18d331999c3d223badc24af6437046f01e8c90f2b2427001500b9679f29c3465c402ae082a97712c",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.hibernate.orm:hibernate-core:6.3.1.Final",
           "Name": "org.hibernate.orm:hibernate-core",
           "Identifier": {
             "PURL": "pkg:maven/org.hibernate.orm/hibernate-core@6.3.1.Final?type=jar",
-            "UID": "f0d88b128ca216d3",
+            "UID": "e1429fd17719c48",
             "BOMRef": "pkg:maven/org.hibernate.orm/hibernate-core@6.3.1.Final?type=jar"
           },
           "Version": "6.3.1.Final",
@@ -555,84 +1185,192 @@
             "org.hibernate.common:hibernate-commons-annotations:6.0.6.Final",
             "org.jboss.logging:jboss-logging:3.5.0.Final"
           ],
-          "Digest": "md5:22a20d23b603b98de680a86aa3b4dc59"
+          "Digest": "md5:22a20d23b603b98de680a86aa3b4dc59",
+          "Digests": [
+            {
+              "Digest": "md5:22a20d23b603b98de680a86aa3b4dc59",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:1101d7e09e4853a110fd27a6f35c906f5709ac4f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:8a884cf689453a1ec821e79e205b93e62deeea06e440856e8349eb162540b193",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:b8115386636a4f9957f46bbc194e475a0ee1f53b3cb06049cf8351deb025142912e031eaecf1230fb638e6f71bec72f6cf1bcaffc8748af560f30eb3fb7e3a0f",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.jboss.logging:jboss-logging:3.5.0.Final",
           "Name": "org.jboss.logging:jboss-logging",
           "Identifier": {
             "PURL": "pkg:maven/org.jboss.logging/jboss-logging@3.5.0.Final?type=jar",
-            "UID": "dd7185e5bae0efb8",
+            "UID": "47f9b3c71f5bfe7e",
             "BOMRef": "pkg:maven/org.jboss.logging/jboss-logging@3.5.0.Final?type=jar"
           },
           "Version": "3.5.0.Final",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:bdb57db05e9905e02dbbf1cbedf26469"
+          "Digest": "md5:bdb57db05e9905e02dbbf1cbedf26469",
+          "Digests": [
+            {
+              "Digest": "md5:bdb57db05e9905e02dbbf1cbedf26469",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:c19307cc11f28f5e2679347e633a3294d865334d",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:7bb135b081952f6d32d83374619ae5201b05ca3bf862a28dd111016ce19b2c07",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:c47792f5f0f219f000ce5d4cb48b3b26c97aadc056a9a9ad8062b6ef38dc9ec34db2c557f247b230c69378ecbccac8c6699a9c73a6377880e3bc8c36f39351a0",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.slf4j:jul-to-slf4j:2.0.9",
           "Name": "org.slf4j:jul-to-slf4j",
           "Identifier": {
             "PURL": "pkg:maven/org.slf4j/jul-to-slf4j@2.0.9?type=jar",
-            "UID": "3f12dd0e1b06fe4f",
+            "UID": "df481c8a9d9e918c",
             "BOMRef": "pkg:maven/org.slf4j/jul-to-slf4j@2.0.9?type=jar"
           },
           "Version": "2.0.9",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "md5:24f86e89ee3f71ea91f644150c507740"
+          "Digest": "md5:24f86e89ee3f71ea91f644150c507740",
+          "Digests": [
+            {
+              "Digest": "md5:24f86e89ee3f71ea91f644150c507740",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:09ef7c70b248185845f013f49a33ff9ca65b7975",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:69b4e5f8d3bd3f6f54367d19f2c1ee95dd5877802f12d868282e218dd76b00bf",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:c1cdfbc0c867917d65ab58e039b01c5b119368aef82abcb406d91646da208a4bfad91831a5a425eacfa8253ccd5713a9d4325d45665288483929cce7a6a56eb7",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.slf4j:slf4j-api:2.0.2",
           "Name": "org.slf4j:slf4j-api",
           "Identifier": {
             "PURL": "pkg:maven/org.slf4j/slf4j-api@2.0.2?type=jar",
-            "UID": "d99ad6981908a308",
+            "UID": "66ae91ec98f173d0",
             "BOMRef": "pkg:maven/org.slf4j/slf4j-api@2.0.2?type=jar"
           },
           "Version": "2.0.2",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "md5:6da5b2a01bf56fd39d5da3ff1b90febd"
+          "Digest": "md5:6da5b2a01bf56fd39d5da3ff1b90febd",
+          "Digests": [
+            {
+              "Digest": "md5:6da5b2a01bf56fd39d5da3ff1b90febd",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:436c02bca56b56a2db7f818c2a4e019efa32df6e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:f920e120b32ffddb2fdf5af96eed3cd5320199693f47a36b0c2afde3913d7071",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:1fe70fcd304dd08f4f5f4db7f49b69d0240019a31245133c1709a94e7ef39fb15921830536c18ae591a5f3c18fe4e6eb63c30792970658b0693eefa5241fb7c5",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot:3.2.0",
           "Name": "org.springframework.boot:spring-boot",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot@3.2.0?type=jar",
-            "UID": "bc0bcffda7c52c46",
+            "UID": "6d09766f46cecf07",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot@3.2.0?type=jar"
           },
           "Version": "3.2.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:52aa622adb4a8d631b30ad5a5ad711b9"
+          "Digest": "md5:52aa622adb4a8d631b30ad5a5ad711b9",
+          "Digests": [
+            {
+              "Digest": "md5:52aa622adb4a8d631b30ad5a5ad711b9",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:4088ad23df91481bc7415cbfa068c423ccb7e54e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:768ce558b6a998d203666d9647ed60a5ec8a6e0cd4598a6a7f6bdf226ff5e5d6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:034597be72b69fd83cbb47fce7ac92b4bb8215571e573adc43f1ab9752ec14a2dcd3166055e80e4fab3f8f6c9eb894bf4e6a18f484b961c7a3b300852d1219dc",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-autoconfigure:3.2.0",
           "Name": "org.springframework.boot:spring-boot-autoconfigure",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar",
-            "UID": "97c563dfc17213f0",
+            "UID": "b40dbd802792e77e",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar"
           },
           "Version": "3.2.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:fb98bdaeb804577b862607c52df427fe"
+          "Digest": "md5:fb98bdaeb804577b862607c52df427fe",
+          "Digests": [
+            {
+              "Digest": "md5:fb98bdaeb804577b862607c52df427fe",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:29b231378146bd6606e75389297f3a7d55476b87",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:c317b3c218da4fa2f1715e06a5c22432f508cfd64dff0d83946c39092e6848a6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:2b475aec11f0c7e924f66c5d52f94bc0ac962580b8ad02e6e6c9eca468d42c7d7951aa31575efd1b3362ab6b18d6f5ecb10c34de847461f381ec64e9c601f98b",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter@3.2.0?type=jar",
-            "UID": "c5ab904ebd9abbfc",
+            "UID": "1299989866a11526",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -646,14 +1384,32 @@
             "org.springframework.boot:spring-boot:3.2.0",
             "org.yaml:snakeyaml:2.2"
           ],
-          "Digest": "md5:c0d12e09eccfa385ae0d3aeaf901b9bf"
+          "Digest": "md5:c0d12e09eccfa385ae0d3aeaf901b9bf",
+          "Digests": [
+            {
+              "Digest": "md5:c0d12e09eccfa385ae0d3aeaf901b9bf",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:4d0cc70617a9febbbc6ad81562e930d93f7b2665",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:18b46cf89609455b34ecd13d95ac8d0cccf88d4d7935249ae4a6f79c6deb43e6",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:09e90a69b0879c8003c1a63ec459898b893dada9635ee3b07dc38cc132bb7852d7c687acf7733dfbfda11a949766c24f51e14f325ad20531121af648156d3caa",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-aop:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-aop",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-aop@3.2.0?type=jar",
-            "UID": "956a7c391bd57476",
+            "UID": "e4a7d06d6232c49d",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-aop@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -663,14 +1419,32 @@
           "DependsOn": [
             "org.aspectj:aspectjweaver:1.9.20.1"
           ],
-          "Digest": "md5:bdaa5c0dcdef43299c3f70aec6221c1f"
+          "Digest": "md5:bdaa5c0dcdef43299c3f70aec6221c1f",
+          "Digests": [
+            {
+              "Digest": "md5:bdaa5c0dcdef43299c3f70aec6221c1f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:1c4e5498a0ae4c179d0c192e9b674ac656f3e0b9",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:12aa9092650027964ceb2eddb75aa3a61033c148bed8e4b53430bbf036f9d524",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:12c63709eeea46ed6184ed431eb2555fc3fe36ff0b099b2e3180c8285ee76e371b55286118e4c28dedddb9a62004783c0da275ee1573078b288bac96d5161b85",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-data-jpa:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-data-jpa",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@3.2.0?type=jar",
-            "UID": "aef52dadb677dd2",
+            "UID": "369c62936b99e73c",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-data-jpa@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -684,14 +1458,32 @@
             "org.springframework.data:spring-data-jpa:3.2.0",
             "org.springframework:spring-aspects:6.1.1"
           ],
-          "Digest": "md5:f8741dbe45cbab5c0fd872a5b06c5561"
+          "Digest": "md5:f8741dbe45cbab5c0fd872a5b06c5561",
+          "Digests": [
+            {
+              "Digest": "md5:f8741dbe45cbab5c0fd872a5b06c5561",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:06a8ad077a37f8a0cef6949dcfd91a9b2115cade",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:810498f8ba357c822fe785e4fe233791bca2cf7a84388fe289a8fe2514e16b45",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:882aee63c5d81c358c38828486f8fbe6fceec580671cf5853fa1261c724a7b158dd8b579bc800bd1e0b1b3176347bc7e4956900609aea4dcf661f19d01d45cfd",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-jdbc:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-jdbc",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@3.2.0?type=jar",
-            "UID": "e977110e919889a2",
+            "UID": "4534e25c67b757f0",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-jdbc@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -702,14 +1494,32 @@
             "com.zaxxer:HikariCP:5.0.1",
             "org.springframework:spring-jdbc:6.1.1"
           ],
-          "Digest": "md5:5a94370bda4a93ef59c3f0a8eb3d06d7"
+          "Digest": "md5:5a94370bda4a93ef59c3f0a8eb3d06d7",
+          "Digests": [
+            {
+              "Digest": "md5:5a94370bda4a93ef59c3f0a8eb3d06d7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:1ab4ef09c814142be2fafc6d40c9bc242921ca12",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:2d24739446ddb932e44844b371f20739ed8dfac03651a061a7022bb5bafb87a3",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:8dc9c99fb5b46d562c3b0916bb93d22c50e5e7ed4830b787a2d43c18c2d6728dff8dc96f8ca770a1eeca7c621f201aa0c06ba0ab98c7f1083de8fceda6bd2a8b",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-json:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-json",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-json@3.2.0?type=jar",
-            "UID": "1ed9cc54f6f4e09",
+            "UID": "fed1c4f74982dc73",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-json@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -721,14 +1531,32 @@
             "com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.15.3",
             "com.fasterxml.jackson.module:jackson-module-parameter-names:2.15.3"
           ],
-          "Digest": "md5:b3092c321a18108d56afd0de721c8d0f"
+          "Digest": "md5:b3092c321a18108d56afd0de721c8d0f",
+          "Digests": [
+            {
+              "Digest": "md5:b3092c321a18108d56afd0de721c8d0f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:e831483c03433b987cc9c72f8ea67757f9865191",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:fa8fd66d636a7b7a9aa1f4487ace4bb2261f620d50ac2410bef30f305cc8c958",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:43f56d734074a84d937f6380fdad99b099c80aa9db4dac218662388ec88e5e3ff996ecd0848148ce5f06cb88a53c9429675e468407d563cd11f783f4cf70705b",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-logging:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-logging",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@3.2.0?type=jar",
-            "UID": "7d7b3e1e404f49a9",
+            "UID": "582a25c3ad7f239a",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-logging@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -740,14 +1568,32 @@
             "org.apache.logging.log4j:log4j-to-slf4j:2.21.1",
             "org.slf4j:jul-to-slf4j:2.0.9"
           ],
-          "Digest": "md5:844361bc2a20b20d34e29b7e2b61d10b"
+          "Digest": "md5:844361bc2a20b20d34e29b7e2b61d10b",
+          "Digests": [
+            {
+              "Digest": "md5:844361bc2a20b20d34e29b7e2b61d10b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:54998ab18f16e8d3a6e46c3d326f2de41c0b1ce0",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:3bce47ba84854cd6d37d91eadedae2d40a43c5c5069cc19ab9ca11d7ecc2e65d",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:7c8bc8338a9a631969ae1906a9f298f820e71ef338af44f34c70334d78b8e323d73b0d0ad4b5c3956b096e627a0e8967bf46381f873ad18f3ea9eb342c89eaee",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-tomcat:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-tomcat",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@3.2.0?type=jar",
-            "UID": "7e2aed3de9b88fb0",
+            "UID": "d238ef655f5db04e",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-tomcat@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -759,14 +1605,32 @@
             "org.apache.tomcat.embed:tomcat-embed-el:10.1.16",
             "org.apache.tomcat.embed:tomcat-embed-websocket:10.1.16"
           ],
-          "Digest": "md5:9ac7b196c001605951cf826fab241d2b"
+          "Digest": "md5:9ac7b196c001605951cf826fab241d2b",
+          "Digests": [
+            {
+              "Digest": "md5:9ac7b196c001605951cf826fab241d2b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:fc758099e394fe5646d9e36883fab38da4b26e22",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:ff9ad38027481119a715f9e4344039de189c6f99259b6699df89e5413657b222",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:3390f5c34c610c54e75c9bd40448ad63005d11e8910028d0f00a227454ee350c828ba5a3d73da02c91ce9f38821c984479f08a2790155c5d6cbc44c2c21fc531",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.boot:spring-boot-starter-web:3.2.0",
           "Name": "org.springframework.boot:spring-boot-starter-web",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar",
-            "UID": "c9755fb13ca87e21",
+            "UID": "328f5fd4aec09ca7",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-starter-web@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -780,28 +1644,64 @@
             "org.springframework:spring-web:6.1.1",
             "org.springframework:spring-webmvc:6.1.1"
           ],
-          "Digest": "md5:f9649d2837eb7d1a7c5f4fc0e0818e75"
+          "Digest": "md5:f9649d2837eb7d1a7c5f4fc0e0818e75",
+          "Digests": [
+            {
+              "Digest": "md5:f9649d2837eb7d1a7c5f4fc0e0818e75",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:e609f839e7c2ff9c90bc75d7c05dbcbb19315319",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:a822294f646f14bdae888bd50081ed8f2f164c1e2338c50631df3955dedeaf3c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:1e0361daf6c5ec9a861d7c1d504c12becd253128de4dbd6dafa34779f9166fd590be3900ba3e77950ec35da8f89918ab1bab5acf55654db7db7893637b2065fd",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.data:spring-data-commons:3.2.0",
           "Name": "org.springframework.data:spring-data-commons",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar",
-            "UID": "ccd46c4ea9427a91",
+            "UID": "ea0c76b98ea6456",
             "BOMRef": "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar"
           },
           "Version": "3.2.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:27ef11ec65c4bc3dc850a9dd851312f4"
+          "Digest": "md5:27ef11ec65c4bc3dc850a9dd851312f4",
+          "Digests": [
+            {
+              "Digest": "md5:27ef11ec65c4bc3dc850a9dd851312f4",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:1c98c48b9fde0624337e19f3577fce20d19b78ea",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:53705bfd09657c71c1a56334dfde8aa574166ccbcf429c7e94cd3db06a6bda53",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:d3f3852e7422d77893cc639ea988de4c7b633bb0d85933b61d0b0af8c31ec2828f0b62d967114f48e76c3e89675960bab71ee8ff8497c04bb65f6c84237dbd32",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework.data:spring-data-jpa:3.2.0",
           "Name": "org.springframework.data:spring-data-jpa",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework.data/spring-data-jpa@3.2.0?type=jar",
-            "UID": "7be7f6fe2b1aa66e",
+            "UID": "5e488c20f174ac4f",
             "BOMRef": "pkg:maven/org.springframework.data/spring-data-jpa@3.2.0?type=jar"
           },
           "Version": "3.2.0",
@@ -814,70 +1714,160 @@
             "org.springframework:spring-orm:6.1.0",
             "org.springframework:spring-tx:6.1.0"
           ],
-          "Digest": "md5:c98e61747a14b967fa83480544464071"
+          "Digest": "md5:c98e61747a14b967fa83480544464071",
+          "Digests": [
+            {
+              "Digest": "md5:c98e61747a14b967fa83480544464071",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:59e49a0eca3d02c3dc593e7a881c19b932641894",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:907a3f51fa380342e7b7cad76273861965c22724b361cf03892e3f8e58ef0c30",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:9e181b940c2e07969a16bd2125195ea29d20b28a7f7e314e061fa61f43cee64f0df46e6dca165d74625bbe8acad0abb0905e26db815b001dcf5505b706a9d7fb",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-aop:6.1.1",
           "Name": "org.springframework:spring-aop",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-aop@6.1.1?type=jar",
-            "UID": "1bcfa5a04f63ccfa",
+            "UID": "b2f0caf43d853835",
             "BOMRef": "pkg:maven/org.springframework/spring-aop@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:30335595e2929a5fa664c2d25ae937dd"
+          "Digest": "md5:30335595e2929a5fa664c2d25ae937dd",
+          "Digests": [
+            {
+              "Digest": "md5:30335595e2929a5fa664c2d25ae937dd",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:66cb0e08770d4523ae3976b0b791cde767466c61",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:a3d5a8e7f7f1dc231c25d1d80669b67c3a306294bc9e36cdd002453e76a481b1",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:f8a04fb310855b178686223c47c3e36a4339159cf771564e1b26c869e69fd3ffb808051f8f46c59c9ccd8be2435af04ee268fcbd70c1e4402d2e061ab0960e92",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-aspects:6.1.1",
           "Name": "org.springframework:spring-aspects",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-aspects@6.1.1?type=jar",
-            "UID": "a427fc6717e3dfa",
+            "UID": "2b70d14679d254fc",
             "BOMRef": "pkg:maven/org.springframework/spring-aspects@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:f01cddf77784ee7df0e9abbbd69989a7"
+          "Digest": "md5:f01cddf77784ee7df0e9abbbd69989a7",
+          "Digests": [
+            {
+              "Digest": "md5:f01cddf77784ee7df0e9abbbd69989a7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:bfcb6682e205b4ef6ae7986ac7ea35eae29f31f4",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:95420b1f058aa3121ad0da1e1d58686d46230facae66a25566f2f127e829d06a",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:d1d49eb65381ad594badd9625ec5e0a9fd4cf46812ba0ecea9dcd4f1f0398d3b690fb822ff3f94282c3b412cbe57d96de48620ec5a0fcb6300ec82e819d510af",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-beans:6.1.1",
           "Name": "org.springframework:spring-beans",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-beans@6.1.1?type=jar",
-            "UID": "ea58eed311aa1b86",
+            "UID": "bdfe3376579aec00",
             "BOMRef": "pkg:maven/org.springframework/spring-beans@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:46f0a8e7e249c67bd00ea4501fe3d4a2"
+          "Digest": "md5:46f0a8e7e249c67bd00ea4501fe3d4a2",
+          "Digests": [
+            {
+              "Digest": "md5:46f0a8e7e249c67bd00ea4501fe3d4a2",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:6af88af13193acf2197bc0a42f0ec4e5c481bfe9",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:2bca4b8cdeeb81121db76cc423e4d952e251f708e9abc319c8e3f38511c43b86",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:fa513ade6ca87c1227bf481dc0ea985337cfc637fa09e5acb3b8a4ac46963a8701552ae632d3a5cd086b561b6ca9315eaee1eb669d41adecaa7176aacfd03bba",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-context:6.1.1",
           "Name": "org.springframework:spring-context",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-context@6.1.1?type=jar",
-            "UID": "65aea522d787e48e",
+            "UID": "dd2e27fec9fc78df",
             "BOMRef": "pkg:maven/org.springframework/spring-context@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:4ca9075daea9de15f42ba7de14420e47"
+          "Digest": "md5:4ca9075daea9de15f42ba7de14420e47",
+          "Digests": [
+            {
+              "Digest": "md5:4ca9075daea9de15f42ba7de14420e47",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:0610d7dd3f62d22d42b993a201e3110649b68e17",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:b46807c32546320560078dddd95f3b2e6a42b7a643830b323f45b0573bdbfaad",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:e3566093ba67bf8e714ab0f1cace09554749cec6a732e73ed6e51792bc80724d97444dd6e6e2e0c8164b8ac6a00f8e16e5b6ce250b3c95fa4531b0e27d602ca2",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-core:6.1.1",
           "Name": "org.springframework:spring-core",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-core@6.1.1?type=jar",
-            "UID": "b324e35e3b5ae440",
+            "UID": "537ccef86106ce49",
             "BOMRef": "pkg:maven/org.springframework/spring-core@6.1.1?type=jar"
           },
           "Version": "6.1.1",
@@ -887,84 +1877,192 @@
           "DependsOn": [
             "org.springframework:spring-jcl:6.1.1"
           ],
-          "Digest": "md5:7a787700b8de9fc9034ffdc070517f51"
+          "Digest": "md5:7a787700b8de9fc9034ffdc070517f51",
+          "Digests": [
+            {
+              "Digest": "md5:7a787700b8de9fc9034ffdc070517f51",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:22d73bef97aff8a74a992716fe1aafc8f8a8a68d",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:a2ef6992edc54d3380ba95c56d86d1baf64afb0eda9296518be21a483318d93f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:5eddaed20579e18bcf17f4879542e35f7d2227879b2a76e2f38f324ff15020192aaee3531103e6f744e12d60e70ffed00c6f04cd9074831fc3d9b142882e85fe",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-expression:6.1.1",
           "Name": "org.springframework:spring-expression",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar",
-            "UID": "2732e816a84a8fe6",
+            "UID": "cf18684d3870313b",
             "BOMRef": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:3234369c83a51c371210abf399d57a48"
+          "Digest": "md5:3234369c83a51c371210abf399d57a48",
+          "Digests": [
+            {
+              "Digest": "md5:3234369c83a51c371210abf399d57a48",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:807700a64cb055ed85af189d1fa0702bc0d2efba",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:a787dc92f1f9959069f5be206d5adbd6c1efb2444d458d279f02eda6b0e6b26f",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:690f90b08c1d22a85982abea38439126e6b42cebcb7933290ffad77a427fd24a89ea83e3d95338fc9ada5837c2645882e66c7d2397e272248e95ae82f5f0fc71",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-jcl:6.1.1",
           "Name": "org.springframework:spring-jcl",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-jcl@6.1.1?type=jar",
-            "UID": "1a58fbdbafe379e",
+            "UID": "301d87c2e632982b",
             "BOMRef": "pkg:maven/org.springframework/spring-jcl@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:ecba6e6236c07a3ad918bbab0e5f90d5"
+          "Digest": "md5:ecba6e6236c07a3ad918bbab0e5f90d5",
+          "Digests": [
+            {
+              "Digest": "md5:ecba6e6236c07a3ad918bbab0e5f90d5",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:69ebbf7bad707d34e81d00213c756bc6fcc31dd7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:df17daa5812222a83795065dcc920a494dad423171265f8fa392628961c92317",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:b5b6710eb31d897297f763933f938f1df32c6e3781c648d9c278c3483ea8c515948440ce0e7670e3d5dab8bbf21cc96587e8c357546fa4121a6a3c56a71c4223",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-jdbc:6.1.1",
           "Name": "org.springframework:spring-jdbc",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-jdbc@6.1.1?type=jar",
-            "UID": "706f779de6aa5774",
+            "UID": "5e116d525545c64a",
             "BOMRef": "pkg:maven/org.springframework/spring-jdbc@6.1.1?type=jar"
           },
           "Version": "6.1.1",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:95e1886132ced2a8ea1382aacd1bd5f9"
+          "Digest": "md5:95e1886132ced2a8ea1382aacd1bd5f9",
+          "Digests": [
+            {
+              "Digest": "md5:95e1886132ced2a8ea1382aacd1bd5f9",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:92f1f65c3d8ccee4a86cd8f85a446d99f2915833",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:0a4aa6dba9c48b9b534dd675ec99e09572f42d181289757be5342bfbc9db01f5",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:84b8f4c4ecb0de2adbe3f4c5efd73e600a117af8c5e7bfd91e490bbfe5356f1d915136200b57809dcb377537036d27cc256472acf82534f583bbe07eedb8c3b1",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-orm:6.1.0",
           "Name": "org.springframework:spring-orm",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-orm@6.1.0?type=jar",
-            "UID": "8fc239160fd4b22b",
+            "UID": "24e70e0e69732c7a",
             "BOMRef": "pkg:maven/org.springframework/spring-orm@6.1.0?type=jar"
           },
           "Version": "6.1.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:5e8517bfaea898b84389d8de6cc00f2c"
+          "Digest": "md5:5e8517bfaea898b84389d8de6cc00f2c",
+          "Digests": [
+            {
+              "Digest": "md5:5e8517bfaea898b84389d8de6cc00f2c",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:6985738997594d1ee317e04dee06819cbc20bc59",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:34969d56a78ca42d67831738a3f7e185c7a9fc7c7a2ed7c1a9ede6d53cf2d32e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:094c0fae0eee5e28559b4bfe013633f560641820bf21fd5c0245f6b1af2f13906de17aece8e5a71fe36bb49771b1f5eaaa5b30f5fcf702c2f862b83c96ef7d0a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-tx:6.1.0",
           "Name": "org.springframework:spring-tx",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-tx@6.1.0?type=jar",
-            "UID": "70336ca8a4f0acf9",
+            "UID": "295348d90eb4be97",
             "BOMRef": "pkg:maven/org.springframework/spring-tx@6.1.0?type=jar"
           },
           "Version": "6.1.0",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:1ec97467484fd259eac287f66d823969"
+          "Digest": "md5:1ec97467484fd259eac287f66d823969",
+          "Digests": [
+            {
+              "Digest": "md5:1ec97467484fd259eac287f66d823969",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:7238e93c2c1a1b2156e6dc145d2612ea8a2914ee",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:20e2393de02fe349cd279e6717324f702119acc48830137936bb3957bce43b63",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:33c780693a1ad96fa9494037e7dc07d8d755bb7266ba3822123e19e1b9fa65ee17638f064813eac914e18884e3119e2f61dbe1446a9d0f2ee023447d28c50309",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-web:6.1.1",
           "Name": "org.springframework:spring-web",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "Version": "6.1.1",
@@ -975,14 +2073,32 @@
             "io.micrometer:micrometer-observation:1.12.0",
             "org.springframework:spring-beans:6.1.1"
           ],
-          "Digest": "md5:431b4950bad0860cd6165f617e130e9e"
+          "Digest": "md5:431b4950bad0860cd6165f617e130e9e",
+          "Digests": [
+            {
+              "Digest": "md5:431b4950bad0860cd6165f617e130e9e",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:4eeb5f2edb9f04d00357edcc56b59d3874b3b453",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:9aead203936fc3508217ca833b58c2ce65d8b8162133dfea5f3e03cbf8be3d26",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:3265527bb5e2f12cd22e578a1bf428762484d91377b667431355834dabc7f4dc5ba75772a46a86b8ba0ecc4e2d973d372f79db6f6e6559b1bd31add4e5030993",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.springframework:spring-webmvc:6.1.1",
           "Name": "org.springframework:spring-webmvc",
           "Identifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "Version": "6.1.1",
@@ -994,21 +2110,57 @@
             "org.springframework:spring-context:6.1.1",
             "org.springframework:spring-expression:6.1.1"
           ],
-          "Digest": "md5:072af77e31540979e44865e57e4ff3cf"
+          "Digest": "md5:072af77e31540979e44865e57e4ff3cf",
+          "Digests": [
+            {
+              "Digest": "md5:072af77e31540979e44865e57e4ff3cf",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:76c4408b67828aa9656f5955dc2c1c4c0e1b6da3",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:2474c7b3ee933268afaa06220e07166bac3cc8a9303845df9aec8526a29850c8",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:286f4aba97fc16303f45447cde58c8dc4505547981254d8a5d5ff9b09b464e0be10b74c85c410f76b802ac62bd9c44ef194cb327652fd57897e5f30a6d5e64cf",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "org.yaml:snakeyaml:2.2",
           "Name": "org.yaml:snakeyaml",
           "Identifier": {
             "PURL": "pkg:maven/org.yaml/snakeyaml@2.2?type=jar",
-            "UID": "acddf0c62a53fa2e",
+            "UID": "4b10124e19448398",
             "BOMRef": "pkg:maven/org.yaml/snakeyaml@2.2?type=jar"
           },
           "Version": "2.2",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "md5:d78aacf5f2de5b52f1a327470efd1ad7"
+          "Digest": "md5:d78aacf5f2de5b52f1a327470efd1ad7",
+          "Digests": [
+            {
+              "Digest": "md5:d78aacf5f2de5b52f1a327470efd1ad7",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha1:3af797a25458550a16bf89acc8e4ab2b7f2bfce0",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha256:1467931448a0817696ae2805b7b8b20bfb082652bf9c4efaed528930dc49389b",
+              "Source": "sbom"
+            },
+            {
+              "Digest": "sha512:11547e75cc80bee26f532e2598bc6e4ffa802941496dc0d8ce017f1b15e01ebbb80e91ed17d1047916e32bf2fc58da532bc71a1dfe93afccc277a296d86634ba",
+              "Source": "sbom"
+            }
+          ]
         }
       ],
       "Vulnerabilities": [
@@ -1021,7 +2173,7 @@
           "PkgName": "ch.qos.logback:logback-classic",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-classic@1.4.11?type=jar",
-            "UID": "93817625c5511727",
+            "UID": "21a99e619d09bbf3",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-classic@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1097,7 +2249,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1173,7 +2325,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1236,7 +2388,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1303,7 +2455,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1366,7 +2518,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1422,7 +2574,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1487,7 +2639,7 @@
           "PkgName": "ch.qos.logback:logback-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar",
-            "UID": "80d549ce19c82e4d",
+            "UID": "cb1fda15ad359380",
             "BOMRef": "pkg:maven/ch.qos.logback/logback-core@1.4.11?type=jar"
           },
           "InstalledVersion": "1.4.11",
@@ -1542,7 +2694,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar",
-            "UID": "f22da7801984eaa5",
+            "UID": "d5d2b581052107b0",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -1611,7 +2763,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar",
-            "UID": "f22da7801984eaa5",
+            "UID": "d5d2b581052107b0",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -1696,7 +2848,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar",
-            "UID": "f22da7801984eaa5",
+            "UID": "d5d2b581052107b0",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-core@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -1762,7 +2914,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -1846,7 +2998,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -1957,7 +3109,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2042,7 +3194,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2115,7 +3267,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2200,7 +3352,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2273,7 +3425,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2338,7 +3490,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2407,7 +3559,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2473,7 +3625,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2540,7 +3692,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2612,7 +3764,7 @@
           "PkgName": "com.fasterxml.jackson.core:jackson-databind",
           "PkgIdentifier": {
             "PURL": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar",
-            "UID": "1f2355f2a47bfad0",
+            "UID": "3ba254eddf685df",
             "BOMRef": "pkg:maven/com.fasterxml.jackson.core/jackson-databind@2.16.0?type=jar"
           },
           "InstalledVersion": "2.16.0",
@@ -2686,7 +3838,7 @@
           "PkgName": "org.apache.commons:commons-lang3",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.commons/commons-lang3@3.14.0?type=jar",
-            "UID": "30577c95d429de7f",
+            "UID": "73852b2d02adadaa",
             "BOMRef": "pkg:maven/org.apache.commons/commons-lang3@3.14.0?type=jar"
           },
           "InstalledVersion": "3.14.0",
@@ -2760,7 +3912,7 @@
           "PkgName": "org.apache.logging.log4j:log4j-api",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.logging.log4j/log4j-api@2.21.1?type=jar",
-            "UID": "8bf824f7f4175658",
+            "UID": "e86a835dc4303ccc",
             "BOMRef": "pkg:maven/org.apache.logging.log4j/log4j-api@2.21.1?type=jar"
           },
           "InstalledVersion": "2.21.1",
@@ -2836,7 +3988,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -2948,7 +4100,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3082,7 +4234,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3209,7 +4361,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3339,7 +4491,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3470,7 +4622,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3581,7 +4733,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3686,7 +4838,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3797,7 +4949,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3895,7 +5047,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -3994,7 +5146,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4102,7 +5254,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4195,7 +5347,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4310,7 +5462,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4425,7 +5577,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4535,7 +5687,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4645,7 +5797,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4746,7 +5898,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4851,7 +6003,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -4950,7 +6102,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5037,7 +6189,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5130,7 +6282,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5255,7 +6407,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5382,7 +6534,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5510,7 +6662,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5639,7 +6791,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5795,7 +6947,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -5898,7 +7050,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6005,7 +7157,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6072,7 +7224,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6185,7 +7337,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6341,7 +7493,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6446,7 +7598,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6536,7 +7688,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6664,7 +7816,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6766,7 +7918,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -6931,7 +8083,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -7089,7 +8241,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -7248,7 +8400,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar",
-            "UID": "acf9cc0f7b7587cd",
+            "UID": "ea149a44aa70325c",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-core@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -7371,7 +8523,7 @@
           "PkgName": "org.apache.tomcat.embed:tomcat-embed-websocket",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.16?type=jar",
-            "UID": "bf5092c55686cd64",
+            "UID": "6c86449abda1a5c8",
             "BOMRef": "pkg:maven/org.apache.tomcat.embed/tomcat-embed-websocket@10.1.16?type=jar"
           },
           "InstalledVersion": "10.1.16",
@@ -7472,7 +8624,7 @@
           "PkgName": "org.springframework.boot:spring-boot",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot@3.2.0?type=jar",
-            "UID": "bc0bcffda7c52c46",
+            "UID": "6d09766f46cecf07",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot@3.2.0?type=jar"
           },
           "InstalledVersion": "3.2.0",
@@ -7537,7 +8689,7 @@
           "PkgName": "org.springframework.boot:spring-boot-autoconfigure",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar",
-            "UID": "97c563dfc17213f0",
+            "UID": "b40dbd802792e77e",
             "BOMRef": "pkg:maven/org.springframework.boot/spring-boot-autoconfigure@3.2.0?type=jar"
           },
           "InstalledVersion": "3.2.0",
@@ -7572,6 +8724,7 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2026-59414",
+            "https://advisory.echohq.com/cve/CVE-2026-59414",
             "https://github.com/spring-projects/spring-boot",
             "https://github.com/spring-projects/spring-boot/commit/7681ebe18ace1334adc395d802beed7681237b39",
             "https://github.com/spring-projects/spring-boot/commit/a540dafae61eeb1312d7b9baa985be6cbc6914ff",
@@ -7602,7 +8755,7 @@
           "PkgName": "org.springframework.data:spring-data-commons",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar",
-            "UID": "ccd46c4ea9427a91",
+            "UID": "ea0c76b98ea6456",
             "BOMRef": "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar"
           },
           "InstalledVersion": "3.2.0",
@@ -7665,7 +8818,7 @@
           "PkgName": "org.springframework.data:spring-data-commons",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar",
-            "UID": "ccd46c4ea9427a91",
+            "UID": "ea0c76b98ea6456",
             "BOMRef": "pkg:maven/org.springframework.data/spring-data-commons@3.2.0?type=jar"
           },
           "InstalledVersion": "3.2.0",
@@ -7727,7 +8880,7 @@
           "PkgName": "org.springframework:spring-beans",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-beans@6.1.1?type=jar",
-            "UID": "ea58eed311aa1b86",
+            "UID": "bdfe3376579aec00",
             "BOMRef": "pkg:maven/org.springframework/spring-beans@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -7792,7 +8945,7 @@
           "PkgName": "org.springframework:spring-context",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-context@6.1.1?type=jar",
-            "UID": "65aea522d787e48e",
+            "UID": "dd2e27fec9fc78df",
             "BOMRef": "pkg:maven/org.springframework/spring-context@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -7857,7 +9010,7 @@
           "PkgName": "org.springframework:spring-context",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-context@6.1.1?type=jar",
-            "UID": "65aea522d787e48e",
+            "UID": "dd2e27fec9fc78df",
             "BOMRef": "pkg:maven/org.springframework/spring-context@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -7917,7 +9070,7 @@
           "PkgName": "org.springframework:spring-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-core@6.1.1?type=jar",
-            "UID": "b324e35e3b5ae440",
+            "UID": "537ccef86106ce49",
             "BOMRef": "pkg:maven/org.springframework/spring-core@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -7976,7 +9129,7 @@
           "PkgName": "org.springframework:spring-core",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-core@6.1.1?type=jar",
-            "UID": "b324e35e3b5ae440",
+            "UID": "537ccef86106ce49",
             "BOMRef": "pkg:maven/org.springframework/spring-core@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8039,7 +9192,7 @@
           "PkgName": "org.springframework:spring-expression",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar",
-            "UID": "2732e816a84a8fe6",
+            "UID": "cf18684d3870313b",
             "BOMRef": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8103,7 +9256,7 @@
           "PkgName": "org.springframework:spring-expression",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar",
-            "UID": "2732e816a84a8fe6",
+            "UID": "cf18684d3870313b",
             "BOMRef": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8174,7 +9327,7 @@
           "PkgName": "org.springframework:spring-expression",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar",
-            "UID": "2732e816a84a8fe6",
+            "UID": "cf18684d3870313b",
             "BOMRef": "pkg:maven/org.springframework/spring-expression@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8243,7 +9396,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8310,7 +9463,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8378,7 +9531,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8445,7 +9598,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8514,7 +9667,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8579,7 +9732,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8646,7 +9799,7 @@
           "PkgName": "org.springframework:spring-web",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar",
-            "UID": "e5ae3494de8b510",
+            "UID": "68d056b192784fb5",
             "BOMRef": "pkg:maven/org.springframework/spring-web@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8712,7 +9865,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8777,7 +9930,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8844,7 +9997,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8910,7 +10063,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -8978,7 +10131,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9042,7 +10195,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9113,7 +10266,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9178,7 +10331,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9241,7 +10394,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9304,7 +10457,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9368,7 +10521,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9433,7 +10586,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9504,7 +10657,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9575,7 +10728,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9639,7 +10792,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
@@ -9702,7 +10855,7 @@
           "PkgName": "org.springframework:spring-webmvc",
           "PkgIdentifier": {
             "PURL": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar",
-            "UID": "22eb37385193ee97",
+            "UID": "dd63eb57d311ccf2",
             "BOMRef": "pkg:maven/org.springframework/spring-webmvc@6.1.1?type=jar"
           },
           "InstalledVersion": "6.1.1",
