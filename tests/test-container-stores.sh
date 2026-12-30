@@ -187,7 +187,7 @@ grep -q "^\[WARN\] container store /var/lib is not left out: its real path /var/
 # A home folder whose name holds a line break is skipped, with a warning.
 R14="$WORK/newline"; mkdir -p "$R14/home/$(printf 'a\nb')/.local/share/containers/storage/overlay/x"
 check "a home folder with a line break in its name is skipped" "$(container_stores_present "$R14" 2>"$WORK/nl.err")" ""
-[ "$(grep -c 'its name holds a tab, a line break or a carriage return' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
+[ "$(grep -c 'its name holds a control character or a line separator' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
 # A home's owner cannot have a system folder left out: a graphroot of their
 # own whose layers link to /usr/local/lib/python3/dist-packages, a rootless
 # store whose overlay links to /opt/vendor, and a rootless store that is a link
@@ -269,7 +269,7 @@ check "B2: a path made with \$USER is read as written; a link in it is refused" 
     "$(container_stores_present "$r" 2>"$WORK/b2.err")" "var/lib/rootless/mal"
 grep -q '^\[WARN\] container store /var/lib/rootless/u is not left out: it is made from a user name or uid, and a link on its path leads to /opt/vendor' "$WORK/b2.err" \
     && pass "  ...with a warning" || fail "B2 warning: $(cat "$WORK/b2.err")"
-# No path, name or link target with a tab, a line break or a carriage return
+# No path, name or link target with a control character or a line separator
 # is used: the lists are one path per line and their records tab-separated.
 ctl() {  # ctl <name>: a root with home/mal and a Docker store of its own
     local r="$WORK/ctl-$1"
@@ -280,7 +280,7 @@ ctl() {  # ctl <name>: a root with home/mal and a Docker store of its own
 r="$(ctl n1)"; d=$'a\nopt'
 mkdir -p "$r/home/mal/$d/vendor/overlay/e"; ln -s "/home/mal/$d/vendor" "$r/home/mal/.local/share/containers"
 check "n1: a link target with a line break is not followed" "$(container_stores_present "$r" 2>"$WORK/n1.err")" "var/lib/docker"
-grep -q '^\[WARN\] /home/mal/.local/share/containers is not followed for container stores: its link target holds a tab, a line break' "$WORK/n1.err" \
+grep -q '^\[WARN\] /home/mal/.local/share/containers is not followed for container stores: its link target holds a control character' "$WORK/n1.err" \
     && pass "  ...with a warning" || fail "n1 warning: $(cat "$WORK/n1.err")"
 r="$(ctl n2)"; d=$'a\nS\tx\topt'
 mkdir -p "$r/home/mal/$d/vendor/overlay/e"; ln -s "/home/mal/$d/vendor" "$r/home/mal/.local/share/containers"
@@ -292,18 +292,35 @@ mkdir -p "$r$p"; ln -s /var/lib/docker/overlay2 "$r$p/overlay"
 printf '[storage]\ngraphroot = "%s"\n' "$p" > "$r/home/mal/.config/containers/storage.conf"
 check "n3: a graphroot with tabs in it adds no path" "$(container_stores_present "$r" 2>"$WORK/n3.err" | paste -sd' ' -)" \
     "home/mal/.local/share/containers var/lib/docker"
-grep -q '^\[WARN\] the storage path in /home/mal/.config/containers/storage.conf holds a tab, a line break or a carriage return' "$WORK/n3.err" \
+grep -q '^\[WARN\] the storage path in /home/mal/.config/containers/storage.conf holds a control character or a line separator' "$WORK/n3.err" \
     && pass "  ...with a warning" || fail "n3 warning: $(cat "$WORK/n3.err")"
 r="$(ctl cr)"; mkdir -p "$r/etc/docker" "$r/srv/d"$'\r'"/overlay2/q"
 printf '{"data-root": "/srv/d\\r"}\n' > "$r/etc/docker/daemon.json"
 check "a data-root with a carriage return is refused" "$(container_stores_present "$r" 2>"$WORK/cr.err")" "var/lib/docker"
-grep -q 'data-root in /etc/docker/daemon.json holds a tab, a line break or a carriage return' "$WORK/cr.err" \
+grep -q 'data-root in /etc/docker/daemon.json holds a control character or a line separator' "$WORK/cr.err" \
     && pass "  ...with a warning" || fail "cr warning: $(cat "$WORK/cr.err")"
 r="$(ctl names)"; mkdir -p "$r/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots"
 mkdir -p "$r/var/lib/containerd/io.containerd.content.v1.content/blobs/sha"$'\t'"x"; : > "$r/var/lib/containerd/io.containerd.content.v1.content/blobs/sha"$'\t'"x/1"
 check "a store folder named with a tab is not read as content" "$(container_stores_present "$r" 2>"$WORK/names.err")" "var/lib/docker"
-grep -q 'is not looked at for container content: its name holds a tab' "$WORK/names.err" \
+grep -q 'is not looked at for container content: its name holds a control character' "$WORK/names.err" \
     && pass "  ...with a warning" || fail "names warning: $(cat "$WORK/names.err")"
+# Every control character and the Unicode line separators are refused (the
+# Python steps' splitlines() would break on them), a non-ASCII name is not.
+for c in vt ff fs nel ls ps; do
+    case "$c" in vt) ch=$'\v' ;; ff) ch=$'\f' ;; fs) ch=$'\x1c' ;; nel) ch=$'\xc2\x85' ;; ls) ch=$'\xe2\x80\xa8' ;; ps) ch=$'\xe2\x80\xa9' ;; esac
+    r="$(ctl "sep-$c")"; mkdir -p "$r/home/mal/.config/containers" "$r/home/mal/p${ch}opt/vendor/overlay/e"
+    printf '[storage]\ngraphroot = "/home/mal/p%sopt/vendor"\n' "$ch" > "$r/home/mal/.config/containers/storage.conf"
+    got="$(container_stores_present "$r" 2>"$WORK/sep-$c.err")"
+    [ "$got" = var/lib/docker ] && grep -q 'holds a control character or a line separator' "$WORK/sep-$c.err" \
+        && pass "a graphroot with $c in it is refused, with a warning" || fail "graphroot with $c: [$got]" "$(cat "$WORK/sep-$c.err")"
+done
+r="$(ctl utf8)"; mkdir -p "$r/home/학성/.local/share/containers/storage/overlay/k"
+check "a home with a non-ASCII name is read" "$(container_stores_present "$r" | paste -sd' ' -)" "home/학성/.local/share/containers var/lib/docker"
+r="$(ctl nl-dataroot)"; mkdir -p "$r/etc/docker" "$r/srv/d/overlay2/q" "$r/usr/overlay2/q"
+printf '{"data-root": "/srv/d\\nusr"}\n' > "$r/etc/docker/daemon.json"
+check "a data-root with a line break is refused whole, not cut" "$(container_stores_present "$r" 2>"$WORK/nld.err")" "var/lib/docker"
+grep -q 'data-root in /etc/docker/daemon.json holds a control character' "$WORK/nld.err" \
+    && pass "  ...with a warning" || fail "data-root line break warning: $(cat "$WORK/nld.err")"
 # A graphroot inside a store already listed is not listed again.
 R13="$WORK/nested"; mkdir -p "$R13/etc/containers" "$R13/var/lib/containers/storage/overlay/a"
 printf '[storage]\ngraphroot = "/var/lib/containers/storage"\n' > "$R13/etc/containers/storage.conf"
@@ -358,6 +375,13 @@ s = u.spec_from_file_location("javafp", sys.argv[1]); m = u.module_from_spec(s);
 print(" ".join(sorted(p[len(sys.argv[2]) + 1:] for p in m.find_archives(sys.argv[2]))))' "$LIB/javafp.py" "$J"; }
 check "the Java fingerprint walk leaves the stores out" "$(jf var/lib/docker)" "usr/share/java/host.jar"
 check "  ...and reads them with none left out" "$(jf '')" "usr/share/java/host.jar var/lib/docker/overlay2/abc/diff/opt/image.jar"
+# The Python readers split the list on line breaks only.
+check "the Java fingerprint walk splits the list on line breaks only" \
+    "$(jf "var/lib/docker$(printf '\v')usr")" "usr/share/java/host.jar var/lib/docker/overlay2/abc/diff/opt/image.jar"
+check "the components template splits the list on line breaks only" \
+    "$(BOMLENS_CONTAINER_STORES_EXCLUDED="$(printf 'var/lib/docker\nsrv/a\vusr\nopt/b\xe2\x80\xa8usr')" python3 -c 'import sys, importlib.util as u
+s = u.spec_from_file_location("df", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+print(len(m.excluded_stores()), sorted(m.excluded_stores())[2])' "$LIB/delivered-files.py")" "3 var/lib/docker"
 printf '{"bomFormat":"CycloneDX","metadata":{"properties":[{"name":"bomlens:excluded-container-stores","value":"old"}]}}\n' > "$WORK/m.json"
 BOMLENS_CONTAINER_STORES_EXCLUDED=$'var/lib/docker\nvar/lib/lxc' mark_container_stores_excluded "$WORK/m.json"
 check "the property lists the stores once" \

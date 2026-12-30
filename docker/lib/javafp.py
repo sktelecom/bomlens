@@ -1320,9 +1320,10 @@ def find_archives(root):
         return [root] if root.lower().endswith(ARCHIVES) else []
     found = []
     # The container stores a root filesystem scan left out (container-stores.sh),
-    # one path per line relative to the scanned root.
+    # one path per line relative to the scanned root. Split on "\n" only:
+    # splitlines() also breaks on \v, \f, \x1c-\x1e, U+0085, U+2028 and U+2029.
     stores = {os.path.normpath(os.path.join(root, rel))
-              for rel in os.environ.get("BOMLENS_CONTAINER_STORES_EXCLUDED", "").splitlines() if rel}
+              for rel in os.environ.get("BOMLENS_CONTAINER_STORES_EXCLUDED", "").split("\n") if rel}
     for base, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs
                          if d not in SKIP_DIRS and os.path.normpath(os.path.join(base, d)) not in stores)

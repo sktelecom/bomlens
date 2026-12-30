@@ -444,9 +444,10 @@ def excluded_stores():
     """The container stores a root filesystem scan left out (container-stores.sh,
     BOMLENS_CONTAINER_STORES_EXCLUDED: one path per line relative to the root),
     so the programs in their image layers and guests are not listed as the
-    root's own, nor counted against the limits."""
+    root's own, nor counted against the limits. Split on "\n" only: splitlines()
+    also breaks on \v, \f, \x1c-\x1e, U+0085, U+2028 and U+2029."""
     return {os.path.normpath(rel).strip("/")
-            for rel in os.environ.get("BOMLENS_CONTAINER_STORES_EXCLUDED", "").splitlines() if rel.strip("/")}
+            for rel in os.environ.get("BOMLENS_CONTAINER_STORES_EXCLUDED", "").split("\n") if rel.strip("/")}
 
 
 def walk(top, unread):

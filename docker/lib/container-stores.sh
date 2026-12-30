@@ -62,11 +62,20 @@ var/lib/rpm
 lib/apk
 usr/lib/sysimage/rpm"
 
-# _container_store_unclean <text>: true when <text> holds a tab, a line break
-# or a carriage return. The lists here are one path per line and their records
-# tab-separated, so no path, name or link target with one of these is used.
+# _container_store_unclean <text>: true when <text> holds a control character
+# (any byte [[:cntrl:]] matches in the C locale: tab, line break, carriage
+# return, vertical tab, form feed, the separators 0x1c to 0x1e and the rest)
+# or the UTF-8 form of U+0085, U+2028 or U+2029. The lists here are one path
+# per line and their records tab-separated, and the Python steps that read the
+# list could split on any of these, so no path, name or link target with one
+# is used. Other non-ASCII bytes are allowed: home folders and paths are often
+# named in the user's language, and refusing those would leave real stores in
+# the scan.
 _container_store_unclean() {
-    case "$1" in *$'\t'*|*$'\n'*|*$'\r'*) return 0 ;; esac
+    local LC_ALL=C
+    case "$1" in
+        *[[:cntrl:]]*|*$'\xc2\x85'*|*$'\xe2\x80\xa8'*|*$'\xe2\x80\xa9'*) return 0 ;;
+    esac
     return 1
 }
 
@@ -78,7 +87,7 @@ _container_store_rel() {
     local p="$1" what="$2"
     [ -n "$p" ] || return 0
     if _container_store_unclean "$p"; then
-        echo "[WARN] the $what holds a tab, a line break or a carriage return, so it is not looked at as a container store." >&2
+        echo "[WARN] the $what holds a control character or a line separator, so it is not looked at as a container store." >&2
         return 0
     fi
     case "$p" in
@@ -123,7 +132,7 @@ _container_store_resolve() {
             target="${target%x}"; target="${target%$'\n'}"
             [ -n "$target" ] || return 1
             if _container_store_unclean "$target"; then
-                echo "[WARN] /$next is not followed for container stores: its link target holds a tab, a line break or a carriage return." >&2
+                echo "[WARN] /$next is not followed for container stores: its link target holds a control character or a line separator." >&2
                 return 1
             fi
             case "$target" in /*) cur="" ;; esac
@@ -193,11 +202,10 @@ _container_store_homes() {
     for h in "$root/$homereal"/* "$root/$homereal"/.[!.]* "$root/$homereal"/..?*; do
         [ -e "$h" ] || [ -L "$h" ] || continue
         name="${h##*/}"
-        case "$name" in
-            *$'\n'*|*$'\t'*|*$'\r'*)
-                echo "[WARN] a folder in /home is not looked at for container stores: its name holds a tab, a line break or a carriage return." >&2
-                continue ;;
-        esac
+        if _container_store_unclean "$name"; then
+            echo "[WARN] a folder in /home is not looked at for container stores: its name holds a control character or a line separator." >&2
+            continue
+        fi
         printf 'home/%s\n' "$name"
     done
 }
@@ -244,7 +252,8 @@ _container_store_configured() {
     local root="$1" homes="$2" f v rel home sysrootless="" user uid owner lit
     f="$(_container_store_conf "$root" etc/docker/daemon.json)"
     if [ -n "$f" ] && command -v jq >/dev/null 2>&1; then
-        v="$(jq -r '."data-root" // empty | strings' "$f" 2>/dev/null | head -1)"
+        # -j: the value whole, a line break in it kept for the check below.
+        v="$(jq -j '."data-root" // empty | strings' "$f" 2>/dev/null)"
         rel="$(_container_store_rel "$v" "data-root in /etc/docker/daemon.json")"
         [ -z "$rel" ] || _container_store_emit docker - 0 "$rel" "$homes"
     fi
@@ -302,7 +311,7 @@ _container_store_expand() {
                     for name in "$root/${cur:+$cur/}"$part; do
                         [ -e "$name" ] || [ -L "$name" ] || continue
                         if _container_store_unclean "${name##*/}"; then
-                            echo "[WARN] a folder in /${cur} is not looked at for container content: its name holds a tab, a line break or a carriage return." >&2
+                            echo "[WARN] a folder in /${cur} is not looked at for container content: its name holds a control character or a line separator." >&2
                             continue
                         fi
                         real="$(_container_store_resolve "$root" "${cur:+$cur/}${name##*/}")" || continue
@@ -417,7 +426,7 @@ _container_store_check() {
         [ -n "$rel" ] || continue
         # Only a link fails here: one that climbs out of the root or loops.
         if ! real="$(_container_store_resolve "$root" "$rel")"; then
-            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root, loops, or has a target with a tab, a line break or a carriage return." >&2
+            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root, loops, or has a target with a control character or a line separator." >&2
             continue
         fi
         [ -d "$root/$real" ] || continue
