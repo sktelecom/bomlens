@@ -88,6 +88,16 @@ if [ "${SOURCE_TREE_SKIP_RESULTS:-}" = "1" ]; then
     done <<< "$result_list"
 fi
 
+# The container stores a root filesystem scan left out (container-stores.sh,
+# the list in BOMLENS_CONTAINER_STORES_EXCLUDED that entrypoint.sh sets), by
+# their path under the tree.
+# shellcheck source=docker/lib/container-stores.sh
+. "$(dirname "$0")/container-stores.sh"
+while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    prune_expr+=(-o -path "./$(container_store_glob_escape "$rel")")
+done <<< "${BOMLENS_CONTAINER_STORES_EXCLUDED:-}"
+
 # Same shape, for the file-name exclusion below.
 exclude_files_expr=()
 first=1

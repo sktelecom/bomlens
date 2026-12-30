@@ -1103,7 +1103,10 @@ mark_compositions_aggregate() {
             fi
             ;;
         IMAGE|ROOTFS|FIRMWARE|BINARY)
-            if jq -e '(.metadata.properties // []) | any(.name=="bomlens:pipeline-step-failed" and (.value=="firmware-packages" or .value=="firmware-extra-roots"))' "$file" >/dev/null 2>&1; then
+            # Container stores left out of a root filesystem
+            # (bomlens:excluded-container-stores) are software this SBOM does
+            # not list.
+            if jq -e '(.metadata.properties // []) | any((.name=="bomlens:pipeline-step-failed" and (.value=="firmware-packages" or .value=="firmware-extra-roots")) or .name=="bomlens:excluded-container-stores")' "$file" >/dev/null 2>&1; then
                 aggregate="incomplete"
             else
                 aggregate="unknown"
@@ -1206,6 +1209,8 @@ if [ "$_lic_mode" = true ] && [ -n "${PROJECT_LICENSE:-}" ] \
     exit 1
 fi
 unset _lic_mode
+# Set by the ROOTFS branch below (container-stores.sh), never by the caller.
+unset BOMLENS_CONTAINER_STORES_EXCLUDED
 case "$SCAN_MODE" in
     SOURCE)
         # Local web UI source scan (current dir / extracted ZIP / cloned git repo).
@@ -1569,10 +1574,31 @@ EOF
         # extra: when it cannot be written, the scan is run once more without.
         _rootfs_extra=()
         PACKAGE_SYFT_JSON="$(mktemp 2>/dev/null)" && _rootfs_extra=(-o "syft-json=$PACKAGE_SYFT_JSON") || PACKAGE_SYFT_JSON=""
+        # Container stores in the tree (container-stores.sh): their image layers
+        # and guest systems are not the root's software. Left out unless
+        # BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1; the later steps that walk
+        # the tree read the same list.
+        # shellcheck source=docker/lib/container-stores.sh
+        . "$LIBDIR/container-stores.sh"
+        BOMLENS_CONTAINER_STORES_EXCLUDED=""
+        _rootfs_stores="$(container_stores_present "$TARGET_DIR")"
+        if [ -n "$_rootfs_stores" ]; then
+            _rootfs_stores_list="$(BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores" container_stores_joined)"
+            if [ "${BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES:-}" = "1" ]; then
+                echo "[WARN] container stores read as part of this root filesystem (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1): $_rootfs_stores_list. Their packages are listed with this root's distro. To list what an image holds with its own distro, scan the image itself (--image) and combine the SBOMs with --merge." >&2
+            else
+                BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores"
+                echo "[WARN] container stores left out of this root filesystem scan: $_rootfs_stores_list. They hold container images, image layers or guest systems, not this root's own packages, so this SBOM does not list what is inside them. If the device ships those images, scan each image (--image) and combine the SBOMs with --merge, or set BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 to read them as part of this root." >&2
+            fi
+        fi
+        export BOMLENS_CONTAINER_STORES_EXCLUDED
+        _rootfs_store_args=()
+        while IFS= read -r _l; do if [ -n "$_l" ]; then _rootfs_store_args+=("$_l"); fi; done < <(container_store_syft_args)
         rootfs_syft() {
             syft "dir:$TARGET_DIR" -o "cyclonedx-json@$CDX_SPEC_VERSION" "$@" \
                 --exclude './proc/**' --exclude './sys/**' \
                 --exclude './dev/**' --exclude './run/**' \
+                "${_rootfs_store_args[@]}" \
                 > "$OUTPUT_FILE" 2>"$ROOTFS_SYFT_LOG"
         }
         if ! rootfs_syft "${_rootfs_extra[@]}" \
@@ -1583,6 +1609,7 @@ EOF
             exit 1
         fi
         rm -f "$ROOTFS_SYFT_LOG"
+        mark_container_stores_excluded "$OUTPUT_FILE"
         # Kernel modules a package owns are listed once, as that package
         # (package-owned.sh).
         # shellcheck source=docker/lib/package-owned.sh

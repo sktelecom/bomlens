@@ -173,6 +173,8 @@ matrix_inputs() {
     with_props '[{"name":"bomlens:lockfile-missing","value":"go.mod: no go.sum; Cargo.toml: no Cargo.lock"}]' | add lockfile-missing-go-cargo partial
     with_props '[{"name":"bomlens:lockfile-corrupt","value":"Gemfile.lock"}]' | add lockfile-corrupt partial
     with_props '[{"name":"bomlens:manifest-not-read","value":"vcpkg.json: curl, fmt"}]' | add native-manifest-not-read partial
+    # A root filesystem scan that left out the container stores in it.
+    with_props '[{"name":"bomlens:excluded-container-stores","value":"var/lib/docker/, var/lib/containerd/"}]' | add container-stores-excluded partial container-stores-excluded
     with_props '[{"name":"bomlens:sbom-tool-degraded","value":"cdxgen"}]' | add tool-degraded partial
     with_props '[{"name":"bomlens:pipeline-step-failed","value":"gradle-dependencies"}]' | add step-failed partial
     # A failed step with the cause the build tool reported and a hint.

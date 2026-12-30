@@ -76,6 +76,13 @@ if [ "$has_deb" = true ] && [ "${BOMLENS_OS_LICENSES:-true}" != "false" ]; then
             ROOTFS)
                 # Trivy takes these relative to nothing in particular: give
                 # them under the target, as syft's ./proc excludes are.
+                # The container stores entrypoint.sh left out of syft's read
+                # (container-stores.sh) are left out here too.
+                # shellcheck source=docker/lib/container-stores.sh
+                . "$(dirname "$0")/container-stores.sh"
+                while IFS= read -r _skip; do
+                    if [ -n "$_skip" ]; then set -- "$@" "$_skip"; fi
+                done < <(container_store_trivy_args "$TARGET")
                 set -- rootfs "$@" --skip-dirs "${TARGET%/}/proc" --skip-dirs "${TARGET%/}/sys" \
                     --skip-dirs "${TARGET%/}/dev" --skip-dirs "${TARGET%/}/run" "$TARGET" ;;
         esac

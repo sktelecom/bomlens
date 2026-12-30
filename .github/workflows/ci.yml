@@ -634,6 +634,12 @@ jobs:
       - name: Empty-after-exclusion completeness tests
         run: bash tests/test-empty-excluded.sh
 
+      # No Docker (syft and Trivy stubbed): a root filesystem scan leaves out
+      # the container stores in it, records them and grades the result partial;
+      # the opt-out, a target inside a store and an empty store are covered.
+      - name: Root filesystem container store tests
+        run: bash tests/test-container-stores.sh
+
       # No Docker (Trivy stubbed): a fixed matrix of SBOMs through the report
       # generators. An incomplete result never reads "No known vulnerabilities
       # found", and the grade and reasons are the same in every report, the

@@ -60,6 +60,9 @@
 #                                                 conanfile.py whose dependencies are not in
 #                                                 the SBOM; left out when the SBOM is empty,
 #                                                 which unsupported-build-system already says)
+#   bomlens:excluded-container-stores             (container-stores-excluded: a root filesystem
+#                                                 scan left out the container stores in it,
+#                                                 container-stores.sh)
 #   bomlens:python-environment-unsure             (installed-environment-unsure: the Python
 #                                                 part was read from an installed environment
 #                                                 and some of it could not be settled)
@@ -159,6 +162,7 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
   | ([ prop("bomlens:lockfile-corrupt")[] | clean(200) ]) as $corrupt
   | (prop("bomlens:manifest-not-read") | first // null) as $notread
   | (prop("bomlens:python-environment-unsure") | first // null) as $venv_unsure
+  | (prop("bomlens:excluded-container-stores") | first // null) as $stores
   # The input of --analyze as received (BOMLENS_SBOM_SUPPLIED=true) may carry
   # the stamp of the run of the supplier, which says nothing about this one.
   | (if $vuln_env != "" then $vuln_env
@@ -182,6 +186,7 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
       (if ($nolock | length) > 0 then {code: "lockfile-missing", detail: ($nolock | join("; ") | .[0:200]), detailKo: ($nolock_ko | join("; ") | .[0:200])} else empty end),
       (if ($corrupt | length) > 0 then {code: "lockfile-corrupt", detail: ($corrupt | join("; ") | .[0:200])} else empty end),
       (if $notread != null and $empty == null then {code: "manifest-not-read", detail: ($notread | clean(200))} else empty end),
+      (if $stores != null then {code: "container-stores-excluded", detail: ($stores | clean(300))} else empty end),
       (if $venv_unsure != null then {code: "installed-environment-unsure", detail: ($venv_unsure | clean(200))} else empty end),
       (if $vuln_failed != null then {code: "vulnerability-check-failed", detail: ($vuln_failed | clean(200))} else empty end),
       (if ($unsup | length) > 0 then {code: "unchecked-ecosystem", detail: ($unsup | map("\(.ecosystem): \(.count)") | join(", "))} else empty end)

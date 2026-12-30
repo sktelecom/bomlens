@@ -147,6 +147,13 @@
       "fixEn": "The scanner reads conanfile.txt (with the packages its recipes require, when Conan Center is reachable), conan.lock and CMake find_package names, not vcpkg.json or conanfile.py. List these dependencies with their versions in sbom-declared.cdx.json at the project root (or commit a conan.lock beside conanfile.py) and scan again.",
       "fixKo": "스캐너는 conanfile.txt(Conan Center에 접속할 수 있으면 recipe가 요구하는 패키지까지), conan.lock, CMake find_package 이름을 읽고 vcpkg.json과 conanfile.py는 읽지 않습니다. 프로젝트 최상위 폴더의 sbom-declared.cdx.json에 이 의존성을 버전과 함께 적거나 conanfile.py 옆에 conan.lock을 둔 뒤 다시 스캔하세요."
     },
+    "container-stores-excluded": {
+      "grade": "partial",
+      "en": "This root filesystem holds container stores ({detail}) that the scan left out. Their images, image layers and guest systems are not this root's own packages, so what is inside them is not in this SBOM.",
+      "ko": "이 루트 파일시스템에 있는 컨테이너 저장소({detail})는 스캔에서 제외했습니다. 그 안의 이미지, 이미지 레이어, 게스트 시스템은 이 루트의 패키지가 아니므로 그 안의 구성요소는 이 SBOM에 없습니다.",
+      "fixEn": "If the device ships those images, scan each image (--image) and combine the SBOMs with --merge. To read the stores as part of this root instead, set BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 and scan again; their packages are then listed with this root's distro.",
+      "fixKo": "기기가 그 이미지를 함께 제공한다면 이미지마다 스캔(--image)한 뒤 --merge로 SBOM을 합치세요. 저장소를 이 루트의 일부로 읽으려면 BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1을 설정하고 다시 스캔하세요. 이때 그 패키지는 이 루트의 배포판으로 기록됩니다."
+    },
     "installed-environment-unsure": {
       "grade": "partial",
       "en": "The Python dependencies were read from the project's installed environment instead of being resolved, and some of it could not be settled ({detail}), so a dependency may be listed that the product does not use, or one may be missing.",
