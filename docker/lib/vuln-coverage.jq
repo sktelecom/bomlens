@@ -25,6 +25,15 @@ def vc_scan_target:
   any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
   and ((.type // "") | IN("container", "firmware", "file", "device", "platform"));
 
+# A project of a multi-ecosystem source tree, kept as a component under the
+# product root (stamp-metadata.sh, bomlens:source-project). It is the user's
+# own project, not a package: its dependencies are the other components, and
+# its name is often the scanned folder's, which a package registry may also
+# hold. The input roots of a merge (bomlens:layerRoot) are not set aside here:
+# one can be a delivered product with a purl of its own, which is checked.
+def vc_source_project:
+  any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+
 # A purl no advisory source Trivy reads is keyed on: none at all, `pkg:generic`,
 # one that points at a source repository or project site (github, gitlab,
 # bitbucket, git, sourceforge, gnu), an OpenWrt package (opkg), or a Yocto
@@ -71,6 +80,7 @@ def vc_repository_purl:
 # the package, and the component is offered only when its purl has no ecosystem.
 def vc_cpe_index_candidate:
   (vc_scan_target | not)
+  and (vc_source_project | not)
   and (vc_class_fingerprint | not)
   and (vc_no_ecosystem_purl or any(.properties[]?; .name == "bomlens:purlSource" and .value != "binary-kb"));
 
@@ -143,6 +153,7 @@ def vc_trivy_os_names:
 # The components a vulnerability check is expected to cover.
 def vc_in_scope:
   (vc_scan_target | not)
+  and (vc_source_project | not)
   and ((.type // "library") | IN("library", "application", "framework", "firmware", "operating-system"))
   and ((.name // "") != "")
   and ((.type == "operating-system" and ((.name // "") | ascii_downcase | IN(vc_trivy_os_names[]))) | not);

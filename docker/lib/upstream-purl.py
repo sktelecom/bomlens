@@ -273,6 +273,11 @@ def apply(doc, table):
                 isinstance(p, dict) and p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
                 for p in c.get("properties") or []):
             continue
+        # A project of a multi-ecosystem source tree (stamp-metadata.sh) is the
+        # user's own, often named after the scanned folder.
+        if any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+               for p in c.get("properties") or []):
+            continue
         old = c.get("purl") or ""
         if old and purl_type(old) not in replaceable:
             plans.append((c, old, None))

@@ -118,6 +118,34 @@ if command -v jq >/dev/null 2>&1 \
         rm -f "$trivy_view"
     fi
 fi
+# The projects of a multi-ecosystem source tree (bomlens:source-project,
+# stamp-metadata.sh) are the user's own, often named after the scanned folder
+# (pkg:pypi/app@latest), and not the registry packages that share the name.
+# Trivy's copy goes without them: what is nested in a project moves to the top
+# level, and an edge to a project names what the project depends on.
+if command -v jq >/dev/null 2>&1 \
+   && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    trivy_view_p="$(mktemp)"
+    if jq '
+        def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+        def flat: [ .[]? | if is_project then ((.components // []) | flat)[] else (if (.components | type) == "array" then .components |= flat else . end) end ];
+        ([ .components[]? | recurse(.components[]?) | select(is_project) | .["bom-ref"] // empty | strings ]
+         | map({key: ., value: true}) | from_entries) as $isp
+        | ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ] | from_entries) as $down
+        | def through($r; $seen): if $isp[$r] then (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end) else $r end;
+          .components = ((.components // []) | flat)
+        | (if (.dependencies | type) == "array"
+           then .dependencies = [ .dependencies[] | select((type == "object" and $isp[.ref // ""]) | not)
+                                  | if type == "object" and (.dependsOn | type) == "array"
+                                    then .dependsOn = ([ .dependsOn[] | through(.; {}) ] | unique) else . end ]
+           else . end)' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
+        [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
+        SBOM_TRIVY="$trivy_view_p"
+        echo "[security] left the projects of the scanned tree out of what Trivy reads (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_view_p"
+    fi
+fi
 # Two more differences between the delivered SBOM and what Trivy reads, handled
 # the same way (Trivy's copy only, purls written back below):
 #   - An image, binary or firmware scan keeps the scanned artifact as a component

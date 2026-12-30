@@ -157,8 +157,11 @@ if jq --slurpfile ds "$DATA_FILE" --arg snap "$SNAP" '
         else "clean"
         end;
 
+  # A project of a multi-ecosystem source tree (bomlens:source-project,
+  # stamp-metadata.sh) is the user'"'"'s own, often named after the scanned
+  # folder, and not a package from the registry that shares its name.
   (.components) |= (if type == "array" then map(
-    (base_purl(.purl)) as $key
+    (if any(.properties[]?; .name == "bomlens:source-project" and .value == "true") then "" else base_purl(.purl) end) as $key
     | (if $key == "" then null else ($data.packages[$key] // null) end) as $mal
     | if $mal == null then .
       else

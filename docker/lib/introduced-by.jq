@@ -32,7 +32,19 @@ def cap: 20000;
      # have edges, is the top, and its dependencies are the direct ones.
      ([ $deps[].dependsOn[]? ] | map({key: ., value: true}) | from_entries) as $targets
      | [ $deps[] | select($targets[.ref] | not) | .dependsOn[]? ] | unique
-   end) as $top
+   end) as $top0
+# The projects of a multi-ecosystem source tree (bomlens:source-project,
+# stamp-metadata.sh) and the inputs of a merge (bomlens:layerRoot,
+# merge-sbom.sh) stand between the product root and the packages, as the scan
+# target does: what each of them depends on is a direct dependency.
+| ([ $comps[] | recurse(.components[]?) | objects
+     | select(any(.properties[]?; (.name == "bomlens:source-project" or .name == "bomlens:layerRoot") and .value == "true"))
+     | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_project
+| def through($r; $seen):
+    if $is_project[$r] then
+      (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end)
+    else $r end;
+  ([ $top0[] | through(.; {}) ] | unique) as $top
 # root -> scan target -> what the artifact holds: the target's children are the
 # direct dependencies. When no other edge exists and the target's list is every
 # other component, it is the stamp's stand-in for a graph the scanner never
@@ -61,7 +73,7 @@ def cap: 20000;
           | until((.front | length) == 0 or (.hits | length) >= $max;
               .seen as $seen
               | (.front | map($up[.] // []) | add // [] | unique
-                 | map(select(. != $root and . != $t and ($seen[.] | not)))) as $next
+                 | map(select(. != $root and . != $t and ($is_project[.] | not) and ($seen[.] | not)))) as $next
               | .seen += ($next | map({key: ., value: true}) | from_entries)
               | .hits += ($next | map(select($isdirect[.])))
               | .front = ($next | map(select($isdirect[.] | not))))

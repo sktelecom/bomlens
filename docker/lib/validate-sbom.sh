@@ -266,6 +266,37 @@ if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("containe
     fi
 fi
 
+# A source scan of a tree that holds projects of more than one ecosystem keeps
+# each project root as a component marked bomlens:source-project, under the
+# product root (stamp-metadata.sh). A project is a part of the product, not a
+# package found in it, so the checks run on a copy without the projects: what
+# is nested in a project moves to the top level, and an edge to a project
+# names what the project depends on, so the product root depends on the
+# projects' direct dependencies. The input roots of a merge
+# (bomlens:layerRoot) are measured as they are, with the rows written for them.
+if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
+    SOURCE_PROJECT_FREE=$(mktemp)
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    if jq '
+           def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+           def flat: [ .[]? | if is_project then ((.components // []) | flat)[] else (if (.components | type) == "array" then .components |= flat else . end) end ];
+           ([ .components[]? | recurse(.components[]?) | select(is_project) | .["bom-ref"] // empty | strings ]
+            | map({key: ., value: true}) | from_entries) as $isp
+           | ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ] | from_entries) as $down
+           | def through($r; $seen): if $isp[$r] then (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end) else $r end;
+             .components = ((.components // []) | flat)
+           | (if (.dependencies | type) == "array"
+              then .dependencies = [ .dependencies[] | select((type == "object" and $isp[.ref // ""]) | not)
+                                     | if type == "object" and (.dependsOn | type) == "array"
+                                       then .dependsOn = ([ .dependsOn[] | through(.; {}) ] | unique) else . end ]
+              else . end)' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
+        echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
+        SBOM="$SOURCE_PROJECT_FREE"
+    else
+        echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
+    fi
+fi
+
 JSON="${OUT_PREFIX}_conformance.json"
 MD="${OUT_PREFIX}_conformance.md"
 HTML="${OUT_PREFIX}_conformance.html"

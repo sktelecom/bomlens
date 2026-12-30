@@ -407,6 +407,101 @@ jq -e '.metadata.component["bom-ref"] == "pkg:npm/sbom-example-nodejs@1.0.0" and
     && pass "projects of one ecosystem nested in the root are left as they were" \
     || fail "one-ecosystem nesting changed" "$(jq -c '.metadata.component, .dependencies' "$WORK/mx-same.json")"
 
+echo "== project roots: readers treat projects and merge inputs as parts of the product =="
+# The projects a multi-ecosystem source tree keeps under the product root
+# (bomlens:source-project, stamp-metadata.sh) and the inputs a merge keeps
+# (bomlens:layerRoot, merge-sbom.sh) are not packages: what each depends on is
+# a direct dependency, and they are not listed in the NOTICE, classified as
+# licences, measured by the conformance check or matched as packages.
+cat > "$WORK/pr.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"web","version":"1.0.0",
+   "purl":"pkg:npm/web@1.0.0","bom-ref":"pkg:npm/web@1.0.0","licenses":[{"license":{"id":"Apache-2.0"}}],
+   "components":[{"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}]}},
+ "components":[
+   {"type":"library","name":"express","version":"4.22.3","purl":"pkg:npm/express@4.22.3","bom-ref":"pkg:npm/express@4.22.3","licenses":[{"license":{"id":"MIT"}}]},
+   {"type":"library","name":"Flask","version":"3.0.3","purl":"pkg:pypi/flask@3.0.3","bom-ref":"pkg:pypi/flask@3.0.3","licenses":[{"license":{"id":"BSD-3-Clause"}}]},
+   {"type":"library","name":"requests","version":"2.32.3","purl":"pkg:pypi/requests@2.32.3","bom-ref":"pkg:pypi/requests@2.32.3","licenses":[{"license":{"id":"Apache-2.0"}}]},
+   {"type":"library","name":"idna","version":"3.22","purl":"pkg:pypi/idna@3.22","bom-ref":"pkg:pypi/idna@3.22","licenses":[{"license":{"id":"BSD-3-Clause"}}]}],
+ "dependencies":[
+   {"ref":"pkg:npm/web@1.0.0","dependsOn":["pkg:npm/express@4.22.3","pkg:pypi/app@latest"]},
+   {"ref":"pkg:pypi/app@latest","dependsOn":["pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]},
+   {"ref":"pkg:pypi/requests@2.32.3","dependsOn":["pkg:pypi/idna@3.22"]}]}
+JSON
+bash "$LIB/stamp-metadata.sh" "$WORK/pr.json" "X" "1.0.0" >/dev/null 2>&1
+# The same two projects as two SBOMs merged into one.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"application",name:"web",version:"1.0.0",purl:"pkg:npm/web@1.0.0","bom-ref":"pkg:npm/web@1.0.0",licenses:[{license:{id:"Apache-2.0"}}]}},
+        components:[{type:"library",name:"express",version:"4.22.3",purl:"pkg:npm/express@4.22.3","bom-ref":"pkg:npm/express@4.22.3",licenses:[{license:{id:"MIT"}}]}],
+        dependencies:[{ref:"pkg:npm/web@1.0.0",dependsOn:["pkg:npm/express@4.22.3"]}]}' > "$WORK/pr-node.json"
+jq '.metadata.component = {"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}
+    | .components |= map(select(.purl | startswith("pkg:pypi")))
+    | .dependencies |= map(select(.ref | startswith("pkg:pypi")))' "$WORK/pr.json" > "$WORK/pr-py.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pr-merged.json" "M" "1.0.0" "$WORK/pr-node.json" "$WORK/pr-py.json" >/dev/null 2>&1
+for prd in pr pr-merged; do
+    jq -c --argjson purls '["pkg:npm/express@4.22.3","pkg:pypi/flask@3.0.3","pkg:pypi/idna@3.22"]' --argjson max 3 \
+        -f "$LIB/introduced-by.jq" "$WORK/$prd.json" > "$WORK/$prd-ib.json" 2>&1
+    jq -e '.graph == true
+           and (.map["pkg:npm/express@4.22.3"] | length == 1 and .[0].direct == true)
+           and (.map["pkg:pypi/flask@3.0.3"] | length == 1 and .[0].direct == true)
+           and (.map["pkg:pypi/idna@3.22"] == [{name: "requests", version: "2.32.3", purl: "pkg:pypi/requests@2.32.3", direct: false}])' \
+        "$WORK/$prd-ib.json" >/dev/null \
+        && pass "introduced-by ($prd): what each project depends on is a direct dependency" \
+        || fail "introduced-by ($prd)" "$(cat "$WORK/$prd-ib.json")"
+    bash "$LIB/generate-notice.sh" "$WORK/$prd.json" "$WORK/$prd-n" "X" >/dev/null 2>&1
+    { grep -q 'express@4.22.3' "$WORK/$prd-n_NOTICE.txt" && ! grep -qE '(web@1\.0\.0|app@latest)' "$WORK/$prd-n_NOTICE.txt"; } \
+        && pass "NOTICE ($prd): the packages are listed, the projects are not" \
+        || fail "NOTICE ($prd)" "$(grep -nE 'web@|app@' "$WORK/$prd-n_NOTICE.txt" 2>&1 | head -3)"
+    mkdir -p "$WORK/$prd-risk" && cp "$WORK/$prd.json" "$WORK/$prd-risk/p_1_bom.json" && cp "$WORK/$prd-n_NOTICE.txt" "$WORK/$prd-risk/p_1_NOTICE.txt"
+    ( cd "$WORK/$prd-risk" && bash "$LIB/generate-risk-report.sh" p_1 p >/dev/null 2>&1 )
+    grep -q '^| 0 | 0 | 0 | 4 | 0 |$' "$WORK/$prd-risk/p_1_risk-report.md" \
+        && pass "risk report ($prd): the licence classes count the four packages, not the projects" \
+        || fail "risk report ($prd)" "$(grep -A2 'Network copyleft' "$WORK/$prd-risk/p_1_risk-report.md" 2>&1 | head -3)"
+done
+bash "$LIB/validate-sbom.sh" "$WORK/pr.json" "$WORK/pr-val" "X" > "$WORK/pr-val.log" 2>&1
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pr-val_conformance.json")" = 4 ] \
+  && [ "$(jq -r '[.checks[] | select(.id == "purl")][0].detail' "$WORK/pr-val_conformance.json")" = "100% (4/4)" ] \
+  && grep -qF "the projects of the scanned tree (web, app) are parts of the product" "$WORK/pr-val.log"; } \
+    && pass "conformance: the projects are not measured as components" \
+    || fail "conformance with projects" "$(jq -c '.softwareComponentCount, [.checks[] | select(.id == "purl")][0].detail' "$WORK/pr-val_conformance.json" 2>&1) $(cat "$WORK/pr-val.log")"
+printf 'components\t9\nlicensed\t9\nlicensePercent\t100\npurlPercent\t100\n' > "$WORK/pr_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pr.json" "$WORK/pr_summary.result")
+[ "$(sed -n 1,2p "$WORK/pr_summary.result")" = "$(printf 'components\t4\nlicensed\t4')" ] \
+    && pass "the closing summary counts the packages, not the projects" \
+    || fail "summary counts with projects" "$(cat "$WORK/pr_summary.result")"
+jq -e "$(cat "$LIB/vuln-coverage.jq")"' [.components[] | select(vc_in_scope or vc_cpe_index_candidate) | .name] == ["express","Flask","requests","idna"]' \
+    "$WORK/pr.json" >/dev/null \
+    && pass "vulnerability coverage: the projects are neither expected to be checked nor offered to the CPE index" \
+    || fail "vuln-coverage with projects" "$(jq -c "$(cat "$LIB/vuln-coverage.jq")"' [.components[] | select(vc_in_scope) | .name]' "$WORK/pr.json")"
+printf '%s\n' '{"snapshot":"t","packages":{"pkg:pypi/app":"MAL-0000-1","pkg:npm/express":"MAL-0000-2"},"versions":{},"ranges":{}}' > "$WORK/pr-mal.json"
+cp "$WORK/pr.json" "$WORK/pr-m.json"
+MALICIOUS_DATA_FILE="$WORK/pr-mal.json" bash "$LIB/enrich-malicious.sh" "$WORK/pr-m.json" >/dev/null 2>&1
+[ "$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:malicious")) | .name]' "$WORK/pr-m.json")" = '["express"]' ] \
+    && pass "malicious packages: a project is not matched by its name, a package is" \
+    || fail "malicious with projects" "$(jq -c '[.components[] | {name, p: [.properties[]?.name]}]' "$WORK/pr-m.json")"
+# Trivy reads a copy without the projects; the delivered SBOM keeps them.
+mkdir -p "$WORK/pr-bin"
+cat > "$WORK/pr-bin/trivy" <<'SH'
+#!/bin/sh
+out=""; sbom=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) sbom="$1" ;; esac
+    shift
+done
+[ -n "$sbom" ] && cp "$sbom" "$PR_TRIVY_SEEN"
+echo '{"SchemaVersion":2,"Results":[]}' > "$out"
+SH
+chmod +x "$WORK/pr-bin/trivy"
+cp "$WORK/pr.json" "$WORK/pr-sec.json"
+PR_TRIVY_SEEN="$WORK/pr-trivy-in.json" PATH="$WORK/pr-bin:$PATH" SECURITY_ENRICH=false \
+    bash "$LIB/scan-security.sh" "$WORK/pr-sec.json" "$WORK/pr-sec" X >/dev/null 2>&1
+{ [ "$(jq -c '[.components[].name] | sort' "$WORK/pr-trivy-in.json" 2>/dev/null)" = '["Flask","express","idna","requests"]' ] \
+  && [ "$(jq -c '.metadata.component["bom-ref"] as $r | [.dependencies[] | select(.ref == $r) | .dependsOn[]]' "$WORK/pr-trivy-in.json")" \
+       = '["pkg:npm/express@4.22.3","pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]' ] \
+  && cmp -s "$WORK/pr.json" "$WORK/pr-sec.json"; } \
+    && pass "Trivy reads the packages without the projects, and the delivered SBOM is unchanged" \
+    || fail "Trivy input with projects" "$(jq -c '[.components[]?.name], .dependencies' "$WORK/pr-trivy-in.json" 2>&1)"
+
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
 # codelocation), not silently pass it through.
