@@ -329,6 +329,18 @@ check "u9: homes named with U+FFFD or an invalid byte are not read for stores" \
     "$(container_stores_present "$r" 2>"$WORK/u9.err")" "var/lib/docker"
 [ "$(grep -c 'a folder in /home is not looked at for container stores: its name holds a control character' "$WORK/u9.err")" = 2 ] \
     && pass "  ...each with a warning" || fail "u9 warnings: $(cat "$WORK/u9.err")"
+# Bytes above U+10FFFF, which glibc's iconv lets through and Go reads as
+# U+FFFD: 0xf4 0x90.., a 0xf5 lead byte and the old 5-byte form.
+for c in f490 f5 five; do
+    case "$c" in f490) ch=$'\xf4\x90\x80\x80' ;; f5) ch=$'\xf5\x80\x80\x80' ;; five) ch=$'\xf8\x88\x80\x80\x80' ;; esac
+    r="$(ctl "big-$c")"; mkdir -p "$r/home/kim$ch/.local/share/containers/storage/overlay/x"
+    got="$(container_stores_present "$r" 2>"$WORK/big-$c.err")"
+    [ "$got" = var/lib/docker ] && grep -q 'its name holds a control character, a line separator or text that is not valid UTF-8' "$WORK/big-$c.err" \
+        && pass "a home named with $c bytes above U+10FFFF is refused, with a warning" || fail "home with $c: [$got]" "$(cat "$WORK/big-$c.err")"
+done
+r="$(ctl big-ok)"; mkdir -p "$r/home/kim"$'\xf4\x8f\xbf\xbf'"/.local/share/containers/storage/overlay/x"
+check "  ...while U+10FFFF itself is read" "$(container_stores_present "$r" 2>/dev/null | paste -sd' ' -)" \
+    "home/kim"$'\xf4\x8f\xbf\xbf'"/.local/share/containers var/lib/docker"
 r="$(ctl u9b)"; mkdir -p "$r/etc/containers" "$r/srv/p"$'\xed\xa0\x80'"/overlay/s" "$r/srv/q"$'\xc0\xaf'"/overlay/s"
 printf '[storage]\ngraphroot = "/srv/p\xed\xa0\x80"\n' > "$r/etc/containers/storage.conf"
 check "a graphroot with a UTF-8 surrogate is refused" "$(container_stores_present "$r" 2>"$WORK/u9b.err")" "var/lib/docker"
@@ -680,7 +692,14 @@ check "real syft, stores behind links: the root's packages and the one a link in
     mkdir -p "$RU/home/$bad/Documents/app/node_modules/kimdoc-lib"
     printf '{"name":"kimdoc-lib","version":"1.0.0","license":"MIT"}\n' > "$RU/home/$bad/Documents/app/node_modules/kimdoc-lib/package.json"
     chmod -R a+rX "$RU"
-    check "real syft, u9: the files under a home with an invalid byte are read" "$(real "$RU" "" 2>/dev/null)" "host-alpha kim-doc kim-store"
+    # The same with 0xf4 0x90 0x80 0x80 against 0xff 0xff 0xff 0xff.
+    big=$'kim\xf4\x90\x80\x80' bad4=$'kim\xff\xff\xff\xff'
+    dpkg_status "$RU/home/$bad4/Documents/var/lib/dpkg/status" kim4-doc
+    dpkg_status "$RU/home/$big/.local/share/containers/storage/overlay/x/diff/var/lib/dpkg/status" kim4-store
+    mkdir -p "$RU/home/$bad4/Documents/app/node_modules/kim4doc-lib"
+    printf '{"name":"kim4doc-lib","version":"1.0.0","license":"MIT"}\n' > "$RU/home/$bad4/Documents/app/node_modules/kim4doc-lib/package.json"
+    chmod -R a+rX "$RU"
+    check "real syft, u9: the files under a home with an invalid byte are read" "$(real "$RU" "" 2>/dev/null)" "host-alpha kim-doc kim-store kim4-doc kim4-store"
     got="$(docker run --rm --name "bomlens-test-stores-$$" --entrypoint bash -v "$RU:/t:ro" -v "$LIB:/lib-test:ro" \
         "$BOMLENS_TEST_IMAGE" -c '
         . /lib-test/container-stores.sh
@@ -689,7 +708,7 @@ check "real syft, stores behind links: the root's packages and the one a link in
         trivy rootfs --quiet --skip-version-check --skip-db-update --skip-java-db-update --scanners license \
             --pkg-types library --list-all-pkgs --format json --cache-dir /tmp/trivy-cache "${a[@]}" /t' \
         | jq -r '[.Results[]?.Packages[]?.Name] | sort | join(" ")')"
-    check "real Trivy, u9: the files under a home with an invalid byte are read" "$got" "kimdoc-lib"
+    check "real Trivy, u9: the files under a home with an invalid byte are read" "$got" "kim4doc-lib kimdoc-lib"
 else
     echo "  SKIP: the real syft check (set BOMLENS_TEST_IMAGE to a scanner image)"
 fi

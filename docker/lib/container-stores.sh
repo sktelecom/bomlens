@@ -74,8 +74,12 @@ usr/lib/sysimage/rpm"
 # stray lead byte as part of the character, joining two lines. Valid UTF-8
 # beyond ASCII is allowed: home folders and paths are often named in the
 # user's language, and refusing those would leave real stores in the scan.
-# iconv checks the encoding (surrogates and overlong forms are refused); with
-# no iconv, any byte outside ASCII is refused.
+# Bytes above U+10FFFF (a lead byte 0xf5 to 0xff, the old 5- and 6-byte
+# forms among them, or 0xf4 followed by 0x90 to 0xbf) are refused here, since
+# glibc's iconv lets them through and Go reads them as U+FFFD; iconv then
+# checks the rest of the encoding (stray and truncated sequences, surrogates
+# and overlong forms are refused). With no iconv, any byte outside ASCII is
+# refused.
 _container_store_unclean() {
     local LC_ALL=C
     case "$1" in
@@ -83,6 +87,7 @@ _container_store_unclean() {
     esac
     # Printable ASCII only: nothing more to check.
     case "$1" in *[![:print:]]*) ;; *) return 1 ;; esac
+    case "$1" in *[$'\xf5'-$'\xff']*|*$'\xf4'[$'\x90'-$'\xbf']*) return 0 ;; esac
     command -v iconv >/dev/null 2>&1 || return 0
     printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || return 0
     return 1
