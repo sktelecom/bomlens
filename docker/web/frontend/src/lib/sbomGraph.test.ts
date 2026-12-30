@@ -894,4 +894,31 @@ describe("loadSbom", () => {
     }
     vi.unstubAllGlobals();
   });
+
+  it("keeps the input-root marks only when the server says the run was a merge", async () => {
+    const lr = () => ({
+      components: [
+        { "bom-ref": "evilapp", name: "evilapp", type: "application",
+          properties: [{ name: "bomlens:layerRoot", value: "true" }],
+          components: [{ "bom-ref": "hidden3", name: "hidden3", type: "library" }] },
+        { "bom-ref": "lodash", name: "lodash", type: "library" },
+      ],
+    });
+    const serve = (layer: string | null) =>
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: (h: string) => (h === "X-BomLens-Layer-Marks" ? layer : "trusted") },
+        json: async () => lr(),
+      }));
+    vi.stubGlobal("fetch", serve("trusted"));
+    const merged = await loadSbom("s", "a_bom.json");
+    expect(merged.components?.map((c) => c.name)).toEqual(["evilapp", "lodash"]);
+    for (const layer of ["untrusted", null]) {
+      vi.stubGlobal("fetch", serve(layer));
+      const read = await loadSbom("s", "a_bom.json");
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(parseSbomGraph(read).componentCount).toBe(3);
+    }
+    vi.unstubAllGlobals();
+  });
 });

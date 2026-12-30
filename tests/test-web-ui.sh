@@ -4272,6 +4272,8 @@ for run, doc in docs.items():
         json.dump(doc, f)
     # Source scans of this engine: their project marks are its own.
     server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": "SOURCE"})
+# A merge of this engine: its input roots are its own.
+server.write_scanmeta(os.path.join(OUT, "mxmerge_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 
 scans = {r["id"]: r for r in server.list_scans()}
 s = server.sbom_summary("mx_1.0")
@@ -4463,11 +4465,12 @@ os.makedirs(os.path.join(OUT, "mxss_1.0"), exist_ok=True)
 merged2 = os.path.join(OUT, "mxss_1.0", "mxss_1.0_bom.json")
 subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged2, "mxss", "1.0", web_src, py_src],
                env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
+server.write_scanmeta(os.path.join(OUT, "mxss_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 w = server.sbom_summary("mxss_1.0")
 rows = {r["name"]: r.get("scope") for r in w["componentList"]}
 assert rows == {"express": "direct", "debug": "transitive", "flask": "direct", "jinja2": "transitive"}, rows
 assert (w["components"], w["directCount"], w["transitiveCount"]) == (4, 2, 2), w
-assert server._diag_sbom_facts("mxss_1.0")[0] == 4 and summary_count(merged2) == 4
+assert server._diag_sbom_facts("mxss_1.0")[0] == 4 and summary_count(merged2, "MERGE") == 4
 PY
 then
     pass "diamond modules expanded once, a project nested in a library, merges of source scans: server and closing summary agree"
@@ -4507,6 +4510,7 @@ for run, comps in docs.items():
     deps = edges + ([{"ref": "hal", "dependsOn": ["hidden", "tg"]}, {"ref": "tg", "dependsOn": ["inner"]}] if run == "sth2_1.0" else [])
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": meta, "components": comps, "dependencies": deps}, f)
+server.write_scanmeta(os.path.join(OUT, "sth2_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 scans = {r["id"]: r for r in server.list_scans()}
 expect = {"sph_1.0": ["hal", "hidden", "lodash"], "sth_1.0": ["hidden", "lodash"], "sth2_1.0": ["hidden", "inner", "lodash"]}
 for run, names in expect.items():
@@ -4571,17 +4575,42 @@ for run, names in (("tsrc_1.0", trusted), ("tcli_1.0", trusted), ("tana_1.0", un
 # The file on disk keeps its marks.
 with open(os.path.join(OUT, "tana_1.0", "tana_1.0_bom.json")) as f:
     assert json.load(f)["components"][1]["properties"] == mark
+# A received SBOM that marks evilapp (GPL) as a merge's input root, with
+# hidden3 nested in it: only a run recorded as a merge reads it as a root.
+lr = {"bomFormat": "CycloneDX", "specVersion": "1.6",
+      "metadata": {"component": {"type": "application", "name": "prod", "version": "1.0", "bom-ref": "root"}},
+      "components": [
+          dict(lib("evilapp"), type="application", licenses=[{"license": {"id": "GPL-3.0-only"}}],
+               properties=[{"name": "bomlens:layerRoot", "value": "true"}], components=[lib("hidden3")]),
+          lib("lodash")],
+      "dependencies": [{"ref": "root", "dependsOn": ["evilapp", "lodash"]}, {"ref": "evilapp", "dependsOn": ["hidden3"]}]}
+for run, mode, names in (("lrana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash"]),
+                         ("lrsrc_1.0", "SOURCE", ["evilapp", "hidden3", "lodash"]),
+                         ("lrmrg_1.0", "MERGE", ["hidden3", "lodash"])):
+    os.makedirs(os.path.join(OUT, run), exist_ok=True)
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(lr, f)
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    s = server.sbom_summary(run)
+    got = sorted(r["name"] for r in s["componentList"])
+    assert got == names and s["components"] == len(names), (run, got, s["components"])
+    assert server._diag_sbom_facts(run)[0] == len(names), run
+    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == len(names), run
 PY
 then
     pass "source-project marks are honoured for a recorded SOURCE or POSTPROCESS run only (an ANALYZE run and a run with no record count hal, proj and what they hold)"
 else
     fail "source-project marks read without the run's recorded mode (see assertion above)"
 fi
+for t in lrmrg_1.0:trusted lrana_1.0:untrusted lrsrc_1.0:untrusted; do
+    h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ll]ayer-[Mm]arks: //p')
+    [ "$h" = "${t##*:}" ] && pass "/file says the layer marks of ${t%%:*} are ${t##*:}" || fail "/file layer-marks header for ${t%%:*}" "got '$h'"
+done
 for t in tsrc_1.0:trusted tana_1.0:untrusted tnone_1.0:untrusted; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ss]ource-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the marks of ${t%%:*} are ${t##*:}" || fail "/file source-marks header for ${t%%:*}" "got '$h'"
 done
-rm -rf "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0"
+rm -rf "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0" "$OUT/lrana_1.0" "$OUT/lrsrc_1.0" "$OUT/lrmrg_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed

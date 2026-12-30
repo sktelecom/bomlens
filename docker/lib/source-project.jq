@@ -37,12 +37,27 @@ def sp_is_unhonoured_project:
   type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
   and (sp_marks_trusted | not);
 
+# Whether this run is a merge (MODE MERGE), so the input roots marked in the
+# document are the ones merge-layers.py wrote in this run. The mode is the
+# run's, never read from the document.
+def sp_marks_merge:
+  ($ENV.MODE // "") == "MERGE";
+
 # The root a merge kept for one of its inputs (merge-layers.py): the scanned
 # application, image, firmware or device. Only those types, so a library or a
-# model cannot be taken out of the measurement by marking it.
+# model cannot be taken out of the measurement by marking it, and only in a
+# merge of this run.
 def sp_is_layer_root:
   type == "object" and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
-  and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true");
+  and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
+  and sp_marks_merge;
+
+# A component marked bomlens:layerRoot in a run that is not a merge: not a
+# part, measured, listed and checked as any component, and what is nested in it
+# is listed after it (sp_hoist).
+def sp_is_unhonoured_layer_root:
+  type == "object" and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
+  and (sp_marks_merge | not);
 
 # The scanned artifact an image, binary or firmware scan keeps under its root
 # (stamp-metadata.sh --keep-target). Only artifact types, so a library cannot
@@ -84,13 +99,14 @@ def sp_flat($inpart): sp_flat($inpart; false);
 
 # A component list as the checks and the reports read it: a source project
 # and its modules are replaced by what is nested in them (sp_flat), and a layer
-# root, a scan target or a project mark a received SBOM carries keeps its
-# place, with what is nested in it listed after it. The marks change how the
+# root, a scan target or a mark this run does not honour keeps its place, with
+# what is nested in it listed after it. The marks change how the
 # dependencies are read, never whether a component's own facts are checked or
 # listed.
 def sp_hoist($inpart):
   [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | sp_hoist($m))[]
-           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project) and (.components | type) == "array"
+           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root)
+                and (.components | type) == "array"
            then (del(.components)), (.components | sp_hoist(false))[]
            elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
            else . end ];

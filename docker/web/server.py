@@ -2927,6 +2927,9 @@ _LAYER_ROOT_TYPES = ("application", "container", "firmware", "device", "platform
 # docker/lib/source-project.jq): SOURCE, and POSTPROCESS, the CLI's source scan.
 _SOURCE_MARK_MODES = ("SOURCE", "POSTPROCESS")
 SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks"
+# The input roots of a merge (bomlens:layerRoot) are the engine's own only in a
+# run recorded as a merge (sp_marks_merge in docker/lib/source-project.jq).
+LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks"
 
 
 def _scan_mode(run_id):
@@ -2957,24 +2960,38 @@ def _source_marks_trusted(run_id):
     return _scan_mode(run_id) in _SOURCE_MARK_MODES
 
 
-def _set_aside_untrusted_marks(data, trusted):
-    """In a document read for a run whose marks are not its own, a component
-    marked bomlens:source-project is not a part: the mark is dropped and what
-    is nested in it is listed after it (sp_is_unhonoured_project and sp_hoist in
-    docker/lib/source-project.jq), so it is counted, listed and checked as any
-    component and hides nothing. Changes this parsed copy only, never the file."""
-    if trusted or not isinstance(data, dict) or not isinstance(data.get("components"), list):
+def _untrusted_marks(run_id):
+    """The marks in a run's SBOM that are not the engine's own, by the run's
+    recorded mode: bomlens:source-project outside a source scan, and
+    bomlens:layerRoot outside a merge."""
+    mode = _scan_mode(run_id)
+    names = []
+    if mode not in _SOURCE_MARK_MODES:
+        names.append("bomlens:source-project")
+    if mode != "MERGE":
+        names.append("bomlens:layerRoot")
+    return tuple(names)
+
+
+def _set_aside_untrusted_marks(data, names):
+    """In a document read for a run, a component carrying a mark the run did
+    not write (`names`, _untrusted_marks) is not a part: the mark is dropped
+    and what is nested in it is listed after it (sp_is_unhonoured_project,
+    sp_is_unhonoured_layer_root and sp_hoist in docker/lib/source-project.jq),
+    so it is counted, listed and checked as any component and hides nothing.
+    Changes this parsed copy only, never the file."""
+    if not names or not isinstance(data, dict) or not isinstance(data.get("components"), list):
         return data
 
     def marked(c):
-        return any(p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+        return any(p.get("name") in names and p.get("value") == "true"
                    for p in _dicts(c.get("properties")))
 
     def unmark(c):
         props = c.get("properties")
         if isinstance(props, list):
             c["properties"] = [p for p in props
-                               if not (isinstance(p, dict) and p.get("name") == "bomlens:source-project")]
+                               if not (isinstance(p, dict) and p.get("name") in names)]
 
     # Each list is rebuilt once; a stack of (list, owner) keeps a deep document
     # from reaching the recursion limit.
@@ -3377,7 +3394,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         return None
     if not isinstance(data, dict):
         return None
-    _set_aside_untrusted_marks(data, _source_marks_trusted(run_id))
+    _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
     comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
@@ -5016,7 +5033,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # agree.
         # A project of a source tree is not a package: what it holds is.
         if isinstance(data, dict):
-            _set_aside_untrusted_marks(data, _source_marks_trusted(run_id))
+            _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
         comps = _source_packages(_sound_components(data))
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
@@ -5333,7 +5350,7 @@ def _diag_sbom_facts(run_id):
     # Same package count as sbom_summary: what a source project holds, not the
     # project, and AI usage items are not components.
     if isinstance(data, dict):
-        _set_aside_untrusted_marks(data, _source_marks_trusted(run_id))
+        _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
     comps = _source_packages(_as_dict(data).get("components"))
     count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_scan_target(c))
     meta = _as_dict(data.get("metadata"))
@@ -9455,12 +9472,16 @@ class Handler(BaseHTTPRequestHandler):
         else:
             ctype = "text/plain; charset=utf-8"
         headers = ()
-        # Whether the web UI may read the bomlens:source-project marks of this
-        # SBOM (sbomGraph.ts loadSbom): only when the run's recorded mode is a
-        # source scan, never from the file itself.
+        # Whether the web UI may read the bomlens:source-project and
+        # bomlens:layerRoot marks of this SBOM (sbomGraph.ts loadSbom): only
+        # when the run's recorded mode is a source scan, or a merge, never from
+        # the file itself.
         if name.endswith(("_bom.json", "_bom.reviewed.json")):
+            untrusted = _untrusted_marks(rid)
             headers = ((SOURCE_MARKS_HEADER,
-                        "trusted" if _source_marks_trusted(rid) else "untrusted"),)
+                        "untrusted" if "bomlens:source-project" in untrusted else "trusted"),
+                       (LAYER_MARKS_HEADER,
+                        "untrusted" if "bomlens:layerRoot" in untrusted else "trusted"))
         # The review page is built from what the match service returned and quotes
         # the sources: it runs in its own origin, with no way to call this server.
         if path.endswith(("_vendored_review.html", "_vendored_review.ko.html")):

@@ -462,7 +462,7 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
              or ((.type == "application" or .type == "firmware")
                  and ((from_recipe or fp_hashed(fp_sha512)
                        or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$")))) | not)));
-    def layer_root: $fpMode == "received" and .purl == null
+    def layer_root: $fpMode == "received" and .purl == null and ($ENV.MODE // "") == "MERGE"
         and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
         and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
@@ -1523,14 +1523,15 @@ spdx_tv_checks() {
 cdx_signal() {
     # The root a merge keeps for each SBOM it combined (bomlens:layerRoot on an
     # application, container, firmware, device or platform, sp_is_layer_root in
-    # source-project.jq) stands for that input, so it is not counted as one of
-    # the product's components, as the closing summary does not count it. It
-    # is still in the licence coverage and in emptyResult, as every check above
-    # still measures it: the mark changes how components are counted, not what
-    # is judged.
+    # source-project.jq, in a merge of this run only) stands for that input, so
+    # it is not counted as one of the product's components, as the closing
+    # summary does not count it. It is still in the licence coverage and in
+    # emptyResult, as every check above still measures it: the mark changes how
+    # components are counted, not what is judged.
     jq -c '
       def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
-                      and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true");
+                      and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
+                      and ($ENV.MODE // "") == "MERGE";
       ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select(layer_root | not) ] | length) as $counted

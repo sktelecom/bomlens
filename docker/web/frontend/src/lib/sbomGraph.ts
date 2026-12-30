@@ -277,16 +277,23 @@ function labelOf(name: string, version: string): string {
  *  run's recorded mode is a source scan, so the bomlens:source-project marks in
  *  it are the engine's own (the server's `_source_marks_trusted`). */
 export const SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks";
+/** The same for the input roots of a merge (bomlens:layerRoot): "trusted" only
+ *  when the run is recorded as a merge. */
+export const LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks";
 
-/** In a parsed SBOM whose marks are not the engine's own, a component marked
- *  bomlens:source-project is not a part: the mark is dropped and what is nested
- *  in it is listed after it (the server's `_set_aside_untrusted_marks`,
- *  sp_is_unhonoured_project and sp_hoist in docker/lib/source-project.jq), so it
- *  is counted and listed as any component and hides nothing. Changes the parsed
- *  copy only. */
-export function setAsideUntrustedMarks(sbom: RawSbom): RawSbom {
+/** In a parsed SBOM, a component carrying a mark the run did not write
+ *  (`names`: bomlens:source-project outside a source scan, bomlens:layerRoot
+ *  outside a merge) is not a part: the mark is dropped and what is nested in it
+ *  is listed after it (the server's `_set_aside_untrusted_marks`, sp_hoist in
+ *  docker/lib/source-project.jq), so it is counted and listed as any component
+ *  and hides nothing. Changes the parsed copy only. */
+export function setAsideUntrustedMarks(
+  sbom: RawSbom,
+  names: readonly string[] = ["bomlens:source-project"],
+): RawSbom {
+  if (!names.length) return sbom;
   const isMark = (p: unknown) =>
-    !!p && typeof p === "object" && (p as { name?: unknown }).name === "bomlens:source-project";
+    !!p && typeof p === "object" && names.includes((p as { name?: unknown }).name as string);
   const marked = (c: RawComponent) =>
     Array.isArray(c.properties) &&
     c.properties.some((p) => isMark(p) && (p as { value?: unknown }).value === "true");
@@ -328,8 +335,9 @@ export function setAsideUntrustedMarks(sbom: RawSbom): RawSbom {
 
 /** Fetch and parse the raw SBOM artifact (scoped to the scan's run folder).
  *  Throws on network/JSON failure. Its source-project marks are kept only when
- *  the server says the run was the engine's own source scan; the static demo
- *  serves the scans it captured as they are. */
+ *  the server says the run was the engine's own source scan, and its input-root
+ *  marks only when it says the run was a merge; the static demo serves the scans
+ *  it captured as they are. */
 export async function loadSbom(
   id: string | null | undefined,
   name: string,
@@ -337,8 +345,12 @@ export async function loadSbom(
   const res = await fetch(fileUrl(id, name));
   if (!res.ok) throw new Error(`SBOM fetch failed (${res.status})`);
   const sbom = (await res.json()) as RawSbom;
-  const trusted = IS_STATIC_DEMO || res.headers?.get?.(SOURCE_MARKS_HEADER) === "trusted";
-  return trusted || !sbom || typeof sbom !== "object" ? sbom : setAsideUntrustedMarks(sbom);
+  if (IS_STATIC_DEMO || !sbom || typeof sbom !== "object") return sbom;
+  const said = (h: string) => res.headers?.get?.(h) === "trusted";
+  const names: string[] = [];
+  if (!said(SOURCE_MARKS_HEADER)) names.push("bomlens:source-project");
+  if (!said(LAYER_MARKS_HEADER)) names.push("bomlens:layerRoot");
+  return setAsideUntrustedMarks(sbom, names);
 }
 
 const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();

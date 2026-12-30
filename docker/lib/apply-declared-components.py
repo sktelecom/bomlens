@@ -93,7 +93,9 @@ component without bomlens:yocto-recipe is added as anywhere else, but cannot
 name a bomlens:artifact, nor take the name of a package the image installs
 (that one is declared by its recipe). A declaration may not carry the
 properties only the readers write (READER_OWNED: bomlens:identifiedBy,
-bomlens:yocto:recipe, bomlens:layer, bomlens:yocto:arch), in any scan.
+bomlens:yocto:recipe, bomlens:layer, bomlens:yocto:arch), or the marks the
+scan writes on the parts of the product (SCAN_MARKS: bomlens:source-project,
+bomlens:layerRoot, bomlens:scan-target), in any scan.
 
 Every component added here carries bomlens:declared = true. Any component
 of the input SBOM that carries a bomlens:declared property at all (what an
@@ -132,6 +134,10 @@ YOCTO_READERS = ("yocto-spdx", "yocto-manifest")
 # Properties only the readers write: a declaration that carries one could pass
 # a component of its own off as a package the build recorded.
 READER_OWNED = ("bomlens:identifiedBy", BUILT_FROM, "bomlens:layer", "bomlens:yocto:arch")
+# Marks the scan writes on the parts of the product (a project of a source
+# tree, the root a merge keeps for an input, the scanned artifact). A component
+# carrying one is set aside as a part, so a declaration cannot carry one.
+SCAN_MARKS = ("bomlens:source-project", "bomlens:layerRoot", "bomlens:scan-target")
 # A recipe name (PN) as bitbake allows it.
 RECIPE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._-]*$")
 # Fields the build decides for a package declared by recipe.
@@ -681,7 +687,7 @@ def check_component(comp, where, product_version, problems, yocto=False):
     if len(props(comp, ARTIFACT)) > 1 and any(props(comp, key) for key in KIND_VALUES):
         problems.append("%s: has several bomlens:artifact files, so it cannot give one %s value for all of them"
                         % (where, "/".join(KIND_VALUES)))
-    for key in READER_OWNED:
+    for key in READER_OWNED + SCAN_MARKS:
         if props(comp, key):
             problems.append("%s: %s is written by the scan, not by a declaration; remove it" % (where, key))
     recipe = check_recipe(comp, where, yocto, problems)
@@ -1088,7 +1094,7 @@ def apply_recipes(recipe_matches, yocto_files):
     # three this step writes are replaced. The declaration's own properties
     # never bring a reader-owned one (refused earlier, and left out here).
     replaced = (ORIGIN, RECIPE, MARK)
-    reserved = replaced + READER_OWNED
+    reserved = replaced + READER_OWNED + SCAN_MARKS
     for decl, matched in recipe_matches:
         origin = props(decl, ORIGIN)[0]
         extra = [p for p in decl.get("properties", []) if p.get("name") not in reserved]

@@ -585,6 +585,10 @@ mkdir -p "$WORK/pmn-risk" && cp "$WORK/pmn.json" "$WORK/pmn-risk/p_bom.json"
     && pass "NOTICE and risk report: the library nested in a module is listed and classified, as conformance counts it (5)" \
     || fail "nested library in NOTICE and risk report" "$(head -4 "$WORK/pmn-n_NOTICE.txt" 2>&1) $(grep -A2 '^| Network' "$WORK/pmn-risk/p_risk-report.md" 2>&1)"
 
+# The merges below are read as this run's merge (MODE MERGE): only there are
+# the input roots (bomlens:layerRoot) honoured. A test that reads another mode
+# says so on the command.
+export MODE=MERGE
 # A merge of two image scans (bomlens:layerRoot over each scan target): the
 # input roots and the scan targets under them stand between the product and
 # the packages, so the targets' children are the direct dependencies, and the
@@ -626,6 +630,7 @@ mkdir -p "$WORK/pmg-risk" && cp "$WORK/pmg.json" "$WORK/pmg-risk/p_bom.json"
   && cmp -s "$WORK/pmg.json" "$WORK/pmg-before.json"; } \
     && pass "a merge of two image scans: the targets' children are direct and the roots are not counted; NOTICE and risk report list the roots" \
     || fail "merge of image scans" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result") $(grep -A2 '^| Network' "$WORK/pmg-risk/p_risk-report.md" 2>&1)"
+unset MODE
 
 # Modules linked as 25 diamonds under a source project (m0 -> a0, b0 -> m1 ->
 # ...): each module is expanded once, however many routes lead to it. A walk
@@ -750,6 +755,7 @@ printf 'components\t0\nlicensed\t0\n' > "$WORK/pn_summary.result"
     && pass "a project nested in a library: the library stays, the project is replaced by what it holds" \
     || fail "project nested in a library" "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json" 2>&1) $(cat "$WORK/pn_summary.result")"
 
+export MODE=MERGE
 # A merge whose input is itself a multi-ecosystem source scan: merge-layers.py
 # keeps bomlens:source-project, but a merge is not a source scan of this run,
 # so its projects (parent, app) are read as components, with what is nested
@@ -911,7 +917,7 @@ for lrh in 2:skt-submission:name-version,purl,versions-needed 2:default:name-ver
            4:skt-submission:name-version,versions-needed 4:default:name-version,purl; do
     IFS=: read -r lrh_n lrh_p lrh_want <<< "$lrh"
     rm -f "$WORK/lrh$lrh_n-$lrh_p"_conformance.json
-    CONFORMANCE_PROFILE=$lrh_p MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lrh$lrh_n.json" "$WORK/lrh$lrh_n-$lrh_p" X >/dev/null 2>&1
+    CONFORMANCE_PROFILE=$lrh_p MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lrh$lrh_n.json" "$WORK/lrh$lrh_n-$lrh_p" X >/dev/null 2>&1
     lrh_got=$(jq -r '[.checks[] | select(.status == "fail") | .id] | join(",")' "$WORK/lrh$lrh_n-$lrh_p"_conformance.json 2>&1)
     { [ "$lrh_got" = "$lrh_want" ] \
       && jq -e '.checks[] | select(.id == "name-version") | .missing | index("hal") != null' "$WORK/lrh$lrh_n-$lrh_p"_conformance.json >/dev/null; } \
@@ -1014,6 +1020,43 @@ done
     && pass "a received SBOM's project marks are not honoured: hal, evil and what they hold are measured, listed, gated and counted (a source scan still sets them aside)" \
     || fail "project marks in a received SBOM" "$rcv_bad"
 
+# The same for an input-root mark: bomlens:layerRoot is honoured only in a
+# merge of this run. A received SBOM (or a source scan) that marks evilapp
+# (GPL, hidden3 nested in it) as one has evilapp counted, listed, classified
+# and summarised, and hidden3 with it; in a merge the root is a part.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root", supplier: {name: "Acme"}}},
+        components: [
+          {type: "application", name: "evilapp", version: "2", purl: "pkg:npm/evilapp@2", "bom-ref": "evilapp", supplier: {name: "y"},
+           licenses: [{license: {id: "GPL-3.0-only"}}], properties: [{name: "bomlens:layerRoot", value: "true"}],
+           components: [{type: "library", name: "hidden3", version: "1.0", purl: "pkg:npm/hidden3@1.0", "bom-ref": "hidden3", supplier: {name: "y"}}]},
+          {type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "lodash", supplier: {name: "x"},
+           licenses: [{license: {id: "MIT"}}]}],
+        dependencies: [{ref: "root", dependsOn: ["evilapp", "lodash"]}, {ref: "evilapp", dependsOn: ["hidden3"]}]}' > "$WORK/rlr.json"
+rlr_bad=""
+for rlr_m in ANALYZE SOURCE MERGE; do
+    rlr_o="$WORK/rlr-$rlr_m"; mkdir -p "$rlr_o"
+    MODE=$rlr_m bash "$LIB/validate-sbom.sh" "$WORK/rlr.json" "$rlr_o/v" X >/dev/null 2>&1
+    MODE=$rlr_m bash "$LIB/generate-notice.sh" "$WORK/rlr.json" "$rlr_o/n" X >/dev/null 2>&1
+    cp "$WORK/rlr.json" "$rlr_o/p_bom.json"
+    ( cd "$rlr_o" && MODE=$rlr_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+    printf 'components\t0\nlicensed\t0\n' > "$rlr_o/s.result"
+    (export MODE=$rlr_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rlr.json" "$rlr_o/s.result")
+    rlr_got="$(jq -r '.softwareComponentCount' "$rlr_o/v_conformance.json" 2>&1)"
+    rlr_got="$rlr_got $(grep -c -- '- evilapp@2$' "$rlr_o/n_NOTICE.txt") $(grep -c -- '- hidden3@1.0$' "$rlr_o/n_NOTICE.txt")"
+    rlr_got="$rlr_got $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rlr_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+    rlr_got="$rlr_got $(sed -n 's/^components\t//p' "$rlr_o/s.result")"
+    case "$rlr_m" in
+        MERGE) rlr_want='2 1 1 |0|1|0|1|1| 2' ;;
+        *)     rlr_want='3 1 1 |0|1|0|1|1| 3' ;;
+    esac
+    [ "$rlr_got" = "$rlr_want" ] || rlr_bad="$rlr_bad $rlr_m=[$rlr_got] want [$rlr_want];"
+done
+[ -z "$rlr_bad" ] \
+    && pass "an input-root mark outside a merge of this run is not honoured: evilapp and hidden3 are counted, listed and summarised (ANALYZE, SOURCE); a merge still reads it as a root" \
+    || fail "input-root marks outside a merge" "$rlr_bad"
+
 # Every enrichment reads the marks the same way: in a received SBOM a marked
 # application gets an upstream purl, a CPE, a malicious package lookup, a place
 # in the vulnerability coverage and in what Trivy reads; in a source scan of
@@ -1058,10 +1101,10 @@ done
 jq '.components = [.components[0]]' "$WORK/lrh3.json" > "$WORK/lro.json"
 lro_bad=""
 for lro in lrh3 lro; do
-    MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/$lro.json" "$WORK/$lro-sum" X >/dev/null 2>&1
+    MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/$lro.json" "$WORK/$lro-sum" X >/dev/null 2>&1
     lro_v="$(grep -E '^(components|licensed|licenseTotal|empty)	' "$WORK/$lro-sum_summary.result" | tr '\t\n' '= ')"
     printf 'components\t9\nlicensed\t9\n' > "$WORK/$lro-r.result"
-    (export MODE=ANALYZE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$lro.json" "$WORK/$lro-r.result")
+    (export MODE=MERGE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$lro.json" "$WORK/$lro-r.result")
     lro_r="$(grep -E '^(components|licensed|licenseTotal|empty)	' "$WORK/$lro-r.result" | tr '\t\n' '= ')"
     case "$lro" in
         lrh3) lro_want='components=1 licensed=1 licenseTotal=2 empty=false ' ;;
@@ -1081,7 +1124,7 @@ jq '.components[0].properties = []' "$WORK/lrl.json" > "$WORK/lrl0.json"
 lrl_bad=""
 for lrl_p in skt-submission default; do
     for lrl_f in lrl lrl0; do
-        CONFORMANCE_PROFILE=$lrl_p MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/$lrl_f.json" "$WORK/$lrl_f-$lrl_p" X >/dev/null 2>&1
+        CONFORMANCE_PROFILE=$lrl_p MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/$lrl_f.json" "$WORK/$lrl_f-$lrl_p" X >/dev/null 2>&1
     done
     lrl_a=$(jq -c '[.checks[] | select(.status == "fail") | .id]' "$WORK/lrl-${lrl_p}_conformance.json" 2>&1)
     lrl_b=$(jq -c '[.checks[] | select(.status == "fail") | .id]' "$WORK/lrl0-${lrl_p}_conformance.json" 2>&1)
@@ -1122,6 +1165,7 @@ lsq_small=$(jq -nc "$(cat "$LIB/source-project.jq")"'
   && [ "$lsq_small" = '[[5,"a","b","c","z"],["a","b","c"],[5,"c"],["z"]]' ]; } \
     && pass "a part many entries name is expanded once (2000 roots over a ring of targets, ${lsq_took}s); the expansion matches a plain walk" \
     || fail "part expansion per entry" "rc=$lsq_view/$lsq_ib ${lsq_took}s $(cat "$WORK/lsq-view.json") $lsq_small"
+unset MODE
 
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
@@ -6089,18 +6133,21 @@ fp_run "$WORK/y256.json" "$WORK/y256c" skt-submission ANALYZE; fp_run "$WORK/y25
     && pass "a vendor component with only a SHA-256 is accepted in a Yocto build SBOM and nowhere else" \
     || fail "SHA-256 vendor component" "$(for y in a b c d; do bsi_row "$WORK/y256$y" purl; done 2>&1 | tr '\n' ' ')"
 # A real merge: the entry of each layer has no purl. It is left out and listed
-# under skt-submission in the merge and on receipt, and nowhere else.
+# under skt-submission in the merge of this run, and nowhere else: on receipt
+# (ANALYZE) the input-root mark is not honoured, so the entries need a purl.
 jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay-a.json"
 jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
     | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
 rcv_bad=""
-for rcv_mode in MERGE ANALYZE; do
-    rm -f "$WORK/lay_conformance.json"
-    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
-    { [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
-      && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad $rcv_mode"
-done
+rm -f "$WORK/lay_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
+{ [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+  && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad MERGE"
+rm -f "$WORK/layr_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layr" "supplier" >/dev/null 2>&1
+{ jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layr_conformance.json" \
+  && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layr_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad ANALYZE"
 # Merging SBOMs that list nothing, or one that does with one that does not, does not make them pass; a layer whose
 # packages all came from another layer too is not empty.
 jq '.components = [] | .dependencies = [] | .metadata.component.name = "hollow"' "$WORK/bsi.json" > "$WORK/lay-0.json"
@@ -6108,12 +6155,12 @@ jq '.metadata.component.name = "twin"' "$WORK/lay-a.json" > "$WORK/lay-c.json"
 for rcv_pair in "0 0 fail" "a 0 fail" "a c pass"; do
     read -r rcv_x rcv_y rcv_want <<< "$rcv_pair"
     MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/laye.json" prod 2.0 "$WORK/lay-$rcv_x.json" "$WORK/lay-$rcv_y.json" >/dev/null 2>&1
-    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
+    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
     [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "pass" else .[0] end' "$WORK/laye_conformance.json" 2>&1)" = "$rcv_want" ] || rcv_bad="$rcv_bad empty:$rcv_x+$rcv_y"
 done
 rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layd" "supplier" >/dev/null 2>&1
 { jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
-[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl under skt-submission and are listed" \
+[ -z "$rcv_bad" ] && pass "the layer entries of this run's merge need no purl under skt-submission and are listed; on receipt they do" \
     || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
 # In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
 jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
