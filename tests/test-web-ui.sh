@@ -3271,6 +3271,12 @@ def contradict(d):
     d["emptyResult"] = True; d["softwareComponentCount"] = 157
 c = rewrite(contradict)
 assert "emptyResult" not in c or "softwareComponentCount" not in c, c
+# A result that is not empty can count no package: a merge of input roots
+# only, which the count leaves out. Both fields are kept.
+def roots_only(d):
+    d["emptyResult"] = False; d["softwareComponentCount"] = 0
+c = rewrite(roots_only)
+assert c["emptyResult"] is False and c["softwareComponentCount"] == 0, c
 
 def old(d):
     for k in ("emptyResult", "softwareComponentCount", "licenseCoverage"):
@@ -4461,6 +4467,52 @@ else
     fail "server on diamond modules, nested projects or a merged source scan (see assertion above)"
 fi
 rm -rf "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0" "$OUT/mxss_1.0"
+
+echo "== a source-project mark counts on an application only; a scan target lists what it holds =="
+# bomlens:source-project on a library does not take it out of the counts, and
+# what is nested in it stays nested. Outside a merge, the components nested in
+# a scan target are listed beside it (sp_hoist), as validate-sbom.sh and the
+# closing summary count them. In a merge (a layer root present) the root and
+# the target are parts and what they hold is counted.
+mkdir -p "$OUT/sph_1.0" "$OUT/sth_1.0" "$OUT/sth2_1.0"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+OUT = os.environ["SBOM_OUTPUT_DIR"]
+meta = {"component": {"type": "application", "name": "prod", "version": "1.0", "bom-ref": "root"}}
+hidden = {"type": "library", "name": "hidden", "version": "1.0", "bom-ref": "hidden", "purl": "pkg:npm/hidden@1.0"}
+lodash = {"type": "library", "name": "lodash", "version": "4.17.21", "bom-ref": "lodash", "purl": "pkg:npm/lodash@4.17.21"}
+edges = [{"ref": "root", "dependsOn": ["hal", "lodash"]}, {"ref": "hal", "dependsOn": ["hidden"]}]
+docs = {
+    "sph_1.0": [{"type": "library", "name": "hal", "version": "1", "bom-ref": "hal", "purl": "pkg:npm/hal@1",
+                 "properties": [{"name": "bomlens:source-project", "value": "true"}], "components": [hidden]}, lodash],
+    "sth_1.0": [{"type": "firmware", "name": "hal", "bom-ref": "hal",
+                 "properties": [{"name": "bomlens:scan-target", "value": "true"}], "components": [hidden]}, lodash],
+    "sth2_1.0": [{"type": "application", "name": "hal", "bom-ref": "hal",
+                  "properties": [{"name": "bomlens:layerRoot", "value": "true"}], "components": [hidden]}, lodash,
+                 {"type": "firmware", "name": "tg", "bom-ref": "tg", "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+                  "components": [{"type": "library", "name": "inner", "version": "2", "bom-ref": "inner", "purl": "pkg:npm/inner@2"}]}],
+}
+for run, comps in docs.items():
+    deps = edges + ([{"ref": "hal", "dependsOn": ["hidden", "tg"]}, {"ref": "tg", "dependsOn": ["inner"]}] if run == "sth2_1.0" else [])
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": meta, "components": comps, "dependencies": deps}, f)
+scans = {r["id"]: r for r in server.list_scans()}
+expect = {"sph_1.0": ["hal", "lodash"], "sth_1.0": ["hidden", "lodash"], "sth2_1.0": ["hidden", "inner", "lodash"]}
+for run, names in expect.items():
+    s = server.sbom_summary(run)
+    assert sorted(r["name"] for r in s["componentList"]) == names, (run, s["componentList"])
+    assert s["components"] == len(names) and scans[run]["components"] == len(names), (run, s["components"])
+    assert server._diag_sbom_facts(run)[0] == len(names), run
+assert server.sbom_summary("sth_1.0")["scanTarget"] == {"name": "hal", "type": "firmware"}
+PY
+then
+    pass "a source-project mark on a library is ignored, a scan target lists what it holds outside a merge (2, 2, and 3 in a merge)"
+else
+    fail "source-project type check or scan target nesting read wrongly (see assertion above)"
+fi
+rm -rf "$OUT/sph_1.0" "$OUT/sth_1.0" "$OUT/sth2_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed

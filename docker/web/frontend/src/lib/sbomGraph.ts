@@ -120,12 +120,14 @@ function isScanTarget(c: RawComponent): boolean {
 }
 
 /** Whether a component is a project of a multi-ecosystem source tree
- *  (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
- *  between the product root and the packages, not a package. Same rule as the
- *  server's `_is_source_project`. */
+ *  (bomlens:source-project on an application, stamp-metadata.sh): a part of
+ *  the product that sits between the product root and the packages, not a
+ *  package. Only an application, so a library cannot be taken out of the
+ *  counts by marking it. Same rule as the server's `_is_source_project`. */
 export function isSourceProject(c: RawComponent): boolean {
   return (
     !!c &&
+    c.type === "application" &&
     Array.isArray(c.properties) &&
     c.properties.some((p) => !!p && p.name === "bomlens:source-project" && p.value === "true")
   );
@@ -199,8 +201,9 @@ function partsOf(
  *  replaced by what is nested in it, at any depth (the server's
  *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq). A
  *  component that is not a part keeps its place; when parts are nested in it, a
- *  copy of it holds the list read the same way. A list without a part keeps its
- *  components. */
+ *  copy of it holds the list read the same way. Outside a merge, a scan target
+ *  keeps its place and what is nested in it follows it. A list without either
+ *  keeps its components. */
 function sourcePackagesOf(
   components: unknown,
   inPart = false,
@@ -211,11 +214,31 @@ function sourcePackagesOf(
   for (const c of components as RawComponent[]) {
     if (c && typeof c === "object" && isPart(c, inPart, layers))
       sourcePackagesOf(c.components, isModuleParent(c, inPart), out, layers);
-    else if (c && typeof c === "object" && partsOf(c.components, false, [], layers).length)
+    else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
+      // Outside a merge the scanned artifact keeps its place, and what is nested
+      // in it is listed after it (sp_hoist).
+      const { components: nested, ...own } = c;
+      out.push(own as RawComponent);
+      sourcePackagesOf(nested, false, out, layers);
+    } else if (c && typeof c === "object" && needsRewrite(c.components, layers))
       out.push({ ...c, components: sourcePackagesOf(c.components, false, [], layers) });
     else out.push(c);
   }
   return out;
+}
+
+/** Whether `sourcePackagesOf` changes a component list: it holds a part, or a
+ *  scan target with components nested in it, at any depth (the server's
+ *  `_needs_rewrite`). */
+function needsRewrite(components: unknown, layers: boolean): boolean {
+  const stack: unknown[] = Array.isArray(components) ? components.slice() : [];
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    if (isPart(c, false, layers) || (isScanTarget(c) && Array.isArray(c.components))) return true;
+    if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
+  }
+  return false;
 }
 
 /** The components that are what was scanned rather than packages: the scanned
@@ -295,7 +318,8 @@ export function parseSbomGraph(
   const projectRefs = new Set<string>();
   for (const c of parts) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) projectRefs.add(c["bom-ref"]);
   const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
-  const packages = parts.length ? sourcePackagesOf(allComponents) : allComponents;
+  // A list with no part and no scan target holding components comes back as it is.
+  const packages = sourcePackagesOf(allComponents);
   const components = packages.filter((c) => !isScanTarget(c));
 
   // Index every component by both bom-ref and purl so dependency refs resolve.

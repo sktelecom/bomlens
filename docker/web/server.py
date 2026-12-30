@@ -1939,10 +1939,9 @@ def _sound_components(data):
     comps = _dicts(data.get("components"))
     data["components"] = comps
     root = _as_dict(_as_dict(data.get("metadata")).get("component"))
-    # What sits inside a source project is counted and listed too.
+    # What sits inside a part or a scan target is counted and listed too.
     top = {id(c) for c in comps}
-    lifted = [c for c in _source_packages(comps) if id(c) not in top] \
-        if any(_is_source_project(c) for c in comps) or _has_layers(comps) else []
+    lifted = [c for c in _source_packages(comps) if id(c) not in top]
     for c in [root] + comps + lifted:
         for key in _COMPONENT_TEXT:
             v = c.get(key)
@@ -2911,9 +2910,11 @@ def _is_scan_target(c):
 
 def _is_source_project(c):
     """Whether a component is a project of a multi-ecosystem source tree
-    (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
-    between the product root and the packages, not a package."""
-    return isinstance(c, dict) and any(
+    (bomlens:source-project on an application, stamp-metadata.sh): a part of
+    the product that sits between the product root and the packages, not a
+    package. Only an application, so a library cannot be taken out of the
+    counts by marking it (sp_is_project)."""
+    return isinstance(c, dict) and c.get("type") == "application" and any(
         p.get("name") == "bomlens:source-project" and p.get("value") == "true"
         for p in _dicts(c.get("properties"))
     )
@@ -2987,19 +2988,37 @@ def _source_packages(comps, in_part=False, layers=None):
     any depth (sp_product_flat in docker/lib/source-project.jq, which
     validate-sbom.sh and the closing summary read it with). A component that is
     not a part keeps its place; when parts are nested in it, a copy of it holds
-    the list read the same way. A list without a part comes back with the same
-    components."""
+    the list read the same way. Outside a merge, a scan target keeps its place
+    and what is nested in it follows it (sp_hoist). A list without either comes
+    back with the same components."""
     if layers is None:
         layers = _has_layers(comps)
     out = []
     for c in _dicts(comps):
         if _is_part(c, in_part, layers):
             out.extend(_source_packages(c.get("components"), _is_module_parent(c, in_part), layers))
-        elif any(True for _ in _parts(c.get("components"), False, layers)):
+        elif _is_scan_target(c) and isinstance(c.get("components"), list):
+            # Outside a merge the scanned artifact keeps its place, and what is
+            # nested in it is listed after it (sp_hoist).
+            out.append({k: v for k, v in c.items() if k != "components"})
+            out.extend(_source_packages(c.get("components"), False, layers))
+        elif _needs_rewrite(c.get("components"), layers):
             out.append(dict(c, components=_source_packages(c.get("components"), False, layers)))
         else:
             out.append(c)
     return out
+
+
+def _needs_rewrite(comps, layers):
+    """Whether _source_packages changes a component list: it holds a part, or a
+    scan target with components nested in it, at any depth."""
+    stack = [(c, False) for c in _dicts(comps)]
+    while stack:
+        c, in_part = stack.pop()
+        if _is_part(c, in_part, layers) or (_is_scan_target(c) and isinstance(c.get("components"), list)):
+            return True
+        stack.extend((n, False) for n in _dicts(c.get("components")))
+    return False
 
 
 def _scan_target(data):
@@ -4636,8 +4655,11 @@ def _conformance_quality_signal(data):
         out["softwareComponentCount"] = n
     empty = data.get("emptyResult")
     # Two fields that contradict each other are both untrustworthy; keep neither.
+    # Only an empty result with packages counted is a contradiction: the count
+    # leaves out what is not measured as a package (the input roots of a
+    # merge), so a result that is not empty can count none.
     if isinstance(empty, bool):
-        if n is None or empty == (n == 0):
+        if n is None or not empty or n == 0:
             out["emptyResult"] = empty
         else:
             out.pop("softwareComponentCount", None)
