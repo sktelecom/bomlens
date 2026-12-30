@@ -980,11 +980,12 @@ Environment:
                          classes, as candidates not used for vulnerability
                          matching (default: unset, not used)
   BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES
-                         Set to 1 to read the container stores under a root
-                         filesystem (Docker, containerd, Podman, kubelet pod
-                         volumes, LXC, LXD and others; the image reference
-                         lists them) as part of it (default: left out, with a
-                         warning; scan each image and combine with --merge)
+                         Set to 1 (or true, yes) to read the container stores
+                         under a root filesystem (Docker, containerd, Podman,
+                         kubelet pod volumes, LXC, LXD and others; the image
+                         reference lists them) as part of it (default: left
+                         out, with a warning; scan each image and combine with
+                         --merge)
   SBOM_SCANNER_IMAGE     Override the scanner image
   CDXGEN_IMAGE_PREFIX    Where the cdxgen images come from (language and
                          all-in-one), everything before the image name (default
