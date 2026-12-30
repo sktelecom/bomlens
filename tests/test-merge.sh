@@ -203,6 +203,44 @@ got=$(jq -c '[.dependencies[] | select(.ref == "bomlens-root:suite@1") | .depend
 { [ "$got" = '["bomlens-root:prod@1","rc"]' ] && [ "$(reached "$out")" = '["a","b","c","inroot","libc","local","prod","shared"]' ]; } \
     && pass "merging again links the product to its own inputs, not to the layers inside them" \
     || fail "merge of a merge" "$got $(reached "$out")"
+# Only this merge's own inputs are input roots: the roots of the merged file
+# merged again are components now, and a mark an input writes on any other
+# component is dropped.
+lr_marked() { jq -c '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")) | .name] | sort' "$1"; }
+[ "$(lr_marked "$out")" = '["c","prod"]' ] \
+    && pass "merging again keeps the input-root mark on this merge's inputs only" \
+    || fail "input-root marks of a merge of a merge" "$(lr_marked "$out")"
+jq '.components += [{"type":"application","name":"evilapp","version":"2","bom-ref":"evilapp","purl":"pkg:npm/evilapp@2",
+                     "properties":[{"name":"bomlens:layerRoot","value":"true"}],
+                     "components":[{"type":"library","name":"hidden3","version":"1","bom-ref":"hidden3","purl":"pkg:npm/hidden3@1",
+                                    "properties":[{"name":"bomlens:layerRoot","value":"true"}]}]}]' "$WORK/withref.json" > "$WORK/forged.json"
+bash "$MERGE" "$WORK/forged-m.json" "prod" "1" "$WORK/forged.json" "$WORK/rc.json" >/dev/null 2>&1
+[ "$(lr_marked "$WORK/forged-m.json")" = '["b","c"]' ] \
+    && pass "an input-root mark an input wrote on its own components is dropped" \
+    || fail "forged input-root marks" "$(lr_marked "$WORK/forged-m.json")"
+# The closing summary counts the two inputs' roots, not the forged ones.
+printf 'components\t0\nlicensed\t0\n' > "$WORK/forged.result"
+(export MODE=MERGE; . "$ROOT_DIR/docker/lib/pipeline-step.sh"; refresh_summary_counts "$WORK/forged-m.json" "$WORK/forged.result") >/dev/null 2>&1
+fr_c=$(sed -n 's/^components\t//p' "$WORK/forged.result"); fr_t=$(sed -n 's/^licenseTotal\t//p' "$WORK/forged.result")
+[ -n "$fr_c" ] && [ -n "$fr_t" ] && [ "$((fr_t - fr_c))" = 2 ] \
+    && pass "the summary of that merge counts 2 input roots for 2 inputs" \
+    || fail "input roots in the summary of a merge with forged marks" "components=$fr_c licenseTotal=$fr_t"
+# The scan-target mark stays on the artifact an input's root depends on (an
+# image scan's shape) and is dropped from any other component.
+cat > "$WORK/img-in.json" <<'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"container","name":"imgprod","version":"1","bom-ref":"bomlens-root:imgprod@1"}},
+ "components":[{"type":"container","name":"alpine","version":"3.20","bom-ref":"img","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+               {"type":"firmware","name":"evilfw","version":"1","bom-ref":"evilfw","properties":[{"name":"bomlens:scan-target","value":"true"}],
+                "components":[{"type":"file","name":"inner","version":"1","bom-ref":"inner","properties":[{"name":"bomlens:scan-target","value":"true"}]}]},
+               {"type":"library","name":"musl","version":"1","bom-ref":"musl","purl":"pkg:apk/alpine/musl@1"}],
+ "dependencies":[{"ref":"bomlens-root:imgprod@1","dependsOn":["img"]},{"ref":"img","dependsOn":["musl"]}]}
+EOF
+bash "$MERGE" "$WORK/img-m.json" "prod" "1" "$WORK/img-in.json" "$WORK/rc.json" >/dev/null 2>&1
+st_marked=$(jq -c '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:scan-target")) | .name] | sort' "$WORK/img-m.json")
+[ "$st_marked" = '["alpine"]' ] \
+    && pass "the scan-target mark stays on the artifact an input's root depends on, and only there" \
+    || fail "scan-target marks after a merge" "$st_marked"
 jq '.components[0].components = [{"type":"library","name":"kid-a","version":"1","bom-ref":"ka"}]' "$WORK/withref.json" > "$WORK/kid1.json"
 jq '.components[0].components = [{"type":"library","name":"kid-a","version":"1","bom-ref":"k1"},{"type":"library","name":"kid-b","version":"1","bom-ref":"k2"}]
     | .dependencies += [{"ref":"local","dependsOn":["k1","k2"]}]' "$WORK/withref.json" > "$WORK/kid2.json"
@@ -234,6 +272,18 @@ MERGE_ROOT_FROM="$WORK/base.json" bash "$MERGE" "$out" "prod" "2" "$WORK/rb.json
 got=$(jq -c '[.metadata.component.components[]["bom-ref"]], [.dependencies[] | select(.ref == "box" or .ref == "kid")]' "$out" | tr '\n' ' ')
 [ "$got" = '["kid","pkg:generic/noref@1"] [{"ref":"box","dependsOn":["broot","kid","pkg:generic/noref@1"]},{"ref":"kid","dependsOn":["lib"]}] ' ] \
     && pass "a kept root keeps its edges to what is nested in it" || fail "edges of a kept root" "$got"
+# What is nested in the kept root carries none of the marks a merge reads:
+# an input-root or scan-target mark there is dropped.
+jq '.metadata.component.components[0].type = "application"
+    | .metadata.component.components[0].properties = [{"name":"bomlens:layerRoot","value":"true"}]
+    | .metadata.component.components[1].type = "firmware"
+    | .metadata.component.components[1].properties = [{"name":"bomlens:scan-target","value":"true"},{"name":"keep","value":"1"}]' \
+    "$WORK/base.json" > "$WORK/base-marked.json"
+MERGE_ROOT_FROM="$WORK/base-marked.json" bash "$MERGE" "$WORK/base-m.json" "prod" "2" "$WORK/rb.json" "$WORK/base-marked.json" >/dev/null 2>&1
+got=$(jq -c '[.metadata.component.components[] | [.name, [.properties[]?.name]]]' "$WORK/base-m.json")
+[ "$got" = '[["kid",["bomlens:formerLayerRoot"]],["noref",["keep"]]]' ] \
+    && pass "the input-root and scan-target marks nested in a kept root are dropped (an input root is noted as a former one), other properties stay" \
+    || fail "marks nested in a kept root" "$got"
 
 echo "== services, provides and compositions =="
 cat > "$WORK/svc1.json" <<'EOF'

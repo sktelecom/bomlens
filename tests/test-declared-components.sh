@@ -1420,6 +1420,19 @@ rc="$(yrefuse yr11 "$YC, {\"name\": \"bomlens:yocto-recipe\", \"value\": \"media
   && grep -qF "component #1 'x': bomlens:yocto:recipe is written by the scan, not by a declaration; remove it" "$WORK/yr11.bom.json.log" \
     && pass "a recipe declaration that carries bomlens:layer or bomlens:yocto:recipe is refused" || fail "reader props: exit $rc" "$(yerr yr11)"
 
+echo "== the marks the scan writes on the parts of the product cannot be declared =="
+# A declared component marked as a source project, a merge's input root or the
+# scanned artifact would be set aside as a part of the product and drop out of
+# the counts and the NOTICE; the declaration is refused.
+for mark in bomlens:source-project bomlens:layerRoot bomlens:scan-target; do
+    P="$(new_project "mark-${mark#bomlens:}")"
+    B="$(new_bom "mark-${mark#bomlens:}")"
+    jq --arg m "$mark" '.components[0].properties += [{"name": $m, "value": "true"}]' "$FIX/project/sbom-declared.cdx.json" > "$WORK/mark.cdx.json"
+    rc="$(apply "$B" "$P" "$WORK/mark.cdx.json")"
+    [ "$rc" = 3 ] && grep -qF "component #1 'media-daemon': $mark is written by the scan, not by a declaration; remove it" "$B.log" \
+        && pass "a declaration that carries $mark is refused" || fail "$mark declared: exit $rc" "$(cat "$B.log")"
+done
+
 echo "== Yocto: a package is matched only by the recipe the build recorded =="
 # A plain declaration with the name of an installed package is refused: that
 # package is declared by its recipe.

@@ -11,9 +11,10 @@ import {
   parseSbomGraph,
   scanTargetOf,
   scanTargetsOf,
+  structureTargetRef,
   type RawComponent,
   type RawSbom,
-  type TreeNode, loadSbomCached
+  type TreeNode, loadSbom, loadSbomCached, setAsideUntrustedMarks
 } from "./sbomGraph";
 
 // A small CycloneDX SBOM with a metadata root, a dependency graph and licenses.
@@ -441,10 +442,13 @@ describe("the projects of a source tree", () => {
   });
 
   it("honours the marker only when it is true", () => {
-    expect(isSourceProject({ name: "a", properties: [{ name: "bomlens:source-project", value: "false" }] })).toBe(false);
-    expect(isSourceProject({ name: "a", properties: [{ name: "bomlens:source-project", value: "true" }] })).toBe(true);
-    // The input of a merge is read as before, as a component.
-    expect(isSourceProject({ name: "a", properties: [{ name: "bomlens:layerRoot", value: "true" }] })).toBe(false);
+    const app = { name: "a", type: "application" };
+    expect(isSourceProject({ ...app, properties: [{ name: "bomlens:source-project", value: "false" }] })).toBe(false);
+    expect(isSourceProject({ ...app, properties: [{ name: "bomlens:source-project", value: "true" }] })).toBe(true);
+    // A .NET class library root is written as a library: still a project.
+    expect(isSourceProject({ name: "a", type: "library", properties: [{ name: "bomlens:source-project", value: "true" }] })).toBe(true);
+    // The input root of a merge is a part, but not a source project.
+    expect(isSourceProject({ ...app, properties: [{ name: "bomlens:layerRoot", value: "true" }] })).toBe(false);
   });
 
   it("sets a project's modules aside with it and counts what they hold", () => {
@@ -577,7 +581,7 @@ describe("the projects of a source tree", () => {
     expect(g.nodes.find((n) => n.id === "img")).toMatchObject({ root: true });
   });
 
-  it("reads a merge of a multi-ecosystem source scan: its projects are parts, its input root is direct", () => {
+  it("reads a merge of a multi-ecosystem source scan: its projects and its input root are parts", () => {
     // merge-sbom.sh keeps bomlens:source-project on the merged projects.
     const marker = [{ name: "bomlens:source-project", value: "true" }];
     const layer = [{ name: "bomlens:layerRoot", value: "true" }];
@@ -600,12 +604,42 @@ describe("the projects of a source tree", () => {
       ],
     };
     const g = parseSbomGraph(sbom);
-    expect(g.componentCount).toBe(3);
-    expect(counts(g)).toEqual({ direct: 1, transitive: 2 });
-    expect(g.tree.map((n) => n.name)).toEqual(["X"]);
+    expect(g.componentCount).toBe(2);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 0 });
+    expect(g.tree.map((n) => n.name)).toEqual(["guava", "Flask"]);
+    expect(g.nodes.find((n) => n.id === "X")).toMatchObject({ root: true });
   });
 
-  it("reads a merge of two image scans as before (bomlens:layerRoot is not a project)", () => {
+  it("reads a merge of two source scans: each input root is a part, its direct dependencies are the product's", () => {
+    const layer = [{ name: "bomlens:layerRoot", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "bomlens-root:P@1.0", name: "P", version: "1.0", type: "application" } },
+      components: [
+        { "bom-ref": "root-web", name: "web", version: "1.0", type: "application", properties: layer },
+        { "bom-ref": "py", name: "py", version: "2.0", type: "application", properties: layer },
+        { "bom-ref": "express", name: "express", version: "4", type: "library" },
+        { "bom-ref": "debug", name: "debug", version: "2", type: "library" },
+        { "bom-ref": "flask", name: "flask", version: "3", type: "library" },
+        { "bom-ref": "jinja2", name: "jinja2", version: "3", type: "library" },
+      ],
+      dependencies: [
+        { ref: "bomlens-root:P@1.0", dependsOn: ["root-web", "py"] },
+        { ref: "root-web", dependsOn: ["express"] },
+        { ref: "express", dependsOn: ["debug"] },
+        { ref: "py", dependsOn: ["flask"] },
+        { ref: "flask", dependsOn: ["jinja2"] },
+      ],
+    };
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(4);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 2 });
+    expect(g.tree.map((n) => n.name)).toEqual(["express", "flask"]);
+    // A library marked as a layer root is still a package.
+    const marked = { ...sbom, components: sbom.components!.map((c) => (c.name === "debug" ? { ...c, properties: layer } : c)) };
+    expect(parseSbomGraph(marked).componentCount).toBe(4);
+  });
+
+  it("reads a merge of two image scans: the input roots and the images are parts", () => {
     // merge-sbom.sh with MERGE_LAYER_ROOTS=true: product -> input root -> image -> packages.
     const layer = [{ name: "bomlens:layerRoot", value: "true" }];
     const sbom: RawSbom = {
@@ -630,12 +664,92 @@ describe("the projects of a source tree", () => {
         { ref: "nginx", dependsOn: ["openssl"] },
       ],
     };
-    // The numbers origin/main gives for this document.
+    // The server's sbom_summary gives the same numbers for this document.
     const g = parseSbomGraph(sbom);
-    expect(g.componentCount).toBe(6);
-    expect(counts(g)).toEqual({ direct: 2, transitive: 6 });
-    expect(g.tree.map((n) => n.name)).toEqual(["db", "web"]);
-    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["alpine", "nginx"]);
+    expect(g.componentCount).toBe(4);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 2 });
+    expect(g.tree.map((n) => n.name)).toEqual(["zlib", "openssl"]);
+    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["db", "alpine", "nginx", "web"]);
+    expect(scanTargetOf(sbom.components!)).toBeUndefined();
+  });
+
+  it("sets a marked class library root aside in the engine's own source scan", () => {
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "prod", version: "1.0", type: "application" } },
+      components: [
+        { "bom-ref": "hal", name: "hal", version: "1", type: "library",
+          properties: [{ name: "bomlens:source-project", value: "true" }],
+          components: [{ "bom-ref": "hidden", name: "hidden", version: "1.0", type: "library" }] },
+        { "bom-ref": "lodash", name: "lodash", version: "4.17.21", type: "library" },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["hal", "lodash"] },
+        { ref: "hal", dependsOn: ["hidden"] },
+      ],
+    };
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(2);
+    expect(g.tree.map((n) => n.name).sort()).toEqual(["hidden", "lodash"]);
+  });
+
+  it("reads the project marks of a received SBOM as components, and lists what they hold", () => {
+    const mark = [{ name: "bomlens:source-project", value: "true" }];
+    const received = (): RawSbom => ({
+      metadata: { component: { "bom-ref": "root", name: "prod", version: "1.0", type: "application" } },
+      components: [
+        { "bom-ref": "hal", name: "hal", version: "1", type: "application", properties: mark.slice(),
+          components: [{ "bom-ref": "hidden", name: "hidden", version: "1.0", type: "library" }] },
+        { "bom-ref": "proj", name: "proj", version: "1", type: "application", properties: mark.slice(),
+          components: [{ "bom-ref": "evil", name: "evil", type: "application" }] },
+        { "bom-ref": "lodash", name: "lodash", version: "4.17.21", type: "library" },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["hal", "proj", "lodash"] },
+        { ref: "hal", dependsOn: ["hidden"] },
+        { ref: "proj", dependsOn: ["evil"] },
+      ],
+    });
+    // As the engine's own source scan: the projects are parts.
+    expect(parseSbomGraph(received()).componentCount).toBe(2);
+    const g = parseSbomGraph(setAsideUntrustedMarks(received()));
+    expect(g.componentCount).toBe(5);
+    expect(g.tree.map((n) => n.name).sort()).toEqual(["hal", "lodash", "proj"]);
+    expect(counts(g)).toEqual({ direct: 3, transitive: 2 });
+  });
+
+  it("lists what a scan target holds beside it outside a merge, and counts it in a merge", () => {
+    const target = (ref: string, inner: string): RawComponent => ({
+      "bom-ref": ref, name: ref, type: "firmware", properties: TARGET_PROPS,
+      components: [{ "bom-ref": inner, name: inner, version: "1", type: "library" }],
+    });
+    const lodash = { "bom-ref": "lodash", name: "lodash", version: "4.17.21", type: "library" };
+    const scan: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "prod", version: "1.0", type: "application" } },
+      components: [target("hal", "hidden"), lodash],
+      dependencies: [
+        { ref: "root", dependsOn: ["hal", "lodash"] },
+        { ref: "hal", dependsOn: ["hidden"] },
+      ],
+    };
+    expect(parseSbomGraph(scan).componentCount).toBe(2);
+    expect(scanTargetOf(scan.components!)?.name).toBe("hal");
+    const merge: RawSbom = {
+      metadata: scan.metadata,
+      components: [
+        { "bom-ref": "hal", name: "hal", type: "application", properties: [{ name: "bomlens:layerRoot", value: "true" }],
+          components: [{ "bom-ref": "hidden", name: "hidden", version: "1", type: "library" }] },
+        lodash,
+        target("tg", "inner"),
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["hal", "lodash"] },
+        { ref: "hal", dependsOn: ["hidden", "tg"] },
+        { ref: "tg", dependsOn: ["inner"] },
+      ],
+    };
+    const g = parseSbomGraph(merge);
+    expect(g.componentCount).toBe(3);
+    expect(counts(g)).toEqual({ direct: 3, transitive: 0 });
   });
 });
 
@@ -749,6 +863,152 @@ describe("loadSbomCached", () => {
     await expect(loadSbomCached("s", "a_bom.json", other)).rejects.toThrow("500");
     await loadSbomCached("s", "a_bom.json", other);
     expect(fetchMock).toHaveBeenCalledTimes(4);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("loadSbom", () => {
+  const doc = () => ({
+    components: [
+      { "bom-ref": "hal", name: "hal", type: "application",
+        properties: [{ name: "bomlens:source-project", value: "true" }],
+        components: [{ "bom-ref": "hidden", name: "hidden", type: "library" }] },
+    ],
+  });
+  const served = (marks: string | null) =>
+    vi.fn(async () => ({
+      ok: true,
+      headers: { get: (h: string) => (h === "X-BomLens-Source-Marks" ? marks : null) },
+      json: async () => doc(),
+    }));
+
+  it("keeps the project marks only when the server says the run was its own source scan", async () => {
+    vi.stubGlobal("fetch", served("trusted"));
+    const kept = await loadSbom("s", "a_bom.json");
+    expect(kept.components?.map((c) => c.name)).toEqual(["hal"]);
+    expect(kept.components?.[0].properties).toHaveLength(1);
+    for (const marks of ["untrusted", null]) {
+      vi.stubGlobal("fetch", served(marks));
+      const read = await loadSbom("s", "a_bom.json");
+      expect(read.components?.map((c) => c.name)).toEqual(["hal", "hidden"]);
+      expect(read.components?.[0].properties).toEqual([]);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the input-root marks only when the server says the run was a merge", async () => {
+    const lr = () => ({
+      components: [
+        { "bom-ref": "evilapp", name: "evilapp", type: "application",
+          properties: [{ name: "bomlens:layerRoot", value: "true" }],
+          components: [{ "bom-ref": "hidden3", name: "hidden3", type: "library" }] },
+        { "bom-ref": "lodash", name: "lodash", type: "library" },
+      ],
+    });
+    const serve = (layer: string | null) =>
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: (h: string) => (h === "X-BomLens-Layer-Marks" ? layer : "trusted") },
+        json: async () => lr(),
+      }));
+    vi.stubGlobal("fetch", serve("trusted"));
+    const merged = await loadSbom("s", "a_bom.json");
+    expect(merged.components?.map((c) => c.name)).toEqual(["evilapp", "lodash"]);
+    for (const layer of ["untrusted", null]) {
+      vi.stubGlobal("fetch", serve(layer));
+      const read = await loadSbom("s", "a_bom.json");
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(parseSbomGraph(read).componentCount).toBe(3);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the scan-target marks only when the server says the run wrote them", async () => {
+    const st = () => ({
+      metadata: { component: { "bom-ref": "root", name: "prod", type: "application" } },
+      components: [
+        { "bom-ref": "evilapp", name: "evilapp", type: "firmware",
+          properties: [{ name: "bomlens:scan-target", value: "true" }],
+          components: [{ "bom-ref": "hidden3", name: "hidden3", type: "library" }] },
+        { "bom-ref": "lodash", name: "lodash", type: "library" },
+      ],
+    });
+    const serve = (target: string | null) =>
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: (h: string) => (h === "X-BomLens-Target-Marks" ? target : "trusted") },
+        json: async () => st(),
+      }));
+    vi.stubGlobal("fetch", serve("trusted"));
+    const scanned = await loadSbom("s", "a_bom.json");
+    expect(scanned.components?.[0].properties).toHaveLength(1);
+    for (const target of ["untrusted", null]) {
+      vi.stubGlobal("fetch", serve(target));
+      const read = await loadSbom("s", "a_bom.json");
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(read.components?.[0].properties).toEqual([]);
+      expect(parseSbomGraph(read).componentCount).toBe(3);
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the one artifact of a received image SBOM for structure only when the server says structure", async () => {
+    const img = () => ({
+      metadata: { component: { "bom-ref": "root", name: "shop", type: "container" } },
+      components: [
+        { "bom-ref": "img", name: "alpine", type: "container",
+          properties: [{ name: "bomlens:scan-target", value: "true" }] },
+        { "bom-ref": "a", name: "a", type: "library" },
+        { "bom-ref": "b", name: "b", type: "library" },
+        { "bom-ref": "c", name: "c", type: "library" },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["img"] },
+        { ref: "img", dependsOn: ["a", "c"] },
+        { ref: "a", dependsOn: ["b"] },
+      ],
+    });
+    const serve = (target: string | null, doc: () => RawSbom) =>
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: (h: string) => (h === "X-BomLens-Target-Marks" ? target : "trusted") },
+        json: async () => doc(),
+      }));
+    vi.stubGlobal("fetch", serve("structure", img));
+    const read = await loadSbom("s", "a_bom.json");
+    const g = parseSbomGraph(read);
+    expect(read.components?.map((c) => c.name)).toEqual(["alpine", "a", "b", "c"]);
+    expect(g.componentCount).toBe(3);
+    expect(g.tree.map((n) => n.name)).toEqual(["a", "c"]);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 1 });
+    // Not read so without the server saying so, nor with two artifacts.
+    vi.stubGlobal("fetch", serve("untrusted", img));
+    expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(4);
+    const two = () => {
+      const d = img();
+      d.components.push({ "bom-ref": "img2", name: "debian", type: "container",
+                          properties: [{ name: "bomlens:scan-target", value: "true" }] });
+      d.dependencies[0].dependsOn.push("img2");
+      return d;
+    };
+    vi.stubGlobal("fetch", serve("structure", two));
+    expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(5);
+    // Nor when another component carries the same bom-ref.
+    const dup = () => {
+      const d = img();
+      for (const n of ["d1", "d2"]) d.components.push({ "bom-ref": "img", name: n, type: "library" });
+      return d;
+    };
+    vi.stubGlobal("fetch", serve("structure", dup));
+    expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(6);
+    // An entry that is not an object is skipped; an empty root bom-ref names no root.
+    const scalar = img() as unknown as { components: unknown[] };
+    scalar.components.unshift("x");
+    expect(structureTargetRef(scalar as unknown as RawSbom)).toBe("img");
+    const empty = img();
+    empty.metadata.component["bom-ref"] = "";
+    empty.dependencies[0].ref = "";
+    expect(structureTargetRef(empty)).toBeUndefined();
     vi.unstubAllGlobals();
   });
 });

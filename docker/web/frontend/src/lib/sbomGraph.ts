@@ -13,6 +13,7 @@
  * cdxgen image doesn't emit one) we fall back to a flat component list.
  */
 import { fileUrl, type Severity } from "./api";
+import { IS_STATIC_DEMO } from "./demo";
 
 /** Resolve a node's worst vulnerability severity by name/version, if any. */
 export type VulnLookup = (name: string, version: string) => Severity | undefined;
@@ -122,7 +123,8 @@ function isScanTarget(c: RawComponent): boolean {
 /** Whether a component is a project of a multi-ecosystem source tree
  *  (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
  *  between the product root and the packages, not a package. Same rule as the
- *  server's `_is_source_project`. */
+ *  server's `_is_source_project`. Read only in a document the engine's own
+ *  source scan wrote: `loadSbom` drops the marks of any other first. */
 export function isSourceProject(c: RawComponent): boolean {
   return (
     !!c &&
@@ -131,39 +133,112 @@ export function isSourceProject(c: RawComponent): boolean {
   );
 }
 
-/** A source project, or inside one a module of it (an application nested in
- *  it, as a Maven or Gradle build writes them). Same rule as the server's
- *  `_is_part` and docker/lib/validate-sbom.sh. */
-function isPart(c: RawComponent, inPart: boolean): boolean {
+const LAYER_ROOT_TYPES = new Set(["application", "container", "firmware", "device", "platform"]);
+
+/** The root a merge kept for one of its inputs (bomlens:layerRoot,
+ *  merge-layers.py): the scanned application, image, firmware or device. Only
+ *  those types, so a library or a model cannot be taken out of the counts by
+ *  marking it. Same rule as the server's `_is_layer_root`. */
+function isLayerRoot(c: RawComponent): boolean {
+  return (
+    !!c &&
+    typeof c.type === "string" &&
+    LAYER_ROOT_TYPES.has(c.type) &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => !!p && p.name === "bomlens:layerRoot" && p.value === "true")
+  );
+}
+
+/** Whether a component list holds a layer root at any depth: the document is
+ *  a merge into a product (the server's `_has_layers`). */
+function hasLayers(components: unknown): boolean {
+  const stack: unknown[] = Array.isArray(components) ? components.slice() : [];
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    if (isLayerRoot(c)) return true;
+    if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
+  }
+  return false;
+}
+
+/** A source project, or inside one an application nested in it: what holds
+ *  modules. */
+function isModuleParent(c: RawComponent, inPart: boolean): boolean {
   return isSourceProject(c) || (inPart && !!c && typeof c === "object" && c.type === "application");
 }
 
-/** Every source project and module of one, at any depth (the server's `_parts`). */
-function partsOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
+/** A source project, or inside one a module of it (an application nested in
+ *  it, as a Maven or Gradle build writes them); in a merge (`layers`), a layer
+ *  root or a scan target too. Same rule as the server's `_is_part` and
+ *  docker/lib/validate-sbom.sh. */
+function isPart(c: RawComponent, inPart: boolean, layers: boolean): boolean {
+  return isModuleParent(c, inPart) || (layers && (isLayerRoot(c) || isScanTarget(c)));
+}
+
+/** Every part of the product, at any depth (the server's `_parts`). Whether
+ *  the merge parts count is read from the list when not given. */
+function partsOf(
+  components: unknown,
+  inPart = false,
+  out: RawComponent[] = [],
+  layers: boolean = hasLayers(components),
+): RawComponent[] {
   if (!Array.isArray(components)) return out;
   for (const c of components as RawComponent[]) {
     if (!c || typeof c !== "object") continue;
-    const part = isPart(c, inPart);
-    if (part) out.push(c);
-    partsOf(c.components, part, out);
+    if (isPart(c, inPart, layers)) {
+      out.push(c);
+      partsOf(c.components, isModuleParent(c, inPart), out, layers);
+    } else {
+      partsOf(c.components, false, out, layers);
+    }
   }
   return out;
 }
 
-/** The component list as the package counts read it: a source project and its
- *  modules are replaced by what is nested in them, at any depth (the server's
- *  `_source_packages`, `sp_flat` in docker/lib/source-project.jq). A component
- *  that is not a part keeps its place; when parts are nested in it, a copy of it
- *  holds the list read the same way. A list without a source project keeps its
- *  components. */
-function sourcePackagesOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
+/** The component list as the package counts read it: a part of the product is
+ *  replaced by what is nested in it, at any depth (the server's
+ *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq). A
+ *  component that is not a part keeps its place; when parts are nested in it, a
+ *  copy of it holds the list read the same way. Outside a merge, a scan target
+ *  keeps its place and what is nested in it follows it. A list without either
+ *  keeps its components. */
+function sourcePackagesOf(
+  components: unknown,
+  inPart = false,
+  out: RawComponent[] = [],
+  layers: boolean = hasLayers(components),
+): RawComponent[] {
   if (!Array.isArray(components)) return out;
   for (const c of components as RawComponent[]) {
-    if (c && typeof c === "object" && isPart(c, inPart)) sourcePackagesOf(c.components, true, out);
-    else if (c && typeof c === "object" && partsOf(c.components).length) out.push({ ...c, components: sourcePackagesOf(c.components) });
+    if (c && typeof c === "object" && isPart(c, inPart, layers))
+      sourcePackagesOf(c.components, isModuleParent(c, inPart), out, layers);
+    else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
+      // Outside a merge the scanned artifact keeps its place, and what is nested
+      // in it is listed after it (sp_hoist).
+      const { components: nested, ...own } = c;
+      out.push(own as RawComponent);
+      sourcePackagesOf(nested, false, out, layers);
+    } else if (c && typeof c === "object" && needsRewrite(c.components, layers))
+      out.push({ ...c, components: sourcePackagesOf(c.components, false, [], layers) });
     else out.push(c);
   }
   return out;
+}
+
+/** Whether `sourcePackagesOf` changes a component list: it holds a part, or a
+ *  scan target with components nested in it, at any depth (the server's
+ *  `_needs_rewrite`). */
+function needsRewrite(components: unknown, layers: boolean): boolean {
+  const stack: unknown[] = Array.isArray(components) ? components.slice() : [];
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    if (isPart(c, false, layers) || (isScanTarget(c) && Array.isArray(c.components))) return true;
+    if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
+  }
+  return false;
 }
 
 /** The components that are what was scanned rather than packages: the scanned
@@ -182,7 +257,10 @@ export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
 export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
   // Read after the projects of a source tree are set aside, as the server and
   // validate-sbom.sh read it: an artifact nested in one is found too.
-  const targets = sourcePackagesOf(components).filter(isScanTarget);
+  // In a merge the targets are parts themselves, found at any depth.
+  const targets = hasLayers(components)
+    ? partsOf(components, false, [], true).filter(isScanTarget)
+    : sourcePackagesOf(components).filter(isScanTarget);
   return targets.length === 1 ? targets[0] : undefined;
 }
 
@@ -195,15 +273,145 @@ function labelOf(name: string, version: string): string {
   return version ? `${name}@${version}` : name || "(unknown)";
 }
 
+/** The response header the server sets on an SBOM it serves: "trusted" when the
+ *  run's recorded mode is a source scan, so the bomlens:source-project marks in
+ *  it are the engine's own (the server's `_source_marks_trusted`). */
+export const SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks";
+/** The same for the input roots of a merge (bomlens:layerRoot): "trusted" only
+ *  when the run is recorded as a merge. */
+export const LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks";
+/** The same for the scanned artifact under the product root
+ *  (bomlens:scan-target): "trusted" only when the run is recorded as an image,
+ *  binary or firmware scan, or a merge. */
+export const TARGET_MARKS_HEADER = "X-BomLens-Target-Marks";
+/** Put in memory only on the one scanned artifact of a received SBOM in an
+ *  image or firmware scan's shape, when the server says "structure": read by
+ *  the component count and the dependency scope, never by the lists (the
+ *  server's STRUCTURE_TARGET_PROP). A document's own one is always dropped. */
+export const STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure";
+
+/** The bom-ref of the one component a document shows in the shape an image,
+ *  binary or firmware scan writes: of an artifact type, at the top of
+ *  components[], marked bomlens:scan-target and named in the root's own
+ *  dependsOn, with a bom-ref no other component carries; undefined when none or
+ *  several qualify (the server's `_structure_target_ref`). */
+export function structureTargetRef(sbom: RawSbom): string | undefined {
+  const meta = sbom.metadata && typeof sbom.metadata === "object" ? sbom.metadata.component : undefined;
+  const root = meta && typeof meta === "object" ? meta["bom-ref"] : undefined;
+  if (typeof root !== "string" || !root) return undefined;
+  const down = new Set<string>();
+  for (const d of Array.isArray(sbom.dependencies) ? sbom.dependencies : []) {
+    if (d && d.ref === root && Array.isArray(d.dependsOn)) for (const r of d.dependsOn) if (typeof r === "string") down.add(r);
+  }
+  const refs = new Set<string>();
+  for (const c of Array.isArray(sbom.components) ? sbom.components : []) {
+    const ref = c && c["bom-ref"];
+    if (typeof ref === "string" && down.has(ref) && isScanTarget(c)) refs.add(ref);
+  }
+  if (refs.size !== 1) return undefined;
+  const ref = Array.from(refs)[0];
+  // The bom-ref names one component only, at any depth.
+  let seen = 0;
+  const stack: unknown[] = Array.isArray(sbom.components) ? sbom.components.slice() : [];
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    if (c["bom-ref"] === ref && ++seen > 1) return undefined;
+    if (Array.isArray(c.components)) for (const k of c.components) stack.push(k);
+  }
+  return ref;
+}
+
+function isStructureTarget(c: RawComponent): boolean {
+  return (
+    !!c &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => p && p.name === STRUCTURE_TARGET_PROP && p.value === "true")
+  );
+}
+
+/** In a parsed SBOM, a component carrying a mark the run did not write
+ *  (`names`: bomlens:source-project outside a source scan, bomlens:layerRoot
+ *  outside a merge, bomlens:scan-target outside an image, binary or firmware
+ *  scan or a merge) is not a part: the mark is dropped and what is nested in it
+ *  is listed after it (the server's `_set_aside_untrusted_marks`, sp_hoist in
+ *  docker/lib/source-project.jq), so it is counted and listed as any component
+ *  and hides nothing. Changes the parsed copy only. */
+export function setAsideUntrustedMarks(
+  sbom: RawSbom,
+  names: readonly string[] = ["bomlens:source-project"],
+): RawSbom {
+  if (!names.length) return sbom;
+  const isMark = (p: unknown) =>
+    !!p && typeof p === "object" && names.includes((p as { name?: unknown }).name as string);
+  const marked = (c: RawComponent) =>
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => isMark(p) && (p as { value?: unknown }).value === "true");
+  const unmark = (c: RawComponent) => {
+    if (Array.isArray(c.properties)) c.properties = c.properties.filter((p) => !isMark(p));
+  };
+  if (!Array.isArray(sbom.components)) return sbom;
+  // Each list is rebuilt once, without recursion, so a deep document is safe.
+  const stack: { items: unknown[]; owner: { components?: RawComponent[] } }[] = [
+    { items: sbom.components, owner: sbom },
+  ];
+  while (stack.length) {
+    const { items, owner } = stack.pop()!;
+    const out: RawComponent[] = [];
+    // A reversed array popped from its end reads the list in order.
+    const pending: unknown[] = items.slice().reverse();
+    while (pending.length) {
+      const c = pending.pop() as RawComponent;
+      if (!c || typeof c !== "object") {
+        out.push(c);
+        continue;
+      }
+      const nested = c.components;
+      if (marked(c) && Array.isArray(nested)) {
+        unmark(c);
+        delete c.components;
+        out.push(c);
+        for (let k = nested.length - 1; k >= 0; k--) pending.push(nested[k]);
+        continue;
+      }
+      unmark(c);
+      out.push(c);
+      if (Array.isArray(nested)) stack.push({ items: nested, owner: c });
+    }
+    owner.components = out;
+  }
+  return sbom;
+}
+
 /** Fetch and parse the raw SBOM artifact (scoped to the scan's run folder).
- *  Throws on network/JSON failure. */
+ *  Throws on network/JSON failure. Its source-project marks are kept only when
+ *  the server says the run was the engine's own source scan, its input-root
+ *  marks only when it says the run was a merge, and its scan-target marks only
+ *  when it says the run wrote them; the static demo serves the scans
+ *  it captured as they are. */
 export async function loadSbom(
   id: string | null | undefined,
   name: string,
 ): Promise<RawSbom> {
   const res = await fetch(fileUrl(id, name));
   if (!res.ok) throw new Error(`SBOM fetch failed (${res.status})`);
-  return (await res.json()) as RawSbom;
+  const sbom = (await res.json()) as RawSbom;
+  if (IS_STATIC_DEMO || !sbom || typeof sbom !== "object") return sbom;
+  const said = (h: string) => res.headers?.get?.(h) === "trusted";
+  const names: string[] = [STRUCTURE_TARGET_PROP];
+  if (!said(SOURCE_MARKS_HEADER)) names.push("bomlens:source-project");
+  if (!said(LAYER_MARKS_HEADER)) names.push("bomlens:layerRoot");
+  if (!said(TARGET_MARKS_HEADER)) names.push("bomlens:scan-target");
+  // "structure": the one artifact in an image or firmware scan's shape is read
+  // for the count and the dependency scope, and listed as any component.
+  const structureRef =
+    res.headers?.get?.(TARGET_MARKS_HEADER) === "structure" ? structureTargetRef(sbom) : undefined;
+  setAsideUntrustedMarks(sbom, names);
+  if (structureRef && Array.isArray(sbom.components)) {
+    const c = sbom.components.find((x) => x && x["bom-ref"] === structureRef);
+    if (c) c.properties = [...(Array.isArray(c.properties) ? c.properties : []), { name: STRUCTURE_TARGET_PROP, value: "true" }];
+  }
+  return sbom;
 }
 
 const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();
@@ -235,12 +443,16 @@ export function parseSbomGraph(
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
   // Nor is a project of a source tree or a module of one: what it holds is.
-  const target = scanTargetOf(allComponents);
+  // A received image or firmware SBOM's artifact (STRUCTURE_TARGET_PROP) is
+  // read the same way for the count and the scope, and stays in the list.
+  const structure = allComponents.filter((c) => isStructureTarget(c));
+  const target = scanTargetOf(allComponents) ?? (structure.length === 1 ? structure[0] : undefined);
   const parts = partsOf(allComponents);
   const projectRefs = new Set<string>();
   for (const c of parts) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) projectRefs.add(c["bom-ref"]);
   const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
-  const packages = parts.length ? sourcePackagesOf(allComponents) : allComponents;
+  // A list with no part and no scan target holding components comes back as it is.
+  const packages = sourcePackagesOf(allComponents);
   const components = packages.filter((c) => !isScanTarget(c));
 
   // Index every component by both bom-ref and purl so dependency refs resolve.
@@ -320,7 +532,8 @@ export function parseSbomGraph(
     );
     if (!others) {
       const compRefs = new Set<string>();
-      for (const c of components) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) compRefs.add(c["bom-ref"]);
+      for (const c of components)
+        if (typeof c["bom-ref"] === "string" && c["bom-ref"] && c["bom-ref"] !== targetRef) compRefs.add(c["bom-ref"]);
       const rootSet = new Set(rootRefs);
       if (rootSet.size === compRefs.size && Array.from(rootSet).every((r) => compRefs.has(r))) {
         hasDependencies = false;
@@ -329,9 +542,10 @@ export function parseSbomGraph(
     }
   }
   // The projects of a source tree and their modules stand between the product
-  // root and the packages, as the scan target does: what each of them depends
-  // on is a direct dependency (the server's `_scope_index` applies the
-  // same rule).
+  // root and the packages, as the scan target does, and so do the input roots
+  // and scan targets of a merge: what each of them depends on is a direct
+  // dependency (the server's `_scope_index` applies the same rule). One seen
+  // set, so each part is expanded once however many routes lead to it.
   if (projectRefs.size) {
     const expanded = new Set<string>();
     const seen = new Set<string>();
@@ -435,7 +649,7 @@ export function parseSbomGraph(
     edges,
     tree,
     hasDependencies,
-    componentCount: components.length,
+    componentCount: components.filter((c) => !isStructureTarget(c)).length,
   };
 }
 

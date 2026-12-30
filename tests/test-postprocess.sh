@@ -572,10 +572,29 @@ jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0"]' --argjson ma
        "$WORK/pm-mvn-ib.json" >/dev/null; } \
     && pass "introduced-by: a module's dependency is direct beside another project; alone, the module is named" \
     || fail "introduced-by with modules" "$(cat "$WORK/pm-ib.json" "$WORK/pm-mvn-ib.json")"
+# The NOTICE and the risk report's licence classes read the same set: the
+# library nested in a module is listed and classified, the projects and
+# modules are not.
+jq '(.. | objects | select(.name? == "shaded")) += {licenses: [{license: {id: "MIT"}}]}' "$WORK/pm.json" > "$WORK/pmn.json"
+bash "$LIB/generate-notice.sh" "$WORK/pmn.json" "$WORK/pmn-n" "X" >/dev/null 2>&1
+mkdir -p "$WORK/pmn-risk" && cp "$WORK/pmn.json" "$WORK/pmn-risk/p_bom.json"
+( cd "$WORK/pmn-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+{ grep -q '^Total components: 5 ' "$WORK/pmn-n_NOTICE.txt" && grep -q -- '- shaded@1$' "$WORK/pmn-n_NOTICE.txt" \
+  && ! grep -qE -- '- (parent|app|core|web)@' "$WORK/pmn-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 1 \| 4 \|$' "$WORK/pmn-risk/p_risk-report.md"; } \
+    && pass "NOTICE and risk report: the library nested in a module is listed and classified, as conformance counts it (5)" \
+    || fail "nested library in NOTICE and risk report" "$(head -4 "$WORK/pmn-n_NOTICE.txt" 2>&1) $(grep -A2 '^| Network' "$WORK/pmn-risk/p_risk-report.md" 2>&1)"
 
-# A merge of two image scans (bomlens:layerRoot over each scan target) reads
-# as before: the input roots are the direct dependencies, the walk stops at
-# them, and the counts are the ones origin/main gives.
+# The merges below are read as this run's merge (MODE MERGE): only there are
+# the input roots (bomlens:layerRoot) honoured. A test that reads another mode
+# says so on the command.
+export MODE=MERGE
+# A merge of two image scans (bomlens:layerRoot over each scan target): the
+# input roots and the scan targets under them stand between the product and
+# the packages, so the targets' children are the direct dependencies, and the
+# component counts leave them out. The marks change nothing else: the NOTICE
+# and the risk report list the input roots as on main (the scan targets stay
+# out, as for a single scan).
 for pi in a b; do
     case "$pi" in
         a) pimg="nginx"; ppkg='"pkg:deb/debian/openssl@3.0","pkg:deb/debian/libc6@2.36"' ;;
@@ -586,22 +605,32 @@ for pi in a b; do
        metadata:{component:{type:"container",name:$r,version:"1.0","bom-ref":$r}},
        components:([{type:"container",name:$img,version:"1","bom-ref":("pkg:oci/" + $img),purl:("pkg:oci/" + $img),
                      properties:[{name:"bomlens:scan-target",value:"true"}]}]
-                   + [ $p[] | {type:"library",name:(split("/")[-1] | split("@")[0]),version:"1",purl:.,"bom-ref":.} ]),
+                   + [ $p[] | {type:"library",name:(split("/")[-1] | split("@")[0]),version:"1",purl:.,"bom-ref":.,
+                               licenses:[{license:{id:"MIT"}}]} ]),
        dependencies:[{ref:$r,dependsOn:[("pkg:oci/" + $img)]},{ref:("pkg:oci/" + $img),dependsOn:[$p[0]]},{ref:$p[0],dependsOn:[$p[1]]}]}' \
       > "$WORK/pmg-$pi.json"
 done
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pmg.json" "M" "1.0.0" "$WORK/pmg-a.json" "$WORK/pmg-b.json" >/dev/null 2>&1
+cp "$WORK/pmg.json" "$WORK/pmg-before.json"
 jq -c --argjson purls '["pkg:deb/debian/libc6@2.36","pkg:apk/alpine/musl@1.2","pkg:deb/debian/openssl@3.0"]' --argjson max 3 \
     -f "$LIB/introduced-by.jq" "$WORK/pmg.json" > "$WORK/pmg-ib.json" 2>&1
-bash "$LIB/validate-sbom.sh" "$WORK/pmg.json" "$WORK/pmg-val" "M" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/pmg.json" "$WORK/pmg-val" "M" > "$WORK/pmg-val.log" 2>&1
 printf 'components\t0\nlicensed\t0\n' > "$WORK/pmg_summary.result"
 (. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pmg.json" "$WORK/pmg_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/pmg.json" "$WORK/pmg-n" "M" >/dev/null 2>&1
+mkdir -p "$WORK/pmg-risk" && cp "$WORK/pmg.json" "$WORK/pmg-risk/p_bom.json"
+( cd "$WORK/pmg-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
 { [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pmg-ib.json")" \
-    = '{"pkg:apk/alpine/musl@1.2":["bomlens-root:b@1.0"],"pkg:deb/debian/libc6@2.36":["bomlens-root:a@1.0"],"pkg:deb/debian/openssl@3.0":["bomlens-root:a@1.0"]}' ] \
-  && [ "$(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json")" = 6 ] \
-  && [ "$(sed -n 1p "$WORK/pmg_summary.result")" = "$(printf 'components\t8')" ]; } \
-    && pass "a merge of two image scans reads as before (introduced-by, conformance count, closing summary)" \
-    || fail "merge of image scans changed" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result")"
+    = '{"pkg:apk/alpine/musl@1.2":["zlib"],"pkg:deb/debian/libc6@2.36":["openssl"],"pkg:deb/debian/openssl@3.0":["openssl*"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json")" = 4 ] \
+  && [ "$(sed -n 1p "$WORK/pmg_summary.result")" = "$(printf 'components\t4')" ] \
+  && grep -q '^Total components: 6 ' "$WORK/pmg-n_NOTICE.txt" && grep -qF -- '- bomlens-root:b@1.0' "$WORK/pmg-n_NOTICE.txt" \
+  && ! grep -qE -- '- (nginx|alpine)@' "$WORK/pmg-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 4 \| 2 \|$' "$WORK/pmg-risk/p_risk-report.md" \
+  && cmp -s "$WORK/pmg.json" "$WORK/pmg-before.json"; } \
+    && pass "a merge of two image scans: the targets' children are direct and the roots are not counted; NOTICE and risk report list the roots" \
+    || fail "merge of image scans" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result") $(grep -A2 '^| Network' "$WORK/pmg-risk/p_risk-report.md" 2>&1)"
+unset MODE
 
 # Modules linked as 25 diamonds under a source project (m0 -> a0, b0 -> m1 ->
 # ...): each module is expanded once, however many routes lead to it. A walk
@@ -678,16 +707,15 @@ pdl_view=$?
     && pass "6000 diamonds of modules are read within the time limit (introduced-by, conformance, Trivy's view)" \
     || fail "6000 diamonds of modules" "rc=$pdl_ib/$pdl_val/$pdl_view $(head -c 300 "$WORK/pdl-ib.json") $(cat "$WORK/pdl-view.json")"
 
-# A scanned artifact nested in a source project: the conformance check sets
-# the projects aside first and then the artifact, so it is not measured, as
-# the web UI's server and dependency views read it (test-web-ui.sh).
+# A scan-target mark in a source scan: no source scan writes one, so the
+# component is measured as any other once the projects are set aside.
 jq '.components |= map(if .name == "web" then .components += [{type: "container", name: "img", version: "1", "bom-ref": "img",
                                                                  properties: [{name: "bomlens:scan-target", value: "true"}]}] else . end)
     | .dependencies += [{ref: "pkg:npm/web@1.0.0", dependsOn: ["img"]}]' "$WORK/pr.json" > "$WORK/pt.json"
 bash "$LIB/validate-sbom.sh" "$WORK/pt.json" "$WORK/pt-val" "X" > "$WORK/pt-val.log" 2>&1
-{ [ "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json")" = 4 ] \
-  && grep -qF "the scanned artifact (img)" "$WORK/pt-val.log"; } \
-    && pass "a scanned artifact nested in a source project is not measured" \
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json")" = 5 ] \
+  && ! grep -qF "the scanned artifact" "$WORK/pt-val.log"; } \
+    && pass "a scan-target mark in a source scan is not honoured: the component is measured" \
     || fail "artifact nested in a project" "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json" 2>&1) $(grep validate "$WORK/pt-val.log")"
 
 # The jq definitions are read from a file whose last line could be a comment:
@@ -726,26 +754,585 @@ printf 'components\t0\nlicensed\t0\n' > "$WORK/pn_summary.result"
     && pass "a project nested in a library: the library stays, the project is replaced by what it holds" \
     || fail "project nested in a library" "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json" 2>&1) $(cat "$WORK/pn_summary.result")"
 
+export MODE=MERGE
 # A merge whose input is itself a multi-ecosystem source scan: merge-layers.py
-# keeps bomlens:source-project, so its projects and modules are read as parts
-# of the product, and the input root (bomlens:layerRoot) reads as on
-# origin/main, the direct dependency a finding is reached through.
+# keeps bomlens:source-project, but a merge is not a source scan of this run,
+# so its projects (parent, app) are read as components, with what is nested
+# in them listed after them. The input roots (bomlens:layerRoot) and the scan
+# target under the image's are parts: what they depend on is direct.
 cp "$WORK/pm.json" "$WORK/pms-src.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pms.json" "M" "1.0.0" "$WORK/pms-src.json" "$WORK/pmg-a.json" >/dev/null 2>&1
-jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0","pkg:pypi/idna@3.22","pkg:deb/debian/libc6@2.36"]' --argjson max 3 \
+MODE=MERGE jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0","pkg:pypi/idna@3.22","pkg:deb/debian/libc6@2.36"]' --argjson max 3 \
     -f "$LIB/introduced-by.jq" "$WORK/pms.json" > "$WORK/pms-ib.json" 2>&1
-bash "$LIB/validate-sbom.sh" "$WORK/pms.json" "$WORK/pms-val" "M" >/dev/null 2>&1
+MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/pms.json" "$WORK/pms-val" "M" >/dev/null 2>&1
 printf 'components\t0\nlicensed\t0\n' > "$WORK/pms_summary.result"
-(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pms.json" "$WORK/pms_summary.result")
-bash "$LIB/generate-notice.sh" "$WORK/pms.json" "$WORK/pms-n" "M" >/dev/null 2>&1
+(export MODE=MERGE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pms.json" "$WORK/pms_summary.result")
+MODE=MERGE bash "$LIB/generate-notice.sh" "$WORK/pms.json" "$WORK/pms-n" "M" >/dev/null 2>&1
 { [ "$(jq -r '[.components[] | select(any(.properties[]?; .name == "bomlens:source-project")) | .name] | join(",")' "$WORK/pms.json")" = "parent,app" ] \
   && [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pms-ib.json")" \
-       = '{"pkg:deb/debian/libc6@2.36":["bomlens-root:a@1.0"],"pkg:maven/com.google.guava/guava@33.0.0":["X"],"pkg:pypi/idna@3.22":["X"]}' ] \
-  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 9 ] \
+       = '{"pkg:deb/debian/libc6@2.36":["openssl"],"pkg:maven/com.google.guava/guava@33.0.0":["parent"],"pkg:pypi/idna@3.22":["app"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 10 ] \
   && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t10')" ] \
-  && grep -q 'X@1.0.0' "$WORK/pms-n_NOTICE.txt" && ! grep -qE '(parent@2\.0|app@latest|core@2\.0)' "$WORK/pms-n_NOTICE.txt"; } \
-    && pass "a merge of a multi-ecosystem source scan: its projects are parts of the product, its input root reads as before" \
+  && grep -q '^Total components: 12 ' "$WORK/pms-n_NOTICE.txt" \
+  && grep -q -- '- X@1.0.0$' "$WORK/pms-n_NOTICE.txt" && grep -q -- '- parent@2.0$' "$WORK/pms-n_NOTICE.txt" \
+  && grep -q -- '- app@latest$' "$WORK/pms-n_NOTICE.txt" && ! grep -qE -- '- nginx@' "$WORK/pms-n_NOTICE.txt"; } \
+    && pass "a merge of a multi-ecosystem source scan and an image scan: the projects of the input are components, what the roots and the target depend on is direct" \
     || fail "merge of a source scan" "$(cat "$WORK/pms-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json" 2>&1) $(cat "$WORK/pms_summary.result")"
+
+# Two source scans of different ecosystems merged (the CLI's --merge of a
+# Node.js and a Python scan): each input's direct dependencies are the
+# product's, and the counts leave the input roots out; the NOTICE and the risk
+# report list them, as any other component.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"application",name:"web",version:"1.0","bom-ref":"root-web",licenses:[{license:{id:"MIT"}}]}},
+        components:[{type:"library",name:"express",version:"4",purl:"pkg:npm/express@4","bom-ref":"pkg:npm/express@4",licenses:[{license:{id:"MIT"}}]},
+                    {type:"library",name:"debug",version:"2",purl:"pkg:npm/debug@2","bom-ref":"pkg:npm/debug@2",licenses:[{license:{id:"MIT"}}]}],
+        dependencies:[{ref:"root-web",dependsOn:["pkg:npm/express@4"]},{ref:"pkg:npm/express@4",dependsOn:["pkg:npm/debug@2"]}]}' > "$WORK/lsa-web.json"
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"application",name:"py",version:"2.0","bom-ref":"pkg:pypi/app@latest",licenses:[{license:{id:"Apache-2.0"}}]}},
+        components:[{type:"library",name:"flask",version:"3",purl:"pkg:pypi/flask@3","bom-ref":"pkg:pypi/flask@3",licenses:[{license:{id:"BSD-3-Clause"}}]},
+                    {type:"library",name:"jinja2",version:"3",purl:"pkg:pypi/jinja2@3","bom-ref":"pkg:pypi/jinja2@3",licenses:[{license:{id:"BSD-3-Clause"}}]}],
+        dependencies:[{ref:"pkg:pypi/app@latest",dependsOn:["pkg:pypi/flask@3"]},{ref:"pkg:pypi/flask@3",dependsOn:["pkg:pypi/jinja2@3"]}]}' > "$WORK/lsa-py.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lsa.json" "P" "1.0" "$WORK/lsa-web.json" "$WORK/lsa-py.json" >/dev/null 2>&1
+jq -c --argjson purls '["pkg:npm/debug@2","pkg:pypi/jinja2@3","pkg:npm/express@4"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsa.json" > "$WORK/lsa-ib.json" 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/lsa.json" "$WORK/lsa-val" "P" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/lsa_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/lsa.json" "$WORK/lsa_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/lsa.json" "$WORK/lsa-n" "P" >/dev/null 2>&1
+mkdir -p "$WORK/lsa-risk" && cp "$WORK/lsa.json" "$WORK/lsa-risk/p_bom.json"
+( cd "$WORK/lsa-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+{ [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/lsa-ib.json")" \
+       = '{"pkg:npm/debug@2":["express"],"pkg:npm/express@4":["express*"],"pkg:pypi/jinja2@3":["flask"]}' ] \
+  && [ "$(jq -c "$(cat "$LIB/source-project.jq")"'
+sp_product_view | .metadata.component["bom-ref"] as $r | [.dependencies[] | select(.ref == $r) | .dependsOn[]]' "$WORK/lsa.json")" \
+       = '["pkg:npm/express@4","pkg:pypi/flask@3"]' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsa-val_conformance.json")" = 4 ] \
+  && [ "$(sed -n 1p "$WORK/lsa_summary.result")" = "$(printf 'components\t4')" ] \
+  && grep -q '^Total components: 6 ' "$WORK/lsa-n_NOTICE.txt" && grep -q -- '- web@1.0$' "$WORK/lsa-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 6 \| 0 \|$' "$WORK/lsa-risk/p_risk-report.md"; } \
+    && pass "a merge of two source scans: each input's direct dependencies are the product's, the roots are not counted" \
+    || fail "merge of two source scans" "$(cat "$WORK/lsa-ib.json") $(jq -r '.softwareComponentCount' "$WORK/lsa-val_conformance.json" 2>&1) $(cat "$WORK/lsa_summary.result")"
+
+# A firmware scan and a binary scan merged: the firmware target lists what the
+# image holds, the binary's target is the stamp's stand-in for a graph the
+# scanner never wrote (a file and one library). The stand-in's library is a
+# direct dependency of the product, and the counts leave the roots and targets
+# out. A library marked bomlens:layerRoot is counted as a package.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"firmware",name:"fw",version:"5.0","bom-ref":"bomlens-root:fw@5.0"}},
+        components:[{type:"file",name:"device.img",version:"1.0","bom-ref":"scan-target:device.img",properties:[{name:"bomlens:scan-target",value:"true"}]},
+                    {type:"library",name:"busybox",version:"1.31.1",purl:"pkg:generic/busybox@1.31.1","bom-ref":"bb",licenses:[{license:{id:"GPL-2.0-only"}}]},
+                    {type:"library",name:"zlib",version:"1.2.13",purl:"pkg:generic/zlib@1.2.13","bom-ref":"z",licenses:[{license:{id:"Zlib"}}]},
+                    {type:"operating-system",name:"openwrt",version:"19.07","bom-ref":"os"}],
+        dependencies:[{ref:"bomlens-root:fw@5.0",dependsOn:["scan-target:device.img"]},{ref:"scan-target:device.img",dependsOn:["bb","z","os"]},
+                      {ref:"bb",dependsOn:["z"]}]}' > "$WORK/lsf-fw.json"
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:"firmware",name:"dev",version:"3.1","bom-ref":"bomlens-root:dev@3.1"}},
+        components:[{type:"file",name:"dev.bin",version:"3.1","bom-ref":"scan-target:dev.bin",properties:[{name:"bomlens:scan-target",value:"true"}]},
+                    {type:"library",name:"go",version:"1.22",purl:"pkg:golang/stdlib@1.22","bom-ref":"go",licenses:[{license:{id:"BSD-3-Clause"}}]},
+                    {type:"file",name:"/bin/dev","bom-ref":"f1",hashes:[{alg:"SHA-256",content:"00"}]}],
+        dependencies:[{ref:"bomlens-root:dev@3.1",dependsOn:["scan-target:dev.bin"]},{ref:"scan-target:dev.bin",dependsOn:["go","f1"]}]}' > "$WORK/lsf-bin.json"
+MERGE_LAYER_ROOTS=true MERGE_ROOT_TYPE=firmware bash "$LIB/merge-sbom.sh" "$WORK/lsf.json" "D" "1.0" "$WORK/lsf-fw.json" "$WORK/lsf-bin.json" >/dev/null 2>&1
+jq -c --argjson purls '["pkg:generic/zlib@1.2.13","pkg:golang/stdlib@1.22"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsf.json" > "$WORK/lsf-ib.json" 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/lsf.json" "$WORK/lsf-val" "D" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/lsf_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/lsf.json" "$WORK/lsf_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/lsf.json" "$WORK/lsf-n" "D" >/dev/null 2>&1
+jq '(.components[] | select(.name == "zlib") | .properties) += [{name: "bomlens:layerRoot", value: "true"}]' "$WORK/lsf.json" > "$WORK/lsf-lib.json"
+bash "$LIB/validate-sbom.sh" "$WORK/lsf-lib.json" "$WORK/lsf-lib-val" "D" >/dev/null 2>&1
+{ [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/lsf-ib.json")" \
+       = '{"pkg:generic/zlib@1.2.13":["zlib*"],"pkg:golang/stdlib@1.22":["go*"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-val_conformance.json")" = 3 ] \
+  && [ "$(sed -n 1p "$WORK/lsf_summary.result")" = "$(printf 'components\t3')" ] \
+  && grep -q '^Total components: 7 ' "$WORK/lsf-n_NOTICE.txt" && grep -q -- '- fw@5.0$' "$WORK/lsf-n_NOTICE.txt" \
+  && ! grep -qE -- '- (device\.img|dev\.bin)@' "$WORK/lsf-n_NOTICE.txt" \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-lib-val_conformance.json")" = 3 ]; } \
+    && pass "a merge of a firmware and a binary scan: the targets' children are direct, roots and targets are not counted, a marked library is" \
+    || fail "merge of firmware and binary scans" "$(cat "$WORK/lsf-ib.json") $(jq -r '.softwareComponentCount' "$WORK/lsf-val_conformance.json" "$WORK/lsf-lib-val_conformance.json" 2>&1) $(cat "$WORK/lsf_summary.result")"
+
+# 6000 image scans merged, each a layer root over a scan target, the targets
+# linked in a ring and every package depending on one shared package: each part
+# is expanded once, and an entry that names no part is not walked, so the
+# readers grow with the graph, not with its square (the view took 18 s here
+# when every package's entry was walked, under 1 s after).
+jq -n --argjson n 6000 '
+  {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+   metadata: {component: {type: "application", name: "L", version: "1", "bom-ref": "bomlens-root:L@1"}},
+   components: ([range(0; $n) as $i
+                 | {type: "container", name: "r\($i)", version: "1", "bom-ref": "r\($i)",
+                    properties: [{name: "bomlens:layer", value: "r\($i)"}, {name: "bomlens:layerRoot", value: "true"}]},
+                   {type: "container", name: "img\($i)", version: "1", "bom-ref": "t\($i)",
+                    properties: [{name: "bomlens:scan-target", value: "true"}, {name: "bomlens:layer", value: "r\($i)"}]},
+                   {type: "library", name: "a\($i)", version: "1", purl: "pkg:deb/x/a\($i)@1", "bom-ref": "a\($i)"}]
+                + [{type: "library", name: "shared", version: "1", purl: "pkg:deb/x/shared@1", "bom-ref": "shared"}]),
+   dependencies: ([{ref: "bomlens-root:L@1", dependsOn: [range(0; $n) | "r\(.)"]}]
+                  + [range(0; $n) as $i | {ref: "r\($i)", dependsOn: ["t\($i)"]}, {ref: "t\($i)", dependsOn: ["a\($i)", "t\(($i + 1) % $n)"]},
+                     {ref: "a\($i)", dependsOn: ["shared"]}])}' > "$WORK/lsl.json"
+lsl_start=$(date +%s)
+timeout 10 jq -c --argjson purls '["pkg:deb/x/shared@1"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsl.json" > "$WORK/lsl-ib.json" 2>&1
+lsl_ib=$?
+timeout 20 bash "$LIB/validate-sbom.sh" "$WORK/lsl.json" "$WORK/lsl-val" "L" >/dev/null 2>&1
+lsl_val=$?
+timeout 10 jq -c "$(cat "$LIB/source-project.jq")"'
+sp_product_view | .metadata.component["bom-ref"] as $r | [.dependencies[] | select(.ref == $r) | .dependsOn | length]' "$WORK/lsl.json" > "$WORK/lsl-view.json" 2>&1
+lsl_view=$?
+printf 'components\t0\nlicensed\t0\n' > "$WORK/lsl_summary.result"
+timeout 10 bash -c '. "$1"; refresh_summary_counts "$2" "$3"' _ "$LIB/pipeline-step.sh" "$WORK/lsl.json" "$WORK/lsl_summary.result"
+lsl_sum=$?
+lsl_took=$(( $(date +%s) - lsl_start ))
+{ [ "$lsl_ib$lsl_val$lsl_view$lsl_sum" = 0000 ] && [ "$lsl_took" -le 40 ] \
+  && jq -e '.map["pkg:deb/x/shared@1"] | length == 3 and all(.[]; .direct == false and (.name | startswith("a")))' "$WORK/lsl-ib.json" >/dev/null \
+  && [ "$(cat "$WORK/lsl-view.json")" = '[6000]' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/lsl-val_conformance.json")" = 6001 ] \
+  && [ "$(sed -n 1p "$WORK/lsl_summary.result")" = "$(printf 'components\t6001')" ]; } \
+    && pass "6000 merged image scans are read within the time limit (introduced-by, conformance, view, summary; ${lsl_took}s)" \
+    || fail "6000 merged image scans" "rc=$lsl_ib/$lsl_val/$lsl_view/$lsl_sum ${lsl_took}s $(head -c 300 "$WORK/lsl-ib.json") $(cat "$WORK/lsl-view.json") $(cat "$WORK/lsl_summary.result")"
+
+# A received SBOM that marks an incomplete component as a merge's input root
+# (bomlens:layerRoot): the mark changes how dependencies are read, not whether
+# the component's own facts are checked. hal, an application with no purl and
+# no version, fails the same rows as without the mark, under skt-submission
+# and default, and the NOTICE lists it and what is nested in it.
+lrh_doc() {  # lrh_doc <origin|""> <hal's dependsOn> <nested component|"">
+    jq -n --arg origin "$1" --argjson hd "$2" --argjson nest "${3:-null}" '
+      {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+       metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                  component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root", supplier: {name: "Acme"}}},
+       components: [
+         ({type: "application", name: "hal", "bom-ref": "hal",
+           properties: ((if $origin == "" then [] else [{name: "bomlens:origin", value: $origin}] end)
+                        + [{name: "bomlens:layerRoot", value: "true"}])}
+          + (if $nest == null then {} else {components: [$nest]} end)),
+         {type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "lodash",
+          licenses: [{license: {id: "MIT"}}]}],
+       dependencies: [{ref: "root", dependsOn: ["hal", "lodash"]}, {ref: "hal", dependsOn: $hd}, {ref: "lodash", dependsOn: []}]}'
+}
+lrh_doc third-party '["hidden"]' '{"type": "library", "name": "hidden", "version": "1", "bom-ref": "hidden"}' > "$WORK/lrh2.json"
+lrh_doc third-party '["lodash"]' > "$WORK/lrh3.json"
+lrh_doc "" '["lodash"]' > "$WORK/lrh4.json"
+lrh_bad=""
+for lrh in 2:skt-submission:name-version,purl,versions-needed 2:default:name-version,purl \
+           3:skt-submission:name-version,purl,versions-needed 3:default:name-version,purl \
+           4:skt-submission:name-version,versions-needed 4:default:name-version,purl; do
+    IFS=: read -r lrh_n lrh_p lrh_want <<< "$lrh"
+    rm -f "$WORK/lrh$lrh_n-$lrh_p"_conformance.json
+    CONFORMANCE_PROFILE=$lrh_p MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lrh$lrh_n.json" "$WORK/lrh$lrh_n-$lrh_p" X >/dev/null 2>&1
+    lrh_got=$(jq -r '[.checks[] | select(.status == "fail") | .id] | join(",")' "$WORK/lrh$lrh_n-$lrh_p"_conformance.json 2>&1)
+    { [ "$lrh_got" = "$lrh_want" ] \
+      && jq -e '.checks[] | select(.id == "name-version") | .missing | index("hal") != null' "$WORK/lrh$lrh_n-$lrh_p"_conformance.json >/dev/null; } \
+        || lrh_bad="$lrh_bad hide$lrh_n/$lrh_p=$lrh_got"
+done
+bash "$LIB/generate-notice.sh" "$WORK/lrh2.json" "$WORK/lrh2-n" "X" >/dev/null 2>&1
+bash "$LIB/generate-notice.sh" "$WORK/lrh3.json" "$WORK/lrh3-n" "X" >/dev/null 2>&1
+mkdir -p "$WORK/lrh-risk" && cp "$WORK/lrh3.json" "$WORK/lrh-risk/p_bom.json"
+( cd "$WORK/lrh-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+{ [ -z "$lrh_bad" ] \
+  && grep -q -- '- hal$' "$WORK/lrh3-n_NOTICE.txt" && grep -q '^Total components: 2 ' "$WORK/lrh3-n_NOTICE.txt" \
+  && grep -q -- '- hal$' "$WORK/lrh2-n_NOTICE.txt" && grep -q -- '- hidden@1$' "$WORK/lrh2-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 1 \| 1 \|$' "$WORK/lrh-risk/p_risk-report.md"; } \
+    && pass "a layer mark hides nothing: hal fails the same rows (skt-submission, default) and is listed in the NOTICE and the risk report" \
+    || fail "layer mark on an incomplete component" "$lrh_bad $(sed -n 3p "$WORK/lrh3-n_NOTICE.txt" 2>&1)"
+# The licence coverage --fail-on reads still measures hal: it is left out of
+# the component count only. hide3 declares a licence on 1 of 2 components.
+bash "$LIB/evaluate-gate.sh" "$WORK/lrh3.json" "$WORK/lrh3-default" license-coverage=100 >/dev/null 2>&1
+{ [ "$(awk -F'\t' '$2 == "license-coverage=100" { print $1 }' "$WORK/lrh3-default_gate.result")" = met ] \
+  && jq -e '.softwareComponentCount == 1 and .emptyResult == false
+            and .licenseCoverage == {declared: 1, total: 2, pct: 50}' "$WORK/lrh3-default_conformance.json" >/dev/null; } \
+    && pass "a layer mark leaves the component in the licence coverage and the empty-result check, out of the count only" \
+    || fail "layer mark in the licence coverage" "$(cat "$WORK/lrh3-default_gate.result" 2>&1) $(jq -c '[.softwareComponentCount, .emptyResult, .licenseCoverage]' "$WORK/lrh3-default_conformance.json" 2>&1)"
+
+# A multi-ecosystem source tree whose root is a .NET class library
+# (OutputType Library: cdxgen writes the root as a library): stamp-metadata.sh
+# lifts it as a project like any other root, and in this run's own source scan
+# it is set aside as one.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {component: {type: "library", name: "Acme.Lib", version: "1.0.0", purl: "pkg:nuget/Acme.Lib@1.0.0",
+                               "bom-ref": "pkg:nuget/Acme.Lib@1.0.0",
+                               components: [{type: "application", name: "webpart", version: "1.0.0", purl: "pkg:npm/webpart@1.0.0",
+                                             "bom-ref": "pkg:npm/webpart@1.0.0", licenses: [{license: {id: "MIT"}}]}]}},
+        components: [
+          {type: "library", name: "Newtonsoft.Json", version: "13.0.3", purl: "pkg:nuget/Newtonsoft.Json@13.0.3",
+           "bom-ref": "pkg:nuget/Newtonsoft.Json@13.0.3", licenses: [{license: {id: "MIT"}}]},
+          {type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "pkg:npm/lodash@4.17.21",
+           licenses: [{license: {id: "MIT"}}]}],
+        dependencies: [{ref: "pkg:nuget/Acme.Lib@1.0.0", dependsOn: ["pkg:nuget/Newtonsoft.Json@13.0.3", "pkg:npm/webpart@1.0.0"]},
+                       {ref: "pkg:npm/webpart@1.0.0", dependsOn: ["pkg:npm/lodash@4.17.21"]}]}' > "$WORK/netl.json"
+MODE=SOURCE bash "$LIB/stamp-metadata.sh" "$WORK/netl.json" "Prod" "1.0" > "$WORK/netl-stamp.log" 2>&1
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/netl.json" "$WORK/netl-val" "X" >/dev/null 2>&1
+MODE=SOURCE bash "$LIB/generate-notice.sh" "$WORK/netl.json" "$WORK/netl-n" "X" >/dev/null 2>&1
+{ grep -q 'Acme.Lib, webpart are kept as components the root depends on' "$WORK/netl-stamp.log" \
+  && grep -q 'declare different licences' "$WORK/netl-stamp.log" \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/netl-val_conformance.json")" = 2 ] \
+  && grep -q '^Total components: 2 ' "$WORK/netl-n_NOTICE.txt" && ! grep -q 'Acme.Lib' "$WORK/netl-n_NOTICE.txt"; } \
+    && pass "a source tree whose root is a class library: the library root is a project, set aside, and the licence warning is given" \
+    || fail "class library root of a source tree" "$(cat "$WORK/netl-stamp.log") $(jq -r '.softwareComponentCount' "$WORK/netl-val_conformance.json" 2>&1) $(sed -n 3p "$WORK/netl-n_NOTICE.txt" 2>&1)"
+
+# A received SBOM (ANALYZE) that marks components bomlens:source-project, as
+# only this run's own source scan may: the marks are not honoured. hal (GPL,
+# with hidden nested in it) and proj (with evil, an application, nested in it)
+# are measured, listed and checked as any component, and so is what is nested
+# in them, in the conformance rows and counts, the licence gate, the NOTICE,
+# the risk report and the closing summary. The same marks in a source scan
+# still set the projects aside.
+rcv_doc() {  # rcv_doc <name of the marked component> <its type> <nested component>
+    jq -n --arg n "$1" --arg t "$2" --argjson nest "$3" '
+      {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+       metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                  component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root", supplier: {name: "Acme"}}},
+       components: [
+         {type: $t, name: $n, version: "1", purl: "pkg:npm/\($n)@1", "bom-ref": $n, supplier: {name: "y"},
+          licenses: [{license: {id: (if $n == "hal" then "GPL-3.0-only" else "MIT" end)}}],
+          properties: [{name: "bomlens:source-project", value: "true"}], components: [$nest]},
+         {type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "lodash",
+          supplier: {name: "x"}, licenses: [{license: {id: "MIT"}}]}],
+       dependencies: [{ref: "root", dependsOn: [$n, "lodash"]}, {ref: $n, dependsOn: [$nest["bom-ref"]]}]}'
+}
+rcv_doc hal application '{"type": "library", "name": "hidden", "version": "1.0", "purl": "pkg:npm/hidden@1.0", "bom-ref": "hidden", "supplier": {"name": "y"}, "licenses": [{"license": {"id": "MIT"}}]}' > "$WORK/rcv-sp.json"
+rcv_doc proj application '{"type": "application", "name": "evil", "bom-ref": "evil"}' > "$WORK/rcv-mod.json"
+rcv_bad=""
+for rcv in sp mod; do
+    for rcv_m in ANALYZE SOURCE; do
+        rcv_o="$WORK/rcv-$rcv-$rcv_m"; mkdir -p "$rcv_o"
+        MODE=$rcv_m bash "$LIB/validate-sbom.sh" "$WORK/rcv-$rcv.json" "$rcv_o/v" X >/dev/null 2>&1
+        MODE=$rcv_m bash "$LIB/evaluate-gate.sh" "$WORK/rcv-$rcv.json" "$rcv_o/v" license-coverage=100 >/dev/null 2>&1
+        MODE=$rcv_m bash "$LIB/generate-notice.sh" "$WORK/rcv-$rcv.json" "$rcv_o/n" X >/dev/null 2>&1
+        cp "$WORK/rcv-$rcv.json" "$rcv_o/p_bom.json"
+        ( cd "$rcv_o" && MODE=$rcv_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+        printf 'components\t0\nlicensed\t0\n' > "$rcv_o/s.result"
+        (export MODE=$rcv_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rcv-$rcv.json" "$rcv_o/s.result")
+        rcv_got="$(jq -c '[.softwareComponentCount, ([.checks[] | select(.status == "fail") | .missing[]?] | unique)]' "$rcv_o/v_conformance.json" 2>&1)"
+        rcv_got="$rcv_got $(awk -F'\t' '$2 == "license-coverage=100" { print $1 }' "$rcv_o/v_gate.result")"
+        rcv_got="$rcv_got $(sed -n 's/^Total components: \([0-9]*\) .*/\1/p' "$rcv_o/n_NOTICE.txt")"
+        rcv_got="$rcv_got $(grep -cE -- '- (hal@1|hidden@1.0|proj@1)$' "$rcv_o/n_NOTICE.txt")"
+        rcv_got="$rcv_got $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rcv_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+        rcv_got="$rcv_got $(sed -n 's/^components\t//p' "$rcv_o/s.result")"
+        case "$rcv-$rcv_m" in
+            sp-ANALYZE)  rcv_want='[3,[]] ok 3 2 |0|1|0|2|0| 3' ;;
+            sp-SOURCE)   rcv_want='[2,[]] ok 2 1 |0|0|0|2|0| 2' ;;
+            mod-ANALYZE) rcv_want='[3,["evil"]] met 3 1 |0|0|0|2|1| 3' ;;
+            mod-SOURCE)  rcv_want='[1,[]] ok 1 0 |0|0|0|1|0| 1' ;;
+        esac
+        [ "$rcv_got" = "$rcv_want" ] || rcv_bad="$rcv_bad $rcv-$rcv_m=[$rcv_got] want [$rcv_want];"
+    done
+done
+[ -z "$rcv_bad" ] \
+    && pass "a received SBOM's project marks are not honoured: hal, evil and what they hold are measured, listed, gated and counted (a source scan still sets them aside)" \
+    || fail "project marks in a received SBOM" "$rcv_bad"
+
+# The same for an input-root mark: bomlens:layerRoot is honoured only in a
+# merge of this run. A received SBOM (or a source scan) that marks evilapp
+# (GPL, hidden3 nested in it) as one has evilapp counted, listed, classified
+# and summarised, and hidden3 with it; in a merge the root is a part.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root", supplier: {name: "Acme"}}},
+        components: [
+          {type: "application", name: "evilapp", version: "2", purl: "pkg:npm/evilapp@2", "bom-ref": "evilapp", supplier: {name: "y"},
+           licenses: [{license: {id: "GPL-3.0-only"}}], properties: [{name: "bomlens:layerRoot", value: "true"}],
+           components: [{type: "library", name: "hidden3", version: "1.0", purl: "pkg:npm/hidden3@1.0", "bom-ref": "hidden3", supplier: {name: "y"}}]},
+          {type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "lodash", supplier: {name: "x"},
+           licenses: [{license: {id: "MIT"}}]}],
+        dependencies: [{ref: "root", dependsOn: ["evilapp", "lodash"]}, {ref: "evilapp", dependsOn: ["hidden3"]}]}' > "$WORK/rlr.json"
+rlr_bad=""
+for rlr_m in ANALYZE SOURCE MERGE; do
+    rlr_o="$WORK/rlr-$rlr_m"; mkdir -p "$rlr_o"
+    MODE=$rlr_m bash "$LIB/validate-sbom.sh" "$WORK/rlr.json" "$rlr_o/v" X >/dev/null 2>&1
+    MODE=$rlr_m bash "$LIB/generate-notice.sh" "$WORK/rlr.json" "$rlr_o/n" X >/dev/null 2>&1
+    cp "$WORK/rlr.json" "$rlr_o/p_bom.json"
+    ( cd "$rlr_o" && MODE=$rlr_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+    printf 'components\t0\nlicensed\t0\n' > "$rlr_o/s.result"
+    (export MODE=$rlr_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rlr.json" "$rlr_o/s.result")
+    rlr_got="$(jq -r '.softwareComponentCount' "$rlr_o/v_conformance.json" 2>&1)"
+    rlr_got="$rlr_got $(grep -c -- '- evilapp@2$' "$rlr_o/n_NOTICE.txt") $(grep -c -- '- hidden3@1.0$' "$rlr_o/n_NOTICE.txt")"
+    rlr_got="$rlr_got $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rlr_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+    rlr_got="$rlr_got $(sed -n 's/^components\t//p' "$rlr_o/s.result")"
+    case "$rlr_m" in
+        MERGE) rlr_want='2 1 1 |0|1|0|1|1| 2' ;;
+        *)     rlr_want='3 1 1 |0|1|0|1|1| 3' ;;
+    esac
+    [ "$rlr_got" = "$rlr_want" ] || rlr_bad="$rlr_bad $rlr_m=[$rlr_got] want [$rlr_want];"
+done
+[ -z "$rlr_bad" ] \
+    && pass "an input-root mark outside a merge of this run is not honoured: evilapp and hidden3 are counted, listed and summarised (ANALYZE, SOURCE); a merge still reads it as a root" \
+    || fail "input-root marks outside a merge" "$rlr_bad"
+
+# The same for a scan-target mark: bomlens:scan-target is honoured only in
+# the image, binary or firmware scan (or the merge) that wrote it. A received
+# SBOM (or a source scan) that marks evilapp (a GPL firmware, hidden3 nested in
+# it) as the scanned artifact has evilapp listed in the NOTICE and the risk
+# report, and hidden3 with it; a VEX for evilapp is not taken as one for the
+# product. Its shape is an image scan's, so it is left out of the count only.
+jq '.components[0] |= (.type = "firmware" | .properties = [{name: "bomlens:scan-target", value: "true"}])' "$WORK/rlr.json" > "$WORK/rst.json"
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", metadata: {component: {type: "firmware", name: "evilapp", version: "2"}},
+        vulnerabilities: [{id: "CVE-2026-0001", affects: [{ref: "evilapp"}], analysis: {state: "not_affected", justification: "code_not_reachable"}}]}' > "$WORK/rst-vex.json"
+rst_bad=""
+for rst_m in ANALYZE SOURCE IMAGE; do
+    rst_o="$WORK/rst-$rst_m"; mkdir -p "$rst_o"
+    MODE=$rst_m bash "$LIB/validate-sbom.sh" "$WORK/rst.json" "$rst_o/v" X > "$rst_o/v.log" 2>&1
+    MODE=$rst_m bash "$LIB/generate-notice.sh" "$WORK/rst.json" "$rst_o/n" X >/dev/null 2>&1
+    cp "$WORK/rst.json" "$rst_o/p_bom.json"
+    ( cd "$rst_o" && MODE=$rst_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+    printf 'components\t0\nlicensed\t0\n' > "$rst_o/s.result"
+    (export MODE=$rst_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rst.json" "$rst_o/s.result")
+    MODE=$rst_m python3 "$LIB/import-vex.py" "$WORK/rst.json" "$WORK/rst-vex.json" "$rst_o/vex.json" >/dev/null 2>&1; rst_vrc=$?
+    rst_got="$(jq -r '.softwareComponentCount' "$rst_o/v_conformance.json" 2>&1)"
+    rst_got="$rst_got $(grep -c -- '- evilapp@2$' "$rst_o/n_NOTICE.txt") $(grep -c -- '- hidden3@1.0$' "$rst_o/n_NOTICE.txt")"
+    rst_got="$rst_got $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rst_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+    rst_got="$rst_got $(sed -n 's/^components\t//p' "$rst_o/s.result") vex=$rst_vrc $(grep -c 'the scanned artifact' "$rst_o/v.log")"
+    case "$rst_m" in
+        IMAGE) rst_want='2 0 1 |0|0|0|1|1| 2 vex=0 1' ;;
+        *)     rst_want='2 1 1 |0|1|0|1|1| 2 vex=3 0' ;;
+    esac
+    [ "$rst_got" = "$rst_want" ] || rst_bad="$rst_bad $rst_m=[$rst_got] want [$rst_want];"
+done
+[ -z "$rst_bad" ] \
+    && pass "a scan-target mark outside the scan that wrote it is not honoured: evilapp and hidden3 are listed and classified, and a VEX for evilapp is refused (ANALYZE, SOURCE); an image scan still reads it as the artifact" \
+    || fail "scan-target marks outside an image, binary or firmware scan" "$rst_bad"
+
+# A supplier's image SBOM received with --analyze: its one scanned artifact
+# (top-level, of an artifact type, marked and named by the root's dependsOn)
+# is read for structure only. The component count and which dependencies are
+# direct are the image scan's; the image is still in the NOTICE, the risk
+# report and the licence share. With two such artifacts, neither is read so.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "container", name: "shop", version: "2.0", "bom-ref": "bomlens-root:shop@2.0", supplier: {name: "Acme"}}},
+        components: [
+          {type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
+           properties: [{name: "bomlens:scan-target", value: "true"}]},
+          {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:apk/alpine/a@1", licenses: [{license: {id: "MIT"}}]},
+          {type: "library", name: "b", version: "2", "bom-ref": "b", purl: "pkg:apk/alpine/b@2", licenses: [{license: {id: "MIT"}}]},
+          {type: "library", name: "c", version: "3", "bom-ref": "c", purl: "pkg:apk/alpine/c@3", licenses: [{license: {id: "GPL-2.0-only"}}]}],
+        dependencies: [{ref: "bomlens-root:shop@2.0", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a", "c"]}, {ref: "a", dependsOn: ["b"]}]}' > "$WORK/rsi.json"
+jq '.components += [{type: "container", name: "debian", version: "12", "bom-ref": "img2", purl: "pkg:oci/debian@sha256%3Adef",
+                     properties: [{name: "bomlens:scan-target", value: "true"}]}]
+    | .dependencies[0].dependsOn += ["img2"]' "$WORK/rsi.json" > "$WORK/rsi2.json"
+rsi_bad=""
+for rsi_c in IMAGE:rsi ANALYZE:rsi ANALYZE:rsi2; do
+    rsi_m=${rsi_c%%:*}; rsi_f=${rsi_c##*:}; rsi_o="$WORK/rsi-$rsi_m-$rsi_f"; mkdir -p "$rsi_o"
+    MODE=$rsi_m bash "$LIB/validate-sbom.sh" "$WORK/$rsi_f.json" "$rsi_o/v" X >/dev/null 2>&1
+    MODE=$rsi_m bash "$LIB/generate-notice.sh" "$WORK/$rsi_f.json" "$rsi_o/n" X >/dev/null 2>&1
+    cp "$WORK/$rsi_f.json" "$rsi_o/p_bom.json"
+    ( cd "$rsi_o" && MODE=$rsi_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+    printf 'components\t0\nlicensed\t0\n' > "$rsi_o/s.result"
+    (export MODE=$rsi_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$rsi_f.json" "$rsi_o/s.result")
+    rsi_ib=$(cd "$LIB" && MODE=$rsi_m jq -c --argjson purls '["pkg:apk/alpine/b@2", "pkg:apk/alpine/c@3"]' --argjson max 3 -f introduced-by.jq "$WORK/$rsi_f.json" 2>&1)
+    rsi_got="$(jq -r '.softwareComponentCount' "$rsi_o/v_conformance.json" 2>&1) $(sed -n 's/^components\t//p' "$rsi_o/s.result")/$(sed -n 's/^licenseTotal\t//p' "$rsi_o/s.result")"
+    rsi_got="$rsi_got $(grep -c -- '- alpine@3.18$' "$rsi_o/n_NOTICE.txt") $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rsi_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+    rsi_got="$rsi_got $(printf '%s' "$rsi_ib" | jq -c '[.map["pkg:apk/alpine/b@2"][0].name, .map["pkg:apk/alpine/c@3"][0].direct]' 2>&1)"
+    case "$rsi_c" in
+        IMAGE:rsi)    rsi_want='3 3/3 0 |0|1|0|2|0| ["a",true]' ;;
+        ANALYZE:rsi)  rsi_want='3 3/4 1 |0|1|0|2|1| ["a",true]' ;;
+        ANALYZE:rsi2) rsi_want='5 5/5 1 |0|1|0|2|2| ["alpine",false]' ;;
+    esac
+    [ "$rsi_got" = "$rsi_want" ] || rsi_bad="$rsi_bad $rsi_c=[$rsi_got] want [$rsi_want];"
+done
+[ -z "$rsi_bad" ] \
+    && pass "a received image SBOM reads its one artifact for the count and the direct dependencies as the image scan does, and keeps it in the NOTICE, the risk report and the licence share; two artifacts are both read as components" \
+    || fail "the artifact of a received image SBOM" "$rsi_bad"
+# The same artifact read for structure: its edges as the image scan reads them
+# (a flat image SBOM fails the transitive row under IMAGE and ANALYZE alike);
+# the purl share counts it as the PURL row does; a bom-ref another component
+# also carries makes no artifact; the artifact must be at the top of the
+# document as received (not one a source project held); and a root that is
+# not an object reads as none.
+jq '.components |= map(select(.name != "c")) | .dependencies = [{ref: "bomlens-root:shop@2.0", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a", "b"]}]' "$WORK/rsi.json" > "$WORK/rsf.json"
+jq '(.components[] | select(.name == "alpine")) |= del(.purl)' "$WORK/rsi.json" > "$WORK/rsp.json"
+jq '.components += [range(5) as $i | {type: "library", name: "d\($i)", version: "1", "bom-ref": "img"}]' "$WORK/rsi.json" > "$WORK/rsd.json"
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "application", name: "prod", version: "1", "bom-ref": "root", supplier: {name: "Acme"}}},
+        components: [{type: "application", name: "P", version: "1", "bom-ref": "P", properties: [{name: "bomlens:source-project", value: "true"}],
+                      components: [{type: "container", name: "img", version: "1", "bom-ref": "img", properties: [{name: "bomlens:scan-target", value: "true"}]}]},
+                     {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:npm/a@1"}],
+        dependencies: [{ref: "root", dependsOn: ["P"]}, {ref: "P", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a"]}]}' > "$WORK/rsn.json"
+jq '.metadata.component = "x"' "$WORK/rsi.json" > "$WORK/rsx.json"
+rsx_bad=""
+rsx_tr() { jq -r '[.checks[] | select(.id == "transitive") | .status][0]' "$1_conformance.json" 2>&1; }
+MODE=IMAGE bash "$LIB/validate-sbom.sh" "$WORK/rsf.json" "$WORK/rsf-i" X >/dev/null 2>&1
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rsf.json" "$WORK/rsf-a" X >/dev/null 2>&1
+[ "$(rsx_tr "$WORK/rsf-i")" = fail ] && [ "$(rsx_tr "$WORK/rsf-a")" = fail ] || rsx_bad="$rsx_bad flat=$(rsx_tr "$WORK/rsf-i")/$(rsx_tr "$WORK/rsf-a")"
+printf 'components\t0\nlicensed\t0\n' > "$WORK/rsp.result"
+(export MODE=ANALYZE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rsp.json" "$WORK/rsp.result")
+[ "$(sed -n 's/^purlPercent\t//p' "$WORK/rsp.result")" = 75 ] || rsx_bad="$rsx_bad purl=$(sed -n 's/^purlPercent\t//p' "$WORK/rsp.result")"
+for rsx_c in ANALYZE:rsd:9 SOURCE:rsn:2; do
+    rsx_m=${rsx_c%%:*}; rsx_f=$(printf '%s' "$rsx_c" | cut -d: -f2); rsx_w=${rsx_c##*:}
+    MODE=$rsx_m bash "$LIB/validate-sbom.sh" "$WORK/$rsx_f.json" "$WORK/$rsx_f-v" X >/dev/null 2>&1
+    printf 'components\t0\nlicensed\t0\n' > "$WORK/$rsx_f.result"
+    (export MODE=$rsx_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$rsx_f.json" "$WORK/$rsx_f.result")
+    rsx_g="$(jq -r '.softwareComponentCount' "$WORK/$rsx_f-v_conformance.json" 2>&1)/$(sed -n 's/^components\t//p' "$WORK/$rsx_f.result")"
+    [ "$rsx_g" = "$rsx_w/$rsx_w" ] || rsx_bad="$rsx_bad $rsx_f=$rsx_g want $rsx_w/$rsx_w"
+done
+printf 'components\t0\nlicensed\t0\n' > "$WORK/rsx.result"
+(export MODE=ANALYZE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rsx.json" "$WORK/rsx.result") 2>/dev/null
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rsx.json" "$WORK/rsx-v" X > "$WORK/rsx-v.log" 2>&1
+rsx_v="$(jq -r '.softwareComponentCount' "$WORK/rsx-v_conformance.json" 2>&1) $(grep -c 'jq: error' "$WORK/rsx-v.log")"
+[ "$rsx_v" = "4 0" ] || rsx_bad="$rsx_bad badroot-validate=[$rsx_v]"
+rsx_ib=$(cd "$LIB" && MODE=ANALYZE jq -c --argjson purls '["pkg:apk/alpine/b@2"]' --argjson max 3 -f introduced-by.jq "$WORK/rsx.json" 2>&1)
+{ [ "$(sed -n 's/^components\t//p' "$WORK/rsx.result")" = 4 ] && printf '%s' "$rsx_ib" | jq -e '.graph == true' >/dev/null 2>&1; } \
+    || rsx_bad="$rsx_bad badroot=$(sed -n 's/^components\t//p' "$WORK/rsx.result") $(printf '%s' "$rsx_ib" | head -c 120)"
+# components and dependencies are read only as arrays, as the web server does.
+for rsx_k in components dependencies; do
+    jq --arg k "$rsx_k" '.[$k] = {x: .[$k][0]}' "$WORK/rsi.json" > "$WORK/rso.json"
+    rsx_o=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_structure_target_refs' "$WORK/rso.json" 2>&1)
+    [ "$rsx_o" = '{}' ] || rsx_bad="$rsx_bad object-$rsx_k=$rsx_o"
+done
+# An entry of components[] that is not an object is skipped, and an empty
+# root bom-ref names no root, as the web server and the web UI read them.
+jq '.components = ["x"] + .components' "$WORK/rsi.json" > "$WORK/rsk.json"
+jq '(.metadata.component["bom-ref"]) as $r | .metadata.component["bom-ref"] = ""
+    | .dependencies |= map(if .ref == $r then .ref = "" else . end)' "$WORK/rsi.json" > "$WORK/rse.json"
+rsx_k=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_structure_target_refs' "$WORK/rsk.json" 2>&1)
+rsx_e=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_structure_target_refs' "$WORK/rse.json" 2>&1)
+[ "$rsx_k" = '{"img":true}' ] && [ "$rsx_e" = '{}' ] || rsx_bad="$rsx_bad scalar-entry=$rsx_k empty-root=$rsx_e"
+for rsx_f in rsk rse; do
+    rsx_i=$(cd "$LIB" && MODE=ANALYZE jq -c --argjson purls '["pkg:apk/alpine/b@2"]' --argjson max 3 -f introduced-by.jq "$WORK/$rsx_f.json" 2>&1)
+    printf '%s' "$rsx_i" | jq -e '.graph == true and (.map | length) == 1' >/dev/null 2>&1 || rsx_bad="$rsx_bad introduced-by-$rsx_f=$(printf '%s' "$rsx_i" | head -c 120)"
+done
+[ -z "$rsx_bad" ] \
+    && pass "the artifact read for structure: its edges as the image scan reads them, in the purl share, none for a shared bom-ref or one a project held, and a root that is not an object reads as none" \
+    || fail "the artifact read for structure" "$rsx_bad"
+
+# Only the edge count of the transitive row reads the artifact as the image
+# scan does: the BSI graph rows read the edges as received, so a received
+# SBOM whose root depends on the artifact and on a package directly keeps
+# every component reached (BSI TR-03183-2 profile).
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1, serialNumber: "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+        metadata: {timestamp: "2026-01-01T00:00:00Z", authors: [{name: "Acme"}], tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "container", name: "shop", version: "2.0", "bom-ref": "root", supplier: {name: "Acme", url: ["https://acme.example"]},
+                               licenses: [{license: {id: "Apache-2.0", acknowledgement: "concluded"}}]}},
+        components: [{type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
+                      properties: [{name: "bomlens:scan-target", value: "true"}]},
+                     {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:apk/alpine/a@1", licenses: [{license: {id: "MIT"}}]},
+                     {type: "library", name: "b", version: "2", "bom-ref": "b", purl: "pkg:apk/alpine/b@2", licenses: [{license: {id: "MIT"}}]}],
+        dependencies: [{ref: "root", dependsOn: ["img", "a"]}, {ref: "img", dependsOn: ["a"]}, {ref: "a", dependsOn: ["b"]}, {ref: "b", dependsOn: []}]}' > "$WORK/rsb.json"
+MODE=ANALYZE CONFORMANCE_PROFILE=bsi-tr-03183-2 bash "$LIB/validate-sbom.sh" "$WORK/rsb.json" "$WORK/rsb-v" X >/dev/null 2>&1
+rsb_got=$(jq -r '[.checks[] | select(.id == "transitive" or .id == "bsi-dependency-graph" or .id == "bsi-dependency-entries") | "\(.id)=\(.status)"] | join(" ")' "$WORK/rsb-v_conformance.json" 2>&1)
+[ "$rsb_got" = "transitive=pass bsi-dependency-graph=warn bsi-dependency-entries=pass" ] \
+    && pass "the BSI dependency rows read the edges of a received image SBOM as received" \
+    || fail "the BSI dependency rows of a received image SBOM" "$rsb_got"
+
+# The forged container of rst.json is in that shape too: under --analyze it is
+# left out of the count only, and is still looked up as a malicious package.
+printf '%s\n' '{"_snapshot":"t","packages":{"pkg:npm/evilapp":"MAL-4"}}' > "$WORK/rst-mal.json"
+cp "$WORK/rst.json" "$WORK/rst-m.json"
+MODE=ANALYZE MALICIOUS_DATA_FILE="$WORK/rst-mal.json" bash "$LIB/enrich-malicious.sh" "$WORK/rst-m.json" >/dev/null 2>&1
+jq -e '[.components[] | select(.name == "evilapp") | .properties[]? | select(.name | test("malicious"))] | length > 0' "$WORK/rst-m.json" >/dev/null \
+    && pass "the forged artifact of a received SBOM is still looked up as a malicious package" \
+    || fail "malicious lookup of a received scan target" "$(jq -c '.components[0].properties' "$WORK/rst-m.json")"
+
+# Every enrichment reads the marks the same way: in a received SBOM a marked
+# application gets an upstream purl, a CPE, a malicious package lookup, a place
+# in the vulnerability coverage and in what Trivy reads; in a source scan of
+# this run it is the user's own project and gets none of them.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root"}},
+        components: [
+          {type: "application", name: "app", version: "latest", purl: "pkg:pypi/app@latest", "bom-ref": "app"},
+          {type: "application", name: "zlib", version: "1.3.1", purl: "pkg:generic/zlib@1.3.1", "bom-ref": "z"},
+          {type: "application", name: "busybox", version: "1.31.1", "bom-ref": "bb"}]
+        | map(.properties = [{name: "bomlens:source-project", value: "true"}])
+        | . + [{type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "lodash"}],
+        dependencies: [{ref: "root", dependsOn: ["app", "z", "bb", "lodash"]}]}' > "$WORK/spx.json"
+printf '%s\n' '{"snapshot":"t","packages":{"pkg:pypi/app":"MAL-0000-1"},"versions":{},"ranges":{}}' > "$WORK/spx-mal.json"
+spx_bad=""
+for spx_m in ANALYZE SOURCE; do
+    cp "$WORK/spx.json" "$WORK/spx-$spx_m.json"
+    MODE=$spx_m python3 "$UPP" "$WORK/spx-$spx_m.json" >/dev/null 2>&1
+    MODE=$spx_m bash "$LIB/enrich-cpe.sh" "$WORK/spx-$spx_m.json" >/dev/null 2>&1
+    MODE=$spx_m MALICIOUS_DATA_FILE="$WORK/spx-mal.json" bash "$LIB/enrich-malicious.sh" "$WORK/spx-$spx_m.json" >/dev/null 2>&1
+    cp "$WORK/spx.json" "$WORK/spx-sec-$spx_m.json"
+    MODE=$spx_m PR_TRIVY_SEEN="$WORK/spx-trivy-$spx_m.json" PATH="$WORK/pr-bin:$PATH" SECURITY_ENRICH=false \
+        bash "$LIB/scan-security.sh" "$WORK/spx-sec-$spx_m.json" "$WORK/spx-sec-$spx_m" X >/dev/null 2>&1
+    spx_got="$(jq -r '[(.components[] | select(.["bom-ref"] == "bb") | .purl // "-"),
+                       (.components[] | select(.["bom-ref"] == "z") | if .cpe then "cpe" else "-" end),
+                       ([.components[] | select(any(.properties[]?; .name == "bomlens:malicious")) | .name] | join(",") | if . == "" then "-" else . end)] | join(" ")' "$WORK/spx-$spx_m.json")"
+    spx_got="$spx_got $(MODE=$spx_m jq -c "$(cat "$LIB/vuln-coverage.jq")"' [.components[] | select(vc_source_project | not) | .name]' "$WORK/spx.json")"
+    spx_got="$spx_got $(jq -c '[.components[].name] | sort' "$WORK/spx-trivy-$spx_m.json" 2>/dev/null)"
+    case "$spx_m" in
+        ANALYZE) spx_want='pkg:github/mirror/busybox@1_31_1 cpe app ["app","zlib","busybox","lodash"] ["app","busybox","lodash","zlib"]' ;;
+        SOURCE)  spx_want='- - - ["lodash"] ["lodash"]' ;;
+    esac
+    [ "$spx_got" = "$spx_want" ] || spx_bad="$spx_bad $spx_m=[$spx_got] want [$spx_want];"
+done
+[ -z "$spx_bad" ] \
+    && pass "the enrichment steps honour a project mark in a source scan of this run only" \
+    || fail "project marks in the enrichment steps" "$spx_bad"
+
+# The closing summary takes the licence total and whether the result is empty
+# from what the conformance check measures: the input root of a merge is in
+# them, and out of the component count.
+jq '.components = [.components[0]]' "$WORK/lrh3.json" > "$WORK/lro.json"
+lro_bad=""
+for lro in lrh3 lro; do
+    MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/$lro.json" "$WORK/$lro-sum" X >/dev/null 2>&1
+    lro_v="$(grep -E '^(components|licensed|licenseTotal|empty)	' "$WORK/$lro-sum_summary.result" | tr '\t\n' '= ')"
+    printf 'components\t9\nlicensed\t9\n' > "$WORK/$lro-r.result"
+    (export MODE=MERGE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$lro.json" "$WORK/$lro-r.result")
+    lro_r="$(grep -E '^(components|licensed|licenseTotal|empty)	' "$WORK/$lro-r.result" | tr '\t\n' '= ')"
+    case "$lro" in
+        lrh3) lro_want='components=1 licensed=1 licenseTotal=2 empty=false ' ;;
+        lro)  lro_want='components=0 licensed=0 licenseTotal=1 empty=false ' ;;
+    esac
+    [ "$lro_v" = "$lro_want" ] && [ "$lro_r" = "$lro_want" ] || lro_bad="$lro_bad $lro: validate [$lro_v] refresh [$lro_r] want [$lro_want];"
+done
+[ -z "$lro_bad" ] \
+    && pass "the closing summary carries the licence total and the empty flag the conformance check measured, roots included" \
+    || fail "summary licence total and empty flag" "$lro_bad"
+
+# A received SBOM that marks a library as a merge's input root: the purl and
+# version exemptions an input root gets apply to the root types only, so the
+# library fails the same rows as without the mark.
+jq '.components[0].type = "library"' "$WORK/lrh4.json" > "$WORK/lrl.json"
+jq '.components[0].properties = []' "$WORK/lrl.json" > "$WORK/lrl0.json"
+lrl_bad=""
+for lrl_p in skt-submission default; do
+    for lrl_f in lrl lrl0; do
+        CONFORMANCE_PROFILE=$lrl_p MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/$lrl_f.json" "$WORK/$lrl_f-$lrl_p" X >/dev/null 2>&1
+    done
+    lrl_a=$(jq -c '[.checks[] | select(.status == "fail") | .id]' "$WORK/lrl-${lrl_p}_conformance.json" 2>&1)
+    lrl_b=$(jq -c '[.checks[] | select(.status == "fail") | .id]' "$WORK/lrl0-${lrl_p}_conformance.json" 2>&1)
+    { [ "$lrl_a" = "$lrl_b" ] && printf '%s' "$lrl_a" | grep -q '"purl"'; } || lrl_bad="$lrl_bad $lrl_p: $lrl_a vs $lrl_b"
+done
+[ -z "$lrl_bad" ] \
+    && pass "a library marked as an input root fails the same rows as without the mark (skt-submission, default)" \
+    || fail "a library marked as an input root" "$lrl_bad"
+
+# Every part is expanded once, however many dependency entries name it:
+# 2000 input roots over targets linked in a ring, and every package
+# depending on the first target. Each entry that named t0 used to walk the
+# whole ring again (about 50 s here); the expansion is now computed once.
+jq -n --argjson n 2000 '
+  {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+   metadata: {component: {type: "application", name: "R", version: "1", "bom-ref": "R"}},
+   components: [range(0; $n) as $i
+                | {type: "container", name: "r\($i)", version: "1", "bom-ref": "r\($i)", properties: [{name: "bomlens:layerRoot", value: "true"}]},
+                  {type: "container", name: "t\($i)", version: "1", "bom-ref": "t\($i)", properties: [{name: "bomlens:scan-target", value: "true"}]},
+                  {type: "library", name: "a\($i)", version: "1", purl: "pkg:npm/a\($i)@1", "bom-ref": "a\($i)"}],
+   dependencies: ([{ref: "R", dependsOn: [range(0; $n) | "r\(.)"]}]
+                  + [range(0; $n) as $i | {ref: "r\($i)", dependsOn: ["t\($i)"]}, {ref: "t\($i)", dependsOn: ["t\(($i + 1) % $n)", "a\($i)"]},
+                     {ref: "a\($i)", dependsOn: ["t0"]}])}' > "$WORK/lsq.json"
+lsq_start=$(date +%s)
+timeout 15 jq -c "$(cat "$LIB/source-project.jq")"'
+sp_product_view | [(.dependencies[] | select(.ref == "R") | .dependsOn | length), (.dependencies[] | select(.ref == "a7") | .dependsOn | length)]' \
+    "$WORK/lsq.json" > "$WORK/lsq-view.json" 2>&1
+lsq_view=$?
+timeout 10 jq -c --argjson purls '["pkg:npm/a5@1"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/lsq.json" > "$WORK/lsq-ib.json" 2>&1
+lsq_ib=$?
+lsq_took=$(( $(date +%s) - lsq_start ))
+# The expansion agrees with a plain walk on a small graph with a cycle.
+lsq_small=$(jq -nc "$(cat "$LIB/source-project.jq")"'
+  {"t0":["a","t1"],"t1":["b","t0","t2"],"t2":["c"],"u":["t2",5]} as $d | {"t0":true,"t1":true,"t2":true,"u":true} as $p
+  | [(["t0","u","z"], ["t1"], ["u"], ["z"]) | sp_expand($d; $p)]' 2>&1)
+{ [ "$lsq_view$lsq_ib" = 00 ] && [ "$(cat "$WORK/lsq-view.json")" = '[2000,2000]' ] \
+  && jq -e '.map["pkg:npm/a5@1"] == [{name: "a5", version: "1", purl: "pkg:npm/a5@1", direct: true}]' "$WORK/lsq-ib.json" >/dev/null \
+  && [ "$lsq_small" = '[[5,"a","b","c","z"],["a","b","c"],[5,"c"],["z"]]' ]; } \
+    && pass "a part many entries name is expanded once (2000 roots over a ring of targets, ${lsq_took}s); the expansion matches a plain walk" \
+    || fail "part expansion per entry" "rc=$lsq_view/$lsq_ib ${lsq_took}s $(cat "$WORK/lsq-view.json") $lsq_small"
+unset MODE
 
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
@@ -775,6 +1362,8 @@ else
 fi
 
 echo "== keep-target: an image, binary or firmware root becomes a component under the product root =="
+# The readers honour the scan-target mark in the run that wrote it.
+export MODE=IMAGE
 # syft's shape for an image: the image as the root, with its pkg:oci purl and
 # digest, edges between packages and none from the root. After the stamp the
 # root carries --project/--version, the image is a component with everything it
@@ -816,6 +1405,16 @@ bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-img2.json" "MyImage" "2.0"
 jq -e --slurpfile a "$WORK/kt-img.json" '. == $a[0]' "$WORK/kt-img2.json" >/dev/null \
     && pass "stamping again does not nest the root a second time" \
     || fail "second stamp changed the document: $(jq -c '.metadata.component, .dependencies' "$WORK/kt-img2.json")"
+# The closing summary leaves the scanned image out, as the conformance check
+# does: three apk packages, not the image as a fourth "library".
+bash "$LIB/validate-sbom.sh" "$WORK/kt-img.json" "$WORK/kt-val" "MyImage" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/kt_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/kt-img.json" "$WORK/kt_summary.result")
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/kt-val_conformance.json")" = 3 ] \
+  && [ "$(sed -n 1p "$WORK/kt_summary.result")" = "$(printf 'components\t3')" ] \
+  && grep -q '^basis	0 libraries, 3 OS packages, 1 operating system, 0 files; 4 entries in all, 3 of them identified components$' "$WORK/kt_summary.result"; } \
+    && pass "the closing summary of an image scan counts what conformance counts, not the scanned image" \
+    || fail "summary of an image scan" "$(jq -r '.softwareComponentCount' "$WORK/kt-val_conformance.json" 2>&1) $(cat "$WORK/kt_summary.result")"
 # A binary the scanner could only describe, with no bom-ref: the kept file gets one.
 printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"app","version":"1.0"}},"components":[]}' > "$WORK/kt-bin.json"
 bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-bin.json" "MyBin" "1.0" >/dev/null 2>&1
@@ -969,6 +1568,7 @@ jq -n -e "$(cat "$LIB/vuln-coverage.jq")"' [{type: "library", name: "busybox", v
         and (map(vc_unchecked_reason(true) // "checked") == ["no-identifier", "checked", "checked", "checked"])' >/dev/null \
     && pass "vulnerability coverage: an OpenWrt apk package goes to the CPE index, an Alpine or Wolfi one stays with Trivy" \
     || fail "vuln-coverage: apk namespace with no advisory feed"
+unset MODE
 
 echo "== conformance: transitive edges are a question for two packages or more =="
 # A container image holding one jar: the jar path (type file) and the library
@@ -5703,18 +6303,21 @@ fp_run "$WORK/y256.json" "$WORK/y256c" skt-submission ANALYZE; fp_run "$WORK/y25
     && pass "a vendor component with only a SHA-256 is accepted in a Yocto build SBOM and nowhere else" \
     || fail "SHA-256 vendor component" "$(for y in a b c d; do bsi_row "$WORK/y256$y" purl; done 2>&1 | tr '\n' ' ')"
 # A real merge: the entry of each layer has no purl. It is left out and listed
-# under skt-submission in the merge and on receipt, and nowhere else.
+# under skt-submission in the merge of this run, and nowhere else: on receipt
+# (ANALYZE) the input-root mark is not honoured, so the entries need a purl.
 jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay-a.json"
 jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
     | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
 rcv_bad=""
-for rcv_mode in MERGE ANALYZE; do
-    rm -f "$WORK/lay_conformance.json"
-    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
-    { [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
-      && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad $rcv_mode"
-done
+rm -f "$WORK/lay_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
+{ [ "$(bsi_row "$WORK/lay" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/lay" layer-root-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+  && [ "$(bsi_row "$WORK/lay" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad MERGE"
+rm -f "$WORK/layr_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layr" "supplier" >/dev/null 2>&1
+{ jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layr_conformance.json" \
+  && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layr_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad ANALYZE"
 # Merging SBOMs that list nothing, or one that does with one that does not, does not make them pass; a layer whose
 # packages all came from another layer too is not empty.
 jq '.components = [] | .dependencies = [] | .metadata.component.name = "hollow"' "$WORK/bsi.json" > "$WORK/lay-0.json"
@@ -5722,13 +6325,36 @@ jq '.metadata.component.name = "twin"' "$WORK/lay-a.json" > "$WORK/lay-c.json"
 for rcv_pair in "0 0 fail" "a 0 fail" "a c pass"; do
     read -r rcv_x rcv_y rcv_want <<< "$rcv_pair"
     MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/laye.json" prod 2.0 "$WORK/lay-$rcv_x.json" "$WORK/lay-$rcv_y.json" >/dev/null 2>&1
-    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
+    rm -f "$WORK/laye_conformance.json"; CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/laye.json" "$WORK/laye" "supplier" >/dev/null 2>&1
     [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "pass" else .[0] end' "$WORK/laye_conformance.json" 2>&1)" = "$rcv_want" ] || rcv_bad="$rcv_bad empty:$rcv_x+$rcv_y"
 done
 rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layd" "supplier" >/dev/null 2>&1
 { jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
-[ -z "$rcv_bad" ] && pass "the layer entries of a merged SBOM need no purl under skt-submission and are listed" \
+[ -z "$rcv_bad" ] && pass "the layer entries of this run's merge need no purl under skt-submission and are listed; on receipt they do" \
     || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
+# The receiver is told: the merge says that a receiver does not leave the
+# entries out (log and row), and on receipt each entry without a purl gets a
+# suggestion that names the cause, in both languages.
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layh" "supplier" > "$WORK/layh.log" 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/layg" "supplier" > "$WORK/layg.log" 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE REPORT_LANG=ko bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/laygk" "supplier" >/dev/null 2>&1
+{ grep -qF "A receiver who checks the merged file with --analyze reads them as packages" "$WORK/layh.log" \
+  && jq -e '[.checks[] | select(.id == "layer-root-exempt")][0].reviewGuide | (.how | test("--analyze")) and (.how_ko | test("--analyze")) and (.docUrl | test("server-delivery"))' "$WORK/layh_conformance.json" \
+  && jq -e '.suggestions == []' "$WORK/layh_conformance.json" \
+  && grep -qF "2 component(s) without a purl are roots of the input SBOMs of a --merge" "$WORK/layg.log" \
+  && jq -e '[.suggestions[] | select(.field == "purl" and (.note | test("root of an input SBOM of a --merge")))] | length == 2' "$WORK/layg_conformance.json" \
+  && grep -qF "병합 실행에서만 PURL 항목에서 제외" "$WORK/laygk_conformance.md"; } >/dev/null \
+    && pass "a merge says that a receiver does not leave its input roots out, and a receipt suggests why each one lacks a purl" \
+    || fail "input-root hints" "$(grep -h NOTE "$WORK/layh.log" "$WORK/layg.log") $(jq -c '.suggestions' "$WORK/layg_conformance.json" 2>&1 | head -c 400)"
+# A merged file merged again: its input roots are components now, and the ones
+# without a purl get a suggestion that says they were roots of an earlier merge.
+jq '.metadata.component.name = "third"' "$WORK/lay-b.json" > "$WORK/lay-t.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay2.json" prod2 3.0 "$WORK/lay.json" "$WORK/lay-t.json" >/dev/null 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay2.json" "$WORK/lay2" "supplier" > "$WORK/lay2.log" 2>&1
+{ grep -qF "were roots of the input SBOMs of an earlier --merge" "$WORK/lay2.log" \
+  && jq -e '[.suggestions[] | select(.note | test("earlier --merge"))] | length == 2' "$WORK/lay2_conformance.json"; } >/dev/null \
+    && pass "the roots of a merged file merged again get a suggestion that names the earlier merge" \
+    || fail "former input-root hints" "$(grep -h NOTE "$WORK/lay2.log") $(jq -c '[.suggestions[]?.name]' "$WORK/lay2_conformance.json" 2>&1)"
 # In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
 jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
 fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default
@@ -17484,7 +18110,7 @@ cat > "$VEXDIR/img-vex.json" <<'JSON'
  "vulnerabilities":[{"id":"CVE-2024-10","analysis":{"state":"not_affected"},"affects":[{"ref":"s"}]},
                     {"id":"CVE-2024-11","analysis":{"state":"resolved"},"affects":[{"ref":"oldroot"}]}]}
 JSON
-iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/img-out.json"); irc=$?
+iv=$(MODE=IMAGE python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/img-out.json"); irc=$?
 [ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[2,0,0]" ] \
     && jq -e '([.statements[] | select(.cve == "CVE-2024-10")][0] | .purl == "pkg:github/golang/go@go1.22.1" and .state == "not_affected")
               and ([.statements[] | select(.cve == "CVE-2024-11")][0].scope == "product")' "$VEXDIR/img-out.json" >/dev/null \
@@ -17514,7 +18140,7 @@ cat > "$VEXDIR/merge-bom.json" <<'JSON'
  "components":[{"type":"container","name":"alpine","version":"3.18","bom-ref":"a","properties":[{"name":"bomlens:scan-target","value":"true"}]},
                {"type":"container","name":"nginx","version":"1.27","bom-ref":"n","properties":[{"name":"bomlens:scan-target","value":"true"}]}]}
 JSON
-iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/merge-out.json"); irc=$?
+iv=$(MODE=MERGE python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/img-vex.json" "$VEXDIR/merge-out.json"); irc=$?
 [ "$irc" = "3" ] && [ ! -f "$VEXDIR/merge-out.json" ] && echo "$iv" | jq -e '.reason | test("one of the 2 scanned artifacts")' >/dev/null \
     && pass "a VEX for one image of a merged SBOM is refused with a reason, not applied to the whole product" \
     || fail "merge VEX (rc=$irc): $iv"
@@ -17522,12 +18148,12 @@ cat > "$VEXDIR/merge-vex.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"suite","version":"1"}},
  "vulnerabilities":[{"id":"CVE-2024-12","analysis":{"state":"not_affected"},"affects":[{"ref":"a"}]}]}
 JSON
-python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/merge-vex.json" "$VEXDIR/merge-out2.json" >/dev/null; irc=$?
+MODE=MERGE python3 "$LIB/import-vex.py" "$VEXDIR/merge-bom.json" "$VEXDIR/merge-vex.json" "$VEXDIR/merge-out2.json" >/dev/null; irc=$?
 [ "$irc" = "0" ] && jq -e '[.statements[] | select(.scope == "product")] | length == 0' "$VEXDIR/merge-out2.json" >/dev/null \
     && pass "a ref to one of several scan targets does not become a product-level statement" \
     || fail "merge ref (rc=$irc): $(cat "$VEXDIR/merge-out2.json" 2>/dev/null)"
 jq '.metadata.component.name = "busybox"' "$VEXDIR/img-vex.json" > "$VEXDIR/img-other.json"
-python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
+MODE=IMAGE python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
 [ "$irc" = "3" ] && pass "a VEX for neither the product nor the scanned image is still refused" || fail "unrelated VEX returned $irc (expected 3)"
 
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its

@@ -199,23 +199,39 @@ refresh_summary_counts() {
                 else "lib" end;
       # The projects of a multi-ecosystem source tree (bomlens:source-project)
       # and their modules (the applications nested in them) are set aside as
-      # validate-sbom.sh sets them aside (sp_flat, source-project.jq): what is
-      # nested in them is counted instead.
-      ([ .components | sp_flat(false) | .[] | select(type == "object") ]) as $c
-      | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
-      | ($s | length) as $n
+      # validate-sbom.sh sets them aside, and what is nested in them is counted
+      # instead (sp_listed, source-project.jq). The scanned image, binary or
+      # firmware a scan keeps under the product root, and the root a merge
+      # keeps for each input, stand for what was scanned and are not counted,
+      # as the conformance count leaves them out; what is nested in them is.
+      # The licence share and whether the result is empty are over what the
+      # conformance check measures for them: the roots of a merge are in it,
+      # the scan target is not.
+      # A received SBOM in the shape of an image or firmware scan has its scanned
+      # artifact left out of the count only (sp_structure_target_refs): it is
+      # still in the licence share, the purl share and the basis line, as the
+      # conformance check measures it.
+      sp_structure_target_refs as $st
+      | ([ sp_listed | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $m
+      | ([ $m[] | select(sp_is_layer_root | not) ]) as $l
+      | ([ $l[] | select(sp_is_structure_target($st) | not) ]) as $c
+      | ([ $c[] | select(.type != "operating-system" and .type != "file") ] | length) as $n
+      | ([ $m[] | select(.type != "operating-system" and .type != "file") ]) as $s
+      | ($s | length) as $t
       | ([ $s[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
                           | length > 0) ] | length) as $d
-      | ([ $c[] | select(.type != "operating-system" and .type != "file" and .type != "data") ]) as $p
-      | ([ $c[] | kind ]) as $k
+      | ([ $l[] | select(.type != "operating-system" and .type != "file" and .type != "data") ]) as $p
+      | ([ $l[] | kind ]) as $k
       | ([ $k[] | select(. == "os") ] | length) as $os
       | ([ $k[] | select(. == "osrel") ] | length) as $r
       | ([ $k[] | select(. == "file") ] | length) as $f
       | ("components\t\($n)",
         "licensed\t\($d)",
-        "licensePercent\t\(if $n == 0 then "-" else (($d * 100 / $n) | floor | tostring) end)",
+        "licenseTotal\t\($t)",
+        "licensePercent\t\(if $t == 0 then "-" else (($d * 100 / $t) | floor | tostring) end)",
+        "empty\t\($t == 0)",
         "purlPercent\t\(if ($p | length) == 0 then "-" else (([ $p[] | select(.purl != null) ] | length) * 100 / ($p | length) | floor | tostring) end)",
         (if $os + $r + $f == 0 then "basis\t"
          else "basis\t\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files; \($k | length) entries in all, \($k | length - $r - $f) of them identified components" end))

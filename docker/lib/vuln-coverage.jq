@@ -20,19 +20,23 @@ def vc_purl_type:
 
 # The scanned artifact an image, binary or firmware scan keeps as a component
 # under the product root (stamp-metadata.sh --keep-target). It is what was
-# scanned, not a part of it: its contents are the other components.
+# scanned, not a part of it: its contents are the other components. The mark
+# is honoured only in a run that wrote it (sp_marks_target in source-project.jq).
 def vc_scan_target:
   any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
-  and ((.type // "") | IN("container", "firmware", "file", "device", "platform"));
+  and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+  and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE"));
 
 # A project of a multi-ecosystem source tree, kept as a component under the
 # product root (stamp-metadata.sh, bomlens:source-project). It is the user's
 # own project, not a package: its dependencies are the other components, and
 # its name is often the scanned folder's, which a package registry may also
-# hold. The input roots of a merge (bomlens:layerRoot) are not set aside here:
+# hold. The mark is honoured only in this run's own source scan
+# (sp_marks_trusted in source-project.jq). The input roots of a merge (bomlens:layerRoot) are not set aside here:
 # one can be a delivered product with a purl of its own, which is checked.
 def vc_source_project:
-  any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+  any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+  and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS");
 
 # A purl no advisory source Trivy reads is keyed on: none at all, `pkg:generic`,
 # one that points at a source repository or project site (github, gitlab,

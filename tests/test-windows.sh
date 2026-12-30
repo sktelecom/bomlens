@@ -1021,6 +1021,42 @@ unset DOCKER_STUB_SUMMARY_RESULT
   && pass "closing summary states the component count and the purl and license shares" \
   || { fail "closing summary did not state the result" "rc=$RC"; show; }
 
+# A merge: the licence share is over what the conformance check measures,
+# which keeps the input roots the component count leaves out, and says so; a
+# merge whose only components are those roots is not "no software identified".
+# Outside a merge there are no input roots, and the lines are not printed.
+sum_merge() { # <name> <summary sidecar>
+    d="$(new_proj "$1")"; printf '%s' "$CDX" > "$d/a.json"; printf '%s' "$CDX" > "$d/b.json"
+    export DOCKER_STUB_SUMMARY_RESULT="$2"
+    scan_in "$d" --project "$1" --version 5.0.1 --merge a.json b.json --generate-only
+    unset DOCKER_STUB_SUMMARY_RESULT
+}
+sum_merge sumroots 'components\t158\nlicensed\t158\nlicenseTotal\t160\nlicensePercent\t98\nempty\tfalse\npurlPercent\t100\n'
+{ [ "$RC" -eq 0 ] && in_out "158 identified (purl on 100%, license declared on 98% (158 of 160, counting the 2 merged SBOM roots))"; } \
+  && pass "closing summary of a merge gives the licence share over the measured total and names the roots in it" \
+  || { fail "closing summary licence share of a merge" "rc=$RC"; show; }
+sum_merge sumrootsonly 'components\t0\nlicensed\t1\nlicenseTotal\t2\nlicensePercent\t50\nempty\tfalse\npurlPercent\t100\n'
+{ [ "$RC" -eq 0 ] && in_out "0 identified beside the roots of the merged SBOMs" && ! in_out "No software was identified"; } \
+  && pass "a merge holding only the roots of its inputs is not reported as empty" \
+  || { fail "a merge of roots only was reported as empty" "rc=$RC"; show; }
+d="$(new_proj sumnomerge)"; printf '{"name":"a"}' > "$d/package.json"
+export DOCKER_STUB_SUMMARY_RESULT='components\t0\nlicensed\t0\nlicenseTotal\t0\nlicensePercent\t-\nempty\tfalse\npurlPercent\t-\n'
+scan_in "$d" --project NoMerge --version 5.0.3 --generate-only
+unset DOCKER_STUB_SUMMARY_RESULT
+{ [ "$RC" -eq 0 ] && in_out "[WARN] No software was identified" && ! in_out "merged SBOMs"; } \
+  && pass "outside a merge the closing summary never mentions merged roots" \
+  || { fail "a source scan's summary mentioned merged roots" "rc=$RC"; show; }
+
+# A received image or firmware SBOM: the scanned artifact is in the licence
+# share and not in the component count, and the summary says so.
+d="$(new_proj sumana)"; printf '%s' "$CDX" > "$d/in.json"
+export DOCKER_STUB_SUMMARY_RESULT='components\t3\nlicensed\t3\nlicenseTotal\t4\nlicensePercent\t75\nempty\tfalse\npurlPercent\t100\n'
+scan_in "$d" --project Ana --version 5.0.4 --analyze in.json --generate-only
+unset DOCKER_STUB_SUMMARY_RESULT
+{ [ "$RC" -eq 0 ] && in_out "3 identified (purl on 100%, license declared on 75% (3 of 4, counting the scanned artifact))"; } \
+  && pass "the closing summary of a received image SBOM names the scanned artifact in the licence share" \
+  || { fail "closing summary licence share of a received image SBOM" "rc=$RC"; show; }
+
 d="$(new_proj sumempty)"; printf '{"name":"a"}' > "$d/package.json"
 export DOCKER_STUB_SUMMARY_RESULT='components\t0\nlicensed\t0\nlicensePercent\t-\npurlPercent\t-\n'
 scan_in "$d" --project Empty0 --version 5.1.0 --generate-only

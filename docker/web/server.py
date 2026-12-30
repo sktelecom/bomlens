@@ -1939,10 +1939,9 @@ def _sound_components(data):
     comps = _dicts(data.get("components"))
     data["components"] = comps
     root = _as_dict(_as_dict(data.get("metadata")).get("component"))
-    # What sits inside a source project is counted and listed too.
+    # What sits inside a part or a scan target is counted and listed too.
     top = {id(c) for c in comps}
-    lifted = [c for c in _source_packages(comps) if id(c) not in top] \
-        if any(_is_source_project(c) for c in comps) else []
+    lifted = [c for c in _source_packages(comps) if id(c) not in top]
     for c in [root] + comps + lifted:
         for key in _COMPONENT_TEXT:
             v = c.get(key)
@@ -2764,7 +2763,7 @@ def _scope_index(data):
     # product root (stamp-metadata.sh --keep-target): root -> target -> what
     # the artifact holds. The target is the thing scanned, so its children are
     # the direct dependencies, one level below the root.
-    target = _scan_target(data)
+    target = _structure_target(data)
     target_ref = target.get("bom-ref") if target else None
     if target_ref and roots == [target_ref]:
         roots = adjacency.get(target_ref, [])
@@ -2781,8 +2780,10 @@ def _scope_index(data):
             if set(roots) == comp_refs:
                 return {}, False
     # The projects of a multi-ecosystem source tree and their modules stand
-    # between the product root and the packages, as the scan target does: what
-    # each of them depends on is a direct dependency.
+    # between the product root and the packages, as the scan target does, and
+    # so do the input roots and scan targets of a merge: what each of them
+    # depends on is a direct dependency. One seen set, so each part is
+    # expanded once however many routes lead to it.
     parts = _project_root_refs(data)
     if parts:
         expanded, seen, stack = {}, set(), list(reversed(roots))
@@ -2800,7 +2801,7 @@ def _scope_index(data):
     refs = set(adjacency)
     for targets in adjacency.values():
         refs.update(targets)
-    for t in _scan_targets(data):
+    for t in _scan_targets(data) + ([target] if target else []):
         if isinstance(t.get("bom-ref"), str):
             refs.discard(t["bom-ref"])
     refs -= parts
@@ -2891,8 +2892,12 @@ def _scan_targets(data):
     package cannot be hidden by marking it. A scan writes one; a merge of
     several scans carries one per input, and every one is left out."""
     # Read after the projects of a source tree are set aside (_source_packages),
-    # so an artifact nested in one counts as validate-sbom.sh counts it.
-    return [c for c in _source_packages(_as_dict(data).get("components")) if _is_scan_target(c)]
+    # so an artifact nested in one counts as validate-sbom.sh counts it. In a
+    # merge the targets are parts themselves, found at any depth.
+    comps = _as_dict(data).get("components")
+    if _has_layers(comps):
+        return [c for c in _parts(comps, False, True) if _is_scan_target(c)]
+    return [c for c in _source_packages(comps) if _is_scan_target(c)]
 
 
 def _is_scan_target(c):
@@ -2906,54 +2911,312 @@ def _is_scan_target(c):
 def _is_source_project(c):
     """Whether a component is a project of a multi-ecosystem source tree
     (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
-    between the product root and the packages, not a package."""
+    between the product root and the packages, not a package. Read only in a
+    document this run's own source scan wrote: a reader of a scan whose recorded
+    mode is not one drops the mark first (_set_aside_untrusted_marks)."""
     return isinstance(c, dict) and any(
         p.get("name") == "bomlens:source-project" and p.get("value") == "true"
         for p in _dicts(c.get("properties"))
     )
 
 
-def _is_part(c, in_part):
-    """A source project, or inside one a module of it (an application nested in
-    it, as a Maven or Gradle build writes them). The rule of
-    docker/lib/validate-sbom.sh and introduced-by.jq."""
+_LAYER_ROOT_TYPES = ("application", "container", "firmware", "device", "platform")
+
+# The modes whose SBOM the engine wrote from its own source scan, so the
+# bomlens:source-project marks in it are its own (sp_marks_trusted in
+# docker/lib/source-project.jq): SOURCE, and POSTPROCESS, the CLI's source scan.
+_SOURCE_MARK_MODES = ("SOURCE", "POSTPROCESS")
+SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks"
+# The input roots of a merge (bomlens:layerRoot) are the engine's own only in a
+# run recorded as a merge (sp_marks_merge in docker/lib/source-project.jq).
+LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks"
+# The scanned artifact under the product root (bomlens:scan-target) is the
+# engine's own only in a run recorded as an image, binary or firmware scan, or
+# a merge (sp_marks_target in docker/lib/source-project.jq).
+_TARGET_MARK_MODES = ("IMAGE", "BINARY", "FIRMWARE", "MERGE")
+TARGET_MARKS_HEADER = "X-BomLens-Target-Marks"
+# The property the server and the web UI put, in memory only, on the one
+# scanned artifact of a received SBOM in an image or firmware scan's shape.
+STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure"
+
+
+def _scan_mode(run_id):
+    """The mode a run was scanned in, from what the server and the engine
+    recorded for it, never from the SBOM: the scan-configuration sidecar the
+    server writes, else the input mode of the engine's result manifest
+    (bomlens-result.json). None when neither says."""
+    meta = scanmeta(run_id) if run_id else None
+    mode = meta.get("mode") if isinstance(meta, dict) else None
+    if isinstance(mode, str) and mode:
+        return mode
+    d = run_dir(run_id) if run_id else None
+    if not d:
+        return None
+    try:
+        with open(os.path.join(d, "bomlens-result.json")) as f:
+            manifest = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    mode = _as_dict(_as_dict(manifest).get("input")).get("mode")
+    return mode if isinstance(mode, str) and mode else None
+
+
+def _source_marks_trusted(run_id):
+    """Whether the bomlens:source-project marks in a run's SBOM are the
+    engine's own: its recorded mode is a source scan. An uploaded or analyzed
+    SBOM, a merge, and a run with no record are not."""
+    return _scan_mode(run_id) in _SOURCE_MARK_MODES
+
+
+def _untrusted_marks(run_id):
+    """The marks in a run's SBOM that are not the engine's own, by the run's
+    recorded mode: bomlens:source-project outside a source scan,
+    bomlens:layerRoot outside a merge, and bomlens:scan-target outside an
+    image, binary or firmware scan or a merge."""
+    mode = _scan_mode(run_id)
+    names = []
+    if mode not in _SOURCE_MARK_MODES:
+        names.append("bomlens:source-project")
+    if mode != "MERGE":
+        names.append("bomlens:layerRoot")
+    if mode not in _TARGET_MARK_MODES:
+        names.append("bomlens:scan-target")
+    return tuple(names)
+
+
+def _set_aside_untrusted_marks(data, names):
+    """In a document read for a run, a component carrying a mark the run did
+    not write (`names`, _untrusted_marks) is not a part: the mark is dropped
+    and what is nested in it is listed after it (sp_is_unhonoured_project,
+    sp_is_unhonoured_layer_root, sp_is_unhonoured_scan_target and sp_hoist in
+    docker/lib/source-project.jq),
+    so it is counted, listed and checked as any component and hides nothing.
+    When bomlens:scan-target is among them, the one artifact of the document
+    in an image or firmware scan's shape (_structure_target_ref) is then
+    tagged STRUCTURE_TARGET_PROP, read by the counts and the dependency scope
+    only (_is_structure_target). A document's own STRUCTURE_TARGET_PROP is
+    always dropped. Changes this parsed copy only, never the file."""
+    if not isinstance(data, dict) or not isinstance(data.get("components"), list):
+        return data
+    structure_ref = _structure_target_ref(data) if "bomlens:scan-target" in names else None
+    names = tuple(names) + (STRUCTURE_TARGET_PROP,)
+
+    def marked(c):
+        return any(p.get("name") in names and p.get("value") == "true"
+                   for p in _dicts(c.get("properties")))
+
+    def unmark(c):
+        props = c.get("properties")
+        if isinstance(props, list):
+            c["properties"] = [p for p in props
+                               if not (isinstance(p, dict) and p.get("name") in names)]
+
+    # Each list is rebuilt once; a stack of (list, owner) keeps a deep document
+    # from reaching the recursion limit.
+    stack = [(data.get("components"), data)]
+    while stack:
+        items, owner = stack.pop()
+        out = []
+        pending = deque(items)
+        while pending:
+            c = pending.popleft()
+            if not isinstance(c, dict):
+                out.append(c)
+                continue
+            nested = c.get("components")
+            if marked(c) and isinstance(nested, list):
+                unmark(c)
+                del c["components"]
+                out.append(c)
+                pending.extendleft(reversed(nested))
+                continue
+            unmark(c)
+            out.append(c)
+            if isinstance(nested, list):
+                stack.append((nested, c))
+        owner["components"] = out
+    if structure_ref is not None:
+        for c in _dicts(data.get("components")):
+            if c.get("bom-ref") == structure_ref:
+                c["properties"] = _dicts(c.get("properties")) + [{"name": STRUCTURE_TARGET_PROP, "value": "true"}]
+                break
+    return data
+
+
+_STRUCTURE_TARGET_CACHE = {}
+_STRUCTURE_TARGET_CACHE_LOCK = threading.Lock()
+
+
+def _has_structure_target(path):
+    """Whether the SBOM at path has a structure target (_structure_target_ref),
+    kept by path, inode, size, mtime and ctime so /file parses a file once, not per request."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    key = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    with _STRUCTURE_TARGET_CACHE_LOCK:
+        hit = _STRUCTURE_TARGET_CACHE.get(path)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    try:
+        with open(path, "rb") as f:
+            found = bool(_structure_target_ref(_as_dict(json.load(f))))
+    except (OSError, ValueError, RecursionError):
+        found = False
+    with _STRUCTURE_TARGET_CACHE_LOCK:
+        if len(_STRUCTURE_TARGET_CACHE) > 256:
+            _STRUCTURE_TARGET_CACHE.clear()
+        _STRUCTURE_TARGET_CACHE[path] = (key, found)
+    return found
+
+
+def _structure_target_ref(data):
+    """The bom-ref of the one component a document shows in the shape an image,
+    binary or firmware scan writes: of an artifact type, at the top of
+    components[], marked bomlens:scan-target and named in the root's own
+    dependsOn, with a bom-ref no other component carries. None when none or
+    several qualify (sp_structure_target_refs in docker/lib/source-project.jq)."""
+    root = _as_dict(_as_dict(_as_dict(data).get("metadata")).get("component")).get("bom-ref")
+    if not isinstance(root, str) or not root:
+        return None
+    down = set()
+    for d in _dicts(data.get("dependencies")):
+        if d.get("ref") == root:
+            down.update(r for r in _as_list(d.get("dependsOn")) if isinstance(r, str))
+    refs = {c.get("bom-ref") for c in _dicts(data.get("components"))
+            if _is_scan_target(c) and isinstance(c.get("bom-ref"), str) and c.get("bom-ref") in down}
+    if len(refs) != 1:
+        return None
+    ref = next(iter(refs))
+    # The bom-ref names one component only, at any depth.
+    seen, stack = 0, list(_dicts(data.get("components")))
+    while stack:
+        c = stack.pop()
+        if c.get("bom-ref") == ref:
+            seen += 1
+            if seen > 1:
+                return None
+        stack.extend(_dicts(c.get("components")))
+    return ref
+
+
+def _is_structure_target(c):
+    """Whether the counts and the dependency scope read a component as the
+    scanned artifact: one this run marked (_is_scan_target), or the one a
+    received SBOM shows in an image or firmware scan's shape (tagged by
+    _set_aside_untrusted_marks). Listing and checking use _is_scan_target."""
+    return _is_scan_target(c) or (isinstance(c, dict) and any(
+        p.get("name") == STRUCTURE_TARGET_PROP and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))))
+
+
+def _structure_target(data):
+    """The scan target for the dependency scope: _scan_target, else the one
+    tagged as the scanned artifact of a received SBOM."""
+    target = _scan_target(data)
+    if target is not None:
+        return target
+    tagged = [c for c in _dicts(_as_dict(data).get("components")) if _is_structure_target(c)]
+    return tagged[0] if len(tagged) == 1 else None
+
+
+def _is_layer_root(c):
+    """The root a merge kept for one of its inputs (bomlens:layerRoot,
+    merge-layers.py): the scanned application, image, firmware or device. Only
+    those types, so a library or a model cannot be taken out of the counts by
+    marking it (sp_is_layer_root in docker/lib/source-project.jq)."""
+    return isinstance(c, dict) and c.get("type") in _LAYER_ROOT_TYPES and any(
+        p.get("name") == "bomlens:layerRoot" and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
+
+
+def _has_layers(comps):
+    """Whether a component list holds a layer root at any depth: the document
+    is a merge into a product (sp_has_layers)."""
+    stack = list(_dicts(comps))
+    while stack:
+        c = stack.pop()
+        if _is_layer_root(c):
+            return True
+        stack.extend(_dicts(c.get("components")))
+    return False
+
+
+def _is_module_parent(c, in_part):
+    """A source project, or inside one an application nested in it: what holds
+    modules."""
     return _is_source_project(c) or (in_part and isinstance(c, dict) and c.get("type") == "application")
 
 
-def _parts(comps, in_part=False):
-    """Every source project and module of one (_is_part), at any depth."""
+def _is_part(c, in_part, layers=False):
+    """A source project, or inside one a module of it (an application nested in
+    it, as a Maven or Gradle build writes them); in a merge ($layers), a layer
+    root or a scan target too. The rule of docker/lib/validate-sbom.sh and
+    introduced-by.jq (sp_is_part)."""
+    return _is_module_parent(c, in_part) or (layers and (_is_layer_root(c) or _is_scan_target(c)))
+
+
+def _parts(comps, in_part=False, layers=None):
+    """Every part (_is_part) in a component list, at any depth. Whether the
+    merge parts count is read from the list when not given."""
+    if layers is None:
+        layers = _has_layers(comps)
     for c in _dicts(comps):
-        part = _is_part(c, in_part)
-        if part:
+        if _is_part(c, in_part, layers):
             yield c
-        yield from _parts(c.get("components"), part)
+            yield from _parts(c.get("components"), _is_module_parent(c, in_part), layers)
+        else:
+            yield from _parts(c.get("components"), False, layers)
 
 
 def _project_root_refs(data):
-    """The bom-refs of the source projects and their modules (_parts)."""
+    """The bom-refs of the parts of the product (_parts): source projects and
+    their modules, and in a merge the input roots and scan targets."""
     return {
         c["bom-ref"] for c in _parts(_as_dict(data).get("components"))
         if isinstance(c.get("bom-ref"), str)
     }
 
 
-def _source_packages(comps, in_part=False):
-    """The component list as the package counts read it: a source project and
-    its modules are not packages, so each is replaced by what is nested in it,
-    at any depth (sp_flat in docker/lib/source-project.jq, which validate-sbom.sh
-    and the closing summary read it with). A component that is not a part keeps
-    its place; when parts are nested in it, a copy of it holds the list read
-    the same way. A list without a source project comes back with the same
-    components."""
+def _source_packages(comps, in_part=False, layers=None):
+    """The component list as the package counts read it: a part of the product
+    (_is_part) is not a package, so each is replaced by what is nested in it, at
+    any depth (sp_product_flat in docker/lib/source-project.jq, which
+    validate-sbom.sh and the closing summary read it with). A component that is
+    not a part keeps its place; when parts are nested in it, a copy of it holds
+    the list read the same way. Outside a merge, a scan target keeps its place
+    and what is nested in it follows it (sp_hoist). A list without either comes
+    back with the same components."""
+    if layers is None:
+        layers = _has_layers(comps)
     out = []
     for c in _dicts(comps):
-        if _is_part(c, in_part):
-            out.extend(_source_packages(c.get("components"), True))
-        elif any(True for _ in _parts(c.get("components"))):
-            out.append(dict(c, components=_source_packages(c.get("components"))))
+        if _is_part(c, in_part, layers):
+            out.extend(_source_packages(c.get("components"), _is_module_parent(c, in_part), layers))
+        elif _is_scan_target(c) and isinstance(c.get("components"), list):
+            # Outside a merge the scanned artifact keeps its place, and what is
+            # nested in it is listed after it (sp_hoist).
+            out.append({k: v for k, v in c.items() if k != "components"})
+            out.extend(_source_packages(c.get("components"), False, layers))
+        elif _needs_rewrite(c.get("components"), layers):
+            out.append(dict(c, components=_source_packages(c.get("components"), False, layers)))
         else:
             out.append(c)
     return out
+
+
+def _needs_rewrite(comps, layers):
+    """Whether _source_packages changes a component list: it holds a part, or a
+    scan target with components nested in it, at any depth."""
+    stack = [(c, False) for c in _dicts(comps)]
+    while stack:
+        c, in_part = stack.pop()
+        if _is_part(c, in_part, layers) or (_is_scan_target(c) and isinstance(c.get("components"), list)):
+            return True
+        stack.extend((n, False) for n in _dicts(c.get("components")))
+    return False
 
 
 def _scan_target(data):
@@ -3232,6 +3495,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         return None
     if not isinstance(data, dict):
         return None
+    _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
     comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
@@ -3706,7 +3970,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             at_risk_count += 1
     meta_comp = _as_dict(_as_dict(data.get("metadata")).get("component"))
     summary = {
-        "components": len(comps),
+        # The scanned artifact of a received image or firmware SBOM is listed
+        # but not counted, as the conformance count leaves it out.
+        "components": sum(1 for c in comps if not _is_structure_target(c)),
         "componentList": rows,
         # The rows carry supplier and hasHash. A summary saved without this (an
         # older demo capture) cannot say a supplier or a hash is missing.
@@ -4590,8 +4856,11 @@ def _conformance_quality_signal(data):
         out["softwareComponentCount"] = n
     empty = data.get("emptyResult")
     # Two fields that contradict each other are both untrustworthy; keep neither.
+    # Only an empty result with packages counted is a contradiction: the count
+    # leaves out what is not measured as a package (the input roots of a
+    # merge), so a result that is not empty can count none.
     if isinstance(empty, bool):
-        if n is None or empty == (n == 0):
+        if n is None or not empty or n == 0:
             out["emptyResult"] = empty
         else:
             out.pop("softwareComponentCount", None)
@@ -4866,6 +5135,8 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # Recent list (list_scans walks every scan in OUTPUT_DIR) and the counts
         # agree.
         # A project of a source tree is not a package: what it holds is.
+        if isinstance(data, dict):
+            _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
         comps = _source_packages(_sound_components(data))
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
@@ -4873,7 +5144,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # Nor is the scanned image, binary or firmware one of its own packages.
         scan_target = _scan_target(data)
         comps = [c for c in comps if not _is_scan_target(c)]
-        comp_count = len(comps)
+        comp_count = sum(1 for c in comps if not _is_structure_target(c))
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -5181,8 +5452,10 @@ def _diag_sbom_facts(run_id):
         return None
     # Same package count as sbom_summary: what a source project holds, not the
     # project, and AI usage items are not components.
-    comps = _source_packages(data.get("components"))
-    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_scan_target(c))
+    if isinstance(data, dict):
+        _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+    comps = _source_packages(_as_dict(data).get("components"))
+    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_structure_target(c))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):
@@ -8738,9 +9011,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with open(src, "wb") as fh:
                 fh.write(body)
+            # The marks of the SBOM are read by the mode the run was recorded
+            # with (import-vex.py scan_targets), not by this server's own MODE.
             r = subprocess.run(
                 [sys.executable, script, bom, src, tmp],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+                env=dict(os.environ, MODE=_scan_mode(rid) or ""),
             )
             result = {}
             try:
@@ -9302,6 +9578,23 @@ class Handler(BaseHTTPRequestHandler):
         else:
             ctype = "text/plain; charset=utf-8"
         headers = ()
+        # Whether the web UI may read the bomlens:source-project,
+        # bomlens:layerRoot and bomlens:scan-target marks of this SBOM
+        # (sbomGraph.ts loadSbom): only when the run's recorded mode wrote
+        # them, never from the file itself.
+        if name.endswith(("_bom.json", "_bom.reviewed.json")):
+            untrusted = _untrusted_marks(rid)
+            target_marks = "trusted"
+            if "bomlens:scan-target" in untrusted:
+                if _has_structure_target(path):
+                    target_marks = "structure"
+                else:
+                    target_marks = "untrusted"
+            headers = ((SOURCE_MARKS_HEADER,
+                        "untrusted" if "bomlens:source-project" in untrusted else "trusted"),
+                       (LAYER_MARKS_HEADER,
+                        "untrusted" if "bomlens:layerRoot" in untrusted else "trusted"),
+                       (TARGET_MARKS_HEADER, target_marks))
         # The review page is built from what the match service returned and quotes
         # the sources: it runs in its own origin, with no way to call this server.
         if path.endswith(("_vendored_review.html", "_vendored_review.ko.html")):

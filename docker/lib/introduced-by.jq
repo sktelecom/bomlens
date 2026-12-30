@@ -16,16 +16,20 @@
 # told nothing rather than a guess.
 include "source-project" {search: "./"};
 def cap: 20000;
-(.components // []) as $comps
+# Only the object entries of components[] are read.
+([ .components | arrays | .[] | objects ]) as $comps
 | ([ .dependencies[]? | select((.ref // "") != "") ]) as $deps
-| (.metadata.component["bom-ref"] // "") as $root
+| ([ .metadata | objects | .component | objects | .["bom-ref"] | strings | select(. != "") ][0] // "") as $root
 | ($deps | map({key: .ref, value: (.dependsOn // [])}) | from_entries) as $down
 # The scanned image, binary or firmware an IMAGE, BINARY or FIRMWARE scan keeps
 # under the product root (stamp-metadata.sh --keep-target; the same rule as
-# vuln-coverage.jq vc_scan_target, the server and the web UI).
+# vuln-coverage.jq vc_scan_target, the server and the web UI), in a run that
+# wrote the mark.
+# A received SBOM in that shape has its one artifact read the same way, for
+# the graph only (sp_structure_target_refs).
+| sp_structure_target_refs as $st
 | ([ $comps[] | objects
-     | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
-              and ((.type // "") | IN("container", "firmware", "file", "device", "platform")))
+     | select(sp_is_structure_target($st))
      | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_target
 | (if $root != "" and ($down[$root] != null) then $down[$root]
    else
@@ -38,8 +42,10 @@ def cap: 20000;
 # stamp-metadata.sh) and their modules (the applications nested in them, as a
 # Maven or Gradle build writes them) stand between the product root and the
 # packages, as the scan target does: what each of them depends on is a direct
-# dependency.
-| sp_part_refs as $is_project
+# dependency. In a merge of SBOMs into a product, so do the root kept for each
+# input (bomlens:layerRoot) and the scan target under it: the product's direct
+# dependencies are those of each input.
+| sp_product_part_refs as $is_project
 | ($top0 | sp_expand($down; $is_project) | unique) as $top
 # root -> scan target -> what the artifact holds: the target's children are the
 # direct dependencies. When no other edge exists and the target's list is every
@@ -61,8 +67,8 @@ def cap: 20000;
     # Named from nested components too, so that a module (nested in a project,
     # or in the root of a one-ecosystem build) is named rather than shown by its
     # raw reference; a top-level entry wins.
-    | (([ ($comps[] | objects | .components[]?), (.metadata.component | objects | .components[]?)
-          | recurse(.components[]?) | objects ] + $comps)
+    | (([ ($comps[] | .components | arrays | .[]), (.metadata | objects | .component | objects | .components | arrays | .[])
+          | objects | recurse(.components | arrays | .[] | objects) ] + $comps)
        | map(select((.["bom-ref"] // "") != "")
              | {key: .["bom-ref"], value: {name: (.name // ""), version: (.version // ""), purl: (.purl // "")}})
        | from_entries) as $info
@@ -78,9 +84,8 @@ def cap: 20000;
               | (.front | map($up[.] // []) | add // [] | unique
                  | map(select(. != $root and . != $t and ($seen[.] | not)))) as $next
               | .seen += ($next | map({key: ., value: true}) | from_entries)
-              # A project or module is walked through, never named: what it
-              # depends on is direct, so a walk reaches one only on its way to
-              # a direct dependency above it (the input root of a merge).
+              # A part is walked through, never named: what it depends on is
+              # direct, so a walk reaches one only on its way to the root.
               | .hits += ($next | map(select($isdirect[.] and ($is_project[.] | not))))
               | .front = ($next | map(select($isdirect[.] | not))))
           | .hits[0:$max]

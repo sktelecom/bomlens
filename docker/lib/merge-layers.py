@@ -27,7 +27,13 @@ both call their root "root". So for each input this step
     to each. The base input's root becomes the product root instead: it is not
     listed, and its edges, those to what is nested in it included, start at
     <product-ref>.
-Every listed component and service is tagged with its layer.
+Every listed component and service is tagged with its layer. A
+bomlens:layerRoot an input carries itself is dropped (the input roots of a
+file merged earlier become components, marked bomlens:formerLayerRoot for the
+conformance check's hint), and so is a bomlens:scan-target on
+anything but an artifact listed at the top of the input that its root depends
+on, so the marks in the result are the ones this merge wrote or kept. Both
+marks are dropped from what is nested in the root kept from <root-meta.json>.
 
 Then components with the same purl (or name and version) are joined. The first
 one stays; what is nested in the others joins what is nested in it the same
@@ -58,6 +64,9 @@ def objects(value):
     return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
 
 
+TARGET_TYPES = ("container", "firmware", "file", "device", "platform")
+
+
 def walk(comp):
     """comp and every component nested in it."""
     stack = [comp]
@@ -65,6 +74,19 @@ def walk(comp):
         c = stack.pop()
         yield c
         stack.extend(reversed(objects(c.get("components"))))
+
+
+def unmark(props, former, target):
+    """props without bomlens:layerRoot (marked bomlens:formerLayerRoot when
+    `former` and it was set) and, unless `target`, without bomlens:scan-target."""
+    props = objects(props)
+    was_root = any(p.get("name") == "bomlens:layerRoot" and p.get("value") == "true" for p in props)
+    kept = [p for p in props
+            if p.get("name") not in ("bomlens:layerRoot", "bomlens:formerLayerRoot")
+            and (target or p.get("name") != "bomlens:scan-target")]
+    if former and was_root:
+        kept.append({"name": "bomlens:formerLayerRoot", "value": "true"})
+    return kept
 
 
 def called(comp):
@@ -116,6 +138,10 @@ class Merge:
             self.refs.used.add(x["bom-ref"])
             self.base_refs[x["bom-ref"]] = x["bom-ref"]
         for c in walk(meta):
+            # What is nested in the kept root carries no input-root or
+            # scan-target mark of its own: this merge wrote neither there.
+            if c is not meta and isinstance(c.get("properties"), list):
+                c["properties"] = unmark(c["properties"], True, False)
             if c is not meta and not text(c.get("bom-ref")):
                 c["bom-ref"] = self.refs.take(text(c.get("purl")) or "bomlens-layer:root:" + called(c), "root", ())
                 self.name(self.base_names, c)
@@ -137,6 +163,19 @@ class Merge:
         meta = doc.get("metadata")
         root = meta.get("component") if isinstance(meta, dict) else None
         root = root if isinstance(root, dict) and root.get("name") else None
+        # The scanned artifact an image, binary or firmware scan keeps under its
+        # root (bomlens:scan-target, stamp-metadata.sh --keep-target): of an
+        # artifact type, listed at the top of the input and named by the root's
+        # own dependencies. Settled before the refs change.
+        root_ref = text(root.get("bom-ref")) if root is not None else None
+        root_deps = set()
+        for d in objects(doc.get("dependencies")):
+            if root_ref and d.get("ref") == root_ref and isinstance(d.get("dependsOn"), list):
+                root_deps.update(r for r in d["dependsOn"] if text(r))
+        targets = [c for c in comps + (objects(root.get("components")) if root is not None else [])
+                   if c.get("type") in TARGET_TYPES and text(c.get("bom-ref")) in root_deps
+                   and any(isinstance(p, dict) and p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+                           for p in objects(c.get("properties")))]
         refs, names = {}, {}   # what this input calls something -> its ref in the result
         if base and root is not None:
             refs.update(self.base_refs)
@@ -188,10 +227,19 @@ class Merge:
             x["_index"] = index
             self.compositions.append(x)
 
+        # Only the root of each input of this run is an input root: a mark
+        # an input carries itself (the roots of an SBOM merged earlier, or a
+        # mark written into any component) is dropped, so what it marked is
+        # read as any component. So is a scan-target mark on anything but the
+        # artifact the input's root stands on (targets, above).
+        # A dropped input-root mark leaves bomlens:formerLayerRoot behind, which
+        # no reader honours: the conformance check only names it in a hint.
+        for c in (c for top in listed + services for c in walk(top)):
+            if isinstance(c.get("properties"), list):
+                c["properties"] = unmark(c["properties"], c is not root, any(c is t for t in targets))
         for c in listed + services:
             tags = [{"name": "bomlens:layer", "value": layer}]
             if c is root:
-                c["properties"] = [p for p in objects(c.get("properties")) if p.get("name") != "bomlens:layerRoot"]
                 tags.append({"name": "bomlens:layerRoot", "value": "true"})
             c["properties"] = (c["properties"] if isinstance(c.get("properties"), list) else []) + tags
         self.components += listed

@@ -123,9 +123,10 @@ fi
 # (pkg:pypi/app@latest), and not the registry packages that share the name.
 # Trivy's copy goes without them or their modules (the applications nested in
 # a project): what is nested in them moves to the top level, and an edge to one
-# names what it depends on.
+# names what it depends on. The mark is honoured only in this run's own source
+# scan (sp_marks_trusted): a received SBOM is given to Trivy as it is.
 if command -v jq >/dev/null 2>&1 \
-   && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+   && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")' "$SBOM_TRIVY" >/dev/null 2>&1; then
     trivy_view_p="$(mktemp)"
     # The newline keeps the call apart from a comment on the file's last line.
     if [ -f "$SCRIPT_DIR/source-project.jq" ] && jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
@@ -144,6 +145,8 @@ fi
 #     marked bomlens:scan-target, under a root named after the product
 #     (stamp-metadata.sh --keep-target). Trivy is given the artifact as the root
 #     again, as the scanner wrote it, so it reads the document as it always has.
+#     Only in a run that wrote the mark (sp_marks_target in source-project.jq):
+#     elsewhere the marked component is read as any component.
 #   - The Go standard library is written as pkg:github/golang/go@go1.25.5
 #     (go-components.py). Trivy matches it only as pkg:golang/stdlib@v1.25.5,
 #     and compares a pre-release correctly only in semver form: go1.21rc2 is
@@ -151,7 +154,8 @@ fi
 stdlib_purls='[]'
 if command -v jq >/dev/null 2>&1 \
    && jq -e 'any(.components[]?; type == "object"
-                 and (any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                 and ((any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                       and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")))
                       or ((.purl // "") | test("^pkg:github/golang/go@go[0-9]"))))' "$SBOM_TRIVY" >/dev/null 2>&1; then
     stdlib_purls="$(jq -c '
         def semver: (capture("^go(?<maj>[0-9]+)\\.(?<min>[0-9]+)(\\.(?<pat>[0-9]+))?(?<pre>(alpha|beta|rc))?(?<n>[0-9]+)?$") // null) as $m
@@ -165,7 +169,8 @@ if command -v jq >/dev/null 2>&1 \
     trivy_view2="$(mktemp)"
     if jq --argjson std "${stdlib_purls:-[]}" '
         def is_target: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-                       and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+                       and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+                       and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE"));
         # Only the single scan target the root depends on alone is put back as
         # the root: a merge of several scans carries one target per input and
         # is given to Trivy as it is.

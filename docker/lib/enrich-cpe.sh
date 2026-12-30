@@ -232,10 +232,15 @@ if jq --argjson cmap "$CMAP" '
     | (((.name // "") | ascii_downcase)) as $n
     # The scanned file itself, kept under the product root (bomlens:scan-target,
     # stamp-metadata.sh --keep-target), is named after the file, not a project.
+    # The mark is honoured only in a run that wrote it (sp_marks_target in
+    # source-project.jq).
     # A project of a multi-ecosystem source tree (bomlens:source-project) is
-    # first-party work, often named after the scanned folder.
-    | (if (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))
-          or any(.properties[]?; .name == "bomlens:source-project" and .value == "true") then null else $cmap[$n] end) as $m
+    # first-party work, often named after the scanned folder. The mark is
+    # honoured only in a source scan of this run (sp_marks_trusted in
+    # source-project.jq): in a received SBOM the component is mapped.
+    | (if (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+           and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")))
+          or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) then null else $cmap[$n] end) as $m
     | (purl_ecosystem) as $eco
     # An entry limited to some purl types does not apply to a package of another
     # ecosystem that shares the name.

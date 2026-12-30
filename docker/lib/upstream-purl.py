@@ -253,8 +253,26 @@ def purl_type(purl):
     return m.group(1).lower() if m else ""
 
 
+def target_marks_trusted_mode(mode=None):
+    """Whether this run wrote the scan-target marks in the document: an image,
+    binary or firmware scan, or a merge (sp_marks_target in source-project.jq).
+    The run's MODE, never the document."""
+    mode = os.environ.get("MODE", "") if mode is None else mode
+    return mode in ("IMAGE", "BINARY", "FIRMWARE", "MERGE")
+
+
+def marks_trusted_mode(mode=None):
+    """Whether this run wrote the document from a source scan, so its project
+    marks are its own (sp_marks_trusted in source-project.jq): the run's MODE,
+    never the document."""
+    mode = os.environ.get("MODE", "") if mode is None else mode
+    return mode in ("", "SOURCE", "POSTPROCESS")
+
+
 def apply(doc, table):
     by_name, by_cpe, replaceable = table
+    marks_trusted = marks_trusted_mode()
+    targets_trusted = target_marks_trusted_mode()
     comps = doc.get("components")
     if not isinstance(comps, list):
         return 0, 0
@@ -268,14 +286,17 @@ def apply(doc, table):
         if not isinstance(c, dict) or c.get("type", "library") not in PACKAGE_TYPES:
             continue
         # The scanned firmware file itself, kept under the product root
-        # (stamp-metadata.sh --keep-target), is not a package found in it.
-        if c.get("type") in ("container", "firmware", "file", "device", "platform") and any(
+        # (stamp-metadata.sh --keep-target), is not a package found in it. The
+        # mark is honoured only in a run that wrote it.
+        if targets_trusted and c.get("type") in ("container", "firmware", "file", "device", "platform") and any(
                 isinstance(p, dict) and p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
                 for p in c.get("properties") or []):
             continue
         # A project of a multi-ecosystem source tree (stamp-metadata.sh) is the
-        # user's own, often named after the scanned folder.
-        if any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+        # user's own, often named after the scanned folder. The mark is honoured
+        # only in this run's own source scan (sp_marks_trusted in
+        # source-project.jq): in a received SBOM the component is resolved.
+        if marks_trusted and any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
                for p in c.get("properties") or []):
             continue
         old = c.get("purl") or ""

@@ -3271,6 +3271,12 @@ def contradict(d):
     d["emptyResult"] = True; d["softwareComponentCount"] = 157
 c = rewrite(contradict)
 assert "emptyResult" not in c or "softwareComponentCount" not in c, c
+# A result that is not empty can count no package: a merge of input roots
+# only, which the count leaves out. Both fields are kept.
+def roots_only(d):
+    d["emptyResult"] = False; d["softwareComponentCount"] = 0
+c = rewrite(roots_only)
+assert c["emptyResult"] is False and c["softwareComponentCount"] == 0, c
 
 def old(d):
     for k in ("emptyResult", "softwareComponentCount", "licenseCoverage"):
@@ -4136,6 +4142,10 @@ if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
+OUT = os.environ["SBOM_OUTPUT_DIR"]
+# The runs that wrote the scan-target marks (sp_marks_target).
+for run, mode in (("img_1.0", "IMAGE"), ("imgflat_1.0", "IMAGE"), ("imgmerge_1.0", "MERGE")):
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "image", "mode": mode})
 s = server.sbom_summary("img_1.0")
 assert s["components"] == 2, s["components"]
 names = sorted(r["name"] for r in s["componentList"])
@@ -4188,7 +4198,8 @@ echo "== source tree of two ecosystems: project roots are parts of the product =
 # 10 npm direct dependencies with 12 transitive each, plus flask and requests,
 # read as 12 direct, 120 transitive and 132 packages. The modules of a Maven
 # project in such a tree stay nested in it and are set aside with it, and what
-# they hold is counted. A merge (bomlens:layerRoot) reads as before.
+# they hold is counted. In a merge (bomlens:layerRoot) the input roots and
+# scan targets are parts too.
 mkdir -p "$OUT/mx_1.0" "$OUT/mxmvn_1.0" "$OUT/mxmerge_1.0"
 cat > "$WORK/mxmerge-a.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
@@ -4263,6 +4274,10 @@ docs["mxmvn_1.0"] = {
 for run, doc in docs.items():
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump(doc, f)
+    # Source scans of this engine: their project marks are its own.
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": "SOURCE"})
+# A merge of this engine: its input roots are its own.
+server.write_scanmeta(os.path.join(OUT, "mxmerge_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 
 scans = {r["id"]: r for r in server.list_scans()}
 s = server.sbom_summary("mx_1.0")
@@ -4291,16 +4306,30 @@ assert rows["guava"] == "direct" and rows["shaded"] == "direct" and rows["idna"]
 assert scans["mxmvn_1.0"]["components"] == 5 and server._diag_sbom_facts("mxmvn_1.0")[0] == 5
 assert core not in server._dependent_counts(docs["mxmvn_1.0"])
 
-# merge-sbom.sh output reads as on origin/main: the input roots are listed
-# components and the direct dependencies, the images are not packages.
+# A merge of two image scans (merge-sbom.sh): the input roots and the images
+# under them are parts of the product, so what each image holds directly is a
+# direct dependency, and neither roots nor images are counted or listed.
 g = server.sbom_summary("mxmerge_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
-assert g["components"] == 6 and (g["directCount"], g["transitiveCount"]) == (2, 4), (g["components"], g["directCount"], g["transitiveCount"])
-assert rows["db"] == "direct" and rows["web"] == "direct" and rows["zlib"] == "transitive", rows
-assert scans["mxmerge_1.0"]["components"] == 6 and server._diag_sbom_facts("mxmerge_1.0")[0] == 6
+assert g["components"] == 4 and (g["directCount"], g["transitiveCount"]) == (2, 2), (g["components"], g["directCount"], g["transitiveCount"])
+assert sorted(rows) == ["libc6", "musl", "openssl", "zlib"], rows
+assert rows["openssl"] == "direct" and rows["zlib"] == "direct" and rows["libc6"] == "transitive", rows
+assert g["scanTarget"] is None, g["scanTarget"]
+assert scans["mxmerge_1.0"]["components"] == 4 and server._diag_sbom_facts("mxmerge_1.0")[0] == 4
+mdata = json.load(open(os.path.join(OUT, "mxmerge_1.0", "mxmerge_1.0_bom.json")))
+mscope, _ = server._scope_index(mdata)
+assert not {"bomlens-root:web@1.0", "bomlens-root:db@2.0", "pkg:oci/nginx@sha256%3Aabc"} & set(mscope), mscope
+assert "pkg:deb/debian/openssl@3.0" not in server._dependent_counts(mdata)
+# A library marked as a layer root is still a package.
+for c in mdata["components"]:
+    if c["name"] == "zlib":
+        c["properties"] = c.get("properties", []) + [{"name": "bomlens:layerRoot", "value": "true"}]
+with open(os.path.join(OUT, "mxmerge_1.0", "mxmerge_1.0_bom.json"), "w") as f:
+    json.dump(mdata, f)
+assert server.sbom_summary("mxmerge_1.0")["components"] == 4
 PY
 then
-    pass "source projects and their modules kept out of counts and rows, their children direct (12 direct, 120 transitive, 132); a merge reads as before"
+    pass "source projects and their modules kept out of counts and rows, their children direct (12 direct, 120 transitive, 132); in a merge the input roots and images are parts"
 else
     fail "SBOM with project roots summarized wrongly (see assertion above)"
 fi
@@ -4310,8 +4339,9 @@ rm -rf "$OUT/mx_1.0" "$OUT/mxmvn_1.0" "$OUT/mxmerge_1.0"
 # count (refresh_summary_counts): modules linked as 25 diamonds (each expanded
 # once, under a time limit), a source project nested in a library (the library
 # stays, the project is replaced by what it holds), and a merge whose input is a
-# multi-ecosystem source scan (its projects are parts of the product, its input
-# root reads as on origin/main).
+# multi-ecosystem source scan (the input roots and the image are parts of the
+# product; a merge is not a source scan of this engine, so the projects of its
+# input are components), and a merge of two source scans.
 mkdir -p "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0"
 if SBOM_OUTPUT_DIR="$OUT" timeout 60 python3 - "$ROOT_DIR" "$WORK" <<'PY'
 import sys, os, json, subprocess
@@ -4326,17 +4356,19 @@ def lib(purl, name, version="1", **kw):
 def mod(n):
     return lib("pkg:maven/d/%s@1" % n, n, type="application")
 
-def write(run, doc):
+def write(run, doc, mode="SOURCE"):
     path = os.path.join(OUT, run, run + "_bom.json")
     with open(path, "w") as f:
         json.dump(doc, f)
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": mode})
     return path
 
-def summary_count(path):
+def summary_count(path, mode="SOURCE"):
     res = os.path.join(WORK, "count.result")
     with open(res, "w") as f:
         f.write("components\t0\nlicensed\t0\n")
-    subprocess.run(["bash", "-c", '. "$1/pipeline-step.sh"; refresh_summary_counts "$2" "$3"', "_", LIB, path, res], check=True)
+    subprocess.run(["bash", "-c", '. "$1/pipeline-step.sh"; refresh_summary_counts "$2" "$3"', "_", LIB, path, res],
+                   env=dict(os.environ, MODE=mode), check=True)
     return int(open(res).read().split("\n")[0].split("\t")[1])
 
 m = lambda i: "pkg:maven/d/m%d@1" % i
@@ -4371,8 +4403,8 @@ n = server.sbom_summary("mxn_1.0")
 assert n["components"] == 2 and summary_count(nested) == 2, n["components"]
 assert sorted(r["name"] for r in n["componentList"]) == ["bundle", "express"]
 
-# A scanned artifact nested in a source project is read after the project is
-# set aside, as validate-sbom.sh reads it: not a package, and the scan target.
+# A scan-target mark nested in a source project: no source scan writes one, so
+# once the project is set aside the marked component is read as a package.
 write("mxn_1.0", {
     "bomFormat": "CycloneDX", "specVersion": "1.6",
     "metadata": {"component": {"type": "application", "name": "N", "version": "1", "bom-ref": "bomlens-root:N@1"}},
@@ -4384,10 +4416,10 @@ write("mxn_1.0", {
     "dependencies": [{"ref": "bomlens-root:N@1", "dependsOn": ["web", "pkg:pypi/app@latest"]},
                      {"ref": "web", "dependsOn": ["pkg:npm/express@4", "img"]}]})
 t = server.sbom_summary("mxn_1.0")
-assert t["components"] == 1 and [r["name"] for r in t["componentList"]] == ["express"], t["componentList"]
-assert t["scanTarget"] == {"name": "img", "version": "1", "type": "container"}, t["scanTarget"]
-assert server._diag_sbom_facts("mxn_1.0")[0] == 1
-assert {r["id"]: r for r in server.list_scans()}["mxn_1.0"]["components"] == 1
+assert t["components"] == 2 and sorted(r["name"] for r in t["componentList"]) == ["express", "img"], t["componentList"]
+assert t["scanTarget"] is None, t["scanTarget"]
+assert server._diag_sbom_facts("mxn_1.0")[0] == 2
+assert {r["id"]: r for r in server.list_scans()}["mxn_1.0"]["components"] == 2
 
 # A multi-ecosystem source scan (a Maven parent with modules, a Python
 # project) merged with an image scan.
@@ -4408,19 +4440,257 @@ with open(src, "w") as f:
 merged = os.path.join(OUT, "mxs_1.0", "mxs_1.0_bom.json")
 subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged, "mxs", "1.0", src, os.path.join(WORK, "mxmerge-a.json")],
                env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
+# A merge is not a source scan of this engine: the projects of its input are
+# read as components (parent, app), with what is nested in them (core, web).
+server.write_scanmeta(os.path.join(OUT, "mxs_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 g = server.sbom_summary("mxs_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
-assert sorted(rows) == ["Flask", "X", "guava", "libc6", "openssl", "shaded", "web"], rows
-assert (g["directCount"], g["transitiveCount"]) == (2, 5) and rows["X"] == "direct" and rows["guava"] == "transitive", rows
-assert g["components"] == 7 and server._diag_sbom_facts("mxs_1.0")[0] == 7
-assert summary_count(merged) == 8  # the closing summary counts the scanned image, as on origin/main
+assert sorted(rows) == ["Flask", "app", "core", "guava", "libc6", "openssl", "parent", "web"], rows
+assert (g["directCount"], g["transitiveCount"]) == (3, 5) and rows["parent"] == "direct" and rows["guava"] == "transitive", rows
+assert g["components"] == 8 and server._diag_sbom_facts("mxs_1.0")[0] == 8
+assert summary_count(merged, "MERGE") == 8
+
+# Two source scans merged (a Node.js and a Python scan): each input root is a
+# part, so its direct dependencies are the product's.
+web_src, py_src = os.path.join(WORK, "mxs-web.json"), os.path.join(WORK, "mxs-py.json")
+with open(web_src, "w") as f:
+    json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+               "metadata": {"component": {"type": "application", "name": "web", "version": "1.0", "bom-ref": "root-web"}},
+               "components": [lib("pkg:npm/express@4", "express", "4"), lib("pkg:npm/debug@2", "debug", "2")],
+               "dependencies": [{"ref": "root-web", "dependsOn": ["pkg:npm/express@4"]},
+                                {"ref": "pkg:npm/express@4", "dependsOn": ["pkg:npm/debug@2"]}]}, f)
+with open(py_src, "w") as f:
+    json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+               "metadata": {"component": {"type": "application", "name": "py", "version": "2.0", "bom-ref": "pkg:pypi/app@latest"}},
+               "components": [lib("pkg:pypi/flask@3", "flask", "3"), lib("pkg:pypi/jinja2@3", "jinja2", "3")],
+               "dependencies": [{"ref": "pkg:pypi/app@latest", "dependsOn": ["pkg:pypi/flask@3"]},
+                                {"ref": "pkg:pypi/flask@3", "dependsOn": ["pkg:pypi/jinja2@3"]}]}, f)
+os.makedirs(os.path.join(OUT, "mxss_1.0"), exist_ok=True)
+merged2 = os.path.join(OUT, "mxss_1.0", "mxss_1.0_bom.json")
+subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged2, "mxss", "1.0", web_src, py_src],
+               env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
+server.write_scanmeta(os.path.join(OUT, "mxss_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+w = server.sbom_summary("mxss_1.0")
+rows = {r["name"]: r.get("scope") for r in w["componentList"]}
+assert rows == {"express": "direct", "debug": "transitive", "flask": "direct", "jinja2": "transitive"}, rows
+assert (w["components"], w["directCount"], w["transitiveCount"]) == (4, 2, 2), w
+assert server._diag_sbom_facts("mxss_1.0")[0] == 4 and summary_count(merged2, "MERGE") == 4
 PY
 then
-    pass "diamond modules expanded once, a project nested in a library, a merge of a source scan: server and closing summary agree"
+    pass "diamond modules expanded once, a project nested in a library, merges of source scans: server and closing summary agree"
 else
     fail "server on diamond modules, nested projects or a merged source scan (see assertion above)"
 fi
-rm -rf "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0"
+rm -rf "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0" "$OUT/mxss_1.0"
+
+echo "== a source-project mark counts in a source scan of the engine only; a scan target lists what it holds =="
+# bomlens:source-project in a run with no record of a source scan does not take
+# the component out of the counts, and what is nested in it is listed after it.
+# Outside a merge, the components nested in
+# a scan target are listed beside it (sp_hoist), as validate-sbom.sh and the
+# closing summary count them. In a merge (a layer root present) the root and
+# the target are parts and what they hold is counted.
+mkdir -p "$OUT/sph_1.0" "$OUT/sth_1.0" "$OUT/sth2_1.0"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+OUT = os.environ["SBOM_OUTPUT_DIR"]
+meta = {"component": {"type": "application", "name": "prod", "version": "1.0", "bom-ref": "root"}}
+hidden = {"type": "library", "name": "hidden", "version": "1.0", "bom-ref": "hidden", "purl": "pkg:npm/hidden@1.0"}
+lodash = {"type": "library", "name": "lodash", "version": "4.17.21", "bom-ref": "lodash", "purl": "pkg:npm/lodash@4.17.21"}
+edges = [{"ref": "root", "dependsOn": ["hal", "lodash"]}, {"ref": "hal", "dependsOn": ["hidden"]}]
+docs = {
+    "sph_1.0": [{"type": "library", "name": "hal", "version": "1", "bom-ref": "hal", "purl": "pkg:npm/hal@1",
+                 "properties": [{"name": "bomlens:source-project", "value": "true"}], "components": [hidden]}, lodash],
+    "sth_1.0": [{"type": "firmware", "name": "hal", "bom-ref": "hal",
+                 "properties": [{"name": "bomlens:scan-target", "value": "true"}], "components": [hidden]}, lodash],
+    "sth2_1.0": [{"type": "application", "name": "hal", "bom-ref": "hal",
+                  "properties": [{"name": "bomlens:layerRoot", "value": "true"}], "components": [hidden]}, lodash,
+                 {"type": "firmware", "name": "tg", "bom-ref": "tg", "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+                  "components": [{"type": "library", "name": "inner", "version": "2", "bom-ref": "inner", "purl": "pkg:npm/inner@2"}]}],
+}
+for run, comps in docs.items():
+    deps = edges + ([{"ref": "hal", "dependsOn": ["hidden", "tg"]}, {"ref": "tg", "dependsOn": ["inner"]}] if run == "sth2_1.0" else [])
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": meta, "components": comps, "dependencies": deps}, f)
+server.write_scanmeta(os.path.join(OUT, "sth2_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.write_scanmeta(os.path.join(OUT, "sth_1.0"), {"source": "firmware", "mode": "FIRMWARE"})
+scans = {r["id"]: r for r in server.list_scans()}
+expect = {"sph_1.0": ["hal", "hidden", "lodash"], "sth_1.0": ["hidden", "lodash"], "sth2_1.0": ["hidden", "inner", "lodash"]}
+for run, names in expect.items():
+    s = server.sbom_summary(run)
+    assert sorted(r["name"] for r in s["componentList"]) == names, (run, s["componentList"])
+    assert s["components"] == len(names) and scans[run]["components"] == len(names), (run, s["components"])
+    assert server._diag_sbom_facts(run)[0] == len(names), run
+assert server.sbom_summary("sth_1.0")["scanTarget"] == {"name": "hal", "type": "firmware"}
+PY
+then
+    pass "a source-project mark with no source scan recorded is not honoured, a scan target lists what it holds outside a merge (3, 2, and 3 in a merge)"
+else
+    fail "source-project marks or scan target nesting read wrongly (see assertion above)"
+fi
+rm -rf "$OUT/sph_1.0" "$OUT/sth_1.0" "$OUT/sth2_1.0"
+
+echo "== source-project marks are read by the run's recorded mode, never by the SBOM =="
+# The same SBOM is read in three runs: one the server recorded as a SOURCE scan,
+# one the engine recorded as POSTPROCESS (the CLI's source scan, no server
+# record), and one recorded as ANALYZE (an uploaded SBOM). Only the first two
+# set the projects aside, the .NET class library root among them. In the
+# ANALYZE run hal (GPL), proj and what is nested in them (hidden, evil) are
+# counted and listed, and /file tells the web UI whether to read the marks.
+mkdir -p "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+OUT = os.environ["SBOM_OUTPUT_DIR"]
+mark = [{"name": "bomlens:source-project", "value": "true"}]
+lib = lambda n: {"type": "library", "name": n, "version": "1", "bom-ref": n, "purl": "pkg:npm/%s@1" % n}
+doc = {"bomFormat": "CycloneDX", "specVersion": "1.6",
+       "metadata": {"component": {"type": "application", "name": "prod", "version": "1.0", "bom-ref": "root"}},
+       "components": [
+           dict(lib("acme"), type="library", properties=mark, components=[lib("newtonsoft")]),
+           dict(lib("hal"), type="application", properties=mark, licenses=[{"license": {"id": "GPL-3.0-only"}}],
+                components=[lib("hidden")]),
+           dict(lib("proj"), type="application", properties=mark,
+                components=[{"type": "application", "name": "evil", "bom-ref": "evil"}]),
+           lib("lodash")],
+       "dependencies": [{"ref": "root", "dependsOn": ["acme", "hal", "proj", "lodash"]}]}
+for run in ("tsrc_1.0", "tcli_1.0", "tana_1.0", "tnone_1.0"):
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(doc, f)
+server.write_scanmeta(os.path.join(OUT, "tsrc_1.0"), {"source": "folder", "mode": "SOURCE"})
+server.write_scanmeta(os.path.join(OUT, "tana_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
+with open(os.path.join(OUT, "tcli_1.0", "bomlens-result.json"), "w") as f:
+    json.dump({"contract": {"name": "bomlens-engine"}, "input": {"kind": "source", "mode": "POSTPROCESS"}}, f)
+# An SBOM cannot vouch for itself: a mode written into the document is not read.
+with open(os.path.join(OUT, "tnone_1.0", "tnone_1.0_bom.json"), "w") as f:
+    json.dump(dict(doc, metadata=dict(doc["metadata"], properties=[{"name": "bomlens:scanMode", "value": "SOURCE"}])), f)
+trusted = ["hidden", "lodash", "newtonsoft"]
+untrusted = ["acme", "evil", "hal", "hidden", "lodash", "newtonsoft", "proj"]
+scans = {r["id"]: r for r in server.list_scans()}
+for run, names in (("tsrc_1.0", trusted), ("tcli_1.0", trusted), ("tana_1.0", untrusted), ("tnone_1.0", untrusted)):
+    s = server.sbom_summary(run)
+    got = sorted(r["name"] for r in s["componentList"])
+    assert got == names, (run, got)
+    assert s["components"] == len(names) and scans[run]["components"] == len(names), (run, s["components"])
+    assert server._diag_sbom_facts(run)[0] == len(names), run
+    assert server._source_marks_trusted(run) is (names is trusted), run
+# The file on disk keeps its marks.
+with open(os.path.join(OUT, "tana_1.0", "tana_1.0_bom.json")) as f:
+    assert json.load(f)["components"][1]["properties"] == mark
+# A received SBOM that marks evilapp (GPL) as a merge's input root, with
+# hidden3 nested in it: only a run recorded as a merge reads it as a root.
+lr = {"bomFormat": "CycloneDX", "specVersion": "1.6",
+      "metadata": {"component": {"type": "application", "name": "prod", "version": "1.0", "bom-ref": "root"}},
+      "components": [
+          dict(lib("evilapp"), type="application", licenses=[{"license": {"id": "GPL-3.0-only"}}],
+               properties=[{"name": "bomlens:layerRoot", "value": "true"}], components=[lib("hidden3")]),
+          lib("lodash")],
+      "dependencies": [{"ref": "root", "dependsOn": ["evilapp", "lodash"]}, {"ref": "evilapp", "dependsOn": ["hidden3"]}]}
+for run, mode, names in (("lrana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash"]),
+                         ("lrsrc_1.0", "SOURCE", ["evilapp", "hidden3", "lodash"]),
+                         ("lrmrg_1.0", "MERGE", ["hidden3", "lodash"])):
+    os.makedirs(os.path.join(OUT, run), exist_ok=True)
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(lr, f)
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    s = server.sbom_summary(run)
+    got = sorted(r["name"] for r in s["componentList"])
+    assert got == names and s["components"] == len(names), (run, got, s["components"])
+    assert server._diag_sbom_facts(run)[0] == len(names), run
+    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == len(names), run
+# The same for a scan-target mark: evilapp (a GPL firmware) marked as the
+# scanned artifact is read as one only in a run recorded as the image, binary
+# or firmware scan (or merge) that writes the mark. Elsewhere it is listed,
+# and, as it is in an image scan's shape, left out of the count only.
+st = json.loads(json.dumps(lr))
+st["components"][0]["type"] = "firmware"
+st["components"][0]["properties"] = [{"name": "bomlens:scan-target", "value": "true"}]
+for run, mode, names in (("stana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash"]),
+                         ("stsrc_1.0", "SOURCE", ["evilapp", "hidden3", "lodash"]),
+                         ("stfw_1.0", "FIRMWARE", ["hidden3", "lodash"])):
+    os.makedirs(os.path.join(OUT, run), exist_ok=True)
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(st, f)
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    s = server.sbom_summary(run)
+    got = sorted(r["name"] for r in s["componentList"])
+    assert got == names and s["components"] == 2, (run, got, s["components"])
+    assert (s["scanTarget"] is None) is (mode != "FIRMWARE"), (run, s["scanTarget"])
+    assert server._diag_sbom_facts(run)[0] == 2, run
+    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == 2, run
+# A supplier image SBOM received: its one artifact is read for the count and
+# the direct dependencies as in the image scan, and listed; with two, neither.
+img = {"bomFormat": "CycloneDX", "specVersion": "1.6",
+       "metadata": {"component": {"type": "container", "name": "shop", "version": "2.0", "bom-ref": "root"}},
+       "components": [dict(lib("alpine"), type="container", purl="pkg:oci/alpine@sha256%3Aabc",
+                           properties=[{"name": "bomlens:scan-target", "value": "true"}]),
+                      lib("a"), lib("b"), lib("c")],
+       "dependencies": [{"ref": "root", "dependsOn": ["alpine"]}, {"ref": "alpine", "dependsOn": ["a", "c"]},
+                        {"ref": "a", "dependsOn": ["b"]}]}
+img2 = json.loads(json.dumps(img))
+img2["components"].append(dict(lib("debian"), type="container", properties=[{"name": "bomlens:scan-target", "value": "true"}]))
+img2["dependencies"][0]["dependsOn"].append("debian")
+for run, mode, doc, want in (("siimg_1.0", "IMAGE", img, (3, 2, 1, ["a", "b", "c"])),
+                             ("siana_1.0", "ANALYZE", img, (3, 2, 1, ["a", "alpine", "b", "c"])),
+                             ("sitwo_1.0", "ANALYZE", img2, (5, 2, 3, ["a", "alpine", "b", "c", "debian"]))):
+    os.makedirs(os.path.join(OUT, run), exist_ok=True)
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(doc, f)
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    s = server.sbom_summary(run)
+    got = (s["components"], s["directCount"], s["transitiveCount"], sorted(r["name"] for r in s["componentList"]))
+    assert got == want, (run, got)
+    assert server._diag_sbom_facts(run)[0] == want[0], run
+    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == want[0], run
+# Nor when other components carry its bom-ref: all six are counted.
+dup = json.loads(json.dumps(img))
+dup["components"] += [dict(lib(n), **{"bom-ref": "alpine"}) for n in ("d1", "d2")]
+os.makedirs(os.path.join(OUT, "sidup_1.0"), exist_ok=True)
+with open(os.path.join(OUT, "sidup_1.0", "sidup_1.0_bom.json"), "w") as f:
+    json.dump(dup, f)
+server.write_scanmeta(os.path.join(OUT, "sidup_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
+got = (server.sbom_summary("sidup_1.0")["components"], server._diag_sbom_facts("sidup_1.0")[0],
+       {r["id"]: r for r in server.list_scans()}["sidup_1.0"]["components"])
+assert got == (6, 6, 6), ("sidup_1.0", got)
+# An entry of components[] that is not an object is skipped, and an empty
+# root bom-ref names no root (sp_structure_target_refs reads them the same).
+assert server._structure_target_ref(dict(img, components=["x"] + img["components"])) == "alpine"
+emp = json.loads(json.dumps(img))
+emp["metadata"]["component"]["bom-ref"] = ""
+emp["dependencies"][0]["ref"] = ""
+assert server._structure_target_ref(emp) is None
+# The mark written with a JSON escape is the same mark.
+os.makedirs(os.path.join(OUT, "siesc_1.0"), exist_ok=True)
+with open(os.path.join(OUT, "siesc_1.0", "siesc_1.0_bom.json"), "w") as f:
+    f.write(json.dumps(img).replace("bomlens:scan-target", "bomlens:scan\\u002dtarget"))
+server.write_scanmeta(os.path.join(OUT, "siesc_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
+PY
+then
+    pass "source-project marks are honoured for a recorded SOURCE or POSTPROCESS run only (an ANALYZE run and a run with no record count hal, proj and what they hold); input-root and scan-target marks only in the run that writes them"
+else
+    fail "source-project marks read without the run's recorded mode (see assertion above)"
+fi
+for t in lrmrg_1.0:trusted lrana_1.0:untrusted lrsrc_1.0:untrusted; do
+    h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ll]ayer-[Mm]arks: //p')
+    [ "$h" = "${t##*:}" ] && pass "/file says the layer marks of ${t%%:*} are ${t##*:}" || fail "/file layer-marks header for ${t%%:*}" "got '$h'"
+done
+for t in tsrc_1.0:trusted tana_1.0:untrusted tnone_1.0:untrusted; do
+    h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ss]ource-[Mm]arks: //p')
+    [ "$h" = "${t##*:}" ] && pass "/file says the marks of ${t%%:*} are ${t##*:}" || fail "/file source-marks header for ${t%%:*}" "got '$h'"
+done
+for t in stfw_1.0:trusted stana_1.0:structure stsrc_1.0:structure lrmrg_1.0:trusted siana_1.0:structure sitwo_1.0:untrusted sidup_1.0:untrusted siimg_1.0:trusted siesc_1.0:structure; do
+    h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Tt]arget-[Mm]arks: //p')
+    [ "$h" = "${t##*:}" ] && pass "/file says the scan-target marks of ${t%%:*} are ${t##*:}" || fail "/file target-marks header for ${t%%:*}" "got '$h'"
+done
+# The header follows a file that changes after it was read.
+cp "$OUT/sidup_1.0/sidup_1.0_bom.json" "$OUT/siesc_1.0/siesc_1.0_bom.json"
+h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=siesc_1.0&name=siesc_1.0_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Tt]arget-[Mm]arks: //p')
+[ "$h" = untrusted ] && pass "/file reads the scan-target header of a changed file again" || fail "/file target-marks header after the file changed" "got '$h'"
+rm -rf "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0" "$OUT/lrana_1.0" "$OUT/lrsrc_1.0" "$OUT/lrmrg_1.0" \
+    "$OUT/stana_1.0" "$OUT/stsrc_1.0" "$OUT/stfw_1.0" "$OUT/siimg_1.0" "$OUT/siana_1.0" "$OUT/sitwo_1.0" "$OUT/sidup_1.0" "$OUT/siesc_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
@@ -8479,6 +8749,34 @@ fi
 python3 -c "print('['*100000 + ']'*100000)" > "$WORK/deep.json"
 deep=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/deep.json" "$BASE/vex-import?id=vex_1.0")
 [ "$deep" = "400" ] && pass "a deeply nested body is refused as invalid (400), not a 500" || fail "deeply nested body on /vex-import returned $deep (expected 400)"
+
+# A VEX for the scanned image of a run recorded as an IMAGE scan names the
+# scan target, not the product root: it is accepted, read by the run's mode
+# (not the server's own MODE). The same SBOM recorded as ANALYZE refuses it.
+for vt in vimg_1.0:IMAGE vana_1.0:ANALYZE; do
+    vt_run=${vt%%:*}; mkdir -p "$OUT/$vt_run"
+    cat > "$OUT/$vt_run/${vt_run}_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"container","name":"shop","version":"2.0","bom-ref":"bomlens-root:shop@2.0"}},
+ "components":[
+   {"type":"container","name":"alpine","version":"3.18","bom-ref":"img","purl":"pkg:oci/alpine@sha256%3Aabc","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"type":"library","name":"musl","version":"1.2","bom-ref":"musl","purl":"pkg:apk/alpine/musl@1.2"}],
+ "dependencies":[{"ref":"bomlens-root:shop@2.0","dependsOn":["img"]},{"ref":"img","dependsOn":["musl"]}]}
+JSON
+    SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT/$vt_run" "${vt##*:}" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.write_scanmeta(sys.argv[2], {"source": "image", "mode": sys.argv[3]})
+PY
+done
+img_vex='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"alpine","version":"3.18"}},"components":[{"bom-ref":"m","name":"musl","version":"1.2","purl":"pkg:apk/alpine/musl@1.2"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected","justification":"code_not_reachable"},"affects":[{"ref":"m"}]}]}'
+vimg=$(post_vex "$img_vex" "$WORK/vimg.json" vimg_1.0)
+vana=$(post_vex "$img_vex" "$WORK/vana.json" vana_1.0)
+[ "$vimg" = "200" ] && [ "$vana" = "409" ] \
+    && pass "/vex-import accepts a VEX for the scanned image of an IMAGE run, and refuses it for the same SBOM received (ANALYZE)" \
+    || fail "/vex-import of a VEX for the scan target: IMAGE=$vimg ANALYZE=$vana" "$(cat "$WORK/vimg.json" "$WORK/vana.json" 2>/dev/null)"
+rm -rf "$OUT/vimg_1.0" "$OUT/vana_1.0"
 
 # Trivy-shaped row without a purl (a CPE match) against an SBOM component that has one:
 # the statement is stored with both keys, so the row still shows it.

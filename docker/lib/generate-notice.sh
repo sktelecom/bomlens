@@ -69,6 +69,18 @@ NORMALIZE_DEF="$(cat "$SCRIPT_DIR/spdx-normalize.jq")"
 # Restrictive-license classifier (behavioral-use / non-commercial / no-derivatives / proprietary),
 # shared with normalize-sbom.sh. Drives the "license review" section below.
 LICENSE_FLAGS_DEF="$(cat "$SCRIPT_DIR/license-flags.jq")"
+# The components as the conformance check reads them (sp_listed,
+# source-project.jq): what is nested in a project of a source tree or in one of
+# its modules is listed where the part was, and what is nested in a merge's
+# input root or a scan target is listed beside it. The newline keeps the next definition apart
+# from a comment on the file's last line.
+if [ -f "$SCRIPT_DIR/source-project.jq" ]; then
+    SP_DEF="$(cat "$SCRIPT_DIR/source-project.jq")
+"
+else
+    echo "[notice] WARN: source-project.jq is missing beside generate-notice.sh; what is nested in a project of the scanned tree is not listed" >&2
+    SP_DEF='def sp_listed: (.components // []);'
+fi
 
 # purl_src($purl): infer a human-usable package-registry/download URL from a purl
 # for the registry types we can map safely. Returns null when the type is unknown
@@ -198,9 +210,13 @@ def src($c):
 # the product root (bomlens:scan-target, stamp-metadata.sh --keep-target): it
 # is the product being described, and its contents are listed one by one.
 # The projects of a multi-ecosystem source tree (bomlens:source-project,
-# stamp-metadata.sh) stand for parts of the product in the same way.
-FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage" or (.name == "bomlens:source-project" and .value == "true")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"));'
-LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
+# stamp-metadata.sh) stand for parts of the product in the same way. The root a
+# merge keeps for each SBOM it combined (bomlens:layerRoot) is listed as any
+# other component: the mark changes only how dependencies are read. A project
+# mark is honoured only in this run's own source scan (sp_marks_trusted), and a
+# scan-target mark only in a run that wrote it (sp_marks_target).
+FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true") and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")));'
+LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   def kmod_of($c):
     if any($c.properties[]?;
            .name == "syft:package:type" and .value == "linux-kernel-module")
@@ -217,7 +233,7 @@ LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
     [ .metadata.component // empty ]
     | map(select((.type // "") == "data"
                  and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy"))));
-  [ collected_root[], (.components[]? | select(first_party | not))
+  [ collected_root[], (sp_listed[]? | select(first_party | not))
     | . as $c
     | { comp: (($c.name // "unknown") + (if $c.version then "@" + $c.version else "" end)
                + (if ($c.type // "") == "data" then " [dataset]" else "" end)),
@@ -264,18 +280,18 @@ LICENSE_MAP=$(jq -r "$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   | sort_by(.license)
 ' "$SBOM")
 
-TOTAL_COMP=$(jq "$FIRST_PARTY_DEF"'[ ([.metadata.component // empty]
+TOTAL_COMP=$(jq "$SP_DEF$FIRST_PARTY_DEF"'[ ([.metadata.component // empty]
                    | map(select((.type // "") == "data"
                                 and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy")))))[],
-                   (.components[]? | select(first_party | not)) ] | length' "$SBOM")
+                   (sp_listed[]? | select(first_party | not)) ] | length' "$SBOM")
 # What the total is made of, so the same project does not read as 15 here and 96
 # elsewhere: OS packages and file entries are counted next to libraries. Empty when
 # the SBOM holds only libraries.
-TOTAL_BASIS=$(jq -r "$FIRST_PARTY_DEF"'def kind: if .type == "file" then "file"
+TOTAL_BASIS=$(jq -r "$SP_DEF$FIRST_PARTY_DEF"'def kind: if .type == "file" then "file"
         elif .type == "operating-system" then "osrel"
         elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
         else "lib" end;
-    [ .components[]? | select(first_party | not) | kind ] as $k
+    [ sp_listed[]? | select(first_party | not) | kind ] as $k
     | ([ $k[] | select(. == "os") ] | length) as $os
     | ([ $k[] | select(. == "osrel") ] | length) as $r
     | ([ $k[] | select(. == "file") ] | length) as $f

@@ -231,6 +231,16 @@ if jq -e '[(.components // [])[], (.services // [])[]]
     fi
 fi
 
+# The one scanned artifact of a received SBOM in the shape an image, binary or
+# firmware scan writes (sp_structure_target_refs in source-project.jq), read on
+# the document as received, before the projects are set aside below. It is
+# read for structure only: the component count (cdx_signal) and the edges, as
+# the scan that writes the mark reads them (below); every row still measures it.
+# The newline keeps the call apart from a comment on the file's last line.
+STRUCTURE_TARGET_REFS=$(jq -c "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_structure_target_refs' "$SBOM" 2>/dev/null) || STRUCTURE_TARGET_REFS='{}'
+printf '%s' "$STRUCTURE_TARGET_REFS" | jq -e 'type == "object"' >/dev/null 2>&1 || STRUCTURE_TARGET_REFS='{}'
+
 # A source scan of a tree that holds projects of more than one ecosystem keeps
 # each project root as a component marked bomlens:source-project, under the
 # product root (stamp-metadata.sh). A project is a part of the product, not a
@@ -240,14 +250,22 @@ fi
 # projects' direct dependencies. The modules of a project (the applications
 # nested in it, as a Maven or Gradle build writes them) are set aside with it,
 # and what is nested in them moves up too. The input roots of a merge
-# (bomlens:layerRoot) are measured as they are, with the rows written for them.
-if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
+# (bomlens:layerRoot) and the scanned artifacts are measured as they are, with
+# the rows written for them; what is nested in one is listed beside it
+# (sp_measured_view), so it is measured as well.
+if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
+              and (any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+                   or (any(.properties[]?; (.name == "bomlens:layerRoot" or .name == "bomlens:scan-target") and .value == "true")
+                       and ((.components // []) | length) > 0)))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
     trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     # The newline keeps the call apart from a comment on the file's last line.
     if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
-sp_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
-        echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
+sp_measured_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
+        _projects=$(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)
+        if [ -n "$_projects" ]; then
+            echo "[validate] the projects of the scanned tree ($_projects) are parts of the product, not measured as its components"
+        fi
         SBOM="$SOURCE_PROJECT_FREE"
     else
         echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
@@ -264,16 +282,20 @@ fi
 # product's name on its root. Only artifact types are set aside, so a library
 # cannot be taken out of the measurement by marking it. This runs after the
 # projects of a source tree are set aside (above), so a scanned artifact nested
-# in one is set aside too, as the web UI reads it.
-if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+# in one is set aside too, as the web UI reads it. Only in a run that wrote the
+# mark (sp_marks_target in source-project.jq): in a received SBOM the marked
+# component is measured as any component.
+SCAN_TARGET_MARKS_TRUSTED=false
+case "${MODE:-}" in IMAGE|BINARY|FIRMWARE|MERGE) SCAN_TARGET_MARKS_TRUSTED=true ;; esac
+if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
     trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
-    if jq --arg root "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM" 2>/dev/null)" '
+    if jq --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
-           ([ .components[]? | select(tgt) | .["bom-ref"] // empty ]) as $gone
-           | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
+           ([ .components[]? | select(tgt) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $gone
+           | def kept: type != "string" or ($gone[.] | not);
            .components |= map(select(tgt | not))
            | if (.dependencies | type) == "array" then
                .dependencies |= [ .[] | if type == "object" then
@@ -288,6 +310,22 @@ if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("containe
         SBOM="$SCAN_TARGET_FREE"
     else
         echo "[validate] WARN: could not set the scanned artifact aside; it is measured as a component" >&2
+    fi
+fi
+
+# The transitive-dependency row counts the edges of that artifact as the scan
+# that writes the mark counts them: without the edges that only connect it
+# (the rule above). Every other row reads the edges as received.
+STRUCTURE_DEP_EDGES=null
+if [ "$STRUCTURE_TARGET_REFS" != '{}' ]; then
+    if STRUCTURE_DEP_EDGES=$(jq --argjson gone "$STRUCTURE_TARGET_REFS" '
+           def kept: type != "string" or ($gone[.] | not);
+           [ .dependencies[]? | objects | select(.ref | kept) | .dependsOn[]? | select(kept) ] | length' "$SBOM" 2>/dev/null) \
+       && printf '%s' "$STRUCTURE_DEP_EDGES" | grep -Eq '^[0-9]+$'; then
+        echo "[validate] $(printf '%s' "$STRUCTURE_TARGET_REFS" | jq -r 'keys | join(", ")' | tr -d '\000-\037'), the artifact this SBOM was made from, is read for the component count and the edge count of the transitive-dependency row as its image, binary or firmware scan reads them; every row measures it"
+    else
+        STRUCTURE_DEP_EDGES=null
+        echo "[validate] WARN: could not count the edges of the scanned artifact as its scan does; they are counted as they are" >&2
     fi
 fi
 
@@ -454,7 +492,8 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
              or ((.type == "application" or .type == "firmware")
                  and ((from_recipe or fp_hashed(fp_sha512)
                        or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$")))) | not)));
-    def layer_root: $fpMode == "received" and .purl == null
+    def layer_root: $fpMode == "received" and .purl == null and ($ENV.MODE // "") == "MERGE"
+        and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
         and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
 # A received SBOM checked outside the submission profile gets no exemption (see
@@ -505,7 +544,8 @@ cdx_checks() {
        --arg nsnsre "$NS_PURL_NS_REGEX" \
        --arg advre "$NS_ADV_PURL_TYPE_REGEX" \
        --arg advnsre "$NS_ADV_PURL_NS_REGEX" \
-       --arg advtypes "$NS_ADVISORY_LABEL" "
+       --arg advtypes "$NS_ADVISORY_LABEL" \
+       --argjson structEdges "$STRUCTURE_DEP_EDGES" "
     $PCT_DEF
     # A component made of several delivered files (a declared component with
     # more than one bomlens:artifact) carries the per-file fields, hashes
@@ -601,14 +641,15 @@ cdx_checks() {
     | ((.specVersion // \"\") | tostring) as \$sv
     | ((\$c | map(select((.licenses // []) | length > 0)) | length)) as \$lic_ok
     | ((\$c | map(select(has_hash or bsi_files_all(has_hash))) | length)) as \$hash_ok
-    | ([ .dependencies[]? | .dependsOn[]? ] | length) as \$dep_edges
+    | (if \$structEdges != null then \$structEdges
+       else ([ .dependencies[]? | .dependsOn[]? ] | length) end) as \$dep_edges
     # The graph-completeness self-declaration BomLens writes to
     # compositions[0].aggregate (complete/incomplete/unknown), when present.
     # Advisory only, folded into the transitive-dependencies detail text below
     # -- never changes this check's status/required, so it cannot move RESULT.
     | ((.compositions[0].aggregate // \"\")) as \$agg
     | (.metadata.timestamp // \"\") as \$ts
-    | (.metadata.component // {}) as \$top
+    | ((.metadata | objects | .component | objects) // {}) as \$top
     | (\$purl_tot - (\$miss_purl|length)) as \$purl_ok
     | ((if \$fp_exempt > 0 then \"; \(\$fp_exempt) first-party component(s) identified by supplier and SHA-512 instead\" else \"\" end)
       + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and file hash\" else \"\" end)
@@ -813,7 +854,11 @@ cdx_checks() {
          [{id:\"layer-root-exempt\", label:\"Entries for the layers of a merged SBOM, not packages (advisory)\",
            label_ko:\"패키지가 아닌 병합본의 층 항목 (권고)\", required:false,
            status:\"warn\", detail:\"\(\$lr_exempt) layer(s) left out of the PURL rows\",
-           detail_ko:\"PURL 항목에서 제외한 층 \(\$lr_exempt)개\", missing:(\$lr_names[0:\$cap])}] end)
+           detail_ko:\"PURL 항목에서 제외한 층 \(\$lr_exempt)개\", missing:(\$lr_names[0:\$cap]),
+           reviewGuide:{
+             how:\"These entries are left out only in the --merge that wrote them. A receiver who checks the merged file with --analyze reads each of them as a package, so one without a purl fails PURL coverage there. Before you merge, give the root of each input SBOM (metadata.component) a purl and a version, or submit the input SBOMs one by one instead of the merged file.\",
+             how_ko:\"이 항목은 이 항목을 만든 --merge 실행에서만 제외됩니다. 병합 파일을 --analyze로 검사하는 수신자는 이 항목을 패키지로 읽으므로, purl이 없으면 그쪽에서 PURL 포함률 항목이 불합격합니다. 병합하기 전에 입력 SBOM마다 루트(metadata.component)에 purl과 버전을 넣거나, 병합 파일 대신 입력 SBOM을 하나씩 제출합니다.\",
+             docUrl:\"https://sktelecom.github.io/bomlens/guides/server-delivery/#optional-merge-into-one-sbom\"}}] end)
       # A merge does not make an SBOM that lists nothing fit to submit.
       + (if (\$lr_empty | length) == 0 then [] else
          [{id:\"layer-empty\", label:\"Every merged SBOM lists a package\",
@@ -901,7 +946,7 @@ registry_checks() {
     fi
     local prog
     prog=$(jq -r '
-        ((.subject // "([.metadata.component // empty] + [.components[]?]) | map(select(.type==\"machine-learning-model\"))")) as $subject
+        ((.subject // "([.metadata | objects | .component | objects] + [.components[]?]) | map(select(.type==\"machine-learning-model\"))")) as $subject
         | ((.subjectLabel // "model component")) as $slabel
         | ((.emptySubjectDetail // "no machine-learning-model components")) as $sempty
         | "(" + $subject + ") as $subjects | ["
@@ -1512,14 +1557,28 @@ spdx_tv_checks() {
 # (and its report text), and these numbers can differ from it.
 # --------------------------------------------------------
 cdx_signal() {
-    jq -c '
+    # The root a merge keeps for each SBOM it combined (bomlens:layerRoot on an
+    # application, container, firmware, device or platform, sp_is_layer_root in
+    # source-project.jq, in a merge of this run only) stands for that input, so
+    # it is not counted as one of the product's components, as the closing
+    # summary does not count it. It is still in the licence coverage and in
+    # emptyResult, as every check above still measures it: the mark changes how
+    # components are counted, not what is judged. The same holds for the one
+    # scanned artifact of a received SBOM in an image or firmware scan's shape
+    # (sp_structure_target_refs in source-project.jq).
+    # The newline keeps the definitions apart from a comment on the file's last line.
+    jq -c --argjson st "$STRUCTURE_TARGET_REFS" "$(cat "$SCRIPT_DIR/source-project.jq")"'
+      def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
+                      and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
+                      and ($ENV.MODE // "") == "MERGE";
       ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
+      | ([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) as $counted
       | ([ $s[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
                           | length > 0) ] | length) as $d
-      | { softwareComponentCount: $n, emptyResult: ($n == 0),
+      | { softwareComponentCount: $counted, emptyResult: ($n == 0),
           licenseCoverage: { declared: $d, total: $n, pct: (if $n == 0 then null else (($d * 100 / $n) | floor) end) } }' "$SBOM" 2>/dev/null || echo '{}'
 }
 spdx_json_signal() {
@@ -1655,6 +1714,56 @@ add_semantic_checks() {
 }
 
 # --------------------------------------------------------
+# The entries a merge keeps for its input SBOMs (bomlens:layerRoot). Only the
+# --merge that wrote them leaves them out of the PURL rows (layer_root above);
+# a receiver reads each as a package. In that merge, say so before the file is
+# sent. Anywhere else, give each such entry without a purl a suggestion that
+# names the cause. The verdict and the rows do not change.
+# --------------------------------------------------------
+add_layer_root_hints() {
+    local sug former
+    # The roots of a file merged earlier and merged again: the merge made them
+    # components (bomlens:formerLayerRoot, merge-layers.py), in every mode.
+    former=$(jq -c '[ .components[]? | recurse(.components[]?) | select(type == "object")
+            | select(.purl == null and ((.type // "") | IN("data", "file", "operating-system") | not)
+                     and any(.properties[]?; .name == "bomlens:formerLayerRoot" and .value == "true"))
+            | {ref: ((.["bom-ref"] // null) | if type == "string" then .[0:200] else null end),
+               name: ((.name // null) | if type == "string" then .[0:200] else null end),
+               version: ((.version // null) | if type == "string" then .[0:200] else null end),
+               check: "purl", field: "purl", original: "-", candidates: [], basis: "none", basis_ko: "없음",
+               confidence: "none",
+               note: "The root of an input SBOM of an earlier --merge, merged again. Only the merge that kept it as an input root leaves it out of the PURL rows; here it is a package. Give the root of each input SBOM a purl and a version before merging, or merge the original SBOMs instead of the merged file.",
+               note_ko: "앞선 --merge의 입력 SBOM 루트를 다시 병합한 항목입니다. 이 항목을 입력 루트로 남긴 병합 실행에서만 PURL 항목에서 제외되고, 여기서는 패키지로 읽힙니다. 병합하기 전에 입력 SBOM마다 루트에 purl과 버전을 넣거나, 병합 파일 대신 원래 SBOM을 병합합니다."} ]' "$SBOM" 2>/dev/null) || former='[]'
+    [ -n "$former" ] || former='[]'
+    if [ "$(printf '%s' "$former" | jq 'length' 2>/dev/null)" != "0" ]; then
+        SUGGESTIONS=$(printf '%s\n%s' "$SUGGESTIONS" "$former" | jq -cs 'add')
+        echo "[validate] NOTE: $(printf '%s' "$former" | jq 'length') component(s) without a purl were roots of the input SBOMs of an earlier --merge (bomlens:formerLayerRoot). They are packages in this file. See the suggested fixes."
+    fi
+    if [ "${MODE:-}" = "MERGE" ]; then
+        if printf '%s' "$CHECKS" | jq -e 'any(.[]?; .id == "layer-root-exempt")' >/dev/null 2>&1; then
+            echo "[validate] NOTE: the input SBOM roots of this merge are left out of the PURL rows here only. A receiver who checks the merged file with --analyze reads them as packages, and one without a purl fails PURL coverage. Give the root (metadata.component) of each input SBOM a purl and a version before you merge, or submit the input SBOMs one by one."
+        fi
+        return 0
+    fi
+    sug=$(jq -c '[ .components[]? | recurse(.components[]?) | select(type == "object")
+            | select(((.type // "") | IN("application", "container", "firmware", "device", "platform"))
+                     and .purl == null
+                     and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true"))
+            | {ref: ((.["bom-ref"] // null) | if type == "string" then .[0:200] else null end),
+               name: ((.name // null) | if type == "string" then .[0:200] else null end),
+               version: ((.version // null) | if type == "string" then .[0:200] else null end),
+               check: "purl", field: "purl", original: "-", candidates: [], basis: "none", basis_ko: "없음",
+               confidence: "none",
+               note: "The root of an input SBOM of a --merge (bomlens:layerRoot). It is left out of the PURL rows only in the merge that wrote it; here it is a package. Ask the supplier to give the root of each input SBOM a purl and a version and merge again, or to submit the input SBOMs one by one.",
+               note_ko: "--merge 입력 SBOM의 루트(bomlens:layerRoot)입니다. 이 항목은 이 항목을 만든 병합 실행에서만 PURL 항목에서 제외되고, 여기서는 패키지로 읽힙니다. 입력 SBOM마다 루트에 purl과 버전을 넣어 다시 병합하거나, 입력 SBOM을 하나씩 제출해 달라고 공급사에 요청합니다."} ]' "$SBOM" 2>/dev/null) || sug='[]'
+    [ -n "$sug" ] || sug='[]'
+    if [ "$(printf '%s' "$sug" | jq 'length' 2>/dev/null)" != "0" ]; then
+        SUGGESTIONS=$(printf '%s\n%s' "$SUGGESTIONS" "$sug" | jq -cs 'add')
+        echo "[validate] NOTE: $(printf '%s' "$sug" | jq 'length') component(s) without a purl are roots of the input SBOMs of a --merge (bomlens:layerRoot). Only that merge leaves them out of the PURL rows; here they are packages. See the suggested fixes."
+    fi
+}
+
+# --------------------------------------------------------
 # Compute checks for the detected format.
 # --------------------------------------------------------
 case "$FORMAT" in
@@ -1672,7 +1781,7 @@ case "$FORMAT" in
         # the marker the dataset collectors stamp, so an ordinary SBOM that happens
         # to carry a `data` component is not swept in.
         IS_AI=false
-        if jq -e '([.metadata.component // empty] + [.components[]?])
+        if jq -e '([.metadata | objects | .component | objects] + [.components[]?])
                   | map(select(.type == "machine-learning-model"
                                or (.type == "data"
                                    and ((.properties // [])
@@ -1710,6 +1819,7 @@ case "$FORMAT" in
             echo "[validate] added the 2026 SBOM minimum-element checks"
         fi
         add_semantic_checks cdx
+        add_layer_root_hints
         add_bsi_checks
         ;;
     SPDX-JSON)     CHECKS=$(spdx_json_checks); SIGNAL=$(spdx_json_signal); add_semantic_checks spdx-json ;;
@@ -2016,7 +2126,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
     if FILE_ROW=$(jq -c --arg file "$SBOM_FILE_NAME" '
         def safe: gsub("[^A-Za-z0-9.-]"; "_") | gsub("_+"; "_") | ltrimstr("_") | rtrimstr("_");
         def s: if . == null then "" else tostring end;
-        (.metadata.component // {}) as $top
+        ((.metadata | objects | .component | objects) // {}) as $top
         | ($top.name | s) as $n | ($top.version | s) as $v
         | ([ $file | capture("^(?<name>.+)_(?<version>[^_]*[0-9][^_]*)_[^_]*$")? ] | first) as $exp
         | if $exp == null then
@@ -2479,6 +2589,11 @@ if [ "${IS_AI:-false}" != true ] && printf '%s' "$SIGNAL" | jq -e 'has("software
                | select(type == "string") | gsub("\\p{Cc}"; " ") | .[0:200] | "emptyManifests\t\(.)"' "$SBOM" 2>/dev/null | head -n 1
         printf '%s' "$PIPELINE_STEPS_FAILED" | jq -r --argjson more "${PIPELINE_STEPS_FAILED_MORE:-0}" '
             if length > 0 then "failedSteps\t\(map(gsub("\\p{Cc}"; " ") | .[0:100]) | join(", "))\(if $more > 0 then " (and \($more) more)" else "" end)" else empty end' 2>/dev/null
+        # The licence share is over what the licence coverage measures, which
+        # keeps the roots of a merge that the component count leaves out, so
+        # its total is written beside it, and so is whether the result is empty.
+        printf '%s' "$SIGNAL" | jq -r '"licenseTotal\t\(.licenseCoverage.total // .softwareComponentCount)",
+            "empty\t\(if (.emptyResult | type) == "boolean" then .emptyResult else (.softwareComponentCount == 0) end)"'
         # What the component count is made of. A scan of an image lists OS packages
         # next to libraries, and a firmware scan lists files; without the split the
         # same project reads as 15 in one report and 96 in another.
@@ -2533,7 +2648,7 @@ RESULT_WORD="$(printf '%s' "$RESULT_UP" | cut -c1)$(printf '%s' "$RESULT_UP" | c
 PROJECT_ESC=$(printf '%s' "$PROJECT" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
 # Header link: an AI SBOM carries the model's own page as an external reference, so
 # the project name can point at it. A plain dependency SBOM has none — stays text.
-MODEL_URL=$(jq -r '[([.metadata.component // empty] + [.components[]?])[]
+MODEL_URL=$(jq -r '[([.metadata | objects | .component | objects] + [.components[]?])[]
     | select(.type=="machine-learning-model")
     | .externalReferences[]? | select(.type=="website") | .url
     | select(type=="string" and startswith("https://"))] | .[0] // empty' "$SBOM" 2>/dev/null || true)

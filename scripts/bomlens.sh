@@ -5209,11 +5209,13 @@ rm -f "$SUMMARY_BUF" "$SUMMARY_ERR"
 # it prints nothing.
 if [ -f "$SUMMARY_RESULT_FILE" ]; then
     sum_complete=""; sum_complete_reasons=""; sum_complete_fix=""
-    sum_components=""; sum_licensed=""; sum_license_pct=""; sum_purl_pct=""; sum_reduced=""; sum_failed=""; sum_empty_manifests=""; sum_basis=""
+    sum_components=""; sum_licensed=""; sum_license_total=""; sum_empty=""; sum_license_pct=""; sum_purl_pct=""; sum_reduced=""; sum_failed=""; sum_empty_manifests=""; sum_basis=""
     while IFS=$'\t' read -r sum_key sum_val; do
         case "$sum_key" in
             components)     sum_components="$sum_val" ;;
             licensed)       sum_licensed="$sum_val" ;;
+            licenseTotal)   sum_license_total="$sum_val" ;;
+            empty)          sum_empty="$sum_val" ;;
             licensePercent) sum_license_pct="$sum_val" ;;
             purlPercent)    sum_purl_pct="$sum_val" ;;
             basis)          sum_basis="$sum_val" ;;
@@ -5231,7 +5233,12 @@ if [ -f "$SUMMARY_RESULT_FILE" ]; then
     case "$sum_components" in
         ''|*[!0-9]*) ;;
         *)
-            if [ "$sum_components" -eq 0 ]; then
+            if [ "$sum_components" -eq 0 ] && [ "$sum_empty" = false ] && [ "$MODE" = "MERGE" ]; then
+                # Only the roots a merge keeps for its inputs are listed: they
+                # stand for the inputs and are not counted as components.
+                printf '  %-12s %s\n' "Components:" "0 identified beside the roots of the merged SBOMs"
+                log_warn "The merged SBOMs list no software besides their own roots. Read ${LOG_REF}."
+            elif [ "$sum_components" -eq 0 ]; then
                 printf '  %-12s %s\n' "Components:" "0 identified"
                 case ",${sum_complete_reasons}," in
                     *,only-excluded-dependencies,*)
@@ -5244,7 +5251,23 @@ if [ -f "$SUMMARY_RESULT_FILE" ]; then
                 case "$sum_purl_pct" in ''|-|*[!0-9]*) ;; *) sum_detail="purl on ${sum_purl_pct}%" ;; esac
                 case "$sum_license_pct" in
                     ''|-|*[!0-9]*) ;;
-                    *) sum_detail="${sum_detail:+$sum_detail, }license declared on ${sum_license_pct}% (${sum_licensed:-0} of ${sum_components})" ;;
+                    *)
+                        # In a merge the licence share also covers the root kept for
+                        # each input, which the component count leaves out, and in
+                        # a received image or firmware SBOM its scanned artifact.
+                        sum_lic_of="${sum_licensed:-0} of ${sum_license_total:-$sum_components}"
+                        case "$sum_license_total" in
+                            ''|*[!0-9]*) ;;
+                            *) if [ "$MODE" = "MERGE" ] && [ "$sum_license_total" -gt "$sum_components" ]; then
+                                   sum_roots=$((sum_license_total - sum_components))
+                                   if [ "$sum_roots" -eq 1 ]; then sum_lic_of="$sum_lic_of, counting the merged SBOM root"
+                                   else sum_lic_of="$sum_lic_of, counting the $sum_roots merged SBOM roots"; fi
+                               elif [ "$sum_license_total" -eq $((sum_components + 1)) ]; then
+                                   # A received image or firmware SBOM: its scanned artifact.
+                                   sum_lic_of="$sum_lic_of, counting the scanned artifact"
+                               fi ;;
+                        esac
+                        sum_detail="${sum_detail:+$sum_detail, }license declared on ${sum_license_pct}% (${sum_lic_of})" ;;
                 esac
                 printf '  %-12s %s\n' "Components:" "${sum_components} identified${sum_detail:+ ($sum_detail)}"
                 if [ -n "$sum_basis" ]; then printf '  %-12s %s\n' "" "counted: ${sum_basis}"; fi
