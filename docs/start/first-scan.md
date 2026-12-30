@@ -66,7 +66,7 @@ Then, from that same `~/bomlens` folder, with the Docker engine running (`bash s
 
 This produces a CycloneDX SBOM, an open-source notice, a security report, a risk report and an SPDX copy named `MyApp_1.0.0_…`, all in a `MyApp_1.0.0/` subfolder of the folder you ran it from, here `~/bomlens/MyApp_1.0.0/`. The command line writes to the current directory (change it with `--output-dir`), unlike the desktop app and the web UI.
 
-On Windows without WSL, unzip `bomlens-cli-windows.zip`, make sure Git for Windows is installed, open PowerShell or Command Prompt in the unzipped folder and run the same options with `scripts\bomlens.bat`. You do not open Git Bash yourself; the script finds it. Docker must be running first.
+On Windows without WSL, unzip `bomlens-cli-windows.zip`, make sure Git for Windows is installed, open PowerShell or Command Prompt in the unzipped folder and run the same options with `scripts\bomlens.bat`. You do not open Git Bash yourself; the script finds it, and `scripts\check-setup.bat` shows whether it is found. Docker must be running first.
 
 ```powershell
 scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only

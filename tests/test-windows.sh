@@ -2884,14 +2884,21 @@ fi
 # then kept only when exact; the Android command names the local folder.
 if [ -f "$CHECK_BAT" ]; then
   _csb=$(tr -d '\r' < "$CHECK_BAT")
-  { printf '%s\n' "$_csb" | grep -qF '/C:" %DOCKER_IMAGE%"'"'"') do call :img_line' \
-    && ! printf '%s\n' "$_csb" | grep -qF '%DOCKER_IMAGE%$' \
-    && printf '%s\n' "$_csb" | grep -qF 'if /I "%IMG_REF%"=="%DOCKER_IMAGE%" goto :img_count'; } \
+  { grep -qF '/C:" %DOCKER_IMAGE%"'"'"') do call :img_line' <<< "$_csb" \
+    && ! grep -qF '%DOCKER_IMAGE%$' <<< "$_csb" \
+    && grep -qF 'if /I "%IMG_REF%"=="%DOCKER_IMAGE%" goto :img_count' <<< "$_csb"; } \
     && pass "check-setup.bat lists the scanner image in the size list by its exact name, without an end-of-line anchor" \
     || fail "check-setup.bat scanner image size filter"
-  printf '%s\n' "$_csb" | grep -qF 'if exist "%~dp0..\docker\android\Dockerfile" for %%I in ("%~dp0..\docker\android") do set "ANDROID_CTX="%%~fI""' \
+  grep -qF 'if exist "%~dp0..\docker\android\Dockerfile" for %%I in ("%~dp0..\docker\android") do set "ANDROID_CTX="%%~fI""' <<< "$_csb" \
     && pass "check-setup.bat names the local docker/android folder when it is there" \
     || fail "check-setup.bat local Android build folder"
+  # check-setup.bat must find the bash that bomlens.bat runs: the same search,
+  # line for line.
+  _gb_scan=$(tr -d '\r' < "$SCAN_BAT" | awk '/^set "BASH_EXE="$/{on=1} /^    echo \[ERROR\] Git Bash not found/{exit} on' | sed '$d' | sed '/^$/d')
+  _gb_check=$(printf '%s\n' "$_csb" | awk '/^REM --- same as bomlens.bat: end/{exit} on; /^REM --- same as bomlens.bat: begin/{on=1}' | sed '/^$/d')
+  { [ -n "$_gb_check" ] && [ "$_gb_check" = "$_gb_scan" ]; } \
+    && pass "check-setup.bat looks for Git Bash exactly as bomlens.bat does" \
+    || fail "check-setup.bat Git Bash search differs from bomlens.bat"
 fi
 # shownpath in bomlens.sh (Git Bash branch): the long form of a short (8.3)
 # name when cygpath has -l, the plain Windows form when it does not.

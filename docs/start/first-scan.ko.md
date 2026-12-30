@@ -66,7 +66,7 @@ curl -fsSL https://github.com/sktelecom/bomlens/releases/latest/download/bomlens
 
 명령을 실행한 폴더 아래 `MyApp_1.0.0/` 하위 폴더(여기서는 `~/bomlens/MyApp_1.0.0/`)에 CycloneDX SBOM, 오픈소스 고지문, 보안 보고서, 위험 보고서, SPDX 사본이 `MyApp_1.0.0_…` 이름으로 생깁니다. 데스크톱 앱과 웹 UI와 달리 명령줄은 현재 디렉터리에 저장합니다(`--output-dir`로 바꿉니다).
 
-WSL 없이 Windows에서 쓴다면 `bomlens-cli-windows.zip`의 압축을 풀고 Git for Windows가 설치되어 있는지 확인한 뒤, 압축을 푼 폴더에서 PowerShell이나 명령 프롬프트를 열어 같은 옵션을 `scripts\bomlens.bat`로 실행합니다. Git Bash를 직접 열 필요는 없고 스크립트가 알아서 찾습니다. Docker는 미리 실행 중이어야 합니다.
+WSL 없이 Windows에서 쓴다면 `bomlens-cli-windows.zip`의 압축을 풀고 Git for Windows가 설치되어 있는지 확인한 뒤, 압축을 푼 폴더에서 PowerShell이나 명령 프롬프트를 열어 같은 옵션을 `scripts\bomlens.bat`로 실행합니다. Git Bash를 직접 열 필요는 없고 스크립트가 알아서 찾습니다. 찾을 수 있는지는 `scripts\check-setup.bat`으로 확인합니다. Docker는 미리 실행 중이어야 합니다.
 
 ```powershell
 scripts\bomlens.bat --project MyApp --version 1.0.0 --target examples/nodejs --all --generate-only
