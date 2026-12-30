@@ -37,12 +37,16 @@ TMP="$(mktemp)"
 # array. Apply this first so every later step receives an array.
 NULL_FIX='(.components) |= (if type=="array" then . else [] end)'
 
-# Always, first: a received document whose metadata, root component or an entry
-# of a components array is not an object has that value left out
-# (received-shape.jq), so every later step reads objects there. A well-formed
-# document is unchanged.
+# Always, first: a value of a received document without the CycloneDX shape
+# (a metadata, root component or components entry that is not an object, or a
+# properties, licenses or hashes value that is not a list of objects) is left
+# out (received-shape.jq), so every later step reads objects and lists there.
+# The log names each value and where it was. A well-formed document is
+# unchanged.
 SHAPE_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
 "
+SHAPE_NOTE="$(jq -r "$SHAPE_DEF"'shape_note' "$SBOM" 2>/dev/null)" || SHAPE_NOTE=""
+[ -z "$SHAPE_NOTE" ] || echo "[normalize] WARN: $SHAPE_NOTE" >&2
 
 # Always: take the user and password out of a URL in any string of the SBOM
 # (scheme://user:password@host/ becomes scheme://host/). A lock file or a

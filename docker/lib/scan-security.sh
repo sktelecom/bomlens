@@ -36,10 +36,11 @@ if ! command -v trivy >/dev/null 2>&1; then
     exit 0
 fi
 
-# A received document whose metadata, root component or an entry of a
-# components array is not an object is read with that value missing
-# (received-shape.jq): every step below reads objects there. The delivered SBOM
-# is not changed.
+# A value of a received document without the CycloneDX shape (a metadata,
+# root component or components entry that is not an object, or a properties,
+# licenses or hashes value that is not a list of objects) is read as missing
+# (received-shape.jq): every step below reads objects and lists there. The
+# delivered SBOM is not changed.
 SHAPE_FREE=""
 SHAPE_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
 "
@@ -47,6 +48,7 @@ if jq -e "$SHAPE_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
     SHAPE_FREE="$(mktemp)"
     trap 'rm -f "${SHAPE_FREE:-}"' EXIT
     if jq "$SHAPE_DEF"'shape_view' "$SBOM" > "$SHAPE_FREE" 2>/dev/null; then
+        echo "[security] WARN: $(jq -r "$SHAPE_DEF"'shape_note' "$SBOM" 2>/dev/null)" >&2
         SBOM="$SHAPE_FREE"
     else
         rm -f "$SHAPE_FREE"; SHAPE_FREE=""

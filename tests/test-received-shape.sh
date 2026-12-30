@@ -31,7 +31,8 @@ fail() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL +
 command -v jq >/dev/null 2>&1 || { echo "[ERROR] jq is required"; exit 1; }
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# Only this run's own folder is removed.
+trap 'case "$WORK" in "${TMPDIR:-/tmp}"/tmp.*|/tmp/tmp.*) rm -rf -- "$WORK" ;; esac' EXIT
 
 # Every jq call goes through this stand-in, which writes what jq printed on
 # stderr to $JQ_ERRLOG and passes it on.
@@ -47,6 +48,20 @@ exit \$rc
 STANDIN
 chmod +x "$WORK/bin/jq"
 export PATH="$WORK/bin:$PATH"
+
+# <conformance.json> <label> <status> <path>...: the document-shape row has
+# <status> and names every <path>.
+shape_row() {
+    local f="$1" label="$2" want="$3" got
+    shift 3
+    got="$(jq -r '.checks[]? | select(.id == "document-shape") | .status' "$f" 2>/dev/null)"
+    if [ "$got" = "$want" ] && jq -e '[.checks[] | select(.id == "document-shape") | .missing[]] as $m
+            | all($ARGS.positional[]; . as $p | $m | index($p) != null)' "$f" --args "$@" < /dev/null >/dev/null 2>&1; then
+        pass "$label: the document-shape row is $want and names $*"
+    else
+        fail "$label: the document-shape row is $want and names $*" "$(jq -c '.checks[]? | select(.id == "document-shape")' "$f" 2>&1)"
+    fi
+}
 
 # <log> <label>: passes when the steps that wrote to <log> hit no jq error.
 no_jq_error() {
@@ -110,14 +125,39 @@ for row in timestamp tools; do
     fi
 done
 
+shape_row "$WORK/meta-string/meta-string_1_conformance.json" meta-string warn metadata
+if jq -e '.checks[] | select(.id == "top-component") | .detail | test("metadata is not an object")' "$WORK/meta-string/meta-string_1_conformance.json" >/dev/null 2>&1; then
+    pass "meta-string: the top-component row says metadata is not an object"
+else
+    fail "meta-string: the top-component row says metadata is not an object"
+fi
+if grep -q 'WARN: 1 value without the CycloneDX shape left out: metadata (not an object); at metadata' "$WORK/meta-string/validate.log"; then
+    pass "meta-string: the conformance check says what it left out"
+else
+    fail "meta-string: the conformance check says what it left out" "$(grep WARN "$WORK/meta-string/validate.log")"
+fi
+
 echo "== metadata.component is a string =="
 run_steps root-string "$DOC_ROOT"
 check_common root-string
+
+shape_row "$WORK/root-string/root-string_1_conformance.json" root-string warn metadata.component
+if jq -e '.checks[] | select(.id == "top-component") | .detail | test("metadata.component is not an object")' "$WORK/root-string/root-string_1_conformance.json" >/dev/null 2>&1; then
+    pass "root-string: the top-component row says metadata.component is not an object"
+else
+    fail "root-string: the top-component row says metadata.component is not an object"
+fi
 
 echo "== a components entry is a string =="
 run_steps entry-string "$DOC_ENTRY"
 check_common entry-string
 E="$WORK/entry-string/entry-string_1"
+shape_row "${E}_conformance.json" entry-string warn components[0] metadata.component 'components[4].components[0]'
+if grep -q 'WARN: 3 values without the CycloneDX shape left out: metadata.component (not an object), 2 components entries (not an object); at metadata.component, components\[0\], components\[4\].components\[0\]' "$WORK/entry-string/validate.log"; then
+    pass "entry-string: the conformance check names the count and the positions"
+else
+    fail "entry-string: the conformance check names the count and the positions" "$(grep WARN "$WORK/entry-string/validate.log")"
+fi
 if jq -e '[.checks[]?.id | select(startswith("g7-"))] | length > 0' "${E}_conformance.json" >/dev/null 2>&1; then
     pass "entry-string: the G7 rows are added for the model"
 else
@@ -285,10 +325,87 @@ else
         else
             fail "$1, ANALYZE: the top-component row fails"
         fi
+        # An AI SBOM is checked again from the converted SBOM, which normalize
+        # cleaned; the row still reads the document as received.
+        shape_row "$d/demo_1.0_conformance.json" "$1, ANALYZE" warn "$3"
+        # The step that leaves the value out says so: normalize, or the
+        # conformance check for a metadata the status marks replaced before it.
+        if grep "^\[$4\] WARN: .* left out: " "$d.log" | grep -qF "$3"; then
+            pass "$1, ANALYZE: $4 says what it left out"
+        else
+            fail "$1, ANALYZE: $4 says what it left out" "$(grep 'WARN' "$d.log" | head -3)"
+        fi
     }
-    run_analyze meta-string "$DOC_META"
-    run_analyze root-string "$DOC_ROOT"
-    run_analyze entry-string "$DOC_ENTRY"
+    run_analyze meta-string "$DOC_META" metadata validate
+    run_analyze root-string "$DOC_ROOT" metadata.component normalize
+    run_analyze entry-string "$DOC_ENTRY" 'components[0]' normalize
+fi
+
+echo "== a valid root and only string entries, under skt-submission =="
+d="$WORK/only-strings"
+mkdir -p "$d"
+export JQ_ERRLOG="$d/jq-errors.log"
+printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":[{"name":"t","version":"1"}],"component":{"type":"application","name":"demo","version":"1.0","bom-ref":"demo"}},"components":["x","y"]}' > "$d/in.json"
+CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$d/in.json" "$d/skt" demo > "$d/skt.log" 2>&1
+CONFORMANCE_PROFILE=default bash "$LIB/validate-sbom.sh" "$d/in.json" "$d/def" demo > "$d/def.log" 2>&1
+no_jq_error "$d/jq-errors.log" "only-strings"
+if [ "$(jq -r '.result' "$d/skt_conformance.json" 2>/dev/null)" = "fail" ]; then
+    pass "only-strings: the submission does not pass under skt-submission"
+else
+    fail "only-strings: the submission does not pass under skt-submission" "$(jq -c '{result}' "$d/skt_conformance.json" 2>&1)"
+fi
+shape_row "$d/skt_conformance.json" "only-strings, skt-submission" fail 'components[0]' 'components[1]'
+if jq -e '.checks[] | select(.id == "document-shape") | .required == true' "$d/skt_conformance.json" >/dev/null 2>&1 \
+   && jq -e '.checks[] | select(.id == "document-shape") | .required == false' "$d/def_conformance.json" >/dev/null 2>&1; then
+    pass "only-strings: document-shape is required under skt-submission only"
+else
+    fail "only-strings: document-shape is required under skt-submission only"
+fi
+shape_row "$d/def_conformance.json" "only-strings, default" warn 'components[0]' 'components[1]'
+
+echo "== properties, licenses and hashes that are not lists of objects =="
+VALID='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":[{"name":"t","version":"1"}],"component":{"type":"application","name":"demo","version":"1.0"}},"components":[{"type":"library","name":"liba","version":"1.0","purl":"pkg:npm/liba@1.0"}]}'
+i=0
+for case in '.components[0].properties="p"|components[0].properties' \
+            '.metadata.properties="p"|metadata.properties' \
+            '.metadata.component.properties="p"|metadata.component.properties' \
+            '.components[0].licenses="l"|components[0].licenses' \
+            '.metadata.component.licenses={}|metadata.component.licenses' \
+            '.components[0].hashes="h"|components[0].hashes' \
+            '.components[0].properties=["s"]|components[0].properties[0]'; do
+    i=$((i + 1))
+    expr="${case%%|*}"; at="${case#*|}"
+    d="$WORK/field-$i"
+    mkdir -p "$d"
+    export JQ_ERRLOG="$d/jq-errors.log"
+    printf '%s\n' "$VALID" | "$REAL_JQ" "$expr" > "$d/in.json"
+    cp "$d/in.json" "$d/norm.json"
+    vrc=0; nrc=0
+    CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$d/in.json" "$d/v" demo > "$d/v.log" 2>&1 || vrc=$?
+    bash "$LIB/normalize-sbom.sh" "$d/norm.json" > "$d/n.log" 2>&1 || nrc=$?
+    no_jq_error "$d/jq-errors.log" "$at"
+    if [ "$vrc" -eq 0 ] && [ "$nrc" -eq 0 ]; then
+        pass "$at: the conformance check and normalize exit 0"
+    else
+        fail "$at: the conformance check and normalize exit 0" "validate=$vrc normalize=$nrc"
+    fi
+    shape_row "$d/v_conformance.json" "$at" fail "$at"
+    if grep -qF "WARN: 1 value without the CycloneDX shape left out: 1 properties, licenses or hashes value (not a list of objects); at $at" "$d/n.log"; then
+        pass "$at: normalize names the value"
+    else
+        fail "$at: normalize names the value" "$(grep WARN "$d/n.log")"
+    fi
+done
+
+echo "== the metadata stamps say what they left out =="
+d="$WORK/stamp-note"
+mkdir -p "$d"
+printf '%s\n' "$DOC_ENTRY" > "$d/s.json"
+bash "$LIB/stamp-metadata.sh" "$d/s.json" demo 1.0 > "$d/s.log" 2>&1
+if grep -q '\[stamp\] WARN: 3 values without the CycloneDX shape left out: .*; at metadata.component, components\[0\], components\[4\].components\[0\]' "$d/s.log"; then
+    pass "stamp-metadata.sh names the count and the positions"
+else
+    fail "stamp-metadata.sh names the count and the positions" "$(grep WARN "$d/s.log")"
 fi
 
 echo ""

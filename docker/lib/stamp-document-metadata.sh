@@ -47,15 +47,18 @@ if ! jq empty "$SBOM" 2>/dev/null; then
     exit 1
 fi
 
-# A metadata, root component or entry of a components array that is not an
-# object is left out first (received-shape.jq), so the steps below read and
-# write objects there. A well-formed SBOM is not touched.
+# A value without the CycloneDX shape (a metadata, root component or
+# components entry that is not an object, or a properties, licenses or hashes
+# value that is not a list of objects) is left out first (received-shape.jq),
+# so the steps below read and write objects and lists there. The log names
+# each value and where it was. A well-formed SBOM is not touched.
 SHAPE_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
 "
 if jq -e "$SHAPE_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
+    _shape_note="$(jq -r "$SHAPE_DEF"'shape_note' "$SBOM" 2>/dev/null)" || _shape_note=""
     if jq "$SHAPE_DEF"'shape_view' "$SBOM" > "$SBOM.shape.tmp" 2>/dev/null; then
         mv "$SBOM.shape.tmp" "$SBOM"
-        echo "[docmeta] WARN: a metadata, metadata.component or components entry is not an object; it is left out" >&2
+        echo "[docmeta] WARN: $_shape_note" >&2
     else
         rm -f "$SBOM.shape.tmp"
     fi
