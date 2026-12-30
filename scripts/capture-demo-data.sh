@@ -218,21 +218,26 @@ PY
     (cd "$DEST/files" && zip -qr "$run.zip" "$run")
 
     # Keep the listings honest about what was copied: a name left in results[]
-    # would render a download link to a file that is not there. The same pass
+    # would render a download link to a file that is not there. Every name is
+    # checked against the copied folder, so whatever the steps above left out
+    # (Markdown reports, engine results, the file-content snapshot) drops out
+    # of the listings as well. The same pass
     # shortens the capture machine's home directory to `~` in the provenance
     # path, which the Overview prints — publishing an absolute path would leak
     # the operator's username for no benefit to the reader.
-    HOME="$HOME" python3 - "$DEST/scan-$run.json" "$DEST/results-$run.json" <<'PY'
+    HOME="$HOME" python3 - "$DEST/scan-$run.json" "$DEST/results-$run.json" "$DEST/files/$run" <<'PY'
 import json, os, sys
 
-def drop_markdown(results):
-    return [r for r in results if not r.get("name", "").endswith(".md")]
-
-scan_path, results_path = sys.argv[1], sys.argv[2]
+scan_path, results_path, files_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 home = os.environ.get("HOME", "")
 
+def drop_missing(results):
+    return [r for r in results
+            if os.path.basename(r.get("name", "")) == r.get("name", "") != ""
+            and os.path.isfile(os.path.join(files_dir, r["name"]))]
+
 scan = json.load(open(scan_path))
-scan["results"] = drop_markdown(scan.get("results", []))
+scan["results"] = drop_missing(scan.get("results", []))
 cfg = scan.get("scanConfig")
 if isinstance(cfg, dict) and home:
     label = cfg.get("sourceLabel") or ""
@@ -240,9 +245,12 @@ if isinstance(cfg, dict) and home:
         cfg["sourceLabel"] = "~" + label[len(home):]
 json.dump(scan, open(scan_path, "w"))
 
-json.dump(drop_markdown(json.load(open(results_path))), open(results_path, "w"))
+json.dump(drop_missing(json.load(open(results_path))), open(results_path, "w"))
 PY
 done
+
+# Fail the capture rather than publish a listing that names a missing file.
+bash "$ROOT/scripts/check-demo-data.sh" "$DEST"
 
 echo "[INFO] wrote $DEST ($(du -sh "$DEST" | cut -f1))"
 echo "[INFO] build the demo bundle with:"

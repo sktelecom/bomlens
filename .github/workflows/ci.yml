@@ -1326,6 +1326,11 @@ jobs:
       - name: Check artifact registry sync
         run: bash scripts/check-artifact-registry-sync.sh
 
+      # The read-only demo offers every name in its captured listings as a
+      # download; a name with no file in docs/demo/data/files is a 404 link.
+      - name: Check the demo data listings
+        run: bash scripts/check-demo-data.sh
+
       # Renovate bumps docker/Dockerfile's tool-version ARGs on its own
       # schedule; nothing else forces the Docker image reference to follow.
       - name: Check Docker image version documentation coverage
