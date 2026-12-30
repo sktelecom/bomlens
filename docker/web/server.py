@@ -1942,7 +1942,7 @@ def _sound_components(data):
     # What sits inside a source project is counted and listed too.
     top = {id(c) for c in comps}
     lifted = [c for c in _source_packages(comps) if id(c) not in top] \
-        if any(_is_source_project(c) for c in comps) else []
+        if any(_is_source_project(c) for c in comps) or _has_layers(comps) else []
     for c in [root] + comps + lifted:
         for key in _COMPONENT_TEXT:
             v = c.get(key)
@@ -2781,8 +2781,10 @@ def _scope_index(data):
             if set(roots) == comp_refs:
                 return {}, False
     # The projects of a multi-ecosystem source tree and their modules stand
-    # between the product root and the packages, as the scan target does: what
-    # each of them depends on is a direct dependency.
+    # between the product root and the packages, as the scan target does, and
+    # so do the input roots and scan targets of a merge: what each of them
+    # depends on is a direct dependency. One seen set, so each part is
+    # expanded once however many routes lead to it.
     parts = _project_root_refs(data)
     if parts:
         expanded, seen, stack = {}, set(), list(reversed(roots))
@@ -2891,8 +2893,12 @@ def _scan_targets(data):
     package cannot be hidden by marking it. A scan writes one; a merge of
     several scans carries one per input, and every one is left out."""
     # Read after the projects of a source tree are set aside (_source_packages),
-    # so an artifact nested in one counts as validate-sbom.sh counts it.
-    return [c for c in _source_packages(_as_dict(data).get("components")) if _is_scan_target(c)]
+    # so an artifact nested in one counts as validate-sbom.sh counts it. In a
+    # merge the targets are parts themselves, found at any depth.
+    comps = _as_dict(data).get("components")
+    if _has_layers(comps):
+        return [c for c in _parts(comps, False, True) if _is_scan_target(c)]
+    return [c for c in _source_packages(comps) if _is_scan_target(c)]
 
 
 def _is_scan_target(c):
@@ -2913,44 +2919,84 @@ def _is_source_project(c):
     )
 
 
-def _is_part(c, in_part):
-    """A source project, or inside one a module of it (an application nested in
-    it, as a Maven or Gradle build writes them). The rule of
-    docker/lib/validate-sbom.sh and introduced-by.jq."""
+_LAYER_ROOT_TYPES = ("application", "container", "firmware", "device", "platform")
+
+
+def _is_layer_root(c):
+    """The root a merge kept for one of its inputs (bomlens:layerRoot,
+    merge-layers.py): the scanned application, image, firmware or device. Only
+    those types, so a library or a model cannot be taken out of the counts by
+    marking it (sp_is_layer_root in docker/lib/source-project.jq)."""
+    return isinstance(c, dict) and c.get("type") in _LAYER_ROOT_TYPES and any(
+        p.get("name") == "bomlens:layerRoot" and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
+
+
+def _has_layers(comps):
+    """Whether a component list holds a layer root at any depth: the document
+    is a merge into a product (sp_has_layers)."""
+    stack = list(_dicts(comps))
+    while stack:
+        c = stack.pop()
+        if _is_layer_root(c):
+            return True
+        stack.extend(_dicts(c.get("components")))
+    return False
+
+
+def _is_module_parent(c, in_part):
+    """A source project, or inside one an application nested in it: what holds
+    modules."""
     return _is_source_project(c) or (in_part and isinstance(c, dict) and c.get("type") == "application")
 
 
-def _parts(comps, in_part=False):
-    """Every source project and module of one (_is_part), at any depth."""
+def _is_part(c, in_part, layers=False):
+    """A source project, or inside one a module of it (an application nested in
+    it, as a Maven or Gradle build writes them); in a merge ($layers), a layer
+    root or a scan target too. The rule of docker/lib/validate-sbom.sh and
+    introduced-by.jq (sp_is_part)."""
+    return _is_module_parent(c, in_part) or (layers and (_is_layer_root(c) or _is_scan_target(c)))
+
+
+def _parts(comps, in_part=False, layers=None):
+    """Every part (_is_part) in a component list, at any depth. Whether the
+    merge parts count is read from the list when not given."""
+    if layers is None:
+        layers = _has_layers(comps)
     for c in _dicts(comps):
-        part = _is_part(c, in_part)
-        if part:
+        if _is_part(c, in_part, layers):
             yield c
-        yield from _parts(c.get("components"), part)
+            yield from _parts(c.get("components"), _is_module_parent(c, in_part), layers)
+        else:
+            yield from _parts(c.get("components"), False, layers)
 
 
 def _project_root_refs(data):
-    """The bom-refs of the source projects and their modules (_parts)."""
+    """The bom-refs of the parts of the product (_parts): source projects and
+    their modules, and in a merge the input roots and scan targets."""
     return {
         c["bom-ref"] for c in _parts(_as_dict(data).get("components"))
         if isinstance(c.get("bom-ref"), str)
     }
 
 
-def _source_packages(comps, in_part=False):
-    """The component list as the package counts read it: a source project and
-    its modules are not packages, so each is replaced by what is nested in it,
-    at any depth (sp_flat in docker/lib/source-project.jq, which validate-sbom.sh
-    and the closing summary read it with). A component that is not a part keeps
-    its place; when parts are nested in it, a copy of it holds the list read
-    the same way. A list without a source project comes back with the same
+def _source_packages(comps, in_part=False, layers=None):
+    """The component list as the package counts read it: a part of the product
+    (_is_part) is not a package, so each is replaced by what is nested in it, at
+    any depth (sp_product_flat in docker/lib/source-project.jq, which
+    validate-sbom.sh and the closing summary read it with). A component that is
+    not a part keeps its place; when parts are nested in it, a copy of it holds
+    the list read the same way. A list without a part comes back with the same
     components."""
+    if layers is None:
+        layers = _has_layers(comps)
     out = []
     for c in _dicts(comps):
-        if _is_part(c, in_part):
-            out.extend(_source_packages(c.get("components"), True))
-        elif any(True for _ in _parts(c.get("components"))):
-            out.append(dict(c, components=_source_packages(c.get("components"))))
+        if _is_part(c, in_part, layers):
+            out.extend(_source_packages(c.get("components"), _is_module_parent(c, in_part), layers))
+        elif any(True for _ in _parts(c.get("components"), False, layers)):
+            out.append(dict(c, components=_source_packages(c.get("components"), False, layers)))
         else:
             out.append(c)
     return out

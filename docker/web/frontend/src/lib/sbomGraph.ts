@@ -131,36 +131,88 @@ export function isSourceProject(c: RawComponent): boolean {
   );
 }
 
-/** A source project, or inside one a module of it (an application nested in
- *  it, as a Maven or Gradle build writes them). Same rule as the server's
- *  `_is_part` and docker/lib/validate-sbom.sh. */
-function isPart(c: RawComponent, inPart: boolean): boolean {
+const LAYER_ROOT_TYPES = new Set(["application", "container", "firmware", "device", "platform"]);
+
+/** The root a merge kept for one of its inputs (bomlens:layerRoot,
+ *  merge-layers.py): the scanned application, image, firmware or device. Only
+ *  those types, so a library or a model cannot be taken out of the counts by
+ *  marking it. Same rule as the server's `_is_layer_root`. */
+function isLayerRoot(c: RawComponent): boolean {
+  return (
+    !!c &&
+    typeof c.type === "string" &&
+    LAYER_ROOT_TYPES.has(c.type) &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => !!p && p.name === "bomlens:layerRoot" && p.value === "true")
+  );
+}
+
+/** Whether a component list holds a layer root at any depth: the document is
+ *  a merge into a product (the server's `_has_layers`). */
+function hasLayers(components: unknown): boolean {
+  const stack: unknown[] = Array.isArray(components) ? components.slice() : [];
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    if (isLayerRoot(c)) return true;
+    if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
+  }
+  return false;
+}
+
+/** A source project, or inside one an application nested in it: what holds
+ *  modules. */
+function isModuleParent(c: RawComponent, inPart: boolean): boolean {
   return isSourceProject(c) || (inPart && !!c && typeof c === "object" && c.type === "application");
 }
 
-/** Every source project and module of one, at any depth (the server's `_parts`). */
-function partsOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
+/** A source project, or inside one a module of it (an application nested in
+ *  it, as a Maven or Gradle build writes them); in a merge (`layers`), a layer
+ *  root or a scan target too. Same rule as the server's `_is_part` and
+ *  docker/lib/validate-sbom.sh. */
+function isPart(c: RawComponent, inPart: boolean, layers: boolean): boolean {
+  return isModuleParent(c, inPart) || (layers && (isLayerRoot(c) || isScanTarget(c)));
+}
+
+/** Every part of the product, at any depth (the server's `_parts`). Whether
+ *  the merge parts count is read from the list when not given. */
+function partsOf(
+  components: unknown,
+  inPart = false,
+  out: RawComponent[] = [],
+  layers: boolean = hasLayers(components),
+): RawComponent[] {
   if (!Array.isArray(components)) return out;
   for (const c of components as RawComponent[]) {
     if (!c || typeof c !== "object") continue;
-    const part = isPart(c, inPart);
-    if (part) out.push(c);
-    partsOf(c.components, part, out);
+    if (isPart(c, inPart, layers)) {
+      out.push(c);
+      partsOf(c.components, isModuleParent(c, inPart), out, layers);
+    } else {
+      partsOf(c.components, false, out, layers);
+    }
   }
   return out;
 }
 
-/** The component list as the package counts read it: a source project and its
- *  modules are replaced by what is nested in them, at any depth (the server's
- *  `_source_packages`, `sp_flat` in docker/lib/source-project.jq). A component
- *  that is not a part keeps its place; when parts are nested in it, a copy of it
- *  holds the list read the same way. A list without a source project keeps its
+/** The component list as the package counts read it: a part of the product is
+ *  replaced by what is nested in it, at any depth (the server's
+ *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq). A
+ *  component that is not a part keeps its place; when parts are nested in it, a
+ *  copy of it holds the list read the same way. A list without a part keeps its
  *  components. */
-function sourcePackagesOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
+function sourcePackagesOf(
+  components: unknown,
+  inPart = false,
+  out: RawComponent[] = [],
+  layers: boolean = hasLayers(components),
+): RawComponent[] {
   if (!Array.isArray(components)) return out;
   for (const c of components as RawComponent[]) {
-    if (c && typeof c === "object" && isPart(c, inPart)) sourcePackagesOf(c.components, true, out);
-    else if (c && typeof c === "object" && partsOf(c.components).length) out.push({ ...c, components: sourcePackagesOf(c.components) });
+    if (c && typeof c === "object" && isPart(c, inPart, layers))
+      sourcePackagesOf(c.components, isModuleParent(c, inPart), out, layers);
+    else if (c && typeof c === "object" && partsOf(c.components, false, [], layers).length)
+      out.push({ ...c, components: sourcePackagesOf(c.components, false, [], layers) });
     else out.push(c);
   }
   return out;
@@ -182,7 +234,10 @@ export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
 export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
   // Read after the projects of a source tree are set aside, as the server and
   // validate-sbom.sh read it: an artifact nested in one is found too.
-  const targets = sourcePackagesOf(components).filter(isScanTarget);
+  // In a merge the targets are parts themselves, found at any depth.
+  const targets = hasLayers(components)
+    ? partsOf(components, false, [], true).filter(isScanTarget)
+    : sourcePackagesOf(components).filter(isScanTarget);
   return targets.length === 1 ? targets[0] : undefined;
 }
 
@@ -329,9 +384,10 @@ export function parseSbomGraph(
     }
   }
   // The projects of a source tree and their modules stand between the product
-  // root and the packages, as the scan target does: what each of them depends
-  // on is a direct dependency (the server's `_scope_index` applies the
-  // same rule).
+  // root and the packages, as the scan target does, and so do the input roots
+  // and scan targets of a merge: what each of them depends on is a direct
+  // dependency (the server's `_scope_index` applies the same rule). One seen
+  // set, so each part is expanded once however many routes lead to it.
   if (projectRefs.size) {
     const expanded = new Set<string>();
     const seen = new Set<string>();

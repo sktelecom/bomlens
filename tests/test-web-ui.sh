@@ -4188,7 +4188,8 @@ echo "== source tree of two ecosystems: project roots are parts of the product =
 # 10 npm direct dependencies with 12 transitive each, plus flask and requests,
 # read as 12 direct, 120 transitive and 132 packages. The modules of a Maven
 # project in such a tree stay nested in it and are set aside with it, and what
-# they hold is counted. A merge (bomlens:layerRoot) reads as before.
+# they hold is counted. In a merge (bomlens:layerRoot) the input roots and
+# scan targets are parts too.
 mkdir -p "$OUT/mx_1.0" "$OUT/mxmvn_1.0" "$OUT/mxmerge_1.0"
 cat > "$WORK/mxmerge-a.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
@@ -4291,16 +4292,30 @@ assert rows["guava"] == "direct" and rows["shaded"] == "direct" and rows["idna"]
 assert scans["mxmvn_1.0"]["components"] == 5 and server._diag_sbom_facts("mxmvn_1.0")[0] == 5
 assert core not in server._dependent_counts(docs["mxmvn_1.0"])
 
-# merge-sbom.sh output reads as on origin/main: the input roots are listed
-# components and the direct dependencies, the images are not packages.
+# A merge of two image scans (merge-sbom.sh): the input roots and the images
+# under them are parts of the product, so what each image holds directly is a
+# direct dependency, and neither roots nor images are counted or listed.
 g = server.sbom_summary("mxmerge_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
-assert g["components"] == 6 and (g["directCount"], g["transitiveCount"]) == (2, 4), (g["components"], g["directCount"], g["transitiveCount"])
-assert rows["db"] == "direct" and rows["web"] == "direct" and rows["zlib"] == "transitive", rows
-assert scans["mxmerge_1.0"]["components"] == 6 and server._diag_sbom_facts("mxmerge_1.0")[0] == 6
+assert g["components"] == 4 and (g["directCount"], g["transitiveCount"]) == (2, 2), (g["components"], g["directCount"], g["transitiveCount"])
+assert sorted(rows) == ["libc6", "musl", "openssl", "zlib"], rows
+assert rows["openssl"] == "direct" and rows["zlib"] == "direct" and rows["libc6"] == "transitive", rows
+assert g["scanTarget"] is None, g["scanTarget"]
+assert scans["mxmerge_1.0"]["components"] == 4 and server._diag_sbom_facts("mxmerge_1.0")[0] == 4
+mdata = json.load(open(os.path.join(OUT, "mxmerge_1.0", "mxmerge_1.0_bom.json")))
+mscope, _ = server._scope_index(mdata)
+assert not {"bomlens-root:web@1.0", "bomlens-root:db@2.0", "pkg:oci/nginx@sha256%3Aabc"} & set(mscope), mscope
+assert "pkg:deb/debian/openssl@3.0" not in server._dependent_counts(mdata)
+# A library marked as a layer root is still a package.
+for c in mdata["components"]:
+    if c["name"] == "zlib":
+        c["properties"] = c.get("properties", []) + [{"name": "bomlens:layerRoot", "value": "true"}]
+with open(os.path.join(OUT, "mxmerge_1.0", "mxmerge_1.0_bom.json"), "w") as f:
+    json.dump(mdata, f)
+assert server.sbom_summary("mxmerge_1.0")["components"] == 4
 PY
 then
-    pass "source projects and their modules kept out of counts and rows, their children direct (12 direct, 120 transitive, 132); a merge reads as before"
+    pass "source projects and their modules kept out of counts and rows, their children direct (12 direct, 120 transitive, 132); in a merge the input roots and images are parts"
 else
     fail "SBOM with project roots summarized wrongly (see assertion above)"
 fi
@@ -4310,8 +4325,8 @@ rm -rf "$OUT/mx_1.0" "$OUT/mxmvn_1.0" "$OUT/mxmerge_1.0"
 # count (refresh_summary_counts): modules linked as 25 diamonds (each expanded
 # once, under a time limit), a source project nested in a library (the library
 # stays, the project is replaced by what it holds), and a merge whose input is a
-# multi-ecosystem source scan (its projects are parts of the product, its input
-# root reads as on origin/main).
+# multi-ecosystem source scan (its projects, the input roots and the image are
+# parts of the product), and a merge of two source scans.
 mkdir -p "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0"
 if SBOM_OUTPUT_DIR="$OUT" timeout 60 python3 - "$ROOT_DIR" "$WORK" <<'PY'
 import sys, os, json, subprocess
@@ -4410,17 +4425,42 @@ subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged, "mxs", "1.0"
                env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
 g = server.sbom_summary("mxs_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
-assert sorted(rows) == ["Flask", "X", "guava", "libc6", "openssl", "shaded", "web"], rows
-assert (g["directCount"], g["transitiveCount"]) == (2, 5) and rows["X"] == "direct" and rows["guava"] == "transitive", rows
-assert g["components"] == 7 and server._diag_sbom_facts("mxs_1.0")[0] == 7
-assert summary_count(merged) == 8  # the closing summary counts the scanned image, as on origin/main
+assert sorted(rows) == ["Flask", "guava", "libc6", "openssl", "shaded"], rows
+assert (g["directCount"], g["transitiveCount"]) == (4, 1) and rows["guava"] == "direct" and rows["libc6"] == "transitive", rows
+assert g["components"] == 5 and server._diag_sbom_facts("mxs_1.0")[0] == 5
+assert summary_count(merged) == 5
+
+# Two source scans merged (a Node.js and a Python scan): each input root is a
+# part, so its direct dependencies are the product's.
+web_src, py_src = os.path.join(WORK, "mxs-web.json"), os.path.join(WORK, "mxs-py.json")
+with open(web_src, "w") as f:
+    json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+               "metadata": {"component": {"type": "application", "name": "web", "version": "1.0", "bom-ref": "root-web"}},
+               "components": [lib("pkg:npm/express@4", "express", "4"), lib("pkg:npm/debug@2", "debug", "2")],
+               "dependencies": [{"ref": "root-web", "dependsOn": ["pkg:npm/express@4"]},
+                                {"ref": "pkg:npm/express@4", "dependsOn": ["pkg:npm/debug@2"]}]}, f)
+with open(py_src, "w") as f:
+    json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+               "metadata": {"component": {"type": "application", "name": "py", "version": "2.0", "bom-ref": "pkg:pypi/app@latest"}},
+               "components": [lib("pkg:pypi/flask@3", "flask", "3"), lib("pkg:pypi/jinja2@3", "jinja2", "3")],
+               "dependencies": [{"ref": "pkg:pypi/app@latest", "dependsOn": ["pkg:pypi/flask@3"]},
+                                {"ref": "pkg:pypi/flask@3", "dependsOn": ["pkg:pypi/jinja2@3"]}]}, f)
+os.makedirs(os.path.join(OUT, "mxss_1.0"), exist_ok=True)
+merged2 = os.path.join(OUT, "mxss_1.0", "mxss_1.0_bom.json")
+subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged2, "mxss", "1.0", web_src, py_src],
+               env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
+w = server.sbom_summary("mxss_1.0")
+rows = {r["name"]: r.get("scope") for r in w["componentList"]}
+assert rows == {"express": "direct", "debug": "transitive", "flask": "direct", "jinja2": "transitive"}, rows
+assert (w["components"], w["directCount"], w["transitiveCount"]) == (4, 2, 2), w
+assert server._diag_sbom_facts("mxss_1.0")[0] == 4 and summary_count(merged2) == 4
 PY
 then
-    pass "diamond modules expanded once, a project nested in a library, a merge of a source scan: server and closing summary agree"
+    pass "diamond modules expanded once, a project nested in a library, merges of source scans: server and closing summary agree"
 else
     fail "server on diamond modules, nested projects or a merged source scan (see assertion above)"
 fi
-rm -rf "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0"
+rm -rf "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0" "$OUT/mxss_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed

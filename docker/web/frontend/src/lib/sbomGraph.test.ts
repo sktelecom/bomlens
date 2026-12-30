@@ -577,7 +577,7 @@ describe("the projects of a source tree", () => {
     expect(g.nodes.find((n) => n.id === "img")).toMatchObject({ root: true });
   });
 
-  it("reads a merge of a multi-ecosystem source scan: its projects are parts, its input root is direct", () => {
+  it("reads a merge of a multi-ecosystem source scan: its projects and its input root are parts", () => {
     // merge-sbom.sh keeps bomlens:source-project on the merged projects.
     const marker = [{ name: "bomlens:source-project", value: "true" }];
     const layer = [{ name: "bomlens:layerRoot", value: "true" }];
@@ -600,12 +600,42 @@ describe("the projects of a source tree", () => {
       ],
     };
     const g = parseSbomGraph(sbom);
-    expect(g.componentCount).toBe(3);
-    expect(counts(g)).toEqual({ direct: 1, transitive: 2 });
-    expect(g.tree.map((n) => n.name)).toEqual(["X"]);
+    expect(g.componentCount).toBe(2);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 0 });
+    expect(g.tree.map((n) => n.name)).toEqual(["guava", "Flask"]);
+    expect(g.nodes.find((n) => n.id === "X")).toMatchObject({ root: true });
   });
 
-  it("reads a merge of two image scans as before (bomlens:layerRoot is not a project)", () => {
+  it("reads a merge of two source scans: each input root is a part, its direct dependencies are the product's", () => {
+    const layer = [{ name: "bomlens:layerRoot", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "bomlens-root:P@1.0", name: "P", version: "1.0", type: "application" } },
+      components: [
+        { "bom-ref": "root-web", name: "web", version: "1.0", type: "application", properties: layer },
+        { "bom-ref": "py", name: "py", version: "2.0", type: "application", properties: layer },
+        { "bom-ref": "express", name: "express", version: "4", type: "library" },
+        { "bom-ref": "debug", name: "debug", version: "2", type: "library" },
+        { "bom-ref": "flask", name: "flask", version: "3", type: "library" },
+        { "bom-ref": "jinja2", name: "jinja2", version: "3", type: "library" },
+      ],
+      dependencies: [
+        { ref: "bomlens-root:P@1.0", dependsOn: ["root-web", "py"] },
+        { ref: "root-web", dependsOn: ["express"] },
+        { ref: "express", dependsOn: ["debug"] },
+        { ref: "py", dependsOn: ["flask"] },
+        { ref: "flask", dependsOn: ["jinja2"] },
+      ],
+    };
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(4);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 2 });
+    expect(g.tree.map((n) => n.name)).toEqual(["express", "flask"]);
+    // A library marked as a layer root is still a package.
+    const marked = { ...sbom, components: sbom.components!.map((c) => (c.name === "debug" ? { ...c, properties: layer } : c)) };
+    expect(parseSbomGraph(marked).componentCount).toBe(4);
+  });
+
+  it("reads a merge of two image scans: the input roots and the images are parts", () => {
     // merge-sbom.sh with MERGE_LAYER_ROOTS=true: product -> input root -> image -> packages.
     const layer = [{ name: "bomlens:layerRoot", value: "true" }];
     const sbom: RawSbom = {
@@ -630,12 +660,13 @@ describe("the projects of a source tree", () => {
         { ref: "nginx", dependsOn: ["openssl"] },
       ],
     };
-    // The numbers origin/main gives for this document.
+    // The server's sbom_summary gives the same numbers for this document.
     const g = parseSbomGraph(sbom);
-    expect(g.componentCount).toBe(6);
-    expect(counts(g)).toEqual({ direct: 2, transitive: 6 });
-    expect(g.tree.map((n) => n.name)).toEqual(["db", "web"]);
-    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["alpine", "nginx"]);
+    expect(g.componentCount).toBe(4);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 2 });
+    expect(g.tree.map((n) => n.name)).toEqual(["zlib", "openssl"]);
+    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["db", "alpine", "nginx", "web"]);
+    expect(scanTargetOf(sbom.components!)).toBeUndefined();
   });
 });
 
