@@ -23,23 +23,26 @@
 # that read the tree (syft, Trivy in os-licenses.sh, source-file-tree.sh, which
 # the source snapshot follows, and javafp.py) leave those paths out.
 
-# The stores, relative to the root. A "*" stands for one folder name (a home
-# folder, for rootless engines).
-CONTAINER_STORE_PATHS="var/lib/docker
-var/lib/containerd
-var/lib/containers
-var/lib/kubelet/pods
-var/lib/lxc
-var/lib/lxd
-var/lib/incus
-var/lib/machines
-var/lib/buildkit
-var/lib/rancher/k3s/agent/containerd
-var/snap/lxd/common/lxd
-var/snap/docker/common/var-lib-docker
-home/*/.local/share/containers
-home/*/.local/share/docker
-home/*/.local/share/containerd"
+# The stores, relative to the root, each with its layout: docker, containerd
+# and containers (Podman and CRI-O) are listed only when they hold image or
+# container content, since an engine with no image still leaves its folders;
+# "any" is listed when it holds any entry. A "*" stands for one folder name (a
+# home folder, for rootless engines).
+CONTAINER_STORE_PATHS="docker var/lib/docker
+containerd var/lib/containerd
+containers var/lib/containers
+any var/lib/kubelet/pods
+any var/lib/lxc
+any var/lib/lxd
+any var/lib/incus
+any var/lib/machines
+any var/lib/buildkit
+containerd var/lib/rancher/k3s/agent/containerd
+any var/snap/lxd/common/lxd
+docker var/snap/docker/common/var-lib-docker
+containers home/*/.local/share/containers
+docker home/*/.local/share/docker
+containerd home/*/.local/share/containerd"
 
 # _container_store_rel <absolute path>: the path relative to the root, or
 # nothing for a path that is not a plain absolute one.
@@ -53,29 +56,79 @@ _container_store_rel() {
 }
 
 # _container_store_configured <root>: the stores the root's own configuration
-# moves elsewhere: Docker's data-root (etc/docker/daemon.json) and the graphroot
-# of Podman and CRI-O (etc/containers/storage.conf).
+# moves elsewhere, as "<layout> <path>": Docker's data-root
+# (etc/docker/daemon.json) and the graphroot of Podman and CRI-O
+# (etc/containers/storage.conf).
 _container_store_configured() {
-    local root="$1" v
+    local root="$1" v rel
     if [ -f "$root/etc/docker/daemon.json" ] && command -v jq >/dev/null 2>&1; then
         v="$(jq -r '."data-root" // empty | strings' "$root/etc/docker/daemon.json" 2>/dev/null | head -1)"
-        [ -z "$v" ] || _container_store_rel "$v"
+        rel="$(_container_store_rel "$v")"
+        [ -z "$rel" ] || printf 'docker %s\n' "$rel"
     fi
     if [ -f "$root/etc/containers/storage.conf" ]; then
         v="$(sed -n 's/^[[:space:]]*graphroot[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
             "$root/etc/containers/storage.conf" 2>/dev/null | head -1)"
-        [ -z "$v" ] || _container_store_rel "$v"
+        rel="$(_container_store_rel "$v")"
+        [ -z "$rel" ] || printf 'containers %s\n' "$rel"
     fi
 }
 
-# container_stores_present <root>: the stores under <root> that hold anything,
-# one relative path per line, sorted. A store that is missing, empty or a
-# symbolic link is not listed.
+# _container_store_entry <dir>...: true when one of the folders holds an entry
+# other than "l" (the folder of short layer links an overlay driver keeps even
+# with no layer). One level only.
+_container_store_entry() {
+    local d
+    for d in "$@"; do
+        [ -d "$d" ] && [ ! -L "$d" ] || continue
+        [ -z "$(find "$d" -mindepth 1 -maxdepth 1 ! -name l -print -quit 2>/dev/null)" ] || return 0
+    done
+    return 1
+}
+
+# The folders of the storage drivers that hold one entry per layer.
+_CONTAINER_STORE_DRIVERS="overlay2 overlay fuse-overlayfs vfs/dir btrfs/subvolumes zfs/graph aufs/diff"
+
+# _container_store_has_content <dir> <layout>: true when the store holds image
+# or container content. For docker: a layer of a storage driver, a layer in
+# image/*/layerdb, a container, or a containerd snapshot (the containerd image
+# store); for containerd: a snapshot or a content blob; for containers: a layer
+# of a storage driver, in <dir>/storage or in <dir> itself (a graphroot); for
+# any: an entry. Each check reads a few folders one level deep.
+_container_store_has_content() {
+    local d="$1" kind="$2" drv sub dirs=()
+    case "$kind" in
+        docker)
+            for drv in $_CONTAINER_STORE_DRIVERS; do dirs+=("$d/$drv"); done
+            for sub in "$d"/image/*/layerdb/sha256; do dirs+=("$sub"); done
+            for sub in "$d"/containerd/daemon/io.containerd.snapshotter.v1.*/snapshots; do dirs+=("$sub"); done
+            dirs+=("$d/containers")
+            ;;
+        containerd)
+            for sub in "$d"/io.containerd.snapshotter.v1.*/snapshots "$d"/io.containerd.content.v1.content/blobs/*; do
+                dirs+=("$sub")
+            done
+            ;;
+        containers)
+            for drv in $_CONTAINER_STORE_DRIVERS; do dirs+=("$d/storage/$drv" "$d/$drv"); done
+            ;;
+        *)
+            [ -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]
+            return
+            ;;
+    esac
+    _container_store_entry "${dirs[@]}"
+}
+
+# container_stores_present <root>: the stores under <root> that hold content
+# (see _container_store_has_content), one relative path per line, sorted. A
+# store that is missing, holds no content or is a symbolic link is not listed.
 container_stores_present() {
-    local root="${1%/}" pattern rel
+    local root="${1%/}" line kind pattern rel
     [ -n "$root" ] && [ -d "$root" ] || return 0
     {
-        while IFS= read -r pattern; do
+        while IFS= read -r line; do
+            kind="${line%% *}" pattern="${line#* }"
             [ -n "$pattern" ] || continue
             case "$pattern" in
                 *'*'*)
@@ -85,17 +138,18 @@ container_stores_present() {
                     [ -d "$root/${head%/}" ] || continue
                     for d in "$root/$head"*; do
                         [ -d "$d" ] && [ ! -L "$d" ] || continue
-                        printf '%s\n' "${d#"$root"/}$tail"
+                        printf '%s %s\n' "$kind" "${d#"$root"/}$tail"
                     done
                     ;;
-                *) printf '%s\n' "$pattern" ;;
+                *) printf '%s %s\n' "$kind" "$pattern" ;;
             esac
         done <<< "$CONTAINER_STORE_PATHS"
         _container_store_configured "$root"
-    } | while IFS= read -r rel; do
+    } | while IFS= read -r line; do
+        kind="${line%% *}" rel="${line#* }"
         [ -n "$rel" ] || continue
         [ -d "$root/$rel" ] && [ ! -L "$root/$rel" ] || continue
-        [ -n "$(find "$root/$rel" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || continue
+        _container_store_has_content "$root/$rel" "$kind" || continue
         printf '%s\n' "$rel"
     done | LC_ALL=C sort -u
 }

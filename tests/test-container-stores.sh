@@ -7,7 +7,8 @@
 # stores in it (docker/lib/container-stores.sh).
 #
 #   1. No Docker: the helper lists only the stores that exist and hold
-#      something (a missing, empty or linked store is not listed), expands a
+#      something (a missing, empty or linked store is not listed, nor a
+#      Docker, containerd or Podman store with no image or container), expands a
 #      rootless home store and a configured Docker data-root, and quotes glob
 #      characters in the syft and Trivy arguments.
 #   2. No Docker (syft and Trivy stubbed): entrypoint.sh in ROOTFS mode passes
@@ -16,8 +17,8 @@
 #      container-stores-excluded, marks compositions incomplete, and keeps the
 #      stores out of the file tree and the source snapshot. With
 #      BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 nothing is left out; a target
-#      inside a store (an image layer), an empty store and a root with none
-#      get no warning and no property.
+#      inside a store (an image layer), an empty store, a Docker install with
+#      no image and a root with none get no warning and no property.
 #   3. With BOMLENS_TEST_IMAGE set (a scanner image): the same tree read by the
 #      real syft, counting the packages per store.
 set -u
@@ -76,6 +77,41 @@ check "the stores that hold something are listed, sorted" "$got" \
     "home/alice/.local/share/containers srv/dock[1] var/lib/containerd var/lib/containers var/lib/docker var/lib/kubelet/pods var/lib/lxc"
 check "a root with no store lists none" "$(container_stores_present "$R/var/lib/dpkg")" ""
 check "a missing root lists none" "$(container_stores_present "$WORK/nothing")" ""
+# Engines installed with no image: the folders they create hold no content.
+docker_skeleton() {  # docker_skeleton <root>: what a fresh Docker leaves
+    local r="$1"
+    mkdir -p "$r/var/lib/docker/overlay2/l" "$r/var/lib/docker/image/overlay2/layerdb/sha256" \
+        "$r/var/lib/docker/image/overlay2/imagedb/content/sha256" "$r/var/lib/docker/containers" \
+        "$r/var/lib/docker/volumes" "$r/var/lib/docker/network/files" "$r/var/lib/docker/buildkit" \
+        "$r/var/lib/docker/plugins" "$r/var/lib/docker/runtimes" "$r/var/lib/docker/swarm" \
+        "$r/var/lib/docker/tmp"
+    printf '{"Repositories":{}}' > "$r/var/lib/docker/image/overlay2/repositories.json"
+    : > "$r/var/lib/docker/volumes/metadata.db"
+    : > "$r/var/lib/docker/network/files/local-kv.db"
+    : > "$r/var/lib/docker/engine-id"
+}
+R5="$WORK/skeletons"; docker_skeleton "$R5"
+mkdir -p "$R5/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots" \
+    "$R5/var/lib/containerd/io.containerd.content.v1.content/ingest" \
+    "$R5/var/lib/containerd/io.containerd.metadata.v1.bolt" \
+    "$R5/var/lib/containers/storage/overlay/l" "$R5/var/lib/containers/storage/overlay-images" \
+    "$R5/var/lib/containers/storage/libpod"
+: > "$R5/var/lib/containerd/io.containerd.metadata.v1.bolt/meta.db"
+: > "$R5/var/lib/containers/storage/overlay-images/images.lock"
+check "engines with no image or container are not listed" "$(container_stores_present "$R5")" ""
+mkdir -p "$R5/var/lib/docker/image/overlay2/layerdb/sha256/0a1b"
+check "a Docker layer in layerdb lists the store" "$(container_stores_present "$R5")" "var/lib/docker"
+rmdir "$R5/var/lib/docker/image/overlay2/layerdb/sha256/0a1b"
+mkdir -p "$R5/var/lib/docker/containers/c0ffee"
+check "a Docker container lists the store" "$(container_stores_present "$R5")" "var/lib/docker"
+rmdir "$R5/var/lib/docker/containers/c0ffee"
+mkdir -p "$R5/var/lib/containerd/io.containerd.content.v1.content/blobs/sha256"
+: > "$R5/var/lib/containerd/io.containerd.content.v1.content/blobs/sha256/beef"
+check "a containerd content blob lists the store" "$(container_stores_present "$R5")" "var/lib/containerd"
+rm -rf "$R5/var/lib/containerd/io.containerd.content.v1.content/blobs"
+mkdir -p "$R5/etc/containers" "$R5/srv/graph/overlay/abc"
+printf '[storage]\ndriver = "overlay"\ngraphroot = "/srv/graph"\n' > "$R5/etc/containers/storage.conf"
+check "a layer under a configured graphroot lists it" "$(container_stores_present "$R5")" "srv/graph"
 # A data-root outside a plain absolute path is ignored.
 R2="$WORK/root2"; mkdir -p "$R2/etc/docker" "$R2/x"; : > "$R2/x/f"
 printf '{"data-root": "../x"}\n' > "$R2/etc/docker/daemon.json"
@@ -180,6 +216,20 @@ D="$WORK/run-empty"; run_rootfs "$D" "$R3"
     && ! codes "$D" | grep -q container-stores-excluded \
     && pass "empty stores: no warning, no property" \
     || fail "empty stores: $(prop "$D")" "$(grep 'container stores' "$D.log")"
+R6="$WORK/docker-host"; mkdir -p "$R6/etc"; dpkg_status "$R6/var/lib/dpkg/status" host-alpha
+docker_skeleton "$R6"
+D="$WORK/run-skeleton"; run_rootfs "$D" "$R6"
+! grep -qE -- '^\./(var|home)/' "$D/syft-argv" && [ -z "$(prop "$D")" ] && ! grep -q 'container stores' "$D.log" \
+    && ! codes "$D" | grep -q container-stores-excluded \
+    && pass "a Docker install with no image: no warning, no property" \
+    || fail "docker skeleton: $(prop "$D")" "$(grep 'container stores' "$D.log")"
+mkdir -p "$R6/var/lib/docker/overlay2/3f9e/diff" "$R6/var/lib/docker/image/overlay2/layerdb/sha256/3f9e"
+D="$WORK/run-skeleton-layer"; run_rootfs "$D" "$R6"
+grep -qxF -- './var/lib/docker/**' "$D/syft-argv" && [ "$(prop "$D")" = "var/lib/docker/" ] \
+    && grep -q '^\[WARN\] container stores left out of this root filesystem scan: var/lib/docker/' "$D.log" \
+    && codes "$D" | grep -q container-stores-excluded \
+    && pass "a Docker install with a layer: warning and property" \
+    || fail "docker with a layer: $(prop "$D")" "$(grep 'container stores' "$D.log")"
 R4="$WORK/no-store"; mkdir -p "$R4/etc"; dpkg_status "$R4/var/lib/dpkg/status" host-alpha
 D="$WORK/run-none"; run_rootfs "$D" "$R4"
 [ -s "$D/demo_1.0_bom.json" ] && [ -z "$(prop "$D")" ] && ! grep -q 'container stores' "$D.log" \
