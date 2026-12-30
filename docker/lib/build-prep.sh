@@ -10472,6 +10472,142 @@ CARGO_CPR_INDEX
     fi
 fi
 
+# A Python project that declares no name of its own (a requirements.txt, or a
+# setup.cfg cdxgen does not read) is named by cdxgen after the folder it was
+# given: pkg:pypi/<scan root>@latest. When the project sits in a subfolder of
+# a mixed tree (app-node/ beside app-python/), that is the name of the scanned
+# folder, which is a container mount (/app) or a scratch copy
+# (srccopy-<hex>), and not the project's. It is renamed after the project: the
+# name its pyproject.toml, setup.cfg or setup.py declares, else its folder
+# name, as cdxgen names an npm project without a name. The Python manifests
+# outside the folders cdxgen leaves out give the project folder (their common
+# folder); with the manifests at the top or in sibling folders the name is
+# left as cdxgen wrote it. Every reference to the old bom-ref is rewritten.
+if [ "${rc:-1}" -eq 0 ] && [ -f "$OUT" ] && command -v node >/dev/null 2>&1; then
+    _pyn_skip="node_modules __pycache__ site-packages"
+    [ -z "$EXCLUDE_NON_SHIPPED" ] || _pyn_skip="$_pyn_skip $NON_SHIPPED_DIRS"
+    _pynjs=$(mktemp).js
+    cat > "$_pynjs" <<'PY_NAME_JS'
+const fs = require("fs");
+const path = require("path");
+const [bomPath, srcArg, skipList] = process.argv.slice(2);
+let bom;
+try { bom = JSON.parse(fs.readFileSync(bomPath, "utf8")); } catch (e) { process.exit(0); }
+const src = path.resolve(srcArg);
+const skip = new Set((skipList || "").split(/\s+/).filter(Boolean));
+const norm = (s) => String(s).toLowerCase().replace(/[-_.]+/g, "-");
+const rootName = path.basename(src);
+// cdxgen's purl for it: pkg:pypi/<scan root>@latest, in whatever case.
+const DEFAULT_PURL = /^pkg:pypi\/([^/@?#]+)@latest$/;
+const isDefaultPurl = (p) => {
+  const m = DEFAULT_PURL.exec(typeof p === "string" ? p : "");
+  if (!m) return false;
+  try { return norm(decodeURIComponent(m[1])) === norm(rootName); } catch (e) { return false; }
+};
+const isDefault = (c) => !!c && typeof c === "object" && !Array.isArray(c)
+  && isDefaultPurl(c.purl)
+  && norm(c.name || "") === norm(rootName)
+  && (c.version === undefined || c.version === "latest");
+const oldRefs = new Set();
+(function walk(o) {
+  if (Array.isArray(o)) { o.forEach(walk); return; }
+  if (!o || typeof o !== "object") return;
+  if (isDefault(o)) { oldRefs.add(o.purl); if (typeof o["bom-ref"] === "string") oldRefs.add(o["bom-ref"]); }
+  Object.values(o).forEach(walk);
+})(bom);
+if (oldRefs.size === 0) process.exit(0);
+const oldRef = [...oldRefs][0];
+const atRoot = isDefault(bom.metadata && bom.metadata.component);
+// The folders holding a Python manifest, as cdxgen searches for them.
+const MANIFEST = /^(pyproject\.toml|setup\.py|setup\.cfg|Pipfile|Pipfile\.lock|poetry\.lock|pdm\.lock|uv\.lock|[^/]*requirements[^/]*\.txt)$/i;
+const dirs = new Set();
+(function scan(dir, depth) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return; }
+  if (entries.some((e) => e.isFile() && e.name === "pyvenv.cfg")) return;
+  for (const e of entries) {
+    if (e.isSymbolicLink()) continue;
+    if (e.isDirectory()) {
+      if (depth < 8 && !e.name.startsWith(".") && !skip.has(e.name)) scan(path.join(dir, e.name), depth + 1);
+    } else if (e.isFile() && MANIFEST.test(e.name)) {
+      // requirements/base.txt belongs to the project above requirements/.
+      dirs.add(dir);
+    } else if (e.isFile() && /\.txt$/i.test(e.name) && path.basename(dir).toLowerCase() === "requirements" && dir !== src) {
+      dirs.add(path.dirname(dir));
+    }
+  }
+})(src, 0);
+if (dirs.size === 0) process.exit(0);
+let common = [...dirs][0];
+for (const d of dirs) {
+  while (common !== src && d !== common && !d.startsWith(common + path.sep)) common = path.dirname(common);
+}
+if (common === src || !common.startsWith(src + path.sep)) {
+  // A project at the top is the document's root, which stamp-metadata.sh names.
+  if (atRoot) process.exit(0);
+  process.stderr.write("[build-prep] python: the project is named " + oldRef + " after the scanned folder (its manifests are at the top or in more than one folder); give it a name in pyproject.toml or setup.cfg\n");
+  process.exit(0);
+}
+const read = (f) => { try { return fs.readFileSync(path.join(common, f), "utf8"); } catch (e) { return ""; } };
+// The [section] of a TOML or INI file, up to the next section header.
+const section = (text, re) => {
+  const lines = text.split(/\r?\n/);
+  const out = [];
+  let on = false;
+  for (const l of lines) {
+    if (/^\s*\[/.test(l)) { on = re.test(l.trim()); continue; }
+    if (on) out.push(l);
+  }
+  return out.join("\n");
+};
+const VALID = /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+let declared = "";
+const pyproject = read("pyproject.toml");
+for (const re of [/^\[project\]$/, /^\[tool\.poetry\]$/]) {
+  const m = /^\s*name\s*=\s*["']([^"']+)["']\s*(#.*)?$/m.exec(section(pyproject, re));
+  if (m && VALID.test(m[1])) { declared = m[1]; break; }
+}
+if (!declared) {
+  const m = /^\s*name\s*[=:]\s*([^\s#;]+)\s*$/m.exec(section(read("setup.cfg"), /^\[metadata\]$/));
+  if (m && VALID.test(m[1])) declared = m[1];
+}
+if (!declared) {
+  const m = /\bname\s*=\s*["']([^"']+)["']/.exec(read("setup.py"));
+  if (m && VALID.test(m[1])) declared = m[1];
+}
+const folder = path.basename(common);
+const name = declared || (VALID.test(folder) ? folder : "");
+if (!name) process.exit(0);
+const newRef = "pkg:pypi/" + encodeURIComponent(norm(name)) + "@latest";
+if (oldRefs.has(newRef)) process.exit(0);
+let clash = false;
+(function walk(o) {
+  if (Array.isArray(o)) { o.forEach(walk); return; }
+  if (!o || typeof o !== "object") return;
+  if (o["bom-ref"] === newRef || o.purl === newRef) clash = true;
+  Object.values(o).forEach(walk);
+})(bom);
+if (clash) {
+  process.stderr.write("[build-prep] python: " + oldRef + " not renamed, " + newRef + " is already in the SBOM\n");
+  process.exit(0);
+}
+const fix = (o) => {
+  if (Array.isArray(o)) return o.map(fix);
+  if (typeof o === "string") return oldRefs.has(o) ? newRef : o;
+  if (!o || typeof o !== "object") return o;
+  if (isDefault(o)) o.name = name;
+  for (const k of Object.keys(o)) o[k] = fix(o[k]);
+  return o;
+};
+bom = fix(bom);
+fs.writeFileSync(bomPath + ".pyname.tmp", JSON.stringify(bom, null, 2));
+fs.renameSync(bomPath + ".pyname.tmp", bomPath);
+process.stderr.write("[build-prep] python: the project in " + path.relative(src, common) + "/ is named " + newRef + " (" + (declared ? "declared" : "its folder") + "), not after the scanned folder\n");
+PY_NAME_JS
+    node "$_pynjs" "$OUT" "$SRC" "$_pyn_skip" || log "python: project naming skipped (non-fatal)"
+    rm -f "$_pynjs" "$OUT.pyname.tmp"
+fi
+
 # Record which build tool was read when pom.xml and build.gradle sat together
 # (bomlens:build-tool-choice, with the reason in bomlens:build-tool-choice-why).
 if [ "${rc:-1}" -eq 0 ] && [ -n "$BUILD_TOOL_CHOSEN" ] && [ -f "$OUT" ] && command -v node >/dev/null 2>&1; then
