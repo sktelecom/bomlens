@@ -307,6 +307,25 @@ bash "$LIB/stamp-metadata.sh" "$WORK/mx-samelic.json" X 1.0.0 > "$WORK/mx-sameli
   && ! grep -q 'declare different licences' "$WORK/mx-samelic.log"; } \
     && pass "projects with the same licence: the product root takes it, with no warning" \
     || fail "same licence" "$(jq -c '.metadata.component.licenses' "$WORK/mx-samelic.json") $(cat "$WORK/mx-samelic.log")"
+# No project declares a licence: a licence read from a manifest (a pom.xml
+# beside a requirements.txt project) is still one project's, not the product's.
+jq 'del(.metadata.component.licenses)' "$WORK/mx-in.json" > "$WORK/mx-nolic.json"
+cp "$WORK/mx-nolic.json" "$WORK/mx-nolic-given.json"
+PROJECT_LICENSE=MIT PROJECT_LICENSE_FROM_MANIFEST=1 bash "$LIB/stamp-metadata.sh" "$WORK/mx-nolic.json" X 1.0.0 > "$WORK/mx-nolic.log" 2>&1
+PROJECT_LICENSE=MIT bash "$LIB/stamp-metadata.sh" "$WORK/mx-nolic-given.json" X 1.0.0 > "$WORK/mx-nolic-given.log" 2>&1
+{ [ "$(jq -c '.metadata.component.licenses // "ABSENT"' "$WORK/mx-nolic.json")" = '"ABSENT"' ] \
+  && grep -q 'WARN: the projects in this tree declare no licence, so the product root records none (MIT read from a manifest' "$WORK/mx-nolic.log" \
+  && [ "$(jq -c '.metadata.component.licenses' "$WORK/mx-nolic-given.json")" = '[{"license":{"id":"MIT","acknowledgement":"concluded"}}]' ] \
+  && ! grep -q 'WARN: the projects' "$WORK/mx-nolic-given.log"; } \
+    && pass "no project declares a licence: a manifest licence is not used and a warning asks for --license, a --license is used" \
+    || fail "no project licence" "$(cat "$WORK/mx-nolic.log" "$WORK/mx-nolic-given.log")"
+# A later stamp (a post-process run) does not fill the root from a manifest either.
+cp "$WORK/mx.json" "$WORK/mx-pp.json"
+PROJECT_LICENSE=Apache-2.0 PROJECT_LICENSE_FROM_MANIFEST=1 bash "$LIB/stamp-metadata.sh" "$WORK/mx-pp.json" X 1.0.0 > "$WORK/mx-pp.log" 2>&1
+{ [ "$(jq -c '.metadata.component.licenses // "ABSENT"' "$WORK/mx-pp.json")" = '"ABSENT"' ] \
+  && grep -q 'WARN: the projects in this tree declare different licences' "$WORK/mx-pp.log"; } \
+    && pass "a later stamp does not take the manifest licence for the product either" \
+    || fail "re-stamp and manifest licence" "$(jq -c '.metadata.component.licenses' "$WORK/mx-pp.json") $(cat "$WORK/mx-pp.log")"
 cp "$WORK/mx.json" "$WORK/mx-again.json"
 bash "$LIB/stamp-metadata.sh" "$WORK/mx-again.json" "X" "1.0.0" >/dev/null 2>&1
 cmp -s <(jq -S . "$WORK/mx.json") <(jq -S . "$WORK/mx-again.json") \
@@ -383,6 +402,18 @@ jq -e '[.components[] | select(.["bom-ref"] == "pkg:pypi/app@latest")]
     && [ "$(dangling "$WORK/mx-dup.json")" = '[]' ] \
     && pass "a project root components[] already lists is listed once and reached from the product root" \
     || fail "listed project root" "$(jq -c '[.components[] | select(.type == "application")], .dependencies' "$WORK/mx-dup.json")"
+# A copy of a project root inside another project (here in a library nested in
+# the npm project) is the one kept: it is not added again at the top level.
+jq '.metadata.component.components += [{"type":"library","name":"lib","version":"1","bom-ref":"lib",
+      "components":[{"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}]}]' \
+    "$WORK/mx-in.json" > "$WORK/mx-inner.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-inner.json" "X" "1.0.0" >/dev/null 2>&1
+{ [ "$(jq -c '[.. | objects | .["bom-ref"]? | strings] | group_by(.) | map(select(length > 1) | .[0])' "$WORK/mx-inner.json")" = '[]' ] \
+  && jq -e '[.components[] | select(.["bom-ref"] == "pkg:npm/sbom-example-nodejs@1.0.0")][0].components[0].components[0]
+            | .["bom-ref"] == "pkg:pypi/app@latest" and any(.properties[]; .name == "bomlens:source-project")' "$WORK/mx-inner.json" >/dev/null \
+  && [ "$(dangling "$WORK/mx-inner.json")" = '[]' ]; } \
+    && pass "a project root held inside another project is kept there, and no bom-ref is written twice" \
+    || fail "project root inside another project" "$(jq -c '[.. | objects | .["bom-ref"]? | strings] | group_by(.) | map(select(length > 1) | .[0])' "$WORK/mx-inner.json")"
 # Held deeper in the document, or nested twice in the root: listed once.
 jq '.components[0].components = [{"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}]
     | .metadata.component.components += [.metadata.component.components[0]]' "$WORK/mx-in.json" > "$WORK/mx-deep.json"
