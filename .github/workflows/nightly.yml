@@ -278,7 +278,7 @@ jobs:
             "ghcr.io/${lower}/${{ matrix.image }}:latest"
 
       - name: Upload results
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           sarif_file: "trivy-${{ matrix.image }}.sarif"
           category: "nightly-image-${{ matrix.image }}"
@@ -319,7 +319,7 @@ jobs:
             --skip-dirs tests/fixtures --skip-dirs docs/demo/inputs .
 
       - name: Upload results
-        uses: github/codeql-action/upload-sarif@bd1677e6543e453c6fa94c1e3b3227af5a7d69d6 # v3
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
           sarif_file: trivy-deps.sarif
           category: nightly-deps
