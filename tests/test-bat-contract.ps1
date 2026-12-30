@@ -308,6 +308,76 @@ try {
     }
 
     # -----------------------------------------------------------------------
+    # 4c) Git Bash 항목: bomlens.bat 과 같은 bash 를 찾고, WSL 의 bash.exe 만 있으면
+    #     없는 것으로 본다. 러너에는 Git 이 있으므로 PATH 와 ProgramFiles 를 바꿔
+    #     숨기고, WSL 은 \System32\ 와 \WindowsApps\ 폴더의 가짜 bash.exe 로 재현한다.
+    #     Git Bash 가 없어도 문제([X])로 세지 않고 종료 코드는 0 이며, 웹 UI 는 뜬다.
+    # -----------------------------------------------------------------------
+    Section '4c. check-setup.bat Git Bash (있음 / WSL bash 만 있음)'
+    $checkBat = Join-Path $script:RepoRoot 'scripts\check-setup.bat'
+    $savedEnv = @{}
+    foreach ($n in 'PATH', 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)', 'SBOM_BASH', 'SBOM_LANG', 'UI_PORT', 'SBOM_OUTPUT_DIR', 'SBOM_SCANNER_IMAGE') {
+        $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n)
+    }
+    $env:SBOM_LANG = 'en'
+    $env:UI_PORT = '18098'
+    try {
+        $r = Invoke-Bat -Bat $checkBat -TimeoutSec 60
+        if ($r.ExitCode -eq 0 -and "$($r.Output)" -match '(?m)^\[O\] Git Bash is present.*\r?\n\s+\S.*\\bash\.exe\s*$') {
+            Pass '설치된 Git Bash 를 찾아 경로를 보여 줍니다.'
+        } else { Failed "Git Bash 가 있는데 보고하지 않았습니다 (exit=$($r.ExitCode)):`n$($r.Output)" }
+
+        $fakeExe = Join-Path $StubBin 'docker.exe'
+        $emptyPf = Join-Path $script:Work 'emptypf'
+        $wslDirs = @((Join-Path $script:Work 'wsl\System32'), (Join-Path $script:Work 'wsl\WindowsApps'))
+        New-Item -ItemType Directory -Path (@($emptyPf) + $wslDirs) -Force | Out-Null
+        foreach ($d in $wslDirs) { Copy-Item $fakeExe (Join-Path $d 'bash.exe') }
+        $sys = Join-Path $env:WINDIR 'System32'
+        $noGitPath = (@($StubBin, $sys, (Join-Path $sys 'WindowsPowerShell\v1.0')) + $wslDirs) -join ';'
+        $env:PATH = $noGitPath
+        foreach ($n in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { [Environment]::SetEnvironmentVariable($n, $emptyPf) }
+        Remove-Item Env:SBOM_BASH -ErrorAction SilentlyContinue
+
+        $r = Invoke-Bat -Bat $checkBat -TimeoutSec 60
+        $xNone = [regex]::Matches("$($r.Output)", '(?m)^\[X\]').Count
+        if ($r.ExitCode -eq 0 -and $xNone -eq 0 -and "$($r.Output)" -match '(?m)^\[-\] Git Bash was not found' `
+            -and "$($r.Output)" -match 'git-scm\.com/download/win' -and "$($r.Output)" -notmatch 'Git Bash is present') {
+            Pass 'WSL 의 bash 만 있으면 Git Bash 없음으로 안내하고 종료 코드는 0 입니다.'
+        } else { Failed "Git Bash 가 없을 때의 결과가 다릅니다 (exit=$($r.ExitCode), [X]=$xNone):`n$($r.Output)" }
+
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens.bat') -BatArgs '--help'
+        if ($r.ExitCode -eq 1 -and "$($r.Output)" -match 'Git Bash not found') { Pass '같은 환경에서 bomlens.bat 도 Git Bash 가 없다고 멈춥니다.' }
+        else { Failed "bomlens.bat 의 판정이 점검과 다릅니다 (exit=$($r.ExitCode)):`n$($r.Output)" }
+
+        $env:SBOM_OUTPUT_DIR = Join-Path $script:Work 'ui-nogit-out'
+        $env:SBOM_SCANNER_IMAGE = 'ghcr.io/example/stub-image:test'
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
+        if ($r.ExitCode -eq 0 -and $r.StubLog -match 'MODE=UI') { Pass 'Git Bash 없이도 bomlens-ui.bat 이 UI 를 띄웁니다.' }
+        else { Failed "Git Bash 없이 bomlens-ui.bat 실패 (exit=$($r.ExitCode)):`n$($r.Output)" }
+
+        # PATH 의 git.exe 옆에서 찾는 경로와, SBOM_BASH 로 직접 지정하는 경로.
+        $fakeGit = Join-Path $script:Work 'fakegit'
+        New-Item -ItemType Directory -Path (Join-Path $fakeGit 'cmd'), (Join-Path $fakeGit 'bin') -Force | Out-Null
+        Copy-Item $fakeExe (Join-Path $fakeGit 'cmd\git.exe')
+        Copy-Item $fakeExe (Join-Path $fakeGit 'bin\bash.exe')
+        $env:PATH = "$noGitPath;$(Join-Path $fakeGit 'cmd')"
+        $r = Invoke-Bat -Bat $checkBat -TimeoutSec 60
+        if ("$($r.Output)" -match '\[O\] Git Bash is present' -and "$($r.Output)" -match '\\fakegit\\bin\\bash\.exe') { Pass 'PATH 의 git 위치에서 Git Bash 를 찾습니다.' }
+        else { Failed "PATH 의 git 에서 Git Bash 를 찾지 못했습니다:`n$($r.Output)" }
+
+        $env:PATH = $noGitPath
+        $env:SBOM_BASH = Join-Path $fakeGit 'bin\bash.exe'
+        $r = Invoke-Bat -Bat $checkBat -TimeoutSec 60
+        if ("$($r.Output)" -match '\[O\] Git Bash is present' -and "$($r.Output)" -match '\\fakegit\\bin\\bash\.exe') { Pass 'SBOM_BASH 로 지정한 bash 를 보고합니다.' }
+        else { Failed "SBOM_BASH 가 무시되었습니다:`n$($r.Output)" }
+    } finally {
+        foreach ($n in $savedEnv.Keys) {
+            if ($null -eq $savedEnv[$n]) { Remove-Item -LiteralPath "Env:$n" -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
+        }
+    }
+
+    # -----------------------------------------------------------------------
     # 5) 언어: 도쿄 데모처럼 한국어가 아닌 로캘에서는 영어로 떠야 한다.
     #    한글 글리프가 없는 콘솔 폰트(일본어 Windows)에서 네모로 깨지는 것을
     #    막는 것이 목적이므로, 영어 경로에 한글이 한 글자도 없어야 한다.

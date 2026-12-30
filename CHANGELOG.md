@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `check-setup.bat` shows whether Git Bash, which `bomlens.bat` runs through, is found, using the same search as `bomlens.bat`; the bash of WSL does not count. When it is missing, the check says how to install Git for Windows or point `SBOM_BASH` at it. That is a note, not a problem to fix: the web UI (`bomlens-ui.bat`) works without Git Bash. Exit codes are unchanged.
+
 ## [v1.19.3] - 2026-12-30
 
 ### Upgrade note

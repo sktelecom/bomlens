@@ -71,7 +71,7 @@ This path is for Windows only, since it uses a `.bat` file. If you prefer a scri
 ===========================================
 ```
 
-To check that everything is ready, double-click `scripts\check-setup.bat` in the unzipped folder. It checks Docker installation and status, the scanner image, the Docker engine's memory and port status, in your Windows display language.
+To check that everything is ready, double-click `scripts\check-setup.bat` in the unzipped folder. It checks Docker installation and status, the scanner image, the Docker engine's memory and port status, in your Windows display language. It also shows whether Git Bash is found; only the command line (`scripts\bomlens.bat`) needs it, so you can use the web UI without it.
 
 ![The BomLens web UI](../images/web-ui-en.png)
 

@@ -4,7 +4,8 @@ REM SPDX-License-Identifier: Apache-2.0
 REM Licensed under the Apache License, Version 2.0.
 REM
 REM check-setup.bat - BomLens environment check (Windows).
-REM Double-click to see whether Docker, the scanner image and the UI port are ready.
+REM Double-click to see whether Docker, the scanner image and the UI port are ready,
+REM and whether Git Bash, which only the command line (bomlens.bat) needs, is found.
 REM
 REM Encoding contract: UTF-8 WITHOUT BOM, CRLF. Message strings contain no "%" and no "!".
 
@@ -43,7 +44,22 @@ call :say M_SEP
 call :say M_TITLE
 call :say M_SEP
 
+REM 0) Git Bash. bomlens.bat runs through it; bomlens-ui.bat does not, so a
+REM missing one is a note, not a problem. Before the Docker checks, which stop
+REM the script when Docker is missing.
+call :find_git_bash
+if not defined BASH_EXE goto :git_bash_missing
+call :say M_O_GITBASH
+call :sayval BASH_EXE
+goto :check_docker
+
+:git_bash_missing
+call :say M_N_GITBASH
+call :say M_GITBASH_FIX
+call :say M_GITBASH_SET
+
 REM 1) Docker installed
+:check_docker
 docker version >nul 2>&1
 if not errorlevel 1 goto :ok_installed
 where docker >nul 2>&1
@@ -299,6 +315,50 @@ setlocal EnableDelayedExpansion
 echo   !%~1!
 endlocal & goto :eof
 
+REM The search of bomlens.bat, line for line (tests/test-windows.sh compares the
+REM two), so this check and the command line find the same bash.
+:find_git_bash
+setlocal EnableDelayedExpansion
+REM --- same as bomlens.bat: begin ---
+set "BASH_EXE="
+
+REM 1) Explicit override.
+if defined SBOM_BASH if exist "%SBOM_BASH%" set "BASH_EXE=%SBOM_BASH%"
+
+REM 2) Derive from git on PATH: <root>\cmd\git.exe -> <root>\bin\bash.exe. Git for
+REM    Windows puts cmd\ on PATH (so `where git` works) even when bin\ is not.
+if not defined BASH_EXE (
+    for /f "delims=" %%i in ('where git 2^>nul') do (
+        if not defined BASH_EXE (
+            for %%r in ("%%~dpi..") do set "GITROOT=%%~fr"
+            if exist "!GITROOT!\bin\bash.exe" set "BASH_EXE=!GITROOT!\bin\bash.exe"
+            if not defined BASH_EXE if exist "!GITROOT!\usr\bin\bash.exe" set "BASH_EXE=!GITROOT!\usr\bin\bash.exe"
+        )
+    )
+)
+
+REM 3) Known install locations.
+if not defined BASH_EXE if exist "%ProgramFiles%\Git\bin\bash.exe" set "BASH_EXE=%ProgramFiles%\Git\bin\bash.exe"
+if not defined BASH_EXE if exist "%ProgramW6432%\Git\bin\bash.exe" set "BASH_EXE=%ProgramW6432%\Git\bin\bash.exe"
+if not defined BASH_EXE if exist "%ProgramFiles(x86)%\Git\bin\bash.exe" set "BASH_EXE=%ProgramFiles(x86)%\Git\bin\bash.exe"
+
+REM 4) Last resort: a bash on PATH that is neither the WSL launcher nor the
+REM    WindowsApps alias stub.
+if not defined BASH_EXE (
+    for /f "delims=" %%i in ('where bash 2^>nul') do (
+        if not defined BASH_EXE (
+            echo %%i | find /i "\System32\" >nul
+            if errorlevel 1 (
+                echo %%i | find /i "\WindowsApps\" >nul
+                if errorlevel 1 set "BASH_EXE=%%i"
+            )
+        )
+    )
+)
+REM --- same as bomlens.bat: end ---
+endlocal & set "BASH_EXE=%BASH_EXE%"
+goto :eof
+
 REM Snapshot the reserved ranges once — see the note in bomlens-ui.bat: re-running
 REM netsh per candidate port cost about six seconds per check.
 :cache_ranges
@@ -384,6 +444,10 @@ if "%SBOM_LANG%"=="ko" goto :msgs_ko
 set "M_SEP==========================================="
 set "M_SEP2=------------------------------------------"
 set "M_TITLE=  BomLens setup check"
+set "M_O_GITBASH=[O] Git Bash is present (the command line, bomlens.bat, uses it):"
+set "M_N_GITBASH=[-] Git Bash was not found. Only the command line (bomlens.bat) needs it, and the bash of WSL does not replace it. The web UI (bomlens-ui.bat) works without it."
+set "M_GITBASH_FIX=    To use the command line, install Git for Windows: https://git-scm.com/download/win"
+set "M_GITBASH_SET=    If it is already installed, set the SBOM_BASH environment variable to the full path of its bash.exe, without quotes."
 set "M_O_INSTALLED=[O] Docker is installed"
 set "M_O_ENGINE=[O] Docker engine is running"
 set "M_O_IMAGE=[O] Scanner image is present:"
@@ -426,6 +490,10 @@ goto :eof
 set "M_SEP==========================================="
 set "M_SEP2=------------------------------------------"
 set "M_TITLE=  BomLens 설치 점검"
+set "M_O_GITBASH=[O] Git Bash 있음(명령줄 도구 bomlens.bat이 사용):"
+set "M_N_GITBASH=[-] Git Bash를 찾지 못했습니다. 명령줄 도구(bomlens.bat)를 쓸 때만 필요하며, WSL의 bash로는 대신할 수 없습니다. 웹 UI(bomlens-ui.bat)는 Git Bash 없이도 쓸 수 있습니다."
+set "M_GITBASH_FIX=    명령줄 도구를 쓰려면 Git for Windows를 설치하세요: https://git-scm.com/download/win"
+set "M_GITBASH_SET=    이미 설치했다면 SBOM_BASH 환경변수에 그 bash.exe의 전체 경로를 따옴표 없이 지정하세요."
 set "M_O_INSTALLED=[O] Docker 설치됨"
 set "M_O_ENGINE=[O] Docker 엔진 실행 중"
 set "M_O_IMAGE=[O] 스캐너 이미지 보유:"

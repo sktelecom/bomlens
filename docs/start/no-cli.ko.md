@@ -78,7 +78,7 @@ macOS에서는 두 곳이 다릅니다. 1번에서는 같은 사이트에서 mac
 ```
 
 준비가 잘 됐는지 확인하려면 압축을 푼 폴더에서 `scripts\check-setup.bat`을 더블클릭하세요.
-Docker 설치와 실행, 스캐너 이미지, Docker 엔진 메모리, 포트 상태를 Windows 표시 언어에 맞춰 점검해 줍니다.
+Docker 설치와 실행, 스캐너 이미지, Docker 엔진 메모리, 포트 상태를 Windows 표시 언어에 맞춰 점검해 줍니다. Git Bash가 있는지도 보여 줍니다. Git Bash는 명령줄 도구(`scripts\bomlens.bat`)를 쓸 때만 필요하므로, 웹 UI는 Git Bash 없이도 쓸 수 있습니다.
 
 ![BomLens 웹 UI](../images/web-ui.png)
 

@@ -11,7 +11,7 @@
 
 # check-setup.sh - checks that the environment is ready before BomLens is used
 # (macOS/Linux/WSL2; check-setup.bat is the Windows counterpart and probes the
-# same things). It checks, in order: Docker installed, engine running, scanner
+# same things, and Git Bash). It checks, in order: Docker installed, engine running, scanner
 # image present (the version of this CLI), the Android SDK image (only Android
 # scans need it), that the container can see the folder you scan (the current
 # folder, or the one given as the first argument), engine memory for Java
