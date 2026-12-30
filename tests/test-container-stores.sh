@@ -762,6 +762,59 @@ D="$WORK/run-fw-cap"; run_fw "$D" "$FW5" FW_MAX_EXTRA_ROOTS=0
     && pass "firmware: a filesystem past FW_MAX_EXTRA_ROOTS still has its stores left out" \
     || fail "firmware cap: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store\|NOT read' "$D.log")"
 
+# Every root filesystem in the extraction has its stores moved out before a
+# pass reads it, so the Java fingerprint walk of the whole extraction reads
+# only the roots' own jars: unblob's own unpacking of the rootfs (the twin),
+# and a filesystem with its own package database when FW_EXTRA_ROOTS=false.
+fw_root_with_jar() {  # fw_root_with_jar <root>
+    mkdir -p "$1/etc" "$1/usr/share/java"; printf 'ID=debian\nVERSION_ID="12"\n' > "$1/etc/os-release"
+    dpkg_status "$1/var/lib/dpkg/status" device-alpha; make_zip "$1/usr/share/java/host.jar"
+    dpkg_status "$1/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+    mkdir -p "$1/var/lib/docker/overlay2/abc/diff/opt"; make_zip "$1/var/lib/docker/overlay2/abc/diff/opt/image.jar"
+}
+FW6="$WORK/fw-twin"; fw_root_with_jar "$FW6/img.extracted"; fw_root_with_jar "$FW6/img_extract/0-100.squashfs_v4_le_extract"
+D="$WORK/run-fw-twin"; run_fw "$D" "$FW6" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB"
+[ "$(prop "$D")" = "var/lib/docker/, img_extract/0-100.squashfs_v4_le_extract/var/lib/docker/" ] \
+    && grep -q '^\[javafp\] 2 archive(s) read' "$D.log" \
+    && pass "firmware: the stores of the rootfs twin are left out, and the Java walk reads no store jar" \
+    || fail "firmware twin: [$(prop "$D")]" "$(grep -E 'javafp|container store' "$D.log")"
+FW7="$WORK/fw-off"; fw_root_with_jar "$FW7/a-rootfs"; fw_root_with_jar "$FW7/b-appfs"
+D="$WORK/run-fw-off"; run_fw "$D" "$FW7" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB" FW_EXTRA_ROOTS=false
+[ "$(prop "$D")" = "var/lib/docker/, b-appfs/var/lib/docker/" ] \
+    && grep -q '^\[javafp\] 2 archive(s) read' "$D.log" \
+    && pass "firmware, FW_EXTRA_ROOTS=false: a filesystem with its own package database still has its stores left out" \
+    || fail "firmware extra roots off: [$(prop "$D")]" "$(grep -E 'javafp|container store' "$D.log")"
+
+# A filesystem with a package database around the rootfs (here the
+# extraction itself) does not take the rootfs's own folders as a store, and
+# is named by its place in the image, not by a temporary path.
+FW8="$WORK/fw-nest"; mkdir -p "$FW8/rootfs/etc" "$FW8/var/lib" "$FW8/rootfs/var/overlay2/x"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$FW8/rootfs/etc/os-release"
+dpkg_status "$FW8/rootfs/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW8/var/lib/dpkg/status" outer-pkg
+: > "$FW8/rootfs/var/overlay2/x/f"; ln -s /rootfs/var "$FW8/var/lib/docker"
+D="$WORK/run-fw-nest"; run_fw "$D" "$FW8"
+[ "$(pkgs "$D")" = "device-alpha outer-pkg" ] && [ -z "$(prop "$D")" ] \
+    && jq -e 'any(.files[]; .path == "var/lib/dpkg/status")' "$D/demo_1.0_files.json" >/dev/null \
+    && grep -q '^\[WARN\] container store \./rootfs/var is not left out: it is, holds or lies in the root filesystem rootfs' "$D.log" \
+    && ! grep -E 'container store|cataloging' "$D.log" | grep -q '/extract' \
+    && pass "firmware: a root around the rootfs leaves the rootfs's folders in place, with a warning" \
+    || fail "firmware nested root: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -E 'container store|cataloging' "$D.log")"
+
+# A link target that ends in a line break is refused whole in a folder input,
+# as in a ROOTFS scan: the copy's links are rewritten, but the byte rule reads
+# the original target.
+FW9="$WORK/fw-nl"; mkdir -p "$FW9/etc" "$FW9/var/lib"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$FW9/etc/os-release"
+dpkg_status "$FW9/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW9/srv/guests/g1/var/lib/dpkg/status" device-app
+ln -s $'/srv/guests\n' "$FW9/var/lib/lxc"
+D="$WORK/run-fw-nl"; run_fw "$D" "$FW9"
+[ "$(pkgs "$D")" = "device-alpha device-app" ] && [ -z "$(prop "$D")" ] \
+    && grep -q '^\[WARN\] /var/lib/lxc is not followed for container stores: its link target holds a control character' "$D.log" \
+    && pass "firmware, folder input: a link target ending in a line break is not followed" \
+    || fail "firmware line break link: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -iE 'container store|not followed' "$D.log")"
+
 if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     echo "== the real syft in $BOMLENS_TEST_IMAGE =="
     # A root whose stores are reached through links: a relative link to the

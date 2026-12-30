@@ -149,13 +149,14 @@ _container_store_resolve() {
             # (scan-firmware.sh) gives each one's original target through
             # container_store_link_target, so the store is found as on the
             # device.
+            # The hook prints the target as it is; readlink adds a line break.
             if declare -F container_store_link_target >/dev/null 2>&1 \
                && target="$(container_store_link_target "$root/$next" && printf x)"; then
-                :
+                target="${target%x}"
             else
                 target="$(readlink "$root/$next" 2>/dev/null && printf x)" || return 1
+                target="${target%x}"; target="${target%$'\n'}"
             fi
-            target="${target%x}"; target="${target%$'\n'}"
             [ -n "$target" ] || return 1
             if _container_store_unclean "$target"; then
                 echo "[WARN] /$next is not followed for container stores: its link target holds a control character, a line separator or text that is not valid UTF-8." >&2
