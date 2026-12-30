@@ -1,5 +1,7 @@
-components	63
+components	62
 licensed	62
-licensePercent	98
+licensePercent	100
 purlPercent	100
-basis	1 libraries, 62 OS packages, 1 operating system, 1822 files; 1886 entries in all, 63 of them identified components
+licenseTotal	62
+empty	false
+basis	0 libraries, 62 OS packages, 1 operating system, 1822 files; 1885 entries in all, 62 of them identified components
