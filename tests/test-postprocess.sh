@@ -13791,6 +13791,151 @@ else
 fi
 
 # shard: same unit as the section above
+echo "== python: a sub-project is named after its folder, not the scanned one =="
+# cdxgen names a Python project with no declared name after the folder it was
+# given (pkg:pypi/<scan root>@latest): /app on the CLI, srccopy-<hex> in the
+# web UI. In a mixed tree the project is app-python/, so that is its name.
+PN_ROOT="$WORK/py-subproject-name"; mkdir -p "$PN_ROOT/bin" "$PN_ROOT/out"
+cat > "$PN_ROOT/bin/cdxgen" <<'STUB'
+#!/bin/sh
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+r="pkg:pypi/$PN_DIR@latest"
+# PN_DEP: a package of the same purl under a bom-ref of its own.
+extra=""
+if [ -n "${PN_DEP:-}" ]; then
+    extra=',{"type":"library","name":"'"$PN_DIR"'","version":"latest","purl":"'"$r"'","bom-ref":"dep-same-purl"}'
+fi
+cat > "$out" <<JSON
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"app-node","version":"1.0.0","purl":"pkg:npm/app-node@1.0.0","bom-ref":"pkg:npm/app-node@1.0.0",
+   "components":[{"type":"application","name":"$PN_DIR","version":"latest","purl":"$r","bom-ref":"$r"}]}},
+ "components":[{"type":"library","name":"express","version":"4.22.3","purl":"pkg:npm/express@4.22.3","bom-ref":"pkg:npm/express@4.22.3"},
+               {"type":"library","name":"flask","version":"3.0.3","purl":"pkg:pypi/flask@3.0.3","bom-ref":"pkg:pypi/flask@3.0.3"}$extra],
+ "dependencies":[{"ref":"pkg:npm/app-node@1.0.0","dependsOn":["pkg:npm/express@4.22.3","$r"]},
+                 {"ref":"$r","dependsOn":["pkg:pypi/flask@3.0.3"]}],
+ "compositions":[{"aggregate":"incomplete","assemblies":["pkg:npm/app-node@1.0.0"],"dependencies":["$r"]}]}
+JSON
+STUB
+chmod +x "$PN_ROOT/bin/cdxgen"
+# pn_tree <scan root name>: a mixed tree, app-node/ beside app-python/, and a
+# requirements file under tests/ that is no part of the project.
+pn_tree() {
+    rm -rf "${PN_ROOT:?}/$1"; mkdir -p "$PN_ROOT/$1/app-node" "$PN_ROOT/$1/app-python" "$PN_ROOT/$1/tests"
+    echo '{}' > "$PN_ROOT/$1/app-node/README.json"
+    echo 'flask==3.0.3' > "$PN_ROOT/$1/app-python/requirements.txt"
+    echo 'pytest==8.0.0' > "$PN_ROOT/$1/tests/requirements.txt"
+}
+# Every pkg:pypi string in the document (names, bom-refs and references).
+pn_names() { jq -c '[.. | strings | select(startswith("pkg:pypi/"))] | unique' "$1"; }
+if command -v node >/dev/null 2>&1; then
+    pn_tree app
+    PATH="$PN_ROOT/bin:$PATH" PN_DIR=app FETCH_LICENSE=false sh "$LIB/build-prep.sh" "$PN_ROOT/app" "$PN_ROOT/out/cli.json" > "$PN_ROOT/cli.log" 2>&1
+    { [ "$(pn_names "$PN_ROOT/out/cli.json")" = '["pkg:pypi/app-python@latest","pkg:pypi/flask@3.0.3"]' ] \
+      && jq -e '.metadata.component.components == [{"type":"application","name":"app-python","version":"latest","purl":"pkg:pypi/app-python@latest","bom-ref":"pkg:pypi/app-python@latest"}]
+                and ([.dependencies[] | select(.ref == "pkg:pypi/app-python@latest") | .dependsOn] == [["pkg:pypi/flask@3.0.3"]])
+                and .dependencies[0].dependsOn == ["pkg:npm/express@4.22.3","pkg:pypi/app-python@latest"]
+                and .compositions[0].dependencies == ["pkg:pypi/app-python@latest"]' "$PN_ROOT/out/cli.json" >/dev/null; } \
+        && pass "the CLI's /app mount: the Python project is pkg:pypi/app-python@latest, and every reference to it follows" \
+        || fail "python sub-project name (CLI): $(pn_names "$PN_ROOT/out/cli.json" 2>&1)" "$(grep python "$PN_ROOT/cli.log" | tail -3)"
+    bash "$LIB/stamp-metadata.sh" "$PN_ROOT/out/cli.json" X 1.0.0 >/dev/null 2>&1
+    [ "$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:source-project")) | .name]' "$PN_ROOT/out/cli.json")" = '["app-node","app-python"]' ] \
+        && pass "the projects of the stamped SBOM are app-node and app-python" \
+        || fail "stamped project names: $(jq -c '[.components[] | select(.type == "application") | .name]' "$PN_ROOT/out/cli.json" 2>&1)"
+    # The web UI's scratch copy, with a name the project declares in setup.cfg.
+    pn_tree srccopy-6dd9c1415f8f5f32
+    printf '[metadata]\nname = acme_tools\nversion = 2.1\n\n[options]\npackages = find:\n' > "$PN_ROOT/srccopy-6dd9c1415f8f5f32/app-python/setup.cfg"
+    PATH="$PN_ROOT/bin:$PATH" PN_DIR=srccopy-6dd9c1415f8f5f32 FETCH_LICENSE=false \
+        sh "$LIB/build-prep.sh" "$PN_ROOT/srccopy-6dd9c1415f8f5f32" "$PN_ROOT/out/web.json" > "$PN_ROOT/web.log" 2>&1
+    { [ "$(pn_names "$PN_ROOT/out/web.json")" = '["pkg:pypi/acme-tools@latest","pkg:pypi/flask@3.0.3"]' ] \
+      && [ "$(jq -r '.metadata.component.components[0].name' "$PN_ROOT/out/web.json")" = acme_tools ] \
+      && ! grep -q srccopy "$PN_ROOT/out/web.json"; } \
+        && pass "the web UI's srccopy-<hex> copy: the Python project takes the name its setup.cfg declares" \
+        || fail "python sub-project name (web UI): $(pn_names "$PN_ROOT/out/web.json" 2>&1)" "$(grep python "$PN_ROOT/web.log" | tail -3)"
+    # Two Python projects side by side: no one folder names them, so the
+    # name is left as cdxgen wrote it, with a note.
+    pn_tree app
+    mkdir -p "$PN_ROOT/app/tools"; echo 'click==8.1.7' > "$PN_ROOT/app/tools/requirements.txt"
+    PATH="$PN_ROOT/bin:$PATH" PN_DIR=app FETCH_LICENSE=false sh "$LIB/build-prep.sh" "$PN_ROOT/app" "$PN_ROOT/out/two.json" > "$PN_ROOT/two.log" 2>&1
+    [ "$(pn_names "$PN_ROOT/out/two.json")" = '["pkg:pypi/app@latest","pkg:pypi/flask@3.0.3"]' ] \
+      && grep -q 'python: the project is named pkg:pypi/app@latest after the scanned folder' "$PN_ROOT/two.log" \
+        && pass "Python projects in two folders: the name is left as cdxgen wrote it, with a note" \
+        || fail "two Python folders: $(pn_names "$PN_ROOT/out/two.json" 2>&1)" "$(grep python "$PN_ROOT/two.log" | tail -3)"
+    # pn_project <tree> <out>: the name and purl of the nested Python project.
+    pn_project() {
+        PATH="$PN_ROOT/bin:$PATH" PN_DIR=app FETCH_LICENSE=false sh "$LIB/build-prep.sh" "$PN_ROOT/$1" "$PN_ROOT/out/$2.json" > "$PN_ROOT/$2.log" 2>&1
+        jq -r '.metadata.component.components[0] | .name + " " + .purl' "$PN_ROOT/out/$2.json" 2>&1
+    }
+    # A requirements file in a requirements/ folder belongs to the folder above it.
+    rm -rf "$PN_ROOT/app"; mkdir -p "$PN_ROOT/app/app-node" "$PN_ROOT/app/svc/requirements"
+    echo 'flask==3.0.3' > "$PN_ROOT/app/svc/requirements/prod-requirements.txt"
+    _pn_a=$(pn_project app reqdir1)
+    rm -rf "$PN_ROOT/app"; mkdir -p "$PN_ROOT/app/app-node" "$PN_ROOT/app/app-python/requirements"
+    echo 'flask==3.0.3' > "$PN_ROOT/app/app-python/requirements/requirements.txt"
+    _pn_b=$(pn_project app reqdir2)
+    [ "$_pn_a" = "svc pkg:pypi/svc@latest" ] && [ "$_pn_b" = "app-python pkg:pypi/app-python@latest" ] \
+        && pass "a requirements/ folder names the project above it, not 'requirements'" \
+        || fail "requirements/ folder: '$_pn_a' '$_pn_b'"
+    # setup.py: the name= of the setup( call, not a comment or an earlier name=.
+    pn_tree app
+    printf '# name="oldname"\nfrom setuptools import setup\nmeta = dict(name="helper")\nsetup(\n    # name="commented",\n    name="realname",\n    version="1.0",\n)\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_c=$(pn_project app setuppy)
+    [ "$_pn_c" = "realname pkg:pypi/realname@latest" ] \
+        && pass "setup.py: the name comes from the setup( call, comment lines left out" \
+        || fail "setup.py name: '$_pn_c'"
+    # A comment after setup( on the same line is not read; a # in a string is
+    # not a comment, so the name= after it on that line is read.
+    pn_tree app
+    printf 'from setuptools import setup\nsetup(  # name="evil"\n    description="tag #1", name="real")\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_e=$(pn_project app setuppy-comment)
+    [ "$_pn_e" = "real pkg:pypi/real@latest" ] \
+        && pass "setup.py: a trailing comment is left out, a # inside a string is kept" \
+        || fail "setup.py trailing comment: '$_pn_e'"
+    # The name= of a nested Extension( is not the project's: with name=NAME
+    # the folder names the project, with a literal after it that literal does.
+    pn_tree app
+    printf 'from setuptools import setup, Extension\nNAME = "x"\nsetup(ext_modules=[Extension(name="ext", sources=["a.c"])],\n      name=NAME)\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_f=$(pn_project app setuppy-ext)
+    pn_tree app
+    printf 'from setuptools import setup, Extension\nsetup(ext_modules=[Extension(name="ext", sources=["a.c"])],\n      name="real")\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_g=$(pn_project app setuppy-ext2)
+    [ "$_pn_f" = "app-python pkg:pypi/app-python@latest" ] && [ "$_pn_g" = "real pkg:pypi/real@latest" ] \
+        && pass "setup.py: the name= of a nested Extension( is not taken" \
+        || fail "setup.py Extension name: '$_pn_f' '$_pn_g'"
+    # An earlier def setup( or x.setup() does not end the search: the first
+    # setup( call with a literal name= names the project.
+    pn_tree app
+    printf 'from setuptools import setup\ndef setup(app):\n    return app\nclass Docs:\n    def run(self):\n        self.setup()\nsetup(name="real")\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_h=$(pn_project app setuppy-def)
+    [ "$_pn_h" = "real pkg:pypi/real@latest" ] \
+        && pass "setup.py: a def setup( or an earlier x.setup() does not hide a later setup(name=...)" \
+        || fail "setup.py later setup( call: '$_pn_h'"
+    # A setup.cfg that is a symbolic link is not read.
+    pn_tree app
+    printf '[metadata]\nname = leaked\n' > "$PN_ROOT/outside-setup.cfg"
+    ln -s "$PN_ROOT/outside-setup.cfg" "$PN_ROOT/app/app-python/setup.cfg"
+    _pn_d=$(pn_project app symlink)
+    [ "$_pn_d" = "app-python pkg:pypi/app-python@latest" ] \
+        && pass "a manifest that is a symbolic link is not read for the name" \
+        || fail "symlinked manifest: '$_pn_d'"
+    # A package of the same purl under another bom-ref is not the project.
+    pn_tree app
+    PATH="$PN_ROOT/bin:$PATH" PN_DIR=app PN_DEP=1 FETCH_LICENSE=false sh "$LIB/build-prep.sh" "$PN_ROOT/app" "$PN_ROOT/out/dep.json" > "$PN_ROOT/dep.log" 2>&1
+    jq -e '(.metadata.component.components[0] | .name == "app-python" and .purl == "pkg:pypi/app-python@latest")
+           and ([.components[] | select(.["bom-ref"] == "dep-same-purl")] == [{"type":"library","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"dep-same-purl"}])' \
+        "$PN_ROOT/out/dep.json" >/dev/null 2>&1 \
+        && pass "a package of the same purl under another bom-ref keeps its name and purl" \
+        || fail "same-purl package: $(jq -c '[.components[] | select(.["bom-ref"] == "dep-same-purl")]' "$PN_ROOT/out/dep.json" 2>&1)"
+else
+    echo "  SKIP: node unavailable"
+fi
+
+# shard: same unit as the section above
 echo "== gradle: a read-only account home moves Gradle's files to HOME =="
 GU_ROOT="$WORK/gradle-home"; mkdir -p "$GU_ROOT/bin" "$GU_ROOT/src" "$GU_ROOT/out" "$GU_ROOT/acct" "$GU_ROOT/home"
 printf "plugins { id 'java' }\n" > "$GU_ROOT/src/build.gradle"
