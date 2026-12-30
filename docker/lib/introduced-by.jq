@@ -24,8 +24,11 @@ def cap: 20000;
 # under the product root (stamp-metadata.sh --keep-target; the same rule as
 # vuln-coverage.jq vc_scan_target, the server and the web UI), in a run that
 # wrote the mark.
+# A received SBOM in that shape has its one artifact read the same way, for
+# the graph only (sp_structure_target_refs).
+| sp_structure_target_refs as $st
 | ([ $comps[] | objects
-     | select(sp_is_scan_target)
+     | select(sp_is_structure_target($st))
      | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_target
 | (if $root != "" and ($down[$root] != null) then $down[$root]
    else

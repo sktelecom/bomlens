@@ -4603,7 +4603,8 @@ for run, mode, names in (("lrana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash
     assert {r["id"]: r for r in server.list_scans()}[run]["components"] == len(names), run
 # The same for a scan-target mark: evilapp (a GPL firmware) marked as the
 # scanned artifact is read as one only in a run recorded as the image, binary
-# or firmware scan (or merge) that writes the mark.
+# or firmware scan (or merge) that writes the mark. Elsewhere it is listed,
+# and, as it is in an image scan's shape, left out of the count only.
 st = json.loads(json.dumps(lr))
 st["components"][0]["type"] = "firmware"
 st["components"][0]["properties"] = [{"name": "bomlens:scan-target", "value": "true"}]
@@ -4616,10 +4617,34 @@ for run, mode, names in (("stana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
     s = server.sbom_summary(run)
     got = sorted(r["name"] for r in s["componentList"])
-    assert got == names and s["components"] == len(names), (run, got, s["components"])
+    assert got == names and s["components"] == 2, (run, got, s["components"])
     assert (s["scanTarget"] is None) is (mode != "FIRMWARE"), (run, s["scanTarget"])
-    assert server._diag_sbom_facts(run)[0] == len(names), run
-    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == len(names), run
+    assert server._diag_sbom_facts(run)[0] == 2, run
+    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == 2, run
+# A supplier image SBOM received: its one artifact is read for the count and
+# the direct dependencies as in the image scan, and listed; with two, neither.
+img = {"bomFormat": "CycloneDX", "specVersion": "1.6",
+       "metadata": {"component": {"type": "container", "name": "shop", "version": "2.0", "bom-ref": "root"}},
+       "components": [dict(lib("alpine"), type="container", purl="pkg:oci/alpine@sha256%3Aabc",
+                           properties=[{"name": "bomlens:scan-target", "value": "true"}]),
+                      lib("a"), lib("b"), lib("c")],
+       "dependencies": [{"ref": "root", "dependsOn": ["alpine"]}, {"ref": "alpine", "dependsOn": ["a", "c"]},
+                        {"ref": "a", "dependsOn": ["b"]}]}
+img2 = json.loads(json.dumps(img))
+img2["components"].append(dict(lib("debian"), type="container", properties=[{"name": "bomlens:scan-target", "value": "true"}]))
+img2["dependencies"][0]["dependsOn"].append("debian")
+for run, mode, doc, want in (("siimg_1.0", "IMAGE", img, (3, 2, 1, ["a", "b", "c"])),
+                             ("siana_1.0", "ANALYZE", img, (3, 2, 1, ["a", "alpine", "b", "c"])),
+                             ("sitwo_1.0", "ANALYZE", img2, (5, 2, 3, ["a", "alpine", "b", "c", "debian"]))):
+    os.makedirs(os.path.join(OUT, run), exist_ok=True)
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(doc, f)
+    server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    s = server.sbom_summary(run)
+    got = (s["components"], s["directCount"], s["transitiveCount"], sorted(r["name"] for r in s["componentList"]))
+    assert got == want, (run, got)
+    assert server._diag_sbom_facts(run)[0] == want[0], run
+    assert {r["id"]: r for r in server.list_scans()}[run]["components"] == want[0], run
 PY
 then
     pass "source-project marks are honoured for a recorded SOURCE or POSTPROCESS run only (an ANALYZE run and a run with no record count hal, proj and what they hold); input-root and scan-target marks only in the run that writes them"
@@ -4634,12 +4659,12 @@ for t in tsrc_1.0:trusted tana_1.0:untrusted tnone_1.0:untrusted; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ss]ource-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the marks of ${t%%:*} are ${t##*:}" || fail "/file source-marks header for ${t%%:*}" "got '$h'"
 done
-for t in stfw_1.0:trusted stana_1.0:untrusted stsrc_1.0:untrusted lrmrg_1.0:trusted; do
+for t in stfw_1.0:trusted stana_1.0:structure stsrc_1.0:structure lrmrg_1.0:trusted siana_1.0:structure sitwo_1.0:untrusted siimg_1.0:trusted; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Tt]arget-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the scan-target marks of ${t%%:*} are ${t##*:}" || fail "/file target-marks header for ${t%%:*}" "got '$h'"
 done
 rm -rf "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0" "$OUT/lrana_1.0" "$OUT/lrsrc_1.0" "$OUT/lrmrg_1.0" \
-    "$OUT/stana_1.0" "$OUT/stsrc_1.0" "$OUT/stfw_1.0"
+    "$OUT/stana_1.0" "$OUT/stsrc_1.0" "$OUT/stfw_1.0" "$OUT/siimg_1.0" "$OUT/siana_1.0" "$OUT/sitwo_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed

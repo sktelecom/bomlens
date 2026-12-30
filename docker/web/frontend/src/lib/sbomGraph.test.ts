@@ -950,4 +950,48 @@ describe("loadSbom", () => {
     }
     vi.unstubAllGlobals();
   });
+
+  it("reads the one artifact of a received image SBOM for structure only when the server says structure", async () => {
+    const img = () => ({
+      metadata: { component: { "bom-ref": "root", name: "shop", type: "container" } },
+      components: [
+        { "bom-ref": "img", name: "alpine", type: "container",
+          properties: [{ name: "bomlens:scan-target", value: "true" }] },
+        { "bom-ref": "a", name: "a", type: "library" },
+        { "bom-ref": "b", name: "b", type: "library" },
+        { "bom-ref": "c", name: "c", type: "library" },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["img"] },
+        { ref: "img", dependsOn: ["a", "c"] },
+        { ref: "a", dependsOn: ["b"] },
+      ],
+    });
+    const serve = (target: string | null, doc: () => RawSbom) =>
+      vi.fn(async () => ({
+        ok: true,
+        headers: { get: (h: string) => (h === "X-BomLens-Target-Marks" ? target : "trusted") },
+        json: async () => doc(),
+      }));
+    vi.stubGlobal("fetch", serve("structure", img));
+    const read = await loadSbom("s", "a_bom.json");
+    const g = parseSbomGraph(read);
+    expect(read.components?.map((c) => c.name)).toEqual(["alpine", "a", "b", "c"]);
+    expect(g.componentCount).toBe(3);
+    expect(g.tree.map((n) => n.name)).toEqual(["a", "c"]);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 1 });
+    // Not read so without the server saying so, nor with two artifacts.
+    vi.stubGlobal("fetch", serve("untrusted", img));
+    expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(4);
+    const two = () => {
+      const d = img();
+      d.components.push({ "bom-ref": "img2", name: "debian", type: "container",
+                          properties: [{ name: "bomlens:scan-target", value: "true" }] });
+      d.dependencies[0].dependsOn.push("img2");
+      return d;
+    };
+    vi.stubGlobal("fetch", serve("structure", two));
+    expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(5);
+    vi.unstubAllGlobals();
+  });
 });

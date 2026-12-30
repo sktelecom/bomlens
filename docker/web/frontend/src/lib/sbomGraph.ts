@@ -284,6 +284,39 @@ export const LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks";
  *  (bomlens:scan-target): "trusted" only when the run is recorded as an image,
  *  binary or firmware scan, or a merge. */
 export const TARGET_MARKS_HEADER = "X-BomLens-Target-Marks";
+/** Put in memory only on the one scanned artifact of a received SBOM in an
+ *  image or firmware scan's shape, when the server says "structure": read by
+ *  the component count and the dependency scope, never by the lists (the
+ *  server's STRUCTURE_TARGET_PROP). A document's own one is always dropped. */
+export const STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure";
+
+/** The bom-ref of the one component a document shows in the shape an image,
+ *  binary or firmware scan writes: of an artifact type, at the top of
+ *  components[], marked bomlens:scan-target and named in the root's own
+ *  dependsOn; undefined when none or several qualify (the server's
+ *  `_structure_target_ref`). */
+export function structureTargetRef(sbom: RawSbom): string | undefined {
+  const root = sbom.metadata?.component?.["bom-ref"];
+  if (typeof root !== "string" || !root) return undefined;
+  const down = new Set<string>();
+  for (const d of Array.isArray(sbom.dependencies) ? sbom.dependencies : []) {
+    if (d && d.ref === root && Array.isArray(d.dependsOn)) for (const r of d.dependsOn) if (typeof r === "string") down.add(r);
+  }
+  const refs = new Set<string>();
+  for (const c of Array.isArray(sbom.components) ? sbom.components : []) {
+    const ref = c && c["bom-ref"];
+    if (typeof ref === "string" && down.has(ref) && isScanTarget(c)) refs.add(ref);
+  }
+  return refs.size === 1 ? Array.from(refs)[0] : undefined;
+}
+
+function isStructureTarget(c: RawComponent): boolean {
+  return (
+    !!c &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => p && p.name === STRUCTURE_TARGET_PROP && p.value === "true")
+  );
+}
 
 /** In a parsed SBOM, a component carrying a mark the run did not write
  *  (`names`: bomlens:source-project outside a source scan, bomlens:layerRoot
@@ -353,11 +386,20 @@ export async function loadSbom(
   const sbom = (await res.json()) as RawSbom;
   if (IS_STATIC_DEMO || !sbom || typeof sbom !== "object") return sbom;
   const said = (h: string) => res.headers?.get?.(h) === "trusted";
-  const names: string[] = [];
+  const names: string[] = [STRUCTURE_TARGET_PROP];
   if (!said(SOURCE_MARKS_HEADER)) names.push("bomlens:source-project");
   if (!said(LAYER_MARKS_HEADER)) names.push("bomlens:layerRoot");
   if (!said(TARGET_MARKS_HEADER)) names.push("bomlens:scan-target");
-  return setAsideUntrustedMarks(sbom, names);
+  // "structure": the one artifact in an image or firmware scan's shape is read
+  // for the count and the dependency scope, and listed as any component.
+  const structureRef =
+    res.headers?.get?.(TARGET_MARKS_HEADER) === "structure" ? structureTargetRef(sbom) : undefined;
+  setAsideUntrustedMarks(sbom, names);
+  if (structureRef && Array.isArray(sbom.components)) {
+    const c = sbom.components.find((x) => x && x["bom-ref"] === structureRef);
+    if (c) c.properties = [...(Array.isArray(c.properties) ? c.properties : []), { name: STRUCTURE_TARGET_PROP, value: "true" }];
+  }
+  return sbom;
 }
 
 const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();
@@ -389,7 +431,10 @@ export function parseSbomGraph(
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
   // Nor is a project of a source tree or a module of one: what it holds is.
-  const target = scanTargetOf(allComponents);
+  // A received image or firmware SBOM's artifact (STRUCTURE_TARGET_PROP) is
+  // read the same way for the count and the scope, and stays in the list.
+  const structure = allComponents.filter((c) => isStructureTarget(c));
+  const target = scanTargetOf(allComponents) ?? (structure.length === 1 ? structure[0] : undefined);
   const parts = partsOf(allComponents);
   const projectRefs = new Set<string>();
   for (const c of parts) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) projectRefs.add(c["bom-ref"]);
@@ -475,7 +520,8 @@ export function parseSbomGraph(
     );
     if (!others) {
       const compRefs = new Set<string>();
-      for (const c of components) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) compRefs.add(c["bom-ref"]);
+      for (const c of components)
+        if (typeof c["bom-ref"] === "string" && c["bom-ref"] && c["bom-ref"] !== targetRef) compRefs.add(c["bom-ref"]);
       const rootSet = new Set(rootRefs);
       if (rootSet.size === compRefs.size && Array.from(rootSet).every((r) => compRefs.has(r))) {
         hasDependencies = false;
@@ -591,7 +637,7 @@ export function parseSbomGraph(
     edges,
     tree,
     hasDependencies,
-    componentCount: components.length,
+    componentCount: components.filter((c) => !isStructureTarget(c)).length,
   };
 }
 

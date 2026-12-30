@@ -81,6 +81,32 @@ def sp_is_unhonoured_scan_target:
   type == "object" and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
   and (sp_marks_target | not);
 
+# In a run that did not write the scan-target marks, the one component a
+# received SBOM shows in the shape an image, binary or firmware scan writes:
+# of an artifact type, at the top of components[], marked bomlens:scan-target
+# and named in the root's own dependsOn. Read for structure only (the
+# component count and which dependencies are direct), never to leave it out
+# of what lists or checks components. None when two or more qualify, and none
+# in a run that wrote the marks (sp_is_scan_target reads those). A set of
+# bom-refs, read from the document (call it on the document).
+def sp_structure_target_refs:
+  if sp_marks_target then {}
+  else
+    (.metadata.component["bom-ref"] // null) as $root
+    | ([ .dependencies[]? | objects | select($root != null and .ref == $root) | (.dependsOn // [])[]? | strings ]) as $down
+    | ([ .components[]? | objects
+         | select(((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))
+         | .["bom-ref"] // null | strings
+         | select(. as $r | any($down[]; . == $r)) ] | unique) as $q
+    | if ($q | length) == 1 then {($q[0]): true} else {} end
+  end;
+
+# A component the counts and the graph read as the scanned artifact: one this
+# run marked (sp_is_scan_target), or the one of sp_structure_target_refs ($st).
+def sp_is_structure_target($st):
+  sp_is_scan_target or (type == "object" and ((.["bom-ref"] // null) | type == "string") and $st[.["bom-ref"]] == true);
+
 # Whether a document is a merge into a product: a layer root at any depth.
 # (merge-layers.py marks no other document.)
 def sp_has_layers:

@@ -1059,9 +1059,9 @@ done
 # The same for a scan-target mark: bomlens:scan-target is honoured only in
 # the image, binary or firmware scan (or the merge) that wrote it. A received
 # SBOM (or a source scan) that marks evilapp (a GPL firmware, hidden3 nested in
-# it) as the scanned artifact has evilapp counted, listed in the NOTICE and the
-# risk report and summarised, and hidden3 with it; a VEX for evilapp is not
-# taken as one for the product.
+# it) as the scanned artifact has evilapp listed in the NOTICE and the risk
+# report, and hidden3 with it; a VEX for evilapp is not taken as one for the
+# product. Its shape is an image scan's, so it is left out of the count only.
 jq '.components[0] |= (.type = "firmware" | .properties = [{name: "bomlens:scan-target", value: "true"}])' "$WORK/rlr.json" > "$WORK/rst.json"
 jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", metadata: {component: {type: "firmware", name: "evilapp", version: "2"}},
         vulnerabilities: [{id: "CVE-2026-0001", affects: [{ref: "evilapp"}], analysis: {state: "not_affected", justification: "code_not_reachable"}}]}' > "$WORK/rst-vex.json"
@@ -1081,13 +1081,63 @@ for rst_m in ANALYZE SOURCE IMAGE; do
     rst_got="$rst_got $(sed -n 's/^components\t//p' "$rst_o/s.result") vex=$rst_vrc $(grep -c 'the scanned artifact' "$rst_o/v.log")"
     case "$rst_m" in
         IMAGE) rst_want='2 0 1 |0|0|0|1|1| 2 vex=0 1' ;;
-        *)     rst_want='3 1 1 |0|1|0|1|1| 3 vex=3 0' ;;
+        *)     rst_want='2 1 1 |0|1|0|1|1| 2 vex=3 0' ;;
     esac
     [ "$rst_got" = "$rst_want" ] || rst_bad="$rst_bad $rst_m=[$rst_got] want [$rst_want];"
 done
 [ -z "$rst_bad" ] \
-    && pass "a scan-target mark outside the scan that wrote it is not honoured: evilapp and hidden3 are counted, listed, classified and summarised, and a VEX for evilapp is refused (ANALYZE, SOURCE); an image scan still reads it as the artifact" \
+    && pass "a scan-target mark outside the scan that wrote it is not honoured: evilapp and hidden3 are listed and classified, and a VEX for evilapp is refused (ANALYZE, SOURCE); an image scan still reads it as the artifact" \
     || fail "scan-target marks outside an image, binary or firmware scan" "$rst_bad"
+
+# A supplier's image SBOM received with --analyze: its one scanned artifact
+# (top-level, of an artifact type, marked and named by the root's dependsOn)
+# is read for structure only. The component count and which dependencies are
+# direct are the image scan's; the image is still in the NOTICE, the risk
+# report and the licence share. With two such artifacts, neither is read so.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "container", name: "shop", version: "2.0", "bom-ref": "bomlens-root:shop@2.0", supplier: {name: "Acme"}}},
+        components: [
+          {type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
+           properties: [{name: "bomlens:scan-target", value: "true"}]},
+          {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:apk/alpine/a@1", licenses: [{license: {id: "MIT"}}]},
+          {type: "library", name: "b", version: "2", "bom-ref": "b", purl: "pkg:apk/alpine/b@2", licenses: [{license: {id: "MIT"}}]},
+          {type: "library", name: "c", version: "3", "bom-ref": "c", purl: "pkg:apk/alpine/c@3", licenses: [{license: {id: "GPL-2.0-only"}}]}],
+        dependencies: [{ref: "bomlens-root:shop@2.0", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a", "c"]}, {ref: "a", dependsOn: ["b"]}]}' > "$WORK/rsi.json"
+jq '.components += [{type: "container", name: "debian", version: "12", "bom-ref": "img2", purl: "pkg:oci/debian@sha256%3Adef",
+                     properties: [{name: "bomlens:scan-target", value: "true"}]}]
+    | .dependencies[0].dependsOn += ["img2"]' "$WORK/rsi.json" > "$WORK/rsi2.json"
+rsi_bad=""
+for rsi_c in IMAGE:rsi ANALYZE:rsi ANALYZE:rsi2; do
+    rsi_m=${rsi_c%%:*}; rsi_f=${rsi_c##*:}; rsi_o="$WORK/rsi-$rsi_m-$rsi_f"; mkdir -p "$rsi_o"
+    MODE=$rsi_m bash "$LIB/validate-sbom.sh" "$WORK/$rsi_f.json" "$rsi_o/v" X >/dev/null 2>&1
+    MODE=$rsi_m bash "$LIB/generate-notice.sh" "$WORK/$rsi_f.json" "$rsi_o/n" X >/dev/null 2>&1
+    cp "$WORK/$rsi_f.json" "$rsi_o/p_bom.json"
+    ( cd "$rsi_o" && MODE=$rsi_m bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+    printf 'components\t0\nlicensed\t0\n' > "$rsi_o/s.result"
+    (export MODE=$rsi_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$rsi_f.json" "$rsi_o/s.result")
+    rsi_ib=$(cd "$LIB" && MODE=$rsi_m jq -c --argjson purls '["pkg:apk/alpine/b@2", "pkg:apk/alpine/c@3"]' --argjson max 3 -f introduced-by.jq "$WORK/$rsi_f.json" 2>&1)
+    rsi_got="$(jq -r '.softwareComponentCount' "$rsi_o/v_conformance.json" 2>&1) $(sed -n 's/^components\t//p' "$rsi_o/s.result")/$(sed -n 's/^licenseTotal\t//p' "$rsi_o/s.result")"
+    rsi_got="$rsi_got $(grep -c -- '- alpine@3.18$' "$rsi_o/n_NOTICE.txt") $(grep -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$rsi_o/p_risk-report.md" | tail -1 | tr -d ' ')"
+    rsi_got="$rsi_got $(printf '%s' "$rsi_ib" | jq -c '[.map["pkg:apk/alpine/b@2"][0].name, .map["pkg:apk/alpine/c@3"][0].direct]' 2>&1)"
+    case "$rsi_c" in
+        IMAGE:rsi)    rsi_want='3 3/3 0 |0|1|0|2|0| ["a",true]' ;;
+        ANALYZE:rsi)  rsi_want='3 3/4 1 |0|1|0|2|1| ["a",true]' ;;
+        ANALYZE:rsi2) rsi_want='5 5/5 1 |0|1|0|2|2| ["alpine",false]' ;;
+    esac
+    [ "$rsi_got" = "$rsi_want" ] || rsi_bad="$rsi_bad $rsi_c=[$rsi_got] want [$rsi_want];"
+done
+[ -z "$rsi_bad" ] \
+    && pass "a received image SBOM reads its one artifact for the count and the direct dependencies as the image scan does, and keeps it in the NOTICE, the risk report and the licence share; two artifacts are both read as components" \
+    || fail "the artifact of a received image SBOM" "$rsi_bad"
+# The forged container of rst.json is in that shape too: under --analyze it is
+# left out of the count only, and is still looked up as a malicious package.
+printf '%s\n' '{"_snapshot":"t","packages":{"pkg:npm/evilapp":"MAL-4"}}' > "$WORK/rst-mal.json"
+cp "$WORK/rst.json" "$WORK/rst-m.json"
+MODE=ANALYZE MALICIOUS_DATA_FILE="$WORK/rst-mal.json" bash "$LIB/enrich-malicious.sh" "$WORK/rst-m.json" >/dev/null 2>&1
+jq -e '[.components[] | select(.name == "evilapp") | .properties[]? | select(.name | test("malicious"))] | length > 0' "$WORK/rst-m.json" >/dev/null \
+    && pass "the forged artifact of a received SBOM is still looked up as a malicious package" \
+    || fail "malicious lookup of a received scan target" "$(jq -c '.components[0].properties' "$WORK/rst-m.json")"
 
 # Every enrichment reads the marks the same way: in a received SBOM a marked
 # application gets an upstream purl, a CPE, a malicious package lookup, a place

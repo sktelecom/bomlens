@@ -1535,14 +1535,18 @@ cdx_signal() {
     # it is not counted as one of the product's components, as the closing
     # summary does not count it. It is still in the licence coverage and in
     # emptyResult, as every check above still measures it: the mark changes how
-    # components are counted, not what is judged.
-    jq -c '
+    # components are counted, not what is judged. The same holds for the one
+    # scanned artifact of a received SBOM in an image or firmware scan's shape
+    # (sp_structure_target_refs in source-project.jq).
+    # The newline keeps the definitions apart from a comment on the file's last line.
+    jq -c "$(cat "$SCRIPT_DIR/source-project.jq")"'
       def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
                       and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
                       and ($ENV.MODE // "") == "MERGE";
-      ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
+      sp_structure_target_refs as $st
+      | ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
-      | ([ $s[] | select(layer_root | not) ] | length) as $counted
+      | ([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) as $counted
       | ([ $s[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]

@@ -207,8 +207,12 @@ refresh_summary_counts() {
       # The licence share and whether the result is empty are over what the
       # conformance check measures for them: the roots of a merge are in it,
       # the scan target is not.
-      ([ sp_listed | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $m
-      | ([ $m[] | select(sp_is_layer_root | not) ]) as $c
+      # A received SBOM in the shape of an image or firmware scan has its scanned
+      # artifact left out of the count only (sp_structure_target_refs): it is
+      # still in the licence share, as the conformance check measures it.
+      sp_structure_target_refs as $st
+      | ([ sp_listed | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $m
+      | ([ $m[] | select((sp_is_layer_root or sp_is_structure_target($st)) | not) ]) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ] | length) as $n
       | ([ $m[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $t

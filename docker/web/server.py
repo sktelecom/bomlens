@@ -2763,7 +2763,7 @@ def _scope_index(data):
     # product root (stamp-metadata.sh --keep-target): root -> target -> what
     # the artifact holds. The target is the thing scanned, so its children are
     # the direct dependencies, one level below the root.
-    target = _scan_target(data)
+    target = _structure_target(data)
     target_ref = target.get("bom-ref") if target else None
     if target_ref and roots == [target_ref]:
         roots = adjacency.get(target_ref, [])
@@ -2801,7 +2801,7 @@ def _scope_index(data):
     refs = set(adjacency)
     for targets in adjacency.values():
         refs.update(targets)
-    for t in _scan_targets(data):
+    for t in _scan_targets(data) + ([target] if target else []):
         if isinstance(t.get("bom-ref"), str):
             refs.discard(t["bom-ref"])
     refs -= parts
@@ -2935,6 +2935,9 @@ LAYER_MARKS_HEADER = "X-BomLens-Layer-Marks"
 # a merge (sp_marks_target in docker/lib/source-project.jq).
 _TARGET_MARK_MODES = ("IMAGE", "BINARY", "FIRMWARE", "MERGE")
 TARGET_MARKS_HEADER = "X-BomLens-Target-Marks"
+# The property the server and the web UI put, in memory only, on the one
+# scanned artifact of a received SBOM in an image or firmware scan's shape.
+STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure"
 
 
 def _scan_mode(run_id):
@@ -2988,9 +2991,15 @@ def _set_aside_untrusted_marks(data, names):
     sp_is_unhonoured_layer_root, sp_is_unhonoured_scan_target and sp_hoist in
     docker/lib/source-project.jq),
     so it is counted, listed and checked as any component and hides nothing.
-    Changes this parsed copy only, never the file."""
-    if not names or not isinstance(data, dict) or not isinstance(data.get("components"), list):
+    When bomlens:scan-target is among them, the one artifact of the document
+    in an image or firmware scan's shape (_structure_target_ref) is then
+    tagged STRUCTURE_TARGET_PROP, read by the counts and the dependency scope
+    only (_is_structure_target). A document's own STRUCTURE_TARGET_PROP is
+    always dropped. Changes this parsed copy only, never the file."""
+    if not isinstance(data, dict) or not isinstance(data.get("components"), list):
         return data
+    structure_ref = _structure_target_ref(data) if "bomlens:scan-target" in names else None
+    names = tuple(names) + (STRUCTURE_TARGET_PROP,)
 
     def marked(c):
         return any(p.get("name") in names and p.get("value") == "true"
@@ -3026,7 +3035,50 @@ def _set_aside_untrusted_marks(data, names):
             if isinstance(nested, list):
                 stack.append((nested, c))
         owner["components"] = out
+    if structure_ref is not None:
+        for c in _dicts(data.get("components")):
+            if c.get("bom-ref") == structure_ref:
+                c["properties"] = _dicts(c.get("properties")) + [{"name": STRUCTURE_TARGET_PROP, "value": "true"}]
+                break
     return data
+
+
+def _structure_target_ref(data):
+    """The bom-ref of the one component a document shows in the shape an image,
+    binary or firmware scan writes: of an artifact type, at the top of
+    components[], marked bomlens:scan-target and named in the root's own
+    dependsOn. None when none or several qualify (sp_structure_target_refs in
+    docker/lib/source-project.jq)."""
+    root = _as_dict(_as_dict(data.get("metadata")).get("component")).get("bom-ref")
+    if not isinstance(root, str) or not root:
+        return None
+    down = set()
+    for d in _dicts(data.get("dependencies")):
+        if d.get("ref") == root:
+            down.update(r for r in _as_list(d.get("dependsOn")) if isinstance(r, str))
+    refs = {c.get("bom-ref") for c in _dicts(data.get("components"))
+            if _is_scan_target(c) and isinstance(c.get("bom-ref"), str) and c.get("bom-ref") in down}
+    return next(iter(refs)) if len(refs) == 1 else None
+
+
+def _is_structure_target(c):
+    """Whether the counts and the dependency scope read a component as the
+    scanned artifact: one this run marked (_is_scan_target), or the one a
+    received SBOM shows in an image or firmware scan's shape (tagged by
+    _set_aside_untrusted_marks). Listing and checking use _is_scan_target."""
+    return _is_scan_target(c) or (isinstance(c, dict) and any(
+        p.get("name") == STRUCTURE_TARGET_PROP and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))))
+
+
+def _structure_target(data):
+    """The scan target for the dependency scope: _scan_target, else the one
+    tagged as the scanned artifact of a received SBOM."""
+    target = _scan_target(data)
+    if target is not None:
+        return target
+    tagged = [c for c in _dicts(_as_dict(data).get("components")) if _is_structure_target(c)]
+    return tagged[0] if len(tagged) == 1 else None
 
 
 def _is_layer_root(c):
@@ -3878,7 +3930,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             at_risk_count += 1
     meta_comp = _as_dict(_as_dict(data.get("metadata")).get("component"))
     summary = {
-        "components": len(comps),
+        # The scanned artifact of a received image or firmware SBOM is listed
+        # but not counted, as the conformance count leaves it out.
+        "components": sum(1 for c in comps if not _is_structure_target(c)),
         "componentList": rows,
         # The rows carry supplier and hasHash. A summary saved without this (an
         # older demo capture) cannot say a supplier or a hash is missing.
@@ -5050,7 +5104,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # Nor is the scanned image, binary or firmware one of its own packages.
         scan_target = _scan_target(data)
         comps = [c for c in comps if not _is_scan_target(c)]
-        comp_count = len(comps)
+        comp_count = sum(1 for c in comps if not _is_structure_target(c))
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -5361,7 +5415,7 @@ def _diag_sbom_facts(run_id):
     if isinstance(data, dict):
         _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
     comps = _source_packages(_as_dict(data).get("components"))
-    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_scan_target(c))
+    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_structure_target(c))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):
@@ -9490,12 +9544,20 @@ class Handler(BaseHTTPRequestHandler):
         # them, never from the file itself.
         if name.endswith(("_bom.json", "_bom.reviewed.json")):
             untrusted = _untrusted_marks(rid)
+            target_marks = "trusted"
+            if "bomlens:scan-target" in untrusted:
+                target_marks = "untrusted"
+                try:
+                    with open(path, "rb") as f:
+                        if _structure_target_ref(_as_dict(json.load(f))):
+                            target_marks = "structure"
+                except (OSError, ValueError, RecursionError):
+                    pass
             headers = ((SOURCE_MARKS_HEADER,
                         "untrusted" if "bomlens:source-project" in untrusted else "trusted"),
                        (LAYER_MARKS_HEADER,
                         "untrusted" if "bomlens:layerRoot" in untrusted else "trusted"),
-                       (TARGET_MARKS_HEADER,
-                        "untrusted" if "bomlens:scan-target" in untrusted else "trusted"))
+                       (TARGET_MARKS_HEADER, target_marks))
         # The review page is built from what the match service returned and quotes
         # the sources: it runs in its own origin, with no way to call this server.
         if path.endswith(("_vendored_review.html", "_vendored_review.ko.html")):

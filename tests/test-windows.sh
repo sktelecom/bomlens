@@ -1047,6 +1047,16 @@ unset DOCKER_STUB_SUMMARY_RESULT
   && pass "outside a merge the closing summary never mentions merged roots" \
   || { fail "a source scan's summary mentioned merged roots" "rc=$RC"; show; }
 
+# A received image or firmware SBOM: the scanned artifact is in the licence
+# share and not in the component count, and the summary says so.
+d="$(new_proj sumana)"; printf '%s' "$CDX" > "$d/in.json"
+export DOCKER_STUB_SUMMARY_RESULT='components\t3\nlicensed\t3\nlicenseTotal\t4\nlicensePercent\t75\nempty\tfalse\npurlPercent\t100\n'
+scan_in "$d" --project Ana --version 5.0.4 --analyze in.json --generate-only
+unset DOCKER_STUB_SUMMARY_RESULT
+{ [ "$RC" -eq 0 ] && in_out "3 identified (purl on 100%, license declared on 75% (3 of 4, counting the scanned artifact))"; } \
+  && pass "the closing summary of a received image SBOM names the scanned artifact in the licence share" \
+  || { fail "closing summary licence share of a received image SBOM" "rc=$RC"; show; }
+
 d="$(new_proj sumempty)"; printf '{"name":"a"}' > "$d/package.json"
 export DOCKER_STUB_SUMMARY_RESULT='components\t0\nlicensed\t0\nlicensePercent\t-\npurlPercent\t-\n'
 scan_in "$d" --project Empty0 --version 5.1.0 --generate-only

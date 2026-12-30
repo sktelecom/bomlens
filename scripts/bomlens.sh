@@ -5253,7 +5253,8 @@ if [ -f "$SUMMARY_RESULT_FILE" ]; then
                     ''|-|*[!0-9]*) ;;
                     *)
                         # In a merge the licence share also covers the root kept for
-                        # each input, which the component count leaves out.
+                        # each input, which the component count leaves out, and in
+                        # a received image or firmware SBOM its scanned artifact.
                         sum_lic_of="${sum_licensed:-0} of ${sum_license_total:-$sum_components}"
                         case "$sum_license_total" in
                             ''|*[!0-9]*) ;;
@@ -5261,6 +5262,9 @@ if [ -f "$SUMMARY_RESULT_FILE" ]; then
                                    sum_roots=$((sum_license_total - sum_components))
                                    if [ "$sum_roots" -eq 1 ]; then sum_lic_of="$sum_lic_of, counting the merged SBOM root"
                                    else sum_lic_of="$sum_lic_of, counting the $sum_roots merged SBOM roots"; fi
+                               elif [ "$sum_license_total" -eq $((sum_components + 1)) ]; then
+                                   # A received image or firmware SBOM: its scanned artifact.
+                                   sum_lic_of="$sum_lic_of, counting the scanned artifact"
                                fi ;;
                         esac
                         sum_detail="${sum_detail:+$sum_detail, }license declared on ${sum_license_pct}% (${sum_lic_of})" ;;
