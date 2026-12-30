@@ -260,15 +260,30 @@ if [ "$KEEP_TARGET" != true ]; then
                   | ([ .. | objects | .["bom-ref"]? | strings ]
                      + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $used
                   | free("bomlens-root:" + $n + "@" + $v; $used) as $new
-                  | ([ .components[]? | .. | objects | refstr | select($isproject[.]) ] | keyset) as $present
+                  # A project root held anywhere already, in components[] or
+                  # inside another project, is not added again.
+                  | ([ (.components[]?, ($projects[] | .components[]?)) | .. | objects | refstr | select($isproject[.]) ]
+                     | keyset) as $present
                   | ($projects | map({key: refstr, value: .}) | from_entries) as $byref
                   | ([ $projects[] | licset ] | unique) as $licsets
                   | def joinall: map(if type == "object" then
                                         (if $isproject[refstr] then joined($byref[refstr]) else . end)
                                         | (if (.components | type) == "array" then .components |= joinall else . end)
                                       else . end);
-                    .components = ((.components // []) | joinall)
-                                  + [ $projects[] | select($present[refstr] | not) | mark ]
+                    # The first copy of a project root stays; a later one, at
+                    # any level, goes, so no bom-ref is written twice.
+                    def dedupe: reduce .list[] as $c ({list: [], seen: .seen};
+                        ($c | if type == "object" then refstr else "" end) as $r
+                        | if $isproject[$r] and .seen[$r] then .
+                          else (if $isproject[$r] then .seen[$r] = true else . end)
+                               | if ($c | type) == "object" and ($c.components | type) == "array"
+                                 then ({list: $c.components, seen: .seen} | dedupe) as $in
+                                      | .seen = $in.seen
+                                      | .list += [ $c | .components = $in.list | if (.components | length) == 0 then del(.components) else . end ]
+                                 else .list += [$c] end
+                          end);
+                    .components = ({list: (((.components // []) + [ $projects[] | select($present[refstr] | not) ]) | joinall),
+                                    seen: {}} | dedupe | .list)
                   | .metadata.component = ({type: "application", "bom-ref": $new}
                       + (if ($licsets | length) == 1 and ($licsets[0] | length) > 0
                          then {licenses: $oldroot.licenses} else {} end)
@@ -283,14 +298,29 @@ if [ "$KEEP_TARGET" != true ]; then
             end
         end' "$SBOM" > "$TMP" 2>/dev/null; then
         _src_projects='[.components[]? | .. | objects | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))]'
-        if jq -e "$_src_projects | length > 0" "$TMP" >/dev/null 2>&1 \
-           && ! jq -e "$_src_projects | length > 0" "$SBOM" >/dev/null 2>&1; then
-            echo "[stamp] the tree holds projects of more than one ecosystem: $(jq -r "$_src_projects | map(.name // \"?\") | join(\", \")" "$TMP") are kept as components the root depends on"
-            _lic_sets="$(jq -r "$_src_projects | map([ .licenses[]? | objects | (.license.id // .license.name // .expression // empty) | tostring ] | unique) | unique | if length > 1 then map(if length == 0 then \"none\" else join(\" + \") end) | join(\", \") else \"\" end" "$TMP" 2>/dev/null)"
+        if jq -e "$_src_projects | length > 0" "$TMP" >/dev/null 2>&1; then
+            if ! jq -e "$_src_projects | length > 0" "$SBOM" >/dev/null 2>&1; then
+                echo "[stamp] the tree holds projects of more than one ecosystem: $(jq -r "$_src_projects | map(.name // \"?\") | join(\", \")" "$TMP") are kept as components the root depends on"
+            fi
+            # Unless every project declares the same licences, the product has
+            # none from them, and a licence read from a manifest is one
+            # project's, not the product's: it is not used, on a first stamp
+            # or a later one. A --license given by the user still applies.
+            _lic_sets="$(jq -r "$_src_projects | map([ .licenses[]? | objects | (.license.id // .license.name // .expression // empty) | tostring ] | unique) | unique
+                         | if length == 1 and (.[0] | length) > 0 then \"\" else map(if length == 0 then \"none\" else join(\" + \") end) | join(\", \") end" "$TMP" 2>/dev/null)"
             if [ -n "$_lic_sets" ] && { [ -z "${PROJECT_LICENSE:-}" ] || [ "${PROJECT_LICENSE_FROM_MANIFEST:-}" = "1" ]; }; then
-                # A licence read from a manifest is one project's, not the product's.
                 LIC_JSON="null"
-                echo "[stamp] WARN: the projects in this tree declare different licences ($_lic_sets), so the product root records none; pass --license to give the licence the product is distributed under." >&2
+                if jq -e '((.metadata.component.licenses // []) | length) == 0' "$TMP" >/dev/null 2>&1; then
+                    case "$_lic_sets" in
+                        none) _lic_what="declare no licence" ;;
+                        *)    _lic_what="declare different licences ($_lic_sets)" ;;
+                    esac
+                    _lic_manifest=""
+                    if [ "${PROJECT_LICENSE_FROM_MANIFEST:-}" = "1" ]; then
+                        _lic_manifest=" (${PROJECT_LICENSE:-the licence} read from a manifest describes one project, so it is not used)"
+                    fi
+                    echo "[stamp] WARN: the projects in this tree ${_lic_what}, so the product root records none${_lic_manifest}; pass --license to give the licence the product is distributed under." >&2
+                fi
             fi
         fi
         mv "$TMP" "$SBOM"
