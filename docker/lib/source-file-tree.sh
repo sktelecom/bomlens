@@ -93,10 +93,16 @@ fi
 # their path under the tree.
 # shellcheck source=docker/lib/container-stores.sh
 . "$(dirname "$0")/container-stores.sh"
-while IFS= read -r rel; do
-    [ -n "$rel" ] || continue
-    prune_expr+=(-o -path "./$(container_store_glob_escape "$rel")")
-done <<< "${BOMLENS_CONTAINER_STORES_EXCLUDED:-}"
+# Read as bytes (LC_ALL=C), as container-stores.sh writes them.
+add_store_prunes() {
+    local rel
+    local -x LC_ALL=C
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        prune_expr+=(-o -path "./$(container_store_glob_escape "$rel")")
+    done <<< "${BOMLENS_CONTAINER_STORES_EXCLUDED:-}"
+}
+add_store_prunes
 
 # Same shape, for the file-name exclusion below.
 exclude_files_expr=()

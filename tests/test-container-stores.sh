@@ -187,7 +187,7 @@ grep -q "^\[WARN\] container store /var/lib is not left out: its real path /var/
 # A home folder whose name holds a line break is skipped, with a warning.
 R14="$WORK/newline"; mkdir -p "$R14/home/$(printf 'a\nb')/.local/share/containers/storage/overlay/x"
 check "a home folder with a line break in its name is skipped" "$(container_stores_present "$R14" 2>"$WORK/nl.err")" ""
-[ "$(grep -c 'its name holds a control character or a line separator' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
+[ "$(grep -c 'its name holds a control character, a line separator or text that is not valid UTF-8' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
 # A home's owner cannot have a system folder left out: a graphroot of their
 # own whose layers link to /usr/local/lib/python3/dist-packages, a rootless
 # store whose overlay links to /opt/vendor, and a rootless store that is a link
@@ -269,7 +269,7 @@ check "B2: a path made with \$USER is read as written; a link in it is refused" 
     "$(container_stores_present "$r" 2>"$WORK/b2.err")" "var/lib/rootless/mal"
 grep -q '^\[WARN\] container store /var/lib/rootless/u is not left out: it is made from a user name or uid, and a link on its path leads to /opt/vendor' "$WORK/b2.err" \
     && pass "  ...with a warning" || fail "B2 warning: $(cat "$WORK/b2.err")"
-# No path, name or link target with a control character or a line separator
+# No path, name or link target with a control character, a line separator or text that is not valid UTF-8
 # is used: the lists are one path per line and their records tab-separated.
 ctl() {  # ctl <name>: a root with home/mal and a Docker store of its own
     local r="$WORK/ctl-$1"
@@ -292,12 +292,12 @@ mkdir -p "$r$p"; ln -s /var/lib/docker/overlay2 "$r$p/overlay"
 printf '[storage]\ngraphroot = "%s"\n' "$p" > "$r/home/mal/.config/containers/storage.conf"
 check "n3: a graphroot with tabs in it adds no path" "$(container_stores_present "$r" 2>"$WORK/n3.err" | paste -sd' ' -)" \
     "home/mal/.local/share/containers var/lib/docker"
-grep -q '^\[WARN\] the storage path in /home/mal/.config/containers/storage.conf holds a control character or a line separator' "$WORK/n3.err" \
+grep -q '^\[WARN\] the storage path in /home/mal/.config/containers/storage.conf holds a control character, a line separator or text that is not valid UTF-8' "$WORK/n3.err" \
     && pass "  ...with a warning" || fail "n3 warning: $(cat "$WORK/n3.err")"
 r="$(ctl cr)"; mkdir -p "$r/etc/docker" "$r/srv/d"$'\r'"/overlay2/q"
 printf '{"data-root": "/srv/d\\r"}\n' > "$r/etc/docker/daemon.json"
 check "a data-root with a carriage return is refused" "$(container_stores_present "$r" 2>"$WORK/cr.err")" "var/lib/docker"
-grep -q 'data-root in /etc/docker/daemon.json holds a control character or a line separator' "$WORK/cr.err" \
+grep -q 'data-root in /etc/docker/daemon.json holds a control character, a line separator or text that is not valid UTF-8' "$WORK/cr.err" \
     && pass "  ...with a warning" || fail "cr warning: $(cat "$WORK/cr.err")"
 r="$(ctl names)"; mkdir -p "$r/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots"
 mkdir -p "$r/var/lib/containerd/io.containerd.content.v1.content/blobs/sha"$'\t'"x"; : > "$r/var/lib/containerd/io.containerd.content.v1.content/blobs/sha"$'\t'"x/1"
@@ -311,7 +311,7 @@ for c in vt ff fs nel ls ps; do
     r="$(ctl "sep-$c")"; mkdir -p "$r/home/mal/.config/containers" "$r/home/mal/p${ch}opt/vendor/overlay/e"
     printf '[storage]\ngraphroot = "/home/mal/p%sopt/vendor"\n' "$ch" > "$r/home/mal/.config/containers/storage.conf"
     got="$(container_stores_present "$r" 2>"$WORK/sep-$c.err")"
-    [ "$got" = var/lib/docker ] && grep -q 'holds a control character or a line separator' "$WORK/sep-$c.err" \
+    [ "$got" = var/lib/docker ] && grep -q 'holds a control character, a line separator or text that is not valid UTF-8' "$WORK/sep-$c.err" \
         && pass "a graphroot with $c in it is refused, with a warning" || fail "graphroot with $c: [$got]" "$(cat "$WORK/sep-$c.err")"
 done
 r="$(ctl utf8)"; mkdir -p "$r/home/학성/.local/share/containers/storage/overlay/k"
@@ -321,6 +321,40 @@ printf '{"data-root": "/srv/d\\nusr"}\n' > "$r/etc/docker/daemon.json"
 check "a data-root with a line break is refused whole, not cut" "$(container_stores_present "$r" 2>"$WORK/nld.err")" "var/lib/docker"
 grep -q 'data-root in /etc/docker/daemon.json holds a control character' "$WORK/nld.err" \
     && pass "  ...with a warning" || fail "data-root line break warning: $(cat "$WORK/nld.err")"
+# Text that is not valid UTF-8, or that holds U+FFFD, is refused: syft and
+# Trivy read an invalid byte as U+FFFD, so either would match other names.
+r="$(ctl u9)"; fffd=$'kim\xef\xbf\xbd'; bad=$'kim\xff'
+mkdir -p "$r/home/$fffd/.local/share/containers/storage/overlay/x" "$r/home/$bad/Documents"
+check "u9: homes named with U+FFFD or an invalid byte are not read for stores" \
+    "$(container_stores_present "$r" 2>"$WORK/u9.err")" "var/lib/docker"
+[ "$(grep -c 'a folder in /home is not looked at for container stores: its name holds a control character' "$WORK/u9.err")" = 2 ] \
+    && pass "  ...each with a warning" || fail "u9 warnings: $(cat "$WORK/u9.err")"
+r="$(ctl u9b)"; mkdir -p "$r/etc/containers" "$r/srv/p"$'\xed\xa0\x80'"/overlay/s" "$r/srv/q"$'\xc0\xaf'"/overlay/s"
+printf '[storage]\ngraphroot = "/srv/p\xed\xa0\x80"\n' > "$r/etc/containers/storage.conf"
+check "a graphroot with a UTF-8 surrogate is refused" "$(container_stores_present "$r" 2>"$WORK/u9b.err")" "var/lib/docker"
+grep -q 'graphroot in /etc/containers/storage.conf holds a control character, a line separator or text that is not valid UTF-8' "$WORK/u9b.err" \
+    && pass "  ...with a warning" || fail "surrogate warning: $(cat "$WORK/u9b.err")"
+# u12: a line after a stray UTF-8 lead byte is not joined to it, whatever the
+# caller's locale.
+r="$(ctl u12)"; mkdir -p "$r/home/a"$'\xc3'"/.local/share/containers/storage/overlay/x"
+check "u12: a home name ending in a lead byte is refused, the Docker store kept" \
+    "$(LC_ALL=C.UTF-8 container_stores_present "$r" 2>/dev/null)" "var/lib/docker"
+check "u12: the syft arguments read the list as bytes under a UTF-8 locale" \
+    "$(BOMLENS_CONTAINER_STORES_EXCLUDED=$'home/a\xc3\nvar/lib/docker' LC_ALL=C.UTF-8 container_store_syft_args | grep -c '^--exclude$')" "2"
+# daemon.json: read whole, from exactly one JSON value, with no NUL.
+dj() {  # dj <name> <daemon.json bytes>: the list, warnings in $WORK/dj-<name>.err
+    local r; r="$(ctl "dj-$1")"; mkdir -p "$r/etc/docker" "$r/srv/d/overlay2/q" "$r/srv/e/overlay2/q"
+    printf '%b' "$2" > "$r/etc/docker/daemon.json"
+    container_stores_present "$r" 2>"$WORK/dj-$1.err" | paste -sd' ' -
+}
+check "daemon.json: a data-root with a line break at its end is refused" "$(dj trail '{"data-root": "/srv/d\\n"}')" "var/lib/docker"
+grep -q 'holds a control character' "$WORK/dj-trail.err" && pass "  ...with a warning" || fail "trailing line break: $(cat "$WORK/dj-trail.err")"
+check "daemon.json: two JSON values are not read" "$(dj two '{"data-root": "/srv/d"}\n{"data-root": "/srv/e"}')" "var/lib/docker"
+grep -q 'daemon.json is not one JSON value' "$WORK/dj-two.err" && pass "  ...with a warning" || fail "two values: $(cat "$WORK/dj-two.err")"
+check "daemon.json: a data-root with a NUL is refused" "$(dj nul '{"data-root": "/srv/d\\u0000/x"}')" "var/lib/docker"
+grep -q 'or its data-root holds a NUL' "$WORK/dj-nul.err" && pass "  ...with a warning" || fail "NUL: $(cat "$WORK/dj-nul.err")"
+check "daemon.json: one JSON object is read" "$(dj one '{"data-root": "/srv/d"}\n')" "srv/d var/lib/docker"
+check "daemon.json: a value that is not an object names no data-root" "$(dj arr '["/srv/d"]')" "var/lib/docker"
 # A graphroot inside a store already listed is not listed again.
 R13="$WORK/nested"; mkdir -p "$R13/etc/containers" "$R13/var/lib/containers/storage/overlay/a"
 printf '[storage]\ngraphroot = "/var/lib/containers/storage"\n' > "$R13/etc/containers/storage.conf"
@@ -636,6 +670,26 @@ check "real syft, stores behind links: the root's packages and the one a link in
             --pkg-types library --list-all-pkgs --format json --cache-dir /tmp/trivy-cache "${a[@]}" /t' \
         | jq -r '[.Results[]?.Packages[]?.Name] | sort | join(" ")')"
     check "real Trivy skips a store with a comma and a glob character in its path" "$got" "host-lib"
+    # u9 with the real tools: a store under a home named with U+FFFD is not
+    # left out, so syft and Trivy still read /home/kim<0xff>/Documents.
+    RU="$WORK/real-u9"; fffd=$'kim\xef\xbf\xbd'; bad=$'kim\xff'
+    printf 'ID=debian\nVERSION_ID="12"\n' | { mkdir -p "$RU/etc"; cat > "$RU/etc/os-release"; }
+    dpkg_status "$RU/var/lib/dpkg/status" host-alpha
+    dpkg_status "$RU/home/$bad/Documents/var/lib/dpkg/status" kim-doc
+    dpkg_status "$RU/home/$fffd/.local/share/containers/storage/overlay/x/diff/var/lib/dpkg/status" kim-store
+    mkdir -p "$RU/home/$bad/Documents/app/node_modules/kimdoc-lib"
+    printf '{"name":"kimdoc-lib","version":"1.0.0","license":"MIT"}\n' > "$RU/home/$bad/Documents/app/node_modules/kimdoc-lib/package.json"
+    chmod -R a+rX "$RU"
+    check "real syft, u9: the files under a home with an invalid byte are read" "$(real "$RU" "" 2>/dev/null)" "host-alpha kim-doc kim-store"
+    got="$(docker run --rm --name "bomlens-test-stores-$$" --entrypoint bash -v "$RU:/t:ro" -v "$LIB:/lib-test:ro" \
+        "$BOMLENS_TEST_IMAGE" -c '
+        . /lib-test/container-stores.sh
+        export BOMLENS_CONTAINER_STORES_EXCLUDED="$(container_stores_present /t 2>/dev/null)"
+        mapfile -t a < <(container_store_trivy_args /t)
+        trivy rootfs --quiet --skip-version-check --skip-db-update --skip-java-db-update --scanners license \
+            --pkg-types library --list-all-pkgs --format json --cache-dir /tmp/trivy-cache "${a[@]}" /t' \
+        | jq -r '[.Results[]?.Packages[]?.Name] | sort | join(" ")')"
+    check "real Trivy, u9: the files under a home with an invalid byte are read" "$got" "kimdoc-lib"
 else
     echo "  SKIP: the real syft check (set BOMLENS_TEST_IMAGE to a scanner image)"
 fi

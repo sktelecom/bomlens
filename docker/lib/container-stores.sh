@@ -65,17 +65,26 @@ usr/lib/sysimage/rpm"
 # _container_store_unclean <text>: true when <text> holds a control character
 # (any byte [[:cntrl:]] matches in the C locale: tab, line break, carriage
 # return, vertical tab, form feed, the separators 0x1c to 0x1e and the rest)
-# or the UTF-8 form of U+0085, U+2028 or U+2029. The lists here are one path
-# per line and their records tab-separated, and the Python steps that read the
-# list could split on any of these, so no path, name or link target with one
-# is used. Other non-ASCII bytes are allowed: home folders and paths are often
-# named in the user's language, and refusing those would leave real stores in
-# the scan.
+# or the UTF-8 form of U+0085, U+2028, U+2029 or U+FFFD, or is not valid
+# UTF-8. The lists here are one path per line and their records
+# tab-separated, and the Python steps that read the list could split on any
+# of the separators, so no path, name or link target with one is used. syft and
+# Trivy read an invalid byte as U+FFFD, so a pattern with either would match
+# other names; and bash under a UTF-8 locale reads a line break after a
+# stray lead byte as part of the character, joining two lines. Valid UTF-8
+# beyond ASCII is allowed: home folders and paths are often named in the
+# user's language, and refusing those would leave real stores in the scan.
+# iconv checks the encoding (surrogates and overlong forms are refused); with
+# no iconv, any byte outside ASCII is refused.
 _container_store_unclean() {
     local LC_ALL=C
     case "$1" in
-        *[[:cntrl:]]*|*$'\xc2\x85'*|*$'\xe2\x80\xa8'*|*$'\xe2\x80\xa9'*) return 0 ;;
+        *[[:cntrl:]]*|*$'\xc2\x85'*|*$'\xe2\x80\xa8'*|*$'\xe2\x80\xa9'*|*$'\xef\xbf\xbd'*) return 0 ;;
     esac
+    # Printable ASCII only: nothing more to check.
+    case "$1" in *[![:print:]]*) ;; *) return 1 ;; esac
+    command -v iconv >/dev/null 2>&1 || return 0
+    printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || return 0
     return 1
 }
 
@@ -87,7 +96,7 @@ _container_store_rel() {
     local p="$1" what="$2"
     [ -n "$p" ] || return 0
     if _container_store_unclean "$p"; then
-        echo "[WARN] the $what holds a control character or a line separator, so it is not looked at as a container store." >&2
+        echo "[WARN] the $what holds a control character, a line separator or text that is not valid UTF-8, so it is not looked at as a container store." >&2
         return 0
     fi
     case "$p" in
@@ -132,7 +141,7 @@ _container_store_resolve() {
             target="${target%x}"; target="${target%$'\n'}"
             [ -n "$target" ] || return 1
             if _container_store_unclean "$target"; then
-                echo "[WARN] /$next is not followed for container stores: its link target holds a control character or a line separator." >&2
+                echo "[WARN] /$next is not followed for container stores: its link target holds a control character, a line separator or text that is not valid UTF-8." >&2
                 return 1
             fi
             case "$target" in /*) cur="" ;; esac
@@ -203,7 +212,7 @@ _container_store_homes() {
         [ -e "$h" ] || [ -L "$h" ] || continue
         name="${h##*/}"
         if _container_store_unclean "$name"; then
-            echo "[WARN] a folder in /home is not looked at for container stores: its name holds a control character or a line separator." >&2
+            echo "[WARN] a folder in /home is not looked at for container stores: its name holds a control character, a line separator or text that is not valid UTF-8." >&2
             continue
         fi
         printf 'home/%s\n' "$name"
@@ -252,10 +261,18 @@ _container_store_configured() {
     local root="$1" homes="$2" f v rel home sysrootless="" user uid owner lit
     f="$(_container_store_conf "$root" etc/docker/daemon.json)"
     if [ -n "$f" ] && command -v jq >/dev/null 2>&1; then
-        # -j: the value whole, a line break in it kept for the check below.
-        v="$(jq -j '."data-root" // empty | strings' "$f" 2>/dev/null)"
-        rel="$(_container_store_rel "$v" "data-root in /etc/docker/daemon.json")"
-        [ -z "$rel" ] || _container_store_emit docker - 0 "$rel" "$homes"
+        # The value whole (-j, and the x keeps line breaks at the end), from a
+        # file of exactly one JSON value; a NUL, which bash cannot hold, stops
+        # it. Any failure is warned about and the setting not used.
+        if v="$(jq -j -s 'if length != 1 then error("not one JSON value")
+                          else .[0] | if type == "object" then (."data-root" // empty | strings) else empty end
+                               | if contains("\u0000") then error("NUL") else . end end' "$f" 2>/dev/null && printf x)"; then
+            v="${v%x}"
+            rel="$(_container_store_rel "$v" "data-root in /etc/docker/daemon.json")"
+            [ -z "$rel" ] || _container_store_emit docker - 0 "$rel" "$homes"
+        else
+            echo "[WARN] /etc/docker/daemon.json is not one JSON value, or its data-root holds a NUL, so its data-root is not looked at as a container store." >&2
+        fi
     fi
     for v in etc/containers/storage.conf root/.config/containers/storage.conf; do
         f="$(_container_store_conf "$root" "$v")"
@@ -311,7 +328,7 @@ _container_store_expand() {
                     for name in "$root/${cur:+$cur/}"$part; do
                         [ -e "$name" ] || [ -L "$name" ] || continue
                         if _container_store_unclean "${name##*/}"; then
-                            echo "[WARN] a folder in /${cur} is not looked at for container content: its name holds a control character or a line separator." >&2
+                            echo "[WARN] a folder in /${cur} is not looked at for container content: its name holds a control character, a line separator or text that is not valid UTF-8." >&2
                             continue
                         fi
                         real="$(_container_store_resolve "$root" "${cur:+$cur/}${name##*/}")" || continue
@@ -391,6 +408,9 @@ _container_store_content() {
 # read with the root, so a user cannot have a system folder left out.
 container_stores_present() {
     local root="$1" line kind pattern homes
+    # Bytes, the same in every step and every reader: the paths are checked
+    # to be valid UTF-8 (_container_store_unclean), and read as bytes here.
+    local -x LC_ALL=C
     [ -n "$root" ] && [ -d "$root" ] || return 0
     # "/" (the host itself) becomes "", so "$root/$rel" is "/$rel".
     while [ "${root%/}" != "$root" ]; do root="${root%/}"; done
@@ -426,7 +446,7 @@ _container_store_check() {
         [ -n "$rel" ] || continue
         # Only a link fails here: one that climbs out of the root or loops.
         if ! real="$(_container_store_resolve "$root" "$rel")"; then
-            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root, loops, or has a target with a control character or a line separator." >&2
+            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root, loops, or has a target with a control character, a line separator or text that is not valid UTF-8." >&2
             continue
         fi
         [ -d "$root/$real" ] || continue
@@ -516,13 +536,14 @@ container_stores_included() {
 # (syft's doublestar, Trivy's --skip-dirs and find -path: a backslash quotes
 # the next character).
 container_store_glob_escape() {
-    printf '%s' "$1" | sed 's/[][\\*?{}]/\\&/g'
+    printf '%s' "$1" | LC_ALL=C sed 's/[][\\*?{}]/\\&/g'
 }
 
 # container_store_syft_args: syft --exclude arguments for
 # BOMLENS_CONTAINER_STORES_EXCLUDED, one per line.
 container_store_syft_args() {
     local rel
+    local -x LC_ALL=C
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
         printf '%s\n' --exclude "./$(container_store_glob_escape "$rel")/**"
@@ -536,6 +557,7 @@ container_store_syft_args() {
 # quote doubled), around the glob escape.
 container_store_trivy_args() {
     local target="$1" rel v
+    local -x LC_ALL=C
     while [ "${target%/}" != "$target" ]; do target="${target%/}"; done
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
@@ -547,6 +569,7 @@ container_store_trivy_args() {
 
 # container_stores_joined: BOMLENS_CONTAINER_STORES_EXCLUDED as "a/, b/".
 container_stores_joined() {
+    local -x LC_ALL=C
     printf '%s\n' "${BOMLENS_CONTAINER_STORES_EXCLUDED:-}" | sed -e '/^$/d' -e 's#$#/#' | paste -sd, - | sed 's/,/, /g'
 }
 
