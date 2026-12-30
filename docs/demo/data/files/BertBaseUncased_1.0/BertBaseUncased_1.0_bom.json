@@ -554,7 +554,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.3"
+        "name": "BomLens 1.19.4"
       }
     ],
     "component": {
@@ -865,7 +865,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-30T10:23:13+00:00",
+    "timestamp": "2026-12-30T14:27:15+00:00",
     "tools": {
       "components": [
         {
@@ -881,12 +881,12 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.3"
+          "version": "1.19.4"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:99cfb3a9-a3e8-406d-9dc3-780ea3561b8f",
+  "serialNumber": "urn:uuid:c5557e0d-10c6-4ba7-b99d-e7c51a44425e",
   "specVersion": "1.7",
   "version": 1,
   "compositions": [
