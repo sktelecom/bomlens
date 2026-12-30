@@ -256,7 +256,8 @@ cat > "$WORK/mx.json" <<'JSON'
    {"ref":"pkg:pypi/app@latest","dependsOn":["pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]},
    {"ref":"pkg:pypi/requests@2.32.3","dependsOn":["pkg:pypi/idna@3.22"]},
    {"ref":"pkg:npm/express@4.22.3","dependsOn":[]}],
- "annotations":[{"bom-ref":"metadata-annotations","subjects":["pkg:npm/sbom-example-nodejs@1.0.0"],"text":"x"}]}
+ "annotations":[{"bom-ref":"metadata-annotations","subjects":["pkg:npm/sbom-example-nodejs@1.0.0"],"text":"x"}],
+ "compositions":[{"aggregate":"incomplete","assemblies":["pkg:npm/sbom-example-nodejs@1.0.0"],"dependencies":["pkg:pypi/app@latest"]}]}
 JSON
 cp "$WORK/mx.json" "$WORK/mx-in.json"
 bash "$LIB/stamp-metadata.sh" "$WORK/mx.json" "X" "1.0.0" > "$WORK/mx.log" 2>&1
@@ -278,14 +279,46 @@ jq -e '([.dependencies[] | select(.ref == "pkg:npm/sbom-example-nodejs@1.0.0") |
        and ([.dependencies[] | select(.ref == "pkg:pypi/requests@2.32.3") | .dependsOn] == [["pkg:pypi/idna@3.22"]])' "$WORK/mx.json" >/dev/null \
     && pass "each project keeps its own edges, and the edge from one project to the other is gone" \
     || fail "project edges" "$(jq -c '.dependencies' "$WORK/mx.json")"
-[ "$(dangling "$WORK/mx.json")" = '[]' ] \
-    && [ "$(jq '[.. | objects | .["bom-ref"]? | strings] | length' "$WORK/mx.json")" -ge "$(jq '[.. | objects | .["bom-ref"]? | strings] | length' "$WORK/mx-in.json")" ] \
-    && pass "every dependency reference names a component, and no component was dropped" \
-    || fail "dangling references" "$(dangling "$WORK/mx.json")"
+# The bom-refs of the document, the root left out.
+refs_of() { jq -c '[.components[]?, .metadata.component.components[]? | .. | objects | .["bom-ref"]? | strings] | sort' "$1"; }
+[ "$(dangling "$WORK/mx.json")" = '[]' ] && [ "$(refs_of "$WORK/mx.json")" = "$(refs_of "$WORK/mx-in.json" | jq -c '. + ["pkg:npm/sbom-example-nodejs@1.0.0"] | sort')" ] \
+    && pass "every dependency reference names a component, and the components are the ones written plus the old root" \
+    || fail "dangling references or components changed" "$(dangling "$WORK/mx.json") $(refs_of "$WORK/mx.json")"
+jq -e '.annotations == [{"bom-ref":"metadata-annotations","subjects":["pkg:npm/sbom-example-nodejs@1.0.0"],"text":"x"}]
+       and .compositions == [{"aggregate":"incomplete","assemblies":["pkg:npm/sbom-example-nodejs@1.0.0"],"dependencies":["pkg:pypi/app@latest"]}]' \
+    "$WORK/mx.json" >/dev/null \
+    && pass "annotations and compositions are kept, and what they name is a component" \
+    || fail "annotations or compositions" "$(jq -c '.annotations, .compositions' "$WORK/mx.json")"
+grep -q 'WARN: the projects in this tree declare different licences (none, Apache-2.0)' "$WORK/mx.log" \
+    && pass "projects with different licences: a warning names them and asks for --license" \
+    || fail "no licence warning" "$(cat "$WORK/mx.log")"
+cp "$WORK/mx-in.json" "$WORK/mx-manifest.json"
+PROJECT_LICENSE=Apache-2.0 PROJECT_LICENSE_FROM_MANIFEST=1 bash "$LIB/stamp-metadata.sh" "$WORK/mx-manifest.json" X 1.0.0 >/dev/null 2>&1
+cp "$WORK/mx-in.json" "$WORK/mx-given.json"
+PROJECT_LICENSE=MIT bash "$LIB/stamp-metadata.sh" "$WORK/mx-given.json" X 1.0.0 > "$WORK/mx-given.log" 2>&1
+{ [ "$(jq -c '.metadata.component.licenses // "ABSENT"' "$WORK/mx-manifest.json")" = '"ABSENT"' ] \
+  && [ "$(jq -c '.metadata.component.licenses' "$WORK/mx-given.json")" = '[{"license":{"id":"MIT","acknowledgement":"concluded"}}]' ] \
+  && ! grep -q 'declare different licences' "$WORK/mx-given.log"; } \
+    && pass "the licence read from one project's manifest is not the product's, a --license is" \
+    || fail "product licence" "$(jq -c '.metadata.component.licenses' "$WORK/mx-manifest.json" "$WORK/mx-given.json")"
+jq '.metadata.component.components[0].licenses = [{"license":{"id":"Apache-2.0"}}]' "$WORK/mx-in.json" > "$WORK/mx-samelic.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-samelic.json" X 1.0.0 > "$WORK/mx-samelic.log" 2>&1
+{ [ "$(jq -c '.metadata.component.licenses' "$WORK/mx-samelic.json")" = '[{"license":{"id":"Apache-2.0"}}]' ] \
+  && ! grep -q 'declare different licences' "$WORK/mx-samelic.log"; } \
+    && pass "projects with the same licence: the product root takes it, with no warning" \
+    || fail "same licence" "$(jq -c '.metadata.component.licenses' "$WORK/mx-samelic.json") $(cat "$WORK/mx-samelic.log")"
 cp "$WORK/mx.json" "$WORK/mx-again.json"
 bash "$LIB/stamp-metadata.sh" "$WORK/mx-again.json" "X" "1.0.0" >/dev/null 2>&1
 cmp -s <(jq -S . "$WORK/mx.json") <(jq -S . "$WORK/mx-again.json") \
     && pass "stamping the result again changes nothing" || fail "second stamp changed the SBOM"
+cp "$WORK/mx.json" "$WORK/mx-rename.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-rename.json" "Y" "2.0" >/dev/null 2>&1
+{ [ "$(jq -r '.metadata.component | .["bom-ref"] + " " + .name + " " + .version' "$WORK/mx-rename.json")" = "bomlens-root:Y@2.0 Y 2.0" ] \
+  && [ "$(root_edges "$WORK/mx-rename.json")" = '["pkg:npm/sbom-example-nodejs@1.0.0","pkg:pypi/app@latest"]' ] \
+  && [ "$(jq '[.dependencies[] | select(.ref | startswith("bomlens-root:X"))] | length' "$WORK/mx-rename.json")" = 0 ] \
+  && [ "$(dangling "$WORK/mx-rename.json")" = '[]' ]; } \
+    && pass "a stamp with another --project/--version renames the product root and its edges" \
+    || fail "re-stamp rename" "$(jq -c '.metadata.component, .dependencies[0]' "$WORK/mx-rename.json")"
 
 # A Maven parent with two modules (a library nested in one, an edge between
 # them) and an npm frontend with a library nested in it, with an advisory and
@@ -350,6 +383,16 @@ jq -e '[.components[] | select(.["bom-ref"] == "pkg:pypi/app@latest")]
     && [ "$(dangling "$WORK/mx-dup.json")" = '[]' ] \
     && pass "a project root components[] already lists is listed once and reached from the product root" \
     || fail "listed project root" "$(jq -c '[.components[] | select(.type == "application")], .dependencies' "$WORK/mx-dup.json")"
+# Held deeper in the document, or nested twice in the root: listed once.
+jq '.components[0].components = [{"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}]
+    | .metadata.component.components += [.metadata.component.components[0]]' "$WORK/mx-in.json" > "$WORK/mx-deep.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/mx-deep.json" "X" "1.0.0" >/dev/null 2>&1
+{ [ "$(jq '[.. | objects | select(.["bom-ref"]? == "pkg:pypi/app@latest")] | length' "$WORK/mx-deep.json")" = 1 ] \
+  && jq -e '.components[0].components[0] | any(.properties[]; .name == "bomlens:source-project")' "$WORK/mx-deep.json" >/dev/null \
+  && [ "$(root_edges "$WORK/mx-deep.json")" = '["pkg:npm/sbom-example-nodejs@1.0.0","pkg:pypi/app@latest"]' ] \
+  && [ "$(dangling "$WORK/mx-deep.json")" = '[]' ]; } \
+    && pass "a project root held deeper in the document, or nested twice, is listed once" \
+    || fail "deep or repeated project root" "$(jq -c '[.. | objects | select(.["bom-ref"]? == "pkg:pypi/app@latest")]' "$WORK/mx-deep.json")"
 
 # Nested projects of the root's own ecosystem alone (the modules of a Gradle
 # build) stay as cdxgen wrote them.

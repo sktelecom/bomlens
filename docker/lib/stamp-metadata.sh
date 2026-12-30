@@ -185,10 +185,16 @@ fi
 # edges, so a project's direct dependencies stay one level below it. The
 # edges from the old root to the projects nested in it are dropped: the
 # projects sit side by side under the product, and one does not depend on the
-# other. A project root that components[] already lists is not added twice.
-# Nested components of the root's own ecosystem alone (the modules of a Maven
-# or Gradle build) are left as cdxgen wrote them, and when a tree holds both,
-# those modules stay nested in their own project root.
+# other. A project root the document already holds as a component, at any
+# level, is not added again: that entry is marked and takes what the project
+# root had. Nested components of the root's own ecosystem alone (the modules
+# of a Maven or Gradle build) are left as cdxgen wrote them, and when a tree
+# holds both, those modules stay nested in their own project root.
+# The product root takes the projects' licences when every project declares
+# the same ones; otherwise it has none, and a licence read from a manifest is
+# not used either, since it is one project's (a warning asks for --license).
+# A stamp of the result with another --project/--version renames the product
+# root, and its edges with it, as --keep-target does.
 if [ "$KEEP_TARGET" != true ]; then
     TMP="$(mktemp)"
     if jq --arg n "$NAME" --arg v "$VERSION" '
@@ -202,25 +208,48 @@ if [ "$KEEP_TARGET" != true ]; then
                      | ($base + "#root" + (if . == 1 then "" else "-" + tostring end))
                      | select($used[.] | not)) end;
         def refstr: (.["bom-ref"] // "") | if type == "string" then . else "" end;
+        def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
         def mark: .properties = ([ .properties[]? | select(.name? != "bomlens:source-project") ]
                                  + [{name: "bomlens:source-project", value: "true"}]);
-        # A project root components[] already lists: the listed entry stays,
-        # takes what only the project root had, and is marked.
+        def licset: [ .licenses[]? | objects | (.license.id // .license.name // .expression // empty) | tostring ] | unique;
+        # A project root the document already holds: that entry stays, takes
+        # what only the project root had, and is marked.
         def joined($p): (. + ($p | del(.components, .properties)) + .)
           | .components = ([ .components[]?, ($p.components[]?) ] | if length == 0 then null else unique_by(.["bom-ref"] // tojson) end)
           | (if .components == null then del(.components) else . end)
           | .properties = ([ .properties[]?, ($p.properties[]?) ] | unique_by(tojson))
           | mark;
         if (.metadata.component | type) != "object" then .
+        elif ((.metadata.component | refstr) | startswith("bomlens-root:")) and any(.components[]? | .. ; is_project) then
+          # Stamped before: a new --project/--version renames the product root.
+          (.metadata.component | refstr) as $cur
+          | ("bomlens-root:" + $n + "@" + $v) as $want
+          | if $cur == $want or ($cur | startswith($want + "#root")) then .
+            else
+              ([ .components[]? | .. | objects | .["bom-ref"]? | strings ]
+               + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $used
+              | free($want; $used) as $new
+              | .metadata.component["bom-ref"] = $new
+              | (if (.dependencies | type) == "array"
+                 then .dependencies |= map(if type == "object" then
+                                             (if .ref == $cur then .ref = $new else . end)
+                                             | (if (.dependsOn | type) == "array" then .dependsOn |= map(if . == $cur then $new else . end) else . end)
+                                           else . end)
+                 else . end)
+            end
         else
           .metadata.component as $root
           | ($root | cref) as $rtype
           | ($root | refstr) as $rref
           | if $rref == "" or $rtype == "" then .
             else
+              # pkg:generic counts as an ecosystem of its own here: cdxgen
+              # writes it for a project it could not place in a package
+              # ecosystem, which is still a project beside the root.
               ([ $root.components[]? | objects | select((.type // "") == "application")
-                 | select(refstr != "")
-                 | select((cref) as $t | $t != "" and $t != $rtype) ]) as $lift
+                 | select(refstr != "" and refstr != $rref)
+                 | select((cref) as $t | $t != "" and $t != $rtype) ]
+               | reduce .[] as $c ([]; if any(.[]; refstr == ($c | refstr)) then . else . + [$c] end)) as $lift
               | if ($lift | length) == 0 then .
                 else
                   ([ $lift[] | refstr ] | keyset) as $islifted
@@ -231,12 +260,18 @@ if [ "$KEEP_TARGET" != true ]; then
                   | ([ .. | objects | .["bom-ref"]? | strings ]
                      + [ .dependencies[]? | objects | .ref // empty ] | keyset) as $used
                   | free("bomlens-root:" + $n + "@" + $v; $used) as $new
-                  | ([ .components[]? | objects | refstr | select($isproject[.]) ] | keyset) as $listed
+                  | ([ .components[]? | .. | objects | refstr | select($isproject[.]) ] | keyset) as $present
                   | ($projects | map({key: refstr, value: .}) | from_entries) as $byref
-                  | .components = ([ .components[]?
-                                     | if type == "object" and $isproject[refstr] then joined($byref[refstr]) else . end ]
-                                   + [ $projects[] | select($listed[refstr] | not) | mark ])
+                  | ([ $projects[] | licset ] | unique) as $licsets
+                  | def joinall: map(if type == "object" then
+                                        (if $isproject[refstr] then joined($byref[refstr]) else . end)
+                                        | (if (.components | type) == "array" then .components |= joinall else . end)
+                                      else . end);
+                    .components = ((.components // []) | joinall)
+                                  + [ $projects[] | select($present[refstr] | not) | mark ]
                   | .metadata.component = ({type: "application", "bom-ref": $new}
+                      + (if ($licsets | length) == 1 and ($licsets[0] | length) > 0
+                         then {licenses: $oldroot.licenses} else {} end)
                       + (([ $root.properties[]? | objects | select(((.name // "") | tostring) | startswith("bomlens:")) ]) as $p
                          | if ($p | length) > 0 then {properties: $p} else {} end))
                   | .dependencies = ([ {ref: $new, dependsOn: [ $projects[] | refstr ]} ]
@@ -247,9 +282,16 @@ if [ "$KEEP_TARGET" != true ]; then
                 end
             end
         end' "$SBOM" > "$TMP" 2>/dev/null; then
-        if jq -e 'any(.components[]?; any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$TMP" >/dev/null 2>&1 \
-           && ! jq -e 'any(.components[]?; any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
-            echo "[stamp] the tree holds projects of more than one ecosystem: $(jq -r '[.components[]? | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "?"] | join(", ")' "$TMP") are kept as components the root depends on"
+        _src_projects='[.components[]? | .. | objects | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))]'
+        if jq -e "$_src_projects | length > 0" "$TMP" >/dev/null 2>&1 \
+           && ! jq -e "$_src_projects | length > 0" "$SBOM" >/dev/null 2>&1; then
+            echo "[stamp] the tree holds projects of more than one ecosystem: $(jq -r "$_src_projects | map(.name // \"?\") | join(\", \")" "$TMP") are kept as components the root depends on"
+            _lic_sets="$(jq -r "$_src_projects | map([ .licenses[]? | objects | (.license.id // .license.name // .expression // empty) | tostring ] | unique) | unique | if length > 1 then map(if length == 0 then \"none\" else join(\" + \") end) | join(\", \") else \"\" end" "$TMP" 2>/dev/null)"
+            if [ -n "$_lic_sets" ] && { [ -z "${PROJECT_LICENSE:-}" ] || [ "${PROJECT_LICENSE_FROM_MANIFEST:-}" = "1" ]; }; then
+                # A licence read from a manifest is one project's, not the product's.
+                LIC_JSON="null"
+                echo "[stamp] WARN: the projects in this tree declare different licences ($_lic_sets), so the product root records none; pass --license to give the licence the product is distributed under." >&2
+            fi
         fi
         mv "$TMP" "$SBOM"
     else
