@@ -643,6 +643,72 @@ printf 'components\t0\nlicensed\t0\n' > "$WORK/pd_summary.result"
     && pass "25 diamonds of modules: each module is expanded once (introduced-by, conformance, Trivy's view, summary)" \
     || fail "diamond modules" "rc=$pd_ib/$pd_val/$pd_view $(cat "$WORK/pd-ib.json" "$WORK/pd-view.json") $(cat "$WORK/pd_summary.result")"
 
+# 6000 diamonds of modules: the expansion and the walk grow with the graph,
+# not with its square (here 8 to 12 s each before, about 1 s at most after).
+jq -n --argjson n 6000 '
+  def m($i): "pkg:maven/d/m\($i)@1";
+  def mod($n): {type: "application", name: $n, version: "1", purl: "pkg:maven/d/\($n)@1", "bom-ref": "pkg:maven/d/\($n)@1"};
+  {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+   metadata: {component: {type: "application", name: "D", version: "1", "bom-ref": "bomlens-root:D@1"}},
+   components: [
+     (mod("p") + {properties: [{name: "bomlens:source-project", value: "true"}],
+                  components: ([range(0; $n + 1) | mod("m\(.)")] + [range(0; $n) | mod("a\(.)"), mod("b\(.)")])}),
+     {type: "application", name: "app", version: "latest", purl: "pkg:pypi/app@latest", "bom-ref": "pkg:pypi/app@latest",
+      properties: [{name: "bomlens:source-project", value: "true"}]},
+     {type: "library", name: "leaf", version: "1", purl: "pkg:maven/x/leaf@1", "bom-ref": "pkg:maven/x/leaf@1"},
+     {type: "library", name: "Flask", version: "3", purl: "pkg:pypi/flask@3", "bom-ref": "pkg:pypi/flask@3"}],
+   dependencies: ([{ref: "bomlens-root:D@1", dependsOn: ["pkg:maven/d/p@1", "pkg:pypi/app@latest"]},
+                   {ref: "pkg:maven/d/p@1", dependsOn: [m(0)]},
+                   {ref: "pkg:pypi/app@latest", dependsOn: ["pkg:pypi/flask@3"]},
+                   {ref: m($n), dependsOn: ["pkg:maven/x/leaf@1"]}]
+                  + [range(0; $n) as $i | {ref: m($i), dependsOn: ["pkg:maven/d/a\($i)@1", "pkg:maven/d/b\($i)@1"]},
+                     {ref: "pkg:maven/d/a\($i)@1", dependsOn: [m($i + 1)]}, {ref: "pkg:maven/d/b\($i)@1", dependsOn: [m($i + 1)]}])}' \
+    > "$WORK/pdl.json"
+timeout 5 jq -c --argjson purls '["pkg:maven/x/leaf@1"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/pdl.json" > "$WORK/pdl-ib.json" 2>&1
+pdl_ib=$?
+timeout 5 bash "$LIB/validate-sbom.sh" "$WORK/pdl.json" "$WORK/pdl-val" "D" >/dev/null 2>&1
+pdl_val=$?
+timeout 5 jq -c "$(cat "$LIB/source-project.jq")"'
+sp_view | [.components[].name]' "$WORK/pdl.json" > "$WORK/pdl-view.json" 2>&1
+pdl_view=$?
+{ [ "$pdl_ib$pdl_val$pdl_view" = 000 ] \
+  && jq -e '.map["pkg:maven/x/leaf@1"][0].direct == true' "$WORK/pdl-ib.json" >/dev/null \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pdl-val_conformance.json")" = 2 ] \
+  && [ "$(cat "$WORK/pdl-view.json")" = '["leaf","Flask"]' ]; } \
+    && pass "6000 diamonds of modules are read within the time limit (introduced-by, conformance, Trivy's view)" \
+    || fail "6000 diamonds of modules" "rc=$pdl_ib/$pdl_val/$pdl_view $(head -c 300 "$WORK/pdl-ib.json") $(cat "$WORK/pdl-view.json")"
+
+# A scanned artifact nested in a source project: the conformance check sets
+# the projects aside first and then the artifact, so it is not measured, as
+# the web UI's server and dependency views read it (test-web-ui.sh).
+jq '.components |= map(if .name == "web" then .components += [{type: "container", name: "img", version: "1", "bom-ref": "img",
+                                                                 properties: [{name: "bomlens:scan-target", value: "true"}]}] else . end)
+    | .dependencies += [{ref: "pkg:npm/web@1.0.0", dependsOn: ["img"]}]' "$WORK/pr.json" > "$WORK/pt.json"
+bash "$LIB/validate-sbom.sh" "$WORK/pt.json" "$WORK/pt-val" "X" > "$WORK/pt-val.log" 2>&1
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json")" = 4 ] \
+  && grep -qF "the scanned artifact (img)" "$WORK/pt-val.log"; } \
+    && pass "a scanned artifact nested in a source project is not measured" \
+    || fail "artifact nested in a project" "$(jq -r '.softwareComponentCount' "$WORK/pt-val_conformance.json" 2>&1) $(grep validate "$WORK/pt-val.log")"
+
+# The jq definitions are read from a file whose last line could be a comment:
+# the call after them starts on its own line. Without the file, the closing
+# summary says so and keeps the measured counts.
+mkdir -p "$WORK/sp-lib"
+cp -R "$LIB/." "$WORK/sp-lib/"
+printf '# a last line that is a comment' >> "$WORK/sp-lib/source-project.jq"
+bash "$WORK/sp-lib/validate-sbom.sh" "$WORK/pr.json" "$WORK/sp-val" "X" > "$WORK/sp-val.log" 2>&1
+printf 'components\t9\nlicensed\t9\n' > "$WORK/sp_summary.result"
+(. "$WORK/sp-lib/pipeline-step.sh"; refresh_summary_counts "$WORK/pr.json" "$WORK/sp_summary.result")
+rm -f "$WORK/sp-lib/source-project.jq"
+printf 'components\t9\nlicensed\t9\n' > "$WORK/sp2_summary.result"
+(. "$WORK/sp-lib/pipeline-step.sh"; refresh_summary_counts "$WORK/pr.json" "$WORK/sp2_summary.result") 2> "$WORK/sp2.err"
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/sp-val_conformance.json")" = 4 ] \
+  && [ "$(sed -n 1p "$WORK/sp_summary.result")" = "$(printf 'components\t4')" ] \
+  && [ "$(sed -n 1p "$WORK/sp2_summary.result")" = "$(printf 'components\t9')" ] \
+  && grep -q 'WARN: source-project.jq is missing' "$WORK/sp2.err"; } \
+    && pass "a comment on the definitions' last line does not reach the call; a missing file is reported" \
+    || fail "source-project.jq loading" "$(jq -r '.softwareComponentCount' "$WORK/sp-val_conformance.json" 2>&1) $(cat "$WORK/sp_summary.result" "$WORK/sp2.err")"
+
 # A source project nested in a component that is not one keeps that
 # component in its place, read the same way in the conformance check, the
 # closing summary and Trivy's view (and the web UI's server, test-web-ui.sh).

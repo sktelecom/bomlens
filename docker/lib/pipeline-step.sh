@@ -186,7 +186,11 @@ refresh_summary_counts() {
     [ -n "$sbom" ] && [ -f "$sbom" ] && [ -n "$summary" ] && [ -f "$summary" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
     grep -q '^components	' "$summary" 2>/dev/null || return 0
-    [ -f "$_PIPELINE_STEP_DIR/source-project.jq" ] || return 0
+    if [ ! -f "$_PIPELINE_STEP_DIR/source-project.jq" ]; then
+        echo "[summary] WARN: source-project.jq is missing beside pipeline-step.sh; the closing summary keeps the counts the conformance step measured" >&2
+        return 0
+    fi
+    # The program starts on a new line, apart from a comment on the file's last line.
     lines=$(jq -r "$(cat "$_PIPELINE_STEP_DIR/source-project.jq")"'
       if ((.bomFormat // "") != "CycloneDX") or ((.components // []) | type) != "array" then empty else
       def kind: if .type == "file" then "file"
@@ -215,7 +219,10 @@ refresh_summary_counts() {
         "purlPercent\t\(if ($p | length) == 0 then "-" else (([ $p[] | select(.purl != null) ] | length) * 100 / ($p | length) | floor | tostring) end)",
         (if $os + $r + $f == 0 then "basis\t"
          else "basis\t\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files; \($k | length) entries in all, \($k | length - $r - $f) of them identified components" end))
-      end' "$sbom" 2>/dev/null) || return 0
+      end' "$sbom" 2>/dev/null) || {
+        echo "[summary] WARN: could not recount the components of $(basename "$sbom"); the closing summary keeps the counts the conformance step measured" >&2
+        return 0
+    }
     [ -n "$lines" ] || return 0
     tmp="${summary}.counts.tmp"
     # An empty basis removes the old line (a plain list has nothing to split).

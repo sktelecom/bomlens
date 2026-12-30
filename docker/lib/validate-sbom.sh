@@ -231,6 +231,29 @@ if jq -e '[(.components // [])[], (.services // [])[]]
     fi
 fi
 
+# A source scan of a tree that holds projects of more than one ecosystem keeps
+# each project root as a component marked bomlens:source-project, under the
+# product root (stamp-metadata.sh). A project is a part of the product, not a
+# package found in it, so the checks run on a copy without the projects: what
+# is nested in a project moves to the top level, and an edge to a project
+# names what the project depends on, so the product root depends on the
+# projects' direct dependencies. The modules of a project (the applications
+# nested in it, as a Maven or Gradle build writes them) are set aside with it,
+# and what is nested in them moves up too. The input roots of a merge
+# (bomlens:layerRoot) are measured as they are, with the rows written for them.
+if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
+    SOURCE_PROJECT_FREE=$(mktemp)
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    # The newline keeps the call apart from a comment on the file's last line.
+    if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
+        echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
+        SBOM="$SOURCE_PROJECT_FREE"
+    else
+        echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
+    fi
+fi
+
 # An image, binary or firmware scan keeps the scanned artifact (the image with
 # its pkg:oci purl, the file, the firmware) as a component marked
 # bomlens:scan-target, under a root named after the product, and links it from
@@ -239,11 +262,13 @@ fi
 # not measured as one: the checks run on a copy without it and without the
 # edges that only connect it, which is the document the scanner wrote with the
 # product's name on its root. Only artifact types are set aside, so a library
-# cannot be taken out of the measurement by marking it.
+# cannot be taken out of the measurement by marking it. This runs after the
+# projects of a source tree are set aside (above), so a scanned artifact nested
+# in one is set aside too, as the web UI reads it.
 if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}"' EXIT
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     if jq --arg root "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
@@ -263,27 +288,6 @@ if jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("containe
         SBOM="$SCAN_TARGET_FREE"
     else
         echo "[validate] WARN: could not set the scanned artifact aside; it is measured as a component" >&2
-    fi
-fi
-
-# A source scan of a tree that holds projects of more than one ecosystem keeps
-# each project root as a component marked bomlens:source-project, under the
-# product root (stamp-metadata.sh). A project is a part of the product, not a
-# package found in it, so the checks run on a copy without the projects: what
-# is nested in a project moves to the top level, and an edge to a project
-# names what the project depends on, so the product root depends on the
-# projects' direct dependencies. The modules of a project (the applications
-# nested in it, as a Maven or Gradle build writes them) are set aside with it,
-# and what is nested in them moves up too. The input roots of a merge
-# (bomlens:layerRoot) are measured as they are, with the rows written for them.
-if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
-    SOURCE_PROJECT_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
-    if jq "$(cat "$SCRIPT_DIR/source-project.jq")"' sp_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
-        echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
-        SBOM="$SOURCE_PROJECT_FREE"
-    else
-        echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
     fi
 fi
 

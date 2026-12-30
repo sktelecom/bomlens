@@ -54,7 +54,9 @@ def cap: 20000;
 | if $edges == 0 or $flat or ($direct | length) == 0 then {graph: false, skipped: "", map: {}}
   elif ($comps | length) > cap then {graph: true, skipped: "too-large", map: {}}
   else
-    ($deps | reduce .[] as $d ({}; reduce ($d.dependsOn // [])[] as $c (.; .[$c] += [$d.ref]))) as $up
+    # One reduce over (child, parent) pairs: a reduce nested in another copied
+    # the index on every entry, so the cost grew with the square of the graph.
+    (reduce ($deps[] | .ref as $p | (.dependsOn // [])[] | [., $p]) as [$c, $p] ({}; .[$c] += [$p])) as $up
     | ($direct | map({key: ., value: true}) | from_entries) as $isdirect
     # Named from nested components too, so that a module (nested in a project,
     # or in the root of a one-ecosystem build) is named rather than shown by its

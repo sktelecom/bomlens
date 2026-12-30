@@ -4353,6 +4353,24 @@ n = server.sbom_summary("mxn_1.0")
 assert n["components"] == 2 and summary_count(nested) == 2, n["components"]
 assert sorted(r["name"] for r in n["componentList"]) == ["bundle", "express"]
 
+# A scanned artifact nested in a source project is read after the project is
+# set aside, as validate-sbom.sh reads it: not a package, and the scan target.
+write("mxn_1.0", {
+    "bomFormat": "CycloneDX", "specVersion": "1.6",
+    "metadata": {"component": {"type": "application", "name": "N", "version": "1", "bom-ref": "bomlens-root:N@1"}},
+    "components": [lib("pkg:npm/express@4", "express"),
+                   lib("web", "web", type="application", properties=marker, components=[
+                       {"type": "container", "name": "img", "version": "1", "bom-ref": "img",
+                        "properties": [{"name": "bomlens:scan-target", "value": "true"}]}]),
+                   lib("pkg:pypi/app@latest", "app", "latest", type="application", properties=marker)],
+    "dependencies": [{"ref": "bomlens-root:N@1", "dependsOn": ["web", "pkg:pypi/app@latest"]},
+                     {"ref": "web", "dependsOn": ["pkg:npm/express@4", "img"]}]})
+t = server.sbom_summary("mxn_1.0")
+assert t["components"] == 1 and [r["name"] for r in t["componentList"]] == ["express"], t["componentList"]
+assert t["scanTarget"] == {"name": "img", "version": "1", "type": "container"}, t["scanTarget"]
+assert server._diag_sbom_facts("mxn_1.0")[0] == 1
+assert {r["id"]: r for r in server.list_scans()}["mxn_1.0"]["components"] == 1
+
 # A multi-ecosystem source scan (a Maven parent with modules, a Python
 # project) merged with an image scan.
 parent, core, web = "pkg:maven/com.acme/parent@2.0", "pkg:maven/com.acme/core@2.0", "pkg:maven/com.acme/web@2.0"

@@ -173,14 +173,16 @@ function sourcePackagesOf(components: unknown, inPart = false, out: RawComponent
  *  one per input), and the projects of a source tree with their modules, at any
  *  depth. The server's `_dependent_counts` skips the same ones. */
 export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
-  return components.filter(isScanTarget).concat(partsOf(components));
+  return sourcePackagesOf(components).filter(isScanTarget).concat(partsOf(components));
 }
 
 /** The scan target when there is exactly one (a scan), else undefined (none, or
  *  a merge with several). Only scanned artifacts count, not projects. Same rule
  *  as the server's `_scan_target`. */
 export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
-  const targets = components.filter(isScanTarget);
+  // Read after the projects of a source tree are set aside, as the server and
+  // validate-sbom.sh read it: an artifact nested in one is found too.
+  const targets = sourcePackagesOf(components).filter(isScanTarget);
   return targets.length === 1 ? targets[0] : undefined;
 }
 

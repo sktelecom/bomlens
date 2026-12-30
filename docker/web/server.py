@@ -2890,7 +2890,9 @@ def _scan_targets(data):
     types count (the rule of validate-sbom.sh and vuln-coverage.jq), so a
     package cannot be hidden by marking it. A scan writes one; a merge of
     several scans carries one per input, and every one is left out."""
-    return [c for c in _dicts(_as_dict(data).get("components")) if _is_scan_target(c)]
+    # Read after the projects of a source tree are set aside (_source_packages),
+    # so an artifact nested in one counts as validate-sbom.sh counts it.
+    return [c for c in _source_packages(_as_dict(data).get("components")) if _is_scan_target(c)]
 
 
 def _is_scan_target(c):

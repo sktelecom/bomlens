@@ -127,12 +127,15 @@ fi
 if command -v jq >/dev/null 2>&1 \
    && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
     trivy_view_p="$(mktemp)"
-    if jq "$(cat "$SCRIPT_DIR/source-project.jq")"' sp_view' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
+    # The newline keeps the call apart from a comment on the file's last line.
+    if [ -f "$SCRIPT_DIR/source-project.jq" ] && jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_view' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
         [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
         SBOM_TRIVY="$trivy_view_p"
         echo "[security] left the projects of the scanned tree out of what Trivy reads (delivered SBOM unchanged)."
     else
         rm -f "$trivy_view_p"
+        echo "[security] WARN: could not leave the projects of the scanned tree out of what Trivy reads; a project named like a registry package can be matched as one" >&2
     fi
 fi
 # Two more differences between the delivered SBOM and what Trivy reads, handled

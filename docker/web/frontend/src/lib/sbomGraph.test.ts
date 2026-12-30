@@ -555,6 +555,28 @@ describe("the projects of a source tree", () => {
     expect(g.tree.map((n) => n.name)).toEqual(["express", "bundle"]);
   });
 
+  it("finds a scanned artifact nested in a source project, as the server does", () => {
+    const marker = [{ name: "bomlens:source-project", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
+      components: [
+        { "bom-ref": "express", name: "express", version: "4", type: "library" },
+        { "bom-ref": "web", name: "web", version: "1", type: "application", properties: marker,
+          components: [{ "bom-ref": "img", name: "img", version: "1", type: "container", properties: TARGET_PROPS }] },
+        { "bom-ref": "app", name: "app", version: "latest", type: "application", properties: marker },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["web", "app"] },
+        { ref: "web", dependsOn: ["express", "img"] },
+      ],
+    };
+    expect(scanTargetOf(sbom.components!)?.name).toBe("img");
+    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["img", "web", "app"]);
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(1);
+    expect(g.nodes.find((n) => n.id === "img")).toMatchObject({ root: true });
+  });
+
   it("reads a merge of a multi-ecosystem source scan: its projects are parts, its input root is direct", () => {
     // merge-sbom.sh keeps bomlens:source-project on the merged projects.
     const marker = [{ name: "bomlens:source-project", value: "true" }];

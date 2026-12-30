@@ -36,23 +36,26 @@ def sp_part_refs:
 
 # A list of references with each part replaced by what it depends on, followed
 # through further parts, each part expanded once however many routes lead to
-# it (one shared seen set, a work list rather than a walk per path). $down maps
-# a reference to its dependsOn, $isp is sp_part_refs. Returns the references
-# that are not parts, without repeats.
+# it. $down maps a reference to its dependsOn, $isp is sp_part_refs. Returns
+# the references that are not parts, without repeats.
+# Level by level: each round takes the frontier, keeps what is not a part,
+# and puts what the parts not seen before depend on into the next frontier.
+# The rounds run in reduce rather than until, so the seen set is updated in
+# place instead of copied on every step; each round but the last expands at
+# least one part, so there are at most as many rounds as parts, plus one.
 def sp_expand($down; $isp):
-  { q: ., i: 0, seen: {}, have: {}, out: [] }
-  | until(.i >= (.q | length);
-      .q[.i] as $r
-      | .i += 1
-      | if ($r | type) != "string" then .out += [$r]
-        elif $isp[$r] then
-          (if .seen[$r] then .
-           else .seen[$r] = true
-                | .q += (($down[$r] // []) | if type == "array" then . else [] end)
-           end)
-        elif .have[$r] then .
-        else .have[$r] = true | .out += [$r] end)
-  | .out;
+  reduce range(0; ($isp | length) + 1) as $_ ({front: ., seen: {}, out: []};
+    if (.front | length) == 0 then .
+    else .front as $f
+      | .front = []
+      | .out += [ $f[] | select(type != "string" or ($isp[.] | not)) ]
+      | reduce ($f[] | strings | select($isp[.])) as $r (.;
+          if .seen[$r] then .
+          else .seen[$r] = true
+               | .front += (($down[$r] // []) | if type == "array" then . else [] end)
+          end)
+    end)
+  | .out | unique;
 
 # The document without its parts: what is nested in a part moves up to where
 # the part was, the parts' own dependency entries go, and an edge to a part
