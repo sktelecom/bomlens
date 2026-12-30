@@ -166,7 +166,7 @@ for i in $(seq 39 -1 1); do ln -s "l$((i + 1))" "$R11/chain/l$i"; done
 ln -s /chain/l1 "$R11/var/lib/containers"
 got="$(container_stores_present "$R11" 2>"$WORK/loops.err")"
 check "a link loop, a link to / and a chain of 41 links list nothing" "$got" ""
-grep -q '^\[WARN\] container store /var/lib/containerd is not left out: a link on its path leads outside the scanned root or loops' "$WORK/loops.err" \
+grep -q '^\[WARN\] container store /var/lib/containerd is not left out: a link on its path leads outside the scanned root, loops' "$WORK/loops.err" \
     && grep -q '^\[WARN\] container store /var/lib/docker is not left out: /: it is the root itself' "$WORK/loops.err" \
     && grep -q '^\[WARN\] container store /var/lib/containers is not left out: a link on its path leads outside' "$WORK/loops.err" \
     && pass "  ...each with a warning" || fail "loop warnings: $(cat "$WORK/loops.err")"
@@ -187,7 +187,7 @@ grep -q "^\[WARN\] container store /var/lib is not left out: its real path /var/
 # A home folder whose name holds a line break is skipped, with a warning.
 R14="$WORK/newline"; mkdir -p "$R14/home/$(printf 'a\nb')/.local/share/containers/storage/overlay/x"
 check "a home folder with a line break in its name is skipped" "$(container_stores_present "$R14" 2>"$WORK/nl.err")" ""
-[ "$(grep -c 'its name holds a line break or a tab' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
+[ "$(grep -c 'its name holds a tab, a line break or a carriage return' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
 # A home's owner cannot have a system folder left out: a graphroot of their
 # own whose layers link to /usr/local/lib/python3/dist-packages, a rootless
 # store whose overlay links to /opt/vendor, and a rootless store that is a link
@@ -269,6 +269,41 @@ check "B2: a path made with \$USER is read as written; a link in it is refused" 
     "$(container_stores_present "$r" 2>"$WORK/b2.err")" "var/lib/rootless/mal"
 grep -q '^\[WARN\] container store /var/lib/rootless/u is not left out: it is made from a user name or uid, and a link on its path leads to /opt/vendor' "$WORK/b2.err" \
     && pass "  ...with a warning" || fail "B2 warning: $(cat "$WORK/b2.err")"
+# No path, name or link target with a tab, a line break or a carriage return
+# is used: the lists are one path per line and their records tab-separated.
+ctl() {  # ctl <name>: a root with home/mal and a Docker store of its own
+    local r="$WORK/ctl-$1"
+    mkdir -p "$r/etc/containers" "$r/home/mal/.local/share" "$r/opt/vendor/bin" "$r/var/lib/docker/overlay2/z"
+    printf 'mal:x:1001:1001::/home/mal:/bin/sh\n' > "$r/etc/passwd"
+    printf '%s' "$r"
+}
+r="$(ctl n1)"; d=$'a\nopt'
+mkdir -p "$r/home/mal/$d/vendor/overlay/e"; ln -s "/home/mal/$d/vendor" "$r/home/mal/.local/share/containers"
+check "n1: a link target with a line break is not followed" "$(container_stores_present "$r" 2>"$WORK/n1.err")" "var/lib/docker"
+grep -q '^\[WARN\] /home/mal/.local/share/containers is not followed for container stores: its link target holds a tab, a line break' "$WORK/n1.err" \
+    && pass "  ...with a warning" || fail "n1 warning: $(cat "$WORK/n1.err")"
+r="$(ctl n2)"; d=$'a\nS\tx\topt'
+mkdir -p "$r/home/mal/$d/vendor/overlay/e"; ln -s "/home/mal/$d/vendor" "$r/home/mal/.local/share/containers"
+check "n2: a link target with a line break and tabs adds no record" "$(container_stores_present "$r" 2>/dev/null)" "var/lib/docker"
+r="$(ctl n3)"; t=$'\t'
+mkdir -p "$r/home/mal/.config/containers" "$r/home/mal/.local/share/containers/storage/overlay/e"
+p="/home/mal/p${t}opt/vendor${t}home/mal/.local/share/containers/zzz"
+mkdir -p "$r$p"; ln -s /var/lib/docker/overlay2 "$r$p/overlay"
+printf '[storage]\ngraphroot = "%s"\n' "$p" > "$r/home/mal/.config/containers/storage.conf"
+check "n3: a graphroot with tabs in it adds no path" "$(container_stores_present "$r" 2>"$WORK/n3.err" | paste -sd' ' -)" \
+    "home/mal/.local/share/containers var/lib/docker"
+grep -q '^\[WARN\] the storage path in /home/mal/.config/containers/storage.conf holds a tab, a line break or a carriage return' "$WORK/n3.err" \
+    && pass "  ...with a warning" || fail "n3 warning: $(cat "$WORK/n3.err")"
+r="$(ctl cr)"; mkdir -p "$r/etc/docker" "$r/srv/d"$'\r'"/overlay2/q"
+printf '{"data-root": "/srv/d\\r"}\n' > "$r/etc/docker/daemon.json"
+check "a data-root with a carriage return is refused" "$(container_stores_present "$r" 2>"$WORK/cr.err")" "var/lib/docker"
+grep -q 'data-root in /etc/docker/daemon.json holds a tab, a line break or a carriage return' "$WORK/cr.err" \
+    && pass "  ...with a warning" || fail "cr warning: $(cat "$WORK/cr.err")"
+r="$(ctl names)"; mkdir -p "$r/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots"
+mkdir -p "$r/var/lib/containerd/io.containerd.content.v1.content/blobs/sha"$'\t'"x"; : > "$r/var/lib/containerd/io.containerd.content.v1.content/blobs/sha"$'\t'"x/1"
+check "a store folder named with a tab is not read as content" "$(container_stores_present "$r" 2>"$WORK/names.err")" "var/lib/docker"
+grep -q 'is not looked at for container content: its name holds a tab' "$WORK/names.err" \
+    && pass "  ...with a warning" || fail "names warning: $(cat "$WORK/names.err")"
 # A graphroot inside a store already listed is not listed again.
 R13="$WORK/nested"; mkdir -p "$R13/etc/containers" "$R13/var/lib/containers/storage/overlay/a"
 printf '[storage]\ngraphroot = "/var/lib/containers/storage"\n' > "$R13/etc/containers/storage.conf"

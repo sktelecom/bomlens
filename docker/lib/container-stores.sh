@@ -62,6 +62,14 @@ var/lib/rpm
 lib/apk
 usr/lib/sysimage/rpm"
 
+# _container_store_unclean <text>: true when <text> holds a tab, a line break
+# or a carriage return. The lists here are one path per line and their records
+# tab-separated, so no path, name or link target with one of these is used.
+_container_store_unclean() {
+    case "$1" in *$'\t'*|*$'\n'*|*$'\r'*) return 0 ;; esac
+    return 1
+}
+
 # _container_store_rel <absolute path> <what it is>: the path relative to the
 # root. Nothing for an empty path; nothing, with a warning naming <what it
 # is>, for one that is not a plain absolute path below the root (relative,
@@ -69,6 +77,10 @@ usr/lib/sysimage/rpm"
 _container_store_rel() {
     local p="$1" what="$2"
     [ -n "$p" ] || return 0
+    if _container_store_unclean "$p"; then
+        echo "[WARN] the $what holds a tab, a line break or a carriage return, so it is not looked at as a container store." >&2
+        return 0
+    fi
     case "$p" in
         /*) case "$p/" in */../*|*/./*) p="" ;; esac ;;
         *) p="" ;;
@@ -89,6 +101,7 @@ _container_store_rel() {
 # so that is the path to leave out.
 _container_store_resolve() {
     local root="$1" rest="$2" cur="" part next target hops=0
+    ! _container_store_unclean "$rest" || return 1
     while [ -n "$rest" ]; do
         case "$rest" in
             */*) part="${rest%%/*}" rest="${rest#*/}" ;;
@@ -105,8 +118,14 @@ _container_store_resolve() {
         if [ -L "$root/$next" ]; then
             hops=$((hops + 1))
             [ "$hops" -le 40 ] || return 1
-            target="$(readlink "$root/$next" 2>/dev/null)" || return 1
+            # Read whole: $(...) alone would drop line breaks at the end.
+            target="$(readlink "$root/$next" 2>/dev/null && printf x)" || return 1
+            target="${target%x}"; target="${target%$'\n'}"
             [ -n "$target" ] || return 1
+            if _container_store_unclean "$target"; then
+                echo "[WARN] /$next is not followed for container stores: its link target holds a tab, a line break or a carriage return." >&2
+                return 1
+            fi
             case "$target" in /*) cur="" ;; esac
             rest="$target${rest:+/$rest}"
         else
@@ -175,8 +194,8 @@ _container_store_homes() {
         [ -e "$h" ] || [ -L "$h" ] || continue
         name="${h##*/}"
         case "$name" in
-            *$'\n'*|*$'\t'*)
-                echo "[WARN] a folder in /home is not looked at for container stores: its name holds a line break or a tab." >&2
+            *$'\n'*|*$'\t'*|*$'\r'*)
+                echo "[WARN] a folder in /home is not looked at for container stores: its name holds a tab, a line break or a carriage return." >&2
                 continue ;;
         esac
         printf 'home/%s\n' "$name"
@@ -282,6 +301,10 @@ _container_store_expand() {
                 *'*'*)
                     for name in "$root/${cur:+$cur/}"$part; do
                         [ -e "$name" ] || [ -L "$name" ] || continue
+                        if _container_store_unclean "${name##*/}"; then
+                            echo "[WARN] a folder in /${cur} is not looked at for container content: its name holds a tab, a line break or a carriage return." >&2
+                            continue
+                        fi
                         real="$(_container_store_resolve "$root" "${cur:+$cur/}${name##*/}")" || continue
                         next+=("$real")
                     done ;;
@@ -394,7 +417,7 @@ _container_store_check() {
         [ -n "$rel" ] || continue
         # Only a link fails here: one that climbs out of the root or loops.
         if ! real="$(_container_store_resolve "$root" "$rel")"; then
-            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root or loops." >&2
+            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root, loops, or has a target with a tab, a line break or a carriage return." >&2
             continue
         fi
         [ -d "$root/$real" ] || continue
