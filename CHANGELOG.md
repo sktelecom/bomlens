@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.4] - 2026-12-30
+
 ### Upgrade note
 
 - A firmware scan (`--firmware`) of an image whose root filesystem holds a container store with images in it (a `/var/lib/docker` with images preloaded on the device, for example) listed the packages of those images as the device's own. Scan such images again. To read the stores as part of the root, as before, set `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`.
@@ -1850,7 +1852,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.3...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.4...HEAD
+[v1.19.4]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.4
 [v1.19.3]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.3
 [v1.19.2]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.2
 [v1.19.1]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.1
