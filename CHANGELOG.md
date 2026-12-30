@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.5] - 2026-12-31
+
 ### Fixed
 
 - A source scan of a folder whose package manifests are one or two folders down (for example `app-node/package.json` and `app-python/requirements.txt`, with none at the top) no longer warns `No package manifest detected`. The all-in-one image reads those subfolders, and the log, in the CLI and in the web UI, now names the first manifest found there. Deeper manifests, manifests under `third_party`, `third-party`, `thirdparty`, `3rdparty`, `external`, `extern`, `contrib`, `vendor`, `deps` or `docs` at any depth and in any letter case, and the folders the language detection skips (installed packages, test suites, installed Python environments) do not count, so a C/C++ tree with a `.sln` inside a vendored library still gets the warning. The `--identify-vendored` note is still printed for a tree with C or C++ sources (not counting `node_modules` and `.git`) when manifests are found in subfolders, and for any tree that gets the warning.
@@ -1860,7 +1862,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.4...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.5...HEAD
+[v1.19.5]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.5
 [v1.19.4]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.4
 [v1.19.3]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.3
 [v1.19.2]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.2
