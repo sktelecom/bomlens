@@ -10590,11 +10590,59 @@ if (!declared) {
   if (m && VALID.test(m[1])) declared = m[1];
 }
 if (!declared) {
-  // The name= argument of the setup( call, comment lines left out.
-  const code = read("setup.py").split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join("\n");
-  const at = code.search(/\bsetup\s*\(/);
-  const m = at < 0 ? null : /\bname\s*=\s*["']([^"'\n]+)["']/.exec(code.slice(at));
-  if (m && VALID.test(m[1])) declared = m[1];
+  // The name= argument of the setup( call itself: comments and strings are
+  // skipped, and a name= inside a nested call (Extension(name=...)) is not
+  // the project's. A name that is not a string literal (name=NAME) is not read.
+  const setupName = (t) => {
+    const isId = (c) => c !== undefined && /[A-Za-z0-9_]/.test(c);
+    let i = 0, depth = 0, inSetup = false;
+    while (i < t.length) {
+      const c = t[i];
+      if (c === "#") { while (i < t.length && t[i] !== "\n") i++; continue; }
+      if (c === '"' || c === "'") {
+        const q = t.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+        let j = i + q.length;
+        while (j < t.length && !t.startsWith(q, j)) {
+          if (t[j] === "\\") j++;
+          else if (q.length === 1 && t[j] === "\n") break;
+          j++;
+        }
+        i = j + q.length;
+        continue;
+      }
+      if (isId(c) && !isId(t[i - 1])) {
+        let j = i;
+        while (isId(t[j])) j++;
+        const word = t.slice(i, j);
+        let k = j;
+        if (!inSetup && word === "setup") {
+          while (k < t.length && /\s/.test(t[k])) k++;
+          if (t[k] === "(") { inSetup = true; depth = 1; i = k + 1; continue; }
+        } else if (inSetup && depth === 1 && word === "name" && t[i - 1] !== ".") {
+          while (k < t.length && /\s/.test(t[k])) k++;
+          if (t[k] === "=" && t[k + 1] !== "=") {
+            k++;
+            while (k < t.length && /\s/.test(t[k])) k++;
+            const q = t[k];
+            if ((q !== '"' && q !== "'") || t.startsWith(q.repeat(3), k)) return "";
+            const e = t.indexOf(q, k + 1);
+            const nl = t.indexOf("\n", k + 1);
+            return (e < 0 || (nl >= 0 && nl < e)) ? "" : t.slice(k + 1, e);
+          }
+        }
+        i = j;
+        continue;
+      }
+      if (inSetup) {
+        if (c === "(" || c === "[" || c === "{") depth++;
+        else if (c === ")" || c === "]" || c === "}") { depth--; if (depth === 0) return ""; }
+      }
+      i++;
+    }
+    return "";
+  };
+  const n = setupName(read("setup.py"));
+  if (n && VALID.test(n)) declared = n;
 }
 const folder = path.basename(common);
 const name = declared || (VALID.test(folder) ? folder : "");

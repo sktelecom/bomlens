@@ -13873,33 +13873,55 @@ if command -v node >/dev/null 2>&1; then
     rm -rf "$PN_ROOT/app"; mkdir -p "$PN_ROOT/app/app-node" "$PN_ROOT/app/app-python/requirements"
     echo 'flask==3.0.3' > "$PN_ROOT/app/app-python/requirements/requirements.txt"
     _pn_b=$(pn_project app reqdir2)
-    [ "$_pn_a" = "svc pkg:pypi/svc@latest" ] && [ "$_pn_b" = "app-python pkg:pypi/app-python@latest" ]         && pass "a requirements/ folder names the project above it, not 'requirements'"         || fail "requirements/ folder: '$_pn_a' '$_pn_b'"
+    [ "$_pn_a" = "svc pkg:pypi/svc@latest" ] && [ "$_pn_b" = "app-python pkg:pypi/app-python@latest" ] \
+        && pass "a requirements/ folder names the project above it, not 'requirements'" \
+        || fail "requirements/ folder: '$_pn_a' '$_pn_b'"
     # setup.py: the name= of the setup( call, not a comment or an earlier name=.
     pn_tree app
-    printf '# name="oldname"
-from setuptools import setup
-meta = dict(name="helper")
-setup(
-    # name="commented",
-    name="realname",
-    version="1.0",
-)
-'         > "$PN_ROOT/app/app-python/setup.py"
+    printf '# name="oldname"\nfrom setuptools import setup\nmeta = dict(name="helper")\nsetup(\n    # name="commented",\n    name="realname",\n    version="1.0",\n)\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
     _pn_c=$(pn_project app setuppy)
-    [ "$_pn_c" = "realname pkg:pypi/realname@latest" ]         && pass "setup.py: the name comes from the setup( call, comment lines left out"         || fail "setup.py name: '$_pn_c'"
+    [ "$_pn_c" = "realname pkg:pypi/realname@latest" ] \
+        && pass "setup.py: the name comes from the setup( call, comment lines left out" \
+        || fail "setup.py name: '$_pn_c'"
+    # A comment after setup( on the same line is not read; a # in a string is
+    # not a comment, so the name= after it on that line is read.
+    pn_tree app
+    printf 'from setuptools import setup\nsetup(  # name="evil"\n    description="tag #1", name="real")\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_e=$(pn_project app setuppy-comment)
+    [ "$_pn_e" = "real pkg:pypi/real@latest" ] \
+        && pass "setup.py: a trailing comment is left out, a # inside a string is kept" \
+        || fail "setup.py trailing comment: '$_pn_e'"
+    # The name= of a nested Extension( is not the project's: with name=NAME
+    # the folder names the project, with a literal after it that literal does.
+    pn_tree app
+    printf 'from setuptools import setup, Extension\nNAME = "x"\nsetup(ext_modules=[Extension(name="ext", sources=["a.c"])],\n      name=NAME)\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_f=$(pn_project app setuppy-ext)
+    pn_tree app
+    printf 'from setuptools import setup, Extension\nsetup(ext_modules=[Extension(name="ext", sources=["a.c"])],\n      name="real")\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_g=$(pn_project app setuppy-ext2)
+    [ "$_pn_f" = "app-python pkg:pypi/app-python@latest" ] && [ "$_pn_g" = "real pkg:pypi/real@latest" ] \
+        && pass "setup.py: the name= of a nested Extension( is not taken" \
+        || fail "setup.py Extension name: '$_pn_f' '$_pn_g'"
     # A setup.cfg that is a symbolic link is not read.
     pn_tree app
-    printf '[metadata]
-name = leaked
-' > "$PN_ROOT/outside-setup.cfg"
+    printf '[metadata]\nname = leaked\n' > "$PN_ROOT/outside-setup.cfg"
     ln -s "$PN_ROOT/outside-setup.cfg" "$PN_ROOT/app/app-python/setup.cfg"
     _pn_d=$(pn_project app symlink)
-    [ "$_pn_d" = "app-python pkg:pypi/app-python@latest" ]         && pass "a manifest that is a symbolic link is not read for the name"         || fail "symlinked manifest: '$_pn_d'"
+    [ "$_pn_d" = "app-python pkg:pypi/app-python@latest" ] \
+        && pass "a manifest that is a symbolic link is not read for the name" \
+        || fail "symlinked manifest: '$_pn_d'"
     # A package of the same purl under another bom-ref is not the project.
     pn_tree app
     PATH="$PN_ROOT/bin:$PATH" PN_DIR=app PN_DEP=1 FETCH_LICENSE=false sh "$LIB/build-prep.sh" "$PN_ROOT/app" "$PN_ROOT/out/dep.json" > "$PN_ROOT/dep.log" 2>&1
     jq -e '(.metadata.component.components[0] | .name == "app-python" and .purl == "pkg:pypi/app-python@latest")
-           and ([.components[] | select(.["bom-ref"] == "dep-same-purl")] == [{"type":"library","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"dep-same-purl"}])'         "$PN_ROOT/out/dep.json" >/dev/null 2>&1         && pass "a package of the same purl under another bom-ref keeps its name and purl"         || fail "same-purl package: $(jq -c '[.components[] | select(.["bom-ref"] == "dep-same-purl")]' "$PN_ROOT/out/dep.json" 2>&1)"
+           and ([.components[] | select(.["bom-ref"] == "dep-same-purl")] == [{"type":"library","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"dep-same-purl"}])' \
+        "$PN_ROOT/out/dep.json" >/dev/null 2>&1 \
+        && pass "a package of the same purl under another bom-ref keeps its name and purl" \
+        || fail "same-purl package: $(jq -c '[.components[] | select(.["bom-ref"] == "dep-same-purl")]' "$PN_ROOT/out/dep.json" 2>&1)"
 else
     echo "  SKIP: node unavailable"
 fi
