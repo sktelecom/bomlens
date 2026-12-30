@@ -1254,6 +1254,26 @@ detect_lang() {
     if [ "$#" -eq 1 ]; then echo "$1"; elif [ "$#" -eq 0 ]; then echo "unknown"; else echo "mixed"; fi
 }
 
+# manifest_below_root <dir>: the first package manifest of a kind detect_lang
+# reads at the root, found in any folder below $1, relative to $1. Prints
+# nothing when there is none. detect_lang reads the root only, so a tree that
+# keeps its projects in subfolders (app-node/, app-python/) is "unknown" and
+# goes to the all-in-one image, which reads every folder: the caller uses
+# this to tell that tree from one with no manifest at all. The folders
+# _detect_first skips and the installed Python environments are not walked,
+# as the scan leaves them out too.
+manifest_below_root() {
+    local d="$1" venv venv_skip=() found
+    [ -n "$d" ] && [ -d "$d" ] || return 0
+    for venv in $(python_venv_folders "$d"); do venv_skip+=(! -path "./$venv/*"); done
+    found="$(_detect_first "$d" 64 \( -name package.json -o -name requirements.txt -o -name pyproject.toml \
+        -o -name setup.py -o -name setup.cfg -o -name Pipfile -o -name pom.xml -o -name '*.gradle' \
+        -o -name '*.gradle.kts' -o -name go.mod -o -name Cargo.toml -o -name Gemfile -o -name composer.json \
+        -o -name '*.csproj' -o -name '*.fsproj' -o -name '*.sln' -o -name '*.slnx' -o -name conanfile.txt \
+        -o -name conanfile.py -o -name vcpkg.json -o -name Package.swift -o -name Podfile \) "${venv_skip[@]}")"
+    printf '%s' "${found#./}"
+}
+
 # The highest Java toolchain version the Gradle builds under $1 declare, or
 # nothing. A Gradle toolchain asks for that exact JDK, and without a toolchain
 # download repository (auto-provisioning) the build fails to resolve its

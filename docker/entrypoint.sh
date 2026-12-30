@@ -1258,15 +1258,21 @@ case "$SCAN_MODE" in
                 || echo "[WARN]   For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)." >&2
         fi
         if [ "$_src_lang" = "unknown" ]; then
+            # Manifests only in subfolders are read by the scan below; the
+            # warning is for a tree with none at all (as in bomlens.sh).
+            _nested_manifest="$(manifest_below_root "$SRC_ROOT")"
+            if [ -n "$_nested_manifest" ]; then
+                echo "[INFO] Package manifests are in subfolders (first found: $_nested_manifest); every subfolder is read."
             # The all-in-one image runs only where a sibling container can start;
             # elsewhere the syft line below says what reads the folder.
-            if [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; then
+            elif [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; then
                 echo "[WARN] No package manifest detected; using cdxgen all-in-one (results may be sparse)." >&2
             else
                 echo "[WARN] No package manifest detected (results may be sparse)." >&2
             fi
-            [ "${IDENTIFY_VENDORED:-false}" = "true" ] \
+            [ -n "$_nested_manifest" ] || [ "${IDENTIFY_VENDORED:-false}" = "true" ] \
                 || echo "[WARN]   If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)." >&2
+            unset _nested_manifest
         fi
         _static_why=""
         case "${DETECTION:-auto}" in

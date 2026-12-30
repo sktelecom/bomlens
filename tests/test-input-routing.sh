@@ -494,6 +494,65 @@ got="$(detect_lang "$LANGDIR/proj")"
 [ "$got" = "unknown" ] && pass "a tree with no manifest stays unknown" \
     || fail "a manifest-less tree detects as '$got'"
 
+echo "== the no-manifest warning: manifests only in subfolders =="
+# A combined scan of a folder holding app-node/ (package.json and a lock file)
+# and app-python/ (requirements.txt) reads as unknown, since detect_lang looks
+# at the root only, and the all-in-one image found every component; the
+# warning that no manifest was found was still printed. The warning blocks of
+# bomlens.sh and the entrypoint's SOURCE branch are run as they ship, from the
+# `if` on the unknown language to its `fi`.
+nm_block() {
+    awk -v cond="$2" 'index($0, cond) && /^        if / {on=1; next} on && /^        fi$/ {exit} on' "$1"
+}
+NM_CLI="$(nm_block "$SCRIPT" 'if [ "$LANG_DET" = "unknown" ]; then')"
+NM_EP="$(nm_block "$ROOT_DIR/docker/entrypoint.sh" 'if [ "$_src_lang" = "unknown" ]; then')"
+if [ -z "$NM_CLI" ] || [ -z "$NM_EP" ]; then
+    fail "could not lift the no-manifest warning blocks out of bomlens.sh and entrypoint.sh"
+fi
+nm_run() {
+    # $1 the block, $2 the scanned folder; prints what the block prints.
+    bash -c '. "$1"; log_warn() { echo "[WARN] $*"; }; IDENTIFY_VENDORED=false SOURCE_ROOT_HOST=""
+             SCAN_INPUT_DIR="$2"; SRC_ROOT="$2"; eval "$3"' _ \
+        "$ROOT_DIR/docker/lib/source-detect.sh" "$2" "$1" 2>&1
+}
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/app-node" "$LANGDIR/proj/app-python"
+printf '{"name":"app-node","dependencies":{"express":"^4"}}\n' > "$LANGDIR/proj/app-node/package.json"
+printf '{"lockfileVersion":3}\n' > "$LANGDIR/proj/app-node/package-lock.json"
+printf 'requests==2.32.3\n' > "$LANGDIR/proj/app-python/requirements.txt"
+[ "$(detect_lang "$LANGDIR/proj")" = unknown ] \
+    || fail "the subfolder tree no longer reads as unknown; this test needs a new fixture"
+for nm_where in CLI EP; do
+    if [ "$nm_where" = CLI ]; then nm_b="$NM_CLI"; nm_name=bomlens.sh; else nm_b="$NM_EP"; nm_name=entrypoint.sh; fi
+    nm_out="$(nm_run "$nm_b" "$LANGDIR/proj")"
+    if printf '%s\n' "$nm_out" | grep -q 'No package manifest detected' \
+       || ! printf '%s\n' "$nm_out" | grep -qE '\[INFO\] Package manifests are in subfolders \(first found: app-(node/package\.json|python/requirements\.txt)\)'; then
+        fail "$nm_name warns that no manifest was found for a tree with manifests in subfolders" "$nm_out"
+    else
+        pass "$nm_name does not warn for app-node/ and app-python/ manifests in subfolders"
+    fi
+done
+
+# A tree with no manifest anywhere still gets the warning, including one whose
+# only manifests are in folders the scan does not read (installed packages,
+# test suites, an installed Python environment).
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/src" "$LANGDIR/proj/node_modules/left-pad" \
+    "$LANGDIR/proj/tests/e2e" "$LANGDIR/proj/env/lib"
+: > "$LANGDIR/proj/src/main.c"
+printf '{"name":"left-pad"}\n' > "$LANGDIR/proj/node_modules/left-pad/package.json"
+printf '{"name":"e2e"}\n' > "$LANGDIR/proj/tests/e2e/package.json"
+: > "$LANGDIR/proj/env/pyvenv.cfg"; : > "$LANGDIR/proj/env/lib/setup.py"
+for nm_where in CLI EP; do
+    if [ "$nm_where" = CLI ]; then nm_b="$NM_CLI"; nm_name=bomlens.sh; else nm_b="$NM_EP"; nm_name=entrypoint.sh; fi
+    nm_out="$(nm_run "$nm_b" "$LANGDIR/proj")"
+    if printf '%s\n' "$nm_out" | grep -q '\[WARN\] No package manifest detected' \
+       && printf '%s\n' "$nm_out" | grep -q -- '--identify-vendored' \
+       && ! printf '%s\n' "$nm_out" | grep -q 'in subfolders'; then
+        pass "$nm_name still warns for a tree with no manifest the scan reads"
+    else
+        fail "$nm_name does not warn for a tree with no manifest" "$nm_out"
+    fi
+done
+
 # Detection stays per-language: a Python manifest beside another language's is
 # "mixed", not python, so the all-in-one image is chosen as before.
 rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj"
