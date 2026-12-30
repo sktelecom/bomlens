@@ -1258,11 +1258,13 @@ case "$SCAN_MODE" in
                 || echo "[WARN]   For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)." >&2
         fi
         if [ "$_src_lang" = "unknown" ]; then
-            # Manifests only in subfolders are read by the scan below; the
-            # warning is for a tree with none at all (as in bomlens.sh).
+            # Manifests one or two folders down are read by the scan below; the
+            # warning is for a tree with none of its own, and the
+            # --identify-vendored note stays for C/C++ sources either way (as in
+            # bomlens.sh).
             _nested_manifest="$(manifest_below_root "$SRC_ROOT")"
             if [ -n "$_nested_manifest" ]; then
-                echo "[INFO] Package manifests are in subfolders (first found: $_nested_manifest); every subfolder is read."
+                echo "[INFO] Package manifests are in subfolders (first found: $_nested_manifest); the scan reads every subfolder."
             # The all-in-one image runs only where a sibling container can start;
             # elsewhere the syft line below says what reads the folder.
             elif [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; then
@@ -1270,8 +1272,9 @@ case "$SCAN_MODE" in
             else
                 echo "[WARN] No package manifest detected (results may be sparse)." >&2
             fi
-            [ -n "$_nested_manifest" ] || [ "${IDENTIFY_VENDORED:-false}" = "true" ] \
-                || echo "[WARN]   If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)." >&2
+            if [ "${IDENTIFY_VENDORED:-false}" != "true" ] && { [ -z "$_nested_manifest" ] || has_c_sources "$SRC_ROOT"; }; then
+                echo "[WARN]   If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)." >&2
+            fi
             unset _nested_manifest
         fi
         _static_why=""

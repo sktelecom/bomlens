@@ -1255,23 +1255,37 @@ detect_lang() {
 }
 
 # manifest_below_root <dir>: the first package manifest of a kind detect_lang
-# reads at the root, found in any folder below $1, relative to $1. Prints
-# nothing when there is none. detect_lang reads the root only, so a tree that
-# keeps its projects in subfolders (app-node/, app-python/) is "unknown" and
-# goes to the all-in-one image, which reads every folder: the caller uses
-# this to tell that tree from one with no manifest at all. The folders
-# _detect_first skips and the installed Python environments are not walked,
-# as the scan leaves them out too.
+# reads at the root, found in a folder one or two levels below $1 (app-node/,
+# services/api/), relative to $1. Prints nothing when there is none.
+# detect_lang reads the root only, so a tree that keeps its projects in
+# subfolders is "unknown" and goes to the all-in-one image, which reads every
+# folder: the caller uses this to tell that tree from one with no manifest of
+# its own. Deeper folders, and folders that usually hold copied-in code or
+# documentation (MANIFEST_BELOW_ROOT_SKIP, at any depth), are not searched: a
+# .sln deep in a vendored zlib does not make a C/C++ tree a project with a
+# manifest. Nor are the folders _detect_first skips and the installed Python
+# environments.
+MANIFEST_BELOW_ROOT_SKIP="third_party 3rdparty external contrib vendor deps docs"
 manifest_below_root() {
-    local d="$1" venv venv_skip=() found
+    local d="$1" venv n skip=() found
     [ -n "$d" ] && [ -d "$d" ] || return 0
-    for venv in $(python_venv_folders "$d"); do venv_skip+=(! -path "./$venv/*"); done
-    found="$(_detect_first "$d" 64 \( -name package.json -o -name requirements.txt -o -name pyproject.toml \
+    for venv in $(python_venv_folders "$d"); do skip+=(! -path "./$venv/*"); done
+    for n in $MANIFEST_BELOW_ROOT_SKIP; do skip+=(! -path "*/$n/*"); done
+    found="$(_detect_first "$d" 3 \( -name package.json -o -name requirements.txt -o -name pyproject.toml \
         -o -name setup.py -o -name setup.cfg -o -name Pipfile -o -name pom.xml -o -name '*.gradle' \
         -o -name '*.gradle.kts' -o -name go.mod -o -name Cargo.toml -o -name Gemfile -o -name composer.json \
         -o -name '*.csproj' -o -name '*.fsproj' -o -name '*.sln' -o -name '*.slnx' -o -name conanfile.txt \
-        -o -name conanfile.py -o -name vcpkg.json -o -name Package.swift -o -name Podfile \) "${venv_skip[@]}")"
+        -o -name conanfile.py -o -name vcpkg.json -o -name Package.swift -o -name Podfile \) "${skip[@]}")"
     printf '%s' "${found#./}"
+}
+
+# has_c_sources <dir>: true when a C or C++ source or header file is anywhere
+# under $1. The test suggest-vendored.sh and the no-manifest notes use to
+# decide whether --identify-vendored is worth suggesting.
+has_c_sources() {
+    [ -n "${1:-}" ] && [ -d "$1" ] || return 1
+    [ -n "$(find "$1" -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' \
+        -o -name '*.h' -o -name '*.hpp' -o -name '*.hh' \) -print -quit 2>/dev/null)" ]
 }
 
 # The highest Java toolchain version the Gradle builds under $1 declare, or

@@ -553,6 +553,62 @@ for nm_where in CLI EP; do
     fi
 done
 
+# nm_expect <what> <warn|info> <hint|no-hint>: runs both blocks on $LANGDIR/proj
+# and checks for the warning or the subfolder note, and for the
+# --identify-vendored note.
+nm_expect() {
+    local what="$1" want="$2" hint="$3" where b name out ok
+    for where in CLI EP; do
+        if [ "$where" = CLI ]; then b="$NM_CLI"; name=bomlens.sh; else b="$NM_EP"; name=entrypoint.sh; fi
+        out="$(nm_run "$b" "$LANGDIR/proj")"; ok=true
+        if [ "$want" = warn ]; then
+            printf '%s\n' "$out" | grep -q '\[WARN\] No package manifest detected' || ok=false
+            printf '%s\n' "$out" | grep -q 'in subfolders' && ok=false
+        else
+            printf '%s\n' "$out" | grep -q 'No package manifest detected' && ok=false
+            printf '%s\n' "$out" | grep -q '\[INFO\] Package manifests are in subfolders' || ok=false
+        fi
+        if [ "$hint" = hint ]; then
+            printf '%s\n' "$out" | grep -q -- '--identify-vendored' || ok=false
+        else
+            printf '%s\n' "$out" | grep -q -- '--identify-vendored' && ok=false
+        fi
+        if [ "$ok" = true ]; then pass "$name: $what"; else fail "$name: $what" "$out"; fi
+    done
+}
+
+# A C/C++ tree with a .sln deep in a vendored library is not a project with a
+# manifest: the warning and the --identify-vendored note both stay.
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/src" "$LANGDIR/proj/third_party/zlib/contrib/vstudio/vc14"
+: > "$LANGDIR/proj/src/main.c"
+: > "$LANGDIR/proj/third_party/zlib/contrib/vstudio/vc14/zlibvc.sln"
+nm_expect "a vendored zlib's .sln keeps the warning and the --identify-vendored note for a C/C++ tree" warn hint
+
+# Only one or two folders down count: a manifest three folders down under a
+# plain folder keeps the warning.
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/lib/a/b"
+printf '{"name":"deep"}\n' > "$LANGDIR/proj/lib/a/b/package.json"
+nm_expect "a manifest three folders down keeps the warning" warn hint
+
+# Manifests in subfolders beside C/C++ sources: no warning, but the
+# --identify-vendored note stays.
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/app-node" "$LANGDIR/proj/native"
+printf '{"name":"app-node"}\n' > "$LANGDIR/proj/app-node/package.json"
+: > "$LANGDIR/proj/native/codec.c"
+nm_expect "subfolder manifests beside C/C++ sources keep the --identify-vendored note" info hint
+
+# Without C/C++ sources the subfolder case prints no --identify-vendored note.
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/app-python"
+printf 'requests==2.32.3\n' > "$LANGDIR/proj/app-python/requirements.txt"
+nm_expect "subfolder manifests without C/C++ sources print no --identify-vendored note" info no-hint
+
+# The CLI and the web UI say the same thing about subfolder manifests.
+nm_info_cli="$(printf '%s\n' "$NM_CLI" | grep -o '\[INFO\] Package manifests[^"]*')"
+nm_info_ep="$(printf '%s\n' "$NM_EP" | grep -o '\[INFO\] Package manifests[^"]*')"
+[ -n "$nm_info_cli" ] && [ "$nm_info_cli" = "$nm_info_ep" ] \
+    && pass "bomlens.sh and entrypoint.sh word the subfolder note the same" \
+    || fail "the subfolder note differs between bomlens.sh and entrypoint.sh" "CLI: $nm_info_cli / entrypoint: $nm_info_ep"
+
 # Detection stays per-language: a Python manifest beside another language's is
 # "mixed", not python, so the all-in-one image is chosen as before.
 rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj"
