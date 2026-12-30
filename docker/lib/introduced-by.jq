@@ -16,9 +16,10 @@
 # told nothing rather than a guess.
 include "source-project" {search: "./"};
 def cap: 20000;
-(.components // []) as $comps
+# Only the object entries of components[] are read.
+([ .components | arrays | .[] | objects ]) as $comps
 | ([ .dependencies[]? | select((.ref // "") != "") ]) as $deps
-| ((.metadata | objects | .component | objects | .["bom-ref"]) // "") as $root
+| ([ .metadata | objects | .component | objects | .["bom-ref"] | strings | select(. != "") ][0] // "") as $root
 | ($deps | map({key: .ref, value: (.dependsOn // [])}) | from_entries) as $down
 # The scanned image, binary or firmware an IMAGE, BINARY or FIRMWARE scan keeps
 # under the product root (stamp-metadata.sh --keep-target; the same rule as
@@ -66,8 +67,8 @@ def cap: 20000;
     # Named from nested components too, so that a module (nested in a project,
     # or in the root of a one-ecosystem build) is named rather than shown by its
     # raw reference; a top-level entry wins.
-    | (([ ($comps[] | objects | .components[]?), (.metadata.component | objects | .components[]?)
-          | recurse(.components[]?) | objects ] + $comps)
+    | (([ ($comps[] | .components | arrays | .[]), (.metadata | objects | .component | objects | .components | arrays | .[])
+          | objects | recurse(.components | arrays | .[] | objects) ] + $comps)
        | map(select((.["bom-ref"] // "") != "")
              | {key: .["bom-ref"], value: {name: (.name // ""), version: (.version // ""), purl: (.purl // "")}})
        | from_entries) as $info

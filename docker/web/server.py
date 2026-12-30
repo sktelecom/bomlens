@@ -3049,12 +3049,12 @@ _STRUCTURE_TARGET_CACHE_LOCK = threading.Lock()
 
 def _has_structure_target(path):
     """Whether the SBOM at path has a structure target (_structure_target_ref),
-    kept by path, size and mtime so /file parses a file once, not per request."""
+    kept by path, inode, size, mtime and ctime so /file parses a file once, not per request."""
     try:
         st = os.stat(path)
     except OSError:
         return False
-    key = (st.st_mtime_ns, st.st_size)
+    key = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     with _STRUCTURE_TARGET_CACHE_LOCK:
         hit = _STRUCTURE_TARGET_CACHE.get(path)
     if hit is not None and hit[0] == key:

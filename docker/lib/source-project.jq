@@ -93,7 +93,7 @@ def sp_is_unhonoured_scan_target:
 def sp_structure_target_refs:
   if sp_marks_target then {}
   else
-    ((.metadata | objects | .component | objects | .["bom-ref"]) // null) as $root
+    ([ .metadata | objects | .component | objects | .["bom-ref"] | strings | select(. != "") ][0]) as $root
     | ([ (.dependencies | arrays | .[]) | objects | select($root != null and .ref == $root) | (.dependsOn | arrays | .[]) | strings ]) as $down
     | ([ (.components | arrays | .[]) | objects
          | select(((.type // "") | IN("container", "firmware", "file", "device", "platform"))
@@ -104,7 +104,7 @@ def sp_structure_target_refs:
     # web server and the web UI read them. The bom-ref names one component
     # only: no other one in the document, at any depth, carries it.
     | if ($q | length) == 1
-         and ([ (.components | arrays | .[]) | recurse(.components | arrays | .[]; type == "object") | objects
+         and ([ (.components | arrays | .[]) | objects | recurse(.components | arrays | .[] | objects) | objects
                 | select(.["bom-ref"] == $q[0]) ] | length) == 1
       then {($q[0]): true} else {} end
   end;
@@ -117,7 +117,7 @@ def sp_is_structure_target($st):
 # Whether a document is a merge into a product: a layer root at any depth.
 # (merge-layers.py marks no other document.)
 def sp_has_layers:
-  any(.components[]? | recurse(.components[]?; type == "object"); sp_is_layer_root);
+  any(.components | arrays | .[] | objects | recurse(.components | arrays | .[] | objects); sp_is_layer_root);
 
 # A source project or a module, whose nested applications are modules.
 def sp_is_module_parent($inpart):

@@ -4655,6 +4655,13 @@ server.write_scanmeta(os.path.join(OUT, "sidup_1.0"), {"source": "sbom-upload", 
 got = (server.sbom_summary("sidup_1.0")["components"], server._diag_sbom_facts("sidup_1.0")[0],
        {r["id"]: r for r in server.list_scans()}["sidup_1.0"]["components"])
 assert got == (6, 6, 6), ("sidup_1.0", got)
+# An entry of components[] that is not an object is skipped, and an empty
+# root bom-ref names no root (sp_structure_target_refs reads them the same).
+assert server._structure_target_ref(dict(img, components=["x"] + img["components"])) == "alpine"
+emp = json.loads(json.dumps(img))
+emp["metadata"]["component"]["bom-ref"] = ""
+emp["dependencies"][0]["ref"] = ""
+assert server._structure_target_ref(emp) is None
 # The mark written with a JSON escape is the same mark.
 os.makedirs(os.path.join(OUT, "siesc_1.0"), exist_ok=True)
 with open(os.path.join(OUT, "siesc_1.0", "siesc_1.0_bom.json"), "w") as f:

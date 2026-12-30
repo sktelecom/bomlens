@@ -1178,6 +1178,20 @@ for rsx_k in components dependencies; do
 sp_structure_target_refs' "$WORK/rso.json" 2>&1)
     [ "$rsx_o" = '{}' ] || rsx_bad="$rsx_bad object-$rsx_k=$rsx_o"
 done
+# An entry of components[] that is not an object is skipped, and an empty
+# root bom-ref names no root, as the web server and the web UI read them.
+jq '.components = ["x"] + .components' "$WORK/rsi.json" > "$WORK/rsk.json"
+jq '(.metadata.component["bom-ref"]) as $r | .metadata.component["bom-ref"] = ""
+    | .dependencies |= map(if .ref == $r then .ref = "" else . end)' "$WORK/rsi.json" > "$WORK/rse.json"
+rsx_k=$(jq -c "$(cat "$LIB/source-project.jq")"'
+sp_structure_target_refs' "$WORK/rsk.json" 2>&1)
+rsx_e=$(jq -c "$(cat "$LIB/source-project.jq")"'
+sp_structure_target_refs' "$WORK/rse.json" 2>&1)
+[ "$rsx_k" = '{"img":true}' ] && [ "$rsx_e" = '{}' ] || rsx_bad="$rsx_bad scalar-entry=$rsx_k empty-root=$rsx_e"
+for rsx_f in rsk rse; do
+    rsx_i=$(cd "$LIB" && MODE=ANALYZE jq -c --argjson purls '["pkg:apk/alpine/b@2"]' --argjson max 3 -f introduced-by.jq "$WORK/$rsx_f.json" 2>&1)
+    printf '%s' "$rsx_i" | jq -e '.graph == true and (.map | length) == 1' >/dev/null 2>&1 || rsx_bad="$rsx_bad introduced-by-$rsx_f=$(printf '%s' "$rsx_i" | head -c 120)"
+done
 [ -z "$rsx_bad" ] \
     && pass "the artifact read for structure: its edges as the image scan reads them, in the purl share, none for a shared bom-ref or one a project held, and a root that is not an object reads as none" \
     || fail "the artifact read for structure" "$rsx_bad"

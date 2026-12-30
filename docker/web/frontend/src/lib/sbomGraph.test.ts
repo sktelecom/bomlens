@@ -11,6 +11,7 @@ import {
   parseSbomGraph,
   scanTargetOf,
   scanTargetsOf,
+  structureTargetRef,
   type RawComponent,
   type RawSbom,
   type TreeNode, loadSbom, loadSbomCached, setAsideUntrustedMarks
@@ -1000,6 +1001,14 @@ describe("loadSbom", () => {
     };
     vi.stubGlobal("fetch", serve("structure", dup));
     expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(6);
+    // An entry that is not an object is skipped; an empty root bom-ref names no root.
+    const scalar = img() as unknown as { components: unknown[] };
+    scalar.components.unshift("x");
+    expect(structureTargetRef(scalar as unknown as RawSbom)).toBe("img");
+    const empty = img();
+    empty.metadata.component["bom-ref"] = "";
+    empty.dependencies[0].ref = "";
+    expect(structureTargetRef(empty)).toBeUndefined();
     vi.unstubAllGlobals();
   });
 });
