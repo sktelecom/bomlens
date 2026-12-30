@@ -221,7 +221,13 @@ SHAPE_VIEW_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
 "
 SHAPE_PROBLEMS=$(jq -c "$SHAPE_VIEW_DEF"'shape_problems' "$SBOM" 2>/dev/null) || SHAPE_PROBLEMS='[]'
 if [ "${MODE:-}" = "ANALYZE" ] && [ -n "${ANALYZE_SBOM:-}" ] && [ -f "$ANALYZE_SBOM" ]; then
-    _received_problems=$(jq -c "$SHAPE_VIEW_DEF"'shape_problems' "$ANALYZE_SBOM" 2>/dev/null) || _received_problems=""
+    # The received file is read in the encoding it came in, as the document
+    # itself is above. Its UTF-8 copy goes to a folder of its own, removed
+    # here, so it cannot replace the copy $SBOM may already point at.
+    _received_dir="$(mktemp -d)"
+    _received="$(normalize_sbom_encoding "$ANALYZE_SBOM" "$_received_dir")"
+    _received_problems=$(jq -c "$SHAPE_VIEW_DEF"'shape_problems' "$_received" 2>/dev/null) || _received_problems=""
+    rm -rf -- "$_received_dir"
     [ -z "$_received_problems" ] || SHAPE_PROBLEMS="$_received_problems"
 fi
 printf '%s' "$SHAPE_PROBLEMS" | jq -e 'type == "array"' >/dev/null 2>&1 || SHAPE_PROBLEMS='[]'

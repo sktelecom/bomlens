@@ -363,6 +363,41 @@ else
 fi
 shape_row "$d/def_conformance.json" "only-strings, default" warn 'components[0]' 'components[1]'
 
+echo "== --analyze: a UTF-16 received SBOM, checked again from the cleaned SBOM =="
+d="$WORK/utf16"
+mkdir -p "$d/tmp" "$d/out"
+export JQ_ERRLOG="$d/jq-errors.log"
+U8='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":[{"name":"t","version":"1"}],"component":{"type":"application","name":"demo","version":"1.0"}},"components":["x",{"type":"library","name":"liba","version":"1.0","purl":"pkg:npm/liba@1.0"}]}'
+{ printf '\377\376'; printf '%s\n' "$U8" | iconv -f UTF-8 -t UTF-16LE; } > "$d/received.json"
+printf '%s\n' "$U8" | jq "$(cat "$LIB/received-shape.jq")"'
+shape_view' > "$d/clean.json"
+TMPDIR="$d/tmp" MODE=ANALYZE ANALYZE_SBOM="$d/received.json" bash "$LIB/validate-sbom.sh" "$d/clean.json" "$d/out/rerun" demo > "$d/rerun.log" 2>&1
+no_jq_error "$d/jq-errors.log" "utf16"
+shape_row "$d/out/rerun_conformance.json" "utf16, the rerun on the cleaned SBOM" warn 'components[0]'
+if [ -z "$(ls -A "$d/tmp")" ] && [ -z "$(find "$d/out" -name '.sbom-*' 2>/dev/null)" ]; then
+    pass "utf16: the UTF-8 copy of the received SBOM is removed"
+else
+    fail "utf16: the UTF-8 copy of the received SBOM is removed" "$(ls -A "$d/tmp") $(find "$d/out" -name '.sbom-*')"
+fi
+
+echo "== the positions are capped at 50 =="
+d="$WORK/cap"
+mkdir -p "$d"
+export JQ_ERRLOG="$d/jq-errors.log"
+"$REAL_JQ" -n '{bomFormat:"CycloneDX",specVersion:"1.6",
+    metadata:{timestamp:"2026-01-01T00:00:00Z",tools:[{name:"t",version:"1"}],component:{type:"application",name:"demo",version:"1.0"}},
+    components:([range(60) | "x\(.)"] + [{type:"library",name:"liba",version:"1.0",purl:"pkg:npm/liba@1.0"}])}' > "$d/in.json"
+bash "$LIB/validate-sbom.sh" "$d/in.json" "$d/cap" demo > "$d/cap.log" 2>&1
+no_jq_error "$d/jq-errors.log" "cap"
+if jq -e '.checks[] | select(.id == "document-shape")
+          | .status == "warn" and (.missing | length) == 50 and .missing[0] == "components[0]" and .missing[49] == "components[49]"
+            and (.detail | startswith("60 values without the CycloneDX shape left out: 60 components entries") and endswith("components[19] and 40 more"))' \
+        "$d/cap_conformance.json" >/dev/null 2>&1; then
+    pass "cap: 60 entries are counted, 50 listed in missing[] and 20 named in the detail"
+else
+    fail "cap: 60 entries are counted, 50 listed in missing[] and 20 named in the detail" "$(jq -c '.checks[] | select(.id == "document-shape") | {status, n: (.missing | length), detail}' "$d/cap_conformance.json" 2>&1 | head -c 400)"
+fi
+
 echo "== properties, licenses and hashes that are not lists of objects =="
 VALID='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":[{"name":"t","version":"1"}],"component":{"type":"application","name":"demo","version":"1.0"}},"components":[{"type":"library","name":"liba","version":"1.0","purl":"pkg:npm/liba@1.0"}]}'
 i=0
