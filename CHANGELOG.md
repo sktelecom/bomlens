@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `check-setup.bat` shows whether Git Bash, which `bomlens.bat` runs through, is found, using the same search as `bomlens.bat`; the bash of WSL does not count. When it is missing, the check says how to install Git for Windows or point `SBOM_BASH` at it. That is a note, not a problem to fix: the web UI (`bomlens-ui.bat`) works without Git Bash. Exit codes are unchanged.
 
+### Fixed
+
+- In a `--merge` output, the root kept for each input (`bomlens:layerRoot` on an `application`, `container`, `firmware`, `device` or `platform`) and the scanned image, binary or firmware under it (`bomlens:scan-target`) are read as parts of the product, as the projects of a multi-ecosystem source scan are. What each input depends on directly is a direct dependency of the product, in the dependency reasons of findings, the risk report and the web UI (the overview, the component list and the dependency tree and graph), and the input roots and scan targets are left out of the NOTICE, the licence classes, the conformance measures and the component counts of the closing summary and the web UI. The product used to have the input roots as its only direct dependencies: a Debian image merged with a Node.js source scan read as 3199 components, 2 direct and 3197 transitive, and now reads as 3197 components, 3022 direct and 175 transitive. A `library`, `framework` or `machine-learning-model` marked `bomlens:layerRoot` is still a measured package. Vulnerability coverage, CPE and upstream purl assignment, the malicious package index and what Trivy reads are unchanged, so an input root with a purl or CPE of its own is still looked up. The merged SBOM itself is unchanged.
+- Under the default conformance profile, the input roots of a merge are no longer packages, so a merge whose input roots have no purl no longer fails PURL coverage for them. Under `skt-submission` the `layer-root-exempt` and `layer-empty` rows read the input roots as before.
+
 ## [v1.19.3] - 2026-12-30
 
 ### Upgrade note
