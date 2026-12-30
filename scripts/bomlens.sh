@@ -979,6 +979,13 @@ Environment:
                          the libraries found in jar, war and ear files by their
                          classes, as candidates not used for vulnerability
                          matching (default: unset, not used)
+  BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES
+                         Set to 1 (or true, yes) to read the container stores
+                         under a root filesystem (Docker, containerd, Podman,
+                         kubelet pod volumes, LXC, LXD and others; the image
+                         reference lists them) as part of it (default: left
+                         out, with a warning; scan each image and combine with
+                         --merge)
   SBOM_SCANNER_IMAGE     Override the scanner image
   CDXGEN_IMAGE_PREFIX    Where the cdxgen images come from (language and
                          all-in-one), everything before the image name (default
@@ -1593,7 +1600,7 @@ if [ "$UI_MODE" = "true" ]; then
     ORIGIN_ENV_FLAGS+=(-e SCANOSS_API_URL -e SCANOSS_API_KEY)
     # The web UI's source scans pull the cdxgen images from the same mirror,
     # and follow SBOM_PULL when a Java rerun needs another image.
-    CDXGEN_ENV_FLAGS=(-e CDXGEN_IMAGE_PREFIX -e CDXGEN_JAVA_IMAGE -e SBOM_PULL -e BOMLENS_OS_LICENSES)
+    CDXGEN_ENV_FLAGS=(-e CDXGEN_IMAGE_PREFIX -e CDXGEN_JAVA_IMAGE -e SBOM_PULL -e BOMLENS_OS_LICENSES -e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES)
     # /bomlens-state: the same host-persistent guard-state directory
     # the CLI path uses, so a directory scan launched through --ui can also
     # recover a source tree a prior, too-hard-killed scan left dirty. entrypoint.sh
@@ -2699,6 +2706,8 @@ pp_env() {
     printf ' %s' "$(stage2_network_env_args)"
     # Debian package licenses from Trivy (image/rootfs scans), on unless set false.
     printf ' -e BOMLENS_OS_LICENSES'
+    # A root filesystem scan reads the container stores in it only when this is 1.
+    printf ' -e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES'
     # SBOM_TRIVY_CACHE: a host folder kept as Trivy's cache, so its database
     # is downloaded once rather than on every scan (or put there for an
     # offline host, with TRIVY_SKIP_DB_UPDATE=true).

@@ -440,6 +440,16 @@ def identified_paths(bom):
     return out
 
 
+def excluded_stores():
+    """The container stores a root filesystem scan left out (container-stores.sh,
+    BOMLENS_CONTAINER_STORES_EXCLUDED: one path per line relative to the root),
+    so the programs in their image layers and guests are not listed as the
+    root's own, nor counted against the limits. Split on "\n" only: splitlines()
+    also breaks on \v, \f, \x1c-\x1e, U+0085, U+2028 and U+2029."""
+    return {os.path.normpath(rel).strip("/")
+            for rel in os.environ.get("BOMLENS_CONTAINER_STORES_EXCLUDED", "").split("\n") if rel.strip("/")}
+
+
 def walk(top, unread):
     """(directory, its directories, its other entries), top down, as os.walk
     gives them, except that a link counts as a file and is never followed, not
@@ -467,11 +477,14 @@ def cmd_template(bom_path, root_path, out_path, syft_json):
     seen = identified_paths(bom)
     seen_real = {root.resolve(p) or p for p in seen}
     found, total, capped, unread = [], 0, False, []
+    stores = excluded_stores()
     for dirpath, dirnames, filenames in walk(root.path, unread):
         rel_dir = os.path.relpath(dirpath, root.path)
         rel_dir = "" if rel_dir == "." else rel_dir
         if rel_dir == "":
             dirnames[:] = [d for d in dirnames if d not in SKIP_TOP]
+        if stores:
+            dirnames[:] = [d for d in dirnames if ((rel_dir + "/" + d) if rel_dir else d) not in stores]
         # The unpacker writes what it found inside a file of the image (an
         # initramfs, a nested archive) beside it as <name>_extract/ or
         # <name>.extracted/. Those are contents of a delivered file, not
