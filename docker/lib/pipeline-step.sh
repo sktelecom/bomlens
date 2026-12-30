@@ -26,13 +26,16 @@ _PIPELINE_STEP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # supplier-submitted BomLens SBOM re-processed with --analyze), does not
 # accumulate duplicates. Distinct from mark_pipeline_warning below, whose
 # entries intentionally form a list (one failed step co-exists with another).
+# A metadata that is not an object (a received document) is read as missing,
+# here and in mark_pipeline_warning: the stamp is written into a new one.
 mark_document_status() {
     local file="$1" name="$2" value="$3" tmp
     [ -n "$file" ] && [ -f "$file" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
     tmp="${file}.docstatus.tmp"
     if jq --arg n "$name" --arg v "$value" \
-        '(.metadata.properties) = (((.metadata.properties // [])
+        '(if (.metadata | type) == "object" then . else .metadata = {} end)
+         | (.metadata.properties) = (((.metadata.properties // [])
             | map(select(.name != $n))) + [{name:$n, value:$v}])' \
         "$file" > "$tmp" 2>/dev/null; then
         mv "$tmp" "$file"
@@ -48,7 +51,7 @@ clear_document_status() {
     local file="$1" name="$2" tmp
     [ -n "$file" ] && [ -f "$file" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
-    jq -e --arg n "$name" 'any((.metadata.properties // [])[]?; .name? == $n)' "$file" >/dev/null 2>&1 || return 0
+    jq -e --arg n "$name" 'any(((.metadata | objects | .properties) // [])[]?; .name? == $n)' "$file" >/dev/null 2>&1 || return 0
     tmp="${file}.docstatus.tmp"
     if jq --arg n "$name" '.metadata.properties = [(.metadata.properties // [])[] | select(.name? != $n)]' \
         "$file" > "$tmp" 2>/dev/null; then
@@ -95,7 +98,8 @@ mark_pipeline_warning() {
     command -v jq >/dev/null 2>&1 || return 0
     tmp="${file}.pipewarn.tmp"
     if jq --arg s "$step" \
-        '(.metadata.properties) = ((.metadata.properties // []) + [{name:"bomlens:pipeline-step-failed", value:$s}])' \
+        '(if (.metadata | type) == "object" then . else .metadata = {} end)
+         | (.metadata.properties) = ((.metadata.properties // []) + [{name:"bomlens:pipeline-step-failed", value:$s}])' \
         "$file" > "$tmp" 2>/dev/null; then
         mv "$tmp" "$file"
     else
@@ -146,7 +150,7 @@ refresh_summary_failed_steps() {
     [ -n "$sbom" ] && [ -f "$sbom" ] && [ -n "$summary" ] && [ -f "$summary" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
     line=$(jq -r '
-      ([ (((.metadata // {}).properties) // [])[]?
+      ([ ((.metadata | objects | .properties) // [])[]?
          | select(type=="object" and .name=="bomlens:pipeline-step-failed")
          | .value
          | select(type=="string" and length>0)

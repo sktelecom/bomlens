@@ -36,6 +36,23 @@ if ! command -v trivy >/dev/null 2>&1; then
     exit 0
 fi
 
+# A received document whose metadata, root component or an entry of a
+# components array is not an object is read with that value missing
+# (received-shape.jq): every step below reads objects there. The delivered SBOM
+# is not changed.
+SHAPE_FREE=""
+SHAPE_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
+"
+if jq -e "$SHAPE_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
+    SHAPE_FREE="$(mktemp)"
+    trap 'rm -f "${SHAPE_FREE:-}"' EXIT
+    if jq "$SHAPE_DEF"'shape_view' "$SBOM" > "$SHAPE_FREE" 2>/dev/null; then
+        SBOM="$SHAPE_FREE"
+    else
+        rm -f "$SHAPE_FREE"; SHAPE_FREE=""
+    fi
+fi
+
 JSON="${OUT_PREFIX}_security.json"
 # Trivy's own result, kept apart below only when another engine is merged in.
 # A copy left by an earlier run in the same folder is not this run's.
@@ -90,7 +107,7 @@ if ! no_candidates "$SBOM"; then
 fi
 SBOM_TRIVY="$SBOM_MATCH"
 purls_renamed='[]'
-trap 'rm -f "$TRIVY_ERR"; [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"; [ "$SBOM_MATCH" = "$SBOM" ] || rm -f "$SBOM_MATCH"' EXIT
+trap 'rm -f "$TRIVY_ERR" "${SHAPE_FREE:-}"; [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"; [ "$SBOM_MATCH" = "$SBOM" ] || rm -f "$SBOM_MATCH"' EXIT
 OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
 if command -v jq >/dev/null 2>&1 \

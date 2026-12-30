@@ -51,7 +51,7 @@ fi
 
 # syft names the converted document "unknown" (it does not carry the CycloneDX
 # root component over as the document name); use the BOM's stamped root instead.
-DOC_NAME=$(jq -r '[.metadata.component.name, .metadata.component.version] | map(select(. != null and . != "")) | join("-")' "$INPUT")
+DOC_NAME=$(jq -r '((.metadata | objects | .component | objects) // {}) | [.name, .version] | map(select(. != null and . != "")) | join("-")' "$INPUT")
 if [ -n "$DOC_NAME" ]; then
     TMP="${OUTPUT}.name.tmp"
     if jq --arg n "$DOC_NAME" '.name = $n' "$OUTPUT" > "$TMP" 2>/dev/null; then

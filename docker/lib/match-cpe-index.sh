@@ -86,7 +86,7 @@ WORK="$(mktemp -d)"
 # CPE_INDEX_SCOPE=upstream-map (a received SBOM, --analyze-cpe-index) offers only
 # the components BomLens's upstream table identified.
 if ! jq --arg scope "${CPE_INDEX_SCOPE:-}" "$(cat "$SCRIPT_DIR/vuln-coverage.jq")"'
-    {components: [ (.components // [])[] | recurse(.components[]?)
+    {components: [ (.components // [])[] | objects | recurse(.components[]? | objects)
                    | select(vc_cpe_index_candidate_scoped($scope)) ]}' "$SBOM" > "$WORK/cpe-in.json" 2>"$WORK/err"; then
     echo "[cpe-index] could not read the components to match: $(head -c 300 "$WORK/err")" >&2
     exit 1

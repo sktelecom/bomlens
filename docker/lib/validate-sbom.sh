@@ -209,20 +209,9 @@ SBOM="$(normalize_sbom_encoding "$SBOM" "$(dirname "$OUT_PREFIX")")"
 # is missing: the rows that need it (top-component, timestamp, tools) fail, and
 # the rest measure what is left. A document without them is read as it is.
 SHAPE_FREE=""
-# shellcheck disable=SC2016
-SHAPE_VIEW_DEF='def shape_clean:
-  if type != "object" then .
-  elif .components == null then .
-  elif (.components | type) == "array" then .components |= map(objects | shape_clean)
-  else del(.components) end;
-def shape_view:
-  if type != "object" then .
-  else (if .metadata == null then .
-        elif (.metadata | type) != "object" then del(.metadata)
-        elif .metadata.component == null then .
-        elif (.metadata.component | type) != "object" then del(.metadata.component)
-        else .metadata.component |= shape_clean end)
-       | shape_clean end;'
+# The newline keeps the definitions apart from a comment on the file's last line.
+SHAPE_VIEW_DEF="$(cat "$SCRIPT_DIR/received-shape.jq")
+"
 if jq -e "$SHAPE_VIEW_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
     SHAPE_FREE=$(mktemp)
     trap 'rm -f "${SHAPE_FREE:-}"' EXIT

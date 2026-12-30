@@ -107,7 +107,7 @@ if jq --argjson rules "$RULES" \
         | (($n | startswith("bomlens:eol")) or ($n | startswith("bomlens:currency"))) | not));
   def put(nm; val): [{name: nm, value: (val|tostring)}];
 
-  (.components) |= (if type == "array" then map(
+  (.components) |= (if type == "array" then map(if type != "object" then . else
     (.purl // "") as $purl
     | ($rules | map(select(.purlPrefix as $p | $purl | startswith($p))) | first) as $rule
     | if ($rule == null) or ($purl == "")
@@ -141,11 +141,11 @@ if jq --argjson rules "$RULES" \
             + (if $latest != null then put("bomlens:currency:latestPatch"; $latest) else [] end)
             + (if $outdated != null then put("bomlens:currency:outdated"; $outdated) else [] end))
       end
-  ) else . end)
+  end) else . end)
 ' "$SBOM" > "$TMP" 2>/dev/null; then
-    E=$(jq '[.components[]? | select((.properties // []) | any(.name=="bomlens:eol" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
-    F=$(jq '[.components[]? | select((.properties // []) | any(.name=="bomlens:eol" and .value=="false"))] | length' "$TMP" 2>/dev/null || echo 0)
-    O=$(jq '[.components[]? | select((.properties // []) | any(.name=="bomlens:currency:outdated" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
+    E=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:eol" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
+    F=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:eol" and .value=="false"))] | length' "$TMP" 2>/dev/null || echo 0)
+    O=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:currency:outdated" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
     mv "$TMP" "$SBOM"
     echo "[eol] flagged ${E} end-of-life and ${F} still-supported component(s), ${O} behind the latest patch in their cycle, from endoflife.date@${SNAP}."
 else

@@ -221,7 +221,7 @@ if jq --argjson cmap "$CMAP" '
   def kernel_module: any((.properties // [])[];
                          .name == "syft:package:type" and .value == "linux-kernel-module");
 
-  (.components) |= (if type=="array" then map(
+  (.components) |= (if type=="array" then map(if type != "object" then . else
     (if kernel_module and ((.cpe // "") != "")
      then del(.cpe)
           | .properties = (((.properties // [])
@@ -310,14 +310,14 @@ if jq --argjson cmap "$CMAP" '
         | .properties = (((.properties // []) | map(select(.name != "bomlens:licenseSource")))
             + [{name:"bomlens:licenseSource", value:"name-map"}])
       else . end)
-  ) else . end)
+  end) else . end)
 ' "$SBOM" > "$TMP" 2>/dev/null; then
-    N=$(jq '[.components[]? | select((.properties // []) | any(
+    N=$(jq '[.components[]? | objects | select((.properties // []) | any(
              .name=="bomlens:cpeSource" and .value=="name-map"))] | length' "$TMP" 2>/dev/null || echo 0)
-    D=$(jq '[.components[]? | select((.properties // []) | any(
+    D=$(jq '[.components[]? | objects | select((.properties // []) | any(
              .name=="bomlens:cpeSource" and .value=="distro-version-strip"))] | length' "$TMP" 2>/dev/null || echo 0)
-    L=$(jq '[.components[]? | select((.properties // []) | any(.name=="bomlens:licenseSource" and .value=="name-map"))] | length' "$TMP" 2>/dev/null || echo 0)
-    K=$(jq '[.components[]? | select((.properties // []) | any(
+    L=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:licenseSource" and .value=="name-map"))] | length' "$TMP" 2>/dev/null || echo 0)
+    K=$(jq '[.components[]? | objects | select((.properties // []) | any(
              .name=="bomlens:cpeSource" and .value=="withheld-kernel-module"))] | length' "$TMP" 2>/dev/null || echo 0)
     mv "$TMP" "$SBOM"
     echo "[cpe] set/normalized a whitelisted cpe:2.3 on ${N} component(s) for CVE matching."

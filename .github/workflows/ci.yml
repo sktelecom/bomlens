@@ -463,7 +463,8 @@ jobs:
         run: bash tests/test-external-aibom.sh
 
       # No Docker, no network: a received SBOM whose metadata, root component
-      # or component entries are not objects, through the report steps.
+      # or component entries are not objects, through each step that reads it
+      # and through entrypoint.sh (ANALYZE), with Trivy stubbed.
       - name: Received SBOM shape tests
         run: bash tests/test-received-shape.sh
 

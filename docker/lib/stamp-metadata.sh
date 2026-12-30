@@ -78,6 +78,20 @@ if ! jq empty "$SBOM" 2>/dev/null; then
     exit 1
 fi
 
+# A metadata, root component or entry of a components array that is not an
+# object is left out first (received-shape.jq), so the steps below read and
+# write objects there. A well-formed SBOM is not touched.
+SHAPE_DEF="$(cat "$(dirname "$0")/received-shape.jq")
+"
+if jq -e "$SHAPE_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
+    if jq "$SHAPE_DEF"'shape_view' "$SBOM" > "$SBOM.shape.tmp" 2>/dev/null; then
+        mv "$SBOM.shape.tmp" "$SBOM"
+        echo "[stamp] WARN: a metadata, metadata.component or components entry is not an object; it is left out" >&2
+    else
+        rm -f "$SBOM.shape.tmp"
+    fi
+fi
+
 # The licence entry, in the CycloneDX field its form takes (license-entry.sh).
 # A --license that fits none is refused, which stops the run before an SBOM
 # with an invalid licence is written; a licence read from the manifest that
