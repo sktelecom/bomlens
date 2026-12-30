@@ -8699,6 +8699,34 @@ python3 -c "print('['*100000 + ']'*100000)" > "$WORK/deep.json"
 deep=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" --data-binary "@$WORK/deep.json" "$BASE/vex-import?id=vex_1.0")
 [ "$deep" = "400" ] && pass "a deeply nested body is refused as invalid (400), not a 500" || fail "deeply nested body on /vex-import returned $deep (expected 400)"
 
+# A VEX for the scanned image of a run recorded as an IMAGE scan names the
+# scan target, not the product root: it is accepted, read by the run's mode
+# (not the server's own MODE). The same SBOM recorded as ANALYZE refuses it.
+for vt in vimg_1.0:IMAGE vana_1.0:ANALYZE; do
+    vt_run=${vt%%:*}; mkdir -p "$OUT/$vt_run"
+    cat > "$OUT/$vt_run/${vt_run}_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6",
+ "metadata":{"component":{"type":"container","name":"shop","version":"2.0","bom-ref":"bomlens-root:shop@2.0"}},
+ "components":[
+   {"type":"container","name":"alpine","version":"3.18","bom-ref":"img","purl":"pkg:oci/alpine@sha256%3Aabc","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"type":"library","name":"musl","version":"1.2","bom-ref":"musl","purl":"pkg:apk/alpine/musl@1.2"}],
+ "dependencies":[{"ref":"bomlens-root:shop@2.0","dependsOn":["img"]},{"ref":"img","dependsOn":["musl"]}]}
+JSON
+    SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$OUT/$vt_run" "${vt##*:}" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.write_scanmeta(sys.argv[2], {"source": "image", "mode": sys.argv[3]})
+PY
+done
+img_vex='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"alpine","version":"3.18"}},"components":[{"bom-ref":"m","name":"musl","version":"1.2","purl":"pkg:apk/alpine/musl@1.2"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected","justification":"code_not_reachable"},"affects":[{"ref":"m"}]}]}'
+vimg=$(post_vex "$img_vex" "$WORK/vimg.json" vimg_1.0)
+vana=$(post_vex "$img_vex" "$WORK/vana.json" vana_1.0)
+[ "$vimg" = "200" ] && [ "$vana" = "409" ] \
+    && pass "/vex-import accepts a VEX for the scanned image of an IMAGE run, and refuses it for the same SBOM received (ANALYZE)" \
+    || fail "/vex-import of a VEX for the scan target: IMAGE=$vimg ANALYZE=$vana" "$(cat "$WORK/vimg.json" "$WORK/vana.json" 2>/dev/null)"
+rm -rf "$OUT/vimg_1.0" "$OUT/vana_1.0"
+
 # Trivy-shaped row without a purl (a CPE match) against an SBOM component that has one:
 # the statement is stored with both keys, so the row still shows it.
 mkdir -p "$OUT/vexasym_1.0"

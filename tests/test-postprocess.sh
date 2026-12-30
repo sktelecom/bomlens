@@ -6211,6 +6211,15 @@ CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE REPORT_LANG=ko bash "$LIB/valida
   && grep -qF "병합 실행에서만 PURL 항목에서 제외" "$WORK/laygk_conformance.md"; } >/dev/null \
     && pass "a merge says that a receiver does not leave its input roots out, and a receipt suggests why each one lacks a purl" \
     || fail "input-root hints" "$(grep -h NOTE "$WORK/layh.log" "$WORK/layg.log") $(jq -c '.suggestions' "$WORK/layg_conformance.json" 2>&1 | head -c 400)"
+# A merged file merged again: its input roots are components now, and the ones
+# without a purl get a suggestion that says they were roots of an earlier merge.
+jq '.metadata.component.name = "third"' "$WORK/lay-b.json" > "$WORK/lay-t.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay2.json" prod2 3.0 "$WORK/lay.json" "$WORK/lay-t.json" >/dev/null 2>&1
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay2.json" "$WORK/lay2" "supplier" > "$WORK/lay2.log" 2>&1
+{ grep -qF "were roots of the input SBOMs of an earlier --merge" "$WORK/lay2.log" \
+  && jq -e '[.suggestions[] | select(.note | test("earlier --merge"))] | length == 2' "$WORK/lay2_conformance.json"; } >/dev/null \
+    && pass "the roots of a merged file merged again get a suggestion that names the earlier merge" \
+    || fail "former input-root hints" "$(grep -h NOTE "$WORK/lay2.log") $(jq -c '[.suggestions[]?.name]' "$WORK/lay2_conformance.json" 2>&1)"
 # In a scan the declaration step's mark is asked for as well, and the other profiles grant nothing.
 jq '(.components[] | select(.name == "hal")).hashes = $h' --argjson h "$SHA512" "$WORK/bsi.json" > "$WORK/vx.json"
 fp_run "$WORK/vx.json" "$WORK/vx1"; fp_run "$WORK/rcv.json" "$WORK/vx2"; fp_run "$WORK/vx.json" "$WORK/vx3" default

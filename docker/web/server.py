@@ -8917,9 +8917,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with open(src, "wb") as fh:
                 fh.write(body)
+            # The marks of the SBOM are read by the mode the run was recorded
+            # with (import-vex.py scan_targets), not by this server's own MODE.
             r = subprocess.run(
                 [sys.executable, script, bom, src, tmp],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+                env=dict(os.environ, MODE=_scan_mode(rid) or ""),
             )
             result = {}
             try:

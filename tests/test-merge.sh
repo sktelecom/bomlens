@@ -272,6 +272,18 @@ MERGE_ROOT_FROM="$WORK/base.json" bash "$MERGE" "$out" "prod" "2" "$WORK/rb.json
 got=$(jq -c '[.metadata.component.components[]["bom-ref"]], [.dependencies[] | select(.ref == "box" or .ref == "kid")]' "$out" | tr '\n' ' ')
 [ "$got" = '["kid","pkg:generic/noref@1"] [{"ref":"box","dependsOn":["broot","kid","pkg:generic/noref@1"]},{"ref":"kid","dependsOn":["lib"]}] ' ] \
     && pass "a kept root keeps its edges to what is nested in it" || fail "edges of a kept root" "$got"
+# What is nested in the kept root carries none of the marks a merge reads:
+# an input-root or scan-target mark there is dropped.
+jq '.metadata.component.components[0].type = "application"
+    | .metadata.component.components[0].properties = [{"name":"bomlens:layerRoot","value":"true"}]
+    | .metadata.component.components[1].type = "firmware"
+    | .metadata.component.components[1].properties = [{"name":"bomlens:scan-target","value":"true"},{"name":"keep","value":"1"}]' \
+    "$WORK/base.json" > "$WORK/base-marked.json"
+MERGE_ROOT_FROM="$WORK/base-marked.json" bash "$MERGE" "$WORK/base-m.json" "prod" "2" "$WORK/rb.json" "$WORK/base-marked.json" >/dev/null 2>&1
+got=$(jq -c '[.metadata.component.components[] | [.name, [.properties[]?.name]]]' "$WORK/base-m.json")
+[ "$got" = '[["kid",["bomlens:formerLayerRoot"]],["noref",["keep"]]]' ] \
+    && pass "the input-root and scan-target marks nested in a kept root are dropped (an input root is noted as a former one), other properties stay" \
+    || fail "marks nested in a kept root" "$got"
 
 echo "== services, provides and compositions =="
 cat > "$WORK/svc1.json" <<'EOF'

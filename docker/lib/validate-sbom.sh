@@ -1690,7 +1690,24 @@ add_semantic_checks() {
 # names the cause. The verdict and the rows do not change.
 # --------------------------------------------------------
 add_layer_root_hints() {
-    local sug
+    local sug former
+    # The roots of a file merged earlier and merged again: the merge made them
+    # components (bomlens:formerLayerRoot, merge-layers.py), in every mode.
+    former=$(jq -c '[ .components[]? | recurse(.components[]?) | select(type == "object")
+            | select(.purl == null and ((.type // "") | IN("data", "file", "operating-system") | not)
+                     and any(.properties[]?; .name == "bomlens:formerLayerRoot" and .value == "true"))
+            | {ref: ((.["bom-ref"] // null) | if type == "string" then .[0:200] else null end),
+               name: ((.name // null) | if type == "string" then .[0:200] else null end),
+               version: ((.version // null) | if type == "string" then .[0:200] else null end),
+               check: "purl", field: "purl", original: "-", candidates: [], basis: "none", basis_ko: "없음",
+               confidence: "none",
+               note: "The root of an input SBOM of an earlier --merge, merged again. Only the merge that kept it as an input root leaves it out of the PURL rows; here it is a package. Give the root of each input SBOM a purl and a version before merging, or merge the original SBOMs instead of the merged file.",
+               note_ko: "앞선 --merge의 입력 SBOM 루트를 다시 병합한 항목입니다. 이 항목을 입력 루트로 남긴 병합 실행에서만 PURL 항목에서 제외되고, 여기서는 패키지로 읽힙니다. 병합하기 전에 입력 SBOM마다 루트에 purl과 버전을 넣거나, 병합 파일 대신 원래 SBOM을 병합합니다."} ]' "$SBOM" 2>/dev/null) || former='[]'
+    [ -n "$former" ] || former='[]'
+    if [ "$(printf '%s' "$former" | jq 'length' 2>/dev/null)" != "0" ]; then
+        SUGGESTIONS=$(printf '%s\n%s' "$SUGGESTIONS" "$former" | jq -cs 'add')
+        echo "[validate] NOTE: $(printf '%s' "$former" | jq 'length') component(s) without a purl were roots of the input SBOMs of an earlier --merge (bomlens:formerLayerRoot). They are packages in this file. See the suggested fixes."
+    fi
     if [ "${MODE:-}" = "MERGE" ]; then
         if printf '%s' "$CHECKS" | jq -e 'any(.[]?; .id == "layer-root-exempt")' >/dev/null 2>&1; then
             echo "[validate] NOTE: the input SBOM roots of this merge are left out of the PURL rows here only. A receiver who checks the merged file with --analyze reads them as packages, and one without a purl fails PURL coverage. Give the root (metadata.component) of each input SBOM a purl and a version before you merge, or submit the input SBOMs one by one."
