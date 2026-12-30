@@ -992,6 +992,14 @@ describe("loadSbom", () => {
     };
     vi.stubGlobal("fetch", serve("structure", two));
     expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(5);
+    // Nor when another component carries the same bom-ref.
+    const dup = () => {
+      const d = img();
+      for (const n of ["d1", "d2"]) d.components.push({ "bom-ref": "img", name: n, type: "library" });
+      return d;
+    };
+    vi.stubGlobal("fetch", serve("structure", dup));
+    expect(parseSbomGraph(await loadSbom("s", "a_bom.json")).componentCount).toBe(6);
     vi.unstubAllGlobals();
   });
 });

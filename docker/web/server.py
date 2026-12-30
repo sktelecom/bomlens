@@ -3047,9 +3047,9 @@ def _structure_target_ref(data):
     """The bom-ref of the one component a document shows in the shape an image,
     binary or firmware scan writes: of an artifact type, at the top of
     components[], marked bomlens:scan-target and named in the root's own
-    dependsOn. None when none or several qualify (sp_structure_target_refs in
-    docker/lib/source-project.jq)."""
-    root = _as_dict(_as_dict(data.get("metadata")).get("component")).get("bom-ref")
+    dependsOn, with a bom-ref no other component carries. None when none or
+    several qualify (sp_structure_target_refs in docker/lib/source-project.jq)."""
+    root = _as_dict(_as_dict(_as_dict(data).get("metadata")).get("component")).get("bom-ref")
     if not isinstance(root, str) or not root:
         return None
     down = set()
@@ -3058,7 +3058,19 @@ def _structure_target_ref(data):
             down.update(r for r in _as_list(d.get("dependsOn")) if isinstance(r, str))
     refs = {c.get("bom-ref") for c in _dicts(data.get("components"))
             if _is_scan_target(c) and isinstance(c.get("bom-ref"), str) and c.get("bom-ref") in down}
-    return next(iter(refs)) if len(refs) == 1 else None
+    if len(refs) != 1:
+        return None
+    ref = next(iter(refs))
+    # The bom-ref names one component only, at any depth.
+    seen, stack = 0, list(_dicts(data.get("components")))
+    while stack:
+        c = stack.pop()
+        if c.get("bom-ref") == ref:
+            seen += 1
+            if seen > 1:
+                return None
+        stack.extend(_dicts(c.get("components")))
+    return ref
 
 
 def _is_structure_target(c):
@@ -9547,10 +9559,12 @@ class Handler(BaseHTTPRequestHandler):
             target_marks = "trusted"
             if "bomlens:scan-target" in untrusted:
                 target_marks = "untrusted"
+                # Parsed only when the file names the mark at all.
                 try:
                     with open(path, "rb") as f:
-                        if _structure_target_ref(_as_dict(json.load(f))):
-                            target_marks = "structure"
+                        raw = f.read()
+                    if b"bomlens:scan-target" in raw and _structure_target_ref(_as_dict(json.loads(raw))):
+                        target_marks = "structure"
                 except (OSError, ValueError, RecursionError):
                     pass
             headers = ((SOURCE_MARKS_HEADER,

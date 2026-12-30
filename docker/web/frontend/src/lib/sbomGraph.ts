@@ -293,10 +293,11 @@ export const STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure";
 /** The bom-ref of the one component a document shows in the shape an image,
  *  binary or firmware scan writes: of an artifact type, at the top of
  *  components[], marked bomlens:scan-target and named in the root's own
- *  dependsOn; undefined when none or several qualify (the server's
- *  `_structure_target_ref`). */
+ *  dependsOn, with a bom-ref no other component carries; undefined when none or
+ *  several qualify (the server's `_structure_target_ref`). */
 export function structureTargetRef(sbom: RawSbom): string | undefined {
-  const root = sbom.metadata?.component?.["bom-ref"];
+  const meta = sbom.metadata && typeof sbom.metadata === "object" ? sbom.metadata.component : undefined;
+  const root = meta && typeof meta === "object" ? meta["bom-ref"] : undefined;
   if (typeof root !== "string" || !root) return undefined;
   const down = new Set<string>();
   for (const d of Array.isArray(sbom.dependencies) ? sbom.dependencies : []) {
@@ -307,7 +308,18 @@ export function structureTargetRef(sbom: RawSbom): string | undefined {
     const ref = c && c["bom-ref"];
     if (typeof ref === "string" && down.has(ref) && isScanTarget(c)) refs.add(ref);
   }
-  return refs.size === 1 ? Array.from(refs)[0] : undefined;
+  if (refs.size !== 1) return undefined;
+  const ref = Array.from(refs)[0];
+  // The bom-ref names one component only, at any depth.
+  let seen = 0;
+  const stack: unknown[] = Array.isArray(sbom.components) ? sbom.components.slice() : [];
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    if (c["bom-ref"] === ref && ++seen > 1) return undefined;
+    if (Array.isArray(c.components)) for (const k of c.components) stack.push(k);
+  }
+  return ref;
 }
 
 function isStructureTarget(c: RawComponent): boolean {

@@ -1130,6 +1130,51 @@ done
 [ -z "$rsi_bad" ] \
     && pass "a received image SBOM reads its one artifact for the count and the direct dependencies as the image scan does, and keeps it in the NOTICE, the risk report and the licence share; two artifacts are both read as components" \
     || fail "the artifact of a received image SBOM" "$rsi_bad"
+# The same artifact read for structure: its edges as the image scan reads them
+# (a flat image SBOM fails the transitive row under IMAGE and ANALYZE alike);
+# the purl share counts it as the PURL row does; a bom-ref another component
+# also carries makes no artifact; the artifact must be at the top of the
+# document as received (not one a source project held); and a root that is
+# not an object reads as none.
+jq '.components |= map(select(.name != "c")) | .dependencies = [{ref: "bomlens-root:shop@2.0", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a", "b"]}]' "$WORK/rsi.json" > "$WORK/rsf.json"
+jq '(.components[] | select(.name == "alpine")) |= del(.purl)' "$WORK/rsi.json" > "$WORK/rsp.json"
+jq '.components += [range(5) as $i | {type: "library", name: "d\($i)", version: "1", "bom-ref": "img"}]' "$WORK/rsi.json" > "$WORK/rsd.json"
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "application", name: "prod", version: "1", "bom-ref": "root", supplier: {name: "Acme"}}},
+        components: [{type: "application", name: "P", version: "1", "bom-ref": "P", properties: [{name: "bomlens:source-project", value: "true"}],
+                      components: [{type: "container", name: "img", version: "1", "bom-ref": "img", properties: [{name: "bomlens:scan-target", value: "true"}]}]},
+                     {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:npm/a@1"}],
+        dependencies: [{ref: "root", dependsOn: ["P"]}, {ref: "P", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a"]}]}' > "$WORK/rsn.json"
+jq '.metadata.component = "x"' "$WORK/rsi.json" > "$WORK/rsx.json"
+rsx_bad=""
+rsx_tr() { jq -r '[.checks[] | select(.id == "transitive") | .status][0]' "$1_conformance.json" 2>&1; }
+MODE=IMAGE bash "$LIB/validate-sbom.sh" "$WORK/rsf.json" "$WORK/rsf-i" X >/dev/null 2>&1
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rsf.json" "$WORK/rsf-a" X >/dev/null 2>&1
+[ "$(rsx_tr "$WORK/rsf-i")" = fail ] && [ "$(rsx_tr "$WORK/rsf-a")" = fail ] || rsx_bad="$rsx_bad flat=$(rsx_tr "$WORK/rsf-i")/$(rsx_tr "$WORK/rsf-a")"
+printf 'components\t0\nlicensed\t0\n' > "$WORK/rsp.result"
+(export MODE=ANALYZE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rsp.json" "$WORK/rsp.result")
+[ "$(sed -n 's/^purlPercent\t//p' "$WORK/rsp.result")" = 75 ] || rsx_bad="$rsx_bad purl=$(sed -n 's/^purlPercent\t//p' "$WORK/rsp.result")"
+for rsx_c in ANALYZE:rsd:9 SOURCE:rsn:2; do
+    rsx_m=${rsx_c%%:*}; rsx_f=$(printf '%s' "$rsx_c" | cut -d: -f2); rsx_w=${rsx_c##*:}
+    MODE=$rsx_m bash "$LIB/validate-sbom.sh" "$WORK/$rsx_f.json" "$WORK/$rsx_f-v" X >/dev/null 2>&1
+    printf 'components\t0\nlicensed\t0\n' > "$WORK/$rsx_f.result"
+    (export MODE=$rsx_m; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/$rsx_f.json" "$WORK/$rsx_f.result")
+    rsx_g="$(jq -r '.softwareComponentCount' "$WORK/$rsx_f-v_conformance.json" 2>&1)/$(sed -n 's/^components\t//p' "$WORK/$rsx_f.result")"
+    [ "$rsx_g" = "$rsx_w/$rsx_w" ] || rsx_bad="$rsx_bad $rsx_f=$rsx_g want $rsx_w/$rsx_w"
+done
+printf 'components\t0\nlicensed\t0\n' > "$WORK/rsx.result"
+(export MODE=ANALYZE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/rsx.json" "$WORK/rsx.result") 2>/dev/null
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/rsx.json" "$WORK/rsx-v" X > "$WORK/rsx-v.log" 2>&1
+rsx_v="$(jq -r '.softwareComponentCount' "$WORK/rsx-v_conformance.json" 2>&1) $(grep -c 'jq: error' "$WORK/rsx-v.log")"
+[ "$rsx_v" = "4 0" ] || rsx_bad="$rsx_bad badroot-validate=[$rsx_v]"
+rsx_ib=$(cd "$LIB" && MODE=ANALYZE jq -c --argjson purls '["pkg:apk/alpine/b@2"]' --argjson max 3 -f introduced-by.jq "$WORK/rsx.json" 2>&1)
+{ [ "$(sed -n 's/^components\t//p' "$WORK/rsx.result")" = 4 ] && printf '%s' "$rsx_ib" | jq -e '.graph == true' >/dev/null 2>&1; } \
+    || rsx_bad="$rsx_bad badroot=$(sed -n 's/^components\t//p' "$WORK/rsx.result") $(printf '%s' "$rsx_ib" | head -c 120)"
+[ -z "$rsx_bad" ] \
+    && pass "the artifact read for structure: its edges as the image scan reads them, in the purl share, none for a shared bom-ref or one a project held, and a root that is not an object reads as none" \
+    || fail "the artifact read for structure" "$rsx_bad"
+
 # The forged container of rst.json is in that shape too: under --analyze it is
 # left out of the count only, and is still looked up as a malicious package.
 printf '%s\n' '{"_snapshot":"t","packages":{"pkg:npm/evilapp":"MAL-4"}}' > "$WORK/rst-mal.json"

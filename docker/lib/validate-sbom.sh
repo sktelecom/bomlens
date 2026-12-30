@@ -231,6 +231,16 @@ if jq -e '[(.components // [])[], (.services // [])[]]
     fi
 fi
 
+# The one scanned artifact of a received SBOM in the shape an image, binary or
+# firmware scan writes (sp_structure_target_refs in source-project.jq), read on
+# the document as received, before the projects are set aside below. It is
+# read for structure only: the component count (cdx_signal) and the edges, as
+# the scan that writes the mark reads them (below); every row still measures it.
+# The newline keeps the call apart from a comment on the file's last line.
+STRUCTURE_TARGET_REFS=$(jq -c "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_structure_target_refs' "$SBOM" 2>/dev/null) || STRUCTURE_TARGET_REFS='{}'
+printf '%s' "$STRUCTURE_TARGET_REFS" | jq -e 'type == "object"' >/dev/null 2>&1 || STRUCTURE_TARGET_REFS='{}'
+
 # A source scan of a tree that holds projects of more than one ecosystem keeps
 # each project root as a component marked bomlens:source-project, under the
 # product root (stamp-metadata.sh). A project is a part of the product, not a
@@ -281,7 +291,7 @@ if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type ==
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
     trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
-    if jq --arg root "$(jq -r '.metadata.component["bom-ref"] // ""' "$SBOM" 2>/dev/null)" '
+    if jq --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
            ([ .components[]? | select(tgt) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $gone
@@ -300,6 +310,29 @@ if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type ==
         SBOM="$SCAN_TARGET_FREE"
     else
         echo "[validate] WARN: could not set the scanned artifact aside; it is measured as a component" >&2
+    fi
+fi
+
+# The edges of that artifact are read as the scan that writes the mark reads
+# them: the checks run on a copy without the edges that only connect it (the
+# rule above), and the artifact itself stays in the components.
+if [ "$STRUCTURE_TARGET_REFS" != '{}' ]; then
+    STRUCTURE_EDGES_FREE=$(mktemp)
+    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}" "${STRUCTURE_EDGES_FREE:-}"' EXIT
+    if jq --argjson gone "$STRUCTURE_TARGET_REFS" --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
+           def kept: type != "string" or ($gone[.] | not);
+           if (.dependencies | type) == "array" then
+             .dependencies |= [ .[] | if type == "object" then
+                                  select(.ref | kept)
+                                  | (if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end)
+                                  | select(($root != "" and .ref == $root and (.dependsOn | type) == "array"
+                                            and (.dependsOn | length) == 0) | not)
+                                else . end ]
+           else . end' "$SBOM" > "$STRUCTURE_EDGES_FREE" 2>/dev/null; then
+        echo "[validate] $(printf '%s' "$STRUCTURE_TARGET_REFS" | jq -r 'keys | join(", ")' | tr -d '\000-\037'), the artifact this SBOM was made from, is read for its edges and the component count as its image, binary or firmware scan reads them; every row measures it"
+        SBOM="$STRUCTURE_EDGES_FREE"
+    else
+        echo "[validate] WARN: could not read the edges of the scanned artifact as its scan does; they are measured as they are" >&2
     fi
 fi
 
@@ -621,7 +654,7 @@ cdx_checks() {
     # -- never changes this check's status/required, so it cannot move RESULT.
     | ((.compositions[0].aggregate // \"\")) as \$agg
     | (.metadata.timestamp // \"\") as \$ts
-    | (.metadata.component // {}) as \$top
+    | ((.metadata | objects | .component | objects) // {}) as \$top
     | (\$purl_tot - (\$miss_purl|length)) as \$purl_ok
     | ((if \$fp_exempt > 0 then \"; \(\$fp_exempt) first-party component(s) identified by supplier and SHA-512 instead\" else \"\" end)
       + (if \$vx_exempt > 0 then \"; \(\$vx_exempt) vendor component(s) without a public repository accepted on name, version, supplier and file hash\" else \"\" end)
@@ -918,7 +951,7 @@ registry_checks() {
     fi
     local prog
     prog=$(jq -r '
-        ((.subject // "([.metadata.component // empty] + [.components[]?]) | map(select(.type==\"machine-learning-model\"))")) as $subject
+        ((.subject // "([.metadata | objects | .component | objects] + [.components[]?]) | map(select(.type==\"machine-learning-model\"))")) as $subject
         | ((.subjectLabel // "model component")) as $slabel
         | ((.emptySubjectDetail // "no machine-learning-model components")) as $sempty
         | "(" + $subject + ") as $subjects | ["
@@ -1539,12 +1572,11 @@ cdx_signal() {
     # scanned artifact of a received SBOM in an image or firmware scan's shape
     # (sp_structure_target_refs in source-project.jq).
     # The newline keeps the definitions apart from a comment on the file's last line.
-    jq -c "$(cat "$SCRIPT_DIR/source-project.jq")"'
+    jq -c --argjson st "$STRUCTURE_TARGET_REFS" "$(cat "$SCRIPT_DIR/source-project.jq")"'
       def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
                       and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
                       and ($ENV.MODE // "") == "MERGE";
-      sp_structure_target_refs as $st
-      | ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
+      ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) as $counted
       | ([ $s[] | select([ (.licenses // [])[] | objects
@@ -1754,7 +1786,7 @@ case "$FORMAT" in
         # the marker the dataset collectors stamp, so an ordinary SBOM that happens
         # to carry a `data` component is not swept in.
         IS_AI=false
-        if jq -e '([.metadata.component // empty] + [.components[]?])
+        if jq -e '([.metadata | objects | .component | objects] + [.components[]?])
                   | map(select(.type == "machine-learning-model"
                                or (.type == "data"
                                    and ((.properties // [])
@@ -2099,7 +2131,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
     if FILE_ROW=$(jq -c --arg file "$SBOM_FILE_NAME" '
         def safe: gsub("[^A-Za-z0-9.-]"; "_") | gsub("_+"; "_") | ltrimstr("_") | rtrimstr("_");
         def s: if . == null then "" else tostring end;
-        (.metadata.component // {}) as $top
+        ((.metadata | objects | .component | objects) // {}) as $top
         | ($top.name | s) as $n | ($top.version | s) as $v
         | ([ $file | capture("^(?<name>.+)_(?<version>[^_]*[0-9][^_]*)_[^_]*$")? ] | first) as $exp
         | if $exp == null then
@@ -2621,7 +2653,7 @@ RESULT_WORD="$(printf '%s' "$RESULT_UP" | cut -c1)$(printf '%s' "$RESULT_UP" | c
 PROJECT_ESC=$(printf '%s' "$PROJECT" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
 # Header link: an AI SBOM carries the model's own page as an external reference, so
 # the project name can point at it. A plain dependency SBOM has none — stays text.
-MODEL_URL=$(jq -r '[([.metadata.component // empty] + [.components[]?])[]
+MODEL_URL=$(jq -r '[([.metadata | objects | .component | objects] + [.components[]?])[]
     | select(.type=="machine-learning-model")
     | .externalReferences[]? | select(.type=="website") | .url
     | select(type=="string" and startswith("https://"))] | .[0] // empty' "$SBOM" 2>/dev/null || true)

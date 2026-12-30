@@ -18,7 +18,7 @@ include "source-project" {search: "./"};
 def cap: 20000;
 (.components // []) as $comps
 | ([ .dependencies[]? | select((.ref // "") != "") ]) as $deps
-| (.metadata.component["bom-ref"] // "") as $root
+| ((.metadata | objects | .component | objects | .["bom-ref"]) // "") as $root
 | ($deps | map({key: .ref, value: (.dependsOn // [])}) | from_entries) as $down
 # The scanned image, binary or firmware an IMAGE, BINARY or FIRMWARE scan keeps
 # under the product root (stamp-metadata.sh --keep-target; the same rule as

@@ -209,10 +209,12 @@ refresh_summary_counts() {
       # the scan target is not.
       # A received SBOM in the shape of an image or firmware scan has its scanned
       # artifact left out of the count only (sp_structure_target_refs): it is
-      # still in the licence share, as the conformance check measures it.
+      # still in the licence share, the purl share and the basis line, as the
+      # conformance check measures it.
       sp_structure_target_refs as $st
       | ([ sp_listed | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $m
-      | ([ $m[] | select((sp_is_layer_root or sp_is_structure_target($st)) | not) ]) as $c
+      | ([ $m[] | select(sp_is_layer_root | not) ]) as $l
+      | ([ $l[] | select(sp_is_structure_target($st) | not) ]) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ] | length) as $n
       | ([ $m[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $t
@@ -220,8 +222,8 @@ refresh_summary_counts() {
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
                           | length > 0) ] | length) as $d
-      | ([ $c[] | select(.type != "operating-system" and .type != "file" and .type != "data") ]) as $p
-      | ([ $c[] | kind ]) as $k
+      | ([ $l[] | select(.type != "operating-system" and .type != "file" and .type != "data") ]) as $p
+      | ([ $l[] | kind ]) as $k
       | ([ $k[] | select(. == "os") ] | length) as $os
       | ([ $k[] | select(. == "osrel") ] | length) as $r
       | ([ $k[] | select(. == "file") ] | length) as $f
