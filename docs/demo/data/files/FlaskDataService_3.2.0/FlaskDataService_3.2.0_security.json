@@ -1,10 +1,10 @@
 {
   "SchemaVersion": 2,
   "Trivy": {
-    "Version": "0.75.0"
+    "Version": "0.77.0"
   },
-  "ReportID": "01a2c0fc-acf4-7d1e-870c-60101154f79a",
-  "CreatedAt": "2026-12-29T08:48:34.548861848Z",
+  "ReportID": "01a2c677-6cad-7dcf-be7b-6374d6972ac8",
+  "CreatedAt": "2026-12-30T10:20:45.101906165Z",
   "ArtifactName": "FlaskDataService_3.2.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -18,7 +18,7 @@
           "Name": "Flask",
           "Identifier": {
             "PURL": "pkg:pypi/flask@3.0.0",
-            "UID": "6888bbbafa8ebc5f",
+            "UID": "646905e91518f9e1",
             "BOMRef": "pkg:pypi/flask@3.0.0"
           },
           "Version": "3.0.0",
@@ -32,14 +32,20 @@
             "Jinja2@3.1.6",
             "Werkzeug@3.0.1"
           ],
-          "Digest": "sha256:21128f47e4e3b9d597a3e8521a329bf56909b690fcc3fa3e477725aa81367638"
+          "Digest": "sha256:21128f47e4e3b9d597a3e8521a329bf56909b690fcc3fa3e477725aa81367638",
+          "Digests": [
+            {
+              "Digest": "sha256:21128f47e4e3b9d597a3e8521a329bf56909b690fcc3fa3e477725aa81367638",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "Jinja2@3.1.6",
           "Name": "Jinja2",
           "Identifier": {
             "PURL": "pkg:pypi/jinja2@3.1.6",
-            "UID": "8e578e32f409618c",
+            "UID": "6297de2df6418a25",
             "BOMRef": "pkg:pypi/jinja2@3.1.6"
           },
           "Version": "3.1.6",
@@ -49,28 +55,40 @@
           "DependsOn": [
             "MarkupSafe@3.0.3"
           ],
-          "Digest": "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+          "Digest": "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+          "Digests": [
+            {
+              "Digest": "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "MarkupSafe@3.0.3",
           "Name": "MarkupSafe",
           "Identifier": {
             "PURL": "pkg:pypi/markupsafe@3.0.3",
-            "UID": "47f821f7b2201c5d",
+            "UID": "fc86283a3186cedc",
             "BOMRef": "pkg:pypi/markupsafe@3.0.3"
           },
           "Version": "3.0.3",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "sha256:2f981d352f04553a7171b8e44369f2af4055f888dfb147d55e42d29e29e74559"
+          "Digest": "sha256:2f981d352f04553a7171b8e44369f2af4055f888dfb147d55e42d29e29e74559",
+          "Digests": [
+            {
+              "Digest": "sha256:2f981d352f04553a7171b8e44369f2af4055f888dfb147d55e42d29e29e74559",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "SQLAlchemy@2.0.23",
           "Name": "SQLAlchemy",
           "Identifier": {
             "PURL": "pkg:pypi/sqlalchemy@2.0.23",
-            "UID": "9d20a6923e0a4ed2",
+            "UID": "e865f281eb7e4c8c",
             "BOMRef": "pkg:pypi/sqlalchemy@2.0.23"
           },
           "Version": "2.0.23",
@@ -81,14 +99,20 @@
             "greenlet@3.5.4",
             "typing-extensions@4.16.0"
           ],
-          "Digest": "sha256:638c2c0b6b4661a4fd264f6fb804eccd392745c5887f9317feb64bb7cb03b3ea"
+          "Digest": "sha256:638c2c0b6b4661a4fd264f6fb804eccd392745c5887f9317feb64bb7cb03b3ea",
+          "Digests": [
+            {
+              "Digest": "sha256:638c2c0b6b4661a4fd264f6fb804eccd392745c5887f9317feb64bb7cb03b3ea",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "Werkzeug@3.0.1",
           "Name": "Werkzeug",
           "Identifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "Version": "3.0.1",
@@ -98,28 +122,40 @@
           "DependsOn": [
             "MarkupSafe@3.0.3"
           ],
-          "Digest": "sha256:90a285dc0e42ad56b34e696398b8122ee4c681833fb35b8334a095d82c56da10"
+          "Digest": "sha256:90a285dc0e42ad56b34e696398b8122ee4c681833fb35b8334a095d82c56da10",
+          "Digests": [
+            {
+              "Digest": "sha256:90a285dc0e42ad56b34e696398b8122ee4c681833fb35b8334a095d82c56da10",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "annotated-types@0.8.0",
           "Name": "annotated-types",
           "Identifier": {
             "PURL": "pkg:pypi/annotated-types@0.8.0",
-            "UID": "5783adabe61d17db",
+            "UID": "a30f3d8ff67beee9",
             "BOMRef": "pkg:pypi/annotated-types@0.8.0"
           },
           "Version": "0.8.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+          "Digest": "sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+          "Digests": [
+            {
+              "Digest": "sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "black@23.12.1",
           "Name": "black",
           "Identifier": {
             "PURL": "pkg:pypi/black@23.12.1",
-            "UID": "c6028d59de0e9024",
+            "UID": "d1d6c3e6cd99ae1d",
             "BOMRef": "pkg:pypi/black@23.12.1"
           },
           "Version": "23.12.1",
@@ -133,84 +169,120 @@
             "pathspec@1.1.1",
             "platformdirs@4.11.0"
           ],
-          "Digest": "sha256:e0aaf6041986767a5e0ce663c7a2f0e9eaf21e6ff87a5f95cbf3675bfd4c41d2"
+          "Digest": "sha256:e0aaf6041986767a5e0ce663c7a2f0e9eaf21e6ff87a5f95cbf3675bfd4c41d2",
+          "Digests": [
+            {
+              "Digest": "sha256:e0aaf6041986767a5e0ce663c7a2f0e9eaf21e6ff87a5f95cbf3675bfd4c41d2",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "blinker@1.9.0",
           "Name": "blinker",
           "Identifier": {
             "PURL": "pkg:pypi/blinker@1.9.0",
-            "UID": "1bb57f032ea02941",
+            "UID": "e16c5101bc6beec6",
             "BOMRef": "pkg:pypi/blinker@1.9.0"
           },
           "Version": "1.9.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc"
+          "Digest": "sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc",
+          "Digests": [
+            {
+              "Digest": "sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "certifi@2026.7.22",
           "Name": "certifi",
           "Identifier": {
             "PURL": "pkg:pypi/certifi@2026.7.22",
-            "UID": "35e39cf4362a6075",
+            "UID": "9c94017c9c7f28c4",
             "BOMRef": "pkg:pypi/certifi@2026.7.22"
           },
           "Version": "2026.7.22",
           "Licenses": [
             "MPL-2.0"
           ],
-          "Digest": "sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775"
+          "Digest": "sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775",
+          "Digests": [
+            {
+              "Digest": "sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "charset-normalizer@3.4.9",
           "Name": "charset-normalizer",
           "Identifier": {
             "PURL": "pkg:pypi/charset-normalizer@3.4.9",
-            "UID": "c737598bba2aa827",
+            "UID": "a75e56db0081acf",
             "BOMRef": "pkg:pypi/charset-normalizer@3.4.9"
           },
           "Version": "3.4.9",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:cd6280cf040f233bd7d3407b743b4b4c74f70e8e1c4199cb112a62c941c0772a"
+          "Digest": "sha256:cd6280cf040f233bd7d3407b743b4b4c74f70e8e1c4199cb112a62c941c0772a",
+          "Digests": [
+            {
+              "Digest": "sha256:cd6280cf040f233bd7d3407b743b4b4c74f70e8e1c4199cb112a62c941c0772a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "click@8.1.7",
           "Name": "click",
           "Identifier": {
             "PURL": "pkg:pypi/click@8.1.7",
-            "UID": "fbde0dd0a4415d58",
+            "UID": "52fe21b09e167bef",
             "BOMRef": "pkg:pypi/click@8.1.7"
           },
           "Version": "8.1.7",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "sha256:ae74fb96c20a0277a1d615f1e4d73c8414f5a98db8b799a7931d1582f3390c28"
+          "Digest": "sha256:ae74fb96c20a0277a1d615f1e4d73c8414f5a98db8b799a7931d1582f3390c28",
+          "Digests": [
+            {
+              "Digest": "sha256:ae74fb96c20a0277a1d615f1e4d73c8414f5a98db8b799a7931d1582f3390c28",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "coverage@7.15.2",
           "Name": "coverage",
           "Identifier": {
             "PURL": "pkg:pypi/coverage@7.15.2",
-            "UID": "9f7bc34674daadf3",
+            "UID": "594a0e30e806adc6",
             "BOMRef": "pkg:pypi/coverage@7.15.2"
           },
           "Version": "7.15.2",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "sha256:9b5bd92ff1ec22e535eab0de75fa6db021992791f461a2aceb7822c625a1187d"
+          "Digest": "sha256:9b5bd92ff1ec22e535eab0de75fa6db021992791f461a2aceb7822c625a1187d",
+          "Digests": [
+            {
+              "Digest": "sha256:9b5bd92ff1ec22e535eab0de75fa6db021992791f461a2aceb7822c625a1187d",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "flake8@6.1.0",
           "Name": "flake8",
           "Identifier": {
             "PURL": "pkg:pypi/flake8@6.1.0",
-            "UID": "85e17bfabd538ee1",
+            "UID": "6c0baf01c8d20abf",
             "BOMRef": "pkg:pypi/flake8@6.1.0"
           },
           "Version": "6.1.0",
@@ -222,28 +294,40 @@
             "pycodestyle@2.11.1",
             "pyflakes@3.1.0"
           ],
-          "Digest": "sha256:ffdfce58ea94c6580c77888a86506937f9a1a227dfcd15f245d694ae20a6b6e5"
+          "Digest": "sha256:ffdfce58ea94c6580c77888a86506937f9a1a227dfcd15f245d694ae20a6b6e5",
+          "Digests": [
+            {
+              "Digest": "sha256:ffdfce58ea94c6580c77888a86506937f9a1a227dfcd15f245d694ae20a6b6e5",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "greenlet@3.5.4",
           "Name": "greenlet",
           "Identifier": {
             "PURL": "pkg:pypi/greenlet@3.5.4",
-            "UID": "fb6a95f14c429734",
+            "UID": "5c1835c15787c884",
             "BOMRef": "pkg:pypi/greenlet@3.5.4"
           },
           "Version": "3.5.4",
           "Licenses": [
             "MIT AND PSF-2.0"
           ],
-          "Digest": "sha256:ac5bf81d79d2c8eeb2ef6359b2e1687a1e9ebf46c2b1f970da9a9255df51d190"
+          "Digest": "sha256:ac5bf81d79d2c8eeb2ef6359b2e1687a1e9ebf46c2b1f970da9a9255df51d190",
+          "Digests": [
+            {
+              "Digest": "sha256:ac5bf81d79d2c8eeb2ef6359b2e1687a1e9ebf46c2b1f970da9a9255df51d190",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "idna@3.18",
           "Name": "idna",
           "Identifier": {
             "PURL": "pkg:pypi/idna@3.18",
-            "UID": "93acbb004f6b5f01",
+            "UID": "b30b273d833ad737",
             "BOMRef": "pkg:pypi/idna@3.18"
           },
           "Version": "3.18",
@@ -253,98 +337,140 @@
           "DependsOn": [
             "pytest@7.4.3"
           ],
-          "Digest": "sha256:7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2"
+          "Digest": "sha256:7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2",
+          "Digests": [
+            {
+              "Digest": "sha256:7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "iniconfig@2.3.0",
           "Name": "iniconfig",
           "Identifier": {
             "PURL": "pkg:pypi/iniconfig@2.3.0",
-            "UID": "11ecb5355b58300c",
+            "UID": "124e3e196e0a2c9",
             "BOMRef": "pkg:pypi/iniconfig@2.3.0"
           },
           "Version": "2.3.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12"
+          "Digest": "sha256:f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12",
+          "Digests": [
+            {
+              "Digest": "sha256:f631c04d2c48c52b84d0d0549c99ff3859c98df65b3101406327ecc7d53fbf12",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "itsdangerous@2.2.0",
           "Name": "itsdangerous",
           "Identifier": {
             "PURL": "pkg:pypi/itsdangerous@2.2.0",
-            "UID": "a95e3c3ae0a2b066",
+            "UID": "cb8606ecfbeccd11",
             "BOMRef": "pkg:pypi/itsdangerous@2.2.0"
           },
           "Version": "2.2.0",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "sha256:c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef"
+          "Digest": "sha256:c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef",
+          "Digests": [
+            {
+              "Digest": "sha256:c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "mccabe@0.7.0",
           "Name": "mccabe",
           "Identifier": {
             "PURL": "pkg:pypi/mccabe@0.7.0",
-            "UID": "90ed58b61c2bb7b8",
+            "UID": "d6f5f56f420f494a",
             "BOMRef": "pkg:pypi/mccabe@0.7.0"
           },
           "Version": "0.7.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:6c2d30ab6be0e4a46919781807b4f0d834ebdd6c6e3dca0bda5a15f863427b6e"
+          "Digest": "sha256:6c2d30ab6be0e4a46919781807b4f0d834ebdd6c6e3dca0bda5a15f863427b6e",
+          "Digests": [
+            {
+              "Digest": "sha256:6c2d30ab6be0e4a46919781807b4f0d834ebdd6c6e3dca0bda5a15f863427b6e",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "mypy-extensions@1.1.0",
           "Name": "mypy-extensions",
           "Identifier": {
             "PURL": "pkg:pypi/mypy-extensions@1.1.0",
-            "UID": "85fc275088558acf",
+            "UID": "add541732d595f82",
             "BOMRef": "pkg:pypi/mypy-extensions@1.1.0"
           },
           "Version": "1.1.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:1be4cccdb0f2482337c4743e60421de3a356cd97508abadd57d47403e94f5505"
+          "Digest": "sha256:1be4cccdb0f2482337c4743e60421de3a356cd97508abadd57d47403e94f5505",
+          "Digests": [
+            {
+              "Digest": "sha256:1be4cccdb0f2482337c4743e60421de3a356cd97508abadd57d47403e94f5505",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "numpy@1.26.2",
           "Name": "numpy",
           "Identifier": {
             "PURL": "pkg:pypi/numpy@1.26.2",
-            "UID": "d9c90f120ec3e14f",
+            "UID": "f16ffa1528aac80",
             "BOMRef": "pkg:pypi/numpy@1.26.2"
           },
           "Version": "1.26.2",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "sha256:3703fc9258a4a122d17043e57b35e5ef1c5a5837c3db8be396c82e04c1cf9b0f"
+          "Digest": "sha256:3703fc9258a4a122d17043e57b35e5ef1c5a5837c3db8be396c82e04c1cf9b0f",
+          "Digests": [
+            {
+              "Digest": "sha256:3703fc9258a4a122d17043e57b35e5ef1c5a5837c3db8be396c82e04c1cf9b0f",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "packaging@26.2",
           "Name": "packaging",
           "Identifier": {
             "PURL": "pkg:pypi/packaging@26.2",
-            "UID": "dd91507297a611b1",
+            "UID": "16cadc9b5e5b4d94",
             "BOMRef": "pkg:pypi/packaging@26.2"
           },
           "Version": "26.2",
           "Licenses": [
             "Apache-2.0 OR BSD-2-Clause"
           ],
-          "Digest": "sha256:5fc45236b9446107ff2415ce77c807cee2862cb6fac22b8a73826d0693b0980e"
+          "Digest": "sha256:5fc45236b9446107ff2415ce77c807cee2862cb6fac22b8a73826d0693b0980e",
+          "Digests": [
+            {
+              "Digest": "sha256:5fc45236b9446107ff2415ce77c807cee2862cb6fac22b8a73826d0693b0980e",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pandas@2.1.4",
           "Name": "pandas",
           "Identifier": {
             "PURL": "pkg:pypi/pandas@2.1.4",
-            "UID": "a52d3ad80fdd4281",
+            "UID": "542e846c0410c251",
             "BOMRef": "pkg:pypi/pandas@2.1.4"
           },
           "Version": "2.1.4",
@@ -359,70 +485,100 @@
             "SQLAlchemy@2.0.23",
             "tzdata@2026.3"
           ],
-          "Digest": "sha256:bdec823dc6ec53f7a6339a0e34c68b144a7a1fd28d80c260534c39c62c5bf8c9"
+          "Digest": "sha256:bdec823dc6ec53f7a6339a0e34c68b144a7a1fd28d80c260534c39c62c5bf8c9",
+          "Digests": [
+            {
+              "Digest": "sha256:bdec823dc6ec53f7a6339a0e34c68b144a7a1fd28d80c260534c39c62c5bf8c9",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pathspec@1.1.1",
           "Name": "pathspec",
           "Identifier": {
             "PURL": "pkg:pypi/pathspec@1.1.1",
-            "UID": "ab46fc99e6dc275f",
+            "UID": "45e11f81851121ac",
             "BOMRef": "pkg:pypi/pathspec@1.1.1"
           },
           "Version": "1.1.1",
           "Licenses": [
             "MPL-2.0"
           ],
-          "Digest": "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189"
+          "Digest": "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+          "Digests": [
+            {
+              "Digest": "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "platformdirs@4.11.0",
           "Name": "platformdirs",
           "Identifier": {
             "PURL": "pkg:pypi/platformdirs@4.11.0",
-            "UID": "f45497fb858d0157",
+            "UID": "f75cfffc812fc941",
             "BOMRef": "pkg:pypi/platformdirs@4.11.0"
           },
           "Version": "4.11.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:360ccded2b7fce0af0ff80cc8f5942a1c5d99b0e856033acb030bfc634709e74"
+          "Digest": "sha256:360ccded2b7fce0af0ff80cc8f5942a1c5d99b0e856033acb030bfc634709e74",
+          "Digests": [
+            {
+              "Digest": "sha256:360ccded2b7fce0af0ff80cc8f5942a1c5d99b0e856033acb030bfc634709e74",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pluggy@1.6.0",
           "Name": "pluggy",
           "Identifier": {
             "PURL": "pkg:pypi/pluggy@1.6.0",
-            "UID": "1478f22343d90d54",
+            "UID": "57e7a376b79be693",
             "BOMRef": "pkg:pypi/pluggy@1.6.0"
           },
           "Version": "1.6.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746"
+          "Digest": "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746",
+          "Digests": [
+            {
+              "Digest": "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pycodestyle@2.11.1",
           "Name": "pycodestyle",
           "Identifier": {
             "PURL": "pkg:pypi/pycodestyle@2.11.1",
-            "UID": "5244dcf46edc271d",
+            "UID": "d58b8b00b36c592e",
             "BOMRef": "pkg:pypi/pycodestyle@2.11.1"
           },
           "Version": "2.11.1",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:44fe31000b2d866f2e41841b18528a505fbd7fef9017b04eff4e2648a0fadc67"
+          "Digest": "sha256:44fe31000b2d866f2e41841b18528a505fbd7fef9017b04eff4e2648a0fadc67",
+          "Digests": [
+            {
+              "Digest": "sha256:44fe31000b2d866f2e41841b18528a505fbd7fef9017b04eff4e2648a0fadc67",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pydantic@2.5.2",
           "Name": "pydantic",
           "Identifier": {
             "PURL": "pkg:pypi/pydantic@2.5.2",
-            "UID": "8d3bf3a9cd85f15",
+            "UID": "1dbd174c8d0cad6b",
             "BOMRef": "pkg:pypi/pydantic@2.5.2"
           },
           "Version": "2.5.2",
@@ -434,14 +590,20 @@
             "pydantic-core@2.14.5",
             "typing-extensions@4.16.0"
           ],
-          "Digest": "sha256:80c50fb8e3dcecfddae1adbcc00ec5822918490c99ab31f6cf6140ca1c1429f0"
+          "Digest": "sha256:80c50fb8e3dcecfddae1adbcc00ec5822918490c99ab31f6cf6140ca1c1429f0",
+          "Digests": [
+            {
+              "Digest": "sha256:80c50fb8e3dcecfddae1adbcc00ec5822918490c99ab31f6cf6140ca1c1429f0",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pydantic-core@2.14.5",
           "Name": "pydantic-core",
           "Identifier": {
             "PURL": "pkg:pypi/pydantic-core@2.14.5",
-            "UID": "a02b806d4a9aa338",
+            "UID": "c93fa52c9f31816",
             "BOMRef": "pkg:pypi/pydantic-core@2.14.5"
           },
           "Version": "2.14.5",
@@ -451,28 +613,40 @@
           "DependsOn": [
             "typing-extensions@4.16.0"
           ],
-          "Digest": "sha256:7e88f5696153dc516ba6e79f82cc4747e87027205f0e02390c21f7cb3bd8abfd"
+          "Digest": "sha256:7e88f5696153dc516ba6e79f82cc4747e87027205f0e02390c21f7cb3bd8abfd",
+          "Digests": [
+            {
+              "Digest": "sha256:7e88f5696153dc516ba6e79f82cc4747e87027205f0e02390c21f7cb3bd8abfd",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pyflakes@3.1.0",
           "Name": "pyflakes",
           "Identifier": {
             "PURL": "pkg:pypi/pyflakes@3.1.0",
-            "UID": "6f204d12afc14560",
+            "UID": "42e3e73f9f945a53",
             "BOMRef": "pkg:pypi/pyflakes@3.1.0"
           },
           "Version": "3.1.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:4132f6d49cb4dae6819e5379898f2b8cce3c5f23994194c24b77d5da2e36f774"
+          "Digest": "sha256:4132f6d49cb4dae6819e5379898f2b8cce3c5f23994194c24b77d5da2e36f774",
+          "Digests": [
+            {
+              "Digest": "sha256:4132f6d49cb4dae6819e5379898f2b8cce3c5f23994194c24b77d5da2e36f774",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pytest@7.4.3",
           "Name": "pytest",
           "Identifier": {
             "PURL": "pkg:pypi/pytest@7.4.3",
-            "UID": "30cdf04330d46185",
+            "UID": "28614b8f8040c7e8",
             "BOMRef": "pkg:pypi/pytest@7.4.3"
           },
           "Version": "7.4.3",
@@ -484,14 +658,20 @@
             "packaging@26.2",
             "pluggy@1.6.0"
           ],
-          "Digest": "sha256:0d009c083ea859a71b76adf7c1d502e4bc170b80a8ef002da5806527b9591fac"
+          "Digest": "sha256:0d009c083ea859a71b76adf7c1d502e4bc170b80a8ef002da5806527b9591fac",
+          "Digests": [
+            {
+              "Digest": "sha256:0d009c083ea859a71b76adf7c1d502e4bc170b80a8ef002da5806527b9591fac",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pytest-cov@4.1.0",
           "Name": "pytest-cov",
           "Identifier": {
             "PURL": "pkg:pypi/pytest-cov@4.1.0",
-            "UID": "a9306583049e8545",
+            "UID": "50e8d1f041fd6bc4",
             "BOMRef": "pkg:pypi/pytest-cov@4.1.0"
           },
           "Version": "4.1.0",
@@ -502,14 +682,20 @@
             "coverage@7.15.2",
             "pytest@7.4.3"
           ],
-          "Digest": "sha256:6ba70b9e97e69fcc3fb45bfeab2d0a138fb65c4d0d6a41ef33983ad114be8c3a"
+          "Digest": "sha256:6ba70b9e97e69fcc3fb45bfeab2d0a138fb65c4d0d6a41ef33983ad114be8c3a",
+          "Digests": [
+            {
+              "Digest": "sha256:6ba70b9e97e69fcc3fb45bfeab2d0a138fb65c4d0d6a41ef33983ad114be8c3a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "python-dateutil@2.9.0.post0",
           "Name": "python-dateutil",
           "Identifier": {
             "PURL": "pkg:pypi/python-dateutil@2.9.0.post0",
-            "UID": "177e46e79243b4ed",
+            "UID": "5f8fbe16986ea81a",
             "BOMRef": "pkg:pypi/python-dateutil@2.9.0.post0"
           },
           "Version": "2.9.0.post0",
@@ -521,42 +707,60 @@
           "DependsOn": [
             "six@1.17.0"
           ],
-          "Digest": "sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427"
+          "Digest": "sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+          "Digests": [
+            {
+              "Digest": "sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "python-dotenv@1.0.0",
           "Name": "python-dotenv",
           "Identifier": {
             "PURL": "pkg:pypi/python-dotenv@1.0.0",
-            "UID": "29137c8ad9695ba6",
+            "UID": "1c18169770ae65de",
             "BOMRef": "pkg:pypi/python-dotenv@1.0.0"
           },
           "Version": "1.0.0",
           "Licenses": [
             "BSD-3-Clause"
           ],
-          "Digest": "sha256:f5971a9226b701070a4bf2c38c89e5a3f0d64de8debda981d1db98583009122a"
+          "Digest": "sha256:f5971a9226b701070a4bf2c38c89e5a3f0d64de8debda981d1db98583009122a",
+          "Digests": [
+            {
+              "Digest": "sha256:f5971a9226b701070a4bf2c38c89e5a3f0d64de8debda981d1db98583009122a",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "pytz@2026.3.post1",
           "Name": "pytz",
           "Identifier": {
             "PURL": "pkg:pypi/pytz@2026.3.post1",
-            "UID": "416a6b0b62038633",
+            "UID": "d71d28e4fec3856d",
             "BOMRef": "pkg:pypi/pytz@2026.3.post1"
           },
           "Version": "2026.3.post1",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:dd95840dd199baea12d9cc096a1d452caa6596a1c1e4b5f3dbd1541855d5e815"
+          "Digest": "sha256:dd95840dd199baea12d9cc096a1d452caa6596a1c1e4b5f3dbd1541855d5e815",
+          "Digests": [
+            {
+              "Digest": "sha256:dd95840dd199baea12d9cc096a1d452caa6596a1c1e4b5f3dbd1541855d5e815",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "requests@2.31.0",
           "Name": "requests",
           "Identifier": {
             "PURL": "pkg:pypi/requests@2.31.0",
-            "UID": "b0c5a8b9cb7ea714",
+            "UID": "fcc27d6a760f5bc",
             "BOMRef": "pkg:pypi/requests@2.31.0"
           },
           "Version": "2.31.0",
@@ -569,63 +773,93 @@
             "idna@3.18",
             "urllib3@2.1.0"
           ],
-          "Digest": "sha256:58cd2187c01e70e6e26505bca751777aa9f2ee0b7f4300988b709f44e013003f"
+          "Digest": "sha256:58cd2187c01e70e6e26505bca751777aa9f2ee0b7f4300988b709f44e013003f",
+          "Digests": [
+            {
+              "Digest": "sha256:58cd2187c01e70e6e26505bca751777aa9f2ee0b7f4300988b709f44e013003f",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "six@1.17.0",
           "Name": "six",
           "Identifier": {
             "PURL": "pkg:pypi/six@1.17.0",
-            "UID": "1e47faa441356cf8",
+            "UID": "6a405a016901d287",
             "BOMRef": "pkg:pypi/six@1.17.0"
           },
           "Version": "1.17.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+          "Digest": "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+          "Digests": [
+            {
+              "Digest": "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "typing-extensions@4.16.0",
           "Name": "typing-extensions",
           "Identifier": {
             "PURL": "pkg:pypi/typing-extensions@4.16.0",
-            "UID": "5db9b7611a636854",
+            "UID": "e9ea0ee4e3d8e700",
             "BOMRef": "pkg:pypi/typing-extensions@4.16.0"
           },
           "Version": "4.16.0",
           "Licenses": [
             "PSF-2.0"
           ],
-          "Digest": "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+          "Digest": "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+          "Digests": [
+            {
+              "Digest": "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "tzdata@2026.3",
           "Name": "tzdata",
           "Identifier": {
             "PURL": "pkg:pypi/tzdata@2026.3",
-            "UID": "32e197a6e366932d",
+            "UID": "3a892f01aade02e8",
             "BOMRef": "pkg:pypi/tzdata@2026.3"
           },
           "Version": "2026.3",
           "Licenses": [
             "Apache-2.0"
           ],
-          "Digest": "sha256:dc096730c87af6cab1b171c9d532be840741ff5d459015e7f6947bd7d7e54931"
+          "Digest": "sha256:dc096730c87af6cab1b171c9d532be840741ff5d459015e7f6947bd7d7e54931",
+          "Digests": [
+            {
+              "Digest": "sha256:dc096730c87af6cab1b171c9d532be840741ff5d459015e7f6947bd7d7e54931",
+              "Source": "sbom"
+            }
+          ]
         },
         {
           "ID": "urllib3@2.1.0",
           "Name": "urllib3",
           "Identifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "Version": "2.1.0",
           "Licenses": [
             "MIT"
           ],
-          "Digest": "sha256:55901e917a5896a349ff771be919f8bd99aff50b79fe58fec595eb37bbc56bb3"
+          "Digest": "sha256:55901e917a5896a349ff771be919f8bd99aff50b79fe58fec595eb37bbc56bb3",
+          "Digests": [
+            {
+              "Digest": "sha256:55901e917a5896a349ff771be919f8bd99aff50b79fe58fec595eb37bbc56bb3",
+              "Source": "sbom"
+            }
+          ]
         }
       ],
       "Vulnerabilities": [
@@ -638,7 +872,7 @@
           "PkgName": "Flask",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/flask@3.0.0",
-            "UID": "6888bbbafa8ebc5f",
+            "UID": "646905e91518f9e1",
             "BOMRef": "pkg:pypi/flask@3.0.0"
           },
           "InstalledVersion": "3.0.0",
@@ -709,7 +943,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -794,7 +1028,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -871,7 +1105,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -959,7 +1193,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -1035,7 +1269,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -1107,7 +1341,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -1176,7 +1410,7 @@
           "PkgName": "Werkzeug",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/werkzeug@3.0.1",
-            "UID": "1ce851dd4ce32aa4",
+            "UID": "f381b693f78918d0",
             "BOMRef": "pkg:pypi/werkzeug@3.0.1"
           },
           "InstalledVersion": "3.0.1",
@@ -1244,7 +1478,7 @@
           "PkgName": "black",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/black@23.12.1",
-            "UID": "c6028d59de0e9024",
+            "UID": "d1d6c3e6cd99ae1d",
             "BOMRef": "pkg:pypi/black@23.12.1"
           },
           "InstalledVersion": "23.12.1",
@@ -1310,7 +1544,7 @@
           "PkgName": "black",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/black@23.12.1",
-            "UID": "c6028d59de0e9024",
+            "UID": "d1d6c3e6cd99ae1d",
             "BOMRef": "pkg:pypi/black@23.12.1"
           },
           "InstalledVersion": "23.12.1",
@@ -1376,7 +1610,7 @@
           "PkgName": "certifi",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/certifi@2026.7.22",
-            "UID": "35e39cf4362a6075",
+            "UID": "9c94017c9c7f28c4",
             "BOMRef": "pkg:pypi/certifi@2026.7.22"
           },
           "InstalledVersion": "2026.7.22",
@@ -1462,7 +1696,7 @@
           "PkgName": "pytest",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/pytest@7.4.3",
-            "UID": "30cdf04330d46185",
+            "UID": "28614b8f8040c7e8",
             "BOMRef": "pkg:pypi/pytest@7.4.3"
           },
           "InstalledVersion": "7.4.3",
@@ -1535,7 +1769,7 @@
           "PkgName": "python-dotenv",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/python-dotenv@1.0.0",
-            "UID": "29137c8ad9695ba6",
+            "UID": "1c18169770ae65de",
             "BOMRef": "pkg:pypi/python-dotenv@1.0.0"
           },
           "InstalledVersion": "1.0.0",
@@ -1601,7 +1835,7 @@
           "PkgName": "requests",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/requests@2.31.0",
-            "UID": "b0c5a8b9cb7ea714",
+            "UID": "fcc27d6a760f5bc",
             "BOMRef": "pkg:pypi/requests@2.31.0"
           },
           "InstalledVersion": "2.31.0",
@@ -1686,7 +1920,7 @@
           "PkgName": "requests",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/requests@2.31.0",
-            "UID": "b0c5a8b9cb7ea714",
+            "UID": "fcc27d6a760f5bc",
             "BOMRef": "pkg:pypi/requests@2.31.0"
           },
           "InstalledVersion": "2.31.0",
@@ -1780,7 +2014,7 @@
           "PkgName": "requests",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/requests@2.31.0",
-            "UID": "b0c5a8b9cb7ea714",
+            "UID": "fcc27d6a760f5bc",
             "BOMRef": "pkg:pypi/requests@2.31.0"
           },
           "InstalledVersion": "2.31.0",
@@ -1853,7 +2087,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -1949,7 +2183,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -2052,7 +2286,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -2262,7 +2496,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -2356,7 +2590,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -2446,7 +2680,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -2537,7 +2771,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
@@ -2628,7 +2862,7 @@
           "PkgName": "urllib3",
           "PkgIdentifier": {
             "PURL": "pkg:pypi/urllib3@2.1.0",
-            "UID": "c4aedad351da35ac",
+            "UID": "7f76bb29cf934369",
             "BOMRef": "pkg:pypi/urllib3@2.1.0"
           },
           "InstalledVersion": "2.1.0",
