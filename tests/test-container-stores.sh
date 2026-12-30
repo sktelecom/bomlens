@@ -226,6 +226,49 @@ check "rootless paths: a home with &, \$USER and \$UID, root's storage.conf and 
     "home/.hidden/.local/share/containers home/a&b/st srv/rootpod var/lib/rootless/bob/1001"
 grep -q '^\[WARN\] the rootless storage path /var/lib/rootless/\$USER/\${UID} for /home/nobody-known names a user or uid' "$WORK/rootless.err" \
     && pass "  ...and a home with no passwd entry is warned about" || fail "rootless warnings: $(cat "$WORK/rootless.err")"
+# Paths from the system configuration are held to the same rules: one under
+# a home, or made with $HOME, must stay in that home, and one made with $USER
+# or $UID must be read as written, with no link on the way.
+probe() {  # probe <name> <storage.conf body> [daemon.json body]: a root with home/u and home/mal
+    local r="$WORK/sys-$1"
+    mkdir -p "$r/etc/containers" "$r/etc/docker" "$r/home/u" "$r/home/mal" "$r/opt/vendor/overlay/v" \
+        "$r/usr/share/app/overlay/w" "$r/usr/lib/app/storage/overlay/x" "$r/srv/app/overlay2/y"
+    printf '%s\n' "$2" > "$r/etc/containers/storage.conf"
+    [ -z "${3:-}" ] || printf '%s\n' "$3" > "$r/etc/docker/daemon.json"
+    printf 'u:x:1000:1000::/home/u:/bin/sh\nmal:x:1001:1001::/home/mal:/bin/sh\nbob:x:1002:1002::/home/bob:/bin/sh\n' > "$r/etc/passwd"
+    printf '%s' "$r"
+}
+r="$(probe a1 '[storage]
+rootless_storage_path = "$HOME/.local/share/x/storage"')"
+mkdir -p "$r/home/u/.local/share/x"; ln -s /opt/vendor "$r/home/u/.local/share/x/storage"
+check "A1: a system rootless path made with \$HOME that links out of the home" "$(container_stores_present "$r" 2>"$WORK/a1.err")" ""
+grep -q '^\[WARN\] container store /home/u/.local/share/x/storage is not left out: its real path /opt/vendor is not inside /home/u' "$WORK/a1.err" \
+    && pass "  ...with a warning" || fail "A1 warning: $(cat "$WORK/a1.err")"
+r="$(probe a2 '[storage]
+rootless_storage_path = "${HOME}/st/$USER"')"
+mkdir -p "$r/home/u/st"; ln -s /usr/share/app "$r/home/u/st/u"
+check "A2: a system rootless path made with \${HOME} and \$USER that links out" "$(container_stores_present "$r" 2>"$WORK/a2.err")" ""
+grep -q '^\[WARN\] container store /home/u/st/u is not left out' "$WORK/a2.err" && pass "  ...with a warning" || fail "A2 warning: $(cat "$WORK/a2.err")"
+r="$(probe a12 '[storage]
+rootless_storage_path = "$HOME/.local/share/containers/storage"')"
+mkdir -p "$r/home/u/.local/share"; ln -s /usr/lib/app "$r/home/u/.local/share/containers"
+check "A12: the default rootless path through a linked ~/.local/share/containers" "$(container_stores_present "$r" 2>"$WORK/a12.err")" ""
+[ "$(grep -c 'is not inside /home/u' "$WORK/a12.err")" = 2 ] && pass "  ...refused both as the built-in and as the configured store" \
+    || fail "A12 warnings: $(cat "$WORK/a12.err")"
+r="$(probe b1 '[storage]
+graphroot = "/home/mal/podman"' '{"data-root": "/home/mal/docker"}')"
+ln -s /opt/vendor "$r/home/mal/podman"; ln -s /srv/app "$r/home/mal/docker"
+check "B1: a system graphroot and data-root under a home that link out of it" "$(container_stores_present "$r" 2>"$WORK/b1.err")" ""
+grep -q '^\[WARN\] container store /home/mal/podman is not left out: its real path /opt/vendor is not inside /home/mal' "$WORK/b1.err" \
+    && grep -q '^\[WARN\] container store /home/mal/docker is not left out: its real path /srv/app is not inside /home/mal' "$WORK/b1.err" \
+    && pass "  ...each with a warning" || fail "B1 warnings: $(cat "$WORK/b1.err")"
+r="$(probe b2 '[storage]
+rootless_storage_path = "/var/lib/rootless/$USER"')"
+mkdir -p "$r/var/lib/rootless" "$r/var/lib/rootless/mal/overlay/m"; ln -s /opt/vendor "$r/var/lib/rootless/u"
+check "B2: a path made with \$USER is read as written; a link in it is refused" \
+    "$(container_stores_present "$r" 2>"$WORK/b2.err")" "var/lib/rootless/mal"
+grep -q '^\[WARN\] container store /var/lib/rootless/u is not left out: it is made from a user name or uid, and a link on its path leads to /opt/vendor' "$WORK/b2.err" \
+    && pass "  ...with a warning" || fail "B2 warning: $(cat "$WORK/b2.err")"
 # A graphroot inside a store already listed is not listed again.
 R13="$WORK/nested"; mkdir -p "$R13/etc/containers" "$R13/var/lib/containers/storage/overlay/a"
 printf '[storage]\ngraphroot = "/var/lib/containers/storage"\n' > "$R13/etc/containers/storage.conf"

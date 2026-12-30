@@ -183,28 +183,57 @@ _container_store_homes() {
     done
 }
 
-# _container_store_configured <root> <homes>: the stores the root's configuration
-# names, as "<layout> TAB <owner> TAB <path>" (see container_stores_present):
-# Docker's data-root (etc/docker/daemon.json), the graphroot of Podman and
-# CRI-O (etc/containers/storage.conf, or root's own
+# _container_store_user_vars <value>: true when a storage path names $USER or
+# $UID (also as ${...}).
+_container_store_user_vars() {
+    case "$1" in *'$USER'*|*'${USER}'*|*'$UID'*|*'${UID}'*) return 0 ;; esac
+    return 1
+}
+
+# _container_store_owner <path> <homes>: the home a store path (relative to
+# the root, as configured, before any link is followed) lies in: home/<name>
+# for a path under a listed home, else "-".
+_container_store_owner() {
+    local rel="$1" home
+    while IFS= read -r home; do
+        [ -n "$home" ] || continue
+        case "$rel/" in "$home"/?*) printf '%s\n' "$home"; return 0 ;; esac
+    done <<< "$2"
+    printf -- '-\n'
+}
+
+# _container_store_emit <layout> <owner> <literal> <path> <homes>: one line for
+# container_stores_present, "<layout> TAB <owner> TAB <literal> TAB <path>". An
+# owner of "-" is replaced by the home the path lies in, if any.
+_container_store_emit() {
+    local owner="$2"
+    [ "$owner" != - ] || owner="$(_container_store_owner "$4" "$5")"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$owner" "$3" "$4"
+}
+
+# _container_store_configured <root> <homes>: the stores the root's
+# configuration names (lines as _container_store_emit writes them): Docker's
+# data-root (etc/docker/daemon.json), the graphroot of Podman and CRI-O
+# (etc/containers/storage.conf, or root's own
 # root/.config/containers/storage.conf), the system-wide
 # rootless_storage_path for each user, and the graphroot or
 # rootless_storage_path in a user's home/*/.config/containers/storage.conf.
-# What root or the system configuration names has no owner ("-"); what a
-# user's own file names is owned by that user's home.
+# Each path is owned by the home it lies in as written, by the home its
+# $HOME was expanded for, and by the user whose storage.conf names it; a path
+# with $USER or $UID expanded must be read as written (literal 1).
 _container_store_configured() {
-    local root="$1" homes="$2" f v rel home sysrootless="" user uid
+    local root="$1" homes="$2" f v rel home sysrootless="" user uid owner lit
     f="$(_container_store_conf "$root" etc/docker/daemon.json)"
     if [ -n "$f" ] && command -v jq >/dev/null 2>&1; then
         v="$(jq -r '."data-root" // empty | strings' "$f" 2>/dev/null | head -1)"
         rel="$(_container_store_rel "$v" "data-root in /etc/docker/daemon.json")"
-        [ -z "$rel" ] || printf 'docker\t-\t%s\n' "$rel"
+        [ -z "$rel" ] || _container_store_emit docker - 0 "$rel" "$homes"
     fi
     for v in etc/containers/storage.conf root/.config/containers/storage.conf; do
         f="$(_container_store_conf "$root" "$v")"
         [ -n "$f" ] || continue
         rel="$(_container_store_rel "$(_container_store_values "$f" graphroot | head -1)" "graphroot in /$v")"
-        [ -z "$rel" ] || printf 'containers\t-\t%s\n' "$rel"
+        [ -z "$rel" ] || _container_store_emit containers - 0 "$rel" "$homes"
         [ "$v" != etc/containers/storage.conf ] || sysrootless="$(_container_store_values "$f" rootless_storage_path | head -1)"
     done
     while IFS= read -r home; do
@@ -216,16 +245,20 @@ _container_store_configured() {
             IFS=: read -r user uid < <(awk -F: -v h="/$home" '$6 == h { print $1 ":" $3; exit }' "$f" 2>/dev/null)
         fi
         if [ -n "$sysrootless" ]; then
+            owner=-
+            case "$sysrootless" in *'$HOME'*|*'${HOME}'*) owner="$home" ;; esac
+            lit=0; ! _container_store_user_vars "$sysrootless" || lit=1
             v="$(_container_store_user_path "$sysrootless" "/$home" "$user" "$uid")"
             rel="$(_container_store_rel "$v" "rootless_storage_path in /etc/containers/storage.conf, for /$home")"
-            [ -z "$rel" ] || printf 'containers\t-\t%s\n' "$rel"
+            [ -z "$rel" ] || _container_store_emit containers "$owner" "$lit" "$rel" "$homes"
         fi
         f="$(_container_store_conf "$root" "$home/.config/containers/storage.conf")"
         [ -n "$f" ] || continue
         while IFS= read -r v; do
+            lit=0; ! _container_store_user_vars "$v" || lit=1
             v="$(_container_store_user_path "$v" "/$home" "$user" "$uid")"
             rel="$(_container_store_rel "$v" "storage path in /$home/.config/containers/storage.conf")"
-            [ -z "$rel" ] || printf 'containers\t%s\t%s\n' "$home" "$rel"
+            [ -z "$rel" ] || _container_store_emit containers "$home" "$lit" "$rel" "$homes"
         done < <(_container_store_values "$f" 'graphroot|rootless_storage_path')
     done <<< "$homes"
 }
@@ -316,8 +349,11 @@ _container_store_content() {
 #   - a store whose path climbs out of <root> or loops;
 #   - one that is the root, a top-level folder or holds the root's package
 #     database (_container_store_unsafe);
-#   - a store of a user's home (a rootless store, or a storage path in the
-#     user's own storage.conf) whose real path is not inside that home.
+#   - a store owned by a home (a rootless store, a configured path under
+#     home/<name>, a path made with $HOME, or one in the user's own
+#     storage.conf) whose real path is not inside that home;
+#   - a path made with $USER or $UID whose real path is not the path as
+#     written (a link on its way).
 # A content folder that a link inside a store leads to elsewhere counts only
 # when it lies in another listed store; otherwise it is named in a warning and
 # read with the root, so a user cannot have a system folder left out.
@@ -335,25 +371,26 @@ container_stores_present() {
                 home/'*'/*)
                     local home
                     while IFS= read -r home; do
-                        [ -n "$home" ] && printf '%s\t%s\t%s\n' "$kind" "$home" "$home/${pattern#home/\*/}"
+                        [ -n "$home" ] && printf '%s\t%s\t0\t%s\n' "$kind" "$home" "$home/${pattern#home/\*/}"
                     done <<< "$homes"
                     ;;
-                *) printf '%s\t-\t%s\n' "$kind" "$pattern" ;;
+                *) printf '%s\t-\t0\t%s\n' "$kind" "$pattern" ;;
             esac
         done <<< "$CONTAINER_STORE_PATHS"
         _container_store_configured "$root" "$homes"
     } | _container_store_check "$root" | _container_store_accept | _container_store_outermost
 }
 
-# _container_store_check <root>: reads "<layout> TAB <owner> TAB <path>" lines
+# _container_store_check <root>: reads "<layout> TAB <owner> TAB <literal> TAB
+# <path>" lines
 # and writes, for each store that may be left out, "S TAB <path> TAB <real
 # path> TAB <1 when it holds content of its own>", and for each content folder
 # a link in it leads to outside it, "C TAB <path> TAB <real path> TAB <that
 # folder>". Warns about the stores it refuses.
 _container_store_check() {
-    local root="$1" kind owner rel real ownerreal why content path inside
+    local root="$1" kind owner lit rel real ownerreal why content path inside
     local -a outside
-    while IFS=$'\t' read -r kind owner rel; do
+    while IFS=$'\t' read -r kind owner lit rel; do
         [ -n "$rel" ] || continue
         # Only a link fails here: one that climbs out of the root or loops.
         if ! real="$(_container_store_resolve "$root" "$rel")"; then
@@ -361,6 +398,12 @@ _container_store_check() {
             continue
         fi
         [ -d "$root/$real" ] || continue
+        # A path made with a user's name or uid names that user's folder only
+        # as written: a link on the way could lead anywhere.
+        if [ "$lit" = 1 ] && [ "$real" != "$rel" ]; then
+            echo "[WARN] container store /$rel is not left out: it is made from a user name or uid, and a link on its path leads to /$real." >&2
+            continue
+        fi
         if [ "$owner" != - ]; then
             ownerreal="$(_container_store_resolve "$root" "$owner")" || ownerreal=""
             # Inside the home, not the home itself; never for an empty home.
