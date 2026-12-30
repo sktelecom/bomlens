@@ -39,7 +39,7 @@ from bomlens_runner import Images, RunnerPolicy, Volume, run_source_scan
 from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
 
 policy = RunnerPolicy(
-    images=Images.parse("ghcr.io/sktelecom/bomlens:1.19.3@sha256:6f452160fcaa5f2ec7533e4bb53f26bf9776ebd927eb7576b9a4111c49ee329b"),
+    images=Images.parse("ghcr.io/sktelecom/bomlens:1.19.4@sha256:f4fa86aafcdbf717e523acf0a66327cd6bf953c333abf5d1ce467a11b320bf6a"),
     workspace=Volume("pvc-workspace", Path("/workspace")),   # 클레임 이름과 이 프로세스에서 보이는 위치
     trivy_db=Volume("pvc-trivy", Path("/trivy")),
     uid=1000, gid=1000,
