@@ -64,40 +64,100 @@ def sp_flat($inpart; $layers):
            else . end ];
 def sp_flat($inpart): sp_flat($inpart; false);
 
+# A component list as the checks and the reports read it: a source project
+# and its modules are replaced by what is nested in them (sp_flat), and a layer
+# root or a scan target keeps its place, with what is nested in it listed
+# after it. The marks change how the dependencies are read, never whether a
+# component's own facts are checked or listed.
+def sp_hoist($inpart):
+  [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | sp_hoist($m))[]
+           elif (sp_is_layer_root or sp_is_scan_target) and (.components | type) == "array"
+           then (del(.components)), (.components | sp_hoist(false))[]
+           elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
+           else . end ];
+def sp_listed: (.components // []) | sp_hoist(false);
+
 # The bom-refs of the parts of a document, as a set.
 def sp_part_refs($layers):
   [ .components | sp_parts(false; $layers) | .["bom-ref"] // empty | strings ]
   | map({key: ., value: true}) | from_entries;
 def sp_part_refs: sp_part_refs(false);
 
-# A list of references with each part replaced by what it depends on, followed
-# through further parts, each part expanded once however many routes lead to
-# it. $down maps a reference to its dependsOn, $isp is sp_part_refs. Returns
-# the references that are not parts, without repeats.
-# Level by level: each round takes the frontier, keeps what is not a part,
-# and puts what the parts not seen before depend on into the next frontier.
-# The rounds run in foreach rather than until, so the seen set is updated in
-# place instead of copied on every step, and stop at the first empty
-# frontier; each round but the last expands at least one part, so there are at
-# most as many rounds as parts, plus one. A list that names no part (most of
-# the entries of a merge, one per package) is returned at once.
+# The parts of a document grouped for expansion: .comp maps each part's
+# reference to its strongly connected component (parts can depend on each
+# other in a cycle, as a merge's scan targets can), .own maps a component to
+# what its members depend on that is not a part, and .succ to the other
+# components they depend on. $down maps a reference to its dependsOn, $isp is
+# sp_part_refs. Found by two depth-first passes (Kosaraju), each one reduce of
+# at most three steps per part plus one per edge between parts, so the cost
+# grows with the parts and their edges.
+# The passes write their stack and lists by index and use no //: an
+# alternative keeps the state referenced while a step runs, and every write
+# would then copy it.
+def sp_closures($down; $isp):
+  def kids($r): ($down[$r] | if type == "array" then . else [] end);
+  ($isp | keys_unsorted) as $parts
+  | (reduce $parts[] as $p ({}; .[$p] = [ kids($p)[] | strings | select($isp[.]) ])) as $fwd
+  | ([ $parts[] as $p | $fwd[$p][] | {c: ., p: $p} ] | group_by(.c) | map({key: .[0].c, value: map(.p)}) | from_entries) as $up
+  | (reduce ($parts[] | $fwd[.] | length) as $k (0; . + $k)) as $pedges
+  # $g gives the neighbours, $roots the start order. Returns .order (finish
+  # order), .comp (the start each part was reached from) and .starts.
+  | def dfs($g; $roots):
+      reduce range(0; 3 * ($roots | length) + $pedges + 2) as $_ (
+          {seen: {}, st: [], sp: 0, order: [], on: 0, comp: {}, starts: [], ns: 0, i: 0, start: null};
+          if .sp > 0 then
+            .st[.sp - 1] as [$v, $j]
+            | ($g[$v] | if type == "array" then . else [] end) as $n
+            | if $j < ($n | length) then
+                .st[.sp - 1][1] = $j + 1
+                | $n[$j] as $c
+                | if .seen[$c] then . else .seen[$c] = true | .comp[$c] = .start | .st[.sp] = [$c, 0] | .sp += 1 end
+              else .sp -= 1 | .order[.on] = $v | .on += 1 end
+          elif .i < ($roots | length) then
+            $roots[.i] as $r | .i += 1
+            | if .seen[$r] then .
+              else .seen[$r] = true | .start = $r | .comp[$r] = $r | .starts[.ns] = $r | .ns += 1
+                   | .st[0] = [$r, 0] | .sp = 1 end
+          else . end);
+    dfs($fwd; $parts).order as $finish
+  # Over the reversed edges, in reverse finish order, each tree is one component.
+  | dfs($up; ($finish | reverse)).comp as $comp
+  | ([ $parts[] | {k: $comp[.], p: .} ] | group_by(.k)
+     | map(.[0].k as $k | [ .[].p as $m | kids($m)[] ] as $ks
+           | {key: $k,
+              value: {own: ([ $ks[] | select(type != "string" or ($isp[.] | not)) ] | unique),
+                      succ: ([ $ks[] | strings | select($isp[.]) | $comp[.] | select(. != $k) ] | unique)}})
+     | from_entries) as $byc
+  | {comp: $comp, own: ($byc | map_values(.own)), succ: ($byc | map_values(.succ)),
+     nedges: (reduce ($byc[] | .succ | length) as $k (0; . + $k))};
+
+# What the components in $start stand for: the references that are not parts
+# and that they reach through parts, without repeats. A depth-first walk over
+# the components, stopped as soon as it is done, so its cost grows with what it
+# reaches, not with the whole document.
+def sp_reach($cl; $start):
+  first(foreach range(0; ($start | length) + $cl.nedges + 2) as $_ (
+      {seen: {}, st: $start, sp: ($start | length), vis: [], vn: 0};
+      if .sp == 0 then .done = true
+      else .st[.sp - 1] as $k | .sp -= 1
+        | if .seen[$k] then .
+          else .seen[$k] = true | .vis[.vn] = $k | .vn += 1
+               | reduce $cl.succ[$k][] as $s (.; .st[.sp] = $s | .sp += 1) end
+      end;
+      select(.done)))
+  | [ .vis[] as $k | $cl.own[$k][] ] | unique;
+
+# A list of references with each part replaced by what it stands for, without
+# repeats. A list that names no part is returned at once.
+def sp_expand_with($isp; $cl):
+  if any(.[]?; type == "string" and $isp[.] == true) | not then unique
+  else [ .[] | select(type != "string" or ($isp[.] | not)) ]
+       + sp_reach($cl; [ .[] | strings | select($isp[.]) | $cl.comp[.] ] | unique) | unique end;
+
+# The same for one list, grouping the parts first.
 def sp_expand($down; $isp):
   if any(.[]?; type == "string" and $isp[.] == true) | not then unique
-  else
-    first(foreach range(0; ($isp | length) + 2) as $_ ({front: ., seen: {}, out: []};
-      if (.front | length) == 0 then .
-      else .front as $f
-        | .front = []
-        | .out += [ $f[] | select(type != "string" or ($isp[.] | not)) ]
-        | reduce ($f[] | strings | select($isp[.])) as $r (.;
-            if .seen[$r] then .
-            else .seen[$r] = true
-                 | .front += (($down[$r] // []) | if type == "array" then . else [] end)
-            end)
-      end;
-      select((.front | length) == 0)))
-    | .out | unique
-  end;
+  else sp_expand_with($isp; sp_closures($down; $isp)) end;
 
 # The document without its parts: what is nested in a part moves up to where
 # the part was, the parts' own dependency entries go, and an edge to a part
@@ -108,13 +168,31 @@ def sp_view($layers):
   sp_part_refs($layers) as $isp
   | ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ]
      | from_entries) as $down
+  | sp_closures($down; $isp) as $cl
   | .components = ((.components // []) | sp_flat(false; $layers))
+  # Many entries name the same parts (every package of a merged image can
+  # depend on its target): what a set of components stands for is walked once
+  # and kept by the set.
   | (if (.dependencies | type) == "array"
-     then .dependencies = [ .dependencies[] | select((type == "object" and $isp[.ref // ""]) | not)
-                            | if type == "object" and (.dependsOn | type) == "array"
-                              then .dependsOn = (.dependsOn | sp_expand($down; $isp) | unique) else . end ]
+     then .dependencies = (reduce (.dependencies[] | select((type == "object" and $isp[.ref | if type == "string" then . else "" end]) | not)) as $e
+                             ({seen: {}, out: [], n: 0};
+                              if ($e | type) == "object" and ($e.dependsOn | type) == "array"
+                                 and any($e.dependsOn[]; type == "string" and $isp[.] == true)
+                              then ([ $e.dependsOn[] | strings | select($isp[.]) | $cl.comp[.] ] | unique) as $cs
+                                   | ($cs | join("\u0000")) as $key
+                                   | (if .seen[$key] == null then .seen[$key] = sp_reach($cl; $cs) else . end)
+                                   | ([ $e.dependsOn[] | select(type != "string" or ($isp[.] | not)) ] + .seen[$key] | unique) as $d
+                                   | .out[.n] = ($e | .dependsOn = $d) | .n += 1
+                              elif ($e | type) == "object" and ($e.dependsOn | type) == "array"
+                              then .out[.n] = ($e | .dependsOn |= unique) | .n += 1
+                              else .out[.n] = $e | .n += 1 end)
+                           | .out)
      else . end);
 def sp_view: sp_view(false);
+
+# The document the conformance check measures: without the projects (sp_view),
+# with what is nested in a layer root or a scan target listed beside it.
+def sp_measured_view: sp_view(false) | .components = ((.components // []) | sp_hoist(false));
 
 # The same, deciding from the document whether the merge parts are in.
 def sp_product_part_refs: sp_part_refs(sp_has_layers);

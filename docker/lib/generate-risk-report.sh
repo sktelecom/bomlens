@@ -228,13 +228,13 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # dependent datasets has no other component at all, and read as 0 licenses.
 # The scanned image, file or firmware an image, binary or firmware scan keeps
 # under the product root (bomlens:scan-target) is that project too, and so are
-# the projects of a multi-ecosystem source tree (bomlens:source-project) and
-# the root a merge keeps for each SBOM it combined (bomlens:layerRoot, of the
-# types sp_is_layer_root in source-project.jq reads).
-# What is nested in such a project, in one of its modules, or in the input
-# root or scan target of a merge is classified where the part was
-# (sp_product_flat, source-project.jq), as the conformance check counts it.
-SP_DEF='def sp_product_flat: (.components // []);'
+# the projects of a multi-ecosystem source tree (bomlens:source-project). The
+# root a merge keeps for each SBOM it combined (bomlens:layerRoot) is
+# classified as any other component.
+# What is nested in a project or one of its modules is classified where the
+# part was, and what is nested in an input root or a scan target beside it
+# (sp_listed, source-project.jq), as the conformance check reads it.
+SP_DEF='def sp_listed: (.components // []);'
 if [ -f "$LIB_DIR/source-project.jq" ]; then
     SP_DEF="$(cat "$LIB_DIR/source-project.jq")"
 else
@@ -245,12 +245,10 @@ fi
 LIC_SUBJECTS="$SP_DEF
 "'((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
-               + [ sp_product_flat[]? | select((any(.properties[]?; .name == "bomlens:ai:usage"
+               + [ sp_listed[]? | select((any(.properties[]?; .name == "bomlens:ai:usage"
                                                 or (.name == "bomlens:source-project" and .value == "true"))
                                          or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))
-                                         or (((.type // "") | IN("application", "container", "firmware", "device", "platform"))
-                                             and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true"))) | not) ])'
+                                             and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) | not) ])'
 LIC_CLASS='null'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1 \
    && jq -e '(.metadata.component.type // "") | IN("machine-learning-model", "data")' "$BOM" >/dev/null 2>&1; then

@@ -198,14 +198,13 @@ refresh_summary_counts() {
                 elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
                 else "lib" end;
       # The projects of a multi-ecosystem source tree (bomlens:source-project)
-      # and their modules (the applications nested in them), and in a merge the
-      # root kept for each input and its scan target, are set aside as
-      # validate-sbom.sh sets them aside (sp_product_flat, source-project.jq):
-      # what is nested in them is counted instead. The scanned image, binary
-      # or firmware a scan keeps under the product root is what the SBOM
-      # describes, not one of its components, and is left out as
-      # validate-sbom.sh leaves it out (sp_is_scan_target).
-      ([ sp_product_flat | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $c
+      # and their modules (the applications nested in them) are set aside as
+      # validate-sbom.sh sets them aside, and what is nested in them is counted
+      # instead (sp_listed, source-project.jq). The scanned image, binary or
+      # firmware a scan keeps under the product root, and the root a merge
+      # keeps for each input, stand for what was scanned and are not counted,
+      # as the conformance count leaves them out; what is nested in them is.
+      ([ sp_listed | .[] | select(type == "object") | select((sp_is_scan_target or sp_is_layer_root) | not) ]) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select([ (.licenses // [])[] | objects
