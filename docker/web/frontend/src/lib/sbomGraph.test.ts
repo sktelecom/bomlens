@@ -7,9 +7,11 @@ import type { Severity } from "./api";
 import {
   findFirstMatch,
   findPathToRef,
+  isProjectRoot,
   parseSbomGraph,
   scanTargetOf,
   scanTargetsOf,
+  type RawComponent,
   type RawSbom,
   type TreeNode, loadSbomCached
 } from "./sbomGraph";
@@ -377,6 +379,96 @@ describe("the scan target under a product root", () => {
     expect(g.componentCount).toBe(4);
     expect(g.tree.map((n) => n.name)).toEqual(["alpine"]);
     expect(counts(g)).toEqual({ direct: 1, transitive: 3 });
+  });
+});
+
+// A source scan of a folder holding an npm project and a requirements.txt
+// project (stamp-metadata.sh): root -> each project -> its packages, each
+// project a top-level component marked bomlens:source-project=true. 10 npm
+// direct dependencies with 12 transitive each, plus flask and requests. A merge
+// writes the same shape with bomlens:layerRoot=true (merge-sbom.sh).
+function projectTree(prop: string): RawSbom {
+  const marker = [{ name: prop, value: "true" }];
+  const node = "pkg:npm/sbom-example-nodejs@1.0.0";
+  const py = "pkg:pypi/app@latest";
+  const lib = (name: string, version: string, purl: string) => ({ "bom-ref": purl, purl, name, version, type: "library" });
+  const components: RawComponent[] = [];
+  const dependencies: { ref: string; dependsOn: string[] }[] = [
+    { ref: "bomlens-root:mx@1.0", dependsOn: [node, py] },
+    { ref: py, dependsOn: ["pkg:pypi/flask@3.0.3", "pkg:pypi/requests@2.32.3"] },
+  ];
+  const direct: string[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    const d = `pkg:npm/dep${i}@1.0.0`;
+    components.push(lib(`dep${i}`, "1.0.0", d));
+    direct.push(d);
+    const kids: string[] = [];
+    for (let j = 0; j < 12; j += 1) {
+      const k = `pkg:npm/dep${i}-sub${j}@1.0.0`;
+      components.push(lib(`dep${i}-sub${j}`, "1.0.0", k));
+      kids.push(k);
+    }
+    dependencies.push({ ref: d, dependsOn: kids });
+  }
+  dependencies.push({ ref: node, dependsOn: direct });
+  components.push(lib("Flask", "3.0.3", "pkg:pypi/flask@3.0.3"), lib("requests", "2.32.3", "pkg:pypi/requests@2.32.3"));
+  components.push(
+    { ...lib("sbom-example-nodejs", "1.0.0", node), type: "application", properties: marker },
+    { ...lib("app", "latest", py), type: "application", properties: marker },
+  );
+  return {
+    metadata: { component: { "bom-ref": "bomlens-root:mx@1.0", name: "mx", version: "1.0", type: "application" } },
+    components,
+    dependencies,
+  };
+}
+
+describe("the projects of a source tree and the inputs of a merge", () => {
+  for (const prop of ["bomlens:source-project", "bomlens:layerRoot"]) {
+    it(`reads what each project depends on as direct (${prop})`, () => {
+      const sbom = projectTree(prop);
+      const g = parseSbomGraph(sbom);
+      expect(g.hasDependencies).toBe(true);
+      expect(g.componentCount).toBe(132);
+      expect(counts(g)).toEqual({ direct: 12, transitive: 120 });
+      expect(g.tree).toHaveLength(12);
+      expect(g.tree.map((n) => n.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `dep${i}`), "Flask", "requests"]);
+      expect(g.tree[0].children).toHaveLength(12);
+      for (const id of ["pkg:npm/sbom-example-nodejs@1.0.0", "pkg:pypi/app@latest"]) {
+        expect(g.nodes.find((n) => n.id === id)).toMatchObject({ root: true, direct: false });
+      }
+      expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["sbom-example-nodejs", "app"]);
+      // A project is no scan target: there is no single artifact to show.
+      expect(scanTargetOf(sbom.components!)).toBeUndefined();
+    });
+  }
+
+  it("honours the marker only when it is true", () => {
+    expect(isProjectRoot({ name: "a", properties: [{ name: "bomlens:source-project", value: "false" }] })).toBe(false);
+    expect(isProjectRoot({ name: "a", properties: [{ name: "bomlens:layerRoot", value: "true" }] })).toBe(true);
+  });
+
+  it("follows a project nested in another and stops at a cycle", () => {
+    const marker = [{ name: "bomlens:layerRoot", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "p", version: "1" } },
+      components: [
+        { "bom-ref": "outer", name: "outer", version: "1", type: "application", properties: marker,
+          components: [{ "bom-ref": "inner", name: "inner", version: "1", type: "application", properties: marker }] },
+        { "bom-ref": "a", name: "a", version: "1", type: "library" },
+        { "bom-ref": "b", name: "b", version: "1", type: "library" },
+      ],
+      dependencies: [
+        { ref: "root", dependsOn: ["outer"] },
+        { ref: "outer", dependsOn: ["inner", "a"] },
+        { ref: "inner", dependsOn: ["outer", "b"] },
+        { ref: "a", dependsOn: ["b"] },
+      ],
+    };
+    const g = parseSbomGraph(sbom);
+    expect(g.tree.map((n) => n.name)).toEqual(["b", "a"]);
+    expect(g.nodes.find((n) => n.id === "inner")).toMatchObject({ root: true });
+    expect(g.componentCount).toBe(2);
   });
 });
 

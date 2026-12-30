@@ -29,6 +29,7 @@ export interface RawComponent {
   hashes?: unknown;
   supplier?: unknown;
   properties?: { name?: string; value?: string }[];
+  components?: RawComponent[];
 }
 
 export interface RawSbom {
@@ -50,7 +51,9 @@ export interface GraphNode {
   /** The document's own component: neither direct nor transitive, it is the
    *  thing that was scanned. Drawn as neither would say it is a dependency of
    *  itself, and the legend has no colour that means that. The scanned image,
-   *  binary or firmware under a product root (bomlens:scan-target) is one too. */
+   *  binary or firmware under a product root (bomlens:scan-target) is one too,
+   *  and so are the projects of a source tree and the inputs of a merge
+   *  (`isProjectRoot`). */
   root?: boolean;
   /** worst severity of this package's known vulnerabilities, if any. */
   vuln?: Severity;
@@ -106,26 +109,59 @@ function readLicenses(raw: unknown): string[] {
 
 const SCAN_TARGET_TYPES = new Set(["container", "firmware", "file", "device", "platform"]);
 
-/** The scanned images, binaries or firmware of an IMAGE, BINARY or FIRMWARE
- *  scan: the components of an artifact type marked bomlens:scan-target=true
- *  (stamp-metadata.sh --keep-target moves the artifact under the product root).
- *  A scan writes one; a merge of several scans carries one per input. Same rule
- *  as the server's `_scan_targets`. */
-export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
-  return components.filter(
-    (c) =>
-      !!c &&
-      typeof c.type === "string" &&
-      SCAN_TARGET_TYPES.has(c.type) &&
-      Array.isArray(c.properties) &&
-      c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true"),
+function isScanTarget(c: RawComponent): boolean {
+  return (
+    !!c &&
+    typeof c.type === "string" &&
+    SCAN_TARGET_TYPES.has(c.type) &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true")
   );
 }
 
+const PROJECT_ROOT_PROPS = new Set(["bomlens:source-project", "bomlens:layerRoot"]);
+
+/** Whether a component is a part of the product rather than a package: a
+ *  project of a multi-ecosystem source tree (bomlens:source-project,
+ *  stamp-metadata.sh) or an input of a merge (bomlens:layerRoot,
+ *  merge-sbom.sh). Same rule as the server's `_is_project_root`. */
+export function isProjectRoot(c: RawComponent): boolean {
+  return (
+    !!c &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => !!p && PROJECT_ROOT_PROPS.has(p.name ?? "") && p.value === "true")
+  );
+}
+
+/** The bom-refs of every component, nested ones included, that is a part of
+ *  the product. Same rule as the server's `_project_root_refs`. */
+function projectRootRefs(components: RawComponent[]): Set<string> {
+  const refs = new Set<string>();
+  const stack = components.slice();
+  while (stack.length) {
+    const c = stack.pop();
+    if (!c || typeof c !== "object") continue;
+    if (isProjectRoot(c) && typeof c["bom-ref"] === "string") refs.add(c["bom-ref"]);
+    if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
+  }
+  return refs;
+}
+
+/** The components that are what was scanned rather than packages: the scanned
+ *  images, binaries or firmware of an IMAGE, BINARY or FIRMWARE scan (an
+ *  artifact type marked bomlens:scan-target=true, which stamp-metadata.sh
+ *  --keep-target moves under the product root; a merge of several scans carries
+ *  one per input), and the projects of a source tree and the inputs of a merge
+ *  (`isProjectRoot`). Same rule as the server's `_not_packages`. */
+export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
+  return components.filter((c) => isScanTarget(c) || isProjectRoot(c));
+}
+
 /** The scan target when there is exactly one (a scan), else undefined (none, or
- *  a merge with several). Same rule as the server's `_scan_target`. */
+ *  a merge with several). Only scanned artifacts count, not projects. Same rule
+ *  as the server's `_scan_target`. */
 export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
-  const targets = scanTargetsOf(components);
+  const targets = components.filter(isScanTarget);
   return targets.length === 1 ? targets[0] : undefined;
 }
 
@@ -178,7 +214,8 @@ export function parseSbomGraph(
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
   const targets = scanTargetsOf(allComponents);
-  const target = targets.length === 1 ? targets[0] : undefined;
+  const target = scanTargetOf(allComponents);
+  const projectRefs = projectRootRefs(allComponents);
   const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
   const components = targets.length ? allComponents.filter((c) => !targets.includes(c)) : allComponents;
 
@@ -261,6 +298,29 @@ export function parseSbomGraph(
       }
     }
   }
+  // The projects of a source tree and the inputs of a merge stand between the
+  // product root and the packages, as the scan target does: what each of them
+  // depends on is a direct dependency (the server's `_scope_index` applies the
+  // same rule).
+  if (projectRefs.size) {
+    const expanded = new Set<string>();
+    const seen = new Set<string>();
+    // A list, not spread arguments: a merge input can list tens of thousands.
+    const stack = rootRefs.slice().reverse();
+    while (stack.length) {
+      const r = stack.pop()!;
+      if (projectRefs.has(r)) {
+        if (!seen.has(r)) {
+          seen.add(r);
+          const children = adjacency.get(r) ?? [];
+          for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
+        }
+      } else {
+        expanded.add(r);
+      }
+    }
+    rootRefs = Array.from(expanded);
+  }
   const directRefs = new Set<string>(rootRefs);
 
   // ---- flat graph (nodes = all components, edges = dependsOn) ----
@@ -280,7 +340,7 @@ export function parseSbomGraph(
       type: m.type,
       licenses: m.licenses,
       direct: directRefs.has(id),
-      root: (metaRef ? id === metaRef : false) || (targetRef ? id === targetRef : false),
+      root: (metaRef ? id === metaRef : false) || (targetRef ? id === targetRef : false) || projectRefs.has(id),
       vuln: m.vuln,
     };
   });

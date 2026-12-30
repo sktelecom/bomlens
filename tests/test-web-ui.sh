@@ -4162,6 +4162,80 @@ else
 fi
 rm -rf "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0" "$OUT/imgmerge_1.0"
 
+echo "== source tree of two ecosystems and a merge: project roots are parts of the product =="
+# A source scan of a folder holding an npm project and a requirements.txt
+# project writes root -> each project -> its packages, each project a top-level
+# component marked bomlens:source-project=true (stamp-metadata.sh). A merge
+# writes the same shape with bomlens:layerRoot=true (merge-sbom.sh). The
+# projects are not packages, and what each depends on is a direct dependency:
+# 10 npm direct dependencies with 12 transitive each, plus flask and requests,
+# read as 12 direct, 120 transitive and 132 packages.
+mkdir -p "$OUT/mx_1.0" "$OUT/mxmerge_1.0"
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+def lib(purl, name, version):
+    return {"type": "library", "name": name, "version": version, "purl": purl, "bom-ref": purl}
+
+def tree(prop, root):
+    node = "pkg:npm/sbom-example-nodejs@1.0.0"
+    py = "pkg:pypi/app@latest"
+    comps, deps, direct = [], [], []
+    for i in range(10):
+        d = "pkg:npm/dep%d@1.0.0" % i
+        comps.append(lib(d, "dep%d" % i, "1.0.0"))
+        direct.append(d)
+        kids = ["dep%d-sub%d" % (i, j) for j in range(12)]
+        comps += [lib("pkg:npm/%s@1.0.0" % k, k, "1.0.0") for k in kids]
+        deps.append({"ref": d, "dependsOn": ["pkg:npm/%s@1.0.0" % k for k in kids]})
+    comps += [lib("pkg:pypi/flask@3.0.3", "Flask", "3.0.3"),
+              lib("pkg:pypi/requests@2.32.3", "requests", "2.32.3")]
+    marker = [{"name": prop, "value": "true"}]
+    comps += [dict(lib(node, "sbom-example-nodejs", "1.0.0"), type="application", properties=marker),
+              dict(lib(py, "app", "latest"), type="application", properties=marker)]
+    deps = [{"ref": root, "dependsOn": [node, py]},
+            {"ref": node, "dependsOn": direct},
+            {"ref": py, "dependsOn": ["pkg:pypi/flask@3.0.3", "pkg:pypi/requests@2.32.3"]}] + deps
+    return {"bomFormat": "CycloneDX", "specVersion": "1.6",
+            "metadata": {"component": {"type": "application", "name": root.split(":")[1].split("@")[0],
+                                       "version": "1.0", "bom-ref": root}},
+            "components": comps, "dependencies": deps}
+
+for run, prop, root in (("mx_1.0", "bomlens:source-project", "bomlens-root:mx@1.0"),
+                        ("mxmerge_1.0", "bomlens:layerRoot", "bomlens-root:mxmerge@1.0")):
+    with open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], run, run + "_bom.json"), "w") as f:
+        json.dump(tree(prop, root), f)
+
+scans = {r["id"]: r for r in server.list_scans()}
+for run in ("mx_1.0", "mxmerge_1.0"):
+    s = server.sbom_summary(run)
+    assert s["components"] == 132, (run, s["components"])
+    assert (s["directCount"], s["transitiveCount"]) == (12, 120), (run, s["directCount"], s["transitiveCount"])
+    rows = {r["name"]: r for r in s["componentList"]}
+    assert "sbom-example-nodejs" not in rows and "app" not in rows, run
+    assert rows["Flask"]["scope"] == "direct" and rows["requests"]["scope"] == "direct", rows["Flask"]
+    assert rows["dep0"]["scope"] == "direct" and rows["dep0-sub0"]["scope"] == "transitive", rows["dep0-sub0"]
+    assert s["scanTarget"] is None, s["scanTarget"]
+    assert scans[run]["components"] == 132, scans[run]
+    assert server._diag_sbom_facts(run)[0] == 132
+    with open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], run, run + "_bom.json")) as f:
+        data = json.load(f)
+    scope, has = server._scope_index(data)
+    assert has and "pkg:pypi/app@latest" not in scope and "pkg:npm/sbom-example-nodejs@1.0.0" not in scope, run
+    # A project is not a dependent: nothing but its project depends on Flask.
+    dependents = server._dependent_counts(data)
+    assert "pkg:pypi/flask@3.0.3" not in dependents and "pkg:npm/dep0@1.0.0" not in dependents, run
+    assert len(dependents["pkg:npm/dep0-sub0@1.0.0"]) == 1
+PY
+then
+    pass "source projects and merge inputs kept out of counts and rows, their children direct (12 direct, 120 transitive, 132)"
+else
+    fail "SBOM with project roots summarized wrongly (see assertion above)"
+fi
+rm -rf "$OUT/mx_1.0" "$OUT/mxmerge_1.0"
+
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
 # sidecar in its run folder, surfaced as `scanConfig` on the done event and on a

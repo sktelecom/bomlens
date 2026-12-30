@@ -2776,6 +2776,21 @@ def _scope_index(data):
             }
             if set(roots) == comp_refs:
                 return {}, False
+    # The projects of a multi-ecosystem source tree and the inputs of a merge
+    # stand between the product root and the packages, as the scan target
+    # does: what each of them depends on is a direct dependency.
+    parts = _project_root_refs(data)
+    if parts:
+        expanded, seen, stack = {}, set(), list(reversed(roots))
+        while stack:
+            r = stack.pop()
+            if r in parts:
+                if r not in seen:
+                    seen.add(r)
+                    stack.extend(reversed(adjacency.get(r, [])))
+            else:
+                expanded[r] = True
+        roots = list(expanded)
     direct = set(roots)
 
     refs = set(adjacency)
@@ -2784,6 +2799,7 @@ def _scope_index(data):
     for t in _scan_targets(data):
         if isinstance(t.get("bom-ref"), str):
             refs.discard(t["bom-ref"])
+    refs -= parts
     # The root component is not a dependency of itself. It is in `refs` only
     # because it keys the graph. A software scan never showed this: its root
     # lives in metadata, not components[], so nothing matched the stray entry.
@@ -2879,6 +2895,49 @@ def _scan_targets(data):
             for p in _dicts(c.get("properties"))
         )
     ]
+
+
+_PROJECT_ROOT_PROPS = ("bomlens:source-project", "bomlens:layerRoot")
+
+
+def _is_project_root(c):
+    """Whether a component is a part of the product rather than a package: a
+    project of a multi-ecosystem source tree (bomlens:source-project,
+    stamp-metadata.sh) or an input of a merge (bomlens:layerRoot,
+    merge-sbom.sh). Both sit between the product root and the packages."""
+    return isinstance(c, dict) and any(
+        p.get("name") in _PROJECT_ROOT_PROPS and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
+
+
+def _project_roots(data):
+    """The top-level components that are parts of the product (_is_project_root).
+    Like the scan target, they are not packages, so they stay out of every
+    package count."""
+    return [c for c in _dicts(_as_dict(data).get("components")) if _is_project_root(c)]
+
+
+def _project_root_refs(data):
+    """The bom-refs of every component, nested ones included, that is a part of
+    the product (_is_project_root). The rule of docker/lib/introduced-by.jq."""
+    refs, stack = set(), list(_dicts(_as_dict(data).get("components")))
+    while stack:
+        c = stack.pop()
+        if _is_project_root(c) and isinstance(c.get("bom-ref"), str):
+            refs.add(c["bom-ref"])
+        stack.extend(_dicts(c.get("components")))
+    return refs
+
+
+def _not_packages(data):
+    """The scan targets and the parts of the product, each once: the components
+    every package count leaves out."""
+    out = []
+    for c in _scan_targets(data) + _project_roots(data):
+        if not any(c is o for o in out):
+            out.append(c)
+    return out
 
 
 def _scan_target(data):
@@ -3076,7 +3135,7 @@ def _dependent_counts(data):
     that depend on something, so their edges are not counted."""
     skip = set()
     meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
-    for c in [meta] + _scan_targets(data):
+    for c in [meta] + _not_packages(data):
         for key in (c.get("bom-ref"), c.get("purl")):
             if isinstance(key, str) and key:
                 skip.add(key)
@@ -3183,9 +3242,10 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # source scan that calls a hosted model must not read as an AI model scan.
     comps = [c for c in comps if not _is_ai_usage(c)]
     # The scanned image, binary or firmware is not one of its own packages:
-    # it is reported apart as scanTarget, not counted or listed.
+    # it is reported apart as scanTarget, not counted or listed. Nor are the
+    # projects of a source tree or the inputs of a merge (_is_project_root).
     scan_target = _scan_target(data)
-    targets = _scan_targets(data)
+    targets = _not_packages(data)
     if targets:
         comps = [c for c in comps if not any(c is t for t in targets)]
     risk_by_purl, risk_by_nv = _component_risk_index(run_id)
@@ -4797,9 +4857,10 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # scan; leave them out exactly as sbom_summary does.
         comp_count -= sum(1 for c in comps if _is_ai_usage(c))
         comps = [c for c in comps if not _is_ai_usage(c)]
-        # Nor is the scanned image, binary or firmware one of its own packages.
+        # Nor is the scanned image, binary or firmware one of its own packages,
+        # or a project of a source tree or an input of a merge.
         scan_target = _scan_target(data)
-        targets = [t for t in _scan_targets(data) if not _is_ai_usage(t)]
+        targets = [t for t in _not_packages(data) if not _is_ai_usage(t)]
         if targets:
             comp_count -= len(targets)
             comps = [c for c in comps if not any(c is t for t in targets)]
@@ -5111,7 +5172,7 @@ def _diag_sbom_facts(run_id):
     count = len(_dicts(data.get("components")))
     # Same package count as sbom_summary: AI usage items are not components.
     count -= sum(1 for c in _dicts(data.get("components")) if _is_ai_usage(c))
-    count -= sum(1 for t in _scan_targets(data) if not _is_ai_usage(t))
+    count -= sum(1 for t in _not_packages(data) if not _is_ai_usage(t))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):
