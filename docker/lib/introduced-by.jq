@@ -14,6 +14,7 @@
 #            dependency (the fix is to raise it).
 # A component the walk cannot connect to the root gets no entry: the reader is
 # told nothing rather than a guess.
+include "source-project" {search: "./"};
 def cap: 20000;
 (.components // []) as $comps
 | ([ .dependencies[]? | select((.ref // "") != "") ]) as $deps
@@ -32,7 +33,14 @@ def cap: 20000;
      # have edges, is the top, and its dependencies are the direct ones.
      ([ $deps[].dependsOn[]? ] | map({key: ., value: true}) | from_entries) as $targets
      | [ $deps[] | select($targets[.ref] | not) | .dependsOn[]? ] | unique
-   end) as $top
+   end) as $top0
+# The projects of a multi-ecosystem source tree (bomlens:source-project,
+# stamp-metadata.sh) and their modules (the applications nested in them, as a
+# Maven or Gradle build writes them) stand between the product root and the
+# packages, as the scan target does: what each of them depends on is a direct
+# dependency.
+| sp_part_refs as $is_project
+| ($top0 | sp_expand($down; $is_project) | unique) as $top
 # root -> scan target -> what the artifact holds: the target's children are the
 # direct dependencies. When no other edge exists and the target's list is every
 # other component, it is the stamp's stand-in for a graph the scanner never
@@ -46,10 +54,17 @@ def cap: 20000;
 | if $edges == 0 or $flat or ($direct | length) == 0 then {graph: false, skipped: "", map: {}}
   elif ($comps | length) > cap then {graph: true, skipped: "too-large", map: {}}
   else
-    ($deps | reduce .[] as $d ({}; reduce ($d.dependsOn // [])[] as $c (.; .[$c] += [$d.ref]))) as $up
+    # One reduce over (child, parent) pairs: a reduce nested in another copied
+    # the index on every entry, so the cost grew with the square of the graph.
+    (reduce ($deps[] | .ref as $p | (.dependsOn // [])[] | [., $p]) as [$c, $p] ({}; .[$c] += [$p])) as $up
     | ($direct | map({key: ., value: true}) | from_entries) as $isdirect
-    | ($comps | map(select((.["bom-ref"] // "") != "")
-                    | {key: .["bom-ref"], value: {name: (.name // ""), version: (.version // ""), purl: (.purl // "")}})
+    # Named from nested components too, so that a module (nested in a project,
+    # or in the root of a one-ecosystem build) is named rather than shown by its
+    # raw reference; a top-level entry wins.
+    | (([ ($comps[] | objects | .components[]?), (.metadata.component | objects | .components[]?)
+          | recurse(.components[]?) | objects ] + $comps)
+       | map(select((.["bom-ref"] // "") != "")
+             | {key: .["bom-ref"], value: {name: (.name // ""), version: (.version // ""), purl: (.purl // "")}})
        | from_entries) as $info
     | ($comps | map(select((.purl // "") != "" and (.["bom-ref"] // "") != "")
                     | {key: .purl, value: .["bom-ref"]}) | reverse | from_entries) as $ref_of
@@ -63,7 +78,10 @@ def cap: 20000;
               | (.front | map($up[.] // []) | add // [] | unique
                  | map(select(. != $root and . != $t and ($seen[.] | not)))) as $next
               | .seen += ($next | map({key: ., value: true}) | from_entries)
-              | .hits += ($next | map(select($isdirect[.])))
+              # A project or module is walked through, never named: what it
+              # depends on is direct, so a walk reaches one only on its way to
+              # a direct dependency above it (the input root of a merge).
+              | .hits += ($next | map(select($isdirect[.] and ($is_project[.] | not))))
               | .front = ($next | map(select($isdirect[.] | not))))
           | .hits[0:$max]
         end;

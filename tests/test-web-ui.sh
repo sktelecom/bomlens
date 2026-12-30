@@ -4162,6 +4162,248 @@ else
 fi
 rm -rf "$OUT/img_1.0" "$OUT/imgflat_1.0" "$OUT/imgold_1.0" "$OUT/imgmerge_1.0"
 
+echo "== source tree of two ecosystems: project roots are parts of the product =="
+# A source scan of a folder holding an npm project and a requirements.txt
+# project writes root -> each project -> its packages, each project a top-level
+# component marked bomlens:source-project=true (stamp-metadata.sh). The
+# projects are not packages, and what each depends on is a direct dependency:
+# 10 npm direct dependencies with 12 transitive each, plus flask and requests,
+# read as 12 direct, 120 transitive and 132 packages. The modules of a Maven
+# project in such a tree stay nested in it and are set aside with it, and what
+# they hold is counted. A merge (bomlens:layerRoot) reads as before.
+mkdir -p "$OUT/mx_1.0" "$OUT/mxmvn_1.0" "$OUT/mxmerge_1.0"
+cat > "$WORK/mxmerge-a.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"container","name":"web","version":"1.0","bom-ref":"bomlens-root:web@1.0"}},
+ "components":[
+   {"type":"container","name":"nginx","version":"1.27","bom-ref":"pkg:oci/nginx@sha256%3Aabc","purl":"pkg:oci/nginx@sha256%3Aabc","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"type":"library","name":"openssl","version":"3.0","purl":"pkg:deb/debian/openssl@3.0","bom-ref":"pkg:deb/debian/openssl@3.0"},
+   {"type":"library","name":"libc6","version":"2.36","purl":"pkg:deb/debian/libc6@2.36","bom-ref":"pkg:deb/debian/libc6@2.36"}],
+ "dependencies":[
+   {"ref":"bomlens-root:web@1.0","dependsOn":["pkg:oci/nginx@sha256%3Aabc"]},
+   {"ref":"pkg:oci/nginx@sha256%3Aabc","dependsOn":["pkg:deb/debian/openssl@3.0"]},
+   {"ref":"pkg:deb/debian/openssl@3.0","dependsOn":["pkg:deb/debian/libc6@2.36"]}]}
+JSON
+cat > "$WORK/mxmerge-b.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"container","name":"db","version":"2.0","bom-ref":"bomlens-root:db@2.0"}},
+ "components":[
+   {"type":"container","name":"alpine","version":"3.20","bom-ref":"pkg:oci/alpine@sha256%3Adef","purl":"pkg:oci/alpine@sha256%3Adef","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+   {"type":"library","name":"zlib","version":"1.3","purl":"pkg:apk/alpine/zlib@1.3","bom-ref":"pkg:apk/alpine/zlib@1.3"},
+   {"type":"library","name":"musl","version":"1.2","purl":"pkg:apk/alpine/musl@1.2","bom-ref":"pkg:apk/alpine/musl@1.2"}],
+ "dependencies":[
+   {"ref":"bomlens-root:db@2.0","dependsOn":["pkg:oci/alpine@sha256%3Adef"]},
+   {"ref":"pkg:oci/alpine@sha256%3Adef","dependsOn":["pkg:apk/alpine/zlib@1.3"]},
+   {"ref":"pkg:apk/alpine/zlib@1.3","dependsOn":["pkg:apk/alpine/musl@1.2"]}]}
+JSON
+MERGE_LAYER_ROOTS=true bash "$ROOT_DIR/docker/lib/merge-sbom.sh" "$OUT/mxmerge_1.0/mxmerge_1.0_bom.json" mxmerge 1.0 \
+    "$WORK/mxmerge-a.json" "$WORK/mxmerge-b.json" >/dev/null 2>&1
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+OUT = os.environ["SBOM_OUTPUT_DIR"]
+marker = [{"name": "bomlens:source-project", "value": "true"}]
+
+def lib(purl, name, version, **kw):
+    return dict({"type": "library", "name": name, "version": version, "purl": purl, "bom-ref": purl}, **kw)
+
+node, py = "pkg:npm/sbom-example-nodejs@1.0.0", "pkg:pypi/app@latest"
+flask, requests, idna = "pkg:pypi/flask@3.0.3", "pkg:pypi/requests@2.32.3", "pkg:pypi/idna@3.22"
+comps, deps, direct = [], [], []
+for i in range(10):
+    d = "pkg:npm/dep%d@1.0.0" % i
+    comps.append(lib(d, "dep%d" % i, "1.0.0"))
+    direct.append(d)
+    kids = ["dep%d-sub%d" % (i, j) for j in range(12)]
+    comps += [lib("pkg:npm/%s@1.0.0" % k, k, "1.0.0") for k in kids]
+    deps.append({"ref": d, "dependsOn": ["pkg:npm/%s@1.0.0" % k for k in kids]})
+comps += [lib(flask, "Flask", "3.0.3"), lib(requests, "requests", "2.32.3"),
+          lib(node, "sbom-example-nodejs", "1.0.0", type="application", properties=marker),
+          lib(py, "app", "latest", type="application", properties=marker)]
+deps = [{"ref": "bomlens-root:mx@1.0", "dependsOn": [node, py]},
+        {"ref": node, "dependsOn": direct}, {"ref": py, "dependsOn": [flask, requests]}] + deps
+docs = {"mx_1.0": {"bomFormat": "CycloneDX", "specVersion": "1.6",
+                   "metadata": {"component": {"type": "application", "name": "mx", "version": "1.0", "bom-ref": "bomlens-root:mx@1.0"}},
+                   "components": comps, "dependencies": deps}}
+# A Maven parent with modules core and web (a library nested in core) beside a
+# Python project, as stamp-metadata.sh leaves such a tree.
+parent, core, web = "pkg:maven/com.acme/parent@2.0", "pkg:maven/com.acme/core@2.0", "pkg:maven/com.acme/web@2.0"
+guava, shaded = "pkg:maven/com.google.guava/guava@33.0.0", "pkg:maven/x/shaded@1"
+docs["mxmvn_1.0"] = {
+    "bomFormat": "CycloneDX", "specVersion": "1.6",
+    "metadata": {"component": {"type": "application", "name": "mxmvn", "version": "1.0", "bom-ref": "bomlens-root:mxmvn@1.0"}},
+    "components": [lib(guava, "guava", "33.0.0"), lib(flask, "Flask", "3.0.3"), lib(requests, "requests", "2.32.3"), lib(idna, "idna", "3.22"),
+                   lib(parent, "parent", "2.0", type="application", properties=marker, components=[
+                       lib(core, "core", "2.0", type="application", components=[lib(shaded, "shaded", "1")]),
+                       lib(web, "web", "2.0", type="application")]),
+                   lib(py, "app", "latest", type="application", properties=marker)],
+    "dependencies": [{"ref": "bomlens-root:mxmvn@1.0", "dependsOn": [parent, py]},
+                     {"ref": parent, "dependsOn": [core, web]}, {"ref": web, "dependsOn": [core]},
+                     {"ref": core, "dependsOn": [guava, shaded]},
+                     {"ref": py, "dependsOn": [flask, requests]}, {"ref": requests, "dependsOn": [idna]}]}
+for run, doc in docs.items():
+    with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
+        json.dump(doc, f)
+
+scans = {r["id"]: r for r in server.list_scans()}
+s = server.sbom_summary("mx_1.0")
+assert s["components"] == 132, s["components"]
+assert (s["directCount"], s["transitiveCount"]) == (12, 120), (s["directCount"], s["transitiveCount"])
+rows = {r["name"]: r for r in s["componentList"]}
+assert "sbom-example-nodejs" not in rows and "app" not in rows
+assert rows["Flask"]["scope"] == "direct" and rows["requests"]["scope"] == "direct", rows["Flask"]
+assert rows["dep0"]["scope"] == "direct" and rows["dep0-sub0"]["scope"] == "transitive", rows["dep0-sub0"]
+assert s["scanTarget"] is None, s["scanTarget"]
+assert scans["mx_1.0"]["components"] == 132, scans["mx_1.0"]
+assert server._diag_sbom_facts("mx_1.0")[0] == 132
+data = docs["mx_1.0"]
+scope, has = server._scope_index(data)
+assert has and py not in scope and node not in scope
+# A project is not a dependent: nothing but its project depends on Flask.
+dependents = server._dependent_counts(data)
+assert flask not in dependents and "pkg:npm/dep0@1.0.0" not in dependents
+assert len(dependents["pkg:npm/dep0-sub0@1.0.0"]) == 1
+
+m = server.sbom_summary("mxmvn_1.0")
+rows = {r["name"]: r.get("scope") for r in m["componentList"]}
+assert m["components"] == 5 and sorted(rows) == ["Flask", "guava", "idna", "requests", "shaded"], rows
+assert (m["directCount"], m["transitiveCount"]) == (4, 1), (m["directCount"], m["transitiveCount"])
+assert rows["guava"] == "direct" and rows["shaded"] == "direct" and rows["idna"] == "transitive", rows
+assert scans["mxmvn_1.0"]["components"] == 5 and server._diag_sbom_facts("mxmvn_1.0")[0] == 5
+assert core not in server._dependent_counts(docs["mxmvn_1.0"])
+
+# merge-sbom.sh output reads as on origin/main: the input roots are listed
+# components and the direct dependencies, the images are not packages.
+g = server.sbom_summary("mxmerge_1.0")
+rows = {r["name"]: r.get("scope") for r in g["componentList"]}
+assert g["components"] == 6 and (g["directCount"], g["transitiveCount"]) == (2, 4), (g["components"], g["directCount"], g["transitiveCount"])
+assert rows["db"] == "direct" and rows["web"] == "direct" and rows["zlib"] == "transitive", rows
+assert scans["mxmerge_1.0"]["components"] == 6 and server._diag_sbom_facts("mxmerge_1.0")[0] == 6
+PY
+then
+    pass "source projects and their modules kept out of counts and rows, their children direct (12 direct, 120 transitive, 132); a merge reads as before"
+else
+    fail "SBOM with project roots summarized wrongly (see assertion above)"
+fi
+rm -rf "$OUT/mx_1.0" "$OUT/mxmvn_1.0" "$OUT/mxmerge_1.0"
+
+# The same readers on three more shapes, each against the closing summary's
+# count (refresh_summary_counts): modules linked as 25 diamonds (each expanded
+# once, under a time limit), a source project nested in a library (the library
+# stays, the project is replaced by what it holds), and a merge whose input is a
+# multi-ecosystem source scan (its projects are parts of the product, its input
+# root reads as on origin/main).
+mkdir -p "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0"
+if SBOM_OUTPUT_DIR="$OUT" timeout 60 python3 - "$ROOT_DIR" "$WORK" <<'PY'
+import sys, os, json, subprocess
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+LIB, WORK, OUT = os.path.join(sys.argv[1], "docker", "lib"), sys.argv[2], os.environ["SBOM_OUTPUT_DIR"]
+marker = [{"name": "bomlens:source-project", "value": "true"}]
+
+def lib(purl, name, version="1", **kw):
+    return dict({"type": "library", "name": name, "version": version, "purl": purl, "bom-ref": purl}, **kw)
+
+def mod(n):
+    return lib("pkg:maven/d/%s@1" % n, n, type="application")
+
+def write(run, doc):
+    path = os.path.join(OUT, run, run + "_bom.json")
+    with open(path, "w") as f:
+        json.dump(doc, f)
+    return path
+
+def summary_count(path):
+    res = os.path.join(WORK, "count.result")
+    with open(res, "w") as f:
+        f.write("components\t0\nlicensed\t0\n")
+    subprocess.run(["bash", "-c", '. "$1/pipeline-step.sh"; refresh_summary_counts "$2" "$3"', "_", LIB, path, res], check=True)
+    return int(open(res).read().split("\n")[0].split("\t")[1])
+
+m = lambda i: "pkg:maven/d/m%d@1" % i
+deps = [{"ref": "bomlens-root:D@1", "dependsOn": ["pkg:maven/d/p@1", "pkg:pypi/app@latest"]},
+        {"ref": "pkg:maven/d/p@1", "dependsOn": [m(0)]},
+        {"ref": "pkg:pypi/app@latest", "dependsOn": ["pkg:pypi/flask@3"]},
+        {"ref": m(25), "dependsOn": ["pkg:maven/x/leaf@1"]}]
+for i in range(25):
+    a, b = "pkg:maven/d/a%d@1" % i, "pkg:maven/d/b%d@1" % i
+    deps += [{"ref": m(i), "dependsOn": [a, b]}, {"ref": a, "dependsOn": [m(i + 1)]}, {"ref": b, "dependsOn": [m(i + 1)]}]
+diamond = write("mxd_1.0", {
+    "bomFormat": "CycloneDX", "specVersion": "1.6",
+    "metadata": {"component": {"type": "application", "name": "D", "version": "1", "bom-ref": "bomlens-root:D@1"}},
+    "components": [dict(mod("p"), properties=marker,
+                        components=[mod("m%d" % i) for i in range(26)] + [mod(x % i) for i in range(25) for x in ("a%d", "b%d")]),
+                   lib("pkg:pypi/app@latest", "app", "latest", type="application", properties=marker),
+                   lib("pkg:maven/x/leaf@1", "leaf"), lib("pkg:pypi/flask@3", "Flask", "3")],
+    "dependencies": deps})
+d = server.sbom_summary("mxd_1.0")
+assert (d["components"], d["directCount"], d["transitiveCount"]) == (2, 2, 0), (d["components"], d["directCount"], d["transitiveCount"])
+assert summary_count(diamond) == 2
+
+nested = write("mxn_1.0", {
+    "bomFormat": "CycloneDX", "specVersion": "1.6",
+    "metadata": {"component": {"type": "application", "name": "N", "version": "1", "bom-ref": "bomlens-root:N@1"}},
+    "components": [lib("pkg:npm/express@4", "express"),
+                   lib("pkg:maven/x/bundle@1", "bundle", components=[
+                       lib("inner", "inner", type="application", properties=marker,
+                           components=[lib("pkg:maven/x/inlib@1", "inlib")])])],
+    "dependencies": [{"ref": "bomlens-root:N@1", "dependsOn": ["pkg:npm/express@4", "pkg:maven/x/bundle@1"]}]})
+n = server.sbom_summary("mxn_1.0")
+assert n["components"] == 2 and summary_count(nested) == 2, n["components"]
+assert sorted(r["name"] for r in n["componentList"]) == ["bundle", "express"]
+
+# A scanned artifact nested in a source project is read after the project is
+# set aside, as validate-sbom.sh reads it: not a package, and the scan target.
+write("mxn_1.0", {
+    "bomFormat": "CycloneDX", "specVersion": "1.6",
+    "metadata": {"component": {"type": "application", "name": "N", "version": "1", "bom-ref": "bomlens-root:N@1"}},
+    "components": [lib("pkg:npm/express@4", "express"),
+                   lib("web", "web", type="application", properties=marker, components=[
+                       {"type": "container", "name": "img", "version": "1", "bom-ref": "img",
+                        "properties": [{"name": "bomlens:scan-target", "value": "true"}]}]),
+                   lib("pkg:pypi/app@latest", "app", "latest", type="application", properties=marker)],
+    "dependencies": [{"ref": "bomlens-root:N@1", "dependsOn": ["web", "pkg:pypi/app@latest"]},
+                     {"ref": "web", "dependsOn": ["pkg:npm/express@4", "img"]}]})
+t = server.sbom_summary("mxn_1.0")
+assert t["components"] == 1 and [r["name"] for r in t["componentList"]] == ["express"], t["componentList"]
+assert t["scanTarget"] == {"name": "img", "version": "1", "type": "container"}, t["scanTarget"]
+assert server._diag_sbom_facts("mxn_1.0")[0] == 1
+assert {r["id"]: r for r in server.list_scans()}["mxn_1.0"]["components"] == 1
+
+# A multi-ecosystem source scan (a Maven parent with modules, a Python
+# project) merged with an image scan.
+parent, core, web = "pkg:maven/com.acme/parent@2.0", "pkg:maven/com.acme/core@2.0", "pkg:maven/com.acme/web@2.0"
+src = os.path.join(WORK, "mxs-src.json")
+with open(src, "w") as f:
+    json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+               "metadata": {"component": {"type": "application", "name": "X", "version": "1.0.0", "bom-ref": "bomlens-root:X@1.0.0"}},
+               "components": [lib("pkg:maven/g/guava@33", "guava", "33"), lib("pkg:pypi/flask@3", "Flask", "3"),
+                              lib(parent, "parent", "2.0", type="application", properties=marker, components=[
+                                  lib(core, "core", "2.0", type="application", components=[lib("pkg:maven/x/shaded@1", "shaded")]),
+                                  lib(web, "web", "2.0", type="application")]),
+                              lib("pkg:pypi/app@latest", "app", "latest", type="application", properties=marker)],
+               "dependencies": [{"ref": "bomlens-root:X@1.0.0", "dependsOn": [parent, "pkg:pypi/app@latest"]},
+                                {"ref": parent, "dependsOn": [core, web]}, {"ref": web, "dependsOn": [core]},
+                                {"ref": core, "dependsOn": ["pkg:maven/g/guava@33", "pkg:maven/x/shaded@1"]},
+                                {"ref": "pkg:pypi/app@latest", "dependsOn": ["pkg:pypi/flask@3"]}]}, f)
+merged = os.path.join(OUT, "mxs_1.0", "mxs_1.0_bom.json")
+subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged, "mxs", "1.0", src, os.path.join(WORK, "mxmerge-a.json")],
+               env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
+g = server.sbom_summary("mxs_1.0")
+rows = {r["name"]: r.get("scope") for r in g["componentList"]}
+assert sorted(rows) == ["Flask", "X", "guava", "libc6", "openssl", "shaded", "web"], rows
+assert (g["directCount"], g["transitiveCount"]) == (2, 5) and rows["X"] == "direct" and rows["guava"] == "transitive", rows
+assert g["components"] == 7 and server._diag_sbom_facts("mxs_1.0")[0] == 7
+assert summary_count(merged) == 8  # the closing summary counts the scanned image, as on origin/main
+PY
+then
+    pass "diamond modules expanded once, a project nested in a library, a merge of a source scan: server and closing summary agree"
+else
+    fail "server on diamond modules, nested projects or a merged source scan (see assertion above)"
+fi
+rm -rf "$OUT/mxd_1.0" "$OUT/mxn_1.0" "$OUT/mxs_1.0"
+
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
 # sidecar in its run folder, surfaced as `scanConfig` on the done event and on a

@@ -29,6 +29,7 @@ export interface RawComponent {
   hashes?: unknown;
   supplier?: unknown;
   properties?: { name?: string; value?: string }[];
+  components?: RawComponent[];
 }
 
 export interface RawSbom {
@@ -50,7 +51,9 @@ export interface GraphNode {
   /** The document's own component: neither direct nor transitive, it is the
    *  thing that was scanned. Drawn as neither would say it is a dependency of
    *  itself, and the legend has no colour that means that. The scanned image,
-   *  binary or firmware under a product root (bomlens:scan-target) is one too. */
+   *  binary or firmware under a product root (bomlens:scan-target) is one too,
+   *  and so are the projects of a source tree and their modules
+   *  (`isSourceProject`). */
   root?: boolean;
   /** worst severity of this package's known vulnerabilities, if any. */
   vuln?: Severity;
@@ -106,26 +109,80 @@ function readLicenses(raw: unknown): string[] {
 
 const SCAN_TARGET_TYPES = new Set(["container", "firmware", "file", "device", "platform"]);
 
-/** The scanned images, binaries or firmware of an IMAGE, BINARY or FIRMWARE
- *  scan: the components of an artifact type marked bomlens:scan-target=true
- *  (stamp-metadata.sh --keep-target moves the artifact under the product root).
- *  A scan writes one; a merge of several scans carries one per input. Same rule
- *  as the server's `_scan_targets`. */
-export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
-  return components.filter(
-    (c) =>
-      !!c &&
-      typeof c.type === "string" &&
-      SCAN_TARGET_TYPES.has(c.type) &&
-      Array.isArray(c.properties) &&
-      c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true"),
+function isScanTarget(c: RawComponent): boolean {
+  return (
+    !!c &&
+    typeof c.type === "string" &&
+    SCAN_TARGET_TYPES.has(c.type) &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => p && p.name === "bomlens:scan-target" && p.value === "true")
   );
 }
 
+/** Whether a component is a project of a multi-ecosystem source tree
+ *  (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
+ *  between the product root and the packages, not a package. Same rule as the
+ *  server's `_is_source_project`. */
+export function isSourceProject(c: RawComponent): boolean {
+  return (
+    !!c &&
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => !!p && p.name === "bomlens:source-project" && p.value === "true")
+  );
+}
+
+/** A source project, or inside one a module of it (an application nested in
+ *  it, as a Maven or Gradle build writes them). Same rule as the server's
+ *  `_is_part` and docker/lib/validate-sbom.sh. */
+function isPart(c: RawComponent, inPart: boolean): boolean {
+  return isSourceProject(c) || (inPart && !!c && typeof c === "object" && c.type === "application");
+}
+
+/** Every source project and module of one, at any depth (the server's `_parts`). */
+function partsOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
+  if (!Array.isArray(components)) return out;
+  for (const c of components as RawComponent[]) {
+    if (!c || typeof c !== "object") continue;
+    const part = isPart(c, inPart);
+    if (part) out.push(c);
+    partsOf(c.components, part, out);
+  }
+  return out;
+}
+
+/** The component list as the package counts read it: a source project and its
+ *  modules are replaced by what is nested in them, at any depth (the server's
+ *  `_source_packages`, `sp_flat` in docker/lib/source-project.jq). A component
+ *  that is not a part keeps its place; when parts are nested in it, a copy of it
+ *  holds the list read the same way. A list without a source project keeps its
+ *  components. */
+function sourcePackagesOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
+  if (!Array.isArray(components)) return out;
+  for (const c of components as RawComponent[]) {
+    if (c && typeof c === "object" && isPart(c, inPart)) sourcePackagesOf(c.components, true, out);
+    else if (c && typeof c === "object" && partsOf(c.components).length) out.push({ ...c, components: sourcePackagesOf(c.components) });
+    else out.push(c);
+  }
+  return out;
+}
+
+/** The components that are what was scanned rather than packages: the scanned
+ *  images, binaries or firmware of an IMAGE, BINARY or FIRMWARE scan (an
+ *  artifact type marked bomlens:scan-target=true, which stamp-metadata.sh
+ *  --keep-target moves under the product root; a merge of several scans carries
+ *  one per input), and the projects of a source tree with their modules, at any
+ *  depth. The server's `_dependent_counts` skips the same ones. */
+export function scanTargetsOf(components: RawComponent[]): RawComponent[] {
+  return sourcePackagesOf(components).filter(isScanTarget).concat(partsOf(components));
+}
+
 /** The scan target when there is exactly one (a scan), else undefined (none, or
- *  a merge with several). Same rule as the server's `_scan_target`. */
+ *  a merge with several). Only scanned artifacts count, not projects. Same rule
+ *  as the server's `_scan_target`. */
 export function scanTargetOf(components: RawComponent[]): RawComponent | undefined {
-  const targets = scanTargetsOf(components);
+  // Read after the projects of a source tree are set aside, as the server and
+  // validate-sbom.sh read it: an artifact nested in one is found too.
+  const targets = sourcePackagesOf(components).filter(isScanTarget);
   return targets.length === 1 ? targets[0] : undefined;
 }
 
@@ -177,16 +234,26 @@ export function parseSbomGraph(
   const allComponents = Array.isArray(sbom.components) ? sbom.components : [];
   // The scanned artifact is the thing scanned, not one of its own packages: it
   // stays out of the component count and the flat list, as on the server.
-  const targets = scanTargetsOf(allComponents);
-  const target = targets.length === 1 ? targets[0] : undefined;
+  // Nor is a project of a source tree or a module of one: what it holds is.
+  const target = scanTargetOf(allComponents);
+  const parts = partsOf(allComponents);
+  const projectRefs = new Set<string>();
+  for (const c of parts) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) projectRefs.add(c["bom-ref"]);
   const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
-  const components = targets.length ? allComponents.filter((c) => !targets.includes(c)) : allComponents;
+  const packages = parts.length ? sourcePackagesOf(allComponents) : allComponents;
+  const components = packages.filter((c) => !isScanTarget(c));
 
   // Index every component by both bom-ref and purl so dependency refs resolve.
   const byRef = new Map<string, RawComponent>();
   for (const c of allComponents) {
     if (c["bom-ref"]) byRef.set(c["bom-ref"], c);
     if (c.purl) byRef.set(c.purl, c);
+  }
+  // What sits inside a source project, the modules included, is named too; a
+  // top-level entry keeps its place.
+  for (const c of [...packages, ...parts]) {
+    if (!c || typeof c !== "object") continue;
+    for (const key of [c["bom-ref"], c.purl]) if (key && !byRef.has(key)) byRef.set(key, c);
   }
   // The document's own component keys the dependency graph but does not appear
   // in components[]. Unresolved, its node fell back to the raw ref: an AI SBOM
@@ -261,6 +328,29 @@ export function parseSbomGraph(
       }
     }
   }
+  // The projects of a source tree and their modules stand between the product
+  // root and the packages, as the scan target does: what each of them depends
+  // on is a direct dependency (the server's `_scope_index` applies the
+  // same rule).
+  if (projectRefs.size) {
+    const expanded = new Set<string>();
+    const seen = new Set<string>();
+    // A list, not spread arguments: a merge input can list tens of thousands.
+    const stack = rootRefs.slice().reverse();
+    while (stack.length) {
+      const r = stack.pop()!;
+      if (projectRefs.has(r)) {
+        if (!seen.has(r)) {
+          seen.add(r);
+          const children = adjacency.get(r) ?? [];
+          for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
+        }
+      } else {
+        expanded.add(r);
+      }
+    }
+    rootRefs = Array.from(expanded);
+  }
   const directRefs = new Set<string>(rootRefs);
 
   // ---- flat graph (nodes = all components, edges = dependsOn) ----
@@ -280,7 +370,7 @@ export function parseSbomGraph(
       type: m.type,
       licenses: m.licenses,
       direct: directRefs.has(id),
-      root: (metaRef ? id === metaRef : false) || (targetRef ? id === targetRef : false),
+      root: (metaRef ? id === metaRef : false) || (targetRef ? id === targetRef : false) || projectRefs.has(id),
       vuln: m.vuln,
     };
   });

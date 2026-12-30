@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A source scan of a folder that holds projects of more than one ecosystem (an npm project and a Python `requirements.txt` project side by side, for example) now writes a root for `--project`/`--version` (`bomlens-root:<project>@<version>`) that depends on each project, the same shape `--merge` writes. Each project root is listed in `components[]` as the scanner wrote it (bom-ref, purl, licences and what is nested in it), marked `bomlens:source-project=true`, and keeps its own dependency edges. The product root takes the projects' licences when they all declare the same ones; otherwise it records none and a warning asks for `--license`, and a licence read from one project's manifest is not used. A stamp with another `--project`/`--version` renames the product root. The root used to be one project's root, renamed, and the other projects' dependencies sat behind a reference no component carried (`pkg:pypi/app@latest`, or a temporary folder name in the web UI), so the SPDX conversion warned about unresolved edges. Nested modules of one ecosystem, such as a Gradle build's, are unchanged.
+- The projects of such a scan (`bomlens:source-project`) are read as parts of the product, as the scan target of an image, binary or firmware scan is. What each of them depends on is a direct dependency in the risk report and in the web UI (the overview, the component list and the dependency tree and graph), and they are left out of the NOTICE, the licence classes, the conformance measures, the component counts of the closing summary and the web UI, the vulnerability coverage, CPE and upstream purl assignment, the malicious package index and what Trivy reads. The modules of such a project (a Maven or Gradle build's, nested in it) are read with it: what they depend on is direct, and what is nested in them is counted. A finding reached through a module of a one-ecosystem build names the module rather than its reference.
+
 ## [v1.19.2] - 2026-12-29
 
 ### Changed

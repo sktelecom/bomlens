@@ -1939,7 +1939,11 @@ def _sound_components(data):
     comps = _dicts(data.get("components"))
     data["components"] = comps
     root = _as_dict(_as_dict(data.get("metadata")).get("component"))
-    for c in [root] + comps:
+    # What sits inside a source project is counted and listed too.
+    top = {id(c) for c in comps}
+    lifted = [c for c in _source_packages(comps) if id(c) not in top] \
+        if any(_is_source_project(c) for c in comps) else []
+    for c in [root] + comps + lifted:
         for key in _COMPONENT_TEXT:
             v = c.get(key)
             if v is not None and not isinstance(v, str):
@@ -2776,6 +2780,21 @@ def _scope_index(data):
             }
             if set(roots) == comp_refs:
                 return {}, False
+    # The projects of a multi-ecosystem source tree and their modules stand
+    # between the product root and the packages, as the scan target does: what
+    # each of them depends on is a direct dependency.
+    parts = _project_root_refs(data)
+    if parts:
+        expanded, seen, stack = {}, set(), list(reversed(roots))
+        while stack:
+            r = stack.pop()
+            if r in parts:
+                if r not in seen:
+                    seen.add(r)
+                    stack.extend(reversed(adjacency.get(r, [])))
+            else:
+                expanded[r] = True
+        roots = list(expanded)
     direct = set(roots)
 
     refs = set(adjacency)
@@ -2784,6 +2803,7 @@ def _scope_index(data):
     for t in _scan_targets(data):
         if isinstance(t.get("bom-ref"), str):
             refs.discard(t["bom-ref"])
+    refs -= parts
     # The root component is not a dependency of itself. It is in `refs` only
     # because it keys the graph. A software scan never showed this: its root
     # lives in metadata, not components[], so nothing matched the stray entry.
@@ -2870,15 +2890,70 @@ def _scan_targets(data):
     types count (the rule of validate-sbom.sh and vuln-coverage.jq), so a
     package cannot be hidden by marking it. A scan writes one; a merge of
     several scans carries one per input, and every one is left out."""
-    return [
-        c
-        for c in _dicts(_as_dict(data).get("components"))
-        if c.get("type") in _SCAN_TARGET_TYPES
-        and any(
-            p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
-            for p in _dicts(c.get("properties"))
-        )
-    ]
+    # Read after the projects of a source tree are set aside (_source_packages),
+    # so an artifact nested in one counts as validate-sbom.sh counts it.
+    return [c for c in _source_packages(_as_dict(data).get("components")) if _is_scan_target(c)]
+
+
+def _is_scan_target(c):
+    """The rule of _scan_targets for one component."""
+    return isinstance(c, dict) and c.get("type") in _SCAN_TARGET_TYPES and any(
+        p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
+
+
+def _is_source_project(c):
+    """Whether a component is a project of a multi-ecosystem source tree
+    (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
+    between the product root and the packages, not a package."""
+    return isinstance(c, dict) and any(
+        p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
+
+
+def _is_part(c, in_part):
+    """A source project, or inside one a module of it (an application nested in
+    it, as a Maven or Gradle build writes them). The rule of
+    docker/lib/validate-sbom.sh and introduced-by.jq."""
+    return _is_source_project(c) or (in_part and isinstance(c, dict) and c.get("type") == "application")
+
+
+def _parts(comps, in_part=False):
+    """Every source project and module of one (_is_part), at any depth."""
+    for c in _dicts(comps):
+        part = _is_part(c, in_part)
+        if part:
+            yield c
+        yield from _parts(c.get("components"), part)
+
+
+def _project_root_refs(data):
+    """The bom-refs of the source projects and their modules (_parts)."""
+    return {
+        c["bom-ref"] for c in _parts(_as_dict(data).get("components"))
+        if isinstance(c.get("bom-ref"), str)
+    }
+
+
+def _source_packages(comps, in_part=False):
+    """The component list as the package counts read it: a source project and
+    its modules are not packages, so each is replaced by what is nested in it,
+    at any depth (sp_flat in docker/lib/source-project.jq, which validate-sbom.sh
+    and the closing summary read it with). A component that is not a part keeps
+    its place; when parts are nested in it, a copy of it holds the list read
+    the same way. A list without a source project comes back with the same
+    components."""
+    out = []
+    for c in _dicts(comps):
+        if _is_part(c, in_part):
+            out.extend(_source_packages(c.get("components"), True))
+        elif any(True for _ in _parts(c.get("components"))):
+            out.append(dict(c, components=_source_packages(c.get("components"))))
+        else:
+            out.append(c)
+    return out
 
 
 def _scan_target(data):
@@ -3076,7 +3151,7 @@ def _dependent_counts(data):
     that depend on something, so their edges are not counted."""
     skip = set()
     meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
-    for c in [meta] + _scan_targets(data):
+    for c in [meta] + _scan_targets(data) + list(_parts(data.get("components"))):
         for key in (c.get("bom-ref"), c.get("purl")):
             if isinstance(key, str) and key:
                 skip.add(key)
@@ -3181,13 +3256,12 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # AI usage items (bomlens:ai:usage) are listed apart in aiUsage below, not
     # as components: every count, KPI and row here is about packages, and a
     # source scan that calls a hosted model must not read as an AI model scan.
-    comps = [c for c in comps if not _is_ai_usage(c)]
+    # A project of a source tree is not a package either: what it holds is.
+    comps = [c for c in _source_packages(comps) if not _is_ai_usage(c)]
     # The scanned image, binary or firmware is not one of its own packages:
     # it is reported apart as scanTarget, not counted or listed.
     scan_target = _scan_target(data)
-    targets = _scan_targets(data)
-    if targets:
-        comps = [c for c in comps if not any(c is t for t in targets)]
+    comps = [c for c in comps if not _is_scan_target(c)]
     risk_by_purl, risk_by_nv = _component_risk_index(run_id)
     scope_by_ref, has_deps = _scope_index(data)
     dependents = _dependent_counts(data) if has_deps else {}
@@ -4791,18 +4865,15 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # sbom_summary does, so that one poisoned scan folder can't crash the whole
         # Recent list (list_scans walks every scan in OUTPUT_DIR) and the counts
         # agree.
-        comps = _sound_components(data)
-        comp_count = len(comps)
+        # A project of a source tree is not a package: what it holds is.
+        comps = _source_packages(_sound_components(data))
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
-        comp_count -= sum(1 for c in comps if _is_ai_usage(c))
         comps = [c for c in comps if not _is_ai_usage(c)]
         # Nor is the scanned image, binary or firmware one of its own packages.
         scan_target = _scan_target(data)
-        targets = [t for t in _scan_targets(data) if not _is_ai_usage(t)]
-        if targets:
-            comp_count -= len(targets)
-            comps = [c for c in comps if not any(c is t for t in targets)]
+        comps = [c for c in comps if not _is_scan_target(c)]
+        comp_count = len(comps)
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -5108,10 +5179,10 @@ def _diag_sbom_facts(run_id):
             data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return None
-    count = len(_dicts(data.get("components")))
-    # Same package count as sbom_summary: AI usage items are not components.
-    count -= sum(1 for c in _dicts(data.get("components")) if _is_ai_usage(c))
-    count -= sum(1 for t in _scan_targets(data) if not _is_ai_usage(t))
+    # Same package count as sbom_summary: what a source project holds, not the
+    # project, and AI usage items are not components.
+    comps = _source_packages(data.get("components"))
+    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_scan_target(c))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):

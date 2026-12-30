@@ -17,6 +17,9 @@
 # script.sh` process, not sourced into entrypoint.sh's shell, so each sources
 # this file itself). Unit-tested by tests/test-postprocess.sh.
 
+# Where this file is, for the jq definitions beside it (source-project.jq).
+_PIPELINE_STEP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+
 # Stamp a single-valued document-level status property, replacing any existing
 # entry of the same name rather than appending — so re-running the same check,
 # or re-scanning an SBOM that already carries this scanner's own stamp (a
@@ -183,13 +186,22 @@ refresh_summary_counts() {
     [ -n "$sbom" ] && [ -f "$sbom" ] && [ -n "$summary" ] && [ -f "$summary" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
     grep -q '^components	' "$summary" 2>/dev/null || return 0
-    lines=$(jq -r '
+    if [ ! -f "$_PIPELINE_STEP_DIR/source-project.jq" ]; then
+        echo "[summary] WARN: source-project.jq is missing beside pipeline-step.sh; the closing summary keeps the counts the conformance step measured" >&2
+        return 0
+    fi
+    # The program starts on a new line, apart from a comment on the file's last line.
+    lines=$(jq -r "$(cat "$_PIPELINE_STEP_DIR/source-project.jq")"'
       if ((.bomFormat // "") != "CycloneDX") or ((.components // []) | type) != "array" then empty else
       def kind: if .type == "file" then "file"
                 elif .type == "operating-system" then "osrel"
                 elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
                 else "lib" end;
-      ([ .components[] | select(type == "object") ]) as $c
+      # The projects of a multi-ecosystem source tree (bomlens:source-project)
+      # and their modules (the applications nested in them) are set aside as
+      # validate-sbom.sh sets them aside (sp_flat, source-project.jq): what is
+      # nested in them is counted instead.
+      ([ .components | sp_flat(false) | .[] | select(type == "object") ]) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select([ (.licenses // [])[] | objects
@@ -207,7 +219,10 @@ refresh_summary_counts() {
         "purlPercent\t\(if ($p | length) == 0 then "-" else (([ $p[] | select(.purl != null) ] | length) * 100 / ($p | length) | floor | tostring) end)",
         (if $os + $r + $f == 0 then "basis\t"
          else "basis\t\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files; \($k | length) entries in all, \($k | length - $r - $f) of them identified components" end))
-      end' "$sbom" 2>/dev/null) || return 0
+      end' "$sbom" 2>/dev/null) || {
+        echo "[summary] WARN: could not recount the components of $(basename "$sbom"); the closing summary keeps the counts the conformance step measured" >&2
+        return 0
+    }
     [ -n "$lines" ] || return 0
     tmp="${summary}.counts.tmp"
     # An empty basis removes the old line (a plain list has nothing to split).

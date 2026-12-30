@@ -118,6 +118,26 @@ if command -v jq >/dev/null 2>&1 \
         rm -f "$trivy_view"
     fi
 fi
+# The projects of a multi-ecosystem source tree (bomlens:source-project,
+# stamp-metadata.sh) are the user's own, often named after the scanned folder
+# (pkg:pypi/app@latest), and not the registry packages that share the name.
+# Trivy's copy goes without them or their modules (the applications nested in
+# a project): what is nested in them moves to the top level, and an edge to one
+# names what it depends on.
+if command -v jq >/dev/null 2>&1 \
+   && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    trivy_view_p="$(mktemp)"
+    # The newline keeps the call apart from a comment on the file's last line.
+    if [ -f "$SCRIPT_DIR/source-project.jq" ] && jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
+sp_view' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
+        [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
+        SBOM_TRIVY="$trivy_view_p"
+        echo "[security] left the projects of the scanned tree out of what Trivy reads (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_view_p"
+        echo "[security] WARN: could not leave the projects of the scanned tree out of what Trivy reads; a project named like a registry package can be matched as one" >&2
+    fi
+fi
 # Two more differences between the delivered SBOM and what Trivy reads, handled
 # the same way (Trivy's copy only, purls written back below):
 #   - An image, binary or firmware scan keeps the scanned artifact as a component
