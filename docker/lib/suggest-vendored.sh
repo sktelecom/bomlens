@@ -31,19 +31,17 @@ command -v jq >/dev/null 2>&1 || exit 0
 # Already enabled? Nothing to suggest.
 [ "${IDENTIFY_VENDORED:-false}" = "true" ] && exit 0
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=docker/lib/source-detect.sh
+. "$SCRIPT_DIR/source-detect.sh"
+
 # C/C++ source present in the tree?
-has_c=$(find "$SRC" -type f \( \
-        -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' \
-        -o -name '*.h' -o -name '*.hpp' -o -name '*.hh' \) 2>/dev/null | head -1)
-[ -n "$has_c" ] || exit 0
+has_c_sources "$SRC" || exit 0
 
 # No package manager? Reuse the shared language detector. It returns "unknown"
 # precisely when no manifest (pom.xml/package.json/go.mod/Conan/vcpkg/…) is found,
 # which is the raw-CMake/Make C/C++ case this feature targets. With a manifest,
 # cdxgen already resolves dependencies and the hint would be noise.
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck source=docker/lib/source-detect.sh
-. "$SCRIPT_DIR/source-detect.sh"
 [ "$(detect_lang "$SRC")" = "unknown" ] || exit 0
 
 # Did the scan come up nearly empty, or mostly pkg:generic file noise?

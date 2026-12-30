@@ -4330,8 +4330,19 @@ if [ "$MODE" = "SOURCE" ]; then
             [ "$IDENTIFY_VENDORED" = "true" ] || log_warn "  For open source copied (vendored) into the sources, add --identify-vendored (opt-in image)."
         fi
         if [ "$LANG_DET" = "unknown" ]; then
-            log_warn "No package manifest detected; using cdxgen all-in-one (results may be sparse)."
-            [ "$IDENTIFY_VENDORED" = "true" ] || log_warn "  If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)."
+            # Manifests one or two folders down (app-node/, app-python/) are read
+            # by the all-in-one image; the warning is for a tree with none of its
+            # own (see manifest_below_root). The --identify-vendored note stays
+            # for C/C++ sources either way. Keep in step with entrypoint.sh.
+            _nested_manifest="$(manifest_below_root "$SCAN_INPUT_DIR")"
+            if [ -n "$_nested_manifest" ]; then
+                echo "[INFO] Package manifests are in subfolders (first found: $_nested_manifest); the scan reads every subfolder."
+            else
+                log_warn "No package manifest detected; using cdxgen all-in-one (results may be sparse)."
+            fi
+            if [ "$IDENTIFY_VENDORED" != "true" ] && { [ -z "$_nested_manifest" ] || has_c_sources "$SCAN_INPUT_DIR" --skip-installed; }; then
+                log_warn "  If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)."
+            fi
         fi
     fi
     # Before any build: show the first download, and stop at once when the
