@@ -2910,17 +2910,97 @@ def _is_scan_target(c):
 
 def _is_source_project(c):
     """Whether a component is a project of a multi-ecosystem source tree
-    (bomlens:source-project on an application, stamp-metadata.sh): a part of
-    the product that sits between the product root and the packages, not a
-    package. Only an application, so a library cannot be taken out of the
-    counts by marking it (sp_is_project)."""
-    return isinstance(c, dict) and c.get("type") == "application" and any(
+    (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
+    between the product root and the packages, not a package. Read only in a
+    document this run's own source scan wrote: a reader of a scan whose recorded
+    mode is not one drops the mark first (_set_aside_untrusted_marks)."""
+    return isinstance(c, dict) and any(
         p.get("name") == "bomlens:source-project" and p.get("value") == "true"
         for p in _dicts(c.get("properties"))
     )
 
 
 _LAYER_ROOT_TYPES = ("application", "container", "firmware", "device", "platform")
+
+# The modes whose SBOM the engine wrote from its own source scan, so the
+# bomlens:source-project marks in it are its own (sp_marks_trusted in
+# docker/lib/source-project.jq): SOURCE, and POSTPROCESS, the CLI's source scan.
+_SOURCE_MARK_MODES = ("SOURCE", "POSTPROCESS")
+SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks"
+
+
+def _scan_mode(run_id):
+    """The mode a run was scanned in, from what the server and the engine
+    recorded for it, never from the SBOM: the scan-configuration sidecar the
+    server writes, else the input mode of the engine's result manifest
+    (bomlens-result.json). None when neither says."""
+    meta = scanmeta(run_id) if run_id else None
+    mode = meta.get("mode") if isinstance(meta, dict) else None
+    if isinstance(mode, str) and mode:
+        return mode
+    d = run_dir(run_id) if run_id else None
+    if not d:
+        return None
+    try:
+        with open(os.path.join(d, "bomlens-result.json")) as f:
+            manifest = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    mode = _as_dict(_as_dict(manifest).get("input")).get("mode")
+    return mode if isinstance(mode, str) and mode else None
+
+
+def _source_marks_trusted(run_id):
+    """Whether the bomlens:source-project marks in a run's SBOM are the
+    engine's own: its recorded mode is a source scan. An uploaded or analyzed
+    SBOM, a merge, and a run with no record are not."""
+    return _scan_mode(run_id) in _SOURCE_MARK_MODES
+
+
+def _set_aside_untrusted_marks(data, trusted):
+    """In a document read for a run whose marks are not its own, a component
+    marked bomlens:source-project is not a part: the mark is dropped and what
+    is nested in it is listed after it (sp_is_unhonoured_project and sp_hoist in
+    docker/lib/source-project.jq), so it is counted, listed and checked as any
+    component and hides nothing. Changes this parsed copy only, never the file."""
+    if trusted or not isinstance(data, dict) or not isinstance(data.get("components"), list):
+        return data
+
+    def marked(c):
+        return any(p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+                   for p in _dicts(c.get("properties")))
+
+    def unmark(c):
+        props = c.get("properties")
+        if isinstance(props, list):
+            c["properties"] = [p for p in props
+                               if not (isinstance(p, dict) and p.get("name") == "bomlens:source-project")]
+
+    # Each list is rebuilt once; a stack of (list, owner) keeps a deep document
+    # from reaching the recursion limit.
+    stack = [(data.get("components"), data)]
+    while stack:
+        items, owner = stack.pop()
+        out = []
+        pending = deque(items)
+        while pending:
+            c = pending.popleft()
+            if not isinstance(c, dict):
+                out.append(c)
+                continue
+            nested = c.get("components")
+            if marked(c) and isinstance(nested, list):
+                unmark(c)
+                del c["components"]
+                out.append(c)
+                pending.extendleft(reversed(nested))
+                continue
+            unmark(c)
+            out.append(c)
+            if isinstance(nested, list):
+                stack.append((nested, c))
+        owner["components"] = out
+    return data
 
 
 def _is_layer_root(c):
@@ -3297,6 +3377,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         return None
     if not isinstance(data, dict):
         return None
+    _set_aside_untrusted_marks(data, _source_marks_trusted(run_id))
     comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
@@ -4934,6 +5015,8 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # Recent list (list_scans walks every scan in OUTPUT_DIR) and the counts
         # agree.
         # A project of a source tree is not a package: what it holds is.
+        if isinstance(data, dict):
+            _set_aside_untrusted_marks(data, _source_marks_trusted(run_id))
         comps = _source_packages(_sound_components(data))
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
@@ -5249,7 +5332,9 @@ def _diag_sbom_facts(run_id):
         return None
     # Same package count as sbom_summary: what a source project holds, not the
     # project, and AI usage items are not components.
-    comps = _source_packages(data.get("components"))
+    if isinstance(data, dict):
+        _set_aside_untrusted_marks(data, _source_marks_trusted(run_id))
+    comps = _source_packages(_as_dict(data).get("components"))
     count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_scan_target(c))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
@@ -9370,6 +9455,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             ctype = "text/plain; charset=utf-8"
         headers = ()
+        # Whether the web UI may read the bomlens:source-project marks of this
+        # SBOM (sbomGraph.ts loadSbom): only when the run's recorded mode is a
+        # source scan, never from the file itself.
+        if name.endswith(("_bom.json", "_bom.reviewed.json")):
+            headers = ((SOURCE_MARKS_HEADER,
+                        "trusted" if _source_marks_trusted(rid) else "untrusted"),)
         # The review page is built from what the match service returned and quotes
         # the sources: it runs in its own origin, with no way to call this server.
         if path.endswith(("_vendored_review.html", "_vendored_review.ko.html")):

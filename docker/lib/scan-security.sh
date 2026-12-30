@@ -123,10 +123,10 @@ fi
 # (pkg:pypi/app@latest), and not the registry packages that share the name.
 # Trivy's copy goes without them or their modules (the applications nested in
 # a project): what is nested in them moves to the top level, and an edge to one
-# names what it depends on. Only an application is a project (sp_is_project):
-# a library marked so is given to Trivy as a package.
+# names what it depends on. The mark is honoured only in this run's own source
+# scan (sp_marks_trusted): a received SBOM is given to Trivy as it is.
 if command -v jq >/dev/null 2>&1 \
-   && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and ((.type // "") == "application" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+   && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")' "$SBOM_TRIVY" >/dev/null 2>&1; then
     trivy_view_p="$(mktemp)"
     # The newline keeps the call apart from a comment on the file's last line.
     if [ -f "$SCRIPT_DIR/source-project.jq" ] && jq "$(cat "$SCRIPT_DIR/source-project.jq")"'

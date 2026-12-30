@@ -252,7 +252,7 @@ if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
     # The newline keeps the call apart from a comment on the file's last line.
     if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
 sp_measured_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
-        _projects=$(jq -r '[.components[]? | recurse(.components[]?) | select((.type // "") == "application" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)
+        _projects=$(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)
         if [ -n "$_projects" ]; then
             echo "[validate] the projects of the scanned tree ($_projects) are parts of the product, not measured as its components"
         fi
@@ -2498,6 +2498,11 @@ if [ "${IS_AI:-false}" != true ] && printf '%s' "$SIGNAL" | jq -e 'has("software
                | select(type == "string") | gsub("\\p{Cc}"; " ") | .[0:200] | "emptyManifests\t\(.)"' "$SBOM" 2>/dev/null | head -n 1
         printf '%s' "$PIPELINE_STEPS_FAILED" | jq -r --argjson more "${PIPELINE_STEPS_FAILED_MORE:-0}" '
             if length > 0 then "failedSteps\t\(map(gsub("\\p{Cc}"; " ") | .[0:100]) | join(", "))\(if $more > 0 then " (and \($more) more)" else "" end)" else empty end' 2>/dev/null
+        # The licence share is over what the licence coverage measures, which
+        # keeps the roots of a merge that the component count leaves out, so
+        # its total is written beside it, and so is whether the result is empty.
+        printf '%s' "$SIGNAL" | jq -r '"licenseTotal\t\(.licenseCoverage.total // .softwareComponentCount)",
+            "empty\t\(if (.emptyResult | type) == "boolean" then .emptyResult else (.softwareComponentCount == 0) end)"'
         # What the component count is made of. A scan of an image lists OS packages
         # next to libraries, and a firmware scan lists files; without the split the
         # same project reads as 15 in one report and 96 in another.

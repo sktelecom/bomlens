@@ -159,10 +159,11 @@ if jq --slurpfile ds "$DATA_FILE" --arg snap "$SNAP" '
 
   # A project of a multi-ecosystem source tree (bomlens:source-project,
   # stamp-metadata.sh) is the user'"'"'s own, often named after the scanned
-  # folder, and not a package from the registry that shares its name. Only an
-  # application is one (sp_is_project): a library marked so is still looked up.
+  # folder, and not a package from the registry that shares its name. The mark
+  # is honoured only in a source scan of this run (sp_marks_trusted in
+  # source-project.jq): in a received SBOM the component is looked up.
   (.components) |= (if type == "array" then map(
-    (if ((.type // "") == "application" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) then "" else base_purl(.purl) end) as $key
+    (if (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) then "" else base_purl(.purl) end) as $key
     | (if $key == "" then null else ($data.packages[$key] // null) end) as $mal
     | if $mal == null then .
       else

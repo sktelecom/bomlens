@@ -204,9 +204,14 @@ refresh_summary_counts() {
       # firmware a scan keeps under the product root, and the root a merge
       # keeps for each input, stand for what was scanned and are not counted,
       # as the conformance count leaves them out; what is nested in them is.
-      ([ sp_listed | .[] | select(type == "object") | select((sp_is_scan_target or sp_is_layer_root) | not) ]) as $c
-      | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
-      | ($s | length) as $n
+      # The licence share and whether the result is empty are over what the
+      # conformance check measures for them: the roots of a merge are in it,
+      # the scan target is not.
+      ([ sp_listed | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $m
+      | ([ $m[] | select(sp_is_layer_root | not) ]) as $c
+      | ([ $c[] | select(.type != "operating-system" and .type != "file") ] | length) as $n
+      | ([ $m[] | select(.type != "operating-system" and .type != "file") ]) as $s
+      | ($s | length) as $t
       | ([ $s[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
@@ -218,7 +223,9 @@ refresh_summary_counts() {
       | ([ $k[] | select(. == "file") ] | length) as $f
       | ("components\t\($n)",
         "licensed\t\($d)",
-        "licensePercent\t\(if $n == 0 then "-" else (($d * 100 / $n) | floor | tostring) end)",
+        "licenseTotal\t\($t)",
+        "licensePercent\t\(if $t == 0 then "-" else (($d * 100 / $t) | floor | tostring) end)",
+        "empty\t\($t == 0)",
         "purlPercent\t\(if ($p | length) == 0 then "-" else (([ $p[] | select(.purl != null) ] | length) * 100 / ($p | length) | floor | tostring) end)",
         (if $os + $r + $f == 0 then "basis\t"
          else "basis\t\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files; \($k | length) entries in all, \($k | length - $r - $f) of them identified components" end))

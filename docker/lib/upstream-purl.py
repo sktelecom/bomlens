@@ -253,8 +253,17 @@ def purl_type(purl):
     return m.group(1).lower() if m else ""
 
 
+def marks_trusted_mode(mode=None):
+    """Whether this run wrote the document from a source scan, so its project
+    marks are its own (sp_marks_trusted in source-project.jq): the run's MODE,
+    never the document."""
+    mode = os.environ.get("MODE", "") if mode is None else mode
+    return mode in ("", "SOURCE", "POSTPROCESS")
+
+
 def apply(doc, table):
     by_name, by_cpe, replaceable = table
+    marks_trusted = marks_trusted_mode()
     comps = doc.get("components")
     if not isinstance(comps, list):
         return 0, 0
@@ -274,9 +283,10 @@ def apply(doc, table):
                 for p in c.get("properties") or []):
             continue
         # A project of a multi-ecosystem source tree (stamp-metadata.sh) is the
-        # user's own, often named after the scanned folder. Only an application
-        # is one (sp_is_project in source-project.jq).
-        if c.get("type") == "application" and any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+        # user's own, often named after the scanned folder. The mark is honoured
+        # only in this run's own source scan (sp_marks_trusted in
+        # source-project.jq): in a received SBOM the component is resolved.
+        if marks_trusted and any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
                for p in c.get("properties") or []):
             continue
         old = c.get("purl") or ""

@@ -213,8 +213,8 @@ def src($c):
 # stamp-metadata.sh) stand for parts of the product in the same way. The root a
 # merge keeps for each SBOM it combined (bomlens:layerRoot) is listed as any
 # other component: the mark changes only how dependencies are read. A project
-# root is an application (sp_is_project): a library marked as one is listed.
-FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or ((.type // "") == "application" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"));'
+# mark is honoured only in this run's own source scan (sp_marks_trusted).
+FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"));'
 LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   def kmod_of($c):
     if any($c.properties[]?;

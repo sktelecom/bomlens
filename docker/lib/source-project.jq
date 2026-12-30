@@ -16,11 +16,26 @@
 # true. The ones without it read source projects and modules only, and the
 # sp_product_* ones decide from the document (sp_has_layers).
 
-# A project root is an application, as stamp-metadata.sh writes it: a library,
-# framework or model marked this way is still a package.
+# Whether this run wrote the document from a source scan, so its project marks
+# are its own: MODE SOURCE, or POSTPROCESS (the CLI's source scan, and the mode
+# the engine runs in when none is given). The mode is the run's, never read
+# from the document. In a received SBOM (ANALYZE, MERGE, an upload) a
+# bomlens:source-project mark is not honoured, and what it is on is measured,
+# listed and checked as any component. The same rule as the enrichment steps,
+# docker/web/server.py and the web UI's sbomGraph.ts.
+def sp_marks_trusted:
+  ($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS";
+
 def sp_is_project:
-  type == "object" and (.type // "") == "application"
-  and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+  type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+  and sp_marks_trusted;
+
+# A component a received SBOM marks bomlens:source-project. It is not a part:
+# it is measured, listed and checked as any component, and what is nested in it
+# is listed after it (sp_hoist), so the mark hides nothing.
+def sp_is_unhonoured_project:
+  type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+  and (sp_marks_trusted | not);
 
 # The root a merge kept for one of its inputs (merge-layers.py): the scanned
 # application, image, firmware or device. Only those types, so a library or a
@@ -69,12 +84,13 @@ def sp_flat($inpart): sp_flat($inpart; false);
 
 # A component list as the checks and the reports read it: a source project
 # and its modules are replaced by what is nested in them (sp_flat), and a layer
-# root or a scan target keeps its place, with what is nested in it listed
-# after it. The marks change how the dependencies are read, never whether a
-# component's own facts are checked or listed.
+# root, a scan target or a project mark a received SBOM carries keeps its
+# place, with what is nested in it listed after it. The marks change how the
+# dependencies are read, never whether a component's own facts are checked or
+# listed.
 def sp_hoist($inpart):
   [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | sp_hoist($m))[]
-           elif (sp_is_layer_root or sp_is_scan_target) and (.components | type) == "array"
+           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project) and (.components | type) == "array"
            then (del(.components)), (.components | sp_hoist(false))[]
            elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
            else . end ];

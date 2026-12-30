@@ -1021,6 +1021,24 @@ unset DOCKER_STUB_SUMMARY_RESULT
   && pass "closing summary states the component count and the purl and license shares" \
   || { fail "closing summary did not state the result" "rc=$RC"; show; }
 
+# A merge: the licence share is over what the conformance check measures,
+# which keeps the input roots the component count leaves out, and a result
+# whose only components are those roots is not "no software identified".
+d="$(new_proj sumroots)"; printf '{"name":"a"}' > "$d/package.json"
+export DOCKER_STUB_SUMMARY_RESULT='components\t158\nlicensed\t158\nlicenseTotal\t160\nlicensePercent\t98\nempty\tfalse\npurlPercent\t100\n'
+scan_in "$d" --project Roots --version 5.0.1 --generate-only
+unset DOCKER_STUB_SUMMARY_RESULT
+{ [ "$RC" -eq 0 ] && in_out "158 identified (purl on 100%, license declared on 98% (158 of 160))"; } \
+  && pass "closing summary gives the licence share over the measured total" \
+  || { fail "closing summary licence share used the component count as its total" "rc=$RC"; show; }
+d="$(new_proj sumrootsonly)"; printf '{"name":"a"}' > "$d/package.json"
+export DOCKER_STUB_SUMMARY_RESULT='components\t0\nlicensed\t1\nlicenseTotal\t2\nlicensePercent\t50\nempty\tfalse\npurlPercent\t100\n'
+scan_in "$d" --project RootsOnly --version 5.0.2 --generate-only
+unset DOCKER_STUB_SUMMARY_RESULT
+{ [ "$RC" -eq 0 ] && in_out "0 identified beside the roots of the merged SBOMs" && ! in_out "No software was identified"; } \
+  && pass "a result holding only the roots of merged SBOMs is not reported as empty" \
+  || { fail "a result of merged roots only was reported as empty" "rc=$RC"; show; }
+
 d="$(new_proj sumempty)"; printf '{"name":"a"}' > "$d/package.json"
 export DOCKER_STUB_SUMMARY_RESULT='components\t0\nlicensed\t0\nlicensePercent\t-\npurlPercent\t-\n'
 scan_in "$d" --project Empty0 --version 5.1.0 --generate-only

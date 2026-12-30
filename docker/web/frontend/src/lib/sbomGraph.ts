@@ -13,6 +13,7 @@
  * cdxgen image doesn't emit one) we fall back to a flat component list.
  */
 import { fileUrl, type Severity } from "./api";
+import { IS_STATIC_DEMO } from "./demo";
 
 /** Resolve a node's worst vulnerability severity by name/version, if any. */
 export type VulnLookup = (name: string, version: string) => Severity | undefined;
@@ -120,14 +121,13 @@ function isScanTarget(c: RawComponent): boolean {
 }
 
 /** Whether a component is a project of a multi-ecosystem source tree
- *  (bomlens:source-project on an application, stamp-metadata.sh): a part of
- *  the product that sits between the product root and the packages, not a
- *  package. Only an application, so a library cannot be taken out of the
- *  counts by marking it. Same rule as the server's `_is_source_project`. */
+ *  (bomlens:source-project, stamp-metadata.sh): a part of the product that sits
+ *  between the product root and the packages, not a package. Same rule as the
+ *  server's `_is_source_project`. Read only in a document the engine's own
+ *  source scan wrote: `loadSbom` drops the marks of any other first. */
 export function isSourceProject(c: RawComponent): boolean {
   return (
     !!c &&
-    c.type === "application" &&
     Array.isArray(c.properties) &&
     c.properties.some((p) => !!p && p.name === "bomlens:source-project" && p.value === "true")
   );
@@ -273,15 +273,72 @@ function labelOf(name: string, version: string): string {
   return version ? `${name}@${version}` : name || "(unknown)";
 }
 
+/** The response header the server sets on an SBOM it serves: "trusted" when the
+ *  run's recorded mode is a source scan, so the bomlens:source-project marks in
+ *  it are the engine's own (the server's `_source_marks_trusted`). */
+export const SOURCE_MARKS_HEADER = "X-BomLens-Source-Marks";
+
+/** In a parsed SBOM whose marks are not the engine's own, a component marked
+ *  bomlens:source-project is not a part: the mark is dropped and what is nested
+ *  in it is listed after it (the server's `_set_aside_untrusted_marks`,
+ *  sp_is_unhonoured_project and sp_hoist in docker/lib/source-project.jq), so it
+ *  is counted and listed as any component and hides nothing. Changes the parsed
+ *  copy only. */
+export function setAsideUntrustedMarks(sbom: RawSbom): RawSbom {
+  const isMark = (p: unknown) =>
+    !!p && typeof p === "object" && (p as { name?: unknown }).name === "bomlens:source-project";
+  const marked = (c: RawComponent) =>
+    Array.isArray(c.properties) &&
+    c.properties.some((p) => isMark(p) && (p as { value?: unknown }).value === "true");
+  const unmark = (c: RawComponent) => {
+    if (Array.isArray(c.properties)) c.properties = c.properties.filter((p) => !isMark(p));
+  };
+  if (!Array.isArray(sbom.components)) return sbom;
+  // Each list is rebuilt once, without recursion, so a deep document is safe.
+  const stack: { items: unknown[]; owner: { components?: RawComponent[] } }[] = [
+    { items: sbom.components, owner: sbom },
+  ];
+  while (stack.length) {
+    const { items, owner } = stack.pop()!;
+    const out: RawComponent[] = [];
+    // A reversed array popped from its end reads the list in order.
+    const pending: unknown[] = items.slice().reverse();
+    while (pending.length) {
+      const c = pending.pop() as RawComponent;
+      if (!c || typeof c !== "object") {
+        out.push(c);
+        continue;
+      }
+      const nested = c.components;
+      if (marked(c) && Array.isArray(nested)) {
+        unmark(c);
+        delete c.components;
+        out.push(c);
+        for (let k = nested.length - 1; k >= 0; k--) pending.push(nested[k]);
+        continue;
+      }
+      unmark(c);
+      out.push(c);
+      if (Array.isArray(nested)) stack.push({ items: nested, owner: c });
+    }
+    owner.components = out;
+  }
+  return sbom;
+}
+
 /** Fetch and parse the raw SBOM artifact (scoped to the scan's run folder).
- *  Throws on network/JSON failure. */
+ *  Throws on network/JSON failure. Its source-project marks are kept only when
+ *  the server says the run was the engine's own source scan; the static demo
+ *  serves the scans it captured as they are. */
 export async function loadSbom(
   id: string | null | undefined,
   name: string,
 ): Promise<RawSbom> {
   const res = await fetch(fileUrl(id, name));
   if (!res.ok) throw new Error(`SBOM fetch failed (${res.status})`);
-  return (await res.json()) as RawSbom;
+  const sbom = (await res.json()) as RawSbom;
+  const trusted = IS_STATIC_DEMO || res.headers?.get?.(SOURCE_MARKS_HEADER) === "trusted";
+  return trusted || !sbom || typeof sbom !== "object" ? sbom : setAsideUntrustedMarks(sbom);
 }
 
 const sbomCache = new WeakMap<object, Map<string, Promise<RawSbom>>>();
