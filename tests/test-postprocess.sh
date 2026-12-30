@@ -1174,7 +1174,7 @@ rsx_ib=$(cd "$LIB" && MODE=ANALYZE jq -c --argjson purls '["pkg:apk/alpine/b@2"]
 # components and dependencies are read only as arrays, as the web server does.
 for rsx_k in components dependencies; do
     jq --arg k "$rsx_k" '.[$k] = {x: .[$k][0]}' "$WORK/rsi.json" > "$WORK/rso.json"
-    rsx_o=$(jq -c "$(cat "$LIB/source-project.jq")"'
+    rsx_o=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
 sp_structure_target_refs' "$WORK/rso.json" 2>&1)
     [ "$rsx_o" = '{}' ] || rsx_bad="$rsx_bad object-$rsx_k=$rsx_o"
 done
@@ -1183,9 +1183,9 @@ done
 jq '.components = ["x"] + .components' "$WORK/rsi.json" > "$WORK/rsk.json"
 jq '(.metadata.component["bom-ref"]) as $r | .metadata.component["bom-ref"] = ""
     | .dependencies |= map(if .ref == $r then .ref = "" else . end)' "$WORK/rsi.json" > "$WORK/rse.json"
-rsx_k=$(jq -c "$(cat "$LIB/source-project.jq")"'
+rsx_k=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
 sp_structure_target_refs' "$WORK/rsk.json" 2>&1)
-rsx_e=$(jq -c "$(cat "$LIB/source-project.jq")"'
+rsx_e=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
 sp_structure_target_refs' "$WORK/rse.json" 2>&1)
 [ "$rsx_k" = '{"img":true}' ] && [ "$rsx_e" = '{}' ] || rsx_bad="$rsx_bad scalar-entry=$rsx_k empty-root=$rsx_e"
 for rsx_f in rsk rse; do
