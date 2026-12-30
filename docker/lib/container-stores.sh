@@ -20,7 +20,9 @@
 # at a folder inside one (an image layer) reads that folder as usual. A store
 # reached through a symbolic link is listed at its real path inside the root;
 # one that leads out of the root, or that is the root, a top-level folder or
-# holds the root's package database, is not left out.
+# holds the root's package database, is not left out, nor a store of a home
+# folder whose real path leaves that home, nor a folder a link inside a store
+# leads to outside it (see container_stores_present).
 #
 # Sourced by entrypoint.sh, which works the list out once and exports it in
 # BOMLENS_CONTAINER_STORES_EXCLUDED (one relative path per line). The steps
@@ -129,17 +131,28 @@ _container_store_unsafe() {
     done <<< "$CONTAINER_STORE_PACKAGE_DBS"
 }
 
-# _container_store_graphroot <file> [home]: the graphroot a storage.conf
-# names; for a rootless one (with [home], the user's home as a path in the
-# root), its rootless_storage_path too, $HOME and ${HOME} expanded.
-_container_store_graphroot() {
-    local file="$1" home="${2:-}" keys="graphroot"
-    [ -z "$home" ] || keys="graphroot|rootless_storage_path"
-    sed -n -E 's/^[[:space:]]*('"$keys"')[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' "$file" 2>/dev/null \
-        | while IFS= read -r v; do
-            if [ -n "$home" ]; then v="${v//\$\{HOME\}/$home}"; v="${v//\$HOME/$home}"; fi
-            printf '%s\n' "$v"
-        done
+# _container_store_values <file> <keys>: the values a storage.conf gives the
+# keys (an extended regular expression of key names), one per line.
+_container_store_values() {
+    sed -n -E 's/^[[:space:]]*('"$2"')[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' "$1" 2>/dev/null
+}
+
+# _container_store_user_path <value> <home> <user> <uid>: a rootless storage
+# path with $HOME, $USER and $UID (also as ${...}) expanded for one user;
+# nothing, with a warning, when it needs a user or uid that is not known.
+_container_store_user_path() {
+    local v="$1" home="$2" user="$3" uid="$4"
+    v="${v//\$\{HOME\}/"$home"}"; v="${v//\$HOME/"$home"}"
+    case "$v" in
+        *'$USER'*|*'${USER}'*|*'$UID'*|*'${UID}'*)
+            if [ -z "$user" ] || [ -z "$uid" ]; then
+                echo "[WARN] the rootless storage path $1 for $home names a user or uid that /etc/passwd does not give for that home, so it is not looked at as a container store." >&2
+                return 0
+            fi
+            v="${v//\$\{USER\}/"$user"}"; v="${v//\$USER/"$user"}"
+            v="${v//\$\{UID\}/"$uid"}"; v="${v//\$UID/"$uid"}" ;;
+    esac
+    printf '%s\n' "$v"
 }
 
 # _container_store_conf <root> <relative path>: the real path of a
@@ -151,39 +164,70 @@ _container_store_conf() {
     [ -n "$real" ] && [ -f "$1/$real" ] && printf '%s\n' "$1/$real"
 }
 
-# _container_store_configured <root>: the stores the root's own configuration
-# moves elsewhere, as "<layout> <path>": Docker's data-root
-# (etc/docker/daemon.json), the graphroot of Podman and CRI-O
-# (etc/containers/storage.conf) and of rootless Podman
-# (home/*/.config/containers/storage.conf).
+# _container_store_homes <root>: the home folders in the root, as
+# "home/<name>" (dot-named ones too), one per line. A name with a line break
+# or a tab is skipped, with a warning: the lists are one path per line.
+_container_store_homes() {
+    local root="$1" homereal h name
+    homereal="$(_container_store_resolve "$root" home)" || return 0
+    [ -n "$homereal" ] && [ -d "$root/$homereal" ] || return 0
+    for h in "$root/$homereal"/* "$root/$homereal"/.[!.]* "$root/$homereal"/..?*; do
+        [ -e "$h" ] || [ -L "$h" ] || continue
+        name="${h##*/}"
+        case "$name" in
+            *$'\n'*|*$'\t'*)
+                echo "[WARN] a folder in /home is not looked at for container stores: its name holds a line break or a tab." >&2
+                continue ;;
+        esac
+        printf 'home/%s\n' "$name"
+    done
+}
+
+# _container_store_configured <root> <homes>: the stores the root's configuration
+# names, as "<layout> TAB <owner> TAB <path>" (see container_stores_present):
+# Docker's data-root (etc/docker/daemon.json), the graphroot of Podman and
+# CRI-O (etc/containers/storage.conf, or root's own
+# root/.config/containers/storage.conf), the system-wide
+# rootless_storage_path for each user, and the graphroot or
+# rootless_storage_path in a user's home/*/.config/containers/storage.conf.
+# What root or the system configuration names has no owner ("-"); what a
+# user's own file names is owned by that user's home.
 _container_store_configured() {
-    local root="$1" f v rel home homereal h
+    local root="$1" homes="$2" f v rel home sysrootless="" user uid
     f="$(_container_store_conf "$root" etc/docker/daemon.json)"
     if [ -n "$f" ] && command -v jq >/dev/null 2>&1; then
         v="$(jq -r '."data-root" // empty | strings' "$f" 2>/dev/null | head -1)"
         rel="$(_container_store_rel "$v" "data-root in /etc/docker/daemon.json")"
-        [ -z "$rel" ] || printf 'docker %s\n' "$rel"
+        [ -z "$rel" ] || printf 'docker\t-\t%s\n' "$rel"
     fi
-    f="$(_container_store_conf "$root" etc/containers/storage.conf)"
-    if [ -n "$f" ]; then
-        while IFS= read -r v; do
-            rel="$(_container_store_rel "$v" "graphroot in /etc/containers/storage.conf")"
-            [ -z "$rel" ] || printf 'containers %s\n' "$rel"
-        done < <(_container_store_graphroot "$f" | head -1)
-    fi
-    homereal="$(_container_store_resolve "$root" home)" || return 0
-    [ -n "$homereal" ] && [ -d "$root/$homereal" ] || return 0
-    for h in "$root/$homereal"/*; do
-        [ -e "$h" ] || [ -L "$h" ] || continue
-        case "${h##*/}" in *$'\n'*) continue ;; esac  # warned about by the caller's home loop
-        home="home/${h##*/}"
+    for v in etc/containers/storage.conf root/.config/containers/storage.conf; do
+        f="$(_container_store_conf "$root" "$v")"
+        [ -n "$f" ] || continue
+        rel="$(_container_store_rel "$(_container_store_values "$f" graphroot | head -1)" "graphroot in /$v")"
+        [ -z "$rel" ] || printf 'containers\t-\t%s\n' "$rel"
+        [ "$v" != etc/containers/storage.conf ] || sysrootless="$(_container_store_values "$f" rootless_storage_path | head -1)"
+    done
+    while IFS= read -r home; do
+        [ -n "$home" ] || continue
+        # The user that has this home in etc/passwd, for $USER and $UID.
+        user="" uid=""
+        f="$(_container_store_conf "$root" etc/passwd)"
+        if [ -n "$f" ]; then
+            IFS=: read -r user uid < <(awk -F: -v h="/$home" '$6 == h { print $1 ":" $3; exit }' "$f" 2>/dev/null)
+        fi
+        if [ -n "$sysrootless" ]; then
+            v="$(_container_store_user_path "$sysrootless" "/$home" "$user" "$uid")"
+            rel="$(_container_store_rel "$v" "rootless_storage_path in /etc/containers/storage.conf, for /$home")"
+            [ -z "$rel" ] || printf 'containers\t-\t%s\n' "$rel"
+        fi
         f="$(_container_store_conf "$root" "$home/.config/containers/storage.conf")"
         [ -n "$f" ] || continue
         while IFS= read -r v; do
-            rel="$(_container_store_rel "$v" "graphroot in /$home/.config/containers/storage.conf")"
-            [ -z "$rel" ] || printf 'containers %s\n' "$rel"
-        done < <(_container_store_graphroot "$f" "/$home")
-    done
+            v="$(_container_store_user_path "$v" "/$home" "$user" "$uid")"
+            rel="$(_container_store_rel "$v" "storage path in /$home/.config/containers/storage.conf")"
+            [ -z "$rel" ] || printf 'containers\t%s\t%s\n' "$home" "$rel"
+        done < <(_container_store_values "$f" 'graphroot|rootless_storage_path')
+    done <<< "$homes"
 }
 
 # _container_store_expand <root> <pattern>: the real paths (relative to
@@ -265,45 +309,51 @@ _container_store_content() {
 }
 
 # container_stores_present <root>: the stores under <root> that hold content
-# (see _container_store_content), one real path relative to <root> per
-# line, sorted. Each path is resolved inside <root> first
-# (_container_store_resolve), so a store reached through a link is listed at
-# the path syft reads it from. A path that climbs out of <root>, or one that
-# is the root, a top-level folder or holds the root's package database
-# (_container_store_unsafe), is not listed, with a warning on stderr.
+# (see _container_store_content), one real path relative to <root> per line,
+# sorted. Each path is resolved inside <root> first (_container_store_resolve),
+# so a store that is a link, or sits under one, is listed at the path syft
+# reads it from. Not listed, each with a warning on stderr:
+#   - a store whose path climbs out of <root> or loops;
+#   - one that is the root, a top-level folder or holds the root's package
+#     database (_container_store_unsafe);
+#   - a store of a user's home (a rootless store, or a storage path in the
+#     user's own storage.conf) whose real path is not inside that home.
+# A content folder that a link inside a store leads to elsewhere counts only
+# when it lies in another listed store; otherwise it is named in a warning and
+# read with the root, so a user cannot have a system folder left out.
 container_stores_present() {
-    local root="$1" line kind pattern rel real why content path
-    local -a paths
+    local root="$1" line kind pattern homes
     [ -n "$root" ] && [ -d "$root" ] || return 0
     # "/" (the host itself) becomes "", so "$root/$rel" is "/$rel".
     while [ "${root%/}" != "$root" ]; do root="${root%/}"; done
+    homes="$(_container_store_homes "$root")"
     {
         while IFS= read -r line; do
             kind="${line%% *}" pattern="${line#* }"
             [ -n "$pattern" ] || continue
             case "$pattern" in
-                *'*'*)
-                    # One "*" folder: its entries are listed from the real
-                    # folder before it, inside the tree.
-                    local head="${pattern%%\**}" tail="${pattern#*\*}" headreal d
-                    headreal="$(_container_store_resolve "$root" "${head%/}")" || continue
-                    [ -n "$headreal" ] && [ -d "$root/$headreal" ] || continue
-                    for d in "$root/$headreal"/*; do
-                        [ -e "$d" ] || [ -L "$d" ] || continue
-                        # The list is one path per line.
-                        case "${d##*/}" in *$'\n'*)
-                            echo "[WARN] /${head}... is not looked at as a container store: the folder name holds a line break." >&2
-                            continue ;;
-                        esac
-                        printf '%s %s\n' "$kind" "${head}${d##*/}$tail"
-                    done
+                home/'*'/*)
+                    local home
+                    while IFS= read -r home; do
+                        [ -n "$home" ] && printf '%s\t%s\t%s\n' "$kind" "$home" "$home/${pattern#home/\*/}"
+                    done <<< "$homes"
                     ;;
-                *) printf '%s %s\n' "$kind" "$pattern" ;;
+                *) printf '%s\t-\t%s\n' "$kind" "$pattern" ;;
             esac
         done <<< "$CONTAINER_STORE_PATHS"
-        _container_store_configured "$root"
-    } | while IFS= read -r line; do
-        kind="${line%% *}" rel="${line#* }"
+        _container_store_configured "$root" "$homes"
+    } | _container_store_check "$root" | _container_store_accept | _container_store_outermost
+}
+
+# _container_store_check <root>: reads "<layout> TAB <owner> TAB <path>" lines
+# and writes, for each store that may be left out, "S TAB <path> TAB <real
+# path> TAB <1 when it holds content of its own>", and for each content folder
+# a link in it leads to outside it, "C TAB <path> TAB <real path> TAB <that
+# folder>". Warns about the stores it refuses.
+_container_store_check() {
+    local root="$1" kind owner rel real ownerreal why content path inside
+    local -a outside
+    while IFS=$'\t' read -r kind owner rel; do
         [ -n "$rel" ] || continue
         # Only a link fails here: one that climbs out of the root or loops.
         if ! real="$(_container_store_resolve "$root" "$rel")"; then
@@ -311,23 +361,58 @@ container_stores_present() {
             continue
         fi
         [ -d "$root/$real" ] || continue
-        content="$(_container_store_content "$root" "$real" "$kind")"
-        [ -n "$content" ] || continue
-        # The store, and the content folders a link inside it leads to
-        # elsewhere in the root.
-        paths=("$real")
-        while IFS= read -r path; do
-            case "$path/" in "$real/"*) ;; *) paths+=("$path") ;; esac
-        done <<< "$content"
-        for path in "${paths[@]}"; do
-            why="$(_container_store_unsafe "$path")"
-            if [ -n "$why" ]; then
-                echo "[WARN] container store /$rel is not left out: /$path: $why." >&2
+        if [ "$owner" != - ]; then
+            ownerreal="$(_container_store_resolve "$root" "$owner")" || ownerreal=""
+            # Inside the home, not the home itself; never for an empty home.
+            case "$real/" in "$ownerreal"/?*) ;; *) ownerreal="" ;; esac
+            if [ -z "$ownerreal" ]; then
+                echo "[WARN] container store /$rel is not left out: its real path /$real is not inside /$owner." >&2
                 continue
             fi
-            printf '%s\n' "$path"
+        fi
+        content="$(_container_store_content "$root" "$real" "$kind")"
+        [ -n "$content" ] || continue
+        why="$(_container_store_unsafe "$real")"
+        if [ -n "$why" ]; then
+            echo "[WARN] container store /$rel is not left out: /$real: $why." >&2
+            continue
+        fi
+        inside=0 outside=()
+        while IFS= read -r path; do
+            case "$path/" in "$real/"*) inside=1 ;; *) outside+=("$path") ;; esac
+        done <<< "$content"
+        printf 'S\t%s\t%s\t%s\n' "$rel" "$real" "$inside"
+        for path in "${outside[@]}"; do printf 'C\t%s\t%s\t%s\n' "$rel" "$real" "$path"; done
+    done
+}
+
+# _container_store_accept: reads _container_store_check's lines and writes the
+# real path of each store left out: one that holds content of its own, or
+# whose content a link leads to inside another such store. Every other
+# content folder a link leads to is named in a warning and not left out.
+_container_store_accept() {
+    local tag rel real val a ok
+    local -a s_rel=() s_real=() s_own=() c_rel=() c_real=() c_path=() accepted=()
+    while IFS=$'\t' read -r tag rel real val; do
+        case "$tag" in
+            S) s_rel+=("$rel") s_real+=("$real") s_own+=("$val") ;;
+            C) c_rel+=("$rel") c_real+=("$real") c_path+=("$val") ;;
+        esac
+    done
+    local i j
+    for i in "${!s_real[@]}"; do [ "${s_own[$i]}" = 1 ] && accepted+=("${s_real[$i]}"); done
+    for j in "${!c_path[@]}"; do
+        ok=0
+        for a in "${accepted[@]}"; do
+            case "${c_path[$j]}/" in "$a/"*) ok=1; break ;; esac
         done
-    done | _container_store_outermost
+        if [ "$ok" = 1 ]; then
+            accepted+=("${c_real[$j]}")
+        else
+            echo "[WARN] /${c_path[$j]} is not left out: a link in container store /${c_rel[$j]} leads there, outside the store." >&2
+        fi
+    done
+    [ "${#accepted[@]}" -eq 0 ] || printf '%s\n' "${accepted[@]}"
 }
 
 # _container_store_outermost: the paths on stdin, sorted, once each, without

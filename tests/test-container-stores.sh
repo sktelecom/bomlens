@@ -145,8 +145,10 @@ ln -s ../../mnt/disk/docker "$R7/var/lib/docker"
 ln -s /srv/c "$R7/var/lib/containers/storage"
 mkdir -p "$R7/mnt/big/docker/overlay2/l1" "$R7/etc/docker"; ln -s /mnt/big "$R7/data"
 printf '{"data-root": "/data/docker"}\n' > "$R7/etc/docker/daemon.json"
-check "a store behind a link, a link inside a store and a data-root under a linked folder: their real paths" \
-    "$(container_stores_present "$R7" 2>/dev/null | paste -sd' ' -)" "mnt/big/docker mnt/disk/docker srv/c/overlay var/lib/containers"
+check "a store behind a link and a data-root under a linked folder: their real paths" \
+    "$(container_stores_present "$R7" 2>"$WORK/r7.err" | paste -sd' ' -)" "mnt/big/docker mnt/disk/docker"
+grep -q '^\[WARN\] /srv/c/overlay is not left out: a link in container store /var/lib/containers leads there, outside the store' "$WORK/r7.err" \
+    && pass "  ...and a link inside a store that leads elsewhere is not followed, with a warning" || fail "r7 warning: $(cat "$WORK/r7.err")"
 R8="$WORK/climb"; mkdir -p "$R8/var/lib"; ln -s ../../../../../x "$R8/var/lib/docker"
 got="$(container_stores_present "$R8" 2>"$WORK/climb.err")"
 check "a store whose link climbs out of the root is not listed" "$got" ""
@@ -180,12 +182,50 @@ mkdir -p "$R12/var/lib/dpkg" "$R12/var/lib/overlay/q"
 got="$(container_stores_present "$R12" 2>"$WORK/rke2.err" | paste -sd' ' -)"
 check "RKE2's containerd and a rootless graphroot from the user's storage.conf" "$got" \
     "home/bob/podman-store var/lib/rancher/rke2/agent/containerd"
-grep -q "^\[WARN\] container store /var/lib is not left out: /var/lib: it holds the root's package database" "$WORK/rke2.err" \
-    && pass "  ...and a rootless graphroot that holds the package database is refused" || fail "rootless unsafe: $(cat "$WORK/rke2.err")"
+grep -q "^\[WARN\] container store /var/lib is not left out: its real path /var/lib is not inside /home/eve" "$WORK/rke2.err" \
+    && pass "  ...and a graphroot in a user's storage.conf outside that home is refused" || fail "rootless outside home: $(cat "$WORK/rke2.err")"
 # A home folder whose name holds a line break is skipped, with a warning.
 R14="$WORK/newline"; mkdir -p "$R14/home/$(printf 'a\nb')/.local/share/containers/storage/overlay/x"
 check "a home folder with a line break in its name is skipped" "$(container_stores_present "$R14" 2>"$WORK/nl.err")" ""
-grep -q 'the folder name holds a line break' "$WORK/nl.err" && pass "  ...with a warning" || fail "newline warning: $(cat "$WORK/nl.err")"
+[ "$(grep -c 'its name holds a line break or a tab' "$WORK/nl.err")" = 1 ] && pass "  ...with one warning" || fail "newline warning: $(cat "$WORK/nl.err")"
+# A home's owner cannot have a system folder left out: a graphroot of their
+# own whose layers link to /usr/local/lib/python3/dist-packages, a rootless
+# store whose overlay links to /opt/vendor, and a rootless store that is a link
+# out of the home.
+R15="$WORK/probes"; mkdir -p "$R15/usr/local/lib/python3/dist-packages/requests" "$R15/opt/vendor/app" \
+    "$R15/home/mallory/.config/containers" "$R15/home/mallory/s" \
+    "$R15/home/mallory/.local/share/containers/storage" "$R15/home/trent/.local/share" "$R15/srv/x/storage/overlay/q"
+printf '[storage]\ngraphroot = "$HOME/s"\n' > "$R15/home/mallory/.config/containers/storage.conf"
+ln -s /usr/local/lib/python3/dist-packages "$R15/home/mallory/s/overlay"
+ln -s /opt/vendor "$R15/home/mallory/.local/share/containers/storage/overlay"
+ln -s /srv/x "$R15/home/trent/.local/share/containers"
+got="$(container_stores_present "$R15" 2>"$WORK/probes.err")"
+check "links out of a home's stores leave no system folder out" "$got" ""
+grep -q '^\[WARN\] /usr/local/lib/python3/dist-packages is not left out: a link in container store /home/mallory/s leads there' "$WORK/probes.err" \
+    && grep -q '^\[WARN\] /opt/vendor is not left out: a link in container store /home/mallory/.local/share/containers leads there' "$WORK/probes.err" \
+    && grep -q '^\[WARN\] container store /home/trent/.local/share/containers is not left out: its real path /srv/x is not inside /home/trent' "$WORK/probes.err" \
+    && pass "  ...each named in a warning" || fail "probe warnings: $(cat "$WORK/probes.err")"
+# A link inside a store into another listed store still counts.
+R16="$WORK/cross"; mkdir -p "$R16/var/lib/docker/overlay2/a" "$R16/var/lib/docker/blobs/sha256" "$R16/var/lib/containerd/io.containerd.content.v1.content"
+: > "$R16/var/lib/docker/blobs/sha256/beef"
+ln -s /var/lib/docker/blobs "$R16/var/lib/containerd/io.containerd.content.v1.content/blobs"
+check "a link inside a store into another listed store counts" "$(container_stores_present "$R16" 2>/dev/null | paste -sd' ' -)" \
+    "var/lib/containerd var/lib/docker"
+# Rootless paths: a home named with "&", $USER and $UID from etc/passwd in the
+# system-wide rootless_storage_path, root's own storage.conf and a dot-named
+# home.
+R17="$WORK/rootless"; mkdir -p "$R17/etc/containers" "$R17/root/.config/containers" "$R17/srv/rootpod/overlay/r" \
+    "$R17/home/a&b/.config/containers" "$R17/home/a&b/st/overlay/s" "$R17/home/bob" "$R17/home/nobody-known" \
+    "$R17/var/lib/rootless/bob/1001/overlay/t" "$R17/home/.hidden/.local/share/containers/storage/overlay/u"
+printf '[storage]\nrootless_storage_path = "/var/lib/rootless/$USER/${UID}"\n' > "$R17/etc/containers/storage.conf"
+printf '[storage]\ngraphroot = "/srv/rootpod"\n' > "$R17/root/.config/containers/storage.conf"
+printf '[storage]\nrootless_storage_path = "$HOME/st"\n' > "$R17/home/a&b/.config/containers/storage.conf"
+printf 'root:x:0:0::/root:/bin/sh\nbob:x:1001:1001::/home/bob:/bin/sh\n' > "$R17/etc/passwd"
+got="$(container_stores_present "$R17" 2>"$WORK/rootless.err" | paste -sd' ' -)"
+check "rootless paths: a home with &, \$USER and \$UID, root's storage.conf and a dot-named home" "$got" \
+    "home/.hidden/.local/share/containers home/a&b/st srv/rootpod var/lib/rootless/bob/1001"
+grep -q '^\[WARN\] the rootless storage path /var/lib/rootless/\$USER/\${UID} for /home/nobody-known names a user or uid' "$WORK/rootless.err" \
+    && pass "  ...and a home with no passwd entry is warned about" || fail "rootless warnings: $(cat "$WORK/rootless.err")"
 # A graphroot inside a store already listed is not listed again.
 R13="$WORK/nested"; mkdir -p "$R13/etc/containers" "$R13/var/lib/containers/storage/overlay/a"
 printf '[storage]\ngraphroot = "/var/lib/containers/storage"\n' > "$R13/etc/containers/storage.conf"
@@ -209,14 +249,17 @@ for g in var/lib/lxd var/lib/incus var/snap/lxd/common/lxd; do
 done
 mkdir -p "$R10/var/lib/buildkit/runc-overlayfs/snapshots/snapshots" "$R10/var/lib/buildkit/runc-overlayfs/content/ingest"
 : > "$R10/var/lib/buildkit/runc-overlayfs/snapshots/metadata_v2.db"; : > "$R10/var/lib/buildkit/cache.db"
-mkdir -p "$R10/var/snap/microk8s/common/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots"
-check "LXD, Incus, buildkit and MicroK8s with no instance, snapshot or layer are not listed" "$(container_stores_present "$R10")" ""
+mkdir -p "$R10/var/snap/microk8s/common/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots" \
+    "$R10/var/lib/rancher/rke2/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots" \
+    "$R10/var/lib/rancher/rke2/agent/containerd/io.containerd.content.v1.content/ingest"
+check "LXD, Incus, buildkit, MicroK8s and RKE2 with no instance, snapshot or layer are not listed" "$(container_stores_present "$R10")" ""
 mkdir -p "$R10/var/lib/lxd/storage-pools/default/containers/web1/rootfs" "$R10/var/lib/incus/virtual-machines/vm1" \
     "$R10/var/lib/buildkit/runc-overlayfs/snapshots/snapshots/7" \
-    "$R10/var/snap/microk8s/common/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/3"
+    "$R10/var/snap/microk8s/common/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/3" \
+    "$R10/var/lib/rancher/rke2/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/9"
 ln -s ../storage-pools/default/containers/web1 "$R10/var/snap/lxd/common/lxd/containers/web1"
 check "an instance, a snapshot or a layer lists them" "$(container_stores_present "$R10" | paste -sd' ' -)" \
-    "var/lib/buildkit var/lib/incus var/lib/lxd var/snap/lxd/common/lxd var/snap/microk8s/common/var/lib/containerd"
+    "var/lib/buildkit var/lib/incus var/lib/lxd var/lib/rancher/rke2/agent/containerd var/snap/lxd/common/lxd var/snap/microk8s/common/var/lib/containerd"
 check "glob characters are quoted for syft" \
     "$(BOMLENS_CONTAINER_STORES_EXCLUDED=$'srv/dock[1]\nvar/lib/docker' container_store_syft_args | paste -sd' ' -)" \
     '--exclude ./srv/dock\[1\]/** --exclude ./var/lib/docker/**'
@@ -360,7 +403,7 @@ D="$WORK/run-none"; run_rootfs "$D" "$R4"
 
 # The opt-out takes true and yes too, in any case.
 D="$WORK/run-include-yes"; run_rootfs "$D" "$R" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=Yes
-[ -z "$(prop "$D")" ] && grep -q '^\[WARN\] container stores read as part of this root filesystem' "$D.log" \
+[ -z "$(prop "$D")" ] && grep -q '^\[WARN\] container stores read as part of this root filesystem (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=Yes)' "$D.log" \
     && pass "BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=Yes reads the stores" \
     || fail "opt-out yes: $(prop "$D")" "$(grep 'container stores' "$D.log")"
 D="$WORK/run-include-no"; run_rootfs "$D" "$R" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=0
@@ -471,9 +514,12 @@ if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     # (syft reads a package.json alone only in an image).
     check "real syft, opt-out: the stores are read" "$got" \
         "ctrd-busybox ctrd-musl docker-one docker-three docker-two host-alpha host-beta lxc-one podman-x podman-y rootless-one"
-    check "real syft, stores behind links: only the root's packages" "$(real "$RL" "")" "host-alpha"
+    # The Podman store's own link to /srv/c leads out of the store, so /srv/c is
+# read with the root.
+check "real syft, stores behind links: the root's packages and the one a link inside a store leads to" \
+    "$(real "$RL" "" 2>/dev/null)" "host-alpha linked-podman"
     check "real syft, stores behind links, opt-out: the stores are read" \
-        "$(real "$RL" "" -e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1)" "host-alpha linked-dataroot linked-docker linked-podman"
+        "$(real "$RL" "" -e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 2>/dev/null)" "host-alpha linked-dataroot linked-docker linked-podman"
     # The real Trivy takes a quoted --skip-dirs value with a comma and a glob
     # character in it as one path.
     RT="$WORK/real-trivy"; mkdir -p "$RT/usr/lib/node_modules/host-lib" "$RT/srv/a,b[1]/app/node_modules/comma-lib"
