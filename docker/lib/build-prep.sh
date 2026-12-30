@@ -10590,12 +10590,15 @@ if (!declared) {
   if (m && VALID.test(m[1])) declared = m[1];
 }
 if (!declared) {
-  // The name= argument of the setup( call itself: comments and strings are
+  // The name= argument of a setup( call itself: comments and strings are
   // skipped, and a name= inside a nested call (Extension(name=...)) is not
-  // the project's. A name that is not a string literal (name=NAME) is not read.
+  // the project's. A name that is not a string literal (name=NAME) is not
+  // read. Every setup( call is looked at, the first with a literal name=
+  // taken, so an earlier x.setup() does not end the search; a def setup( is
+  // a definition, not a call.
   const setupName = (t) => {
     const isId = (c) => c !== undefined && /[A-Za-z0-9_]/.test(c);
-    let i = 0, depth = 0, inSetup = false;
+    let i = 0, depth = 0, inSetup = false, lastWord = "";
     while (i < t.length) {
       const c = t[i];
       if (c === "#") { while (i < t.length && t[i] !== "\n") i++; continue; }
@@ -10615,7 +10618,9 @@ if (!declared) {
         while (isId(t[j])) j++;
         const word = t.slice(i, j);
         let k = j;
-        if (!inSetup && word === "setup") {
+        const prev = lastWord;
+        lastWord = word;
+        if (!inSetup && word === "setup" && prev !== "def") {
           while (k < t.length && /\s/.test(t[k])) k++;
           if (t[k] === "(") { inSetup = true; depth = 1; i = k + 1; continue; }
         } else if (inSetup && depth === 1 && word === "name" && t[i - 1] !== ".") {
@@ -10624,10 +10629,14 @@ if (!declared) {
             k++;
             while (k < t.length && /\s/.test(t[k])) k++;
             const q = t[k];
-            if ((q !== '"' && q !== "'") || t.startsWith(q.repeat(3), k)) return "";
-            const e = t.indexOf(q, k + 1);
-            const nl = t.indexOf("\n", k + 1);
-            return (e < 0 || (nl >= 0 && nl < e)) ? "" : t.slice(k + 1, e);
+            if ((q === '"' || q === "'") && !t.startsWith(q.repeat(3), k)) {
+              const e = t.indexOf(q, k + 1);
+              const nl = t.indexOf("\n", k + 1);
+              if (e >= 0 && (nl < 0 || e < nl)) return t.slice(k + 1, e);
+            }
+            // Not a literal: this call names nothing, the next one may.
+            i = k;
+            continue;
           }
         }
         i = j;
@@ -10635,7 +10644,7 @@ if (!declared) {
       }
       if (inSetup) {
         if (c === "(" || c === "[" || c === "{") depth++;
-        else if (c === ")" || c === "]" || c === "}") { depth--; if (depth === 0) return ""; }
+        else if (c === ")" || c === "]" || c === "}") { depth--; if (depth === 0) inSetup = false; }
       }
       i++;
     }

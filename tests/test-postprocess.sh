@@ -13906,6 +13906,15 @@ if command -v node >/dev/null 2>&1; then
     [ "$_pn_f" = "app-python pkg:pypi/app-python@latest" ] && [ "$_pn_g" = "real pkg:pypi/real@latest" ] \
         && pass "setup.py: the name= of a nested Extension( is not taken" \
         || fail "setup.py Extension name: '$_pn_f' '$_pn_g'"
+    # An earlier def setup( or x.setup() does not end the search: the first
+    # setup( call with a literal name= names the project.
+    pn_tree app
+    printf 'from setuptools import setup\ndef setup(app):\n    return app\nclass Docs:\n    def run(self):\n        self.setup()\nsetup(name="real")\n' \
+        > "$PN_ROOT/app/app-python/setup.py"
+    _pn_h=$(pn_project app setuppy-def)
+    [ "$_pn_h" = "real pkg:pypi/real@latest" ] \
+        && pass "setup.py: a def setup( or an earlier x.setup() does not hide a later setup(name=...)" \
+        || fail "setup.py later setup( call: '$_pn_h'"
     # A setup.cfg that is a symbolic link is not read.
     pn_tree app
     printf '[metadata]\nname = leaked\n' > "$PN_ROOT/outside-setup.cfg"
