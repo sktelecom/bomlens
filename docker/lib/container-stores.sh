@@ -11,7 +11,8 @@
 # kubelet, and the guest systems of LXC, LXD, Incus and systemd-nspawn. Each
 # one carries its own package databases. Read as part of the root, their
 # packages were listed as the root's own, under the root's distro. A ROOTFS
-# scan leaves them out (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 reads them),
+# scan leaves them out (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1, true or yes
+# reads them, container_stores_included),
 # says so in a warning and records them in the SBOM as
 # bomlens:excluded-container-stores.
 #
@@ -44,6 +45,7 @@ lxd var/lib/incus
 any var/lib/machines
 buildkit var/lib/buildkit
 containerd var/lib/rancher/k3s/agent/containerd
+containerd var/lib/rancher/rke2/agent/containerd
 containerd var/snap/microk8s/common/var/lib/containerd
 lxd var/snap/lxd/common/lxd
 docker var/snap/docker/common/var-lib-docker
@@ -58,14 +60,22 @@ var/lib/rpm
 lib/apk
 usr/lib/sysimage/rpm"
 
-# _container_store_rel <absolute path>: the path relative to the root, or
-# nothing for a path that is not a plain absolute one.
+# _container_store_rel <absolute path> <what it is>: the path relative to the
+# root. Nothing for an empty path; nothing, with a warning naming <what it
+# is>, for one that is not a plain absolute path below the root (relative,
+# "/", or with "." or ".." parts).
 _container_store_rel() {
-    local p="$1"
-    case "$p" in /*) ;; *) return 0 ;; esac
-    case "/$p/" in */../*|*/./*) return 0 ;; esac
-    p="$(printf '%s' "$p" | sed -e 's#//*#/#g' -e 's#^/##' -e 's#/$##')"
+    local p="$1" what="$2"
     [ -n "$p" ] || return 0
+    case "$p" in
+        /*) case "$p/" in */../*|*/./*) p="" ;; esac ;;
+        *) p="" ;;
+    esac
+    [ -z "$p" ] || p="$(printf '%s' "$p" | sed -e 's#//*#/#g' -e 's#^/##' -e 's#/$##')"
+    if [ -z "$p" ]; then
+        echo "[WARN] the $what ($1) is not a plain absolute path below the root, so it is not looked at as a container store." >&2
+        return 0
+    fi
     printf '%s\n' "$p"
 }
 
@@ -119,23 +129,61 @@ _container_store_unsafe() {
     done <<< "$CONTAINER_STORE_PACKAGE_DBS"
 }
 
+# _container_store_graphroot <file> [home]: the graphroot a storage.conf
+# names; for a rootless one (with [home], the user's home as a path in the
+# root), its rootless_storage_path too, $HOME and ${HOME} expanded.
+_container_store_graphroot() {
+    local file="$1" home="${2:-}" keys="graphroot"
+    [ -z "$home" ] || keys="graphroot|rootless_storage_path"
+    sed -n -E 's/^[[:space:]]*('"$keys"')[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' "$file" 2>/dev/null \
+        | while IFS= read -r v; do
+            if [ -n "$home" ]; then v="${v//\$\{HOME\}/$home}"; v="${v//\$HOME/$home}"; fi
+            printf '%s\n' "$v"
+        done
+}
+
+# _container_store_conf <root> <relative path>: the real path of a
+# configuration file inside the root (see _container_store_resolve), or
+# nothing when there is no such file.
+_container_store_conf() {
+    local real
+    real="$(_container_store_resolve "$1" "$2")" || return 0
+    [ -n "$real" ] && [ -f "$1/$real" ] && printf '%s\n' "$1/$real"
+}
+
 # _container_store_configured <root>: the stores the root's own configuration
-# moves elsewhere, as "<layout> <path> <file>": Docker's data-root
-# (etc/docker/daemon.json) and the graphroot of Podman and CRI-O
-# (etc/containers/storage.conf).
+# moves elsewhere, as "<layout> <path>": Docker's data-root
+# (etc/docker/daemon.json), the graphroot of Podman and CRI-O
+# (etc/containers/storage.conf) and of rootless Podman
+# (home/*/.config/containers/storage.conf).
 _container_store_configured() {
-    local root="$1" v rel
-    if [ -f "$root/etc/docker/daemon.json" ] && command -v jq >/dev/null 2>&1; then
-        v="$(jq -r '."data-root" // empty | strings' "$root/etc/docker/daemon.json" 2>/dev/null | head -1)"
-        rel="$(_container_store_rel "$v")"
+    local root="$1" f v rel home homereal h
+    f="$(_container_store_conf "$root" etc/docker/daemon.json)"
+    if [ -n "$f" ] && command -v jq >/dev/null 2>&1; then
+        v="$(jq -r '."data-root" // empty | strings' "$f" 2>/dev/null | head -1)"
+        rel="$(_container_store_rel "$v" "data-root in /etc/docker/daemon.json")"
         [ -z "$rel" ] || printf 'docker %s\n' "$rel"
     fi
-    if [ -f "$root/etc/containers/storage.conf" ]; then
-        v="$(sed -n 's/^[[:space:]]*graphroot[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
-            "$root/etc/containers/storage.conf" 2>/dev/null | head -1)"
-        rel="$(_container_store_rel "$v")"
-        [ -z "$rel" ] || printf 'containers %s\n' "$rel"
+    f="$(_container_store_conf "$root" etc/containers/storage.conf)"
+    if [ -n "$f" ]; then
+        while IFS= read -r v; do
+            rel="$(_container_store_rel "$v" "graphroot in /etc/containers/storage.conf")"
+            [ -z "$rel" ] || printf 'containers %s\n' "$rel"
+        done < <(_container_store_graphroot "$f" | head -1)
     fi
+    homereal="$(_container_store_resolve "$root" home)" || return 0
+    [ -n "$homereal" ] && [ -d "$root/$homereal" ] || return 0
+    for h in "$root/$homereal"/*; do
+        [ -e "$h" ] || [ -L "$h" ] || continue
+        case "${h##*/}" in *$'\n'*) continue ;; esac  # warned about by the caller's home loop
+        home="home/${h##*/}"
+        f="$(_container_store_conf "$root" "$home/.config/containers/storage.conf")"
+        [ -n "$f" ] || continue
+        while IFS= read -r v; do
+            rel="$(_container_store_rel "$v" "graphroot in /$home/.config/containers/storage.conf")"
+            [ -z "$rel" ] || printf 'containers %s\n' "$rel"
+        done < <(_container_store_graphroot "$f" "/$home")
+    done
 }
 
 # _container_store_expand <root> <pattern>: the real paths (relative to
@@ -224,9 +272,11 @@ _container_store_content() {
 # is the root, a top-level folder or holds the root's package database
 # (_container_store_unsafe), is not listed, with a warning on stderr.
 container_stores_present() {
-    local root="${1%/}" line kind pattern rel real why content path
+    local root="$1" line kind pattern rel real why content path
     local -a paths
     [ -n "$root" ] && [ -d "$root" ] || return 0
+    # "/" (the host itself) becomes "", so "$root/$rel" is "/$rel".
+    while [ "${root%/}" != "$root" ]; do root="${root%/}"; done
     {
         while IFS= read -r line; do
             kind="${line%% *}" pattern="${line#* }"
@@ -240,6 +290,11 @@ container_stores_present() {
                     [ -n "$headreal" ] && [ -d "$root/$headreal" ] || continue
                     for d in "$root/$headreal"/*; do
                         [ -e "$d" ] || [ -L "$d" ] || continue
+                        # The list is one path per line.
+                        case "${d##*/}" in *$'\n'*)
+                            echo "[WARN] /${head}... is not looked at as a container store: the folder name holds a line break." >&2
+                            continue ;;
+                        esac
                         printf '%s %s\n' "$kind" "${head}${d##*/}$tail"
                     done
                     ;;
@@ -272,7 +327,29 @@ container_stores_present() {
             fi
             printf '%s\n' "$path"
         done
-    done | LC_ALL=C sort -u
+    done | _container_store_outermost
+}
+
+# _container_store_outermost: the paths on stdin, sorted, once each, without
+# those inside another one listed (a graphroot inside var/lib/containers).
+_container_store_outermost() {
+    LC_ALL=C sort -u | awk '{ p[NR] = $0 } END {
+        for (i = 1; i <= NR; i++) {
+            inside = 0
+            for (j = 1; j <= NR; j++)
+                if (j != i && index(p[i], p[j] "/") == 1) { inside = 1; break }
+            if (!inside) print p[i]
+        }
+    }' | LC_ALL=C sort
+}
+
+# container_stores_included: true when BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES
+# asks to read the stores as part of the root (1, true or yes, in any case).
+container_stores_included() {
+    case "$(printf '%s' "${BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes) return 0 ;;
+    esac
+    return 1
 }
 
 # container_store_glob_escape <text>: <text> as a glob that matches only itself
@@ -294,19 +371,17 @@ container_store_syft_args() {
 
 # container_store_trivy_args <target>: Trivy --skip-dirs arguments, given under
 # the target as the proc/sys/dev/run ones are, one per line. Trivy reads a
-# --skip-dirs value as comma-separated values with no escape for a comma, so a
-# store whose path holds a comma is left to Trivy, with a warning; syft and the
-# other steps still leave it out.
+# --skip-dirs value as comma-separated values in CSV form, so a path with a
+# comma or a double quote in it is given as one quoted CSV field ("a,b", a
+# quote doubled), around the glob escape.
 container_store_trivy_args() {
-    local target="${1%/}" rel
+    local target="$1" rel v
+    while [ "${target%/}" != "$target" ]; do target="${target%/}"; done
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
-        case "$rel" in
-            *,*)
-                echo "[WARN] Trivy reads container store /$rel for package licenses: its path holds a comma, which Trivy's --skip-dirs cannot take." >&2
-                continue ;;
-        esac
-        printf '%s\n' --skip-dirs "$(container_store_glob_escape "$target/$rel")"
+        v="$(container_store_glob_escape "$target/$rel")"
+        case "$v" in *[,\"]*) v="\"${v//\"/\"\"}\"" ;; esac
+        printf '%s\n' --skip-dirs "$v"
     done <<< "${BOMLENS_CONTAINER_STORES_EXCLUDED:-}"
 }
 

@@ -121,7 +121,22 @@ check "a layer under a configured graphroot lists it" "$(container_stores_presen
 # A data-root outside a plain absolute path is ignored.
 R2="$WORK/root2"; mkdir -p "$R2/etc/docker" "$R2/x"; : > "$R2/x/f"
 printf '{"data-root": "../x"}\n' > "$R2/etc/docker/daemon.json"
-check "a relative or climbing data-root is not followed" "$(container_stores_present "$R2")" ""
+check "a relative or climbing data-root is not followed" "$(container_stores_present "$R2" 2>"$WORK/r2.err")" ""
+grep -q '^\[WARN\] the data-root in /etc/docker/daemon.json (\.\./x) is not a plain absolute path' "$WORK/r2.err" \
+    && pass "  ...with a warning" || fail "relative data-root warning: $(cat "$WORK/r2.err")"
+printf '{"data-root": "/"}\n' > "$R2/etc/docker/daemon.json"
+check "a data-root of / is not followed" "$(container_stores_present "$R2" 2>"$WORK/r2.err")" ""
+grep -q '^\[WARN\] the data-root in /etc/docker/daemon.json (/) is not a plain absolute path' "$WORK/r2.err" \
+    && pass "  ...with a warning" || fail "data-root / warning: $(cat "$WORK/r2.err")"
+printf '{"data-root": "/srv/./x"}\n' > "$R2/etc/docker/daemon.json"
+container_stores_present "$R2" 2>"$WORK/r2.err" >/dev/null
+grep -q '(/srv/\./x) is not a plain absolute path' "$WORK/r2.err" && pass "a data-root with a . part is refused with a warning" \
+    || fail "data-root . warning: $(cat "$WORK/r2.err")"
+check "a root given with trailing slashes lists the same stores" \
+    "$(container_stores_present "$R//" | paste -sd' ' -)" "$(container_stores_present "$R" | paste -sd' ' -)"
+# The host itself, "/": the paths stay relative, none starts with "/".
+if container_stores_present / 2>/dev/null | grep -q '^/'; then fail "the target / gives paths starting with /"
+else pass "the target / gives paths relative to it"; fi
 
 # Links: a store is listed at the real path syft reads it from, resolved
 # inside the root (an absolute target taken under the root).
@@ -137,6 +152,44 @@ got="$(container_stores_present "$R8" 2>"$WORK/climb.err")"
 check "a store whose link climbs out of the root is not listed" "$got" ""
 grep -q '^\[WARN\] container store /var/lib/docker is not left out: a link on its path leads outside' "$WORK/climb.err" \
     && pass "  ...with a warning" || fail "climb warning: $(cat "$WORK/climb.err")"
+# A link loop, a link to "/" and a chain of 41 links.
+R11="$WORK/loops"; mkdir -p "$R11/var/lib" "$R11/overlay2/x"
+ln -s containerd2 "$R11/var/lib/containerd"; ln -s containerd "$R11/var/lib/containerd2"
+ln -s / "$R11/var/lib/docker"
+# var/lib/containers -> /chain/l1 -> ... -> /chain/l40 -> /chain/end: 41 links
+# on the way, one more than the system follows.
+mkdir -p "$R11/chain/end/overlay/y"
+ln -s /chain/end "$R11/chain/l40"
+for i in $(seq 39 -1 1); do ln -s "l$((i + 1))" "$R11/chain/l$i"; done
+ln -s /chain/l1 "$R11/var/lib/containers"
+got="$(container_stores_present "$R11" 2>"$WORK/loops.err")"
+check "a link loop, a link to / and a chain of 41 links list nothing" "$got" ""
+grep -q '^\[WARN\] container store /var/lib/containerd is not left out: a link on its path leads outside the scanned root or loops' "$WORK/loops.err" \
+    && grep -q '^\[WARN\] container store /var/lib/docker is not left out: /: it is the root itself' "$WORK/loops.err" \
+    && grep -q '^\[WARN\] container store /var/lib/containers is not left out: a link on its path leads outside' "$WORK/loops.err" \
+    && pass "  ...each with a warning" || fail "loop warnings: $(cat "$WORK/loops.err")"
+rm "$R11/var/lib/containers"; ln -s /chain/l2 "$R11/var/lib/containers"
+check "  ...while a chain of 40 links is followed" "$(container_stores_present "$R11" 2>/dev/null)" "chain/end"
+# RKE2's containerd and a rootless Podman graphroot in the user's storage.conf.
+R12="$WORK/rke2"; mkdir -p "$R12/var/lib/rancher/rke2/agent/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/1" \
+    "$R12/home/bob/.config/containers" "$R12/home/bob/podman-store/overlay/z" "$R12/home/eve/.config/containers"
+printf '[storage]\ndriver = "overlay"\n[storage.options]\nrootless_storage_path = "$HOME/podman-store"\n' \
+    > "$R12/home/bob/.config/containers/storage.conf"
+printf '[storage]\ngraphroot = "/var/lib"\n' > "$R12/home/eve/.config/containers/storage.conf"
+mkdir -p "$R12/var/lib/dpkg" "$R12/var/lib/overlay/q"
+got="$(container_stores_present "$R12" 2>"$WORK/rke2.err" | paste -sd' ' -)"
+check "RKE2's containerd and a rootless graphroot from the user's storage.conf" "$got" \
+    "home/bob/podman-store var/lib/rancher/rke2/agent/containerd"
+grep -q "^\[WARN\] container store /var/lib is not left out: /var/lib: it holds the root's package database" "$WORK/rke2.err" \
+    && pass "  ...and a rootless graphroot that holds the package database is refused" || fail "rootless unsafe: $(cat "$WORK/rke2.err")"
+# A home folder whose name holds a line break is skipped, with a warning.
+R14="$WORK/newline"; mkdir -p "$R14/home/$(printf 'a\nb')/.local/share/containers/storage/overlay/x"
+check "a home folder with a line break in its name is skipped" "$(container_stores_present "$R14" 2>"$WORK/nl.err")" ""
+grep -q 'the folder name holds a line break' "$WORK/nl.err" && pass "  ...with a warning" || fail "newline warning: $(cat "$WORK/nl.err")"
+# A graphroot inside a store already listed is not listed again.
+R13="$WORK/nested"; mkdir -p "$R13/etc/containers" "$R13/var/lib/containers/storage/overlay/a"
+printf '[storage]\ngraphroot = "/var/lib/containers/storage"\n' > "$R13/etc/containers/storage.conf"
+check "a graphroot inside a listed store is listed once, as the outer store" "$(container_stores_present "$R13")" "var/lib/containers"
 # A data-root or graphroot that is a top-level folder or holds the root's
 # package database is refused.
 R9="$WORK/unsafe"; mkdir -p "$R9/etc/docker" "$R9/etc/containers" "$R9/var/lib/dpkg" "$R9/var/lib/overlay2/x" "$R9/opt/overlay/y"
@@ -171,10 +224,11 @@ check "Trivy gets the stores under the target" \
     "$(BOMLENS_CONTAINER_STORES_EXCLUDED='var/lib/docker' container_store_trivy_args /t/ | paste -sd' ' -)" \
     '--skip-dirs /t/var/lib/docker'
 check "no stores, no arguments" "$(BOMLENS_CONTAINER_STORES_EXCLUDED='' container_store_syft_args)" ""
-got="$(BOMLENS_CONTAINER_STORES_EXCLUDED=$'srv/a,b\nvar/lib/docker' container_store_trivy_args /t 2>"$WORK/comma.err" | paste -sd' ' -)"
-check "a store with a comma in its path is not given to Trivy" "$got" "--skip-dirs /t/var/lib/docker"
-grep -q '^\[WARN\] Trivy reads container store /srv/a,b' "$WORK/comma.err" && pass "  ...with a warning" \
-    || fail "comma warning: $(cat "$WORK/comma.err")"
+check "a path with a comma or a quote is one quoted CSV field for Trivy" \
+    "$(BOMLENS_CONTAINER_STORES_EXCLUDED=$'srv/a,b[1]\nsrv/q"x\nvar/lib/docker' container_store_trivy_args /t | paste -sd' ' -)" \
+    '--skip-dirs "/t/srv/a,b\[1\]" --skip-dirs "/t/srv/q""x" --skip-dirs /t/var/lib/docker'
+check "Trivy arguments for the target /" \
+    "$(BOMLENS_CONTAINER_STORES_EXCLUDED='var/lib/docker' container_store_trivy_args / | paste -sd' ' -)" '--skip-dirs /var/lib/docker'
 # The Java fingerprint walk leaves the stores out too.
 J="$WORK/javaroot"; mkdir -p "$J/usr/share/java" "$J/var/lib/docker/overlay2/abc/diff/opt"
 : > "$J/usr/share/java/host.jar"; : > "$J/var/lib/docker/overlay2/abc/diff/opt/image.jar"
@@ -304,6 +358,84 @@ D="$WORK/run-none"; run_rootfs "$D" "$R4"
     && pass "no store: no warning, no property" \
     || fail "no store: $(prop "$D")" "$(tail -3 "$D.log")"
 
+# The opt-out takes true and yes too, in any case.
+D="$WORK/run-include-yes"; run_rootfs "$D" "$R" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=Yes
+[ -z "$(prop "$D")" ] && grep -q '^\[WARN\] container stores read as part of this root filesystem' "$D.log" \
+    && pass "BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=Yes reads the stores" \
+    || fail "opt-out yes: $(prop "$D")" "$(grep 'container stores' "$D.log")"
+D="$WORK/run-include-no"; run_rootfs "$D" "$R" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=0
+[ "$(prop "$D")" = "$STORES" ] && pass "BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=0 leaves them out" \
+    || fail "opt-out 0: $(prop "$D")"
+
+# A root whose Docker store is behind a link: every reader leaves out the real
+# path (syft, Trivy, the file tree and snapshot, the components template and
+# the Java fingerprint walk).
+make_zip() { python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")' "$1"; }
+FPDB="$WORK/fp.db"
+python3 - "$LIB/javafp.py" "$FPDB" <<'PY'
+import sqlite3, sys, importlib.util as u
+s = u.spec_from_file_location("javafp", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
+db = sqlite3.connect(sys.argv[2])
+db.executescript("""create table meta(key text primary key, value text);
+  create table family(id integer primary key, name text);
+  create table coord(id integer primary key, family integer, coord text unique, planned integer,
+    succeeded integer, nojar integer, failed integer, full integer);
+  create table version(family integer, ord integer, coord integer, version text, released text,
+    ndist integer, primary key(family, ord));
+  create table cls(rkey integer, family integer, flags integer, versions blob, primary key(rkey, family));
+  create table famfile(family integer, path text, primary key(family, path));""")
+db.executemany("insert into meta values(?,?)", [("fingerprint_spec", m.SPEC), ("schema", m.SCHEMA)])
+db.commit()
+PY
+RLS="$WORK/linked-root"; mkdir -p "$RLS/etc" "$RLS/usr/bin" "$RLS/usr/share/java" "$RLS/var/lib"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$RLS/etc/os-release"
+dpkg_status "$RLS/var/lib/dpkg/status" host-alpha
+cp /bin/true "$RLS/usr/bin/vendor-daemon"; make_zip "$RLS/usr/share/java/host.jar"
+L="$RLS/mnt/disk/docker/overlay2/abc/diff"
+dpkg_status "$L/var/lib/dpkg/status" docker-one
+mkdir -p "$L/usr/bin" "$L/opt"; cp /bin/true "$L/usr/bin/image-daemon"; make_zip "$L/opt/image.jar"
+ln -s ../../mnt/disk/docker "$RLS/var/lib/docker"
+D="$WORK/run-linked"; run_rootfs "$D" "$RLS" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB"
+check "a store behind a link: the SBOM records its real path" "$(prop "$D")" "mnt/disk/docker/"
+grep -qxF -- './mnt/disk/docker/**' "$D/syft-argv" && grep -qxF -- "$RLS/mnt/disk/docker" "$D/trivy-argv" \
+    && pass "  ...syft and Trivy leave out the real path" \
+    || fail "linked argv: $(tr '\n' ' ' < "$D/syft-argv") | $(tr '\n' ' ' < "$D/trivy-argv" 2>&1)"
+check "  ...the components template lists only the root's program" "$(tmpl "$D")" "usr/bin/vendor-daemon"
+n="$(jq -r '.files[]?.path' "$D/demo_1.0_files.json" "$D/demo_1.0_source.json" 2>/dev/null | grep -c '^mnt/disk/docker')"
+jq -e 'any(.files[]; .path == "usr/bin/vendor-daemon")' "$D/demo_1.0_files.json" >/dev/null && [ "$n" = 0 ] \
+    && pass "  ...the file tree and the snapshot hold none of its files" || fail "linked file tree: $n store entries"
+grep -q '^\[javafp\] 1 archive(s) read' "$D.log" && pass "  ...the Java fingerprint walk reads only the root's jar" \
+    || fail "linked javafp: $(grep javafp "$D.log")"
+
+# A caller cannot set the list: an image scan with BOMLENS_CONTAINER_STORES_EXCLUDED
+# set leaves nothing out of the image's files (a saved image in OCI layout).
+OCI="$WORK/oci"; mkdir -p "$OCI/blobs/sha256"
+python3 - "$OCI" "$L" <<'PY'
+import hashlib, io, json, os, sys, tarfile
+oci, layer_src = sys.argv[1], sys.argv[2]
+def blob(data):
+    h = hashlib.sha256(data).hexdigest()
+    open(os.path.join(oci, "blobs", "sha256", h), "wb").write(data)
+    return {"digest": "sha256:" + h, "size": len(data)}
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w") as t:
+    t.add(layer_src, arcname="var/lib/docker/overlay2/abc/diff")
+    t.add(os.path.join(layer_src, "usr/bin/image-daemon"), arcname="usr/bin/app")
+layer = blob(buf.getvalue())
+config = blob(json.dumps({"architecture": "amd64", "os": "linux", "rootfs": {"type": "layers", "diff_ids": [layer["digest"]]}}).encode())
+manifest = blob(json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "config": dict(config, mediaType="application/vnd.oci.image.config.v1+json"),
+    "layers": [dict(layer, mediaType="application/vnd.oci.image.layer.v1.tar")]}).encode())
+json.dump({"schemaVersion": 2, "manifests": [dict(manifest, mediaType="application/vnd.oci.image.manifest.v1+json")]},
+          open(os.path.join(oci, "index.json"), "w"))
+open(os.path.join(oci, "oci-layout"), "w").write('{"imageLayoutVersion": "1.0.0"}')
+PY
+D="$WORK/run-image"; run_rootfs "$D" "" MODE=IMAGE TARGET_IMAGE="oci-dir:$OCI" BOMLENS_CONTAINER_STORES_EXCLUDED=var/lib/docker
+[ -s "$D/demo_1.0_bom.json" ] && [ -z "$(prop "$D")" ] && ! grep -qE -- '^\./var/' "$D/syft-argv" \
+    && tmpl "$D" | grep -q 'var/lib/docker/overlay2/abc/diff/usr/bin/image-daemon' \
+    && pass "an image scan ignores a caller's BOMLENS_CONTAINER_STORES_EXCLUDED" \
+    || fail "image scan: [$(prop "$D")] [$(tmpl "$D")]" "$(tail -5 "$D.log")"
+
 if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     echo "== the real syft in $BOMLENS_TEST_IMAGE =="
     # A root whose stores are reached through links: a relative link to the
@@ -342,6 +474,20 @@ if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     check "real syft, stores behind links: only the root's packages" "$(real "$RL" "")" "host-alpha"
     check "real syft, stores behind links, opt-out: the stores are read" \
         "$(real "$RL" "" -e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1)" "host-alpha linked-dataroot linked-docker linked-podman"
+    # The real Trivy takes a quoted --skip-dirs value with a comma and a glob
+    # character in it as one path.
+    RT="$WORK/real-trivy"; mkdir -p "$RT/usr/lib/node_modules/host-lib" "$RT/srv/a,b[1]/app/node_modules/comma-lib"
+    printf '{"name":"host-lib","version":"1.0.0","license":"MIT"}\n' > "$RT/usr/lib/node_modules/host-lib/package.json"
+    printf '{"name":"comma-lib","version":"1.0.0","license":"MIT"}\n' > "$RT/srv/a,b[1]/app/node_modules/comma-lib/package.json"
+    chmod -R a+rX "$RT"
+    got="$(docker run --rm --name "bomlens-test-stores-$$" --entrypoint bash -v "$RT:/t:ro" -v "$LIB:/lib-test:ro" \
+        "$BOMLENS_TEST_IMAGE" -c '
+        . /lib-test/container-stores.sh
+        mapfile -t a < <(BOMLENS_CONTAINER_STORES_EXCLUDED="srv/a,b[1]" container_store_trivy_args /t)
+        trivy rootfs --quiet --skip-version-check --skip-db-update --skip-java-db-update --scanners license \
+            --pkg-types library --list-all-pkgs --format json --cache-dir /tmp/trivy-cache "${a[@]}" /t' \
+        | jq -r '[.Results[]?.Packages[]?.Name] | sort | join(" ")')"
+    check "real Trivy skips a store with a comma and a glob character in its path" "$got" "host-lib"
 else
     echo "  SKIP: the real syft check (set BOMLENS_TEST_IMAGE to a scanner image)"
 fi

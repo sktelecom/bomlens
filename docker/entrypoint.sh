@@ -1584,7 +1584,7 @@ EOF
         _rootfs_stores="$(container_stores_present "$TARGET_DIR")"
         if [ -n "$_rootfs_stores" ]; then
             _rootfs_stores_list="$(BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores" container_stores_joined)"
-            if [ "${BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES:-}" = "1" ]; then
+            if container_stores_included; then
                 echo "[WARN] container stores read as part of this root filesystem (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1): $_rootfs_stores_list. Their packages are listed with this root's distro. To list what an image holds with its own distro, scan the image itself (--image) and combine the SBOMs with --merge." >&2
             else
                 BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores"
