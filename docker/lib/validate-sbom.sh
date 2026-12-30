@@ -252,7 +252,10 @@ if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
     # The newline keeps the call apart from a comment on the file's last line.
     if jq "$(cat "$SCRIPT_DIR/source-project.jq")"'
 sp_measured_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
-        echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
+        _projects=$(jq -r '[.components[]? | recurse(.components[]?) | select((.type // "") == "application" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)
+        if [ -n "$_projects" ]; then
+            echo "[validate] the projects of the scanned tree ($_projects) are parts of the product, not measured as its components"
+        fi
         SBOM="$SOURCE_PROJECT_FREE"
     else
         echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
@@ -1520,18 +1523,21 @@ cdx_signal() {
     # The root a merge keeps for each SBOM it combined (bomlens:layerRoot on an
     # application, container, firmware, device or platform, sp_is_layer_root in
     # source-project.jq) stands for that input, so it is not counted as one of
-    # the product's components here, as the closing summary does not count it.
-    # It is still measured in every check above.
+    # the product's components, as the closing summary does not count it. It
+    # is still in the licence coverage and in emptyResult, as every check above
+    # still measures it: the mark changes how components are counted, not what
+    # is judged.
     jq -c '
       def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
                       and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true");
-      ([ .components[]? | select(.type != "operating-system" and .type != "file") | select(layer_root | not) ]) as $s
+      ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
+      | ([ $s[] | select(layer_root | not) ] | length) as $counted
       | ([ $s[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
                           | length > 0) ] | length) as $d
-      | { softwareComponentCount: $n, emptyResult: ($n == 0),
+      | { softwareComponentCount: $counted, emptyResult: ($n == 0),
           licenseCoverage: { declared: $d, total: $n, pct: (if $n == 0 then null else (($d * 100 / $n) | floor) end) } }' "$SBOM" 2>/dev/null || echo '{}'
 }
 spdx_json_signal() {

@@ -927,6 +927,46 @@ mkdir -p "$WORK/lrh-risk" && cp "$WORK/lrh3.json" "$WORK/lrh-risk/p_bom.json"
   && grep -qE '^\| 0 \| 0 \| 0 \| 1 \| 1 \|$' "$WORK/lrh-risk/p_risk-report.md"; } \
     && pass "a layer mark hides nothing: hal fails the same rows (skt-submission, default) and is listed in the NOTICE and the risk report" \
     || fail "layer mark on an incomplete component" "$lrh_bad $(sed -n 3p "$WORK/lrh3-n_NOTICE.txt" 2>&1)"
+# The licence coverage --fail-on reads still measures hal: it is left out of
+# the component count only. hide3 declares a licence on 1 of 2 components.
+bash "$LIB/evaluate-gate.sh" "$WORK/lrh3.json" "$WORK/lrh3-default" license-coverage=100 >/dev/null 2>&1
+{ [ "$(awk -F'\t' '$2 == "license-coverage=100" { print $1 }' "$WORK/lrh3-default_gate.result")" = met ] \
+  && jq -e '.softwareComponentCount == 1 and .emptyResult == false
+            and .licenseCoverage == {declared: 1, total: 2, pct: 50}' "$WORK/lrh3-default_conformance.json" >/dev/null; } \
+    && pass "a layer mark leaves the component in the licence coverage and the empty-result check, out of the count only" \
+    || fail "layer mark in the licence coverage" "$(cat "$WORK/lrh3-default_gate.result" 2>&1) $(jq -c '[.softwareComponentCount, .emptyResult, .licenseCoverage]' "$WORK/lrh3-default_conformance.json" 2>&1)"
+
+# A project root is an application (stamp-metadata.sh): a GPL library marked
+# bomlens:source-project is still a package, listed in the NOTICE, classified
+# in the risk report and counted, as any library.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {timestamp: "2026-01-01T00:00:00Z", tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root", supplier: {name: "Acme"}}},
+        components: [
+          {type: "library", name: "hal", version: "1", purl: "pkg:npm/hal@1", "bom-ref": "hal",
+           licenses: [{license: {id: "GPL-3.0-only"}}],
+           properties: [{name: "bomlens:source-project", value: "true"}],
+           components: [{type: "library", name: "hidden", version: "1.0", purl: "pkg:npm/hidden@1.0", "bom-ref": "hidden",
+                         licenses: [{license: {id: "MIT"}}]}]},
+          {type: "library", name: "lodash", version: "4.17.21", purl: "pkg:npm/lodash@4.17.21", "bom-ref": "lodash",
+           licenses: [{license: {id: "MIT"}}]}],
+        dependencies: [{ref: "root", dependsOn: ["hal", "lodash"]}, {ref: "hal", dependsOn: ["hidden"]},
+                       {ref: "hidden", dependsOn: []}, {ref: "lodash", dependsOn: []}]}' > "$WORK/spl.json"
+bash "$LIB/generate-notice.sh" "$WORK/spl.json" "$WORK/spl-n" "X" >/dev/null 2>&1
+mkdir -p "$WORK/spl-risk" && cp "$WORK/spl.json" "$WORK/spl-risk/p_bom.json"
+( cd "$WORK/spl-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+bash "$LIB/validate-sbom.sh" "$WORK/spl.json" "$WORK/spl-val" "X" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/spl_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/spl.json" "$WORK/spl_summary.result")
+{ grep -q -- '- hal@1$' "$WORK/spl-n_NOTICE.txt" && grep -q '^Total components: 2 ' "$WORK/spl-n_NOTICE.txt" \
+  && grep -q 'GPL-3.0-only' "$WORK/spl-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 1 \| 0 \| 1 \| 0 \|$' "$WORK/spl-risk/p_risk-report.md" \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/spl-val_conformance.json")" = 2 ] \
+  && [ "$(sed -n 1p "$WORK/spl_summary.result")" = "$(printf 'components\t2')" ] \
+  && [ "$(jq -c "$(cat "$LIB/source-project.jq")"'
+sp_view | [.components[].name]' "$WORK/spl.json")" = '["hal","lodash"]' ]; } \
+    && pass "a library marked as a source project is still a package: listed, classified and counted" \
+    || fail "a library marked as a source project" "$(grep -E '^Total|hal' "$WORK/spl-n_NOTICE.txt" 2>&1) $(grep -E '^\| [0-9]' "$WORK/spl-risk/p_risk-report.md" 2>&1) $(jq -r '.softwareComponentCount' "$WORK/spl-val_conformance.json" 2>&1) $(cat "$WORK/spl_summary.result")"
 
 # Every part is expanded once, however many dependency entries name it:
 # 2000 input roots over targets linked in a ring, and every package

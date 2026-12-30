@@ -16,8 +16,11 @@
 # true. The ones without it read source projects and modules only, and the
 # sp_product_* ones decide from the document (sp_has_layers).
 
+# A project root is an application, as stamp-metadata.sh writes it: a library,
+# framework or model marked this way is still a package.
 def sp_is_project:
-  type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+  type == "object" and (.type // "") == "application"
+  and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
 
 # The root a merge kept for one of its inputs (merge-layers.py): the scanned
 # application, image, firmware or device. Only those types, so a library or a
