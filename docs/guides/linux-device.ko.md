@@ -43,7 +43,7 @@ ssh root@device 'tar -C / --one-file-system -cf - .' > telco-gw-rootfs.tar
 
 BomLens를 실행하는 장비 자체를 스캔하려면 웹 UI를 `--ui --mount /`로 실행합니다([웹 UI 사용](server-delivery.ko.md#웹-ui-사용) 참고).
 
-루트 아래의 컨테이너 저장소(`/var/lib/docker`, `/var/lib/containerd`, `/var/lib/containers`, kubelet 파드 볼륨, LXC/LXD 게스트)는 제외하고 경고로 알립니다. 기기가 그 이미지를 함께 제공한다면 이미지마다 스캔한 뒤 `--merge`로 SBOM을 합치거나, `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`을 설정해 루트의 일부로 읽으세요.
+이미지나 컨테이너, 게스트가 든 루트 아래의 컨테이너 저장소(Docker, containerd, Podman, Kubernetes, LXC, LXD 등. 전체 목록은 [이미지 레퍼런스](../reference/docker-image.ko.md#환경-변수)의 `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES` 항목 참고)는 제외하고 경고로 알립니다. 기기가 그 이미지를 함께 제공한다면 이미지마다 스캔한 뒤 `--merge`로 SBOM을 합치거나, `BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1`을 설정해 루트의 일부로 읽으세요.
 
 ## 자체 프로그램 선언하기
 
