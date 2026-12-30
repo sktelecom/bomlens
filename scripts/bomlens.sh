@@ -4340,7 +4340,7 @@ if [ "$MODE" = "SOURCE" ]; then
             else
                 log_warn "No package manifest detected; using cdxgen all-in-one (results may be sparse)."
             fi
-            if [ "$IDENTIFY_VENDORED" != "true" ] && { [ -z "$_nested_manifest" ] || has_c_sources "$SCAN_INPUT_DIR"; }; then
+            if [ "$IDENTIFY_VENDORED" != "true" ] && { [ -z "$_nested_manifest" ] || has_c_sources "$SCAN_INPUT_DIR" --skip-installed; }; then
                 log_warn "  If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)."
             fi
         fi

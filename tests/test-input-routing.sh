@@ -584,6 +584,23 @@ rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/src" "$LANGDIR/proj/third_
 : > "$LANGDIR/proj/third_party/zlib/contrib/vstudio/vc14/zlibvc.sln"
 nm_expect "a vendored zlib's .sln keeps the warning and the --identify-vendored note for a C/C++ tree" warn hint
 
+# The skip list itself: a .sln within two levels, but in third_party/, and a
+# package.json under docs/ do not count either. Names match in any letter case
+# and in the usual spellings (ThirdParty/, third-party/, extern/).
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/src" "$LANGDIR/proj/third_party/zlib"
+: > "$LANGDIR/proj/src/main.c"
+: > "$LANGDIR/proj/third_party/zlib/zlibvc.sln"
+nm_expect "a .sln in third_party/zlib/ keeps the warning and the --identify-vendored note" warn hint
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/docs"
+printf '{"name":"site"}\n' > "$LANGDIR/proj/docs/package.json"
+nm_expect "a package.json under docs/ alone keeps the warning" warn hint
+for nm_skip in ThirdParty third-party extern; do
+    rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/src" "$LANGDIR/proj/$nm_skip/zlib"
+    : > "$LANGDIR/proj/src/main.c"
+    : > "$LANGDIR/proj/$nm_skip/zlib/zlibvc.sln"
+    nm_expect "a .sln in $nm_skip/zlib/ keeps the warning" warn hint
+done
+
 # Only one or two folders down count: a manifest three folders down under a
 # plain folder keeps the warning.
 rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/lib/a/b"
@@ -601,6 +618,13 @@ nm_expect "subfolder manifests beside C/C++ sources keep the --identify-vendored
 rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/app-python"
 printf 'requests==2.32.3\n' > "$LANGDIR/proj/app-python/requirements.txt"
 nm_expect "subfolder manifests without C/C++ sources print no --identify-vendored note" info no-hint
+
+# A header an npm package ships is not the project's C/C++ source.
+rm -rf "${LANGDIR:?}/proj" && mkdir -p "$LANGDIR/proj/app-node/node_modules/nan" "$LANGDIR/proj/.git/hooks"
+printf '{"name":"app-node"}\n' > "$LANGDIR/proj/app-node/package.json"
+: > "$LANGDIR/proj/app-node/node_modules/nan/nan.h"
+: > "$LANGDIR/proj/.git/hooks/sample.c"
+nm_expect "C headers only in node_modules/ and .git/ print no --identify-vendored note" info no-hint
 
 # The CLI and the web UI say the same thing about subfolder manifests.
 nm_info_cli="$(printf '%s\n' "$NM_CLI" | grep -o '\[INFO\] Package manifests[^"]*')"

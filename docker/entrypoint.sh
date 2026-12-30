@@ -1272,7 +1272,7 @@ case "$SCAN_MODE" in
             else
                 echo "[WARN] No package manifest detected (results may be sparse)." >&2
             fi
-            if [ "${IDENTIFY_VENDORED:-false}" != "true" ] && { [ -z "$_nested_manifest" ] || has_c_sources "$SRC_ROOT"; }; then
+            if [ "${IDENTIFY_VENDORED:-false}" != "true" ] && { [ -z "$_nested_manifest" ] || has_c_sources "$SRC_ROOT" --skip-installed; }; then
                 echo "[WARN]   If this is C/C++ embedded source, --identify-vendored finds open source copied in (opt-in image)." >&2
             fi
             unset _nested_manifest

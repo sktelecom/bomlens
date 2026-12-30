@@ -1261,16 +1261,17 @@ detect_lang() {
 # subfolders is "unknown" and goes to the all-in-one image, which reads every
 # folder: the caller uses this to tell that tree from one with no manifest of
 # its own. Deeper folders, and folders that usually hold copied-in code or
-# documentation (MANIFEST_BELOW_ROOT_SKIP, at any depth), are not searched: a
+# documentation (MANIFEST_BELOW_ROOT_SKIP, at any depth and in any letter
+# case, so ThirdParty/ too), are not searched: a
 # .sln deep in a vendored zlib does not make a C/C++ tree a project with a
 # manifest. Nor are the folders _detect_first skips and the installed Python
 # environments.
-MANIFEST_BELOW_ROOT_SKIP="third_party 3rdparty external contrib vendor deps docs"
+MANIFEST_BELOW_ROOT_SKIP="third_party third-party thirdparty 3rdparty external extern contrib vendor deps docs"
 manifest_below_root() {
     local d="$1" venv n skip=() found
     [ -n "$d" ] && [ -d "$d" ] || return 0
     for venv in $(python_venv_folders "$d"); do skip+=(! -path "./$venv/*"); done
-    for n in $MANIFEST_BELOW_ROOT_SKIP; do skip+=(! -path "*/$n/*"); done
+    for n in $MANIFEST_BELOW_ROOT_SKIP; do skip+=(! -ipath "*/$n/*"); done
     found="$(_detect_first "$d" 3 \( -name package.json -o -name requirements.txt -o -name pyproject.toml \
         -o -name setup.py -o -name setup.cfg -o -name Pipfile -o -name pom.xml -o -name '*.gradle' \
         -o -name '*.gradle.kts' -o -name go.mod -o -name Cargo.toml -o -name Gemfile -o -name composer.json \
@@ -1279,12 +1280,17 @@ manifest_below_root() {
     printf '%s' "${found#./}"
 }
 
-# has_c_sources <dir>: true when a C or C++ source or header file is anywhere
-# under $1. The test suggest-vendored.sh and the no-manifest notes use to
-# decide whether --identify-vendored is worth suggesting.
+# has_c_sources <dir> [--skip-installed]: true when a C or C++ source or
+# header file is anywhere under $1. The test suggest-vendored.sh and the
+# no-manifest notes use to decide whether --identify-vendored is worth
+# suggesting. With --skip-installed, node_modules and .git are not walked: a
+# header an npm package ships (node_modules/nan/nan.h) is not the project's
+# C/C++ source.
 has_c_sources() {
+    local prune=()
     [ -n "${1:-}" ] && [ -d "$1" ] || return 1
-    [ -n "$(find "$1" -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' \
+    [ "${2:-}" = --skip-installed ] && prune=(\( -name node_modules -o -name .git \) -prune -o)
+    [ -n "$(find "$1" ${prune[@]+"${prune[@]}"} -type f \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' \
         -o -name '*.h' -o -name '*.hpp' -o -name '*.hh' \) -print -quit 2>/dev/null)" ]
 }
 
