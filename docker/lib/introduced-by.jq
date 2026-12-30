@@ -14,6 +14,7 @@
 #            dependency (the fix is to raise it).
 # A component the walk cannot connect to the root gets no entry: the reader is
 # told nothing rather than a guess.
+include "source-project" {search: "./"};
 def cap: 20000;
 (.components // []) as $comps
 | ([ .dependencies[]? | select((.ref // "") != "") ]) as $deps
@@ -38,15 +39,8 @@ def cap: 20000;
 # Maven or Gradle build writes them) stand between the product root and the
 # packages, as the scan target does: what each of them depends on is a direct
 # dependency.
-| def is_part($inpart): any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
-                        or ($inpart and (.type // "") == "application");
-  def parts($inpart): .[]? | objects | if is_part($inpart) then ., (.components | parts(true)) else (.components | parts(false)) end;
-  ([ $comps | parts(false) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_project
-| def through($r; $seen):
-    if $is_project[$r] then
-      (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end)
-    else $r end;
-  ([ $top0[] | through(.; {}) ] | unique) as $top
+| sp_part_refs as $is_project
+| ($top0 | sp_expand($down; $is_project) | unique) as $top
 # root -> scan target -> what the artifact holds: the target's children are the
 # direct dependencies. When no other edge exists and the target's list is every
 # other component, it is the stamp's stand-in for a graph the scanner never
@@ -80,9 +74,12 @@ def cap: 20000;
           | until((.front | length) == 0 or (.hits | length) >= $max;
               .seen as $seen
               | (.front | map($up[.] // []) | add // [] | unique
-                 | map(select(. != $root and . != $t and ($is_project[.] | not) and ($seen[.] | not)))) as $next
+                 | map(select(. != $root and . != $t and ($seen[.] | not)))) as $next
               | .seen += ($next | map({key: ., value: true}) | from_entries)
-              | .hits += ($next | map(select($isdirect[.])))
+              # A project or module is walked through, never named: what it
+              # depends on is direct, so a walk reaches one only on its way to
+              # a direct dependency above it (the input root of a merge).
+              | .hits += ($next | map(select($isdirect[.] and ($is_project[.] | not))))
               | .front = ($next | map(select($isdirect[.] | not))))
           | .hits[0:$max]
         end;

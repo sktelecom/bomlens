@@ -505,6 +505,84 @@ describe("the projects of a source tree", () => {
     expect(g.componentCount).toBe(2);
   });
 
+  it("expands each module once, however many routes lead to it", () => {
+    // 25 diamonds of modules under one project: m0 -> a0, b0 -> m1 -> ... -> leaf.
+    const marker = [{ name: "bomlens:source-project", value: "true" }];
+    const mod = (n: string): RawComponent => ({ "bom-ref": n, name: n, version: "1", type: "application" });
+    const modules: RawComponent[] = [];
+    const dependencies: { ref: string; dependsOn: string[] }[] = [
+      { ref: "root", dependsOn: ["p"] },
+      { ref: "p", dependsOn: ["m0"] },
+      { ref: "m25", dependsOn: ["leaf"] },
+    ];
+    for (let i = 0; i <= 25; i += 1) modules.push(mod(`m${i}`));
+    for (let i = 0; i < 25; i += 1) {
+      modules.push(mod(`a${i}`), mod(`b${i}`));
+      dependencies.push(
+        { ref: `m${i}`, dependsOn: [`a${i}`, `b${i}`] },
+        { ref: `a${i}`, dependsOn: [`m${i + 1}`] },
+        { ref: `b${i}`, dependsOn: [`m${i + 1}`] },
+      );
+    }
+    const g = parseSbomGraph({
+      metadata: { component: { "bom-ref": "root", name: "D", version: "1" } },
+      components: [
+        { "bom-ref": "p", name: "p", version: "1", type: "application", properties: marker, components: modules },
+        { "bom-ref": "leaf", name: "leaf", version: "1", type: "library" },
+      ],
+      dependencies,
+    });
+    expect(g.componentCount).toBe(1);
+    expect(g.tree.map((n) => n.name)).toEqual(["leaf"]);
+    expect(counts(g)).toEqual({ direct: 1, transitive: 0 });
+  });
+
+  it("keeps a library that holds a project in its place, the project read away", () => {
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
+      components: [
+        { "bom-ref": "express", name: "express", version: "4", type: "library" },
+        { "bom-ref": "bundle", name: "bundle", version: "1", type: "library",
+          components: [{ "bom-ref": "inner", name: "inner", version: "1", type: "application",
+                         properties: [{ name: "bomlens:source-project", value: "true" }],
+                         components: [{ "bom-ref": "inlib", name: "inlib", version: "1", type: "library" }] }] },
+      ],
+      dependencies: [{ ref: "root", dependsOn: ["express", "bundle"] }],
+    };
+    const g = parseSbomGraph(sbom);
+    // The server's sbom_summary and the closing summary count the same two.
+    expect(g.componentCount).toBe(2);
+    expect(g.tree.map((n) => n.name)).toEqual(["express", "bundle"]);
+  });
+
+  it("reads a merge of a multi-ecosystem source scan: its projects are parts, its input root is direct", () => {
+    // merge-sbom.sh keeps bomlens:source-project on the merged projects.
+    const marker = [{ name: "bomlens:source-project", value: "true" }];
+    const layer = [{ name: "bomlens:layerRoot", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "bomlens-root:M@1", name: "M", version: "1" } },
+      components: [
+        { "bom-ref": "X", name: "X", version: "1", type: "application", properties: layer },
+        { "bom-ref": "parent", name: "parent", version: "2", type: "application", properties: marker,
+          components: [{ "bom-ref": "core", name: "core", version: "2", type: "application" }] },
+        { "bom-ref": "app", name: "app", version: "latest", type: "application", properties: marker },
+        { "bom-ref": "guava", name: "guava", version: "33", type: "library" },
+        { "bom-ref": "flask", name: "Flask", version: "3", type: "library" },
+      ],
+      dependencies: [
+        { ref: "bomlens-root:M@1", dependsOn: ["X"] },
+        { ref: "X", dependsOn: ["parent", "app"] },
+        { ref: "parent", dependsOn: ["core"] },
+        { ref: "core", dependsOn: ["guava"] },
+        { ref: "app", dependsOn: ["flask"] },
+      ],
+    };
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(3);
+    expect(counts(g)).toEqual({ direct: 1, transitive: 2 });
+    expect(g.tree.map((n) => n.name)).toEqual(["X"]);
+  });
+
   it("reads a merge of two image scans as before (bomlens:layerRoot is not a project)", () => {
     // merge-sbom.sh with MERGE_LAYER_ROOTS=true: product -> input root -> image -> packages.
     const layer = [{ name: "bomlens:layerRoot", value: "true" }];

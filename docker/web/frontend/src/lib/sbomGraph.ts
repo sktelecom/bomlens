@@ -151,12 +151,16 @@ function partsOf(components: unknown, inPart = false, out: RawComponent[] = []):
 }
 
 /** The component list as the package counts read it: a source project and its
- *  modules are replaced by what is nested in them (the server's
- *  `_source_packages`). A list without a source project keeps its components. */
+ *  modules are replaced by what is nested in them, at any depth (the server's
+ *  `_source_packages`, `sp_flat` in docker/lib/source-project.jq). A component
+ *  that is not a part keeps its place; when parts are nested in it, a copy of it
+ *  holds the list read the same way. A list without a source project keeps its
+ *  components. */
 function sourcePackagesOf(components: unknown, inPart = false, out: RawComponent[] = []): RawComponent[] {
   if (!Array.isArray(components)) return out;
   for (const c of components as RawComponent[]) {
     if (c && typeof c === "object" && isPart(c, inPart)) sourcePackagesOf(c.components, true, out);
+    else if (c && typeof c === "object" && partsOf(c.components).length) out.push({ ...c, components: sourcePackagesOf(c.components) });
     else out.push(c);
   }
   return out;
@@ -235,8 +239,7 @@ export function parseSbomGraph(
   for (const c of parts) if (typeof c["bom-ref"] === "string" && c["bom-ref"]) projectRefs.add(c["bom-ref"]);
   const targetRef = target && typeof target["bom-ref"] === "string" ? target["bom-ref"] : undefined;
   const packages = parts.length ? sourcePackagesOf(allComponents) : allComponents;
-  const targets = new Set(allComponents.filter(isScanTarget));
-  const components = targets.size ? packages.filter((c) => !targets.has(c)) : packages;
+  const components = packages.filter((c) => !isScanTarget(c));
 
   // Index every component by both bom-ref and purl so dependency refs resolve.
   const byRef = new Map<string, RawComponent>();

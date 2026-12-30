@@ -127,22 +127,7 @@ fi
 if command -v jq >/dev/null 2>&1 \
    && jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM_TRIVY" >/dev/null 2>&1; then
     trivy_view_p="$(mktemp)"
-    if jq '
-        def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
-        def is_part($inpart): is_project or ($inpart and type == "object" and (.type // "") == "application");
-        def flat($inpart): [ .[]? | if is_part($inpart) then ((.components // []) | flat(true))[]
-                                    elif type == "object" and (.components | type) == "array" then .components |= flat(false) else . end ];
-        def parts($inpart): .[]? | objects | if is_part($inpart) then ., (.components | parts(true)) else (.components | parts(false)) end;
-        ([ .components | parts(false) | .["bom-ref"] // empty | strings ]
-         | map({key: ., value: true}) | from_entries) as $isp
-        | ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ] | from_entries) as $down
-        | def through($r; $seen): if $isp[$r] then (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end) else $r end;
-          .components = ((.components // []) | flat(false))
-        | (if (.dependencies | type) == "array"
-           then .dependencies = [ .dependencies[] | select((type == "object" and $isp[.ref // ""]) | not)
-                                  | if type == "object" and (.dependsOn | type) == "array"
-                                    then .dependsOn = ([ .dependsOn[] | through(.; {}) ] | unique) else . end ]
-           else . end)' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
+    if jq "$(cat "$SCRIPT_DIR/source-project.jq")"' sp_view' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
         [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
         SBOM_TRIVY="$trivy_view_p"
         echo "[security] left the projects of the scanned tree out of what Trivy reads (delivered SBOM unchanged)."

@@ -2890,15 +2890,15 @@ def _scan_targets(data):
     types count (the rule of validate-sbom.sh and vuln-coverage.jq), so a
     package cannot be hidden by marking it. A scan writes one; a merge of
     several scans carries one per input, and every one is left out."""
-    return [
-        c
-        for c in _dicts(_as_dict(data).get("components"))
-        if c.get("type") in _SCAN_TARGET_TYPES
-        and any(
-            p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
-            for p in _dicts(c.get("properties"))
-        )
-    ]
+    return [c for c in _dicts(_as_dict(data).get("components")) if _is_scan_target(c)]
+
+
+def _is_scan_target(c):
+    """The rule of _scan_targets for one component."""
+    return isinstance(c, dict) and c.get("type") in _SCAN_TARGET_TYPES and any(
+        p.get("name") == "bomlens:scan-target" and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
 
 
 def _is_source_project(c):
@@ -2937,13 +2937,18 @@ def _project_root_refs(data):
 
 def _source_packages(comps, in_part=False):
     """The component list as the package counts read it: a source project and
-    its modules are not packages, so each is replaced by what is nested in it
-    (validate-sbom.sh and the closing summary read it the same way). A list
-    without a source project comes back with the same components."""
+    its modules are not packages, so each is replaced by what is nested in it,
+    at any depth (sp_flat in docker/lib/source-project.jq, which validate-sbom.sh
+    and the closing summary read it with). A component that is not a part keeps
+    its place; when parts are nested in it, a copy of it holds the list read
+    the same way. A list without a source project comes back with the same
+    components."""
     out = []
     for c in _dicts(comps):
         if _is_part(c, in_part):
             out.extend(_source_packages(c.get("components"), True))
+        elif any(True for _ in _parts(c.get("components"))):
+            out.append(dict(c, components=_source_packages(c.get("components"))))
         else:
             out.append(c)
     return out
@@ -3254,9 +3259,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # The scanned image, binary or firmware is not one of its own packages:
     # it is reported apart as scanTarget, not counted or listed.
     scan_target = _scan_target(data)
-    target_ids = {id(t) for t in _scan_targets(data)}
-    if target_ids:
-        comps = [c for c in comps if id(c) not in target_ids]
+    comps = [c for c in comps if not _is_scan_target(c)]
     risk_by_purl, risk_by_nv = _component_risk_index(run_id)
     scope_by_ref, has_deps = _scope_index(data)
     dependents = _dependent_counts(data) if has_deps else {}
@@ -4862,17 +4865,13 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # agree.
         # A project of a source tree is not a package: what it holds is.
         comps = _source_packages(_sound_components(data))
-        comp_count = len(comps)
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
-        comp_count -= sum(1 for c in comps if _is_ai_usage(c))
         comps = [c for c in comps if not _is_ai_usage(c)]
         # Nor is the scanned image, binary or firmware one of its own packages.
         scan_target = _scan_target(data)
-        target_ids = {id(t) for t in _scan_targets(data) if not _is_ai_usage(t)}
-        if target_ids:
-            comp_count -= len(target_ids)
-            comps = [c for c in comps if id(c) not in target_ids]
+        comps = [c for c in comps if not _is_scan_target(c)]
+        comp_count = len(comps)
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -5181,9 +5180,7 @@ def _diag_sbom_facts(run_id):
     # Same package count as sbom_summary: what a source project holds, not the
     # project, and AI usage items are not components.
     comps = _source_packages(data.get("components"))
-    count = len(comps)
-    count -= sum(1 for c in comps if _is_ai_usage(c))
-    count -= sum(1 for t in _scan_targets(data) if not _is_ai_usage(t))
+    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_scan_target(c))
     meta = _as_dict(data.get("metadata"))
     if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
             and not _is_ai_usage(meta.get("component")):

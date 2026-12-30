@@ -17,6 +17,9 @@
 # script.sh` process, not sourced into entrypoint.sh's shell, so each sources
 # this file itself). Unit-tested by tests/test-postprocess.sh.
 
+# Where this file is, for the jq definitions beside it (source-project.jq).
+_PIPELINE_STEP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+
 # Stamp a single-valued document-level status property, replacing any existing
 # entry of the same name rather than appending — so re-running the same check,
 # or re-scanning an SBOM that already carries this scanner's own stamp (a
@@ -183,7 +186,8 @@ refresh_summary_counts() {
     [ -n "$sbom" ] && [ -f "$sbom" ] && [ -n "$summary" ] && [ -f "$summary" ] || return 0
     command -v jq >/dev/null 2>&1 || return 0
     grep -q '^components	' "$summary" 2>/dev/null || return 0
-    lines=$(jq -r '
+    [ -f "$_PIPELINE_STEP_DIR/source-project.jq" ] || return 0
+    lines=$(jq -r "$(cat "$_PIPELINE_STEP_DIR/source-project.jq")"'
       if ((.bomFormat // "") != "CycloneDX") or ((.components // []) | type) != "array" then empty else
       def kind: if .type == "file" then "file"
                 elif .type == "operating-system" then "osrel"
@@ -191,13 +195,9 @@ refresh_summary_counts() {
                 else "lib" end;
       # The projects of a multi-ecosystem source tree (bomlens:source-project)
       # and their modules (the applications nested in them) are set aside as
-      # validate-sbom.sh sets them aside: what is nested in them is counted
-      # instead.
-      def is_part($inpart): any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
-                            or ($inpart and (.type // "") == "application");
-      def flat($inpart): [ .[]? | select(type == "object")
-                           | if is_part($inpart) then ((.components // []) | flat(true))[] else . end ];
-      ((.components | flat(false))) as $c
+      # validate-sbom.sh sets them aside (sp_flat, source-project.jq): what is
+      # nested in them is counted instead.
+      ([ .components | sp_flat(false) | .[] | select(type == "object") ]) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select([ (.licenses // [])[] | objects

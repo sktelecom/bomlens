@@ -279,22 +279,7 @@ fi
 if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
     trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
-    if jq '
-           def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
-           def is_part($inpart): is_project or ($inpart and type == "object" and (.type // "") == "application");
-           def flat($inpart): [ .[]? | if is_part($inpart) then ((.components // []) | flat(true))[]
-                                       elif type == "object" and (.components | type) == "array" then .components |= flat(false) else . end ];
-           def parts($inpart): .[]? | objects | if is_part($inpart) then ., (.components | parts(true)) else (.components | parts(false)) end;
-           ([ .components | parts(false) | .["bom-ref"] // empty | strings ]
-            | map({key: ., value: true}) | from_entries) as $isp
-           | ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ] | from_entries) as $down
-           | def through($r; $seen): if $isp[$r] then (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end) else $r end;
-             .components = ((.components // []) | flat(false))
-           | (if (.dependencies | type) == "array"
-              then .dependencies = [ .dependencies[] | select((type == "object" and $isp[.ref // ""]) | not)
-                                     | if type == "object" and (.dependsOn | type) == "array"
-                                       then .dependsOn = ([ .dependsOn[] | through(.; {}) ] | unique) else . end ]
-              else . end)' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
+    if jq "$(cat "$SCRIPT_DIR/source-project.jq")"' sp_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
         echo "[validate] the projects of the scanned tree ($(jq -r '[.components[]? | recurse(.components[]?) | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) are parts of the product, not measured as its components"
         SBOM="$SOURCE_PROJECT_FREE"
     else

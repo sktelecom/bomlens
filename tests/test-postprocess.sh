@@ -603,6 +603,84 @@ printf 'components\t0\nlicensed\t0\n' > "$WORK/pmg_summary.result"
     && pass "a merge of two image scans reads as before (introduced-by, conformance count, closing summary)" \
     || fail "merge of image scans changed" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result")"
 
+# Modules linked as 25 diamonds under a source project (m0 -> a0, b0 -> m1 ->
+# ...): each module is expanded once, however many routes lead to it. A walk
+# per route took longer than the time limit here (2^25 routes); a 70-module
+# Gradle build reached 9 million.
+jq -n '
+  def m($i): "pkg:maven/d/m\($i)@1";
+  def mod($n): {type: "application", name: $n, version: "1", purl: "pkg:maven/d/\($n)@1", "bom-ref": "pkg:maven/d/\($n)@1"};
+  {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+   metadata: {component: {type: "application", name: "D", version: "1", "bom-ref": "bomlens-root:D@1"}},
+   components: [
+     (mod("p") + {properties: [{name: "bomlens:source-project", value: "true"}],
+                  components: ([range(0; 26) | mod("m\(.)")] + [range(0; 25) | mod("a\(.)"), mod("b\(.)")])}),
+     {type: "application", name: "app", version: "latest", purl: "pkg:pypi/app@latest", "bom-ref": "pkg:pypi/app@latest",
+      properties: [{name: "bomlens:source-project", value: "true"}]},
+     {type: "library", name: "leaf", version: "1", purl: "pkg:maven/x/leaf@1", "bom-ref": "pkg:maven/x/leaf@1"},
+     {type: "library", name: "Flask", version: "3", purl: "pkg:pypi/flask@3", "bom-ref": "pkg:pypi/flask@3"}],
+   dependencies: ([{ref: "bomlens-root:D@1", dependsOn: ["pkg:maven/d/p@1", "pkg:pypi/app@latest"]},
+                   {ref: "pkg:maven/d/p@1", dependsOn: [m(0)]},
+                   {ref: "pkg:pypi/app@latest", dependsOn: ["pkg:pypi/flask@3"]},
+                   {ref: m(25), dependsOn: ["pkg:maven/x/leaf@1"]}]
+                  + [range(0; 25) as $i | {ref: m($i), dependsOn: ["pkg:maven/d/a\($i)@1", "pkg:maven/d/b\($i)@1"]},
+                     {ref: "pkg:maven/d/a\($i)@1", dependsOn: [m($i + 1)]}, {ref: "pkg:maven/d/b\($i)@1", dependsOn: [m($i + 1)]}])}' \
+    > "$WORK/pd.json"
+timeout 20 jq -c --argjson purls '["pkg:maven/x/leaf@1"]' --argjson max 3 -f "$LIB/introduced-by.jq" "$WORK/pd.json" > "$WORK/pd-ib.json" 2>&1
+pd_ib=$?
+timeout 20 bash "$LIB/validate-sbom.sh" "$WORK/pd.json" "$WORK/pd-val" "D" >/dev/null 2>&1
+pd_val=$?
+timeout 20 jq -c "$(cat "$LIB/source-project.jq")"' sp_view | [.components[].name, (.dependencies[] | select(.ref == "bomlens-root:D@1") | .dependsOn)]' \
+    "$WORK/pd.json" > "$WORK/pd-view.json" 2>&1
+pd_view=$?
+printf 'components\t0\nlicensed\t0\n' > "$WORK/pd_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pd.json" "$WORK/pd_summary.result")
+{ [ "$pd_ib$pd_val$pd_view" = 000 ] \
+  && jq -e '.map["pkg:maven/x/leaf@1"] == [{name: "leaf", version: "1", purl: "pkg:maven/x/leaf@1", direct: true}]' "$WORK/pd-ib.json" >/dev/null \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pd-val_conformance.json")" = 2 ] \
+  && [ "$(cat "$WORK/pd-view.json")" = '["leaf","Flask",["pkg:maven/x/leaf@1","pkg:pypi/flask@3"]]' ] \
+  && [ "$(sed -n 1p "$WORK/pd_summary.result")" = "$(printf 'components\t2')" ]; } \
+    && pass "25 diamonds of modules: each module is expanded once (introduced-by, conformance, Trivy's view, summary)" \
+    || fail "diamond modules" "rc=$pd_ib/$pd_val/$pd_view $(cat "$WORK/pd-ib.json" "$WORK/pd-view.json") $(cat "$WORK/pd_summary.result")"
+
+# A source project nested in a component that is not one keeps that
+# component in its place, read the same way in the conformance check, the
+# closing summary and Trivy's view (and the web UI's server, test-web-ui.sh).
+jq '.components += [{type: "library", name: "bundle", version: "1", purl: "pkg:maven/x/bundle@1", "bom-ref": "pkg:maven/x/bundle@1",
+                     components: [{type: "application", name: "inner", version: "1", "bom-ref": "inner",
+                                   properties: [{name: "bomlens:source-project", value: "true"}],
+                                   components: [{type: "library", name: "inlib", version: "1", purl: "pkg:maven/x/inlib@1", "bom-ref": "pkg:maven/x/inlib@1"}]}]}]' \
+    "$WORK/pr.json" > "$WORK/pn.json"
+bash "$LIB/validate-sbom.sh" "$WORK/pn.json" "$WORK/pn-val" "X" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/pn_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pn.json" "$WORK/pn_summary.result")
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json")" = 5 ] \
+  && [ "$(sed -n 1p "$WORK/pn_summary.result")" = "$(printf 'components\t5')" ] \
+  && [ "$(jq -c "$(cat "$LIB/source-project.jq")"' sp_view | [.components[] | select(.name == "bundle") | [.components[].name]]' "$WORK/pn.json")" = '[["inlib"]]' ]; } \
+    && pass "a project nested in a library: the library stays, the project is replaced by what it holds" \
+    || fail "project nested in a library" "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json" 2>&1) $(cat "$WORK/pn_summary.result")"
+
+# A merge whose input is itself a multi-ecosystem source scan: merge-layers.py
+# keeps bomlens:source-project, so its projects and modules are read as parts
+# of the product, and the input root (bomlens:layerRoot) reads as on
+# origin/main, the direct dependency a finding is reached through.
+cp "$WORK/pm.json" "$WORK/pms-src.json"
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pms.json" "M" "1.0.0" "$WORK/pms-src.json" "$WORK/pmg-a.json" >/dev/null 2>&1
+jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0","pkg:pypi/idna@3.22","pkg:deb/debian/libc6@2.36"]' --argjson max 3 \
+    -f "$LIB/introduced-by.jq" "$WORK/pms.json" > "$WORK/pms-ib.json" 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/pms.json" "$WORK/pms-val" "M" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/pms_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pms.json" "$WORK/pms_summary.result")
+bash "$LIB/generate-notice.sh" "$WORK/pms.json" "$WORK/pms-n" "M" >/dev/null 2>&1
+{ [ "$(jq -r '[.components[] | select(any(.properties[]?; .name == "bomlens:source-project")) | .name] | join(",")' "$WORK/pms.json")" = "parent,app" ] \
+  && [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pms-ib.json")" \
+       = '{"pkg:deb/debian/libc6@2.36":["bomlens-root:a@1.0"],"pkg:maven/com.google.guava/guava@33.0.0":["X"],"pkg:pypi/idna@3.22":["X"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 9 ] \
+  && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t10')" ] \
+  && grep -q 'X@1.0.0' "$WORK/pms-n_NOTICE.txt" && ! grep -qE '(parent@2\.0|app@latest|core@2\.0)' "$WORK/pms-n_NOTICE.txt"; } \
+    && pass "a merge of a multi-ecosystem source scan: its projects are parts of the product, its input root reads as before" \
+    || fail "merge of a source scan" "$(cat "$WORK/pms-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json" 2>&1) $(cat "$WORK/pms_summary.result")"
+
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
 # codelocation), not silently pass it through.
