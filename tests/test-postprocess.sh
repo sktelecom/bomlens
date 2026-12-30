@@ -1171,9 +1171,35 @@ rsx_v="$(jq -r '.softwareComponentCount' "$WORK/rsx-v_conformance.json" 2>&1) $(
 rsx_ib=$(cd "$LIB" && MODE=ANALYZE jq -c --argjson purls '["pkg:apk/alpine/b@2"]' --argjson max 3 -f introduced-by.jq "$WORK/rsx.json" 2>&1)
 { [ "$(sed -n 's/^components\t//p' "$WORK/rsx.result")" = 4 ] && printf '%s' "$rsx_ib" | jq -e '.graph == true' >/dev/null 2>&1; } \
     || rsx_bad="$rsx_bad badroot=$(sed -n 's/^components\t//p' "$WORK/rsx.result") $(printf '%s' "$rsx_ib" | head -c 120)"
+# components and dependencies are read only as arrays, as the web server does.
+for rsx_k in components dependencies; do
+    jq --arg k "$rsx_k" '.[$k] = {x: .[$k][0]}' "$WORK/rsi.json" > "$WORK/rso.json"
+    rsx_o=$(jq -c "$(cat "$LIB/source-project.jq")"'
+sp_structure_target_refs' "$WORK/rso.json" 2>&1)
+    [ "$rsx_o" = '{}' ] || rsx_bad="$rsx_bad object-$rsx_k=$rsx_o"
+done
 [ -z "$rsx_bad" ] \
     && pass "the artifact read for structure: its edges as the image scan reads them, in the purl share, none for a shared bom-ref or one a project held, and a root that is not an object reads as none" \
     || fail "the artifact read for structure" "$rsx_bad"
+
+# Only the edge count of the transitive row reads the artifact as the image
+# scan does: the BSI graph rows read the edges as received, so a received
+# SBOM whose root depends on the artifact and on a package directly keeps
+# every component reached (BSI TR-03183-2 profile).
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1, serialNumber: "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+        metadata: {timestamp: "2026-01-01T00:00:00Z", authors: [{name: "Acme"}], tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "container", name: "shop", version: "2.0", "bom-ref": "root", supplier: {name: "Acme", url: ["https://acme.example"]},
+                               licenses: [{license: {id: "Apache-2.0", acknowledgement: "concluded"}}]}},
+        components: [{type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
+                      properties: [{name: "bomlens:scan-target", value: "true"}]},
+                     {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:apk/alpine/a@1", licenses: [{license: {id: "MIT"}}]},
+                     {type: "library", name: "b", version: "2", "bom-ref": "b", purl: "pkg:apk/alpine/b@2", licenses: [{license: {id: "MIT"}}]}],
+        dependencies: [{ref: "root", dependsOn: ["img", "a"]}, {ref: "img", dependsOn: ["a"]}, {ref: "a", dependsOn: ["b"]}, {ref: "b", dependsOn: []}]}' > "$WORK/rsb.json"
+MODE=ANALYZE CONFORMANCE_PROFILE=bsi-tr-03183-2 bash "$LIB/validate-sbom.sh" "$WORK/rsb.json" "$WORK/rsb-v" X >/dev/null 2>&1
+rsb_got=$(jq -r '[.checks[] | select(.id == "transitive" or .id == "bsi-dependency-graph" or .id == "bsi-dependency-entries") | "\(.id)=\(.status)"] | join(" ")' "$WORK/rsb-v_conformance.json" 2>&1)
+[ "$rsb_got" = "transitive=pass bsi-dependency-graph=warn bsi-dependency-entries=pass" ] \
+    && pass "the BSI dependency rows read the edges of a received image SBOM as received" \
+    || fail "the BSI dependency rows of a received image SBOM" "$rsb_got"
 
 # The forged container of rst.json is in that shape too: under --analyze it is
 # left out of the count only, and is still looked up as a malicious package.

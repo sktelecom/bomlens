@@ -313,26 +313,19 @@ if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type ==
     fi
 fi
 
-# The edges of that artifact are read as the scan that writes the mark reads
-# them: the checks run on a copy without the edges that only connect it (the
-# rule above), and the artifact itself stays in the components.
+# The transitive-dependency row counts the edges of that artifact as the scan
+# that writes the mark counts them: without the edges that only connect it
+# (the rule above). Every other row reads the edges as received.
+STRUCTURE_DEP_EDGES=null
 if [ "$STRUCTURE_TARGET_REFS" != '{}' ]; then
-    STRUCTURE_EDGES_FREE=$(mktemp)
-    trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}" "${STRUCTURE_EDGES_FREE:-}"' EXIT
-    if jq --argjson gone "$STRUCTURE_TARGET_REFS" --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
+    if STRUCTURE_DEP_EDGES=$(jq --argjson gone "$STRUCTURE_TARGET_REFS" '
            def kept: type != "string" or ($gone[.] | not);
-           if (.dependencies | type) == "array" then
-             .dependencies |= [ .[] | if type == "object" then
-                                  select(.ref | kept)
-                                  | (if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end)
-                                  | select(($root != "" and .ref == $root and (.dependsOn | type) == "array"
-                                            and (.dependsOn | length) == 0) | not)
-                                else . end ]
-           else . end' "$SBOM" > "$STRUCTURE_EDGES_FREE" 2>/dev/null; then
-        echo "[validate] $(printf '%s' "$STRUCTURE_TARGET_REFS" | jq -r 'keys | join(", ")' | tr -d '\000-\037'), the artifact this SBOM was made from, is read for its edges and the component count as its image, binary or firmware scan reads them; every row measures it"
-        SBOM="$STRUCTURE_EDGES_FREE"
+           [ .dependencies[]? | objects | select(.ref | kept) | .dependsOn[]? | select(kept) ] | length' "$SBOM" 2>/dev/null) \
+       && printf '%s' "$STRUCTURE_DEP_EDGES" | grep -Eq '^[0-9]+$'; then
+        echo "[validate] $(printf '%s' "$STRUCTURE_TARGET_REFS" | jq -r 'keys | join(", ")' | tr -d '\000-\037'), the artifact this SBOM was made from, is read for the component count and the edge count of the transitive-dependency row as its image, binary or firmware scan reads them; every row measures it"
     else
-        echo "[validate] WARN: could not read the edges of the scanned artifact as its scan does; they are measured as they are" >&2
+        STRUCTURE_DEP_EDGES=null
+        echo "[validate] WARN: could not count the edges of the scanned artifact as its scan does; they are counted as they are" >&2
     fi
 fi
 
@@ -551,7 +544,8 @@ cdx_checks() {
        --arg nsnsre "$NS_PURL_NS_REGEX" \
        --arg advre "$NS_ADV_PURL_TYPE_REGEX" \
        --arg advnsre "$NS_ADV_PURL_NS_REGEX" \
-       --arg advtypes "$NS_ADVISORY_LABEL" "
+       --arg advtypes "$NS_ADVISORY_LABEL" \
+       --argjson structEdges "$STRUCTURE_DEP_EDGES" "
     $PCT_DEF
     # A component made of several delivered files (a declared component with
     # more than one bomlens:artifact) carries the per-file fields, hashes
@@ -647,7 +641,8 @@ cdx_checks() {
     | ((.specVersion // \"\") | tostring) as \$sv
     | ((\$c | map(select((.licenses // []) | length > 0)) | length)) as \$lic_ok
     | ((\$c | map(select(has_hash or bsi_files_all(has_hash))) | length)) as \$hash_ok
-    | ([ .dependencies[]? | .dependsOn[]? ] | length) as \$dep_edges
+    | (if \$structEdges != null then \$structEdges
+       else ([ .dependencies[]? | .dependsOn[]? ] | length) end) as \$dep_edges
     # The graph-completeness self-declaration BomLens writes to
     # compositions[0].aggregate (complete/incomplete/unknown), when present.
     # Advisory only, folded into the transitive-dependencies detail text below

@@ -3043,6 +3043,34 @@ def _set_aside_untrusted_marks(data, names):
     return data
 
 
+_STRUCTURE_TARGET_CACHE = {}
+_STRUCTURE_TARGET_CACHE_LOCK = threading.Lock()
+
+
+def _has_structure_target(path):
+    """Whether the SBOM at path has a structure target (_structure_target_ref),
+    kept by path, size and mtime so /file parses a file once, not per request."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    key = (st.st_mtime_ns, st.st_size)
+    with _STRUCTURE_TARGET_CACHE_LOCK:
+        hit = _STRUCTURE_TARGET_CACHE.get(path)
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    try:
+        with open(path, "rb") as f:
+            found = bool(_structure_target_ref(_as_dict(json.load(f))))
+    except (OSError, ValueError, RecursionError):
+        found = False
+    with _STRUCTURE_TARGET_CACHE_LOCK:
+        if len(_STRUCTURE_TARGET_CACHE) > 256:
+            _STRUCTURE_TARGET_CACHE.clear()
+        _STRUCTURE_TARGET_CACHE[path] = (key, found)
+    return found
+
+
 def _structure_target_ref(data):
     """The bom-ref of the one component a document shows in the shape an image,
     binary or firmware scan writes: of an artifact type, at the top of
@@ -9558,15 +9586,10 @@ class Handler(BaseHTTPRequestHandler):
             untrusted = _untrusted_marks(rid)
             target_marks = "trusted"
             if "bomlens:scan-target" in untrusted:
-                target_marks = "untrusted"
-                # Parsed only when the file names the mark at all.
-                try:
-                    with open(path, "rb") as f:
-                        raw = f.read()
-                    if b"bomlens:scan-target" in raw and _structure_target_ref(_as_dict(json.loads(raw))):
-                        target_marks = "structure"
-                except (OSError, ValueError, RecursionError):
-                    pass
+                if _has_structure_target(path):
+                    target_marks = "structure"
+                else:
+                    target_marks = "untrusted"
             headers = ((SOURCE_MARKS_HEADER,
                         "untrusted" if "bomlens:source-project" in untrusted else "trusted"),
                        (LAYER_MARKS_HEADER,

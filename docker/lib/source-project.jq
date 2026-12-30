@@ -94,16 +94,17 @@ def sp_structure_target_refs:
   if sp_marks_target then {}
   else
     ((.metadata | objects | .component | objects | .["bom-ref"]) // null) as $root
-    | ([ .dependencies[]? | objects | select($root != null and .ref == $root) | (.dependsOn // [])[]? | strings ]) as $down
-    | ([ .components[]? | objects
+    | ([ (.dependencies | arrays | .[]) | objects | select($root != null and .ref == $root) | (.dependsOn | arrays | .[]) | strings ]) as $down
+    | ([ (.components | arrays | .[]) | objects
          | select(((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-                  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))
+                  and any(.properties | arrays | .[]; type == "object" and .name == "bomlens:scan-target" and .value == "true"))
          | .["bom-ref"] // null | strings
          | select(. as $r | any($down[]; . == $r)) ] | unique) as $q
-    # The bom-ref names one component only: no other one in the document,
-    # at any depth, carries it.
+    # components, dependencies and dependsOn are read only as arrays, as the
+    # web server and the web UI read them. The bom-ref names one component
+    # only: no other one in the document, at any depth, carries it.
     | if ($q | length) == 1
-         and ([ .components[]? | recurse(.components[]?; type == "object") | objects
+         and ([ (.components | arrays | .[]) | recurse(.components | arrays | .[]; type == "object") | objects
                 | select(.["bom-ref"] == $q[0]) ] | length) == 1
       then {($q[0]): true} else {} end
   end;

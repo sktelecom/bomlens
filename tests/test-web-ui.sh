@@ -4655,6 +4655,11 @@ server.write_scanmeta(os.path.join(OUT, "sidup_1.0"), {"source": "sbom-upload", 
 got = (server.sbom_summary("sidup_1.0")["components"], server._diag_sbom_facts("sidup_1.0")[0],
        {r["id"]: r for r in server.list_scans()}["sidup_1.0"]["components"])
 assert got == (6, 6, 6), ("sidup_1.0", got)
+# The mark written with a JSON escape is the same mark.
+os.makedirs(os.path.join(OUT, "siesc_1.0"), exist_ok=True)
+with open(os.path.join(OUT, "siesc_1.0", "siesc_1.0_bom.json"), "w") as f:
+    f.write(json.dumps(img).replace("bomlens:scan-target", "bomlens:scan\\u002dtarget"))
+server.write_scanmeta(os.path.join(OUT, "siesc_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
 PY
 then
     pass "source-project marks are honoured for a recorded SOURCE or POSTPROCESS run only (an ANALYZE run and a run with no record count hal, proj and what they hold); input-root and scan-target marks only in the run that writes them"
@@ -4669,12 +4674,16 @@ for t in tsrc_1.0:trusted tana_1.0:untrusted tnone_1.0:untrusted; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ss]ource-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the marks of ${t%%:*} are ${t##*:}" || fail "/file source-marks header for ${t%%:*}" "got '$h'"
 done
-for t in stfw_1.0:trusted stana_1.0:structure stsrc_1.0:structure lrmrg_1.0:trusted siana_1.0:structure sitwo_1.0:untrusted sidup_1.0:untrusted siimg_1.0:trusted; do
+for t in stfw_1.0:trusted stana_1.0:structure stsrc_1.0:structure lrmrg_1.0:trusted siana_1.0:structure sitwo_1.0:untrusted sidup_1.0:untrusted siimg_1.0:trusted siesc_1.0:structure; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Tt]arget-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the scan-target marks of ${t%%:*} are ${t##*:}" || fail "/file target-marks header for ${t%%:*}" "got '$h'"
 done
+# The header follows a file that changes after it was read.
+cp "$OUT/sidup_1.0/sidup_1.0_bom.json" "$OUT/siesc_1.0/siesc_1.0_bom.json"
+h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=siesc_1.0&name=siesc_1.0_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Tt]arget-[Mm]arks: //p')
+[ "$h" = untrusted ] && pass "/file reads the scan-target header of a changed file again" || fail "/file target-marks header after the file changed" "got '$h'"
 rm -rf "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0" "$OUT/lrana_1.0" "$OUT/lrsrc_1.0" "$OUT/lrmrg_1.0" \
-    "$OUT/stana_1.0" "$OUT/stsrc_1.0" "$OUT/stfw_1.0" "$OUT/siimg_1.0" "$OUT/siana_1.0" "$OUT/sitwo_1.0" "$OUT/sidup_1.0"
+    "$OUT/stana_1.0" "$OUT/stsrc_1.0" "$OUT/stfw_1.0" "$OUT/siimg_1.0" "$OUT/siana_1.0" "$OUT/sitwo_1.0" "$OUT/sidup_1.0" "$OUT/siesc_1.0"
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
