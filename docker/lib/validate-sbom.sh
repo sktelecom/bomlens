@@ -463,6 +463,7 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
                  and ((from_recipe or fp_hashed(fp_sha512)
                        or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$")))) | not)));
     def layer_root: $fpMode == "received" and .purl == null
+        and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
         and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
 # A received SBOM checked outside the submission profile gets no exemption (see

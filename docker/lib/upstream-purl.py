@@ -274,8 +274,9 @@ def apply(doc, table):
                 for p in c.get("properties") or []):
             continue
         # A project of a multi-ecosystem source tree (stamp-metadata.sh) is the
-        # user's own, often named after the scanned folder.
-        if any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
+        # user's own, often named after the scanned folder. Only an application
+        # is one (sp_is_project in source-project.jq).
+        if c.get("type") == "application" and any(isinstance(p, dict) and p.get("name") == "bomlens:source-project" and p.get("value") == "true"
                for p in c.get("properties") or []):
             continue
         old = c.get("purl") or ""

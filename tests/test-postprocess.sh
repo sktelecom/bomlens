@@ -968,6 +968,55 @@ sp_view | [.components[].name]' "$WORK/spl.json")" = '["hal","lodash"]' ]; } \
     && pass "a library marked as a source project is still a package: listed, classified and counted" \
     || fail "a library marked as a source project" "$(grep -E '^Total|hal' "$WORK/spl-n_NOTICE.txt" 2>&1) $(grep -E '^\| [0-9]' "$WORK/spl-risk/p_risk-report.md" 2>&1) $(jq -r '.softwareComponentCount' "$WORK/spl-val_conformance.json" 2>&1) $(cat "$WORK/spl_summary.result")"
 
+# The same holds in every enrichment: a library marked bomlens:source-project
+# gets an upstream purl, a CPE, a malicious package lookup, a place in the
+# vulnerability coverage and in what Trivy reads; the application marked so
+# (a real project root) gets none of them.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+        metadata: {component: {type: "application", name: "prod", version: "1.0", "bom-ref": "root"}},
+        components: [
+          {type: "application", name: "app", version: "latest", purl: "pkg:pypi/app@latest", "bom-ref": "app",
+           properties: [{name: "bomlens:source-project", value: "true"}]},
+          ({type: "library", name: "hal", version: "1", purl: "pkg:npm/hal@1", "bom-ref": "hal"},
+           {type: "library", name: "zlib", version: "1.3.1", purl: "pkg:generic/zlib@1.3.1", "bom-ref": "z"},
+           {type: "library", name: "busybox", version: "1.31.1", "bom-ref": "bb"}
+           | .properties = [{name: "bomlens:source-project", value: "true"}])],
+        dependencies: [{ref: "root", dependsOn: ["app", "hal", "z", "bb"]}]}' > "$WORK/spx.json"
+cp "$WORK/spx.json" "$WORK/spx-e.json"
+python3 "$UPP" "$WORK/spx-e.json" >/dev/null 2>&1
+bash "$LIB/enrich-cpe.sh" "$WORK/spx-e.json" >/dev/null 2>&1
+printf '%s\n' '{"snapshot":"t","packages":{"pkg:pypi/app":"MAL-0000-1","pkg:npm/hal":"MAL-0000-3"},"versions":{},"ranges":{}}' > "$WORK/spx-mal.json"
+MALICIOUS_DATA_FILE="$WORK/spx-mal.json" bash "$LIB/enrich-malicious.sh" "$WORK/spx-e.json" >/dev/null 2>&1
+cp "$WORK/spx.json" "$WORK/spx-sec.json"
+PR_TRIVY_SEEN="$WORK/spx-trivy-in.json" PATH="$WORK/pr-bin:$PATH" SECURITY_ENRICH=false \
+    bash "$LIB/scan-security.sh" "$WORK/spx-sec.json" "$WORK/spx-sec" X >/dev/null 2>&1
+spx_c() { jq -r --arg r "$1" --arg f "$2" '.components[] | select(.["bom-ref"] == $r) | .[$f] // "-"' "$WORK/spx-e.json"; }
+{ [ "$(spx_c bb purl)" = "pkg:github/mirror/busybox@1_31_1" ] \
+  && [ "$(spx_c z cpe)" != "-" ] && [ "$(spx_c app cpe)" = "-" ] && [ "$(spx_c app purl)" = "pkg:pypi/app@latest" ] \
+  && [ "$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:malicious")) | .name]' "$WORK/spx-e.json")" = '["hal"]' ] \
+  && [ "$(jq -c "$(cat "$LIB/vuln-coverage.jq")"' [.components[] | select(vc_source_project | not) | .name]' "$WORK/spx.json")" = '["hal","zlib","busybox"]' ] \
+  && [ "$(jq -c '[.components[].name] | sort' "$WORK/spx-trivy-in.json" 2>/dev/null)" = '["busybox","hal","zlib"]' ]; } \
+    && pass "a library marked as a source project is enriched and matched as any package; the application marked so is not" \
+    || fail "enrichment of a library marked as a source project" "bb=$(spx_c bb purl) z=$(spx_c z cpe) app=$(spx_c app cpe) mal=$(jq -c '[.components[] | select(any(.properties[]?; .name == "bomlens:malicious")) | .name]' "$WORK/spx-e.json") trivy=$(jq -c '[.components[].name]' "$WORK/spx-trivy-in.json" 2>&1)"
+
+# A received SBOM that marks a library as a merge's input root: the purl and
+# version exemptions an input root gets apply to the root types only, so the
+# library fails the same rows as without the mark.
+jq '.components[0].type = "library"' "$WORK/lrh4.json" > "$WORK/lrl.json"
+jq '.components[0].properties = []' "$WORK/lrl.json" > "$WORK/lrl0.json"
+lrl_bad=""
+for lrl_p in skt-submission default; do
+    for lrl_f in lrl lrl0; do
+        CONFORMANCE_PROFILE=$lrl_p MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/$lrl_f.json" "$WORK/$lrl_f-$lrl_p" X >/dev/null 2>&1
+    done
+    lrl_a=$(jq -c '[.checks[] | select(.status == "fail") | .id]' "$WORK/lrl-${lrl_p}_conformance.json" 2>&1)
+    lrl_b=$(jq -c '[.checks[] | select(.status == "fail") | .id]' "$WORK/lrl0-${lrl_p}_conformance.json" 2>&1)
+    { [ "$lrl_a" = "$lrl_b" ] && printf '%s' "$lrl_a" | grep -q '"purl"'; } || lrl_bad="$lrl_bad $lrl_p: $lrl_a vs $lrl_b"
+done
+[ -z "$lrl_bad" ] \
+    && pass "a library marked as an input root fails the same rows as without the mark (skt-submission, default)" \
+    || fail "a library marked as an input root" "$lrl_bad"
+
 # Every part is expanded once, however many dependency entries name it:
 # 2000 input roots over targets linked in a ring, and every package
 # depending on the first target. Each entry that named t0 used to walk the

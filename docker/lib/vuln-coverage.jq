@@ -29,10 +29,12 @@ def vc_scan_target:
 # product root (stamp-metadata.sh, bomlens:source-project). It is the user's
 # own project, not a package: its dependencies are the other components, and
 # its name is often the scanned folder's, which a package registry may also
-# hold. The input roots of a merge (bomlens:layerRoot) are not set aside here:
+# hold. Only an application is one (sp_is_project in source-project.jq): a
+# library marked so is still a package. The input roots of a merge (bomlens:layerRoot) are not set aside here:
 # one can be a delivered product with a purl of its own, which is checked.
 def vc_source_project:
-  any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+  (.type // "") == "application"
+  and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
 
 # A purl no advisory source Trivy reads is keyed on: none at all, `pkg:generic`,
 # one that points at a source repository or project site (github, gitlab,

@@ -208,7 +208,8 @@ if [ "$KEEP_TARGET" != true ]; then
                      | ($base + "#root" + (if . == 1 then "" else "-" + tostring end))
                      | select($used[.] | not)) end;
         def refstr: (.["bom-ref"] // "") | if type == "string" then . else "" end;
-        def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
+        def is_project: type == "object" and (.type // "") == "application"
+                        and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
         def mark: .properties = ([ .properties[]? | select(.name? != "bomlens:source-project") ]
                                  + [{name: "bomlens:source-project", value: "true"}]);
         def licset: [ .licenses[]? | objects | (.license.id // .license.name // .expression // empty) | tostring ] | unique;
@@ -297,7 +298,7 @@ if [ "$KEEP_TARGET" != true ]; then
                 end
             end
         end' "$SBOM" > "$TMP" 2>/dev/null; then
-        _src_projects='[.components[]? | .. | objects | select(any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))]'
+        _src_projects='[.components[]? | .. | objects | select((.type // "") == "application" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))]'
         if jq -e "$_src_projects | length > 0" "$TMP" >/dev/null 2>&1; then
             if ! jq -e "$_src_projects | length > 0" "$SBOM" >/dev/null 2>&1; then
                 echo "[stamp] the tree holds projects of more than one ecosystem: $(jq -r "$_src_projects | map(.name // \"?\") | join(\", \")" "$TMP") are kept as components the root depends on"
