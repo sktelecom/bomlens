@@ -1426,7 +1426,12 @@ lift_fn() {
         inside && $0 == "}" { exit }
     ' "$SCRIPT"
 }
-roots_body="$(lift_fn docker_data_dirs)
+# The searches read find's output through fw_tree_paths, which drops a path
+# with a control character using container-stores.sh.
+# shellcheck source=docker/lib/container-stores.sh
+. "$ROOT_DIR/docker/lib/container-stores.sh"
+roots_body="$(lift_fn fw_tree_paths)
+$(lift_fn docker_data_dirs)
 $(lift_fn package_db_roots)
 $(lift_fn language_package_roots)
 $(lift_fn extra_scan_roots)"

@@ -6509,7 +6509,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # Where the cdxgen images come from (a registry mirror) and the network
     # settings: proxy, Trivy's database, EPSS/KEV endpoints, the extra CA bundle
     # (the file itself reaches the sibling through --volumes-from), and the
-    # IMAGE/ROOTFS switches BOMLENS_OS_LICENSES and
+    # IMAGE/ROOTFS switch BOMLENS_OS_LICENSES and the ROOTFS/FIRMWARE switch
     # BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES. By name, when set.
     for _k in ("CDXGEN_IMAGE_PREFIX", "CDXGEN_TAG", "CDXGEN_ALLINONE", "CDXGEN_JAVA_IMAGE", "BOMLENS_OS_LICENSES",
                "BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES",

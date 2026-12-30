@@ -24,7 +24,16 @@
 #      BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 nothing is left out; a target
 #      inside a store (an image layer), an empty store, a Docker install with
 #      no image and a root with none get no warning and no property.
-#   3. With BOMLENS_TEST_IMAGE set (a scanner image): the same tree read by the
+#   3. No Docker (syft stubbed to read the tree): entrypoint.sh in FIRMWARE
+#      mode leaves the stores out of each root filesystem in the unpacked
+#      image (the rootfs and a filesystem with its own package database
+#      beside it), keeps a Docker data directory beside them, warns per root,
+#      records the property and the reason, keeps the input folder as it was,
+#      finds a store behind an absolute link in a folder input after its links
+#      are pointed into the copy, leaves out the stores of a filesystem past
+#      FW_MAX_EXTRA_ROOTS, and reads the stores with
+#      BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES set.
+#   4. With BOMLENS_TEST_IMAGE set (a scanner image): the same tree read by the
 #      real syft, counting the packages per store, and a root whose stores are
 #      reached through links.
 set -u
@@ -626,6 +635,250 @@ D="$WORK/run-image"; run_rootfs "$D" "" MODE=IMAGE TARGET_IMAGE="oci-dir:$OCI" B
     && tmpl "$D" | grep -q 'var/lib/docker/overlay2/abc/diff/usr/bin/image-daemon' \
     && pass "an image scan ignores a caller's BOMLENS_CONTAINER_STORES_EXCLUDED" \
     || fail "image scan: [$(prop "$D")] [$(tmpl "$D")]" "$(tail -5 "$D.log")"
+
+echo "== a FIRMWARE scan (syft stubbed) =="
+# This syft reads the tree it is given: one component per package in each
+# dpkg status file under it, with the distro of the scan, as the real syft
+# writes it. A store left out of the unpacked image adds nothing.
+FWSTUB="$WORK/fwbin"; mkdir -p "$FWSTUB"
+cat > "$FWSTUB/syft" <<'SH'
+#!/bin/bash
+[ "${1:-}" = version ] && { echo "Version: 0.0.0-stub"; exit 0; }
+dir="" prev=""
+for a in "$@"; do
+    case "$a" in dir:*) dir="${a#dir:}" ;; esac
+    case "$prev:$a" in -o:syft-json=*) printf '{"artifacts":[],"source":{"type":"directory"}}\n' > "${a#syft-json=}" ;; esac
+    prev="$a"
+done
+printf '%s\n' "$dir" >> "$STUB_SYFT_DIRS"
+find "$dir" -type f -path '*/var/lib/dpkg/status' -exec sed -n 's/^Package: //p' {} + | sort \
+    | jq -R . | jq -s '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1, metadata: {component: {type: "file", name: "/t"}},
+        components: [.[] | {type: "library", name: ., version: "1.0-1", "bom-ref": ., purl: ("pkg:deb/debian/" + . + "@1.0-1?arch=amd64&distro=debian-12")}]}'
+SH
+cp "$STUB/trivy" "$STUB/docker" "$FWSTUB/"
+chmod +x "$FWSTUB/syft"
+run_fw() {  # run_fw <out dir> <firmware folder> [VAR=value ...]
+    local d="$1" t="$2"; shift 2
+    mkdir -p "$d"; : > "$d/syft-dirs"
+    ( cd "$d" && env PATH="$FWSTUB:$PATH" MODE=FIRMWARE TARGET_FILE="$t" STUB_SYFT_DIRS="$d/syft-dirs" STUB_TRIVY_ARGV="$d/trivy-argv" \
+        PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$LIB" \
+        UPLOAD_ENABLED=false GENERATE_SECURITY=false GENERATE_NOTICE=false SECURITY_ENRICH=false \
+        ENRICH_EOL=false ENRICH_MALICIOUS=false "$@" bash "$ENTRY" ) > "$d.log" 2>&1
+}
+pkgs() { jq -r '[.components[]? | select((.purl // "") | startswith("pkg:deb/")) | .name] | sort | join(" ")' "$1/demo_1.0_bom.json" 2>/dev/null; }
+# A device image unpacked: a root filesystem with a preloaded Docker image and
+# an LXC guest, a second filesystem with its own package database and a
+# containerd store, and a Docker data directory beside them (which is read,
+# as the images it holds are attributed to their containers).
+FW="$WORK/fw-tree"
+mkdir -p "$FW/rootfs/etc" "$FW/rootfs/usr/bin"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$FW/rootfs/etc/os-release"
+dpkg_status "$FW/rootfs/var/lib/dpkg/status" device-alpha device-beta
+docker_skeleton "$FW/rootfs"
+dpkg_status "$FW/rootfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one preloaded-two
+dpkg_status "$FW/rootfs/var/lib/lxc/guest/rootfs/var/lib/dpkg/status" guest-one
+dpkg_status "$FW/appfs/var/lib/dpkg/status" app-gamma
+dpkg_status "$FW/appfs/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs/var/lib/dpkg/status" app-preloaded
+mkdir -p "$FW/dockerfs/image/overlay2"; printf '{"Repositories":{}}' > "$FW/dockerfs/image/overlay2/repositories.json"
+dpkg_status "$FW/dockerfs/overlay2/l1/diff/var/lib/dpkg/status" store-daemon
+FWSTORES="var/lib/docker/, var/lib/lxc/, appfs/var/lib/containerd/"
+D="$WORK/run-fw"; run_fw "$D" "$FW"
+check "firmware: the packages of each root filesystem and of the store beside them, none from the stores inside" \
+    "$(pkgs "$D")" "app-gamma device-alpha device-beta store-daemon"
+check "firmware: the SBOM records the stores left out, under each root" "$(prop "$D")" "$FWSTORES"
+grep -q '^\[WARN\] container stores left out of this root filesystem scan (in the firmware image): var/lib/docker/, var/lib/lxc/\.' "$D.log" \
+    && grep -q '^\[WARN\] container stores left out of this root filesystem scan (in the filesystem appfs of the firmware image): appfs/var/lib/containerd/\.' "$D.log" \
+    && grep 'container stores left out' "$D.log" | grep -q -- '--image.*--merge' \
+    && grep 'container stores left out' "$D.log" | grep -q 'BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1' \
+    && pass "firmware: a warning per root filesystem, naming --image, --merge and the opt-out" \
+    || fail "firmware warning: $(grep 'container stores' "$D.log")" "$(tail -5 "$D.log")"
+check "firmware: the result is partial, with the reason" \
+    "$(jq -r .grade "$D/demo_1.0_completeness.json" 2>/dev/null) $(codes "$D")" "partial container-stores-excluded"
+check "firmware: the dependency graph is declared incomplete" \
+    "$(jq -r '.compositions[0].aggregate' "$D/demo_1.0_bom.json" 2>/dev/null)" "incomplete"
+[ -s "$D/demo_1.0_files.json" ] && jq -e 'any(.files[]; .path == "var/lib/dpkg/status")' "$D/demo_1.0_files.json" >/dev/null \
+    && [ "$(store_paths "$D")" = 0 ] \
+    && pass "firmware: the file tree and the snapshot show the root's files and none from the stores" \
+    || fail "firmware file tree: $(store_paths "$D") store entries"
+[ -f "$FW/rootfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" ] \
+    && pass "firmware: the scanned folder itself is left as it was" || fail "firmware: the input folder was changed"
+
+D="$WORK/run-fw-include"; run_fw "$D" "$FW" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=true
+check "firmware, opt-out: the stores are read" "$(pkgs "$D")" \
+    "app-gamma app-preloaded device-alpha device-beta guest-one preloaded-one preloaded-two store-daemon"
+[ -z "$(prop "$D")" ] && ! codes "$D" | grep -q container-stores-excluded \
+    && grep -q '^\[WARN\] container stores read as part of this root filesystem (in the firmware image; BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=true): var/lib/docker/, var/lib/lxc/' "$D.log" \
+    && pass "firmware, opt-out: a warning, no property, no reason" \
+    || fail "firmware opt-out: [$(prop "$D")]" "$(grep 'container stores' "$D.log")"
+
+FW2="$WORK/fw-plain"; mkdir -p "$FW2/rootfs/etc"; dpkg_status "$FW2/rootfs/var/lib/dpkg/status" device-alpha
+docker_skeleton "$FW2/rootfs"
+D="$WORK/run-fw-none"; run_fw "$D" "$FW2"
+[ "$(pkgs "$D")" = device-alpha ] && [ -z "$(prop "$D")" ] && ! grep -q 'container stores' "$D.log" \
+    && pass "firmware with an empty Docker install: no warning, no property" \
+    || fail "firmware with no store: [$(pkgs "$D")] [$(prop "$D")]" "$(grep 'container stores' "$D.log")"
+
+# A read-only unpacked tree (a squashfs keeps its modes): the store is still
+# moved out of the copy.
+FW3="$WORK/fw-readonly"; mkdir -p "$FW3/rootfs/etc"; dpkg_status "$FW3/rootfs/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW3/rootfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+chmod -R a-w "$FW3"
+D="$WORK/run-fw-ro"; run_fw "$D" "$FW3"
+chmod -R u+w "$FW3"
+[ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "var/lib/docker/" ] \
+    && pass "firmware, read-only tree: the store is left out" \
+    || fail "firmware read-only: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store' "$D.log")"
+
+# A store reached through an absolute link, in a folder input: the copy's
+# links are pointed into the copy, and the store is still found at its real
+# path, read from the root filesystem as on the device, whether the folder is
+# the root itself or holds it in a subfolder.
+for shape in root sub; do
+    FW4="$WORK/fw-linked-$shape"; base="$FW4"; [ "$shape" = sub ] && base="$FW4/rootfs"
+    mkdir -p "$base/etc" "$base/var/lib"
+    printf 'ID=debian\nVERSION_ID="12"\n' > "$base/etc/os-release"
+    dpkg_status "$base/var/lib/dpkg/status" device-alpha
+    dpkg_status "$base/mnt/disk/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+    ln -s /mnt/disk/docker "$base/var/lib/docker"
+    D="$WORK/run-fw-linked-$shape"; run_fw "$D" "$FW4"
+    [ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "mnt/disk/docker/" ] \
+        && grep -q '^\[WARN\] container stores left out of this root filesystem scan (in the firmware image): mnt/disk/docker/\.' "$D.log" \
+        && [ "$(readlink "$base/var/lib/docker")" = /mnt/disk/docker ] \
+        && pass "firmware, folder input ($shape): a store behind an absolute link is left out at its real path" \
+        || fail "firmware linked store ($shape): [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store' "$D.log")"
+done
+D="$WORK/run-fw-linked-include"; run_fw "$D" "$WORK/fw-linked-root" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1
+check "  ...and read with the opt-out" "$(pkgs "$D")" "device-alpha preloaded-one"
+
+# A filesystem beside the rootfs past FW_MAX_EXTRA_ROOTS is not cataloged, but
+# the binary knowledge base reads the rest of the extraction: its stores are
+# moved out all the same.
+FW5="$WORK/fw-cap"; mkdir -p "$FW5/rootfs/etc"; dpkg_status "$FW5/rootfs/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW5/zfs/var/lib/dpkg/status" other-fs
+dpkg_status "$FW5/zfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+D="$WORK/run-fw-cap"; run_fw "$D" "$FW5" FW_MAX_EXTRA_ROOTS=0
+[ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "zfs/var/lib/docker/" ] \
+    && grep -q 'NOT read' "$D.log" \
+    && pass "firmware: a filesystem past FW_MAX_EXTRA_ROOTS still has its stores left out" \
+    || fail "firmware cap: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store\|NOT read' "$D.log")"
+
+# Every root filesystem in the extraction has its stores moved out before a
+# pass reads it, so the Java fingerprint walk of the whole extraction reads
+# only the roots' own jars: unblob's own unpacking of the rootfs (the twin),
+# and a filesystem with its own package database when FW_EXTRA_ROOTS=false.
+fw_root_with_jar() {  # fw_root_with_jar <root>
+    mkdir -p "$1/etc" "$1/usr/share/java"; printf 'ID=debian\nVERSION_ID="12"\n' > "$1/etc/os-release"
+    dpkg_status "$1/var/lib/dpkg/status" device-alpha; make_zip "$1/usr/share/java/host.jar"
+    dpkg_status "$1/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+    mkdir -p "$1/var/lib/docker/overlay2/abc/diff/opt"; make_zip "$1/var/lib/docker/overlay2/abc/diff/opt/image.jar"
+}
+FW6="$WORK/fw-twin"; fw_root_with_jar "$FW6/img.extracted"; fw_root_with_jar "$FW6/img_extract/0-100.squashfs_v4_le_extract"
+D="$WORK/run-fw-twin"; run_fw "$D" "$FW6" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB"
+[ "$(prop "$D")" = "var/lib/docker/, img_extract/0-100.squashfs_v4_le_extract/var/lib/docker/" ] \
+    && grep -q '^\[javafp\] 2 archive(s) read' "$D.log" \
+    && pass "firmware: the stores of the rootfs twin are left out, and the Java walk reads no store jar" \
+    || fail "firmware twin: [$(prop "$D")]" "$(grep -E 'javafp|container store' "$D.log")"
+FW7="$WORK/fw-off"; fw_root_with_jar "$FW7/a-rootfs"; fw_root_with_jar "$FW7/b-appfs"
+D="$WORK/run-fw-off"; run_fw "$D" "$FW7" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB" FW_EXTRA_ROOTS=false
+[ "$(prop "$D")" = "var/lib/docker/, b-appfs/var/lib/docker/" ] \
+    && grep -q '^\[javafp\] 2 archive(s) read' "$D.log" \
+    && pass "firmware, FW_EXTRA_ROOTS=false: a filesystem with its own package database still has its stores left out" \
+    || fail "firmware extra roots off: [$(prop "$D")]" "$(grep -E 'javafp|container store' "$D.log")"
+
+# A filesystem with a package database around the rootfs (here the
+# extraction itself) does not take the rootfs's own folders as a store, and
+# is named by its place in the image, not by a temporary path.
+FW8="$WORK/fw-nest"; mkdir -p "$FW8/rootfs/etc" "$FW8/var/lib" "$FW8/rootfs/var/overlay2/x"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$FW8/rootfs/etc/os-release"
+dpkg_status "$FW8/rootfs/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW8/var/lib/dpkg/status" outer-pkg
+: > "$FW8/rootfs/var/overlay2/x/f"; ln -s /rootfs/var "$FW8/var/lib/docker"
+D="$WORK/run-fw-nest"; run_fw "$D" "$FW8"
+[ "$(pkgs "$D")" = "device-alpha outer-pkg" ] && [ -z "$(prop "$D")" ] \
+    && jq -e 'any(.files[]; .path == "var/lib/dpkg/status")' "$D/demo_1.0_files.json" >/dev/null \
+    && grep -q '^\[WARN\] container store \./rootfs/var is not left out: it is, holds or lies in the root filesystem rootfs' "$D.log" \
+    && ! grep -E 'container store|cataloging' "$D.log" | grep -q '/extract' \
+    && pass "firmware: a root around the rootfs leaves the rootfs's folders in place, with a warning" \
+    || fail "firmware nested root: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -E 'container store|cataloging' "$D.log")"
+
+# A link target that ends in a line break is refused whole in a folder input,
+# as in a ROOTFS scan: the copy's links are rewritten, but the byte rule reads
+# the original target.
+FW9="$WORK/fw-nl"; mkdir -p "$FW9/etc" "$FW9/var/lib"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$FW9/etc/os-release"
+dpkg_status "$FW9/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW9/srv/guests/g1/var/lib/dpkg/status" device-app
+ln -s $'/srv/guests\n' "$FW9/var/lib/lxc"
+D="$WORK/run-fw-nl"; run_fw "$D" "$FW9"
+[ "$(pkgs "$D")" = "device-alpha device-app" ] && [ -z "$(prop "$D")" ] \
+    && grep -q '^\[WARN\] /var/lib/lxc is not followed for container stores: its link target holds a control character' "$D.log" \
+    && pass "firmware, folder input: a link target ending in a line break is not followed" \
+    || fail "firmware line break link: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -iE 'container store|not followed' "$D.log")"
+
+# A folder name with a line break in it must not be read as two paths, the
+# second one anywhere on the host: "z<LF>/<victim>/var/lib/dpkg/status" made
+# <victim> a filesystem root, cataloged and with its store moved into the
+# scan's work folder, which is removed on exit. Nothing outside the
+# extraction is cataloged, moved or named, with the extra roots on or off.
+outside_dirs() {  # the syft targets outside the scan's extraction
+    grep -vE '/extract(/|$)' "$1/syft-dirs" | grep -c .
+}
+for extra in true false; do
+    V="$WORK/victim-$extra"; mkdir -p "$V/var/lib/docker/overlay2/abc/diff"
+    : > "$V/var/lib/docker/overlay2/abc/diff/precious"
+    FW10="$WORK/fw-lf-$extra"; mkdir -p "$FW10/rootfs/etc"
+    printf 'ID=debian\nVERSION_ID="12"\n' > "$FW10/rootfs/etc/os-release"
+    dpkg_status "$FW10/rootfs/var/lib/dpkg/status" device-alpha
+    dpkg_status "$FW10/z"$'\n'"$V/var/lib/dpkg/status" crafted
+    D="$WORK/run-fw-lf-$extra"; run_fw "$D" "$FW10" FW_EXTRA_ROOTS="$extra"
+    [ -f "$V/var/lib/docker/overlay2/abc/diff/precious" ] && [ "$(pkgs "$D")" = device-alpha ] \
+        && [ -z "$(prop "$D")" ] && ! grep -F -- "$V" "$D.log" | grep -qE 'container store|cataloging' \
+        && [ "$(outside_dirs "$D")" = 0 ] \
+        && grep -q 'path(s) in the unpacked image hold a control character' "$D.log" \
+        && pass "firmware, FW_EXTRA_ROOTS=$extra: a folder name with a line break reaches nothing outside the extraction" \
+        || fail "firmware line break name ($extra): [$(pkgs "$D")] [$(prop "$D")] outside=$(outside_dirs "$D")" \
+                "$(find "$V" | head -3; grep -E 'container store|cataloging|control character' "$D.log")"
+done
+# The same with an etc folder: the rootfs is never picked outside the
+# extraction (it is moved away at the end, for the declared components).
+V="$WORK/victim-etc"; mkdir -p "$V/etc" "$V/var/lib/docker/overlay2/abc/diff"
+: > "$V/var/lib/docker/overlay2/abc/diff/precious"; dpkg_status "$V/var/lib/dpkg/status" victim-pkg
+FW11="$WORK/fw-lf-etc"; mkdir -p "$FW11/a/b/c/rootfs/etc" "$FW11/d/e/f/z"$'\n'"$V/etc"
+dpkg_status "$FW11/a/b/c/rootfs/var/lib/dpkg/status" device-alpha
+D="$WORK/run-fw-lf-etc"; run_fw "$D" "$FW11"
+[ -f "$V/var/lib/docker/overlay2/abc/diff/precious" ] && [ -f "$V/var/lib/dpkg/status" ] \
+    && ! pkgs "$D" | grep -q victim-pkg && [ "$(outside_dirs "$D")" = 0 ] && ! grep -F -- "$V" "$D.log" | grep -q 'rootfs candidate' \
+    && pass "firmware: a folder name with a line break does not make a rootfs outside the extraction" \
+    || fail "firmware line break etc: [$(pkgs "$D")] outside=$(outside_dirs "$D")" "$(grep -E 'rootfs candidate|container store' "$D.log")"
+
+# A carved squashfs keeps its absolute links (contain_symlinks runs on the
+# copied folder, before the carve pass), so a nested image can put
+# inner.sqfs_extract -> <victim> beside inner.sqfs. rootfs_twin then names
+# that link as the rootfs twin; its stores are not touched, since its real
+# path is not inside the unpacked image.
+if command -v mksquashfs >/dev/null 2>&1 && command -v unsquashfs >/dev/null 2>&1; then
+    V="$WORK/victim-twin"; mkdir -p "$V/var/lib/docker/overlay2/abc/diff"
+    : > "$V/var/lib/docker/overlay2/abc/diff/precious"
+    IN="$WORK/sq-inner"; mkdir -p "$IN/etc" "$IN/usr/share/blob"
+    printf 'ID=debian\nVERSION_ID="12"\n' > "$IN/etc/os-release"
+    dpkg_status "$IN/var/lib/dpkg/status" device-alpha
+    head -c 400000 /dev/urandom > "$IN/usr/share/blob/data"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do : > "$IN/usr/share/blob/f$i"; done
+    OUT="$WORK/sq-outer"; mkdir -p "$OUT"
+    mksquashfs "$IN" "$OUT/inner.sqfs" -quiet -noappend -all-root >/dev/null 2>&1
+    ln -s "$V" "$OUT/inner.sqfs_extract"
+    FW12="$WORK/fw-carved-link"; mkdir -p "$FW12"
+    mksquashfs "$OUT" "$FW12/outer.sqfs" -quiet -noappend -all-root >/dev/null 2>&1
+    D="$WORK/run-fw-carved-link"; run_fw "$D" "$FW12"
+    [ -f "$V/var/lib/docker/overlay2/abc/diff/precious" ] && [ "$(pkgs "$D")" = device-alpha ] \
+        && ! prop "$D" | grep -qF -- "$V" && [ -z "$(prop "$D")" ] \
+        && grep -q 'are not left out: it is not inside the unpacked image' "$D.log" \
+        && pass "firmware: a rootfs twin that is a link out of the extraction has none of its stores moved" \
+        || fail "firmware carved link twin: [$(pkgs "$D")] [$(prop "$D")]" \
+                "$(find "$V" | head -3; grep -E 'rootfs candidate|carved|container store' "$D.log")"
+else
+    echo "  SKIP: a carved image with a linked twin (mksquashfs and unsquashfs are needed)"
+fi
 
 if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     echo "== the real syft in $BOMLENS_TEST_IMAGE =="

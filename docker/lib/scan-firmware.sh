@@ -30,6 +30,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/cdx-version.sh"
 # shellcheck source=docker/lib/pipeline-step.sh
 . "$SCRIPT_DIR/pipeline-step.sh"
+# shellcheck source=docker/lib/container-stores.sh
+. "$SCRIPT_DIR/container-stores.sh"
 
 FW="$1"
 OUTPUT="$2"
@@ -71,6 +73,27 @@ fi
 # --------------------------------------------------------
 UNBLOB_REPORT="$WORK/unblob-report.json"
 has_extracted() { [ -n "$(find "$EXTRACT" -type f -size +0c 2>/dev/null | head -1)" ]; }
+
+# fw_tree_paths <dir> <find tests...>: the paths find gives under <dir>, one
+# per line. find writes them NUL-separated, and a path that holds a control
+# character (a line break, a tab), a line separator or text that is not valid
+# UTF-8 (_container_store_unclean) is dropped with a warning: the lists built
+# from these are one path per line, and a name with a line break in it would
+# otherwise be read as two paths, the second anywhere on the host. A path
+# that is not inside <dir> is dropped too.
+fw_tree_paths() {
+    local dir="$1" p dropped=0
+    shift
+    while IFS= read -r -d '' p; do
+        case "$p" in "$dir"/?*) ;; *) continue ;; esac
+        if _container_store_unclean "${p#"$dir"/}"; then
+            dropped=$((dropped + 1))
+            continue
+        fi
+        printf '%s\n' "$p"
+    done < <(find "$dir" "$@" -print0 2>/dev/null)
+    [ "$dropped" -eq 0 ] || echo "[firmware] WARN: ${dropped} path(s) in the unpacked image hold a control character, a line separator or text that is not valid UTF-8; they are not read as an image, a root filesystem or a package store." >&2
+}
 unpacked=0
 # Which unpackers were actually available and run. The failure message used to
 # name the whole chain whether or not a given tool was installed, which sent
@@ -94,11 +117,19 @@ _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT
 # follows it would then report this image's busybox as the firmware's. So each
 # link is pointed back into the copy: an absolute target is read from the tree
 # root, as it would be on the device, and a link that still leads outside the
-# tree is removed.
+# tree is removed. The original target of each absolute link rewritten is kept
+# in FW_LINK_ORIG (by the link's path inside the tree), for the container
+# store search (②.2, container_store_link_target).
+declare -A FW_LINK_ORIG=()
+FW_LINK_TREE=""
 contain_symlinks() {
     local tree="$1" link target dest removed=0
+    FW_LINK_TREE="$tree"
     while IFS= read -r -d '' link; do
-        target=$(readlink "$link") || continue
+        # Read whole, as container-stores.sh reads a link.
+        target="$(readlink "$link" && printf x)" || continue
+        target="${target%x}"; target="${target%$'\n'}"
+        case "$target" in /*) FW_LINK_ORIG["${link#"$tree"/}"]="$target" ;; esac
         case "$target" in
             /*) dest=$(realpath -m -s "$tree$target") ;;
             *)  dest=$(realpath -m -s "$(dirname "$link")/$target") ;;
@@ -240,7 +271,7 @@ extract_carved_filesystems() {
             CARVED_UNOPENED="${CARVED_UNOPENED}${img#"$EXTRACT"/}	${reason}
 "
         fi
-    done < <(find "$EXTRACT" -type f -size +256k 2>/dev/null)
+    done < <(fw_tree_paths "$EXTRACT" -type f -size +256k)
     rm -f "$err"
     return $((1 - found))
 }
@@ -297,11 +328,14 @@ pick_shallowest() {
 # shallowest_etc <tree> — the 'etc' directory nearest the top of <tree>, empty if
 # there is none.
 shallowest_etc() {
-    find "$1" -type d -name etc 2>/dev/null | pick_shallowest
+    fw_tree_paths "$1" -type d -name etc | pick_shallowest
 }
 
 ROOTFS="$EXTRACT"
 etc_dir=$(shallowest_etc "$EXTRACT")
+# fw_tree_paths gives only paths inside the extraction; checked again, since
+# the rootfs is moved away at the end (FW_KEEP_ROOTFS).
+case "$etc_dir" in "$EXTRACT"/?*) ;; *) etc_dir="" ;; esac
 if [ -n "$etc_dir" ]; then
     ROOTFS=$(dirname "$etc_dir")
     echo "[firmware] rootfs candidate: ${ROOTFS#"$EXTRACT"/} (relative to extract root)"
@@ -347,7 +381,7 @@ docker_data_dirs() {
         # and carries the same name. No directory, no layers to read.
         [ -d "$root/$driver" ] || continue
         printf '%s\t%s\n' "$root" "$driver"
-    done < <(find "$EXTRACT" -type f -name repositories.json -path '*/image/*' 2>/dev/null)
+    done < <(fw_tree_paths "$EXTRACT" -type f -name repositories.json -path '*/image/*')
 }
 
 # package_db_roots — filesystem roots beside the rootfs that carry an OS package
@@ -374,11 +408,11 @@ package_db_roots() {
         esac
         [ -n "$root" ] || continue
         printf '%s\t%s\n' "$root" "package-db"
-    done < <(find "$EXTRACT" -type f \
+    done < <(fw_tree_paths "$EXTRACT" -type f \
         \( -path '*/var/lib/dpkg/status' -o -path '*/lib/apk/db/installed' \
            -o -path '*/var/lib/rpm/Packages' -o -path '*/var/lib/rpm/rpmdb.sqlite' \
            -o -path '*/var/lib/opkg/status' -o -path '*/usr/lib/opkg/status' \
-           -o -path '*/lib/opkg/status' \) 2>/dev/null)
+           -o -path '*/lib/opkg/status' \))
 }
 
 # language_package_roots — trees beside the rootfs whose installed packages are
@@ -395,8 +429,8 @@ language_package_roots() {
         case "$(basename "$parent")" in
             site-packages|dist-packages) printf '%s\t%s\n' "$parent" "language-packages" ;;
         esac
-    done < <(find "$EXTRACT" -type d \
-        \( -name '*.dist-info' -o -name '*.egg-info' \) 2>/dev/null)
+    done < <(fw_tree_paths "$EXTRACT" -type d \
+        \( -name '*.dist-info' -o -name '*.egg-info' \))
 }
 
 # rootfs_twin: unblob's own unpacking of the image the carve pass opened as the
@@ -410,11 +444,11 @@ language_package_roots() {
 rootfs_twin() {
     local img d n_root n
     case "$ROOTFS" in *.extracted) img="${ROOTFS%.extracted}" ;; *) return 0 ;; esac
-    n_root=$(find "$ROOTFS" 2>/dev/null | wc -l)
+    n_root=$(find "$ROOTFS" -printf . 2>/dev/null | wc -c)
     for d in "$img"_extract/0-*_extract "$img"_extract; do
         [ -d "$d" ] || continue
         [ -z "$(find "$d" -mindepth 1 -type d -name '*_extract' -print -quit 2>/dev/null)" ] || continue
-        n=$(find "$d" 2>/dev/null | wc -l)
+        n=$(find "$d" -printf . 2>/dev/null | wc -c)
         [ "$n" -le "$n_root" ] || continue
         printf '%s' "$d"
         return 0
@@ -422,6 +456,132 @@ rootfs_twin() {
 }
 
 ROOTFS_TWIN="$(rootfs_twin)"
+
+# --------------------------------------------------------
+# ②.2 Container stores inside a root filesystem (container-stores.sh).
+#
+# A device image can carry the storage of a container engine in its root
+# filesystem: /var/lib/docker with images preloaded at the factory, a
+# containerd or Podman store, LXC guests. Each holds its own package
+# databases, and syft read them as part of the root, under the root's distro.
+# They are left out the way a ROOTFS scan leaves them out, anchored at each
+# root filesystem in the extraction: the rootfs, unblob's own unpacking of it
+# (ROOTFS_TWIN), and each filesystem beside it that carries its own package
+# database (③.1), whether or not FW_EXTRA_ROOTS and FW_MAX_EXTRA_ROOTS let
+# syft catalog it, since the binary knowledge base and the Java fingerprint
+# walk read the whole extraction. BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1
+# reads them as before.
+#
+# The extraction is this script's own copy, so each store is moved out of it,
+# to $WORK, rather than handed to every pass as an exclusion: syft,
+# cve-bin-tool, the ELF and version-string passes, the binary knowledge base,
+# the kernel search, the file tree, the snapshot, the Java fingerprint walk
+# and the root kept for the declared components then all read the same tree.
+# Run after rootfs_twin, which compares entry counts with the rootfs as
+# unpacked, and before the first pass that reads the extraction (the file
+# tree below). FW_STORES_LEFT_OUT collects the paths for
+# bomlens:excluded-container-stores (relative to the rootfs, or to the
+# extraction for another root: "./" for the extraction itself).
+# --------------------------------------------------------
+FW_STORES_LEFT_OUT=""
+FW_STORES_HELD="$WORK/container-stores-left-out"
+FW_EXTRACT_REAL="$(realpath -e "$EXTRACT")"
+FW_WORK_REAL="$(realpath -e "$WORK")"
+# container_store_link_target <path>: the target a link in a copied folder had
+# before contain_symlinks pointed it into the copy. An absolute one is then
+# read from the root filesystem being searched, as on the device, whichever
+# folder of the copy that root is. Fails for any other link.
+container_store_link_target() {
+    local p
+    [ -n "$FW_LINK_TREE" ] || return 1
+    p="$(realpath -m -s "$1" 2>/dev/null)" || return 1
+    case "$p" in "$FW_LINK_TREE"/?*) p="${p#"$FW_LINK_TREE"/}" ;; *) return 1 ;; esac
+    [ -n "${FW_LINK_ORIG[$p]+x}" ] || return 1
+    printf '%s' "${FW_LINK_ORIG[$p]}"
+}
+# fw_root_name <path>: a root's path inside the extraction, "." for the
+# extraction itself.
+fw_root_name() {
+    case "$1" in
+        "$EXTRACT") printf '.' ;;
+        "$EXTRACT"/*) printf '%s' "${1#"$EXTRACT"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+# leave_out_container_stores <root> <prefix> [<where>]: the stores under
+# <root> moved out of the extraction, each recorded as <prefix><path>. A
+# store that is, holds or lies in another root filesystem read here (the
+# rootfs or its twin, when <root> is not that one) is not moved: a root
+# around the rootfs would otherwise take the rootfs's own folders with it.
+leave_out_container_stores() {
+    local root="$1" prefix="$2" where="${3:-}" stores rel shown="" rroot real n p bad held dest
+    local -a guarded=() reals=() rels=()
+    stores="$(container_stores_present "$root")"
+    [ -n "$stores" ] || return 0
+    rroot="$(realpath -e "$root" 2>/dev/null)" || return 0
+    # Only a root inside this script's own copy of the image is touched.
+    case "$rroot" in
+        "$FW_EXTRACT_REAL"|"$FW_EXTRACT_REAL"/*) ;;
+        *) echo "[WARN] container stores under $(fw_root_name "$root") are not left out: it is not inside the unpacked image." >&2
+           return 0 ;;
+    esac
+    for p in "$ROOTFS" "${ROOTFS_TWIN:-}"; do
+        [ -n "$p" ] || continue
+        p="$(realpath -e "$p" 2>/dev/null)" || continue
+        [ "$p" = "$rroot" ] || guarded+=("$p")
+    done
+    # Checked before the warning, so it names only the stores left out.
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        # container_stores_present gives the real path inside the root; it is
+        # checked again here, since this one is moved.
+        real="$(realpath -e "$root/$rel" 2>/dev/null)" || real=""
+        case "$real" in "$rroot"/?*) ;; *) real="" ;; esac
+        case "$real" in "$FW_EXTRACT_REAL"/?*) ;; *) real="" ;; esac
+        if [ -z "$real" ] || [ -L "$root/$rel" ] || [ ! -d "$real" ]; then
+            echo "[WARN] container store $prefix$rel is not left out: it is not a folder inside the root filesystem, so it is read with it." >&2
+            continue
+        fi
+        bad=""
+        for p in "${guarded[@]}"; do
+            case "$real/" in "$p"/*) bad="$p" ;; esac
+            case "$p/" in "$real"/*) bad="$p" ;; esac
+        done
+        if [ -n "$bad" ]; then
+            echo "[WARN] container store $prefix$rel is not left out: it is, holds or lies in the root filesystem $(fw_root_name "$bad"), which is read on its own." >&2
+            continue
+        fi
+        reals+=("$real") rels+=("$rel")
+        shown="${shown:+$shown
+}$prefix$rel"
+    done <<< "$stores"
+    [ -n "$shown" ] || return 0
+    container_stores_warn "$shown" "$where"
+    ! container_stores_included || return 0
+    mkdir -p "$FW_STORES_HELD"
+    held="$(realpath -e "$FW_STORES_HELD" 2>/dev/null)" || held=""
+    for n in "${!reals[@]}"; do
+        real="${reals[$n]}" rel="${rels[$n]}" dest="$held/$n.$RANDOM"
+        # Moved only from inside the unpacked image to the held folder, both
+        # in this script's work folder (removed on exit), checked once more
+        # right before the move.
+        case "$real" in "$FW_EXTRACT_REAL"/?*) ;; *) dest="" ;; esac
+        case "$held" in "$FW_WORK_REAL"/?*) ;; *) dest="" ;; esac
+        if [ -z "$dest" ] || [ -e "$dest" ] || [ "$(realpath -e "$real" 2>/dev/null)" != "$real" ]; then
+            echo "[WARN] container store $prefix$rel is not left out: it or the folder it would be moved to is not inside the unpacked image's work folder." >&2
+            continue
+        fi
+        # Moving a folder to another parent needs write access to it and to
+        # its parent; an unpacked image can have both read-only.
+        chmod u+w "$real" "$(dirname "$real")" 2>/dev/null || true
+        if mv "$real" "$dest" 2>/dev/null; then
+            FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
+}$prefix$rel"
+        else
+            echo "[WARN] container store $prefix$rel could not be moved out of the unpacked image, so it is read with the root filesystem." >&2
+        fi
+    done
+}
 
 # extra_scan_roots — trees to catalog besides ROOTFS, one "<path><TAB><kind>" per
 # line. The kind decides what is done with the result, so it travels with the path.
@@ -434,12 +594,12 @@ extra_scan_roots() {
         language_package_roots
     } | while IFS="$(printf '\t')" read -r root kind; do
         [ -n "$root" ] || continue
-        # Data that lives *inside* the rootfs is already read: syft's package
-        # catalogers match their evidence files at any depth, so a
-        # /var/lib/docker under the root filesystem is covered by the scan of
-        # ROOTFS. Only a filesystem sitting beside it is missed. Skipping it here
-        # is also what keeps this change from touching an image that keeps its
-        # containers in the ordinary place.
+        # Data that lives *inside* the rootfs is the rootfs scan's: syft's
+        # package catalogers match their evidence files at any depth. A
+        # container store in it (/var/lib/docker) was moved out in ②.2, or,
+        # with BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1, is read with the
+        # rootfs. Only a filesystem sitting beside it is missed, so only that
+        # one is offered here.
         case "$root/" in "$ROOTFS"/*) continue ;; esac
         if [ -n "${ROOTFS_TWIN:-}" ]; then
             case "$root/" in "$ROOTFS_TWIN"/*) continue ;; esac
@@ -455,6 +615,21 @@ extra_scan_roots() {
           { for (i = 1; i <= n; i++) if (index($1 "/", kept[i] "/") == 1) next
             kept[++n] = $1; print }'
 }
+
+# ②.2 (continued): every root filesystem in the extraction, before any pass
+# reads it. The list of other roots is read whole first, since the moves
+# change the tree its search walks.
+leave_out_container_stores "$ROOTFS" "" "in the firmware image"
+if [ -n "${ROOTFS_TWIN:-}" ]; then
+    leave_out_container_stores "$ROOTFS_TWIN" "$(fw_root_name "$ROOTFS_TWIN")/" \
+        "in the filesystem $(fw_root_name "$ROOTFS_TWIN") of the firmware image"
+fi
+FW_PACKAGE_DB_ROOTS="$(extra_scan_roots | awk -F'\t' '$2 == "package-db" { print $1 }')"
+while IFS= read -r _fw_root; do
+    [ -n "$_fw_root" ] || continue
+    leave_out_container_stores "$_fw_root" "$(fw_root_name "$_fw_root")/" \
+        "in the filesystem $(fw_root_name "$_fw_root") of the firmware image"
+done <<< "$FW_PACKAGE_DB_ROOTS"
 
 # File tree + content snapshot for the web UI. The extracted rootfs is in this
 # script's temp dir and is removed on EXIT, so both are emitted here while it
@@ -643,10 +818,10 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
             *)                 extra_what="a tree" ;;
         esac
         echo "[firmware] syft: cataloging $extra_what beside the rootfs:" \
-             "${extra_root#"$EXTRACT"/}"
+             "$(fw_root_name "$extra_root")"
         printf '%s' "${extra_root#"$EXTRACT"/}" > "$WORK/extra/$extra_scanned.root"
         if ! catalog_packages "$extra_root" "$WORK/extra/$extra_scanned.cdx.json" firmware-extra-roots; then
-            echo "[firmware] WARN: syft failed on ${extra_root#"$EXTRACT"/};" \
+            echo "[firmware] WARN: syft failed on $(fw_root_name "$extra_root");" \
                  "its contents are not in the SBOM." >&2
         fi
         # Say which container each of those components belongs to, and list the
@@ -1411,6 +1586,11 @@ jq -n \
 if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && command -v python3 >/dev/null 2>&1; then
     python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree "$OUTPUT" "$EXTRACT" \
         || mark_pipeline_warning "$OUTPUT" java-fingerprint
+fi
+
+# The container stores left out of the root filesystems (②.2).
+if [ -n "$FW_STORES_LEFT_OUT" ]; then
+    BOMLENS_CONTAINER_STORES_EXCLUDED="$FW_STORES_LEFT_OUT" mark_container_stores_excluded "$OUTPUT"
 fi
 
 # Record each syft pass that failed, now that the SBOM exists, and the binary

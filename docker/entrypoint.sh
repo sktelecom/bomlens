@@ -1583,13 +1583,8 @@ EOF
         BOMLENS_CONTAINER_STORES_EXCLUDED=""
         _rootfs_stores="$(container_stores_present "$TARGET_DIR")"
         if [ -n "$_rootfs_stores" ]; then
-            _rootfs_stores_list="$(BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores" container_stores_joined)"
-            if container_stores_included; then
-                echo "[WARN] container stores read as part of this root filesystem (BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=$BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES): $_rootfs_stores_list. Their packages are listed with this root's distro. To list what an image holds with its own distro, scan the image itself (--image) and combine the SBOMs with --merge." >&2
-            else
-                BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores"
-                echo "[WARN] container stores left out of this root filesystem scan: $_rootfs_stores_list. They hold container images, image layers or guest systems, not this root's own packages, so this SBOM does not list what is inside them. If the device ships those images, scan each image (--image) and combine the SBOMs with --merge, or set BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1 to read them as part of this root." >&2
-            fi
+            container_stores_warn "$_rootfs_stores"
+            container_stores_included || BOMLENS_CONTAINER_STORES_EXCLUDED="$_rootfs_stores"
         fi
         export BOMLENS_CONTAINER_STORES_EXCLUDED
         _rootfs_store_args=()
