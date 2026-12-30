@@ -572,6 +572,18 @@ jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0"]' --argjson ma
        "$WORK/pm-mvn-ib.json" >/dev/null; } \
     && pass "introduced-by: a module's dependency is direct beside another project; alone, the module is named" \
     || fail "introduced-by with modules" "$(cat "$WORK/pm-ib.json" "$WORK/pm-mvn-ib.json")"
+# The NOTICE and the risk report's licence classes read the same set: the
+# library nested in a module is listed and classified, the projects and
+# modules are not.
+jq '(.. | objects | select(.name? == "shaded")) += {licenses: [{license: {id: "MIT"}}]}' "$WORK/pm.json" > "$WORK/pmn.json"
+bash "$LIB/generate-notice.sh" "$WORK/pmn.json" "$WORK/pmn-n" "X" >/dev/null 2>&1
+mkdir -p "$WORK/pmn-risk" && cp "$WORK/pmn.json" "$WORK/pmn-risk/p_bom.json"
+( cd "$WORK/pmn-risk" && bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+{ grep -q '^Total components: 5 ' "$WORK/pmn-n_NOTICE.txt" && grep -q -- '- shaded@1$' "$WORK/pmn-n_NOTICE.txt" \
+  && ! grep -qE -- '- (parent|app|core|web)@' "$WORK/pmn-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 0 \| 0 \| 1 \| 4 \|$' "$WORK/pmn-risk/p_risk-report.md"; } \
+    && pass "NOTICE and risk report: the library nested in a module is listed and classified, as conformance counts it (5)" \
+    || fail "nested library in NOTICE and risk report" "$(head -4 "$WORK/pmn-n_NOTICE.txt" 2>&1) $(grep -A2 '^| Network' "$WORK/pmn-risk/p_risk-report.md" 2>&1)"
 
 # A merge of two image scans (bomlens:layerRoot over each scan target): the
 # input roots and the scan targets under them are parts of the product, so the
@@ -754,7 +766,7 @@ bash "$LIB/generate-notice.sh" "$WORK/pms.json" "$WORK/pms-n" "M" >/dev/null 2>&
        = '{"pkg:deb/debian/libc6@2.36":["openssl"],"pkg:maven/com.google.guava/guava@33.0.0":["guava*"],"pkg:pypi/idna@3.22":["requests"]}' ] \
   && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 7 ] \
   && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t7')" ] \
-  && grep -q -- '- guava@33.0.0' "$WORK/pms-n_NOTICE.txt" && grep -q -- '- libc6@1' "$WORK/pms-n_NOTICE.txt" \
+  && grep -q '^Total components: 7 ' "$WORK/pms-n_NOTICE.txt" && grep -q -- '- shaded@1$' "$WORK/pms-n_NOTICE.txt" \
   && ! grep -qE '(X@1\.0\.0|parent@2\.0|app@latest|core@2\.0|bomlens-root|nginx@)' "$WORK/pms-n_NOTICE.txt"; } \
     && pass "a merge of a multi-ecosystem source scan and an image scan: projects, input roots and the target are parts of the product" \
     || fail "merge of a source scan" "$(cat "$WORK/pms-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json" 2>&1) $(cat "$WORK/pms_summary.result")"
@@ -936,6 +948,16 @@ bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-img2.json" "MyImage" "2.0"
 jq -e --slurpfile a "$WORK/kt-img.json" '. == $a[0]' "$WORK/kt-img2.json" >/dev/null \
     && pass "stamping again does not nest the root a second time" \
     || fail "second stamp changed the document: $(jq -c '.metadata.component, .dependencies' "$WORK/kt-img2.json")"
+# The closing summary leaves the scanned image out, as the conformance check
+# does: three apk packages, not the image as a fourth "library".
+bash "$LIB/validate-sbom.sh" "$WORK/kt-img.json" "$WORK/kt-val" "MyImage" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/kt_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/kt-img.json" "$WORK/kt_summary.result")
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/kt-val_conformance.json")" = 3 ] \
+  && [ "$(sed -n 1p "$WORK/kt_summary.result")" = "$(printf 'components\t3')" ] \
+  && grep -q '^basis	0 libraries, 3 OS packages, 1 operating system, 0 files; 4 entries in all, 3 of them identified components$' "$WORK/kt_summary.result"; } \
+    && pass "the closing summary of an image scan counts what conformance counts, not the scanned image" \
+    || fail "summary of an image scan" "$(jq -r '.softwareComponentCount' "$WORK/kt-val_conformance.json" 2>&1) $(cat "$WORK/kt_summary.result")"
 # A binary the scanner could only describe, with no bom-ref: the kept file gets one.
 printf '%s\n' '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"app","version":"1.0"}},"components":[]}' > "$WORK/kt-bin.json"
 bash "$LIB/stamp-metadata.sh" --keep-target "$WORK/kt-bin.json" "MyBin" "1.0" >/dev/null 2>&1

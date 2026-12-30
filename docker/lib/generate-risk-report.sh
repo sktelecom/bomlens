@@ -231,10 +231,21 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # the projects of a multi-ecosystem source tree (bomlens:source-project) and
 # the root a merge keeps for each SBOM it combined (bomlens:layerRoot, of the
 # types sp_is_layer_root in source-project.jq reads).
+# What is nested in such a project, in one of its modules, or in the input
+# root or scan target of a merge is classified where the part was
+# (sp_product_flat, source-project.jq), as the conformance check counts it.
+SP_DEF='def sp_product_flat: (.components // []);'
+if [ -f "$LIB_DIR/source-project.jq" ]; then
+    SP_DEF="$(cat "$LIB_DIR/source-project.jq")"
+else
+    echo "[risk] WARN: source-project.jq is missing beside generate-risk-report.sh; what is nested in a project of the scanned tree is not classified" >&2
+fi
+# The newline keeps the expression apart from a comment on the file's last line.
 # shellcheck disable=SC2016
-LIC_SUBJECTS='((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
+LIC_SUBJECTS="$SP_DEF
+"'((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
-               + [ .components[]? | select((any(.properties[]?; .name == "bomlens:ai:usage"
+               + [ sp_product_flat[]? | select((any(.properties[]?; .name == "bomlens:ai:usage"
                                                 or (.name == "bomlens:source-project" and .value == "true"))
                                          or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                                              and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))

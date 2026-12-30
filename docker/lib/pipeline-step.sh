@@ -201,8 +201,11 @@ refresh_summary_counts() {
       # and their modules (the applications nested in them), and in a merge the
       # root kept for each input and its scan target, are set aside as
       # validate-sbom.sh sets them aside (sp_product_flat, source-project.jq):
-      # what is nested in them is counted instead.
-      ([ sp_product_flat | .[] | select(type == "object") ]) as $c
+      # what is nested in them is counted instead. The scanned image, binary
+      # or firmware a scan keeps under the product root is what the SBOM
+      # describes, not one of its components, and is left out as
+      # validate-sbom.sh leaves it out (sp_is_scan_target).
+      ([ sp_product_flat | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select([ (.licenses // [])[] | objects
