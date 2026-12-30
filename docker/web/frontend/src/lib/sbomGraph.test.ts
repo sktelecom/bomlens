@@ -7,7 +7,7 @@ import type { Severity } from "./api";
 import {
   findFirstMatch,
   findPathToRef,
-  isProjectRoot,
+  isSourceProject,
   parseSbomGraph,
   scanTargetOf,
   scanTargetsOf,
@@ -385,10 +385,9 @@ describe("the scan target under a product root", () => {
 // A source scan of a folder holding an npm project and a requirements.txt
 // project (stamp-metadata.sh): root -> each project -> its packages, each
 // project a top-level component marked bomlens:source-project=true. 10 npm
-// direct dependencies with 12 transitive each, plus flask and requests. A merge
-// writes the same shape with bomlens:layerRoot=true (merge-sbom.sh).
-function projectTree(prop: string): RawSbom {
-  const marker = [{ name: prop, value: "true" }];
+// direct dependencies with 12 transitive each, plus flask and requests.
+function projectTree(): RawSbom {
+  const marker = [{ name: "bomlens:source-project", value: "true" }];
   const node = "pkg:npm/sbom-example-nodejs@1.0.0";
   const py = "pkg:pypi/app@latest";
   const lib = (name: string, version: string, purl: string) => ({ "bom-ref": purl, purl, name, version, type: "library" });
@@ -423,33 +422,68 @@ function projectTree(prop: string): RawSbom {
   };
 }
 
-describe("the projects of a source tree and the inputs of a merge", () => {
-  for (const prop of ["bomlens:source-project", "bomlens:layerRoot"]) {
-    it(`reads what each project depends on as direct (${prop})`, () => {
-      const sbom = projectTree(prop);
-      const g = parseSbomGraph(sbom);
-      expect(g.hasDependencies).toBe(true);
-      expect(g.componentCount).toBe(132);
-      expect(counts(g)).toEqual({ direct: 12, transitive: 120 });
-      expect(g.tree).toHaveLength(12);
-      expect(g.tree.map((n) => n.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `dep${i}`), "Flask", "requests"]);
-      expect(g.tree[0].children).toHaveLength(12);
-      for (const id of ["pkg:npm/sbom-example-nodejs@1.0.0", "pkg:pypi/app@latest"]) {
-        expect(g.nodes.find((n) => n.id === id)).toMatchObject({ root: true, direct: false });
-      }
-      expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["sbom-example-nodejs", "app"]);
-      // A project is no scan target: there is no single artifact to show.
-      expect(scanTargetOf(sbom.components!)).toBeUndefined();
-    });
-  }
+describe("the projects of a source tree", () => {
+  it("reads what each project depends on as direct", () => {
+    const sbom = projectTree();
+    const g = parseSbomGraph(sbom);
+    expect(g.hasDependencies).toBe(true);
+    expect(g.componentCount).toBe(132);
+    expect(counts(g)).toEqual({ direct: 12, transitive: 120 });
+    expect(g.tree).toHaveLength(12);
+    expect(g.tree.map((n) => n.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `dep${i}`), "Flask", "requests"]);
+    expect(g.tree[0].children).toHaveLength(12);
+    for (const id of ["pkg:npm/sbom-example-nodejs@1.0.0", "pkg:pypi/app@latest"]) {
+      expect(g.nodes.find((n) => n.id === id)).toMatchObject({ root: true, direct: false });
+    }
+    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["sbom-example-nodejs", "app"]);
+    // A project is no scan target: there is no single artifact to show.
+    expect(scanTargetOf(sbom.components!)).toBeUndefined();
+  });
 
   it("honours the marker only when it is true", () => {
-    expect(isProjectRoot({ name: "a", properties: [{ name: "bomlens:source-project", value: "false" }] })).toBe(false);
-    expect(isProjectRoot({ name: "a", properties: [{ name: "bomlens:layerRoot", value: "true" }] })).toBe(true);
+    expect(isSourceProject({ name: "a", properties: [{ name: "bomlens:source-project", value: "false" }] })).toBe(false);
+    expect(isSourceProject({ name: "a", properties: [{ name: "bomlens:source-project", value: "true" }] })).toBe(true);
+    // The input of a merge is read as before, as a component.
+    expect(isSourceProject({ name: "a", properties: [{ name: "bomlens:layerRoot", value: "true" }] })).toBe(false);
+  });
+
+  it("sets a project's modules aside with it and counts what they hold", () => {
+    // A Maven parent with modules core and web (a library nested in core) next
+    // to a Python project, as stamp-metadata.sh writes such a tree.
+    const marker = [{ name: "bomlens:source-project", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "bomlens-root:X@1.0.0", name: "X", version: "1.0.0" } },
+      components: [
+        { "bom-ref": "guava", name: "guava", version: "33", type: "library" },
+        { "bom-ref": "flask", name: "Flask", version: "3", type: "library" },
+        { "bom-ref": "idna", name: "idna", version: "3", type: "library" },
+        { "bom-ref": "parent", name: "parent", version: "2", type: "application", properties: marker,
+          components: [
+            { "bom-ref": "core", name: "core", version: "2", type: "application",
+              components: [{ "bom-ref": "shaded", name: "shaded", version: "1", type: "library" }] },
+            { "bom-ref": "web", name: "web", version: "2", type: "application" },
+          ] },
+        { "bom-ref": "app", name: "app", version: "latest", type: "application", properties: marker },
+      ],
+      dependencies: [
+        { ref: "bomlens-root:X@1.0.0", dependsOn: ["parent", "app"] },
+        { ref: "parent", dependsOn: ["core", "web"] },
+        { ref: "web", dependsOn: ["core"] },
+        { ref: "core", dependsOn: ["guava", "shaded"] },
+        { ref: "app", dependsOn: ["flask"] },
+        { ref: "flask", dependsOn: ["idna"] },
+      ],
+    };
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(4);
+    expect(counts(g)).toEqual({ direct: 3, transitive: 1 });
+    expect(g.tree.map((n) => n.name)).toEqual(["guava", "shaded", "Flask"]);
+    for (const id of ["parent", "core", "web", "app"]) expect(g.nodes.find((n) => n.id === id)).toMatchObject({ root: true });
+    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["parent", "core", "web", "app"]);
   });
 
   it("follows a project nested in another and stops at a cycle", () => {
-    const marker = [{ name: "bomlens:layerRoot", value: "true" }];
+    const marker = [{ name: "bomlens:source-project", value: "true" }];
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "p", version: "1" } },
       components: [
@@ -469,6 +503,39 @@ describe("the projects of a source tree and the inputs of a merge", () => {
     expect(g.tree.map((n) => n.name)).toEqual(["b", "a"]);
     expect(g.nodes.find((n) => n.id === "inner")).toMatchObject({ root: true });
     expect(g.componentCount).toBe(2);
+  });
+
+  it("reads a merge of two image scans as before (bomlens:layerRoot is not a project)", () => {
+    // merge-sbom.sh with MERGE_LAYER_ROOTS=true: product -> input root -> image -> packages.
+    const layer = [{ name: "bomlens:layerRoot", value: "true" }];
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "bomlens-root:M@1.0.0", name: "M", version: "1.0.0", type: "application" } },
+      components: [
+        { "bom-ref": "bomlens-root:db@2.0", name: "db", version: "2.0", type: "container", properties: layer },
+        { "bom-ref": "musl", name: "musl", version: "1.2", type: "library" },
+        { "bom-ref": "zlib", name: "zlib", version: "1.3", type: "library" },
+        { "bom-ref": "libc6", name: "libc6", version: "2.36", type: "library" },
+        { "bom-ref": "openssl", name: "openssl", version: "3.0", type: "library" },
+        { "bom-ref": "alpine", name: "alpine", version: "3.20", type: "container", properties: TARGET_PROPS },
+        { "bom-ref": "nginx", name: "nginx", version: "1.27", type: "container", properties: TARGET_PROPS },
+        { "bom-ref": "bomlens-root:web@1.0", name: "web", version: "1.0", type: "container", properties: layer },
+      ],
+      dependencies: [
+        { ref: "bomlens-root:M@1.0.0", dependsOn: ["bomlens-root:db@2.0", "bomlens-root:web@1.0"] },
+        { ref: "bomlens-root:db@2.0", dependsOn: ["alpine"] },
+        { ref: "bomlens-root:web@1.0", dependsOn: ["nginx"] },
+        { ref: "zlib", dependsOn: ["musl"] },
+        { ref: "openssl", dependsOn: ["libc6"] },
+        { ref: "alpine", dependsOn: ["zlib"] },
+        { ref: "nginx", dependsOn: ["openssl"] },
+      ],
+    };
+    // The numbers origin/main gives for this document.
+    const g = parseSbomGraph(sbom);
+    expect(g.componentCount).toBe(6);
+    expect(counts(g)).toEqual({ direct: 2, transitive: 6 });
+    expect(g.tree.map((n) => n.name)).toEqual(["db", "web"]);
+    expect(scanTargetsOf(sbom.components!).map((c) => c.name)).toEqual(["alpine", "nginx"]);
   });
 });
 

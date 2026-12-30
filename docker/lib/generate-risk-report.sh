@@ -228,13 +228,12 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # dependent datasets has no other component at all, and read as 0 licenses.
 # The scanned image, file or firmware an image, binary or firmware scan keeps
 # under the product root (bomlens:scan-target) is that project too, and so are
-# the projects of a multi-ecosystem source tree (bomlens:source-project) and
-# the inputs of a merge (bomlens:layerRoot).
+# the projects of a multi-ecosystem source tree (bomlens:source-project).
 # shellcheck disable=SC2016
 LIC_SUBJECTS='((if ((.metadata.component.type // "") | IN("machine-learning-model", "data"))
                 then [.metadata.component] else [] end)
                + [ .components[]? | select((any(.properties[]?; .name == "bomlens:ai:usage"
-                                                or ((.name == "bomlens:source-project" or .name == "bomlens:layerRoot") and .value == "true"))
+                                                or (.name == "bomlens:source-project" and .value == "true"))
                                          or (((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                                              and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))) | not) ])'
 LIC_CLASS='null'

@@ -190,12 +190,14 @@ refresh_summary_counts() {
                 elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
                 else "lib" end;
       # The projects of a multi-ecosystem source tree (bomlens:source-project)
-      # are set aside as validate-sbom.sh sets them aside: what is nested in
-      # them is counted instead.
-      def flat: [ .[]? | select(type == "object")
-                  | if any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
-                    then ((.components // []) | flat)[] else . end ];
-      ((.components | flat)) as $c
+      # and their modules (the applications nested in them) are set aside as
+      # validate-sbom.sh sets them aside: what is nested in them is counted
+      # instead.
+      def is_part($inpart): any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+                            or ($inpart and (.type // "") == "application");
+      def flat($inpart): [ .[]? | select(type == "object")
+                           | if is_part($inpart) then ((.components // []) | flat(true))[] else . end ];
+      ((.components | flat(false))) as $c
       | ([ $c[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | ([ $s[] | select([ (.licenses // [])[] | objects

@@ -438,12 +438,12 @@ jq -e '.metadata.component["bom-ref"] == "pkg:npm/sbom-example-nodejs@1.0.0" and
     && pass "projects of one ecosystem nested in the root are left as they were" \
     || fail "one-ecosystem nesting changed" "$(jq -c '.metadata.component, .dependencies' "$WORK/mx-same.json")"
 
-echo "== project roots: readers treat projects and merge inputs as parts of the product =="
+echo "== project roots: readers treat the projects of a source tree as parts of the product =="
 # The projects a multi-ecosystem source tree keeps under the product root
-# (bomlens:source-project, stamp-metadata.sh) and the inputs a merge keeps
-# (bomlens:layerRoot, merge-sbom.sh) are not packages: what each depends on is
-# a direct dependency, and they are not listed in the NOTICE, classified as
-# licences, measured by the conformance check or matched as packages.
+# (bomlens:source-project, stamp-metadata.sh) are not packages: what each
+# depends on is a direct dependency, and they are not listed in the NOTICE,
+# classified as licences, measured by the conformance check or matched as
+# packages.
 cat > "$WORK/pr.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
  "metadata":{"component":{"type":"application","name":"web","version":"1.0.0",
@@ -460,35 +460,25 @@ cat > "$WORK/pr.json" <<'JSON'
    {"ref":"pkg:pypi/requests@2.32.3","dependsOn":["pkg:pypi/idna@3.22"]}]}
 JSON
 bash "$LIB/stamp-metadata.sh" "$WORK/pr.json" "X" "1.0.0" >/dev/null 2>&1
-# The same two projects as two SBOMs merged into one.
-jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
-        metadata:{component:{type:"application",name:"web",version:"1.0.0",purl:"pkg:npm/web@1.0.0","bom-ref":"pkg:npm/web@1.0.0",licenses:[{license:{id:"Apache-2.0"}}]}},
-        components:[{type:"library",name:"express",version:"4.22.3",purl:"pkg:npm/express@4.22.3","bom-ref":"pkg:npm/express@4.22.3",licenses:[{license:{id:"MIT"}}]}],
-        dependencies:[{ref:"pkg:npm/web@1.0.0",dependsOn:["pkg:npm/express@4.22.3"]}]}' > "$WORK/pr-node.json"
-jq '.metadata.component = {"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}
-    | .components |= map(select(.purl | startswith("pkg:pypi")))
-    | .dependencies |= map(select(.ref | startswith("pkg:pypi")))' "$WORK/pr.json" > "$WORK/pr-py.json"
-MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pr-merged.json" "M" "1.0.0" "$WORK/pr-node.json" "$WORK/pr-py.json" >/dev/null 2>&1
-for prd in pr pr-merged; do
-    jq -c --argjson purls '["pkg:npm/express@4.22.3","pkg:pypi/flask@3.0.3","pkg:pypi/idna@3.22"]' --argjson max 3 \
-        -f "$LIB/introduced-by.jq" "$WORK/$prd.json" > "$WORK/$prd-ib.json" 2>&1
-    jq -e '.graph == true
-           and (.map["pkg:npm/express@4.22.3"] | length == 1 and .[0].direct == true)
-           and (.map["pkg:pypi/flask@3.0.3"] | length == 1 and .[0].direct == true)
-           and (.map["pkg:pypi/idna@3.22"] == [{name: "requests", version: "2.32.3", purl: "pkg:pypi/requests@2.32.3", direct: false}])' \
-        "$WORK/$prd-ib.json" >/dev/null \
-        && pass "introduced-by ($prd): what each project depends on is a direct dependency" \
-        || fail "introduced-by ($prd)" "$(cat "$WORK/$prd-ib.json")"
-    bash "$LIB/generate-notice.sh" "$WORK/$prd.json" "$WORK/$prd-n" "X" >/dev/null 2>&1
-    { grep -q 'express@4.22.3' "$WORK/$prd-n_NOTICE.txt" && ! grep -qE '(web@1\.0\.0|app@latest)' "$WORK/$prd-n_NOTICE.txt"; } \
-        && pass "NOTICE ($prd): the packages are listed, the projects are not" \
-        || fail "NOTICE ($prd)" "$(grep -nE 'web@|app@' "$WORK/$prd-n_NOTICE.txt" 2>&1 | head -3)"
-    mkdir -p "$WORK/$prd-risk" && cp "$WORK/$prd.json" "$WORK/$prd-risk/p_1_bom.json" && cp "$WORK/$prd-n_NOTICE.txt" "$WORK/$prd-risk/p_1_NOTICE.txt"
-    ( cd "$WORK/$prd-risk" && bash "$LIB/generate-risk-report.sh" p_1 p >/dev/null 2>&1 )
-    grep -q '^| 0 | 0 | 0 | 4 | 0 |$' "$WORK/$prd-risk/p_1_risk-report.md" \
-        && pass "risk report ($prd): the licence classes count the four packages, not the projects" \
-        || fail "risk report ($prd)" "$(grep -A2 'Network copyleft' "$WORK/$prd-risk/p_1_risk-report.md" 2>&1 | head -3)"
-done
+prd="pr"
+jq -c --argjson purls '["pkg:npm/express@4.22.3","pkg:pypi/flask@3.0.3","pkg:pypi/idna@3.22"]' --argjson max 3 \
+    -f "$LIB/introduced-by.jq" "$WORK/$prd.json" > "$WORK/$prd-ib.json" 2>&1
+jq -e '.graph == true
+       and (.map["pkg:npm/express@4.22.3"] | length == 1 and .[0].direct == true)
+       and (.map["pkg:pypi/flask@3.0.3"] | length == 1 and .[0].direct == true)
+       and (.map["pkg:pypi/idna@3.22"] == [{name: "requests", version: "2.32.3", purl: "pkg:pypi/requests@2.32.3", direct: false}])' \
+    "$WORK/$prd-ib.json" >/dev/null \
+    && pass "introduced-by ($prd): what each project depends on is a direct dependency" \
+    || fail "introduced-by ($prd)" "$(cat "$WORK/$prd-ib.json")"
+bash "$LIB/generate-notice.sh" "$WORK/$prd.json" "$WORK/$prd-n" "X" >/dev/null 2>&1
+{ grep -q 'express@4.22.3' "$WORK/$prd-n_NOTICE.txt" && ! grep -qE '(web@1\.0\.0|app@latest)' "$WORK/$prd-n_NOTICE.txt"; } \
+    && pass "NOTICE ($prd): the packages are listed, the projects are not" \
+    || fail "NOTICE ($prd)" "$(grep -nE 'web@|app@' "$WORK/$prd-n_NOTICE.txt" 2>&1 | head -3)"
+mkdir -p "$WORK/$prd-risk" && cp "$WORK/$prd.json" "$WORK/$prd-risk/p_1_bom.json" && cp "$WORK/$prd-n_NOTICE.txt" "$WORK/$prd-risk/p_1_NOTICE.txt"
+( cd "$WORK/$prd-risk" && bash "$LIB/generate-risk-report.sh" p_1 p >/dev/null 2>&1 )
+grep -q '^| 0 | 0 | 0 | 4 | 0 |$' "$WORK/$prd-risk/p_1_risk-report.md" \
+    && pass "risk report ($prd): the licence classes count the four packages, not the projects" \
+    || fail "risk report ($prd)" "$(grep -A2 'Network copyleft' "$WORK/$prd-risk/p_1_risk-report.md" 2>&1 | head -3)"
 bash "$LIB/validate-sbom.sh" "$WORK/pr.json" "$WORK/pr-val" "X" > "$WORK/pr-val.log" 2>&1
 { [ "$(jq -r '.softwareComponentCount' "$WORK/pr-val_conformance.json")" = 4 ] \
   && [ "$(jq -r '[.checks[] | select(.id == "purl")][0].detail' "$WORK/pr-val_conformance.json")" = "100% (4/4)" ] \
@@ -532,6 +522,86 @@ PR_TRIVY_SEEN="$WORK/pr-trivy-in.json" PATH="$WORK/pr-bin:$PATH" SECURITY_ENRICH
   && cmp -s "$WORK/pr.json" "$WORK/pr-sec.json"; } \
     && pass "Trivy reads the packages without the projects, and the delivered SBOM is unchanged" \
     || fail "Trivy input with projects" "$(jq -c '[.components[]?.name], .dependencies' "$WORK/pr-trivy-in.json" 2>&1)"
+
+# A Maven build with modules beside a Python project: the modules stay nested
+# in the Maven project, are set aside with it, and what they hold (a library
+# nested in a module) is counted. The module's dependencies are direct.
+cat > "$WORK/pm.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"parent","version":"2.0","group":"com.acme",
+   "purl":"pkg:maven/com.acme/parent@2.0","bom-ref":"pkg:maven/com.acme/parent@2.0",
+   "components":[
+     {"type":"application","name":"core","version":"2.0","group":"com.acme","purl":"pkg:maven/com.acme/core@2.0","bom-ref":"pkg:maven/com.acme/core@2.0",
+      "components":[{"type":"library","name":"shaded","version":"1","purl":"pkg:maven/x/shaded@1","bom-ref":"pkg:maven/x/shaded@1"}]},
+     {"type":"application","name":"web","version":"2.0","group":"com.acme","purl":"pkg:maven/com.acme/web@2.0","bom-ref":"pkg:maven/com.acme/web@2.0"},
+     {"type":"application","name":"app","version":"latest","purl":"pkg:pypi/app@latest","bom-ref":"pkg:pypi/app@latest"}]}},
+ "components":[
+   {"type":"library","name":"guava","version":"33.0.0","purl":"pkg:maven/com.google.guava/guava@33.0.0","bom-ref":"pkg:maven/com.google.guava/guava@33.0.0"},
+   {"type":"library","name":"Flask","version":"3.0.3","purl":"pkg:pypi/flask@3.0.3","bom-ref":"pkg:pypi/flask@3.0.3"},
+   {"type":"library","name":"requests","version":"2.32.3","purl":"pkg:pypi/requests@2.32.3","bom-ref":"pkg:pypi/requests@2.32.3"},
+   {"type":"library","name":"idna","version":"3.22","purl":"pkg:pypi/idna@3.22","bom-ref":"pkg:pypi/idna@3.22"}],
+ "dependencies":[
+   {"ref":"pkg:maven/com.acme/parent@2.0","dependsOn":["pkg:maven/com.acme/core@2.0","pkg:maven/com.acme/web@2.0","pkg:pypi/app@latest"]},
+   {"ref":"pkg:maven/com.acme/web@2.0","dependsOn":["pkg:maven/com.acme/core@2.0"]},
+   {"ref":"pkg:maven/com.acme/core@2.0","dependsOn":["pkg:maven/com.google.guava/guava@33.0.0","pkg:maven/x/shaded@1"]},
+   {"ref":"pkg:pypi/app@latest","dependsOn":["pkg:pypi/flask@3.0.3","pkg:pypi/requests@2.32.3"]},
+   {"ref":"pkg:pypi/requests@2.32.3","dependsOn":["pkg:pypi/idna@3.22"]}]}
+JSON
+# The same Maven build alone, before this change and after it: the modules sit
+# under metadata.component, and the walk names the module, not its reference.
+jq '.metadata.component.components |= map(select(.purl | startswith("pkg:maven")))
+    | .components |= map(select(.purl | startswith("pkg:maven")))
+    | .dependencies |= map(select(.ref | startswith("pkg:maven")) | .dependsOn |= map(select(startswith("pkg:maven"))))' \
+    "$WORK/pm.json" > "$WORK/pm-mvn.json"
+bash "$LIB/stamp-metadata.sh" "$WORK/pm.json" "X" "1.0.0" >/dev/null 2>&1
+bash "$LIB/stamp-metadata.sh" "$WORK/pm-mvn.json" "X" "1.0.0" >/dev/null 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/pm.json" "$WORK/pm-val" "X" >/dev/null 2>&1
+printf 'components\t9\nlicensed\t0\n' > "$WORK/pm_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pm.json" "$WORK/pm_summary.result")
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pm-val_conformance.json")" = 5 ] \
+  && [ "$(sed -n 1p "$WORK/pm_summary.result")" = "$(printf 'components\t5')" ]; } \
+    && pass "modules of a source project are set aside with it; the library nested in one is counted (5)" \
+    || fail "modules counted" "$(jq -r '.softwareComponentCount' "$WORK/pm-val_conformance.json" 2>&1) $(cat "$WORK/pm_summary.result")"
+jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0","pkg:pypi/idna@3.22"]' --argjson max 3 \
+    -f "$LIB/introduced-by.jq" "$WORK/pm.json" > "$WORK/pm-ib.json" 2>&1
+jq -c --argjson purls '["pkg:maven/com.google.guava/guava@33.0.0"]' --argjson max 3 \
+    -f "$LIB/introduced-by.jq" "$WORK/pm-mvn.json" > "$WORK/pm-mvn-ib.json" 2>&1
+{ jq -e '.map["pkg:maven/com.google.guava/guava@33.0.0"] == [{name: "guava", version: "33.0.0", purl: "pkg:maven/com.google.guava/guava@33.0.0", direct: true}]
+         and (.map["pkg:pypi/idna@3.22"] | map(.name)) == ["requests"]' "$WORK/pm-ib.json" >/dev/null \
+  && jq -e '.map["pkg:maven/com.google.guava/guava@33.0.0"] == [{name: "core", version: "2.0", purl: "pkg:maven/com.acme/core@2.0", direct: false}]' \
+       "$WORK/pm-mvn-ib.json" >/dev/null; } \
+    && pass "introduced-by: a module's dependency is direct beside another project; alone, the module is named" \
+    || fail "introduced-by with modules" "$(cat "$WORK/pm-ib.json" "$WORK/pm-mvn-ib.json")"
+
+# A merge of two image scans (bomlens:layerRoot over each scan target) reads
+# as before: the input roots are the direct dependencies, the walk stops at
+# them, and the counts are the ones origin/main gives.
+for pi in a b; do
+    case "$pi" in
+        a) pimg="nginx"; ppkg='"pkg:deb/debian/openssl@3.0","pkg:deb/debian/libc6@2.36"' ;;
+        b) pimg="alpine"; ppkg='"pkg:apk/alpine/zlib@1.3","pkg:apk/alpine/musl@1.2"' ;;
+    esac
+    jq -n --arg r "bomlens-root:$pi@1.0" --arg img "$pimg" --argjson p "[$ppkg]" '
+      {bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+       metadata:{component:{type:"container",name:$r,version:"1.0","bom-ref":$r}},
+       components:([{type:"container",name:$img,version:"1","bom-ref":("pkg:oci/" + $img),purl:("pkg:oci/" + $img),
+                     properties:[{name:"bomlens:scan-target",value:"true"}]}]
+                   + [ $p[] | {type:"library",name:(split("/")[-1] | split("@")[0]),version:"1",purl:.,"bom-ref":.} ]),
+       dependencies:[{ref:$r,dependsOn:[("pkg:oci/" + $img)]},{ref:("pkg:oci/" + $img),dependsOn:[$p[0]]},{ref:$p[0],dependsOn:[$p[1]]}]}' \
+      > "$WORK/pmg-$pi.json"
+done
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pmg.json" "M" "1.0.0" "$WORK/pmg-a.json" "$WORK/pmg-b.json" >/dev/null 2>&1
+jq -c --argjson purls '["pkg:deb/debian/libc6@2.36","pkg:apk/alpine/musl@1.2","pkg:deb/debian/openssl@3.0"]' --argjson max 3 \
+    -f "$LIB/introduced-by.jq" "$WORK/pmg.json" > "$WORK/pmg-ib.json" 2>&1
+bash "$LIB/validate-sbom.sh" "$WORK/pmg.json" "$WORK/pmg-val" "M" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/pmg_summary.result"
+(. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pmg.json" "$WORK/pmg_summary.result")
+{ [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pmg-ib.json")" \
+    = '{"pkg:apk/alpine/musl@1.2":["bomlens-root:b@1.0"],"pkg:deb/debian/libc6@2.36":["bomlens-root:a@1.0"],"pkg:deb/debian/openssl@3.0":["bomlens-root:a@1.0"]}' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json")" = 6 ] \
+  && [ "$(sed -n 1p "$WORK/pmg_summary.result")" = "$(printf 'components\t8')" ]; } \
+    && pass "a merge of two image scans reads as before (introduced-by, conformance count, closing summary)" \
+    || fail "merge of image scans changed" "$(cat "$WORK/pmg-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pmg-val_conformance.json" 2>&1) $(cat "$WORK/pmg_summary.result")"
 
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding

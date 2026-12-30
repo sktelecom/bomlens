@@ -272,19 +272,24 @@ fi
 # package found in it, so the checks run on a copy without the projects: what
 # is nested in a project moves to the top level, and an edge to a project
 # names what the project depends on, so the product root depends on the
-# projects' direct dependencies. The input roots of a merge
+# projects' direct dependencies. The modules of a project (the applications
+# nested in it, as a Maven or Gradle build writes them) are set aside with it,
+# and what is nested in them moves up too. The input roots of a merge
 # (bomlens:layerRoot) are measured as they are, with the rows written for them.
 if jq -e 'any(.components[]? | recurse(.components[]?); type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
     trap 'rm -f "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     if jq '
            def is_project: type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true");
-           def flat: [ .[]? | if is_project then ((.components // []) | flat)[] else (if (.components | type) == "array" then .components |= flat else . end) end ];
-           ([ .components[]? | recurse(.components[]?) | select(is_project) | .["bom-ref"] // empty | strings ]
+           def is_part($inpart): is_project or ($inpart and type == "object" and (.type // "") == "application");
+           def flat($inpart): [ .[]? | if is_part($inpart) then ((.components // []) | flat(true))[]
+                                       elif type == "object" and (.components | type) == "array" then .components |= flat(false) else . end ];
+           def parts($inpart): .[]? | objects | if is_part($inpart) then ., (.components | parts(true)) else (.components | parts(false)) end;
+           ([ .components | parts(false) | .["bom-ref"] // empty | strings ]
             | map({key: ., value: true}) | from_entries) as $isp
            | ([ .dependencies[]? | objects | select(.ref | type == "string") | {key: .ref, value: (.dependsOn // [])} ] | from_entries) as $down
            | def through($r; $seen): if $isp[$r] then (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end) else $r end;
-             .components = ((.components // []) | flat)
+             .components = ((.components // []) | flat(false))
            | (if (.dependencies | type) == "array"
               then .dependencies = [ .dependencies[] | select((type == "object" and $isp[.ref // ""]) | not)
                                      | if type == "object" and (.dependsOn | type) == "array"

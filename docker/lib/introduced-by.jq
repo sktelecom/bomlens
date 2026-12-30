@@ -34,12 +34,14 @@ def cap: 20000;
      | [ $deps[] | select($targets[.ref] | not) | .dependsOn[]? ] | unique
    end) as $top0
 # The projects of a multi-ecosystem source tree (bomlens:source-project,
-# stamp-metadata.sh) and the inputs of a merge (bomlens:layerRoot,
-# merge-sbom.sh) stand between the product root and the packages, as the scan
-# target does: what each of them depends on is a direct dependency.
-| ([ $comps[] | recurse(.components[]?) | objects
-     | select(any(.properties[]?; (.name == "bomlens:source-project" or .name == "bomlens:layerRoot") and .value == "true"))
-     | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_project
+# stamp-metadata.sh) and their modules (the applications nested in them, as a
+# Maven or Gradle build writes them) stand between the product root and the
+# packages, as the scan target does: what each of them depends on is a direct
+# dependency.
+| def is_part($inpart): any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+                        or ($inpart and (.type // "") == "application");
+  def parts($inpart): .[]? | objects | if is_part($inpart) then ., (.components | parts(true)) else (.components | parts(false)) end;
+  ([ $comps | parts(false) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $is_project
 | def through($r; $seen):
     if $is_project[$r] then
       (if $seen[$r] then empty else ($down[$r] // [])[] as $d | through($d; $seen + {($r): true}) end)
@@ -60,8 +62,13 @@ def cap: 20000;
   else
     ($deps | reduce .[] as $d ({}; reduce ($d.dependsOn // [])[] as $c (.; .[$c] += [$d.ref]))) as $up
     | ($direct | map({key: ., value: true}) | from_entries) as $isdirect
-    | ($comps | map(select((.["bom-ref"] // "") != "")
-                    | {key: .["bom-ref"], value: {name: (.name // ""), version: (.version // ""), purl: (.purl // "")}})
+    # Named from nested components too, so that a module (nested in a project,
+    # or in the root of a one-ecosystem build) is named rather than shown by its
+    # raw reference; a top-level entry wins.
+    | (([ ($comps[] | objects | .components[]?), (.metadata.component | objects | .components[]?)
+          | recurse(.components[]?) | objects ] + $comps)
+       | map(select((.["bom-ref"] // "") != "")
+             | {key: .["bom-ref"], value: {name: (.name // ""), version: (.version // ""), purl: (.purl // "")}})
        | from_entries) as $info
     | ($comps | map(select((.purl // "") != "" and (.["bom-ref"] // "") != "")
                     | {key: .purl, value: .["bom-ref"]}) | reverse | from_entries) as $ref_of
