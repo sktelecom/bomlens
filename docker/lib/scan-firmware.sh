@@ -96,11 +96,19 @@ _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT
 # follows it would then report this image's busybox as the firmware's. So each
 # link is pointed back into the copy: an absolute target is read from the tree
 # root, as it would be on the device, and a link that still leads outside the
-# tree is removed.
+# tree is removed. The original target of each absolute link rewritten is kept
+# in FW_LINK_ORIG (by the link's path inside the tree), for the container
+# store search (②.2, container_store_link_target).
+declare -A FW_LINK_ORIG=()
+FW_LINK_TREE=""
 contain_symlinks() {
     local tree="$1" link target dest removed=0
+    FW_LINK_TREE="$tree"
     while IFS= read -r -d '' link; do
-        target=$(readlink "$link") || continue
+        # Read whole, as container-stores.sh reads a link.
+        target="$(readlink "$link" && printf x)" || continue
+        target="${target%x}"; target="${target%$'\n'}"
+        case "$target" in /*) FW_LINK_ORIG["${link#"$tree"/}"]="$target" ;; esac
         case "$target" in
             /*) dest=$(realpath -m -s "$tree$target") ;;
             *)  dest=$(realpath -m -s "$(dirname "$link")/$target") ;;
@@ -449,6 +457,18 @@ ROOTFS_TWIN="$(rootfs_twin)"
 # --------------------------------------------------------
 FW_STORES_LEFT_OUT=""
 FW_STORES_HELD="$WORK/container-stores-left-out"
+# container_store_link_target <path>: the target a link in a copied folder had
+# before contain_symlinks pointed it into the copy. An absolute one is then
+# read from the root filesystem being searched, as on the device, whichever
+# folder of the copy that root is. Fails for any other link.
+container_store_link_target() {
+    local p
+    [ -n "$FW_LINK_TREE" ] || return 1
+    p="$(realpath -m -s "$1" 2>/dev/null)" || return 1
+    case "$p" in "$FW_LINK_TREE"/?*) p="${p#"$FW_LINK_TREE"/}" ;; *) return 1 ;; esac
+    [ -n "${FW_LINK_ORIG[$p]+x}" ] || return 1
+    printf '%s' "${FW_LINK_ORIG[$p]}"
+}
 # leave_out_container_stores <root> <prefix> [<where>]: the stores under
 # <root> moved out of the extraction, each recorded as <prefix><path>.
 leave_out_container_stores() {
@@ -700,6 +720,12 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
         [ -n "$extra_root" ] || continue
         if [ "$extra_scanned" -ge "$FW_MAX_EXTRA_ROOTS" ]; then
             extra_skipped=$((extra_skipped + 1))
+            # Not cataloged here, but --binary-kb still reads it with the rest
+            # of the extraction: its container stores are left out all the same.
+            if [ "$extra_kind" = "package-db" ]; then
+                leave_out_container_stores "$extra_root" "${extra_root#"$EXTRACT"/}/" \
+                    "in the filesystem ${extra_root#"$EXTRACT"/} of the firmware image"
+            fi
             continue
         fi
         extra_scanned=$((extra_scanned + 1))

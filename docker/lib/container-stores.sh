@@ -144,8 +144,17 @@ _container_store_resolve() {
         if [ -L "$root/$next" ]; then
             hops=$((hops + 1))
             [ "$hops" -le 40 ] || return 1
-            # Read whole: $(...) alone would drop line breaks at the end.
-            target="$(readlink "$root/$next" 2>/dev/null && printf x)" || return 1
+            # Read whole: $(...) alone would drop line breaks at the end. A
+            # caller that rewrote the links of its own copy of the tree
+            # (scan-firmware.sh) gives each one's original target through
+            # container_store_link_target, so the store is found as on the
+            # device.
+            if declare -F container_store_link_target >/dev/null 2>&1 \
+               && target="$(container_store_link_target "$root/$next" && printf x)"; then
+                :
+            else
+                target="$(readlink "$root/$next" 2>/dev/null && printf x)" || return 1
+            fi
             target="${target%x}"; target="${target%$'\n'}"
             [ -n "$target" ] || return 1
             if _container_store_unclean "$target"; then

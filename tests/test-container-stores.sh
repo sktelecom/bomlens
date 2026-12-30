@@ -29,7 +29,10 @@
 #      image (the rootfs and a filesystem with its own package database
 #      beside it), keeps a Docker data directory beside them, warns per root,
 #      records the property and the reason, keeps the input folder as it was,
-#      and reads the stores with BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES set.
+#      finds a store behind an absolute link in a folder input after its links
+#      are pointed into the copy, leaves out the stores of a filesystem past
+#      FW_MAX_EXTRA_ROOTS, and reads the stores with
+#      BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES set.
 #   4. With BOMLENS_TEST_IMAGE set (a scanner image): the same tree read by the
 #      real syft, counting the packages per store, and a root whose stores are
 #      reached through links.
@@ -725,6 +728,39 @@ chmod -R u+w "$FW3"
 [ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "var/lib/docker/" ] \
     && pass "firmware, read-only tree: the store is left out" \
     || fail "firmware read-only: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store' "$D.log")"
+
+# A store reached through an absolute link, in a folder input: the copy's
+# links are pointed into the copy, and the store is still found at its real
+# path, read from the root filesystem as on the device, whether the folder is
+# the root itself or holds it in a subfolder.
+for shape in root sub; do
+    FW4="$WORK/fw-linked-$shape"; base="$FW4"; [ "$shape" = sub ] && base="$FW4/rootfs"
+    mkdir -p "$base/etc" "$base/var/lib"
+    printf 'ID=debian\nVERSION_ID="12"\n' > "$base/etc/os-release"
+    dpkg_status "$base/var/lib/dpkg/status" device-alpha
+    dpkg_status "$base/mnt/disk/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+    ln -s /mnt/disk/docker "$base/var/lib/docker"
+    D="$WORK/run-fw-linked-$shape"; run_fw "$D" "$FW4"
+    [ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "mnt/disk/docker/" ] \
+        && grep -q '^\[WARN\] container stores left out of this root filesystem scan (in the firmware image): mnt/disk/docker/\.' "$D.log" \
+        && [ "$(readlink "$base/var/lib/docker")" = /mnt/disk/docker ] \
+        && pass "firmware, folder input ($shape): a store behind an absolute link is left out at its real path" \
+        || fail "firmware linked store ($shape): [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store' "$D.log")"
+done
+D="$WORK/run-fw-linked-include"; run_fw "$D" "$WORK/fw-linked-root" BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1
+check "  ...and read with the opt-out" "$(pkgs "$D")" "device-alpha preloaded-one"
+
+# A filesystem beside the rootfs past FW_MAX_EXTRA_ROOTS is not cataloged, but
+# the binary knowledge base reads the rest of the extraction: its stores are
+# moved out all the same.
+FW5="$WORK/fw-cap"; mkdir -p "$FW5/rootfs/etc"; dpkg_status "$FW5/rootfs/var/lib/dpkg/status" device-alpha
+dpkg_status "$FW5/zfs/var/lib/dpkg/status" other-fs
+dpkg_status "$FW5/zfs/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one
+D="$WORK/run-fw-cap"; run_fw "$D" "$FW5" FW_MAX_EXTRA_ROOTS=0
+[ "$(pkgs "$D")" = device-alpha ] && [ "$(prop "$D")" = "zfs/var/lib/docker/" ] \
+    && grep -q 'NOT read' "$D.log" \
+    && pass "firmware: a filesystem past FW_MAX_EXTRA_ROOTS still has its stores left out" \
+    || fail "firmware cap: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -i 'container store\|NOT read' "$D.log")"
 
 if [ -n "${BOMLENS_TEST_IMAGE:-}" ] && command -v docker >/dev/null 2>&1; then
     echo "== the real syft in $BOMLENS_TEST_IMAGE =="
