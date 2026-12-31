@@ -344,9 +344,25 @@ fi
 # software SBOM, in which case the section is skipped entirely.
 AS_MODELS=0; AS_OK=0; AS_COND=0; AS_CAU=0; AS_REV=0
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    AS_COUNTS=$(jq -c '[ ([.metadata | objects | .component | objects] + [.components[]? | objects])[]
+    # Models nested inside other components count too, each object once, the
+    # same set assess-ai-risk.sh stamps and generate-ai-profile.sh lists.
+    AS_COUNTS=$(jq -c 'def deep: (.components | arrays | .[] | objects) | ., deep;
+        def objs: if type == "array" then map(select(type == "object")) else [] end;
+        def sstr: if type == "string" then . else null end;
+        def props_view: objs | map(select((.name | type) == "string")
+                                   | .value |= (if type == "null" or type == "string" then . else tojson end));
+        def view:
+          (.properties |= props_view)
+          | (.licenses |= (objs | map({license: (if (.license | type) == "object"
+                                                 then {id: (.license.id | sstr), name: (.license.name | sstr)}
+                                                 else null end),
+                                       expression: (.expression | sstr)})))
+          | (.name |= sstr) | (.version |= sstr) | (.["bom-ref"] |= sstr);
+        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
+        | [ ($r[], ($r[] | deep)) | view
         | select(.type=="machine-learning-model")
-        | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
+        | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value)
+        | select(. == "ok" or . == "conditional" or . == "caution" or . == "review") ]
         | { n: length, ok: (map(select(.=="ok"))|length), c: (map(select(.=="conditional"))|length),
             w: (map(select(.=="caution"))|length), r: (map(select(.=="review"))|length) }' "$BOM" 2>/dev/null || echo '{"n":0}')
     AS_MODELS=$(echo "$AS_COUNTS" | jq '.n // 0')
