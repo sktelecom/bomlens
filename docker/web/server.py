@@ -2071,6 +2071,19 @@ def _build_tool_purls(run_id):
     return out
 
 
+def _finding_key(v):
+    """The key the generated report dedupes findings by (scan-security.sh's
+    FINDINGS unique_by): the purl as Trivy gives it, or the package name when
+    there is none, plus the vulnerability id. Two components that share a purl
+    under different bom-refs are reported by Trivy once per copy; the report
+    counts such a finding once, and so must the UI."""
+    ident = v.get("PkgIdentifier")
+    purl = ident.get("PURL") if isinstance(ident, dict) else None
+    if not isinstance(purl, str) or not purl:
+        purl = v.get("PkgName") or ""
+    return (purl, v.get("VulnerabilityID") or "")
+
+
 def security_summary(run_id):
     p = run_file(run_id, "_security.json")
     if not p or not os.path.isfile(p):
@@ -2091,8 +2104,15 @@ def security_summary(run_id):
     # and kept out of the severity figures, as the generated report does.
     unreached_rows = []
     unreached = 0
+    seen = set()
     for r in (data.get("Results") or []):
         for v in (r.get("Vulnerabilities") or []):
+            if not isinstance(v, dict):
+                continue
+            key = _finding_key(v)
+            if key in seen:
+                continue
+            seen.add(key)
             s = (v.get("Severity") or "UNKNOWN").upper()
             if s not in sev:
                 s = "UNKNOWN"
@@ -2452,8 +2472,16 @@ def _component_risk_index(run_id):
             if _SEV_RANK.get(sev, 0) > _SEV_RANK.get(cur["sev"], 0):
                 cur["sev"] = sev
 
+    seen = set()
     for r in (data.get("Results") or []):
         for v in (r.get("Vulnerabilities") or []):
+            if not isinstance(v, dict):
+                continue
+            # One count per (purl, CVE), as in the report's FINDINGS.
+            key = _finding_key(v)
+            if key in seen:
+                continue
+            seen.add(key)
             # Not reachable (--reachability): not_affected, so not a risk of
             # the component, the same as in the report's totals.
             reach = _reachability_of(v)

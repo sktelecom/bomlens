@@ -2516,6 +2516,39 @@ else
 fi
 rm -f "$OUT"/kern_1.0_* "$OUT"/nokern_1.0_*
 
+echo "== a finding on two copies of one purl is counted once (security_summary, risk index) =="
+# Two components that share a purl under different bom-refs: Trivy reports each
+# vulnerability once per copy. The report's FINDINGS dedupes by (purl, CVE), so
+# the totals, the rows and the per-component counts must match it.
+cat > "$OUT/dup_1.0_security.json" <<'JSON'
+{"Results":[
+ {"Target":"requests-a","Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2018-18074","Severity":"HIGH","PkgName":"requests","InstalledVersion":"2.0.0",
+   "PkgIdentifier":{"PURL":"pkg:pypi/requests@2.0.0","BOMRef":"requests-copy-a"}}]},
+ {"Target":"requests-b","Vulnerabilities":[
+  {"VulnerabilityID":"CVE-2018-18074","Severity":"HIGH","PkgName":"requests","InstalledVersion":"2.0.0",
+   "PkgIdentifier":{"PURL":"pkg:pypi/requests@2.0.0","BOMRef":"requests-copy-b"}}]}
+]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+sm = server.security_summary("dup_1.0")
+assert sm["HIGH"] == 1 and sm["TOTAL"] == 1, sm
+rows = [v for v in sm["vulnerabilities"] if v["id"] == "CVE-2018-18074"]
+assert len(rows) == 1, rows
+by_purl, by_nv = server._component_risk_index("dup_1.0")
+assert by_purl["pkg:pypi/requests@2.0.0"]["count"] == 1, by_purl
+assert by_nv[("requests", "2.0.0")]["count"] == 1, by_nv
+PY
+then
+    pass "a CVE reported on two copies of one purl is counted once, as in the report"
+else
+    fail "a CVE on two copies of one purl is counted twice (see assertion above)"
+fi
+rm -f "$OUT"/dup_1.0_*
+
 echo "== security_summary carries the direct dependency behind each finding =="
 cat > "$OUT/intro_1.0_security.json" <<'JSON'
 {"IntroducedBy":{"State":"ok","Max":3},"Results":[{"Vulnerabilities":[

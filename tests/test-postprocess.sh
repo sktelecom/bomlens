@@ -7835,6 +7835,100 @@ for osn_case in "ol oracle" "almalinux alma" "amzn amazon"; do
 done
 
 # shard: same unit as the section above
+echo "== sec-nested: Trivy's copy lists nested components at the top level, the SBOM keeps its nesting =="
+# Trivy reads the top level of components[] only. The stub below does the same:
+# it reports pkg:pypi/requests@2.0.0 only when that component is at the top
+# level of what it is given, named by the component's bom-ref.
+TNE="$WORK/nested"; mkdir -p "$TNE"
+cat > "$FAKEBIN/trivy" <<'SH'
+#!/bin/sh
+out=""; in=""
+while [ $# -gt 0 ]; do
+    case "$1" in --output) out="$2"; shift ;; -*) ;; *) in="$1" ;; esac
+    shift
+done
+cp "$in" "$TNE_SEEN"
+jq -c '{SchemaVersion: 2, Results: [{Target: "sbom", Class: "lang-pkgs", Vulnerabilities: [ .components[]? | select(.purl == "pkg:pypi/requests@2.0.0")
+   | {VulnerabilityID: "CVE-2018-18074", PkgName: "requests", InstalledVersion: "2.0.0", Severity: "HIGH",
+      PkgIdentifier: ({PURL: .purl} + (if .["bom-ref"] then {BOMRef: .["bom-ref"]} else {} end))} ]}]}' "$in" > "$out"
+SH
+chmod +x "$FAKEBIN/trivy"
+cat > "$TNE/bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"prod","version":"1","bom-ref":"root"}},
+ "components":[
+  {"type":"application","name":"svc","version":"1","bom-ref":"svc","components":[
+     {"type":"library","name":"requests","version":"2.0.0","purl":"pkg:pypi/requests@2.0.0","bom-ref":"nested-req"},
+     {"type":"library","name":"dup","version":"1","description":"nested copy","purl":"pkg:pypi/dup@1","bom-ref":"dup"},
+     {"type":"library","name":"dup-other","version":"2","purl":"pkg:pypi/dup@2","bom-ref":"dup"},
+     {"type":"application","name":"inner","version":"1","bom-ref":"inner","components":[
+        {"type":"operating-system","name":"rhel","version":"8.2","bom-ref":"os"},
+        {"type":"library","name":"libexpat1","version":"2.7.1","purl":"pkg:rpm/sles/libexpat1@2.7.1?arch=x86_64&distro=sles-15.7","bom-ref":"expat"},
+        {"type":"library","name":"lodash","version":"4.17.0","purl":"pkg:npm/lodash@4.17.0"}]}]},
+  {"type":"library","name":"dup","version":"1","purl":"pkg:pypi/dup@1","bom-ref":"dup"}],
+ "dependencies":[{"ref":"root","dependsOn":["svc","dup"]},{"ref":"svc","dependsOn":["nested-req","inner"]},{"ref":"inner","dependsOn":["os","expat"]}]}
+JSON
+cp "$TNE/bom.json" "$TNE/bom.orig.json"
+MODE=ANALYZE TNE_SEEN="$TNE/seen.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB=false \
+    bash "$LIB/scan-security.sh" "$TNE/bom.json" "$TNE/r" proj > "$TNE/log" 2>&1 || fail "scan-security.sh failed on the nested input" "$(tail -3 "$TNE/log")"
+[ "$(jq -c '[.components[] | .name]' "$TNE/seen.json" 2>/dev/null)" = '["svc","requests","dup-other","inner","redhat","libexpat1","lodash","dup"]' ] \
+  && jq -e '([.components[] | select(has("components"))] | length == 0)
+            and ([.components[] | .["bom-ref"] | strings] | length == (unique | length))
+            and ([.components[] | select(.["bom-ref"] == "dup") | has("description")] == [false])
+            and ([.components[] | select(.name == "dup-other") | [has("bom-ref"), .purl]] == [[false, "pkg:pypi/dup@2"]])' "$TNE/seen.json" >/dev/null 2>&1 \
+    && pass "Trivy's copy lists every nested component at the top level, each bom-ref once, the top-level copy kept, a copy with another purl kept without the bom-ref" \
+    || fail "Trivy's copy with nesting" "$(jq -c '[.components[]? | [.name, .["bom-ref"], has("components")]]' "$TNE/seen.json" 2>&1)"
+jq -n -e --slurpfile a "$TNE/seen.json" --slurpfile b "$TNE/bom.orig.json" '$a[0].dependencies == $b[0].dependencies' >/dev/null 2>&1 \
+    && pass "Trivy's copy keeps the dependencies as written" || fail "dependencies changed in Trivy's copy"
+[ "$(jq -c '[.components[] | select(.type == "operating-system") | .name], [.components[] | select(.name == "libexpat1") | .purl]' "$TNE/seen.json" | tr '\n' ' ')" \
+  = '["redhat"] ["pkg:rpm/suse/libexpat1@2.7.1?arch=x86_64&distro=sles-15.7"] ' ] \
+    && pass "the OS name and rpm namespace rewrites reach a nested component" \
+    || fail "nested rewrites" "$(jq -c '[.components[] | select(.type == "operating-system" or .name == "libexpat1")]' "$TNE/seen.json")"
+jq -e '[.Results[].Vulnerabilities[] | [.VulnerabilityID, .PkgIdentifier.BOMRef, .PkgIdentifier.PURL]] == [["CVE-2018-18074", "nested-req", "pkg:pypi/requests@2.0.0"]]' "$TNE/r_security.json" >/dev/null 2>&1 \
+  && jq -e '[.components[] | recurse(.components[]?) | select(.["bom-ref"] == "nested-req")] | length == 1' "$TNE/bom.json" >/dev/null \
+  && jq -e '[.UncheckedComponents.Components[]? | select(.Name == "requests")] | length == 0' "$TNE/r_security.json" >/dev/null \
+    && pass "the nested requests is matched, named by its own bom-ref, and not listed as unchecked" \
+    || fail "nested finding" "$(jq -c '[.Results[].Vulnerabilities[]?.PkgIdentifier], .UncheckedComponents' "$TNE/r_security.json" 2>&1)"
+cmp -s "$TNE/bom.json" "$TNE/bom.orig.json" && pass "the delivered SBOM keeps its nesting, unchanged" || fail "the delivered SBOM was changed"
+grep -qF "listed the nested components at the top level" "$TNE/log" \
+    && pass "the run says the nested components were listed for Trivy" || fail "no note on the nested components" "$(cat "$TNE/log")"
+# A document without nesting is given to Trivy as before.
+jq 'del(.components[0].components)' "$TNE/bom.orig.json" > "$TNE/flat.json"
+cp "$TNE/flat.json" "$TNE/flat.orig.json"
+MODE=ANALYZE TNE_SEEN="$TNE/seen-flat.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB=false \
+    bash "$LIB/scan-security.sh" "$TNE/flat.json" "$TNE/rf" proj > "$TNE/log-flat" 2>&1
+cmp -s "$TNE/seen-flat.json" "$TNE/flat.orig.json" && ! grep -qF "nested components" "$TNE/log-flat" \
+    && pass "a document without nesting reaches Trivy byte for byte" || fail "flat document changed for Trivy" "$(diff "$TNE/seen-flat.json" "$TNE/flat.orig.json" | head -5)"
+# The same package nested and at the top level under two bom-refs: Trivy names
+# a finding for each, and the report counts the CVE once.
+jq '.components += [{"type":"library","name":"requests","version":"2.0.0","purl":"pkg:pypi/requests@2.0.0","bom-ref":"top-req"}]' \
+    "$TNE/bom.orig.json" > "$TNE/two.json"
+MODE=ANALYZE TNE_SEEN="$TNE/seen-two.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB=false \
+    bash "$LIB/scan-security.sh" "$TNE/two.json" "$TNE/rt" proj > "$TNE/log-two" 2>&1
+jq -e '[.Results[].Vulnerabilities[] | .PkgIdentifier.BOMRef] | sort == ["nested-req", "top-req"]' "$TNE/rt_security.json" >/dev/null 2>&1 \
+  && grep -q "(total=1," "$TNE/log-two" \
+    && pass "a package nested and at the top level is matched under each bom-ref and counted once in the report" \
+    || fail "nested and top-level copies" "$(jq -c '[.Results[].Vulnerabilities[]?.PkgIdentifier]' "$TNE/rt_security.json" 2>&1) $(grep -o '(total=[0-9]*' "$TNE/log-two")"
+# An image scan's target is put back as the root only when it was at the top
+# level: a second target nested in a component does not stop that.
+cat > "$TNE/img.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"container","name":"prod","version":"1","bom-ref":"root"}},
+ "components":[
+  {"type":"container","name":"alpine","version":"3.18","bom-ref":"img","purl":"pkg:oci/alpine@sha256%3Aabc",
+   "properties":[{"name":"bomlens:scan-target","value":"true"}]},
+  {"type":"application","name":"bundle","version":"1","bom-ref":"bundle","components":[
+     {"type":"file","name":"blob","version":"1","bom-ref":"blob","properties":[{"name":"bomlens:scan-target","value":"true"}]},
+     {"type":"library","name":"requests","version":"2.0.0","purl":"pkg:pypi/requests@2.0.0","bom-ref":"nested-req"}]}],
+ "dependencies":[{"ref":"root","dependsOn":["img"]},{"ref":"img","dependsOn":["bundle"]}]}
+JSON
+MODE=IMAGE TNE_SEEN="$TNE/seen-img.json" PATH="$FAKEBIN:$PATH" SECURITY_ENRICH=false DEEP_CVE=false BOMLENS_GO_VULNDB=false \
+    bash "$LIB/scan-security.sh" "$TNE/img.json" "$TNE/ri" proj > "$TNE/log-img" 2>&1
+jq -e '.metadata.component.name == "alpine" and ([.components[].name] == ["bundle", "blob", "requests"])' "$TNE/seen-img.json" >/dev/null 2>&1 \
+    && pass "the top-level scan target is still put back as the root when another one is nested" \
+    || fail "scan target with a nested one" "$(jq -c '{root: .metadata.component.name, names: [.components[]?.name]}' "$TNE/seen-img.json" 2>&1)"
+
+# shard: same unit as the section above
 echo "== sec-other-language: a libthrift CVE the GitHub advisory places in another language is marked, not removed =="
 OLD="$WORK/otherlang"; mkdir -p "$OLD"
 cat > "$FAKEBIN/trivy" <<'SH'
