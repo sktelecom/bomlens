@@ -2,7 +2,7 @@
   "project": "RaspberryPiOsLite",
   "format": "CycloneDX",
   "result": "fail",
-  "generatedAt": "2026-12-31T06:07:08Z",
+  "generatedAt": "2026-12-31T11:12:39Z",
   "profile": "default",
   "untraceableComponents": 511,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-31T05:36:28Z",
+      "detail": "2026-12-31T10:48:29Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-31T05:36:28Z"
+      "detail_ko": "2026-12-31T10:48:29Z"
     },
     {
       "id": "tools",
@@ -1376,7 +1376,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-31T05:36:28Z",
+            "detail": "2026-12-31T10:48:29Z",
             "refs": [
               "Section 5.2.1"
             ]
