@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { PackageCoordinate } from "@/components/primer";
 import type { ComponentItem } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
-import { conflictGroups, conflictReasonGroups, type ConflictVerdict } from "@/lib/licenses";
+import { conflictGroups, conflictReasonGroups, type ConflictEntry, type ConflictVerdict } from "@/lib/licenses";
 import { conflictWhyKey } from "@/lib/licenseWhy";
 import { renderLocalized } from "@/lib/localized";
 
@@ -39,7 +39,7 @@ function ConflictRows({
   label,
 }: {
   verdict: ConflictVerdict;
-  components: ComponentItem[];
+  components: ConflictEntry[];
   /** Names the table: the verdict and, when there is one, its reason. */
   label: string;
 }) {
@@ -62,15 +62,20 @@ function ConflictRows({
           </Table.Head>
           <Table.Body>
             {shown.map((c, i) => (
-              <Table.Row key={c.purl || `${c.name}-${i}`}>
+              <Table.Row key={c.nestedIn ? `${c.nestedIn}>${c.name}@${c.version}-${i}` : c.purl || `${c.name}-${i}`}>
                 <Table.Cell scope="row">
                   <PackageCoordinate group={c.group || undefined} name={c.name} strongName className="bl-breakall" />
+                  {c.nestedIn ? (
+                    <div className="bl-muted bl-small bl-breakall" data-testid="license-conflict-nested-in">
+                      {t("licenses.conflictNestedIn", { name: c.nestedIn })}
+                    </div>
+                  ) : null}
                 </Table.Cell>
                 <Table.Cell>
                   <span className="bl-mono bl-muted bl-breakall">{c.version || "-"}</span>
                 </Table.Cell>
                 <Table.Cell>
-                  <span className="bl-mono bl-breakall">{c.licenses.join(", ")}</span>
+                  <span className="bl-mono bl-breakall">{c.nestedIn && c.licenses.length === 0 ? "-" : c.licenses.join(", ")}</span>
                 </Table.Cell>
               </Table.Row>
             ))}

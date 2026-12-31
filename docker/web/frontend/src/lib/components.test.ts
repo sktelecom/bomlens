@@ -11,6 +11,8 @@ import {
   hasActiveFilters,
   licenseBadges,
   matchesFilters,
+  nestedLicenseConflictHint,
+  nestedLicenseConflictText,
   nestedMaliciousHint,
   nestedMaliciousText,
   riskRank,
@@ -195,5 +197,49 @@ describe("nested malicious packages", () => {
     const row = c({ name: "bundle", nestedMalicious: ["evil@1.0"] });
     expect(matchesFilters(row, { ...EMPTY_FILTERS, query: "evil" })).toBe(true);
     expect(matchesFilters(FLASK, { ...EMPTY_FILTERS, query: "evil" })).toBe(false);
+  });
+});
+
+describe("nested license conflicts", () => {
+  const t = (key: string, opts?: Record<string, unknown>) =>
+    key === "result.nestedLicenseConflict"
+      ? `Contains license conflict: ${String(opts?.names)}`
+      : key === "result.nestedLicenseConflictMore"
+        ? `(+${String(opts?.count)} more)`
+        : key;
+
+  it("is absent on a row without nested conflicts", () => {
+    expect(nestedLicenseConflictHint(FLASK)).toBeNull();
+    expect(nestedLicenseConflictText(FLASK, t)).toBeNull();
+    expect(nestedLicenseConflictHint(c({ nestedLicenseConflict: [] }))).toBeNull();
+  });
+
+  it("names the components in document order", () => {
+    const row = c({
+      name: "bundle",
+      nestedLicenseConflict: [
+        { name: "cond@2.0", verdict: "conditional", why: "" },
+        { name: "deep@3.0", verdict: "incompatible", why: "r" },
+      ],
+    });
+    expect(nestedLicenseConflictHint(row)).toEqual({
+      names: ["cond@2.0", "deep@3.0"],
+      more: 0,
+      incompatible: true,
+    });
+    expect(nestedLicenseConflictText(row, t)).toBe("Contains license conflict: cond@2.0, deep@3.0");
+  });
+
+  it("is not marked incompatible when every one is conditional", () => {
+    const row = c({ nestedLicenseConflict: [{ name: "cond@2.0", verdict: "conditional", why: "" }] });
+    expect(nestedLicenseConflictHint(row)?.incompatible).toBe(false);
+  });
+
+  it("adds how many more were left out", () => {
+    const row = c({
+      nestedLicenseConflict: [{ name: "deep@3.0", verdict: "incompatible", why: "" }],
+      nestedLicenseConflictMore: 4,
+    });
+    expect(nestedLicenseConflictText(row, t)).toBe("Contains license conflict: deep@3.0 (+4 more)");
   });
 });

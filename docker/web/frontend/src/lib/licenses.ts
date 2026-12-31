@@ -8,7 +8,7 @@
  * license-flags.jq), so the badge and the NOTICE's review section never
  * disagree. Pure and unit tested.
  */
-import type { ComponentItem } from "./api";
+import type { ComponentItem, NestedLicenseConflict } from "./api";
 
 export type LicenseReview = NonNullable<ComponentItem["licenseReview"]>;
 
@@ -651,22 +651,63 @@ export function componentConflict(
   );
 }
 
+/** A row of the conflict list: a listed component, or one nested under a
+ *  listed component, which carries the holding row's name in `nestedIn`. */
+export type ConflictEntry = ComponentItem & { nestedIn?: string };
+
 export interface ConflictGroup {
   verdict: ConflictVerdict;
-  components: ComponentItem[];
+  components: ConflictEntry[];
+}
+
+/** The license conflicts nested under a component (nestedLicenseConflict), in
+ *  document order. Entries that are not well formed, from an older or
+ *  hand-edited summary, are skipped. */
+export function nestedConflicts(c: ComponentItem): NestedLicenseConflict[] {
+  if (!Array.isArray(c.nestedLicenseConflict)) return [];
+  return c.nestedLicenseConflict.filter(
+    (n): n is NestedLicenseConflict =>
+      typeof n === "object" &&
+      n !== null &&
+      typeof n.name === "string" &&
+      n.name !== "" &&
+      (n.verdict === "incompatible" || n.verdict === "conditional"),
+  );
+}
+
+/** A nested conflict as a conflict-list row. The server names it name@version;
+ *  the version is split off at the last "@" so the version column has it. */
+function nestedEntry(n: NestedLicenseConflict, holder: ComponentItem): ConflictEntry {
+  const at = n.name.lastIndexOf("@");
+  return {
+    name: at > 0 ? n.name.slice(0, at) : n.name,
+    version: at > 0 ? n.name.slice(at + 1) : "",
+    group: "",
+    purl: "",
+    type: "",
+    licenses: [],
+    licenseConflict: n.verdict,
+    licenseConflictWhy: typeof n.why === "string" ? n.why : "",
+    nestedIn: holder.name,
+  };
 }
 
 /** Components grouped by conflict verdict, worst first, skipping "compatible" —
  *  the section lists what needs a look, not what is already fine. Empty when the
- *  scan carried no outbound license, since then nothing was assessed. */
+ *  scan carried no outbound license, since then nothing was assessed. A
+ *  conflict nested under a component, which has no row of its own, is listed
+ *  under its verdict right after the component holding it. */
 export function conflictGroups(components: ComponentItem[]): ConflictGroup[] {
-  const byVerdict = new Map<ConflictVerdict, ComponentItem[]>();
+  const byVerdict = new Map<ConflictVerdict, ConflictEntry[]>();
+  const add = (v: ConflictVerdict, e: ConflictEntry) => {
+    const list = byVerdict.get(v) ?? [];
+    list.push(e);
+    byVerdict.set(v, list);
+  };
   for (const c of components) {
     const v = c.licenseConflict;
-    if (!v || v === "compatible") continue;
-    const list = byVerdict.get(v) ?? [];
-    list.push(c);
-    byVerdict.set(v, list);
+    if (v && v !== "compatible") add(v, c);
+    for (const n of nestedConflicts(c)) add(n.verdict, nestedEntry(n, c));
   }
   return CONFLICT_ORDER.filter((v) => byVerdict.has(v)).map((verdict) => ({
     verdict,
@@ -674,16 +715,16 @@ export function conflictGroups(components: ComponentItem[]): ConflictGroup[] {
   }));
 }
 
-export interface ConflictReasonGroup {
+export interface ConflictReasonGroup<T extends ComponentItem = ComponentItem> {
   /** The shared reason, verbatim from the SBOM; "" when none was recorded. */
   why: string;
-  components: ComponentItem[];
+  components: T[];
 }
 
 /** One verdict's components split by their recorded reason, in first-seen
  *  order, so a reason shared by many rows is shown once above them. */
-export function conflictReasonGroups(components: ComponentItem[]): ConflictReasonGroup[] {
-  const byWhy = new Map<string, ComponentItem[]>();
+export function conflictReasonGroups<T extends ComponentItem>(components: T[]): ConflictReasonGroup<T>[] {
+  const byWhy = new Map<string, T[]>();
   for (const c of components) {
     const why = (c.licenseConflictWhy ?? "").trim();
     const list = byWhy.get(why) ?? [];

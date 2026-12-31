@@ -16,6 +16,7 @@ import {
   sortLicenseGroups,
   licenseRiskSummary,
   licenseRiskTier,
+  nestedConflicts,
   worstLicense,
   parseLicenseExpression,
   reviewCount,
@@ -449,6 +450,81 @@ describe("conflictGroups", () => {
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0].components.map((x) => x.name)).toEqual(["a", "b"]);
+  });
+
+  it("lists a nested conflict under its verdict, after the row holding it", () => {
+    const holder: ComponentItem = {
+      ...c("bundle", "conditional"),
+      nestedLicenseConflict: [
+        { name: "deep@3.0", verdict: "incompatible", why: "Strong copyleft." },
+        { name: "cond@2.0", verdict: "conditional", why: "" },
+      ],
+    };
+    const groups = conflictGroups([holder, c("b", "conditional")]);
+    expect(groups.map((g) => g.verdict)).toEqual(["incompatible", "conditional"]);
+    expect(groups[0].components).toHaveLength(1);
+    expect(groups[0].components[0]).toMatchObject({
+      name: "deep",
+      version: "3.0",
+      licenses: [],
+      licenseConflict: "incompatible",
+      licenseConflictWhy: "Strong copyleft.",
+      nestedIn: "bundle",
+    });
+    expect(groups[1].components.map((x) => [x.name, x.nestedIn])).toEqual([
+      ["bundle", undefined],
+      ["cond", "bundle"],
+      ["b", undefined],
+    ]);
+  });
+
+  it("lists nested conflicts under a row that has no conflict of its own", () => {
+    const holder: ComponentItem = {
+      ...c("bundle"),
+      nestedLicenseConflict: [{ name: "@scope/pkg@1.2", verdict: "conditional", why: "r" }],
+    };
+    const groups = conflictGroups([holder]);
+    expect(groups).toHaveLength(1);
+    // The version is split off at the last "@", so a scoped name keeps its own.
+    expect(groups[0].components[0]).toMatchObject({ name: "@scope/pkg", version: "1.2", nestedIn: "bundle" });
+  });
+
+  it("groups nested conflicts by their reason with the listed rows", () => {
+    const holder: ComponentItem = {
+      ...c("bundle", "conditional"),
+      licenseConflictWhy: "same",
+      nestedLicenseConflict: [{ name: "inner@1", verdict: "conditional", why: "same" }],
+    };
+    const [g] = conflictGroups([holder]);
+    const r = conflictReasonGroups(g.components);
+    expect(r).toHaveLength(1);
+    expect(r[0].components.map((x) => x.nestedIn)).toEqual([undefined, "bundle"]);
+  });
+});
+
+describe("nestedConflicts", () => {
+  const row = (nested: unknown): ComponentItem => ({
+    name: "bundle",
+    version: "1",
+    group: "",
+    purl: "",
+    type: "library",
+    licenses: [],
+    nestedLicenseConflict: nested as ComponentItem["nestedLicenseConflict"],
+  });
+
+  it("is empty when the row has none", () => {
+    expect(nestedConflicts(row(undefined))).toEqual([]);
+    expect(nestedConflicts(row("not-a-list"))).toEqual([]);
+  });
+
+  it("skips entries that are not well formed", () => {
+    const ok = { name: "a@1", verdict: "incompatible", why: "" };
+    expect(
+      nestedConflicts(
+        row([ok, null, "b@1", { name: "", verdict: "conditional", why: "" }, { name: "c@1", verdict: "unknown", why: "" }]),
+      ),
+    ).toEqual([ok]);
   });
 });
 

@@ -2292,6 +2292,54 @@ then
 else
     fail "nested malicious packages missing from maliciousCount or the row"
 fi
+# A license conflict nested in another component has no row of its own, but
+# normalize-sbom.sh stamps it and conflictCounts counts it. The row holding it
+# names the incompatible and conditional ones, in document order, at most 20.
+python3 - "$OUT/licnest_1.0_bom.json" <<'GEN'
+import json, sys
+def conf(name, verdict, why=None):
+    props = [{"name": "bomlens:licenseConflict", "value": verdict}]
+    if why is not None:
+        props.append({"name": "bomlens:licenseConflict:why", "value": why})
+    return {"name": name, "version": "1.0", "type": "library",
+            "purl": "pkg:npm/%s@1.0" % name, "properties": props}
+deep = conf("deep", "incompatible", "Strong copyleft under a permissive outbound license.")
+mid = conf("mid", "compatible")
+mid["components"] = [deep]
+top = conf("top", "conditional", "top reason")
+top["components"] = ["not-an-object", mid, conf("cond", "conditional"), conf("unk", "unknown")]
+many = {"name": "many", "version": "1.0", "type": "library", "purl": "pkg:npm/many@1.0",
+        "components": [conf("n%02d" % i, "incompatible", "r") for i in range(23)]}
+json.dump({"bomFormat": "CycloneDX", "components": [top, conf("honest", "compatible"), many]},
+          open(sys.argv[1], "w"))
+GEN
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("licnest_1.0")
+rows = {r["name"]: r for r in s["componentList"]}
+assert set(rows) == {"top", "honest", "many"}, rows
+top = rows["top"]
+# The row's own verdict stays where it was; the nested ones are listed apart,
+# compatible and unknown left out.
+assert top["licenseConflict"] == "conditional", top
+assert top["nestedLicenseConflict"] == [
+    {"name": "deep@1.0", "verdict": "incompatible",
+     "why": "Strong copyleft under a permissive outbound license."},
+    {"name": "cond@1.0", "verdict": "conditional", "why": ""},
+], top
+assert "nestedLicenseConflictMore" not in top, top
+assert "nestedLicenseConflict" not in rows["honest"], rows["honest"]
+many = rows["many"]
+assert [e["name"] for e in many["nestedLicenseConflict"]] == ["n%02d@1.0" % i for i in range(20)], many
+assert many["nestedLicenseConflictMore"] == 3, many
+PY
+then
+    pass "nested license conflicts named on the row holding them"
+else
+    fail "nested license conflicts missing from the row holding them"
+fi
 # A dependency nested in another component gets a license-conflict verdict
 # from normalize-sbom.sh and is counted by --fail-on license-conflict, so the
 # summary's conflict tally includes it.

@@ -63,6 +63,15 @@ export interface ResultFile {
   size: number;
 }
 
+/** A license conflict on a component nested under a listed one. */
+export interface NestedLicenseConflict {
+  /** name@version of the nested component ("?" for a missing part). */
+  name: string;
+  verdict: "incompatible" | "conditional";
+  /** The recorded reason (bomlens:licenseConflict:why), "" when none. */
+  why: string;
+}
+
 export interface ComponentItem {
   name: string;
   version: string;
@@ -117,6 +126,13 @@ export interface ComponentItem {
   licenseConflict?: "compatible" | "conditional" | "incompatible" | "unknown";
   /** Why that verdict — the rule's reasoning, shown beside the badge. */
   licenseConflictWhy?: string;
+  /** License conflicts nested under this component (its own `components`, any
+   *  depth), "incompatible" and "conditional" only, in document order, at most
+   *  20. They have no row of their own but are in SbomSummary.conflictCounts.
+   *  Absent when none. */
+  nestedLicenseConflict?: NestedLicenseConflict[];
+  /** How many more nested license conflicts there were beyond nestedLicenseConflict. */
+  nestedLicenseConflictMore?: number;
   /** Source / download location (externalReferences vcs/distribution/website). */
   source?: string;
   /** Copyright holder line, when the SBOM captured one. */

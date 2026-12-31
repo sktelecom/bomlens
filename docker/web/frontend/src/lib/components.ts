@@ -7,7 +7,7 @@
  * review" filters) is unit tested independently of rendering.
  */
 import type { ComponentItem, Severity } from "./api";
-import { licenseNeedsDecision } from "./licenses";
+import { licenseNeedsDecision, nestedConflicts } from "./licenses";
 
 export interface ComponentFilters {
   query: string;
@@ -91,6 +91,37 @@ export function nestedMaliciousText(
   if (!hint) return null;
   const head = t("result.nestedMalicious", { names: hint.names.join(", ") });
   return hint.more ? `${head} ${t("result.nestedMaliciousMore", { count: hint.more })}` : head;
+}
+
+/** The license conflicts nested in a component, for the hint on its row: the
+ *  entries listed, how many more were left out, and whether any one cannot be
+ *  met. Null when there are none. */
+export function nestedLicenseConflictHint(
+  c: ComponentItem,
+): { names: string[]; more: number; incompatible: boolean } | null {
+  const entries = nestedConflicts(c);
+  const more =
+    typeof c.nestedLicenseConflictMore === "number" && c.nestedLicenseConflictMore > 0
+      ? c.nestedLicenseConflictMore
+      : 0;
+  if (!entries.length && !more) return null;
+  return {
+    names: entries.map((n) => n.name),
+    more,
+    incompatible: entries.some((n) => n.verdict === "incompatible"),
+  };
+}
+
+/** The hint text for those nested conflicts ("Contains license conflict: a@1, b@2 (+3 more)"),
+ *  or null when there are none. `t` is the i18next translate function. */
+export function nestedLicenseConflictText(
+  c: ComponentItem,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string | null {
+  const hint = nestedLicenseConflictHint(c);
+  if (!hint) return null;
+  const head = t("result.nestedLicenseConflict", { names: hint.names.join(", ") });
+  return hint.more ? `${head} ${t("result.nestedLicenseConflictMore", { count: hint.more })}` : head;
 }
 
 /** Direct (2) ranks above transitive (1) above unknown/absent (0). */
