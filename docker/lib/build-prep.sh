@@ -417,7 +417,9 @@ guard_restore() {
     # plain relative path). _gbad: saved copies that are not regular files.
     _gskip=0; _gbad=0
     _src_real=$(pwd -P)
+    # tree/ itself must be the snapshot's own folder, not a link to another.
     _g_tree_real=$(cd "$_g/tree" 2>/dev/null && pwd -P) || _g_tree_real=""
+    [ "$_g_tree_real" = "$(cd "$_g" 2>/dev/null && pwd -P)/tree" ] && [ ! -L "$_g/tree" ] || _g_tree_real=""
     while IFS= read -r _f; do
         [ -n "$_f" ] || continue
         guard_entry_ok "$_f" || { _gskip=$((_gskip + 1)); continue; }
@@ -452,7 +454,9 @@ guard_restore() {
     while IFS= read -r _d; do
         [ -n "$_d" ] || continue
         guard_entry_ok "$_d" || { _gskip=$((_gskip + 1)); continue; }
-        [ -d "$_d" ] && [ ! -L "$_d" ] || continue
+        # find lists no links, but one can take a folder's place after the
+        # list was made: the link itself is removed below, never its target.
+        [ -d "$_d" ] || [ -L "$_d" ] || continue
         grep -qxF "$_d" "$_g/dirs.before" 2>/dev/null && continue
         if guard_git_tracked "$_d"; then
             log "WARN: $_d holds files tracked by git; left in place"

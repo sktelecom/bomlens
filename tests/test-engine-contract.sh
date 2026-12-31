@@ -3446,7 +3446,14 @@ case "$1" in
         exit 0 ;;
     exec) [ -f "$S/running/$2" ] && exit 0; exit 1 ;;
     # The host folder of this container's /bomlens-state mount.
-    inspect) case "$*" in *'"/bomlens-state"'*) echo "${SL_STATE:?}" ;; esac; exit 0 ;;
+    # this container's mounts: the test folder as /src (the state folder is
+    # inside it, as when the scan base is a home folder) and /bomlens-state.
+    inspect)
+        case "$*" in
+            *'"/bomlens-state"'*) echo "${SL_STATE:?}" ;;
+            *'{{.Source}}'*) printf '%s\t/src\n%s\t/bomlens-state\n' "${SL_STATE%/*}" "$SL_STATE" ;;
+        esac
+        exit 0 ;;
     run)
         shift; name=""; gid=""; cidf=""; prev=""; seen_sh=""; rest=(); runroot=""; snap=""
         for a in "$@"; do
@@ -3472,6 +3479,10 @@ case "$1" in
         # record's snap/ at /bomlens-state/<id>, nothing else of the state.
         [ -n "$runroot" ] && [ -f "$runroot/${rest[1]#/bomlens-state/}" ] && echo "$name" >> "$S/prep-seen"
         [ -n "$runroot" ] || echo "$name" >> "$S/state-exposed"
+        # No usable Docker socket (this copy of entrypoint.sh names the test's
+        # socket path), and the state folder covered under /src.
+        case " $* " in *" type=bind,source=/dev/null,target=${SL_SOCK:?} "*) ;; *) echo "$name" >> "$S/socket-exposed" ;; esac
+        case " $* " in *" type=tmpfs,target=/src/${SL_STATE##*/} "*) ;; *) echo "$name" >> "$S/state-via-src" ;; esac
         mroot="$S/mnt.$$"; mkdir -p "$mroot"
         [ -z "$snap" ] || [ -z "$gid" ] || ln -s "$snap" "$mroot/$gid"
         drv="$S/drv.$$.sh"
@@ -3507,7 +3518,7 @@ sl_scan() {
     local v="$1"; shift
     local d="$SL/out-$v"
     mkdir -p "$d"
-    ( cd "$d" && env PATH="$SL/bin:$WORK/bin:$PATH" SL_STUB="$SL/stub" SL_STATE="$SL/state" \
+    ( cd "$d" && env PATH="$SL/bin:$WORK/bin:$PATH" SL_STUB="$SL/stub" SL_STATE="$SL/state" SL_SOCK="$SL/d.sock" \
         SL_BUILD_PREP="$ROOT_DIR/docker/lib/build-prep.sh" HOSTNAME="$SL_SELF" \
         MODE=SOURCE SOURCE_ROOT="$SL/rt" SOURCE_ROOT_HOST="$SL/rt" BOMLENS_SKIP_DISK_CHECK=1 SBOM_PULL=never \
         PROJECT_NAME=rtrep PROJECT_VERSION="$v" HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
@@ -3540,6 +3551,11 @@ else
         pass "the cdxgen sibling gets its own run folder over /bomlens-state, removed when it ends"
     else
         fail "sibling guard-state mount" "$(cat "$SL/stub/state-exposed" 2>/dev/null) $(ls "$SL/state/run" 2>/dev/null)"
+    fi
+    if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
+        pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
+    else
+        fail "sibling socket or state folder under /src" "socket: $(cat "$SL/stub/socket-exposed" 2>/dev/null) src: $(cat "$SL/stub/state-via-src" 2>/dev/null)"
     fi
     if [ ! -e "$SL/rt/Cargo.lock" ] && [ "$(ls -A "$SL/rt")" = "Cargo.toml" ]; then
         pass "no generated lock file or other build file is left in the scanned folder"

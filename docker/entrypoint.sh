@@ -496,11 +496,21 @@ guard_state_source() {
 
 # make_run_dir NAME: a new folder for one sibling container under
 # $GUARD_STATE_DIR/run, for the files it is handed (build-prep.sh, the
-# readers, govulncheck). Folders a killed run left there for over a day go.
+# readers, govulncheck). A folder is named after its container; one a killed
+# run left there for over a day goes when no container of that name runs.
 make_run_dir() {
     [ -d "$GUARD_STATE_DIR" ] || return 1
     mkdir -p "$GUARD_STATE_DIR/run" 2>/dev/null || return 1
-    find "$GUARD_STATE_DIR/run" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+    local old n
+    while IFS= read -r old; do
+        n=${old##*/}
+        case "$n" in bomlens-sib-*|bomlens-guard-*) ;; *) continue ;; esac
+        [ -z "$(docker ps -q --filter "name=^${n}\$" 2>/dev/null)" ] || continue
+        docker ps -q >/dev/null 2>&1 || continue
+        rm -rf -- "$old" 2>/dev/null
+    done <<EOF_RUN
+$(find "$GUARD_STATE_DIR/run" -mindepth 1 -maxdepth 1 -type d -mmin +1440 2>/dev/null)
+EOF_RUN
     rm -rf -- "${GUARD_STATE_DIR:?}/run/$1" 2>/dev/null
     mkdir -m 755 "$GUARD_STATE_DIR/run/$1" 2>/dev/null || return 1
     echo "$GUARD_STATE_DIR/run/$1"
@@ -514,6 +524,33 @@ make_run_dir() {
 sibling_state_mounts() {
     printf '%s\n' --mount "type=bind,source=$1/run/$2,target=/bomlens-state"
     [ -z "${3:-}" ] || printf '%s\n' --mount "type=bind,source=$1/$3/snap,target=/bomlens-state/$3"
+}
+# sibling_cover_mounts SELF [STATE_SOURCE]: --mount flags for a sibling
+# started with --volumes-from SELF. The Docker socket this container has is
+# covered with /dev/null: nothing the sibling runs (build-prep.sh, cdxgen and
+# the build tools it calls to resolve dependencies) talks to the engine. When
+# STATE_SOURCE (the host folder of /bomlens-state) lies inside another folder
+# this container mounts (the scan base /src may be a home folder), that place
+# is covered with an empty tmpfs, so the state folder is reached only through
+# sibling_state_mounts.
+sibling_cover_mounts() {
+    local src dst rel
+    printf '%s\n' --mount "type=bind,source=/dev/null,target=/var/run/docker.sock"
+    [ -n "${2:-}" ] || return 0
+    while IFS="$(printf '\t')" read -r src dst; do
+        [ -n "$src" ] && [ -n "$dst" ] || continue
+        case "$dst" in /bomlens-state|/bomlens-state/*|/var/run/docker.sock) continue ;; esac
+        case "$dst" in *,*) continue ;; esac
+        src="${src%/}"
+        if [ "$2" = "$src" ]; then
+            rel=""
+        else
+            case "$2" in "$src"/*) rel="/${2#"$src"/}" ;; *) continue ;; esac
+        fi
+        printf '%s\n' --mount "type=tmpfs,target=${dst%/}$rel"
+    done <<EOF_MOUNTS
+$(docker inspect -f '{{range .Mounts}}{{.Source}}{{"\t"}}{{.Destination}}{{"\n"}}{{end}}' "$1" 2>/dev/null)
+EOF_MOUNTS
 }
 # sibling_path RUNDIR PATH: where PATH, a file in RUNDIR, is in the sibling.
 sibling_path() {
@@ -585,7 +622,7 @@ setup_guard_state() {
                 && cleanup_dir=$(make_run_dir "$cleanup_name") \
                 && cleanup_prep_file=$(write_prep_file "$prep" "$cleanup_dir")
             if [ -n "$cleanup_prep_file" ]; then
-                mapfile -t cleanup_mounts < <(sibling_state_mounts "$state_src" "$cleanup_name" "$key")
+                mapfile -t cleanup_mounts < <(sibling_cover_mounts "$self" "$state_src"; sibling_state_mounts "$state_src" "$cleanup_name" "$key")
                 docker run --rm -u 0:0 \
                     --volumes-from "$self" \
                     "${cleanup_mounts[@]}" \
@@ -863,7 +900,11 @@ generate_sbom_cdxgen() {
     setup_guard_state "$self" "$prep" "$src" "$sibling_name" "$img" "$state_src"
     local guard_env=()
     [ -n "$GUARD_ID" ] && guard_env=(-e "BOMLENS_GUARD_ID=$GUARD_ID")
-    [ -z "$run_dir" ] || mapfile -t state_mounts < <(sibling_state_mounts "$state_src" "$sibling_name" "$GUARD_ID")
+    if [ -n "$run_dir" ]; then
+        mapfile -t state_mounts < <(sibling_cover_mounts "$self" "$state_src"; sibling_state_mounts "$state_src" "$sibling_name" "$GUARD_ID")
+    else
+        mapfile -t state_mounts < <(sibling_cover_mounts "$self")
+    fi
     # See write_prep_file above: build-prep.sh runs by path from the run
     # folder; without the guard-state mount the scan stops with an error.
     local prep_file=""; [ -z "$run_dir" ] || prep_file=$(write_prep_file "$prep" "$run_dir")

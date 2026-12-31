@@ -13130,6 +13130,16 @@ printf './go.mod\n./link/go.mod\n' > "$GE/state/g2/files.before"; : > "$GE/state
     && grep -q 'WARN: 2 saved file(s) in the source-tree snapshot were not regular files' "$GE/run.log" \
     && pass "a link among the saved copies is not followed, and is counted" \
     || fail "a link in the snapshot's tree/ was followed" "$(cat "$GE/src/go.mod" "$GE/src/link/go.mod" "$GE/run.log")"
+# tree/ itself a link to another folder: nothing in it is put back.
+mkdir -p "$GE/state/g3" "$GE/outside/fake"; printf 'evil\n' > "$GE/outside/fake/go.mod"
+ln -s "$GE/outside/fake" "$GE/state/g3/tree"
+printf './go.mod\n' > "$GE/state/g3/files.before"; : > "$GE/state/g3/dirs.before"; echo 6 > "$GE/state/g3/names.version"
+( cd "$GE/src" && SRC="$GE/src" OUT="$GE/none_bom.json" \
+    sh -c 'log() { echo "[build-prep] $*"; }; . "$1"; GUARD_DIR="$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$GE/state/g3" > "$GE/run.log" 2>&1 )
+[ "$(cat "$GE/src/go.mod")" = "module example.com/r" ] \
+    && grep -q 'WARN: 1 saved file(s) in the source-tree snapshot were not regular files' "$GE/run.log" \
+    && pass "a snapshot whose tree/ is a link puts nothing back" \
+    || fail "a linked tree/ was followed" "$(cat "$GE/src/go.mod" "$GE/run.log")"
 [ -f "$GUARD_ROOT/src/keepdir/file.txt" ] \
     && pass "a directory that existed before the scan is untouched" \
     || fail "the guard deleted a pre-existing directory"
