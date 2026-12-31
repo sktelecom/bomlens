@@ -7,7 +7,7 @@
  * review" filters) is unit tested independently of rendering.
  */
 import type { ComponentItem, Severity } from "./api";
-import { licenseNeedsDecision, nestedConflicts } from "./licenses";
+import { componentLabel, licenseNeedsDecision, nestedConflicts } from "./licenses";
 
 export interface ComponentFilters {
   query: string;
@@ -94,34 +94,51 @@ export function nestedMaliciousText(
 }
 
 /** The license conflicts nested in a component, for the hint on its row: the
- *  entries listed, how many more were left out, and whether any one cannot be
- *  met. Null when there are none. */
-export function nestedLicenseConflictHint(
-  c: ComponentItem,
-): { names: string[]; more: number; incompatible: boolean } | null {
+ *  components of each verdict (worst first, each as group/name@version) and how
+ *  many more were left out. Null when there are none. */
+export function nestedLicenseConflictHint(c: ComponentItem): {
+  groups: { verdict: "incompatible" | "conditional"; names: string[] }[];
+  more: number;
+} | null {
   const entries = nestedConflicts(c);
   const more =
     typeof c.nestedLicenseConflictMore === "number" && c.nestedLicenseConflictMore > 0
       ? c.nestedLicenseConflictMore
       : 0;
   if (!entries.length && !more) return null;
-  return {
-    names: entries.map((n) => n.name),
-    more,
-    incompatible: entries.some((n) => n.verdict === "incompatible"),
-  };
+  const groups = (["incompatible", "conditional"] as const)
+    .map((verdict) => ({
+      verdict,
+      names: entries.filter((n) => n.verdict === verdict).map((n) => componentLabel(n)),
+    }))
+    .filter((g) => g.names.length > 0);
+  return { groups, more };
 }
 
-/** The hint text for those nested conflicts ("Contains license conflict: a@1, b@2 (+3 more)"),
- *  or null when there are none. `t` is the i18next translate function. */
+/** The translation key of each verdict word, the one the conflict list uses. */
+export const NESTED_VERDICT_KEY = {
+  incompatible: "licenses.conflictIncompatible",
+  conditional: "licenses.conflictConditional",
+} as const;
+
+/** The hint texts for those nested conflicts, one per verdict so the verdict is
+ *  said in words and not by colour alone ("Contains license conflict (Cannot be
+ *  met): a@1, b@2"). How many more were left out goes on the last one. Null
+ *  when there are none. `t` is the i18next translate function. */
 export function nestedLicenseConflictText(
   c: ComponentItem,
   t: (key: string, opts?: Record<string, unknown>) => string,
-): string | null {
+): { verdict: "incompatible" | "conditional"; text: string }[] | null {
   const hint = nestedLicenseConflictHint(c);
-  if (!hint) return null;
-  const head = t("result.nestedLicenseConflict", { names: hint.names.join(", ") });
-  return hint.more ? `${head} ${t("result.nestedLicenseConflictMore", { count: hint.more })}` : head;
+  if (!hint || !hint.groups.length) return null;
+  const more = hint.more ? t("result.nestedLicenseConflictMore", { count: hint.more }) : "";
+  return hint.groups.map((g, i) => {
+    const head = t("result.nestedLicenseConflict", {
+      verdict: t(NESTED_VERDICT_KEY[g.verdict]),
+      names: g.names.join(", "),
+    });
+    return { verdict: g.verdict, text: more && i === hint.groups.length - 1 ? `${head} ${more}` : head };
+  });
 }
 
 /** Direct (2) ranks above transitive (1) above unknown/absent (0). */

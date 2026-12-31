@@ -885,7 +885,7 @@
     "nestedMaliciousMore": "(+{{count}} more)",
     "nestedMaliciousLabel": "Contains malicious package",
     "nestedMaliciousHint": "Known-malicious packages are bundled inside this component and have no row of their own. Remove them and rotate any credential the build could reach.",
-    "nestedLicenseConflict": "Contains license conflict: {{names}}",
+    "nestedLicenseConflict": "Contains license conflict ({{verdict}}): {{names}}",
     "nestedLicenseConflictMore": "(+{{count}} more)",
     "nestedLicenseConflictLabel": "Contains license conflict",
     "nestedLicenseConflictHint": "Components bundled inside this one have a license that conflicts with your outbound license, and they have no row of their own. The Licenses page lists them with the other conflicts.",

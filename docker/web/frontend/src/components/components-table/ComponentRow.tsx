@@ -11,13 +11,14 @@ import { LicenseTierLabel, LicenseTierMark, PackageCoordinate, SeverityLabel } f
 import { TIER_LABEL_KEY } from "@/components/primer/display";
 import type { ComponentItem } from "@/lib/api";
 import {
+  NESTED_VERDICT_KEY,
   nestedLicenseConflictHint,
   nestedLicenseConflictText,
   nestedMaliciousHint,
   nestedMaliciousText,
 } from "@/lib/components";
 import { useFormatNumber } from "@/lib/format";
-import { componentRiskTier, nestedConflicts, worstLicense } from "@/lib/licenses";
+import { componentLabel, componentRiskTier, nestedConflicts, worstLicense } from "@/lib/licenses";
 import { scanHash } from "@/lib/route";
 
 import { ComponentFactRows, type SbomLookup } from "./ComponentFacts";
@@ -105,31 +106,29 @@ function NestedMalicious({ c }: { c: ComponentItem }) {
   );
 }
 
-/** The verdict words of the conflict list, for the nested conflicts in the detail. */
-const NESTED_VERDICT_KEY = {
-  incompatible: "licenses.conflictIncompatible",
-  conditional: "licenses.conflictConditional",
-} as const;
-
 /** License conflicts nested in this component, which have no row of their own:
- *  a small Label on its own line, danger when one cannot be met, attention
- *  when they depend on how the product ships. */
+ *  a small Label per verdict on its own line, which names the verdict in words;
+ *  danger for cannot be met, attention for depends on how the product ships. */
 function NestedLicenseConflict({ c }: { c: ComponentItem }) {
   const { t } = useTranslation();
-  const hint = nestedLicenseConflictHint(c);
-  const text = nestedLicenseConflictText(c, t);
-  if (!hint || !text) return null;
+  const labels = nestedLicenseConflictText(c, t);
+  if (!labels) return null;
   return (
     <div className="bl-comp-meta">
-      <Label
-        variant={hint.incompatible ? "danger" : "attention"}
-        size="small"
-        className="bl-comp-nestedlic"
-        title={t("result.nestedLicenseConflictHint")}
-        data-testid="nested-license-conflict"
-      >
-        {text}
-      </Label>
+      <span className="bl-comp-labels">
+        {labels.map((l) => (
+          <Label
+            key={l.verdict}
+            variant={l.verdict === "incompatible" ? "danger" : "attention"}
+            size="small"
+            className="bl-comp-nestedlic"
+            title={t("result.nestedLicenseConflictHint")}
+            data-testid={`nested-license-conflict-${l.verdict}`}
+          >
+            {l.text}
+          </Label>
+        ))}
+      </span>
     </div>
   );
 }
@@ -255,7 +254,7 @@ function Detail({
             <dt>{t("result.nestedLicenseConflictLabel")}</dt>
             <dd>
               <span className="bl-mono">
-                {nestedConf.map((n) => `${n.name} (${t(NESTED_VERDICT_KEY[n.verdict])})`).join(", ")}
+                {nestedConf.map((n) => `${componentLabel(n)} (${t(NESTED_VERDICT_KEY[n.verdict])})`).join(", ")}
               </span>
               {nestedConfHint.more
                 ? ` ${t("result.nestedLicenseConflictMore", { count: nestedConfHint.more })}`

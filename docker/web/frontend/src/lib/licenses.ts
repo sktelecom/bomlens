@@ -652,7 +652,7 @@ export function componentConflict(
 }
 
 /** A row of the conflict list: a listed component, or one nested under a
- *  listed component, which carries the holding row's name in `nestedIn`. */
+ *  listed component, which carries the holding row's label in `nestedIn`. */
 export type ConflictEntry = ComponentItem & { nestedIn?: string };
 
 export interface ConflictGroup {
@@ -660,35 +660,49 @@ export interface ConflictGroup {
   components: ConflictEntry[];
 }
 
-/** The license conflicts nested under a component (nestedLicenseConflict), in
- *  document order. Entries that are not well formed, from an older or
- *  hand-edited summary, are skipped. */
-export function nestedConflicts(c: ComponentItem): NestedLicenseConflict[] {
-  if (!Array.isArray(c.nestedLicenseConflict)) return [];
-  return c.nestedLicenseConflict.filter(
-    (n): n is NestedLicenseConflict =>
-      typeof n === "object" &&
-      n !== null &&
-      typeof n.name === "string" &&
-      n.name !== "" &&
-      (n.verdict === "incompatible" || n.verdict === "conditional"),
-  );
+/** A component as one line of text: group/name@version, the missing parts left
+ *  out ("-" for a missing name). Tells two components of one name apart. */
+export function componentLabel(c: { name: string; group?: string; version?: string }): string {
+  return `${c.group ? `${c.group}/` : ""}${c.name || "-"}${c.version ? `@${c.version}` : ""}`;
 }
 
-/** A nested conflict as a conflict-list row. The server names it name@version;
- *  the version is split off at the last "@" so the version column has it. */
+/** The license conflicts nested under a component (nestedLicenseConflict), in
+ *  document order. Entries that are not well formed, from an older or
+ *  hand-edited summary, are skipped, and missing fields get their empty value. */
+export function nestedConflicts(c: ComponentItem): NestedLicenseConflict[] {
+  if (!Array.isArray(c.nestedLicenseConflict)) return [];
+  const out: NestedLicenseConflict[] = [];
+  for (const n of c.nestedLicenseConflict as unknown[]) {
+    if (typeof n !== "object" || n === null) continue;
+    const e = n as Partial<NestedLicenseConflict>;
+    if (typeof e.name !== "string") continue;
+    if (e.verdict !== "incompatible" && e.verdict !== "conditional") continue;
+    out.push({
+      name: e.name,
+      version: typeof e.version === "string" ? e.version : "",
+      group: typeof e.group === "string" ? e.group : "",
+      licenses: Array.isArray(e.licenses) ? e.licenses.filter((l): l is string => typeof l === "string") : [],
+      ...(typeof e.licenseReview === "string" && e.licenseReview ? { licenseReview: e.licenseReview } : {}),
+      verdict: e.verdict,
+      why: typeof e.why === "string" ? e.why : "",
+    });
+  }
+  return out;
+}
+
+/** A nested conflict as a conflict-list row, with the label of the row holding it. */
 function nestedEntry(n: NestedLicenseConflict, holder: ComponentItem): ConflictEntry {
-  const at = n.name.lastIndexOf("@");
   return {
-    name: at > 0 ? n.name.slice(0, at) : n.name,
-    version: at > 0 ? n.name.slice(at + 1) : "",
-    group: "",
+    name: n.name || "-",
+    version: n.version,
+    group: n.group,
     purl: "",
     type: "",
-    licenses: [],
+    licenses: n.licenses,
+    ...(n.licenseReview ? { licenseReview: n.licenseReview } : {}),
     licenseConflict: n.verdict,
-    licenseConflictWhy: typeof n.why === "string" ? n.why : "",
-    nestedIn: holder.name,
+    licenseConflictWhy: n.why,
+    nestedIn: componentLabel(holder),
   };
 }
 
@@ -696,10 +710,13 @@ function nestedEntry(n: NestedLicenseConflict, holder: ComponentItem): ConflictE
  *  the section lists what needs a look, not what is already fine. Empty when the
  *  scan carried no outbound license, since then nothing was assessed. A
  *  conflict nested under a component, which has no row of its own, is listed
- *  under its verdict right after the component holding it. */
-export function conflictGroups(components: ComponentItem[]): ConflictGroup[] {
+ *  under its own verdict right after the component holding it. With `tier`,
+ *  only the entries of that license tier are kept, each by its own licenses,
+ *  so a nested entry does not follow the tier of the row holding it. */
+export function conflictGroups(components: ComponentItem[], tier: LicenseRiskTier | "" = ""): ConflictGroup[] {
   const byVerdict = new Map<ConflictVerdict, ConflictEntry[]>();
   const add = (v: ConflictVerdict, e: ConflictEntry) => {
+    if (tier && componentRiskTier(e) !== tier) return;
     const list = byVerdict.get(v) ?? [];
     list.push(e);
     byVerdict.set(v, list);

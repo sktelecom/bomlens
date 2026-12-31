@@ -65,8 +65,14 @@ export interface ResultFile {
 
 /** A license conflict on a component nested under a listed one. */
 export interface NestedLicenseConflict {
-  /** name@version of the nested component ("?" for a missing part). */
+  /** The nested component's name, version and group, "" for a missing one. */
   name: string;
+  version: string;
+  group: string;
+  /** Its declared licenses, as ComponentItem.licenses. */
+  licenses: string[];
+  /** Its bomlens:licenseReview class, as ComponentItem.licenseReview. */
+  licenseReview?: ComponentItem["licenseReview"];
   verdict: "incompatible" | "conditional";
   /** The recorded reason (bomlens:licenseConflict:why), "" when none. */
   why: string;

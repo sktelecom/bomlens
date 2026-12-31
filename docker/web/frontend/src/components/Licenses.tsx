@@ -135,7 +135,7 @@ export function Licenses({
         onSelect={(next) => choose(tier === next ? "" : next)}
         onClear={() => choose("")}
       />
-      {outboundLicense && <Conflicts components={filtered} outbound={outboundLicense} />}
+      {outboundLicense && <Conflicts components={components} tier={tier} outbound={outboundLicense} />}
       {/* From 1536px up the distribution and the review box sit in a main column
           and the obligations box in a narrow one beside it. Below that the
           wrappers vanish and `order` keeps the single-column sequence. */}
