@@ -274,7 +274,7 @@ Windows에서는 명령 프롬프트에서 설정한 환경변수가 더블클�
 
 2부터 5까지는 해당 옵션을 줬을 때만 나오며, 둘 다 쓰지 않은 스캔은 0 또는 1로 끝나고, 중단하면 130 또는 143으로 끝납니다. `--fail-on` 조건은 각각 판정 결과와 함께 출력합니다. 둘 이상의 코드가 해당하면 작은 쪽이 우선합니다. 적합성(2, 3)이 4보다, 조건에 걸림(4)이 판정 불가(5)보다 먼저입니다. 판정 불가를 실패로 처리하는 것은 의도한 동작입니다. 살펴보지 못한 스캔은 아무것도 발견하지 못한 스캔과 다르므로, 취약점 데이터베이스가 없는 폐쇄망 실행이 `vulnerability=` 게이트를 우연히 통과하는 일이 없습니다.
 
-웹 UI 실행기(`--ui`와 `bomlens-ui.bat`)는 끝나는 방식이 다릅니다. UI가 뜬 뒤 Ctrl+C나 `docker stop`으로 멈추면 `BomLens has stopped.`를 출력하고 0으로 끝나며, UI가 준비되기 전에 Ctrl+C를 누르면 `BomLens UI start was interrupted.`를 출력하고 130으로 끝납니다. 실행기 자체가 SIGTERM이나 SIGHUP을 받으면(`kill`, 프로세스 관리 도구, 터미널 닫기) 컨테이너를 멈추고 143이나 129로 끝납니다. 한국어로 실행한 `bomlens-ui.bat`은 같은 내용을 한국어로 출력합니다.
+웹 UI 실행기(`--ui`와 `bomlens-ui.bat`)는 끝나는 방식이 다릅니다. UI가 뜬 뒤 Ctrl+C나 `docker stop`으로 멈추면 `BomLens has stopped.`를 출력하고 0으로 끝나며, UI가 준비되기 전에 Ctrl+C를 누르면 `BomLens UI start was interrupted.`를 출력하고 130으로 끝납니다. `bomlens.sh --ui` 자체가 SIGTERM이나 SIGHUP을 받으면(`kill`, 프로세스 관리 도구, 터미널 닫기) 컨테이너를 멈추고 `BomLens has stopped.`를 출력한 뒤 143이나 129로 끝납니다. 한국어로 실행한 `bomlens-ui.bat`은 같은 내용을 한국어로 출력합니다.
 
 Docker가 컨테이너를 아예 실행하지 못하면(Docker 자체 종료 코드 125, 126, 127) 스크립트는 Docker의 코드 대신 원인을 출력하고 종료 코드 1로 끝납니다. 1단계가 SBOM을 쓴 뒤에 실패하면 그 파일은 `{Project}_{Version}_bom.unprocessed.json`으로 남습니다. 고지문, 보안, 적합성 단계를 거치지 않은 파일이므로 완성된 SBOM처럼 보이지 않는 이름으로 둡니다. 스캔 도중 Docker 엔진이 멈추면 그 원인을 출력하고 종료 코드 1로 끝나며, 멈춘 컨테이너와 `.scanmeta.json`, `bomlens-result.json`만 든 결과 폴더를 지웁니다. 스캔이 실패했을 때도 그런 폴더를 같은 방식으로 지우고, 이번 실행이 새로 만든 `-o` 폴더에 아무것도 쓰이지 않았으면 그 폴더도 지웁니다. 1단계가 SBOM을 쓴 뒤 스캐너 이미지를 받지 못하거나 찾지 못한 경우에도 그 파일은 `_bom.unprocessed.json`으로 남습니다.
 

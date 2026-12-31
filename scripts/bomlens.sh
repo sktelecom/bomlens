@@ -1695,7 +1695,9 @@ if [ "$UI_MODE" = "true" ]; then
     wait "$UI_DOCKER_PID" 2>/dev/null || UI_RC=$?
     trap - INT TERM HUP
     if [ -n "$UI_SIGNALED" ]; then
-        # After a hangup the terminal is gone and the write fails.
+        # After a hangup the terminal, or the reader of a pipe, may be gone:
+        # the write must not end the launcher with a different code.
+        trap '' PIPE
         echo "BomLens has stopped." 2>/dev/null || true
         if [ "$UI_SIGNALED" = "HUP" ]; then exit 129; fi
         exit 143
