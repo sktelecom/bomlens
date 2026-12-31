@@ -20,6 +20,23 @@
 # Where this file is, for the jq definitions beside it (source-project.jq).
 _PIPELINE_STEP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
+# sbom_swap_in <new> <file>: replace <file> with <new>, the output of a jq
+# rewrite of it, only when <new> is not empty and is valid JSON. jq 1.8 exits 0
+# after writing its "<skipped: too deep>" marker as bare text where it could not
+# print nested values, which is not valid JSON, so reading <new> back is what
+# catches a damaged rewrite (a string value that merely equals that text is
+# valid and passes). Otherwise <new> is dropped and <file> stays as it was.
+# Returns 1 when it kept the file.
+sbom_swap_in() {
+    local new="$1" file="$2"
+    if [ -s "$new" ] && jq empty "$new" >/dev/null 2>&1; then
+        mv "$new" "$file"
+        return 0
+    fi
+    rm -f "$new"
+    return 1
+}
+
 # Stamp a single-valued document-level status property, replacing any existing
 # entry of the same name rather than appending — so re-running the same check,
 # or re-scanning an SBOM that already carries this scanner's own stamp (a
@@ -38,7 +55,7 @@ mark_document_status() {
          | (.metadata.properties) = (((.metadata.properties // [])
             | map(select(.name != $n))) + [{name:$n, value:$v}])' \
         "$file" > "$tmp" 2>/dev/null; then
-        mv "$tmp" "$file"
+        sbom_swap_in "$tmp" "$file" || true
     else
         rm -f "$tmp"
     fi
@@ -55,7 +72,7 @@ clear_document_status() {
     tmp="${file}.docstatus.tmp"
     if jq --arg n "$name" '.metadata.properties = [(.metadata.properties // [])[] | select(.name? != $n)]' \
         "$file" > "$tmp" 2>/dev/null; then
-        mv "$tmp" "$file"
+        sbom_swap_in "$tmp" "$file" || true
     else
         rm -f "$tmp"
     fi
@@ -101,7 +118,7 @@ mark_pipeline_warning() {
         '(if (.metadata | type) == "object" then . else .metadata = {} end)
          | (.metadata.properties) = ((.metadata.properties // []) + [{name:"bomlens:pipeline-step-failed", value:$s}])' \
         "$file" > "$tmp" 2>/dev/null; then
-        mv "$tmp" "$file"
+        sbom_swap_in "$tmp" "$file" || true
     else
         rm -f "$tmp"
     fi
@@ -280,4 +297,19 @@ emulated_host_arch() {
         echo arm
     fi
     return 0
+}
+
+# Stop the run when a received SBOM is nested deeper than jq can read and
+# write (see check-sbom-depth.py: jq 1.7 fails to parse it, jq 1.8 writes
+# "<skipped: too deep>" in place of the deep part and exits 0, so a step that
+# rewrote the document would damage it without an error). The reason, with the
+# file, the depth and the limit, is printed by the checker. Needs python3;
+# without it the check is skipped and the output checks below still apply.
+# <file> [label]: label names the file the user gave when <file> is a copy.
+reject_too_deep() {
+    local file="$1" label="${2:-}" rc=0
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 -I "${LIBDIR:-/usr/local/lib/sbom}/check-sbom-depth.py" "$file" ${label:+"$label"} || rc=$?
+    [ "$rc" -eq 1 ] || return 0
+    exit 1
 }

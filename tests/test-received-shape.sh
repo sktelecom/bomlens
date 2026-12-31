@@ -615,6 +615,201 @@ else
     fail "stamp-metadata.sh names the count and the positions" "$(grep WARN "$d/s.log")"
 fi
 
+echo "== a document nested deeper than jq can read and write =="
+# The checks hold on jq 1.7 (parsing stops at 256 units of nesting) and on jq 1.8
+# (the part below is written as "<skipped: too deep>"): each case asserts the
+# refusal or the unchanged file, never a version's own wording.
+deep_doc() {
+    python3 -c '
+import json, sys
+n = int(sys.argv[1])
+node = {"type": "library", "name": "leaf", "version": "1.0"}
+for i in range(n):
+    node = {"type": "library", "name": "n%d" % i, "version": "1.0", "components": [node]}
+print(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [node]}))' "$1"
+}
+d="$WORK/depth"
+mkdir -p "$d"
+deep_doc 150 > "$d/deep.json"
+deep_doc 60 > "$d/ok.json"
+deep_doc 76 > "$d/edge-ok.json"
+deep_doc 78 > "$d/edge-deep.json"
+
+rc=0; python3 -I "$LIB/check-sbom-depth.py" "$d/deep.json" > "$d/c.out" 2> "$d/c.err" || rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'deep.json is nested too deeply.*opens at depth [0-9]*.*at most 232' "$d/c.err"; then
+    pass "check-sbom-depth.py refuses a 150-level document and names the file, the depth and the limit"
+else
+    fail "check-sbom-depth.py refuses a 150-level document" "rc=$rc $(cat "$d/c.err")"
+fi
+if python3 -I "$LIB/check-sbom-depth.py" "$d/ok.json" && python3 -I "$LIB/check-sbom-depth.py" "$d/edge-ok.json"; then
+    pass "check-sbom-depth.py accepts 60 and 76 levels"
+else
+    fail "check-sbom-depth.py accepts 60 and 76 levels"
+fi
+if ! python3 -I "$LIB/check-sbom-depth.py" "$d/edge-deep.json" 2>/dev/null; then
+    pass "check-sbom-depth.py refuses 78 levels"
+else
+    fail "check-sbom-depth.py refuses 78 levels"
+fi
+# The depth is counted the way jq's parser does: wherever this jq parses a
+# document of 256 units of nesting, it must also be one the check measures as 256.
+python3 -c 'print("["*256 + "]"*256)' > "$d/a256.json"
+python3 -c 'print("["*257 + "]"*257)' > "$d/a257.json"
+python3 -c 'print("{\"k\":"*127 + "{}" + "}"*127)' > "$d/o255.json"
+if jq empty "$d/a256.json" >/dev/null 2>&1; then
+    got256="$(python3 -I -c '
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+print(m.max_open_depth(open(sys.argv[2], "rb").read()), m.max_open_depth(open(sys.argv[3], "rb").read()), m.max_open_depth(open(sys.argv[4], "rb").read()))' "$LIB/check-sbom-depth.py" "$d/a256.json" "$d/a257.json" "$d/o255.json")"
+    if [ "$got256" = "256 257 255" ]; then
+        pass "check-sbom-depth.py measures depth in the units jq's parser counts"
+    else
+        fail "check-sbom-depth.py measures depth in the units jq's parser counts" "$got256"
+    fi
+fi
+
+# normalize: a deep file is left as it was, a shallow one is normalized.
+cp "$d/deep.json" "$d/n.json"
+bash "$LIB/normalize-sbom.sh" "$d/n.json" > "$d/n.log" 2>&1 || true
+if cmp -s "$d/deep.json" "$d/n.json" && ! grep -qF 'skipped: too deep' "$d/n.json"; then
+    pass "normalize-sbom.sh leaves a 150-level document unchanged"
+else
+    fail "normalize-sbom.sh leaves a 150-level document unchanged" "$(tail -n 2 "$d/n.log")"
+fi
+cp "$d/ok.json" "$d/n2.json"
+if bash "$LIB/normalize-sbom.sh" "$d/n2.json" > "$d/n2.log" 2>&1 && grep -q '^\[normalize\] normalized: ' "$d/n2.log" \
+    && ! cmp -s "$d/ok.json" "$d/n2.json" && [ "$(jq -c '[.. | objects | select(.type? == "library") | .name] | sort' "$d/ok.json")" = "$(jq -c '[.. | objects | select(.type? == "library") | .name] | sort' "$d/n2.json")" ] \
+    && ! grep -qF 'skipped: too deep' "$d/n2.json"; then
+    pass "normalize-sbom.sh normalizes a 60-level document (rewritten, every component kept)"
+else
+    fail "normalize-sbom.sh normalizes a 60-level document" "$(tail -n 2 "$d/n2.log")"
+fi
+
+# The shared write helpers never replace a document with a damaged one.
+cp "$d/ok.json" "$d/w.json"
+printf '{"a":' > "$d/w.new"
+if ! bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && cmp -s "$d/ok.json" "$d/w.json"; then
+    pass "sbom_swap_in keeps the file when the new copy is not valid JSON"
+else
+    fail "sbom_swap_in keeps the file when the new copy is not valid JSON"
+fi
+printf '{"a":1}\n' > "$d/w.new"
+if bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -c . "$d/w.json")" = '{"a":1}' ]; then
+    pass "sbom_swap_in replaces the file with a good copy"
+else
+    fail "sbom_swap_in replaces the file with a good copy"
+fi
+# Text that merely equals the placeholder (a description) is not damage.
+printf '{"description":"<skipped: too deep>"}\n' > "$d/w.json"
+printf '{"description":"<skipped: too deep>","n":1}\n' > "$d/w.new"
+if bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -r .n "$d/w.json")" = 1 ]; then
+    pass "sbom_swap_in accepts a copy whose placeholder-like values were already in the file"
+else
+    fail "sbom_swap_in accepts a copy whose placeholder-like values were already in the file"
+fi
+printf '{"description":"x"}\n' > "$d/w.json"
+printf '{"description":"<skipped: too deep>"}\n' > "$d/w.new"
+if bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -r .description "$d/w.json")" = "<skipped: too deep>" ]; then
+    pass "sbom_swap_in accepts a copy with a description equal to the placeholder text (it is valid JSON)"
+else
+    fail "sbom_swap_in accepts a copy with a description equal to the placeholder text (it is valid JSON)"
+fi
+printf '{"a":[<skipped: too deep>]}\n' > "$d/w.new"
+if ! bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -r .description "$d/w.json")" = "<skipped: too deep>" ]; then
+    pass "sbom_swap_in keeps the file when the copy holds jq's bare marker"
+else
+    fail "sbom_swap_in keeps the file when the copy holds jq's bare marker"
+fi
+cp "$d/deep.json" "$d/w.json"
+if bash -c '. "$0/pipeline-step.sh"; mark_pipeline_warning "$1" normalize; mark_document_status "$1" bomlens:t x; clear_document_status "$1" bomlens:t' "$LIB" "$d/w.json" \
+    && cmp -s "$d/deep.json" "$d/w.json"; then
+    pass "the status stamps leave a 150-level document unchanged and do not fail"
+else
+    fail "the status stamps leave a 150-level document unchanged and do not fail"
+fi
+cp "$d/ok.json" "$d/w.json"
+bash -c '. "$0/pipeline-step.sh"; mark_pipeline_warning "$1" normalize' "$LIB" "$d/w.json"
+if jq -e '.metadata.properties[] | select(.name == "bomlens:pipeline-step-failed" and .value == "normalize")' "$d/w.json" >/dev/null 2>&1; then
+    pass "mark_pipeline_warning still stamps a 60-level document"
+else
+    fail "mark_pipeline_warning still stamps a 60-level document"
+fi
+
+# Whole runs through entrypoint.sh.
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+    run_depth() {
+        # <name> <env assignment>...: runs the entrypoint with MODE and inputs in $d/<name>
+        local name="$1" rc=0
+        shift
+        mkdir -p "$d/run-$name"
+        ( cd "$d/run-$name" && env PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d/run-$name" \
+            BOMLENS_LIBDIR="$LIB" UPLOAD_ENABLED=false GENERATE_SECURITY=false DEEP_CVE=false SECURITY_ENRICH=false \
+            "$@" bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$d/run-$name.log" 2>&1 || rc=$?
+        echo "$rc" > "$d/run-$name.rc"
+    }
+    refused() {
+        # <name> <file name>: non-zero exit, the clear error, no SBOM written
+        if [ "$(cat "$d/run-$1.rc")" -ne 0 ] && grep -q "\[ERROR\] $2 is nested too deeply" "$d/run-$1.log" \
+            && ! ls "$d/run-$1"/*_bom.json >/dev/null 2>&1; then
+            pass "$3: refused with a clear error and no SBOM written"
+        else
+            fail "$3: refused with a clear error and no SBOM written" "rc=$(cat "$d/run-$1.rc") $(tail -n 3 "$d/run-$1.log")"
+        fi
+    }
+    run_depth analyze-deep MODE=ANALYZE ANALYZE_SBOM="$d/deep.json"
+    refused analyze-deep deep.json "ANALYZE, 150 levels"
+    run_depth analyze-ok MODE=ANALYZE ANALYZE_SBOM="$d/ok.json"
+    if [ "$(cat "$d/run-analyze-ok.rc")" -eq 0 ] && jq empty "$d/run-analyze-ok/demo_1.0_bom.json" >/dev/null 2>&1 \
+        && ! grep -rqF 'skipped: too deep' "$d/run-analyze-ok" && ! grep -q 'WARN: post-process step' "$d/run-analyze-ok.log" \
+        && ! grep -qE 'not valid JSON; skipping|jq exit 5|Exceeds depth limit' "$d/run-analyze-ok.log"; then
+        pass "ANALYZE, 60 levels: runs to the end, every step ran, no damage"
+    else
+        fail "ANALYZE, 60 levels: runs to the end, every step ran, no damage" "rc=$(cat "$d/run-analyze-ok.rc") $(grep -E 'WARN|ERROR' "$d/run-analyze-ok.log" | head -3)"
+    fi
+    python3 -c '
+import sys
+n = int(sys.argv[1])
+s = "<?xml version=\"1.0\"?><bom xmlns=\"http://cyclonedx.org/schema/bom/1.4\" version=\"1\"><components>"
+for i in range(n):
+    s += "<component type=\"library\"><name>c%d</name><version>1.0</version><components>" % i
+s += "</components></component>" * n
+print(s + "</components></bom>")' 150 > "$d/deep-xml.xml"
+    run_depth analyze-xml MODE=ANALYZE ANALYZE_SBOM="$d/deep-xml.xml"
+    refused analyze-xml deep-xml.xml "ANALYZE, CycloneDX XML 150 levels"
+    run_depth merge-deep MODE=MERGE MERGE_FILES="$d/ok.json $d/deep.json"
+    refused merge-deep deep.json "MERGE, one input of 150 levels"
+    # A value equal to the placeholder text is data, not damage.
+    jq '.components[0].description = "<skipped: too deep>"' "$d/ok.json" > "$d/text-a.json"
+    cp "$d/text-a.json" "$d/text-b.json"
+    run_depth analyze-text MODE=ANALYZE ANALYZE_SBOM="$d/text-a.json"
+    if [ "$(cat "$d/run-analyze-text.rc")" -eq 0 ] && jq -e '.. | strings | select(. == "<skipped: too deep>")' "$d/run-analyze-text/demo_1.0_bom.json" >/dev/null 2>&1; then
+        pass "ANALYZE: a description equal to the placeholder text passes and is kept"
+    else
+        fail "ANALYZE: a description equal to the placeholder text passes and is kept" "rc=$(cat "$d/run-analyze-text.rc") $(grep ERROR "$d/run-analyze-text.log" | head -2)"
+    fi
+    run_depth merge-text MODE=MERGE MERGE_FILES="$d/text-a.json $d/text-b.json"
+    if [ "$(cat "$d/run-merge-text.rc")" -eq 0 ] && ls "$d/run-merge-text"/*_bom.json >/dev/null 2>&1; then
+        pass "MERGE: inputs holding the placeholder text as a value are merged"
+    else
+        fail "MERGE: inputs holding the placeholder text as a value are merged" "rc=$(cat "$d/run-merge-text.rc") $(grep ERROR "$d/run-merge-text.log" | head -2)"
+    fi
+    # A step that leaves a damaged SBOM: the run fails, the result is renamed.
+    mkdir -p "$d/libcopy"
+    for f in "$LIB"/*; do ln -sf "$f" "$d/libcopy/$(basename "$f")"; done
+    rm -f "$d/libcopy/normalize-sbom.sh"
+    printf '#!/bin/bash\nprintf "{\\"bomFormat\\":" > "$1"\n' > "$d/libcopy/normalize-sbom.sh"
+    rc=0; mkdir -p "$d/run-damaged"
+    ( cd "$d/run-damaged" && env MODE=ANALYZE ANALYZE_SBOM="$d/ok.json" PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d/run-damaged" \
+        BOMLENS_LIBDIR="$d/libcopy" UPLOAD_ENABLED=false GENERATE_SECURITY=false DEEP_CVE=false SECURITY_ENRICH=false \
+        bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$d/run-damaged.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ] && [ -e "$d/run-damaged/demo_1.0_bom.refused.json" ] && [ ! -e "$d/run-damaged/demo_1.0_bom.json" ] \
+        && grep -q '\[ERROR\] the SBOM written by this run' "$d/run-damaged.log"; then
+        pass "a damaged final SBOM fails the run and leaves no normally named _bom.json"
+    else
+        fail "a damaged final SBOM fails the run and leaves no normally named _bom.json" "rc=$rc $(ls "$d/run-damaged" | tr '\n' ' ') $(tail -n 2 "$d/run-damaged.log")"
+    fi
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -2000,6 +2000,7 @@ EOF
         # mounts set up by bomlens.sh). merge-sbom.sh writes its own root
         # component from PROJECT_NAME/VERSION, so no stamp pass is needed below.
         if [ -z "$MERGE_FILES" ]; then echo "[ERROR] MERGE_FILES required for MERGE mode." >&2; exit 1; fi
+        for _merge_in in $MERGE_FILES; do reject_too_deep "$_merge_in"; done
         echo "[1/2] Merging layered SBOMs -> $OUTPUT_FILE"
         # shellcheck disable=SC2086
         if ! MERGE_LAYER_ROOTS=true bash "$LIBDIR/merge-sbom.sh" "$OUTPUT_FILE" "$PROJECT_NAME" "$PROJECT_VERSION" $MERGE_FILES; then
@@ -2159,6 +2160,10 @@ EOF
         if [ -z "$ANALYZE_SBOM" ] || [ ! -f "$ANALYZE_SBOM" ]; then
             echo "[ERROR] ANALYZE_SBOM not found: $ANALYZE_SBOM" >&2; exit 1
         fi
+        case "$ANALYZE_SBOM" in
+            *.spdx.tar.zst) : ;;
+            *) reject_too_deep "$ANALYZE_SBOM" ;;
+        esac
         # An SPDX 2.x archive is not a document: it is a bundle of them, and the
         # image document inside is an index listing one package. Measuring either
         # against the submission criteria would report an unparseable or almost
@@ -3760,9 +3765,38 @@ fi
 # still unresolved.
 [ -f "${OUT_PREFIX}_yocto_vex.json" ] && ARTIFACTS+=("${OUT_PREFIX}_yocto_vex.json")
 
+# The SBOM as it is now must be a document jq can read and write: valid JSON
+# nested no deeper than jq parses (256 units, see check-sbom-depth.py). A
+# document within that limit cannot hold text jq 1.8 wrote for nesting it
+# could not print, so no text is searched for. A step that damaged the SBOM
+# fails the run here, loudly, and the SBOM is renamed to _bom.refused.json
+# (the host copy too) so no result reads as a finished one. Called before the
+# first sync of the finished SBOM and again before signing.
+final_sbom_check() {
+    [ -f "$OUTPUT_FILE" ] || return 0
+    local why=""
+    if ! jq empty "$OUTPUT_FILE" >/dev/null 2>&1; then
+        why="is not valid JSON, or is nested deeper than jq can read"
+    elif command -v python3 >/dev/null 2>&1 \
+        && ! python3 -I "$LIBDIR/check-sbom-depth.py" "$OUTPUT_FILE" "$OUTPUT_FILE" 256 >/dev/null 2>&1; then
+        why="is nested deeper than jq can write"
+    fi
+    [ -n "$why" ] || return 0
+    local refused="${OUT_PREFIX}_bom.refused.json"
+    mv -f "$OUTPUT_FILE" "$refused" 2>/dev/null || true
+    if [ -n "${HOST_OUTPUT_DIR:-}" ] && [ -f "$HOST_OUTPUT_DIR/$OUTPUT_FILE" ]; then
+        mv -f "$HOST_OUTPUT_DIR/$OUTPUT_FILE" "$HOST_OUTPUT_DIR/$refused" 2>/dev/null || true
+    fi
+    ARTIFACTS=("$refused")
+    sync_artifacts
+    echo "[ERROR] the SBOM written by this run $why: kept as $refused." >&2
+    echo "        Flatten the nested components, or regenerate the SBOM, and run again." >&2
+    exit 1
+}
 # The BOM is fully enriched at this point (stamp/normalize/CPE/EOL/malicious/
 # vendored all done) and NOTICE/security below can each run for a while —
 # sync now so an interruption in either still leaves a complete, usable BOM.
+final_sbom_check
 sync_artifacts
 
 # Whether this result can be read as complete: one verdict (complete, partial or
@@ -4337,6 +4371,7 @@ if [ "$AI_MODEL_SCAN" = "true" ] && [ "${GENERATE_SPDX3:-true}" != "false" ]; th
     fi
 fi
 
+final_sbom_check
 if [ "${SIGN_SBOM:-false}" = "true" ]; then
     if command -v cosign >/dev/null 2>&1 && [ -n "${COSIGN_KEY:-}" ]; then
         echo "[INFO] Signing SBOM with cosign..."
