@@ -1241,6 +1241,49 @@ rsi_tr_ana=$(jq -r '.checks[] | select(.id == "transitive") | "\(.status) \(.det
     && pass "an image scan's SBOM reaches every package from the root in the BSI graph row (the image itself is not counted), as when it is received" \
     || fail "the BSI graph row of an image scan SBOM" "IMAGE: $rsi_img / ANALYZE: $rsi_ana / $rsi_tr_img / $rsi_tr_ana"
 
+# Targets chained (root -> T1 -> T2 -> packages), in a cycle (T1 <-> T2) and a
+# merge's layer root over a target: the graph row reaches every package in the
+# modes that set the artifact aside, as in ANALYZE. 3000 packages that each
+# depend on their target stay linear.
+rsc_doc() { # $1 = shape
+    jq -n --arg shape "$1" '
+      def tgt($r): {type: "container", name: $r, version: "1", "bom-ref": $r, properties: [{name: "bomlens:scan-target", value: "true"}]};
+      def lib($r): {type: "library", name: $r, version: "1", "bom-ref": $r, purl: "pkg:apk/alpine/\($r)@1", licenses: [{license: {id: "MIT"}}]};
+      {bomFormat: "CycloneDX", specVersion: "1.6", version: 1,
+       metadata: {timestamp: "2026-01-01T00:00:00Z", component: {type: "firmware", name: "p", version: "1", "bom-ref": "root"}},
+       compositions: [{aggregate: "incomplete"}]}
+      + (if $shape == "chain" then
+           {components: [tgt("t1"), tgt("t2"), lib("a"), lib("b")],
+            dependencies: [{ref: "root", dependsOn: ["t1"]}, {ref: "t1", dependsOn: ["t2"]}, {ref: "t2", dependsOn: ["a", "b"]}, {ref: "a", dependsOn: []}, {ref: "b", dependsOn: []}]}
+         elif $shape == "cycle" then
+           {components: [tgt("t1"), tgt("t2"), lib("a"), lib("b")],
+            dependencies: [{ref: "root", dependsOn: ["t1"]}, {ref: "t1", dependsOn: ["t2", "a"]}, {ref: "t2", dependsOn: ["t1", "b"]}, {ref: "a", dependsOn: []}, {ref: "b", dependsOn: []}]}
+         elif $shape == "layer" then
+           {components: [{type: "application", name: "L", version: "1", "bom-ref": "lr", properties: [{name: "bomlens:layerRoot", value: "true"}]},
+                         tgt("t1"), lib("a"), lib("b")],
+            dependencies: [{ref: "root", dependsOn: ["lr"]}, {ref: "lr", dependsOn: ["t1"]}, {ref: "t1", dependsOn: ["a", "b"]}, {ref: "a", dependsOn: []}, {ref: "b", dependsOn: []}]}
+         else
+           ([range(0; 3000) | "p\(.)"]) as $ps
+           | {components: ([tgt("t1")] + [$ps[] | lib(.)]),
+              dependencies: ([{ref: "root", dependsOn: ["t1"]}, {ref: "t1", dependsOn: $ps}] + [$ps[] | {ref: ., dependsOn: ["t1"]}])}
+         end)'
+}
+rsc_bad=""
+for rsc in chain cycle layer big; do
+    rsc_doc "$rsc" > "$WORK/rsc-$rsc.json"
+    for rsc_mode in FIRMWARE MERGE IMAGE; do
+        rsc_t0=$SECONDS
+        MODE=$rsc_mode CONFORMANCE_PROFILE=bsi-tr-03183-2 bash "$LIB/validate-sbom.sh" "$WORK/rsc-$rsc.json" "$WORK/rsc-$rsc-$rsc_mode" X >/dev/null 2>&1
+        rsc_n=$([ "$rsc" = big ] && echo 3000 || { [ "$rsc" = layer ] && echo 3 || echo 2; })
+        rsc_got=$(jq -r '.checks[] | select(.id == "bsi-dependency-graph") | "\(.status) \(.detail)"' "$WORK/rsc-$rsc-${rsc_mode}_conformance.json" 2>&1)
+        case "$rsc_got" in "pass $rsc_n/$rsc_n component(s) reached"*) ;; *) rsc_bad="$rsc_bad $rsc/$rsc_mode:$rsc_got" ;; esac
+        [ $((SECONDS - rsc_t0)) -le 20 ] || rsc_bad="$rsc_bad $rsc/$rsc_mode:slow($((SECONDS - rsc_t0))s)"
+    done
+done
+[ -z "$rsc_bad" ] \
+    && pass "the BSI graph row reaches the packages through chained, cyclic and package-linked scan targets and a merge's layer root, in linear time" \
+    || fail "the BSI graph row over chained scan targets" "$rsc_bad"
+
 # The forged container of rst.json is in that shape too: under --analyze it is
 # left out of the count only, and is still looked up as a malicious package.
 printf '%s\n' '{"_snapshot":"t","packages":{"pkg:npm/evilapp":"MAL-4"}}' > "$WORK/rst-mal.json"
