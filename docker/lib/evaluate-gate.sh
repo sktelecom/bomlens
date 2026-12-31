@@ -109,6 +109,15 @@ labels() { # <jq selector over .components[]>
 count_components() { # <jq selector> -> a number, or empty when jq failed
     jq '[ .components[]? | objects | select('"$1"') ] | length' "$SBOM" 2>/dev/null
 }
+# The same two over every component at any depth: a package nested in another
+# component (a received SBOM, a merge, a container or firmware layer) is
+# checked by enrich-malicious.sh like any other.
+labels_all() { # <jq selector>
+    jq -r '[ .components[]? | objects | recurse(.components | arrays | .[] | objects) | select('"$1"') | ((.name // "?") + "@" + (.version // "?")) ] | .[0:5] | join(", ")' "$SBOM" 2>/dev/null
+}
+count_all_components() { # <jq selector> -> a number, or empty when jq failed
+    jq '[ .components[]? | objects | recurse(.components | arrays | .[] | objects) | select('"$1"') ] | length' "$SBOM" 2>/dev/null
+}
 is_number() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
 
 # A document-level status the pipeline stamped: the check did not run or failed.
@@ -172,15 +181,15 @@ judge_vulnerability() { # <cond> <severity>
 judge_malicious() { # <cond>
     local cond="$1" count unknown data problem
     unreadable_sbom "$cond" && return
-    count="$(count_components '(.properties // []) | any(.name=="bomlens:malicious" and .value=="true")')"
+    count="$(count_all_components '(.properties // []) | any(.name=="bomlens:malicious" and .value=="true")')"
     is_number "$count" || { emit unjudged "$cond" "the SBOM could not be read"; return; }
     if [ "$count" -gt 0 ]; then
-        emit met "$cond" "$count component(s) flagged malicious: $(labels '(.properties // []) | any(.name=="bomlens:malicious" and .value=="true")')"
+        emit met "$cond" "$count component(s) flagged malicious: $(labels_all '(.properties // []) | any(.name=="bomlens:malicious" and .value=="true")')"
         return
     fi
-    unknown="$(count_components '(.properties // []) | any(.name=="bomlens:malicious:rangeUnknown" and .value=="true")')"
+    unknown="$(count_all_components '(.properties // []) | any(.name=="bomlens:malicious:rangeUnknown" and .value=="true")')"
     if is_number "$unknown" && [ "$unknown" -gt 0 ]; then
-        emit unjudged "$cond" "$unknown component(s) matched an advisory whose version range could not be compared: $(labels '(.properties // []) | any(.name=="bomlens:malicious:rangeUnknown" and .value=="true")')"
+        emit unjudged "$cond" "$unknown component(s) matched an advisory whose version range could not be compared: $(labels_all '(.properties // []) | any(.name=="bomlens:malicious:rangeUnknown" and .value=="true")')"
         return
     fi
     problem="$(step_problem enrich-malicious bomlens:malicious-check-unavailable)"

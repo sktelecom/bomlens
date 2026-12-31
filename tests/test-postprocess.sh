@@ -2564,6 +2564,39 @@ else
     fail "unparseable-range version not handled as rangeUnknown" "$(jq -c '.components[4].properties' "$WORK/mal-range.json")"
 fi
 
+# A package nested under another component (a received SBOM, a merge, a
+# container or firmware layer) is checked like a top-level one, the count
+# includes it, and --fail-on malicious-package is met by it alone. An entry
+# that is not an object stays where it is.
+cat > "$WORK/mal-nested.json" <<'MALNESTED'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "components": [
+    { "type": "container", "name": "layer", "version": "1", "components": [
+      { "type": "library", "name": "honest", "version": "1.0.0", "purl": "pkg:npm/honest@1.0.0" },
+      "not-an-object",
+      { "type": "application", "name": "tool", "version": "2", "components": [
+        { "type": "library", "name": "evil-all", "version": "3.0.0", "purl": "pkg:npm/evil-all@3.0.0" } ] } ] }
+  ]
+}
+MALNESTED
+mal_nested_log=$(MALICIOUS_DATA_FILE="$WORK/mal-index.json" bash "$LIB/enrich-malicious.sh" "$WORK/mal-nested.json" 2>&1)
+if jq -e '.components[0].components[2].components[0] | any(.properties[]?; .name == "bomlens:malicious" and .value == "true")' "$WORK/mal-nested.json" >/dev/null 2>&1 \
+   && jq -e '.components[0].components[1] == "not-an-object" and ((.components[0].components[0].properties // []) | length) == 0' "$WORK/mal-nested.json" >/dev/null 2>&1 \
+   && printf '%s\n' "$mal_nested_log" | grep -q "flagged 1 known-malicious package"; then
+    pass "malicious: a package nested under another component is flagged and counted"
+else
+    fail "nested malicious package missed" "$mal_nested_log $(jq -c '.components' "$WORK/mal-nested.json")"
+fi
+mkdir -p "$WORK/mal-nested-gate"
+MALICIOUS_DATA_FILE="$WORK/mal-index.json" bash "$LIB/evaluate-gate.sh" "$WORK/mal-nested.json" "$WORK/mal-nested-gate/g" malicious-package >/dev/null 2>&1
+if [ "$(awk -F'\t' '$2 == "malicious-package" { print $1 }' "$WORK/mal-nested-gate/g_gate.result" 2>/dev/null)" = "met" ] \
+   && grep -q "evil-all@3.0.0" "$WORK/mal-nested-gate/g_gate.result"; then
+    pass "malicious: a nested flagged package meets --fail-on malicious-package"
+else
+    fail "nested malicious package did not meet the gate" "$(cat "$WORK/mal-nested-gate/g_gate.result" 2>&1)"
+fi
+
 # shard: same unit as the section above
 echo "== license-conflict: expression parsing and outbound-license verdicts =="
 # The conflict check needs an OUTBOUND license on metadata.component. Every
@@ -3210,6 +3243,25 @@ lv() { jq -c --arg n "$1" --arg v "$2" '[.components[] | select(.name==$n and .v
 [ "$(jq -c '.components[] | select(.purl=="pkg:npm/fmt@1.0.0") | [.licenses // "ABSENT", .cpe // "ABSENT"]' "$WORK/licver.json")" = '["ABSENT","ABSENT"]' ] \
     && pass "an entry limited to some purl types leaves another ecosystem's package alone" \
     || fail "npm fmt was enriched"
+
+# A component nested under another (a firmware or container layer) gets the
+# name-map CPE and license like a top-level one, and the count includes it.
+cat > "$WORK/cpe-nested.json" <<'CPENESTED'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "firmware", "name": "image", "version": "1", "components": [
+    42,
+    { "type": "application", "name": "busybox", "version": "1.36.1-r2" },
+    { "type": "file", "name": "rootfs", "components": [
+      { "type": "library", "name": "busybox", "version": "1.31.1" } ] } ] }
+] }
+CPENESTED
+cpe_nested_log=$(bash "$LIB/enrich-cpe.sh" "$WORK/cpe-nested.json" 2>&1)
+if [ "$(jq -c '[.components[0].components[1].cpe, .components[0].components[2].components[0].cpe, .components[0].components[2].components[0].licenses[0].license.id, .components[0].components[0]]' "$WORK/cpe-nested.json")" = '["cpe:2.3:a:busybox:busybox:1.36.1:*:*:*:*:*:*:*","cpe:2.3:a:busybox:busybox:1.31.1:*:*:*:*:*:*:*","GPL-2.0-only",42]' ] \
+   && printf '%s\n' "$cpe_nested_log" | grep -q "cpe:2.3 on 2 component(s)"; then
+    pass "name-map: a nested component gets the CPE and license, and is counted"
+else
+    fail "nested component got no CPE" "$cpe_nested_log $(jq -c '.components' "$WORK/cpe-nested.json")"
+fi
 
 echo "== name-map: no commit-hash versions, no cross-ecosystem name matches =="
 cat > "$WORK/cpeguard.json" <<'CGBOM'
@@ -18798,6 +18850,24 @@ python3 "$UPP" "$WORK/upp-ref.json" >/dev/null 2>&1
 [ "$(jq -r '.components[] | select(.name == "curl") | .["bom-ref"]' "$WORK/upp-ref.json")" = "pkg:generic/curl@7.88.1" ] \
     && pass "a dependency edge that named a component by its old purl still resolves" \
     || fail "curl without bom-ref: $(jq -c '.components[] | select(.name == "curl")' "$WORK/upp-ref.json")"
+# A component nested under another (a firmware or container layer) gets the
+# upstream purl like a top-level one, and the count includes it. An entry that
+# is not an object stays where it is.
+cat > "$WORK/upp-nested.json" <<'UPPNESTED'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "firmware", "name": "image", "version": "1", "components": [
+    null,
+    { "type": "file", "name": "rootfs", "components": [
+      { "type": "application", "name": "busybox", "version": "1.31.1", "purl": "pkg:generic/busybox@1.31.1" } ] } ] }
+] }
+UPPNESTED
+upp_nested_log=$(python3 "$UPP" "$WORK/upp-nested.json" 2>&1)
+if [ "$(jq -c '[.components[0].components[1].components[0].purl, ([.components[0].components[1].components[0].properties[]? | select(.name == "bomlens:originalPurl") | .value][0]), .components[0].components[0]]' "$WORK/upp-nested.json")" = '["pkg:github/mirror/busybox@1_31_1","pkg:generic/busybox@1.31.1",null]' ] \
+   && printf '%s\n' "$upp_nested_log" | grep -q "purl on 1 component(s)"; then
+    pass "a nested component gets the upstream purl and is counted"
+else
+    fail "nested component got no upstream purl" "$upp_nested_log $(jq -c '.components' "$WORK/upp-nested.json")"
+fi
 cp "$WORK/upp.json" "$WORK/upp2.json"
 python3 "$UPP" "$WORK/upp2.json" >/dev/null 2>&1
 diff -q "$WORK/upp.json" "$WORK/upp2.json" >/dev/null && pass "upstream-purl.py is idempotent" || fail "a second run changed the SBOM"

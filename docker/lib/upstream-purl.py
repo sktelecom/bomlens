@@ -269,6 +269,24 @@ def marks_trusted_mode(mode=None):
     return mode in ("", "SOURCE", "POSTPROCESS")
 
 
+def all_components(comps):
+    """Every component of a components list at any depth, parent before what is
+    nested in it (a received SBOM, a merge, a container or firmware layer).
+    Iterative, so a deeply nested document does not exhaust the stack. An entry
+    that is not an object is skipped and left in place."""
+    out = []
+    stack = list(reversed(comps))
+    while stack:
+        c = stack.pop()
+        if not isinstance(c, dict):
+            continue
+        out.append(c)
+        nested = c.get("components")
+        if isinstance(nested, list):
+            stack.extend(reversed(nested))
+    return out
+
+
 def apply(doc, table):
     by_name, by_cpe, replaceable = table
     marks_trusted = marks_trusted_mode()
@@ -282,8 +300,8 @@ def apply(doc, table):
             refs.add(d.get("ref"))
             refs.update(d.get("dependsOn") or [])
     plans = []
-    for c in comps:
-        if not isinstance(c, dict) or c.get("type", "library") not in PACKAGE_TYPES:
+    for c in all_components(comps):
+        if c.get("type", "library") not in PACKAGE_TYPES:
             continue
         # The scanned firmware file itself, kept under the product root
         # (stamp-metadata.sh --keep-target), is not a package found in it. The
@@ -365,7 +383,7 @@ def main(argv):
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"[upstream-purl] WARN: could not read SBOM ({exc}); skipping", file=sys.stderr)
         return 1
     if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
@@ -373,8 +391,16 @@ def main(argv):
     changed, unmapped = apply(doc, table)
     if changed:
         tmp = path + ".upstream.tmp"
+        try:
+            # json.dumps encodes in one pass (the same text json.dump writes),
+            # which reaches a deeper document than json.dump's generators.
+            text = json.dumps(doc, ensure_ascii=False)
+        except RecursionError:
+            print("[upstream-purl] WARN: the SBOM is nested too deeply to write back; leaving it unchanged",
+                  file=sys.stderr)
+            return 1
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(text)
         os.replace(tmp, path)
     print(f"[upstream-purl] set the upstream repository purl on {changed} component(s); "
           f"{unmapped} versioned component(s) with no usable purl were left as they are "

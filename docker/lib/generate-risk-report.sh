@@ -305,7 +305,7 @@ fi
 # bundled — no section rather than a reassuring zero.
 MAL_COUNT=0; MAL_SNAP=""; MAL_TOP='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    MAL_ROWS=$(jq -c '[ .components[]? | objects
+    MAL_ROWS=$(jq -c '[ .components[]? | objects | recurse(.components | arrays | .[] | objects)
         | select((.properties // []) | any(.name=="bomlens:malicious" and .value=="true"))
         | { label: ((.name // "?") + "@" + (.version // "?")),
             id: (((.properties // [])[] | select(.name=="bomlens:malicious:id") | .value) // ""),

@@ -221,7 +221,17 @@ if jq --argjson cmap "$CMAP" '
   def kernel_module: any((.properties // [])[];
                          .name == "syft:package:type" and .value == "linux-kernel-module");
 
-  (.components) |= (if type=="array" then map(if type != "object" then . else
+  # Every component at any depth: a components array nested in a component
+  # (a received SBOM, a merge, a container or firmware layer) is walked the
+  # same way. An entry that is not an object is left in place.
+  def each_component(f):
+    if type == "array"
+    then map(if type != "object" then .
+             else (f | if (.components | type) == "array" then .components |= each_component(f) else . end)
+             end)
+    else . end;
+
+  (.components) |= each_component(
     (if kernel_module and ((.cpe // "") != "")
      then del(.cpe)
           | .properties = (((.properties // [])
@@ -310,14 +320,14 @@ if jq --argjson cmap "$CMAP" '
         | .properties = (((.properties // []) | map(select(.name != "bomlens:licenseSource")))
             + [{name:"bomlens:licenseSource", value:"name-map"}])
       else . end)
-  end) else . end)
+  )
 ' "$SBOM" > "$TMP" 2>/dev/null; then
-    N=$(jq '[.components[]? | objects | select((.properties // []) | any(
+    N=$(jq '[.components[]? | objects | recurse(.components | arrays | .[] | objects) | select((.properties // []) | any(
              .name=="bomlens:cpeSource" and .value=="name-map"))] | length' "$TMP" 2>/dev/null || echo 0)
-    D=$(jq '[.components[]? | objects | select((.properties // []) | any(
+    D=$(jq '[.components[]? | objects | recurse(.components | arrays | .[] | objects) | select((.properties // []) | any(
              .name=="bomlens:cpeSource" and .value=="distro-version-strip"))] | length' "$TMP" 2>/dev/null || echo 0)
-    L=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:licenseSource" and .value=="name-map"))] | length' "$TMP" 2>/dev/null || echo 0)
-    K=$(jq '[.components[]? | objects | select((.properties // []) | any(
+    L=$(jq '[.components[]? | objects | recurse(.components | arrays | .[] | objects) | select((.properties // []) | any(.name=="bomlens:licenseSource" and .value=="name-map"))] | length' "$TMP" 2>/dev/null || echo 0)
+    K=$(jq '[.components[]? | objects | recurse(.components | arrays | .[] | objects) | select((.properties // []) | any(
              .name=="bomlens:cpeSource" and .value=="withheld-kernel-module"))] | length' "$TMP" 2>/dev/null || echo 0)
     mv "$TMP" "$SBOM"
     echo "[cpe] set/normalized a whitelisted cpe:2.3 on ${N} component(s) for CVE matching."
