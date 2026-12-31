@@ -276,12 +276,14 @@ fi
 # declares an outbound license (see --license / PROJECT_LICENSE). With no
 # declaration no property exists and this whole block stays absent from the
 # report — an omitted section means "not assessed", never "no conflicts".
+# Components nested in another one are counted and listed too, at any depth, as
+# normalize-sbom.sh stamps them and evaluate-gate.sh counts them.
 OUTBOUND_LIC=""; LC_INCOMPAT=0; LC_COND=0; LC_UNKNOWN=0; LC_TOP='[]'; LC_ROWS='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
     OUTBOUND_LIC=$(jq -r '[ ((.metadata | objects | .component | objects | .licenses) // [])[]
         | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$BOM" 2>/dev/null || echo "")
     if [ -n "$OUTBOUND_LIC" ]; then
-        LC_COUNTS=$(jq -c '[ .components[]? | objects
+        LC_COUNTS=$(jq -c '[ .components[]? | objects | recurse(.components | arrays | .[] | objects)
             | { v: (((.properties // [])[] | select(.name=="bomlens:licenseConflict") | .value) // ""),
                 label: ((.name // "?") + "@" + (.version // "?")) } | select(.v != "") ] as $rows
           | { i: ([$rows[] | select(.v=="incompatible")] | length),

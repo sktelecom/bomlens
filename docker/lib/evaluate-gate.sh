@@ -111,7 +111,8 @@ count_components() { # <jq selector> -> a number, or empty when jq failed
 }
 # The same two over every component at any depth: a package nested in another
 # component (a received SBOM, a merge, a container or firmware layer) is
-# checked by enrich-malicious.sh like any other.
+# checked by enrich-malicious.sh like any other, and given a license-conflict
+# verdict by normalize-sbom.sh like any other.
 labels_all() { # <jq selector>
     jq -r '[ .components[]? | objects | recurse(.components | arrays | .[] | objects) | select('"$1"') | ((.name // "?") + "@" + (.version // "?")) ] | .[0:5] | join(", ")' "$SBOM" 2>/dev/null
 }
@@ -214,8 +215,8 @@ judge_license_conflict() { # <cond>
         return
     fi
     problem="$(step_problem normalize "")"
-    total="$(count_components 'true')"
-    assessed="$(count_components '(.properties // []) | any(.name=="bomlens:licenseConflict")')"
+    total="$(count_all_components 'true')"
+    assessed="$(count_all_components '(.properties // []) | any(.name=="bomlens:licenseConflict")')"
     if [ -n "$problem" ]; then
         emit unjudged "$cond" "the license-compatibility step did not complete: $problem"
         return
@@ -224,13 +225,13 @@ judge_license_conflict() { # <cond>
         emit unjudged "$cond" "no license-compatibility verdict was recorded for any component"
         return
     fi
-    count="$(count_components '(.properties // []) | any(.name=="bomlens:licenseConflict" and .value=="incompatible")')"
-    unknown="$(count_components '(.properties // []) | any(.name=="bomlens:licenseConflict" and .value=="unknown")')"
+    count="$(count_all_components '(.properties // []) | any(.name=="bomlens:licenseConflict" and .value=="incompatible")')"
+    unknown="$(count_all_components '(.properties // []) | any(.name=="bomlens:licenseConflict" and .value=="unknown")')"
     is_number "$count" || { emit unjudged "$cond" "the SBOM could not be read"; return; }
     local note=""
     is_number "$unknown" && [ "$unknown" -gt 0 ] && note=" ($unknown component(s) could not be assessed)"
     if [ "$count" -gt 0 ]; then
-        emit met "$cond" "$count component(s) incompatible with $outbound: $(labels '(.properties // []) | any(.name=="bomlens:licenseConflict" and .value=="incompatible")')${note}"
+        emit met "$cond" "$count component(s) incompatible with $outbound: $(labels_all '(.properties // []) | any(.name=="bomlens:licenseConflict" and .value=="incompatible")')${note}"
     else
         emit ok "$cond" "no component is incompatible with $outbound${note}"
     fi

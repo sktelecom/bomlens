@@ -2292,6 +2292,39 @@ then
 else
     fail "nested malicious packages missing from maliciousCount or the row"
 fi
+# A dependency nested in another component gets a license-conflict verdict
+# from normalize-sbom.sh and is counted by --fail-on license-conflict, so the
+# summary's conflict tally includes it.
+cat > "$OUT/lcnest_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"name":"app","version":"1.0","licenses":[{"license":{"id":"Apache-2.0"}}]}},
+ "components":[
+   {"name":"top","version":"1.0","type":"library","purl":"pkg:npm/top@1.0",
+    "properties":[{"name":"bomlens:licenseConflict","value":"compatible"}],
+    "components":[
+      "not-an-object",
+      {"name":"mid","version":"2.0","type":"library","purl":"pkg:npm/mid@2.0",
+       "properties":[{"name":"bomlens:licenseConflict","value":"conditional"}],
+       "components":[
+         {"name":"deep","version":"3.0","type":"library","purl":"pkg:npm/deep@3.0",
+          "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]},
+   {"name":"other","version":"2.0","type":"library","purl":"pkg:npm/other@2.0",
+    "properties":[{"name":"bomlens:licenseConflict","value":"unknown"}]}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("lcnest_1.0")
+assert s["outboundLicense"] == "Apache-2.0", s
+assert s["conflictCounts"] == {"incompatible": 1, "conditional": 1, "unknown": 1, "compatible": 1}, s["conflictCounts"]
+PY
+then
+    pass "nested license-conflict verdicts are counted in conflictCounts"
+else
+    fail "nested license-conflict verdicts missing from conflictCounts"
+fi
 echo "== AI usage listed apart from components (sbom_summary) =="
 # The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
 # cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two
