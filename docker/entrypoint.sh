@@ -4330,6 +4330,22 @@ fi
 # call's real job is the tail end: SPDX, signatures, conformance, risk-report
 # and the AI profile.
 # ========================================================
+# The SBOM as it is now must still be a readable document and must not carry
+# the text jq 1.8 writes in place of nesting it cannot print, unless the
+# SBOM given to this run already did. A step that damaged it fails the run
+# here, loudly, instead of reporting success.
+if [ -f "$OUTPUT_FILE" ]; then
+    if ! jq empty "$OUTPUT_FILE" >/dev/null 2>&1; then
+        echo "[ERROR] the SBOM written by this run is not valid JSON: $OUTPUT_FILE" >&2
+        exit 1
+    fi
+    if grep -qF '<skipped: too deep>' "$OUTPUT_FILE" \
+        && ! { [ -n "${ANALYZE_SBOM:-}" ] && [ -f "$ANALYZE_SBOM" ] && grep -qF '<skipped: too deep>' "$ANALYZE_SBOM"; }; then
+        echo "[ERROR] a step replaced part of the SBOM with the text \"<skipped: too deep>\" because the document is nested too deeply for jq: $OUTPUT_FILE" >&2
+        echo "        Flatten the nested components, or regenerate the SBOM, and run again." >&2
+        exit 1
+    fi
+fi
 # The closing summary's failed steps, from the SBOM as it is now: the sidecar
 # was written by the conformance step, before NOTICE and the security scan.
 refresh_summary_failed_steps "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"
