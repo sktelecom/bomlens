@@ -2672,6 +2672,94 @@ LCJSON
     diff -q "$WORK/lcf1.json" "$WORK/lcf2.json" >/dev/null 2>&1 \
         && pass "--stable output with licenseConflict is byte-identical across runs" \
         || fail "licenseConflict stamping broke --byte-stable determinism"
+
+    # A dependency nested under another component (a received SBOM, a merge, a
+    # container or firmware layer) gets a verdict like a top-level one, the
+    # gate counts it, and the risk report lists it. An entry that is not an
+    # object does not stop the step.
+    cat > "$WORK/lconf-nested.json" <<'LCNESTED'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "metadata": { "component": { "type": "application", "name": "app", "version": "1.0",
+                               "licenses": [ { "license": { "id": "Apache-2.0" } } ] } },
+  "components": [
+    { "type": "container", "name": "layer", "version": "1",
+      "licenses": [ { "license": { "id": "MIT" } } ], "components": [
+      "not-an-object",
+      { "type": "application", "name": "tool", "version": "2",
+        "licenses": [ { "license": { "id": "MIT" } } ], "components": [
+        { "type": "library", "name": "gpl-nested", "version": "3", "purl": "pkg:maven/x/gpl-nested@3",
+          "licenses": [ { "license": { "id": "GPL-3.0-only" } } ] } ] } ] }
+  ]
+}
+LCNESTED
+    if bash "$LIB/normalize-sbom.sh" "$WORK/lconf-nested.json" >/dev/null 2>&1 \
+       && [ "$(jq -r '[.. | objects | select(.name? == "gpl-nested") | (.properties // [])[] | select(.name == "bomlens:licenseConflict") | .value] | first // "none"' "$WORK/lconf-nested.json")" = incompatible ]; then
+        pass "license conflict: a dependency nested under another component is marked"
+    else
+        fail "nested dependency got no license-conflict verdict" "$(jq -c '.components' "$WORK/lconf-nested.json")"
+    fi
+    mkdir -p "$WORK/lconf-nested-gate"
+    bash "$LIB/evaluate-gate.sh" "$WORK/lconf-nested.json" "$WORK/lconf-nested-gate/g" license-conflict >/dev/null 2>&1
+    if [ "$(awk -F'\t' '$2 == "license-conflict" { print $1 }' "$WORK/lconf-nested-gate/g_gate.result" 2>/dev/null)" = "met" ] \
+       && grep -q "1 component(s) incompatible with Apache-2.0: gpl-nested@3" "$WORK/lconf-nested-gate/g_gate.result"; then
+        pass "license conflict: a nested incompatible dependency meets --fail-on license-conflict"
+    else
+        fail "nested license conflict did not meet the gate" "$(cat "$WORK/lconf-nested-gate/g_gate.result" 2>&1)"
+    fi
+    mkdir -p "$WORK/lconf-nested-risk" && cp "$WORK/lconf-nested.json" "$WORK/lconf-nested-risk/p_bom.json"
+    lc_nested_risk_log=$( cd "$WORK/lconf-nested-risk" && bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+    if grep -qF -- '- `gpl-nested@3`' "$WORK/lconf-nested-risk/p_risk-report.md" 2>/dev/null \
+       && printf '%s\n' "$lc_nested_risk_log" | grep -q "license-conflict incompatible=1"; then
+        pass "license conflict: the risk report lists a nested incompatible dependency"
+    else
+        fail "nested license conflict missing from the risk report" "$lc_nested_risk_log $(grep -A8 -i 'outbound-license' "$WORK/lconf-nested-risk/p_risk-report.md" 2>&1)"
+    fi
+
+    # A nested component whose license is a name is normalized to its SPDX id
+    # first, then classified and judged on that id, as a top-level one is.
+    cat > "$WORK/lconf-nested-name.json" <<'LCNAME'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "metadata": { "component": { "type": "application", "name": "app", "version": "1.0",
+                               "licenses": [ { "license": { "id": "Apache-2.0" } } ] } },
+  "components": [
+    { "type": "firmware", "name": "image", "version": "1",
+      "licenses": [ { "license": { "id": "MIT" } } ], "components": [
+      { "type": "file", "name": "rootfs", "components": [
+        { "type": "library", "name": "gpl-by-name", "version": "4", "purl": "pkg:generic/gpl-by-name@4",
+          "licenses": [ { "license": { "name": "GNU General Public License v3" } } ] } ] } ] }
+  ]
+}
+LCNAME
+    if bash "$LIB/normalize-sbom.sh" "$WORK/lconf-nested-name.json" >/dev/null 2>&1 \
+       && [ "$(jq -c '[.. | objects | select(.name? == "gpl-by-name") | (.licenses, ([(.properties // [])[] | select(.name == "bomlens:licenseClass" or .name == "bomlens:licenseConflict") | .value]))]' "$WORK/lconf-nested-name.json")" = '[[{"license":{"id":"GPL-3.0-only"}}],["strong-copyleft","incompatible"]]' ]; then
+        pass "license conflict: a nested license name is normalized to its SPDX id, classified and judged"
+    else
+        fail "nested license name not normalized before the verdict" "$(jq -c '[.. | objects | select(.name? == "gpl-by-name")]' "$WORK/lconf-nested-name.json")"
+    fi
+
+    # A nested component whose license needs a person to review it (here a
+    # non-commercial one) gets the bomlens:licenseReview flag next to its
+    # class, as a top-level one does.
+    cat > "$WORK/lconf-nested-review.json" <<'LCREVIEW'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "components": [
+    { "type": "container", "name": "layer", "version": "1", "components": [
+      { "type": "application", "name": "tool", "version": "2", "components": [
+        { "type": "library", "name": "nc-nested", "version": "5", "purl": "pkg:generic/nc-nested@5",
+          "licenses": [ { "license": { "id": "CC-BY-NC-4.0" } } ] } ] } ] }
+  ]
+}
+LCREVIEW
+    if bash "$LIB/normalize-sbom.sh" "$WORK/lconf-nested-review.json" >/dev/null 2>&1 \
+       && [ "$(jq -r '[.. | objects | select(.name? == "nc-nested") | (.properties // [])[] | select(.name == "bomlens:licenseReview") | .value] | first // "none"' "$WORK/lconf-nested-review.json")" = non-commercial ] \
+       && [ "$(jq -r '[.. | objects | select(.name? == "nc-nested") | (.properties // [])[] | select(.name == "bomlens:licenseClass") | .value] | length' "$WORK/lconf-nested-review.json")" = 1 ]; then
+        pass "license review: a nested component with a non-commercial license gets the review flag and a class"
+    else
+        fail "nested component got no license review flag" "$(jq -c '[.. | objects | select(.name? == "nc-nested")]' "$WORK/lconf-nested-review.json")"
+    fi
 fi
 
 # shard: same unit as the section above

@@ -4112,9 +4112,12 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     if outbound:
         summary["outboundLicense"] = outbound
         conflict_counts = {"incompatible": 0, "conditional": 0, "unknown": 0, "compatible": 0}
-        for c in comps:
-            if not isinstance(c, dict):
-                continue
+        # Nested components count too, as normalize-sbom.sh stamps them and
+        # evaluate-gate.sh counts them.
+        stack = list(reversed(_dicts(comps)))
+        while stack:
+            c = stack.pop()
+            stack.extend(reversed(_dicts(c.get("components"))))
             v = next(
                 (
                     p.get("value")
