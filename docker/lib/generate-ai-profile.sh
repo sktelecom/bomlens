@@ -168,9 +168,20 @@ if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
       # Models nested inside other components, at any depth, were assessed by
       # assess-ai-risk.sh too; each object is listed on its own.
       | def deep: (.components | arrays | .[] | objects) | ., deep;
+      def objs: if type == "array" then map(select(type == "object")) else [] end;
+      def sstr: if type == "string" then . else null end;
+      def props_view: objs | map(select((.name | type) == "string")
+                                 | .value |= (if type == "null" or type == "string" then . else tojson end));
+      def view:
+        (.properties |= props_view)
+        | (.licenses |= (objs | map({license: (if (.license | type) == "object"
+                                               then {id: (.license.id | sstr), name: (.license.name | sstr)}
+                                               else null end),
+                                     expression: (.expression | sstr)})))
+        | (.name |= sstr) | (.version |= sstr) | (.["bom-ref"] |= sstr);
       def candidates:
         ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
-        | $r[], ($r[] | deep);
+        | ($r[], ($r[] | deep)) | view;
       [ candidates
           | select(.type == "machine-learning-model")
           | (.properties // []) as $p

@@ -3725,6 +3725,61 @@ else
 fi
 rm -f "$OUT"/aimn_1.0_*
 
+# list_scans must count and label a scan the same way: a model that is only
+# nested (the root is the application), nested data that no collector stamped
+# (not listed), a collected nested dataset (listed), and a model listed once
+# although it sits inside a part that holds a part of its own.
+cat > "$OUT/aimo_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
+ "components":[
+   {"name":"layer","version":"1","type":"library","components":[
+     {"name":"only-nested-model","version":"2","type":"machine-learning-model",
+      "properties":[{"name":"bomlens:assessment:overall","value":"ok"}]},
+     {"name":"plain-cfg","type":"data"},
+     {"name":"coll-ds","type":"data","properties":[{"name":"bomlens:dataset:collectedBy","value":"hf"}]}]},
+   {"name":"proj","version":"1","type":"application","properties":[{"name":"bomlens:source-project","value":"true"}],"components":[
+     {"name":"holder-model","version":"1","type":"machine-learning-model",
+      "properties":[{"name":"bomlens:assessment:overall","value":"review"}],
+      "components":[{"name":"sub","version":"1","type":"application",
+        "properties":[{"name":"bomlens:source-project","value":"true"}],
+        "components":[{"name":"leaf","version":"1","type":"library"}]}]}]}
+ ]}
+JSON
+cat > "$OUT/aimq_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
+ "components":[{"name":"layer","version":"1","type":"library","components":[
+   {"name":"only-nested-model","version":"2","type":"machine-learning-model"}]}]}
+JSON
+cat > "$OUT/aimp_1.0_bom.json" <<'JSON'
+{"components":[{"name":"lib","type":"library","purl":"pkg:npm/lib@1","components":[{"name":"cfg","type":"data"}]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("aimo_1.0")
+names = [r["name"] for r in s["componentList"]]
+assert names.count("only-nested-model") == 1 and names.count("holder-model") == 1, names
+assert "coll-ds" in names and "plain-cfg" not in names, names
+assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 1}, s
+row = next(r for r in server.list_scans() if r["id"] == "aimo_1.0")
+assert row["isAiScan"] is True, row
+assert row["project"] in ("only-nested-model", "holder-model"), row
+only = next(r for r in server.list_scans() if r["id"] == "aimq_1.0")
+assert only["isAiScan"] is True and only["project"] == "only-nested-model" and only["version"] == "2", only
+assert row["components"] == s["components"], (row, s["components"])
+plain = [r["name"] for r in server.sbom_summary("aimp_1.0")["componentList"]]
+assert plain == ["lib"], plain
+prow = next(r for r in server.list_scans() if r["id"] == "aimp_1.0")
+assert prow["isAiScan"] is False and prow["components"] == 1, prow
+PY
+then
+    pass "list_scans and sbom_summary agree on nested AI components; non-AI nested data stays out; no double listing"
+else
+    fail "nested AI listing in list_scans/sbom_summary is wrong (see assertion above)"
+fi
+rm -f "$OUT"/aimo_1.0_* "$OUT"/aimp_1.0_* "$OUT"/aimq_1.0_*
+
 echo "== sbom-tool-degraded property (sbom_summary) =="
 # When entrypoint records the syft fallback as bomlens:sbom-tool-degraded, the
 # summary must surface it (drives the Overview banner); absent -> None.

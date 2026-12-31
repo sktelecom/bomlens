@@ -53,9 +53,26 @@ WALK='def kids: (.components | arrays | .[] | objects);
       # (two copies of one model are two candidates, as two top-level ones are):
       # metadata.component and components[] first, in document order, then what
       # is nested below them at any depth.
+      # What the readers see of a candidate: properties and licenses as arrays
+      # of objects (an entry or value of another shape is left out), property
+      # values as text, and name, version and bom-ref as text or null, so a
+      # malformed received SBOM cannot stop the run. Only reading goes through
+      # this; the SBOM itself is changed by the stamps and nothing else.
+      def objs: if type == "array" then map(select(type == "object")) else [] end;
+      def sstr: if type == "string" then . else null end;
+      def props_view: objs | map(select((.name | type) == "string")
+                                 | .value |= (if type == "null" or type == "string" then . else tojson end));
+      def view:
+        (.properties |= props_view)
+        | (.licenses |= (objs | map({license: (if (.license | type) == "object"
+                                               then {id: (.license.id | sstr), name: (.license.name | sstr)}
+                                               else null end),
+                                     expression: (.expression | sstr)})))
+        | (.modelCard |= (if type == "object" then (.properties |= props_view) else null end))
+        | (.name |= sstr) | (.version |= sstr) | (.["bom-ref"] |= sstr);
       def candidates:
         ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
-        | $r[], ($r[] | deep);
+        | ($r[], ($r[] | deep)) | view;
       '
 
 # Self-gate: only an SBOM that carries a model or a collected dataset gets
@@ -95,6 +112,7 @@ esac
 case "${REPORT_LANG:-en}" in ko) LANG_TAG="ko" ;; *) LANG_TAG="en" ;; esac
 
 TMP=$(mktemp)
+trap 'rm -f "$TMP"' EXIT
 jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
   $kb[0].licenseTerms as $terms
   | $kb[0].datasetTagSignals as $dsig
@@ -310,16 +328,18 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
   # it is judged with its sources the same way as one a model card names.
   # An earlier entry (document order, top level first) wins over a later one
   # with the same key, so a nested copy never changes a top-level link.
+  def own_value: ({ name: (.name // "(unnamed)"),
+            unread: ([ (.properties // [])[] | select(.name == "bomlens:dataset:unresolved") ] | length > 0),
+            lic: ([ .licenses[]? | (.license.id // .license.name // .expression // empty) ] | join(", ")),
+            limited: ([ (.properties // [])[] | select(.name == "bomlens:dataset:sourceTrace" and .value == "depth-limit") ] | length > 0),
+            unverified: [ (.properties // [])[]
+                          | select(.name == "bomlens:dataset:sourceDataset:unverified") | .value ] }
+          + data_parts);
+
   ( [ candidates
       | select(.type == "data")
       | { key: ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end),
-          value: ({ name: (.name // "(unnamed)"),
-                    unread: ([ (.properties // [])[] | select(.name == "bomlens:dataset:unresolved") ] | length > 0),
-                    lic: ([ .licenses[]? | (.license.id // .license.name // .expression // empty) ] | join(", ")),
-                    limited: ([ (.properties // [])[] | select(.name == "bomlens:dataset:sourceTrace" and .value == "depth-limit") ] | length > 0),
-                    unverified: [ (.properties // [])[]
-                                  | select(.name == "bomlens:dataset:sourceDataset:unverified") | .value ] }
-                  + data_parts) }
+          value: own_value }
       | select(.key != "") ] | reverse | from_entries ) as $own
   | ( reduce (.dependencies[]? | select(type == "object"))
         as $d ({}; .[$d.ref] += ($d.dependsOn // [])) ) as $deps
@@ -432,7 +452,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
   # not judged: a hosted model has no licence or card here to judge it on. One
   # the hub answered for (bomlens:ai:resolved=huggingface) has a licence and
   # weight files to read, and is judged on those.
-  def assess_component:
+  def assess_view:
       if .type == "machine-learning-model"
          and ((any(.properties[]?; .name == "bomlens:ai:usage") | not)
               or any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface")) then
@@ -477,7 +497,12 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
                        + (if $tdx != null then $tdx.reasons else [] end))[0:8] | join("; ")) }
           ])
       elif .type == "data" then
-        ($dmap[(.["bom-ref"] // .name // "") | if type == "string" then . else "" end] // ({ src: null } + data_parts)) as $d
+        # A dataset is stamped from its own fields. The entry that owns its key
+        # (the earlier one) also carries the verdict of its traced sources; a
+        # later copy under the same key is judged by itself.
+        (own_value) as $ov
+        | ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end) as $dk
+        | (if $dmap[$dk] != null and $own[$dk] == $ov then $dmap[$dk] else ({ src: null } + data_parts) end) as $d
         | (["license"] + (if $d.s != null then ["signals"] else [] end)
                        + (if $d.src != null then ["sources"] else [] end)) as $axes
         | .properties = (strip_assessment + [
@@ -494,6 +519,25 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
                        + (if $d.src != null then $d.src.reasons else [] end))[0:8] | join("; ")) }
           ])
       else . end;
+
+  # Stamp one component. It is read through `view` (so a malformed property or
+  # license cannot stop the run) but written from the original: only the
+  # bomlens:assessment:* properties change, every other value is kept as it is.
+  # A component whose properties is neither an array nor missing is left alone.
+  def assess_component:
+    . as $raw
+    | if (($raw.properties | type) | IN("array", "null") | not) then $raw
+      else
+        (view) as $v
+        | ($v | assess_view) as $r
+        | if $r.properties == $v.properties then $raw
+          else $raw | .properties =
+            ((($raw.properties // [])
+              | map(select((type == "object" and ((.name | type) == "string")
+                           and (.name | startswith("bomlens:assessment:"))) | not)))
+             + ($r.properties | map(select(.name | startswith("bomlens:assessment:")))))
+          end
+      end;
 
   def each_component_any_depth(f):
     if type == "array"
