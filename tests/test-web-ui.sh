@@ -235,6 +235,14 @@ up_file = server.UPLOAD_DIR + "/tok/fw.bin"
 
 # Deterministic self id so the sibling launch does not depend on the test host.
 server._self_container_id = lambda: "selfcid000000"
+# The mounts themselves are tested on their own below (_sibling_scan_mounts
+# against folders laid out like each launcher's); here the folders the
+# sibling asks for are recorded, and one stand-in --mount is returned.
+_scan_wanted = []
+def _fake_scan_mounts(cid, wanted, why=None):
+    _scan_wanted.append((cid, list(wanted)))
+    return ["--mount", 'type=bind,"source=/h/run","target=%s"' % wanted[0][0]]
+server._sibling_scan_mounts = _fake_scan_mounts
 
 # A hostile project name reaches docker run only as a sanitized -e value, and
 # an out-of-allowlist mode is refused outright (returns -1 without launching).
@@ -287,9 +295,15 @@ assert "UPLOAD_TARGET=dependency-track" in uargs and "API_URL=https://dt.example
 assert "API_KEY" in uargs and not any(a.startswith("API_KEY=") for a in uargs), uargs
 assert "s3cr3t-should-not-appear" not in " ".join(uargs), "upload secret leaked onto the argv"
 assert (captured["env"] or {}).get("API_KEY") == "s3cr3t-should-not-appear", "subprocess env must carry the key for name-only -e"
-# Shared via --volumes-from, NOT a host-path bind mount; the run dir is the workdir
-# and HOST_OUTPUT_DIR (container paths).
-assert "--volumes-from" in args and "selfcid000000" in args, args
+# Not --volumes-from (which would hand over the whole start folder and every
+# added folder) and not a -v host path: the narrowed --mount list of this
+# container's own mounts, before the image. The run dir is the workdir and
+# HOST_OUTPUT_DIR (container paths).
+assert "--volumes-from" not in args, args
+_fm = 'type=bind,"source=/h/run","target=%s"' % run_out
+assert args[args.index(_fm) - 1] == "--mount", args
+assert args.index(_fm) < args.index("ghcr.io/sktelecom/bomlens-aibom:1.5.0"), args
+assert _scan_wanted[-1] == ("selfcid000000", [(run_out, False)]), _scan_wanted[-1]
 assert not any(a.endswith(":/host-output") for a in args), args
 assert ("HOST_OUTPUT_DIR=%s" % run_out) in args, args
 assert args[args.index("-w") + 1] == run_out, args
@@ -315,6 +329,18 @@ for _mode, _kw in (
     assert rc == 0, (_mode, rc)
     _a = captured["args"]
     assert "MODE=%s" % _mode in _a, (_mode, _a)
+    # Each mode asks for the run folder (writable) and only its own input: a
+    # file's folder or a scanned folder read-only, a source tree in its
+    # mount's own mode (the build step changes it and puts it back).
+    _want = {"SOURCE": [(run_out, False), (server.SRC_DIR, False)],
+             "IMAGE": [(run_out, False)],
+             "FIRMWARE": [(run_out, False), (os.path.dirname(up_file), True)],
+             "AIBOM": [(run_out, False)],
+             "ANALYZE": [(run_out, False), (os.path.dirname(up_file), True)],
+             "ROOTFS": [(run_out, False), (server.SRC_DIR, True)],
+             "BINARY": [(run_out, False), (os.path.dirname(up_file), True)]}[_mode]
+    assert _scan_wanted[-1] == ("selfcid000000", _want), (_mode, _scan_wanted[-1])
+    assert "--volumes-from" not in _a, (_mode, _a)
     if _mode in ("SOURCE", "IMAGE"):
         assert _a[_a.index(_sock_v) - 1] == "-v", (_mode, _a)
         assert _sock_cover not in _a, (_mode, _a)
@@ -325,8 +351,19 @@ for _mode, _kw in (
         # Before the image: a docker-run flag, not an argument to the entrypoint.
         assert _a.index(_sock_cover) < _a.index("ghcr.io/sktelecom/bomlens-deep-cve:latest"), (_mode, _a)
 
+# When the mounts cannot be narrowed, the sibling is not started at all (no
+# fallback to the whole folder), with an error in the log.
+captured.clear()
+server._sibling_scan_mounts = lambda cid, wanted, why=None: None
+_rlog = []
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run_out,
+                             _rlog.append, upload_file=up_file)
+assert rc == -1 and "args" not in captured, (rc, captured)
+assert any(ln.startswith("[ERROR] could not limit the firmware container") for ln in _rlog), _rlog
+server._sibling_scan_mounts = _fake_scan_mounts
+
 # The extra CA bundle path is forwarded by name; the file itself reaches the
-# sibling through --volumes-from.
+# sibling with this container's other mounts.
 captured.clear()
 os.environ["BOMLENS_EXTRA_CA_CERTS"] = "/bomlens-ca/extra.pem"
 try:
@@ -1138,6 +1175,267 @@ else
     fail "sibling dispatch guard failed (see assertion above)"
 fi
 
+echo "== sibling containers get only their input and run folder (_sibling_scan_mounts) =="
+# The firmware, AI model, received SBOM, root file system, binary and deep-CVE
+# siblings and the SPDX export container are given this container's mounts
+# with the user's folders narrowed to what each needs. Folders laid out like
+# the launchers' mounts; docker inspect is stood in for by the rows each case
+# gives. Real paths are checked against these folders, so the link rule is
+# exercised for real.
+SIBM="$WORK/sibm"
+mkdir -p "$SIBM/src/proj/vendor" "$SIBM/src/rootfs" "$SIBM/out/run_1" "$SIBM/out/.uploads/tok" \
+         "$SIBM/out/.srccopy/srccopy-0123456789abcdef" "$SIBM/out/.uploads/clone/repo" \
+         "$SIBM/targets/mounted/build/tmp/deploy/spdx" "$SIBM/elsewhere" "$SIBM/state"
+: > "$SIBM/out/.uploads/tok/fw.bin"
+: > "$SIBM/targets/mounted/build/tmp/deploy/spdx/core-image.spdx.json"
+ln -s ../elsewhere "$SIBM/src/link-out"
+ln -s proj "$SIBM/src/link-in"
+ln -s "$SIBM/src/proj" "$SIBM/outside-link"
+mkdir -p "$SIBM/src/a,b"
+INSPBIN="$WORK/inspbin"; mkdir -p "$INSPBIN"
+cat > "$INSPBIN/docker" <<'STUB'
+#!/bin/sh
+[ "$1" = inspect ] || exit 0
+[ -n "$FAKE_INSPECT_FAIL" ] && exit 1
+cat "$FAKE_INSPECT"
+STUB
+chmod +x "$INSPBIN/docker"
+if SBOM_OUTPUT_DIR="$SIBM/out" PATH="$INSPBIN:$PATH" FAKE_INSPECT="$WORK/inspect.txt" \
+   python3 - "$ROOT_DIR" "$SIBM" "$WORK/inspect.txt" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+M = sys.argv[2]
+SRC, OUT, TGT = M + "/src", M + "/out", M + "/targets"
+server.SRC_DIR = SRC
+server.SCAN_TARGETS_PARENT = TGT
+server.UPLOAD_DIR = OUT + "/.uploads"
+server.ALLOWED_SCAN_ROOTS = [SRC, TGT + "/mounted"]
+assert server.OUTPUT_DIR == OUT, server.OUTPUT_DIR
+
+# _container_mounts reads docker inspect: five tab-separated fields, RW last.
+T = "\t"
+with open(sys.argv[3], "w") as fh:
+    fh.write("bind" + T + "" + T + "/home/u/proj" + T + SRC + T + "true\n")
+    fh.write("volume" + T + "trivy" + T + "/var/lib/docker/volumes/trivy/_data" + T + "/trivy-cache" + T + "true\n")
+assert server._container_mounts("cid") == [
+    ("bind", "", "/home/u/proj", SRC, True),
+    ("volume", "trivy", "/var/lib/docker/volumes/trivy/_data", "/trivy-cache", True)], server._container_mounts("cid")
+# A tab or a line break in a path breaks the field count: nothing is trusted.
+with open(sys.argv[3], "w") as fh:
+    fh.write("bind" + T + "" + T + "/home/u/a" + T + "b" + T + SRC + T + "true\n")
+assert server._container_mounts("cid") is None
+with open(sys.argv[3], "w") as fh:
+    fh.write("bind" + T + "" + T + "/home/u/a\nbind" + T + "" + T + "/etc" + T + SRC + T + "true\n")
+assert server._container_mounts("cid") is None
+os.environ["FAKE_INSPECT_FAIL"] = "1"
+assert server._container_mounts("cid") is None
+assert server._sibling_scan_mounts("cid", [(OUT + "/run_1", False)]) is None
+del os.environ["FAKE_INSPECT_FAIL"]
+
+def rows(src_host="/home/u/proj", out_host="/home/u/proj/bomlens-output", out_kind="bind", extra=()):
+    return [("bind", "", src_host, SRC, True),
+            (out_kind, "outvol" if out_kind == "volume" else "", out_host, OUT, True),
+            ("bind", "", "/mnt/fw-tree", TGT + "/mounted", False),
+            ("bind", "", "/home/u/.local/state/bomlens/scan-guard", "/bomlens-state", True),
+            ("bind", "", "/var/run/docker.sock", "/var/run/docker.sock", True),
+            ("volume", "bomlens-trivy", "/var/lib/docker/volumes/bomlens-trivy/_data", "/trivy-cache", True),
+            ("bind", "", "/home/u/ca.pem", "/bomlens-ca/extra.pem", False),
+            ("tmpfs", "", "", "/scratch", True)] + list(extra)
+
+current = [rows()]
+server._container_mounts = lambda cid: current[0]
+smounts = server._sibling_scan_mounts
+spec = server._mount_spec
+KEEP = ["--mount", spec("bind", "/home/u/.local/state/bomlens/scan-guard", "/bomlens-state", False),
+        "--mount", spec("volume", "bomlens-trivy", "/trivy-cache", False),
+        "--mount", spec("bind", "/home/u/ca.pem", "/bomlens-ca/extra.pem", True)]
+
+def targets(out):
+    return [v.split('"target=')[1].split('"')[0] for v in out[1::2]]
+
+def check_common(out):
+    assert out[0::2] == ["--mount"] * (len(out) // 2), out
+    t = targets(out)
+    # Never a whole user folder unless asked, never the socket, never tmpfs.
+    assert "/var/run/docker.sock" not in t and "/scratch" not in t, t
+    assert out[:len(KEEP)] == KEEP, out
+
+run = OUT + "/run_1"
+RUN = spec("bind", "/home/u/proj/bomlens-output/run_1", run, False)
+
+# Firmware, binary and received-SBOM uploads: the run folder writable, the
+# upload's own token folder read-only, nothing else of the start folder, the
+# results folder or the added folder.
+up = OUT + "/.uploads/tok/fw.bin"
+out = smounts("cid", [(run, False), (server._sibling_input_folder(up), True)])
+check_common(out)
+assert out[len(KEEP):] == ["--mount", RUN, "--mount",
+                           spec("bind", "/home/u/proj/bomlens-output/.uploads/tok", OUT + "/.uploads/tok", True)], out
+assert SRC not in targets(out) and OUT not in targets(out) and TGT + "/mounted" not in targets(out)
+
+# AI model and image scans: the run folder only.
+out = smounts("cid", [(run, False)])
+assert out[len(KEEP):] == ["--mount", RUN], out
+
+# Deep CVE on the whole start folder: that mount as it is, writable.
+out = smounts("cid", [(run, False), (SRC, False)])
+assert out[len(KEEP):] == ["--mount", spec("bind", "/home/u/proj", SRC, False), "--mount", RUN], out
+# A picked sub-folder of the start folder: that folder only, in its mount's mode.
+out = smounts("cid", [(run, False), (SRC + "/proj", False)])
+assert out[len(KEEP):] == ["--mount", spec("bind", "/home/u/proj/proj", SRC + "/proj", False),
+                           "--mount", RUN], out
+# A path with a comma is one quoted field.
+out = smounts("cid", [(run, False), (SRC + "/a,b", False)])
+assert spec("bind", "/home/u/proj/a,b", SRC + "/a,b", False) in out, out
+# A writable copy of a picked folder (.srccopy) and a git clone, both in the
+# results folder.
+cp = OUT + "/.srccopy/srccopy-0123456789abcdef"
+out = smounts("cid", [(run, False), (cp, False)])
+assert out[len(KEEP):] == ["--mount", RUN, "--mount",
+                           spec("bind", "/home/u/proj/bomlens-output/.srccopy/srccopy-0123456789abcdef", cp, False)], out
+out = smounts("cid", [(run, False), (OUT + "/.uploads/clone/repo", False)])
+assert spec("bind", "/home/u/proj/bomlens-output/.uploads/clone/repo", OUT + "/.uploads/clone/repo", False) in out, out
+# A root file system folder is read-only even when its mount is not.
+out = smounts("cid", [(run, False), (SRC + "/rootfs", True)])
+assert spec("bind", "/home/u/proj/rootfs", SRC + "/rootfs", True) in out, out
+out = smounts("cid", [(run, False), (SRC, True)])
+assert out[len(KEEP):len(KEEP) + 2] == ["--mount", spec("bind", "/home/u/proj", SRC, True)], out
+# An added folder is read-only (its mount is), whole or a sub-folder, and a
+# Yocto document's folder (the archive sits beside it) is given read-only.
+out = smounts("cid", [(run, False), (TGT + "/mounted", False)])
+assert spec("bind", "/mnt/fw-tree", TGT + "/mounted", True) in out, out
+doc = TGT + "/mounted/build/tmp/deploy/spdx/core-image.spdx.json"
+out = smounts("cid", [(run, False), (server._sibling_input_folder(doc), True)])
+assert spec("bind", "/mnt/fw-tree/build/tmp/deploy/spdx", os.path.dirname(doc), True) in out, out
+# The SPDX export: the same run folder asked writable and read-only stays
+# one writable mount.
+out = smounts("cid", [(run, False), (run, True)])
+assert out[len(KEEP):] == ["--mount", RUN], out
+
+# Electron and bomlens-ui.bat: the start folder and the results folder are the
+# same host folder, a Windows path as Docker Desktop names it. Each path is
+# bound from the mount it is under.
+current[0] = rows(src_host="C:\\Users\\me\\work", out_host="C:\\Users\\me\\work")
+out = smounts("cid", [(run, False), (SRC + "/proj", False)])
+assert spec("bind", "C:\\Users\\me\\work/proj", SRC + "/proj", False) in out, out
+assert spec("bind", "C:\\Users\\me\\work/run_1", run, False) in out, out
+assert SRC not in targets(out) and OUT not in targets(out), out
+current[0] = rows()
+
+# A mount inside an asked folder is part of it; one elsewhere in a user
+# folder is not given.
+current[0] = rows(extra=[("bind", "", "/home/u/vendor", SRC + "/proj/vendor", True),
+                         ("bind", "", "/home/u/other", OUT + "/.uploads/clone", True)])
+out = smounts("cid", [(run, False), (SRC + "/proj", True)])
+assert spec("bind", "/home/u/vendor", SRC + "/proj/vendor", True) in out, out
+assert OUT + "/.uploads/clone" not in targets(out), out
+current[0] = rows()
+
+# Refusals: a link anywhere below the mount (out of it, or within it), a path
+# outside the user folders that leads into one, a part of a volume, a relative
+# path, a . or .. part, a double quote or a line break, a missing folder.
+for bad in (SRC + "/link-out", SRC + "/link-in", M + "/outside-link", "proj",
+            SRC + "/./proj", SRC + "/proj/../rootfs", SRC + "//proj", SRC + '/q"x',
+            SRC + "/n\nx", SRC + "/missing"):
+    assert smounts("cid", [(run, False), (bad, False)]) is None, bad
+current[0] = rows(out_kind="volume", out_host="/var/lib/docker/volumes/outvol/_data")
+assert smounts("cid", [(run, False)]) is None
+out = smounts("cid", [(OUT, False)])
+assert spec("volume", "outvol", OUT, False) in out, out
+current[0] = rows(extra=[("bind", "", '/home/u/q"x', "/extra", True)])
+assert smounts("cid", [(run, False)]) is None
+# The reason names the container path, never the host path.
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ["a mounted path contains a double quote or line break: /extra"], _why
+current[0] = rows(extra=[("bind", "", "/home/u/settings.xml", '/bomlens-settings/q"settings.xml', True)])
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ['a mounted path contains a double quote or line break: /bomlens-settings/q"settings.xml'], _why
+current[0] = rows()
+for _bad, _reason in ((SRC + "/link-in", "the path is reached through a link"),
+                      (SRC + "/missing", "the folder does not exist"),
+                      (SRC + "/proj/../rootfs", "the path has a . or .. or empty part")):
+    _why = []
+    assert smounts("cid", [(run, False), (_bad, False)], _why) is None
+    assert _why == ["%s: %s" % (_reason, _bad)], _why
+current[0] = rows(out_kind="volume", out_host="/var/lib/docker/volumes/outvol/_data")
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ["the path lies inside a Docker volume: %s" % run], _why
+current[0] = rows()
+
+# run_sibling_scan and the SPDX export with these mounts: the narrowed list
+# replaces --volumes-from, the socket rule is unchanged, and a link-steered
+# input stops the sibling before docker run.
+captured = {}
+def fake_stream(args, on_log, **kw):
+    captured["args"] = args
+    return 0
+server._stream_cmd = fake_stream
+server._sibling_image_present = lambda image: True
+server.refresh_sibling_image_quietly = lambda *a, **k: None
+server._self_container_id = lambda: "selfcid000000"
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run,
+                             lambda ln: None, upload_file=up)
+a = captured["args"]
+assert rc == 0 and "--volumes-from" not in a, a
+assert spec("bind", "/home/u/proj/bomlens-output/.uploads/tok", OUT + "/.uploads/tok", True) in a, a
+assert RUN in a and "type=bind,source=/dev/null,target=/var/run/docker.sock" in a, a
+assert not any(x.endswith('"target=%s"' % SRC) or x.endswith('"target=%s"' % OUT) for x in a), a
+captured.clear()
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run,
+                             lambda ln: None, source_root=SRC + "/proj")
+a = captured["args"]
+assert rc == 0 and spec("bind", "/home/u/proj/proj", SRC + "/proj", False) in a, a
+assert a[a.index("/var/run/docker.sock:/var/run/docker.sock") - 1] == "-v", a
+captured.clear()
+logs = []
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ROOTFS", run,
+                             logs.append, target_dir=SRC + "/link-in")
+assert rc == -1 and "args" not in captured, (rc, captured)
+assert any("[ERROR] could not limit the rootfs container" in ln for ln in logs), logs
+assert any(ln.endswith("is not started: the path is reached through a link: %s." % (SRC + "/link-in"))
+           for ln in logs), logs
+# Any mount of this container that cannot be given again stops every
+# sibling, and the log names it by its container path.
+current[0] = rows(extra=[("bind", "", '/home/u/my"settings.xml', '/bomlens-settings/"settings.xml', False)])
+captured.clear()
+logs = []
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run,
+                             logs.append, upload_file=up)
+assert rc == -1 and "args" not in captured, (rc, captured)
+assert any(ln.endswith('a mounted path contains a double quote or line break: /bomlens-settings/"settings.xml.')
+           for ln in logs), logs
+assert not any("/home/u/" in ln for ln in logs), logs
+current[0] = rows()
+server.docker_cli_present = lambda: True
+server.docker_capable = lambda: True
+server.spdx_convert_capable = lambda: False
+server.SCANNER_IMAGE = "ghcr.io/sktelecom/bomlens:1.19.7"
+captured.clear()
+rc = server.convert_bom_to_spdx(run + "/p_1_bom.json", run + "/p_1_bom.spdx.json", False, lambda ln: None)
+a = captured["args"]
+assert rc == 0 and "--volumes-from" not in a and RUN in a, a
+assert not any(spec("bind", "/home/u/proj/bomlens-output/run_1", run, True) == x for x in a), a
+current[0] = rows(extra=[("volume", 'v"x', "/var/lib/docker/volumes/v/_data", "/cache2", True)])
+captured.clear()
+logs = []
+assert server.convert_bom_to_spdx(run + "/p_1_bom.json", run + "/p_1_bom.spdx.json", False, logs.append) == -1
+assert "args" not in captured, captured
+assert any(ln.endswith("so the export is not run: a mounted path contains a double quote or line break: /cache2.")
+           for ln in logs), logs
+current[0] = rows()
+print("ok")
+PY
+then
+    pass "sibling containers get only their input (read-only where only read) and run folder; links, volumes and odd paths are refused"
+else
+    fail "sibling mount narrowing failed (see assertion above)"
+fi
+
 echo "== scan-stream log/error cleanup: ANSI stripped, git failures classified =="
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
@@ -1651,6 +1949,11 @@ server.spdx_convert_capable = lambda: False
 # about the background refresh, so an "already present" scanner image must not
 # shell out to a real `docker pull` here.
 server.refresh_sibling_image_quietly = lambda *a, **k: None
+_spdx_wanted = []
+def _fake_spdx_mounts(cid, wanted, why=None):
+    _spdx_wanted.append((cid, list(wanted)))
+    return ["--mount", 'type=bind,"source=/h/run","target=%s"' % wanted[0][0]]
+server._sibling_scan_mounts = _fake_spdx_mounts
 
 bom = server.OUTPUT_DIR + "/run_1/run_1_bom.json"
 spdx = server.OUTPUT_DIR + "/run_1/run_1_bom.spdx.json"
@@ -1658,10 +1961,15 @@ rc = server.convert_bom_to_spdx(bom, spdx, True, lambda ln: None)
 args = captured["args"]
 assert rc == 0, rc
 assert args[:3] == ["docker", "run", "--rm"], args
-assert "--volumes-from" in args and "selfcid000000" in args, args
+# The SPDX file's folder writable, the BOM's folder read-only, nothing else
+# of the user's folders, and no --volumes-from.
+assert "--volumes-from" not in args, args
+assert _spdx_wanted[-1] == ("selfcid000000", [(os.path.dirname(spdx), False),
+                                              (os.path.dirname(bom), True)]), _spdx_wanted
+assert args[args.index('type=bind,"source=/h/run","target=%s"' % os.path.dirname(spdx)) - 1] == "--mount", args
 assert "-v" not in args, args              # no host bind mount (breaks on Windows)
 assert args[-4:] == ["/usr/local/lib/sbom/convert-to-spdx.sh", bom, spdx, "--stable"], args
-# The engine socket inherited through --volumes-from is covered.
+# The engine socket path is covered.
 assert "type=bind,source=/dev/null,target=/var/run/docker.sock" in args, args
 assert args[args.index("type=bind,source=/dev/null,target=/var/run/docker.sock") - 1] == "--mount", args
 assert "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "bash", args
@@ -1670,6 +1978,14 @@ assert "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "bash"
 captured.clear()
 server.convert_bom_to_spdx(bom, spdx, False, lambda ln: None)
 assert "--stable" not in captured["args"], captured["args"]
+
+# Mounts that cannot be narrowed: no export container, an error instead.
+captured.clear()
+server._sibling_scan_mounts = lambda cid, wanted, why=None: None
+_slog = []
+assert server.convert_bom_to_spdx(bom, spdx, False, _slog.append) == -1
+assert "args" not in captured, captured
+assert any(ln.startswith("[ERROR] could not limit the SPDX export container") for ln in _slog), _slog
 PY
 then
     pass "SPDX conversion guards paths and dispatches a sibling with a safe argv"
@@ -8430,6 +8746,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8468,6 +8785,7 @@ import server
 assert server._SIBLING_REFRESH_STALL_SECS == 1.0, server._SIBLING_REFRESH_STALL_SECS
 
 server._self_container_id = lambda: "selfcid000000"
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8500,6 +8818,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8530,6 +8849,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8569,6 +8889,7 @@ server._self_container_id = lambda: "selfcid000000"
 server.docker_cli_present = lambda: True
 server.docker_capable = lambda: True
 server.spdx_convert_capable = lambda: False
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 
 bom = server.OUTPUT_DIR + "/run_1/run_1_bom.json"
 spdx = server.OUTPUT_DIR + "/run_1/run_1_bom.spdx.json"

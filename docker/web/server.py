@@ -6642,6 +6642,184 @@ def _path_under(path, base):
     return rp == rb or rp.startswith(rb + os.sep)
 
 
+# The folders of the user's that the launchers mount into this container: the
+# folder the web UI was started from (SRC_DIR), the results folder (/host-output
+# or SBOM_OUTPUT_DIR, often the same host folder), the added scan targets under
+# SCAN_TARGETS_PARENT and any other SBOM_UI_SCAN_ROOTS entry. The same list as
+# entrypoint.sh's SIBLING_SCAN_BASES and SIBLING_SCAN_PARENTS, plus the extra
+# scan roots and any mount inside one of these.
+SCAN_TARGETS_PARENT = "/scan-targets"
+_SIBLING_SOCKET = "/var/run/docker.sock"
+_MOUNTS_TEMPLATE = ('{{range .Mounts}}{{.Type}}{{"\\t"}}{{.Name}}{{"\\t"}}{{.Source}}{{"\\t"}}'
+                    '{{.Destination}}{{"\\t"}}{{.RW}}{{"\\n"}}{{end}}')
+
+
+def _container_mounts(cid):
+    """This container's mounts as (type, name, source, destination, rw) rows,
+    from docker inspect, or None when they cannot be read or a line does not
+    parse. RW is the last field, so a tab or a line break in any path leaves a
+    line with another number of fields, and nothing of the list is trusted."""
+    try:
+        res = subprocess.run(["docker", "inspect", "-f", _MOUNTS_TEMPLATE, cid],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    rows = []
+    for line in res.stdout.split("\n"):
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) != 5 or fields[4] not in ("true", "false"):
+            return None
+        rows.append((fields[0], fields[1], fields[2], fields[3], fields[4] == "true"))
+    return rows
+
+
+def _mount_spec(kind, source, target, readonly):
+    """One --mount value, each path a quoted CSV field so a comma is kept."""
+    return 'type=%s,"source=%s","target=%s"%s' % (kind, source, target,
+                                                  ",readonly" if readonly else "")
+
+
+def _sibling_scan_mounts(self_cid, wanted, why=None):
+    """The --mount flags for a sibling container that leave it, of the user's
+    folders, only the paths in `wanted`, a list of (container path, read_only).
+    Used in place of --volumes-from: every other mount of this container (the
+    guard-state folder, the CA bundle, the Trivy cache, ...) is given again as
+    it is (bind mounts by their host folder, volumes by name; the engine socket
+    is left to the caller), and the user's folders are not given at all. Each
+    wanted path inside one is bound at the same container path from the host
+    folder docker inspect names for that mount, read-only when the mount is or
+    when asked. A wanted path that is a whole user folder gives that mount.
+
+    The rules are entrypoint.sh's sibling_scan_mounts: a path is taken as
+    written (absolute, with no . or .. part, no empty part) and must be an
+    existing folder with no link in it below the mount that holds it, so its
+    real path is that mount's real path joined with the rest. A path outside
+    every user folder must not lead into one. A path in part of a volume (which
+    cannot be bound alone) fails, as do unreadable mounts and a path with a
+    double quote or a line break; so does any other mount of this container
+    with a double quote or a line break in its path, since it cannot be given
+    again as it is. On failure the result is None, and the caller does not
+    start the sibling rather than start it with more. The reason, naming the
+    container path (never the host path), is appended to the list `why`."""
+    def _refuse(reason, path=None):
+        if why is not None:
+            why.append(reason if path is None else "%s: %s" % (
+                reason, path.replace("\n", "\\n").replace("\r", "\\r")))
+        return None
+
+    _mounted_odd = "a mounted path contains a double quote or line break"
+    rows = _container_mounts(self_cid)
+    if rows is None:
+        return _refuse("this container's mounts could not be read (docker inspect)")
+    bases = {os.path.normpath(b) for b in (SRC_DIR, "/host-output", OUTPUT_DIR, SCAN_TARGETS_PARENT)}
+    bases |= {os.path.normpath(r["path"]) for r in EXTRA_SCAN_ROOTS}
+
+    def _user_folder(dst):
+        return any(dst == b or dst.startswith(b.rstrip("/") + "/") for b in bases)
+
+    user, keep = [], []
+    for kind, name, src, dst, rw in rows:
+        if not dst:
+            continue
+        dst = dst.rstrip("/") or "/"
+        if dst == _SIBLING_SOCKET:
+            continue
+        if any(c in dst for c in '"\n\r'):
+            return _refuse(_mounted_odd, dst)
+        if _user_folder(dst):
+            user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw,
+                         "real": os.path.realpath(dst), "whole": None, "binds": []})
+        elif kind == "bind":
+            if not src or any(c in src for c in '"\n\r'):
+                return _refuse(_mounted_odd, dst)
+            keep.append(_mount_spec("bind", src, dst, not rw))
+        elif kind == "volume":
+            if not name or any(c in name for c in '"\n\r'):
+                return _refuse(_mounted_odd, dst)
+            keep.append(_mount_spec("volume", name, dst, not rw))
+        # Any other kind (tmpfs, ...) is not carried by --volumes-from either.
+
+    asked = []
+    for path, readonly in wanted:
+        if not path:
+            continue
+        if any(c in path for c in '"\n\r'):
+            return _refuse("the path contains a double quote or line break", path)
+        if not path.startswith("/"):
+            return _refuse("the path is not absolute", path)
+        if path != "/":
+            path = path.rstrip("/")
+        if re.search(r"/\.\.?/|//", path + "/"):
+            return _refuse("the path has a . or .. or empty part", path)
+        if not os.path.isdir(path):
+            return _refuse("the folder does not exist", path)
+        real = os.path.realpath(path)
+        best = None
+        for m in user:
+            if path == m["dst"] or path.startswith(m["dst"] + "/"):
+                if best is None or len(m["dst"]) > len(best["dst"]):
+                    best = m
+        if best is None:
+            # Outside the user's folders as written: it must not lead into one.
+            if any(real == m["real"] or real.startswith(m["real"].rstrip("/") + "/") for m in user):
+                return _refuse("the path is reached through a link", path)
+            continue
+        asked.append((path, readonly))
+        if path == best["dst"]:
+            if real != best["real"]:
+                return _refuse("the path is reached through a link", path)
+            best["whole"] = readonly if best["whole"] is None else (best["whole"] and readonly)
+            continue
+        rel = path[len(best["dst"]) + 1:]
+        if real != os.path.join(best["real"], rel):
+            return _refuse("the path is reached through a link", path)
+        if best["type"] != "bind" or not best["src"]:
+            return _refuse("the path lies inside a Docker volume", path)
+        if any(c in best["src"] for c in '"\n\r'):
+            return _refuse(_mounted_odd, best["dst"])
+        for b in best["binds"]:
+            if b[0] == path:
+                b[2] = b[2] and readonly
+                break
+        else:
+            best["binds"].append([path, best["src"].rstrip("/") + "/" + rel, readonly])
+
+    out = []
+    for spec in keep:
+        out += ["--mount", spec]
+    for m in user:
+        whole = m["whole"]
+        if whole is None:
+            # A mount inside an asked path: part of what was asked, as this
+            # container sees it.
+            inside = [ro for p, ro in asked if m["dst"].startswith(p.rstrip("/") + "/")]
+            if inside:
+                whole = all(inside)
+        if whole is not None:
+            if m["type"] == "bind" and m["src"] and not any(c in m["src"] for c in '"\n\r'):
+                out += ["--mount", _mount_spec("bind", m["src"], m["dst"], whole or not m["rw"])]
+            elif m["type"] == "volume" and m["name"] and '"' not in m["name"]:
+                out += ["--mount", _mount_spec("volume", m["name"], m["dst"], whole or not m["rw"])]
+            elif m["type"] in ("bind", "volume"):
+                return _refuse(_mounted_odd, m["dst"])
+            else:
+                return _refuse("the folder is not a bind mount or a volume", m["dst"])
+        for target, source, readonly in m["binds"]:
+            out += ["--mount", _mount_spec("bind", source, target, readonly or not m["rw"])]
+    return out
+
+
+def _sibling_input_folder(path):
+    """The folder a sibling is given for an input: the path itself when it is a
+    folder, otherwise the folder that holds the file (an upload's own token
+    folder, or a Yocto document with the archive beside it)."""
+    return path if os.path.isdir(path) else os.path.dirname(path)
+
+
 def _signal_session(sid, sig):
     """Send `sig` to every process in session `sid` (a child started with
     start_new_session=True): its process group, and any group made inside it."""
@@ -6782,12 +6960,14 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     base container just streams the sibling's log and then summarizes the
     artifacts exactly as it does for an in-process scan.
 
-    Sharing is by --volumes-from THIS container, NOT by host-path bind mounts: a
-    host path (e.g. a Windows drive path C:/…) cannot be consumed by the
-    in-container Linux docker CLI (the ':' splits the -v spec), which silently
-    broke firmware/AI on Windows. --volumes-from replays the daemon's already
-    resolved OUTPUT_DIR mount, so both `out_dir` and `upload_file` (both container
-    paths under OUTPUT_DIR) are visible at the same paths on every host OS.
+    The sibling sees files at the same container paths as this container: its
+    mounts are this container's own, read with docker inspect, except that of
+    the user's folders (the start folder, the results folder, the added scan
+    targets) it gets only `out_dir` and its input (_sibling_scan_mounts). Each
+    host folder is the one the engine already resolved, given as a quoted
+    --mount field: a Windows drive path (C:/…) given as a -v spec would be
+    split at its ':' by the in-container Linux docker CLI. When the mounts
+    cannot be narrowed so, the sibling is not started (returns -1).
       out_dir      the run's output dir (HOST_OUTPUT_DIR / -w; == run_out)
       upload_file  the firmware/binary upload or an uploaded/found SBOM, read in
                    place as TARGET_FILE / ANALYZE_SBOM
@@ -6822,11 +7002,11 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         return -1
     # Pin MODE to the exact matched literal (drops the caller's string identity).
     mode = _SIBLING_MODES[_SIBLING_MODES.index(mode)]
-    # Share via --volumes-from THIS container; we need its id.
+    # The sibling gets this container's mounts (_sibling_scan_mounts); we need its id.
     self_cid = _self_container_id()
     if not self_cid:
         on_log("[ui] cannot launch sibling: could not determine this container's id "
-               "for --volumes-from")
+               "to read its mounts")
         return -1
     # out_dir and upload_file are container paths passed into the sibling's -w /
     # HOST_OUTPUT_DIR / TARGET_FILE (never a -v spec, so no ':' split concern; the
@@ -6838,7 +7018,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         return -1
     # The file to analyze is normally an upload, but a Yocto build directory
     # supplies one the scanner found inside an allowed scan root instead. Both
-    # ride --volumes-from at the same path in the sibling, so the guard admits
+    # reach the sibling at the same path (its folder is given to it), so the guard admits
     # either tree and nothing else.
     if upload_file is not None and not (
             _path_under(upload_file, UPLOAD_DIR)
@@ -6847,7 +7027,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                "and every scan root")
         return -1
     # source_root/target_dir are the deep-cve sibling's SOURCE/ROOTFS equivalents
-    # of upload_file: container paths under a mount --volumes-from already shares,
+    # of upload_file: container paths the sibling is given at the same path,
     # never a fresh -v spec. Same containment guard (SRC_DIR, UPLOAD_DIR — a
     # cloned/extracted/copied tree lives there — or any registered scan root).
     if source_root is not None and not (
@@ -6873,6 +7053,25 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             on_log("[ui] refusing to launch sibling: invalid target image reference")
             return -1
         target_image = _m.group(0)
+    # Of the user's folders, the sibling gets only this run's folder and its
+    # input (_sibling_scan_mounts), not the whole folder the UI was started
+    # from, the whole results folder or the added folders. An input it only
+    # reads is read-only; a source tree keeps its mount's mode, since the build
+    # step of a source scan changes it and puts it back.
+    wanted = [(out_dir, False)]
+    if upload_file is not None:
+        wanted.append((_sibling_input_folder(upload_file), True))
+    if source_root is not None:
+        wanted.append((source_root, False))
+    if target_dir is not None:
+        wanted.append((target_dir, True))
+    why = []
+    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
+    if scan_mounts is None:
+        on_log("[ERROR] could not limit the %s container to the scanned input and its "
+               "result folder, so it is not started: %s."
+               % (mode.lower(), why[0] if why else "unknown reason"))
+        return -1
     if model_id is not None:
         _m = _MODEL_RE.fullmatch(model_id)
         if _m is None:
@@ -6909,12 +7108,13 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *(["--label", "%s=%s" % (SIBLING_LABEL_OWNER, sibling_owner())] if sibling_owner() else []),
         *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, safe_name[len("bomlens-sib-"):])]
           if safe_name and safe_name.startswith("bomlens-sib-") and sibling_owner() else []),
-        # Inherit THIS container's mounts (incl. OUTPUT_DIR) instead of bind-mounting a
-        # host path — a Windows drive path cannot be consumed by the in-container CLI.
-        "--volumes-from", self_cid,
+        # This container's mounts, with the user's folders narrowed to the run
+        # folder and the input (_sibling_scan_mounts). Each host folder is the
+        # one docker inspect names, given as a quoted --mount field, so a
+        # Windows drive path is never split at its ':' as a -v spec would be.
+        *scan_mounts,
         # The engine socket only for a mode that uses it. For the others the
-        # socket this container has (which --volumes-from would carry over) is
-        # covered with /dev/null, as for the SPDX export below.
+        # socket path is covered with /dev/null, as for the SPDX export below.
         *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if mode in _SIBLING_ENGINE_MODES
           else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
         "-e", "MODE=%s" % mode,  # mode ∈ _SIBLING_MODES (checked above)
@@ -7018,7 +7218,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             args += ["-e", "BOMLENS_DEEP_LICENSE_ENDED=%s" % _dle.group(0)]
     # Where the cdxgen images come from (a registry mirror) and the network
     # settings: proxy, Trivy's database, EPSS/KEV endpoints, the extra CA bundle
-    # (the file itself reaches the sibling through --volumes-from), and the
+    # (the file itself reaches the sibling with this container's other mounts), and the
     # IMAGE/ROOTFS switch BOMLENS_OS_LICENSES and the ROOTFS/FIRMWARE switch
     # BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES. By name, when set.
     for _k in ("CDXGEN_IMAGE_PREFIX", "CDXGEN_TAG", "CDXGEN_ALLINONE", "CDXGEN_JAVA_IMAGE", "BOMLENS_OS_LICENSES",
@@ -7080,9 +7280,9 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             if re.fullmatch(r"[0-9]{1,6}", _dv):
                 args += ["-e", "%s=%d" % (_dn, int(_dv))]
     if upload_file is not None:
-        # The upload lives under UPLOAD_DIR (inside OUTPUT_DIR), so --volumes-from
-        # already exposes it at this same container path — read it in place, no extra
-        # mount. Contained in UPLOAD_DIR (checked above) and passed as a single argv
+        # The folder that holds the upload (its token folder under UPLOAD_DIR, or
+        # a Yocto document's folder) is given read-only at this same container
+        # path, so it is read in place. Contained in UPLOAD_DIR (checked above) and passed as a single argv
         # value, so an odd upload filename cannot inject a flag or split a mount.
         # FIRMWARE reads it as TARGET_FILE; ANALYZE (deep-cve on an uploaded SBOM)
         # reads it as ANALYZE_SBOM.
@@ -7093,7 +7293,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             if env.get("YOCTO_FROM_BUILD") == "true":
                 args += ["-e", "YOCTO_FROM_BUILD=true"]
                 # The build directory's declaration file, copied into this run
-                # folder (stage_yocto_declaration), which --volumes-from shares.
+                # folder (stage_yocto_declaration), which the sibling is given.
                 # Only that one fixed path and the fixed label are forwarded.
                 staged = os.path.join(out_dir, DECLARED_COPY_NAME)
                 if env.get("DECLARED_COMPONENTS_FILES") == staged and os.path.isfile(staged):
@@ -7102,11 +7302,11 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         else:
             args += ["-e", "TARGET_FILE=%s" % upload_file]
     if source_root is not None:
-        # Read in place via --volumes-from (validated above); mirrors upload_file.
+        # Read in place at the same path (validated above); mirrors upload_file.
         args += ["-e", "SOURCE_ROOT=%s" % source_root]
         # entrypoint.sh's SOURCE case only launches the cdxgen sibling when
         # SOURCE_ROOT_HOST is non-empty — its VALUE is unused there (mounts ride
-        # --volumes-from, not a host path), it is purely the "this tree is under
+        # --volumes-from of this sibling, not a host path), it is purely the "this tree is under
         # a mount we own" signal. Forward the same value this container computed
         # (already in env via extra_env) so the deep-cve sibling exercises the
         # same cdxgen path an in-process SOURCE scan does, instead of silently
@@ -7150,7 +7350,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         if env.get("IDENTIFY_VENDORED") == "true":
             args += ["-e", "IDENTIFY_VENDORED=true"]
             # The endpoint and the line index the server was started with, by name:
-            # the index file is shared by --volumes-from.
+            # the index file reaches the sibling with this container's other mounts.
             for _k in ("SCANOSS_API_URL", "SCANOSS_VERSION_INDEX"):
                 if os.environ.get(_k):
                     args += ["-e", _k]
@@ -7238,10 +7438,10 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
     CLI's --spdx, so both paths produce an identical file.
 
     Runs in-process when this image has syft (the scanner image does). Otherwise
-    the work goes to a SIBLING scanner container, the same --volumes-from pattern
-    run_sibling_scan uses: both paths are container paths under OUTPUT_DIR, so
-    they resolve identically in the sibling without a host bind mount (which a
-    Windows drive path would break). Returns the exit code, -1 if unavailable.
+    the work goes to a SIBLING scanner container, with the same mounts
+    run_sibling_scan gives (_sibling_scan_mounts): of the user's folders only
+    the BOM's folder (read-only) and the SPDX file's folder, at the same
+    container paths. Returns the exit code, -1 if unavailable.
 
     Signing is deliberately not offered here: the UI has no signing toggle at all,
     so an on-demand SPDX is unsigned like every other UI-produced artifact. Use the
@@ -7272,6 +7472,15 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
     if not self_cid:
         on_log("[ui] cannot launch sibling: could not determine this container's id")
         return -1
+    # The SPDX file's folder is written; the BOM's is only read (the same run
+    # folder in practice, which then stays writable).
+    why = []
+    spdx_mounts = _sibling_scan_mounts(self_cid, [(os.path.dirname(spdx_path), False),
+                                                  (os.path.dirname(bom_path), True)], why)
+    if spdx_mounts is None:
+        on_log("[ERROR] could not limit the SPDX export container to the SBOM's folder, so "
+               "the export is not run: %s." % (why[0] if why else "unknown reason"))
+        return -1
     if not _sibling_image_present(image):
         on_log("[ui] pulling %s (one-time download)..." % image)
         _pull_image(image, on_log)
@@ -7282,7 +7491,7 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
         refresh_sibling_image_quietly(image, on_log)
     return _stream_cmd([
         "docker", "run", "--rm",
-        "--volumes-from", self_cid,
+        *spdx_mounts,
         # The engine socket this container has is not handed on: the export
         # does not use it.
         "--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock",
