@@ -1033,7 +1033,7 @@ case "$1" in
       case "$prev" in --name) name="$a" ;; --cidfile) cidf="$a" ;; --entrypoint) img="next" ;; *) [ "$img" = next ] && img="$a" ;; esac
       prev="$a"
     done
-    if grep -qxF "$name" "$d/names" 2>/dev/null; then echo "Conflict. The container name \"/$name\" is already in use" >&2; exit 125; fi
+    if grep -qxF -e "$name" "$d/names" 2>/dev/null; then echo "Conflict. The container name \"/$name\" is already in use" >&2; exit 125; fi
     echo "$name" >> "$d/names"
     if [ -z "${EP_NO_CID:-}" ]; then cid="cid$RANDOM"; echo "$cid" > "$cidf"; echo "$cid $name" >> "$d/cids"; fi
     # The files handed over beside the prep file, as the sibling sees them:
