@@ -6547,6 +6547,11 @@ jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay
 jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
     | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
+# A merge writes each entry with a purl now; these checks are about a merged file
+# whose entries have none (written before that, or by another tool), so the purls
+# are taken out here. The file as it is written follows after them.
+cp "$WORK/lay.json" "$WORK/lay-new.json"
+jq '.components |= map(if any(.properties[]?; .name == "bomlens:layerRoot") then del(.purl) else . end)' "$WORK/lay-new.json" > "$WORK/lay.json"
 rcv_bad=""
 rm -f "$WORK/lay_conformance.json"
 CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
@@ -6570,6 +6575,19 @@ rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$W
 { jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
 [ -z "$rcv_bad" ] && pass "the layer entries of this run's merge need no purl under skt-submission and are listed; on receipt they do" \
     || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
+# A merge that wrote the entries with a purl needs no exemption in the merge or on receipt, and says nothing about one.
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/layn_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/layn" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/layn" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/layn" name-version)" = "pass|true|" ] \
+      && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layn_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+rm -f "$WORK/layne_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/layne" "supplier" >/dev/null 2>&1
+{ [ "$(bsi_row "$WORK/layne" no-generic)" = "pass|true|" ] && [ "$(bsi_row "$WORK/layne" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad merge-rows"
+[ -z "$rcv_bad" ] && pass "layer entries written with a purl and a version pass the purl and name-version rows, in the merge and on receipt" \
+    || fail "layer entries with a purl:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|name-version")) | [.id, .status, .missing]' "$WORK/layn_conformance.json" "$WORK/layne_conformance.json" 2>&1)"
 # The receiver is told: the merge says that a receiver does not leave the
 # entries out (log and row), and on receipt each entry without a purl gets a
 # suggestion that names the cause, in both languages.

@@ -545,6 +545,11 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
                        or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$")))) | not)));
     def layer_root: $fpMode == "received" and .purl == null and ($ENV.MODE // "") == "MERGE"
         and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
+        and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);
+    # The same entry whatever its purl: a merge now writes each one with a purl,
+    # and the layer-empty check still has to find the layer behind it.
+    def layer_mark: $fpMode == "received" and ($ENV.MODE // "") == "MERGE"
+        and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
         and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
 # A received SBOM checked outside the submission profile gets no exemption (see
@@ -658,7 +663,7 @@ cdx_checks() {
     # SBOM that listed none. (A package two layers share keeps the first tag.)
     | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == []) | fp_props(\"bomlens:layer\")[] ]) as \$lr_full
     | ([ .dependencies[]? | select(type == \"object\" and ([ (.dependsOn | arrays | .[]) | select(type != \"string\" or ((\$scanGone[0] // {})[.] | not)) ] | length) > 0) | .ref ]) as \$lr_edges
-    | ([ \$pkg[] | select(layer_root) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
+    | ([ \$pkg[] | select(layer_mark) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
     | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot
     | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or fileless_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
@@ -677,7 +682,7 @@ cdx_checks() {
     # \"identified\" means for a file and the coverage is measured on its own.
     | ([ \$file[] | select((.hashes // []) | length > 0) ] | length) as \$fhash_ok
     | ([ \$file[] | select(((.hashes // []) | length) == 0) | (.name // \"(unnamed)\") ]) as \$miss_fid
-    | ([ \$c[] | select((.purl // \"\") | startswith(\"pkg:generic\")) | select(first_party_exempt | not) | (.name // .purl) ]) as \$generic
+    | ([ \$c[] | select((.purl // \"\") | startswith(\"pkg:generic\")) | select((first_party_exempt or layer_mark) | not) | (.name // .purl) ]) as \$generic
     | ([ \$c[] | (.purl // empty) | select(test(\$purlre) | not) ]) as \$badpurl
     | ([ \$c[] | (.purl // empty) | select(test(\$nsre)) ]) as \$ns_purl
     | ([ \$ns_purl[] | select(test(\$nsnsre) | not) ]) as \$ns_nons
@@ -2116,7 +2121,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
         | ([ (.metadata.properties // [])[]? | select(.name? == "bomlens:scanMode") | .value
              | select(. == "FIRMWARE" or . == "ROOTFS" or . == "BINARY" or . == "YOCTO") ] | first) as $declared_mode
         | (if $fwmode == "true" then $scanmode elif $analyze then ($declared_mode // "") else "" end) as $fw_as
-        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or fileless_exempt or vendor_incomplete or layer_root or ($fw_as != "" and (own_incomplete or declared_generic))) | not)
+        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or fileless_exempt or vendor_incomplete or layer_mark or ($fw_as != "" and (own_incomplete or declared_generic))) | not)
                    | select(((.purl // "") == "") or ((.purl // "") | test("^pkg:(generic|opkg|openwrt|yocto)/"; "i")))
                    | ((.name // "(unnamed)") + "@" + (.version | tostring)) ] as $noup
         # What the generic rows would still fail on once the explained and the

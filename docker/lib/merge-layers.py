@@ -51,6 +51,7 @@ input, not of the product, and is not carried.
 import json
 import os
 import sys
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdx_refs import holders, rewrite  # noqa: E402
@@ -121,8 +122,9 @@ class Refs:
 
 
 class Merge:
-    def __init__(self, meta, product, keys):
+    def __init__(self, meta, product, keys, version=""):
         self.product = product
+        self.version = version
         self.meta = meta
         self.keys = keys
         self.refs = Refs()
@@ -241,9 +243,28 @@ class Merge:
             tags = [{"name": "bomlens:layer", "value": layer}]
             if c is root:
                 tags.append({"name": "bomlens:layerRoot", "value": "true"})
+                tags.extend(self.complete_root(c))
             c["properties"] = (c["properties"] if isinstance(c.get("properties"), list) else []) + tags
         self.components += listed
         self.services += services
+
+    def complete_root(self, root):
+        """Fill the purl and version a layer root lacks, so the merged SBOM
+        passes the purl and version rows of a conformance check of it. What the
+        input states is kept. A missing version is the merge's own version
+        (merge-sbom.sh VERSION), recorded in bomlens:version-source; a missing
+        purl is pkg:generic/<name>@<version>, percent-encoded. Returns the
+        properties that record what was filled."""
+        notes = []
+        if not text(root.get("version")).strip():
+            root["version"] = self.version
+            notes.append({"name": "bomlens:version-source", "value": "merge-version"})
+            sys.stderr.write("[merge] WARN: layer root '%s' has no version; it takes the merge version %s\n"
+                             % (text(root.get("name")), self.version))
+        if not text(root.get("purl")).strip():
+            root["purl"] = "pkg:generic/%s@%s" % (quote(text(root["name"]), safe=""), quote(root["version"], safe=""))
+            notes.append({"name": "bomlens:purl-source", "value": "generated"})
+        return notes
 
     # ------------------------------------------------------------ joining
     def key(self, comp):
@@ -363,7 +384,7 @@ def main(argv):
             json.dump(value, fh, ensure_ascii=False)
 
     meta = load(meta_path)
-    merge = Merge(meta if isinstance(meta, dict) else None, product, load(keys_path))
+    merge = Merge(meta if isinstance(meta, dict) else None, product, load(keys_path), os.environ.get("MERGE_VERSION", ""))
     for i in range(5, len(argv), 4):
         index, layer, base, path = argv[i:i + 4]
         merge.add(index, layer, base == "true", load(path))
