@@ -540,9 +540,11 @@ sibling_state_mounts() {
 # letter case rules and however the two host paths were spelled (a link, a
 # junction, a path left unresolved), and it never covers a folder that only
 # looks like the state folder. The real path (pwd -P) is covered, so the
-# target has no link in it. A whole mount is never covered.
+# target has no link in it. Only a place strictly inside the mount it was
+# found under is covered: never a whole mount, nor a place outside it that a
+# link in the mount leads to.
 sibling_cover_mounts() {
-    local m_src m_dst left suffix cand c_real covered=" "
+    local m_src m_dst m_real left suffix cand c_real covered=" "
     printf '%s\n' --mount "type=bind,source=/dev/null,target=/var/run/docker.sock"
     [ -n "${2:-}" ] && [ -d "$GUARD_STATE_DIR" ] || return 0
     while IFS="$(printf '\t')" read -r m_src m_dst; do
@@ -551,6 +553,7 @@ sibling_cover_mounts() {
         case "$m_dst" in *,*) continue ;; esac
         m_dst="${m_dst%/}"
         [ -d "$m_dst" ] || continue
+        m_real=$(cd "$m_dst" 2>/dev/null && pwd -P) || continue
         left=$(printf '%s' "${2%/}" | tr '\\' '/')
         suffix=""
         while [ -n "$left" ]; do
@@ -562,8 +565,9 @@ sibling_cover_mounts() {
             c_real=$(cd "$cand" 2>/dev/null && pwd -P) || break
             [ "$c_real" -ef "$GUARD_STATE_DIR" ] || break
             case "$c_real" in *,*) break ;; esac
-            # Not a whole mount: covering the scan base would hide it.
-            [ "$c_real" != "$m_dst" ] && [ "$c_real" != "$(cd "$m_dst" 2>/dev/null && pwd -P)" ] || break
+            # Strictly inside this mount: never the mount itself (covering the
+            # scan base would hide it), nor a place a link in it leads to.
+            case "$c_real" in "$m_real"/*) ;; *) break ;; esac
             case "$covered" in *" $c_real "*) ;; *)
                 printf '%s\n' --mount "type=tmpfs,target=$c_real"; covered="$covered$c_real " ;;
             esac

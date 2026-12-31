@@ -3594,6 +3594,15 @@ else
     else
         fail "whole mount covered" "$SL_COVER"
     fi
+    # A link in the scanned folder that leads to the state mount itself: not
+    # covered (a tmpfs over the state mount would clash with it).
+    mkdir -p "$CV/repo" && ln -s "$CV/bs-home" "$CV/repo/.st"
+    SL_COVER="$(sl_cover "$CV/bs-home" "/w/repo\t$CV/repo\n/w/.st\t$CV/bs-home\n" /w/.st)"
+    if ! printf '%s\n' "$SL_COVER" | grep -q '^type=tmpfs'; then
+        pass "a link in the scanned folder to the state mount is not covered"
+    else
+        fail "link to the state mount covered" "$SL_COVER"
+    fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
     else
