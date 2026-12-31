@@ -1028,6 +1028,8 @@ Environment:
   TRUSCA_RELEASE         Ingest release label (default: --version value)
   UI_PORT                With --ui: the port on this computer (default: 8080).
                          If it is busy, pick another: UI_PORT=8081 ./scripts/bomlens.sh --ui
+  BOMLENS_UI_NO_BROWSER  With --ui (and bomlens-ui.bat): set to 1 (or true, yes)
+                         to start the web UI without opening a browser
   EXTERNAL_LOOKUP        With --ui: enable the web UI's CVE/package lookup
                          against OSV.dev (default: true; set false for
                          air-gapped runs)
