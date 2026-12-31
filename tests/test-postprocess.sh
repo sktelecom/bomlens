@@ -2672,6 +2672,49 @@ LCJSON
     diff -q "$WORK/lcf1.json" "$WORK/lcf2.json" >/dev/null 2>&1 \
         && pass "--stable output with licenseConflict is byte-identical across runs" \
         || fail "licenseConflict stamping broke --byte-stable determinism"
+
+    # A dependency nested under another component (a received SBOM, a merge, a
+    # container or firmware layer) gets a verdict like a top-level one, the
+    # gate counts it, and the risk report lists it. An entry that is not an
+    # object does not stop the step.
+    cat > "$WORK/lconf-nested.json" <<'LCNESTED'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "metadata": { "component": { "type": "application", "name": "app", "version": "1.0",
+                               "licenses": [ { "license": { "id": "Apache-2.0" } } ] } },
+  "components": [
+    { "type": "container", "name": "layer", "version": "1",
+      "licenses": [ { "license": { "id": "MIT" } } ], "components": [
+      "not-an-object",
+      { "type": "application", "name": "tool", "version": "2",
+        "licenses": [ { "license": { "id": "MIT" } } ], "components": [
+        { "type": "library", "name": "gpl-nested", "version": "3", "purl": "pkg:maven/x/gpl-nested@3",
+          "licenses": [ { "license": { "id": "GPL-3.0-only" } } ] } ] } ] }
+  ]
+}
+LCNESTED
+    if bash "$LIB/normalize-sbom.sh" "$WORK/lconf-nested.json" >/dev/null 2>&1 \
+       && [ "$(jq -r '[.. | objects | select(.name? == "gpl-nested") | (.properties // [])[] | select(.name == "bomlens:licenseConflict") | .value] | first // "none"' "$WORK/lconf-nested.json")" = incompatible ]; then
+        pass "license conflict: a dependency nested under another component is marked"
+    else
+        fail "nested dependency got no license-conflict verdict" "$(jq -c '.components' "$WORK/lconf-nested.json")"
+    fi
+    mkdir -p "$WORK/lconf-nested-gate"
+    bash "$LIB/evaluate-gate.sh" "$WORK/lconf-nested.json" "$WORK/lconf-nested-gate/g" license-conflict >/dev/null 2>&1
+    if [ "$(awk -F'\t' '$2 == "license-conflict" { print $1 }' "$WORK/lconf-nested-gate/g_gate.result" 2>/dev/null)" = "met" ] \
+       && grep -q "1 component(s) incompatible with Apache-2.0: gpl-nested@3" "$WORK/lconf-nested-gate/g_gate.result"; then
+        pass "license conflict: a nested incompatible dependency meets --fail-on license-conflict"
+    else
+        fail "nested license conflict did not meet the gate" "$(cat "$WORK/lconf-nested-gate/g_gate.result" 2>&1)"
+    fi
+    mkdir -p "$WORK/lconf-nested-risk" && cp "$WORK/lconf-nested.json" "$WORK/lconf-nested-risk/p_bom.json"
+    lc_nested_risk_log=$( cd "$WORK/lconf-nested-risk" && bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+    if grep -qF -- '- `gpl-nested@3`' "$WORK/lconf-nested-risk/p_risk-report.md" 2>/dev/null \
+       && printf '%s\n' "$lc_nested_risk_log" | grep -q "license-conflict incompatible=1"; then
+        pass "license conflict: the risk report lists a nested incompatible dependency"
+    else
+        fail "nested license conflict missing from the risk report" "$lc_nested_risk_log $(grep -A8 -i 'outbound-license' "$WORK/lconf-nested-risk/p_risk-report.md" 2>&1)"
+    fi
 fi
 
 # shard: same unit as the section above

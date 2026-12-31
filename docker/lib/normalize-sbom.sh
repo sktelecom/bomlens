@@ -668,24 +668,34 @@ BUILD_TOOL_FIX='(([ (.components // [])[] | (.purl // "") | select(test("^pkg:(s
 # a documentation aid, not a legal determination.
 # Properties are replaced and appended at a fixed position so re-runs and
 # --byte-stable output stay byte-identical.
+# Components nested in another component (a received SBOM, a merge, a container
+# or firmware layer) are stamped too, at any depth, as enrich-cpe.sh and
+# enrich-malicious.sh walk them: only an array .components is descended into,
+# and a non-object entry is left as it is.
 COMPAT_FILE="$SCRIPT_DIR/license-compat.json"
 if [ -f "$COMPAT_FILE" ]; then
     COMPAT_JSON="$(cat "$COMPAT_FILE")"
 else
     COMPAT_JSON='{}'
 fi
-LICENSE_CONFLICT_FIX='
+LICENSE_CONFLICT_FIX='(
+  def each_conflict_component(f):
+    if type == "array"
+    then map(if type != "object" then .
+             else (f | if (.components | type) == "array" then .components |= each_conflict_component(f) else . end)
+             end)
+    else . end;
   ([ (.metadata.component.licenses // [])[]
      | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // "") as $outbound
   | if $outbound == "" or ($compat.matrix == null) then .
-    else (.components) |= (if type=="array" then map(
+    else (.components) |= each_conflict_component(
       (component_license_conflict($outbound; $compat)) as $c
       | .properties = (((.properties // [])
           | map(select(.name != "bomlens:licenseConflict" and .name != "bomlens:licenseConflict:why")))
           + [{name:"bomlens:licenseConflict", value: $c.verdict},
              {name:"bomlens:licenseConflict:why", value: $c.why}])
-    ) else . end)
-    end'
+    )
+    end)'
 
 if [ "$MODE" = "--stable" ]; then
     # Reproducible build: pin every timestamp (metadata + annotations + tools),
