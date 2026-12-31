@@ -6466,8 +6466,8 @@ _ENGINE_ENV_NAMES = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCK
 # BOMLENS_EXTRA_CA_CERTS. Test fixture switches are never passed.
 _OPERATOR_ENV_PREFIXES = ("ENRICH_", "LICENSE_REGISTRY", "UNPACK_MAX_", "FW_", "CVE_BIN_TOOL_",
                           "AIBOM_VERIFY_MAX_")
-_OPERATOR_ENV_NAMES = ("SOURCE_TREE_MAX", "SBOM_SIZE_CAP_BYTES", "SIGN_SBOM", "COSIGN_KEY",
-                       "COSIGN_PASSWORD", "FETCH_LICENSE", "BINARY_FILE_DEDUP", "CPE_INDEX_SCOPE",
+# COSIGN_KEY and COSIGN_PASSWORD go only to a signing run (run_sibling_scan).
+_OPERATOR_ENV_NAMES = ("SOURCE_TREE_MAX", "SBOM_SIZE_CAP_BYTES", "SIGN_SBOM", "FETCH_LICENSE", "BINARY_FILE_DEDUP", "CPE_INDEX_SCOPE",
                        "AI_RISK_KNOWLEDGE", "HF_ENDPOINT", "BOMLENS_HF_API_BASE",
                        "BOMLENS_NO_COPYRIGHT", "BOMLENS_SKIP_DISK_CHECK")
 # The Docker volume a sibling keeps Trivy's database in when this container has
@@ -6484,29 +6484,56 @@ def engine_reachable():
     return docker_capable() or bool(os.environ.get("DOCKER_HOST", "").strip())
 
 
+# What in_container reads; module values so the contract tests can point them
+# at fixtures. Never from a request.
+_PROC_MOUNTINFO = "/proc/self/mountinfo"
+_PROC1_CGROUP = "/proc/1/cgroup"
+_K8S_SECRETS_DIR = "/var/run/secrets/kubernetes.io"
+# /etc/hostname or /etc/hosts bind-mounted from a runtime's per-container
+# folder: Docker and Podman (containers/<id>/), containerd and CRI-O sandboxes
+# (sandboxes/<id>/), the kubelet (pods/<uid>/etc-hosts).
+_RUNTIME_ETC_ROOT_RE = re.compile(
+    r"containers/[0-9a-f]{64}/|sandboxes/[0-9a-f]{64}/|pods/[0-9a-f-]{36}/etc-hosts")
+
+
+def _mountinfo_rows():
+    """(mount point, root, filesystem type) of each mount of this process, from
+    /proc/self/mountinfo; [] when it cannot be read."""
+    rows = []
+    try:
+        with open(_PROC_MOUNTINFO, encoding="utf-8") as fh:
+            for ln in fh:
+                head, sep, tail = ln.partition(" - ")
+                f = head.split()
+                if len(f) > 4:
+                    rows.append((f[4], f[3], tail.split()[0] if sep and tail.split() else ""))
+    except OSError:
+        pass
+    return rows
+
+
 def in_container():
     """True when this server runs in a container: a marker file (Docker's
-    /.dockerenv, Podman's /run/.containerenv), /etc/hostname or /etc/hosts
-    mounted from an engine's per-container folder (/proc/self/mountinfo; on
-    the host those folders appear only at their own paths), or PID 1 in a
-    docker, containerd, Kubernetes, Podman or LXC cgroup. With
-    SBOM_CONTAINER_MARKERS set, only its files are looked at."""
+    /.dockerenv, Podman's /run/.containerenv), a Kubernetes pod
+    (KUBERNETES_SERVICE_HOST or its service account folder), /etc/hostname or
+    /etc/hosts mounted from a runtime's per-container folder
+    (_RUNTIME_ETC_ROOT_RE; on a host those folders appear only at their own
+    paths), or PID 1 in a docker, containerd, Kubernetes or Podman cgroup. An
+    LXC cgroup alone is not taken: a server run straight in an LXC guest that
+    has its own Docker is a host run. With SBOM_CONTAINER_MARKERS set, only its
+    files are looked at."""
     if any(os.path.exists(p) for p in _CONTAINER_MARKERS):
         return True
     if _CONTAINER_MARKERS_SET:
         return False
+    if os.environ.get("KUBERNETES_SERVICE_HOST") or os.path.isdir(_K8S_SECRETS_DIR):
+        return True
+    for point, root, _fstype in _mountinfo_rows():
+        if point in ("/etc/hostname", "/etc/hosts") and _RUNTIME_ETC_ROOT_RE.search(root):
+            return True
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
-            for ln in fh:
-                f = ln.split()
-                if (len(f) > 4 and f[4] in ("/etc/hostname", "/etc/hosts")
-                        and re.search(r"containers/[0-9a-f]{64}/", f[3])):
-                    return True
-    except OSError:
-        pass
-    try:
-        with open("/proc/1/cgroup", encoding="utf-8") as fh:
-            if re.search(r"docker|containerd|kubepods|libpod|lxc", fh.read()):
+        with open(_PROC1_CGROUP, encoding="utf-8") as fh:
+            if re.search(r"docker|containerd|kubepods|libpod", fh.read()):
                 return True
     except OSError:
         pass
@@ -6563,6 +6590,11 @@ def isolated_scan_sibling(mode, env):
         image = _own_image_ref()
         own = True
         if image is None:
+            if os.environ.get("DOCKER_HOST", "").strip():
+                return None, ("Could not read which image this web UI runs from (docker inspect): "
+                              "the engine DOCKER_HOST names does not hold this container, so the "
+                              "%s scan is not started. Point DOCKER_HOST at the engine this web UI "
+                              "runs on, or unset it." % mode.lower())
             return None, ("Could not read which image this web UI runs from (docker inspect), so "
                           "the %s scan is not started. Restart the web UI. Started without the "
                           "Docker socket, it runs this scan in its own container." % mode.lower())
@@ -6850,6 +6882,43 @@ _MOUNTS_TEMPLATE = ('{{range .Mounts}}{{.Type}}{{"\\t"}}{{.Name}}{{"\\t"}}{{.Sou
                     '{{.Destination}}{{"\\t"}}{{.RW}}{{"\\n"}}{{end}}')
 
 
+def _sibling_file_mount(self_cid, path, why):
+    """How a sibling gets the one file `path` (a signing key): [] when it lies
+    on a mount of this container that is not one of the user's folders (that
+    mount is given as it is), the --mount of that file alone, read-only, when
+    it lies in a bind-mounted user folder, or None with the reason appended to
+    `why`. The path is taken as written: absolute, a regular file, with no
+    link anywhere in it."""
+    def _refuse(reason):
+        why.append(reason)
+        return None
+    if not path.startswith("/") or any(c in path for c in '"\n\r'):
+        return _refuse("not an absolute path without quotes or line breaks")
+    if os.path.realpath(path) != os.path.normpath(path) or os.path.normpath(path) != path:
+        return _refuse("the path is reached through a link or has a . or .. part")
+    if not os.path.isfile(path) or os.path.islink(path):
+        return _refuse("not a regular file")
+    rows = _container_mounts(self_cid)
+    if rows is None:
+        return _refuse("this container's mounts could not be read")
+    bases = {os.path.normpath(b) for b in (SRC_DIR, "/host-output", OUTPUT_DIR, SCAN_TARGETS_PARENT)}
+    bases |= {os.path.normpath(r["path"]) for r in EXTRA_SCAN_ROOTS}
+    best = None
+    for kind, name, src, dst, rw in rows:
+        dst = (dst or "").rstrip("/") or "/"
+        if (dst != "/" and (path == dst or path.startswith(dst + "/"))
+                and (best is None or len(dst) > len(best[3]))):
+            best = (kind, name, src, dst)
+    if best is None:
+        return _refuse("the file is on no mount")
+    kind, _name, src, dst = best
+    if not any(dst == b or dst.startswith(b.rstrip("/") + "/") for b in bases):
+        return [] if kind in ("bind", "volume") else _refuse("the file is on a %s mount" % kind)
+    if kind != "bind" or not src or any(c in src for c in '"\n\r'):
+        return _refuse("the file lies in a folder that is not a plain bind mount")
+    return ["--mount", _mount_spec("bind", src.rstrip("/") + path[len(dst):], path, True)]
+
+
 def _trivy_db_mounted():
     """True when a mount of this container provides Trivy's database: one at
     /trivy-db, or at Trivy's default cache folder ($XDG_CACHE_HOME/trivy, else
@@ -6857,11 +6926,8 @@ def _trivy_db_mounted():
     home = os.environ.get("HOME") or "/root"
     cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(home, ".cache"), "trivy")
     cache = os.path.normpath(cache)
-    try:
-        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
-            points = [f[4] for f in (ln.split() for ln in fh) if len(f) > 4]
-    except OSError:
-        return False
+    # A tmpfs there holds nothing a sibling could share, and is not carried.
+    points = [mp for mp, _root, fstype in _mountinfo_rows() if fstype not in ("tmpfs", "ramfs")]
     for mp in points:
         if mp == "/trivy-db" or mp == cache or mp.startswith(cache + "/"):
             return True
@@ -6871,13 +6937,9 @@ def _trivy_db_mounted():
 
 
 def _mounted_here(path):
-    """True when a mount of this container sits exactly at `path`
-    (/proc/self/mountinfo, whose fifth field is the mount point)."""
-    try:
-        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
-            return any(len(f) > 4 and f[4] == path for f in (ln.split() for ln in fh))
-    except OSError:
-        return False
+    """True when a mount of this container that a sibling is given (not a
+    tmpfs) sits exactly at `path`."""
+    return any(mp == path and fstype not in ("tmpfs", "ramfs") for mp, _root, fstype in _mountinfo_rows())
 
 
 def _container_mounts(cid):
@@ -7324,13 +7386,6 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         wanted.append((target_dir, True))
     if yocto_build_dir is not None:
         wanted.append((yocto_build_dir, True))
-    # A signing key given as a file in one of the user's folders: its folder,
-    # read-only. A key on another mount comes with that mount; a KMS or env://
-    # reference is no file.
-    _cosign_key = os.environ.get("COSIGN_KEY", "")
-    if (_cosign_key.startswith("/") and os.path.isfile(_cosign_key)
-            and any(_path_under(_cosign_key, b) for b in [OUTPUT_DIR, "/host-output"] + ALLOWED_SCAN_ROOTS)):
-        wanted.append((os.path.dirname(_cosign_key), True))
     why = []
     scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
     if scan_mounts is None:
@@ -7338,6 +7393,27 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                "result folder, so it is not started: %s."
                % (mode.lower(), why[0] if why else "unknown reason"))
         return -1
+    # Signing (SIGN_SBOM=true, an operator setting): the key reaches the sibling
+    # only then. A key file in one of the user's folders is bound alone,
+    # read-only; one on another mount comes with that mount; a KMS or env://
+    # reference is passed by name. A key that cannot be given leaves this SBOM
+    # unsigned (the scan's sign step says so), never the scan stopped.
+    sign_args = []
+    if os.environ.get("SIGN_SBOM") == "true":
+        _key = os.environ.get("COSIGN_KEY", "")
+        if _key.startswith("/"):
+            _kwhy = []
+            _km = _sibling_file_mount(self_cid, _key, _kwhy)
+            if _km is None:
+                on_log("[WARN] COSIGN_KEY (%s) cannot be given to the %s container: %s. This SBOM "
+                       "is not signed." % (_key.replace("\n", " "), mode.lower(),
+                                           _kwhy[0] if _kwhy else "unknown reason"))
+            else:
+                sign_args += _km + ["-e", "COSIGN_KEY"]
+        elif _key:
+            sign_args += ["-e", "COSIGN_KEY"]
+        if "COSIGN_KEY" in sign_args and os.environ.get("COSIGN_PASSWORD"):
+            sign_args += ["-e", "COSIGN_PASSWORD"]
     if model_id is not None:
         _m = _MODEL_RE.fullmatch(model_id)
         if _m is None:
@@ -7400,6 +7476,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if mode in _SIBLING_ENGINE_MODES
           else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
         *trivy_cache,
+        *sign_args,
         "-e", "MODE=%s" % mode,  # mode ∈ _SIBLING_MODES (checked above)
         # Tells this run's entrypoint.sh it may sweep known-suffix leftovers of
         # an earlier scan of the same project/version before writing its own

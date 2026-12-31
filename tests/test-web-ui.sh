@@ -1191,6 +1191,8 @@ import os, stat, sys, tempfile
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 work = sys.argv[2]
+real_mounted_here, real_trivy_db_mounted = server._mounted_here, server._trivy_db_mounted
+real_container_mounts = server._container_mounts
 
 # engine_socket_held: an engine to reach (the socket, or DOCKER_HOST with any
 # scheme) and a container. The docker CLI is the caller's check (it stops the
@@ -1270,6 +1272,11 @@ assert sib == {"image": server.AIBOM_IMAGE, "own_image": False, "model_id": "o/m
 server._own_image_ref = lambda: None
 sib, why = server.isolated_scan_sibling("ROOTFS", {"TARGET_DIR": "/scan/root"})
 assert sib is None and "docker inspect" in why and "rootfs" in why, (sib, why)
+assert "DOCKER_HOST" not in why, why
+os.environ["DOCKER_HOST"] = "tcp://10.0.0.5:2375"
+sib, why = server.isolated_scan_sibling("BINARY", {"TARGET_FILE": "/x"})
+assert sib is None and "DOCKER_HOST" in why and "does not hold this container" in why, why
+del os.environ["DOCKER_HOST"]
 assert set(server._ISOLATED_MODES) == {"ROOTFS", "BINARY", "ANALYZE", "FIRMWARE", "AIBOM", "MODELFILE", "AIDECLARE", "DATASET"}
 assert not set(server._ISOLATED_MODES) & set(server._SIBLING_ENGINE_MODES)
 assert set(server._ISOLATED_MODES) <= set(server._SIBLING_MODES)
@@ -1432,32 +1439,134 @@ try:
     a = captured["args"]
     named = [a[i + 1] for i in range(len(a) - 1) if a[i] == "-e"]
     for k in ("ENRICH_EOL", "FW_UNPACK_TIMEOUT", "UNPACK_MAX_KB", "SOURCE_TREE_MAX", "LICENSE_REGISTRY_API",
-              "CVE_BIN_TOOL_MODE", "AIBOM_VERIFY_MAX_FILES", "SBOM_SIZE_CAP_BYTES", "SIGN_SBOM", "COSIGN_PASSWORD"):
+              "CVE_BIN_TOOL_MODE", "AIBOM_VERIFY_MAX_FILES", "SBOM_SIZE_CAP_BYTES", "SIGN_SBOM"):
         assert k in named, (k, named)
-    for k in ("LICENSE_REGISTRY_FIXTURE_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "ENRICH_MALICIOUS"):
+    # The signing password goes only with a key (none is set here).
+    for k in ("LICENSE_REGISTRY_FIXTURE_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "ENRICH_MALICIOUS",
+              "COSIGN_PASSWORD"):
         assert k not in named, (k, named)
     assert "ENRICH_MALICIOUS=false" in named, named
     assert "cosign-secret" not in " ".join(a), a
-    assert a.index("-w") > a.index("COSIGN_PASSWORD"), a
 finally:
     for k in opset:
         os.environ.pop(k, None)
-# A signing key that is a file in one of the user's folders: that folder, read-only.
+# Signing: the key reaches a sibling only when SIGN_SBOM=true. A key file in a
+# user folder is bound alone, read-only (never its folder); one on another
+# mount comes with it; a KMS reference goes by name; a linked key leaves the
+# SBOM unsigned with a warning and the scan still runs.
 keydir = os.path.join(server.OUTPUT_DIR, "keys")
 os.makedirs(keydir, exist_ok=True)
-open(os.path.join(keydir, "cosign.key"), "w").close()
-os.environ["COSIGN_KEY"] = os.path.join(keydir, "cosign.key")
+key = os.path.join(keydir, "cosign.key")
+open(key, "w").close()
+os.symlink(key, os.path.join(keydir, "link.key"))
+otherdir = os.path.join(work, "keys-mount")
+os.makedirs(otherdir, exist_ok=True)
+open(os.path.join(otherdir, "k.key"), "w").close()
+server._container_mounts = lambda cid: [("bind", "", "/h/out", server.OUTPUT_DIR, True),
+                                        ("bind", "", "/h/keys", otherdir, False)]
+keyspec = server._mount_spec("bind", "/h/out/keys/cosign.key", key, True)
+os.environ.update({"COSIGN_KEY": key, "COSIGN_PASSWORD": "cosign-secret"})
 try:
     captured.clear()
     server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
-    assert (keydir, True) in wanted[-1], wanted[-1]
-    assert "COSIGN_KEY" in captured["args"], captured["args"]
+    a = captured["args"]
+    assert "COSIGN_KEY" not in a and "COSIGN_PASSWORD" not in a and keyspec not in a, a
+    assert len(wanted[-1]) == 2, wanted[-1]
+    os.environ["SIGN_SBOM"] = "true"
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    a = captured["args"]
+    assert a[a.index(keyspec) - 1] == "--mount" and a.index(keyspec) < a.index(own), a
+    assert "COSIGN_KEY" in a and "COSIGN_PASSWORD" in a and "cosign-secret" not in " ".join(a), a
+    assert len(wanted[-1]) == 2 and (keydir, True) not in wanted[-1], wanted[-1]
+    assert not any('"target=%s"' % keydir in x for x in a), a
+    for bad in (os.path.join(keydir, "link.key"), os.path.join(keydir, "missing.key"),
+                os.path.join(keydir, "..", "keys", "cosign.key")):
+        os.environ["COSIGN_KEY"] = bad
+        captured.clear()
+        logs = []
+        rc = server.run_sibling_scan(own, "BINARY", run_out, logs.append, upload_file=upfile, own_image=True)
+        a = captured["args"]
+        assert rc == 0 and "COSIGN_KEY" not in a and "COSIGN_PASSWORD" not in a, (bad, a)
+        assert any(ln.startswith("[WARN] COSIGN_KEY") and "not signed" in ln for ln in logs), (bad, logs)
+    os.environ["COSIGN_KEY"] = os.path.join(otherdir, "k.key")
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    a = captured["args"]
+    assert "COSIGN_KEY" in a and not any("k.key" in x for x in a), a
     os.environ["COSIGN_KEY"] = "awskms:///alias/x"
     captured.clear()
     server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
-    assert len(wanted[-1]) == 2 and "COSIGN_KEY" in captured["args"], (wanted[-1], captured["args"])
+    assert "COSIGN_KEY" in captured["args"] and len(wanted[-1]) == 2, (wanted[-1], captured["args"])
 finally:
-    del os.environ["COSIGN_KEY"]
+    for k in ("COSIGN_KEY", "COSIGN_PASSWORD", "SIGN_SBOM"):
+        os.environ.pop(k, None)
+    server._container_mounts = real_container_mounts
+
+# in_container beyond the marker files: a Kubernetes pod, /etc/hostname or
+# /etc/hosts from a runtime's per-container folder, a docker/containerd/
+# kubepods/libpod cgroup. A host's own view of those folders, and an LXC
+# cgroup alone (a server run straight in an LXC guest), are a host run.
+fx = os.path.join(work, "proc-fx")
+os.makedirs(fx, exist_ok=True)
+server._CONTAINER_MARKERS_SET = False
+server._CONTAINER_MARKERS = (os.path.join(fx, "no-marker"),)
+server._K8S_SECRETS_DIR = os.path.join(fx, "no-k8s")
+os.environ.pop("KUBERNETES_SERVICE_HOST", None)
+H = "a" * 64
+def mi(*lines):
+    path = os.path.join(fx, "mountinfo")
+    open(path, "w").write("".join(l + "\n" for l in lines))
+    server._PROC_MOUNTINFO = path
+def cg(text):
+    path = os.path.join(fx, "cgroup")
+    open(path, "w").write(text)
+    server._PROC1_CGROUP = path
+host_mi = ("30 1 8:1 / / rw - ext4 /dev/sda1 rw",
+           "50 30 0:45 / /var/lib/docker/containers/%s/mounts/shm rw - tmpfs shm rw" % H,
+           "51 30 8:1 /var/lib/kubelet/pods/0e3c1f2a-1b2c-4d5e-8f90-123456789abc/etc-hosts /var/lib/x rw - ext4 /dev/sda1 rw")
+mi(*host_mi)
+cg("0::/init.scope\n")
+assert not server.in_container(), "a host is not a container"
+cg("0::/lxc/guest1\n")
+assert not server.in_container(), "an LXC cgroup alone is a host run"
+for root in ("/var/lib/docker/containers/%s/hostname" % H,
+             "/var/lib/containers/storage/overlay-containers/%s/userdata/hostname" % H,
+             "/run/containerd/io.containerd.grpc.v1.cri/sandboxes/%s/hostname" % H):
+    mi(*(host_mi + ("60 30 8:1 %s /etc/hostname rw - ext4 /dev/sda1 rw" % root,)))
+    assert server.in_container(), root
+mi(*(host_mi + ("61 30 8:1 /var/lib/kubelet/pods/0e3c1f2a-1b2c-4d5e-8f90-123456789abc/etc-hosts /etc/hosts rw - ext4 /dev/sda1 rw",)))
+assert server.in_container()
+mi(*host_mi)
+for text in ("0::/system.slice/docker-%s.scope\n" % H, "0::/kubepods/besteffort/pod1\n",
+             "0::/machine.slice/libpod-%s.scope\n" % H):
+    cg(text)
+    assert server.in_container(), text
+cg("0::/init.scope\n")
+os.environ["KUBERNETES_SERVICE_HOST"] = "10.96.0.1"
+assert server.in_container()
+del os.environ["KUBERNETES_SERVICE_HOST"]
+os.makedirs(server._K8S_SECRETS_DIR)
+assert server.in_container()
+os.rmdir(server._K8S_SECRETS_DIR)
+assert not server.in_container()
+
+# A tmpfs at /trivy-cache, /trivy-db or Trivy's cache path is not a cache a
+# sibling gets: the volume is attached instead.
+server._mounted_here, server._trivy_db_mounted = real_mounted_here, real_trivy_db_mounted
+os.environ.pop("TRIVY_CACHE_DIR", None)
+os.environ.pop("XDG_CACHE_HOME", None)
+home = os.environ.get("HOME") or "/root"
+for fstype, carried in (("tmpfs", False), ("ext4", True)):
+    for point in ("/trivy-db", os.path.join(home, ".cache", "trivy")):
+        mi(host_mi[0], "70 30 0:50 / %s rw - %s x rw" % (point, fstype))
+        assert server._trivy_db_mounted() is carried, (point, fstype)
+    mi(host_mi[0], "70 30 0:50 / /trivy-cache rw - %s x rw" % fstype)
+    assert server._mounted_here("/trivy-cache") is carried, fstype
+mi(host_mi[0], "70 30 0:50 / /trivy-cache rw - tmpfs x rw", "71 30 0:51 / /trivy-db rw - tmpfs x rw")
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+assert vol in captured["args"] and "TRIVY_CACHE_DIR=/trivy-cache" in captured["args"], captured["args"]
 PY
 then
     pass "handed-in input scans route to a socketless sibling of the UI's own image (no pull, shared Trivy cache, Yocto manifests)"
