@@ -1531,6 +1531,21 @@ if [ -f "$PROF" ]; then
     [ "$lp" = "1" ] && grep -q "| Proprietary or commercial |" "$WORK/conf_ai-profile.md" \
         && grep -q "1 proprietary)" "$WORK/conf_ai-profile.md" \
         && pass "proprietary flag counted and labelled in the profile" || fail "proprietary flag not surfaced (proprietary=$lp)"
+    # A flag on a component nested under another one counts too, and a non-array
+    # or non-object .components does not break the count.
+    jq '.components += [{type:"library",name:"holder",version:"1",
+          components:[{type:"data",name:"nested-nc",version:"1",licenses:[{license:{id:"CC-BY-NC-4.0"}}],
+            properties:[{name:"bomlens:licenseReview",value:"non-commercial"}],
+            components:[{type:"library",name:"deep-prop",version:"1",
+              properties:[{name:"bomlens:licenseReview",value:"proprietary"}]}, "junk", null]},
+            "junk", 7]},
+        {type:"library",name:"odd1",version:"1",components:"oops"},
+        {type:"library",name:"odd2",version:"1",components:{a:1}}]' \
+       "$WORK/conf_bom.json" > "$WORK/nest_bom.json"
+    cp "$WORK/conf_conformance.json" "$WORK/nest_conformance.json"
+    bash "$LIB/generate-ai-profile.sh" "$WORK/nest" "demo" >/dev/null 2>&1
+    nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest_ai-profile.json" 2>/dev/null)
+    [ "$nt" = "$((lf + 2)),1,$((lp + 1))" ] && pass "nested license-review flags counted at every depth ($nt)" || fail "nested flags: '$nt', expected $((lf + 2)),1,$((lp + 1))"
     xf=$(jq -r '.regulatoryCrosswalk.frameworks | length' "$PROF")
     [ "$xf" -ge 1 ] && pass "profile carries the regulatory crosswalk ($xf framework(s))" || fail "profile lacks the crosswalk"
     grep -q "re-aggregates the conformance and SBOM artifacts" "$WORK/conf_ai-profile.md" && pass "MD states it re-aggregates existing artifacts" || fail "MD lacks the re-aggregation note"

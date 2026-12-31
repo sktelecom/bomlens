@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The AI compliance profile counts `bomlens:licenseReview` flags on components nested under another component, as the notice, the gate and the web UI do. It used to count only top-level components, so `licenseReview.total` and the per-flag counts left out nested ones.
+
 ## [v1.19.6] - 2026-12-31
 
 ### Added

@@ -81,8 +81,12 @@ CONF_RESULT=$(jq -r '.result // "N/A"' "$CONF")
 # --------------------------------------------------------
 LIC='{"total":0,"behavioral":0,"nonCommercial":0,"noDerivatives":0,"proprietary":0,"items":[]}'
 if [ -f "$BOM" ]; then
+    # Components nested under another component count too, as in
+    # normalize-sbom.sh (each_component_any_depth): only an array .components is
+    # descended into and a non-object entry is skipped.
     LIC=$(jq -c '
-      [ .components[]? | objects
+      def all_components: if type == "array" then (.[] | objects | ., (.components | all_components)) else empty end;
+      [ (.components | all_components)
         | ((.properties // [])[]? | select(.name=="bomlens:licenseReview") | .value) as $flag
         | select($flag != null)
         | { name: (.name // "(unnamed)"),
