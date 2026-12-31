@@ -5,14 +5,13 @@
 
 purl_key() drops the qualifiers and the subpath, then applies the case rule of
 the purl type: the type is always lower case, and the namespace and name are
-lowered only for the types whose registry treats them case-insensitively (the
-rest keep their case, so golang github.com/Foo/bar and github.com/foo/bar, or
-two maven artifacts that differ in case, stay two packages). pypi names are
-also normalised (runs of "-", "_" and "." become "-"). A version is lowered, as
-the scanners agree on its case. golang is lowered because Trivy writes Go purls
-in lower case while cdxgen keeps the module's case. Percent-escapes are kept as
-written, only their hex digits go to lower case (so %2F and %2f agree), which
-keeps a key stable when it is applied again to a key.
+lowered only for the types listed below, whose registry treats them
+case-insensitively. golang is among them because Trivy writes Go purls in lower
+case while cdxgen keeps the module's case. The other types keep their case, so
+two maven artifacts that differ in case stay two packages. pypi names are also
+normalized (runs of "-", "_" and "." become "-"). The whole version is lowered,
+as the scanners agree on its case. Percent-escape hex digits go to lower case
+too (so %2F and %2f agree), and the key is stable when applied again to a key.
 This only builds a comparison key; no purl written to an SBOM goes through it.
 """
 import re
@@ -52,10 +51,3 @@ def purl_key(purl):
     key = "pkg:" + ptype + "/" + "/".join(segments)
     return key + "@" + version.lower() if at else key
 
-
-def legacy_key(purl):
-    """The key earlier versions compared by: everything lowered. Used only to
-    find a verdict saved before the type rules, whose purl is entirely lower case."""
-    if not isinstance(purl, str):
-        return ""
-    return purl.split("?", 1)[0].split("#", 1)[0].strip().lower()
