@@ -1028,6 +1028,8 @@ Environment:
   TRUSCA_RELEASE         Ingest release label (default: --version value)
   UI_PORT                With --ui: the port on this computer (default: 8080).
                          If it is busy, pick another: UI_PORT=8081 ./scripts/bomlens.sh --ui
+  BOMLENS_UI_NO_BROWSER  With --ui (and bomlens-ui.bat): set to 1 (or true, yes)
+                         to start the web UI without opening a browser
   EXTERNAL_LOOKUP        With --ui: enable the web UI's CVE/package lookup
                          against OSV.dev (default: true; set false for
                          air-gapped runs)
@@ -1540,13 +1542,30 @@ if [ "$UI_MODE" = "true" ]; then
     # Open the browser once the server answers (the first start can take about a
     # minute while the image is extracted). Without curl or wget, fall back to a
     # fixed short wait. After 120 s with no answer the browser is left alone.
+    # When the server answered, "ready" is written to UI_READY_FILE: a container
+    # that ends with a stop signal after that was stopped, not a failed start.
+    # BOMLENS_UI_NO_BROWSER=1 leaves the browser closed (the check still runs).
+    # UI_CID_FILE is docker run's --cidfile, for stopping the container when
+    # this launcher is stopped.
+    UI_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bomlens-ui.XXXXXX" 2>/dev/null)" || UI_TMP_DIR=""
+    UI_READY_FILE="" UI_CID_FILE=""
+    [ -z "$UI_TMP_DIR" ] || { UI_READY_FILE="$UI_TMP_DIR/ready"; UI_CID_FILE="$UI_TMP_DIR/cid"; }
+    UI_POLL_PID=""
+    trap 'if [ -n "$UI_POLL_PID" ]; then kill "$UI_POLL_PID" 2>/dev/null || true; fi; if [ -n "$UI_TMP_DIR" ]; then rm -rf -- "$UI_TMP_DIR"; fi' EXIT
     (
         UI_URL="http://localhost:${UI_PORT}"
+        ui_open() {
+            case "$(printf %s "${BOMLENS_UI_NO_BROWSER:-}" | tr "[:upper:]" "[:lower:]")" in 1|true|yes) return 0 ;; esac
+            (command -v open >/dev/null 2>&1 && open "$UI_URL") \
+                || (command -v xdg-open >/dev/null 2>&1 && xdg-open "$UI_URL")
+        }
         ui_ready() {
             if command -v curl >/dev/null 2>&1; then curl -fs -o /dev/null --max-time 2 "$UI_URL"
-            elif command -v wget >/dev/null 2>&1; then wget -q -O /dev/null -T 2 "$UI_URL"
-            else sleep 2; return 0; fi
+            else wget -q -O /dev/null -T 2 "$UI_URL"; fi
         }
+        if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+            sleep 2; ui_open; exit 0
+        fi
         n=0
         until ui_ready; do
             n=$((n+1))
@@ -1556,9 +1575,10 @@ if [ "$UI_MODE" = "true" ]; then
             fi
             sleep 1
         done
-        (command -v open >/dev/null 2>&1 && open "$UI_URL") \
-            || (command -v xdg-open >/dev/null 2>&1 && xdg-open "$UI_URL")
+        [ -z "$UI_READY_FILE" ] || echo ready > "$UI_READY_FILE"
+        ui_open
     ) 2>/dev/null &
+    UI_POLL_PID=$!
     # -it only when attached to a terminal: docker refuses -t without one
     # (CI, pipes), and Ctrl+C passthrough is moot there anyway.
     TTY_FLAGS=()
@@ -1629,14 +1649,76 @@ if [ "$UI_MODE" = "true" ]; then
         UI_INDEX_FLAGS=(-v "$(hostpath "$_idx"):/vendored-in/versions.sqlite3:ro" -e SCANOSS_VERSION_INDEX=/vendored-in/versions.sqlite3)
     fi
     ensure_image_fresh "$POSTPROCESS_IMAGE"
-    exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
+    # docker run runs in the background with this terminal as its input (-it
+    # keeps working), and this shell waits for it. A shell waiting on a
+    # foreground command runs no trap until the command ends, so a TERM or HUP
+    # sent to this launcher would end it and leave the UI running. Here the
+    # trap stops the container (docker stop by --cidfile, as a user's docker
+    # stop does) and the wait below sees docker run end. Ctrl+C reaches docker
+    # run from the terminal, which passes it on to the container (with -it, as
+    # a key press); the INT trap only keeps this shell waiting.
+    UI_CID_FLAGS=()
+    [ -z "$UI_CID_FILE" ] || UI_CID_FLAGS=(--cidfile "$(hostpath "$UI_CID_FILE")")
+    UI_DOCKER_PID="" UI_SIGNALED=""
+    ui_stop_on_signal() {
+        UI_SIGNALED="$1"
+        [ -z "$UI_DOCKER_PID" ] || kill -TERM "$UI_DOCKER_PID" 2>/dev/null || true
+        if [ -n "$UI_CID_FILE" ] && [ -s "$UI_CID_FILE" ]; then
+            "${DOCKER_ENV[@]}" docker stop "$(cat "$UI_CID_FILE")" >/dev/null 2>&1 || true
+        fi
+    }
+    trap ':' INT
+    trap 'ui_stop_on_signal TERM' TERM
+    trap 'ui_stop_on_signal HUP' HUP
+    # A background command starts with INT and QUIT ignored. The subshell
+    # resets them (bash 3.2 keeps the ignore, but the docker CLI clears it
+    # itself), so docker run gets Ctrl+C as in the foreground.
+    ( trap - INT QUIT; exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" "${UI_CID_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
         -v "$(hostpath "$UI_BASE")":/src -v "$(hostpath "$UI_OUT")":/host-output \
         "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${ORIGIN_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
         "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" "${UI_INDEX_FLAGS[@]}" \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -e MODE=UI -e UI_PORT=8080 -e BOMLENS_HOST_UI_PORT="$UI_PORT" -e SBOM_UI_HOST_DIR="$(hostpath "$UI_BASE")" -e SBOM_UI_OUTPUT_HOST_DIR="$(hostpath "$UI_OUT")" \
         -e SBOM_UI_SCAN_ROOTS="$SCAN_ROOTS" -e EXTERNAL_LOOKUP="$EXTERNAL_LOOKUP" \
-        "$POSTPROCESS_IMAGE"
+        "$POSTPROCESS_IMAGE" ) <&0 &
+    UI_DOCKER_PID=$!
+    # wait returns early when a trapped signal arrives, with docker run still
+    # running: wait again until it has ended, and keep its exit code.
+    while :; do
+        UI_RC=0
+        wait "$UI_DOCKER_PID" 2>/dev/null || UI_RC=$?
+        kill -0 "$UI_DOCKER_PID" 2>/dev/null || break
+    done
+    # A trap can collect the exit status while wait is interrupted; bash
+    # keeps it for this pid, so one more wait reads the real code.
+    UI_RC=0
+    wait "$UI_DOCKER_PID" 2>/dev/null || UI_RC=$?
+    trap - INT TERM HUP
+    if [ -n "$UI_SIGNALED" ]; then
+        # After a hangup the terminal, or the reader of a pipe, may be gone:
+        # the write must not end the launcher with a different code.
+        trap '' PIPE
+        echo "BomLens has stopped." 2>/dev/null || true
+        if [ "$UI_SIGNALED" = "HUP" ]; then exit 129; fi
+        exit 143
+    fi
+    UI_WAS_READY="false"
+    if [ -n "$UI_READY_FILE" ] && [ -s "$UI_READY_FILE" ]; then UI_WAS_READY="true"; fi
+    # 130 is Ctrl+C, 143 is SIGTERM and 137 is the SIGKILL docker stop sends
+    # when the server does not end on SIGTERM. After the UI answered, each of
+    # these is a normal stop. Ctrl+C before that ends the start. Bash and
+    # bomlens-ui.bat decide the same way.
+    case "$UI_RC" in
+        0) echo "BomLens has stopped."; exit 0 ;;
+        130|137|143)
+            if [ "$UI_WAS_READY" = "true" ]; then echo "BomLens has stopped."; exit 0; fi ;;
+    esac
+    if [ "$UI_RC" -eq 130 ]; then
+        echo "BomLens UI start was interrupted." >&2
+        exit 130
+    fi
+    log_error "The UI container did not start correctly (exit code: $UI_RC)."
+    exit "$UI_RC"
 fi
 [ "${#UI_MOUNTS[@]}" -eq 0 ] || { log_error "--mount requires --ui."; exit 1; }
 
