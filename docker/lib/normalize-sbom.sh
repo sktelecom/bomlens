@@ -584,10 +584,11 @@ esac
 # cdx:license:* properties describing the unidentified state are dropped, same
 # as the name-alias promotion drops them.
 NORMALIZE_DEF="$(cat "$SCRIPT_DIR/spdx-normalize.jq")"
-# The license steps below (LICENSE_FIX, LICENSE_CLASS_FIX, LICENSE_CONFLICT_FIX)
-# read every component at any depth: a component nested under another one (a
-# received SBOM, a merge, a container or firmware layer) has its license
-# normalized, classified and judged like a top-level one, as enrich-cpe.sh and
+# The license steps below (LICENSE_FIX, LICENSE_REVIEW_FIX, LICENSE_CLASS_FIX,
+# LICENSE_CONFLICT_FIX) read every component at any depth: a component nested
+# under another one (a received SBOM, a merge, a container or firmware layer)
+# has its license normalized, flagged for review, classified and judged like a
+# top-level one, as enrich-cpe.sh and
 # enrich-malicious.sh walk components. Only an array .components is descended
 # into, and a non-object entry is left as it is.
 EACH_COMPONENT_DEF='def each_component_any_depth(f):
@@ -630,14 +631,14 @@ LICENSE_FIX='(.components) |= each_component_any_depth(
 # LICENSE_FIX so normalized .license.id is in place; permissive/copyleft are not
 # flagged (license_flag returns "" → no property added).
 LICENSE_FLAGS_DEF="$(cat "$SCRIPT_DIR/license-flags.jq")"
-LICENSE_REVIEW_FIX='(.components) |= (if type=="array" then map(
+LICENSE_REVIEW_FIX='(.components) |= each_component_any_depth(
   ([ (.licenses // [])[] | (.license.id // .license.name // .expression // "") | license_flag(.) ]
     | map(select(. != "")) | (.[0] // "")) as $flag
   | if $flag != "" then
       .properties = (((.properties // []) | map(select(.name != "bomlens:licenseReview")))
         + [{name:"bomlens:licenseReview", value:$flag}])
     else . end
-) else . end)'
+)'
 
 # Stamp every component with its copyleft-strength class as a
 # bomlens:licenseClass property (network-copyleft / strong-copyleft /

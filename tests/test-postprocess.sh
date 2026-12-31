@@ -2738,6 +2738,28 @@ LCNAME
     else
         fail "nested license name not normalized before the verdict" "$(jq -c '[.. | objects | select(.name? == "gpl-by-name")]' "$WORK/lconf-nested-name.json")"
     fi
+
+    # A nested component whose license needs a person to review it (here a
+    # non-commercial one) gets the bomlens:licenseReview flag next to its
+    # class, as a top-level one does.
+    cat > "$WORK/lconf-nested-review.json" <<'LCREVIEW'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "components": [
+    { "type": "container", "name": "layer", "version": "1", "components": [
+      { "type": "application", "name": "tool", "version": "2", "components": [
+        { "type": "library", "name": "nc-nested", "version": "5", "purl": "pkg:generic/nc-nested@5",
+          "licenses": [ { "license": { "id": "CC-BY-NC-4.0" } } ] } ] } ] }
+  ]
+}
+LCREVIEW
+    if bash "$LIB/normalize-sbom.sh" "$WORK/lconf-nested-review.json" >/dev/null 2>&1 \
+       && [ "$(jq -r '[.. | objects | select(.name? == "nc-nested") | (.properties // [])[] | select(.name == "bomlens:licenseReview") | .value] | first // "none"' "$WORK/lconf-nested-review.json")" = non-commercial ] \
+       && [ "$(jq -r '[.. | objects | select(.name? == "nc-nested") | (.properties // [])[] | select(.name == "bomlens:licenseClass") | .value] | length' "$WORK/lconf-nested-review.json")" = 1 ]; then
+        pass "license review: a nested component with a non-commercial license gets the review flag and a class"
+    else
+        fail "nested component got no license review flag" "$(jq -c '[.. | objects | select(.name? == "nc-nested")]' "$WORK/lconf-nested-review.json")"
+    fi
 fi
 
 # shard: same unit as the section above
