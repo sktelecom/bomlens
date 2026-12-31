@@ -68,13 +68,28 @@ test("long lines wrap by default; scrolling sideways keeps one line a row and th
   expect(wide.scroll).toBeGreaterThan(wide.client + 100);
   // The box is the one thing that scrolls, and the arrow keys move it.
   await box.focus();
+  // Keyboard scrolling is animated, so each step is read only once the offset has stopped moving.
+  const settled = async () => {
+    let last = -1;
+    await expect
+      .poll(async () => {
+        const now = await box.evaluate((el) => el.scrollLeft);
+        const still = now === last;
+        last = now;
+        return still;
+      }, { message: "the sideways scroll offset settles" })
+      .toBe(true);
+    return box.evaluate((el) => el.scrollLeft);
+  };
+  const start = await settled();
   await page.keyboard.press("ArrowRight");
-  await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
-  const one = await box.evaluate((el) => el.scrollLeft);
+  await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBeGreaterThan(start);
+  const one = await settled();
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBeGreaterThan(one);
+  const two = await settled();
   await page.keyboard.press("ArrowLeft");
-  await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBeLessThan(one * 2);
+  await expect.poll(() => box.evaluate((el) => el.scrollLeft)).toBeLessThan(two);
   // Back to wrapping leaves no offset behind.
   await box.evaluate((el) => (el.scrollLeft = 500));
   await compare(page).getByRole("button", { name: "Wrap lines" }).click();
