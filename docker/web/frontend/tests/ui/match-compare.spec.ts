@@ -77,7 +77,7 @@ test("long lines wrap by default; scrolling sideways keeps one line a row and th
         const still = now === last;
         last = now;
         return still;
-      })
+      }, { message: "the sideways scroll offset settles" })
       .toBe(true);
     return box.evaluate((el) => el.scrollLeft);
   };
