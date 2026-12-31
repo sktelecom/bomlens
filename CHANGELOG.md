@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- AI model risk assessment now covers models nested inside other components, at any depth, and the AI profile lists them.
+
 ## [v1.19.7] - 2026-12-31
 
 ### Fixed

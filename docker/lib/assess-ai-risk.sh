@@ -42,12 +42,29 @@ if [ ! -f "$KB" ]; then
     exit 0
 fi
 
+# Components nested inside other components, at any depth, are judged like the
+# top-level ones (a received SBOM, a merge, a container or firmware layer):
+# `kids` are the object entries of a components array, `deep` their descendants.
+# Only an array .components is descended into, and a non-object entry is skipped,
+# so a malformed received SBOM cannot stop the run.
+WALK='def kids: (.components | arrays | .[] | objects);
+      def deep: kids | ., deep;
+      # The roots (metadata.component, components[]) as listed before, then each
+      # nested component whose bom-ref, purl or name@version no earlier entry
+      # has, so a model present both at the top level and nested counts once.
+      def ckey: (.["bom-ref"] // .purl // ((.name // "") + "@" + (.version // "")));
+      def candidates:
+        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $top
+        | reduce (($top[] | deep), empty) as $n
+            ($top; ($n | ckey) as $k | if any(.[]; ckey == $k) then . else . + [$n] end);
+      '
+
 # Self-gate: only an SBOM that carries a model or a collected dataset gets
 # assessed, so ANALYZE over a plain dependency SBOM is a clean no-op. A dataset
 # qualifies on the marker the collectors stamp, not on its type alone: `data` is
 # a general CycloneDX type, and judging one this pipeline never fetched would be
 # a verdict on a component nobody here resolved.
-if ! jq -e '([.metadata | objects | .component | objects] + [.components[]? | objects])
+if ! jq -e "$WALK"'candidates
             | map(select((.type == "machine-learning-model"
                           and ((any(.properties[]?; .name == "bomlens:ai:usage") | not)
                                or any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface")))
@@ -74,7 +91,7 @@ esac
 case "${REPORT_LANG:-en}" in ko) LANG_TAG="ko" ;; *) LANG_TAG="en" ;; esac
 
 TMP=$(mktemp)
-jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
+jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
   $kb[0].licenseTerms as $terms
   | $kb[0].datasetTagSignals as $dsig
 
@@ -287,7 +304,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
   # the links are not guessed. datasets_axis($ref) is called per model below.
   # A dataset scanned on its own is the document root (metadata.component);
   # it is judged with its sources the same way as one a model card names.
-  ( [ ([ .metadata | objects | .component | objects ] + [ .components[]? | objects ])[]
+  ( [ ([ .metadata | objects | .component | objects ] + [ .components[]? | objects | ., deep ])[]
       | select(.type == "data")
       | { key: (.["bom-ref"] // .name // ""),
           value: ({ name: (.name // "(unnamed)"),
@@ -472,14 +489,21 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" '
           ])
       else . end;
 
-  (.components) |= (if type == "array" then map(if type == "object" then assess_component else . end) else . end)
+  def each_component_any_depth(f):
+    if type == "array"
+    then map(if type != "object" then .
+             else (f | if (.components | type) == "array" then .components |= each_component_any_depth(f) else . end)
+             end)
+    else . end;
+
+  (.components) |= each_component_any_depth(assess_component)
   | (if ((.metadata? // {}) | type) == "object" and ((.metadata.component? // null) | type) == "object"
-     then .metadata.component |= assess_component else . end)
+     then .metadata.component |= ([.] | each_component_any_depth(assess_component) | .[0]) else . end)
 ' "$SBOM" > "$TMP"
 mv "$TMP" "$SBOM"
 
-COUNTS=$(jq -r '
-  [ ([.metadata | objects | .component | objects] + [.components[]? | objects])[]
+COUNTS=$(jq -r "$WALK"'
+  [ candidates[]
     | select(.type=="machine-learning-model" or .type=="data")
     | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
   | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$SBOM")

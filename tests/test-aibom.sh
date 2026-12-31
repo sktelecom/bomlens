@@ -822,6 +822,37 @@ bash "$LIB/assess-ai-risk.sh" "$WORK/solo.json" >/dev/null 2>&1
 soloax=$(jq -r '.components[]|select(.name=="solo")|.properties[]|select(.name=="bomlens:assessment:axes")|.value' "$WORK/solo.json")
 case "$soloax" in *datasets*) fail "a model with no dataset edge got a guessed datasets axis" "$soloax" ;; *) pass "no dataset edge -> no datasets axis (not guessed)" ;; esac
 
+echo "== models nested inside other components are assessed =="
+# A model one and two levels down (a received SBOM, a merge, a layer) is judged
+# like a top-level one; a model listed both at the top level and nested is
+# counted once; a malformed nested components value or entry does not stop the run.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",metadata:{component:{name:"m",version:"1"}},
+  components:[
+    {type:"machine-learning-model","bom-ref":"top",name:"top-model",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"library","bom-ref":"layer",name:"layer",components:[
+      {type:"machine-learning-model","bom-ref":"n1",name:"nested-one",licenses:[{license:{id:"Apache-2.0"}}]},
+      {type:"library","bom-ref":"inner",name:"inner",components:[
+        {type:"machine-learning-model","bom-ref":"n2",name:"nested-two",licenses:[{license:{id:"Apache-2.0"}}]}]},
+      {type:"machine-learning-model","bom-ref":"top",name:"top-model",licenses:[{license:{id:"Apache-2.0"}}]},
+      "junk", null, 7]},
+    {type:"library",name:"bad-field",components:{type:"machine-learning-model",name:"ignored"}},
+    {type:"library",name:"bad-string",components:"nope"}]}' > "$WORK/nest_bom.json"
+nest_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/nest_bom.json" 2>&1); nest_rc=$?
+[ "$nest_rc" -eq 0 ] && pass "nested and malformed components do not stop the assessment" || fail "assess exited $nest_rc on nested/malformed components" "$nest_out"
+nprop() { jq -r --arg n "$1" '[.. | objects | select(.type=="machine-learning-model" and .name==$n)][0] | .properties[]? | select(.name=="bomlens:assessment:overall") | .value' "$WORK/nest_bom.json"; }
+[ "$(nprop top-model)" = "ok" ] && pass "top-level model is still assessed" || fail "top-model overall='$(nprop top-model)'"
+[ "$(nprop nested-one)" = "ok" ] && pass "a model nested one level deep is assessed" || fail "nested-one overall='$(nprop nested-one)', expected ok"
+[ "$(nprop nested-two)" = "ok" ] && pass "a model nested two levels deep is assessed" || fail "nested-two overall='$(nprop nested-two)', expected ok"
+dupn=$(jq '[.. | objects | select(.["bom-ref"]=="top") | .properties[]? | select(.name=="bomlens:assessment:overall")] | length' "$WORK/nest_bom.json")
+[ "$dupn" = "2" ] && pass "the top-level and nested copies of a model are each stamped once" || fail "duplicate stamped entries=$dupn, expected 2"
+[ "$(jq -c '.components[2].components' "$WORK/nest_bom.json")" = '{"type":"machine-learning-model","name":"ignored"}' ] \
+    && pass "a components value that is not an array is left as it was" || fail "malformed components value was changed"
+case "$nest_out" in *"ok=3"*) pass "the log counts the shared model once" ;; *) fail "stamp counts do not count the duplicate once" "$nest_out" ;; esac
+printf '{"project":"n","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/nest_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
+nm=$(jq -r '[.riskAssessment.models[].name] | sort | join(",")' "$WORK/nest_ai-profile.json")
+[ "$nm" = "nested-one,nested-two,top-model" ] && pass "the AI profile lists nested models once each" || fail "profile models='$nm'"
+
 echo "== the AI profile does not let a license string inject markdown =="
 # The per-model reason bullet embeds a component-supplied license string from
 # an untrusted SBOM. Newlines + markdown in a license name must be flattened,
