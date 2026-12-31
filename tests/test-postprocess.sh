@@ -18721,6 +18721,7 @@ ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/dup-mod-bom.json" "$VEXDIR/dup-mod-ve
         "$VEXDIR/dup-mod-export.json" >/dev/null \
     && pass "a ref export-vex makes up does not equal a bom-ref nested in the root" \
     || fail "made-up ref vs root module (rc=$erc): $ev" "$(cat "$VEXDIR/dup-mod-export.json" 2>/dev/null)"
+# shard: same unit as the section above
 echo "== purl comparison key: case rules follow the purl type, in the VEX scripts =="
 PK=$(LIB="$LIB" python3 - <<'PY'
 import importlib.util, os, sys
