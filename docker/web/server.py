@@ -6228,7 +6228,7 @@ def wait_for_source_lock(host_path, emit, cancelled, poll_seconds=1.0):
                 emit("[INFO]   If no command-line scan of this folder is running, one that was "
                      "stopped outright left its lock: the next command-line scan of the folder "
                      "clears it, or remove %s.lock from the BomLens guard state folder "
-                     "(bomlens/guard)." % key)
+                     "(bomlens/scan-guard)." % key)
             said = True
         if cancelled():
             return SOURCE_LOCK_CANCELLED

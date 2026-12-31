@@ -13070,10 +13070,10 @@ echo 2 > "$LEG/state/g1/names.version"
 # Odd list entries: a name with a newline, entries that leave the tree, and a
 # folder or file swapped for a link to outside during the scan.
 GE="$GUARD_ROOT/entries"; mkdir -p "$GE/src/link" "$GE/outside" "$GE/state/g1"
-ge_run() {  # ge_run DIR 'commands during the scan'
+ge_run() {  # ge_run DIR 'commands during the scan'; the log goes to $GE/run.log
     ( cd "$1" && SRC="$1" OUT="$GE/none_bom.json" sh -c '
-        log() { :; }; opted_out() { return 1; }; . "$1"
-        guard_snapshot; eval "$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$2" ) >/dev/null 2>&1
+        log() { echo "[build-prep] $*"; }; opted_out() { return 1; }; . "$1"
+        guard_snapshot; eval "$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$2" ) > "$GE/run.log" 2>&1
 }
 printf 'mine\n' > "$GE/src/keep.txt"
 printf 'module example.com/l\n' > "$GE/src/link/go.mod"
@@ -13087,6 +13087,9 @@ ge_run "$GE/src" 'mkdir "keep.txt
 [ -f "$GE/src/keep.txt" ] \
     && pass "a new path whose name holds a newline does not make the guard remove another file" \
     || fail "a newline in a name led the guard to remove keep.txt"
+grep -q 'WARN: 1 path(s) in the source tree were left as they are' "$GE/run.log" \
+    && pass "a path left as it is because of a line break in its name is counted in one warning" \
+    || fail "no warning for the path with a line break" "$(cat "$GE/run.log")"
 rm -rf "$GE/src/keep.txt
 ."
 # A folder swapped for a link to outside: the file it held is not put back
@@ -13107,11 +13110,26 @@ mkdir -p "$GE/state/g1/outside" "$GE/state/g1/tree$GE/outside"
 printf 'evil\n' > "$GE/state/g1/outside/go.mod"; printf 'evil\n' > "$GE/state/g1/tree$GE/outside/go.mod"
 printf './../outside/go.mod\n%s\n../outside/go.mod\n./link/../../outside/go.mod\n' "$GE/outside/go.mod" > "$GE/state/g1/files.before"
 printf './../outside\n' > "$GE/state/g1/dirs.before"; echo 6 > "$GE/state/g1/names.version"
+printf './go.mod/\n' >> "$GE/state/g1/files.before"
 ( cd "$GE/src" && SRC="$GE/src" OUT="$GE/none_bom.json" \
-    sh -c 'log() { :; }; . "$1"; GUARD_DIR="$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$GE/state/g1" >/dev/null 2>&1 )
+    sh -c 'log() { echo "[build-prep] $*"; }; . "$1"; GUARD_DIR="$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$GE/state/g1" > "$GE/run.log" 2>&1 )
 [ "$(cat "$GE/outside/go.mod")" = outside ] && [ -f "$GE/outside/other.txt" ] \
     && pass "snapshot entries that are absolute or hold .. are skipped" \
     || fail "a snapshot entry outside the tree was restored" "$(cat "$GE/outside/go.mod")"
+grep -q 'WARN: 5 path(s) in the source tree were left as they are' "$GE/run.log" \
+    && pass "the skipped snapshot entries are counted in one warning" \
+    || fail "skipped entries not counted" "$(cat "$GE/run.log")"
+# Saved copies in tree/ that are links: not followed, counted.
+printf 'module example.com/r\n' > "$GE/src/go.mod"; printf 'module example.com/l\n' > "$GE/src/link/go.mod"
+mkdir -p "$GE/state/g2/tree"; printf 'secret\n' > "$GE/outside/secret.txt"
+ln -s "$GE/outside/secret.txt" "$GE/state/g2/tree/go.mod"; ln -s "$GE/outside" "$GE/state/g2/tree/link"
+printf './go.mod\n./link/go.mod\n' > "$GE/state/g2/files.before"; : > "$GE/state/g2/dirs.before"; echo 6 > "$GE/state/g2/names.version"
+( cd "$GE/src" && SRC="$GE/src" OUT="$GE/none_bom.json" \
+    sh -c 'log() { echo "[build-prep] $*"; }; . "$1"; GUARD_DIR="$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$GE/state/g2" > "$GE/run.log" 2>&1 )
+[ "$(cat "$GE/src/go.mod")" = "module example.com/r" ] && [ "$(cat "$GE/src/link/go.mod")" = "module example.com/l" ] \
+    && grep -q 'WARN: 2 saved file(s) in the source-tree snapshot were not regular files' "$GE/run.log" \
+    && pass "a link among the saved copies is not followed, and is counted" \
+    || fail "a link in the snapshot's tree/ was followed" "$(cat "$GE/src/go.mod" "$GE/src/link/go.mod" "$GE/run.log")"
 [ -f "$GUARD_ROOT/src/keepdir/file.txt" ] \
     && pass "a directory that existed before the scan is untouched" \
     || fail "the guard deleted a pre-existing directory"
@@ -13355,7 +13373,7 @@ for _gs_script in "$ROOT_DIR/scripts/bomlens.sh" "$ROOT_DIR/docker/entrypoint.sh
     sed -n '/^drop_unused_guard_state() {/,/^}/p' "$_gs_script" > "$STALE/drop.sh"
     rm -rf "$STALE/hs"; mkdir -p "$STALE/hs/a" "$STALE/hs/b" "$STALE/hs/c"
     printf 'me\n' > "$STALE/hs/a/owner"
-    printf 'me\n' > "$STALE/hs/b/owner"; : > "$STALE/hs/b/files.before"
+    mkdir -p "$STALE/hs/b/snap"; printf 'me\n' > "$STALE/hs/b/owner"; : > "$STALE/hs/b/snap/files.before"
     printf 'other\n' > "$STALE/hs/c/owner"
     for _gs_id in a b c; do
         GUARD_STATE_DIR="$STALE/hs" GUARD_ID="$_gs_id" bash -c '. "$1"; drop_unused_guard_state me' _ "$STALE/drop.sh"

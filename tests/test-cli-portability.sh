@@ -210,13 +210,14 @@ case "$1" in
         done
         exit 0 ;;
     run)
-        shift; name=""; app=""; state=""; out=""; src=""; hout=""; gid=""; ronly=""; prev=""; bom=""
+        shift; name=""; app=""; state=""; snap=""; out=""; src=""; hout=""; gid=""; ronly=""; prev=""; bom=""
         for a in "$@"; do
             a="${a%\"}"; a="${a#\"}"
             [ "$prev" != "--name" ] || name="$a"
             case "$a" in
                 *:/app) app="${a%:/app}" ;;
                 *:/bomlens-state) state="${a%:/bomlens-state}" ;;
+                *:/bomlens-state/*) snap="${a%%:/bomlens-state/*}" ;;
                 *:/out) out="${a%:/out}" ;;
                 *:/src) src="${a%:/src}" ;;
                 *:/host-output) hout="${a%:/host-output}" ;;
@@ -232,14 +233,33 @@ case "$1" in
             {
                 echo 'log() { echo "[build-prep] $*"; }'
                 echo 'opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }'
-                for fn in guard_entry_ok guard_paths guard_snapshot guard_git_tracked guard_restore; do
+                for fn in guard_entry_ok guard_put_back guard_saved_ok guard_paths_out guard_paths guard_snapshot guard_git_tracked guard_restore; do
                     awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) +\\{" { i = 1 } i { print } i && $0 == "}" { exit }' "${STUB_BUILD_PREP:?}"
                 done
             } > "$drv"
+            # A folder mounted at /bomlens-state/<id> (only that scan's own
+            # snapshot folder) is modelled as a private root holding a link
+            # to it; removing the link stands for emptying the mount.
+            mroot=""
+            if [ -n "$snap" ] && [ -n "$gid" ]; then
+                mroot="$S/mnt.$$"; mkdir -p "$mroot"; ln -s "$snap" "$mroot/$gid"; state="$mroot"
+            fi
             (
                 . "$drv"
                 GUARD_DIR=""; GUARD_NOEXEC=""; GUARD_NAMES_VERSION=5
                 GUARD_STATE_ROOT="${state:-/nonexistent}"; BOMLENS_GUARD_ID="$gid"; SRC="$app"; OUT=/out/x
+                # STUB_PLANT=<folder>: the build writes a record for another
+                # folder into whatever is mounted at /bomlens-state.
+                if [ -n "${STUB_PLANT:-}" ] && [ -z "$ronly" ] && [ -d "$GUARD_STATE_ROOT" ]; then
+                    pk=$(printf '%s' "$STUB_PLANT" | { sha256sum 2>/dev/null || shasum -a 256; } | awk '{print $1}')
+                    mkdir -p "$GUARD_STATE_ROOT/$pk/tree"
+                    echo bomlens-scan-ghost > "$GUARD_STATE_ROOT/$pk/owner"; echo "$STUB_PLANT" > "$GUARD_STATE_ROOT/$pk/path"
+                    echo img > "$GUARD_STATE_ROOT/$pk/image"; echo 5 > "$GUARD_STATE_ROOT/$pk/names.version"
+                    : > "$GUARD_STATE_ROOT/$pk/files.before"; : > "$GUARD_STATE_ROOT/$pk/dirs.before"
+                    mkdir -p "$GUARD_STATE_ROOT/$pk/snap/tree"
+                    echo 5 > "$GUARD_STATE_ROOT/$pk/snap/names.version"
+                    : > "$GUARD_STATE_ROOT/$pk/snap/files.before"; : > "$GUARD_STATE_ROOT/$pk/snap/dirs.before"
+                fi
                 cd "$app" || exit 1
                 if [ -n "$ronly" ]; then
                     GUARD_DIR="$GUARD_STATE_ROOT/$BOMLENS_GUARD_ID"
@@ -252,6 +272,10 @@ case "$1" in
                 [ -z "$bom" ] || printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$out/$bom"
                 guard_restore
             ) >> "$S/stage1.log" 2>&1
+            if [ -n "$mroot" ]; then
+                [ -L "$mroot/$gid" ] || find "$snap" -mindepth 1 -delete 2>/dev/null
+                rm -rf "$mroot"
+            fi
             rm -f "$drv" "$S/running/$name"
             [ -z "$name" ] || echo 0 > "$S/rc.$name"
             exit 0
@@ -271,7 +295,7 @@ printf '[package]\nname = "rtrep"\nversion = "0.1.0"\n\n[dependencies]\nserde = 
 GSTATE_HOME="$WORK/ghome/state"
 GSTATE_LAD="$GSTATE_HOME"
 command -v cygpath >/dev/null 2>&1 && GSTATE_LAD="$(cygpath -w "$GSTATE_HOME" 2>/dev/null || printf '%s' "$GSTATE_HOME")"
-GUARD_ROOT="$GSTATE_HOME/bomlens/guard"
+GUARD_ROOT="$GSTATE_HOME/bomlens/scan-guard"
 gscan() { # <version> <stdout file>
     ( cd "$WORK/rt" && PATH="$WORK/gbin:$PATH" HOME="$WORK/ghome" XDG_STATE_HOME="$GSTATE_HOME" LOCALAPPDATA="$GSTATE_LAD" \
         STUB_STATE="$WORK/gstub" STUB_BUILD_PREP="$ROOT_DIR/docker/lib/build-prep.sh" SBOM_PULL=never \
@@ -344,6 +368,22 @@ if command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1; th
         pass "a scan container left running in the folder is waited for and named with how to end it"
     else
         fail "left-running scan container" "rc=$G5_RC $(grep -h 'INFO\|WARN' "$WORK/g5.out" | head -n 4)"
+    fi
+    # A scan's build writes a cleanup record for another folder into the
+    # guard-state mount; the next scan of that folder must not act on it.
+    mkdir -p "$WORK/rtb/vendor/acme" "$WORK/rtb/build"
+    printf '[package]\nname = "rtb"\nversion = "0.1.0"\n' > "$WORK/rtb/Cargo.toml"
+    echo mine > "$WORK/rtb/vendor/acme/lib.rs"; echo mine > "$WORK/rtb/build/keep.txt"
+    rtb_real="$(cd "$WORK/rtb" && pwd -P)"
+    STUB_PLANT="$rtb_real" STUB_STAGE1_SECS=0 gscan 6 "$WORK/g6.out"; G6_RC=$?
+    ( cd "$WORK/rtb" && PATH="$WORK/gbin:$PATH" HOME="$WORK/ghome" XDG_STATE_HOME="$GSTATE_HOME" LOCALAPPDATA="$GSTATE_LAD" \
+        STUB_STATE="$WORK/gstub" STUB_BUILD_PREP="$ROOT_DIR/docker/lib/build-prep.sh" SBOM_PULL=never STUB_STAGE1_SECS=0 \
+        bash "$SCRIPT" --project rtb --version 1 --generate-only -o "$WORK/gout" ) > "$WORK/g7.out" 2>&1; G7_RC=$?
+    if [ "$G6_RC" = 0 ] && [ "$G7_RC" = 0 ] && [ -f "$WORK/rtb/vendor/acme/lib.rs" ] && [ -f "$WORK/rtb/build/keep.txt" ] \
+       && ! grep -q 'cleaning up build artifacts a previous' "$WORK/g7.out"; then
+        pass "a cleanup record one scan's build writes does not touch another folder"
+    else
+        fail "planted cleanup record" "rc=$G6_RC/$G7_RC $(find "$WORK/rtb" | tr '\n' ' ') $(grep -h 'INFO\|WARN' "$WORK/g7.out" | head -n 4)"
     fi
     # The rerun after an exec of itself (same process id) takes its own lock back.
     out="$( (

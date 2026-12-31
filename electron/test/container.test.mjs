@@ -91,11 +91,11 @@ test("defaultGuardStateDir follows bomlens.sh's XDG_STATE_HOME rule on macOS/Lin
   const home = "/Users/example";
   assert.equal(
     defaultGuardStateDir({ platform: "darwin", env: {}, home }),
-    path.join(home, ".local", "state", "bomlens", "guard"),
+    path.join(home, ".local", "state", "bomlens", "scan-guard"),
   );
   assert.equal(
     defaultGuardStateDir({ platform: "linux", env: { XDG_STATE_HOME: "/custom/state" }, home }),
-    path.join("/custom/state", "bomlens", "guard"),
+    path.join("/custom/state", "bomlens", "scan-guard"),
   );
 });
 
@@ -103,11 +103,11 @@ test("defaultGuardStateDir follows bomlens.sh's LOCALAPPDATA rule on Windows", (
   const home = "C:\\Users\\example";
   assert.equal(
     defaultGuardStateDir({ platform: "win32", env: { LOCALAPPDATA: "C:\\Users\\example\\AppData\\Local" }, home }),
-    path.join("C:\\Users\\example\\AppData\\Local", "bomlens", "guard"),
+    path.join("C:\\Users\\example\\AppData\\Local", "bomlens", "scan-guard"),
   );
   assert.equal(
     defaultGuardStateDir({ platform: "win32", env: {}, home }),
-    path.join(home, "AppData", "Local", "bomlens", "guard"),
+    path.join(home, "AppData", "Local", "bomlens", "scan-guard"),
   );
 });
 
@@ -115,13 +115,13 @@ test("defaultGuardStateDir follows bomlens.sh's LOCALAPPDATA rule on Windows", (
 // exact same host directory for a given platform+env, or a scan interrupted
 // from one launcher is never found by a rescan from the other -- the reason
 // this function exists at all. Mirrors bomlens.sh's own branch (both end in
-// .../bomlens/guard now; an earlier version of this file put Windows under an
-// extra .../bomlens/state/guard, which never matched the CLI's .../bomlens/guard).
+// .../bomlens/scan-guard now; an earlier version of this file put Windows under an
+// extra .../bomlens/state/guard, which never matched the CLI's .../bomlens/scan-guard).
 test("defaultGuardStateDir lands on the same host directory as bomlens.sh's CLI, per platform", () => {
   const cliGuardStateDir = ({ platform, env, home }) =>
     platform === "win32"
-      ? path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "guard")
-      : path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "guard");
+      ? path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "scan-guard")
+      : path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "scan-guard");
 
   for (const { platform, env, home } of [
     { platform: "darwin", env: {}, home: "/Users/example" },

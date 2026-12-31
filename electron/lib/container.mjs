@@ -141,9 +141,9 @@ export function defaultGuardStateDir({ platform = process.platform, env = proces
   const override = env.SBOM_GUARD_STATE_DIR;
   if (override && override.trim()) return override;
   if (platform === "win32") {
-    return path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "guard");
+    return path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "scan-guard");
   }
-  return path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "guard");
+  return path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "scan-guard");
 }
 
 // outputDir을 pwd -P와 같은 뜻으로 resolve한다: bomlens.sh --ui가 SBOM_UI_HOST_DIR을

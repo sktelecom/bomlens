@@ -235,41 +235,89 @@ guard_git_keep() {
 # older script.
 
 # guard_entry_ok PATH: true for a ./-relative entry of the lists that stays
-# inside the tree: no absolute path, no . or .. component, no newline, and the
-# folder that holds it resolves (pwd -P) inside $_src_real, the real tree root.
+# inside the tree: no absolute path, no . or .. component, no trailing slash,
+# no newline, and the folder that holds it resolves (pwd -P) inside
+# $_src_real, the real tree root. Sets _ge_par to that resolved folder and
+# _ge_base to the last name, which the callers act on from inside _ge_par.
 # Run from the tree root.
 guard_entry_ok() {
     case "$1" in ./?*) ;; *) return 1 ;; esac
     case "${1#./}" in
-        .|..|/*|../*|./*|*/..|*/../*|*/.|*/./*|*'
+        .|..|/*|../*|./*|*/..|*/../*|*/.|*/./*|*/|*'
 '*) return 1 ;;
     esac
     [ -n "${_src_real:-}" ] || return 1
     _ge_par=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+    _ge_base=$(basename "$1")
+    case "$_ge_base" in ''|.|..) return 1 ;; esac
     case "$_ge_par" in "$_src_real"|"$_src_real"/*) return 0 ;; esac
     return 1
 }
 
-guard_paths() {  # guard_paths f|d [version]
+# guard_put_back SAVED: copy the saved regular file SAVED over $_ge_base in
+# $_ge_par (both set by guard_entry_ok). The copy goes to a new file in the
+# same folder first and is then renamed over the name, so a link found there
+# is replaced, not written through.
+guard_put_back() {
+    ( cd "$_ge_par" 2>/dev/null || exit 1
+      _gpb_tmp=".$_ge_base.bomlens-guard.$$"
+      rm -f -- "$_gpb_tmp" 2>/dev/null
+      if cp -p "$1" "$_gpb_tmp" 2>/dev/null && mv -f -- "$_gpb_tmp" "$_ge_base" 2>/dev/null; then
+          exit 0
+      fi
+      rm -f -- "$_gpb_tmp" 2>/dev/null
+      exit 1 )
+}
+
+# guard_saved_ok SAVED: true when SAVED (a file under the snapshot's tree/) is
+# a regular file, not a link, and the folder that holds it resolves inside
+# $_g_tree_real, the snapshot's own tree/ folder.
+guard_saved_ok() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    [ -n "${_g_tree_real:-}" ] || return 1
+    _gs_par=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+    case "$_gs_par" in "$_g_tree_real"|"$_g_tree_real"/*) return 0 ;; esac
+    return 1
+}
+
+# guard_paths_out: what find prints, as guard_paths returns it: the list
+# sorted, or (nl) how many NUL-separated paths came in.
+guard_paths_out() {
+    if [ "$_gact" = -print0 ]; then
+        tr -dc '\000' | wc -c | tr -d ' '
+    else
+        LC_ALL=C sort
+    fi
+}
+
+# guard_paths f|d [version] [nl]: the resolver-owned files (f) or build
+# folders (d), one per line. With nl, instead the number of such paths whose
+# names hold a newline (the ones the lists leave out).
+guard_paths() {
     _gv="${2:-$GUARD_NAMES_VERSION}"
     _gnl='
 '
+    if [ "${3:-}" = nl ]; then
+        _gnot=""; _gact=-print0
+    else
+        _gnot=1; _gact=-print
+    fi
     if [ "$1" = "f" ]; then
         if [ "$_gv" -ge 5 ]; then
-            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f ! -path "*$_gnl*" \
+            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f ${_gnot:+"!"} -path "*$_gnl*" \
                 \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \
                    -o -name Package.resolved -o -name package-lock.json \
-                   -o -name composer.lock -o -name composer.json -o -name requirements.txt \) -print 2>/dev/null | LC_ALL=C sort
+                   -o -name composer.lock -o -name composer.json -o -name requirements.txt \) "$_gact" 2>/dev/null | guard_paths_out
         elif [ "$_gv" -ge 3 ]; then
-            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f ! -path "*$_gnl*" \
+            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f ${_gnot:+"!"} -path "*$_gnl*" \
                 \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \
                    -o -name Package.resolved -o -name package-lock.json \
-                   -o -name composer.lock -o -name composer.json \) -print 2>/dev/null | LC_ALL=C sort
+                   -o -name composer.lock -o -name composer.json \) "$_gact" 2>/dev/null | guard_paths_out
         else
-            find . -maxdepth 4 \( -name .git -o -name node_modules \) -prune -o -type f ! -path "*$_gnl*" \
+            find . -maxdepth 4 \( -name .git -o -name node_modules \) -prune -o -type f ${_gnot:+"!"} -path "*$_gnl*" \
                 \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \
                    -o -name Package.resolved -o -name package-lock.json \
-                   -o -name composer.lock \) -print 2>/dev/null | LC_ALL=C sort
+                   -o -name composer.lock \) "$_gact" 2>/dev/null | guard_paths_out
         fi
     else
         # Directory names accumulate by version; "$@" carries them into one find.
@@ -277,8 +325,8 @@ guard_paths() {  # guard_paths f|d [version]
                -o -name node_modules -o -name __pycache__ -o -name .venv
         [ "$_gv" -lt 2 ] || set -- "$@" -o -name vendor -o -name obj -o -name bin
         [ "$_gv" -lt 4 ] || set -- "$@" -o -name '*.egg-info'
-        find . -maxdepth 4 -name .git -prune -o -type d ! -path "*$_gnl*" \( "$@" \) \
-            -print -prune 2>/dev/null | LC_ALL=C sort
+        find . -maxdepth 4 -name .git -prune -o -type d ${_gnot:+"!"} -path "*$_gnl*" \( "$@" \) \
+            "$_gact" -prune 2>/dev/null | guard_paths_out
     fi
 }
 
@@ -304,6 +352,8 @@ guard_snapshot() {
     guard_paths f > "$GUARD_DIR/files.before" 2>/dev/null
     guard_paths d > "$GUARD_DIR/dirs.before" 2>/dev/null
     _src_real=$(pwd -P)
+    # A tree/ left in a reused state folder is not this snapshot's.
+    rm -rf "$GUARD_DIR/tree" 2>/dev/null
     while IFS= read -r _f; do
         guard_entry_ok "$_f" || continue
         mkdir -p "$GUARD_DIR/tree/$(dirname "$_f")" 2>/dev/null
@@ -363,18 +413,22 @@ guard_restore() {
         _g_git=1
     fi
     _rst=0; _del=0
+    # _gskip: list entries left as they are (outside the tree, or not a
+    # plain relative path). _gbad: saved copies that are not regular files.
+    _gskip=0; _gbad=0
     _src_real=$(pwd -P)
+    _g_tree_real=$(cd "$_g/tree" 2>/dev/null && pwd -P) || _g_tree_real=""
     while IFS= read -r _f; do
-        guard_entry_ok "$_f" || continue
-        [ -f "$_g/tree/$_f" ] || continue
+        [ -n "$_f" ] || continue
+        guard_entry_ok "$_f" || { _gskip=$((_gskip + 1)); continue; }
+        [ -e "$_g/tree/$_f" ] || [ -L "$_g/tree/$_f" ] || continue
+        guard_saved_ok "$_g/tree/$_f" || { _gbad=$((_gbad + 1)); continue; }
         # Untouched file: leave it alone (keeps the log honest and the mtime
         # stable). Without cmp we simply copy back — same result, noisier count.
-        if command -v cmp >/dev/null 2>&1 && cmp -s "$_g/tree/$_f" "$_f" 2>/dev/null; then
+        if [ ! -L "$_f" ] && command -v cmp >/dev/null 2>&1 && cmp -s "$_g/tree/$_f" "$_f" 2>/dev/null; then
             continue
         fi
-        # A link put in its place is replaced, not written through.
-        [ ! -L "$_f" ] || rm -f -- "$_f" 2>/dev/null
-        cp -p "$_g/tree/$_f" "$_f" 2>/dev/null && _rst=$((_rst + 1))
+        guard_put_back "$_g/tree/$_f" && _rst=$((_rst + 1))
     done < "$_g/files.before"
     # A snapshot written by an older script has no version file (1) and is
     # finished with the names it was written under.
@@ -382,7 +436,8 @@ guard_restore() {
     case "$_gnv" in ''|*[!0-9]*) _gnv=1 ;; esac
     guard_paths f "$_gnv" > "$_g/files.after" 2>/dev/null
     while IFS= read -r _f; do
-        guard_entry_ok "$_f" || continue
+        [ -n "$_f" ] || continue
+        guard_entry_ok "$_f" || { _gskip=$((_gskip + 1)); continue; }
         # Never the SBOM itself: the web-UI path asks cdxgen to write it inside
         # the tree when the run folder is not on a shared mount.
         [ "$SRC/${_f#./}" = "$OUT" ] && continue
@@ -391,18 +446,19 @@ guard_restore() {
             log "WARN: $_f is tracked by git; left in place"
             continue
         fi
-        rm -f -- "$_f" 2>/dev/null && _del=$((_del + 1))
+        ( cd "$_ge_par" 2>/dev/null && rm -f -- "$_ge_base" 2>/dev/null ) && _del=$((_del + 1))
     done < "$_g/files.after"
     guard_paths d "$_gnv" > "$_g/dirs.after" 2>/dev/null
     while IFS= read -r _d; do
-        guard_entry_ok "$_d" || continue
-        [ -d "$_d" ] || continue
+        [ -n "$_d" ] || continue
+        guard_entry_ok "$_d" || { _gskip=$((_gskip + 1)); continue; }
+        [ -d "$_d" ] && [ ! -L "$_d" ] || continue
         grep -qxF "$_d" "$_g/dirs.before" 2>/dev/null && continue
         if guard_git_tracked "$_d"; then
             log "WARN: $_d holds files tracked by git; left in place"
             continue
         fi
-        rm -rf -- "$_d" 2>/dev/null && _del=$((_del + 1))
+        ( cd "$_ge_par" 2>/dev/null && rm -rf -- "$_ge_base" 2>/dev/null ) && _del=$((_del + 1))
         # Drop the parents the run created on the way (gradle's app/build leaves
         # an empty app/ behind when the module dir itself is new). rmdir refuses
         # a non-empty directory, so a real module dir survives; the tree root (.)
@@ -442,7 +498,9 @@ guard_restore() {
                 # out of it on the way).
                 _gpar=$(cd "./$(dirname "./$_p")" 2>/dev/null && pwd -P) || continue
                 case "$_gpar" in "$_src_real"|"$_src_real"/*) ;; *) continue ;; esac
-                if rm -rf -- "./$_p" 2>/dev/null; then
+                _gbase=$(basename "./$_p")
+                case "$_gbase" in ''|.|..) continue ;; esac
+                if ( cd "$_gpar" 2>/dev/null && rm -rf -- "$_gbase" 2>/dev/null ); then
                     _gdel=$((_gdel + 1))
                     printf '%s\n' "$_p" >> "$_g/git.removed"
                 fi
@@ -467,6 +525,10 @@ guard_restore() {
         [ "$_rst" -gt 0 ] || [ "$_del" -gt 0 ] \
             && log "source tree restored ($_rst file(s) put back, $_del build artifact(s) removed)"
     fi
+    _gnlf=$(guard_paths f "$_gnv" nl 2>/dev/null); _gnld=$(guard_paths d "$_gnv" nl 2>/dev/null)
+    _gskip=$((_gskip + ${_gnlf:-0} + ${_gnld:-0}))
+    [ "$_gskip" -eq 0 ] || log "WARN: $_gskip path(s) in the source tree were left as they are: the name holds a line break, or the path leads outside the scanned folder"
+    [ "$_gbad" -eq 0 ] || log "WARN: $_gbad saved file(s) in the source-tree snapshot were not regular files and were not put back"
     rm -rf "$_g"
     return 0
 }

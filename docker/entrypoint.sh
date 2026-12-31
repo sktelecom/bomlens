@@ -425,12 +425,22 @@ remove_reach_tools() {
     rm -rf -- "$REACH_TOOLS_DIR" 2>/dev/null
     REACH_TOOLS_DIR=""
 }
+# SIB_RUN_DIR: the sibling's run folder (make_run_dir), while it exists.
+SIB_RUN_DIR=""
+remove_sib_run_dir() {
+    [ -n "$SIB_RUN_DIR" ] || return 0
+    rm -rf -- "$SIB_RUN_DIR" 2>/dev/null
+    SIB_RUN_DIR=""
+}
 
 # Host-persistent guard state: mirrors scripts/bomlens.sh's
 # setup_guard_state for the web UI's SOURCE scans. Whoever launched this
 # container (bomlens.sh --ui, the desktop app) mounts a host directory at
-# GUARD_STATE_DIR; --volumes-from "$self" below already carries that mount
-# into the cdxgen sibling, so only the env var needs adding there.
+# GUARD_STATE_DIR. A record is <key>/owner, path and image, written here
+# only, and <key>/snap, the snapshot build-prep.sh writes. The sibling gets
+# this container's mounts through --volumes-from, but /bomlens-state is
+# mounted over there (sibling_state_mounts): the sibling sees only its own run
+# folder and its own <key>/snap, never the state folder itself.
 #
 # Scope: only a stable, repeatedly-scanned host path. SOURCE_ROOT_HOST is
 # empty for a ZIP upload or git clone (a fresh temp dir every scan, so there
@@ -466,21 +476,63 @@ GUARD_ID=""
 # same path -- the same trick --volumes-from already does for the scanned
 # tree. Prints nothing when that mount is missing; the callers then skip the
 # cleanup or stop the scan with an error (both launch paths always mount it).
+#   $1 = the content, $2 = the run folder (make_run_dir) to write it in.
 write_prep_file() {
-    [ -d "$GUARD_STATE_DIR" ] || return 1
-    mkdir -p "$GUARD_STATE_DIR/prep" 2>/dev/null || return 1
-    local f="$GUARD_STATE_DIR/prep/prep-$$.sh"
+    [ -n "${2:-}" ] && [ -d "$2" ] || return 1
+    local f="$2/prep.sh"
     printf '%s' "$1" > "$f" 2>/dev/null || return 1
     echo "$f"
 }
+
+# guard_state_source SELF: the host folder (as the docker engine names it) of
+# this container's /bomlens-state mount, or nothing. A name with a comma or a
+# double quote is not used: it cannot be given to --mount as it is.
+guard_state_source() {
+    local s
+    s=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/bomlens-state"}}{{.Source}}{{end}}{{end}}' "$1" 2>/dev/null) || return 1
+    case "$s" in ''|*,*|*'"'*) return 1 ;; esac
+    printf '%s' "$s"
+}
+
+# make_run_dir NAME: a new folder for one sibling container under
+# $GUARD_STATE_DIR/run, for the files it is handed (build-prep.sh, the
+# readers, govulncheck). Folders a killed run left there for over a day go.
+make_run_dir() {
+    [ -d "$GUARD_STATE_DIR" ] || return 1
+    mkdir -p "$GUARD_STATE_DIR/run" 2>/dev/null || return 1
+    find "$GUARD_STATE_DIR/run" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+    rm -rf -- "${GUARD_STATE_DIR:?}/run/$1" 2>/dev/null
+    mkdir -m 755 "$GUARD_STATE_DIR/run/$1" 2>/dev/null || return 1
+    echo "$GUARD_STATE_DIR/run/$1"
+}
+
+# sibling_state_mounts SOURCE NAME [KEY]: the --mount flags that put the run
+# folder NAME over /bomlens-state in a sibling, and the record KEY's snap/ at
+# /bomlens-state/KEY. A mount named here replaces the one --volumes-from
+# brings for the same path. Files in the run folder are at /bomlens-state/<file>
+# in the sibling (sibling_path).
+sibling_state_mounts() {
+    printf '%s\n' --mount "type=bind,source=$1/run/$2,target=/bomlens-state"
+    [ -z "${3:-}" ] || printf '%s\n' --mount "type=bind,source=$1/$3/snap,target=/bomlens-state/$3"
+}
+# sibling_path RUNDIR PATH: where PATH, a file in RUNDIR, is in the sibling.
+sibling_path() {
+    printf '/bomlens-state%s' "${2#"$1"}"
+}
 setup_guard_state() {
-    local self="$1" prep="$2" src="$3" next_owner="$4" next_image="$5"
+    local self="$1" prep="$2" src="$3" next_owner="$4" next_image="$5" state_src="${6:-}"
     [ -n "${SOURCE_ROOT_HOST:-}" ] || return 0
     [ -d "$GUARD_STATE_DIR" ] || return 0
+    [ -n "$state_src" ] || return 0
     local key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image self_image
     key=$(printf '%s' "$SOURCE_ROOT_HOST" | guard_hash) || return 0
     [ -n "$key" ] || return 0
     owner_file="$GUARD_STATE_DIR/$key/owner"
+    if [ -L "$GUARD_STATE_DIR/$key" ] || [ -L "$owner_file" ] || [ -L "$GUARD_STATE_DIR/$key/path" ] \
+       || [ -L "$GUARD_STATE_DIR/$key/image" ] || [ -L "$GUARD_STATE_DIR/$key/snap" ]; then
+        echo "[WARN] found a leftover-cleanup record for this folder that this tool did not write; leaving it in place." >&2
+        return 0
+    fi
     if [ -f "$owner_file" ]; then
         owner=$(cat "$owner_file" 2>/dev/null)
         recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
@@ -527,20 +579,27 @@ setup_guard_state() {
                 return 0
             fi
             echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
-            local cleanup_prep_file; cleanup_prep_file=$(write_prep_file "$prep")
+            local cleanup_name="bomlens-guard-$$-${RANDOM}${RANDOM}" cleanup_dir="" cleanup_prep_file=""
+            local cleanup_mounts=()
+            mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null \
+                && cleanup_dir=$(make_run_dir "$cleanup_name") \
+                && cleanup_prep_file=$(write_prep_file "$prep" "$cleanup_dir")
             if [ -n "$cleanup_prep_file" ]; then
+                mapfile -t cleanup_mounts < <(sibling_state_mounts "$state_src" "$cleanup_name" "$key")
                 docker run --rm -u 0:0 \
                     --volumes-from "$self" \
+                    "${cleanup_mounts[@]}" \
                     -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
                     --entrypoint sh "$cleanup_image" \
-                    "$cleanup_prep_file" "$src" >/dev/null 2>&1 || true
-                rm -f "$cleanup_prep_file"
+                    "$(sibling_path "$cleanup_dir" "$cleanup_prep_file")" "$src" >/dev/null 2>&1 || true
+                rm -rf -- "$cleanup_dir"
             else
+                [ -z "$cleanup_dir" ] || rm -rf -- "$cleanup_dir"
                 echo "[WARN] could not write the cleanup script under $GUARD_STATE_DIR; leaving a previous interrupted scan's leftovers in place." >&2
             fi
         fi
     fi
-    mkdir -p "$GUARD_STATE_DIR/$key" 2>/dev/null || return 0
+    mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
     printf '%s\n' "$next_owner" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
     printf '%s\n' "$SOURCE_ROOT_HOST" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
     printf '%s\n' "$next_image" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
@@ -548,14 +607,14 @@ setup_guard_state() {
 }
 
 # drop_unused_guard_state OWNER: after the cdxgen sibling has exited, remove
-# this run's record when build-prep.sh never took its snapshot there (the
-# sibling did not start, or stopped before build-prep.sh ran). A finished run
-# removes the record itself; one stopped after the snapshot keeps it for the
-# next scan to finish. The same as scripts/bomlens.sh.
+# this run's record when its snap/ holds no snapshot: build-prep.sh never took
+# one (the sibling did not start, or stopped before build-prep.sh ran), or it
+# finished and emptied the folder. One stopped after the snapshot keeps it
+# for the next scan to finish. The same as scripts/bomlens.sh.
 drop_unused_guard_state() {
     [ -n "$GUARD_ID" ] || return 0
     local d="$GUARD_STATE_DIR/$GUARD_ID"
-    if [ -d "$d" ] && [ ! -f "$d/files.before" ] \
+    if [ -d "$d" ] && [ ! -f "$d/snap/files.before" ] \
        && [ "$(cat "$d/owner" 2>/dev/null)" = "$1" ]; then
         rm -rf -- "$d"
     fi
@@ -676,7 +735,7 @@ take_source_lock() {
             echo "[INFO] Another scan of this folder is running ($who); this scan waits for it to finish, so that neither one sees the other's build files. Cancel this scan to stop waiting."
             case "$origin" in
                 container\ *) ;;
-                *) echo "[INFO]   If no command-line scan of this folder is running, one that was stopped outright left its lock: the next command-line scan of the folder clears it, or remove $key.lock from the BomLens guard state folder (bomlens/guard)." ;;
+                *) echo "[INFO]   If no command-line scan of this folder is running, one that was stopped outright left its lock: the next command-line scan of the folder clears it, or remove $key.lock from the BomLens guard state folder (bomlens/scan-guard)." ;;
             esac
             said=1
         fi
@@ -795,12 +854,19 @@ generate_sbom_cdxgen() {
     local label_args=()
     [ -n "${BOMLENS_OWNER:-}" ] && label_args+=(--label "bomlens.owner=$BOMLENS_OWNER")
     [ -n "${BOMLENS_RUN_ID:-}" ] && label_args+=(--label "bomlens.run=$BOMLENS_RUN_ID")
-    setup_guard_state "$self" "$prep" "$src" "$sibling_name" "$img"
+    # The sibling's /bomlens-state is a run folder of its own (make_run_dir)
+    # and, with a record, that record's snap/ (sibling_state_mounts).
+    local state_src="" run_dir="" state_mounts=()
+    state_src=$(guard_state_source "$self") || state_src=""
+    [ -z "$state_src" ] || run_dir=$(make_run_dir "$sibling_name") || run_dir=""
+    SIB_RUN_DIR="$run_dir"
+    setup_guard_state "$self" "$prep" "$src" "$sibling_name" "$img" "$state_src"
     local guard_env=()
     [ -n "$GUARD_ID" ] && guard_env=(-e "BOMLENS_GUARD_ID=$GUARD_ID")
-    # See write_prep_file above: build-prep.sh runs by path from the
-    # guard-state mount; without that mount the scan stops with an error.
-    local prep_file; prep_file=$(write_prep_file "$prep")
+    [ -z "$run_dir" ] || mapfile -t state_mounts < <(sibling_state_mounts "$state_src" "$sibling_name" "$GUARD_ID")
+    # See write_prep_file above: build-prep.sh runs by path from the run
+    # folder; without the guard-state mount the scan stops with an error.
+    local prep_file=""; [ -z "$run_dir" ] || prep_file=$(write_prep_file "$prep" "$run_dir")
     # read-python-venv.py and identify-conda.py go beside it, for the same
     # reason: they live only in this image, and the sibling does not share
     # this container's /tmp. build-prep.sh reads a project's installed Python
@@ -810,7 +876,7 @@ generate_sbom_cdxgen() {
     if [ -n "$prep_file" ] && [ -f "$LIBDIR/read-python-venv.py" ]; then
         venv_reader="${prep_file%.sh}-venv.py"
         if cp "$LIBDIR/read-python-venv.py" "$venv_reader" 2>/dev/null; then
-            venv_env=(-e "BOMLENS_PYTHON_VENV_READER=$venv_reader")
+            venv_env=(-e "BOMLENS_PYTHON_VENV_READER=$(sibling_path "$run_dir" "$venv_reader")")
         else
             venv_reader=""
         fi
@@ -818,33 +884,29 @@ generate_sbom_cdxgen() {
     if [ -n "$prep_file" ] && [ -f "$LIBDIR/identify-conda.py" ]; then
         conda_reader="${prep_file%.sh}-conda.py"
         if cp "$LIBDIR/identify-conda.py" "$conda_reader" 2>/dev/null; then
-            conda_env=(-e "BOMLENS_CONDA_READER=$conda_reader")
+            conda_env=(-e "BOMLENS_CONDA_READER=$(sibling_path "$run_dir" "$conda_reader")")
         else
             conda_reader=""
         fi
     fi
     # --reachability on Go: the sibling has the Go toolchain this image lacks,
-    # so govulncheck runs there (build-prep.sh). The binary is copied into a
-    # new folder of its own under the guard-state mount, which the sibling
-    # shares through --volumes-from and which is not the run folder, and the
-    # folder is removed once the sibling has finished or the scan is
-    # cancelled. Stage 1 writes the nonce beside its output; the reachability
+    # so govulncheck runs there (build-prep.sh). The binary is copied into
+    # the sibling's run folder (not the scan's result folder), which is
+    # removed once the sibling has finished or the scan is cancelled. Stage 1 writes the nonce beside its output; the reachability
     # step below reads only output that carries it.
     local reach_env=()
     REACH_TOOLS_DIR=""; REACHABILITY_NONCE=""
     if [ "${REACHABILITY:-false}" = "true" ] && [ "$lang" = "go" ] && [ "$bom_path" = "$outdir/$out" ] \
        && command -v govulncheck >/dev/null 2>&1; then
-        if [ -d "$GUARD_STATE_DIR" ] && mkdir -p "$GUARD_STATE_DIR/tools" 2>/dev/null; then
-            # A copy left by a scan that was killed outright (no trap ran).
-            find "$GUARD_STATE_DIR/tools" -maxdepth 1 -name 'govulncheck.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
-            REACH_TOOLS_DIR=$(mktemp -d "$GUARD_STATE_DIR/tools/govulncheck.XXXXXX" 2>/dev/null) || REACH_TOOLS_DIR=""
+        if [ -n "$run_dir" ] && mkdir "$run_dir/tools" 2>/dev/null; then
+            REACH_TOOLS_DIR="$run_dir/tools"
         fi
         if [ -n "$REACH_TOOLS_DIR" ] && chmod 755 "$REACH_TOOLS_DIR" \
            && cp "$(command -v govulncheck)" "$REACH_TOOLS_DIR/govulncheck" 2>/dev/null \
            && chmod 755 "$REACH_TOOLS_DIR/govulncheck"; then
             REACHABILITY_NONCE=$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
             [ -n "$REACHABILITY_NONCE" ] || REACHABILITY_NONCE="$$${RANDOM}${RANDOM}$(date +%s)"
-            reach_env=(-e BOMLENS_REACHABILITY=true -e "BOMLENS_GOVULNCHECK=$REACH_TOOLS_DIR/govulncheck"
+            reach_env=(-e BOMLENS_REACHABILITY=true -e "BOMLENS_GOVULNCHECK=$(sibling_path "$run_dir" "$REACH_TOOLS_DIR")/govulncheck"
                        -e "BOMLENS_REACHABILITY_NONCE=$REACHABILITY_NONCE")
         else
             echo "[WARN] --reachability: no folder outside the run folder to hand govulncheck to the cdxgen container (the launcher mounts none at $GUARD_STATE_DIR); the Go call analysis is skipped." >&2
@@ -858,6 +920,7 @@ generate_sbom_cdxgen() {
             --cidfile "$cidf" \
             "${label_args[@]}" \
             --volumes-from "$self" \
+            "${state_mounts[@]}" \
             -e HOME=/tmp/sbomhome \
             -e "MAVEN_OPTS=-Duser.home=/tmp/sbomhome -Dmaven.repo.local=/tmp/sbomhome/.m2/repository" \
             -e GOPATH=/tmp/sbomhome/go -e GOMODCACHE=/tmp/sbomhome/go/pkg/mod -e GOCACHE=/tmp/sbomhome/go-build \
@@ -871,12 +934,12 @@ generate_sbom_cdxgen() {
             "${venv_env[@]}" \
             "${conda_env[@]}" \
             --entrypoint sh "$img" \
-            "$prep_file" "$src" "$bom_path" "$CDX_SPEC_VERSION"
+            "$(sibling_path "$run_dir" "$prep_file")" "$src" "$bom_path" "$CDX_SPEC_VERSION"
       else
         # build-prep.sh is larger than the kernel's single-argument limit, so
         # it cannot be handed over as `sh -c`. Without the guard-state mount
         # there is no shared place to put it.
-        echo "[ERROR] the guard-state folder ($GUARD_STATE_DIR) is not mounted, so build-prep.sh cannot be handed to the cdxgen container. Start the web UI with bomlens.sh --ui or the desktop app, or mount a writable folder at $GUARD_STATE_DIR." >&2
+        echo "[ERROR] the guard-state folder ($GUARD_STATE_DIR) is not mounted from a host folder this container can name, so build-prep.sh cannot be handed to the cdxgen container. Start the web UI with bomlens.sh --ui or the desktop app, or mount a writable host folder at $GUARD_STATE_DIR (its path must not hold a comma or a double quote)." >&2
         false
       fi; echo $? > "$rcf" ) 2>&1 | tee "$logf" | mask_log_stream -u &
     local pipe_pid=$!
@@ -885,8 +948,8 @@ generate_sbom_cdxgen() {
     # to stop.
     # The traps are set before the wait so a cancel during it also stops the
     # sibling (by cidfile or name, see stop_sibling).
-    trap 'stop_sibling; remove_reach_tools; exit 130' INT
-    trap 'stop_sibling; remove_reach_tools; exit 143' TERM
+    trap 'stop_sibling; remove_reach_tools; remove_sib_run_dir; exit 130' INT
+    trap 'stop_sibling; remove_reach_tools; remove_sib_run_dir; exit 143' TERM
     local cid="" _n=0
     while [ -z "$cid" ] && [ "$_n" -lt 50 ] && kill -0 "$pipe_pid" 2>/dev/null; do
         [ -s "$cidf" ] && cid=$(cat "$cidf")
@@ -903,6 +966,7 @@ generate_sbom_cdxgen() {
     rc=$(cat "$rcf" 2>/dev/null || echo 1)
     rm -f "$rcf"
     remove_reach_tools
+    remove_sib_run_dir
     SIBLING_CID=""; SIBLING_CIDF=""; SIBLING_NAME=""; SIBLING_PIDF=""; rm -f "$dpidf"
     # A registry refused for an untrusted certificate (a proxy that inspects
     # TLS) gets one line naming SBOM_EXTRA_CA_CERTS, failed or not.

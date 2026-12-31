@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The source-tree guard that puts a scanned folder back after a build now acts only on paths inside that folder. Before it puts a file back or removes a build output, it skips an entry that is absolute, holds a `..` component, or whose folder resolves outside the scanned folder, and it puts back a resolver file that was replaced by a link as the file instead of writing through the link. A path whose name holds a newline is left alone. A snapshot written by an older version is finished the same way.
+- The source-tree guard now acts only on paths inside the scanned folder, and puts back a resolver file replaced by a link as a regular file. Paths it leaves as they are, and saved copies it does not put back, are counted in one warning in the scan log.
+- Each scan's guard record is now kept apart from other folders' records. The command line, `bomlens-ui.bat`, `bomlens.sh --ui` and the desktop app keep this state in a new folder, `bomlens/scan-guard` (under `%LOCALAPPDATA%` on Windows, under `$XDG_STATE_HOME` or `~/.local/state` elsewhere), and no longer read `bomlens/guard`, which can be deleted. The web UI asks once more to accept the Android SDK terms.
 - A firmware scan of a single image file (`--firmware` on a file) mounts the folder that holds it read-only, as a firmware scan of an unpacked folder already did.
 
 ## [v1.19.6] - 2026-12-31

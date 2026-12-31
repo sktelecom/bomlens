@@ -792,12 +792,12 @@ in_log ":/bomlens-state" \
 # bomlens.sh's own GUARD_STATE_DIR branch (mirrored here so a test can both
 # override it, portably, and know where to look/plant a record): Windows/MSYS
 # keys off LOCALAPPDATA, everywhere else it is XDG_STATE_HOME (or
-# $HOME/.local/state) -- both end in .../bomlens/guard, but a different env
+# $HOME/.local/state) -- both end in .../bomlens/scan-guard, but a different env
 # var, so a test cannot just set XDG_STATE_HOME and assume it took effect.
 # $1 = the POSIX dir a test wants bomlens.sh to use as its guard-state root.
 # Exports the right override var for this platform in the CALLING shell (no
 # $(...) here -- a subshell's export never reaches scan_in afterward) and sets
-# GUARD_OVERRIDE_DIR to the on-disk path (…/bomlens/guard) to plant a record
+# GUARD_OVERRIDE_DIR to the on-disk path (…/bomlens/scan-guard) to plant a record
 # under.
 guard_state_dir_override() {
     if is_windows_bash; then
@@ -807,7 +807,7 @@ guard_state_dir_override() {
         XDG_STATE_HOME="$1"
         export XDG_STATE_HOME
     fi
-    GUARD_OVERRIDE_DIR="$1/bomlens/guard"
+    GUARD_OVERRIDE_DIR="$1/bomlens/scan-guard"
 }
 
 # --output-dir reaches the container resolved (pwd -P), not as the symlink the
@@ -879,6 +879,15 @@ if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; th
     else
         fail "a guard-state record naming a different path is left untouched" \
             "rc=$RC guard_dir=$guard_dir key=$key; scan output: $(cat "$OUT" 2>/dev/null)"
+    fi
+    # Stage 1 gets only this scan's own snapshot folder, never the state folder.
+    d="$(new_proj guardsnap)"; printf '{"name":"a"}' > "$d/package.json"
+    key="$(guard_hash_of "$(cd "$d" && pwd -P)")"
+    scan_in "$d" --project Pguardsnap --version 1.0.0 --generate-only
+    if in_log "/$key/snap:/bomlens-state/$key" && ! in_log "scan-guard:/bomlens-state"; then
+        pass "stage 1 mounts only this scan's own guard-state snapshot folder"
+    else
+        fail "stage 1 mounts only this scan's own guard-state snapshot folder" "$(grep -o '[^ ]*bomlens-state[^ ]*' "$LOG" | head -n 3)"
     fi
     [ "$_prev_xdg" = "__unset__" ] && unset XDG_STATE_HOME || export XDG_STATE_HOME="$_prev_xdg"
     [ "$_prev_lad" = "__unset__" ] && unset LOCALAPPDATA || export LOCALAPPDATA="$_prev_lad"
@@ -2858,7 +2867,7 @@ CHECK_SH="$REPO/scripts/check-setup.sh"
 [ -f "$SCAN_BAT" ] && pass "scripts/bomlens.bat present" || fail "scripts/bomlens.bat present"
 if [ -f "$UI_BAT" ]; then
   grep -q "MODE=UI" "$UI_BAT"            && pass "bomlens-ui.bat sets MODE=UI"               || fail "bomlens-ui.bat sets MODE=UI"
-  { grep -q 'set "GUARD_DIR=%LOCALAPPDATA%\\bomlens\\guard"' "$UI_BAT" && grep -q ':/bomlens-state"' "$UI_BAT" \
+  { grep -q 'set "GUARD_DIR=%LOCALAPPDATA%\\bomlens\\scan-guard"' "$UI_BAT" && grep -q ':/bomlens-state"' "$UI_BAT" \
       && grep -q '%GUARD_V% ^' "$UI_BAT"; } \
     && pass "bomlens-ui.bat mounts the guard-state folder the CLI and the app use at /bomlens-state" \
     || fail "bomlens-ui.bat mounts the guard-state folder at /bomlens-state"

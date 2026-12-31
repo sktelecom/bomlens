@@ -3445,12 +3445,20 @@ case "$1" in
         done
         exit 0 ;;
     exec) [ -f "$S/running/$2" ] && exit 0; exit 1 ;;
+    # The host folder of this container's /bomlens-state mount.
+    inspect) case "$*" in *'"/bomlens-state"'*) echo "${SL_STATE:?}" ;; esac; exit 0 ;;
     run)
-        shift; name=""; gid=""; cidf=""; prev=""; seen_sh=""; rest=()
+        shift; name=""; gid=""; cidf=""; prev=""; seen_sh=""; rest=(); runroot=""; snap=""
         for a in "$@"; do
             [ "$prev" != "--name" ] || name="$a"
             [ "$prev" != "--cidfile" ] || cidf="$a"
             case "$a" in BOMLENS_GUARD_ID=*) gid="${a#BOMLENS_GUARD_ID=}" ;; esac
+            if [ "$prev" = "--mount" ]; then
+                case "$a" in
+                    *,target=/bomlens-state) runroot="${a#*,source=}"; runroot="${runroot%,target=*}" ;;
+                    *,target=/bomlens-state/*) snap="${a#*,source=}"; snap="${snap%,target=*}" ;;
+                esac
+            fi
             if [ -n "$seen_sh" ]; then rest+=("$a"); fi
             [ "$prev" != "--entrypoint" ] || seen_sh=1
             prev="$a"
@@ -3460,18 +3468,24 @@ case "$1" in
         [ -n "$cidf" ] && echo "cid-$name" > "$cidf"
         [ -n "$src" ] || exit 0
         echo "$name" >> "$S/started"
+        # The sibling sees build-prep.sh in its own run folder, and the
+        # record's snap/ at /bomlens-state/<id>, nothing else of the state.
+        [ -n "$runroot" ] && [ -f "$runroot/${rest[1]#/bomlens-state/}" ] && echo "$name" >> "$S/prep-seen"
+        [ -n "$runroot" ] || echo "$name" >> "$S/state-exposed"
+        mroot="$S/mnt.$$"; mkdir -p "$mroot"
+        [ -z "$snap" ] || [ -z "$gid" ] || ln -s "$snap" "$mroot/$gid"
         drv="$S/drv.$$.sh"
         {
             echo 'log() { echo "[build-prep] $*"; }'
             echo 'opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }'
-            for fn in guard_paths guard_snapshot guard_git_tracked guard_restore; do
+            for fn in guard_entry_ok guard_put_back guard_saved_ok guard_paths_out guard_paths guard_snapshot guard_git_tracked guard_restore; do
                 awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) +\\{" { i = 1 } i { print } i && $0 == "}" { exit }' "${SL_BUILD_PREP:?}"
             done
         } > "$drv"
         (
             . "$drv"
             GUARD_DIR=""; GUARD_NOEXEC=""; GUARD_NAMES_VERSION=5
-            GUARD_STATE_ROOT="${SL_STATE:?}"; BOMLENS_GUARD_ID="$gid"; SRC="$src"; OUT=/out/x
+            GUARD_STATE_ROOT="$mroot"; BOMLENS_GUARD_ID="$gid"; SRC="$src"; OUT=/out/x
             cd "$src" || exit 1
             guard_snapshot
             [ -f Cargo.lock ] || printf '# generated\n' > Cargo.lock
@@ -3479,7 +3493,8 @@ case "$1" in
             printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}' > "$bom"
             guard_restore
         ) >> "$S/stage1.log" 2>&1
-        rm -f "$drv"
+        [ -z "$snap" ] || [ -L "$mroot/$gid" ] || find "$snap" -mindepth 1 -delete 2>/dev/null
+        rm -rf "$mroot" "$drv"
         exit 0 ;;
     *) exit 0 ;;
 esac
@@ -3515,10 +3530,16 @@ else
        && grep -q '^\[INFO\] The earlier scan of this folder has finished; this scan starts now.' "$SL/out-2.log" \
        && ! grep -q 'Another scan of this folder' "$SL/out-1.log" \
        && ! grep -q 'still be running\|still working in this folder' "$SL/out-1.log" "$SL/out-2.log" \
-       && [ "$(wc -l < "$SL/stub/started" | tr -d ' ')" = 2 ]; then
+       && [ "$(wc -l < "$SL/stub/started" | tr -d ' ')" = 2 ] \
+       && [ "$(wc -l < "$SL/stub/prep-seen" 2>/dev/null | tr -d ' ')" = 2 ]; then
         pass "a second web UI scan of the same folder with another version says it waits, then runs"
     else
         fail "same-folder second UI scan" "rc=$SL1_RC/$SL2_RC $(grep -h 'INFO\] Another\|INFO\] The earlier\|WARN\|ERROR' "$SL/out-1.log" "$SL/out-2.log" | head -n 6)"
+    fi
+    if [ ! -e "$SL/stub/state-exposed" ] && [ -z "$(find "$SL/state/run" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then
+        pass "the cdxgen sibling gets its own run folder over /bomlens-state, removed when it ends"
+    else
+        fail "sibling guard-state mount" "$(cat "$SL/stub/state-exposed" 2>/dev/null) $(ls "$SL/state/run" 2>/dev/null)"
     fi
     if [ ! -e "$SL/rt/Cargo.lock" ] && [ "$(ls -A "$SL/rt")" = "Cargo.toml" ]; then
         pass "no generated lock file or other build file is left in the scanned folder"
