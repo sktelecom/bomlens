@@ -63,7 +63,7 @@ def _shape_fix_dependencies:
 
 def _shape_fix_services:
   if .services == null then .
-  elif (.services | type) == "array" then .services |= map(objects)
+  elif (.services | type) == "array" then .services |= map(objects | _shape_fix_lists)
   else del(.services) end;
 
 def shape_clean:
@@ -115,12 +115,6 @@ def _shape_dependency_problems:
               | {kind: "dependency", path: "\($q).dependsOn[\(.key)]"} end
   end;
 
-def _shape_services_problems:
-  if .services == null then empty
-  elif (.services | type) != "array" then {kind: "list", path: "services"}
-  else .services | to_entries[] | select((.value | type) != "object") | {kind: "list", path: "services[\(.key)]"}
-  end;
-
 def _shape_list_problems($p):
   . as $o
   | _shape_list_keys[] as $k
@@ -130,6 +124,16 @@ def _shape_list_problems($p):
     else $v | to_entries[] | select((.value | type) != "object")
          | {kind: _shape_kind($k), path: "\($p).\($k)[\(.key)]"}
     end;
+
+def _shape_services_problems:
+  if .services == null then empty
+  elif (.services | type) != "array" then {kind: "list", path: "services"}
+  else .services | to_entries[]
+       | "services[\(.key)]" as $q
+       | .value
+       | if type != "object" then {kind: "list", path: $q}
+         else _shape_list_problems($q) end
+  end;
 
 # . is the components value at path $p.
 def _shape_component_problems($p):
