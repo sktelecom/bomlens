@@ -163,6 +163,44 @@ else
     fail "model-file matching case should exit 0" "$(cat "$WORK/out6.json.err")"
 fi
 
+echo "== a model nested inside another component is compared too =="
+base_model Apache-2.0 "$(printf 'a%.0s' {1..64})" '[{"name":"bomlens:assessment:overall","value":"ok"}]' > "$WORK/old7.json"
+jq '.components = [{type:"library", name:"layer", components:[.components[0], "junk", null]}]' "$WORK/old7.json" > "$WORK/new7.json"
+run_diff old7.json new7.json out7.json
+if [ "$RC" -eq 0 ]; then
+    [ "$(jq '.summary.matchedPairs' "$WORK/out7.json")" = "1" ] && pass "a nested model is matched with the top-level one" || fail "nested model not matched"
+else
+    fail "nested model case should exit 0" "$(cat "$WORK/out7.json.err")"
+fi
+
+echo "== malformed fields on top-level and nested models do not stop the comparison =="
+mi=0
+for field in '"properties":5' '"licenses":5' '"hashes":5' '"externalReferences":5' '"properties":["x",1,null]' '"licenses":[5,{"license":"x"}]' '"hashes":["a"]' '"externalReferences":[7]' '"properties":[{"name":[1],"value":"ok"}]'; do
+    for where in top nested; do
+        mi=$((mi + 1))
+        jq -n --argjson f "{$field}" --arg w "$where" '
+          ({type:"machine-learning-model",name:"n","bom-ref":"n"} + $f) as $m
+          | {components:(if $w == "top" then [$m] else [{type:"library",name:"L",components:[$m]}] end)}' > "$WORK/mal${mi}.json"
+        run_diff "mal${mi}.json" "mal${mi}.json" "malout${mi}.json"
+        if [ "$RC" -eq 0 ] && [ "$(jq '.summary.matchedPairs' "$WORK/malout${mi}.json")" = "1" ]; then
+            pass "malformed $field ($where) is compared without an error"
+        else
+            fail "malformed $field ($where): rc=$RC" "$(cat "$WORK/malout${mi}.json.err")"
+        fi
+    done
+done
+
+echo "== a value that is not a verdict is never an escalation =="
+jq -n '{components:[{type:"machine-learning-model",name:"v","bom-ref":"v",properties:[{name:"bomlens:assessment:overall",value:"ok"}]}]}' > "$WORK/vold.json"
+jq -n '{components:[{type:"machine-learning-model",name:"v","bom-ref":"v",properties:[{name:"bomlens:assessment:overall",value:7}]}]}' > "$WORK/vnew.json"
+run_diff vold.json vnew.json vout.json
+if [ "$RC" -eq 0 ]; then
+    [ "$(jq '.summary.verdictEscalations' "$WORK/vout.json")" = "0" ] && [ "$(jq '[.matched[].verdictChanges[]?] | length' "$WORK/vout.json")" = "0" ] \
+        && pass "overall 7 is not reported as a verdict change" || fail "non-verdict value reported as a change"
+else
+    fail "non-verdict case should exit 0" "$(cat "$WORK/vout.json.err")"
+fi
+
 echo "== tool errors are distinguished from a clean comparison =="
 run_diff old1.json does-not-exist.json out7.json
 [ "$RC" -eq 1 ] && grep -q "new SBOM not found" "$WORK/out7.json.err" \

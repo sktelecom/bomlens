@@ -1933,6 +1933,48 @@ def _dicts(v):
 _COMPONENT_TEXT = ("type", "name", "version", "group", "purl", "bom-ref", "copyright", "cpe")
 
 
+def _is_collected_dataset(c):
+    """A data component a dataset collector stamped (the marker assess-ai-risk.sh
+    judges on); any other `data` component is not an AI dataset."""
+    return any(
+        _as_dict(p).get("name") == "bomlens:dataset:collectedBy"
+        for p in _as_list(c.get("properties"))
+    )
+
+
+def _nested_ai_components(roots):
+    """Models and collected datasets nested inside other components, at any depth.
+
+    assess-ai-risk.sh judges every such object wherever it sits, so the model
+    rows and the verdict tile must see the same set. Each object is returned
+    once, in document order below its roots; the roots themselves are not
+    returned. A stack, not recursion, so a deeply nested SBOM cannot exhaust it.
+    """
+    found = []
+    pending = [r for r in reversed(roots) if isinstance(r, dict)]
+    while pending:
+        comp = pending.pop()
+        kids = [k for k in _as_list(comp.get("components")) if isinstance(k, dict)]
+        found.extend(
+            k for k in kids
+            if k.get("type") == "machine-learning-model"
+            or (k.get("type") == "data" and _is_collected_dataset(k))
+        )
+        pending.extend(reversed(kids))
+    return found
+
+
+def _packages_with_nested_ai(data, comps):
+    """_source_packages(comps) plus the nested models and datasets of the
+    document that it does not already list (compared on the document's own
+    objects, so a listed copy of a component still counts as listing it)."""
+    origins = set()
+    out = _source_packages(comps, origins=origins)
+    root = _as_dict(_as_dict(data.get("metadata")).get("component"))
+    nested = _nested_ai_components([root] + _dicts(data.get("components")))
+    return out + [n for n in nested if id(n) not in origins]
+
+
 def _sound_components(data):
     """The components of an SBOM the UI can count and list, written back into the
     document so that every reader sees the same ones: objects only, their text
@@ -1944,6 +1986,8 @@ def _sound_components(data):
     # What sits inside a part or a scan target is counted and listed too.
     top = {id(c) for c in comps}
     lifted = [c for c in _source_packages(comps) if id(c) not in top]
+    seen = top | {id(c) for c in lifted}
+    lifted += [c for c in _nested_ai_components([root] + comps) if id(c) not in seen]
     for c in [root] + comps + lifted:
         for key in _COMPONENT_TEXT:
             v = c.get(key)
@@ -3210,7 +3254,7 @@ def _project_root_refs(data):
     }
 
 
-def _source_packages(comps, in_part=False, layers=None):
+def _source_packages(comps, in_part=False, layers=None, origins=None):
     """The component list as the package counts read it: a part of the product
     (_is_part) is not a package, so each is replaced by what is nested in it, at
     any depth (sp_product_flat in docker/lib/source-project.jq, which
@@ -3218,18 +3262,24 @@ def _source_packages(comps, in_part=False, layers=None):
     not a part keeps its place; when parts are nested in it, a copy of it holds
     the list read the same way. Outside a merge, a scan target keeps its place
     and what is nested in it follows it (sp_hoist). A list without either comes
-    back with the same components."""
+    back with the same components. When origins is a set, it receives the id of
+    every component of the input that takes a place in the returned list, as
+    itself or as a copy (what only a copy holds nested inside it does not), so a
+    caller can tell which objects of the document are already listed."""
     if layers is None:
         layers = _has_layers(comps)
     out = []
     for c in _dicts(comps):
         if _is_part(c, in_part, layers):
-            out.extend(_source_packages(c.get("components"), _is_module_parent(c, in_part), layers))
-        elif _is_scan_target(c) and isinstance(c.get("components"), list):
+            out.extend(_source_packages(c.get("components"), _is_module_parent(c, in_part), layers, origins))
+            continue
+        if origins is not None:
+            origins.add(id(c))
+        if _is_scan_target(c) and isinstance(c.get("components"), list):
             # Outside a merge the scanned artifact keeps its place, and what is
             # nested in it is listed after it (sp_hoist).
             out.append({k: v for k, v in c.items() if k != "components"})
-            out.extend(_source_packages(c.get("components"), False, layers))
+            out.extend(_source_packages(c.get("components"), False, layers, origins))
         elif _needs_rewrite(c.get("components"), layers):
             out.append(dict(c, components=_source_packages(c.get("components"), False, layers)))
         else:
@@ -3611,7 +3661,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # as components: every count, KPI and row here is about packages, and a
     # source scan that calls a hosted model must not read as an AI model scan.
     # A project of a source tree is not a package either: what it holds is.
-    comps = [c for c in _source_packages(comps) if not _is_ai_usage(c)]
+    # Models and datasets nested inside other components are listed and judged
+    # like top-level ones (assess-ai-risk.sh stamps them at any depth).
+    comps = [c for c in _packages_with_nested_ai(data, comps) if not _is_ai_usage(c)]
     # The scanned image, binary or firmware is not one of its own packages:
     # it is reported apart as scanTarget, not counted or listed.
     scan_target = _scan_target(data)
@@ -5270,7 +5322,8 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # A project of a source tree is not a package: what it holds is.
         if isinstance(data, dict):
             _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
-        comps = _source_packages(_sound_components(data))
+        # Nested models and datasets are counted as sbom_summary counts them.
+        comps = _packages_with_nested_ai(data, _sound_components(data))
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
         comps = [c for c in comps if not _is_ai_usage(c)]

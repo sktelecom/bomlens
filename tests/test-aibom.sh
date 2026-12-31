@@ -822,6 +822,213 @@ bash "$LIB/assess-ai-risk.sh" "$WORK/solo.json" >/dev/null 2>&1
 soloax=$(jq -r '.components[]|select(.name=="solo")|.properties[]|select(.name=="bomlens:assessment:axes")|.value' "$WORK/solo.json")
 case "$soloax" in *datasets*) fail "a model with no dataset edge got a guessed datasets axis" "$soloax" ;; *) pass "no dataset edge -> no datasets axis (not guessed)" ;; esac
 
+echo "== models nested inside other components are assessed =="
+# A model one and two levels down (a received SBOM, a merge, a layer) is judged
+# like a top-level one; a model listed both at the top level and nested is
+# stamped and counted as two objects, as two top-level copies are; a malformed nested components value or entry does not stop the run.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",metadata:{component:{name:"m",version:"1"}},
+  components:[
+    {type:"machine-learning-model","bom-ref":"top",name:"top-model",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"library","bom-ref":"layer",name:"layer",components:[
+      {type:"machine-learning-model","bom-ref":"n1",name:"nested-one",licenses:[{license:{id:"Apache-2.0"}}]},
+      {type:"library","bom-ref":"inner",name:"inner",components:[
+        {type:"machine-learning-model","bom-ref":"n2",name:"nested-two",licenses:[{license:{id:"Apache-2.0"}}]}]},
+      {type:"machine-learning-model","bom-ref":"top",name:"top-model",licenses:[{license:{id:"Apache-2.0"}}]},
+      "junk", null, 7]},
+    {type:"library",name:"bad-field",components:{type:"machine-learning-model",name:"ignored"}},
+    {type:"library",name:"bad-string",components:"nope"}]}' > "$WORK/nest_bom.json"
+nest_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/nest_bom.json" 2>&1); nest_rc=$?
+[ "$nest_rc" -eq 0 ] && pass "nested and malformed components do not stop the assessment" || fail "assess exited $nest_rc on nested/malformed components" "$nest_out"
+nprop() { jq -r --arg n "$1" '[.. | objects | select(.type=="machine-learning-model" and .name==$n)][0] | .properties[]? | select(.name=="bomlens:assessment:overall") | .value' "$WORK/nest_bom.json"; }
+[ "$(nprop top-model)" = "ok" ] && pass "top-level model is still assessed" || fail "top-model overall='$(nprop top-model)'"
+[ "$(nprop nested-one)" = "ok" ] && pass "a model nested one level deep is assessed" || fail "nested-one overall='$(nprop nested-one)', expected ok"
+[ "$(nprop nested-two)" = "ok" ] && pass "a model nested two levels deep is assessed" || fail "nested-two overall='$(nprop nested-two)', expected ok"
+dupn=$(jq '[.. | objects | select(.["bom-ref"]=="top") | .properties[]? | select(.name=="bomlens:assessment:overall")] | length' "$WORK/nest_bom.json")
+[ "$dupn" = "2" ] && pass "the top-level and nested copies of a model are each stamped once" || fail "duplicate stamped entries=$dupn, expected 2"
+[ "$(jq -c '.components[2].components' "$WORK/nest_bom.json")" = '{"type":"machine-learning-model","name":"ignored"}' ] \
+    && pass "a components value that is not an array is left as it was" || fail "malformed components value was changed"
+case "$nest_out" in *"(ok=4)"*) pass "the log counts every model object, the duplicate included" ;; *) fail "stamp counts are not ok=4" "$nest_out" ;; esac
+printf '{"project":"n","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/nest_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
+nm=$(jq -r '[.riskAssessment.models[].name] | sort | join(",")' "$WORK/nest_ai-profile.json")
+[ "$nm" = "nested-one,nested-two,top-model,top-model" ] && pass "the AI profile lists every model object, nested ones included" || fail "profile models='$nm'"
+
+echo "== nested datasets, odd values and the document root =="
+ov() { jq -r --arg n "$2" '[.. | objects | select(.name==$n and .type=="machine-learning-model")][0] | .properties[]? | select(.name=="bomlens:assessment:overall") | .value' "$1"; }
+# Finding: a nested data copy with the same bom-ref as a top-level one must not
+# change the link of the top-level model; the earlier (top-level) entry wins.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",metadata:{component:{name:"a",version:"1"}},
+  components:[
+    {type:"machine-learning-model","bom-ref":"m",name:"m",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"MIT"}}],properties:[{name:"bomlens:dataset:collectedBy",value:"hf"}]},
+    {type:"library",name:"L",components:[
+      {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"CC-BY-NC-4.0"}}],properties:[{name:"bomlens:dataset:collectedBy",value:"hf"}]}]}],
+  dependencies:[{ref:"m",dependsOn:["d"]}]}' > "$WORK/nds.json"
+nds_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/nds.json" 2>&1)
+[ "$(ov "$WORK/nds.json" m)" = "ok" ] && pass "a nested dataset copy does not override the top-level dataset the model links to" || fail "m overall='$(ov "$WORK/nds.json" m)', expected ok"
+case "$nds_out" in *"(caution=1 ok=2)"*) pass "the model and both dataset copies are stamped, each by its own fields" ;; *) fail "nested dataset counts" "$nds_out" ;; esac
+# A nested dataset is stamped too (by its own fields).
+nd=$(jq -r '.components[2].components[0].properties[] | select(.name=="bomlens:assessment:overall") | .value' "$WORK/nds.json")
+[ "$nd" = "caution" ] && pass "a nested collected dataset is stamped by its own license" || fail "nested dataset not assessed (overall='$nd')"
+
+# Models and datasets under metadata.component, linked through dependencies[].
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",
+  metadata:{component:{type:"application","bom-ref":"app",name:"app",version:"1",components:[
+    {type:"machine-learning-model","bom-ref":"m",name:"m",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"CC-BY-NC-4.0"}}],properties:[{name:"bomlens:dataset:collectedBy",value:"hf"}]}]}},
+  components:[],
+  dependencies:[{ref:"m",dependsOn:["d"]}]}' > "$WORK/mroot.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/mroot.json" >/dev/null 2>&1
+mrax=$(jq -r '.metadata.component.components[0].properties[] | select(.name=="bomlens:assessment:axes") | .value' "$WORK/mroot.json")
+case "$mrax" in *datasets*) pass "a model under metadata.component gets its datasets axis from a dataset beside it" ;; *) fail "metadata.component nested model axes='$mrax'" ;; esac
+[ "$(jq -r '.metadata.component.components[0].properties[] | select(.name=="bomlens:assessment:overall") | .value' "$WORK/mroot.json")" = "caution" ] \
+    && pass "that dataset's non-commercial license makes the model caution" || fail "metadata.component nested model verdict wrong"
+
+# Same name, no version: different models are each counted (no name-based merge),
+# and a top-level library with the model's name or bom-ref hides nothing.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",metadata:{component:{name:"a",version:"1"}},
+  components:[
+    {type:"library","bom-ref":"x",name:"twin"},
+    {type:"machine-learning-model","bom-ref":"x",name:"twin",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"library",name:"L",components:[
+      {type:"machine-learning-model",name:"twin",licenses:[{license:{id:"Apache-2.0"}}]},
+      {type:"machine-learning-model",name:"twin",licenses:[{license:{id:"llama3"}}]}]}]}' > "$WORK/twin.json"
+twin_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/twin.json" 2>&1)
+tn=$(jq '[.. | objects | select(.type=="machine-learning-model") | .properties[]? | select(.name=="bomlens:assessment:overall")] | length' "$WORK/twin.json")
+[ "$tn" = "3" ] && pass "same-name models with no version are each assessed" || fail "twin models stamped=$tn, expected 3" "$twin_out"
+case "$twin_out" in *"(conditional=1 ok=2)"*) pass "the log counts all three twin models" ;; *) fail "twin counts" "$twin_out" ;; esac
+
+# Non-string name/version together with nesting must not turn into "no models".
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",metadata:{component:{name:"a",version:"1"}},
+  components:[
+    {type:"machine-learning-model","bom-ref":"t",name:"top",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"library",name:"a",version:1},
+    {type:"library",name:7,"bom-ref":9,components:[{type:"library",name:"c"},{type:"machine-learning-model",name:"odd",version:2,licenses:[{license:{id:"Apache-2.0"}}]}]}]}' > "$WORK/odd_bom.json"
+odd_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/odd_bom.json" 2>&1)
+case "$odd_out" in *skipping*) fail "odd name/version values made the assessment skip" "$odd_out" ;; *"(ok=2)"*) pass "non-string name/version values do not hide models (ok=2)" ;; *) fail "odd values counts" "$odd_out" ;; esac
+printf '{"project":"o","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/odd_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/odd" o >/dev/null 2>&1
+[ "$(jq -r '.riskAssessment.counts.ok' "$WORK/odd_ai-profile.json")" = "2" ] && pass "the profile counts both models under odd values" || fail "profile counts with odd values wrong"
+
+# The risk report rollup counts the same models as the profile.
+rm -f "$WORK/nest_ai-profile.json"
+printf '{"project":"n","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/nest_conformance.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/nest_bom.json" >/dev/null 2>&1
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
+profile_ok=$(jq -r '.riskAssessment.counts.ok' "$WORK/nest_ai-profile.json")
+REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/nest" n >/dev/null 2>&1
+report_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/nest_risk-report.md" 2>/dev/null)
+[ "$report_row" = "| $profile_ok | 0 | 0 | 0 |" ] && [ "$profile_ok" = "4" ] \
+    && pass "the risk report rollup and the AI profile both count 4 models" || fail "report row='$report_row', profile ok=$profile_ok"
+
+echo "== malformed model and dataset objects, top-level and nested =="
+# Each shape sits next to a valid Apache-2.0 model, once at the top level and
+# once under a library. The run must finish, count what it can judge, keep the
+# malformed values as they were, and leave the profile and the report intact.
+shape_i=0
+while IFS='|' read -r shape want want_nested; do
+    shape_i=$((shape_i + 1))
+    for where in top nested; do
+        want_here="$want"; [ "$where" = nested ] && [ -n "$want_nested" ] && want_here="$want_nested"
+        f="$WORK/shape${shape_i}${where}_bom.json"
+        jq -n --argjson b "$shape" --arg w "$where" '{bomFormat:"CycloneDX",specVersion:"1.7",components:(
+          [{type:"machine-learning-model","bom-ref":"ok1",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]}]
+          + (if $w == "top" then [$b] else [{type:"library",name:"L",components:[$b]}] end))}' > "$f"
+        out=$(bash "$LIB/assess-ai-risk.sh" "$f" 2>&1); rc=$?
+        case "$out" in *"($want_here)"*) ok=1 ;; *) ok=0 ;; esac
+        if [ "$rc" -eq 0 ] && [ "$ok" = 1 ]; then pass "shape $shape_i ($where) assessed ($want_here)"; else fail "shape $shape_i ($where): rc=$rc, expected ($want_here)" "$out"; fi
+        # The malformed value itself is not rewritten.
+        keep=$(jq -c --argjson b "$shape" '[.. | objects | select(.type == $b.type and (.["bom-ref"] // "") != "ok1")][0] as $o
+            | (($b | has("licenses") | not) or $o.licenses == $b.licenses)
+              and (($b | has("properties") | not) or $o.properties == $b.properties
+                   or (($b.properties | type) == "array" and ($b.properties | all(. as $e | ($o.properties | index([$e])) != null))))' "$f")
+        [ "$keep" = "true" ] && pass "shape $shape_i ($where) keeps its own values" || fail "shape $shape_i ($where) values were rewritten"
+    done
+done <<'SHAPES'
+{"type":"machine-learning-model","properties":["junk"]}|ok=1 review=1
+{"type":"data","properties":"str"}|ok=1
+{"type":"data","properties":[1]}|ok=1 review=1|ok=1
+{"type":"machine-learning-model","properties":"str"}|ok=1
+{"type":"machine-learning-model","licenses":"str"}|ok=1 review=1
+{"type":"data","licenses":[1],"properties":[{"name":"bomlens:dataset:collectedBy","value":"x"}]}|ok=1 review=1
+{"type":"machine-learning-model","licenses":[{"license":"x"}]}|ok=1 review=1
+SHAPES
+# The gate itself must not turn a malformed nested object into "no models".
+for sh in '{"type":"machine-learning-model","properties":["junk"]}' '{"type":"data","properties":[1]}'; do
+    jq -n --argjson b "$sh" '{components:[{type:"library",name:"L",components:[$b]}]}' > "$WORK/gate_bom.json"
+    gout=$(bash "$LIB/assess-ai-risk.sh" "$WORK/gate_bom.json" 2>&1)
+    case "$gout" in *WARN*) fail "the gate read a malformed object as an error" "$gout" ;; *) pass "the gate does not warn on a malformed nested object" ;; esac
+done
+# The profile and the report still count the valid model beside a malformed one.
+for where in top nested; do
+    pf="$WORK/shape1${where}"
+    printf '{"project":"s","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "${pf}_conformance.json"
+    REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$pf" s >/dev/null 2>&1
+    REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$pf" s >/dev/null 2>&1
+    pn=$(jq -r '.riskAssessment.models | length' "${pf}_ai-profile.json")
+    rr=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "${pf}_risk-report.md" 2>/dev/null)
+    [ "$pn" = "2" ] && [ "$rr" = "| 1 | 0 | 0 | 1 |" ] \
+        && pass "profile and report keep both models next to a malformed one ($where)" || fail "profile models=$pn, report row='$rr' ($where)"
+done
+
+# A nested dataset is stamped by its own license, not by the entry that owns its key.
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.7",components:[
+    {type:"machine-learning-model","bom-ref":"m",name:"m",licenses:[{license:{id:"Apache-2.0"}}]},
+    {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"MIT"}}],properties:[{name:"bomlens:dataset:collectedBy",value:"hf"}]},
+    {type:"library",name:"L",components:[
+      {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"CC-BY-NC-4.0"}}],properties:[{name:"bomlens:dataset:collectedBy",value:"hf"}]}]}],
+  dependencies:[{ref:"m",dependsOn:["d"]}]}' > "$WORK/own.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/own.json" >/dev/null 2>&1
+top_d=$(jq -r '.components[1].properties[] | select(.name=="bomlens:assessment:overall") | .value' "$WORK/own.json")
+nest_d=$(jq -r '.components[2].components[0].properties[] | select(.name=="bomlens:assessment:overall") | .value' "$WORK/own.json")
+[ "$top_d" = "ok" ] && [ "$nest_d" != "ok" ] && [ -n "$nest_d" ] \
+    && pass "the nested copy is stamped by its own license ($nest_d), the top-level dataset stays ok" || fail "dataset stamps: top='$top_d' nested='$nest_d'"
+[ "$(ov "$WORK/own.json" m)" = "ok" ] && pass "the model still links to the top-level dataset" || fail "m overall changed by a nested copy"
+
+echo "== skipped components, uncollected nested datasets, stale verdict values =="
+# A properties value that is not a list: left as received, one WARN with the count.
+jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"machine-learning-model",name:"bad1",properties:"str"},
+  {type:"library",name:"L",components:[{type:"data",name:"bad2",properties:5,"bom-ref":"x"}]}]}' > "$WORK/skipw.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/skipw.json" 2> "$WORK/skipw.err" >/dev/null
+[ "$(grep -c 'WARN' "$WORK/skipw.err")" = "1" ] && grep -q ' 1 model or dataset' "$WORK/skipw.err" \
+    && pass "one WARN names how many components were left unassessed (1; a nested dataset with a non-list properties is not counted)" || fail "skip warning wrong" "$(cat "$WORK/skipw.err")"
+[ "$(jq -c '.components[1].properties' "$WORK/skipw.json")" = '"str"' ] && pass "the malformed properties value is left as received" || fail "malformed properties rewritten"
+# An uncollected nested dataset is never assessed, so a malformed value on it is not a skip;
+# a collected one with a list-typed properties is judged, a top-level uncollected one is judged.
+jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"library",name:"L",components:[{type:"data",name:"n",properties:"str"}]}]}' > "$WORK/skipn.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/skipn.json" 2> "$WORK/skipn.err" >/dev/null
+[ ! -s "$WORK/skipn.err" ] && pass "no WARN for a malformed nested dataset that is never assessed" || fail "false skip warning" "$(cat "$WORK/skipn.err")"
+jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},{type:"data",name:"top",properties:"str"}]}' > "$WORK/skipt.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/skipt.json" 2> "$WORK/skipt.err" >/dev/null
+grep -q ' 1 model or dataset' "$WORK/skipt.err" && pass "a malformed top-level dataset is still counted as skipped" || fail "top-level skip not warned" "$(cat "$WORK/skipt.err")"
+bash "$LIB/assess-ai-risk.sh" "$WORK/nest_bom.json" 2> "$WORK/noskip.err" >/dev/null
+[ ! -s "$WORK/noskip.err" ] && pass "no WARN when nothing is skipped" || fail "unexpected stderr" "$(cat "$WORK/noskip.err")"
+
+# A nested dataset no collector stamped is neither stamped nor counted; a
+# top-level one is judged as before.
+jq -n '{components:[
+  {type:"machine-learning-model","bom-ref":"m",name:"m",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"data","bom-ref":"top-ds",name:"top-ds",licenses:[{license:{id:"CC-BY-NC-4.0"}}]},
+  {type:"library",name:"L",components:[
+    {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"CC-BY-NC-4.0"}}]}]}]}' > "$WORK/unc.json"
+unc_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/unc.json" 2>&1)
+case "$unc_out" in *"(caution=1 ok=1)"*) pass "only the model and the top-level dataset are counted" ;; *) fail "uncollected nested dataset counts" "$unc_out" ;; esac
+[ "$(jq '.components[2].components[0] | has("properties")' "$WORK/unc.json")" = "false" ] && pass "the uncollected nested dataset is not stamped" || fail "uncollected nested dataset was stamped"
+
+# A verdict property that is not a verdict is not counted or listed.
+jq -n '{components:[
+  {type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"machine-learning-model",name:"usage",properties:[{name:"bomlens:ai:usage",value:"x"},{name:"bomlens:assessment:overall",value:7}]}]}' > "$WORK/stale_bom.json"
+stale_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/stale_bom.json" 2>&1)
+case "$stale_out" in *"7="*) fail "a non-verdict value was counted" "$stale_out" ;; *"(ok=1)"*) pass "a non-verdict overall value is not counted" ;; *) fail "stale counts" "$stale_out" ;; esac
+printf '{"project":"s","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/stale_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/stale" s >/dev/null 2>&1
+[ "$(jq -r '[.riskAssessment.models[].overall] | join(",")' "$WORK/stale_ai-profile.json")" = "ok" ] && pass "the profile lists only recognised verdicts" || fail "profile lists a non-verdict value"
+REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/stale" s >/dev/null 2>&1
+grep -qE '^\| 1 \| 0 \| 0 \| 0 \|$' "$WORK/stale_risk-report.md" && pass "the report counts one assessed model" || fail "report rollup counts a non-verdict value"
+
 echo "== the AI profile does not let a license string inject markdown =="
 # The per-model reason bullet embeds a component-supplied license string from
 # an untrusted SBOM. Newlines + markdown in a license name must be flattened,

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- AI model risk assessment now covers models and datasets nested inside other components, at any depth, and the AI profile, the risk report, the model comparison and the web UI model list and verdict tile count them.
 - The separate scanner container that the web UI starts for firmware, AI model, received SBOM, root file system and binary scans no longer has access to the Docker engine. Source and image scans keep it.
 
 ## [v1.19.7] - 2026-12-31

@@ -79,6 +79,12 @@ ASSESSMENT_AXES = ("overall", "license", "security", "datasets", "trainingData")
 HF_URL_RE = re.compile(r"huggingface\.co/([^/\s?#]+/[^/\s?#]+)")
 
 
+def _dicts(value):
+    """The object entries of a list; anything else (a received SBOM can hold any
+    value there) reads as no entries."""
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
 def model_components(doc):
     """Every machine-learning-model component in the document, wherever it sits.
 
@@ -90,15 +96,25 @@ def model_components(doc):
     """
     if not isinstance(doc, dict):
         return []
-    found = []
     root = doc.get("metadata")
     root = root.get("component") if isinstance(root, dict) else None
-    if isinstance(root, dict) and root.get("type") == "machine-learning-model":
-        found.append(root)
-    for comp in doc.get("components") or []:
-        if isinstance(comp, dict) and comp.get("type") == "machine-learning-model":
-            found.append(comp)
-    return found
+    roots = [root] if isinstance(root, dict) else []
+    top = doc.get("components")
+    if isinstance(top, list):
+        roots.extend(c for c in top if isinstance(c, dict))
+    # What is nested inside other components counts too, at any depth: the
+    # roots first in document order, then their descendants. A stack, not
+    # recursion, so a deeply nested received document cannot exhaust it.
+    ordered = list(roots)
+    pending = list(reversed(roots))
+    while pending:
+        comp = pending.pop()
+        kids = comp.get("components")
+        if isinstance(kids, list):
+            kids = [k for k in kids if isinstance(k, dict)]
+            ordered.extend(kids)
+            pending.extend(reversed(kids))
+    return [c for c in ordered if c.get("type") == "machine-learning-model"]
 
 
 def purl_parts(purl):
@@ -138,9 +154,7 @@ def identity_keys(component):
     if purl and purl["type"] == "huggingface" and purl["namespace"]:
         hf_id = "%s/%s" % (purl["namespace"], purl["name"])
     if hf_id is None:
-        for ref in component.get("externalReferences") or []:
-            if not isinstance(ref, dict):
-                continue
+        for ref in _dicts(component.get("externalReferences")):
             match = HF_URL_RE.search(str(ref.get("url") or ""))
             if match:
                 hf_id = match.group(1)
@@ -203,8 +217,8 @@ def match_models(old_models, new_models):
 
 
 def props_map(component):
-    return {p.get("name"): p.get("value")
-            for p in (component.get("properties") or []) if isinstance(p, dict)}
+    return {p["name"]: p.get("value") for p in _dicts(component.get("properties"))
+            if isinstance(p.get("name"), str)}
 
 
 def verdict_changes(old_c, new_c):
@@ -219,23 +233,25 @@ def verdict_changes(old_c, new_c):
     for axis in ASSESSMENT_AXES:
         old_v = old_props.get("bomlens:assessment:" + axis)
         new_v = new_props.get("bomlens:assessment:" + axis)
-        if old_v is None or new_v is None or old_v == new_v:
+        if (old_v == new_v or not isinstance(old_v, str) or not isinstance(new_v, str)
+                or old_v not in VRANK or new_v not in VRANK):
+            # Only two recognised verdicts can be compared: a value that is not
+            # one is not a change to report, and never an escalation.
             continue
         changes.append({
             "axis": axis,
             "old": old_v,
             "new": new_v,
-            "escalated": VRANK.get(new_v, 0) > VRANK.get(old_v, 0),
+            "escalated": VRANK[new_v] > VRANK[old_v],
         })
     return changes
 
 
 def license_strings(component):
     out = []
-    for entry in component.get("licenses") or []:
-        if not isinstance(entry, dict):
-            continue
-        lic = entry.get("license") or {}
+    for entry in _dicts(component.get("licenses")):
+        lic = entry.get("license")
+        lic = lic if isinstance(lic, dict) else {}
         value = lic.get("id") or lic.get("name") or entry.get("expression")
         if value:
             out.append(str(value))
@@ -250,8 +266,8 @@ def license_change(old_c, new_c):
 
 
 def sha256_set(component):
-    return sorted({str(h["content"]).lower() for h in (component.get("hashes") or [])
-                   if isinstance(h, dict) and h.get("alg") == "SHA-256" and h.get("content")})
+    return sorted({str(h["content"]).lower() for h in _dicts(component.get("hashes"))
+                   if h.get("alg") == "SHA-256" and h.get("content")})
 
 
 def hash_change(old_c, new_c):
