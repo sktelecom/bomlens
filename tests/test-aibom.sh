@@ -991,9 +991,18 @@ jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license
   {type:"machine-learning-model",name:"bad1",properties:"str"},
   {type:"library",name:"L",components:[{type:"data",name:"bad2",properties:5,"bom-ref":"x"}]}]}' > "$WORK/skipw.json"
 bash "$LIB/assess-ai-risk.sh" "$WORK/skipw.json" 2> "$WORK/skipw.err" >/dev/null
-[ "$(grep -c 'WARN' "$WORK/skipw.err")" = "1" ] && grep -q ' 2 model or dataset' "$WORK/skipw.err" \
-    && pass "one WARN names how many components were left unassessed (2)" || fail "skip warning wrong" "$(cat "$WORK/skipw.err")"
+[ "$(grep -c 'WARN' "$WORK/skipw.err")" = "1" ] && grep -q ' 1 model or dataset' "$WORK/skipw.err" \
+    && pass "one WARN names how many components were left unassessed (1; a nested dataset with a non-list properties is not counted)" || fail "skip warning wrong" "$(cat "$WORK/skipw.err")"
 [ "$(jq -c '.components[1].properties' "$WORK/skipw.json")" = '"str"' ] && pass "the malformed properties value is left as received" || fail "malformed properties rewritten"
+# An uncollected nested dataset is never assessed, so a malformed value on it is not a skip;
+# a collected one with a list-typed properties is judged, a top-level uncollected one is judged.
+jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"library",name:"L",components:[{type:"data",name:"n",properties:"str"}]}]}' > "$WORK/skipn.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/skipn.json" 2> "$WORK/skipn.err" >/dev/null
+[ ! -s "$WORK/skipn.err" ] && pass "no WARN for a malformed nested dataset that is never assessed" || fail "false skip warning" "$(cat "$WORK/skipn.err")"
+jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},{type:"data",name:"top",properties:"str"}]}' > "$WORK/skipt.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/skipt.json" 2> "$WORK/skipt.err" >/dev/null
+grep -q ' 1 model or dataset' "$WORK/skipt.err" && pass "a malformed top-level dataset is still counted as skipped" || fail "top-level skip not warned" "$(cat "$WORK/skipt.err")"
 bash "$LIB/assess-ai-risk.sh" "$WORK/nest_bom.json" 2> "$WORK/noskip.err" >/dev/null
 [ ! -s "$WORK/noskip.err" ] && pass "no WARN when nothing is skipped" || fail "unexpected stderr" "$(cat "$WORK/noskip.err")"
 

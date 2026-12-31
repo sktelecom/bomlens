@@ -78,11 +78,15 @@ WALK='def kids: (.components | arrays | .[] | objects);
         ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
         | ($r[] | view),
           ($r[] | deep | view | select(.type != "data" or collected));
-      # The same objects as they stand in the document, for counting what a
-      # malformed value kept from being judged.
+      # The same objects as they stand in the document, only those that would
+      # be assessed (a model, a top-level dataset, a nested dataset a collector
+      # marked), for counting what a malformed value kept from being judged. A
+      # nested dataset whose properties is not a list cannot show the marker, so
+      # it is not counted.
       def raw_candidates:
         ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
-        | $r[], ($r[] | deep);
+        | $r[], ($r[] | deep | select(.type != "data"
+                                      or (((.properties | type) == "array") and (view | collected))));
       '
 
 # Self-gate: only an SBOM that carries a model or a collected dataset gets
