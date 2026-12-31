@@ -665,6 +665,9 @@ cdx_checks() {
     | ([ .dependencies[]? | select(type == \"object\" and ([ (.dependsOn | arrays | .[]) | select(type != \"string\" or ((\$scanGone[0] // {})[.] | not)) ] | length) > 0) | .ref ]) as \$lr_edges
     | ([ \$pkg[] | select(layer_mark) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
+    | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == [\"true\"] and (\$ENV.MODE // \"\") == \"MERGE\")
+         | select(fp_props(\"bomlens:purl-source\") == [\"generated\"] or fp_props(\"bomlens:version-source\") == [\"merge-version\"])
+         | (.name // \"(unnamed)\") | tostring ]) as \$lr_gen
     | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot
     | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or fileless_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
     # Packages that carry a CPE where they carry no PURL. The submission criteria
@@ -682,7 +685,7 @@ cdx_checks() {
     # \"identified\" means for a file and the coverage is measured on its own.
     | ([ \$file[] | select((.hashes // []) | length > 0) ] | length) as \$fhash_ok
     | ([ \$file[] | select(((.hashes // []) | length) == 0) | (.name // \"(unnamed)\") ]) as \$miss_fid
-    | ([ \$c[] | select((.purl // \"\") | startswith(\"pkg:generic\")) | select((first_party_exempt or layer_mark) | not) | (.name // .purl) ]) as \$generic
+    | ([ \$c[] | select((.purl // \"\") | startswith(\"pkg:generic\")) | select(first_party_exempt | not) | (.name // .purl) ]) as \$generic
     | ([ \$c[] | (.purl // empty) | select(test(\$purlre) | not) ]) as \$badpurl
     | ([ \$c[] | (.purl // empty) | select(test(\$nsre)) ]) as \$ns_purl
     | ([ \$ns_purl[] | select(test(\$nsnsre) | not) ]) as \$ns_nons
@@ -936,6 +939,16 @@ cdx_checks() {
            reviewGuide:{
              how:\"These entries are left out only in the --merge that wrote them. A receiver who checks the merged file with --analyze reads each of them as a package, so one without a purl fails PURL coverage there. Before you merge, give the root of each input SBOM (metadata.component) a purl and a version, or submit the input SBOMs one by one instead of the merged file.\",
              how_ko:\"이 항목은 이 항목을 만든 --merge 실행에서만 제외됩니다. 병합 파일을 --analyze로 검사하는 수신자는 이 항목을 패키지로 읽으므로, purl이 없으면 그쪽에서 PURL 포함률 항목이 불합격합니다. 병합하기 전에 입력 SBOM마다 루트(metadata.component)에 purl과 버전을 넣거나, 병합 파일 대신 입력 SBOM을 하나씩 제출합니다.\",
+             docUrl:\"https://sktelecom.github.io/bomlens/guides/server-delivery/#optional-merge-into-one-sbom\"}}] end)
+      # The merge filled in what an input root lacked: say which, before it is sent.
+      + (if (\$lr_gen | length) == 0 then [] else
+         [{id:\"layer-root-generated\", label:\"Layer entries with a generated purl or the merge version (advisory)\",
+           label_ko:\"생성한 purl이나 병합 버전을 쓴 층 항목 (권고)\", required:false,
+           status:\"warn\", detail:\"\(\$lr_gen | length) layer(s) filled in by the merge\",
+           detail_ko:\"병합이 채운 층 \(\$lr_gen | length)개\", missing:(\$lr_gen[0:\$cap]),
+           reviewGuide:{
+             how:\"The merge wrote a purl (pkg:generic/<name>@<version>) or a version (the merge version) for the root of each input listed here, because the input gave none. A receiver who checks this file reads a pkg:generic purl as untraceable and one that is not a repository purl as having no upstream purl, so the rows for no pkg:generic and upstream purl give the same result in the receiver's check as here. Before you merge, set a real purl and version on metadata.component of each of these inputs, or give the right --project and --version when you produce the input.\",
+             how_ko:\"입력 SBOM이 purl이나 버전을 주지 않아 병합이 여기 적힌 입력의 루트에 purl(pkg:generic/<이름>@<버전>)이나 병합 버전을 넣었습니다. 받는 쪽은 pkg:generic purl을 추적할 수 없는 것으로 읽고 저장소 purl이 아니면 upstream purl 없음으로 읽으므로, pkg:generic 없음과 upstream purl 행은 받는 쪽 검사에서도 여기와 같은 결과가 나옵니다. 병합하기 전에 이 입력마다 metadata.component에 실제 purl과 버전을 넣거나, 입력을 만들 때 --project와 --version을 맞게 지정합니다.\",
              docUrl:\"https://sktelecom.github.io/bomlens/guides/server-delivery/#optional-merge-into-one-sbom\"}}] end)
       # A merge does not make an SBOM that lists nothing fit to submit.
       + (if (\$lr_empty | length) == 0 then [] else
@@ -2121,7 +2134,7 @@ if [ "$CONFORMANCE_PROFILE" = "skt-submission" ] && [ "$FORMAT" = "CycloneDX" ];
         | ([ (.metadata.properties // [])[]? | select(.name? == "bomlens:scanMode") | .value
              | select(. == "FIRMWARE" or . == "ROOTFS" or . == "BINARY" or . == "YOCTO") ] | first) as $declared_mode
         | (if $fwmode == "true" then $scanmode elif $analyze then ($declared_mode // "") else "" end) as $fw_as
-        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or fileless_exempt or vendor_incomplete or layer_mark or ($fw_as != "" and (own_incomplete or declared_generic))) | not)
+        | [ $pkg[] | select(((.version // "") | tostring) != "") | select((first_party_exempt or vendor_exempt or fileless_exempt or vendor_incomplete or layer_root or ($fw_as != "" and (own_incomplete or declared_generic))) | not)
                    | select(((.purl // "") == "") or ((.purl // "") | test("^pkg:(generic|opkg|openwrt|yocto)/"; "i")))
                    | ((.name // "(unnamed)") + "@" + (.version | tostring)) ] as $noup
         # What the generic rows would still fail on once the explained and the

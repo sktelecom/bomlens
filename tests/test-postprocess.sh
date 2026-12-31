@@ -6585,8 +6585,23 @@ for rcv_mode in MERGE ANALYZE; do
 done
 rm -f "$WORK/layne_conformance.json"
 CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/layne" "supplier" >/dev/null 2>&1
-{ [ "$(bsi_row "$WORK/layne" no-generic)" = "pass|true|" ] && [ "$(bsi_row "$WORK/layne" upstream-purl)" = "pass|false|" ]; } || rcv_bad="$rcv_bad merge-rows"
-[ -z "$rcv_bad" ] && pass "layer entries written with a purl and a version pass the purl and name-version rows, in the merge and on receipt" \
+# The generated purls are untraceable on receipt, and the merge shows the same result, plus a hint naming each input.
+rm -f "$WORK/laynr_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/laynr" "supplier" >/dev/null 2>&1
+for rcv_id in no-generic upstream-purl; do
+    [ "$(bsi_row "$WORK/layne" $rcv_id)" = "$(bsi_row "$WORK/laynr" $rcv_id)" ] || rcv_bad="$rcv_bad differs:$rcv_id"
+done
+[ "$(bsi_row "$WORK/layne" no-generic | cut -d'|' -f1)" = fail ] || rcv_bad="$rcv_bad generic-passes"
+[ "$(bsi_row "$WORK/layne" layer-root-generated | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+    && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/laynr_conformance.json" >/dev/null || rcv_bad="$rcv_bad hint"
+# A root that states its own purl and version is a pass in both and draws no hint.
+jq '.components |= map(if any(.properties[]?; .name == "bomlens:layerRoot") then .purl = "pkg:npm/\(.name)@\(.version)" | .properties |= map(select(.name | test("-source$") | not)) else . end)' "$WORK/lay-new.json" > "$WORK/lay-real.json"
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/layre_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay-real.json" "$WORK/layre" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/layre" no-generic)" = "pass|true|" ] && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/layre_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad real:$rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "layer entries written with a purl and a version pass the purl and name-version rows; the generated ones give the same no-generic and upstream-purl result in the merge and on receipt, and the merge names them" \
     || fail "layer entries with a purl:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|name-version")) | [.id, .status, .missing]' "$WORK/layn_conformance.json" "$WORK/layne_conformance.json" 2>&1)"
 # The receiver is told: the merge says that a receiver does not leave the
 # entries out (log and row), and on receipt each entry without a purl gets a
@@ -6632,11 +6647,15 @@ rcv_bad=""
 for rcv_mode in SOURCE ROOTFS FIRMWARE BINARY YOCTO ANALYZE MERGE; do
     nf_in="$WORK/nf.json"; [ "$rcv_mode" != MERGE ] || nf_in="$WORK/nfm.json"
     rm -f "$WORK/nf_conformance.json"; fp_run "$nf_in" "$WORK/nf" skt-submission "$rcv_mode"
-    { [ "$(bsi_row "$WORK/nf" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/nf" upstream-purl)" = "pass|false|" ] \
+    # In a merge the two generated layer entries have no upstream purl, as on receipt.
+    # The same untraceable purls fail no-generic, so the result is a fail there too.
+    nf_up="pass|false|"; nf_res=pass
+    [ "$rcv_mode" != MERGE ] || { nf_up="warn|false|product@1.0;second@1.0"; nf_res=fail; }
+    { [ "$(bsi_row "$WORK/nf" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/nf" upstream-purl)" = "$nf_up" ] \
       && [ "$(bsi_row "$WORK/nf" declared-without-file | tr '|;' '\n\n' | sort | tr '\n' ' ')" = "core@4.2 false hal@4.2 warn " ] \
       && ! jq -e 'any(.checks[]; .id == "first-party-exempt" or .id == "vendor-component-exempt")' "$WORK/nf_conformance.json" >/dev/null \
       && jq -e '.checks[] | select(.id == "declared-without-file") | (.reviewGuide.how | test("submission email")) and (.reviewGuide.how_ko | test("제출 메일"))' "$WORK/nf_conformance.json" >/dev/null \
-      && jq -e '.result == "pass"' "$WORK/nf_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+      && jq -e --arg r "$nf_res" '.result == $r' "$WORK/nf_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
 done
 [ -z "$rcv_bad" ] && pass "skt-submission: a declared library or framework with no file of its own warns by name, the same in a scan, --analyze and --merge" \
     || fail "component with no file:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|exempt|without-file")) | [.id, .status, .missing]' "$WORK/nf_conformance.json" 2>&1)"
