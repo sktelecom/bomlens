@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.7] - 2026-12-31
+
 ### Fixed
 
 - The source-tree guard now acts only on paths inside the scanned folder, and puts back a resolver file replaced by a link as a regular file. Paths it leaves as they are, and saved copies it does not put back, are counted in one warning in the scan log.
@@ -1887,7 +1889,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.6...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.7...HEAD
+[v1.19.7]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.7
 [v1.19.6]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.6
 [v1.19.5]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.5
 [v1.19.4]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.4
