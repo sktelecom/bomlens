@@ -18876,9 +18876,10 @@ if [ "$(jq -c '[.components[0].components[1].components[0].purl, ([.components[0
 else
     fail "nested component got no upstream purl" "$upp_nested_log $(jq -c '.components' "$WORK/upp-nested.json")"
 fi
-# The operating-system dedupe stays within one layer: in a merge, the busybox
-# binary of image B does not take the upstream purl from the distribution of
-# image A, while inside image B the binary keeps it and the distribution does not.
+# The operating-system dedupe stays within one layer: in a merge of this run
+# (MODE=MERGE), the busybox binary of image B does not take the upstream purl
+# from the distribution of image A, while inside image B the binary keeps it
+# and the distribution does not.
 cat > "$WORK/upp-layers.json" <<'UPPLAYERS'
 { "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
   { "type": "container", "name": "imgA", "version": "1", "properties": [{ "name": "bomlens:layerRoot", "value": "true" }], "components": [
@@ -18888,15 +18889,16 @@ cat > "$WORK/upp-layers.json" <<'UPPLAYERS'
     { "type": "application", "name": "busybox", "version": "1.31.1", "bom-ref": "binB" } ] }
 ] }
 UPPLAYERS
-python3 "$UPP" "$WORK/upp-layers.json" >/dev/null 2>&1
+MODE=MERGE python3 "$UPP" "$WORK/upp-layers.json" >/dev/null 2>&1
 if [ "$(jq -c '[.. | objects | select(.["bom-ref"]? | IN("osA", "osB", "binB")) | [.["bom-ref"], (.purl // "-")]]' "$WORK/upp-layers.json")" = '[["osA","pkg:github/mirror/busybox@1_31_1"],["osB","-"],["binB","pkg:github/mirror/busybox@1_31_1"]]' ]; then
     pass "the operating-system purl dedupe is limited to one layer"
 else
     fail "cross-layer operating-system dedupe" "$(jq -c '.components' "$WORK/upp-layers.json")"
 fi
-# Two nested copies with the same old purl and no bom-ref: an edge that named
-# that purl cannot tell them apart, so neither takes it as its bom-ref (two
-# components with one bom-ref would break the document).
+# Two nested copies with the same old purl and no bom-ref: the first in
+# document order takes the old purl as its bom-ref, so the edge that named it
+# still resolves, and the other keeps none (two components with one bom-ref
+# would break the document).
 cat > "$WORK/upp-dupref.json" <<'UPPDUPREF'
 { "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
   { "type": "file", "name": "a", "bom-ref": "a", "components": [
@@ -18906,11 +18908,32 @@ cat > "$WORK/upp-dupref.json" <<'UPPDUPREF'
   "dependencies": [ { "ref": "a", "dependsOn": ["pkg:generic/busybox@1.31.1"] } ] }
 UPPDUPREF
 python3 "$UPP" "$WORK/upp-dupref.json" >/dev/null 2>&1
-if [ "$(jq -c '[.. | objects | select(.name? == "busybox") | [.purl, (.["bom-ref"] // "-")]]' "$WORK/upp-dupref.json")" = '[["pkg:github/mirror/busybox@1_31_1","-"],["pkg:github/mirror/busybox@1_31_1","-"]]' ]; then
-    pass "two copies with the same old purl do not both take it as their bom-ref"
+if [ "$(jq -c '[.. | objects | select(.name? == "busybox") | [.purl, (.["bom-ref"] // "-")]]' "$WORK/upp-dupref.json")" = '[["pkg:github/mirror/busybox@1_31_1","pkg:generic/busybox@1.31.1"],["pkg:github/mirror/busybox@1_31_1","-"]]' ] \
+   && jq -e '[.. | objects | .["bom-ref"]? | strings] as $r | .dependencies[0].dependsOn | all(. as $d | $r | index($d))' "$WORK/upp-dupref.json" >/dev/null 2>&1; then
+    pass "of two copies with the same old purl, the first takes it as its bom-ref and the edge still resolves"
 else
     fail "duplicate bom-ref from the old purl" "$(jq -c '.components' "$WORK/upp-dupref.json")"
 fi
+# A scan target is a layer only in a document with layer roots: in a received
+# SBOM, or a firmware scan, a file scan target holding busybox and the
+# operating-system busybox beside it are one layer, and only the binary keeps
+# the upstream purl.
+cat > "$WORK/upp-target.json" <<'UPPTARGET'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "file", "name": "fw.bin", "bom-ref": "t", "properties": [{ "name": "bomlens:scan-target", "value": "true" }], "components": [
+    { "type": "application", "name": "busybox", "version": "1.31.1", "bom-ref": "bin" } ] },
+  { "type": "operating-system", "name": "busybox", "version": "1.31.1", "bom-ref": "os" }
+] }
+UPPTARGET
+upp_target_ok=true
+for upp_target_mode in "" FIRMWARE; do
+    cp "$WORK/upp-target.json" "$WORK/upp-target-run.json"
+    MODE=$upp_target_mode python3 "$UPP" "$WORK/upp-target-run.json" >/dev/null 2>&1
+    [ "$(jq -c '[.. | objects | select(.["bom-ref"]? | IN("bin", "os")) | [.["bom-ref"], (.purl // "-")]]' "$WORK/upp-target-run.json")" = '[["bin","pkg:github/mirror/busybox@1_31_1"],["os","-"]]' ] \
+        || { upp_target_ok=false; echo "  MODE=$upp_target_mode: $(jq -c '.components' "$WORK/upp-target-run.json")"; }
+done
+$upp_target_ok && pass "without layer roots a scan target is not a layer: the operating-system busybox beside it gives up the purl" \
+    || fail "scan target read as a layer outside a merge"
 cp "$WORK/upp.json" "$WORK/upp2.json"
 python3 "$UPP" "$WORK/upp2.json" >/dev/null 2>&1
 diff -q "$WORK/upp.json" "$WORK/upp2.json" >/dev/null && pass "upstream-purl.py is idempotent" || fail "a second run changed the SBOM"

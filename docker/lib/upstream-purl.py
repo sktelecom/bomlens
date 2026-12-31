@@ -269,24 +269,57 @@ def marks_trusted_mode(mode=None):
     return mode in ("", "SOURCE", "POSTPROCESS")
 
 
-LAYER_MARKS = ("bomlens:layerRoot", "bomlens:scan-target")
+LAYER_ROOT_TYPES = ("application", "container", "firmware", "device", "platform")
+SCAN_TARGET_TYPES = ("container", "firmware", "file", "device", "platform")
 
 
-def _is_layer(c):
-    """A component that stands for one layer of the document: the root a merge
-    keeps for each input (bomlens:layerRoot) or a scanned artifact
-    (bomlens:scan-target)."""
-    return any(isinstance(p, dict) and p.get("name") in LAYER_MARKS and p.get("value") == "true"
+def _marked(c, name):
+    return any(isinstance(p, dict) and p.get("name") == name and p.get("value") == "true"
                for p in c.get("properties") or [])
 
 
-def all_components(comps):
+def _is_layer_root(c, mode=None):
+    """The root a merge of this run kept for one of its inputs
+    (sp_is_layer_root in source-project.jq): bomlens:layerRoot on an
+    application, image, firmware or device, honoured only in MODE=MERGE."""
+    mode = os.environ.get("MODE", "") if mode is None else mode
+    return mode == "MERGE" and c.get("type") in LAYER_ROOT_TYPES and _marked(c, "bomlens:layerRoot")
+
+
+def has_layers(comps, mode=None):
+    """Whether a component list holds an honoured layer root at any depth: the
+    document is a merge into a product (sp_has_layers)."""
+    stack = list(comps)
+    while stack:
+        c = stack.pop()
+        if not isinstance(c, dict):
+            continue
+        if _is_layer_root(c, mode):
+            return True
+        nested = c.get("components")
+        if isinstance(nested, list):
+            stack.extend(nested)
+    return False
+
+
+def _is_layer(c, mode=None):
+    """A component that stands for one layer of a merged document: an honoured
+    layer root, or a scanned artifact (bomlens:scan-target on a container,
+    firmware, file, device or platform) in a run that wrote that mark. Called
+    only when the document has layers (has_layers): elsewhere a scan target is
+    the one artifact the document describes, not one layer of several."""
+    return _is_layer_root(c, mode) or (
+        target_marks_trusted_mode(mode) and c.get("type") in SCAN_TARGET_TYPES
+        and _marked(c, "bomlens:scan-target"))
+
+
+def all_components(comps, layered=False):
     """Every component of a components list at any depth, parent before what is
     nested in it (a received SBOM, a merge, a container or firmware layer), each
-    with its layer: the id of the nearest component that encloses it and is a
-    layer (_is_layer), or None at the top level. Iterative, so a deeply nested
-    document does not exhaust the stack. An entry that is not an object is
-    skipped and left in place."""
+    with its layer: when layered, the id of the nearest component that encloses
+    it and is a layer (_is_layer), else (and at the top level) None. Iterative,
+    so a deeply nested document does not exhaust the stack. An entry that is
+    not an object is skipped and left in place."""
     out = []
     stack = [(c, None) for c in reversed(comps)]
     while stack:
@@ -296,7 +329,7 @@ def all_components(comps):
         out.append((c, layer))
         nested = c.get("components")
         if isinstance(nested, list):
-            inner = id(c) if _is_layer(c) else layer
+            inner = id(c) if layered and _is_layer(c) else layer
             stack.extend((n, inner) for n in reversed(nested))
     return out
 
@@ -313,19 +346,15 @@ def apply(doc, table):
         if isinstance(d, dict):
             refs.add(d.get("ref"))
             refs.update(d.get("dependsOn") or [])
-    every = all_components(comps)
-    # A component can be named by its old purl in an edge only when that purl
-    # is no other component's bom-ref and no other component without a
-    # bom-ref carries it: two copies of a package nested in two places would
-    # otherwise end up with the same bom-ref.
+    every = all_components(comps, has_layers(comps))
+    # A component takes its old purl as its bom-ref (below) only when no other
+    # component has that bom-ref. Of two copies without a bom-ref that carry
+    # the same purl, the first in document order takes it, so an edge that
+    # named the purl still resolves and no two components share a bom-ref.
     taken = {c.get("bom-ref") for c, _ in every if c.get("bom-ref")}
     meta = doc.get("metadata")
     if isinstance(meta, dict) and isinstance(meta.get("component"), dict) and meta["component"].get("bom-ref"):
         taken.add(meta["component"]["bom-ref"])
-    unreffed = {}
-    for c, _ in every:
-        if not c.get("bom-ref") and isinstance(c.get("purl"), str) and c.get("purl"):
-            unreffed[c["purl"]] = unreffed.get(c["purl"], 0) + 1
     plans = []
     for c, layer in every:
         if c.get("type", "library") not in PACKAGE_TYPES:
@@ -361,9 +390,14 @@ def apply(doc, table):
     # (operating-system, os:busybox@<v>) and as the binary it classified
     # (application); both resolve to the same repository purl, and one purl on
     # two components reads as the project listed twice. The package keeps it;
-    # the operating-system component stays, without it. Within one layer only:
-    # in a merge, the busybox binary of one image says nothing about the
-    # distribution of another.
+    # the operating-system component stays, without it. The comparison is
+    # within one layer: in a document with honoured layer roots (MODE=MERGE,
+    # has_layers), what is nested in a layer root or a scan target is one
+    # layer, and the rest of the document another. Elsewhere, which covers
+    # every mode the pipeline runs this step in (FIRMWARE, ROOTFS, BINARY,
+    # Yocto, SOURCE and POSTPROCESS), the whole document is one layer.
+    # merge-layers.py lists the components of an input beside its layer root,
+    # not inside it, so those components share the top-level layer too.
     package_purls = {(layer, new if new else old) for c, layer, old, new in plans
                      if c.get("type", "library") != "operating-system"}
     changed = unmapped = 0
@@ -384,7 +418,7 @@ def apply(doc, table):
             props.append({"name": "bomlens:originalPurl", "value": old})
             # A dependency edge can point at a component by the purl it had,
             # when it carries no bom-ref of its own. Keep that edge resolving.
-            if not c.get("bom-ref") and old in refs and old not in taken and unreffed.get(old) == 1:
+            if not c.get("bom-ref") and old in refs and old not in taken:
                 c["bom-ref"] = old
                 taken.add(old)
         props.append({"name": "bomlens:purlSource", "value": PURL_SOURCE})
