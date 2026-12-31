@@ -132,7 +132,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 ```bash
 HOSTPATH="$(cygpath -m "$(pwd)" 2>/dev/null || pwd)"
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
-  -v "$HOSTPATH":/target \
+  -v "$HOSTPATH":/target:ro \
   -v "$HOSTPATH":/host-output \
   -e MODE=BINARY \
   -e TARGET_FILE=/target/firmware.bin \

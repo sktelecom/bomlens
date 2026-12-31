@@ -5085,8 +5085,10 @@ else
                            SYFT_REGISTRY_AUTH_TOKEN SYFT_REGISTRY_INSECURE_SKIP_TLS_VERIFY SYFT_REGISTRY_INSECURE_USE_HTTP SYFT_PLATFORM; do
                     [ -n "${!_rv:-}" ] && ENVV="$ENVV -e $_rv"
                 done ;;
-        BINARY) FD="$(cd "$(dirname "$TARGET")" && pwd)"; FN="$(basename "$TARGET")"; VOL="-v \"$(hostpath "$FD")\":/target -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"; ENVV="-e TARGET_FILE=\"/target/$FN\"" ;;
-        ROOTFS) TD="$(cd "$TARGET" && pwd)"; VOL="-v \"$(hostpath "$TD")\":/target -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"; ENVV="-e TARGET_DIR=/target" ;;
+        # BINARY and ROOTFS: read-only, as for FIRMWARE. The scan only reads the
+        # target; an archive's file view is unpacked into a temp folder.
+        BINARY) FD="$(cd "$(dirname "$TARGET")" && pwd)"; FN="$(basename "$TARGET")"; VOL="-v \"$(hostpath "$FD")\":/target:ro -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"; ENVV="-e TARGET_FILE=\"/target/$FN\"" ;;
+        ROOTFS) TD="$(cd "$TARGET" && pwd)"; VOL="-v \"$(hostpath "$TD")\":/target:ro -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"; ENVV="-e TARGET_DIR=/target" ;;
         FIRMWARE)
             if [ -d "$TARGET" ]; then
                 # An unpacked folder is mounted on its own and read-only, under
