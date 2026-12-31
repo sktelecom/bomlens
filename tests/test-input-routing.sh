@@ -1036,11 +1036,21 @@ case "$1" in
     if grep -qxF "$name" "$d/names" 2>/dev/null; then echo "Conflict. The container name \"/$name\" is already in use" >&2; exit 125; fi
     echo "$name" >> "$d/names"
     if [ -z "${EP_NO_CID:-}" ]; then cid="cid$RANDOM"; echo "$cid" > "$cidf"; echo "$cid $name" >> "$d/cids"; fi
-    # The files handed over beside the prep file, as the sibling sees them.
+    # The files handed over beside the prep file, as the sibling sees them:
+    # its /bomlens-state is the host folder bound there (its run folder).
+    runroot=""; prev=""
     for a in "$@"; do
+      [ "$prev" = --mount ] && case "$a" in
+        type=bind,source=*,target=/bomlens-state) runroot="${a#type=bind,source=}"; runroot="${runroot%,target=/bomlens-state}" ;;
+      esac
+      prev="$a"
+    done
+    for a in "$@"; do
+      v="${a#*=}"
+      case "$v" in /bomlens-state/*) [ -n "$runroot" ] && v="$runroot${v#/bomlens-state}" ;; esac
       case "$a" in
-        BOMLENS_CONDA_READER=*) cmp -s "${a#*=}" "$LIBDIR/identify-conda.py" && echo "conda ${a#*=}" >> "$d/handed" ;;
-        BOMLENS_PYTHON_VENV_READER=*) cmp -s "${a#*=}" "$LIBDIR/read-python-venv.py" && echo "venv ${a#*=}" >> "$d/handed" ;;
+        BOMLENS_CONDA_READER=*) cmp -s "$v" "$LIBDIR/identify-conda.py" && echo "conda $v" >> "$d/handed" ;;
+        BOMLENS_PYTHON_VENV_READER=*) cmp -s "$v" "$LIBDIR/read-python-venv.py" && echo "venv $v" >> "$d/handed" ;;
       esac
     done
     bom="${*: -2:1}"
@@ -1054,7 +1064,11 @@ case "$1" in
       grep -vxF "${n:-$a}" "$d/names" > "$d/names.t" 2>/dev/null; mv -f "$d/names.t" "$d/names"
     done
     exit 0 ;;
-  inspect) echo false; exit 0 ;;
+  inspect)
+    # The host folder bound at this container's /bomlens-state (here the
+    # same folder as GUARD_STATE_DIR).
+    case "$*" in *'"/bomlens-state"'*) echo "$d/state" ;; *) echo false ;; esac
+    exit 0 ;;
   image) [ -n "${EP_ABSENT:-}" ] && case "$*" in *"$EP_ABSENT"*) exit 1 ;; esac; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -1094,12 +1108,12 @@ ep_run EP_MOUNTINFO="$EPD/mountinfo.shared"
     || fail "UI: no rerun in the Java 25 image" "$(cat "$EPD/res" "$EPD/stdout")"
 # The sibling does not share this container's /tmp, where the CLI and the
 # execution plan mount identify-conda.py and read-python-venv.py: the web UI
-# copies both beside the prep file, names them to build-prep.sh, and removes
-# them afterwards.
+# copies both beside the prep file in the sibling's run folder, names them to
+# build-prep.sh by their path in the sibling, and removes them afterwards.
 _handed_conda=$(awk '$1 == "conda" { print $2; exit }' "$EPD/handed" 2>/dev/null)
 _handed_venv=$(awk '$1 == "venv" { print $2; exit }' "$EPD/handed" 2>/dev/null)
-{ case "$_handed_conda" in "$EPD/state/"*-conda.py) true ;; *) false ;; esac \
-    && case "$_handed_venv" in "$EPD/state/"*-venv.py) true ;; *) false ;; esac \
+{ case "$_handed_conda" in "$EPD/state/run/"*/*-conda.py) true ;; *) false ;; esac \
+    && case "$_handed_venv" in "$EPD/state/run/"*/*-venv.py) true ;; *) false ;; esac \
     && [ ! -e "$_handed_conda" ] && [ ! -e "$_handed_venv" ]; } \
     && pass "UI: identify-conda.py and read-python-venv.py are handed to the sibling beside the prep file and removed after" \
     || fail "UI: the conda or venv reader is not handed to the sibling" "$(cat "$EPD/handed" 2>&1; grep '^docker run' "$EPD/log")"
