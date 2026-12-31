@@ -2254,6 +2254,44 @@ then
 else
     fail "maliciousCount was present with nothing flagged"
 fi
+# A flagged package nested in another library has no row of its own, but
+# enrich-malicious.sh flags it and --fail-on malicious-package counts it. The
+# count includes it and the row holding it names it.
+cat > "$OUT/malnest_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "components":[
+   {"name":"top","version":"1.0","type":"library","purl":"pkg:npm/top@1.0",
+    "components":[
+      "not-an-object",
+      {"name":"mid","version":"2.0","type":"library","purl":"pkg:npm/mid@2.0",
+       "components":[
+         {"name":"deep","version":"3.0","type":"library","purl":"pkg:npm/deep@3.0",
+          "properties":[{"name":"bomlens:malicious","value":"true"}]}]},
+      {"name":"evil","version":"1.0","type":"library","purl":"pkg:npm/evil@1.0",
+       "properties":[{"name":"bomlens:malicious","value":"true"},
+                     {"name":"bomlens:malicious:id","value":"MAL-2024-1"}]}]},
+   {"name":"honest","version":"2.0","type":"library","purl":"pkg:npm/honest@2.0"}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("malnest_1.0")
+assert s["maliciousCount"] == 2, s
+rows = {r["name"]: r for r in s["componentList"]}
+assert set(rows) == {"top", "honest"}, rows
+# top itself is not flagged; it holds the flagged packages.
+assert "malicious" not in rows["top"], rows["top"]
+assert rows["top"]["nestedMalicious"] == ["deep@3.0", "evil@1.0"], rows["top"]
+assert "nestedMaliciousMore" not in rows["top"], rows["top"]
+assert "nestedMalicious" not in rows["honest"], rows["honest"]
+PY
+then
+    pass "nested malicious packages counted and named on the row holding them"
+else
+    fail "nested malicious packages missing from maliciousCount or the row"
+fi
 echo "== AI usage listed apart from components (sbom_summary) =="
 # The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
 # cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two

@@ -1896,6 +1896,7 @@ MAX_PIPELINE_STEP_LEN = 100  # chars per step id
 MAX_PIPELINE_STEPS = 20  # step ids listed; the rest are counted, not shown
 MAX_FIRMWARE_SCOPE_NAMES = 10  # handler or tool names listed in the firmware scope note
 MAX_AI_USAGE_ROWS = 500  # AI usage items (models, services, MCP, instruction files) listed
+MAX_NESTED_MALICIOUS = 20  # malicious packages named on the row of the component holding them
 # The values build-prep.sh writes to bomlens:ai:usage, in display order. A
 # supplier SBOM can carry any string there, so only these are listed.
 AI_USAGE_KINDS = ("model", "ai-service", "mcp-server", "mcp-config", "instruction-file")
@@ -3452,6 +3453,29 @@ _FLAGGED_PROPS = frozenset((
 ))
 
 
+def _is_malicious(c):
+    """Whether enrich-malicious.sh flagged a component (bomlens:malicious=true)."""
+    return any(
+        p.get("name") == "bomlens:malicious" and p.get("value") == "true"
+        for p in _dicts(c.get("properties"))
+    )
+
+
+def _nested_malicious(c):
+    """The flagged components nested in a component, at any depth, the component
+    itself left out. enrich-malicious.sh and evaluate-gate.sh read every depth,
+    so a package nested in another one is flagged and fails the gate while no
+    row of its own is listed."""
+    found = []
+    stack = list(reversed(_dicts(c.get("components"))))
+    while stack:
+        n = stack.pop()
+        if _is_malicious(n):
+            found.append(n)
+        stack.extend(reversed(_dicts(n.get("components"))))
+    return found
+
+
 def _component_risk(c, risk_by_purl, risk_by_nv):
     """The vulnerabilities of a component ({sev, count}), or None: the purl join,
     else (name, version), one index only so that the count is not doubled."""
@@ -3475,6 +3499,7 @@ def _rows_first(comps, risk_by_purl, risk_by_nv):
             or _component_risk(c, risk_by_purl, risk_by_nv)
             or any((p.get("name"), p.get("value")) in _FLAGGED_PROPS
                    for p in _dicts(c.get("properties")))
+            or _nested_malicious(c)
         ):
             return 0
         return 1
@@ -3669,6 +3694,18 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             )
             if mal_src:
                 row["maliciousSource"] = mal_src
+        # Flagged packages nested in this one, which have no row of their own:
+        # named here as name@version, the label evaluate-gate.sh gives them.
+        nested_mal = _nested_malicious(c)
+        if nested_mal:
+            row["nestedMalicious"] = [
+                (n.get("name") if isinstance(n.get("name"), str) and n.get("name") else "?")
+                + "@"
+                + (n.get("version") if isinstance(n.get("version"), str) and n.get("version") else "?")
+                for n in nested_mal[:MAX_NESTED_MALICIOUS]
+            ]
+            if len(nested_mal) > MAX_NESTED_MALICIOUS:
+                row["nestedMaliciousMore"] = len(nested_mal) - MAX_NESTED_MALICIOUS
 
         if conflict:
             row["licenseConflict"] = conflict
@@ -4065,15 +4102,14 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # large SBOM too. Omitted when zero: the tile appears only when there is
     # something to act on, and its absence never claims the scan was clean —
     # the snapshot may simply not have been bundled.
+    # Nested components count too, as evaluate-gate.sh counts them.
     malicious_count = 0
     for c in comps:
         if not isinstance(c, dict):
             continue
-        if any(
-            p.get("name") == "bomlens:malicious" and p.get("value") == "true"
-            for p in _dicts(c.get("properties"))
-        ):
+        if _is_malicious(c):
             malicious_count += 1
+        malicious_count += len(_nested_malicious(c))
     if malicious_count:
         summary["maliciousCount"] = malicious_count
     if assessed_models:

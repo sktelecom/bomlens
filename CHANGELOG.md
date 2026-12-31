@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The malicious-package check, the name-map CPE and license step and the upstream repository purl step now read every component at any depth, not only the top-level `components[]`. A package nested under another component, as in a received SBOM, a merged output or a container or firmware layer, is flagged as malicious, gets its CPE and license, and gets its upstream purl like any other. `--fail-on malicious-package`, the risk report's known-malicious list and the counts in the scan log include nested components. Output for an SBOM with no nested components is unchanged.
+- The malicious-package check, the name-map CPE and license step and the upstream repository purl step now read every component at any depth, not only the top-level `components[]`. A package nested under another component, as in a received SBOM, a merged output or a container or firmware layer, is flagged as malicious, gets its CPE and license, and gets its upstream purl like any other. `--fail-on malicious-package`, the risk report's known-malicious list and the counts in the scan log include nested components. In the web UI the malicious-package count includes them, and the row of the component that holds one names it (`nestedMalicious`). Output for an SBOM with no nested components is unchanged.
 
 ## [v1.19.5] - 2026-12-31
 
