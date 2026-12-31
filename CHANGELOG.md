@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The source-tree guard that puts a scanned folder back after a build now acts only on paths inside that folder. Before it puts a file back or removes a build output, it skips an entry that is absolute, holds a `..` component, or whose folder resolves outside the scanned folder, and it puts back a resolver file that was replaced by a link as the file instead of writing through the link. A path whose name holds a newline is left alone. A snapshot written by an older version is finished the same way.
+- A firmware scan of a single image file (`--firmware` on a file) mounts the folder that holds it read-only, as a firmware scan of an unpacked folder already did.
+
 ## [v1.19.6] - 2026-12-31
 
 ### Added

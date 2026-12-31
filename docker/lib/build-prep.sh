@@ -226,21 +226,47 @@ guard_git_keep() {
     return 1
 }
 
+# The lists hold one path per line, so a name with a newline in it would
+# split into two entries, and the second could name another file. POSIX sh
+# (dash, busybox ash: whichever the cdxgen image has) cannot read
+# NUL-separated input, so find leaves out every path that holds a newline:
+# such a path is never copied, put back or removed. guard_entry_ok then checks
+# every entry again before it is used, which also covers a list written by an
+# older script.
+
+# guard_entry_ok PATH: true for a ./-relative entry of the lists that stays
+# inside the tree: no absolute path, no . or .. component, no newline, and the
+# folder that holds it resolves (pwd -P) inside $_src_real, the real tree root.
+# Run from the tree root.
+guard_entry_ok() {
+    case "$1" in ./?*) ;; *) return 1 ;; esac
+    case "${1#./}" in
+        .|..|/*|../*|./*|*/..|*/../*|*/.|*/./*|*'
+'*) return 1 ;;
+    esac
+    [ -n "${_src_real:-}" ] || return 1
+    _ge_par=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+    case "$_ge_par" in "$_src_real"|"$_src_real"/*) return 0 ;; esac
+    return 1
+}
+
 guard_paths() {  # guard_paths f|d [version]
     _gv="${2:-$GUARD_NAMES_VERSION}"
+    _gnl='
+'
     if [ "$1" = "f" ]; then
         if [ "$_gv" -ge 5 ]; then
-            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f \
+            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f ! -path "*$_gnl*" \
                 \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \
                    -o -name Package.resolved -o -name package-lock.json \
                    -o -name composer.lock -o -name composer.json -o -name requirements.txt \) -print 2>/dev/null | LC_ALL=C sort
         elif [ "$_gv" -ge 3 ]; then
-            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f \
+            find . -maxdepth 4 \( -name .git -o -name node_modules -o -name vendor \) -prune -o -type f ! -path "*$_gnl*" \
                 \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \
                    -o -name Package.resolved -o -name package-lock.json \
                    -o -name composer.lock -o -name composer.json \) -print 2>/dev/null | LC_ALL=C sort
         else
-            find . -maxdepth 4 \( -name .git -o -name node_modules \) -prune -o -type f \
+            find . -maxdepth 4 \( -name .git -o -name node_modules \) -prune -o -type f ! -path "*$_gnl*" \
                 \( -name go.mod -o -name go.sum -o -name Cargo.lock -o -name Gemfile.lock \
                    -o -name Package.resolved -o -name package-lock.json \
                    -o -name composer.lock \) -print 2>/dev/null | LC_ALL=C sort
@@ -251,7 +277,7 @@ guard_paths() {  # guard_paths f|d [version]
                -o -name node_modules -o -name __pycache__ -o -name .venv
         [ "$_gv" -lt 2 ] || set -- "$@" -o -name vendor -o -name obj -o -name bin
         [ "$_gv" -lt 4 ] || set -- "$@" -o -name '*.egg-info'
-        find . -maxdepth 4 -name .git -prune -o -type d \( "$@" \) \
+        find . -maxdepth 4 -name .git -prune -o -type d ! -path "*$_gnl*" \( "$@" \) \
             -print -prune 2>/dev/null | LC_ALL=C sort
     fi
 }
@@ -277,8 +303,9 @@ guard_snapshot() {
     done
     guard_paths f > "$GUARD_DIR/files.before" 2>/dev/null
     guard_paths d > "$GUARD_DIR/dirs.before" 2>/dev/null
+    _src_real=$(pwd -P)
     while IFS= read -r _f; do
-        [ -n "$_f" ] || continue
+        guard_entry_ok "$_f" || continue
         mkdir -p "$GUARD_DIR/tree/$(dirname "$_f")" 2>/dev/null
         cp -p "$_f" "$GUARD_DIR/tree/$_f" 2>/dev/null
     done < "$GUARD_DIR/files.before"
@@ -336,14 +363,17 @@ guard_restore() {
         _g_git=1
     fi
     _rst=0; _del=0
+    _src_real=$(pwd -P)
     while IFS= read -r _f; do
-        [ -n "$_f" ] || continue
+        guard_entry_ok "$_f" || continue
         [ -f "$_g/tree/$_f" ] || continue
         # Untouched file: leave it alone (keeps the log honest and the mtime
         # stable). Without cmp we simply copy back — same result, noisier count.
         if command -v cmp >/dev/null 2>&1 && cmp -s "$_g/tree/$_f" "$_f" 2>/dev/null; then
             continue
         fi
+        # A link put in its place is replaced, not written through.
+        [ ! -L "$_f" ] || rm -f -- "$_f" 2>/dev/null
         cp -p "$_g/tree/$_f" "$_f" 2>/dev/null && _rst=$((_rst + 1))
     done < "$_g/files.before"
     # A snapshot written by an older script has no version file (1) and is
@@ -352,7 +382,7 @@ guard_restore() {
     case "$_gnv" in ''|*[!0-9]*) _gnv=1 ;; esac
     guard_paths f "$_gnv" > "$_g/files.after" 2>/dev/null
     while IFS= read -r _f; do
-        [ -n "$_f" ] || continue
+        guard_entry_ok "$_f" || continue
         # Never the SBOM itself: the web-UI path asks cdxgen to write it inside
         # the tree when the run folder is not on a shared mount.
         [ "$SRC/${_f#./}" = "$OUT" ] && continue
@@ -361,18 +391,18 @@ guard_restore() {
             log "WARN: $_f is tracked by git; left in place"
             continue
         fi
-        rm -f "$_f" 2>/dev/null && _del=$((_del + 1))
+        rm -f -- "$_f" 2>/dev/null && _del=$((_del + 1))
     done < "$_g/files.after"
     guard_paths d "$_gnv" > "$_g/dirs.after" 2>/dev/null
     while IFS= read -r _d; do
-        [ -n "$_d" ] || continue
+        guard_entry_ok "$_d" || continue
         [ -d "$_d" ] || continue
         grep -qxF "$_d" "$_g/dirs.before" 2>/dev/null && continue
         if guard_git_tracked "$_d"; then
             log "WARN: $_d holds files tracked by git; left in place"
             continue
         fi
-        rm -rf "$_d" 2>/dev/null && _del=$((_del + 1))
+        rm -rf -- "$_d" 2>/dev/null && _del=$((_del + 1))
         # Drop the parents the run created on the way (gradle's app/build leaves
         # an empty app/ behind when the module dir itself is new). rmdir refuses
         # a non-empty directory, so a real module dir survives; the tree root (.)
@@ -391,7 +421,6 @@ guard_restore() {
     elif [ -f "$_g/git.before" ] && [ "$_gnv" -ge 6 ] && [ "$_g_git" = 1 ]; then
         if guard_git_list "$_g/git.ignored" ignored && guard_git_list "$_g/git.untracked" untracked; then
             _gdel=0
-            _src_real=$(pwd -P)
             _gout=$(cat "$_g/git.out" 2>/dev/null); [ -n "$_gout" ] || _gout="$OUT"
             case "$_gout" in
                 "$SRC"/*) _gout="${_gout#"$SRC"/}" ;;

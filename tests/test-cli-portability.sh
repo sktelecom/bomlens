@@ -232,7 +232,7 @@ case "$1" in
             {
                 echo 'log() { echo "[build-prep] $*"; }'
                 echo 'opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }'
-                for fn in guard_paths guard_snapshot guard_git_tracked guard_restore; do
+                for fn in guard_entry_ok guard_paths guard_snapshot guard_git_tracked guard_restore; do
                     awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) +\\{" { i = 1 } i { print } i && $0 == "}" { exit }' "${STUB_BUILD_PREP:?}"
                 done
             } > "$drv"

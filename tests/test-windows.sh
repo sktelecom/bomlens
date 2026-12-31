@@ -1310,7 +1310,7 @@ SBOM_FIRMWARE_IMAGE=fw-absent:1 DOCKER_STUB_ABSENT_IMAGE=fw-absent:1 scan_in "$d
 d="$(new_proj relfw)"; mkdir -p "$d/images/docs"; printf 'blob\n' > "$d/images/device-1.0.trx"
 printf 'readme\n' > "$d/images/README.txt"
 scan_in "$d" --project Rel --version 1 --target images/ --generate-only
-{ in_out "Mode: FIRMWARE" && in_out "images/device-1.0.trx" && in_log "TARGET_FILE=/target/device-1.0.trx"; } \
+{ in_out "Mode: FIRMWARE" && in_out "images/device-1.0.trx" && in_log "images:/target:ro" && in_log "TARGET_FILE=/target/device-1.0.trx"; } \
   && pass "release folder with one firmware image → FIRMWARE of that file" \
   || { fail "release folder with one firmware image did not switch to it" "rc=$RC"; show; }
 

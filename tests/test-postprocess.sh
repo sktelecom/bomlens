@@ -13067,6 +13067,51 @@ echo 2 > "$LEG/state/g1/names.version"
 [ -f "$LEG/src/composer.json" ] \
     && pass "finishing a snapshot from an older script keeps the user's composer.json" \
     || fail "an old-format snapshot led to deleting composer.json"
+# Odd list entries: a name with a newline, entries that leave the tree, and a
+# folder or file swapped for a link to outside during the scan.
+GE="$GUARD_ROOT/entries"; mkdir -p "$GE/src/link" "$GE/outside" "$GE/state/g1"
+ge_run() {  # ge_run DIR 'commands during the scan'
+    ( cd "$1" && SRC="$1" OUT="$GE/none_bom.json" sh -c '
+        log() { :; }; opted_out() { return 1; }; . "$1"
+        guard_snapshot; eval "$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$2" ) >/dev/null 2>&1
+}
+printf 'mine\n' > "$GE/src/keep.txt"
+printf 'module example.com/l\n' > "$GE/src/link/go.mod"
+printf 'module example.com/r\n' > "$GE/src/go.mod"
+printf 'outside\n' > "$GE/outside/go.mod"; printf 'outside\n' > "$GE/outside/other.txt"
+# A folder "keep.txt<newline>." holding a new go.sum would list as
+# ./keep.txt and ./go.sum, and the first is the user's file.
+ge_run "$GE/src" 'mkdir "keep.txt
+."; printf x > "keep.txt
+./go.sum"'
+[ -f "$GE/src/keep.txt" ] \
+    && pass "a new path whose name holds a newline does not make the guard remove another file" \
+    || fail "a newline in a name led the guard to remove keep.txt"
+rm -rf "$GE/src/keep.txt
+."
+# A folder swapped for a link to outside: the file it held is not put back
+# through the link.
+ge_run "$GE/src" 'rm -rf link; ln -s "'"$GE/outside"'" link'
+[ "$(cat "$GE/outside/go.mod")" = outside ] \
+    && pass "a resolver file whose folder became a link to outside is not written through the link" \
+    || fail "the restore wrote through a linked folder to outside the tree"
+rm -f "$GE/src/link"; mkdir -p "$GE/src/link"; printf 'module example.com/l\n' > "$GE/src/link/go.mod"
+# A file swapped for a link: the link is replaced by the original file.
+ge_run "$GE/src" 'rm -f go.mod; ln -s "'"$GE/outside/other.txt"'" go.mod'
+[ "$(cat "$GE/outside/other.txt")" = outside ] && [ ! -L "$GE/src/go.mod" ] \
+    && [ "$(cat "$GE/src/go.mod")" = "module example.com/r" ] \
+    && pass "a resolver file replaced by a link is put back as the file, and the link target is untouched" \
+    || fail "the restore wrote through a linked file" "$(ls -la "$GE/src"; cat "$GE/outside/other.txt")"
+# A hand-made snapshot whose entries leave the tree: nothing outside changes.
+mkdir -p "$GE/state/g1/outside" "$GE/state/g1/tree$GE/outside"
+printf 'evil\n' > "$GE/state/g1/outside/go.mod"; printf 'evil\n' > "$GE/state/g1/tree$GE/outside/go.mod"
+printf './../outside/go.mod\n%s\n../outside/go.mod\n./link/../../outside/go.mod\n' "$GE/outside/go.mod" > "$GE/state/g1/files.before"
+printf './../outside\n' > "$GE/state/g1/dirs.before"; echo 6 > "$GE/state/g1/names.version"
+( cd "$GE/src" && SRC="$GE/src" OUT="$GE/none_bom.json" \
+    sh -c 'log() { :; }; . "$1"; GUARD_DIR="$2"; guard_restore' _ "$LEG/guard-funcs.sh" "$GE/state/g1" >/dev/null 2>&1 )
+[ "$(cat "$GE/outside/go.mod")" = outside ] && [ -f "$GE/outside/other.txt" ] \
+    && pass "snapshot entries that are absolute or hold .. are skipped" \
+    || fail "a snapshot entry outside the tree was restored" "$(cat "$GE/outside/go.mod")"
 [ -f "$GUARD_ROOT/src/keepdir/file.txt" ] \
     && pass "a directory that existed before the scan is untouched" \
     || fail "the guard deleted a pre-existing directory"

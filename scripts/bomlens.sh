@@ -5071,8 +5071,10 @@ else
                 TD="$(cd "$TARGET" && pwd)"; FN="$(basename "$TD")"; [ "$FN" != "/" ] || FN="rootfs"
                 VOL="-v \"$(hostpath "$TD")\":\"/target/$FN\":ro -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
             else
+                # Read-only as well: every unpacker writes under its own temp
+                # folder, and the image file is only read.
                 FD="$(cd "$(dirname "$TARGET")" && pwd)"; FN="$(basename "$TARGET")"
-                VOL="-v \"$(hostpath "$FD")\":/target -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
+                VOL="-v \"$(hostpath "$FD")\":/target:ro -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
             fi
             ENVV="-e TARGET_FILE=\"/target/$FN\""; RUN_IMAGE="$FIRMWARE_IMAGE"; optin_image_note firmware ;;
         MODELFILE)
