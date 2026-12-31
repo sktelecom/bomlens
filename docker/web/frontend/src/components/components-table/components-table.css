@@ -100,8 +100,8 @@
 .bl-comp-labels { display: inline-flex; flex-wrap: wrap; gap: var(--base-size-4); }
 .bl-comp-labels:empty { display: none; }
 .bl-comp-meta { margin-top: 2px; padding-left: var(--base-size-20); overflow-wrap: anywhere; }
-/* The nested-malicious Label wraps: it can name up to 20 packages. */
-.bl-comp-nestedmal { white-space: normal; height: auto; min-height: var(--base-size-20); text-align: start; overflow-wrap: anywhere; }
+/* The nested-malicious and nested-license-conflict Labels wrap: each can name up to 20 packages. */
+.bl-comp-nestedmal, .bl-comp-nestedlic { white-space: normal; height: auto; min-height: var(--base-size-20); text-align: start; overflow-wrap: anywhere; }
 .bl-comp-sans { font-family: var(--fontStack-system); }
 
 /* The license cell: tier mark, the first license, and "+N". */

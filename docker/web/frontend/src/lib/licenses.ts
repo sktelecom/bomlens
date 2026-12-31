@@ -8,7 +8,7 @@
  * license-flags.jq), so the badge and the NOTICE's review section never
  * disagree. Pure and unit tested.
  */
-import type { ComponentItem } from "./api";
+import type { ComponentItem, NestedLicenseConflict } from "./api";
 
 export type LicenseReview = NonNullable<ComponentItem["licenseReview"]>;
 
@@ -651,22 +651,80 @@ export function componentConflict(
   );
 }
 
+/** A row of the conflict list: a listed component, or one nested under a
+ *  listed component, which carries the holding row's label in `nestedIn`. */
+export type ConflictEntry = ComponentItem & { nestedIn?: string };
+
 export interface ConflictGroup {
   verdict: ConflictVerdict;
-  components: ComponentItem[];
+  components: ConflictEntry[];
+}
+
+/** A component as one line of text: group/name@version, the missing parts left
+ *  out ("-" for a missing name). Tells two components of one name apart. */
+export function componentLabel(c: { name: string; group?: string; version?: string }): string {
+  return `${c.group ? `${c.group}/` : ""}${c.name || "-"}${c.version ? `@${c.version}` : ""}`;
+}
+
+/** The license conflicts nested under a component (nestedLicenseConflict), in
+ *  document order. Entries that are not well formed, from an older or
+ *  hand-edited summary, are skipped, and missing fields get their empty value. */
+export function nestedConflicts(c: ComponentItem): NestedLicenseConflict[] {
+  if (!Array.isArray(c.nestedLicenseConflict)) return [];
+  const out: NestedLicenseConflict[] = [];
+  for (const n of c.nestedLicenseConflict as unknown[]) {
+    if (typeof n !== "object" || n === null) continue;
+    const e = n as Partial<NestedLicenseConflict>;
+    if (typeof e.name !== "string") continue;
+    if (e.verdict !== "incompatible" && e.verdict !== "conditional") continue;
+    out.push({
+      name: e.name,
+      version: typeof e.version === "string" ? e.version : "",
+      group: typeof e.group === "string" ? e.group : "",
+      licenses: Array.isArray(e.licenses) ? e.licenses.filter((l): l is string => typeof l === "string") : [],
+      ...(typeof e.licenseReview === "string" && e.licenseReview ? { licenseReview: e.licenseReview } : {}),
+      verdict: e.verdict,
+      why: typeof e.why === "string" ? e.why : "",
+    });
+  }
+  return out;
+}
+
+/** A nested conflict as a conflict-list row, with the label of the row holding it. */
+function nestedEntry(n: NestedLicenseConflict, holder: ComponentItem): ConflictEntry {
+  return {
+    name: n.name || "-",
+    version: n.version,
+    group: n.group,
+    purl: "",
+    type: "",
+    licenses: n.licenses,
+    ...(n.licenseReview ? { licenseReview: n.licenseReview } : {}),
+    licenseConflict: n.verdict,
+    licenseConflictWhy: n.why,
+    nestedIn: componentLabel(holder),
+  };
 }
 
 /** Components grouped by conflict verdict, worst first, skipping "compatible" —
  *  the section lists what needs a look, not what is already fine. Empty when the
- *  scan carried no outbound license, since then nothing was assessed. */
-export function conflictGroups(components: ComponentItem[]): ConflictGroup[] {
-  const byVerdict = new Map<ConflictVerdict, ComponentItem[]>();
+ *  scan carried no outbound license, since then nothing was assessed. A
+ *  conflict nested under a component, which has no row of its own, is listed
+ *  under its own verdict right after the component holding it. With `tier`,
+ *  only the entries of that license tier are kept, each by its own licenses,
+ *  so a nested entry does not follow the tier of the row holding it. */
+export function conflictGroups(components: ComponentItem[], tier: LicenseRiskTier | "" = ""): ConflictGroup[] {
+  const byVerdict = new Map<ConflictVerdict, ConflictEntry[]>();
+  const add = (v: ConflictVerdict, e: ConflictEntry) => {
+    if (tier && componentRiskTier(e) !== tier) return;
+    const list = byVerdict.get(v) ?? [];
+    list.push(e);
+    byVerdict.set(v, list);
+  };
   for (const c of components) {
     const v = c.licenseConflict;
-    if (!v || v === "compatible") continue;
-    const list = byVerdict.get(v) ?? [];
-    list.push(c);
-    byVerdict.set(v, list);
+    if (v && v !== "compatible") add(v, c);
+    for (const n of nestedConflicts(c)) add(n.verdict, nestedEntry(n, c));
   }
   return CONFLICT_ORDER.filter((v) => byVerdict.has(v)).map((verdict) => ({
     verdict,
@@ -674,16 +732,16 @@ export function conflictGroups(components: ComponentItem[]): ConflictGroup[] {
   }));
 }
 
-export interface ConflictReasonGroup {
+export interface ConflictReasonGroup<T extends ComponentItem = ComponentItem> {
   /** The shared reason, verbatim from the SBOM; "" when none was recorded. */
   why: string;
-  components: ComponentItem[];
+  components: T[];
 }
 
 /** One verdict's components split by their recorded reason, in first-seen
  *  order, so a reason shared by many rows is shown once above them. */
-export function conflictReasonGroups(components: ComponentItem[]): ConflictReasonGroup[] {
-  const byWhy = new Map<string, ComponentItem[]>();
+export function conflictReasonGroups<T extends ComponentItem>(components: T[]): ConflictReasonGroup<T>[] {
+  const byWhy = new Map<string, T[]>();
   for (const c of components) {
     const why = (c.licenseConflictWhy ?? "").trim();
     const list = byWhy.get(why) ?? [];

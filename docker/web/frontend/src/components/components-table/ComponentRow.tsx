@@ -10,9 +10,15 @@ import { useTranslation } from "react-i18next";
 import { LicenseTierLabel, LicenseTierMark, PackageCoordinate, SeverityLabel } from "@/components/primer";
 import { TIER_LABEL_KEY } from "@/components/primer/display";
 import type { ComponentItem } from "@/lib/api";
-import { nestedMaliciousHint, nestedMaliciousText } from "@/lib/components";
+import {
+  NESTED_VERDICT_KEY,
+  nestedLicenseConflictHint,
+  nestedLicenseConflictText,
+  nestedMaliciousHint,
+  nestedMaliciousText,
+} from "@/lib/components";
 import { useFormatNumber } from "@/lib/format";
-import { componentRiskTier, worstLicense } from "@/lib/licenses";
+import { componentLabel, componentRiskTier, nestedConflicts, worstLicense } from "@/lib/licenses";
 import { scanHash } from "@/lib/route";
 
 import { ComponentFactRows, type SbomLookup } from "./ComponentFacts";
@@ -96,6 +102,33 @@ function NestedMalicious({ c }: { c: ComponentItem }) {
       >
         {text}
       </Label>
+    </div>
+  );
+}
+
+/** License conflicts nested in this component, which have no row of their own:
+ *  a small Label per verdict on its own line, which names the verdict in words;
+ *  danger for cannot be met, attention for depends on how the product ships. */
+function NestedLicenseConflict({ c }: { c: ComponentItem }) {
+  const { t } = useTranslation();
+  const labels = nestedLicenseConflictText(c, t);
+  if (!labels) return null;
+  return (
+    <div className="bl-comp-meta">
+      <span className="bl-comp-labels">
+        {labels.map((l) => (
+          <Label
+            key={l.verdict}
+            variant={l.verdict === "incompatible" ? "danger" : "attention"}
+            size="small"
+            className="bl-comp-nestedlic"
+            title={t("result.nestedLicenseConflictHint")}
+            data-testid={`nested-license-conflict-${l.verdict}`}
+          >
+            {l.text}
+          </Label>
+        ))}
+      </span>
     </div>
   );
 }
@@ -189,6 +222,8 @@ function Detail({
   const { t } = useTranslation();
   const fmt = useFormatNumber();
   const nested = nestedMaliciousHint(c);
+  const nestedConf = nestedConflicts(c);
+  const nestedConfHint = nestedLicenseConflictHint(c);
   return (
     <div className="bl-comp-detailbody">
       {/* Mounted with the detail, before the text arrives, so it is announced. */}
@@ -211,6 +246,20 @@ function Detail({
               <span className="bl-mono">{nested.names.join(", ")}</span>
               {nested.more ? ` ${t("result.nestedMaliciousMore", { count: nested.more })}` : ""}
               <div className="bl-muted bl-small">{t("result.nestedMaliciousHint")}</div>
+            </dd>
+          </>
+        ) : null}
+        {nestedConfHint ? (
+          <>
+            <dt>{t("result.nestedLicenseConflictLabel")}</dt>
+            <dd>
+              <span className="bl-mono">
+                {nestedConf.map((n) => `${componentLabel(n)} (${t(NESTED_VERDICT_KEY[n.verdict])})`).join(", ")}
+              </span>
+              {nestedConfHint.more
+                ? ` ${t("result.nestedLicenseConflictMore", { count: nestedConfHint.more })}`
+                : ""}
+              <div className="bl-muted bl-small">{t("result.nestedLicenseConflictHint")}</div>
             </dd>
           </>
         ) : null}
@@ -351,6 +400,7 @@ function ComponentRowImpl({
               </span>
             </div>
             <NestedMalicious c={c} />
+            <NestedLicenseConflict c={c} />
             <NameMeta c={c} eolFilter={eolFilter} outdatedFilter={outdatedFilter} />
           </div>
         </Table.Cell>

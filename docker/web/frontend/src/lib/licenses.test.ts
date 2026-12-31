@@ -3,9 +3,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { ComponentItem } from "./api";
+import type { ComponentItem, NestedLicenseConflict } from "./api";
 import {
   componentConflict,
+  componentLabel,
   conflictGroups,
   conflictReasonGroups,
   expressionVerdict,
@@ -16,6 +17,7 @@ import {
   sortLicenseGroups,
   licenseRiskSummary,
   licenseRiskTier,
+  nestedConflicts,
   worstLicense,
   parseLicenseExpression,
   reviewCount,
@@ -449,6 +451,125 @@ describe("conflictGroups", () => {
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0].components.map((x) => x.name)).toEqual(["a", "b"]);
+  });
+
+  const nc = (
+    name: string,
+    verdict: "incompatible" | "conditional",
+    over: Partial<NestedLicenseConflict> = {},
+  ): NestedLicenseConflict => ({ name, version: "1.0", group: "", licenses: ["GPL-2.0-only"], verdict, why: "", ...over });
+
+  it("lists a nested conflict under its own verdict, after the row holding it", () => {
+    const holder: ComponentItem = {
+      ...c("bundle", "conditional"),
+      nestedLicenseConflict: [
+        nc("deep", "incompatible", { version: "3.0", why: "Strong copyleft." }),
+        nc("cond", "conditional", { group: "org.example" }),
+      ],
+    };
+    const groups = conflictGroups([holder, c("b", "conditional")]);
+    expect(groups.map((g) => g.verdict)).toEqual(["incompatible", "conditional"]);
+    expect(groups[0].components).toHaveLength(1);
+    expect(groups[0].components[0]).toMatchObject({
+      name: "deep",
+      version: "3.0",
+      group: "",
+      licenses: ["GPL-2.0-only"],
+      licenseConflict: "incompatible",
+      licenseConflictWhy: "Strong copyleft.",
+      nestedIn: "bundle@1",
+    });
+    expect(groups[1].components.map((x) => [x.group, x.name, x.nestedIn])).toEqual([
+      ["", "bundle", undefined],
+      ["org.example", "cond", "bundle@1"],
+      ["", "b", undefined],
+    ]);
+  });
+
+  it("names the holder by name and version, so two holders of one name differ", () => {
+    const a: ComponentItem = { ...c("bundle"), version: "1.0", nestedLicenseConflict: [nc("x", "conditional")] };
+    const b: ComponentItem = { ...c("bundle"), version: "2.0", nestedLicenseConflict: [nc("x", "conditional")] };
+    const [g] = conflictGroups([a, b]);
+    expect(g.components.map((x) => x.nestedIn)).toEqual(["bundle@1.0", "bundle@2.0"]);
+  });
+
+  it("leaves a missing version empty, so the table shows a dash as for any row", () => {
+    const holder: ComponentItem = { ...c("bundle"), nestedLicenseConflict: [nc("", "conditional", { version: "" })] };
+    const [g] = conflictGroups([holder]);
+    expect(g.components[0]).toMatchObject({ name: "-", version: "" });
+  });
+
+  it("filters a nested entry by its own license tier, not the holder's", () => {
+    // The holder is permissive; the nested component is strong copyleft.
+    const holder: ComponentItem = {
+      ...c("bundle", "conditional"),
+      nestedLicenseConflict: [nc("inner", "incompatible", { licenses: ["GPL-3.0-only"] })],
+    };
+    const strong = conflictGroups([holder], "strong-copyleft");
+    expect(strong.map((g) => g.components.map((x) => x.name))).toEqual([["inner"]]);
+    const permissive = conflictGroups([holder], "permissive");
+    expect(permissive.map((g) => g.components.map((x) => x.name))).toEqual([["bundle"]]);
+    // A licence review class puts it in that tier, as for a listed row.
+    const review: ComponentItem = {
+      ...c("bundle"),
+      nestedLicenseConflict: [nc("model", "conditional", { licenseReview: "non-commercial" })],
+    };
+    expect(conflictGroups([review], "review-needed")[0].components[0].name).toBe("model");
+  });
+
+  it("groups nested conflicts by their reason with the listed rows", () => {
+    const holder: ComponentItem = {
+      ...c("bundle", "conditional"),
+      licenseConflictWhy: "same",
+      nestedLicenseConflict: [nc("inner", "conditional", { why: "same" })],
+    };
+    const [g] = conflictGroups([holder]);
+    const r = conflictReasonGroups(g.components);
+    expect(r).toHaveLength(1);
+    expect(r[0].components.map((x) => x.nestedIn)).toEqual([undefined, "bundle@1"]);
+  });
+});
+
+describe("componentLabel", () => {
+  it("joins group, name and version, leaving out the missing parts", () => {
+    expect(componentLabel({ name: "core", group: "org.example", version: "1.0" })).toBe("org.example/core@1.0");
+    expect(componentLabel({ name: "core", group: "", version: "" })).toBe("core");
+    expect(componentLabel({ name: "", version: "2" })).toBe("-@2");
+  });
+});
+
+describe("nestedConflicts", () => {
+  const row = (nested: unknown): ComponentItem => ({
+    name: "bundle",
+    version: "1",
+    group: "",
+    purl: "",
+    type: "library",
+    licenses: [],
+    nestedLicenseConflict: nested as ComponentItem["nestedLicenseConflict"],
+  });
+
+  it("is empty when the row has none", () => {
+    expect(nestedConflicts(row(undefined))).toEqual([]);
+    expect(nestedConflicts(row("not-a-list"))).toEqual([]);
+  });
+
+  it("skips entries that are not well formed and fills missing fields", () => {
+    expect(
+      nestedConflicts(
+        row([
+          { name: "a", version: "1", group: "g", licenses: ["MIT", 7], verdict: "incompatible", why: "w" },
+          null,
+          "b@1",
+          { name: "c", verdict: "unknown" },
+          { verdict: "conditional" },
+          { name: "d", verdict: "conditional" },
+        ]),
+      ),
+    ).toEqual([
+      { name: "a", version: "1", group: "g", licenses: ["MIT"], verdict: "incompatible", why: "w" },
+      { name: "d", version: "", group: "", licenses: [], verdict: "conditional", why: "" },
+    ]);
   });
 });
 

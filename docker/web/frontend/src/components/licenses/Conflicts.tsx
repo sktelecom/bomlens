@@ -9,7 +9,13 @@ import { useTranslation } from "react-i18next";
 import { PackageCoordinate } from "@/components/primer";
 import type { ComponentItem } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
-import { conflictGroups, conflictReasonGroups, type ConflictVerdict } from "@/lib/licenses";
+import {
+  conflictGroups,
+  conflictReasonGroups,
+  type ConflictEntry,
+  type ConflictVerdict,
+  type LicenseRiskTier,
+} from "@/lib/licenses";
 import { conflictWhyKey } from "@/lib/licenseWhy";
 import { renderLocalized } from "@/lib/localized";
 
@@ -39,7 +45,7 @@ function ConflictRows({
   label,
 }: {
   verdict: ConflictVerdict;
-  components: ComponentItem[];
+  components: ConflictEntry[];
   /** Names the table: the verdict and, when there is one, its reason. */
   label: string;
 }) {
@@ -62,9 +68,14 @@ function ConflictRows({
           </Table.Head>
           <Table.Body>
             {shown.map((c, i) => (
-              <Table.Row key={c.purl || `${c.name}-${i}`}>
+              <Table.Row key={c.nestedIn ? `${c.nestedIn}>${c.name}@${c.version}-${i}` : c.purl || `${c.name}-${i}`}>
                 <Table.Cell scope="row">
                   <PackageCoordinate group={c.group || undefined} name={c.name} strongName className="bl-breakall" />
+                  {c.nestedIn ? (
+                    <div className="bl-muted bl-small bl-breakall" data-testid="license-conflict-nested-in">
+                      {t("licenses.conflictNestedIn", { name: c.nestedIn })}
+                    </div>
+                  ) : null}
                 </Table.Cell>
                 <Table.Cell>
                   <span className="bl-mono bl-muted bl-breakall">{c.version || "-"}</span>
@@ -100,10 +111,20 @@ function ConflictRows({
  * a reason (it comes from the license class pair), so the reason is said once
  * above the rows it applies to.
  */
-export function Conflicts({ components, outbound }: { components: ComponentItem[]; outbound: string }) {
+export function Conflicts({
+  components,
+  outbound,
+  tier = "",
+}: {
+  components: ComponentItem[];
+  outbound: string;
+  /** The license tier picked on the page: only entries of that tier are listed,
+   *  a nested one by its own licenses rather than those of the row holding it. */
+  tier?: LicenseRiskTier | "";
+}) {
   const { t, i18n } = useTranslation();
   const fmt = useFormatNumber();
-  const groups = conflictGroups(components);
+  const groups = conflictGroups(components, tier);
   if (groups.length === 0) return null;
   // The scanner records the reason in English; show it in the UI language when
   // it is one of the sentences BomLens writes, verbatim otherwise.

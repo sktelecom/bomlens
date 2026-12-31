@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `BOMLENS_UI_NO_BROWSER=1` (or `true`, `yes`) makes `bomlens.sh --ui`, `bomlens-ui.bat` and `sbom-ui.bat` start the web UI without opening a browser.
+- The web UI lists a license conflict on a component nested under another one. The license conflict list on the Licenses page shows each nested `incompatible` or `conditional` verdict under its verdict, with the name and version of the top-level component that holds it, and the license tier filter places it by its own licenses. The row of that component in the component table names them, one label per verdict. `sbom_summary` gives the row `nestedLicenseConflict` (name, version, group, licenses, verdict and reason of each, at most 20, in document order) and `nestedLicenseConflictMore`. When the component list is cut to its first 2000 rows, rows with a license conflict of their own or nested under them come first. Output for an SBOM with no license conflicts is unchanged.
 
 ### Fixed
 

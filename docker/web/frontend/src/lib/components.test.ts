@@ -11,6 +11,8 @@ import {
   hasActiveFilters,
   licenseBadges,
   matchesFilters,
+  nestedLicenseConflictHint,
+  nestedLicenseConflictText,
   nestedMaliciousHint,
   nestedMaliciousText,
   riskRank,
@@ -195,5 +197,68 @@ describe("nested malicious packages", () => {
     const row = c({ name: "bundle", nestedMalicious: ["evil@1.0"] });
     expect(matchesFilters(row, { ...EMPTY_FILTERS, query: "evil" })).toBe(true);
     expect(matchesFilters(FLASK, { ...EMPTY_FILTERS, query: "evil" })).toBe(false);
+  });
+});
+
+describe("nested license conflicts", () => {
+  const t = (key: string, opts?: Record<string, unknown>) =>
+    key === "result.nestedLicenseConflict"
+      ? `Contains license conflict (${String(opts?.verdict)}): ${String(opts?.names)}`
+      : key === "result.nestedLicenseConflictMore"
+        ? `(+${String(opts?.count)} more)`
+        : key === "licenses.conflictIncompatible"
+          ? "Cannot be met"
+          : key === "licenses.conflictConditional"
+            ? "Depends on how you ship"
+            : key;
+  const nc = (name: string, verdict: "incompatible" | "conditional", version = "1.0", group = "") => ({
+    name,
+    version,
+    group,
+    licenses: [],
+    verdict,
+    why: "",
+  });
+
+  it("is absent on a row without nested conflicts", () => {
+    expect(nestedLicenseConflictHint(FLASK)).toBeNull();
+    expect(nestedLicenseConflictText(FLASK, t)).toBeNull();
+    expect(nestedLicenseConflictHint(c({ nestedLicenseConflict: [] }))).toBeNull();
+  });
+
+  it("names the components per verdict, worst first, in document order", () => {
+    const row = c({
+      name: "bundle",
+      nestedLicenseConflict: [
+        nc("cond", "conditional", "2.0", "org.example"),
+        nc("deep", "incompatible", "3.0"),
+        nc("nover", "conditional", ""),
+      ],
+    });
+    expect(nestedLicenseConflictHint(row)).toEqual({
+      groups: [
+        { verdict: "incompatible", names: ["deep@3.0"] },
+        { verdict: "conditional", names: ["org.example/cond@2.0", "nover"] },
+      ],
+      more: 0,
+    });
+    // The verdict is in the words of each label, not only in its colour.
+    expect(nestedLicenseConflictText(row, t)).toEqual([
+      { verdict: "incompatible", text: "Contains license conflict (Cannot be met): deep@3.0" },
+      {
+        verdict: "conditional",
+        text: "Contains license conflict (Depends on how you ship): org.example/cond@2.0, nover",
+      },
+    ]);
+  });
+
+  it("adds how many more were left out to the last label", () => {
+    const row = c({
+      nestedLicenseConflict: [nc("deep", "incompatible", "3.0")],
+      nestedLicenseConflictMore: 4,
+    });
+    expect(nestedLicenseConflictText(row, t)).toEqual([
+      { verdict: "incompatible", text: "Contains license conflict (Cannot be met): deep@3.0 (+4 more)" },
+    ]);
   });
 });

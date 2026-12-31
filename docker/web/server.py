@@ -1897,6 +1897,7 @@ MAX_PIPELINE_STEPS = 20  # step ids listed; the rest are counted, not shown
 MAX_FIRMWARE_SCOPE_NAMES = 10  # handler or tool names listed in the firmware scope note
 MAX_AI_USAGE_ROWS = 500  # AI usage items (models, services, MCP, instruction files) listed
 MAX_NESTED_MALICIOUS = 20  # malicious packages named on the row of the component holding them
+MAX_NESTED_LICENSE_CONFLICT = 20  # nested license conflicts named on the row of the component holding them
 # The values build-prep.sh writes to bomlens:ai:usage, in display order. A
 # supplier SBOM can carry any string there, so only these are listed.
 AI_USAGE_KINDS = ("model", "ai-service", "mcp-server", "mcp-config", "instruction-file")
@@ -3504,6 +3505,40 @@ def _nested_malicious(c):
     return found
 
 
+def _license_conflict(c):
+    """The bomlens:licenseConflict verdict normalize-sbom.sh gave a component, or None."""
+    return next(
+        (
+            p.get("value")
+            for p in _dicts(c.get("properties"))
+            if p.get("name") == "bomlens:licenseConflict"
+        ),
+        None,
+    )
+
+
+def _nested_license_conflicts(c):
+    """The license conflicts nested in a component, at any depth, the component
+    itself left out, as (component, verdict, why) in document order.
+    normalize-sbom.sh stamps every depth and conflictCounts counts them, while
+    no row of their own is listed. Only "incompatible" and "conditional": an
+    "unknown" verdict is a gap in the data rather than a conflict to resolve."""
+    found = []
+    stack = list(reversed(_dicts(c.get("components"))))
+    while stack:
+        n = stack.pop()
+        props = _dicts(n.get("properties"))
+        verdict = _license_conflict(n)
+        if verdict in ("incompatible", "conditional"):
+            why = next(
+                (p.get("value") for p in props if p.get("name") == "bomlens:licenseConflict:why"),
+                "",
+            )
+            found.append((n, verdict, why if isinstance(why, str) else ""))
+        stack.extend(reversed(_dicts(n.get("components"))))
+    return found
+
+
 def _component_risk(c, risk_by_purl, risk_by_nv):
     """The vulnerabilities of a component ({sev, count}), or None: the purl join,
     else (name, version), one index only so that the count is not doubled."""
@@ -3528,6 +3563,8 @@ def _rows_first(comps, risk_by_purl, risk_by_nv):
             or any((p.get("name"), p.get("value")) in _FLAGGED_PROPS
                    for p in _dicts(c.get("properties")))
             or _nested_malicious(c)
+            or _license_conflict(c) in ("incompatible", "conditional", "unknown")
+            or _nested_license_conflicts(c)
         ):
             return 0
         return 1
@@ -3747,6 +3784,35 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
             )
             if why:
                 row["licenseConflictWhy"] = why
+        # Conflicts nested in this component, which have no row of their own:
+        # each with the fields the conflict list shows and filters by (name,
+        # version, group, licenses, licenseReview) and its verdict and reason.
+        nested_conf = _nested_license_conflicts(c)
+        if nested_conf:
+            entries = []
+            for n, verdict, why in nested_conf[:MAX_NESTED_LICENSE_CONFLICT]:
+                entry = {
+                    "name": n.get("name") if isinstance(n.get("name"), str) else "",
+                    "version": n.get("version") if isinstance(n.get("version"), str) else "",
+                    "group": n.get("group") if isinstance(n.get("group"), str) else "",
+                    "licenses": _component_licenses(n),
+                    "verdict": verdict,
+                    "why": why,
+                }
+                n_review = next(
+                    (
+                        p.get("value")
+                        for p in _dicts(n.get("properties"))
+                        if p.get("name") == "bomlens:licenseReview"
+                    ),
+                    "",
+                )
+                if isinstance(n_review, str) and n_review:
+                    entry["licenseReview"] = n_review
+                entries.append(entry)
+            row["nestedLicenseConflict"] = entries
+            if len(nested_conf) > MAX_NESTED_LICENSE_CONFLICT:
+                row["nestedLicenseConflictMore"] = len(nested_conf) - MAX_NESTED_LICENSE_CONFLICT
 
         # End-of-life: set by enrich-eol.sh from a bundled endoflife.date snapshot.
         # "true"/"false"/"unknown" for a mapped component; absent for unmapped ones
