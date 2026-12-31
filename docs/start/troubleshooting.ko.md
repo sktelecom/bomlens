@@ -121,4 +121,6 @@ docker rmi ghcr.io/sktelecom/bomlens:<TAG> ghcr.io/sktelecom/bomlens-aibom:<TAG>
 
 명령줄(`--ui` 포함 `bomlens.sh`)은 내려받은 패키지(Maven, Gradle, Cargo, Go, pip, npm)와 Trivy 데이터베이스의 캐시도 `~/.cache/bomlens`(`$XDG_CACHE_HOME`이 있으면 `$XDG_CACHE_HOME/bomlens`, Windows Git Bash에서는 `%LOCALAPPDATA%\bomlens\cache`)에 둡니다. 이 폴더는 명령줄을 실행한 적이 있을 때만 있습니다. 공간을 비우려면 지우세요. 다음 스캔이 필요한 것을 다시 내려받습니다.
 
+웹 UI와 데스크톱 앱은 파일과 폴더 스캔에 쓰는 Trivy 데이터베이스를 Docker 볼륨 `bomlens-trivy-cache`에 둡니다. `docker volume rm bomlens-trivy-cache`로 지울 수 있습니다.
+
 스캔 결과는 홈 디렉터리 아래 `sbom-output` 폴더에 있습니다. 보고서를 보관할 생각이면 지우지 마세요.

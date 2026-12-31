@@ -91,4 +91,6 @@ The language images a scan downloaded (`ghcr.io/cdxgen/...`, and `bomlens-androi
 
 The command line (`bomlens.sh`, including `--ui`) also keeps a cache of downloaded packages (Maven, Gradle, Cargo, Go, pip, npm) and of the Trivy database in `~/.cache/bomlens` (`$XDG_CACHE_HOME/bomlens` when set, `%LOCALAPPDATA%\bomlens\cache` in Git Bash on Windows). The folder exists only if you ran the command line. Delete it to free the space; the next scan downloads what it needs again.
 
+The web UI and the desktop app keep the Trivy database of their file and folder scans in the Docker volume `bomlens-trivy-cache`. Remove it with `docker volume rm bomlens-trivy-cache`.
+
 Your scan results live in the `sbom-output` folder under your home directory. Leave it alone if you want to keep the reports.

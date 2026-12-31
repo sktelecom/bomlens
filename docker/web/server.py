@@ -6437,18 +6437,39 @@ def _emit_or_log(line, on_log, on_deepcve_progress=None):
 # argument can only ever be one of these literals. SOURCE/IMAGE/ROOTFS/BINARY are
 # the deep-CVE-only sibling path (this image lacks grype but the deep-cve image
 # has it); FIRMWARE/AIBOM/ANALYZE are the pre-existing tool-isolation siblings.
-_SIBLING_MODES = ("FIRMWARE", "AIBOM", "ANALYZE", "SOURCE", "IMAGE", "ROOTFS", "BINARY", "MODELFILE")
+_SIBLING_MODES = ("FIRMWARE", "AIBOM", "ANALYZE", "SOURCE", "IMAGE", "ROOTFS", "BINARY", "MODELFILE",
+                  "AIDECLARE", "DATASET")
 # The modes that read a file or folder handed to this tool (or a model card)
 # with the scanners and parsers of the pipeline. While this container holds the
 # engine socket they never run here: they run in a sibling started from this
 # container's own image (isolated_scan_sibling), with /dev/null over the socket
 # path. SOURCE and IMAGE need the engine and stay as they are.
-_ISOLATED_MODES = ("ROOTFS", "BINARY", "ANALYZE", "FIRMWARE", "AIBOM", "MODELFILE")
+_ISOLATED_MODES = ("ROOTFS", "BINARY", "ANALYZE", "FIRMWARE", "AIBOM", "MODELFILE", "AIDECLARE", "DATASET")
+# The AI modes: the hub credential and endpoint reach their sibling.
+_AI_SIBLING_MODES = ("AIBOM", "MODELFILE", "AIDECLARE", "DATASET", "ANALYZE")
 # Files that tell this server it runs in a container: Docker writes
-# /.dockerenv and Podman /run/.containerenv. Env-overridable (a ':' list) for
-# the No-Docker contract tests only, like SBOM_DOCKER_SOCK; server-env only.
+# /.dockerenv and Podman /run/.containerenv (in_container also reads
+# /proc). SBOM_CONTAINER_MARKERS (a ':' list) replaces the whole check with
+# these files, for the No-Docker contract tests only, like SBOM_DOCKER_SOCK;
+# server-env only.
+_CONTAINER_MARKERS_SET = "SBOM_CONTAINER_MARKERS" in os.environ
 _CONTAINER_MARKERS = tuple(
     p for p in os.environ.get("SBOM_CONTAINER_MARKERS", "/.dockerenv:/run/.containerenv").split(":") if p)
+# Engine variables an in-process run of a mode other than SOURCE and IMAGE
+# does not get (see the scan handler).
+_ENGINE_ENV_NAMES = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")
+# Operator settings (this server's own environment, never a request field) a
+# sibling gets by name, as the in-process run inherited them: every name with
+# one of these prefixes, and these names. Names run_sibling_scan already sets
+# itself are left to it. The CA variables extra-ca.sh derives in this container
+# are not here: the sibling's entrypoint builds its own from
+# BOMLENS_EXTRA_CA_CERTS. Test fixture switches are never passed.
+_OPERATOR_ENV_PREFIXES = ("ENRICH_", "LICENSE_REGISTRY", "UNPACK_MAX_", "FW_", "CVE_BIN_TOOL_",
+                          "AIBOM_VERIFY_MAX_")
+_OPERATOR_ENV_NAMES = ("SOURCE_TREE_MAX", "SBOM_SIZE_CAP_BYTES", "SIGN_SBOM", "COSIGN_KEY",
+                       "COSIGN_PASSWORD", "FETCH_LICENSE", "BINARY_FILE_DEDUP", "CPE_INDEX_SCOPE",
+                       "AI_RISK_KNOWLEDGE", "HF_ENDPOINT", "BOMLENS_HF_API_BASE",
+                       "BOMLENS_NO_COPYRIGHT", "BOMLENS_SKIP_DISK_CHECK")
 # The Docker volume a sibling keeps Trivy's database in when this container has
 # no Trivy cache of its own (TRIVY_CACHE_DIR, which bomlens.sh --ui sets with
 # its SBOM_TRIVY_CACHE mount), so the database is downloaded once and not for
@@ -6457,13 +6478,47 @@ TRIVY_CACHE_VOLUME = "bomlens-trivy-cache"
 TRIVY_CACHE_TARGET = "/trivy-cache"
 
 
+def engine_reachable():
+    """The engine socket is mounted, or DOCKER_HOST names an engine (any
+    scheme)."""
+    return docker_capable() or bool(os.environ.get("DOCKER_HOST", "").strip())
+
+
+def in_container():
+    """True when this server runs in a container: a marker file (Docker's
+    /.dockerenv, Podman's /run/.containerenv), /etc/hostname or /etc/hosts
+    mounted from an engine's per-container folder (/proc/self/mountinfo; on
+    the host those folders appear only at their own paths), or PID 1 in a
+    docker, containerd, Kubernetes, Podman or LXC cgroup. With
+    SBOM_CONTAINER_MARKERS set, only its files are looked at."""
+    if any(os.path.exists(p) for p in _CONTAINER_MARKERS):
+        return True
+    if _CONTAINER_MARKERS_SET:
+        return False
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
+            for ln in fh:
+                f = ln.split()
+                if (len(f) > 4 and f[4] in ("/etc/hostname", "/etc/hosts")
+                        and re.search(r"containers/[0-9a-f]{64}/", f[3])):
+                    return True
+    except OSError:
+        pass
+    try:
+        with open("/proc/1/cgroup", encoding="utf-8") as fh:
+            if re.search(r"docker|containerd|kubepods|libpod|lxc", fh.read()):
+                return True
+    except OSError:
+        pass
+    return False
+
+
 def engine_socket_held():
-    """True when this server runs in a container that has the engine socket and
-    can start a sibling (docker CLI present). Outside a container (the contract
-    tests, a developer running server.py on the host) the scan runs here: there
-    is no container boundary to keep."""
-    return (docker_capable() and docker_cli_present()
-            and any(os.path.exists(p) for p in _CONTAINER_MARKERS))
+    """True when this server runs in a container that can reach the engine.
+    Outside a container (the contract tests, a developer running server.py on
+    the host) a scan runs here: there is no container boundary to keep. The
+    docker CLI is checked by the caller, which stops the scan without it."""
+    return engine_reachable() and in_container()
 
 
 _own_image_cache = []
@@ -6516,6 +6571,10 @@ def isolated_scan_sibling(mode, env):
         sib["target_dir"] = env.get("TARGET_DIR")
     elif mode in ("BINARY", "FIRMWARE", "MODELFILE"):
         sib["upload_file"] = env.get("TARGET_FILE")
+    elif mode == "AIDECLARE":
+        sib["upload_file"] = env.get("AI_DECLARATION_FILE")
+    elif mode == "DATASET":
+        sib["dataset_ref"] = env.get("DATASET_REF")
     elif mode == "ANALYZE":
         if env.get("ANALYZE_SBOM"):
             sib["upload_file"] = env["ANALYZE_SBOM"]
@@ -6791,6 +6850,26 @@ _MOUNTS_TEMPLATE = ('{{range .Mounts}}{{.Type}}{{"\\t"}}{{.Name}}{{"\\t"}}{{.Sou
                     '{{.Destination}}{{"\\t"}}{{.RW}}{{"\\n"}}{{end}}')
 
 
+def _trivy_db_mounted():
+    """True when a mount of this container provides Trivy's database: one at
+    /trivy-db, or at Trivy's default cache folder ($XDG_CACHE_HOME/trivy, else
+    ~/.cache/trivy), at a folder that holds it or inside it."""
+    home = os.environ.get("HOME") or "/root"
+    cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(home, ".cache"), "trivy")
+    cache = os.path.normpath(cache)
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
+            points = [f[4] for f in (ln.split() for ln in fh) if len(f) > 4]
+    except OSError:
+        return False
+    for mp in points:
+        if mp == "/trivy-db" or mp == cache or mp.startswith(cache + "/"):
+            return True
+        if mp not in ("/", home) and cache.startswith(mp.rstrip("/") + "/"):
+            return True
+    return False
+
+
 def _mounted_here(path):
     """True when a mount of this container sits exactly at `path`
     (/proc/self/mountinfo, whose fifth field is the mount point)."""
@@ -6845,7 +6924,9 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     written (absolute, with no . or .. part, no empty part) and must be an
     existing folder with no link in it below the mount that holds it, so its
     real path is that mount's real path joined with the rest. A path outside
-    every user folder must not lead into one. A path in part of a volume (which
+    every user folder must not lead into one, and must lie on one of this
+    container's other mounts (a folder in this container's own layer cannot
+    be given; entrypoint.sh does not need this rule, its paths are mounts). A path in part of a volume (which
     cannot be bound alone) fails, as do unreadable mounts and a path with a
     double quote or a line break; so does any other mount of this container
     with a double quote or a line break in its path, since it cannot be given
@@ -6868,7 +6949,7 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     def _user_folder(dst):
         return any(dst == b or dst.startswith(b.rstrip("/") + "/") for b in bases)
 
-    user, keep = [], []
+    user, keep, kept_dsts = [], [], []
     for kind, name, src, dst, rw in rows:
         if not dst:
             continue
@@ -6884,10 +6965,12 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
             if not src or any(c in src for c in '"\n\r'):
                 return _refuse(_mounted_odd, dst)
             keep.append(_mount_spec("bind", src, dst, not rw))
+            kept_dsts.append(dst)
         elif kind == "volume":
             if not name or any(c in name for c in '"\n\r'):
                 return _refuse(_mounted_odd, dst)
             keep.append(_mount_spec("volume", name, dst, not rw))
+            kept_dsts.append(dst)
         # Any other kind (tmpfs, ...) is not carried by --volumes-from either.
 
     asked = []
@@ -6914,6 +6997,11 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
             # Outside the user's folders as written: it must not lead into one.
             if any(real == m["real"] or real.startswith(m["real"].rstrip("/") + "/") for m in user):
                 return _refuse("the path is reached through a link", path)
+            # Nor may it be on no mount at all: the sibling would not see it
+            # (a results folder in this container's own layer, say).
+            if not any(path == k or path.startswith(k.rstrip("/") + "/") for k in kept_dsts):
+                return _refuse("the folder is not on a mount that can be given to the scan "
+                               "container (mount it from the host)", path)
             continue
         asked.append((path, readonly))
         if path == best["dst"]:
@@ -7093,7 +7181,7 @@ def run_deep_license_first(source_root, out_dir, project, version, env, on_log, 
 
 def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id=None,
                      source_root=None, target_image=None, target_dir=None,
-                     yocto_build_dir=None, own_image=False,
+                     yocto_build_dir=None, own_image=False, dataset_ref=None,
                      extra_env=None, on_progress=None, on_deepcve_progress=None,
                      cancel=None, container_name=None):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
@@ -7123,6 +7211,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
       target_dir   a directory to scan, read in place as TARGET_DIR    [ROOTFS, deep-cve only]
       yocto_build_dir a Yocto build directory with no SBOM, read in place as
                    YOCTO_BUILD_DIR (its manifests)                  [ANALYZE]
+      dataset_ref  a dataset reference (hf:<owner>/<name>, a Figshare URL, DOI or
+                   item number), forwarded as DATASET_REF           [DATASET]
       own_image    `image` is this container's own image id (_own_image_ref):
                    present by definition, so it is neither pulled nor refreshed
       target_image a container image reference, forwarded as TARGET_IMAGE (not a
@@ -7203,6 +7293,14 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         on_log("[ui] refusing to launch sibling: build directory is outside "
                "every allowed scan root")
         return -1
+    # The handler's charset for a dataset reference, again at the sink (rebind
+    # to the match): no whitespace, no shell byte, no leading dash.
+    if dataset_ref is not None:
+        _m = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/~-]{0,300}", dataset_ref) if mode == "DATASET" else None
+        if _m is None:
+            on_log("[ui] refusing to launch sibling: invalid dataset reference")
+            return -1
+        dataset_ref = _m.group(0)
     # target_image is a reference, not a path — it never touches a filesystem
     # containment check, only the same charset barrier as the sibling image
     # itself (rebind to the match, never the caller's string).
@@ -7226,6 +7324,13 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         wanted.append((target_dir, True))
     if yocto_build_dir is not None:
         wanted.append((yocto_build_dir, True))
+    # A signing key given as a file in one of the user's folders: its folder,
+    # read-only. A key on another mount comes with that mount; a KMS or env://
+    # reference is no file.
+    _cosign_key = os.environ.get("COSIGN_KEY", "")
+    if (_cosign_key.startswith("/") and os.path.isfile(_cosign_key)
+            and any(_path_under(_cosign_key, b) for b in [OUTPUT_DIR, "/host-output"] + ALLOWED_SCAN_ROOTS)):
+        wanted.append((os.path.dirname(_cosign_key), True))
     why = []
     scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
     if scan_mounts is None:
@@ -7268,6 +7373,10 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         trivy_cache = ["-e", "TRIVY_CACHE_DIR"] + (
             ["-e", "TRIVY_CACHE_BACKEND"] if env.get("TRIVY_CACHE_BACKEND") else [])
     elif _mounted_here(TRIVY_CACHE_TARGET):
+        trivy_cache = ["-e", "TRIVY_CACHE_DIR=%s" % TRIVY_CACHE_TARGET]
+    elif _trivy_db_mounted():
+        # A database the operator mounted at Trivy's own cache path (or at
+        # /trivy-db) comes with the other mounts and is used as it is.
         trivy_cache = []
     else:
         trivy_cache = ["--mount", "type=volume,source=%s,target=%s" % (TRIVY_CACHE_VOLUME, TRIVY_CACHE_TARGET),
@@ -7441,11 +7550,14 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # env string is compared, the allowlist literal is interpolated), so no
     # user-influenced text can reach the docker-run argv. Any other value is
     # simply not forwarded — assess-ai-risk.sh then runs without a scenario.
+    # The modes the assessment runs in (entrypoint.sh): an AI scan, a received
+    # SBOM and a source scan that resolved models. Not FIRMWARE, ROOTFS, BINARY
+    # or IMAGE.
+    for _uc in _USAGE_CONTEXTS if mode in _AI_SIBLING_MODES + ("SOURCE",) else ():
+        if env.get("AI_USAGE_CONTEXT") == _uc:
+            args += ["-e", "AI_USAGE_CONTEXT=%s" % _uc]
+            break
     if mode == "AIBOM":
-        for _uc in _USAGE_CONTEXTS:
-            if env.get("AI_USAGE_CONTEXT") == _uc:
-                args += ["-e", "AI_USAGE_CONTEXT=%s" % _uc]
-                break
         # How far the dataset-source walk goes: an operator's environment
         # variable (no web form sets it), forwarded only as a re-formatted whole
         # number so nothing but digits reaches the docker-run argv. Unset or not
@@ -7461,7 +7573,9 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         # value, so an odd upload filename cannot inject a flag or split a mount.
         # FIRMWARE reads it as TARGET_FILE; ANALYZE (deep-cve on an uploaded SBOM)
         # reads it as ANALYZE_SBOM.
-        if mode == "ANALYZE":
+        if mode == "AIDECLARE":
+            args += ["-e", "AI_DECLARATION_FILE=%s" % upload_file]
+        elif mode == "ANALYZE":
             args += ["-e", "ANALYZE_SBOM=%s" % upload_file]
             # A document found in a Yocto build directory: the sibling checks the
             # SBOM it writes, not the build's document (entrypoint.sh).
@@ -7555,8 +7669,10 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # forwarded by NAME ONLY so the value stays out of the argv (and out of `ps`).
     # The UI never accepts a token over HTTP: there is no credential store here,
     # and a posted secret would linger in request logs and run state.
-    if mode == "AIBOM" and os.environ.get("HF_TOKEN"):
+    if mode in _AI_SIBLING_MODES and os.environ.get("HF_TOKEN"):
         args += ["-e", "HF_TOKEN"]
+    if dataset_ref is not None:
+        args += ["-e", "DATASET_REF=%s" % dataset_ref]
     # The opt-in weight check of an AI model scan: an operator's setting, from a
     # fixed literal.
     if mode == "AIBOM" and env.get("VERIFY_MODEL_WEIGHTS") == "true":
@@ -7583,6 +7699,13 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         for _k in ("TRUSCA_PROJECT_ID", "TRUSCA_REF", "TRUSCA_RELEASE"):
             if env.get(_k):
                 args += ["-e", "%s=%s" % (_k, _env_flag_value(env[_k]))]
+    # Operator settings the in-process run inherited, by name (the values ride
+    # the subprocess env), unless set above already.
+    _set = {a.split("=", 1)[0] for a in args[1:]}
+    for _k in sorted(os.environ):
+        if (re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", _k) and _k not in _set and "FIXTURE" not in _k
+                and (_k in _OPERATOR_ENV_NAMES or _k.startswith(_OPERATOR_ENV_PREFIXES))):
+            args += ["-e", _k]
     # The sibling writes into the run's output dir; run-scan also cds there via cwd.
     args += ["-w", out_dir, "--entrypoint", "/usr/local/bin/run-scan", image]
 
@@ -12199,9 +12322,20 @@ class Handler(BaseHTTPRequestHandler):
             # unless the mode already chose one above. Without the socket it runs
             # here as before.
             if sibling is None and mode in _ISOLATED_MODES and engine_socket_held():
+                if not docker_cli_present():
+                    fail("This web UI can reach the Docker engine but has no docker command to "
+                         "start the separate container this %s scan runs in, so it is not "
+                         "started. Use a BomLens image (it has the docker command), or start "
+                         "the web UI without the Docker socket and DOCKER_HOST." % mode.lower())
+                    return
                 sibling, why = isolated_scan_sibling(mode, env)
                 if sibling is None:
                     fail(why); return
+            # A scan that stays in this container and does not use the engine
+            # (anything but SOURCE and IMAGE) is not told where the engine is.
+            if sibling is None and mode not in ("SOURCE", "IMAGE"):
+                for _engine_name in _ENGINE_ENV_NAMES:
+                    env.pop(_engine_name, None)
 
             # --no-components: the entrypoint leaves the source tree's own
             # sbom-declared.cdx.json unread. A source scan only; a Yocto build
@@ -12302,6 +12436,7 @@ class Handler(BaseHTTPRequestHandler):
                     target_dir=sibling.get("target_dir"),
                     yocto_build_dir=sibling.get("yocto_build_dir"),
                     own_image=sibling.get("own_image", False),
+                    dataset_ref=sibling.get("dataset_ref"),
                     extra_env=env,
                     on_progress=on_pull_progress,
                     on_deepcve_progress=on_deepcve_progress,
