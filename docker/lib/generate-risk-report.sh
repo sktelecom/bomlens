@@ -361,7 +361,8 @@ if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
         ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
         | [ ($r[], ($r[] | deep)) | view
         | select(.type=="machine-learning-model")
-        | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
+        | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value)
+        | select(. == "ok" or . == "conditional" or . == "caution" or . == "review") ]
         | { n: length, ok: (map(select(.=="ok"))|length), c: (map(select(.=="conditional"))|length),
             w: (map(select(.=="caution"))|length), r: (map(select(.=="review"))|length) }' "$BOM" 2>/dev/null || echo '{"n":0}')
     AS_MODELS=$(echo "$AS_COUNTS" | jq '.n // 0')

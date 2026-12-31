@@ -926,16 +926,17 @@ echo "== malformed model and dataset objects, top-level and nested =="
 # once under a library. The run must finish, count what it can judge, keep the
 # malformed values as they were, and leave the profile and the report intact.
 shape_i=0
-while IFS='|' read -r shape want; do
+while IFS='|' read -r shape want want_nested; do
     shape_i=$((shape_i + 1))
     for where in top nested; do
+        want_here="$want"; [ "$where" = nested ] && [ -n "$want_nested" ] && want_here="$want_nested"
         f="$WORK/shape${shape_i}${where}_bom.json"
         jq -n --argjson b "$shape" --arg w "$where" '{bomFormat:"CycloneDX",specVersion:"1.7",components:(
           [{type:"machine-learning-model","bom-ref":"ok1",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]}]
           + (if $w == "top" then [$b] else [{type:"library",name:"L",components:[$b]}] end))}' > "$f"
         out=$(bash "$LIB/assess-ai-risk.sh" "$f" 2>&1); rc=$?
-        case "$out" in *"($want)"*) ok=1 ;; *) ok=0 ;; esac
-        if [ "$rc" -eq 0 ] && [ "$ok" = 1 ]; then pass "shape $shape_i ($where) assessed ($want)"; else fail "shape $shape_i ($where): rc=$rc, expected ($want)" "$out"; fi
+        case "$out" in *"($want_here)"*) ok=1 ;; *) ok=0 ;; esac
+        if [ "$rc" -eq 0 ] && [ "$ok" = 1 ]; then pass "shape $shape_i ($where) assessed ($want_here)"; else fail "shape $shape_i ($where): rc=$rc, expected ($want_here)" "$out"; fi
         # The malformed value itself is not rewritten.
         keep=$(jq -c --argjson b "$shape" '[.. | objects | select(.type == $b.type and (.["bom-ref"] // "") != "ok1")][0] as $o
             | (($b | has("licenses") | not) or $o.licenses == $b.licenses)
@@ -946,7 +947,7 @@ while IFS='|' read -r shape want; do
 done <<'SHAPES'
 {"type":"machine-learning-model","properties":["junk"]}|ok=1 review=1
 {"type":"data","properties":"str"}|ok=1
-{"type":"data","properties":[1]}|ok=1 review=1
+{"type":"data","properties":[1]}|ok=1 review=1|ok=1
 {"type":"machine-learning-model","properties":"str"}|ok=1
 {"type":"machine-learning-model","licenses":"str"}|ok=1 review=1
 {"type":"data","licenses":[1],"properties":[{"name":"bomlens:dataset:collectedBy","value":"x"}]}|ok=1 review=1
@@ -983,6 +984,41 @@ nest_d=$(jq -r '.components[2].components[0].properties[] | select(.name=="bomle
 [ "$top_d" = "ok" ] && [ "$nest_d" != "ok" ] && [ -n "$nest_d" ] \
     && pass "the nested copy is stamped by its own license ($nest_d), the top-level dataset stays ok" || fail "dataset stamps: top='$top_d' nested='$nest_d'"
 [ "$(ov "$WORK/own.json" m)" = "ok" ] && pass "the model still links to the top-level dataset" || fail "m overall changed by a nested copy"
+
+echo "== skipped components, uncollected nested datasets, stale verdict values =="
+# A properties value that is not a list: left as received, one WARN with the count.
+jq -n '{components:[{type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"machine-learning-model",name:"bad1",properties:"str"},
+  {type:"library",name:"L",components:[{type:"data",name:"bad2",properties:5,"bom-ref":"x"}]}]}' > "$WORK/skipw.json"
+bash "$LIB/assess-ai-risk.sh" "$WORK/skipw.json" 2> "$WORK/skipw.err" >/dev/null
+[ "$(grep -c 'WARN' "$WORK/skipw.err")" = "1" ] && grep -q ' 2 model or dataset' "$WORK/skipw.err" \
+    && pass "one WARN names how many components were left unassessed (2)" || fail "skip warning wrong" "$(cat "$WORK/skipw.err")"
+[ "$(jq -c '.components[1].properties' "$WORK/skipw.json")" = '"str"' ] && pass "the malformed properties value is left as received" || fail "malformed properties rewritten"
+bash "$LIB/assess-ai-risk.sh" "$WORK/nest_bom.json" 2> "$WORK/noskip.err" >/dev/null
+[ ! -s "$WORK/noskip.err" ] && pass "no WARN when nothing is skipped" || fail "unexpected stderr" "$(cat "$WORK/noskip.err")"
+
+# A nested dataset no collector stamped is neither stamped nor counted; a
+# top-level one is judged as before.
+jq -n '{components:[
+  {type:"machine-learning-model","bom-ref":"m",name:"m",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"data","bom-ref":"top-ds",name:"top-ds",licenses:[{license:{id:"CC-BY-NC-4.0"}}]},
+  {type:"library",name:"L",components:[
+    {type:"data","bom-ref":"d",name:"d",licenses:[{license:{id:"CC-BY-NC-4.0"}}]}]}]}' > "$WORK/unc.json"
+unc_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/unc.json" 2>&1)
+case "$unc_out" in *"(caution=1 ok=1)"*) pass "only the model and the top-level dataset are counted" ;; *) fail "uncollected nested dataset counts" "$unc_out" ;; esac
+[ "$(jq '.components[2].components[0] | has("properties")' "$WORK/unc.json")" = "false" ] && pass "the uncollected nested dataset is not stamped" || fail "uncollected nested dataset was stamped"
+
+# A verdict property that is not a verdict is not counted or listed.
+jq -n '{components:[
+  {type:"machine-learning-model",name:"ok1",licenses:[{license:{id:"Apache-2.0"}}]},
+  {type:"machine-learning-model",name:"usage",properties:[{name:"bomlens:ai:usage",value:"x"},{name:"bomlens:assessment:overall",value:7}]}]}' > "$WORK/stale_bom.json"
+stale_out=$(bash "$LIB/assess-ai-risk.sh" "$WORK/stale_bom.json" 2>&1)
+case "$stale_out" in *"7="*) fail "a non-verdict value was counted" "$stale_out" ;; *"(ok=1)"*) pass "a non-verdict overall value is not counted" ;; *) fail "stale counts" "$stale_out" ;; esac
+printf '{"project":"s","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/stale_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/stale" s >/dev/null 2>&1
+[ "$(jq -r '[.riskAssessment.models[].overall] | join(",")' "$WORK/stale_ai-profile.json")" = "ok" ] && pass "the profile lists only recognised verdicts" || fail "profile lists a non-verdict value"
+REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/stale" s >/dev/null 2>&1
+grep -qE '^\| 1 \| 0 \| 0 \| 0 \|$' "$WORK/stale_risk-report.md" && pass "the report counts one assessed model" || fail "report rollup counts a non-verdict value"
 
 echo "== the AI profile does not let a license string inject markdown =="
 # The per-model reason bullet embeds a component-supplied license string from

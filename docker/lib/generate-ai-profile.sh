@@ -186,7 +186,7 @@ if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
           | select(.type == "machine-learning-model")
           | (.properties // []) as $p
           | ($p | map(select(.name == "bomlens:assessment:overall")) | (.[0].value // null)) as $ov
-          | select($ov != null)
+          | select($ov == "ok" or $ov == "conditional" or $ov == "caution" or $ov == "review")
           | { name: (.name // "(unnamed)"),
               version: (.version // ""),
               license: ([ (.licenses | arrays | .[] | objects) | ((.license | objects | (.id // .name)) // .expression) ]

@@ -70,9 +70,19 @@ WALK='def kids: (.components | arrays | .[] | objects);
                                      expression: (.expression | sstr)})))
         | (.modelCard |= (if type == "object" then (.properties |= props_view) else null end))
         | (.name |= sstr) | (.version |= sstr) | (.["bom-ref"] |= sstr);
+      # A dataset only counts when a dataset collector stamped it; nested ones
+      # are held to that here. A top-level `data` component is judged as it
+      # always was, collected or not.
+      def collected: any((.properties // [])[]; .name == "bomlens:dataset:collectedBy");
       def candidates:
         ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
-        | ($r[], ($r[] | deep)) | view;
+        | ($r[] | view),
+          ($r[] | deep | view | select(.type != "data" or collected));
+      # The same objects as they stand in the document, for counting what a
+      # malformed value kept from being judged.
+      def raw_candidates:
+        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
+        | $r[], ($r[] | deep);
       '
 
 # Self-gate: only an SBOM that carries a model or a collected dataset gets
@@ -341,6 +351,12 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
       | { key: ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end),
           value: own_value }
       | select(.key != "") ] | reverse | from_entries ) as $own
+  # The dataset object that owns each key (the earlier one wins), compared
+  # against a candidate to tell the owner from a later copy without judging
+  # either twice.
+  | ( [ candidates | select(.type == "data")
+        | { key: ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end), value: . }
+        | select(.key != "") ] | reverse | from_entries ) as $ownobj
   | ( reduce (.dependencies[]? | select(type == "object"))
         as $d ({}; .[$d.ref] += ($d.dependsOn // [])) ) as $deps
   # A dataset built from other datasets carries their terms too. A data
@@ -500,9 +516,8 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
         # A dataset is stamped from its own fields. The entry that owns its key
         # (the earlier one) also carries the verdict of its traced sources; a
         # later copy under the same key is judged by itself.
-        (own_value) as $ov
-        | ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end) as $dk
-        | (if $dmap[$dk] != null and $own[$dk] == $ov then $dmap[$dk] else ({ src: null } + data_parts) end) as $d
+        ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end) as $dk
+        | (if $dmap[$dk] != null and $ownobj[$dk] == . then $dmap[$dk] else ({ src: null } + data_parts) end) as $d
         | (["license"] + (if $d.s != null then ["signals"] else [] end)
                        + (if $d.src != null then ["sources"] else [] end)) as $axes
         | .properties = (strip_assessment + [
@@ -539,22 +554,35 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
           end
       end;
 
-  def each_component_any_depth(f):
+  # Every component at any depth. A dataset nested in another component is
+  # only stamped when a dataset collector marked it (see `candidates`).
+  def walk_assess($nested):
     if type == "array"
     then map(if type != "object" then .
-             else (f | if (.components | type) == "array" then .components |= each_component_any_depth(f) else . end)
+             else ((if $nested and .type == "data" and (view | collected | not) then . else assess_component end)
+                   | if (.components | type) == "array" then .components |= walk_assess(true) else . end)
              end)
     else . end;
 
-  (.components) |= each_component_any_depth(assess_component)
+  (.components) |= walk_assess(false)
   | (if ((.metadata? // {}) | type) == "object" and ((.metadata.component? // null) | type) == "object"
-     then .metadata.component |= ([.] | each_component_any_depth(assess_component) | .[0]) else . end)
+     then .metadata.component |= ([.] | walk_assess(false) | .[0]) else . end)
 ' "$SBOM" > "$TMP"
 mv "$TMP" "$SBOM"
 
 COUNTS=$(jq -r "$WALK"'
   [ candidates
     | select(.type=="machine-learning-model" or .type=="data")
-    | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
+    | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value)
+    | select(. == "ok" or . == "conditional" or . == "caution" or . == "review") ]
   | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$SBOM")
 echo "[assess] stamped bomlens:assessment:* (${COUNTS:-none})"
+
+# A model or dataset whose properties value is not a list cannot be stamped and
+# is left exactly as received; say how many, once.
+SKIPPED=$(jq -r "$WALK"'[ raw_candidates
+    | select(.type == "machine-learning-model" or .type == "data")
+    | select((.properties | type) | IN("array", "null") | not) ] | length' "$SBOM" 2>/dev/null || echo 0)
+if [ "${SKIPPED:-0}" -gt 0 ] 2>/dev/null; then
+    echo "[assess] WARN: ${SKIPPED} model or dataset component(s) have a properties value that is not a list; they were left as received and not assessed." >&2
+fi
