@@ -6683,7 +6683,7 @@ def _mount_spec(kind, source, target, readonly):
                                                   ",readonly" if readonly else "")
 
 
-def _sibling_scan_mounts(self_cid, wanted):
+def _sibling_scan_mounts(self_cid, wanted, why=None):
     """The --mount flags for a sibling container that leave it, of the user's
     folders, only the paths in `wanted`, a list of (container path, read_only).
     Used in place of --volumes-from: every other mount of this container (the
@@ -6700,11 +6700,21 @@ def _sibling_scan_mounts(self_cid, wanted):
     real path is that mount's real path joined with the rest. A path outside
     every user folder must not lead into one. A path in part of a volume (which
     cannot be bound alone) fails, as do unreadable mounts and a path with a
-    double quote or a line break. On failure the result is None, and the
-    caller does not start the sibling rather than start it with more."""
+    double quote or a line break; so does any other mount of this container
+    with a double quote or a line break in its path, since it cannot be given
+    again as it is. On failure the result is None, and the caller does not
+    start the sibling rather than start it with more. The reason, naming the
+    container path (never the host path), is appended to the list `why`."""
+    def _refuse(reason, path=None):
+        if why is not None:
+            why.append(reason if path is None else "%s: %s" % (
+                reason, path.replace("\n", "\\n").replace("\r", "\\r")))
+        return None
+
+    _mounted_odd = "a mounted path contains a double quote or line break"
     rows = _container_mounts(self_cid)
     if rows is None:
-        return None
+        return _refuse("this container's mounts could not be read (docker inspect)")
     bases = {os.path.normpath(b) for b in (SRC_DIR, "/host-output", OUTPUT_DIR, SCAN_TARGETS_PARENT)}
     bases |= {os.path.normpath(r["path"]) for r in EXTRA_SCAN_ROOTS}
 
@@ -6719,17 +6729,17 @@ def _sibling_scan_mounts(self_cid, wanted):
         if dst == _SIBLING_SOCKET:
             continue
         if any(c in dst for c in '"\n\r'):
-            return None
+            return _refuse(_mounted_odd, dst)
         if _user_folder(dst):
             user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw,
                          "real": os.path.realpath(dst), "whole": None, "binds": []})
         elif kind == "bind":
             if not src or any(c in src for c in '"\n\r'):
-                return None
+                return _refuse(_mounted_odd, dst)
             keep.append(_mount_spec("bind", src, dst, not rw))
         elif kind == "volume":
             if not name or any(c in name for c in '"\n\r'):
-                return None
+                return _refuse(_mounted_odd, dst)
             keep.append(_mount_spec("volume", name, dst, not rw))
         # Any other kind (tmpfs, ...) is not carried by --volumes-from either.
 
@@ -6737,14 +6747,16 @@ def _sibling_scan_mounts(self_cid, wanted):
     for path, readonly in wanted:
         if not path:
             continue
-        if not path.startswith("/") or any(c in path for c in '"\n\r'):
-            return None
+        if any(c in path for c in '"\n\r'):
+            return _refuse("the path contains a double quote or line break", path)
+        if not path.startswith("/"):
+            return _refuse("the path is not absolute", path)
         if path != "/":
             path = path.rstrip("/")
         if re.search(r"/\.\.?/|//", path + "/"):
-            return None
+            return _refuse("the path has a . or .. or empty part", path)
         if not os.path.isdir(path):
-            return None
+            return _refuse("the folder does not exist", path)
         real = os.path.realpath(path)
         best = None
         for m in user:
@@ -6754,19 +6766,21 @@ def _sibling_scan_mounts(self_cid, wanted):
         if best is None:
             # Outside the user's folders as written: it must not lead into one.
             if any(real == m["real"] or real.startswith(m["real"].rstrip("/") + "/") for m in user):
-                return None
+                return _refuse("the path is reached through a link", path)
             continue
         asked.append((path, readonly))
         if path == best["dst"]:
             if real != best["real"]:
-                return None
+                return _refuse("the path is reached through a link", path)
             best["whole"] = readonly if best["whole"] is None else (best["whole"] and readonly)
             continue
         rel = path[len(best["dst"]) + 1:]
         if real != os.path.join(best["real"], rel):
-            return None
-        if best["type"] != "bind" or not best["src"] or any(c in best["src"] for c in '"\n\r'):
-            return None
+            return _refuse("the path is reached through a link", path)
+        if best["type"] != "bind" or not best["src"]:
+            return _refuse("the path lies inside a Docker volume", path)
+        if any(c in best["src"] for c in '"\n\r'):
+            return _refuse(_mounted_odd, best["dst"])
         for b in best["binds"]:
             if b[0] == path:
                 b[2] = b[2] and readonly
@@ -6790,8 +6804,10 @@ def _sibling_scan_mounts(self_cid, wanted):
                 out += ["--mount", _mount_spec("bind", m["src"], m["dst"], whole or not m["rw"])]
             elif m["type"] == "volume" and m["name"] and '"' not in m["name"]:
                 out += ["--mount", _mount_spec("volume", m["name"], m["dst"], whole or not m["rw"])]
+            elif m["type"] in ("bind", "volume"):
+                return _refuse(_mounted_odd, m["dst"])
             else:
-                return None
+                return _refuse("the folder is not a bind mount or a volume", m["dst"])
         for target, source, readonly in m["binds"]:
             out += ["--mount", _mount_spec("bind", source, target, readonly or not m["rw"])]
     return out
@@ -7049,13 +7065,12 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         wanted.append((source_root, False))
     if target_dir is not None:
         wanted.append((target_dir, True))
-    scan_mounts = _sibling_scan_mounts(self_cid, wanted)
+    why = []
+    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
     if scan_mounts is None:
         on_log("[ERROR] could not limit the %s container to the scanned input and its "
-               "result folder, so it is not started. The input or the result folder is "
-               "reached through a link, lies inside a Docker volume, or its path holds a "
-               "double quote or a line break (or this container's mounts could not be "
-               "read). Scan the folder itself, not a link to it." % mode.lower())
+               "result folder, so it is not started: %s."
+               % (mode.lower(), why[0] if why else "unknown reason"))
         return -1
     if model_id is not None:
         _m = _MODEL_RE.fullmatch(model_id)
@@ -7459,13 +7474,12 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
         return -1
     # The SPDX file's folder is written; the BOM's is only read (the same run
     # folder in practice, which then stays writable).
+    why = []
     spdx_mounts = _sibling_scan_mounts(self_cid, [(os.path.dirname(spdx_path), False),
-                                                  (os.path.dirname(bom_path), True)])
+                                                  (os.path.dirname(bom_path), True)], why)
     if spdx_mounts is None:
-        on_log("[ERROR] could not limit the SPDX export container to the SBOM's folder, so it "
-               "is not started. The folder is reached through a link, lies inside a Docker "
-               "volume, or its path holds a double quote or a line break (or this "
-               "container's mounts could not be read).")
+        on_log("[ERROR] could not limit the SPDX export container to the SBOM's folder, so "
+               "the export is not run: %s." % (why[0] if why else "unknown reason"))
         return -1
     if not _sibling_image_present(image):
         on_log("[ui] pulling %s (one-time download)..." % image)

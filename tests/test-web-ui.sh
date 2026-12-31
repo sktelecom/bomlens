@@ -239,7 +239,7 @@ server._self_container_id = lambda: "selfcid000000"
 # against folders laid out like each launcher's); here the folders the
 # sibling asks for are recorded, and one stand-in --mount is returned.
 _scan_wanted = []
-def _fake_scan_mounts(cid, wanted):
+def _fake_scan_mounts(cid, wanted, why=None):
     _scan_wanted.append((cid, list(wanted)))
     return ["--mount", 'type=bind,"source=/h/run","target=%s"' % wanted[0][0]]
 server._sibling_scan_mounts = _fake_scan_mounts
@@ -354,7 +354,7 @@ for _mode, _kw in (
 # When the mounts cannot be narrowed, the sibling is not started at all (no
 # fallback to the whole folder), with an error in the log.
 captured.clear()
-server._sibling_scan_mounts = lambda cid, wanted: None
+server._sibling_scan_mounts = lambda cid, wanted, why=None: None
 _rlog = []
 rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run_out,
                              _rlog.append, upload_file=up_file)
@@ -1346,6 +1346,25 @@ out = smounts("cid", [(OUT, False)])
 assert spec("volume", "outvol", OUT, False) in out, out
 current[0] = rows(extra=[("bind", "", '/home/u/q"x', "/extra", True)])
 assert smounts("cid", [(run, False)]) is None
+# The reason names the container path, never the host path.
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ["a mounted path contains a double quote or line break: /extra"], _why
+current[0] = rows(extra=[("bind", "", "/home/u/settings.xml", '/bomlens-settings/q"settings.xml', True)])
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ['a mounted path contains a double quote or line break: /bomlens-settings/q"settings.xml'], _why
+current[0] = rows()
+for _bad, _reason in ((SRC + "/link-in", "the path is reached through a link"),
+                      (SRC + "/missing", "the folder does not exist"),
+                      (SRC + "/proj/../rootfs", "the path has a . or .. or empty part")):
+    _why = []
+    assert smounts("cid", [(run, False), (_bad, False)], _why) is None
+    assert _why == ["%s: %s" % (_reason, _bad)], _why
+current[0] = rows(out_kind="volume", out_host="/var/lib/docker/volumes/outvol/_data")
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ["the path lies inside a Docker volume: %s" % run], _why
 current[0] = rows()
 
 # run_sibling_scan and the SPDX export with these mounts: the narrowed list
@@ -1378,6 +1397,20 @@ rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "ROOTFS
                              logs.append, target_dir=SRC + "/link-in")
 assert rc == -1 and "args" not in captured, (rc, captured)
 assert any("[ERROR] could not limit the rootfs container" in ln for ln in logs), logs
+assert any(ln.endswith("is not started: the path is reached through a link: %s." % (SRC + "/link-in"))
+           for ln in logs), logs
+# Any mount of this container that cannot be given again stops every
+# sibling, and the log names it by its container path.
+current[0] = rows(extra=[("bind", "", '/home/u/my"settings.xml', '/bomlens-settings/"settings.xml', False)])
+captured.clear()
+logs = []
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run,
+                             logs.append, upload_file=up)
+assert rc == -1 and "args" not in captured, (rc, captured)
+assert any(ln.endswith('a mounted path contains a double quote or line break: /bomlens-settings/"settings.xml.')
+           for ln in logs), logs
+assert not any("/home/u/" in ln for ln in logs), logs
+current[0] = rows()
 server.docker_cli_present = lambda: True
 server.docker_capable = lambda: True
 server.spdx_convert_capable = lambda: False
@@ -1387,6 +1420,14 @@ rc = server.convert_bom_to_spdx(run + "/p_1_bom.json", run + "/p_1_bom.spdx.json
 a = captured["args"]
 assert rc == 0 and "--volumes-from" not in a and RUN in a, a
 assert not any(spec("bind", "/home/u/proj/bomlens-output/run_1", run, True) == x for x in a), a
+current[0] = rows(extra=[("volume", 'v"x', "/var/lib/docker/volumes/v/_data", "/cache2", True)])
+captured.clear()
+logs = []
+assert server.convert_bom_to_spdx(run + "/p_1_bom.json", run + "/p_1_bom.spdx.json", False, logs.append) == -1
+assert "args" not in captured, captured
+assert any(ln.endswith("so the export is not run: a mounted path contains a double quote or line break: /cache2.")
+           for ln in logs), logs
+current[0] = rows()
 print("ok")
 PY
 then
@@ -1909,7 +1950,7 @@ server.spdx_convert_capable = lambda: False
 # shell out to a real `docker pull` here.
 server.refresh_sibling_image_quietly = lambda *a, **k: None
 _spdx_wanted = []
-def _fake_spdx_mounts(cid, wanted):
+def _fake_spdx_mounts(cid, wanted, why=None):
     _spdx_wanted.append((cid, list(wanted)))
     return ["--mount", 'type=bind,"source=/h/run","target=%s"' % wanted[0][0]]
 server._sibling_scan_mounts = _fake_spdx_mounts
@@ -1940,7 +1981,7 @@ assert "--stable" not in captured["args"], captured["args"]
 
 # Mounts that cannot be narrowed: no export container, an error instead.
 captured.clear()
-server._sibling_scan_mounts = lambda cid, wanted: None
+server._sibling_scan_mounts = lambda cid, wanted, why=None: None
 _slog = []
 assert server.convert_bom_to_spdx(bom, spdx, False, _slog.append) == -1
 assert "args" not in captured, captured
@@ -8705,7 +8746,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8744,7 +8785,7 @@ import server
 assert server._SIBLING_REFRESH_STALL_SECS == 1.0, server._SIBLING_REFRESH_STALL_SECS
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8777,7 +8818,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8808,7 +8849,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -8848,7 +8889,7 @@ server._self_container_id = lambda: "selfcid000000"
 server.docker_cli_present = lambda: True
 server.docker_capable = lambda: True
 server.spdx_convert_capable = lambda: False
-server._sibling_scan_mounts = lambda cid, wanted: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None: []
 
 bom = server.OUTPUT_DIR + "/run_1/run_1_bom.json"
 spdx = server.OUTPUT_DIR + "/run_1/run_1_bom.spdx.json"
