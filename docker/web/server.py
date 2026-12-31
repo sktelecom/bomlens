@@ -11427,7 +11427,7 @@ class Handler(BaseHTTPRequestHandler):
                 _out_links = unsafe_top_level_links(clone_dest)
                 if _out_links:
                     sse("log", json.dumps("[WARN] The repository holds links that lead out of it "
-                                          "(not used as the scan folder): %s" % ", ".join(_out_links[:20])))
+                                          "(not used as the scan folder): %s" % ", ".join(repr(n) for n in _out_links[:20])))
                 mode = "SOURCE"
                 env["MODE"] = "SOURCE"
                 env["SOURCE_ROOT"] = scan_root_of(clone_dest)
