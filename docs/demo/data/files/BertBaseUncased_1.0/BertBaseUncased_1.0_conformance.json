@@ -2,7 +2,7 @@
   "project": "BertBaseUncased",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-30T14:27:19Z",
+  "generatedAt": "2026-12-30T23:24:55Z",
   "profile": "default",
   "untraceableComponents": 0,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-30T14:27:15+00:00",
+      "detail": "2026-12-30T23:24:51+00:00",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-30T14:27:15+00:00"
+      "detail_ko": "2026-12-30T23:24:51+00:00"
     },
     {
       "id": "tools",
@@ -81,6 +81,17 @@
         }
       ],
       "label_ko": "최상위 구성요소 이름+버전"
+    },
+    {
+      "id": "document-shape",
+      "label": "Document shape (CycloneDX objects and lists, advisory)",
+      "required": false,
+      "label_ko": "문서 구조(CycloneDX 객체와 목록, 권고)",
+      "status": "pass",
+      "detail": "every value has its CycloneDX shape",
+      "detail_ko": "모든 값이 CycloneDX 구조를 따릅니다",
+      "missing": [],
+      "regulations": []
     },
     {
       "id": "name-version",
@@ -2564,7 +2575,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-30T14:27:15+00:00",
+            "detail": "2026-12-30T23:24:51+00:00",
             "refs": [
               "Section 5.2.1"
             ]
