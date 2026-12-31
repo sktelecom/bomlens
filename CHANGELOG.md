@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The web UI no longer gives the Docker engine to scans of firmware, AI models, received SBOMs, root file systems and binaries. Source and image scans, which use it, still have it.
+- The separate scanner container that the web UI starts for firmware, AI model, received SBOM, root file system and binary scans no longer has access to the Docker engine. Source and image scans keep it.
 
 ## [v1.19.7] - 2026-12-31
 
