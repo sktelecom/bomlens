@@ -3644,9 +3644,38 @@ fi
 # still unresolved.
 [ -f "${OUT_PREFIX}_yocto_vex.json" ] && ARTIFACTS+=("${OUT_PREFIX}_yocto_vex.json")
 
+# The SBOM as it is now must be a document jq can read and write: valid JSON
+# nested no deeper than jq parses (256 units, see check-sbom-depth.py). A
+# document within that limit cannot hold text jq 1.8 wrote for nesting it
+# could not print, so no text is searched for. A step that damaged the SBOM
+# fails the run here, loudly, and the SBOM is renamed to _bom.refused.json
+# (the host copy too) so no result reads as a finished one. Called before the
+# first sync of the finished SBOM and again before signing.
+final_sbom_check() {
+    [ -f "$OUTPUT_FILE" ] || return 0
+    local why=""
+    if ! jq empty "$OUTPUT_FILE" >/dev/null 2>&1; then
+        why="is not valid JSON, or is nested deeper than jq can read"
+    elif command -v python3 >/dev/null 2>&1 \
+        && ! python3 -I "$LIBDIR/check-sbom-depth.py" "$OUTPUT_FILE" "$OUTPUT_FILE" 256 >/dev/null 2>&1; then
+        why="is nested deeper than jq can write"
+    fi
+    [ -n "$why" ] || return 0
+    local refused="${OUT_PREFIX}_bom.refused.json"
+    mv -f "$OUTPUT_FILE" "$refused" 2>/dev/null || true
+    if [ -n "${HOST_OUTPUT_DIR:-}" ] && [ -f "$HOST_OUTPUT_DIR/$OUTPUT_FILE" ]; then
+        mv -f "$HOST_OUTPUT_DIR/$OUTPUT_FILE" "$HOST_OUTPUT_DIR/$refused" 2>/dev/null || true
+    fi
+    ARTIFACTS=("$refused")
+    sync_artifacts
+    echo "[ERROR] the SBOM written by this run $why: kept as $refused." >&2
+    echo "        Flatten the nested components, or regenerate the SBOM, and run again." >&2
+    exit 1
+}
 # The BOM is fully enriched at this point (stamp/normalize/CPE/EOL/malicious/
 # vendored all done) and NOTICE/security below can each run for a while —
 # sync now so an interruption in either still leaves a complete, usable BOM.
+final_sbom_check
 sync_artifacts
 
 # Whether this result can be read as complete: one verdict (complete, partial or
@@ -4221,6 +4250,7 @@ if [ "$AI_MODEL_SCAN" = "true" ] && [ "${GENERATE_SPDX3:-true}" != "false" ]; th
     fi
 fi
 
+final_sbom_check
 if [ "${SIGN_SBOM:-false}" = "true" ]; then
     if command -v cosign >/dev/null 2>&1 && [ -n "${COSIGN_KEY:-}" ]; then
         echo "[INFO] Signing SBOM with cosign..."
@@ -4330,22 +4360,6 @@ fi
 # call's real job is the tail end: SPDX, signatures, conformance, risk-report
 # and the AI profile.
 # ========================================================
-# The SBOM as it is now must still be a readable document and must not carry
-# the text jq 1.8 writes in place of nesting it cannot print, unless the
-# SBOM given to this run already did. A step that damaged it fails the run
-# here, loudly, instead of reporting success.
-if [ -f "$OUTPUT_FILE" ]; then
-    if ! jq empty "$OUTPUT_FILE" >/dev/null 2>&1; then
-        echo "[ERROR] the SBOM written by this run is not valid JSON: $OUTPUT_FILE" >&2
-        exit 1
-    fi
-    if grep -qF '<skipped: too deep>' "$OUTPUT_FILE" \
-        && ! { [ -n "${ANALYZE_SBOM:-}" ] && [ -f "$ANALYZE_SBOM" ] && grep -qF '<skipped: too deep>' "$ANALYZE_SBOM"; }; then
-        echo "[ERROR] a step replaced part of the SBOM with the text \"<skipped: too deep>\" because the document is nested too deeply for jq: $OUTPUT_FILE" >&2
-        echo "        Flatten the nested components, or regenerate the SBOM, and run again." >&2
-        exit 1
-    fi
-fi
 # The closing summary's failed steps, from the SBOM as it is now: the sidecar
 # was written by the conformance step, before NOTICE and the security scan.
 refresh_summary_failed_steps "$OUTPUT_FILE" "${OUT_PREFIX}_summary.result"

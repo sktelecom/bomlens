@@ -5,13 +5,13 @@
 #
 # check-sbom-depth.py - refuse a JSON document nested too deeply for jq.
 #
-# Usage: check-sbom-depth.py <file> [label]
+# Usage: check-sbom-depth.py <file> [label [limit]]
 #   exit 0  the nesting is within the limit
-#   exit 1  too deep; the error (file, depth, limit, what to do) is on stderr
+#   exit 1  too deep (limit defaults to LIMIT below); the error (file, depth, limit, what to do) is on stderr
 #   exit 2  the file could not be read
 #
 # Why: jq 1.7 (the one in the image) stops parsing at 256 units of nesting
-# ("Exceeds depth limit for parsing"), and jq 1.8 writes the text
+# ("Exceeds depth limit for parsing"), and jq 1.8 writes the bare text
 # "<skipped: too deep>" in place of anything below about 257 levels and still
 # exits 0. Either way a step that reads or rewrites the whole document fails or
 # damages it. Measured on jq 1.7.1, an open bracket is checked against the
@@ -66,15 +66,16 @@ def main():
             data = fh.read()
     except OSError:
         return 2
+    limit = int(sys.argv[3]) if len(sys.argv) > 3 else LIMIT
     deepest = max_open_depth(data)
-    if deepest > LIMIT:
+    if deepest > limit:
         sys.stderr.write(
             "[ERROR] %s is nested too deeply to process: its deepest part opens at depth %d "
             "(counted the way jq reads JSON), and at most %d is accepted, about %d levels of "
             "components inside components.\n"
             "        Nesting this deep is not meaningful in an SBOM. Flatten the nested components "
             "into one list, or regenerate the SBOM, and run again.\n"
-            % (label, deepest, LIMIT, (LIMIT - 8) // 3)
+            % (label, deepest, limit, (limit - 4) // 3)
         )
         return 1
     return 0

@@ -687,12 +687,6 @@ fi
 
 # The shared write helpers never replace a document with a damaged one.
 cp "$d/ok.json" "$d/w.json"
-printf '{"a":"<skipped: too deep>"}\n' > "$d/w.new"
-if ! bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && cmp -s "$d/ok.json" "$d/w.json" && [ ! -e "$d/w.new" ]; then
-    pass "sbom_swap_in keeps the file when the new copy holds the too-deep text"
-else
-    fail "sbom_swap_in keeps the file when the new copy holds the too-deep text"
-fi
 printf '{"a":' > "$d/w.new"
 if ! bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && cmp -s "$d/ok.json" "$d/w.json"; then
     pass "sbom_swap_in keeps the file when the new copy is not valid JSON"
@@ -704,6 +698,27 @@ if bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "
     pass "sbom_swap_in replaces the file with a good copy"
 else
     fail "sbom_swap_in replaces the file with a good copy"
+fi
+# Text that merely equals the placeholder (a description) is not damage.
+printf '{"description":"<skipped: too deep>"}\n' > "$d/w.json"
+printf '{"description":"<skipped: too deep>","n":1}\n' > "$d/w.new"
+if bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -r .n "$d/w.json")" = 1 ]; then
+    pass "sbom_swap_in accepts a copy whose placeholder-like values were already in the file"
+else
+    fail "sbom_swap_in accepts a copy whose placeholder-like values were already in the file"
+fi
+printf '{"description":"x"}\n' > "$d/w.json"
+printf '{"description":"<skipped: too deep>"}\n' > "$d/w.new"
+if bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -r .description "$d/w.json")" = "<skipped: too deep>" ]; then
+    pass "sbom_swap_in accepts a copy with a description equal to the placeholder text (it is valid JSON)"
+else
+    fail "sbom_swap_in accepts a copy with a description equal to the placeholder text (it is valid JSON)"
+fi
+printf '{"a":[<skipped: too deep>]}\n' > "$d/w.new"
+if ! bash -c '. "$0/pipeline-step.sh"; sbom_swap_in "$1" "$2"' "$LIB" "$d/w.new" "$d/w.json" && [ "$(jq -r .description "$d/w.json")" = "<skipped: too deep>" ]; then
+    pass "sbom_swap_in keeps the file when the copy holds jq's bare marker"
+else
+    fail "sbom_swap_in keeps the file when the copy holds jq's bare marker"
 fi
 cp "$d/deep.json" "$d/w.json"
 if bash -c '. "$0/pipeline-step.sh"; mark_pipeline_warning "$1" normalize; mark_document_status "$1" bomlens:t x; clear_document_status "$1" bomlens:t' "$LIB" "$d/w.json" \
@@ -745,7 +760,8 @@ if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
     refused analyze-deep deep.json "ANALYZE, 150 levels"
     run_depth analyze-ok MODE=ANALYZE ANALYZE_SBOM="$d/ok.json"
     if [ "$(cat "$d/run-analyze-ok.rc")" -eq 0 ] && jq empty "$d/run-analyze-ok/demo_1.0_bom.json" >/dev/null 2>&1 \
-        && ! grep -rqF 'skipped: too deep' "$d/run-analyze-ok" && ! grep -q 'WARN: post-process step' "$d/run-analyze-ok.log"; then
+        && ! grep -rqF 'skipped: too deep' "$d/run-analyze-ok" && ! grep -q 'WARN: post-process step' "$d/run-analyze-ok.log" \
+        && ! grep -qE 'not valid JSON; skipping|jq exit 5|Exceeds depth limit' "$d/run-analyze-ok.log"; then
         pass "ANALYZE, 60 levels: runs to the end, every step ran, no damage"
     else
         fail "ANALYZE, 60 levels: runs to the end, every step ran, no damage" "rc=$(cat "$d/run-analyze-ok.rc") $(grep -E 'WARN|ERROR' "$d/run-analyze-ok.log" | head -3)"
@@ -762,6 +778,36 @@ print(s + "</components></bom>")' 150 > "$d/deep-xml.xml"
     refused analyze-xml deep-xml.xml "ANALYZE, CycloneDX XML 150 levels"
     run_depth merge-deep MODE=MERGE MERGE_FILES="$d/ok.json $d/deep.json"
     refused merge-deep deep.json "MERGE, one input of 150 levels"
+    # A value equal to the placeholder text is data, not damage.
+    jq '.components[0].description = "<skipped: too deep>"' "$d/ok.json" > "$d/text-a.json"
+    cp "$d/text-a.json" "$d/text-b.json"
+    run_depth analyze-text MODE=ANALYZE ANALYZE_SBOM="$d/text-a.json"
+    if [ "$(cat "$d/run-analyze-text.rc")" -eq 0 ] && jq -e '.. | strings | select(. == "<skipped: too deep>")' "$d/run-analyze-text/demo_1.0_bom.json" >/dev/null 2>&1; then
+        pass "ANALYZE: a description equal to the placeholder text passes and is kept"
+    else
+        fail "ANALYZE: a description equal to the placeholder text passes and is kept" "rc=$(cat "$d/run-analyze-text.rc") $(grep ERROR "$d/run-analyze-text.log" | head -2)"
+    fi
+    run_depth merge-text MODE=MERGE MERGE_FILES="$d/text-a.json $d/text-b.json"
+    if [ "$(cat "$d/run-merge-text.rc")" -eq 0 ] && ls "$d/run-merge-text"/*_bom.json >/dev/null 2>&1; then
+        pass "MERGE: inputs holding the placeholder text as a value are merged"
+    else
+        fail "MERGE: inputs holding the placeholder text as a value are merged" "rc=$(cat "$d/run-merge-text.rc") $(grep ERROR "$d/run-merge-text.log" | head -2)"
+    fi
+    # A step that leaves a damaged SBOM: the run fails, the result is renamed.
+    mkdir -p "$d/libcopy"
+    for f in "$LIB"/*; do ln -sf "$f" "$d/libcopy/$(basename "$f")"; done
+    rm -f "$d/libcopy/normalize-sbom.sh"
+    printf '#!/bin/bash\nprintf "{\\"bomFormat\\":" > "$1"\n' > "$d/libcopy/normalize-sbom.sh"
+    rc=0; mkdir -p "$d/run-damaged"
+    ( cd "$d/run-damaged" && env MODE=ANALYZE ANALYZE_SBOM="$d/ok.json" PROJECT_NAME=demo PROJECT_VERSION=1.0 HOST_OUTPUT_DIR="$d/run-damaged" \
+        BOMLENS_LIBDIR="$d/libcopy" UPLOAD_ENABLED=false GENERATE_SECURITY=false DEEP_CVE=false SECURITY_ENRICH=false \
+        bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$d/run-damaged.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ] && [ -e "$d/run-damaged/demo_1.0_bom.refused.json" ] && [ ! -e "$d/run-damaged/demo_1.0_bom.json" ] \
+        && grep -q '\[ERROR\] the SBOM written by this run' "$d/run-damaged.log"; then
+        pass "a damaged final SBOM fails the run and leaves no normally named _bom.json"
+    else
+        fail "a damaged final SBOM fails the run and leaves no normally named _bom.json" "rc=$rc $(ls "$d/run-damaged" | tr '\n' ' ') $(tail -n 2 "$d/run-damaged.log")"
+    fi
 fi
 
 echo ""

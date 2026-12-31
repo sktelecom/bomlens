@@ -21,14 +21,15 @@
 _PIPELINE_STEP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # sbom_swap_in <new> <file>: replace <file> with <new>, the output of a jq
-# rewrite of it, only when <new> is a document jq can read back and does not
-# hold the text jq 1.8 writes in place of nesting it cannot print
-# ("<skipped: too deep>") unless <file> already held it. Otherwise <new> is
-# dropped and <file> stays as it was. Returns 1 when it kept the file.
+# rewrite of it, only when <new> is not empty and is valid JSON. jq 1.8 exits 0
+# after writing its "<skipped: too deep>" marker as bare text where it could not
+# print nested values, which is not valid JSON, so reading <new> back is what
+# catches a damaged rewrite (a string value that merely equals that text is
+# valid and passes). Otherwise <new> is dropped and <file> stays as it was.
+# Returns 1 when it kept the file.
 sbom_swap_in() {
     local new="$1" file="$2"
-    if [ -s "$new" ] && jq empty "$new" >/dev/null 2>&1 \
-        && { ! grep -qF '<skipped: too deep>' "$new" || grep -qF '<skipped: too deep>' "$file"; }; then
+    if [ -s "$new" ] && jq empty "$new" >/dev/null 2>&1; then
         mv "$new" "$file"
         return 0
     fi
