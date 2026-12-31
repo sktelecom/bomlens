@@ -25,12 +25,17 @@ values and the UI collects free text, so the note goes into `analysis.detail`
 and nothing is invented to fill a field the supplier never chose.
 
 Each verdict is attached to the component of the scanned SBOM it was recorded
-against, matched by normalized purl, else by name and version (a Maven
+against, at any depth (a component nested in another one too), matched by
+normalized purl, else by name and version (a Maven
 `group:artifact` name is matched too). The referenced components are copied into
 the document's own `components[]` (type, bom-ref, group, name, version, purl only) and
 `affects[].ref` is the plain bom-ref of that copy, so every reference resolves
 inside this document whether or not the SBOM carries a serialNumber (a
-byte-stable scan drops it). The root component stays in `metadata.component`.
+byte-stable scan drops it). When the SBOM writes one bom-ref on two different
+packages (a nested copy can share one with a top-level component or the root),
+the package that comes first keeps it and the other is given a ref of its own
+(its purl when no component uses that as a ref, else the bom-ref with a #2
+suffix), so a judgement never lands on the other package. The root component stays in `metadata.component`.
 A verdict whose component is not in the SBOM (or whose state is not one of the
 four above) is left out. Firmware findings are the usual case: their name and
 version come from the binary, not from an SBOM component.
@@ -99,18 +104,40 @@ def source_for(vuln_id):
     return {"name": "OSV", "url": OSV_URL + vuln_id}
 
 
+def nested_components(top):
+    """Every component nested in the entries of `top` (`components[]` of a
+    component), at any depth, level by level: what sits one level down comes
+    before what sits two levels down. Iterative, so a deeply nested document
+    does not exhaust the stack. An entry that is not an object is skipped."""
+    out = []
+    level = [c for c in top if isinstance(c, dict)]
+    while level:
+        level = [n for c in level if isinstance(c.get("components"), list)
+                 for n in c["components"] if isinstance(n, dict)]
+        out.extend(level)
+    return out
+
+
 def component_index(bom):
-    """Components of the SBOM keyed by normalized purl and by (name, version).
-    The root component is included: a judgement can be recorded against it.
-    Returns (by_purl, by_nv, root_ref); each value is the component itself."""
+    """Components of the SBOM, at any depth, keyed by normalized purl and by
+    (name, version). The root component is included: a judgement can be
+    recorded against it. What is nested in the root (metadata.component.
+    components, a cdxgen tree's own modules) is not read: the security scan
+    does not read it either, so no finding names it. Returns (by_purl,
+    by_nv, root_ref); each value is the component itself."""
     by_purl, by_nv = {}, {}
-    comps = list(bom.get("components") or [])
+    listed = bom.get("components")
+    comps = list(listed) if isinstance(listed, list) else []
     root = (bom.get("metadata") or {}).get("component")
     root_ref = None
+    # Nested components are indexed after every top-level one and the root,
+    # so a purl or name a nested copy shares with them still resolves to the
+    # component it resolved to before.
+    nested = nested_components(comps)
     if isinstance(root, dict):
         comps.append(root)
         root_ref = root.get("bom-ref") or root.get("purl")
-    for comp in comps:
+    for comp in comps + nested:
         if not isinstance(comp, dict) or not (comp.get("bom-ref") or comp.get("purl")):
             continue
         purl = norm_purl(comp.get("purl"))
@@ -148,8 +175,74 @@ def embedded(comp):
     return out
 
 
+def same_package(a, b):
+    """Whether two components that carry one bom-ref are the same package: by
+    normalized purl (qualifiers and subpath dropped) when both have one, else
+    by group, name and version. One package written two ways (a nested copy
+    without the group, or with ?type=jar) is still one package."""
+    pa, pb = norm_purl(a.get("purl")), norm_purl(b.get("purl"))
+    if pa and pb:
+        return pa == pb
+    def gnv(c):
+        return ((c.get("group") or "").lower(), (c.get("name") or "").lower(), c.get("version") or "")
+    return gnv(a) == gnv(b)
+
+
+def ref_owners(bom):
+    """The component each ref of the SBOM names: its bom-ref, else its purl,
+    taken by the first component that writes it, in the order the index reads
+    them (top level, then the root, then what is nested), then the root's own
+    nested components."""
+    listed = bom.get("components")
+    comps = [c for c in listed if isinstance(c, dict)] if isinstance(listed, list) else []
+    nested = nested_components(comps)
+    root = (bom.get("metadata") or {}).get("component")
+    if isinstance(root, dict):
+        comps.append(root)
+    # What is nested in the root is copied whole into this document's metadata,
+    # so its bom-refs are taken too, after every component the index reads: a
+    # ref made up here never equals one of them.
+    in_root = nested_components([root]) if isinstance(root, dict) else []
+    owners = {}
+    for comp in comps + nested + in_root:
+        ref = comp.get("bom-ref") or comp.get("purl")
+        if isinstance(ref, str) and ref:
+            owners.setdefault(ref, comp)
+    return owners
+
+
+def ref_for(comp, root, root_ref, owners, minted):
+    """The ref a component goes by in this document: its own bom-ref (else its
+    purl), unless that ref belongs to another package (the SBOM wrote two
+    components with one bom-ref, as a nested copy can be) or names the root
+    while this is another package. Then a ref no component of the SBOM has: the
+    purl when it is free, else the ref with a #2, #3... suffix, so the
+    statement names this package and nothing else."""
+    ref = comp.get("bom-ref") or comp.get("purl")
+    if comp is root or (ref == root_ref and same_package(comp, root)):
+        # The root, or a copy of it in components[]: the product itself.
+        return root_ref
+    owner = owners.get(ref)
+    if ref != root_ref and owner is not None and same_package(owner, comp):
+        return ref
+    purl = comp.get("purl")
+    if purl and purl not in owners and purl not in minted:
+        minted.add(purl)
+        return purl
+    n = 2
+    while "%s#%d" % (ref, n) in owners or "%s#%d" % (ref, n) in minted:
+        n += 1
+    minted.add("%s#%d" % (ref, n))
+    return "%s#%d" % (ref, n)
+
+
 def build(bom, verdicts):
     by_purl, by_nv, root_ref = component_index(bom)
+    root = (bom.get("metadata") or {}).get("component")
+    owners = ref_owners(bom)
+    # The ref each component was given, by id: two components can share a
+    # bom-ref. `minted` holds the refs made up for this document.
+    assigned, minted = {}, set()
     # One vulnerability entry per (id, state, note): components that share a
     # judgement are listed together under `affects`, and the same id can still
     # appear again with a different state for a different component.
@@ -163,9 +256,11 @@ def build(bom, verdicts):
         if not comp:
             skipped += 1
             continue
-        ref = comp.get("bom-ref") or comp.get("purl")
+        ref = assigned.get(id(comp))
+        if ref is None:
+            ref = assigned[id(comp)] = ref_for(comp, root, root_ref, owners, minted)
         if ref != root_ref:
-            used.setdefault(ref, embedded(comp))
+            used.setdefault(ref, dict(embedded(comp), **{"bom-ref": ref}))
         detail = (v.get("detail") or "").strip()
         key = (vuln_id, state, detail)
         entry = groups.get(key)
@@ -190,7 +285,6 @@ def build(bom, verdicts):
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tools": {"components": [{"type": "application", "name": "bomlens"}]},
     }
-    root = (bom.get("metadata") or {}).get("component")
     if isinstance(root, dict):
         metadata["component"] = root
     doc = {

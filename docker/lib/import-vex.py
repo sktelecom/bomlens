@@ -35,12 +35,16 @@ matches the scan target is accepted too, and a ref to the scan target is a
 product-level statement. Only when the SBOM holds exactly one scan target: a
 merge of several scans holds one per input, and a VEX for one of them is
 refused (with a reason) rather than applied to the whole product. Below that, each statement must resolve to a component of
-the scanned SBOM (by purl, else by name and version); the rest are counted as
+the scanned SBOM, at any depth (by purl, else by name and version); the rest are counted as
 unmatched and left out. The Go standard library is matched in both forms,
 pkg:golang/stdlib@1.25.5 and pkg:github/golang/go@go1.25.5 (go-components.py
 writes the second). `affects[].ref` may be a plain bom-ref or a
 `urn:cdx:<serial>/<version>#<bom-ref>` link; either is looked up in the
-document's own `components[]` first, then in the scanned SBOM.
+document's own `components[]` first, then in the scanned SBOM, nested
+components included. A ref that two different packages carry (in the
+document, or in the SBOM when the document has no copy of it) cannot say
+which one it means, and is counted as unmatched; the SBOM's root keeps its
+bom-ref over a nested package that reuses it.
 
 A ref that points at the product itself (the document's or the SBOM's root
 component) is a product-level statement: it is kept with `scope: "product"` and
@@ -166,20 +170,44 @@ def product(doc, comp=None):
     return {"name": comp["name"], "version": text(comp.get("version"))}
 
 
+def nested_components(top):
+    """Every component nested in the entries of `top` (`components[]` of a
+    component), at any depth, level by level: what sits one level down comes
+    before what sits two levels down. Iterative, so a deeply nested document
+    does not exhaust the stack. An entry that is not an object is skipped."""
+    out = []
+    level = [c for c in top if isinstance(c, dict)]
+    while level:
+        level = [n for c in level if isinstance(c.get("components"), list)
+                 for n in c["components"] if isinstance(n, dict)]
+        out.extend(level)
+    return out
+
+
 def index_components(doc):
-    """(by_ref, by_purl, by_nv) over a document's components and root."""
-    by_ref, by_purl, by_nv = {}, {}, {}
+    """(by_ref, by_purl, by_nv) over a document's components at any depth and
+    its root. Nested components are indexed after every top-level one and the
+    root, so a bom-ref, purl or name a nested copy shares with them still
+    resolves to the component it resolved to before. What is nested in the
+    root (metadata.component.components, a cdxgen tree's own modules) is not
+    read: the security scan does not read it either, so no finding names it."""
+    by_ref, by_purl, by_nv, ambiguous = {}, {}, {}, set()
     listed = doc.get("components")
     comps = list(listed) if isinstance(listed, list) else []
+    nested = nested_components(comps)
     root = root_of(doc)
     if root:
         comps.append(root)
-    for comp in comps:
+    for comp in comps + nested:
         if not isinstance(comp, dict):
             continue
         ref = text(comp.get("bom-ref"))
         if ref:
-            by_ref.setdefault(ref, comp)
+            held = by_ref.setdefault(ref, comp)
+            if held is not comp and held is not root and comp is not root and not same_package(held, comp):
+                # Two packages written with one bom-ref: a statement naming
+                # it cannot say which one it means.
+                ambiguous.add(ref)
         purl = norm_purl(comp.get("purl"))
         if purl:
             by_purl.setdefault(purl, comp)
@@ -193,7 +221,20 @@ def index_components(doc):
             group = text(comp.get("group")).lower()
             if group:
                 by_nv.setdefault((group + ":" + name, version), comp)
-    return by_ref, by_purl, by_nv
+    return by_ref, by_purl, by_nv, ambiguous
+
+
+def same_package(a, b):
+    """Whether two components that carry one bom-ref are the same package: by
+    normalized purl (qualifiers and subpath dropped) when both have one, else
+    by group, name and version. One package written two ways (a nested copy
+    without the group, or with ?type=jar) is still one package."""
+    pa, pb = norm_purl(a.get("purl")), norm_purl(b.get("purl"))
+    if pa and pb:
+        return pa == pb
+    def gnv(c):
+        return (text(c.get("group")).lower(), text(c.get("name")).lower(), text(c.get("version")))
+    return gnv(a) == gnv(b)
 
 
 def ref_key(ref):
@@ -275,8 +316,8 @@ def run(argv):
             print(json.dumps(refusal))
             return 3
 
-    scan_by_ref, scan_purl, scan_nv = index_components(bom)
-    vex_by_ref = index_components(vex)[0]
+    scan_by_ref, scan_purl, scan_nv, scan_ambiguous = index_components(bom)
+    vex_by_ref, _, _, vex_ambiguous = index_components(vex)
     product_objects = [c for c in (root_of(vex), root_of(bom)) if c is not None] + targets
 
     statements = {}
@@ -302,7 +343,13 @@ def run(argv):
             continue
         for target in affects:
             key = ref_key(target.get("ref") if isinstance(target, dict) else None)
-            comp = (vex_by_ref.get(key) or scan_by_ref.get(key)) if isinstance(key, str) else None
+            comp = None
+            if isinstance(key, str):
+                # A ref two different packages carry names neither.
+                if key in vex_by_ref:
+                    comp = None if key in vex_ambiguous else vex_by_ref[key]
+                elif key not in scan_ambiguous:
+                    comp = scan_by_ref.get(key)
             if comp is None:
                 unmatched += 1
                 continue
