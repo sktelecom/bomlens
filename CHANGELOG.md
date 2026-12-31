@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `BOMLENS_UI_NO_BROWSER=1` (or `true`, `yes`) makes `bomlens.sh --ui`, `bomlens-ui.bat` and `sbom-ui.bat` start the web UI without opening a browser.
+
 ### Fixed
 
-- The web UI launchers (`bomlens-ui.bat`, `sbom-ui.bat` and `bomlens.sh --ui`) report a UI container that ended with exit code 130 (Ctrl+C), 137 (`docker stop`) or 143 (SIGTERM) after the UI answered as stopped (`BomLens has stopped.`) and exit with 0. It used to be reported as a UI that did not start correctly, with its exit code. A container that ends before the UI answers, or with another exit code, is still reported as a failed start with its exit code, and `bomlens.sh --ui` now prints that message too. Without curl or wget (curl.exe on Windows), the launcher cannot tell whether the UI answered, and every non-zero exit code is reported as before.
+- The web UI launchers (`bomlens-ui.bat`, `sbom-ui.bat` and `bomlens.sh --ui`) report a UI container that ended with exit code 130 (Ctrl+C), 137 (`docker stop`) or 143 (SIGTERM) after the UI answered as stopped (`BomLens has stopped.`) and exit with 0. It used to be reported as a UI that did not start correctly, with its exit code. Ctrl+C before the UI answers prints `BomLens UI start was interrupted.` and exits with 130. A container that ends before the UI answers with another exit code, or after it with an exit code other than these, is still reported as a failed start with its exit code, and `bomlens.sh --ui` now prints that message too. Without curl or wget (curl.exe on Windows), the launcher cannot tell whether the UI answered, and every non-zero exit code other than 130 is reported as before.
+- `bomlens.sh --ui` stopped with TERM or HUP (`kill`, a process supervisor, an editor's stop button) stops the UI container and exits with 143 or 129. The container used to keep running on its port after the launcher had ended.
 
 ## [v1.19.5] - 2026-12-31
 

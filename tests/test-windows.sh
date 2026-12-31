@@ -107,6 +107,8 @@ case "${1:-}" in
   stop)
     # Marks the stop for a run that DOCKER_STUB_HANG keeps waiting (below).
     [ -z "${DOCKER_STUB_HANG:-}" ] || : > "$log.stopped"
+    # ... and for the web UI container DOCKER_STUB_UI_HANG keeps running.
+    [ -z "${DOCKER_STUB_UI_HANG:-}" ] || echo "${2:-}" >> "$log.ui-stopped"
     exit 0 ;;
   version|rm) exit 0 ;;
   image)
@@ -247,6 +249,19 @@ case "${1:-}" in
         done
         exit 1 ;;
     esac
+    # DOCKER_STUB_UI_HANG=1: the web UI container (MODE=UI) keeps running (up
+    # to 20s) until a `docker stop` of the id it wrote to --cidfile (137) or a
+    # TERM to this docker process (recorded in "$log.ui-term", 143).
+    if [ -n "${DOCKER_STUB_UI_HANG:-}" ]; then
+      case "$*" in
+        *"MODE=UI"*)
+          _prev=""; for a in "$@"; do [ "$_prev" != "--cidfile" ] || echo stub-ui-container > "$a"; _prev="$a"; done
+          trap 'echo TERM >> "$log.ui-term"; exit 143' TERM
+          : > "$log.ui-running"
+          for _i in $(seq 1 100); do [ -f "$log.ui-stopped" ] && exit 137; sleep 0.2; done
+          exit 0 ;;
+      esac
+    fi
     # DOCKER_STUB_UI_EXIT: the web UI container (MODE=UI) ends with this exit
     # code. With DOCKER_STUB_UI_READY=1 it first serves: the curl stub in
     # $UI_CURL_BIN answers while "$log.ui-serving" exists, and the container
@@ -646,7 +661,7 @@ in_log "-e BOMLENS_CANCEL_GRACE" \
 # A web UI stopped from outside after it answered (docker stop ends it with
 # 137, SIGTERM with 143) is a normal stop, not a failed start. A container that
 # ends before the UI answered still reports the failure and its exit code.
-for _ui_rc in 137 143; do
+for _ui_rc in 130 137 143; do
   d="$(new_proj "uistop$_ui_rc")"
   PATH="$UI_CURL_BIN:$PATH" UI_PORT=18097 DOCKER_STUB_UI_EXIT=$_ui_rc DOCKER_STUB_UI_READY=1 scan_in "$d" --ui --output-dir "$d"
   { [ "$RC" -eq 0 ] && in_out "BomLens has stopped." && ! in_out "did not start correctly"; } \
@@ -658,6 +673,47 @@ PATH="$UI_CURL_BIN:$PATH" UI_PORT=18097 DOCKER_STUB_UI_EXIT=137 scan_in "$d" --u
 { [ "$RC" -eq 137 ] && in_out "did not start correctly (exit code: 137)" && ! in_out "BomLens has stopped."; } \
   && pass "--ui: exit 137 before the UI answered is reported as a failed start" \
   || { fail "--ui: exit 137 before the UI answered is reported as a failed start" "rc=$RC"; show; }
+d="$(new_proj uiintearly)"
+PATH="$UI_CURL_BIN:$PATH" UI_PORT=18097 DOCKER_STUB_UI_EXIT=130 scan_in "$d" --ui --output-dir "$d"
+{ [ "$RC" -eq 130 ] && in_out "BomLens UI start was interrupted." && ! in_out "did not start correctly"; } \
+  && pass "--ui: Ctrl+C (130) before the UI answered is reported as an interrupted start, exit 130" \
+  || { fail "--ui: Ctrl+C (130) before the UI answered is reported as an interrupted start, exit 130" "rc=$RC"; show; }
+
+# A signal to the launcher itself (kill, a supervisor, an IDE stop) stops the
+# UI container too, and the launcher ends. ui_signal <signal> <dir>: started
+# with job control in its own process group, like a terminal session; INT goes
+# to the group as Ctrl+C does, TERM and HUP to the launcher alone.
+ui_signal() {
+  local sig="$1" dir="$2" pid
+  N=$((N+1)); LOG="$WORK/docker.$N.log"; : > "$LOG"; OUT="$WORK/out.$N"
+  set -m
+  ( cd "$dir" && DOCKER_STUB_UI_HANG=1 UI_PORT=18096 DOCKER_STUB_LOG="$LOG" exec bash "$SCAN" --ui --output-dir "$dir" ) > "$OUT" 2>&1 &
+  pid=$!
+  set +m
+  for _ in $(seq 1 600); do [ -f "$LOG.ui-running" ] && break; sleep 0.1; done
+  [ -f "$LOG.ui-running" ] || echo "  note: the stubbed UI container never started within 60s (run $N)" >&2
+  if [ "$sig" = INT ]; then kill -INT -- "-$pid" 2>/dev/null; else kill -"$sig" "$pid" 2>/dev/null; fi
+  UI_LAUNCHER_GONE=0
+  for _ in $(seq 1 200); do kill -0 "$pid" 2>/dev/null || { UI_LAUNCHER_GONE=1; break; }; sleep 0.1; done
+  wait "$pid" 2>/dev/null; RC=$?
+  UI_STOPPED_IDS="$(cat "$LOG.ui-stopped" 2>/dev/null)"
+  # A stub left running by a launcher that did not stop it ends here.
+  echo test-cleanup >> "$LOG.ui-stopped"
+}
+for _ui_sig in TERM HUP; do
+  d="$(new_proj "uisig$_ui_sig")"
+  ui_signal "$_ui_sig" "$d"
+  _ui_want=143; [ "$_ui_sig" = HUP ] && _ui_want=129
+  { [ "$UI_LAUNCHER_GONE" = 1 ] && [ "$RC" -eq "$_ui_want" ] && [ -f "$LOG.ui-term" ] \
+    && [ "$UI_STOPPED_IDS" = stub-ui-container ] && in_out "BomLens has stopped."; } \
+    && pass "--ui: $_ui_sig to the launcher stops the UI container (TERM to docker run, docker stop by --cidfile) and exits $_ui_want" \
+    || { fail "--ui: $_ui_sig to the launcher stops the UI container and exits $_ui_want" "rc=$RC gone=$UI_LAUNCHER_GONE term=$([ -f "$LOG.ui-term" ] && echo yes || echo no)"; show; }
+done
+d="$(new_proj uisigint)"
+ui_signal INT "$d"
+{ [ "$UI_LAUNCHER_GONE" = 1 ] && [ "$RC" -eq 130 ] && in_out "BomLens UI start was interrupted."; } \
+  && pass "--ui: Ctrl+C reaches docker run in the background and the launcher ends with 130" \
+  || { fail "--ui: Ctrl+C reaches docker run in the background and the launcher ends with 130" "rc=$RC gone=$UI_LAUNCHER_GONE"; show; }
 
 # --reachability is a per-scan option of the UI (its new-scan form), so with
 # --ui it is accepted and left to that form, like --deep-license.
@@ -2842,12 +2898,15 @@ if [ -f "$UI_BAT" ]; then
   # A stop after the UI answered (130, 137, 143) is not reported as a failed
   # start, the same rule as bomlens.sh --ui (the run itself is checked in
   # test-bat-contract.ps1).
-  { grep -qF '&& (echo ready>%READY_FILE%& start http://localhost:%UI_PORT% & exit)' "$UI_BAT" \
+  { grep -qF '&& (echo ready>%READY_FILE%& %OPEN_CMD% & exit)' "$UI_BAT" \
     && grep -qF 'if defined READY_FILE if exist "%READY_FILE%" set "UI_WAS_READY=1"' "$UI_BAT" \
     && grep -qF 'if defined UI_WAS_READY if "%RC%"=="130" set "STOP_OK=1"' "$UI_BAT" \
     && grep -qF 'if defined UI_WAS_READY if "%RC%"=="137" set "STOP_OK=1"' "$UI_BAT" \
     && grep -qF 'if defined UI_WAS_READY if "%RC%"=="143" set "STOP_OK=1"' "$UI_BAT" \
-    && grep -qF 'if not defined STOP_OK call :say M_RUN_FAILED' "$UI_BAT"; } \
+    && grep -qF 'if not defined STOP_OK if "%RC%"=="130" set "UI_END=interrupted"' "$UI_BAT" \
+    && grep -qF 'if "%UI_END%"=="failed" call :say M_RUN_FAILED' "$UI_BAT" \
+    && grep -qF 'for /f "eol=| tokens=1 delims=%%=,; " %%a in ("%READY_FILE%") do set "RF_HEAD=%%a"' "$UI_BAT" \
+    && grep -qF 'if "%BOMLENS_UI_NO_BROWSER%"=="1" set "OPEN_CMD=ver >nul"' "$UI_BAT"; } \
     && pass "bomlens-ui.bat reports a stop after the UI answered as a stop, not a failed start" \
     || fail "bomlens-ui.bat stop after ready"
 fi

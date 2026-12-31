@@ -296,6 +296,8 @@ try {
     # -----------------------------------------------------------------------
     # 3c) bomlens-ui.bat : UI 가 답한 뒤 docker stop(137) 으로 끝나면 정상 중지,
     #     답하기 전에 137 로 끝나면 시작 실패 안내와 종료 코드를 유지한다.
+    #     답하기 전의 Ctrl+C(130) 는 시작 중단으로 안내하고 130 으로 끝난다.
+    #     BOMLENS_UI_NO_BROWSER=1 로 러너에서 브라우저를 열지 않는다.
     #     (bomlens.sh --ui 와 같은 규칙, tests/test-windows.sh 가 bash 쪽을 본다)
     # -----------------------------------------------------------------------
     Section '3c. bomlens-ui.bat (중지와 시작 실패 구분)'
@@ -303,6 +305,7 @@ try {
     $env:UI_PORT = '18099'
     $env:SBOM_SCANNER_IMAGE = 'ghcr.io/example/stub-image:test'
     $env:SBOM_LANG = 'en'
+    $env:BOMLENS_UI_NO_BROWSER = '1'
     $env:DOCKER_STUB_UI_EXIT = '137'
     try {
         if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
@@ -323,8 +326,15 @@ try {
         } else {
             Failed "UI 가 답하기 전 137 종료가 시작 실패로 보고되지 않습니다 (exit=$($r.ExitCode)):`n$($r.Output)"
         }
+        $env:DOCKER_STUB_UI_EXIT = '130'
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
+        if ($r.ExitCode -eq 130 -and $r.Output -match 'start was interrupted' -and $r.Output -notmatch 'did not start correctly') {
+            Pass 'UI 가 답하기 전 Ctrl+C(130) 는 시작 중단으로 안내하고 130 으로 끝납니다.'
+        } else {
+            Failed "UI 가 답하기 전 130 종료가 시작 중단으로 보고되지 않습니다 (exit=$($r.ExitCode)):`n$($r.Output)"
+        }
     } finally {
-        Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE, Env:SBOM_LANG, Env:DOCKER_STUB_UI_EXIT, Env:DOCKER_STUB_UI_SERVE_SEC -ErrorAction SilentlyContinue
+        Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE, Env:SBOM_LANG, Env:BOMLENS_UI_NO_BROWSER, Env:DOCKER_STUB_UI_EXIT, Env:DOCKER_STUB_UI_SERVE_SEC -ErrorAction SilentlyContinue
     }
 
     # -----------------------------------------------------------------------

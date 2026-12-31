@@ -185,18 +185,23 @@ REM Wait until the server answers (the first start can take about a minute),
 REM for up to 120 s. Without curl.exe, fall back to a fixed 4 s wait.
 REM When the server answered, "ready" is written to READY_FILE: a container that
 REM ends with a stop signal after that was stopped, not a failed start. Same as
-REM bomlens.sh --ui.
+REM bomlens.sh --ui. BOMLENS_UI_NO_BROWSER=1 leaves the browser closed (the
+REM check still runs); OPEN_CMD is then a command that does nothing.
 call :ready_file
+set "OPEN_CMD=start http://localhost:%UI_PORT%"
+if "%BOMLENS_UI_NO_BROWSER%"=="1" set "OPEN_CMD=ver >nul"
+if /i "%BOMLENS_UI_NO_BROWSER%"=="true" set "OPEN_CMD=ver >nul"
+if /i "%BOMLENS_UI_NO_BROWSER%"=="yes" set "OPEN_CMD=ver >nul"
 where curl.exe >nul 2>&1
 if errorlevel 1 goto :open_fixed
 if defined READY_FILE goto :open_mark
-start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (start http://localhost:%UI_PORT% & exit) || timeout /t 1 >nul)"
+start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (%OPEN_CMD% & exit) || timeout /t 1 >nul)"
 goto :open_done
 :open_mark
-start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (echo ready>%READY_FILE%& start http://localhost:%UI_PORT% & exit) || timeout /t 1 >nul)"
+start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (echo ready>%READY_FILE%& %OPEN_CMD% & exit) || timeout /t 1 >nul)"
 goto :open_done
 :open_fixed
-start "" cmd /c "timeout /t 4 >nul & start http://localhost:%UI_PORT%"
+start "" cmd /c "timeout /t 4 >nul & %OPEN_CMD%"
 :open_done
 
 docker run --rm -it ^
@@ -227,7 +232,8 @@ set "RC=%ERRORLEVEL%"
 
 REM 130 is Ctrl+C, 143 is SIGTERM and 137 is the SIGKILL docker stop sends when
 REM the server does not end on SIGTERM. After the UI answered, each of these is
-REM a normal stop, so it is not reported as a failed start.
+REM a normal stop, so it is not reported as a failed start. Ctrl+C before that
+REM ends the start, which is not a failure either.
 set "STOP_OK="
 if "%RC%"=="0" set "STOP_OK=1"
 set "UI_WAS_READY="
@@ -236,13 +242,17 @@ if defined UI_WAS_READY if "%RC%"=="130" set "STOP_OK=1"
 if defined UI_WAS_READY if "%RC%"=="137" set "STOP_OK=1"
 if defined UI_WAS_READY if "%RC%"=="143" set "STOP_OK=1"
 if defined STOP_OK set "RC=0"
+set "UI_END=failed"
+if defined STOP_OK set "UI_END=stopped"
+if not defined STOP_OK if "%RC%"=="130" set "UI_END=interrupted"
 
 REM Always report and hold the window. Without this, a bind failure or a
 REM container crash closed the console instantly and left no clue at all.
 echo.
-if not defined STOP_OK call :say M_RUN_FAILED
-call :say M_STOPPED
-if not defined STOP_OK echo   exit code: %RC%
+if "%UI_END%"=="failed" call :say M_RUN_FAILED
+if "%UI_END%"=="interrupted" call :say M_START_INTERRUPTED
+if not "%UI_END%"=="interrupted" call :say M_STOPPED
+if "%UI_END%"=="failed" echo   exit code: %RC%
 call :say M_PRESS
 pause >nul
 call :cleanup
@@ -338,12 +348,20 @@ goto :eof
 
 REM Pick the ready marker path. It is written from inside a quoted cmd /c line,
 REM where it cannot be quoted itself, so the short (8.3) form of TEMP is used and
-REM a path that still has a space or a cmd metacharacter is not used at all. The
-REM launcher then reports every non-zero exit code as before.
+REM a path that still has a space, a separator cmd splits on (, ; =), a percent
+REM sign the inner cmd would expand, or another cmd metacharacter is not used at
+REM all. The launcher then reports every non-zero exit code as before.
 :ready_file
 set "READY_FILE="
 if not defined TEMP goto :eof
 for %%T in ("%TEMP%") do set "READY_FILE=%%~sT\bomlens-ui-ready-%RANDOM%%RANDOM%.txt"
+REM The part before the first percent sign, equals sign, comma, semicolon or
+REM space is the whole path only when there is none of them.
+set "RF_HEAD="
+for /f "eol=| tokens=1 delims=%%=,; " %%a in ("%READY_FILE%") do set "RF_HEAD=%%a"
+if not "%RF_HEAD%"=="%READY_FILE%" set "READY_FILE="
+set "RF_HEAD="
+if not defined READY_FILE goto :eof
 if not "%READY_FILE: =%"=="%READY_FILE%" set "READY_FILE="
 if not defined READY_FILE goto :eof
 if not "%READY_FILE:(=%"=="%READY_FILE%" set "READY_FILE="
@@ -528,6 +546,7 @@ set "M_PULL_3=  Image:"
 set "M_LOAD_TAR=Loading the scanner image from a local file (no network needed):"
 set "M_PORT_MOVED=Port was busy or reserved, moved to a free one:"
 set "M_RUN_FAILED=[error] The UI container did not start correctly."
+set "M_START_INTERRUPTED=BomLens UI start was interrupted."
 set "M_STOPPED=BomLens has stopped."
 set "M_PRESS=Press any key to close this window."
 set "M_ERR_NO_DOCKER=[error] Docker is not installed, or not on PATH."
@@ -564,6 +583,7 @@ set "M_PULL_3=  이미지:"
 set "M_LOAD_TAR=로컬 파일에서 스캐너 이미지를 불러옵니다 (네트워크 불필요):"
 set "M_PORT_MOVED=포트가 사용 중이거나 예약되어 있어 비어 있는 포트로 옮겼습니다:"
 set "M_RUN_FAILED=[오류] UI 컨테이너가 정상적으로 시작되지 않았습니다."
+set "M_START_INTERRUPTED=BomLens UI 시작이 중단되었습니다."
 set "M_STOPPED=BomLens가 종료되었습니다."
 set "M_PRESS=아무 키나 누르면 창이 닫힙니다."
 set "M_ERR_NO_DOCKER=[오류] Docker가 설치되어 있지 않거나 PATH에 없습니다."
