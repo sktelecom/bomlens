@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.77.0"
   },
-  "ReportID": "01a2ca98-c3b4-74ab-9835-9659b2d82e6b",
-  "CreatedAt": "2026-12-31T05:35:38.932307801Z",
+  "ReportID": "01a2cbb6-70bd-77e6-90a1-205c34d358a7",
+  "CreatedAt": "2026-12-31T10:47:40.989519234Z",
   "ArtifactName": "SpringBootDemo_1.1.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
@@ -9042,6 +9042,8 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2026-41716",
+            "https://advisory.echohq.com/cve/CVE-2026-41716",
+            "https://github.com/advisories/GHSA-9fw2-h3hf-293r",
             "https://github.com/spring-projects/spring-data-commons",
             "https://github.com/spring-projects/spring-data-commons/releases/tag/3.5.12",
             "https://github.com/spring-projects/spring-data-commons/releases/tag/4.0.6",
@@ -9105,6 +9107,8 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2026-41711",
+            "https://advisory.echohq.com/cve/CVE-2026-41711",
+            "https://github.com/advisories/GHSA-5vpf-xvv7-c8vh",
             "https://github.com/spring-projects/spring-data-commons",
             "https://github.com/spring-projects/spring-data-commons/releases/tag/3.5.12",
             "https://github.com/spring-projects/spring-data-commons/releases/tag/4.0.6",
@@ -9168,6 +9172,8 @@
           },
           "References": [
             "https://access.redhat.com/security/cve/CVE-2026-41721",
+            "https://advisory.echohq.com/cve/CVE-2026-41721",
+            "https://github.com/advisories/GHSA-5m4m-73w9-8433",
             "https://github.com/spring-projects/spring-data-commons/releases/tag/3.5.12",
             "https://github.com/spring-projects/spring-data-commons/releases/tag/4.0.6",
             "https://nvd.nist.gov/vuln/detail/CVE-2026-41721",
