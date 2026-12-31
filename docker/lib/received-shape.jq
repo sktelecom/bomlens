@@ -9,8 +9,10 @@
 # object), on a component, on metadata or on metadata.component; the same for
 # externalReferences there, and for services and metadata.tools (an array of
 # objects, or the object of CycloneDX 1.5 and later whose components and
-# services are arrays of objects). A dependencies value that is not an array
-# of objects, and a dependsOn that is not an array of strings, count too. A
+# services are arrays of objects; any other metadata.tools value counts). A
+# dependencies value that is not an array of objects with a string ref, and a
+# dependsOn or provides that is not an array of strings, count too, and so do
+# the lists inside the entries of services (at any depth) and of the tools. A
 # components value that is neither null nor an array counts as one such entry.
 #
 # shape_view is the document with each such value left out. Every other value
@@ -18,8 +20,8 @@
 # shape_problems lists the values shape_view leaves out, each as
 # {kind, path}: kind is "metadata", "root" (metadata.component), "entry" (a
 # components entry or value), "field" (properties, licenses or hashes), "list"
-# (externalReferences, services or metadata.tools) or "dependency"
-# (dependencies, one of its entries, or a dependsOn), and path names it
+# (externalReferences or services), "tools" (metadata.tools) or "dependency"
+# (dependencies, one of its entries, a dependsOn or a provides), and path names it
 # ("components[2].components[0]").
 # shape_note is one line that says what was left out, for a log.
 #
@@ -38,32 +40,37 @@ def _shape_fix_lists:
     else del(.[$k]) end);
 
 # The tools of metadata: an array of objects, or the object whose components
-# and services are arrays of objects. Any other value is not read as tools, so
-# it is kept as it is.
+# and services are arrays of objects. Each tool keeps its lists as arrays of
+# objects. Any other value is left out.
 def _shape_fix_tools:
   if .tools == null then .
-  elif (.tools | type) == "array" then .tools |= map(objects)
+  elif (.tools | type) == "array" then .tools |= map(objects | _shape_fix_lists)
   elif (.tools | type) == "object" then
     .tools |= reduce ("components", "services") as $k (.;
       if .[$k] == null then .
-      elif (.[$k] | type) == "array" then .[$k] |= map(objects)
+      elif (.[$k] | type) == "array" then .[$k] |= map(objects | _shape_fix_lists)
       else del(.[$k]) end)
-  else . end;
+  else del(.tools) end;
 
-# The dependencies of a document: an array of objects, each with a dependsOn
-# that is an array of strings.
+# The dependencies of a document: an array of objects whose ref, when given,
+# is a string, and whose dependsOn and provides are arrays of strings.
+def _shape_dependency_keys: ["dependsOn", "provides"];
 def _shape_fix_dependencies:
   if .dependencies == null then .
   elif (.dependencies | type) != "array" then del(.dependencies)
   else .dependencies |= map(objects
-         | if .dependsOn == null then .
-           elif (.dependsOn | type) == "array" then .dependsOn |= map(strings)
-           else del(.dependsOn) end)
+         | select(.ref == null or (.ref | type) == "string")
+         | reduce _shape_dependency_keys[] as $k (.;
+             if .[$k] == null then .
+             elif (.[$k] | type) == "array" then .[$k] |= map(strings)
+             else del(.[$k]) end))
   end;
 
+# The services of an object (the document, or a service), each an object whose
+# lists are arrays of objects, and whose own services are read the same way.
 def _shape_fix_services:
   if .services == null then .
-  elif (.services | type) == "array" then .services |= map(objects | _shape_fix_lists)
+  elif (.services | type) == "array" then .services |= map(objects | _shape_fix_lists | _shape_fix_services)
   else del(.services) end;
 
 def shape_clean:
@@ -89,17 +96,6 @@ def shape_view:
 
 def _shape_kind($k): if $k == "externalReferences" then "list" else "field" end;
 
-# The values _shape_fix_tools leaves out of a metadata.
-def _shape_tools_problems:
-  def objs($v; $p):
-    if $v == null then empty
-    elif ($v | type) != "array" then {kind: "list", path: $p}
-    else $v | to_entries[] | select((.value | type) != "object") | {kind: "list", path: "\($p)[\(.key)]"} end;
-  if .tools == null then empty
-  elif (.tools | type) == "array" then objs(.tools; "metadata.tools")
-  elif (.tools | type) == "object" then
-    (.tools as $t | ("components", "services") as $k | objs($t[$k]; "metadata.tools.\($k)"))
-  else empty end;
 
 # The values _shape_fix_dependencies leaves out.
 def _shape_dependency_problems:
@@ -108,11 +104,14 @@ def _shape_dependency_problems:
   else .dependencies | to_entries[]
        | "dependencies[\(.key)]" as $q
        | .value
-       | if type != "object" then {kind: "dependency", path: $q}
-         elif .dependsOn == null then empty
-         elif (.dependsOn | type) != "array" then {kind: "dependency", path: "\($q).dependsOn"}
-         else .dependsOn | to_entries[] | select((.value | type) != "string")
-              | {kind: "dependency", path: "\($q).dependsOn[\(.key)]"} end
+       | if type != "object" or (.ref != null and (.ref | type) != "string") then {kind: "dependency", path: $q}
+         else . as $d | _shape_dependency_keys[] as $k
+              | ($d[$k]) as $v
+              | if $v == null then empty
+                elif ($v | type) != "array" then {kind: "dependency", path: "\($q).\($k)"}
+                else $v | to_entries[] | select((.value | type) != "string")
+                     | {kind: "dependency", path: "\($q).\($k)[\(.key)]"} end
+         end
   end;
 
 def _shape_list_problems($p):
@@ -125,15 +124,32 @@ def _shape_list_problems($p):
          | {kind: _shape_kind($k), path: "\($p).\($k)[\(.key)]"}
     end;
 
-def _shape_services_problems:
-  if .services == null then empty
-  elif (.services | type) != "array" then {kind: "list", path: "services"}
-  else .services | to_entries[]
-       | "services[\(.key)]" as $q
-       | .value
-       | if type != "object" then {kind: "list", path: $q}
-         else _shape_list_problems($q) end
-  end;
+# The values _shape_fix_tools leaves out of a metadata.
+def _shape_tools_problems:
+  def one($p): _shape_list_problems($p);
+  def objs($v; $p):
+    if $v == null then empty
+    elif ($v | type) != "array" then {kind: "tools", path: $p}
+    else $v | to_entries[] | "\($p)[\(.key)]" as $q | .value
+         | if type != "object" then {kind: "tools", path: $q} else one($q) end end;
+  if .tools == null then empty
+  elif (.tools | type) == "array" then objs(.tools; "metadata.tools")
+  elif (.tools | type) == "object" then
+    (.tools as $t | ("components", "services") as $k | objs($t[$k]; "metadata.tools.\($k)"))
+  else {kind: "tools", path: "metadata.tools"} end;
+
+# The values _shape_fix_services leaves out of the services of an object at
+# path prefix $p ("" for the document, "services[0]." inside a service).
+def _shape_services_problems($p):
+  ($p + "services") as $q
+  | if .services == null then empty
+    elif (.services | type) != "array" then {kind: "list", path: $q}
+    else .services | to_entries[]
+         | "\($q)[\(.key)]" as $e
+         | .value
+         | if type != "object" then {kind: "list", path: $e}
+           else _shape_list_problems($e), _shape_services_problems($e + ".") end
+    end;
 
 # . is the components value at path $p.
 def _shape_component_problems($p):
@@ -162,7 +178,7 @@ def shape_problems:
           end),
          (.components | _shape_component_problems("components")),
          _shape_dependency_problems,
-         _shape_services_problems ]
+         _shape_services_problems("") ]
   end;
 
 # One line from a shape_problems list: how many values were left out, which
@@ -172,13 +188,15 @@ def shape_note_of($p):
   else ([ $p[] | select(.kind == "entry") ] | length) as $e
        | ([ $p[] | select(.kind == "field") ] | length) as $f
        | ([ $p[] | select(.kind == "list") ] | length) as $l
+       | ([ $p[] | select(.kind == "tools") ] | length) as $t
        | ([ $p[] | select(.kind == "dependency") ] | length) as $d
        | ([ (if any($p[]; .kind == "metadata") then "metadata (not an object)" else empty end),
             (if any($p[]; .kind == "root") then "metadata.component (not an object)" else empty end),
             (if $e > 0 then "\($e) components entr\(if $e == 1 then "y" else "ies" end) (not an object)" else empty end),
             (if $f > 0 then "\($f) properties, licenses or hashes value\(if $f == 1 then "" else "s" end) (not a list of objects)" else empty end),
-            (if $l > 0 then "\($l) externalReferences, services or tools value\(if $l == 1 then "" else "s" end) (not a list of objects)" else empty end),
-            (if $d > 0 then "\($d) dependencies value\(if $d == 1 then "" else "s" end) (not a list of objects, or a dependsOn that is not a list of strings)" else empty end) ]
+            (if $l > 0 then "\($l) externalReferences or services value\(if $l == 1 then "" else "s" end) (not a list of objects)" else empty end),
+            (if $t > 0 then "\($t) metadata.tools value\(if $t == 1 then "" else "s" end) (not a list of objects, or an object whose components and services are lists of objects)" else empty end),
+            (if $d > 0 then "\($d) dependencies value\(if $d == 1 then "" else "s" end) (not an object with a string ref, or a dependsOn or provides that is not a list of strings)" else empty end) ]
           | join(", ")) as $what
        | "\($p | length) value\(if ($p | length) == 1 then "" else "s" end) without the CycloneDX shape left out: \($what); at "
          + ([ $p[0:20][] | .path ] | join(", "))

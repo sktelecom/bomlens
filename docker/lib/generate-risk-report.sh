@@ -52,6 +52,7 @@ if [ -f "$BOM" ] && [ -f "$LIB_DIR/received-shape.jq" ] && jq -e "$SHAPE_DEF"'. 
     trap 'rm -f "${SHAPE_FREE:-}"' EXIT
     if jq "$SHAPE_DEF"'shape_view' "$BOM" > "$SHAPE_FREE" 2>/dev/null; then
         echo "[risk] WARN: $(jq -r "$SHAPE_DEF"'shape_note' "$BOM" 2>/dev/null)" >&2
+        BOMLENS_SBOM_NAME="$BOM"; export BOMLENS_SBOM_NAME
         BOM="$SHAPE_FREE"
     else
         rm -f "$SHAPE_FREE"; SHAPE_FREE=""

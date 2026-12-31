@@ -71,6 +71,7 @@ if [ -f "$SCRIPT_DIR/received-shape.jq" ] && jq -e "$SHAPE_DEF"'. != shape_view'
     trap 'rm -f "${SHAPE_FREE:-}"' EXIT
     if jq "$SHAPE_DEF"'shape_view' "$SBOM" > "$SHAPE_FREE" 2>/dev/null; then
         echo "[notice] WARN: $(jq -r "$SHAPE_DEF"'shape_note' "$SBOM" 2>/dev/null)" >&2
+        BOMLENS_SBOM_NAME="$SBOM"; export BOMLENS_SBOM_NAME
         SBOM="$SHAPE_FREE"
     else
         rm -f "$SHAPE_FREE"; SHAPE_FREE=""

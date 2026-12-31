@@ -440,8 +440,10 @@ if printf '%s\n' "$VALID_DEPS" | jq -e "$(cat "$LIB/received-shape.jq")"'. == sh
 else
     fail "a well-formed document, with metadata.tools as an object, is left unchanged"
 fi
-LISTS_OF_OBJECTS="1 externalReferences, services or tools value (not a list of objects)"
-DEPENDENCY_VALUE="1 dependencies value (not a list of objects, or a dependsOn that is not a list of strings)"
+LISTS_OF_OBJECTS="1 externalReferences or services value (not a list of objects)"
+TOOLS_VALUE="1 metadata.tools value (not a list of objects, or an object whose components and services are lists of objects)"
+FIELD_VALUE="1 properties, licenses or hashes value (not a list of objects)"
+DEPENDENCY_VALUE="1 dependencies value (not an object with a string ref, or a dependsOn or provides that is not a list of strings)"
 i=0
 for case in '.components[0].externalReferences="x"|components[0].externalReferences|'"$LISTS_OF_OBJECTS" \
             '.components[0].externalReferences=["x"]|components[0].externalReferences[0]|'"$LISTS_OF_OBJECTS" \
@@ -450,10 +452,20 @@ for case in '.components[0].externalReferences="x"|components[0].externalReferen
             '.services=["x"]|services[0]|'"$LISTS_OF_OBJECTS" \
             '.services=[{"name":"svc","bom-ref":"svc","properties":["x"]}]|services[0].properties[0]|1 properties, licenses or hashes value (not a list of objects)' \
             '.services=[{"name":"svc","bom-ref":"svc","licenses":"x"}]|services[0].licenses|1 properties, licenses or hashes value (not a list of objects)' \
-            '.metadata.tools=["t"]|metadata.tools[0]|'"$LISTS_OF_OBJECTS" \
-            '.metadata.tools={"components":"x"}|metadata.tools.components|'"$LISTS_OF_OBJECTS" \
-            '.metadata.tools={"services":["x"]}|metadata.tools.services[0]|'"$LISTS_OF_OBJECTS" \
+            '.metadata.tools=["t"]|metadata.tools[0]|'"$TOOLS_VALUE" \
+            '.metadata.tools={"components":"x"}|metadata.tools.components|'"$TOOLS_VALUE" \
+            '.metadata.tools={"services":["x"]}|metadata.tools.services[0]|'"$TOOLS_VALUE" \
             '.dependencies="x"|dependencies|'"$DEPENDENCY_VALUE" \
+            '.metadata.tools="t"|metadata.tools|'"$TOOLS_VALUE" \
+            '.metadata.tools=5|metadata.tools|'"$TOOLS_VALUE" \
+            '.metadata.tools={"components":[{"name":"t","properties":["x"]}]}|metadata.tools.components[0].properties[0]|'"$FIELD_VALUE" \
+            '.metadata.tools=[{"name":"t","externalReferences":"x"}]|metadata.tools[0].externalReferences|'"$LISTS_OF_OBJECTS" \
+            '.metadata.tools={"services":[{"name":"t","licenses":"x"}]}|metadata.tools.services[0].licenses|'"$FIELD_VALUE" \
+            '.services=[{"name":"svc","bom-ref":"svc","services":[{"name":"in","properties":["x"]}]}]|services[0].services[0].properties[0]|'"$FIELD_VALUE" \
+            '.services=[{"name":"svc","bom-ref":"svc","services":"x"}]|services[0].services|'"$LISTS_OF_OBJECTS" \
+            '.dependencies[0].provides="x"|dependencies[0].provides|'"$DEPENDENCY_VALUE" \
+            '.dependencies[0].provides=["a",2]|dependencies[0].provides[1]|'"$DEPENDENCY_VALUE" \
+            '.dependencies[0].ref=7|dependencies[0]|'"$DEPENDENCY_VALUE" \
             '.dependencies=["x"]|dependencies[0]|'"$DEPENDENCY_VALUE" \
             '.dependencies[0].dependsOn="liba"|dependencies[0].dependsOn|'"$DEPENDENCY_VALUE" \
             '.dependencies[0].dependsOn=["liba",1]|dependencies[0].dependsOn[1]|'"$DEPENDENCY_VALUE"; do
@@ -498,10 +510,13 @@ done
 echo "== the dependencies and tools values left out keep what is valid =="
 if printf '%s\n' "$VALID_DEPS" | jq -e "$(cat "$LIB/received-shape.jq")"'
         .dependencies = ["x", {"ref":"demo","dependsOn":["liba",1,"svc"]}, {"ref":"liba","dependsOn":"demo"}]
-        | .metadata.tools = {"components":[{"name":"t"},"x"],"services":"y"}
+        | .metadata.tools = {"components":[{"name":"t","hashes":"h"},"x"],"services":"y"}
+        | .services = [{"name":"s","services":[{"name":"i","properties":["p",{"name":"a","value":"b"}]},3]}]
+        | .dependencies += [{"ref":5,"dependsOn":["liba"]},{"ref":"svc","provides":["a",1]}]
         | shape_view
-        | .dependencies == [{"ref":"demo","dependsOn":["liba","svc"]}, {"ref":"liba"}]
-          and .metadata.tools == {"components":[{"name":"t"}]}' >/dev/null 2>&1; then
+        | .dependencies == [{"ref":"demo","dependsOn":["liba","svc"]}, {"ref":"liba"}, {"ref":"svc","provides":["a"]}]
+          and .metadata.tools == {"components":[{"name":"t"}]}
+          and .services == [{"name":"s","services":[{"name":"i","properties":[{"name":"a","value":"b"}]}]}]' >/dev/null 2>&1; then
     pass "shape_view keeps the objects and strings, and drops the rest of dependencies and tools"
 else
     fail "shape_view keeps the objects and strings, and drops the rest of dependencies and tools"
@@ -561,6 +576,33 @@ for mode in SOURCE ANALYZE; do
         fail "properties, $mode: sp_listed reads the list and cleans each component's properties"
     fi
 done
+
+echo "== sp_listed keeps a null list as it is, and the reports name the delivered SBOM =="
+if printf '%s\n' '{"components":[{"name":"a","properties":null,"licenses":null}]}' | jq -e "$(cat "$LIB/source-project.jq")"'
+        sp_listed == [{"name":"a","properties":null,"licenses":null}]' >/dev/null 2>&1; then
+    pass "sp_listed leaves a null properties and licenses as received"
+else
+    fail "sp_listed leaves a null properties and licenses as received"
+fi
+d="$WORK/name"
+mkdir -p "$d/tmpcopy" "$d/fakebin"
+printf '%s\n' "$PROPS_DOC" > "$d/doc_1_bom.json"
+TMPDIR="$d/tmpcopy" bash "$LIB/generate-notice.sh" "$d/doc_1_bom.json" "$d/doc_1" demo > "$d/notice.log" 2>&1
+TMPDIR="$d/tmpcopy" bash "$LIB/generate-risk-report.sh" "$d/doc_1" demo > "$d/risk.log" 2>&1
+if ! grep -rqF "$d/tmpcopy" "$d/notice.log" "$d/risk.log" "$d/doc_1_NOTICE.txt" "$d/doc_1_NOTICE.html" "$d/doc_1_risk-report.md" "$d/doc_1_risk-report.html" 2>/dev/null; then
+    pass "the NOTICE and the risk report name no temporary file"
+else
+    fail "the NOTICE and the risk report name no temporary file"
+fi
+# assess-completeness.sh, handed the cleaned copy, names the delivered SBOM.
+printf '%s\n' '{"bomFormat":"CycloneDX","components":[]}' > "$d/c_bom.json"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = "--slurpfile" ] && exit 1; done\nexec "%s" "$@"\n' "$REAL_JQ" > "$d/fakebin/jq"
+chmod +x "$d/fakebin/jq"
+if PATH="$d/fakebin:$PATH" BOMLENS_SBOM_NAME="$d/real_bom.json" bash "$LIB/assess-completeness.sh" "$d/c_bom.json" "$d/c" 2>&1 | grep -qF "could not assess $d/real_bom.json"; then
+    pass "the completeness warning names the delivered SBOM when it reads a copy"
+else
+    fail "the completeness warning names the delivered SBOM when it reads a copy"
+fi
 
 echo "== the metadata stamps say what they left out =="
 d="$WORK/stamp-note"

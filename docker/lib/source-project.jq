@@ -173,9 +173,9 @@ def sp_hoist($inpart):
 def sp_listed:
   [ (.components // []) | sp_hoist(false) | .[] | objects
     | reduce ("properties", "licenses", "hashes", "externalReferences") as $k (.;
-        if has($k) then
-          (if (.[$k] | type) == "array" then .[$k] |= map(objects) else del(.[$k]) end)
-        else . end) ];
+        if .[$k] == null then .
+        elif (.[$k] | type) == "array" then .[$k] |= map(objects)
+        else del(.[$k]) end) ];
 
 # The bom-refs of the parts of a document, as a set.
 def sp_part_refs($layers):

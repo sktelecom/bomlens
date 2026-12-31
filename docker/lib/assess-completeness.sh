@@ -226,7 +226,7 @@ if ! jq --arg supplied_env "${BOMLENS_SBOM_SUPPLIED:-}" --arg vuln_env "${BOMLEN
      reasons: $reasons,
      uncheckedEcosystems: $unsup}
 ' "$SBOM" > "$TMP" 2>/dev/null; then
-    echo "[completeness] WARN: could not assess $SBOM; no completeness result was written." >&2
+    echo "[completeness] WARN: could not assess ${BOMLENS_SBOM_NAME:-$SBOM}; no completeness result was written." >&2
     exit 0
 fi
 mv "$TMP" "$OUT"
