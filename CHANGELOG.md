@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Purls are now compared with the case rule of their type in the web UI and the VEX import and export: Maven coordinates, generic and rpm names keep their case, while golang, pypi (also normalizing `_` and `.`), nuget, npm and similar case-insensitive types, and versions, still match across case. Verdicts saved earlier keep matching.
+- A scan of a jar, war, ear, zip, whl, aar or nupkg file now shows the archive's file view in the scanner image, which has no unzip; the archive is opened with a bounded, link-free extractor that skips links, absolute and ".." member names and stops at the size limit.
 - AI model risk assessment now covers models and datasets nested inside other components, at any depth, and the AI profile, the risk report, the model comparison and the web UI model list and verdict tile count them.
 - The separate scanner container that the web UI starts for firmware, AI model, received SBOM, root file system and binary scans no longer has access to the Docker engine. Source and image scans keep it.
 - A binary scan and a root file system scan from the command line mount the folder that holds the scanned file, or the scanned folder, read-only, as a firmware scan already does.

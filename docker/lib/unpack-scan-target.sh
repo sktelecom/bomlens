@@ -93,11 +93,12 @@ case "$MODE:$TARGET" in
         [ -f "$TARGET" ] || give_up "target file not found; skipping the file view."
         case "$(printf '%s' "$TARGET" | tr '[:upper:]' '[:lower:]')" in
             *.jar|*.war|*.ear|*.zip|*.whl|*.aar|*.nupkg)
-                command -v unzip >/dev/null 2>&1 \
-                    || give_up "no unzip in this image; skipping the file view."
-                # -qq quiet, -o overwrite, -DD no timestamps. unzip refuses
-                # absolute paths and strips "../" itself.
-                _run unzip -qq -o -DD "$TARGET" -d "$DEST" >/dev/null 2>&1
+                # safe-unzip.py rather than unzip: the scanner image has none,
+                # and unzip would restore symbolic links that point out of the
+                # copy and has no cap on what a member expands to. The helper
+                # skips links, absolute and ".." names, and stops at MAX_KB.
+                _run python3 -I "$(dirname "$0")/safe-unzip.py" "$TARGET" "$DEST" "$MAX_KB" \
+                    || give_up "$(basename "$TARGET") could not be unpacked; no file view."
                 ;;
             *.tar|*.tar.gz|*.tgz|*.tar.bz2|*.tar.xz|*.tar.zst)
                 _run tar -xf "$TARGET" -m -C "$DEST" 2>/dev/null
