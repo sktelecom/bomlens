@@ -16,6 +16,11 @@
 # true. The ones without it read source projects and modules only, and the
 # sp_product_* ones decide from the document (sp_has_layers).
 
+# The properties of a component as a list of objects. A properties value that
+# is not an array, and an entry that is not an object, are read as missing, so
+# a received component that has either does not make the marks below fail.
+def sp_props: [ .properties | arrays | .[] | objects ];
+
 # Whether this run wrote the document from a source scan, so its project marks
 # are its own: MODE SOURCE, or POSTPROCESS (the CLI's source scan, and the mode
 # the engine runs in when none is given). The mode is the run's, never read
@@ -27,14 +32,14 @@ def sp_marks_trusted:
   ($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS";
 
 def sp_is_project:
-  type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+  type == "object" and any(sp_props[]; .name == "bomlens:source-project" and .value == "true")
   and sp_marks_trusted;
 
 # A component a received SBOM marks bomlens:source-project. It is not a part:
 # it is measured, listed and checked as any component, and what is nested in it
 # is listed after it (sp_hoist), so the mark hides nothing.
 def sp_is_unhonoured_project:
-  type == "object" and any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
+  type == "object" and any(sp_props[]; .name == "bomlens:source-project" and .value == "true")
   and (sp_marks_trusted | not);
 
 # Whether this run is a merge (MODE MERGE), so the input roots marked in the
@@ -49,14 +54,14 @@ def sp_marks_merge:
 # merge of this run.
 def sp_is_layer_root:
   type == "object" and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
-  and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
+  and any(sp_props[]; .name == "bomlens:layerRoot" and .value == "true")
   and sp_marks_merge;
 
 # A component marked bomlens:layerRoot in a run that is not a merge: not a
 # part, measured, listed and checked as any component, and what is nested in it
 # is listed after it (sp_hoist).
 def sp_is_unhonoured_layer_root:
-  type == "object" and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
+  type == "object" and any(sp_props[]; .name == "bomlens:layerRoot" and .value == "true")
   and (sp_marks_merge | not);
 
 # Whether this run wrote the scan-target marks in the document: an image,
@@ -71,14 +76,14 @@ def sp_marks_target:
 # be taken out by marking it, and only in a run that wrote the mark.
 def sp_is_scan_target:
   type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
-  and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+  and any(sp_props[]; .name == "bomlens:scan-target" and .value == "true")
   and sp_marks_target;
 
 # A component marked bomlens:scan-target in a run that did not write the mark
 # (ANALYZE, a source scan, an upload): not a part, measured, listed and checked
 # as any component, and what is nested in it is listed after it (sp_hoist).
 def sp_is_unhonoured_scan_target:
-  type == "object" and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
+  type == "object" and any(sp_props[]; .name == "bomlens:scan-target" and .value == "true")
   and (sp_marks_target | not);
 
 # In a run that did not write the scan-target marks, the one component a
@@ -160,8 +165,17 @@ def sp_hoist($inpart):
            elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
            else . end ];
 # An entry of a received document that is not an object is not a component,
-# and is left out.
-def sp_listed: [ (.components // []) | sp_hoist(false) | .[] | objects ];
+# and is left out. The properties, licenses, hashes and externalReferences of
+# each one are lists of objects (a value that is not an array, or an entry that
+# is not an object, is left out as received-shape.jq does), so the reports that
+# read first_party, licenses and source links from this list do not fail on one
+# malformed component.
+def sp_listed:
+  [ (.components // []) | sp_hoist(false) | .[] | objects
+    | reduce ("properties", "licenses", "hashes", "externalReferences") as $k (.;
+        if .[$k] == null then .
+        elif (.[$k] | type) == "array" then .[$k] |= map(objects)
+        else del(.[$k]) end) ];
 
 # The bom-refs of the parts of a document, as a set.
 def sp_part_refs($layers):
