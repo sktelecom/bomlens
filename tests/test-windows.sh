@@ -842,6 +842,25 @@ else
     skip "--ui --output-dir resolves a symlinked path before mounting it (ln -s did not make a real symlink here)"
 fi
 
+# The guard-state folder reaches the web UI container resolved (pwd -P), as
+# the scan base does, so the UI can tell when one lies inside the other.
+_prev_xdg="${XDG_STATE_HOME-__unset__}"; _prev_lad="${LOCALAPPDATA-__unset__}"
+mkdir -p "$WORK/state-real.$N"; ln -s "$WORK/state-real.$N" "$WORK/state-link.$N" 2>/dev/null
+if [ -L "$WORK/state-link.$N" ]; then
+    _sreal="$(cd "$WORK/state-real.$N" && pwd -P)/bomlens/scan-guard"
+    command -v cygpath >/dev/null 2>&1 && _sreal="$(cygpath -m -- "$_sreal" 2>/dev/null || printf '%s' "$_sreal")"
+    guard_state_dir_override "$WORK/state-link.$N"
+    d="$(new_proj uistatelink)"
+    scan_in "$d" --ui --output-dir "$d"
+    in_log "$_sreal:/bomlens-state" \
+      && pass "--ui mounts a symlinked guard-state folder by its resolved path" \
+      || { fail "--ui mounts a symlinked guard-state folder by its resolved path" "expected '$_sreal:/bomlens-state'"; show; }
+else
+    skip "--ui mounts a symlinked guard-state folder by its resolved path (ln -s did not make a real symlink here)"
+fi
+[ "$_prev_xdg" = "__unset__" ] && unset XDG_STATE_HOME || export XDG_STATE_HOME="$_prev_xdg"
+[ "$_prev_lad" = "__unset__" ] && unset LOCALAPPDATA || export LOCALAPPDATA="$_prev_lad"
+
 # A leftover guard-state record only names a folder's own leftovers as safe to
 # clean up when the recorded absolute path matches this scan's target exactly
 # (defense against a hash collision or a stale/tampered record naming the

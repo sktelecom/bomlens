@@ -7179,6 +7179,9 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
     return _stream_cmd([
         "docker", "run", "--rm",
         "--volumes-from", self_cid,
+        # The engine socket this container has is not handed on: the export
+        # does not use it.
+        "--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock",
         "-w", os.path.dirname(bom_path),
         "--entrypoint", "bash", image,
         "/usr/local/lib/sbom/" + script,

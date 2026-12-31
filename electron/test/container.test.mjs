@@ -398,6 +398,14 @@ test("resolveHostDir resolves a symlinked directory and creates a missing one", 
   }
 });
 
+// start()는 상태 폴더도 출력 폴더와 같이 실제 경로로 바꿔 마운트한다(entrypoint.sh가
+// 두 경로를 비교해 상태 폴더를 빌드 컨테이너에서 가린다).
+test("start mounts the guard-state folder by its resolved path, like the output folder", () => {
+  const src = fs.readFileSync(new URL("../lib/container.mjs", import.meta.url), "utf8");
+  assert.match(src, /const guardStateDir = resolveHostDir\(this\.guardStateDir\);/);
+  assert.match(src, /`\$\{guardStateDir\}:\/bomlens-state`/);
+});
+
 test("resolveHostDir falls back to the original string when mkdir/realpath both fail", () => {
   const boom = () => {
     throw new Error("nope");

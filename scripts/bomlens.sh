@@ -1628,7 +1628,10 @@ if [ "$UI_MODE" = "true" ]; then
     # inside this container reads SOURCE_ROOT_HOST (set below) and carries this
     # mount to the cdxgen sibling itself via --volumes-from.
     UI_GUARD_FLAGS=()
-    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null && UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
+    # Resolved like UI_BASE (pwd -P), so the web UI can tell when the state
+    # folder lies inside the scan base and cover it for the build container.
+    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null && GUARD_STATE_DIR="$(cd "$GUARD_STATE_DIR" && pwd -P)" \
+        && UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
     # The images the web UI launches as sibling containers, resolved here the
     # same way as for a CLI scan, so they follow SBOM_SCANNER_IMAGE there too.
     UI_IMAGE_FLAGS=(-e SBOM_SCANNER_IMAGE="$POSTPROCESS_IMAGE" -e SBOM_FIRMWARE_IMAGE="$FIRMWARE_IMAGE"
@@ -2505,6 +2508,7 @@ GUARD_ID=""
 setup_guard_state() {
     [ "${#CLEANUP_DIRS[@]}" -eq 0 ] || return 0
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    GUARD_STATE_DIR=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
     local target_real key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     key=$(printf '%s' "$target_real" | guard_hash) || return 0
@@ -2660,6 +2664,7 @@ source_lock_key() {
 take_source_lock() {
     [ "${#CLEANUP_DIRS[@]}" -eq 0 ] || return 0
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    GUARD_STATE_DIR=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
     local target_real key pid origin who said=0 empty_polls=0
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     key=$(source_lock_key "$(hostpath "$target_real")") || return 0

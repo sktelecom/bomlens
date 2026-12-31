@@ -1590,6 +1590,9 @@ assert args[:3] == ["docker", "run", "--rm"], args
 assert "--volumes-from" in args and "selfcid000000" in args, args
 assert "-v" not in args, args              # no host bind mount (breaks on Windows)
 assert args[-4:] == ["/usr/local/lib/sbom/convert-to-spdx.sh", bom, spdx, "--stable"], args
+# The engine socket inherited through --volumes-from is covered.
+assert "type=bind,source=/dev/null,target=/var/run/docker.sock" in args, args
+assert args[args.index("type=bind,source=/dev/null,target=/var/run/docker.sock") - 1] == "--mount", args
 assert "--entrypoint" in args and args[args.index("--entrypoint") + 1] == "bash", args
 
 # Not byte-stable -> no --stable flag.

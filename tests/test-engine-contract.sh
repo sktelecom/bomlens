@@ -3552,6 +3552,17 @@ else
     else
         fail "sibling guard-state mount" "$(cat "$SL/stub/state-exposed" 2>/dev/null) $(ls "$SL/state/run" 2>/dev/null)"
     fi
+    # The state folder is found inside /src when the host names the two in
+    # different letter case (Windows, macOS).
+    sed -n '/^sibling_cover_mounts() {/,/^}/p' "$ENTRY" > "$SL/cover.sh"
+    SL_COVER="$(bash -c '. "$1"; docker() { printf "/Users/Me\t/src\n/users/me/.local/state/bomlens/scan-guard\t/bomlens-state\n"; }
+        sibling_cover_mounts self /users/me/.local/state/bomlens/scan-guard' _ "$SL/cover.sh")"
+    if printf '%s\n' "$SL_COVER" | grep -qx 'type=tmpfs,target=/src/.local/state/bomlens/scan-guard' \
+       && printf '%s\n' "$SL_COVER" | grep -qx 'type=bind,source=/dev/null,target=/var/run/docker.sock'; then
+        pass "the state folder under /src is covered when the host spells the two paths in different case"
+    else
+        fail "case-insensitive state folder cover" "$SL_COVER"
+    fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
     else

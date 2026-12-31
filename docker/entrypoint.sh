@@ -534,18 +534,23 @@ sibling_state_mounts() {
 # is covered with an empty tmpfs, so the state folder is reached only through
 # sibling_state_mounts.
 sibling_cover_mounts() {
-    local src dst rel
+    local src dst rel state_lc src_lc
     printf '%s\n' --mount "type=bind,source=/dev/null,target=/var/run/docker.sock"
     [ -n "${2:-}" ] || return 0
+    # Compared without regard to ASCII case: on Windows and macOS hosts one
+    # folder can be named in more than one case, and covering a folder that
+    # only differs in case hides it from the sibling, which is the safe side.
+    state_lc=$(printf '%s' "${2%/}" | tr '[:upper:]' '[:lower:]')
     while IFS="$(printf '\t')" read -r src dst; do
         [ -n "$src" ] && [ -n "$dst" ] || continue
         case "$dst" in /bomlens-state|/bomlens-state/*|/var/run/docker.sock) continue ;; esac
         case "$dst" in *,*) continue ;; esac
         src="${src%/}"
-        if [ "$2" = "$src" ]; then
+        src_lc=$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')
+        if [ "$state_lc" = "$src_lc" ]; then
             rel=""
         else
-            case "$2" in "$src"/*) rel="/${2#"$src"/}" ;; *) continue ;; esac
+            case "$state_lc" in "$src_lc"/*) rel="/${2#"${2:0:${#src}}"/}" ;; *) continue ;; esac
         fi
         printf '%s\n' --mount "type=tmpfs,target=${dst%/}$rel"
     done <<EOF_MOUNTS
