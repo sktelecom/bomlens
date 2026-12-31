@@ -8,10 +8,11 @@ the purl type: the type is always lower case, and the namespace and name are
 lowered only for the types whose registry treats them case-insensitively (the
 rest keep their case, so golang github.com/Foo/bar and github.com/foo/bar, or
 two maven artifacts that differ in case, stay two packages). pypi names are
-also normalised (runs of "-", "_" and "." become "-"). A version is never
-lowered. Percent-escapes are kept as written, only their hex digits go to
-lower case (so %2F and %2f agree), which keeps a key stable when it is applied
-again to a key.
+also normalised (runs of "-", "_" and "." become "-"). A version is lowered, as
+the scanners agree on its case. golang is lowered because Trivy writes Go purls
+in lower case while cdxgen keeps the module's case. Percent-escapes are kept as
+written, only their hex digits go to lower case (so %2F and %2f agree), which
+keeps a key stable when it is applied again to a key.
 This only builds a comparison key; no purl written to an SBOM goes through it.
 """
 import re
@@ -21,7 +22,7 @@ _ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
 # Namespace and name are case-insensitive for these types.
 LOWER_NAME_NAMESPACE = frozenset((
     "alpm", "apk", "bitbucket", "bitnami", "composer", "deb", "github", "gitlab",
-    "hex", "luarocks", "npm", "nuget", "oci", "pub", "pypi",
+    "golang", "hex", "luarocks", "npm", "nuget", "oci", "pub", "pypi",
 ))
 # Only the namespace is case-insensitive for these.
 LOWER_NAMESPACE = frozenset(("rpm",))
@@ -49,4 +50,12 @@ def purl_key(purl):
         if ptype == "pypi":
             segments[-1] = re.sub(r"[-_.]+", "-", segments[-1])
     key = "pkg:" + ptype + "/" + "/".join(segments)
-    return key + "@" + _ESCAPE.sub(lambda m: m.group().lower(), version) if at else key
+    return key + "@" + version.lower() if at else key
+
+
+def legacy_key(purl):
+    """The key earlier versions compared by: everything lowered. Used only to
+    find a verdict saved before the type rules, whose purl is entirely lower case."""
+    if not isinstance(purl, str):
+        return ""
+    return purl.split("?", 1)[0].split("#", 1)[0].strip().lower()

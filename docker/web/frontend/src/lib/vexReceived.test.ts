@@ -18,10 +18,19 @@ const stmt = (over: Partial<VexReceivedStatement>): VexReceivedStatement => ({
 describe("receivedFor", () => {
   it("normalizes a purl the way the server does", () => {
     expect(normPurl("pkg:npm/Foo@1.0?arch=x#sub")).toBe("pkg:npm/foo@1.0");
-    expect(normPurl("pkg:golang/github.com/Foo/bar@v1.0.0-RC1")).toBe("pkg:golang/github.com/Foo/bar@v1.0.0-RC1");
+    expect(normPurl("pkg:golang/github.com/BurntSushi/toml@v1.3.2-RC1")).toBe("pkg:golang/github.com/burntsushi/toml@v1.3.2-rc1");
+    expect(normPurl("pkg:rpm/Fedora/Foo@1")).toBe("pkg:rpm/fedora/Foo@1");
+    expect(normPurl("pkg:generic/Tool@1")).toBe("pkg:generic/Tool@1");
     expect(normPurl("pkg:maven/Org.Acme/Core@1")).toBe("pkg:maven/Org.Acme/Core@1");
     expect(normPurl("pkg:PyPI/Foo_Bar.baz@1")).toBe("pkg:pypi/foo-bar-baz@1");
     expect(normPurl("pkg:nuget/Newtonsoft.Json@13.0.1")).toBe("pkg:nuget/newtonsoft.json@13.0.1");
+  });
+
+  it("joins a Trivy-style lower-case Go purl to a statement written with the module's case", () => {
+    const idx = receivedIndex([stmt({ purl: "pkg:golang/github.com/BurntSushi/toml@v1.3.2" })], "acme 1");
+    expect(receivedFor(idx, row({ purl: "pkg:golang/github.com/burntsushi/toml@v1.3.2", pkg: "toml", installed: "v1.3.2" }))?.state).toBe(
+      "not_affected",
+    );
   });
 
   it("matches a row with a purl on the purl, ignoring qualifiers and case", () => {

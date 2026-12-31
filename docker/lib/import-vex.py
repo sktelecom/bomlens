@@ -95,7 +95,10 @@ def _go_components():
 
 
 GO = _go_components()
-PURL = _load_sibling("purl_match.py", "purl_match")
+try:
+    PURL = _load_sibling("purl_match.py", "purl_match")
+except (OSError, ImportError, AttributeError, SyntaxError):
+    PURL = None  # an older image: the old all-lower-case key
 SCAN_TARGET_TYPES = ("container", "firmware", "file", "device", "platform")
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -121,6 +124,8 @@ def text(value):
 
 def norm_purl(purl):
     """Same normalization as server.py's _norm_purl (purl_match.py)."""
+    if PURL is None:
+        return text(purl).split("?", 1)[0].split("#", 1)[0].strip().lower()
     return PURL.purl_key(text(purl))
 
 

@@ -13,7 +13,7 @@ import type { VexReceived, VexReceivedStatement, VulnItem } from "./api";
  *  docker/lib/purl_match.py, which the server and the VEX scripts use. */
 const LOWER_NAME_NAMESPACE = new Set([
   "alpm", "apk", "bitbucket", "bitnami", "composer", "deb", "github", "gitlab",
-  "hex", "luarocks", "npm", "nuget", "oci", "pub", "pypi",
+  "golang", "hex", "luarocks", "npm", "nuget", "oci", "pub", "pypi",
 ]);
 
 const lowerEscapes = (s: string): string => s.replace(/%[0-9A-Fa-f]{2}/g, (m) => m.toLowerCase());
@@ -37,7 +37,7 @@ export function normPurl(purl: string): string {
     if (type === "pypi") segments[segments.length - 1] = segments[segments.length - 1].replace(/[-_.]+/g, "-");
   }
   const key = "pkg:" + type + "/" + segments.join("/");
-  return at >= 0 ? key + "@" + lowerEscapes(tail.slice(at + 1)) : key;
+  return at >= 0 ? key + "@" + tail.slice(at + 1).toLowerCase() : key;
 }
 
 /** Received statements, indexed the way the server joins them to a row. */

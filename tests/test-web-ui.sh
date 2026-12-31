@@ -11749,18 +11749,33 @@ s = importlib.util.spec_from_file_location("srv_purl", os.environ["SERVER"])
 m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 k = m._norm_purl
 assert k("") == "" and k(None) == ""
-assert k("pkg:golang/github.com/Foo/bar@v1") != k("pkg:golang/github.com/foo/bar@v1"), "golang merged"
+assert k("pkg:golang/github.com/BurntSushi/toml@v1.3.2") == k("pkg:golang/github.com/burntsushi/toml@v1.3.2"), "golang (Trivy lowercases)"
+assert k("pkg:rpm/Fedora/Foo@1") == k("pkg:rpm/fedora/Foo@1") and k("pkg:rpm/fedora/Foo@1") != k("pkg:rpm/fedora/foo@1"), "rpm"
+assert k("pkg:generic/Tool@1") != k("pkg:generic/tool@1"), "generic merged"
 assert k("pkg:maven/Org.Acme/Core@1") != k("pkg:maven/org.acme/core@1"), "maven merged"
 assert k("pkg:pypi/Django@4.2") == k("pkg:pypi/django@4.2"), "pypi case"
 assert k("pkg:pypi/Foo_Bar.baz@1") == k("pkg:pypi/foo-bar-baz@1"), "pypi separators"
 assert k("pkg:nuget/Newtonsoft.Json@13.0.1") == k("pkg:nuget/newtonsoft.json@13.0.1"), "nuget case"
-assert k("pkg:npm/foo@1.0.0-RC1") != k("pkg:npm/foo@1.0.0-rc1"), "version case merged"
+assert k("pkg:npm/foo@1.0.0-RC1") == k("pkg:npm/foo@1.0.0-rc1"), "version case"
+# A verdict saved before the type rules holds a fully lower-case purl and still matches.
+m._load_vex_verdicts = lambda rid: [
+    {"cve": "CVE-1", "purl": "pkg:maven/org.acme/core@1", "state": "affected"},
+    {"cve": "CVE-2", "purl": "pkg:maven/Org.Acme/Core@1", "state": "fixed"}]
+by_purl, _ = m._vex_verdict_index("x")
+row = k("pkg:maven/Org.Acme/Core@1")
+assert m._verdict_for_purl(by_purl, row, "CVE-1")["state"] == "affected", "legacy verdict"
+assert m._verdict_for_purl(by_purl, row, "CVE-2")["state"] == "fixed"
+assert m._verdict_for_purl(by_purl, "pkg:maven/org.acme/core@1", "CVE-2") is None, "new verdict merged by legacy key"
+# The module cannot be loaded: the old all-lower-case key, no crash, tried once.
+m.LIB_DIR = "/no/such/lib"; m._PURL_MATCH = None; m._PURL_MATCH_FAILED = False
+assert m._norm_purl("pkg:Maven/Org.Acme/Core@1?x=1") == "pkg:maven/org.acme/core@1", m._norm_purl("pkg:Maven/Org.Acme/Core@1")
+assert m._PURL_MATCH_FAILED is True and m._norm_purl("pkg:npm/Foo@1") == "pkg:npm/foo@1"
 assert k("pkg:npm/foo@1.0?Arch=x86#sub") == k("pkg:npm/foo@1.0?arch=x86"), "qualifier key case"
 assert k("PKG:NPM/foo@1.0") == "pkg:npm/foo@1.0", "type case"
 print("ok")
 PY
 )
-[ "$NP" = "ok" ] && pass "_norm_purl keeps golang, maven and version case; pypi, nuget and the type are case-insensitive" \
+[ "$NP" = "ok" ] && pass "_norm_purl keeps maven, generic and rpm name case; golang, pypi, nuget, the type and the version are case-insensitive; old verdicts and a missing module still work" \
     || fail "_norm_purl case rules" "$NP"
 
 echo ""
