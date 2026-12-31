@@ -73,6 +73,19 @@ G7=$(jq -c '
 XW=$(jq -c '.regulatoryCrosswalk // {frameworks:[],disclaimer:""}' "$CONF")
 CONF_RESULT=$(jq -r '.result // "N/A"' "$CONF")
 
+# The components as the NOTICE reads them (sp_listed, source-project.jq), the same
+# way generate-notice.sh loads it.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$SCRIPT_DIR/source-project.jq" ]; then
+    SP_DEF="$(cat "$SCRIPT_DIR/source-project.jq")
+"
+else
+    echo "[ai-profile] WARN: source-project.jq is missing beside generate-ai-profile.sh; what is nested in a project of the scanned tree is not listed" >&2
+    SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
+fi
+# First-party components, as the NOTICE leaves them out of its license review.
+FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true") and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")));'
+
 # --------------------------------------------------------
 # License review flags from the finished SBOM. normalize-sbom.sh tags components
 # whose declared license is an AI behavioral-use, non-commercial,
@@ -81,17 +94,24 @@ CONF_RESULT=$(jq -r '.result // "N/A"' "$CONF")
 # --------------------------------------------------------
 LIC='{"total":0,"behavioral":0,"nonCommercial":0,"noDerivatives":0,"proprietary":0,"items":[]}'
 if [ -f "$BOM" ]; then
-    # Components nested under another component count too, as in
-    # normalize-sbom.sh (each_component_any_depth): only an array .components is
-    # descended into and a non-object entry is skipped.
-    LIC=$(jq -c '
-      def all_components: if type == "array" then (.[] | objects | ., (.components | all_components)) else empty end;
-      [ (.components | all_components)
-        | ((.properties // [])[]? | select(.name=="bomlens:licenseReview") | .value) as $flag
+    # The components as the NOTICE reads them (sp_listed, source-project.jq):
+    # what is nested in a scanned project, a layer root or a scan target is listed,
+    # and first-party components stay out, as in the NOTICE's license review.
+    LIC=$(jq -c "$SP_DEF$FIRST_PARTY_DEF"'
+      # A malformed property list (a string entry, a non-array value) is dropped
+      # up front, so sp_listed and first_party do not fail on it and the other
+      # components still count.
+      def clean: if type == "object"
+        then (if has("properties") then .properties |= (if type == "array" then map(select(type == "object")) else [] end) else . end)
+             | (if (.components | type) == "array" then .components |= map(clean) else . end)
+        else . end;
+      (if (.components | type) == "array" then .components |= map(clean) else . end)
+      | [ sp_listed[]? | select(first_party | not)
+        | (.properties | arrays | .[] | objects | select(.name=="bomlens:licenseReview") | .value) as $flag
         | select($flag != null)
         | { name: (.name // "(unnamed)"),
             version: (.version // ""),
-            license: ([ (.licenses // [])[] | (.license.id // .license.name // .expression) ]
+            license: ([ (.licenses | arrays | .[] | objects) | ((.license | objects | (.id // .name)) // .expression) ]
                        | map(select(. != null and . != "")) | (.[0] // "")),
             flag: $flag } ]
       | { total: length,
@@ -122,7 +142,7 @@ if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
           | select($ov != null)
           | { name: (.name // "(unnamed)"),
               version: (.version // ""),
-              license: ([ (.licenses // [])[] | (.license.id // .license.name // .expression) ]
+              license: ([ (.licenses | arrays | .[] | objects) | ((.license | objects | (.id // .name)) // .expression) ]
                          | map(select(. != null and . != "")) | (.[0] // "")),
               axes: { license:  ($p | map(select(.name == "bomlens:assessment:license"))  | (.[0].value // "")),
                       security: ($p | map(select(.name == "bomlens:assessment:security")) | (.[0].value // "")),

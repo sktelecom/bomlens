@@ -1531,21 +1531,52 @@ if [ -f "$PROF" ]; then
     [ "$lp" = "1" ] && grep -q "| Proprietary or commercial |" "$WORK/conf_ai-profile.md" \
         && grep -q "1 proprietary)" "$WORK/conf_ai-profile.md" \
         && pass "proprietary flag counted and labelled in the profile" || fail "proprietary flag not surfaced (proprietary=$lp)"
-    # A flag on a component nested under another one counts too, and a non-array
-    # or non-object .components does not break the count.
-    jq '.components += [{type:"library",name:"holder",version:"1",
-          components:[{type:"data",name:"nested-nc",version:"1",licenses:[{license:{id:"CC-BY-NC-4.0"}}],
-            properties:[{name:"bomlens:licenseReview",value:"non-commercial"}],
-            components:[{type:"library",name:"deep-prop",version:"1",
-              properties:[{name:"bomlens:licenseReview",value:"proprietary"}]}, "junk", null]},
-            "junk", 7]},
-        {type:"library",name:"odd1",version:"1",components:"oops"},
-        {type:"library",name:"odd2",version:"1",components:{a:1}}]' \
-       "$WORK/conf_bom.json" > "$WORK/nest_bom.json"
-    cp "$WORK/conf_conformance.json" "$WORK/nest_conformance.json"
-    bash "$LIB/generate-ai-profile.sh" "$WORK/nest" "demo" >/dev/null 2>&1
-    nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest_ai-profile.json" 2>/dev/null)
-    [ "$nt" = "$((lf + 2)),1,$((lp + 1))" ] && pass "nested license-review flags counted at every depth ($nt)" || fail "nested flags: '$nt', expected $((lf + 2)),1,$((lp + 1))"
+    # The profile reads components as the NOTICE does (sp_listed): what is nested
+    # in a scanned project or a scan target counts, an ordinary nested component
+    # does not, and a malformed property list or license list does not reset the
+    # other counts.
+    for nm in project target; do
+        if [ "$nm" = project ]; then
+            holder='{type:"application",name:"proj",version:"1",properties:[{name:"bomlens:source-project",value:"true"}],components:['
+            nmode=SOURCE
+        else
+            holder='{type:"container",name:"img",version:"1",properties:[{name:"bomlens:scan-target",value:"true"}],components:['
+            nmode=IMAGE
+        fi
+        jq ".components += [$holder"'
+              {type:"data",name:"child-nc",version:"1",licenses:[{license:{id:"CC-BY-NC-4.0"}}],
+               properties:[{name:"bomlens:licenseReview",value:"non-commercial"}]},
+              {type:"library",name:"plain",version:"1",components:[
+                {type:"library",name:"plain-child",version:"1",licenses:[{license:{id:"CC-BY-NC-4.0"}}],
+                 properties:[{name:"bomlens:licenseReview",value:"non-commercial"}]}, "junk", null]}]},
+            {type:"library",name:"bad-props",version:"1",properties:["junk"]},
+            {type:"library",name:"bad-props2",version:"1",properties:{}},
+            {type:"library",name:"bad-lic",version:"1",licenses:"x",properties:[{name:"bomlens:licenseReview",value:"proprietary"}]},
+            {type:"library",name:"odd1",version:"1",components:"oops"}]' \
+           "$WORK/conf_bom.json" > "$WORK/nest${nm}_bom.json"
+        cp "$WORK/conf_conformance.json" "$WORK/nest${nm}_conformance.json"
+        MODE=$nmode bash "$LIB/generate-ai-profile.sh" "$WORK/nest${nm}" "demo" >/dev/null 2>&1
+        nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest${nm}_ai-profile.json" 2>/dev/null)
+        [ "$nt" = "$((lf + 2)),1,$((lp + 1))" ] && pass "scan $nm: child flag counted, plain nested not, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 2)),1,$((lp + 1))"
+    done
+    # The NOTICE's review section and the profile agree on the same SBOM.
+    cat > "$WORK/agree_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
+ {"type":"application","name":"proj","version":"1","properties":[{"name":"bomlens:source-project","value":"true"}],
+  "components":[{"type":"data","name":"child-nc","version":"1","licenses":[{"license":{"id":"CC-BY-NC-4.0"}}],
+                 "properties":[{"name":"bomlens:licenseReview","value":"non-commercial"}]},
+                {"type":"library","name":"plain","version":"1","components":[
+                 {"type":"library","name":"plain-child","version":"1","licenses":[{"license":{"id":"CC-BY-ND-4.0"}}],
+                  "properties":[{"name":"bomlens:licenseReview","value":"no-derivatives"}]}]}]},
+ {"type":"library","name":"top","version":"1","licenses":[{"license":{"name":"Commercial license"}}],
+  "properties":[{"name":"bomlens:licenseReview","value":"proprietary"}]}]}
+JSON
+    cp "$WORK/conf_conformance.json" "$WORK/agree_conformance.json"
+    MODE=SOURCE bash "$LIB/generate-ai-profile.sh" "$WORK/agree" "demo" >/dev/null 2>&1
+    MODE=SOURCE bash "$LIB/generate-notice.sh" "$WORK/agree_bom.json" "$WORK/agree_notice" "demo" >/dev/null 2>&1
+    nn=$(cat "$WORK"/agree_notice* 2>/dev/null | sed -n 's/^\[\(behavioral-use\|non-commercial\|no-derivatives\|proprietary\)\] .*(\([0-9]*\) component(s)):$/\2/p' | awk '{s+=$1} END{print s+0}')
+    npt=$(jq -r '.licenseReview.total' "$WORK/agree_ai-profile.json" 2>/dev/null)
+    [ "$nn" = "2" ] && [ "$npt" = "2" ] && pass "NOTICE review count equals the profile total on the same SBOM ($nn)" || fail "NOTICE review $nn, profile total $npt, expected 2 and 2"
     xf=$(jq -r '.regulatoryCrosswalk.frameworks | length' "$PROF")
     [ "$xf" -ge 1 ] && pass "profile carries the regulatory crosswalk ($xf framework(s))" || fail "profile lacks the crosswalk"
     grep -q "re-aggregates the conformance and SBOM artifacts" "$WORK/conf_ai-profile.md" && pass "MD states it re-aggregates existing artifacts" || fail "MD lacks the re-aggregation note"
