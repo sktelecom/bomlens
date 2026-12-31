@@ -324,12 +324,13 @@ fi
 # component is measured as any component.
 SCAN_TARGET_MARKS_TRUSTED=false
 SCAN_TARGET_DEP_EDGES=null
-SCAN_TARGET_GONE='{}'
+SCAN_TARGET_GONE_FILE=$(mktemp)
+printf '{}' > "$SCAN_TARGET_GONE_FILE"
+trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}" "${SCAN_TARGET_GONE_FILE:-}"' EXIT
 case "${MODE:-}" in IMAGE|BINARY|FIRMWARE|MERGE) SCAN_TARGET_MARKS_TRUSTED=true ;; esac
 if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
-    trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     SCAN_TARGET_DEP_EDGES=$(jq '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
@@ -341,12 +342,14 @@ if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type ==
     # to it stay, so it is an intermediate node of the graph (the product root
     # reaches the packages through it, however the artifacts are chained);
     # the BSI rows count components[] only, and the rows that count edges read
-    # them without the artifact's (SCAN_TARGET_DEP_EDGES, SCAN_TARGET_GONE).
-    SCAN_TARGET_GONE=$(jq -c '
+    # them without the artifact's (SCAN_TARGET_DEP_EDGES, SCAN_TARGET_GONE_FILE).
+    # A file, not an argument: a merge of many images has more refs than one
+    # command-line argument can hold.
+    jq -c '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
-           [ .components[]? | select(tgt) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries' "$SBOM" 2>/dev/null) || SCAN_TARGET_GONE='{}'
-    printf '%s' "$SCAN_TARGET_GONE" | jq -e 'type == "object"' >/dev/null 2>&1 || SCAN_TARGET_GONE='{}'
+           [ .components[]? | select(tgt) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries' "$SBOM" > "$SCAN_TARGET_GONE_FILE" 2>/dev/null \
+        && jq -e 'type == "object"' "$SCAN_TARGET_GONE_FILE" >/dev/null 2>&1 || printf '{}' > "$SCAN_TARGET_GONE_FILE"
     if jq '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
@@ -581,7 +584,7 @@ cdx_checks() {
        --argjson hashmin "$HASH_MIN_PCT" \
        --argjson fieldmin "$FIELD_MIN_PCT" \
        --argjson cap "$MISSING_CAP" \
-       --argjson scanGone "$SCAN_TARGET_GONE" \
+       --slurpfile scanGone "$SCAN_TARGET_GONE_FILE" \
        --argjson genericRequired "$GENERIC_REQUIRED" \
        --argjson typeRequired "$PURL_TYPE_REQUIRED" \
        --argjson purlRequired "$PURL_REQUIRED" \
@@ -654,7 +657,7 @@ cdx_checks() {
     # A layer no package is tagged with, and that depends on none, came from an
     # SBOM that listed none. (A package two layers share keeps the first tag.)
     | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == []) | fp_props(\"bomlens:layer\")[] ]) as \$lr_full
-    | ([ .dependencies[]? | select(type == \"object\" and ([ (.dependsOn | arrays | .[]) | select(type != \"string\" or (\$scanGone[.] | not)) ] | length) > 0) | .ref ]) as \$lr_edges
+    | ([ .dependencies[]? | select(type == \"object\" and ([ (.dependsOn | arrays | .[]) | select(type != \"string\" or ((\$scanGone[0] // {})[.] | not)) ] | length) > 0) | .ref ]) as \$lr_edges
     | ([ \$pkg[] | select(layer_root) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
     | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot

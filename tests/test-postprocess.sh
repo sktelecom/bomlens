@@ -1262,6 +1262,13 @@ rsc_doc() { # $1 = shape
            {components: [{type: "application", name: "L", version: "1", "bom-ref": "lr", properties: [{name: "bomlens:layerRoot", value: "true"}]},
                          tgt("t1"), lib("a"), lib("b")],
             dependencies: [{ref: "root", dependsOn: ["lr"]}, {ref: "lr", dependsOn: ["t1"]}, {ref: "t1", dependsOn: ["a", "b"]}, {ref: "a", dependsOn: []}, {ref: "b", dependsOn: []}]}
+         elif $shape == "layer-empty" then
+           {components: [{type: "application", name: "L", version: "1", "bom-ref": "lr", properties: [{name: "bomlens:layerRoot", value: "true"}]}, tgt("t1")],
+            dependencies: [{ref: "root", dependsOn: ["lr"]}, {ref: "lr", dependsOn: ["t1"]}, {ref: "t1", dependsOn: []}]}
+         elif $shape == "many" then
+           ([range(0; 2500) | "pkg:oci/some-registry.example.com/team/image-\(.)@sha256%3A0123456789abcdef0123456789abcdef"]) as $ts
+           | {components: ([$ts[] | tgt(.)] + [lib("a")]),
+              dependencies: ([{ref: "root", dependsOn: $ts}] + [$ts[] | {ref: ., dependsOn: ["a"]}] + [{ref: "a", dependsOn: []}])}
          else
            ([range(0; 3000) | "p\(.)"]) as $ps
            | {components: ([tgt("t1")] + [$ps[] | lib(.)]),
@@ -1269,16 +1276,30 @@ rsc_doc() { # $1 = shape
          end)'
 }
 rsc_bad=""
-for rsc in chain cycle layer big; do
+for rsc in chain cycle layer big many; do
     rsc_doc "$rsc" > "$WORK/rsc-$rsc.json"
     for rsc_mode in FIRMWARE MERGE IMAGE; do
         rsc_t0=$SECONDS
         MODE=$rsc_mode CONFORMANCE_PROFILE=bsi-tr-03183-2 bash "$LIB/validate-sbom.sh" "$WORK/rsc-$rsc.json" "$WORK/rsc-$rsc-$rsc_mode" X >/dev/null 2>&1
-        rsc_n=$([ "$rsc" = big ] && echo 3000 || { [ "$rsc" = layer ] && echo 3 || echo 2; })
+        case "$rsc" in big) rsc_n=3000 ;; layer) rsc_n=3 ;; many) rsc_n=1 ;; *) rsc_n=2 ;; esac
         rsc_got=$(jq -r '.checks[] | select(.id == "bsi-dependency-graph") | "\(.status) \(.detail)"' "$WORK/rsc-$rsc-${rsc_mode}_conformance.json" 2>&1)
         case "$rsc_got" in "pass $rsc_n/$rsc_n component(s) reached"*) ;; *) rsc_bad="$rsc_bad $rsc/$rsc_mode:$rsc_got" ;; esac
         [ $((SECONDS - rsc_t0)) -le 20 ] || rsc_bad="$rsc_bad $rsc/$rsc_mode:slow($((SECONDS - rsc_t0))s)"
     done
+done
+# A set of targets over the size of one command-line argument (2500 refs of
+# 90 characters): the rows are still written. The layer-empty row
+# reads a layer root's edges without those to a target.
+[ "$(wc -c < "$WORK/rsc-many.json")" -gt 262144 ] || rsc_bad="$rsc_bad many:small"
+rsc_doc layer-empty > "$WORK/rsc-le.json"
+# (an edge to a target does not count as the layer's own: both documents list it as empty, as without the
+# target's edges; a layer root that also depends on a package directly is not)
+jq '(.dependencies[] | select(.ref == "lr") | .dependsOn) += ["a"]' "$WORK/rsc-layer.json" > "$WORK/rsc-direct.json"
+for rsc_l in le layer direct; do
+    rsc_src="$WORK/rsc-$rsc_l.json"
+    MODE=MERGE CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$rsc_src" "$WORK/rsc-$rsc_l-v" X >/dev/null 2>&1
+    rsc_want=$([ "$rsc_l" = direct ] && echo none || echo fail)
+    [ "$(jq -r '[.checks[] | select(.id == "layer-empty") | .status] | if . == [] then "none" else .[0] end' "$WORK/rsc-$rsc_l-v_conformance.json" 2>&1)" = "$rsc_want" ] || rsc_bad="$rsc_bad $rsc_l:layer-empty"
 done
 [ -z "$rsc_bad" ] \
     && pass "the BSI graph row reaches the packages through chained, cyclic and package-linked scan targets and a merge's layer root, in linear time" \
