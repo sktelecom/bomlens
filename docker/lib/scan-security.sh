@@ -68,12 +68,6 @@ echo "[security] running Trivy SBOM scan..."
 # Trivy's stderr goes to a file of this run's own: a shared /tmp/trivy.err let
 # two scans at once read each other's errors and pick the wrong retry.
 TRIVY_ERR=$(mktemp)
-# Trivy's view of the SBOM. Syft names some operating systems and their rpm purls
-# differently from Trivy, which then matches no OS package at all: Red Hat is
-# `rhel` (the OS name only), SUSE Linux Enterprise `sles` (the purls only), and
-# Oracle Linux, AlmaLinux and Amazon Linux `ol`, `almalinux` and `amzn` (both).
-# Trivy's input copy uses its names; the delivered SBOM keeps syft's, and the
-# purls in Trivy's result are written back below so that they match the SBOM.
 # The SBOM the matchers read: libraries found from class fingerprints only
 # (javafp.py) are candidates and are matched against nothing, wherever they sit
 # in the document. The parsed document decides, and each matcher's input is
@@ -110,33 +104,6 @@ fi
 SBOM_TRIVY="$SBOM_MATCH"
 purls_renamed='[]'
 trap 'rm -f "$TRIVY_ERR" "${SHAPE_FREE:-}"; [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"; [ "$SBOM_MATCH" = "$SBOM" ] || rm -f "$SBOM_MATCH"' EXIT
-OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
-PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
-if command -v jq >/dev/null 2>&1 \
-   && jq -e --argjson os "$OS_NAMES" --argjson ns "$PURL_NAMES" '
-        any(.components[]?;
-            (.type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null))
-            or (((.purl // "") | capture("^pkg:rpm/(?<n>[^/]+)/") | $ns[.n]) != null))' "$SBOM_MATCH" >/dev/null 2>&1; then
-    trivy_view="$(mktemp)"
-    # A namespace is renamed only when the SBOM does not already use Trivy's
-    # name, so that writing the result back cannot rename a purl of the SBOM's own.
-    renamed="$(jq -c --argjson ns "$PURL_NAMES" '
-        [.components[]?.purl // "" | capture("^pkg:rpm/(?<n>[^/]+)/").n] as $used
-        | [$ns | to_entries[] | select((.key as $k | $used | index($k)) and (.value as $v | $used | index($v) | not))]' "$SBOM_MATCH" 2>/dev/null)" || renamed='[]'
-    if jq --argjson os "$OS_NAMES" --argjson renamed "${renamed:-[]}" '
-        .components |= map(
-            if .type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null)
-            then .name = $os[.name | ascii_downcase]
-            elif .purl then reduce $renamed[] as $r (.; .purl |= sub("^pkg:rpm/" + $r.key + "/"; "pkg:rpm/" + $r.value + "/"))
-            else . end)
-       ' "$SBOM_MATCH" > "$trivy_view" 2>/dev/null; then
-        SBOM_TRIVY="$trivy_view"
-        purls_renamed="${renamed:-[]}"
-        echo "[security] gave Trivy the distribution names it reads for the OS packages (delivered SBOM unchanged)."
-    else
-        rm -f "$trivy_view"
-    fi
-fi
 # The projects of a multi-ecosystem source tree (bomlens:source-project,
 # stamp-metadata.sh) are the user's own, often named after the scanned folder
 # (pkg:pypi/app@latest), and not the registry packages that share the name.
@@ -156,6 +123,77 @@ sp_view' "$SBOM_TRIVY" > "$trivy_view_p" 2>/dev/null; then
     else
         rm -f "$trivy_view_p"
         echo "[security] WARN: could not leave the projects of the scanned tree out of what Trivy reads; a project named like a registry package can be matched as one" >&2
+    fi
+fi
+# Trivy reads the top level of components[] only: a component nested in
+# another one's components is not matched. Trivy's copy lists every nested
+# component at the top level, right after the one it was nested in, at any
+# depth. A nested copy whose bom-ref is already listed is not listed again, so
+# every bom-ref names one entry. The bom-refs are kept, so the dependencies
+# still resolve and Trivy names a finding by the delivered component's
+# bom-ref; a nested component without one is given to Trivy as a top-level
+# one without one is, and its finding is named by its purl. Done after the
+# projects are left out (they are told apart by what is nested in them) and
+# before the rewrites below, which then reach the nested components too.
+if command -v jq >/dev/null 2>&1 \
+   && jq -e 'any(.components[]?; type == "object" and ((.components | arrays | length) > 0))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    trivy_view_f="$(mktemp)"
+    if jq '
+        def refkey: .["bom-ref"] | if type == "string" and . != "" then . else null end;
+        def nested: objects | del(.components), ((.components | arrays | .[]) | nested);
+        ([ .components[] | objects | refkey | strings ] | map({key: ., value: true}) | from_entries) as $top
+        | .components = (reduce (.components[]
+                                 | if type == "object"
+                                   then {c: del(.components), top: true}, ((.components | arrays | .[]) | nested | {c: ., top: false})
+                                   else {c: ., top: true} end) as $e
+              ({seen: $top, out: []};
+               if $e.top then .out += [$e.c]
+               else ($e.c | refkey) as $r
+                    | if $r != null and .seen[$r] then .
+                      else .out += [$e.c] | (if $r != null then .seen[$r] = true else . end) end
+               end)
+            | .out)
+       ' "$SBOM_TRIVY" > "$trivy_view_f" 2>/dev/null; then
+        [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
+        SBOM_TRIVY="$trivy_view_f"
+        echo "[security] listed the nested components at the top level of what Trivy reads (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_view_f"
+        echo "[security] WARN: could not list the nested components at the top level of what Trivy reads; Trivy does not match a nested component" >&2
+    fi
+fi
+# Trivy's view of the SBOM. Syft names some operating systems and their rpm purls
+# differently from Trivy, which then matches no OS package at all: Red Hat is
+# `rhel` (the OS name only), SUSE Linux Enterprise `sles` (the purls only), and
+# Oracle Linux, AlmaLinux and Amazon Linux `ol`, `almalinux` and `amzn` (both).
+# Trivy's input copy uses its names; the delivered SBOM keeps syft's, and the
+# purls in Trivy's result are written back below so that they match the SBOM.
+OS_NAMES='{"rhel":"redhat","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
+PURL_NAMES='{"sles":"suse","ol":"oracle","almalinux":"alma","amzn":"amazon"}'
+if command -v jq >/dev/null 2>&1 \
+   && jq -e --argjson os "$OS_NAMES" --argjson ns "$PURL_NAMES" '
+        any(.components[]?;
+            (.type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null))
+            or (((.purl // "") | capture("^pkg:rpm/(?<n>[^/]+)/") | $ns[.n]) != null))' "$SBOM_TRIVY" >/dev/null 2>&1; then
+    trivy_view="$(mktemp)"
+    # A namespace is renamed only when the SBOM does not already use Trivy's
+    # name, so that writing the result back cannot rename a purl of the SBOM's own.
+    renamed="$(jq -c --argjson ns "$PURL_NAMES" '
+        [.components[]?.purl // "" | capture("^pkg:rpm/(?<n>[^/]+)/").n] as $used
+        | [$ns | to_entries[] | select((.key as $k | $used | index($k)) and (.value as $v | $used | index($v) | not))]' "$SBOM_TRIVY" 2>/dev/null)" || renamed='[]'
+    if jq --argjson os "$OS_NAMES" --argjson renamed "${renamed:-[]}" '
+        .components |= map(
+            if .type == "operating-system" and ($os[(.name // "") | ascii_downcase] != null)
+            then .name = $os[.name | ascii_downcase]
+            elif .purl then reduce $renamed[] as $r (.; .purl |= sub("^pkg:rpm/" + $r.key + "/"; "pkg:rpm/" + $r.value + "/"))
+            else . end)
+       ' "$SBOM_TRIVY" > "$trivy_view" 2>/dev/null; then
+        [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
+        SBOM_TRIVY="$trivy_view"
+        purls_renamed="${renamed:-[]}"
+        echo "[security] gave Trivy the distribution names it reads for the OS packages (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_view"
     fi
 fi
 # Two more differences between the delivered SBOM and what Trivy reads, handled
