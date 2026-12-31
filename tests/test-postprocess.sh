@@ -18875,9 +18875,9 @@ iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-vex.json
     && pass "import-vex matches a lower-case Go purl to the SBOM's cased one" \
     || fail "case-insensitive import (rc=$irc)" "$iv"
 # No purl_match.py (an older image): the old all-lower-case key, no crash.
-mkdir -p "$VEXDIR/oldlib"; cp "$LIB/import-vex.py" "$LIB/export-vex.py" "$LIB/go-components.py" "$VEXDIR/oldlib/"
-ev=$(python3 "$VEXDIR/oldlib/export-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-verdicts.json" "$VEXDIR/old-export.json" 2>&1); erc=$?
-iv=$(python3 "$VEXDIR/oldlib/import-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-vex.json" "$VEXDIR/old-import.json" 2>&1); irc=$?
+mkdir -p "$VEXDIR/purl-nolib"; cp "$LIB/import-vex.py" "$LIB/export-vex.py" "$LIB/go-components.py" "$VEXDIR/purl-nolib/"
+ev=$(python3 "$VEXDIR/purl-nolib/export-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-verdicts.json" "$VEXDIR/old-export.json" 2>&1); erc=$?
+iv=$(python3 "$VEXDIR/purl-nolib/import-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-vex.json" "$VEXDIR/old-import.json" 2>&1); irc=$?
 [ "$erc" = "0" ] && [ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched]')" = "[1,0]" ] \
     && pass "the VEX scripts fall back to the all-lower-case key when purl_match.py is missing" \
     || fail "missing purl_match.py (export rc=$erc, import rc=$irc)" "$ev $iv"
