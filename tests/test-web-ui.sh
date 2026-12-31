@@ -294,6 +294,37 @@ assert not any(a.endswith(":/host-output") for a in args), args
 assert ("HOST_OUTPUT_DIR=%s" % run_out) in args, args
 assert args[args.index("-w") + 1] == run_out, args
 
+# The Docker socket goes only to the sibling modes that use the engine (SOURCE
+# starts its cdxgen container, IMAGE reads the image from the engine). Every
+# other mode gets /dev/null over the socket path, so the socket this container
+# has does not reach the sibling through --volumes-from either.
+_sock_v = "/var/run/docker.sock:/var/run/docker.sock"
+_sock_cover = "type=bind,source=/dev/null,target=/var/run/docker.sock"
+for _mode, _kw in (
+        ("SOURCE", {"source_root": server.SRC_DIR}),
+        ("IMAGE", {"target_image": "alpine:3.20"}),
+        ("FIRMWARE", {"upload_file": up_file}),
+        ("AIBOM", {"model_id": "openai/clip"}),
+        ("ANALYZE", {"upload_file": up_file}),
+        ("ROOTFS", {"target_dir": server.SRC_DIR}),
+        ("BINARY", {"upload_file": up_file})):
+    captured.clear()
+    rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:latest", _mode, run_out,
+                                 lambda ln: None, extra_env={"PROJECT_NAME": "p", "PROJECT_VERSION": "1"},
+                                 **_kw)
+    assert rc == 0, (_mode, rc)
+    _a = captured["args"]
+    assert "MODE=%s" % _mode in _a, (_mode, _a)
+    if _mode in ("SOURCE", "IMAGE"):
+        assert _a[_a.index(_sock_v) - 1] == "-v", (_mode, _a)
+        assert _sock_cover not in _a, (_mode, _a)
+    else:
+        assert _sock_v not in _a, (_mode, _a)
+        assert not any(a.startswith("/var/run/docker.sock") for a in _a), (_mode, _a)
+        assert _a[_a.index(_sock_cover) - 1] == "--mount", (_mode, _a)
+        # Before the image: a docker-run flag, not an argument to the entrypoint.
+        assert _a.index(_sock_cover) < _a.index("ghcr.io/sktelecom/bomlens-deep-cve:latest"), (_mode, _a)
+
 # The extra CA bundle path is forwarded by name; the file itself reaches the
 # sibling through --volumes-from.
 captured.clear()

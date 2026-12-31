@@ -6346,6 +6346,12 @@ def _emit_or_log(line, on_log, on_deepcve_progress=None):
 # the deep-CVE-only sibling path (this image lacks grype but the deep-cve image
 # has it); FIRMWARE/AIBOM/ANALYZE are the pre-existing tool-isolation siblings.
 _SIBLING_MODES = ("FIRMWARE", "AIBOM", "ANALYZE", "SOURCE", "IMAGE", "ROOTFS", "BINARY")
+# The sibling modes whose scan talks to the Docker engine: SOURCE starts its
+# own cdxgen container (and the leftover-cleanup one) and IMAGE reads an image
+# from the engine and unpacks it for the file view. The others only read files
+# and the network, so their sibling gets /dev/null where the socket would be.
+# The command line gives the socket to the same two modes (scripts/bomlens.sh).
+_SIBLING_ENGINE_MODES = ("SOURCE", "IMAGE")
 
 # AI usage scenarios (the CLI's --usage) the model risk assessment may be scoped
 # to; forwarded to assess-ai-risk.sh as AI_USAGE_CONTEXT. A closed allowlist:
@@ -6748,10 +6754,10 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
       target_dir   a directory to scan, read in place as TARGET_DIR    [ROOTFS, deep-cve only]
       target_image a container image reference, forwarded as TARGET_IMAGE (not a
                    path — validated against _REF_RE, not containment)  [IMAGE, deep-cve only]
-    The host socket is mounted so the firmware image can, in turn, do its own
-    work; AIBOM needs only outbound network (HuggingFace); the deep-cve modes
-    (SOURCE/IMAGE/ROOTFS/BINARY) need it too, since a SOURCE scan launches its
-    own cdxgen-language sibling in turn.
+    The host socket is mounted only for SOURCE (which launches its own
+    cdxgen-language sibling in turn) and IMAGE (which reads the image from the
+    engine); FIRMWARE, AIBOM, ANALYZE, ROOTFS and BINARY get /dev/null in its
+    place (_SIBLING_ENGINE_MODES).
 
     Returns the sibling's exit code, or -1 if docker could not be invoked.
     Streams every line (docker pull progress + scan log) through on_log so the
@@ -6865,7 +6871,11 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         # Inherit THIS container's mounts (incl. OUTPUT_DIR) instead of bind-mounting a
         # host path — a Windows drive path cannot be consumed by the in-container CLI.
         "--volumes-from", self_cid,
-        "-v", "/var/run/docker.sock:/var/run/docker.sock",
+        # The engine socket only for a mode that uses it. For the others the
+        # socket this container has (which --volumes-from would carry over) is
+        # covered with /dev/null, as for the SPDX export below.
+        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if mode in _SIBLING_ENGINE_MODES
+          else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
         "-e", "MODE=%s" % mode,  # mode ∈ _SIBLING_MODES (checked above)
         # Tells this run's entrypoint.sh it may sweep known-suffix leftovers of
         # an earlier scan of the same project/version before writing its own
