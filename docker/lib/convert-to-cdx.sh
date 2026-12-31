@@ -38,7 +38,16 @@ fi
 # Normalize input encoding (UTF-16/BOM/stray preamble) so jq and syft see UTF-8.
 # shellcheck source=docker/lib/sbom-detect.sh
 . "$(dirname "$0")/sbom-detect.sh"
+INPUT_LABEL="$(basename "$1")"
 INPUT="$(normalize_sbom_encoding "$INPUT" "$(dirname "$OUTPUT")")"
+
+# The document as it is read from here on (CycloneDX XML is already JSON at
+# this point) must be shallow enough for jq; see check-sbom-depth.py.
+if command -v python3 >/dev/null 2>&1; then
+    _depth_rc=0
+    python3 -I "$SCRIPT_DIR/check-sbom-depth.py" "$INPUT" "$INPUT_LABEL" || _depth_rc=$?
+    [ "$_depth_rc" -ne 1 ] || exit 1
+fi
 
 # --------------------------------------------------------
 # Format detection (same rules as validate-sbom.sh).
@@ -134,6 +143,12 @@ case "$FORMAT" in
         exit 1
         ;;
 esac
+
+if command -v python3 >/dev/null 2>&1; then
+    _depth_rc=0
+    python3 -I "$SCRIPT_DIR/check-sbom-depth.py" "$OUTPUT" "$INPUT_LABEL (converted to CycloneDX)" || _depth_rc=$?
+    [ "$_depth_rc" -ne 1 ] || exit 1
+fi
 
 if [ ! -s "$OUTPUT" ] || ! jq -e '.bomFormat=="CycloneDX"' "$OUTPUT" >/dev/null 2>&1; then
     echo "[convert] ERROR: produced output is not valid CycloneDX: $OUTPUT" >&2
