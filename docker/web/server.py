@@ -1933,6 +1933,27 @@ def _dicts(v):
 _COMPONENT_TEXT = ("type", "name", "version", "group", "purl", "bom-ref", "copyright", "cpe")
 
 
+_AI_COMPONENT_TYPES = ("machine-learning-model", "data")
+
+
+def _nested_ai_components(roots):
+    """Models and datasets nested inside other components, at any depth.
+
+    assess-ai-risk.sh judges every such object wherever it sits, so the model
+    rows and the verdict tile must see the same set. Each object is returned
+    once, in document order below its roots; the roots themselves are not
+    returned. A stack, not recursion, so a deeply nested SBOM cannot exhaust it.
+    """
+    found = []
+    pending = [r for r in reversed(roots) if isinstance(r, dict)]
+    while pending:
+        comp = pending.pop()
+        kids = [k for k in _as_list(comp.get("components")) if isinstance(k, dict)]
+        found.extend(k for k in kids if k.get("type") in _AI_COMPONENT_TYPES)
+        pending.extend(reversed(kids))
+    return found
+
+
 def _sound_components(data):
     """The components of an SBOM the UI can count and list, written back into the
     document so that every reader sees the same ones: objects only, their text
@@ -1944,6 +1965,8 @@ def _sound_components(data):
     # What sits inside a part or a scan target is counted and listed too.
     top = {id(c) for c in comps}
     lifted = [c for c in _source_packages(comps) if id(c) not in top]
+    seen = top | {id(c) for c in lifted}
+    lifted += [c for c in _nested_ai_components([root] + comps) if id(c) not in seen]
     for c in [root] + comps + lifted:
         for key in _COMPONENT_TEXT:
             v = c.get(key)
@@ -3611,7 +3634,14 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # as components: every count, KPI and row here is about packages, and a
     # source scan that calls a hosted model must not read as an AI model scan.
     # A project of a source tree is not a package either: what it holds is.
-    comps = [c for c in _source_packages(comps) if not _is_ai_usage(c)]
+    comps = _source_packages(comps)
+    # Models and datasets nested inside other components are listed and judged
+    # like top-level ones (assess-ai-risk.sh stamps them at any depth).
+    _listed = {id(c) for c in comps}
+    comps = [
+        c for c in comps + [n for n in _nested_ai_components([_root] + _dicts(data.get("components"))) if id(n) not in _listed]
+        if not _is_ai_usage(c)
+    ]
     # The scanned image, binary or firmware is not one of its own packages:
     # it is reported apart as scanTarget, not counted or listed.
     scan_target = _scan_target(data)

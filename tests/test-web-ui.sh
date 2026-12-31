@@ -3692,6 +3692,39 @@ else
 fi
 rm -f "$OUT"/aimr_1.0_* "$OUT"/aimrnone_1.0_*
 
+echo "== models nested inside other components are listed and counted (sbom_summary) =="
+cat > "$OUT/aimn_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "components":[
+   {"name":"top-model","version":"1","type":"machine-learning-model",
+    "properties":[{"name":"bomlens:assessment:overall","value":"ok"}]},
+   {"name":"layer","version":"1","type":"library","components":[
+     {"name":"nested-model","version":"1","type":"machine-learning-model",
+      "properties":[{"name":"bomlens:assessment:overall","value":"caution"}]},
+     {"name":"inner","version":"1","type":"library","components":[
+       {"name":"deep-model","version":"1","type":"machine-learning-model",
+        "properties":[{"name":"bomlens:assessment:overall","value":"review"}]}]},
+     "junk", null]},
+   {"name":"bad","version":"1","type":"library","components":"nope"}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("aimn_1.0")
+rows = {r["name"]: r for r in s["componentList"]}
+assert rows["nested-model"]["assessment"] == "caution", rows
+assert rows["deep-model"]["assessment"] == "review", rows
+assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 1, "review": 1}, s
+PY
+then
+    pass "nested models appear as rows and in assessCounts, at any depth"
+else
+    fail "nested model rows / assessCounts are wrong (see assertion above)"
+fi
+rm -f "$OUT"/aimn_1.0_*
+
 echo "== sbom-tool-degraded property (sbom_summary) =="
 # When entrypoint records the syft fallback as bomlens:sbom-tool-degraded, the
 # summary must surface it (drives the Overview banner); absent -> None.

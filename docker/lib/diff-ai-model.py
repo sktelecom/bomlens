@@ -90,15 +90,25 @@ def model_components(doc):
     """
     if not isinstance(doc, dict):
         return []
-    found = []
     root = doc.get("metadata")
     root = root.get("component") if isinstance(root, dict) else None
-    if isinstance(root, dict) and root.get("type") == "machine-learning-model":
-        found.append(root)
-    for comp in doc.get("components") or []:
-        if isinstance(comp, dict) and comp.get("type") == "machine-learning-model":
-            found.append(comp)
-    return found
+    roots = [root] if isinstance(root, dict) else []
+    top = doc.get("components")
+    if isinstance(top, list):
+        roots.extend(c for c in top if isinstance(c, dict))
+    # What is nested inside other components counts too, at any depth: the
+    # roots first in document order, then their descendants. A stack, not
+    # recursion, so a deeply nested received document cannot exhaust it.
+    ordered = list(roots)
+    pending = list(reversed(roots))
+    while pending:
+        comp = pending.pop()
+        kids = comp.get("components")
+        if isinstance(kids, list):
+            kids = [k for k in kids if isinstance(k, dict)]
+            ordered.extend(kids)
+            pending.extend(reversed(kids))
+    return [c for c in ordered if c.get("type") == "machine-learning-model"]
 
 
 def purl_parts(purl):

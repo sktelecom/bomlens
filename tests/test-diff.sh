@@ -163,6 +163,16 @@ else
     fail "model-file matching case should exit 0" "$(cat "$WORK/out6.json.err")"
 fi
 
+echo "== a model nested inside another component is compared too =="
+base_model Apache-2.0 "$(printf 'a%.0s' {1..64})" '[{"name":"bomlens:assessment:overall","value":"ok"}]' > "$WORK/old7.json"
+jq '.components = [{type:"library", name:"layer", components:[.components[0], "junk", null]}]' "$WORK/old7.json" > "$WORK/new7.json"
+run_diff old7.json new7.json out7.json
+if [ "$RC" -eq 0 ]; then
+    [ "$(jq '.summary.matchedPairs' "$WORK/out7.json")" = "1" ] && pass "a nested model is matched with the top-level one" || fail "nested model not matched"
+else
+    fail "nested model case should exit 0" "$(cat "$WORK/out7.json.err")"
+fi
+
 echo "== tool errors are distinguished from a clean comparison =="
 run_diff old1.json does-not-exist.json out7.json
 [ "$RC" -eq 1 ] && grep -q "new SBOM not found" "$WORK/out7.json.err" \

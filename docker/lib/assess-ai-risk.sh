@@ -49,14 +49,13 @@ fi
 # so a malformed received SBOM cannot stop the run.
 WALK='def kids: (.components | arrays | .[] | objects);
       def deep: kids | ., deep;
-      # The roots (metadata.component, components[]) as listed before, then each
-      # nested component whose bom-ref, purl or name@version no earlier entry
-      # has, so a model present both at the top level and nested counts once.
-      def ckey: (.["bom-ref"] // .purl // ((.name // "") + "@" + (.version // "")));
+      # Every object that can be a model or a dataset, each counted on its own
+      # (two copies of one model are two candidates, as two top-level ones are):
+      # metadata.component and components[] first, in document order, then what
+      # is nested below them at any depth.
       def candidates:
-        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $top
-        | reduce (($top[] | deep), empty) as $n
-            ($top; ($n | ckey) as $k | if any(.[]; ckey == $k) then . else . + [$n] end);
+        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
+        | $r[], ($r[] | deep);
       '
 
 # Self-gate: only an SBOM that carries a model or a collected dataset gets
@@ -64,15 +63,20 @@ WALK='def kids: (.components | arrays | .[] | objects);
 # qualifies on the marker the collectors stamp, not on its type alone: `data` is
 # a general CycloneDX type, and judging one this pipeline never fetched would be
 # a verdict on a component nobody here resolved.
-if ! jq -e "$WALK"'candidates
+GATE_RC=0
+jq -e "$WALK"'[candidates]
             | map(select((.type == "machine-learning-model"
                           and ((any(.properties[]?; .name == "bomlens:ai:usage") | not)
                                or any(.properties[]?; .name == "bomlens:ai:resolved" and .value == "huggingface")))
                          or (.type == "data"
                              and ((.properties // [])
                                   | any(.name == "bomlens:dataset:collectedBy")))))
-            | length > 0' "$SBOM" >/dev/null 2>&1; then
+            | length > 0' "$SBOM" >/dev/null 2>&1 || GATE_RC=$?
+if [ "$GATE_RC" -eq 1 ]; then
     echo "[assess] no AI model or collected dataset component; skipping."
+    exit 0
+elif [ "$GATE_RC" -ne 0 ]; then
+    echo "[assess] WARN: could not read the SBOM's components (jq exit $GATE_RC); skipping." >&2
     exit 0
 fi
 
@@ -304,9 +308,11 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
   # the links are not guessed. datasets_axis($ref) is called per model below.
   # A dataset scanned on its own is the document root (metadata.component);
   # it is judged with its sources the same way as one a model card names.
-  ( [ ([ .metadata | objects | .component | objects ] + [ .components[]? | objects | ., deep ])[]
+  # An earlier entry (document order, top level first) wins over a later one
+  # with the same key, so a nested copy never changes a top-level link.
+  ( [ candidates
       | select(.type == "data")
-      | { key: (.["bom-ref"] // .name // ""),
+      | { key: ((.["bom-ref"] // .name // "") | if type == "string" then . else "" end),
           value: ({ name: (.name // "(unnamed)"),
                     unread: ([ (.properties // [])[] | select(.name == "bomlens:dataset:unresolved") ] | length > 0),
                     lic: ([ .licenses[]? | (.license.id // .license.name // .expression // empty) ] | join(", ")),
@@ -314,7 +320,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
                     unverified: [ (.properties // [])[]
                                   | select(.name == "bomlens:dataset:sourceDataset:unverified") | .value ] }
                   + data_parts) }
-      | select(.key != "") ] | from_entries ) as $own
+      | select(.key != "") ] | reverse | from_entries ) as $own
   | ( reduce (.dependencies[]? | select(type == "object"))
         as $d ({}; .[$d.ref] += ($d.dependsOn // [])) ) as $deps
   # A dataset built from other datasets carries their terms too. A data
@@ -437,7 +443,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
             keys: $a0.keys,
             reasons: ($a0.reasons + ($ex | map(.r))) } as $a
         | (assess_security($p0)) as $s
-        | (datasets_axis(.["bom-ref"] // "")) as $dax
+        | (datasets_axis((.["bom-ref"] // "") | if type == "string" then . else "" end)) as $dax
         # Declared datasets are the better evidence: when they exist they were
         # resolved and judged one by one, so the undisclosed axis would only
         # restate what the datasets axis already answered.
@@ -471,7 +477,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
                        + (if $tdx != null then $tdx.reasons else [] end))[0:8] | join("; ")) }
           ])
       elif .type == "data" then
-        ($dmap[.["bom-ref"] // .name // ""] // ({ src: null } + data_parts)) as $d
+        ($dmap[(.["bom-ref"] // .name // "") | if type == "string" then . else "" end] // ({ src: null } + data_parts)) as $d
         | (["license"] + (if $d.s != null then ["signals"] else [] end)
                        + (if $d.src != null then ["sources"] else [] end)) as $axes
         | .properties = (strip_assessment + [
@@ -503,7 +509,7 @@ jq --arg ctx "$CTX" --arg lang "$LANG_TAG" --slurpfile kb "$KB" "$WALK"'
 mv "$TMP" "$SBOM"
 
 COUNTS=$(jq -r "$WALK"'
-  [ candidates[]
+  [ candidates
     | select(.type=="machine-learning-model" or .type=="data")
     | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
   | group_by(.) | map("\(.[0])=\(length)") | join(" ")' "$SBOM")

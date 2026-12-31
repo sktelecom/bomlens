@@ -166,15 +166,12 @@ if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
     ASSESS=$(jq -c --slurpfile kb "$KBJ" '
       ($kb[0]) as $K
       # Models nested inside other components, at any depth, were assessed by
-      # assess-ai-risk.sh too; one already listed at the top level (same
-      # bom-ref, purl or name@version) is not listed twice.
+      # assess-ai-risk.sh too; each object is listed on its own.
       | def deep: (.components | arrays | .[] | objects) | ., deep;
-      def ckey: (.["bom-ref"] // .purl // ((.name // "") + "@" + (.version // "")));
       def candidates:
-        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $top
-        | reduce (($top[] | deep), empty) as $n
-            ($top; ($n | ckey) as $k | if any(.[]; ckey == $k) then . else . + [$n] end);
-      [ candidates[]
+        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
+        | $r[], ($r[] | deep);
+      [ candidates
           | select(.type == "machine-learning-model")
           | (.properties // []) as $p
           | ($p | map(select(.name == "bomlens:assessment:overall")) | (.[0].value // null)) as $ov
@@ -213,7 +210,8 @@ if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
                     caution:     ($models | map(select(.overall == "caution"))     | length),
                     review:      ($models | map(select(.overall == "review"))      | length) },
           models: $models }' "$BOM" 2>/dev/null) \
-        || ASSESS='{"disclaimer":"","disclaimer_ko":"","counts":{"ok":0,"conditional":0,"caution":0,"review":0},"models":[]}'
+        || { echo "[ai-profile] WARN: could not read the model assessments from the SBOM; the risk assessment section is left empty." >&2
+             ASSESS='{"disclaimer":"","disclaimer_ko":"","counts":{"ok":0,"conditional":0,"caution":0,"review":0},"models":[]}'; }
 fi
 
 # --------------------------------------------------------

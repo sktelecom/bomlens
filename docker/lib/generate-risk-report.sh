@@ -344,7 +344,11 @@ fi
 # software SBOM, in which case the section is skipped entirely.
 AS_MODELS=0; AS_OK=0; AS_COND=0; AS_CAU=0; AS_REV=0
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    AS_COUNTS=$(jq -c '[ ([.metadata | objects | .component | objects] + [.components[]? | objects])[]
+    # Models nested inside other components count too, each object once, the
+    # same set assess-ai-risk.sh stamps and generate-ai-profile.sh lists.
+    AS_COUNTS=$(jq -c 'def deep: (.components | arrays | .[] | objects) | ., deep;
+        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
+        | [ ($r[], ($r[] | deep))
         | select(.type=="machine-learning-model")
         | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value) ]
         | { n: length, ok: (map(select(.=="ok"))|length), c: (map(select(.=="conditional"))|length),
