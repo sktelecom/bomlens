@@ -83,6 +83,15 @@ else
     echo "[ai-profile] WARN: source-project.jq is missing beside generate-ai-profile.sh; what is nested in a project of the scanned tree is not listed" >&2
     SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
 fi
+# The license normalizer the NOTICE applies before classifying (spdx-normalize.jq).
+NORMALIZE_DEF=""
+if [ -f "$SCRIPT_DIR/spdx-normalize.jq" ]; then
+    NORMALIZE_DEF="$(cat "$SCRIPT_DIR/spdx-normalize.jq")
+"
+else
+    echo "[ai-profile] WARN: spdx-normalize.jq is missing beside generate-ai-profile.sh; license names are classified as written" >&2
+    NORMALIZE_DEF='def normalize($s): $s;'
+fi
 # The restrictive-license classifier the NOTICE uses (license_flag), for the
 # scanned dataset of a DATASET scan, which normalize-sbom.sh never stamps.
 LICENSE_FLAGS_DEF=""
@@ -107,7 +116,7 @@ if [ -f "$BOM" ]; then
     # The components as the NOTICE reads them (sp_listed, source-project.jq):
     # what is nested in a scanned project, a layer root or a scan target is listed,
     # and first-party components stay out, as in the NOTICE's license review.
-    LIC=$(jq -c "$SP_DEF$FIRST_PARTY_DEF$LICENSE_FLAGS_DEF"'
+    LIC=$(jq -c "$SP_DEF$FIRST_PARTY_DEF$NORMALIZE_DEF$LICENSE_FLAGS_DEF"'
       # A malformed property list (a string entry, a non-array value) is dropped
       # up front, so sp_listed and first_party do not fail on it and the other
       # components still count.
@@ -125,7 +134,7 @@ if [ -f "$BOM" ]; then
                      | map(select(type == "string" and . != ""));
       (if (.components | type) == "array" then .components |= map(clean) else . end)
       | [ ( collected_root[]
-            | (lic_names | map(license_flag(.)) | map(select(. != "")) | .[0]) as $flag
+            | (lic_names | map(normalize(.) | license_flag(.)) | map(select(. != "")) | .[0]) as $flag
             | select($flag != null) | [., $flag] ),
           ( sp_listed[]? | select(first_party | not)
             | (.properties | arrays | .[] | objects | select(.name=="bomlens:licenseReview") | .value) as $flag
