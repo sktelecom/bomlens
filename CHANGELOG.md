@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The AI compliance profile reads components the way the NOTICE does, so `bomlens:licenseReview` flags on components inside a scanned project, layer or scan target are counted, and first-party components stay out as in the NOTICE's license review. A malformed property or license list on one component no longer resets the counts of the others to zero.
+- The AI compliance profile reads components the way the NOTICE does, so `bomlens:licenseReview` flags on components inside a scanned project, layer or scan target and the scanned dataset of a DATASET scan are counted, and first-party components stay out as in the NOTICE's license review. A malformed property or license list on one component no longer resets the counts of the others to zero.
 
 ## [v1.19.6] - 2026-12-31
 

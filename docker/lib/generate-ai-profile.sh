@@ -83,6 +83,16 @@ else
     echo "[ai-profile] WARN: source-project.jq is missing beside generate-ai-profile.sh; what is nested in a project of the scanned tree is not listed" >&2
     SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
 fi
+# The restrictive-license classifier the NOTICE uses (license_flag), for the
+# scanned dataset of a DATASET scan, which normalize-sbom.sh never stamps.
+LICENSE_FLAGS_DEF=""
+if [ -f "$SCRIPT_DIR/license-flags.jq" ]; then
+    LICENSE_FLAGS_DEF="$(cat "$SCRIPT_DIR/license-flags.jq")
+"
+else
+    echo "[ai-profile] WARN: license-flags.jq is missing beside generate-ai-profile.sh; the scanned dataset of a DATASET scan is not classified" >&2
+    LICENSE_FLAGS_DEF='def license_flag($s): "";'
+fi
 # First-party components, as the NOTICE leaves them out of its license review.
 FIRST_PARTY_DEF='def first_party: any(.properties[]?; (.name == "bomlens:origin" and .value == "first-party") or .name == "bomlens:ai:usage") or (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) or (((.type // "") | IN("container", "firmware", "file", "device", "platform")) and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true") and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE")));'
 
@@ -97,7 +107,7 @@ if [ -f "$BOM" ]; then
     # The components as the NOTICE reads them (sp_listed, source-project.jq):
     # what is nested in a scanned project, a layer root or a scan target is listed,
     # and first-party components stay out, as in the NOTICE's license review.
-    LIC=$(jq -c "$SP_DEF$FIRST_PARTY_DEF"'
+    LIC=$(jq -c "$SP_DEF$FIRST_PARTY_DEF$LICENSE_FLAGS_DEF"'
       # A malformed property list (a string entry, a non-array value) is dropped
       # up front, so sp_listed and first_party do not fail on it and the other
       # components still count.
@@ -105,15 +115,26 @@ if [ -f "$BOM" ]; then
         then (if has("properties") then .properties |= (if type == "array" then map(select(type == "object")) else [] end) else . end)
              | (if (.components | type) == "array" then .components |= map(clean) else . end)
         else . end;
+      # The scanned dataset of a DATASET scan (collected_root, as in the NOTICE):
+      # classified by its license strings, since it carries no review property.
+      def collected_root:
+        [ .metadata | objects | .component | objects ]
+        | map(select((.type // "") == "data"
+                     and ((.properties | arrays | any(.[]; type == "object" and .name == "bomlens:dataset:collectedBy")))));
+      def lic_names: [ (.licenses | arrays | .[] | objects) | ((.license | objects | (.id // .name)) // .expression) ]
+                     | map(select(type == "string" and . != ""));
       (if (.components | type) == "array" then .components |= map(clean) else . end)
-      | [ sp_listed[]? | select(first_party | not)
-        | (.properties | arrays | .[] | objects | select(.name=="bomlens:licenseReview") | .value) as $flag
-        | select($flag != null)
-        | { name: (.name // "(unnamed)"),
-            version: (.version // ""),
-            license: ([ (.licenses | arrays | .[] | objects) | ((.license | objects | (.id // .name)) // .expression) ]
-                       | map(select(. != null and . != "")) | (.[0] // "")),
-            flag: $flag } ]
+      | [ ( collected_root[]
+            | (lic_names | map(license_flag(.)) | map(select(. != "")) | .[0]) as $flag
+            | select($flag != null) | [., $flag] ),
+          ( sp_listed[]? | select(first_party | not)
+            | (.properties | arrays | .[] | objects | select(.name=="bomlens:licenseReview") | .value) as $flag
+            | select($flag != null) | [., $flag] ) ]
+      | map(.[0] as $c | .[1] as $flag
+            | { name: ($c.name // "(unnamed)"),
+                version: ($c.version // ""),
+                license: ($c | lic_names | (.[0] // "")),
+                flag: $flag } )
       | { total: length,
           behavioral:    (map(select(.flag=="behavioral-use"))|length),
           nonCommercial: (map(select(.flag=="non-commercial"))|length),

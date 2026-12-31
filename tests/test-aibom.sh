@@ -1559,7 +1559,9 @@ if [ -f "$PROF" ]; then
         nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest${nm}_ai-profile.json" 2>/dev/null)
         [ "$nt" = "$((lf + 2)),1,$((lp + 1))" ] && pass "scan $nm: child flag counted, plain nested not, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 2)),1,$((lp + 1))"
     done
-    # The NOTICE's review section and the profile agree on the same SBOM.
+    # The NOTICE's review section and the profile give the same count on this SBOM.
+    # The NOTICE counts per license group and merges duplicates, the profile counts
+    # one per component, so only a fixture without duplicates is expected to agree.
     cat > "$WORK/agree_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[
  {"type":"application","name":"proj","version":"1","properties":[{"name":"bomlens:source-project","value":"true"}],
@@ -1574,9 +1576,24 @@ JSON
     cp "$WORK/conf_conformance.json" "$WORK/agree_conformance.json"
     MODE=SOURCE bash "$LIB/generate-ai-profile.sh" "$WORK/agree" "demo" >/dev/null 2>&1
     MODE=SOURCE bash "$LIB/generate-notice.sh" "$WORK/agree_bom.json" "$WORK/agree_notice" "demo" >/dev/null 2>&1
-    nn=$(cat "$WORK"/agree_notice* 2>/dev/null | sed -n 's/^\[\(behavioral-use\|non-commercial\|no-derivatives\|proprietary\)\] .*(\([0-9]*\) component(s)):$/\2/p' | awk '{s+=$1} END{print s+0}')
+    nn=$(cat "$WORK/agree_notice_NOTICE.txt" 2>/dev/null | sed -n 's/^\[\(behavioral-use\|non-commercial\|no-derivatives\|proprietary\)\] .*(\([0-9]*\) component(s)):$/\2/p' | awk '{s+=$1} END{print s+0}')
     npt=$(jq -r '.licenseReview.total' "$WORK/agree_ai-profile.json" 2>/dev/null)
     [ "$nn" = "2" ] && [ "$npt" = "2" ] && pass "NOTICE review count equals the profile total on the same SBOM ($nn)" || fail "NOTICE review $nn, profile total $npt, expected 2 and 2"
+    # A DATASET scan: the scanned dataset is metadata.component (never stamped by
+    # normalize-sbom.sh) and a source dataset is a component. Both count.
+    cat > "$WORK/ds_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"data","name":"org/ds","version":"1","licenses":[{"license":{"id":"cc-by-nc-4.0"}}],
+   "properties":[{"name":"bomlens:dataset:collectedBy","value":"huggingface"}]}},
+ "components":[{"type":"data","name":"org/src","version":"1","licenses":[{"license":{"id":"cc-by-nd-4.0"}}]}]}
+JSON
+    MODE=DATASET bash "$LIB/normalize-sbom.sh" "$WORK/ds_bom.json" >/dev/null 2>&1
+    cp "$WORK/conf_conformance.json" "$WORK/ds_conformance.json"
+    MODE=DATASET bash "$LIB/generate-ai-profile.sh" "$WORK/ds" "demo" >/dev/null 2>&1
+    MODE=DATASET bash "$LIB/generate-notice.sh" "$WORK/ds_bom.json" "$WORK/ds_notice" "demo" >/dev/null 2>&1
+    nn=$(cat "$WORK/ds_notice_NOTICE.txt" 2>/dev/null | sed -n 's/^\[\(behavioral-use\|non-commercial\|no-derivatives\|proprietary\)\] .*(\([0-9]*\) component(s)):$/\2/p' | awk '{s+=$1} END{print s+0}')
+    dt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.noDerivatives] | join(",")' "$WORK/ds_ai-profile.json" 2>/dev/null)
+    [ "$dt" = "2,1,1" ] && [ "$nn" = "2" ] && pass "DATASET scan: scanned dataset and source dataset counted, same as the NOTICE ($dt, notice $nn)" || fail "DATASET scan: profile '$dt' (want 2,1,1), notice $nn (want 2)"
     xf=$(jq -r '.regulatoryCrosswalk.frameworks | length' "$PROF")
     [ "$xf" -ge 1 ] && pass "profile carries the regulatory crosswalk ($xf framework(s))" || fail "profile lacks the crosswalk"
     grep -q "re-aggregates the conformance and SBOM artifacts" "$WORK/conf_ai-profile.md" && pass "MD states it re-aggregates existing artifacts" || fail "MD lacks the re-aggregation note"
