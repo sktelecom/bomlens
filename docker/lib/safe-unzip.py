@@ -119,7 +119,9 @@ def main():
                 partial = False
                 # Executable bit only, as unzip restores it; never setuid, setgid or sticky.
                 if mode & 0o111:
-                    os.chmod(target, 0o755)
+                    # Add execute only where the file is already readable (umask kept).
+                    cur = stat.S_IMODE(os.stat(target).st_mode)
+                    os.chmod(target, cur | ((cur & 0o444) >> 2))
             except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError,
                     zlib.error, OSError) as exc:
                 if partial:
