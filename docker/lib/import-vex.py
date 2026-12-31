@@ -35,12 +35,13 @@ matches the scan target is accepted too, and a ref to the scan target is a
 product-level statement. Only when the SBOM holds exactly one scan target: a
 merge of several scans holds one per input, and a VEX for one of them is
 refused (with a reason) rather than applied to the whole product. Below that, each statement must resolve to a component of
-the scanned SBOM (by purl, else by name and version); the rest are counted as
+the scanned SBOM, at any depth (by purl, else by name and version); the rest are counted as
 unmatched and left out. The Go standard library is matched in both forms,
 pkg:golang/stdlib@1.25.5 and pkg:github/golang/go@go1.25.5 (go-components.py
 writes the second). `affects[].ref` may be a plain bom-ref or a
 `urn:cdx:<serial>/<version>#<bom-ref>` link; either is looked up in the
-document's own `components[]` first, then in the scanned SBOM.
+document's own `components[]` first, then in the scanned SBOM, nested
+components included.
 
 A ref that points at the product itself (the document's or the SBOM's root
 component) is a product-level statement: it is kept with `scope: "product"` and
@@ -166,15 +167,35 @@ def product(doc, comp=None):
     return {"name": comp["name"], "version": text(comp.get("version"))}
 
 
+def nested_components(top):
+    """Every component nested in the entries of `top` (`components[]` of a
+    component), at any depth, level by level: what sits one level down comes
+    before what sits two levels down. Iterative, so a deeply nested document
+    does not exhaust the stack. An entry that is not an object is skipped."""
+    out = []
+    level = [c for c in top if isinstance(c, dict)]
+    while level:
+        level = [n for c in level if isinstance(c.get("components"), list)
+                 for n in c["components"] if isinstance(n, dict)]
+        out.extend(level)
+    return out
+
+
 def index_components(doc):
-    """(by_ref, by_purl, by_nv) over a document's components and root."""
+    """(by_ref, by_purl, by_nv) over a document's components at any depth and
+    its root. Nested components are indexed after every top-level one and the
+    root, so a bom-ref, purl or name a nested copy shares with them still
+    resolves to the component it resolved to before. What is nested in the
+    root (metadata.component.components, a cdxgen tree's own modules) is not
+    read: the security scan does not read it either, so no finding names it."""
     by_ref, by_purl, by_nv = {}, {}, {}
     listed = doc.get("components")
     comps = list(listed) if isinstance(listed, list) else []
+    nested = nested_components(comps)
     root = root_of(doc)
     if root:
         comps.append(root)
-    for comp in comps:
+    for comp in comps + nested:
         if not isinstance(comp, dict):
             continue
         ref = text(comp.get("bom-ref"))

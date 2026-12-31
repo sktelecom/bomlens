@@ -25,7 +25,8 @@ values and the UI collects free text, so the note goes into `analysis.detail`
 and nothing is invented to fill a field the supplier never chose.
 
 Each verdict is attached to the component of the scanned SBOM it was recorded
-against, matched by normalized purl, else by name and version (a Maven
+against, at any depth (a component nested in another one too), matched by
+normalized purl, else by name and version (a Maven
 `group:artifact` name is matched too). The referenced components are copied into
 the document's own `components[]` (type, bom-ref, group, name, version, purl only) and
 `affects[].ref` is the plain bom-ref of that copy, so every reference resolves
@@ -99,18 +100,40 @@ def source_for(vuln_id):
     return {"name": "OSV", "url": OSV_URL + vuln_id}
 
 
+def nested_components(top):
+    """Every component nested in the entries of `top` (`components[]` of a
+    component), at any depth, level by level: what sits one level down comes
+    before what sits two levels down. Iterative, so a deeply nested document
+    does not exhaust the stack. An entry that is not an object is skipped."""
+    out = []
+    level = [c for c in top if isinstance(c, dict)]
+    while level:
+        level = [n for c in level if isinstance(c.get("components"), list)
+                 for n in c["components"] if isinstance(n, dict)]
+        out.extend(level)
+    return out
+
+
 def component_index(bom):
-    """Components of the SBOM keyed by normalized purl and by (name, version).
-    The root component is included: a judgement can be recorded against it.
-    Returns (by_purl, by_nv, root_ref); each value is the component itself."""
+    """Components of the SBOM, at any depth, keyed by normalized purl and by
+    (name, version). The root component is included: a judgement can be
+    recorded against it. What is nested in the root (metadata.component.
+    components, a cdxgen tree's own modules) is not read: the security scan
+    does not read it either, so no finding names it. Returns (by_purl,
+    by_nv, root_ref); each value is the component itself."""
     by_purl, by_nv = {}, {}
-    comps = list(bom.get("components") or [])
+    listed = bom.get("components")
+    comps = list(listed) if isinstance(listed, list) else []
     root = (bom.get("metadata") or {}).get("component")
     root_ref = None
+    # Nested components are indexed after every top-level one and the root,
+    # so a purl or name a nested copy shares with them still resolves to the
+    # component it resolved to before.
+    nested = nested_components(comps)
     if isinstance(root, dict):
         comps.append(root)
         root_ref = root.get("bom-ref") or root.get("purl")
-    for comp in comps:
+    for comp in comps + nested:
         if not isinstance(comp, dict) or not (comp.get("bom-ref") or comp.get("purl")):
             continue
         purl = norm_purl(comp.get("purl"))

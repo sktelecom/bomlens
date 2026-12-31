@@ -18543,6 +18543,44 @@ jq '.metadata.component.name = "busybox"' "$VEXDIR/img-vex.json" > "$VEXDIR/img-
 MODE=IMAGE python3 "$LIB/import-vex.py" "$VEXDIR/img-bom.json" "$VEXDIR/img-other.json" "$VEXDIR/img-other-out.json" >/dev/null; irc=$?
 [ "$irc" = "3" ] && pass "a VEX for neither the product nor the scanned image is still refused" || fail "unrelated VEX returned $irc (expected 3)"
 
+# A component nested in another one's components[] (a received SBOM, a merge, a
+# container or firmware layer) has findings since the security scan lists it
+# for Trivy, so a judgement on it is exported and a received statement applies
+# to it. A purl a nested copy shares with a top-level component still resolves
+# to the top-level one.
+cat > "$VEXDIR/nest-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0","bom-ref":"root"}},
+ "components":[{"type":"library","name":"top","version":"1","purl":"pkg:npm/top@1","bom-ref":"top"},
+               {"type":"application","name":"layer","version":"1","bom-ref":"layer",
+                "components":[{"type":"library","name":"deep","version":"2","purl":"pkg:npm/deep@2","bom-ref":"deep"},
+                              {"type":"library","name":"top","version":"1","purl":"pkg:npm/top@1","bom-ref":"top-copy"},
+                              {"type":"library","name":"mid","version":"1","bom-ref":"mid",
+                               "components":[{"type":"library","name":"deeper","version":"3","bom-ref":"deeper"}]}]}]}
+JSON
+echo '{"verdicts":[{"cve":"CVE-2024-21","state":"not_affected","detail":"unused","purl":"pkg:npm/deep@2"},
+                   {"cve":"CVE-2024-22","state":"fixed","pkg":"deeper","installed":"3"},
+                   {"cve":"CVE-2024-23","state":"affected","purl":"pkg:npm/top@1"}]}' > "$VEXDIR/nest-verdicts.json"
+ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/nest-bom.json" "$VEXDIR/nest-verdicts.json" "$VEXDIR/nest-export.json"); erc=$?
+[ "$erc" = "0" ] && [ "$ev" = '{"exported": 3, "skipped": 0}' ] \
+    && jq -e '([.components[]["bom-ref"]] | sort) == ["deep", "deeper", "top"]
+              and ([.vulnerabilities[] | [.id, .analysis.state, .affects[0].ref]]
+                   == [["CVE-2024-21", "not_affected", "deep"], ["CVE-2024-22", "resolved", "deeper"], ["CVE-2024-23", "exploitable", "top"]])
+              and ([.components[] | has("components")] | any | not)' "$VEXDIR/nest-export.json" >/dev/null \
+    && pass "export-vex writes a judgement on a nested component, and a purl shared with a top-level one stays on that one" \
+    || fail "nested VEX export (rc=$erc): $ev" "$(cat "$VEXDIR/nest-export.json" 2>/dev/null)"
+cat > "$VEXDIR/nest-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0"}},
+ "components":[{"bom-ref":"grp","name":"group","components":[{"bom-ref":"d","name":"deep","version":"2","purl":"pkg:npm/deep@2"}]}],
+ "vulnerabilities":[{"id":"CVE-2024-21","analysis":{"state":"not_affected"},"affects":[{"ref":"d"}]},
+                    {"id":"CVE-2024-22","analysis":{"state":"resolved"},"affects":[{"ref":"urn:cdx:x/1#deeper"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/nest-bom.json" "$VEXDIR/nest-vex.json" "$VEXDIR/nest-import.json"); irc=$?
+[ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[2,0,0]" ] \
+    && jq -e '[.statements[] | [.cve, .state, .purl, .pkg, .installed]]
+              == [["CVE-2024-21", "not_affected", "pkg:npm/deep@2", "deep", "2"], ["CVE-2024-22", "fixed", null, "deeper", "3"]]' \
+           "$VEXDIR/nest-import.json" >/dev/null \
+    && pass "import-vex applies a statement to a nested component, named in the VEX's own nested list or by the SBOM's bom-ref" \
+    || fail "nested VEX import (rc=$irc): $iv" "$(cat "$VEXDIR/nest-import.json" 2>/dev/null)"
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its
 # anchor comments (as the size-cap test above does) so this tracks the shipped
 # logic. Run in a subshell with the few names it reads.
