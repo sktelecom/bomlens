@@ -1215,6 +1215,32 @@ rsb_got=$(jq -r '[.checks[] | select(.id == "transitive" or .id == "bsi-dependen
     && pass "the BSI dependency rows read the edges of a received image SBOM as received" \
     || fail "the BSI dependency rows of a received image SBOM" "$rsb_got"
 
+# The same image SBOM as the image scan writes it (the root depends only on
+# the scanned image, the image on its packages): the graph row reaches every
+# package in IMAGE as it does in ANALYZE, and the transitive row counts the
+# same edges in both.
+jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", version: 1, serialNumber: "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+        metadata: {timestamp: "2026-01-01T00:00:00Z", authors: [{name: "Acme"}], tools: {components: [{type: "application", name: "t", version: "1"}]},
+                   component: {type: "container", name: "shop", version: "2.0", "bom-ref": "root", supplier: {name: "Acme", url: ["https://acme.example"]},
+                               licenses: [{license: {id: "Apache-2.0", acknowledgement: "concluded"}}]}},
+        components: [{type: "container", name: "alpine", version: "3.18", "bom-ref": "img", purl: "pkg:oci/alpine@sha256%3Aabc",
+                      properties: [{name: "bomlens:scan-target", value: "true"}]},
+                     {type: "library", name: "a", version: "1", "bom-ref": "a", purl: "pkg:apk/alpine/a@1", licenses: [{license: {id: "MIT"}}]},
+                     {type: "library", name: "b", version: "2", "bom-ref": "b", purl: "pkg:apk/alpine/b@2", licenses: [{license: {id: "MIT"}}]}],
+        compositions: [{aggregate: "incomplete"}],
+        dependencies: [{ref: "root", dependsOn: ["img"]}, {ref: "img", dependsOn: ["a", "b"]}, {ref: "a", dependsOn: ["b"]}, {ref: "b", dependsOn: []}]}' > "$WORK/rsi.json"
+for rsi_mode in IMAGE ANALYZE; do
+    MODE=$rsi_mode CONFORMANCE_PROFILE=bsi-tr-03183-2 bash "$LIB/validate-sbom.sh" "$WORK/rsi.json" "$WORK/rsi-$rsi_mode" X >/dev/null 2>&1
+done
+rsi_img=$(jq -r '.checks[] | select(.id == "bsi-dependency-graph") | "\(.status) \(.detail)"' "$WORK/rsi-IMAGE_conformance.json" 2>&1)
+rsi_ana=$(jq -r '.checks[] | select(.id == "bsi-dependency-graph") | "\(.status) \(.detail)"' "$WORK/rsi-ANALYZE_conformance.json" 2>&1)
+rsi_tr_img=$(jq -r '.checks[] | select(.id == "transitive") | "\(.status) \(.detail)"' "$WORK/rsi-IMAGE_conformance.json" 2>&1)
+rsi_tr_ana=$(jq -r '.checks[] | select(.id == "transitive") | "\(.status) \(.detail)"' "$WORK/rsi-ANALYZE_conformance.json" 2>&1)
+{ [ "${rsi_img%% *}" = pass ] && [ "${rsi_ana%% *}" = pass ] && [ "$rsi_tr_img" = "$rsi_tr_ana" ] \
+  && printf '%s' "$rsi_img" | grep -q '^pass 2/2 component(s) reached'; } \
+    && pass "an image scan's SBOM reaches every package from the root in the BSI graph row (the image itself is not counted), as when it is received" \
+    || fail "the BSI graph row of an image scan SBOM" "IMAGE: $rsi_img / ANALYZE: $rsi_ana / $rsi_tr_img / $rsi_tr_ana"
+
 # The forged container of rst.json is in that shape too: under --analyze it is
 # left out of the count only, and is still looked up as a malicious package.
 printf '%s\n' '{"_snapshot":"t","packages":{"pkg:npm/evilapp":"MAL-4"}}' > "$WORK/rst-mal.json"

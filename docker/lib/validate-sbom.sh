@@ -323,11 +323,19 @@ fi
 # mark (sp_marks_target in source-project.jq): in a received SBOM the marked
 # component is measured as any component.
 SCAN_TARGET_MARKS_TRUSTED=false
+SCAN_TARGET_DEP_EDGES=null
 case "${MODE:-}" in IMAGE|BINARY|FIRMWARE|MERGE) SCAN_TARGET_MARKS_TRUSTED=true ;; esac
 if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
               and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true"))' "$SBOM" >/dev/null 2>&1; then
     SCAN_TARGET_FREE=$(mktemp)
     trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
+    SCAN_TARGET_DEP_EDGES=$(jq '
+           def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
+                    and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
+           ([ .components[]? | select(tgt) | .["bom-ref"] // empty | strings ] | map({key: ., value: true}) | from_entries) as $gone
+           | def kept: type != "string" or ($gone[.] | not);
+           [ .dependencies[]? | objects | select(.ref | kept) | .dependsOn[]? | select(kept) ] | length' "$SBOM" 2>/dev/null) || SCAN_TARGET_DEP_EDGES=null
+    printf '%s' "$SCAN_TARGET_DEP_EDGES" | grep -Eq '^[0-9]+$' || SCAN_TARGET_DEP_EDGES=null
     if jq --arg root "$(jq -r '(.metadata | objects | .component | objects | .["bom-ref"]) // ""' "$SBOM" 2>/dev/null)" '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
@@ -335,9 +343,16 @@ if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type ==
            | def kept: type != "string" or ($gone[.] | not);
            .components |= map(select(tgt | not))
            | if (.dependencies | type) == "array" then
-               .dependencies |= [ .[] | if type == "object" then
+               # What the artifact depends on is linked from what depended on it,
+               # so the graph still reaches the components the scan found (the
+               # document the scanner wrote with the product root).
+               (reduce (.dependencies[]? | objects | select((.ref | type) == "string" and $gone[.ref])) as $e ({};
+                  .[$e.ref] = ((.[$e.ref] // []) + [ $e.dependsOn | arrays | .[] | strings ]))) as $below
+               | .dependencies |= [ .[] | if type == "object" then
                                     select(.ref | kept)
-                                    | (if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end)
+                                    | (if (.dependsOn | type) == "array"
+                                       then .dependsOn |= ([ .[] | if type == "string" and $gone[.] then ($below[.] // [])[] else . end ] | unique | map(select(kept)))
+                                       else . end)
                                     # The root entry that only named the artifact goes too.
                                     | select(($root != "" and .ref == $root and (.dependsOn | type) == "array"
                                               and (.dependsOn | length) == 0) | not)
@@ -354,6 +369,9 @@ fi
 # that writes the mark counts them: without the edges that only connect it
 # (the rule above). Every other row reads the edges as received.
 STRUCTURE_DEP_EDGES=null
+# The edges the set-aside copy adds to link the artifact's dependencies from
+# the root are not counted: the count is that of the scanner's document.
+[ -n "${SCAN_TARGET_FREE:-}" ] && [ "$SBOM" = "$SCAN_TARGET_FREE" ] && STRUCTURE_DEP_EDGES=$SCAN_TARGET_DEP_EDGES
 if [ "$STRUCTURE_TARGET_REFS" != '{}' ]; then
     if STRUCTURE_DEP_EDGES=$(jq --argjson gone "$STRUCTURE_TARGET_REFS" '
            def kept: type != "string" or ($gone[.] | not);
