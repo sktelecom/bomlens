@@ -2,7 +2,7 @@
   "project": "SpringBootDemo",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-30T23:23:57Z",
+  "generatedAt": "2026-12-31T05:35:12Z",
   "profile": "default",
   "untraceableComponents": 0,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-30T23:23:51Z",
+      "detail": "2026-12-31T05:35:06Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-30T23:23:51Z"
+      "detail_ko": "2026-12-31T05:35:06Z"
     },
     {
       "id": "tools",
@@ -1099,7 +1099,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-30T23:23:51Z",
+            "detail": "2026-12-31T05:35:06Z",
             "refs": [
               "Section 5.2.1"
             ]
