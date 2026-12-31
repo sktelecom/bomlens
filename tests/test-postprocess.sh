@@ -18623,6 +18623,31 @@ iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/dup-bom.json" "$VEXDIR/dup-vex.json" 
     && jq -e '[.statements[] | .cve] == ["CVE-2024-36"]' "$VEXDIR/dup-import2.json" >/dev/null \
     && pass "import-vex leaves out a statement on a bom-ref two different packages carry" \
     || fail "ambiguous bom-ref import (rc=$irc): $iv" "$(cat "$VEXDIR/dup-import2.json" 2>/dev/null)"
+# One package written two ways under one bom-ref (a nested copy without the
+# group, its purl with ?type=jar) is still one package: a statement on it applies.
+cat > "$VEXDIR/same-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0","bom-ref":"root"}},
+ "components":[{"type":"library","group":"org.x","name":"lib","version":"1.0","purl":"pkg:maven/org.x/lib@1.0","bom-ref":"pkg:maven/org.x/lib@1.0"},
+               {"type":"application","name":"layer","version":"1","bom-ref":"layer",
+                "components":[{"type":"library","name":"lib","version":"1.0","purl":"pkg:maven/org.x/lib@1.0?type=jar","bom-ref":"pkg:maven/org.x/lib@1.0"}]}]}
+JSON
+echo '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0"}},
+ "vulnerabilities":[{"id":"CVE-2024-41","analysis":{"state":"not_affected"},"affects":[{"ref":"pkg:maven/org.x/lib@1.0"}]}]}' > "$VEXDIR/same-vex.json"
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/same-bom.json" "$VEXDIR/same-vex.json" "$VEXDIR/same-import.json"); irc=$?
+[ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[1,0,0]" ] \
+    && jq -e '.statements == [{"cve":"CVE-2024-41","state":"not_affected","pkg":"org.x:lib","installed":"1.0","purl":"pkg:maven/org.x/lib@1.0"}]' "$VEXDIR/same-import.json" >/dev/null \
+    && pass "import-vex applies a statement to one package written two ways under one bom-ref (same purl, nested copy without group)" \
+    || fail "same-package bom-ref import (rc=$irc): $iv" "$(cat "$VEXDIR/same-import.json" 2>/dev/null)"
+# The components nested in the root are copied whole into the VEX metadata, so
+# a ref made up for a package that reuses a bom-ref does not take one of theirs.
+jq '.metadata.component.components = [{"type":"application","name":"module","version":"1","bom-ref":"pkg:npm/b@2"}]' \
+    "$VEXDIR/dup-bom.json" > "$VEXDIR/dup-mod-bom.json"
+echo '{"verdicts":[{"cve":"CVE-2024-32","state":"not_affected","purl":"pkg:npm/b@2"}]}' > "$VEXDIR/dup-mod-verdicts.json"
+ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/dup-mod-bom.json" "$VEXDIR/dup-mod-verdicts.json" "$VEXDIR/dup-mod-export.json"); erc=$?
+[ "$erc" = "0" ] && jq -e '[.components[] | [.["bom-ref"], .name]] == [["x#2", "b"]] and .vulnerabilities[0].affects == [{"ref": "x#2"}]' \
+        "$VEXDIR/dup-mod-export.json" >/dev/null \
+    && pass "a ref export-vex makes up does not equal a bom-ref nested in the root" \
+    || fail "made-up ref vs root module (rc=$erc): $ev" "$(cat "$VEXDIR/dup-mod-export.json" 2>/dev/null)"
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its
 # anchor comments (as the size-cap test above does) so this tracks the shipped
 # logic. Run in a subshell with the few names it reads.

@@ -204,7 +204,7 @@ def index_components(doc):
         ref = text(comp.get("bom-ref"))
         if ref:
             held = by_ref.setdefault(ref, comp)
-            if held is not comp and held is not root and comp is not root and identity_key(held) != identity_key(comp):
+            if held is not comp and held is not root and comp is not root and not same_package(held, comp):
                 # Two packages written with one bom-ref: a statement naming
                 # it cannot say which one it means.
                 ambiguous.add(ref)
@@ -224,10 +224,17 @@ def index_components(doc):
     return by_ref, by_purl, by_nv, ambiguous
 
 
-def identity_key(comp):
-    """What tells two components apart when they carry the same bom-ref."""
-    return (norm_purl(comp.get("purl")), text(comp.get("group")).lower(),
-            text(comp.get("name")).lower(), text(comp.get("version")))
+def same_package(a, b):
+    """Whether two components that carry one bom-ref are the same package: by
+    normalized purl (qualifiers and subpath dropped) when both have one, else
+    by group, name and version. One package written two ways (a nested copy
+    without the group, or with ?type=jar) is still one package."""
+    pa, pb = norm_purl(a.get("purl")), norm_purl(b.get("purl"))
+    if pa and pb:
+        return pa == pb
+    def gnv(c):
+        return (text(c.get("group")).lower(), text(c.get("name")).lower(), text(c.get("version")))
+    return gnv(a) == gnv(b)
 
 
 def ref_key(ref):

@@ -175,24 +175,36 @@ def embedded(comp):
     return out
 
 
-def identity_of(comp):
-    """What tells two components apart when they carry the same bom-ref."""
-    return (norm_purl(comp.get("purl")), (comp.get("group") or "").lower(),
-            (comp.get("name") or "").lower(), comp.get("version") or "")
+def same_package(a, b):
+    """Whether two components that carry one bom-ref are the same package: by
+    normalized purl (qualifiers and subpath dropped) when both have one, else
+    by group, name and version. One package written two ways (a nested copy
+    without the group, or with ?type=jar) is still one package."""
+    pa, pb = norm_purl(a.get("purl")), norm_purl(b.get("purl"))
+    if pa and pb:
+        return pa == pb
+    def gnv(c):
+        return ((c.get("group") or "").lower(), (c.get("name") or "").lower(), c.get("version") or "")
+    return gnv(a) == gnv(b)
 
 
 def ref_owners(bom):
     """The component each ref of the SBOM names: its bom-ref, else its purl,
     taken by the first component that writes it, in the order the index reads
-    them (top level, then the root, then what is nested)."""
+    them (top level, then the root, then what is nested), then the root's own
+    nested components."""
     listed = bom.get("components")
     comps = [c for c in listed if isinstance(c, dict)] if isinstance(listed, list) else []
     nested = nested_components(comps)
     root = (bom.get("metadata") or {}).get("component")
     if isinstance(root, dict):
         comps.append(root)
+    # What is nested in the root is copied whole into this document's metadata,
+    # so its bom-refs are taken too, after every component the index reads: a
+    # ref made up here never equals one of them.
+    in_root = nested_components([root]) if isinstance(root, dict) else []
     owners = {}
-    for comp in comps + nested:
+    for comp in comps + nested + in_root:
         ref = comp.get("bom-ref") or comp.get("purl")
         if isinstance(ref, str) and ref:
             owners.setdefault(ref, comp)
@@ -207,11 +219,11 @@ def ref_for(comp, root, root_ref, owners, minted):
     purl when it is free, else the ref with a #2, #3... suffix, so the
     statement names this package and nothing else."""
     ref = comp.get("bom-ref") or comp.get("purl")
-    if comp is root or (ref == root_ref and identity_of(comp) == identity_of(root)):
+    if comp is root or (ref == root_ref and same_package(comp, root)):
         # The root, or a copy of it in components[]: the product itself.
         return root_ref
     owner = owners.get(ref)
-    if ref != root_ref and owner is not None and identity_of(owner) == identity_of(comp):
+    if ref != root_ref and owner is not None and same_package(owner, comp):
         return ref
     purl = comp.get("purl")
     if purl and purl not in owners and purl not in minted:
