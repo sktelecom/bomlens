@@ -36,6 +36,28 @@ MD="${OUT_PREFIX}_risk-report.md"
 HTML="${OUT_PREFIX}_risk-report.html"
 GEN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
+BOM="${OUT_PREFIX}_bom.json"
+LIB_DIR="$(cd "$(dirname "$0")" && pwd)"
+# A value of a received document without the CycloneDX shape (a properties,
+# licenses, hashes or externalReferences value that is not a list of objects, an
+# entry of components[] that is not an object, and so on) is read as missing
+# (received-shape.jq), so one malformed component does not fail a count. The
+# SBOM itself is not changed; normalize-sbom.sh has already cleaned it in a
+# scan, and this copy covers a run where that step did not finish.
+SHAPE_FREE=""
+SHAPE_DEF="$(cat "$LIB_DIR/received-shape.jq" 2>/dev/null)
+"
+if [ -f "$BOM" ] && [ -f "$LIB_DIR/received-shape.jq" ] && jq -e "$SHAPE_DEF"'. != shape_view' "$BOM" >/dev/null 2>&1; then
+    SHAPE_FREE="$(mktemp)"
+    trap 'rm -f "${SHAPE_FREE:-}"' EXIT
+    if jq "$SHAPE_DEF"'shape_view' "$BOM" > "$SHAPE_FREE" 2>/dev/null; then
+        echo "[risk] WARN: $(jq -r "$SHAPE_DEF"'shape_note' "$BOM" 2>/dev/null)" >&2
+        BOM="$SHAPE_FREE"
+    else
+        rm -f "$SHAPE_FREE"; SHAPE_FREE=""
+    fi
+fi
+
 # Recommended remediation deadlines (Critical / High).
 CRIT_DAYS=7
 HIGH_DAYS=30
@@ -116,20 +138,20 @@ fi
 # Python environment (bomlens:python-environment) or the lock file npm or pnpm
 # wrote at install at the scan root (bomlens:node-lock-source).
 UNPINNED=0
-if [ -f "${OUT_PREFIX}_bom.json" ] && jq -e '([(.metadata | objects | .component | objects | .properties[]?)
+if [ -f "$BOM" ] && jq -e '([(.metadata | objects | .component | objects | .properties[]?)
         | select(.name == "bomlens:source:versionPinning" and .value == "unpinned")] | length > 0)
         and ([(.metadata | objects | .properties[]?) | select(.name == "bomlens:python-environment"
               or (.name == "bomlens:node-lock-source"
                   and (.value == "node_modules/.package-lock.json" or .value == "node_modules/.pnpm/lock.yaml")))]
              | length == 0)' \
-        "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
+        "$BOM" >/dev/null 2>&1; then
     UNPINNED=1
 fi
 PRESENCE_ONLY=0
-if [ -f "${OUT_PREFIX}_bom.json" ] && jq empty "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
+if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
     PRESENCE_ONLY=$(jq '[.components[]? | objects | select(any(.properties[]?;
         .name == "bomlens:evidenceGrade" and .value == "presence-only"))] | length' \
-        "${OUT_PREFIX}_bom.json" 2>/dev/null || echo 0)
+        "$BOM" 2>/dev/null || echo 0)
 fi
 
 # Firmware analysis scope (scan-firmware.sh stamps bomlens:firmware:* from the
@@ -141,11 +163,11 @@ fi
 # no section rather than a reassuring blank.
 FW_SCOPE=false; FW_UNKNOWN_PCT=0; FW_UNKNOWN_BYTES=0
 FW_FAILED=0; FW_FAILED_FORMATS=""; FW_MISSING=""; FW_ENCRYPTED=0
-if [ "$SCAN_MODE" = "FIRMWARE" ] && [ -f "${OUT_PREFIX}_bom.json" ] \
-   && jq empty "${OUT_PREFIX}_bom.json" >/dev/null 2>&1; then
+if [ "$SCAN_MODE" = "FIRMWARE" ] && [ -f "$BOM" ] \
+   && jq empty "$BOM" >/dev/null 2>&1; then
     fw_prop() { jq -r --arg n "bomlens:firmware:$1" \
         '[(.metadata | objects | .component | objects | .properties[]?) | select(.name == $n) | .value][0] // ""' \
-        "${OUT_PREFIX}_bom.json" 2>/dev/null; }
+        "$BOM" 2>/dev/null; }
     # Values are interpolated into Markdown and HTML, so keep only the characters
     # a number, a handler name or a tool name can contain: a number that is not
     # plainly one is dropped, not repaired into a plausible one.
@@ -205,8 +227,6 @@ fi
 # agree with the bomlens:licenseClass properties and the UI badges — even for
 # an SBOM that predates the property. Skipped when no BOM artifact exists.
 # --------------------------------------------------------
-BOM="${OUT_PREFIX}_bom.json"
-LIB_DIR="$(cd "$(dirname "$0")" && pwd)"
 # Shared look of the HTML reports (design tokens, print rules, time format).
 if [ ! -f "$LIB_DIR/report-common.sh" ]; then
     echo "[risk] report-common.sh not found next to $0; the image is incomplete. Fix: rebuild the scanner image." >&2

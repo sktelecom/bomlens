@@ -57,6 +57,26 @@ fi
 TXT="${OUT_PREFIX}_NOTICE.txt"
 HTML="${OUT_PREFIX}_NOTICE.html"
 
+# A value of a received document without the CycloneDX shape (a properties,
+# licenses, hashes or externalReferences value that is not a list of objects, an
+# entry of components[] that is not an object, and so on) is read as missing
+# (received-shape.jq), so one malformed component does not fail a count. The
+# SBOM itself is not changed; normalize-sbom.sh has already cleaned it in a
+# scan, and this copy covers a run where that step did not finish.
+SHAPE_FREE=""
+SHAPE_DEF="$(cat "$SCRIPT_DIR/received-shape.jq" 2>/dev/null)
+"
+if [ -f "$SCRIPT_DIR/received-shape.jq" ] && jq -e "$SHAPE_DEF"'. != shape_view' "$SBOM" >/dev/null 2>&1; then
+    SHAPE_FREE="$(mktemp)"
+    trap 'rm -f "${SHAPE_FREE:-}"' EXIT
+    if jq "$SHAPE_DEF"'shape_view' "$SBOM" > "$SHAPE_FREE" 2>/dev/null; then
+        echo "[notice] WARN: $(jq -r "$SHAPE_DEF"'shape_note' "$SBOM" 2>/dev/null)" >&2
+        SBOM="$SHAPE_FREE"
+    else
+        rm -f "$SHAPE_FREE"; SHAPE_FREE=""
+    fi
+fi
+
 # Whether the result can be read as complete (assess-completeness.sh).
 report_completeness_load "$SBOM" "$OUT_PREFIX"
 INCOMPLETE=false
