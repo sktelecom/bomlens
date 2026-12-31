@@ -1540,13 +1540,24 @@ if [ "$UI_MODE" = "true" ]; then
     # Open the browser once the server answers (the first start can take about a
     # minute while the image is extracted). Without curl or wget, fall back to a
     # fixed short wait. After 120 s with no answer the browser is left alone.
+    # When the server answered, "ready" is written to UI_READY_FILE: a container
+    # that ends with a stop signal after that was stopped, not a failed start.
+    UI_READY_FILE="$(mktemp "${TMPDIR:-/tmp}/bomlens-ui-ready.XXXXXX" 2>/dev/null)" || UI_READY_FILE=""
+    UI_POLL_PID=""
+    trap 'if [ -n "$UI_POLL_PID" ]; then kill "$UI_POLL_PID" 2>/dev/null || true; fi; if [ -n "$UI_READY_FILE" ]; then rm -f "$UI_READY_FILE"; fi' EXIT
     (
         UI_URL="http://localhost:${UI_PORT}"
+        ui_open() {
+            (command -v open >/dev/null 2>&1 && open "$UI_URL") \
+                || (command -v xdg-open >/dev/null 2>&1 && xdg-open "$UI_URL")
+        }
         ui_ready() {
             if command -v curl >/dev/null 2>&1; then curl -fs -o /dev/null --max-time 2 "$UI_URL"
-            elif command -v wget >/dev/null 2>&1; then wget -q -O /dev/null -T 2 "$UI_URL"
-            else sleep 2; return 0; fi
+            else wget -q -O /dev/null -T 2 "$UI_URL"; fi
         }
+        if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+            sleep 2; ui_open; exit 0
+        fi
         n=0
         until ui_ready; do
             n=$((n+1))
@@ -1556,9 +1567,10 @@ if [ "$UI_MODE" = "true" ]; then
             fi
             sleep 1
         done
-        (command -v open >/dev/null 2>&1 && open "$UI_URL") \
-            || (command -v xdg-open >/dev/null 2>&1 && xdg-open "$UI_URL")
+        [ -z "$UI_READY_FILE" ] || echo ready > "$UI_READY_FILE"
+        ui_open
     ) 2>/dev/null &
+    UI_POLL_PID=$!
     # -it only when attached to a terminal: docker refuses -t without one
     # (CI, pipes), and Ctrl+C passthrough is moot there anyway.
     TTY_FLAGS=()
@@ -1629,14 +1641,31 @@ if [ "$UI_MODE" = "true" ]; then
         UI_INDEX_FLAGS=(-v "$(hostpath "$_idx"):/vendored-in/versions.sqlite3:ro" -e SCANOSS_VERSION_INDEX=/vendored-in/versions.sqlite3)
     fi
     ensure_image_fresh "$POSTPROCESS_IMAGE"
-    exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
+    # Not exec: the exit code is read below. Ctrl+C reaches docker run, which
+    # passes it on to the container; the trap only keeps this shell waiting.
+    trap ':' INT
+    UI_RC=0
+    "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
         -v "$(hostpath "$UI_BASE")":/src -v "$(hostpath "$UI_OUT")":/host-output \
         "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${ORIGIN_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
         "${UI_GUARD_FLAGS[@]}" "${UI_IMAGE_FLAGS[@]}" "${UI_CA_FLAGS[@]}" "${UI_ANDROID_FLAGS[@]}" "${UI_INDEX_FLAGS[@]}" \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -e MODE=UI -e UI_PORT=8080 -e BOMLENS_HOST_UI_PORT="$UI_PORT" -e SBOM_UI_HOST_DIR="$(hostpath "$UI_BASE")" -e SBOM_UI_OUTPUT_HOST_DIR="$(hostpath "$UI_OUT")" \
         -e SBOM_UI_SCAN_ROOTS="$SCAN_ROOTS" -e EXTERNAL_LOOKUP="$EXTERNAL_LOOKUP" \
-        "$POSTPROCESS_IMAGE"
+        "$POSTPROCESS_IMAGE" || UI_RC=$?
+    trap - INT
+    UI_WAS_READY="false"
+    if [ -n "$UI_READY_FILE" ] && [ -s "$UI_READY_FILE" ]; then UI_WAS_READY="true"; fi
+    # 130 is Ctrl+C, 143 is SIGTERM and 137 is the SIGKILL docker stop sends
+    # when the server does not end on SIGTERM. After the UI answered, each of
+    # these is a normal stop. Bash and bomlens-ui.bat decide the same way.
+    case "$UI_RC" in
+        0) echo "BomLens has stopped."; exit 0 ;;
+        130|137|143)
+            if [ "$UI_WAS_READY" = "true" ]; then echo "BomLens has stopped."; exit 0; fi ;;
+    esac
+    log_error "The UI container did not start correctly (exit code: $UI_RC)."
+    exit "$UI_RC"
 fi
 [ "${#UI_MOUNTS[@]}" -eq 0 ] || { log_error "--mount requires --ui."; exit 1; }
 

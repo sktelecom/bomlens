@@ -183,12 +183,21 @@ REM Open the browser shortly after the server comes up. The port was verified
 REM free above, so the bind below is very likely to succeed.
 REM Wait until the server answers (the first start can take about a minute),
 REM for up to 120 s. Without curl.exe, fall back to a fixed 4 s wait.
+REM When the server answered, "ready" is written to READY_FILE: a container that
+REM ends with a stop signal after that was stopped, not a failed start. Same as
+REM bomlens.sh --ui.
+call :ready_file
 where curl.exe >nul 2>&1
-if errorlevel 1 (
-    start "" cmd /c "timeout /t 4 >nul & start http://localhost:%UI_PORT%"
-) else (
-    start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (start http://localhost:%UI_PORT% & exit) || timeout /t 1 >nul)"
-)
+if errorlevel 1 goto :open_fixed
+if defined READY_FILE goto :open_mark
+start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (start http://localhost:%UI_PORT% & exit) || timeout /t 1 >nul)"
+goto :open_done
+:open_mark
+start "" cmd /c "for /l %%i in (1,1,120) do @(curl.exe -fs -o nul --max-time 2 http://localhost:%UI_PORT% && (echo ready>%READY_FILE%& start http://localhost:%UI_PORT% & exit) || timeout /t 1 >nul)"
+goto :open_done
+:open_fixed
+start "" cmd /c "timeout /t 4 >nul & start http://localhost:%UI_PORT%"
+:open_done
 
 docker run --rm -it ^
     -p %UI_BIND_ADDRESS%:%UI_PORT%:8080 ^
@@ -216,12 +225,24 @@ docker run --rm -it ^
     "%DOCKER_IMAGE%"
 set "RC=%ERRORLEVEL%"
 
+REM 130 is Ctrl+C, 143 is SIGTERM and 137 is the SIGKILL docker stop sends when
+REM the server does not end on SIGTERM. After the UI answered, each of these is
+REM a normal stop, so it is not reported as a failed start.
+set "STOP_OK="
+if "%RC%"=="0" set "STOP_OK=1"
+set "UI_WAS_READY="
+if defined READY_FILE if exist "%READY_FILE%" set "UI_WAS_READY=1"
+if defined UI_WAS_READY if "%RC%"=="130" set "STOP_OK=1"
+if defined UI_WAS_READY if "%RC%"=="137" set "STOP_OK=1"
+if defined UI_WAS_READY if "%RC%"=="143" set "STOP_OK=1"
+if defined STOP_OK set "RC=0"
+
 REM Always report and hold the window. Without this, a bind failure or a
 REM container crash closed the console instantly and left no clue at all.
 echo.
-if not "%RC%"=="0" call :say M_RUN_FAILED
+if not defined STOP_OK call :say M_RUN_FAILED
 call :say M_STOPPED
-echo   exit code: %RC%
+if not defined STOP_OK echo   exit code: %RC%
 call :say M_PRESS
 pause >nul
 call :cleanup
@@ -308,9 +329,34 @@ REM this routine: `echo %VAR%` re-parses "&", "|" and ">" out of the message and
 REM would run them as commands (a message containing "&" hangs the script), while
 REM turning delayed expansion on globally would corrupt paths containing "!".
 REM Cost of this trade: message strings must not contain "!".
-REM Remove the reserved-range snapshot written by :cache_ranges.
+REM Remove the reserved-range snapshot written by :cache_ranges and the ready
+REM marker written by the browser helper.
 :cleanup
 if defined RANGE_FILE del "%RANGE_FILE%" >nul 2>&1
+if defined READY_FILE del "%READY_FILE%" >nul 2>&1
+goto :eof
+
+REM Pick the ready marker path. It is written from inside a quoted cmd /c line,
+REM where it cannot be quoted itself, so the short (8.3) form of TEMP is used and
+REM a path that still has a space or a cmd metacharacter is not used at all. The
+REM launcher then reports every non-zero exit code as before.
+:ready_file
+set "READY_FILE="
+if not defined TEMP goto :eof
+for %%T in ("%TEMP%") do set "READY_FILE=%%~sT\bomlens-ui-ready-%RANDOM%%RANDOM%.txt"
+if not "%READY_FILE: =%"=="%READY_FILE%" set "READY_FILE="
+if not defined READY_FILE goto :eof
+if not "%READY_FILE:(=%"=="%READY_FILE%" set "READY_FILE="
+if not defined READY_FILE goto :eof
+if not "%READY_FILE:)=%"=="%READY_FILE%" set "READY_FILE="
+if not defined READY_FILE goto :eof
+if not "%READY_FILE:&=%"=="%READY_FILE%" set "READY_FILE="
+if not defined READY_FILE goto :eof
+if not "%READY_FILE:^=%"=="%READY_FILE%" set "READY_FILE="
+if not defined READY_FILE goto :eof
+if not "%READY_FILE:!=%"=="%READY_FILE%" set "READY_FILE="
+if not defined READY_FILE goto :eof
+if exist "%READY_FILE%" del "%READY_FILE%" >nul 2>&1
 goto :eof
 
 :say

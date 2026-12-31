@@ -247,6 +247,22 @@ case "${1:-}" in
         done
         exit 1 ;;
     esac
+    # DOCKER_STUB_UI_EXIT: the web UI container (MODE=UI) ends with this exit
+    # code. With DOCKER_STUB_UI_READY=1 it first serves: the curl stub in
+    # $UI_CURL_BIN answers while "$log.ui-serving" exists, and the container
+    # ends only after the launcher's readiness check got that answer.
+    if [ -n "${DOCKER_STUB_UI_EXIT:-}" ]; then
+      case "$*" in
+        *"MODE=UI"*)
+          if [ "${DOCKER_STUB_UI_READY:-0}" = 1 ]; then
+            : > "$log.ui-serving"
+            for _i in $(seq 1 50); do [ -f "$log.ui-answered" ] && break; sleep 0.2; done
+            sleep 1
+            rm -f "$log.ui-serving"
+          fi
+          exit "$DOCKER_STUB_UI_EXIT" ;;
+      esac
+    fi
     # DOCKER_STUB_RUN_OUTPUT: what a container prints (its log), verbatim.
     [ -z "${DOCKER_STUB_RUN_OUTPUT:-}" ] || printf '%s\n' "$DOCKER_STUB_RUN_OUTPUT"
     # Drop the SBOM where the real container would: the host dir bind-mounted to
@@ -388,6 +404,16 @@ for opener in open xdg-open; do
   chmod +x "$BIN/$opener"
 done
 export PATH="$BIN:$PATH"
+# A curl for the --ui readiness check, put on PATH only by the cases that use
+# it: it answers while the stubbed UI container serves (DOCKER_STUB_UI_READY).
+UI_CURL_BIN="$WORK/uibin"; mkdir -p "$UI_CURL_BIN"
+cat > "$UI_CURL_BIN/curl" <<'CURL'
+#!/bin/sh
+[ -f "${DOCKER_STUB_LOG:-/nonexistent}.ui-serving" ] || exit 7
+: > "$DOCKER_STUB_LOG.ui-answered"
+exit 0
+CURL
+chmod +x "$UI_CURL_BIN/curl"
 
 # Run bomlens.sh in $dir with a fresh docker log. Sets globals OUT, LOG, RC.
 N=0
@@ -609,13 +635,29 @@ done
 # A host override of the scan-cancel grace period reaches the web UI
 # container: server.py (which runs inside it) reads BOMLENS_CANCEL_GRACE
 # itself, so a value set only on the host would otherwise never be seen
-# there. --ui execs docker run in place of this process, so scan_in's own
-# subshell IS that docker run (stubbed) — nothing further to await.
+# there. --ui waits for docker run (stubbed) and exits with it, so there is
+# nothing further to await.
 d="$(new_proj uicancelgrace)"
 BOMLENS_CANCEL_GRACE=45 scan_in "$d" --ui --output-dir "$d"
 in_log "-e BOMLENS_CANCEL_GRACE" \
   && pass "BOMLENS_CANCEL_GRACE passed to the web UI container" \
   || { fail "BOMLENS_CANCEL_GRACE passed to the web UI container" "rc=$RC"; show; }
+
+# A web UI stopped from outside after it answered (docker stop ends it with
+# 137, SIGTERM with 143) is a normal stop, not a failed start. A container that
+# ends before the UI answered still reports the failure and its exit code.
+for _ui_rc in 137 143; do
+  d="$(new_proj "uistop$_ui_rc")"
+  PATH="$UI_CURL_BIN:$PATH" UI_PORT=18097 DOCKER_STUB_UI_EXIT=$_ui_rc DOCKER_STUB_UI_READY=1 scan_in "$d" --ui --output-dir "$d"
+  { [ "$RC" -eq 0 ] && in_out "BomLens has stopped." && ! in_out "did not start correctly"; } \
+    && pass "--ui: exit $_ui_rc after the UI answered is reported as a stop, exit 0" \
+    || { fail "--ui: exit $_ui_rc after the UI answered is reported as a stop, exit 0" "rc=$RC"; show; }
+done
+d="$(new_proj uistopearly)"
+PATH="$UI_CURL_BIN:$PATH" UI_PORT=18097 DOCKER_STUB_UI_EXIT=137 scan_in "$d" --ui --output-dir "$d"
+{ [ "$RC" -eq 137 ] && in_out "did not start correctly (exit code: 137)" && ! in_out "BomLens has stopped."; } \
+  && pass "--ui: exit 137 before the UI answered is reported as a failed start" \
+  || { fail "--ui: exit 137 before the UI answered is reported as a failed start" "rc=$RC"; show; }
 
 # --reachability is a per-scan option of the UI (its new-scan form), so with
 # --ui it is accepted and left to that form, like --deep-license.
@@ -2797,6 +2839,17 @@ if [ -f "$UI_BAT" ]; then
   for n in CDXGEN_IMAGE_PREFIX CDXGEN_JAVA_IMAGE SBOM_PULL BOMLENS_OS_LICENSES BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES; do
     grep -q -- "-e $n ^" "$UI_BAT" && pass "bomlens-ui.bat passes $n to the UI container by name" || fail "bomlens-ui.bat does not pass $n"
   done
+  # A stop after the UI answered (130, 137, 143) is not reported as a failed
+  # start, the same rule as bomlens.sh --ui (the run itself is checked in
+  # test-bat-contract.ps1).
+  { grep -qF '&& (echo ready>%READY_FILE%& start http://localhost:%UI_PORT% & exit)' "$UI_BAT" \
+    && grep -qF 'if defined READY_FILE if exist "%READY_FILE%" set "UI_WAS_READY=1"' "$UI_BAT" \
+    && grep -qF 'if defined UI_WAS_READY if "%RC%"=="130" set "STOP_OK=1"' "$UI_BAT" \
+    && grep -qF 'if defined UI_WAS_READY if "%RC%"=="137" set "STOP_OK=1"' "$UI_BAT" \
+    && grep -qF 'if defined UI_WAS_READY if "%RC%"=="143" set "STOP_OK=1"' "$UI_BAT" \
+    && grep -qF 'if not defined STOP_OK call :say M_RUN_FAILED' "$UI_BAT"; } \
+    && pass "bomlens-ui.bat reports a stop after the UI answered as a stop, not a failed start" \
+    || fail "bomlens-ui.bat stop after ready"
 fi
 if [ -f "$SCAN_BAT" ]; then
   grep -q "bomlens.sh" "$SCAN_BAT"     && pass "bomlens.bat delegates to bomlens.sh" || fail "bomlens.bat delegates to bomlens.sh"

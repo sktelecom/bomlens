@@ -100,6 +100,43 @@ class DockerStub {
                     "\",\"version\":\"" + pv + "\"}},\"components\":[]}\n");
             } catch (Exception) { }
         }
+        // DOCKER_STUB_UI_EXIT: 웹 UI 컨테이너(MODE=UI)가 이 종료 코드로 끝난다.
+        // DOCKER_STUB_UI_SERVE_SEC 초 동안은 -p 의 호스트 포트에서 HTTP 200 으로 답해
+        // 런처의 준비 확인(curl.exe)이 성공한 뒤에 끝나는 경우를 흉내 낸다.
+        string uiExit = Environment.GetEnvironmentVariable("DOCKER_STUB_UI_EXIT");
+        if (args.Length > 0 && args[0] == "run" && !string.IsNullOrEmpty(uiExit) && string.Join(" ", args).Contains("MODE=UI")) {
+            int serveSec = 0;
+            int.TryParse(Environment.GetEnvironmentVariable("DOCKER_STUB_UI_SERVE_SEC"), out serveSec);
+            int port = 0;
+            string prevArg = null;
+            foreach (string a in args) {
+                if (prevArg == "-p") {
+                    string[] parts = a.Split(':');
+                    if (parts.Length >= 3) int.TryParse(parts[parts.Length - 2], out port);
+                }
+                prevArg = a;
+            }
+            if (serveSec > 0 && port > 0) {
+                System.Net.Sockets.TcpListener listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
+                listener.Start();
+                DateTime end = DateTime.Now.AddSeconds(serveSec);
+                byte[] reply = System.Text.Encoding.ASCII.GetBytes("HTTP/1.0 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                while (DateTime.Now < end) {
+                    if (!listener.Pending()) { System.Threading.Thread.Sleep(100); continue; }
+                    using (System.Net.Sockets.TcpClient client = listener.AcceptTcpClient()) {
+                        System.Net.Sockets.NetworkStream ns = client.GetStream();
+                        ns.ReadTimeout = 2000;
+                        byte[] buf = new byte[4096];
+                        try { ns.Read(buf, 0, buf.Length); ns.Write(reply, 0, reply.Length); }
+                        catch (IOException) { }
+                    }
+                }
+                listener.Stop();
+            }
+            int code = 0;
+            int.TryParse(uiExit, out code);
+            return code;
+        }
         return 0;
     }
 }
@@ -254,6 +291,40 @@ try {
         }
     } finally {
         Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE -ErrorAction SilentlyContinue
+    }
+
+    # -----------------------------------------------------------------------
+    # 3c) bomlens-ui.bat : UI 가 답한 뒤 docker stop(137) 으로 끝나면 정상 중지,
+    #     답하기 전에 137 로 끝나면 시작 실패 안내와 종료 코드를 유지한다.
+    #     (bomlens.sh --ui 와 같은 규칙, tests/test-windows.sh 가 bash 쪽을 본다)
+    # -----------------------------------------------------------------------
+    Section '3c. bomlens-ui.bat (중지와 시작 실패 구분)'
+    $env:SBOM_OUTPUT_DIR = Join-Path $script:Work 'ui-stop-out'
+    $env:UI_PORT = '18099'
+    $env:SBOM_SCANNER_IMAGE = 'ghcr.io/example/stub-image:test'
+    $env:SBOM_LANG = 'en'
+    $env:DOCKER_STUB_UI_EXIT = '137'
+    try {
+        if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+            Skip 'curl.exe 가 없어 준비 확인 뒤 중지 경우는 건너뜁니다.'
+        } else {
+            $env:DOCKER_STUB_UI_SERVE_SEC = '10'
+            $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
+            Remove-Item Env:DOCKER_STUB_UI_SERVE_SEC -ErrorAction SilentlyContinue
+            if ($r.ExitCode -eq 0 -and $r.Output -match 'BomLens has stopped' -and $r.Output -notmatch 'did not start correctly') {
+                Pass 'UI 가 답한 뒤 137 로 끝나면 중지로 안내하고 0 으로 끝납니다.'
+            } else {
+                Failed "UI 가 답한 뒤 중지가 시작 실패로 보고됩니다 (exit=$($r.ExitCode)):`n$($r.Output)"
+            }
+        }
+        $r = Invoke-Bat -Bat (Join-Path $script:RepoRoot 'scripts\bomlens-ui.bat')
+        if ($r.ExitCode -eq 137 -and $r.Output -match 'did not start correctly' -and $r.Output -match 'exit code: 137') {
+            Pass 'UI 가 답하기 전에 137 로 끝나면 시작 실패 안내와 종료 코드 137 을 유지합니다.'
+        } else {
+            Failed "UI 가 답하기 전 137 종료가 시작 실패로 보고되지 않습니다 (exit=$($r.ExitCode)):`n$($r.Output)"
+        }
+    } finally {
+        Remove-Item Env:SBOM_OUTPUT_DIR, Env:UI_PORT, Env:SBOM_SCANNER_IMAGE, Env:SBOM_LANG, Env:DOCKER_STUB_UI_EXIT, Env:DOCKER_STUB_UI_SERVE_SEC -ErrorAction SilentlyContinue
     }
 
     # -----------------------------------------------------------------------
