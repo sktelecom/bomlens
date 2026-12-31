@@ -584,7 +584,19 @@ esac
 # cdx:license:* properties describing the unidentified state are dropped, same
 # as the name-alias promotion drops them.
 NORMALIZE_DEF="$(cat "$SCRIPT_DIR/spdx-normalize.jq")"
-LICENSE_FIX='(.components) |= (if type=="array" then map(
+# The license steps below (LICENSE_FIX, LICENSE_CLASS_FIX, LICENSE_CONFLICT_FIX)
+# read every component at any depth: a component nested under another one (a
+# received SBOM, a merge, a container or firmware layer) has its license
+# normalized, classified and judged like a top-level one, as enrich-cpe.sh and
+# enrich-malicious.sh walk components. Only an array .components is descended
+# into, and a non-object entry is left as it is.
+EACH_COMPONENT_DEF='def each_component_any_depth(f):
+    if type == "array"
+    then map(if type != "object" then .
+             else (f | if (.components | type) == "array" then .components |= each_component_any_depth(f) else . end)
+             end)
+    else . end;'
+LICENSE_FIX='(.components) |= each_component_any_depth(
   if (.licenses|type)=="array" then
     .licenses |= map(
       if (has("expression") and (.expression|type)=="string") then
@@ -609,7 +621,7 @@ LICENSE_FIX='(.components) |= (if type=="array" then map(
       else . end
     )
   else . end
-) else . end)'
+)'
 
 # Tag components whose declared license needs human review (AI behavioral-use /
 # non-commercial / no-derivatives, or a proprietary or commercial license) with a bomlens:licenseReview property, so the web UI can badge
@@ -638,10 +650,10 @@ LICENSE_REVIEW_FIX='(.components) |= (if type=="array" then map(
 # Any previous bomlens:licenseClass is replaced and the property is appended
 # at a fixed position, so re-runs and --byte-stable output stay byte-identical.
 # Orthogonal to bomlens:licenseReview: a component can carry both.
-LICENSE_CLASS_FIX='(.components) |= (if type=="array" then map(
+LICENSE_CLASS_FIX='(.components) |= each_component_any_depth(
   .properties = (((.properties // []) | map(select(.name != "bomlens:licenseClass")))
     + [{name:"bomlens:licenseClass", value: component_license_class}])
-) else . end)'
+)'
 
 # In an iOS project (Swift Package Manager or CocoaPods components present) the
 # gems a Gemfile.lock lists are the build tooling (fastlane, cocoapods, xcodeproj
@@ -668,10 +680,8 @@ BUILD_TOOL_FIX='(([ (.components // [])[] | (.purl // "") | select(test("^pkg:(s
 # a documentation aid, not a legal determination.
 # Properties are replaced and appended at a fixed position so re-runs and
 # --byte-stable output stay byte-identical.
-# Components nested in another component (a received SBOM, a merge, a container
-# or firmware layer) are stamped too, at any depth, as enrich-cpe.sh and
-# enrich-malicious.sh walk them: only an array .components is descended into,
-# and a non-object entry is left as it is.
+# Components nested in another component are stamped too, at any depth
+# (each_component_any_depth above).
 COMPAT_FILE="$SCRIPT_DIR/license-compat.json"
 if [ -f "$COMPAT_FILE" ]; then
     COMPAT_JSON="$(cat "$COMPAT_FILE")"
@@ -679,16 +689,10 @@ else
     COMPAT_JSON='{}'
 fi
 LICENSE_CONFLICT_FIX='(
-  def each_conflict_component(f):
-    if type == "array"
-    then map(if type != "object" then .
-             else (f | if (.components | type) == "array" then .components |= each_conflict_component(f) else . end)
-             end)
-    else . end;
   ([ (.metadata.component.licenses // [])[]
      | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // "") as $outbound
   | if $outbound == "" or ($compat.matrix == null) then .
-    else (.components) |= each_conflict_component(
+    else (.components) |= each_component_any_depth(
       (component_license_conflict($outbound; $compat)) as $c
       | .properties = (((.properties // [])
           | map(select(.name != "bomlens:licenseConflict" and .name != "bomlens:licenseConflict:why")))
@@ -708,6 +712,7 @@ if [ "$MODE" = "--stable" ]; then
         ${LICENSE_FLAGS_DEF}
         ${NORMALIZE_DEF}
         ${SHAPE_DEF}
+        ${EACH_COMPONENT_DEF}
         shape_view
         | ${NULL_FIX}
         | ${URL_CRED_FIX}
@@ -741,7 +746,7 @@ if [ "$MODE" = "--stable" ]; then
         | del(.serialNumber)
     " "$SBOM" > "$TMP"
 else
-    jq -S --argjson vmap "$VMAP_JSON" --argjson compat "$COMPAT_JSON" "${LICENSE_FLAGS_DEF} ${NORMALIZE_DEF} ${SHAPE_DEF} shape_view | ${NULL_FIX} | ${URL_CRED_FIX} | ${UNKNOWN_VERSION_FIX} | ${VERSION_EVR_CONTAMINATION_FIX} | ${DROP_EMPTY_FILES} | ${BINARY_FILE_DEDUP} | ${NAME_VERSION_DEDUP} | ${DOTNET_BASE_FIX} | ${PYRANGE_DEDUP} | ${PYUNPINNED_DEDUP} | ${SWIFT_DUP_FIX} | ${PURL_FIX} | ${VENDORED_CPE_FIX} | ${OS_SRC_FIX} | ${OS_PURL_FORM} | ${LICENSE_FIX} | ${LICENSE_REVIEW_FIX} | ${LICENSE_CLASS_FIX} | ${BUILD_TOOL_FIX} | ${LICENSE_CONFLICT_FIX} | ${SUPPLIER_FIX} | ${FILENAME_FILTER} | ${SORT_FILTER}" "$SBOM" > "$TMP"
+    jq -S --argjson vmap "$VMAP_JSON" --argjson compat "$COMPAT_JSON" "${LICENSE_FLAGS_DEF} ${NORMALIZE_DEF} ${SHAPE_DEF} ${EACH_COMPONENT_DEF} shape_view | ${NULL_FIX} | ${URL_CRED_FIX} | ${UNKNOWN_VERSION_FIX} | ${VERSION_EVR_CONTAMINATION_FIX} | ${DROP_EMPTY_FILES} | ${BINARY_FILE_DEDUP} | ${NAME_VERSION_DEDUP} | ${DOTNET_BASE_FIX} | ${PYRANGE_DEDUP} | ${PYUNPINNED_DEDUP} | ${SWIFT_DUP_FIX} | ${PURL_FIX} | ${VENDORED_CPE_FIX} | ${OS_SRC_FIX} | ${OS_PURL_FORM} | ${LICENSE_FIX} | ${LICENSE_REVIEW_FIX} | ${LICENSE_CLASS_FIX} | ${BUILD_TOOL_FIX} | ${LICENSE_CONFLICT_FIX} | ${SUPPLIER_FIX} | ${FILENAME_FILTER} | ${SORT_FILTER}" "$SBOM" > "$TMP"
 fi
 
 mv "$TMP" "$SBOM"

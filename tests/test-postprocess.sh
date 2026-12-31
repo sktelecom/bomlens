@@ -2715,6 +2715,29 @@ LCNESTED
     else
         fail "nested license conflict missing from the risk report" "$lc_nested_risk_log $(grep -A8 -i 'outbound-license' "$WORK/lconf-nested-risk/p_risk-report.md" 2>&1)"
     fi
+
+    # A nested component whose license is a name is normalized to its SPDX id
+    # first, then classified and judged on that id, as a top-level one is.
+    cat > "$WORK/lconf-nested-name.json" <<'LCNAME'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "metadata": { "component": { "type": "application", "name": "app", "version": "1.0",
+                               "licenses": [ { "license": { "id": "Apache-2.0" } } ] } },
+  "components": [
+    { "type": "firmware", "name": "image", "version": "1",
+      "licenses": [ { "license": { "id": "MIT" } } ], "components": [
+      { "type": "file", "name": "rootfs", "components": [
+        { "type": "library", "name": "gpl-by-name", "version": "4", "purl": "pkg:generic/gpl-by-name@4",
+          "licenses": [ { "license": { "name": "GNU General Public License v3" } } ] } ] } ] }
+  ]
+}
+LCNAME
+    if bash "$LIB/normalize-sbom.sh" "$WORK/lconf-nested-name.json" >/dev/null 2>&1 \
+       && [ "$(jq -c '[.. | objects | select(.name? == "gpl-by-name") | (.licenses, ([(.properties // [])[] | select(.name == "bomlens:licenseClass" or .name == "bomlens:licenseConflict") | .value]))]' "$WORK/lconf-nested-name.json")" = '[[{"license":{"id":"GPL-3.0-only"}}],["strong-copyleft","incompatible"]]' ]; then
+        pass "license conflict: a nested license name is normalized to its SPDX id, classified and judged"
+    else
+        fail "nested license name not normalized before the verdict" "$(jq -c '[.. | objects | select(.name? == "gpl-by-name")]' "$WORK/lconf-nested-name.json")"
+    fi
 fi
 
 # shard: same unit as the section above
