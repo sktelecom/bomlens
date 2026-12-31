@@ -129,29 +129,46 @@ fi
 # another one's components is not matched. Trivy's copy lists every nested
 # component at the top level, right after the one it was nested in, at any
 # depth. A nested copy whose bom-ref is already listed is not listed again, so
-# every bom-ref names one entry. The bom-refs are kept, so the dependencies
+# every bom-ref names one entry; if its purl differs from the ones listed under
+# that bom-ref, it is listed without the bom-ref, so that purl is still matched
+# and its finding is named by the purl. The bom-refs are kept, so the dependencies
 # still resolve and Trivy names a finding by the delivered component's
 # bom-ref; a nested component without one is given to Trivy as a top-level
 # one without one is, and its finding is named by its purl. Done after the
 # projects are left out (they are told apart by what is nested in them) and
 # before the rewrites below, which then reach the nested components too.
+# The scan targets at the top level before this, as they read after it: only
+# those can be put back as the root below (null: nothing was moved).
+top_targets='null'
 if command -v jq >/dev/null 2>&1 \
    && jq -e 'any(.components[]?; type == "object" and ((.components | arrays | length) > 0))' "$SBOM_TRIVY" >/dev/null 2>&1; then
     trivy_view_f="$(mktemp)"
+    top_targets="$(jq -c '[ .components[] | objects
+        | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")) | del(.components) ]' "$SBOM_TRIVY" 2>/dev/null)" \
+        || top_targets='[]'
     if jq '
         def refkey: .["bom-ref"] | if type == "string" and . != "" then . else null end;
+        def purlkey: .purl | if type == "string" and . != "" then . else null end;
         def nested: objects | del(.components), ((.components | arrays | .[]) | nested);
-        ([ .components[] | objects | refkey | strings ] | map({key: ., value: true}) | from_entries) as $top
+        def entry($top): {c: ., top: $top, r: refkey, p: purlkey, pk: (purlkey // "")};
+        # bom-ref -> the purls listed under it, from the top level first.
+        (reduce (.components[] | objects | select(refkey != null) | [refkey, (purlkey // "")]) as $k ({};
+            .[$k[0]][$k[1]] = true)) as $top
+        # Appended by index (.out[.n]), which stays linear on a large list. The
+        # loop body builds no object and uses no //: either makes jq copy the
+        # whole state on every step.
         | .components = (reduce (.components[]
                                  | if type == "object"
-                                   then {c: del(.components), top: true}, ((.components | arrays | .[]) | nested | {c: ., top: false})
+                                   then (del(.components) | entry(true)), ((.components | arrays | .[]) | nested | entry(false))
                                    else {c: ., top: true} end) as $e
-              ({seen: $top, out: []};
-               if $e.top then .out += [$e.c]
-               else ($e.c | refkey) as $r
-                    | if $r != null and .seen[$r] then .
-                      else .out += [$e.c] | (if $r != null then .seen[$r] = true else . end) end
-               end)
+              ({seen: $top, out: [], n: 0};
+               if $e.top or $e.r == null then .out[.n] = $e.c | .n += 1
+               elif .seen[$e.r] == null then .seen[$e.r][$e.pk] = true | .out[.n] = $e.c | .n += 1
+               # The bom-ref is taken: a copy with a purl not yet listed under
+               # it goes without the bom-ref, so its purl is still matched; any
+               # other copy is not listed again.
+               elif $e.p == null or .seen[$e.r][$e.p] then .
+               else .seen[$e.r][$e.p] = true | .out[.n] = ($e.c | del(.["bom-ref"])) | .n += 1 end)
             | .out)
        ' "$SBOM_TRIVY" > "$trivy_view_f" 2>/dev/null; then
         [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"
@@ -159,6 +176,7 @@ if command -v jq >/dev/null 2>&1 \
         echo "[security] listed the nested components at the top level of what Trivy reads (delivered SBOM unchanged)."
     else
         rm -f "$trivy_view_f"
+        top_targets='null'
         echo "[security] WARN: could not list the nested components at the top level of what Trivy reads; Trivy does not match a nested component" >&2
     fi
 fi
@@ -224,14 +242,16 @@ if command -v jq >/dev/null 2>&1 \
              trivy: ("pkg:golang/stdlib@v" + (.purl | sub("^pkg:github/golang/go@"; "") | split("?")[0] | split("#")[0] | semver))} ]
         | unique' "$SBOM_TRIVY" 2>/dev/null)" || stdlib_purls='[]'
     trivy_view2="$(mktemp)"
-    if jq --argjson std "${stdlib_purls:-[]}" '
+    if jq --argjson std "${stdlib_purls:-[]}" --argjson toptargets "${top_targets:-null}" '
         def is_target: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                        and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")
                        and (($ENV.MODE // "") | IN("IMAGE", "BINARY", "FIRMWARE", "MERGE"));
         # Only the single scan target the root depends on alone is put back as
         # the root: a merge of several scans carries one target per input and
-        # is given to Trivy as it is.
-        ([ .components[]? | select(is_target) ]) as $ts
+        # is given to Trivy as it is. A target listed at the top level only for
+        # Trivy (nested in the SBOM) is not counted.
+        ([ .components[]? | select(is_target)
+           | select($toptargets == null or (. as $c | any($toptargets[]; . == $c))) ]) as $ts
         | (.metadata.component["bom-ref"] // "") as $r0
         | (if ($ts | length) == 1
               and ([ .dependencies[]? | objects | select(.ref == $r0) | .dependsOn ] | first) == [ $ts[0]["bom-ref"] ]
