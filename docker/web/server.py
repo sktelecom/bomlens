@@ -5931,15 +5931,16 @@ def scan_root_of(extract_dir):
     return extract_dir
 
 
-def unsafe_top_level_link(root):
-    """The name of an entry at the top of a cloned tree that is a link leading
-    out of it (an absolute target, or one that resolves outside the tree), or
-    None. The same rule the tar listing check applies to archive members."""
+def unsafe_top_level_links(root):
+    """The names, sorted, of the entries at the top of a cloned tree that are
+    links leading out of it (an absolute target, or one that resolves outside
+    the tree). The same rule the tar listing check applies to archive members."""
     root_real = os.path.realpath(root)
     try:
-        names = os.listdir(root)
+        names = sorted(os.listdir(root))
     except OSError:
-        return None
+        return []
+    bad = []
     for name in names:
         path = os.path.join(root, name)
         if not os.path.islink(path):
@@ -5947,11 +5948,24 @@ def unsafe_top_level_link(root):
         try:
             target = os.readlink(path)
         except OSError:
-            return name
+            bad.append(name)
+            continue
         real = os.path.realpath(path)
         if os.path.isabs(target) or ".." in target.split("/") \
                 or not (real == root_real or real.startswith(root_real + os.sep)):
-            return name
+            bad.append(name)
+    return bad
+
+
+def unsafe_top_level_link(root):
+    """The name of the link out of a cloned tree that would become the scan
+    root, or None: the tree's only entry that is not dot-named is such a link.
+    scan_root_of does not descend into it, but a tree that holds nothing else
+    has nothing to scan but the link."""
+    entries = [e for e in os.listdir(root) if not e.startswith(".")] if os.path.isdir(root) else []
+    bad = unsafe_top_level_links(root)
+    if len(entries) == 1 and entries[0] in bad:
+        return entries[0]
     return None
 
 
@@ -11404,11 +11418,16 @@ class Handler(BaseHTTPRequestHandler):
                 if cp.returncode != 0:
                     out = re.sub(r"x-access-token:[^@]*@", "x-access-token:***@", (cp.stdout or "").strip()[-500:])
                     fail("git clone failed: %s" % out, _classify_git_failure(out)); return
-                # A link at the top of the clone that leads out of it is refused,
-                # as for an archive member (below), and the scan root is never one.
+                # The scan root is never a link. A clone whose only entry is a link
+                # out of it is refused, as such a link in an archive is (below);
+                # other links out of it stay in the tree and are named once.
                 _bad_link = unsafe_top_level_link(clone_dest)
                 if os.path.islink(clone_dest) or _bad_link is not None:
                     fail("unsafe link in repository: %s" % (_bad_link or "repo")); return
+                _out_links = unsafe_top_level_links(clone_dest)
+                if _out_links:
+                    sse("log", json.dumps("[WARN] The repository holds links that lead out of it "
+                                          "(not used as the scan folder): %s" % ", ".join(_out_links[:20])))
                 mode = "SOURCE"
                 env["MODE"] = "SOURCE"
                 env["SOURCE_ROOT"] = scan_root_of(clone_dest)
