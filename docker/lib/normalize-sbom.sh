@@ -750,5 +750,14 @@ else
     jq -S --argjson vmap "$VMAP_JSON" --argjson compat "$COMPAT_JSON" "${LICENSE_FLAGS_DEF} ${NORMALIZE_DEF} ${SHAPE_DEF} ${EACH_COMPONENT_DEF} shape_view | ${NULL_FIX} | ${URL_CRED_FIX} | ${UNKNOWN_VERSION_FIX} | ${VERSION_EVR_CONTAMINATION_FIX} | ${DROP_EMPTY_FILES} | ${BINARY_FILE_DEDUP} | ${NAME_VERSION_DEDUP} | ${DOTNET_BASE_FIX} | ${PYRANGE_DEDUP} | ${PYUNPINNED_DEDUP} | ${SWIFT_DUP_FIX} | ${PURL_FIX} | ${VENDORED_CPE_FIX} | ${OS_SRC_FIX} | ${OS_PURL_FORM} | ${LICENSE_FIX} | ${LICENSE_REVIEW_FIX} | ${LICENSE_CLASS_FIX} | ${BUILD_TOOL_FIX} | ${LICENSE_CONFLICT_FIX} | ${SUPPLIER_FIX} | ${FILENAME_FILTER} | ${SORT_FILTER}" "$SBOM" > "$TMP"
 fi
 
+# jq writes "<skipped: too deep>" for anything nested deeper than about 256
+# levels and still exits 0. If the rewrite introduced that text, keep the
+# document as it was rather than a damaged copy.
+if grep -qF '<skipped: too deep>' "$TMP" && ! grep -qF '<skipped: too deep>' "$SBOM"; then
+    rm -f "$TMP"
+    echo "[normalize] ERROR: $SBOM is nested deeper than jq can write (256 levels); normalization would have replaced the deep part with \"<skipped: too deep>\". The SBOM is left as it was." >&2
+    exit 1
+fi
+
 mv "$TMP" "$SBOM"
 echo "[normalize] normalized: $SBOM (mode=${MODE:-sort-only})"

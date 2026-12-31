@@ -281,3 +281,18 @@ emulated_host_arch() {
     fi
     return 0
 }
+
+# Stop the run when a received SBOM is nested deeper than jq can print.
+# jq writes "<skipped: too deep>" in place of everything below about 256
+# levels and exits 0, so any step that rewrites the document would corrupt it
+# without an error. Needs python3; without it the check is skipped and the
+# normalize step's own output check still applies.
+reject_too_deep() {
+    local file="$1" depth rc=0
+    command -v python3 >/dev/null 2>&1 || return 0
+    depth="$(python3 -I "${LIBDIR:-/usr/local/lib/sbom}/check-sbom-depth.py" "$file" 256 2>/dev/null)" || rc=$?
+    [ "$rc" -eq 1 ] || return 0
+    echo "[ERROR] $(basename "$file") is nested ${depth} levels deep; the limit is 256 (jq, which the pipeline uses, replaces anything deeper with \"<skipped: too deep>\" and would silently damage the SBOM)." >&2
+    echo "        Nesting this deep is not meaningful in a CycloneDX SBOM. Flatten nested components[] into one list, or regenerate the SBOM, and run again." >&2
+    exit 1
+}

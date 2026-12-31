@@ -615,6 +615,68 @@ else
     fail "stamp-metadata.sh names the count and the positions" "$(grep WARN "$d/s.log")"
 fi
 
+echo "== a document nested deeper than jq can write =="
+deep_doc() {
+    python3 -c '
+import json, sys
+n = int(sys.argv[1])
+node = {"type": "library", "name": "leaf", "version": "1.0"}
+for i in range(n):
+    node = {"type": "library", "name": "n%d" % i, "version": "1.0", "components": [node]}
+print(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [node]}))' "$1"
+}
+d="$WORK/depth"
+mkdir -p "$d"
+deep_doc 300 > "$d/deep.json"
+deep_doc 100 > "$d/ok.json"
+# Each nesting level is an object inside an array: two JSON levels.
+if python3 -I "$LIB/check-sbom-depth.py" "$d/deep.json" 256 > "$d/depth.out"; then
+    fail "check-sbom-depth.py rejects a 300-level document"
+else
+    if [ "$(cat "$d/depth.out")" -gt 256 ]; then pass "check-sbom-depth.py rejects a 300-level document and prints its depth"; else fail "check-sbom-depth.py prints the depth" "$(cat "$d/depth.out")"; fi
+fi
+if python3 -I "$LIB/check-sbom-depth.py" "$d/ok.json" 256; then
+    pass "check-sbom-depth.py accepts a 100-level document"
+else
+    fail "check-sbom-depth.py accepts a 100-level document"
+fi
+cp "$d/deep.json" "$d/n.json"
+rc=0; bash "$LIB/normalize-sbom.sh" "$d/n.json" > "$d/n.log" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && cmp -s "$d/deep.json" "$d/n.json" && ! grep -qF 'skipped: too deep' "$d/n.json"; then
+    pass "normalize-sbom.sh fails on a 300-level document and leaves it unchanged"
+else
+    fail "normalize-sbom.sh fails on a 300-level document and leaves it unchanged" "rc=$rc $(tail -n 2 "$d/n.log")"
+fi
+cp "$d/ok.json" "$d/n2.json"
+if bash "$LIB/normalize-sbom.sh" "$d/n2.json" > "$d/n2.log" 2>&1 && ! grep -qF 'skipped: too deep' "$d/n2.json"; then
+    pass "normalize-sbom.sh still normalizes a 100-level document"
+else
+    fail "normalize-sbom.sh still normalizes a 100-level document" "$(tail -n 2 "$d/n2.log")"
+fi
+if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+    for kind in deep ok; do
+        rc=0
+        mkdir -p "$d/run-$kind"
+        ( cd "$d/run-$kind" && env MODE=ANALYZE ANALYZE_SBOM="$d/$kind.json" PROJECT_NAME=demo PROJECT_VERSION=1.0 \
+            HOST_OUTPUT_DIR="$d/run-$kind" BOMLENS_LIBDIR="$LIB" UPLOAD_ENABLED=false GENERATE_SECURITY=false \
+            DEEP_CVE=false SECURITY_ENRICH=false bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$d/run-$kind.log" 2>&1 || rc=$?
+        if [ "$kind" = deep ]; then
+            if [ "$rc" -ne 0 ] && grep -q '\[ERROR\] deep.json is nested [0-9]* levels deep; the limit is 256' "$d/run-$kind.log" \
+                && ! ls "$d/run-$kind"/demo_1.0_bom.json >/dev/null 2>&1; then
+                pass "ANALYZE rejects a 300-level SBOM with a clear error and writes no SBOM"
+            else
+                fail "ANALYZE rejects a 300-level SBOM with a clear error and writes no SBOM" "rc=$rc $(tail -n 3 "$d/run-$kind.log")"
+            fi
+        else
+            if [ "$rc" -eq 0 ] && ! grep -rqF 'skipped: too deep' "$d/run-$kind"; then
+                pass "ANALYZE still runs a 100-level SBOM"
+            else
+                fail "ANALYZE still runs a 100-level SBOM" "rc=$rc $(tail -n 3 "$d/run-$kind.log")"
+            fi
+        fi
+    done
+fi
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

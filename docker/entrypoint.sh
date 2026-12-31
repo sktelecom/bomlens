@@ -1879,6 +1879,7 @@ EOF
         # mounts set up by bomlens.sh). merge-sbom.sh writes its own root
         # component from PROJECT_NAME/VERSION, so no stamp pass is needed below.
         if [ -z "$MERGE_FILES" ]; then echo "[ERROR] MERGE_FILES required for MERGE mode." >&2; exit 1; fi
+        for _merge_in in $MERGE_FILES; do reject_too_deep "$_merge_in"; done
         echo "[1/2] Merging layered SBOMs -> $OUTPUT_FILE"
         # shellcheck disable=SC2086
         if ! MERGE_LAYER_ROOTS=true bash "$LIBDIR/merge-sbom.sh" "$OUTPUT_FILE" "$PROJECT_NAME" "$PROJECT_VERSION" $MERGE_FILES; then
@@ -2038,6 +2039,10 @@ EOF
         if [ -z "$ANALYZE_SBOM" ] || [ ! -f "$ANALYZE_SBOM" ]; then
             echo "[ERROR] ANALYZE_SBOM not found: $ANALYZE_SBOM" >&2; exit 1
         fi
+        case "$ANALYZE_SBOM" in
+            *.spdx.tar.zst) : ;;
+            *) reject_too_deep "$ANALYZE_SBOM" ;;
+        esac
         # An SPDX 2.x archive is not a document: it is a bundle of them, and the
         # image document inside is an index listing one package. Measuring either
         # against the submission criteria would report an unparseable or almost

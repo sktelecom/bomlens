@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - AI model risk assessment now covers models and datasets nested inside other components, at any depth, and the AI profile, the risk report, the model comparison and the web UI model list and verdict tile count them.
 - The separate scanner container that the web UI starts for firmware, AI model, received SBOM, root file system and binary scans no longer has access to the Docker engine. Source and image scans keep it.
+- A received or merged SBOM nested deeper than 256 levels is now rejected with a clear error instead of being silently damaged by jq (which replaces the deep part with "<skipped: too deep>"), and the normalize step leaves a document unchanged if its rewrite would do that.
 
 ## [v1.19.7] - 2026-12-31
 
