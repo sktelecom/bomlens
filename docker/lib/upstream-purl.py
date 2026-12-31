@@ -269,21 +269,35 @@ def marks_trusted_mode(mode=None):
     return mode in ("", "SOURCE", "POSTPROCESS")
 
 
+LAYER_MARKS = ("bomlens:layerRoot", "bomlens:scan-target")
+
+
+def _is_layer(c):
+    """A component that stands for one layer of the document: the root a merge
+    keeps for each input (bomlens:layerRoot) or a scanned artifact
+    (bomlens:scan-target)."""
+    return any(isinstance(p, dict) and p.get("name") in LAYER_MARKS and p.get("value") == "true"
+               for p in c.get("properties") or [])
+
+
 def all_components(comps):
     """Every component of a components list at any depth, parent before what is
-    nested in it (a received SBOM, a merge, a container or firmware layer).
-    Iterative, so a deeply nested document does not exhaust the stack. An entry
-    that is not an object is skipped and left in place."""
+    nested in it (a received SBOM, a merge, a container or firmware layer), each
+    with its layer: the id of the nearest component that encloses it and is a
+    layer (_is_layer), or None at the top level. Iterative, so a deeply nested
+    document does not exhaust the stack. An entry that is not an object is
+    skipped and left in place."""
     out = []
-    stack = list(reversed(comps))
+    stack = [(c, None) for c in reversed(comps)]
     while stack:
-        c = stack.pop()
+        c, layer = stack.pop()
         if not isinstance(c, dict):
             continue
-        out.append(c)
+        out.append((c, layer))
         nested = c.get("components")
         if isinstance(nested, list):
-            stack.extend(reversed(nested))
+            inner = id(c) if _is_layer(c) else layer
+            stack.extend((n, inner) for n in reversed(nested))
     return out
 
 
@@ -299,8 +313,21 @@ def apply(doc, table):
         if isinstance(d, dict):
             refs.add(d.get("ref"))
             refs.update(d.get("dependsOn") or [])
+    every = all_components(comps)
+    # A component can be named by its old purl in an edge only when that purl
+    # is no other component's bom-ref and no other component without a
+    # bom-ref carries it: two copies of a package nested in two places would
+    # otherwise end up with the same bom-ref.
+    taken = {c.get("bom-ref") for c, _ in every if c.get("bom-ref")}
+    meta = doc.get("metadata")
+    if isinstance(meta, dict) and isinstance(meta.get("component"), dict) and meta["component"].get("bom-ref"):
+        taken.add(meta["component"]["bom-ref"])
+    unreffed = {}
+    for c, _ in every:
+        if not c.get("bom-ref") and isinstance(c.get("purl"), str) and c.get("purl"):
+            unreffed[c["purl"]] = unreffed.get(c["purl"], 0) + 1
     plans = []
-    for c in all_components(comps):
+    for c, layer in every:
         if c.get("type", "library") not in PACKAGE_TYPES:
             continue
         # The scanned firmware file itself, kept under the product root
@@ -319,7 +346,7 @@ def apply(doc, table):
             continue
         old = c.get("purl") or ""
         if old and purl_type(old) not in replaceable:
-            plans.append((c, old, None))
+            plans.append((c, layer, old, None))
             continue
         version = c.get("version")
         if not isinstance(version, str) or not version.strip():
@@ -328,17 +355,19 @@ def apply(doc, table):
         new = resolve(by_name, by_cpe, c.get("name"), version, c.get("cpe"), extra)
         if not new and not known(by_name, by_cpe, [c.get("name")] + extra, c.get("cpe")):
             new = from_source_url(c, version)
-        plans.append((c, old, new or ""))
+        plans.append((c, layer, old, new or ""))
     # The purl each package or binary component carries once this step is done.
     # syft reports a firmware's busybox both as its distribution
     # (operating-system, os:busybox@<v>) and as the binary it classified
     # (application); both resolve to the same repository purl, and one purl on
     # two components reads as the project listed twice. The package keeps it;
-    # the operating-system component stays, without it.
-    package_purls = {(new if new else old) for c, old, new in plans
+    # the operating-system component stays, without it. Within one layer only:
+    # in a merge, the busybox binary of one image says nothing about the
+    # distribution of another.
+    package_purls = {(layer, new if new else old) for c, layer, old, new in plans
                      if c.get("type", "library") != "operating-system"}
     changed = unmapped = 0
-    for c, old, new in plans:
+    for c, layer, old, new in plans:
         if new is None:
             continue
         if not new:
@@ -346,7 +375,7 @@ def apply(doc, table):
             continue
         if new == old:
             continue
-        if c.get("type") == "operating-system" and new in package_purls:
+        if c.get("type") == "operating-system" and (layer, new) in package_purls:
             continue
         props = [p for p in (c.get("properties") or [])
                  if not (isinstance(p, dict)
@@ -355,8 +384,9 @@ def apply(doc, table):
             props.append({"name": "bomlens:originalPurl", "value": old})
             # A dependency edge can point at a component by the purl it had,
             # when it carries no bom-ref of its own. Keep that edge resolving.
-            if not c.get("bom-ref") and old in refs:
+            if not c.get("bom-ref") and old in refs and old not in taken and unreffed.get(old) == 1:
                 c["bom-ref"] = old
+                taken.add(old)
         props.append({"name": "bomlens:purlSource", "value": PURL_SOURCE})
         c["properties"] = props
         c["purl"] = new
