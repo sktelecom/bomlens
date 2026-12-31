@@ -69,6 +69,30 @@ export function riskRank(c: ComponentItem): number {
   return c.maxSeverity ? SEV_RANK[c.maxSeverity] : 0;
 }
 
+/** The malicious packages nested in a component, for the hint on its row:
+ *  the names listed and how many more were left out. Null when there are none.
+ *  Non-string entries from an older or hand-edited summary are skipped. */
+export function nestedMaliciousHint(c: ComponentItem): { names: string[]; more: number } | null {
+  const names = Array.isArray(c.nestedMalicious)
+    ? c.nestedMalicious.filter((n): n is string => typeof n === "string" && n !== "")
+    : [];
+  const more = typeof c.nestedMaliciousMore === "number" && c.nestedMaliciousMore > 0 ? c.nestedMaliciousMore : 0;
+  if (!names.length && !more) return null;
+  return { names, more };
+}
+
+/** The hint text for those nested packages ("Contains malicious package: a@1, b@2 (+3 more)"),
+ *  or null when there are none. `t` is the i18next translate function. */
+export function nestedMaliciousText(
+  c: ComponentItem,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): string | null {
+  const hint = nestedMaliciousHint(c);
+  if (!hint) return null;
+  const head = t("result.nestedMalicious", { names: hint.names.join(", ") });
+  return hint.more ? `${head} ${t("result.nestedMaliciousMore", { count: hint.more })}` : head;
+}
+
 /** Direct (2) ranks above transitive (1) above unknown/absent (0). */
 function scopeRank(c: ComponentItem): number {
   if (c.scope === "direct") return 2;
@@ -92,7 +116,7 @@ export function matchesFilters(c: ComponentItem, f: ComponentFilters): boolean {
   const needle = f.query.trim().toLowerCase();
   if (
     needle &&
-    !`${c.name} ${c.group} ${c.version} ${c.type} ${c.licenses.join(" ")}`
+    !`${c.name} ${c.group} ${c.version} ${c.type} ${c.licenses.join(" ")} ${(c.nestedMalicious ?? []).join(" ")}`
       .toLowerCase()
       .includes(needle)
   ) {

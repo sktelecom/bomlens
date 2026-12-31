@@ -162,7 +162,17 @@ if jq --slurpfile ds "$DATA_FILE" --arg snap "$SNAP" '
   # folder, and not a package from the registry that shares its name. The mark
   # is honoured only in a source scan of this run (sp_marks_trusted in
   # source-project.jq): in a received SBOM the component is looked up.
-  (.components) |= (if type == "array" then map(if type != "object" then . else
+  # Every component at any depth: a components array nested in a component
+  # (a received SBOM, a merge, a container or firmware layer) is walked the
+  # same way. An entry that is not an object is left in place.
+  def each_component(f):
+    if type == "array"
+    then map(if type != "object" then .
+             else (f | if (.components | type) == "array" then .components |= each_component(f) else . end)
+             end)
+    else . end;
+
+  (.components) |= each_component(
     (if (any(.properties[]?; .name == "bomlens:source-project" and .value == "true") and (($ENV.MODE // "") | . == "" or . == "SOURCE" or . == "POSTPROCESS")) then "" else base_purl(.purl) end) as $key
     | (if $key == "" then null else ($data.packages[$key] // null) end) as $mal
     | if $mal == null then .
@@ -194,10 +204,10 @@ if jq --slurpfile ds "$DATA_FILE" --arg snap "$SNAP" '
                  {name: "bomlens:malicious:source", value: ("osv.dev@" + $snap)}])
           end
       end
-  end) else . end)
+  )
 ' "$SBOM" > "$TMP" 2>/dev/null; then
-    N=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:malicious" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
-    U=$(jq '[.components[]? | objects | select((.properties // []) | any(.name=="bomlens:malicious:rangeUnknown" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
+    N=$(jq '[.components[]? | objects | recurse(.components | arrays | .[] | objects) | select((.properties // []) | any(.name=="bomlens:malicious" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
+    U=$(jq '[.components[]? | objects | recurse(.components | arrays | .[] | objects) | select((.properties // []) | any(.name=="bomlens:malicious:rangeUnknown" and .value=="true"))] | length' "$TMP" 2>/dev/null || echo 0)
     mv "$TMP" "$SBOM"
     if [ "$N" -gt 0 ]; then
         echo "[malicious] flagged ${N} known-malicious package(s) from osv.dev@${SNAP}. Remove them and rotate any credentials the build could reach."

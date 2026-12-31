@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { LicenseTierLabel, LicenseTierMark, PackageCoordinate, SeverityLabel } from "@/components/primer";
 import { TIER_LABEL_KEY } from "@/components/primer/display";
 import type { ComponentItem } from "@/lib/api";
+import { nestedMaliciousHint, nestedMaliciousText } from "@/lib/components";
 import { useFormatNumber } from "@/lib/format";
 import { componentRiskTier, worstLicense } from "@/lib/licenses";
 import { scanHash } from "@/lib/route";
@@ -74,6 +75,27 @@ function NameMeta({ c, eolFilter, outdatedFilter }: { c: ComponentItem; eolFilte
           {p.text}
         </span>
       ))}
+    </div>
+  );
+}
+
+/** Malicious packages nested in this component, which have no row of their own:
+ *  the malicious Label in its small size, on its own line so a long list wraps. */
+function NestedMalicious({ c }: { c: ComponentItem }) {
+  const { t } = useTranslation();
+  const text = nestedMaliciousText(c, t);
+  if (!text) return null;
+  return (
+    <div className="bl-comp-meta">
+      <Label
+        variant="danger"
+        size="small"
+        className="bl-comp-nestedmal"
+        title={t("result.nestedMaliciousHint")}
+        data-testid="nested-malicious"
+      >
+        {text}
+      </Label>
     </div>
   );
 }
@@ -166,6 +188,7 @@ function Detail({
 }) {
   const { t } = useTranslation();
   const fmt = useFormatNumber();
+  const nested = nestedMaliciousHint(c);
   return (
     <div className="bl-comp-detailbody">
       {/* Mounted with the detail, before the text arrives, so it is announced. */}
@@ -181,6 +204,16 @@ function Detail({
           </>
         ) : null}
         <ComponentFactRows item={c} lookup={lookup} />
+        {nested ? (
+          <>
+            <dt>{t("result.nestedMaliciousLabel")}</dt>
+            <dd>
+              <span className="bl-mono">{nested.names.join(", ")}</span>
+              {nested.more ? ` ${t("result.nestedMaliciousMore", { count: nested.more })}` : ""}
+              <div className="bl-muted bl-small">{t("result.nestedMaliciousHint")}</div>
+            </dd>
+          </>
+        ) : null}
         {c.compilerMarkOnly || c.presenceOnly ? (
           <>
             <dt>{t("result.detailEvidence")}</dt>
@@ -317,6 +350,7 @@ function ComponentRowImpl({
                 <NameLabels c={c} />
               </span>
             </div>
+            <NestedMalicious c={c} />
             <NameMeta c={c} eolFilter={eolFilter} outdatedFilter={outdatedFilter} />
           </div>
         </Table.Cell>

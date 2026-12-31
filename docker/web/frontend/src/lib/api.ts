@@ -97,6 +97,13 @@ export interface ComponentItem {
   malicious?: boolean;
   /** The OSV advisory id (MAL-…) behind that flag. */
   maliciousId?: string;
+  /** Flagged malicious packages nested under this component (its own
+   *  `components`, any depth), as name@version in document order, at most 20.
+   *  They have no row of their own but are in SbomSummary.maliciousCount.
+   *  Absent when none. */
+  nestedMalicious?: string[];
+  /** How many more nested malicious packages there were beyond nestedMalicious. */
+  nestedMaliciousMore?: number;
   /** Added from a declaration file (sbom-declared.cdx.json or --components)
    *  rather than found by the scan, with the origin the declaration gave
    *  (bomlens:origin). Absent on components the scan found. */

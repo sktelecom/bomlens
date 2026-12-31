@@ -2564,6 +2564,47 @@ else
     fail "unparseable-range version not handled as rangeUnknown" "$(jq -c '.components[4].properties' "$WORK/mal-range.json")"
 fi
 
+# A package nested under another component (a received SBOM, a merge, a
+# container or firmware layer) is checked like a top-level one, the count
+# includes it, and --fail-on malicious-package is met by it alone. An entry
+# that is not an object stays where it is.
+cat > "$WORK/mal-nested.json" <<'MALNESTED'
+{
+  "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+  "components": [
+    { "type": "container", "name": "layer", "version": "1", "components": [
+      { "type": "library", "name": "honest", "version": "1.0.0", "purl": "pkg:npm/honest@1.0.0" },
+      "not-an-object",
+      { "type": "application", "name": "tool", "version": "2", "components": [
+        { "type": "library", "name": "evil-all", "version": "3.0.0", "purl": "pkg:npm/evil-all@3.0.0" } ] } ] }
+  ]
+}
+MALNESTED
+mal_nested_log=$(MALICIOUS_DATA_FILE="$WORK/mal-index.json" bash "$LIB/enrich-malicious.sh" "$WORK/mal-nested.json" 2>&1)
+if jq -e '.components[0].components[2].components[0] | any(.properties[]?; .name == "bomlens:malicious" and .value == "true")' "$WORK/mal-nested.json" >/dev/null 2>&1 \
+   && jq -e '.components[0].components[1] == "not-an-object" and ((.components[0].components[0].properties // []) | length) == 0' "$WORK/mal-nested.json" >/dev/null 2>&1 \
+   && printf '%s\n' "$mal_nested_log" | grep -q "flagged 1 known-malicious package"; then
+    pass "malicious: a package nested under another component is flagged and counted"
+else
+    fail "nested malicious package missed" "$mal_nested_log $(jq -c '.components' "$WORK/mal-nested.json")"
+fi
+mkdir -p "$WORK/mal-nested-gate"
+MALICIOUS_DATA_FILE="$WORK/mal-index.json" bash "$LIB/evaluate-gate.sh" "$WORK/mal-nested.json" "$WORK/mal-nested-gate/g" malicious-package >/dev/null 2>&1
+if [ "$(awk -F'\t' '$2 == "malicious-package" { print $1 }' "$WORK/mal-nested-gate/g_gate.result" 2>/dev/null)" = "met" ] \
+   && grep -q "evil-all@3.0.0" "$WORK/mal-nested-gate/g_gate.result"; then
+    pass "malicious: a nested flagged package meets --fail-on malicious-package"
+else
+    fail "nested malicious package did not meet the gate" "$(cat "$WORK/mal-nested-gate/g_gate.result" 2>&1)"
+fi
+mkdir -p "$WORK/mal-nested-risk" && cp "$WORK/mal-nested.json" "$WORK/mal-nested-risk/p_bom.json"
+mal_nested_risk_log=$( cd "$WORK/mal-nested-risk" && bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+if grep -qF -- '- `evil-all@3.0.0` (MAL-0000-1)' "$WORK/mal-nested-risk/p_risk-report.md" 2>/dev/null \
+   && printf '%s\n' "$mal_nested_risk_log" | grep -q "malicious=1)"; then
+    pass "malicious: the risk report lists a nested flagged package"
+else
+    fail "nested malicious package missing from the risk report" "$mal_nested_risk_log $(grep -A3 -i malicious "$WORK/mal-nested-risk/p_risk-report.md" 2>&1)"
+fi
+
 # shard: same unit as the section above
 echo "== license-conflict: expression parsing and outbound-license verdicts =="
 # The conflict check needs an OUTBOUND license on metadata.component. Every
@@ -3210,6 +3251,25 @@ lv() { jq -c --arg n "$1" --arg v "$2" '[.components[] | select(.name==$n and .v
 [ "$(jq -c '.components[] | select(.purl=="pkg:npm/fmt@1.0.0") | [.licenses // "ABSENT", .cpe // "ABSENT"]' "$WORK/licver.json")" = '["ABSENT","ABSENT"]' ] \
     && pass "an entry limited to some purl types leaves another ecosystem's package alone" \
     || fail "npm fmt was enriched"
+
+# A component nested under another (a firmware or container layer) gets the
+# name-map CPE and license like a top-level one, and the count includes it.
+cat > "$WORK/cpe-nested.json" <<'CPENESTED'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "firmware", "name": "image", "version": "1", "components": [
+    42,
+    { "type": "application", "name": "busybox", "version": "1.36.1-r2" },
+    { "type": "file", "name": "rootfs", "components": [
+      { "type": "library", "name": "busybox", "version": "1.31.1" } ] } ] }
+] }
+CPENESTED
+cpe_nested_log=$(bash "$LIB/enrich-cpe.sh" "$WORK/cpe-nested.json" 2>&1)
+if [ "$(jq -c '[.components[0].components[1].cpe, .components[0].components[2].components[0].cpe, .components[0].components[2].components[0].licenses[0].license.id, .components[0].components[0]]' "$WORK/cpe-nested.json")" = '["cpe:2.3:a:busybox:busybox:1.36.1:*:*:*:*:*:*:*","cpe:2.3:a:busybox:busybox:1.31.1:*:*:*:*:*:*:*","GPL-2.0-only",42]' ] \
+   && printf '%s\n' "$cpe_nested_log" | grep -q "cpe:2.3 on 2 component(s)"; then
+    pass "name-map: a nested component gets the CPE and license, and is counted"
+else
+    fail "nested component got no CPE" "$cpe_nested_log $(jq -c '.components' "$WORK/cpe-nested.json")"
+fi
 
 echo "== name-map: no commit-hash versions, no cross-ecosystem name matches =="
 cat > "$WORK/cpeguard.json" <<'CGBOM'
@@ -18798,6 +18858,82 @@ python3 "$UPP" "$WORK/upp-ref.json" >/dev/null 2>&1
 [ "$(jq -r '.components[] | select(.name == "curl") | .["bom-ref"]' "$WORK/upp-ref.json")" = "pkg:generic/curl@7.88.1" ] \
     && pass "a dependency edge that named a component by its old purl still resolves" \
     || fail "curl without bom-ref: $(jq -c '.components[] | select(.name == "curl")' "$WORK/upp-ref.json")"
+# A component nested under another (a firmware or container layer) gets the
+# upstream purl like a top-level one, and the count includes it. An entry that
+# is not an object stays where it is.
+cat > "$WORK/upp-nested.json" <<'UPPNESTED'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "firmware", "name": "image", "version": "1", "components": [
+    null,
+    { "type": "file", "name": "rootfs", "components": [
+      { "type": "application", "name": "busybox", "version": "1.31.1", "purl": "pkg:generic/busybox@1.31.1" } ] } ] }
+] }
+UPPNESTED
+upp_nested_log=$(python3 "$UPP" "$WORK/upp-nested.json" 2>&1)
+if [ "$(jq -c '[.components[0].components[1].components[0].purl, ([.components[0].components[1].components[0].properties[]? | select(.name == "bomlens:originalPurl") | .value][0]), .components[0].components[0]]' "$WORK/upp-nested.json")" = '["pkg:github/mirror/busybox@1_31_1","pkg:generic/busybox@1.31.1",null]' ] \
+   && printf '%s\n' "$upp_nested_log" | grep -q "purl on 1 component(s)"; then
+    pass "a nested component gets the upstream purl and is counted"
+else
+    fail "nested component got no upstream purl" "$upp_nested_log $(jq -c '.components' "$WORK/upp-nested.json")"
+fi
+# The operating-system dedupe stays within one layer: in a merge of this run
+# (MODE=MERGE), the busybox binary of image B does not take the upstream purl
+# from the distribution of image A, while inside image B the binary keeps it
+# and the distribution does not.
+cat > "$WORK/upp-layers.json" <<'UPPLAYERS'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "container", "name": "imgA", "version": "1", "properties": [{ "name": "bomlens:layerRoot", "value": "true" }], "components": [
+    { "type": "operating-system", "name": "busybox", "version": "1.31.1", "bom-ref": "osA" } ] },
+  { "type": "container", "name": "imgB", "version": "1", "properties": [{ "name": "bomlens:layerRoot", "value": "true" }], "components": [
+    { "type": "operating-system", "name": "busybox", "version": "1.31.1", "bom-ref": "osB" },
+    { "type": "application", "name": "busybox", "version": "1.31.1", "bom-ref": "binB" } ] }
+] }
+UPPLAYERS
+MODE=MERGE python3 "$UPP" "$WORK/upp-layers.json" >/dev/null 2>&1
+if [ "$(jq -c '[.. | objects | select(.["bom-ref"]? | IN("osA", "osB", "binB")) | [.["bom-ref"], (.purl // "-")]]' "$WORK/upp-layers.json")" = '[["osA","pkg:github/mirror/busybox@1_31_1"],["osB","-"],["binB","pkg:github/mirror/busybox@1_31_1"]]' ]; then
+    pass "the operating-system purl dedupe is limited to one layer"
+else
+    fail "cross-layer operating-system dedupe" "$(jq -c '.components' "$WORK/upp-layers.json")"
+fi
+# Two nested copies with the same old purl and no bom-ref: the first in
+# document order takes the old purl as its bom-ref, so the edge that named it
+# still resolves, and the other keeps none (two components with one bom-ref
+# would break the document).
+cat > "$WORK/upp-dupref.json" <<'UPPDUPREF'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "file", "name": "a", "bom-ref": "a", "components": [
+    { "type": "application", "name": "busybox", "version": "1.31.1", "purl": "pkg:generic/busybox@1.31.1" } ] },
+  { "type": "file", "name": "b", "bom-ref": "b", "components": [
+    { "type": "application", "name": "busybox", "version": "1.31.1", "purl": "pkg:generic/busybox@1.31.1" } ] } ],
+  "dependencies": [ { "ref": "a", "dependsOn": ["pkg:generic/busybox@1.31.1"] } ] }
+UPPDUPREF
+python3 "$UPP" "$WORK/upp-dupref.json" >/dev/null 2>&1
+if [ "$(jq -c '[.. | objects | select(.name? == "busybox") | [.purl, (.["bom-ref"] // "-")]]' "$WORK/upp-dupref.json")" = '[["pkg:github/mirror/busybox@1_31_1","pkg:generic/busybox@1.31.1"],["pkg:github/mirror/busybox@1_31_1","-"]]' ] \
+   && jq -e '[.. | objects | .["bom-ref"]? | strings] as $r | .dependencies[0].dependsOn | all(. as $d | $r | index($d))' "$WORK/upp-dupref.json" >/dev/null 2>&1; then
+    pass "of two copies with the same old purl, the first takes it as its bom-ref and the edge still resolves"
+else
+    fail "duplicate bom-ref from the old purl" "$(jq -c '.components' "$WORK/upp-dupref.json")"
+fi
+# A scan target is a layer only in a document with layer roots: in a received
+# SBOM, or a firmware scan, a file scan target holding busybox and the
+# operating-system busybox beside it are one layer, and only the binary keeps
+# the upstream purl.
+cat > "$WORK/upp-target.json" <<'UPPTARGET'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "file", "name": "fw.bin", "bom-ref": "t", "properties": [{ "name": "bomlens:scan-target", "value": "true" }], "components": [
+    { "type": "application", "name": "busybox", "version": "1.31.1", "bom-ref": "bin" } ] },
+  { "type": "operating-system", "name": "busybox", "version": "1.31.1", "bom-ref": "os" }
+] }
+UPPTARGET
+upp_target_ok=true
+for upp_target_mode in "" FIRMWARE; do
+    cp "$WORK/upp-target.json" "$WORK/upp-target-run.json"
+    MODE=$upp_target_mode python3 "$UPP" "$WORK/upp-target-run.json" >/dev/null 2>&1
+    [ "$(jq -c '[.. | objects | select(.["bom-ref"]? | IN("bin", "os")) | [.["bom-ref"], (.purl // "-")]]' "$WORK/upp-target-run.json")" = '[["bin","pkg:github/mirror/busybox@1_31_1"],["os","-"]]' ] \
+        || { upp_target_ok=false; echo "  MODE=$upp_target_mode: $(jq -c '.components' "$WORK/upp-target-run.json")"; }
+done
+$upp_target_ok && pass "without layer roots a scan target is not a layer: the operating-system busybox beside it gives up the purl" \
+    || fail "scan target read as a layer outside a merge"
 cp "$WORK/upp.json" "$WORK/upp2.json"
 python3 "$UPP" "$WORK/upp2.json" >/dev/null 2>&1
 diff -q "$WORK/upp.json" "$WORK/upp2.json" >/dev/null && pass "upstream-purl.py is idempotent" || fail "a second run changed the SBOM"

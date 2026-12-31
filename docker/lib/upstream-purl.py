@@ -269,6 +269,71 @@ def marks_trusted_mode(mode=None):
     return mode in ("", "SOURCE", "POSTPROCESS")
 
 
+LAYER_ROOT_TYPES = ("application", "container", "firmware", "device", "platform")
+SCAN_TARGET_TYPES = ("container", "firmware", "file", "device", "platform")
+
+
+def _marked(c, name):
+    return any(isinstance(p, dict) and p.get("name") == name and p.get("value") == "true"
+               for p in c.get("properties") or [])
+
+
+def _is_layer_root(c, mode=None):
+    """The root a merge of this run kept for one of its inputs
+    (sp_is_layer_root in source-project.jq): bomlens:layerRoot on an
+    application, image, firmware or device, honoured only in MODE=MERGE."""
+    mode = os.environ.get("MODE", "") if mode is None else mode
+    return mode == "MERGE" and c.get("type") in LAYER_ROOT_TYPES and _marked(c, "bomlens:layerRoot")
+
+
+def has_layers(comps, mode=None):
+    """Whether a component list holds an honoured layer root at any depth: the
+    document is a merge into a product (sp_has_layers)."""
+    stack = list(comps)
+    while stack:
+        c = stack.pop()
+        if not isinstance(c, dict):
+            continue
+        if _is_layer_root(c, mode):
+            return True
+        nested = c.get("components")
+        if isinstance(nested, list):
+            stack.extend(nested)
+    return False
+
+
+def _is_layer(c, mode=None):
+    """A component that stands for one layer of a merged document: an honoured
+    layer root, or a scanned artifact (bomlens:scan-target on a container,
+    firmware, file, device or platform) in a run that wrote that mark. Called
+    only when the document has layers (has_layers): elsewhere a scan target is
+    the one artifact the document describes, not one layer of several."""
+    return _is_layer_root(c, mode) or (
+        target_marks_trusted_mode(mode) and c.get("type") in SCAN_TARGET_TYPES
+        and _marked(c, "bomlens:scan-target"))
+
+
+def all_components(comps, layered=False):
+    """Every component of a components list at any depth, parent before what is
+    nested in it (a received SBOM, a merge, a container or firmware layer), each
+    with its layer: when layered, the id of the nearest component that encloses
+    it and is a layer (_is_layer), else (and at the top level) None. Iterative,
+    so a deeply nested document does not exhaust the stack. An entry that is
+    not an object is skipped and left in place."""
+    out = []
+    stack = [(c, None) for c in reversed(comps)]
+    while stack:
+        c, layer = stack.pop()
+        if not isinstance(c, dict):
+            continue
+        out.append((c, layer))
+        nested = c.get("components")
+        if isinstance(nested, list):
+            inner = id(c) if layered and _is_layer(c) else layer
+            stack.extend((n, inner) for n in reversed(nested))
+    return out
+
+
 def apply(doc, table):
     by_name, by_cpe, replaceable = table
     marks_trusted = marks_trusted_mode()
@@ -281,9 +346,18 @@ def apply(doc, table):
         if isinstance(d, dict):
             refs.add(d.get("ref"))
             refs.update(d.get("dependsOn") or [])
+    every = all_components(comps, has_layers(comps))
+    # A component takes its old purl as its bom-ref (below) only when no other
+    # component has that bom-ref. Of two copies without a bom-ref that carry
+    # the same purl, the first in document order takes it, so an edge that
+    # named the purl still resolves and no two components share a bom-ref.
+    taken = {c.get("bom-ref") for c, _ in every if c.get("bom-ref")}
+    meta = doc.get("metadata")
+    if isinstance(meta, dict) and isinstance(meta.get("component"), dict) and meta["component"].get("bom-ref"):
+        taken.add(meta["component"]["bom-ref"])
     plans = []
-    for c in comps:
-        if not isinstance(c, dict) or c.get("type", "library") not in PACKAGE_TYPES:
+    for c, layer in every:
+        if c.get("type", "library") not in PACKAGE_TYPES:
             continue
         # The scanned firmware file itself, kept under the product root
         # (stamp-metadata.sh --keep-target), is not a package found in it. The
@@ -301,7 +375,7 @@ def apply(doc, table):
             continue
         old = c.get("purl") or ""
         if old and purl_type(old) not in replaceable:
-            plans.append((c, old, None))
+            plans.append((c, layer, old, None))
             continue
         version = c.get("version")
         if not isinstance(version, str) or not version.strip():
@@ -310,17 +384,24 @@ def apply(doc, table):
         new = resolve(by_name, by_cpe, c.get("name"), version, c.get("cpe"), extra)
         if not new and not known(by_name, by_cpe, [c.get("name")] + extra, c.get("cpe")):
             new = from_source_url(c, version)
-        plans.append((c, old, new or ""))
+        plans.append((c, layer, old, new or ""))
     # The purl each package or binary component carries once this step is done.
     # syft reports a firmware's busybox both as its distribution
     # (operating-system, os:busybox@<v>) and as the binary it classified
     # (application); both resolve to the same repository purl, and one purl on
     # two components reads as the project listed twice. The package keeps it;
-    # the operating-system component stays, without it.
-    package_purls = {(new if new else old) for c, old, new in plans
+    # the operating-system component stays, without it. The comparison is
+    # within one layer: in a document with honoured layer roots (MODE=MERGE,
+    # has_layers), what is nested in a layer root or a scan target is one
+    # layer, and the rest of the document another. Elsewhere, which covers
+    # every mode the pipeline runs this step in (FIRMWARE, ROOTFS, BINARY,
+    # Yocto, SOURCE and POSTPROCESS), the whole document is one layer.
+    # merge-layers.py lists the components of an input beside its layer root,
+    # not inside it, so those components share the top-level layer too.
+    package_purls = {(layer, new if new else old) for c, layer, old, new in plans
                      if c.get("type", "library") != "operating-system"}
     changed = unmapped = 0
-    for c, old, new in plans:
+    for c, layer, old, new in plans:
         if new is None:
             continue
         if not new:
@@ -328,7 +409,7 @@ def apply(doc, table):
             continue
         if new == old:
             continue
-        if c.get("type") == "operating-system" and new in package_purls:
+        if c.get("type") == "operating-system" and (layer, new) in package_purls:
             continue
         props = [p for p in (c.get("properties") or [])
                  if not (isinstance(p, dict)
@@ -337,8 +418,9 @@ def apply(doc, table):
             props.append({"name": "bomlens:originalPurl", "value": old})
             # A dependency edge can point at a component by the purl it had,
             # when it carries no bom-ref of its own. Keep that edge resolving.
-            if not c.get("bom-ref") and old in refs:
+            if not c.get("bom-ref") and old in refs and old not in taken:
                 c["bom-ref"] = old
+                taken.add(old)
         props.append({"name": "bomlens:purlSource", "value": PURL_SOURCE})
         c["properties"] = props
         c["purl"] = new
@@ -365,7 +447,7 @@ def main(argv):
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"[upstream-purl] WARN: could not read SBOM ({exc}); skipping", file=sys.stderr)
         return 1
     if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
@@ -373,8 +455,16 @@ def main(argv):
     changed, unmapped = apply(doc, table)
     if changed:
         tmp = path + ".upstream.tmp"
+        try:
+            # json.dumps encodes in one pass (the same text json.dump writes),
+            # which reaches a deeper document than json.dump's generators.
+            text = json.dumps(doc, ensure_ascii=False)
+        except RecursionError:
+            print("[upstream-purl] WARN: the SBOM is nested too deeply to write back; leaving it unchanged",
+                  file=sys.stderr)
+            return 1
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(text)
         os.replace(tmp, path)
     print(f"[upstream-purl] set the upstream repository purl on {changed} component(s); "
           f"{unmapped} versioned component(s) with no usable purl were left as they are "

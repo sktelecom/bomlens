@@ -11,6 +11,8 @@ import {
   hasActiveFilters,
   licenseBadges,
   matchesFilters,
+  nestedMaliciousHint,
+  nestedMaliciousText,
   riskRank,
   selectComponents,
 } from "./components";
@@ -154,5 +156,44 @@ describe("licence-decision filter", () => {
 
   it("counts as an active filter so the reset affordance appears", () => {
     expect(hasActiveFilters({ ...EMPTY_FILTERS, licenseUnclear: true })).toBe(true);
+  });
+});
+
+describe("nested malicious packages", () => {
+  // Stand-in for i18next: the key followed by its options, so the test pins
+  // which key is used with which values.
+  const t = (key: string, opts?: Record<string, unknown>) =>
+    key === "result.nestedMalicious"
+      ? `Contains malicious package: ${String(opts?.names)}`
+      : key === "result.nestedMaliciousMore"
+        ? `(+${String(opts?.count)} more)`
+        : key;
+
+  it("is absent on a row without nested packages", () => {
+    expect(nestedMaliciousHint(FLASK)).toBeNull();
+    expect(nestedMaliciousText(FLASK, t)).toBeNull();
+    expect(nestedMaliciousHint(c({ nestedMalicious: [] }))).toBeNull();
+  });
+
+  it("names the packages in document order", () => {
+    const row = c({ name: "bundle", nestedMalicious: ["deep@3.0", "evil@1.0"] });
+    expect(nestedMaliciousHint(row)).toEqual({ names: ["deep@3.0", "evil@1.0"], more: 0 });
+    expect(nestedMaliciousText(row, t)).toBe("Contains malicious package: deep@3.0, evil@1.0");
+  });
+
+  it("adds how many more were left out", () => {
+    const row = c({ nestedMalicious: ["deep@3.0"], nestedMaliciousMore: 4 });
+    expect(nestedMaliciousText(row, t)).toBe("Contains malicious package: deep@3.0 (+4 more)");
+  });
+
+  it("skips entries that are not names", () => {
+    const row = c({ nestedMalicious: ["evil@1.0", "", 7 as unknown as string] });
+    expect(nestedMaliciousHint(row)).toEqual({ names: ["evil@1.0"], more: 0 });
+  });
+
+  it("lets a search for a nested package find the row holding it", () => {
+    const row = c({ name: "bundle", nestedMalicious: ["evil@1.0"] });
+    expect(matchesFilters(row, { ...EMPTY_FILTERS, query: "evil" })).toBe(true);
+    expect(matchesFilters(FLASK, { ...EMPTY_FILTERS, query: "evil" })).toBe(false);
   });
 });
