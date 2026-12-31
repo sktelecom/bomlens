@@ -3453,6 +3453,8 @@ case "$1" in
             *'"/bomlens-state"'*) echo "${SL_STATE:?}" ;;
             # The scan base (here the folder that holds the state folder) and
             # the state folder itself, each mounted at its own path.
+            # The same two with their type and RW flag (sibling_scan_mounts).
+            *'{{.Type}}'*) printf 'bind\t%s\t%s\ttrue\nbind\t%s\t%s\ttrue\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
             *'{{.Source}}'*) printf '%s\t%s\n%s\t%s\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
         esac
         exit 0 ;;
@@ -3602,6 +3604,80 @@ else
         pass "a link in the scanned folder to the state mount is not covered"
     else
         fail "link to the state mount covered" "$SL_COVER"
+    fi
+    # sibling_scan_mounts on real folders: $CV/base stands for /src (host
+    # folder /h/base), $CV/res for the results folder (/h/res) and $CV/tg/* for
+    # added scan targets. Of these the sibling gets only the scanned folder and
+    # the run folder; a scan path through a link is refused.
+    sed -n '/^sibling_scan_mounts() {/,/^}/p' "$ENTRY" > "$SL/scanm.sh"
+    mkdir -p "$CV/base/a/b/proj" "$CV/base/real/svc" "$CV/base/other" "$CV/res/run" "$CV/res/up/repo" "$CV/tg/x/etc" "$CV/tg/vol/in"
+    ln -s real/svc "$CV/base/link"
+    ln -s "$CV/tg/x/etc" "$CV/res/up/repo/to-mount"
+    ln -s "$CV/base/other" "$CV/res/up/repo/to-project"
+    ln -s "$CV/base" "$CV/res/up/repo/to-base"
+    # sl_scanm <inspect output> PATH...: the flags on one line, or REFUSED.
+    sl_scanm() {
+        local m="$1"; shift
+        local o
+        if o=$(SIBLING_SCAN_BASES="$CV/base $CV/res" SIBLING_SCAN_PARENTS="$CV/tg" CV_MOUNTS="$m" \
+            bash -c '. "$1"; shift; docker() { printf "%b" "$CV_MOUNTS"; }; sibling_scan_mounts self "$@"' _ "$SL/scanm.sh" "$@"); then
+            [ -z "$o" ] || printf '%s\n' "$o" | paste -sd' ' -
+        else
+            echo REFUSED
+        fi
+    }
+    SL_M="bind\t/h/base\t$CV/base\ttrue\nbind\t/h/res\t$CV/res\ttrue\nbind\t/h/c\t/cache\ttrue\nbind\t/h/x\t$CV/tg/x\tfalse\nvolume\t/var/lib/docker/volumes/v/_data\t$CV/tg/vol\ttrue\n"
+    SL_SM="$(sl_scanm "$SL_M" "$CV/base/a/b/proj" "$CV/res/run")"
+    if [ "$SL_SM" = "--mount type=tmpfs,\"target=$CV/base\" --mount type=bind,\"source=/h/base/a/b/proj\",\"target=$CV/base/a/b/proj\" --mount type=tmpfs,\"target=$CV/res\" --mount type=bind,\"source=/h/res/run\",\"target=$CV/res/run\" --mount type=tmpfs,\"target=$CV/tg/x\" --mount type=tmpfs,\"target=$CV/tg/vol\"" ]; then
+        pass "the build sibling gets a nested target and its run folder; the start, results and added folders (a volume too) are covered"
+    else
+        fail "sibling scan mounts for a nested target" "$SL_SM"
+    fi
+    SL_SM="$(sl_scanm "$SL_M" "$CV/tg/x/etc" "$CV/res/run")"
+    case "$SL_SM " in
+        *" --mount type=bind,\"source=/h/x/etc\",\"target=$CV/tg/x/etc\",readonly "*)
+            pass "a folder bound back from a read-only mount stays read-only" ;;
+        *) fail "read-only mount not carried" "$SL_SM" ;;
+    esac
+    for _l in "$CV/base/link:a link inside the start folder" "$CV/res/up/repo/to-mount:a link to a folder of another mount" \
+              "$CV/res/up/repo/to-project:a link to another project in the start folder" \
+              "$CV/res/up/repo/to-base:a link to the start folder itself" "$CV/tg/vol/in:a folder inside a volume"; do
+        SL_SM="$(sl_scanm "$SL_M" "${_l%%:*}" "$CV/res/run")"
+        if [ "$SL_SM" = REFUSED ]; then
+            pass "a scan path through ${_l#*:} is refused"
+        else
+            fail "scan path through ${_l#*:} accepted" "$SL_SM"
+        fi
+    done
+    SL_SM="$(sl_scanm "$SL_M" "$CV/base" "$CV/res/run")"
+    case "$SL_SM" in
+        *"target=$CV/base\""*|*REFUSED*) fail "whole start folder covered" "$SL_SM" ;;
+        *) pass "scanning the whole start folder leaves its mount as it is" ;;
+    esac
+    SL_SM="$(sl_scanm "$SL_M" "$CV/tg/vol" "$CV/res/run")"
+    case "$SL_SM" in
+        *"target=$CV/tg/vol\""*|*REFUSED*) fail "a whole volume scanned was covered" "$SL_SM" ;;
+        *) pass "scanning a whole volume leaves it as it is" ;;
+    esac
+    mkdir -p "$CV/base/p,q"
+    SL_SM="$(sl_scanm "bind\t/h/b,ase\t$CV/base\ttrue\n" "$CV/base/p,q")"
+    if [ "$SL_SM" = "--mount type=tmpfs,\"target=$CV/base\" --mount type=bind,\"source=/h/b,ase/p,q\",\"target=$CV/base/p,q\"" ]; then
+        pass "a comma in a host path or the scan path is kept inside a quoted field"
+    else
+        fail "comma in a path" "$SL_SM"
+    fi
+    _nl_ok=true
+    for _m in "bind\t/h/a\"b\t$CV/base\ttrue\n" "bind\t/h/a\nb\t$CV/base\ttrue\n" "bind\t/h/a\tb\t$CV/base\ttrue\n"; do
+        [ "$(sl_scanm "$_m" "$CV/base/a/b/proj")" = REFUSED ] || _nl_ok=false
+    done
+    mkdir -p "$CV/base/n
+l"
+    [ "$(sl_scanm "$SL_M" "$CV/base/n
+l")" = REFUSED ] || _nl_ok=false
+    if [ "$_nl_ok" = true ]; then
+        pass "a double quote, line break or tab in a host path, or a line break in the scan path, is refused"
+    else
+        fail "a quote, line break or tab in a path accepted"
     fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
