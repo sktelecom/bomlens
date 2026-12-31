@@ -1235,6 +1235,38 @@ else
     fail "safe_extract_zip Windows-safety check failed (see assertion above)"
 fi
 
+echo "== a wrapping folder that is a link is not taken as the scan root =="
+# scan_root_of descends into a single wrapping folder of an extracted archive or
+# a clone. A link there (a repository whose only entry is x -> /some/folder)
+# would make the scan path lead out of the tree, so it is not descended into,
+# and unsafe_top_level_link names such a link at the top of a clone.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, tempfile
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+
+with tempfile.TemporaryDirectory() as tmp:
+    outside = os.path.join(tmp, "outside"); os.makedirs(outside)
+    linked = os.path.join(tmp, "linked"); os.makedirs(linked)
+    os.symlink(outside, os.path.join(linked, "x"))
+    assert server.scan_root_of(linked) == linked, server.scan_root_of(linked)
+    assert server.unsafe_top_level_link(linked) == "x"
+    rel = os.path.join(tmp, "rel"); os.makedirs(rel)
+    os.symlink("../outside", os.path.join(rel, "up"))
+    assert server.unsafe_top_level_link(rel) == "up"
+    wrapped = os.path.join(tmp, "wrapped"); os.makedirs(os.path.join(wrapped, "proj"))
+    assert server.scan_root_of(wrapped) == os.path.join(wrapped, "proj")
+    inner = os.path.join(tmp, "inner"); os.makedirs(os.path.join(inner, "src"))
+    os.symlink("src", os.path.join(inner, "lib"))
+    assert server.unsafe_top_level_link(inner) is None
+    assert server.unsafe_top_level_link(wrapped) is None
+PY
+then
+    pass "scan_root_of does not descend into a linked wrapping folder; a link out of a clone's top is named"
+else
+    fail "linked wrapping folder or top-level link check (see assertion above)"
+fi
+
 echo "== a per-feature image can be pulled ahead of time, with progress =="
 
 # Firmware/AI/deep-CVE each live in their own image, pulled on the feature's first
@@ -6342,6 +6374,24 @@ assert not any(e['event'] == 'error' and 'git clone failed' in str(e['data']) fo
     pass "a commit id as git_ref falls back to a full clone and checks it out"
 else
     fail "commit git_ref contract violated" "$events"
+fi
+
+# A repository whose top level holds a link out of the clone is refused, the
+# same as such a link in an archive: the scan path would otherwise lead to it.
+GITLINK="$WORK/gitlink-repo"
+git init -q "$GITLINK" && ln -s /etc "$GITLINK/x" && git -C "$GITLINK" add x \
+    && git -C "$GITLINK" -c user.email=t@t -c user.name=t commit -q -m link
+events=$(sse_events "project=gl&version=1.0&source=git-url&target=file://$GITLINK")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e for e in evs if e['event'] == 'error']
+assert errs and 'unsafe link in repository: x' in errs[0]['data']['detail'], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
+"; then
+    pass "a git clone whose top level is a link out of it is refused"
+else
+    fail "git clone top-level link contract violated" "$events"
 fi
 
 # A source scan can leave paths out (exclude, one per line). A path that could

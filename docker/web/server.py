@@ -5921,11 +5921,38 @@ def safe_extract_zip(zip_path, dest_dir):
 
 
 def scan_root_of(extract_dir):
-    """If the extracted tree is a single wrapping dir, descend into it."""
+    """If the extracted tree is a single wrapping dir, descend into it. A link
+    is not descended into: the scan root stays a folder of the tree itself."""
     entries = [e for e in os.listdir(extract_dir) if not e.startswith(".")]
-    if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
-        return os.path.join(extract_dir, entries[0])
+    if len(entries) == 1:
+        wrap = os.path.join(extract_dir, entries[0])
+        if os.path.isdir(wrap) and not os.path.islink(wrap):
+            return wrap
     return extract_dir
+
+
+def unsafe_top_level_link(root):
+    """The name of an entry at the top of a cloned tree that is a link leading
+    out of it (an absolute target, or one that resolves outside the tree), or
+    None. The same rule the tar listing check applies to archive members."""
+    root_real = os.path.realpath(root)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    for name in names:
+        path = os.path.join(root, name)
+        if not os.path.islink(path):
+            continue
+        try:
+            target = os.readlink(path)
+        except OSError:
+            return name
+        real = os.path.realpath(path)
+        if os.path.isabs(target) or ".." in target.split("/") \
+                or not (real == root_real or real.startswith(root_real + os.sep)):
+            return name
+    return None
 
 
 def host_path_of(container_path):
@@ -11377,6 +11404,11 @@ class Handler(BaseHTTPRequestHandler):
                 if cp.returncode != 0:
                     out = re.sub(r"x-access-token:[^@]*@", "x-access-token:***@", (cp.stdout or "").strip()[-500:])
                     fail("git clone failed: %s" % out, _classify_git_failure(out)); return
+                # A link at the top of the clone that leads out of it is refused,
+                # as for an archive member (below), and the scan root is never one.
+                _bad_link = unsafe_top_level_link(clone_dest)
+                if os.path.islink(clone_dest) or _bad_link is not None:
+                    fail("unsafe link in repository: %s" % (_bad_link or "repo")); return
                 mode = "SOURCE"
                 env["MODE"] = "SOURCE"
                 env["SOURCE_ROOT"] = scan_root_of(clone_dest)

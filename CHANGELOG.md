@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The separate scanner container that the web UI starts for firmware, AI model, received SBOM, root file system and binary scans no longer has access to the Docker engine. Source and image scans keep it.
-- Source scans started from the web UI or the desktop app now give the build step only the scanned folder and the scan's own result folder, instead of the whole folder the UI was started from and the whole results folder. Scanning the start folder itself is unchanged. When the host path of that folder cannot be passed to Docker as a mount (it holds a comma or a double quote), the build step is skipped and the scan reads the manifests only, as it does without Docker.
+- Source scans started from the web UI or the desktop app now give the build step only the scanned folder and the scan's own result folder, instead of the whole folder the UI was started from, the whole results folder and the added folders. Scanning the start folder itself is unchanged, and a folder from a read-only mount stays read-only. When the scanned folder is reached through a link or lies inside a Docker volume, the build step is skipped and the scan reads the manifests only, as it does without Docker. A git repository whose top level holds a link out of it is refused, as such a link in an archive already was, and a wrapping folder that is a link is no longer taken as the scan root.
 
 ## [v1.19.7] - 2026-12-31
 
