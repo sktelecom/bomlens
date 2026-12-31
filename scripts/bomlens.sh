@@ -1555,7 +1555,7 @@ if [ "$UI_MODE" = "true" ]; then
     (
         UI_URL="http://localhost:${UI_PORT}"
         ui_open() {
-            case "${BOMLENS_UI_NO_BROWSER:-}" in 1|true|yes) return 0 ;; esac
+            case "$(printf %s "${BOMLENS_UI_NO_BROWSER:-}" | tr "[:upper:]" "[:lower:]")" in 1|true|yes) return 0 ;; esac
             (command -v open >/dev/null 2>&1 && open "$UI_URL") \
                 || (command -v xdg-open >/dev/null 2>&1 && xdg-open "$UI_URL")
         }
@@ -1670,8 +1670,9 @@ if [ "$UI_MODE" = "true" ]; then
     trap ':' INT
     trap 'ui_stop_on_signal TERM' TERM
     trap 'ui_stop_on_signal HUP' HUP
-    # The subshell resets INT and QUIT, which a background command otherwise
-    # starts with ignored, so docker run gets Ctrl+C as in the foreground.
+    # A background command starts with INT and QUIT ignored. The subshell
+    # resets them (bash 3.2 keeps the ignore, but the docker CLI clears it
+    # itself), so docker run gets Ctrl+C as in the foreground.
     ( trap - INT QUIT; exec "${DOCKER_ENV[@]}" docker run --rm "${TTY_FLAGS[@]}" "${UI_CID_FLAGS[@]}" -p "${UI_BIND_ADDRESS}:${UI_PORT}:8080" \
         -v "$(hostpath "$UI_BASE")":/src -v "$(hostpath "$UI_OUT")":/host-output \
         "${MOUNT_FLAGS[@]}" "${HF_FLAGS[@]}" "${GO_ENV_FLAGS[@]}" "${PREP_ENV_FLAGS[@]}" "${CANCEL_ENV_FLAGS[@]}" "${ORIGIN_ENV_FLAGS[@]}" "${TRIVY_CACHE_FLAGS[@]}" "${UI_CACHE_FLAGS[@]}" "${CDXGEN_ENV_FLAGS[@]}" \
@@ -1688,9 +1689,14 @@ if [ "$UI_MODE" = "true" ]; then
         wait "$UI_DOCKER_PID" 2>/dev/null || UI_RC=$?
         kill -0 "$UI_DOCKER_PID" 2>/dev/null || break
     done
+    # A trap can collect the exit status while wait is interrupted; bash
+    # keeps it for this pid, so one more wait reads the real code.
+    UI_RC=0
+    wait "$UI_DOCKER_PID" 2>/dev/null || UI_RC=$?
     trap - INT TERM HUP
     if [ -n "$UI_SIGNALED" ]; then
-        echo "BomLens has stopped."
+        # After a hangup the terminal is gone and the write fails.
+        echo "BomLens has stopped." 2>/dev/null || true
         if [ "$UI_SIGNALED" = "HUP" ]; then exit 129; fi
         exit 143
     fi
