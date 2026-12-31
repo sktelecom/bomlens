@@ -3445,12 +3445,29 @@ case "$1" in
         done
         exit 0 ;;
     exec) [ -f "$S/running/$2" ] && exit 0; exit 1 ;;
+    # The host folder of this container's /bomlens-state mount.
+    # this container's mounts: the test folder as /src (the state folder is
+    # inside it, as when the scan base is a home folder) and /bomlens-state.
+    inspect)
+        case "$*" in
+            *'"/bomlens-state"'*) echo "${SL_STATE:?}" ;;
+            # The scan base (here the folder that holds the state folder) and
+            # the state folder itself, each mounted at its own path.
+            *'{{.Source}}'*) printf '%s\t%s\n%s\t%s\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
+        esac
+        exit 0 ;;
     run)
-        shift; name=""; gid=""; cidf=""; prev=""; seen_sh=""; rest=()
+        shift; name=""; gid=""; cidf=""; prev=""; seen_sh=""; rest=(); runroot=""; snap=""
         for a in "$@"; do
             [ "$prev" != "--name" ] || name="$a"
             [ "$prev" != "--cidfile" ] || cidf="$a"
             case "$a" in BOMLENS_GUARD_ID=*) gid="${a#BOMLENS_GUARD_ID=}" ;; esac
+            if [ "$prev" = "--mount" ]; then
+                case "$a" in
+                    *,target=/bomlens-state) runroot="${a#*,source=}"; runroot="${runroot%,target=*}" ;;
+                    *,target=/bomlens-state/*) snap="${a#*,source=}"; snap="${snap%,target=*}" ;;
+                esac
+            fi
             if [ -n "$seen_sh" ]; then rest+=("$a"); fi
             [ "$prev" != "--entrypoint" ] || seen_sh=1
             prev="$a"
@@ -3460,18 +3477,28 @@ case "$1" in
         [ -n "$cidf" ] && echo "cid-$name" > "$cidf"
         [ -n "$src" ] || exit 0
         echo "$name" >> "$S/started"
+        # The sibling sees build-prep.sh in its own run folder, and the
+        # record's snap/ at /bomlens-state/<id>, nothing else of the state.
+        [ -n "$runroot" ] && [ -f "$runroot/${rest[1]#/bomlens-state/}" ] && echo "$name" >> "$S/prep-seen"
+        [ -n "$runroot" ] || echo "$name" >> "$S/state-exposed"
+        # No usable Docker socket (this copy of entrypoint.sh names the test's
+        # socket path), and the state folder covered inside the scan base.
+        case " $* " in *" type=bind,source=/dev/null,target=${SL_SOCK:?} "*) ;; *) echo "$name" >> "$S/socket-exposed" ;; esac
+        case " $* " in *" type=tmpfs,target=$(cd "${SL_STATE:?}" && pwd -P) "*) ;; *) echo "$name" >> "$S/state-via-src" ;; esac
+        mroot="$S/mnt.$$"; mkdir -p "$mroot"
+        [ -z "$snap" ] || [ -z "$gid" ] || ln -s "$snap" "$mroot/$gid"
         drv="$S/drv.$$.sh"
         {
             echo 'log() { echo "[build-prep] $*"; }'
             echo 'opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }'
-            for fn in guard_paths guard_snapshot guard_git_tracked guard_restore; do
+            for fn in guard_entry_ok guard_put_back guard_saved_ok guard_paths_out guard_paths guard_snapshot guard_git_tracked guard_restore; do
                 awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) +\\{" { i = 1 } i { print } i && $0 == "}" { exit }' "${SL_BUILD_PREP:?}"
             done
         } > "$drv"
         (
             . "$drv"
             GUARD_DIR=""; GUARD_NOEXEC=""; GUARD_NAMES_VERSION=5
-            GUARD_STATE_ROOT="${SL_STATE:?}"; BOMLENS_GUARD_ID="$gid"; SRC="$src"; OUT=/out/x
+            GUARD_STATE_ROOT="$mroot"; BOMLENS_GUARD_ID="$gid"; SRC="$src"; OUT=/out/x
             cd "$src" || exit 1
             guard_snapshot
             [ -f Cargo.lock ] || printf '# generated\n' > Cargo.lock
@@ -3479,7 +3506,8 @@ case "$1" in
             printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}' > "$bom"
             guard_restore
         ) >> "$S/stage1.log" 2>&1
-        rm -f "$drv"
+        [ -z "$snap" ] || [ -L "$mroot/$gid" ] || find "$snap" -mindepth 1 -delete 2>/dev/null
+        rm -rf "$mroot" "$drv"
         exit 0 ;;
     *) exit 0 ;;
 esac
@@ -3492,7 +3520,7 @@ sl_scan() {
     local v="$1"; shift
     local d="$SL/out-$v"
     mkdir -p "$d"
-    ( cd "$d" && env PATH="$SL/bin:$WORK/bin:$PATH" SL_STUB="$SL/stub" SL_STATE="$SL/state" \
+    ( cd "$d" && env PATH="$SL/bin:$WORK/bin:$PATH" SL_STUB="$SL/stub" SL_STATE="$SL/state" SL_SOCK="$SL/d.sock" \
         SL_BUILD_PREP="$ROOT_DIR/docker/lib/build-prep.sh" HOSTNAME="$SL_SELF" \
         MODE=SOURCE SOURCE_ROOT="$SL/rt" SOURCE_ROOT_HOST="$SL/rt" BOMLENS_SKIP_DISK_CHECK=1 SBOM_PULL=never \
         PROJECT_NAME=rtrep PROJECT_VERSION="$v" HOST_OUTPUT_DIR="$d" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" \
@@ -3515,10 +3543,70 @@ else
        && grep -q '^\[INFO\] The earlier scan of this folder has finished; this scan starts now.' "$SL/out-2.log" \
        && ! grep -q 'Another scan of this folder' "$SL/out-1.log" \
        && ! grep -q 'still be running\|still working in this folder' "$SL/out-1.log" "$SL/out-2.log" \
-       && [ "$(wc -l < "$SL/stub/started" | tr -d ' ')" = 2 ]; then
+       && [ "$(wc -l < "$SL/stub/started" | tr -d ' ')" = 2 ] \
+       && [ "$(wc -l < "$SL/stub/prep-seen" 2>/dev/null | tr -d ' ')" = 2 ]; then
         pass "a second web UI scan of the same folder with another version says it waits, then runs"
     else
         fail "same-folder second UI scan" "rc=$SL1_RC/$SL2_RC $(grep -h 'INFO\] Another\|INFO\] The earlier\|WARN\|ERROR' "$SL/out-1.log" "$SL/out-2.log" | head -n 6)"
+    fi
+    if [ ! -e "$SL/stub/state-exposed" ] && [ -z "$(find "$SL/state/run" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; then
+        pass "the cdxgen sibling gets its own run folder over /bomlens-state, removed when it ends"
+    else
+        fail "sibling guard-state mount" "$(cat "$SL/stub/state-exposed" 2>/dev/null) $(ls "$SL/state/run" 2>/dev/null)"
+    fi
+    # sibling_cover_mounts on real folders. GUARD_STATE_DIR stands for the
+    # container's /bomlens-state: a link to the state folder, which the scan
+    # base mount also holds. The host paths come from docker inspect.
+    sed -n '/^sibling_cover_mounts() {/,/^}/p' "$ENTRY" > "$SL/cover.sh"
+    CV="$SL/cover"
+    mkdir -p "$CV/home/.local/state/bomlens/scan-guard" "$CV/Proj/.st" "$CV/proj/.st" "$CV/st"
+    CV_REAL="$(cd "$CV" && pwd -P)"
+    ln -s "$CV/home/.local/state/bomlens/scan-guard" "$CV/bs-home"
+    ln -s "$CV/proj/.st" "$CV/bs-proj"
+    ln -s "$CV/st" "$CV/bs-st"
+    # sl_cover <state dir here> <inspect output> <state source>
+    sl_cover() {
+        GUARD_STATE_DIR="$1" CV_MOUNTS="$2" bash -c '. "$1"; docker() { printf "%b" "$CV_MOUNTS"; }
+            sibling_cover_mounts self "$2"' _ "$SL/cover.sh" "$3"
+    }
+    # The host spells the state folder in another case and with backslashes.
+    SL_COVER="$(sl_cover "$CV/bs-home" "/Users/Me\t$CV/home\n/users/me/.local/state/bomlens/scan-guard\t$CV/bs-home\n" \
+        'C:\Users\ME\.local\state\bomlens\scan-guard')"
+    if printf '%s\n' "$SL_COVER" | grep -qx "type=tmpfs,target=$CV_REAL/home/.local/state/bomlens/scan-guard" \
+       && printf '%s\n' "$SL_COVER" | grep -qx 'type=bind,source=/dev/null,target=/var/run/docker.sock' \
+       && [ "$(printf '%s\n' "$SL_COVER" | grep -c '^type=tmpfs')" = 1 ]; then
+        pass "the state folder inside the scan base is covered, found by the folder itself and not by how the host spells it"
+    else
+        fail "state folder cover inside the scan base" "$SL_COVER"
+    fi
+    # A folder with the same name in another case is a different folder on a
+    # case-sensitive host: not covered (Docker would create it).
+    SL_COVER="$(sl_cover "$CV/bs-proj" "/home/u/Proj\t$CV/Proj\n/home/u/proj/.st\t$CV/bs-proj\n" /home/u/proj/.st)"
+    if ! printf '%s\n' "$SL_COVER" | grep -q '^type=tmpfs'; then
+        pass "a look-alike folder in another letter case is not covered"
+    else
+        fail "look-alike folder covered" "$SL_COVER"
+    fi
+    # The state folder is the scan base itself: the scan base is not hidden.
+    SL_COVER="$(sl_cover "$CV/bs-st" "/h/st\t$CV/st\n/h/st\t$CV/bs-st\n" /h/st)"
+    if ! printf '%s\n' "$SL_COVER" | grep -q '^type=tmpfs'; then
+        pass "a whole scan base is never covered, even when it is the state folder"
+    else
+        fail "whole mount covered" "$SL_COVER"
+    fi
+    # A link in the scanned folder that leads to the state mount itself: not
+    # covered (a tmpfs over the state mount would clash with it).
+    mkdir -p "$CV/repo" && ln -s "$CV/bs-home" "$CV/repo/.st"
+    SL_COVER="$(sl_cover "$CV/bs-home" "/w/repo\t$CV/repo\n/w/.st\t$CV/bs-home\n" /w/.st)"
+    if ! printf '%s\n' "$SL_COVER" | grep -q '^type=tmpfs'; then
+        pass "a link in the scanned folder to the state mount is not covered"
+    else
+        fail "link to the state mount covered" "$SL_COVER"
+    fi
+    if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
+        pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
+    else
+        fail "sibling socket or state folder under /src" "socket: $(cat "$SL/stub/socket-exposed" 2>/dev/null) src: $(cat "$SL/stub/state-via-src" 2>/dev/null)"
     fi
     if [ ! -e "$SL/rt/Cargo.lock" ] && [ "$(ls -A "$SL/rt")" = "Cargo.toml" ]; then
         pass "no generated lock file or other build file is left in the scanned folder"

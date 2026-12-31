@@ -792,12 +792,12 @@ in_log ":/bomlens-state" \
 # bomlens.sh's own GUARD_STATE_DIR branch (mirrored here so a test can both
 # override it, portably, and know where to look/plant a record): Windows/MSYS
 # keys off LOCALAPPDATA, everywhere else it is XDG_STATE_HOME (or
-# $HOME/.local/state) -- both end in .../bomlens/guard, but a different env
+# $HOME/.local/state) -- both end in .../bomlens/scan-guard, but a different env
 # var, so a test cannot just set XDG_STATE_HOME and assume it took effect.
 # $1 = the POSIX dir a test wants bomlens.sh to use as its guard-state root.
 # Exports the right override var for this platform in the CALLING shell (no
 # $(...) here -- a subshell's export never reaches scan_in afterward) and sets
-# GUARD_OVERRIDE_DIR to the on-disk path (…/bomlens/guard) to plant a record
+# GUARD_OVERRIDE_DIR to the on-disk path (…/bomlens/scan-guard) to plant a record
 # under.
 guard_state_dir_override() {
     if is_windows_bash; then
@@ -807,7 +807,7 @@ guard_state_dir_override() {
         XDG_STATE_HOME="$1"
         export XDG_STATE_HOME
     fi
-    GUARD_OVERRIDE_DIR="$1/bomlens/guard"
+    GUARD_OVERRIDE_DIR="$1/bomlens/scan-guard"
 }
 
 # --output-dir reaches the container resolved (pwd -P), not as the symlink the
@@ -841,6 +841,25 @@ if [ -L "$LINK" ]; then
 else
     skip "--ui --output-dir resolves a symlinked path before mounting it (ln -s did not make a real symlink here)"
 fi
+
+# The guard-state folder reaches the web UI container resolved (pwd -P), as
+# the scan base does, so the UI can tell when one lies inside the other.
+_prev_xdg="${XDG_STATE_HOME-__unset__}"; _prev_lad="${LOCALAPPDATA-__unset__}"
+mkdir -p "$WORK/state-real.$N"; ln -s "$WORK/state-real.$N" "$WORK/state-link.$N" 2>/dev/null
+if [ -L "$WORK/state-link.$N" ]; then
+    _sreal="$(cd "$WORK/state-real.$N" && pwd -P)/bomlens/scan-guard"
+    command -v cygpath >/dev/null 2>&1 && _sreal="$(cygpath -m -- "$_sreal" 2>/dev/null || printf '%s' "$_sreal")"
+    guard_state_dir_override "$WORK/state-link.$N"
+    d="$(new_proj uistatelink)"
+    scan_in "$d" --ui --output-dir "$d"
+    in_log "$_sreal:/bomlens-state" \
+      && pass "--ui mounts a symlinked guard-state folder by its resolved path" \
+      || { fail "--ui mounts a symlinked guard-state folder by its resolved path" "expected '$_sreal:/bomlens-state'"; show; }
+else
+    skip "--ui mounts a symlinked guard-state folder by its resolved path (ln -s did not make a real symlink here)"
+fi
+[ "$_prev_xdg" = "__unset__" ] && unset XDG_STATE_HOME || export XDG_STATE_HOME="$_prev_xdg"
+[ "$_prev_lad" = "__unset__" ] && unset LOCALAPPDATA || export LOCALAPPDATA="$_prev_lad"
 
 # A leftover guard-state record only names a folder's own leftovers as safe to
 # clean up when the recorded absolute path matches this scan's target exactly
@@ -879,6 +898,15 @@ if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; th
     else
         fail "a guard-state record naming a different path is left untouched" \
             "rc=$RC guard_dir=$guard_dir key=$key; scan output: $(cat "$OUT" 2>/dev/null)"
+    fi
+    # Stage 1 gets only this scan's own snapshot folder, never the state folder.
+    d="$(new_proj guardsnap)"; printf '{"name":"a"}' > "$d/package.json"
+    key="$(guard_hash_of "$(cd "$d" && pwd -P)")"
+    scan_in "$d" --project Pguardsnap --version 1.0.0 --generate-only
+    if in_log "/$key/snap:/bomlens-state/$key" && ! in_log "scan-guard:/bomlens-state"; then
+        pass "stage 1 mounts only this scan's own guard-state snapshot folder"
+    else
+        fail "stage 1 mounts only this scan's own guard-state snapshot folder" "$(grep -o '[^ ]*bomlens-state[^ ]*' "$LOG" | head -n 3)"
     fi
     [ "$_prev_xdg" = "__unset__" ] && unset XDG_STATE_HOME || export XDG_STATE_HOME="$_prev_xdg"
     [ "$_prev_lad" = "__unset__" ] && unset LOCALAPPDATA || export LOCALAPPDATA="$_prev_lad"
@@ -1310,7 +1338,7 @@ SBOM_FIRMWARE_IMAGE=fw-absent:1 DOCKER_STUB_ABSENT_IMAGE=fw-absent:1 scan_in "$d
 d="$(new_proj relfw)"; mkdir -p "$d/images/docs"; printf 'blob\n' > "$d/images/device-1.0.trx"
 printf 'readme\n' > "$d/images/README.txt"
 scan_in "$d" --project Rel --version 1 --target images/ --generate-only
-{ in_out "Mode: FIRMWARE" && in_out "images/device-1.0.trx" && in_log "TARGET_FILE=/target/device-1.0.trx"; } \
+{ in_out "Mode: FIRMWARE" && in_out "images/device-1.0.trx" && in_log "images:/target:ro" && in_log "TARGET_FILE=/target/device-1.0.trx"; } \
   && pass "release folder with one firmware image → FIRMWARE of that file" \
   || { fail "release folder with one firmware image did not switch to it" "rc=$RC"; show; }
 
@@ -2858,7 +2886,7 @@ CHECK_SH="$REPO/scripts/check-setup.sh"
 [ -f "$SCAN_BAT" ] && pass "scripts/bomlens.bat present" || fail "scripts/bomlens.bat present"
 if [ -f "$UI_BAT" ]; then
   grep -q "MODE=UI" "$UI_BAT"            && pass "bomlens-ui.bat sets MODE=UI"               || fail "bomlens-ui.bat sets MODE=UI"
-  { grep -q 'set "GUARD_DIR=%LOCALAPPDATA%\\bomlens\\guard"' "$UI_BAT" && grep -q ':/bomlens-state"' "$UI_BAT" \
+  { grep -q 'set "GUARD_DIR=%LOCALAPPDATA%\\bomlens\\scan-guard"' "$UI_BAT" && grep -q ':/bomlens-state"' "$UI_BAT" \
       && grep -q '%GUARD_V% ^' "$UI_BAT"; } \
     && pass "bomlens-ui.bat mounts the guard-state folder the CLI and the app use at /bomlens-state" \
     || fail "bomlens-ui.bat mounts the guard-state folder at /bomlens-state"

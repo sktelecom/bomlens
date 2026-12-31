@@ -141,9 +141,9 @@ export function defaultGuardStateDir({ platform = process.platform, env = proces
   const override = env.SBOM_GUARD_STATE_DIR;
   if (override && override.trim()) return override;
   if (platform === "win32") {
-    return path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "guard");
+    return path.join(env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "bomlens", "scan-guard");
   }
-  return path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "guard");
+  return path.join(env.XDG_STATE_HOME ?? path.join(home, ".local", "state"), "bomlens", "scan-guard");
 }
 
 // outputDir을 pwd -P와 같은 뜻으로 resolve한다: bomlens.sh --ui가 SBOM_UI_HOST_DIR을
@@ -692,6 +692,9 @@ export class UiContainer {
   async start({ timeoutMs = 60000 } = {}) {
     const name = `sbom-ui-${this.hostPort}`;
     const hostDir = resolveHostDir(this.outputDir);
+    // 출력 폴더와 같은 방식으로 실제 경로로 바꾼다. 상태 폴더가 출력 폴더 안에 있을 때
+    // entrypoint.sh가 두 경로를 비교해 빌드 컨테이너에서 가릴 수 있어야 한다.
+    const guardStateDir = resolveHostDir(this.guardStateDir);
     const args = [
       "run",
       "-d",
@@ -721,7 +724,7 @@ export class UiContainer {
       engineMount(),
       // 5-P PR 2: entrypoint.sh가 이 경로에서 이전 실행의 가드 기록을 찾는다.
       "-v",
-      `${this.guardStateDir}:/bomlens-state`,
+      `${guardStateDir}:/bomlens-state`,
       "-e",
       "MODE=UI",
       "-e",

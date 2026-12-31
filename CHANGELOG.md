@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The source-tree guard now acts only on paths inside the scanned folder, and puts back a resolver file replaced by a link as a regular file. Paths it leaves as they are, and saved copies it does not put back, are counted in one warning in the scan log.
+- Each scan's guard record is now kept apart from other folders' records. The command line, `bomlens-ui.bat`, `bomlens.sh --ui` and the desktop app keep this state in a new folder, `bomlens/scan-guard` (under `%LOCALAPPDATA%` on Windows, under `$XDG_STATE_HOME` or `~/.local/state` elsewhere), and no longer read `bomlens/guard`, which can be deleted. The web UI asks once more to accept the Android SDK terms.
+- The web UI's build step no longer has access to the Docker engine.
+- A firmware scan of a single image file (`--firmware` on a file) mounts the folder that holds it read-only, as a firmware scan of an unpacked folder already did.
 - An SBOM received from outside is checked for more fields without the CycloneDX shape: `externalReferences`, `services`, `metadata.tools`, `dependencies` and `dependsOn`. A value that is not a list of the expected kind is left out and named in the `document-shape` row and in the log, and the other values are kept. The NOTICE and the risk report read such an SBOM the same way, and a component whose `properties` is not a list of objects no longer changes the NOTICE counts.
 - The AI compliance profile reads components the way the NOTICE does, so `bomlens:licenseReview` flags on components inside a scanned project, layer or scan target and the scanned dataset of a DATASET scan are counted, and first-party components stay out as in the NOTICE's license review. A malformed property or license list on one component no longer resets the counts of the others to zero.
 

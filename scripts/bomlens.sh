@@ -79,12 +79,12 @@ case "$(uname -s 2>/dev/null)" in
         # A POSIX path this shell can mkdir/read directly; hostpath() (above)
         # still does the cygpath -m conversion when this needs to reach a
         # docker -v flag, same as every other mount in this script.
-        GUARD_STATE_DIR="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null)/bomlens/guard"
+        GUARD_STATE_DIR="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null)/bomlens/scan-guard"
         BOMLENS_CACHE_DIR="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}" 2>/dev/null)/bomlens/cache" ;;
     *)
         hostpath() { printf '%s' "$1"; }
         shownpath() { printf '%s' "$1"; }
-        GUARD_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/guard"
+        GUARD_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/scan-guard"
         BOMLENS_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/bomlens" ;;
 esac
 
@@ -1628,7 +1628,12 @@ if [ "$UI_MODE" = "true" ]; then
     # inside this container reads SOURCE_ROOT_HOST (set below) and carries this
     # mount to the cdxgen sibling itself via --volumes-from.
     UI_GUARD_FLAGS=()
-    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null && UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
+    # Resolved like UI_BASE (pwd -P), so the web UI can tell when the state
+    # folder lies inside the scan base and cover it for the build container.
+    if mkdir -p "$GUARD_STATE_DIR" 2>/dev/null; then
+        _gsd_real="$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P)" && [ -n "$_gsd_real" ] && GUARD_STATE_DIR="$_gsd_real"
+        UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
+    fi
     # The images the web UI launches as sibling containers, resolved here the
     # same way as for a CLI scan, so they follow SBOM_SCANNER_IMAGE there too.
     UI_IMAGE_FLAGS=(-e SBOM_SCANNER_IMAGE="$POSTPROCESS_IMAGE" -e SBOM_FIRMWARE_IMAGE="$FIRMWARE_IMAGE"
@@ -2485,6 +2490,13 @@ STAGE1_FIRST_SBOM=""
 # collision (or, with the weaker cksum, a real one) must never make this
 # clean up the wrong folder's files: the recorded path is checked for an
 # exact match before anything is touched.
+#
+# A record is <key>/owner, path and image, written here only, and <key>/snap,
+# the snapshot build-prep.sh writes. A container is given only its own
+# <key>/snap (at /bomlens-state/<key>), never the state folder itself, so a
+# scan's build cannot write a record for another folder or change who owns
+# its own. The state folder is bomlens/scan-guard, which earlier releases
+# did not use, so it holds no record a container wrote outside a snap/.
 guard_hash() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum 2>/dev/null | awk '{print $1}'
@@ -2498,11 +2510,18 @@ GUARD_ID=""
 setup_guard_state() {
     [ "${#CLEANUP_DIRS[@]}" -eq 0 ] || return 0
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    _gsd_real=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
+    [ -z "$_gsd_real" ] || GUARD_STATE_DIR="$_gsd_real"
     local target_real key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     key=$(printf '%s' "$target_real" | guard_hash) || return 0
     [ -n "$key" ] || return 0
     owner_file="$GUARD_STATE_DIR/$key/owner"
+    if [ -L "$GUARD_STATE_DIR/$key" ] || [ -L "$owner_file" ] || [ -L "$GUARD_STATE_DIR/$key/path" ] \
+       || [ -L "$GUARD_STATE_DIR/$key/image" ] || [ -L "$GUARD_STATE_DIR/$key/snap" ]; then
+        log_warn "found a leftover-cleanup record for this folder that this tool did not write; leaving it in place."
+        return 0
+    fi
     if [ -f "$owner_file" ]; then
         owner=$(cat "$owner_file" 2>/dev/null)
         recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
@@ -2552,15 +2571,16 @@ setup_guard_state() {
                 return 0
             fi
             echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
+            mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
             "${DOCKER_ENV[@]}" docker run --rm -u 0:0 \
                 -v "$(hostpath "$SCAN_INPUT_DIR")":/app \
-                -v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state \
+                -v "$(hostpath "$GUARD_STATE_DIR/$key/snap")":"/bomlens-state/$key" \
                 -v "$(hostpath "$BUILD_PREP")":/tmp/build-prep.sh:ro \
                 -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
                 --entrypoint sh "$cleanup_image" /tmp/build-prep.sh /app >/dev/null 2>&1 || true
         fi
     fi
-    mkdir -p "$GUARD_STATE_DIR/$key" 2>/dev/null || return 0
+    mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
     printf '%s\n' "$RUNNING_CONTAINER_NAME" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
     printf '%s\n' "$target_real" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
     printf '%s\n' "$CDX_IMG" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
@@ -2568,16 +2588,16 @@ setup_guard_state() {
 }
 
 # drop_unused_guard_state OWNER: after the stage 1 container has exited, remove
-# this run's record when build-prep.sh never took its snapshot there (the
-# container did not start, or stopped before build-prep.sh ran). A finished
-# run removes the record itself; one stopped after the snapshot keeps it for
-# the next scan to finish.
+# this run's record when its snapshot folder holds no snapshot: build-prep.sh
+# never took one (the container did not start, or stopped before
+# build-prep.sh ran), or it finished and emptied the folder. One stopped
+# after the snapshot keeps it for the next scan to finish.
 drop_unused_guard_state() {
     [ -n "$GUARD_ID" ] || return 0
     local d="$GUARD_STATE_DIR/$GUARD_ID"
-    if [ -d "$d" ] && [ ! -f "$d/files.before" ] \
+    if [ -d "$d" ] && [ ! -f "$d/snap/files.before" ] \
        && [ "$(cat "$d/owner" 2>/dev/null)" = "$1" ]; then
-        rm -rf -- "$d"
+        rm -rf -- "$d" 2>/dev/null || true
     fi
     GUARD_ID=""
 }
@@ -2647,6 +2667,8 @@ source_lock_key() {
 take_source_lock() {
     [ "${#CLEANUP_DIRS[@]}" -eq 0 ] || return 0
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    _gsd_real=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
+    [ -z "$_gsd_real" ] || GUARD_STATE_DIR="$_gsd_real"
     local target_real key pid origin who said=0 empty_polls=0
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     key=$(source_lock_key "$(hostpath "$target_real")") || return 0
@@ -4587,7 +4609,8 @@ GRADLE_USER_CACHE_EOF
     setup_guard_state
     GUARD_STATE_ARGS=""
     if [ -n "$GUARD_ID" ]; then
-        GUARD_STATE_ARGS="-v \"$(hostpath "$GUARD_STATE_DIR")\":/bomlens-state -e BOMLENS_GUARD_ID=\"$GUARD_ID\""
+        # This scan's own snapshot folder only, never the state folder.
+        GUARD_STATE_ARGS="-v \"$(hostpath "$GUARD_STATE_DIR/$GUARD_ID/snap")\":\"/bomlens-state/$GUARD_ID\" -e BOMLENS_GUARD_ID=\"$GUARD_ID\""
     fi
     # Captured to a log file, not streamed to the terminal: cdxgen's own
     # output is its business, not BomLens's, and a crash prints a raw Node
@@ -5071,8 +5094,10 @@ else
                 TD="$(cd "$TARGET" && pwd)"; FN="$(basename "$TD")"; [ "$FN" != "/" ] || FN="rootfs"
                 VOL="-v \"$(hostpath "$TD")\":\"/target/$FN\":ro -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
             else
+                # Read-only as well: every unpacker writes under its own temp
+                # folder, and the image file is only read.
                 FD="$(cd "$(dirname "$TARGET")" && pwd)"; FN="$(basename "$TARGET")"
-                VOL="-v \"$(hostpath "$FD")\":/target -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
+                VOL="-v \"$(hostpath "$FD")\":/target:ro -v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
             fi
             ENVV="-e TARGET_FILE=\"/target/$FN\""; RUN_IMAGE="$FIRMWARE_IMAGE"; optin_image_note firmware ;;
         MODELFILE)
