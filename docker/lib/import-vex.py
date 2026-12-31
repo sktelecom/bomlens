@@ -41,7 +41,10 @@ pkg:golang/stdlib@1.25.5 and pkg:github/golang/go@go1.25.5 (go-components.py
 writes the second). `affects[].ref` may be a plain bom-ref or a
 `urn:cdx:<serial>/<version>#<bom-ref>` link; either is looked up in the
 document's own `components[]` first, then in the scanned SBOM, nested
-components included.
+components included. A ref that two different packages carry (in the
+document, or in the SBOM when the document has no copy of it) cannot say
+which one it means, and is counted as unmatched; the SBOM's root keeps its
+bom-ref over a nested package that reuses it.
 
 A ref that points at the product itself (the document's or the SBOM's root
 component) is a product-level statement: it is kept with `scope: "product"` and
@@ -188,7 +191,7 @@ def index_components(doc):
     resolves to the component it resolved to before. What is nested in the
     root (metadata.component.components, a cdxgen tree's own modules) is not
     read: the security scan does not read it either, so no finding names it."""
-    by_ref, by_purl, by_nv = {}, {}, {}
+    by_ref, by_purl, by_nv, ambiguous = {}, {}, {}, set()
     listed = doc.get("components")
     comps = list(listed) if isinstance(listed, list) else []
     nested = nested_components(comps)
@@ -200,7 +203,11 @@ def index_components(doc):
             continue
         ref = text(comp.get("bom-ref"))
         if ref:
-            by_ref.setdefault(ref, comp)
+            held = by_ref.setdefault(ref, comp)
+            if held is not comp and held is not root and comp is not root and identity_key(held) != identity_key(comp):
+                # Two packages written with one bom-ref: a statement naming
+                # it cannot say which one it means.
+                ambiguous.add(ref)
         purl = norm_purl(comp.get("purl"))
         if purl:
             by_purl.setdefault(purl, comp)
@@ -214,7 +221,13 @@ def index_components(doc):
             group = text(comp.get("group")).lower()
             if group:
                 by_nv.setdefault((group + ":" + name, version), comp)
-    return by_ref, by_purl, by_nv
+    return by_ref, by_purl, by_nv, ambiguous
+
+
+def identity_key(comp):
+    """What tells two components apart when they carry the same bom-ref."""
+    return (norm_purl(comp.get("purl")), text(comp.get("group")).lower(),
+            text(comp.get("name")).lower(), text(comp.get("version")))
 
 
 def ref_key(ref):
@@ -296,8 +309,8 @@ def run(argv):
             print(json.dumps(refusal))
             return 3
 
-    scan_by_ref, scan_purl, scan_nv = index_components(bom)
-    vex_by_ref = index_components(vex)[0]
+    scan_by_ref, scan_purl, scan_nv, scan_ambiguous = index_components(bom)
+    vex_by_ref, _, _, vex_ambiguous = index_components(vex)
     product_objects = [c for c in (root_of(vex), root_of(bom)) if c is not None] + targets
 
     statements = {}
@@ -323,7 +336,13 @@ def run(argv):
             continue
         for target in affects:
             key = ref_key(target.get("ref") if isinstance(target, dict) else None)
-            comp = (vex_by_ref.get(key) or scan_by_ref.get(key)) if isinstance(key, str) else None
+            comp = None
+            if isinstance(key, str):
+                # A ref two different packages carry names neither.
+                if key in vex_by_ref:
+                    comp = None if key in vex_ambiguous else vex_by_ref[key]
+                elif key not in scan_ambiguous:
+                    comp = scan_by_ref.get(key)
             if comp is None:
                 unmatched += 1
                 continue

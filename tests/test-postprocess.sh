@@ -18581,6 +18581,48 @@ iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/nest-bom.json" "$VEXDIR/nest-vex.json
            "$VEXDIR/nest-import.json" >/dev/null \
     && pass "import-vex applies a statement to a nested component, named in the VEX's own nested list or by the SBOM's bom-ref" \
     || fail "nested VEX import (rc=$irc): $iv" "$(cat "$VEXDIR/nest-import.json" 2>/dev/null)"
+# One bom-ref on two different packages (a nested copy can share one with a
+# top-level component, and the security scan names its finding by purl): the
+# export gives the second its own ref, and importing the export puts each
+# statement back on its own package.
+cat > "$VEXDIR/dup-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0","bom-ref":"root"}},
+ "components":[{"type":"library","name":"a","version":"1","purl":"pkg:npm/a@1","bom-ref":"x"},
+               {"type":"application","name":"layer","version":"1","bom-ref":"layer",
+                "components":[{"type":"library","name":"b","version":"2","purl":"pkg:npm/b@2","bom-ref":"x"},
+                              {"type":"library","name":"c","version":"3","purl":"pkg:npm/c@3","bom-ref":"root"},
+                              {"type":"library","name":"d","version":"4","bom-ref":"x"}]}]}
+JSON
+echo '{"verdicts":[{"cve":"CVE-2024-31","state":"affected","purl":"pkg:npm/a@1"},
+                   {"cve":"CVE-2024-32","state":"not_affected","purl":"pkg:npm/b@2"},
+                   {"cve":"CVE-2024-33","state":"not_affected","purl":"pkg:npm/c@3"},
+                   {"cve":"CVE-2024-34","state":"fixed","pkg":"d","installed":"4"}]}' > "$VEXDIR/dup-verdicts.json"
+ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/dup-bom.json" "$VEXDIR/dup-verdicts.json" "$VEXDIR/dup-export.json"); erc=$?
+[ "$erc" = "0" ] && [ "$ev" = '{"exported": 4, "skipped": 0}' ] \
+    && jq -e '([.components[] | [.["bom-ref"], .name]] == [["x", "a"], ["pkg:npm/b@2", "b"], ["pkg:npm/c@3", "c"], ["x#2", "d"]])
+              and ([.vulnerabilities[] | [.id, .affects[0].ref]]
+                   == [["CVE-2024-31", "x"], ["CVE-2024-32", "pkg:npm/b@2"], ["CVE-2024-33", "pkg:npm/c@3"], ["CVE-2024-34", "x#2"]])' \
+           "$VEXDIR/dup-export.json" >/dev/null \
+    && pass "export-vex gives a package that reuses another's bom-ref, or the root's, a ref of its own" \
+    || fail "bom-ref collision export (rc=$erc): $ev" "$(cat "$VEXDIR/dup-export.json" 2>/dev/null)"
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/dup-bom.json" "$VEXDIR/dup-export.json" "$VEXDIR/dup-import.json"); irc=$?
+[ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[4,0,0]" ] \
+    && jq -e '[.statements[] | [.cve, .state, .pkg, (.scope // "component")]]
+              == [["CVE-2024-31", "affected", "a", "component"], ["CVE-2024-32", "not_affected", "b", "component"],
+                  ["CVE-2024-33", "not_affected", "c", "component"], ["CVE-2024-34", "fixed", "d", "component"]]' \
+           "$VEXDIR/dup-import.json" >/dev/null \
+    && pass "importing that export puts each statement back on its own package, none on the product" \
+    || fail "bom-ref collision round trip (rc=$irc): $iv" "$(cat "$VEXDIR/dup-import.json" 2>/dev/null)"
+# A received VEX that names such a bom-ref without a copy of its own cannot
+# say which package it means: counted as unmatched, not put on the first.
+echo '{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0"}},
+ "vulnerabilities":[{"id":"CVE-2024-35","analysis":{"state":"not_affected"},"affects":[{"ref":"x"}]},
+                    {"id":"CVE-2024-36","analysis":{"state":"not_affected"},"affects":[{"ref":"layer"}]}]}' > "$VEXDIR/dup-vex.json"
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/dup-bom.json" "$VEXDIR/dup-vex.json" "$VEXDIR/dup-import2.json"); irc=$?
+[ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched,.ignored]')" = "[1,1,0]" ] \
+    && jq -e '[.statements[] | .cve] == ["CVE-2024-36"]' "$VEXDIR/dup-import2.json" >/dev/null \
+    && pass "import-vex leaves out a statement on a bom-ref two different packages carry" \
+    || fail "ambiguous bom-ref import (rc=$irc): $iv" "$(cat "$VEXDIR/dup-import2.json" 2>/dev/null)"
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its
 # anchor comments (as the size-cap test above does) so this tracks the shipped
 # logic. Run in a subshell with the few names it reads.
