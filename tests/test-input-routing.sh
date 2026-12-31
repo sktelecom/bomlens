@@ -1061,7 +1061,7 @@ case "$1" in
   rm)
     for a in "$@"; do
       n="$(awk -v c="$a" '$1 == c { print $2 }' "$d/cids" 2>/dev/null)"
-      grep -vxF "${n:-$a}" "$d/names" > "$d/names.t" 2>/dev/null; mv -f "$d/names.t" "$d/names"
+      grep -vxF -e "${n:-$a}" "$d/names" > "$d/names.t" 2>/dev/null; mv -f "$d/names.t" "$d/names"
     done
     exit 0 ;;
   inspect)
