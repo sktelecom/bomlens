@@ -119,8 +119,6 @@ docker rmi ghcr.io/sktelecom/bomlens:<TAG> ghcr.io/sktelecom/bomlens-aibom:<TAG>
 
 스캔이 내려받은 언어별 이미지(`ghcr.io/cdxgen/...`, 안드로이드는 `bomlens-android-sdk<API>`)는 스캐너 이미지보다 크고, 위 명령으로는 지워지지 않습니다. [Docker 이미지 레퍼런스](../reference/docker-image.ko.md#디스크-공간은-어떻게-비우나요)에 이름으로 한꺼번에 지우는 명령이 있고, Docker Desktop, Rancher Desktop, Colima에서 엔진 디스크를 압축하는 방법도 있습니다. 디스크를 압축하기 전에는 Docker가 공간을 Windows나 macOS에 돌려주지 않습니다.
 
-명령줄(`--ui` 포함 `bomlens.sh`)은 내려받은 패키지(Maven, Gradle, Cargo, Go, pip, npm)와 Trivy 데이터베이스의 캐시도 `~/.cache/bomlens`(`$XDG_CACHE_HOME`이 있으면 `$XDG_CACHE_HOME/bomlens`, Windows Git Bash에서는 `%LOCALAPPDATA%\bomlens\cache`)에 둡니다. 이 폴더는 명령줄을 실행한 적이 있을 때만 있습니다. 공간을 비우려면 지우세요. 다음 스캔이 필요한 것을 다시 내려받습니다.
-
-웹 UI와 데스크톱 앱은 파일과 폴더 스캔에 쓰는 Trivy 데이터베이스를 Docker 볼륨 `bomlens-trivy-cache`에 둡니다. `docker volume rm bomlens-trivy-cache`로 지울 수 있습니다.
+명령줄(`--ui` 포함 `bomlens.sh`)은 내려받은 패키지(Maven, Gradle, Cargo, Go, pip, npm)와 Trivy 데이터베이스의 캐시도 `~/.cache/bomlens`(`$XDG_CACHE_HOME`이 있으면 `$XDG_CACHE_HOME/bomlens`, Windows Git Bash에서는 `%LOCALAPPDATA%\bomlens\cache`)에 둡니다. 이 폴더는 명령줄을 실행한 적이 있을 때만 있습니다. 공간을 비우려면 지우세요. 다음 스캔이 필요한 것을 다시 내려받습니다. 웹 UI와 데스크톱 앱은 파일과 폴더 스캔에 쓰는 Trivy 데이터베이스를 Docker 볼륨 `bomlens-trivy-cache`에 둡니다. `docker volume rm bomlens-trivy-cache`로 지울 수 있습니다.
 
 스캔 결과는 홈 디렉터리 아래 `sbom-output` 폴더에 있습니다. 보고서를 보관할 생각이면 지우지 마세요.
