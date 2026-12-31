@@ -2247,7 +2247,7 @@ def security_summary(run_id):
                 # installed) lookup as the risk index, so a verdict recorded
                 # against a specific purl is never surfaced on an unrelated
                 # component that merely shares a name and version.
-                verdict = row.get("purl") and vex_by_purl.get((row["purl"], cid))
+                verdict = row.get("purl") and _verdict_for_purl(vex_by_purl, row["purl"], cid)
                 if not verdict:
                     verdict = vex_by_nv.get(
                         ((v.get("PkgName") or "").lower(), v.get("InstalledVersion") or "", cid)
@@ -2485,12 +2485,47 @@ def _unchecked_components(block):
     return count, rows
 
 
-def _norm_purl(purl):
-    """purl without qualifiers/subpath, lowercased — a stable join key across the
-    SBOM (cdxgen) and the security report (Trivy), which may differ in qualifiers."""
+_PURL_MATCH = None
+_PURL_MATCH_FAILED = False
+
+
+def _purl_match_module():
+    """docker/lib/purl_match.py, or None when it cannot be loaded (a source
+    server.py over an older image): the failure is remembered, not retried."""
+    global _PURL_MATCH, _PURL_MATCH_FAILED
+    if _PURL_MATCH is None and not _PURL_MATCH_FAILED:
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "purl_match", os.path.join(LIB_DIR, "purl_match.py"))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _PURL_MATCH = module
+        except (OSError, ImportError, AttributeError, SyntaxError):
+            _PURL_MATCH_FAILED = True
+    return _PURL_MATCH
+
+
+def _legacy_purl(purl):
+    """The key earlier versions joined by: qualifiers and subpath dropped, all lower case."""
     if not purl:
         return ""
     return purl.split("?", 1)[0].split("#", 1)[0].strip().lower()
+
+
+def _purl_for_legacy(purl):
+    """_legacy_purl of a purl, for finding a verdict saved by an earlier version
+    (its purl is entirely lower case), else None."""
+    return _legacy_purl(purl) if isinstance(purl, str) and purl == purl.lower() else None
+
+
+def _norm_purl(purl):
+    """purl without qualifiers/subpath, cased by the rules of its type (see
+    docker/lib/purl_match.py): a stable join key across the SBOM (cdxgen) and the
+    security report (Trivy), which may differ in qualifiers."""
+    if not purl:
+        return ""
+    module = _purl_match_module()
+    return module.purl_key(purl) if module else _legacy_purl(purl)
 
 
 def _component_risk_index(run_id):
@@ -2783,6 +2818,18 @@ def _load_vex_verdicts(run_id):
     return [v for v in verdicts if isinstance(v, dict)] if isinstance(verdicts, list) else []
 
 
+_LEGACY_PURL = "legacy"
+
+
+def _verdict_for_purl(by_purl, purl, cve):
+    """The saved verdict for a purl and a CVE: the type-aware key first, then
+    the all-lower-case key of a verdict an earlier version saved."""
+    hit = by_purl.get((_norm_purl(purl), cve))
+    if hit is None:
+        hit = by_purl.get((_LEGACY_PURL, _legacy_purl(purl), cve))
+    return hit
+
+
 def _vex_verdict_index(run_id):
     """Saved verdicts keyed the same two ways _component_risk_index joins
     Trivy findings to components: by normalized purl when the verdict was
@@ -2797,6 +2844,10 @@ def _vex_verdict_index(run_id):
         purl = v.get("purl")
         if purl:
             by_purl[(_norm_purl(purl), cve)] = v
+            # A verdict saved before the type rules holds an all-lower-case purl.
+            old = _purl_for_legacy(purl)
+            if old:
+                by_purl.setdefault((_LEGACY_PURL, old, cve), v)
         else:
             name = (v.get("pkg") or "").lower()
             if name:
@@ -9378,7 +9429,10 @@ class Handler(BaseHTTPRequestHandler):
                 if existing.get("cve") != cve:
                     continue
                 if norm:
-                    if _norm_purl(existing.get("purl") or "") == norm:
+                    old = _purl_for_legacy(existing.get("purl") or "")
+                    if _norm_purl(existing.get("purl") or "") == norm or (
+                        old and old == _legacy_purl(purl)
+                    ):
                         match = existing
                         break
                 elif (

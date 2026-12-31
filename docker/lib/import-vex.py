@@ -73,6 +73,15 @@ import sys
 from datetime import datetime, timezone
 
 
+def _load_sibling(filename, name):
+    """A module that sits beside this file."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _go_components():
     """go-components.py beside this file, for its Go release tag rule."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "go-components.py")
@@ -86,6 +95,10 @@ def _go_components():
 
 
 GO = _go_components()
+try:
+    PURL = _load_sibling("purl_match.py", "purl_match")
+except (OSError, ImportError, AttributeError, SyntaxError):
+    PURL = None  # an older image: the old all-lower-case key
 SCAN_TARGET_TYPES = ("container", "firmware", "file", "device", "platform")
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -110,8 +123,10 @@ def text(value):
 
 
 def norm_purl(purl):
-    """Same normalization as server.py's _norm_purl."""
-    return text(purl).split("?", 1)[0].split("#", 1)[0].strip().lower()
+    """Same normalization as server.py's _norm_purl (purl_match.py)."""
+    if PURL is None:
+        return text(purl).split("?", 1)[0].split("#", 1)[0].strip().lower()
+    return PURL.purl_key(text(purl))
 
 
 def load_json(path, limit=None):

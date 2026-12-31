@@ -18819,6 +18819,69 @@ ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/dup-mod-bom.json" "$VEXDIR/dup-mod-ve
         "$VEXDIR/dup-mod-export.json" >/dev/null \
     && pass "a ref export-vex makes up does not equal a bom-ref nested in the root" \
     || fail "made-up ref vs root module (rc=$erc): $ev" "$(cat "$VEXDIR/dup-mod-export.json" 2>/dev/null)"
+# shard: same unit as the section above
+echo "== purl comparison key: case rules follow the purl type, in the VEX scripts =="
+PK=$(LIB="$LIB" python3 - <<'PY'
+import importlib.util, os, sys
+def load(name, fn):
+    s = importlib.util.spec_from_file_location(name, os.path.join(os.environ["LIB"], fn))
+    m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+pm = load("purl_match", "purl_match.py")
+iv = load("import_vex", "import-vex.py")
+ev = load("export_vex", "export-vex.py")
+for k in (pm.purl_key, iv.norm_purl, ev.norm_purl):
+    same = lambda a, b: k(a) == k(b)
+    assert same("pkg:golang/github.com/BurntSushi/toml@v1.3.2", "pkg:golang/github.com/burntsushi/toml@v1.3.2"), "golang (Trivy lowercases)"
+    assert same("pkg:rpm/Fedora/Foo@1", "pkg:rpm/fedora/Foo@1"), "rpm namespace"
+    assert not same("pkg:rpm/fedora/Foo@1", "pkg:rpm/fedora/foo@1"), "rpm name merged"
+    assert not same("pkg:maven/Org.Acme/Core@1", "pkg:maven/org.acme/core@1"), "maven merged"
+    assert not same("pkg:generic/Tool@1", "pkg:generic/tool@1"), "generic merged"
+    assert same("pkg:pypi/Django@4.2", "pkg:pypi/django@4.2"), "pypi case"
+    assert same("pkg:pypi/Foo_Bar.baz@1", "pkg:pypi/foo-bar-baz@1"), "pypi separators"
+    assert same("pkg:nuget/Newtonsoft.Json@13.0.1", "pkg:nuget/newtonsoft.json@13.0.1"), "nuget case"
+    assert same("pkg:npm/%40Types/Node@1.0.0", "pkg:npm/%40types/node@1.0.0"), "npm scope"
+    assert same("PKG:NPM/foo@1.0", "pkg:npm/foo@1.0"), "type case"
+    assert same("pkg:npm/foo@1.0.0-RC1", "pkg:npm/foo@1.0.0-rc1"), "version case"
+    assert same("pkg:npm/foo@1.0?Arch=x86#sub", "pkg:npm/foo@1.0?arch=x86"), "qualifiers"
+    assert same("pkg:maven/a/b@1%2Bx", "pkg:maven/a/b@1%2bx"), "escape"
+print("ok")
+PY
+)
+[ "$PK" = "ok" ] && pass "purl key: maven, generic and the rpm name keep case; golang, pypi, nuget, npm, the type and the version do not" \
+    || fail "purl key case rules" "$PK"
+
+# Trivy lowercases a Go purl and cdxgen keeps its case; a verdict saved by an
+# earlier version holds a fully lower-case purl. Both reach the right component.
+cat > "$VEXDIR/case-bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0","bom-ref":"root"}},
+ "components":[{"type":"library","name":"toml","group":"github.com/BurntSushi","version":"v1.3.2","purl":"pkg:golang/github.com/BurntSushi/toml@v1.3.2","bom-ref":"g"},
+               {"type":"library","name":"Core","group":"Org.Acme","version":"1","purl":"pkg:maven/Org.Acme/Core@1","bom-ref":"m"}]}
+JSON
+echo '{"verdicts":[{"cve":"CVE-2024-41","state":"affected","purl":"pkg:golang/github.com/burntsushi/toml@v1.3.2"},
+                   {"cve":"CVE-2024-42","state":"not_affected","purl":"pkg:maven/org.acme/core@1"},
+                   {"cve":"CVE-2024-43","state":"fixed","purl":"pkg:maven/Org.Acme/Core@1"}]}' > "$VEXDIR/case-verdicts.json"
+ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-verdicts.json" "$VEXDIR/case-export.json"); erc=$?
+[ "$erc" = "0" ] && [ "$ev" = '{"exported": 3, "skipped": 0}' ] \
+    && jq -e '([.vulnerabilities[] | [.id, .affects[0].ref]] | sort) == [["CVE-2024-41","g"],["CVE-2024-42","m"],["CVE-2024-43","m"]]' "$VEXDIR/case-export.json" >/dev/null \
+    && pass "export-vex matches a Trivy-style lower-case Go purl and a verdict saved in the old all-lower-case form" \
+    || fail "case-insensitive export (rc=$erc): $ev" "$(cat "$VEXDIR/case-export.json" 2>/dev/null)"
+cat > "$VEXDIR/case-vex.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"acme","version":"2.0"}},
+ "components":[{"bom-ref":"f","name":"toml","version":"v1.3.2","purl":"pkg:golang/github.com/burntsushi/toml@v1.3.2"}],
+ "vulnerabilities":[{"id":"CVE-2024-44","analysis":{"state":"false_positive"},"affects":[{"ref":"f"}]}]}
+JSON
+iv=$(python3 "$LIB/import-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-vex.json" "$VEXDIR/case-import.json"); irc=$?
+[ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched]')" = "[1,0]" ] \
+    && pass "import-vex matches a lower-case Go purl to the SBOM's cased one" \
+    || fail "case-insensitive import (rc=$irc)" "$iv"
+# No purl_match.py (an older image): the old all-lower-case key, no crash.
+mkdir -p "$VEXDIR/purl-nolib"; cp "$LIB/import-vex.py" "$LIB/export-vex.py" "$LIB/go-components.py" "$VEXDIR/purl-nolib/"
+ev=$(python3 "$VEXDIR/purl-nolib/export-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-verdicts.json" "$VEXDIR/old-export.json" 2>&1); erc=$?
+iv=$(python3 "$VEXDIR/purl-nolib/import-vex.py" "$VEXDIR/case-bom.json" "$VEXDIR/case-vex.json" "$VEXDIR/old-import.json" 2>&1); irc=$?
+[ "$erc" = "0" ] && [ "$irc" = "0" ] && [ "$(echo "$iv" | jq -c '[.imported,.unmatched]')" = "[1,0]" ] \
+    && pass "the VEX scripts fall back to the all-lower-case key when purl_match.py is missing" \
+    || fail "missing purl_match.py (export rc=$erc, import rc=$irc)" "$ev $iv"
+
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its
 # anchor comments (as the size-cap test above does) so this tracks the shipped
 # logic. Run in a subshell with the few names it reads.

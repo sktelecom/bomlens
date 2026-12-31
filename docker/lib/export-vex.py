@@ -52,7 +52,9 @@ name, version and purl.
 The SBOM and the sidecar are never modified. Exit status is 0 whenever the
 document was written, including when it holds no vulnerabilities.
 """
+import importlib.util
 import json
+import os
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -80,12 +82,36 @@ SOURCES = (
 OSV_URL = "https://osv.dev/vulnerability/"
 
 
-def norm_purl(purl):
-    """Same normalization as server.py's _norm_purl: qualifiers and subpath
-    dropped, lowercased, so an SBOM purl and a saved verdict purl compare equal."""
+def _load_purl_match():
+    """purl_match.py beside this file, or None (an older image): the old
+    all-lower-case key is used then."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "purl_match.py")
+    try:
+        spec = importlib.util.spec_from_file_location("purl_match", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except (OSError, ImportError, AttributeError, SyntaxError):
+        return None
+
+
+PURL = _load_purl_match()
+
+
+def legacy_purl(purl):
+    """The key earlier versions compared by: everything lower case."""
     if not purl:
         return ""
     return purl.split("?", 1)[0].split("#", 1)[0].strip().lower()
+
+
+def norm_purl(purl):
+    """Same normalization as server.py's _norm_purl: qualifiers and subpath
+    dropped, cased by the rules of the purl type, so an SBOM purl and a saved
+    verdict purl compare equal."""
+    if not purl:
+        return ""
+    return PURL.purl_key(purl) if PURL else legacy_purl(purl)
 
 
 def load_json(path):
@@ -143,6 +169,8 @@ def component_index(bom):
         purl = norm_purl(comp.get("purl"))
         if purl:
             by_purl.setdefault(purl, comp)
+            # For a verdict saved by an earlier version (an all-lower-case purl).
+            by_purl.setdefault("legacy:" + legacy_purl(comp.get("purl")), comp)
         version = comp.get("version") or ""
         name = (comp.get("name") or "").lower()
         if name:
@@ -159,7 +187,10 @@ def resolve(verdict, by_purl, by_nv):
     purl is matched by purl only, never by name, mirroring the web UI."""
     purl = verdict.get("purl")
     if purl:
-        return by_purl.get(norm_purl(purl))
+        hit = by_purl.get(norm_purl(purl))
+        if hit is None and purl == purl.lower():
+            hit = by_purl.get("legacy:" + legacy_purl(purl))
+        return hit
     name = (verdict.get("pkg") or "").lower()
     if name:
         return by_nv.get((name, verdict.get("installed") or ""))
