@@ -18721,6 +18721,34 @@ ev=$(python3 "$LIB/export-vex.py" "$VEXDIR/dup-mod-bom.json" "$VEXDIR/dup-mod-ve
         "$VEXDIR/dup-mod-export.json" >/dev/null \
     && pass "a ref export-vex makes up does not equal a bom-ref nested in the root" \
     || fail "made-up ref vs root module (rc=$erc): $ev" "$(cat "$VEXDIR/dup-mod-export.json" 2>/dev/null)"
+echo "== purl comparison key: case rules follow the purl type, in the VEX scripts =="
+PK=$(LIB="$LIB" python3 - <<'PY'
+import importlib.util, os, sys
+def load(name, fn):
+    s = importlib.util.spec_from_file_location(name, os.path.join(os.environ["LIB"], fn))
+    m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+pm = load("purl_match", "purl_match.py")
+iv = load("import_vex", "import-vex.py")
+ev = load("export_vex", "export-vex.py")
+for k in (pm.purl_key, iv.norm_purl, ev.norm_purl):
+    same = lambda a, b: k(a) == k(b)
+    assert not same("pkg:golang/github.com/Foo/bar@v1", "pkg:golang/github.com/foo/bar@v1"), "golang merged"
+    assert not same("pkg:maven/Org.Acme/Core@1", "pkg:maven/org.acme/core@1"), "maven merged"
+    assert not same("pkg:generic/Tool@1", "pkg:generic/tool@1"), "generic merged"
+    assert same("pkg:pypi/Django@4.2", "pkg:pypi/django@4.2"), "pypi case"
+    assert same("pkg:pypi/Foo_Bar.baz@1", "pkg:pypi/foo-bar-baz@1"), "pypi separators"
+    assert same("pkg:nuget/Newtonsoft.Json@13.0.1", "pkg:nuget/newtonsoft.json@13.0.1"), "nuget case"
+    assert same("pkg:npm/%40Types/Node@1.0.0", "pkg:npm/%40types/node@1.0.0"), "npm scope"
+    assert same("PKG:NPM/foo@1.0", "pkg:npm/foo@1.0"), "type case"
+    assert not same("pkg:npm/foo@1.0.0-RC1", "pkg:npm/foo@1.0.0-rc1"), "version case merged"
+    assert same("pkg:npm/foo@1.0?Arch=x86#sub", "pkg:npm/foo@1.0?arch=x86"), "qualifiers"
+    assert same("pkg:maven/a/b@1%2Bx", "pkg:maven/a/b@1%2bx"), "escape"
+print("ok")
+PY
+)
+[ "$PK" = "ok" ] && pass "purl key: golang, maven and versions keep case; pypi, nuget, npm and the type do not" \
+    || fail "purl key case rules" "$PK"
+
 # The entrypoint.sh block that runs import-vex.py for --vex, extracted between its
 # anchor comments (as the size-cap test above does) so this tracks the shipped
 # logic. Run in a subshell with the few names it reads.

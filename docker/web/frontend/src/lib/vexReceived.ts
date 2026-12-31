@@ -9,9 +9,35 @@
  */
 import type { VexReceived, VexReceivedStatement, VulnItem } from "./api";
 
-/** purl without qualifiers or subpath, lowercased: the server's own join key. */
+/** Types whose namespace and name are case-insensitive: the same list as
+ *  docker/lib/purl_match.py, which the server and the VEX scripts use. */
+const LOWER_NAME_NAMESPACE = new Set([
+  "alpm", "apk", "bitbucket", "bitnami", "composer", "deb", "github", "gitlab",
+  "hex", "luarocks", "npm", "nuget", "oci", "pub", "pypi",
+]);
+
+const lowerEscapes = (s: string): string => s.replace(/%[0-9A-Fa-f]{2}/g, (m) => m.toLowerCase());
+
+/** purl without qualifiers or subpath, cased by the rules of its type: the
+ *  server's own join key (purl_key in docker/lib/purl_match.py). */
 export function normPurl(purl: string): string {
-  return purl.split("?")[0].split("#")[0].trim().toLowerCase();
+  const text = purl.split("#")[0].split("?")[0].trim();
+  if (text.slice(0, 4).toLowerCase() !== "pkg:") return text;
+  const rest = text.slice(4).replace(/^\/+/, "");
+  const slash = rest.indexOf("/");
+  if (slash < 0) return "pkg:" + rest.toLowerCase();
+  const type = rest.slice(0, slash).toLowerCase();
+  const tail = rest.slice(slash + 1);
+  const at = tail.lastIndexOf("@");
+  const path = at >= 0 ? tail.slice(0, at) : tail;
+  let segments = path.split("/").filter((p) => p !== "").map(lowerEscapes);
+  if (segments.length > 0) {
+    if (LOWER_NAME_NAMESPACE.has(type)) segments = segments.map((p) => p.toLowerCase());
+    else if (type === "rpm") segments = [...segments.slice(0, -1).map((p) => p.toLowerCase()), segments[segments.length - 1]];
+    if (type === "pypi") segments[segments.length - 1] = segments[segments.length - 1].replace(/[-_.]+/g, "-");
+  }
+  const key = "pkg:" + type + "/" + segments.join("/");
+  return at >= 0 ? key + "@" + lowerEscapes(tail.slice(at + 1)) : key;
 }
 
 /** Received statements, indexed the way the server joins them to a row. */

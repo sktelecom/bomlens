@@ -11742,6 +11742,27 @@ then pass "the whole list is built once until its files change or are replaced, 
 else fail "whole component list reuse" "$(tail -3 "$WORK/allcomp.log")"; fi
 rm -rf "$OUT/la_1.0" "$OUT/lb_1.0" "$OUT/lc_1.0"
 
+echo "== purl join key (_norm_purl): case rules follow the purl type =="
+NP=$(SERVER="$SERVER" python3 - <<'PY'
+import importlib.util, os
+s = importlib.util.spec_from_file_location("srv_purl", os.environ["SERVER"])
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+k = m._norm_purl
+assert k("") == "" and k(None) == ""
+assert k("pkg:golang/github.com/Foo/bar@v1") != k("pkg:golang/github.com/foo/bar@v1"), "golang merged"
+assert k("pkg:maven/Org.Acme/Core@1") != k("pkg:maven/org.acme/core@1"), "maven merged"
+assert k("pkg:pypi/Django@4.2") == k("pkg:pypi/django@4.2"), "pypi case"
+assert k("pkg:pypi/Foo_Bar.baz@1") == k("pkg:pypi/foo-bar-baz@1"), "pypi separators"
+assert k("pkg:nuget/Newtonsoft.Json@13.0.1") == k("pkg:nuget/newtonsoft.json@13.0.1"), "nuget case"
+assert k("pkg:npm/foo@1.0.0-RC1") != k("pkg:npm/foo@1.0.0-rc1"), "version case merged"
+assert k("pkg:npm/foo@1.0?Arch=x86#sub") == k("pkg:npm/foo@1.0?arch=x86"), "qualifier key case"
+assert k("PKG:NPM/foo@1.0") == "pkg:npm/foo@1.0", "type case"
+print("ok")
+PY
+)
+[ "$NP" = "ok" ] && pass "_norm_purl keeps golang, maven and version case; pypi, nuget and the type are case-insensitive" \
+    || fail "_norm_purl case rules" "$NP"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

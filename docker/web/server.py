@@ -2485,12 +2485,23 @@ def _unchecked_components(block):
     return count, rows
 
 
+_PURL_MATCH = None
+
+
 def _norm_purl(purl):
-    """purl without qualifiers/subpath, lowercased — a stable join key across the
-    SBOM (cdxgen) and the security report (Trivy), which may differ in qualifiers."""
+    """purl without qualifiers/subpath, cased by the rules of its type (see
+    docker/lib/purl_match.py): a stable join key across the SBOM (cdxgen) and the
+    security report (Trivy), which may differ in qualifiers."""
+    global _PURL_MATCH
     if not purl:
         return ""
-    return purl.split("?", 1)[0].split("#", 1)[0].strip().lower()
+    if _PURL_MATCH is None:
+        spec = importlib.util.spec_from_file_location(
+            "purl_match", os.path.join(LIB_DIR, "purl_match.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PURL_MATCH = module
+    return _PURL_MATCH.purl_key(purl)
 
 
 def _component_risk_index(run_id):

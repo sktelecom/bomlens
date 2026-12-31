@@ -52,7 +52,9 @@ name, version and purl.
 The SBOM and the sidecar are never modified. Exit status is 0 whenever the
 document was written, including when it holds no vulnerabilities.
 """
+import importlib.util
 import json
+import os
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -80,12 +82,22 @@ SOURCES = (
 OSV_URL = "https://osv.dev/vulnerability/"
 
 
+def _load_purl_match():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "purl_match.py")
+    spec = importlib.util.spec_from_file_location("purl_match", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+PURL = _load_purl_match()
+
+
 def norm_purl(purl):
     """Same normalization as server.py's _norm_purl: qualifiers and subpath
-    dropped, lowercased, so an SBOM purl and a saved verdict purl compare equal."""
-    if not purl:
-        return ""
-    return purl.split("?", 1)[0].split("#", 1)[0].strip().lower()
+    dropped, cased by the rules of the purl type, so an SBOM purl and a saved
+    verdict purl compare equal."""
+    return PURL.purl_key(purl) if purl else ""
 
 
 def load_json(path):
