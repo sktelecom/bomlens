@@ -1630,8 +1630,10 @@ if [ "$UI_MODE" = "true" ]; then
     UI_GUARD_FLAGS=()
     # Resolved like UI_BASE (pwd -P), so the web UI can tell when the state
     # folder lies inside the scan base and cover it for the build container.
-    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null && GUARD_STATE_DIR="$(cd "$GUARD_STATE_DIR" && pwd -P)" \
-        && UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
+    if mkdir -p "$GUARD_STATE_DIR" 2>/dev/null; then
+        _gsd_real="$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P)" && [ -n "$_gsd_real" ] && GUARD_STATE_DIR="$_gsd_real"
+        UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
+    fi
     # The images the web UI launches as sibling containers, resolved here the
     # same way as for a CLI scan, so they follow SBOM_SCANNER_IMAGE there too.
     UI_IMAGE_FLAGS=(-e SBOM_SCANNER_IMAGE="$POSTPROCESS_IMAGE" -e SBOM_FIRMWARE_IMAGE="$FIRMWARE_IMAGE"
@@ -2508,7 +2510,8 @@ GUARD_ID=""
 setup_guard_state() {
     [ "${#CLEANUP_DIRS[@]}" -eq 0 ] || return 0
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
-    GUARD_STATE_DIR=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
+    _gsd_real=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
+    [ -z "$_gsd_real" ] || GUARD_STATE_DIR="$_gsd_real"
     local target_real key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     key=$(printf '%s' "$target_real" | guard_hash) || return 0
@@ -2664,7 +2667,8 @@ source_lock_key() {
 take_source_lock() {
     [ "${#CLEANUP_DIRS[@]}" -eq 0 ] || return 0
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
-    GUARD_STATE_DIR=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
+    _gsd_real=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
+    [ -z "$_gsd_real" ] || GUARD_STATE_DIR="$_gsd_real"
     local target_real key pid origin who said=0 empty_polls=0
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     key=$(source_lock_key "$(hostpath "$target_real")") || return 0

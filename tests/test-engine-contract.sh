@@ -3451,7 +3451,9 @@ case "$1" in
     inspect)
         case "$*" in
             *'"/bomlens-state"'*) echo "${SL_STATE:?}" ;;
-            *'{{.Source}}'*) printf '%s\t/src\n%s\t/bomlens-state\n' "${SL_STATE%/*}" "$SL_STATE" ;;
+            # The scan base (here the folder that holds the state folder) and
+            # the state folder itself, each mounted at its own path.
+            *'{{.Source}}'*) printf '%s\t%s\n%s\t%s\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
         esac
         exit 0 ;;
     run)
@@ -3480,9 +3482,9 @@ case "$1" in
         [ -n "$runroot" ] && [ -f "$runroot/${rest[1]#/bomlens-state/}" ] && echo "$name" >> "$S/prep-seen"
         [ -n "$runroot" ] || echo "$name" >> "$S/state-exposed"
         # No usable Docker socket (this copy of entrypoint.sh names the test's
-        # socket path), and the state folder covered under /src.
+        # socket path), and the state folder covered inside the scan base.
         case " $* " in *" type=bind,source=/dev/null,target=${SL_SOCK:?} "*) ;; *) echo "$name" >> "$S/socket-exposed" ;; esac
-        case " $* " in *" type=tmpfs,target=/src/${SL_STATE##*/} "*) ;; *) echo "$name" >> "$S/state-via-src" ;; esac
+        case " $* " in *" type=tmpfs,target=$(cd "${SL_STATE:?}" && pwd -P) "*) ;; *) echo "$name" >> "$S/state-via-src" ;; esac
         mroot="$S/mnt.$$"; mkdir -p "$mroot"
         [ -z "$snap" ] || [ -z "$gid" ] || ln -s "$snap" "$mroot/$gid"
         drv="$S/drv.$$.sh"
@@ -3552,16 +3554,45 @@ else
     else
         fail "sibling guard-state mount" "$(cat "$SL/stub/state-exposed" 2>/dev/null) $(ls "$SL/state/run" 2>/dev/null)"
     fi
-    # The state folder is found inside /src when the host names the two in
-    # different letter case (Windows, macOS).
+    # sibling_cover_mounts on real folders. GUARD_STATE_DIR stands for the
+    # container's /bomlens-state: a link to the state folder, which the scan
+    # base mount also holds. The host paths come from docker inspect.
     sed -n '/^sibling_cover_mounts() {/,/^}/p' "$ENTRY" > "$SL/cover.sh"
-    SL_COVER="$(bash -c '. "$1"; docker() { printf "/Users/Me\t/src\n/users/me/.local/state/bomlens/scan-guard\t/bomlens-state\n"; }
-        sibling_cover_mounts self /users/me/.local/state/bomlens/scan-guard' _ "$SL/cover.sh")"
-    if printf '%s\n' "$SL_COVER" | grep -qx 'type=tmpfs,target=/src/.local/state/bomlens/scan-guard' \
-       && printf '%s\n' "$SL_COVER" | grep -qx 'type=bind,source=/dev/null,target=/var/run/docker.sock'; then
-        pass "the state folder under /src is covered when the host spells the two paths in different case"
+    CV="$SL/cover"
+    mkdir -p "$CV/home/.local/state/bomlens/scan-guard" "$CV/Proj/.st" "$CV/proj/.st" "$CV/st"
+    CV_REAL="$(cd "$CV" && pwd -P)"
+    ln -s "$CV/home/.local/state/bomlens/scan-guard" "$CV/bs-home"
+    ln -s "$CV/proj/.st" "$CV/bs-proj"
+    ln -s "$CV/st" "$CV/bs-st"
+    # sl_cover <state dir here> <inspect output> <state source>
+    sl_cover() {
+        GUARD_STATE_DIR="$1" CV_MOUNTS="$2" bash -c '. "$1"; docker() { printf "%b" "$CV_MOUNTS"; }
+            sibling_cover_mounts self "$2"' _ "$SL/cover.sh" "$3"
+    }
+    # The host spells the state folder in another case and with backslashes.
+    SL_COVER="$(sl_cover "$CV/bs-home" "/Users/Me\t$CV/home\n/users/me/.local/state/bomlens/scan-guard\t$CV/bs-home\n" \
+        'C:\Users\ME\.local\state\bomlens\scan-guard')"
+    if printf '%s\n' "$SL_COVER" | grep -qx "type=tmpfs,target=$CV_REAL/home/.local/state/bomlens/scan-guard" \
+       && printf '%s\n' "$SL_COVER" | grep -qx 'type=bind,source=/dev/null,target=/var/run/docker.sock' \
+       && [ "$(printf '%s\n' "$SL_COVER" | grep -c '^type=tmpfs')" = 1 ]; then
+        pass "the state folder inside the scan base is covered, found by the folder itself and not by how the host spells it"
     else
-        fail "case-insensitive state folder cover" "$SL_COVER"
+        fail "state folder cover inside the scan base" "$SL_COVER"
+    fi
+    # A folder with the same name in another case is a different folder on a
+    # case-sensitive host: not covered (Docker would create it).
+    SL_COVER="$(sl_cover "$CV/bs-proj" "/home/u/Proj\t$CV/Proj\n/home/u/proj/.st\t$CV/bs-proj\n" /home/u/proj/.st)"
+    if ! printf '%s\n' "$SL_COVER" | grep -q '^type=tmpfs'; then
+        pass "a look-alike folder in another letter case is not covered"
+    else
+        fail "look-alike folder covered" "$SL_COVER"
+    fi
+    # The state folder is the scan base itself: the scan base is not hidden.
+    SL_COVER="$(sl_cover "$CV/bs-st" "/h/st\t$CV/st\n/h/st\t$CV/bs-st\n" /h/st)"
+    if ! printf '%s\n' "$SL_COVER" | grep -q '^type=tmpfs'; then
+        pass "a whole scan base is never covered, even when it is the state folder"
+    else
+        fail "whole mount covered" "$SL_COVER"
     fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"

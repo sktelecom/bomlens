@@ -529,30 +529,46 @@ sibling_state_mounts() {
 # started with --volumes-from SELF. The Docker socket this container has is
 # covered with /dev/null: nothing the sibling runs (build-prep.sh, cdxgen and
 # the build tools it calls to resolve dependencies) talks to the engine. When
-# STATE_SOURCE (the host folder of /bomlens-state) lies inside another folder
-# this container mounts (the scan base /src may be a home folder), that place
-# is covered with an empty tmpfs, so the state folder is reached only through
-# sibling_state_mounts.
+# the state folder (STATE_SOURCE on the host, $GUARD_STATE_DIR here) can also
+# be reached inside another folder this container mounts (the scan base /src
+# may be a home folder), that place is covered with an empty tmpfs, so the
+# state folder is reached only through sibling_state_mounts.
+#
+# The place is found from the end of STATE_SOURCE (its last name, its last two
+# names, ...) under each mount, and is covered only when it is the state folder
+# itself (test -ef: same device and inode). That holds whatever the host's
+# letter case rules and however the two host paths were spelled (a link, a
+# junction, a path left unresolved), and it never covers a folder that only
+# looks like the state folder. The real path (pwd -P) is covered, so the
+# target has no link in it. A whole mount is never covered.
 sibling_cover_mounts() {
-    local src dst rel state_lc src_lc
+    local m_src m_dst left suffix cand c_real covered=" "
     printf '%s\n' --mount "type=bind,source=/dev/null,target=/var/run/docker.sock"
-    [ -n "${2:-}" ] || return 0
-    # Compared without regard to ASCII case: on Windows and macOS hosts one
-    # folder can be named in more than one case, and covering a folder that
-    # only differs in case hides it from the sibling, which is the safe side.
-    state_lc=$(printf '%s' "${2%/}" | tr '[:upper:]' '[:lower:]')
-    while IFS="$(printf '\t')" read -r src dst; do
-        [ -n "$src" ] && [ -n "$dst" ] || continue
-        case "$dst" in /bomlens-state|/bomlens-state/*|/var/run/docker.sock) continue ;; esac
-        case "$dst" in *,*) continue ;; esac
-        src="${src%/}"
-        src_lc=$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')
-        if [ "$state_lc" = "$src_lc" ]; then
-            rel=""
-        else
-            case "$state_lc" in "$src_lc"/*) rel="/${2#"${2:0:${#src}}"/}" ;; *) continue ;; esac
-        fi
-        printf '%s\n' --mount "type=tmpfs,target=${dst%/}$rel"
+    [ -n "${2:-}" ] && [ -d "$GUARD_STATE_DIR" ] || return 0
+    while IFS="$(printf '\t')" read -r m_src m_dst; do
+        [ -n "$m_src" ] && [ -n "$m_dst" ] || continue
+        case "$m_dst" in "$GUARD_STATE_DIR"|"$GUARD_STATE_DIR"/*|/var/run/docker.sock) continue ;; esac
+        case "$m_dst" in *,*) continue ;; esac
+        m_dst="${m_dst%/}"
+        [ -d "$m_dst" ] || continue
+        left=$(printf '%s' "${2%/}" | tr '\\' '/')
+        suffix=""
+        while [ -n "$left" ]; do
+            suffix="${left##*/}${suffix:+/$suffix}"
+            case "$left" in */*) left="${left%/*}" ;; *) left="" ;; esac
+            [ -n "${suffix%%/*}" ] || continue
+            cand="$m_dst/$suffix"
+            [ -d "$cand" ] && [ "$cand" -ef "$GUARD_STATE_DIR" ] || continue
+            c_real=$(cd "$cand" 2>/dev/null && pwd -P) || break
+            [ "$c_real" -ef "$GUARD_STATE_DIR" ] || break
+            case "$c_real" in *,*) break ;; esac
+            # Not a whole mount: covering the scan base would hide it.
+            [ "$c_real" != "$m_dst" ] && [ "$c_real" != "$(cd "$m_dst" 2>/dev/null && pwd -P)" ] || break
+            case "$covered" in *" $c_real "*) ;; *)
+                printf '%s\n' --mount "type=tmpfs,target=$c_real"; covered="$covered$c_real " ;;
+            esac
+            break
+        done
     done <<EOF_MOUNTS
 $(docker inspect -f '{{range .Mounts}}{{.Source}}{{"\t"}}{{.Destination}}{{"\n"}}{{end}}' "$1" 2>/dev/null)
 EOF_MOUNTS
