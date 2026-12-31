@@ -3807,7 +3807,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
                     ),
                     "",
                 )
-                if n_review:
+                if isinstance(n_review, str) and n_review:
                     entry["licenseReview"] = n_review
                 entries.append(entry)
             row["nestedLicenseConflict"] = entries
