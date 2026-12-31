@@ -1286,6 +1286,9 @@ in_log "-e BOMLENS_ARTIFACT_CLEANUP=1" \
 d="$(new_proj bin)"; printf 'ELFish\n' > "$d/app.out"
 scan_in "$d" --project Bin --version 1 --target app.out --generate-only
 in_out "Mode: BINARY" && pass "--target regular-file → BINARY mode" || { fail "--target file → BINARY" "rc=$RC"; show; }
+{ in_log ".bin:/target:ro" && in_log "TARGET_FILE=/target/app.out"; } \
+  && pass "a BINARY target's folder is mounted read-only" \
+  || { fail "a BINARY target's folder is not mounted read-only" "rc=$RC"; show; }
 
 d="$(new_proj fw)"; printf 'blob\n' > "$d/dev.bin"
 scan_in "$d" --project Fw --version 1 --target dev.bin --generate-only
@@ -1295,6 +1298,9 @@ d="$(new_proj rootfs)"; mkdir -p "$d/rootfs/etc" "$d/rootfs/usr/bin" "$d/rootfs/
 SBOM_FIRMWARE_IMAGE=fw-absent:1 DOCKER_STUB_ABSENT_IMAGE=fw-absent:1 scan_in "$d" --project Root --version 1 --target rootfs --generate-only
 { in_out "Mode: ROOTFS" && in_out "docker pull fw-absent:1" && ! in_out "Re-run with"; } \
   && pass "--target directory → ROOTFS mode, with how to get the firmware image" || { fail "--target dir → ROOTFS" "rc=$RC"; show; }
+{ in_log "/rootfs:/target:ro" && in_log "TARGET_DIR=/target"; } \
+  && pass "a ROOTFS target is mounted read-only" \
+  || { fail "a ROOTFS target is not mounted read-only" "rc=$RC"; show; }
 
 # With the firmware image here, a root filesystem with no package database is
 # identified by signature: the folder is mounted read-only under its own name.
@@ -1331,7 +1337,7 @@ d="$(new_proj relfs)"; mk_rootfs "$d/images/rootfs"; mkdir -p "$d/images/install
 printf 'x' > "$d/images/install/app"; printf 'opaque\n' > "$d/images/dev-1.0.pak"
 SBOM_FIRMWARE_IMAGE=fw-absent:1 DOCKER_STUB_ABSENT_IMAGE=fw-absent:1 scan_in "$d" --project Rel --version 1 --target images --generate-only
 { in_out "Mode: ROOTFS" && in_out "images/rootfs" && in_out "add --as-source" \
-  && in_log "images/rootfs:/target"; } \
+  && in_log "images/rootfs:/target:ro"; } \
   && pass "release folder with one rootfs → ROOTFS of that rootfs, with a notice" \
   || { fail "release folder with one rootfs did not switch to it" "rc=$RC"; show; }
 
