@@ -3603,6 +3603,49 @@ else
     else
         fail "link to the state mount covered" "$SL_COVER"
     fi
+    # sibling_scan_mounts on real folders: $CV/base stands for /src (host
+    # folder /h/base) and $CV/res for the results folder (/h/res). Of these
+    # the sibling gets only the scanned folder and the run folder.
+    sed -n '/^sibling_scan_mounts() {/,/^}/p' "$ENTRY" > "$SL/scanm.sh"
+    mkdir -p "$CV/base/a/b/proj" "$CV/base/real/svc" "$CV/base/other" "$CV/res/run" "$CV/tg/x"
+    ln -s real/svc "$CV/base/link"
+    # sl_scanm <inspect output> PATH...
+    sl_scanm() {
+        local m="$1"; shift
+        SIBLING_SCAN_BASES="$CV/base $CV/res" SIBLING_SCAN_PARENTS="$CV/tg" CV_MOUNTS="$m" \
+            bash -c '. "$1"; shift; docker() { printf "%b" "$CV_MOUNTS"; }; sibling_scan_mounts self "$@"' _ "$SL/scanm.sh" "$@"
+    }
+    SL_SM="$(sl_scanm "/h/base\t$CV/base\n/h/res\t$CV/res\n/h/c\t/cache\n/h/x\t$CV/tg/x\n" "$CV/base/a/b/proj" "$CV/res/run" | paste -sd' ' -)"
+    if [ "$SL_SM" = "--mount type=tmpfs,target=$CV/base --mount type=bind,source=/h/base/a/b/proj,target=$CV/base/a/b/proj --mount type=tmpfs,target=$CV/res --mount type=bind,source=/h/res/run,target=$CV/res/run --mount type=tmpfs,target=$CV/tg/x" ]; then
+        pass "the build sibling gets a nested target and its run folder, not the start or results folder, and no added scan target"
+    else
+        fail "sibling scan mounts for a nested target" "$SL_SM"
+    fi
+    SL_SM="$(sl_scanm "/h/base/\t$CV/base/\n" "$CV/base/link" | paste -sd' ' -)"
+    if [ "$SL_SM" = "--mount type=tmpfs,target=$CV/base --mount type=bind,source=/h/base/real/svc,target=$CV/base/link" ]; then
+        pass "a target given through a link is bound from the folder it leads to, at the path the scan uses"
+    else
+        fail "sibling scan mounts for a linked target" "$SL_SM"
+    fi
+    # A link that leaves the start folder is not followed out of it.
+    ln -s "$CV/tg/x" "$CV/base/out-link"
+    SL_SM="$(sl_scanm "/h/base\t$CV/base\n/h/x\t$CV/tg/x\n" "$CV/base/out-link" | paste -sd' ' -)"
+    if [ "$SL_SM" = "--mount type=tmpfs,target=$CV/base" ]; then
+        pass "a link out of the start folder binds nothing of it"
+    else
+        fail "sibling scan mounts for a link out of the start folder" "$SL_SM"
+    fi
+    SL_SM="$(sl_scanm "/h/base\t$CV/base\n" "$CV/base" "$CV/res/run" | paste -sd' ' -)"
+    if [ -z "$SL_SM" ]; then
+        pass "scanning the whole start folder leaves its mount as it is"
+    else
+        fail "whole start folder covered" "$SL_SM"
+    fi
+    if ! sl_scanm "/h/a,b\t$CV/base\n" "$CV/base/a/b/proj" >/dev/null && ! sl_scanm "/h/a\"b\t$CV/base\n" "$CV/base/a/b/proj" >/dev/null; then
+        pass "a host path --mount cannot carry fails instead of mounting the folder whole"
+    else
+        fail "comma or quote in the host path accepted"
+    fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
     else

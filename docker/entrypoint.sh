@@ -581,6 +581,70 @@ EOF_MOUNTS
 sibling_path() {
     printf '/bomlens-state%s' "${2#"$1"}"
 }
+
+# The folders of the user's that the launchers mount into this container: the
+# folder the web UI was started from (/src), the results folder (/host-output,
+# often the same host folder) and the added scan targets under /scan-targets.
+# A sibling started with --volumes-from would get each of them whole.
+SIBLING_SCAN_BASES="/src /host-output${SBOM_OUTPUT_DIR:+ $SBOM_OUTPUT_DIR}"
+SIBLING_SCAN_PARENTS="/scan-targets"
+
+# sibling_scan_mounts SELF PATH...: --mount flags for a sibling started with
+# --volumes-from SELF that leave it only PATH... (the scanned folder and the
+# scan's own result folder) of the folders listed above. Each such mount of
+# this container is covered with an empty tmpfs, and each PATH inside it is
+# bound back at the same container path, from the host folder the engine
+# names for that mount (docker inspect, as guard_state_source) and the PATH's
+# real place below it (pwd -P), so a link is followed here and the bind
+# cannot reach outside the mount. A mount that is itself one of the PATHs
+# (the whole start folder scanned) is left as it is. Fails, printing nothing
+# usable, when the mounts cannot be read or a host path cannot be given to
+# --mount (a comma or a double quote in it): the caller then does not start
+# the sibling, rather than start it with the whole folder.
+sibling_scan_mounts() {
+    local self="$1"; shift
+    local inspect m_src m_dst d_real p p_real rel target whole binds i out=""
+    inspect=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\n"}}{{end}}{{end}}' "$self" 2>/dev/null) || return 1
+    while IFS="$(printf '\t')" read -r m_src m_dst; do
+        [ -n "$m_src" ] && [ -n "$m_dst" ] || continue
+        [ "$m_dst" = / ] || m_dst="${m_dst%/}"
+        case " $SIBLING_SCAN_BASES " in
+            *" $m_dst "*) ;;
+            *) case "$m_dst" in "$SIBLING_SCAN_PARENTS"/*) ;; *) continue ;; esac ;;
+        esac
+        [ -d "$m_dst" ] || continue
+        d_real=$(cd "$m_dst" 2>/dev/null && pwd -P) || return 1
+        whole=false; binds=()
+        for p in "$@"; do
+            [ -n "$p" ] && [ -d "$p" ] || continue
+            p_real=$(cd "$p" 2>/dev/null && pwd -P) || return 1
+            case "$p_real" in
+                "$d_real") whole=true ;;
+                "$d_real"/*)
+                    rel="${p_real#"$d_real"/}"
+                    # The path the scan uses, when it is a plain absolute one,
+                    # so the paths the build writes stay the same; else the
+                    # real one.
+                    target="${p%/}"
+                    case "$target" in /*) ;; *) target="$p_real" ;; esac
+                    case "$target/" in */./*|*/../*|*//*) target="$p_real" ;; esac
+                    case " ${binds[*]} " in *",target=$target "*) ;; *)
+                        binds+=("type=bind,source=${m_src%/}/$rel,target=$target") ;;
+                    esac ;;
+            esac
+        done
+        [ "$whole" = false ] || continue
+        case "$m_dst" in *,*|*'"'*) return 1 ;; esac
+        out="$out--mount"$'\n'"type=tmpfs,target=$m_dst"$'\n'
+        for i in "${binds[@]}"; do
+            case "${i#type=bind,}" in *,*,*|*'"'*) return 1 ;; esac
+            out="$out--mount"$'\n'"$i"$'\n'
+        done
+    done <<EOF_SCAN_MOUNTS
+$inspect
+EOF_SCAN_MOUNTS
+    printf '%s' "$out"
+}
 setup_guard_state() {
     local self="$1" prep="$2" src="$3" next_owner="$4" next_image="$5" state_src="${6:-}"
     [ -n "${SOURCE_ROOT_HOST:-}" ] || return 0
@@ -642,12 +706,17 @@ setup_guard_state() {
             fi
             echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
             local cleanup_name="bomlens-guard-$$-${RANDOM}${RANDOM}" cleanup_dir="" cleanup_prep_file=""
-            local cleanup_mounts=()
+            local cleanup_mounts=() cleanup_scan=""
+            if ! cleanup_scan=$(sibling_scan_mounts "$self" "$src"); then
+                echo "[WARN] could not limit the cleanup container to the scanned folder; leaving a previous interrupted scan's leftovers in place." >&2
+                return 0
+            fi
             mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null \
                 && cleanup_dir=$(make_run_dir "$cleanup_name") \
                 && cleanup_prep_file=$(write_prep_file "$prep" "$cleanup_dir")
             if [ -n "$cleanup_prep_file" ]; then
-                mapfile -t cleanup_mounts < <(sibling_cover_mounts "$self" "$state_src"; sibling_state_mounts "$state_src" "$cleanup_name" "$key")
+                mapfile -t cleanup_mounts < <(sibling_cover_mounts "$self" "$state_src"; sibling_state_mounts "$state_src" "$cleanup_name" "$key"
+                                              [ -z "$cleanup_scan" ] || printf '%s\n' "$cleanup_scan")
                 docker run --rm -u 0:0 \
                     --volumes-from "$self" \
                     "${cleanup_mounts[@]}" \
@@ -890,6 +959,16 @@ generate_sbom_cdxgen() {
     else
         bom_path="$src/$out"
     fi
+    # The build runs the scanned project's own tooling: of the user's folders
+    # it gets only the scanned one and this scan's result folder
+    # (sibling_scan_mounts), not the whole folder the UI was started from.
+    local scan_mounts_out scan_mounts=()
+    if ! scan_mounts_out=$(sibling_scan_mounts "$self" "$src" "$outdir"); then
+        CDXGEN_FAIL_REASON="cdxgen-unavailable"
+        echo "[WARN] cdxgen sibling: could not limit the build container to the scanned folder (the folder mounts could not be read, or a host path holds a comma or a double quote); the build step is skipped." >&2
+        return 1
+    fi
+    [ -z "$scan_mounts_out" ] || mapfile -t scan_mounts <<< "${scan_mounts_out%$'\n'}"
     # Capture the sibling output for diagnosis while still streaming it live, so
     # an out-of-disk extraction failure can be reported specifically (rather than
     # a bare rc=125) and recorded for the UI. --rm is dropped in favor of an
@@ -930,6 +1009,7 @@ generate_sbom_cdxgen() {
     else
         mapfile -t state_mounts < <(sibling_cover_mounts "$self")
     fi
+    state_mounts+=("${scan_mounts[@]}")
     # See write_prep_file above: build-prep.sh runs by path from the run
     # folder; without the guard-state mount the scan stops with an error.
     local prep_file=""; [ -z "$run_dir" ] || prep_file=$(write_prep_file "$prep" "$run_dir")
