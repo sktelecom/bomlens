@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.6] - 2026-12-31
+
 ### Added
 
 - `BOMLENS_UI_NO_BROWSER=1` (or `true`, `yes`) makes `bomlens.sh --ui`, `bomlens-ui.bat` and `sbom-ui.bat` start the web UI without opening a browser.
@@ -1876,7 +1878,8 @@ Three changes alter what an AI-model scan writes, so a consumer of those artifac
 
 - No publicly known vulnerabilities have been reported or fixed in this project to date.
 
-[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.5...HEAD
+[Unreleased]: https://github.com/sktelecom/bomlens/compare/v1.19.6...HEAD
+[v1.19.6]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.6
 [v1.19.5]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.5
 [v1.19.4]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.4
 [v1.19.3]: https://github.com/sktelecom/bomlens/releases/tag/v1.19.3
