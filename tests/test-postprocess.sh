@@ -12957,6 +12957,29 @@ with zipfile.ZipFile(os.path.join(d, "evil.zip"), "w") as z:
     dev = zipfile.ZipInfo("dev"); dev.create_system = 3
     dev.external_attr = (stat.S_IFCHR | 0o666) << 16
     z.writestr(dev, "")
+with zipfile.ZipFile(os.path.join(d, "clash.zip"), "w") as z:
+    z.writestr("a", "file")
+    z.writestr("a/b", "x")
+    z.writestr("c/d", "x")
+    z.writestr("c", "file")
+    z.writestr("e", "x")
+    z.writestr("n" * 300, "x")
+    ex = zipfile.ZipInfo("run.sh"); ex.create_system = 3
+    ex.external_attr = (stat.S_IFREG | 0o4755) << 16
+    z.writestr(ex, "#!/bin/sh\n")
+    z.writestr("tail.txt", "ok")
+with zipfile.ZipFile(os.path.join(d, "bad.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("first.txt", "ok")
+    z.writestr("broken.txt", "payload " * 200)
+    z.writestr("last.txt", "ok")
+raw = bytearray(open(os.path.join(d, "bad.zip"), "rb").read())
+i = raw.index(b"broken.txt") + len("broken.txt") + 4
+raw[i:i + 8] = b"\xff" * 8
+open(os.path.join(d, "bad.zip"), "wb").write(raw)
+with zipfile.ZipFile(os.path.join(d, "many.zip"), "w") as z:
+    for k in range(60):
+        z.writestr("../x%d" % k, "x")
+    z.writestr("kept.txt", "ok")
 with zipfile.ZipFile(os.path.join(d, "big.zip"), "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("zeros.bin", b"\0" * (3 << 20))
 PYZ
@@ -12979,6 +13002,31 @@ got_dir=$(PATH="$arc_dir/nounzip" bash "$UNPACK" BINARY "$arc_dir/evil.zip" "$ar
 [ ! -L "$arc_dest/link" ] && [ ! -e /tmp/through.txt ] \
     && pass "a zip symbolic link is not created and nothing is written through it" || fail "a symlink member was created"
 [ ! -e "$arc_dest/dev" ] && pass "a zip device member is not created" || fail "a device member was created"
+rm -rf "$arc_dest"
+# Robustness: a clash, an overlong name, a corrupt member and a flood of
+# skipped members each skip only what they touch.
+arc_dest="$arc_dir/clash-dest"; rm -rf "$arc_dest"
+got_dir=$(PATH="$arc_dir/nounzip" bash "$UNPACK" BINARY "$arc_dir/clash.zip" "$arc_dest" 2>"$arc_dir/clash.err")
+if [ "$got_dir" = "$arc_dest" ] && [ -f "$arc_dest/a" ] && [ -f "$arc_dest/c/d" ] && [ -f "$arc_dest/e" ] && [ -f "$arc_dest/tail.txt" ]; then
+    pass "a name that clashes with a folder, and an overlong name, skip only that member"
+else
+    fail "clash.zip unpack produced '$got_dir'"
+fi
+grep -q "Traceback" "$arc_dir/clash.err" && fail "clash.zip printed a traceback" || pass "no traceback for clashing or overlong names"
+grep -q "skipped.*'c'" "$arc_dir/clash.err" && pass "a file that clashes with an earlier folder is named on stderr" || fail "clash not named"
+[ -x "$arc_dest/run.sh" ] && [ ! -u "$arc_dest/run.sh" ] && [ ! -x "$arc_dest/e" ] \
+    && pass "the executable bit is kept and setuid is not" || fail "mode of run.sh/e wrong"
+rm -rf "$arc_dest"
+got_dir=$(PATH="$arc_dir/nounzip" bash "$UNPACK" BINARY "$arc_dir/bad.zip" "$arc_dest" 2>"$arc_dir/bad.err")
+if [ "$got_dir" = "$arc_dest" ] && [ -f "$arc_dest/first.txt" ] && [ -f "$arc_dest/last.txt" ] && [ ! -e "$arc_dest/broken.txt" ]; then
+    pass "a corrupt member is skipped and the rest is extracted"
+else
+    fail "bad.zip unpack produced '$got_dir'"
+fi
+rm -rf "$arc_dest"
+got_dir=$(PATH="$arc_dir/nounzip" bash "$UNPACK" BINARY "$arc_dir/many.zip" "$arc_dest" 2>"$arc_dir/many.err")
+[ -f "$arc_dest/kept.txt" ] && [ "$(grep -c 'skipped' "$arc_dir/many.err")" -le 22 ] && grep -q "40 more skipped" "$arc_dir/many.err" \
+    && pass "skipped-member messages are capped with a count" || fail "many.zip messages: $(wc -l < "$arc_dir/many.err") lines"
 rm -rf "$arc_dest"
 got_dir=$(UNPACK_MAX_KB=1024 PATH="$arc_dir/nounzip" bash "$UNPACK" BINARY "$arc_dir/big.zip" 2>/dev/null)
 [ -z "$got_dir" ] && pass "a zip that unpacks over the size cap prints no directory" \

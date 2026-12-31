@@ -12,13 +12,16 @@ are written only below <dest>:
     ".." component is skipped;
   - symbolic links and anything that is not a directory or a regular file
     (device nodes, fifos) are skipped, so no link can point out of <dest>;
-  - an encrypted member is skipped;
+  - an encrypted member is skipped, and so is a member that cannot be read or
+    written (corrupt data, unsupported method, a name that clashes with a
+    folder, a name too long); the rest of the archive is still extracted;
+  - the executable bit is kept for regular files; setuid, setgid and sticky never;
   - the sizes the archive declares are checked up front, and the bytes actually
     written are counted while copying, so a member that lies about its size
     cannot exceed <max-KiB> in total;
   - an archive may have UNPACK_MAX_ENTRIES members (1,000,000, as for images).
 
-Skipped members are named on stderr. Exits 1 and prints the reason when the
+Skipped members are named on stderr (the first 20, then a count). Exits 1 and prints the reason when the
 archive is unreadable or over a limit; the caller removes <dest>.
 """
 
@@ -26,9 +29,11 @@ import os
 import stat
 import sys
 import zipfile
+import zlib
 
 MAX_ENTRIES = int(os.environ.get("UNPACK_MAX_ENTRIES") or 1000000)
 CHUNK = 1 << 20
+MAX_MESSAGES = 20   # skipped-member lines printed; the rest are counted in one line
 
 
 def refuse(msg):
@@ -61,33 +66,47 @@ def main():
             refuse("archive has %d entries (over the %d limit)" % (len(infos), MAX_ENTRIES))
         if sum(i.file_size for i in infos) > limit:
             refuse("archive unpacks to more than %d MiB" % (max_kib // 1024))
+        # The entry count is known only after the central directory is read into
+        # ZipInfo objects; zipfile reads it whole, bounded by the archive's size,
+        # so the count is checked just after, not before.
         total = 0
+        skipped = 0
+
+        def skip(info, why):
+            nonlocal skipped
+            skipped += 1
+            if skipped <= MAX_MESSAGES:
+                print("[unpack] skipped %s: %r" % (why, info.filename), file=sys.stderr)
+
         for info in infos:
             mode = info.external_attr >> 16
             parts = safe_parts(info.filename)
             if parts is None:
-                print("[unpack] skipped unsafe member name: %r" % info.filename, file=sys.stderr)
+                skip(info, "unsafe member name")
                 continue
             fmt = stat.S_IFMT(mode)
             if fmt not in (0, stat.S_IFREG, stat.S_IFDIR):
-                print("[unpack] skipped link or special member: %r" % info.filename, file=sys.stderr)
+                skip(info, "link or special member")
                 continue
             if info.flag_bits & 0x1:
-                print("[unpack] skipped encrypted member: %r" % info.filename, file=sys.stderr)
+                skip(info, "encrypted member")
                 continue
             target = os.path.join(dest, *parts)
-            # Every directory above the file must be a real directory inside dest.
-            parent = os.path.dirname(target)
-            os.makedirs(parent, exist_ok=True)
-            if os.path.commonpath([os.path.realpath(parent), dest]) != dest:
-                print("[unpack] skipped member outside the target: %r" % info.filename, file=sys.stderr)
-                continue
-            if info.is_dir() or fmt == stat.S_IFDIR:
-                os.makedirs(target, exist_ok=True)
-                continue
-            if os.path.lexists(target) and (os.path.islink(target) or os.path.isdir(target)):
-                continue
+            partial = False
             try:
+                # Every directory above the file must be a real directory inside dest.
+                parent = os.path.dirname(target)
+                os.makedirs(parent, exist_ok=True)
+                if os.path.commonpath([os.path.realpath(parent), dest]) != dest:
+                    skip(info, "member outside the target")
+                    continue
+                if info.is_dir() or fmt == stat.S_IFDIR:
+                    os.makedirs(target, exist_ok=True)
+                    continue
+                if os.path.lexists(target) and (os.path.islink(target) or os.path.isdir(target)):
+                    skip(info, "member that clashes with a folder or link")
+                    continue
+                partial = True
                 with zf.open(info) as src, open(target, "wb") as out:
                     while True:
                         buf = src.read(CHUNK)
@@ -97,8 +116,20 @@ def main():
                         if total > limit:
                             refuse("archive unpacks to more than %d MiB" % (max_kib // 1024))
                         out.write(buf)
-            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as exc:
-                refuse("a member could not be read: %s" % exc)
+                partial = False
+                # Executable bit only, as unzip restores it; never setuid, setgid or sticky.
+                if mode & 0o111:
+                    os.chmod(target, 0o755)
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError,
+                    zlib.error, OSError) as exc:
+                if partial:
+                    try:
+                        os.unlink(target)
+                    except OSError:
+                        pass
+                skip(info, "member that could not be extracted (%s)" % type(exc).__name__)
+        if skipped > MAX_MESSAGES:
+            print("[unpack] ... and %d more skipped members" % (skipped - MAX_MESSAGES), file=sys.stderr)
 
 
 if __name__ == "__main__":
