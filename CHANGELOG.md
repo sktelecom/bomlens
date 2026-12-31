@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An SBOM received from outside is checked for more fields without the CycloneDX shape: `externalReferences`, `services`, `metadata.tools`, `dependencies` and `dependsOn`. A value that is not a list of the expected kind is left out and named in the `document-shape` row and in the log, and the other values are kept. The NOTICE and the risk report read such an SBOM the same way, and a component whose `properties` is not a list of objects no longer changes the NOTICE counts.
 - The AI compliance profile reads components the way the NOTICE does, so `bomlens:licenseReview` flags on components inside a scanned project, layer or scan target and the scanned dataset of a DATASET scan are counted, and first-party components stay out as in the NOTICE's license review. A malformed property or license list on one component no longer resets the counts of the others to zero.
 
 ## [v1.19.6] - 2026-12-31

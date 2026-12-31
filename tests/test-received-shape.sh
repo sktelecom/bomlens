@@ -432,6 +432,134 @@ for case in '.components[0].properties="p"|components[0].properties' \
     fi
 done
 
+echo "== externalReferences, services, metadata.tools and dependencies =="
+VALID_DEPS='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":{"components":[{"type":"application","name":"t","version":"1"}],"services":[{"name":"s"}]},"component":{"type":"application","name":"demo","version":"1.0","bom-ref":"demo"}},"components":[{"type":"library","name":"liba","version":"1.0","purl":"pkg:npm/liba@1.0","bom-ref":"liba","externalReferences":[{"type":"website","url":"https://x.example"}]}],"dependencies":[{"ref":"demo","dependsOn":["liba"]},{"ref":"liba"}],"services":[{"name":"svc","bom-ref":"svc"}]}'
+# A well-formed document, tools in the 1.5 object form included, is unchanged.
+if printf '%s\n' "$VALID_DEPS" | jq -e "$(cat "$LIB/received-shape.jq")"'. == shape_view and shape_problems == [] and shape_note == ""' >/dev/null 2>&1; then
+    pass "a well-formed document, with metadata.tools as an object, is left unchanged"
+else
+    fail "a well-formed document, with metadata.tools as an object, is left unchanged"
+fi
+LISTS_OF_OBJECTS="1 externalReferences, services or tools value (not a list of objects)"
+DEPENDENCY_VALUE="1 dependencies value (not a list of objects, or a dependsOn that is not a list of strings)"
+i=0
+for case in '.components[0].externalReferences="x"|components[0].externalReferences|'"$LISTS_OF_OBJECTS" \
+            '.components[0].externalReferences=["x"]|components[0].externalReferences[0]|'"$LISTS_OF_OBJECTS" \
+            '.metadata.component.externalReferences="x"|metadata.component.externalReferences|'"$LISTS_OF_OBJECTS" \
+            '.services="x"|services|'"$LISTS_OF_OBJECTS" \
+            '.services=["x"]|services[0]|'"$LISTS_OF_OBJECTS" \
+            '.metadata.tools=["t"]|metadata.tools[0]|'"$LISTS_OF_OBJECTS" \
+            '.metadata.tools={"components":"x"}|metadata.tools.components|'"$LISTS_OF_OBJECTS" \
+            '.metadata.tools={"services":["x"]}|metadata.tools.services[0]|'"$LISTS_OF_OBJECTS" \
+            '.dependencies="x"|dependencies|'"$DEPENDENCY_VALUE" \
+            '.dependencies=["x"]|dependencies[0]|'"$DEPENDENCY_VALUE" \
+            '.dependencies[0].dependsOn="liba"|dependencies[0].dependsOn|'"$DEPENDENCY_VALUE" \
+            '.dependencies[0].dependsOn=["liba",1]|dependencies[0].dependsOn[1]|'"$DEPENDENCY_VALUE"; do
+    i=$((i + 1))
+    expr="${case%%|*}"; rest="${case#*|}"; at="${rest%%|*}"; what="${rest#*|}"
+    d="$WORK/lists-$i"
+    mkdir -p "$d"
+    export JQ_ERRLOG="$d/jq-errors.log"
+    printf '%s\n' "$VALID_DEPS" | "$REAL_JQ" "$expr" > "$d/in.json"
+    cp "$d/in.json" "$d/norm.json"
+    cp "$d/in.json" "$d/doc_1_bom.json"
+    vrc=0; nrc=0
+    CONFORMANCE_PROFILE=skt-submission bash "$LIB/validate-sbom.sh" "$d/in.json" "$d/v" demo > "$d/v.log" 2>&1 || vrc=$?
+    bash "$LIB/normalize-sbom.sh" "$d/norm.json" > "$d/n.log" 2>&1 || nrc=$?
+    bash "$LIB/generate-notice.sh" "$d/doc_1_bom.json" "$d/doc_1" demo > "$d/notice.log" 2>&1
+    bash "$LIB/generate-risk-report.sh" "$d/doc_1" demo > "$d/risk.log" 2>&1
+    bash "$LIB/stamp-document-metadata.sh" "$d/in.json" SOURCE > "$d/stamp.log" 2>&1
+    no_jq_error "$d/jq-errors.log" "$at"
+    if [ "$vrc" -eq 0 ] && [ "$nrc" -eq 0 ]; then
+        pass "$at: the conformance check and normalize exit 0"
+    else
+        fail "$at: the conformance check and normalize exit 0" "validate=$vrc normalize=$nrc"
+    fi
+    shape_row "$d/v_conformance.json" "$at" fail "$at"
+    if grep -qF "WARN: 1 value without the CycloneDX shape left out: $what; at $at" "$d/n.log"; then
+        pass "$at: normalize names the value"
+    else
+        fail "$at: normalize names the value" "$(grep WARN "$d/n.log")"
+    fi
+    if [ -s "$d/doc_1_NOTICE.txt" ] && grep -q 'liba@1.0' "$d/doc_1_NOTICE.txt" && [ -s "$d/doc_1_risk-report.md" ]; then
+        pass "$at: the NOTICE and the risk report are written and list liba"
+    else
+        fail "$at: the NOTICE and the risk report are written and list liba" "$(tail -n 2 "$d/notice.log" "$d/risk.log")"
+    fi
+    if jq -e '.metadata.timestamp != null' "$d/in.json" >/dev/null 2>&1 && ! grep -q 'jq: error' "$d/stamp.log"; then
+        pass "$at: the document metadata stamp runs"
+    else
+        fail "$at: the document metadata stamp runs" "$(tail -n 2 "$d/stamp.log")"
+    fi
+done
+
+echo "== the dependencies and tools values left out keep what is valid =="
+if printf '%s\n' "$VALID_DEPS" | jq -e "$(cat "$LIB/received-shape.jq")"'
+        .dependencies = ["x", {"ref":"demo","dependsOn":["liba",1,"svc"]}, {"ref":"liba","dependsOn":"demo"}]
+        | .metadata.tools = {"components":[{"name":"t"},"x"],"services":"y"}
+        | shape_view
+        | .dependencies == [{"ref":"demo","dependsOn":["liba","svc"]}, {"ref":"liba"}]
+          and .metadata.tools == {"components":[{"name":"t"}]}' >/dev/null 2>&1; then
+    pass "shape_view keeps the objects and strings, and drops the rest of dependencies and tools"
+else
+    fail "shape_view keeps the objects and strings, and drops the rest of dependencies and tools"
+fi
+
+echo "== the positions of a note are capped at 20 =="
+if printf '%s\n' "$VALID_DEPS" | jq -e "$(cat "$LIB/received-shape.jq")"'
+        .dependencies = [range(25) | "x\(.)"]
+        | shape_note
+        | startswith("25 values without the CycloneDX shape left out: 25 dependencies values")
+          and endswith("dependencies[19] and 5 more")
+          and (split(", ") | length) == 21' >/dev/null 2>&1; then
+    pass "a note with 25 values names 20 positions and counts the rest"
+else
+    fail "a note with 25 values names 20 positions and counts the rest" "$(printf '%s\n' "$VALID_DEPS" | jq -r "$(cat "$LIB/received-shape.jq")"'.dependencies = [range(25) | "x\(.)"] | shape_note' | head -c 300)"
+fi
+
+echo "== a component whose properties is not a list of objects, in the NOTICE and the risk report =="
+# The NOTICE reads the first-party mark and the source-project marks of every
+# component. One entry that is not an object, or a properties that is an
+# object, must not empty the counts of the other components.
+PROPS_DOC='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"timestamp":"2026-01-01T00:00:00Z","tools":[{"name":"t","version":"1"}],"component":{"type":"application","name":"demo","version":"1.0"}},"components":[
+  {"type":"library","name":"liba","version":"1.0","purl":"pkg:npm/liba@1.0","properties":["x"],"licenses":[{"license":{"id":"MIT"}}]},
+  {"type":"library","name":"libb","version":"2.0","purl":"pkg:npm/libb@2.0","properties":{"name":"a","value":"b"},"licenses":[{"license":{"id":"Apache-2.0"}}]},
+  {"type":"library","name":"fpown","version":"3.0","properties":["y",{"name":"bomlens:origin","value":"first-party"}],"licenses":[{"license":{"id":"MIT"}}]},
+  {"type":"library","name":"proj","version":"1.0","properties":["z",{"name":"bomlens:source-project","value":"true"}],"components":[{"type":"library","name":"inner","version":"4.0","purl":"pkg:npm/inner@4.0","licenses":[{"license":{"id":"MIT"}}]}]}]}'
+for mode in SOURCE ANALYZE; do
+    d="$WORK/props-$mode"
+    mkdir -p "$d"
+    export JQ_ERRLOG="$d/jq-errors.log"
+    printf '%s\n' "$PROPS_DOC" > "$d/doc_1_bom.json"
+    MODE="$mode" bash "$LIB/generate-notice.sh" "$d/doc_1_bom.json" "$d/doc_1" demo > "$d/notice.log" 2>&1
+    MODE="$mode" bash "$LIB/generate-risk-report.sh" "$d/doc_1" demo > "$d/risk.log" 2>&1
+    no_jq_error "$d/jq-errors.log" "properties, $mode"
+    if grep -q 'liba@1.0' "$d/doc_1_NOTICE.txt" && grep -q 'libb@2.0' "$d/doc_1_NOTICE.txt" && grep -q 'inner@4.0' "$d/doc_1_NOTICE.txt" \
+       && ! grep -q 'fpown' "$d/doc_1_NOTICE.txt"; then
+        pass "properties, $mode: the NOTICE lists liba, libb and inner, and leaves the first-party component out"
+    else
+        fail "properties, $mode: the NOTICE lists liba, libb and inner, and leaves the first-party component out" "$(grep -c . "$d/doc_1_NOTICE.txt") lines; $(tail -n 2 "$d/notice.log")"
+    fi
+    # The project mark is honoured in a source scan only.
+    if [ "$mode" = SOURCE ]; then want=false; else want=true; fi
+    if grep -q 'proj@1.0' "$d/doc_1_NOTICE.txt"; then got=true; else got=false; fi
+    if [ "$got" = "$want" ]; then
+        pass "properties, $mode: the project mark is honoured only in a source scan (proj listed: $got)"
+    else
+        fail "properties, $mode: the project mark is honoured only in a source scan (proj listed: $got)"
+    fi
+    if [ -s "$d/doc_1_risk-report.md" ]; then pass "properties, $mode: the risk report is written"; else fail "properties, $mode: the risk report is written" "$(tail -n 2 "$d/risk.log")"; fi
+    # sp_listed alone, without the copy the two scripts read.
+    if printf '%s\n' "$PROPS_DOC" | MODE="$mode" jq -e "$(cat "$LIB/source-project.jq")"'
+            (sp_listed | map(.name)) as $n
+            | all(sp_listed[]; (.properties // []) | type == "array" and all(.[]; type == "object"))
+              and ($n | index("liba") != null) and ($n | index("inner") != null)' >/dev/null 2>&1; then
+        pass "properties, $mode: sp_listed reads the list and cleans each component's properties"
+    else
+        fail "properties, $mode: sp_listed reads the list and cleans each component's properties"
+    fi
+done
+
 echo "== the metadata stamps say what they left out =="
 d="$WORK/stamp-note"
 mkdir -p "$d"
