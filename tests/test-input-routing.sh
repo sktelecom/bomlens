@@ -1067,7 +1067,9 @@ case "$1" in
   inspect)
     # The host folder bound at this container's /bomlens-state (here the
     # same folder as GUARD_STATE_DIR).
-    case "$*" in *'"/bomlens-state"'*) echo "$d/state" ;; *) echo false ;; esac
+    # The bind mounts sibling_scan_mounts reads: EP_SCAN_MOUNTS, host
+    # folder and container path per line.
+    case "$*" in *'"/bomlens-state"'*) echo "$d/state" ;; *'.Type'*) printf '%b' "${EP_SCAN_MOUNTS:-}" ;; *) echo false ;; esac
     exit 0 ;;
   image) [ -n "${EP_ABSENT:-}" ] && case "$*" in *"$EP_ABSENT"*) exit 1 ;; esac; exit 0 ;;
   *) exit 0 ;;
@@ -1077,7 +1079,7 @@ chmod +x "$EPD/bin/docker"
 printf "plugins { id 'java' }\n" > "$EPD/src/build.gradle"
 ep_run() {  # ep_run [VAR=value...]: run generate_sbom_cdxgen once, results in $EPD
     rm -f "$EPD/log" "$EPD/names" "$EPD/cids" "$EPD/out/b.json" "$EPD/src/b.json" "$EPD/res" "$EPD/handed"
-    ( cd "$EPD/out" || exit 1
+    ( cd "${EP_CWD:-$EPD/out}" || exit 1
       set +u  # entrypoint.sh does not run under set -u
       export PROJECT_NAME=p PROJECT_VERSION=1 CDX_SPEC_VERSION=1.6 FETCH_LICENSE=false
       unset CDXGEN_JAVA_IMAGE CDXGEN_IMAGE_PREFIX SBOM_PULL SOURCE_ROOT_HOST
@@ -1088,11 +1090,14 @@ ep_run() {  # ep_run [VAR=value...]: run generate_sbom_cdxgen once, results in $
       # shellcheck disable=SC1091
       . "$EPD/fn.sh"
       self_container_id() { echo self; }
+      # Stands for /src: the folder the web UI was started from.
+      # shellcheck disable=SC2034  # read by sibling_scan_mounts (fn.sh)
+      [ -z "${EP_BASES:-}" ] || SIBLING_SCAN_BASES="$EP_BASES"
       # The guard-state mount both launchers provide: build-prep.sh is handed
       # over as a file there. Without it the -c fallback passes the whole
       # script as one argument, over Linux's 128 KB limit for one.
       GUARD_STATE_DIR="$EPD/state"; mkdir -p "$GUARD_STATE_DIR"
-      generate_sbom_cdxgen "$EPD/src" b.json; echo "rc=$? reason=$CDXGEN_FAIL_REASON" > "$EPD/res"
+      generate_sbom_cdxgen "${EP_SRC:-$EPD/src}" b.json; echo "rc=$? reason=$CDXGEN_FAIL_REASON" > "$EPD/res"
     ) > "$EPD/stdout" 2>&1
 }
 ep_runs() { grep -c '^docker run' "$EPD/log" 2>/dev/null; }
@@ -1145,6 +1150,65 @@ ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" SBOM_PULL=never EP_ABSENT=cdxgen-tem
 ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_ABSENT=cdxgen-temurin-java25
 { [ "$(ep_runs)" -eq 2 ] && grep -q "^docker pull $J25R\$" "$EPD/log" && grep -qF "[INFO] Pulling $J25R" "$EPD/stdout"; } \
     && pass "UI: an absent rerun image is pulled with progress" || fail "UI: the rerun image is not pulled" "$(cat "$EPD/log")"
+echo "== the web UI's cdxgen sibling gets the scanned folder, not the start folder =="
+# $EPD/start stands for /src (host folder /h/start), $EPD/out for the results
+# folder (/h/out) the run folder is in. The sibling would get both whole
+# through --volumes-from; both are covered and only the scanned folder and the
+# run folder are bound back, at the paths the scan uses.
+mkdir -p "$EPD/start/team/app" "$EPD/start/real/svc" "$EPD/start/other" "$EPD/start/proj,v2"
+printf '{"name":"app","version":"1.0.0"}\n' > "$EPD/start/team/app/package.json"
+printf '{"name":"svc","version":"1.0.0"}\n' > "$EPD/start/real/svc/package.json"
+printf '{"name":"v2","version":"1.0.0"}\n' > "$EPD/start/proj,v2/package.json"
+ln -s real/svc "$EPD/start/svc-link"
+EP_MNT="bind\t/h/start\t$EPD/start\ttrue\nbind\t/h/out\t$EPD/out\ttrue\nbind\t/h/cache/m2\t/tmp/sbomhome/.m2\ttrue\n"
+ep_sib_run() { grep '^docker run' "$EPD/log" | head -n 1; }
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="$EP_MNT" EP_SRC="$EPD/start/team/app"
+_sr="$(ep_sib_run)"
+{ grep -qx "rc=0 reason=" "$EPD/res" \
+    && case "$_sr " in *" --mount type=tmpfs,\"target=$EPD/start\" --mount type=bind,\"source=/h/start/team/app\",\"target=$EPD/start/team/app\" "*) true ;; *) false ;; esac \
+    && case "$_sr " in *"target=$EPD/out\""*) false ;; *) true ;; esac \
+    && case "$_sr " in *"source=/h/start\""*|*"target=/tmp/sbomhome"*) false ;; *) true ;; esac \
+    && case "$_sr " in *" $EPD/start/team/app $EPD/out/b.json "*) true ;; *) false ;; esac; } \
+    && pass "UI: a nested target is the only part of the start folder bound into the sibling" \
+    || fail "UI: the sibling's source mount is not the nested target" "$(cat "$EPD/res"; echo "$_sr")"
+# A comma in the scanned folder's name: each path is one quoted field.
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="$EP_MNT" EP_SRC="$EPD/start/proj,v2"
+_sr="$(ep_sib_run)"
+{ grep -qx "rc=0 reason=" "$EPD/res" \
+    && case "$_sr " in *" --mount type=bind,\"source=/h/start/proj,v2\",\"target=$EPD/start/proj,v2\" "*) true ;; *) false ;; esac; } \
+    && pass "UI: a scanned folder with a comma in its name is bound as one quoted field" \
+    || fail "UI: comma in the scanned folder" "$(cat "$EPD/res"; echo "$_sr")"
+# A scan path through a link is refused: the build step is skipped, never
+# started with the folder the link leads to or the whole start folder.
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="$EP_MNT" EP_SRC="$EPD/start/svc-link"
+{ grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" && [ "$(ep_runs)" -eq 0 ] \
+    && grep -qF "could not limit the build container to the scanned folder" "$EPD/stdout"; } \
+    && pass "UI: a scan path through a link skips the build step" \
+    || fail "UI: a linked scan path started the sibling" "$(cat "$EPD/res" "$EPD/stdout")"
+# The results folder is the start folder (the desktop app, bomlens-ui.bat):
+# the run folder is bound, the rest of it covered.
+mkdir -p "$EPD/start/run1"
+printf '1 1 0:1 / %s rw - fake fake rw\n' "$EPD/start" > "$EPD/mountinfo.start"
+EP_CWD="$EPD/start/run1" ep_run EP_MOUNTINFO="$EPD/mountinfo.start" EP_BASES="$EPD/start" EP_SCAN_MOUNTS="bind\t/h/start\t$EPD/start\ttrue\n" EP_SRC="$EPD/start/team/app"
+_sr="$(ep_sib_run)"
+{ grep -qx "rc=0 reason=" "$EPD/res" \
+    && case "$_sr " in *" --mount type=tmpfs,\"target=$EPD/start\" --mount type=bind,\"source=/h/start/team/app\",\"target=$EPD/start/team/app\" --mount type=bind,\"source=/h/start/run1\",\"target=$EPD/start/run1\" "*) true ;; *) false ;; esac; } \
+    && pass "UI: with the results in the start folder, the sibling gets the target and the run folder only" \
+    || fail "UI: the run folder in the start folder" "$(cat "$EPD/res"; echo "$_sr")"
+rm -rf "$EPD/start/run1"
+# The whole start folder scanned (current-dir): left as it is.
+printf '{"name":"top","version":"1.0.0"}\n' > "$EPD/start/package.json"
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="$EP_MNT" EP_SRC="$EPD/start"
+_sr="$(ep_sib_run)"
+{ grep -qx "rc=0 reason=" "$EPD/res" && case "$_sr " in *"target=$EPD/start\""*|*"target=$EPD/start/"*) false ;; *) true ;; esac; } \
+    && pass "UI: scanning the whole start folder keeps its mount as it is" \
+    || fail "UI: the whole start folder was covered" "$(cat "$EPD/res"; echo "$_sr")"
+# A host path that cannot be read as one field (a line break in it splits the
+# mount list): the build step is skipped.
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="bind\t/h/a\nb\t$EPD/start\ttrue\n" EP_SRC="$EPD/start/team/app"
+{ grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" && [ "$(ep_runs)" -eq 0 ]; } \
+    && pass "UI: a line break in a host path skips the build step instead of mounting the folder whole" \
+    || fail "UI: line break in a host path" "$(cat "$EPD/res" "$EPD/stdout")"
 rm -rf "$EPD"
 
 echo "== --model routes a Figshare item to the dataset path =="
