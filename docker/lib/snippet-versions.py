@@ -114,9 +114,9 @@ class Index:
 
     def holders(self, component, path, digest):
         """The release indexes that hold exactly this file, [] when the index does not know it. A top
-        folder named as the component (`unrar/rar.cpp`) is left out too."""
+        folder named after the component (`unrar/rar.cpp`, `hnetd-a6b4b6f/src/a.c`) is left out too."""
         top, _, rest = path.partition('/')
-        for p in [path, rest] if rest and ascii_lower(top) == ascii_lower(component) else self.paths(path):
+        for p in [path, rest] if rest and re.match(re.escape(ascii_lower(component)) + '(?:[-_]|$)', ascii_lower(top)) else self.paths(path):
             row = self.con.execute('SELECT releases FROM variant WHERE component=? AND path=? AND digest=?',
                                    (component, p, digest)).fetchone()
             if row:

@@ -169,7 +169,10 @@ c="$(jq -c '.components[0] | [.version, .purl, .cpe, ([.properties[] | select(.n
 # an engine that keeps a top folder without a version in its name
 jq 'map_values(map(.file |= "uniqlib/" + .))' "$TMP/whole-uniqlib.json" > "$TMP/whole-top.json"
 run "$TMP/uniqtree" "$TMP/whole-top.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
-[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "a top folder the engine kept is left out, whatever its name" || fail "top folder" "$(cat "$TMP/whole-out.json")"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "a top folder the engine kept is left out, with no version in its name" || fail "top folder" "$(cat "$TMP/whole-out.json")"
+jq 'map_values(map(.file |= "uniqlib-a6b4b6f/" + .))' "$TMP/whole-uniqlib.json" > "$TMP/whole-top.json"
+run "$TMP/uniqtree" "$TMP/whole-top.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "a top folder named by the component and a commit is left out" || fail "commit folder" "$(cat "$TMP/whole-out.json")"
 jq 'map_values(map(.file |= "other/" + .))' "$TMP/whole-uniqlib.json" > "$TMP/whole-top.json"
 run "$TMP/uniqtree" "$TMP/whole-top.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
 [ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "1.0" ] && pass "another top folder is part of the path" || fail "other folder" "$(cat "$TMP/whole-out.json")"
