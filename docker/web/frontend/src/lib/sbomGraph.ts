@@ -197,34 +197,108 @@ function partsOf(
   return out;
 }
 
-/** The component list as the package counts read it: a part of the product is
- *  replaced by what is nested in it, at any depth (the server's
- *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq). A
- *  component that is not a part keeps its place; when parts are nested in it, a
- *  copy of it holds the list read the same way. Outside a merge, a scan target
- *  keeps its place and what is nested in it follows it. A list without either
- *  keeps its components. */
-function sourcePackagesOf(
-  components: unknown,
-  inPart = false,
-  out: RawComponent[] = [],
-  layers: boolean = hasLayers(components),
-): RawComponent[] {
-  if (!Array.isArray(components)) return out;
-  for (const c of components as RawComponent[]) {
-    if (c && typeof c === "object" && isPart(c, inPart, layers))
-      sourcePackagesOf(c.components, isModuleParent(c, inPart), out, layers);
-    else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
-      // Outside a merge the scanned artifact keeps its place, and what is nested
-      // in it is listed after it (sp_hoist).
-      const { components: nested, ...own } = c;
-      out.push(own as RawComponent);
-      sourcePackagesOf(nested, false, out, layers);
-    } else if (c && typeof c === "object" && needsRewrite(c.components, layers))
-      out.push({ ...c, components: sourcePackagesOf(c.components, false, [], layers) });
-    else out.push(c);
+/** A component nested in another one that is listed on its own (the server's
+ *  `_is_nested_listed`, sp_is_nested_listed in docker/lib/source-project.jq):
+ *  an object that is not of type "file", nor of type "data" without a dataset
+ *  collector's mark. Those are the files a component is delivered as and data
+ *  of the component, read as part of it. */
+function isNestedListed(c: unknown): boolean {
+  if (!c || typeof c !== "object") return false;
+  const k = c as RawComponent;
+  if (k.type === "file") return false;
+  if (k.type !== "data") return true;
+  return (
+    Array.isArray(k.properties) &&
+    k.properties.some((p) => !!p && typeof p === "object" && p.name === "bomlens:dataset:collectedBy")
+  );
+}
+
+/** The components nested in c that are listed on their own, in document
+ *  order: its direct ones, and the ones nested in its files at any depth (the
+ *  server's `_listed_below`). */
+function listedBelow(c: RawComponent): RawComponent[] {
+  const out: RawComponent[] = [];
+  const stack: unknown[] = Array.isArray(c.components) ? c.components.slice().reverse() : [];
+  while (stack.length) {
+    const k = stack.pop() as RawComponent;
+    if (isNestedListed(k)) out.push(k);
+    else if (k && typeof k === "object" && Array.isArray(k.components))
+      for (let i = k.components.length - 1; i >= 0; i--) stack.push(k.components[i]);
   }
   return out;
+}
+
+/** A file without the components listed on their own below it, at any depth
+ *  (the server's `_file_keep`): a copy when it holds one, else the file. */
+function fileKeep(f: RawComponent): RawComponent {
+  if (!f || typeof f !== "object" || !listedBelow(f).length) return f;
+  const { components: kids, ...rest } = f;
+  const kept = (kids as RawComponent[]).filter((k) => !isNestedListed(k)).map(fileKeep);
+  return kept.length ? { ...rest, components: kept } : rest;
+}
+
+/** The component list as the package counts read it: a part of the product is
+ *  replaced by what is nested in it, at any depth (the server's
+ *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq).
+ *  Outside a merge, a scan target keeps its place and what is nested in it
+ *  follows it. A component nested in any other component follows it too, at
+ *  any depth, and is left out when its bom-ref is already listed; the
+ *  component keeps its place, as a copy that holds only its nested files, and
+ *  a component nested in one of those files is listed too. A list without any
+ *  of these keeps its components. */
+function sourcePackagesOf(components: unknown, layers: boolean = hasLayers(components)): RawComponent[] {
+  const out: RawComponent[] = [];
+  const nested: boolean[] = [];
+  collectPackages(components, false, out, nested, false, layers);
+  if (!nested.some(Boolean)) return out;
+  const seen = new Set<string>();
+  out.forEach((c, i) => {
+    if (!nested[i] && c && typeof c["bom-ref"] === "string") seen.add(c["bom-ref"]);
+  });
+  return out.filter((c, i) => {
+    const ref = nested[i] && c ? c["bom-ref"] : undefined;
+    if (typeof ref !== "string") return true;
+    if (seen.has(ref)) return false;
+    seen.add(ref);
+    return true;
+  });
+}
+
+function collectPackages(
+  components: unknown,
+  inPart: boolean,
+  out: RawComponent[],
+  nested: boolean[],
+  under: boolean,
+  layers: boolean,
+): void {
+  if (!Array.isArray(components)) return;
+  for (const c of components as RawComponent[]) {
+    // An entry that is not an object is not a component (the server's _dicts).
+    if (!c || typeof c !== "object") continue;
+    if (isPart(c, inPart, layers)) {
+      collectPackages(c.components, isModuleParent(c, inPart), out, nested, under, layers);
+    } else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
+      // Outside a merge the scanned artifact keeps its place, and what is nested
+      // in it is listed after it (sp_hoist).
+      const { components: kids, ...own } = c;
+      out.push(own as RawComponent);
+      nested.push(under);
+      collectPackages(kids, false, out, nested, under, layers);
+    } else if (c && typeof c === "object" && Array.isArray(c.components) && listedBelow(c).length) {
+      const { components: kids, ...rest } = c;
+      const files = (kids as RawComponent[]).filter((k) => !isNestedListed(k)).map(fileKeep);
+      out.push(files.length ? { ...rest, components: files } : rest);
+      nested.push(under);
+      collectPackages(listedBelow(c), false, out, nested, true, layers);
+    } else if (c && typeof c === "object" && needsRewrite(c.components, layers)) {
+      out.push({ ...c, components: sourcePackagesOf(c.components, layers) });
+      nested.push(under);
+    } else {
+      out.push(c);
+      nested.push(under);
+    }
+  }
 }
 
 /** Whether `sourcePackagesOf` changes a component list: it holds a part, or a
@@ -333,8 +407,9 @@ function isStructureTarget(c: RawComponent): boolean {
 /** In a parsed SBOM, a component carrying a mark the run did not write
  *  (`names`: bomlens:source-project outside a source scan, bomlens:layerRoot
  *  outside a merge, bomlens:scan-target outside an image, binary or firmware
- *  scan or a merge) is not a part: the mark is dropped and what is nested in it
- *  is listed after it (the server's `_set_aside_untrusted_marks`, sp_hoist in
+ *  scan or a merge) is not a part: the mark is dropped and it is read as any
+ *  component holding others, what is nested in it listed after it (the
+ *  server's `_set_aside_untrusted_marks`, sp_hoist in
  *  docker/lib/source-project.jq), so it is counted and listed as any component
  *  and hides nothing. Changes the parsed copy only. */
 export function setAsideUntrustedMarks(
@@ -344,41 +419,21 @@ export function setAsideUntrustedMarks(
   if (!names.length) return sbom;
   const isMark = (p: unknown) =>
     !!p && typeof p === "object" && names.includes((p as { name?: unknown }).name as string);
-  const marked = (c: RawComponent) =>
-    Array.isArray(c.properties) &&
-    c.properties.some((p) => isMark(p) && (p as { value?: unknown }).value === "true");
   const unmark = (c: RawComponent) => {
     if (Array.isArray(c.properties)) c.properties = c.properties.filter((p) => !isMark(p));
   };
   if (!Array.isArray(sbom.components)) return sbom;
-  // Each list is rebuilt once, without recursion, so a deep document is safe.
-  const stack: { items: unknown[]; owner: { components?: RawComponent[] } }[] = [
-    { items: sbom.components, owner: sbom },
-  ];
+  // The marks are dropped at every depth, without recursion, so a deep
+  // document is safe. What a marked component holds stays where it is:
+  // `sourcePackagesOf` lists it after the component, once by bom-ref, as it
+  // lists what any other component holds (the server's
+  // `_set_aside_untrusted_marks`).
+  const stack: unknown[] = sbom.components.slice();
   while (stack.length) {
-    const { items, owner } = stack.pop()!;
-    const out: RawComponent[] = [];
-    // A reversed array popped from its end reads the list in order.
-    const pending: unknown[] = items.slice().reverse();
-    while (pending.length) {
-      const c = pending.pop() as RawComponent;
-      if (!c || typeof c !== "object") {
-        out.push(c);
-        continue;
-      }
-      const nested = c.components;
-      if (marked(c) && Array.isArray(nested)) {
-        unmark(c);
-        delete c.components;
-        out.push(c);
-        for (let k = nested.length - 1; k >= 0; k--) pending.push(nested[k]);
-        continue;
-      }
-      unmark(c);
-      out.push(c);
-      if (Array.isArray(nested)) stack.push({ items: nested, owner: c });
-    }
-    owner.components = out;
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    unmark(c);
+    if (Array.isArray(c.components)) for (const k of c.components) stack.push(k);
   }
   return sbom;
 }

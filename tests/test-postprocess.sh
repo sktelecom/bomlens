@@ -740,6 +740,8 @@ printf 'components\t9\nlicensed\t9\n' > "$WORK/sp2_summary.result"
 # A source project nested in a component that is not one keeps that
 # component in its place, read the same way in the conformance check, the
 # closing summary and Trivy's view (and the web UI's server, test-web-ui.sh).
+# What the project holds is listed after the component, as anything nested in
+# a component is, so the conformance check and the closing summary count it.
 jq '.components += [{type: "library", name: "bundle", version: "1", purl: "pkg:maven/x/bundle@1", "bom-ref": "pkg:maven/x/bundle@1",
                      components: [{type: "application", name: "inner", version: "1", "bom-ref": "inner",
                                    properties: [{name: "bomlens:source-project", value: "true"}],
@@ -748,17 +750,17 @@ jq '.components += [{type: "library", name: "bundle", version: "1", purl: "pkg:m
 bash "$LIB/validate-sbom.sh" "$WORK/pn.json" "$WORK/pn-val" "X" >/dev/null 2>&1
 printf 'components\t0\nlicensed\t0\n' > "$WORK/pn_summary.result"
 (. "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/pn.json" "$WORK/pn_summary.result")
-{ [ "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json")" = 5 ] \
-  && [ "$(sed -n 1p "$WORK/pn_summary.result")" = "$(printf 'components\t5')" ] \
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json")" = 6 ] \
+  && [ "$(sed -n 1p "$WORK/pn_summary.result")" = "$(printf 'components\t6')" ] \
   && [ "$(jq -c "$(cat "$LIB/source-project.jq")"' sp_view | [.components[] | select(.name == "bundle") | [.components[].name]]' "$WORK/pn.json")" = '[["inlib"]]' ]; } \
-    && pass "a project nested in a library: the library stays, the project is replaced by what it holds" \
+    && pass "a project nested in a library: the library stays, the project is replaced by what it holds, listed after it" \
     || fail "project nested in a library" "$(jq -r '.softwareComponentCount' "$WORK/pn-val_conformance.json" 2>&1) $(cat "$WORK/pn_summary.result")"
 
 export MODE=MERGE
 # A merge whose input is itself a multi-ecosystem source scan: merge-layers.py
 # keeps bomlens:source-project, but a merge is not a source scan of this run,
 # so its projects (parent, app) are read as components, with what is nested
-# in them listed after them. The input roots (bomlens:layerRoot) and the scan
+# in them listed after them (the library nested in the module core too). The input roots (bomlens:layerRoot) and the scan
 # target under the image's are parts: what they depend on is direct.
 cp "$WORK/pm.json" "$WORK/pms-src.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/pms.json" "M" "1.0.0" "$WORK/pms-src.json" "$WORK/pmg-a.json" >/dev/null 2>&1
@@ -771,13 +773,14 @@ MODE=MERGE bash "$LIB/generate-notice.sh" "$WORK/pms.json" "$WORK/pms-n" "M" >/d
 { [ "$(jq -r '[.components[] | select(any(.properties[]?; .name == "bomlens:source-project")) | .name] | join(",")' "$WORK/pms.json")" = "parent,app" ] \
   && [ "$(jq -c '.map | with_entries(.value |= map(.name + (if .direct then "*" else "" end)))' "$WORK/pms-ib.json")" \
        = '{"pkg:deb/debian/libc6@2.36":["openssl"],"pkg:maven/com.google.guava/guava@33.0.0":["parent"],"pkg:pypi/idna@3.22":["app"]}' ] \
-  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 10 ] \
-  && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t10')" ] \
-  && grep -q '^Total components: 12 ' "$WORK/pms-n_NOTICE.txt" \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json")" = 11 ] \
+  && [ "$(sed -n 1p "$WORK/pms_summary.result")" = "$(printf 'components\t11')" ] \
+  && grep -q '^Total components: 13 ' "$WORK/pms-n_NOTICE.txt" \
+  && grep -q -- '- shaded@1$' "$WORK/pms-n_NOTICE.txt" \
   && grep -q -- '- X@1.0.0$' "$WORK/pms-n_NOTICE.txt" && grep -q -- '- parent@2.0$' "$WORK/pms-n_NOTICE.txt" \
   && grep -q -- '- app@latest$' "$WORK/pms-n_NOTICE.txt" && ! grep -qE -- '- nginx@' "$WORK/pms-n_NOTICE.txt"; } \
     && pass "a merge of a multi-ecosystem source scan and an image scan: the projects of the input are components, what the roots and the target depend on is direct" \
-    || fail "merge of a source scan" "$(cat "$WORK/pms-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json" 2>&1) $(cat "$WORK/pms_summary.result")"
+    || fail "merge of a source scan" "$(cat "$WORK/pms-ib.json") $(jq -r '.softwareComponentCount' "$WORK/pms-val_conformance.json" 2>&1) $(cat "$WORK/pms_summary.result") $(grep '^Total components' "$WORK/pms-n_NOTICE.txt")"
 
 # Two source scans of different ecosystems merged (the CLI's --merge of a
 # Node.js and a Python scan): each input's direct dependencies are the
@@ -1423,6 +1426,188 @@ lsq_small=$(jq -nc "$(cat "$LIB/source-project.jq")"'
     && pass "a part many entries name is expanded once (2000 roots over a ring of targets, ${lsq_took}s); the expansion matches a plain walk" \
     || fail "part expansion per entry" "rc=$lsq_view/$lsq_ib ${lsq_took}s $(cat "$WORK/lsq-view.json") $lsq_small"
 unset MODE
+
+echo "== nested components: a component nested in another one is listed, counted and classified once =="
+# A received SBOM may nest packages in the component they ship in, as CycloneDX
+# allows (a firmware holding its packages). The conformance check, the closing
+# summary, the NOTICE and the risk report list each one after the component it
+# is nested in, at any depth, once by bom-ref; the nested files of a component
+# stay under it as its delivered files; the written SBOM is not changed.
+cat > "$WORK/npl.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"bom-ref":"root","name":"dev","version":"1","type":"firmware"}},
+ "components":[
+  {"bom-ref":"fw","name":"fw","version":"1","type":"firmware","purl":"pkg:generic/fw@1","components":[
+    {"bom-ref":"busybox","name":"busybox","version":"1.36","type":"library","purl":"pkg:generic/busybox@1.36",
+     "licenses":[{"license":{"id":"GPL-2.0-only"}}],
+     "components":[{"bom-ref":"zlib","name":"zlib","version":"1.3","type":"library","purl":"pkg:generic/zlib@1.3","licenses":[{"license":{"id":"Zlib"}}]}]},
+    {"bom-ref":"fw#bin","name":"bin/fw","type":"file"},
+    {"bom-ref":"openssl","name":"openssl","version":"3","type":"library","purl":"pkg:generic/openssl@3"}]},
+  {"bom-ref":"openssl","name":"openssl","version":"3","type":"library","purl":"pkg:generic/openssl@3","licenses":[{"license":{"id":"Apache-2.0"}}]},
+  {"bom-ref":"decl","name":"decl","version":"2","type":"application","purl":"pkg:generic/decl@2","components":[
+    {"bom-ref":"decl#a","name":"a.bin","type":"file"}]}
+ ],
+ "dependencies":[{"ref":"root","dependsOn":["fw","openssl","decl"]}]}
+JSON
+cp "$WORK/npl.json" "$WORK/npl-orig.json"
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/npl.json" "$WORK/npl-val" "dev" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/npl_summary.result"
+(export MODE=ANALYZE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/npl.json" "$WORK/npl_summary.result")
+MODE=ANALYZE bash "$LIB/generate-notice.sh" "$WORK/npl.json" "$WORK/npl-n" "dev" >/dev/null 2>&1
+mkdir -p "$WORK/npl-risk" && cp "$WORK/npl.json" "$WORK/npl-risk/p_bom.json"
+( cd "$WORK/npl-risk" && MODE=ANALYZE bash "$LIB/generate-risk-report.sh" p p >/dev/null 2>&1 )
+npl_listed=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map(.name))])' "$WORK/npl.json" 2>&1)
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/npl-val_conformance.json")" = 5 ] \
+  && [ "$(sed -n 1p "$WORK/npl_summary.result")" = "$(printf 'components\t5')" ] \
+  && grep -q '^Total components: 5 ' "$WORK/npl-n_NOTICE.txt" \
+  && grep -q -- '- zlib@1.3$' "$WORK/npl-n_NOTICE.txt" && grep -q -- '- busybox@1.36$' "$WORK/npl-n_NOTICE.txt" \
+  && grep -qE '^\| 0 \| 1 \| 0 \| 2 \| 2 \|$' "$WORK/npl-risk/p_risk-report.md" \
+  && [ "$npl_listed" = '[["fw",["bin/fw"]],["busybox",[]],["zlib",[]],["openssl",[]],["decl",["a.bin"]]]' ] \
+  && cmp -s "$WORK/npl.json" "$WORK/npl-orig.json"; } \
+    && pass "nested components: listed after their component once by bom-ref in the conformance count, closing summary, NOTICE and risk report (5); files stay under their component" \
+    || fail "nested components" "$(jq -r '.softwareComponentCount' "$WORK/npl-val_conformance.json" 2>&1) $(sed -n 1p "$WORK/npl_summary.result") $(grep '^Total components' "$WORK/npl-n_NOTICE.txt") $npl_listed"
+# A package inside a nested file is listed, the file staying under its
+# holder; nested data no dataset collector marked stays under its holder, a
+# collected dataset is listed.
+npl_more=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map([.name, ((.components // []) | map(.name))]))])' <<'JSON' 2>&1
+{"components":[{"type":"application","name":"h","components":[
+  {"type":"file","name":"f","components":[{"type":"library","name":"lib","bom-ref":"lib"},{"type":"file","name":"f2"}]},
+  {"type":"data","name":"cfg"},
+  {"type":"data","name":"ds","properties":[{"name":"bomlens:dataset:collectedBy","value":"hf"}]}]}]}
+JSON
+)
+[ "$npl_more" = '[["h",[["f",["f2"]],["cfg",[]]]],["lib",[]],["ds",[]]]' ] \
+    && pass "nested components: a package inside a file is listed, uncollected nested data stays under its holder" \
+    || fail "nested components in files and data" "$npl_more"
+# An AI usage item nested in a component or in a service is set aside by the
+# conformance check as a top-level one is, with its edges.
+cat > "$WORK/npl-aiu.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"firmware","name":"prod","version":"1","bom-ref":"root","purl":"pkg:generic/prod@1"}},
+ "dependencies":[{"ref":"root","dependsOn":["app"]},{"ref":"app","dependsOn":["aiu"]}],
+ "components":[{"type":"library","name":"app","version":"1.0","bom-ref":"app","purl":"pkg:npm/app@1.0",
+   "licenses":[{"license":{"id":"MIT"}}],"components":[
+   {"type":"application","name":"openai-call","bom-ref":"aiu","properties":[{"name":"bomlens:ai:usage","value":"hosted-model"}]}]}],
+ "services":[{"name":"gw","bom-ref":"gw","services":[
+   {"name":"chat","bom-ref":"svc","properties":[{"name":"bomlens:ai:usage","value":"ai-service"}]}]}]}
+JSON
+npl_aiu_log=$(MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/npl-aiu.json" "$WORK/npl-aiu-val" "prod" 2>&1)
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/npl-aiu-val_conformance.json")" = 1 ] \
+  && printf '%s\n' "$npl_aiu_log" | grep -q 'AI usage items (2) are listed, not measured' \
+  && [ "$(jq -r '[.checks[]? | select(.id == "name-version" or .id == "purl") | .status] | unique | join(",")' "$WORK/npl-aiu-val_conformance.json")" = pass ]; } \
+    && pass "nested components: a nested AI usage item, in a component or a service, is set aside by the conformance check" \
+    || fail "nested AI usage item measured" "$(jq -c '{softwareComponentCount, c: [.checks[]? | select(.id == "name-version" or .id == "purl") | {id, status}]}' "$WORK/npl-aiu-val_conformance.json" 2>&1) $npl_aiu_log"
+# A component written twice under one bom-ref, at the top and nested, a file
+# child too, is counted once by the risk report and the gate (as the web UI
+# counts it).
+cat > "$WORK/npl-dup.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+ {"bom-ref":"a","name":"a","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]},
+ {"bom-ref":"h","name":"h","version":"1","components":[
+   {"bom-ref":"a","name":"a","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]},
+   {"bom-ref":"h#f","name":"f","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]},
+   {"bom-ref":"h#f","name":"f","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]},
+   {"name":"x","version":"2","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}
+JSON
+mkdir -p "$WORK/npl-dup-risk" && cp "$WORK/npl-dup.json" "$WORK/npl-dup-risk/p_bom.json"
+npl_dup_risk=$( cd "$WORK/npl-dup-risk" && bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+bash "$LIB/evaluate-gate.sh" "$WORK/npl-dup.json" "$WORK/npl-dup" malicious-package >/dev/null 2>&1
+{ printf '%s\n' "$npl_dup_risk" | grep -q "malicious=3)" \
+  && grep -q "3 component(s) flagged malicious: a@1, f@?, x@2" "$WORK/npl-dup_gate.result"; } \
+    && pass "nested components: the risk report and the gate count a bom-ref written twice once" \
+    || fail "duplicate bom-refs counted twice" "$npl_dup_risk $(cat "$WORK/npl-dup_gate.result" 2>&1)"
+# A scan-target mark this run did not write, nested in a plain component: the
+# marked component is read as any holder, its file stays under it.
+npl_nt=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map(.name))])' <<'JSON' 2>&1
+{"components":[{"type":"application","name":"h","bom-ref":"h","components":[
+  {"type":"firmware","name":"T","bom-ref":"T","properties":[{"name":"bomlens:scan-target","value":"true"}],
+   "components":[{"type":"file","name":"tf","bom-ref":"tf"},{"type":"library","name":"p","bom-ref":"p"}]}]}]}
+JSON
+)
+[ "$npl_nt" = '[["h",[]],["T",["tf"]],["p",[]]]' ] \
+    && pass "nested components: an unhonoured mark is read as any holder, its file staying under it" \
+    || fail "unhonoured nested mark" "$npl_nt"
+# What an unhonoured mark holds is listed once by bom-ref, as what any holder
+# holds: a top-level copy of the same bom-ref is not listed again.
+npl_ld=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+[sp_listed[] | .name]' <<'JSON' 2>&1
+{"components":[
+  {"bom-ref":"L","name":"L","version":"1","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]}]},
+  {"bom-ref":"p","name":"p","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]}]}
+JSON
+)
+[ "$npl_ld" = '["L","p"]' ] \
+    && pass "nested components: what an unhonoured layer root holds is listed once by bom-ref" \
+    || fail "unhonoured layer root child listed twice" "$npl_ld"
+# A firmware holding 20000 packages, each holding one more: one walk, not a
+# search per component.
+jq -nc '{bomFormat:"CycloneDX",specVersion:"1.6",components:[{type:"firmware",name:"fw","bom-ref":"fw",components:[range(0;20000) as $i | {type:"library",name:"p\($i)",version:"1","bom-ref":"p\($i)",components:[{type:"library",name:"q\($i)",version:"1","bom-ref":"q\($i)"}]}]}]}' > "$WORK/npl-wide.json"
+npl_start=$(date +%s)
+npl_wide=$(MODE=ANALYZE timeout 60 jq "$(cat "$LIB/source-project.jq")"'
+sp_listed | length' "$WORK/npl-wide.json" 2>&1)
+npl_took=$(( $(date +%s) - npl_start ))
+[ "$npl_wide" = 40001 ] && [ "$npl_took" -lt 30 ] \
+    && pass "nested components: 40001 listed from one firmware in ${npl_took}s" \
+    || fail "nested components at scale" "$npl_wide ${npl_took}s"
+
+echo "== SPDX export: which component holds which nested one =="
+# syft convert writes every nested component as a package the document root
+# CONTAINS and drops which component held it. spdx_dependencies.py adds the
+# holder's CONTAINS (and spdx3-software.py the holder's contains), once.
+cat > "$WORK/spn.cdx.json" <<'CDXEOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"bom-ref":"root","name":"dev","version":"1","type":"firmware"}},
+ "components":[
+  {"bom-ref":"fw","name":"fw","version":"1","type":"firmware","purl":"pkg:generic/fw@1","components":[
+    {"bom-ref":"busybox","name":"busybox","version":"1.36","type":"library","purl":"pkg:generic/busybox@1.36",
+     "components":[{"bom-ref":"zlib","name":"zlib","version":"1.3","type":"library","purl":"pkg:generic/zlib@1.3"}]}]},
+  {"bom-ref":"openssl","name":"openssl","version":"3","type":"library","purl":"pkg:generic/openssl@3"}],
+ "dependencies":[{"ref":"root","dependsOn":["fw","openssl"]}]}
+CDXEOF
+# What syft's converter writes for it.
+cat > "$WORK/spn.spdx.json" <<'SPDXEOF'
+{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"dev-1",
+ "packages":[
+  {"SPDXID":"SPDXRef-Package-dev-root","name":"dev","versionInfo":"1"},
+  {"SPDXID":"SPDXRef-Package-fw-fw","name":"fw","versionInfo":"1","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/fw@1"}]},
+  {"SPDXID":"SPDXRef-Package-busybox-busybox","name":"busybox","versionInfo":"1.36","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/busybox@1.36"}]},
+  {"SPDXID":"SPDXRef-Package-zlib-zlib","name":"zlib","versionInfo":"1.3","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/zlib@1.3"}]},
+  {"SPDXID":"SPDXRef-Package-openssl-openssl","name":"openssl","versionInfo":"3","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/openssl@3"}]}],
+ "relationships":[
+  {"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-Package-dev-root"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-fw-fw"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-busybox-busybox"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-zlib-zlib"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-openssl-openssl"}]}
+SPDXEOF
+python3 "$LIB/spdx_dependencies.py" "$WORK/spn.cdx.json" "$WORK/spn.spdx.json" 2>/dev/null
+cp "$WORK/spn.spdx.json" "$WORK/spn.again.json"
+python3 "$LIB/spdx_dependencies.py" "$WORK/spn.cdx.json" "$WORK/spn.again.json" 2>/dev/null
+spn_held='[.relationships[] | select(.relationshipType == "CONTAINS" and .spdxElementId != "SPDXRef-Package-dev-root") | [.spdxElementId, .relatedSpdxElement] | map(sub("SPDXRef-Package-"; ""))]'
+{ [ "$(jq -c "$spn_held" "$WORK/spn.spdx.json")" = '[["fw-fw","busybox-busybox"],["busybox-busybox","zlib-zlib"]]' ] \
+  && [ "$(jq -c "$spn_held" "$WORK/spn.again.json")" = "$(jq -c "$spn_held" "$WORK/spn.spdx.json")" ]; } \
+    && pass "SPDX 2.3: each nested component is CONTAINed by its holder, once" \
+    || fail "SPDX 2.3 nesting" "$(jq -c "$spn_held" "$WORK/spn.spdx.json" 2>&1)"
+# With syft at hand, the whole export: every nested component is a package,
+# and the holders contain them, in SPDX 2.3 and SPDX 3.0.1.
+if command -v syft >/dev/null 2>&1; then
+    bash "$LIB/convert-to-spdx.sh" "$WORK/spn.cdx.json" "$WORK/spn-full.spdx.json" --stable >/dev/null 2>&1
+    bash "$LIB/convert-to-spdx3.sh" "$WORK/spn.cdx.json" "$WORK/spn-full.spdx3.json" --stable >/dev/null 2>&1
+    { [ "$(jq -c '[.packages[].name] | sort' "$WORK/spn-full.spdx.json")" = '["busybox","dev","fw","openssl","zlib"]' ] \
+      && jq -e '(.packages | map({(.SPDXID): .name}) | add) as $n
+                | [.relationships[] | select(.relationshipType == "CONTAINS") | [$n[.spdxElementId], $n[.relatedSpdxElement]]]
+                | index([["fw", "busybox"]]) != null and index([["busybox", "zlib"]]) != null' "$WORK/spn-full.spdx.json" >/dev/null \
+      && [ "$(jq -c '[.["@graph"][] | select(.type == "software_Package") | .name] | sort' "$WORK/spn-full.spdx3.json")" = '["busybox","dev","fw","openssl","zlib"]' ] \
+      && jq -e '(.["@graph"] | map(select(.spdxId and .name) | {(.spdxId): .name}) | add) as $n
+                | [.["@graph"][] | select(.type == "Relationship" and .relationshipType == "contains") | [$n[.from], (.to | map($n[.]) | sort)]]
+                | index([["fw", ["busybox"]]]) != null and index([["busybox", ["zlib"]]]) != null' "$WORK/spn-full.spdx3.json" >/dev/null; } \
+        && pass "SPDX 2.3 and 3.0.1 exports: nested components are packages, contained by their holders" \
+        || fail "SPDX export of nested components" "$(jq -c '[.relationships[]?]' "$WORK/spn-full.spdx.json" 2>&1 | head -c 600)"
+fi
 
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding

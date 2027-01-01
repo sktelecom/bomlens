@@ -146,10 +146,31 @@ def _one(props, name):
     return v[0] if v else None
 
 
+def _nested(bom):
+    """The components nested in other components, at any depth, in document
+    order (each one before what is nested in it). A stack, not recursion."""
+    out = []
+    stack = [c for c in reversed(bom.get("components") or []) if isinstance(c, dict)]
+    while stack:
+        c = stack.pop()
+        kids = [k for k in (c.get("components") or []) if isinstance(k, dict)] \
+            if isinstance(c.get("components"), list) else []
+        out.extend(kids)
+        stack.extend(reversed(kids))
+    return out
+
+
+def _collected(c):
+    """A data component a dataset collector stamped (bomlens:dataset:collectedBy)."""
+    return any(isinstance(p, dict) and p.get("name") == "bomlens:dataset:collectedBy"
+               for p in (c.get("properties") if isinstance(c.get("properties"), list) else []))
+
+
 def find_root(bom):
     """The component the document is about: the model, or for a dataset scan
     the dataset. The generator can leave its scan job at the root and the model
-    under components[], so a model anywhere wins over a non-model root."""
+    under components[], so a model anywhere wins over a non-model root: at the
+    top of components[] first, then nested in another component."""
     root = (bom.get("metadata") or {}).get("component")
     root = root if isinstance(root, dict) else None
     if root and root.get("type") == "machine-learning-model":
@@ -157,13 +178,29 @@ def find_root(bom):
     for c in bom.get("components") or []:
         if isinstance(c, dict) and c.get("type") == "machine-learning-model":
             return c
+    for c in _nested(bom):
+        if c.get("type") == "machine-learning-model":
+            return c
     if root and root.get("type") == "data":
         return root
     return None
 
 
 def data_components(bom, root):
+    """The datasets: the data components at the top of components[], and the
+    collected ones nested in another component (data nested without a
+    collector's mark is data of the component holding it, as the other readers
+    take it), a nested one left out when its bom-ref is already taken."""
     comps = [c for c in (bom.get("components") or []) if isinstance(c, dict) and c.get("type") == "data"]
+    refs = {c.get("bom-ref") for c in comps if isinstance(c.get("bom-ref"), str)}
+    for c in _nested(bom):
+        if c.get("type") == "data" and _collected(c):
+            ref = c.get("bom-ref")
+            if isinstance(ref, str):
+                if ref in refs:
+                    continue
+                refs.add(ref)
+            comps.append(c)
     if root is not None and root.get("type") == "data" and root not in comps:
         comps.insert(0, root)
     return comps

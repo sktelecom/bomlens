@@ -541,7 +541,7 @@ describe("the projects of a source tree", () => {
     expect(counts(g)).toEqual({ direct: 1, transitive: 0 });
   });
 
-  it("keeps a library that holds a project in its place, the project read away", () => {
+  it("keeps a library that holds a project in its place, the project read away, and lists what it holds", () => {
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
       components: [
@@ -554,9 +554,89 @@ describe("the projects of a source tree", () => {
       dependencies: [{ ref: "root", dependsOn: ["express", "bundle"] }],
     };
     const g = parseSbomGraph(sbom);
-    // The server's sbom_summary and the closing summary count the same two.
-    expect(g.componentCount).toBe(2);
+    // The server's sbom_summary and the closing summary count the same three:
+    // the library nested in the bundle (through the project) is listed after it.
+    expect(g.componentCount).toBe(3);
     expect(g.tree.map((n) => n.name)).toEqual(["express", "bundle"]);
+  });
+
+  it("lists a component nested in another one after it, once by bom-ref, its files kept under it", () => {
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
+      components: [
+        { "bom-ref": "fw", name: "fw", version: "1", type: "firmware",
+          components: [
+            { "bom-ref": "busybox", name: "busybox", version: "1.36", type: "library",
+              components: [{ "bom-ref": "zlib", name: "zlib", version: "1.3", type: "library" }] },
+            { "bom-ref": "fw#bin", name: "bin/fw", type: "file" },
+            { "bom-ref": "openssl", name: "openssl", version: "3", type: "library" },
+          ] },
+        { "bom-ref": "openssl", name: "openssl", version: "3", type: "library" },
+      ],
+      dependencies: [{ ref: "root", dependsOn: ["fw", "openssl"] }],
+    };
+    const g = parseSbomGraph(sbom);
+    // fw, busybox, zlib and openssl (written twice under one bom-ref).
+    expect(g.componentCount).toBe(4);
+    expect(sbom.components![0].components).toHaveLength(3);
+  });
+
+  it("reads an unhonoured mark nested in a component as any holder, its file staying under it", () => {
+    const sbom: RawSbom = {
+      components: [
+        { "bom-ref": "h", name: "h", type: "application",
+          components: [
+            { "bom-ref": "T", name: "T", type: "firmware", properties: TARGET_PROPS.slice(),
+              components: [
+                { "bom-ref": "tf", name: "tf", type: "file" },
+                { "bom-ref": "p", name: "p", version: "1", type: "library" },
+              ] },
+          ] },
+      ],
+    };
+    setAsideUntrustedMarks(sbom, ["bomlens:scan-target"]);
+    // The mark is dropped and T stays where it is, holding what it held.
+    const held = sbom.components![0].components!;
+    expect(held.map((c) => c.name)).toEqual(["T"]);
+    expect(held[0].properties).toEqual([]);
+    expect(held[0].components!.map((c) => c.name)).toEqual(["tf", "p"]);
+    // h, T and p, as validate-sbom.sh and the server list them.
+    expect(parseSbomGraph(sbom).componentCount).toBe(3);
+  });
+
+  it("lists what an unhonoured layer root holds once by bom-ref", () => {
+    const mal = [{ name: "bomlens:malicious", value: "true" }];
+    const sbom: RawSbom = {
+      components: [
+        { "bom-ref": "L", name: "L", version: "1", type: "library",
+          properties: [{ name: "bomlens:layerRoot", value: "true" }],
+          components: [{ "bom-ref": "p", name: "p", version: "1", type: "library", properties: mal.slice() }] },
+        { "bom-ref": "p", name: "p", version: "1", type: "library", properties: mal.slice() },
+      ],
+    };
+    setAsideUntrustedMarks(sbom, ["bomlens:layerRoot"]);
+    // L and p, as validate-sbom.sh and the server list them.
+    expect(sbom.components!.map((c) => c.name)).toEqual(["L", "p"]);
+    expect(parseSbomGraph(sbom).componentCount).toBe(2);
+  });
+
+  it("lists a package inside a nested file, and keeps uncollected nested data under its holder", () => {
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
+      components: [
+        { "bom-ref": "h", name: "h", version: "1", type: "application",
+          components: [
+            { "bom-ref": "h#f", name: "f", type: "file",
+              components: [{ "bom-ref": "lib", name: "lib", version: "1", type: "library" }] },
+            { "bom-ref": "cfg", name: "cfg", type: "data" },
+            { "bom-ref": "ds", name: "ds", type: "data",
+              properties: [{ name: "bomlens:dataset:collectedBy", value: "hf" }] },
+          ] },
+      ],
+      dependencies: [{ ref: "root", dependsOn: ["h"] }],
+    };
+    // h, lib and the collected dataset ds.
+    expect(parseSbomGraph(sbom).componentCount).toBe(3);
   });
 
   it("finds a scanned artifact nested in a source project, as the server does", () => {
@@ -890,8 +970,11 @@ describe("loadSbom", () => {
     for (const marks of ["untrusted", null]) {
       vi.stubGlobal("fetch", served(marks));
       const read = await loadSbom("s", "a_bom.json");
-      expect(read.components?.map((c) => c.name)).toEqual(["hal", "hidden"]);
+      // The mark is dropped; hal holds hidden as any component holds others.
+      expect(read.components?.map((c) => c.name)).toEqual(["hal"]);
+      expect(read.components?.[0].components?.map((c) => c.name)).toEqual(["hidden"]);
       expect(read.components?.[0].properties).toEqual([]);
+      expect(parseSbomGraph(read).componentCount).toBe(2);
     }
     vi.unstubAllGlobals();
   });
@@ -917,7 +1000,8 @@ describe("loadSbom", () => {
     for (const layer of ["untrusted", null]) {
       vi.stubGlobal("fetch", serve(layer));
       const read = await loadSbom("s", "a_bom.json");
-      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "lodash"]);
+      expect(read.components?.[0].properties).toEqual([]);
       expect(parseSbomGraph(read).componentCount).toBe(3);
     }
     vi.unstubAllGlobals();
@@ -945,7 +1029,7 @@ describe("loadSbom", () => {
     for (const target of ["untrusted", null]) {
       vi.stubGlobal("fetch", serve(target));
       const read = await loadSbom("s", "a_bom.json");
-      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "lodash"]);
       expect(read.components?.[0].properties).toEqual([]);
       expect(parseSbomGraph(read).componentCount).toBe(3);
     }

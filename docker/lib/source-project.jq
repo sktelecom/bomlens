@@ -150,20 +150,84 @@ def sp_flat($inpart; $layers):
            else . end ];
 def sp_flat($inpart): sp_flat($inpart; false);
 
+# A component nested in another one that is listed on its own (sp_hoist): an
+# object that is not of type "file", nor of type "data" without the mark a
+# dataset collector stamps. The file components nested in a component are the
+# files it is delivered as (apply-declared-components.py writes them, and the
+# BSI rows read a component's per-file fields from them), and a data component
+# nested in one is data of that component (a configuration, say), not an AI
+# dataset, as assess-ai-risk.sh and the web UI read it; both stay under it. A
+# collected dataset is listed.
+def sp_is_nested_listed:
+  type == "object"
+  and ((.type // "") as $t | $t != "file"
+       and ($t != "data" or any(.properties | arrays | .[]; type == "object" and .name == "bomlens:dataset:collectedBy")));
+
+# The components nested in a component that are listed on their own (the
+# ones sp_is_nested_listed takes), in document order: its direct ones, and the
+# ones nested in its files at any depth (a file stays under its holder, a
+# package inside it is a component).
+def _sp_listed_below:
+  (.components | arrays | .[])
+  | if sp_is_nested_listed then . elif type == "object" then _sp_listed_below else empty end;
+
+# A file without the components listed on their own below it, at any depth.
+def _sp_file_keep:
+  if type == "object" and (.components | type) == "array" and any(_sp_listed_below; true)
+  then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $k
+       | if $k == [] then del(.components) else .components = $k end
+  else . end;
+
+# The key sp_hoist tags what it lists from a component that is not a part
+# with, so sp_dedupe_nested can tell it apart. Never written to a document.
+def _sp_nested_tag: "\u0000bomlens:nested";
+
+def _sp_hoist($inpart):
+  [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_hoist($m))[]
+           elif (sp_is_layer_root or sp_is_scan_target) and (.components | type) == "array"
+           then (del(.components)), (.components | _sp_hoist(false))[]
+           # A mark this run does not honour: read as any component holding
+           # others (below), its files staying under it, what it holds listed
+           # once by bom-ref.
+           elif (sp_is_unhonoured_project or sp_is_unhonoured_layer_root or sp_is_unhonoured_scan_target)
+                and (.components | type) == "array"
+           then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
+                | (if $own == [] then del(.components) else .components = $own end),
+                  (([ _sp_listed_below ] | _sp_hoist(false))[]
+                   | if type == "object" then .[_sp_nested_tag] = true else . end)
+           elif type == "object" and (.components | type) == "array" and any(_sp_listed_below; true)
+           then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
+                | (if $own == [] then del(.components) else .components = $own end),
+                  (([ _sp_listed_below ] | _sp_hoist(false))[]
+                   | if type == "object" then .[_sp_nested_tag] = true else . end)
+           elif type == "object" and (.components | type) == "array" then .components |= _sp_hoist(false)
+           else . end ];
+
+# A list from _sp_hoist without the tag, and without a component it listed
+# from inside another one whose bom-ref is already listed (the same component
+# written twice in the document). Entries without the tag are kept as they are.
+def sp_dedupe_nested:
+  if any(.[]; type == "object" and has(_sp_nested_tag)) | not then .
+  else
+    ([ .[] | objects | select(has(_sp_nested_tag) | not) | .["bom-ref"] | strings ]
+     | map({key: ., value: true}) | from_entries) as $top
+    | [ foreach .[] as $c ({s: $top, e: true};
+          if ($c | type) == "object" and ($c | has(_sp_nested_tag)) and ($c["bom-ref"] | type) == "string"
+          then (if .s[$c["bom-ref"]] then .e = false else .s[$c["bom-ref"]] = true | .e = true end)
+          else .e = true end;
+          select(.e) | $c | if type == "object" then del(.[_sp_nested_tag]) else . end) ]
+  end;
+
 # A component list as the checks and the reports read it: a source project
 # and its modules are replaced by what is nested in them (sp_flat), and a layer
 # root, a scan target or a mark this run does not honour keeps its place, with
 # what is nested in it listed after it. The marks change how the
 # dependencies are read, never whether a component's own facts are checked or
-# listed.
-def sp_hoist($inpart):
-  [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | sp_hoist($m))[]
-           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root
-                or sp_is_unhonoured_scan_target)
-                and (.components | type) == "array"
-           then (del(.components)), (.components | sp_hoist(false))[]
-           elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
-           else . end ];
+# listed. A component nested in any other component (a firmware holding its
+# packages, as CycloneDX allows) is listed after it too, at any depth and once
+# by bom-ref, and the component keeps its place and its nested files; a
+# component nested in one of those files is listed as well.
+def sp_hoist($inpart): _sp_hoist($inpart) | sp_dedupe_nested;
 # An entry of a received document that is not an object is not a component,
 # and is left out. The properties, licenses, hashes and externalReferences of
 # each one are lists of objects (a value that is not an array, or an entry that
@@ -298,3 +362,66 @@ def sp_measured_view: sp_view(false) | .components = ((.components // []) | sp_h
 def sp_product_part_refs: sp_part_refs(sp_has_layers);
 def sp_product_view: sp_view(sp_has_layers);
 def sp_product_flat: sp_has_layers as $l | (.components // []) | sp_flat(false; $l);
+
+# Every component of a document at any depth, each one before what is nested
+# in it, once by bom-ref: a nested one whose bom-ref a component at the top of
+# components[] or an earlier nested one already carries is left out, and what
+# it holds is still read. The same set as the web server's _every_component,
+# read by the risk report's and the gate's counts over every depth.
+def sp_every_component:
+  [ .components | arrays | .[] | objects ] as $top
+  | ([ $top[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries) as $t
+  | foreach ($top[] | ([., false], ((.components | arrays | .[] | objects)
+                                    | recurse(.components | arrays | .[] | objects) | [., true]))) as [$c, $n]
+      ({s: $t, e: null};
+       ($c["bom-ref"]) as $r
+       | if $n and ($r | type) == "string"
+         then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
+         else .e = $c end;
+       .e | select(. != null));
+
+# The same with the document's own component first when the web server lists
+# it as a row (_is_root_row in docker/web/server.py: a model, or a dataset a
+# collector marked, and not an AI usage item): it and what it holds come
+# first and win, so a component after them under one of their bom-refs is left
+# out, at the top level too, while what that one holds is still read. A
+# nested file, or nested `data` no collector marked, is not listed on its own
+# (sp_is_nested_listed); what is nested in it is. Any other root is not listed;
+# the models and collected datasets nested in it follow the rest, as the
+# server adds them. Read by the AI profile and the risk report's model
+# assessment counts.
+def _sp_collected: any(.properties[]?; .name == "bomlens:dataset:collectedBy");
+def _sp_first_by_ref($seed):
+  foreach .[] as $c ({s: $seed, e: null};
+    ($c["bom-ref"]) as $r
+    | if ($r | type) == "string"
+      then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
+      else .e = $c end;
+    .e | select(. != null));
+def _sp_ref_set: [ .[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries;
+def sp_every_with_root:
+  [ .metadata | objects | .component | objects ] as $ro
+  | [ $ro[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects) ] as $below
+  | ([ $ro[] | select((.type == "machine-learning-model" or (.type == "data" and _sp_collected))
+                      and (any(.properties[]?; .name == "bomlens:ai:usage") | not)) ] | length > 0) as $row
+  # What the root holds is reserved as the server lists it (_listed_below):
+  # its files and uncollected data are not, what is nested in them is.
+  | (if $row then [ $ro[], ($below[] | select(sp_is_nested_listed)) ] | [ _sp_first_by_ref({}) ] else [] end) as $m
+  | ($m | _sp_ref_set) as $mr
+  | def _sp_free: (.["bom-ref"] | type) != "string" or ($mr[.["bom-ref"]] | not);
+  [ .components | arrays | .[] | objects ] as $top
+  | ($mr + ([ $top[] | select(_sp_free) ] | _sp_ref_set)) as $seed
+  | [ foreach ($top[] | ((select(_sp_free) | [., false]),
+                         ((.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)
+                          | select(sp_is_nested_listed) | [., true]))) as [$c, $n]
+        ({s: $seed, e: null};
+         ($c["bom-ref"]) as $r
+         | if $n and ($r | type) == "string"
+           then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
+           else .e = $c end;
+         .e | select(. != null)) ] as $e
+  | $m[], $e[],
+    (if $row then empty
+     else [ $below[] | select(.type == "machine-learning-model" or (.type == "data" and _sp_collected)) ]
+          | _sp_first_by_ref(($e | _sp_ref_set))
+     end);
