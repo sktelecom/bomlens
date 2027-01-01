@@ -131,18 +131,31 @@ _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT
 declare -A FW_LINK_ORIG=()
 FW_LINK_TREE="$(realpath -s "$EXTRACT")"
 FW_LINK_TARGETS="$WORK/link-targets.jsonl"
+FW_LINKS_FAILED=""
 contain_symlinks() {
     local tree="$1" what="${2:-the folder}" key target
     case "$tree" in "$FW_LINK_TREE"|"$FW_LINK_TREE"/?*) ;; *) return 0 ;; esac
     [ -d "$tree" ] && [ ! -L "$tree" ] || return 0
     # Without the helper, or when it fails, no link is left that could lead out.
-    if ! command -v python3 >/dev/null 2>&1 \
-       || ! python3 "$SCRIPT_DIR/contain-links.py" "$tree" "$FW_LINK_TREE" "$what" "$FW_LINK_TARGETS" > "$WORK/link-keys"; then
-        echo "[firmware] WARN: the symbolic links in ${what} could not be pointed inside it, so they are removed." >&2
-        find "$tree" -type l -delete 2>/dev/null || true
-        rm -f "$WORK/link-keys"
-        return 0
+    # Either, and a link the helper could not change (exit 3), is recorded in
+    # the SBOM as the step firmware-links.
+    local rc=0
+    if command -v python3 >/dev/null 2>&1; then
+        python3 "$SCRIPT_DIR/contain-links.py" "$tree" "$FW_LINK_TREE" "$what" "$FW_LINK_TARGETS" \
+            > "$WORK/link-keys" || rc=$?
+    else
+        rc=127
     fi
+    case "$rc" in
+        0) ;;
+        3) FW_LINKS_FAILED=1 ;;
+        *)
+            echo "[firmware] WARN: the symbolic links in ${what} could not be pointed inside it, so they are removed." >&2
+            FW_LINKS_FAILED=1
+            find "$tree" -type l -delete 2>/dev/null || true
+            rm -f "$WORK/link-keys"
+            return 0 ;;
+    esac
     while IFS= read -r -d '' key && IFS= read -r -d '' target; do
         FW_LINK_ORIG["$key"]="$target"
     done < "$WORK/link-keys"
@@ -1627,6 +1640,11 @@ for _failed in $SYFT_FAILED; do
 done
 if [ "$CBT_SETTLED" != true ] && command -v cve-bin-tool >/dev/null 2>&1; then
     mark_pipeline_warning "$OUTPUT" firmware-binaries
+fi
+# And when symbolic links of the unpacked image had to be removed wholesale or
+# could not be changed (contain_symlinks).
+if [ -n "$FW_LINKS_FAILED" ]; then
+    mark_pipeline_warning "$OUTPUT" firmware-links
 fi
 
 echo "[firmware] SBOM written: $OUTPUT (components=${NTOTAL}: packages=${NPKG}, binaries=${NBIN})"

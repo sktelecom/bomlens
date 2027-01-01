@@ -3081,9 +3081,32 @@ else
         && pass "a normal tree keeps every link, relative ones unchanged, with no message" \
         || fail "a normal tree changed" "$(find "$N" -type l -printf '%p -> %l\n'; cat "$CL/out")"
 
+    # A chain of 3000 links: each is followed with a limit of 40 links, as the
+    # kernel does, so the helper does not fail and remove every link in the
+    # tree. Only the links past the limit are removed.
+    C="$CX/chain"; mkdir -p "$C/bin" "$C/c"
+    : > "$C/bin/busybox"; : > "$C/c/end"
+    ln -s /bin/busybox "$C/bin/sh"; ln -s busybox "$C/bin/ls"
+    python3 -c 'import os, sys
+d = sys.argv[1]
+os.symlink("end", os.path.join(d, "l1"))
+for k in range(2, 3001):
+    os.symlink("l%d" % (k - 1), os.path.join(d, "l%d" % k))' "$C/c"
+    FW_LINKS_FAILED=""
+    contain_symlinks "$C" "the filesystem chain" > "$CL/out" 2>&1
+    kept="$(find "$C/c" -type l | wc -l)"
+    [ "$kept" = 40 ] && [ -L "$C/c/l40" ] && [ ! -L "$C/c/l41" ] && [ ! -L "$C/c/l3000" ] \
+        && [ "$(readlink "$C/bin/sh")" = busybox ] && [ "$(readlink "$C/bin/ls")" = busybox ] \
+        && [ -z "$FW_LINKS_FAILED" ] \
+        && grep -q 'removed 2960 symbolic link(s) in the filesystem chain that take more than 40 links to follow' "$CL/out" \
+        && ! grep -q 'could not be pointed inside it' "$CL/out" \
+        && pass "a chain of 3000 links loses only the links past 40, and the other links stay" \
+        || fail "a long chain of links changed more than its own links" "kept=$kept failed=${FW_LINKS_FAILED:-no} $(cat "$CL/out")"
+
     # When the helper cannot run, no link is left.
+    FW_LINKS_FAILED=""
     SCRIPT_DIR="$CL/no-such-dir" contain_symlinks "$N" > "$CL/out" 2>&1
-    [ -z "$(find "$N" -type l)" ] && grep -q 'could not be pointed inside it, so they are removed' "$CL/out" \
+    [ -z "$(find "$N" -type l)" ] && [ "$FW_LINKS_FAILED" = 1 ] && grep -q 'could not be pointed inside it, so they are removed' "$CL/out" \
         && pass "when the link helper fails, the tree's links are removed with a warning" \
         || fail "links were left when the link helper failed" "$(find "$N" -type l; cat "$CL/out")"
 
@@ -4767,6 +4790,28 @@ if [ "$(tr '\n' ' ' < "$F/seen" 2>/dev/null)" = "busybox fallback up-removed " ]
     pass "the unsquashfs fallback's tree has its links pointed inside it, even when unsquashfs fails"
 else
     fail "the unsquashfs fallback's tree kept links leading out of it" "$(cat "$F/seen" 2>&1); $(grep firmware "$F/log" | head -8)"
+fi
+jq -e '[.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed" and .value == "firmware-links")] == []' "$F/out.json" >/dev/null 2>&1 \
+    && pass "a scan whose links were all handled records no firmware-links step" \
+    || fail "firmware-links was recorded for a scan whose links were handled" "$(jq -c '.metadata.properties' "$F/out.json" 2>&1)"
+# The helper fails (a stand-in python3 refuses to run it): every link in the
+# tree is removed and the SBOM records the step firmware-links.
+REAL_PY="$(command -v python3)"
+cat > "$F/stub/python3" <<STUB
+#!/bin/sh
+case "\$1" in */contain-links.py) exit 1 ;; esac
+exec "$REAL_PY" "\$@"
+STUB
+chmod +x "$F/stub/python3"
+env PATH="$F/stub:$E/stub:$PATH" PYTHONPATH="$CBT_FAKE" FALLBACK_LOG="$F/seen" CVE_BIN_TOOL_HOME="$E/no-home" \
+    bash "$SCRIPT" "$F/fw.bin" "$F/out2.json" 1.0 > "$F/log2" 2>&1 \
+    || fail "scan-firmware.sh ended with an error when the link helper failed" "$(tail -5 "$F/log2")"
+if [ "$(tr '\n' ' ' < "$F/seen" 2>/dev/null)" = "up-removed " ] \
+   && grep -q 'could not be pointed inside it, so they are removed' "$F/log2" \
+   && jq -e '[.metadata.properties[]? | select(.name == "bomlens:pipeline-step-failed") | .value] | index("firmware-links") != null' "$F/out2.json" >/dev/null 2>&1; then
+    pass "when the link helper fails, the links are removed and the SBOM records firmware-links"
+else
+    fail "a failed link helper was not recorded in the SBOM" "$(cat "$F/seen" 2>&1); $(jq -c '.metadata.properties' "$F/out2.json" 2>&1); $(grep -i link "$F/log2" | head -5)"
 fi
 
 rm -rf "${CBT_T:?}"

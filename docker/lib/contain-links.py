@@ -14,6 +14,7 @@ A leading /.. stays at the root, as it does at / on the device. A relative link
 whose target leaves <tree> is removed. Then every link left is followed through
 the links it passes, and one that still ends outside <tree> is removed too.
 
+Exits 3 when a link could not be changed (it may still lead out of <tree>).
 Writes to stdout, for each absolute link found, its path relative to
 <key_base> and its original target, each ending in a NUL. With
 <targets.jsonl>, appends one JSON line for each absolute link rewritten and
@@ -27,16 +28,62 @@ import stat
 import sys
 
 
+MAX_LINKS = 40
+
+
 def links_under(tree):
-    """Every symbolic link under tree, without following any."""
-    for dirpath, dirnames, filenames in os.walk(tree):
-        for name in dirnames + filenames:
-            path = os.path.join(dirpath, name)
+    """Every symbolic link under tree, without following any. A loop and a
+    stack rather than os.walk, whose recursion a deep tree could exhaust."""
+    pending = [tree]
+    while pending:
+        folder = pending.pop()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
             try:
-                if stat.S_ISLNK(os.lstat(path).st_mode):
-                    yield path
+                if entry.is_symlink():
+                    yield entry.path
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
             except OSError:
                 continue
+
+
+def real_path(path):
+    """Where path ends once every link in it is followed, or None when that
+    takes more than MAX_LINKS links, as the kernel gives up on a long chain. A
+    loop of its own rather than os.path.realpath, whose recursion a chain of
+    links in the image could exhaust. A part that does not exist ends the
+    links: the rest is joined as it is."""
+    todo = [p for p in reversed(os.path.abspath(path).split(b"/")) if p not in (b"", b".")]
+    done, hops = [], 0
+    while todo:
+        part = todo.pop()
+        if part == b"..":
+            if done:
+                done.pop()
+            continue
+        cur = b"/" + b"/".join(done + [part])
+        try:
+            is_link = stat.S_ISLNK(os.lstat(cur).st_mode)
+        except OSError:
+            is_link = False
+        if not is_link:
+            done.append(part)
+            continue
+        hops += 1
+        if hops > MAX_LINKS:
+            return None
+        try:
+            target = os.readlink(cur)
+        except OSError:
+            return None
+        if target.startswith(b"/"):
+            done = []
+        todo.extend(p for p in reversed(target.split(b"/")) if p not in (b"", b"."))
+    return b"/" + b"/".join(done)
 
 
 def inside(path, root):
@@ -119,16 +166,27 @@ def main():
                 removed += 1
             else:
                 failed += 1
-    # A link in the middle of a path can turn it around: follow each one.
-    real_tree = os.path.realpath(tree)
+    # A link in the middle of a path can turn it around: follow each one. All
+    # are judged before any is removed, since a removal changes where others
+    # lead. One that takes too many links to follow is removed as well.
+    real_tree = real_path(tree)
+    escaping, unresolved = [], []
     for link in list(links_under(tree)):
-        if inside(os.path.realpath(link), real_tree):
-            continue
+        real = real_path(link)
+        if real is None:
+            unresolved.append(link)
+        elif real_tree is None or not inside(real, real_tree):
+            escaping.append(link)
+    too_deep = 0
+    leading_out = set(escaping)
+    for link in escaping + unresolved:
         written.pop(link, None)
-        if change(link, None):
+        if not change(link, None):
+            failed += 1
+        elif link in leading_out:
             removed += 1
         else:
-            failed += 1
+            too_deep += 1
     if record_path and written:
         with open(record_path, "a", encoding="utf-8") as rec:
             for link, (new, target) in written.items():
@@ -136,9 +194,13 @@ def main():
                                       "target": os.fsdecode(target)}) + "\n")
     if removed:
         sys.stderr.write(f"[firmware] removed {removed} symbolic link(s) that point outside {what}.\n")
+    if too_deep:
+        sys.stderr.write(f"[firmware] removed {too_deep} symbolic link(s) in {what} that take more than"
+                         f" {MAX_LINKS} links to follow.\n")
     if failed:
         sys.stderr.write(f"[firmware] WARN: {failed} symbolic link(s) in {what} could not be pointed"
                          " inside it and may lead outside it.\n")
+        return 3
     return 0
 
 
