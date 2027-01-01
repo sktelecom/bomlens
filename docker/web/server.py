@@ -3305,37 +3305,81 @@ def _project_root_refs(data):
     }
 
 
+def _is_nested_listed(c):
+    """A component nested in another one that is listed on its own
+    (sp_is_nested_listed in docker/lib/source-project.jq): an object that is not
+    of type "file". The file components nested in a component are the files it
+    is delivered as, read as part of it, so they stay under it."""
+    return isinstance(c, dict) and c.get("type") != "file"
+
+
 def _source_packages(comps, in_part=False, layers=None, origins=None):
     """The component list as the package counts read it: a part of the product
     (_is_part) is not a package, so each is replaced by what is nested in it, at
     any depth (sp_product_flat in docker/lib/source-project.jq, which
-    validate-sbom.sh and the closing summary read it with). A component that is
-    not a part keeps its place; when parts are nested in it, a copy of it holds
-    the list read the same way. Outside a merge, a scan target keeps its place
-    and what is nested in it follows it (sp_hoist). A list without either comes
-    back with the same components. When origins is a set, it receives the id of
-    every component of the input that takes a place in the returned list, as
-    itself or as a copy (what only a copy holds nested inside it does not), so a
-    caller can tell which objects of the document are already listed."""
+    validate-sbom.sh and the closing summary read it with). Outside a merge, a
+    scan target keeps its place and what is nested in it follows it (sp_hoist).
+    A component nested in any other component (a firmware holding its packages,
+    as CycloneDX allows) follows it too, at any depth, and is left out when its
+    bom-ref is already listed; the component keeps its place, as a copy that
+    holds only its nested files (_is_nested_listed). A list without any of these
+    comes back with the same components. When origins is a set, it receives the
+    id of every component of the input that takes a place in the returned list,
+    as itself or as a copy (what only a copy holds nested inside it does not),
+    so a caller can tell which objects of the document are already listed."""
     if layers is None:
         layers = _has_layers(comps)
-    out = []
+    out, nested = [], []
+    _collect_packages(comps, in_part, layers, origins, out, nested, False)
+    if not any(nested):
+        return out
+    # Once by bom-ref (sp_dedupe_nested): a component listed from inside
+    # another one is left out when the same bom-ref is already listed.
+    seen = {c.get("bom-ref") for c, n in zip(out, nested)
+            if not n and isinstance(c, dict) and isinstance(c.get("bom-ref"), str)}
+    kept = []
+    for c, n in zip(out, nested):
+        ref = c.get("bom-ref") if n and isinstance(c, dict) else None
+        if isinstance(ref, str):
+            if ref in seen:
+                continue
+            seen.add(ref)
+        kept.append(c)
+    return kept
+
+
+def _collect_packages(comps, in_part, layers, origins, out, nested, under):
+    """_source_packages into out, with nested[i] telling whether out[i] was
+    listed from inside a component that is not a part (under)."""
     for c in _dicts(comps):
         if _is_part(c, in_part, layers):
-            out.extend(_source_packages(c.get("components"), _is_module_parent(c, in_part), layers, origins))
+            _collect_packages(c.get("components"), _is_module_parent(c, in_part), layers, origins,
+                              out, nested, under)
             continue
         if origins is not None:
             origins.add(id(c))
-        if _is_scan_target(c) and isinstance(c.get("components"), list):
+        kids = c.get("components")
+        if _is_scan_target(c) and isinstance(kids, list):
             # Outside a merge the scanned artifact keeps its place, and what is
             # nested in it is listed after it (sp_hoist).
             out.append({k: v for k, v in c.items() if k != "components"})
-            out.extend(_source_packages(c.get("components"), False, layers, origins))
-        elif _needs_rewrite(c.get("components"), layers):
-            out.append(dict(c, components=_source_packages(c.get("components"), False, layers)))
+            nested.append(under)
+            _collect_packages(kids, False, layers, origins, out, nested, under)
+        elif isinstance(kids, list) and any(_is_nested_listed(k) for k in kids):
+            own = [k for k in kids if not _is_nested_listed(k)]
+            copy = {k: v for k, v in c.items() if k != "components"}
+            if own:
+                copy["components"] = own
+            out.append(copy)
+            nested.append(under)
+            _collect_packages([k for k in kids if _is_nested_listed(k)], False, layers, origins,
+                              out, nested, True)
+        elif _needs_rewrite(kids, layers):
+            out.append(dict(c, components=_source_packages(kids, False, layers)))
+            nested.append(under)
         else:
             out.append(c)
-    return out
+            nested.append(under)
 
 
 def _needs_rewrite(comps, layers):

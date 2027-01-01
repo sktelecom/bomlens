@@ -150,20 +150,55 @@ def sp_flat($inpart; $layers):
            else . end ];
 def sp_flat($inpart): sp_flat($inpart; false);
 
+# A component nested in another one that is listed on its own (sp_hoist): an
+# object that is not of type "file". The file components nested in a component
+# are the files it is delivered as (apply-declared-components.py writes them,
+# and the BSI rows read a component's per-file fields from them), so they stay
+# under it.
+def sp_is_nested_listed: type == "object" and (.type // "") != "file";
+
+# The key sp_hoist tags what it lists from a component that is not a part
+# with, so sp_dedupe_nested can tell it apart. Never written to a document.
+def _sp_nested_tag: "\u0000bomlens:nested";
+
+def _sp_hoist($inpart):
+  [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_hoist($m))[]
+           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root
+                or sp_is_unhonoured_scan_target)
+                and (.components | type) == "array"
+           then (del(.components)), (.components | _sp_hoist(false))[]
+           elif type == "object" and (.components | type) == "array" and any(.components[]; sp_is_nested_listed)
+           then ([ .components[] | select(sp_is_nested_listed | not) ]) as $own
+                | (if $own == [] then del(.components) else .components = $own end),
+                  (([ .components[] | select(sp_is_nested_listed) ] | _sp_hoist(false))[]
+                   | if type == "object" then .[_sp_nested_tag] = true else . end)
+           elif type == "object" and (.components | type) == "array" then .components |= _sp_hoist(false)
+           else . end ];
+
+# A list from _sp_hoist without the tag, and without a component it listed
+# from inside another one whose bom-ref is already listed (the same component
+# written twice in the document). Entries without the tag are kept as they are.
+def sp_dedupe_nested:
+  if any(.[]; type == "object" and has(_sp_nested_tag)) | not then .
+  else
+    ([ .[] | objects | select(has(_sp_nested_tag) | not) | .["bom-ref"] | strings ]
+     | map({key: ., value: true}) | from_entries) as $top
+    | [ foreach .[] as $c ({s: $top, e: true};
+          if ($c | type) == "object" and ($c | has(_sp_nested_tag)) and ($c["bom-ref"] | type) == "string"
+          then (if .s[$c["bom-ref"]] then .e = false else .s[$c["bom-ref"]] = true | .e = true end)
+          else .e = true end;
+          select(.e) | $c | if type == "object" then del(.[_sp_nested_tag]) else . end) ]
+  end;
+
 # A component list as the checks and the reports read it: a source project
 # and its modules are replaced by what is nested in them (sp_flat), and a layer
 # root, a scan target or a mark this run does not honour keeps its place, with
 # what is nested in it listed after it. The marks change how the
 # dependencies are read, never whether a component's own facts are checked or
-# listed.
-def sp_hoist($inpart):
-  [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | sp_hoist($m))[]
-           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root
-                or sp_is_unhonoured_scan_target)
-                and (.components | type) == "array"
-           then (del(.components)), (.components | sp_hoist(false))[]
-           elif type == "object" and (.components | type) == "array" then .components |= sp_hoist(false)
-           else . end ];
+# listed. A component nested in any other component (a firmware holding its
+# packages, as CycloneDX allows) is listed after it too, at any depth and once
+# by bom-ref, and the component keeps its place and its nested files.
+def sp_hoist($inpart): _sp_hoist($inpart) | sp_dedupe_nested;
 # An entry of a received document that is not an object is not a component,
 # and is left out. The properties, licenses, hashes and externalReferences of
 # each one are lists of objects (a value that is not an array, or an entry that

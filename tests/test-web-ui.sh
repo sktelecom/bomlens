@@ -3209,9 +3209,9 @@ then
 else
     fail "maliciousCount was present with nothing flagged"
 fi
-# A flagged package nested in another library has no row of its own, but
-# enrich-malicious.sh flags it and --fail-on malicious-package counts it. The
-# count includes it and the row holding it names it.
+# A flagged package nested in another library is flagged by
+# enrich-malicious.sh and counted by --fail-on malicious-package. It is listed
+# after the library holding it, as a row of its own, and counted once.
 cat > "$OUT/malnest_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX",
  "components":[
@@ -3234,22 +3234,23 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 s = server.sbom_summary("malnest_1.0")
 assert s["maliciousCount"] == 2, s
+assert [r["name"] for r in s["componentList"]] == ["top", "mid", "deep", "evil", "honest"], s["componentList"]
 rows = {r["name"]: r for r in s["componentList"]}
-assert set(rows) == {"top", "honest"}, rows
-# top itself is not flagged; it holds the flagged packages.
+# top itself is not flagged; the flagged packages are rows of their own, so
+# no row names them as nested.
 assert "malicious" not in rows["top"], rows["top"]
-assert rows["top"]["nestedMalicious"] == ["deep@3.0", "evil@1.0"], rows["top"]
-assert "nestedMaliciousMore" not in rows["top"], rows["top"]
-assert "nestedMalicious" not in rows["honest"], rows["honest"]
+assert rows["deep"]["malicious"] is True and rows["evil"]["malicious"] is True, rows
+assert rows["evil"]["maliciousId"] == "MAL-2024-1", rows["evil"]
+assert all("nestedMalicious" not in r for r in rows.values()), rows
 PY
 then
-    pass "nested malicious packages counted and named on the row holding them"
+    pass "nested malicious packages listed as rows of their own and counted once"
 else
-    fail "nested malicious packages missing from maliciousCount or the row"
+    fail "nested malicious packages missing from maliciousCount or the rows"
 fi
-# A license conflict nested in another component has no row of its own, but
-# normalize-sbom.sh stamps it and conflictCounts counts it. The row holding it
-# names the incompatible and conditional ones, in document order, at most 20.
+# A license conflict nested in another component is stamped by
+# normalize-sbom.sh and counted in conflictCounts. It is listed after the
+# component holding it, as a row of its own with its verdict.
 python3 - "$OUT/licnest_1.0_bom.json" <<'GEN'
 import json, sys
 def conf(name, verdict, why=None):
@@ -3286,24 +3287,17 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 s = server.sbom_summary("licnest_1.0")
+names = [r["name"] for r in s["componentList"]]
+assert names == ["top", "mid", "deep", "cond", "unk", "", "honest", "many"] + ["n%02d" % i for i in range(23)], names
 rows = {r["name"]: r for r in s["componentList"]}
-assert set(rows) == {"top", "honest", "many"}, rows
 top = rows["top"]
-# The row's own verdict stays where it was; the nested ones are listed apart,
-# compatible and unknown left out.
+# Each row keeps its own verdict, and no row names nested ones: they are rows.
 assert top["licenseConflict"] == "conditional", top
-assert top["nestedLicenseConflict"] == [
-    {"name": "deep", "version": "1.0", "group": "", "licenses": [], "verdict": "incompatible",
-     "why": "Strong copyleft under a permissive outbound license."},
-    {"name": "cond", "version": "1.0", "group": "org.example", "licenses": ["LGPL-2.1-only"],
-     "verdict": "conditional", "why": "", "licenseReview": "non-commercial"},
-    {"name": "", "version": "", "group": "", "licenses": [], "verdict": "incompatible", "why": ""},
-], top
-assert "nestedLicenseConflictMore" not in top, top
-assert "nestedLicenseConflict" not in rows["honest"], rows["honest"]
-many = rows["many"]
-assert [e["name"] for e in many["nestedLicenseConflict"]] == ["n%02d" % i for i in range(20)], many
-assert many["nestedLicenseConflictMore"] == 3, many
+assert rows["deep"]["licenseConflict"] == "incompatible", rows["deep"]
+assert rows["cond"]["licenseConflict"] == "conditional", rows["cond"]
+assert rows["cond"]["licenseReview"] == "non-commercial", rows["cond"]
+assert rows[""]["licenseConflict"] == "incompatible", rows[""]
+assert all("nestedLicenseConflict" not in r for r in s["componentList"]), s["componentList"]
 # A list too long to send whole (over MAX_COMPONENT_ROWS) puts the rows the
 # conflict list needs first, the rest in document order.
 import json
@@ -3312,9 +3306,9 @@ order = [c["name"] for c in server._rows_first(doc["components"], {}, {})]
 assert order == ["holder", "own", "p0", "p1", "p2", "fine"], order
 PY
 then
-    pass "nested license conflicts named on the row holding them, and conflict rows kept first in a long list"
+    pass "nested license conflicts listed as rows of their own, and conflict rows kept first in a long list"
 else
-    fail "nested license conflicts missing from the row holding them"
+    fail "nested license conflicts missing from the rows"
 fi
 # A dependency nested in another component gets a license-conflict verdict
 # from normalize-sbom.sh and is counted by --fail-on license-conflict, so the
@@ -4676,11 +4670,60 @@ else
     fail "nested model rows / assessCounts are wrong (see assertion above)"
 fi
 rm -f "$OUT"/aimn_1.0_*
+echo "== components nested in other components are rows, counted once by bom-ref (sbom_summary, list_scans) =="
+# A received SBOM may nest packages in the component they ship in, as CycloneDX
+# allows (a firmware holding its packages). Each one is a row after the one it
+# is nested in, at any depth; one written twice under a bom-ref is counted
+# once; the nested files of a component stay under it (its delivered files).
+mkdir -p "$OUT/nestplain_1.0"
+cat > "$OUT/nestplain_1.0/nestplain_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX",
+ "metadata":{"component":{"bom-ref":"root","name":"nestplain","version":"1.0","type":"application"}},
+ "components":[
+   {"bom-ref":"fw","name":"fw","version":"1","type":"firmware","components":[
+     {"bom-ref":"busybox","name":"busybox","version":"1.36","type":"library",
+      "licenses":[{"license":{"id":"GPL-2.0-only"}}],
+      "components":[{"bom-ref":"zlib","name":"zlib","version":"1.3","type":"library"}]},
+     {"bom-ref":"fw#bin","name":"bin/fw","type":"file"},
+     {"bom-ref":"openssl","name":"openssl","version":"3","type":"library"}]},
+   {"bom-ref":"openssl","name":"openssl","version":"3","type":"library"},
+   {"bom-ref":"decl","name":"decl","version":"2","type":"application","components":[
+     {"bom-ref":"decl#a","name":"a.bin","type":"file"}]}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("nestplain_1.0")
+names = [r["name"] for r in s["componentList"]]
+assert names == ["fw", "busybox", "zlib", "openssl", "decl"], names
+assert s["components"] == 5, s["components"]
+rows = {r["name"]: r for r in s["componentList"]}
+assert rows["busybox"]["licenses"] == ["GPL-2.0-only"], rows["busybox"]
+assert rows["zlib"]["ref"] == "zlib", rows["zlib"]
+scans = {r["id"]: r for r in server.list_scans()}
+assert scans["nestplain_1.0"]["components"] == 5, scans["nestplain_1.0"]
+# The parsed copy is read, the file is not changed.
+import json
+doc = json.load(open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestplain_1.0", "nestplain_1.0_bom.json")))
+assert len(doc["components"]) == 3 and len(doc["components"][0]["components"]) == 3, doc
+# A component holding only files comes back as it is.
+one = [{"name": "d", "components": [{"name": "f", "type": "file"}]}]
+assert server._source_packages(one)[0] is one[0]
+PY
+then
+    pass "nested components are rows and counted once by bom-ref, nested files stay with their component"
+else
+    fail "nested components missing from the rows or the counts (see assertion above)"
+fi
+rm -rf "$OUT/nestplain_1.0"
 
 # list_scans must count and label a scan the same way: a model that is only
 # nested (the root is the application), nested data that no collector stamped
-# (not listed), a collected nested dataset (listed), and a model listed once
-# although it sits inside a part that holds a part of its own.
+# (listed as any nested component, not as AI), a collected nested dataset
+# (listed), and a model listed once although it sits inside a part that holds a
+# part of its own.
 cat > "$OUT/aimo_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
  "components":[
@@ -4712,7 +4755,7 @@ import server
 s = server.sbom_summary("aimo_1.0")
 names = [r["name"] for r in s["componentList"]]
 assert names.count("only-nested-model") == 1 and names.count("holder-model") == 1, names
-assert "coll-ds" in names and "plain-cfg" not in names, names
+assert names.count("coll-ds") == 1 and names.count("plain-cfg") == 1, names
 assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 1}, s
 row = next(r for r in server.list_scans() if r["id"] == "aimo_1.0")
 assert row["isAiScan"] is True, row
@@ -4721,12 +4764,12 @@ only = next(r for r in server.list_scans() if r["id"] == "aimq_1.0")
 assert only["isAiScan"] is True and only["project"] == "only-nested-model" and only["version"] == "2", only
 assert row["components"] == s["components"], (row, s["components"])
 plain = [r["name"] for r in server.sbom_summary("aimp_1.0")["componentList"]]
-assert plain == ["lib"], plain
+assert plain == ["lib", "cfg"], plain
 prow = next(r for r in server.list_scans() if r["id"] == "aimp_1.0")
-assert prow["isAiScan"] is False and prow["components"] == 1, prow
+assert prow["isAiScan"] is False and prow["components"] == 2, prow
 PY
 then
-    pass "list_scans and sbom_summary agree on nested AI components; non-AI nested data stays out; no double listing"
+    pass "list_scans and sbom_summary agree on nested AI components; non-AI nested data is listed, not as AI; no double listing"
 else
     fail "nested AI listing in list_scans/sbom_summary is wrong (see assertion above)"
 fi
@@ -5615,9 +5658,10 @@ nested = write("mxn_1.0", {
                        lib("inner", "inner", type="application", properties=marker,
                            components=[lib("pkg:maven/x/inlib@1", "inlib")])])],
     "dependencies": [{"ref": "bomlens-root:N@1", "dependsOn": ["pkg:npm/express@4", "pkg:maven/x/bundle@1"]}]})
+# The library nested in the bundle (through the project) is listed after it.
 n = server.sbom_summary("mxn_1.0")
-assert n["components"] == 2 and summary_count(nested) == 2, n["components"]
-assert sorted(r["name"] for r in n["componentList"]) == ["bundle", "express"]
+assert n["components"] == 3 and summary_count(nested) == 3, n["components"]
+assert sorted(r["name"] for r in n["componentList"]) == ["bundle", "express", "inlib"]
 
 # A scan-target mark nested in a source project: no source scan writes one, so
 # once the project is set aside the marked component is read as a package.
@@ -5657,14 +5701,15 @@ merged = os.path.join(OUT, "mxs_1.0", "mxs_1.0_bom.json")
 subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged, "mxs", "1.0", src, os.path.join(WORK, "mxmerge-a.json")],
                env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
 # A merge is not a source scan of this engine: the projects of its input are
-# read as components (parent, app), with what is nested in them (core, web).
+# read as components (parent, app), with what is nested in them (core, web,
+# and shaded, nested in core).
 server.write_scanmeta(os.path.join(OUT, "mxs_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 g = server.sbom_summary("mxs_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
-assert sorted(rows) == ["Flask", "app", "core", "guava", "libc6", "openssl", "parent", "web"], rows
-assert (g["directCount"], g["transitiveCount"]) == (3, 5) and rows["parent"] == "direct" and rows["guava"] == "transitive", rows
-assert g["components"] == 8 and server._diag_sbom_facts("mxs_1.0")[0] == 8
-assert summary_count(merged, "MERGE") == 8
+assert sorted(rows) == ["Flask", "app", "core", "guava", "libc6", "openssl", "parent", "shaded", "web"], rows
+assert (g["directCount"], g["transitiveCount"]) == (3, 6) and rows["parent"] == "direct" and rows["guava"] == "transitive", (g["directCount"], g["transitiveCount"], rows)
+assert g["components"] == 9 and server._diag_sbom_facts("mxs_1.0")[0] == 9
+assert summary_count(merged, "MERGE") == 9
 
 # Two source scans merged (a Node.js and a Python scan): each input root is a
 # part, so its direct dependencies are the product's.
@@ -5693,7 +5738,7 @@ assert (w["components"], w["directCount"], w["transitiveCount"]) == (4, 2, 2), w
 assert server._diag_sbom_facts("mxss_1.0")[0] == 4 and summary_count(merged2, "MERGE") == 4
 PY
 then
-    pass "diamond modules expanded once, a project nested in a library, merges of source scans: server and closing summary agree"
+    pass "diamond modules expanded once, a project nested in a library listed after it, merges of source scans: server and closing summary agree"
 else
     fail "server on diamond modules, nested projects or a merged source scan (see assertion above)"
 fi

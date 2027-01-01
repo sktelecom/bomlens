@@ -197,34 +197,74 @@ function partsOf(
   return out;
 }
 
+/** A component nested in another one that is listed on its own (the server's
+ *  `_is_nested_listed`, sp_is_nested_listed in docker/lib/source-project.jq):
+ *  an object that is not of type "file". The file components nested in a
+ *  component are the files it is delivered as, read as part of it. */
+function isNestedListed(c: unknown): boolean {
+  return !!c && typeof c === "object" && (c as RawComponent).type !== "file";
+}
+
 /** The component list as the package counts read it: a part of the product is
  *  replaced by what is nested in it, at any depth (the server's
- *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq). A
- *  component that is not a part keeps its place; when parts are nested in it, a
- *  copy of it holds the list read the same way. Outside a merge, a scan target
- *  keeps its place and what is nested in it follows it. A list without either
- *  keeps its components. */
-function sourcePackagesOf(
+ *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq).
+ *  Outside a merge, a scan target keeps its place and what is nested in it
+ *  follows it. A component nested in any other component follows it too, at
+ *  any depth, and is left out when its bom-ref is already listed; the
+ *  component keeps its place, as a copy that holds only its nested files. A
+ *  list without any of these keeps its components. */
+function sourcePackagesOf(components: unknown, layers: boolean = hasLayers(components)): RawComponent[] {
+  const out: RawComponent[] = [];
+  const nested: boolean[] = [];
+  collectPackages(components, false, out, nested, false, layers);
+  if (!nested.some(Boolean)) return out;
+  const seen = new Set<string>();
+  out.forEach((c, i) => {
+    if (!nested[i] && c && typeof c["bom-ref"] === "string") seen.add(c["bom-ref"]);
+  });
+  return out.filter((c, i) => {
+    const ref = nested[i] && c ? c["bom-ref"] : undefined;
+    if (typeof ref !== "string") return true;
+    if (seen.has(ref)) return false;
+    seen.add(ref);
+    return true;
+  });
+}
+
+function collectPackages(
   components: unknown,
-  inPart = false,
-  out: RawComponent[] = [],
-  layers: boolean = hasLayers(components),
-): RawComponent[] {
-  if (!Array.isArray(components)) return out;
+  inPart: boolean,
+  out: RawComponent[],
+  nested: boolean[],
+  under: boolean,
+  layers: boolean,
+): void {
+  if (!Array.isArray(components)) return;
   for (const c of components as RawComponent[]) {
-    if (c && typeof c === "object" && isPart(c, inPart, layers))
-      sourcePackagesOf(c.components, isModuleParent(c, inPart), out, layers);
-    else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
+    if (c && typeof c === "object" && isPart(c, inPart, layers)) {
+      collectPackages(c.components, isModuleParent(c, inPart), out, nested, under, layers);
+    } else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
       // Outside a merge the scanned artifact keeps its place, and what is nested
       // in it is listed after it (sp_hoist).
-      const { components: nested, ...own } = c;
+      const { components: kids, ...own } = c;
       out.push(own as RawComponent);
-      sourcePackagesOf(nested, false, out, layers);
-    } else if (c && typeof c === "object" && needsRewrite(c.components, layers))
-      out.push({ ...c, components: sourcePackagesOf(c.components, false, [], layers) });
-    else out.push(c);
+      nested.push(under);
+      collectPackages(kids, false, out, nested, under, layers);
+    } else if (c && typeof c === "object" && Array.isArray(c.components) && c.components.some(isNestedListed)) {
+      const { components: kids, ...rest } = c;
+      const all = kids as RawComponent[];
+      const files = all.filter((k) => !isNestedListed(k));
+      out.push(files.length ? { ...rest, components: files } : rest);
+      nested.push(under);
+      collectPackages(all.filter(isNestedListed), false, out, nested, true, layers);
+    } else if (c && typeof c === "object" && needsRewrite(c.components, layers)) {
+      out.push({ ...c, components: sourcePackagesOf(c.components, layers) });
+      nested.push(under);
+    } else {
+      out.push(c);
+      nested.push(under);
+    }
   }
-  return out;
 }
 
 /** Whether `sourcePackagesOf` changes a component list: it holds a part, or a

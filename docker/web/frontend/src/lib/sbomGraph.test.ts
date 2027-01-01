@@ -541,7 +541,7 @@ describe("the projects of a source tree", () => {
     expect(counts(g)).toEqual({ direct: 1, transitive: 0 });
   });
 
-  it("keeps a library that holds a project in its place, the project read away", () => {
+  it("keeps a library that holds a project in its place, the project read away, and lists what it holds", () => {
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
       components: [
@@ -554,9 +554,31 @@ describe("the projects of a source tree", () => {
       dependencies: [{ ref: "root", dependsOn: ["express", "bundle"] }],
     };
     const g = parseSbomGraph(sbom);
-    // The server's sbom_summary and the closing summary count the same two.
-    expect(g.componentCount).toBe(2);
+    // The server's sbom_summary and the closing summary count the same three:
+    // the library nested in the bundle (through the project) is listed after it.
+    expect(g.componentCount).toBe(3);
     expect(g.tree.map((n) => n.name)).toEqual(["express", "bundle"]);
+  });
+
+  it("lists a component nested in another one after it, once by bom-ref, its files kept under it", () => {
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
+      components: [
+        { "bom-ref": "fw", name: "fw", version: "1", type: "firmware",
+          components: [
+            { "bom-ref": "busybox", name: "busybox", version: "1.36", type: "library",
+              components: [{ "bom-ref": "zlib", name: "zlib", version: "1.3", type: "library" }] },
+            { "bom-ref": "fw#bin", name: "bin/fw", type: "file" },
+            { "bom-ref": "openssl", name: "openssl", version: "3", type: "library" },
+          ] },
+        { "bom-ref": "openssl", name: "openssl", version: "3", type: "library" },
+      ],
+      dependencies: [{ ref: "root", dependsOn: ["fw", "openssl"] }],
+    };
+    const g = parseSbomGraph(sbom);
+    // fw, busybox, zlib and openssl (written twice under one bom-ref).
+    expect(g.componentCount).toBe(4);
+    expect(sbom.components![0].components).toHaveLength(3);
   });
 
   it("finds a scanned artifact nested in a source project, as the server does", () => {

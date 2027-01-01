@@ -1739,9 +1739,9 @@ if [ -f "$PROF" ]; then
         && grep -q "1 proprietary)" "$WORK/conf_ai-profile.md" \
         && pass "proprietary flag counted and labelled in the profile" || fail "proprietary flag not surfaced (proprietary=$lp)"
     # The profile reads components as the NOTICE does (sp_listed): what is nested
-    # in a scanned project or a scan target counts, an ordinary nested component
-    # does not, and a malformed property list or license list does not reset the
-    # other counts.
+    # in a scanned project or a scan target counts, and so does what is nested in
+    # an ordinary component, and a malformed property list or license list does
+    # not reset the other counts.
     for nm in project target; do
         if [ "$nm" = project ]; then
             holder='{type:"application",name:"proj",version:"1",properties:[{name:"bomlens:source-project",value:"true"}],components:['
@@ -1764,7 +1764,7 @@ if [ -f "$PROF" ]; then
         cp "$WORK/conf_conformance.json" "$WORK/nest${nm}_conformance.json"
         MODE=$nmode bash "$LIB/generate-ai-profile.sh" "$WORK/nest${nm}" "demo" >/dev/null 2>&1
         nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest${nm}_ai-profile.json" 2>/dev/null)
-        [ "$nt" = "$((lf + 2)),1,$((lp + 1))" ] && pass "scan $nm: child flag counted, plain nested not, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 2)),1,$((lp + 1))"
+        [ "$nt" = "$((lf + 3)),2,$((lp + 1))" ] && pass "scan $nm: child and plain nested flags counted, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 3)),2,$((lp + 1))"
     done
     # The NOTICE's review section and the profile give the same count on this SBOM.
     # The NOTICE counts per license group and merges duplicates, the profile counts
@@ -1785,7 +1785,7 @@ JSON
     MODE=SOURCE bash "$LIB/generate-notice.sh" "$WORK/agree_bom.json" "$WORK/agree_notice" "demo" >/dev/null 2>&1
     nn=$(cat "$WORK/agree_notice_NOTICE.txt" 2>/dev/null | sed -n 's/^\[\(behavioral-use\|non-commercial\|no-derivatives\|proprietary\)\] .*(\([0-9]*\) component(s)):$/\2/p' | awk '{s+=$1} END{print s+0}')
     npt=$(jq -r '.licenseReview.total' "$WORK/agree_ai-profile.json" 2>/dev/null)
-    [ "$nn" = "2" ] && [ "$npt" = "2" ] && pass "NOTICE review count equals the profile total on the same SBOM ($nn)" || fail "NOTICE review $nn, profile total $npt, expected 2 and 2"
+    [ "$nn" = "3" ] && [ "$npt" = "3" ] && pass "NOTICE review count equals the profile total on the same SBOM ($nn)" || fail "NOTICE review $nn, profile total $npt, expected 3 and 3"
     # A DATASET scan: the scanned dataset is metadata.component (never stamped by
     # normalize-sbom.sh) and a source dataset is a component. Both count.
     cat > "$WORK/ds_bom.json" <<'JSON'
