@@ -1554,6 +1554,52 @@ npl_took=$(( $(date +%s) - npl_start ))
     && pass "nested components: 40001 listed from one firmware in ${npl_took}s" \
     || fail "nested components at scale" "$npl_wide ${npl_took}s"
 
+# The packages the totals over every depth count (sp_every_package): once by
+# bom-ref, a project of a source tree and, in a run that wrote the mark, the
+# scanned artifact left out, and so is an AI usage item; a file a component
+# delivers is kept. What is nested in a project or a scan target is counted.
+epk_doc='{"components":[
+  {"bom-ref":"p","name":"p","type":"application","properties":[{"name":"bomlens:source-project","value":"true"}],
+   "components":[{"bom-ref":"a","name":"a","type":"library","components":[{"bom-ref":"a#f","name":"af","type":"file"}]}]},
+  {"bom-ref":"t","name":"t","type":"firmware","properties":[{"name":"bomlens:scan-target","value":"true"}],
+   "components":[{"bom-ref":"b","name":"b","type":"library"},{"bom-ref":"a","name":"a-again","type":"library"}]},
+  {"bom-ref":"u","name":"u","type":"application","properties":[{"name":"bomlens:ai:usage","value":"hosted-model"}]},
+  {"bom-ref":"c","name":"c","type":"library","components":[{"bom-ref":"b","name":"b-again","type":"library"}]}]}'
+epk_src=$(printf '%s' "$epk_doc" | MODE=SOURCE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+epk_fw=$(printf '%s' "$epk_doc" | MODE=FIRMWARE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+epk_in=$(printf '%s' "$epk_doc" | MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+{ [ "$epk_src" = '["a","af","t","b","c"]' ] \
+  && [ "$epk_fw" = '["p","a","af","b","c"]' ] \
+  && [ "$epk_in" = '["p","a","af","t","b","c"]' ]; } \
+    && pass "every-depth packages: a project, the scanned artifact and an AI usage item are not counted, a nested file and a repeated bom-ref once" \
+    || fail "sp_every_package" "$epk_src $epk_fw $epk_in"
+# A merge's layer root is a component the supplier delivered, with its own
+# verdicts: the gate still judges it, as before the packages were counted this
+# way. The document's own model is counted first with what it holds.
+cat > "$WORK/epk-merge.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"bom-ref":"root","name":"prod","version":"1","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
+ "components":[{"bom-ref":"L1","name":"vendor-fw","version":"2","type":"firmware",
+   "properties":[{"name":"bomlens:layerRoot","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}]},
+  {"bom-ref":"x","name":"x","version":"1","type":"library","properties":[{"name":"bomlens:licenseConflict","value":"compatible"}]}]}
+JSON
+MODE=MERGE bash "$LIB/evaluate-gate.sh" "$WORK/epk-merge.json" "$WORK/epk-merge" license-conflict >/dev/null 2>&1
+epk_model='{"metadata":{"component":{"bom-ref":"m","name":"acme/m","type":"machine-learning-model","components":[{"bom-ref":"lib","name":"lib","type":"library"}]}},
+  "components":[{"bom-ref":"m","name":"m-again","type":"library","components":[{"bom-ref":"k","name":"k","type":"library"}]},{"bom-ref":"d","name":"ds","type":"data"}]}'
+epk_rt=$(printf '%s' "$epk_model" | MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+{ [ "$(awk -F'\t' '{ print $1 }' "$WORK/epk-merge_gate.result")" = met ] \
+  && grep -q 'vendor-fw@2' "$WORK/epk-merge_gate.result" \
+  && [ "$epk_rt" = '["acme/m","lib","k","ds"]' ]; } \
+    && pass "every-depth packages: a merge's layer root is still judged, the document's own model comes first and a top-level copy of it is left out" \
+    || fail "sp_every_package layer root or root row" "$(cat "$WORK/epk-merge_gate.result" 2>&1) $epk_rt"
+# each_component_any_depth (normalize-sbom.sh) passes an entry that is not an
+# object through as it is, and only descends into an array .components (an entry
+# without components gets no components key written).
+ecd_def=$(sed -n "/^EACH_COMPONENT_DEF='/,/else \. end;'\$/p" "$LIB/normalize-sbom.sh" | sed "1s/^EACH_COMPONENT_DEF='//; \$s/'\$//")
+ecd_out=$(printf '%s' '{"components":["str",7,null,[1],{"n":1,"components":["x",{"n":2,"components":{"n":3}},{"n":4}]}]}' \
+  | jq -c "$ecd_def"' (.components) |= each_component_any_depth(.m = 1)' 2>&1)
+[ "$ecd_out" = '{"components":["str",7,null,[1],{"n":1,"components":["x",{"n":2,"components":{"n":3},"m":1},{"n":4,"m":1}],"m":1}]}' ] \
+    && pass "each_component_any_depth leaves an entry that is not an object as it is, descends only into an array and adds no components key" \
+    || fail "each_component_any_depth non-object branch" "$ecd_out"
 echo "== SPDX export: which component holds which nested one =="
 # syft convert writes every nested component as a package the document root
 # CONTAINS and drops which component held it. spdx_dependencies.py adds the

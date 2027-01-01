@@ -380,6 +380,36 @@ def sp_every_component:
          else .e = $c end;
        .e | select(. != null));
 
+# Every package of a document at any depth, once by bom-ref: sp_every_component
+# over the product view, read by the license-conflict and malicious totals of
+# the web UI, the risk report and --fail-on (the server's _every_package). A
+# project or module of a source tree is replaced by what it holds. A layer root
+# of a merge stays: it is a component the supplier delivered, with its own
+# verdicts. Left out, as the web UI sets them aside as not packages: the
+# scanned artifact of an image, binary or firmware scan or a merge (what it
+# holds is counted), and an AI usage item. A file a component delivers is kept.
+# The document's own component is counted first, with what it holds, when it is
+# listed as a row (a model, or a dataset a collector marked: _sp_collected); a
+# top-level component under one of their bom-refs is left out, what it holds is
+# still read.
+def _sp_collected: any(.properties[]?; .name == "bomlens:dataset:collectedBy");
+def _sp_root_rows:
+  [ .metadata | objects | .component | objects
+    | select((.type == "machine-learning-model" or (.type == "data" and _sp_collected))
+             and (any(.properties[]?; .name == "bomlens:ai:usage") | not)) ];
+def _sp_lift_refs($set):
+  [ .[] | objects
+    | if (.["bom-ref"] | type) == "string" and $set[.["bom-ref"]]
+      then ((.components | arrays) | _sp_lift_refs($set))[]
+      else . end ];
+def sp_every_package:
+  _sp_root_rows as $ro
+  | ([ $ro[] | recurse(.components | arrays | .[] | objects) | .["bom-ref"] | strings ]
+     | map({key: ., value: true}) | from_entries) as $set
+  | {components: ($ro + (((.components | arrays) | sp_flat(false; false)) | _sp_lift_refs($set)))}
+  | sp_every_component
+  | select((sp_is_scan_target or any(sp_props[]; .name == "bomlens:ai:usage")) | not);
+
 # The same with the document's own component first when the web server lists
 # it as a row (_is_root_row in docker/web/server.py: a model, or a dataset a
 # collector marked, and not an AI usage item): it and what it holds come
@@ -390,7 +420,6 @@ def sp_every_component:
 # the models and collected datasets nested in it follow the rest, as the
 # server adds them. Read by the AI profile and the risk report's model
 # assessment counts.
-def _sp_collected: any(.properties[]?; .name == "bomlens:dataset:collectedBy");
 def _sp_first_by_ref($seed):
   foreach .[] as $c ({s: $seed, e: null};
     ($c["bom-ref"]) as $r

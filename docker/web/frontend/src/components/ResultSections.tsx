@@ -139,6 +139,7 @@ export function ResultSection({
           total={result.sbom?.components ?? 0}
           truncated={result.sbom?.truncated}
           componentFields={result.sbom?.componentFields}
+          layerRootFindings={result.sbom?.layerRootFindings}
           sbomFile={sbomFileName(result)}
           scanId={scanId}
           query={query}
@@ -194,6 +195,7 @@ export function ResultSection({
           query={query}
           onQueryChange={onQueryChange}
           outboundLicense={result.sbom?.outboundLicense}
+          layerRootFindings={result.sbom?.layerRootFindings}
           licenseHref={
             scanId ? (license) => scanHash(scanId, "components", { license }) : undefined
           }

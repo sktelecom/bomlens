@@ -113,18 +113,20 @@ count_components() { # <jq selector> -> a number, or empty when jq failed
 # component (a received SBOM, a merge, a container or firmware layer) is
 # checked by enrich-malicious.sh like any other, and given a license-conflict
 # verdict by normalize-sbom.sh like any other.
-# Once by bom-ref (sp_every_component in source-project.jq, as the web UI and
-# the risk report count them); without that file, every object.
-EVERY_DEF='def sp_every_component: .components[]? | objects | recurse(.components | arrays | .[] | objects);'
+# Once by bom-ref, over the packages (sp_every_package in source-project.jq, as
+# the web UI and the risk report count them: a project of a source tree, the
+# scanned artifact and an AI usage item are not packages); without that file,
+# every object.
+EVERY_DEF='def sp_every_package: .components[]? | objects | recurse(.components | arrays | .[] | objects);'
 if [ -f "$SCRIPT_DIR/source-project.jq" ]; then
     EVERY_DEF="$(cat "$SCRIPT_DIR/source-project.jq")
 "
 fi
 labels_all() { # <jq selector>
-    jq -r "$EVERY_DEF"'[ sp_every_component | select('"$1"') | ((.name // "?") + "@" + (.version // "?")) ] | .[0:5] | join(", ")' "$SBOM" 2>/dev/null
+    jq -r "$EVERY_DEF"'[ sp_every_package | select('"$1"') | ((.name // "?") + "@" + (.version // "?")) ] | .[0:5] | join(", ")' "$SBOM" 2>/dev/null
 }
 count_all_components() { # <jq selector> -> a number, or empty when jq failed
-    jq "$EVERY_DEF"'[ sp_every_component | select('"$1"') ] | length' "$SBOM" 2>/dev/null
+    jq "$EVERY_DEF"'[ sp_every_package | select('"$1"') ] | length' "$SBOM" 2>/dev/null
 }
 is_number() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
 

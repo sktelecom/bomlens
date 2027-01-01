@@ -3626,6 +3626,212 @@ then
 else
     fail "nested license-conflict verdicts missing from conflictCounts"
 fi
+# One rule for the totals over every depth (sp_every_package in
+# docker/lib/source-project.jq, _every_component over the rows here): the
+# license-conflict verdicts are counted over the packages of the product, once
+# by bom-ref, a project of a source tree and an AI usage item left out, a file
+# a component delivers kept. The web UI, the risk report and --fail-on must
+# give one answer for the same SBOM.
+mkdir -p "$OUT/ccagree_1.0"
+cat > "$OUT/ccagree_1.0/ccagree_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"bom-ref":"root","name":"dev","version":"1.0","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
+ "components":[
+  {"bom-ref":"proj","name":"proj","version":"1","type":"application","purl":"pkg:generic/proj@1",
+   "properties":[{"name":"bomlens:source-project","value":"true"},{"name":"bomlens:licenseConflict","value":"unknown"}],
+   "components":[
+    {"bom-ref":"busybox","name":"busybox","version":"1.36","type":"library","purl":"pkg:generic/busybox@1.36",
+     "licenses":[{"license":{"id":"GPL-2.0-only"}}],
+     "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}],
+     "components":[{"bom-ref":"busybox#f","name":"busybox.bin","type":"file","licenses":[{"license":{"id":"GPL-3.0-only"}}],
+       "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]},
+    {"bom-ref":"nolic","name":"nolic","version":"1","type":"library","purl":"pkg:generic/nolic@1",
+     "properties":[{"name":"bomlens:licenseConflict","value":"unknown"}]}]},
+  {"bom-ref":"aiu","name":"openai-call","type":"application",
+   "properties":[{"name":"bomlens:ai:usage","value":"hosted-model"},{"name":"bomlens:licenseConflict","value":"unknown"}]},
+  {"bom-ref":"mit","name":"mit","version":"1","type":"library","purl":"pkg:generic/mit@1","licenses":[{"license":{"id":"MIT"}}],
+   "properties":[{"name":"bomlens:licenseConflict","value":"compatible"}],
+   "components":[
+    {"bom-ref":"nolic","name":"nolic","version":"1","type":"library","purl":"pkg:generic/nolic@1",
+     "properties":[{"name":"bomlens:licenseConflict","value":"unknown"}]},
+    {"bom-ref":"mit#f","name":"mit.bin","type":"file","licenses":[{"license":{"id":"GPL-3.0-only"}}],
+     "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}
+JSON
+cp "$OUT/ccagree_1.0/ccagree_1.0_bom.json" "$WORK/ccagree_p_bom.json"
+mkdir -p "$WORK/ccagree-risk" && cp "$WORK/ccagree_p_bom.json" "$WORK/ccagree-risk/p_bom.json"
+( cd "$WORK/ccagree-risk" && MODE=SOURCE bash "$ROOT_DIR/docker/lib/generate-risk-report.sh" p p >/dev/null 2>&1 )
+MODE=SOURCE bash "$ROOT_DIR/docker/lib/evaluate-gate.sh" "$WORK/ccagree_p_bom.json" "$WORK/ccagree-gate" license-conflict >/dev/null 2>&1
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK" <<'PY'
+import sys, os, re
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0"), {"source": "folder", "mode": "SOURCE"})
+s = server.sbom_summary("ccagree_1.0")
+cc = s["conflictCounts"]
+# busybox and its file, and the file of mit: 3 incompatible; nolic once (the
+# nested copy under mit repeats its bom-ref); the project and the AI usage
+# item are not packages.
+assert cc == {"incompatible": 3, "conditional": 0, "unknown": 1, "compatible": 1}, cc
+work = sys.argv[2]
+md = open(os.path.join(work, "ccagree-risk", "p_risk-report.md")).read()
+m = re.search(r"\| `Apache-2.0` \| (\d+) \| (\d+) \| (\d+) \|", md)
+assert m and [int(x) for x in m.groups()] == [cc["incompatible"], cc["conditional"], cc["unknown"]], (m and m.groups(), cc)
+gate = open(os.path.join(work, "ccagree-gate_gate.result")).read()
+assert "3 component(s) incompatible with Apache-2.0" in gate and "(1 component(s) could not be assessed)" in gate, gate
+PY
+then
+    pass "the web UI, the risk report and the gate count the license conflicts of one SBOM the same (project and AI usage item left out, nested repeats once)"
+else
+    fail "license-conflict totals differ between the web UI, the risk report and the gate"
+fi
+# The same totals, server against jq, for the shapes where the two walks could
+# part: a scanned artifact holding a package that a top-level one repeats, a
+# nested copy dropped as a duplicate that holds files, a layer root, and a
+# model as the document's own component; in every mode a run can have.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json, subprocess
+root = sys.argv[1]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+jq = open(os.path.join(root, "docker", "lib", "source-project.jq")).read()
+ST = [{"name": "bomlens:scan-target", "value": "true"}]
+LR = [{"name": "bomlens:layerRoot", "value": "true"}]
+SP = [{"name": "bomlens:source-project", "value": "true"}]
+def c(name, typ="library", props=None, kids=None, ref=None):
+    d = {"bom-ref": ref or name, "name": name, "version": "1", "type": typ, "properties": list(props or [])}
+    if kids is not None:
+        d["components"] = kids
+    return d
+docs = {
+  "target_top": {"components": [c("T", "firmware", ST, [c("p"), c("tf", "file")]), c("p")]},
+  "dup_holder": {"components": [c("h", kids=[c("q")]), c("m", kids=[c("h", kids=[c("q"), c("qf", "file")])])]},
+  "layer": {"components": [c("vendor-fw", "firmware", LR, [c("in")]), c("x")]},
+  "rootnest": {"metadata": {"component": c("acme/m", "machine-learning-model", kids=[c("lib")], ref="m")},
+               "components": [c("m-again", ref="m", kids=[c("k")]), c("d", "data")]},
+  "project": {"components": [c("proj", "application", SP, [c("a", kids=[c("af", "file")])]), c("a")]},
+}
+bad = []
+for name, doc in docs.items():
+    for mode in ("ANALYZE", "SOURCE", "IMAGE", "FIRMWARE", "MERGE"):
+        run = "pk%s%s_1.0" % (name.replace("_", ""), mode.lower())
+        d = os.path.join(os.environ["SBOM_OUTPUT_DIR"], run)
+        os.makedirs(d, exist_ok=True)
+        full = json.loads(json.dumps(doc)); full["bomFormat"] = "CycloneDX"
+        md = full.setdefault("metadata", {}); md.setdefault("component", c("prod", "application"))
+        md["component"].setdefault("licenses", [{"license": {"id": "Apache-2.0"}}])
+        def flag(x):
+            if isinstance(x, dict):
+                x["properties"] += [{"name": "bomlens:malicious", "value": "true"},
+                                    {"name": "bomlens:licenseConflict", "value": "incompatible"}]
+                for k in x.get("components", []):
+                    flag(k)
+        for x in full["components"]:
+            flag(x)
+        if name == "rootnest":
+            flag(md["component"])
+        f = os.path.join(d, run + "_bom.json")
+        json.dump(full, open(f, "w"))
+        server.write_scanmeta(d, {"source": "folder", "mode": mode})
+        s = server.sbom_summary(run)
+        got = [s.get("maliciousCount", 0), s["conflictCounts"]["incompatible"]]
+        q = '[sp_every_package] as $p | [[$p[] | select(any(.properties[]?; .name == "bomlens:malicious"))] | length, [$p[] | select(any(.properties[]?; .name == "bomlens:licenseConflict" and .value == "incompatible"))] | length]'
+        out = subprocess.run(["jq", "-c", jq + "\n" + q, f], env=dict(os.environ, MODE=mode), capture_output=True, text=True).stdout
+        if json.loads(out) != got:
+            bad.append((name, mode, out.strip(), got))
+assert not bad, bad
+PY
+then
+    pass "the server and the jq walk count the same packages in every mode (artifact holding a repeat, dropped duplicate with files, layer root, model root, project)"
+else
+    fail "server and jq package totals differ"
+fi
+# A layer root has no row of its own, yet its verdicts are in the totals: the
+# summary names it (layerRootFindings). A file held by a copy that was left out
+# as a repeat is named on the row that was kept.
+mkdir -p "$OUT/lrfind_1.0" "$OUT/dupfile_1.0" "$OUT/deepfile_1.0" "$OUT/tworows_1.0" "$OUT/flatdup_1.0"
+cat > "$OUT/lrfind_1.0/lrfind_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"prod","version":"1","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
+ "components":[
+  {"bom-ref":"L1","name":"vendor-fw","version":"2","purl":"pkg:generic/vendor-fw@2","type":"firmware",
+   "properties":[{"name":"bomlens:layerRoot","value":"true"},{"name":"bomlens:malicious","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}],
+   "components":[{"bom-ref":"k","name":"kern","version":"5","type":"library","properties":[{"name":"bomlens:licenseConflict","value":"compatible"}]}]},
+  {"bom-ref":"L2","name":"clean-app","version":"1","type":"application",
+   "properties":[{"name":"bomlens:layerRoot","value":"true"},{"name":"bomlens:licenseConflict","value":"compatible"}]}]}
+JSON
+cat > "$OUT/dupfile_1.0/dupfile_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"p","name":"p","version":"1","type":"library","components":[{"bom-ref":"q","name":"q","version":"1","type":"library"}]},
+  {"bom-ref":"h","name":"h","version":"1","type":"library","components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
+      {"bom-ref":"q","name":"q","version":"1","type":"library"},
+      {"bom-ref":"qf","name":"qf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}]}
+JSON
+# A file under a component that is listed on its own, inside a dropped copy, is
+# named on that component's row only; and a bom-ref listed twice names the
+# dropped copy's files once.
+cat > "$OUT/deepfile_1.0/deepfile_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"p","name":"p","version":"1","type":"library"},
+  {"bom-ref":"h","name":"h","version":"1","type":"library","components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
+      {"bom-ref":"q","name":"q","version":"1","type":"library","components":[
+        {"bom-ref":"qf2","name":"qf2","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]},
+      {"bom-ref":"pf","name":"pf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]}
+JSON
+cat > "$OUT/flatdup_1.0/flatdup_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"p","name":"p","version":"1","type":"library","properties":[{"name":"bomlens:malicious","value":"true"}]},
+  {"bom-ref":"L","name":"L","version":"1","type":"application","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library","properties":[{"name":"bomlens:malicious","value":"true"}],"components":[
+      {"bom-ref":"q","name":"q","version":"1","type":"library","properties":[{"name":"bomlens:malicious","value":"true"}]},
+      {"bom-ref":"qf","name":"qf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]}
+JSON
+cat > "$OUT/tworows_1.0/tworows_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"L1","name":"a","version":"1","type":"application","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library"},
+    {"bom-ref":"h","name":"h","version":"1","type":"library","components":[
+      {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
+        {"bom-ref":"pf","name":"pf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]},
+  {"bom-ref":"L2","name":"b","version":"1","type":"application","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library"}]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+s = server.sbom_summary("lrfind_1.0")
+assert s["maliciousCount"] == 1 and s["conflictCounts"]["incompatible"] == 1, s
+assert s["layerRootFindings"] == [{"name": "vendor-fw", "version": "2", "purl": "pkg:generic/vendor-fw@2",
+                                    "malicious": True, "licenseConflict": "incompatible"}], s["layerRootFindings"]
+# A run that did not write the mark has no layer roots to name.
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom", "mode": "ANALYZE"})
+assert "layerRootFindings" not in server.sbom_summary("lrfind_1.0")
+d = server.sbom_summary("dupfile_1.0")
+rows = {r["name"]: r for r in d["componentList"]}
+assert d["maliciousCount"] == 1, d
+assert rows["p"]["nestedMalicious"] == ["qf@1"], rows["p"]
+assert [e["name"] for e in rows["p"]["nestedLicenseConflict"]] == ["qf"], rows["p"]
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+tw = server.sbom_summary("tworows_1.0")
+prow = [r for r in tw["componentList"] if r["name"] == "p"]
+assert len(prow) == 2 and [bool(r.get("nestedMalicious")) for r in prow] == [True, False], prow
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+fd = server.sbom_summary("flatdup_1.0")
+named = [r.get("nestedMalicious") for r in fd["componentList"] if r["name"] == "p"]
+assert fd["maliciousCount"] == 3 and sum(len(n or []) for n in named) == 1, (fd["maliciousCount"], named)
+dp = server.sbom_summary("deepfile_1.0")
+rows = {r["name"]: r for r in dp["componentList"]}
+assert dp["maliciousCount"] == 2, dp
+assert rows["p"].get("nestedMalicious") == ["pf@1"], rows["p"]
+assert rows["q"].get("nestedMalicious") == ["qf2@1"], rows["q"]
+PY
+then
+    pass "a merge's layer roots with a finding are named in the summary, and the files of a dropped duplicate are named on the row kept"
+else
+    fail "layerRootFindings or the dropped duplicate's files"
+fi
 echo "== AI usage listed apart from components (sbom_summary) =="
 # The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
 # cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two

@@ -9,6 +9,7 @@ import {
   LICENSE_BADGE_LIMIT,
   compareComponents,
   hasActiveFilters,
+  layerRootFindingEntries,
   licenseBadges,
   matchesFilters,
   nestedLicenseConflictHint,
@@ -260,5 +261,28 @@ describe("nested license conflicts", () => {
     expect(nestedLicenseConflictText(row, t)).toEqual([
       { verdict: "incompatible", text: "Contains license conflict (Cannot be met): deep@3.0 (+4 more)" },
     ]);
+  });
+});
+
+describe("layerRootFindingEntries", () => {
+  const t = (k: string) => k;
+  it("names each layer root with its findings, worst first, skipping the rest", () => {
+    const out = layerRootFindingEntries(
+      [
+        { name: "vendor-fw", version: "2", purl: "", malicious: true, licenseConflict: "incompatible" },
+        { name: "b", version: "", purl: "", licenseConflict: "conditional" },
+        { name: "none", version: "1", purl: "" },
+        "junk",
+        null,
+      ],
+      t,
+    );
+    expect(out.map((e) => e.label)).toEqual(["vendor-fw@2", "b"]);
+    expect(out[0].findings.map((f) => f.text)).toEqual(["result.layerRootMalicious", "licenses.conflictIncompatible"]);
+    expect(out[1].findings).toEqual([{ tone: "attention", text: "licenses.conflictConditional" }]);
+  });
+  it("reads a missing or malformed list as none", () => {
+    expect(layerRootFindingEntries(undefined, t)).toEqual([]);
+    expect(layerRootFindingEntries({}, t)).toEqual([]);
   });
 });

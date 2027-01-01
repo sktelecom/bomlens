@@ -3350,6 +3350,132 @@ def _every_component(comps, key="components"):
     return out
 
 
+def _with_dropped_files(found, extra, flagged, known=None):
+    """found plus the flagged ones of extra (the files of a dropped copy), each
+    bom-ref once and none already in found (or known)."""
+    if not extra:
+        return found
+    refs = {n.get("bom-ref") for n in list(found) + list(known or []) if isinstance(n.get("bom-ref"), str)}
+    out = list(found)
+    for n in extra:
+        if not flagged(n):
+            continue
+        ref = n.get("bom-ref")
+        if isinstance(ref, str):
+            if ref in refs:
+                continue
+            refs.add(ref)
+        out.append(n)
+    return out
+
+
+def _layer_root_findings(data):
+    """The layer roots of a merge that carry a finding (malicious, or a license
+    conflict that is incompatible or conditional), as {name, version, purl,
+    malicious?, licenseConflict?}. A layer root has no row of its own, yet it is
+    in maliciousCount and conflictCounts (_every_package), so the summary names
+    it. Read from a document whose untrusted marks are already set aside."""
+    out = []
+    stack = list(reversed(_dicts(_as_dict(data).get("components"))))
+    while stack:
+        c = stack.pop()
+        stack.extend(reversed(_dicts(c.get("components"))))
+        if not _is_layer_root(c):
+            continue
+        verdict = _license_conflict(c)
+        mal = _is_malicious(c)
+        if not mal and verdict not in ("incompatible", "conditional"):
+            continue
+        f = {
+            "name": c.get("name") if isinstance(c.get("name"), str) else "",
+            "version": c.get("version") if isinstance(c.get("version"), str) else "",
+            "purl": c.get("purl") if isinstance(c.get("purl"), str) else "",
+        }
+        if mal:
+            f["malicious"] = True
+        if verdict in ("incompatible", "conditional"):
+            f["licenseConflict"] = verdict
+        out.append(f)
+    return out
+
+
+def _dropped_duplicate_files(data):
+    """bom-ref -> the files (and uncollected data) held by a copy of that
+    component that was left out as a repeat of one listed before it: the top
+    level first, then the document order. _every_package still reads them, so
+    the row that is listed names what they carry (nestedMalicious,
+    nestedLicenseConflict)."""
+    comps = _dicts(_as_dict(data).get("components"))
+    seen = {c["bom-ref"] for c in comps if isinstance(c.get("bom-ref"), str)}
+    out = {}
+    stack = [(c, None, True) for c in reversed(comps)]
+    while stack:
+        c, under, top = stack.pop()
+        ref = c.get("bom-ref")
+        dropped = None
+        if under is not None and not _is_nested_listed(c):
+            out.setdefault(under, []).append(c)
+            dropped = under
+        # A component listed on its own has a row: what it holds is named there,
+        # not on the row of the copy it sits in.
+        if dropped is None and not top and isinstance(ref, str):
+            if ref in seen:
+                dropped = ref
+            else:
+                seen.add(ref)
+        stack.extend((k, dropped, False) for k in reversed(_dicts(c.get("components"))))
+    return out
+
+
+def _flat_parts(comps, in_part=False):
+    """A component list with each source project and module replaced by what it
+    holds, at any depth; layer roots and scan targets keep their place
+    (sp_flat with layers off in docker/lib/source-project.jq)."""
+    out = []
+    for c in _dicts(comps):
+        if _is_part(c, in_part, False):
+            out.extend(_flat_parts(c.get("components"), _is_module_parent(c, in_part)))
+        elif isinstance(c.get("components"), list):
+            out.append(dict(c, components=_flat_parts(c.get("components"), False)))
+        else:
+            out.append(c)
+    return out
+
+
+def _every_package(data):
+    """Every package of a document at any depth, once by bom-ref: the set the
+    license-conflict and malicious totals count (sp_every_package in
+    docker/lib/source-project.jq, which the risk report and --fail-on read).
+    A source project or module is replaced by what it holds; a merge's layer
+    root stays, with its verdicts. The scanned artifact and an AI usage item
+    are left out, what the artifact holds is counted, and a file a component
+    delivers is kept. The document's own component, when it is listed as a row
+    (_is_root_row), comes first with what it holds; a top-level component under
+    one of their bom-refs is left out, what it holds is still read."""
+    data = _as_dict(data)
+    root = _as_dict(_as_dict(data.get("metadata")).get("component"))
+    ro = [root] if _is_root_row(root) else []
+    taken = set()
+    stack = list(ro)
+    while stack:
+        c = stack.pop()
+        if isinstance(c.get("bom-ref"), str):
+            taken.add(c["bom-ref"])
+        stack.extend(_dicts(c.get("components")))
+
+    def lift(comps):
+        out = []
+        for c in _dicts(comps):
+            if isinstance(c.get("bom-ref"), str) and c["bom-ref"] in taken:
+                out.extend(lift(c.get("components")))
+            else:
+                out.append(c)
+        return out
+
+    top = ro + lift(_flat_parts(data.get("components")))
+    return [c for c in _every_component(top) if not (_is_scan_target(c) or _is_ai_usage(c))]
+
+
 def _listed_below(c):
     """The components nested in c that are listed on their own
     (_is_nested_listed), in document order: its direct ones, and the ones
@@ -3863,6 +3989,18 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # the long one.
     if len(comps) > MAX_COMPONENT_ROWS:
         comps = _rows_first(comps, risk_by_purl, risk_by_nv)
+    dup_files = _dropped_duplicate_files(data)
+    # Rows that share a bom-ref (a merge can list one twice): the first names them.
+    dup_used = set()
+    # A file a row already holds directly (a copy a layer root was flattened to)
+    # is named there, not again on the row of the copy that was left out.
+    held = set()
+    stack = [k for r in comps for k in _dicts(r.get("components"))]
+    while stack:
+        k = stack.pop()
+        if not _is_nested_listed(k) and isinstance(k.get("bom-ref"), str):
+            held.add(k["bom-ref"])
+        stack.extend(_dicts(k.get("components")))
     for c in comps[:max_rows]:
         props = _dicts(c.get("properties"))
         vendored = any(
@@ -4000,7 +4138,12 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
                 row["maliciousSource"] = mal_src
         # Flagged packages nested in this one, which have no row of their own:
         # named here as name@version, the label evaluate-gate.sh gives them.
-        nested_mal = _nested_malicious(c)
+        dup_here = None
+        if isinstance(c.get("bom-ref"), str) and c["bom-ref"] not in dup_used:
+            dup_used.add(c["bom-ref"])
+            dup_here = [n for n in dup_files.get(c["bom-ref"], [])
+                        if not (isinstance(n.get("bom-ref"), str) and n["bom-ref"] in held)]
+        nested_mal = _with_dropped_files(_nested_malicious(c), dup_here, _is_malicious)
         if nested_mal:
             row["nestedMalicious"] = [
                 (n.get("name") if isinstance(n.get("name"), str) and n.get("name") else "?")
@@ -4027,6 +4170,12 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         # each with the fields the conflict list shows and filters by (name,
         # version, group, licenses, licenseReview) and its verdict and reason.
         nested_conf = _nested_license_conflicts(c)
+        for n in _with_dropped_files([], dup_here,
+                                     lambda x: _license_conflict(x) in ("incompatible", "conditional"),
+                                     [k[0] for k in nested_conf]):
+            nested_conf.append((n, _license_conflict(n), next(
+                (p.get("value") for p in _dicts(n.get("properties"))
+                 if p.get("name") == "bomlens:licenseConflict:why" and isinstance(p.get("value"), str)), "")))
         if nested_conf:
             entries = []
             for n, verdict, why in nested_conf[:MAX_NESTED_LICENSE_CONFLICT]:
@@ -4419,7 +4568,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         conflict_counts = {"incompatible": 0, "conditional": 0, "unknown": 0, "compatible": 0}
         # Nested components count too, as normalize-sbom.sh stamps them and
         # evaluate-gate.sh counts them, once by bom-ref (_every_component).
-        for c in _every_component(comps):
+        for c in _every_package(data):
             v = next(
                 (
                     p.get("value")
@@ -4437,9 +4586,12 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # the snapshot may simply not have been bundled.
     # Nested components count too, as evaluate-gate.sh counts them, once by
     # bom-ref (_every_component).
-    malicious_count = sum(1 for c in _every_component(comps) if _is_malicious(c))
+    malicious_count = sum(1 for c in _every_package(data) if _is_malicious(c))
     if malicious_count:
         summary["maliciousCount"] = malicious_count
+    layer_findings = _layer_root_findings(data)
+    if layer_findings:
+        summary["layerRootFindings"] = layer_findings
     if assessed_models:
         summary["assessCounts"] = assess_counts
     # What the scanned code calls or configures in the way of AI (models,
