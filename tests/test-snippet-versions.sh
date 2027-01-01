@@ -194,12 +194,17 @@ c="$(jq -c '.components[0] | [has("version"), has("cpe"), (.properties[] | selec
 # a person names one of the tied releases: the version, the cpe and the purl version follow it
 jq 'map_values(map(.purl = ["pkg:github/acme/tielib@1.0"]))' "$TMP/whole-tielib.json" > "$TMP/whole-tiepurl.json"
 run "$TMP/tietree" "$TMP/whole-tiepurl.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
-c="$(jq -c '.components[0] | [.purl, has("cpe"), has("_tie")]' "$TMP/whole-out.json")"
+c="$(jq -c '.components[0] | [.purl, has("cpe")]' "$TMP/whole-out.json")"
 echo '[{"component":"pkg:github/acme/tielib@1.0","decision":"version","version":"2.0","reason":"release notes","reviewer":"r"}]' > "$TMP/tie-decisions.json"
 run "$TMP/tietree" "$TMP/whole-tiepurl.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3" SCANOSS_DECISIONS="$TMP/tie-decisions.json"
-c="$c$(jq -c '.components[0] | [.version, .purl, .cpe, has("_tie")]' "$TMP/whole-out.json")"
-[ "$c" = '["pkg:github/acme/tielib",false,false]["2.0","pkg:github/acme/tielib@2.0","cpe:2.3:a:acme:tielib:2.0:*:*:*:*:*:*:*",false]' ] \
+c="$c$(jq -c '.components[0] | [.version, .purl, .cpe]' "$TMP/whole-out.json")"
+[ "$c" = '["pkg:github/acme/tielib",false]["2.0","pkg:github/acme/tielib@2.0","cpe:2.3:a:acme:tielib:2.0:*:*:*:*:*:*:*"]' ] \
     && pass "a tie settled in review gets the cpe and the purl version of the named release" || fail "tie decision" "$c $(cat "$TMP/run.log")"
+# the same decision applied to the finished SBOM
+run "$TMP/tietree" "$TMP/whole-tiepurl.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
+python3 "$LIB/snippet-review.py" apply-bom "$TMP/whole-out.json" "$TMP/whole-tiepurl.json" "$TMP/tie-decisions.json" --out "$TMP/tie-bom.json" > "$TMP/run.log" 2>&1
+c="$(jq -c '.components[0] | [.version, .purl, .cpe]' "$TMP/tie-bom.json")"
+[ "$c" = '["2.0","pkg:github/acme/tielib@2.0","cpe:2.3:a:acme:tielib:2.0:*:*:*:*:*:*:*"]' ] && pass "and so does one settled on the finished SBOM" || fail "tie decision on the SBOM" "$c $(cat "$TMP/run.log")"
 jq 'map_values(map(.cpe = ["cpe:/a:acme:uniqlib:1.0"]))' "$TMP/whole-uniqlib.json" > "$TMP/whole-cpe22.json"
 run "$TMP/uniqtree" "$TMP/whole-cpe22.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
 [ "$(jq -r '.components[0].cpe' "$TMP/whole-out.json")" = "cpe:/a:acme:uniqlib:2.0" ] && pass "a cpe in the older form follows the chosen version" || fail "cpe 2.2" "$(cat "$TMP/whole-out.json")"
