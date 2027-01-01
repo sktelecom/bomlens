@@ -81,17 +81,30 @@ fi
 echo "[INFO] capturing ${#RUNS[@]} run(s) from $SRC"
 
 SERVER_LOG="$(mktemp)"
-# The state folder where bomlens.sh records the scan mode of each SBOM it
-# writes (record_run_mode), so the runs it wrote are read as those scans and
-# not as received SBOMs. Set BOMLENS_STATE_DIR to read another one.
+# The records of the scan mode of each SBOM (run-records/<digest>.json), so
+# the runs are read as the scans they were and not as received SBOMs. They
+# come from the state folder where bomlens.sh writes them (record_run_mode;
+# set BOMLENS_STATE_DIR to read another one) and from <scan-output-dir>/.run-records,
+# where a CI job that scanned elsewhere puts the records of its runs
+# (demo-firmware-capture.yml). The server reads a copy of them, with the
+# adoption marker already there, so it adopts nothing and writes nothing
+# into the real state folder.
 STATE_DIR="${BOMLENS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/scan-guard}"
-BOMLENS_STATE_DIR="$STATE_DIR" SBOM_OUTPUT_DIR="$SRC" UI_PORT="$PORT" python3 "$ROOT/docker/web/server.py" \
+CAPTURE_STATE="$(mktemp -d)"
+mkdir -p "$CAPTURE_STATE/run-records"
+for _rd in "$STATE_DIR/run-records" "$SRC/.run-records"; do
+    [ -d "$_rd" ] || continue
+    find "$_rd" -maxdepth 1 -type f -name '*.json' -exec cp {} "$CAPTURE_STATE/run-records/" \;
+done
+: > "$CAPTURE_STATE/run-records/.adopted"
+BOMLENS_STATE_DIR="$CAPTURE_STATE" SBOM_OUTPUT_DIR="$SRC" UI_PORT="$PORT" python3 "$ROOT/docker/web/server.py" \
     >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 cleanup() {
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
     rm -f "$SERVER_LOG"
+    rm -rf "$CAPTURE_STATE"
 }
 trap cleanup EXIT
 
@@ -122,6 +135,18 @@ fetch() { # fetch <path> <dest-file>
 }
 
 fetch "/scans" "$DEST/scans.json"
+# A run with no record would be published as a received SBOM, with its
+# project and layer groups undone. Stop rather than publish that, unless asked.
+received="$(python3 -c '
+import json, sys
+print(" ".join(r["id"] for r in json.load(open(sys.argv[1])) if r.get("modeRecorded") is False))
+' "$DEST/scans.json")"
+if [ -n "$received" ] && [ "${DEMO_ALLOW_RECEIVED:-}" != "1" ]; then
+    echo "[ERROR] no scan mode is recorded for these runs, so they would open as received SBOMs: $received" >&2
+    echo "        Capture on the machine that scanned them, copy their records into $SRC/.run-records," >&2
+    echo "        or set DEMO_ALLOW_RECEIVED=1 to publish them as received." >&2
+    exit 1
+fi
 
 # Capabilities decide which input types and options the scan form offers. The
 # demo shows that form so a visitor can see the range of inputs BomLens takes,

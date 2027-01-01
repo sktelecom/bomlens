@@ -186,9 +186,15 @@ jobs:
           set -euo pipefail
           bom="out/${FW_ID}_${FW_VER}/${FW_ID}_${FW_VER}_bom.json"
           test -f "$bom" || { echo "::error::firmware SBOM not found: $bom"; exit 1; }
+          # bomlens.sh recorded the scan mode under the SBOM's digest; the
+          # rewritten file gets the same record, or it would open as received.
+          records="${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/scan-guard/run-records"
+          before="$(sha256sum "$bom" | cut -d' ' -f1)"
+          test -f "$records/$before.json" || { echo "::error::no scan mode recorded for $bom"; exit 1; }
           jq '.metadata.component.name = "Raspberry Pi OS Lite (arm64)"' "$bom" > "$bom.tmp"
           mv "$bom.tmp" "$bom"
           jq -e '.metadata.component.name == "Raspberry Pi OS Lite (arm64)"' "$bom" >/dev/null
+          cp "$records/$before.json" "$records/$(sha256sum "$bom" | cut -d' ' -f1).json"
 
       # 캡처는 실제 server.py 를 띄워 그 응답을 저장한다. 데모가 읽는 모양이
       # 서버의 모양과 어긋날 수 없도록, 손으로 쓰지 않고 서버에게 물어서 받는다.
