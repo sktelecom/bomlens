@@ -158,10 +158,10 @@ GUARD_GIT_TIMEOUT=60
 guard_git() {  # guard_git ARGS: git on the scanned tree, bounded in time
     if command -v timeout >/dev/null 2>&1; then
         timeout "$GUARD_GIT_TIMEOUT" git -c safe.directory='*' -c core.quotePath=false \
-            -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+            -c core.fsmonitor=false -c core.untrackedCache=false -c core.hooksPath=/dev/null "$@"
     else
         git -c safe.directory='*' -c core.quotePath=false \
-            -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+            -c core.fsmonitor=false -c core.untrackedCache=false -c core.hooksPath=/dev/null "$@"
     fi
 }
 # guard_git_list FILE untracked|ignored|tracked [FILE...]: the paths of the
@@ -364,7 +364,7 @@ guard_snapshot() {
     # is not a git work tree or git cannot list it in time.
     rm -f "$GUARD_DIR/git.before" "$GUARD_DIR/git.out" 2>/dev/null
     if [ "$GUARD_NAMES_VERSION" -ge 6 ] && command -v git >/dev/null 2>&1 \
-       && [ "$(git -c safe.directory='*' rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+       && [ "$(git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
         if guard_git_list "$GUARD_DIR/git.before" tracked untracked ignored; then
             printf '%s\n' "$OUT" > "$GUARD_DIR/git.out" 2>/dev/null
         else
@@ -387,7 +387,8 @@ guard_snapshot() {
 # safe.directory: the tree is often owned by another uid than this container's.
 guard_git_tracked() {
     [ "${_g_git:-0}" = 1 ] || return 1
-    git -c safe.directory='*' ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+    git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null \
+        ls-files --error-unmatch -- "$1" >/dev/null 2>&1
 }
 
 # Idempotent: clears GUARD_DIR first, so the explicit call and the trap that
@@ -409,7 +410,7 @@ guard_restore() {
     fi
     _g_git=0
     if command -v git >/dev/null 2>&1 \
-       && [ "$(git -c safe.directory='*' rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
+       && [ "$(git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ]; then
         _g_git=1
     fi
     _rst=0; _del=0

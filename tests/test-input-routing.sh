@@ -1462,5 +1462,29 @@ for bad in "/abs" "../x" "a/../b" "." "a*" 'a\b'; do
 done
 
 echo
+echo "== git on a scanned tree runs without its fsmonitor and hooks =="
+# A scanned tree's own .git/config could name an fsmonitor command or a hooks
+# folder; every git call the scanner makes on such a tree turns both off.
+if python3 - "$ROOT_DIR" <<'PY'
+import glob, os, re, sys
+root = sys.argv[1]
+files = [os.path.join(root, "docker", "entrypoint.sh")] + sorted(glob.glob(os.path.join(root, "docker", "lib", "*.sh")))
+bad, seen = [], 0
+for f in files:
+    text = open(f, encoding="utf-8").read().replace("\\\n", " ")
+    for m in re.finditer(r"\bgit -c safe\.directory=\S+(?:\s+-c \S+)*", text):
+        seen += 1
+        call = m.group(0)
+        if "core.fsmonitor=false" not in call or "core.hooksPath=/dev/null" not in call:
+            bad.append("%s: %s" % (os.path.relpath(f, root), " ".join(call.split())))
+assert seen >= 4, seen
+assert not bad, "\n".join(bad)
+PY
+then
+    pass "every git call on a scanned tree sets core.fsmonitor=false and core.hooksPath=/dev/null"
+else
+    fail "a git call on a scanned tree leaves fsmonitor or hooks on"
+fi
+
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
