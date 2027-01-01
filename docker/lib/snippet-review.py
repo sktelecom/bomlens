@@ -1154,11 +1154,21 @@ def apply_to_bom(bom, raw, done):
 def set_version(comp, version):
     """Correct the version everywhere a vulnerability match reads it: the field, the CPE and the purl."""
     comp["version"] = version
+    props = {p.get("name"): p.get("value") for p in comp.get("properties") or []}
+    if "bomlens:versionCandidates" in props:      # several releases fitted, so identify-vendored.sh left these out
+        if not comp.get("cpe") and props.get("bomlens:scanoss:cpe"):
+            comp["cpe"] = props["bomlens:scanoss:cpe"]
+        engine_purl = str(props.get("bomlens:scanoss:purl") or "")
+        if re.sub(r"^([^?#]*)@[^@/?#]*", r"\1", engine_purl) == comp.get("purl"):
+            comp["purl"] = engine_purl
     cpe = str(comp.get("cpe") or "")
     parts = re.split(r"(?<!\\):", cpe)
     if len(parts) > 5 and parts[:2] == ["cpe", "2.3"]:
         parts[5] = re.sub(r"([^A-Za-z0-9._-])", r"\\\1", version)
         comp["cpe"] = ":".join(parts)
+    elif re.match(r"cpe:/[^:]*:[^:]*:[^:]*", cpe):
+        old = cpe.split(":")
+        comp["cpe"] = ":".join(old[:4] + [urllib.parse.quote(version, safe=".-_~")] + old[5:])
     purl = str(comp.get("purl") or "")
     m = re.match(r"^([^?#]*)@[^@/?#]*([?#].*)?$", purl)
     if m:

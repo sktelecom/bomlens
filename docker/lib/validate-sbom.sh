@@ -694,9 +694,9 @@ cdx_checks() {
     # and the regulatory baselines under this row (BSI 5.2.4, NTIA) accept either.
     # A Yocto image is the case in point: bitbake writes CPEs, never PURLs.
     # The CPE sits in .cpe, or, when syft kept several, in syft:cpe23 properties
-    # (a value that starts with cpe:).
+    # (a value that starts with cpe:). bomlens:scanoss:cpe names a release that was not confirmed.
     | ([ \$pkg[] | select((.purl==null) and (((.cpe // \"\") != \"\")
-         or any((.properties // [])[]?; ((.name // \"\") | test(\"cpe\"; \"i\")) and ((.value // \"\") | tostring | startswith(\"cpe:\"))))) ] | length) as \$cpe_only
+         or any((.properties // [])[]?; ((.name // \"\") | test(\"cpe\"; \"i\")) and (.name != \"bomlens:scanoss:cpe\") and ((.value // \"\") | tostring | startswith(\"cpe:\"))))) ] | length) as \$cpe_only
     # File components carry no purl, so their identifier is the hash the scanner
     # computed over the file itself. The CISA 2026 minimum elements accept an
     # intrinsic identifier in that role alongside PURL and CPE, so this is what

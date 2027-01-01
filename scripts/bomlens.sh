@@ -1666,7 +1666,7 @@ if [ "$UI_MODE" = "true" ]; then
     # starts see the same file through --volumes-from.
     UI_CA_FLAGS=()
     [ -z "$EXTRA_CA_HOST" ] || UI_CA_FLAGS=(--mount "$(extra_ca_mount_arg)" -e "BOMLENS_EXTRA_CA_CERTS=$EXTRA_CA_TARGET")
-    # SCANOSS_VERSION_INDEX: the line index partial matches are looked up in.
+    # SCANOSS_VERSION_INDEX: the line index the releases of matched files are looked up in.
     UI_INDEX_FLAGS=()
     if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
         [ -f "$SCANOSS_VERSION_INDEX" ] || { log_error "SCANOSS_VERSION_INDEX: file not found: $SCANOSS_VERSION_INDEX"; exit 1; }

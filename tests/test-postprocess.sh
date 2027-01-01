@@ -5953,7 +5953,7 @@ cat > "$WORK/cpe-prop.cdx.json" <<'CPEOF'
  "components":[
    {"type":"library","name":"p","version":"1","properties":[{"name":"syft:cpe23","value":"cpe:2.3:a:v:p:1:*:*:*:*:*:*:*"}]},
    {"type":"library","name":"q","version":"1","cpe":"cpe:2.3:a:v:q:1:*:*:*:*:*:*:*"},
-   {"type":"library","name":"r","version":"1"}]}
+   {"type":"library","name":"r","properties":[{"name":"bomlens:scanoss:cpe","value":"cpe:2.3:a:v:r:1:*:*:*:*:*:*:*"}]}]}
 CPEOF
 bash "$LIB/validate-sbom.sh" "$WORK/cpe-prop.cdx.json" "$WORK/cpeprop" "supplier" >/dev/null 2>&1
 case "$(jq -r '.checks[] | select(.id=="purl") | .detail' "$WORK/cpeprop_conformance.json" 2>/dev/null)" in

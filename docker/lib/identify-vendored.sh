@@ -247,7 +247,20 @@ fi
 MIN_FILES="${SCANOSS_MIN_FILES:-2}"
 case "$MIN_FILES" in ''|*[!0-9]*) MIN_FILES=2 ;; esac
 COMPS_FILE="$WORK/comps.json"
-jq -c --argjson minfiles "$MIN_FILES" '
+# Files copied whole: the engine names an early release that holds each file, so with a line index the
+# version is the release that holds the most of a component's matched files (snippet-versions.py components).
+# A component the index cannot tell about is not listed and keeps the engine's version.
+FILE_VERSIONS="$WORK/file-versions.json"
+echo '{}' > "$FILE_VERSIONS"
+if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
+    if python3 "$SCRIPT_DIR/snippet-versions.py" components "$SCANOSS_VERSION_INDEX" "$RAW" "$SRC" > "$WORK/file-versions.out" 2>/dev/null \
+            && jq -e 'type=="object"' "$WORK/file-versions.out" >/dev/null 2>&1; then
+        mv "$WORK/file-versions.out" "$FILE_VERSIONS"
+    else
+        echo "[vendored] WARN: could not read $SCANOSS_VERSION_INDEX; versions are as the engine gave them." >&2
+    fi
+fi
+jq -c --argjson minfiles "$MIN_FILES" --slurpfile fileversions "$FILE_VERSIONS" '
     [ to_entries[]
       | .key as $file
       | .value[]?
@@ -272,11 +285,34 @@ jq -c --argjson minfiles "$MIN_FILES" '
         | ($g | map(.purl) | map(select(. != null))) as $purls
         | (if ($purls | length) > 0 then ($purls | group_by(.) | max_by(length) | .[0]) else null end) as $purl
         | (if ($vers | length) > 0 then ($vers | group_by(.) | max_by(length) | .[0]) else "" end) as $ver
+        # The releases the line index says hold the most of the files: one is the version, several are listed
+        # as candidates with no version (and no cpe or purl version), as in the source match review. The engine
+        # values stay in bomlens:scanoss:*, which snippet-review.py reads when a person names the release.
+        | ($g[0].name) as $cname
+        | ( ($fileversions[0][($cname | ascii_downcase)].versions // [])
+            | map(if type == "string" then (ltrimstr($cname + "-") | ltrimstr($cname + "_") | sub("^[vV](?=[0-9])"; "")) else "" end)
+            | reduce .[] as $v ([]; if index([$v]) then . else . + [$v] end) ) as $held
+        | (if ($held | length) > 0 and all($held[]; . != "" and (contains(",") | not)) then $held else null end) as $fix
+        | (if $fix != null and ($fix | length) == 1 then $fix[0] else null end) as $only
+        | (if $fix != null and ($fix | length) > 1 then ($fix | join(",")) else null end) as $cands
+        | (if $fix == null or ($purl | type) != "string" then $purl
+           else $purl | sub("^(?<head>[^?#]*)@[^@/?#]*(?<rest>[?#].*)?$"; .head + (if $only != null then "@" + ($only | @uri | gsub("%2B"; "+")) else "" end) + (.rest // ""))
+           end) as $outpurl
+        | ($g | map(.cpe) | map(select(. != null)) | (.[0] // null)) as $enginecpe
+        | $enginecpe as $cpe
+        | (if $fix == null or ($cpe | type) != "string" then $cpe
+           elif $only == null then null
+           elif ($cpe | test("^cpe:/"))
+           then ($cpe | sub("^(?<head>cpe:/[^:]*:[^:]*:[^:]*)(?::[^:]*)?(?<rest>:.*)?$"; .head + ":" + ($only | @uri) + (.rest // "")))
+           elif ($cpe | test("^cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:"))
+           then ($cpe | sub("^(?<head>cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:)(?:\\\\.|[^:\\\\])*";
+                            .head + ($only | gsub("(?<c>[^A-Za-z0-9._-])"; "\\" + .c))))
+           else null end) as $cpe
         | { type: "library",
             name: ($g[0].name),
-            version: $ver,
-            purl: $purl,
-            cpe: ($g | map(.cpe) | map(select(. != null)) | (.[0] // null)),
+            version: (if $only != null then $only elif $fix != null then "" else $ver end),
+            purl: $outpurl,
+            cpe: $cpe,
             licenses: ( [ $g[].licenses[]? ] | map(select(. != null and . != ""))
                         | unique | map({ license: { name: . } }) ),
             properties: ( [
@@ -284,7 +320,9 @@ jq -c --argjson minfiles "$MIN_FILES" '
                 { name: "bomlens:identifiedBy",  value: "scanoss" },
                 { name: "bomlens:scanoss:files", value: ($files | tostring) },
                 { name: "bomlens:scanoss:match", value: ($g[0].matched) },
-                { name: "bomlens:scanoss:purl",  value: ($purl // "") }
+                { name: "bomlens:scanoss:purl",  value: ($purl // "") },
+                { name: "bomlens:scanoss:cpe",   value: (if $cands != null and ($enginecpe | type) == "string" then $enginecpe else "" end) },
+                { name: "bomlens:versionCandidates", value: ($cands // "") }
               ] | map(select((.value // "") != "")) )
           }
         | with_entries(select(.value != null and .value != "" and .value != []))

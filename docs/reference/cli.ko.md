@@ -125,7 +125,7 @@ BomLens의 전체 옵션과 분석 모드, CI/CD 통합 방법, 트러블슈팅�
 | `SCANOSS_API_KEY` | — | `SCANOSS_API_URL`이 요구하는 경우의 자격 증명. 이 값만 지정하면 SCANOSS 상용 서비스를 쓴다 |
 | `SCANOSS_MIN_FILES` | `2` | 라이브러리를 보고하기 위해 매칭돼야 하는 최소 파일 수. 단발성 다운스트림 포크 노이즈를 거른다. `1`로 두면 단일 파일 매칭도 모두 유지 |
 | `SCANOSS_SNIPPETS` | — | `true`이면 `--identify-vendored`가 부분 일치도 요청합니다. 이때 줄 단위 지문이 서버로 전송됩니다 |
-| `SCANOSS_VERSION_INDEX` | — | 부분 일치에 맞는 릴리스를 알려 주는 줄 색인(`snippet-versions.py build`) |
+| `SCANOSS_VERSION_INDEX` | — | 파일 전체 일치의 버전을 정하고 부분 일치에 맞는 릴리스를 알려 주는 줄 색인(`snippet-versions.py build`) |
 | `SCANOSS_RAW_OUT` | — | 검토 화면에 쓸 원시 일치 결과를 저장할 파일 |
 | `SCANOSS_DECISIONS` | — | 검토 화면에서 받은 판정 파일. 결과에 적용합니다 |
 | `BOMLENS_REVIEW_BUNDLE` | — | `snippet-review.py page`가 오프라인 검토 페이지에 넣는 스크립트와 스타일시트(`review.js`, `review.css`)가 든 폴더. 이 파일들이 든 스캐너 이미지 밖에서 실행할 때만 필요합니다. 저장소에서 `docker/web/frontend`의 `npm run build`로 만든 결과는 이 값 없이도 찾고, 값을 지정했는데 파일이 모자라면 오류로 처리합니다 |

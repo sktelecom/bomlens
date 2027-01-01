@@ -125,7 +125,7 @@ Environment variables adjust the behavior.
 | `SCANOSS_API_KEY` | — | Credential for `SCANOSS_API_URL`, if the endpoint requires one. Alone, it selects the SCANOSS commercial service |
 | `SCANOSS_MIN_FILES` | `2` | Minimum number of files that must match a library before it is reported, to drop one-off downstream-fork noise. Set `1` to keep every single-file match |
 | `SCANOSS_SNIPPETS` | — | `true` also asks `--identify-vendored` for partial matches; line fingerprints are then sent to the endpoint |
-| `SCANOSS_VERSION_INDEX` | — | Line index (`snippet-versions.py build`) that lists the releases a partial match fits |
+| `SCANOSS_VERSION_INDEX` | — | Line index (`snippet-versions.py build`) that sets the version of a whole-file match and lists the releases a partial match fits |
 | `SCANOSS_RAW_OUT` | — | File to keep the raw match result in, for the review page |
 | `SCANOSS_DECISIONS` | — | Decisions file from the review page, applied to the result |
 | `BOMLENS_REVIEW_BUNDLE` | — | Folder holding `review.js` and `review.css`, the script and stylesheet `snippet-review.py page` writes into the offline review page. Needed only outside the scanner image, which carries them. A checkout's build (`npm run build` in `docker/web/frontend`) is found without it; a value that is set but lacks a file is an error |
