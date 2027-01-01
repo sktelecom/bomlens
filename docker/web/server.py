@@ -1964,6 +1964,21 @@ def _nested_ai_components(roots):
     return found
 
 
+def _is_root_row(root):
+    """Whether the document's own component is listed and counted as one of its
+    components: a model (a spec-shaped AI SBOM names the model there and lists
+    only its datasets under components[]) or a dataset a collector marked (a
+    dataset scan describes that one item). Every other root is the scanned
+    project itself. An AI usage item is never a component. Read the same by
+    sbom_summary, list_scans and _diag_sbom_facts."""
+    root = _as_dict(root)
+    if _is_ai_usage(root):
+        return False
+    return root.get("type") == "machine-learning-model" or (
+        root.get("type") == "data" and _is_collected_dataset(root)
+    )
+
+
 def _without_ref(comps, ref):
     """comps without the components whose bom-ref is ref (all of them when ref
     is not a bom-ref)."""
@@ -3801,7 +3816,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # (metadata.component) and lists only its datasets under components[]. Such a
     # model would otherwise be missing from every model-driven view — the Models
     # section, the risk-verdict tile, the AI-scan detection — because all of them
-    # read this list. Only a machine-learning-model root is folded in: for every
+    # read this list. Only such a root is folded in (_is_root_row): for every
     # other scan the root is the scanned project itself, which is not one of its
     # own components and must stay out of the count.
     _root = _as_dict(_as_dict(data.get("metadata")).get("component"))
@@ -3809,13 +3824,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # document, components[] is empty, and without folding it in the scan reports
     # nothing at all. It qualifies on the marker the dataset collectors stamp, so
     # an ordinary SBOM that happens to carry a `data` root is not swept in.
-    _root_collected = any(
-        _as_dict(p).get("name") == "bomlens:dataset:collectedBy"
-        for p in _as_list(_root.get("properties"))
-    )
-    if _root.get("type") == "machine-learning-model" or (
-        _root.get("type") == "data" and _root_collected
-    ):
+    if _is_root_row(_root):
         # One row per bom-ref, the root first (sp_every_with_root in
         # docker/lib/source-project.jq, which the AI profile and the risk
         # report count with): a top-level copy under the root's bom-ref is not
@@ -5484,12 +5493,13 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # and lists only its datasets under components[]. Reading that array
         # alone, this list would neither recognise the scan as an AI one nor
         # count the model, and would disagree with the count sbom_summary shows
-        # on the scan's own page. Fold a machine-learning-model root in, by the
-        # same rule as sbom_summary: every other root is the scanned project
-        # itself, which is not one of its own components and stays out. The
-        # root comes first, once by bom-ref, and what it holds is listed after
-        # it, as sbom_summary lists them.
-        if meta.get("type") == "machine-learning-model" and not _is_ai_usage(meta):
+        # on the scan's own page. Fold a model root, or a dataset root a
+        # collector marked, in by the same rule as sbom_summary (_is_root_row):
+        # every other root is the scanned project itself, which is not one of
+        # its own components and stays out. The root comes first, once by
+        # bom-ref, and what it holds is listed after it, as sbom_summary lists
+        # them.
+        if _is_root_row(meta):
             comps = [meta] + _without_ref(comps, meta.get("bom-ref"))
         # Nested models and datasets are counted as sbom_summary counts them.
         comps = _packages_with_nested_ai(data, comps)
@@ -5801,8 +5811,8 @@ def _diag_sbom_facts(run_id):
     top = _dicts(_as_dict(data).get("components"))
     meta = _as_dict(data.get("metadata"))
     root = _as_dict(meta.get("component"))
-    if root.get("type") == "machine-learning-model" and not _is_ai_usage(root):
-        # The root model first, once by bom-ref, as sbom_summary lists it.
+    if _is_root_row(root):
+        # The root first, once by bom-ref, as sbom_summary lists it.
         comps = _source_packages([root] + _without_ref(top, root.get("bom-ref")))
     else:
         comps = _source_packages(top)

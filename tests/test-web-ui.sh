@@ -4826,6 +4826,25 @@ row = next(r for r in server.list_scans() if r["id"] == "nestrn_1.0")
 assert d["components"] == 3 and row["components"] == 3 and server._diag_sbom_facts("nestrn_1.0")[0] == 3, (d["components"], row)
 assert row["project"] == "acme/m" and row["isAiScan"] is True, row
 os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrn_1.0_bom.json"))
+# A dataset root a collector marked, holding a library, with a
+# top-level copy under its bom-ref: the root once, first, then what it holds,
+# the same count in the summary, the Recent list and the diagnostics. A data
+# root with no collector mark is the scanned item itself and is not counted.
+dsr = {"bomFormat": "CycloneDX",
+       "metadata": {"component": {"bom-ref": "ds", "name": "org/ds", "version": "1", "type": "data",
+                                  "properties": [{"name": "bomlens:dataset:collectedBy", "value": "hf"}],
+                                  "components": [{"bom-ref": "lib", "name": "lib", "version": "1", "type": "library"}]}},
+       "components": [{"bom-ref": "ds", "name": "org/ds", "version": "1", "type": "data",
+                       "properties": [{"name": "bomlens:dataset:collectedBy", "value": "hf"}]},
+                      {"bom-ref": "p", "name": "p", "version": "1", "type": "library"}]}
+for rid, doc, want in (("nestdr_1.0", dsr, 3),
+                       ("nestdu_1.0", {**dsr, "metadata": {"component": {"bom-ref": "ds", "name": "org/ds", "type": "data"}}}, 2)):
+    json.dump(doc, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], rid + "_bom.json"), "w"))
+    got = (server.sbom_summary(rid)["components"],
+           next(r for r in server.list_scans() if r["id"] == rid)["components"],
+           server._diag_sbom_facts(rid)[0])
+    assert got == (want, want, want), (rid, got)
+    os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], rid + "_bom.json"))
 ld["components"][0]["components"] = [dict(ld["components"][1])]
 ld["components"][0]["properties"] = [{"name": "bomlens:layerRoot", "value": "true"}]
 json.dump(ld, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestld_1.0_bom.json"), "w"))
