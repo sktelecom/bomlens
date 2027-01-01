@@ -4,13 +4,17 @@
 # Licensed under the Apache License, Version 2.0.
 """Identify open-source components in the binaries of a root filesystem from a binary knowledge base.
 
-Usage: identify-binary-kb.py <rootfs> [kb.sqlite3 | kb-directory [more-tree]] > components.json
+Usage: identify-binary-kb.py <rootfs> [kb.sqlite3 | kb-directory [more-tree [<tree> <label>]...]] > components.json
 
 With `more-tree` (the whole extraction of a firmware image), the rootfs is read first and then
 everything else under that tree: an image can carry a second system tree, a container store or a
 driver archive beside the rootfs, and a component linked into a program there has no other record.
 A file is reported by its path inside its tree; when another tree already holds other content at that
 path, by its path inside `more-tree`.
+
+Each `<tree> <label>` pair after `more-tree` is read last, as if the tree sat at `<label>` inside
+`more-tree`: scan-firmware.sh moves a container store out of a root filesystem to read it on its
+own, and its files are named by the place the store had in the extraction.
 
 The knowledge base is built from the sources of each release (see binarykb.py), so this finds
 components that left no version string and no package record behind: a library linked into a
@@ -49,14 +53,28 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import binarykb  # noqa: E402
 
-def walk(root, more):
+def walk(root, more, extra=()):
     """(path, path inside its tree, path inside `more` or None for a file of root) of every file under
-    root, then of every file under more outside root.
+    root, then of every file under more outside root, then of every file of each (tree, label) in
+    extra, named as if the tree sat at label inside more.
 
     The order decides which files fall under the cap, so the rootfs comes first."""
     skip = os.path.realpath(root)
     if more and os.path.realpath(more) == skip:
         more = None   # the rootfs is the whole extraction: there is nothing else to read
+    yield from _walk_tops(root, more, skip)
+    for tree, label in extra:
+        label = label.strip("/")
+        for dirpath, dirnames, filenames in os.walk(tree):
+            dirnames.sort()
+            for fn in sorted(filenames):
+                p = os.path.join(dirpath, fn)
+                full = os.path.relpath(p, tree)
+                full = label + "/" + full if label else full
+                yield p, MARKER.sub("", full, count=1), full
+
+
+def _walk_tops(root, more, skip):
     for top in (root, more):
         if not top:
             continue
@@ -219,6 +237,8 @@ def main():
         return 2
     root = sys.argv[1]
     more = sys.argv[3] if len(sys.argv) > 3 and os.path.isdir(sys.argv[3]) else None
+    pairs = sys.argv[4:]
+    extra = [(pairs[i], pairs[i + 1]) for i in range(0, len(pairs) - 1, 2) if os.path.isdir(pairs[i])]
     db_path = locate(sys.argv[2] if len(sys.argv) > 2 else os.environ.get("FW_BINARY_KB", ""))
     if not db_path or not os.path.isdir(root):
         print("[]")
@@ -249,7 +269,7 @@ def main():
     # Where the rootfs sits below its extraction directory. The twin directory holds it at the same place.
     below = MARKER.sub("", os.path.relpath(os.path.abspath(root), os.path.abspath(more)), count=1) if more else "."
     prefix = "" if below.startswith(".") else below + "/"
-    for p, rel, full in walk(root, more):
+    for p, rel, full in walk(root, more, extra):
         if os.path.islink(p) or not os.path.isfile(p):
             continue
         try:
