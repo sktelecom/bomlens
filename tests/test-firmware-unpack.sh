@@ -2928,7 +2928,8 @@ else
     # shellcheck disable=SC2034
     EXTRACT="$TL/extract"
     img="$EXTRACT/fw.bin_extract/rootfs.img"
-    mkdir -p "$EXTRACT/fw.bin_extract" "$TL/outside/0-100.squashfs_v4_le_extract/etc" "$EXTRACT/elsewhere/etc"
+    mkdir -p "$EXTRACT/fw.bin_extract" "$TL/outside/0-100.squashfs_v4_le_extract/etc" "$EXTRACT/elsewhere/etc" \
+        "$EXTRACT/inner/0-100.squashfs_v4_le_extract/etc"
     : > "$img"; mkdir -p "$img.extracted/etc" "$img.extracted/usr/bin"
     : > "$img.extracted/etc/passwd"; : > "$img.extracted/usr/bin/x"
     # shellcheck disable=SC2034
@@ -2939,14 +2940,16 @@ else
             link-outside) ln -s "$TL/outside" "${img}_extract" ;;
             link-inside)  ln -s "$EXTRACT/elsewhere" "${img}_extract" ;;
             dangling)     ln -s "$TL/nowhere" "${img}_extract" ;;
-            via-link)     ln -s "$TL/outside" "${img}_extract" ;;
+            via-link)     ln -s "$EXTRACT/inner" "${img}_extract" ;;
             chunk-link)   mkdir -p "${img}_extract"; ln -s "$TL/outside/0-100.squashfs_v4_le_extract" "${img}_extract/0-100.squashfs_v4_le_extract" ;;
         esac
         out="$(rootfs_twin 2>"$TL/err")"
         # With the chunk dropped, the folder around it is the next candidate:
         # a real folder of the extraction, so it may stand as the twin.
         [ "$case_" = chunk-link ] && [ "$out" = "${img}_extract" ] && out=""
-        if [ -z "$out" ] && grep -q 'WARN: .*not read as a copy of the rootfs' "$TL/err"; then
+        if [ "$case_" = via-link ] && ! grep -q '0-100.squashfs_v4_le_extract .*reached through a symbolic link' "$TL/err"; then
+            fail "the chunk reached through a link was not named" "$(cat "$TL/err")"
+        elif [ -z "$out" ] && grep -q 'WARN: .*not read as a copy of the rootfs' "$TL/err"; then
             pass "a twin candidate ($case_) is dropped with a warning"
         else
             fail "a twin candidate ($case_) was kept or dropped silently" "twin=${out:-none} err=$(cat "$TL/err")"
@@ -2982,7 +2985,7 @@ else
     ln -s usr/lib "$A/lib"
     ln -s ../../../secret/passwd "$A/etc/up"
     ln -s ../../b.img.extracted/etc/passwd "$A/etc/tob"
-    ln -s /../../secret/passwd "$A/etc/absup"
+    ln -s /../../etc/passwd "$A/etc/absup"
     # Each link checked by its path alone stays inside; followed, the first
     # turns the second around.
     ln -s / "$A/x/y/s"
@@ -2992,6 +2995,10 @@ else
     # shellcheck disable=SC2034
     FW_LINK_TREE="$CX"
     EXTRACT="$CX"
+    # shellcheck disable=SC2034
+    SCRIPT_DIR="$ROOT_DIR/docker/lib" FW_LINK_TARGETS="$CL/targets.jsonl"
+    cl_work="$WORK"
+    WORK="$CL"
     contain_symlinks "$A" "the filesystem a" > "$CL/out" 2>&1
     chmod 755 "$A/ro"
     [ "$(readlink -f "$A/bin/sh")" = "$(realpath "$A/bin/busybox")" ] \
@@ -3002,15 +3009,22 @@ else
     [ -n "$ok" ] && [ -L "$A/etc/gone" ] \
         && pass "an absolute link to a file the tree lacks stays, pointing into the tree" \
         || fail "a dangling absolute link" "$(readlink "$A/etc/gone" 2>&1)"
+    [ "$(cat "$A/etc/absup")" = a-passwd ] \
+        && pass "a leading /.. stays at the tree's root, as it does at / on the device" \
+        || fail "a leading /.. was not read from the tree's root" "$(readlink "$A/etc/absup" 2>&1)"
+    [ "$(readlink "$A/bin/sh")" = busybox ] && [ "$(readlink "$A/etc/pw")" = passwd ] \
+        && [ "$(readlink "$A/ro/pw")" = ../etc/passwd ] && [ "$(readlink "$A/x/y/s")" = ../.. ] \
+        && pass "an absolute link is written as a relative target" \
+        || fail "a rewritten link is not relative" "$(find "$A" -type l -printf '%p -> %l\n')"
     [ "$(readlink "$A/lib")" = usr/lib ] \
         && pass "a relative link inside the tree is left as it was" \
         || fail "a relative link was changed" "$(readlink "$A/lib")"
     gone=""
-    for l in etc/up etc/tob etc/absup x/y/z; do
+    for l in etc/up etc/tob x/y/z; do
         [ -e "$A/$l" ] || [ -L "$A/$l" ] || continue
         gone="$gone $l->$(readlink -f "$A/$l")"
     done
-    [ -z "$gone" ] && grep -q 'removed 4 symbolic link(s) that point outside the filesystem a' "$CL/out" \
+    [ -z "$gone" ] && grep -q 'removed 3 symbolic link(s) that point outside the filesystem a' "$CL/out" \
         && pass "links leading out of the tree, to another tree, or out through another link are removed" \
         || fail "a link still leads out of the carved tree" "${gone:-none left} out=$(cat "$CL/out")"
     [ "${FW_LINK_ORIG[fw_extract/a.img.extracted/bin/sh]:-}" = /bin/busybox ] \
@@ -3023,6 +3037,28 @@ else
         case "$r" in "$(realpath "$A")"|"$(realpath "$A")"/*) ;; *) bad="$bad $l" ;; esac
     done < <(find "$A" -type l -print0)
     [ -z "$bad" ] && pass "every link left in the tree resolves inside it" || fail "links resolve outside the tree" "$bad"
+    if command -v python3 >/dev/null 2>&1; then
+        got="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import package_lists as p; print(p.resolve(sys.argv[2], "bin/sh"), p.resolve(sys.argv[2], "etc/pw"), p.resolve(sys.argv[2], "ro/pw"))' "$ROOT_DIR/docker/lib" "$A")"
+        [ "$got" = "bin/busybox etc/passwd etc/passwd" ] \
+            && pass "package_lists.resolve follows a rewritten link inside the root" \
+            || fail "package_lists.resolve did not follow a rewritten link" "$got"
+        # What the file snapshot reports is the target the device sees.
+        (cd "$CL" && bash "$ROOT_DIR/docker/lib/source-file-tree.sh" "$A" "$CL/t_files.json" >/dev/null 2>&1 \
+            && BOMLENS_LINK_TARGETS="$CL/targets.jsonl" python3 "$ROOT_DIR/docker/lib/source-snapshot.py" \
+                "$A" "$CL/t_files.json" "$CL/t_source.json" >/dev/null 2>&1)
+        got="$(jq -c '[.links[] | select(.path == "bin/sh" or .path == "etc/pw" or .path == "lib") | [.path, .target]]' "$CL/t_source.json" 2>/dev/null)"
+        [ "$got" = '[["bin/sh","/bin/busybox"],["etc/pw","/etc/passwd"],["lib","usr/lib"]]' ] \
+            && pass "the file snapshot reports each rewritten link with its original target" \
+            || fail "the file snapshot reports other link targets" "$got"
+    else
+        echo "  SKIP: python3 not available"
+    fi
+    # Moved elsewhere, as FW_KEEP_ROOTFS moves the rootfs, the links still work.
+    mv "$A" "$CL/moved"
+    [ "$(cat "$CL/moved/etc/pw")" = a-passwd ] && [ -e "$CL/moved/bin/sh" ] \
+        && [ "$(readlink -f "$CL/moved/bin/sh")" = "$(realpath "$CL/moved/bin/busybox")" ] \
+        && pass "the links still resolve inside the tree after it is moved" \
+        || fail "the links broke when the tree was moved" "$(find "$CL/moved" -type l -printf '%p -> %l\n')"
     [ "$(cat "$B/etc/passwd")" = b-passwd ] && [ -z "$(find "$B" -type l)" ] \
         && pass "the other tree is untouched" || fail "the other tree changed"
 
@@ -3045,6 +3081,12 @@ else
         && pass "a normal tree keeps every link, relative ones unchanged, with no message" \
         || fail "a normal tree changed" "$(find "$N" -type l -printf '%p -> %l\n'; cat "$CL/out")"
 
+    # When the helper cannot run, no link is left.
+    SCRIPT_DIR="$CL/no-such-dir" contain_symlinks "$N" > "$CL/out" 2>&1
+    [ -z "$(find "$N" -type l)" ] && grep -q 'could not be pointed inside it, so they are removed' "$CL/out" \
+        && pass "when the link helper fails, the tree's links are removed with a warning" \
+        || fail "links were left when the link helper failed" "$(find "$N" -type l; cat "$CL/out")"
+
     # Wiring: each image the carve pass opens gets its own containment.
     _tmo() { "$@"; }
     wire="$(lift_fn is_squashfs_image)
@@ -3052,7 +3094,7 @@ $(lift_fn fw_tree_paths)
 $(lift_fn extract_carved_filesystems)
 $(lift_fn opened_squashfs)"
     eval "$wire"
-    cl_work="$WORK" cl_path="$PATH"
+    cl_path="$PATH"
     rm -rf "$CX"; mkdir -p "$CX/fw_extract"
     SQ="$CL/sq"; mkdir -p "$SQ/bin" "$SQ/etc"
     : > "$SQ/bin/busybox"; echo carved > "$SQ/etc/passwd"
@@ -3083,9 +3125,6 @@ $(lift_fn opened_squashfs)"
         && [ "${FW_LINK_ORIG[fw_extract/rootfs.img.extracted/bin/sh]:-}" = /bin/busybox ] \
         && pass "a squashfs the carve pass opens ($how) has its links kept inside it" \
         || fail "the carve pass left links leading out of the opened tree ($how)" "$(cat "$CL/out"; find "$R" -type l -printf '%p -> %l\n' 2>&1)"
-    grep -q 'contain_symlinks "$FW_LINK_TREE/squashfs-root"' "$SCRIPT" \
-        && pass "the unsquashfs fallback's tree gets the same containment" \
-        || fail "the unsquashfs fallback's tree is not contained"
     chmod -R u+w "$CL" 2>/dev/null
     rm -rf "$CL"
     WORK="$cl_work"; PATH="$cl_path"
@@ -4694,6 +4733,42 @@ if jq -e '([.metadata.properties[]? | select(.name == "bomlens:pipeline-step-fai
 else
     fail "cve-bin-tool's exit code was not read" "$(grep -i 'binary' "$E/exit1.json.log" "$E/exit2.json.log")"
 fi
+# The unsquashfs fallback: a stand-in unsquashfs writes a tree with absolute
+# links and then fails, as a partly read image does. The links syft is handed
+# stay inside the tree.
+F="$CBT_T/fallback"
+mkdir -p "$F/stub" "$F/sq/bin" "$F/sq/etc"
+: > "$F/sq/bin/busybox"; echo fallback > "$F/sq/etc/passwd"
+ln -s /bin/busybox "$F/sq/bin/sh"; ln -s /etc/passwd "$F/sq/etc/pw"; ln -s ../../../../../../etc/hostname "$F/sq/etc/up"
+printf 'hsqs fake image\n' > "$F/fw.bin"
+cat > "$F/stub/unsquashfs" <<STUB
+#!/bin/sh
+while [ \$# -gt 0 ]; do [ "\$1" = -d ] && { shift; mkdir -p "\$1"; cp -a "$F/sq/." "\$1/"; }; shift; done
+exit 1
+STUB
+printf '#!/bin/sh\necho "Squashfs filesystem, little endian, version 4.0"\n' > "$F/stub/file"
+cat > "$F/stub/syft" <<'STUB'
+#!/bin/sh
+for a in "$@"; do
+    case "$a" in
+        dir:*) d="${a#dir:}"; { readlink "$d/bin/sh"; cat "$d/etc/pw"; [ -e "$d/etc/up" ] || [ -L "$d/etc/up" ] || echo up-removed; } > "$FALLBACK_LOG" ;;
+        syft-json=*) echo '{"artifacts":[]}' > "${a#syft-json=}" ;;
+    esac
+done
+echo '{"bomFormat":"CycloneDX","components":[]}'
+STUB
+chmod +x "$F/stub/unsquashfs" "$F/stub/file" "$F/stub/syft"
+command -v unblob >/dev/null 2>&1 && echo "  NOTE: unblob is installed here; the fallback may not run"
+env PATH="$F/stub:$E/stub:$PATH" PYTHONPATH="$CBT_FAKE" FALLBACK_LOG="$F/seen" CVE_BIN_TOOL_HOME="$E/no-home" \
+    bash "$SCRIPT" "$F/fw.bin" "$F/out.json" 1.0 > "$F/log" 2>&1 \
+    || fail "scan-firmware.sh ended with an error on the fallback image" "$(tail -5 "$F/log")"
+if [ "$(tr '\n' ' ' < "$F/seen" 2>/dev/null)" = "busybox fallback up-removed " ] \
+   && grep -q 'falling back to unsquashfs' "$F/log"; then
+    pass "the unsquashfs fallback's tree has its links pointed inside it, even when unsquashfs fails"
+else
+    fail "the unsquashfs fallback's tree kept links leading out of it" "$(cat "$F/seen" 2>&1); $(grep firmware "$F/log" | head -8)"
+fi
+
 rm -rf "${CBT_T:?}"
 
 echo

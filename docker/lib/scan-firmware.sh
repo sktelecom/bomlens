@@ -116,56 +116,37 @@ _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT
 # (/bin/sh -> /bin/busybox) would resolve to the scanner's own files. A tool that
 # follows it would then report this image's busybox as the firmware's. So each
 # link is pointed back into the copy: an absolute target is read from the tree
-# root, as it would be on the device, and a link that still leads outside the
-# tree is removed. The original target of each absolute link rewritten is kept
-# in FW_LINK_ORIG (by the link's path inside the extraction), for the container
-# store search (②.2, container_store_link_target).
+# root, as it would be on the device, and written as a relative target, so the
+# link still works when the rootfs is moved (FW_KEEP_ROOTFS) and package_lists.py
+# resolves it inside the root; a link that still leads outside the tree is
+# removed. The original target of each absolute link is kept in FW_LINK_ORIG (by
+# the link's path inside the extraction), for the container store search (②.2,
+# container_store_link_target), and in FW_LINK_TARGETS, for the file snapshot.
 #
 # contain_symlinks <tree> [<what>]: <tree> is the folder copy, or a filesystem
 # the unpack opened (the unsquashfs fallback, each image the carve pass opens),
 # and each such tree is its own root: an absolute link in a carved filesystem
-# is read from that filesystem, never from the extraction around it. After the
-# rewrite every link is resolved once more, following the links it passes
-# through, and one that still ends outside <tree> is removed too: each link is
-# first checked by its path alone, and a link in the middle of a path can turn
-# that path around.
+# is read from that filesystem, never from the extraction around it. The work is
+# contain-links.py's, one run per tree.
 declare -A FW_LINK_ORIG=()
 FW_LINK_TREE="$(realpath -s "$EXTRACT")"
+FW_LINK_TARGETS="$WORK/link-targets.jsonl"
 contain_symlinks() {
-    local tree="$1" what="${2:-the folder}" link target dest real_tree resolved removed=0 failed=0
+    local tree="$1" what="${2:-the folder}" key target
     case "$tree" in "$FW_LINK_TREE"|"$FW_LINK_TREE"/?*) ;; *) return 0 ;; esac
     [ -d "$tree" ] && [ ! -L "$tree" ] || return 0
-    while IFS= read -r -d '' link; do
-        # Read whole, as container-stores.sh reads a link.
-        target="$(readlink "$link" && printf x)" || continue
-        target="${target%x}"; target="${target%$'\n'}"
-        case "$target" in /*) FW_LINK_ORIG["${link#"$FW_LINK_TREE"/}"]="$target" ;; esac
-        case "$target" in
-            /*) dest=$(realpath -m -s "$tree$target") ;;
-            *)  dest=$(realpath -m -s "$(dirname "$link")/$target") ;;
-        esac
-        case "$dest" in
-            "$tree"|"$tree"/*)
-                [ "${target#/}" = "$target" ] && continue
-                # An unpacked filesystem can have read-only folders.
-                chmod u+w "$(dirname "$link")" 2>/dev/null || true
-                ln -sfn "$dest" "$link" 2>/dev/null || { rm -f "$link" 2>/dev/null || failed=$((failed + 1)); } ;;
-            *)
-                chmod u+w "$(dirname "$link")" 2>/dev/null || true
-                if rm -f "$link" 2>/dev/null; then removed=$((removed + 1)); else failed=$((failed + 1)); fi ;;
-        esac
-    done < <(find "$tree" -type l -print0 2>/dev/null)
-    if real_tree="$(realpath -e "$tree" 2>/dev/null)"; then
-        while IFS= read -r -d '' link; do
-            # A loop or a link too deep is not followed by anything, so it stays.
-            resolved="$(realpath -m "$link" 2>/dev/null)" || continue
-            case "$resolved" in "$real_tree"|"$real_tree"/*) continue ;; esac
-            chmod u+w "$(dirname "$link")" 2>/dev/null || true
-            if rm -f "$link" 2>/dev/null; then removed=$((removed + 1)); else failed=$((failed + 1)); fi
-        done < <(find "$tree" -type l -print0 2>/dev/null)
+    # Without the helper, or when it fails, no link is left that could lead out.
+    if ! command -v python3 >/dev/null 2>&1 \
+       || ! python3 "$SCRIPT_DIR/contain-links.py" "$tree" "$FW_LINK_TREE" "$what" "$FW_LINK_TARGETS" > "$WORK/link-keys"; then
+        echo "[firmware] WARN: the symbolic links in ${what} could not be pointed inside it, so they are removed." >&2
+        find "$tree" -type l -delete 2>/dev/null || true
+        rm -f "$WORK/link-keys"
+        return 0
     fi
-    [ "$removed" -eq 0 ] || echo "[firmware] removed ${removed} symbolic link(s) that point outside ${what}."
-    [ "$failed" -eq 0 ] || echo "[firmware] WARN: ${failed} symbolic link(s) in ${what} point outside it and could not be changed." >&2
+    while IFS= read -r -d '' key && IFS= read -r -d '' target; do
+        FW_LINK_ORIG["$key"]="$target"
+    done < "$WORK/link-keys"
+    rm -f "$WORK/link-keys"
     return 0
 }
 if [ -d "$FW" ]; then
@@ -689,7 +670,7 @@ if [ -n "$OUT_PREFIX" ]; then
         bash "$LIB/source-file-tree.sh" "$ROOTFS" "${OUT_PREFIX}_files.json" || true
     fi
     if [ -f "$LIB/source-snapshot.py" ] && [ -f "${OUT_PREFIX}_files.json" ]; then
-        python3 "$LIB/source-snapshot.py" \
+        BOMLENS_LINK_TARGETS="$FW_LINK_TARGETS" python3 "$LIB/source-snapshot.py" \
             "$ROOTFS" "${OUT_PREFIX}_files.json" "${OUT_PREFIX}_source.json" || true
     fi
 fi

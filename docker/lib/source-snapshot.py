@@ -49,6 +49,25 @@ import os
 import re
 import sys
 
+
+def link_targets(path):
+    """{full link path: (target written, original target)} from a firmware
+    scan's record of the links it rewrote; empty when there is none."""
+    found = {}
+    if not path:
+        return found
+    try:
+        with open(path, encoding="utf-8") as rec:
+            for line in rec:
+                try:
+                    entry = json.loads(line)
+                    found[os.path.abspath(entry["path"])] = (entry["written"], entry["target"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+    return found
+
 def cap(name, default):
     """A positive integer from the environment, or the default.
 
@@ -315,6 +334,12 @@ def main():
     # into busybox, and "app -> /bin/busybox" is the whole answer to what that
     # entry is. Reading the link is a string operation — nothing outside the
     # tree is ever opened.
+    #
+    # A firmware scan points an absolute link of its unpacked tree back into the
+    # tree (contain-links.py) and lists each one it rewrote in the file named by
+    # BOMLENS_LINK_TARGETS; such a link is reported with the target the device
+    # sees, as long as it still holds the target written.
+    original = link_targets(os.environ.get("BOMLENS_LINK_TARGETS", ""))
     links = []
     for rel in link_paths:
         full = os.path.join(root, rel)
@@ -322,6 +347,9 @@ def main():
             target = os.readlink(full)
         except OSError:
             continue
+        written = original.get(os.path.abspath(full))
+        if written and written[0] == target:
+            target = written[1]
         links.append({"path": rel, "target": target})
     links.sort(key=lambda link: link["path"])
 
