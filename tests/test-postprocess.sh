@@ -19951,6 +19951,37 @@ if [ "$(jq -c '[.. | objects | select(.["bom-ref"]? | IN("osA", "osB", "binB")) 
 else
     fail "cross-layer operating-system dedupe" "$(jq -c '.components' "$WORK/upp-layers.json")"
 fi
+# Layers are keyed by the bomlens:layer property merge-layers.py writes, when
+# present: a scan target nested in a layer root stays in that root's layer, so
+# the operating-system busybox beside the target's binary gives up the purl.
+# Layer B holds its own busybox, and keeps the purl for its binary.
+cat > "$WORK/upp-layerkey.json" <<'UPPLAYERKEY'
+{ "bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
+  { "type": "container", "name": "imgA", "version": "1", "properties": [{ "name": "bomlens:layer", "value": "A" }, { "name": "bomlens:layerRoot", "value": "true" }], "components": [
+    { "type": "operating-system", "name": "busybox", "version": "1.31.1", "bom-ref": "osA" },
+    { "type": "container", "name": "imgA-target", "version": "1", "properties": [{ "name": "bomlens:scan-target", "value": "true" }], "components": [
+      { "type": "application", "name": "busybox", "version": "1.31.1", "bom-ref": "binA" } ] } ] },
+  { "type": "container", "name": "imgB", "version": "1", "properties": [{ "name": "bomlens:layer", "value": "B" }, { "name": "bomlens:layerRoot", "value": "true" }], "components": [
+    { "type": "application", "name": "busybox", "version": "1.31.1", "bom-ref": "binB" } ] }
+] }
+UPPLAYERKEY
+cp "$WORK/upp-layerkey.json" "$WORK/upp-layerkey-nomark.json"
+MODE=MERGE python3 "$UPP" "$WORK/upp-layerkey.json" >/dev/null 2>&1
+upp_lk_sel='[.. | objects | select(.["bom-ref"]? | IN("osA", "binA", "binB")) | [.["bom-ref"], (.purl // "-")]]'
+if [ "$(jq -c "$upp_lk_sel" "$WORK/upp-layerkey.json")" = '[["osA","-"],["binA","pkg:github/mirror/busybox@1_31_1"],["binB","pkg:github/mirror/busybox@1_31_1"]]' ]; then
+    pass "a scan target nested in a layer root stays in the layer named by bomlens:layer"
+else
+    fail "nested scan target read as a layer of its own" "$(jq -c '.components' "$WORK/upp-layerkey.json")"
+fi
+# Without the property the position decides, as before: the nested scan target
+# is a layer of its own, so both busybox entries keep the purl.
+jq 'walk(if type == "object" and has("properties") then .properties |= map(select(.name != "bomlens:layer")) else . end)' "$WORK/upp-layerkey-nomark.json" > "$WORK/upp-layerkey-nomark2.json"
+MODE=MERGE python3 "$UPP" "$WORK/upp-layerkey-nomark2.json" >/dev/null 2>&1
+if [ "$(jq -c "$upp_lk_sel" "$WORK/upp-layerkey-nomark2.json")" = '[["osA","pkg:github/mirror/busybox@1_31_1"],["binA","pkg:github/mirror/busybox@1_31_1"],["binB","pkg:github/mirror/busybox@1_31_1"]]' ]; then
+    pass "without bomlens:layer the layer stays the position of the enclosing layer"
+else
+    fail "position fallback changed" "$(jq -c '.components' "$WORK/upp-layerkey-nomark2.json")"
+fi
 # Two nested copies with the same old purl and no bom-ref: the first in
 # document order takes the old purl as its bom-ref, so the edge that named it
 # still resolves, and the other keeps none (two components with one bom-ref
