@@ -1660,8 +1660,8 @@ case "$1 $2 $3" in
     [ -f "$ISO_DIR/no-image" ] && exit 1
     echo "sha256:$(printf 'e%.0s' $(seq 64))"; exit 0 ;;
   "inspect -f "*)
-    printf 'bind\t\t%s\t%s\ttrue\n' "$ISO_DIR/out" "$ISO_DIR/out"
-    printf 'bind\t\t%s\t%s\tfalse\n' "$ISO_DIR/root" "$ISO_DIR/root"
+    printf '[{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"","RW":true,"Propagation":"rprivate"},' "$ISO_DIR/out" "$ISO_DIR/out"
+    printf '{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"ro","RW":false,"Propagation":"rprivate"}]\nnull\n""\n' "$ISO_DIR/root" "$ISO_DIR/root"
     exit 0 ;;
 esac
 exit 0
@@ -1762,7 +1762,10 @@ for ln, (mode, image, inp) in zip(runs, want):
     assert " -e MODE=%s " % mode in ln, (mode, ln)
     assert "--mount type=bind,source=/dev/null,target=/var/run/docker.sock" in ln, ln
     assert "/var/run/docker.sock:/var/run/docker.sock" not in ln, ln
-    assert ln.endswith(" " + image), (mode, ln)
+    # Each sibling is given folders of the user's, so it checks them first.
+    assert " --entrypoint /bin/sh %s -c " % image in ln, (mode, ln)
+    assert ln.endswith(' exec "$@" bomlens-mount-check /usr/local/bin/run-scan'), (mode, ln)
+    assert " -e BOMLENS_MOUNT_CHECKS=" in ln, (mode, ln)
     assert inp in ln, (mode, inp, ln)
 assert "YOCTO_FROM_BUILD=true" in runs[5] and "ANALYZE_SBOM" not in runs[6], runs[5:7]
 assert "AI_USAGE_CONTEXT=product" in runs[3], runs[3]
@@ -1827,20 +1830,51 @@ server.UPLOAD_DIR = OUT + "/.uploads"
 server.ALLOWED_SCAN_ROOTS = [SRC, TGT + "/mounted"]
 assert server.OUTPUT_DIR == OUT, server.OUTPUT_DIR
 
-# _container_mounts reads docker inspect: five tab-separated fields, RW last.
-T = "\t"
-with open(sys.argv[3], "w") as fh:
-    fh.write("bind" + T + "" + T + "/home/u/proj" + T + SRC + T + "true\n")
-    fh.write("volume" + T + "trivy" + T + "/var/lib/docker/volumes/trivy/_data" + T + "/trivy-cache" + T + "true\n")
+# _container_mounts reads docker inspect: .Mounts, .HostConfig.Mounts and
+# .ProcessLabel, one JSON value a line.
+import json
+def inspect_out(points, specs=None, label=""):
+    with open(sys.argv[3], "w") as fh:
+        fh.write(json.dumps(points) + "\n" + json.dumps(specs) + "\n" + json.dumps(label) + "\n")
+def point(kind, src, dst, rw=True, name="", mode="", prop=""):
+    return {"Type": kind, "Name": name, "Source": src, "Destination": dst, "Mode": mode,
+            "RW": rw, "Propagation": prop}
+NOOPTS = {"propagation": "", "relabel": "", "level": "", "subpath": "", "nocopy": False, "nonrecursive": False,
+          "ro_nonrecursive": False, "ro_force": False}
+inspect_out([point("bind", "/home/u/proj", SRC, prop="rprivate"),
+             point("volume", "/var/lib/docker/volumes/trivy/_data", "/trivy-cache", name="trivy")])
 assert server._container_mounts("cid") == [
-    ("bind", "", "/home/u/proj", SRC, True),
-    ("volume", "trivy", "/var/lib/docker/volumes/trivy/_data", "/trivy-cache", True)], server._container_mounts("cid")
-# A tab or a line break in a path breaks the field count: nothing is trusted.
+    ("bind", "", "/home/u/proj", SRC, True, NOOPTS),
+    ("volume", "trivy", "/var/lib/docker/volumes/trivy/_data", "/trivy-cache", True, NOOPTS)], server._container_mounts("cid")
+# The options a mount was made with: bind propagation, an SELinux relabel
+# (the level only for a private one), a volume's sub-folder and no-copy flag,
+# a bind that leaves out the mounts below it.
+inspect_out([point("bind", "/home/u/proj", SRC, mode="Z", prop="rshared"),
+             point("bind", "/home/u/c", "/c", mode="ro,z", rw=False, prop="rslave"),
+             point("volume", "/var/lib/docker/volumes/v/_data", "/v", name="v", mode="nocopy"),
+             point("bind", "/home/u/d", "/d", rw=False), point("bind", "/home/u/e", "/e", rw=False)],
+            [{"Type": "volume", "Source": "v", "Target": "/v", "VolumeOptions": {"Subpath": "a/b"}},
+             {"Type": "bind", "Source": "/home/u/proj", "Target": SRC + "/", "BindOptions": {"NonRecursive": True}},
+             {"Type": "bind", "Source": "/home/u/d", "Target": "/d", "BindOptions": {"ReadOnlyNonRecursive": True}},
+             {"Type": "bind", "Source": "/home/u/e", "Target": "/e",
+              "BindOptions": {"Propagation": "rprivate", "ReadOnlyForceRecursive": True}}],
+            "system_u:system_r:container_t:s0:c1,c2")
+_r = server._container_mounts("cid")
+assert _r[0][5] == dict(NOOPTS, propagation="rshared", relabel="Z", level="s0:c1,c2", nonrecursive=True), _r
+assert _r[1][5] == dict(NOOPTS, propagation="rslave", relabel="z") and _r[1][4] is False, _r
+assert _r[2][5] == dict(NOOPTS, subpath="a/b", nocopy=True), _r
+assert _r[3][5] == dict(NOOPTS, ro_nonrecursive=True) and _r[4][5] == dict(NOOPTS, ro_force=True), _r
+# A label that is not user:role:type:level gives no level.
+inspect_out([point("bind", "/home/u/proj", SRC, mode="Z")], None, "unconfined; rm -rf")
+assert server._container_mounts("cid")[0][5]["level"] == "", server._container_mounts("cid")
+# A tab or a line break in a path, output that is not JSON, or a value of
+# another kind: nothing is trusted.
+for _bad in ([point("bind", "/home/u/a\tb", SRC)], [point("bind", "/home/u/a\nb", SRC)],
+             [point("bind", "/home/u", "/x\ry")], [dict(point("bind", "/h", SRC), RW="true")], {"a": 1}):
+    inspect_out(_bad)
+    assert server._container_mounts("cid") is None, _bad
 with open(sys.argv[3], "w") as fh:
-    fh.write("bind" + T + "" + T + "/home/u/a" + T + "b" + T + SRC + T + "true\n")
-assert server._container_mounts("cid") is None
-with open(sys.argv[3], "w") as fh:
-    fh.write("bind" + T + "" + T + "/home/u/a\nbind" + T + "" + T + "/etc" + T + SRC + T + "true\n")
+    fh.write("bind\t\t/home/u/proj\t%s\ttrue\n" % SRC)
 assert server._container_mounts("cid") is None
 os.environ["FAKE_INSPECT_FAIL"] = "1"
 assert server._container_mounts("cid") is None
@@ -2051,6 +2085,196 @@ assert server.convert_bom_to_spdx(run + "/p_1_bom.json", run + "/p_1_bom.spdx.js
 assert "args" not in captured, captured
 assert any(ln.endswith("so the export is not run: a mounted path contains a double quote or line break: /cache2.")
            for ln in logs), logs
+current[0] = rows()
+
+# The options of each mount are given again: a volume's sub-folder (never the
+# whole volume), bind propagation on a kept mount and on a folder bound from
+# a user mount, a bind that leaves out the mounts below it, a no-copy volume.
+def orow(kind, name, src, dst, rw, **o):
+    return (kind, name, src, dst, rw, dict(NOOPTS, **o))
+current[0] = [orow("bind", "", "/home/u/proj", SRC, True, propagation="rslave", nonrecursive=True),
+              orow("bind", "", "/home/u/proj/bomlens-output", OUT, True),
+              orow("volume", "shared", "/var/lib/docker/volumes/shared/_data", "/trivy-cache", True,
+                   subpath="trivy/db", nocopy=True),
+              orow("volume", "tg", "/var/lib/docker/volumes/tg/_data", TGT + "/mounted", False, subpath="fw")]
+out = smounts("cid", [(run, False), (SRC + "/proj", True)])
+assert 'type=volume,"source=shared","target=/trivy-cache","volume-subpath=trivy/db",volume-nocopy' in out, out
+assert ('type=bind,"source=/home/u/proj/proj","target=%s/proj",readonly,bind-propagation=rslave,'
+        'bind-recursive=disabled' % SRC) in out, out
+assert all("volume-subpath" in x for x in out if x.startswith("type=volume")), out
+# A whole volume scanned keeps its sub-folder; an odd sub-folder is refused.
+out = smounts("cid", [(run, False), (TGT + "/mounted", True)])
+assert 'type=volume,"source=tg","target=%s/mounted",readonly,"volume-subpath=fw"' % TGT in out, out
+current[0][3] = orow("volume", "tg", "", TGT + "/mounted", False, subpath='f"w')
+assert smounts("cid", [(run, False), (TGT + "/mounted", True)]) is None
+current[0][2] = orow("volume", "shared", "", "/trivy-cache", True, subpath="a\nb")
+assert smounts("cid", [(run, False)]) is None
+# A read-only bind whose mounts below stay writable keeps that when it is
+# given again, not when the sibling asks for it read-only; one made read-only
+# by force keeps it, with the rprivate propagation the option needs.
+current[0] = [orow("bind", "", "/home/u/proj", SRC, False, ro_nonrecursive=True),
+              orow("bind", "", "/home/u/proj/bomlens-output", OUT, True),
+              orow("bind", "", "/home/u/ro", "/bomlens-ro", False, ro_nonrecursive=True),
+              orow("bind", "", "/home/u/rf", "/bomlens-rf", False, ro_force=True, propagation="rslave")]
+out = smounts("cid", [(run, False), (SRC + "/proj", False), (SRC + "/rootfs", True)])
+assert 'type=bind,"source=/home/u/ro","target=/bomlens-ro",readonly,bind-recursive=writable' in out, out
+assert 'type=bind,"source=/home/u/rf","target=/bomlens-rf",readonly,bind-propagation=rprivate,bind-recursive=readonly' in out, out
+assert 'type=bind,"source=/home/u/proj/proj","target=%s/proj",readonly,bind-recursive=writable' % SRC in out, out
+assert 'type=bind,"source=/home/u/proj/rootfs","target=%s/rootfs",readonly' % SRC in out, out
+assert spec("bind", "/home/u/x", "/x", False, {"ro_nonrecursive": True, "ro_force": True}) == 'type=bind,"source=/home/u/x","target=/x"'
+current[0] = rows()
+# SELinux: a mount made with a private label (Z) runs the sibling at this
+# container's level; a shared one (z) needs nothing.
+current[0] = [orow("bind", "", "/home/u/proj", SRC, True, relabel="z"),
+              orow("bind", "", "/home/u/proj/bomlens-output", OUT, True, relabel="Z", level="s0:c5,c9")]
+out = smounts("cid", [(run, False)])
+assert out[-2:] == ["--security-opt", "label=level:s0:c5,c9"], out
+current[0][1] = orow("bind", "", "/home/u/proj/bomlens-output", OUT, True, relabel="z")
+assert "--security-opt" not in smounts("cid", [(run, False)])
+current[0] = rows()
+
+# Each folder of the user's the sibling is given is named with the device and
+# inode seen here: a folder bound from a user mount (reached without a link)
+# and a whole user mount. The tool's own mounts are not.
+out = smounts("cid", [(run, False), (SRC, True), (server._sibling_input_folder(up), True)])
+_st = lambda p: (os.stat(p).st_dev, os.stat(p).st_ino)
+_ck = lambda p: (p,) + _st(p) + ("strict",)
+assert sorted(out.checks) == sorted([_ck(SRC), _ck(run), _ck(OUT + "/.uploads/tok")]), out.checks
+# The folders and files checked are held open until the list is closed.
+assert len(out.fds) == 3 and all(os.fstat(fd) for fd in out.fds), out.fds
+_fdn = lambda: len(os.listdir("/proc/self/fd"))
+_n = _fdn()
+out.close()
+assert out.fds == [] and _fdn() == _n - 3, (_n, _fdn())
+assert server._path_identity(SRC, "proj") == _st(SRC + "/proj")
+assert server._path_identity(SRC, "link-in") is None and server._path_identity(M, "src/link-in/vendor") is None
+assert server._path_identity(OUT, ".uploads/tok/fw.bin") is None
+assert server._path_identity(OUT, ".uploads/tok/fw.bin", want_dir=False) == _st(up)
+_fwhy = []
+_fm = server._sibling_file_mount("cid", up, _fwhy)
+assert _fwhy == [] and _fm.checks == [_ck(up)] and len(_fm.fds) == 1, (_fwhy, _fm)
+_fm.close()
+# A folder on a shared file system (FUSE, 9p, virtiofs, Docker Desktop's
+# file sharing) is checked in warn mode; the longest mount point decides.
+_mi = os.path.join(M, "mountinfo")
+with open(_mi, "w") as fh:
+    fh.write("1 0 0:1 / / rw - overlay overlay rw\n")
+    fh.write("2 1 0:2 / %s rw - fuse.grpcfuse grpcfuse rw\n" % SRC)
+    fh.write("3 1 0:3 / %s rw - ext4 /dev/sda1 rw\n" % OUT)
+    fh.write("4 1 0:4 / %s rw - 9p drvfs rw\n" % (OUT + "/.uploads").replace(" ", "\\040"))
+    fh.write("5 1 0:5 / /media/usb rw - vfat /dev/sdb1 rw\n")
+_real_mi = server._PROC_MOUNTINFO
+server._PROC_MOUNTINFO = _mi
+try:
+    assert server._mount_check(SRC + "/proj", (1, 2)) == (SRC + "/proj", 1, 2, "warn")
+    assert server._mount_check(run, (1, 2))[3] == "strict"
+    assert server._mount_check(OUT + "/.uploads/tok", (1, 2))[3] == "warn"
+    assert server._mount_check("/etc", (1, 2))[3] == "strict"
+    # FAT gives new inode numbers when an inode is reloaded: warn mode.
+    assert server._mount_check("/media/usb/proj", (1, 2))[3] == "warn"
+finally:
+    server._PROC_MOUNTINFO = _real_mi
+# TRIVY_CACHE_DIR=/ (or empty) names no tool mount.
+for _v in ("/", "", "//"):
+    os.environ["TRIVY_CACHE_DIR"] = _v
+    assert not server._tool_mount("/data") and server._tool_mount("/trivy-cache"), _v
+os.environ.pop("TRIVY_CACHE_DIR")
+
+# _sibling_entry: with checks, the entry point runs after them in /bin/sh;
+# without, the docker run ends as before.
+assert server._sibling_entry([], "img", "/usr/local/bin/run-scan") == ["--entrypoint", "/usr/local/bin/run-scan", "img"]
+_e = server._sibling_entry([_ck(run)], "img", "bash", ["/x.sh"])
+assert _e[:4] == ["-e", "BOMLENS_MOUNT_CHECKS=1", "-e", "BOMLENS_MOUNT_CHECK_1=%d:%d:strict:%s" % (_st(run) + (run,))], _e
+assert _e[4:8] == ["--entrypoint", "/bin/sh", "img", "-c"] and _e[9:] == ["bomlens-mount-check", "bash", "/x.sh"], _e
+assert "\n" not in _e[8], _e
+
+# The check itself, run as the sibling runs it: the folders as checked pass
+# and the entry point runs; a folder swapped for a link after the check (the
+# engine would follow it) stops the container before it.
+import shutil
+import subprocess
+def run_check(checks, extra_env=None, sh="sh"):
+    e = server._sibling_entry(checks, "img", "echo", ["entry-ran"])
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BOMLENS_MOUNT_CHECK")}
+    for i, x in enumerate(e):
+        if x == "-e" and i + 1 < len(e):
+            k, v = e[i + 1].split("=", 1)
+            env[k] = v
+    env.update(extra_env or {})
+    return subprocess.run([sh, "-c", server._MOUNT_CHECK_SH + '; exec "$@"', "bomlens-mount-check", shutil.which("echo"), "entry-ran"],
+                          capture_output=True, text=True, env=env)
+out = smounts("cid", [(run, False), (SRC + "/proj", True)])
+_r = run_check(out.checks)
+assert _r.returncode == 0 and _r.stdout == "entry-ran\n", _r
+os.rename(SRC + "/proj", SRC + "/proj.moved")
+os.symlink(M + "/elsewhere", SRC + "/proj")
+try:
+    _r = run_check(out.checks)
+    assert _r.returncode == 1 and _r.stdout == "" and (
+        "[ERROR] %s in this container is not the folder the scan was set up with, so the container stops. "
+        "Start the scan again. If the folder was moved or replaced on the host, restart the web UI first."
+        % (SRC + "/proj")) in _r.stderr, _r
+    # On a shared file system the same mismatch warns and the entry point runs.
+    _r = run_check([c[:3] + ("warn",) for c in out.checks])
+    assert _r.returncode == 0 and _r.stdout == "entry-ran\n" and (
+        "[WARN] %s could not be confirmed as the folder the scan was set up with" % (SRC + "/proj")) in _r.stderr, _r
+    # An image with sh but no stat command skips the checks with a warning.
+    _nostat = os.path.join(M, "nostat")
+    os.makedirs(_nostat, exist_ok=True)
+    _r = run_check(out.checks, {"PATH": _nostat}, sh=shutil.which("sh"))
+    assert _r.returncode == 0 and _r.stdout == "entry-ran\n" and "[WARN] this image has no stat command" in _r.stderr, _r
+finally:
+    os.remove(SRC + "/proj")
+    os.rename(SRC + "/proj.moved", SRC + "/proj")
+# A missing entry stops it too; a count that is not a number checks nothing.
+_r = run_check(out.checks, {"BOMLENS_MOUNT_CHECKS": "3"})
+assert _r.returncode == 1, _r
+_r = run_check([], {"BOMLENS_MOUNT_CHECKS": "x", "BOMLENS_MOUNT_CHECK_1": "1:2:/nope"})
+assert _r.returncode == 0, _r
+
+# run_sibling_scan and the SPDX export end with the checked entry point.
+captured.clear()
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run,
+                             lambda ln: None, upload_file=up)
+a = captured["args"]
+_i = a.index("--entrypoint")
+assert rc == 0 and a[_i:_i + 3] == ["--entrypoint", "/bin/sh", "ghcr.io/sktelecom/bomlens-firmware:1.5.0"], a
+assert a[-3:] == [server._MOUNT_CHECK_SH + '; exec "$@"', "bomlens-mount-check", "/usr/local/bin/run-scan"], a[-3:]
+assert "BOMLENS_MOUNT_CHECKS=2" in a and "BOMLENS_MOUNT_CHECK_1=%d:%d:strict:%s" % (_st(run) + (run,)) in a, a
+assert a[a.index("-w") + 1] == run, a
+# The checked folders stay open while docker run runs, and are closed after.
+_during = []
+server._stream_cmd = lambda args, on_log, **kw: (_during.append(_fdn()), 0)[1]
+_before = _fdn()
+assert server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run,
+                               lambda ln: None, upload_file=up) == 0
+assert _during == [_before + 2] and _fdn() == _before, (_before, _during, _fdn())
+server._stream_cmd = fake_stream
+captured.clear()
+rc = server.convert_bom_to_spdx(run + "/p_1_bom.json", run + "/p_1_bom.spdx.json", False, lambda ln: None)
+a = captured["args"]
+_i = a.index("--entrypoint")
+assert rc == 0 and a[_i:_i + 4] == ["--entrypoint", "/bin/sh", "ghcr.io/sktelecom/bomlens:1.19.7", "-c"], a
+assert a[_i + 5:_i + 8] == ["bomlens-mount-check", "bash", "/usr/local/lib/sbom/convert-to-spdx.sh"], a
+assert a[-2:] == [run + "/p_1_bom.json", run + "/p_1_bom.spdx.json"], a
+
+# SBOM_UI_SCAN_ROOTS=/ (every folder scannable): the tool's own mounts (the
+# state folder, the Trivy cache, the CA bundle, a package cache) are still
+# given as they are; another mount is a folder of the user's and is left out
+# unless asked.
+_roots = server.EXTRA_SCAN_ROOTS
+server.EXTRA_SCAN_ROOTS = [{"path": "/", "hostPath": "/"}]
+try:
+    current[0] = rows(extra=[("bind", "", "/home/u/data", M + "/state", True),
+                             ("bind", "", "/home/u/m2", "/tmp/sbomhome/.m2", True)])
+    out = smounts("cid", [(run, False)])
+    assert out[:len(KEEP)] == KEEP, out
+    assert spec("bind", "/home/u/m2", "/tmp/sbomhome/.m2", False) in out, out
+    assert M + "/state" not in targets(out), out
+    assert server._tool_mount("/bomlens-settings/settings.xml") and server._tool_mount("/trivy-cache")
+    assert not server._tool_mount("/data") and not server._tool_mount("/bomlens")
+finally:
+    server.EXTRA_SCAN_ROOTS = _roots
 current[0] = rows()
 print("ok")
 PY

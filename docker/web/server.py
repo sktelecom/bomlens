@@ -6896,8 +6896,168 @@ def _path_under(path, base):
 # scan roots and any mount inside one of these.
 SCAN_TARGETS_PARENT = "/scan-targets"
 _SIBLING_SOCKET = "/var/run/docker.sock"
-_MOUNTS_TEMPLATE = ('{{range .Mounts}}{{.Type}}{{"\\t"}}{{.Name}}{{"\\t"}}{{.Source}}{{"\\t"}}'
-                    '{{.Destination}}{{"\\t"}}{{.RW}}{{"\\n"}}{{end}}')
+# This container's mounts as the engine reports them (.Mounts), the options
+# they were created with (.HostConfig.Mounts: a volume's sub-folder, a bind
+# that leaves out the mounts below it) and its SELinux label, one JSON value a
+# line.
+_MOUNTS_TEMPLATE = '{{json .Mounts}}{{"\\n"}}{{json .HostConfig.Mounts}}{{"\\n"}}{{json .ProcessLabel}}'
+# Bind propagation modes carried to a sibling; rprivate is the default.
+_PROPAGATIONS = ("shared", "slave", "private", "rshared", "rslave")
+# Container paths the launchers mount the tool's own folders and files at
+# (the state folder, the caches, the CA bundle, the settings, the line index),
+# any path starting with /bomlens- among them. A mount there is never taken
+# for a folder of the user's because an SBOM_UI_SCAN_ROOTS entry (/, say)
+# holds it.
+_TOOL_MOUNT_PATHS = ("/trivy-cache", "/trivy-db", "/vendored-in", "/tmp/sbomhome", "/root/.gradle",
+                     "/root/.cache", "/usr/local/cargo/registry")
+
+
+def _tool_mount(dst):
+    """True when the container path `dst` is one of the tool's own mounts."""
+    if dst.startswith("/bomlens-"):
+        return True
+    paths = _TOOL_MOUNT_PATHS + (TRIVY_CACHE_TARGET, os.environ.get("TRIVY_CACHE_DIR") or "")
+    # An empty value or the root (TRIVY_CACHE_DIR=/) names no tool mount.
+    paths = [p.rstrip("/") for p in paths if p.rstrip("/")]
+    return any(dst == p or dst.startswith(p + "/") for p in paths)
+
+
+def _user_mount(dst):
+    """True when the mount at container path `dst` is (in) one of the user's
+    folders: the start folder, the results folder, the added scan targets, or
+    an SBOM_UI_SCAN_ROOTS entry unless it is one of the tool's own mounts."""
+    def _under(base):
+        base = os.path.normpath(base)
+        return dst == base or dst.startswith(base.rstrip("/") + "/")
+    if any(_under(b) for b in (SRC_DIR, "/host-output", OUTPUT_DIR, SCAN_TARGETS_PARENT)):
+        return True
+    return not _tool_mount(dst) and any(_under(r["path"]) for r in EXTRA_SCAN_ROOTS)
+
+
+def _path_identity(base, rel="", want_dir=True, keep=None):
+    """(device, inode) of `base`/`rel`, reached from the folder `base` one
+    name at a time without following a link, or None when a name is a link,
+    is missing or is not of the kind wanted (a folder, else a regular file).
+    With a list `keep`, the descriptor of that folder or file is left open
+    and added to it, so its inode stays in use until the caller closes it."""
+    o_path = getattr(os, "O_PATH", 0)
+    try:
+        fd = os.open(base, os.O_RDONLY | o_path | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        parts = [p for p in rel.split("/") if p]
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            flags = os.O_RDONLY | o_path | os.O_NOFOLLOW | os.O_CLOEXEC
+            if want_dir or not last:
+                flags |= os.O_DIRECTORY
+            nfd = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+            st = os.fstat(fd)
+            if not (stat.S_ISDIR(st.st_mode) if want_dir or not last else stat.S_ISREG(st.st_mode)):
+                return None
+        st = os.fstat(fd)
+        if keep is not None:
+            keep.append(fd)
+            fd = -1
+        return st.st_dev, st.st_ino
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+# File systems that may not keep inode numbers the same for a folder seen
+# through two mounts (FUSE, 9p, virtiofs, Docker Desktop's file sharing,
+# network file systems). A mount check on one of them warns instead of
+# stopping the scan.
+_SHARED_FS = frozenset(("fuse", "fuseblk", "vfat", "msdos", "exfat", "9p", "virtiofs", "fakeowner",
+                        "grpcfuse", "osxfs", "drvfs",
+                        "vboxsf", "prl_fs", "nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "ceph",
+                        "glusterfs", "afs", "lustre", "gpfs"))
+
+
+def _shared_fs(path):
+    """True when the container path `path` is on one of _SHARED_FS (the file
+    system of the longest mount point in /proc/self/mountinfo holding it)."""
+    best, fstype = "", ""
+    for mp, _root, fs in _mountinfo_rows():
+        mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), mp)
+        if ((mp == "/" or path == mp or path.startswith(mp.rstrip("/") + "/"))
+                and len(mp) >= len(best)):
+            best, fstype = mp, fs
+    return fstype in _SHARED_FS or fstype.startswith("fuse.")
+
+
+def _mount_check(path, ident):
+    """A _SiblingMounts check: (path, device, inode, "warn" on a shared file
+    system, else "strict")."""
+    return (path,) + tuple(ident) + ("warn" if _shared_fs(path) else "strict",)
+
+
+class _SiblingMounts(list):
+    """The flags of _sibling_scan_mounts and _sibling_file_mount, with
+    `checks`: (container path, device, inode, mode) of each folder or file of
+    the user's the sibling is given, as this container sees it, and `fds`:
+    descriptors of those folders and files, held open until close() (or until
+    the list is dropped) so their inodes stay in use while the sibling
+    starts. _sibling_entry has the sibling compare each with what it was
+    given before the scan."""
+
+    def __init__(self, flags=(), checks=(), fds=()):
+        super().__init__(flags)
+        self.checks = list(checks)
+        self.fds = list(fds)
+
+    def close(self):
+        while self.fds:
+            try:
+                os.close(self.fds.pop())
+            except OSError:
+                pass
+
+    def __del__(self):
+        self.close()
+
+
+# Run first in a sibling given folders of the user's: each path named in
+# BOMLENS_MOUNT_CHECK_<n> ("device:inode:mode:path", n from 1 to
+# BOMLENS_MOUNT_CHECKS) must be the folder or file that device and inode name.
+# A mismatch stops the container, or only warns when mode is "warn" (a shared
+# file system, _SHARED_FS). An image with no stat command skips the checks
+# with a warning. The same text as entrypoint.sh's mount_check_prelude.
+_MOUNT_CHECK_SH = (
+    r'''case "${BOMLENS_MOUNT_CHECKS:-0}" in ''|*[!0-9]*) BOMLENS_MOUNT_CHECKS=0 ;; esac; if [ "${BOMLENS_MOUNT_CHECKS:-0}" -gt 0 ] && ! command -v stat >/dev/null 2>&1; then echo "[WARN] this image has no stat command, so the folders given to this container are not checked." >&2; BOMLENS_MOUNT_CHECKS=0; fi; _bmc_i=1; while [ "$_bmc_i" -le "${BOMLENS_MOUNT_CHECKS:-0}" ]; do eval "_bmc_c=\${BOMLENS_MOUNT_CHECK_$_bmc_i-}"; _bmc_w=${_bmc_c%%:*}; _bmc_c=${_bmc_c#*:}; _bmc_w=$_bmc_w:${_bmc_c%%:*}; _bmc_c=${_bmc_c#*:}; _bmc_m=${_bmc_c%%:*}; _bmc_p=${_bmc_c#*:}; _bmc_g=$(stat -L -c %d:%i -- "$_bmc_p" 2>/dev/null) || _bmc_g=; if [ -z "$_bmc_p" ] || [ "$_bmc_g" != "$_bmc_w" ]; then if [ "$_bmc_m" = warn ] && [ -n "$_bmc_p" ]; then echo "[WARN] $_bmc_p could not be confirmed as the folder the scan was set up with (its file system may not keep file numbers), so the scan goes on." >&2; else echo "[ERROR] $_bmc_p in this container is not the folder the scan was set up with, so the container stops. Start the scan again. If the folder was moved or replaced on the host, restart the web UI first." >&2; exit 1; fi; fi; unset "BOMLENS_MOUNT_CHECK_$_bmc_i"; _bmc_i=$((_bmc_i + 1)); done; unset BOMLENS_MOUNT_CHECKS _bmc_i _bmc_c _bmc_w _bmc_m _bmc_p _bmc_g'''
+)
+
+
+def _sibling_entry(checks, image, entrypoint, argv=()):
+    """The end of a sibling's docker run: `entrypoint` of `image` with
+    `argv`, run after the checks of _MOUNT_CHECK_SH when `checks` (see
+    _SiblingMounts) name any path."""
+    if not checks:
+        return ["--entrypoint", entrypoint, image, *argv]
+    out = ["-e", "BOMLENS_MOUNT_CHECKS=%d" % len(checks)]
+    for i, (path, dev, ino, mode) in enumerate(checks, 1):
+        out += ["-e", "BOMLENS_MOUNT_CHECK_%d=%d:%d:%s:%s" % (i, dev, ino, mode, path)]
+    return out + ["--entrypoint", "/bin/sh", image, "-c", _MOUNT_CHECK_SH + '; exec "$@"',
+                  "bomlens-mount-check", entrypoint, *argv]
+
+
+def _asked_read_only(opts):
+    """`opts` for a mount made read-only on request: the mounts below it are
+    not left writable, whatever this container's mount does."""
+    return dict(opts, ro_nonrecursive=False) if opts.get("ro_nonrecursive") else opts
+
+
+def _mount_row(row):
+    """(type, name, source, destination, rw, options) of a _container_mounts
+    row; options is {} for a row without them."""
+    kind, name, src, dst, rw = row[:5]
+    return kind, name, src, dst, rw, (row[5] if len(row) > 5 else {})
 
 
 def _sibling_file_mount(self_cid, path, why):
@@ -6906,7 +7066,8 @@ def _sibling_file_mount(self_cid, path, why):
     mount is given as it is), the --mount of that file alone, read-only, when
     it lies in a bind-mounted user folder, or None with the reason appended to
     `why`. The path is taken as written: absolute, a regular file, with no
-    link anywhere in it."""
+    link anywhere in it. The result is a _SiblingMounts whose checks name the
+    file when it is bound alone."""
     def _refuse(reason):
         why.append(reason)
         return None
@@ -6919,22 +7080,27 @@ def _sibling_file_mount(self_cid, path, why):
     rows = _container_mounts(self_cid)
     if rows is None:
         return _refuse("this container's mounts could not be read")
-    bases = {os.path.normpath(b) for b in (SRC_DIR, "/host-output", OUTPUT_DIR, SCAN_TARGETS_PARENT)}
-    bases |= {os.path.normpath(r["path"]) for r in EXTRA_SCAN_ROOTS}
     best = None
-    for kind, name, src, dst, rw in rows:
+    for row in rows:
+        kind, _name, src, dst, _rw, opts = _mount_row(row)
         dst = (dst or "").rstrip("/") or "/"
         if (dst != "/" and (path == dst or path.startswith(dst + "/"))
                 and (best is None or len(dst) > len(best[3]))):
-            best = (kind, name, src, dst)
+            best = (kind, _name, src, dst, opts)
     if best is None:
         return _refuse("the file is on no mount")
-    kind, _name, src, dst = best
-    if not any(dst == b or dst.startswith(b.rstrip("/") + "/") for b in bases):
-        return [] if kind in ("bind", "volume") else _refuse("the file is on a %s mount" % kind)
+    kind, _name, src, dst, opts = best
+    if not _user_mount(dst):
+        return _SiblingMounts() if kind in ("bind", "volume") else _refuse("the file is on a %s mount" % kind)
     if kind != "bind" or not src or any(c in src for c in '"\n\r'):
         return _refuse("the file lies in a folder that is not a plain bind mount")
-    return ["--mount", _mount_spec("bind", src.rstrip("/") + path[len(dst):], path, True)]
+    fds = []
+    ident = _path_identity(dst, path[len(dst):], want_dir=False, keep=fds)
+    if ident is None:
+        return _refuse("the path is reached through a link or has a . or .. part")
+    return _SiblingMounts(["--mount", _mount_spec("bind", src.rstrip("/") + path[len(dst):], path, True,
+                                                  _asked_read_only(opts))],
+                          [_mount_check(path, ident)], fds)
 
 
 def _trivy_db_mounted():
@@ -6961,10 +7127,14 @@ def _mounted_here(path):
 
 
 def _container_mounts(cid):
-    """This container's mounts as (type, name, source, destination, rw) rows,
-    from docker inspect, or None when they cannot be read or a line does not
-    parse. RW is the last field, so a tab or a line break in any path leaves a
-    line with another number of fields, and nothing of the list is trusted."""
+    """This container's mounts as (type, name, source, destination, rw,
+    options) rows, from docker inspect, or None when they cannot be read or
+    do not parse. A tab or a line break in a path leaves nothing of the list
+    trusted. options: the bind propagation (when not the default), the
+    SELinux relabel mode (z or Z) and, for a Z, the SELinux level of this
+    container, a volume's sub-folder and no-copy flag, whether a bind leaves
+    out the mounts below its folder, and for a read-only bind whether the
+    mounts below it stay writable or are made read-only by force."""
     try:
         res = subprocess.run(["docker", "inspect", "-f", _MOUNTS_TEMPLATE, cid],
                              capture_output=True, text=True, timeout=30)
@@ -6972,21 +7142,84 @@ def _container_mounts(cid):
         return None
     if res.returncode != 0:
         return None
+    lines = res.stdout.split("\n")
+    try:
+        points = json.loads(lines[0])
+        specs = json.loads(lines[1]) if len(lines) > 1 and lines[1].strip() else None
+        label = json.loads(lines[2]) if len(lines) > 2 and lines[2].strip() else ""
+    except ValueError:
+        return None
+    if not isinstance(points, list) or not isinstance(specs, (list, type(None))):
+        return None
+    level = ""
+    if isinstance(label, str):
+        parts = label.split(":", 3)
+        if len(parts) == 4 and re.fullmatch(r"s[0-9]+(-s[0-9]+)?(:c[0-9]+([.,]c[0-9]+)*)?", parts[3]):
+            level = parts[3]
+    by_target = {}
+    for s in specs or ():
+        if isinstance(s, dict) and isinstance(s.get("Target"), str) and isinstance(s.get("Type"), str):
+            by_target[(s["Type"], s["Target"].rstrip("/") or "/")] = s
     rows = []
-    for line in res.stdout.split("\n"):
-        if not line:
-            continue
-        fields = line.split("\t")
-        if len(fields) != 5 or fields[4] not in ("true", "false"):
+    for p in points:
+        if not isinstance(p, dict):
             return None
-        rows.append((fields[0], fields[1], fields[2], fields[3], fields[4] == "true"))
+        vals = ["" if p.get(k) is None else p.get(k)
+                for k in ("Type", "Name", "Source", "Destination", "Mode", "Propagation")]
+        if not all(isinstance(v, str) for v in vals) or not isinstance(p.get("RW"), bool):
+            return None
+        if any(c in v for v in vals for c in "\t\n\r"):
+            return None
+        kind, name, src, dst, mode, prop = vals
+        spec = by_target.get((kind, dst.rstrip("/") or "/")) or {}
+        vopts = spec.get("VolumeOptions") if isinstance(spec.get("VolumeOptions"), dict) else {}
+        bopts = spec.get("BindOptions") if isinstance(spec.get("BindOptions"), dict) else {}
+        flags = set(mode.split(","))
+        subpath = vopts.get("Subpath") if isinstance(vopts.get("Subpath"), str) else ""
+        relabel = "Z" if "Z" in flags else ("z" if "z" in flags else "")
+        rows.append((kind, name, src, dst, p["RW"], {
+            "propagation": prop if prop in _PROPAGATIONS else "",
+            "relabel": relabel,
+            "level": level if relabel == "Z" else "",
+            "subpath": subpath,
+            "nocopy": vopts.get("NoCopy") is True or "nocopy" in flags,
+            "nonrecursive": bopts.get("NonRecursive") is True,
+            "ro_nonrecursive": bopts.get("ReadOnlyNonRecursive") is True,
+            "ro_force": bopts.get("ReadOnlyForceRecursive") is True,
+        }))
     return rows
 
 
-def _mount_spec(kind, source, target, readonly):
-    """One --mount value, each path a quoted CSV field so a comma is kept."""
-    return 'type=%s,"source=%s","target=%s"%s' % (kind, source, target,
-                                                  ",readonly" if readonly else "")
+def _mount_spec(kind, source, target, readonly, opts=None):
+    """One --mount value, each path a quoted CSV field so a comma is kept,
+    with the options of _container_mounts a --mount can carry: a bind's
+    propagation and recursion (bind-recursive: disabled for a bind that
+    leaves out the mounts below its folder; for a read-only one, writable
+    when the mounts below stay writable, readonly when they are made
+    read-only by force, which needs bind-propagation=rprivate), a volume's
+    sub-folder and no-copy flag. (An SELinux relabel has no --mount form;
+    _sibling_scan_mounts gives the sibling this container's level.)"""
+    opts = opts or {}
+    extra = ""
+    if kind == "bind":
+        force = readonly and opts.get("ro_force") and not opts.get("nonrecursive")
+        if force:
+            extra += ",bind-propagation=rprivate"
+        elif opts.get("propagation") in _PROPAGATIONS:
+            extra += ",bind-propagation=%s" % opts["propagation"]
+        if opts.get("nonrecursive"):
+            extra += ",bind-recursive=disabled"
+        elif force:
+            extra += ",bind-recursive=readonly"
+        elif readonly and opts.get("ro_nonrecursive"):
+            extra += ",bind-recursive=writable"
+    elif kind == "volume":
+        if opts.get("subpath"):
+            extra += ',"volume-subpath=%s"' % opts["subpath"]
+        if opts.get("nocopy"):
+            extra += ",volume-nocopy"
+    return 'type=%s,"source=%s","target=%s"%s%s' % (kind, source, target,
+                                                    ",readonly" if readonly else "", extra)
 
 
 def _sibling_scan_mounts(self_cid, wanted, why=None):
@@ -6994,11 +7227,14 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     folders, only the paths in `wanted`, a list of (container path, read_only).
     Used in place of --volumes-from: every other mount of this container (the
     guard-state folder, the CA bundle, the Trivy cache, ...) is given again as
-    it is (bind mounts by their host folder, volumes by name; the engine socket
-    is left to the caller), and the user's folders are not given at all. Each
-    wanted path inside one is bound at the same container path from the host
-    folder docker inspect names for that mount, read-only when the mount is or
-    when asked. A wanted path that is a whole user folder gives that mount.
+    it is (bind mounts by their host folder, volumes by name and sub-folder,
+    each with the options _mount_spec carries; the engine socket is left to
+    the caller), and the user's folders are not given at all. Each wanted path
+    inside one is bound at the same container path from the host folder
+    docker inspect names for that mount, read-only when the mount is or when
+    asked. A wanted path that is a whole user folder gives that mount. When a
+    mount was made with an SELinux private label (Z), the sibling runs at this
+    container's SELinux level, so it can read what this container can.
 
     The rules are entrypoint.sh's sibling_scan_mounts: a path is taken as
     written (absolute, with no . or .. part, no empty part) and must be an
@@ -7012,44 +7248,55 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     with a double quote or a line break in its path, since it cannot be given
     again as it is. On failure the result is None, and the caller does not
     start the sibling rather than start it with more. The reason, naming the
-    container path (never the host path), is appended to the list `why`."""
+    container path (never the host path), is appended to the list `why`.
+
+    The result is a _SiblingMounts: its checks name each bind-mounted folder
+    of the user's the sibling is given, with the device and inode this
+    container sees there (a path below a mount reached one name at a time
+    without following a link)."""
     def _refuse(reason, path=None):
         if why is not None:
             why.append(reason if path is None else "%s: %s" % (
                 reason, path.replace("\n", "\\n").replace("\r", "\\r")))
         return None
 
+    def _odd(value):
+        return any(c in value for c in '"\n\r')
+
     _mounted_odd = "a mounted path contains a double quote or line break"
     rows = _container_mounts(self_cid)
     if rows is None:
         return _refuse("this container's mounts could not be read (docker inspect)")
-    bases = {os.path.normpath(b) for b in (SRC_DIR, "/host-output", OUTPUT_DIR, SCAN_TARGETS_PARENT)}
-    bases |= {os.path.normpath(r["path"]) for r in EXTRA_SCAN_ROOTS}
-
-    def _user_folder(dst):
-        return any(dst == b or dst.startswith(b.rstrip("/") + "/") for b in bases)
 
     user, keep, kept_dsts = [], [], []
-    for kind, name, src, dst, rw in rows:
+    # Descriptors kept by _path_identity; closed when this holder is dropped
+    # (a refusal) unless handed to the result.
+    held = _SiblingMounts()
+    fds = held.fds
+    level = ""
+    for row in rows:
+        kind, name, src, dst, rw, opts = _mount_row(row)
         if not dst:
             continue
         dst = dst.rstrip("/") or "/"
         if dst == _SIBLING_SOCKET:
             continue
-        if any(c in dst for c in '"\n\r'):
+        if _odd(dst):
             return _refuse(_mounted_odd, dst)
-        if _user_folder(dst):
-            user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw,
+        if opts.get("level") and kind in ("bind", "volume"):
+            level = opts["level"]
+        if _user_mount(dst):
+            user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw, "opts": opts,
                          "real": os.path.realpath(dst), "whole": None, "binds": []})
         elif kind == "bind":
-            if not src or any(c in src for c in '"\n\r'):
+            if not src or _odd(src):
                 return _refuse(_mounted_odd, dst)
-            keep.append(_mount_spec("bind", src, dst, not rw))
+            keep.append(_mount_spec("bind", src, dst, not rw, opts))
             kept_dsts.append(dst)
         elif kind == "volume":
-            if not name or any(c in name for c in '"\n\r'):
+            if not name or _odd(name) or _odd(opts.get("subpath") or ""):
                 return _refuse(_mounted_odd, dst)
-            keep.append(_mount_spec("volume", name, dst, not rw))
+            keep.append(_mount_spec("volume", name, dst, not rw, opts))
             kept_dsts.append(dst)
         # Any other kind (tmpfs, ...) is not carried by --volumes-from either.
 
@@ -7057,7 +7304,7 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     for path, readonly in wanted:
         if not path:
             continue
-        if any(c in path for c in '"\n\r'):
+        if _odd(path):
             return _refuse("the path contains a double quote or line break", path)
         if not path.startswith("/"):
             return _refuse("the path is not absolute", path)
@@ -7094,16 +7341,19 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
             return _refuse("the path is reached through a link", path)
         if best["type"] != "bind" or not best["src"]:
             return _refuse("the path lies inside a Docker volume", path)
-        if any(c in best["src"] for c in '"\n\r'):
+        if _odd(best["src"]):
             return _refuse(_mounted_odd, best["dst"])
+        ident = _path_identity(best["dst"], rel, keep=fds)
+        if ident is None:
+            return _refuse("the path is reached through a link", path)
         for b in best["binds"]:
             if b[0] == path:
                 b[2] = b[2] and readonly
                 break
         else:
-            best["binds"].append([path, best["src"].rstrip("/") + "/" + rel, readonly])
+            best["binds"].append([path, best["src"].rstrip("/") + "/" + rel, readonly, ident])
 
-    out = []
+    out, checks = [], []
     for spec in keep:
         out += ["--mount", spec]
     for m in user:
@@ -7115,17 +7365,32 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
             if inside:
                 whole = all(inside)
         if whole is not None:
-            if m["type"] == "bind" and m["src"] and not any(c in m["src"] for c in '"\n\r'):
-                out += ["--mount", _mount_spec("bind", m["src"], m["dst"], whole or not m["rw"])]
-            elif m["type"] == "volume" and m["name"] and '"' not in m["name"]:
-                out += ["--mount", _mount_spec("volume", m["name"], m["dst"], whole or not m["rw"])]
+            if m["type"] == "bind" and m["src"] and not _odd(m["src"]):
+                ident = _path_identity(m["dst"], keep=fds)
+                if ident is None:
+                    return _refuse("the folder cannot be read", m["dst"])
+                out += ["--mount", _mount_spec("bind", m["src"], m["dst"], whole or not m["rw"],
+                                               _asked_read_only(m["opts"]) if whole else m["opts"])]
+                checks.append(_mount_check(m["dst"], ident))
+            elif (m["type"] == "volume" and m["name"] and '"' not in m["name"]
+                  and not _odd(m["opts"].get("subpath") or "")):
+                out += ["--mount", _mount_spec("volume", m["name"], m["dst"], whole or not m["rw"], m["opts"])]
             elif m["type"] in ("bind", "volume"):
                 return _refuse(_mounted_odd, m["dst"])
             else:
                 return _refuse("the folder is not a bind mount or a volume", m["dst"])
-        for target, source, readonly in m["binds"]:
-            out += ["--mount", _mount_spec("bind", source, target, readonly or not m["rw"])]
-    return out
+        for target, source, readonly, ident in m["binds"]:
+            out += ["--mount", _mount_spec("bind", source, target, readonly or not m["rw"],
+                                           _asked_read_only(m["opts"]) if readonly else m["opts"])]
+            checks.append(_mount_check(target, ident))
+    if level:
+        # A mount made with a private SELinux label (Z) carries this
+        # container's MCS categories, so a sibling at a level of its own
+        # could not read it: the sibling runs at this container's level.
+        out += ["--security-opt", "label=level:%s" % level]
+    result = _SiblingMounts(out, checks)
+    result.fds, held.fds = fds, []
+    return result
 
 
 def _sibling_input_folder(path):
@@ -7448,7 +7713,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                        "is not signed." % (_key.replace("\n", " "), mode.lower(),
                                            _kwhy[0] if _kwhy else "unknown reason"))
             else:
-                sign_args += _km + ["-e", "COSIGN_KEY"]
+                sign_args = _SiblingMounts(sign_args + _km + ["-e", "COSIGN_KEY"], _km.checks)
         elif _key:
             sign_args += ["-e", "COSIGN_KEY"]
         if "COSIGN_KEY" in sign_args and os.environ.get("COSIGN_PASSWORD"):
@@ -7824,7 +8089,11 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                 and (_k in _OPERATOR_ENV_NAMES or _k.startswith(_OPERATOR_ENV_PREFIXES))):
             args += ["-e", _k]
     # The sibling writes into the run's output dir; run-scan also cds there via cwd.
-    args += ["-w", out_dir, "--entrypoint", "/usr/local/bin/run-scan", image]
+    # Each folder or file of the user's the sibling is given is checked there
+    # first against what this container sees at that path (_sibling_entry).
+    mount_checks = [c for part in (scan_mounts, archive_mount, sign_args)
+                    for c in getattr(part, "checks", ())]
+    args += ["-w", out_dir, *_sibling_entry(mount_checks, image, "/usr/local/bin/run-scan")]
 
     # Pull progress first so the (heavy, one-time) firmware/aibom image download
     # shows up in the live log rather than as a silent stall. This container's
@@ -7853,9 +8122,15 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # Pass the assembled env (os.environ + extra_env) to the docker-run process so
     # a NAME-ONLY `-e API_KEY` / `-e HF_TOKEN` resolves the value from here instead
     # of the argv — keeping the upload token and HF token out of `ps`.
-    return _stream_cmd(args, on_log, cancel=cancel,
-                       container=safe_name, env=env,
-                       on_deepcve_progress=on_deepcve_progress)
+    try:
+        return _stream_cmd(args, on_log, cancel=cancel,
+                           container=safe_name, env=env,
+                           on_deepcve_progress=on_deepcve_progress)
+    finally:
+        # The folders checked stay open until docker run has returned.
+        for part in (scan_mounts, archive_mount, sign_args):
+            if isinstance(part, _SiblingMounts):
+                part.close()
 
 
 def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
@@ -7919,16 +8194,20 @@ def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
         # frequent (only when this image itself lacks syft, see the capability
         # note above).
         refresh_sibling_image_quietly(image, on_log)
-    return _stream_cmd([
-        "docker", "run", "--rm",
-        *spdx_mounts,
-        # The engine socket this container has is not handed on: the export
-        # does not use it.
-        "--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock",
-        "-w", os.path.dirname(bom_path),
-        "--entrypoint", "bash", image,
-        "/usr/local/lib/sbom/" + script,
-    ] + args, on_log)
+    try:
+        return _stream_cmd([
+            "docker", "run", "--rm",
+            *spdx_mounts,
+            # The engine socket this container has is not handed on: the export
+            # does not use it.
+            "--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock",
+            "-w", os.path.dirname(bom_path),
+            *_sibling_entry(getattr(spdx_mounts, "checks", ()), image, "bash",
+                            ["/usr/local/lib/sbom/" + script]),
+        ] + args, on_log)
+    finally:
+        if isinstance(spdx_mounts, _SiblingMounts):
+            spdx_mounts.close()
 
 
 # --------------------------------------------------------------------------
