@@ -2537,6 +2537,169 @@ else
     fail "input preparation in a socketless container failed (see assertion above)" "$(tail -5 "$WORK/server-prep.log")"
 fi
 
+echo "== input preparation: a cancel, a missing image, mounts that cannot be narrowed, OK then a failure =="
+# The input container's failure paths, each ending with a reason and nothing
+# left behind (no upload or clone folder, no container, no process): the
+# UI's own image is not in the engine; this container's mounts cannot be read,
+# or a file:// repository is on no mount that can be given, so the input
+# container cannot be limited to its folders; the container prints
+# OK and then exits non-zero; and the tab goes away while the container runs,
+# which stops that container by name, removes the run's labelled containers and
+# the prepared folder, and records the scan as cancelled.
+PF="$WORK/prepfail"; mkdir -p "$PF/bin" "$PF/out" "$PF/root"
+git init -q "$PF/root/repo" && echo '{}' > "$PF/root/repo/package.json" \
+    && git -C "$PF/root/repo" add package.json \
+    && git -C "$PF/root/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
+: > "$PF/sock"; : > "$PF/marker"
+cat > "$PF/bin/docker" <<'STUB'
+#!/bin/bash
+echo "docker $*" >> "$PF_DIR/docker.log"
+case "$1 $2 $3" in
+  "inspect -f {{.Image}}")
+    echo "sha256:$(printf 'e%.0s' $(seq 64))"; exit 0 ;;
+  "inspect -f "*)
+    [ -f "$PF_DIR/no-mounts" ] && exit 1
+    printf '[{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"","RW":true,"Propagation":"rprivate"},' "$PF_DIR/out" "$PF_DIR/out"
+    [ -f "$PF_DIR/no-root-mount" ] \
+        || printf '{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"ro","RW":false,"Propagation":"rprivate"},' "$PF_DIR/root" "$PF_DIR/root"
+    printf '{"Type":"volume","Name":"pfvol","Source":"/var/lib/docker/volumes/pfvol/_data","Destination":"/pfvol","Mode":"","RW":true,"Propagation":""}]\nnull\n""\n'
+    exit 0 ;;
+  "image inspect "*)
+    [ -f "$PF_DIR/no-image" ] && exit 1
+    exit 0 ;;
+esac
+# The stopped input container is still listed under its run label (as a
+# container that --rm has not yet removed would be), so the cleanup must
+# remove it by id.
+if [ "$1 $2" = "ps -aq" ] && [ -f "$PF_DIR/hanging" ]; then
+    case " $* " in *" label=bomlens.run=pfc_1.0 "*) echo 0f1e2d3c4b5a ;; esac
+    exit 0
+fi
+if [ "$1 $2" = "rm -f" ]; then rm -f "$PF_DIR/hanging"; exit 0; fi
+if [ "$1" = run ]; then
+    args=("$@")
+    for i in "${!args[@]}"; do
+        if [ "${args[$i]}" = "--prepare-input" ]; then
+            if [ -f "$PF_DIR/hang" ]; then
+                : > "$PF_DIR/hanging"
+                exec -a prepfail-hang-sleep sleep 60
+            fi
+            python3 -I "${args[$((i - 1))]}" "${args[@]:$i}"
+            rc=$?
+            [ -f "$PF_DIR/ok-then-fail" ] && exit 3
+            exit $rc
+        fi
+    done
+fi
+exit 0
+STUB
+chmod +x "$PF/bin/docker"
+cat > "$PF/bin/run-scan" <<'STUB'
+#!/bin/sh
+echo "in-process $MODE" >> "$PF_DIR/inproc.log"
+STUB
+chmod +x "$PF/bin/run-scan"
+python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("app/package.json","{}"); z.close()' "$PF/src.zip"
+PF_PORT=$((PORT + 26)); PF_BASE="http://127.0.0.1:${PF_PORT}"
+PF_DIR="$PF" PATH="$PF/bin:$PATH" SBOM_OUTPUT_DIR="$PF/out" UI_PORT="$PF_PORT" \
+    SBOM_UI_SCAN_ROOTS="$PF/root|/host/root" \
+    SBOM_RUN_SCAN="$PF/bin/run-scan" SBOM_DOCKER_SOCK="$PF/sock" SBOM_CONTAINER_MARKERS="$PF/marker" \
+    HOSTNAME=pfselfcid BOMLENS_REATTACH_GRACE=1 BOMLENS_CANCEL_GRACE=2 \
+    python3 "$SERVER" > "$WORK/server-prepfail.log" 2>&1 &
+PF_PID=$!
+disown "$PF_PID" 2>/dev/null || true
+pf_up() {
+    curl -fsS -F "kind=zip" -F "file=@$PF/src.zip" "$PF_BASE/upload?kind=zip" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))"
+}
+pf_scan() {  # pf_scan <name> <max seconds> <query pairs...>
+    local name="$1" max="$2"; shift 2
+    local args=() kv
+    for kv in "$@"; do args+=(--data-urlencode "$kv"); done
+    curl -sN --max-time "$max" --get "${args[@]}" "$PF_BASE/scan-stream" > "$PF/$name.sse"
+}
+pf_ready=0
+for _ in $(seq 1 30); do
+    curl -fsS "$PF_BASE/capabilities" >/dev/null 2>&1 && { pf_ready=1; break; }
+    sleep 0.3
+done
+if [ "$pf_ready" = 1 ]; then
+    : > "$PF/no-image"
+    pf_scan noimg 30 project=pfi version=1.0 source=zip-upload "token=$(pf_up)"
+    rm -f "$PF/no-image"; : > "$PF/no-mounts"
+    pf_scan nomounts 30 project=pfm version=1.0 source=zip-upload "token=$(pf_up)"
+    rm -f "$PF/no-mounts"
+    # The repository's folder is not among this container's mounts.
+    : > "$PF/no-root-mount"
+    pf_scan unmounted 30 project=pfu version=1.0 source=git-url "target=file://$PF/root/repo"
+    rm -f "$PF/no-root-mount"
+    : > "$PF/ok-then-fail"
+    pf_scan okfail 30 project=pfo version=1.0 source=zip-upload "token=$(pf_up)"
+    pf_scan okfailgit 30 project=pfg version=1.0 source=git-url "target=file://$PF/root/repo"
+    rm -f "$PF/ok-then-fail"; : > "$PF/hang"
+    # The tab goes away two seconds in, while the input container runs.
+    pf_scan cancel 2 project=pfc version=1.0 source=zip-upload "token=$(pf_up)"
+    rm -f "$PF/hang"
+    # The scan ends on its own once the grace has passed: wait for it.
+    for _ in $(seq 1 40); do
+        [ -e "$PF/out/.cancelled/pfc_1.0.json" ] && ! pgrep -f prepfail-hang-sleep >/dev/null && break
+        sleep 0.5
+    done
+    sleep 1
+fi
+kill "$PF_PID" 2>/dev/null
+if [ "$pf_ready" = 1 ] && PF_DIR="$PF" python3 - <<'PY'
+import json, os, subprocess
+d = os.environ["PF_DIR"]
+log = open(os.path.join(d, "docker.log")).read().splitlines()
+def sse(name):
+    return open(os.path.join(d, name + ".sse")).read()
+def error(name):
+    s = sse(name)
+    assert "event: done" in s, (name, s[-1500:])
+    for block in s.split("\n\n"):
+        if block.startswith("event: error"):
+            return json.loads(block.split("data: ", 1)[1])["detail"]
+    raise AssertionError((name, s[-1500:]))
+runs = [ln for ln in log if ln.startswith("docker run ")]
+# No container for the missing image, the mounts that could not be read or
+# a file:// repository on no mount that can be given.
+assert len(runs) == 3, "\n".join(runs)
+assert [r.split(" --prepare-input ", 1)[1].split(" ", 1)[0] for r in runs] == ["extract", "clone", "extract"], runs
+e = error("noimg")
+assert "this container's own image sha256:" in e and "is not in the engine" in e \
+    and "archive extraction container is not started" in e, e
+e = error("nomounts")
+assert e.startswith("could not limit the archive extraction container to its own folder") \
+    and "mounts could not be read" in e, e
+e = error("unmounted")
+assert e.startswith("could not limit the repository clone container to its own folder") \
+    and "not on a mount that can be given" in e, e
+# OK and then a non-zero exit is a failure, with its exit code.
+assert error("okfail") == "archive extraction failed: exit code 3", error("okfail")
+assert error("okfailgit") == "git clone failed: exit code 3", error("okfailgit")
+# The cancel: the container stopped by name, the run's labelled containers
+# removed, the scan recorded as cancelled, no run folder, no process.
+assert "docker stop -t 2 bomlens-sib-pfc_1.0-input" in log, log
+assert [ln for ln in log if ln.startswith("docker ps -aq ") and "label=bomlens.run=pfc_1.0" in ln], log
+assert "docker rm -f 0f1e2d3c4b5a" in log, log
+assert not os.path.exists(os.path.join(d, "hanging"))
+assert os.path.exists(os.path.join(d, "out", ".cancelled", "pfc_1.0.json"))
+assert not os.path.exists(os.path.join(d, "out", "pfc_1.0")), os.listdir(os.path.join(d, "out"))
+assert subprocess.run(["pgrep", "-f", "prepfail-hang-sleep"], stdout=subprocess.DEVNULL).returncode != 0
+# Nothing of any of these scans is left under the uploads folder, and none
+# reached the scan itself.
+left = os.listdir(os.path.join(d, "out", ".uploads"))
+assert left == [], left
+assert not os.path.exists(os.path.join(d, "inproc.log")), open(os.path.join(d, "inproc.log")).read()
+PY
+then
+    pass "input preparation: a missing own image and unreadable mounts stop before any container, OK then a non-zero exit fails with its code, a cancel stops the container and leaves no folder or process"
+else
+    fail "input preparation failure paths (see assertion above)" "$(tail -5 "$WORK/server-prepfail.log")"
+fi
+pkill -f prepfail-hang-sleep 2>/dev/null
+
 echo "== sibling containers get only their input and run folder (_sibling_scan_mounts) =="
 # The firmware, AI model, received SBOM, root file system, binary and deep-CVE
 # siblings and the SPDX export container are given this container's mounts
