@@ -2472,7 +2472,7 @@ STUB
         && [ ! -e "$D/docker-create" ] \
         && [ "$(pin_image "$D")" = "{\"reference\":\"busybox:latest\",\"source\":\"daemon\",\"digest\":\"$DMN_DIGEST\",\"platform\":\"linux/arm64\"}" ] \
         && [ "$(jq -r .input.target "$D/bomlens-result.json")" = busybox:latest ] \
-        && [ "$(saved_target "$D")" = "[\"busybox\",\"latest\",\"pkg:oci/busybox@sha256%3A${DMN_DIGEST#sha256:}?arch=arm64&repository_url=docker.io/library/busybox&tag=latest\"]" ] \
+        && [ "$(saved_target "$D")" = "[\"busybox\",\"sha256:ccb4ddc5b79d28c8e6971faa4e95c4564666122e461a530e1fbcdd7cd4b2538b\",\"pkg:oci/busybox@sha256%3A${DMN_DIGEST#sha256:}?arch=arm64&repository_url=docker.io/library/busybox&tag=latest\"]" ] \
         && grep -q 'syft: Docker image busybox:latest (saved from the Docker engine)' "$D.log" \
         && grep -q "image digest: $DMN_DIGEST (linux/arm64); later reads use the image saved from the Docker engine" "$D.log" \
         && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
@@ -2491,10 +2491,21 @@ STUB
         && [ "$(saved_target "$D" | jq -c '.[:2]')" = '["busybox","sha256:ccb4ddc5b79d28c8e6971faa4e95c4564666122e461a530e1fbcdd7cd4b2538b"]' ] \
         && pass "docker: with no tag, saved from the engine: named after the repository, the version is the manifest digest syft read" \
         || fail "saved docker: image $(pin_image "$D"), target $(saved_target "$D")" "$(tail -4 "$D.log")"
-    D="$WORK/pin-saved-digest"; saved_run "$D" "busybox@$DMN_DIGEST" TARGET_IMAGE_REPO_DIGESTS="busybox@$DMN_DIGEST"
-    [ "$(saved_target "$D" | jq -c '.[:2]')" = "[\"busybox\",\"$DMN_DIGEST\"]" ] \
-        && pass "a reference by digest, saved from the engine: the version is that digest" \
-        || fail "saved digest: target $(saved_target "$D")"
+    # The version syft's read from the engine gives (syft 1.57 on Docker 29,
+    # both image stores): the tag unless it is "latest", else the digest the
+    # reference names, else the manifest digest syft read. A syft read of an
+    # archive always gives the manifest digest (the stub above).
+    MFD=sha256:ccb4ddc5b79d28c8e6971faa4e95c4564666122e461a530e1fbcdd7cd4b2538b
+    for case_ in "busybox:1.36|1.36" "busybox:latest|$MFD" "busybox|$MFD" "busybox@$DMN_DIGEST|$DMN_DIGEST" \
+                 "busybox:latest@$DMN_DIGEST|$DMN_DIGEST" "busybox:1.36@$DMN_DIGEST|1.36" \
+                 "docker:busybox:latest|$MFD" "localhost:5000/team/app:2.0|2.0"; do
+        ref="${case_%%|*}"; want="${case_#*|}"
+        D="$WORK/pin-saved-version-$(printf '%s' "$ref" | tr -c 'a-z0-9' '_')"
+        saved_run "$D" "$ref" TARGET_IMAGE_REPO_DIGESTS="busybox@$DMN_DIGEST"
+        [ "$(saved_target "$D" | jq -r '.[1]')" = "$want" ] \
+            && pass "saved from the engine, $ref: version $want, as syft's read from the engine gives" \
+            || fail "saved version $ref: $(saved_target "$D"), want $want"
+    done
     for bad in "registry:alpine:3.20|is for an image given by name" "docker-archive:/in/a.tar|is for an image given by name"; do
         D="$WORK/pin-saved-bad-$(printf '%s' "${bad%%|*}" | tr -c 'a-z0-9' '_')"; saved_run "$D" "${bad%%|*}"
         rc=$?

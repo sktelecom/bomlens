@@ -1913,15 +1913,18 @@ case "$SCAN_MODE" in
                 fi ;;
         esac
         # An image saved from the engine is named by syft after the archive's
-        # path and its manifest digest; name it as the read from the engine
-        # does: the reference less any scheme, tag and digest, and the tag,
-        # else the digest the reference names, else the manifest digest syft
-        # gave. syft's source record takes the reference and what the engine
-        # lists for the image, which an archive does not carry.
+        # path and its manifest digest; name it as syft's read from the engine
+        # does: the reference less any scheme, tag and digest, and the tag
+        # unless it is "latest", else the digest the reference names, else
+        # the manifest digest syft gave (the same one for both reads, which
+        # take the image from docker save). syft's source record takes the
+        # reference and what the engine lists for the image, which an archive
+        # does not carry.
         if [ -n "$IMAGE_SAVED_ARCHIVE" ]; then
             _sv_ref="${TARGET_IMAGE#docker:}"
             _sv_name="${_sv_ref%%@*}"; _sv_tag=""; _sv_digest=""
             case "${_sv_name##*/}" in *:*) _sv_tag="${_sv_name##*:}"; _sv_name="${_sv_name%:*}" ;; esac
+            [ "$_sv_tag" != latest ] || _sv_tag=""
             case "$_sv_ref" in *@*) _sv_digest="${_sv_ref#*@}" ;; esac
             if jq --arg old "$IMAGE_SAVED_ARCHIVE" --arg name "$_sv_name" --arg version "${_sv_tag:-$_sv_digest}" \
                 'if (.metadata.component.name // "") == $old
