@@ -7466,9 +7466,18 @@ def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=Non
             return None, "The Docker engine pulled %s but does not list it, so it cannot be saved for the scan." % ref
     sweep_image_saves()
     root = image_save_root()
-    folder = os.path.join(root, run_id)
     try:
         os.makedirs(root, mode=0o700, exist_ok=True)
+    except OSError as exc:
+        return None, "Could not make a folder to save the image %s in (%s): %s" % (
+            ref, root, exc.strerror or exc)
+    # Path barrier: the run folder resolves strictly inside the save root
+    # (run_id was checked above; realpath + containment also stops a link).
+    real_root = os.path.realpath(root)
+    folder = os.path.realpath(os.path.join(real_root, run_id))
+    if not folder.startswith(real_root + os.sep):
+        return None, "The image reference cannot be saved for the scan container."
+    try:
         os.mkdir(folder, 0o700)
     except OSError as exc:
         return None, "Could not make a folder to save the image %s in (%s): %s" % (
