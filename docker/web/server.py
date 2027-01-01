@@ -13644,7 +13644,11 @@ if __name__ == "__main__":
     _adrd = run_record_dir(create=True)
     if _adrd is not None and not os.path.exists(os.path.join(_adrd, RUN_RECORD_ADOPTED)):
         _adoption_done.clear()
-        threading.Thread(target=_adopt, name="adopt-runs", daemon=True).start()
+        try:
+            threading.Thread(target=_adopt, name="adopt-runs", daemon=True).start()
+        except RuntimeError as exc:
+            sys.stderr.write("[ui] could not record the scan mode of earlier results: %s\n" % exc)
+            _adoption_done.set()
     # Containers an earlier run of this UI left behind (a cancel the server did
     # not outlive), removed by label.
     remove_labeled_containers()
