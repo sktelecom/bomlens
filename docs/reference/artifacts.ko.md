@@ -317,6 +317,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `bomlens:scanoss:files` | `--identify-vendored`, 또는 소스 일치 검토 화면에서 받아들인 소스 | 그 컴포넌트와 일치한 파일 수 |
 | `bomlens:scanoss:match` | 같음 | 일치율. 예: `100%` |
 | `bomlens:scanoss:purl` | 같음 | 일치한 프로젝트의 purl(있을 때) |
+| `bomlens:scanoss:cpe` | 같음 | 엔진이 준 CPE. 맞는 릴리스가 여럿이라 컴포넌트에 버전을 쓰지 않았을 때 남깁니다 |
 | `bomlens:versionBasis` | 바이너리 지식 베이스, 또는 소스 일치 검토 | 베이스의 문자열이 한 릴리스에 맞으면 `kb-release-strings`, 사람의 결정으로 버전을 정했으면 `review` |
 | `bomlens:dependencySource` | Conan 프로젝트(루트의 `conanfile.txt`) | `conan graph`. 레시피가 요구해 `conan graph info`로 더한 패키지 |
 | `bomlens:bundleIdentifier` | iOS 앱 패키지 | 프레임워크 `Info.plist`의 번들 식별자 |

@@ -317,6 +317,7 @@ These go on `metadata.properties`, except the two side-file rows, which go on th
 | `bomlens:scanoss:files` | `--identify-vendored`, or a source accepted on the source match review screen | how many files matched the component |
 | `bomlens:scanoss:match` | same | the match share, such as `100%` |
 | `bomlens:scanoss:purl` | same | the purl of the matched project, when there is one |
+| `bomlens:scanoss:cpe` | same | the CPE the engine gave, kept when several releases fit and the component has no version |
 | `bomlens:versionBasis` | the binary knowledge base, or a source match review | `kb-release-strings` when the strings in the base fit one release, `review` when a person's decision set the version |
 | `bomlens:dependencySource` | a Conan project (`conanfile.txt` at the root) | `conan graph`: a package a recipe requires, added from `conan graph info` |
 | `bomlens:bundleIdentifier` | an iOS app package | the bundle identifier in the framework's `Info.plist` |
