@@ -6931,6 +6931,13 @@ def _host_display_join(host, rel):
 # hands the key to the entrypoint as BOMLENS_SOURCE_LOCK_HELD, which then does
 # not wait on the lock this scan already holds.
 SOURCE_LOCK_ENV = "BOMLENS_SOURCE_LOCK_HELD"
+# How the leftovers of an earlier, interrupted scan of the folder were dealt
+# with before the scan started (prepare_guard_state): "done" (none, or put
+# back) or "left" (they stay, for the reason already in the log). The
+# entrypoint then does not look again (setup_guard_state there).
+GUARD_PREPARED_ENV = "BOMLENS_GUARD_PREPARED"
+_GUARD_PREPARED_VALUES = ("done", "left")
+_GUARD_PREPARED_LINE = "BOMLENS-GUARD-PREPARED "
 _SOURCE_LOCK_KEY_RE = re.compile(r"[0-9a-f]{64}")
 # The lock directories this server holds now (one per running scan that took
 # one). A lock that names this server's process but is not here was left by a
@@ -7144,6 +7151,102 @@ def wait_for_source_lock(host_path, emit, cancelled, poll_seconds=1.0):
         time.sleep(poll_seconds)
         if cancelled():
             return SOURCE_LOCK_CANCELLED
+
+
+def guard_record_keys(host_path):
+    """The keys a folder's leftover-cleanup record may have in the guard-state
+    folder: source_lock_key of its host path (the one written now, the same
+    for the command line and the web UI), then the SHA-256 of the path as
+    written, which older versions used (guard_record_key_pick in
+    entrypoint.sh and scripts/bomlens.sh)."""
+    new = source_lock_key(host_path)
+    old = hashlib.sha256(host_path.encode("utf-8", "surrogateescape")).hexdigest()
+    return [new] if old == new else [new, old]
+
+
+# The cleanup container a prepare-only run starts is named so (entrypoint.sh
+# restore_guard_leftovers), and the record names it while it runs.
+_GUARD_CLEANUP_RE = re.compile(r"bomlens-guard-[0-9]+-[0-9]+")
+
+
+def _guard_restore_wait_seconds():
+    """How long a cancelled scan waits for a running cleanup container before
+    it frees the folder's lock (BOMLENS_GUARD_RESTORE_WAIT, 600 by default)."""
+    try:
+        return max(1, min(3600, int(os.environ.get("BOMLENS_GUARD_RESTORE_WAIT", "600"))))
+    except ValueError:
+        return 600
+
+
+def _wait_guard_cleanup(state, keys, on_log):
+    """After a cancel: when the folder's record names a cleanup container,
+    wait for it to exit (at most _guard_restore_wait_seconds), so the lock is
+    not freed while it still puts files back. Past that the lock is freed
+    anyway: the record still names the container, and the next scan of the
+    folder waits for it there."""
+    for key in keys:
+        owner_file = os.path.join(state, key, "owner")
+        if os.path.islink(os.path.join(state, key)) or os.path.islink(owner_file):
+            continue
+        try:
+            with open(owner_file, encoding="utf-8", errors="replace") as fh:
+                name = fh.read(200).strip()
+        except OSError:
+            continue
+        if not _GUARD_CLEANUP_RE.fullmatch(name):
+            continue
+        on_log("[INFO] Finishing the restore of the source folder (%s) before the scan stops ..." % name)
+        try:
+            subprocess.run(["docker", "wait", name], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=_guard_restore_wait_seconds())
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def prepare_guard_state(env, on_log, cancel):
+    """Before a SOURCE scan, deal with what an earlier, interrupted scan of the
+    same folder left: wait for its build container if it still runs, then put
+    the folder back with a cleanup container. The scanner's own code does it
+    (run-scan with BOMLENS_GUARD_PREPARE_ONLY=1), started from here while this
+    scan holds the folder's lock, and its lines go to `on_log` as the scan's
+    own would. Sets GUARD_PREPARED_ENV in `env` from the answer, so the scan
+    does not look again. With no record for the folder the answer is "done"
+    without running anything. Without an answer (no guard-state folder, no
+    docker command, a scanner that does not know the mode) nothing is set and
+    the scan looks itself, as before. Returns False when `cancel()` turned
+    true meanwhile: the run is stopped at once (also while it waits for an
+    earlier build container), but a cleanup container it started is waited
+    for (_wait_guard_cleanup), so the caller frees the lock after it."""
+    host = env.get("SOURCE_ROOT_HOST") or ""
+    state = guard_state_dir()
+    if not host or not state:
+        return True
+    keys = guard_record_keys(host)
+    if not any(os.path.lexists(os.path.join(state, k)) for k in keys):
+        env[GUARD_PREPARED_ENV] = "done"
+        return True
+    answer = [None]
+
+    def _line(ln):
+        if isinstance(ln, str) and ln.startswith(_GUARD_PREPARED_LINE):
+            value = ln[len(_GUARD_PREPARED_LINE):].strip()
+            if value in _GUARD_PREPARED_VALUES:
+                answer[0] = value
+            return
+        on_log(ln)
+
+    penv = dict(env)
+    penv.pop(GUARD_PREPARED_ENV, None)
+    penv["BOMLENS_GUARD_PREPARE_ONLY"] = "1"
+    _stream_cmd([RUN_SCAN], _line, cancel=cancel, env=penv)
+    if cancel():
+        # The cleanup container is not stopped with the run: it runs on to
+        # the end of its restore, and the lock is held until then.
+        _wait_guard_cleanup(state, keys, on_log)
+        return False
+    if answer[0]:
+        env[GUARD_PREPARED_ENV] = answer[0]
+    return True
 
 
 def release_source_lock(lock_dir):
@@ -9244,6 +9347,9 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         held_key = env.get(SOURCE_LOCK_ENV, "")
         if _SOURCE_LOCK_KEY_RE.fullmatch(held_key):
             args += ["-e", "%s=%s" % (SOURCE_LOCK_ENV, held_key)]
+            # The leftovers were dealt with before this scan (prepare_guard_state).
+            if env.get(GUARD_PREPARED_ENV) in _GUARD_PREPARED_VALUES:
+                args += ["-e", "%s=%s" % (GUARD_PREPARED_ENV, env[GUARD_PREPARED_ENV])]
     if target_dir is not None:
         args += ["-e", "TARGET_DIR=%s" % target_dir]
     if target_image is not None:
@@ -13411,6 +13517,9 @@ class Handler(BaseHTTPRequestHandler):
             env.pop(_dc_name, None)
         # Set only when this scan took its folder's lock (hold_source_folder).
         env.pop(SOURCE_LOCK_ENV, None)
+        # Set only from prepare_guard_state.
+        env.pop(GUARD_PREPARED_ENV, None)
+        env.pop("BOMLENS_GUARD_PREPARE_ONLY", None)
         # Settings meant for tests never reach a scan.
         for _test_name in [n for n in env if n.startswith("BOMLENS_TEST_")]:
             env.pop(_test_name)
@@ -13585,9 +13694,10 @@ class Handler(BaseHTTPRequestHandler):
                 fail(why.message, why.key)
             return False
 
-        def hold_source_folder(container_dir):
+        def hold_source_folder(container_dir=None, host_path=None):
             """Wait for and take the lock of the folder the user picked, before
-            anything copies or reads it. The wait is told the way the scanner
+            anything copies or reads it (or of the folder at `host_path`, an
+            extracted upload or a clone). The wait is told the way the scanner
             tells it: its [INFO] line in the log and a `waiting` event after it.
             False when the scan was stopped while it waited (the done event has
             then been sent)."""
@@ -13596,8 +13706,9 @@ class Handler(BaseHTTPRequestHandler):
                 waiting_ = same_folder_wait_event(ln)
                 if waiting_ is not None:
                     sse("waiting", json.dumps(waiting_))
-            held = wait_for_source_lock(source_folder_host_path(container_dir), emit,
-                                        lambda: disconnected[0])
+            if host_path is None:
+                host_path = source_folder_host_path(container_dir)
+            held = wait_for_source_lock(host_path, emit, lambda: disconnected[0])
             if held == SOURCE_LOCK_CANCELLED:
                 stop_cancelled()
                 return False
@@ -14321,6 +14432,16 @@ class Handler(BaseHTTPRequestHandler):
                 waiting = same_folder_wait_event(ln)
                 if waiting is not None:
                     sse("waiting", json.dumps(waiting))
+            # Every SOURCE scan that can start a build container holds its
+            # folder's lock from here (a picked folder's was taken before it
+            # was copied), and what an earlier, interrupted scan of the folder
+            # left is dealt with before the scan starts (prepare_guard_state).
+            if env.get("MODE") == "SOURCE" and env.get("SOURCE_ROOT") and env.get("SOURCE_ROOT_HOST"):
+                if not source_lock_ref[0] and not hold_source_folder(host_path=env["SOURCE_ROOT_HOST"]):
+                    return
+                if source_lock_ref[0] and not prepare_guard_state(env, note_log, lambda: disconnected[0]):
+                    stop_cancelled()
+                    return
             if (sibling is not None and env.get("MODE") == "SOURCE" and sibling.get("source_root")
                     and env.get("DEEP_LICENSE") == "true" and deep_license_capable()):
                 # Deep license with deep CVE on a source tree: the sibling runs

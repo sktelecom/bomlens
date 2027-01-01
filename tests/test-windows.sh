@@ -900,8 +900,16 @@ if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; th
             "rc=$RC guard_dir=$guard_dir key=$key; scan output: $(cat "$OUT" 2>/dev/null)"
     fi
     # Stage 1 gets only this scan's own snapshot folder, never the state folder.
+    # A new record is keyed like the folder lock: the host form of the path
+    # (C:/... on Windows), drive letter and path lower-cased there, with no
+    # trailing slash.
     d="$(new_proj guardsnap)"; printf '{"name":"a"}' > "$d/package.json"
-    key="$(guard_hash_of "$(cd "$d" && pwd -P)")"
+    snap_path="$(cd "$d" && pwd -P)"
+    snap_path="$(cygpath -m -- "$snap_path" 2>/dev/null || printf '%s' "$snap_path")"
+    case "$snap_path" in
+        [A-Za-z]:/*) snap_path="$(printf '%s' "$snap_path" | tr '[:upper:]' '[:lower:]')" ;;
+    esac
+    key="$(guard_hash_of "${snap_path%/}")"
     scan_in "$d" --project Pguardsnap --version 1.0.0 --generate-only
     if in_log "/$key/snap:/bomlens-state/$key" && ! in_log "scan-guard:/bomlens-state"; then
         pass "stage 1 mounts only this scan's own guard-state snapshot folder"

@@ -1630,7 +1630,7 @@ if [ "$UI_MODE" = "true" ]; then
     # Name-only, same reason: a host override of the scan-cancel grace period
     # must reach server.py inside the UI container (it reads the env var
     # itself; a host-side default here would never be seen there).
-    CANCEL_ENV_FLAGS=(-e BOMLENS_CANCEL_GRACE)
+    CANCEL_ENV_FLAGS=(-e BOMLENS_CANCEL_GRACE -e BOMLENS_GUARD_RESTORE_WAIT)
     # Name-only: server.py reads it before it fetches a matched original file.
     ORIGIN_ENV_FLAGS=(-e BOMLENS_FETCH_ORIGINALS)
     # The match service's address and key, by name only so the key stays off the
@@ -2585,79 +2585,150 @@ setup_guard_state() {
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
     _gsd_real=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
     [ -z "$_gsd_real" ] || GUARD_STATE_DIR="$_gsd_real"
-    local target_real key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image
+    local target_real target_host key new_key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image cleanup_name
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
-    key=$(printf '%s' "$target_real" | guard_hash) || return 0
-    [ -n "$key" ] || return 0
-    owner_file="$GUARD_STATE_DIR/$key/owner"
-    if [ -L "$GUARD_STATE_DIR/$key" ] || [ -L "$owner_file" ] || [ -L "$GUARD_STATE_DIR/$key/path" ] \
-       || [ -L "$GUARD_STATE_DIR/$key/image" ] || [ -L "$GUARD_STATE_DIR/$key/snap" ]; then
-        log_warn "found a leftover-cleanup record for this folder that this tool did not write; leaving it in place."
-        return 0
-    fi
-    if [ -f "$owner_file" ]; then
-        owner=$(cat "$owner_file" 2>/dev/null)
-        recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
-        if [ -z "$owner" ] || [ "$recorded_path" != "$target_real" ] || ! command -v docker >/dev/null 2>&1; then
-            log_warn "found a leftover-cleanup record for this folder that does not match it (or cannot be confirmed); leaving it in place."
+    # The record's key is the folder lock's (source_lock_key of the host
+    # path), so the web UI finds the same record; an older record keyed by
+    # the path as written is still read (guard_record_restore_keys).
+    target_host=$(hostpath "$target_real")
+    new_key=$(source_lock_key "$target_host") || return 0
+    [ -n "$new_key" ] || return 0
+    # Each record to finish, under either key, newest snapshot first
+    # (guard_record_restore_keys), so neither snapshot is left.
+    local restore_keys
+    restore_keys=$(guard_record_restore_keys "$target_host" "$target_real") || return 0
+    for key in $restore_keys; do
+        owner_file="$GUARD_STATE_DIR/$key/owner"
+        if [ -L "$GUARD_STATE_DIR/$key" ] || [ -L "$owner_file" ] || [ -L "$GUARD_STATE_DIR/$key/path" ] \
+           || [ -L "$GUARD_STATE_DIR/$key/image" ] || [ -L "$GUARD_STATE_DIR/$key/snap" ]; then
+            log_warn "found a leftover-cleanup record for this folder that this tool did not write; leaving it in place."
             return 0
         fi
-        ps_out=$("${DOCKER_ENV[@]}" docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null)
-        ps_rc=$?
-        if [ "$ps_rc" -ne 0 ]; then
-            log_warn "could not confirm whether a previous scan of this folder ($owner) is still running; leaving its leftovers in place this time."
-            return 0
-        fi
-        if [ -n "$ps_out" ]; then
-            # This scan holds the folder's lock (take_source_lock), so no other
-            # command-line scan of it is running: this is a container an
-            # earlier scan left running when it was stopped outright, or a web
-            # UI scan of the same folder. It still changes the folder, so wait
-            # for it; when it ends it puts the folder back itself.
-            echo "[INFO] Another scan container is still working in this folder ($owner): one an earlier scan left running when it was stopped, or a web UI scan of the same folder. This scan waits for it to end. To end a leftover one now: docker stop $owner"
-            while [ -n "$ps_out" ]; do
-                sleep 2
-                ps_out=$("${DOCKER_ENV[@]}" docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null) || {
-                    log_warn "could not confirm whether the earlier scan container ($owner) is still running; leaving its leftovers in place this time. Run the scan again once it has ended (docker ps)."
-                    return 0
-                }
-            done
-            # It finished on its own and removed its record: nothing to clean up.
-            [ -f "$owner_file" ] || owner=""
-        fi
-        if [ -n "$owner" ]; then
-            # Confirmed gone and the path matches: finish what it started
-            # (guard_restore, reused via build-prep.sh's restore-only mode)
-            # before this run's own guard takes over the same slot. Reuses that
-            # run's own cdxgen image (recorded below), or the already-local
-            # postprocess image, rather than pulling anything new just for
-            # cleanup: an offline host must not fail a scan over this.
-            recorded_image=$(cat "$GUARD_STATE_DIR/$key/image" 2>/dev/null)
-            cleanup_image=""
-            if [ -n "$recorded_image" ] && "${DOCKER_ENV[@]}" docker image inspect "$recorded_image" >/dev/null 2>&1; then
-                cleanup_image="$recorded_image"
-            elif "${DOCKER_ENV[@]}" docker image inspect "$POSTPROCESS_IMAGE" >/dev/null 2>&1; then
-                cleanup_image="$POSTPROCESS_IMAGE"
+        if [ -f "$owner_file" ]; then
+            owner=$(cat "$owner_file" 2>/dev/null)
+            recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
+            # The web UI writes the host path, in its own form.
+            if [ "$recorded_path" != "$target_real" ] && [ -n "$recorded_path" ] \
+               && [ "$(source_lock_key "$recorded_path")" = "$new_key" ]; then
+                recorded_path="$target_real"
             fi
-            if [ -z "$cleanup_image" ]; then
-                log_warn "no locally available image to clean up a previous interrupted scan's leftovers with; leaving them in place."
+            if [ -z "$owner" ] || [ "$recorded_path" != "$target_real" ] || ! command -v docker >/dev/null 2>&1; then
+                log_warn "found a leftover-cleanup record for this folder that does not match it (or cannot be confirmed); leaving it in place."
                 return 0
             fi
-            echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
-            mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
-            "${DOCKER_ENV[@]}" docker run --rm -u 0:0 \
-                -v "$(hostpath "$SCAN_INPUT_DIR")":/app \
-                -v "$(hostpath "$GUARD_STATE_DIR/$key/snap")":"/bomlens-state/$key" \
-                -v "$(hostpath "$BUILD_PREP")":/tmp/build-prep.sh:ro \
-                -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
-                --entrypoint sh "$cleanup_image" /tmp/build-prep.sh /app >/dev/null 2>&1 || true
+            ps_out=$("${DOCKER_ENV[@]}" docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null)
+            ps_rc=$?
+            if [ "$ps_rc" -ne 0 ]; then
+                log_warn "could not confirm whether a previous scan of this folder ($owner) is still running; leaving its leftovers in place this time."
+                return 0
+            fi
+            if [ -n "$ps_out" ]; then
+                # This scan holds the folder's lock (take_source_lock), so no other
+                # command-line scan of it is running: this is a container an
+                # earlier scan left running when it was stopped outright, or a web
+                # UI scan of the same folder. It still changes the folder, so wait
+                # for it; when it ends it puts the folder back itself.
+                echo "[INFO] Another scan container is still working in this folder ($owner): one an earlier scan left running when it was stopped, or a web UI scan of the same folder. This scan waits for it to end. To end a leftover one now: docker stop $owner"
+                while [ -n "$ps_out" ]; do
+                    sleep 2
+                    ps_out=$("${DOCKER_ENV[@]}" docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null) || {
+                        log_warn "could not confirm whether the earlier scan container ($owner) is still running; leaving its leftovers in place this time. Run the scan again once it has ended (docker ps)."
+                        return 0
+                    }
+                done
+                # It finished on its own and removed its record: nothing to clean up.
+                [ -f "$owner_file" ] || owner=""
+            fi
+            if [ -n "$owner" ]; then
+                # Confirmed gone and the path matches: finish what it started
+                # (guard_restore, reused via build-prep.sh's restore-only mode)
+                # before this run's own guard takes over the same slot. Reuses that
+                # run's own cdxgen image (recorded below), or the already-local
+                # postprocess image, rather than pulling anything new just for
+                # cleanup: an offline host must not fail a scan over this.
+                recorded_image=$(cat "$GUARD_STATE_DIR/$key/image" 2>/dev/null)
+                cleanup_image=""
+                if [ -n "$recorded_image" ] && "${DOCKER_ENV[@]}" docker image inspect "$recorded_image" >/dev/null 2>&1; then
+                    cleanup_image="$recorded_image"
+                elif "${DOCKER_ENV[@]}" docker image inspect "$POSTPROCESS_IMAGE" >/dev/null 2>&1; then
+                    cleanup_image="$POSTPROCESS_IMAGE"
+                fi
+                if [ -z "$cleanup_image" ]; then
+                    log_warn "no locally available image to clean up a previous interrupted scan's leftovers with; leaving them in place."
+                    return 0
+                fi
+                echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
+                mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
+                # The record names the cleanup container while it runs, so a scan
+                # started meanwhile waits for it.
+                cleanup_name="bomlens-guard-$$-${RANDOM}${RANDOM}"
+                if ! printf '%s\n' "$cleanup_name" > "$owner_file" 2>/dev/null; then
+                    log_warn "could not write the leftover-cleanup record under $GUARD_STATE_DIR; leaving a previous interrupted scan's leftovers in place."
+                    return 0
+                fi
+                # One an earlier cleanup created and never started stays
+                # Created: removed first, by its label (which no cancel
+                # sweep matches, so a running restore is never cut short).
+                guard_remove_created "$key"
+                "${DOCKER_ENV[@]}" docker run --rm -u 0:0 --name "$cleanup_name" --label "bomlens.guard=$key" \
+                    -v "$(hostpath "$SCAN_INPUT_DIR")":/app \
+                    -v "$(hostpath "$GUARD_STATE_DIR/$key/snap")":"/bomlens-state/$key" \
+                    -v "$(hostpath "$BUILD_PREP")":/tmp/build-prep.sh:ro \
+                    -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
+                    --entrypoint sh "$cleanup_image" /tmp/build-prep.sh /app >/dev/null 2>&1 || true
+                # A finished cleanup removes the snapshot. One still there did
+                # not finish: the record stays for the next scan, and this run
+                # writes none (it would take the snapshot's place).
+                if [ -f "$GUARD_STATE_DIR/$key/snap/files.before" ]; then
+                    log_warn "the cleanup of what a previous, interrupted scan of this folder left did not finish; leaving the rest in place for the next scan."
+                    return 0
+                fi
+                # An older record is not needed once put back.
+                if [ "$key" != "$new_key" ] && [ ! -f "$GUARD_STATE_DIR/$key/snap/files.before" ]; then
+                    rm -rf -- "${GUARD_STATE_DIR:?}/$key" 2>/dev/null || true
+                fi
+            fi
         fi
-    fi
+    done
+    key="$new_key"
     mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
     printf '%s\n' "$RUNNING_CONTAINER_NAME" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
-    printf '%s\n' "$target_real" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
+    printf '%s\n' "$target_host" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
     printf '%s\n' "$CDX_IMG" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
     GUARD_ID="$key"
+}
+
+# guard_record_restore_keys HOST_PATH [AS_WRITTEN]: the keys of a folder's
+# leftover-cleanup records to finish, one per line: source_lock_key of its
+# host path (the key written now) and, when that record is there, the SHA-256
+# of the path as written (AS_WRITTEN, else HOST_PATH), the key an older
+# version used. The one with the newer snapshot comes first: it saved the
+# files as the earlier scan left them. The same function is in
+# docker/entrypoint.sh; keep the two in step.
+guard_record_restore_keys() {
+    local new old
+    new=$(source_lock_key "$1") || return 1
+    [ -n "$new" ] || return 1
+    old=$(printf '%s' "${2:-$1}" | guard_hash) || old=""
+    if [ -n "$old" ] && [ "$old" != "$new" ] \
+       && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; }; then
+        if [ "$GUARD_STATE_DIR/$old/snap/files.before" -nt "$GUARD_STATE_DIR/$new/snap/files.before" ]; then
+            printf '%s\n%s\n' "$old" "$new"
+        else
+            printf '%s\n%s\n' "$new" "$old"
+        fi
+        return 0
+    fi
+    printf '%s\n' "$new"
+}
+
+# guard_remove_created KEY: remove the cleanup containers of the record KEY
+# that were created and never started.
+guard_remove_created() {
+    local ids
+    ids=$("${DOCKER_ENV[@]}" docker ps -aq --filter "label=bomlens.guard=$1" --filter status=created 2>/dev/null) || return 0
+    # shellcheck disable=SC2086  # one id per word
+    [ -z "$ids" ] || "${DOCKER_ENV[@]}" docker rm -f $ids >/dev/null 2>&1 || true
 }
 
 # drop_unused_guard_state OWNER: after the stage 1 container has exited, remove
