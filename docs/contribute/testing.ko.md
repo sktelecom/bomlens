@@ -19,6 +19,7 @@ tests/
 ├── test-web-e2e.sh
 ├── test-image-save-parity.sh
 ├── test-source-input-parity.sh
+├── test-guard-cleanup-docker.sh
 ├── test-web-ui.sh
 ├── test-android-scope.sh      # 관심사별 독립 회귀 테스트 스크립트.
 ├── test-aibom.sh              # 공용 라이브러리를 쓰지 않고 각자 자기만의
@@ -113,7 +114,7 @@ CI는 `test-scan.sh`보다 훨씬 많은 시험을 실행합니다. 고친 영�
 | 예제나 생태계 페이지 | `bash tests/check-examples-sync.sh` | Doc Coverage |
 | 문서 | `bash scripts/check-doc-coverage.sh`, `bash scripts/check-doc-links.sh`, `bash tests/check-docs-drift.sh`, `bash scripts/check-artifact-registry-sync.sh`, `node scripts/ko-style/lint.mjs --all --no-baseline` | Validate Documentation, Doc Coverage |
 
-그 밖의 `tests/test-*.sh` 스크립트는 하나씩 관심사 하나(AI-BOM, 펌웨어, 병합, 스냅샷 등)를 지킵니다. 대부분 Unit and Sync Tests 작업에서 실행됩니다. 느리거나 네트워크가 필요한 것은 다른 곳에서 실행됩니다. `test-android-scope.sh`와 `test-spdx3-official.sh`는 `nightly.yml`, `test-e2e.sh`, `test-examples-e2e.sh`, `test-web-e2e.sh`, `test-image-save-parity.sh`, `test-source-input-parity.sh`, `test-gradle-runtime.sh`, `test-scanoss-redirect.sh`, `test-deep-license-image.sh`, `test-docs-walkthrough.sh`는 `heavy-e2e.yml`(야간과 릴리스 워크플로, 그리고 변경한 영역에 따른 풀 리퀘스트나 수동 실행이 시작합니다), `test-real-corpus.sh`는 `real-corpus.yml`입니다. 필요한 조건은 스크립트 머리말에서 확인하세요.
+그 밖의 `tests/test-*.sh` 스크립트는 하나씩 관심사 하나(AI-BOM, 펌웨어, 병합, 스냅샷 등)를 지킵니다. 대부분 Unit and Sync Tests 작업에서 실행됩니다. 느리거나 네트워크가 필요한 것은 다른 곳에서 실행됩니다. `test-android-scope.sh`와 `test-spdx3-official.sh`는 `nightly.yml`, `test-e2e.sh`, `test-examples-e2e.sh`, `test-web-e2e.sh`, `test-image-save-parity.sh`, `test-source-input-parity.sh`, `test-guard-cleanup-docker.sh`, `test-gradle-runtime.sh`, `test-scanoss-redirect.sh`, `test-deep-license-image.sh`, `test-docs-walkthrough.sh`는 `heavy-e2e.yml`(야간과 릴리스 워크플로, 그리고 변경한 영역에 따른 풀 리퀘스트나 수동 실행이 시작합니다), `test-real-corpus.sh`는 `real-corpus.yml`입니다. 필요한 조건은 스크립트 머리말에서 확인하세요.
 
 ## 실제 저장소 코퍼스
 

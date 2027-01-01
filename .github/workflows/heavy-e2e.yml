@@ -133,6 +133,19 @@ jobs:
           BOMLENS_PARITY_REQUIRE: "1"
         run: bash tests/test-source-input-parity.sh
 
+      # What an interrupted source scan left is put back before the next scan
+      # with a real cleanup container: a cancel during the cleanup keeps the
+      # folder's lock until it ends, the wait has a cap, records under the old
+      # and the new key are both finished, a cleanup left Created is removed,
+      # and a command-line scan waits for the web UI's lock. Runs offline in
+      # the web UI (--network none).
+      - name: Leftover cleanup with a real cleanup container
+        env:
+          SBOM_E2E_IMAGE: bomlens-e2e:ci
+          BOMLENS_PARITY_REQUIRE: "1"
+          BOMLENS_GUARD_CLI: "1"
+        run: bash tests/test-guard-cleanup-docker.sh
+
   full-e2e:
     name: Full CLI E2E (comprehensive + examples)
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
