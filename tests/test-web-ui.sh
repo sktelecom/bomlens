@@ -3767,8 +3767,8 @@ cat > "$OUT/dupfile_1.0/dupfile_1.0_bom.json" <<'JSON'
       {"bom-ref":"qf","name":"qf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}]}
 JSON
 # A file under a component that is listed on its own, inside a dropped copy, is
-# named on that component's row only; and a bom-ref listed twice names the
-# dropped copy's files once.
+# named on that component's row only; and a bom-ref two layer roots hold is
+# listed once, with the dropped copy's files named on that row.
 cat > "$OUT/deepfile_1.0/deepfile_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","components":[
   {"bom-ref":"p","name":"p","version":"1","type":"library"},
@@ -3816,7 +3816,7 @@ assert [e["name"] for e in rows["p"]["nestedLicenseConflict"]] == ["qf"], rows["
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 tw = server.sbom_summary("tworows_1.0")
 prow = [r for r in tw["componentList"] if r["name"] == "p"]
-assert len(prow) == 2 and [bool(r.get("nestedMalicious")) for r in prow] == [True, False], prow
+assert len(prow) == 1 and prow[0].get("nestedMalicious") == ["pf@1"], prow
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
 fd = server.sbom_summary("flatdup_1.0")
 named = [r.get("nestedMalicious") for r in fd["componentList"] if r["name"] == "p"]
@@ -5288,7 +5288,37 @@ mm = {"components": [
             {"type": "file", "name": "tf", "bom-ref": "tf"}, {"type": "library", "name": "x", "bom-ref": "x"}]},
         {"type": "library", "name": "x", "bom-ref": "x"}]}]}
 server._set_aside_untrusted_marks(mm, ("bomlens:layerRoot",))
-assert [c["name"] for c in server._source_packages(mm["components"])] == ["L", "T", "tf", "x"]
+got = server._source_packages(mm["components"])
+assert [(c["name"], [k["name"] for k in c.get("components", [])]) for c in got] == [("L", []), ("T", ["tf"]), ("x", [])], got
+# The scanned artifact of an image, binary or firmware scan keeps its files
+# and lists what else it holds once by bom-ref: a top-level copy wins, what the
+# dropped copy holds is still listed, and the same the other way round.
+tt = [{"type": "firmware", "name": "T", "bom-ref": "T", "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+       "components": [{"type": "file", "name": "tf", "bom-ref": "tf"},
+                      {"type": "library", "name": "x", "bom-ref": "x", "version": "T",
+                       "components": [{"type": "library", "name": "y", "bom-ref": "y"}]}]},
+      {"type": "library", "name": "x", "bom-ref": "x", "version": "top"}]
+got = server._source_packages(tt)
+assert [(c["name"], c.get("version"), [k["name"] for k in c.get("components", [])]) for c in got] == [
+    ("T", None, ["tf"]), ("y", None, []), ("x", "top", [])], got
+got = server._source_packages(list(reversed(tt)))
+assert [(c["name"], c.get("version")) for c in got] == [("x", "top"), ("T", None), ("y", None)], got
+# A merge's layer roots and scan targets have no row: their files take their
+# place, and what they hold is listed once by bom-ref, the first copy winning
+# and what the dropped copy holds still listed.
+LRM = [{"name": "bomlens:layerRoot", "value": "true"}]
+STM = [{"name": "bomlens:scan-target", "value": "true"}]
+mg = [{"type": "application", "name": "L1", "bom-ref": "L1", "properties": LRM, "components": [
+          {"type": "library", "name": "p", "bom-ref": "p", "version": "L1", "components": [{"type": "library", "name": "q", "bom-ref": "q"}]},
+          {"type": "file", "name": "L1f", "bom-ref": "L1f", "components": [{"type": "library", "name": "z", "bom-ref": "z"}]}]},
+      {"type": "application", "name": "L2", "bom-ref": "L2", "properties": LRM, "components": [
+          {"type": "firmware", "name": "T2", "bom-ref": "T2", "properties": STM, "components": [
+              {"type": "file", "name": "T2f", "bom-ref": "T2f"},
+              {"type": "library", "name": "p", "bom-ref": "p", "version": "T2", "components": [{"type": "library", "name": "r", "bom-ref": "r"}]}]}]}]
+got = server._source_packages(mg)
+assert [(c["name"], c.get("version")) for c in got] == [
+    ("L1f", None), ("p", "L1"), ("q", None), ("z", None), ("T2f", None), ("r", None)], got
+assert "components" not in got[0], got[0]
 # A model root with a top-level copy under its bom-ref: one row, the root's.
 rd = {"bomFormat": "CycloneDX",
       "metadata": {"component": {"bom-ref": "pkg:huggingface/acme/m@1", "name": "acme/m", "version": "1", "type": "machine-learning-model",

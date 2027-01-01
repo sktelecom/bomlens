@@ -3508,11 +3508,11 @@ def _source_packages(comps, in_part=False, layers=None, origins=None, root_first
     """The component list as the package counts read it: a part of the product
     (_is_part) is not a package, so each is replaced by what is nested in it, at
     any depth (sp_product_flat in docker/lib/source-project.jq, which
-    validate-sbom.sh and the closing summary read it with). Outside a merge, a
-    scan target keeps its place and what is nested in it follows it (sp_hoist).
-    A component nested in any other component (a firmware holding its packages,
-    as CycloneDX allows) follows it too, at any depth, and is left out when its
-    bom-ref is already listed; the component keeps its place, as a copy that
+    validate-sbom.sh and the closing summary read it with); the files of a
+    merge's layer root or scan target take its place. Outside a merge, a scan
+    target is read as any component. A component nested in any other component
+    (a firmware holding its packages, as CycloneDX allows) follows it too, at
+    any depth, and is left out when its bom-ref is already listed; the component keeps its place, as a copy that
     holds only its nested files (_is_nested_listed), and a component nested in
     one of those files is listed too (_listed_below). A list without any of
     these comes back with the same components. When origins is a set, it
@@ -3569,21 +3569,29 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
     that out[i] stands for when it was listed from inside a component that is
     not a part (under), else None."""
     for c in _dicts(comps):
+        if _is_module_parent(c, in_part):
+            _collect_packages(c.get("components"), True, layers, origins, out, nested, under)
+            continue
         if _is_part(c, in_part, layers):
-            _collect_packages(c.get("components"), _is_module_parent(c, in_part), layers, origins,
-                              out, nested, under)
+            # A merge's layer root or scan target has no row: its files take its
+            # place, as they stay under it where the conformance check keeps it
+            # (sp_measured_view), and what else it holds is listed after them
+            # once by bom-ref, as what any component holds.
+            for k in _as_list(c.get("components")):
+                if isinstance(k, dict) and not _is_nested_listed(k):
+                    if origins is not None:
+                        origins.add(id(k))
+                    out.append(_file_keep(k))
+                    nested.append(k if under else None)
+            _collect_packages(_listed_below(c), False, layers, origins, out, nested, True)
             continue
         if origins is not None:
             origins.add(id(c))
         src = c if under else None
         kids = c.get("components")
-        if _is_scan_target(c) and isinstance(kids, list):
-            # Outside a merge the scanned artifact keeps its place, and what is
-            # nested in it is listed after it (sp_hoist).
-            out.append({k: v for k, v in c.items() if k != "components"})
-            nested.append(src)
-            _collect_packages(kids, False, layers, origins, out, nested, under)
-        elif isinstance(kids, list) and _listed_below(c):
+        # Outside a merge a scan target keeps its place and its files, and what
+        # else is nested in it is listed after it, as for any component.
+        if isinstance(kids, list) and _listed_below(c):
             own = [_file_keep(k) for k in kids if not _is_nested_listed(k)]
             copy = {k: v for k, v in c.items() if k != "components"}
             if own:
@@ -3600,12 +3608,12 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
 
 
 def _needs_rewrite(comps, layers):
-    """Whether _source_packages changes a component list: it holds a part, or a
-    scan target with components nested in it, at any depth."""
+    """Whether _source_packages changes a component list: it holds a part at
+    any depth."""
     stack = [(c, False) for c in _dicts(comps)]
     while stack:
         c, in_part = stack.pop()
-        if _is_part(c, in_part, layers) or (_is_scan_target(c) and isinstance(c.get("components"), list)):
+        if _is_part(c, in_part, layers):
             return True
         stack.extend((n, False) for n in _dicts(c.get("components")))
     return False

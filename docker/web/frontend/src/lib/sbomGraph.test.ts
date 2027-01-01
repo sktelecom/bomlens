@@ -620,6 +620,31 @@ describe("the projects of a source tree", () => {
     expect(parseSbomGraph(sbom).componentCount).toBe(2);
   });
 
+  it("keeps a scan target's files under it and lists what it holds once by bom-ref", () => {
+    const lib = (ref: string, version: string, components?: RawComponent[]): RawComponent =>
+      ({ "bom-ref": ref, name: ref, version, type: "library", ...(components ? { components } : {}) });
+    const components: RawComponent[] = [
+      { "bom-ref": "T", name: "T", type: "firmware", properties: TARGET_PROPS.slice(),
+        components: [{ "bom-ref": "tf", name: "tf", type: "file" }, lib("x", "T", [lib("y", "1")])] },
+      lib("x", "top"),
+    ];
+    // y and x: the top-level copy of x is listed, y inside the dropped copy too.
+    expect(parseSbomGraph({ components }).componentCount).toBe(2);
+    expect(scanTargetsOf(components).map((t) => (t.components ?? []).map((k) => k.name))).toEqual([["tf"]]);
+    // In a merge the input roots and the targets have no row: their files take
+    // their place and the first copy of p wins, r inside the second one listed.
+    const layer = [{ name: "bomlens:layerRoot", value: "true" }];
+    const merge: RawComponent[] = [
+      { "bom-ref": "L1", name: "L1", type: "application", properties: layer,
+        components: [lib("p", "L1", [lib("q", "1")]), { "bom-ref": "L1f", name: "L1f", type: "file" }] },
+      { "bom-ref": "L2", name: "L2", type: "application", properties: layer,
+        components: [{ "bom-ref": "T2", name: "T2", type: "firmware", properties: TARGET_PROPS.slice(),
+                       components: [{ "bom-ref": "T2f", name: "T2f", type: "file" }, lib("p", "T2", [lib("r", "1")])] }] },
+    ];
+    // L1f, p, q, T2f and r.
+    expect(parseSbomGraph({ components: merge }).componentCount).toBe(5);
+  });
+
   it("lists a package inside a nested file, and keeps uncollected nested data under its holder", () => {
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },

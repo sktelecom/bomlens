@@ -239,9 +239,9 @@ function fileKeep(f: RawComponent): RawComponent {
 
 /** The component list as the package counts read it: a part of the product is
  *  replaced by what is nested in it, at any depth (the server's
- *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq).
- *  Outside a merge, a scan target keeps its place and what is nested in it
- *  follows it. A component nested in any other component follows it too, at
+ *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq);
+ *  the files of a merge's layer root or scan target take its place. Outside a
+ *  merge, a scan target is read as any component. A component nested in any other component follows it too, at
  *  any depth, and is left out when its bom-ref is already listed; the
  *  component keeps its place, as a copy that holds only its nested files, and
  *  a component nested in one of those files is listed too. A list without any
@@ -276,16 +276,26 @@ function collectPackages(
   for (const c of components as RawComponent[]) {
     // An entry that is not an object is not a component (the server's _dicts).
     if (!c || typeof c !== "object") continue;
-    if (isPart(c, inPart, layers)) {
-      collectPackages(c.components, isModuleParent(c, inPart), out, nested, under, layers);
-    } else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
-      // Outside a merge the scanned artifact keeps its place, and what is nested
-      // in it is listed after it (sp_hoist).
-      const { components: kids, ...own } = c;
-      out.push(own as RawComponent);
-      nested.push(under);
-      collectPackages(kids, false, out, nested, under, layers);
+    if (isModuleParent(c, inPart)) {
+      collectPackages(c.components, true, out, nested, under, layers);
+    } else if (isPart(c, inPart, layers)) {
+      // A merge's layer root or scan target has no row: its files take its
+      // place, as they stay under it where the conformance check keeps it
+      // (sp_measured_view), and what else it holds is listed after them once
+      // by bom-ref, as what any component holds (the server's
+      // `_collect_packages`).
+      if (Array.isArray(c.components)) {
+        for (const k of c.components as RawComponent[]) {
+          if (k && typeof k === "object" && !isNestedListed(k)) {
+            out.push(fileKeep(k));
+            nested.push(under);
+          }
+        }
+      }
+      collectPackages(listedBelow(c), false, out, nested, true, layers);
     } else if (c && typeof c === "object" && Array.isArray(c.components) && listedBelow(c).length) {
+      // Outside a merge a scan target keeps its place and its files, and what
+      // else is nested in it is listed after it, as for any component.
       const { components: kids, ...rest } = c;
       const files = (kids as RawComponent[]).filter((k) => !isNestedListed(k)).map(fileKeep);
       out.push(files.length ? { ...rest, components: files } : rest);
@@ -301,15 +311,14 @@ function collectPackages(
   }
 }
 
-/** Whether `sourcePackagesOf` changes a component list: it holds a part, or a
- *  scan target with components nested in it, at any depth (the server's
- *  `_needs_rewrite`). */
+/** Whether `sourcePackagesOf` changes a component list: it holds a part at
+ *  any depth (the server's `_needs_rewrite`). */
 function needsRewrite(components: unknown, layers: boolean): boolean {
   const stack: unknown[] = Array.isArray(components) ? components.slice() : [];
   while (stack.length) {
     const c = stack.pop() as RawComponent;
     if (!c || typeof c !== "object") continue;
-    if (isPart(c, false, layers) || (isScanTarget(c) && Array.isArray(c.components))) return true;
+    if (isPart(c, false, layers)) return true;
     if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
   }
   return false;

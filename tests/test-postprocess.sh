@@ -1543,6 +1543,65 @@ JSON
 [ "$npl_ld" = '["L","p"]' ] \
     && pass "nested components: what an unhonoured layer root holds is listed once by bom-ref" \
     || fail "unhonoured layer root child listed twice" "$npl_ld"
+# The scanned artifact of a firmware scan keeps its files and lists what else
+# it holds once by bom-ref, as any holder: the top-level copy of x is the one
+# listed, y inside the dropped copy is still listed, and the conformance count,
+# the closing summary, NOTICE, the risk report and the gate agree.
+cat > "$WORK/flt-fw.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"dev","version":"1","bom-ref":"root"}},
+ "dependencies":[{"ref":"root","dependsOn":["T"]},{"ref":"T","dependsOn":["x","y"]}],
+ "components":[{"type":"firmware","name":"T","version":"1","bom-ref":"T","properties":[{"name":"bomlens:scan-target","value":"true"}],
+   "components":[{"type":"file","name":"tf","bom-ref":"tf"},
+     {"type":"library","name":"x","version":"1","bom-ref":"x","purl":"pkg:generic/x@1","properties":[{"name":"bomlens:malicious","value":"true"}],
+      "components":[{"type":"library","name":"y","version":"1","bom-ref":"y","purl":"pkg:generic/y@1","licenses":[{"license":{"id":"MIT"}}]}]}]},
+  {"type":"library","name":"x","version":"1","bom-ref":"x","purl":"pkg:generic/x@1","licenses":[{"license":{"id":"MIT"}}],"properties":[{"name":"bomlens:malicious","value":"true"}]}]}
+JSON
+# A merge's layer roots and scan targets keep their files in the measured view,
+# and what they hold is listed once by bom-ref: the first copy of p wins, r
+# inside the second copy is still listed.
+cat > "$WORK/flt-mg.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"application","name":"prod","version":"1","bom-ref":"root"}},
+ "dependencies":[{"ref":"root","dependsOn":["L1","L2"]},{"ref":"L1","dependsOn":["p"]},{"ref":"L2","dependsOn":["T2"]},{"ref":"T2","dependsOn":["p"]}],
+ "components":[
+  {"type":"application","name":"L1","version":"1","bom-ref":"L1","purl":"pkg:generic/L1@1","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"type":"library","name":"p","version":"1","bom-ref":"p","purl":"pkg:generic/p@1","licenses":[{"license":{"id":"MIT"}}],"properties":[{"name":"bomlens:malicious","value":"true"}],
+     "components":[{"type":"library","name":"q","version":"1","bom-ref":"q","purl":"pkg:generic/q@1"}]},
+    {"type":"file","name":"L1f","bom-ref":"L1f"}]},
+  {"type":"application","name":"L2","version":"1","bom-ref":"L2","purl":"pkg:generic/L2@1","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"type":"firmware","name":"T2","version":"1","bom-ref":"T2","properties":[{"name":"bomlens:scan-target","value":"true"}],"components":[
+      {"type":"file","name":"T2f","bom-ref":"T2f"},
+      {"type":"library","name":"p","version":"1","bom-ref":"p","purl":"pkg:generic/p@1","properties":[{"name":"bomlens:malicious","value":"true"}],
+       "components":[{"type":"library","name":"r","version":"1","bom-ref":"r","purl":"pkg:generic/r@1"}]}]}]}]}
+JSON
+flt_bad=""
+for flt in "fw FIRMWARE 2 2 x@1" "mg MERGE 3 3 p@1"; do
+  set -- $flt
+  MODE=$2 bash "$LIB/validate-sbom.sh" "$WORK/flt-$1.json" "$WORK/flt-$1-val" "dev" >/dev/null 2>&1
+  printf 'components\t0\nlicensed\t0\n' > "$WORK/flt-$1_summary.result"
+  (export MODE=$2; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/flt-$1.json" "$WORK/flt-$1_summary.result")
+  MODE=$2 bash "$LIB/evaluate-gate.sh" "$WORK/flt-$1.json" "$WORK/flt-$1" malicious-package >/dev/null 2>&1
+  mkdir -p "$WORK/flt-$1-risk" && cp "$WORK/flt-$1.json" "$WORK/flt-$1-risk/p_bom.json"
+  flt_risk=$( cd "$WORK/flt-$1-risk" && MODE=$2 bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+  { [ "$(jq -r '.softwareComponentCount' "$WORK/flt-$1-val_conformance.json")" = "$3" ] \
+    && [ "$(sed -n 1p "$WORK/flt-$1_summary.result")" = "$(printf 'components\t%s' "$4")" ] \
+    && grep -q "^met	malicious-package	1 component(s) flagged malicious: $5\$" "$WORK/flt-$1_gate.result" \
+    && printf '%s\n' "$flt_risk" | grep -q "malicious=1)"; } \
+    || flt_bad="$flt_bad [$1: $(jq -r '.softwareComponentCount' "$WORK/flt-$1-val_conformance.json" 2>&1) $(sed -n 1p "$WORK/flt-$1_summary.result") $(cat "$WORK/flt-$1_gate.result" 2>&1)]"
+done
+flt_fw=$(MODE=FIRMWARE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map(.name))])' "$WORK/flt-fw.json" 2>&1)
+flt_mg=$(MODE=MERGE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map(.name))])' "$WORK/flt-mg.json" 2>&1)
+flt_mv=$(MODE=MERGE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_measured_view | .components | map([.name, ((.components // []) | map(.name))])' "$WORK/flt-mg.json" 2>&1)
+{ [ -z "$flt_bad" ] \
+  && [ "$flt_fw" = '[["T",["tf"]],["y",[]],["x",[]]]' ] \
+  && [ "$flt_mg" = '[["L1",["L1f"]],["p",[]],["q",[]],["L2",[]],["T2",["T2f"]],["r",[]]]' ] \
+  && [ "$flt_mv" = "$flt_mg" ]; } \
+    && pass "nested components: a scan target and a merge's layer roots keep their files and list what they hold once by bom-ref, the counts, the gate and the risk report agreeing" \
+    || fail "layer roots or scan targets listed with their files lost or a bom-ref twice" "$flt_bad $flt_fw $flt_mg $flt_mv"
 # A firmware holding 20000 packages, each holding one more: one walk, not a
 # search per component.
 jq -nc '{bomFormat:"CycloneDX",specVersion:"1.6",components:[{type:"firmware",name:"fw","bom-ref":"fw",components:[range(0;20000) as $i | {type:"library",name:"p\($i)",version:"1","bom-ref":"p\($i)",components:[{type:"library",name:"q\($i)",version:"1","bom-ref":"q\($i)"}]}]}]}' > "$WORK/npl-wide.json"
