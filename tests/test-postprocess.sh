@@ -1530,6 +1530,19 @@ JSON
 [ "$npl_nt" = '[["h",[]],["T",["tf"]],["p",[]]]' ] \
     && pass "nested components: an unhonoured mark is read as any holder, its file staying under it" \
     || fail "unhonoured nested mark" "$npl_nt"
+# What an unhonoured mark holds is listed once by bom-ref, as what any holder
+# holds: a top-level copy of the same bom-ref is not listed again.
+npl_ld=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+[sp_listed[] | .name]' <<'JSON' 2>&1
+{"components":[
+  {"bom-ref":"L","name":"L","version":"1","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]}]},
+  {"bom-ref":"p","name":"p","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]}]}
+JSON
+)
+[ "$npl_ld" = '["L","p"]' ] \
+    && pass "nested components: what an unhonoured layer root holds is listed once by bom-ref" \
+    || fail "unhonoured layer root child listed twice" "$npl_ld"
 # A firmware holding 20000 packages, each holding one more: one walk, not a
 # search per component.
 jq -nc '{bomFormat:"CycloneDX",specVersion:"1.6",components:[{type:"firmware",name:"fw","bom-ref":"fw",components:[range(0;20000) as $i | {type:"library",name:"p\($i)",version:"1","bom-ref":"p\($i)",components:[{type:"library",name:"q\($i)",version:"1","bom-ref":"q\($i)"}]}]}]}' > "$WORK/npl-wide.json"

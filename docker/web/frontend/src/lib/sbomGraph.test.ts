@@ -602,6 +602,22 @@ describe("the projects of a source tree", () => {
     expect(parseSbomGraph(sbom).componentCount).toBe(3);
   });
 
+  it("lists what an unhonoured layer root holds once by bom-ref", () => {
+    const mal = [{ name: "bomlens:malicious", value: "true" }];
+    const sbom: RawSbom = {
+      components: [
+        { "bom-ref": "L", name: "L", version: "1", type: "library",
+          properties: [{ name: "bomlens:layerRoot", value: "true" }],
+          components: [{ "bom-ref": "p", name: "p", version: "1", type: "library", properties: mal.slice() }] },
+        { "bom-ref": "p", name: "p", version: "1", type: "library", properties: mal.slice() },
+      ],
+    };
+    setAsideUntrustedMarks(sbom, ["bomlens:layerRoot"]);
+    // L and p, as validate-sbom.sh and the server list them.
+    expect(sbom.components!.map((c) => c.name)).toEqual(["L", "p"]);
+    expect(parseSbomGraph(sbom).componentCount).toBe(2);
+  });
+
   it("lists a package inside a nested file, and keeps uncollected nested data under its holder", () => {
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },

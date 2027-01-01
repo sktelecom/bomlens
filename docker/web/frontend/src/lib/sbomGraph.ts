@@ -429,6 +429,15 @@ export function setAsideUntrustedMarks(
   const stack: { items: unknown[]; owner: { components?: RawComponent[] } }[] = [
     { items: sbom.components, owner: sbom },
   ];
+  // What is lifted to the top of components[] is listed once by bom-ref, as
+  // what `sourcePackagesOf` lifts from any other holder (the server's
+  // `_set_aside_untrusted_marks`): a lifted component whose bom-ref the top
+  // level or an earlier lifted one carries is left out, and what it holds is
+  // still read.
+  const topSeen = new Set<string>();
+  for (const c of sbom.components)
+    if (c && typeof c === "object" && typeof c["bom-ref"] === "string") topSeen.add(c["bom-ref"]);
+  const liftedSet = new Set<unknown>();
   while (stack.length) {
     const { items, owner } = stack.pop()!;
     const out: RawComponent[] = [];
@@ -440,6 +449,17 @@ export function setAsideUntrustedMarks(
         out.push(c);
         continue;
       }
+      if (owner === sbom && liftedSet.has(c) && typeof c["bom-ref"] === "string") {
+        if (topSeen.has(c["bom-ref"])) {
+          const below = listedBelow(c);
+          for (let k = below.length - 1; k >= 0; k--) {
+            liftedSet.add(below[k]);
+            pending.push(below[k]);
+          }
+          continue;
+        }
+        topSeen.add(c["bom-ref"]);
+      }
       const nested = c.components;
       if (marked(c) && Array.isArray(nested)) {
         // Read as any component holding others: its files and uncollected
@@ -450,7 +470,10 @@ export function setAsideUntrustedMarks(
         if (own.length) c.components = own;
         else delete c.components;
         out.push(c);
-        for (let k = lifted.length - 1; k >= 0; k--) pending.push(lifted[k]);
+        for (let k = lifted.length - 1; k >= 0; k--) {
+          liftedSet.add(lifted[k]);
+          pending.push(lifted[k]);
+        }
         continue;
       }
       unmark(c);

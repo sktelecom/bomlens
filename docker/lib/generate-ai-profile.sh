@@ -81,7 +81,7 @@ if [ -f "$SCRIPT_DIR/source-project.jq" ]; then
 "
 else
     echo "[ai-profile] WARN: source-project.jq is missing beside generate-ai-profile.sh; what is nested in a project of the scanned tree is not listed" >&2
-    SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
+    SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ]; def sp_every_with_root: ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r | ($r[], ($r[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)));'
 fi
 # The license normalizer the NOTICE applies before classifying (spdx-normalize.jq).
 NORMALIZE_DEF=""
@@ -163,12 +163,13 @@ fi
 KBJ="$(dirname "$0")/ai-risk-knowledge.json"
 ASSESS='{"disclaimer":"","disclaimer_ko":"","counts":{"ok":0,"conditional":0,"caution":0,"review":0},"models":[]}'
 if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
-    ASSESS=$(jq -c --slurpfile kb "$KBJ" '
+    ASSESS=$(jq -c --slurpfile kb "$KBJ" "$SP_DEF"'
       ($kb[0]) as $K
       # Models nested inside other components, at any depth, were assessed by
-      # assess-ai-risk.sh too; each object is listed on its own.
-      | def deep: (.components | arrays | .[] | objects) | ., deep;
-      def objs: if type == "array" then map(select(type == "object")) else [] end;
+      # assess-ai-risk.sh too; they are listed once by bom-ref, the document'"'"'s
+      # own component first (sp_every_with_root, source-project.jq), as the
+      # web UI lists them.
+      | def objs: if type == "array" then map(select(type == "object")) else [] end;
       def sstr: if type == "string" then . else null end;
       def props_view: objs | map(select((.name | type) == "string")
                                  | .value |= (if type == "null" or type == "string" then . else tojson end));
@@ -179,9 +180,7 @@ if [ -f "$BOM" ] && [ -f "$KBJ" ]; then
                                                else null end),
                                      expression: (.expression | sstr)})))
         | (.name |= sstr) | (.version |= sstr) | (.["bom-ref"] |= sstr);
-      def candidates:
-        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
-        | ($r[], ($r[] | deep)) | view;
+      def candidates: sp_every_with_root | view;
       [ candidates
           | select(.type == "machine-learning-model")
           | (.properties // []) as $p

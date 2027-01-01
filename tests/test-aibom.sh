@@ -851,7 +851,7 @@ case "$nest_out" in *"(ok=4)"*) pass "the log counts every model object, the dup
 printf '{"project":"n","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/nest_conformance.json"
 REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
 nm=$(jq -r '[.riskAssessment.models[].name] | sort | join(",")' "$WORK/nest_ai-profile.json")
-[ "$nm" = "nested-one,nested-two,top-model,top-model" ] && pass "the AI profile lists every model object, nested ones included" || fail "profile models='$nm'"
+[ "$nm" = "nested-one,nested-two,top-model" ] && pass "the AI profile lists every model, nested ones included, once by bom-ref" || fail "profile models='$nm'"
 
 echo "== nested datasets, odd values and the document root =="
 ov() { jq -r --arg n "$2" '[.. | objects | select(.name==$n and .type=="machine-learning-model")][0] | .properties[]? | select(.name=="bomlens:assessment:overall") | .value' "$1"; }
@@ -918,8 +918,27 @@ REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
 profile_ok=$(jq -r '.riskAssessment.counts.ok' "$WORK/nest_ai-profile.json")
 REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/nest" n >/dev/null 2>&1
 report_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/nest_risk-report.md" 2>/dev/null)
-[ "$report_row" = "| $profile_ok | 0 | 0 | 0 |" ] && [ "$profile_ok" = "4" ] \
-    && pass "the risk report rollup and the AI profile both count 4 models" || fail "report row='$report_row', profile ok=$profile_ok"
+[ "$report_row" = "| $profile_ok | 0 | 0 | 0 |" ] && [ "$profile_ok" = "3" ] \
+    && pass "the risk report rollup and the AI profile both count 3 models (the copy under the same bom-ref once)" || fail "report row='$report_row', profile ok=$profile_ok"
+# A nested model that repeats a listed bom-ref with another verdict: the listed
+# one's verdict counts, in the profile and the risk report, as in the web UI.
+cat > "$WORK/aimd_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
+ "components":[
+   {"bom-ref":"m","name":"top-m","version":"1","type":"machine-learning-model","properties":[{"name":"bomlens:assessment:overall","value":"ok"}]},
+   {"bom-ref":"p","name":"pkg","version":"1","type":"library"},
+   {"name":"holder","version":"1","type":"library","components":[
+     {"bom-ref":"m","name":"nested-m","version":"1","type":"machine-learning-model","properties":[{"name":"bomlens:assessment:overall","value":"review"}]},
+     {"bom-ref":"p","name":"pkg","version":"1","type":"library"}]}]}
+JSON
+printf '{"project":"a","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/aimd_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/aimd" a >/dev/null 2>&1
+REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/aimd" a >/dev/null 2>&1
+aimd_counts=$(jq -c '.riskAssessment.counts | [.ok, .review]' "$WORK/aimd_ai-profile.json" 2>/dev/null)
+aimd_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/aimd_risk-report.md" 2>/dev/null)
+[ "$aimd_counts" = "[1,0]" ] && [ "$aimd_row" = "| 1 | 0 | 0 | 0 |" ] \
+    && pass "a model repeated under one bom-ref counts once with the listed verdict (profile and risk report)" \
+    || fail "repeated model counts" "profile=$aimd_counts report='$aimd_row'"
 
 echo "== malformed model and dataset objects, top-level and nested =="
 # Each shape sits next to a valid Apache-2.0 model, once at the top level and

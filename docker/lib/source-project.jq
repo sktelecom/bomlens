@@ -187,12 +187,14 @@ def _sp_hoist($inpart):
            elif (sp_is_layer_root or sp_is_scan_target) and (.components | type) == "array"
            then (del(.components)), (.components | _sp_hoist(false))[]
            # A mark this run does not honour: read as any component holding
-           # others (below), its files staying under it, without the tag.
+           # others (below), its files staying under it, what it holds listed
+           # once by bom-ref.
            elif (sp_is_unhonoured_project or sp_is_unhonoured_layer_root or sp_is_unhonoured_scan_target)
                 and (.components | type) == "array"
            then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
                 | (if $own == [] then del(.components) else .components = $own end),
-                  ([ _sp_listed_below ] | _sp_hoist(false))[]
+                  (([ _sp_listed_below ] | _sp_hoist(false))[]
+                   | if type == "object" then .[_sp_nested_tag] = true else . end)
            elif type == "object" and (.components | type) == "array" and any(_sp_listed_below; true)
            then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
                 | (if $own == [] then del(.components) else .components = $own end),
@@ -377,3 +379,12 @@ def sp_every_component:
          then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
          else .e = $c end;
        .e | select(. != null));
+
+# The same with the document's own component first (metadata.component and
+# what is nested in it), as the web server lists a model or dataset root
+# before the rest: a component whose bom-ref one of those carries is left out.
+# Read by the AI profile and the risk report's model assessment counts.
+def sp_every_with_root:
+  [ .metadata | objects | .component | objects | ., ((.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)) ] as $m
+  | ([ $m[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries) as $mr
+  | $m[], (sp_every_component | select((.["bom-ref"] | type) != "string" or ($mr[.["bom-ref"]] | not)));

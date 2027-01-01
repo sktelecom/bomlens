@@ -4764,6 +4764,25 @@ nt = {"components": [{"type": "application", "name": "h", "bom-ref": "h", "compo
 server._set_aside_untrusted_marks(nt, ("bomlens:scan-target",))
 got = server._source_packages(nt["components"])
 assert [(c["name"], [k["name"] for k in c.get("components", [])]) for c in got] == [("h", []), ("T", ["tf"]), ("p", [])], got
+# What an unhonoured layer root holds is listed once by bom-ref, as what any
+# holder holds: rows L, p and one malicious, not two.
+ld = {"bomFormat": "CycloneDX", "metadata": {"component": {"name": "app", "version": "1"}},
+      "components": [
+          {"bom-ref": "L", "name": "L", "version": "1", "type": "library",
+           "properties": [{"name": "bomlens:layerRoot", "value": "true"}], "components": [
+               {"bom-ref": "p", "name": "p", "version": "1", "type": "library",
+                "properties": [{"name": "bomlens:malicious", "value": "true"}]}]},
+          {"bom-ref": "p", "name": "p", "version": "1", "type": "library",
+           "properties": [{"name": "bomlens:malicious", "value": "true"}]}]}
+server._set_aside_untrusted_marks(ld, ("bomlens:layerRoot",))
+assert [c["name"] for c in ld["components"]] == ["L", "p"], ld["components"]
+ld["components"][0]["components"] = [dict(ld["components"][1])]
+ld["components"][0]["properties"] = [{"name": "bomlens:layerRoot", "value": "true"}]
+json.dump(ld, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestld_1.0_bom.json"), "w"))
+d = server.sbom_summary("nestld_1.0")
+assert d["maliciousCount"] == 1, d.get("maliciousCount")
+assert [r["name"] for r in d["componentList"]] == ["L", "p"], d["componentList"]
+os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestld_1.0_bom.json"))
 bt = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestbt_1.0")
 os.makedirs(bt, exist_ok=True)
 json.dump({"components": [{"name": "app", "type": "library", "components": [

@@ -3153,6 +3153,13 @@ def _set_aside_untrusted_marks(data, names):
     # Each list is rebuilt once; a stack of (list, owner) keeps a deep document
     # from reaching the recursion limit.
     stack = [(data.get("components"), data)]
+    # What is lifted to the top of components[] is listed once by bom-ref, as
+    # what _source_packages lifts from any other holder (sp_dedupe_nested): a
+    # lifted component whose bom-ref the top level or an earlier lifted one
+    # carries is left out, and what it holds is still read. Deeper down, the
+    # holder the components land in lifts them again in _source_packages.
+    top_seen = {c["bom-ref"] for c in _dicts(data.get("components")) if isinstance(c.get("bom-ref"), str)}
+    lifted_ids = set()
     while stack:
         items, owner = stack.pop()
         out = []
@@ -3162,6 +3169,13 @@ def _set_aside_untrusted_marks(data, names):
             if not isinstance(c, dict):
                 out.append(c)
                 continue
+            if owner is data and id(c) in lifted_ids and isinstance(c.get("bom-ref"), str):
+                if c["bom-ref"] in top_seen:
+                    below = _listed_below(c)
+                    lifted_ids.update(id(k) for k in below)
+                    pending.extendleft(reversed(below))
+                    continue
+                top_seen.add(c["bom-ref"])
             nested = c.get("components")
             if marked(c) and isinstance(nested, list):
                 # Read as any component holding others (_source_packages): its
@@ -3175,6 +3189,7 @@ def _set_aside_untrusted_marks(data, names):
                 else:
                     del c["components"]
                 out.append(c)
+                lifted_ids.update(id(k) for k in lifted)
                 pending.extendleft(reversed(lifted))
                 continue
             unmark(c)
