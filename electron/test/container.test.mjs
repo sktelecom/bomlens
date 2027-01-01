@@ -404,6 +404,8 @@ test("start mounts the guard-state folder by its resolved path, like the output 
   const src = fs.readFileSync(new URL("../lib/container.mjs", import.meta.url), "utf8");
   assert.match(src, /const guardStateDir = resolveHostDir\(this\.guardStateDir\);/);
   assert.match(src, /`\$\{guardStateDir\}:\/bomlens-state`/);
+  // 스캔 모드 기록 폴더를 사용자 권한으로 먼저 만들어, 명령줄 스캔도 기록을 남길 수 있게 한다.
+  assert.match(src, /fs\.mkdirSync\(path\.join\(guardStateDir, "run-records"\), \{ recursive: true \}\)/);
 });
 
 test("resolveHostDir falls back to the original string when mkdir/realpath both fail", () => {

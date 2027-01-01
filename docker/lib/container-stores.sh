@@ -18,8 +18,9 @@
 #
 # The paths are relative to the scan target, so a scan pointed at a store or
 # at a folder inside one (an image layer) reads that folder as usual. A store
-# reached through a symbolic link is listed at its real path inside the root;
-# one that leads out of the root, or that is the root, a top-level folder or
+# reached through a symbolic link is listed at its real path inside the root
+# (a relative link that climbs past the root stays at the root, as at /); one
+# that loops, or that is the root, a top-level folder or
 # holds the root's package database, is not left out, nor a store of a home
 # folder whose real path leaves that home, nor a folder a link inside a store
 # leads to outside it (see container_stores_present).
@@ -121,10 +122,12 @@ _container_store_rel() {
 
 # _container_store_resolve <root> <relative path>: the real path of <path>
 # inside <root>, relative to it, every symbolic link on the way followed as if
-# <root> were /: an absolute link target is taken under <root>. Nothing (and
-# status 1) when the path climbs out of <root> or a link loops. The folders
-# need not exist. syft reads a store reached through a link at its real path,
-# so that is the path to leave out.
+# <root> were /: an absolute link target is taken under <root>, and a ".."
+# at <root> stays at <root>, as the kernel does at / (contain-links.py points
+# the links of a firmware copy the same way). Nothing (and status 1) when a
+# link loops or has a target that is not clean. The folders need not exist.
+# syft reads a store reached through a link at its real path, so that is the
+# path to leave out.
 _container_store_resolve() {
     local root="$1" rest="$2" cur="" part next target hops=0
     ! _container_store_unclean "$rest" || return 1
@@ -136,7 +139,6 @@ _container_store_resolve() {
         case "$part" in
             ''|.) continue ;;
             ..)
-                [ -n "$cur" ] || return 1
                 case "$cur" in */*) cur="${cur%/*}" ;; *) cur="" ;; esac
                 continue ;;
         esac
@@ -413,7 +415,7 @@ _container_store_content() {
 # sorted. Each path is resolved inside <root> first (_container_store_resolve),
 # so a store that is a link, or sits under one, is listed at the path syft
 # reads it from. Not listed, each with a warning on stderr:
-#   - a store whose path climbs out of <root> or loops;
+#   - a store whose path loops or has a link target that is not clean;
 #   - one that is the root, a top-level folder or holds the root's package
 #     database (_container_store_unsafe);
 #   - a store owned by a home (a rootless store, a configured path under
@@ -462,9 +464,10 @@ _container_store_check() {
     local -a outside
     while IFS=$'\t' read -r kind owner lit rel; do
         [ -n "$rel" ] || continue
-        # Only a link fails here: one that climbs out of the root or loops.
+        # Only a link fails here: one that loops or has a target that is not
+        # clean.
         if ! real="$(_container_store_resolve "$root" "$rel")"; then
-            echo "[WARN] container store /$rel is not left out: a link on its path leads outside the scanned root, loops, or has a target with a control character, a line separator or text that is not valid UTF-8." >&2
+            echo "[WARN] container store /$rel is not left out: a link on its path loops, or has a target with a control character, a line separator or text that is not valid UTF-8." >&2
             continue
         fi
         [ -d "$root/$real" ] || continue

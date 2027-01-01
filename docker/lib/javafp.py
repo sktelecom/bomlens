@@ -14,7 +14,7 @@ Usage:
   javafp.py discover --releases TSV --cache DIR [--min 3]
   javafp.py index --releases TSV --cache DIR --out DB
   javafp.py scan --db DB FILE...
-  javafp.py apply [--db DB] [--unpacked-tree] SBOM ROOT
+  javafp.py apply [--db DB] [--unpacked-tree] [--extra-tree DIR LABEL]... SBOM ROOT
 
 `apply` adds the libraries found under ROOT (a folder, or one jar/war/ear) to a CycloneDX SBOM,
 leaving out the ones the SBOM or a jar's pom.properties already names. The database is the one
@@ -1432,19 +1432,26 @@ def component(coord, found):
     return comp
 
 
-def apply(db, doc, root, unpacked_tree=False):
-    """Add to doc the libraries found under root that it does not name. -> number added"""
+def apply(db, doc, root, unpacked_tree=False, extra_trees=()):
+    """Add to doc the libraries found under root, and under each (tree, label) of extra_trees, that
+    it does not name. A file of an extra tree is named as if the tree sat at label under root (a
+    container store scan-firmware.sh moved out of a root filesystem). -> number added"""
     comps = doc.get("components")
     if comps is None:
         comps = doc["components"] = []
-    files = find_archives(root)
+    files = [(p, root, "") for p in find_archives(root)]
+    for tree, where in extra_trees or ():
+        if os.path.isdir(tree):
+            files += [(p, tree, where.strip("/")) for p in find_archives(tree)]
     if len(files) > MAX_ARCHIVE_FILES:
         print(f"[javafp] WARN: {len(files)} archives; the first {MAX_ARCHIVE_FILES} are read", file=sys.stderr)
         files = files[:MAX_ARCHIVE_FILES]
     cache, results, failed = {}, [], 0
-    for path in files:
-        label = os.path.relpath(path, root) if os.path.isdir(root) else os.path.basename(path)
+    for path, top, where in files:
+        label = os.path.relpath(path, top) if os.path.isdir(top) else os.path.basename(path)
         label = label.replace(os.sep, "/")
+        if where:
+            label = where + "/" + label
         if unpacked_tree:
             label = MARKER.split(label)[-1]
         try:
@@ -1476,7 +1483,7 @@ def cmd_apply(args):
     db = DB(db_path)
     with open(args.sbom, encoding="utf-8") as fh:
         doc = json.load(fh)
-    if apply(db, doc, args.root, args.unpacked_tree):
+    if apply(db, doc, args.root, args.unpacked_tree, args.extra_tree or ()):
         write_atomic(args.sbom, (json.dumps(doc, indent=2) + "\n").encode())
     return 0
 
@@ -1505,6 +1512,7 @@ def main(argv=None):
     command("index", cmd_index, releases, cache, opt("--out", required=True))
     command("scan", cmd_scan, opt("--db", required=True), files)
     command("apply", cmd_apply, opt("--db"), opt("--unpacked-tree", action="store_true"),
+            opt("--extra-tree", nargs=2, action="append", metavar=("DIR", "LABEL")),
             opt("sbom"), opt("root"))
     args = p.parse_args(argv)
     try:

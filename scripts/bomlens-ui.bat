@@ -80,6 +80,7 @@ set "GUARD_V="
 set "GUARD_DIR=%LOCALAPPDATA%\bomlens\scan-guard"
 if not defined LOCALAPPDATA set "GUARD_DIR=%USERPROFILE%\AppData\Local\bomlens\scan-guard"
 if not exist "%GUARD_DIR%\" mkdir "%GUARD_DIR%" >nul 2>&1
+if exist "%GUARD_DIR%\" if not exist "%GUARD_DIR%\run-records\" mkdir "%GUARD_DIR%\run-records" >nul 2>&1
 if exist "%GUARD_DIR%\" set "GUARD_V=-v "%GUARD_DIR%":/bomlens-state"
 set "CA_V="
 REM Build files for the Android SDK image, when this bundle carries them (read-only).
