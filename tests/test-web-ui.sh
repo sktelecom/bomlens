@@ -356,7 +356,7 @@ for _mode, _kw in (
         assert _a.index(_sock_cover) < _a.index("ghcr.io/sktelecom/bomlens-deep-cve:latest"), (_mode, _a)
 
 import tempfile
-_arch_dir = tempfile.mkdtemp()
+_arch_dir = os.path.realpath(tempfile.mkdtemp())
 _sv_src, _sv_cm = server.SRC_DIR, server._container_mounts
 server.SRC_DIR = _arch_dir
 server._container_mounts = lambda cid: [("bind", "", "/h/src", _arch_dir, True)]
