@@ -257,6 +257,8 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 100MB가 넘는 SBOM은 `metadata.properties`에 `bomlens:sbom-oversized`와 그 크기(바이트)를 기록하고, 스캔은 경고를 출력합니다. 파일 자체는 온전하지만 웹 UI는 그만큼 큰 결과를 전제로 만들어지지 않았습니다.
 
+루트 파일시스템 스캔은 스냅(`/snap/<이름>/<리비전>` 또는 `/var/lib/snapd/snap/<이름>/<리비전>`) 안에서 찾은 패키지에 호스트가 아니라 그 스냅의 기반 시스템 배포판을 붙입니다. purl의 `distro` 한정자를 스냅 자체의 `os-release`에서 읽으므로, Ubuntu 24.04 호스트의 `core22` 패키지는 `ubuntu-22.04`로 기록됩니다. 이 컴포넌트에는 `bomlens:snap`(스냅 이름), `bomlens:snap-revision`, `bomlens:snap-base-distro` 속성도 붙습니다. 읽을 수 있는 `os-release`가 없는 스냅은 `distro` 한정자를 붙이지 않습니다. 디스크에 남은 리비전은 각각 별도 컴포넌트이므로 같은 패키지가 리비전마다 한 번씩 나올 수 있습니다.
+
 ## 클래스 지문으로 찾은 라이브러리
 
 `BOMLENS_JAVA_FINGERPRINT_DB`를 지정하면([Java (Maven)](../guides/java-maven.ko.md#메타데이터가-없는-jar의-라이브러리도-찾을-수-있나요)), jar, war, ear에서 클래스로 찾은 라이브러리를 `bomlens:identifiedBy` 값이 `java-class-fingerprint`인 컴포넌트로 추가합니다. 버전은 후보이며 취약점 대조에 쓰지 않습니다. 보안 보고서는 이 컴포넌트를 확인하지 못한 컴포넌트에 올립니다.

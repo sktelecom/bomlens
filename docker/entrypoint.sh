@@ -1871,6 +1871,10 @@ EOF
         fi
         rm -f "$ROOTFS_SYFT_LOG"
         mark_container_stores_excluded "$OUTPUT_FILE"
+        # Packages inside a snap (/snap/<name>/<revision>) belong to the snap's
+        # own base system, not the host's distro (snap-distro.py).
+        python3 "$LIBDIR/snap-distro.py" "$OUTPUT_FILE" "$TARGET_DIR" \
+            || echo "[WARN] could not label the packages of snaps with their own distro." >&2
         # Kernel modules a package owns are listed once, as that package
         # (package-owned.sh).
         # shellcheck source=docker/lib/package-owned.sh
