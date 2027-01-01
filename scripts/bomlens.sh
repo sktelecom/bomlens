@@ -2589,12 +2589,12 @@ setup_guard_state() {
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
     # The record's key is the folder lock's (source_lock_key of the host
     # path), so the web UI finds the same record; an older record keyed by
-    # the path as written is finished first (guard_record_restore_keys).
+    # the path as written is still read (guard_record_restore_keys).
     target_host=$(hostpath "$target_real")
     new_key=$(source_lock_key "$target_host") || return 0
     [ -n "$new_key" ] || return 0
-    # Each record to finish: an older one keyed by the path as written
-    # first, then the one under the new key, so neither snapshot is left.
+    # Each record to finish, under either key, newest snapshot first
+    # (guard_record_restore_keys), so neither snapshot is left.
     local restore_keys
     restore_keys=$(guard_record_restore_keys "$target_host" "$target_real") || return 0
     for key in $restore_keys; do
