@@ -2858,7 +2858,8 @@ echo "== unblob's copy of the rootfs is not read a second time =="
 # was catalogued again as a filesystem beside the rootfs. It is skipped when it
 # can hold nothing the rootfs lacks, and read as before when unblob unpacked an
 # archive inside it.
-body="$(lift_fn rootfs_twin)
+body="$(lift_fn fw_root_name)
+$(lift_fn rootfs_twin)
 $(lift_fn docker_data_dirs)
 $(lift_fn package_db_roots)
 $(lift_fn language_package_roots)
@@ -2910,6 +2911,184 @@ else
         || fail "a twin was found for unblob's own rootfs"
     rm -rf "$TWIN"
     ROOTFS_TWIN=""
+fi
+
+echo "== a copy of the rootfs reached through a link is not read =="
+
+# rootfs_twin's candidate is read by the passes after it (the container store
+# search, the whole-extraction walks). One that is a symbolic link, or whose
+# real path is elsewhere, is dropped with a warning.
+body="$(lift_fn fw_root_name)
+$(lift_fn rootfs_twin)"
+if ! printf '%s' "$body" | grep -q 'rootfs_twin()'; then
+    fail "could not lift rootfs_twin out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    TL="$(mktemp -d)"
+    # shellcheck disable=SC2034
+    EXTRACT="$TL/extract"
+    img="$EXTRACT/fw.bin_extract/rootfs.img"
+    mkdir -p "$EXTRACT/fw.bin_extract" "$TL/outside/0-100.squashfs_v4_le_extract/etc" "$EXTRACT/elsewhere/etc"
+    : > "$img"; mkdir -p "$img.extracted/etc" "$img.extracted/usr/bin"
+    : > "$img.extracted/etc/passwd"; : > "$img.extracted/usr/bin/x"
+    # shellcheck disable=SC2034
+    ROOTFS="$img.extracted"
+    for case_ in link-outside link-inside dangling via-link chunk-link; do
+        rm -rf "${img:?}_extract"
+        case "$case_" in
+            link-outside) ln -s "$TL/outside" "${img}_extract" ;;
+            link-inside)  ln -s "$EXTRACT/elsewhere" "${img}_extract" ;;
+            dangling)     ln -s "$TL/nowhere" "${img}_extract" ;;
+            via-link)     ln -s "$TL/outside" "${img}_extract" ;;
+            chunk-link)   mkdir -p "${img}_extract"; ln -s "$TL/outside/0-100.squashfs_v4_le_extract" "${img}_extract/0-100.squashfs_v4_le_extract" ;;
+        esac
+        out="$(rootfs_twin 2>"$TL/err")"
+        # With the chunk dropped, the folder around it is the next candidate:
+        # a real folder of the extraction, so it may stand as the twin.
+        [ "$case_" = chunk-link ] && [ "$out" = "${img}_extract" ] && out=""
+        if [ -z "$out" ] && grep -q 'WARN: .*not read as a copy of the rootfs' "$TL/err"; then
+            pass "a twin candidate ($case_) is dropped with a warning"
+        else
+            fail "a twin candidate ($case_) was kept or dropped silently" "twin=${out:-none} err=$(cat "$TL/err")"
+        fi
+    done
+    # A real folder is still the twin, with no warning.
+    rm -rf "${img:?}_extract"; mkdir -p "${img}_extract/etc"
+    out="$(rootfs_twin 2>"$TL/err")"
+    [ "$out" = "${img}_extract" ] && [ ! -s "$TL/err" ] \
+        && pass "a twin that is a folder of the extraction is still found, without a warning" \
+        || fail "the normal twin changed" "twin=${out:-none} err=$(cat "$TL/err")"
+    rm -rf "$TL"
+    ROOTFS_TWIN=""
+fi
+
+echo "== absolute links in each opened filesystem stay in that filesystem =="
+
+body="$(lift_fn contain_symlinks)"
+if ! printf '%s' "$body" | grep -q 'contain_symlinks()'; then
+    fail "could not lift contain_symlinks out of scan-firmware.sh" "was it renamed?"
+else
+    eval "$body"
+    CL="$(mktemp -d)"
+    CX="$CL/extract"
+    A="$CX/fw_extract/a.img.extracted"
+    B="$CX/fw_extract/b.img.extracted"
+    mkdir -p "$A/bin" "$A/etc" "$A/usr/lib" "$A/x/y" "$A/ro" "$B/etc" "$CL/secret"
+    : > "$A/bin/busybox"; echo a-passwd > "$A/etc/passwd"; echo b-passwd > "$B/etc/passwd"
+    echo secret > "$CL/secret/passwd"
+    ln -s /bin/busybox "$A/bin/sh"
+    ln -s /etc/passwd "$A/etc/pw"
+    ln -s /etc/missing "$A/etc/gone"
+    ln -s usr/lib "$A/lib"
+    ln -s ../../../secret/passwd "$A/etc/up"
+    ln -s ../../b.img.extracted/etc/passwd "$A/etc/tob"
+    ln -s /../../secret/passwd "$A/etc/absup"
+    # Each link checked by its path alone stays inside; followed, the first
+    # turns the second around.
+    ln -s / "$A/x/y/s"
+    ln -s s/../../../secret/passwd "$A/x/y/z"
+    ln -s /etc/passwd "$A/ro/pw"; chmod 555 "$A/ro"
+    declare -A FW_LINK_ORIG=()
+    # shellcheck disable=SC2034
+    FW_LINK_TREE="$CX"
+    EXTRACT="$CX"
+    contain_symlinks "$A" "the filesystem a" > "$CL/out" 2>&1
+    chmod 755 "$A/ro"
+    [ "$(readlink -f "$A/bin/sh")" = "$(realpath "$A/bin/busybox")" ] \
+        && [ "$(cat "$A/etc/pw")" = a-passwd ] && [ "$(cat "$A/ro/pw")" = a-passwd ] \
+        && pass "an absolute link in a carved tree is read from that tree's root, in a read-only folder too" \
+        || fail "an absolute link left the carved tree" "sh=$(readlink "$A/bin/sh") pw=$(readlink "$A/etc/pw") ro=$(readlink "$A/ro/pw")"
+    case "$(readlink -m "$A/etc/gone")" in "$(realpath "$A")"/*) ok=1 ;; *) ok="" ;; esac
+    [ -n "$ok" ] && [ -L "$A/etc/gone" ] \
+        && pass "an absolute link to a file the tree lacks stays, pointing into the tree" \
+        || fail "a dangling absolute link" "$(readlink "$A/etc/gone" 2>&1)"
+    [ "$(readlink "$A/lib")" = usr/lib ] \
+        && pass "a relative link inside the tree is left as it was" \
+        || fail "a relative link was changed" "$(readlink "$A/lib")"
+    gone=""
+    for l in etc/up etc/tob etc/absup x/y/z; do
+        [ -e "$A/$l" ] || [ -L "$A/$l" ] || continue
+        gone="$gone $l->$(readlink -f "$A/$l")"
+    done
+    [ -z "$gone" ] && grep -q 'removed 4 symbolic link(s) that point outside the filesystem a' "$CL/out" \
+        && pass "links leading out of the tree, to another tree, or out through another link are removed" \
+        || fail "a link still leads out of the carved tree" "${gone:-none left} out=$(cat "$CL/out")"
+    [ "${FW_LINK_ORIG[fw_extract/a.img.extracted/bin/sh]:-}" = /bin/busybox ] \
+        && pass "the original target of a rewritten link is kept for the container store search" \
+        || fail "the original link target was not kept" "${FW_LINK_ORIG[fw_extract/a.img.extracted/bin/sh]:-none}"
+    # No link in the tree resolves outside it afterwards.
+    bad=""
+    while IFS= read -r -d '' l; do
+        r="$(readlink -m "$l")"
+        case "$r" in "$(realpath "$A")"|"$(realpath "$A")"/*) ;; *) bad="$bad $l" ;; esac
+    done < <(find "$A" -type l -print0)
+    [ -z "$bad" ] && pass "every link left in the tree resolves inside it" || fail "links resolve outside the tree" "$bad"
+    [ "$(cat "$B/etc/passwd")" = b-passwd ] && [ -z "$(find "$B" -type l)" ] \
+        && pass "the other tree is untouched" || fail "the other tree changed"
+
+    # A normal unpacked root filesystem (the folder copy): absolute busybox
+    # links now lead to the tree's own busybox, relative links stay as they were
+    # and nothing is removed.
+    N="$CX"
+    rm -rf "$CX"; mkdir -p "$N/bin" "$N/sbin" "$N/usr/lib" "$N/etc"
+    : > "$N/bin/busybox"; : > "$N/usr/lib/libc.so.6"; : > "$N/etc/os-release"
+    for a in ls cat; do ln -s busybox "$N/bin/$a"; done
+    ln -s /bin/busybox "$N/sbin/init"
+    ln -s ../usr/lib/libc.so.6 "$N/etc/libc"
+    ln -s /etc/os-release "$N/usr/lib/os-release"
+    FW_LINK_ORIG=()
+    contain_symlinks "$N" > "$CL/out" 2>&1
+    [ "$(readlink "$N/bin/ls")" = busybox ] && [ "$(readlink "$N/etc/libc")" = ../usr/lib/libc.so.6 ] \
+        && [ "$(readlink -f "$N/sbin/init")" = "$(realpath "$N/bin/busybox")" ] \
+        && [ "$(readlink -f "$N/usr/lib/os-release")" = "$(realpath "$N/etc/os-release")" ] \
+        && [ "$(find "$N" -type l | wc -l)" = 5 ] && [ ! -s "$CL/out" ] \
+        && pass "a normal tree keeps every link, relative ones unchanged, with no message" \
+        || fail "a normal tree changed" "$(find "$N" -type l -printf '%p -> %l\n'; cat "$CL/out")"
+
+    # Wiring: each image the carve pass opens gets its own containment.
+    _tmo() { "$@"; }
+    wire="$(lift_fn is_squashfs_image)
+$(lift_fn fw_tree_paths)
+$(lift_fn extract_carved_filesystems)
+$(lift_fn opened_squashfs)"
+    eval "$wire"
+    cl_work="$WORK" cl_path="$PATH"
+    rm -rf "$CX"; mkdir -p "$CX/fw_extract"
+    SQ="$CL/sq"; mkdir -p "$SQ/bin" "$SQ/etc"
+    : > "$SQ/bin/busybox"; echo carved > "$SQ/etc/passwd"
+    ln -s /bin/busybox "$SQ/bin/sh"; ln -s /etc/passwd "$SQ/etc/pw"; ln -s ../../../../../secret/passwd "$SQ/etc/up"
+    if command -v mksquashfs >/dev/null 2>&1 && command -v unsquashfs >/dev/null 2>&1; then
+        head -c 300000 /dev/urandom > "$SQ/pad"
+        mksquashfs "$SQ" "$CX/fw_extract/rootfs.img" -noappend -no-xattrs -quiet >/dev/null 2>&1
+        how="unsquashfs"
+    else
+        # No squashfs-tools on this machine: a stand-in unsquashfs copies the tree.
+        mkdir -p "$CL/bin"
+        printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -d ] && { shift; mkdir -p "$1"; cp -a "%s/." "$1/"; }; shift; done\n' "$SQ" > "$CL/bin/unsquashfs"
+        chmod +x "$CL/bin/unsquashfs"
+        { printf 'hsqs'; head -c 300000 /dev/zero; } > "$CX/fw_extract/rootfs.img"
+        PATH="$CL/bin:$PATH"
+        how="a stand-in unsquashfs"
+    fi
+    # shellcheck disable=SC2034
+    WORK="$CL"
+    # shellcheck disable=SC2034
+    CARVED_UNOPENED=""
+    FW_LINK_ORIG=()
+    extract_carved_filesystems > "$CL/out" 2>&1
+    R="$CX/fw_extract/rootfs.img.extracted"
+    [ "$(cat "$R/etc/pw" 2>/dev/null)" = carved ] \
+        && [ "$(readlink -f "$R/bin/sh")" = "$(realpath "$R/bin/busybox" 2>/dev/null)" ] \
+        && [ ! -e "$R/etc/up" ] && [ ! -L "$R/etc/up" ] \
+        && [ "${FW_LINK_ORIG[fw_extract/rootfs.img.extracted/bin/sh]:-}" = /bin/busybox ] \
+        && pass "a squashfs the carve pass opens ($how) has its links kept inside it" \
+        || fail "the carve pass left links leading out of the opened tree ($how)" "$(cat "$CL/out"; find "$R" -type l -printf '%p -> %l\n' 2>&1)"
+    grep -q 'contain_symlinks "$FW_LINK_TREE/squashfs-root"' "$SCRIPT" \
+        && pass "the unsquashfs fallback's tree gets the same containment" \
+        || fail "the unsquashfs fallback's tree is not contained"
+    chmod -R u+w "$CL" 2>/dev/null
+    rm -rf "$CL"
+    WORK="$cl_work"; PATH="$cl_path"
 fi
 
 # cve-bin-tool's sqlite checker downloads a version map from sqlite.org when it
