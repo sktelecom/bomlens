@@ -7234,12 +7234,17 @@ def _sibling_needs_engine(mode, target_image=None):
 _IMAGE_OTHER_SCHEMES = ("podman:", "containerd:", "docker-archive:", "oci-archive:", "oci-dir:",
                         "singularity:", "dir:", "file:", "registry:")
 # The folder, in the guard-state folder (guard_state_dir), that holds each
-# run's saved image in a folder named after the run. Without a guard-state
-# folder it is in the uploads folder. A folder older than
-# IMAGE_SAVE_MAX_AGE_SECONDS (a web UI stopped during a scan) is removed
-# before the next save and when the web UI starts.
+# run's saved image in a folder named after the run, with the id of the web
+# UI container that saved it in IMAGE_SAVE_OWNER_FILE. Without a guard-state
+# folder it is in the uploads folder. When the web UI starts, a folder whose
+# web UI container no longer runs (or is this one, restarted) is removed
+# (sweep_orphaned_image_saves); a folder older than
+# IMAGE_SAVE_MAX_AGE_SECONDS, with or without an owner, is removed before
+# the next save and when the web UI starts.
 IMAGE_SAVE_DIRNAME = "image-save"
 IMAGE_SAVE_FILENAME = "image.tar"
+IMAGE_SAVE_OWNER_FILE = "owner"
+_OWNER_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 IMAGE_SAVE_MAX_AGE_SECONDS = 24 * 3600
 # Free space asked for on top of the image's size before it is saved.
 IMAGE_SAVE_HEADROOM_BYTES = 256 * 1024 * 1024
@@ -7264,21 +7269,63 @@ def image_save_root():
 def sweep_image_saves(max_age=IMAGE_SAVE_MAX_AGE_SECONDS):
     """Remove the saved-image folders older than `max_age` seconds. Best
     effort; only names a run id can have are touched."""
+    now = time.time()
+    for _name, path in _image_save_folders():
+        try:
+            if now - os.stat(path).st_mtime > max_age:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _image_save_folders():
+    """(name, path) of each run folder in image_save_root() this server may
+    have made: a run id's shape, a folder, not a link."""
     root = image_save_root()
     try:
         names = os.listdir(root)
     except OSError:
-        return
-    now = time.time()
+        return []
+    out = []
     for name in names:
         path = os.path.join(root, name)
+        if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", name) and not os.path.islink(path)
+                and os.path.isdir(path)):
+            out.append((name, path))
+    return out
+
+
+def _container_running(cid):
+    """False when the engine says container `cid` does not run (stopped, or
+    no such container); True when it runs or the engine cannot be asked, so
+    a save is never removed on a guess."""
+    try:
+        res = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}}", cid],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if res.returncode == 0:
+        return res.stdout.strip() != "false"
+    return not re.search(r"no such (object|container)", res.stderr or "", re.I)
+
+
+def sweep_orphaned_image_saves():
+    """At the web UI's start: remove each saved-image folder whose owner (the
+    web UI container that saved it) is this container, restarted, or a
+    container that no longer runs. A folder with no readable owner is left
+    to sweep_image_saves. Another web UI that shares the state folder and
+    still runs keeps its folders."""
+    own = _self_container_id()
+    for _name, path in _image_save_folders():
         try:
-            if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", name) and not os.path.islink(path)
-                    and os.path.isdir(path)
-                    and now - os.stat(path).st_mtime > max_age):
-                shutil.rmtree(path, ignore_errors=True)
+            with open(os.path.join(path, IMAGE_SAVE_OWNER_FILE), encoding="utf-8") as fh:
+                owner = fh.read(200).strip()
         except OSError:
-            pass
+            continue
+        if not _OWNER_ID_RE.fullmatch(owner):
+            continue
+        if owner == own or not _container_running(owner):
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def inspect_engine_image(ref):
@@ -7330,6 +7377,35 @@ def _mib(n):
     return (max(0, n) + 1024 * 1024 - 1) // (1024 * 1024)
 
 
+# On the containerd image store docker save writes compressed layers: the
+# free space asked for is the image's size divided by this.
+IMAGE_SAVE_COMPRESSED_FACTOR = 4
+
+
+def engine_uses_containerd_store():
+    """True when the engine keeps images in the containerd image store
+    (docker info's driver-type io.containerd.snapshotter.v1); False for the
+    classic store or when it cannot be read."""
+    try:
+        res = subprocess.run(["docker", "info", "--format", "{{json .DriverStatus}}"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if res.returncode != 0:
+        return False
+    try:
+        rows = json.loads(res.stdout.strip() or "null")
+    except ValueError:
+        return False
+    return any(isinstance(r, list) and len(r) == 2 and r[0] == "driver-type"
+               and r[1] == "io.containerd.snapshotter.v1" for r in rows or ())
+
+
+def _image_save_place():
+    """Where images are saved, in words for a message."""
+    return "the web UI's state folder (scan-guard)" if guard_state_dir() else "the results folder"
+
+
 def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=None):
     """Save the image a plain name or docker: reference names from the engine
     for the sibling of run `run_id`: pulled through the engine first when the
@@ -7366,13 +7442,28 @@ def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=Non
         return None, "Could not make a folder to save the image %s in (%s): %s" % (
             ref, root, exc.strerror or exc)
     archive = os.path.join(folder, IMAGE_SAVE_FILENAME)
+    _owner = _self_container_id()
+    if _OWNER_ID_RE.fullmatch(_owner or ""):
+        try:
+            with open(os.path.join(folder, IMAGE_SAVE_OWNER_FILE), "w", encoding="utf-8") as fh:
+                fh.write(_owner + "\n")
+        except OSError:
+            pass
 
     def _drop():
         shutil.rmtree(folder, ignore_errors=True)
 
-    # docker save writes about the image's size (its layers, compressed when
-    # the engine keeps them so, which needs less).
-    need = info["size"] + IMAGE_SAVE_HEADROOM_BYTES
+    # How much docker save writes: on the classic image store, the image's
+    # layers as they are, about its size; on the containerd image store the
+    # layers as the engine keeps them, compressed, which is often a third or
+    # less of the size and cannot be read from the docker command. So the
+    # classic store is checked against the size, and the containerd store
+    # only against a quarter of it (a save that still runs out of space
+    # stops with that reason and leaves nothing behind, below).
+    containerd_store = engine_uses_containerd_store()
+    need = (info["size"] // IMAGE_SAVE_COMPRESSED_FACTOR if containerd_store else info["size"]) \
+        + IMAGE_SAVE_HEADROOM_BYTES
+    free = None
     if os.environ.get("BOMLENS_SKIP_DISK_CHECK") != "1":
         try:
             free = shutil.disk_usage(folder).free
@@ -7381,10 +7472,9 @@ def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=Non
         if free is not None and free < need:
             _drop()
             return None, ("Not enough free space to save the image %s for the scan container: it "
-                          "needs about %d MB in %s and %d MB are free. Free space on that disk, or set "
+                          "needs at least %d MB in %s and %d MB are free. Free space on that disk, or set "
                           "BOMLENS_SKIP_DISK_CHECK=1 to skip this check." % (
-                              ref, _mib(need), "the web UI's state folder (scan-guard)" if guard_state_dir()
-                              else "the results folder", _mib(free)))
+                              ref, _mib(need), _image_save_place(), _mib(free)))
     on_log("▶ Saving %s (%s%d MB) from the Docker engine for the scan container" % (
         ref, (info["platform"] + ", ") if info["platform"] else "", _mib(info["size"])))
     tail = []
@@ -7401,7 +7491,7 @@ def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=Non
     if rc != 0 or not os.path.isfile(archive) or os.path.islink(archive):
         _drop()
         text = "\n".join(tail)
-        why = ("there is no space left on the disk it is saved to."
+        why = ("there is no space left in %s. Free space on that disk and scan again." % _image_save_place()
                if re.search(r"no space left on device|disk quota exceeded", text, re.I)
                else "docker save failed (see the scan log).")
         return None, "Could not save the image %s from the Docker engine for the scan container: %s" % (ref, why)
@@ -9942,6 +10032,23 @@ def sibling_owner():
     except OSError:
         name = ""
     return re.sub(r"[^A-Za-z0-9_.-]", "", name)[:64]
+
+
+def remove_run_containers_after_cancel(run_id, quiet=3.0, limit=20.0, sleep=time.sleep,
+                                      clock=time.monotonic):
+    """After a cancel: remove the containers labelled with run `run_id` until
+    none has turned up for `quiet` seconds, or for `limit` seconds at most.
+    A cancel that stops a docker run client while the engine creates its
+    container leaves that container created after the client is gone, never
+    started, so --rm does not remove it either."""
+    start = last = clock()
+    while True:
+        if remove_labeled_containers(run_id):
+            last = clock()
+        now = clock()
+        if now - last >= quiet or now - start >= limit:
+            return
+        sleep(1)
 
 
 def remove_labeled_containers(run_id=None, timeout=60):
@@ -13967,11 +14074,6 @@ class Handler(BaseHTTPRequestHandler):
             # that failed or was cancelled.
             if cancel_state["cancelled"] or not cancel_state["ok"]:
                 remove_labeled_containers(run_id)
-                if cancel_state["cancelled"]:
-                    # Once more: a container the daemon was creating as the
-                    # first pass ran.
-                    time.sleep(1)
-                    remove_labeled_containers(run_id)
             # A cancelled run keeps nothing: the cancel dialog says what was
             # found so far is not kept. Entries that are new or changed since
             # the run began go (a scan of the same name that ran before had
@@ -14007,6 +14109,10 @@ class Handler(BaseHTTPRequestHandler):
             # while this rmtree above might still be the one doing it.
             with _scan_lock:
                 _active_upload_tokens.discard(token)
+            # Last, so nothing above waits on it: a container the engine was
+            # still creating when the cancel stopped its docker run client.
+            if cancel_state["cancelled"]:
+                remove_run_containers_after_cancel(run_id)
 
     def log_message(self, *args):
         pass
@@ -14040,6 +14146,7 @@ if __name__ == "__main__":
     # Containers an earlier run of this UI left behind (a cancel the server did
     # not outlive), removed by label, and image copies saved for them.
     remove_labeled_containers()
+    sweep_orphaned_image_saves()
     sweep_image_saves()
     print("[ui] BomLens Web UI listening on 0.0.0.0:%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

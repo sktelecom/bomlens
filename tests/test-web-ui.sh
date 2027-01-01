@@ -1643,7 +1643,7 @@ def failing_save(args, on_log, cancel=None, **kw):
     return 1
 server._stream_cmd = failing_save
 info, why = server.save_engine_image("alpine", "run_9", lambda ln: None)
-assert info is None and "no space left on the disk it is saved to" in why, why
+assert info is None and "there is no space left in the web UI's state folder" in why, why
 assert not os.path.exists(os.path.join(server.image_save_root(), "run_9"))
 cancelled = [False]
 def cancelled_save(args, on_log, cancel=None, **kw):
@@ -1667,6 +1667,57 @@ assert not os.path.exists(os.path.join(server.image_save_root(), "run_11"))
 for bad in ("..", ".", "a/b", ""):
     info, why = server.save_engine_image("alpine", bad, lambda ln: None)
     assert info is None and "cannot be saved" in why, (bad, why)
+# The free space asked for: the image's size on the classic store, a quarter
+# of it on the containerd store (which saves compressed layers); a save that
+# runs out of space anyway is the failing save above.
+real_disk_usage, real_store = server.shutil.disk_usage, server.engine_uses_containerd_store
+server.shutil.disk_usage = lambda path: shutil._ntuple_diskusage(10 ** 12, 0, 400 * 1024 * 1024)
+server.inspect_engine_image = lambda ref: {"id": "sha256:" + "f" * 64, "repo_tags": [], "repo_digests": [],
+                                           "size": 200 * 1024 * 1024, "platform": ""}
+for containerd, fits in ((False, False), (True, True)):
+    server.engine_uses_containerd_store = lambda: containerd
+    info, why = server.save_engine_image("alpine", "run_store", lambda ln: None)
+    assert (info is not None) is fits, (containerd, why)
+    if info:
+        shutil.rmtree(info["dir"])
+    else:
+        assert "needs at least 456 MB" in why and "400 MB are free" in why, why
+server.shutil.disk_usage, server.engine_uses_containerd_store = real_disk_usage, real_store
+# docker info's driver type tells the store.
+for out, rc, want in (('[["driver-type","io.containerd.snapshotter.v1"]]', "0", True),
+                      ('[["Backing Filesystem","extfs"]]', "0", False), ("null", "0", False),
+                      ("not json", "0", False), ('[["driver-type","io.containerd.snapshotter.v1"]]', "1", False)):
+    os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = out, rc
+    assert server.engine_uses_containerd_store() is want, (out, rc)
+# Each folder names the web UI container that saved it; at the start a
+# folder whose container is this one (restarted) or no longer runs goes, one
+# of a web UI that still runs stays, and one with no owner is left to the age
+# sweep.
+real_self, real_running = server._self_container_id, server._container_running
+server._self_container_id = lambda: "c" * 64
+server.inspect_engine_image = lambda ref: {"id": "sha256:" + "f" * 64, "repo_tags": [], "repo_digests": [],
+                                           "size": 1, "platform": ""}
+info, why = server.save_engine_image("alpine", "run_owned", lambda ln: None)
+assert open(os.path.join(info["dir"], "owner")).read() == "c" * 64 + "\n", why
+folders = {}
+for name, owner in (("run_gone", "a" * 64), ("run_live", "b" * 64), ("run_noowner", None), ("run_bad", "x y")):
+    folders[name] = os.path.join(server.image_save_root(), name)
+    os.makedirs(folders[name])
+    if owner:
+        open(os.path.join(folders[name], "owner"), "w").write(owner + "\n")
+asked = []
+server._container_running = lambda cid: (asked.append(cid), cid == "b" * 64)[1]
+server.sweep_orphaned_image_saves()
+assert not os.path.exists(info["dir"]) and not os.path.exists(folders["run_gone"]), os.listdir(server.image_save_root())
+assert all(os.path.isdir(folders[n]) for n in ("run_live", "run_noowner", "run_bad"))
+assert sorted(asked) == ["a" * 64, "b" * 64], asked
+for n in ("run_live", "run_noowner", "run_bad"):
+    shutil.rmtree(folders[n])
+server._self_container_id, server._container_running = real_self, real_running
+# _container_running: only the engine's "false" or "no such container" is gone.
+for out, rc, want in (("true", "0", True), ("false", "0", False), ("", "1", True)):
+    os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = out, rc
+    assert server._container_running("a" * 12) is want, (out, rc)
 old, new = (os.path.join(server.image_save_root(), n) for n in ("run_old", "run_new"))
 os.makedirs(old)
 os.makedirs(new)
@@ -12300,7 +12351,13 @@ cat > "$FAKEDOCKER3/docker" <<'STUB'
 #!/usr/bin/env bash
 echo "docker $*" >> "$FAKE_DOCKER_LOG3"
 case "${1:-}" in
-  ps) [ -n "${FAKE_PS_EMPTY:-}" ] || { echo abc123def456; echo 0123456789ab; } ;;
+  ps)
+    # FAKE_PS_SEQ: one line of it per call (an id, or empty for none).
+    if [ -n "${FAKE_PS_SEQ:-}" ]; then
+        _l="$(head -n 1 "$FAKE_PS_SEQ")"; sed -i 1d "$FAKE_PS_SEQ"; [ -z "$_l" ] || echo "$_l"
+    else
+        [ -n "${FAKE_PS_EMPTY:-}" ] || { echo abc123def456; echo 0123456789ab; }
+    fi ;;
 esac
 exit 0
 STUB
@@ -12322,6 +12379,23 @@ assert "docker rm -f abc123def456 0123456789ab" in calls, calls
 # a run id that is not a plain name never reaches docker
 open(os.environ["FAKE_DOCKER_LOG3"], "w").close()
 assert server.remove_labeled_containers("../x") == 0 and log() == ""
+
+# After a cancel, a container the engine creates after the docker run client
+# was stopped is removed when it turns up; the passes end once none has for
+# the quiet time, and the limit bounds them.
+seq = os.path.join(tempfile.mkdtemp(), "seq")
+os.environ["FAKE_PS_SEQ"] = seq
+open(seq, "w").write("\n1a7e00000001\n" + "\n" * 20)
+now = [0.0]
+tick = lambda sec: now.__setitem__(0, now[0] + sec)
+server.remove_run_containers_after_cancel("demo_1.0", quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
+assert "docker rm -f 1a7e00000001" in log() and now[0] == 4, (now, log())
+open(seq, "w").write("1a7e00000002\n" * 40)
+now[0] = 0.0
+server.remove_run_containers_after_cancel("demo_1.0", quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
+assert now[0] == 20, now
+del os.environ["FAKE_PS_SEQ"]
+open(os.environ["FAKE_DOCKER_LOG3"], "w").close()
 
 # silent command: cancel turns true after ~1.5 s, nothing is printed; the
 # watcher stops it well before the command's own 30 s.
