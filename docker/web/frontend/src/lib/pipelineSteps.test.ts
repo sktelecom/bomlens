@@ -96,8 +96,8 @@ describe("pipelineStepLabelKey", () => {
     collect(code("lib/build-prep.sh"), /\bprep_step (\S+) /g);
     collect(code("lib/build-prep.sh"), /\bmark_prep_failed (\S+)$/gm);
     collect(code("entrypoint.sh"), /\brun_optional_step (\S+) /g);
-    // scan-firmware.sh names its step as the last argument of catalog_packages.
-    collect(code("lib/scan-firmware.sh"), /\bcatalog_packages "[^"]*" "[^"]*" (\S+)(?:;|$)/gm);
+    // scan-firmware.sh names its step as the third argument of catalog_packages.
+    collect(code("lib/scan-firmware.sh"), /\bcatalog_packages "[^"]*" "[^"]*" ([a-z][\w-]*)(?=[;\s]|$)/gm);
     // and the binary identification with mark_pipeline_warning.
     collect(code("lib/scan-firmware.sh"), /\bmark_pipeline_warning "\$OUTPUT" ([a-z][\w-]*)$/gm);
     expect(ids.size).toBeGreaterThan(20);
