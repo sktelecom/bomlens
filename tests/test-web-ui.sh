@@ -1348,6 +1348,34 @@ del os.environ["DOCKER_HOST"]
 assert set(server._ISOLATED_MODES) == {"ROOTFS", "BINARY", "ANALYZE", "FIRMWARE", "AIBOM", "MODELFILE", "AIDECLARE", "DATASET"}
 assert not set(server._ISOLATED_MODES) & set(server._SIBLING_ENGINE_MODES)
 assert set(server._ISOLATED_MODES) <= set(server._SIBLING_MODES)
+# An IMAGE scan of a target read without the engine gets the same sibling,
+# with its target.
+server._own_image_ref = lambda: own
+sib, why = server.isolated_scan_sibling("IMAGE", {"TARGET_IMAGE": "registry:alpine:3.20"})
+assert why is None and sib == {"image": own, "own_image": True, "target_image": "registry:alpine:3.20"}, sib
+for ref, needs in (("registry:alpine", False), ("docker-archive:/s/a.tar", False),
+                   ("oci-archive:/s/a.tar", False), ("oci-dir:/s/a", False),
+                   ("alpine:3.20", True), ("docker:alpine", True), (None, True)):
+    assert server._sibling_needs_engine("IMAGE", ref) is needs, ref
+# engine_open_to_containers: a plain TCP engine (no DOCKER_TLS_VERIFY, which
+# the docker CLI takes as on for any non-empty value); not a socket, ssh, a
+# named pipe or a TLS engine.
+os.environ.pop("DOCKER_TLS_VERIFY", None)
+for host, tls, want in (("tcp://10.0.0.5:2375", None, True), (" TCP://h:2375 ", None, True),
+                        ("http://h:2375", None, True), ("tcp://h:2376", "1", False),
+                        ("tcp://h:2376", "0", False), ("tcp://h:2375", "", True),
+                        ("unix:///var/run/docker.sock", None, False), ("ssh://u@h", None, False),
+                        ("npipe:////./pipe/docker_engine", None, False), ("", None, False), (None, None, False)):
+    os.environ.pop("DOCKER_HOST", None)
+    os.environ.pop("DOCKER_TLS_VERIFY", None)
+    if host is not None:
+        os.environ["DOCKER_HOST"] = host
+    if tls is not None:
+        os.environ["DOCKER_TLS_VERIFY"] = tls
+    assert server.engine_open_to_containers() is want, (host, tls)
+os.environ.pop("DOCKER_HOST", None)
+os.environ.pop("DOCKER_TLS_VERIFY", None)
+server._own_image_ref = lambda: None
 
 # run_sibling_scan with the own image: never pulled or refreshed, and refused
 # when the engine does not have it.
@@ -1450,6 +1478,58 @@ captured.clear()
 server.run_sibling_scan(own, "AIBOM", run_out, lambda ln: None, model_id="o/m", own_image=True,
                         extra_env={"VERIFY_MODEL_WEIGHTS": "yes;id"})
 assert not any("VERIFY_MODEL_WEIGHTS" in x for x in captured["args"]), captured["args"]
+
+# An IMAGE sibling of a registry: target: no socket, the target, and the
+# registry settings an in-process run read, by name; BOMLENS_REGISTRY_AUTH_FILE
+# as its own file mount. No other mode gets them.
+real_file_mount = server._sibling_file_mount
+file_mounts = []
+def fake_file_mount(cid, path, why):
+    file_mounts.append(path)
+    return server._SiblingMounts(["--mount", "type=bind,source=/h%s,target=%s,readonly" % (path, path)])
+server._sibling_file_mount = fake_file_mount
+reg_env = {"SYFT_REGISTRY_AUTH_USERNAME": "u", "SYFT_REGISTRY_AUTH_PASSWORD": "reg-secret",
+           "DOCKER_CONFIG": "/cfg", "BOMLENS_REGISTRY_AUTH_FILE": "/cfg/auth.json"}
+os.environ.update(reg_env)
+captured.clear()
+rc = server.run_sibling_scan(own, "IMAGE", run_out, lambda ln: None, target_image="registry:alpine:3.20",
+                             own_image=True)
+a = captured["args"]
+assert rc == 0 and "TARGET_IMAGE=registry:alpine:3.20" in a and "MODE=IMAGE" in a, a
+assert "type=bind,source=/dev/null,target=/var/run/docker.sock" in a, a
+assert "/var/run/docker.sock:/var/run/docker.sock" not in a, a
+for k in ("SYFT_REGISTRY_AUTH_USERNAME", "SYFT_REGISTRY_AUTH_PASSWORD", "DOCKER_CONFIG",
+          "BOMLENS_REGISTRY_AUTH_FILE"):
+    assert a[a.index(k) - 1] == "-e", (k, a)
+assert "reg-secret" not in " ".join(a), a
+assert file_mounts == ["/cfg/auth.json"], file_mounts
+assert "type=bind,source=/h/cfg/auth.json,target=/cfg/auth.json,readonly" in a, a
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+assert not set(reg_env) & set(captured["args"]), captured["args"]
+# A file that cannot be given leaves the image read without it, with a warning.
+server._sibling_file_mount = lambda cid, path, why: why.append("not a regular file")
+logs = []
+captured.clear()
+rc = server.run_sibling_scan(own, "IMAGE", run_out, logs.append, target_image="registry:alpine",
+                             own_image=True)
+assert rc == 0 and "BOMLENS_REGISTRY_AUTH_FILE" not in captured["args"], captured["args"]
+assert any("BOMLENS_REGISTRY_AUTH_FILE" in ln and "not a regular file" in ln for ln in logs), logs
+server._sibling_file_mount = real_file_mount
+for k in reg_env:
+    os.environ.pop(k)
+# No sibling starts while the engine is reached over plain TCP.
+os.environ["DOCKER_HOST"] = "tcp://10.0.0.5:2375"
+logs = []
+captured.clear()
+rc = server.run_sibling_scan(own, "BINARY", run_out, logs.append, upload_file=upfile, own_image=True)
+assert rc == -1 and "args" not in captured, (rc, captured)
+assert any("without TLS" in ln for ln in logs), logs
+os.environ["DOCKER_TLS_VERIFY"] = "1"
+rc = server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+assert rc == 0 and "args" in captured, rc
+os.environ.pop("DOCKER_HOST")
+os.environ.pop("DOCKER_TLS_VERIFY")
 
 # The usage scenario reaches every sibling that may assess AI risk, from the
 # allowlist only.
@@ -1684,6 +1764,7 @@ chmod +x "$ISO/bin/run-scan"
 printf 'GGUF\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/m.gguf"
 printf 'PK\005\006\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/lib.jar"
 printf 'MZ installer' > "$ISO/setup.exe"
+printf 'not really an image' > "$ISO/root/img.tar"
 echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$ISO/in.cdx.json"
 ISO_PORT=$((PORT + 21)); ISO_BASE="http://127.0.0.1:${ISO_PORT}"
 ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out" UI_PORT="$ISO_PORT" \
@@ -1727,8 +1808,38 @@ if iso_wait "$ISO_BASE"; then
     iso_scan "$ISO_BASE" yocto project=isoy version=1.0 source=rootfs-dir "target=$ISO/root/poky"
     iso_scan "$ISO_BASE" yoctoman project=isoym version=1.0 source=rootfs-dir "target=$ISO/root/poky2"
     iso_scan "$ISO_BASE" dataset project=isod version=1.0 source=ai-model "target=https://figshare.com/articles/dataset/x/123"
+    iso_scan "$ISO_BASE" imgreg project=isoir version=1.0 source=docker-image "target=registry:alpine:3.20"
+    iso_scan "$ISO_BASE" imgar project=isoia version=1.0 source=docker-image "target=docker-archive:$ISO/root/img.tar"
+    iso_scan "$ISO_BASE" imgname project=isoin version=1.0 source=docker-image "target=alpine:3.20"
 fi
 kill "$ISO_PID" 2>/dev/null
+# The engine reached over plain TCP (DOCKER_HOST, no DOCKER_TLS_VERIFY) with
+# the socket also mounted: a scan that needs a container of its own (a root
+# file system scan, a source scan that would start its build container) stops
+# with the reason, while an image scan of a registry: reference runs here as
+# before.
+python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("app/package.json","{}"); z.close()' "$ISO/src.zip"
+ISO3_PORT=$((PORT + 23)); ISO3_BASE="http://127.0.0.1:${ISO3_PORT}"
+ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out3" UI_PORT="$ISO3_PORT" \
+    SBOM_UI_SCAN_ROOTS="$ISO/root|/host/root" SBOM_RUN_SCAN="$ISO/bin/run-scan" \
+    SBOM_DOCKER_SOCK="$ISO/sock" SBOM_CONTAINER_MARKERS="$ISO/marker" HOSTNAME=isoselfcid \
+    SBOM_UI_HOST_DIR=/h DOCKER_HOST=tcp://127.0.0.1:1 \
+    python3 "$SERVER" > "$WORK/server-iso3.log" 2>&1 &
+ISO3_PID=$!
+disown "$ISO3_PID" 2>/dev/null || true
+if iso_wait "$ISO3_BASE"; then
+    mv "$ISO/docker.log" "$ISO/docker-main.log"
+    iso_scan "$ISO3_BASE" tcprootfs project=isotr version=1.0 source=rootfs-dir "target=$ISO/root/rootfs"
+    _ztok=$(curl -fsS -F "kind=zip" -F "file=@$ISO/src.zip" "$ISO3_BASE/upload?kind=zip" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))")
+    iso_scan "$ISO3_BASE" tcpsource project=isots version=1.0 source=zip-upload "token=$_ztok"
+    iso_scan "$ISO3_BASE" tcpimage project=isoti version=1.0 source=docker-image "target=registry:alpine:3.20"
+    mv "$ISO/docker.log" "$ISO/docker3.log"
+    mv "$ISO/docker-main.log" "$ISO/docker.log"
+else
+    iso_ready=0
+fi
+kill "$ISO3_PID" 2>/dev/null
 # The same container case with an engine named by DOCKER_HOST but no docker
 # command: the scan stops instead of running here. Outside a container (marker
 # gone) it runs here, without the engine variables.
@@ -1765,7 +1876,9 @@ want = [("ROOTFS", own, "TARGET_DIR=%s/root/rootfs " % d),
         ("FIRMWARE", fw, "TARGET_FILE=" + up),
         ("ANALYZE", own, "ANALYZE_SBOM=%s/root/poky/tmp/deploy/images/qemux86-64/core-image-minimal.rootfs.spdx.json " % d),
         ("ANALYZE", own, "YOCTO_BUILD_DIR=%s/root/poky2 " % d),
-        ("DATASET", own, "DATASET_REF=https://figshare.com/articles/dataset/x/123 ")]
+        ("DATASET", own, "DATASET_REF=https://figshare.com/articles/dataset/x/123 "),
+        ("IMAGE", own, "TARGET_IMAGE=registry:alpine:3.20 "),
+        ("IMAGE", own, "TARGET_IMAGE=docker-archive:%s/root/img.tar " % d)]
 assert len(runs) == len(want), "\n".join(runs)
 for ln, (mode, image, inp) in zip(runs, want):
     assert " -e MODE=%s " % mode in ln, (mode, ln)
@@ -1777,12 +1890,28 @@ for ln, (mode, image, inp) in zip(runs, want):
     assert " -e BOMLENS_MOUNT_CHECKS=" in ln, (mode, ln)
     assert inp in ln, (mode, inp, ln)
 assert "YOCTO_FROM_BUILD=true" in runs[5] and "ANALYZE_SBOM" not in runs[6], runs[5:7]
+# The saved image is given alone, read-only, at its own path.
+assert '--mount type=bind,"source=%s/root/img.tar","target=%s/root/img.tar",readonly ' % (d, d) in runs[9], runs[9]
 assert "AI_USAGE_CONTEXT=product" in runs[3], runs[3]
 # The own image is never pulled; only the firmware image is refreshed.
 assert [ln for ln in log if ln.startswith("docker pull")] == ["docker pull " + fw], log
 inproc = open(os.path.join(d, "inproc.log")).read().splitlines()
-# Only the host-run scan ran here, and without the engine variable.
-assert inproc == ["in-process ROOTFS DOCKER_HOST="], inproc
+# Only the image scan by plain name (in the engine), the host-run scan and,
+# with the engine over plain TCP, the registry: image scan ran here; only the
+# image scans keep the engine variable.
+assert inproc == ["in-process IMAGE DOCKER_HOST=", "in-process IMAGE DOCKER_HOST=tcp://127.0.0.1:1",
+                  "in-process ROOTFS DOCKER_HOST="], inproc
+for name in ("imgreg", "imgar"):
+    sse = open(os.path.join(d, name + ".sse")).read()
+    assert "launching image in a sibling container" in sse and "event: done" in sse, (name, sse[-1500:])
+# Over plain TCP: no container at all for the refused scans.
+log3 = open(os.path.join(d, "docker3.log")).read().splitlines()
+assert not [ln for ln in log3 if ln.startswith("docker run ")], log3
+for name, mode in (("tcprootfs", "rootfs"), ("tcpsource", "source")):
+    sse = open(os.path.join(d, name + ".sse")).read()
+    assert "event: error" in sse and "without TLS" in sse and "The separate container the %s scan" % mode in sse, (name, sse[-1500:])
+sse = open(os.path.join(d, "tcpimage.sse")).read()
+assert "without TLS" not in sse and "event: done" in sse, sse[-1500:]
 for name, mode in (("rootfs", "rootfs"), ("analyze", "analyze"), ("binary", "binary"),
                    ("modelfile", "modelfile"), ("firmware", "firmware"), ("yocto", "analyze"),
                    ("yoctoman", "analyze"), ("dataset", "dataset")):
@@ -1795,7 +1924,7 @@ sse = open(os.path.join(d, "nocli.sse")).read()
 assert "event: error" in sse and "no docker command" in sse, sse[-1500:]
 PY
 then
-    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST"
+    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset, registry: and saved images) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST; a plain TCP engine starts no scan container"
 else
     fail "isolated scan routing end to end failed" "$(tail -5 "$WORK/server-iso.log")"
 fi
