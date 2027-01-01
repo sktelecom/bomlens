@@ -1602,6 +1602,28 @@ sp_measured_view | .components | map([.name, ((.components // []) | map(.name))]
   && [ "$flt_mv" = "$flt_mg" ]; } \
     && pass "nested components: a scan target and a merge's layer roots keep their files and list what they hold once by bom-ref, the counts, the gate and the risk report agreeing" \
     || fail "layer roots or scan targets listed with their files lost or a bom-ref twice" "$flt_bad $flt_fw $flt_mg $flt_mv"
+# In the engine's own source scan, what two projects (and a module) hold is
+# listed and counted once by bom-ref: the first copy of k and of z wins, b
+# inside the dropped copy of k is still listed, and the conformance count, the
+# closing summary, the every-depth packages, the gate and the risk report agree.
+cat > "$WORK/flt-sp.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"type":"application","name":"tree","version":"1","bom-ref":"root","licenses":[{"license":{"id":"Apache-2.0"}}]}},"dependencies":[{"ref":"root","dependsOn":["P1","P2"]},{"ref":"P1","dependsOn":["k","m1"]},{"ref":"m1","dependsOn":["z"]},{"ref":"P2","dependsOn":["k","z"]}],"components":[{"type":"application","name":"P1","version":"1","bom-ref":"P1","properties":[{"name":"bomlens:source-project","value":"true"}],"components":[{"type":"library","name":"k","version":"1","bom-ref":"k","purl":"pkg:npm/k@1","licenses":[{"license":{"id":"MIT"}}],"properties":[{"name":"bomlens:malicious","value":"true"}],"components":[{"type":"library","name":"a","version":"1","bom-ref":"a","purl":"pkg:npm/a@1"}]},{"type":"application","name":"m1","version":"1","bom-ref":"m1","components":[{"type":"library","name":"z","version":"1","bom-ref":"z","purl":"pkg:npm/z@1","properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]},{"type":"application","name":"P2","version":"1","bom-ref":"P2","properties":[{"name":"bomlens:source-project","value":"true"}],"components":[{"type":"library","name":"k","version":"1","bom-ref":"k","purl":"pkg:npm/k@1","properties":[{"name":"bomlens:malicious","value":"true"}],"components":[{"type":"library","name":"b","version":"1","bom-ref":"b","purl":"pkg:npm/b@1"}]},{"type":"library","name":"z","version":"1","bom-ref":"z","purl":"pkg:npm/z@1","properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}
+JSON
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$WORK/flt-sp.json" "$WORK/flt-sp-val" "dev" >/dev/null 2>&1
+printf 'components\t0\nlicensed\t0\n' > "$WORK/flt-sp_summary.result"
+(export MODE=SOURCE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/flt-sp.json" "$WORK/flt-sp_summary.result")
+MODE=SOURCE bash "$LIB/evaluate-gate.sh" "$WORK/flt-sp.json" "$WORK/flt-sp" malicious-package,license-conflict >/dev/null 2>&1
+mkdir -p "$WORK/flt-sp-risk" && cp "$WORK/flt-sp.json" "$WORK/flt-sp-risk/p_bom.json"
+flt_sp_risk=$( cd "$WORK/flt-sp-risk" && MODE=SOURCE bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+flt_sp=$(MODE=SOURCE jq -c "$(cat "$LIB/source-project.jq")"'[ (sp_listed | map(.name)), [ sp_every_package | .name ] ]' "$WORK/flt-sp.json" 2>&1)
+{ [ "$flt_sp" = '[["k","a","z","b"],["k","a","z","b"]]' ] \
+  && [ "$(jq -r '.softwareComponentCount' "$WORK/flt-sp-val_conformance.json")" = 4 ] \
+  && [ "$(sed -n 1p "$WORK/flt-sp_summary.result")" = "$(printf 'components\t4')" ] \
+  && grep -q "1 component(s) flagged malicious: k@1\$" "$WORK/flt-sp_gate.result" \
+  && grep -q "1 component(s) incompatible with Apache-2.0: z@1\$" "$WORK/flt-sp_gate.result" \
+  && printf '%s\n' "$flt_sp_risk" | grep -q "license-conflict incompatible=1, malicious=1)"; } \
+    && pass "source projects: what two projects hold is listed and counted once by bom-ref, the counts, the gate and the risk report agreeing" \
+    || fail "source project children listed or counted twice" "$flt_sp $(jq -r '.softwareComponentCount' "$WORK/flt-sp-val_conformance.json" 2>&1) $(sed -n 1p "$WORK/flt-sp_summary.result") $(cat "$WORK/flt-sp_gate.result" 2>&1)"
 # A firmware holding 20000 packages, each holding one more: one walk, not a
 # search per component.
 jq -nc '{bomFormat:"CycloneDX",specVersion:"1.6",components:[{type:"firmware",name:"fw","bom-ref":"fw",components:[range(0;20000) as $i | {type:"library",name:"p\($i)",version:"1","bom-ref":"p\($i)",components:[{type:"library",name:"q\($i)",version:"1","bom-ref":"q\($i)"}]}]}]}' > "$WORK/npl-wide.json"

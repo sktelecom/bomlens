@@ -3327,17 +3327,19 @@ def _is_nested_listed(c):
         and (c.get("type") != "data" or _is_collected_dataset(c))
 
 
-def _every_component(comps, key="components"):
+def _every_component(comps, key="components", lifted=()):
     """Every component object of a list, at any depth, in document order (each
     one before what is nested in it). A nested one whose bom-ref is already
     taken by a component of the top level or by an earlier nested one is left
     out, as _source_packages leaves it out of the rows; what it holds is still
     read. A stack, not recursion, so a deep document cannot exhaust it. With
-    key="services", the same over services[] and the services nested in them."""
+    key="services", the same over services[] and the services nested in them.
+    A top-level entry whose id is in lifted (what _flat_parts lifted out of a
+    project) counts as nested."""
     top = _dicts(comps)
-    seen = {c["bom-ref"] for c in top if isinstance(c.get("bom-ref"), str)}
+    seen = {c["bom-ref"] for c in top if isinstance(c.get("bom-ref"), str) and id(c) not in lifted}
     out = []
-    stack = [(c, False) for c in reversed(top)]
+    stack = [(c, id(c) in lifted) for c in reversed(top)]
     while stack:
         c, nested = stack.pop()
         ref = c.get("bom-ref")
@@ -3427,16 +3429,21 @@ def _dropped_duplicate_files(data):
     return out
 
 
-def _flat_parts(comps, in_part=False):
+def _flat_parts(comps, in_part=False, lifted=None):
     """A component list with each source project and module replaced by what it
     holds, at any depth; layer roots and scan targets keep their place
-    (sp_flat with layers off in docker/lib/source-project.jq)."""
+    (sp_flat with layers off in docker/lib/source-project.jq). When lifted is
+    a set, it receives the id of each entry lifted out of a project or module
+    (_sp_flat_nested)."""
     out = []
     for c in _dicts(comps):
         if _is_part(c, in_part, False):
-            out.extend(_flat_parts(c.get("components"), _is_module_parent(c, in_part)))
+            inner = _flat_parts(c.get("components"), _is_module_parent(c, in_part), lifted)
+            if lifted is not None:
+                lifted.update(id(k) for k in inner)
+            out.extend(inner)
         elif isinstance(c.get("components"), list):
-            out.append(dict(c, components=_flat_parts(c.get("components"), False)))
+            out.append(dict(c, components=_flat_parts(c.get("components"), False, lifted)))
         else:
             out.append(c)
     return out
@@ -3446,7 +3453,8 @@ def _every_package(data):
     """Every package of a document at any depth, once by bom-ref: the set the
     license-conflict and malicious totals count (sp_every_package in
     docker/lib/source-project.jq, which the risk report and --fail-on read).
-    A source project or module is replaced by what it holds; a merge's layer
+    A source project or module is replaced by what it holds, read as nested
+    in it (after the top level, once by bom-ref); a merge's layer
     root stays, with its verdicts. The scanned artifact and an AI usage item
     are left out, what the artifact holds is counted, and a file a component
     delivers is kept. The document's own component, when it is listed as a row
@@ -3472,8 +3480,9 @@ def _every_package(data):
                 out.append(c)
         return out
 
-    top = ro + lift(_flat_parts(data.get("components")))
-    return [c for c in _every_component(top) if not (_is_scan_target(c) or _is_ai_usage(c))]
+    lifted = set()
+    top = ro + lift(_flat_parts(data.get("components"), lifted=lifted))
+    return [c for c in _every_component(top, lifted=lifted) if not (_is_scan_target(c) or _is_ai_usage(c))]
 
 
 def _listed_below(c):
@@ -3570,7 +3579,10 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
     not a part (under), else None."""
     for c in _dicts(comps):
         if _is_module_parent(c, in_part):
-            _collect_packages(c.get("components"), True, layers, origins, out, nested, under)
+            # What a project or a module holds is read as nested in it: a
+            # top-level component under the same bom-ref wins, and a repeat of
+            # one listed before it is left out.
+            _collect_packages(c.get("components"), True, layers, origins, out, nested, True)
             continue
         if _is_part(c, in_part, layers):
             # A merge's layer root or scan target has no row: its files take its

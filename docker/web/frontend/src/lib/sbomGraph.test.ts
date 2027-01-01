@@ -645,6 +645,21 @@ describe("the projects of a source tree", () => {
     expect(parseSbomGraph({ components: merge }).componentCount).toBe(5);
   });
 
+  it("lists what two projects hold once by bom-ref, a top-level copy first", () => {
+    const sp = [{ name: "bomlens:source-project", value: "true" }];
+    const lib = (ref: string, version: string, components?: RawComponent[]): RawComponent =>
+      ({ "bom-ref": ref, name: ref, version, type: "library", ...(components ? { components } : {}) });
+    const components: RawComponent[] = [
+      { "bom-ref": "P1", name: "P1", type: "application", properties: sp,
+        components: [lib("k", "P1", [lib("a", "1")]), { "bom-ref": "m1", name: "m1", type: "application", components: [lib("z", "m1")] }] },
+      { "bom-ref": "P2", name: "P2", type: "application", properties: sp,
+        components: [lib("k", "P2", [lib("b", "1")]), lib("z", "P2")] },
+      lib("z", "top"),
+    ];
+    // k, a, b and z, as the server and validate-sbom.sh list them.
+    expect(parseSbomGraph({ components }).componentCount).toBe(4);
+  });
+
   it("lists a package inside a nested file, and keeps uncollected nested data under its holder", () => {
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },

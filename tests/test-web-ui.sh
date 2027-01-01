@@ -5319,6 +5319,26 @@ got = server._source_packages(mg)
 assert [(c["name"], c.get("version")) for c in got] == [
     ("L1f", None), ("p", "L1"), ("q", None), ("z", None), ("T2f", None), ("r", None)], got
 assert "components" not in got[0], got[0]
+# What a project of the engine's own source scan (or a module in it) holds is
+# read as nested in it: a top-level copy wins, then the first copy, and what a
+# dropped copy holds is still listed and counted.
+SPM = [{"name": "bomlens:source-project", "value": "true"}]
+mal = [{"name": "bomlens:malicious", "value": "true"}]
+sp = {"components": [
+    {"type": "application", "name": "P1", "bom-ref": "P1", "properties": SPM, "components": [
+        {"type": "library", "name": "k", "bom-ref": "k", "version": "P1", "properties": mal,
+         "components": [{"type": "library", "name": "a", "bom-ref": "a"}]},
+        {"type": "application", "name": "m1", "bom-ref": "m1", "components": [
+            {"type": "library", "name": "z", "bom-ref": "z", "version": "m1", "properties": mal}]}]},
+    {"type": "application", "name": "P2", "bom-ref": "P2", "properties": SPM, "components": [
+        {"type": "library", "name": "k", "bom-ref": "k", "version": "P2", "properties": mal,
+         "components": [{"type": "library", "name": "b", "bom-ref": "b"}]},
+        {"type": "library", "name": "z", "bom-ref": "z", "version": "P2", "properties": mal}]},
+    {"type": "library", "name": "z", "bom-ref": "z", "version": "top", "properties": mal}]}
+got = server._source_packages(sp["components"])
+assert [(c["name"], c.get("version")) for c in got] == [("k", "P1"), ("a", None), ("b", None), ("z", "top")], got
+assert [(c["name"], c.get("version")) for c in server._every_package(sp)] == [
+    ("k", "P1"), ("a", None), ("b", None), ("z", "top")], server._every_package(sp)
 # A model root with a top-level copy under its bom-ref: one row, the root's.
 rd = {"bomFormat": "CycloneDX",
       "metadata": {"component": {"bom-ref": "pkg:huggingface/acme/m@1", "name": "acme/m", "version": "1", "type": "machine-learning-model",

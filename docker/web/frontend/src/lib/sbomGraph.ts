@@ -277,7 +277,10 @@ function collectPackages(
     // An entry that is not an object is not a component (the server's _dicts).
     if (!c || typeof c !== "object") continue;
     if (isModuleParent(c, inPart)) {
-      collectPackages(c.components, true, out, nested, under, layers);
+      // What a project or a module holds is read as nested in it: a top-level
+      // component under the same bom-ref wins, and a repeat of one listed
+      // before it is left out (the server's `_collect_packages`).
+      collectPackages(c.components, true, out, nested, true, layers);
     } else if (isPart(c, inPart, layers)) {
       // A merge's layer root or scan target has no row: its files take its
       // place, as they stay under it where the conformance check keeps it

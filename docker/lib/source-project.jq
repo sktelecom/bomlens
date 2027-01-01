@@ -183,7 +183,12 @@ def _sp_file_keep:
 def _sp_nested_tag: "\u0000bomlens:nested";
 
 def _sp_hoist($inpart):
-  [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_hoist($m))[]
+  [ .[]? | if sp_is_part($inpart; false)
+           # A project or a module is replaced by what it holds, read as nested
+           # in it: a top-level component under the same bom-ref wins, and a
+           # repeat of one listed before it is left out (sp_dedupe_nested).
+           then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_hoist($m))[]
+                | if type == "object" then .[_sp_nested_tag] = true else . end
            # A layer root or a scan target keeps its place, and a mark this run
            # does not honour is read as any component holding others (below):
            # its files stay under it, and what it holds is listed once by
@@ -355,12 +360,14 @@ def sp_view($layers):
      else . end);
 def sp_view: sp_view(false);
 
-# The document the conformance check measures: without the projects (sp_view),
-# with what is nested in a layer root or a scan target listed beside it, once
+# The document the conformance check measures: without the projects (their
+# dependencies read as sp_view reads them, what they hold listed in their place
+# once by bom-ref as sp_hoist lists it), with what is nested in a layer root or
+# a scan target listed beside it, once
 # by bom-ref, and its files kept under it. A layer root stays a component here,
 # so its purl and version are checked; the web server and the web UI list its
 # files and what it holds in its place instead.
-def sp_measured_view: sp_view(false) | .components = ((.components // []) | sp_hoist(false));
+def sp_measured_view: (.components // []) as $c | sp_view(false) | .components = ($c | sp_hoist(false));
 
 # The same, deciding from the document whether the merge parts are in.
 def sp_product_part_refs: sp_part_refs(sp_has_layers);
@@ -371,23 +378,26 @@ def sp_product_flat: sp_has_layers as $l | (.components // []) | sp_flat(false; 
 # in it, once by bom-ref: a nested one whose bom-ref a component at the top of
 # components[] or an earlier nested one already carries is left out, and what
 # it holds is still read. The same set as the web server's _every_component,
-# read by the risk report's and the gate's counts over every depth.
+# read by the risk report's and the gate's counts over every depth. An entry
+# of the top level that _sp_flat_nested lifted out of a project counts as
+# nested.
 def sp_every_component:
   [ .components | arrays | .[] | objects ] as $top
-  | ([ $top[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries) as $t
-  | foreach ($top[] | ([., false], ((.components | arrays | .[] | objects)
+  | ([ $top[] | select(has(_sp_nested_tag) | not) | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries) as $t
+  | foreach ($top[] | ([., has(_sp_nested_tag)], ((.components | arrays | .[] | objects)
                                     | recurse(.components | arrays | .[] | objects) | [., true]))) as [$c, $n]
       ({s: $t, e: null};
        ($c["bom-ref"]) as $r
        | if $n and ($r | type) == "string"
          then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
          else .e = $c end;
-       .e | select(. != null));
+       .e | select(. != null) | del(.[_sp_nested_tag]));
 
 # Every package of a document at any depth, once by bom-ref: sp_every_component
 # over the product view, read by the license-conflict and malicious totals of
 # the web UI, the risk report and --fail-on (the server's _every_package). A
-# project or module of a source tree is replaced by what it holds. A layer root
+# project or module of a source tree is replaced by what it holds, read as
+# nested in it (after the top level, once by bom-ref). A layer root
 # of a merge stays: it is a component the supplier delivered, with its own
 # verdicts. Left out, as the web UI sets them aside as not packages: the
 # scanned artifact of an image, binary or firmware scan or a merge (what it
@@ -396,6 +406,15 @@ def sp_every_component:
 # listed as a row (a model, or a dataset a collector marked: _sp_collected); a
 # top-level component under one of their bom-refs is left out, what it holds is
 # still read.
+# sp_flat without the merge parts, what a project or a module holds tagged as
+# nested in it, so sp_every_component reads it after the top level and once
+# by bom-ref.
+def _sp_flat_nested($inpart):
+  [ .[]? | if sp_is_part($inpart; false)
+           then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_flat_nested($m))[]
+                | if type == "object" then .[_sp_nested_tag] = true else . end
+           elif type == "object" and (.components | type) == "array" then .components |= sp_flat(false; false)
+           else . end ];
 def _sp_collected: any(.properties[]?; .name == "bomlens:dataset:collectedBy");
 def _sp_root_rows:
   [ .metadata | objects | .component | objects
@@ -410,7 +429,7 @@ def sp_every_package:
   _sp_root_rows as $ro
   | ([ $ro[] | recurse(.components | arrays | .[] | objects) | .["bom-ref"] | strings ]
      | map({key: ., value: true}) | from_entries) as $set
-  | {components: ($ro + (((.components | arrays) | sp_flat(false; false)) | _sp_lift_refs($set)))}
+  | {components: ($ro + (((.components | arrays) | _sp_flat_nested(false)) | _sp_lift_refs($set)))}
   | sp_every_component
   | select((sp_is_scan_target or any(sp_props[]; .name == "bomlens:ai:usage")) | not);
 
