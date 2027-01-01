@@ -774,13 +774,26 @@ firmware_image_tag() {
     esac
 }
 
+# syft_exclude_args <subtree>... — syft --exclude arguments, one per line, for
+# paths relative to the scanned folder. syft reads them as globs, so a name
+# holding * ? [ ] { } is escaped to mean only itself.
+syft_exclude_args() {
+    local sub esc
+    for sub in "$@"; do
+        esc="$(container_store_glob_escape "$sub")"
+        printf '%s\n' --exclude "./${esc}" --exclude "./${esc}/**"
+    done
+}
+
 # catalog_packages <dir> <out> <label> [<subtree>...] — each <subtree> is a path
 # relative to <dir>, left out of the scan (it is read on its own).
 catalog_packages() {
     local dir="$1" out="$2" label="$3" err attempt tries=2 rc=0 emulated="" memlimit="" sub
     local -a run=(env) skip=()
     shift 3
-    for sub in "$@"; do skip+=(--exclude "./${sub}" --exclude "./${sub}/**"); done
+    while IFS= read -r sub; do
+        [ -n "$sub" ] && skip+=("$sub")
+    done < <(syft_exclude_args "$@")
     if declare -F emulated_host_arch >/dev/null; then
         emulated="$(emulated_host_arch 2>/dev/null)" || emulated=""
     fi

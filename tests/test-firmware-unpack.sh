@@ -1435,7 +1435,8 @@ $(lift_fn docker_data_dirs)
 $(lift_fn package_db_roots)
 $(lift_fn language_package_roots)
 $(lift_fn extra_scan_roots)
-$(lift_fn extra_root_excludes)"
+$(lift_fn extra_root_excludes)
+$(lift_fn syft_exclude_args)"
 if ! printf '%s' "$roots_body" | grep -q 'extra_scan_roots()'; then
     fail "could not lift the extra-root search out of scan-firmware.sh" "was it renamed?"
 else
@@ -1599,9 +1600,9 @@ else
         mkpkg inrootfs "$TREE/u/fs/var/lib/dpkg/status"
         mkdir -p "$TREE/u/var/lib/dpkg"
         mkpkg outside "$TREE/u/var/lib/dpkg/status"
-        ex_args=()
-        while IFS= read -r sub; do ex_args+=(--exclude "./$sub" --exclude "./$sub/**"); done \
-            < <(extra_root_excludes "$TREE/u")
+        ex_args=() subs=()
+        while IFS= read -r a; do subs+=("$a"); done < <(extra_root_excludes "$TREE/u")
+        while IFS= read -r a; do ex_args+=("$a"); done < <(syft_exclude_args "${subs[@]}")
         names="$(syft "dir:$TREE/u" "${ex_args[@]}" -o cyclonedx-json 2>/dev/null \
             | jq -r '[.components[]? | select(.type == "library") | .name] | sort | join(" ")')"
         if [ "$names" = "outside" ]; then
@@ -1609,6 +1610,28 @@ else
         else
             fail "the holding root still catalogs the rootfs files" "got '$names'"
         fi
+        # Rootfs names with glob characters: the sibling keeps its package and
+        # the rootfs copy is excluded, for each name.
+        for nm in 'r*' 'r[1]' 'r{x}' 'a b'; do
+            G="$(mktemp -d)"
+            mkdir -p "$G/$nm/var/lib/dpkg" "$G/rz/var/lib/dpkg" "$G/r1/var/lib/dpkg" "$G/rx/var/lib/dpkg"
+            mkpkg inrootfs "$G/$nm/var/lib/dpkg/status"
+            mkpkg sibpkg "$G/rz/var/lib/dpkg/status"
+            mkpkg sib1 "$G/r1/var/lib/dpkg/status"
+            mkpkg sibx "$G/rx/var/lib/dpkg/status"
+            args=()
+            while IFS= read -r a; do args+=("$a"); done < <(syft_exclude_args "$nm")
+            names="$(syft "dir:$G" "${args[@]}" -o cyclonedx-json 2>/dev/null \
+                | jq -r '[.components[]? | select(.type == "library") | .name] | sort | join(" ")')"
+            want="sib1 sibpkg sibx"
+            [ "$nm" = "a b" ] && want="sib1 sibpkg sibx"
+            if [ "$names" = "$want" ]; then
+                pass "a rootfs named '$nm' is excluded and its siblings keep their packages"
+            else
+                fail "excluding a rootfs named '$nm' went wrong" "got '$names'"
+            fi
+            rm -rf "$G"
+        done
     else
         echo "  skip: syft or jq not installed; the real-catalogue case was not run"
     fi
