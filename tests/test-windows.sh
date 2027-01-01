@@ -1993,6 +1993,9 @@ scan_in "$d" --project Yocto --version 1.0.0 --target "$d" --generate-only
     && in_out "Image SBOM:" && [ "$RC" -eq 0 ]; } \
   && pass "Yocto build dir (bblayers.conf + image SPDX) -> ANALYZE mode" \
   || { fail "Yocto build dir -> ANALYZE mode"; show; }
+scan_in "$d" --project Yocto --version 1.0.0 --target "$d" --generate-only --purl pkg:generic/Yocto@1.0.0
+{ [ "$RC" -ne 0 ] && in_out "do not apply to a Yocto build directory" && ! grep -q "^docker run" "$LOG"; } \
+  && pass "--purl is refused for a Yocto build directory" || { fail "--purl accepted for a Yocto build directory" "rc=$RC"; show; }
 
 d="$(new_proj yocto_empty)"; mkdir -p "$d/conf"
 : > "$d/conf/bblayers.conf"
@@ -2078,8 +2081,11 @@ if command -v sha512sum >/dev/null 2>&1; then
 fi
 # Where the root is not stamped, the options are refused; a control character in --purl is too.
 printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/rootopt-a.json"; cp "$WORK/rootopt-a.json" "$WORK/rootopt-b.json"
+printf 'x' > "$d/w.gguf"; printf '{}\n' > "$d/decl.json"
 for refusal in "--analyze $WORK/rootopt-a.json|--analyze or --merge" "--merge $WORK/rootopt-a.json $WORK/rootopt-b.json|--analyze or --merge" \
-               "--model owner/repo|AIBOM mode"; do
+               "--model owner/repo|AIBOM mode" "--model-file w.gguf|MODELFILE mode" \
+               "--model https://huggingface.co/datasets/allenai/tulu-3-sft-mixture/tree/main|DATASET mode" \
+               "--model owner/repo --ai-declare decl.json|AIBOM mode"; do
   scan_in "$d" --project PT --version 1 --first-party ${refusal%%|*}
   { [ "$RC" -ne 0 ] && in_out "${refusal#*|}" && ! grep -q "^docker run" "$LOG"; } \
     && pass "--first-party with ${refusal%%|*} is refused before any container runs" || { fail "--first-party with ${refusal%%|*} not refused" "rc=$RC"; show; }
