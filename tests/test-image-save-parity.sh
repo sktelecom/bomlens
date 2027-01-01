@@ -32,7 +32,14 @@ PASS=0
 FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL + 1)); return 0; }
-skip_all() { echo "[SKIP] $1"; exit 0; }
+# BOMLENS_PARITY_REQUIRE=1 (set in CI) turns a skip into a failure, so the
+# check cannot pass unrun on a day a prerequisite is missing.
+skip_all() {
+    if [ "${BOMLENS_PARITY_REQUIRE:-}" = "1" ]; then
+        echo "FAIL: $1 (BOMLENS_PARITY_REQUIRE=1)"; exit 1
+    fi
+    echo "[SKIP] $1"; exit 0
+}
 
 command -v docker >/dev/null 2>&1 || skip_all "docker is not installed."
 command -v jq >/dev/null 2>&1 || skip_all "jq is not installed."

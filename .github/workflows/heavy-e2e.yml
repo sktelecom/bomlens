@@ -116,11 +116,12 @@ jobs:
 
       # The image the web UI saves from the engine for its scan container is
       # named as syft's read from the engine names it (alpine:latest, a local
-      # tag, a digest). Uses the alpine image the step above pulled and skips
-      # without it, so a syft update that changes the naming fails here.
+      # tag, a digest). Uses the alpine image the step above pulled; a missing
+      # prerequisite fails here (BOMLENS_PARITY_REQUIRE), so a syft update that changes the naming cannot pass unchecked.
       - name: Saved-image naming parity (engine read vs saved archive)
         env:
           SBOM_E2E_IMAGE: bomlens-e2e:ci
+          BOMLENS_PARITY_REQUIRE: "1"
         run: bash tests/test-image-save-parity.sh
 
   full-e2e:
