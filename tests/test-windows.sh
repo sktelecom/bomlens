@@ -1448,6 +1448,12 @@ guard "--fail-on is refused with --diff"       "--fail-on cannot be combined wit
 guard "--vex file must exist"           "--vex file not found" --project p --version 1 --target z --vex no-such-vex.json
 guard "--vex is refused with --diff"    "--vex cannot be combined with --diff" --project p --version 1 --diff a.json b.json --vex v.json
 guard "--vex is refused with --ui"      "--vex is not offered with --ui" --ui --vex v.json
+guard "--purl is refused with --ui"      "are not offered with --ui" --ui --purl pkg:generic/p@1
+guard "--first-party is refused with --ui" "are not offered with --ui" --ui --first-party
+guard "--first-party-hash is refused with --ui" "are not offered with --ui" --ui --first-party-hash v.json
+guard "--purl is refused with --diff"    "cannot be combined with --diff" --project p --version 1 --diff a.json b.json --purl pkg:generic/p@1
+guard "--first-party is refused with --diff" "cannot be combined with --diff" --project p --version 1 --diff a.json b.json --first-party
+guard "--first-party-hash is refused with --diff" "cannot be combined with --diff" --project p --version 1 --diff a.json b.json --first-party-hash v.json
 guard "--ai-declare file must exist"    "--ai-declare file not found" --project p --version 1 --model o/r --ai-declare no-such.json
 guard "--ai-declare is refused with --diff" "--ai-declare cannot be combined with --diff" --project p --version 1 --diff a.json b.json --ai-declare d.json
 guard "--ai-declare is refused with --ui" "--ai-declare is not offered with --ui" --ui --ai-declare d.json

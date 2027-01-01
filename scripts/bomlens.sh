@@ -1459,6 +1459,7 @@ if [ "$UI_MODE" = "true" ]; then
     [ "${#MODEL_SBOM_FILES[@]}" -eq 0 ] || { log_error "--model-sbom is not offered with --ui (it links one source scan to model SBOM files on this machine)."; exit 1; }
     [ "$NO_COMPONENTS" = "false" ] || { log_error "--no-components is not offered with --ui (it applies to one source scan)."; exit 1; }
     [ "${#FAIL_ON[@]}" -eq 0 ] || { log_error "--fail-on is not offered with --ui (it exits on one scan's result; the UI runs many)."; exit 1; }
+    [ -z "$PROJECT_PURL$PROJECT_FIRST_PARTY" ] || { log_error "--purl, --first-party and --first-party-hash are not offered with --ui (they name the product of one scan; the UI runs many)."; exit 1; }
     [ "$FAIL_ON_CONFORMANCE" = "true" ] && { log_error "--fail-on-conformance is not offered with --ui (it exits on one scan's result; the UI runs many)."; exit 1; }
     docker_check
     # The web UI owns per-run subfolders itself (server.py creates them under the
@@ -1751,6 +1752,7 @@ fi
 # ========================================================
 if [ -n "$DIFF_OLD" ]; then
     [ "${#FAIL_ON[@]}" -eq 0 ] || { log_error "--fail-on cannot be combined with --diff (a diff judges no scan)."; exit 1; }
+    [ -z "$PROJECT_PURL$PROJECT_FIRST_PARTY" ] || { log_error "--purl, --first-party and --first-party-hash cannot be combined with --diff (a diff writes no product root)."; exit 1; }
     [ -z "$VEX_FILE" ] || { log_error "--vex cannot be combined with --diff (a diff writes no SBOM to attach statements to)."; exit 1; }
     [ -z "$AI_DECLARE_FILE" ] || { log_error "--ai-declare cannot be combined with --diff (a diff writes no AI document to declare into)."; exit 1; }
     [ -z "$BINARY_KB_PATH" ] || { log_error "--binary-kb cannot be combined with --diff (a diff writes no SBOM to read a base into)."; exit 1; }
