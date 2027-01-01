@@ -22,6 +22,7 @@
 #   - A record under the key written now, under the older key (the path as
 #     written) or under both is put back before the scan: the components equal
 #     those of a scan with no record.
+#   - Two records (one under each key) are put back newest snapshot first.
 #   - A cleanup container left Created is removed before the next cleanup.
 #   - The second scan run from the command line (scripts/bomlens.sh) waits
 #     for the lock as well (BOMLENS_GUARD_CLI=1, needs the image to match this
@@ -110,12 +111,14 @@ key_old() { printf '%s' "$1" | sha256sum | awk '{print $1}'; }
 HOSTDIR="$PROJ"
 start_ui() {
     docker rm -f "$UI" >/dev/null 2>&1
-    local extra=() kv
-    for kv in "$@"; do extra+=(-e "$kv"); done
+    local extra=() kv grace=3
+    for kv in "$@"; do
+        case "$kv" in BOMLENS_CANCEL_GRACE=*) grace="${kv#*=}" ;; *) extra+=(-e "$kv") ;; esac
+    done
     docker run -d --name "$UI" --network none --user "$(id -u):$(id -g)" --group-add "$SOCK_GID" \
         -v "$SOCK:$SOCK" -v "$PROJ:/src" -v "$WORK/out:/host-output" -v "$STATE:/bomlens-state" \
         -e MODE=UI -e UI_PORT=8080 -e SBOM_UI_HOST_DIR="$HOSTDIR" -e SBOM_UI_OUTPUT_HOST_DIR="$WORK/out" \
-        -e BOMLENS_REATTACH_GRACE=1 -e BOMLENS_CANCEL_GRACE=3 "${extra[@]}" \
+        -e BOMLENS_REATTACH_GRACE=1 -e "BOMLENS_CANCEL_GRACE=$grace" "${extra[@]}" \
         "${code_mounts[@]}" "$IMAGE" >/dev/null || return 1
     local _
     for _ in $(seq 1 60); do
@@ -125,9 +128,10 @@ start_ui() {
     return 1
 }
 
-# plant KEY [slow]: a record an interrupted scan left, its container gone,
-# with a snapshot: the saved package-lock.json (the folder's is cut down) and,
-# with slow, SLOW_FILES new requirements.txt files the cleanup removes.
+# plant KEY [slow [COUNT]]: a record an interrupted scan left, its container
+# gone, with a snapshot: the saved package-lock.json (the folder's is cut
+# down) and, with slow, COUNT (SLOW_FILES) new requirements.txt files the
+# cleanup removes.
 plant() {
     local key="$1" d="$STATE/$1"
     : > "$WORK/keys/$key"
@@ -138,7 +142,7 @@ plant() {
     echo 6 > "$d/snap/names.version"
     jq '.packages |= with_entries(select(.key == ""))' "$WORK/orig/package-lock.json" > "$PROJ/package-lock.json"
     if [ "${2:-}" = slow ]; then
-        python3 - "$PROJ" "$SLOW_FILES" <<'PY'
+        python3 - "$PROJ" "${3:-$SLOW_FILES}" <<'PY'
 import os, sys
 root, n = sys.argv[1], int(sys.argv[2])
 for i in range(n):
@@ -230,8 +234,8 @@ fi
 
 # 2. The cap: with BOMLENS_GUARD_RESTORE_WAIT=2 the lock is freed while the
 # cleanup runs and the record names it; the next scan waits for it there.
-start_ui BOMLENS_GUARD_RESTORE_WAIT=2 || fail "the web UI did not start again"
-plant "$KEY" slow
+start_ui BOMLENS_GUARD_RESTORE_WAIT=2 BOMLENS_CANCEL_GRACE=1 || fail "the web UI did not start again"
+plant "$KEY" slow $((SLOW_FILES * 2))
 scan_start b1
 if wait_guard_start "$KEY"; then
     scan_cancel b1
@@ -280,6 +284,29 @@ for which in new old both; do
     fi
 done
 
+# Two records, the one under each key the newer in turn: the newer snapshot
+# (it saved the lock file the older scan left, L1) is put back first, then
+# the older one (the original), so the tree ends as it was before both.
+plant_two() {  # plant_two <older key> <newer key>
+    plant "$1"; plant "$2"
+    jq '.packages |= with_entries(select(.key == "" or (.key | startswith("node_modules/e"))))' \
+        "$WORK/orig/package-lock.json" > "$STATE/$2/snap/tree/package-lock.json"
+    touch -d '2026-12-01 10:00' "$STATE/$1/snap/files.before"
+    touch -d '2026-12-02 10:00' "$STATE/$2/snap/files.before"
+    jq '.packages |= with_entries(select(.key == "" or (.key | startswith("node_modules/b"))))' \
+        "$WORK/orig/package-lock.json" > "$PROJ/package-lock.json"
+}
+for order in old-older new-older; do
+    if [ "$order" = old-older ]; then plant_two "$KOLD" "$KNEW"; else plant_two "$KNEW" "$KOLD"; fi
+    scan_start "o$order"; scan_wait "o$order"
+    if scan_ok "o$order" && [ "$(components_of "o$order")" = "$BASE" ] && tree_clean \
+       && [ ! -e "$STATE/$KNEW" ] && [ ! -e "$STATE/$KOLD" ]; then
+        pass "two records ($order) are put back newest snapshot first: the original lock file and the same components"
+    else
+        fail "two records ($order)" "$(ls "$STATE"; grep -h 'event: error' -A1 "$WORK/out/o$order.sse" | head -2)"
+    fi
+done
+
 # 4. A cleanup container left Created is removed before the next cleanup.
 HOSTDIR="$PROJ"
 start_ui || fail "the web UI did not start (created)"
@@ -302,9 +329,9 @@ if [ "${BOMLENS_GUARD_CLI:-}" = 1 ]; then
     if wait_guard_start "$KEY"; then
         scan_cancel e1
         sleep 0.5
-        ( cd "$PROJ" && XDG_STATE_HOME="$WORK/xdg" SBOM_SCANNER_IMAGE="$IMAGE" SBOM_PULL=never \
+        ( cd "$PROJ" && XDG_STATE_HOME="$WORK/xdg" SBOM_SCANNER_IMAGE="$IMAGE" SBOM_PULL=never FETCH_LICENSE=false \
             bash "$ROOT_DIR/scripts/bomlens.sh" --project g --version cli --output-dir "$WORK/cliout" \
-            --no-report ) > "$WORK/cli.log" 2>&1
+            --detection static --no-report ) > "$WORK/cli.log" 2>&1
         cli_rc=$?
         cli_bom="$(find "$WORK/cliout" -name 'g_cli_bom.json' | head -1)"
         if [ "$cli_rc" = 0 ] && grep -q "Another scan of this folder is running (a web UI scan)" "$WORK/cli.log" \

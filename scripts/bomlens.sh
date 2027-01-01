@@ -2676,6 +2676,13 @@ setup_guard_state() {
                     -v "$(hostpath "$BUILD_PREP")":/tmp/build-prep.sh:ro \
                     -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
                     --entrypoint sh "$cleanup_image" /tmp/build-prep.sh /app >/dev/null 2>&1 || true
+                # A finished cleanup removes the snapshot. One still there did
+                # not finish: the record stays for the next scan, and this run
+                # writes none (it would take the snapshot's place).
+                if [ -f "$GUARD_STATE_DIR/$key/snap/files.before" ]; then
+                    log_warn "the cleanup of what a previous, interrupted scan of this folder left did not finish; leaving the rest in place for the next scan."
+                    return 0
+                fi
                 # An older record is not needed once put back.
                 if [ "$key" != "$new_key" ] && [ ! -f "$GUARD_STATE_DIR/$key/snap/files.before" ]; then
                     rm -rf -- "${GUARD_STATE_DIR:?}/$key" 2>/dev/null || true
@@ -2692,11 +2699,12 @@ setup_guard_state() {
 }
 
 # guard_record_restore_keys HOST_PATH [AS_WRITTEN]: the keys of a folder's
-# leftover-cleanup records to finish, one per line: the SHA-256 of the path as
-# written (AS_WRITTEN, else HOST_PATH), the key an older version used, when
-# that record is there, then source_lock_key of the host path, the key
-# written now. The same function is in docker/entrypoint.sh; keep the two in
-# step.
+# leftover-cleanup records to finish, one per line: source_lock_key of its
+# host path (the key written now) and, when that record is there, the SHA-256
+# of the path as written (AS_WRITTEN, else HOST_PATH), the key an older
+# version used. The one with the newer snapshot comes first: it saved the
+# files as the earlier scan left them. The same function is in
+# docker/entrypoint.sh; keep the two in step.
 guard_record_restore_keys() {
     local new old
     new=$(source_lock_key "$1") || return 1
@@ -2704,7 +2712,12 @@ guard_record_restore_keys() {
     old=$(printf '%s' "${2:-$1}" | guard_hash) || old=""
     if [ -n "$old" ] && [ "$old" != "$new" ] \
        && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; }; then
-        printf '%s\n' "$old"
+        if [ "$GUARD_STATE_DIR/$old/snap/files.before" -nt "$GUARD_STATE_DIR/$new/snap/files.before" ]; then
+            printf '%s\n%s\n' "$old" "$new"
+        else
+            printf '%s\n%s\n' "$new" "$old"
+        fi
+        return 0
     fi
     printf '%s\n' "$new"
 }

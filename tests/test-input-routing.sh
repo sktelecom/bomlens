@@ -1261,6 +1261,18 @@ cat > "$EPD/glbin/docker" <<'GLSTUB'
 #!/bin/bash
 if [ "$1" = run ]; then
     echo "owner-at-run=$(cat "$GL_OWNER_AT" 2>/dev/null)" >> "$EP_DIR/gl.seen"
+    # With $EPD/gl.simulate the cleanup does what build-prep.sh's
+    # restore-only run does with a snapshot: it puts the saved lock file back
+    # and removes the snapshot.
+    if [ -f "$EP_DIR/gl.simulate" ]; then
+        for a in "$@"; do
+            case "$a" in BOMLENS_GUARD_ID=*)
+                k="${a#BOMLENS_GUARD_ID=}"
+                cp "$EP_DIR/state/$k/snap/tree/package-lock.json" "$EP_DIR/src/package-lock.json"
+                rm -rf "${EP_DIR:?}/state/$k/snap/"* ;;
+            esac
+        done
+    fi
 fi
 if [ "$1 $2" = "ps -aq" ]; then
     echo "docker $*" >> "$EP_DIR/log"
@@ -1309,10 +1321,13 @@ gl_record; gl_run prepare
     && pass "guard: prepare-only puts the leftovers back with the same cleanup container, removes the record, answers done" \
     || fail "guard: prepare-only restore" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
 # The cleanup did not finish the snapshot (it is still there): the record
-# stays, naming the cleanup container, so the next scan tries again.
+# stays, naming the cleanup container, so the next scan tries again; the
+# answer is left, and a scan writes no record in its place.
 gl_record; echo x > "$EPD/state/$GL_KEY/snap/files.before"; gl_run prepare
-{ [ "$(gl_restores)" -eq 1 ] && case "$(gl_owner)" in bomlens-guard-*) true ;; *) false ;; esac && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
-    && pass "guard: prepare-only keeps a record whose snapshot is still there" \
+{ [ "$(gl_restores)" -eq 1 ] && case "$(gl_owner)" in bomlens-guard-*) true ;; *) false ;; esac \
+    && grep -q "^\[WARN\] the cleanup of what a previous, interrupted scan of this folder left did not finish" "$EPD/gl.out" \
+    && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED left" ]; } \
+    && pass "guard: prepare-only keeps a record whose snapshot is still there and answers left" \
     || fail "guard: prepare-only unfinished snapshot" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
 # The cleanup container is named, and the record names it before it starts,
 # so a scan started while it runs waits for it.
@@ -1345,22 +1360,46 @@ gl_record; gl_run prepare SOURCE_ROOT_HOST="$GL_HOST/"
     && pass "guard: a record written for another form of the same path is found and put back" \
     || fail "guard: another form of the path" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
 # Records under both keys (an older command line wrote the old one next to
-# the new one, or an old record's cleanup did not finish): both are finished,
-# the old one first, and the old one is kept while its snapshot is there.
-gl_record; mkdir -p "$EPD/state/$GL_OLD/snap"; echo x > "$EPD/state/$GL_OLD/snap/files.before"
-echo old-cli-sib > "$EPD/state/$GL_OLD/owner"; echo "$GL_HOST/" > "$EPD/state/$GL_OLD/path"; echo img:old > "$EPD/state/$GL_OLD/image"
-gl_run prepare SOURCE_ROOT_HOST="$GL_HOST/"
+# the new one): the one with the newer snapshot is put back first, whichever
+# key it has, so the tree ends as it was before both scans. The first scan
+# saved L0 and left L1; the second saved L1 and left L2.
+cp "$EPD/src/package-lock.json" "$EPD/gl-keep.json" 2>/dev/null || true
+gl_two() {  # gl_two <key of the older record> <key of the newer record>
+    local k
+    rm -rf "${EPD:?}/state/$GL_KEY" "${EPD:?}/state/$GL_OLD"
+    for k in "$1" "$2"; do
+        mkdir -p "$EPD/state/$k/snap/tree"
+        echo "gone-$k" > "$EPD/state/$k/owner"; echo "$GL_HOST/" > "$EPD/state/$k/path"; echo img:old > "$EPD/state/$k/image"
+        printf './package-lock.json\n' > "$EPD/state/$k/snap/files.before"
+    done
+    echo L0 > "$EPD/state/$1/snap/tree/package-lock.json"; touch -d '2026-12-01 10:00' "$EPD/state/$1/snap/files.before"
+    echo L1 > "$EPD/state/$2/snap/tree/package-lock.json"; touch -d '2026-12-02 10:00' "$EPD/state/$2/snap/files.before"
+    echo L2 > "$EPD/src/package-lock.json"
+}
+: > "$EPD/gl.simulate"
+for _gl_order in "$GL_OLD $GL_KEY" "$GL_KEY $GL_OLD"; do
+    # shellcheck disable=SC2086  # two keys
+    gl_two $_gl_order
+    gl_run prepare SOURCE_ROOT_HOST="$GL_HOST/"
+    _gl_ids="$(grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | sed -n 's/.*BOMLENS_GUARD_ID=\([0-9a-f]*\).*/\1/p' | tr '\n' ' ')"
+    _gl_newer="${_gl_order#* }"; _gl_older="${_gl_order% *}"
+    { [ "$_gl_ids" = "$_gl_newer $_gl_older " ] && [ "$(cat "$EPD/src/package-lock.json")" = L0 ] \
+        && [ ! -e "$EPD/state/$GL_KEY" ] && [ ! -e "$EPD/state/$GL_OLD" ] \
+        && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
+        && pass "guard: two records are put back newest snapshot first ($([ "$_gl_newer" = "$GL_KEY" ] && echo new || echo old) key newer), the tree ends as before both" \
+        || fail "guard: two records in snapshot order" "ids=$_gl_ids lock=$(cat "$EPD/src/package-lock.json") $(cat "$EPD/gl.out"; ls "$EPD/state")"
+done
+# The scan path does the same, removes the old record and writes its own.
+gl_two "$GL_OLD" "$GL_KEY"
+gl_run setup SOURCE_ROOT_HOST="$GL_HOST/"
 _gl_ids="$(grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | sed -n 's/.*BOMLENS_GUARD_ID=\([0-9a-f]*\).*/\1/p' | tr '\n' ' ')"
-{ [ "$_gl_ids" = "$GL_OLD $GL_KEY " ] && [ -f "$EPD/state/$GL_OLD/snap/files.before" ] && [ ! -e "$EPD/state/$GL_KEY" ] \
-    && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
-    && pass "guard: records under the old and the new key are both finished, the old one first, and one with a snapshot left is kept" \
-    || fail "guard: records under both keys" "ids=$_gl_ids $(cat "$EPD/gl.out"; ls "$EPD/state")"
-rm -rf "${EPD:?}/state/$GL_OLD/snap/files.before"
-gl_record; gl_run setup SOURCE_ROOT_HOST="$GL_HOST/"
-_gl_ids="$(grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | sed -n 's/.*BOMLENS_GUARD_ID=\([0-9a-f]*\).*/\1/p' | tr '\n' ' ')"
-{ [ "$_gl_ids" = "$GL_OLD $GL_KEY " ] && [ ! -e "$EPD/state/$GL_OLD" ] && [ "$(gl_owner)" = new-sib ]; } \
-    && pass "guard: the scan finishes both records, removes the old one and writes its own under the new key" \
+{ [ "$_gl_ids" = "$GL_KEY $GL_OLD " ] && [ "$(cat "$EPD/src/package-lock.json")" = L0 ] && [ ! -e "$EPD/state/$GL_OLD" ] \
+    && [ "$(gl_owner)" = new-sib ]; } \
+    && pass "guard: the scan puts both records back newest first, removes the old one and writes its own under the new key" \
     || fail "guard: scan with records under both keys" "ids=$_gl_ids $(cat "$EPD/gl.out"; ls "$EPD/state")"
+rm -f "$EPD/gl.simulate"
+if [ -f "$EPD/gl-keep.json" ]; then mv -f "$EPD/gl-keep.json" "$EPD/src/package-lock.json"; else rm -f "$EPD/src/package-lock.json"; fi
+rm -rf "${EPD:?}/state/$GL_KEY" "${EPD:?}/state/$GL_OLD"
 # A cleanup container created and never started is removed (by its label)
 # before the next cleanup starts; the cleanup container carries that label.
 gl_record; : > "$EPD/gl.created"; gl_run prepare

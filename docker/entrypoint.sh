@@ -846,10 +846,12 @@ setup_guard_state() {
 # records to finish, one per line, in order. A record's key is source_lock_key
 # of the folder's host path, so the command line and the web UI find one
 # record for one folder. A record an older version wrote (or an older
-# command line still writes) has the SHA-256 of the path as written: when
-# there is one it comes first, whether or not a record under the new key is
-# there too, so neither one's snapshot is left unrestored. The same function
-# is in scripts/bomlens.sh; keep the two in step.
+# command line still writes) has the SHA-256 of the path as written. When
+# both are there, the one with the newer snapshot (snap/files.before) comes
+# first: it saved the files as the earlier, interrupted scan left them, so
+# putting it back first and then the older one leaves the tree as it was
+# before both. The same function is in scripts/bomlens.sh; keep the two in
+# step.
 guard_record_restore_keys() {
     local new old
     new=$(source_lock_key "$1") || return 1
@@ -857,7 +859,12 @@ guard_record_restore_keys() {
     old=$(printf '%s' "$1" | guard_hash) || old=""
     if [ -n "$old" ] && [ "$old" != "$new" ] \
        && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; }; then
-        printf '%s\n' "$old"
+        if [ "$GUARD_STATE_DIR/$old/snap/files.before" -nt "$GUARD_STATE_DIR/$new/snap/files.before" ]; then
+            printf '%s\n%s\n' "$old" "$new"
+        else
+            printf '%s\n%s\n' "$new" "$old"
+        fi
+        return 0
     fi
     printf '%s\n' "$new"
 }
@@ -968,6 +975,13 @@ restore_guard_leftovers() {
                     --entrypoint sh "$cleanup_image" \
                     "$(sibling_path "$cleanup_dir" "$cleanup_prep_file")" "$src" >/dev/null 2>&1 || true
                 rm -rf -- "$cleanup_dir"
+                # A finished cleanup removes the snapshot. One still there did
+                # not finish: the record stays for the next scan, and this run
+                # writes none (it would take the snapshot's place).
+                if [ -f "$GUARD_STATE_DIR/$key/snap/files.before" ]; then
+                    echo "[WARN] the cleanup of what a previous, interrupted scan of this folder left did not finish; leaving the rest in place for the next scan." >&2
+                    return 1
+                fi
             else
                 [ -z "$cleanup_dir" ] || rm -rf -- "$cleanup_dir"
                 echo "[WARN] could not write the cleanup script under $GUARD_STATE_DIR; leaving a previous interrupted scan's leftovers in place." >&2
