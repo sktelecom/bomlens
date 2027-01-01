@@ -478,7 +478,7 @@ for flag in --project --version --target --git --branch --exclude --firmware --a
             --byte-stable --sign --output-dir --timestamp --ui \
             --license --sbom-author --supplier --model --model-file --usage --merge --merge-root \
             --diff --trusca --upload-target --deep-cve --identify-vendored --verify-weights --spdx --spdx3 --lang \
-            --conformance-profile --fail-on-conformance --fail-on --vex --ai-declare --no-spdx3 --as-source --component-versions --reachability; do
+            --purl --first-party --first-party-hash --conformance-profile --fail-on-conformance --fail-on --vex --ai-declare --no-spdx3 --as-source --component-versions --reachability; do
   if grep -q -- "$flag" <<<"$HELP"; then pass "help documents $flag"
   else fail "help documents $flag"; fi
 done
@@ -1448,6 +1448,12 @@ guard "--fail-on is refused with --diff"       "--fail-on cannot be combined wit
 guard "--vex file must exist"           "--vex file not found" --project p --version 1 --target z --vex no-such-vex.json
 guard "--vex is refused with --diff"    "--vex cannot be combined with --diff" --project p --version 1 --diff a.json b.json --vex v.json
 guard "--vex is refused with --ui"      "--vex is not offered with --ui" --ui --vex v.json
+guard "--purl is refused with --ui"      "are not offered with --ui" --ui --purl pkg:generic/p@1
+guard "--first-party is refused with --ui" "are not offered with --ui" --ui --first-party
+guard "--first-party-hash is refused with --ui" "are not offered with --ui" --ui --first-party-hash v.json
+guard "--purl is refused with --diff"    "cannot be combined with --diff" --project p --version 1 --diff a.json b.json --purl pkg:generic/p@1
+guard "--first-party is refused with --diff" "cannot be combined with --diff" --project p --version 1 --diff a.json b.json --first-party
+guard "--first-party-hash is refused with --diff" "cannot be combined with --diff" --project p --version 1 --diff a.json b.json --first-party-hash v.json
 guard "--ai-declare file must exist"    "--ai-declare file not found" --project p --version 1 --model o/r --ai-declare no-such.json
 guard "--ai-declare is refused with --diff" "--ai-declare cannot be combined with --diff" --project p --version 1 --diff a.json b.json --ai-declare d.json
 guard "--ai-declare is refused with --ui" "--ai-declare is not offered with --ui" --ui --ai-declare d.json
@@ -1993,6 +1999,9 @@ scan_in "$d" --project Yocto --version 1.0.0 --target "$d" --generate-only
     && in_out "Image SBOM:" && [ "$RC" -eq 0 ]; } \
   && pass "Yocto build dir (bblayers.conf + image SPDX) -> ANALYZE mode" \
   || { fail "Yocto build dir -> ANALYZE mode"; show; }
+scan_in "$d" --project Yocto --version 1.0.0 --target "$d" --generate-only --purl pkg:generic/Yocto@1.0.0
+{ [ "$RC" -ne 0 ] && in_out "do not apply to a Yocto build directory" && ! grep -q "^docker run" "$LOG"; } \
+  && pass "--purl is refused for a Yocto build directory" || { fail "--purl accepted for a Yocto build directory" "rc=$RC"; show; }
 
 d="$(new_proj yocto_empty)"; mkdir -p "$d/conf"
 : > "$d/conf/bblayers.conf"
@@ -2044,6 +2053,67 @@ scan_in "$d" --project PT --version 1 --target app.out --generate-only \
     && in_log "TRUSCA_PROJECT_ID=proj-123" && in_log "bomlens-deep-cve"; } \
   && pass "--license/--sbom-author/--supplier/--identify-vendored/--trusca/--deep-cve reach the container" \
   || { fail "pass-through flags reach the container"; show; }
+
+# --purl, --first-party and --first-party-hash: checked before a container runs, passed on as values.
+d="$(new_proj rootpurl)"; printf 'ELFish\n' > "$d/app.out"; printf 'delivered file\n' > "$WORK/delivered.bin"; ln -sf "$WORK/delivered.bin" "$WORK/delivered.lnk"
+if command -v sha512sum >/dev/null 2>&1; then
+  want512="$(sha512sum "$WORK/delivered.bin" | awk '{print $1}')"
+  scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --purl 'pkg:generic/PT@1.2.0' \
+    --supplier "ACME Corp <https://acme.example>" --first-party-hash "$WORK/delivered.bin"
+  { [ "$RC" -eq 0 ] && in_log "PROJECT_PURL=pkg:generic/PT@1.2.0" && in_log "PROJECT_FIRST_PARTY=true" && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
+    && pass "--purl, --first-party-hash (SHA-512 computed here) reach the container" \
+    || { fail "--purl/--first-party-hash not passed on" "rc=$RC"; show; }
+  if [ -L "$WORK/delivered.lnk" ]; then
+    scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --first-party-hash "$WORK/delivered.lnk"
+    { [ "$RC" -ne 0 ] && in_out "[ERROR] --first-party-hash needs a regular file" && ! grep -q "^docker run" "$LOG"; } \
+      && pass "--first-party-hash refuses a link before any container runs" || { fail "link accepted by --first-party-hash" "rc=$RC"; show; }
+  else
+    skip "--first-party-hash refuses a link (ln -s did not make a real symlink here)"
+  fi
+fi
+for bad in "not-a-purl|is not a valid package URL" "pkg:generic/PT@2.0.0|has version '2.0.0' but --version is '1.2.0'"; do
+  scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --purl "${bad%%|*}"
+  { [ "$RC" -ne 0 ] && in_out "${bad#*|}" && ! grep -q "^docker run" "$LOG"; } \
+    && pass "--purl ${bad%%|*} is refused before any container runs" || { fail "bad --purl ${bad%%|*} not refused" "rc=$RC"; show; }
+done
+scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --first-party
+{ [ "$RC" -eq 0 ] && in_out "[WARN] --first-party without --supplier" && in_out "[WARN] --first-party without --first-party-hash"; } \
+  && pass "--first-party alone warns what the exemption still needs" || { fail "--first-party warnings" "rc=$RC"; show; }
+
+# A Windows-style name (backslashes) is read on stdin, so no "\" lands in front of the hash.
+printf 'delivered\n' > "$WORK"'/C:\build\app.exe' 2>/dev/null || true
+d="$(new_proj rootbs)"; printf 'ELFish\n' > "$d/app.out"
+if [ ! -f "$WORK"'/C:\build\app.exe' ]; then
+  skip "--first-party-hash with a backslash in the file name (such a name cannot be made here)"
+elif command -v sha512sum >/dev/null 2>&1; then
+  want512="$(sha512sum < "$WORK"'/C:\build\app.exe' | awk '{print $1}')"
+  scan_in "$d" --project PT --version 1 --target app.out --generate-only --first-party-hash "$WORK"'/C:\build\app.exe'
+  { [ "$RC" -eq 0 ] && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
+    && pass "--first-party-hash reads a file whose name has backslashes" || { fail "--first-party-hash with a backslash name" "rc=$RC"; show; }
+fi
+# On Windows the same file given as C:\... (what cmd passes through bomlens.bat) is read.
+if command -v cygpath >/dev/null 2>&1 && command -v sha512sum >/dev/null 2>&1; then
+  want512="$(sha512sum < "$WORK/delivered.bin" | awk '{print $1}')"
+  scan_in "$d" --project PT --version 1 --target app.out --generate-only --first-party-hash "$(cygpath -w "$WORK/delivered.bin")"
+  { [ "$RC" -eq 0 ] && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
+    && pass "--first-party-hash reads a Windows path (C:\\...)" || { fail "--first-party-hash with a Windows path" "rc=$RC"; show; }
+else
+  skip "--first-party-hash with a Windows path (no cygpath here)"
+fi
+# Where the root is not stamped, the options are refused; a control character in --purl is too.
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/rootopt-a.json"; cp "$WORK/rootopt-a.json" "$WORK/rootopt-b.json"
+printf 'x' > "$d/w.gguf"; printf '{}\n' > "$d/decl.json"
+for refusal in "--analyze $WORK/rootopt-a.json|--analyze or --merge" "--merge $WORK/rootopt-a.json $WORK/rootopt-b.json|--analyze or --merge" \
+               "--model owner/repo|AIBOM mode" "--model-file w.gguf|MODELFILE mode" \
+               "--model https://huggingface.co/datasets/allenai/tulu-3-sft-mixture/tree/main|DATASET mode" \
+               "--model owner/repo --ai-declare decl.json|AIBOM mode"; do
+  scan_in "$d" --project PT --version 1 --first-party ${refusal%%|*}
+  { [ "$RC" -ne 0 ] && in_out "${refusal#*|}" && ! grep -q "^docker run" "$LOG"; } \
+    && pass "--first-party with ${refusal%%|*} is refused before any container runs" || { fail "--first-party with ${refusal%%|*} not refused" "rc=$RC"; show; }
+done
+scan_in "$d" --project PT --version 1 --target app.out --generate-only --purl "$(printf 'pkg:generic/PT@1\nx')"
+{ [ "$RC" -ne 0 ] && in_out "control character" && ! grep -q "^docker run" "$LOG"; } \
+  && pass "--purl with a line break is refused" || { fail "--purl with a line break accepted" "rc=$RC"; show; }
 
 d="$(new_proj reach-bin)"; printf 'ELFish\n' > "$d/app.out"
 scan_in "$d" --project RB --version 1 --target app.out --generate-only --reachability

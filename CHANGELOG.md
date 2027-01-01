@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--purl <purl>` writes the product's package URL on the root of a scan (its syntax is checked, and a version in it must equal `--version`), and `--first-party` and `--first-party-hash <file>` mark the product as your own software and record the SHA-512 of the delivered file. With `--supplier`, a merged SBOM then needs no purl for that product under `skt-submission`, and `--merge` keeps a stated purl.
+
 ### Fixed
 
+- `--merge` now writes each layer root with a purl and a version: the input's own are kept, a missing purl becomes `pkg:generic/<name>@<version>` (marked `bomlens:purl-source=generated`) and a missing version takes the merge version (marked `bomlens:version-source=merge-version`, with a warning), so a merged SBOM passes the purl and version rows when it is received and checked; a generated purl is untraceable on receipt, and the merge's own report now gives the same no-generic and upstream-purl result and names each input it filled in.
 - When the web UI container has the Docker engine socket, as it does from `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app, root file system, binary, received SBOM, firmware, model file, AI model, AI declaration and dataset scans now run in a separate container without access to the Docker engine, started from the UI's own image when that image has the tools for the scan. Trivy's database for these containers is kept in the `SBOM_TRIVY_CACHE` folder that `bomlens.sh --ui` mounts, or otherwise in the Docker volume `bomlens-trivy-cache`. (reference/ui.md)
 - The BSI TR-03183-2 dependency graph row now reaches the packages of an image, binary or firmware scan from the product root, as it does when the same SBOM is received for analysis; it read 0 of N components reached because the scanned artifact was set aside together with the edges that linked the packages to the root.
 - Purls are now compared with the case rule of their type in the web UI and the VEX import and export: Maven coordinates, generic and rpm names keep their case, while golang, pypi (also normalizing `_` and `.`), nuget, npm and similar case-insensitive types, and versions, still match across case. Verdicts saved earlier keep matching.

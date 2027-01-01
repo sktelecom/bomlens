@@ -51,6 +51,7 @@ input, not of the product, and is not carried.
 import json
 import os
 import sys
+from urllib.parse import quote, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdx_refs import holders, rewrite  # noqa: E402
@@ -121,8 +122,9 @@ class Refs:
 
 
 class Merge:
-    def __init__(self, meta, product, keys):
+    def __init__(self, meta, product, keys, version=""):
         self.product = product
+        self.version = version
         self.meta = meta
         self.keys = keys
         self.refs = Refs()
@@ -188,6 +190,9 @@ class Merge:
         if root is not None:
             nested = [c for c in objects(root.pop("components", None)) if c.get("name")]
         listed = ([root] if root is not None else []) + nested + comps
+        notes = []
+        if root is not None:
+            notes += self.fill_version(root)
 
         # Refs the document states itself are settled first, so that a ref given
         # to a component without one never takes the place of a stated one.
@@ -239,11 +244,40 @@ class Merge:
                 c["properties"] = unmark(c["properties"], c is not root, any(c is t for t in targets))
         for c in listed + services:
             tags = [{"name": "bomlens:layer", "value": layer}]
+            props = c["properties"] if isinstance(c.get("properties"), list) else []
             if c is root:
                 tags.append({"name": "bomlens:layerRoot", "value": "true"})
-            c["properties"] = (c["properties"] if isinstance(c.get("properties"), list) else []) + tags
+                tags.extend(notes + self.fill_purl(c))
+                written = {t["name"] for t in tags}
+                props = [p for p in props if not (isinstance(p, dict) and p.get("name") in written)]
+            c["properties"] = props + tags
         self.components += listed
         self.services += services
+
+    def fill_version(self, root):
+        """Give a layer root that states no version the version of its purl, or
+        else the merge's own (merge-sbom.sh VERSION). Returns the properties that
+        record what was filled."""
+        if text(root.get("version")).strip():
+            return []
+        tail = text(root.get("purl")).split("#")[0].split("?")[0].rsplit("/", 1)[-1]
+        if "@" in tail and unquote(tail.rsplit("@", 1)[1]).strip():
+            root["version"] = unquote(tail.rsplit("@", 1)[1])
+            return [{"name": "bomlens:version-source", "value": "purl"}]
+        root["version"] = self.version
+        sys.stderr.write("[merge] WARN: layer root '%s' has no version; it takes the merge version %s\n"
+                         % (text(root.get("name")), self.version))
+        return [{"name": "bomlens:version-source", "value": "merge-version"}]
+
+    @staticmethod
+    def fill_purl(root):
+        """Give a layer root that states no purl pkg:generic/<name>@<version>,
+        percent-encoded, marked bomlens:purl-source=generated. What the input
+        states is kept."""
+        if text(root.get("purl")).strip():
+            return []
+        root["purl"] = "pkg:generic/%s@%s" % (quote(text(root["name"]), safe=""), quote(text(root["version"]), safe=""))
+        return [{"name": "bomlens:purl-source", "value": "generated"}]
 
     # ------------------------------------------------------------ joining
     def key(self, comp):
@@ -363,7 +397,7 @@ def main(argv):
             json.dump(value, fh, ensure_ascii=False)
 
     meta = load(meta_path)
-    merge = Merge(meta if isinstance(meta, dict) else None, product, load(keys_path))
+    merge = Merge(meta if isinstance(meta, dict) else None, product, load(keys_path), os.environ.get("MERGE_VERSION", ""))
     for i in range(5, len(argv), 4):
         index, layer, base, path = argv[i:i + 4]
         merge.add(index, layer, base == "true", load(path))

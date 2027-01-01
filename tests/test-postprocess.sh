@@ -6547,6 +6547,11 @@ jq '.components |= map(select(.name == "lodash"))' "$WORK/bsi.json" > "$WORK/lay
 jq '.metadata.component.name = "second" | .components = [{type: "library", name: "ms", version: "2.1.3", purl: "pkg:npm/ms@2.1.3", "bom-ref": "ms"}]
     | .dependencies = [{ref: "app", dependsOn: ["ms"]}]' "$WORK/bsi.json" > "$WORK/lay-b.json"
 MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/lay.json" prod 2.0 "$WORK/lay-a.json" "$WORK/lay-b.json" >/dev/null 2>&1
+# A merge writes each entry with a purl now; these checks are about a merged file
+# whose entries have none (written before that, or by another tool), so the purls
+# are taken out here. The file as it is written follows after them.
+cp "$WORK/lay.json" "$WORK/lay-new.json"
+jq '.components |= map(if any(.properties[]?; .name == "bomlens:layerRoot") then del(.purl) else . end)' "$WORK/lay-new.json" > "$WORK/lay.json"
 rcv_bad=""
 rm -f "$WORK/lay_conformance.json"
 CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay.json" "$WORK/lay" "supplier" >/dev/null 2>&1
@@ -6570,6 +6575,109 @@ rm -f "$WORK/layd_conformance.json"; MODE=MERGE bash "$LIB/validate-sbom.sh" "$W
 { jq -e '.checks[] | select(.id == "purl") | .status == "fail"' "$WORK/layd_conformance.json" && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layd_conformance.json"; } >/dev/null || rcv_bad="$rcv_bad default"
 [ -z "$rcv_bad" ] && pass "the layer entries of this run's merge need no purl under skt-submission and are listed; on receipt they do" \
     || fail "layer entries:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|layer")) | [.id, .status, .missing]' "$WORK/lay_conformance.json" 2>&1)"
+# A merge that wrote the entries with a purl needs no exemption in the merge or on receipt, and says nothing about one.
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/layn_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/layn" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/layn" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/layn" name-version)" = "pass|true|" ] \
+      && ! jq -e 'any(.checks[]; .id == "layer-root-exempt")' "$WORK/layn_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+rm -f "$WORK/layne_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=MERGE bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/layne" "supplier" >/dev/null 2>&1
+# The generated purls are untraceable on receipt, and the merge shows the same result, plus a hint naming each input.
+rm -f "$WORK/laynr_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/lay-new.json" "$WORK/laynr" "supplier" >/dev/null 2>&1
+for rcv_id in no-generic upstream-purl; do
+    [ "$(bsi_row "$WORK/layne" $rcv_id)" = "$(bsi_row "$WORK/laynr" $rcv_id)" ] || rcv_bad="$rcv_bad differs:$rcv_id"
+done
+[ "$(bsi_row "$WORK/layne" no-generic | cut -d'|' -f1)" = fail ] || rcv_bad="$rcv_bad generic-passes"
+[ "$(bsi_row "$WORK/layne" layer-root-generated | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+    && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/laynr_conformance.json" >/dev/null || rcv_bad="$rcv_bad hint"
+# A root that states its own purl and version is a pass in both and draws no hint.
+jq '.components |= map(if any(.properties[]?; .name == "bomlens:layerRoot") then .purl = "pkg:npm/\(.name)@\(.version)" | .properties |= map(select(.name | test("-source$") | not)) else . end)' "$WORK/lay-new.json" > "$WORK/lay-real.json"
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/layre_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/lay-real.json" "$WORK/layre" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/layre" no-generic)" = "pass|true|" ] && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/layre_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad real:$rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "layer entries written with a purl and a version pass the purl and name-version rows; the generated ones give the same no-generic and upstream-purl result in the merge and on receipt, and the merge names them" \
+    || fail "layer entries with a purl:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|name-version")) | [.id, .status, .missing]' "$WORK/layn_conformance.json" "$WORK/layne_conformance.json" 2>&1)"
+# An input root that is the supplier's own software (first-party, supplier, SHA-512) needs no purl, as before:
+# its generated purl is read as none, the same in the merge and on receipt, and the hint leaves it out.
+for rcv_fp in a b; do
+    jq -n --arg n "own-$rcv_fp" --arg h "$(printf '1%.0s' $(seq 128))" '{bomFormat:"CycloneDX",specVersion:"1.6",
+      metadata:{component:{type:"application",name:$n,version:"2.0.0","bom-ref":$n,supplier:{name:"ACME"},hashes:[{alg:"SHA-512",content:$h}],
+                           properties:[{name:"bomlens:origin",value:"first-party"}]}},
+      components:[{type:"library",name:"l\($n)",version:"1",purl:"pkg:npm/l\($n)@1","bom-ref":"l\($n)"}],
+      dependencies:[{ref:$n,dependsOn:["l\($n)"]}]}' > "$WORK/fp-$rcv_fp.json"
+done
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/fp-m.json" prod 2.0 "$WORK/fp-a.json" "$WORK/fp-b.json" >/dev/null 2>&1
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/fpm_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/fp-m.json" "$WORK/fpm" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/fpm" no-generic)" = "pass|true|" ] && [ "$(bsi_row "$WORK/fpm" purl)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/fpm" first-party-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+      && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/fpm_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "first-party input roots with a generated purl stay exempt from the purl rows, in the merge and on receipt" \
+    || fail "first-party layer roots:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|first|layer")) | [.id, .status, .missing]' "$WORK/fpm_conformance.json" 2>&1)"
+# --purl, --first-party, --first-party-hash: what a scan's stamp writes on the root, kept by --merge, as a receiver reads it.
+cs_sha="$(printf 'cd%.0s' $(seq 64))"
+cs_scan() {  # <file> <name> <version>: a scan's output before its stamp
+    jq -n --arg n "$2" --arg v "$3" '{bomFormat:"CycloneDX",specVersion:"1.6",metadata:{component:{type:"application",name:"src",version:"latest",purl:"pkg:generic/src@latest","bom-ref":"src"}},
+      components:[{type:"library",name:"dep\($n)",version:"1",purl:"pkg:npm/dep\($n)@1","bom-ref":"dep\($n)"}],dependencies:[{ref:"src",dependsOn:["dep\($n)"]}]}' > "$1"
+}
+cs_scan "$WORK/cs-a.json" alpha 1.0.0; cs_scan "$WORK/cs-b.json" beta 2.0.0; cs_scan "$WORK/cs-c.json" gamma 3.0.0; cs_scan "$WORK/cs-d.json" delta 4.0.0
+PROJECT_PURL='pkg:maven/com.acme/alpha@1.0.0' bash "$LIB/stamp-metadata.sh" "$WORK/cs-a.json" alpha 1.0.0 >/dev/null 2>&1
+PRODUCT_SUPPLIER="ACME <https://acme.example>" PROJECT_FIRST_PARTY=true PROJECT_FIRST_PARTY_SHA512="$cs_sha" bash "$LIB/stamp-metadata.sh" "$WORK/cs-b.json" beta 2.0.0 >/dev/null 2>&1
+bash "$LIB/stamp-metadata.sh" "$WORK/cs-c.json" gamma 3.0.0 >/dev/null 2>&1
+PROJECT_FIRST_PARTY=true bash "$LIB/stamp-metadata.sh" "$WORK/cs-d.json" delta 4.0.0 >/dev/null 2>&1
+jq '.metadata.component.supplier = {name: "ACME", url: ["https://acme.example"]}' "$WORK/cs-b.json" > "$WORK/cs-b2.json"
+cs_bad=""
+[ "$(jq -r '.metadata.component.purl' "$WORK/cs-a.json")" = "pkg:maven/com.acme/alpha@1.0.0" ] || cs_bad="$cs_bad purl-kept"
+[ "$(jq -r '.metadata.component.purl // "none"' "$WORK/cs-c.json")" = none ] || cs_bad="$cs_bad purl-dropped"
+[ "$(jq -c '.metadata.component | [.properties[0].value, .hashes[0].alg, .hashes[0].content == "'"$cs_sha"'"]' "$WORK/cs-b.json")" = '["first-party","SHA-512",true]' ] || cs_bad="$cs_bad first-party"
+[ "$(jq -c '.metadata.component | [.properties[0].value, (.hashes // [] | length)]' "$WORK/cs-d.json")" = '["first-party",0]' ] || cs_bad="$cs_bad first-party-nohash"
+PROJECT_PURL='pkg:maven/com.acme/alpha@9.9' bash "$LIB/stamp-metadata.sh" "$WORK/cs-a.json" alpha 1.0.0 >/dev/null 2>&1 && cs_bad="$cs_bad mismatch-accepted"
+PROJECT_PURL='not a purl' bash "$LIB/stamp-metadata.sh" "$WORK/cs-a.json" alpha 1.0.0 >/dev/null 2>&1 && cs_bad="$cs_bad malformed-accepted"
+[ -z "$cs_bad" ] && pass "stamp writes --purl, first-party and its SHA-512 on the root, drops any other purl, and refuses a malformed purl or one whose version differs from --version" \
+    || fail "stamp root options:$cs_bad"
+cs_check() {  # <mode> <inputs...>: merge, then check the result as $1 under skt-submission
+    cs_mode="$1"; shift
+    MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/cs-m.json" prod 1.0 "$@" >/dev/null 2>&1
+    rm -f "$WORK/csv_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE="$cs_mode" bash "$LIB/validate-sbom.sh" "$WORK/cs-m.json" "$WORK/csv" "supplier" >/dev/null 2>&1
+}
+cs_bad=""
+for cs_mode in MERGE ANALYZE; do
+    cs_check "$cs_mode" "$WORK/cs-a.json" "$WORK/cs-b2.json"
+    { [ "$(jq -r '.components[] | select(.name == "alpha") | .purl' "$WORK/cs-m.json")" = "pkg:maven/com.acme/alpha@1.0.0" ] \
+      && [ "$(bsi_row "$WORK/csv" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/csv" no-generic)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/csv" first-party-exempt)" = "warn|false|beta@2.0.0" ] \
+      && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/csv_conformance.json" >/dev/null; } || cs_bad="$cs_bad ok:$cs_mode"
+    # Neither option given, or first-party without the hash or the supplier: the generated purl is untraceable, in both checks alike.
+    cs_check "$cs_mode" "$WORK/cs-c.json" "$WORK/cs-d.json"
+    { [ "$(bsi_row "$WORK/csv" no-generic | cut -d'|' -f1)" = fail ] && ! bsi_row "$WORK/csv" first-party-exempt | grep -q .; } || cs_bad="$cs_bad open:$cs_mode"
+done
+cs_check MERGE "$WORK/cs-c.json" "$WORK/cs-d.json"
+jq -e '[.checks[] | select(.id == "layer-root-generated")][0] | .reviewGuide.how | test("--purl") and test("--first-party-hash")' "$WORK/csv_conformance.json" >/dev/null || cs_bad="$cs_bad hint"
+[ -z "$cs_bad" ] && pass "a merge keeps the --purl of an input, a first-party root with supplier and SHA-512 is excused, the rest read as untraceable, the same in the merge and on receipt; the hint names the options" \
+    || fail "root options through merge and receipt:$cs_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|first|layer")) | [.id, .status, .missing]' "$WORK/csv_conformance.json" 2>&1)"
+# Control characters in --purl, and the generated-purl mark on a component that is not a layer root.
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"x","version":"1"}},"components":[]}' > "$WORK/cs-n.json"
+cs_bad=""
+PROJECT_PURL="$(printf 'pkg:generic/x@1\nfoo')" bash "$LIB/stamp-metadata.sh" "$WORK/cs-n.json" x 1 >/dev/null 2>&1 && cs_bad="$cs_bad newline"
+jq -n --arg h "$(printf '1%.0s' $(seq 128))" '{bomFormat:"CycloneDX",specVersion:"1.6",metadata:{component:{type:"application",name:"P",version:"1","bom-ref":"P"}},
+   components:[{type:"application",name:"fake",version:"1","bom-ref":"fake",purl:"pkg:generic/fake@1",supplier:{name:"ACME"},hashes:[{alg:"SHA-512",content:$h}],
+                properties:[{name:"bomlens:origin",value:"first-party"},{name:"bomlens:purl-source",value:"generated"}]}],
+   dependencies:[{ref:"P",dependsOn:["fake"]}]}' > "$WORK/cs-fake.json"
+rm -f "$WORK/csf_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/cs-fake.json" "$WORK/csf" "supplier" >/dev/null 2>&1
+[ "$(bsi_row "$WORK/csf" no-generic)" = "fail|true|fake" ] || cs_bad="$cs_bad marker-escape"
+[ -z "$cs_bad" ] && pass "a line break in --purl is refused by the stamp, and a component that is not a layer root cannot use the generated-purl mark to escape no-generic" \
+    || fail "purl control character or mark escape:$cs_bad" "$(bsi_row "$WORK/csf" no-generic)"
 # The receiver is told: the merge says that a receiver does not leave the
 # entries out (log and row), and on receipt each entry without a purl gets a
 # suggestion that names the cause, in both languages.
@@ -6614,11 +6722,15 @@ rcv_bad=""
 for rcv_mode in SOURCE ROOTFS FIRMWARE BINARY YOCTO ANALYZE MERGE; do
     nf_in="$WORK/nf.json"; [ "$rcv_mode" != MERGE ] || nf_in="$WORK/nfm.json"
     rm -f "$WORK/nf_conformance.json"; fp_run "$nf_in" "$WORK/nf" skt-submission "$rcv_mode"
-    { [ "$(bsi_row "$WORK/nf" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/nf" upstream-purl)" = "pass|false|" ] \
+    # In a merge the two generated layer entries have no upstream purl, as on receipt.
+    # The same untraceable purls fail no-generic, so the result is a fail there too.
+    nf_up="pass|false|"; nf_res=pass
+    [ "$rcv_mode" != MERGE ] || { nf_up="warn|false|product@1.0;second@1.0"; nf_res=fail; }
+    { [ "$(bsi_row "$WORK/nf" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/nf" upstream-purl)" = "$nf_up" ] \
       && [ "$(bsi_row "$WORK/nf" declared-without-file | tr '|;' '\n\n' | sort | tr '\n' ' ')" = "core@4.2 false hal@4.2 warn " ] \
       && ! jq -e 'any(.checks[]; .id == "first-party-exempt" or .id == "vendor-component-exempt")' "$WORK/nf_conformance.json" >/dev/null \
       && jq -e '.checks[] | select(.id == "declared-without-file") | (.reviewGuide.how | test("submission email")) and (.reviewGuide.how_ko | test("제출 메일"))' "$WORK/nf_conformance.json" >/dev/null \
-      && jq -e '.result == "pass"' "$WORK/nf_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+      && jq -e --arg r "$nf_res" '.result == $r' "$WORK/nf_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
 done
 [ -z "$rcv_bad" ] && pass "skt-submission: a declared library or framework with no file of its own warns by name, the same in a scan, --analyze and --merge" \
     || fail "component with no file:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl$|exempt|without-file")) | [.id, .status, .missing]' "$WORK/nf_conformance.json" 2>&1)"

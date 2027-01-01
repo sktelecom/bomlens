@@ -374,6 +374,48 @@ env -u MERGE_LAYER_ROOTS bash "$MERGE" "$out" "trelay" "1.0" "$WORK/scan.json" "
     && [ "$(jq -r '.metadata.component["bom-ref"] // "none"' "$out")" = none ] \
     && pass "the scan root's edges are kept for the root the scan restores" || fail "own merge edges: $(jq -c .dependencies "$out")"
 
+echo "== layer roots carry a purl and a version =="
+cat > "$WORK/pv-a.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"has both","version":"2.0","purl":"pkg:maven/org.x/has-both@2.0","bom-ref":"pa"}},
+ "components":[{"type":"library","name":"liba","version":"1","purl":"pkg:generic/liba@1","bom-ref":"liba"}],
+ "dependencies":[{"ref":"pa","dependsOn":["liba"]}]}
+EOF2
+cat > "$WORK/pv-b.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"dev src/x","version":"3.2.1","bom-ref":"pb"}},
+ "components":[{"type":"library","name":"libb","version":"1","bom-ref":"libb"}],
+ "dependencies":[{"ref":"pb","dependsOn":["libb"]}]}
+EOF2
+cat > "$WORK/pv-c.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"file","name":"rootfs","bom-ref":"pc"}},
+ "components":[{"type":"library","name":"libc","version":"1","bom-ref":"libc"}],
+ "dependencies":[{"ref":"pc","dependsOn":["libc"]}]}
+EOF2
+MERGE_LAYER_ROOTS=true bash "$MERGE" "$out" "prod" "7.1" "$WORK/pv-a.json" "$WORK/pv-b.json" "$WORK/pv-c.json" > "$WORK/pv.log" 2>&1
+lr() { jq -c --arg n "$1" '.components[] | select(.name == $n) | [.version, .purl, ([.properties[]? | select(.name | test("source$")) | .name + "=" + .value] | sort)]' "$out"; }
+[ "$(lr 'has both')" = '["2.0","pkg:maven/org.x/has-both@2.0",[]]' ] && pass "a root that states a purl and a version keeps both, nothing marked" || fail "stated root" "$(lr 'has both')"
+[ "$(lr 'dev src/x')" = '["3.2.1","pkg:generic/dev%20src%2Fx@3.2.1",["bomlens:purl-source=generated"]]' ] && pass "a root without a purl gets pkg:generic/<name>@<version>, percent-encoded" || fail "generated purl" "$(lr 'dev src/x')"
+[ "$(lr rootfs)" = '["7.1","pkg:generic/rootfs@7.1",["bomlens:purl-source=generated","bomlens:version-source=merge-version"]]' ] && pass "a root without a version takes the merge version and says so" || fail "version fallback" "$(lr rootfs)"
+grep -q "layer root 'rootfs' has no version" "$WORK/pv.log" && pass "the version fallback is warned about" || fail "fallback warning" "$(cat "$WORK/pv.log")"
+[ "$(jq -c '[.components[] | select(.name | startswith("lib")) | [.name, .purl // "none", (.properties | map(.name) | index("bomlens:purl-source")) ]] | sort' "$out")" = '[["liba","pkg:generic/liba@1",null],["libb","none",null],["libc","none",null]]' ] \
+    && pass "components that are not layer roots are left as they are" || fail "non-roots changed"
+[ "$(jq -c '[.dependencies[] | select(.ref == "pa" or .ref == "pb" or .ref == "pc") | [.ref, .dependsOn]] | sort' "$out")" = '[["pa",["liba"]],["pb",["libb"]],["pc",["libc"]]]' ] \
+    && [ "$(jq -c '.dependencies[] | select(.ref == "bomlens-root:prod@7.1") | .dependsOn | sort' "$out")" = '["pa","pb","pc"]' ] \
+    && [ "$(jq -c '[.components[] | select(.name == "rootfs" or .name == "dev src/x") | .["bom-ref"]] | sort' "$out")" = '["pb","pc"]' ] \
+    && pass "bom-refs and the edges of the layer roots, and the product's edges to them, are unchanged" || fail "refs or edges changed" "$(jq -c .dependencies "$out")"
+cat > "$WORK/pv-d.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"frompurl","purl":"pkg:npm/%40s/dd@4.5%2Bb?x=1#y","properties":[{"name":"bomlens:purl-source","value":"generated"},{"name":"bomlens:version-source","value":"merge-version"}]}},
+ "components":[{"type":"library","name":"libd","version":"1","bom-ref":"libd"}]}
+EOF2
+cat > "$WORK/pv-e.json" <<'EOF2'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"nover"}},
+ "components":[{"type":"library","name":"libe","version":"1","bom-ref":"libe"}]}
+EOF2
+MERGE_LAYER_ROOTS=true bash "$MERGE" "$out" "prod" "7.1" "$WORK/pv-d.json" "$WORK/pv-e.json" > "$WORK/pv2.log" 2>&1
+[ "$(lr frompurl)" = '["4.5+b","pkg:npm/%40s/dd@4.5%2Bb?x=1#y",["bomlens:purl-source=generated","bomlens:version-source=purl"]]' ] \
+    && pass "a root with a purl and no version takes the purl's version (decoded); a mark the input carried is replaced, not repeated" || fail "version from purl" "$(lr frompurl)"
+[ "$(jq -c '[.components[] | select(.name == "nover") | .["bom-ref"]]' "$out")" = '["bomlens-layer:1:nover@7.1"]' ] \
+    && pass "a root's ref made from its name carries the filled-in version" || fail "ref with version" "$(jq -c '[.components[]|.["bom-ref"]]' "$out")"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]
