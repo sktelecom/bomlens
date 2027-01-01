@@ -257,7 +257,7 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # What is nested in a project or one of its modules is classified where the
 # part was, and what is nested in an input root or a scan target beside it
 # (sp_listed, source-project.jq), as the conformance check reads it.
-SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ]; def sp_every_component: .components[]? | objects | recurse(.components | arrays | .[] | objects); def sp_every_with_root: ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r | ($r[], ($r[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)));'
+SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ]; def sp_every_package: .components[]? | objects | recurse(.components | arrays | .[] | objects); def sp_every_with_root: ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r | ($r[], ($r[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)));'
 if [ -f "$LIB_DIR/source-project.jq" ]; then
     SP_DEF="$(cat "$LIB_DIR/source-project.jq")"
 else
@@ -299,14 +299,14 @@ fi
 # report — an omitted section means "not assessed", never "no conflicts".
 # Components nested in another one are counted and listed too, at any depth, as
 # normalize-sbom.sh stamps them and evaluate-gate.sh counts them, once by
-# bom-ref (sp_every_component, source-project.jq).
+# bom-ref, over the packages (sp_every_package, source-project.jq).
 OUTBOUND_LIC=""; LC_INCOMPAT=0; LC_COND=0; LC_UNKNOWN=0; LC_TOP='[]'; LC_ROWS='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
     OUTBOUND_LIC=$(jq -r '[ ((.metadata | objects | .component | objects | .licenses) // [])[]
         | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$BOM" 2>/dev/null || echo "")
     if [ -n "$OUTBOUND_LIC" ]; then
         LC_COUNTS=$(jq -c "$SP_DEF
-"'[ sp_every_component
+"'[ sp_every_package
             | { v: (((.properties // [])[] | select(.name=="bomlens:licenseConflict") | .value) // ""),
                 label: ((.name // "?") + "@" + (.version // "?")) } | select(.v != "") ] as $rows
           | { i: ([$rows[] | select(.v=="incompatible")] | length),
@@ -331,7 +331,7 @@ fi
 MAL_COUNT=0; MAL_SNAP=""; MAL_TOP='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
     MAL_ROWS=$(jq -c "$SP_DEF
-"'[ sp_every_component
+"'[ sp_every_package
         | select((.properties // []) | any(.name=="bomlens:malicious" and .value=="true"))
         | { label: ((.name // "?") + "@" + (.version // "?")),
             id: (((.properties // [])[] | select(.name=="bomlens:malicious:id") | .value) // ""),
@@ -553,12 +553,12 @@ else
     P_LIC_HTML_PRE="Distinct licenses identified:"
     P_LIC_HTML_POST=" (see the NOTICE artifact for details)."
     P_H3_LICCLASS="License classification (copyleft strength)"
-    P_LICCLASS_INTRO_MD="Each component is also recorded in the SBOM with a \`bomlens:licenseClass\` property. An unrecognized license is left uncategorized rather than assumed permissive."
+    P_LICCLASS_INTRO_MD="Each component is also recorded in the SBOM with a \`bomlens:licenseClass\` property. An unrecognized license is left uncategorized rather than assumed permissive. These counts cover the product's own components: project roots, scan targets and the files a component delivers are not counted."
     P_LICCLASS_INTRO_A="Each component is also recorded in the SBOM with a "
-    P_LICCLASS_INTRO_B=" property. An unrecognized license is left uncategorized rather than assumed permissive."
+    P_LICCLASS_INTRO_B=" property. An unrecognized license is left uncategorized rather than assumed permissive. These counts cover the product's own components: project roots, scan targets and the files a component delivers are not counted."
     P_COPYLEFT_DRIVERS="Components that create copyleft exposure (network/strong, up to 10):"
     P_H3_LICCONFLICT="Outbound-license conflicts"
-    P_LICCONFLICT_INTRO="Dependencies checked against the declared outbound license. Advisory only — it surfaces combinations that need a person to look, and makes no legal determination."
+    P_LICCONFLICT_INTRO="Dependencies checked against the declared outbound license. Advisory only — it surfaces combinations that need a person to look, and makes no legal determination. These counts cover every package at any depth, once by bom-ref, including the files a component delivers, as the gate and the web UI count them, so they can include files the copyleft summary above leaves out. Project roots and the scanned artifact are not counted."
     P_TH_LC="| Outbound license | Incompatible | Conditional | Unknown |"
     P_LICCONFLICT_DRIVERS="Dependencies whose terms clash with the outbound license (up to 10):"
     P_H3_MALICIOUS="Known-malicious packages"

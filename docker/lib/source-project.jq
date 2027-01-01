@@ -380,6 +380,19 @@ def sp_every_component:
          else .e = $c end;
        .e | select(. != null));
 
+# Every package of a document at any depth, once by bom-ref: sp_every_component
+# over the product view, so a project or module of a source tree (and, in a
+# merge, a layer root or scan target) is replaced by what it holds, and what the
+# web UI sets aside as not a package is left out here too: the scanned artifact
+# of an image, binary or firmware scan, and an AI usage item. These are the
+# components the license-conflict and malicious totals of the web UI, the risk
+# report and --fail-on count (the server's _every_component over its rows).
+def sp_every_package:
+  sp_has_layers as $l
+  | {components: ((.components | arrays) | sp_flat(false; $l))}
+  | sp_every_component
+  | select((sp_is_scan_target or any(sp_props[]; .name == "bomlens:ai:usage")) | not);
+
 # The same with the document's own component first when the web server lists
 # it as a row (_is_root_row in docker/web/server.py: a model, or a dataset a
 # collector marked, and not an AI usage item): it and what it holds come

@@ -1554,6 +1554,33 @@ npl_took=$(( $(date +%s) - npl_start ))
     && pass "nested components: 40001 listed from one firmware in ${npl_took}s" \
     || fail "nested components at scale" "$npl_wide ${npl_took}s"
 
+# The packages the totals over every depth count (sp_every_package): once by
+# bom-ref, a project of a source tree and, in a run that wrote the mark, the
+# scanned artifact left out, and so is an AI usage item; a file a component
+# delivers is kept. What is nested in a project or a scan target is counted.
+epk_doc='{"components":[
+  {"bom-ref":"p","name":"p","type":"application","properties":[{"name":"bomlens:source-project","value":"true"}],
+   "components":[{"bom-ref":"a","name":"a","type":"library","components":[{"bom-ref":"a#f","name":"af","type":"file"}]}]},
+  {"bom-ref":"t","name":"t","type":"firmware","properties":[{"name":"bomlens:scan-target","value":"true"}],
+   "components":[{"bom-ref":"b","name":"b","type":"library"},{"bom-ref":"a","name":"a-again","type":"library"}]},
+  {"bom-ref":"u","name":"u","type":"application","properties":[{"name":"bomlens:ai:usage","value":"hosted-model"}]},
+  {"bom-ref":"c","name":"c","type":"library","components":[{"bom-ref":"b","name":"b-again","type":"library"}]}]}'
+epk_src=$(printf '%s' "$epk_doc" | MODE=SOURCE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+epk_fw=$(printf '%s' "$epk_doc" | MODE=FIRMWARE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+epk_in=$(printf '%s' "$epk_doc" | MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'[ sp_every_package | .name ]' 2>&1)
+{ [ "$epk_src" = '["a","af","t","b","c"]' ] \
+  && [ "$epk_fw" = '["p","a","af","b","c"]' ] \
+  && [ "$epk_in" = '["p","a","af","t","b","c"]' ]; } \
+    && pass "every-depth packages: a project, the scanned artifact and an AI usage item are not counted, a nested file and a repeated bom-ref once" \
+    || fail "sp_every_package" "$epk_src $epk_fw $epk_in"
+# each_component_any_depth (normalize-sbom.sh) passes an entry that is not an
+# object through as it is, and only descends into an array .components.
+ecd_def=$(sed -n "/^EACH_COMPONENT_DEF='/,/else \. end;'\$/p" "$LIB/normalize-sbom.sh" | sed "1s/^EACH_COMPONENT_DEF='//; \$s/'\$//")
+ecd_out=$(printf '%s' '{"components":["str",7,null,[1],{"n":1,"components":["x",{"n":2,"components":{"n":3}}]}]}' \
+  | jq -c "$ecd_def"' (.components) |= each_component_any_depth(.m = 1)' 2>&1)
+[ "$ecd_out" = '{"components":["str",7,null,[1],{"n":1,"components":["x",{"n":2,"components":{"n":3},"m":1}],"m":1}]}' ] \
+    && pass "each_component_any_depth leaves an entry that is not an object as it is and descends only into an array" \
+    || fail "each_component_any_depth non-object branch" "$ecd_out"
 echo "== SPDX export: which component holds which nested one =="
 # syft convert writes every nested component as a package the document root
 # CONTAINS and drops which component held it. spdx_dependencies.py adds the

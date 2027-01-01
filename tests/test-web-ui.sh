@@ -3626,6 +3626,64 @@ then
 else
     fail "nested license-conflict verdicts missing from conflictCounts"
 fi
+# One rule for the totals over every depth (sp_every_package in
+# docker/lib/source-project.jq, _every_component over the rows here): the
+# license-conflict verdicts are counted over the packages of the product, once
+# by bom-ref, a project of a source tree and an AI usage item left out, a file
+# a component delivers kept. The web UI, the risk report and --fail-on must
+# give one answer for the same SBOM.
+mkdir -p "$OUT/ccagree_1.0"
+cat > "$OUT/ccagree_1.0/ccagree_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"bom-ref":"root","name":"dev","version":"1.0","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
+ "components":[
+  {"bom-ref":"proj","name":"proj","version":"1","type":"application","purl":"pkg:generic/proj@1",
+   "properties":[{"name":"bomlens:source-project","value":"true"},{"name":"bomlens:licenseConflict","value":"unknown"}],
+   "components":[
+    {"bom-ref":"busybox","name":"busybox","version":"1.36","type":"library","purl":"pkg:generic/busybox@1.36",
+     "licenses":[{"license":{"id":"GPL-2.0-only"}}],
+     "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}],
+     "components":[{"bom-ref":"busybox#f","name":"busybox.bin","type":"file","licenses":[{"license":{"id":"GPL-3.0-only"}}],
+       "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]},
+    {"bom-ref":"nolic","name":"nolic","version":"1","type":"library","purl":"pkg:generic/nolic@1",
+     "properties":[{"name":"bomlens:licenseConflict","value":"unknown"}]}]},
+  {"bom-ref":"aiu","name":"openai-call","type":"application",
+   "properties":[{"name":"bomlens:ai:usage","value":"hosted-model"},{"name":"bomlens:licenseConflict","value":"unknown"}]},
+  {"bom-ref":"mit","name":"mit","version":"1","type":"library","purl":"pkg:generic/mit@1","licenses":[{"license":{"id":"MIT"}}],
+   "properties":[{"name":"bomlens:licenseConflict","value":"compatible"}],
+   "components":[
+    {"bom-ref":"nolic","name":"nolic","version":"1","type":"library","purl":"pkg:generic/nolic@1",
+     "properties":[{"name":"bomlens:licenseConflict","value":"unknown"}]},
+    {"bom-ref":"mit#f","name":"mit.bin","type":"file","licenses":[{"license":{"id":"GPL-3.0-only"}}],
+     "properties":[{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}
+JSON
+cp "$OUT/ccagree_1.0/ccagree_1.0_bom.json" "$WORK/ccagree_p_bom.json"
+mkdir -p "$WORK/ccagree-risk" && cp "$WORK/ccagree_p_bom.json" "$WORK/ccagree-risk/p_bom.json"
+( cd "$WORK/ccagree-risk" && MODE=SOURCE bash "$ROOT_DIR/docker/lib/generate-risk-report.sh" p p >/dev/null 2>&1 )
+MODE=SOURCE bash "$ROOT_DIR/docker/lib/evaluate-gate.sh" "$WORK/ccagree_p_bom.json" "$WORK/ccagree-gate" license-conflict >/dev/null 2>&1
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK" <<'PY'
+import sys, os, re
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0"), {"source": "folder", "mode": "SOURCE"})
+s = server.sbom_summary("ccagree_1.0")
+cc = s["conflictCounts"]
+# busybox and its file, and the file of mit: 3 incompatible; nolic once (the
+# nested copy under mit repeats its bom-ref); the project and the AI usage
+# item are not packages.
+assert cc == {"incompatible": 3, "conditional": 0, "unknown": 1, "compatible": 1}, cc
+work = sys.argv[2]
+md = open(os.path.join(work, "ccagree-risk", "p_risk-report.md")).read()
+m = re.search(r"\| `Apache-2.0` \| (\d+) \| (\d+) \| (\d+) \|", md)
+assert m and [int(x) for x in m.groups()] == [cc["incompatible"], cc["conditional"], cc["unknown"]], (m and m.groups(), cc)
+gate = open(os.path.join(work, "ccagree-gate_gate.result")).read()
+assert "3 component(s) incompatible with Apache-2.0" in gate and "(1 component(s) could not be assessed)" in gate, gate
+PY
+then
+    pass "the web UI, the risk report and the gate count the license conflicts of one SBOM the same (project and AI usage item left out, nested repeats once)"
+else
+    fail "license-conflict totals differ between the web UI, the risk report and the gate"
+fi
 echo "== AI usage listed apart from components (sbom_summary) =="
 # The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
 # cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two
