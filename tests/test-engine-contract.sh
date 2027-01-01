@@ -2444,6 +2444,75 @@ else
         && pass "a record that does not show the provider is unknown, pinned by the repository digest" \
         || fail "unknown: $(pin_image "$D"), trivy $(pin_last "$D")"
 
+    # An image the web UI saved from the engine (TARGET_IMAGE_ARCHIVE, with
+    # the engine's TARGET_IMAGE_REPO_DIGESTS and TARGET_IMAGE_REPO_TAGS), read
+    # with no socket: syft, Trivy and the file view read the archive, and the
+    # SBOM, the purl and the manifest name the image as a read from the engine
+    # does. syft names an archive after its path and manifest digest, and its
+    # record carries no repository digest; the stub writes both that way.
+    SAVED="$PIN/saved/image.tar"; mkdir -p "$PIN/saved"; printf 'saved image' > "$SAVED"
+    cat > "$PIN/syft-archive.sh" <<'STUB'
+#!/bin/bash
+bash "$PIN_OSL_SYFT_BASE" | jq --arg p "$PIN_ARCHIVE" \
+    '.metadata.component = {type: "container", name: $p, version: "sha256:ccb4ddc5b79d28c8e6971faa4e95c4564666122e461a530e1fbcdd7cd4b2538b"}'
+STUB
+    jq --arg p "$SAVED" '.metadata.userInput = $p | .metadata.repoDigests = [] | .metadata.tags = []' \
+        "$FIX/syft-source-daemon.json" > "$PIN/saved-source.json"
+    saved_run() {  # saved_run <dir> <image> [VAR=value ...]
+        local d="$1" t="$2"; shift 2
+        pin_run "$d" nosock "$t" "$PIN/saved-source.json" PIN_OSL_SYFT="$PIN/syft-archive.sh" \
+            PIN_OSL_SYFT_BASE="$OSL/bin/syft" PIN_ARCHIVE="$SAVED" TARGET_IMAGE_ARCHIVE="$SAVED" "$@"
+    }
+    saved_target() { jq -c '[.components[] | select(.type == "container")][0] | [.name, .version, .purl]' "$1/demo_1.0_bom.json" 2>/dev/null; }
+    D="$WORK/pin-saved"; saved_run "$D" busybox:latest \
+        TARGET_IMAGE_REPO_DIGESTS="busybox@sha256:\$(id) busybox@$DMN_DIGEST" TARGET_IMAGE_REPO_TAGS="busybox:latest busybox:1.36"
+    rc=$?
+    [ "$rc" = 0 ] && grep -qx "docker-archive:$SAVED" "$D/syft-argv" && ! grep -qx 'busybox:latest' "$D/syft-argv" \
+        && grep -qx -- '--input' "$D/trivy-argv" && grep -qx "$SAVED" "$D/trivy-argv" \
+        && [ ! -e "$D/docker-create" ] \
+        && [ "$(pin_image "$D")" = "{\"reference\":\"busybox:latest\",\"source\":\"daemon\",\"digest\":\"$DMN_DIGEST\",\"platform\":\"linux/arm64\"}" ] \
+        && [ "$(jq -r .input.target "$D/bomlens-result.json")" = busybox:latest ] \
+        && [ "$(saved_target "$D")" = "[\"busybox\",\"latest\",\"pkg:oci/busybox@sha256%3A${DMN_DIGEST#sha256:}?arch=arm64&repository_url=docker.io/library/busybox&tag=latest\"]" ] \
+        && grep -q 'syft: Docker image busybox:latest (saved from the Docker engine)' "$D.log" \
+        && grep -q "image digest: $DMN_DIGEST (linux/arm64); later reads use the image saved from the Docker engine" "$D.log" \
+        && [ -z "$(schema_errors "$D/bomlens-result.json")" ] \
+        && pass "an image saved from the engine: syft, Trivy and the file view read the archive; the SBOM, purl and manifest name it as the engine read does" \
+        || fail "saved: rc $rc, trivy $(tr '\n' ' ' < "$D/trivy-argv" 2>&1), image $(pin_image "$D"), target $(saved_target "$D")" "$(tail -4 "$D.log")"
+    D="$WORK/pin-saved-local"; saved_run "$D" myapp:dev TARGET_IMAGE_REPO_DIGESTS= TARGET_IMAGE_REPO_TAGS=myapp:dev
+    [ "$(jq -c '.input.image | [.reference, .source, .digest]' "$D/bomlens-result.json")" = '["myapp:dev","daemon",null]' ] \
+        && [ "$(saved_target "$D")" = '["myapp","dev","pkg:oci/myapp?arch=arm64&repository_url=docker.io/library/myapp&tag=dev"]' ] \
+        && grep -qx "$SAVED" "$D/trivy-argv" \
+        && grep -q 'could not resolve the digest of myapp:dev .*later reads use the image saved from the Docker engine' "$D.log" \
+        && [ "$(jq -r .run.status "$D/bomlens-result.json")" = succeeded ] \
+        && pass "an image built locally (no repository digest), saved from the engine: no digest, read from the archive, with a warning" \
+        || fail "saved local: image $(pin_image "$D"), target $(saved_target "$D")" "$(tail -4 "$D.log")"
+    D="$WORK/pin-saved-scheme"; saved_run "$D" docker:busybox TARGET_IMAGE_REPO_DIGESTS="busybox@$DMN_DIGEST" TARGET_IMAGE_REPO_TAGS=busybox:latest
+    [ "$(jq -c '.input.image | [.reference, .source, .digest]' "$D/bomlens-result.json")" = "[\"docker:busybox\",\"daemon\",\"$DMN_DIGEST\"]" ] \
+        && [ "$(saved_target "$D" | jq -c '.[:2]')" = '["busybox","sha256:ccb4ddc5b79d28c8e6971faa4e95c4564666122e461a530e1fbcdd7cd4b2538b"]' ] \
+        && pass "docker: with no tag, saved from the engine: named after the repository, the version is the manifest digest syft read" \
+        || fail "saved docker: image $(pin_image "$D"), target $(saved_target "$D")" "$(tail -4 "$D.log")"
+    D="$WORK/pin-saved-digest"; saved_run "$D" "busybox@$DMN_DIGEST" TARGET_IMAGE_REPO_DIGESTS="busybox@$DMN_DIGEST"
+    [ "$(saved_target "$D" | jq -c '.[:2]')" = "[\"busybox\",\"$DMN_DIGEST\"]" ] \
+        && pass "a reference by digest, saved from the engine: the version is that digest" \
+        || fail "saved digest: target $(saved_target "$D")"
+    for bad in "registry:alpine:3.20|is for an image given by name" "docker-archive:/in/a.tar|is for an image given by name"; do
+        D="$WORK/pin-saved-bad-$(printf '%s' "${bad%%|*}" | tr -c 'a-z0-9' '_')"; saved_run "$D" "${bad%%|*}"
+        rc=$?
+        [ "$rc" = 1 ] && [ ! -e "$D/syft-argv" ] && grep -q "${bad#*|}" "$D.log" \
+            && pass "TARGET_IMAGE_ARCHIVE with ${bad%%|*} is refused before any tool reads it" \
+            || fail "saved with ${bad%%|*}: rc $rc" "$(tail -3 "$D.log")"
+    done
+    D="$WORK/pin-saved-missing"; pin_run "$D" nosock busybox:latest "$PIN/saved-source.json" TARGET_IMAGE_ARCHIVE="$PIN/saved/gone.tar"
+    rc=$?
+    [ "$rc" = 1 ] && [ ! -e "$D/syft-argv" ] && grep -q 'saved from the Docker engine is not at' "$D.log" \
+        && [ "$(jq -c '.input.image | [.reference, .read_error]' "$D/bomlens-result.json")" = '["busybox:latest","archive-unreadable"]' ] \
+        && pass "a saved image that is not there stops the scan, recorded as archive-unreadable" \
+        || fail "saved missing: rc $rc, image $(pin_image "$D")" "$(tail -3 "$D.log")"
+    D="$WORK/pin-saved-relative"; pin_run "$D" nosock busybox:latest "$PIN/saved-source.json" TARGET_IMAGE_ARCHIVE=saved/image.tar
+    rc=$?
+    [ "$rc" = 1 ] && [ ! -e "$D/syft-argv" ] && grep -q 'TARGET_IMAGE_ARCHIVE must be an absolute path' "$D.log" \
+        && pass "a saved image given by a relative path is refused" || fail "saved relative: rc $rc" "$(tail -3 "$D.log")"
+
     # The variant: architectureVariant in syft's record, else the image config.
     D="$WORK/pin-armv7"; pin_run "$D" nosock alpine:3.20 "$FIX/syft-source-registry-armv7.json"
     [ "$(jq -r .input.image.platform "$D/bomlens-result.json")" = linux/arm/v7 ] \

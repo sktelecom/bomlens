@@ -1778,7 +1778,36 @@ case "$SCAN_MODE" in
         image_syft() {
             if [ -n "$IMAGE_DOCKER_CONFIG" ]; then DOCKER_CONFIG="$IMAGE_DOCKER_CONFIG" syft "$@"; else syft "$@"; fi
         }
-        if [ -S /var/run/docker.sock ]; then
+        # An image given by name or with docker: that the web UI saved from
+        # the Docker engine (docker save) for this container, which has no
+        # engine: TARGET_IMAGE_ARCHIVE is that archive, and
+        # TARGET_IMAGE_REPO_DIGESTS and TARGET_IMAGE_REPO_TAGS (space separated)
+        # what the engine lists for the image. syft, Trivy and the file view
+        # read the archive; the SBOM, the image's purl and the manifest name
+        # the image as a read from the engine does.
+        IMAGE_SAVED_ARCHIVE=""
+        if [ -n "${TARGET_IMAGE_ARCHIVE:-}" ]; then
+            case "$TARGET_IMAGE" in
+                podman:*|containerd:*|docker-archive:*|oci-archive:*|oci-dir:*|singularity:*|dir:*|file:*|registry:*)
+                    echo "[ERROR] TARGET_IMAGE_ARCHIVE is for an image given by name or with docker:, not $TARGET_IMAGE." >&2
+                    exit 1 ;;
+            esac
+            case "$TARGET_IMAGE_ARCHIVE" in
+                /*) ;;
+                *) echo "[ERROR] TARGET_IMAGE_ARCHIVE must be an absolute path: $TARGET_IMAGE_ARCHIVE" >&2; exit 1 ;;
+            esac
+            if [ ! -f "$TARGET_IMAGE_ARCHIVE" ]; then
+                echo "[ERROR] the image $TARGET_IMAGE saved from the Docker engine is not at $TARGET_IMAGE_ARCHIVE in this container. Start the scan again." >&2
+                ER_IMAGE_READ_ERROR="archive-unreadable"
+                exit 1
+            fi
+            IMAGE_SAVED_ARCHIVE="$TARGET_IMAGE_ARCHIVE"
+        fi
+        IMAGE_SYFT_SOURCE="$TARGET_IMAGE"
+        [ -z "$IMAGE_SAVED_ARCHIVE" ] || IMAGE_SYFT_SOURCE="docker-archive:$IMAGE_SAVED_ARCHIVE"
+        if [ -n "$IMAGE_SAVED_ARCHIVE" ]; then
+            echo "[1/2] syft: Docker image $TARGET_IMAGE (saved from the Docker engine)"
+        elif [ -S /var/run/docker.sock ]; then
             echo "[1/2] syft: Docker image $TARGET_IMAGE"
         else
             echo "[1/2] syft: image $TARGET_IMAGE (no Docker socket: read from the registry or the archive)"
@@ -1802,7 +1831,7 @@ case "$SCAN_MODE" in
         # Each package's file list, to tell which files a package owns.
         PACKAGE_SYFT_JSON="$(mktemp 2>/dev/null)" && _img_extra+=(-o "syft-json=$PACKAGE_SYFT_JSON") || PACKAGE_SYFT_JSON=""
         _img_rc=0
-        image_syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
+        image_syft "$IMAGE_SYFT_SOURCE" -o "cyclonedx-json@$CDX_SPEC_VERSION" "${_img_extra[@]}" \
             > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
         if [ "$_img_rc" -ne 0 ] && [ "${#_img_extra[@]}" -gt 0 ]; then
             # syft writes the SBOM before the template: a complete SBOM means
@@ -1811,7 +1840,7 @@ case "$SCAN_MODE" in
                 _img_rc=0
             else
                 _img_rc=0
-                image_syft "$TARGET_IMAGE" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+                image_syft "$IMAGE_SYFT_SOURCE" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
                     > "$OUTPUT_FILE" 2>"$IMAGE_SYFT_LOG" || _img_rc=$?
             fi
             if [ "$_img_rc" -eq 0 ]; then
@@ -1822,7 +1851,10 @@ case "$SCAN_MODE" in
         if [ "$_img_rc" -ne 0 ]; then
             # Why, for the manifest too (input.image.read_error), so a caller
             # can tell a login to fix from an image name to fix.
-            case "$TARGET_IMAGE" in
+            case "${IMAGE_SAVED_ARCHIVE:+saved}$TARGET_IMAGE" in
+                saved*)
+                    ER_IMAGE_READ_ERROR="archive-unreadable"
+                    echo "[ERROR] syft could not read the copy of the image $TARGET_IMAGE saved from the Docker engine ($IMAGE_SAVED_ARCHIVE). Start the scan again, and check that the disk it was saved on has free space." >&2 ;;
                 docker-archive:*|oci-archive:*|oci-dir:*)
                     ER_IMAGE_READ_ERROR="archive-unreadable"
                     echo "[ERROR] syft could not read the image archive $TARGET_IMAGE: check that the path is mounted into the container and holds an image in that format." >&2 ;;
@@ -1880,25 +1912,65 @@ case "$SCAN_MODE" in
                     rm -f "$OUTPUT_FILE.rename"
                 fi ;;
         esac
+        # An image saved from the engine is named by syft after the archive's
+        # path and its manifest digest; name it as the read from the engine
+        # does: the reference less any scheme, tag and digest, and the tag,
+        # else the digest the reference names, else the manifest digest syft
+        # gave. syft's source record takes the reference and what the engine
+        # lists for the image, which an archive does not carry.
+        if [ -n "$IMAGE_SAVED_ARCHIVE" ]; then
+            _sv_ref="${TARGET_IMAGE#docker:}"
+            _sv_name="${_sv_ref%%@*}"; _sv_tag=""; _sv_digest=""
+            case "${_sv_name##*/}" in *:*) _sv_tag="${_sv_name##*:}"; _sv_name="${_sv_name%:*}" ;; esac
+            case "$_sv_ref" in *@*) _sv_digest="${_sv_ref#*@}" ;; esac
+            if jq --arg old "$IMAGE_SAVED_ARCHIVE" --arg name "$_sv_name" --arg version "${_sv_tag:-$_sv_digest}" \
+                'if (.metadata.component.name // "") == $old
+                 then .metadata.component.name = $name
+                      | if $version != "" then .metadata.component.version = $version else . end
+                 else . end' "$OUTPUT_FILE" > "$OUTPUT_FILE.rename" 2>/dev/null; then
+                mv "$OUTPUT_FILE.rename" "$OUTPUT_FILE"
+            else
+                rm -f "$OUTPUT_FILE.rename"
+            fi
+            if [ -n "$IMAGE_SOURCE_JSON" ] && [ -s "$IMAGE_SOURCE_JSON" ]; then
+                if jq --arg ref "$_sv_ref" --arg digests "${TARGET_IMAGE_REPO_DIGESTS:-}" --arg tags "${TARGET_IMAGE_REPO_TAGS:-}" '
+                    def words: [splits(" +") | select(. != "")];
+                    .metadata = ((.metadata // {}) + {
+                        userInput: $ref,
+                        repoDigests: [$digests | words[] | select(test("^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$"))],
+                        tags: [$tags | words[] | select(test("^[A-Za-z0-9][A-Za-z0-9._/:-]*$"))]})' \
+                    "$IMAGE_SOURCE_JSON" > "$IMAGE_SOURCE_JSON.engine" 2>/dev/null; then
+                    mv "$IMAGE_SOURCE_JSON.engine" "$IMAGE_SOURCE_JSON"
+                else
+                    rm -f "$IMAGE_SOURCE_JSON.engine"
+                fi
+            fi
+        fi
         # Pin the later reads of this image (Trivy's license scan, the file
         # view) to the digest syft read, so a tag that moves meanwhile cannot
-        # give them another image. An archive is read as it is. With no digest
+        # give them another image. An archive is read as it is, and so is an
+        # image saved from the engine, which is that image. With no digest
         # the reference is read as given, and the manifest records it as null.
         _img_socket=false; [ -S /var/run/docker.sock ] && _img_socket=true
+        [ -z "$IMAGE_SAVED_ARCHIVE" ] || _img_socket=true
         ER_INPUT_IMAGE="$(bash "$LIBDIR/image-digest.sh" "$IMAGE_SOURCE_JSON" "$TARGET_IMAGE" "$_img_socket" 2>/dev/null)" || ER_INPUT_IMAGE=""
         rm -f ${IMAGE_SOURCE_TMPL:+"$IMAGE_SOURCE_TMPL"} ${IMAGE_SOURCE_JSON:+"$IMAGE_SOURCE_JSON"}
         IMAGE_READ_TARGET="$TARGET_IMAGE"
         _img_json="${ER_INPUT_IMAGE:-"{}"}"
         _img_pinned="$(jq -r '.pinned_reference // empty' <<<"$_img_json" 2>/dev/null)" || _img_pinned=""
+        # What the later reads take, for the log: an image saved from the
+        # engine is read from that copy whether or not a digest is known.
+        _img_later_saved="${IMAGE_SAVED_ARCHIVE:+the image saved from the Docker engine}"
         case "$(jq -r '.source // empty' <<<"$_img_json" 2>/dev/null)" in
             registry|daemon|unknown)
                 if [ -n "$_img_pinned" ]; then
                     IMAGE_READ_TARGET="$_img_pinned"
-                    echo "[1/2] image digest: $(jq -r '.digest + (if .platform then " (" + .platform + ")" else "" end)' <<<"$ER_INPUT_IMAGE"); later reads use $IMAGE_READ_TARGET"
+                    echo "[1/2] image digest: $(jq -r '.digest + (if .platform then " (" + .platform + ")" else "" end)' <<<"$ER_INPUT_IMAGE"); later reads use ${_img_later_saved:-$IMAGE_READ_TARGET}"
                 elif [ -n "$IMAGE_SOURCE_JSON" ]; then
-                    echo "[WARN] could not resolve the digest of $TARGET_IMAGE (no repository digest for this name, as for an image built locally, or a name that is not a plain image name): later reads use the reference as given." >&2
+                    echo "[WARN] could not resolve the digest of $TARGET_IMAGE (no repository digest for this name, as for an image built locally, or a name that is not a plain image name): later reads use ${_img_later_saved:-the reference as given}." >&2
                 fi ;;
         esac
+        [ -z "$IMAGE_SAVED_ARCHIVE" ] || IMAGE_READ_TARGET="docker-archive:$IMAGE_SAVED_ARCHIVE"
         export ER_INPUT_IMAGE
         # The image's own purl (pkg:oci, with the digest above when there is
         # one): syft writes none, and the image stays in the SBOM as a component
@@ -3065,8 +3137,8 @@ case "$_dc_mode" in
             case "$_dc_mode" in
                 IMAGE)
                     echo "[ERROR] --components: the image could not be unpacked to read the declared files (reason above)." >&2
-                    case "$TARGET_IMAGE" in
-                        docker-archive:*|oci-archive:*|oci-dir:*)
+                    case "${IMAGE_SAVED_ARCHIVE:+saved}$TARGET_IMAGE" in
+                        saved*|docker-archive:*|oci-archive:*|oci-dir:*)
                             echo "[ERROR] Unpack the image into a folder and scan that folder as a root filesystem, or save it again with docker save." >&2 ;;
                         registry:*)
                             echo "[ERROR] A registry: reference is read without Docker, so its files cannot be unpacked here. Save the image with docker save and scan the archive." >&2 ;;

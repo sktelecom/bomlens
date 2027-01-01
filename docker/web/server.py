@@ -6983,8 +6983,9 @@ _SIBLING_MODES = ("FIRMWARE", "AIBOM", "ANALYZE", "SOURCE", "IMAGE", "ROOTFS", "
 # with the scanners and parsers of the pipeline. While this container holds the
 # engine socket they never run here: they run in a sibling started from this
 # container's own image (isolated_scan_sibling), with /dev/null over the socket
-# path. SOURCE and IMAGE need the engine and stay as they are, except an IMAGE
-# target read without it (a saved image, registry:<name>), which runs in the
+# path. SOURCE and IMAGE need the engine and stay as they are, except IMAGE
+# scans of a target read without it (a saved image, registry:<name>) or of an
+# image by name or docker: (saved from the engine first), which run in the
 # same kind of sibling (see the scan handler).
 _ISOLATED_MODES = ("ROOTFS", "BINARY", "ANALYZE", "FIRMWARE", "AIBOM", "MODELFILE", "AIDECLARE", "DATASET")
 # The AI modes: the hub credential and endpoint reach their sibling.
@@ -7205,8 +7206,9 @@ _SIBLING_ENGINE_MODES = ("SOURCE", "IMAGE")
 # An IMAGE target the scanner tools read without the engine: a saved image
 # (docker-archive:, oci-archive:, oci-dir:) and registry:<name>, which syft and
 # Trivy pull themselves. A plain name or docker: may exist only in the engine,
-# so those keep the socket. The command line makes the same split
-# (image_needs_engine in scripts/bomlens.sh). Both sibling and CLI mount the
+# so those need it: the command line gives their scan the socket
+# (image_needs_engine in scripts/bomlens.sh), and the web UI saves the image
+# for a socketless sibling instead (image_saved_from_engine below). Both sibling and CLI mount the
 # socket only at /var/run/docker.sock (a Podman compatibility socket reaches
 # the scan there too), which is the one path the /dev/null cover replaces.
 _IMAGE_NO_ENGINE_SCHEMES = ("docker-archive:", "oci-archive:", "oci-dir:", "registry:")
@@ -7220,6 +7222,191 @@ def _sibling_needs_engine(mode, target_image=None):
     if mode == "IMAGE" and target_image and target_image.startswith(_IMAGE_NO_ENGINE_SCHEMES):
         return False
     return True
+
+
+# An image given by name or with docker: does not keep the engine socket in
+# the web UI either: this server reads it from the engine (pulling it through
+# the engine first when it is not there, as the scan tools did) and saves it
+# with docker save into a folder of its own, and the sibling gets that one
+# file, read-only, with no socket (save_engine_image, run_sibling_scan's
+# image_archive). The other schemes a scan tool names (podman:, containerd:,
+# dir:, ...) are not saved this way and run as before.
+_IMAGE_OTHER_SCHEMES = ("podman:", "containerd:", "docker-archive:", "oci-archive:", "oci-dir:",
+                        "singularity:", "dir:", "file:", "registry:")
+# The folder, in the guard-state folder (guard_state_dir), that holds each
+# run's saved image in a folder named after the run. Without a guard-state
+# folder it is in the uploads folder. A folder older than
+# IMAGE_SAVE_MAX_AGE_SECONDS (a web UI stopped during a scan) is removed
+# before the next save and when the web UI starts.
+IMAGE_SAVE_DIRNAME = "image-save"
+IMAGE_SAVE_FILENAME = "image.tar"
+IMAGE_SAVE_MAX_AGE_SECONDS = 24 * 3600
+# Free space asked for on top of the image's size before it is saved.
+IMAGE_SAVE_HEADROOM_BYTES = 256 * 1024 * 1024
+_REPO_DIGEST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}@sha256:[0-9a-f]{64}")
+_IMAGE_ID_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def image_saved_from_engine(target_image):
+    """True for an image target this server saves from the engine for its
+    sibling: a plain name or a docker: reference."""
+    return bool(target_image) and (target_image.startswith("docker:")
+                                   or not target_image.startswith(_IMAGE_OTHER_SCHEMES))
+
+
+def image_save_root():
+    """The folder that holds the saved images (IMAGE_SAVE_DIRNAME)."""
+    state = guard_state_dir()
+    base = os.path.realpath(state) if state else UPLOAD_DIR
+    return os.path.join(base, IMAGE_SAVE_DIRNAME)
+
+
+def sweep_image_saves(max_age=IMAGE_SAVE_MAX_AGE_SECONDS):
+    """Remove the saved-image folders older than `max_age` seconds. Best
+    effort; only names a run id can have are touched."""
+    root = image_save_root()
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    now = time.time()
+    for name in names:
+        path = os.path.join(root, name)
+        try:
+            if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", name) and not os.path.islink(path)
+                    and os.path.isdir(path)
+                    and now - os.stat(path).st_mtime > max_age):
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def inspect_engine_image(ref):
+    """What the engine holds for the image `ref`: {"id", "repo_tags",
+    "repo_digests", "size", "platform"}, or None when it has no such image
+    (or cannot be asked). Tags and digests that are not plain references are
+    dropped."""
+    m = _REF_RE.fullmatch(ref or "")
+    if m is None:
+        return None
+    try:
+        res = subprocess.run(["docker", "image", "inspect", "--format", "{{json .}}", m.group(0)],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads((res.stdout.strip().splitlines() or [""])[0])
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("Id"), str):
+        return None
+    image_id = data["Id"] if _IMAGE_ID_RE.fullmatch(data["Id"]) else None
+    if image_id is None:
+        return None
+    tags = [t for t in data.get("RepoTags") or [] if isinstance(t, str) and _REF_RE.fullmatch(t)]
+    digests = [d for d in data.get("RepoDigests") or [] if isinstance(d, str) and _REPO_DIGEST_RE.fullmatch(d)]
+    size = data.get("Size")
+    parts = [data.get(k) for k in ("Os", "Architecture", "Variant")]
+    platform = "/".join(p for p in parts if isinstance(p, str) and re.fullmatch(r"[a-z0-9._-]+", p))
+    return {"id": image_id, "repo_tags": tags, "repo_digests": digests,
+            "size": size if isinstance(size, int) and size >= 0 else 0, "platform": platform}
+
+
+# What a failed pull through the engine means, by classify_pull_failure's key.
+_ENGINE_PULL_FAILURE = {
+    "auth": "access was denied. The registry gives the same answer when the image or repository "
+            "does not exist as when it is private and needs a login (docker login).",
+    "notfound": "no image has that name or tag.",
+    "dns": "the registry host could not be found.",
+    "proxy": "a proxy or certificate check blocked the connection.",
+    "disk": "there is no space left on the disk of the Docker engine.",
+    "timeout": "the registry did not answer in time.",
+}
+
+
+def _mib(n):
+    return (max(0, n) + 1024 * 1024 - 1) // (1024 * 1024)
+
+
+def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=None):
+    """Save the image a plain name or docker: reference names from the engine
+    for the sibling of run `run_id`: pulled through the engine first when the
+    engine does not have it, as the scan tools did, then written with docker
+    save (by image id, so the file is the image inspected) to
+    image_save_root()/<run_id>/image.tar. Returns ({"dir", "archive",
+    "repo_digests", "repo_tags"}, None), or (None, reason) with nothing left
+    behind; (None, None) when cancelled. The caller removes "dir" after the
+    scan."""
+    ref = target_image[len("docker:"):] if target_image.startswith("docker:") else target_image
+    m = _REF_RE.fullmatch(ref)
+    if m is None or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}", run_id or ""):
+        return None, "The image reference cannot be saved for the scan container."
+    ref = m.group(0)
+    info = inspect_engine_image(ref)
+    if info is None:
+        on_log("[ui] %s is not in the Docker engine: pulling it through the engine..." % ref)
+        code, key = _pull_image(ref, on_log, on_progress=on_progress, cancel=cancel)
+        if cancel is not None and cancel():
+            return None, None
+        if code != 0:
+            return None, "Could not pull the image %s through the Docker engine: %s" % (
+                ref, _ENGINE_PULL_FAILURE.get(key, "see the scan log."))
+        info = inspect_engine_image(ref)
+        if info is None:
+            return None, "The Docker engine pulled %s but does not list it, so it cannot be saved for the scan." % ref
+    sweep_image_saves()
+    root = image_save_root()
+    folder = os.path.join(root, run_id)
+    try:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        os.mkdir(folder, 0o700)
+    except OSError as exc:
+        return None, "Could not make a folder to save the image %s in (%s): %s" % (
+            ref, root, exc.strerror or exc)
+    archive = os.path.join(folder, IMAGE_SAVE_FILENAME)
+
+    def _drop():
+        shutil.rmtree(folder, ignore_errors=True)
+
+    # docker save writes about the image's size (its layers, compressed when
+    # the engine keeps them so, which needs less).
+    need = info["size"] + IMAGE_SAVE_HEADROOM_BYTES
+    if os.environ.get("BOMLENS_SKIP_DISK_CHECK") != "1":
+        try:
+            free = shutil.disk_usage(folder).free
+        except OSError:
+            free = None
+        if free is not None and free < need:
+            _drop()
+            return None, ("Not enough free space to save the image %s for the scan container: it "
+                          "needs about %d MB in %s and %d MB are free. Free space on that disk, or set "
+                          "BOMLENS_SKIP_DISK_CHECK=1 to skip this check." % (
+                              ref, _mib(need), "the web UI's state folder (scan-guard)" if guard_state_dir()
+                              else "the results folder", _mib(free)))
+    on_log("▶ Saving %s (%s%d MB) from the Docker engine for the scan container" % (
+        ref, (info["platform"] + ", ") if info["platform"] else "", _mib(info["size"])))
+    tail = []
+
+    def _line(text):
+        tail.append(text)
+        del tail[:-20]
+        on_log(text)
+
+    rc = _stream_cmd(["docker", "save", "-o", archive, info["id"]], _line, cancel=cancel)
+    if cancel is not None and cancel():
+        _drop()
+        return None, None
+    if rc != 0 or not os.path.isfile(archive) or os.path.islink(archive):
+        _drop()
+        text = "\n".join(tail)
+        why = ("there is no space left on the disk it is saved to."
+               if re.search(r"no space left on device|disk quota exceeded", text, re.I)
+               else "docker save failed (see the scan log).")
+        return None, "Could not save the image %s from the Docker engine for the scan container: %s" % (ref, why)
+    return {"dir": folder, "archive": archive, "repo_digests": info["repo_digests"],
+            "repo_tags": info["repo_tags"]}, None
 
 # AI usage scenarios (the CLI's --usage) the model risk assessment may be scoped
 # to; forwarded to assess-ai-risk.sh as AI_USAGE_CONTEXT. A closed allowlist:
@@ -7641,12 +7828,14 @@ def _mount_row(row):
     return kind, name, src, dst, rw, (row[5] if len(row) > 5 else {})
 
 
-def _sibling_file_mount(self_cid, path, why):
+def _sibling_file_mount(self_cid, path, why, bind_alone=False):
     """How a sibling gets the one file `path` (a signing key): [] when it lies
     on a mount of this container that is not one of the user's folders (that
     mount is given as it is), the --mount of that file alone, read-only, when
     it lies in a bind-mounted user folder, or None with the reason appended to
-    `why`. The path is taken as written: absolute, a regular file, with no
+    `why`. With `bind_alone` (an image saved for the sibling, in the
+    guard-state folder the sibling is not given) a file on any bind mount is
+    bound alone. The path is taken as written: absolute, a regular file, with no
     link anywhere in it. The result is a _SiblingMounts whose checks name the
     file when it is bound alone."""
     def _refuse(reason):
@@ -7671,7 +7860,7 @@ def _sibling_file_mount(self_cid, path, why):
     if best is None:
         return _refuse("the file is on no mount")
     kind, _name, src, dst, opts = best
-    if not _user_mount(dst):
+    if not _user_mount(dst) and not bind_alone:
         return _SiblingMounts() if kind in ("bind", "volume") else _refuse("the file is on a %s mount" % kind)
     if kind != "bind" or not src or any(c in src for c in '"\n\r'):
         return _refuse("the file lies in a folder that is not a plain bind mount")
@@ -8129,7 +8318,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                      source_root=None, target_image=None, target_dir=None,
                      yocto_build_dir=None, own_image=False, dataset_ref=None,
                      extra_env=None, on_progress=None, on_deepcve_progress=None,
-                     cancel=None, container_name=None):
+                     cancel=None, container_name=None, image_archive=None,
+                     image_repo_digests=(), image_repo_tags=()):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
 
     The desktop app's base UI image is permissive-only (no GPL firmware tools,
@@ -8163,6 +8353,12 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                    present by definition, so it is neither pulled nor refreshed
       target_image a container image reference, forwarded as TARGET_IMAGE (not a
                    path — validated against _REF_RE, not containment)  [IMAGE, deep-cve only]
+      image_archive the image a plain-name or docker: target_image names, saved
+                   from the engine (save_engine_image): given alone, read-only,
+                   as TARGET_IMAGE_ARCHIVE, with image_repo_digests and
+                   image_repo_tags (what the engine lists for it) as
+                   TARGET_IMAGE_REPO_DIGESTS and TARGET_IMAGE_REPO_TAGS; the
+                   sibling then gets no socket              [IMAGE]
     The host socket is mounted only for SOURCE (which launches its own
     cdxgen-language sibling in turn) and IMAGE (which reads the image from the
     engine) unless its target is read without the engine; FIRMWARE, AIBOM,
@@ -8261,6 +8457,26 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             on_log("[ui] refusing to launch sibling: invalid target image reference")
             return -1
         target_image = _m.group(0)
+    # An image saved from the engine for this sibling: only in a run's folder
+    # under image_save_root(), as save_engine_image writes it, for a target
+    # that names an image in the engine. The repository digests and tags are
+    # rebuilt from their full-match allowlists.
+    saved_image_env = []
+    if image_archive is not None:
+        _root = image_save_root()
+        _sv = re.fullmatch(re.escape(_root) + r"/[A-Za-z0-9][A-Za-z0-9._-]{0,200}/" + re.escape(IMAGE_SAVE_FILENAME),
+                           image_archive)
+        if (_sv is None or mode != "IMAGE" or target_image is None
+                or not image_saved_from_engine(target_image)):
+            on_log("[ui] refusing to launch sibling: the saved image is not one this server saved")
+            return -1
+        image_archive = _sv.group(0)
+        _digests = [m.group(0) for m in (_REPO_DIGEST_RE.fullmatch(d) for d in image_repo_digests
+                                         if isinstance(d, str)) if m]
+        _tags = [m.group(0) for m in (_REF_RE.fullmatch(t) for t in image_repo_tags if isinstance(t, str)) if m]
+        saved_image_env = ["-e", "TARGET_IMAGE_ARCHIVE=%s" % image_archive,
+                           "-e", "TARGET_IMAGE_REPO_DIGESTS=%s" % " ".join(_digests),
+                           "-e", "TARGET_IMAGE_REPO_TAGS=%s" % " ".join(_tags)]
     # Of the user's folders, the sibling gets only this run's folder and its
     # input (_sibling_scan_mounts), not the whole folder the UI was started
     # from, the whole results folder or the added folders. An input it only
@@ -8296,6 +8512,14 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             on_log("[ERROR] the image archive %s cannot be given to the %s container, so it is not "
                    "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
             return -1
+    elif image_archive is not None:
+        _ar_why = []
+        _am = _sibling_file_mount(self_cid, image_archive, _ar_why, bind_alone=True)
+        if _am is None:
+            on_log("[ERROR] the image saved from the Docker engine cannot be given to the image "
+                   "container, so it is not started: %s." % _ar_why[0])
+            return -1
+        archive_mount = _am
     # An image scan's Docker config (DOCKER_CONFIG, registry credentials):
     # only the config.json in that folder is given, read-only, at the same
     # path, like BOMLENS_REGISTRY_AUTH_FILE below (a file in one of the
@@ -8305,7 +8529,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # see, is not named to it, with a warning.
     docker_config_args = []
     _dc = os.environ.get("DOCKER_CONFIG", "")
-    if mode == "IMAGE" and _dc:
+    if mode == "IMAGE" and _dc and image_archive is None:
         _dwhy = []
         _dmount = _sibling_file_mount(self_cid, _dc.rstrip("/") + "/config.json", _dwhy)
         if _dmount is None:
@@ -8352,7 +8576,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # BOMLENS_REGISTRY_AUTH_FILE like a signing key (a file in one of the
     # user's folders bound alone, read-only). Only an IMAGE sibling gets them.
     auth_args = []
-    if mode == "IMAGE":
+    if mode == "IMAGE" and image_archive is None:
         _auth = os.environ.get("BOMLENS_REGISTRY_AUTH_FILE", "")
         if _auth.startswith("/"):
             _awhy = []
@@ -8429,7 +8653,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *archive_mount,
         # The engine socket only for a mode that uses it. For the others the
         # socket path is covered with /dev/null, as for the SPDX export below.
-        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if _sibling_needs_engine(mode, target_image)
+        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"]
+          if _sibling_needs_engine(mode, target_image) and image_archive is None
           else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
         *trivy_cache,
         *sign_args,
@@ -8650,7 +8875,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         args += ["-e", "TARGET_DIR=%s" % target_dir]
     if target_image is not None:
         # target_image passed _REF_RE above.
-        args += ["-e", "TARGET_IMAGE=%s" % target_image]
+        args += ["-e", "TARGET_IMAGE=%s" % target_image] + saved_image_env
     # Deep CVE matching: forward the opt-in flag from a fixed literal (never the
     # env string), so the deep-cve image's scan-security.sh runs the grype
     # NVD-CPE sidecar. Every sibling mode except FIRMWARE/AIBOM may carry it —
@@ -12717,6 +12942,9 @@ class Handler(BaseHTTPRequestHandler):
                     env["TRUSCA_PROJECT_ID"] = trusca_pid
         cwd = run_out
         cleanup_dir = None
+        # The folder an image scan's copy of the image was saved in
+        # (save_engine_image), removed when the run ends.
+        image_save_dir = [None]
         mode = None
         # The source folder's lock while this scan holds it (hold_source_folder),
         # freed when the scan ends.
@@ -13414,14 +13642,18 @@ class Handler(BaseHTTPRequestHandler):
                 sibling, why = isolated_scan_sibling(mode, env)
                 if sibling is None:
                     fail(why); return
-            # An image scan whose target the scanner tools read without the
-            # engine (a saved image, or registry:<name>, _sibling_needs_engine)
-            # runs in the same kind of sibling, from this container's own
-            # image. A plain name or docker: may exist only in the engine and
-            # stays here. So does any image scan while the engine is reached
-            # over plain TCP (engine_open_to_containers), as before.
+            # An image scan runs in the same kind of sibling, from this
+            # container's own image: a target the scanner tools read without
+            # the engine (a saved image, or registry:<name>, _sibling_needs_engine)
+            # as it is, and a plain name or docker: from a copy this server
+            # saves from the engine when the scan starts (save_engine_image,
+            # below). Other schemes (podman:, containerd:, ...) stay here, and
+            # so does any image scan while the engine is reached over plain
+            # TCP (engine_open_to_containers), as before.
+            _img_target = env.get("TARGET_IMAGE")
             if (sibling is None and mode == "IMAGE" and engine_socket_held()
-                    and not _sibling_needs_engine("IMAGE", env.get("TARGET_IMAGE"))
+                    and (not _sibling_needs_engine("IMAGE", _img_target)
+                         or image_saved_from_engine(_img_target))
                     and not engine_open_to_containers()):
                 if not docker_cli_present():
                     fail("This web UI can reach the Docker engine but has no docker command to "
@@ -13431,6 +13663,8 @@ class Handler(BaseHTTPRequestHandler):
                 sibling, why = isolated_scan_sibling("IMAGE", env)
                 if sibling is None:
                     fail(why); return
+                if _sibling_needs_engine("IMAGE", _img_target):
+                    sibling["save_image"] = True
             # A scan that stays in this container and does not use the engine
             # (anything but SOURCE and IMAGE) is not told where the engine is.
             if sibling is None and mode not in ("SOURCE", "IMAGE"):
@@ -13516,8 +13750,24 @@ class Handler(BaseHTTPRequestHandler):
                 run_deep_license_first(sibling["source_root"], run_out, project, version,
                                        env, note_log, cancel=lambda: disconnected[0],
                                        heartbeat=sse_ping)
-            if sibling is not None and disconnected[0]:
-                # Cancelled during the licence scan: the sibling is not started.
+            saved_image = None
+            if sibling is not None and sibling.get("save_image") and not disconnected[0]:
+                # A plain name or docker: reference: saved from the engine for
+                # the sibling, which has no socket. The folder is removed when
+                # the run ends (the finally below), a failed save leaves none.
+                saved_image, why = save_engine_image(
+                    env["TARGET_IMAGE"], run_id, note_log, on_progress=on_pull_progress,
+                    cancel=lambda: disconnected[0])
+                if saved_image is not None:
+                    image_save_dir[0] = saved_image["dir"]
+                elif why and not disconnected[0]:
+                    error_sent = True
+                    error_detail = why
+                    note_log("[ERROR] " + why)
+                    sse("error", json.dumps({"detail": why, "key": None}))
+            if sibling is not None and (disconnected[0] or (sibling.get("save_image") and saved_image is None)):
+                # Cancelled during the licence scan or the image save, or the
+                # image could not be saved: the sibling is not started.
                 ok = False
             elif sibling is not None:
                 # A dedicated image (firmware, AI, deep CVE), or this container's
@@ -13537,6 +13787,9 @@ class Handler(BaseHTTPRequestHandler):
                     yocto_build_dir=sibling.get("yocto_build_dir"),
                     own_image=sibling.get("own_image", False),
                     dataset_ref=sibling.get("dataset_ref"),
+                    image_archive=saved_image["archive"] if saved_image else None,
+                    image_repo_digests=saved_image["repo_digests"] if saved_image else (),
+                    image_repo_tags=saved_image["repo_tags"] if saved_image else (),
                     extra_env=env,
                     on_progress=on_pull_progress,
                     on_deepcve_progress=on_deepcve_progress,
@@ -13735,6 +13988,9 @@ class Handler(BaseHTTPRequestHandler):
             token_dir = upload_token_dir(token)
             if token_dir:
                 shutil.rmtree(token_dir, ignore_errors=True)
+            # The image saved from the engine for this run's scan container.
+            if image_save_dir[0]:
+                shutil.rmtree(image_save_dir[0], ignore_errors=True)
             # The copy of a Yocto build directory's declaration file.
             try:
                 os.remove(os.path.join(run_out, DECLARED_COPY_NAME))
@@ -13782,7 +14038,8 @@ if __name__ == "__main__":
             sys.stderr.write("[ui] could not record the scan mode of earlier results: %s\n" % exc)
             _adoption_done.set()
     # Containers an earlier run of this UI left behind (a cancel the server did
-    # not outlive), removed by label.
+    # not outlive), removed by label, and image copies saved for them.
     remove_labeled_containers()
+    sweep_image_saves()
     print("[ui] BomLens Web UI listening on 0.0.0.0:%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
