@@ -313,23 +313,50 @@ def _is_layer(c, mode=None):
         and _marked(c, "bomlens:scan-target"))
 
 
+def _layer_property(c):
+    """The layer name merge-layers.py wrote on a component (bomlens:layer), the
+    last one when several are present (an input's own mark comes first, the
+    merge appends its own), or None."""
+    name = None
+    for p in c.get("properties") or []:
+        if isinstance(p, dict) and p.get("name") == "bomlens:layer":
+            value = p.get("value")
+            if isinstance(value, str) and value:
+                name = value
+    return name
+
+
 def all_components(comps, layered=False):
     """Every component of a components list at any depth, parent before what is
     nested in it (a received SBOM, a merge, a container or firmware layer), each
-    with its layer: when layered, the id of the nearest component that encloses
-    it and is a layer (_is_layer), else (and at the top level) None. Iterative,
-    so a deeply nested document does not exhaust the stack. An entry that is
-    not an object is skipped and left in place."""
+    with its layer: when layered, the layer it belongs to, else (and at the top
+    level without a layer mark) None. Iterative, so a deeply nested document
+    does not exhaust the stack. An entry that is not an object is skipped and
+    left in place.
+
+    In a layered document the layer is keyed by the bomlens:layer property
+    merge-layers.py writes, read on a top-level component or on a layer
+    (_is_layer), and inherited by what is nested in it, so a scan target inside
+    a layer root stays in that root's layer. A component with no such property
+    falls back to its position: the id of the nearest enclosing component that
+    is a layer."""
     out = []
     stack = [(c, None) for c in reversed(comps)]
+    top = {id(c) for c in comps}
     while stack:
         c, layer = stack.pop()
         if not isinstance(c, dict):
             continue
+        is_layer = layered and _is_layer(c)
+        named = _layer_property(c) if layered and (is_layer or id(c) in top) else None
+        if named is not None:
+            layer = ("bomlens:layer", named)
         out.append((c, layer))
         nested = c.get("components")
         if isinstance(nested, list):
-            inner = id(c) if layered and _is_layer(c) else layer
+            inner = layer
+            if is_layer and not isinstance(layer, tuple):
+                inner = id(c)
             stack.extend((n, inner) for n in reversed(nested))
     return out
 
