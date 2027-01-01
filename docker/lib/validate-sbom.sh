@@ -491,22 +491,27 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     def fp_supplied: ((.supplier // {}) | if type == "object"
                           then (.name | fp_said) or (.url | if type == "array" then any(.[]; fp_said) else fp_said end)
                           else false end);
+    # No purl, or the pkg:generic purl a --merge wrote for the root of an input that
+    # stated none (bomlens:purl-source=generated): the facts an exemption asks
+    # for are judged as they would be without it.
+    def no_purl: .purl == null
+        or ((.purl | type == "string" and startswith("pkg:generic/")) and fp_props("bomlens:purl-source") == ["generated"]);
     # A package declared by its Yocto recipe: the build, not the supplier,
     # writes its hashes and purl.
     def from_recipe: $vendor256 and fp_props("bomlens:yocto-recipe") != [];
     # A pkg:generic the supplier wrote in the declaration.
-    def declared_generic: $vendorOn and (.purl | type == "string" and startswith("pkg:generic"))
+    def declared_generic: $vendorOn and (.purl | type == "string" and startswith("pkg:generic")) and (no_purl | not)
         and (fp_props("bomlens:origin") | index("first-party") != null or index("third-party") != null)
         and (from_recipe | not);
     def first_party_exempt: $fpMode != "off"
         and fp_props("bomlens:origin") == ["first-party"]
-        and (if $fpMode == "scan" then fp_props("bomlens:declared") == ["true"] else .purl == null end)
+        and (if $fpMode == "scan" then fp_props("bomlens:declared") == ["true"] else no_purl end)
         and fp_supplied and fp_hashed(fp_sha512)
         and (($fpNoGeneric and declared_generic) | not);
     def vendor_exempt: $vendorOn
         and fp_props("bomlens:origin") == ["third-party"]
         and ($fpMode != "scan" or fp_props("bomlens:declared") == ["true"])
-        and .purl == null
+        and no_purl
         and (.name | fp_said) and (.version | fp_said)
         and fp_supplied and (fp_hashed(fp_sha512)
              or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$"))));
@@ -521,11 +526,11 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     def fileless_exempt: $vendorOn
         and (fp_props("bomlens:origin") | . == ["first-party"] or . == ["third-party"])
         and ($fpMode != "scan" or fp_props("bomlens:declared") == ["true"])
-        and .purl == null
+        and no_purl
         and (.type == "library" or .type == "framework")
         and (.name | fp_said) and (.version | fp_said) and fp_supplied and no_own_file;
     # Declared as a vendor component, with no purl, and short of a fact above.
-    def vendor_incomplete: $vendorOn and .purl == null
+    def vendor_incomplete: $vendorOn and no_purl
         and (fp_props("bomlens:origin") | index("third-party")) != null and ((vendor_exempt or fileless_exempt) | not)
         # A Yocto recipe whose files the build did not record (manifests only,
         # or a package with no file) has no hash for the supplier to give.
@@ -536,7 +541,7 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     # supplier, or an application or firmware with no SHA-512. A Yocto 5.x
     # build records SHA-256 only, or no file at all, which the supplier cannot
     # change: a recipe is not asked for a hash, and a SHA-256 does as well.
-    def own_incomplete: $vendorOn and .purl == null
+    def own_incomplete: $vendorOn and no_purl
         and (fp_props("bomlens:origin") | index("first-party") != null and index("third-party") == null)
         and ((first_party_exempt or fileless_exempt) | not)
         and ((((.name | fp_said) and (.version | fp_said) and fp_supplied) | not)
@@ -666,7 +671,7 @@ cdx_checks() {
     | ([ \$pkg[] | select(layer_mark) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
     | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == [\"true\"] and (\$ENV.MODE // \"\") == \"MERGE\")
-         | select(fp_props(\"bomlens:purl-source\") == [\"generated\"] or fp_props(\"bomlens:version-source\") == [\"merge-version\"])
+         | select(((fp_props(\"bomlens:purl-source\") == [\"generated\"]) and ((first_party_exempt or vendor_exempt or fileless_exempt) | not)) or fp_props(\"bomlens:version-source\") == [\"merge-version\"])
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_gen
     | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot
     | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or fileless_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl

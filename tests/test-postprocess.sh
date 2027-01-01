@@ -6603,6 +6603,26 @@ for rcv_mode in MERGE ANALYZE; do
 done
 [ -z "$rcv_bad" ] && pass "layer entries written with a purl and a version pass the purl and name-version rows; the generated ones give the same no-generic and upstream-purl result in the merge and on receipt, and the merge names them" \
     || fail "layer entries with a purl:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|name-version")) | [.id, .status, .missing]' "$WORK/layn_conformance.json" "$WORK/layne_conformance.json" 2>&1)"
+# An input root that is the supplier's own software (first-party, supplier, SHA-512) needs no purl, as before:
+# its generated purl is read as none, the same in the merge and on receipt, and the hint leaves it out.
+for rcv_fp in a b; do
+    jq -n --arg n "own-$rcv_fp" --arg h "$(printf '1%.0s' $(seq 128))" '{bomFormat:"CycloneDX",specVersion:"1.6",
+      metadata:{component:{type:"application",name:$n,version:"2.0.0","bom-ref":$n,supplier:{name:"ACME"},hashes:[{alg:"SHA-512",content:$h}],
+                           properties:[{name:"bomlens:origin",value:"first-party"}]}},
+      components:[{type:"library",name:"l\($n)",version:"1",purl:"pkg:npm/l\($n)@1","bom-ref":"l\($n)"}],
+      dependencies:[{ref:$n,dependsOn:["l\($n)"]}]}' > "$WORK/fp-$rcv_fp.json"
+done
+MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/fp-m.json" prod 2.0 "$WORK/fp-a.json" "$WORK/fp-b.json" >/dev/null 2>&1
+rcv_bad=""
+for rcv_mode in MERGE ANALYZE; do
+    rm -f "$WORK/fpm_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE=$rcv_mode bash "$LIB/validate-sbom.sh" "$WORK/fp-m.json" "$WORK/fpm" "supplier" >/dev/null 2>&1
+    { [ "$(bsi_row "$WORK/fpm" no-generic)" = "pass|true|" ] && [ "$(bsi_row "$WORK/fpm" purl)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/fpm" first-party-exempt | tr ';' '\n' | wc -l | tr -d ' ')" = 2 ] \
+      && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/fpm_conformance.json" >/dev/null; } || rcv_bad="$rcv_bad $rcv_mode"
+done
+[ -z "$rcv_bad" ] && pass "first-party input roots with a generated purl stay exempt from the purl rows, in the merge and on receipt" \
+    || fail "first-party layer roots:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|first|layer")) | [.id, .status, .missing]' "$WORK/fpm_conformance.json" 2>&1)"
 # The receiver is told: the merge says that a receiver does not leave the
 # entries out (log and row), and on receipt each entry without a purl gets a
 # suggestion that names the cause, in both languages.
