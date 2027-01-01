@@ -492,10 +492,11 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
                           then (.name | fp_said) or (.url | if type == "array" then any(.[]; fp_said) else fp_said end)
                           else false end);
     # No purl, or the pkg:generic purl a --merge wrote for the root of an input that
-    # stated none (bomlens:purl-source=generated): the facts an exemption asks
+    # stated none (a bomlens:layerRoot marked bomlens:purl-source=generated): the facts an exemption asks
     # for are judged as they would be without it.
     def no_purl: .purl == null
-        or ((.purl | type == "string" and startswith("pkg:generic/")) and fp_props("bomlens:purl-source") == ["generated"]);
+        or ((.purl | type == "string" and startswith("pkg:generic/")) and fp_props("bomlens:purl-source") == ["generated"]
+            and fp_props("bomlens:layerRoot") == ["true"]);
     # A package declared by its Yocto recipe: the build, not the supplier,
     # writes its hashes and purl.
     def from_recipe: $vendor256 and fp_props("bomlens:yocto-recipe") != [];

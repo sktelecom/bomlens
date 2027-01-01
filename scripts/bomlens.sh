@@ -1807,6 +1807,9 @@ if [ -n "$PROJECT_PURL" ] || [ -n "$PROJECT_FIRST_PARTY" ]; then
     fi
 fi
 if [ -n "$PROJECT_PURL" ]; then
+    case "$PROJECT_PURL" in
+        *[[:cntrl:]]*) log_error "--purl holds a control character (a line break, for one); it is not a valid package URL."; exit 1 ;;
+    esac
     # The same syntax the conformance check applies (docker/lib/validate-sbom.sh PURL_SYNTAX_REGEX).
     if ! printf '%s' "$PROJECT_PURL" | grep -Eq '^pkg:[a-z][a-z0-9.+-]*(/[A-Za-z0-9._%~@+-]+)+(@[A-Za-z0-9._%~+:-]+)?(\?[A-Za-z0-9._%~+=&:,/-]+)?(#[A-Za-z0-9._%~+/-]+)?$'; then
         log_error "--purl '$PROJECT_PURL' is not a valid package URL (for example pkg:generic/my-product@1.2.0 or pkg:npm/%40acme/app@1.2.0)."; exit 1
@@ -1823,13 +1826,19 @@ if [ -n "$PROJECT_PURL" ]; then
     unset _purl_tail _purl_ver _purl_ver_dec
 fi
 if [ -n "$FIRST_PARTY_HASH_FILE" ]; then
+    # A Windows path typed with backslashes (C:\build\app.exe) is read as the path it names.
+    if command -v cygpath >/dev/null 2>&1; then
+        FIRST_PARTY_HASH_FILE="$(cygpath -u -- "$FIRST_PARTY_HASH_FILE" 2>/dev/null || printf '%s' "$FIRST_PARTY_HASH_FILE")"
+    fi
     if [ -L "$FIRST_PARTY_HASH_FILE" ] || [ ! -f "$FIRST_PARTY_HASH_FILE" ]; then
         log_error "--first-party-hash needs a regular file (not a link or a folder): $FIRST_PARTY_HASH_FILE"; exit 1
     fi
+    # The file is read on stdin, so a name with a backslash (a Windows path) does not
+    # put a "\" in front of the hash the tool prints.
     if command -v sha512sum >/dev/null 2>&1; then
-        PROJECT_FIRST_PARTY_SHA512="$(sha512sum -- "$FIRST_PARTY_HASH_FILE" | awk '{print $1}')"
+        PROJECT_FIRST_PARTY_SHA512="$(sha512sum < "$FIRST_PARTY_HASH_FILE" | awk '{print $1}')"
     elif command -v shasum >/dev/null 2>&1; then
-        PROJECT_FIRST_PARTY_SHA512="$(shasum -a 512 -- "$FIRST_PARTY_HASH_FILE" | awk '{print $1}')"
+        PROJECT_FIRST_PARTY_SHA512="$(shasum -a 512 < "$FIRST_PARTY_HASH_FILE" | awk '{print $1}')"
     else
         log_error "--first-party-hash needs sha512sum or shasum on this computer."; exit 1
     fi
@@ -4367,6 +4376,17 @@ case "$MODE" in
         ;;
 esac
 
+# The product-root options are written by the stamp of a scan's SBOM; the AI model, dataset
+# and declaration modes and a Yocto build directory (read as a received SPDX document) never run it.
+if [ -n "$PROJECT_PURL$PROJECT_FIRST_PARTY" ]; then
+    case "$MODE" in
+        AIBOM|MODELFILE|DATASET|AIDECLARE)
+            log_error "--purl, --first-party and --first-party-hash do not apply to the $MODE mode (AI model, dataset or declaration): its root is written from the model."; exit 1 ;;
+    esac
+    if [ "$MODE" = "ANALYZE" ] && [ -n "${YOCTO_BUILD_DIR:-}" ]; then
+        log_error "--purl, --first-party and --first-party-hash do not apply to a Yocto build directory: its SBOM is read from the build's own records."; exit 1
+    fi
+fi
 if [ -n "$META_SOURCE" ]; then
     printf '{"source":"%s","target":"%s","sourceLabel":"%s","project":"%s","version":"%s"}\n' \
         "$(json_escape "$META_SOURCE")" "$(json_escape "$META_TARGET")" \

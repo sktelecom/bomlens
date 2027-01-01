@@ -6665,6 +6665,19 @@ cs_check MERGE "$WORK/cs-c.json" "$WORK/cs-d.json"
 jq -e '[.checks[] | select(.id == "layer-root-generated")][0] | .reviewGuide.how | test("--purl") and test("--first-party-hash")' "$WORK/csv_conformance.json" >/dev/null || cs_bad="$cs_bad hint"
 [ -z "$cs_bad" ] && pass "a merge keeps the --purl of an input, a first-party root with supplier and SHA-512 is excused, the rest read as untraceable, the same in the merge and on receipt; the hint names the options" \
     || fail "root options through merge and receipt:$cs_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|first|layer")) | [.id, .status, .missing]' "$WORK/csv_conformance.json" 2>&1)"
+# Control characters in --purl, and the generated-purl mark on a component that is not a layer root.
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"x","version":"1"}},"components":[]}' > "$WORK/cs-n.json"
+cs_bad=""
+PROJECT_PURL="$(printf 'pkg:generic/x@1\nfoo')" bash "$LIB/stamp-metadata.sh" "$WORK/cs-n.json" x 1 >/dev/null 2>&1 && cs_bad="$cs_bad newline"
+jq -n --arg h "$(printf '1%.0s' $(seq 128))" '{bomFormat:"CycloneDX",specVersion:"1.6",metadata:{component:{type:"application",name:"P",version:"1","bom-ref":"P"}},
+   components:[{type:"application",name:"fake",version:"1","bom-ref":"fake",purl:"pkg:generic/fake@1",supplier:{name:"ACME"},hashes:[{alg:"SHA-512",content:$h}],
+                properties:[{name:"bomlens:origin",value:"first-party"},{name:"bomlens:purl-source",value:"generated"}]}],
+   dependencies:[{ref:"P",dependsOn:["fake"]}]}' > "$WORK/cs-fake.json"
+rm -f "$WORK/csf_conformance.json"
+CONFORMANCE_PROFILE=skt-submission MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/cs-fake.json" "$WORK/csf" "supplier" >/dev/null 2>&1
+[ "$(bsi_row "$WORK/csf" no-generic)" = "fail|true|fake" ] || cs_bad="$cs_bad marker-escape"
+[ -z "$cs_bad" ] && pass "a line break in --purl is refused by the stamp, and a component that is not a layer root cannot use the generated-purl mark to escape no-generic" \
+    || fail "purl control character or mark escape:$cs_bad" "$(bsi_row "$WORK/csf" no-generic)"
 # The receiver is told: the merge says that a receiver does not leave the
 # entries out (log and row), and on receipt each entry without a purl gets a
 # suggestion that names the cause, in both languages.

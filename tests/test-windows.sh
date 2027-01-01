@@ -2067,6 +2067,27 @@ scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --fir
 { [ "$RC" -eq 0 ] && in_out "[WARN] --first-party without --supplier" && in_out "[WARN] --first-party without --first-party-hash"; } \
   && pass "--first-party alone warns what the exemption still needs" || { fail "--first-party warnings" "rc=$RC"; show; }
 
+# A Windows-style name (backslashes) is read on stdin, so no "\" lands in front of the hash.
+printf 'delivered\n' > "$WORK"'/C:\build\app.exe'
+d="$(new_proj rootbs)"; printf 'ELFish\n' > "$d/app.out"
+if command -v sha512sum >/dev/null 2>&1; then
+  want512="$(sha512sum < "$WORK"'/C:\build\app.exe' | awk '{print $1}')"
+  scan_in "$d" --project PT --version 1 --target app.out --generate-only --first-party-hash "$WORK"'/C:\build\app.exe'
+  { [ "$RC" -eq 0 ] && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
+    && pass "--first-party-hash reads a file whose name has backslashes" || { fail "--first-party-hash with a backslash name" "rc=$RC"; show; }
+fi
+# Where the root is not stamped, the options are refused; a control character in --purl is too.
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/rootopt-a.json"; cp "$WORK/rootopt-a.json" "$WORK/rootopt-b.json"
+for refusal in "--analyze $WORK/rootopt-a.json|--analyze or --merge" "--merge $WORK/rootopt-a.json $WORK/rootopt-b.json|--analyze or --merge" \
+               "--model owner/repo|AIBOM mode"; do
+  scan_in "$d" --project PT --version 1 --first-party ${refusal%%|*}
+  { [ "$RC" -ne 0 ] && in_out "${refusal#*|}" && ! grep -q "^docker run" "$LOG"; } \
+    && pass "--first-party with ${refusal%%|*} is refused before any container runs" || { fail "--first-party with ${refusal%%|*} not refused" "rc=$RC"; show; }
+done
+scan_in "$d" --project PT --version 1 --target app.out --generate-only --purl "$(printf 'pkg:generic/PT@1\nx')"
+{ [ "$RC" -ne 0 ] && in_out "control character" && ! grep -q "^docker run" "$LOG"; } \
+  && pass "--purl with a line break is refused" || { fail "--purl with a line break accepted" "rc=$RC"; show; }
+
 d="$(new_proj reach-bin)"; printf 'ELFish\n' > "$d/app.out"
 scan_in "$d" --project RB --version 1 --target app.out --generate-only --reachability
 { in_log "REACHABILITY=true" && in_log "GENERATE_SECURITY=true"; } \

@@ -357,6 +357,9 @@ ROOT_PURL="${PROJECT_PURL:-}"
 ROOT_FIRST_PARTY="${PROJECT_FIRST_PARTY:-}"
 ROOT_SHA512="${PROJECT_FIRST_PARTY_SHA512:-}"
 if [ -n "$ROOT_PURL" ]; then
+    case "$ROOT_PURL" in
+        *[[:cntrl:]]*) echo "[stamp] ERROR: --purl holds a control character; it is not a valid package URL." >&2; exit 1 ;;
+    esac
     if ! printf '%s' "$ROOT_PURL" | grep -Eq '^pkg:[a-z][a-z0-9.+-]*(/[A-Za-z0-9._%~@+-]+)+(@[A-Za-z0-9._%~+:-]+)?(\?[A-Za-z0-9._%~+=&:,/-]+)?(#[A-Za-z0-9._%~+/-]+)?$'; then
         echo "[stamp] ERROR: --purl '$ROOT_PURL' is not a valid package URL." >&2
         exit 1
