@@ -7404,6 +7404,16 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         wanted.append((target_dir, True))
     if yocto_build_dir is not None:
         wanted.append((yocto_build_dir, True))
+    # A saved image is a path in this container: the sibling gets the folder
+    # that holds it (or the oci-dir folder itself), read-only, at the same path.
+    if target_image is not None and target_image.startswith(("docker-archive:", "oci-archive:", "oci-dir:")):
+        _ar_path = target_image.split(":", 1)[1]
+        if not _ar_path.startswith("/") or not os.path.exists(_ar_path):
+            on_log("[ERROR] the image archive %s must be an existing absolute path inside the "
+                   "web UI container, so the %s container is not started."
+                   % (_ar_path.replace("\n", " "), mode.lower()))
+            return -1
+        wanted.append((_sibling_input_folder(_ar_path), True))
     why = []
     scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
     if scan_mounts is None:

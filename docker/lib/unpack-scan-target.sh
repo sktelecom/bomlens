@@ -69,6 +69,12 @@ case "$MODE:$TARGET" in
             || give_up "$(basename "$TARGET") could not be unpacked; no copy of the image's files."
         ;;
 
+    IMAGE:registry:*)
+        # syft reads a registry: reference without Docker, and docker create
+        # does not accept the scheme, so there is no copy of its files to make.
+        give_up "a registry: reference is read without Docker; no copy of the image's files. Save the image with docker save and scan the archive for the file view."
+        ;;
+
     IMAGE:*)
         command -v docker >/dev/null 2>&1 || give_up "no docker CLI; skipping the file view."
         # Ask the daemon rather than testing for /var/run/docker.sock: inside the

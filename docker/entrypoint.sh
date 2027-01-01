@@ -1727,7 +1727,10 @@ case "$SCAN_MODE" in
                         if [ -n "$IMAGE_DOCKER_CONFIG" ]; then
                             echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access with the registry credentials given (BOMLENS_REGISTRY_AUTH_FILE). Check that they are for this registry host and still valid, and that they may pull this repository." >&2
                         else
-                            echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG. With the CLI, running docker login and docker pull first also works." >&2
+                            case "$TARGET_IMAGE" in
+                                registry:*) echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG, and check the credentials are for this registry." >&2 ;;
+                                *) echo "[ERROR] syft could not read the image $TARGET_IMAGE: the registry refused access. Sign in with SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG. With the CLI, running docker login and docker pull first also works." >&2 ;;
+                            esac
                         fi
                     elif grep -qiE 'x509:|certificate signed by unknown authority|certificate is not (valid|trusted)|certificate has expired|failed to verify certificate' "$IMAGE_SYFT_LOG" 2>/dev/null; then
                         ER_IMAGE_READ_ERROR="registry-tls"
@@ -1740,7 +1743,10 @@ case "$SCAN_MODE" in
                         echo "[ERROR] syft could not read the image $TARGET_IMAGE: no image has that name or tag. Check the spelling, the tag and the registry host." >&2
                     else
                         ER_IMAGE_READ_ERROR="read-failed"
-                        echo "[ERROR] syft could not read the image $TARGET_IMAGE: it does not exist, or the registry needs credentials (SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG). With the CLI, pulling it first (docker pull) also works." >&2
+                        case "$TARGET_IMAGE" in
+                            registry:*) echo "[ERROR] syft could not read the image $TARGET_IMAGE: it does not exist, or the registry needs credentials (SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG). Check the name, the credentials and the network." >&2 ;;
+                            *) echo "[ERROR] syft could not read the image $TARGET_IMAGE: it does not exist, or the registry needs credentials (SYFT_REGISTRY_AUTH_USERNAME and SYFT_REGISTRY_AUTH_PASSWORD, or a docker config file in DOCKER_CONFIG). With the CLI, pulling it first (docker pull) also works." >&2 ;;
+                        esac
                     fi ;;
             esac
             [ -s "$IMAGE_SYFT_LOG" ] && tail -5 "$IMAGE_SYFT_LOG" >&2
@@ -2952,6 +2958,8 @@ case "$_dc_mode" in
                     case "$TARGET_IMAGE" in
                         docker-archive:*|oci-archive:*|oci-dir:*)
                             echo "[ERROR] Unpack the image into a folder and scan that folder as a root filesystem, or save it again with docker save." >&2 ;;
+                        registry:*)
+                            echo "[ERROR] A registry: reference is read without Docker, so its files cannot be unpacked here. Save the image with docker save and scan the archive." >&2 ;;
                         *)  echo "[ERROR] An image given by name needs the Docker socket for this. Without one, save the image with docker save and scan the archive." >&2 ;;
                     esac ;;
                 *) echo "[ERROR] --components: the root filesystem to read the declared files from is not available (see the firmware messages above)." >&2 ;;

@@ -355,12 +355,15 @@ for _mode, _kw in (
         # Before the image: a docker-run flag, not an argument to the entrypoint.
         assert _a.index(_sock_cover) < _a.index("ghcr.io/sktelecom/bomlens-deep-cve:latest"), (_mode, _a)
 
+import tempfile
+_arch_dir = tempfile.mkdtemp()
 # An IMAGE target the tools read without the engine (a saved image, a registry
 # reference) gets the cover; a plain name (maybe only in the engine) or docker:
 # keeps the socket.
+open(os.path.join(_arch_dir, "a.tar"), "w").close()
 for _ref, _engine in (("alpine:3.20", True), ("docker:alpine:3.20", True), ("myapp", True),
-                      ("docker-archive:/x/a.tar", False), ("oci-archive:/x/a.tar", False),
-                      ("oci-dir:/x/layout", False), ("registry:alpine:3.20", False)):
+                      ("docker-archive:%s/a.tar" % _arch_dir, False), ("oci-archive:%s/a.tar" % _arch_dir, False),
+                      ("oci-dir:%s" % _arch_dir, False), ("registry:alpine:3.20", False)):
     captured.clear()
     rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:latest", "IMAGE", run_out,
                                  lambda ln: None, target_image=_ref,
@@ -372,6 +375,24 @@ for _ref, _engine in (("alpine:3.20", True), ("docker:alpine:3.20", True), ("mya
         assert _a[_a.index(_sock_v) - 1] == "-v" and _sock_cover not in _a, (_ref, _a)
     else:
         assert _sock_v not in _a and _a[_a.index(_sock_cover) - 1] == "--mount", (_ref, _a)
+# A saved image in a user folder: the sibling gets its folder read-only; a
+# missing or relative path stops the sibling.
+_ar = os.path.join(_arch_dir, "arch.tar")
+open(_ar, "w").close()
+captured.clear()
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:latest", "IMAGE", run_out,
+                             lambda ln: None, target_image="docker-archive:" + _ar,
+                             extra_env={"PROJECT_NAME": "p", "PROJECT_VERSION": "1"})
+assert rc == 0 and _scan_wanted[-1] == ("selfcid000000", [(run_out, False), (_arch_dir, True)]), (rc, _scan_wanted[-1])
+for _bad in ("docker-archive:/nonexistent/x.tar", "oci-archive:rel.tar"):
+    captured.clear(); _l = []
+    rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:latest", "IMAGE", run_out,
+                                 _l.append, target_image=_bad,
+                                 extra_env={"PROJECT_NAME": "p", "PROJECT_VERSION": "1"})
+    assert rc == -1 and "args" not in captured and any("image archive" in x for x in _l), (_bad, rc, _l)
+os.remove(_ar)
+os.remove(os.path.join(_arch_dir, "a.tar"))
+os.rmdir(_arch_dir)
 assert server._sibling_needs_engine("SOURCE", None) and not server._sibling_needs_engine("BINARY", "docker:x")
 
 # When the mounts cannot be narrowed, the sibling is not started at all (no
