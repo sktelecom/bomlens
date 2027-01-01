@@ -48,6 +48,14 @@ describe("indexSbom facts", () => {
     expect(index.facts(item("missing"))).toBeNull();
   });
 
+  it("reads a model root's own facts, not a top-level copy's under its bom-ref", () => {
+    const index = indexSbom({
+      metadata: { component: { "bom-ref": "r:m", name: "m", version: "1", type: "machine-learning-model", cpe: "root" } },
+      components: [comp("m", { type: "machine-learning-model", cpe: "copy" })],
+    });
+    expect(index.facts(item("m"))?.cpe).toBe("root");
+  });
+
   it("finds a row that carries no ref by purl or name", () => {
     const index = indexSbom(sbom([], [comp("a", { purl: "pkg:npm/a@1", cpe: "c" })]));
     expect(index.facts(item("a", { ref: undefined, purl: "pkg:npm/a@1" }))?.cpe).toBe("c");

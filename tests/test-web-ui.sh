@@ -4775,7 +4775,45 @@ ld = {"bomFormat": "CycloneDX", "metadata": {"component": {"name": "app", "versi
           {"bom-ref": "p", "name": "p", "version": "1", "type": "library",
            "properties": [{"name": "bomlens:malicious", "value": "true"}]}]}
 server._set_aside_untrusted_marks(ld, ("bomlens:layerRoot",))
-assert [c["name"] for c in ld["components"]] == ["L", "p"], ld["components"]
+assert [c["name"] for c in server._source_packages(ld["components"])] == ["L", "p"], ld["components"]
+# Lifted from marks this run did not write, in document order and once by
+# bom-ref, as validate-sbom.sh lists them: the first copy of x (inside busybox,
+# inside T1, inside L1) is the one kept; a scan target's own children inside
+# an unhonoured layer root are not listed twice either.
+m2 = {"components": [
+    {"type": "application", "name": "L1", "bom-ref": "L1", "properties": [{"name": "bomlens:layerRoot", "value": "true"}], "components": [
+        {"type": "file", "name": "L1f", "bom-ref": "L1f"},
+        {"type": "firmware", "name": "T1", "bom-ref": "T1", "properties": [{"name": "bomlens:scan-target", "value": "true"}], "components": [
+            {"type": "file", "name": "T1f", "bom-ref": "T1f"},
+            {"type": "library", "name": "busybox", "bom-ref": "bb", "components": [
+                {"type": "library", "name": "x", "bom-ref": "x", "version": "bb"},
+                {"type": "file", "name": "bbf", "bom-ref": "bbf"}]}]}]},
+    {"type": "application", "name": "L2", "bom-ref": "L2", "properties": [{"name": "bomlens:layerRoot", "value": "true"}], "components": [
+        {"type": "library", "name": "x", "bom-ref": "x", "version": "L2"}]}]}
+server._set_aside_untrusted_marks(m2, ("bomlens:layerRoot", "bomlens:scan-target"))
+got = server._source_packages(m2["components"])
+assert [(c["name"], c.get("version")) for c in got] == [("L1", None), ("T1", None), ("busybox", None), ("x", "bb"), ("L2", None)], got
+mm = {"components": [
+    {"type": "application", "name": "L", "bom-ref": "L", "properties": [{"name": "bomlens:layerRoot", "value": "true"}], "components": [
+        {"type": "firmware", "name": "T", "bom-ref": "T", "properties": [{"name": "bomlens:scan-target", "value": "true"}], "components": [
+            {"type": "file", "name": "tf", "bom-ref": "tf"}, {"type": "library", "name": "x", "bom-ref": "x"}]},
+        {"type": "library", "name": "x", "bom-ref": "x"}]}]}
+server._set_aside_untrusted_marks(mm, ("bomlens:layerRoot",))
+assert [c["name"] for c in server._source_packages(mm["components"])] == ["L", "T", "tf", "x"]
+# A model root with a top-level copy under its bom-ref: one row, the root's.
+rd = {"bomFormat": "CycloneDX",
+      "metadata": {"component": {"bom-ref": "pkg:huggingface/acme/m@1", "name": "acme/m", "version": "1", "type": "machine-learning-model",
+                                 "properties": [{"name": "bomlens:assessment:overall", "value": "ok"}]}},
+      "components": [{"bom-ref": "pkg:huggingface/acme/m@1", "name": "acme/m", "version": "1", "type": "machine-learning-model",
+                      "properties": [{"name": "bomlens:assessment:overall", "value": "review"}]},
+                     {"bom-ref": "d", "name": "ds", "type": "data", "properties": [{"name": "bomlens:dataset:collectedBy", "value": "hf"}]}]}
+json.dump(rd, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrd_1.0_bom.json"), "w"))
+d = server.sbom_summary("nestrd_1.0")
+assert [r["name"] for r in d["componentList"]] == ["acme/m", "ds"], d["componentList"]
+assert d["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 0}, d["assessCounts"]
+row = next(r for r in server.list_scans() if r["id"] == "nestrd_1.0")
+assert row["components"] == 2 and server._diag_sbom_facts("nestrd_1.0")[0] == 2, row
+os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrd_1.0_bom.json"))
 ld["components"][0]["components"] = [dict(ld["components"][1])]
 ld["components"][0]["properties"] = [{"name": "bomlens:layerRoot", "value": "true"}]
 json.dump(ld, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestld_1.0_bom.json"), "w"))

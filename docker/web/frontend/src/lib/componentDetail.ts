@@ -95,7 +95,17 @@ export function indexSbom(sbom: RawSbom): SbomIndex {
     for (const k of c.components) if (k && typeof k === "object") all.push(k);
     for (let k = c.components.length - 1; k >= 0; k--) stack.push(c.components[k]);
   }
-  for (const c of [...all, ...(root ? [root] : [])]) {
+  // A root the server lists as a row (a model, or a dataset a collector
+  // marked) comes first, as the server lists it: its row is its own, not a
+  // top-level copy's under the same bom-ref.
+  const rootRow =
+    !!root && typeof root === "object" &&
+    (root.type === "machine-learning-model" ||
+      (root.type === "data" &&
+        Array.isArray(root.properties) &&
+        root.properties.some((p) => p && p.name === "bomlens:dataset:collectedBy")));
+  const order = root ? (rootRow ? [root, ...all] : [...all, root]) : all;
+  for (const c of order) {
     if (!c || typeof c !== "object") continue;
     if (c["bom-ref"] && !byRef.has(c["bom-ref"])) byRef.set(c["bom-ref"], c);
     if (c.purl && !byPurl.has(c.purl)) byPurl.set(c.purl, c);

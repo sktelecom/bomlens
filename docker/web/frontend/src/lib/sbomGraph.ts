@@ -407,8 +407,9 @@ function isStructureTarget(c: RawComponent): boolean {
 /** In a parsed SBOM, a component carrying a mark the run did not write
  *  (`names`: bomlens:source-project outside a source scan, bomlens:layerRoot
  *  outside a merge, bomlens:scan-target outside an image, binary or firmware
- *  scan or a merge) is not a part: the mark is dropped and what is nested in it
- *  is listed after it (the server's `_set_aside_untrusted_marks`, sp_hoist in
+ *  scan or a merge) is not a part: the mark is dropped and it is read as any
+ *  component holding others, what is nested in it listed after it (the
+ *  server's `_set_aside_untrusted_marks`, sp_hoist in
  *  docker/lib/source-project.jq), so it is counted and listed as any component
  *  and hides nothing. Changes the parsed copy only. */
 export function setAsideUntrustedMarks(
@@ -418,69 +419,21 @@ export function setAsideUntrustedMarks(
   if (!names.length) return sbom;
   const isMark = (p: unknown) =>
     !!p && typeof p === "object" && names.includes((p as { name?: unknown }).name as string);
-  const marked = (c: RawComponent) =>
-    Array.isArray(c.properties) &&
-    c.properties.some((p) => isMark(p) && (p as { value?: unknown }).value === "true");
   const unmark = (c: RawComponent) => {
     if (Array.isArray(c.properties)) c.properties = c.properties.filter((p) => !isMark(p));
   };
   if (!Array.isArray(sbom.components)) return sbom;
-  // Each list is rebuilt once, without recursion, so a deep document is safe.
-  const stack: { items: unknown[]; owner: { components?: RawComponent[] } }[] = [
-    { items: sbom.components, owner: sbom },
-  ];
-  // What is lifted to the top of components[] is listed once by bom-ref, as
-  // what `sourcePackagesOf` lifts from any other holder (the server's
-  // `_set_aside_untrusted_marks`): a lifted component whose bom-ref the top
-  // level or an earlier lifted one carries is left out, and what it holds is
-  // still read.
-  const topSeen = new Set<string>();
-  for (const c of sbom.components)
-    if (c && typeof c === "object" && typeof c["bom-ref"] === "string") topSeen.add(c["bom-ref"]);
-  const liftedSet = new Set<unknown>();
+  // The marks are dropped at every depth, without recursion, so a deep
+  // document is safe. What a marked component holds stays where it is:
+  // `sourcePackagesOf` lists it after the component, once by bom-ref, as it
+  // lists what any other component holds (the server's
+  // `_set_aside_untrusted_marks`).
+  const stack: unknown[] = sbom.components.slice();
   while (stack.length) {
-    const { items, owner } = stack.pop()!;
-    const out: RawComponent[] = [];
-    // A reversed array popped from its end reads the list in order.
-    const pending: unknown[] = items.slice().reverse();
-    while (pending.length) {
-      const c = pending.pop() as RawComponent;
-      if (!c || typeof c !== "object") {
-        out.push(c);
-        continue;
-      }
-      if (owner === sbom && liftedSet.has(c) && typeof c["bom-ref"] === "string") {
-        if (topSeen.has(c["bom-ref"])) {
-          const below = listedBelow(c);
-          for (let k = below.length - 1; k >= 0; k--) {
-            liftedSet.add(below[k]);
-            pending.push(below[k]);
-          }
-          continue;
-        }
-        topSeen.add(c["bom-ref"]);
-      }
-      const nested = c.components;
-      if (marked(c) && Array.isArray(nested)) {
-        // Read as any component holding others: its files and uncollected
-        // data stay under it, the rest is listed after it (sp_hoist).
-        unmark(c);
-        const lifted = listedBelow(c);
-        const own = nested.filter((k) => !isNestedListed(k)).map(fileKeep);
-        if (own.length) c.components = own;
-        else delete c.components;
-        out.push(c);
-        for (let k = lifted.length - 1; k >= 0; k--) {
-          liftedSet.add(lifted[k]);
-          pending.push(lifted[k]);
-        }
-        continue;
-      }
-      unmark(c);
-      out.push(c);
-      if (Array.isArray(nested)) stack.push({ items: nested, owner: c });
-    }
-    owner.components = out;
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object") continue;
+    unmark(c);
+    if (Array.isArray(c.components)) for (const k of c.components) stack.push(k);
   }
   return sbom;
 }

@@ -1964,6 +1964,14 @@ def _nested_ai_components(roots):
     return found
 
 
+def _without_ref(comps, ref):
+    """comps without the components whose bom-ref is ref (all of them when ref
+    is not a bom-ref)."""
+    if not isinstance(ref, str):
+        return comps
+    return [c for c in comps if c.get("bom-ref") != ref]
+
+
 def _packages_with_nested_ai(data, comps):
     """_source_packages(comps) plus the nested models and datasets of the
     document that it does not already list (compared on the document's own
@@ -3125,10 +3133,10 @@ def _untrusted_marks(run_id):
 
 def _set_aside_untrusted_marks(data, names):
     """In a document read for a run, a component carrying a mark the run did
-    not write (`names`, _untrusted_marks) is not a part: the mark is dropped
-    and what is nested in it is listed after it (sp_is_unhonoured_project,
-    sp_is_unhonoured_layer_root, sp_is_unhonoured_scan_target and sp_hoist in
-    docker/lib/source-project.jq),
+    not write (`names`, _untrusted_marks) is not a part: the mark is dropped,
+    and it is read as any component holding others: what is nested in it is
+    listed after it (sp_is_unhonoured_project, sp_is_unhonoured_layer_root,
+    sp_is_unhonoured_scan_target and sp_hoist in docker/lib/source-project.jq),
     so it is counted, listed and checked as any component and hides nothing.
     When bomlens:scan-target is among them, the one artifact of the document
     in an image or firmware scan's shape (_structure_target_ref) is then
@@ -3140,63 +3148,22 @@ def _set_aside_untrusted_marks(data, names):
     structure_ref = _structure_target_ref(data) if "bomlens:scan-target" in names else None
     names = tuple(names) + (STRUCTURE_TARGET_PROP,)
 
-    def marked(c):
-        return any(p.get("name") in names and p.get("value") == "true"
-                   for p in _dicts(c.get("properties")))
-
     def unmark(c):
         props = c.get("properties")
         if isinstance(props, list):
             c["properties"] = [p for p in props
                                if not (isinstance(p, dict) and p.get("name") in names)]
 
-    # Each list is rebuilt once; a stack of (list, owner) keeps a deep document
-    # from reaching the recursion limit.
-    stack = [(data.get("components"), data)]
-    # What is lifted to the top of components[] is listed once by bom-ref, as
-    # what _source_packages lifts from any other holder (sp_dedupe_nested): a
-    # lifted component whose bom-ref the top level or an earlier lifted one
-    # carries is left out, and what it holds is still read. Deeper down, the
-    # holder the components land in lifts them again in _source_packages.
-    top_seen = {c["bom-ref"] for c in _dicts(data.get("components")) if isinstance(c.get("bom-ref"), str)}
-    lifted_ids = set()
+    # The marks are dropped at every depth, without recursion, so a deep
+    # document is safe. What a marked component holds stays where it is:
+    # _source_packages lists it after the component, once by bom-ref, as it
+    # lists what any other component holds (the unhonoured branch of sp_hoist
+    # is its plain branch), and _every_component reads it in document order.
+    stack = list(_dicts(data.get("components")))
     while stack:
-        items, owner = stack.pop()
-        out = []
-        pending = deque(items)
-        while pending:
-            c = pending.popleft()
-            if not isinstance(c, dict):
-                out.append(c)
-                continue
-            if owner is data and id(c) in lifted_ids and isinstance(c.get("bom-ref"), str):
-                if c["bom-ref"] in top_seen:
-                    below = _listed_below(c)
-                    lifted_ids.update(id(k) for k in below)
-                    pending.extendleft(reversed(below))
-                    continue
-                top_seen.add(c["bom-ref"])
-            nested = c.get("components")
-            if marked(c) and isinstance(nested, list):
-                # Read as any component holding others (_source_packages): its
-                # files and uncollected data stay under it, the rest is
-                # listed after it (sp_hoist).
-                unmark(c)
-                lifted = _listed_below(c)
-                own = [_file_keep(k) for k in nested if not _is_nested_listed(k)]
-                if own:
-                    c["components"] = own
-                else:
-                    del c["components"]
-                out.append(c)
-                lifted_ids.update(id(k) for k in lifted)
-                pending.extendleft(reversed(lifted))
-                continue
-            unmark(c)
-            out.append(c)
-            if isinstance(nested, list):
-                stack.append((nested, c))
-        owner["components"] = out
+        c = stack.pop()
+        unmark(c)
+        stack.extend(_dicts(c.get("components")))
     if structure_ref is not None:
         for c in _dicts(data.get("components")):
             if c.get("bom-ref") == structure_ref:
@@ -3849,7 +3816,11 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     if _root.get("type") == "machine-learning-model" or (
         _root.get("type") == "data" and _root_collected
     ):
-        comps = [_root] + comps
+        # One row per bom-ref, the root first (sp_every_with_root in
+        # docker/lib/source-project.jq, which the AI profile and the risk
+        # report count with): a top-level copy under the root's bom-ref is not
+        # listed again.
+        comps = [_root] + _without_ref(comps, _root.get("bom-ref"))
     # AI usage items (bomlens:ai:usage) are listed apart in aiUsage below, not
     # as components: every count, KPI and row here is about packages, and a
     # source scan that calls a hosted model must not read as an AI model scan.
@@ -5525,7 +5496,11 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # same rule as sbom_summary: every other root is the scanned project
         # itself, which is not one of its own components and stays out.
         if meta.get("type") == "machine-learning-model" and not _is_ai_usage(meta):
-            comps = [meta] + comps
+            # Root first, once by bom-ref, as sbom_summary lists it.
+            kept = _without_ref(comps, meta.get("bom-ref"))
+            comp_count -= sum(1 for c in comps if not _is_structure_target(c)) \
+                - sum(1 for c in kept if not _is_structure_target(c))
+            comps = [meta] + kept
             comp_count += 1
         # The OWASP AIBOM generator names the root metadata.component after its
         # job id (job-<timestamp>), which is meaningless in the Recent list. For
@@ -5825,12 +5800,15 @@ def _diag_sbom_facts(run_id):
     # project, and AI usage items are not components.
     if isinstance(data, dict):
         _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
-    comps = _source_packages(_as_dict(data).get("components"))
-    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_structure_target(c))
+    top = _dicts(_as_dict(data).get("components"))
     meta = _as_dict(data.get("metadata"))
-    if _as_dict(meta.get("component")).get("type") == "machine-learning-model" \
-            and not _is_ai_usage(meta.get("component")):
-        count += 1
+    root = _as_dict(meta.get("component"))
+    if root.get("type") == "machine-learning-model" and not _is_ai_usage(root):
+        # The root model first, once by bom-ref, as sbom_summary lists it.
+        comps = _source_packages([root] + _without_ref(top, root.get("bom-ref")))
+    else:
+        comps = _source_packages(top)
+    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_structure_target(c))
     steps = []
     for prop in _dicts(meta.get("properties")):
         v = prop.get("value")

@@ -595,9 +595,11 @@ describe("the projects of a source tree", () => {
       ],
     };
     setAsideUntrustedMarks(sbom, ["bomlens:scan-target"]);
+    // The mark is dropped and T stays where it is, holding what it held.
     const held = sbom.components![0].components!;
-    expect(held.map((c) => c.name)).toEqual(["T", "p"]);
-    expect(held[0].components!.map((c) => c.name)).toEqual(["tf"]);
+    expect(held.map((c) => c.name)).toEqual(["T"]);
+    expect(held[0].properties).toEqual([]);
+    expect(held[0].components!.map((c) => c.name)).toEqual(["tf", "p"]);
     // h, T and p, as validate-sbom.sh and the server list them.
     expect(parseSbomGraph(sbom).componentCount).toBe(3);
   });
@@ -968,8 +970,11 @@ describe("loadSbom", () => {
     for (const marks of ["untrusted", null]) {
       vi.stubGlobal("fetch", served(marks));
       const read = await loadSbom("s", "a_bom.json");
-      expect(read.components?.map((c) => c.name)).toEqual(["hal", "hidden"]);
+      // The mark is dropped; hal holds hidden as any component holds others.
+      expect(read.components?.map((c) => c.name)).toEqual(["hal"]);
+      expect(read.components?.[0].components?.map((c) => c.name)).toEqual(["hidden"]);
       expect(read.components?.[0].properties).toEqual([]);
+      expect(parseSbomGraph(read).componentCount).toBe(2);
     }
     vi.unstubAllGlobals();
   });
@@ -995,7 +1000,8 @@ describe("loadSbom", () => {
     for (const layer of ["untrusted", null]) {
       vi.stubGlobal("fetch", serve(layer));
       const read = await loadSbom("s", "a_bom.json");
-      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "lodash"]);
+      expect(read.components?.[0].properties).toEqual([]);
       expect(parseSbomGraph(read).componentCount).toBe(3);
     }
     vi.unstubAllGlobals();
@@ -1023,7 +1029,7 @@ describe("loadSbom", () => {
     for (const target of ["untrusted", null]) {
       vi.stubGlobal("fetch", serve(target));
       const read = await loadSbom("s", "a_bom.json");
-      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "hidden3", "lodash"]);
+      expect(read.components?.map((c) => c.name)).toEqual(["evilapp", "lodash"]);
       expect(read.components?.[0].properties).toEqual([]);
       expect(parseSbomGraph(read).componentCount).toBe(3);
     }
