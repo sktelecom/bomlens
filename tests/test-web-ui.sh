@@ -27,6 +27,10 @@ command -v curl >/dev/null 2>&1 || { echo "[ERROR] curl required"; exit 1; }
 
 WORK="$(mktemp -d)"
 OUT="$WORK/out"; mkdir -p "$OUT"
+# Every server here runs as on a host, wherever the tests run (in a CI
+# container too): only the section that tests the container case sets its own
+# marker. SBOM_CONTAINER_MARKERS replaces the whole in-container check.
+export SBOM_CONTAINER_MARKERS="$WORK/no-such-container-marker"
 SRV_PID=""
 cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; rm -rf "$WORK"; }
 trap cleanup EXIT
@@ -813,7 +817,8 @@ assert not any(a.startswith("CVE_BIN_TOOL_") for a in captured["args"]), capture
 
 # AI usage scenario (usage= -> AI_USAGE_CONTEXT): forwarded to the AIBOM sibling
 # only as one of the fixed allowlist literals; an out-of-allowlist value is
-# dropped (never smuggled into the argv), and FIRMWARE never carries it.
+# dropped (never smuggled into the argv), and FIRMWARE never carries it (the
+# AI modes, ANALYZE and SOURCE do, tested with the isolated scans below).
 captured.clear()
 rc = server.run_sibling_scan(
     "ghcr.io/sktelecom/bomlens-aibom:1.5.0", "AIBOM", run_out,
@@ -1175,6 +1180,555 @@ else
     fail "sibling dispatch guard failed (see assertion above)"
 fi
 
+echo "== scans of handed-in input run in a sibling without the socket (isolated_scan_sibling) =="
+# While the web UI container holds the engine socket, the root file system,
+# binary, received SBOM, firmware, AI model and model file scans run in a
+# sibling: from this container's own image (never pulled, works offline) unless
+# the mode needs the firmware or AIBOM image, with /dev/null over the socket
+# path and Trivy's database kept in one place across siblings.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK" <<'PY'
+import os, stat, sys, tempfile
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+work = sys.argv[2]
+real_mounted_here, real_trivy_db_mounted = server._mounted_here, server._trivy_db_mounted
+real_container_mounts = server._container_mounts
+
+# engine_socket_held: an engine to reach (the socket, or DOCKER_HOST with any
+# scheme) and a container. The docker CLI is the caller's check (it stops the
+# scan without it). SBOM_CONTAINER_MARKERS, set for this whole file, replaces
+# the /proc reading, so a host and a CI container answer the same.
+assert server._CONTAINER_MARKERS_SET and not server.in_container()
+marker = os.path.join(work, "iso-marker")
+open(marker, "w").close()
+real_docker_capable = server.docker_capable
+server.docker_capable = lambda: True
+server._CONTAINER_MARKERS = (marker,)
+assert server.in_container() and server.engine_socket_held()
+server._CONTAINER_MARKERS = (os.path.join(work, "no-such-marker"),)
+assert not server.engine_socket_held(), "outside a container the scan stays in process"
+server._CONTAINER_MARKERS = (marker,)
+server.docker_capable = lambda: False
+os.environ.pop("DOCKER_HOST", None)
+assert not server.engine_socket_held()
+for host in ("tcp://10.0.0.5:2375", "ssh://u@h", "unix:///run/podman/podman.sock", "npipe:////./pipe/x"):
+    os.environ["DOCKER_HOST"] = host
+    assert server.engine_reachable() and server.engine_socket_held(), host
+os.environ["DOCKER_HOST"] = "  "
+assert not server.engine_reachable()
+os.environ.pop("DOCKER_HOST")
+server.docker_capable = real_docker_capable
+
+# _own_image_ref reads .Image of this container: Docker's sha256:<hex> and
+# Podman's bare hex are taken; anything else, or a failing inspect, is None.
+fake = tempfile.mkdtemp(dir=work)
+with open(os.path.join(fake, "docker"), "w") as fh:
+    fh.write('#!/bin/sh\necho "$*" >> "%s/calls"\nprintf "%%s\\n" "$FAKE_IMAGE_OUT"\nexit "${FAKE_IMAGE_RC:-0}"\n' % fake)
+os.chmod(os.path.join(fake, "docker"), 0o755)
+os.environ["PATH"] = fake + os.pathsep + os.environ["PATH"]
+server._self_container_id = lambda: "selfcid000000"
+hexid = "ab" * 32
+for out, rc, want in (("sha256:" + hexid, "0", "sha256:" + hexid), (hexid, "0", hexid),
+                      ("sha256:" + hexid, "1", None), ("--privileged", "0", None),
+                      ("sha256:%s x" % hexid, "0", None)):
+    del server._own_image_cache[:]
+    os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = out, rc
+    assert server._own_image_ref() == want, (out, rc, server._own_image_ref())
+assert "inspect -f {{.Image}} selfcid000000" in open(os.path.join(fake, "calls")).read()
+# Read once: the image of a running container does not change.
+del server._own_image_cache[:]
+os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = "sha256:" + hexid, "0"
+assert server._own_image_ref() == "sha256:" + hexid
+os.environ["FAKE_IMAGE_OUT"] = "sha256:" + "cd" * 32
+assert server._own_image_ref() == "sha256:" + hexid
+
+# isolated_scan_sibling: own image and the mode's own input.
+own = "sha256:" + hexid
+server._own_image_ref = lambda: own
+server.firmware_capable = lambda: True
+server.aibom_capable = lambda: True
+up = server.UPLOAD_DIR + "/tok/in.bin"
+cases = {
+    "ROOTFS": ({"TARGET_DIR": "/scan/root"}, {"target_dir": "/scan/root"}),
+    "BINARY": ({"TARGET_FILE": up}, {"upload_file": up}),
+    "MODELFILE": ({"TARGET_FILE": up}, {"upload_file": up}),
+    "FIRMWARE": ({"TARGET_FILE": up}, {"upload_file": up}),
+    "ANALYZE": ({"ANALYZE_SBOM": up}, {"upload_file": up}),
+    "AIBOM": ({"MODEL_ID": "openai/clip"}, {"model_id": "openai/clip"}),
+}
+for mode, (env, extra) in cases.items():
+    sib, why = server.isolated_scan_sibling(mode, env)
+    assert why is None and sib == dict({"image": own, "own_image": True}, **extra), (mode, sib, why)
+sib, _ = server.isolated_scan_sibling("ANALYZE", {"YOCTO_BUILD_DIR": "/scan/poky"})
+assert sib == {"image": own, "own_image": True, "yocto_build_dir": "/scan/poky"}, sib
+# Without the tools in this image: the dedicated image, pulled as before.
+server.firmware_capable = lambda: False
+server.aibom_capable = lambda: False
+sib, _ = server.isolated_scan_sibling("FIRMWARE", {"TARGET_FILE": up})
+assert sib == {"image": server.FIRMWARE_IMAGE, "own_image": False, "upload_file": up}, sib
+sib, _ = server.isolated_scan_sibling("AIBOM", {"MODEL_ID": "o/m"})
+assert sib == {"image": server.AIBOM_IMAGE, "own_image": False, "model_id": "o/m"}, sib
+# The own image cannot be read: no sibling, a reason, and no fallback to here.
+server._own_image_ref = lambda: None
+sib, why = server.isolated_scan_sibling("ROOTFS", {"TARGET_DIR": "/scan/root"})
+assert sib is None and "docker inspect" in why and "rootfs" in why, (sib, why)
+assert "DOCKER_HOST" not in why, why
+os.environ["DOCKER_HOST"] = "tcp://10.0.0.5:2375"
+sib, why = server.isolated_scan_sibling("BINARY", {"TARGET_FILE": "/x"})
+assert sib is None and "DOCKER_HOST" in why and "does not hold this container" in why, why
+del os.environ["DOCKER_HOST"]
+assert set(server._ISOLATED_MODES) == {"ROOTFS", "BINARY", "ANALYZE", "FIRMWARE", "AIBOM", "MODELFILE", "AIDECLARE", "DATASET"}
+assert not set(server._ISOLATED_MODES) & set(server._SIBLING_ENGINE_MODES)
+assert set(server._ISOLATED_MODES) <= set(server._SIBLING_MODES)
+
+# run_sibling_scan with the own image: never pulled or refreshed, and refused
+# when the engine does not have it.
+captured, pulls, refreshes, wanted = {}, [], [], []
+def fake_stream(args, on_log, on_progress=None, cancel=None, container=None, env=None,
+                on_deepcve_progress=None):
+    captured["args"] = args
+    return 0
+server._stream_cmd = fake_stream
+server._pull_image = lambda image, *a, **k: pulls.append(image)
+server.refresh_sibling_image_quietly = lambda image, *a, **k: refreshes.append(image)
+def fake_mounts(cid, want, why=None):
+    wanted.append(list(want))
+    return []
+server._sibling_scan_mounts = fake_mounts
+server._mounted_here = lambda path: False
+present = {own: True}
+server._sibling_image_present = lambda image: present.get(image, False)
+run_out = server.OUTPUT_DIR + "/iso_1"
+upfile = os.path.join(server.UPLOAD_DIR, "isotok", "model.gguf")
+os.makedirs(os.path.dirname(upfile), exist_ok=True)
+open(upfile, "w").close()
+rc = server.run_sibling_scan(own, "MODELFILE", run_out, lambda ln: None, upload_file=upfile,
+                             own_image=True, extra_env={"PROJECT_NAME": "p", "PROJECT_VERSION": "1"})
+a = captured["args"]
+assert rc == 0 and pulls == [] and refreshes == [], (rc, pulls, refreshes)
+assert "MODE=MODELFILE" in a and ("TARGET_FILE=%s" % upfile) in a, a
+assert a[a.index("type=bind,source=/dev/null,target=/var/run/docker.sock") - 1] == "--mount", a
+assert "/var/run/docker.sock:/var/run/docker.sock" not in a, a
+assert a[-1] == own, a
+assert wanted[-1] == [(run_out, False), (os.path.dirname(upfile), True)], wanted[-1]
+captured.clear()
+present.clear()
+logs = []
+rc = server.run_sibling_scan(own, "BINARY", run_out, logs.append, upload_file=upfile, own_image=True)
+assert rc == -1 and "args" not in captured and pulls == [], (rc, captured, pulls)
+assert any("own image" in ln for ln in logs), logs
+present[own] = True
+
+# Trivy's cache: this container's (TRIVY_CACHE_DIR, mount carried with the
+# others) by name; otherwise one named volume shared by the siblings; nothing
+# when a mount already sits at /trivy-cache.
+vol = "type=volume,source=bomlens-trivy-cache,target=/trivy-cache"
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True,
+                        extra_env={"TRIVY_CACHE_DIR": "/trivy-cache", "TRIVY_CACHE_BACKEND": "memory"})
+a = captured["args"]
+assert vol not in a and not any(x.startswith("TRIVY_CACHE_DIR=") for x in a), a
+assert any(a[i] == "-e" and a[i + 1] == "TRIVY_CACHE_DIR" for i in range(len(a) - 1)), a
+assert any(a[i] == "-e" and a[i + 1] == "TRIVY_CACHE_BACKEND" for i in range(len(a) - 1)), a
+os.environ.pop("TRIVY_CACHE_DIR", None)
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+a = captured["args"]
+assert a[a.index(vol) - 1] == "--mount" and "TRIVY_CACHE_DIR=/trivy-cache" in a, a
+assert a.index(vol) < a.index(own), a
+server._mounted_here = lambda path: path == "/trivy-cache"
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+a = captured["args"]
+assert vol not in a and a[a.index("TRIVY_CACHE_DIR=/trivy-cache") - 1] == "-e", a
+server._mounted_here = lambda path: False
+# A database mounted at Trivy's own cache path (or /trivy-db) is used as it is.
+server._trivy_db_mounted = lambda: True
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+a = captured["args"]
+assert vol not in a and not any("TRIVY_CACHE_DIR" in x for x in a), a
+server._trivy_db_mounted = lambda: False
+
+# A Yocto build directory with no SBOM: read in place, read-only, ANALYZE
+# only and only inside a scan root, with its staged declaration file.
+ydir = os.path.join(work, "iso-poky")
+os.makedirs(ydir, exist_ok=True)
+server.ALLOWED_SCAN_ROOTS.append(ydir)
+os.makedirs(run_out, exist_ok=True)
+staged = os.path.join(run_out, server.DECLARED_COPY_NAME)
+open(staged, "w").write("{}")
+captured.clear()
+rc = server.run_sibling_scan(own, "ANALYZE", run_out, lambda ln: None, yocto_build_dir=ydir, own_image=True,
+                             extra_env={"DECLARED_COMPONENTS_FILES": staged})
+a = captured["args"]
+assert rc == 0 and ("YOCTO_BUILD_DIR=%s" % ydir) in a, a
+assert not any(x.startswith("ANALYZE_SBOM=") for x in a), a
+assert ("DECLARED_COMPONENTS_FILES=%s" % staged) in a, a
+assert wanted[-1] == [(run_out, False), (ydir, True)], wanted[-1]
+captured.clear()
+assert server.run_sibling_scan(own, "ROOTFS", run_out, lambda ln: None, yocto_build_dir=ydir,
+                               own_image=True) == -1 and "args" not in captured
+server.ALLOWED_SCAN_ROOTS.remove(ydir)
+assert server.run_sibling_scan(own, "ANALYZE", run_out, lambda ln: None, yocto_build_dir=ydir,
+                               own_image=True) == -1 and "args" not in captured
+
+# The opt-in weight check of an AI model scan reaches the sibling.
+captured.clear()
+server.run_sibling_scan(own, "AIBOM", run_out, lambda ln: None, model_id="o/m", own_image=True,
+                        extra_env={"VERIFY_MODEL_WEIGHTS": "true"})
+assert "VERIFY_MODEL_WEIGHTS=true" in captured["args"], captured["args"]
+captured.clear()
+server.run_sibling_scan(own, "AIBOM", run_out, lambda ln: None, model_id="o/m", own_image=True,
+                        extra_env={"VERIFY_MODEL_WEIGHTS": "yes;id"})
+assert not any("VERIFY_MODEL_WEIGHTS" in x for x in captured["args"]), captured["args"]
+
+# The usage scenario reaches every sibling that may assess AI risk, from the
+# allowlist only.
+for mode, kw in (("AIBOM", {"model_id": "o/m"}), ("MODELFILE", {"upload_file": upfile}),
+                 ("ANALYZE", {"upload_file": upfile}), ("DATASET", {"dataset_ref": "hf:o/d"})):
+    captured.clear()
+    server.run_sibling_scan(own, mode, run_out, lambda ln: None, own_image=True,
+                            extra_env={"AI_USAGE_CONTEXT": "product"}, **kw)
+    assert "AI_USAGE_CONTEXT=product" in captured["args"], (mode, captured["args"])
+    captured.clear()
+    server.run_sibling_scan(own, mode, run_out, lambda ln: None, own_image=True,
+                            extra_env={"AI_USAGE_CONTEXT": "x;id"}, **kw)
+    assert not any("AI_USAGE_CONTEXT" in x for x in captured["args"]), (mode, captured["args"])
+
+# A declaration is read in place as AI_DECLARATION_FILE; a dataset reference is
+# passed after the handler's charset check again, and the hub credential by name.
+os.environ["HF_TOKEN"] = "hf-secret-value"
+captured.clear()
+rc = server.run_sibling_scan(own, "AIDECLARE", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+a = captured["args"]
+assert rc == 0 and ("AI_DECLARATION_FILE=%s" % upfile) in a and not any(x.startswith("TARGET_FILE=") for x in a), a
+assert wanted[-1] == [(run_out, False), (os.path.dirname(upfile), True)], wanted[-1]
+assert "HF_TOKEN" in a and "hf-secret-value" not in " ".join(a), a
+captured.clear()
+rc = server.run_sibling_scan(own, "DATASET", run_out, lambda ln: None, dataset_ref="https://figshare.com/x/1", own_image=True)
+a = captured["args"]
+assert rc == 0 and "DATASET_REF=https://figshare.com/x/1" in a and "HF_TOKEN" in a, a
+assert wanted[-1] == [(run_out, False)], wanted[-1]
+for bad, mode in (("-x", "DATASET"), ("a b", "DATASET"), ("a;id", "DATASET"), ("hf:o/d", "ANALYZE")):
+    captured.clear()
+    assert server.run_sibling_scan(own, mode, run_out, lambda ln: None, dataset_ref=bad,
+                                   own_image=True) == -1 and "args" not in captured, bad
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+assert "HF_TOKEN" not in captured["args"], captured["args"]
+del os.environ["HF_TOKEN"]
+server._own_image_ref = lambda: own
+sib, _ = server.isolated_scan_sibling("AIDECLARE", {"AI_DECLARATION_FILE": upfile})
+assert sib == {"image": own, "own_image": True, "upload_file": upfile}, sib
+sib, _ = server.isolated_scan_sibling("DATASET", {"DATASET_REF": "hf:o/d"})
+assert sib == {"image": own, "own_image": True, "dataset_ref": "hf:o/d"}, sib
+
+# Operator settings the in-process run inherited reach the sibling by name:
+# the allowlisted prefixes and names, never a test fixture, never the CA
+# variables extra-ca.sh derives here, and not twice what is already set.
+opset = {"ENRICH_EOL": "false", "FW_UNPACK_TIMEOUT": "5", "UNPACK_MAX_KB": "9", "SOURCE_TREE_MAX": "7",
+         "LICENSE_REGISTRY_API": "https://r.example", "LICENSE_REGISTRY_FIXTURE_DIR": "/fx",
+         "CVE_BIN_TOOL_MODE": "offline", "AIBOM_VERIFY_MAX_FILES": "3", "SBOM_SIZE_CAP_BYTES": "99",
+         "SIGN_SBOM": "true", "COSIGN_PASSWORD": "cosign-secret", "ENRICH_MALICIOUS": "false",
+         "SSL_CERT_FILE": "/tmp/derived.pem", "REQUESTS_CA_BUNDLE": "/tmp/derived.pem"}
+os.environ.update(opset)
+try:
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    a = captured["args"]
+    named = [a[i + 1] for i in range(len(a) - 1) if a[i] == "-e"]
+    for k in ("ENRICH_EOL", "FW_UNPACK_TIMEOUT", "UNPACK_MAX_KB", "SOURCE_TREE_MAX", "LICENSE_REGISTRY_API",
+              "CVE_BIN_TOOL_MODE", "AIBOM_VERIFY_MAX_FILES", "SBOM_SIZE_CAP_BYTES", "SIGN_SBOM"):
+        assert k in named, (k, named)
+    # The signing password goes only with a key (none is set here).
+    for k in ("LICENSE_REGISTRY_FIXTURE_DIR", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "ENRICH_MALICIOUS",
+              "COSIGN_PASSWORD"):
+        assert k not in named, (k, named)
+    assert "ENRICH_MALICIOUS=false" in named, named
+    assert "cosign-secret" not in " ".join(a), a
+finally:
+    for k in opset:
+        os.environ.pop(k, None)
+# Signing: the key reaches a sibling only when SIGN_SBOM=true. A key file in a
+# user folder is bound alone, read-only (never its folder); one on another
+# mount comes with it; a KMS reference goes by name; a linked key leaves the
+# SBOM unsigned with a warning and the scan still runs.
+keydir = os.path.join(server.OUTPUT_DIR, "keys")
+os.makedirs(keydir, exist_ok=True)
+key = os.path.join(keydir, "cosign.key")
+open(key, "w").close()
+os.symlink(key, os.path.join(keydir, "link.key"))
+otherdir = os.path.join(work, "keys-mount")
+os.makedirs(otherdir, exist_ok=True)
+open(os.path.join(otherdir, "k.key"), "w").close()
+server._container_mounts = lambda cid: [("bind", "", "/h/out", server.OUTPUT_DIR, True),
+                                        ("bind", "", "/h/keys", otherdir, False)]
+keyspec = server._mount_spec("bind", "/h/out/keys/cosign.key", key, True)
+os.environ.update({"COSIGN_KEY": key, "COSIGN_PASSWORD": "cosign-secret"})
+try:
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    a = captured["args"]
+    assert "COSIGN_KEY" not in a and "COSIGN_PASSWORD" not in a and keyspec not in a, a
+    assert len(wanted[-1]) == 2, wanted[-1]
+    os.environ["SIGN_SBOM"] = "true"
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    a = captured["args"]
+    assert a[a.index(keyspec) - 1] == "--mount" and a.index(keyspec) < a.index(own), a
+    assert "COSIGN_KEY" in a and "COSIGN_PASSWORD" in a and "cosign-secret" not in " ".join(a), a
+    assert len(wanted[-1]) == 2 and (keydir, True) not in wanted[-1], wanted[-1]
+    assert not any('"target=%s"' % keydir in x for x in a), a
+    for bad in (os.path.join(keydir, "link.key"), os.path.join(keydir, "missing.key"),
+                os.path.join(keydir, "..", "keys", "cosign.key")):
+        os.environ["COSIGN_KEY"] = bad
+        captured.clear()
+        logs = []
+        rc = server.run_sibling_scan(own, "BINARY", run_out, logs.append, upload_file=upfile, own_image=True)
+        a = captured["args"]
+        assert rc == 0 and "COSIGN_KEY" not in a and "COSIGN_PASSWORD" not in a, (bad, a)
+        assert any(ln.startswith("[WARN] COSIGN_KEY") and "not signed" in ln for ln in logs), (bad, logs)
+    os.environ["COSIGN_KEY"] = os.path.join(otherdir, "k.key")
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    a = captured["args"]
+    assert "COSIGN_KEY" in a and not any("k.key" in x for x in a), a
+    os.environ["COSIGN_KEY"] = "awskms:///alias/x"
+    captured.clear()
+    server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+    assert "COSIGN_KEY" in captured["args"] and len(wanted[-1]) == 2, (wanted[-1], captured["args"])
+finally:
+    for k in ("COSIGN_KEY", "COSIGN_PASSWORD", "SIGN_SBOM"):
+        os.environ.pop(k, None)
+    server._container_mounts = real_container_mounts
+
+# in_container beyond the marker files: a Kubernetes pod, /etc/hostname or
+# /etc/hosts from a runtime's per-container folder, a docker/containerd/
+# kubepods/libpod cgroup. A host's own view of those folders, and an LXC
+# cgroup alone (a server run straight in an LXC guest), are a host run.
+fx = os.path.join(work, "proc-fx")
+os.makedirs(fx, exist_ok=True)
+server._CONTAINER_MARKERS_SET = False
+server._CONTAINER_MARKERS = (os.path.join(fx, "no-marker"),)
+server._K8S_SECRETS_DIR = os.path.join(fx, "no-k8s")
+os.environ.pop("KUBERNETES_SERVICE_HOST", None)
+H = "a" * 64
+def mi(*lines):
+    path = os.path.join(fx, "mountinfo")
+    open(path, "w").write("".join(l + "\n" for l in lines))
+    server._PROC_MOUNTINFO = path
+def cg(text):
+    path = os.path.join(fx, "cgroup")
+    open(path, "w").write(text)
+    server._PROC1_CGROUP = path
+host_mi = ("30 1 8:1 / / rw - ext4 /dev/sda1 rw",
+           "50 30 0:45 / /var/lib/docker/containers/%s/mounts/shm rw - tmpfs shm rw" % H,
+           "51 30 8:1 /var/lib/kubelet/pods/0e3c1f2a-1b2c-4d5e-8f90-123456789abc/etc-hosts /var/lib/x rw - ext4 /dev/sda1 rw")
+mi(*host_mi)
+cg("0::/init.scope\n")
+assert not server.in_container(), "a host is not a container"
+cg("0::/lxc/guest1\n")
+assert not server.in_container(), "an LXC cgroup alone is a host run"
+for root in ("/var/lib/docker/containers/%s/hostname" % H,
+             "/var/lib/containers/storage/overlay-containers/%s/userdata/hostname" % H,
+             "/run/containerd/io.containerd.grpc.v1.cri/sandboxes/%s/hostname" % H):
+    mi(*(host_mi + ("60 30 8:1 %s /etc/hostname rw - ext4 /dev/sda1 rw" % root,)))
+    assert server.in_container(), root
+mi(*(host_mi + ("61 30 8:1 /var/lib/kubelet/pods/0e3c1f2a-1b2c-4d5e-8f90-123456789abc/etc-hosts /etc/hosts rw - ext4 /dev/sda1 rw",)))
+assert server.in_container()
+mi(*host_mi)
+for text in ("0::/system.slice/docker-%s.scope\n" % H, "0::/kubepods/besteffort/pod1\n",
+             "0::/machine.slice/libpod-%s.scope\n" % H):
+    cg(text)
+    assert server.in_container(), text
+cg("0::/init.scope\n")
+os.environ["KUBERNETES_SERVICE_HOST"] = "10.96.0.1"
+assert server.in_container()
+del os.environ["KUBERNETES_SERVICE_HOST"]
+os.makedirs(server._K8S_SECRETS_DIR)
+assert server.in_container()
+os.rmdir(server._K8S_SECRETS_DIR)
+assert not server.in_container()
+
+# A tmpfs at /trivy-cache, /trivy-db or Trivy's cache path is not a cache a
+# sibling gets: the volume is attached instead.
+server._mounted_here, server._trivy_db_mounted = real_mounted_here, real_trivy_db_mounted
+os.environ.pop("TRIVY_CACHE_DIR", None)
+os.environ.pop("XDG_CACHE_HOME", None)
+home = os.environ.get("HOME") or "/root"
+for fstype, carried in (("tmpfs", False), ("ext4", True)):
+    for point in ("/trivy-db", os.path.join(home, ".cache", "trivy")):
+        mi(host_mi[0], "70 30 0:50 / %s rw - %s x rw" % (point, fstype))
+        assert server._trivy_db_mounted() is carried, (point, fstype)
+    mi(host_mi[0], "70 30 0:50 / /trivy-cache rw - %s x rw" % fstype)
+    assert server._mounted_here("/trivy-cache") is carried, fstype
+mi(host_mi[0], "70 30 0:50 / /trivy-cache rw - tmpfs x rw", "71 30 0:51 / /trivy-db rw - tmpfs x rw")
+captured.clear()
+server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
+assert vol in captured["args"] and "TRIVY_CACHE_DIR=/trivy-cache" in captured["args"], captured["args"]
+PY
+then
+    pass "handed-in input scans route to a socketless sibling of the UI's own image (no pull, shared Trivy cache, Yocto manifests)"
+else
+    fail "isolated scan routing failed (see assertion above)"
+fi
+
+echo "== a scan of handed-in input runs in a sibling while the UI holds the socket (end to end) =="
+# A real server with a fake docker on PATH, a stand-in socket and a container
+# marker. When the own image cannot be read the scan stops with the reason and
+# nothing is started. Then each handed-in input (root file system, received
+# SBOM, binary, model file, a packaged installer, a Yocto build directory with
+# an SPDX document and one with manifests only, a dataset) starts a sibling
+# with /dev/null over the socket path, from the UI's own image (the installer
+# from the firmware image, as this image has no unpacker), with its own input,
+# and the in-process scanner is never run.
+ISO="$WORK/iso"; mkdir -p "$ISO/bin" "$ISO/out" "$ISO/root/rootfs/etc" \
+    "$ISO/root/poky/conf" "$ISO/root/poky/tmp/deploy/images/qemux86-64" \
+    "$ISO/root/poky2/conf" "$ISO/root/poky2/tmp/deploy/images/qemux86-64"
+echo 'ID=debian' > "$ISO/root/rootfs/etc/os-release"
+echo 'BBLAYERS = "x"' > "$ISO/root/poky/conf/bblayers.conf"
+cp "$ISO/root/poky/conf/bblayers.conf" "$ISO/root/poky2/conf/bblayers.conf"
+printf '%s' '{"@context":"https://spdx.org/rdf/3.0.1/spdx-context.jsonld","@graph":[{"type":"Tool","name":"bitbake"}]}' \
+    > "$ISO/root/poky/tmp/deploy/images/qemux86-64/core-image-minimal.rootfs.spdx.json"
+echo 'busybox core2_64 1.36.1' > "$ISO/root/poky2/tmp/deploy/images/qemux86-64/core-image-minimal.manifest"
+: > "$ISO/sock"; : > "$ISO/marker"
+cat > "$ISO/bin/docker" <<'STUB'
+#!/bin/bash
+echo "docker $*" >> "$ISO_DIR/docker.log"
+case "$1 $2 $3" in
+  "inspect -f {{.Image}}")
+    [ -f "$ISO_DIR/no-image" ] && exit 1
+    echo "sha256:$(printf 'e%.0s' $(seq 64))"; exit 0 ;;
+  "inspect -f "*)
+    printf 'bind\t\t%s\t%s\ttrue\n' "$ISO_DIR/out" "$ISO_DIR/out"
+    printf 'bind\t\t%s\t%s\tfalse\n' "$ISO_DIR/root" "$ISO_DIR/root"
+    exit 0 ;;
+esac
+exit 0
+STUB
+chmod +x "$ISO/bin/docker"
+cat > "$ISO/bin/run-scan" <<'STUB'
+#!/bin/sh
+echo "in-process $MODE DOCKER_HOST=${DOCKER_HOST:-}" >> "$ISO_DIR/inproc.log"
+STUB
+chmod +x "$ISO/bin/run-scan"
+printf 'GGUF\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/m.gguf"
+printf 'PK\005\006\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/lib.jar"
+printf 'MZ installer' > "$ISO/setup.exe"
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$ISO/in.cdx.json"
+ISO_PORT=$((PORT + 21)); ISO_BASE="http://127.0.0.1:${ISO_PORT}"
+ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out" UI_PORT="$ISO_PORT" \
+    SBOM_UI_SCAN_ROOTS="$ISO/root|/host/root" SBOM_RUN_SCAN="$ISO/bin/run-scan" \
+    SBOM_DOCKER_SOCK="$ISO/sock" SBOM_CONTAINER_MARKERS="$ISO/marker" HOSTNAME=isoselfcid \
+    python3 "$SERVER" > "$WORK/server-iso.log" 2>&1 &
+ISO_PID=$!
+disown "$ISO_PID" 2>/dev/null || true
+iso_wait() {
+    local _
+    for _ in $(seq 1 30); do
+        curl -fsS "$1/capabilities" >/dev/null 2>&1 && return 0
+        sleep 0.3
+    done
+    return 1
+}
+iso_sse() { curl -sN --max-time 30 --get "$@"; }
+# iso_scan <base> <out-name> <query pairs...>
+iso_scan() {
+    local base="$1" name="$2"; shift 2
+    local args=() kv
+    for kv in "$@"; do args+=(--data-urlencode "$kv"); done
+    iso_sse "${args[@]}" "$base/scan-stream" > "$ISO/$name.sse"
+}
+iso_up() {
+    curl -fsS -F "kind=$1" -F "file=@$2" "$ISO_BASE/upload?kind=$1" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))"
+}
+iso_ready=0
+if iso_wait "$ISO_BASE"; then
+    iso_ready=1
+    # First, while the own image cannot be read (it is kept once read).
+    : > "$ISO/no-image"
+    iso_scan "$ISO_BASE" noimage project=isox version=1.0 source=rootfs-dir "target=$ISO/root/rootfs"
+    rm -f "$ISO/no-image"
+    iso_scan "$ISO_BASE" rootfs project=isor version=1.0 source=rootfs-dir "target=$ISO/root/rootfs"
+    iso_scan "$ISO_BASE" analyze project=isoa version=1.0 source=sbom-upload "token=$(iso_up sbom "$ISO/in.cdx.json")"
+    iso_scan "$ISO_BASE" binary project=isob version=1.0 source=package-upload "token=$(iso_up package "$ISO/lib.jar")"
+    iso_scan "$ISO_BASE" modelfile project=isom version=1.0 source=model-upload "token=$(iso_up model "$ISO/m.gguf")" usage=product
+    iso_scan "$ISO_BASE" firmware project=isof version=1.0 source=package-upload "token=$(iso_up package "$ISO/setup.exe")"
+    iso_scan "$ISO_BASE" yocto project=isoy version=1.0 source=rootfs-dir "target=$ISO/root/poky"
+    iso_scan "$ISO_BASE" yoctoman project=isoym version=1.0 source=rootfs-dir "target=$ISO/root/poky2"
+    iso_scan "$ISO_BASE" dataset project=isod version=1.0 source=ai-model "target=https://figshare.com/articles/dataset/x/123"
+fi
+kill "$ISO_PID" 2>/dev/null
+# The same container case with an engine named by DOCKER_HOST but no docker
+# command: the scan stops instead of running here. Outside a container (marker
+# gone) it runs here, without the engine variables.
+NOD="$ISO/nodocker"; mkdir -p "$NOD"
+ln -s "$(command -v python3)" "$NOD/python3"
+ISO2_PORT=$((PORT + 22)); ISO2_BASE="http://127.0.0.1:${ISO2_PORT}"
+ISO_DIR="$ISO" PATH="$NOD" SBOM_OUTPUT_DIR="$ISO/out2" UI_PORT="$ISO2_PORT" \
+    SBOM_UI_SCAN_ROOTS="$ISO/root|/host/root" SBOM_RUN_SCAN="$ISO/bin/run-scan" \
+    SBOM_DOCKER_SOCK="$ISO/no-such.sock" SBOM_CONTAINER_MARKERS="$ISO/marker2" \
+    DOCKER_HOST=tcp://127.0.0.1:1 DOCKER_TLS_VERIFY=1 \
+    "$NOD/python3" "$SERVER" > "$WORK/server-iso2.log" 2>&1 &
+ISO2_PID=$!
+disown "$ISO2_PID" 2>/dev/null || true
+if iso_wait "$ISO2_BASE"; then
+    iso_scan "$ISO2_BASE" hostrun project=isoh version=1.0 source=rootfs-dir "target=$ISO/root/rootfs"
+    : > "$ISO/marker2"
+    iso_scan "$ISO2_BASE" nocli project=ison version=1.0 source=rootfs-dir "target=$ISO/root/rootfs"
+else
+    iso_ready=0
+fi
+kill "$ISO2_PID" 2>/dev/null
+if [ "$iso_ready" = 1 ] && ISO_DIR="$ISO" python3 - <<'PY'
+import os
+d = os.environ["ISO_DIR"]
+log = open(os.path.join(d, "docker.log")).read().splitlines()
+runs = [ln for ln in log if ln.startswith("docker run ")]
+own = "sha256:" + "e" * 64
+fw = "ghcr.io/sktelecom/bomlens-firmware:latest"
+up = "%s/out/.uploads/" % d
+want = [("ROOTFS", own, "TARGET_DIR=%s/root/rootfs " % d),
+        ("ANALYZE", own, "ANALYZE_SBOM=" + up),
+        ("BINARY", own, "TARGET_FILE=" + up),
+        ("MODELFILE", own, "TARGET_FILE=" + up),
+        ("FIRMWARE", fw, "TARGET_FILE=" + up),
+        ("ANALYZE", own, "ANALYZE_SBOM=%s/root/poky/tmp/deploy/images/qemux86-64/core-image-minimal.rootfs.spdx.json " % d),
+        ("ANALYZE", own, "YOCTO_BUILD_DIR=%s/root/poky2 " % d),
+        ("DATASET", own, "DATASET_REF=https://figshare.com/articles/dataset/x/123 ")]
+assert len(runs) == len(want), "\n".join(runs)
+for ln, (mode, image, inp) in zip(runs, want):
+    assert " -e MODE=%s " % mode in ln, (mode, ln)
+    assert "--mount type=bind,source=/dev/null,target=/var/run/docker.sock" in ln, ln
+    assert "/var/run/docker.sock:/var/run/docker.sock" not in ln, ln
+    assert ln.endswith(" " + image), (mode, ln)
+    assert inp in ln, (mode, inp, ln)
+assert "YOCTO_FROM_BUILD=true" in runs[5] and "ANALYZE_SBOM" not in runs[6], runs[5:7]
+assert "AI_USAGE_CONTEXT=product" in runs[3], runs[3]
+# The own image is never pulled; only the firmware image is refreshed.
+assert [ln for ln in log if ln.startswith("docker pull")] == ["docker pull " + fw], log
+inproc = open(os.path.join(d, "inproc.log")).read().splitlines()
+# Only the host-run scan ran here, and without the engine variable.
+assert inproc == ["in-process ROOTFS DOCKER_HOST="], inproc
+for name, mode in (("rootfs", "rootfs"), ("analyze", "analyze"), ("binary", "binary"),
+                   ("modelfile", "modelfile"), ("firmware", "firmware"), ("yocto", "analyze"),
+                   ("yoctoman", "analyze"), ("dataset", "dataset")):
+    sse = open(os.path.join(d, name + ".sse")).read()
+    assert "launching %s in a sibling container" % mode in sse, (name, sse[-1500:])
+    assert "event: done" in sse, (name, sse[-500:])
+sse = open(os.path.join(d, "noimage.sse")).read()
+assert "event: error" in sse and "docker inspect" in sse, sse[-1500:]
+sse = open(os.path.join(d, "nocli.sse")).read()
+assert "event: error" in sse and "no docker command" in sse, sse[-1500:]
+PY
+then
+    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST"
+else
+    fail "isolated scan routing end to end failed" "$(tail -5 "$WORK/server-iso.log")"
+fi
+
 echo "== sibling containers get only their input and run folder (_sibling_scan_mounts) =="
 # The firmware, AI model, received SBOM, root file system, binary and deep-CVE
 # siblings and the SPDX export container are given this container's mounts
@@ -1365,6 +1919,17 @@ current[0] = rows(out_kind="volume", out_host="/var/lib/docker/volumes/outvol/_d
 _why = []
 assert smounts("cid", [(run, False)], _why) is None
 assert _why == ["the path lies inside a Docker volume: %s" % run], _why
+# The results folder in this container's own layer (no mount at all): the
+# sibling could not see it, so nothing is started. A path on another mount
+# (the guard-state folder here) comes with that mount.
+current[0] = [r for r in rows() if r[3] != OUT]
+_why = []
+assert smounts("cid", [(run, False)], _why) is None
+assert _why == ["the folder is not on a mount that can be given to the scan container "
+                "(mount it from the host): %s" % run], _why
+current[0] = rows()
+current[0] = rows(extra=[("bind", "", "/home/u/st", M + "/state", True)])
+assert smounts("cid", [(run, False), (M + "/state", True)]) is not None
 current[0] = rows()
 
 # run_sibling_scan and the SPDX export with these mounts: the narrowed list

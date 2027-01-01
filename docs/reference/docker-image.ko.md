@@ -93,6 +93,8 @@ docker image ls --format '{{.Repository}}:{{.Tag}}' \
 
 `docker image prune -a`는 BomLens 이미지만이 아니라 컨테이너가 쓰지 않는 이미지를 모두 지웁니다. 지운 이미지는 스캔에 필요해지면 다시 받습니다. 스캔 결과는 건드리지 않습니다.
 
+웹 UI와 데스크톱 앱은 파일과 폴더 스캔에 쓰는 Trivy 데이터베이스를 Docker 볼륨 `bomlens-trivy-cache`에 둡니다. `docker volume rm bomlens-trivy-cache`로 지울 수 있고, 다음 스캔이 데이터베이스를 다시 내려받습니다.
+
 Docker 안에서 이미지를 지워도 엔진의 디스크 파일 크기는 줄지 않아 컴퓨터에 공간이 돌아오지 않을 때가 있습니다. 그럴 때는 디스크를 압축하세요.
 
 - Docker Desktop과 Rancher Desktop: Settings > Resources에서 디스크 크기를 늘리거나 디스크를 압축합니다. Windows에서 엔진의 디스크는 `.vhdx` 파일이며(Rancher Desktop은 `%LOCALAPPDATA%\rancher-desktop\distro-data` 아래 `ext4.vhdx`), 앱을 닫고 관리자 권한으로 `Optimize-VHD`나 `diskpart`로 압축할 수 있습니다.

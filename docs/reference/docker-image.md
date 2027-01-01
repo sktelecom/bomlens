@@ -93,6 +93,8 @@ docker image ls --format '{{.Repository}}:{{.Tag}}' \
 
 `docker image prune -a` removes every image no container uses, not only BomLens's. The images are downloaded again when a scan needs them. Scan results are not touched.
 
+The web UI and the desktop app keep the Trivy database of their file and folder scans in the Docker volume `bomlens-trivy-cache`. Remove it with `docker volume rm bomlens-trivy-cache`; the next scan downloads the database again.
+
 Deleting images inside Docker does not always give the space back to the computer, because the engine's disk file keeps its size. Compact it afterwards:
 
 - Docker Desktop and Rancher Desktop: raise the disk size in Settings > Resources, or compact the disk. On Windows the engine's disk is a `.vhdx` file (Rancher Desktop keeps `ext4.vhdx` under `%LOCALAPPDATA%\rancher-desktop\distro-data`) that `Optimize-VHD` or `diskpart` can compact, with the app closed and administrator rights.
