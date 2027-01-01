@@ -1687,12 +1687,18 @@ cdx_signal() {
          | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
       | (([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) + ($s | sp_layer_root_data | length)) as $counted
-      | ([ $s[] | select([ (.licenses // [])[] | objects
+      # The licence coverage is over the entries of components[] (without the
+      # document root), the set the licence rows of this report and the
+      # `--fail-on license-coverage` gate read, so the gate cites what the
+      # report shows. The count above is over the software components.
+      | ([ .components[]? | select(type == "object") | select(.type != "operating-system" and .type != "file") ]) as $cov
+      | ($cov | length) as $covn
+      | ([ $cov[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
                           | length > 0) ] | length) as $d
       | { softwareComponentCount: $counted, emptyResult: ($n == 0),
-          licenseCoverage: { declared: $d, total: $n, pct: (if $n == 0 then null else (($d * 100 / $n) | floor) end) } }' "$SBOM" 2>/dev/null || echo '{}'
+          licenseCoverage: { declared: $d, total: $covn, pct: (if $covn == 0 then null else (($d * 100 / $covn) | floor) end) } }' "$SBOM" 2>/dev/null || echo '{}'
 }
 spdx_json_signal() {
     jq -c '

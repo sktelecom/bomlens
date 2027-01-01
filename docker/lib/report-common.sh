@@ -413,20 +413,31 @@ EOF
     local def="${BASH_SOURCE[0]%/*}/source-project.jq" n
     if [ -n "$RB_NCOMP" ] && [ -f "$def" ]; then
         # The count costs a pass over the whole document (about 2 s on 60 000
-        # components) and the risk, security and conformance reports and the
-        # NOTICE each ask for it, so it is kept per document, scan mode and
-        # definition file, in the temporary folder, and read back by the next
-        # report of the run.
-        local key cache
-        key="$(cksum < "$1" 2>/dev/null | tr ' ' '-')-$(cksum < "$def" 2>/dev/null | tr ' ' '-')-${MODE:-}"
-        cache="${TMPDIR:-/tmp}/bomlens-ncomp-$(id -u 2>/dev/null || echo 0)-${key}"
-        if [ -f "$cache" ]; then
+        # components) and the risk, security and conformance reports each ask
+        # for it, so a run keeps it in its own folder (BOMLENS_NCOMP_CACHE_DIR,
+        # made by entrypoint.sh for the run and removed when it ends), keyed by
+        # the SHA-256 of the document, the scan mode and the program. Without
+        # that folder (a report script run on its own) nothing is kept.
+        local prog key="" cache=""
+        prog='
+            sp_software | length'
+        if [ -n "${BOMLENS_NCOMP_CACHE_DIR:-}" ] && [ -d "$BOMLENS_NCOMP_CACHE_DIR" ] && [ ! -L "$BOMLENS_NCOMP_CACHE_DIR" ]; then
+            key="$( { cat "$1" "$def"; printf '%s%s' "${MODE:-}" "$prog"; } 2>/dev/null \
+                | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -d' ' -f1)"
+            case "$key" in
+                *[!0-9a-f]*|'') key="" ;;
+                *) cache="$BOMLENS_NCOMP_CACHE_DIR/$key" ;;
+            esac
+        fi
+        if [ -n "$cache" ] && [ -f "$cache" ] && [ ! -L "$cache" ]; then
             n="$(cat "$cache" 2>/dev/null)" || n=""
         else
             # The newline keeps the program apart from a comment on the definitions' last line.
-            n="$(jq -r "$(cat "$def")"'
-                sp_software | length' "$1" 2>/dev/null)" || n=""
-            case "$n" in ''|*[!0-9]*) ;; *) printf '%s' "$n" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$" 2>/dev/null ;; esac
+            n="$(jq -r "$(cat "$def")$prog" "$1" 2>/dev/null)" || n=""
+            case "$n" in
+                ''|*[!0-9]*) ;;
+                *) [ -z "$cache" ] || { printf '%s' "$n" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null; } || rm -f "$cache.$$" 2>/dev/null ;;
+            esac
         fi
         case "$n" in ''|*[!0-9]*) ;; *) RB_NCOMP="$n" ;; esac
     fi

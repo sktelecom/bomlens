@@ -71,6 +71,24 @@ def head_count(path, mode):
     return int(r.stdout.strip()) if r.stdout.strip().isdigit() else None
 
 
+def notice_unexplained(path, mode):
+    """True when the NOTICE total differs from the software count by something its
+    Counted line does not name (it prints such a remainder as "other")."""
+    prefix = os.path.join(OUT, "notice")
+    subprocess.run(["bash", os.path.join(LIB, "generate-notice.sh"), path, prefix, "X"],
+                   env=dict(os.environ, MODE=mode), check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        text = open(prefix + "_NOTICE.txt").read()
+    except OSError:
+        return False
+    for suffix in ("_NOTICE.txt", "_NOTICE.html"):
+        try:
+            os.remove(prefix + suffix)
+        except OSError:
+            pass
+    return any(l.startswith("Counted:") and " other entr" in l for l in text.splitlines())
+
+
 def conformance_count(path, mode):
     """softwareComponentCount of the conformance report validate-sbom.sh writes."""
     prefix = os.path.join(OUT, "val")
@@ -116,7 +134,8 @@ def main(files):
             conf = None if os.environ.get("COUNT_AGREE_CONFORMANCE") == "0" else conformance_count(path, mode)
             jqn, head = jq_count(path, mode), head_count(path, mode)
             got = (s["components"], listed, diag[0] if diag else None)
-            ok = len(set(got)) == 1 and all(x is None or x == got[0] for x in (closing, conf, jqn, head))
+            unexplained = os.environ.get("COUNT_AGREE_NOTICE") != "0" and notice_unexplained(path, mode)
+            ok = not unexplained and len(set(got)) == 1 and all(x is None or x == got[0] for x in (closing, conf, jqn, head))
             bad += not ok
             rows.append((os.path.relpath(src, ROOT) if src.startswith(ROOT) else src, mode, s["components"],
                          listed, got[2], closing, conf, jqn, head, s.get("componentRows", ""), s.get("fileEntries", ""),

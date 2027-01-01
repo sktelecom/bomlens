@@ -114,9 +114,14 @@ YOCTO_READER_REFS=""
 # out. Only a lock that still names this process is removed.
 SOURCE_LOCK_DIR=""
 SOURCE_LOCK_HELD=0
+# The software component count the report heads share (report_bom_facts in
+# report-common.sh), kept for this run only and removed by the exit trap below.
+BOMLENS_NCOMP_CACHE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bomlens-ncomp.XXXXXX" 2>/dev/null)" || BOMLENS_NCOMP_CACHE_DIR=""
+export BOMLENS_NCOMP_CACHE_DIR
 entry_exit_trap() {
     local rc=$?
     set +e
+    [ -z "${BOMLENS_NCOMP_CACHE_DIR:-}" ] || rm -rf -- "$BOMLENS_NCOMP_CACHE_DIR"
     [ -z "$YOCTO_FILES_LIST" ] || rm -f "$YOCTO_FILES_LIST"
     [ -z "$YOCTO_READER_REFS" ] || rm -f "$YOCTO_READER_REFS"
     if [ "$SOURCE_LOCK_HELD" = 1 ] && [ "$(cat "$SOURCE_LOCK_DIR/pid" 2>/dev/null)" = "$$" ]; then

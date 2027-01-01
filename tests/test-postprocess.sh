@@ -848,7 +848,7 @@ bash "$LIB/validate-sbom.sh" "$WORK/lsf-lib.json" "$WORK/lsf-lib-val" "D" >/dev/
   && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-val_conformance.json")" = 3 ] \
   && [ "$(sed -n 1p "$WORK/lsf_summary.result")" = "$(printf 'components\t3')" ] \
   && grep -q '^Total components: 5 ' "$WORK/lsf-n_NOTICE.txt" && grep -q -- '- fw@5.0$' "$WORK/lsf-n_NOTICE.txt" \
-  && grep -q '^Counted: 3 libraries, 0 OS packages, 2 input roots of the merge; not counted: 1 operating system, 1 files$' "$WORK/lsf-n_NOTICE.txt" \
+  && grep -q '^Counted: 3 libraries, 0 OS packages, 2 input roots of the merge; not counted: 1 operating system entry, 1 file$' "$WORK/lsf-n_NOTICE.txt" \
   && ! grep -qE -- '- (device\.img|dev\.bin)@' "$WORK/lsf-n_NOTICE.txt" \
   && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-lib-val_conformance.json")" = 3 ]; } \
     && pass "a merge of a firmware and a binary scan: the targets' children are direct, roots and targets are not counted, a marked library is" \
@@ -19154,7 +19154,7 @@ esac
 jq '.components += [{"type":"library","name":"libc","version":"1","purl":"pkg:deb/debian/libc@1"},{"type":"file","name":"/a"}]' \
     "$FIX/good-cyclonedx.json" > "$WORK/sf-basis.json"
 bash "$LIB/generate-notice.sh" "$WORK/sf-basis.json" "$WORK/sf-basis" sfb >/dev/null 2>&1
-grep -q "^Total components: 3 " "$WORK/sf-basis_NOTICE.txt" && grep -q "^Counted: 2 libraries, 1 OS packages; not counted: 1 files" "$WORK/sf-basis_NOTICE.txt" \
+grep -q "^Total components: 3 " "$WORK/sf-basis_NOTICE.txt" && grep -q "^Counted: 2 libraries, 1 OS package; not counted: 1 file" "$WORK/sf-basis_NOTICE.txt" \
     && pass "the notice header states what the total counts, and the files it leaves out" || fail "notice header lacks the count basis"
 bash "$LIB/generate-notice.sh" "$FIX/good-cyclonedx.json" "$WORK/sf-plain" sfp >/dev/null 2>&1
 grep -q "^Counted:" "$WORK/sf-plain_NOTICE.txt" \
@@ -23167,13 +23167,36 @@ MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/dsroot.json" "$CNT/dsroot-v" X >/
 # The NOTICE total is the entries it lists; its Counted line names each difference from the software count.
 MODE=ANALYZE bash "$LIB/generate-notice.sh" "$CNT/shape.json" "$CNT/shape-n" X >/dev/null 2>&1
 { grep -q '^Total components: 2 ' "$CNT/shape-n_NOTICE.txt" \
-  && grep -q '^Counted: 1 libraries, 0 OS packages, 1 scanned artifact of the received SBOM; not counted: 1 first-party components$' "$CNT/shape-n_NOTICE.txt"; } \
+  && grep -q '^Counted: 1 library, 0 OS packages, 1 scanned artifact of the received SBOM; not counted: 1 first-party component$' "$CNT/shape-n_NOTICE.txt"; } \
     && pass "NOTICE (received SBOM in an image shape): the Counted line names the scanned artifact it lists and the first-party component it leaves out" \
     || fail "NOTICE counted line (shape)" "$(grep '^Total\|^Counted' "$CNT/shape-n_NOTICE.txt")"
 MODE=MERGE bash "$LIB/generate-notice.sh" "$CNT/lrdata.json" "$CNT/lrdata-n" X >/dev/null 2>&1
-grep -q '^Counted: ' "$CNT/lrdata-n_NOTICE.txt" && grep '^Counted:' "$CNT/lrdata-n_NOTICE.txt" | grep -q '1 input roots of the merge' \
+grep -q '^Counted: ' "$CNT/lrdata-n_NOTICE.txt" && grep '^Counted:' "$CNT/lrdata-n_NOTICE.txt" | grep -q '1 input root of the merge' \
     && pass "NOTICE (merge): the Counted line is there and names the input root" || fail "NOTICE counted line (merge)" "$(grep '^Total\|^Counted' "$CNT/lrdata-n_NOTICE.txt")"
 # The report heads give the same number (a document with files, the scan target and a layer root in a merge).
+# An AI SBOM: the licence coverage the gate cites is the one the licence row shows (components[] without the document root), and softwareComponentCount is the new count.
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" X >/dev/null 2>&1
+MODE=ANALYZE bash "$LIB/evaluate-gate.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" license-coverage=90 >/dev/null 2>&1
+{ [ "$(jq -r '[.checks[] | select(.id == "license")][0].detail' "$CNT/ail_conformance.json")" = "100% (4/4)" ] \
+  && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/ail_conformance.json")" = "[4,4,100]" ] \
+  && [ "$(jq -r '.softwareComponentCount' "$CNT/ail_conformance.json")" = 5 ] \
+  && [ "$(awk -F'\t' '$2 == "license-coverage=90" { print $1 }' "$CNT/ail_gate.result")" = ok ]; } \
+    && pass "an AI SBOM: licenseCoverage is the licence row's 4/4 and the gate judges it, the component count is 5" \
+    || fail "AI licence coverage" "$(jq -c '[.licenseCoverage, .softwareComponentCount, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/ail_conformance.json" 2>&1) $(cat "$CNT/ail_gate.result" 2>&1)"
+# The NOTICE lists what the AI subject holds, and a run's head count is cached under the run's own folder by the SHA-256 of the document.
+{ MODE=SOURCE bash "$LIB/generate-notice.sh" "$CNT/modelroot.json" "$CNT/mr-n" X >/dev/null 2>&1; grep -q -- '^  - inner@1$' "$CNT/mr-n_NOTICE.txt" \
+  && ! grep '^Counted:' "$CNT/mr-n_NOTICE.txt" | grep -q other; } \
+    && pass "NOTICE: a package held by the AI model root is listed with its licence, and the Counted line has no unexplained remainder" \
+    || fail "NOTICE of an AI model root" "$(grep -n 'inner\|^Total\|^Counted' "$CNT/mr-n_NOTICE.txt")"
+mkdir -p "$CNT/cache"
+cnt_h1=$(BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"' _ "$LIB" "$CNT/source.json")
+cnt_key=$( { cat "$CNT/source.json" "$LIB/source-project.jq"; printf '%s%s' "" "
+            sp_software | length"; } | sha256sum | cut -d' ' -f1)
+echo 999 > "$CNT/cache/planted"
+cnt_h2=$(MODE= BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"' _ "$LIB" "$CNT/source.json")
+{ [ "$cnt_h1" = 4 ] && [ "$cnt_h2" = 4 ] && [ "$(cat "$CNT/cache/$cnt_key" 2>/dev/null)" = 4 ] && [ "$(ls "$CNT/cache" | wc -l)" = 2 ]; } \
+    && pass "the report head count is cached by the SHA-256 of the document in the run's folder, and another file there is not read" \
+    || fail "head count cache" "$cnt_h1 $cnt_h2 $(ls "$CNT/cache")"
 cnt_head() {  # <name> <mode> <expected>: the head of the conformance report
     local html
     MODE="$2" bash "$LIB/validate-sbom.sh" "$CNT/$1.json" "$CNT/$1-h" "X" >/dev/null 2>&1
