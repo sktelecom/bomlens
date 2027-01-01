@@ -493,6 +493,17 @@ if [ "$(jq -r '[.[] | select(.name == "alpha") | .version] | join(",")' <<<"$out
     pass "the rootfs is read first, so the file cap leaves out the trees beside it"
 else fail "the cap dropped the rootfs file" "$out $(cat "$TMP/trees.err")"; fi
 
+# A container store scan-firmware.sh moved out of the rootfs to read on its own is given as a
+# <tree> <label> pair and named by the place it had in the extraction.
+HX="$TMP/held-extract"; HR="$HX/fw.squashfs_extract"; HELD="$TMP/held-store"
+mkdir -p "$HR/usr/bin" "$HELD/overlay2/L1/diff/usr/bin"
+cp "$TMP/root-nothing/usr/bin/prog" "$HR/usr/bin/prog"
+cp "$TMP/root-release-1.1/usr/bin/prog" "$HELD/overlay2/L1/diff/usr/bin/app"
+out="$(env FW_BINKB_NONELF=true python3 "$LIB/identify-binary-kb.py" "$HR" "$KB" "$HX" "$HELD" "fw.squashfs_extract/var/lib/docker" 2>/dev/null)"
+if [ "$(jq -r '.[] | select(.name == "alpha") | "\(.version) \([.evidence.occurrences[].location] | join(","))"' <<<"$out")" = "1.1 var/lib/docker/overlay2/L1/diff/usr/bin/app" ]; then
+    pass "a store read on its own is named by its place in the root filesystem"
+else fail "the store given as a tree and label was not read or was misnamed" "$out"; fi
+
 # The rootfs one level below its extraction directory, with the twin the carve pass writes, and links
 # that point back into it.
 DEEP="$TMP/deep"

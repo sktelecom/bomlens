@@ -522,6 +522,22 @@ ROOTFS_TWIN="$(rootfs_twin)"
 # walk read the whole extraction. BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1
 # reads them as before.
 #
+# A Docker data directory among them, one that holds the image index Docker
+# keeps (image/<driver>/repositories.json) and the layer folder of that
+# driver, is read on its own after the move, as a Docker data directory
+# beside the rootfs is (③.1, kind container-store): its packages are
+# attributed to the images that carry them (bomlens:container:image) and a
+# deb gets the distro of its image's own layers, not the root's. It is not
+# recorded as left out then, unless FW_MAX_EXTRA_ROOTS stops the read.
+# FW_EXTRA_ROOTS=false leaves it out like the others. The binary knowledge
+# base (③.72) and the Java fingerprint walk read it too, each file named by
+# the place the store had in the extraction, as they read a store beside the
+# rootfs. A store whose image index and layer folders are those of one
+# already read (the same store in unblob's own unpacking of the rootfs, or
+# in a copy of it that is not recognised as the twin and is read as a
+# filesystem beside the rootfs) is moved out and neither read again nor
+# recorded.
+#
 # The extraction is this script's own copy, so each store is moved out of it,
 # to $WORK, rather than handed to every pass as an exclusion: syft,
 # cve-bin-tool, the ELF and version-string passes, the binary knowledge base,
@@ -534,6 +550,14 @@ ROOTFS_TWIN="$(rootfs_twin)"
 # extraction for another root: "./" for the extraction itself).
 # --------------------------------------------------------
 FW_STORES_LEFT_OUT=""
+# The Docker data directories moved out to be read on their own: one
+# "<held path> TAB <name>" per line, the name as FW_STORES_LEFT_OUT gives it;
+# FW_STORE_ORIGIN maps each held path to its place in the extraction
+# (relative to it) and FW_STORES_READ_SIGS holds the content signature of
+# each (fw_docker_store_signature), to find copies.
+FW_STORES_TO_READ=""
+FW_STORES_READ_SIGS=""
+declare -A FW_STORE_ORIGIN=()
 FW_STORES_HELD="$WORK/container-stores-left-out"
 FW_EXTRACT_REAL="$(realpath -e "$EXTRACT")"
 FW_WORK_REAL="$(realpath -e "$WORK")"
@@ -549,14 +573,56 @@ container_store_link_target() {
     [ -n "${FW_LINK_ORIG[$p]+x}" ] || return 1
     printf '%s' "${FW_LINK_ORIG[$p]}"
 }
+# fw_docker_image_store <dir>: true when <dir> is a Docker data directory
+# that container-membership.py can read: an image index
+# image/<driver>/repositories.json and the layer folder <driver> beside
+# image/, neither a link (the same test as docker_data_dirs).
+fw_docker_image_store() {
+    local index driver
+    for index in "$1"/image/*/repositories.json; do
+        [ -f "$index" ] && [ ! -L "$index" ] || continue
+        driver="$(basename "$(dirname "$index")")"
+        [ ! -L "$(dirname "$index")" ] && [ -d "$1/$driver" ] && [ ! -L "$1/$driver" ] && return 0
+    done
+    return 1
+}
+
+# fw_docker_store_signature <dir>: a digest of what a Docker data directory
+# holds: each image index (driver and content) and every entry under the
+# layer folder of its driver, by path and type, with the size of each regular
+# file. Two copies of one store (the rootfs and unblob's own unpacking of it)
+# give the same digest; a copy in which one layer changed (a container's
+# writable layer on the other A/B partition) does not. Only metadata is read,
+# one find over the layer folder, so a large store costs a directory walk and
+# a sort, not reading its files. Folder sizes and link targets are left out:
+# they depend on the filesystem and on how the links of each copy were
+# pointed into it.
+fw_docker_store_signature() {
+    local index driver
+    for index in "$1"/image/*/repositories.json; do
+        [ -f "$index" ] && [ ! -L "$index" ] || continue
+        driver="$(basename "$(dirname "$index")")"
+        printf 'index %s %s\n' "$driver" "$(sha256sum < "$index" | cut -d' ' -f1)"
+        if [ -d "$1/$driver" ]; then
+            find "$1/$driver" -mindepth 1 \( -type f -printf 'f %s %P\n' \) -o -printf '%y %P\n' 2>/dev/null \
+                | LC_ALL=C sort
+        fi
+    done | sha256sum | cut -d' ' -f1
+}
+
 # leave_out_container_stores <root> <prefix> [<where>]: the stores under
-# <root> moved out of the extraction, each recorded as <prefix><path>. A
+# <root> moved out of the extraction, each recorded as <prefix><path>, or,
+# for a Docker data directory (fw_docker_image_store), listed in
+# FW_STORES_TO_READ to be read on its own. One whose signature
+# (fw_docker_store_signature) is that of a store already listed is a copy:
+# it is moved out and neither recorded nor read again. A
 # store that is, holds or lies in another root filesystem read here (the
 # rootfs or its twin, when <root> is not that one) is not moved: a root
 # around the rootfs would otherwise take the rootfs's own folders with it.
 leave_out_container_stores() {
     local root="$1" prefix="$2" where="${3:-}" stores rel shown="" rroot real n p bad held dest
-    local -a guarded=() reals=() rels=()
+    local read_list="" kept="" origin sig copies=""
+    local -a guarded=() reals=() rels=() fates=() sigs=()
     stores="$(container_stores_present "$root")"
     [ -n "$stores" ] || return 0
     rroot="$(realpath -e "$root" 2>/dev/null)" || return 0
@@ -595,10 +661,35 @@ leave_out_container_stores() {
         reals+=("$real") rels+=("$rel")
         shown="${shown:+$shown
 }$prefix$rel"
+        # What becomes of it once moved: read on its own, a copy of one
+        # already read so, or left out.
+        sig=""
+        if container_stores_included || [ "${FW_EXTRA_ROOTS:-true}" = false ] || ! fw_docker_image_store "$real"; then
+            fates+=(out)
+            kept="${kept:+$kept
+}$prefix$rel"
+        else
+            sig="$(fw_docker_store_signature "$real")"
+            if printf '%s\n' "$FW_STORES_READ_SIGS" "${sigs[@]}" | grep -Fxq -- "$sig"; then
+                fates+=(copy)
+                copies="${copies:+$copies, }$prefix$rel/"
+            else
+                fates+=(read)
+                read_list="${read_list:+$read_list, }$prefix$rel/"
+            fi
+        fi
+        sigs+=("$sig")
     done <<< "$stores"
     [ -n "$shown" ] || return 0
-    container_stores_warn "$shown" "$where"
-    ! container_stores_included || return 0
+    if container_stores_included; then
+        container_stores_warn "$shown" "$where"
+        return 0
+    fi
+    container_stores_warn "$kept" "$where"
+    [ -z "$read_list" ] \
+        || echo "[firmware] Docker image stores ${where:-in the firmware image}: $read_list. Read on their own, not as part of the root filesystem: each package is listed with the image that carries it (bomlens:container:image) and with that image's distro."
+    [ -z "$copies" ] \
+        || echo "[firmware] Docker image stores ${where:-in the firmware image} that copy one already read: $copies. Not read again."
     mkdir -p "$FW_STORES_HELD"
     held="$(realpath -e "$FW_STORES_HELD" 2>/dev/null)" || held=""
     for n in "${!reals[@]}"; do
@@ -616,8 +707,20 @@ leave_out_container_stores() {
         # its parent; an unpacked image can have both read-only.
         chmod u+w "$real" "$(dirname "$real")" 2>/dev/null || true
         if mv "$real" "$dest" 2>/dev/null; then
-            FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
-}$prefix$rel"
+            case "${fates[$n]}" in
+                read)
+                    FW_STORES_TO_READ="${FW_STORES_TO_READ:+$FW_STORES_TO_READ
+}$dest	$prefix$rel"
+                    origin="$(fw_root_name "$root")"
+                    case "$origin" in .) origin="$rel" ;; *) origin="$origin/$rel" ;; esac
+                    FW_STORE_ORIGIN["$dest"]="$origin"
+                    FW_STORES_READ_SIGS="${FW_STORES_READ_SIGS:+$FW_STORES_READ_SIGS
+}${sigs[$n]}" ;;
+                copy) ;;
+                *)
+                    FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
+}$prefix$rel" ;;
+            esac
         else
             echo "[WARN] container store $prefix$rel could not be moved out of the unpacked image, so it is read with the root filesystem." >&2
         fi
@@ -631,6 +734,17 @@ extra_scan_roots() {
         docker_data_dirs | while IFS="$(printf '\t')" read -r root _driver; do
             [ -n "$root" ] && printf '%s\t%s\n' "$root" "container-store"
         done
+        # The Docker data directories moved out of a root filesystem to be
+        # read on their own (②.2). They are in this script's work folder, so
+        # the checks below against the rootfs do not concern them. Their
+        # paths sort before the extraction's, so they take the first
+        # FW_MAX_EXTRA_ROOTS slots; that is intended: they are stores of the
+        # device's own root filesystems, which the cap should reach first.
+        printf '%s\n' "${FW_STORES_TO_READ:-}" | while IFS="$(printf '\t')" read -r root _name; do
+            if [ -n "$root" ] && [ -d "$root" ]; then
+                printf '%s\t%s\n' "$root" "container-store"
+            fi
+        done
         package_db_roots
         language_package_roots
     } | while IFS="$(printf '\t')" read -r root kind; do
@@ -638,10 +752,11 @@ extra_scan_roots() {
         [ -n "$root" ] || continue
         # Data that lives *inside* the rootfs is the rootfs scan's: syft's
         # package catalogers match their evidence files at any depth. A
-        # container store in it (/var/lib/docker) was moved out in ②.2, or,
-        # with BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1, is read with the
-        # rootfs. Only a filesystem sitting beside it is missed, so only that
-        # one is offered here.
+        # container store in it (/var/lib/docker) was moved out in ②.2 (a
+        # Docker data directory to be read on its own, above), or, with
+        # BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES=1, is read with the rootfs.
+        # Only a filesystem sitting beside it is missed, so only that one is
+        # offered here.
         case "$root/" in "$ROOTFS"/*) continue ;; esac
         if [ -n "${ROOTFS_TWIN:-}" ]; then
             case "$root/" in "$ROOTFS_TWIN"/*) continue ;; esac
@@ -885,6 +1000,7 @@ echo '[]' > "$EXTRA_COMPS"
 # in silence.
 FW_MAX_EXTRA_ROOTS="${FW_MAX_EXTRA_ROOTS:-16}"
 extra_scanned=0
+FW_STORES_READ=""
 extra_skipped=0
 if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
     mkdir -p "$WORK/extra"
@@ -901,9 +1017,21 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
             language-packages) extra_what="an installed set of language packages" ;;
             *)                 extra_what="a tree" ;;
         esac
-        echo "[firmware] syft: cataloging $extra_what beside the rootfs:" \
-             "$(fw_root_name "$extra_root")"
-        printf '%s' "${extra_root#"$EXTRACT"/}" > "$WORK/extra/$extra_scanned.root"
+        # A store moved out of a root filesystem (②.2) is named, and its
+        # components placed, by where it was in the extraction; .dir keeps
+        # the folder it is read from.
+        if [ -n "${FW_STORE_ORIGIN[$extra_root]+x}" ]; then
+            echo "[firmware] syft: cataloging a container image store inside a root filesystem:" \
+                 "${FW_STORE_ORIGIN[$extra_root]}"
+            printf '%s' "${FW_STORE_ORIGIN[$extra_root]}" > "$WORK/extra/$extra_scanned.root"
+            printf '%s' "$extra_root" > "$WORK/extra/$extra_scanned.dir"
+            FW_STORES_READ="${FW_STORES_READ:+$FW_STORES_READ
+}$extra_root"
+        else
+            echo "[firmware] syft: cataloging $extra_what beside the rootfs:" \
+                 "$(fw_root_name "$extra_root")"
+            printf '%s' "${extra_root#"$EXTRACT"/}" > "$WORK/extra/$extra_scanned.root"
+        fi
         extra_skip=()
         while IFS= read -r _sub; do
             [ -n "$_sub" ] && extra_skip+=("$_sub")
@@ -949,6 +1077,23 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
         echo "[firmware]       FW_MAX_EXTRA_ROOTS is ${FW_MAX_EXTRA_ROOTS}; raise it to include them." >&2
     fi
 fi
+# A store moved out of a root filesystem to be read on its own and not read
+# (past FW_MAX_EXTRA_ROOTS) is recorded as left out.
+while IFS="$(printf '\t')" read -r _held _name; do
+    [ -n "$_held" ] || continue
+    printf '%s\n' "${FW_STORES_READ:-}" | grep -Fxq -- "$_held" && continue
+    echo "[WARN] container store $_name is left out: it was not read (FW_MAX_EXTRA_ROOTS)." >&2
+    FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
+}$_name"
+done <<< "$FW_STORES_TO_READ"
+# The stores read, as "<folder> <place in the extraction>" pairs for the
+# passes that read the whole extraction (the binary knowledge base, ③.72,
+# and the Java fingerprint walk).
+FW_STORE_TREES=()
+while IFS= read -r _held; do
+    [ -n "$_held" ] || continue
+    FW_STORE_TREES+=("$_held" "${FW_STORE_ORIGIN[$_held]}")
+done <<< "$FW_STORES_READ"
 
 BIN_SBOM="$WORK/bin.cdx.json"
 echo '{"components":[]}' > "$BIN_SBOM"
@@ -1205,15 +1350,18 @@ fi
 #
 # It reads the rootfs first and then the rest of the extraction: a program built
 # from a component can sit in a second system tree or in a container layer beside
-# the rootfs, where no package record names what was linked into it.
-# FW_EXTRA_ROOTS=false keeps it to the rootfs.
+# the rootfs, where no package record names what was linked into it. Then the
+# Docker stores read on their own out of a root filesystem (FW_STORE_TREES),
+# each named by its place in the extraction. FW_EXTRA_ROOTS=false keeps it to
+# the rootfs.
 BINKB_COMPS="$WORK/binkb-comps.json"
 echo '[]' > "$BINKB_COMPS"
 if [ -n "${FW_BINARY_KB:-}" ] && command -v python3 >/dev/null 2>&1; then
     echo "[firmware] identifying components with the binary knowledge base..."
     binkb_more="$EXTRACT"
     [ "${FW_EXTRA_ROOTS:-true}" != "false" ] || binkb_more=""
-    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more" > "$WORK/binkb-out.json" \
+    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more" \
+            ${FW_STORE_TREES[@]+"${FW_STORE_TREES[@]}"} > "$WORK/binkb-out.json" \
         || echo '[]' > "$WORK/binkb-out.json"
     if [ -s "$WORK/binkb-out.json" ] && jq -e 'type == "array"' "$WORK/binkb-out.json" >/dev/null 2>&1; then
         cp "$WORK/binkb-out.json" "$BINKB_COMPS"
@@ -1337,8 +1485,9 @@ if [ "${FW_DROP_OWNED:-true}" != "false" ]; then
     fi
     for extra_out in "$WORK/extra"/*.cdx.json; do
         [ -f "$extra_out" ] || continue
-        extra_rel="$(cat "${extra_out%.cdx.json}.root" 2>/dev/null)"
-        owned_set "$extra_out.syft.json" "$EXTRACT/$extra_rel" "$extra_out.owned.json" "$extra_out"
+        extra_dir="$(cat "${extra_out%.cdx.json}.dir" 2>/dev/null)" \
+            || extra_dir="$EXTRACT/$(cat "${extra_out%.cdx.json}.root" 2>/dev/null)"
+        owned_set "$extra_out.syft.json" "$extra_dir" "$extra_out.owned.json" "$extra_out"
         settle_kernel_modules "$extra_out" "$extra_out.owned.json"
     done
 fi
@@ -1672,7 +1821,11 @@ jq -n \
 # database). Added to the finished SBOM, so what the passes above named from
 # pom.properties or manifests is left out.
 if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && command -v python3 >/dev/null 2>&1; then
-    python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree "$OUTPUT" "$EXTRACT" \
+    javafp_trees=()
+    for ((_i = 0; _i + 1 < ${#FW_STORE_TREES[@]}; _i += 2)); do
+        javafp_trees+=(--extra-tree "${FW_STORE_TREES[$_i]}" "${FW_STORE_TREES[$((_i + 1))]}")
+    done
+    python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree ${javafp_trees[@]+"${javafp_trees[@]}"} "$OUTPUT" "$EXTRACT" \
         || mark_pipeline_warning "$OUTPUT" java-fingerprint
 fi
 
