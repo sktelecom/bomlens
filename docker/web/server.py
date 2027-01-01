@@ -6625,14 +6625,17 @@ def extract_upload_archive(archive, dest, zip_only=False):
         # Reject a symlink/hardlink member whose target escapes the extraction
         # dir (a link "evil -> /etc" followed by "evil/x" writes through the
         # link). The name guard above misses these because the member names
-        # themselves are benign; the verbose listing exposes the
-        # "name -> target" link line.
-        vlist = subprocess.run(["tar", "-tvf", archive], stdout=subprocess.PIPE, text=True)
+        # themselves are benign; the verbose listing exposes the target, as
+        # "name -> target" for a symbolic link and "name link to target" for a
+        # hard link. -P lists each target as written: without it tar shows a
+        # hard link's target with a leading / or ../ already removed.
+        vlist = subprocess.run(["tar", "-tvPf", archive], stdout=subprocess.PIPE, text=True)
         for ln in (vlist.stdout or "").splitlines():
-            if " -> " in ln:
-                tgt = ln.split(" -> ", 1)[1].strip()
-                if tgt.startswith("/") or ".." in tgt.split("/"):
-                    raise PrepareInputError("unsafe link in archive")
+            for sep in (" -> ", " link to "):
+                if sep in ln:
+                    tgt = ln.split(sep, 1)[1].strip()
+                    if tgt.startswith("/") or ".." in tgt.split("/"):
+                        raise PrepareInputError("unsafe link in archive")
         subprocess.run(["tar", "-C", dest, "--no-same-owner", "-xf", archive], check=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         raise PrepareInputError("archive extraction failed: %s" % exc)
@@ -6717,7 +6720,9 @@ def unsafe_prepared_entry(root, links_allowed):
     `links_allowed` is False any link whose target is absolute or has a ..
     part (the rule the tarball listing check applies). `root` itself must be
     a folder ("." otherwise), and a folder that cannot be read counts as such
-    an entry. Read without following a link. Checked in this server after every extraction or clone, also one
+    an entry. The set-user-ID and set-group-ID bits of each regular file are
+    cleared (a file whose bits cannot be cleared counts as such an entry).
+    Read without following a link. Checked in this server after every extraction or clone, also one
     run in another container, so that container cannot leave what the checks
     there would have refused."""
     try:
@@ -6744,7 +6749,15 @@ def unsafe_prepared_entry(root, links_allowed):
                     return os.path.relpath(path, root)
                 if tgt.startswith("/") or ".." in tgt.split("/"):
                     return os.path.relpath(path, root)
-            elif not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            elif stat.S_ISREG(st.st_mode):
+                # A file set to run as its owner or group (tar keeps the bit
+                # when it runs as root) keeps its content, not the bit.
+                if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+                    try:
+                        os.chmod(path, stat.S_IMODE(st.st_mode) & ~(stat.S_ISUID | stat.S_ISGID))
+                    except OSError:
+                        return os.path.relpath(path, root)
+            elif not stat.S_ISDIR(st.st_mode):
                 return os.path.relpath(path, root)
     if unreadable:
         # A folder that cannot be read is not passed unseen.
@@ -9437,10 +9450,10 @@ def prepare_input_in_sibling(op, folder, on_log, *, archive=None, clone_url=None
             # As this server's own user, so what it writes is this server's to
             # remove at the end of the scan.
             "-u", "%d:%d" % (os.getuid(), os.getgid()),
-            # Of root's capabilities, only those for reading and writing files
-            # that belong to another user (a host folder mapped to one).
-            "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE",
-            "--cap-add", "FOWNER", "--security-opt", "no-new-privileges", "--pids-limit", "512",
+            # Of root's capabilities, only the one for reading and writing
+            # files that belong to another user (a host folder mapped to one).
+            "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
+            "--security-opt", "no-new-privileges", "--pids-limit", "512",
             # The engine socket this container has is not handed on.
             "--mount", "type=bind,source=/dev/null,target=%s" % _SIBLING_SOCKET,
             "-e", "BOMLENS_LIBDIR",
@@ -9450,9 +9463,25 @@ def prepare_input_in_sibling(op, folder, on_log, *, archive=None, clone_url=None
             entry = ["python3", ["-I", SERVER_SCRIPT, "--prepare-input", op, archive, folder]]
         else:
             for _k in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
-                       "no_proxy", "BOMLENS_EXTRA_CA_CERTS"):
+                       "no_proxy"):
                 if os.environ.get(_k):
                     args += ["-e", _k]
+            # The extra CA bundle: on one of this container's other mounts it
+            # came with that mount (keep_only above); in one of the user's
+            # folders the file alone is bound, read-only. One that cannot be
+            # given is named, with the reason, and the clone runs without it.
+            _ca = os.environ.get("BOMLENS_EXTRA_CA_CERTS", "")
+            if _ca:
+                _cwhy = []
+                _cmount = _sibling_file_mount(self_cid, _ca, _cwhy)
+                if _cmount is None:
+                    on_log("[WARN] BOMLENS_EXTRA_CA_CERTS (%s) cannot be given to the repository clone "
+                           "container: %s. The clone does not trust that CA, so a server or proxy "
+                           "whose certificate it signs fails TLS."
+                           % (_ca.replace("\n", " "), _cwhy[0] if _cwhy else "unknown reason"))
+                else:
+                    parts.append(_cmount)
+                    args += [a for a in _cmount] + ["-e", "BOMLENS_EXTRA_CA_CERTS"]
             argv = [SERVER_SCRIPT, "--prepare-input", "clone", os.path.join(folder, "repo")]
             if git_ref:
                 argv.append(git_ref)

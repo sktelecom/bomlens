@@ -2318,6 +2318,7 @@ echo "== an upload is extracted and a repository cloned in a socketless containe
 # cannot be read, before any container. The source
 # scan itself still runs here afterwards (the wheel's in its own sibling).
 PRE="$WORK/prep"; mkdir -p "$PRE/bin" "$PRE/out" "$PRE/root" "$PRE/cache"
+echo "-----BEGIN CERTIFICATE-----" > "$PRE/out/ca.pem"; ln -s ca.pem "$PRE/out/ca-link.pem"
 : > "$PRE/sock"; : > "$PRE/marker"
 cat > "$PRE/bin/docker" <<'STUB'
 #!/bin/bash
@@ -2346,6 +2347,7 @@ if [ "$1" = run ]; then
                 mkdir "$dest/locked" && mkfifo "$dest/locked/p" && chmod 300 "$dest/locked"
             fi
             # A clone's container that leaves a file where the repository was.
+            if [ -f "$PRE_DIR/plant-suid" ] && [ -n "$dest" ]; then chmod 6755 "$dest/app/index.js"; fi
             if [ -f "$PRE_DIR/plant-repo" ]; then rm -rf "${args[$((i + 2))]}"; : > "${args[$((i + 2))]}"; fi
             exit $rc
         fi
@@ -2357,6 +2359,7 @@ chmod +x "$PRE/bin/docker"
 cat > "$PRE/bin/run-scan" <<'STUB'
 #!/bin/sh
 echo "in-process $MODE $(cd "${SOURCE_ROOT:-${TARGET_DIR:-/nonexistent}}" 2>/dev/null && find . -type f ! -path './.git/*' | sort | tr '\n' ' ')" >> "$PRE_DIR/inproc.log"
+find "${SOURCE_ROOT:-/nonexistent}" -type f -perm /6000 >> "$PRE_DIR/suid.log" 2>/dev/null
 STUB
 chmod +x "$PRE/bin/run-scan"
 python3 - "$PRE" <<'PY'
@@ -2384,6 +2387,7 @@ PRE_PORT=$((PORT + 24)); PRE_BASE="http://127.0.0.1:${PRE_PORT}"
 PRE_DIR="$PRE" PATH="$PRE/bin:$PATH" SBOM_OUTPUT_DIR="$PRE/out" UI_PORT="$PRE_PORT" \
     SBOM_UI_SCAN_ROOTS="$PRE/root|/host/root" SBOM_RUN_SCAN="$PRE/bin/run-scan" \
     SBOM_DOCKER_SOCK="$PRE/sock" SBOM_CONTAINER_MARKERS="$PRE/marker" HOSTNAME=preselfcid \
+    BOMLENS_EXTRA_CA_CERTS="$PRE/out/ca.pem" \
     python3 "$SERVER" > "$WORK/server-prep.log" 2>&1 &
 PRE_PID=$!
 disown "$PRE_PID" 2>/dev/null || true
@@ -2423,11 +2427,36 @@ if [ "$pre_ready" = 1 ]; then
     pre_scan locked project=prl version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
     rm -f "$PRE/plant-locked"; : > "$PRE/plant-repo"
     pre_scan norepo project=prr version=1.0 source=git-url "target=file://$PRE/root/repo"
-    rm -f "$PRE/plant-repo"
+    rm -f "$PRE/plant-repo"; : > "$PRE/plant-suid"
+    pre_scan suid project=prs version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
+    rm -f "$PRE/plant-suid"
     # The unreadable folder the scan left, so this test's folder can go.
     chmod -R u+rwx "$PRE/out" 2>/dev/null
 fi
 kill "$PRE_PID" 2>/dev/null
+# The extra CA bundle reached through a link in the results folder cannot be
+# given to the clone's container: the clone runs without it, and says why.
+PRE2_PORT=$((PORT + 25)); PRE2_BASE="http://127.0.0.1:${PRE2_PORT}"
+PRE_DIR="$PRE" PATH="$PRE/bin:$PATH" SBOM_OUTPUT_DIR="$PRE/out" UI_PORT="$PRE2_PORT" \
+    SBOM_UI_SCAN_ROOTS="$PRE/root|/host/root" SBOM_RUN_SCAN="$PRE/bin/run-scan" \
+    SBOM_DOCKER_SOCK="$PRE/sock" SBOM_CONTAINER_MARKERS="$PRE/marker" HOSTNAME=preselfcid \
+    BOMLENS_EXTRA_CA_CERTS="$PRE/out/ca-link.pem" \
+    python3 "$SERVER" > "$WORK/server-prep2.log" 2>&1 &
+PRE2_PID=$!
+disown "$PRE2_PID" 2>/dev/null || true
+pre2_ready=0
+for _ in $(seq 1 30); do
+    curl -fsS "$PRE2_BASE/capabilities" >/dev/null 2>&1 && { pre2_ready=1; break; }
+    sleep 0.3
+done
+if [ "$pre2_ready" = 1 ]; then
+    curl -sN --max-time 30 --get --data-urlencode project=prc --data-urlencode version=1.0 \
+        --data-urlencode source=git-url --data-urlencode "target=file://$PRE/root/repo" \
+        "$PRE2_BASE/scan-stream" > "$PRE/calink.sse"
+else
+    pre_ready=0
+fi
+kill "$PRE2_PID" 2>/dev/null
 if [ "$pre_ready" = 1 ] && PRE_DIR="$PRE" python3 - <<'PY'
 import os
 d = os.environ["PRE_DIR"]
@@ -2438,7 +2467,7 @@ assert [ln for ln in log if ln.startswith("docker run ") and " -e MODE=ROOTFS " 
         and "TARGET_DIR=%s/out/.uploads/" % d in ln and "/extracted " in ln], log
 ops = [ln.split(" --prepare-input ", 1)[1].split(" ", 1)[0] for ln in runs]
 assert ops == ["extract", "extract", "extract", "extract-zip", "clone", "clone", "extract", "extract",
-               "extract", "clone"], "\n".join(runs)
+               "extract", "clone", "extract", "clone"], "\n".join(runs)
 own = "sha256:" + "e" * 64
 for ln, op in zip(runs, ops):
     assert "--mount type=bind,source=/dev/null,target=/var/run/docker.sock" in ln, ln
@@ -2449,7 +2478,7 @@ for ln, op in zip(runs, ops):
     else:
         assert " bomlens-mount-check python3 -I " in ln, ln
     assert " --rm -i --init " in ln, ln
-    assert (" --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER"
+    assert (" --cap-drop ALL --cap-add DAC_OVERRIDE"
             " --security-opt no-new-privileges --pids-limit 512 ") in ln, ln
     assert "%s/cache" % d not in ln, ln
     assert " --label bomlens.owner=" in ln and " --label bomlens.run=" in ln, ln
@@ -2463,11 +2492,18 @@ for ln, op in zip(runs, ops):
         assert '--mount type=bind,"source=%s","target=%s",readonly ' % (arch, arch) in ln, ln
     else:
         assert "BOMLENS_CLONE_URL" not in ln and "no-such-host" not in ln, ln
+        # The extra CA bundle in the results folder: the file alone, read-only
+        # (the last clone's is a link, so it is not given).
+        ca = '--mount type=bind,"source=%s/out/ca.pem","target=%s/out/ca.pem",readonly ' % (d, d)
+        given = ln is not runs[-1]
+        assert (ca in ln) is given and (" -e BOMLENS_EXTRA_CA_CERTS " in ln) is given, ln
 assert '"target=%s/root/repo",readonly' % d in runs[4], runs[4]
 assert "ghp_prepsecret123" not in open(os.path.join(d, "docker.log")).read()
 inproc = open(os.path.join(d, "inproc.log")).read().splitlines()
 assert inproc == ["in-process SOURCE ./index.js ./package.json ",
                   "in-process SOURCE ./package.json ",
+                  "in-process SOURCE ./package.json ",
+                  "in-process SOURCE ./index.js ./package.json ",
                   "in-process SOURCE ./package.json "], inproc
 def sse(name):
     return open(os.path.join(d, name + ".sse")).read()
@@ -2485,11 +2521,18 @@ s = sse("locked")
 assert "event: error" in s and "unsafe entry in archive: locked" in s, s[-1500:]
 s = sse("norepo")
 assert "event: error" in s and "unsafe entry in repository: ." in s, s[-1500:]
+# A set-user-ID or set-group-ID file the container left keeps its content, not the bit.
+assert not open(os.path.join(d, "suid.log")).read().strip(), open(os.path.join(d, "suid.log")).read()
+s = sse("suid")
+assert "event: done" in s and "event: error" not in s, s[-1500:]
+s = sse("calink")
+assert "event: done" in s and "event: error" not in s, s[-1500:]
+assert "[WARN] BOMLENS_EXTRA_CA_CERTS (%s/out/ca-link.pem) cannot be given to the repository clone container" % d in s, s[-1500:]
 s = sse("noimage")
 assert "event: error" in s and "Could not read which image this web UI runs from" in s, s[-1500:]
 PY
 then
-    pass "zip, tarball and wheel uploads are extracted and a repository cloned in a socketless container (file capabilities only, no network for an extraction, the archive alone and read-only, the clone URL on stdin, no other mounts); a refused tarball link keeps its message; a link out of the tree, a device file, an unreadable folder or a missing repository left by that container fails the scan; an unreadable own image stops it first"
+    pass "zip, tarball and wheel uploads are extracted and a repository cloned in a socketless container (file capabilities only, no network for an extraction, the archive alone and read-only, the clone URL on stdin, no other mounts); a refused tarball link keeps its message; a link out of the tree, a device file, an unreadable folder or a missing repository left by that container fails the scan; a set-user-ID bit it left is cleared; the extra CA file in a user folder is given alone, read-only, and one that cannot be given is named; an unreadable own image stops it first"
 else
     fail "input preparation in a socketless container failed (see assertion above)" "$(tail -5 "$WORK/server-prep.log")"
 fi
@@ -9392,6 +9435,51 @@ assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
     pass "a tar FIFO member is refused after extraction"
 else
     fail "tar FIFO member was not refused" "$events"
+fi
+
+# A hard link member whose target climbs out: tar lists it as "link to".
+python3 - "$WORK/hardlink.tar" <<'TARHL'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w") as t:
+    data = b"{}"
+    info = tarfile.TarInfo(name="proj/package.json"); info.size = len(data)
+    t.addfile(info, io.BytesIO(data))
+    hl = tarfile.TarInfo(name="proj/hl"); hl.type = tarfile.LNKTYPE; hl.linkname = "../../etc/passwd"
+    t.addfile(hl)
+TARHL
+htoken=$(curl -fsS -F "kind=zip" -F "file=@$WORK/hardlink.tar" "$BASE2/upload?kind=zip" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+events=$(sse_events "project=tarhl&version=1.0&source=zip-upload&token=$htoken")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e for e in evs if e['event'] == 'error']
+assert errs and errs[0]['data']['detail'] == 'unsafe link in archive', evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
+"; then
+    pass "a tar hard link member whose target has a .. part is refused"
+else
+    fail "tar hard link member was not refused" "$events"
+fi
+
+# The check of a prepared tree clears set-user-ID and set-group-ID bits (tar
+# keeps them when it runs as root, so they cannot be made here through tar).
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK/suidtree" <<'PY'
+import os, stat, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+root = sys.argv[2]
+os.makedirs(os.path.join(root, "bin"))
+f = os.path.join(root, "bin", "tool")
+open(f, "w").write("x")
+os.chmod(f, 0o6755)
+assert server.unsafe_prepared_entry(root, links_allowed=False) is None
+assert stat.S_IMODE(os.stat(f).st_mode) == 0o755, oct(os.stat(f).st_mode)
+PY
+then
+    pass "a set-user-ID file in a prepared tree keeps its content, not the bit"
+else
+    fail "the set-user-ID bit of a prepared file was kept"
 fi
 
 # The server runs with BOMLENS_REATTACH_GRACE=2: a scan no tab follows is
