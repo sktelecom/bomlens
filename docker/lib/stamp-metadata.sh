@@ -348,11 +348,55 @@ if [ "$KEEP_TARGET" != true ]; then
     fi
 fi
 
+# --purl, --first-party and --first-party-hash (PROJECT_PURL, PROJECT_FIRST_PARTY,
+# PROJECT_FIRST_PARTY_SHA512). bomlens.sh checks them before the scan; they are
+# checked again here, since this is the script that writes them. The purl keeps
+# the syntax the conformance check applies (validate-sbom.sh PURL_SYNTAX_REGEX)
+# and, when it names a version, the --version of this run.
+ROOT_PURL="${PROJECT_PURL:-}"
+ROOT_FIRST_PARTY="${PROJECT_FIRST_PARTY:-}"
+ROOT_SHA512="${PROJECT_FIRST_PARTY_SHA512:-}"
+if [ -n "$ROOT_PURL" ]; then
+    case "$ROOT_PURL" in
+        *[[:cntrl:]]*) echo "[stamp] ERROR: --purl holds a control character; it is not a valid package URL." >&2; exit 1 ;;
+    esac
+    if ! printf '%s' "$ROOT_PURL" | grep -Eq '^pkg:[a-z][a-z0-9.+-]*(/[A-Za-z0-9._%~@+-]+)+(@[A-Za-z0-9._%~+:-]+)?(\?[A-Za-z0-9._%~+=&:,/-]+)?(#[A-Za-z0-9._%~+/-]+)?$'; then
+        echo "[stamp] ERROR: --purl '$ROOT_PURL' is not a valid package URL." >&2
+        exit 1
+    fi
+    _pt="${ROOT_PURL%%#*}"; _pt="${_pt%%\?*}"; _pt="${_pt##*/}"
+    case "$_pt" in
+        *@*)
+            _pv="$(_x="${_pt##*@}"; printf '%b' "${_x//%/\\x}")"
+            if [ "$_pv" != "$VERSION" ]; then
+                echo "[stamp] ERROR: --purl has version '$_pv' but --version is '$VERSION'." >&2
+                exit 1
+            fi ;;
+    esac
+fi
+if [ -n "$ROOT_SHA512" ] && ! printf '%s' "$ROOT_SHA512" | grep -Eq '^[0-9a-f]{128}$'; then
+    echo "[stamp] ERROR: PROJECT_FIRST_PARTY_SHA512 is not a lowercase SHA-512 hex value." >&2
+    exit 1
+fi
+
 TMP="$(mktemp)"
 if jq --arg n "$NAME" --arg v "$VERSION" --argjson licentry "$LIC_JSON" --arg manifest "${PROJECT_LICENSE_FROM_MANIFEST:-}" \
+    --arg purl "$ROOT_PURL" --arg fp "$ROOT_FIRST_PARTY" --arg sha "$ROOT_SHA512" \
     '.metadata.component.name = $n
      | .metadata.component.version = $v
      | (.metadata.component) |= del(.purl)
+     # --purl: the purl the caller states for the product, the only one the root keeps.
+     | (if $purl != "" then .metadata.component.purl = $purl else . end)
+     # --first-party: the caller says the product is its own software; --first-party-hash
+     # adds the SHA-512 of the delivered file, beside any other hash the root has.
+     | (if $fp == "true"
+        then .metadata.component.properties = ([ .metadata.component.properties[]? | select((.name? // "") != "bomlens:origin") ]
+                                               + [{name: "bomlens:origin", value: "first-party"}])
+        else . end)
+     | (if $sha != ""
+        then .metadata.component.hashes = ([ .metadata.component.hashes[]? | select((.alg? // "") != "SHA-512") ]
+                                           + [{alg: "SHA-512", content: $sha}])
+        else . end)
      # CycloneDX requires a component type. cdxgen writes no metadata.component
      # at all for a tree with no dependencies, so the root built above would
      # otherwise carry only a name and version and fail schema validation.

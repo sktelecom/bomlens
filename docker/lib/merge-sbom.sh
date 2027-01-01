@@ -180,7 +180,7 @@ if [ "$LAYER_ROOTS" = true ]; then
     jq -n "$(cat "$SCRIPT_DIR/os-purl-form.jq")"'
         [inputs | .. | objects | .purl? | strings] | unique | map({key: ., value: os_purl_form(true)}) | from_entries
     ' "${LAYER_FILES[@]}" > "$WORK/purl-keys.json"
-    python3 "$SCRIPT_DIR/merge-layers.py" "$WORK" "$ROOT_META_FILE" "$PRODUCT_REF" "$WORK/purl-keys.json" "${LAYERS[@]}"
+    MERGE_VERSION="$VERSION" python3 "$SCRIPT_DIR/merge-layers.py" "$WORK" "$ROOT_META_FILE" "$PRODUCT_REF" "$WORK/purl-keys.json" "${LAYERS[@]}"
 else
     jq -s "$(cat "$SCRIPT_DIR/os-purl-form.jq")"'
         add

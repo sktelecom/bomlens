@@ -491,22 +491,28 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     def fp_supplied: ((.supplier // {}) | if type == "object"
                           then (.name | fp_said) or (.url | if type == "array" then any(.[]; fp_said) else fp_said end)
                           else false end);
+    # No purl, or the pkg:generic purl a --merge wrote for the root of an input that
+    # stated none (a bomlens:layerRoot marked bomlens:purl-source=generated): the facts an exemption asks
+    # for are judged as they would be without it.
+    def no_purl: .purl == null
+        or ((.purl | type == "string" and startswith("pkg:generic/")) and fp_props("bomlens:purl-source") == ["generated"]
+            and fp_props("bomlens:layerRoot") == ["true"]);
     # A package declared by its Yocto recipe: the build, not the supplier,
     # writes its hashes and purl.
     def from_recipe: $vendor256 and fp_props("bomlens:yocto-recipe") != [];
     # A pkg:generic the supplier wrote in the declaration.
-    def declared_generic: $vendorOn and (.purl | type == "string" and startswith("pkg:generic"))
+    def declared_generic: $vendorOn and (.purl | type == "string" and startswith("pkg:generic")) and (no_purl | not)
         and (fp_props("bomlens:origin") | index("first-party") != null or index("third-party") != null)
         and (from_recipe | not);
     def first_party_exempt: $fpMode != "off"
         and fp_props("bomlens:origin") == ["first-party"]
-        and (if $fpMode == "scan" then fp_props("bomlens:declared") == ["true"] else .purl == null end)
+        and (if $fpMode == "scan" then fp_props("bomlens:declared") == ["true"] else no_purl end)
         and fp_supplied and fp_hashed(fp_sha512)
         and (($fpNoGeneric and declared_generic) | not);
     def vendor_exempt: $vendorOn
         and fp_props("bomlens:origin") == ["third-party"]
         and ($fpMode != "scan" or fp_props("bomlens:declared") == ["true"])
-        and .purl == null
+        and no_purl
         and (.name | fp_said) and (.version | fp_said)
         and fp_supplied and (fp_hashed(fp_sha512)
              or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$"))));
@@ -521,11 +527,11 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     def fileless_exempt: $vendorOn
         and (fp_props("bomlens:origin") | . == ["first-party"] or . == ["third-party"])
         and ($fpMode != "scan" or fp_props("bomlens:declared") == ["true"])
-        and .purl == null
+        and no_purl
         and (.type == "library" or .type == "framework")
         and (.name | fp_said) and (.version | fp_said) and fp_supplied and no_own_file;
     # Declared as a vendor component, with no purl, and short of a fact above.
-    def vendor_incomplete: $vendorOn and .purl == null
+    def vendor_incomplete: $vendorOn and no_purl
         and (fp_props("bomlens:origin") | index("third-party")) != null and ((vendor_exempt or fileless_exempt) | not)
         # A Yocto recipe whose files the build did not record (manifests only,
         # or a package with no file) has no hash for the supplier to give.
@@ -536,7 +542,7 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
     # supplier, or an application or firmware with no SHA-512. A Yocto 5.x
     # build records SHA-256 only, or no file at all, which the supplier cannot
     # change: a recipe is not asked for a hash, and a SHA-256 does as well.
-    def own_incomplete: $vendorOn and .purl == null
+    def own_incomplete: $vendorOn and no_purl
         and (fp_props("bomlens:origin") | index("first-party") != null and index("third-party") == null)
         and ((first_party_exempt or fileless_exempt) | not)
         and ((((.name | fp_said) and (.version | fp_said) and fp_supplied) | not)
@@ -544,6 +550,11 @@ FP_EXEMPT_DEF='def fp_hash($alg; $re): (.hashes // []) | if type == "array" then
                  and ((from_recipe or fp_hashed(fp_sha512)
                        or ($vendor256 and fp_hashed(fp_sha512 or fp_hash("SHA-256"; "^[0-9a-fA-F]{64}$")))) | not)));
     def layer_root: $fpMode == "received" and .purl == null and ($ENV.MODE // "") == "MERGE"
+        and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
+        and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);
+    # The same entry whatever its purl: a merge now writes each one with a purl,
+    # and the layer-empty check still has to find the layer behind it.
+    def layer_mark: $fpMode == "received" and ($ENV.MODE // "") == "MERGE"
         and ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
         and fp_props("bomlens:layerRoot") == ["true"] and (vendor_incomplete | not);'
 
@@ -658,8 +669,11 @@ cdx_checks() {
     # SBOM that listed none. (A package two layers share keeps the first tag.)
     | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == []) | fp_props(\"bomlens:layer\")[] ]) as \$lr_full
     | ([ .dependencies[]? | select(type == \"object\" and ([ (.dependsOn | arrays | .[]) | select(type != \"string\" or ((\$scanGone[0] // {})[.] | not)) ] | length) > 0) | .ref ]) as \$lr_edges
-    | ([ \$pkg[] | select(layer_root) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
+    | ([ \$pkg[] | select(layer_mark) | select(.[\"bom-ref\"] as \$r | any(\$lr_edges[]; . == \$r) | not) | select(fp_props(\"bomlens:layer\") as \$l | any(\$lr_full[]; . as \$x | \$l | index(\$x) != null) | not)
          | (.name // \"(unnamed)\") | tostring ]) as \$lr_empty
+    | ([ \$pkg[] | select(fp_props(\"bomlens:layerRoot\") == [\"true\"] and (\$ENV.MODE // \"\") == \"MERGE\")
+         | select(((fp_props(\"bomlens:purl-source\") == [\"generated\"]) and ((first_party_exempt or vendor_exempt or fileless_exempt) | not)) or fp_props(\"bomlens:version-source\") == [\"merge-version\"])
+         | (.name // \"(unnamed)\") | tostring ]) as \$lr_gen
     | (\$ptot - \$fp_exempt - \$vx_exempt - \$nf_exempt - \$lr_exempt) as \$purl_tot
     | ([ \$pkg[] | select(.purl==null) | select((first_party_exempt or vendor_exempt or fileless_exempt or layer_root) | not) | (.name // \"(unnamed)\") ]) as \$miss_purl
     # Packages that carry a CPE where they carry no PURL. The submission criteria
@@ -931,6 +945,16 @@ cdx_checks() {
            reviewGuide:{
              how:\"These entries are left out only in the --merge that wrote them. A receiver who checks the merged file with --analyze reads each of them as a package, so one without a purl fails PURL coverage there. Before you merge, give the root of each input SBOM (metadata.component) a purl and a version, or submit the input SBOMs one by one instead of the merged file.\",
              how_ko:\"이 항목은 이 항목을 만든 --merge 실행에서만 제외됩니다. 병합 파일을 --analyze로 검사하는 수신자는 이 항목을 패키지로 읽으므로, purl이 없으면 그쪽에서 PURL 포함률 항목이 불합격합니다. 병합하기 전에 입력 SBOM마다 루트(metadata.component)에 purl과 버전을 넣거나, 병합 파일 대신 입력 SBOM을 하나씩 제출합니다.\",
+             docUrl:\"https://sktelecom.github.io/bomlens/guides/server-delivery/#optional-merge-into-one-sbom\"}}] end)
+      # The merge filled in what an input root lacked: say which, before it is sent.
+      + (if (\$lr_gen | length) == 0 then [] else
+         [{id:\"layer-root-generated\", label:\"Layer entries with a generated purl or the merge version (advisory)\",
+           label_ko:\"생성한 purl이나 병합 버전을 쓴 층 항목 (권고)\", required:false,
+           status:\"warn\", detail:\"\(\$lr_gen | length) layer(s) filled in by the merge\",
+           detail_ko:\"병합이 채운 층 \(\$lr_gen | length)개\", missing:(\$lr_gen[0:\$cap]),
+           reviewGuide:{
+             how:\"The merge wrote a purl (pkg:generic/<name>@<version>) or a version (the merge version) for the root of each input listed here, because the input gave none. A receiver who checks this file reads a pkg:generic purl as untraceable and one that is not a repository purl as having no upstream purl, so the rows for no pkg:generic and upstream purl give the same result in the receiver's check as here. When you scan each input, pass --purl <purl> with a real purl and --version, or, for your own software, --first-party --supplier <supplier> and --first-party-hash <file> (the SHA-512 of the delivered file), which the skt-submission profile excuses from the purl rows. Or set them on metadata.component of an input you did not scan.\",
+             how_ko:\"입력 SBOM이 purl이나 버전을 주지 않아 병합이 여기 적힌 입력의 루트에 purl(pkg:generic/<이름>@<버전>)이나 병합 버전을 넣었습니다. 받는 쪽은 pkg:generic purl을 추적할 수 없는 것으로 읽고 저장소 purl이 아니면 upstream purl 없음으로 읽으므로, pkg:generic 없음과 upstream purl 행은 받는 쪽 검사에서도 여기와 같은 결과가 나옵니다. 입력을 스캔할 때 실제 purl을 --purl <purl>과 --version으로 넘기거나, 자체 소프트웨어라면 --first-party --supplier <공급자>와 --first-party-hash <파일>(납품 파일의 SHA-512)을 넘깁니다. 제출 프로필은 이 경우 PURL 항목에서 제외합니다. 직접 스캔하지 않은 입력은 metadata.component에 직접 넣습니다.\",
              docUrl:\"https://sktelecom.github.io/bomlens/guides/server-delivery/#optional-merge-into-one-sbom\"}}] end)
       # A merge does not make an SBOM that lists nothing fit to submit.
       + (if (\$lr_empty | length) == 0 then [] else
