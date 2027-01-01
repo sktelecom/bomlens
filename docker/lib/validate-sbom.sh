@@ -325,7 +325,8 @@ fi
 # bomlens:scan-target, under a root named after the product, and links it from
 # the root (stamp-metadata.sh --keep-target). It is what the SBOM describes,
 # the same subject metadata.component names, not a part found in it, so it is
-# not measured as one: the checks run on a copy without it and without the
+# not measured as one: the checks run on a copy without it (what it holds in
+# its place, as sp_measured_view already lists it) and without the
 # edges that only connect it, which is the document the scanner wrote with the
 # product's name on its root. Only artifact types are set aside, so a library
 # cannot be taken out of the measurement by marking it. This runs after the
@@ -364,7 +365,7 @@ if [ "$SCAN_TARGET_MARKS_TRUSTED" = true ] && jq -e 'any(.components[]?; type ==
     if jq '
            def tgt: type == "object" and ((.type // "") | IN("container", "firmware", "file", "device", "platform"))
                     and any(.properties[]?; .name == "bomlens:scan-target" and .value == "true");
-           .components |= map(select(tgt | not))' "$SBOM" > "$SCAN_TARGET_FREE" 2>/dev/null; then
+           .components |= [ .[] | if tgt then (.components | arrays | .[] | objects) else . end ]' "$SBOM" > "$SCAN_TARGET_FREE" 2>/dev/null; then
         echo "[validate] the scanned artifact ($(jq -r '[.components[]? | select(any(.properties[]?; .name == "bomlens:scan-target" and .value == "true")) | .name // "(unnamed)"] | join(", ")' "$SBOM" 2>/dev/null)) is what the SBOM describes, not measured as one of its components"
         SBOM="$SCAN_TARGET_FREE"
     else

@@ -81,13 +81,30 @@ fi
 echo "[INFO] capturing ${#RUNS[@]} run(s) from $SRC"
 
 SERVER_LOG="$(mktemp)"
-SBOM_OUTPUT_DIR="$SRC" UI_PORT="$PORT" python3 "$ROOT/docker/web/server.py" \
+# The records of the scan mode of each SBOM (run-records/<digest>.json), so
+# the runs are read as the scans they were and not as received SBOMs. They
+# come from the state folder where bomlens.sh writes them (record_run_mode;
+# set BOMLENS_STATE_DIR to read another one) and from <scan-output-dir>/.run-records,
+# where a CI job that scanned elsewhere puts the records of its runs
+# (demo-firmware-capture.yml). The server reads a copy of them, with the
+# adoption marker already there, so it adopts nothing and writes nothing
+# into the real state folder.
+STATE_DIR="${BOMLENS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/scan-guard}"
+CAPTURE_STATE="$(mktemp -d)"
+mkdir -p "$CAPTURE_STATE/run-records"
+for _rd in "$STATE_DIR/run-records" "$SRC/.run-records"; do
+    [ -d "$_rd" ] || continue
+    find "$_rd" -maxdepth 1 -type f -name '*.json' -exec cp {} "$CAPTURE_STATE/run-records/" \;
+done
+: > "$CAPTURE_STATE/run-records/.adopted"
+BOMLENS_STATE_DIR="$CAPTURE_STATE" SBOM_OUTPUT_DIR="$SRC" UI_PORT="$PORT" python3 "$ROOT/docker/web/server.py" \
     >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 cleanup() {
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
     rm -f "$SERVER_LOG"
+    rm -rf "$CAPTURE_STATE"
 }
 trap cleanup EXIT
 
@@ -156,6 +173,19 @@ for run in "${RUNS[@]}"; do
     echo "[INFO]   $run"
     enc="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$run")"
     fetch "/scan?id=$enc" "$DEST/scan-$run.json"
+    # A run with no record would be published as a received SBOM, with its
+    # project and layer groups undone. Every captured run is checked here (the
+    # scan list above holds only the newest). Stop rather than publish that,
+    # unless asked.
+    if [ "${DEMO_ALLOW_RECEIVED:-}" != "1" ] && ! python3 -c '
+import json, sys
+sys.exit(1 if json.load(open(sys.argv[1])).get("modeRecorded") is False else 0)
+' "$DEST/scan-$run.json"; then
+        echo "[ERROR] no scan mode is recorded for $run, so it would open as a received SBOM." >&2
+        echo "        Capture on the machine that scanned it, copy its record into $SRC/.run-records," >&2
+        echo "        or set DEMO_ALLOW_RECEIVED=1 to publish it as received." >&2
+        exit 1
+    fi
     fetch "/results?id=$enc" "$DEST/results-$run.json"
     # A source scan records the folder it read as an absolute path on the capture
     # machine (a CI runner's work directory). The demo shows it as the scan's

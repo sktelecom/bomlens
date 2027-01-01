@@ -3094,25 +3094,229 @@ TARGET_MARKS_HEADER = "X-BomLens-Target-Marks"
 STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure"
 
 
-def _scan_mode(run_id):
-    """The mode a run was scanned in, from what the server and the engine
-    recorded for it, never from the SBOM: the scan-configuration sidecar the
-    server writes, else the input mode of the engine's result manifest
-    (bomlens-result.json). None when neither says."""
-    meta = scanmeta(run_id) if run_id else None
-    mode = meta.get("mode") if isinstance(meta, dict) else None
-    if isinstance(mode, str) and mode:
-        return mode
-    d = run_dir(run_id) if run_id else None
-    if not d:
+# The mode each SBOM file a scan on this computer wrote was scanned in, kept
+# outside the output folder: in the run-records folder of the guard-state
+# folder the launcher mounts (guard_state_dir), one file per SBOM named by the
+# SHA-256 of its bytes. No scan container is given that folder writable
+# (_sibling_scan_mounts), and the command line gives its containers only
+# their own snapshot folder of the guard-state folder. The
+# server writes one for the runs it starts and for the reviewed SBOM it
+# derives; bomlens.sh writes the same file for a command-line run
+# (record_run_mode there). A result folder copied in carries no such record,
+# and nothing inside a run folder (.scanmeta.json, bomlens-result.json) can
+# stand in for one, so its SBOM is read as received. The server also keeps
+# its own records in memory, so without a guard-state folder, or when the
+# record cannot be written there, its runs keep their mode until it stops.
+RUN_RECORD_DIRNAME = "run-records"
+_RUN_RECORD_MODE_RE = re.compile(r"[A-Z]{2,20}")
+_RUN_RECORD_MAX_BYTES = 4096
+_run_records_mem = {}  # digest -> mode, for the runs of this server process
+_run_record_lock = threading.Lock()
+# (path, dev, ino, mtime_ns, ctime_ns, size) -> digest, least recently used
+# first. Each SBOM is hashed once per version of the file; the cap is well
+# above the number of runs an output folder holds, and one entry goes at a time.
+_sbom_digest_cache = OrderedDict()
+_SBOM_DIGEST_CACHE_CAP = 4096
+
+
+def _sbom_digest(path):
+    """The SHA-256 of a file, cached by its identity and stat signature."""
+    if not path:
         return None
     try:
-        with open(os.path.join(d, "bomlens-result.json")) as f:
-            manifest = json.load(f)
-    except (OSError, ValueError, RecursionError):
+        st = os.stat(path)
+    except OSError:
         return None
-    mode = _as_dict(_as_dict(manifest).get("input")).get("mode")
-    return mode if isinstance(mode, str) and mode else None
+    # ctime too: a file written over in place with the same size and its
+    # mtime set back still changes its ctime.
+    key = (os.path.realpath(path), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    with _run_record_lock:
+        hit = _sbom_digest_cache.get(key)
+        if hit:
+            _sbom_digest_cache.move_to_end(key)
+            return hit
+    digest = _sha256_file(path)
+    if digest:
+        with _run_record_lock:
+            _sbom_digest_cache[key] = digest
+            _sbom_digest_cache.move_to_end(key)
+            while len(_sbom_digest_cache) > _SBOM_DIGEST_CACHE_CAP:
+                _sbom_digest_cache.popitem(last=False)
+    return digest
+
+
+def run_record_dir(create=False):
+    """GUARD/run-records, or None without a guard-state folder (or, with
+    `create`, when it cannot be made)."""
+    state = guard_state_dir()
+    if not state:
+        return None
+    d = os.path.join(os.path.realpath(state), RUN_RECORD_DIRNAME)
+    if create:
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            return None
+    return d
+
+
+def _run_record_path(digest, create=False):
+    """GUARD/run-records/<digest>.json, or None without a guard-state folder."""
+    if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+        return None
+    d = run_record_dir(create)
+    return os.path.join(d, digest + ".json") if d else None
+
+
+def record_file_mode(path, mode):
+    """Record that the SBOM file at `path`, as it is now, was written by a
+    scan in `mode`. Best effort: True when the record was kept."""
+    if not (isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode)):
+        return False
+    digest = _sbom_digest(path)
+    if not digest:
+        return False
+    with _run_record_lock:
+        _run_records_mem[digest] = mode
+    rec = _run_record_path(digest, create=True)
+    if rec is None:
+        return True
+    tmp = "%s.%s.tmp" % (rec, secrets.token_hex(4))
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"mode": mode}, fh)
+        os.replace(tmp, rec)
+        return True
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def recorded_file_mode(path):
+    """The mode recorded for the SBOM file at `path` (record_file_mode), or
+    None when no scan on this computer recorded these bytes."""
+    digest = _sbom_digest(path)
+    if not digest:
+        return None
+    rec = _run_record_path(digest)
+    if rec is not None:
+        try:
+            with open(rec, encoding="utf-8") as fh:
+                data = json.loads(fh.read(_RUN_RECORD_MAX_BYTES))
+        except (OSError, ValueError, RecursionError):
+            data = None
+        mode = _as_dict(data).get("mode")
+        if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode):
+            return mode
+    with _run_record_lock:
+        return _run_records_mem.get(digest)
+
+
+# Written in the run-records folder once the results that were already in the
+# output folder when this version first started with a guard-state folder
+# have been adopted (adopt_existing_runs). Its presence stops any later start
+# from adopting again.
+RUN_RECORD_ADOPTED = ".adopted"
+# Set while no adoption is under way. The server adopts in the background so
+# it answers at once (the launchers wait for it to answer), and reading a
+# run's mode waits for this, so no answer or cache ever holds the mode a run
+# had before it was adopted. Set at import, so a server module used without
+# main() never waits.
+_adoption_done = threading.Event()
+_adoption_done.set()
+
+
+def _legacy_scan_mode(run_id):
+    """The mode a run's folder claims, as servers before the run records read
+    it: the sidecar's mode, else the engine result manifest's input mode. Read
+    by adopt_existing_runs only, never to decide a run's marks."""
+    meta = scanmeta(run_id)
+    mode = meta.get("mode") if isinstance(meta, dict) else None
+    if not (isinstance(mode, str) and mode):
+        d = run_dir(run_id)
+        try:
+            with open(os.path.join(d, "bomlens-result.json")) as f:
+                mode = _as_dict(_as_dict(json.load(f)).get("input")).get("mode")
+        except (OSError, TypeError, ValueError, RecursionError):
+            mode = None
+    return mode if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode) else None
+
+
+def adopt_existing_runs():
+    """Once per guard-state folder: record the mode of every result already in
+    the output folder, as the server before the run records read it, so an
+    upgrade does not change how those results open. Runs only with a
+    guard-state folder and when it holds no RUN_RECORD_ADOPTED marker, which
+    it writes at the end; a result put in the output folder after that has no
+    record and opens as received. An SBOM that already has a record keeps it.
+    Returns the number of SBOM files recorded, or None when it did not run."""
+    d = run_record_dir(create=True)
+    if d is None:
+        return None
+    marker = os.path.join(d, RUN_RECORD_ADOPTED)
+    if os.path.exists(marker):
+        return None
+    count = 0
+    try:
+        names = [n for n in sorted(os.listdir(OUTPUT_DIR)) if not n.startswith(".") and scan_id_ok(n)]
+    except OSError:
+        names = []
+    # Test only: time per result, so a test can see the server answer while
+    # it adopts.
+    try:
+        delay = float(os.environ.get("BOMLENS_ADOPT_DELAY", "") or 0)
+    except ValueError:
+        delay = 0
+    if names:
+        print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
+              % len(names), flush=True)
+    for i, name in enumerate(names, 1):
+        if delay > 0:
+            time.sleep(delay)
+        if i % 100 == 0:
+            print("[ui] recording the scan mode of earlier results: %d of %d" % (i, len(names)), flush=True)
+        rd = run_dir(name)
+        if not rd or not os.path.isdir(rd):
+            continue
+        mode = _legacy_scan_mode(name)
+        if mode is None:
+            continue
+        for suffix in ("_bom.json", "_bom.reviewed.json"):
+            p = run_file(name, suffix)
+            if not p or not os.path.isfile(p) or os.path.dirname(p) != rd:
+                continue
+            if recorded_file_mode(p) is None and record_file_mode(p, mode):
+                count += 1
+    try:
+        with open(marker, "w", encoding="utf-8") as fh:
+            json.dump({"adopted": count, "at": int(time.time())}, fh)
+    except OSError:
+        pass
+    return count
+
+
+def _scan_mode(run_id, path=None):
+    """The mode a run was scanned in, as a scan on this computer recorded it
+    for the SBOM file at `path` (the run's _bom.json when not given): never
+    from the SBOM itself nor from a file in the run folder, which a folder
+    copied in could hold. None when there is no such record: the SBOM is read
+    as received (ANALYZE), with none of its marks honoured. Waits while the
+    results from before the run records are being adopted."""
+    _adoption_done.wait()
+    if path is None:
+        path = run_file(run_id, "_bom.json") if run_id else None
+    if not path or not os.path.isfile(path):
+        return None
+    return recorded_file_mode(path)
+
+
+def _mode_recorded(run_id):
+    """Whether a scan on this computer recorded the mode of this run's SBOM.
+    False for a run read as received for want of a record."""
+    return _scan_mode(run_id) is not None
 
 
 def _source_marks_trusted(run_id):
@@ -3122,12 +3326,13 @@ def _source_marks_trusted(run_id):
     return _scan_mode(run_id) in _SOURCE_MARK_MODES
 
 
-def _untrusted_marks(run_id):
+def _untrusted_marks(run_id, path=None):
     """The marks in a run's SBOM that are not the engine's own, by the run's
     recorded mode: bomlens:source-project outside a source scan,
     bomlens:layerRoot outside a merge, and bomlens:scan-target outside an
-    image, binary or firmware scan or a merge."""
-    mode = _scan_mode(run_id)
+    image, binary or firmware scan or a merge. `path` names another SBOM file
+    of the run (its reviewed SBOM), read by that file's own record."""
+    mode = _scan_mode(run_id, path)
     names = []
     if mode not in _SOURCE_MARK_MODES:
         names.append("bomlens:source-project")
@@ -3327,17 +3532,19 @@ def _is_nested_listed(c):
         and (c.get("type") != "data" or _is_collected_dataset(c))
 
 
-def _every_component(comps, key="components"):
+def _every_component(comps, key="components", lifted=()):
     """Every component object of a list, at any depth, in document order (each
     one before what is nested in it). A nested one whose bom-ref is already
     taken by a component of the top level or by an earlier nested one is left
     out, as _source_packages leaves it out of the rows; what it holds is still
     read. A stack, not recursion, so a deep document cannot exhaust it. With
-    key="services", the same over services[] and the services nested in them."""
+    key="services", the same over services[] and the services nested in them.
+    A top-level entry whose id is in lifted (what _flat_parts lifted out of a
+    project) counts as nested."""
     top = _dicts(comps)
-    seen = {c["bom-ref"] for c in top if isinstance(c.get("bom-ref"), str)}
+    seen = {c["bom-ref"] for c in top if isinstance(c.get("bom-ref"), str) and id(c) not in lifted}
     out = []
-    stack = [(c, False) for c in reversed(top)]
+    stack = [(c, id(c) in lifted) for c in reversed(top)]
     while stack:
         c, nested = stack.pop()
         ref = c.get("bom-ref")
@@ -3427,16 +3634,21 @@ def _dropped_duplicate_files(data):
     return out
 
 
-def _flat_parts(comps, in_part=False):
+def _flat_parts(comps, in_part=False, lifted=None):
     """A component list with each source project and module replaced by what it
     holds, at any depth; layer roots and scan targets keep their place
-    (sp_flat with layers off in docker/lib/source-project.jq)."""
+    (sp_flat with layers off in docker/lib/source-project.jq). When lifted is
+    a set, it receives the id of each entry lifted out of a project or module
+    (_sp_flat_nested)."""
     out = []
     for c in _dicts(comps):
         if _is_part(c, in_part, False):
-            out.extend(_flat_parts(c.get("components"), _is_module_parent(c, in_part)))
+            inner = _flat_parts(c.get("components"), _is_module_parent(c, in_part), lifted)
+            if lifted is not None:
+                lifted.update(id(k) for k in inner)
+            out.extend(inner)
         elif isinstance(c.get("components"), list):
-            out.append(dict(c, components=_flat_parts(c.get("components"), False)))
+            out.append(dict(c, components=_flat_parts(c.get("components"), False, lifted)))
         else:
             out.append(c)
     return out
@@ -3446,7 +3658,8 @@ def _every_package(data):
     """Every package of a document at any depth, once by bom-ref: the set the
     license-conflict and malicious totals count (sp_every_package in
     docker/lib/source-project.jq, which the risk report and --fail-on read).
-    A source project or module is replaced by what it holds; a merge's layer
+    A source project or module is replaced by what it holds, read as nested
+    in it (after the top level, once by bom-ref); a merge's layer
     root stays, with its verdicts. The scanned artifact and an AI usage item
     are left out, what the artifact holds is counted, and a file a component
     delivers is kept. The document's own component, when it is listed as a row
@@ -3472,8 +3685,9 @@ def _every_package(data):
                 out.append(c)
         return out
 
-    top = ro + lift(_flat_parts(data.get("components")))
-    return [c for c in _every_component(top) if not (_is_scan_target(c) or _is_ai_usage(c))]
+    lifted = set()
+    top = ro + lift(_flat_parts(data.get("components"), lifted=lifted))
+    return [c for c in _every_component(top, lifted=lifted) if not (_is_scan_target(c) or _is_ai_usage(c))]
 
 
 def _listed_below(c):
@@ -3508,11 +3722,12 @@ def _source_packages(comps, in_part=False, layers=None, origins=None, root_first
     """The component list as the package counts read it: a part of the product
     (_is_part) is not a package, so each is replaced by what is nested in it, at
     any depth (sp_product_flat in docker/lib/source-project.jq, which
-    validate-sbom.sh and the closing summary read it with). Outside a merge, a
-    scan target keeps its place and what is nested in it follows it (sp_hoist).
-    A component nested in any other component (a firmware holding its packages,
-    as CycloneDX allows) follows it too, at any depth, and is left out when its
-    bom-ref is already listed; the component keeps its place, as a copy that
+    validate-sbom.sh and the closing summary read it with); the files of a
+    merge's layer root or scan target take its place. Outside a merge, a scan
+    target keeps its place without them, and they follow it. A component
+    nested in any other component
+    (a firmware holding its packages, as CycloneDX allows) follows it too, at
+    any depth, and is left out when its bom-ref is already listed; the component keeps its place, as a copy that
     holds only its nested files (_is_nested_listed), and a component nested in
     one of those files is listed too (_listed_below). A list without any of
     these comes back with the same components. When origins is a set, it
@@ -3569,20 +3784,31 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
     that out[i] stands for when it was listed from inside a component that is
     not a part (under), else None."""
     for c in _dicts(comps):
+        if _is_module_parent(c, in_part):
+            # What a project or a module holds is read as nested in it: a
+            # top-level component under the same bom-ref wins, and a repeat of
+            # one listed before it is left out.
+            _collect_packages(c.get("components"), True, layers, origins, out, nested, True)
+            continue
         if _is_part(c, in_part, layers):
-            _collect_packages(c.get("components"), _is_module_parent(c, in_part), layers, origins,
-                              out, nested, under)
+            # A merge's layer root or scan target has no row: its files and
+            # uncollected data take its place, and what else it holds is listed
+            # after them once by bom-ref, as what any component holds.
+            _collect_part_contents(c, layers, origins, out, nested, under)
             continue
         if origins is not None:
             origins.add(id(c))
         src = c if under else None
         kids = c.get("components")
         if _is_scan_target(c) and isinstance(kids, list):
-            # Outside a merge the scanned artifact keeps its place, and what is
-            # nested in it is listed after it (sp_hoist).
+            # Outside a merge the scanned artifact keeps its place without what
+            # it holds (it is never a row: the readers leave it out, as
+            # validate-sbom.sh sets it aside), its files and uncollected data
+            # follow it, and what else it holds is listed after them once by
+            # bom-ref (sp_hoist).
             out.append({k: v for k, v in c.items() if k != "components"})
             nested.append(src)
-            _collect_packages(kids, False, layers, origins, out, nested, under)
+            _collect_part_contents(c, layers, origins, out, nested, under)
         elif isinstance(kids, list) and _listed_below(c):
             own = [_file_keep(k) for k in kids if not _is_nested_listed(k)]
             copy = {k: v for k, v in c.items() if k != "components"}
@@ -3597,6 +3823,19 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
         else:
             out.append(c)
             nested.append(src)
+
+
+def _collect_part_contents(c, layers, origins, out, nested, under):
+    """What a component without a row holds, into out (_collect_packages): its
+    files and uncollected data in its place, then what else it holds, listed
+    once by bom-ref as what any component holds."""
+    for k in _as_list(c.get("components")):
+        if isinstance(k, dict) and not _is_nested_listed(k):
+            if origins is not None:
+                origins.add(id(k))
+            out.append(_file_keep(k))
+            nested.append(k if under else None)
+    _collect_packages(_listed_below(c), False, layers, origins, out, nested, True)
 
 
 def _needs_rewrite(comps, layers):
@@ -3949,7 +4188,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         return None
     if not isinstance(data, dict):
         return None
-    _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+    _set_aside_untrusted_marks(data, _untrusted_marks(run_id, p))
     comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
@@ -3994,7 +4233,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     dup_used = set()
     # A file a row already holds directly (a copy a layer root was flattened to)
     # is named there, not again on the row of the copy that was left out.
-    held = set()
+    # So is one that is a row of its own (a file a project or a scan target
+    # was flattened to).
+    held = {r["bom-ref"] for r in comps if isinstance(r.get("bom-ref"), str)}
     stack = [k for r in comps for k in _dicts(r.get("components"))]
     while stack:
         k = stack.pop()
@@ -5631,7 +5872,11 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # (OUTPUT_DIR/foo_1.0/foo_1.0_bom.json) can both exist for the same id
         # at once, and list_scans() lists both -- a run_id-only key would let
         # one overwrite the other's cache slot and serve its row instead.
-        cache_key = (bom_sig, meta_sig, sec_sig, cmp_sig)
+        # The mode recorded for this SBOM (outside the run folder) decides which
+        # of its marks count, and is recorded when the scan ends, after the
+        # BOM's last write: a row cached before then must not outlive it.
+        rec_mode = _scan_mode(run_id, bom_path)
+        cache_key = (bom_sig, meta_sig, sec_sig, cmp_sig, rec_mode)
         cache_slot = (run_id, bom_path)
         seen_slots.add(cache_slot)
         with _scans_cache_lock:
@@ -5652,7 +5897,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # agree.
         # A project of a source tree is not a package: what it holds is.
         if isinstance(data, dict):
-            _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+            _set_aside_untrusted_marks(data, _untrusted_marks(run_id, bom_path))
         comps = _sound_components(data)
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
@@ -5706,6 +5951,9 @@ def list_scans(limit=RECENT_SCANS_CAP):
             # SBOM was labelled Source. None for a pre-sidecar scan, where the
             # type falls back to the component type as before.
             "inputSource": (scanmeta(run_id) or {}).get("source"),
+            # False when no scan on this computer recorded this SBOM's mode: a
+            # result folder copied in, read as received (_scan_mode).
+            "modeRecorded": rec_mode is not None,
             "generatedAt": bom_sig[0] // 1_000_000_000,
             # Grade only (complete / partial / unreliable); None when the scan
             # has no completeness file.
@@ -5850,6 +6098,10 @@ def scan_detail(run_id):
         # Warnings the scan emitted, recovered from the same sidecar so a
         # re-opened result says what a live one said.
         "scanWarnings": (scanmeta(run_id) or {}).get("warnings") or [],
+        # False for a result folder no scan on this computer recorded the mode
+        # of (copied in): its SBOM is read as received. Paired with the
+        # done-event payload below.
+        "modeRecorded": _mode_recorded(run_id),
     }
 
 
@@ -5964,7 +6216,8 @@ def _diag_sbom_facts(run_id):
         return None
     try:
         st = os.stat(p)
-        key = (p, st.st_mtime_ns, st.st_size)
+        # The recorded mode decides which marks count (_untrusted_marks).
+        key = (p, st.st_mtime_ns, st.st_size, _scan_mode(run_id, p))
         if key in _diag_sbom_cache:
             return _diag_sbom_cache[key]
         with open(p) as f:
@@ -5974,7 +6227,7 @@ def _diag_sbom_facts(run_id):
     # Same package count as sbom_summary: what a source project holds, not the
     # project, and AI usage items are not components.
     if isinstance(data, dict):
-        _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+        _set_aside_untrusted_marks(data, _untrusted_marks(run_id, p))
     top = _dicts(_as_dict(data).get("components"))
     meta = _as_dict(data.get("metadata"))
     root = _as_dict(meta.get("component"))
@@ -7509,7 +7762,10 @@ def _mount_spec(kind, source, target, readonly, opts=None):
                                                     ",readonly" if readonly else "", extra)
 
 
-def _sibling_scan_mounts(self_cid, wanted, why=None):
+GUARD_STATE_MOUNT = "/bomlens-state"
+
+
+def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False):
     """The --mount flags for a sibling container that leave it, of the user's
     folders, only the paths in `wanted`, a list of (container path, read_only).
     Used in place of --volumes-from: every other mount of this container (the
@@ -7540,7 +7796,13 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     The result is a _SiblingMounts: its checks name each bind-mounted folder
     of the user's the sibling is given, with the device and inode this
     container sees there (a path below a mount reached one name at a time
-    without following a link)."""
+    without following a link).
+
+    The guard-state folder (GUARD_STATE_MOUNT) is left out unless
+    `guard_state` is set, for the one scan that needs it (a source scan in
+    the deep CVE image, which starts the build container itself); it is then
+    given with its run-records folder read-only over it, so no scan
+    container can write the record of a run's mode (record_file_mode)."""
     def _refuse(reason, path=None):
         if why is not None:
             why.append(reason if path is None else "%s: %s" % (
@@ -7575,6 +7837,17 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
         if _user_mount(dst):
             user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw, "opts": opts,
                          "real": os.path.realpath(dst), "whole": None, "binds": []})
+        elif dst == GUARD_STATE_MOUNT:
+            if not guard_state:
+                continue
+            if kind != "bind" or not src or _odd(src):
+                return _refuse("the guard-state folder is not a host folder", dst)
+            if run_record_dir(create=True) is None:
+                return _refuse("the run-records folder cannot be made", dst)
+            keep.append(_mount_spec("bind", src, dst, not rw, opts))
+            keep.append(_mount_spec("bind", src.rstrip("/\\") + "/" + RUN_RECORD_DIRNAME,
+                                    dst + "/" + RUN_RECORD_DIRNAME, True, _asked_read_only(opts)))
+            kept_dsts.append(dst)
         elif kind == "bind":
             if not src or _odd(src):
                 return _refuse(_mounted_odd, dst)
@@ -7978,7 +8251,9 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                    "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
             return -1
     why = []
-    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
+    # A source scan starts the build container itself and keeps its guard
+    # state for it (entrypoint.sh); no other mode is given the folder.
+    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why, guard_state=source_root is not None)
     if scan_mounts is None:
         on_log("[ERROR] could not limit the %s container to the scanned input and its "
                "result folder, so it is not started: %s."
@@ -10464,7 +10739,7 @@ class Handler(BaseHTTPRequestHandler):
             r = subprocess.run(
                 [sys.executable, script, bom, src, tmp],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-                env=dict(os.environ, MODE=_scan_mode(rid) or ""),
+                env=dict(os.environ, MODE=_scan_mode(rid, bom) or ""),
             )
             result = {}
             try:
@@ -11029,9 +11304,10 @@ class Handler(BaseHTTPRequestHandler):
         # Whether the web UI may read the bomlens:source-project,
         # bomlens:layerRoot and bomlens:scan-target marks of this SBOM
         # (sbomGraph.ts loadSbom): only when the run's recorded mode wrote
-        # them, never from the file itself.
+        # them, as recorded for this file's own bytes, never from the file
+        # itself.
         if name.endswith(("_bom.json", "_bom.reviewed.json")):
-            untrusted = _untrusted_marks(rid)
+            untrusted = _untrusted_marks(rid, path)
             target_marks = "trusted"
             if "bomlens:scan-target" in untrusted:
                 if _has_structure_target(path):
@@ -11104,6 +11380,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     applied = json.loads(lines[-1])
                     os.replace(tmp, out)
+                    # Derived from the scan's SBOM, so read by its mode.
+                    record_file_mode(out, _scan_mode(rid, bom))
                     # Internal to the UI: the name is not in ARTIFACT_SUFFIXES,
                     # so it is not listed or bundled.
                     counts = keep_match_counts(raw, src, bom[: -len("_bom.json")] + "_match_counts.json", tmp)
@@ -11446,6 +11724,8 @@ class Handler(BaseHTTPRequestHandler):
                         json.dump(reviewed, fh, ensure_ascii=False, indent=2)
                         fh.write("\n")
                     os.replace(tmp, out)
+                    # Derived from the scan's SBOM, so read by its mode.
+                    record_file_mode(out, _scan_mode(rid, bom))
                     note_applied_version(files["raw"], version)
             doc = dict(applied, version=version, file=os.path.basename(out))
             doc.update(match_review_summary(rid, files, items, done))
@@ -12016,6 +12296,11 @@ class Handler(BaseHTTPRequestHandler):
             # What the folder held before this run (an earlier scan of the same
             # project and version), so a cancel removes only this run's files.
             pre_existing = folder_signature(run_out)
+            # The SBOM an earlier run left here, by its bytes: if this run ends
+            # without writing its own, that one must not be recorded as this
+            # run's (recorded before the done event below).
+            _prior_boms = sorted(glob.glob(os.path.join(run_out, "*_bom.json")))
+            prior_bom_digest = _sbom_digest(_prior_boms[0]) if _prior_boms else None
             scan_ended = threading.Event()
             watcher_ref = [None]
             cancel_state = {"decided": False, "cancelled": False, "ok": False}
@@ -13213,6 +13498,11 @@ class Handler(BaseHTTPRequestHandler):
             # so the frontend's later /file, /download-all and /scan requests
             # address this scan's folder.
             decide_cancel(ok)
+            # The mode this run scanned in, recorded for the SBOM it wrote
+            # before anything reads that SBOM's marks.
+            _this_bom = run_file(run_id, "_bom.json")
+            if _this_bom and os.path.isfile(_this_bom) and _sbom_digest(_this_bom) != prior_bom_digest:
+                record_file_mode(_this_bom, mode)
             done = {
                 "ok": ok,
                 "mode": mode,
@@ -13233,6 +13523,9 @@ class Handler(BaseHTTPRequestHandler):
                 # as the run-folder sidecar so a re-opened scan carries it too.
                 "scanConfig": scan_config,
                 "scanWarnings": scan_warnings,
+                # Paired with scan_detail(): recorded above for the SBOM this
+                # run wrote.
+                "modeRecorded": _mode_recorded(run_id),
                 # Only when this run's own failure was never already classified
                 # via a dedicated `error` event above (error_sent); see
                 # _ScanErrorTracker. None when the run succeeded or nothing
@@ -13333,6 +13626,29 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(UPLOAD_DIR, exist_ok=True)
+    # The run-records folder exists before any scan container is started, so
+    # the one that is given the guard-state folder gets it read-only over it.
+    run_record_dir(create=True)
+    # Results from before the run records keep how they opened: adopted once,
+    # in the background, so the server answers at once; reading a run's mode
+    # waits until it is done (_adoption_done).
+    def _adopt():
+        try:
+            _adopted = adopt_existing_runs()
+            if _adopted is not None:
+                print("[ui] recorded the scan mode of %d earlier result(s)" % _adopted, flush=True)
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write("[ui] could not record the scan mode of earlier results: %s\n" % exc)
+        finally:
+            _adoption_done.set()
+    _adrd = run_record_dir(create=True)
+    if _adrd is not None and not os.path.exists(os.path.join(_adrd, RUN_RECORD_ADOPTED)):
+        _adoption_done.clear()
+        try:
+            threading.Thread(target=_adopt, name="adopt-runs", daemon=True).start()
+        except RuntimeError as exc:
+            sys.stderr.write("[ui] could not record the scan mode of earlier results: %s\n" % exc)
+            _adoption_done.set()
     # Containers an earlier run of this UI left behind (a cancel the server did
     # not outlive), removed by label.
     remove_labeled_containers()
