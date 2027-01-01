@@ -1502,9 +1502,10 @@ for k in ("SYFT_REGISTRY_AUTH_USERNAME", "SYFT_REGISTRY_AUTH_PASSWORD", "DOCKER_
           "BOMLENS_REGISTRY_AUTH_FILE"):
     assert a[a.index(k) - 1] == "-e", (k, a)
 assert "reg-secret" not in " ".join(a), a
-assert file_mounts == ["/cfg/auth.json"], file_mounts
-# DOCKER_CONFIG: the folder is checked alone first, then given read-only.
-assert wanted[-2] == [("/cfg", True)] and ("/cfg", True) in wanted[-1], wanted[-2:]
+# DOCKER_CONFIG: only its config.json is given, as its own file mount.
+assert file_mounts == ["/cfg/config.json", "/cfg/auth.json"], file_mounts
+assert "type=bind,source=/h/cfg/config.json,target=/cfg/config.json,readonly" in a, a
+assert not any(("/cfg", True) in w for w in wanted), wanted
 assert "type=bind,source=/h/cfg/auth.json,target=/cfg/auth.json,readonly" in a, a
 captured.clear()
 server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
@@ -1518,23 +1519,24 @@ rc = server.run_sibling_scan(own, "IMAGE", run_out, logs.append, target_image="r
 assert rc == 0 and "BOMLENS_REGISTRY_AUTH_FILE" not in captured["args"], captured["args"]
 assert any("BOMLENS_REGISTRY_AUTH_FILE" in ln and "not a regular file" in ln for ln in logs), logs
 server._sibling_file_mount = real_file_mount
-# A DOCKER_CONFIG folder the scan container could not see is not named to it,
-# with a warning; the scan still starts.
-def refusing_mounts(cid, want, why=None, **kw):
-    wanted.append(list(want))
-    if ("/cfg", True) in want:
-        why.append("the folder is not on a mount that can be given to the scan container: /cfg")
+# A DOCKER_CONFIG whose config.json cannot be given (none there, or one the
+# scan container could not see) is not named to it, with a warning; the scan
+# still starts.
+def config_refusing_file_mount(cid, path, why):
+    if path == "/cfg/config.json":
+        why.append("not a regular file")
         return None
-    return []
-server._sibling_scan_mounts = refusing_mounts
+    return fake_file_mount(cid, path, why)
+server._sibling_file_mount = config_refusing_file_mount
 logs = []
 captured.clear()
 rc = server.run_sibling_scan(own, "IMAGE", run_out, logs.append, target_image="registry:alpine",
                              own_image=True)
 a = captured["args"]
-assert rc == 0 and "DOCKER_CONFIG" not in a and ("/cfg", True) not in wanted[-1], (a, wanted[-1])
-assert "SYFT_REGISTRY_AUTH_USERNAME" in a, a
-assert any(ln.startswith("[WARN] DOCKER_CONFIG (/cfg)") and "not on a mount" in ln for ln in logs), logs
+assert rc == 0 and "DOCKER_CONFIG" not in a and not any("config.json" in x for x in a), a
+assert "SYFT_REGISTRY_AUTH_USERNAME" in a and "BOMLENS_REGISTRY_AUTH_FILE" in a, a
+assert any(ln.startswith("[WARN] DOCKER_CONFIG (/cfg)") and "not a regular file" in ln for ln in logs), logs
+server._sibling_file_mount = real_file_mount
 server._sibling_scan_mounts = fake_mounts
 for k in reg_env:
     os.environ.pop(k)
@@ -1790,13 +1792,13 @@ printf 'GGUF\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000
 printf 'PK\005\006\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/lib.jar"
 printf 'MZ installer' > "$ISO/setup.exe"
 printf 'not really an image' > "$ISO/root/img.tar"
-mkdir -p "$ISO/root/.docker"
+echo '{"auths":{}}' > "$ISO/root/config.json"
 echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$ISO/in.cdx.json"
 ISO_PORT=$((PORT + 21)); ISO_BASE="http://127.0.0.1:${ISO_PORT}"
 ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out" UI_PORT="$ISO_PORT" \
     SBOM_UI_SCAN_ROOTS="$ISO/root|/host/root" SBOM_RUN_SCAN="$ISO/bin/run-scan" \
     SBOM_DOCKER_SOCK="$ISO/sock" SBOM_CONTAINER_MARKERS="$ISO/marker" HOSTNAME=isoselfcid \
-    DOCKER_CONFIG="$ISO/root/.docker" \
+    DOCKER_CONFIG="$ISO/root" \
     python3 "$SERVER" > "$WORK/server-iso.log" 2>&1 &
 ISO_PID=$!
 disown "$ISO_PID" 2>/dev/null || true
@@ -1931,12 +1933,14 @@ inproc = open(os.path.join(d, "inproc.log")).read().splitlines()
 assert inproc == ["in-process IMAGE DOCKER_HOST=", "in-process SOURCE DOCKER_HOST=tcp://127.0.0.1:1",
                   "in-process IMAGE DOCKER_HOST=tcp://127.0.0.1:1",
                   "in-process ROOTFS DOCKER_HOST="], inproc
-# The Docker config folder in a user folder reaches the image siblings alone,
-# read-only, and no other sibling.
-cfg = '--mount type=bind,"source=%s/root/.docker","target=%s/root/.docker",readonly ' % (d, d)
+# DOCKER_CONFIG names a whole folder of the user's (a scan root): only its
+# config.json reaches the image siblings, alone and read-only, never the
+# folder itself, and no other sibling gets either.
+cfg = '--mount type=bind,"source=%s/root/config.json","target=%s/root/config.json",readonly ' % (d, d)
 for i, ln in enumerate(runs):
     image_run = " -e MODE=IMAGE " in ln
     assert (cfg in ln) is image_run and (" -e DOCKER_CONFIG " in ln) is image_run, (i, ln)
+    assert '"target=%s/root",' % d not in ln and '"target=%s/root"' % d not in ln, (i, ln)
 for name in ("imgreg", "imgar"):
     sse = open(os.path.join(d, name + ".sse")).read()
     assert "launching image in a sibling container" in sse and "event: done" in sse, (name, sse[-1500:])
@@ -1966,7 +1970,7 @@ sse = open(os.path.join(d, "nocli.sse")).read()
 assert "event: error" in sse and "no docker command" in sse, sse[-1500:]
 PY
 then
-    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset, registry: and saved images) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST; a plain TCP engine starts no scan container (source scans read manifests only), its reason comes first; DOCKER_CONFIG in a user folder is given alone"
+    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset, registry: and saved images) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST; a plain TCP engine starts no scan container (source scans read manifests only), its reason comes first; only the config.json of DOCKER_CONFIG is given"
 else
     fail "isolated scan routing end to end failed" "$(tail -5 "$WORK/server-iso.log")"
 fi

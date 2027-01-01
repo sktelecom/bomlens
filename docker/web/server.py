@@ -8296,26 +8296,26 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             on_log("[ERROR] the image archive %s cannot be given to the %s container, so it is not "
                    "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
             return -1
-    # An image scan's Docker config folder (DOCKER_CONFIG, registry
-    # credentials) is given read-only when it can be: at the same path when it
-    # lies in one of the user's folders, with its mount when on another one.
-    # A folder the scan container could not see (in this container's own
-    # layer, say) is not named to it, with a warning, as for
-    # BOMLENS_REGISTRY_AUTH_FILE below.
-    docker_config_given = False
+    # An image scan's Docker config (DOCKER_CONFIG, registry credentials):
+    # only the config.json in that folder is given, read-only, at the same
+    # path, like BOMLENS_REGISTRY_AUTH_FILE below (a file in one of the
+    # user's folders bound alone, one on another mount with that mount), so
+    # the rest of the folder, which may be a whole folder of the user's, is
+    # not. A folder with no such file, or a file the scan container could not
+    # see, is not named to it, with a warning.
+    docker_config_args = []
     _dc = os.environ.get("DOCKER_CONFIG", "")
     if mode == "IMAGE" and _dc:
         _dwhy = []
-        _probe = _sibling_scan_mounts(self_cid, [(_dc, True)], _dwhy)
-        if _probe is None:
-            on_log("[WARN] DOCKER_CONFIG (%s) cannot be given to the image container: %s. The "
-                   "image is read without the credentials in it."
+        _dmount = _sibling_file_mount(self_cid, _dc.rstrip("/") + "/config.json", _dwhy)
+        if _dmount is None:
+            on_log("[WARN] DOCKER_CONFIG (%s) cannot be given to the image container: its "
+                   "config.json: %s. The image is read without the credentials in it."
                    % (_dc.replace("\n", " "), _dwhy[0] if _dwhy else "unknown reason"))
         else:
-            if isinstance(_probe, _SiblingMounts):
-                _probe.close()
-            wanted.append((_dc, True))
-            docker_config_given = True
+            docker_config_args = _SiblingMounts(list(_dmount) + ["-e", "DOCKER_CONFIG"],
+                                                _dmount.checks, _dmount.fds)
+            _dmount.fds = []
     why = []
     # A source scan starts the build container itself and keeps its guard
     # state for it (entrypoint.sh); no other mode is given the folder.
@@ -8348,7 +8348,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             sign_args += ["-e", "COSIGN_PASSWORD"]
     # Registry credentials for an image scan, which an in-process run read from
     # this server's environment: syft's SYFT_REGISTRY_* settings by name, the
-    # Docker config folder given above (DOCKER_CONFIG) by name, and the engine runner's
+    # Docker config given above (DOCKER_CONFIG), and the engine runner's
     # BOMLENS_REGISTRY_AUTH_FILE like a signing key (a file in one of the
     # user's folders bound alone, read-only). Only an IMAGE sibling gets them.
     auth_args = []
@@ -8367,7 +8367,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                 _amount.fds = []
         for _k in sorted(os.environ):
             if (re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", _k)
-                    and (_k.startswith("SYFT_REGISTRY_") or (_k == "DOCKER_CONFIG" and docker_config_given))):
+                    and _k.startswith("SYFT_REGISTRY_")):
                 auth_args += ["-e", _k]
     if model_id is not None:
         _m = _MODEL_RE.fullmatch(model_id)
@@ -8434,6 +8434,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *trivy_cache,
         *sign_args,
         *auth_args,
+        *docker_config_args,
         "-e", "MODE=%s" % mode,  # mode ∈ _SIBLING_MODES (checked above)
         # Tells this run's entrypoint.sh it may sweep known-suffix leftovers of
         # an earlier scan of the same project/version before writing its own
@@ -8743,7 +8744,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # The sibling writes into the run's output dir; run-scan also cds there via cwd.
     # Each folder or file of the user's the sibling is given is checked there
     # first against what this container sees at that path (_sibling_entry).
-    mount_checks = [c for part in (scan_mounts, archive_mount, sign_args, auth_args)
+    mount_checks = [c for part in (scan_mounts, archive_mount, sign_args, auth_args,
+                                   docker_config_args)
                     for c in getattr(part, "checks", ())]
     args += ["-w", out_dir, *_sibling_entry(mount_checks, image, "/usr/local/bin/run-scan")]
 
@@ -8780,7 +8782,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                            on_deepcve_progress=on_deepcve_progress)
     finally:
         # The folders checked stay open until docker run has returned.
-        for part in (scan_mounts, archive_mount, sign_args, auth_args):
+        for part in (scan_mounts, archive_mount, sign_args, auth_args, docker_config_args):
             if isinstance(part, _SiblingMounts):
                 part.close()
 
