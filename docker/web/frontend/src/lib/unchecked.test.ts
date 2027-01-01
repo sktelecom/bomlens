@@ -51,6 +51,7 @@ describe("uncheckedReasonKey", () => {
     expect(uncheckedReasonKey("no-version")).toBe("result.uncheckedReason.noVersion");
     expect(uncheckedReasonKey("no-identifier")).toBe("result.uncheckedReason.noIdentifier");
     expect(uncheckedReasonKey("repository-purl")).toBe("result.uncheckedReason.repositoryPurl");
+    expect(uncheckedReasonKey("snap-distro")).toBe("result.uncheckedReason.snapDistro");
     expect(uncheckedReasonKey("unknown")).toBe("result.uncheckedReason.unknown");
   });
 });

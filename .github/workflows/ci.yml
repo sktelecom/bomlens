@@ -646,6 +646,11 @@ jobs:
       - name: Root filesystem container store tests
         run: bash tests/test-container-stores.sh
 
+      # No Docker (syft and Trivy stubbed): packages inside a snap are labelled
+      # with the snap's own base distro and named by snap and revision.
+      - name: Snap package distro tests
+        run: bash tests/test-snap-distro.sh
+
       # No Docker (Trivy stubbed): a fixed matrix of SBOMs through the report
       # generators. An incomplete result never reads "No known vulnerabilities
       # found", and the grade and reasons are the same in every report, the

@@ -257,6 +257,8 @@ A source scan whose dependency analysis wrote an SBOM although the package regis
 
 An SBOM over 100 MB records `bomlens:sbom-oversized` on `metadata.properties`, with its size in bytes, and the scan prints a warning: the web UI is not built for a result of that size, though the file itself is complete.
 
+A root filesystem scan labels the packages it finds inside a snap (`/snap/<name>/<revision>`, or `/var/lib/snapd/snap/<name>/<revision>`) with the snap's own base system, not the host's: the `distro` qualifier of their purl names that Ubuntu release, so a `core22` package on an Ubuntu 24.04 host reads `ubuntu-22.04`. A base snap's release comes from its own `os-release` (Ubuntu Core 22 is Ubuntu 22.04), and an app snap's from the base named in its `meta/snap.yaml`. A snap on base `bare`, or with no base (`snapd`), gets no `distro` qualifier. Those components also carry `bomlens:snap` (the snap name), `bomlens:snap-revision` and, when the release is known, `bomlens:snap-base-distro`. The security scan matches them against their own release, and reports the snap packages with no known release as not checked. Each revision left on disk is its own set of components, so a package can appear once per revision.
+
 ## Libraries found from class fingerprints
 
 With `BOMLENS_JAVA_FINGERPRINT_DB` set ([Java (Maven)](../guides/java-maven.md#can-it-find-libraries-in-jars-that-carry-no-metadata)), a library found in a jar, war or ear by its classes is added as a component with `bomlens:identifiedBy` set to `java-class-fingerprint`. Its versions are candidates and are not used for vulnerability matching: the security report lists such a component among those that could not be checked.

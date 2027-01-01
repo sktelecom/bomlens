@@ -226,12 +226,16 @@ def enrich(path):
                   f"to major for distro matching.")
         return
 
-    os_info = infer_os(purls)
+    # A package inside a snap belongs to the snap's own base system
+    # (snap-distro.py), not to the root's: it does not vote for the root's OS.
+    root_purls = [c.get("purl") for c in components if c.get("purl") and not any(
+        isinstance(p, dict) and p.get("name") == "bomlens:snap" for p in (c.get("properties") or []))]
+    os_info = infer_os(root_purls)
     if not os_info:
         # An SBOM with no OS packages at all (a source scan) has nothing to
         # report; one that HAS them and still matched nothing does — those
         # packages carry no distro version, so their CVEs cannot be matched.
-        unmatched = _os_pkg_tally(purls)
+        unmatched = _os_pkg_tally(root_purls)
         if unmatched:
             _set_property(doc, "bomlens:os-context-unmatched", unmatched)
             _write(path, doc)
