@@ -907,6 +907,21 @@ D="$WORK/run-fw-copy-other"; run_fw "$D" "$FW15"
     && pass "  ...while a store with other layers is read" \
     || fail "firmware other store: [$(prop "$D")] [$(pkgs "$D")]" "$(grep -E 'container store|Docker image|cataloging' "$D.log")"
 
+# The same index and layer names, but one file of a layer with another size
+# (a container's writable layer changed on the other A/B partition): both
+# stores are read.
+FW16="$WORK/fw-ab"
+for r in "$FW16/a-rootfs" "$FW16/b-copy"; do
+    fw_root_with_jar "$r"; mkdir -p "$r/var/lib/docker/image/overlay2"
+    printf '{"Repositories":{}}' > "$r/var/lib/docker/image/overlay2/repositories.json"
+done
+dpkg_status "$FW16/b-copy/var/lib/docker/overlay2/abc/diff/var/lib/dpkg/status" preloaded-one runtime-added
+D="$WORK/run-fw-ab"; run_fw "$D" "$FW16"
+[ -z "$(prop "$D")" ] && [ "$(grep -c 'cataloging a container image store inside a root filesystem' "$D.log")" = 2 ] \
+    && pkgs "$D" | grep -qw runtime-added && ! grep -q 'copy one already read' "$D.log" \
+    && pass "  ...and so is a store whose layer holds a file of another size" \
+    || fail "firmware A/B store: [$(prop "$D")] [$(pkgs "$D")]" "$(grep -E 'container store|Docker image|cataloging' "$D.log")"
+
 # The Java walk names an archive of a store read on its own by the place the
 # store had in the extraction.
 JT="$WORK/javafp-trees"; mkdir -p "$JT/ex/rootfs/usr/share/java" "$JT/held/overlay2/abc/diff/opt"

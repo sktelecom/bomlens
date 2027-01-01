@@ -588,9 +588,15 @@ fw_docker_image_store() {
 }
 
 # fw_docker_store_signature <dir>: a digest of what a Docker data directory
-# holds: each image index (path and content) and the names of the layer
-# folders of its driver. Two copies of one store (the rootfs and unblob's own
-# unpacking of it) give the same digest.
+# holds: each image index (driver and content) and every entry under the
+# layer folder of its driver, by path and type, with the size of each regular
+# file. Two copies of one store (the rootfs and unblob's own unpacking of it)
+# give the same digest; a copy in which one layer changed (a container's
+# writable layer on the other A/B partition) does not. Only metadata is read,
+# one find over the layer folder, so a large store costs a directory walk and
+# a sort, not reading its files. Folder sizes and link targets are left out:
+# they depend on the filesystem and on how the links of each copy were
+# pointed into it.
 fw_docker_store_signature() {
     local index driver
     for index in "$1"/image/*/repositories.json; do
@@ -598,7 +604,8 @@ fw_docker_store_signature() {
         driver="$(basename "$(dirname "$index")")"
         printf 'index %s %s\n' "$driver" "$(sha256sum < "$index" | cut -d' ' -f1)"
         if [ -d "$1/$driver" ]; then
-            find "$1/$driver" -mindepth 1 -maxdepth 1 -printf 'layer %f\n' 2>/dev/null | LC_ALL=C sort
+            find "$1/$driver" -mindepth 1 \( -type f -printf 'f %s %P\n' \) -o -printf '%y %P\n' 2>/dev/null \
+                | LC_ALL=C sort
         fi
     done | sha256sum | cut -d' ' -f1
 }
