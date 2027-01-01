@@ -6621,6 +6621,24 @@ def isolated_scan_sibling(mode, env):
 # and the network, so their sibling gets /dev/null where the socket would be.
 # The command line gives the socket to the same two modes (scripts/bomlens.sh).
 _SIBLING_ENGINE_MODES = ("SOURCE", "IMAGE")
+# An IMAGE target the scanner tools read without the engine: a saved image
+# (docker-archive:, oci-archive:, oci-dir:) and registry:<name>, which syft and
+# Trivy pull themselves. A plain name or docker: may exist only in the engine,
+# so those keep the socket. The command line makes the same split
+# (image_needs_engine in scripts/bomlens.sh). Both sibling and CLI mount the
+# socket only at /var/run/docker.sock (a Podman compatibility socket reaches
+# the scan there too), which is the one path the /dev/null cover replaces.
+_IMAGE_NO_ENGINE_SCHEMES = ("docker-archive:", "oci-archive:", "oci-dir:", "registry:")
+
+
+def _sibling_needs_engine(mode, target_image=None):
+    """True when the sibling for `mode` (and, for IMAGE, its target) gets the
+    engine socket; False gives it the /dev/null cover instead."""
+    if mode not in _SIBLING_ENGINE_MODES:
+        return False
+    if mode == "IMAGE" and target_image and target_image.startswith(_IMAGE_NO_ENGINE_SCHEMES):
+        return False
+    return True
 
 # AI usage scenarios (the CLI's --usage) the model risk assessment may be scoped
 # to; forwarded to assess-ai-risk.sh as AI_USAGE_CONTEXT. A closed allowlist:
@@ -7386,6 +7404,27 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         wanted.append((target_dir, True))
     if yocto_build_dir is not None:
         wanted.append((yocto_build_dir, True))
+    # A saved image is a path in this container. An archive file is given alone,
+    # read-only, at the same path (_sibling_file_mount: absolute, a regular file,
+    # no link); an oci-dir folder is given as an input folder.
+    archive_mount = []
+    if target_image is not None and target_image.startswith(("docker-archive:", "oci-archive:", "oci-dir:")):
+        _ar_kind, _ar_path = target_image.split(":", 1)
+        _ar_why = []
+        if _ar_kind == "oci-dir":
+            if (_ar_path.startswith("/") and os.path.isdir(_ar_path) and not os.path.islink(_ar_path)
+                    and os.path.normpath(_ar_path) == _ar_path):
+                wanted.append((_ar_path, True))
+            else:
+                _ar_why.append("not an absolute folder path without a link or . or .. part")
+        else:
+            _am = _sibling_file_mount(self_cid, _ar_path, _ar_why)
+            if _am is not None:
+                archive_mount = _am
+        if _ar_why:
+            on_log("[ERROR] the image archive %s cannot be given to the %s container, so it is not "
+                   "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
+            return -1
     why = []
     scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
     if scan_mounts is None:
@@ -7471,9 +7510,10 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         # one docker inspect names, given as a quoted --mount field, so a
         # Windows drive path is never split at its ':' as a -v spec would be.
         *scan_mounts,
+        *archive_mount,
         # The engine socket only for a mode that uses it. For the others the
         # socket path is covered with /dev/null, as for the SPDX export below.
-        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if mode in _SIBLING_ENGINE_MODES
+        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if _sibling_needs_engine(mode, target_image)
           else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
         *trivy_cache,
         *sign_args,

@@ -1279,6 +1279,20 @@ d="$(new_proj img)"
 scan_in "$d" --project Img --version 1 --target nginx:latest --generate-only
 { in_out "Mode: IMAGE" && in_log "TARGET_IMAGE=nginx:latest"; } \
   && pass "--target nginx:latest → IMAGE mode" || { fail "--target image → IMAGE mode" "rc=$RC"; show; }
+d="$(new_proj imgsock)"
+scan_in "$d" --project Img --version 1 --target nginx:latest --generate-only
+in_log "/var/run/docker.sock:/var/run/docker.sock" \
+  && pass "an image name gets the engine socket" || { fail "an image name gets the engine socket" "rc=$RC"; show; }
+for _t in docker-archive:/nonexistent/a.tar oci-archive:/nonexistent/a.tar oci-dir:/nonexistent/layout registry:nginx:latest; do
+  scan_in "$d" --project Img --version 1 --target "$_t" --generate-only
+  { in_log "TARGET_IMAGE=$_t" && ! in_log "docker.sock"; } \
+    && pass "--target $_t: no engine socket" || { fail "--target $_t: no engine socket" "rc=$RC"; show; }
+done
+printf 'x' > "$d/a.tar"
+scan_in "$d" --project Img --version 1 --target "docker-archive:$d/a.tar" --generate-only
+{ in_log "TARGET_IMAGE=docker-archive:/target/a.tar" && ! in_log "docker.sock"; } \
+  && pass "an existing image archive is mounted and the scan has no engine socket" \
+  || { fail "an existing image archive: no engine socket" "rc=$RC"; show; }
 in_log "-e BOMLENS_ARTIFACT_CLEANUP=1" \
   && pass "the single-container docker run opts into stale-artifact cleanup (BOMLENS_ARTIFACT_CLEANUP)" \
   || { fail "BOMLENS_ARTIFACT_CLEANUP missing from the single-container docker run"; show; }
