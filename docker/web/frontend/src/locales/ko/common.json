@@ -759,7 +759,8 @@
     "licenseMore": "외 {{count}}개",
     "licenseRowHint": "라이선스를 클릭하면 컴포넌트가 열립니다",
     "componentsCount": "{{total}}개 중 {{shown}}개",
-    "truncated": "컴포넌트 {{total}}개 중 {{left}}개는 이 목록에 없습니다. 전체 목록은 SBOM 파일에 있습니다.",
+    "truncated": "항목 {{total}}개 중 {{left}}개는 이 목록에 없습니다. 전체 목록은 SBOM 파일에 있습니다.",
+    "fileEntries": "파일 {{formatted}}개(컴포넌트 수에 넣지 않음)",
     "noMatch": "일치하는 항목이 없습니다.",
     "noMatchListed": "목록에 있는 {{shown}}개 중에는 일치하는 항목이 없습니다",
     "licenseNone": "라이선스 미선언",
@@ -1405,7 +1406,7 @@
       "share": "{{percent}}% ({{total}}개 중 {{have}}개)",
       "showMissing": "{{field}}: 값이 없는 {{missing}}개 보기",
       "filesExcluded": "파일 항목은 세지 않았습니다.",
-      "basis": "컴포넌트 {{total}}개 중 목록에 있는 {{shown}}개를 센 값입니다. 전체 목록은 SBOM 파일에 있습니다."
+      "basis": "항목 {{total}}개 중 목록에 있는 {{shown}}개를 센 값입니다. 전체 목록은 SBOM 파일에 있습니다."
     },
     "needsAttention": "주의 필요",
     "allClear": "주의할 항목이 없습니다",

@@ -304,20 +304,27 @@ LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
 TOTAL_COMP=$(jq "$SP_DEF$FIRST_PARTY_DEF"'[ ([.metadata | objects | .component | objects]
                    | map(select((.type // "") == "data"
                                 and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy")))))[],
-                   (sp_listed[]? | select(first_party | not)) ] | length' "$SBOM")
+                   (sp_listed[]? | select(first_party | not) | select(.type != "file" and .type != "operating-system")) ] | length' "$SBOM")
 # What the total is made of, so the same project does not read as 15 here and 96
-# elsewhere: OS packages and file entries are counted next to libraries. Empty when
-# the SBOM holds only libraries.
+# elsewhere. The total is the software components (the closing summary's and the
+# conformance report's count, sp_software in source-project.jq): libraries and OS
+# packages. The files a scan catalogued and the operating-system entry are
+# listed apart and not counted, and so are named; so are the input roots of a
+# merge, which this notice lists with their licences and the closing summary
+# does not count. Empty when the SBOM holds only libraries.
 TOTAL_BASIS=$(jq -r "$SP_DEF$FIRST_PARTY_DEF"'def kind: if .type == "file" then "file"
         elif .type == "operating-system" then "osrel"
         elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
         else "lib" end;
-    [ sp_listed[]? | select(first_party | not) | kind ] as $k
+    [ sp_listed[]? | select(first_party | not) ] as $l
+    | ([ $l[] | kind ]) as $k
     | ([ $k[] | select(. == "os") ] | length) as $os
     | ([ $k[] | select(. == "osrel") ] | length) as $r
     | ([ $k[] | select(. == "file") ] | length) as $f
-    | if $os + $r + $f == 0 then empty
-      else "\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files" end' "$SBOM" 2>/dev/null || true)
+    | ([ $l[] | select(sp_is_layer_root) ] | length) as $lr
+    | ([ (if $r > 0 then "\($r) operating system" else empty end), (if $f > 0 then "\($f) files" else empty end) ] | join(", ")) as $apart
+    | if $os + $r + $f + $lr == 0 then empty
+      else "\($k | length - $os - $r - $f - $lr) libraries, \($os) OS packages\(if $lr > 0 then ", \($lr) input roots of the merge" else "" end)\(if $apart != "" then "; not counted: " + $apart else "" end)" end' "$SBOM" 2>/dev/null || true)
 TOTAL_LIC=$(echo "$LICENSE_MAP" | jq 'length')
 GEN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 

@@ -94,7 +94,7 @@ test("60,000 components: a filter and a sort finish in a few seconds and reset t
 
   const t0 = Date.now();
   await search.fill("pkg-0123");
-  await expect(page.getByText("10 of 60,000 components")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("10 of 60,000 entries")).toBeVisible({ timeout: 15_000 });
   test.info().annotations.push({ type: "filter ms", description: String(Date.now() - t0) });
   expect(Date.now() - t0).toBeLessThan(8_000);
   expect(await liveRows(page)).toBe(10);

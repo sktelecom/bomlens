@@ -4175,6 +4175,22 @@ def _rows_first(comps, risk_by_purl, risk_by_nv):
     return sorted(comps, key=rank)
 
 
+def _is_software_row(c):
+    """Whether a listed row is a software component: not the scanned artifact of
+    a received image or firmware SBOM, and not a file or an operating-system
+    entry (sp_software in docker/lib/source-project.jq)."""
+    return (not _is_structure_target(c)
+            and c.get("type") not in ("file", "operating-system"))
+
+
+def _software_count(comps):
+    """The one component count the result screens, the Recent list, the
+    diagnostics and the engine's closing summary share: the listed rows that are
+    software components (_is_software_row). The rows themselves, files included,
+    are counted apart (componentRows, fileEntries)."""
+    return sum(1 for c in comps if isinstance(c, dict) and _is_software_row(c))
+
+
 def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     """The SBOM as the result screens need it. Every count is over the whole SBOM;
     componentList holds at most max_rows components."""
@@ -4732,7 +4748,13 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     summary = {
         # The scanned artifact of a received image or firmware SBOM is listed
         # but not counted, as the conformance count leaves it out.
-        "components": sum(1 for c in comps if not _is_structure_target(c)),
+        "components": _software_count(comps),
+        # Every row the list can show, files and operating-system entries
+        # included: what "shown of total" and the table read. Not a component
+        # count; `components` is that.
+        "componentRows": sum(1 for c in comps if not _is_structure_target(c)),
+        # The files among them, catalogued paths that are not components.
+        "fileEntries": sum(1 for c in comps if not _is_structure_target(c) and c.get("type") == "file"),
         "componentList": rows,
         # The rows carry supplier and hasHash. A summary saved without this (an
         # older demo capture) cannot say a supplier or a hash is missing.
@@ -4891,7 +4913,7 @@ def all_components(run_id):
         summary = sbom_summary(run_id, MAX_ALL_COMPONENT_ROWS)
         if summary is None:
             return None
-        body = json.dumps({k: summary[k] for k in ("components", "componentList", "truncated")}).encode("utf-8")
+        body = json.dumps({k: summary[k] for k in ("components", "componentRows", "componentList", "truncated")}).encode("utf-8")
         if len(body) <= _ALL_COMPONENTS_MAX_BYTES:
             with _ALL_COMPONENTS_LOCK:
                 _ALL_COMPONENTS[run_id] = (state, body)
@@ -5921,7 +5943,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # Nor is the scanned image, binary or firmware one of its own packages.
         scan_target = _scan_target(data)
         comps = [c for c in comps if not _is_scan_target(c)]
-        comp_count = sum(1 for c in comps if not _is_structure_target(c))
+        comp_count = _software_count(comps)
         # The OWASP AIBOM generator names the root metadata.component after its
         # job id (job-<timestamp>), which is meaningless in the Recent list. For
         # AI scans, label by the model component instead.
@@ -6236,7 +6258,7 @@ def _diag_sbom_facts(run_id):
         comps = _source_packages([root] + top, root_first=True)
     else:
         comps = _source_packages(top)
-    count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_structure_target(c))
+    count = _software_count([c for c in comps if not _is_ai_usage(c)])
     steps = []
     for prop in _dicts(meta.get("properties")):
         v = prop.get("value")

@@ -123,7 +123,7 @@ test.describe("controls", () => {
     await page.getByRole("menuitemradio", { name: "application 1" }).click();
     expect(await rowNames(page)).toEqual(["com.acme/declared-own"]);
     await expect.poll(() => hash(page)).toBe("#/scan/comp_1.0/components?type=application");
-    await expect(page.getByText(`1 of ${ITEMS.length} components`)).toBeVisible();
+    await expect(page.getByText(`1 of ${ITEMS.length} entries`)).toBeVisible();
     await page.getByRole("button", { name: "Remove filter: Type: application" }).click();
     expect((await rowNames(page)).length).toBe(ITEMS.length);
 
@@ -330,7 +330,7 @@ test.describe("controls", () => {
     await open(page, scan(ITEMS), { query: "?q=zzzz" });
     await expect(page.getByRole("button", { name: "Export CSV" })).toBeDisabled();
     await expect(page.getByRole("heading", { name: "No matching rows." })).toBeVisible();
-    await expect(page.getByText(`0 of ${ITEMS.length} components`)).toBeVisible();
+    await expect(page.getByText(`0 of ${ITEMS.length} entries`)).toBeVisible();
   });
 });
 
@@ -449,7 +449,7 @@ test.describe("states", () => {
     await page.route("**/components?id=*", (r) => r.fulfill({ status: 500, body: "{}" }));
     await open(page, scan(ITEMS, { truncated: true, components: 5000 }));
     await expect(
-      page.getByText(`${ITEMS.length} of 5,000 components · ${(5000 - ITEMS.length).toLocaleString("en-US")} of 5,000 components are not listed here. The SBOM file holds them all.`),
+      page.getByText(`${ITEMS.length} of 5,000 entries · ${(5000 - ITEMS.length).toLocaleString("en-US")} of 5,000 entries are not listed here. The SBOM file holds them all.`),
     ).toBeVisible();
     await page.getByRole("searchbox", { name: "Search components" }).fill("telcod");
     await expect(page.getByRole("heading", { name: `No match in the ${ITEMS.length} listed components` })).toBeVisible();

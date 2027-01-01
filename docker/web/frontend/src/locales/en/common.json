@@ -758,8 +758,9 @@
     "licenseClassFilterHint": "Click a class to filter",
     "licenseMore": "+{{count}} more",
     "licenseRowHint": "Click a license for its components",
-    "componentsCount": "{{shown}} of {{total}} components",
-    "truncated": "{{left}} of {{total}} components are not listed here. The SBOM file holds them all.",
+    "componentsCount": "{{shown}} of {{total}} entries",
+    "truncated": "{{left}} of {{total}} entries are not listed here. The SBOM file holds them all.",
+    "fileEntries": "{{formatted}} files, not counted as components",
     "noMatch": "No matching rows.",
     "noMatchListed": "No match in the {{shown}} listed components",
     "licenseNone": "No license declared",
@@ -1405,7 +1406,7 @@
       "share": "{{percent}}% ({{have}} of {{total}})",
       "showMissing": "{{field}}: show the {{missing}} without it",
       "filesExcluded": "File entries are not counted.",
-      "basis": "Counted over the {{shown}} listed of {{total}} components. The SBOM file holds them all."
+      "basis": "Counted over the {{shown}} listed of {{total}} entries. The SBOM file holds them all."
     },
     "needsAttention": "Needs attention",
     "allClear": "Nothing needs attention",

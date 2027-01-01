@@ -29,6 +29,7 @@ export function ResultHeader({
   title,
   projectTitle = false,
   components,
+  fileEntries,
   scanTarget,
   extra,
   actions,
@@ -46,6 +47,8 @@ export function ResultHeader({
   projectTitle?: boolean;
   /** Number of components in the SBOM; absent when the scan made none. */
   components?: number;
+  /** File entries of the SBOM (catalogued paths), shown beside the count and not in it. */
+  fileEntries?: number;
   /** The scanned image, binary or firmware under the product root (IMAGE,
    *  BINARY and FIRMWARE scans); absent or null otherwise. */
   scanTarget?: { name?: string; version?: string } | null;
@@ -138,6 +141,14 @@ export function ResultHeader({
               <span data-testid="result-components" style={{ fontVariantNumeric: "tabular-nums" }}>
                 {t("nav.components")} {formatNumber(components, i18n.language)}
               </span>
+              {fileEntries !== undefined && fileEntries > 0 && (
+                <>
+                  <Dot />
+                  <span data-testid="result-file-entries" style={{ fontVariantNumeric: "tabular-nums" }}>
+                    {t("result.fileEntries", { formatted: formatNumber(fileEntries, i18n.language) })}
+                  </span>
+                </>
+              )}
             </>
           )}
           {status !== "ok" && (

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { LicenseTierMark, PackageCoordinate, SeverityLabel, severityFg, severityFill, severityShape, tierFill, TIER_LABEL_KEY } from "@/components/primer";
 import { Marker } from "@/components/ui/marker";
-import { SEVERITY_ORDER, type Completeness, type DoneEvent, type SecuritySummary, type Severity } from "@/lib/api";
+import { componentRows, SEVERITY_ORDER, type Completeness, type DoneEvent, type SecuritySummary, type Severity } from "@/lib/api";
 import { gradeLabel, mayStateNoVulnerabilities } from "@/lib/completeness";
 import { useFormatNumber } from "@/lib/format";
 import { LICENSE_TIER_ORDER, type LicenseRiskTier, licenseRiskSummary } from "@/lib/licenses";
@@ -176,7 +176,7 @@ export function LicensePanel({ result, scanId }: { result: DoneEvent; scanId: st
   if (total === 0) return null;
   // The table behind these counts holds the first rows only; the component
   // count in the header is the whole SBOM. Say which this bar counted.
-  const shownOfAll = result.sbom?.truncated ? { shown: fmt(total), total: fmt(result.sbom.components) } : null;
+  const shownOfAll = result.sbom?.truncated ? { shown: fmt(total), total: fmt(componentRows(result.sbom)) } : null;
   const href = (tier: LicenseRiskTier) => (scanId ? scanHash(scanId, "licenses", { tier }) : undefined);
   const present = LICENSE_TIER_ORDER.filter((tier) => summary[tier] > 0);
   return (

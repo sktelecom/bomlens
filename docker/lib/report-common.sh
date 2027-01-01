@@ -386,7 +386,10 @@ report_str() {
 #   RB_VERSION   root component version (a string or a number, else empty)
 #   RB_MODE      bomlens:scanMode of the SBOM, if any
 #   RB_ROOTTYPE  root component type
-#   RB_NCOMP     number of top-level components (empty when there is no array)
+#   RB_NCOMP     number of software components (sp_software in source-project.jq,
+#                the count the closing summary and the conformance report give);
+#                the number of top-level entries where that cannot be read, empty
+#                when there is no components array
 RB_VERSION=""; RB_MODE=""; RB_ROOTTYPE=""; RB_NCOMP=""
 report_bom_facts() {
     RB_VERSION=""; RB_MODE=""; RB_ROOTTYPE=""; RB_NCOMP=""
@@ -404,6 +407,16 @@ report_bom_facts() {
     IFS=$'\x1f' read -r RB_VERSION RB_MODE RB_ROOTTYPE RB_NCOMP <<EOF
 $out
 EOF
+    # The head counts software components, as the closing summary does: not the
+    # files a scan catalogued, the parts of the product or the AI usage it
+    # recorded. An unreadable document keeps the count of top-level entries.
+    local def="${BASH_SOURCE[0]%/*}/source-project.jq" n
+    if [ -n "$RB_NCOMP" ] && [ -f "$def" ]; then
+        # The newline keeps the program apart from a comment on the definitions' last line.
+        n="$(jq -r "$(cat "$def")"'
+            sp_software | length' "$1" 2>/dev/null)" || n=""
+        case "$n" in ''|*[!0-9]*) ;; *) RB_NCOMP="$n" ;; esac
+    fi
 }
 
 # report_version PROJECT OUT_PREFIX: the version half of the "{project}_{version}"

@@ -1085,6 +1085,7 @@ export function NextApp() {
             title={t(`nav.${activeSection}`)}
             projectTitle={activeSection === "overview"}
             components={result.sbom?.components}
+            fileEntries={result.sbom?.fileEntries}
             scanTarget={result.sbom?.scanTarget}
             extra={activeSection === "overview" ? <OverviewHeaderLines result={result} /> : undefined}
             actions={

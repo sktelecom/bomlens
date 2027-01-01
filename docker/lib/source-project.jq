@@ -256,6 +256,32 @@ def sp_listed:
         elif (.[$k] | type) == "array" then .[$k] |= map(objects)
         else del(.[$k]) end) ];
 
+# An AI usage item a source scan records (bomlens:ai:usage: a model, AI service,
+# MCP server or instruction file the code uses). It is not a package, so no
+# count of components includes it.
+def sp_is_ai_usage:
+  type == "object" and any(sp_props[]; .name == "bomlens:ai:usage");
+
+# The software components of a document: what the scan identified as software,
+# the one meaning every "components" figure a reader sees carries (the closing
+# summary, the conformance softwareComponentCount, the report heads, the web
+# UI's header, Overview and Recent list). The listed rows (sp_listed) without
+# the parts of the product (source projects and modules are already replaced by
+# what they hold; the root kept for each input of a merge, the scanned image,
+# binary or firmware, and the scanned artifact of a received SBOM in that shape
+# are left out), without AI usage items, and without file and operating-system
+# entries: a file is a path the scan catalogued, shown as a count of its own
+# (fileEntries in the web summary, "N files" in the basis line), and the
+# operating-system entry names the release the packages belong to. Data entries
+# (a dataset an AI SBOM lists) and machine-learning models are components.
+# The web server's _software_count and the web UI read the same set.
+# Read from the document as received (sp_structure_target_refs).
+def sp_software:
+  sp_structure_target_refs as $st
+  | [ sp_listed | .[] | select(type == "object")
+      | select((sp_is_scan_target or sp_is_layer_root or sp_is_ai_usage or sp_is_structure_target($st)) | not)
+      | select(.type != "operating-system" and .type != "file") ];
+
 # The bom-refs of the parts of a document, as a set.
 def sp_part_refs($layers):
   [ .components | sp_parts(false; $layers) | .["bom-ref"] // empty | strings ]

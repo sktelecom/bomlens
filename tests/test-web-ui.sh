@@ -6615,7 +6615,8 @@ server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "stf_
 s = server.sbom_summary("stf_1.0")
 rows = [(r["name"], bool(r.get("malicious"))) for r in s["componentList"]]
 assert rows == [("tf1", True), ("tf2", False), ("p", False), ("q", False)], rows
-assert s["components"] == 4 and s["maliciousCount"] == 1, (s["components"], s.get("maliciousCount"))
+# Two of the four rows are files: the count is of software components, the rows and files are reported beside it.
+assert (s["components"], s["componentRows"], s["fileEntries"]) == (2, 4, 2) and s["maliciousCount"] == 1, (s["components"], s.get("maliciousCount"))
 assert s["scanTarget"] == {"name": "img", "version": "1", "type": "container"}, s["scanTarget"]
 # A file a project holds is a row of its own: the dropped copy of a, which
 # holds a file under the same bom-ref, does not name it again on the row of a.
@@ -13382,15 +13383,15 @@ PY
 many=$(curl -fsS "$BASE/scan?id=many_1.0" 2>/dev/null | python3 -c "
 import json, sys
 s = json.load(sys.stdin)['sbom']; r = s['componentList']
-print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]))" 2>&1)
-[ "$many" = "4602 2000 True 0 ['openssl', 'telcod']" ] \
-    && pass "a cut component list holds no file while a package is left out, and starts with the vulnerable and declared ones" \
+print(s['components'], s['componentRows'], s['fileEntries'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]))" 2>&1)
+[ "$many" = "2102 4602 2500 2000 True 0 ['openssl', 'telcod']" ] \
+    && pass "a cut component list holds no file while a package is left out, starts with the vulnerable and declared ones, and the count leaves the 2500 files out (2102 components, 4602 rows)" \
     || fail "cut component list" "$many"
 many=$(curl -fsS "$BASE/components?id=many_1.0" 2>/dev/null | python3 -c "
 import json, sys
 s = json.load(sys.stdin); r = s['componentList']
-print(s['components'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]), r[-1]['type'])" 2>&1)
-[ "$many" = "4602 4602 False 2500 ['openssl', 'telcod'] file" ] \
+print(s['components'], s['componentRows'], len(r), s['truncated'], sum(c['type'] == 'file' for c in r), sorted(c['name'] for c in r[:2]), r[-1]['type'])" 2>&1)
+[ "$many" = "2102 4602 4602 False 2500 ['openssl', 'telcod'] file" ] \
     && pass "GET /components returns every component" || fail "GET /components" "$many"
 many=$(python3 - "$BASE" <<'PY' 2>&1
 import json, sys, urllib.request

@@ -214,7 +214,15 @@ export interface AiUsageItem {
 }
 
 export interface SbomSummary {
+  /** Software components: what the scan identified as software, the count the
+   *  CLI's closing summary and the conformance report give. Files and
+   *  operating-system entries are not in it (see `componentRows`). */
   components: number;
+  /** Every row the list can show, files and operating-system entries included.
+   *  Absent in an older result or a saved demo, where `components` was this. */
+  componentRows?: number;
+  /** The file entries among the rows: paths the scan catalogued, not components. */
+  fileEntries?: number;
   /** Per-component detail rows. A long list comes cut (see `truncated`), file
    *  entries last, until `withAllComponents` has read the rest. */
   componentList?: ComponentItem[];
@@ -2635,6 +2643,12 @@ export async function loadScan(id: string, signal?: AbortSignal): Promise<DoneEv
   }
 }
 
+/** The rows the component list can show (files included), which `truncated` and
+ * "shown of total" are about; `components` is the software count. */
+export function componentRows(sbom: Pick<SbomSummary, "components" | "componentRows"> | undefined): number {
+  return sbom?.componentRows ?? sbom?.components ?? 0;
+}
+
 /**
  * The result with every component of its SBOM (GET /components), when the server
  * sent only the first ones (`sbom.truncated`). The result as it was on any
@@ -2647,7 +2661,7 @@ export async function withAllComponents(id: string, result: DoneEvent, signal?: 
   try {
     const res = await fetch(`/components?id=${encodeURIComponent(id)}`, { signal });
     if (!res.ok) return result;
-    const all = (await res.json()) as Pick<SbomSummary, "components" | "componentList" | "truncated">;
+    const all = (await res.json()) as Pick<SbomSummary, "components" | "componentRows" | "componentList" | "truncated">;
     // The SBOM was rewritten in between: the rest of the summary is another one's.
     if (!Array.isArray(all.componentList) || all.components !== sbom.components) return result;
     return { ...result, sbom: { ...sbom, componentList: all.componentList, truncated: all.truncated } };
