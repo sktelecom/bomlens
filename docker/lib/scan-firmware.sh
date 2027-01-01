@@ -529,8 +529,14 @@ ROOTFS_TWIN="$(rootfs_twin)"
 # attributed to the images that carry them (bomlens:container:image) and a
 # deb gets the distro of its image's own layers, not the root's. It is not
 # recorded as left out then, unless FW_MAX_EXTRA_ROOTS stops the read.
-# FW_EXTRA_ROOTS=false leaves it out like the others. The same store in
-# unblob's own unpacking of the rootfs is moved out and not read again.
+# FW_EXTRA_ROOTS=false leaves it out like the others. The binary knowledge
+# base (③.72) and the Java fingerprint walk read it too, each file named by
+# the place the store had in the extraction, as they read a store beside the
+# rootfs. A store whose image index and layer folders are those of one
+# already read (the same store in unblob's own unpacking of the rootfs, or
+# in a copy of it that is not recognised as the twin and is read as a
+# filesystem beside the rootfs) is moved out and neither read again nor
+# recorded.
 #
 # The extraction is this script's own copy, so each store is moved out of it,
 # to $WORK, rather than handed to every pass as an exclusion: syft,
@@ -547,10 +553,10 @@ FW_STORES_LEFT_OUT=""
 # The Docker data directories moved out to be read on their own: one
 # "<held path> TAB <name>" per line, the name as FW_STORES_LEFT_OUT gives it;
 # FW_STORE_ORIGIN maps each held path to its place in the extraction
-# (relative to it) and FW_STORES_READ_RELS lists the rootfs ones by their
-# path in it, for the twin.
+# (relative to it) and FW_STORES_READ_SIGS holds the content signature of
+# each (fw_docker_store_signature), to find copies.
 FW_STORES_TO_READ=""
-FW_STORES_READ_RELS=""
+FW_STORES_READ_SIGS=""
 declare -A FW_STORE_ORIGIN=()
 FW_STORES_HELD="$WORK/container-stores-left-out"
 FW_EXTRACT_REAL="$(realpath -e "$EXTRACT")"
@@ -581,19 +587,35 @@ fw_docker_image_store() {
     return 1
 }
 
-# leave_out_container_stores <root> <prefix> [<where>] [twin]: the stores
-# under <root> moved out of the extraction, each recorded as <prefix><path>,
-# or, for a Docker data directory (fw_docker_image_store), listed in
-# FW_STORES_TO_READ to be read on its own. With "twin" (unblob's own
-# unpacking of the rootfs), a store the rootfs had at the same path and that
-# is read on its own is moved out and neither recorded nor read again. A
+# fw_docker_store_signature <dir>: a digest of what a Docker data directory
+# holds: each image index (path and content) and the names of the layer
+# folders of its driver. Two copies of one store (the rootfs and unblob's own
+# unpacking of it) give the same digest.
+fw_docker_store_signature() {
+    local index driver
+    for index in "$1"/image/*/repositories.json; do
+        [ -f "$index" ] && [ ! -L "$index" ] || continue
+        driver="$(basename "$(dirname "$index")")"
+        printf 'index %s %s\n' "$driver" "$(sha256sum < "$index" | cut -d' ' -f1)"
+        if [ -d "$1/$driver" ]; then
+            find "$1/$driver" -mindepth 1 -maxdepth 1 -printf 'layer %f\n' 2>/dev/null | LC_ALL=C sort
+        fi
+    done | sha256sum | cut -d' ' -f1
+}
+
+# leave_out_container_stores <root> <prefix> [<where>]: the stores under
+# <root> moved out of the extraction, each recorded as <prefix><path>, or,
+# for a Docker data directory (fw_docker_image_store), listed in
+# FW_STORES_TO_READ to be read on its own. One whose signature
+# (fw_docker_store_signature) is that of a store already listed is a copy:
+# it is moved out and neither recorded nor read again. A
 # store that is, holds or lies in another root filesystem read here (the
 # rootfs or its twin, when <root> is not that one) is not moved: a root
 # around the rootfs would otherwise take the rootfs's own folders with it.
 leave_out_container_stores() {
-    local root="$1" prefix="$2" where="${3:-}" twin="${4:-}" stores rel shown="" rroot real n p bad held dest
-    local read_list="" kept="" origin
-    local -a guarded=() reals=() rels=() fates=()
+    local root="$1" prefix="$2" where="${3:-}" stores rel shown="" rroot real n p bad held dest
+    local read_list="" kept="" origin sig copies=""
+    local -a guarded=() reals=() rels=() fates=() sigs=()
     stores="$(container_stores_present "$root")"
     [ -n "$stores" ] || return 0
     rroot="$(realpath -e "$root" 2>/dev/null)" || return 0
@@ -632,18 +654,24 @@ leave_out_container_stores() {
         reals+=("$real") rels+=("$rel")
         shown="${shown:+$shown
 }$prefix$rel"
-        # What becomes of it once moved: read on its own, a copy of one the
-        # rootfs has that is read so (in the twin), or left out.
+        # What becomes of it once moved: read on its own, a copy of one
+        # already read so, or left out.
+        sig=""
         if container_stores_included || [ "${FW_EXTRA_ROOTS:-true}" = false ] || ! fw_docker_image_store "$real"; then
             fates+=(out)
             kept="${kept:+$kept
 }$prefix$rel"
-        elif [ "$twin" = twin ] && printf '%s\n' "$FW_STORES_READ_RELS" | grep -Fxq -- "$rel"; then
-            fates+=(copy)
         else
-            fates+=(read)
-            read_list="${read_list:+$read_list, }$prefix$rel/"
+            sig="$(fw_docker_store_signature "$real")"
+            if printf '%s\n' "$FW_STORES_READ_SIGS" "${sigs[@]}" | grep -Fxq -- "$sig"; then
+                fates+=(copy)
+                copies="${copies:+$copies, }$prefix$rel/"
+            else
+                fates+=(read)
+                read_list="${read_list:+$read_list, }$prefix$rel/"
+            fi
         fi
+        sigs+=("$sig")
     done <<< "$stores"
     [ -n "$shown" ] || return 0
     if container_stores_included; then
@@ -653,6 +681,8 @@ leave_out_container_stores() {
     container_stores_warn "$kept" "$where"
     [ -z "$read_list" ] \
         || echo "[firmware] Docker image stores ${where:-in the firmware image}: $read_list. Read on their own, not as part of the root filesystem: each package is listed with the image that carries it (bomlens:container:image) and with that image's distro."
+    [ -z "$copies" ] \
+        || echo "[firmware] Docker image stores ${where:-in the firmware image} that copy one already read: $copies. Not read again."
     mkdir -p "$FW_STORES_HELD"
     held="$(realpath -e "$FW_STORES_HELD" 2>/dev/null)" || held=""
     for n in "${!reals[@]}"; do
@@ -677,8 +707,8 @@ leave_out_container_stores() {
                     origin="$(fw_root_name "$root")"
                     case "$origin" in .) origin="$rel" ;; *) origin="$origin/$rel" ;; esac
                     FW_STORE_ORIGIN["$dest"]="$origin"
-                    [ -n "$prefix" ] || FW_STORES_READ_RELS="${FW_STORES_READ_RELS:+$FW_STORES_READ_RELS
-}$rel" ;;
+                    FW_STORES_READ_SIGS="${FW_STORES_READ_SIGS:+$FW_STORES_READ_SIGS
+}${sigs[$n]}" ;;
                 copy) ;;
                 *)
                     FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
@@ -699,7 +729,10 @@ extra_scan_roots() {
         done
         # The Docker data directories moved out of a root filesystem to be
         # read on their own (②.2). They are in this script's work folder, so
-        # the checks below against the rootfs do not concern them.
+        # the checks below against the rootfs do not concern them. Their
+        # paths sort before the extraction's, so they take the first
+        # FW_MAX_EXTRA_ROOTS slots; that is intended: they are stores of the
+        # device's own root filesystems, which the cap should reach first.
         printf '%s\n' "${FW_STORES_TO_READ:-}" | while IFS="$(printf '\t')" read -r root _name; do
             if [ -n "$root" ] && [ -d "$root" ]; then
                 printf '%s\t%s\n' "$root" "container-store"
@@ -764,7 +797,7 @@ extra_root_excludes() {
 leave_out_container_stores "$ROOTFS" "" "in the firmware image"
 if [ -n "${ROOTFS_TWIN:-}" ]; then
     leave_out_container_stores "$ROOTFS_TWIN" "$(fw_root_name "$ROOTFS_TWIN")/" \
-        "in the filesystem $(fw_root_name "$ROOTFS_TWIN") of the firmware image" twin
+        "in the filesystem $(fw_root_name "$ROOTFS_TWIN") of the firmware image"
 fi
 FW_PACKAGE_DB_ROOTS="$(extra_scan_roots | awk -F'\t' '$2 == "package-db" { print $1 }')"
 while IFS= read -r _fw_root; do
@@ -1046,6 +1079,14 @@ while IFS="$(printf '\t')" read -r _held _name; do
     FW_STORES_LEFT_OUT="${FW_STORES_LEFT_OUT:+$FW_STORES_LEFT_OUT
 }$_name"
 done <<< "$FW_STORES_TO_READ"
+# The stores read, as "<folder> <place in the extraction>" pairs for the
+# passes that read the whole extraction (the binary knowledge base, ③.72,
+# and the Java fingerprint walk).
+FW_STORE_TREES=()
+while IFS= read -r _held; do
+    [ -n "$_held" ] || continue
+    FW_STORE_TREES+=("$_held" "${FW_STORE_ORIGIN[$_held]}")
+done <<< "$FW_STORES_READ"
 
 BIN_SBOM="$WORK/bin.cdx.json"
 echo '{"components":[]}' > "$BIN_SBOM"
@@ -1302,15 +1343,18 @@ fi
 #
 # It reads the rootfs first and then the rest of the extraction: a program built
 # from a component can sit in a second system tree or in a container layer beside
-# the rootfs, where no package record names what was linked into it.
-# FW_EXTRA_ROOTS=false keeps it to the rootfs.
+# the rootfs, where no package record names what was linked into it. Then the
+# Docker stores read on their own out of a root filesystem (FW_STORE_TREES),
+# each named by its place in the extraction. FW_EXTRA_ROOTS=false keeps it to
+# the rootfs.
 BINKB_COMPS="$WORK/binkb-comps.json"
 echo '[]' > "$BINKB_COMPS"
 if [ -n "${FW_BINARY_KB:-}" ] && command -v python3 >/dev/null 2>&1; then
     echo "[firmware] identifying components with the binary knowledge base..."
     binkb_more="$EXTRACT"
     [ "${FW_EXTRA_ROOTS:-true}" != "false" ] || binkb_more=""
-    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more" > "$WORK/binkb-out.json" \
+    python3 "$(dirname "$0")/identify-binary-kb.py" "$ROOTFS" "$FW_BINARY_KB" "$binkb_more" \
+            ${FW_STORE_TREES[@]+"${FW_STORE_TREES[@]}"} > "$WORK/binkb-out.json" \
         || echo '[]' > "$WORK/binkb-out.json"
     if [ -s "$WORK/binkb-out.json" ] && jq -e 'type == "array"' "$WORK/binkb-out.json" >/dev/null 2>&1; then
         cp "$WORK/binkb-out.json" "$BINKB_COMPS"
@@ -1770,7 +1814,11 @@ jq -n \
 # database). Added to the finished SBOM, so what the passes above named from
 # pom.properties or manifests is left out.
 if [ -n "${BOMLENS_JAVA_FINGERPRINT_DB:-}" ] && command -v python3 >/dev/null 2>&1; then
-    python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree "$OUTPUT" "$EXTRACT" \
+    javafp_trees=()
+    for ((_i = 0; _i + 1 < ${#FW_STORE_TREES[@]}; _i += 2)); do
+        javafp_trees+=(--extra-tree "${FW_STORE_TREES[$_i]}" "${FW_STORE_TREES[$((_i + 1))]}")
+    done
+    python3 "$SCRIPT_DIR/javafp.py" apply --unpacked-tree ${javafp_trees[@]+"${javafp_trees[@]}"} "$OUTPUT" "$EXTRACT" \
         || mark_pipeline_warning "$OUTPUT" java-fingerprint
 fi
 

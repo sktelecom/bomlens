@@ -32,7 +32,9 @@
 #      data directory inside a root on its own (each package with its image
 #      and the image's distro, not recorded as left out; left out with
 #      FW_EXTRA_ROOTS=false or past FW_MAX_EXTRA_ROOTS; once for the rootfs
-#      and its twin), finds stores behind links that climb past the root at
+#      and its twin or a copy not taken as the twin; read by the Java walk,
+#      named by its place in the extraction), finds stores behind links that
+#      climb past the root at
 #      their real paths, warns per root,
 #      records the property and the reason, keeps the input folder as it was,
 #      finds a store behind an absolute link in a folder input after its links
@@ -877,11 +879,51 @@ for r in "$FW6B/img.extracted" "$FW6B/img_extract/0-100.squashfs_v4_le_extract";
     fw_root_with_jar "$r"; mkdir -p "$r/var/lib/docker/image/overlay2"
     printf '{"Repositories":{}}' > "$r/var/lib/docker/image/overlay2/repositories.json"
 done
-D="$WORK/run-fw-twin-docker"; run_fw "$D" "$FW6B"
+D="$WORK/run-fw-twin-docker"; run_fw "$D" "$FW6B" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB"
 [ -z "$(prop "$D")" ] && [ "$(pkgs "$D" | tr ' ' '\n' | grep -c '^preloaded-one$')" = 1 ] \
     && [ "$(grep -c 'cataloging a container image store inside a root filesystem' "$D.log")" = 1 ] \
-    && pass "firmware: the Docker store of the rootfs twin is not read a second time, nor recorded" \
+    && grep -q '^\[javafp\] 3 archive(s) read' "$D.log" \
+    && pass "firmware: the Docker store of the rootfs twin is not read a second time, nor recorded; the Java walk reads the store read once" \
     || fail "firmware twin Docker: [$(pkgs "$D")] [$(prop "$D")]" "$(grep -E 'container store|Docker image|cataloging' "$D.log")"
+# A copy of the rootfs that is not recognised as the twin is read as a
+# filesystem beside it with its own package database (unblob's
+# rootfs.img_extract from a squashfs input, for one). Its Docker store holds
+# the same image index and layers as the rootfs's, so it is not read again;
+# a store with other layers is.
+FW15="$WORK/fw-copy"
+for r in "$FW15/a-rootfs" "$FW15/b-copy"; do
+    fw_root_with_jar "$r"; mkdir -p "$r/var/lib/docker/image/overlay2"
+    printf '{"Repositories":{}}' > "$r/var/lib/docker/image/overlay2/repositories.json"
+done
+D="$WORK/run-fw-copy"; run_fw "$D" "$FW15"
+[ -z "$(prop "$D")" ] && [ "$(grep -c 'cataloging a container image store inside a root filesystem' "$D.log")" = 1 ] \
+    && grep -q '^\[firmware\] Docker image stores in the filesystem b-copy of the firmware image that copy one already read: b-copy/var/lib/docker/\. Not read again\.' "$D.log" \
+    && pass "firmware: a copy of the rootfs's Docker store in a filesystem beside it is not read again, nor recorded" \
+    || fail "firmware copy store: [$(prop "$D")]" "$(grep -E 'container store|Docker image|cataloging' "$D.log")"
+dpkg_status "$FW15/b-copy/var/lib/docker/overlay2/def/diff/var/lib/dpkg/status" other-layer
+D="$WORK/run-fw-copy-other"; run_fw "$D" "$FW15"
+[ -z "$(prop "$D")" ] && [ "$(grep -c 'cataloging a container image store inside a root filesystem' "$D.log")" = 2 ] \
+    && pkgs "$D" | grep -qw other-layer \
+    && pass "  ...while a store with other layers is read" \
+    || fail "firmware other store: [$(prop "$D")] [$(pkgs "$D")]" "$(grep -E 'container store|Docker image|cataloging' "$D.log")"
+
+# The Java walk names an archive of a store read on its own by the place the
+# store had in the extraction.
+JT="$WORK/javafp-trees"; mkdir -p "$JT/ex/rootfs/usr/share/java" "$JT/held/overlay2/abc/diff/opt"
+make_zip "$JT/ex/rootfs/usr/share/java/host.jar"; make_zip "$JT/held/overlay2/abc/diff/opt/image.jar"
+got="$(python3 - "$LIB" "$JT" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("javafp", sys.argv[1] + "/javafp.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+seen = []
+m.scan_file = lambda db, path, cache, label: seen.append(label) or []
+m.apply(None, {"components": []}, sys.argv[2] + "/ex", True, [(sys.argv[2] + "/held", "rootfs/var/lib/docker")])
+print(" ".join(seen))
+PY
+)"
+check "javafp: an archive of a store read on its own is named by its place in the extraction" "$got" \
+    "rootfs/usr/share/java/host.jar rootfs/var/lib/docker/overlay2/abc/diff/opt/image.jar"
+
 FW7="$WORK/fw-off"; fw_root_with_jar "$FW7/a-rootfs"; fw_root_with_jar "$FW7/b-appfs"
 D="$WORK/run-fw-off"; run_fw "$D" "$FW7" BOMLENS_JAVA_FINGERPRINT_DB="$FPDB" FW_EXTRA_ROOTS=false
 [ "$(prop "$D")" = "var/lib/docker/, b-appfs/var/lib/docker/" ] \
