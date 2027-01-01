@@ -6895,7 +6895,7 @@ d = json.load(sys.stdin)
 assert d and d["ok"] and d["mode"] == "SOURCE" and d["modeRecorded"] is True, d
 assert sorted(r["name"] for r in d["sbom"]["componentList"]) == ["inner", "lodash"], d["sbom"]["componentList"]
 ' && ls "$MR_STATE"/run-records/*.json >/dev/null 2>&1 \
-        && ! ls -A "$MR_OUT/mrsrc_1.0" | grep -Eq '^[0-9a-f]{64}\.json$'; then
+        && ! find "$MR_OUT/mrsrc_1.0" -maxdepth 1 -name '*.json' | grep -Eq '/[0-9a-f]{64}\.json$'; then
         pass "a scan the server runs records its mode in the guard-state folder, outside the run folder, and its project is set aside"
     else
         fail "the mode of a server-run scan was not recorded" "$(ls -a "$MR_STATE" "$MR_OUT/mrsrc_1.0" 2>&1)"
@@ -6927,6 +6927,7 @@ JSON
     mkdir -p "$MR_OUT/mrcli_1.0"
     sed 's/"mrfake"/"mrcli"/; s/,{"name":"bomlens:source-project","value":"true"}//' \
         "$MR_OUT/mrfake_1.0/mrfake_1.0_bom.json" > "$MR_OUT/mrcli_1.0/mrcli_1.0_bom.json"
+    # shellcheck disable=SC2034 # read by the record_run_mode taken from bomlens.sh
     if ( GUARD_STATE_DIR="$MR_STATE" OUTPUT_HOST_DIR="$MR_OUT/mrcli_1.0" OUTPUT_FILE=mrcli_1.0_bom.json MODE=MERGE
          eval "$(sed -n '/^guard_hash() {/,/^}/p; /^record_run_mode() {/,/^}/p' "$ROOT_DIR/scripts/bomlens.sh")"
          record_run_mode ) && mr_check mrcli_1.0 true hidden,lodash "layer-marks: trusted"; then
