@@ -1492,6 +1492,61 @@ npl_took=$(( $(date +%s) - npl_start ))
     && pass "nested components: 40001 listed from one firmware in ${npl_took}s" \
     || fail "nested components at scale" "$npl_wide ${npl_took}s"
 
+echo "== SPDX export: which component holds which nested one =="
+# syft convert writes every nested component as a package the document root
+# CONTAINS and drops which component held it. spdx_dependencies.py adds the
+# holder's CONTAINS (and spdx3-software.py the holder's contains), once.
+cat > "$WORK/spn.cdx.json" <<'CDXEOF'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"bom-ref":"root","name":"dev","version":"1","type":"firmware"}},
+ "components":[
+  {"bom-ref":"fw","name":"fw","version":"1","type":"firmware","purl":"pkg:generic/fw@1","components":[
+    {"bom-ref":"busybox","name":"busybox","version":"1.36","type":"library","purl":"pkg:generic/busybox@1.36",
+     "components":[{"bom-ref":"zlib","name":"zlib","version":"1.3","type":"library","purl":"pkg:generic/zlib@1.3"}]}]},
+  {"bom-ref":"openssl","name":"openssl","version":"3","type":"library","purl":"pkg:generic/openssl@3"}],
+ "dependencies":[{"ref":"root","dependsOn":["fw","openssl"]}]}
+CDXEOF
+# What syft's converter writes for it.
+cat > "$WORK/spn.spdx.json" <<'SPDXEOF'
+{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"dev-1",
+ "packages":[
+  {"SPDXID":"SPDXRef-Package-dev-root","name":"dev","versionInfo":"1"},
+  {"SPDXID":"SPDXRef-Package-fw-fw","name":"fw","versionInfo":"1","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/fw@1"}]},
+  {"SPDXID":"SPDXRef-Package-busybox-busybox","name":"busybox","versionInfo":"1.36","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/busybox@1.36"}]},
+  {"SPDXID":"SPDXRef-Package-zlib-zlib","name":"zlib","versionInfo":"1.3","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/zlib@1.3"}]},
+  {"SPDXID":"SPDXRef-Package-openssl-openssl","name":"openssl","versionInfo":"3","externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:generic/openssl@3"}]}],
+ "relationships":[
+  {"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-Package-dev-root"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-fw-fw"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-busybox-busybox"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-zlib-zlib"},
+  {"spdxElementId":"SPDXRef-Package-dev-root","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-Package-openssl-openssl"}]}
+SPDXEOF
+python3 "$LIB/spdx_dependencies.py" "$WORK/spn.cdx.json" "$WORK/spn.spdx.json" 2>/dev/null
+cp "$WORK/spn.spdx.json" "$WORK/spn.again.json"
+python3 "$LIB/spdx_dependencies.py" "$WORK/spn.cdx.json" "$WORK/spn.again.json" 2>/dev/null
+spn_held='[.relationships[] | select(.relationshipType == "CONTAINS" and .spdxElementId != "SPDXRef-Package-dev-root") | [.spdxElementId, .relatedSpdxElement] | map(sub("SPDXRef-Package-"; ""))]'
+{ [ "$(jq -c "$spn_held" "$WORK/spn.spdx.json")" = '[["fw-fw","busybox-busybox"],["busybox-busybox","zlib-zlib"]]' ] \
+  && [ "$(jq -c "$spn_held" "$WORK/spn.again.json")" = "$(jq -c "$spn_held" "$WORK/spn.spdx.json")" ]; } \
+    && pass "SPDX 2.3: each nested component is CONTAINed by its holder, once" \
+    || fail "SPDX 2.3 nesting" "$(jq -c "$spn_held" "$WORK/spn.spdx.json" 2>&1)"
+# With syft at hand, the whole export: every nested component is a package,
+# and the holders contain them, in SPDX 2.3 and SPDX 3.0.1.
+if command -v syft >/dev/null 2>&1; then
+    bash "$LIB/convert-to-spdx.sh" "$WORK/spn.cdx.json" "$WORK/spn-full.spdx.json" --stable >/dev/null 2>&1
+    bash "$LIB/convert-to-spdx3.sh" "$WORK/spn.cdx.json" "$WORK/spn-full.spdx3.json" --stable >/dev/null 2>&1
+    { [ "$(jq -c '[.packages[].name] | sort' "$WORK/spn-full.spdx.json")" = '["busybox","dev","fw","openssl","zlib"]' ] \
+      && jq -e '(.packages | map({(.SPDXID): .name}) | add) as $n
+                | [.relationships[] | select(.relationshipType == "CONTAINS") | [$n[.spdxElementId], $n[.relatedSpdxElement]]]
+                | index([["fw", "busybox"]]) != null and index([["busybox", "zlib"]]) != null' "$WORK/spn-full.spdx.json" >/dev/null \
+      && [ "$(jq -c '[.["@graph"][] | select(.type == "software_Package") | .name] | sort' "$WORK/spn-full.spdx3.json")" = '["busybox","dev","fw","openssl","zlib"]' ] \
+      && jq -e '(.["@graph"] | map(select(.spdxId and .name) | {(.spdxId): .name}) | add) as $n
+                | [.["@graph"][] | select(.type == "Relationship" and .relationshipType == "contains") | [$n[.from], (.to | map($n[.]) | sort)]]
+                | index([["fw", ["busybox"]]]) != null and index([["busybox", ["zlib"]]]) != null' "$WORK/spn-full.spdx3.json" >/dev/null; } \
+        && pass "SPDX 2.3 and 3.0.1 exports: nested components are packages, contained by their holders" \
+        || fail "SPDX export of nested components" "$(jq -c '[.relationships[]?]' "$WORK/spn-full.spdx.json" 2>&1 | head -c 600)"
+fi
+
 echo "== final net: stamp fails closed on the placeholder name and on bad input =="
 # The engine-agnostic net must reject 'src'/'app' as the stamped name (a colliding
 # codelocation), not silently pass it through.
