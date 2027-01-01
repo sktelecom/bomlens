@@ -135,18 +135,6 @@ fetch() { # fetch <path> <dest-file>
 }
 
 fetch "/scans" "$DEST/scans.json"
-# A run with no record would be published as a received SBOM, with its
-# project and layer groups undone. Stop rather than publish that, unless asked.
-received="$(python3 -c '
-import json, sys
-print(" ".join(r["id"] for r in json.load(open(sys.argv[1])) if r.get("modeRecorded") is False))
-' "$DEST/scans.json")"
-if [ -n "$received" ] && [ "${DEMO_ALLOW_RECEIVED:-}" != "1" ]; then
-    echo "[ERROR] no scan mode is recorded for these runs, so they would open as received SBOMs: $received" >&2
-    echo "        Capture on the machine that scanned them, copy their records into $SRC/.run-records," >&2
-    echo "        or set DEMO_ALLOW_RECEIVED=1 to publish them as received." >&2
-    exit 1
-fi
 
 # Capabilities decide which input types and options the scan form offers. The
 # demo shows that form so a visitor can see the range of inputs BomLens takes,
@@ -185,6 +173,19 @@ for run in "${RUNS[@]}"; do
     echo "[INFO]   $run"
     enc="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$run")"
     fetch "/scan?id=$enc" "$DEST/scan-$run.json"
+    # A run with no record would be published as a received SBOM, with its
+    # project and layer groups undone. Every captured run is checked here (the
+    # scan list above holds only the newest). Stop rather than publish that,
+    # unless asked.
+    if [ "${DEMO_ALLOW_RECEIVED:-}" != "1" ] && ! python3 -c '
+import json, sys
+sys.exit(1 if json.load(open(sys.argv[1])).get("modeRecorded") is False else 0)
+' "$DEST/scan-$run.json"; then
+        echo "[ERROR] no scan mode is recorded for $run, so it would open as a received SBOM." >&2
+        echo "        Capture on the machine that scanned it, copy its record into $SRC/.run-records," >&2
+        echo "        or set DEMO_ALLOW_RECEIVED=1 to publish it as received." >&2
+        exit 1
+    fi
     fetch "/results?id=$enc" "$DEST/results-$run.json"
     # A source scan records the folder it read as an absolute path on the capture
     # machine (a CI runner's work directory). The demo shows it as the scan's

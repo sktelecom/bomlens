@@ -7023,6 +7023,29 @@ if ma_start "$WORK/ma-out-nostate" "$WORK/no-such-state"; then
 else
     fail "the server without a state folder did not start" "$(tail -5 "$WORK/mr-server.log")"
 fi
+# Adoption runs in the background: the server answers its readiness check at
+# once, and a run's mode is read only after adoption, so nothing shows or
+# keeps an adopted run as received.
+MD_OUT="$WORK/md-out"; MD_STATE="$WORK/md-state"
+cp -r "$WORK/ma-out-nostate" "$MD_OUT"; mkdir -p "$MD_STATE"
+: > "$WORK/mr-server.log"
+md_t0=$(date +%s)
+export BOMLENS_ADOPT_DELAY=3
+ma_start "$MD_OUT" "$MD_STATE"; md_rc=$?
+unset BOMLENS_ADOPT_DELAY
+md_ready=$(( $(date +%s) - md_t0 ))
+if [ "$md_rc" = 0 ]; then
+    [ "$md_ready" -lt 5 ] && [ ! -e "$MD_STATE/run-records/.adopted" ] \
+        && pass "the server answers while it adopts the earlier results (ready in ${md_ready}s)" \
+        || fail "the server did not answer while adopting" "ready in ${md_ready}s"
+    mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" && mr_check macli_1.0 true hidden,lodash "layer-marks: trusted" \
+        && [ -f "$MD_STATE/run-records/.adopted" ] && grep -q "recording the scan mode of the results already" "$WORK/mr-server.log" \
+        && pass "a run read during adoption waits for it and opens with its adopted mode; progress is logged" \
+        || fail "a run read during adoption was not given its adopted mode" "$(tail -3 "$WORK/mr-server.log")"
+    mr_stop
+else
+    fail "the adopting server did not start" "$(tail -5 "$WORK/mr-server.log")"
+fi
 trap cleanup EXIT
 
 # The digest cache: a file written over in place with the same size and its

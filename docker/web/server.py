@@ -3220,6 +3220,13 @@ def recorded_file_mode(path):
 # have been adopted (adopt_existing_runs). Its presence stops any later start
 # from adopting again.
 RUN_RECORD_ADOPTED = ".adopted"
+# Set while no adoption is under way. The server adopts in the background so
+# it answers at once (the launchers wait for it to answer), and reading a
+# run's mode waits for this, so no answer or cache ever holds the mode a run
+# had before it was adopted. Set at import, so a server module used without
+# main() never waits.
+_adoption_done = threading.Event()
+_adoption_done.set()
 
 
 def _legacy_scan_mode(run_id):
@@ -3254,12 +3261,23 @@ def adopt_existing_runs():
         return None
     count = 0
     try:
-        names = sorted(os.listdir(OUTPUT_DIR))
+        names = [n for n in sorted(os.listdir(OUTPUT_DIR)) if not n.startswith(".") and scan_id_ok(n)]
     except OSError:
         names = []
-    for name in names:
-        if name.startswith(".") or not scan_id_ok(name):
-            continue
+    # Test only: time per result, so a test can see the server answer while
+    # it adopts.
+    try:
+        delay = float(os.environ.get("BOMLENS_ADOPT_DELAY", "") or 0)
+    except ValueError:
+        delay = 0
+    if names:
+        print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
+              % len(names), flush=True)
+    for i, name in enumerate(names, 1):
+        if delay > 0:
+            time.sleep(delay)
+        if i % 100 == 0:
+            print("[ui] recording the scan mode of earlier results: %d of %d" % (i, len(names)), flush=True)
         rd = run_dir(name)
         if not rd or not os.path.isdir(rd):
             continue
@@ -3285,7 +3303,9 @@ def _scan_mode(run_id, path=None):
     for the SBOM file at `path` (the run's _bom.json when not given): never
     from the SBOM itself nor from a file in the run folder, which a folder
     copied in could hold. None when there is no such record: the SBOM is read
-    as received (ANALYZE), with none of its marks honoured."""
+    as received (ANALYZE), with none of its marks honoured. Waits while the
+    results from before the run records are being adopted."""
+    _adoption_done.wait()
     if path is None:
         path = run_file(run_id, "_bom.json") if run_id else None
     if not path or not os.path.isfile(path):
@@ -13609,10 +13629,22 @@ if __name__ == "__main__":
     # The run-records folder exists before any scan container is started, so
     # the one that is given the guard-state folder gets it read-only over it.
     run_record_dir(create=True)
-    # Results from before the run records keep how they opened: adopted once.
-    _adopted = adopt_existing_runs()
-    if _adopted:
-        print("[ui] recorded the scan mode of %d earlier result(s)" % _adopted, flush=True)
+    # Results from before the run records keep how they opened: adopted once,
+    # in the background, so the server answers at once; reading a run's mode
+    # waits until it is done (_adoption_done).
+    def _adopt():
+        try:
+            _adopted = adopt_existing_runs()
+            if _adopted is not None:
+                print("[ui] recorded the scan mode of %d earlier result(s)" % _adopted, flush=True)
+        except Exception as exc:  # noqa: BLE001
+            sys.stderr.write("[ui] could not record the scan mode of earlier results: %s\n" % exc)
+        finally:
+            _adoption_done.set()
+    _adrd = run_record_dir(create=True)
+    if _adrd is not None and not os.path.exists(os.path.join(_adrd, RUN_RECORD_ADOPTED)):
+        _adoption_done.clear()
+        threading.Thread(target=_adopt, name="adopt-runs", daemon=True).start()
     # Containers an earlier run of this UI left behind (a cancel the server did
     # not outlive), removed by label.
     remove_labeled_containers()
