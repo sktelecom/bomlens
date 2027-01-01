@@ -10,14 +10,16 @@ Usage: contain-links.py <tree> <key_base> <what> [<targets.jsonl>]
 target is read from <tree>, as the device reads it from /, and is written back
 as a relative target, so the link keeps working when the tree is moved and a
 reader that resolves links inside the root (package_lists.resolve) follows it.
-A leading /.. stays at the root, as it does at / on the device. A relative link
-whose target leaves <tree> is removed. Then every link left is followed through
-the links it passes, and one that still ends outside <tree> is removed too.
+A leading /.. stays at the root, as it does at / on the device, and so does a
+relative target that climbs past the root (usr/bin/x -> ../../../bin/busybox
+reads /bin/busybox on the device): it is written as a relative target that
+stays inside <tree>. Then every link left is followed through the links it
+passes, and one that still ends outside <tree> is removed.
 
 Exits 3 when a link could not be changed (it may still lead out of <tree>).
-Writes to stdout, for each absolute link found, its path relative to
-<key_base> and its original target, each ending in a NUL. With
-<targets.jsonl>, appends one JSON line for each absolute link rewritten and
+Writes to stdout, for each link rewritten, its path relative to <key_base>
+and its original target, each ending in a NUL. With <targets.jsonl>, appends
+one JSON line for each link rewritten and
 kept: {"path": <full path>, "written": <new target>, "target": <original>}, so
 the file snapshot can report the target the device sees. Messages go to stderr,
 naming the tree as <what>.
@@ -161,11 +163,15 @@ def main():
             if change(link, new):
                 written[link] = (new, target)
             continue
-        if not inside(os.path.normpath(os.path.join(here, target)), tree):
-            if change(link, None):
-                removed += 1
-            else:
-                failed += 1
+        if inside(os.path.normpath(os.path.join(here, target)), tree):
+            continue
+        # Climbs past the root: .. stops there, as at / on the device.
+        key = os.path.relpath(link, key_base)
+        out.write(key + b"\0" + target + b"\0")
+        dest = os.path.join(tree, *from_root(os.path.relpath(here, tree) + b"/" + target))
+        new = os.path.relpath(dest, here)
+        if change(link, new):
+            written[link] = (new, target)
     # A link in the middle of a path can turn it around: follow each one. All
     # are judged before any is removed, since a removal changes where others
     # lead. One that takes too many links to follow is removed as well.

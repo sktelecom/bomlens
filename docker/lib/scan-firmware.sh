@@ -118,8 +118,10 @@ _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT
 # link is pointed back into the copy: an absolute target is read from the tree
 # root, as it would be on the device, and written as a relative target, so the
 # link still works when the rootfs is moved (FW_KEEP_ROOTFS) and package_lists.py
-# resolves it inside the root; a link that still leads outside the tree is
-# removed. The original target of each absolute link is kept in FW_LINK_ORIG (by
+# resolves it inside the root. A relative target that climbs past the root
+# stops there, as at / on the device, and is rewritten the same way. A link that
+# still leads outside the tree, through other links, is removed. The original
+# target of each link rewritten is kept in FW_LINK_ORIG (by
 # the link's path inside the extraction), for the container store search (②.2,
 # container_store_link_target), and in FW_LINK_TARGETS, for the file snapshot.
 #
