@@ -959,6 +959,7 @@
       "noIdentifier": "식별자 없음",
       "repositoryPurl": "저장소 purl(Trivy가 조회하지 않음)",
       "classFingerprint": "클래스 지문으로만 찾음(버전은 후보)",
+      "snapDistro": "기반 배포판을 모르거나 대조하지 못한 스냅 안의 패키지",
       "unknown": "알 수 없음"
     },
     "uncheckedTruncated": "전체 {{count}}개 중 처음 {{shown}}개를 표시합니다.",

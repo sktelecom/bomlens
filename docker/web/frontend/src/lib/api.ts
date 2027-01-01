@@ -528,7 +528,7 @@ export interface AdvisoryItem {
 }
 
 /** Why a component's vulnerabilities were not checked. */
-export type UncheckedReason = "no-version" | "no-identifier" | "repository-purl" | "class-fingerprint" | "unknown";
+export type UncheckedReason = "no-version" | "no-identifier" | "repository-purl" | "class-fingerprint" | "snap-distro" | "unknown";
 
 export interface UncheckedComponent {
   name: string;
