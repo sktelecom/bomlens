@@ -478,7 +478,7 @@ for flag in --project --version --target --git --branch --exclude --firmware --a
             --byte-stable --sign --output-dir --timestamp --ui \
             --license --sbom-author --supplier --model --model-file --usage --merge --merge-root \
             --diff --trusca --upload-target --deep-cve --identify-vendored --verify-weights --spdx --spdx3 --lang \
-            --conformance-profile --fail-on-conformance --fail-on --vex --ai-declare --no-spdx3 --as-source --component-versions --reachability; do
+            --purl --first-party --first-party-hash --conformance-profile --fail-on-conformance --fail-on --vex --ai-declare --no-spdx3 --as-source --component-versions --reachability; do
   if grep -q -- "$flag" <<<"$HELP"; then pass "help documents $flag"
   else fail "help documents $flag"; fi
 done
@@ -2044,6 +2044,28 @@ scan_in "$d" --project PT --version 1 --target app.out --generate-only \
     && in_log "TRUSCA_PROJECT_ID=proj-123" && in_log "bomlens-deep-cve"; } \
   && pass "--license/--sbom-author/--supplier/--identify-vendored/--trusca/--deep-cve reach the container" \
   || { fail "pass-through flags reach the container"; show; }
+
+# --purl, --first-party and --first-party-hash: checked before a container runs, passed on as values.
+d="$(new_proj rootpurl)"; printf 'ELFish\n' > "$d/app.out"; printf 'delivered file\n' > "$WORK/delivered.bin"; ln -sf "$WORK/delivered.bin" "$WORK/delivered.lnk"
+if command -v sha512sum >/dev/null 2>&1; then
+  want512="$(sha512sum "$WORK/delivered.bin" | awk '{print $1}')"
+  scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --purl 'pkg:generic/PT@1.2.0' \
+    --supplier "ACME Corp <https://acme.example>" --first-party-hash "$WORK/delivered.bin"
+  { [ "$RC" -eq 0 ] && in_log "PROJECT_PURL=pkg:generic/PT@1.2.0" && in_log "PROJECT_FIRST_PARTY=true" && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
+    && pass "--purl, --first-party-hash (SHA-512 computed here) reach the container" \
+    || { fail "--purl/--first-party-hash not passed on" "rc=$RC"; show; }
+  scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --first-party-hash "$WORK/delivered.lnk"
+  { [ "$RC" -ne 0 ] && in_out "[ERROR] --first-party-hash needs a regular file" && ! grep -q "^docker run" "$LOG"; } \
+    && pass "--first-party-hash refuses a link before any container runs" || { fail "link accepted by --first-party-hash" "rc=$RC"; show; }
+fi
+for bad in "not-a-purl|is not a valid package URL" "pkg:generic/PT@2.0.0|has version '2.0.0' but --version is '1.2.0'"; do
+  scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --purl "${bad%%|*}"
+  { [ "$RC" -ne 0 ] && in_out "${bad#*|}" && ! grep -q "^docker run" "$LOG"; } \
+    && pass "--purl ${bad%%|*} is refused before any container runs" || { fail "bad --purl ${bad%%|*} not refused" "rc=$RC"; show; }
+done
+scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --first-party
+{ [ "$RC" -eq 0 ] && in_out "[WARN] --first-party without --supplier" && in_out "[WARN] --first-party without --first-party-hash"; } \
+  && pass "--first-party alone warns what the exemption still needs" || { fail "--first-party warnings" "rc=$RC"; show; }
 
 d="$(new_proj reach-bin)"; printf 'ELFish\n' > "$d/app.out"
 scan_in "$d" --project RB --version 1 --target app.out --generate-only --reachability

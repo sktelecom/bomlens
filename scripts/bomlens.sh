@@ -227,7 +227,7 @@ UPLOAD_TARGET="${UPLOAD_TARGET:-dependency-track}"
 TRUSCA_PROJECT_ID="${TRUSCA_PROJECT_ID:-}"
 TRUSCA_REF="${TRUSCA_REF:-}"; TRUSCA_RELEASE="${TRUSCA_RELEASE:-}"
 
-GENERATE_ONLY="false"; TARGET=""; PROJECT_NAME=""; PROJECT_VERSION=""; NESTED_ROOTFS_HINT=""
+GENERATE_ONLY="false"; TARGET=""; PROJECT_NAME=""; PROJECT_VERSION=""; PROJECT_PURL=""; PROJECT_FIRST_PARTY=""; PROJECT_FIRST_PARTY_SHA512=""; FIRST_PARTY_HASH_FILE=""; NESTED_ROOTFS_HINT=""
 # Every line the scan container prints reaches the terminal with --verbose or
 # VERBOSE=true; without it, a terminal gets the stages, warnings, errors and the
 # summary (see container_output_quiet). The scan log keeps every line either way.
@@ -392,6 +392,9 @@ while [[ "$#" -gt 0 ]]; do
         --license) PROJECT_LICENSE="$2"; shift ;;
         --sbom-author) SBOM_AUTHOR="$2"; shift ;;
         --supplier) PRODUCT_SUPPLIER="$2"; shift ;;
+        --purl) PROJECT_PURL="$2"; shift ;;
+        --first-party) PROJECT_FIRST_PARTY="true" ;;
+        --first-party-hash) PROJECT_FIRST_PARTY="true"; FIRST_PARTY_HASH_FILE="$2"; shift ;;
         --target) TARGET="$2"; shift ;;
         --analyze|--sbom) ANALYZE_SBOM="$2"; shift ;;
         --model) MODEL="$2"; shift ;;
@@ -634,6 +637,19 @@ Options:
                          "Name <https://...>" or "Name <email>" (recorded in
                          metadata.component.supplier).
                          The bsi-tr-03183-2 profile needs it with a URL or email.
+  --purl <purl>          Package URL of the product this SBOM describes, recorded in
+                         metadata.component.purl (a scan otherwise writes none).
+                         Its version, when it has one, must equal --version. A merge
+                         of scans keeps it, so the merged SBOM names each input.
+  --first-party          Mark the product as your own software (recorded as
+                         bomlens:origin=first-party on metadata.component). With
+                         --supplier and --first-party-hash, a merged SBOM needs
+                         no purl for it under the skt-submission profile.
+  --first-party-hash <file>
+                         SHA-512 of the delivered file that is the product (a
+                         regular file, not a link), computed here and recorded on
+                         metadata.component. Implies --first-party. An application
+                         or firmware needs it for the exemption above.
   --target <target>      Not set: source (current dir) | image name | file |
                          directory | .zip/.tar.gz archive (auto-extracted).
                          An archive is routed by what it holds, not by its
@@ -1783,6 +1799,49 @@ fi
 # Validate
 # ========================================================
 [ -n "$PROJECT_NAME" ] && [ -n "$PROJECT_VERSION" ] || { log_error "--project and --version are required ($0 --help)."; exit 1; }
+# --purl, --first-party and --first-party-hash describe the product a scan writes
+# the root of; a received SBOM (--analyze) and a merge keep the roots they are given.
+if [ -n "$PROJECT_PURL" ] || [ -n "$PROJECT_FIRST_PARTY" ]; then
+    if [ -n "$ANALYZE_SBOM" ] || [ "${#MERGE_FILES[@]}" -gt 0 ]; then
+        log_error "--purl, --first-party and --first-party-hash apply to a scan, not to --analyze or --merge: set them when you scan each input."; exit 1
+    fi
+fi
+if [ -n "$PROJECT_PURL" ]; then
+    # The same syntax the conformance check applies (docker/lib/validate-sbom.sh PURL_SYNTAX_REGEX).
+    if ! printf '%s' "$PROJECT_PURL" | grep -Eq '^pkg:[a-z][a-z0-9.+-]*(/[A-Za-z0-9._%~@+-]+)+(@[A-Za-z0-9._%~+:-]+)?(\?[A-Za-z0-9._%~+=&:,/-]+)?(#[A-Za-z0-9._%~+/-]+)?$'; then
+        log_error "--purl '$PROJECT_PURL' is not a valid package URL (for example pkg:generic/my-product@1.2.0 or pkg:npm/%40acme/app@1.2.0)."; exit 1
+    fi
+    _purl_tail="${PROJECT_PURL%%#*}"; _purl_tail="${_purl_tail%%\?*}"; _purl_tail="${_purl_tail##*/}"
+    case "$_purl_tail" in
+        *@*)
+            _purl_ver="${_purl_tail##*@}"
+            _purl_ver_dec="$(printf '%b' "${_purl_ver//%/\\x}")"
+            if [ "$_purl_ver_dec" != "$PROJECT_VERSION" ]; then
+                log_error "--purl has version '$_purl_ver_dec' but --version is '$PROJECT_VERSION'. Make them the same, or leave the version out of the purl."; exit 1
+            fi ;;
+    esac
+    unset _purl_tail _purl_ver _purl_ver_dec
+fi
+if [ -n "$FIRST_PARTY_HASH_FILE" ]; then
+    if [ -L "$FIRST_PARTY_HASH_FILE" ] || [ ! -f "$FIRST_PARTY_HASH_FILE" ]; then
+        log_error "--first-party-hash needs a regular file (not a link or a folder): $FIRST_PARTY_HASH_FILE"; exit 1
+    fi
+    if command -v sha512sum >/dev/null 2>&1; then
+        PROJECT_FIRST_PARTY_SHA512="$(sha512sum -- "$FIRST_PARTY_HASH_FILE" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        PROJECT_FIRST_PARTY_SHA512="$(shasum -a 512 -- "$FIRST_PARTY_HASH_FILE" | awk '{print $1}')"
+    else
+        log_error "--first-party-hash needs sha512sum or shasum on this computer."; exit 1
+    fi
+    case "$PROJECT_FIRST_PARTY_SHA512" in
+        [0-9a-f]*) [ "${#PROJECT_FIRST_PARTY_SHA512}" = 128 ] || { log_error "could not compute a SHA-512 of $FIRST_PARTY_HASH_FILE"; exit 1; } ;;
+        *) log_error "could not compute a SHA-512 of $FIRST_PARTY_HASH_FILE"; exit 1 ;;
+    esac
+fi
+if [ "$PROJECT_FIRST_PARTY" = "true" ]; then
+    [ -n "${PRODUCT_SUPPLIER:-}" ] || log_warn "--first-party without --supplier: the skt-submission profile excuses a first-party product without a purl only when its supplier is named."
+    [ -n "$PROJECT_FIRST_PARTY_SHA512" ] || log_warn "--first-party without --first-party-hash: an application or firmware root needs a SHA-512 for that exemption."
+fi
 case "${CYCLONEDX_SPEC_VERSION:-1.6}" in
     1.6|1.7) CDX_SPEC_VERSION="${CYCLONEDX_SPEC_VERSION:-1.6}" ;;
     *) log_error "--spec-version '${CYCLONEDX_SPEC_VERSION}' is not supported. Use 1.6 (the default) or 1.7."; exit 1 ;;
@@ -2789,6 +2848,8 @@ pp_env() {
         "${FW_EXTRA_ROOTS:-}" "${FW_MAX_EXTRA_ROOTS:-}" "${FW_CONTAINER_MEMBERSHIP:-}" \
         "${FW_BINKB_MAX_FILES:-}" "${FW_BINKB_MAX_BYTES:-}" "${FW_BINKB_TRUST_NEWEST:-}" "${FW_LOW_CONFIDENCE_CVE:-}" \
         "${PURL_MIN_PCT:-}" "${LICENSE_MIN_PCT:-}" "${HASH_MIN_PCT:-}" "${FIELD_MIN_PCT:-}" "$CONFORMANCE_PROFILE" "${PURL_RESOLVE:-false}" "${LICENSE_REGISTRY:-false}" "$REACHABILITY" "$REACHABILITY_NONCE"
+    printf ' -e PROJECT_PURL=%q -e PROJECT_FIRST_PARTY=%q -e PROJECT_FIRST_PARTY_SHA512=%q' \
+        "${PROJECT_PURL:-}" "${PROJECT_FIRST_PARTY:-}" "${PROJECT_FIRST_PARTY_SHA512:-}"
     printf ' -e CYCLONEDX_SPEC_VERSION=%s' "$CDX_SPEC_VERSION"
     vendored_env
     java_fingerprint_env

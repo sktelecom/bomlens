@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--purl <purl>` writes the product's package URL on the root of a scan (its syntax is checked, and a version in it must equal `--version`), and `--first-party` and `--first-party-hash <file>` mark the product as your own software and record the SHA-512 of the delivered file. With `--supplier`, a merged SBOM then needs no purl for that product under `skt-submission`, and `--merge` keeps a stated purl.
+
 ### Fixed
 
 - `--merge` now writes each layer root with a purl and a version: the input's own are kept, a missing purl becomes `pkg:generic/<name>@<version>` (marked `bomlens:purl-source=generated`) and a missing version takes the merge version (marked `bomlens:version-source=merge-version`, with a warning), so a merged SBOM passes the purl and version rows when it is received and checked; a generated purl is untraceable on receipt, and the merge's own report now gives the same no-generic and upstream-purl result and names each input it filled in.

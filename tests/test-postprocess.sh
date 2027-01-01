@@ -6623,6 +6623,48 @@ for rcv_mode in MERGE ANALYZE; do
 done
 [ -z "$rcv_bad" ] && pass "first-party input roots with a generated purl stay exempt from the purl rows, in the merge and on receipt" \
     || fail "first-party layer roots:$rcv_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|first|layer")) | [.id, .status, .missing]' "$WORK/fpm_conformance.json" 2>&1)"
+# --purl, --first-party, --first-party-hash: what a scan's stamp writes on the root, kept by --merge, as a receiver reads it.
+cs_sha="$(printf 'cd%.0s' $(seq 64))"
+cs_scan() {  # <file> <name> <version>: a scan's output before its stamp
+    jq -n --arg n "$2" --arg v "$3" '{bomFormat:"CycloneDX",specVersion:"1.6",metadata:{component:{type:"application",name:"src",version:"latest",purl:"pkg:generic/src@latest","bom-ref":"src"}},
+      components:[{type:"library",name:"dep\($n)",version:"1",purl:"pkg:npm/dep\($n)@1","bom-ref":"dep\($n)"}],dependencies:[{ref:"src",dependsOn:["dep\($n)"]}]}' > "$1"
+}
+cs_scan "$WORK/cs-a.json" alpha 1.0.0; cs_scan "$WORK/cs-b.json" beta 2.0.0; cs_scan "$WORK/cs-c.json" gamma 3.0.0; cs_scan "$WORK/cs-d.json" delta 4.0.0
+PROJECT_PURL='pkg:maven/com.acme/alpha@1.0.0' bash "$LIB/stamp-metadata.sh" "$WORK/cs-a.json" alpha 1.0.0 >/dev/null 2>&1
+PRODUCT_SUPPLIER="ACME <https://acme.example>" PROJECT_FIRST_PARTY=true PROJECT_FIRST_PARTY_SHA512="$cs_sha" bash "$LIB/stamp-metadata.sh" "$WORK/cs-b.json" beta 2.0.0 >/dev/null 2>&1
+bash "$LIB/stamp-metadata.sh" "$WORK/cs-c.json" gamma 3.0.0 >/dev/null 2>&1
+PROJECT_FIRST_PARTY=true bash "$LIB/stamp-metadata.sh" "$WORK/cs-d.json" delta 4.0.0 >/dev/null 2>&1
+jq '.metadata.component.supplier = {name: "ACME", url: ["https://acme.example"]}' "$WORK/cs-b.json" > "$WORK/cs-b2.json"
+cs_bad=""
+[ "$(jq -r '.metadata.component.purl' "$WORK/cs-a.json")" = "pkg:maven/com.acme/alpha@1.0.0" ] || cs_bad="$cs_bad purl-kept"
+[ "$(jq -r '.metadata.component.purl // "none"' "$WORK/cs-c.json")" = none ] || cs_bad="$cs_bad purl-dropped"
+[ "$(jq -c '.metadata.component | [.properties[0].value, .hashes[0].alg, .hashes[0].content == "'"$cs_sha"'"]' "$WORK/cs-b.json")" = '["first-party","SHA-512",true]' ] || cs_bad="$cs_bad first-party"
+[ "$(jq -c '.metadata.component | [.properties[0].value, (.hashes // [] | length)]' "$WORK/cs-d.json")" = '["first-party",0]' ] || cs_bad="$cs_bad first-party-nohash"
+PROJECT_PURL='pkg:maven/com.acme/alpha@9.9' bash "$LIB/stamp-metadata.sh" "$WORK/cs-a.json" alpha 1.0.0 >/dev/null 2>&1 && cs_bad="$cs_bad mismatch-accepted"
+PROJECT_PURL='not a purl' bash "$LIB/stamp-metadata.sh" "$WORK/cs-a.json" alpha 1.0.0 >/dev/null 2>&1 && cs_bad="$cs_bad malformed-accepted"
+[ -z "$cs_bad" ] && pass "stamp writes --purl, first-party and its SHA-512 on the root, drops any other purl, and refuses a malformed purl or one whose version differs from --version" \
+    || fail "stamp root options:$cs_bad"
+cs_check() {  # <mode> <inputs...>: merge, then check the result as $1 under skt-submission
+    cs_mode="$1"; shift
+    MERGE_LAYER_ROOTS=true bash "$LIB/merge-sbom.sh" "$WORK/cs-m.json" prod 1.0 "$@" >/dev/null 2>&1
+    rm -f "$WORK/csv_conformance.json"
+    CONFORMANCE_PROFILE=skt-submission MODE="$cs_mode" bash "$LIB/validate-sbom.sh" "$WORK/cs-m.json" "$WORK/csv" "supplier" >/dev/null 2>&1
+}
+cs_bad=""
+for cs_mode in MERGE ANALYZE; do
+    cs_check "$cs_mode" "$WORK/cs-a.json" "$WORK/cs-b2.json"
+    { [ "$(jq -r '.components[] | select(.name == "alpha") | .purl' "$WORK/cs-m.json")" = "pkg:maven/com.acme/alpha@1.0.0" ] \
+      && [ "$(bsi_row "$WORK/csv" purl)" = "pass|true|" ] && [ "$(bsi_row "$WORK/csv" no-generic)" = "pass|true|" ] \
+      && [ "$(bsi_row "$WORK/csv" first-party-exempt)" = "warn|false|beta@2.0.0" ] \
+      && ! jq -e 'any(.checks[]; .id == "layer-root-generated")' "$WORK/csv_conformance.json" >/dev/null; } || cs_bad="$cs_bad ok:$cs_mode"
+    # Neither option given, or first-party without the hash or the supplier: the generated purl is untraceable, in both checks alike.
+    cs_check "$cs_mode" "$WORK/cs-c.json" "$WORK/cs-d.json"
+    { [ "$(bsi_row "$WORK/csv" no-generic | cut -d'|' -f1)" = fail ] && ! bsi_row "$WORK/csv" first-party-exempt | grep -q .; } || cs_bad="$cs_bad open:$cs_mode"
+done
+cs_check MERGE "$WORK/cs-c.json" "$WORK/cs-d.json"
+jq -e '[.checks[] | select(.id == "layer-root-generated")][0] | .reviewGuide.how | test("--purl") and test("--first-party-hash")' "$WORK/csv_conformance.json" >/dev/null || cs_bad="$cs_bad hint"
+[ -z "$cs_bad" ] && pass "a merge keeps the --purl of an input, a first-party root with supplier and SHA-512 is excused, the rest read as untraceable, the same in the merge and on receipt; the hint names the options" \
+    || fail "root options through merge and receipt:$cs_bad" "$(jq -c '.checks[] | select(.id | test("purl|generic|first|layer")) | [.id, .status, .missing]' "$WORK/csv_conformance.json" 2>&1)"
 # The receiver is told: the merge says that a receiver does not leave the
 # entries out (log and row), and on receipt each entry without a purl gets a
 # suggestion that names the cause, in both languages.
