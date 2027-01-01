@@ -2063,9 +2063,13 @@ if command -v sha512sum >/dev/null 2>&1; then
   { [ "$RC" -eq 0 ] && in_log "PROJECT_PURL=pkg:generic/PT@1.2.0" && in_log "PROJECT_FIRST_PARTY=true" && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
     && pass "--purl, --first-party-hash (SHA-512 computed here) reach the container" \
     || { fail "--purl/--first-party-hash not passed on" "rc=$RC"; show; }
-  scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --first-party-hash "$WORK/delivered.lnk"
-  { [ "$RC" -ne 0 ] && in_out "[ERROR] --first-party-hash needs a regular file" && ! grep -q "^docker run" "$LOG"; } \
-    && pass "--first-party-hash refuses a link before any container runs" || { fail "link accepted by --first-party-hash" "rc=$RC"; show; }
+  if [ -L "$WORK/delivered.lnk" ]; then
+    scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --first-party-hash "$WORK/delivered.lnk"
+    { [ "$RC" -ne 0 ] && in_out "[ERROR] --first-party-hash needs a regular file" && ! grep -q "^docker run" "$LOG"; } \
+      && pass "--first-party-hash refuses a link before any container runs" || { fail "link accepted by --first-party-hash" "rc=$RC"; show; }
+  else
+    skip "--first-party-hash refuses a link (ln -s did not make a real symlink here)"
+  fi
 fi
 for bad in "not-a-purl|is not a valid package URL" "pkg:generic/PT@2.0.0|has version '2.0.0' but --version is '1.2.0'"; do
   scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --purl "${bad%%|*}"
@@ -2077,13 +2081,24 @@ scan_in "$d" --project PT --version 1.2.0 --target app.out --generate-only --fir
   && pass "--first-party alone warns what the exemption still needs" || { fail "--first-party warnings" "rc=$RC"; show; }
 
 # A Windows-style name (backslashes) is read on stdin, so no "\" lands in front of the hash.
-printf 'delivered\n' > "$WORK"'/C:\build\app.exe'
+printf 'delivered\n' > "$WORK"'/C:\build\app.exe' 2>/dev/null || true
 d="$(new_proj rootbs)"; printf 'ELFish\n' > "$d/app.out"
-if command -v sha512sum >/dev/null 2>&1; then
+if [ ! -f "$WORK"'/C:\build\app.exe' ]; then
+  skip "--first-party-hash with a backslash in the file name (such a name cannot be made here)"
+elif command -v sha512sum >/dev/null 2>&1; then
   want512="$(sha512sum < "$WORK"'/C:\build\app.exe' | awk '{print $1}')"
   scan_in "$d" --project PT --version 1 --target app.out --generate-only --first-party-hash "$WORK"'/C:\build\app.exe'
   { [ "$RC" -eq 0 ] && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
     && pass "--first-party-hash reads a file whose name has backslashes" || { fail "--first-party-hash with a backslash name" "rc=$RC"; show; }
+fi
+# On Windows the same file given as C:\... (what cmd passes through bomlens.bat) is read.
+if command -v cygpath >/dev/null 2>&1 && command -v sha512sum >/dev/null 2>&1; then
+  want512="$(sha512sum < "$WORK/delivered.bin" | awk '{print $1}')"
+  scan_in "$d" --project PT --version 1 --target app.out --generate-only --first-party-hash "$(cygpath -w "$WORK/delivered.bin")"
+  { [ "$RC" -eq 0 ] && in_log "PROJECT_FIRST_PARTY_SHA512=$want512"; } \
+    && pass "--first-party-hash reads a Windows path (C:\\...)" || { fail "--first-party-hash with a Windows path" "rc=$RC"; show; }
+else
+  skip "--first-party-hash with a Windows path (no cygpath here)"
 fi
 # Where the root is not stamped, the options are refused; a control character in --purl is too.
 printf '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$WORK/rootopt-a.json"; cp "$WORK/rootopt-a.json" "$WORK/rootopt-b.json"
