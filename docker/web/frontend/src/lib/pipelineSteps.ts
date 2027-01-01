@@ -43,6 +43,7 @@ const STEP_LABEL_KEY: Record<string, string> = {
   "firmware-packages": "pipelineSteps.firmwarePackages",
   "firmware-extra-roots": "pipelineSteps.firmwareExtraRoots",
   "firmware-binaries": "pipelineSteps.firmwareBinaries",
+  "firmware-links": "pipelineSteps.firmwareLinks",
   "cargo-lockfile": "pipelineSteps.cargoLockfile",
   "go-mod-tidy": "pipelineSteps.goModTidy",
   "bundle-lock": "pipelineSteps.bundleLock",

@@ -103,6 +103,7 @@ describe("pipelineStepLabelKey", () => {
     expect(ids.size).toBeGreaterThan(20);
     expect(ids).toContain("firmware-extra-roots");
     expect(ids).toContain("firmware-binaries");
+    expect(ids).toContain("firmware-links");
     const unlabelled = [...ids].filter((id) => pipelineStepLabelKey(id) === undefined);
     expect(unlabelled).toEqual([]);
   });
