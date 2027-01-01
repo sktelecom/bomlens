@@ -819,19 +819,46 @@ setup_guard_state() {
     [ -n "${SOURCE_ROOT_HOST:-}" ] || return 0
     [ -d "$GUARD_STATE_DIR" ] || return 0
     [ -n "$state_src" ] || return 0
-    local key
-    key=$(printf '%s' "$SOURCE_ROOT_HOST" | guard_hash) || return 0
+    local key read_key
+    key=$(source_lock_key "$SOURCE_ROOT_HOST") || return 0
     [ -n "$key" ] || return 0
     case "${BOMLENS_GUARD_PREPARED:-}" in
         done) ;;
         left) return 0 ;;
-        *) restore_guard_leftovers "$1" "$2" "$3" "$state_src" "$key" || return 0 ;;
+        *)
+            read_key=$(guard_record_key_pick "$SOURCE_ROOT_HOST") || return 0
+            restore_guard_leftovers "$1" "$2" "$3" "$state_src" "$read_key" || return 0
+            # An older record (its key from the path as written) is not
+            # needed once put back: this run's record has the new key.
+            if [ "$read_key" != "$key" ] && [ ! -f "$GUARD_STATE_DIR/$read_key/snap/files.before" ]; then
+                rm -rf -- "${GUARD_STATE_DIR:?}/$read_key"
+            fi ;;
     esac
     mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
     printf '%s\n' "$next_owner" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
     printf '%s\n' "$SOURCE_ROOT_HOST" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
     printf '%s\n' "$next_image" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
     GUARD_ID="$key"
+}
+
+# guard_record_key_pick HOST: the key of the folder's leftover-cleanup record
+# to read. A record's key is source_lock_key of the folder's host path, so the
+# command line and the web UI find one record for one folder. A record an
+# older version wrote has the SHA-256 of the path as written: that key is
+# read when only its record is there. The same function is in
+# scripts/bomlens.sh; keep the two in step.
+guard_record_key_pick() {
+    local new old
+    new=$(source_lock_key "$1") || return 1
+    [ -n "$new" ] || return 1
+    old=$(printf '%s' "$1" | guard_hash) || old=""
+    if [ -n "$old" ] && [ "$old" != "$new" ] \
+       && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; } \
+       && ! { [ -e "$GUARD_STATE_DIR/$new" ] || [ -L "$GUARD_STATE_DIR/$new" ]; }; then
+        printf '%s' "$old"
+    else
+        printf '%s' "$new"
+    fi
 }
 
 # restore_guard_leftovers SELF PREP SRC STATE_SOURCE KEY: when the record KEY
@@ -850,6 +877,12 @@ restore_guard_leftovers() {
     if [ -f "$owner_file" ]; then
         owner=$(cat "$owner_file" 2>/dev/null)
         recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
+        # The command line and the web UI may write one folder's path in
+        # different forms (a trailing slash, backslashes, a drive letter's case).
+        if [ "$recorded_path" != "$SOURCE_ROOT_HOST" ] && [ -n "$recorded_path" ] \
+           && [ "$(source_lock_key "$recorded_path")" = "$(source_lock_key "$SOURCE_ROOT_HOST")" ]; then
+            recorded_path="$SOURCE_ROOT_HOST"
+        fi
         if [ -z "$owner" ] || [ "$recorded_path" != "$SOURCE_ROOT_HOST" ] || ! command -v docker >/dev/null 2>&1; then
             echo "[WARN] found a leftover-cleanup record for this folder that does not match it (or cannot be confirmed); leaving it in place." >&2
             return 1
@@ -905,7 +938,15 @@ restore_guard_leftovers() {
             if [ -n "$cleanup_prep_file" ]; then
                 mapfile -t cleanup_mounts < <(sibling_cover_mounts "$self" "$state_src"; sibling_state_mounts "$state_src" "$cleanup_name" "$key"
                                               [ -z "$cleanup_scan" ] || printf '%s\n' "$cleanup_scan")
-                docker run --rm -u 0:0 \
+                # The record names the cleanup container while it runs: a
+                # scan started meanwhile (this one stopped outright) waits
+                # for it as for any container working in the folder.
+                if ! printf '%s\n' "$cleanup_name" > "$owner_file" 2>/dev/null; then
+                    rm -rf -- "$cleanup_dir"
+                    echo "[WARN] could not write the leftover-cleanup record under $GUARD_STATE_DIR; leaving a previous interrupted scan's leftovers in place." >&2
+                    return 1
+                fi
+                docker run --rm -u 0:0 --name "$cleanup_name" \
                     --volumes-from "$self" \
                     "${cleanup_mounts[@]}" \
                     -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
@@ -936,7 +977,7 @@ prepare_guard_only() {
     [ -n "$self" ] || return 0
     state_src=$(guard_state_source "$self") || return 0
     [ -n "$state_src" ] || return 0
-    key=$(printf '%s' "$SOURCE_ROOT_HOST" | guard_hash) || return 0
+    key=$(guard_record_key_pick "$SOURCE_ROOT_HOST") || return 0
     [ -n "$key" ] || return 0
     prep=$(cat "$LIBDIR/build-prep.sh") || return 0
     if restore_guard_leftovers "$self" "$prep" "$src" "$state_src" "$key"; then

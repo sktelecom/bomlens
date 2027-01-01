@@ -10162,6 +10162,13 @@ if [ "${BOMLENS_GUARD_PREPARE_ONLY:-}" = 1 ]; then
               echo "BOMLENS-GUARD-PREPARED left" ;;
         bogus) echo "BOMLENS-GUARD-PREPARED maybe" ;;
         hang) : > "$GP_DIR/hanging"; exec -a gp-prep-hang-sleep sleep 60 ;;
+        restore)
+            # The cleanup container runs (the record names it); the run then
+            # sits in its attached docker run.
+            k="$(printf '%s' "$SOURCE_ROOT_HOST" | sha256sum | awk '{print $1}')"
+            echo bomlens-guard-11-22 > "$GP_DIR/state/$k/owner"
+            : > "$GP_DIR/cleanup-running"
+            exec -a gp-prep-hang-sleep sleep 60 ;;
     esac
     exit 0
 fi
@@ -10171,6 +10178,19 @@ echo "[INFO] the scan runs"
 printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}' > "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json"
 GPSTUB
 chmod +x "$WORK/bin/gp-run-scan"
+# docker wait NAME returns when the fake cleanup container has ended.
+mkdir -p "$GP/bin"
+cat > "$GP/bin/docker" <<'GPDOCKER'
+#!/bin/bash
+echo "docker $*" >> "$GP_DIR/docker.log"
+if [ "$1" = wait ]; then
+    while [ -e "$GP_DIR/cleanup-running" ]; do sleep 0.2; done
+    echo "docker wait ended" >> "$GP_DIR/docker.log"
+    echo 0
+fi
+exit 0
+GPDOCKER
+chmod +x "$GP/bin/docker"
 python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("package.json","{}"); z.writestr("index.js",""); z.close()' "$GP/src.zip"
 GP_PORT=$((PORT + 27)); GP_BASE="http://127.0.0.1:${GP_PORT}"
 SBOM_OUTPUT_DIR="$GP/out" UI_PORT="$GP_PORT" SBOM_UI_HOST_DIR="/host/gp" \
@@ -10178,7 +10198,7 @@ SBOM_OUTPUT_DIR="$GP/out" UI_PORT="$GP_PORT" SBOM_UI_HOST_DIR="/host/gp" \
     SBOM_RUN_SCAN="$WORK/bin/gp-run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" \
     BOMLENS_REATTACH_GRACE=1 BOMLENS_CANCEL_GRACE=2 \
     BOMLENS_GUARD_PREPARED=left BOMLENS_GUARD_PREPARE_ONLY=1 \
-    GP_DIR="$GP" python3 "$SERVER" > "$WORK/server-gp.log" 2>&1 &
+    PATH="$GP/bin:$PATH" GP_DIR="$GP" python3 "$SERVER" > "$WORK/server-gp.log" 2>&1 &
 GP_PID=$!
 disown "$GP_PID" 2>/dev/null || true
 gp_ready=0
@@ -10207,6 +10227,18 @@ if [ "$gp_ready" = 1 ]; then
         sleep 0.5
     done
     sleep 1
+    # A cancel while the cleanup container restores: the lock is held until
+    # that container has ended, then freed.
+    gp_scan restore yes 2
+    for _ in $(seq 1 40); do grep -q "^docker wait bomlens-guard-11-22$" "$GP/docker.log" 2>/dev/null && break; sleep 0.25; done
+    sleep 2
+    ls "$GP/state" > "$GP/restore-held.ls"
+    [ -e "$GP/out/.cancelled/gp_restore.json" ] && echo yes > "$GP/restore-early-cancelled"
+    rm -f "$GP/cleanup-running"
+    for _ in $(seq 1 40); do
+        [ -e "$GP/out/.cancelled/gp_restore.json" ] && [ -z "$(find "$GP/state" -maxdepth 1 -name '*.lock')" ] && break
+        sleep 0.25
+    done
 fi
 if [ "$gp_ready" = 1 ] && GP_DIR="$GP" GP_PID="$GP_PID" python3 - <<'PY'
 import json, os, re, subprocess
@@ -10258,9 +10290,20 @@ assert os.path.exists(os.path.join(d, "out", ".cancelled", "gp_hang.json"))
 assert subprocess.run(["pgrep", "-f", "gp-prep-hang-sleep"], stdout=subprocess.DEVNULL).returncode != 0
 assert not [n for n in os.listdir(os.path.join(d, "state")) if n.endswith(".lock")], os.listdir(os.path.join(d, "state"))
 assert os.listdir(os.path.join(d, "out", ".uploads")) == [], os.listdir(os.path.join(d, "out", ".uploads"))
+# Cancelled during the restore: the run stopped, the lock stayed while the
+# cleanup container ran (docker wait), and was freed once it had ended.
+held = open(os.path.join(d, "restore-held.ls")).read().split()
+assert [n for n in held if n.endswith(".lock")], held
+assert not os.path.exists(os.path.join(d, "restore-early-cancelled"))
+dl = open(os.path.join(d, "docker.log")).read().splitlines()
+assert dl.index("docker wait bomlens-guard-11-22") < dl.index("docker wait ended"), dl
+assert kv("restore.scan") is None
+assert os.path.exists(os.path.join(d, "out", ".cancelled", "gp_restore.json"))
+assert not [n for n in os.listdir(os.path.join(d, "state")) if n.endswith(".lock")]
+assert subprocess.run(["pgrep", "-f", "gp-prep-hang-sleep"], stdout=subprocess.DEVNULL).returncode != 0
 PY
 then
-    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel) and hands the answer on"
+    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel, a cancel during the restore that holds the lock until the cleanup ends) and hands the answer on"
 else
     fail "server-side leftover cleanup (see assertion above)" "$(tail -5 "$WORK/server-gp.log")"
 fi
@@ -10280,7 +10323,11 @@ assert server.prepare_guard_state(env, print, lambda: False) is True and server.
 os.environ["BOMLENS_STATE_DIR"] = os.path.join(sys.argv[2], "state")
 env = {}
 assert server.prepare_guard_state(env, print, lambda: False) is True and env == {}
-assert server.guard_record_key("/h/x") == __import__("hashlib").sha256(b"/h/x").hexdigest()
+import hashlib
+assert server.guard_record_keys("/h/x") == [server.source_lock_key("/h/x")] == [hashlib.sha256(b"/h/x").hexdigest()]
+# A form the lock key normalizes: the normalized key first, then the old one.
+assert server.guard_record_keys("C:\\Users\\Dev\\p\\") == [server.source_lock_key("c:/users/dev/p"),
+                                                          hashlib.sha256(b"C:\\Users\\Dev\\p\\").hexdigest()]
 PY
 then
     pass "prepare_guard_state: no guard-state folder or no host path runs nothing"

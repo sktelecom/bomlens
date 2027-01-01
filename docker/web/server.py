@@ -7153,10 +7153,54 @@ def wait_for_source_lock(host_path, emit, cancelled, poll_seconds=1.0):
             return SOURCE_LOCK_CANCELLED
 
 
-def guard_record_key(host_path):
-    """The key of a folder's leftover-cleanup record in the guard-state folder:
-    the SHA-256 of its host path as written (guard_hash in entrypoint.sh)."""
-    return hashlib.sha256(host_path.encode("utf-8", "surrogateescape")).hexdigest()
+def guard_record_keys(host_path):
+    """The keys a folder's leftover-cleanup record may have in the guard-state
+    folder: source_lock_key of its host path (the one written now, the same
+    for the command line and the web UI), then the SHA-256 of the path as
+    written, which older versions used (guard_record_key_pick in
+    entrypoint.sh and scripts/bomlens.sh)."""
+    new = source_lock_key(host_path)
+    old = hashlib.sha256(host_path.encode("utf-8", "surrogateescape")).hexdigest()
+    return [new] if old == new else [new, old]
+
+
+# The cleanup container a prepare-only run starts is named so (entrypoint.sh
+# restore_guard_leftovers), and the record names it while it runs.
+_GUARD_CLEANUP_RE = re.compile(r"bomlens-guard-[0-9]+-[0-9]+")
+
+
+def _guard_restore_wait_seconds():
+    """How long a cancelled scan waits for a running cleanup container before
+    it frees the folder's lock (BOMLENS_GUARD_RESTORE_WAIT, 600 by default)."""
+    try:
+        return max(1, min(3600, int(os.environ.get("BOMLENS_GUARD_RESTORE_WAIT", "600"))))
+    except ValueError:
+        return 600
+
+
+def _wait_guard_cleanup(state, keys, on_log):
+    """After a cancel: when the folder's record names a cleanup container,
+    wait for it to exit (at most _guard_restore_wait_seconds), so the lock is
+    not freed while it still puts files back. Past that the lock is freed
+    anyway: the record still names the container, and the next scan of the
+    folder waits for it there."""
+    for key in keys:
+        owner_file = os.path.join(state, key, "owner")
+        if os.path.islink(os.path.join(state, key)) or os.path.islink(owner_file):
+            continue
+        try:
+            with open(owner_file, encoding="utf-8", errors="replace") as fh:
+                name = fh.read(200).strip()
+        except OSError:
+            continue
+        if not _GUARD_CLEANUP_RE.fullmatch(name):
+            continue
+        on_log("[INFO] Finishing the restore of the source folder (%s) before the scan stops ..." % name)
+        try:
+            subprocess.run(["docker", "wait", name], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=_guard_restore_wait_seconds())
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def prepare_guard_state(env, on_log, cancel):
@@ -7170,12 +7214,15 @@ def prepare_guard_state(env, on_log, cancel):
     without running anything. Without an answer (no guard-state folder, no
     docker command, a scanner that does not know the mode) nothing is set and
     the scan looks itself, as before. Returns False when `cancel()` turned
-    true meanwhile."""
+    true meanwhile: the run is stopped at once (also while it waits for an
+    earlier build container), but a cleanup container it started is waited
+    for (_wait_guard_cleanup), so the caller frees the lock after it."""
     host = env.get("SOURCE_ROOT_HOST") or ""
     state = guard_state_dir()
     if not host or not state:
         return True
-    if not os.path.lexists(os.path.join(state, guard_record_key(host))):
+    keys = guard_record_keys(host)
+    if not any(os.path.lexists(os.path.join(state, k)) for k in keys):
         env[GUARD_PREPARED_ENV] = "done"
         return True
     answer = [None]
@@ -7193,6 +7240,9 @@ def prepare_guard_state(env, on_log, cancel):
     penv["BOMLENS_GUARD_PREPARE_ONLY"] = "1"
     _stream_cmd([RUN_SCAN], _line, cancel=cancel, env=penv)
     if cancel():
+        # The cleanup container is not stopped with the run: it runs on to
+        # the end of its restore, and the lock is held until then.
+        _wait_guard_cleanup(state, keys, on_log)
         return False
     if answer[0]:
         env[GUARD_PREPARED_ENV] = answer[0]

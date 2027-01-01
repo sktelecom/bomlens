@@ -2585,10 +2585,15 @@ setup_guard_state() {
     mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
     _gsd_real=$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P) || return 0
     [ -z "$_gsd_real" ] || GUARD_STATE_DIR="$_gsd_real"
-    local target_real key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image
+    local target_real target_host key new_key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image cleanup_name
     target_real=$(cd "$SCAN_INPUT_DIR" 2>/dev/null && pwd -P) || return 0
-    key=$(printf '%s' "$target_real" | guard_hash) || return 0
-    [ -n "$key" ] || return 0
+    # The record's key is the folder lock's (source_lock_key of the host
+    # path), so the web UI finds the same record; an older record keyed by
+    # the path as written is read when only it is there.
+    target_host=$(hostpath "$target_real")
+    new_key=$(source_lock_key "$target_host") || return 0
+    [ -n "$new_key" ] || return 0
+    key=$(guard_record_key_pick "$target_host" "$target_real") || return 0
     owner_file="$GUARD_STATE_DIR/$key/owner"
     if [ -L "$GUARD_STATE_DIR/$key" ] || [ -L "$owner_file" ] || [ -L "$GUARD_STATE_DIR/$key/path" ] \
        || [ -L "$GUARD_STATE_DIR/$key/image" ] || [ -L "$GUARD_STATE_DIR/$key/snap" ]; then
@@ -2598,6 +2603,11 @@ setup_guard_state() {
     if [ -f "$owner_file" ]; then
         owner=$(cat "$owner_file" 2>/dev/null)
         recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
+        # The web UI writes the host path, in its own form.
+        if [ "$recorded_path" != "$target_real" ] && [ -n "$recorded_path" ] \
+           && [ "$(source_lock_key "$recorded_path")" = "$new_key" ]; then
+            recorded_path="$target_real"
+        fi
         if [ -z "$owner" ] || [ "$recorded_path" != "$target_real" ] || ! command -v docker >/dev/null 2>&1; then
             log_warn "found a leftover-cleanup record for this folder that does not match it (or cannot be confirmed); leaving it in place."
             return 0
@@ -2645,19 +2655,50 @@ setup_guard_state() {
             fi
             echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
             mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
-            "${DOCKER_ENV[@]}" docker run --rm -u 0:0 \
+            # The record names the cleanup container while it runs, so a scan
+            # started meanwhile waits for it.
+            cleanup_name="bomlens-guard-$$-${RANDOM}${RANDOM}"
+            if ! printf '%s\n' "$cleanup_name" > "$owner_file" 2>/dev/null; then
+                log_warn "could not write the leftover-cleanup record under $GUARD_STATE_DIR; leaving a previous interrupted scan's leftovers in place."
+                return 0
+            fi
+            "${DOCKER_ENV[@]}" docker run --rm -u 0:0 --name "$cleanup_name" \
                 -v "$(hostpath "$SCAN_INPUT_DIR")":/app \
                 -v "$(hostpath "$GUARD_STATE_DIR/$key/snap")":"/bomlens-state/$key" \
                 -v "$(hostpath "$BUILD_PREP")":/tmp/build-prep.sh:ro \
                 -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
                 --entrypoint sh "$cleanup_image" /tmp/build-prep.sh /app >/dev/null 2>&1 || true
+            # An older record is not needed once put back.
+            if [ "$key" != "$new_key" ] && [ ! -f "$GUARD_STATE_DIR/$key/snap/files.before" ]; then
+                rm -rf -- "${GUARD_STATE_DIR:?}/$key" 2>/dev/null || true
+            fi
         fi
     fi
+    key="$new_key"
     mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
     printf '%s\n' "$RUNNING_CONTAINER_NAME" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
-    printf '%s\n' "$target_real" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
+    printf '%s\n' "$target_host" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
     printf '%s\n' "$CDX_IMG" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
     GUARD_ID="$key"
+}
+
+# guard_record_key_pick HOST_PATH [AS_WRITTEN]: the key of a folder's
+# leftover-cleanup record to read: source_lock_key of its host path, or the
+# SHA-256 of the path as written (AS_WRITTEN, else HOST_PATH), the key an
+# older version used, when only that record is there. The same function is
+# in docker/entrypoint.sh; keep the two in step.
+guard_record_key_pick() {
+    local new old
+    new=$(source_lock_key "$1") || return 1
+    [ -n "$new" ] || return 1
+    old=$(printf '%s' "${2:-$1}" | guard_hash) || old=""
+    if [ -n "$old" ] && [ "$old" != "$new" ] \
+       && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; } \
+       && ! { [ -e "$GUARD_STATE_DIR/$new" ] || [ -L "$GUARD_STATE_DIR/$new" ]; }; then
+        printf '%s' "$old"
+    else
+        printf '%s' "$new"
+    fi
 }
 
 # drop_unused_guard_state OWNER: after the stage 1 container has exited, remove

@@ -1237,7 +1237,7 @@ gl_run() {  # gl_run setup|prepare [VAR=value...]: results in $EPD/gl.out and $E
       export PROJECT_NAME=p PROJECT_VERSION=1 SOURCE_ROOT_HOST="$GL_HOST"
       unset BOMLENS_GUARD_PREPARED
       for kv in "$@"; do export "${kv?}"; done
-      export EP_DIR="$EPD" PATH="$EPD/bin:$PATH" LIBDIR="$ROOT_DIR/docker/lib" EP_MOUNTINFO="$EPD/mountinfo.shared"
+      export EP_DIR="$EPD" PATH="$EPD/glbin:$EPD/bin:$PATH" LIBDIR="$ROOT_DIR/docker/lib" EP_MOUNTINFO="$EPD/mountinfo.shared"
       # shellcheck source=../docker/lib/source-detect.sh
       . "$ROOT_DIR/docker/lib/source-detect.sh"
       # shellcheck disable=SC1091
@@ -1253,6 +1253,28 @@ gl_run() {  # gl_run setup|prepare [VAR=value...]: results in $EPD/gl.out and $E
       fi
     ) > "$EPD/gl.out" 2>&1
 }
+# In front of the stub: what the record's owner file says when the cleanup
+# container starts, and a container the record names that runs for
+# $EPD/gl.busy more checks.
+mkdir -p "$EPD/glbin"
+cat > "$EPD/glbin/docker" <<'GLSTUB'
+#!/bin/bash
+if [ "$1" = run ]; then
+    echo "owner-at-run=$(cat "$GL_OWNER_AT" 2>/dev/null)" >> "$EP_DIR/gl.seen"
+fi
+if [ "$1 $2" = "ps --filter" ]; then
+    echo "docker $*" >> "$EP_DIR/log"
+    n="$(cat "$EP_DIR/gl.busy" 2>/dev/null || echo 0)"
+    if [ "$n" -gt 0 ]; then
+        echo $((n - 1)) > "$EP_DIR/gl.busy"
+        n="${3#name=^}"; echo "${n%\$}"
+    fi
+    exit 0
+fi
+exec "$EP_DIR/bin/docker" "$@"
+GLSTUB
+chmod +x "$EPD/glbin/docker"
+export GL_OWNER_AT="$EPD/state/$GL_KEY/owner"
 gl_restores() { cat "$EPD/log" 2>/dev/null | grep -c '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1'; }
 gl_owner() { cat "$EPD/state/$GL_KEY/owner" 2>/dev/null; }
 
@@ -1281,11 +1303,42 @@ gl_record; gl_run prepare
     && grep -q "BOMLENS_GUARD_ID=$GL_KEY" "$EPD/log"; } \
     && pass "guard: prepare-only puts the leftovers back with the same cleanup container, removes the record, answers done" \
     || fail "guard: prepare-only restore" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
-# The cleanup did not finish the snapshot (it is still there): the record stays.
+# The cleanup did not finish the snapshot (it is still there): the record
+# stays, naming the cleanup container, so the next scan tries again.
 gl_record; echo x > "$EPD/state/$GL_KEY/snap/files.before"; gl_run prepare
-{ [ "$(gl_restores)" -eq 1 ] && [ "$(gl_owner)" = old-sib ] && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
+{ [ "$(gl_restores)" -eq 1 ] && case "$(gl_owner)" in bomlens-guard-*) true ;; *) false ;; esac && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
     && pass "guard: prepare-only keeps a record whose snapshot is still there" \
     || fail "guard: prepare-only unfinished snapshot" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+# The cleanup container is named, and the record names it before it starts,
+# so a scan started while it runs waits for it.
+gl_record; rm -f "$EPD/gl.seen"; gl_run prepare
+_gl_name="$(grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | sed -n 's/.* --name \(bomlens-guard-[0-9]*-[0-9]*\) .*/\1/p')"
+{ [ -n "$_gl_name" ] && grep -qx "owner-at-run=$_gl_name" "$EPD/gl.seen"; } \
+    && pass "guard: the cleanup container is named and the record names it before it starts" \
+    || fail "guard: cleanup container name in the record" "$(cat "$EPD/gl.seen" "$EPD/log" 2>/dev/null)"
+gl_record; echo bomlens-guard-9-9 > "$EPD/state/$GL_KEY/owner"; echo 1 > "$EPD/gl.busy"; gl_run prepare
+{ grep -q "^\[INFO\] Another scan container is still working in this folder (bomlens-guard-9-9)" "$EPD/gl.out" \
+    && [ "$(cat "$EPD/log" | grep -c '^docker ps --filter name=^bomlens-guard-9-9\$')" -ge 2 ] \
+    && [ "$(gl_restores)" -eq 1 ] && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
+    && pass "guard: a scan started while a cleanup container runs waits for it, then finishes the restore" \
+    || fail "guard: waiting for a running cleanup container" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+rm -f "$EPD/gl.busy"
+# The record key is the lock key (a trailing slash, backslashes and a drive
+# letter's case do not change it); a record an older version keyed by the
+# path as written is still read, and removed once put back.
+GL_OLD="$(printf '%s' "$GL_HOST/" | sha256sum | awk '{print $1}')"
+rm -rf "${EPD:?}/state/$GL_KEY"; mkdir -p "$EPD/state/$GL_OLD/snap"
+echo old-sib > "$EPD/state/$GL_OLD/owner"; echo "$GL_HOST/" > "$EPD/state/$GL_OLD/path"; echo img:old > "$EPD/state/$GL_OLD/image"
+gl_run setup SOURCE_ROOT_HOST="$GL_HOST/"
+{ [ "$(gl_restores)" -eq 1 ] && grep -q "BOMLENS_GUARD_ID=$GL_OLD" "$EPD/log" && [ ! -e "$EPD/state/$GL_OLD" ] \
+    && [ "$(gl_owner)" = new-sib ] && grep -qx "guard_id=$GL_KEY" "$EPD/gl.out"; } \
+    && pass "guard: an older record keyed by the path as written is put back and replaced by one under the lock key" \
+    || fail "guard: older record key" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null; ls "$EPD/state")"
+# A record the other form of the path wrote is found and matched.
+gl_record; gl_run prepare SOURCE_ROOT_HOST="$GL_HOST/"
+{ [ "$(gl_restores)" -eq 1 ] && ! grep -q "does not match" "$EPD/gl.out" && [ ! -e "$EPD/state/$GL_KEY" ]; } \
+    && pass "guard: a record written for another form of the same path is found and put back" \
+    || fail "guard: another form of the path" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
 rm -rf "${EPD:?}/state/$GL_KEY"; gl_run prepare
 { [ "$(gl_restores)" = 0 ] && [ "$(cat "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
     && pass "guard: prepare-only with no record answers done and starts nothing" \
