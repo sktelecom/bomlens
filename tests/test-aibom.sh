@@ -1793,16 +1793,14 @@ if [ -f "$PROF" ]; then
     # The profile reads components as the NOTICE does (sp_listed): what is nested
     # in a scanned project or a scan target counts, and so does what is nested in
     # an ordinary component, and a malformed property list or license list does
-    # not reset the other counts. A scan target keeps its place and is read as
-    # any holder, so uncollected data nested in it stays under it, as data of the
-    # image; a project is replaced by what it holds, so its data is listed.
+    # not reset the other counts.
     for nm in project target; do
         if [ "$nm" = project ]; then
             holder='{type:"application",name:"proj",version:"1",properties:[{name:"bomlens:source-project",value:"true"}],components:['
-            nmode=SOURCE; nextra=3; nnc=2
+            nmode=SOURCE
         else
             holder='{type:"container",name:"img",version:"1",properties:[{name:"bomlens:scan-target",value:"true"}],components:['
-            nmode=IMAGE; nextra=2; nnc=1
+            nmode=IMAGE
         fi
         jq ".components += [$holder"'
               {type:"data",name:"child-nc",version:"1",licenses:[{license:{id:"CC-BY-NC-4.0"}}],
@@ -1818,7 +1816,7 @@ if [ -f "$PROF" ]; then
         cp "$WORK/conf_conformance.json" "$WORK/nest${nm}_conformance.json"
         MODE=$nmode bash "$LIB/generate-ai-profile.sh" "$WORK/nest${nm}" "demo" >/dev/null 2>&1
         nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest${nm}_ai-profile.json" 2>/dev/null)
-        [ "$nt" = "$((lf + nextra)),$nnc,$((lp + 1))" ] && pass "scan $nm: nested flags counted, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + nextra)),$nnc,$((lp + 1))"
+        [ "$nt" = "$((lf + 3)),2,$((lp + 1))" ] && pass "scan $nm: child and plain nested flags counted, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 3)),2,$((lp + 1))"
     done
     # The NOTICE's review section and the profile give the same count on this SBOM.
     # The NOTICE counts per license group and merges duplicates, the profile counts

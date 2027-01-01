@@ -620,7 +620,7 @@ describe("the projects of a source tree", () => {
     expect(parseSbomGraph(sbom).componentCount).toBe(2);
   });
 
-  it("keeps a scan target's files under it and lists what it holds once by bom-ref", () => {
+  it("lists a scan target's files after it and what it holds once by bom-ref", () => {
     const lib = (ref: string, version: string, components?: RawComponent[]): RawComponent =>
       ({ "bom-ref": ref, name: ref, version, type: "library", ...(components ? { components } : {}) });
     const components: RawComponent[] = [
@@ -628,9 +628,10 @@ describe("the projects of a source tree", () => {
         components: [{ "bom-ref": "tf", name: "tf", type: "file" }, lib("x", "T", [lib("y", "1")])] },
       lib("x", "top"),
     ];
-    // y and x: the top-level copy of x is listed, y inside the dropped copy too.
-    expect(parseSbomGraph({ components }).componentCount).toBe(2);
-    expect(scanTargetsOf(components).map((t) => (t.components ?? []).map((k) => k.name))).toEqual([["tf"]]);
+    // tf, y and x: the target is not a row, its file follows it, the top-level
+    // copy of x is listed and y inside the dropped copy too.
+    expect(parseSbomGraph({ components }).componentCount).toBe(3);
+    expect(scanTargetsOf(components).map((t) => t.name)).toEqual(["T"]);
     // In a merge the input roots and the targets have no row: their files take
     // their place and the first copy of p wins, r inside the second one listed.
     const layer = [{ name: "bomlens:layerRoot", value: "true" }];

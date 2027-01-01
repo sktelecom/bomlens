@@ -189,11 +189,20 @@ def _sp_hoist($inpart):
            # repeat of one listed before it is left out (sp_dedupe_nested).
            then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_hoist($m))[]
                 | if type == "object" then .[_sp_nested_tag] = true else . end
-           # A layer root or a scan target keeps its place, and a mark this run
-           # does not honour is read as any component holding others (below):
-           # its files stay under it, and what it holds is listed once by
+           # A scan target is what was scanned, never a row of its own (the
+           # conformance check sets it aside, the readers leave it out): it
+           # keeps its place without what it holds, its files and uncollected
+           # data follow it, and what else it holds is listed after them once by
            # bom-ref.
-           elif (sp_is_layer_root or sp_is_scan_target
+           elif sp_is_scan_target and (.components | type) == "array"
+           then del(.components),
+                ([ .components[] | objects | select(sp_is_nested_listed | not) | _sp_file_keep ])[],
+                (([ _sp_listed_below ] | _sp_hoist(false))[]
+                 | if type == "object" then .[_sp_nested_tag] = true else . end)
+           # A layer root keeps its place, and a mark this run does not honour
+           # is read as any component holding others (below): its files stay
+           # under it, and what it holds is listed once by bom-ref.
+           elif (sp_is_layer_root
                  or sp_is_unhonoured_project or sp_is_unhonoured_layer_root or sp_is_unhonoured_scan_target)
                 and (.components | type) == "array"
            then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
@@ -225,9 +234,9 @@ def sp_dedupe_nested:
 
 # A component list as the checks and the reports read it: a source project
 # and its modules are replaced by what is nested in them (sp_flat), and a layer
-# root, a scan target or a mark this run does not honour keeps its place and
-# its nested files, with the rest of what is nested in it listed after it, once
-# by bom-ref as below. The marks change how the
+# root or a mark this run does not honour keeps its place and its nested files,
+# with the rest of what is nested in it listed after it, once by bom-ref as
+# below; a scan target keeps its place without them, its files following it. The marks change how the
 # dependencies are read, never whether a component's own facts are checked or
 # listed. A component nested in any other component (a firmware holding its
 # packages, as CycloneDX allows) is listed after it too, at any depth and once
@@ -363,8 +372,9 @@ def sp_view: sp_view(false);
 # The document the conformance check measures: without the projects (their
 # dependencies read as sp_view reads them, what they hold listed in their place
 # once by bom-ref as sp_hoist lists it), with what is nested in a layer root or
-# a scan target listed beside it, once
-# by bom-ref, and its files kept under it. A layer root stays a component here,
+# a scan target listed beside it, once by bom-ref. A layer root keeps its files
+# under it; a scan target's files follow it, as validate-sbom.sh then sets the
+# target aside and measures them. A layer root stays a component here,
 # so its purl and version are checked; the web server and the web UI list its
 # files and what it holds in its place instead.
 def sp_measured_view: (.components // []) as $c | sp_view(false) | .components = ($c | sp_hoist(false));

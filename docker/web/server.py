@@ -3519,7 +3519,8 @@ def _source_packages(comps, in_part=False, layers=None, origins=None, root_first
     any depth (sp_product_flat in docker/lib/source-project.jq, which
     validate-sbom.sh and the closing summary read it with); the files of a
     merge's layer root or scan target take its place. Outside a merge, a scan
-    target is read as any component. A component nested in any other component
+    target keeps its place without them, and they follow it. A component
+    nested in any other component
     (a firmware holding its packages, as CycloneDX allows) follows it too, at
     any depth, and is left out when its bom-ref is already listed; the component keeps its place, as a copy that
     holds only its nested files (_is_nested_listed), and a component nested in
@@ -3585,25 +3586,25 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
             _collect_packages(c.get("components"), True, layers, origins, out, nested, True)
             continue
         if _is_part(c, in_part, layers):
-            # A merge's layer root or scan target has no row: its files take its
-            # place, as they stay under it where the conformance check keeps it
-            # (sp_measured_view), and what else it holds is listed after them
-            # once by bom-ref, as what any component holds.
-            for k in _as_list(c.get("components")):
-                if isinstance(k, dict) and not _is_nested_listed(k):
-                    if origins is not None:
-                        origins.add(id(k))
-                    out.append(_file_keep(k))
-                    nested.append(k if under else None)
-            _collect_packages(_listed_below(c), False, layers, origins, out, nested, True)
+            # A merge's layer root or scan target has no row: its files and
+            # uncollected data take its place, and what else it holds is listed
+            # after them once by bom-ref, as what any component holds.
+            _collect_part_contents(c, layers, origins, out, nested, under)
             continue
         if origins is not None:
             origins.add(id(c))
         src = c if under else None
         kids = c.get("components")
-        # Outside a merge a scan target keeps its place and its files, and what
-        # else is nested in it is listed after it, as for any component.
-        if isinstance(kids, list) and _listed_below(c):
+        if _is_scan_target(c) and isinstance(kids, list):
+            # Outside a merge the scanned artifact keeps its place without what
+            # it holds (it is never a row: the readers leave it out, as
+            # validate-sbom.sh sets it aside), its files and uncollected data
+            # follow it, and what else it holds is listed after them once by
+            # bom-ref (sp_hoist).
+            out.append({k: v for k, v in c.items() if k != "components"})
+            nested.append(src)
+            _collect_part_contents(c, layers, origins, out, nested, under)
+        elif isinstance(kids, list) and _listed_below(c):
             own = [_file_keep(k) for k in kids if not _is_nested_listed(k)]
             copy = {k: v for k, v in c.items() if k != "components"}
             if own:
@@ -3619,13 +3620,26 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
             nested.append(src)
 
 
+def _collect_part_contents(c, layers, origins, out, nested, under):
+    """What a component without a row holds, into out (_collect_packages): its
+    files and uncollected data in its place, then what else it holds, listed
+    once by bom-ref as what any component holds."""
+    for k in _as_list(c.get("components")):
+        if isinstance(k, dict) and not _is_nested_listed(k):
+            if origins is not None:
+                origins.add(id(k))
+            out.append(_file_keep(k))
+            nested.append(k if under else None)
+    _collect_packages(_listed_below(c), False, layers, origins, out, nested, True)
+
+
 def _needs_rewrite(comps, layers):
-    """Whether _source_packages changes a component list: it holds a part at
-    any depth."""
+    """Whether _source_packages changes a component list: it holds a part, or a
+    scan target with components nested in it, at any depth."""
     stack = [(c, False) for c in _dicts(comps)]
     while stack:
         c, in_part = stack.pop()
-        if _is_part(c, in_part, layers):
+        if _is_part(c, in_part, layers) or (_is_scan_target(c) and isinstance(c.get("components"), list)):
             return True
         stack.extend((n, False) for n in _dicts(c.get("components")))
     return False
@@ -4014,7 +4028,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     dup_used = set()
     # A file a row already holds directly (a copy a layer root was flattened to)
     # is named there, not again on the row of the copy that was left out.
-    held = set()
+    # So is one that is a row of its own (a file a project or a scan target
+    # was flattened to).
+    held = {r["bom-ref"] for r in comps if isinstance(r.get("bom-ref"), str)}
     stack = [k for r in comps for k in _dicts(r.get("components"))]
     while stack:
         k = stack.pop()

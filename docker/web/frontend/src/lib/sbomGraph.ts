@@ -241,7 +241,8 @@ function fileKeep(f: RawComponent): RawComponent {
  *  replaced by what is nested in it, at any depth (the server's
  *  `_source_packages`, `sp_product_flat` in docker/lib/source-project.jq);
  *  the files of a merge's layer root or scan target take its place. Outside a
- *  merge, a scan target is read as any component. A component nested in any other component follows it too, at
+ *  merge, a scan target keeps its place without them, and they follow it. A
+ *  component nested in any other component follows it too, at
  *  any depth, and is left out when its bom-ref is already listed; the
  *  component keeps its place, as a copy that holds only its nested files, and
  *  a component nested in one of those files is listed too. A list without any
@@ -282,23 +283,20 @@ function collectPackages(
       // before it is left out (the server's `_collect_packages`).
       collectPackages(c.components, true, out, nested, true, layers);
     } else if (isPart(c, inPart, layers)) {
-      // A merge's layer root or scan target has no row: its files take its
-      // place, as they stay under it where the conformance check keeps it
-      // (sp_measured_view), and what else it holds is listed after them once
-      // by bom-ref, as what any component holds (the server's
-      // `_collect_packages`).
-      if (Array.isArray(c.components)) {
-        for (const k of c.components as RawComponent[]) {
-          if (k && typeof k === "object" && !isNestedListed(k)) {
-            out.push(fileKeep(k));
-            nested.push(under);
-          }
-        }
-      }
-      collectPackages(listedBelow(c), false, out, nested, true, layers);
+      // A merge's layer root or scan target has no row: its files and
+      // uncollected data take its place, and what else it holds is listed
+      // after them once by bom-ref (the server's `_collect_packages`).
+      collectPartContents(c, out, nested, under, layers);
+    } else if (isScanTarget(c) && Array.isArray(c.components)) {
+      // Outside a merge the scanned artifact keeps its place without what it
+      // holds (it is never a row), its files and uncollected data follow it,
+      // and what else it holds is listed after them once by bom-ref.
+      const own: RawComponent = { ...c };
+      delete own.components;
+      out.push(own);
+      nested.push(under);
+      collectPartContents(c, out, nested, under, layers);
     } else if (c && typeof c === "object" && Array.isArray(c.components) && listedBelow(c).length) {
-      // Outside a merge a scan target keeps its place and its files, and what
-      // else is nested in it is listed after it, as for any component.
       const { components: kids, ...rest } = c;
       const files = (kids as RawComponent[]).filter((k) => !isNestedListed(k)).map(fileKeep);
       out.push(files.length ? { ...rest, components: files } : rest);
@@ -314,14 +312,36 @@ function collectPackages(
   }
 }
 
-/** Whether `sourcePackagesOf` changes a component list: it holds a part at
- *  any depth (the server's `_needs_rewrite`). */
+/** What a component without a row holds, into `out` (the server's
+ *  `_collect_part_contents`): its files and uncollected data in its place,
+ *  then what else it holds, listed once by bom-ref. */
+function collectPartContents(
+  c: RawComponent,
+  out: RawComponent[],
+  nested: boolean[],
+  under: boolean,
+  layers: boolean,
+): void {
+  if (Array.isArray(c.components)) {
+    for (const k of c.components as RawComponent[]) {
+      if (k && typeof k === "object" && !isNestedListed(k)) {
+        out.push(fileKeep(k));
+        nested.push(under);
+      }
+    }
+  }
+  collectPackages(listedBelow(c), false, out, nested, true, layers);
+}
+
+/** Whether `sourcePackagesOf` changes a component list: it holds a part, or a
+ *  scan target with components nested in it, at any depth (the server's
+ *  `_needs_rewrite`). */
 function needsRewrite(components: unknown, layers: boolean): boolean {
   const stack: unknown[] = Array.isArray(components) ? components.slice() : [];
   while (stack.length) {
     const c = stack.pop() as RawComponent;
     if (!c || typeof c !== "object") continue;
-    if (isPart(c, false, layers)) return true;
+    if (isPart(c, false, layers) || (isScanTarget(c) && Array.isArray(c.components))) return true;
     if (Array.isArray(c.components)) for (const n of c.components) stack.push(n);
   }
   return false;
