@@ -277,4 +277,6 @@ UI_PORT=9090 ./scripts/bomlens.sh --ui      # http://localhost:9090
 UI_BIND_ADDRESS=0.0.0.0 ./scripts/bomlens.sh --ui
 ```
 
+**파일과 폴더 스캔이 실행되는 곳:** 루트 파일 시스템, 바이너리, 받은 SBOM, 펌웨어, 모델 파일, AI 모델, AI 선언, 데이터셋 스캔은 Docker 엔진에 접근할 수 없는 별도 컨테이너에서 실행되며, 이 컨테이너는 스캔 대상과 그 스캔의 결과 폴더만 받습니다. UI와 같은 이미지로 띄우므로 따로 내려받는 것은 없습니다(UI 이미지에 도구가 없는 펌웨어와 AI 모델 스캔은 이전처럼 각자의 이미지를 씁니다). Trivy 데이터베이스는 `bomlens.sh --ui`가 마운트하는 `SBOM_TRIVY_CACHE` 폴더(또는 UI 컨테이너에 이미 마운트된 데이터베이스)에, 그 폴더가 없으면 Docker 볼륨 `bomlens-trivy-cache`에 보관하므로 스캔마다 내려받지 않고 한 번만 내려받습니다. 그 공간은 `docker volume rm bomlens-trivy-cache`로 비울 수 있습니다. UI를 컨테이너 밖에서 실행하거나 엔진 소켓과 `DOCKER_HOST` 없이 실행하면 이 스캔들은 UI 프로세스에서 실행됩니다. 엔진에 닿는 UI 컨테이너가 스캔에 별도 컨테이너를 줄 수 없으면(`docker` 명령이 없거나, 자기 이미지를 읽지 못하거나, 결과 폴더를 마운트로 넘길 수 없으면) 그 이유를 알리고 스캔을 멈춥니다.
+
 > **참고:** UI가 쉬워도 Docker 엔진이 설치·실행되어 있어야 합니다(무료: Rancher Desktop. 데스크톱 앱과 `bomlens-ui.bat`은 Rancher Desktop이나 Docker Desktop이 필요하고, WSL2 + docker-ce는 WSL 안에서 `bomlens.sh --ui`를 실행할 때 쓸 수 있습니다). 런처가 Docker 미설치·중지를 감지해 설치 링크를 보여줍니다.
