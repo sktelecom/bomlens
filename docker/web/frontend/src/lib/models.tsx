@@ -430,9 +430,9 @@ const isAiUsage = (c: Obj) => hasProp(c, "bomlens:ai:usage");
  *  a collector marked (not an AI usage item), and what it holds first, winning
  *  over every later copy under their bom-refs, a top-level one too; then each
  *  top-level component followed by what it holds, at any depth, a nested copy
- *  under a bom-ref already listed left out; a nested `data` component only
- *  when a collector marked it. Any other root is not listed: the models and
- *  collected datasets nested in it follow the rest. */
+ *  under a bom-ref already listed left out; a nested file, or nested `data`
+ *  no collector marked, not on its own. Any other root is not listed: the
+ *  models and collected datasets nested in it follow the rest. */
 function rowComponents(sbom: unknown): Obj[] {
   const doc = obj(sbom);
   const root = obj(obj(doc.metadata).component);
@@ -440,7 +440,10 @@ function rowComponents(sbom: unknown): Obj[] {
   const rootRow =
     !isAiUsage(root) &&
     (root.type === "machine-learning-model" || (root.type === "data" && isCollected(root)));
-  const nestedOk = (c: Obj) => c.type !== "data" || isCollected(c);
+  // As the server lists what a component holds (`_listed_below`): a nested
+  // file, or nested `data` no collector marked, is not listed on its own (what
+  // is nested in it is).
+  const nestedOk = (c: Obj) => c.type !== "file" && (c.type !== "data" || isCollected(c));
   const out: Obj[] = [];
   const seen = new Set<string>();
   const take = (c: Obj) => {

@@ -941,9 +941,9 @@ aimd_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/aim
     || fail "repeated model counts" "profile=$aimd_counts report='$aimd_row'"
 
 # An AI usage root is not counted, so the top-level copy under its bom-ref
-# is; a model root's nested copy of a bom-ref wins over a top-level one (as the
-# web UI lists them).
-for rr in au rx; do
+# is; a model root's nested copy of a bom-ref wins over a top-level one, but a
+# file it holds does not (as the web UI lists them).
+for rr in au rx rf; do
     case $rr in
         au) jq -n '{bomFormat:"CycloneDX",
               metadata:{component:{"bom-ref":"U",name:"gpt",type:"machine-learning-model",properties:[{name:"bomlens:ai:usage",value:"model"}]}},
@@ -955,6 +955,13 @@ for rr in au rx; do
                 {"bom-ref":"X",name:"x-in-root",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"review"}]}]}},
               components:[{"bom-ref":"X",name:"x-top",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]}]}' > "$WORK/rr${rr}_bom.json"
             want='[0,1]'; want_row='| 0 | 0 | 0 | 1 |' ;;
+        # A file the root holds is not listed on its own, so it does not hide
+        # a top-level model under its bom-ref.
+        rf) jq -n '{bomFormat:"CycloneDX",
+              metadata:{component:{"bom-ref":"R",name:"root-m",version:"1",type:"machine-learning-model",components:[
+                {"bom-ref":"X",name:"weights.bin",type:"file"}]}},
+              components:[{"bom-ref":"X",name:"x-top",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]}]}' > "$WORK/rr${rr}_bom.json"
+            want='[1,0]'; want_row='| 1 | 0 | 0 | 0 |' ;;
     esac
     printf '{"project":"r","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/rr${rr}_conformance.json"
     REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/rr$rr" r >/dev/null 2>&1

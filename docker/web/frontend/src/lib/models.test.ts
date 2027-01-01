@@ -337,6 +337,20 @@ describe("parseModelCards", () => {
     expect(parseModelCards(doc).models.map((m) => m.name)).toEqual(["root-m", "x-in-root"]);
   });
 
+  it("does not let a file in a model root hide a top-level model, and reads a model inside the file", () => {
+    const ok = [{ name: "bomlens:assessment:overall", value: "ok" }];
+    const doc = {
+      metadata: { component: { "bom-ref": "R", name: "root-m", version: "1", type: "machine-learning-model",
+        components: [{ "bom-ref": "X", name: "weights.bin", type: "file",
+          components: [{ "bom-ref": "Y", name: "y-in-file", type: "machine-learning-model" }] }] } },
+      components: [
+        { "bom-ref": "X", name: "x-top", version: "1", type: "machine-learning-model", properties: ok },
+        { "bom-ref": "Y", name: "y-top", version: "1", type: "machine-learning-model", properties: ok },
+      ],
+    };
+    expect(parseModelCards(doc).models.map((m) => m.name)).toEqual(["root-m", "y-in-file", "x-top"]);
+  });
+
   it("puts a nested model after the component that holds it, as the server lists it", () => {
     const doc = {
       metadata: { component: { name: "app", type: "application" } },

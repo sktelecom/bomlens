@@ -384,8 +384,9 @@ def sp_every_component:
 # it as a row (_is_root_row in docker/web/server.py: a model, or a dataset a
 # collector marked, and not an AI usage item): it and what it holds come
 # first and win, so a component after them under one of their bom-refs is left
-# out, at the top level too, while what that one holds is still read. Nested
-# `data` counts only when a collector marked it. Any other root is not listed;
+# out, at the top level too, while what that one holds is still read. A
+# nested file, or nested `data` no collector marked, is not listed on its own
+# (sp_is_nested_listed); what is nested in it is. Any other root is not listed;
 # the models and collected datasets nested in it follow the rest, as the
 # server adds them. Read by the AI profile and the risk report's model
 # assessment counts.
@@ -403,9 +404,22 @@ def sp_every_with_root:
   | [ $ro[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects) ] as $below
   | ([ $ro[] | select((.type == "machine-learning-model" or (.type == "data" and _sp_collected))
                       and (any(.properties[]?; .name == "bomlens:ai:usage") | not)) ] | length > 0) as $row
-  | (if $row then [ $ro[], ($below[] | select(.type != "data" or _sp_collected)) ] | [ _sp_first_by_ref({}) ] else [] end) as $m
+  # What the root holds is reserved as the server lists it (_listed_below):
+  # its files and uncollected data are not, what is nested in them is.
+  | (if $row then [ $ro[], ($below[] | select(sp_is_nested_listed)) ] | [ _sp_first_by_ref({}) ] else [] end) as $m
   | ($m | _sp_ref_set) as $mr
-  | [ sp_every_component | select((.["bom-ref"] | type) != "string" or ($mr[.["bom-ref"]] | not)) ] as $e
+  | def _sp_free: (.["bom-ref"] | type) != "string" or ($mr[.["bom-ref"]] | not);
+  [ .components | arrays | .[] | objects ] as $top
+  | ($mr + ([ $top[] | select(_sp_free) ] | _sp_ref_set)) as $seed
+  | [ foreach ($top[] | ((select(_sp_free) | [., false]),
+                         ((.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)
+                          | select(sp_is_nested_listed) | [., true]))) as [$c, $n]
+        ({s: $seed, e: null};
+         ($c["bom-ref"]) as $r
+         | if $n and ($r | type) == "string"
+           then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
+           else .e = $c end;
+         .e | select(. != null)) ] as $e
   | $m[], $e[],
     (if $row then empty
      else [ $below[] | select(.type == "machine-learning-model" or (.type == "data" and _sp_collected)) ]
