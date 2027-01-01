@@ -17,6 +17,7 @@ tests/
 ├── test-examples-e2e.sh
 ├── test-web-e2e.sh
 ├── test-image-save-parity.sh
+├── test-source-input-parity.sh
 ├── test-web-ui.sh
 ├── test-android-scope.sh      # Standalone regression scripts, one script per concern;
 ├── test-aibom.sh              # each defines its own local pass()/fail() helpers rather
@@ -111,7 +112,7 @@ CI runs far more than `test-scan.sh`. Run the suites for the area you changed, a
 | Examples or the ecosystem pages | `bash tests/check-examples-sync.sh` | Doc Coverage |
 | Documentation | `bash scripts/check-doc-coverage.sh`, `bash scripts/check-doc-links.sh`, `bash tests/check-docs-drift.sh`, `bash scripts/check-artifact-registry-sync.sh`, `node scripts/ko-style/lint.mjs --all --no-baseline` | Validate Documentation, Doc Coverage |
 
-The other `tests/test-*.sh` scripts each guard one concern (AI-BOM, firmware, merging, snapshots and so on). Most run in the Unit and Sync Tests job. The slow or network-dependent ones run elsewhere: `test-android-scope.sh` and `test-spdx3-official.sh` in `nightly.yml`; `test-e2e.sh`, `test-examples-e2e.sh`, `test-web-e2e.sh`, `test-image-save-parity.sh`, `test-gradle-runtime.sh`, `test-scanoss-redirect.sh`, `test-deep-license-image.sh` and `test-docs-walkthrough.sh` in `heavy-e2e.yml` (started by the nightly and release workflows, and by a pull request or a manual run for the changed area); `test-real-corpus.sh` in `real-corpus.yml`. Open the script's header to see what it needs.
+The other `tests/test-*.sh` scripts each guard one concern (AI-BOM, firmware, merging, snapshots and so on). Most run in the Unit and Sync Tests job. The slow or network-dependent ones run elsewhere: `test-android-scope.sh` and `test-spdx3-official.sh` in `nightly.yml`; `test-e2e.sh`, `test-examples-e2e.sh`, `test-web-e2e.sh`, `test-image-save-parity.sh`, `test-source-input-parity.sh`, `test-gradle-runtime.sh`, `test-scanoss-redirect.sh`, `test-deep-license-image.sh` and `test-docs-walkthrough.sh` in `heavy-e2e.yml` (started by the nightly and release workflows, and by a pull request or a manual run for the changed area); `test-real-corpus.sh` in `real-corpus.yml`. Open the script's header to see what it needs.
 
 ## Real-repository corpus
 

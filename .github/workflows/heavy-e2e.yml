@@ -124,6 +124,15 @@ jobs:
           BOMLENS_PARITY_REQUIRE: "1"
         run: bash tests/test-image-save-parity.sh
 
+      # A source archive or repository the web UI prepares in a container of
+      # its own (the UI holds the engine socket) scans to the same components
+      # as one the UI prepares itself. Runs offline (--network none).
+      - name: Source input parity (input container vs UI process)
+        env:
+          SBOM_E2E_IMAGE: bomlens-e2e:ci
+          BOMLENS_PARITY_REQUIRE: "1"
+        run: bash tests/test-source-input-parity.sh
+
   full-e2e:
     name: Full CLI E2E (comprehensive + examples)
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}

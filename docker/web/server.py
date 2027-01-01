@@ -6586,6 +6586,172 @@ def safe_extract_zip(zip_path, dest_dir):
         zf.extractall(dest_dir)
 
 
+class PrepareInputError(Exception):
+    """A scan input that could not be prepared (an archive that was refused or
+    failed to extract, a clone that failed): `message` is the text the scan
+    fails with, `key` the translation key for it (a failed clone), or None."""
+
+    def __init__(self, message, key=None):
+        super().__init__(message)
+        self.message = message
+        self.key = key
+
+
+def extract_upload_archive(archive, dest, zip_only=False):
+    """Extract an uploaded source archive (zip or tarball) into `dest`, with the
+    checks the scan has always made: no absolute or traversal member, no member
+    name Windows forbids, and for a tarball no link member leading out of the
+    tree. A .zip (or any file with `zip_only`, a wheel) is read as a zip,
+    anything else by tar. Raises PrepareInputError with the message the scan
+    fails with.
+
+    Runs where prepare_scan_input puts it: in a container of its own without
+    the engine socket while this server holds it, otherwise here."""
+    try:
+        if zip_only or archive.lower().endswith((".zip",)):
+            safe_extract_zip(archive, dest)
+            return
+        # tarballs: shell out to tar (present in the image), traversal-guarded
+        listing = subprocess.run(["tar", "-tf", archive], stdout=subprocess.PIPE, text=True)
+        if re.search(r"(^|\n)(/|.*\.\.(/|$))", listing.stdout or ""):
+            raise PrepareInputError("unsafe path in archive")
+        # Same Windows-safety check as safe_extract_zip: a tar member name can
+        # carry a character Windows forbids in a path (backslash, colon, ...)
+        # without tripping the POSIX-style traversal check above.
+        bad = next((ln for ln in (listing.stdout or "").splitlines()
+                    if _WINDOWS_ILLEGAL_PATH_CHARS.search(ln)), None)
+        if bad is not None:
+            raise PrepareInputError("archive member name is not Windows-safe: %s" % bad)
+        # Reject a symlink/hardlink member whose target escapes the extraction
+        # dir (a link "evil -> /etc" followed by "evil/x" writes through the
+        # link). The name guard above misses these because the member names
+        # themselves are benign; the verbose listing exposes the
+        # "name -> target" link line.
+        vlist = subprocess.run(["tar", "-tvf", archive], stdout=subprocess.PIPE, text=True)
+        for ln in (vlist.stdout or "").splitlines():
+            if " -> " in ln:
+                tgt = ln.split(" -> ", 1)[1].strip()
+                if tgt.startswith("/") or ".." in tgt.split("/"):
+                    raise PrepareInputError("unsafe link in archive")
+        subprocess.run(["tar", "-C", dest, "--no-same-owner", "-xf", archive], check=True)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        raise PrepareInputError("archive extraction failed: %s" % exc)
+
+
+def clone_repository(clone_url, dest, git_ref, log):
+    """`git clone` the repository into `dest` (shallow, one branch; a ref that
+    is not a branch or tag is retried as a full clone and a checkout, as the
+    CLI's --branch does). `log` takes the progress lines the scan shows.
+    Raises PrepareInputError with the masked git output and its translation
+    key when the clone fails."""
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    clone_cmd = ["git", "clone", "--depth", "1", "--single-branch"]
+    if git_ref:
+        clone_cmd += ["--branch", git_ref]
+    cp = subprocess.run(
+        clone_cmd + ["--", clone_url, dest],
+        env=git_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    if cp.returncode != 0 and git_ref:
+        # `clone --branch` resolves only a branch or a tag, so a commit id
+        # fails here. Retry as a full clone and a local checkout, the same
+        # fallback the CLI's --branch has.
+        log("▶ Shallow clone of %s failed; retrying as a full clone ..." % git_ref)
+        shutil.rmtree(dest, ignore_errors=True)
+        cp = subprocess.run(
+            ["git", "clone", "--", clone_url, dest],
+            env=git_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        if cp.returncode == 0:
+            cp = subprocess.run(
+                ["git", "-C", dest, "checkout", "--quiet", git_ref + "^{commit}", "--"],
+                env=git_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+    if cp.returncode != 0:
+        out = re.sub(r"x-access-token:[^@]*@", "x-access-token:***@", (cp.stdout or "").strip()[-500:])
+        raise PrepareInputError("git clone failed: %s" % out, _classify_git_failure(out))
+
+
+# The lines prepare_input_main prints for the server that started it: a log
+# line, the refusal, or success. Every other line is ignored.
+_PREPARE_LOG = "BOMLENS-PREPARE-LOG "
+_PREPARE_FAIL = "BOMLENS-PREPARE-FAIL "
+_PREPARE_OK = "BOMLENS-PREPARE-OK"
+# The translation keys a failed clone may carry (_classify_git_failure).
+_PREPARE_KEYS = ("run.errorGitNotFoundOrPrivate", "run.errorGitNetwork")
+
+
+def prepare_input_main(argv):
+    """`server.py --prepare-input extract <archive> <dest>` (`extract-zip` to
+    read it as a zip whatever its name) or
+    `server.py --prepare-input clone <dest> [<ref>]` (the URL on the first
+    line of stdin, so a token in it is neither on a command line nor in the
+    container's settings): the
+    extraction or clone run in the container prepare_scan_input starts. The
+    outcome goes to stdout in the _PREPARE_* lines."""
+    def log(line):
+        print(_PREPARE_LOG + json.dumps(line), flush=True)
+    try:
+        if len(argv) == 3 and argv[0] in ("extract", "extract-zip"):
+            extract_upload_archive(argv[1], argv[2], zip_only=argv[0] == "extract-zip")
+        elif len(argv) in (2, 3) and argv[0] == "clone":
+            url = sys.stdin.readline().strip()
+            if not url:
+                raise PrepareInputError("git clone failed: no repository URL was given")
+            clone_repository(url, argv[1], argv[2] if len(argv) == 3 else "", log)
+        else:
+            print("usage: server.py --prepare-input extract|extract-zip <archive> <dest> | clone <dest> [<ref>]",
+                  file=sys.stderr)
+            return 2
+    except PrepareInputError as exc:
+        print(_PREPARE_FAIL + json.dumps({"message": exc.message, "key": exc.key}), flush=True)
+        return 1
+    print(_PREPARE_OK, flush=True)
+    return 0
+
+
+def unsafe_prepared_entry(root, links_allowed):
+    """The first entry below `root`, as a path relative to it, that a prepared
+    input may not hold, or None: anything but a folder, a regular file and a
+    link (a FIFO or a device file, which tar would make), and when
+    `links_allowed` is False any link whose target is absolute or has a ..
+    part (the rule the tarball listing check applies). `root` itself must be
+    a folder ("." otherwise), and a folder that cannot be read counts as such
+    an entry. Read without following a link. Checked in this server after every extraction or clone, also one
+    run in another container, so that container cannot leave what the checks
+    there would have refused."""
+    try:
+        if not stat.S_ISDIR(os.lstat(root).st_mode):
+            return "."
+    except OSError:
+        return "."
+    unreadable = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable.append):
+        if unreadable:
+            break
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                return os.path.relpath(path, root)
+            if stat.S_ISLNK(st.st_mode):
+                if links_allowed:
+                    continue
+                try:
+                    tgt = os.readlink(path)
+                except OSError:
+                    return os.path.relpath(path, root)
+                if tgt.startswith("/") or ".." in tgt.split("/"):
+                    return os.path.relpath(path, root)
+            elif not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+                return os.path.relpath(path, root)
+    if unreadable:
+        # A folder that cannot be read is not passed unseen.
+        return os.path.relpath(getattr(unreadable[0], "filename", None) or root, root)
+    return None
+
+
 def scan_root_of(extract_dir):
     """If the extracted tree is a single wrapping dir, descend into it. A link
     is not descended into: the scan root stays a folder of the tree itself."""
@@ -8148,7 +8314,7 @@ def _mount_spec(kind, source, target, readonly, opts=None):
 GUARD_STATE_MOUNT = "/bomlens-state"
 
 
-def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False):
+def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False, keep_only=None):
     """The --mount flags for a sibling container that leave it, of the user's
     folders, only the paths in `wanted`, a list of (container path, read_only).
     Used in place of --volumes-from: every other mount of this container (the
@@ -8185,7 +8351,11 @@ def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False):
     `guard_state` is set, for the one scan that needs it (a source scan in
     the deep CVE image, which starts the build container itself); it is then
     given with its run-records folder read-only over it, so no scan
-    container can write the record of a run's mode (record_file_mode)."""
+    container can write the record of a run's mode (record_file_mode).
+
+    With `keep_only` (a list of container paths), of the other mounts only
+    those that hold one of these paths are given, read-only, and the
+    guard-state folder is not (the input container, prepare_input_in_sibling)."""
     def _refuse(reason, path=None):
         if why is not None:
             why.append(reason if path is None else "%s: %s" % (
@@ -8217,6 +8387,16 @@ def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False):
             return _refuse(_mounted_odd, dst)
         if opts.get("level") and kind in ("bind", "volume"):
             level = opts["level"]
+        if keep_only is not None and not _user_mount(dst):
+            if not any(k == dst or k.startswith(dst.rstrip("/") + "/") for k in keep_only):
+                continue
+            if kind == "bind" and src and not _odd(src):
+                keep.append(_mount_spec("bind", src, dst, True, _asked_read_only(opts)))
+                kept_dsts.append(dst)
+            elif kind == "volume" and name and not _odd(name) and not _odd(opts.get("subpath") or ""):
+                keep.append(_mount_spec("volume", name, dst, True, _asked_read_only(opts)))
+                kept_dsts.append(dst)
+            continue
         if _user_mount(dst):
             user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw, "opts": opts,
                          "real": os.path.realpath(dst), "whole": None, "binds": []})
@@ -9167,6 +9347,164 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         for part in (scan_mounts, archive_mount, sign_args, auth_args, docker_config_args):
             if isinstance(part, _SiblingMounts):
                 part.close()
+
+
+SERVER_SCRIPT = os.path.abspath(__file__)
+# Run in the clone's container before server.py: the extra CA bundle
+# (BOMLENS_EXTRA_CA_CERTS) is trusted there as it is here, where entrypoint.sh
+# set it up before it started this server, so a clone through a proxy that
+# inspects TLS works the same.
+_PREPARE_SH = ('[ ! -r "$BOMLENS_LIBDIR/extra-ca.sh" ] || { . "$BOMLENS_LIBDIR/extra-ca.sh"; '
+               'extra_ca_trust; } >&2; exec python3 -I "$@"')
+
+
+def prepare_input_isolated():
+    """True when an upload is extracted and a repository cloned in a container
+    of their own (prepare_input_in_sibling) rather than here: this server runs
+    in a container that holds the engine socket, and the engine is not reached
+    over plain TCP, where no container is started at all
+    (engine_open_to_containers)."""
+    return engine_socket_held() and not engine_open_to_containers()
+
+
+def prepare_input_in_sibling(op, folder, on_log, *, archive=None, clone_url=None,
+                             git_ref="", repo_dir=None, run_id=None, cancel=None):
+    """Extract an uploaded archive (op "extract", or "extract-zip" for a wheel:
+    `archive` into `folder`) or clone a repository (op "clone": `clone_url`
+    into `folder`/repo, checking out `git_ref`) in a container of this
+    server's own image without the engine socket, running prepare_input_main.
+    Of the user's folders it is given only `folder` (written), the archive
+    (read-only, alone) and, for a file:// repository, `repo_dir` (read-only);
+    of this container's other mounts only those holding this script, the
+    scanner library and the extra CA bundle, read-only. It runs without the
+    capabilities a file tool does not need, and an extraction gets no
+    network. The clone URL reaches it on stdin.
+    Returns None on success, or the PrepareInputError the scan fails with.
+    What the container left is checked here afterwards
+    (unsafe_prepared_entry)."""
+    what = "repository clone" if op == "clone" else "archive extraction"
+    if not docker_cli_present():
+        return PrepareInputError(
+            "This web UI can reach the Docker engine but has no docker command to start the "
+            "separate container the %s runs in, so it is not started. Use a BomLens "
+            "image (it has the docker command), or start the web UI without the Docker socket "
+            "and DOCKER_HOST." % what)
+    image = _own_image_ref()
+    if image is None:
+        return PrepareInputError(
+            "Could not read which image this web UI runs from (docker inspect), so the "
+            "container the %s runs in is not started. Restart the web UI, or point "
+            "DOCKER_HOST at the engine this web UI runs on." % what)
+    self_cid = _self_container_id()
+    if not self_cid:
+        return PrepareInputError("could not determine this container's id, so the container "
+                                 "the %s runs in is not started" % what)
+    if not _path_under(folder, UPLOAD_DIR) or (archive is not None and not _path_under(archive, UPLOAD_DIR)):
+        return PrepareInputError("refusing to start the %s container: path outside the uploads folder" % what)
+    wanted = [(folder, False)]
+    if repo_dir is not None:
+        wanted.append((repo_dir, True))
+    why = []
+    keep = [SERVER_SCRIPT, LIB_DIR]
+    if op == "clone" and os.environ.get("BOMLENS_EXTRA_CA_CERTS", "").startswith("/"):
+        keep.append(os.environ["BOMLENS_EXTRA_CA_CERTS"])
+    mounts = _sibling_scan_mounts(self_cid, wanted, why, keep_only=keep)
+    if mounts is None:
+        return PrepareInputError("could not limit the %s container to its own folder, so it is "
+                                 "not started: %s." % (what, why[0] if why else "unknown reason"))
+    parts = [mounts]
+    try:
+        if archive is not None:
+            awhy = []
+            amount = _sibling_file_mount(self_cid, archive, awhy)
+            if amount is None:
+                return PrepareInputError("the archive cannot be given to the archive extraction container, "
+                                         "so it is not started: %s." % (awhy[0] if awhy else "unknown reason"))
+            parts.append(amount)
+        owner = sibling_owner()
+        safe_name = None
+        if run_id is not None and scan_id_ok(run_id):
+            _nm = _CONTAINER_RE.fullmatch("bomlens-sib-%s-input" % run_id)
+            safe_name = _nm.group(0) if _nm else None
+        env = dict(os.environ)
+        env["BOMLENS_LIBDIR"] = LIB_DIR
+        args = [
+            "docker", "run", "--rm", "-i", "--init",
+            *(["--name", safe_name] if safe_name else []),
+            *(["--label", "%s=%s" % (SIBLING_LABEL_OWNER, owner)] if owner else []),
+            *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, run_id)] if owner and safe_name else []),
+            *[a for p in parts for a in p],
+            # As this server's own user, so what it writes is this server's to
+            # remove at the end of the scan.
+            "-u", "%d:%d" % (os.getuid(), os.getgid()),
+            # Of root's capabilities, only those for reading and writing files
+            # that belong to another user (a host folder mapped to one).
+            "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE",
+            "--cap-add", "FOWNER", "--security-opt", "no-new-privileges", "--pids-limit", "512",
+            # The engine socket this container has is not handed on.
+            "--mount", "type=bind,source=/dev/null,target=%s" % _SIBLING_SOCKET,
+            "-e", "BOMLENS_LIBDIR",
+        ]
+        if op in ("extract", "extract-zip"):
+            args += ["--network", "none"]
+            entry = ["python3", ["-I", SERVER_SCRIPT, "--prepare-input", op, archive, folder]]
+        else:
+            for _k in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy",
+                       "no_proxy", "BOMLENS_EXTRA_CA_CERTS"):
+                if os.environ.get(_k):
+                    args += ["-e", _k]
+            argv = [SERVER_SCRIPT, "--prepare-input", "clone", os.path.join(folder, "repo")]
+            if git_ref:
+                argv.append(git_ref)
+            entry = ["/bin/bash", ["-c", _PREPARE_SH, "bomlens-prepare", *argv]]
+        checks = [c for p in parts for c in getattr(p, "checks", ())]
+        args += ["-w", folder, *_sibling_entry(checks, image, entry[0], entry[1])]
+        if not _sibling_image_present(image):
+            return PrepareInputError("this container's own image %s is not in the engine, so the "
+                                     "%s container is not started" % (image, what))
+        outcome = []
+        other = deque(maxlen=20)
+
+        def _line(ln):
+            if ln.startswith(_PREPARE_LOG):
+                try:
+                    text = json.loads(ln[len(_PREPARE_LOG):])
+                except ValueError:
+                    return
+                if isinstance(text, str):
+                    on_log(_mask_credentials(text)[:500])
+            elif ln.startswith(_PREPARE_FAIL) and not outcome:
+                try:
+                    got = json.loads(ln[len(_PREPARE_FAIL):])
+                except ValueError:
+                    got = None
+                if isinstance(got, dict) and isinstance(got.get("message"), str):
+                    key = got.get("key")
+                    outcome.append(PrepareInputError(_mask_credentials(got["message"])[:2000],
+                                                     key if key in _PREPARE_KEYS else None))
+            elif ln == _PREPARE_OK and not outcome:
+                outcome.append(None)
+            else:
+                other.append(ln)
+
+        # The URL (with a token in it, if one was given) on stdin: neither on
+        # the docker command line nor in the container's settings.
+        rc = _stream_cmd(args, _line, cancel=cancel, container=safe_name, env=env,
+                         stdin_text=(clone_url + "\n") if op == "clone" else "")
+    finally:
+        for p in parts:
+            if isinstance(p, _SiblingMounts):
+                p.close()
+    if cancel is not None and cancel():
+        return PrepareInputError("the %s was stopped" % what)
+    if rc == 0 and outcome and outcome[0] is None:
+        return None
+    if outcome and outcome[0] is not None:
+        return outcome[0]
+    tail = _mask_credentials(" ".join(other))[-500:] if other else "exit code %d" % rc
+    if op != "clone":
+        return PrepareInputError("archive extraction failed: %s" % tail)
+    return PrepareInputError("git clone failed: %s" % tail, _classify_git_failure(tail))
 
 
 def convert_bom_to_spdx(bom_path, spdx_path, stable, on_log, version="2.3"):
@@ -10347,7 +10685,7 @@ def _cancel_watch(proc, cancel, stop_fn):
 
 
 def _stream_cmd(args, on_log, cancel=None, container=None, env=None,
-                on_deepcve_progress=None):
+                on_deepcve_progress=None, stdin_text=None):
     """Run a command, streaming combined stdout/stderr line-by-line to on_log.
     Returns the exit code, or -1 if the binary could not be launched.
 
@@ -10369,11 +10707,20 @@ def _stream_cmd(args, on_log, cancel=None, container=None, env=None,
         # last command) would otherwise hold the reader until it ended itself.
         proc = subprocess.Popen(
             args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.PIPE if stdin_text is not None else None,
             text=True, bufsize=1, env=env, start_new_session=True,
         )
     except OSError as exc:
         on_log("[ui] failed to launch: %s" % exc)
         return -1
+    # `stdin_text` (a secret kept off the command line and out of the
+    # container's settings) is written once and the pipe closed.
+    if stdin_text is not None:
+        try:
+            proc.stdin.write(stdin_text)
+            proc.stdin.close()
+        except OSError:
+            pass
     stop_once = threading.Lock()
     stopped = [False]
 
@@ -13140,6 +13487,52 @@ class Handler(BaseHTTPRequestHandler):
         # freed when the scan ends.
         source_lock_ref = [None]
 
+        def stop_cancelled():
+            """End a scan stopped before it started (while it waited for its
+            folder, or while its input was prepared): the done event."""
+            decide_cancel(False)
+            record_outcome(False)
+            sse("done", json.dumps({"ok": False, "id": run_id, "results": list_results(run_id),
+                                    "sbom": None, "security": None, "conformance": None,
+                                    "cancelled": cancel_state["cancelled"]}))
+
+        def prepare_input(op, folder, root, **kw):
+            """Extract the uploaded archive (op "extract", "extract-zip") into
+            `folder`, or clone the repository (op "clone") into `root`: in a
+            container of its own without the engine socket while this server
+            holds it (prepare_input_isolated), otherwise here; what an
+            extraction or that container left is checked here
+            (unsafe_prepared_entry). True when done; otherwise
+            the scan has ended (failed, or stopped) and False."""
+            def log(ln):
+                sse("log", json.dumps(ln))
+            isolated = prepare_input_isolated()
+            if isolated:
+                why = prepare_input_in_sibling(op, folder, log, run_id=run_id,
+                                               cancel=lambda: disconnected[0], **kw)
+            else:
+                try:
+                    if op == "clone":
+                        clone_repository(kw["clone_url"], root, kw.get("git_ref", ""), log)
+                    else:
+                        extract_upload_archive(kw["archive"], folder, zip_only=op == "extract-zip")
+                    why = None
+                except PrepareInputError as exc:
+                    why = exc
+            # git makes no FIFO or device file, so a clone here is not walked.
+            if why is None and (isolated or op != "clone"):
+                bad = unsafe_prepared_entry(root, links_allowed=op == "clone")
+                if bad is not None:
+                    why = PrepareInputError("unsafe entry in %s: %s" % (
+                        "repository" if op == "clone" else "archive", bad))
+            if why is None:
+                return True
+            if disconnected[0]:
+                stop_cancelled()
+            else:
+                fail(why.message, why.key)
+            return False
+
         def hold_source_folder(container_dir):
             """Wait for and take the lock of the folder the user picked, before
             anything copies or reads it. The wait is told the way the scanner
@@ -13154,11 +13547,7 @@ class Handler(BaseHTTPRequestHandler):
             held = wait_for_source_lock(source_folder_host_path(container_dir), emit,
                                         lambda: disconnected[0])
             if held == SOURCE_LOCK_CANCELLED:
-                decide_cancel(False)
-                record_outcome(False)
-                sse("done", json.dumps({"ok": False, "id": run_id, "results": list_results(run_id),
-                                        "sbom": None, "security": None, "conformance": None,
-                                        "cancelled": cancel_state["cancelled"]}))
+                stop_cancelled()
                 return False
             if held:
                 source_lock_ref[0] = held
@@ -13453,32 +13842,11 @@ class Handler(BaseHTTPRequestHandler):
                     _active_upload_tokens.add(os.path.basename(cleanup_dir))
                 clone_dest = os.path.join(cleanup_dir, "repo")
                 sse("log", json.dumps("▶ Cloning %s%s ..." % (target, " (ref: %s)" % git_ref if git_ref else "")))
-                git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-                clone_cmd = ["git", "clone", "--depth", "1", "--single-branch"]
-                if git_ref:
-                    clone_cmd += ["--branch", git_ref]
-                cp = subprocess.run(
-                    clone_cmd + ["--", clone_url, clone_dest],
-                    env=git_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                )
-                if cp.returncode != 0 and git_ref:
-                    # `clone --branch` resolves only a branch or a tag, so a commit
-                    # id fails here. Retry as a full clone and a local checkout,
-                    # the same fallback the CLI's --branch has.
-                    sse("log", json.dumps("▶ Shallow clone of %s failed; retrying as a full clone ..." % git_ref))
-                    shutil.rmtree(clone_dest, ignore_errors=True)
-                    cp = subprocess.run(
-                        ["git", "clone", "--", clone_url, clone_dest],
-                        env=git_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                    )
-                    if cp.returncode == 0:
-                        cp = subprocess.run(
-                            ["git", "-C", clone_dest, "checkout", "--quiet", git_ref + "^{commit}", "--"],
-                            env=git_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                        )
-                if cp.returncode != 0:
-                    out = re.sub(r"x-access-token:[^@]*@", "x-access-token:***@", (cp.stdout or "").strip()[-500:])
-                    fail("git clone failed: %s" % out, _classify_git_failure(out)); return
+                # A file:// repository is given to the clone's container read-only.
+                if not prepare_input("clone", cleanup_dir, clone_dest, clone_url=clone_url, git_ref=git_ref,
+                                     repo_dir=(target[len("file://"):].rstrip("/") or "/")
+                                     if target.startswith("file://") else None):
+                    return
                 # The scan root is never a link. A clone whose only entry is a link
                 # out of it is refused, as such a link in an archive is (below);
                 # other links out of it stay in the tree and are named once.
@@ -13500,36 +13868,8 @@ class Handler(BaseHTTPRequestHandler):
                 cleanup_dir = os.path.join(os.path.dirname(up), "extracted")
                 os.makedirs(cleanup_dir, exist_ok=True)
                 sse("log", json.dumps("▶ Extracting %s ..." % os.path.basename(up)))
-                try:
-                    if up.lower().endswith((".zip",)):
-                        safe_extract_zip(up, cleanup_dir)
-                    else:
-                        # tarballs: shell out to tar (present in the image), traversal-guarded
-                        listing = subprocess.run(["tar", "-tf", up], stdout=subprocess.PIPE, text=True)
-                        if re.search(r"(^|\n)(/|.*\.\.(/|$))", listing.stdout or ""):
-                            fail("unsafe path in archive"); return
-                        # Same Windows-safety check as safe_extract_zip: a tar
-                        # member name can carry a character Windows forbids in
-                        # a path (backslash, colon, ...) without tripping the
-                        # POSIX-style traversal check above.
-                        _bad = next((ln for ln in (listing.stdout or "").splitlines()
-                                     if _WINDOWS_ILLEGAL_PATH_CHARS.search(ln)), None)
-                        if _bad is not None:
-                            fail("archive member name is not Windows-safe: %s" % _bad); return
-                        # Reject a symlink/hardlink member whose target escapes the
-                        # extraction dir (a link "evil -> /etc" followed by "evil/x"
-                        # writes through the link). The name guard above misses these
-                        # because the member names themselves are benign; the verbose
-                        # listing exposes the "name -> target" link line.
-                        vlist = subprocess.run(["tar", "-tvf", up], stdout=subprocess.PIPE, text=True)
-                        for _ln in (vlist.stdout or "").splitlines():
-                            if " -> " in _ln:
-                                _tgt = _ln.split(" -> ", 1)[1].strip()
-                                if _tgt.startswith("/") or ".." in _tgt.split("/"):
-                                    fail("unsafe link in archive"); return
-                        subprocess.run(["tar", "-C", cleanup_dir, "--no-same-owner", "-xf", up], check=True)
-                except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-                    fail("archive extraction failed: %s" % exc); return
+                if not prepare_input("extract", cleanup_dir, cleanup_dir, archive=up):
+                    return
                 mode = "SOURCE"
                 env["MODE"] = "SOURCE"
                 env["SOURCE_ROOT"] = scan_root_of(cleanup_dir)
@@ -13548,10 +13888,8 @@ class Handler(BaseHTTPRequestHandler):
                     cleanup_dir = os.path.join(os.path.dirname(up), "extracted")
                     os.makedirs(cleanup_dir, exist_ok=True)
                     sse("log", json.dumps("▶ Extracting %s ..." % os.path.basename(up)))
-                    try:
-                        safe_extract_zip(up, cleanup_dir)
-                    except (ValueError, OSError) as exc:
-                        fail("archive extraction failed: %s" % exc); return
+                    if not prepare_input("extract-zip", cleanup_dir, cleanup_dir, archive=up):
+                        return
                     mode = "ROOTFS"
                     env["MODE"] = "ROOTFS"
                     env["TARGET_DIR"] = cleanup_dir
@@ -14208,6 +14546,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # The input container prepare_input_in_sibling starts runs this file for
+    # one extraction or clone, not the server.
+    if len(sys.argv) > 1 and sys.argv[1] == "--prepare-input":
+        sys.exit(prepare_input_main(sys.argv[2:]))
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     # The run-records folder exists before any scan container is started, so
     # the one that is given the guard-state folder gets it read-only over it.

@@ -2304,6 +2304,196 @@ else
     fail "isolated scan routing end to end failed" "$(tail -5 "$WORK/server-iso.log")"
 fi
 
+echo "== an upload is extracted and a repository cloned in a socketless container while the UI holds the socket =="
+# A real server with a fake docker on PATH, a stand-in socket and a container
+# marker. The fake docker runs the input container's command here, so the
+# extracted or cloned tree is the one that command writes. A zip, a tarball
+# (and one with a link out of it, refused with the same message), a wheel and
+# a file:// repository each start one container with /dev/null over the
+# socket path and no capability beyond file access; an extraction has no
+# network and gets the archive alone, read-only; a clone gets its URL on
+# stdin; neither gets the UI's other mounts (a cache here). A container that
+# leaves a link out of an extracted tree, a device file, an unreadable folder
+# or no repository folder fails the scan here; so does a UI whose own image
+# cannot be read, before any container. The source
+# scan itself still runs here afterwards (the wheel's in its own sibling).
+PRE="$WORK/prep"; mkdir -p "$PRE/bin" "$PRE/out" "$PRE/root" "$PRE/cache"
+: > "$PRE/sock"; : > "$PRE/marker"
+cat > "$PRE/bin/docker" <<'STUB'
+#!/bin/bash
+echo "docker $*" >> "$PRE_DIR/docker.log"
+case "$1 $2 $3" in
+  "inspect -f {{.Image}}")
+    [ -f "$PRE_DIR/no-image" ] && exit 1
+    echo "sha256:$(printf 'e%.0s' $(seq 64))"; exit 0 ;;
+  "inspect -f "*)
+    printf '[{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"","RW":true,"Propagation":"rprivate"},' "$PRE_DIR/out" "$PRE_DIR/out"
+    printf '{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"","RW":true,"Propagation":"rprivate"},' "$PRE_DIR/cache" "$PRE_DIR/cache"
+    printf '{"Type":"bind","Name":"","Source":"%s","Destination":"%s","Mode":"ro","RW":false,"Propagation":"rprivate"}]\nnull\n""\n' "$PRE_DIR/root" "$PRE_DIR/root"
+    exit 0 ;;
+esac
+if [ "$1" = run ]; then
+    # The input container: run its command here, from server.py on.
+    args=("$@")
+    for i in "${!args[@]}"; do
+        if [ "${args[$i]}" = "--prepare-input" ]; then
+            python3 -I "${args[$((i - 1))]}" "${args[@]:$i}"
+            rc=$?
+            dest="${args[$((i + 3))]:-}"
+            if [ -f "$PRE_DIR/plant-link" ] && [ -n "$dest" ]; then ln -s /etc/passwd "$dest/planted"; fi
+            if [ -f "$PRE_DIR/plant-fifo" ] && [ -n "$dest" ]; then mkfifo "$dest/planted"; fi
+            if [ -f "$PRE_DIR/plant-locked" ] && [ -n "$dest" ]; then
+                mkdir "$dest/locked" && mkfifo "$dest/locked/p" && chmod 300 "$dest/locked"
+            fi
+            # A clone's container that leaves a file where the repository was.
+            if [ -f "$PRE_DIR/plant-repo" ]; then rm -rf "${args[$((i + 2))]}"; : > "${args[$((i + 2))]}"; fi
+            exit $rc
+        fi
+    done
+fi
+exit 0
+STUB
+chmod +x "$PRE/bin/docker"
+cat > "$PRE/bin/run-scan" <<'STUB'
+#!/bin/sh
+echo "in-process $MODE $(cd "${SOURCE_ROOT:-${TARGET_DIR:-/nonexistent}}" 2>/dev/null && find . -type f ! -path './.git/*' | sort | tr '\n' ' ')" >> "$PRE_DIR/inproc.log"
+STUB
+chmod +x "$PRE/bin/run-scan"
+python3 - "$PRE" <<'PY'
+import io, os, sys, tarfile, zipfile
+d = sys.argv[1]
+with zipfile.ZipFile(os.path.join(d, "src.zip"), "w") as z:
+    z.writestr("app/package.json", '{"name":"a"}')
+    z.writestr("app/index.js", "1")
+with zipfile.ZipFile(os.path.join(d, "pkg-1.0-py3-none-any.whl"), "w") as z:
+    z.writestr("pkg-1.0.dist-info/METADATA", "Name: pkg\n")
+def tar(name, link=None):
+    with tarfile.open(os.path.join(d, name), "w:gz") as t:
+        data = b'{"name":"t"}'
+        ti = tarfile.TarInfo("proj/package.json"); ti.size = len(data)
+        t.addfile(ti, io.BytesIO(data))
+        if link:
+            li = tarfile.TarInfo("proj/evil"); li.type = tarfile.SYMTYPE; li.linkname = link
+            t.addfile(li)
+tar("src.tar.gz"); tar("bad.tar.gz", "/etc")
+PY
+git init -q "$PRE/root/repo" && printf '{"name":"r"}' > "$PRE/root/repo/package.json" \
+    && git -C "$PRE/root/repo" add package.json \
+    && git -C "$PRE/root/repo" -c user.name=t -c user.email=t@example.invalid commit -qm init
+PRE_PORT=$((PORT + 24)); PRE_BASE="http://127.0.0.1:${PRE_PORT}"
+PRE_DIR="$PRE" PATH="$PRE/bin:$PATH" SBOM_OUTPUT_DIR="$PRE/out" UI_PORT="$PRE_PORT" \
+    SBOM_UI_SCAN_ROOTS="$PRE/root|/host/root" SBOM_RUN_SCAN="$PRE/bin/run-scan" \
+    SBOM_DOCKER_SOCK="$PRE/sock" SBOM_CONTAINER_MARKERS="$PRE/marker" HOSTNAME=preselfcid \
+    python3 "$SERVER" > "$WORK/server-prep.log" 2>&1 &
+PRE_PID=$!
+disown "$PRE_PID" 2>/dev/null || true
+pre_up() {
+    curl -fsS -F "kind=$1" -F "file=@$2" "$PRE_BASE/upload?kind=$1" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))"
+}
+pre_scan() {
+    local name="$1"; shift
+    local args=() kv
+    for kv in "$@"; do args+=(--data-urlencode "$kv"); done
+    curl -sN --max-time 30 --get "${args[@]}" "$PRE_BASE/scan-stream" > "$PRE/$name.sse"
+}
+pre_ready=0
+for _ in $(seq 1 30); do
+    curl -fsS "$PRE_BASE/capabilities" >/dev/null 2>&1 && { pre_ready=1; break; }
+    sleep 0.3
+done
+if [ "$pre_ready" = 1 ]; then
+    # First, while the own image cannot be read (it is kept once read).
+    : > "$PRE/no-image"
+    pre_scan noimage project=prn version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
+    rm -f "$PRE/no-image"
+    pre_scan zip project=prz version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
+    pre_scan tar project=prt version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.tar.gz")"
+    pre_scan badtar project=prb version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/bad.tar.gz")"
+    pre_scan whl project=prw version=1.0 source=package-upload "token=$(pre_up package "$PRE/pkg-1.0-py3-none-any.whl")"
+    pre_scan git project=prg version=1.0 source=git-url "target=file://$PRE/root/repo"
+    _pcid=$(curl -fsS -X POST -H "Content-Type: application/json" -d '{"token":"ghp_prepsecret123"}' "$PRE_BASE/git-cred" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('credId',''))")
+    pre_scan gittok project=prk version=1.0 source=git-url "target=https://no-such-host.invalid/o/r.git" "cred=$_pcid"
+    : > "$PRE/plant-link"
+    pre_scan planted project=prp version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
+    rm -f "$PRE/plant-link"; : > "$PRE/plant-fifo"
+    pre_scan fifo project=prf version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
+    rm -f "$PRE/plant-fifo"; : > "$PRE/plant-locked"
+    pre_scan locked project=prl version=1.0 source=zip-upload "token=$(pre_up zip "$PRE/src.zip")"
+    rm -f "$PRE/plant-locked"; : > "$PRE/plant-repo"
+    pre_scan norepo project=prr version=1.0 source=git-url "target=file://$PRE/root/repo"
+    rm -f "$PRE/plant-repo"
+    # The unreadable folder the scan left, so this test's folder can go.
+    chmod -R u+rwx "$PRE/out" 2>/dev/null
+fi
+kill "$PRE_PID" 2>/dev/null
+if [ "$pre_ready" = 1 ] && PRE_DIR="$PRE" python3 - <<'PY'
+import os
+d = os.environ["PRE_DIR"]
+log = open(os.path.join(d, "docker.log")).read().splitlines()
+runs = [ln for ln in log if ln.startswith("docker run ") and " --prepare-input " in ln]
+# The wheel's root file system scan runs in its own sibling, as before.
+assert [ln for ln in log if ln.startswith("docker run ") and " -e MODE=ROOTFS " in ln
+        and "TARGET_DIR=%s/out/.uploads/" % d in ln and "/extracted " in ln], log
+ops = [ln.split(" --prepare-input ", 1)[1].split(" ", 1)[0] for ln in runs]
+assert ops == ["extract", "extract", "extract", "extract-zip", "clone", "clone", "extract", "extract",
+               "extract", "clone"], "\n".join(runs)
+own = "sha256:" + "e" * 64
+for ln, op in zip(runs, ops):
+    assert "--mount type=bind,source=/dev/null,target=/var/run/docker.sock" in ln, ln
+    assert "/var/run/docker.sock:/var/run/docker.sock" not in ln, ln
+    assert " --entrypoint /bin/sh %s -c " % own in ln, ln
+    if op == "clone":
+        assert " bomlens-mount-check /bin/bash -c " in ln and " bomlens-prepare " in ln, ln
+    else:
+        assert " bomlens-mount-check python3 -I " in ln, ln
+    assert " --rm -i --init " in ln, ln
+    assert (" --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER"
+            " --security-opt no-new-privileges --pids-limit 512 ") in ln, ln
+    assert "%s/cache" % d not in ln, ln
+    assert " --label bomlens.owner=" in ln and " --label bomlens.run=" in ln, ln
+    assert (" --network none " in ln) is (op != "clone"), ln
+    assert " -u %d:%d " % (os.getuid(), os.getgid()) in ln, ln
+    # Of the user's folders only its own folder (and the archive) is given.
+    assert '"target=%s/out",' % d not in ln and '"target=%s/root",' % d not in ln, ln
+    if op != "clone":
+        arch = ln.split(" --prepare-input %s " % op, 1)[1].split(" ")[0]
+        assert arch.startswith(d + "/out/.uploads/"), ln
+        assert '--mount type=bind,"source=%s","target=%s",readonly ' % (arch, arch) in ln, ln
+    else:
+        assert "BOMLENS_CLONE_URL" not in ln and "no-such-host" not in ln, ln
+assert '"target=%s/root/repo",readonly' % d in runs[4], runs[4]
+assert "ghp_prepsecret123" not in open(os.path.join(d, "docker.log")).read()
+inproc = open(os.path.join(d, "inproc.log")).read().splitlines()
+assert inproc == ["in-process SOURCE ./index.js ./package.json ",
+                  "in-process SOURCE ./package.json ",
+                  "in-process SOURCE ./package.json "], inproc
+def sse(name):
+    return open(os.path.join(d, name + ".sse")).read()
+for name in ("zip", "tar", "whl", "git"):
+    assert "event: done" in sse(name) and "event: error" not in sse(name), (name, sse(name)[-1500:])
+s = sse("badtar")
+assert "event: error" in s and "unsafe link in archive" in s, s[-1500:]
+s = sse("gittok")
+assert "event: error" in s and "git clone failed" in s and "run.errorGitNetwork" in s, s[-1500:]
+assert "ghp_prepsecret123" not in s, s
+for name in ("planted", "fifo"):
+    s = sse(name)
+    assert "event: error" in s and "unsafe entry in archive: planted" in s, (name, s[-1500:])
+s = sse("locked")
+assert "event: error" in s and "unsafe entry in archive: locked" in s, s[-1500:]
+s = sse("norepo")
+assert "event: error" in s and "unsafe entry in repository: ." in s, s[-1500:]
+s = sse("noimage")
+assert "event: error" in s and "Could not read which image this web UI runs from" in s, s[-1500:]
+PY
+then
+    pass "zip, tarball and wheel uploads are extracted and a repository cloned in a socketless container (file capabilities only, no network for an extraction, the archive alone and read-only, the clone URL on stdin, no other mounts); a refused tarball link keeps its message; a link out of the tree, a device file, an unreadable folder or a missing repository left by that container fails the scan; an unreadable own image stops it first"
+else
+    fail "input preparation in a socketless container failed (see assertion above)" "$(tail -5 "$WORK/server-prep.log")"
+fi
+
 echo "== sibling containers get only their input and run folder (_sibling_scan_mounts) =="
 # The firmware, AI model, received SBOM, root file system, binary and deep-CVE
 # siblings and the SPDX export container are given this container's mounts
@@ -9177,6 +9367,31 @@ assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
     pass "tar symlink member pointing outside the archive is rejected"
 else
     fail "tar symlink contract violated" "$events"
+fi
+
+# A FIFO member: tar makes it, and the check of the extracted tree refuses it.
+python3 - "$WORK/fifo.tar" <<'TARFIFO'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w") as t:
+    data = b"{}"
+    info = tarfile.TarInfo(name="proj/package.json"); info.size = len(data)
+    t.addfile(info, io.BytesIO(data))
+    fifo = tarfile.TarInfo(name="proj/pipe"); fifo.type = tarfile.FIFOTYPE
+    t.addfile(fifo)
+TARFIFO
+ftoken=$(curl -fsS -F "kind=zip" -F "file=@$WORK/fifo.tar" "$BASE2/upload?kind=zip" 2>/dev/null \
+         | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+events=$(sse_events "project=tarfifo&version=1.0&source=zip-upload&token=$ftoken")
+if echo "$events" | python3 -c "
+import sys, json
+evs = json.load(sys.stdin)
+errs = [e for e in evs if e['event'] == 'error']
+assert errs and 'unsafe entry in archive: proj/pipe' in errs[0]['data']['detail'], evs
+assert [e for e in evs if e['event'] == 'done'][0]['data']['ok'] is False
+"; then
+    pass "a tar FIFO member is refused after extraction"
+else
+    fail "tar FIFO member was not refused" "$events"
 fi
 
 # The server runs with BOMLENS_REATTACH_GRACE=2: a scan no tab follows is
